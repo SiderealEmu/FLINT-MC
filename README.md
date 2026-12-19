@@ -118,7 +118,10 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   chests, shulker boxes, hoppers, dispensers and droppers. Several players can share one
   screen, lids and sounds play, a block on top keeps a chest shut, locks and loot tables are
   honoured, contents spill when the block breaks (shulker boxes keep theirs), and everything
-  is saved in vanilla's block entity format.
+  is saved in vanilla's block entity format. Loot chests get vanilla's item functions:
+  random enchantments (single or by levels), potions, names, stew effects, goat horn
+  instruments and ominous bottle strength. Explorer maps wait for structures; until then,
+  as in vanilla when nothing is found, they are left out.
 - Furnaces, blast furnaces, smokers and brewing stands (both editions): fuel and cooking
   times come from vanilla's data-driven values (smokers and blast furnaces cook twice as fast
   and burn fuel twice as fast), progress bars, the lit block, experience and recipe unlocks

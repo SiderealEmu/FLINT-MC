@@ -4,6 +4,7 @@
 //! else a server does, so evaluating the JSON tree directly is cheap enough and keeps the
 //! exact vanilla semantics in one readable place.
 
+use super::enchant;
 use super::item::ItemStack;
 use crate::data::{blocks, items};
 use crate::nbt::{Compound, Tag};
@@ -126,7 +127,9 @@ fn roll_table(t: &Value, ctx: &Ctx, out: &mut Vec<ItemStack>, depth: u8) {
             continue;
         }
         let pstart = out.len();
-        let rolls = number(&pool["rolls"], ctx).max(0.0).floor() as u32;
+        // `rolls.getInt`: a uniform count is a whole number in [min, max] (a float draw
+        // rounded down would never reach max: a 0-1 pool would never roll).
+        let rolls = int_range(&pool["rolls"], ctx).max(0) as u32;
         for _ in 0..rolls.min(64) {
             roll_pool(pool, ctx, out, depth);
         }
@@ -552,11 +555,242 @@ fn modify(ty: &str, f: &Value, ctx: &Ctx, s: &mut ItemStack) -> bool {
                 }
             }
         }
-        // Smelting, random enchantments, names and potions arrive with furnaces and
-        // enchanting.
+        "enchant_randomly" => enchant_randomly(f, s),
+        "enchant_with_levels" => {
+            // `EnchantmentHelper.enchantItem` with the options (all enchantments if none).
+            let cost = int_range(&f["levels"], ctx);
+            let pool = enchantment_set(&f["options"]);
+            let mut rng = enchant::JavaRandom::new(fastrand::i64(..));
+            let chosen = enchant::select(&mut rng, s, cost, &pool);
+            book_to_enchanted(s);
+            let comp = enchant::component_of(s);
+            let mut list = enchant::read(s, comp);
+            for (id, lvl) in chosen {
+                enchant::upgrade(&mut list, id, lvl);
+            }
+            enchant::write(s, comp, &list);
+        }
+        "set_enchantments" => {
+            book_to_enchanted(s);
+            let comp = enchant::component_of(s);
+            let mut list = enchant::read(s, comp);
+            let add = f["add"].as_bool() == Some(true);
+            for (k, v) in f["enchantments"].as_object().into_iter().flatten() {
+                let Some(e) = enchant::by_key(k) else { continue };
+                let cur = list.iter().find(|x| x.0 == e.id).map_or(0, |x| x.1);
+                let lvl = (if add { cur + int_range(v, ctx) } else { int_range(v, ctx) }).clamp(0, 255);
+                list.retain(|x| x.0 != e.id);
+                if lvl > 0 {
+                    list.push((e.id, lvl));
+                }
+            }
+            enchant::write(s, comp, &list);
+        }
+        "set_potion" => {
+            // `PotionContents.withPotion`: other contents (colour, custom effects) stay.
+            let Some(id) = f["id"].as_str() else { return true };
+            let id = format!("minecraft:{}", strip(id));
+            match s.component("potion_contents") {
+                Some(Tag::Compound(c)) => {
+                    let mut c = c.clone();
+                    c.insert("potion", Tag::String(id));
+                    s.set_component("potion_contents", Tag::Compound(c));
+                }
+                _ => s.set_component("potion_contents", Tag::String(id)),
+            }
+        }
+        "set_name" => {
+            if !f["name"].is_null() {
+                let target = if f["target"].as_str() == Some("item_name") { "item_name" } else { "custom_name" };
+                s.set_component(target, json_tag(&f["name"]));
+            }
+        }
+        "set_components" => {
+            for (k, v) in f["components"].as_object().into_iter().flatten() {
+                match k.strip_prefix('!') {
+                    Some(gone) => s.remove_component(strip(gone)),
+                    None => s.set_component(strip(k), json_tag(v)),
+                }
+            }
+        }
+        "set_stew_effect" => {
+            let effects = arr(&f["effects"]);
+            if items::item(s.id).name == "suspicious_stew" && !effects.is_empty() {
+                let e = &effects[fastrand::usize(..effects.len())];
+                let id = format!("minecraft:{}", strip(e["type"].as_str().unwrap_or("")));
+                let mut duration = int_range(&e["duration"], ctx);
+                if !matches!(strip(&id), "instant_health" | "instant_damage" | "saturation") {
+                    duration *= 20;
+                }
+                let mut list = match s.component("suspicious_stew_effects") {
+                    Some(Tag::List(_, l)) => l.clone(),
+                    _ => Vec::new(),
+                };
+                let mut c = Compound::new();
+                c.insert("id", Tag::String(id));
+                c.insert("duration", Tag::Int(duration));
+                list.push(Tag::Compound(c));
+                s.set_component("suspicious_stew_effects", Tag::List(10, list));
+            }
+        }
+        "set_ominous_bottle_amplifier" => {
+            s.set_component("ominous_bottle_amplifier", Tag::Int(int_range(&f["amplifier"], ctx).clamp(0, 4)));
+        }
+        "set_instrument" => {
+            let options = registry_set("instrument", f["options"].as_str().unwrap_or(""));
+            if !options.is_empty() {
+                let pick = &options[fastrand::usize(..options.len())];
+                s.set_component("instrument", Tag::String(format!("minecraft:{pick}")));
+            }
+        }
+        "furnace_smelt" => {
+            // `SmeltItemFunction`: the smelting result, as many as went in (unless told not to).
+            let Some(r) = super::recipe::recipes().cooking(super::recipe::Station::Furnace, s) else { return true };
+            if let super::recipe::Kind::Cooking { result, .. } = &super::recipe::recipes().get(r).kind {
+                let per = if f["use_input_count"].as_bool() == Some(false) { 1 } else { s.count as u32 };
+                let n = (per * result.count as u32).min(result.max_stack() as u32);
+                *s = result.with_count(n as u8);
+            }
+        }
+        "filtered" => {
+            let pass = item_matches(s, &f["item_filter"]);
+            let next = if pass { &f["on_pass"] } else { &f["on_fail"] };
+            if !next.is_null() {
+                let mut one = vec![std::mem::take(s)];
+                apply_modifiers(next, ctx, &mut one, 0);
+                *s = one.pop().unwrap_or_default();
+                return !s.is_empty();
+            }
+        }
+        "discard" => return false,
+        // Explorer maps need structures (world generation): until then the search finds
+        // nothing and, as in vanilla, the empty map stays as it is (chest tables then drop it
+        // through `filtered`).
         _ => {}
     }
     true
+}
+
+/// `EnchantRandomlyFunction`: one enchantment from the options (only ones the item takes,
+/// unless it is a book), at a random level.
+fn enchant_randomly(f: &Value, s: &mut ItemStack) {
+    let book = items::item(s.id).name == "book";
+    let check = !book && f["only_compatible"].as_bool() != Some(false);
+    let all = enchant::all();
+    let pool: Vec<u16> = enchantment_set(&f["options"]).into_iter().filter(|&e| !check || all[e as usize].supports(s.id)).collect();
+    if pool.is_empty() {
+        return;
+    }
+    let e = &all[pool[fastrand::usize(..pool.len())] as usize];
+    let level = fastrand::i32(1..=(e.max_level as i32).max(1));
+    book_to_enchanted(s);
+    let comp = enchant::component_of(s);
+    let mut list = enchant::read(s, comp);
+    enchant::upgrade(&mut list, e.id, level);
+    enchant::write(s, comp, &list);
+}
+
+/// A book about to be enchanted becomes an enchanted book.
+fn book_to_enchanted(s: &mut ItemStack) {
+    if items::item(s.id).name == "book" {
+        if let Some(b) = items::item_id("enchanted_book") {
+            s.id = b;
+        }
+    }
+}
+
+/// An enchantment holder set ("#tag", one id, or a list), or every enchantment.
+fn enchantment_set(v: &Value) -> Vec<u16> {
+    let one = |x: &str| -> Vec<u16> {
+        match x.strip_prefix('#') {
+            Some(t) => enchant::tag(strip(t)).to_vec(),
+            None => enchant::by_key(x).map(|e| vec![e.id]).unwrap_or_default(),
+        }
+    };
+    match v {
+        Value::String(x) => one(x),
+        Value::Array(l) => l.iter().filter_map(|x| x.as_str()).flat_map(one).collect(),
+        _ => (0..enchant::all().len() as u16).collect(),
+    }
+}
+
+/// Entries of a data-pack registry tag (`#minecraft:regular_goat_horns`) or one entry, as
+/// names without the namespace.
+fn registry_set(registry: &str, v: &str) -> Vec<String> {
+    fn into(registry: &str, tag: &str, out: &mut Vec<String>, depth: u8) {
+        let Some(j) = items::datapack_json(&format!("tags/{registry}/{tag}")) else { return };
+        for e in arr(&j["values"]) {
+            let id = e.as_str().or(e["id"].as_str()).unwrap_or("");
+            match id.strip_prefix('#') {
+                Some(t) if depth < 8 => into(registry, strip(t), out, depth + 1),
+                Some(_) => {}
+                None if !id.is_empty() && !out.iter().any(|x| x == strip(id)) => out.push(strip(id).to_string()),
+                None => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    match v.strip_prefix('#') {
+        Some(t) => into(registry, strip(t), &mut out, 0),
+        None if !v.is_empty() => out.push(strip(v).to_string()),
+        None => {}
+    }
+    out
+}
+
+/// An item predicate's `predicates` part, as far as loot tables use it: which components
+/// the item must have (`{"minecraft:map_id": {}}` asks only that it has one).
+fn item_matches(s: &ItemStack, p: &Value) -> bool {
+    if let Some(items_v) = p.get("items") {
+        let ok = match items_v {
+            Value::String(x) => match x.strip_prefix('#') {
+                Some(t) => item_in_tag(s.id, strip(t)),
+                None => item_is(s.id, strip(x)),
+            },
+            Value::Array(l) => l.iter().filter_map(|x| x.as_str()).any(|x| item_is(s.id, strip(x))),
+            _ => true,
+        };
+        if !ok {
+            return false;
+        }
+    }
+    for (k, want) in p["predicates"].as_object().into_iter().flatten() {
+        if k == "minecraft:enchantments" || k == "minecraft:stored_enchantments" {
+            if !tool_matches(Some(s), &serde_json::json!({ "predicates": { k.clone(): want.clone() } })) {
+                return false;
+            }
+        } else if s.component(strip(k)).is_none() {
+            return false;
+        }
+    }
+    true
+}
+
+/// A data-pack JSON value in NBT form, as vanilla's codecs would save it (text components,
+/// trims and other component values in loot tables).
+fn json_tag(v: &Value) -> Tag {
+    match v {
+        Value::Null => Tag::Byte(0),
+        Value::Bool(b) => Tag::Byte(*b as i8),
+        Value::Number(n) => match n.as_i64() {
+            Some(i) if i32::try_from(i).is_ok() => Tag::Int(i as i32),
+            Some(i) => Tag::Long(i),
+            None => Tag::Double(n.as_f64().unwrap_or(0.0)),
+        },
+        Value::String(x) => Tag::String(x.clone()),
+        Value::Array(l) => {
+            let items: Vec<Tag> = l.iter().map(json_tag).collect();
+            let ty = items.first().map_or(0, Tag::id);
+            Tag::List(ty, items)
+        }
+        Value::Object(m) => {
+            let mut c = Compound::new();
+            for (k, x) in m {
+                c.insert(k.as_str(), json_tag(x));
+            }
+            Tag::Compound(c)
+        }
+    }
 }
 
 fn arr(v: &Value) -> &[Value] {
@@ -608,5 +842,65 @@ mod tests {
         assert_eq!(block_drops(c4, None)[0].count, 4);
         // Glass needs silk touch.
         assert!(block_drops(state("glass"), None).is_empty());
+    }
+
+    fn name(s: &ItemStack) -> &'static str {
+        items::item(s.id).name
+    }
+
+    #[test]
+    fn chest_loot_functions() {
+        let ctx = Ctx::default();
+        let roll_many = |table: &str, n: usize| -> Vec<ItemStack> { (0..n).flat_map(|_| roll(table, &ctx)).collect() };
+        // enchant_randomly: mineshaft books come out as enchanted books with one stored
+        // enchantment from #on_random_loot.
+        let mine = roll_many("chests/abandoned_mineshaft", 300);
+        let books: Vec<_> = mine.iter().filter(|s| name(s) == "enchanted_book").collect();
+        assert!(!books.is_empty() && !mine.iter().any(|s| name(s) == "book"));
+        let random_loot = enchant::tag("on_random_loot");
+        for b in &books {
+            let e = enchant::read(b, "stored_enchantments");
+            assert_eq!(e.len(), 1, "{e:?}");
+            assert!(random_loot.contains(&e[0].0) && e[0].1 >= 1 && e[0].1 <= enchant::all()[e[0].0 as usize].max_level as i32);
+        }
+        // enchant_with_levels (30-50 levels): ancient city gear is enchanted, at least once.
+        let city = roll_many("chests/ancient_city", 200);
+        let legs: Vec<_> = city.iter().filter(|s| name(s) == "diamond_leggings").collect();
+        assert!(!legs.is_empty() && legs.iter().all(|s| !enchant::read(s, "enchantments").is_empty()));
+        // set_instrument: outpost goat horns name a regular instrument.
+        let outpost = roll_many("chests/pillager_outpost", 400);
+        let horns: Vec<_> = outpost.iter().filter(|s| name(s) == "goat_horn").collect();
+        assert!(!horns.is_empty());
+        let regular = registry_set("instrument", "#minecraft:regular_goat_horns");
+        assert_eq!(regular.len(), 4);
+        for h in &horns {
+            let i = h.component("instrument").and_then(Tag::as_str).unwrap();
+            assert!(regular.iter().any(|r| i == format!("minecraft:{r}")), "{i}");
+        }
+        // Explorer maps need structures: with none to find, `filtered` drops the map (vanilla).
+        let wreck = roll_many("chests/shipwreck_map", 50);
+        assert!(!wreck.is_empty() && wreck.iter().all(|s| name(s) != "buried_treasure_map"));
+        // set_potion, set_ominous_bottle_amplifier, set_stew_effect, set_name, furnace_smelt.
+        let mut potion = tool("potion");
+        modify("set_potion", &serde_json::json!({"id": "minecraft:healing"}), &ctx, &mut potion);
+        assert_eq!(potion.component("potion_contents").and_then(Tag::as_str), Some("minecraft:healing"));
+        let mut bottle = tool("ominous_bottle");
+        modify("set_ominous_bottle_amplifier", &serde_json::json!({"amplifier": 9}), &ctx, &mut bottle);
+        assert_eq!(bottle.component("ominous_bottle_amplifier").and_then(Tag::as_i64), Some(4));
+        let mut stew = tool("suspicious_stew");
+        modify("set_stew_effect", &serde_json::json!({"effects": [{"type": "minecraft:night_vision", "duration": 7}]}), &ctx, &mut stew);
+        let Some(Tag::List(_, l)) = stew.component("suspicious_stew_effects") else { panic!("no stew effects") };
+        assert_eq!(l[0].as_compound().and_then(|c| c.int("duration")), Some(140));
+        let mut map = tool("map");
+        modify("set_name", &serde_json::json!({"name": {"translate": "filled_map.monument"}, "target": "item_name"}), &ctx, &mut map);
+        assert!(matches!(map.component("item_name"), Some(Tag::Compound(_))));
+        let mut beef = ItemStack::new(items::item_id("beef").unwrap(), 3);
+        modify("furnace_smelt", &serde_json::json!({}), &ctx, &mut beef);
+        assert_eq!((name(&beef), beef.count), ("cooked_beef", 3));
+        // set_enchantments on a book makes an enchanted book.
+        let mut book = tool("book");
+        modify("set_enchantments", &serde_json::json!({"enchantments": {"minecraft:wind_burst": 1}}), &ctx, &mut book);
+        assert_eq!(name(&book), "enchanted_book");
+        assert_eq!(enchant::read(&book, "stored_enchantments"), vec![(enchant::by_key("wind_burst").unwrap().id, 1)]);
     }
 }

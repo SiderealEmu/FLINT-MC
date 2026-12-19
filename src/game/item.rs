@@ -502,6 +502,14 @@ fn encode_component(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
             b.f32_be(v.as_f64().unwrap_or(1.0) as f32);
             true
         }
+        "instrument" => {
+            // A registry holder (id + 1; 0 would mean an inline definition).
+            let Some(name) = v.as_str() else { return false };
+            let name = name.strip_prefix("minecraft:").unwrap_or(name);
+            let Some(id) = crate::data::java_registry("instrument").iter().position(|&n| n.strip_prefix("minecraft:").unwrap_or(n) == name) else { return false };
+            b.var(id as i32 + 1);
+            true
+        }
         "banner_patterns" => {
             // Layers: pattern holder (registry id + 1) and dye colour id.
             let layers = super::banner::layers(Some(v));
@@ -594,6 +602,11 @@ fn decode_component(name: &str, r: &mut Reader) -> DResult<Tag> {
             Tag::Compound(c)
         }
         "potion_duration_scale" => Tag::Float(r.f32_be()?),
+        "instrument" => {
+            let id = r.var()? - 1;
+            let name = crate::data::java_registry("instrument").get(usize::try_from(id).map_err(|_| DecodeError("inline instrument"))?).ok_or(DecodeError("bad instrument"))?;
+            Tag::String(format!("minecraft:{}", name.strip_prefix("minecraft:").unwrap_or(name)))
+        }
         "banner_patterns" => {
             let n = r.var()?;
             if !(0..=64).contains(&n) {
