@@ -522,10 +522,13 @@ impl Sim {
         let start = chars.iter().rposition(|&c| c == ' ').map_or(0, |i| i + 1);
         let word: String = chars[start..].iter().collect();
         let tree = tree();
-        let nodes = dispatch::parse_prefix(tree, &chars[..start].iter().collect::<String>(), &ParseCtx { level });
+        // The node the words before this one end at (a redirect continues at its target).
+        let prefix: String = chars[..start].iter().collect();
+        let last = if start == 0 { ROOT } else { dispatch::parse_prefix(tree, prefix.trim_end(), &ParseCtx { level }).last().copied().unwrap_or(ROOT) };
+        let last = tree.node(last).redirect.unwrap_or(last);
         let mut out: Vec<String> = Vec::new();
-        for n in nodes {
-            for &c in &tree.node(n).children {
+        {
+            for &c in &tree.node(last).children {
                 let child = tree.node(c);
                 if child.level > level {
                     continue;

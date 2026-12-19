@@ -1,0 +1,90 @@
+// Bedrock command check against Flint: the command list follows the player's permission
+// level, typed commands run, and their output reaches the client (chat, game mode,
+// scoreboard sidebar, title, boss bar, kick).
+// The server must read console commands from a file: node bcommands.js <port> <console file>
+// appends "op BedOp" to it partway through.
+const bedrock = require('bedrock-protocol')
+const fs = require('fs')
+const port = +process.argv[2]
+const consoleFile = process.argv[3]
+const results = []
+function check(name, ok, detail) { results.push([name, !!ok, detail || '']) }
+function short(v) { return String(JSON.stringify(v, (k, x) => typeof x === 'bigint' ? x.toString() : x)).slice(0, 300) }
+const sleep = ms => new Promise(r => setTimeout(r, ms))
+
+async function main() {
+  const c = bedrock.createClient({ host: '127.0.0.1', port, offline: true, username: 'BedOp', raknetBackend: 'jsp-raknet', version: '1.26.70' })
+  c.got = {}
+  c.on('packet', (des) => {
+    const n = des.data.name, p = des.data.params
+    ;(c.got[n] = c.got[n] || []).push(p)
+  })
+  c.on('error', e => console.log('ERR', e && e.message))
+  let start
+  c.once('start_game', p => { start = p })
+  await new Promise(r => c.once('spawn', r))
+  await sleep(800)
+  const names = () => { const l = c.got.available_commands || []; return l.length ? l[l.length - 1].command_data.map(d => d.name) : [] }
+  const first = names()
+  check('command list sent on join', first.length > 5, first.length + ' commands')
+  check('a regular player sees /list and /trigger but not /gamemode', first.includes('list') && first.includes('trigger') && !first.includes('gamemode'), first.join(' '))
+  const texts = () => (c.got.text || []).map(t => t.message)
+  const run = async (cmd, ms) => {
+    c.got.text = []
+    c.queue('command_request', { command: cmd, origin: { type: 'player', uuid: '00000000-0000-0000-0000-000000000000', request_id: '', player_entity_id: 0n }, internal: false, version: '1' })
+    await sleep(ms || 400)
+    return texts()
+  }
+  let r = await run('/gamemode creative')
+  check('a regular player is refused /gamemode', r.some(t => t.includes('Unknown or incomplete command')), short(r))
+
+  fs.appendFileSync(consoleFile, 'op BedOp\n')
+  await sleep(800)
+  const opNames = names()
+  check('/op sends a longer command list', opNames.includes('gamemode') && opNames.includes('scoreboard') && opNames.length > first.length, opNames.length + ' commands')
+  const tp = (c.got.available_commands || []).slice(-1)[0]
+  const tpCmd = tp && tp.command_data.find(d => d.name === 'teleport')
+  const aliasEnum = tpCmd && tp.enums[tpCmd.alias]
+  const aliases = aliasEnum ? aliasEnum.values.map(i => tp.enum_values[i]) : []
+  check('aliases are listed (tp for teleport)', aliases.includes('tp'), short(aliases))
+
+  r = await run('/gamemode creative')
+  const gm = (c.got.set_player_game_type || []).slice(-1)[0]
+  check('/gamemode creative switches the game mode', r.some(t => t.includes('Set own game mode to Creative Mode')) && gm, short(r) + ' ' + short(gm))
+
+  r = await run('/say hi from bedrock')
+  check('/say reaches Bedrock chat', r.some(t => t.includes('[BedOp] hi from bedrock')), short(r))
+
+  await run('/scoreboard objectives add bk dummy "Bed Kills"')
+  await run('/scoreboard objectives setdisplay sidebar bk')
+  r = await run('/scoreboard players set BedOp bk 3')
+  const disp = (c.got.set_display_objective || []).slice(-1)[0]
+  const score = (c.got.set_score || []).flatMap(p => p.entries).filter(e => e.objective_name === 'bk').pop()
+  check('the sidebar shows the objective', disp && disp.display_slot === 'sidebar' && disp.objective_name === 'bk' && disp.display_name.includes('Bed Kills'), short(disp))
+  check('scores reach the sidebar', score && score.score === 3 && score.custom_name === 'BedOp', short(score))
+
+  await run('/title BedOp title "Hello"')
+  const title = (c.got.set_title || []).find(t => t.type === 'set_title')
+  check('/title shows a title', title && title.text.includes('Hello'), short(c.got.set_title))
+
+  await run('/bossbar add flint:bbar "Bed Bar"')
+  await run('/bossbar set flint:bbar players BedOp')
+  const boss = (c.got.boss_event || []).find(b => b.type === 'show_bar')
+  check('/bossbar shows a boss bar', boss && boss.title.includes('Bed Bar'), short(boss))
+
+  r = await run('/data get storage flint:none')
+  check('/data replies in Bedrock chat', r.some(t => t.includes('Storage flint:none has the following contents')), short(r))
+
+  fs.appendFileSync(consoleFile, 'kick BedOp Done testing\n')
+  await sleep(800)
+  const disc = (c.got.disconnect || [])[0]
+  check('/kick disconnects with the reason', disc && JSON.stringify(disc).includes('Done testing'), short(disc))
+
+  let pass = 0
+  for (const [n, ok, d] of results) { console.log((ok ? 'PASS ' : 'FAIL ') + n + (ok ? '' : ' -- ' + d)); if (ok) pass++ }
+  console.log(`${pass}/${results.length} passed`)
+  c.close()
+  process.exit(0)
+}
+main()
+setTimeout(() => { console.log('TIMEOUT'); process.exit(1) }, 30000)

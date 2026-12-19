@@ -13,6 +13,7 @@ mod java;
 mod logger;
 mod nbt;
 mod net;
+mod rcon;
 mod text;
 mod world;
 
@@ -47,9 +48,32 @@ async fn run(cfg: config::Config) {
             return;
         }
     };
-    // Background upkeep: unload chunks no player is near every 10 s, autosave every 5 minutes.
+    let world_for_save = world.clone();
+    let settings = game::Settings {
+        max_players: cfg.max_players,
+        view_distance: cfg.view_distance as i32,
+        gamemode: cfg.gamemode_id(),
+        difficulty: cfg.difficulty_id(),
+        pvp: cfg.pvp,
+        cmd: game::CmdSettings {
+            op_permission_level: cfg.op_permission_level.clamp(1, 4),
+            function_permission_level: cfg.function_permission_level.clamp(1, 4),
+            white_list: cfg.white_list,
+            enforce_whitelist: cfg.enforce_whitelist,
+            broadcast_console_to_ops: cfg.broadcast_console_to_ops,
+            broadcast_rcon_to_ops: cfg.broadcast_rcon_to_ops,
+            force_gamemode: cfg.force_gamemode,
+            online_mode: cfg.online_mode,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let game = game::spawn(world.clone(), settings);
+    // Background upkeep: unload chunks no player is near every 10 s, autosave every 5 minutes
+    // (unless /save-off).
     {
         let world = world.clone();
+        let control = game.control.clone();
         tokio::spawn(async move {
             let mut t = tokio::time::interval(std::time::Duration::from_secs(10));
             t.tick().await;
@@ -58,7 +82,7 @@ async fn run(cfg: config::Config) {
                 t.tick().await;
                 n += 1;
                 let w = world.clone();
-                let autosave = n % 30 == 0;
+                let autosave = n % 30 == 0 && !control.no_autosave.load(std::sync::atomic::Ordering::Relaxed);
                 let _ = tokio::task::spawn_blocking(move || {
                     if autosave {
                         let saved = w.save_all();
@@ -72,16 +96,6 @@ async fn run(cfg: config::Config) {
             }
         });
     }
-    let world_for_save = world.clone();
-    let settings = game::Settings {
-        max_players: cfg.max_players,
-        view_distance: cfg.view_distance as i32,
-        gamemode: cfg.gamemode_id(),
-        difficulty: cfg.difficulty_id(),
-        pvp: cfg.pvp,
-        ..Default::default()
-    };
-    let game = game::spawn(world, settings);
     let cfg = Arc::new(cfg);
 
     if cfg.java.enabled {
@@ -96,17 +110,28 @@ async fn run(cfg: config::Config) {
             Err(e) => log::error!("Bedrock listener failed: {e}"),
         }
     }
+    if cfg.rcon.enabled {
+        if cfg.rcon.password.is_empty() {
+            log::warn!("RCON is enabled but has no password, so it stays off");
+        } else {
+            match rcon::listen(&cfg.rcon.bind, cfg.rcon.password.clone(), game.clone()).await {
+                Ok(addr) => log::info!("RCON listening on {addr}"),
+                Err(e) => log::error!("RCON listener failed: {e}"),
+            }
+        }
+    }
     log::info!("Flint ready in {:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
-    // Stop on Ctrl+C or a "stop" line on the console.
+    // The console runs every vanilla command as the server (level 4); /stop or Ctrl+C stops.
     let console = async {
         use tokio::io::AsyncBufReadExt;
         let mut lines = tokio::io::BufReader::new(tokio::io::stdin()).lines();
         while let Ok(Some(line)) = lines.next_line().await {
-            match line.trim() {
-                "stop" | "exit" => return,
-                "list" => log::info!("{} player(s) online", game.online()),
-                "" => {}
-                other => log::info!("Unknown console command: {other} (try: list, stop)"),
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            for out in game.server_command(line.to_string(), false).await {
+                log::info!("{out}");
             }
         }
         // stdin closed (e.g. running as a service): wait for a signal instead.
@@ -115,6 +140,7 @@ async fn run(cfg: config::Config) {
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {}
         _ = console => {}
+        _ = game.control.stop.notified() => {}
     }
     log::info!("Shutting down");
     world_for_save.stop_generation();

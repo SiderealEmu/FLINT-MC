@@ -102,6 +102,8 @@ pub(in crate::game::sim) struct Scoreboard {
     pub teams: Vec<Team>,
     /// Display slot index -> objective name.
     pub slots: [Option<String>; 19],
+    /// Scores made but not yet sent (vanilla `requiresSync`): the first change sends them.
+    pub unsynced: std::collections::HashSet<(String, String)>,
     path: PathBuf,
     pub dirty: bool,
 }

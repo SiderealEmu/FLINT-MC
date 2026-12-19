@@ -31,6 +31,35 @@ pub struct Config {
     pub seed: String,
     /// Threads generating terrain; 0 = one fewer than the CPU cores.
     pub generation_threads: usize,
+    /// Permission level `/op` gives (1-4), like vanilla's op-permission-level.
+    pub op_permission_level: u8,
+    /// Permission level of functions (1-4).
+    pub function_permission_level: u8,
+    /// Only players on the whitelist may join.
+    pub white_list: bool,
+    /// Kick players who are not on the whitelist when it is reloaded or turned on.
+    pub enforce_whitelist: bool,
+    /// Show commands run from the console / RCON to online operators.
+    pub broadcast_console_to_ops: bool,
+    pub broadcast_rcon_to_ops: bool,
+    /// `/defaultgamemode` also changes the game mode of everyone online.
+    pub force_gamemode: bool,
+    pub rcon: RconConfig,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct RconConfig {
+    pub enabled: bool,
+    pub bind: String,
+    /// RCON stays off while this is empty.
+    pub password: String,
+}
+
+impl Default for RconConfig {
+    fn default() -> Self {
+        Self { enabled: false, bind: "0.0.0.0:25575".into(), password: String::new() }
+    }
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -71,6 +100,14 @@ impl Default for Config {
             seed: String::new(),
             generation_threads: 0,
             online_mode: true,
+            op_permission_level: 4,
+            function_permission_level: 2,
+            white_list: false,
+            enforce_whitelist: false,
+            broadcast_console_to_ops: true,
+            broadcast_rcon_to_ops: true,
+            force_gamemode: false,
+            rcon: RconConfig::default(),
         }
     }
 }
@@ -115,6 +152,21 @@ worker_threads = 0
 # Network compression level, 1 (fastest) .. 9 (smallest).
 compression_level = 4
 
+# Operators, the whitelist and bans live in vanilla's files next to this one (ops.json,
+# whitelist.json, banned-players.json, banned-ips.json). Type commands on the console.
+# Permission level /op gives: 1 bypass spawn protection, 2 cheats and command blocks,
+# 3 multiplayer management (kick, ban, op), 4 everything (stop, save).
+op_permission_level = 4
+function_permission_level = 2
+# Only players on the whitelist may join; enforce_whitelist kicks the rest when it changes.
+white_list = false
+enforce_whitelist = false
+# Show console and RCON commands to online operators.
+broadcast_console_to_ops = true
+broadcast_rcon_to_ops = true
+# /defaultgamemode also switches everyone online.
+force_gamemode = false
+
 [java]
 enabled = true
 bind = "0.0.0.0:25565"
@@ -125,6 +177,12 @@ compression_threshold = 256
 enabled = true
 bind = "0.0.0.0:19132"
 compression_threshold = 256
+
+# Remote console (the Source RCON protocol vanilla uses). Stays off without a password.
+[rcon]
+enabled = false
+bind = "0.0.0.0:25575"
+password = ""
 "#;
 
 impl Config {

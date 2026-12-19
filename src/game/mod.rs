@@ -32,7 +32,7 @@ mod sim;
 pub mod command_out;
 
 pub use item::ItemStack;
-pub use sim::Settings;
+pub use sim::{CmdSettings, Settings};
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};

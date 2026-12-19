@@ -113,7 +113,7 @@ impl Sim {
         let auto = if o.display_auto_update { self.auto_display(holder) } else { None };
         let scores = &mut self.cmd.scores;
         let map = scores.scores.entry(holder.to_string()).or_default();
-        let mut changed = !map.contains_key(obj);
+        let mut changed = !map.contains_key(obj) | scores.unsynced.remove(&(holder.to_string(), obj.to_string()));
         let s = map.entry(obj.to_string()).or_default();
         if let Some(d) = auto {
             if s.display.as_ref() != Some(&d) {
@@ -137,9 +137,7 @@ impl Sim {
         if self.cmd.scores.score(holder, obj).is_none() {
             self.cmd.scores.scores.entry(holder.to_string()).or_default().insert(obj.to_string(), Score::default());
             self.cmd.scores.dirty = true;
-            if self.tracked(obj) {
-                self.sb_send(Self::score_event(holder, obj, &Score::default()));
-            }
+            self.cmd.scores.unsynced.insert((holder.to_string(), obj.to_string()));
         }
         self.cmd.scores.score(holder, obj).unwrap_or(0)
     }
@@ -147,10 +145,13 @@ impl Sim {
     fn edit_score(&mut self, holder: &str, obj: &str, f: impl FnOnce(&mut Score)) {
         self.get_or_create(holder, obj);
         let Some(s) = self.cmd.scores.scores.get_mut(holder).and_then(|m| m.get_mut(obj)) else { return };
+        let before = (s.value, s.display.clone(), s.format.clone());
         f(s);
+        let changed = before != (s.value, s.display.clone(), s.format.clone());
         let ev = Self::score_event(holder, obj, s);
         self.cmd.scores.dirty = true;
-        if self.tracked(obj) {
+        let unsynced = self.cmd.scores.unsynced.remove(&(holder.to_string(), obj.to_string()));
+        if (changed || unsynced) && self.tracked(obj) {
             self.sb_send(ev);
         }
     }

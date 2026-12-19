@@ -1,0 +1,203 @@
+# Java command test: an op bot and a regular bot type commands and check the replies and
+# the packets they cause (command tree, tab completion, game mode, blocks, scoreboard,
+# teams, titles, boss bars, /data storage, kick). Prints PASS/FAIL lines.
+#
+# The server runs in offline mode on a flat world, with ops.json naming CmdOp at level 4:
+#   python3 tools/command_bot.py ops > <server folder>/ops.json
+#   python3 tools/command_bot.py host port outdir
+import sys, os, json, zlib, struct, hashlib, uuid, time
+sys.path.insert(0, os.path.dirname(__file__))
+import javabot
+from javabot import vi, rvi, st, expect
+
+LANG = json.loads(zlib.decompress(open(os.path.join(os.path.dirname(__file__), '..', 'assets', 'lang_en.json.z'), 'rb').read()))
+
+def offline_uuid(name):
+    h = bytearray(hashlib.md5(b'OfflinePlayer:' + name.encode()).digest())
+    h[6] = (h[6] & 0x0f) | 0x30
+    h[8] = (h[8] & 0x3f) | 0x80
+    return str(uuid.UUID(bytes=bytes(h)))
+
+# ---- network NBT, enough for text components ----
+def nbt(b, i, t):
+    if t == 1: return struct.unpack('>b', b[i:i+1])[0], i + 1
+    if t == 2: return struct.unpack('>h', b[i:i+2])[0], i + 2
+    if t == 3: return struct.unpack('>i', b[i:i+4])[0], i + 4
+    if t == 4: return struct.unpack('>q', b[i:i+8])[0], i + 8
+    if t == 5: return struct.unpack('>f', b[i:i+4])[0], i + 4
+    if t == 6: return struct.unpack('>d', b[i:i+8])[0], i + 8
+    if t == 8:
+        n = struct.unpack('>H', b[i:i+2])[0]; return b[i+2:i+2+n].decode('utf-8', 'replace'), i + 2 + n
+    if t == 7:
+        n = struct.unpack('>i', b[i:i+4])[0]; return list(b[i+4:i+4+n]), i + 4 + n
+    if t == 9:
+        et = b[i]; n = struct.unpack('>i', b[i+1:i+5])[0]; i += 5; out = []
+        for _ in range(n):
+            v, i = nbt(b, i, et); out.append(v)
+        return out, i
+    if t == 10:
+        out = {}
+        while True:
+            et = b[i]; i += 1
+            if et == 0: return out, i
+            k, i = nbt(b, i, 8); v, i = nbt(b, i, et); out[k] = v
+    if t == 11:
+        n = struct.unpack('>i', b[i:i+4])[0]; return list(struct.unpack(f'>{n}i', b[i+4:i+4+4*n])), i + 4 + 4 * n
+    if t == 12:
+        n = struct.unpack('>i', b[i:i+4])[0]; return list(struct.unpack(f'>{n}q', b[i+4:i+4+8*n])), i + 4 + 8 * n
+    raise ValueError(f'nbt type {t}')
+
+def text(b, i):
+    """A text component at b[i:], rendered to plain English, and the index after it."""
+    v, i = nbt(b, i + 1, b[i])
+    return render(v), i
+
+def render(c):
+    if isinstance(c, str): return c
+    if isinstance(c, list): return ''.join(render(x) for x in c)
+    if not isinstance(c, dict): return str(c)
+    s = ''
+    if 'text' in c: s = c['text']
+    elif '' in c: s = render(c[''])
+    elif 'translate' in c:
+        fmt = LANG.get(c['translate'], c.get('fallback', c['translate']))
+        args = [render(a) for a in c.get('with', [])]
+        out = ''; k = 0; j = 0
+        while j < len(fmt):
+            if fmt[j] == '%' and j + 1 < len(fmt):
+                if fmt[j+1] == 's':
+                    out += args[k] if k < len(args) else ''; k += 1; j += 2; continue
+                if fmt[j+1] == '%':
+                    out += '%'; j += 2; continue
+                if fmt[j+1].isdigit() and fmt[j+2:j+4] == '$s':
+                    n = int(fmt[j+1]) - 1; out += args[n] if n < len(args) else ''; j += 4; continue
+            out += fmt[j]; j += 1
+        s = out
+    return s + ''.join(render(x) for x in c.get('extra', []))
+
+class Bot(javabot.Client):
+    def __init__(self, name, out):
+        super().__init__(name, out)
+        self.chat = []; self.pk = []; self.kicked = None
+
+    def on_packet(self, pid, data):
+        if self.state == 'play':
+            self.pk.append((pid, data))
+            if pid == 125:
+                t, j = text(data, 0); self.chat.append(t)
+            elif pid == 33:
+                t, _ = text(data, 0); self.kicked = t
+        super().on_packet(pid, data)
+
+    def run(self, cmd, secs=0.5):
+        self.chat.clear(); self.pk.clear()
+        self.send(7, st(cmd))
+        self.pump(secs)
+        return self.chat
+
+    def got(self, pid):
+        return [d for p, d in self.pk if p == pid]
+
+def main():
+    if sys.argv[1] == 'ops':
+        print(json.dumps([{'uuid': offline_uuid('CmdOp'), 'name': 'CmdOp', 'level': 4, 'bypassesPlayerLimit': False}], indent=2))
+        return
+    host, port, out = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+    javabot.setup(host, port, out, {})
+    op = Bot('CmdOp', f'{out}/CmdOp')
+    for _ in range(80):
+        op.pump(0.05)
+        if op.pos and op.id: break
+    trees = [d for p, d in op.pk if p == 17]
+    levels = [d for p, d in op.pk if p == 35 and struct.unpack('>i', d[:4])[0] == op.id and 24 <= d[4] <= 28]
+    expect(bool(trees), 'op receives the command tree')
+    expect(levels and levels[-1][4] == 28, 'op is told permission level 4 (entity event 28)')
+    op.pump(0.5)
+
+    r = op.run('say hello there')
+    expect('[CmdOp] hello there' in r, f'/say broadcasts ({r})')
+
+    r = op.run('gamemode creative')
+    ge = [d for d in op.got(40) if d[0] == 3]
+    expect('Set own game mode to Creative Mode' in r and ge and struct.unpack('>f', ge[-1][1:5])[0] == 1.0, f'/gamemode creative changes game mode ({r})')
+
+    y = int(op.pos[1]) - 1
+    r = op.run(f'setblock 3 {y} 3 minecraft:gold_block')
+    bu = [d for d in op.got(9) if javabot.unpos(struct.unpack('>q', d[:8])[0]) == (3, y, 3)]
+    expect(f'Changed the block at 3, {y}, 3' in r and bu, f'/setblock changes the block ({r})')
+    r = op.run(f'fill 4 {y} 4 6 {y} 6 minecraft:diamond_block')
+    expect('Successfully filled 9 block(s)' in r, f'/fill reports 9 blocks ({r})')
+
+    r = op.run('data merge storage flint:test {x: 1, list: [1, 2, 3]}')
+    expect('Modified storage flint:test' in r, f'/data merge storage ({r})')
+    r = op.run('data get storage flint:test')
+    expect('Storage flint:test has the following contents: {x: 1, list: [1, 2, 3]}' in r, f'/data get storage pretty-prints like vanilla ({r})')
+
+    r = op.run('scoreboard objectives add kills dummy "Kills"')
+    expect('Created new objective [Kills]' in r, f'/scoreboard objectives add ({r})')
+    r = op.run('scoreboard objectives setdisplay sidebar kills')
+    expect(op.got(109) and op.got(101), 'setdisplay sends the objective and the display slot')
+    r = op.run('scoreboard players set CmdOp kills 5')
+    sc = op.got(113)
+    expect('Set [Kills] for CmdOp to 5' in r and sc, f'/scoreboard players set sends the score ({r})')
+    r = op.run('scoreboard players add CmdOp kills 2')
+    expect('Added 2 to [Kills] for CmdOp (now 7)' in r, f'/scoreboard players add ({r})')
+    r = op.run('scoreboard players operation CmdOp kills *= CmdOp kills')
+    expect(any('49' in x for x in r) or op.run('scoreboard players get CmdOp kills') == ['CmdOp has 49 [Kills]'], 'scoreboard operation multiplies')
+
+    r = op.run('team add red')
+    expect('Created team [red]' in r and op.got(112), f'/team add sends the team ({r})')
+    r = op.run('team join red')
+    expect('Added 1 entity to team [red]' in r or 'Added CmdOp to team [red]' in r, f'/team join ({r})')
+
+    r = op.run('title CmdOp title {"text":"Hi"}')
+    expect(op.got(117), f'/title sends the title ({r})')
+
+    r = op.run('bossbar add flint:bar "Bar"')
+    expect('Created custom bossbar [Bar]' in r, f'/bossbar add ({r})')
+    r = op.run('bossbar set flint:bar players CmdOp')
+    expect(op.got(10), f'/bossbar set players shows the bar ({r})')
+
+    r = op.run('gamerule keep_inventory true')
+    expect(any('keep_inventory' in x and 'true' in x for x in r), f'/gamerule sets a rule ({r})')
+
+    op.send(15, vi(7) + st('/scoreboard players get Cm'))
+    op.pk.clear(); op.pump(0.5)
+    sug = op.got(16)
+    ok = False
+    if sug:
+        d = sug[-1]; tr, j = rvi(d, 0); s0, j = rvi(d, j); ln, j = rvi(d, j); n, j = rvi(d, j)
+        names = []
+        for _ in range(n):
+            k, j = rvi(d, j); names.append(d[j:j+k].decode()); j += k
+            if d[j]: _, j = text(d, j + 1)
+            else: j += 1
+        ok = tr == 7 and names == ['CmdOp'] and s0 == 24 and ln == 2
+    expect(ok, 'tab completion suggests player names')
+
+    r = op.run(f'tp CmdOp 8 {y + 1} 8', 0.8)
+    expect(any('Teleported CmdOp' in x for x in r) and op.pos and abs(op.pos[0] - 8.5) < 0.01, f'/tp moves the player ({r}, {op.pos})')
+
+    user = Bot('CmdUser', f'{out}/CmdUser')
+    for _ in range(80):
+        user.pump(0.05)
+        if user.pos and user.id: break
+    utrees = [d for p, d in user.pk if p == 17]
+    expect(utrees and trees and len(utrees[-1]) < len(trees[-1]), 'a regular player gets a smaller command tree')
+    r = user.run('gamemode creative')
+    expect(any('Unknown or incomplete command' in x for x in r), f'a regular player cannot use /gamemode ({r})')
+    r = user.run('trigger nothing')
+    expect(any('Unknown scoreboard objective' in x for x in r), f'/trigger is open to everyone ({r})')
+
+    op.run('kick CmdUser Bye')
+    try:
+        user.pump(0.6)
+    except EOFError:
+        pass
+    expect(user.kicked is not None and 'Bye' in user.kicked, f'/kick disconnects with the reason ({user.kicked})')
+
+    r = op.run('list')
+    expect(any('There are 1 of a max of' in x and 'CmdOp' in x for x in r), f'/list ({r})')
+
+if __name__ == '__main__':
+    main()
