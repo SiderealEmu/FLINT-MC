@@ -65,6 +65,15 @@ public class Validate {
                                 if (r.isError()) { bad++; System.out.println("FAIL " + id + " item " + t + ": " + r.error().get().message()); }
                                 else { ok++; System.out.println(id + " at " + c.getIntOr("x", 0) + "," + c.getIntOr("y", 0) + "," + c.getIntOr("z", 0) + " slot " + r.getOrThrow().slot() + " " + r.getOrThrow().stack()); }
                             }
+                            if (c.contains("RecipesUsed")) {
+                                var codec = com.mojang.serialization.Codec.unboundedMap(net.minecraft.world.item.crafting.Recipe.KEY_CODEC, com.mojang.serialization.Codec.INT);
+                                var r = codec.parse(ops, c.get("RecipesUsed"));
+                                if (r.isError()) { bad++; System.out.println("FAIL " + id + " RecipesUsed: " + r.error().get().message()); }
+                                else { ok++; System.out.println(id + " RecipesUsed " + r.getOrThrow()); }
+                            }
+                            for (String k : new String[]{"cooking_time_spent", "cooking_total_time", "lit_time_remaining", "lit_total_time", "BrewTime", "Fuel", "total_brew_time", "total_fuel"}) {
+                                if (c.contains(k)) System.out.println(id + " " + k + "=" + c.getIntOr(k, -1));
+                            }
                             if (c.contains("CustomName")) {
                                 var r = net.minecraft.network.chat.ComponentSerialization.CODEC.parse(ops, c.get("CustomName"));
                                 if (r.isError()) { bad++; System.out.println("FAIL " + id + " name: " + r.error().get().message()); } else ok++;

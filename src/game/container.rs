@@ -1,11 +1,32 @@
-//! Block inventories: chests, barrels, shulker boxes, dispensers, droppers and hoppers.
+//! Block inventories: chests, barrels, shulker boxes, dispensers, droppers, hoppers,
+//! furnaces and brewing stands.
 //!
 //! A block's items live in its block entity (vanilla's `Items` list). While a screen is open
-//! on the block the simulation keeps a live copy here; changes are written back to the
-//! world every second and when the last viewer closes the screen.
+//! on the block, or while the block works on its own (a lit furnace, a hopper), the
+//! simulation keeps a live copy here; changes are written back to the world every second
+//! and when the copy is let go.
 
 use super::item::ItemStack;
+use super::machine::Machine;
 use crate::nbt::{Compound, Tag};
+
+/// Slots of a block entity type's inventory.
+pub fn size_of(ty: &str) -> usize {
+    match ty {
+        "dispenser" | "dropper" | "crafter" => 9,
+        "hopper" | "brewing_stand" => 5,
+        "furnace" | "blast_furnace" | "smoker" => 3,
+        "campfire" => 4,
+        "chiseled_bookshelf" => 6,
+        "decorated_pot" => 1,
+        _ => 27,
+    }
+}
+
+/// Block entity types that work every tick while their chunk is near a player.
+pub fn ticks(ty: &str) -> bool {
+    matches!(ty, "furnace" | "blast_furnace" | "smoker" | "brewing_stand")
+}
 
 pub struct BlockInv {
     pub items: Vec<ItemStack>,
@@ -17,17 +38,25 @@ pub struct BlockInv {
     pub saved: u32,
     /// The block entity's other saved fields (CustomName, Lock, LootTable...), kept as is.
     pub rest: Compound,
+    /// A furnace's or brewing stand's working state.
+    pub machine: Option<Machine>,
+    /// The machine state changed since it was last written to the world.
+    pub machine_dirty: bool,
 }
 
 impl BlockInv {
     /// From a block entity's saved data (None: a new, empty container).
-    pub fn load(be: Option<Compound>, ty: &'static str, size: usize) -> BlockInv {
+    pub fn load(be: Option<Compound>, ty: &'static str) -> BlockInv {
         let mut rest = be.unwrap_or_default();
-        let items = read_items(rest.list("Items"), size);
+        let items = read_items(rest.list("Items"), size_of(ty));
         for k in ["Items", "id", "x", "y", "z", "keepPacked"] {
             rest.remove(k);
         }
-        BlockInv { items, ty, version: 0, saved: 0, rest }
+        let mut machine = Machine::load(ty, &mut rest);
+        if let Some(m) = &mut machine {
+            m.loaded(&items);
+        }
+        BlockInv { items, ty, version: 0, saved: 0, rest, machine, machine_dirty: false }
     }
 
     /// The block entity as saved (without id and position, which the world adds).
@@ -36,7 +65,15 @@ impl BlockInv {
         if self.items.iter().any(|s| !s.is_empty()) {
             c.insert("Items", write_items(&self.items));
         }
+        if let Some(m) = &self.machine {
+            m.save(&mut c);
+        }
         c
+    }
+
+    /// Whether the world's copy is out of date.
+    pub fn unsaved(&self) -> bool {
+        self.version != self.saved || self.machine_dirty
     }
 
     /// The custom name given with a named item (an anvil-renamed chest), if any.
@@ -119,7 +156,7 @@ mod tests {
         let mut be = Compound::new();
         be.insert("Items", write_items(&items));
         be.insert("CustomName", Tag::String("Loot".into()));
-        let inv = BlockInv::load(Some(be), "chest", 27);
+        let inv = BlockInv::load(Some(be), "chest");
         assert_eq!(inv.items, items);
         assert!(inv.custom_name().is_some());
         let back = inv.to_nbt();

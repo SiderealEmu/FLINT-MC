@@ -115,6 +115,12 @@ pub struct Recipes {
     /// Stonecutter recipes in the order the screen lists them.
     pub stonecutter: Vec<u16>,
     pub remainders: HashMap<u16, ItemStack>,
+    /// Brewing recipes in lookup order.
+    pub brewing: Vec<u16>,
+    /// Items a brewing stand takes as a reagent (`RecipePropertySet.BREWING_REAGENTS`), sorted.
+    pub brewing_reagents: Vec<u16>,
+    /// Items brewing recipes take as their bottle (`RecipePropertySet.BREWING_INPUTS`), sorted.
+    pub brewing_inputs: Vec<u16>,
 }
 
 fn item_set(name: &str) -> Vec<u16> {
@@ -323,7 +329,32 @@ pub fn recipes() -> &'static Recipes {
                 }
             }
         }
-        Recipes { list, by_key, crafting, displays, displays_of, update_recipes: root.byte_array("update_recipes").unwrap_or(&[]).into(), stonecutter, remainders }
+        let brewing: Vec<u16> = (0..list.len() as u16).filter(|&i| matches!(list[i as usize].kind, Kind::Brewing { .. })).collect();
+        let mut brewing_reagents = Vec::new();
+        let mut brewing_inputs = Vec::new();
+        for &i in &brewing {
+            if let Kind::Brewing { input, reagent, .. } = &list[i as usize].kind {
+                brewing_inputs.push(*input);
+                brewing_reagents.extend_from_slice(reagent.items());
+            }
+        }
+        for v in [&mut brewing_reagents, &mut brewing_inputs] {
+            v.sort_unstable();
+            v.dedup();
+        }
+        Recipes {
+            list,
+            by_key,
+            crafting,
+            displays,
+            displays_of,
+            update_recipes: root.byte_array("update_recipes").unwrap_or(&[]).into(),
+            stonecutter,
+            remainders,
+            brewing,
+            brewing_reagents,
+            brewing_inputs,
+        }
     })
 }
 

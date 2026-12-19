@@ -190,6 +190,35 @@ def block_set(b):
         return f'BlockSet::Tag({block_tag_id[strip(b[1:])]})'
     return f'BlockSet::Blocks(&[{block_index[strip(b)]}])'
 
+def provider(kind, ref, fast):
+    """Evaluates a context_int_provider / context_float_provider (the cooking ones) for a furnace
+    (fast=False) or a smoker / blast furnace (fast=True, the `block/fast_cooking` predicate)."""
+    if isinstance(ref, str):
+        return provider(kind, json.load(open(f'{DATA}/{kind}/{strip(ref)}.json')), fast)
+    if isinstance(ref, (int, float)):
+        return ref
+    t = strip(ref['type'])
+    if t == 'div':
+        return provider(kind, ref['left'], fast) // provider(kind, ref['right'], fast)
+    if t == 'conditional':
+        assert ref['condition'] == 'minecraft:block/fast_cooking', ref
+        return provider(kind, ref['on_true' if fast else 'on_false'], fast)
+    raise ValueError(f'unknown provider {ref}')
+
+def fuel_of(c):
+    f = c.get('minecraft:cooking_fuel')
+    if not f:
+        return '[0, 0]', '[1.0, 1.0]'
+    t = [provider('context_int_provider', f['burn_time'], x) for x in (False, True)]
+    v = [provider('context_float_provider', f.get('speed_multiplier', 1.0), x) for x in (False, True)]
+    return f'[{t[0]}, {t[1]}]', f'[{f32(v[0])}, {f32(v[1])}]'
+
+def brew_fuel_of(c):
+    f = c.get('minecraft:brewing_fuel')
+    if not f:
+        return '0', '1.0'
+    return str(provider('context_int_provider', f['uses'], False)), f32(provider('context_float_provider', f.get('speed_multiplier', 1.0), False))
+
 missing_bedrock = []
 rows = []
 for key, v in items_reg:
@@ -227,6 +256,8 @@ for key, v in items_reg:
         bid, bmeta = key, 0
     if bid not in bedrock_ids:
         missing_bedrock.append(name); bid, bmeta = 'minecraft:info_update', 0
+    fuel, fuel_speed = fuel_of(c)
+    brew_uses, brew_speed = brew_fuel_of(c)
     rows.append(
         f"    ItemInfo {{ name: {rs(name)}, class: {rs(fct['class'])}, max_stack: {c.get('minecraft:max_stack_size', 64)}, "
         f"max_damage: {c.get('minecraft:max_damage', 0)}, block: {fct['block'] if fct['block'] >= 0 else 'NONE'}, "
@@ -242,6 +273,7 @@ for key, v in items_reg:
         f"fire_resistant: {'true' if c.get('minecraft:damage_resistant', {}).get('types') == '#minecraft:is_fire' else 'false'}, "
         f"weapon_damage: {c['minecraft:weapon'].get('item_damage_per_attack', 1) if 'minecraft:weapon' in c else 0}, "
         f"blocks_attacks: {'true' if 'minecraft:blocks_attacks' in c else 'false'}, "
+        f"fuel: {fuel}, fuel_speed: {fuel_speed}, brew_uses: {brew_uses}, brew_speed: {brew_speed}, "
         f"bedrock_id: {bedrock_ids[bid]}, bedrock_meta: {bmeta}, "
         f"bedrock_block: {'true' if g and g.get('is_block') else 'false'} }},")
 with open(os.path.join(ROOT, 'src/data/items_gen.rs'), 'w') as f:
@@ -251,6 +283,10 @@ with open(os.path.join(ROOT, 'src/data/items_gen.rs'), 'w') as f:
     comps = sorted(reg['minecraft:data_component_type']['entries'].items(), key=lambda kv: kv[1]['protocol_id'])
     f.write('\n/// Data component types, indexed by network id.\n')
     f.write('pub static COMPONENT_TYPES: &[&str] = &[' + ','.join(rs(strip(k)) for k, _ in comps) + '];\n')
+    for regname, const, what in (('minecraft:potion', 'POTION_TYPES', 'Potions'), ('minecraft:mob_effect', 'MOB_EFFECTS', 'Mob effects')):
+        es = sorted(reg[regname]['entries'].items(), key=lambda kv: kv[1]['protocol_id'])
+        f.write(f'\n/// {what}, indexed by network id.\n')
+        f.write(f'pub static {const}: &[&str] = &[' + ','.join(rs(strip(k)) for k, _ in es) + '];\n')
     ents = sorted(reg['minecraft:entity_type']['entries'].items(), key=lambda kv: kv[1]['protocol_id'])
     f.write('\n/// Entity types, indexed by network id.\n')
     f.write('pub static ENTITY_TYPES: &[&str] = &[' + ','.join(rs(strip(k)) for k, _ in ents) + '];\n')

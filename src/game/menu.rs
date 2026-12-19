@@ -5,6 +5,7 @@
 
 use super::inventory::{self, Drops, Inventory, ReqSlot, StackAction, CRAFT, FEET, HEAD, MAIN_END, OFFHAND, RESULT};
 use super::item::ItemStack;
+use super::machine;
 use super::recipe::{self, recipes};
 use crate::data::items::slot;
 
@@ -30,6 +31,16 @@ pub enum Rule {
     CraftResult,
     /// A shulker box slot: anything but another shulker box.
     NoShulker,
+    /// A furnace's fuel slot: fuel, or one empty bucket (for a wet sponge).
+    FurnaceFuel,
+    /// A furnace's output: nothing may be placed; taking hands out the experience.
+    FurnaceResult,
+    /// A brewing stand's bottle slot (one bottle each).
+    Potion,
+    /// A brewing stand's reagent slot.
+    BrewIngredient,
+    /// A brewing stand's fuel slot (blaze powder).
+    BrewFuel,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -52,6 +63,10 @@ pub enum MenuKind {
     Dispenser,
     Dropper,
     Hopper,
+    Furnace,
+    BlastFurnace,
+    Smoker,
+    BrewingStand,
 }
 
 /// Where a container screen's items are kept.
@@ -76,6 +91,10 @@ pub fn screen_of(block: &str) -> Option<MenuKind> {
         "dispenser" => MenuKind::Dispenser,
         "dropper" => MenuKind::Dropper,
         "hopper" => MenuKind::Hopper,
+        "furnace" => MenuKind::Furnace,
+        "blast_furnace" => MenuKind::BlastFurnace,
+        "smoker" => MenuKind::Smoker,
+        "brewing_stand" => MenuKind::BrewingStand,
         _ => return None,
     })
 }
@@ -91,6 +110,10 @@ impl MenuKind {
             MenuKind::ShulkerBox => 21,
             MenuKind::Dispenser | MenuKind::Dropper => 6,
             MenuKind::Hopper => 17,
+            MenuKind::Furnace => 15,
+            MenuKind::BlastFurnace => 11,
+            MenuKind::Smoker => 23,
+            MenuKind::BrewingStand => 12,
         })
     }
 
@@ -102,15 +125,34 @@ impl MenuKind {
             MenuKind::Chest(rows) => rows as usize * 9,
             MenuKind::Barrel | MenuKind::EnderChest | MenuKind::ShulkerBox => 27,
             MenuKind::Dispenser | MenuKind::Dropper => 9,
-            MenuKind::Hopper => 5,
+            MenuKind::Hopper | MenuKind::BrewingStand => 5,
+            MenuKind::Furnace | MenuKind::BlastFurnace | MenuKind::Smoker => 3,
         }
+    }
+
+    /// Screens with progress bars (Java data slots): furnaces and brewing stands.
+    pub fn has_data(self) -> bool {
+        matches!(self, MenuKind::Furnace | MenuKind::BlastFurnace | MenuKind::Smoker | MenuKind::BrewingStand)
+    }
+
+    /// Furnace screens.
+    pub fn is_furnace(self) -> bool {
+        matches!(self, MenuKind::Furnace | MenuKind::BlastFurnace | MenuKind::Smoker)
     }
 
     /// Size of one block's inventory for a storage screen (None for other screens).
     pub fn block_size(self) -> Option<usize> {
         match self {
             MenuKind::Chest(_) => Some(27),
-            MenuKind::Barrel | MenuKind::ShulkerBox | MenuKind::Dispenser | MenuKind::Dropper | MenuKind::Hopper => Some(self.own_count()),
+            MenuKind::Barrel
+            | MenuKind::ShulkerBox
+            | MenuKind::Dispenser
+            | MenuKind::Dropper
+            | MenuKind::Hopper
+            | MenuKind::Furnace
+            | MenuKind::BlastFurnace
+            | MenuKind::Smoker
+            | MenuKind::BrewingStand => Some(self.own_count()),
             _ => None,
         }
     }
@@ -133,6 +175,10 @@ impl MenuKind {
             MenuKind::Dispenser => "container.dispenser",
             MenuKind::Dropper => "container.dropper",
             MenuKind::Hopper => "container.hopper",
+            MenuKind::Furnace => "container.furnace",
+            MenuKind::BlastFurnace => "container.blast_furnace",
+            MenuKind::Smoker => "container.smoker",
+            MenuKind::BrewingStand => "container.brewing",
         }
     }
 }
@@ -163,6 +209,8 @@ pub struct Menu {
     pub sources: Vec<Store>,
     /// The source versions the client was last told about (skips unchanged containers).
     pub seen: Vec<u32>,
+    /// The progress-bar values the client was last told (furnaces, brewing stands).
+    pub data_sent: [i32; 4],
     drag: Drag,
 }
 
@@ -174,14 +222,30 @@ fn player_slots(v: &mut Vec<Slot>) {
 impl Menu {
     fn new(kind: MenuKind, window: u8, slots: Vec<Slot>, own: usize) -> Menu {
         let n = slots.len();
-        Menu { kind, window, slots, own: vec![ItemStack::EMPTY; own], block: None, sent: vec![ItemStack::EMPTY; n], sources: Vec::new(), seen: Vec::new(), drag: Drag::default() }
+        Menu {
+            kind,
+            window,
+            slots,
+            own: vec![ItemStack::EMPTY; own],
+            block: None,
+            sent: vec![ItemStack::EMPTY; n],
+            sources: Vec::new(),
+            seen: Vec::new(),
+            data_sent: [i32::MIN; 4],
+            drag: Drag::default(),
+        }
     }
 
     /// A storage screen (chest, barrel, ender chest, shulker box, dispenser, dropper,
     /// hopper) over the given sources.
     pub fn storage(kind: MenuKind, window: u8, block: [i32; 3], sources: Vec<Store>) -> Menu {
-        let rule = if kind == MenuKind::ShulkerBox { Rule::NoShulker } else { Rule::Any };
-        let mut v: Vec<Slot> = (0..kind.own_count()).map(|i| Slot { at: At::Cont(i), rule }).collect();
+        let rule = |i: usize| match kind {
+            MenuKind::ShulkerBox => Rule::NoShulker,
+            MenuKind::Furnace | MenuKind::BlastFurnace | MenuKind::Smoker => [Rule::Any, Rule::FurnaceFuel, Rule::FurnaceResult][i],
+            MenuKind::BrewingStand => [Rule::Potion, Rule::Potion, Rule::Potion, Rule::BrewIngredient, Rule::BrewFuel][i],
+            _ => Rule::Any,
+        };
+        let mut v: Vec<Slot> = (0..kind.own_count()).map(|i| Slot { at: At::Cont(i), rule: rule(i) }).collect();
         player_slots(&mut v);
         let mut m = Menu::new(kind, window, v, 0);
         m.block = Some(block);
@@ -356,6 +420,8 @@ pub struct View<'a> {
     pub cont: &'a mut [ItemStack],
     pub menu: &'a mut Menu,
     pub creative: bool,
+    /// Set when the player took a furnace's output (the furnace hands out its experience).
+    pub took_output: bool,
 }
 
 impl View<'_> {
@@ -419,6 +485,11 @@ impl View<'_> {
             Rule::Armor(k) => s.info().equip_slot == k,
             Rule::CraftResult => false,
             Rule::NoShulker => fits_in_shulker(s),
+            Rule::FurnaceFuel => machine::is_fuel(s) || s.info().name == "bucket",
+            Rule::FurnaceResult => false,
+            Rule::Potion => machine::is_potion_input(s),
+            Rule::BrewIngredient => machine::is_reagent(s),
+            Rule::BrewFuel => machine::is_brewing_fuel(s),
         }
     }
 
@@ -435,7 +506,8 @@ impl View<'_> {
     /// `Slot.getMaxStackSize(stack)`.
     fn max_size(&self, i: usize, s: &ItemStack) -> u8 {
         let slot_max = match self.rule(i) {
-            Rule::Armor(_) => 1,
+            Rule::Armor(_) | Rule::Potion => 1,
+            Rule::FurnaceFuel if s.info().name == "bucket" => 1,
             _ => 99,
         };
         slot_max.min(s.max_stack())
@@ -467,8 +539,10 @@ impl View<'_> {
 
     /// `Slot.onTake`: a crafting result uses up the grid.
     fn on_take(&mut self, i: usize, drops: &mut Drops) {
-        if self.rule(i) == Rule::CraftResult {
-            self.consume_grid(drops);
+        match self.rule(i) {
+            Rule::CraftResult => self.consume_grid(drops),
+            Rule::FurnaceResult => self.took_output = true,
+            _ => {}
         }
     }
 
@@ -585,8 +659,46 @@ impl View<'_> {
     }
 
     /// Where shift-click sends a slot's item: alternatives tried in order (the next only if
-    /// the previous moved nothing), each a (start, end, backwards) range.
-    fn quick_routes(&self, i: usize, stack: &ItemStack) -> Vec<(usize, usize, bool)> {
+    /// the previous moved nothing), each a (start, end, backwards) range. With `last`, the
+    /// shift-click does not repeat after that route moved something (vanilla returns EMPTY).
+    fn quick_routes(&self, i: usize, stack: &ItemStack) -> (Vec<(usize, usize, bool)>, Option<usize>) {
+        match self.menu.kind {
+            // AbstractFurnaceMenu.quickMoveStack.
+            MenuKind::Furnace | MenuKind::BlastFurnace | MenuKind::Smoker => {
+                let station = match self.menu.kind {
+                    MenuKind::BlastFurnace => recipe::Station::Blast,
+                    MenuKind::Smoker => recipe::Station::Smoker,
+                    _ => recipe::Station::Furnace,
+                };
+                let r = match i {
+                    2 => vec![(3, 39, true)],
+                    0 | 1 => vec![(3, 39, false)],
+                    _ if recipes().cooking(station, stack).is_some() => vec![(0, 1, false)],
+                    _ if machine::is_fuel(stack) => vec![(1, 2, false)],
+                    3..=29 => vec![(30, 39, false)],
+                    30..=38 => vec![(3, 30, false)],
+                    _ => vec![],
+                };
+                (r, None)
+            }
+            // BrewingStandMenu.quickMoveStack.
+            MenuKind::BrewingStand => match i {
+                0..=4 => (vec![(5, 41, true)], None),
+                _ if machine::is_brewing_fuel(stack) => {
+                    // Fuel first; a successful move there ends the shift-click.
+                    if machine::is_reagent(stack) { (vec![(4, 5, false), (3, 4, false)], Some(0)) } else { (vec![(4, 5, false)], Some(0)) }
+                }
+                _ if machine::is_reagent(stack) => (vec![(3, 4, false)], None),
+                _ if machine::is_potion_input(stack) => (vec![(0, 3, false)], None),
+                5..=31 => (vec![(32, 41, false)], None),
+                32..=40 => (vec![(5, 32, false)], None),
+                _ => (vec![(5, 41, false)], None),
+            },
+            _ => (self.plain_routes(i, stack), None),
+        }
+    }
+
+    fn plain_routes(&self, i: usize, stack: &ItemStack) -> Vec<(usize, usize, bool)> {
         match self.menu.kind {
             MenuKind::Inventory => {
                 let eq = stack.info().equip_slot;
@@ -640,9 +752,12 @@ impl View<'_> {
             self.put(at, ItemStack::EMPTY);
         }
         let mut moved = false;
-        for (s, e, b) in self.quick_routes(i, &clicked) {
+        let mut stop = false;
+        let (routes, last) = self.quick_routes(i, &clicked);
+        for (k, (s, e, b)) in routes.into_iter().enumerate() {
             if self.move_to(&mut stack, s, e, b) {
                 moved = true;
+                stop = last == Some(k);
                 break;
             }
         }
@@ -655,6 +770,9 @@ impl View<'_> {
         }
         if !is_result {
             self.set(i, stack.clone());
+        }
+        if stop {
+            return ItemStack::EMPTY;
         }
         if stack.count == clicked.count {
             return ItemStack::EMPTY;
@@ -1217,6 +1335,9 @@ impl View<'_> {
                                 if !v.may_pickup(i) {
                                     return Err("slot does not give that item");
                                 }
+                                if v.rule(i) == Rule::FurnaceResult {
+                                    v.took_output = true;
+                                }
                             }
                         }
                         let max = v.req_max(to, &src);
@@ -1337,6 +1458,7 @@ impl View<'_> {
                 Ok((changed, drops))
             }
             Err(e) => {
+                self.took_output = false;
                 (self.inv.slots, self.inv.cursor, self.inv.state_id, self.inv.dirty, self.inv.cursor_dirty) = saved;
                 self.cont.clone_from_slice(&saved_cont);
                 self.menu.own = saved_own;
@@ -1428,7 +1550,7 @@ mod tests {
         let mut cont = vec![ItemStack::EMPTY; 54];
         let mut menu = Menu::storage(MenuKind::Chest(6), 1, [0, 0, 0], vec![Store::Block([0, 0, 0]), Store::Block([1, 0, 0])]);
         assert_eq!(menu.slots.len(), 90);
-        let mut v = View { inv: &mut inv, cont: &mut cont, menu: &mut menu, creative: false };
+        let mut v = View { inv: &mut inv, cont: &mut cont, menu: &mut menu, creative: false, took_output: false };
         v.inv.set(0, stack("cobblestone", 64));
         v.inv.set(1, stack("cobblestone", 10));
         // Shift-click from the hotbar (screen slot 54 + 27) fills the chest from its start.
@@ -1448,7 +1570,7 @@ mod tests {
         let mut inv = Inventory::default();
         let mut cont = vec![ItemStack::EMPTY; 27];
         let mut menu = Menu::storage(MenuKind::ShulkerBox, 2, [0, 0, 0], vec![Store::Block([0, 0, 0])]);
-        let mut v = View { inv: &mut inv, cont: &mut cont, menu: &mut menu, creative: false };
+        let mut v = View { inv: &mut inv, cont: &mut cont, menu: &mut menu, creative: false, took_output: false };
         v.inv.set(0, stack("red_shulker_box", 1));
         v.inv.set(1, stack("dirt", 1));
         v.click(54, 0, mode::QUICK_MOVE);
@@ -1467,7 +1589,7 @@ mod tests {
     fn inventory_clicks() {
         let mut inv = Inventory::default();
         let mut menu = Menu::inventory();
-        let mut v = View { inv: &mut inv, cont: &mut [], menu: &mut menu, creative: false };
+        let mut v = View { inv: &mut inv, cont: &mut [], menu: &mut menu, creative: false, took_output: false };
         assert!(v.inv.add(stack("dirt", 70)).is_empty());
         assert_eq!((v.inv.slots[0].count, v.inv.slots[1].count), (64, 6));
         // Right-click picks up half (rounded up), left-click on an empty slot puts it down.
@@ -1505,7 +1627,7 @@ mod tests {
     fn crafting_in_the_inventory_and_at_a_table() {
         let mut inv = Inventory::default();
         let mut menu = Menu::inventory();
-        let mut v = View { inv: &mut inv, cont: &mut [], menu: &mut menu, creative: false };
+        let mut v = View { inv: &mut inv, cont: &mut [], menu: &mut menu, creative: false, took_output: false };
         v.inv.add(stack("oak_log", 3));
         // Put the logs in the 2×2 grid: four planks appear in the result.
         v.click(36, 0, mode::PICKUP);
@@ -1518,7 +1640,7 @@ mod tests {
         assert!(v.inv.slots[CRAFT].is_empty() && v.inv.slots[RESULT].is_empty());
         // A crafting table: sticks from two planks, taking the result by clicking.
         let mut table = Menu::crafting(1, [0, 0, 0]);
-        let mut v = View { inv: &mut inv, cont: &mut [], menu: &mut table, creative: false };
+        let mut v = View { inv: &mut inv, cont: &mut [], menu: &mut table, creative: false, took_output: false };
         let p = (0..36).find(|&i| v.inv.slots[i].id == item_id("oak_planks").unwrap()).unwrap();
         let js = v.menu.slot_of_inv(p).unwrap() as i16;
         v.click(js, 0, mode::PICKUP); // pick up the planks
@@ -1541,7 +1663,7 @@ mod tests {
     fn bedrock_crafting_request() {
         let mut inv = Inventory::default();
         let mut menu = Menu::inventory();
-        let mut v = View { inv: &mut inv, cont: &mut [], menu: &mut menu, creative: false };
+        let mut v = View { inv: &mut inv, cont: &mut [], menu: &mut menu, creative: false, took_output: false };
         v.inv.add(stack("oak_log", 2));
         let planks = recipes().by_key["minecraft:oak_planks"];
         // Log into the grid, craft twice: consume 2, get 8 planks into slot 5.

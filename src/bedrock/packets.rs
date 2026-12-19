@@ -42,6 +42,7 @@ pub const BLOCK_ACTOR_DATA: u32 = 56;
 pub const LEVEL_SOUND_EVENT: u32 = 123;
 pub const PLAYER_HOT_BAR: u32 = 48;
 pub const INVENTORY_CONTENT: u32 = 49;
+pub const CONTAINER_SET_DATA: u32 = 51;
 pub const INVENTORY_SLOT: u32 = 50;
 pub const ANIMATE: u32 = 44;
 pub const LEVEL_CHUNK: u32 = 58;
@@ -84,6 +85,14 @@ pub const INPUT_FLAG_COUNT: u32 = 66;
 
 /// Container slot types (`ContainerSlotType`) named by item stack requests.
 pub const SLOT_ARMOR: u8 = 6;
+pub const SLOT_BREWING_INPUT: u8 = 9;
+pub const SLOT_BREWING_RESULT: u8 = 10;
+pub const SLOT_BREWING_FUEL: u8 = 11;
+pub const SLOT_FURNACE_FUEL: u8 = 24;
+pub const SLOT_FURNACE_INGREDIENT: u8 = 25;
+pub const SLOT_FURNACE_RESULT: u8 = 26;
+pub const SLOT_BLAST_FURNACE_INGREDIENT: u8 = 45;
+pub const SLOT_SMOKER_INGREDIENT: u8 = 46;
 pub const SLOT_LEVEL_ENTITY: u8 = 7;
 pub const SLOT_SHULKER_BOX: u8 = 30;
 pub const SLOT_BARREL: u8 = 58;

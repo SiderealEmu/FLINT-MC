@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-pub use super::items_gen::{COMPONENT_TYPES, ENTITY_TYPES, ITEMS};
+pub use super::items_gen::{COMPONENT_TYPES, ENTITY_TYPES, ITEMS, MOB_EFFECTS, POTION_TYPES};
 
 /// Java entity type id by name.
 pub fn entity_type(name: &str) -> i32 {
@@ -113,6 +113,13 @@ pub struct ItemInfo {
     pub weapon_damage: u8,
     /// Shields: can block attacks while used.
     pub blocks_attacks: bool,
+    /// `cooking_fuel` burn ticks in a furnace and in a smoker or blast furnace (0: not a fuel).
+    pub fuel: [u16; 2],
+    /// `cooking_fuel` speed multiplier in a furnace and in a smoker or blast furnace.
+    pub fuel_speed: [f32; 2],
+    /// `brewing_fuel` uses (0: not a brewing fuel) and speed multiplier.
+    pub brew_uses: u8,
+    pub brew_speed: f32,
     pub bedrock_id: i16,
     pub bedrock_meta: u16,
     /// Bedrock treats the item as its block (the item stack carries the block's runtime id).

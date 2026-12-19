@@ -1,0 +1,498 @@
+//! Block entities that work on their own every tick: furnaces (and smokers and blast
+//! furnaces) and brewing stands. Ported from vanilla 26.4.1 `AbstractFurnaceBlockEntity` and
+//! `BrewingStandBlockEntity`: same fields, same saved names, same order of steps.
+//!
+//! The state lives next to the block's items in its `BlockInv`. `tick` advances it by one
+//! game tick and reports what the world has to do (a lit furnace block, an item to drop, a
+//! brewing sound); the simulation applies that.
+
+use super::item::ItemStack;
+use super::recipe::{recipes, Kind, Station};
+use crate::data::items::{self, tags};
+use crate::nbt::{Compound, Tag};
+
+/// Vanilla `Container.MAX_STACK`: what a block container slot holds at most.
+const MAX_STACK: u8 = 99;
+
+#[derive(Clone, Debug)]
+pub enum Machine {
+    Furnace(Furnace),
+    Brewing(Brewing),
+}
+
+#[derive(Clone, Debug)]
+pub struct Furnace {
+    pub station: Station,
+    pub lit_remaining: i32,
+    pub lit_total: i32,
+    pub cook_timer: i32,
+    pub cook_total: i32,
+    pub speed: f32,
+    /// Recipes cooked since a player last took the output (experience to hand out), in
+    /// vanilla's `RecipesUsed` form: recipe key and count.
+    pub recipes_used: Vec<(String, i32)>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Brewing {
+    pub brew_time: i32,
+    pub total_brew_time: i32,
+    pub fuel: i32,
+    pub total_fuel: i32,
+    pub speed: f32,
+    /// The reagent being brewed (vanilla `ingredient`), while brewing.
+    pub ingredient: u16,
+    /// Which bottle slots were filled last tick (the block shows them).
+    pub bottles: Option<[bool; 3]>,
+}
+
+/// What a tick asks of the world.
+#[derive(Default)]
+pub struct TickOut {
+    /// Items or saved state changed (vanilla `setChanged`).
+    pub changed: bool,
+    /// The furnace went out or lit up.
+    pub lit: Option<bool>,
+    /// Items to drop at the block (crafting remainders that did not fit).
+    pub drops: Vec<ItemStack>,
+    /// A brew finished (level event 1035).
+    pub brewed: bool,
+    /// The bottle slots shown on the block changed.
+    pub bottles: Option<[bool; 3]>,
+}
+
+impl Machine {
+    /// The machine kept by a block entity of this type, read from its saved data.
+    pub fn load(ty: &str, be: &mut Compound) -> Option<Machine> {
+        let int = |be: &mut Compound, k: &str, d: i32| be.remove(k).and_then(|t| t.as_i64()).map_or(d, |v| v as i32);
+        let float = |be: &mut Compound, k: &str, d: f32| be.remove(k).and_then(|t| t.as_f64()).map_or(d, |v| v as f32);
+        let station = match ty {
+            "furnace" => Some(Station::Furnace),
+            "blast_furnace" => Some(Station::Blast),
+            "smoker" => Some(Station::Smoker),
+            _ => None,
+        };
+        if let Some(station) = station {
+            let recipes_used = match be.remove("RecipesUsed") {
+                Some(Tag::Compound(c)) => c.0.iter().filter_map(|(k, v)| Some((k.clone(), v.as_i64()? as i32))).collect(),
+                _ => Vec::new(),
+            };
+            return Some(Machine::Furnace(Furnace {
+                station,
+                cook_timer: int(be, "cooking_time_spent", 0),
+                cook_total: int(be, "cooking_total_time", 0),
+                lit_remaining: int(be, "lit_time_remaining", 0),
+                lit_total: int(be, "lit_total_time", 0),
+                speed: float(be, "speed_multiplier", 1.0),
+                recipes_used,
+            }));
+        }
+        if ty == "brewing_stand" {
+            return Some(Machine::Brewing(Brewing {
+                brew_time: int(be, "BrewTime", 0),
+                total_brew_time: int(be, "total_brew_time", 400),
+                fuel: int(be, "Fuel", 0),
+                total_fuel: int(be, "total_fuel", 20),
+                speed: float(be, "speed_multiplier", 1.0),
+                ingredient: 0,
+                bottles: None,
+            }));
+        }
+        None
+    }
+
+    /// Called after loading, with the items: a brewing stand that was brewing remembers its
+    /// reagent (vanilla sets it from the ingredient slot).
+    pub fn loaded(&mut self, items: &[ItemStack]) {
+        if let Machine::Brewing(b) = self {
+            if b.brew_time > 0 {
+                b.ingredient = items.get(3).map_or(0, |s| s.id);
+            }
+        }
+    }
+
+    pub fn save(&self, c: &mut Compound) {
+        match self {
+            Machine::Furnace(f) => {
+                c.insert("cooking_time_spent", Tag::Int(f.cook_timer));
+                c.insert("cooking_total_time", Tag::Int(f.cook_total));
+                c.insert("lit_time_remaining", Tag::Int(f.lit_remaining));
+                c.insert("lit_total_time", Tag::Int(f.lit_total));
+                c.insert("speed_multiplier", Tag::Float(f.speed));
+                let mut used = Compound::new();
+                for (k, n) in &f.recipes_used {
+                    used.insert(k.clone(), Tag::Int(*n));
+                }
+                c.insert("RecipesUsed", Tag::Compound(used));
+            }
+            Machine::Brewing(b) => {
+                c.insert("BrewTime", Tag::Int(b.brew_time));
+                c.insert("total_brew_time", Tag::Int(b.total_brew_time));
+                c.insert("Fuel", Tag::Int(b.fuel));
+                c.insert("total_fuel", Tag::Int(b.total_fuel));
+                c.insert("speed_multiplier", Tag::Float(b.speed));
+            }
+        }
+    }
+
+    /// The screen's data slots in Java order (`ContainerData`).
+    pub fn data(&self) -> [i32; 4] {
+        match self {
+            Machine::Furnace(f) => [f.lit_remaining, f.lit_total, f.cook_timer, f.cook_total],
+            Machine::Brewing(b) => [b.brew_time, b.fuel, b.total_brew_time, b.total_fuel],
+        }
+    }
+
+    /// A slot's item was replaced (vanilla `setItem`): a furnace given a different input
+    /// starts cooking it from zero.
+    pub fn slot_set(&mut self, slot: usize, old: &ItemStack, new: &ItemStack) {
+        if let Machine::Furnace(f) = self {
+            if slot == 0 && !new.is_empty() && !old.stacks_with(new) {
+                f.cook_total = f.total_cook_time(new);
+                f.cook_timer = 0;
+            }
+        }
+    }
+
+    pub fn tick(&mut self, items: &mut [ItemStack]) -> TickOut {
+        match self {
+            Machine::Furnace(f) => f.tick(items),
+            Machine::Brewing(b) => b.tick(items),
+        }
+    }
+}
+
+/// The crafting remainder of an item (a lava bucket leaves a bucket).
+fn remainder(id: u16) -> Option<ItemStack> {
+    recipes().remainders.get(&id).cloned()
+}
+
+impl Furnace {
+    fn fast(&self) -> usize {
+        // The `block/fast_cooking` predicate: smokers and blast furnaces.
+        (self.station != Station::Furnace) as usize
+    }
+
+    /// The cooking recipe for an input: (recipe index, result, cooking time).
+    fn recipe(&self, input: &ItemStack) -> Option<(u16, ItemStack, i32)> {
+        let r = recipes().cooking(self.station, input)?;
+        match &recipes().get(r).kind {
+            Kind::Cooking { result, time, .. } => Some((r, result.clone(), *time as i32)),
+            _ => None,
+        }
+    }
+
+    fn scaled(&self, time: i32) -> i32 {
+        if self.speed > 0.0 { (time as f32 / self.speed).ceil() as i32 } else { time }
+    }
+
+    /// `getTotalCookTime` for whatever is in the input slot (200 when nothing cooks it).
+    fn total_cook_time(&self, input: &ItemStack) -> i32 {
+        self.recipe(input).map_or(200, |(_, _, t)| self.scaled(t))
+    }
+
+    /// Vanilla `AbstractFurnaceBlockEntity.serverTick`.
+    fn tick(&mut self, items: &mut [ItemStack]) -> TickOut {
+        let mut out = TickOut::default();
+        let was_lit = self.lit_remaining > 0;
+        let mut is_lit = false;
+        if was_lit {
+            self.lit_remaining -= 1;
+            is_lit = self.lit_remaining > 0;
+        }
+        let has_fuel = !items[1].is_empty();
+        let has_ingredient = !items[0].is_empty();
+        if is_lit || (has_fuel && has_ingredient) {
+            if has_ingredient {
+                if let Some((r, result, time)) = self.recipe(&items[0]) {
+                    if !result.is_empty() && can_burn(&items[2], &result) {
+                        if !is_lit {
+                            let fuel = &items[1];
+                            let lit = if fuel.is_empty() { 0 } else { fuel.info().fuel[self.fast()] as i32 };
+                            self.lit_remaining = lit;
+                            self.lit_total = lit;
+                            self.speed = if fuel.is_empty() { 1.0 } else { fuel.info().fuel_speed[self.fast()] };
+                            if self.cook_total > 0 && self.cook_timer < self.cook_total {
+                                let ratio = self.cook_timer as f32 / self.cook_total as f32;
+                                self.cook_total = self.scaled(time);
+                                self.cook_timer = (ratio * self.cook_total as f32).ceil() as i32;
+                            }
+                            if lit > 0 {
+                                consume_fuel(items, 1, &mut out.drops);
+                                is_lit = true;
+                                out.changed = true;
+                            }
+                        }
+                        if is_lit {
+                            self.cook_timer += 1;
+                            if self.cook_timer >= self.cook_total {
+                                self.cook_timer = 0;
+                                self.cook_total = self.scaled(time);
+                                burn(items, &result);
+                                self.recipe_used(r);
+                                out.changed = true;
+                            }
+                        } else {
+                            self.cook_timer = 0;
+                        }
+                    } else {
+                        self.cook_timer = 0;
+                    }
+                }
+            } else {
+                self.cook_timer = 0;
+            }
+        } else if self.cook_timer > 0 {
+            self.cook_timer = (self.cook_timer - 2).clamp(0, self.cook_total.max(0));
+        }
+        if was_lit != is_lit {
+            out.changed = true;
+            out.lit = Some(is_lit);
+        }
+        out
+    }
+
+    fn recipe_used(&mut self, r: u16) {
+        let key = &recipes().get(r).key;
+        match self.recipes_used.iter_mut().find(|(k, _)| k == key) {
+            Some((_, n)) => *n += 1,
+            None => self.recipes_used.push((key.clone(), 1)),
+        }
+    }
+
+    /// Experience for everything cooked since the output was last taken, and the recipes
+    /// to teach (vanilla `getRecipesToAwardAndPopExperience`); clears the record.
+    pub fn take_experience(&mut self) -> (i32, Vec<u16>) {
+        let mut xp = 0;
+        let mut learned = Vec::new();
+        for (key, n) in std::mem::take(&mut self.recipes_used) {
+            let Some(&r) = recipes().by_key.get(&key) else { continue };
+            learned.push(r);
+            if let Kind::Cooking { xp: per, .. } = recipes().get(r).kind {
+                let total = n as f32 * per;
+                let mut whole = total.floor() as i32;
+                let frac = total - total.floor();
+                if frac != 0.0 && fastrand::f32() < frac {
+                    whole += 1;
+                }
+                xp += whole;
+            }
+        }
+        (xp, learned)
+    }
+}
+
+/// `canBurn`: the result fits in the output slot.
+fn can_burn(output: &ItemStack, result: &ItemStack) -> bool {
+    if output.is_empty() {
+        return true;
+    }
+    if !output.stacks_with(result) {
+        return false;
+    }
+    output.count as u16 + result.count as u16 <= MAX_STACK.min(result.max_stack()) as u16
+}
+
+/// `burn`: one input becomes the result; a wet sponge also fills a bucket in the fuel slot.
+fn burn(items: &mut [ItemStack], result: &ItemStack) {
+    if items[2].is_empty() {
+        items[2] = result.clone();
+    } else {
+        items[2].count += result.count;
+    }
+    let sponge = items[0].info().name == "wet_sponge";
+    if sponge && !items[1].is_empty() && items[1].info().name == "bucket" {
+        items[1] = ItemStack::new(items::item_id("water_bucket").unwrap_or(0), 1);
+    }
+    items[0].shrink(1);
+}
+
+/// `consumeFuel` (and the brewing stand's fuel step): one fuel item is used; its crafting
+/// remainder replaces it, or drops when more fuel is left.
+fn consume_fuel(items: &mut [ItemStack], slot: usize, drops: &mut Vec<ItemStack>) {
+    let id = items[slot].id;
+    items[slot].shrink(1);
+    if let Some(rem) = remainder(id) {
+        if items[slot].is_empty() {
+            items[slot] = rem;
+        } else {
+            drops.push(rem);
+        }
+    }
+}
+
+// ---------- brewing ----------
+
+/// The potion of a potion item (`potion_contents`, either the bare id or `{potion: id}`).
+fn potion_of(s: &ItemStack) -> Option<&str> {
+    match s.component("potion_contents")? {
+        Tag::String(p) => Some(p),
+        Tag::Compound(c) => c.str("potion"),
+        _ => None,
+    }
+}
+
+/// The brewing recipe for a bottle and a reagent (vanilla `RecipeType.BREWING` lookup).
+pub fn brewing_recipe(bottle: &ItemStack, reagent: &ItemStack) -> Option<u16> {
+    if bottle.is_empty() || reagent.is_empty() {
+        return None;
+    }
+    let potion = potion_of(bottle);
+    recipes().brewing.iter().copied().find(|&i| match &recipes().get(i).kind {
+        Kind::Brewing { input, potion: want, reagent: re, .. } => {
+            *input == bottle.id && re.test(reagent) && want.as_deref().is_none_or(|w| potion_matches(w, potion))
+        }
+        _ => false,
+    })
+}
+
+fn potion_matches(want: &str, have: Option<&str>) -> bool {
+    let Some(have) = have else { return false };
+    let strip = |s: &str| s.strip_prefix("minecraft:").unwrap_or(s).to_string();
+    strip(want) == strip(have)
+}
+
+/// `RecipePropertySet.BREWING_REAGENTS`.
+pub fn is_reagent(s: &ItemStack) -> bool {
+    !s.is_empty() && recipes().brewing_reagents.binary_search(&s.id).is_ok()
+}
+
+/// `PotionIngredient.isPotionInput`: what a bottle slot takes.
+pub fn is_potion_input(s: &ItemStack) -> bool {
+    !s.is_empty()
+        && (recipes().brewing_inputs.binary_search(&s.id).is_ok() || tags().item("brewing_potion_inputs").is_some_and(|t| t.contains(s.id)))
+}
+
+impl Brewing {
+    fn brewable(&self, items: &[ItemStack]) -> bool {
+        let ing = &items[3];
+        is_reagent(ing) && items[..3].iter().any(|b| brewing_recipe(b, ing).is_some())
+    }
+
+    /// Vanilla `BrewingStandBlockEntity.serverTick`.
+    fn tick(&mut self, items: &mut [ItemStack]) -> TickOut {
+        let mut out = TickOut::default();
+        let fuel = &items[4];
+        if self.fuel <= 0 && !fuel.is_empty() && fuel.info().brew_uses > 0 {
+            self.fuel = fuel.info().brew_uses as i32;
+            self.total_fuel = self.fuel;
+            self.speed = fuel.info().brew_speed;
+            consume_fuel(items, 4, &mut out.drops);
+            out.changed = true;
+        }
+        let brewable = self.brewable(items);
+        if self.brew_time > 0 {
+            self.brew_time -= 1;
+            if self.brew_time == 0 && brewable {
+                self.brew(items, &mut out.drops);
+                out.brewed = true;
+            } else if !brewable || items[3].id != self.ingredient {
+                self.brew_time = 0;
+            }
+            out.changed = true;
+        } else if brewable && self.fuel > 0 {
+            let speed = if self.speed > 0.0 { self.speed } else { 1.0 };
+            self.fuel -= 1;
+            self.brew_time = (400.0 / speed).ceil() as i32;
+            self.total_brew_time = self.brew_time;
+            self.ingredient = items[3].id;
+            out.changed = true;
+        }
+        let bits = [!items[0].is_empty(), !items[1].is_empty(), !items[2].is_empty()];
+        if self.bottles != Some(bits) {
+            self.bottles = Some(bits);
+            out.bottles = Some(bits);
+        }
+        out
+    }
+
+    /// `doBrew`.
+    fn brew(&mut self, items: &mut [ItemStack], drops: &mut Vec<ItemStack>) {
+        let ing = items[3].clone();
+        for i in 0..3 {
+            if let Some(r) = brewing_recipe(&items[i], &ing) {
+                if let Kind::Brewing { output, .. } = &recipes().get(r).kind {
+                    items[i] = output.clone();
+                }
+            }
+        }
+        consume_fuel(items, 3, drops);
+    }
+}
+
+/// Whether an item burns in a furnace (`cooking_fuel`).
+pub fn is_fuel(s: &ItemStack) -> bool {
+    !s.is_empty() && s.info().fuel[0] > 0
+}
+
+/// Whether an item fuels a brewing stand (`brewing_fuel`).
+pub fn is_brewing_fuel(s: &ItemStack) -> bool {
+    !s.is_empty() && s.info().brew_uses > 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stack(name: &str, n: u8) -> ItemStack {
+        ItemStack::new(items::item_id(name).unwrap(), n)
+    }
+
+    #[test]
+    fn furnace_cooks_with_coal() {
+        let mut m = Machine::Furnace(Furnace { station: Station::Furnace, lit_remaining: 0, lit_total: 0, cook_timer: 0, cook_total: 0, speed: 1.0, recipes_used: Vec::new() });
+        let mut items = vec![stack("raw_iron", 2), stack("coal", 1), ItemStack::EMPTY];
+        m.slot_set(0, &ItemStack::EMPTY, &items[0].clone());
+        assert_eq!(m.data()[3], 200);
+        let first = m.tick(&mut items);
+        assert_eq!(first.lit, Some(true));
+        assert!(items[1].is_empty());
+        assert_eq!(m.data()[..2], [1600, 1600]);
+        for _ in 0..199 {
+            m.tick(&mut items);
+        }
+        assert_eq!(items[2].info().name, "iron_ingot");
+        assert_eq!(items[0].count, 1);
+        let Machine::Furnace(f) = &mut m else { unreachable!() };
+        assert_eq!(f.recipes_used, vec![("minecraft:iron_ingot_from_smelting_raw_iron".to_string(), 1)]);
+        // Blast furnaces burn fuel twice as fast and cook twice as fast.
+        let mut b = Machine::Furnace(Furnace { station: Station::Blast, lit_remaining: 0, lit_total: 0, cook_timer: 0, cook_total: 0, speed: 1.0, recipes_used: Vec::new() });
+        let mut items = vec![stack("raw_iron", 1), stack("coal", 1), ItemStack::EMPTY];
+        b.slot_set(0, &ItemStack::EMPTY, &items[0].clone());
+        b.tick(&mut items);
+        assert_eq!(b.data()[1], 800);
+        for _ in 0..99 {
+            b.tick(&mut items);
+        }
+        assert_eq!(items[2].info().name, "iron_ingot");
+        // A lava bucket leaves its bucket behind.
+        let mut items = vec![stack("raw_iron", 1), stack("lava_bucket", 1), ItemStack::EMPTY];
+        let mut f = Machine::Furnace(Furnace { station: Station::Furnace, lit_remaining: 0, lit_total: 0, cook_timer: 0, cook_total: 200, speed: 1.0, recipes_used: Vec::new() });
+        f.tick(&mut items);
+        assert_eq!(items[1].info().name, "bucket");
+    }
+
+    #[test]
+    fn brewing_awkward_potion() {
+        let mut water = stack("potion", 1);
+        water.set_component("potion_contents", Tag::Compound({
+            let mut c = Compound::new();
+            c.insert("potion", Tag::String("minecraft:water".into()));
+            c
+        }));
+        let mut items = vec![water.clone(), ItemStack::EMPTY, water, stack("nether_wart", 2), stack("blaze_powder", 1)];
+        assert!(is_reagent(&items[3]) && is_potion_input(&items[0]) && is_brewing_fuel(&items[4]));
+        let mut m = Machine::Brewing(Brewing { brew_time: 0, total_brew_time: 400, fuel: 0, total_fuel: 20, speed: 1.0, ingredient: 0, bottles: None });
+        let first = m.tick(&mut items);
+        assert_eq!(first.bottles, Some([true, false, true]));
+        assert_eq!(m.data(), [400, 19, 400, 20]);
+        let mut brewed = false;
+        for _ in 0..400 {
+            brewed |= m.tick(&mut items).brewed;
+        }
+        assert!(brewed);
+        assert_eq!(potion_of(&items[0]), Some("minecraft:awkward"));
+        assert!(items[1].is_empty());
+        assert_eq!(items[3].count, 1);
+    }
+}

@@ -13,6 +13,7 @@ pub mod container;
 pub mod inventory;
 pub mod item;
 pub mod loot;
+pub mod machine;
 pub mod menu;
 pub mod physics;
 mod place;
@@ -158,6 +159,9 @@ pub enum Event {
     ScreenContent { window: u8, state_id: i32, slots: Vec<ItemStack>, cursor: ItemStack },
     /// Changed slots of the open screen that are not player inventory slots.
     ScreenSlots { window: u8, state_id: i32, slots: Vec<(i16, ItemStack)> },
+    /// Progress bars of the open screen (a furnace's or brewing stand's data slots, Java
+    /// order) and which of them changed (bit per slot).
+    ScreenData { window: u8, data: [i32; 4], changed: u8 },
     /// The server closed the screen (too far away, block gone, death).
     ScreenClosed { window: u8 },
     /// The whole recipe book (join): settings and known recipes with their highlight flag.

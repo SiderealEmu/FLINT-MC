@@ -111,7 +111,7 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   1,930 entries in 124 groups (enchanted books, potions, goat horns and so on).
 - Bedrock uses server-authoritative inventory (item stack requests): moves, swaps, drops,
   creative picks and creative destroy are checked by the server and answered per request.
-- Crafting (both editions): all 1,816 vanilla recipes, the 2×2 grid and the crafting table,
+- Crafting (both editions): all 1,815 vanilla crafting, cooking, stonecutting and smithing recipes, the 2×2 grid and the crafting table,
   shift-crafting, the recipe book (unlocks, ghost recipes, filling the grid) and Bedrock's
   recipe list and auto-craft.
 - Storage (both editions): chests, trapped and copper chests, double chests, barrels, ender
@@ -119,14 +119,20 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   screen, lids and sounds play, a block on top keeps a chest shut, locks and loot tables are
   honoured, contents spill when the block breaks (shulker boxes keep theirs), and everything
   is saved in vanilla's block entity format.
+- Furnaces, blast furnaces, smokers and brewing stands (both editions): fuel and cooking
+  times come from vanilla's data-driven values (smokers and blast furnaces cook twice as fast
+  and burn fuel twice as fast), progress bars, the lit block, experience and recipe unlocks
+  when the output is taken (or popped when the block breaks), lava buckets leaving their
+  bucket, wet sponges drying, and all 292 brewing recipes. They keep working while their
+  chunk is within view distance of a player, screen open or not, and save in vanilla's format.
 - The default game mode is survival, on easy difficulty, with PvP on.
 
 ## Not in scope yet
 
 - Skins across editions: Java players' own skins are not yet shown to Bedrock players, nor
   Bedrock skins to Java players (Java only accepts skins signed by Mojang).
-- Being built, in this order: furnaces, brewing and the work blocks (enchanting, anvils and
-  the rest), vanilla terrain generation, mobs and
+- Being built, in this order: campfires, hoppers moving items, the work blocks (enchanting,
+  anvils and the rest), vanilla terrain generation, mobs and
   projectiles, redstone, fluids and crops, the Nether and the End, then the full command
   set with ops, bans and game rules. Chunks that do not exist on disk are generated as
   superflat for now.
@@ -215,11 +221,13 @@ compression_threshold = 256
   creative picks, PvP, void death with the death screen, respawn) and the creative-inventory
   test. A Bedrock client watching the Java bots saw their items, pickups, block breaks, held
   items, hurt and death with no decode errors.
-- **Crafting and storage.** [`tools/craft_bot.py`](tools/craft_bot.py) (17 checks) and
-  [`tools/storage_bot.py`](tools/storage_bot.py) (32 checks, including two players sharing a
-  chest and contents surviving a restart) drive Java players; `bcraft.js` (13) and
-  `bstore.js` (22) drive Bedrock ones. Vanilla's codecs decoded every recorded packet, and
-  vanilla's item codecs read the chests and ender chest Flint saved.
+- **Crafting, storage, furnaces and brewing.** [`tools/craft_bot.py`](tools/craft_bot.py)
+  (17 checks), [`tools/storage_bot.py`](tools/storage_bot.py) (32 checks, including two
+  players sharing a chest and contents surviving a restart) and
+  [`tools/furnace_bot.py`](tools/furnace_bot.py) (29 checks, plus 3 after a restart: a blast
+  furnace still burning with its items) drive Java players; `bcraft.js` (13), `bstore.js` (22)
+  and `bfurnace.js` (23) drive Bedrock ones. Vanilla's codecs decoded every recorded packet,
+  and vanilla's codecs read the chests, furnaces and brewing stands Flint saved.
 - **Not yet checked: real game clients.** Testing with the official Java and Bedrock games
   is the next step.
 

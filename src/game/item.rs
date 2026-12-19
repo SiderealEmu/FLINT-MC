@@ -306,6 +306,130 @@ fn write_enchantments(b: &mut Vec<u8>, v: &Tag) -> bool {
     true
 }
 
+fn registry_id(table: &[&str], name: &str) -> Option<i32> {
+    let n = name.strip_prefix("minecraft:").unwrap_or(name);
+    table.iter().position(|&e| e == n).map(|i| i as i32)
+}
+
+/// `MobEffectInstance.Details` (everything but the effect itself), from its saved form.
+fn write_effect_details(b: &mut Vec<u8>, c: &Compound, depth: u8) {
+    let particles = c.int("show_particles").map_or(true, |v| v != 0);
+    b.var(c.int("amplifier").unwrap_or(0).clamp(0, 255) as i32);
+    b.var(c.int("duration").unwrap_or(0) as i32);
+    b.bool(c.int("ambient").unwrap_or(0) != 0);
+    b.bool(particles);
+    b.bool(c.int("show_icon").map_or(particles, |v| v != 0));
+    match c.compound("hidden_effect").filter(|_| depth < 8) {
+        Some(h) => {
+            b.bool(true);
+            write_effect_details(b, h, depth + 1);
+        }
+        None => b.bool(false),
+    }
+}
+
+fn read_effect_details(r: &mut Reader, c: &mut Compound, depth: u8) -> DResult<()> {
+    c.insert("amplifier", Tag::Byte(r.var()?.clamp(0, 255) as u8 as i8));
+    c.insert("duration", Tag::Int(r.var()?));
+    c.insert("ambient", Tag::Byte(r.bool()? as i8));
+    c.insert("show_particles", Tag::Byte(r.bool()? as i8));
+    c.insert("show_icon", Tag::Byte(r.bool()? as i8));
+    if r.bool()? {
+        if depth >= 8 {
+            return Err(DecodeError("hidden effects nest too deep"));
+        }
+        let mut h = Compound::new();
+        read_effect_details(r, &mut h, depth + 1)?;
+        c.insert("hidden_effect", Tag::Compound(h));
+    }
+    Ok(())
+}
+
+/// `PotionContents.STREAM_CODEC` from the saved form (a bare potion id, or
+/// `{potion, custom_color, custom_effects, custom_name}`).
+fn write_potion_contents(b: &mut Vec<u8>, v: &Tag) -> bool {
+    let empty = Compound::new();
+    let (potion, c) = match v {
+        Tag::String(p) => (Some(p.as_str()), &empty),
+        Tag::Compound(c) => (c.str("potion"), c),
+        _ => return false,
+    };
+    match potion.and_then(|p| registry_id(items::POTION_TYPES, p)) {
+        Some(id) => {
+            b.bool(true);
+            b.var(id);
+        }
+        None => b.bool(false),
+    }
+    match c.int("custom_color") {
+        Some(rgb) => {
+            b.bool(true);
+            b.i32_be(rgb as i32);
+        }
+        None => b.bool(false),
+    }
+    let effects: Vec<(i32, &Compound)> = c
+        .list("custom_effects")
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|t| {
+            let e = t.as_compound()?;
+            Some((registry_id(items::MOB_EFFECTS, e.str("id")?)?, e))
+        })
+        .collect();
+    b.var(effects.len() as i32);
+    for (id, e) in effects {
+        b.var(id);
+        write_effect_details(b, e, 0);
+    }
+    match c.str("custom_name") {
+        Some(n) => {
+            b.bool(true);
+            b.str(n);
+        }
+        None => b.bool(false),
+    }
+    true
+}
+
+fn read_potion_contents(r: &mut Reader) -> DResult<Tag> {
+    let mut c = Compound::new();
+    if r.bool()? {
+        let id = r.var()?;
+        let p = items::POTION_TYPES.get(id as usize).ok_or(DecodeError("bad potion"))?;
+        c.insert("potion", Tag::String(format!("minecraft:{p}")));
+    }
+    if r.bool()? {
+        c.insert("custom_color", Tag::Int(r.i32_be()?));
+    }
+    let n = r.var()?;
+    if !(0..=64).contains(&n) {
+        return Err(DecodeError("too many effects"));
+    }
+    if n > 0 {
+        let mut list = Vec::with_capacity(n as usize);
+        for _ in 0..n {
+            let id = r.var()?;
+            let e = items::MOB_EFFECTS.get(id as usize).ok_or(DecodeError("bad effect"))?;
+            let mut ec = Compound::new();
+            ec.insert("id", Tag::String(format!("minecraft:{e}")));
+            read_effect_details(r, &mut ec, 0)?;
+            list.push(Tag::Compound(ec));
+        }
+        c.insert("custom_effects", Tag::List(10, list));
+    }
+    if r.bool()? {
+        c.insert("custom_name", Tag::String(r.str(1024)?.to_string()));
+    }
+    // A plain potion saves as its bare id, like vanilla.
+    if c.0.len() == 1 {
+        if let Some(Tag::String(p)) = c.get("potion") {
+            return Ok(Tag::String(p.clone()));
+        }
+    }
+    Ok(Tag::Compound(c))
+}
+
 /// Encode one component's network value from its saved form. False when Flint does not
 /// encode this component (it is then left out of the packet, not the item).
 fn encode_component(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
@@ -350,6 +474,31 @@ fn encode_component(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
             b.var(r as i32);
             true
         }
+        "potion_contents" => write_potion_contents(b, v),
+        "potion_duration_scale" => {
+            b.f32_be(v.as_f64().unwrap_or(1.0) as f32);
+            true
+        }
+        "ominous_bottle_amplifier" => {
+            b.var(v.as_i64().unwrap_or(0).clamp(0, 4) as i32);
+            true
+        }
+        "suspicious_stew_effects" => {
+            let Tag::List(_, l) = v else { return false };
+            let effects: Vec<(i32, i32)> = l
+                .iter()
+                .filter_map(|t| {
+                    let e = t.as_compound()?;
+                    Some((registry_id(items::MOB_EFFECTS, e.str("id")?)?, e.int("duration").unwrap_or(160) as i32))
+                })
+                .collect();
+            b.var(effects.len() as i32);
+            for (id, d) in effects {
+                b.var(id);
+                b.var(d);
+            }
+            true
+        }
         _ => false,
     }
 }
@@ -389,6 +538,25 @@ fn decode_component(name: &str, r: &mut Reader) -> DResult<Tag> {
         }
         "dyed_color" => Tag::Int(r.i32_be()?),
         "rarity" => Tag::String(["common", "uncommon", "rare", "epic"].get(r.var()? as usize).copied().unwrap_or("common").into()),
+        "potion_contents" => read_potion_contents(r)?,
+        "potion_duration_scale" => Tag::Float(r.f32_be()?),
+        "ominous_bottle_amplifier" => Tag::Int(r.var()?.clamp(0, 4)),
+        "suspicious_stew_effects" => {
+            let n = r.var()?;
+            if !(0..=64).contains(&n) {
+                return Err(DecodeError("too many effects"));
+            }
+            let mut l = Vec::with_capacity(n as usize);
+            for _ in 0..n {
+                let id = r.var()?;
+                let e = items::MOB_EFFECTS.get(id as usize).ok_or(DecodeError("bad effect"))?;
+                let mut c = Compound::new();
+                c.insert("id", Tag::String(format!("minecraft:{e}")));
+                c.insert("duration", Tag::Int(r.var()?));
+                l.push(Tag::Compound(c));
+            }
+            Tag::List(10, l)
+        }
         _ => return Err(DecodeError("unsupported component")),
     })
 }
@@ -422,5 +590,26 @@ mod tests {
         let mut b = Vec::new();
         ItemStack::EMPTY.write_java(&mut b);
         assert_eq!(b, [0]);
+        // Potions keep their potion (bare id) and custom effects across the wire.
+        let mut pot = ItemStack::new(items::item_id("potion").unwrap(), 1);
+        pot.set_component("potion_contents", Tag::String("minecraft:awkward".into()));
+        let mut b = Vec::new();
+        pot.write_java(&mut b);
+        assert_eq!(ItemStack::read_java(&mut Reader::new(&b)).unwrap(), pot);
+        let mut pc = Compound::new();
+        pc.insert("potion", Tag::String("minecraft:swiftness".into()));
+        pc.insert("custom_color", Tag::Int(0x123456));
+        let mut eff = Compound::new();
+        eff.insert("id", Tag::String("minecraft:speed".into()));
+        eff.insert("amplifier", Tag::Byte(1));
+        eff.insert("duration", Tag::Int(600));
+        eff.insert("ambient", Tag::Byte(0));
+        eff.insert("show_particles", Tag::Byte(1));
+        eff.insert("show_icon", Tag::Byte(1));
+        pc.insert("custom_effects", Tag::List(10, vec![Tag::Compound(eff)]));
+        pot.set_component("potion_contents", Tag::Compound(pc));
+        let mut b = Vec::new();
+        pot.write_java(&mut b);
+        assert_eq!(ItemStack::read_java(&mut Reader::new(&b)).unwrap(), pot);
     }
 }

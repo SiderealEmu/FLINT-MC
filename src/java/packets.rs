@@ -34,6 +34,7 @@ pub mod cb {
     pub const CHUNK_BATCH_START: i32 = 13;
     pub const CONTAINER_CLOSE: i32 = 18;
     pub const CONTAINER_SET_CONTENT: i32 = 19;
+    pub const CONTAINER_SET_DATA: i32 = 20;
     pub const CONTAINER_SET_SLOT: i32 = 21;
     pub const DAMAGE_EVENT: i32 = 26;
     pub const DISCONNECT: i32 = 33;

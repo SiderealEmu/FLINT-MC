@@ -1165,6 +1165,18 @@ impl Play {
                     });
                 }
             }
+            Event::ScreenData { window, data, changed } => {
+                let w = *window;
+                for (i, v) in data.iter().enumerate() {
+                    if changed & (1 << i) != 0 {
+                        self.c.send(cb::CONTAINER_SET_DATA, |b| {
+                            b.var(w as i32);
+                            b.i16_be(i as i16);
+                            b.i16_be(*v as i16);
+                        });
+                    }
+                }
+            }
             Event::ScreenClosed { window } => {
                 let w = *window;
                 self.c.send(cb::CONTAINER_CLOSE, |b| b.var(w as i32));

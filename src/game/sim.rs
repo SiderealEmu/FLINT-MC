@@ -14,7 +14,7 @@ use crate::data::blocks::{flag, registry};
 use crate::data::generated as ids;
 use crate::data::items::{self, block_extra, tags};
 use crate::world::{ChunkPos, MIN_Y, World};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
 /// Server rules that affect gameplay.
@@ -90,11 +90,17 @@ struct Sim {
     containers: HashMap<[i32; 3], BlockInv>,
     /// Players with each block's screen open (lids, sounds, barrels' open state).
     openers: HashMap<[i32; 3], u16>,
+    /// Block entities working on their own this tick (furnaces, brewing stands) near players,
+    /// in the order they started ticking, and the same as a set.
+    tickers: Vec<[i32; 3]>,
+    ticking: HashSet<[i32; 3]>,
+    /// The world's ticker list version last looked at.
+    tickers_seen: u32,
 }
 
 pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, world: Arc<World>, online: Arc<AtomicUsize>, settings: Settings) {
     let view = settings.view_distance;
-    let mut sim = Sim { world: world.clone(), s: settings, players: HashMap::new(), entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new() };
+    let mut sim = Sim { world: world.clone(), s: settings, players: HashMap::new(), entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX };
     let mut tick = tokio::time::interval(Duration::from_millis(50));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     // Keeps the chunks around players loaded (everything else unloads when idle).
@@ -189,7 +195,7 @@ impl Sim {
         }
         for s in &sources {
             if let Store::Block(pos) = *s {
-                self.load_container(pos, kind);
+                self.load_container(pos);
             }
         }
         // A lock (vanilla `LockCode`) needs a matching item in the main hand.
@@ -235,15 +241,14 @@ impl Sim {
     }
 
     /// Make sure a block's inventory is live (read from its block entity on first use).
-    fn load_container(&mut self, pos: [i32; 3], kind: MenuKind) {
+    fn load_container(&mut self, pos: [i32; 3]) {
         if self.containers.contains_key(&pos) {
             return;
         }
         let [x, y, z] = pos;
         let name = registry().block_of(self.world.get_block(x, y, z)).name;
         let ty = crate::data::block_entities::of_block(name).unwrap_or("chest");
-        let size = kind.block_size().unwrap_or(27);
-        self.containers.insert(pos, BlockInv::load(self.world.block_entity(x, y, z), ty, size));
+        self.containers.insert(pos, BlockInv::load(self.world.block_entity(x, y, z), ty));
     }
 
     /// Fill a container from its loot table, the first time anyone opens it.
@@ -334,7 +339,9 @@ impl Sim {
         let p = self.players.get_mut(&id)?;
         let mut buf = gather(&self.containers, &p.ender, &p.menu);
         let creative = p.gamemode == 1;
-        let r = f(&mut menu::View { inv: &mut p.inv, cont: &mut buf, menu: &mut p.menu, creative });
+        let mut view = menu::View { inv: &mut p.inv, cont: &mut buf, menu: &mut p.menu, creative, took_output: false };
+        let r = f(&mut view);
+        let took_output = view.took_output;
         let sources = std::mem::take(&mut p.menu.sources);
         let mut off = 0;
         for s in &sources {
@@ -343,7 +350,15 @@ impl Sim {
                     Some(c) => {
                         let n = c.items.len().min(buf.len().saturating_sub(off));
                         if c.items[..n] != buf[off..off + n] {
-                            c.items[..n].clone_from_slice(&buf[off..off + n]);
+                            for i in 0..n {
+                                if c.items[i] != buf[off + i] {
+                                    if let Some(m) = &mut c.machine {
+                                        m.slot_set(i, &c.items[i], &buf[off + i]);
+                                        c.machine_dirty = true;
+                                    }
+                                    c.items[i] = buf[off + i].clone();
+                                }
+                            }
                             c.version = c.version.wrapping_add(1);
                         }
                         off += c.items.len();
@@ -361,7 +376,35 @@ impl Sim {
             off += dst.len();
         }
         p.menu.sources = sources;
+        if took_output {
+            self.furnace_output_taken(id);
+        }
         Some(r)
+    }
+
+    /// A player took a furnace's output: the experience of everything cooked since the last
+    /// time pops out at the player, and the recipes become known (vanilla
+    /// `awardUsedRecipesAndPopExperience`).
+    fn furnace_output_taken(&mut self, id: i32) {
+        let Some(p) = self.players.get(&id) else { return };
+        let Some(Store::Block(pos)) = p.menu.sources.first().copied() else { return };
+        let at = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
+        let Some(c) = self.containers.get_mut(&pos) else { return };
+        let Some(super::machine::Machine::Furnace(f)) = &mut c.machine else { return };
+        if f.recipes_used.is_empty() {
+            return;
+        }
+        let (xp, learned) = f.take_experience();
+        c.machine_dirty = true;
+        if xp > 0 {
+            self.award_xp(at, xp);
+        }
+        if let Some(p) = self.players.get_mut(&id) {
+            let new = p.book.add(&learned);
+            if !new.is_empty() {
+                p.send(Event::RecipesUnlocked(new));
+            }
+        }
     }
 
     /// Resend a player's whole open screen (after a click the client predicted differently).
@@ -401,11 +444,13 @@ impl Sim {
                 self.lid(pos, -1);
             }
         }
-        // Nobody left looking: write the inventory back and let it go.
+        // Nobody left looking: write the inventory back and let it go (unless it keeps
+        // working on its own).
         for s in sources {
             if let Store::Block(pos) = s {
                 if !self.players.values().any(|p| p.menu.sources.contains(&s)) {
-                    self.store_container(pos, true);
+                    let release = !self.ticking.contains(&pos);
+                    self.store_container(pos, release);
                 }
             }
         }
@@ -417,8 +462,9 @@ impl Sim {
         let [x, y, z] = pos;
         if let Some(c) = self.containers.get_mut(&pos) {
             let here = crate::data::block_entities::of_block(registry().block_of(self.world.get_block(x, y, z)).name);
-            if c.version != c.saved && here == Some(c.ty) {
+            if c.unsaved() && here == Some(c.ty) {
                 c.saved = c.version;
+                c.machine_dirty = false;
                 self.world.set_block_entity(x, y, z, c.ty, c.to_nbt());
             }
         }
@@ -776,6 +822,8 @@ impl Sim {
             self.tick_player(id);
         }
         self.tick_entities();
+        self.refresh_tickers();
+        self.tick_machines();
         if self.tick % 5 == 0 {
             self.check_screens();
         }
@@ -796,8 +844,109 @@ impl Sim {
             for p in self.players.values() {
                 self.save_player(p);
             }
+            // Working furnaces' timers too, so the world's copy is never far behind.
+            let busy: Vec<[i32; 3]> = self.containers.iter().filter(|(_, c)| c.unsaved()).map(|(p, _)| *p).collect();
+            for pos in busy {
+                self.store_container(pos, false);
+            }
         }
         self.flush();
+    }
+
+    /// Which block entities tick: those in chunks within view distance of a player (vanilla
+    /// ticks block entities in chunks within simulation distance). Looked at again when the
+    /// world's list changes and every second as players move.
+    fn refresh_tickers(&mut self) {
+        let v = self.world.tickers_version();
+        if v == self.tickers_seen && self.tick % 20 != 0 {
+            return;
+        }
+        self.tickers_seen = v;
+        let dist = self.s.view_distance;
+        let near: Vec<(i32, i32)> = self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect();
+        let mut active = HashSet::new();
+        let mut fresh = Vec::new();
+        for (cp, list) in self.world.tickers() {
+            if near.iter().any(|&(px, pz)| (cp.x - px).abs() <= dist && (cp.z - pz).abs() <= dist) {
+                for pos in list {
+                    if active.insert(pos) && !self.ticking.contains(&pos) {
+                        fresh.push(pos);
+                    }
+                }
+            }
+        }
+        let gone: Vec<[i32; 3]> = self.tickers.iter().copied().filter(|p| !active.contains(p)).collect();
+        if gone.is_empty() && fresh.is_empty() {
+            return;
+        }
+        self.tickers.retain(|p| active.contains(p));
+        self.tickers.extend(fresh);
+        self.ticking = active;
+        for pos in gone {
+            // Out of everyone's range: write it back and let it go unless a screen is open.
+            let viewed = self.players.values().any(|p| p.menu.sources.contains(&Store::Block(pos)));
+            self.store_container(pos, !viewed);
+        }
+    }
+
+    /// One tick of every working block entity.
+    fn tick_machines(&mut self) {
+        for i in 0..self.tickers.len() {
+            let pos = self.tickers[i];
+            let [x, y, z] = pos;
+            if !self.containers.contains_key(&pos) {
+                let state = self.world.get_block(x, y, z);
+                if !crate::data::block_entities::of_block(registry().block_of(state).name).is_some_and(super::container::ticks) {
+                    continue;
+                }
+                self.load_container(pos);
+            }
+            let Some(c) = self.containers.get_mut(&pos) else { continue };
+            let Some(m) = &mut c.machine else { continue };
+            let before = m.data();
+            let out = m.tick(&mut c.items);
+            if out.changed {
+                c.version = c.version.wrapping_add(1);
+            }
+            if out.changed || m.data() != before {
+                c.machine_dirty = true;
+            }
+            if let Some(lit) = out.lit {
+                let state = self.world.get_block(x, y, z);
+                let new = registry().with_prop(state, "lit", if lit { "true" } else { "false" });
+                if new != state {
+                    self.set_block(x, y, z, new, true);
+                }
+            }
+            if let Some(bits) = out.bottles {
+                let mut state = self.world.get_block(x, y, z);
+                if registry().block_of(state).name == "brewing_stand" {
+                    for (k, on) in bits.iter().enumerate() {
+                        state = registry().with_prop(state, &format!("has_bottle_{k}"), if *on { "true" } else { "false" });
+                    }
+                    self.set_block(x, y, z, state, false);
+                }
+            }
+            if out.brewed {
+                let ev = Event::Sound { java: "block.brewing_stand.brew", bedrock: "potion.brewed", pos: pos_f(pos), volume: 1.0, pitch: fastrand::f32() * 0.1 + 0.9 };
+                self.broadcast_near(pos_f(pos), 64.0, ev);
+            }
+            for d in out.drops {
+                // Vanilla `Containers.dropItemStack` at the block's corner.
+                self.drop_at([x as f64, y as f64, z as f64], d);
+            }
+        }
+    }
+
+    /// Vanilla `Containers.dropItemStack(level, x, y, z, stack)`.
+    fn drop_at(&mut self, [x, y, z]: [f64; 3], mut s: ItemStack) {
+        let tri = |mode: f64| mode + 0.11485000171139836 * (fastrand::f64() - fastrand::f64());
+        let range = 1.0 - ITEM_SIZE;
+        let pos = [x + fastrand::f64() * range + ITEM_SIZE / 2.0, y + fastrand::f64() * range, z + fastrand::f64() * range + ITEM_SIZE / 2.0];
+        while !s.is_empty() {
+            let part = s.split(fastrand::u8(10..=30));
+            self.spawn_entity(pos, [tri(0.0), tri(0.2), tri(0.0)], Body::Item { stack: part, pickup_delay: 0 });
+        }
     }
 
     fn tick_player(&mut self, id: i32) {
@@ -960,6 +1109,24 @@ impl Sim {
                         p.send(Event::ScreenSlots { window: p.menu.window, state_id: p.inv.state_id, slots });
                     }
                 }
+                if p.menu.kind.has_data() {
+                    let data = match p.menu.sources.first() {
+                        Some(Store::Block(pos)) => self.containers.get(pos).and_then(|c| c.machine.as_ref()).map(|m| m.data()),
+                        _ => None,
+                    };
+                    if let Some(data) = data {
+                        let mut mask = 0u8;
+                        for i in 0..4 {
+                            if data[i] != p.menu.data_sent[i] {
+                                mask |= 1 << i;
+                            }
+                        }
+                        if mask != 0 {
+                            p.menu.data_sent = data;
+                            p.send(Event::ScreenData { window: p.menu.window, data, changed: mask });
+                        }
+                    }
+                }
             }
             if p.inv.dirty != 0 || p.inv.cursor_dirty {
                 // Vanilla's inventory_changed trigger: new items may teach recipes.
@@ -1113,8 +1280,19 @@ impl Sim {
                     }
                 }
             } else if menu::screen_of(name).is_some_and(|k| k.block_size().is_some()) {
-                // Chests, barrels, dispensers, droppers and hoppers spill their contents.
+                // Chests, barrels, dispensers, droppers, hoppers, furnaces and brewing stands
+                // spill their contents.
                 self.drop_contents([x, y, z], super::container::read_items(be.list("Items"), 27));
+                // A furnace pops the experience it still holds (vanilla `preRemoveSideEffects`).
+                let mut rest = be.clone();
+                if let (Some(ty), true) = (crate::data::block_entities::of_block(name), be.get("RecipesUsed").is_some()) {
+                    if let Some(super::machine::Machine::Furnace(mut f)) = super::machine::Machine::load(ty, &mut rest) {
+                        let (xp, _) = f.take_experience();
+                        if xp > 0 {
+                            self.award_xp([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5], xp);
+                        }
+                    }
+                }
             }
         }
         if survival && harvest {
@@ -1146,14 +1324,8 @@ impl Sim {
 
     /// Vanilla `Containers.dropContents`: each stack spills in random clumps of 10 to 30.
     fn drop_contents(&mut self, [x, y, z]: [i32; 3], items: Vec<ItemStack>) {
-        let tri = |mode: f64| mode + 0.11485000171139836 * (fastrand::f64() - fastrand::f64());
-        for mut s in items {
-            let range = 1.0 - ITEM_SIZE;
-            let pos = [x as f64 + fastrand::f64() * range + ITEM_SIZE / 2.0, y as f64 + fastrand::f64() * range, z as f64 + fastrand::f64() * range + ITEM_SIZE / 2.0];
-            while !s.is_empty() {
-                let part = s.split(fastrand::u8(10..=30));
-                self.spawn_entity(pos, [tri(0.0), tri(0.2), tri(0.0)], Body::Item { stack: part, pickup_delay: 0 });
-            }
+        for s in items {
+            self.drop_at([x as f64, y as f64, z as f64], s);
         }
     }
 

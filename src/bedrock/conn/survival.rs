@@ -23,10 +23,15 @@ fn container_type(kind: MenuKind) -> u8 {
         MenuKind::Dispenser => 6,
         MenuKind::Dropper => 7,
         MenuKind::Hopper => 8,
+        MenuKind::Furnace => 2,
+        MenuKind::BrewingStand => 4,
+        MenuKind::BlastFurnace => 27,
+        MenuKind::Smoker => 28,
     }
 }
 
-/// The container name a storage screen's own slots go by in item stack requests.
+/// The container name a storage screen's own slots go by in item stack requests (for
+/// screens whose slots all share one name).
 fn storage_name(kind: MenuKind) -> Option<u8> {
     match kind {
         MenuKind::Chest(_) | MenuKind::EnderChest | MenuKind::Dispenser | MenuKind::Dropper | MenuKind::Hopper => Some(SLOT_LEVEL_ENTITY),
@@ -36,13 +41,54 @@ fn storage_name(kind: MenuKind) -> Option<u8> {
     }
 }
 
+/// Screens whose own slots are block inventory slots (one InventoryContent fills them).
+fn block_screen(kind: MenuKind) -> bool {
+    storage_name(kind).is_some() || kind.has_data()
+}
+
+/// The container name of a block screen's own slot `i` (Java numbering).
+fn slot_name(kind: MenuKind, i: usize) -> Option<u8> {
+    if let Some(n) = storage_name(kind) {
+        return (i < kind.own_count()).then_some(n);
+    }
+    Some(match (kind, i) {
+        (MenuKind::Furnace, 0) => SLOT_FURNACE_INGREDIENT,
+        (MenuKind::BlastFurnace, 0) => SLOT_BLAST_FURNACE_INGREDIENT,
+        (MenuKind::Smoker, 0) => SLOT_SMOKER_INGREDIENT,
+        (k, 1) if k.is_furnace() => SLOT_FURNACE_FUEL,
+        (k, 2) if k.is_furnace() => SLOT_FURNACE_RESULT,
+        (MenuKind::BrewingStand, 0..=2) => SLOT_BREWING_RESULT,
+        (MenuKind::BrewingStand, 3) => SLOT_BREWING_INPUT,
+        (MenuKind::BrewingStand, 4) => SLOT_BREWING_FUEL,
+        _ => return None,
+    })
+}
+
+/// A block screen's own slot: Java index <-> Bedrock index. Only the brewing stand differs
+/// (Bedrock puts the reagent first: reagent, three bottles, fuel).
+fn bedrock_index(kind: MenuKind, java: usize) -> usize {
+    match (kind, java) {
+        (MenuKind::BrewingStand, 0..=2) => java + 1,
+        (MenuKind::BrewingStand, 3) => 0,
+        _ => java,
+    }
+}
+
+fn java_index(kind: MenuKind, bedrock: usize) -> usize {
+    match (kind, bedrock) {
+        (MenuKind::BrewingStand, 1..=3) => bedrock - 1,
+        (MenuKind::BrewingStand, 0) => 3,
+        _ => bedrock,
+    }
+}
+
 /// A screen's own slot -> InventorySlot window and slot (None for slots the client keeps
 /// itself, such as the crafting result).
 fn menu_window_slot(kind: MenuKind, window: u8, i: usize) -> Option<(u32, u32)> {
     match kind {
         // The table's 3×3 grid lives in the UI container at 32..41.
         MenuKind::Crafting if (1..10).contains(&i) => Some((WINDOW_UI, 31 + i as u32)),
-        _ if storage_name(kind).is_some() && i < kind.own_count() => Some((window as u32, i as u32)),
+        _ if block_screen(kind) && i < kind.own_count() => Some((window as u32, bedrock_index(kind, i) as u32)),
         _ => None,
     }
 }
@@ -63,7 +109,9 @@ pub(super) struct Named {
 fn req_slot(container: u8, slot: u8, screen: Option<MenuKind>) -> Option<ReqSlot> {
     Some(match container {
         SLOT_CRAFTING_INPUT if screen == Some(MenuKind::Crafting) && (32..41).contains(&slot) => ReqSlot::Menu(slot - 31),
-        c if screen.is_some_and(|k| storage_name(k) == Some(c) && (slot as usize) < k.own_count()) => ReqSlot::Menu(slot),
+        c if screen.is_some_and(|k| block_screen(k) && (slot as usize) < k.own_count() && same_name(slot_name(k, java_index(k, slot as usize)), c)) => {
+            ReqSlot::Menu(java_index(screen.unwrap(), slot as usize) as u8)
+        }
         SLOT_HOTBAR | SLOT_INVENTORY | SLOT_COMBINED_INVENTORY if (slot as usize) < inventory::MAIN_END => ReqSlot::Slot(slot),
         SLOT_ARMOR => ReqSlot::Slot(match slot {
             0 => inventory::HEAD,
@@ -85,7 +133,7 @@ fn default_container(s: ReqSlot, screen: Option<MenuKind>) -> (u8, u8) {
     match s {
         ReqSlot::Menu(i) => match screen {
             Some(MenuKind::Crafting) if (1..10).contains(&i) => (SLOT_CRAFTING_INPUT, 31 + i),
-            Some(k) if storage_name(k).is_some() => (storage_name(k).unwrap(), i),
+            Some(k) if block_screen(k) => (slot_name(k, i as usize).unwrap_or(SLOT_LEVEL_ENTITY), bedrock_index(k, i as usize) as u8),
             _ => (SLOT_CRAFTING_INPUT, 0),
         },
         ReqSlot::Slot(i) => match i as usize {
@@ -100,6 +148,16 @@ fn default_container(s: ReqSlot, screen: Option<MenuKind>) -> (u8, u8) {
         },
         ReqSlot::Cursor => (SLOT_CURSOR, 0),
         ReqSlot::Created => (SLOT_CREATED_OUTPUT, 50),
+    }
+}
+
+/// Whether a container name a client used fits the expected one (the three furnaces'
+/// ingredient names are taken for one another).
+fn same_name(want: Option<u8>, got: u8) -> bool {
+    const INGREDIENTS: [u8; 3] = [SLOT_FURNACE_INGREDIENT, SLOT_BLAST_FURNACE_INGREDIENT, SLOT_SMOKER_INGREDIENT];
+    match want {
+        Some(w) => w == got || (INGREDIENTS.contains(&w) && INGREDIENTS.contains(&got)),
+        None => false,
     }
 }
 
@@ -646,14 +704,59 @@ impl Conn {
         if w != window {
             return;
         }
-        if storage_name(kind).is_some() {
+        if block_screen(kind) {
             let n = kind.own_count().min(slots.len()).min(MENU_SLOTS);
-            let items: Vec<(ItemStack, i32)> = (0..n).map(|i| (slots[i].clone(), self.stack_id(TRACKED + i, &slots[i]))).collect();
+            let mut items: Vec<(ItemStack, i32)> = (0..n).map(|i| (slots[i].clone(), self.stack_id(TRACKED + i, &slots[i]))).collect();
+            // In Bedrock's slot order.
+            let java = items.clone();
+            for (j, it) in java.into_iter().enumerate() {
+                items[bedrock_index(kind, j)] = it;
+            }
             self.inventory_content(window as u32, &items);
             return;
         }
         let changed: Vec<(i16, ItemStack)> = slots.iter().cloned().enumerate().map(|(i, s)| (i as i16, s)).collect();
         self.screen_slots_event(window, &changed);
+    }
+
+    /// Progress bars (Java data slot values, mapped onto Bedrock's keys and scales).
+    pub(super) fn screen_data_event(&mut self, window: u8, data: [i32; 4], changed: u8) {
+        let Some((w, kind)) = self.screen else { return };
+        if w != window {
+            return;
+        }
+        let mut send = |key: i32, value: i32| {
+            self.send(CONTAINER_SET_DATA, |b| {
+                b.u8(window);
+                b.zz32(key);
+                b.zz32(value);
+            });
+        };
+        let ch = |i: usize| changed & (1 << i) != 0;
+        if kind.is_furnace() {
+            // Bedrock draws cooking progress against 200 ticks (100 in the fast furnaces).
+            let full = if kind == MenuKind::Furnace { 200 } else { 100 };
+            if ch(2) || ch(3) {
+                send(0, if data[3] > 0 { data[2] * full / data[3] } else { 0 });
+            }
+            if ch(0) {
+                send(1, data[0]);
+            }
+            if ch(1) {
+                send(2, data[1]);
+            }
+        } else if kind == MenuKind::BrewingStand {
+            // Bedrock counts brewing down from 400.
+            if ch(0) || ch(2) {
+                send(0, if data[2] > 0 { data[0] * 400 / data[2] } else { 0 });
+            }
+            if ch(1) {
+                send(1, data[1]);
+            }
+            if ch(3) {
+                send(2, data[3]);
+            }
+        }
     }
 
     pub(super) fn screen_closed_event(&mut self, window: u8) {

@@ -8,6 +8,7 @@ server in offline mode and print PASS/FAIL lines.
     node bcreative.js 19132   # creative: creative-inventory picks and destroy (server in creative mode)
     node bcraft.js 19132      # crafting: 2x2 grid, crafting table, recipe book (server in creative mode)
     node bstore.js 19132      # storage: chests, double chests, barrels, ender chests, shulker boxes, hoppers (creative)
+    node bfurnace.js 19132    # blast furnace, furnace and brewing stand: slots, fuel, progress bars, output, brewing (creative)
     node bwatch.js 19132 45   # watcher for a mixed run while tools/survival_bot.py drives Java players
 
 Run the server with `online_mode = false`.

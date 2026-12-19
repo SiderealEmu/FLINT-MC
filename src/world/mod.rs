@@ -76,7 +76,20 @@ pub struct World {
     pub spawn: (f64, f64, f64),
     compression_level: u32,
     started: Instant,
+    /// Block entities that work on their own (furnaces, brewing stands...) in loaded chunks.
+    tickers: Mutex<HashMap<ChunkPos, Vec<[i32; 3]>>>,
+    /// Bumped whenever `tickers` changes.
+    tickers_version: AtomicU32,
     _lock: Option<std::fs::File>,
+}
+
+/// Ticking block entities in a chunk, by position.
+fn find_tickers(c: &Chunk) -> Vec<[i32; 3]> {
+    c.block_entities
+        .values()
+        .filter(|be| be.str("id").is_some_and(|id| crate::game::container::ticks(id.strip_prefix("minecraft:").unwrap_or(id))))
+        .filter_map(|be| Some([be.int("x")? as i32, be.int("y")? as i32, be.int("z")? as i32]))
+        .collect()
 }
 
 fn read_gzip_nbt(path: &Path) -> io::Result<Compound> {
@@ -163,6 +176,8 @@ impl World {
             spawn,
             compression_level,
             started: Instant::now(),
+            tickers: Mutex::new(HashMap::new()),
+            tickers_version: AtomicU32::new(0),
             _lock: Some(lock),
         })
     }
@@ -203,10 +218,13 @@ impl World {
             return l.clone();
         }
         let loaded = self.load(pos);
-        shard
+        let found = loaded.as_ref().map(find_tickers).unwrap_or_default();
+        let mut inserted = false;
+        let live = shard
             .write()
             .entry(pos)
             .or_insert_with(|| {
+                inserted = true;
                 let generated = loaded.is_none();
                 let chunk = loaded.map(Arc::new).unwrap_or_else(|| self.template.clone());
                 Arc::new(LiveChunk {
@@ -218,7 +236,39 @@ impl World {
                     last_used: AtomicU32::new(self.now()),
                 })
             })
-            .clone()
+            .clone();
+        if inserted && !found.is_empty() {
+            self.tickers.lock().insert(pos, found);
+            self.tickers_version.fetch_add(1, Ordering::Relaxed);
+        }
+        live
+    }
+
+    /// Changes whenever a ticking block entity appears or goes away.
+    pub fn tickers_version(&self) -> u32 {
+        self.tickers_version.load(Ordering::Relaxed)
+    }
+
+    /// Ticking block entities in loaded chunks.
+    pub fn tickers(&self) -> Vec<(ChunkPos, Vec<[i32; 3]>)> {
+        self.tickers.lock().iter().map(|(p, v)| (*p, v.clone())).collect()
+    }
+
+    fn set_ticker(&self, x: i32, y: i32, z: i32, on: bool) {
+        let mut t = self.tickers.lock();
+        let list = t.entry(ChunkPos::of_block(x, z)).or_default();
+        let had = list.iter().position(|p| *p == [x, y, z]);
+        match (had, on) {
+            (None, true) => list.push([x, y, z]),
+            (Some(i), false) => {
+                list.swap_remove(i);
+            }
+            _ => return,
+        }
+        if list.is_empty() {
+            t.remove(&ChunkPos::of_block(x, z));
+        }
+        self.tickers_version.fetch_add(1, Ordering::Relaxed);
     }
 
     fn loaded(&self, pos: ChunkPos) -> Option<Arc<LiveChunk>> {
@@ -332,6 +382,11 @@ impl World {
                 *l.bedrock.write() = None;
             }
         }
+        let ticking = |s: u16| crate::data::block_entities::of_block(r.block_of(s).name).is_some_and(crate::game::container::ticks);
+        let (was, is) = (ticking(prev), ticking(state));
+        if was != is {
+            self.set_ticker(x, y, z, is);
+        }
         Some(prev)
     }
 
@@ -408,6 +463,9 @@ impl World {
                 if Arc::strong_count(&l) == 2 && !l.dirty.load(Ordering::Relaxed) && now.saturating_sub(l.last_used.load(Ordering::Relaxed)) >= idle_secs {
                     w.remove(&p);
                     n += 1;
+                    if self.tickers.lock().remove(&p).is_some() {
+                        self.tickers_version.fetch_add(1, Ordering::Relaxed);
+                    }
                 }
             }
         }
