@@ -75,6 +75,11 @@ impl Sim {
                         self.anvil_used(b);
                     }
                 }
+                Fx::Beacon(primary, secondary) => {
+                    if let Some(b) = block {
+                        self.beacon_chosen(b, primary, secondary);
+                    }
+                }
                 Fx::Enchanted => {
                     let seed = fastrand::i32(..);
                     if let Some(p) = self.players.get_mut(&id) {

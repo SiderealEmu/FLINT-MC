@@ -268,6 +268,8 @@ pub enum ToGame {
     Button { id: i32, window: u8, button: i32 },
     /// The anvil's name field changed.
     Rename { id: i32, name: String },
+    /// Java `set_beacon`: the effects chosen in an open beacon screen (registry ids).
+    SetBeacon { id: i32, primary: Option<u8>, secondary: Option<u8> },
     /// Recipe book click: fill the open screen's grid for this recipe-book entry.
     PlaceRecipe { id: i32, window: u8, display: u32, max: bool },
     /// Recipe book open/filtering setting (`book`: crafting, furnace, blast furnace, smoker).

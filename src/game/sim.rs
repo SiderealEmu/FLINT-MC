@@ -17,6 +17,7 @@ use crate::world::{ChunkPos, MIN_Y, World};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
+mod beacon;
 mod campfire;
 mod effects;
 mod hopper;
@@ -165,6 +166,8 @@ impl Sim {
         let mut sources = Vec::new();
         match kind {
             MenuKind::Crafting => {}
+            // The beacon's screen owns its payment slot; its levels and effects are the block's.
+            MenuKind::Beacon => self.load_container(block),
             k if k.is_work() => {}
             MenuKind::EnderChest => {
                 if conductor_above(&world, x, y, z) {
@@ -210,7 +213,10 @@ impl Sim {
         }
         // A lock (vanilla `LockCode`) needs a matching item in the main hand.
         let held = self.players.get(&id).map(|p| p.inv.held().clone()).unwrap_or_default();
-        let locked = sources.iter().any(|s| matches!(s, Store::Block(pos) if self.containers.get(pos).is_some_and(|c| !lock_opens(c.rest.get("lock"), &held))));
+        let mut locked = sources.iter().any(|s| matches!(s, Store::Block(pos) if self.containers.get(pos).is_some_and(|c| !lock_opens(c.rest.get("lock"), &held))));
+        if kind == MenuKind::Beacon {
+            locked = self.containers.get(&block).is_some_and(|c| !lock_opens(c.rest.get("lock"), &held));
+        }
         if locked && !spectator {
             let pos = [x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5];
             if let Some(p) = self.players.get(&id) {
@@ -232,6 +238,14 @@ impl Sim {
             // A named enchanting table shows its name.
             title = world.block_entity(x, y, z).and_then(|be| be.get("CustomName").cloned());
         }
+        let beacon = match self.containers.get(&block).and_then(|c| c.machine.as_ref()) {
+            Some(m @ super::machine::Machine::Beacon(_)) if kind == MenuKind::Beacon => {
+                title = self.containers.get(&block).and_then(|c| c.custom_name().cloned());
+                let d = m.data();
+                [d[0], d[1], d[2]]
+            }
+            _ => [0; 3],
+        };
         let (seed, bookcases) = if kind == MenuKind::Enchanting { (self.xp_seed(id), self.bookcases(block)) } else { (0, 0) };
         self.close_screen(id, false);
         let Some(p) = self.players.get_mut(&id) else { return };
@@ -242,6 +256,7 @@ impl Sim {
             _ => Menu::storage(kind, window, block, sources.clone()),
         };
         (p.menu.work.seed, p.menu.work.bookcases) = (seed, bookcases);
+        p.menu.work.beacon = beacon;
         if kind == MenuKind::Enchanting {
             p.menu.work.offers[3] = seed;
         }
@@ -665,6 +680,13 @@ impl Sim {
                 }
                 self.with_view(id, |v| v.rename(&name));
             }
+            ToGame::SetBeacon { id, primary, secondary } => {
+                let Some(p) = self.players.get(&id) else { return };
+                if p.dead || p.menu.kind != MenuKind::Beacon {
+                    return;
+                }
+                self.with_view(id, |v| v.set_beacon(primary, secondary));
+            }
             ToGame::PlaceRecipe { id, window, display, max } => {
                 let Some(p) = self.players.get_mut(&id) else { return };
                 if p.dead || p.gamemode == 3 || window != p.menu.window {
@@ -960,6 +982,10 @@ impl Sim {
                 }
                 super::machine::Machine::Campfire(_) => {
                     self.tick_campfire(pos);
+                    continue;
+                }
+                super::machine::Machine::Beacon(_) => {
+                    self.tick_beacon(pos);
                     continue;
                 }
                 _ => {}
@@ -1379,6 +1405,9 @@ impl Sim {
                         self.spawn_entity(pos, [fastrand::f64() * 0.2 - 0.1, 0.2, fastrand::f64() * 0.2 - 0.1], Body::Item { stack: box_item, pickup_delay: 10 });
                     }
                 }
+            } else if name == "beacon" {
+                // Vanilla `setRemoved`.
+                self.broadcast_near(pos_f([x, y, z]), 16.0, beacon::sound([x, y, z], beacon::DEACTIVATE));
             } else if campfire::is_campfire(name) {
                 // Food on a campfire falls off (vanilla `preRemoveSideEffects`).
                 self.drop_contents([x, y, z], super::container::read_items(be.list("Items"), 4));

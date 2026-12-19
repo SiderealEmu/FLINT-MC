@@ -80,6 +80,7 @@ pub enum MenuKind {
     Anvil,
     Enchanting,
     Loom,
+    Beacon,
 }
 
 /// Where a container screen's items are kept.
@@ -114,6 +115,7 @@ pub fn screen_of(block: &str) -> Option<MenuKind> {
         "anvil" | "chipped_anvil" | "damaged_anvil" => MenuKind::Anvil,
         "enchanting_table" => MenuKind::Enchanting,
         "loom" => MenuKind::Loom,
+        "beacon" => MenuKind::Beacon,
         _ => return None,
     })
 }
@@ -139,6 +141,7 @@ impl MenuKind {
             MenuKind::Anvil => 9,
             MenuKind::Enchanting => 14,
             MenuKind::Loom => 19,
+            MenuKind::Beacon => 10,
         })
     }
 
@@ -155,12 +158,13 @@ impl MenuKind {
             MenuKind::Stonecutter | MenuKind::Enchanting => 2,
             MenuKind::Grindstone | MenuKind::Anvil => 3,
             MenuKind::Smithing | MenuKind::Loom => 4,
+            MenuKind::Beacon => 1,
         }
     }
 
     /// Work blocks: screens whose slots belong to the screen, not to a block inventory.
     pub fn is_work(self) -> bool {
-        matches!(self, MenuKind::Stonecutter | MenuKind::Smithing | MenuKind::Grindstone | MenuKind::Anvil | MenuKind::Enchanting | MenuKind::Loom)
+        matches!(self, MenuKind::Stonecutter | MenuKind::Smithing | MenuKind::Grindstone | MenuKind::Anvil | MenuKind::Enchanting | MenuKind::Loom | MenuKind::Beacon)
     }
 
     /// How many data slots the Java client's menu has: a value past them would crash it, so
@@ -171,6 +175,7 @@ impl MenuKind {
             MenuKind::BrewingStand => 2,
             MenuKind::Stonecutter | MenuKind::Smithing | MenuKind::Anvil | MenuKind::Loom => 1,
             MenuKind::Enchanting => 10,
+            MenuKind::Beacon => 3,
             _ => 0,
         }
     }
@@ -230,6 +235,7 @@ impl MenuKind {
             MenuKind::Anvil => "container.repair",
             MenuKind::Enchanting => "container.enchant",
             MenuKind::Loom => "container.loom",
+            MenuKind::Beacon => "container.beacon",
         }
     }
 }
@@ -324,6 +330,7 @@ impl Menu {
             (MenuKind::Loom, 0) => Rule::In(Check::Banner),
             (MenuKind::Loom, 1) => Rule::In(Check::Dye),
             (MenuKind::Loom, _) => Rule::In(Check::Pattern),
+            (MenuKind::Beacon, _) => Rule::In(Check::Payment),
             _ => Rule::Any,
         };
         let mut v: Vec<Slot> = (0..n).map(|i| Slot { at: At::Own(i), rule: rule(i) }).collect();
@@ -850,6 +857,17 @@ impl View<'_> {
                 };
                 (v, None)
             }
+            // BeaconMenu.quickMoveStack: one payment item into the empty payment slot.
+            MenuKind::Beacon => (
+                match i {
+                    0 => vec![(1, 37, true)],
+                    _ if self.get(0).is_empty() && work::accepts(Check::Payment, stack) && stack.count == 1 => vec![(0, 1, false)],
+                    1..=27 => vec![(28, 37, false)],
+                    28..=36 => vec![(1, 28, false)],
+                    _ => vec![],
+                },
+                None,
+            ),
             // EnchantmentMenu.quickMoveStack: lapis to its slot, anything else one item into
             // the (empty) item slot.
             MenuKind::Enchanting => (
@@ -1230,17 +1248,23 @@ impl View<'_> {
             }
             self.put(res, ItemStack::EMPTY);
         }
-        // A work block hands back its inputs (`clearContainer`).
+        let mut drops = Drops::new();
+        // A work block hands back its inputs (`clearContainer`); a beacon drops its payment
+        // at the player's feet instead (`BeaconMenu.removed`).
         if self.menu.kind.is_work() {
             let res = work::result_slot(self.menu.kind);
             for o in 0..self.menu.own.len() {
                 let s = std::mem::take(&mut self.menu.own[o]);
-                if Some(o) != res {
+                if Some(o) == res || s.is_empty() {
+                    continue;
+                }
+                if self.menu.kind == MenuKind::Beacon {
+                    drops.push(s);
+                } else {
                     back.push(s);
                 }
             }
         }
-        let mut drops = Drops::new();
         for s in back {
             if !s.is_empty() {
                 let rest = self.inv.add(s);
@@ -1556,6 +1580,10 @@ impl View<'_> {
                         }
                         drops.push(src.split(count));
                         v.req_set(from, src, &mut created);
+                        changed.push(from);
+                    }
+                    StackAction::Destroy { from, .. } if work && v.menu.kind == MenuKind::Beacon => {
+                        // The client destroys the payment the beacon already took.
                         changed.push(from);
                     }
                     StackAction::Destroy { count, from } => {

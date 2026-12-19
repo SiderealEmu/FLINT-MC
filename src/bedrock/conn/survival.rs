@@ -33,6 +33,7 @@ fn container_type(kind: MenuKind) -> u8 {
         MenuKind::Stonecutter => 29,
         MenuKind::Smithing => 33,
         MenuKind::Loom => 24,
+        MenuKind::Beacon => 13,
     }
 }
 
@@ -46,6 +47,7 @@ fn work_ui(kind: MenuKind) -> &'static [(u8, u8)] {
         MenuKind::Anvil => &[(SLOT_ANVIL_INPUT, 1), (SLOT_ANVIL_MATERIAL, 2)],
         MenuKind::Enchanting => &[(SLOT_ENCHANTING_INPUT, 14), (SLOT_ENCHANTING_MATERIAL, 15)],
         MenuKind::Loom => &[(SLOT_LOOM_INPUT, 9), (SLOT_LOOM_DYE, 10), (SLOT_LOOM_MATERIAL, 11)],
+        MenuKind::Beacon => &[(SLOT_BEACON_PAYMENT, 27)],
         _ => &[],
     }
 }
@@ -447,9 +449,14 @@ impl Conn {
                 }
                 9 => refuse = true, // lab table
                 10 => {
-                    r.zz32()?;
-                    r.zz32()?;
-                    refuse = true; // beacon
+                    // Beacon payment: the chosen effects (Bedrock ids, 0 for none). The client
+                    // follows it with a destroy of the payment, which the beacon already took.
+                    let effect = |id: i32| crate::game::effect::from_bedrock(id);
+                    let (p, s) = (r.zz32()?, r.zz32()?);
+                    match (effect(p), effect(s)) {
+                        (Some(primary), Some(secondary)) => actions.push(StackAction::Work(WorkReq::Beacon(primary, secondary))),
+                        _ => refuse = true,
+                    }
                 }
                 11 => {
                     // Mine block: the client predicts tool damage; the server applies its own.

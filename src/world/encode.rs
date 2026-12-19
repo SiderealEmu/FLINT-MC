@@ -291,6 +291,25 @@ pub fn bedrock_block_actor(x: i32, y: i32, z: i32, state: u16, be: Option<&crate
         crate::game::banner::bedrock_patterns(&layers, &mut c);
         return Some(c);
     }
+    if name == "beacon" {
+        // The chosen effects by Bedrock id (the client works out the levels and the beam).
+        // Geyser and PocketMine name them in lower case, Dragonfly capitalised: both go out.
+        let mut c = crate::nbt::Compound::new();
+        c.insert("id", Tag::String("Beacon".into()));
+        c.insert("x", Tag::Int(x));
+        c.insert("y", Tag::Int(y));
+        c.insert("z", Tag::Int(z));
+        for (key, keys) in [("primary_effect", ["primary", "Primary"]), ("secondary_effect", ["secondary", "Secondary"])] {
+            let id = be.and_then(|be| be.str(key)).and_then(crate::game::effect::by_name).map_or(0, crate::game::effect::bedrock_id);
+            for k in keys {
+                c.insert(k, Tag::Int(id));
+            }
+        }
+        if let Some(n) = be.and_then(|be| be.get("CustomName")) {
+            c.insert("CustomName", n.clone());
+        }
+        return Some(c);
+    }
     if !(name == "chest" || name == "trapped_chest" || name.ends_with("copper_chest")) {
         return None;
     }
@@ -369,7 +388,7 @@ pub fn bedrock_tail(c: &Chunk, pos: super::ChunkPos) -> (u32, Vec<u8>) {
         let state = c.get(lx, ly, lz);
         let (x, y, z) = (pos.x * 16 + lx, ly + super::MIN_Y, pos.z * 16 + lz);
         if let Some(a) = bedrock_block_actor(x, y, z, state, Some(be)) {
-            if a.get("pairx").is_some() || a.str("id") == Some("Banner") || a.get("Item1").is_some() || a.get("Item2").is_some() || a.get("Item3").is_some() || a.get("Item4").is_some() {
+            if a.get("pairx").is_some() || matches!(a.str("id"), Some("Banner" | "Beacon")) || a.get("Item1").is_some() || a.get("Item2").is_some() || a.get("Item3").is_some() || a.get("Item4").is_some() {
                 crate::nbt::write_bedrock_network(&a, &mut out);
             }
         }

@@ -822,6 +822,13 @@ impl Play {
                 let name = r.str(32767)?.to_string();
                 self.game.send(ToGame::Rename { id: me, name });
             }
+            sb::SET_BEACON => {
+                // Two optional effect holders: a presence flag, then the registry id.
+                let mut effect = || -> crate::net::buf::DResult<Option<u8>> { Ok(if r.bool()? { u8::try_from(r.var()?).ok() } else { None }) };
+                let primary = effect()?;
+                let secondary = effect()?;
+                self.game.send(ToGame::SetBeacon { id: me, primary, secondary });
+            }
             sb::CONTAINER_CLOSE => {
                 r.var()?;
                 // Vanilla closes whatever is open, whatever id the client names.

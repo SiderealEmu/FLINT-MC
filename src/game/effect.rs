@@ -87,13 +87,22 @@ pub fn color(id: u8) -> u32 {
     INFO.get(id as usize).map_or(0, |i| i.0)
 }
 
-#[allow(dead_code)] // the beacon's effect choices (next)
+#[allow(dead_code)] // tooltips and mob AI (later)
 pub fn category(id: u8) -> i8 {
     INFO.get(id as usize).map_or(0, |i| i.1)
 }
 
 pub fn bedrock_id(id: u8) -> i32 {
     INFO.get(id as usize).map_or(0, |i| i.2)
+}
+
+/// A Bedrock effect id as a Java one: Some(None) for 0 (no effect), None for ids Flint does
+/// not know.
+pub fn from_bedrock(id: i32) -> Option<Option<u8>> {
+    if id == 0 {
+        return Some(None);
+    }
+    INFO.iter().position(|i| i.2 == id).map(|i| Some(i as u8))
 }
 
 pub fn name(id: u8) -> &'static str {

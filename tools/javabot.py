@@ -32,7 +32,7 @@ def rvi(b, i):
 def st(s): s = s.encode(); return vi(len(s)) + s
 
 def pos_long(x, y, z):
-    return struct.pack('>q', ((x & 0x3FFFFFF) << 38) | ((z & 0x3FFFFFF) << 12) | (y & 0xFFF))
+    return struct.pack('>Q', ((x & 0x3FFFFFF) << 38) | ((z & 0x3FFFFFF) << 12) | (y & 0xFFF))
 
 def unpos(v):
     sx = lambda n, bits: n - (1 << bits) if n & (1 << (bits - 1)) else n

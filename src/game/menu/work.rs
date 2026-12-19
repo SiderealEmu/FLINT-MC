@@ -22,6 +22,8 @@ pub enum Check {
     Banner,
     Dye,
     Pattern,
+    /// Beacon: an item of the `beacon_payment_items` tag.
+    Payment,
 }
 
 /// Something a screen action does outside the screen, carried out by the game loop.
@@ -41,6 +43,8 @@ pub enum Fx {
     AnvilUsed,
     /// The player enchanted something: draw a new enchantment seed.
     Enchanted,
+    /// The beacon's effects were chosen (and paid for).
+    Beacon(Option<u8>, Option<u8>),
 }
 
 /// A work block screen's state beyond its slots.
@@ -68,6 +72,9 @@ pub struct Work {
     pub xp_level: i32,
     /// Loom: the patterns on offer for the pattern slot (selected is the index chosen).
     pub patterns: Vec<u16>,
+    /// Beacon: its data slots (levels, primary and secondary effect + 1), kept in step with
+    /// the block by the game loop.
+    pub beacon: [i32; 3],
 }
 
 impl Default for Work {
@@ -86,6 +93,7 @@ impl Default for Work {
             error: false,
             xp_level: 0,
             patterns: Vec::new(),
+            beacon: [0; 3],
         }
     }
 }
@@ -122,6 +130,10 @@ pub fn data(menu: &Menu) -> Option<([i32; 10], usize)> {
             d = w.offers;
             10
         }
+        MenuKind::Beacon => {
+            d[..3].copy_from_slice(&w.beacon);
+            3
+        }
         _ => return None,
     };
     Some((d, n))
@@ -138,12 +150,13 @@ pub fn accepts(c: Check, s: &ItemStack) -> bool {
         Check::Banner => s.info().class == "BannerItem",
         Check::Dye => crate::data::items::tags().item("loom_dyes").is_some_and(|t| t.contains(s.id)) && banner::dye_of(s).is_some(),
         Check::Pattern => crate::data::items::tags().item("loom_patterns").is_some_and(|t| t.contains(s.id)) && !s.info().banner_patterns.is_empty(),
+        Check::Payment => crate::data::items::tags().item("beacon_payment_items").is_some_and(|t| t.contains(s.id)),
     }
 }
 
 pub fn max_in(c: Check) -> u8 {
     match c {
-        Check::EnchantItem => 1,
+        Check::EnchantItem | Check::Payment => 1,
         _ => 99,
     }
 }
@@ -773,6 +786,23 @@ impl View<'_> {
         self.work_changed();
     }
 
+    /// Choose the beacon's effects, paying with the item in its slot (`BeaconMenu.updateEffects`,
+    /// Java `set_beacon`). Returns whether it was accepted.
+    pub fn set_beacon(&mut self, primary: Option<u8>, secondary: Option<u8>) -> bool {
+        if self.menu.kind != MenuKind::Beacon {
+            return false;
+        }
+        let payment = self.own(0);
+        if payment.is_empty() || !machine::Beacon::valid(primary, secondary, self.menu.work.beacon[0]) {
+            return false;
+        }
+        self.menu.work.beacon[1] = primary.map_or(0, |e| e as i32 + 1);
+        self.menu.work.beacon[2] = secondary.map_or(0, |e| e as i32 + 1);
+        self.set_own(0, payment.with_count(payment.count - 1));
+        self.fx.push(Fx::Beacon(primary, secondary));
+        true
+    }
+
     // ---------- Bedrock ----------
 
     /// A Bedrock work-block craft: do what taking the result would do on Java and return the
@@ -861,6 +891,12 @@ impl View<'_> {
                 self.fx.push(Fx::Sound("ui.loom.take_result", "block.loom.use"));
                 Ok(out)
             }
+            (MenuKind::Beacon, &WorkReq::Beacon(primary, secondary)) => {
+                if !self.set_beacon(primary, secondary) {
+                    return Err("the beacon cannot give those effects");
+                }
+                Ok(ItemStack::EMPTY)
+            }
             _ => Err("not this screen's craft"),
         }
     }
@@ -878,6 +914,8 @@ pub enum WorkReq {
     Enchant(u8),
     /// The loom: a pattern by its Bedrock name, made this many times.
     Loom(String, u8),
+    /// The beacon's effects (Java ids), paid with the payment slot's item.
+    Beacon(Option<u8>, Option<u8>),
 }
 
 #[cfg(test)]

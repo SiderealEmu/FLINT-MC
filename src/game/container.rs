@@ -1,5 +1,5 @@
 //! Block inventories: chests, barrels, shulker boxes, dispensers, droppers, hoppers,
-//! furnaces and brewing stands.
+//! furnaces and brewing stands (and beacons, which keep no items but work on their own).
 //!
 //! A block's items live in its block entity (vanilla's `Items` list). While a screen is open
 //! on the block, or while the block works on its own (a lit furnace, a hopper), the
@@ -19,13 +19,14 @@ pub fn size_of(ty: &str) -> usize {
         "campfire" => 4,
         "chiseled_bookshelf" => 6,
         "decorated_pot" => 1,
+        "beacon" => 0,
         _ => 27,
     }
 }
 
 /// Block entity types that work every tick while their chunk is near a player.
 pub fn ticks(ty: &str) -> bool {
-    matches!(ty, "furnace" | "blast_furnace" | "smoker" | "brewing_stand" | "hopper" | "campfire")
+    matches!(ty, "furnace" | "blast_furnace" | "smoker" | "brewing_stand" | "hopper" | "campfire" | "beacon")
 }
 
 pub struct BlockInv {

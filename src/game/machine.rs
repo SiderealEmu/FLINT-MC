@@ -7,6 +7,7 @@
 //! game tick and reports what the world has to do (a lit furnace block, an item to drop, a
 //! brewing sound); the simulation applies that.
 
+use super::effect;
 use super::item::ItemStack;
 use super::recipe::{recipes, Kind, Station};
 use crate::data::items::{self, tags};
@@ -21,6 +22,53 @@ pub enum Machine {
     Brewing(Brewing),
     Hopper(Hopper),
     Campfire(Campfire),
+    Beacon(Beacon),
+}
+
+/// Vanilla `BeaconBlockEntity`: the pyramid's levels and the chosen effects. Levels are
+/// saved but, as in vanilla, not read back: the next check (within four seconds) finds them.
+/// The checks and effects live in `sim::beacon`, as they look at the world around it.
+#[derive(Clone, Debug, Default)]
+pub struct Beacon {
+    pub levels: i32,
+    pub primary: Option<u8>,
+    pub secondary: Option<u8>,
+    /// The beam reached the sky at the last check (vanilla: `beamSections` is not empty).
+    pub beam: bool,
+    /// Whether the world's copy of the block entity was looked for since loading.
+    pub checked: bool,
+}
+
+impl Beacon {
+    /// Pyramid levels an effect needs (`BEACON_EFFECTS`); None for effects no beacon gives.
+    pub fn required_level(id: u8) -> Option<i32> {
+        Some(match id {
+            effect::SPEED | effect::HASTE => 1,
+            effect::RESISTANCE | effect::JUMP_BOOST => 2,
+            effect::STRENGTH => 3,
+            effect::REGENERATION => 4,
+            _ => return None,
+        })
+    }
+
+    /// Whether a beacon of `levels` may give these effects (`validateEffects`).
+    pub fn valid(primary: Option<u8>, secondary: Option<u8>, levels: i32) -> bool {
+        if secondary.is_some() && levels < 4 {
+            return false;
+        }
+        let need = |e: Option<u8>| e.map_or(Some(0), Self::required_level);
+        let (Some(p), Some(s)) = (need(primary), need(secondary)) else { return false };
+        if p > levels || s > levels || p >= 4 {
+            return false;
+        }
+        s == 0 || s >= 4 || primary == secondary
+    }
+
+    /// A saved effect, kept only if a beacon can give it (`filterEffect`).
+    fn load_effect(be: &mut Compound, key: &str) -> Option<u8> {
+        let id = be.remove(key).and_then(|t| t.as_str().and_then(effect::by_name))?;
+        Self::required_level(id).map(|_| id)
+    }
 }
 
 /// Vanilla `CampfireBlockEntity`'s timers for its four slots: ticks cooked so far
@@ -119,6 +167,12 @@ impl Machine {
             };
             return Some(Machine::Campfire(Campfire { progress: arr(be, "CookingTimes"), total: arr(be, "CookingTotalTimes") }));
         }
+        if ty == "beacon" {
+            be.remove("Levels");
+            let primary = Beacon::load_effect(be, "primary_effect");
+            let secondary = Beacon::load_effect(be, "secondary_effect");
+            return Some(Machine::Beacon(Beacon { levels: 0, primary, secondary, beam: false, checked: false }));
+        }
         if ty == "hopper" {
             return Some(Machine::Hopper(Hopper { cooldown: int(be, "TransferCooldown", -1), ticked: 0 }));
         }
@@ -178,6 +232,17 @@ impl Machine {
                 c.insert("CookingTimes", Tag::IntArray(f.progress.to_vec()));
                 c.insert("CookingTotalTimes", Tag::IntArray(f.total.to_vec()));
             }
+            Machine::Beacon(b) => {
+                for (k, e) in [("primary_effect", b.primary), ("secondary_effect", b.secondary)] {
+                    match e {
+                        Some(id) => c.insert(k, Tag::String(format!("minecraft:{}", effect::name(id)))),
+                        None => {
+                            c.remove(k);
+                        }
+                    }
+                }
+                c.insert("Levels", Tag::Int(b.levels));
+            }
         }
     }
 
@@ -188,6 +253,8 @@ impl Machine {
             Machine::Brewing(b) => [b.brew_time, b.fuel, b.total_brew_time, b.total_fuel],
             Machine::Hopper(h) => [h.cooldown, 0, 0, 0],
             Machine::Campfire(f) => f.progress,
+            // BeaconMenu's data: levels, then each effect's registry id + 1 (0: none).
+            Machine::Beacon(b) => [b.levels, b.primary.map_or(0, |e| e as i32 + 1), b.secondary.map_or(0, |e| e as i32 + 1), 0],
         }
     }
 
@@ -206,7 +273,7 @@ impl Machine {
         match self {
             Machine::Furnace(f) => f.tick(items),
             Machine::Brewing(b) => b.tick(items),
-            Machine::Hopper(_) | Machine::Campfire(_) => TickOut::default(),
+            Machine::Hopper(_) | Machine::Campfire(_) | Machine::Beacon(_) => TickOut::default(),
         }
     }
 }
@@ -553,5 +620,29 @@ mod tests {
         assert_eq!(potion_of(&items[0]), Some("minecraft:awkward"));
         assert!(items[1].is_empty());
         assert_eq!(items[3].count, 1);
+    }
+
+    #[test]
+    fn beacon_choices_like_vanilla() {
+        use effect::*;
+        let v = Beacon::valid;
+        assert!(v(Some(SPEED), None, 1) && v(Some(HASTE), None, 4));
+        assert!(!v(Some(STRENGTH), None, 2) && v(Some(STRENGTH), None, 3));
+        // A secondary effect needs level 4; regeneration only as the secondary.
+        assert!(!v(Some(SPEED), Some(SPEED), 3) && v(Some(SPEED), Some(SPEED), 4));
+        assert!(v(Some(RESISTANCE), Some(REGENERATION), 4) && !v(Some(REGENERATION), None, 4));
+        // The secondary may only repeat the primary or be regeneration.
+        assert!(!v(Some(SPEED), Some(HASTE), 4));
+        assert!(!v(Some(INVISIBILITY), None, 4) && v(None, None, 0));
+        let mut be = Compound::new();
+        be.insert("primary_effect", Tag::String("minecraft:jump_boost".into()));
+        be.insert("secondary_effect", Tag::String("minecraft:poison".into()));
+        be.insert("Levels", Tag::Int(3));
+        let Some(Machine::Beacon(b)) = Machine::load("beacon", &mut be) else { panic!() };
+        assert_eq!((b.levels, b.primary, b.secondary), (0, Some(JUMP_BOOST), None));
+        let mut out = Compound::new();
+        Machine::Beacon(b).save(&mut out);
+        assert_eq!(out.str("primary_effect"), Some("minecraft:jump_boost"));
+        assert!(out.get("secondary_effect").is_none());
     }
 }

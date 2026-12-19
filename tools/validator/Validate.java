@@ -84,6 +84,12 @@ public class Validate {
                                 if (r.isError()) { bad++; System.out.println("FAIL " + id + " name: " + r.error().get().message()); }
                                 else { ok++; System.out.println(id + " CustomName " + r.getOrThrow().getString()); }
                             }
+                            for (String k : new String[]{"primary_effect", "secondary_effect"}) {
+                                if (!c.contains(k)) continue;
+                                var r = net.minecraft.core.registries.BuiltInRegistries.MOB_EFFECT.holderByNameCodec().parse(ops, c.get(k));
+                                if (r.isError()) { bad++; System.out.println("FAIL " + id + " " + k + ": " + r.error().get().message()); }
+                                else { ok++; System.out.println(id + " " + k + " " + r.getOrThrow().getRegisteredName() + " Levels=" + c.getIntOr("Levels", -1)); }
+                            }
                             if (c.contains("patterns")) {
                                 var r = net.minecraft.world.level.block.entity.BannerPatternLayers.CODEC.parse(ops, c.get("patterns"));
                                 if (r.isError()) { bad++; System.out.println("FAIL " + id + " patterns: " + r.error().get().message()); }

@@ -109,6 +109,7 @@ pub const SLOT_FURNACE_RESULT: u8 = 26;
 pub const SLOT_BLAST_FURNACE_INGREDIENT: u8 = 45;
 pub const SLOT_SMOKER_INGREDIENT: u8 = 46;
 pub const SLOT_LEVEL_ENTITY: u8 = 7;
+pub const SLOT_BEACON_PAYMENT: u8 = 8;
 pub const SLOT_SHULKER_BOX: u8 = 30;
 pub const SLOT_BARREL: u8 = 58;
 pub const SLOT_COMBINED_INVENTORY: u8 = 12;

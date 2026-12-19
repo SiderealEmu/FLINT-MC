@@ -158,13 +158,18 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   Edge, Fire and Blast Protection), effects and sprinting, so the armour bar, the attack
   cooldown indicator and client-side mining speed are right. Bedrock gets movement speed,
   maximum health and absorption.
+- Beacons (both editions): pyramids of iron, gold, emerald, diamond or netherite blocks up to
+  four levels, the beam blocked by anything opaque, the effect screen with its payment slot
+  and vanilla's rules for which effects each level allows (a second effect, or the same one
+  at level II, from level 4), and the effects reaching every player within range every four
+  seconds. The chosen effects are saved in vanilla's format.
 - The default game mode is survival, on easy difficulty, with PvP on.
 
 ## Not in scope yet
 
 - Skins across editions: Java players' own skins are not yet shown to Bedrock players, nor
   Bedrock skins to Java players (Java only accepts skins signed by Mojang).
-- Being built, in this order: the beacon, the crafter, maps and the
+- Being built, in this order: the crafter, maps and the
   cartography table, vanilla terrain generation, mobs and
   projectiles, redstone, fluids and crops, the Nether and the End, then the full command
   set with ops, bans and game rules. Chunks that do not exist on disk are generated as
@@ -277,6 +282,11 @@ compression_threshold = 256
   coming back, poison, Harming II and a totem of undying) and `bfx.js` (11 checks, with a
   second Bedrock player watching). Vanilla's codecs decoded all 571 recorded Java packets and
   read the saved effects.
+- **Beacons.** [`tools/beacon_bot.py`](tools/beacon_bot.py) (36 checks: a level-1 and a
+  level-4 pyramid, payments by shift-click and by hand, refused choices, effects reaching a
+  second player, the choice surviving a restart, a block over the beam, breaking) and
+  `bbeacon.js` (9 checks through Bedrock's beacon_payment request). Vanilla's codecs decoded
+  all 1,539 recorded Java packets and read the saved beacon.
 - **Not yet checked: real game clients.** Testing with the official Java and Bedrock games
   is the next step.
 
