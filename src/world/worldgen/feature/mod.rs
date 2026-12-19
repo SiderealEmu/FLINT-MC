@@ -1,0 +1,474 @@
+//! Features: the decoration step (`ChunkGenerator.applyBiomeDecoration`) and every
+//! configured feature type, ported from vanilla 26.x so that a decorated chunk matches
+//! vanilla block for block.
+//!
+//! A configured feature is a `dyn Place`; a placed feature is a feature plus placement
+//! modifiers (`placement.rs`). Both come from the datapack and are parsed once.
+
+pub mod basic;
+pub mod cave;
+pub mod level;
+pub mod placement;
+pub mod predicate;
+pub mod shape;
+pub mod state;
+pub mod survive;
+pub mod tree;
+
+use super::biome::{BiomeId, Source};
+use super::rand::Random;
+use crate::data::blocks::registry;
+use level::*;
+use placement::Placed;
+use predicate::*;
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::{Arc, Mutex, OnceLock};
+
+/// A configured feature (`Feature.place`).
+pub trait Place: Send + Sync {
+    fn place(&self, f: &Features, l: &mut Region, r: &mut Random, p: P) -> bool;
+}
+
+pub type Feature = dyn Place;
+
+/// Feature types not ported yet: they place nothing (listed once in the log).
+struct Unported(String);
+
+impl Place for Unported {
+    fn place(&self, _: &Features, _: &mut Region, _: &mut Random, _: P) -> bool {
+        false
+    }
+}
+
+// ---------------------------------------------------------------- parsing
+
+fn parse_type(v: &Value) -> R<Arc<Feature>> {
+    let t = ty(v);
+    if let Some(f) = basic::parse(t, v)? {
+        return Ok(f);
+    }
+    if let Some(f) = cave::parse(t, v)? {
+        return Ok(f);
+    }
+    if let Some(f) = tree::parse(t, v)? {
+        return Ok(f);
+    }
+    static SEEN: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    if SEEN.get_or_init(Default::default).lock().unwrap().insert(t.to_string()) {
+        log::debug!("feature type {t} is not ported yet");
+    }
+    Ok(Arc::new(Unported(t.to_string())))
+}
+
+/// A configured feature: a registry reference or an inline definition.
+pub fn configured(v: &Value) -> R<Arc<Feature>> {
+    match v.as_str() {
+        Some(id) => configured_ref(id),
+        None => parse_type(v),
+    }
+}
+
+pub fn configured_ref(id: &str) -> R<Arc<Feature>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, Arc<Feature>>>> = OnceLock::new();
+    let id = strip(id).to_string();
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some(f) = cache.lock().unwrap().get(&id) {
+        return Ok(f.clone());
+    }
+    let j = crate::data::items::datapack_json(&format!("worldgen/feature/{id}")).ok_or_else(|| format!("unknown feature {id}"))?;
+    let f = parse_type(&j).map_err(|e| format!("feature {id}: {e}"))?;
+    cache.lock().unwrap().insert(id, f.clone());
+    Ok(f)
+}
+
+fn parse_placed_body(v: &Value, id: Option<u32>) -> R<Arc<Placed>> {
+    let feature = configured(field(v, "feature")?)?;
+    let mods = match v.get("placement") {
+        Some(Value::Array(a)) => a.iter().map(placement::Modifier::parse).collect::<R<Vec<_>>>()?,
+        _ => Vec::new(),
+    };
+    Ok(Arc::new(Placed { id, feature, mods }))
+}
+
+/// Placed feature names, by id (ids are handed out as names are first seen).
+fn placed_names() -> &'static Mutex<(Vec<String>, HashMap<String, u32>)> {
+    static N: OnceLock<Mutex<(Vec<String>, HashMap<String, u32>)>> = OnceLock::new();
+    N.get_or_init(Default::default)
+}
+
+pub fn placed_id(name: &str) -> u32 {
+    let name = strip(name);
+    let mut n = placed_names().lock().unwrap();
+    if let Some(&i) = n.1.get(name) {
+        return i;
+    }
+    let i = n.0.len() as u32;
+    n.0.push(name.to_string());
+    n.1.insert(name.to_string(), i);
+    i
+}
+
+pub fn placed_name(id: u32) -> String {
+    placed_names().lock().unwrap().0.get(id as usize).cloned().unwrap_or_default()
+}
+
+/// A placed feature: a registry reference or an inline definition.
+pub fn placed(v: &Value) -> R<Arc<Placed>> {
+    match v.as_str() {
+        Some(id) => placed_ref(id),
+        None => parse_placed_body(v, None),
+    }
+}
+
+pub fn placed_ref(id: &str) -> R<Arc<Placed>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, Arc<Placed>>>> = OnceLock::new();
+    let id = strip(id).to_string();
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some(f) = cache.lock().unwrap().get(&id) {
+        return Ok(f.clone());
+    }
+    let j = crate::data::items::datapack_json(&format!("worldgen/placed_feature/{id}")).ok_or_else(|| format!("unknown placed feature {id}"))?;
+    let f = parse_placed_body(&j, Some(placed_id(&id))).map_err(|e| format!("placed feature {id}: {e}"))?;
+    cache.lock().unwrap().insert(id, f.clone());
+    Ok(f)
+}
+
+/// A placed feature holder set: a list, one entry, or a tag.
+pub fn placed_list(v: &Value) -> R<Vec<Arc<Placed>>> {
+    match v {
+        Value::Array(a) => a.iter().map(placed).collect(),
+        Value::String(s) if s.starts_with('#') => {
+            let j = crate::data::items::datapack_json(&format!("tags/worldgen/placed_feature/{}", strip(&s[1..]))).ok_or("unknown placed feature tag")?;
+            field(&j, "values")?.as_array().ok_or("tag values")?.iter().map(placed).collect()
+        }
+        v => Ok(vec![placed(v)?]),
+    }
+}
+
+/// A `WeightedList`: entries {"data", "weight"}.
+pub fn weighted<T>(v: &Value, mut parse: impl FnMut(&Value) -> R<T>) -> R<Vec<(T, i32)>> {
+    v.as_array()
+        .ok_or("weighted list")?
+        .iter()
+        .map(|e| Ok((parse(field(e, "data")?)?, int(e, "weight")?)))
+        .collect()
+}
+
+/// `WeightedList.getRandom`.
+pub fn pick_weighted<'a, T>(list: &'a [(T, i32)], r: &mut Random) -> Option<&'a T> {
+    let total: i32 = list.iter().map(|e| e.1).sum();
+    if total <= 0 {
+        return None;
+    }
+    let mut n = r.next_int_bound(total);
+    for (t, w) in list {
+        n -= w;
+        if n < 0 {
+            return Some(t);
+        }
+    }
+    None
+}
+
+// ---------------------------------------------------------------- biome feature lists
+
+/// Placed features of every biome (`BiomeGenerationSettings.features`), by biome id.
+pub struct Features {
+    /// Per biome, per step: placed feature ids.
+    pub steps: Vec<Vec<Vec<u32>>>,
+    /// Per biome: every placed feature id it has (`hasFeature`).
+    pub sets: Vec<HashSet<u32>>,
+    /// Parsed placed features by id.
+    pub placed: HashMap<u32, Arc<Placed>>,
+}
+
+impl Features {
+    pub fn get() -> &'static Features {
+        static F: OnceLock<Features> = OnceLock::new();
+        F.get_or_init(|| {
+            let data = super::biome::data();
+            let mut steps = Vec::new();
+            let mut sets = Vec::new();
+            let mut placed = HashMap::new();
+            for (b, d) in data.iter().enumerate() {
+                let mut biome_steps = Vec::new();
+                let mut set = HashSet::new();
+                for step in &d.features {
+                    let mut ids = Vec::new();
+                    for name in step {
+                        let id = placed_id(name);
+                        match placed_ref(name) {
+                            Ok(p) => {
+                                placed.insert(id, p);
+                            }
+                            Err(e) => log::warn!("biome {}: {e}", registry().biomes.get(b).map(|x| x.0).unwrap_or("?")),
+                        }
+                        ids.push(id);
+                        set.insert(id);
+                    }
+                    biome_steps.push(ids);
+                }
+                steps.push(biome_steps);
+                sets.push(set);
+            }
+            Features { steps, sets, placed }
+        })
+    }
+
+    #[inline]
+    pub fn biome_has(&self, b: BiomeId, id: u32) -> bool {
+        self.sets.get(b as usize).is_some_and(|s| s.contains(&id))
+    }
+}
+
+/// `FeatureSorter.StepFeatureData` for one biome source: per step, the features in global
+/// order and each one's index.
+pub struct Decorator {
+    pub steps: Vec<(Vec<u32>, HashMap<u32, i32>)>,
+    pub possible: [u64; 4],
+}
+
+impl Decorator {
+    /// `FeatureSorter.buildFeaturesPerStep` over the source's possible biomes.
+    pub fn new(source: &Source) -> Decorator {
+        let f = Features::get();
+        let biomes = source.possible_biomes();
+        let mut possible = [0u64; 4];
+        for &b in &biomes {
+            possible[b as usize / 64] |= 1 << (b % 64);
+        }
+        // Nodes are (step, first-seen index); edges follow each biome's feature order.
+        let mut index: HashMap<u32, i32> = HashMap::new();
+        let mut edges: BTreeMap<(usize, i32), BTreeSet<(usize, i32)>> = BTreeMap::new();
+        let mut node_feature: HashMap<(usize, i32), u32> = HashMap::new();
+        let mut max_step = 0;
+        for &b in &biomes {
+            let steps = &f.steps[b as usize];
+            max_step = max_step.max(steps.len());
+            let mut list = Vec::new();
+            for (step, ids) in steps.iter().enumerate() {
+                for &id in ids {
+                    let n = index.len() as i32;
+                    let i = *index.entry(id).or_insert(n);
+                    list.push((step, i));
+                    node_feature.insert((step, i), id);
+                }
+            }
+            for k in 0..list.len() {
+                let e = edges.entry(list[k]).or_default();
+                if k + 1 < list.len() {
+                    e.insert(list[k + 1]);
+                }
+            }
+        }
+        // Depth-first topological sort, in node order.
+        let mut discovered = BTreeSet::new();
+        let mut visiting = BTreeSet::new();
+        let mut sorted = Vec::new();
+        fn dfs(
+            n: (usize, i32),
+            edges: &BTreeMap<(usize, i32), BTreeSet<(usize, i32)>>,
+            discovered: &mut BTreeSet<(usize, i32)>,
+            visiting: &mut BTreeSet<(usize, i32)>,
+            out: &mut Vec<(usize, i32)>,
+        ) -> bool {
+            if discovered.contains(&n) {
+                return false;
+            }
+            if !visiting.insert(n) {
+                return true;
+            }
+            if let Some(next) = edges.get(&n) {
+                for &m in next {
+                    if dfs(m, edges, discovered, visiting, out) {
+                        return true;
+                    }
+                }
+            }
+            visiting.remove(&n);
+            discovered.insert(n);
+            out.push(n);
+            false
+        }
+        for &n in edges.keys() {
+            if !discovered.contains(&n) && dfs(n, &edges, &mut discovered, &mut visiting, &mut sorted) {
+                log::warn!("feature order cycle in the biome source");
+                break;
+            }
+        }
+        sorted.reverse();
+        let mut steps = Vec::new();
+        for step in 0..max_step {
+            let ids: Vec<u32> = sorted.iter().filter(|n| n.0 == step).map(|n| node_feature[n]).collect();
+            let map = ids.iter().enumerate().map(|(i, &id)| (id, i as i32)).collect();
+            steps.push((ids, map));
+        }
+        Decorator { steps, possible }
+    }
+
+    /// `applyBiomeDecoration` for the region's centre chunk (structures not yet included).
+    pub fn decorate(&self, l: &mut Region) {
+        let f = Features::get();
+        let (ox, oz) = (l.cx * 16, l.cz * 16);
+        let origin = P::new(ox, l.min_y, oz);
+        let mut random = Random::worldgen_xoro(0);
+        let dec = random.set_decoration_seed(l.seed, ox, oz);
+        let mut pal = [0u64; 4];
+        for ch in &l.chunks {
+            for k in 0..4 {
+                pal[k] |= ch.extra.palette[k];
+            }
+        }
+        for k in 0..4 {
+            pal[k] &= self.possible[k];
+        }
+        let biomes: Vec<usize> = (0..256).filter(|&b| pal[b / 64] >> (b % 64) & 1 != 0).collect();
+        let total = self.steps.len().max(11);
+        let mut todo: Vec<i32> = Vec::new();
+        for step in 0..total {
+            // TODO(structures): structure starts are placed here, before the features.
+            if step >= self.steps.len() {
+                continue;
+            }
+            let (ids, map) = &self.steps[step];
+            todo.clear();
+            for &b in &biomes {
+                if let Some(list) = f.steps[b].get(step) {
+                    for id in list {
+                        if let Some(&i) = map.get(id) {
+                            if !todo.contains(&i) {
+                                todo.push(i);
+                            }
+                        }
+                    }
+                }
+            }
+            todo.sort_unstable();
+            for &i in &todo {
+                let id = ids[i as usize];
+                random.set_feature_seed(dec, i, step as i32);
+                if let Some(p) = f.placed.get(&id) {
+                    p.place(f, l, &mut random, origin, true);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::biome::{self, Source};
+    use super::super::terrain::{Generator, Proto};
+    use crate::data::blocks::registry;
+    use std::collections::HashMap;
+
+    /// Terrain for the 7x7 chunks around `c`, then the 5x5 around it decorated row by row
+    /// (west to east, north to south), as `GenDump features` does.
+    fn decorate_around(g: &Generator, c: (i32, i32)) -> HashMap<(i32, i32), Proto> {
+        let mut protos = HashMap::new();
+        for dz in -3..=3 {
+            for dx in -3..=3 {
+                protos.insert((c.0 + dx, c.1 + dz), g.generate(c.0 + dx, c.1 + dz));
+            }
+        }
+        let t = std::time::Instant::now();
+        for dz in -2..=2 {
+            for dx in -2..=2 {
+                let (cx, cz) = (c.0 + dx, c.1 + dz);
+                let mut taken: Vec<Proto> = Vec::new();
+                for oz in -1..=1 {
+                    for ox in -1..=1 {
+                        taken.push(protos.remove(&(cx + ox, cz + oz)).unwrap());
+                    }
+                }
+                g.decorate(taken.iter_mut().collect());
+                for p in taken {
+                    protos.insert((p.cx, p.cz), p);
+                }
+            }
+        }
+        eprintln!("25 chunks decorated in {:?}", t.elapsed());
+        protos
+    }
+
+    /// Compares blocks and post-processing marks of a `GenDump features` file.
+    fn compare(protos: &HashMap<(i32, i32), Proto>, text: &str) -> usize {
+        let mut pal: HashMap<u32, u16> = HashMap::new();
+        let mut bad = 0;
+        for line in text.lines() {
+            let mut it = line.split(' ');
+            let kind = it.next().unwrap();
+            if kind == "pal" {
+                let id: u32 = it.next().unwrap().parse().unwrap();
+                pal.insert(id, super::super::material::block_state(it.next().unwrap()).unwrap());
+                continue;
+            }
+            let cx: i32 = it.next().unwrap().parse().unwrap();
+            let cz: i32 = it.next().unwrap().parse().unwrap();
+            let p = &protos[&(cx, cz)];
+            let rest: Vec<&str> = it.collect();
+            match kind {
+                "blocks" => {
+                    let mut diffs: HashMap<(u16, u16), (usize, (i32, i32, i32))> = HashMap::new();
+                    for (i, v) in rest.iter().enumerate() {
+                        let want = pal[&v.parse::<u32>().unwrap()];
+                        let (x, z, y) = ((i % 16) as i32, ((i / 16) % 16) as i32, i as i32 / 256 + p.min_y);
+                        let got = p.block(x, y, z);
+                        if got != want {
+                            let e = diffs.entry((got, want)).or_insert((0, (x + cx * 16, y, z + cz * 16)));
+                            e.0 += 1;
+                            bad += 1;
+                        }
+                    }
+                    let mut list: Vec<_> = diffs.into_iter().collect();
+                    list.sort_by_key(|e| std::cmp::Reverse(e.1.0));
+                    for ((got, want), (n, at)) in list.iter().take(12) {
+                        let name = |s: u16| {
+                            let r = registry();
+                            let props: Vec<String> = r.props(s).map(|(k, v)| format!("{k}={v}")).collect();
+                            if props.is_empty() { r.block_of(s).name.to_string() } else { format!("{}[{}]", r.block_of(s).name, props.join(",")) }
+                        };
+                        eprintln!("chunk {cx},{cz}: {n} x got {} want {} (first at {:?})", name(*got), name(*want), at);
+                    }
+                }
+                "post" => {
+                    let mut want: Vec<u32> = rest
+                        .iter()
+                        .filter(|s| !s.is_empty())
+                        .map(|s| {
+                            let (sec, packed) = s.split_once(':').unwrap();
+                            let sec: i32 = sec.parse().unwrap();
+                            let packed: i32 = packed.parse::<i32>().unwrap() & 0xFFFF;
+                            let (x, y, z) = (packed & 15, (packed >> 4) & 15, (packed >> 8) & 15);
+                            (((sec * 16 + y) * 16 + z) * 16 + x) as u32
+                        })
+                        .collect();
+                    let mut got = p.post.clone();
+                    want.sort();
+                    want.dedup();
+                    got.sort();
+                    got.dedup();
+                    if got != want {
+                        let missing = want.iter().filter(|w| !got.contains(w)).count();
+                        let extra = got.iter().filter(|w| !want.contains(w)).count();
+                        eprintln!("chunk {cx},{cz}: post processing differs ({missing} missing, {extra} extra)");
+                        bad += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let _ = registry();
+        bad
+    }
+
+    /// `GenDump features 12345 /tmp/gd/feat1.txt overworld 0,0`
+    #[test]
+    fn features_match_vanilla() {
+        let Ok(text) = std::fs::read_to_string("/tmp/gd/feat1.txt") else { return };
+        let g = Generator::new("overworld", Source::MultiNoise(biome::preset("overworld").unwrap()), 12345, -64, 384).unwrap();
+        let protos = decorate_around(&g, (0, 0));
+        assert_eq!(compare(&protos, &text), 0);
+    }
+}

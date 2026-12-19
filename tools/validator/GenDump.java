@@ -10,6 +10,8 @@
 //   biomes  the multi-noise biome parameter lists (overworld, nether) in registry order
 //   terrain noise biomes, per-block biomes and blocks after the terrain step (noise, surface,
 //           aquifers, ore veins, carvers) for a few chunks: GenDump terrain seed out preset cx,cz...
+//   features blocks of the 3x3 chunks around each center after decorating the 5x5 around it
+//           (no structures): GenDump features seed out preset cx,cz...
 //
 // Each output line is "<label> <hex float bits or decimal>", easy to parse from Rust.
 
@@ -64,6 +66,7 @@ public class GenDump {
             case "router" -> router(Validate.fullRegistries(), seed, args.length > 3 ? args[3] : "overworld");
             case "biomes" -> biomes(Validate.fullRegistries());
             case "terrain" -> terrain(Validate.fullRegistries(), seed, args[3], Arrays.copyOfRange(args, 4, args.length));
+            case "features" -> features(Validate.fullRegistries(), seed, args[3], Arrays.copyOfRange(args, 4, args.length));
             default -> throw new IllegalArgumentException(mode);
         }
         out.close();
@@ -161,55 +164,76 @@ public class GenDump {
         }
     }
 
-    static void terrain(RegistryAccess ra, long seed, String preset, String[] chunkArgs) throws Exception {
-        var settingsHolder = ra.lookupOrThrow(Registries.NOISE_SETTINGS)
-            .getOrThrow(ResourceKey.create(Registries.NOISE_SETTINGS, Identifier.withDefaultNamespace(preset)));
-        NoiseGeneratorSettings settings = settingsHolder.value();
-        net.minecraft.world.level.biome.BiomeSource source;
-        if (preset.equals("end")) {
-            source = net.minecraft.world.level.biome.TheEndBiomeSource.create(ra.lookupOrThrow(Registries.BIOME));
-        } else {
-            source = net.minecraft.world.level.biome.MultiNoiseBiomeSource.createFromPreset(ra.lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST)
-                .getOrThrow(ResourceKey.create(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST, Identifier.withDefaultNamespace(preset))));
+    // Builds chunks up to the terrain step (biomes, noise, surface, aquifers, ore veins, carvers),
+    // exactly as NoiseBasedChunkGenerator does without structures.
+    static class Terrain {
+        final RegistryAccess ra;
+        final NoiseGeneratorSettings settings;
+        final net.minecraft.world.level.biome.BiomeSource source;
+        final NoiseBasedChunkGenerator gen;
+        final net.minecraft.world.level.LevelHeightAccessor height;
+        final net.minecraft.world.level.chunk.PalettedContainerFactory factory;
+        final RandomState rs;
+        final net.minecraft.world.level.levelgen.blending.Blender blender = net.minecraft.world.level.levelgen.blending.Blender.empty();
+        final java.lang.reflect.Method createNoiseChunk, carvingMask;
+        final Map<Long, net.minecraft.world.level.chunk.ProtoChunk> noiseChunks = new HashMap<>();
+        final Map<Long, net.minecraft.world.level.chunk.ProtoChunk> built = new HashMap<>();
+
+        Terrain(RegistryAccess ra, long seed, String preset) throws Exception {
+            this.ra = ra;
+            var settingsHolder = ra.lookupOrThrow(Registries.NOISE_SETTINGS)
+                .getOrThrow(ResourceKey.create(Registries.NOISE_SETTINGS, Identifier.withDefaultNamespace(preset)));
+            settings = settingsHolder.value();
+            if (preset.equals("end")) {
+                source = net.minecraft.world.level.biome.TheEndBiomeSource.create(ra.lookupOrThrow(Registries.BIOME));
+            } else {
+                source = net.minecraft.world.level.biome.MultiNoiseBiomeSource.createFromPreset(ra.lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST)
+                    .getOrThrow(ResourceKey.create(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST, Identifier.withDefaultNamespace(preset))));
+            }
+            gen = new NoiseBasedChunkGenerator(source, settingsHolder);
+            // The dimension's build height (the Nether and End build up to 256, above their noise).
+            height = preset.equals("nether") || preset.equals("end")
+                ? net.minecraft.world.level.LevelHeightAccessor.create(0, 256)
+                : net.minecraft.world.level.LevelHeightAccessor.create(-64, 384);
+            factory = net.minecraft.world.level.chunk.PalettedContainerFactory.create(ra);
+            rs = RandomState.createForGenerator(ra.lookupOrThrow(Registries.NOISE), seed, gen, height);
+            createNoiseChunk = NoiseBasedChunkGenerator.class.getDeclaredMethod("createNoiseChunk", RandomState.class, DensityVolume.class, net.minecraft.util.context.ContextMap.class);
+            createNoiseChunk.setAccessible(true);
+            carvingMask = java.util.Arrays.stream(NoiseBasedChunkGenerator.class.getDeclaredMethods()).filter(m -> m.getName().equals("generateCarvingMask")).findFirst().orElseThrow();
+            carvingMask.setAccessible(true);
         }
-        NoiseBasedChunkGenerator gen = new NoiseBasedChunkGenerator(source, settingsHolder);
-        // The dimension's build height (the Nether and End build up to 256, above their noise).
-        var height = preset.equals("nether") || preset.equals("end")
-            ? net.minecraft.world.level.LevelHeightAccessor.create(0, 256)
-            : net.minecraft.world.level.LevelHeightAccessor.create(-64, 384);
-        var factory = net.minecraft.world.level.chunk.PalettedContainerFactory.create(ra);
-        RandomState rs = RandomState.createForGenerator(ra.lookupOrThrow(Registries.NOISE), seed, gen, height);
-        var blender = net.minecraft.world.level.levelgen.blending.Blender.empty();
-        var createNoiseChunk = NoiseBasedChunkGenerator.class.getDeclaredMethod("createNoiseChunk", RandomState.class, DensityVolume.class, net.minecraft.util.context.ContextMap.class);
-        createNoiseChunk.setAccessible(true);
-        var carvingMask = java.util.Arrays.stream(NoiseBasedChunkGenerator.class.getDeclaredMethods()).filter(m -> m.getName().equals("generateCarvingMask")).findFirst().orElseThrow();
-        carvingMask.setAccessible(true);
-        Map<Long, net.minecraft.world.level.chunk.ProtoChunk> noiseChunks = new HashMap<>();
-        java.util.function.BiFunction<Integer, Integer, net.minecraft.world.level.chunk.ProtoChunk> noiseBiomes = (x, z) ->
-            noiseChunks.computeIfAbsent(net.minecraft.world.level.ChunkPos.pack(x, z), k -> {
+
+        net.minecraft.world.level.chunk.ProtoChunk noiseBiomes(int x, int z) {
+            return noiseChunks.computeIfAbsent(net.minecraft.world.level.ChunkPos.pack(x, z), k -> {
                 var pc = new net.minecraft.world.level.chunk.ProtoChunk(new net.minecraft.world.level.ChunkPos(x, z),
                     net.minecraft.world.level.chunk.UpgradeData.EMPTY, height, factory, null);
                 gen.createNoiseBiomes(rs, blender, pc, factory).join();
                 return pc;
             });
-        Map<String, Integer> palette = new LinkedHashMap<>();
-        for (String c : chunkArgs) {
-            String[] xz = c.split(",");
-            int cx = Integer.parseInt(xz[0]), cz = Integer.parseInt(xz[1]);
-            var chunk = noiseBiomes.apply(cx, cz);
-            for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) noiseBiomes.apply(cx + dx, cz + dz);
-            net.minecraft.world.level.biome.NoiseBiomeResolver resolver = (qx, qy, qz) ->
-                noiseChunks.get(net.minecraft.world.level.ChunkPos.pack(qx >> 2, qz >> 2)).getNoiseBiomeChunk().getNoiseBiome(qx, qy, qz);
-            // noise biomes of the chunk itself
+        }
+
+        net.minecraft.world.level.biome.NoiseBiomeResolver resolver() {
+            return (qx, qy, qz) -> noiseChunks.get(net.minecraft.world.level.ChunkPos.pack(qx >> 2, qz >> 2)).getNoiseBiomeChunk().getNoiseBiome(qx, qy, qz);
+        }
+
+        String noiseLine(int cx, int cz) {
+            var resolver = resolver();
             StringBuilder nb = new StringBuilder("noise " + cx + " " + cz);
             for (int qy = height.getMinY() >> 2; qy < (height.getMinY() + height.getHeight()) >> 2; qy++)
                 for (int qz = 0; qz < 4; qz++) for (int qx = 0; qx < 4; qx++)
                     nb.append(' ').append(resolver.getNoiseBiome(cx * 4 + qx, qy, cz * 4 + qz).getRegisteredName().replace("minecraft:", ""));
-            out.println(nb);
+            return nb.toString();
+        }
+
+        net.minecraft.world.level.chunk.ProtoChunk chunk(int cx, int cz) throws Exception {
+            var done = built.get(net.minecraft.world.level.ChunkPos.pack(cx, cz));
+            if (done != null) return done;
+            var chunk = noiseBiomes(cx, cz);
+            for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) noiseBiomes(cx + dx, cz + dz);
+            var resolver = resolver();
             gen.createBiomes(resolver, rs, chunk).join();
             chunk.setPersistedStatus(net.minecraft.world.level.chunk.status.ChunkStatus.BIOMES);
             var possible = chunk.collectBiomesInPalette(new HashSet<>());
-            // terrain, as NoiseBasedChunkGenerator.buildTerrain does without structures
             var ns = settings.noiseSettings().clampToHeightAccessor(height);
             DensityVolume volume = new DensityVolume(16, ns.height(), 16, cx * 16, ns.minY(), cz * 16);
             try (NoiseChunk noiseChunk = (NoiseChunk) createNoiseChunk.invoke(gen, rs, volume, net.minecraft.util.context.ContextMap.EMPTY)) {
@@ -219,24 +243,248 @@ public class GenDump {
                 var builder = new ChunkTerrainBuilder(rs, noiseChunk.cachingSamplers(), noiseChunk.volumeWithBlocks(), settings.materialRule().value(), chunk, possible);
                 builder.fillChunk(chunk, noiseChunk, (net.minecraft.world.level.chunk.CarvingMask) mask);
             }
-            StringBuilder bb = new StringBuilder("blocks " + cx + " " + cz);
-            StringBuilder bi = new StringBuilder("biomes " + cx + " " + cz);
-            var pos = new net.minecraft.core.BlockPos.MutableBlockPos();
-            for (int y = height.getMinY(); y < height.getMinY() + height.getHeight(); y++)
-                for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
-                    pos.set(cx * 16 + x, y, cz * 16 + z);
-                    String st = net.minecraft.commands.arguments.blocks.BlockStateParser.serialize(chunk.getBlockState(pos)).replace("minecraft:", "");
-                    Integer id = palette.get(st);
-                    if (id == null) { id = palette.size(); palette.put(st, id); out.println("pal " + id + " " + st); }
-                    bb.append(' ').append(id);
-                    bi.append(' ').append(chunk.getBiome(pos.getX(), y, pos.getZ()).getRegisteredName().replace("minecraft:", ""));
+            built.put(net.minecraft.world.level.ChunkPos.pack(cx, cz), chunk);
+            return chunk;
+        }
+    }
+
+    static final Map<String, Integer> palette = new LinkedHashMap<>();
+
+    // "blocks", "biomes" and "post" lines of a chunk.
+    static void dumpChunk(net.minecraft.world.level.chunk.ChunkAccess chunk, net.minecraft.world.level.LevelHeightAccessor height) {
+        int cx = chunk.getPos().x(), cz = chunk.getPos().z();
+        StringBuilder bb = new StringBuilder("blocks " + cx + " " + cz);
+        StringBuilder bi = new StringBuilder("biomes " + cx + " " + cz);
+        var pos = new net.minecraft.core.BlockPos.MutableBlockPos();
+        for (int y = height.getMinY(); y < height.getMinY() + height.getHeight(); y++)
+            for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
+                pos.set(cx * 16 + x, y, cz * 16 + z);
+                String st = net.minecraft.commands.arguments.blocks.BlockStateParser.serialize(chunk.getBlockState(pos)).replace("minecraft:", "");
+                Integer id = palette.get(st);
+                if (id == null) { id = palette.size(); palette.put(st, id); out.println("pal " + id + " " + st); }
+                bb.append(' ').append(id);
+                bi.append(' ').append(chunk.getBiome(pos.getX(), y, pos.getZ()).getRegisteredName().replace("minecraft:", ""));
+            }
+        out.println(bb);
+        out.println(bi);
+        StringBuilder pp = new StringBuilder("post " + cx + " " + cz);
+        var post = chunk.getPostProcessing();
+        for (int i = 0; i < post.length; i++) if (post[i] != null) for (short s : post[i].toShortArray()) pp.append(' ').append(i).append(':').append(s);
+        out.println(pp);
+    }
+
+    static void terrain(RegistryAccess ra, long seed, String preset, String[] chunkArgs) throws Exception {
+        Terrain t = new Terrain(ra, seed, preset);
+        for (String c : chunkArgs) {
+            String[] xz = c.split(",");
+            int cx = Integer.parseInt(xz[0]), cz = Integer.parseInt(xz[1]);
+            for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) t.noiseBiomes(cx + dx, cz + dz);
+            out.println(t.noiseLine(cx, cz));
+            dumpChunk(t.chunk(cx, cz), t.height);
+        }
+    }
+
+    // Decorates the 5x5 chunks around each given center (row by row, west to east), on 7x7
+    // terrain chunks, through a WorldGenLevel that behaves like WorldGenRegion, and prints the
+    // center 3x3 afterwards. Structures are off. GenDump features seed out preset cx,cz...
+    static void features(RegistryAccess ra, long seed, String preset, String[] chunkArgs) throws Exception {
+        Terrain t = new Terrain(ra, seed, preset);
+        var dimKey = preset.equals("nether") ? net.minecraft.world.level.dimension.BuiltinDimensionTypes.NETHER
+            : preset.equals("end") ? net.minecraft.world.level.dimension.BuiltinDimensionTypes.END
+            : net.minecraft.world.level.dimension.BuiltinDimensionTypes.OVERWORLD;
+        var dimType = ra.lookupOrThrow(Registries.DIMENSION_TYPE).getOrThrow(dimKey).value();
+        var heights = java.util.EnumSet.of(Heightmap.Types.MOTION_BLOCKING, Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, Heightmap.Types.OCEAN_FLOOR, Heightmap.Types.WORLD_SURFACE);
+        var options = new WorldOptions(seed, false, false);
+        for (String c : chunkArgs) {
+            String[] xz = c.split(",");
+            int cx = Integer.parseInt(xz[0]), cz = Integer.parseInt(xz[1]);
+            for (int dz = -3; dz <= 3; dz++) for (int dx = -3; dx <= 3; dx++) {
+                var ch = t.chunk(cx + dx, cz + dz);
+                if (ch.getPersistedStatus() == net.minecraft.world.level.chunk.status.ChunkStatus.BIOMES) {
+                    Heightmap.primeHeightmaps(ch, heights);
+                    Heightmap.copyHeightmap(ch, Heightmap.Types.WORLD_SURFACE, Heightmap.Types.WORLD_SURFACE_WG);
+                    Heightmap.copyHeightmap(ch, Heightmap.Types.OCEAN_FLOOR, Heightmap.Types.OCEAN_FLOOR_WG);
+                    ch.setPersistedStatus(net.minecraft.world.level.chunk.status.ChunkStatus.TERRAIN);
                 }
-            out.println(bb);
-            out.println(bi);
-            StringBuilder pp = new StringBuilder("post " + cx + " " + cz);
-            var post = chunk.getPostProcessing();
-            for (int i = 0; i < post.length; i++) if (post[i] != null) for (short s : post[i].toShortArray()) pp.append(' ').append(i).append(':').append(s);
-            out.println(pp);
+            }
+            for (int dz = -2; dz <= 2; dz++) for (int dx = -2; dx <= 2; dx++) {
+                var ch = t.chunk(cx + dx, cz + dz);
+                if (ch.getPersistedStatus() != net.minecraft.world.level.chunk.status.ChunkStatus.TERRAIN) continue;
+                ch.setNoiseBiomeChunk(null);
+                var level = Region.create(t, dimType, seed, ch);
+                var sm = new net.minecraft.world.level.StructureManager(level, options, null);
+                t.gen.applyBiomeDecoration(level, ch, sm);
+                ch.setPersistedStatus(net.minecraft.world.level.chunk.status.ChunkStatus.FEATURES);
+            }
+            for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) dumpChunk(t.chunk(cx + dx, cz + dz), t.height);
+        }
+    }
+
+    // A WorldGenLevel over the chunks next to a center chunk, like WorldGenRegion at the
+    // features step (reads and writes within one chunk of the center).
+    static final int[] TRACE = System.getenv("GENDUMP_TRACE") == null ? null : Arrays.stream(System.getenv("GENDUMP_TRACE").split(",")).mapToInt(Integer::parseInt).toArray();
+
+    static class Region implements java.lang.reflect.InvocationHandler {
+        final Terrain t;
+        final net.minecraft.world.level.dimension.DimensionType dim;
+        final long seed;
+        final net.minecraft.world.level.chunk.ChunkAccess center;
+        final int ccx, ccz;
+        final RandomSource random;
+        final net.minecraft.world.ticks.WorldGenTickAccess<net.minecraft.world.level.block.Block> blockTicks;
+        final net.minecraft.world.ticks.WorldGenTickAccess<net.minecraft.world.level.material.Fluid> fluidTicks;
+        final java.util.concurrent.atomic.AtomicLong subTicks = new java.util.concurrent.atomic.AtomicLong();
+        Object env;
+        net.minecraft.world.level.WorldGenLevel self;
+
+        Region(Terrain t, net.minecraft.world.level.dimension.DimensionType dim, long seed, net.minecraft.world.level.chunk.ChunkAccess center) {
+            this.t = t; this.dim = dim; this.seed = seed; this.center = center;
+            ccx = center.getPos().x(); ccz = center.getPos().z();
+            random = t.rs.getOrCreateRandomFactory(Identifier.withDefaultNamespace("worldgen_region_random")).at(center.getPos().getWorldPosition());
+            blockTicks = new net.minecraft.world.ticks.WorldGenTickAccess<>(p -> chunk(p.getX() >> 4, p.getZ() >> 4).getBlockTicks());
+            fluidTicks = new net.minecraft.world.ticks.WorldGenTickAccess<>(p -> chunk(p.getX() >> 4, p.getZ() >> 4).getFluidTicks());
+        }
+
+        static net.minecraft.world.level.WorldGenLevel create(Terrain t, net.minecraft.world.level.dimension.DimensionType dim, long seed, net.minecraft.world.level.chunk.ChunkAccess center) {
+            Region r = new Region(t, dim, seed, center);
+            r.self = (net.minecraft.world.level.WorldGenLevel) java.lang.reflect.Proxy.newProxyInstance(GenDump.class.getClassLoader(),
+                new Class<?>[]{net.minecraft.world.level.WorldGenLevel.class}, r);
+            return r.self;
+        }
+
+        net.minecraft.world.level.chunk.ChunkAccess chunk(int x, int z) {
+            if (Math.max(Math.abs(x - ccx), Math.abs(z - ccz)) > 1)
+                throw new IllegalStateException("chunk " + x + "," + z + " outside region of " + ccx + "," + ccz);
+            try { return t.chunk(x, z); } catch (Exception e) { throw new RuntimeException(e); }
+        }
+
+        boolean canWrite(net.minecraft.core.BlockPos p) {
+            return Math.abs((p.getX() >> 4) - ccx) <= 1 && Math.abs((p.getZ() >> 4) - ccz) <= 1;
+        }
+
+        @Override
+        public Object invoke(Object proxy, java.lang.reflect.Method m, Object[] a) throws Throwable {
+            String n = m.getName();
+            int c = a == null ? 0 : a.length;
+            switch (n) {
+                case "getChunk":
+                    if (c == 4 || (c == 2 && a[0] instanceof Integer)) return chunk((Integer) a[0], (Integer) a[1]);
+                    break;
+                case "hasChunk": return Math.max(Math.abs((Integer) a[0] - ccx), Math.abs((Integer) a[1] - ccz)) <= 1;
+                case "getBlockState": { var p = (net.minecraft.core.BlockPos) a[0]; return chunk(p.getX() >> 4, p.getZ() >> 4).getBlockState(p); }
+                case "getFluidState": { var p = (net.minecraft.core.BlockPos) a[0]; return chunk(p.getX() >> 4, p.getZ() >> 4).getFluidState(p); }
+                case "getNearestPlayer": if (c == 5) return null; break;
+                case "getSkyDarken": return 0;
+                case "getGameTime": return 0L;
+                case "getUncachedBiome": throw new UnsupportedOperationException("uncached biome");
+                case "destroyBlock": if (c == 4) {
+                    var p = (net.minecraft.core.BlockPos) a[0];
+                    var st = self.getBlockState(p);
+                    return st.isAir() ? false : self.setBlock(p, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3, (Integer) a[3]);
+                } break;
+                case "getBlockEntity": if (c == 1) return blockEntity((net.minecraft.core.BlockPos) a[0]); break;
+                case "ensureCanWrite": return canWrite((net.minecraft.core.BlockPos) a[0]);
+                case "setBlock": if (c == 4) return setBlock((net.minecraft.core.BlockPos) a[0], (net.minecraft.world.level.block.state.BlockState) a[1], (Integer) a[2]); break;
+                case "addFreshEntity": return true;
+                case "removeBlock": return self.setBlock((net.minecraft.core.BlockPos) a[0], net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3);
+                case "getWorldBorder": return new net.minecraft.world.level.border.WorldBorder();
+                case "isClientSide": return false;
+                case "registryAccess": return t.ra;
+                case "enabledFeatures": return net.minecraft.world.flag.FeatureFlags.VANILLA_SET;
+                case "getServer": return null;
+                case "getSeed": return seed;
+                case "getBlockTicks": return blockTicks;
+                case "getFluidTicks": return fluidTicks;
+                case "getSeaLevel": return t.settings.seaLevel();
+                case "getRandom": return random;
+                case "getHeight":
+                    if (c == 3) return chunk((Integer) a[1] >> 4, (Integer) a[2] >> 4).getHeight((Heightmap.Types) a[0], (Integer) a[1] & 15, (Integer) a[2] & 15) + 1;
+                    if (c == 0) return dim.height();
+                    break;
+                case "getMinY": if (c == 0) return dim.minY(); break;
+                case "anyHeightMatches": return anyHeight((Heightmap.Types) a[0], (Integer) a[1], (Integer) a[2], (Integer) a[3], (Integer) a[4], (Integer) a[5], (Integer) a[6]);
+                case "playSound": case "addParticle": case "levelEvent": case "gameEvent": case "setCurrentlyGenerating": return null;
+                case "dimensionType": return dim;
+                case "isStateAtPosition": return ((java.util.function.Predicate<Object>) a[1]).test(self.getBlockState((net.minecraft.core.BlockPos) a[0]));
+                case "isFluidAtPosition": return ((java.util.function.Predicate<Object>) a[1]).test(self.getFluidState((net.minecraft.core.BlockPos) a[0]));
+                case "getEntities": return new ArrayList<>();
+                case "players": return new ArrayList<>();
+                case "nextSubTickCount": return subTicks.getAndIncrement();
+                case "environmentAttributes":
+                    if (env == null) env = net.minecraft.world.attribute.EnvironmentAttributeSystem.builder().addStaticLayers(self).build();
+                    return env;
+                case "toString": return "Region[" + ccx + "," + ccz + "]";
+                case "hashCode": return System.identityHashCode(proxy);
+                case "equals": return proxy == a[0];
+            }
+            if (m.isDefault()) return java.lang.reflect.InvocationHandler.invokeDefault(proxy, m, a);
+            throw new UnsupportedOperationException("Region." + n + " " + Arrays.toString(m.getParameterTypes()));
+        }
+
+        Object blockEntity(net.minecraft.core.BlockPos pos) {
+            var chunk = chunk(pos.getX() >> 4, pos.getZ() >> 4);
+            var be = chunk.getBlockEntity(pos);
+            if (be != null) return be;
+            var tag = chunk.getBlockEntityNbt(pos);
+            var state = chunk.getBlockState(pos);
+            if (tag != null) {
+                if ("DUMMY".equals(tag.getStringOr("id", ""))) {
+                    if (!state.hasBlockEntity()) return null;
+                    be = ((net.minecraft.world.level.block.EntityBlock) state.getBlock()).newBlockEntity(pos, state);
+                } else {
+                    be = net.minecraft.world.level.block.entity.BlockEntity.loadStatic(pos, state, tag, t.ra);
+                }
+                if (be != null) { chunk.setBlockEntity(be); return be; }
+            }
+            return null;
+        }
+
+        boolean setBlock(net.minecraft.core.BlockPos pos, net.minecraft.world.level.block.state.BlockState state, int flags) {
+            if (!canWrite(pos)) {
+                System.err.println("setBlock outside the write area: " + pos + " from chunk " + ccx + "," + ccz);
+                return false;
+            }
+            var chunk = chunk(pos.getX() >> 4, pos.getZ() >> 4);
+            if (TRACE != null && pos.getX() >= TRACE[0] && pos.getX() <= TRACE[3] && pos.getY() >= TRACE[1] && pos.getY() <= TRACE[4] && pos.getZ() >= TRACE[2] && pos.getZ() <= TRACE[5]) {
+                StringBuilder sb = new StringBuilder();
+                for (var f : Thread.currentThread().getStackTrace()) {
+                    String cn = f.getClassName();
+                    if (cn.contains("levelgen.feature") || cn.contains("levelgen.placement")) {
+                        String sn = cn.substring(cn.lastIndexOf('.') + 1);
+                        if (!sn.startsWith("PlacedFeature") && !sn.startsWith("ConfiguredFeature")) sb.append(' ').append(sn).append('.').append(f.getMethodName());
+                    }
+                }
+                System.err.println("TRACE " + ccx + "," + ccz + " " + pos.getX() + " " + pos.getY() + " " + pos.getZ() + " " + state + " f" + flags + sb);
+            }
+            var old = chunk.setBlockState(pos, state, flags);
+            if (state.hasBlockEntity()) {
+                var tag = new net.minecraft.nbt.CompoundTag();
+                tag.putInt("x", pos.getX()); tag.putInt("y", pos.getY()); tag.putInt("z", pos.getZ());
+                tag.putString("id", "DUMMY");
+                chunk.setBlockEntityNbt(tag);
+            } else if (old != null && old.hasBlockEntity()) {
+                chunk.removeBlockEntity(pos);
+            }
+            if ((flags & 16) == 0) {
+                var pp = state.getPostProcessPos(self, pos);
+                if (pp != null) chunk(pp.getX() >> 4, pp.getZ() >> 4).markPosForPostProcessing(pp);
+            }
+            return true;
+        }
+
+        boolean anyHeight(Heightmap.Types type, int minX, int minZ, int maxX, int maxZ, int lo, int hi) {
+            for (int chz = minZ >> 4; chz <= maxZ >> 4; chz++) {
+                int zf = Math.max(minZ, chz << 4), zt = Math.min(maxZ, (chz << 4) + 15);
+                for (int chx = minX >> 4; chx <= maxX >> 4; chx++) {
+                    var hm = chunk(chx, chz).getHeightmap(type);
+                    int xf = Math.max(minX, chx << 4), xt = Math.min(maxX, (chx << 4) + 15);
+                    for (int x = xf; x <= xt; x++) for (int z = zf; z <= zt; z++) {
+                        int h = hm.getFirstAvailable(x & 15, z & 15);
+                        if (h >= lo && h <= hi) return true;
+                    }
+                }
+            }
+            return false;
         }
     }
 }

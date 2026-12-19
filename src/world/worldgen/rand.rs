@@ -76,6 +76,10 @@ pub struct Random {
 enum Kind {
     Legacy(u64),
     Xoro(Xoroshiro),
+    /// `new WorldgenRandom(new XoroshiroRandomSource(..))`: a `LegacyRandomSource` whose
+    /// `next(bits)` takes the top bits of the Xoroshiro's `nextLong`, so every method uses
+    /// the bit-based (java.util.Random style) algorithms.
+    BitXoro(Xoroshiro),
 }
 
 const LCG_MASK: u64 = (1 << 48) - 1;
@@ -94,6 +98,11 @@ impl Random {
     pub fn xoroshiro128(lo: i64, hi: i64) -> Self {
         Self { kind: Kind::Xoro(Xoroshiro::new(lo, hi)), next_gaussian: None }
     }
+    /// `new WorldgenRandom(new XoroshiroRandomSource(seed))`, the feature decoration random.
+    pub fn worldgen_xoro(seed: i64) -> Self {
+        let (lo, hi) = upgrade_seed(seed);
+        Self { kind: Kind::BitXoro(Xoroshiro::new(lo, hi)), next_gaussian: None }
+    }
     /// `WorldgenRandom.Algorithm.newInstance`.
     pub fn new(legacy: bool, seed: i64) -> Self {
         if legacy { Self::legacy(seed) } else { Self::xoroshiro(seed) }
@@ -106,6 +115,13 @@ impl Random {
                 let (lo, hi) = upgrade_seed(seed);
                 self.kind = Kind::Xoro(Xoroshiro::new(lo, hi));
             }
+            Kind::BitXoro(_) => {
+                // WorldgenRandom.setSeed only reseeds the wrapped source: its own gaussian
+                // state carries over.
+                let (lo, hi) = upgrade_seed(seed);
+                self.kind = Kind::BitXoro(Xoroshiro::new(lo, hi));
+                return;
+            }
         }
         self.next_gaussian = None;
     }
@@ -117,14 +133,14 @@ impl Random {
                 *s = s.wrapping_mul(0x5DEECE66D).wrapping_add(11) & LCG_MASK;
                 ((*s as i64) >> (48 - bits)) as i32
             }
-            Kind::Xoro(x) => ((x.next_long() as u64) >> (64 - bits)) as i32,
+            Kind::Xoro(x) | Kind::BitXoro(x) => ((x.next_long() as u64) >> (64 - bits)) as i32,
         }
     }
 
     #[inline]
     pub fn next_int(&mut self) -> i32 {
         match &mut self.kind {
-            Kind::Legacy(_) => self.next_bits(32),
+            Kind::Legacy(_) | Kind::BitXoro(_) => self.next_bits(32),
             Kind::Xoro(x) => x.next_long() as i32,
         }
     }
@@ -133,7 +149,7 @@ impl Random {
     pub fn next_int_bound(&mut self, bound: i32) -> i32 {
         debug_assert!(bound > 0);
         match &mut self.kind {
-            Kind::Legacy(_) => {
+            Kind::Legacy(_) | Kind::BitXoro(_) => {
                 if bound & (bound - 1) == 0 {
                     return ((bound as i64 * self.next_bits(31) as i64) >> 31) as i32;
                 }
@@ -169,7 +185,7 @@ impl Random {
 
     pub fn next_long(&mut self) -> i64 {
         match &mut self.kind {
-            Kind::Legacy(_) => {
+            Kind::Legacy(_) | Kind::BitXoro(_) => {
                 let upper = self.next_bits(32) as i64;
                 let lower = self.next_bits(32) as i64;
                 (upper << 32).wrapping_add(lower)
@@ -180,7 +196,7 @@ impl Random {
 
     pub fn next_bool(&mut self) -> bool {
         match &mut self.kind {
-            Kind::Legacy(_) => self.next_bits(1) != 0,
+            Kind::Legacy(_) | Kind::BitXoro(_) => self.next_bits(1) != 0,
             Kind::Xoro(x) => x.next_long() & 1 != 0,
         }
     }
@@ -192,7 +208,7 @@ impl Random {
     pub fn next_double(&mut self) -> f64 {
         const UNIT: f64 = 1.1102230246251565E-16; // 2^-53
         match &mut self.kind {
-            Kind::Legacy(_) => {
+            Kind::Legacy(_) | Kind::BitXoro(_) => {
                 let upper = self.next_bits(26) as i64;
                 let lower = self.next_bits(27) as i64;
                 ((upper << 27) + lower) as f64 * UNIT
@@ -220,7 +236,7 @@ impl Random {
     pub fn consume(&mut self, n: usize) {
         for _ in 0..n {
             match &mut self.kind {
-                Kind::Legacy(_) => {
+                Kind::Legacy(_) | Kind::BitXoro(_) => {
                     self.next_bits(32);
                 }
                 Kind::Xoro(x) => {
@@ -231,8 +247,13 @@ impl Random {
     }
 
     pub fn fork(&mut self) -> Random {
-        match self.kind {
+        match &mut self.kind {
             Kind::Legacy(_) => Random::legacy(self.next_long()),
+            Kind::BitXoro(x) => {
+                let lo = x.next_long();
+                let hi = x.next_long();
+                Random::xoroshiro128(lo, hi)
+            }
             Kind::Xoro(_) => {
                 let lo = self.next_long();
                 let hi = self.next_long();
@@ -242,8 +263,13 @@ impl Random {
     }
 
     pub fn fork_positional(&mut self) -> Positional {
-        match self.kind {
+        match &mut self.kind {
             Kind::Legacy(_) => Positional::Legacy(self.next_long()),
+            Kind::BitXoro(x) => {
+                let lo = x.next_long();
+                let hi = x.next_long();
+                Positional::Xoro(lo, hi)
+            }
             Kind::Xoro(_) => {
                 let lo = self.next_long();
                 let hi = self.next_long();

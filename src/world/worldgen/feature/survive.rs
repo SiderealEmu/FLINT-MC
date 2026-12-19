@@ -1,0 +1,199 @@
+//! `BlockState.canSurvive` for the blocks world generation places or tests.
+
+use super::level::*;
+use crate::data::blocks::flag;
+use crate::data::items::block_extra;
+use std::sync::OnceLock;
+
+fn class(s: u16) -> &'static str {
+    block_extra(block_of(s)).class
+}
+
+struct Tags {
+    vegetation: &'static crate::data::items::Bits,
+    dry: &'static crate::data::items::Bits,
+    sprouts: &'static crate::data::items::Bits,
+    propagule: &'static crate::data::items::Bits,
+    hanging_propagule: &'static crate::data::items::Bits,
+    cactus: &'static crate::data::items::Bits,
+    sugar_cane: &'static crate::data::items::Bits,
+    sugar_cane_adj: &'static crate::data::items::Bits,
+    no_seagrass: &'static crate::data::items::Bits,
+    small_dripleaf: &'static crate::data::items::Bits,
+    big_dripleaf: &'static crate::data::items::Bits,
+    lily_pad: &'static crate::data::items::Bits,
+    no_snow: &'static crate::data::items::Bits,
+    snow_override: &'static crate::data::items::Bits,
+    soul_fire: &'static crate::data::items::Bits,
+    unstable_bottom: &'static crate::data::items::Bits,
+    azalea: &'static crate::data::items::Bits,
+    cocoa: &'static crate::data::items::Bits,
+    big_dripleaf_stem: u16,
+}
+
+fn t() -> &'static Tags {
+    static T: OnceLock<Tags> = OnceLock::new();
+    T.get_or_init(|| Tags {
+        vegetation: tag("supports_vegetation"),
+        dry: tag("supports_dry_vegetation"),
+        sprouts: tag("supports_nether_sprouts"),
+        propagule: tag("supports_mangrove_propagule"),
+        hanging_propagule: tag("supports_hanging_mangrove_propagule"),
+        cactus: tag("supports_cactus"),
+        sugar_cane: tag("supports_sugar_cane"),
+        sugar_cane_adj: tag("supports_sugar_cane_adjacently"),
+        no_seagrass: tag("cannot_support_seagrass"),
+        small_dripleaf: tag("supports_small_dripleaf"),
+        big_dripleaf: tag("supports_big_dripleaf"),
+        lily_pad: tag("supports_lily_pad"),
+        no_snow: tag("cannot_support_snow_layer"),
+        snow_override: tag("support_override_snow_layer"),
+        soul_fire: tag("soul_fire_base_blocks"),
+        unstable_bottom: tag("unstable_bottom_center"),
+        azalea: tag("supports_azalea"),
+        cocoa: tag("supports_cocoa"),
+        big_dripleaf_stem: block_index("big_dripleaf_stem"),
+    })
+}
+
+/// `Block.canSupportCenter`.
+fn support_center(l: &Region, p: P, d: Dir) -> bool {
+    let s = l.get(p);
+    if d == Dir::Down && in_tag(s, t().unstable_bottom) {
+        return false;
+    }
+    facts().sturdy_center(s, d)
+}
+
+/// `VegetationBlock.mayPlaceOn` and its overrides, for the block below at `below`.
+fn may_place_on(l: &Region, cls: &str, plant: u16, below: P) -> bool {
+    let s = l.get(below);
+    let tg = t();
+    match cls {
+        "DryVegetationBlock" | "ShortDryGrassBlock" | "TallDryGrassBlock" => in_tag(s, tg.dry),
+        "NetherSproutsBlock" => in_tag(s, tg.sprouts),
+        "NetherRootsBlock" | "NetherFungusBlock" => in_tag(s, tag(&format!("supports_{}", block_name(plant)))),
+        "MangrovePropaguleBlock" => in_tag(s, tg.propagule),
+        "AzaleaBlock" => in_tag(s, tg.azalea),
+        "SeagrassBlock" | "TallSeagrassBlock" => facts().sturdy(s, Dir::Up) && !in_tag(s, tg.no_seagrass),
+        "SeaPickleBlock" => facts().collision_face_any(s, Dir::Up) || facts().sturdy(s, Dir::Up),
+        "SmallDripleafBlock" => in_tag(s, tg.small_dripleaf) || (l.fluid(below.above()).is_source_of(FLUID_WATER) && in_tag(s, tg.vegetation)),
+        "LilyPadBlock" => {
+            let f = l.fluid(below);
+            let above = l.fluid(below.above());
+            // FluidTags.SUPPORTS_LILY_PAD is water.
+            (f.is_source_of(FLUID_WATER) || in_tag(s, tg.lily_pad)) && above.is_empty()
+        }
+        _ => in_tag(s, tg.vegetation),
+    }
+}
+
+/// `canSurvive` for a state placed at `p`.
+pub fn can_survive(l: &Region, p: P, s: u16) -> bool {
+    let cls = class(s);
+    let half_upper = || prop_value(s, "half") == Some("upper");
+    let tg = t();
+    match cls {
+        "VegetationBlock" | "BushBlock" | "FlowerBlock" | "TallGrassBlock" | "SaplingBlock" | "FireflyBushBlock" | "SweetBerryBushBlock" | "FlowerBedBlock"
+        | "EyeblossomBlock" | "DryVegetationBlock" | "ShortDryGrassBlock" | "TallDryGrassBlock" | "NetherSproutsBlock" | "NetherRootsBlock" | "NetherFungusBlock"
+        | "AzaleaBlock" | "SeagrassBlock" | "SeaPickleBlock" | "LilyPadBlock" | "WitherRoseBlock" | "CactusFlowerBlock" => may_place_on(l, cls, s, p.below()),
+        "MangrovePropaguleBlock" => {
+            if prop_bool(s, "hanging") {
+                in_tag(l.get(p.above()), tg.hanging_propagule)
+            } else {
+                may_place_on(l, cls, s, p.below())
+            }
+        }
+        "DoublePlantBlock" | "TallFlowerBlock" => {
+            if half_upper() {
+                let b = l.get(p.below());
+                block_of(b) == block_of(s) && prop_value(b, "half") == Some("lower")
+            } else {
+                may_place_on(l, cls, s, p.below())
+            }
+        }
+        "TallSeagrassBlock" => {
+            if half_upper() {
+                let b = l.get(p.below());
+                block_of(b) == block_of(s) && prop_value(b, "half") == Some("lower")
+            } else {
+                let f = l.fluid(p);
+                may_place_on(l, cls, s, p.below()) && f.is_water() && f.amount == 8
+            }
+        }
+        "SmallDripleafBlock" => {
+            if half_upper() {
+                let b = l.get(p.below());
+                block_of(b) == block_of(s) && prop_value(b, "half") == Some("lower")
+            } else {
+                may_place_on(l, cls, s, p.below())
+            }
+        }
+        "MushroomBlock" => support_center(l, p.below(), Dir::Up),
+        "CactusBlock" => {
+            for d in Dir::HORIZONTAL {
+                let q = p.rel(d);
+                let n = l.get(q);
+                if is_solid(n) || facts().fluid(n).is_lava() {
+                    return false;
+                }
+            }
+            let b = l.get(p.below());
+            (block_of(b) == block_of(s) || in_tag(b, tg.cactus)) && !liquid(l.get(p.above()))
+        }
+        "SugarCaneBlock" => {
+            let b = l.get(p.below());
+            if block_of(b) == block_of(s) {
+                return true;
+            }
+            if in_tag(b, tg.sugar_cane) {
+                let below = p.below();
+                for d in Dir::HORIZONTAL {
+                    let n = l.get(below.rel(d));
+                    // FluidTags.SUPPORTS_SUGAR_CANE_ADJACENTLY is water.
+                    if facts().fluid(n).is_water() || in_tag(n, tg.sugar_cane_adj) {
+                        return true;
+                    }
+                }
+            }
+            false
+        }
+        "SporeBlossomBlock" => support_center(l, p.above(), Dir::Down) && !l.fluid(p).is_water(),
+        "HangingRootsBlock" => l.sturdy(p.above(), Dir::Down),
+        "LeafLitterBlock" => l.sturdy(p.below(), Dir::Up),
+        "SnowLayerBlock" => {
+            let b = l.get(p.below());
+            if in_tag(b, tg.no_snow) {
+                false
+            } else if in_tag(b, tg.snow_override) {
+                true
+            } else {
+                facts().collision_face_full(b, Dir::Up) || (block_of(b) == block_of(s) && prop_int(b, "layers") == Some(8))
+            }
+        }
+        "FireBlock" => l.sturdy(p.below(), Dir::Up) || Dir::ALL.iter().any(|&d| info_has(l.get(p.rel(d)), flag::FLAMMABLE_LAVA)),
+        "SoulFireBlock" => in_tag(l.get(p.below()), tg.soul_fire),
+        "AmethystClusterBlock" | "IceCrystalBlock" | "AbstractCrystalClusterBlock" => {
+            let Some(d) = prop_value(s, "facing").and_then(Dir::from_name) else { return true };
+            l.sturdy(p.rel(d.opposite()), d)
+        }
+        "ShelfMushroomBlock" => {
+            let Some(d) = prop_value(s, "facing").and_then(Dir::from_name) else { return true };
+            l.sturdy(p.rel(d.opposite()), d)
+        }
+        "CocoaBlock" => {
+            let Some(d) = prop_value(s, "facing").and_then(Dir::from_name) else { return true };
+            in_tag(l.get(p.rel(d)), tg.cocoa)
+        }
+        "CarpetBlock" | "WoolCarpetBlock" => !is_air(l.get(p.below())),
+        "MossyCarpetBlock" => {
+            let b = l.get(p.below());
+            if prop_bool(s, "bottom") { !is_air(b) } else { block_of(b) == block_of(s) && prop_bool(b, "bottom") }
+        }
+        "BigDripleafBlock" => {
+            let b = l.get(p.below());
+            block_of(b) == block_of(s) || block_of(b) == tg.big_dripleaf_stem || in_tag(b, tg.big_dripleaf)
+        }
+        _ => true,
+    }
+}

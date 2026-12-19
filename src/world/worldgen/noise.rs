@@ -482,6 +482,17 @@ impl NormalNoise {
         Self { base_amplitude, base_octave, octave_count, normalize, modifiers, octaves, normalization: factor, range }
     }
 
+    /// `NormalNoise.createParity`.
+    pub fn parity(first_octave: i32, amps: &[f64]) -> Self {
+        let n = amps.len() as i32;
+        let octaves = build_octaves(first_octave, 1.0, n, true, amps);
+        let target = java_sum(octaves.iter().map(|o| o.2.abs()));
+        let new_factor = normalization_factor(target, &octaves);
+        let base = if new_factor == 0.0 { 1.0 } else { parity_normalization_factor(1.0, n, amps) / new_factor };
+        let modifiers = if amps.iter().any(|&a| a != 1.0) { amps.to_vec() } else { Vec::new() };
+        Self::new(base, first_octave, n, Normalization::Enabled, modifiers)
+    }
+
     pub fn range(&self) -> Interval {
         self.range
     }

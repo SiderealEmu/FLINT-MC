@@ -26,12 +26,14 @@ pub struct Proto {
     pub biomes: Vec<BiomeId>,
     /// Blocks whose fluid needs a tick once the chunk is live (`markPosForPostProcessing`).
     pub post: Vec<u32>,
+    /// Heightmaps, block entities and ticks, once the terrain step is done.
+    pub extra: super::feature::level::Extra,
 }
 
 impl Proto {
     pub fn new(cx: i32, cz: i32, min_y: i32, height: i32) -> Self {
         let n = (16 * 16 * height) as usize;
-        Proto { cx, cz, min_y, height, blocks: vec![AIR; n], biomes: vec![0; n], post: Vec::new() }
+        Proto { cx, cz, min_y, height, blocks: vec![AIR; n], biomes: vec![0; n], post: Vec::new(), extra: Default::default() }
     }
 
     #[inline]
@@ -65,6 +67,7 @@ pub struct Generator {
     pub rules: Rules,
     picker: FluidPicker,
     noise_biomes: Mutex<HashMap<(i32, i32), Arc<NoiseBiomes>>>,
+    decorator: std::sync::OnceLock<super::feature::Decorator>,
     /// `spawn_target`: climate ranges a good spawn lies in (any one of the lists).
     spawn_target: Vec<Vec<(Arc<crate::world::worldgen::sampler::Sampler>, biome::Param)>>,
 }
@@ -102,7 +105,7 @@ impl Generator {
             }
             spawn_target.push(list);
         }
-        Ok(Generator { seed, min_y, height, settings, rs, source, rules, picker, noise_biomes: Mutex::new(HashMap::new()), spawn_target })
+        Ok(Generator { seed, min_y, height, settings, rs, source, rules, picker, noise_biomes: Mutex::new(HashMap::new()), decorator: Default::default(), spawn_target })
     }
 
     /// `NoiseSpawnFinder.findSpawnPosition`: the block x/z the spawn search starts from
@@ -173,7 +176,28 @@ impl Generator {
         if self.settings.height > 0 {
             self.build_terrain(&mut p);
         }
+        p.prime();
+        let nb = self.noise_biomes(cx, cz);
+        let min_y = self.min_y;
+        p.collect_palette(|i| nb.get(0, (min_y + 16 * i as i32) >> 2, 0));
         p
+    }
+
+    /// The features step for the centre of a 3x3 of terrain chunks (index (dz + 1) * 3 + dx + 1).
+    pub fn decorate(&self, chunks: Vec<&mut Proto>) {
+        let (cx, cz) = (chunks[4].cx, chunks[4].cz);
+        let mut region = super::feature::level::Region {
+            chunks,
+            cx,
+            cz,
+            min_y: self.min_y,
+            height: self.height,
+            sea_level: self.settings.sea_level,
+            seed: self.seed,
+            anchors: self.settings.anchors(),
+            random: self.rs.factory("minecraft:worldgen_region_random").at(cx * 16, 0, cz * 16),
+        };
+        self.decorator.get_or_init(|| super::feature::Decorator::new(&self.source)).decorate(&mut region);
     }
 
     fn build_terrain(&self, p: &mut Proto) {

@@ -279,6 +279,24 @@ pub enum Source {
 }
 
 impl Source {
+    /// `BiomeSource.possibleBiomes()`, in vanilla's order (first occurrence in the
+    /// parameter list for multi-noise sources).
+    pub fn possible_biomes(&self) -> Vec<BiomeId> {
+        match self {
+            Source::Fixed(b) => vec![*b],
+            Source::End { end, highlands, midlands, islands, barrens } => vec![*end, *highlands, *midlands, *islands, *barrens],
+            Source::MultiNoise(tree) => {
+                let mut out: Vec<BiomeId> = Vec::new();
+                for (_, b) in &tree.leaves {
+                    if !out.contains(b) {
+                        out.push(*b);
+                    }
+                }
+                out
+            }
+        }
+    }
+
     pub fn the_end() -> Self {
         let b = |n: &str| registry().biome(n).unwrap();
         Source::End { end: b("the_end"), highlands: b("end_highlands"), midlands: b("end_midlands"), islands: b("small_end_islands"), barrens: b("end_barrens") }
@@ -549,6 +567,11 @@ fn climate_noises() -> &'static ClimateNoises {
         let info = Simplex::new_scaled(&mut Random::legacy(2345), 0.0);
         ClimateNoises { temperature, frozen: [(a, 1.0, 0.14285715), (b, 0.5, 0.2857143), (c, 0.25, 0.5714286)], info }
     })
+}
+
+/// `Biome.BIOME_INFO_NOISE.get(x, z)`.
+pub fn info_noise(x: f64, z: f64) -> f32 {
+    climate_noises().info.get2(x, z)
 }
 
 /// `Biome.getTemperature` (height adjusted, with the frozen modifier).

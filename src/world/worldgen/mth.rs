@@ -32,3 +32,39 @@ pub fn cos(i: f64) -> f32 {
 pub fn pack_pos(x: i32, y: i32, z: i32) -> i64 {
     ((x as i64 & 0x3FF_FFFF) << 38) | (y as i64 & 0xFFF) | ((z as i64 & 0x3FF_FFFF) << 12)
 }
+
+/// `Mth.lerp` (doubles).
+#[inline]
+pub fn lerp(t: f64, a: f64, b: f64) -> f64 {
+    a + t * (b - a)
+}
+
+/// `Mth.inverseLerp` (doubles).
+#[inline]
+pub fn inverse_lerp(v: f64, a: f64, b: f64) -> f64 {
+    (v - a) / (b - a)
+}
+
+/// `Mth.clampedLerp` (doubles).
+#[inline]
+pub fn clamped_lerp(t: f64, a: f64, b: f64) -> f64 {
+    if t < 0.0 {
+        a
+    } else if t > 1.0 {
+        b
+    } else {
+        lerp(t, a, b)
+    }
+}
+
+/// `Mth.clampedMap` (doubles).
+#[inline]
+pub fn clamped_map(v: f64, from_a: f64, from_b: f64, to_a: f64, to_b: f64) -> f64 {
+    clamped_lerp(inverse_lerp(v, from_a, from_b), to_a, to_b)
+}
+
+/// `Mth.floor` (doubles).
+#[inline]
+pub fn floor(v: f64) -> i32 {
+    v.floor() as i32
+}

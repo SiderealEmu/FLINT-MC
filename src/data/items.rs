@@ -182,6 +182,9 @@ pub fn item_from_bedrock(id: i16, meta: u16) -> Option<u16> {
 pub struct Bits(Vec<u64>);
 
 impl Bits {
+    pub const fn empty() -> Self {
+        Bits(Vec::new())
+    }
     #[inline]
     pub fn contains(&self, i: u16) -> bool {
         self.0.get(i as usize / 64).is_some_and(|w| w >> (i % 64) & 1 != 0)

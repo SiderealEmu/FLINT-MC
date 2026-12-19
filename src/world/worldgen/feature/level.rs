@@ -1,0 +1,1203 @@
+//! The world a feature sees while chunks generate (`WorldGenRegion` at the features step):
+//! the 3x3 proto chunks around the chunk being decorated, their heightmaps, and the block
+//! facts placement code asks about.
+
+use super::super::biome::BiomeId;
+use super::super::rand::Random;
+use super::super::terrain::Proto;
+use crate::data::blocks::{flag, registry};
+use crate::data::items::{Bits, tags};
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
+
+// ---------------------------------------------------------------- positions and directions
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+pub struct P {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+}
+
+impl P {
+    #[inline]
+    pub const fn new(x: i32, y: i32, z: i32) -> Self {
+        P { x, y, z }
+    }
+    #[inline]
+    pub fn offset(self, x: i32, y: i32, z: i32) -> Self {
+        P { x: self.x + x, y: self.y + y, z: self.z + z }
+    }
+    #[inline]
+    pub fn above(self) -> Self {
+        self.offset(0, 1, 0)
+    }
+    #[inline]
+    pub fn below(self) -> Self {
+        self.offset(0, -1, 0)
+    }
+    #[inline]
+    pub fn above_n(self, n: i32) -> Self {
+        self.offset(0, n, 0)
+    }
+    #[inline]
+    pub fn below_n(self, n: i32) -> Self {
+        self.offset(0, -n, 0)
+    }
+    #[inline]
+    pub fn rel(self, d: Dir) -> Self {
+        let (x, y, z) = d.step();
+        self.offset(x, y, z)
+    }
+    #[inline]
+    pub fn rel_n(self, d: Dir, n: i32) -> Self {
+        let (x, y, z) = d.step();
+        self.offset(x * n, y * n, z * n)
+    }
+    #[inline]
+    pub fn at_y(self, y: i32) -> Self {
+        P { y, ..self }
+    }
+    #[inline]
+    pub fn add(self, o: P) -> Self {
+        self.offset(o.x, o.y, o.z)
+    }
+    #[inline]
+    pub fn sub(self, o: P) -> Self {
+        self.offset(-o.x, -o.y, -o.z)
+    }
+    /// `BlockPos.distSqr` (to the other position, both corners).
+    #[inline]
+    pub fn dist_sqr(self, o: P) -> f64 {
+        let (dx, dy, dz) = ((self.x - o.x) as f64, (self.y - o.y) as f64, (self.z - o.z) as f64);
+        dx * dx + dy * dy + dz * dz
+    }
+    /// `Vec3i.closerThan`.
+    #[inline]
+    pub fn closer_than(self, o: P, d: f64) -> bool {
+        self.dist_sqr(o) < d * d
+    }
+    #[inline]
+    pub fn manhattan(self, o: P) -> i32 {
+        (self.x - o.x).abs() + (self.y - o.y).abs() + (self.z - o.z).abs()
+    }
+    /// `BlockPos.asLong`, for hash ordering where vanilla iterates a hash set.
+    #[inline]
+    pub fn as_long(self) -> i64 {
+        ((self.x as i64 & 0x3FFFFFF) << 38) | ((self.z as i64 & 0x3FFFFFF) << 12) | (self.y as i64 & 0xFFF)
+    }
+}
+
+/// `Direction`, in vanilla's ordinal order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum Dir {
+    Down = 0,
+    Up = 1,
+    North = 2,
+    South = 3,
+    West = 4,
+    East = 5,
+}
+
+impl Dir {
+    pub const ALL: [Dir; 6] = [Dir::Down, Dir::Up, Dir::North, Dir::South, Dir::West, Dir::East];
+    /// `Direction.Plane.HORIZONTAL` order.
+    pub const HORIZONTAL: [Dir; 4] = [Dir::North, Dir::East, Dir::South, Dir::West];
+    pub const VERTICAL: [Dir; 2] = [Dir::Up, Dir::Down];
+
+    #[inline]
+    pub fn step(self) -> (i32, i32, i32) {
+        match self {
+            Dir::Down => (0, -1, 0),
+            Dir::Up => (0, 1, 0),
+            Dir::North => (0, 0, -1),
+            Dir::South => (0, 0, 1),
+            Dir::West => (-1, 0, 0),
+            Dir::East => (1, 0, 0),
+        }
+    }
+    #[inline]
+    pub fn opposite(self) -> Dir {
+        match self {
+            Dir::Down => Dir::Up,
+            Dir::Up => Dir::Down,
+            Dir::North => Dir::South,
+            Dir::South => Dir::North,
+            Dir::West => Dir::East,
+            Dir::East => Dir::West,
+        }
+    }
+    /// `getClockWise` (around the y axis).
+    pub fn clockwise(self) -> Dir {
+        match self {
+            Dir::North => Dir::East,
+            Dir::East => Dir::South,
+            Dir::South => Dir::West,
+            Dir::West => Dir::North,
+            d => d,
+        }
+    }
+    pub fn counter_clockwise(self) -> Dir {
+        match self {
+            Dir::North => Dir::West,
+            Dir::West => Dir::South,
+            Dir::South => Dir::East,
+            Dir::East => Dir::North,
+            d => d,
+        }
+    }
+    pub fn name(self) -> &'static str {
+        ["down", "up", "north", "south", "west", "east"][self as usize]
+    }
+    pub fn from_name(s: &str) -> Option<Dir> {
+        Dir::ALL.iter().copied().find(|d| d.name() == s)
+    }
+    /// 0 = x, 1 = y, 2 = z.
+    pub fn axis(self) -> u8 {
+        match self {
+            Dir::West | Dir::East => 0,
+            Dir::Down | Dir::Up => 1,
+            _ => 2,
+        }
+    }
+    pub fn is_horizontal(self) -> bool {
+        self.axis() != 1
+    }
+    /// `Direction.getRandom`.
+    pub fn random(r: &mut Random) -> Dir {
+        Dir::ALL[r.next_int_bound(6) as usize]
+    }
+    /// `Direction.Plane.HORIZONTAL.getRandomDirection`.
+    pub fn random_horizontal(r: &mut Random) -> Dir {
+        Dir::HORIZONTAL[r.next_int_bound(4) as usize]
+    }
+    /// `Direction.from2DDataValue` (south, west, north, east).
+    pub fn from_2d(i: i32) -> Dir {
+        [Dir::South, Dir::West, Dir::North, Dir::East][i.rem_euclid(4) as usize]
+    }
+}
+
+/// `Util.shuffledCopy` / `Util.shuffle` for a small list (Fisher-Yates from the end).
+pub fn shuffle<T>(v: &mut [T], r: &mut Random) {
+    let mut i = v.len();
+    while i > 1 {
+        let j = r.next_int_bound(i as i32) as usize;
+        v.swap(i - 1, j);
+        i -= 1;
+    }
+}
+
+// ---------------------------------------------------------------- block facts
+
+pub struct Facts {
+    faces: Vec<u32>,
+    fluid: Vec<u8>,
+    occlusion: Vec<u8>,
+}
+
+pub fn facts() -> &'static Facts {
+    static F: OnceLock<Facts> = OnceLock::new();
+    F.get_or_init(|| {
+        static RAW: &[u8] = include_bytes!("../../../../assets/block_faces.bin");
+        let mut out = Vec::new();
+        assert!(crate::net::deflate::inflate(false, RAW, &mut out, 1 << 20), "block_faces.bin");
+        let n = u32::from_le_bytes(out[..4].try_into().unwrap()) as usize;
+        let mut faces = Vec::with_capacity(n);
+        let mut fluid = Vec::with_capacity(n);
+        let mut occlusion = Vec::with_capacity(n);
+        for i in 0..n {
+            let o = 4 + i * 6;
+            faces.push(u32::from_le_bytes(out[o..o + 4].try_into().unwrap()));
+            fluid.push(out[o + 4]);
+            occlusion.push(out[o + 5]);
+        }
+        Facts { faces, fluid, occlusion }
+    })
+}
+
+pub const FLUID_NONE: u8 = 0;
+pub const FLUID_WATER: u8 = 1;
+pub const FLUID_LAVA: u8 = 2;
+
+/// A block state's fluid (`getFluidState`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Fluid {
+    pub kind: u8,
+    pub amount: u8,
+    pub source: bool,
+}
+
+impl Fluid {
+    pub fn is_empty(self) -> bool {
+        self.kind == FLUID_NONE
+    }
+    pub fn is_water(self) -> bool {
+        self.kind == FLUID_WATER
+    }
+    pub fn is_lava(self) -> bool {
+        self.kind == FLUID_LAVA
+    }
+    pub fn is_source_of(self, kind: u8) -> bool {
+        self.kind == kind && self.source
+    }
+}
+
+impl Facts {
+    /// `isFaceSturdy(.., FULL)`.
+    #[inline]
+    pub fn sturdy(&self, s: u16, d: Dir) -> bool {
+        self.faces[s as usize] >> (d as u32) & 1 != 0
+    }
+    #[inline]
+    pub fn sturdy_center(&self, s: u16, d: Dir) -> bool {
+        self.faces[s as usize] >> (6 + d as u32) & 1 != 0
+    }
+    #[inline]
+    pub fn sturdy_rigid(&self, s: u16, d: Dir) -> bool {
+        self.faces[s as usize] >> (12 + d as u32) & 1 != 0
+    }
+    /// `Block.isFaceFull(getCollisionShape(..), d)`.
+    #[inline]
+    pub fn collision_face_full(&self, s: u16, d: Dir) -> bool {
+        self.faces[s as usize] >> (18 + d as u32) & 1 != 0
+    }
+    /// `!getCollisionShape(..).getFaceShape(d).isEmpty()`.
+    #[inline]
+    pub fn collision_face_any(&self, s: u16, d: Dir) -> bool {
+        self.faces[s as usize] >> (25 + d as u32) & 1 != 0
+    }
+    #[inline]
+    pub fn collision_full_block(&self, s: u16) -> bool {
+        self.faces[s as usize] >> 24 & 1 != 0
+    }
+    /// `Block.isShapeFullBlock(getFaceOcclusionShape(d))`.
+    #[inline]
+    pub fn occludes_face(&self, s: u16, d: Dir) -> bool {
+        self.occlusion[s as usize] >> (d as u8) & 1 != 0
+    }
+    #[inline]
+    pub fn fluid(&self, s: u16) -> Fluid {
+        let f = self.fluid[s as usize];
+        Fluid { kind: f & 7, amount: (f >> 3) & 15, source: f & 0x80 != 0 }
+    }
+}
+
+#[inline]
+pub fn info_has(s: u16, f: u16) -> bool {
+    registry().info(s).has(f)
+}
+#[inline]
+pub fn is_air(s: u16) -> bool {
+    info_has(s, flag::AIR)
+}
+/// `BlockState.isSolid` (legacy solid).
+#[inline]
+pub fn is_solid(s: u16) -> bool {
+    info_has(s, flag::SOLID)
+}
+#[inline]
+pub fn replaceable(s: u16) -> bool {
+    info_has(s, flag::REPLACEABLE)
+}
+#[inline]
+pub fn liquid(s: u16) -> bool {
+    info_has(s, flag::LIQUID)
+}
+#[inline]
+pub fn has_block_entity(s: u16) -> bool {
+    info_has(s, flag::BLOCK_ENTITY)
+}
+#[inline]
+pub fn solid_render(s: u16) -> bool {
+    info_has(s, flag::SOLID_RENDER)
+}
+#[inline]
+pub fn block_of(s: u16) -> u16 {
+    registry().block_index(s)
+}
+#[inline]
+pub fn block_name(s: u16) -> &'static str {
+    registry().block_of(s).name
+}
+/// `BlockState.blocksMotion`.
+pub fn blocks_motion(s: u16) -> bool {
+    let b = blocks();
+    is_solid(s) && block_of(s) != b.cobweb && block_of(s) != b.bamboo_sapling
+}
+
+/// A block's index by name (panics on unknown names: callers pass vanilla names).
+pub fn block_index(name: &str) -> u16 {
+    let r = registry();
+    let b = r.block(name).unwrap_or_else(|| panic!("unknown block {name}"));
+    r.block_index(b.default)
+}
+/// A block's default state by name.
+pub fn default_state(name: &str) -> u16 {
+    registry().block(name).unwrap_or_else(|| panic!("unknown block {name}")).default
+}
+
+/// A block tag by name (`#minecraft:` optional).
+pub fn tag(name: &str) -> &'static Bits {
+    static EMPTY: Bits = Bits::empty();
+    tags().block(name).unwrap_or(&EMPTY)
+}
+
+#[inline]
+pub fn in_tag(s: u16, t: &Bits) -> bool {
+    t.contains(block_of(s))
+}
+
+/// Block indices and tags the feature code checks often.
+pub struct Blocks {
+    pub air: u16,
+    pub cave_air: u16,
+    pub void_air: u16,
+    pub water: u16,
+    pub lava: u16,
+    pub bedrock: u16,
+    pub cobweb: u16,
+    pub bamboo_sapling: u16,
+    pub leaves: &'static Bits,
+    pub logs: &'static Bits,
+    pub dirt: &'static Bits,
+    pub s_air: u16,
+    pub s_cave_air: u16,
+    pub s_void_air: u16,
+    pub s_water: u16,
+    pub s_lava: u16,
+}
+
+pub fn blocks() -> &'static Blocks {
+    static B: OnceLock<Blocks> = OnceLock::new();
+    B.get_or_init(|| Blocks {
+        air: block_index("air"),
+        cave_air: block_index("cave_air"),
+        void_air: block_index("void_air"),
+        water: block_index("water"),
+        lava: block_index("lava"),
+        bedrock: block_index("bedrock"),
+        cobweb: block_index("cobweb"),
+        bamboo_sapling: block_index("bamboo_sapling"),
+        leaves: tag("leaves"),
+        logs: tag("logs"),
+        dirt: tag("dirt"),
+        s_air: default_state("air"),
+        s_cave_air: default_state("cave_air"),
+        s_void_air: default_state("void_air"),
+        s_water: default_state("water"),
+        s_lava: default_state("lava"),
+    })
+}
+
+/// Fast property access: a property's position in a block's state numbering.
+pub fn prop_value(s: u16, name: &str) -> Option<&'static str> {
+    registry().prop(s, name)
+}
+pub fn with_prop(s: u16, name: &str, value: &str) -> u16 {
+    registry().with_prop(s, name, value)
+}
+pub fn has_prop(s: u16, name: &str) -> bool {
+    registry().block_of(s).props.iter().any(|p| p.name == name)
+}
+pub fn prop_bool(s: u16, name: &str) -> bool {
+    prop_value(s, name) == Some("true")
+}
+pub fn prop_int(s: u16, name: &str) -> Option<i32> {
+    prop_value(s, name).and_then(|v| v.parse().ok())
+}
+
+// ---------------------------------------------------------------- heightmaps
+
+/// `Heightmap.Types`, in vanilla order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Hm {
+    WorldSurfaceWg = 0,
+    WorldSurface = 1,
+    OceanFloorWg = 2,
+    OceanFloor = 3,
+    MotionBlocking = 4,
+    MotionBlockingNoLeaves = 5,
+}
+
+impl Hm {
+    pub fn from_name(s: &str) -> Option<Hm> {
+        Some(match s {
+            "WORLD_SURFACE_WG" => Hm::WorldSurfaceWg,
+            "WORLD_SURFACE" => Hm::WorldSurface,
+            "OCEAN_FLOOR_WG" => Hm::OceanFloorWg,
+            "OCEAN_FLOOR" => Hm::OceanFloor,
+            "MOTION_BLOCKING" => Hm::MotionBlocking,
+            "MOTION_BLOCKING_NO_LEAVES" => Hm::MotionBlockingNoLeaves,
+            _ => return None,
+        })
+    }
+    /// The heightmap's opacity test.
+    pub fn opaque(self, s: u16) -> bool {
+        match self {
+            Hm::WorldSurfaceWg | Hm::WorldSurface => !is_air(s),
+            Hm::OceanFloorWg | Hm::OceanFloor => blocks_motion(s),
+            Hm::MotionBlocking => blocks_motion(s) || !facts().fluid(s).is_empty(),
+            Hm::MotionBlockingNoLeaves => (blocks_motion(s) || !facts().fluid(s).is_empty()) && !in_tag(s, blocks().leaves),
+        }
+    }
+}
+
+/// The heightmaps a chunk keeps updated once its terrain is done (`ChunkStatus.FINAL_HEIGHTMAPS`).
+pub const FINAL: [Hm; 4] = [Hm::WorldSurface, Hm::OceanFloor, Hm::MotionBlocking, Hm::MotionBlockingNoLeaves];
+
+/// What the features step adds to a proto chunk: heightmaps, block entities, ticks.
+#[derive(Clone, Default)]
+pub struct Extra {
+    /// First free y (absolute) per heightmap type and column (x + z * 16).
+    pub heights: Vec<[i32; 256]>,
+    /// Non-air blocks per section (`hasOnlyAir`).
+    pub non_air: Vec<u16>,
+    /// Block entities by block index: None is vanilla's "DUMMY" (a fresh block entity).
+    pub block_entities: BTreeMap<u32, Option<crate::nbt::Compound>>,
+    /// Scheduled fluid and block ticks: (block index, fluid or block state, delay).
+    pub fluid_ticks: Vec<(u32, u16, i32)>,
+    pub block_ticks: Vec<(u32, u16, i32)>,
+    /// Biomes in the chunk's biome palettes (`collectBiomesInPalette`), as a bit set.
+    pub palette: [u64; 4],
+}
+
+impl Proto {
+    /// After the terrain step: prime the final heightmaps and copy the worldgen ones
+    /// (`ChunkStatusTasks.generateNoise`), and count non-air blocks.
+    pub fn prime(&mut self) {
+        let mut e = std::mem::take(&mut self.extra);
+        e.heights = vec![[self.min_y; 256]; 6];
+        let sections = (self.height / 16) as usize;
+        e.non_air = vec![0; sections];
+        for (i, &b) in self.blocks.iter().enumerate() {
+            if !is_air(b) {
+                e.non_air[i / 4096] += 1;
+            }
+        }
+        for z in 0..16 {
+            for x in 0..16 {
+                let col = (x + z * 16) as usize;
+                let mut todo = FINAL.len();
+                let mut done = [false; 4];
+                let mut y = self.min_y + self.height - 1;
+                while y >= self.min_y && todo > 0 {
+                    let s = self.blocks[self.idx(x, y, z)];
+                    if !is_air(s) {
+                        for (k, &h) in FINAL.iter().enumerate() {
+                            if !done[k] && h.opaque(s) {
+                                e.heights[h as usize][col] = y + 1;
+                                done[k] = true;
+                                todo -= 1;
+                            }
+                        }
+                    }
+                    y -= 1;
+                }
+            }
+        }
+        e.heights[Hm::WorldSurfaceWg as usize] = e.heights[Hm::WorldSurface as usize];
+        e.heights[Hm::OceanFloorWg as usize] = e.heights[Hm::OceanFloor as usize];
+        self.extra = e;
+    }
+
+    #[inline]
+    pub fn first_free(&self, hm: Hm, x: i32, z: i32) -> i32 {
+        self.extra.heights[hm as usize][(x + z * 16) as usize]
+    }
+
+    /// `ProtoChunk.setBlockState` with the final heightmaps kept current. Returns the old state.
+    pub fn set_block(&mut self, x: i32, y: i32, z: i32, s: u16) -> Option<u16> {
+        if y < self.min_y || y >= self.min_y + self.height {
+            return None;
+        }
+        let sec = ((y - self.min_y) >> 4) as usize;
+        let was_empty = self.extra.non_air[sec] == 0;
+        let b = blocks();
+        if was_empty && s == b.s_air {
+            return Some(s);
+        }
+        let i = self.idx(x, y, z);
+        let old = self.blocks[i];
+        self.blocks[i] = s;
+        match (is_air(old), is_air(s)) {
+            (true, false) => self.extra.non_air[sec] += 1,
+            (false, true) => self.extra.non_air[sec] -= 1,
+            _ => {}
+        }
+        let col = (x + z * 16) as usize;
+        for h in FINAL {
+            let first = self.extra.heights[h as usize][col];
+            if y <= first - 2 {
+                continue;
+            }
+            if h.opaque(s) {
+                if y >= first {
+                    self.extra.heights[h as usize][col] = y + 1;
+                }
+            } else if first - 1 == y {
+                let mut ny = self.min_y;
+                let mut yy = y - 1;
+                while yy >= self.min_y {
+                    if h.opaque(self.blocks[self.idx(x, yy, z)]) {
+                        ny = yy + 1;
+                        break;
+                    }
+                    yy -= 1;
+                }
+                self.extra.heights[h as usize][col] = ny;
+            }
+        }
+        Some(old)
+    }
+
+    /// `LevelChunkSection.setBlockState` straight on the section (ores): no heightmaps.
+    pub fn set_raw(&mut self, x: i32, y: i32, z: i32, s: u16) {
+        let sec = ((y - self.min_y) >> 4) as usize;
+        let i = self.idx(x, y, z);
+        let old = self.blocks[i];
+        self.blocks[i] = s;
+        match (is_air(old), is_air(s)) {
+            (true, false) => self.extra.non_air[sec] += 1,
+            (false, true) => self.extra.non_air[sec] -= 1,
+            _ => {}
+        }
+    }
+
+    /// `ProtoChunk.getBlockState`: void air outside the build range, air in sections with
+    /// nothing but air.
+    #[inline]
+    pub fn block(&self, x: i32, y: i32, z: i32) -> u16 {
+        if y < self.min_y || y >= self.min_y + self.height {
+            return blocks().s_void_air;
+        }
+        if self.extra.non_air.get(((y - self.min_y) >> 4) as usize) == Some(&0) {
+            return blocks().s_air;
+        }
+        self.blocks[self.idx(x, y, z)]
+    }
+
+    /// Fills `extra.palette` from the block biomes and each section's first noise biome.
+    pub fn collect_palette(&mut self, section_first: impl Fn(usize) -> BiomeId) {
+        let mut set = [0u64; 4];
+        for (i, chunk) in self.biomes.chunks(4096).enumerate() {
+            let f = section_first(i);
+            set[f as usize / 64] |= 1 << (f % 64);
+            for &b in chunk {
+                set[b as usize / 64] |= 1 << (b % 64);
+            }
+        }
+        self.extra.palette = set;
+    }
+}
+
+// ---------------------------------------------------------------- the region
+
+/// `WorldGenRegion` around a chunk being decorated: reads and writes within one chunk.
+pub struct Region<'a> {
+    /// The 3x3 chunks, index (dz + 1) * 3 + (dx + 1).
+    pub chunks: Vec<&'a mut Proto>,
+    pub cx: i32,
+    pub cz: i32,
+    pub min_y: i32,
+    pub height: i32,
+    pub sea_level: i32,
+    pub seed: i64,
+    /// `VerticalAnchor.Context.from(generator, level)`: the generator's noise range clamped
+    /// to the dimension, with the generator's sea level.
+    pub anchors: super::super::df::Anchors,
+    /// `getRandom()`: the "worldgen_region_random" positional random at the chunk's corner.
+    pub random: Random,
+}
+
+impl<'a> Region<'a> {
+    #[inline]
+    fn slot(&self, x: i32, z: i32) -> usize {
+        let dx = (x >> 4) - self.cx;
+        let dz = (z >> 4) - self.cz;
+        assert!(dx.abs() <= 1 && dz.abs() <= 1, "chunk {},{} outside the region of {},{}", x >> 4, z >> 4, self.cx, self.cz);
+        ((dz + 1) * 3 + (dx + 1)) as usize
+    }
+    #[inline]
+    pub fn chunk(&self, x: i32, z: i32) -> &Proto {
+        &self.chunks[self.slot(x, z)]
+    }
+    #[inline]
+    pub fn chunk_mut(&mut self, x: i32, z: i32) -> &mut Proto {
+        let i = self.slot(x, z);
+        &mut self.chunks[i]
+    }
+    /// Whether a chunk (by chunk coordinates) is in the region (`hasChunk`).
+    pub fn has_chunk(&self, cx: i32, cz: i32) -> bool {
+        (cx - self.cx).abs() <= 1 && (cz - self.cz).abs() <= 1
+    }
+
+    #[inline]
+    pub fn get(&self, p: P) -> u16 {
+        self.chunk(p.x, p.z).block(p.x & 15, p.y, p.z & 15)
+    }
+    #[inline]
+    pub fn fluid(&self, p: P) -> Fluid {
+        facts().fluid(self.get(p))
+    }
+    #[inline]
+    pub fn is_air(&self, p: P) -> bool {
+        is_air(self.get(p))
+    }
+    #[inline]
+    pub fn is_outside_build_height(&self, y: i32) -> bool {
+        y < self.min_y || y >= self.min_y + self.height
+    }
+    #[inline]
+    pub fn max_y(&self) -> i32 {
+        self.min_y + self.height - 1
+    }
+    /// `getHeight(type, x, z)`: the first free y.
+    #[inline]
+    pub fn height_at(&self, hm: Hm, x: i32, z: i32) -> i32 {
+        self.chunk(x, z).first_free(hm, x & 15, z & 15)
+    }
+    pub fn heightmap_pos(&self, hm: Hm, p: P) -> P {
+        p.at_y(self.height_at(hm, p.x, p.z))
+    }
+    /// `getBiome`.
+    #[inline]
+    pub fn biome(&self, p: P) -> BiomeId {
+        self.chunk(p.x, p.z).biome(p.x & 15, p.y, p.z & 15)
+    }
+    pub fn can_write(&self, p: P) -> bool {
+        ((p.x >> 4) - self.cx).abs() <= 1 && ((p.z >> 4) - self.cz).abs() <= 1
+    }
+
+    /// `WorldGenRegion.setBlock`. Flag 16 skips post-processing marks.
+    pub fn set(&mut self, p: P, s: u16, flags: u32) -> bool {
+        if !self.can_write(p) {
+            return false;
+        }
+        #[cfg(test)]
+        trace_set(self.cx, self.cz, p, s, flags);
+        let ch = self.chunk_mut(p.x, p.z);
+        let (lx, lz) = (p.x & 15, p.z & 15);
+        let old = ch.set_block(lx, p.y, lz, s);
+        if p.y >= ch.min_y && p.y < ch.min_y + ch.height {
+            let i = ch.idx(lx, p.y, lz) as u32;
+            if has_block_entity(s) {
+                ch.extra.block_entities.insert(i, None);
+            } else if old.is_some_and(has_block_entity) {
+                ch.extra.block_entities.remove(&i);
+            }
+        }
+        if flags & 16 == 0 {
+            if let Some(q) = post_process_pos(s, p) {
+                self.mark_post(q);
+            }
+        }
+        true
+    }
+
+    /// `setBlock(pos, state, 3)`, as `Feature.setBlock` uses.
+    #[inline]
+    pub fn set3(&mut self, p: P, s: u16) -> bool {
+        self.set(p, s, 3)
+    }
+    #[inline]
+    pub fn set2(&mut self, p: P, s: u16) -> bool {
+        self.set(p, s, 2)
+    }
+
+    /// `Feature.safeSetBlock`.
+    pub fn safe_set(&mut self, p: P, s: u16, can_replace: impl Fn(u16) -> bool) {
+        if can_replace(self.get(p)) {
+            self.set(p, s, 2);
+        }
+    }
+
+    pub fn mark_post(&mut self, p: P) {
+        let ch = self.chunk_mut(p.x, p.z);
+        if p.y >= ch.min_y && p.y < ch.min_y + ch.height {
+            let i = ch.idx(p.x & 15, p.y, p.z & 15) as u32;
+            ch.post.push(i);
+        }
+    }
+
+    /// `Feature.markAboveForPostProcessing`.
+    pub fn mark_above_for_post(&mut self, p: P) {
+        let mut q = p;
+        for _ in 0..2 {
+            q = q.above();
+            if self.is_air(q) {
+                return;
+            }
+            self.mark_post(q);
+        }
+    }
+
+    pub fn schedule_fluid_tick(&mut self, p: P, fluid_state: u16, delay: i32) {
+        let ch = self.chunk_mut(p.x, p.z);
+        if p.y >= ch.min_y && p.y < ch.min_y + ch.height {
+            let i = ch.idx(p.x & 15, p.y, p.z & 15) as u32;
+            ch.extra.fluid_ticks.push((i, fluid_state, delay));
+        }
+    }
+    pub fn schedule_block_tick(&mut self, p: P, block_state: u16, delay: i32) {
+        let ch = self.chunk_mut(p.x, p.z);
+        if p.y >= ch.min_y && p.y < ch.min_y + ch.height {
+            let i = ch.idx(p.x & 15, p.y, p.z & 15) as u32;
+            ch.extra.block_ticks.push((i, block_state, delay));
+        }
+    }
+
+    /// Stores block entity data (replacing a DUMMY marker).
+    pub fn set_block_entity(&mut self, p: P, data: crate::nbt::Compound) {
+        let ch = self.chunk_mut(p.x, p.z);
+        if p.y >= ch.min_y && p.y < ch.min_y + ch.height {
+            let i = ch.idx(p.x & 15, p.y, p.z & 15) as u32;
+            ch.extra.block_entities.insert(i, Some(data));
+        }
+    }
+    pub fn has_block_entity_at(&self, p: P) -> bool {
+        let ch = self.chunk(p.x, p.z);
+        p.y >= ch.min_y && p.y < ch.min_y + ch.height && ch.extra.block_entities.contains_key(&(ch.idx(p.x & 15, p.y, p.z & 15) as u32))
+    }
+
+    /// `isStateAtPosition` style helpers.
+    #[inline]
+    pub fn is(&self, p: P, block: u16) -> bool {
+        block_of(self.get(p)) == block
+    }
+    #[inline]
+    pub fn sturdy(&self, p: P, d: Dir) -> bool {
+        facts().sturdy(self.get(p), d)
+    }
+}
+
+/// Debugging aid for tests: FLINT_TRACE=x0,y0,z0,x1,y1,z1 prints every write in that box.
+#[cfg(test)]
+fn trace_set(cx: i32, cz: i32, p: P, s: u16, flags: u32) {
+    static B: OnceLock<Option<Vec<i32>>> = OnceLock::new();
+    let b = B.get_or_init(|| std::env::var("FLINT_TRACE").ok().map(|v| v.split(',').map(|x| x.parse().unwrap()).collect()));
+    if let Some(b) = b {
+        if p.x >= b[0] && p.x <= b[3] && p.y >= b[1] && p.y <= b[4] && p.z >= b[2] && p.z <= b[5] {
+            let r = registry();
+            let props: Vec<String> = r.props(s).map(|(k, v)| format!("{k}={v}")).collect();
+            eprintln!("TRACE {cx},{cz} {} {} {} {}[{}] f{flags}", p.x, p.y, p.z, r.block_of(s).name, props.join(","));
+        }
+    }
+}
+
+/// `BlockState.getPostProcessPos`: mushrooms mark themselves, soul sand and magma the block above.
+fn post_process_pos(s: u16, p: P) -> Option<P> {
+    static B: OnceLock<[u16; 4]> = OnceLock::new();
+    let b = B.get_or_init(|| [block_index("brown_mushroom"), block_index("red_mushroom"), block_index("soul_sand"), block_index("magma_block")]);
+    let k = block_of(s);
+    if k == b[0] || k == b[1] {
+        Some(p)
+    } else if k == b[2] || k == b[3] {
+        Some(p.above())
+    } else {
+        None
+    }
+}
+
+// ---------------------------------------------------------------- java.util.HashSet<BlockPos>
+
+/// `Vec3i.hashCode`.
+#[inline]
+pub fn java_hash(p: P) -> i32 {
+    (p.y.wrapping_add(p.z.wrapping_mul(31))).wrapping_mul(31).wrapping_add(p.x)
+}
+
+/// A `HashSet<BlockPos>` that iterates in the same order as Java's: bucket order, insertion
+/// order within a bucket, the same resizes, and `HashMap`'s tree bins (a bucket that
+/// reaches 9 entries in a table of 64 or more becomes a red-black tree whose root moves to
+/// the front, and later entries go in right after their tree parent). Vanilla features walk
+/// such sets while drawing random numbers, so the order matters. Staircase-shaped sets of
+/// positions collide a lot under `Vec3i.hashCode`, so tree bins do happen.
+#[derive(Clone, Default)]
+pub struct JSet {
+    buckets: Vec<Bin>,
+    members: std::collections::HashSet<P>,
+}
+
+#[derive(Clone)]
+enum Bin {
+    List(Vec<P>),
+    Tree(TreeBin),
+}
+
+const NIL: u32 = u32::MAX;
+
+#[derive(Clone)]
+struct TNode {
+    p: P,
+    h: i32,
+    left: u32,
+    right: u32,
+    parent: u32,
+    red: bool,
+}
+
+/// `HashMap.TreeNode` bin: nodes in an arena, `order` is the `next` chain.
+#[derive(Clone)]
+struct TreeBin {
+    nodes: Vec<TNode>,
+    order: Vec<u32>,
+    root: u32,
+}
+
+impl TreeBin {
+    /// `TreeNode.treeify` over a list (in list order), then `moveRootToFront`.
+    fn treeify(list: &[P]) -> TreeBin {
+        let mut t = TreeBin { nodes: Vec::with_capacity(list.len()), order: (0..list.len() as u32).collect(), root: NIL };
+        for &p in list {
+            let x = t.nodes.len() as u32;
+            t.nodes.push(TNode { p, h: JSet::spread(p) as i32, left: NIL, right: NIL, parent: NIL, red: false });
+            if t.root == NIL {
+                t.root = x;
+                continue;
+            }
+            let xp = t.descend(t.nodes[x as usize].h);
+            t.attach(xp, x);
+            t.root = t.balance_insertion(t.root, x);
+        }
+        t.move_root_to_front();
+        t
+    }
+
+    /// The parent a new node with hash `h` hangs from (equal hashes go left, as
+    /// `tieBreakOrder` would for most identity hashes).
+    fn descend(&self, h: i32) -> u32 {
+        let mut p = self.root;
+        loop {
+            let n = &self.nodes[p as usize];
+            let next = if n.h > h || n.h == h { n.left } else { n.right };
+            if next == NIL {
+                return p;
+            }
+            p = next;
+        }
+    }
+
+    fn attach(&mut self, xp: u32, x: u32) {
+        let h = self.nodes[x as usize].h;
+        let ph = self.nodes[xp as usize].h;
+        if ph >= h {
+            self.nodes[xp as usize].left = x;
+        } else {
+            self.nodes[xp as usize].right = x;
+        }
+        self.nodes[x as usize].parent = xp;
+    }
+
+    /// `putTreeVal` for a new key.
+    fn insert(&mut self, p: P) {
+        let x = self.nodes.len() as u32;
+        let h = JSet::spread(p) as i32;
+        self.nodes.push(TNode { p, h, left: NIL, right: NIL, parent: NIL, red: false });
+        let xp = self.descend(h);
+        self.attach(xp, x);
+        let at = self.order.iter().position(|&n| n == xp).unwrap();
+        self.order.insert(at + 1, x);
+        self.root = self.balance_insertion(self.root, x);
+        self.move_root_to_front();
+    }
+
+    fn move_root_to_front(&mut self) {
+        if self.order.first() != Some(&self.root) {
+            let at = self.order.iter().position(|&n| n == self.root).unwrap();
+            self.order.remove(at);
+            self.order.insert(0, self.root);
+        }
+    }
+
+    fn points(&self) -> impl Iterator<Item = P> + '_ {
+        self.order.iter().map(|&i| self.nodes[i as usize].p)
+    }
+
+    fn rotate_left(&mut self, mut root: u32, p: u32) -> u32 {
+        if p == NIL {
+            return root;
+        }
+        let r = self.nodes[p as usize].right;
+        if r == NIL {
+            return root;
+        }
+        let rl = self.nodes[r as usize].left;
+        self.nodes[p as usize].right = rl;
+        if rl != NIL {
+            self.nodes[rl as usize].parent = p;
+        }
+        let pp = self.nodes[p as usize].parent;
+        self.nodes[r as usize].parent = pp;
+        if pp == NIL {
+            root = r;
+            self.nodes[r as usize].red = false;
+        } else if self.nodes[pp as usize].left == p {
+            self.nodes[pp as usize].left = r;
+        } else {
+            self.nodes[pp as usize].right = r;
+        }
+        self.nodes[r as usize].left = p;
+        self.nodes[p as usize].parent = r;
+        root
+    }
+
+    fn rotate_right(&mut self, mut root: u32, p: u32) -> u32 {
+        if p == NIL {
+            return root;
+        }
+        let l = self.nodes[p as usize].left;
+        if l == NIL {
+            return root;
+        }
+        let lr = self.nodes[l as usize].right;
+        self.nodes[p as usize].left = lr;
+        if lr != NIL {
+            self.nodes[lr as usize].parent = p;
+        }
+        let pp = self.nodes[p as usize].parent;
+        self.nodes[l as usize].parent = pp;
+        if pp == NIL {
+            root = l;
+            self.nodes[l as usize].red = false;
+        } else if self.nodes[pp as usize].right == p {
+            self.nodes[pp as usize].right = l;
+        } else {
+            self.nodes[pp as usize].left = l;
+        }
+        self.nodes[l as usize].right = p;
+        self.nodes[p as usize].parent = l;
+        root
+    }
+
+    /// `TreeNode.balanceInsertion`.
+    fn balance_insertion(&mut self, mut root: u32, mut x: u32) -> u32 {
+        self.nodes[x as usize].red = true;
+        loop {
+            let mut xp = self.nodes[x as usize].parent;
+            if xp == NIL {
+                self.nodes[x as usize].red = false;
+                return x;
+            }
+            if !self.nodes[xp as usize].red {
+                return root;
+            }
+            let mut xpp = self.nodes[xp as usize].parent;
+            if xpp == NIL {
+                return root;
+            }
+            let xppl = self.nodes[xpp as usize].left;
+            if xp == xppl {
+                let xppr = self.nodes[xpp as usize].right;
+                if xppr != NIL && self.nodes[xppr as usize].red {
+                    self.nodes[xppr as usize].red = false;
+                    self.nodes[xp as usize].red = false;
+                    self.nodes[xpp as usize].red = true;
+                    x = xpp;
+                } else {
+                    if x == self.nodes[xp as usize].right {
+                        x = xp;
+                        root = self.rotate_left(root, x);
+                        xp = self.nodes[x as usize].parent;
+                        xpp = if xp == NIL { NIL } else { self.nodes[xp as usize].parent };
+                    }
+                    if xp != NIL {
+                        self.nodes[xp as usize].red = false;
+                        if xpp != NIL {
+                            self.nodes[xpp as usize].red = true;
+                            root = self.rotate_right(root, xpp);
+                        }
+                    }
+                }
+            } else if xppl != NIL && self.nodes[xppl as usize].red {
+                self.nodes[xppl as usize].red = false;
+                self.nodes[xp as usize].red = false;
+                self.nodes[xpp as usize].red = true;
+                x = xpp;
+            } else {
+                if x == self.nodes[xp as usize].left {
+                    x = xp;
+                    root = self.rotate_right(root, x);
+                    xp = self.nodes[x as usize].parent;
+                    xpp = if xp == NIL { NIL } else { self.nodes[xp as usize].parent };
+                }
+                if xp != NIL {
+                    self.nodes[xp as usize].red = false;
+                    if xpp != NIL {
+                        self.nodes[xpp as usize].red = true;
+                        root = self.rotate_left(root, xpp);
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Bin {
+    fn len(&self) -> usize {
+        match self {
+            Bin::List(v) => v.len(),
+            Bin::Tree(t) => t.order.len(),
+        }
+    }
+    fn to_vec(&self) -> Vec<P> {
+        match self {
+            Bin::List(v) => v.clone(),
+            Bin::Tree(t) => t.points().collect(),
+        }
+    }
+}
+
+impl JSet {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    #[inline]
+    fn spread(p: P) -> usize {
+        let h = java_hash(p) as u32;
+        (h ^ (h >> 16)) as usize
+    }
+
+    /// `HashMap.resize`: every bucket splits into a low and a high half in order; tree bins
+    /// of six or fewer entries turn back into lists, larger halves are re-treeified unless
+    /// the whole tree moved.
+    fn grow(&mut self) {
+        let old_cap = self.buckets.len();
+        let cap = old_cap * 2;
+        let old = std::mem::replace(&mut self.buckets, (0..cap).map(|_| Bin::List(Vec::new())).collect());
+        for (j, bin) in old.into_iter().enumerate() {
+            let (lo, hi): (Vec<P>, Vec<P>) = bin.to_vec().into_iter().partition(|p| Self::spread(*p) & old_cap == 0);
+            match bin {
+                Bin::List(_) => {
+                    self.buckets[j] = Bin::List(lo);
+                    self.buckets[j + old_cap] = Bin::List(hi);
+                }
+                Bin::Tree(t) => {
+                    let place = |half: Vec<P>, other_empty: bool, t: &TreeBin| {
+                        if half.len() <= 6 {
+                            Bin::List(half)
+                        } else if other_empty {
+                            Bin::Tree(t.clone())
+                        } else {
+                            Bin::Tree(TreeBin::treeify(&half))
+                        }
+                    };
+                    let (lo_empty, hi_empty) = (lo.is_empty(), hi.is_empty());
+                    self.buckets[j] = place(lo, hi_empty, &t);
+                    self.buckets[j + old_cap] = place(hi, lo_empty, &t);
+                }
+            }
+        }
+    }
+
+    pub fn insert(&mut self, p: P) -> bool {
+        if !self.members.insert(p) {
+            return false;
+        }
+        if self.buckets.is_empty() {
+            self.buckets = (0..16).map(|_| Bin::List(Vec::new())).collect();
+        }
+        let cap = self.buckets.len();
+        let i = Self::spread(p) & (cap - 1);
+        match &mut self.buckets[i] {
+            Bin::Tree(t) => t.insert(p),
+            Bin::List(v) => {
+                let before = v.len();
+                v.push(p);
+                if before >= 8 {
+                    // treeifyBin: a small table resizes instead
+                    if cap < 64 {
+                        self.grow();
+                    } else {
+                        let t = TreeBin::treeify(v);
+                        self.buckets[i] = Bin::Tree(t);
+                    }
+                }
+            }
+        }
+        if self.members.len() > self.buckets.len() * 3 / 4 {
+            self.grow();
+        }
+        true
+    }
+
+    /// Removes a position (tree bins keep their order; vanilla's re-balancing on removal is
+    /// not modelled, no feature removes from these sets).
+    pub fn remove(&mut self, p: P) -> bool {
+        if !self.members.remove(&p) {
+            return false;
+        }
+        let i = Self::spread(p) & (self.buckets.len() - 1);
+        let mut v = self.buckets[i].to_vec();
+        v.retain(|q| *q != p);
+        self.buckets[i] = Bin::List(v);
+        true
+    }
+
+    #[inline]
+    pub fn contains(&self, p: P) -> bool {
+        self.members.contains(&p)
+    }
+    pub fn len(&self) -> usize {
+        self.members.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.members.is_empty()
+    }
+    /// Elements in Java's iteration order.
+    pub fn iter(&self) -> impl Iterator<Item = P> + '_ {
+        self.buckets.iter().flat_map(|b| -> Box<dyn Iterator<Item = P> + '_> {
+            match b {
+                Bin::List(v) => Box::new(v.iter().copied()),
+                Bin::Tree(t) => Box::new(t.points()),
+            }
+        })
+    }
+    pub fn to_vec(&self) -> Vec<P> {
+        let mut out = Vec::with_capacity(self.len());
+        for b in &self.buckets {
+            match b {
+                Bin::List(v) => out.extend_from_slice(v),
+                Bin::Tree(t) => out.extend(t.points()),
+            }
+        }
+        out
+    }
+    #[allow(dead_code)]
+    fn bin_sizes(&self) -> Vec<usize> {
+        self.buckets.iter().map(|b| b.len()).collect()
+    }
+}
+
+#[cfg(test)]
+mod jset_tests {
+    use super::*;
+
+    /// `HashOrder 1 3000` (tools/validator) prints sets and Java's iteration order for them.
+    #[test]
+    fn jset_matches_java_hashset() {
+        let Ok(text) = std::fs::read_to_string("/tmp/gd/hashorder.txt") else { return };
+        let parse = |l: &str| -> Vec<P> {
+            l.split(' ').skip(1).map(|t| {
+                let v: Vec<i32> = t.split(',').map(|x| x.parse().unwrap()).collect();
+                P::new(v[0], v[1], v[2])
+            }).collect()
+        };
+        let lines: Vec<&str> = text.lines().collect();
+        let (mut bad, mut trees) = (0, 0);
+        for pair in lines.chunks(2) {
+            let mut s = JSet::new();
+            for p in parse(pair[0]) {
+                s.insert(p);
+            }
+            trees += s.buckets.iter().filter(|b| matches!(b, Bin::Tree(_))).count();
+            if s.to_vec() != parse(pair[1]) {
+                bad += 1;
+            }
+        }
+        eprintln!("{} sets, {bad} differ, {trees} tree bins", lines.len() / 2);
+        assert_eq!(bad, 0);
+    }
+}

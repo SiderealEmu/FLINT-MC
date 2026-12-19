@@ -4,6 +4,7 @@ pub mod aquifer;
 pub mod biome;
 pub mod carver;
 pub mod df;
+pub mod feature;
 pub mod interval;
 pub mod material;
 pub mod mth;

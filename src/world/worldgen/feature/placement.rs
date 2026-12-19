@@ -1,0 +1,294 @@
+//! Placed features: a configured feature plus the placement modifiers that turn one origin
+//! into the positions it is placed at (`PlacedFeature`, `FeaturePlacer`).
+
+use super::super::biome;
+use super::super::providers::{HeightP, IntP};
+use super::super::rand::Random;
+use super::level::*;
+use super::predicate::*;
+use super::{Feature, Features};
+use serde_json::Value;
+use std::sync::Arc;
+
+pub struct Placed {
+    /// Registry id (for the biome check), if the placed feature is a registry entry.
+    pub id: Option<u32>,
+    pub feature: Arc<Feature>,
+    pub mods: Vec<Modifier>,
+}
+
+pub enum Modifier {
+    Count(IntP),
+    InSquare,
+    Heightmap(Hm),
+    HeightRange(HeightP),
+    Biome,
+    Rarity(i32),
+    Predicate(BlockPred),
+    Offset(IntP, IntP, IntP),
+    WaterDepth(i32),
+    Scan { dir: Dir, target: BlockPred, allowed: BlockPred, max: i32 },
+    EveryLayer(IntP),
+    NoiseCount { ratio: i32, factor: f64, offset: f64 },
+    NoiseThreshold { level: f64, below: i32, above: i32 },
+    SurfaceRelative { hm: Hm, min: i32, max: i32 },
+    Fixed(Vec<P>),
+    Chance(f32),
+    OneOf(Vec<Modifier>),
+    Cuboid { xz: IntP, y: IntP, edges: bool, interior: bool },
+}
+
+impl Modifier {
+    pub fn parse(v: &Value) -> R<Modifier> {
+        Ok(match ty(v) {
+            "count" => Modifier::Count(IntP::parse(field(v, "count")?)?),
+            "in_square" => Modifier::InSquare,
+            "heightmap" => Modifier::Heightmap(Hm::from_name(str_of(v, "heightmap")?).ok_or("bad heightmap")?),
+            "height_range" => Modifier::HeightRange(HeightP::parse(field(v, "height")?)?),
+            "biome" => Modifier::Biome,
+            "rarity_filter" => Modifier::Rarity(int(v, "chance")?),
+            "block_predicate_filter" => Modifier::Predicate(BlockPred::parse(field(v, "predicate")?)?),
+            "offset" => Modifier::Offset(
+                IntP::parse(v.get("x").unwrap_or(&Value::from(0)))?,
+                IntP::parse(v.get("y").unwrap_or(&Value::from(0)))?,
+                IntP::parse(v.get("z").unwrap_or(&Value::from(0)))?,
+            ),
+            "surface_water_depth_filter" => Modifier::WaterDepth(int(v, "max_water_depth")?),
+            "environment_scan" => Modifier::Scan {
+                dir: dir(v, "direction_of_search")?,
+                target: BlockPred::parse(field(v, "target_condition")?)?,
+                allowed: match v.get("allowed_search_condition") {
+                    Some(a) => BlockPred::parse(a)?,
+                    None => BlockPred::True,
+                },
+                max: int(v, "max_steps")?,
+            },
+            "count_on_every_layer" => Modifier::EveryLayer(IntP::parse(field(v, "count")?)?),
+            "noise_based_count" => Modifier::NoiseCount {
+                ratio: int(v, "noise_to_count_ratio")?,
+                factor: field(v, "noise_factor")?.as_f64().ok_or("noise_factor")?,
+                offset: v.get("noise_offset").and_then(|x| x.as_f64()).unwrap_or(0.0),
+            },
+            "noise_threshold_count" => Modifier::NoiseThreshold {
+                level: field(v, "noise_level")?.as_f64().ok_or("noise_level")?,
+                below: int(v, "below_noise")?,
+                above: int(v, "above_noise")?,
+            },
+            "surface_relative_threshold_filter" => Modifier::SurfaceRelative {
+                hm: Hm::from_name(str_of(v, "heightmap")?).ok_or("bad heightmap")?,
+                min: int_or(v, "min_inclusive", i32::MIN),
+                max: int_or(v, "max_inclusive", i32::MAX),
+            },
+            "fixed_placement" => Modifier::Fixed(field(v, "positions")?.as_array().ok_or("positions")?.iter().map(|p| vec3(Some(p))).collect::<R<_>>()?),
+            "random_chance" => Modifier::Chance(float(v, "chance")?),
+            "randomly_selected" => Modifier::OneOf(field(v, "placements")?.as_array().ok_or("placements")?.iter().map(Modifier::parse).collect::<R<_>>()?),
+            "cuboid" => Modifier::Cuboid {
+                xz: IntP::parse(field(v, "xz_size")?)?,
+                y: IntP::parse(field(v, "y_size")?)?,
+                edges: bool_or(v, "include_edges", true),
+                interior: bool_or(v, "include_interior", true),
+            },
+            t => return Err(format!("unknown placement modifier {t}")),
+        })
+    }
+
+    /// `PlacementModifier.modify`.
+    fn modify(&self, f: &Features, l: &Region, top: Option<u32>, r: &mut Random, p: P, out: &mut Vec<P>) {
+        match self {
+            Modifier::Count(c) => {
+                let n = c.sample(r);
+                for _ in 0..n {
+                    out.push(p);
+                }
+            }
+            Modifier::InSquare => {
+                let x = r.next_int_bound(16) + p.x;
+                let z = r.next_int_bound(16) + p.z;
+                out.push(P::new(x, p.y, z));
+            }
+            Modifier::Heightmap(h) => {
+                let y = l.height_at(*h, p.x, p.z);
+                if y > l.min_y {
+                    out.push(p.at_y(y));
+                }
+            }
+            Modifier::HeightRange(h) => out.push(p.at_y(h.sample(r, &l.anchors))),
+            Modifier::Biome => {
+                let top = top.expect("biome check on a feature that is not a biome feature");
+                if f.biome_has(l.biome(p), top) {
+                    out.push(p);
+                }
+            }
+            Modifier::Rarity(c) => {
+                if r.next_float() < 1.0 / *c as f32 {
+                    out.push(p);
+                }
+            }
+            Modifier::Predicate(pr) => {
+                if pr.test(l, p) {
+                    out.push(p);
+                }
+            }
+            Modifier::Offset(x, y, z) => {
+                let dx = x.sample(r);
+                let dy = y.sample(r);
+                let dz = z.sample(r);
+                out.push(p.offset(dx, dy, dz));
+            }
+            Modifier::WaterDepth(max) => {
+                let floor = l.height_at(Hm::OceanFloor, p.x, p.z);
+                let surface = l.height_at(Hm::WorldSurface, p.x, p.z);
+                if surface - floor <= *max {
+                    out.push(p);
+                }
+            }
+            Modifier::Scan { dir, target, allowed, max } => {
+                let mut q = p;
+                if !allowed.test(l, q) {
+                    return;
+                }
+                for _ in 0..*max {
+                    if target.test(l, q) {
+                        out.push(q);
+                        return;
+                    }
+                    q = q.rel(*dir);
+                    if l.is_outside_build_height(q.y) {
+                        return;
+                    }
+                    if !allowed.test(l, q) {
+                        break;
+                    }
+                }
+                if target.test(l, q) {
+                    out.push(q);
+                }
+            }
+            Modifier::EveryLayer(c) => {
+                let mut layer = 0;
+                loop {
+                    let mut found = false;
+                    let mut i = 0;
+                    while i < c.sample(r) {
+                        let x = r.next_int_bound(16) + p.x;
+                        let z = r.next_int_bound(16) + p.z;
+                        let start = l.height_at(Hm::MotionBlocking, x, z);
+                        if let Some(y) = on_ground_y(l, x, start, z, layer) {
+                            out.push(P::new(x, y, z));
+                            found = true;
+                        }
+                        i += 1;
+                    }
+                    layer += 1;
+                    if !found {
+                        break;
+                    }
+                }
+            }
+            Modifier::NoiseCount { ratio, factor, offset } => {
+                let n = biome::info_noise(p.x as f64 / factor, p.z as f64 / factor) as f64;
+                let count = ((n + offset) * *ratio as f64).ceil() as i32;
+                for _ in 0..count {
+                    out.push(p);
+                }
+            }
+            Modifier::NoiseThreshold { level, below, above } => {
+                let n = biome::info_noise(p.x as f64 / 200.0, p.z as f64 / 200.0) as f64;
+                let count = if n < *level { *below } else { *above };
+                for _ in 0..count {
+                    out.push(p);
+                }
+            }
+            Modifier::SurfaceRelative { hm, min, max } => {
+                let surface = l.height_at(*hm, p.x, p.z) as i64;
+                if surface + *min as i64 <= p.y as i64 && p.y as i64 <= surface + *max as i64 {
+                    out.push(p);
+                }
+            }
+            Modifier::Fixed(list) => {
+                for q in list {
+                    if q.x >> 4 == p.x >> 4 && q.z >> 4 == p.z >> 4 {
+                        out.push(*q);
+                    }
+                }
+            }
+            Modifier::Chance(c) => {
+                if r.next_float() < *c {
+                    out.push(p);
+                }
+            }
+            Modifier::Cuboid { xz, y, edges, interior } => {
+                let height = y.sample(r);
+                let width = xz.sample(r);
+                let length = xz.sample(r);
+                for x in 0..width {
+                    let xf = x == 0 || x == width - 1;
+                    for yy in 0..height {
+                        let yf = yy == 0 || yy == height - 1;
+                        for z in 0..length {
+                            let zf = z == 0 || z == length - 1;
+                            if (*edges || (!xf || !yf) && (!zf || !yf) && (!xf || !zf)) && (*interior || xf || yf || zf) {
+                                out.push(p.offset(x, yy, z));
+                            }
+                        }
+                    }
+                }
+            }
+            Modifier::OneOf(list) => {
+                let m = &list[r.next_int_bound(list.len() as i32) as usize];
+                m.modify(f, l, top, r, p, out);
+            }
+        }
+    }
+}
+
+/// `CountOnEveryLayerPlacement.findOnGroundYPosition`.
+fn on_ground_y(l: &Region, x: i32, start: i32, z: i32, layer: i32) -> Option<i32> {
+    let b = blocks();
+    let empty = |s: u16| is_air(s) || block_of(s) == b.water || block_of(s) == b.lava;
+    let mut cur_layer = 0;
+    let mut current = l.get(P::new(x, start, z));
+    let mut y = start;
+    while y >= l.min_y + 1 {
+        let below = l.get(P::new(x, y - 1, z));
+        if !empty(below) && empty(current) && block_of(below) != b.bedrock {
+            if cur_layer == layer {
+                return Some(y);
+            }
+            cur_layer += 1;
+        }
+        current = below;
+        y -= 1;
+    }
+    None
+}
+
+impl Placed {
+    /// `FeaturePlacer.place`: modifiers applied depth first, the feature placed at every
+    /// position the last modifier gives.
+    pub fn place(&self, f: &Features, l: &mut Region, r: &mut Random, origin: P, biome_check: bool) -> bool {
+        let top = if biome_check { self.id } else { None };
+        if self.mods.is_empty() {
+            return self.feature.place(f, l, r, origin);
+        }
+        let mut placed = false;
+        let mut stack: Vec<(P, usize)> = vec![(origin, 0)];
+        let mut out = Vec::new();
+        while let Some((p, i)) = stack.pop() {
+            out.clear();
+            self.mods[i].modify(f, l, top, r, p, &mut out);
+            if i + 1 < self.mods.len() {
+                for &q in out.iter().rev() {
+                    stack.push((q, i + 1));
+                }
+            } else {
+                let positions = std::mem::take(&mut out);
+                for &q in &positions {
+                    placed |= self.feature.place(f, l, r, q);
+                }
+                out = positions;
+            }
+        }
+        placed
+    }
+}
