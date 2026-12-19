@@ -36,6 +36,7 @@ pub const SET_ACTOR_MOTION: u32 = 40;
 pub const RESPAWN: u32 = 45;
 pub const CONTAINER_OPEN: u32 = 46;
 pub const CONTAINER_CLOSE: u32 = 47;
+pub const CRAFTING_DATA: u32 = 52;
 pub const PLAYER_HOT_BAR: u32 = 48;
 pub const INVENTORY_CONTENT: u32 = 49;
 pub const INVENTORY_SLOT: u32 = 50;

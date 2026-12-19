@@ -313,6 +313,7 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
         entities: HashMap::new(),
         sneaking: false,
         dead: false,
+        screen: None,
         teleport_id: 1,
         keepalive_pending: None,
     };
@@ -365,6 +366,8 @@ struct Play {
     entities: HashMap<i32, Uuid>,
     sneaking: bool,
     dead: bool,
+    /// The open container screen: window id and its number of non-player slots.
+    screen: Option<(u8, usize)>,
     teleport_id: i32,
     keepalive_pending: Option<i64>,
 }
@@ -463,6 +466,9 @@ impl Play {
             b.bool(true);
         });
         self.abilities();
+        // Item property sets (furnace inputs...) and the stonecutter's recipe list.
+        let r = crate::game::recipe::recipes();
+        self.c.send(cb::UPDATE_RECIPES, |b| b.bytes(&r.update_recipes));
         // Tab list: ourselves and everyone already online.
         let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, properties: self.properties.clone(), bedrock: None, equipment: Arc::new(Default::default()) };
         self.player_info_add(std::iter::once(&me).chain(others.iter()));
@@ -712,6 +718,27 @@ impl Play {
                     self.update_chunks(true);
                 }
             }
+            sb::PLACE_RECIPE => {
+                let window = r.var()?;
+                let display = r.var()?;
+                let max = r.bool()?;
+                if (0..=255).contains(&window) && display >= 0 {
+                    self.game.send(ToGame::PlaceRecipe { id: me, window: window as u8, display: display as u32, max });
+                }
+            }
+            sb::RECIPE_BOOK_CHANGE_SETTINGS => {
+                let book = r.var()?;
+                let (open, filtering) = (r.bool()?, r.bool()?);
+                if (0..4).contains(&book) {
+                    self.game.send(ToGame::BookSettings { id: me, book: book as u8, open, filtering });
+                }
+            }
+            sb::RECIPE_BOOK_SEEN_RECIPE => {
+                let display = r.var()?;
+                if display >= 0 {
+                    self.game.send(ToGame::RecipeSeen { id: me, display: display as u32 });
+                }
+            }
             sb::SET_CARRIED_ITEM => {
                 let slot = r.i16_be()?;
                 if (0..9).contains(&slot) {
@@ -740,14 +767,15 @@ impl Play {
                     crate::game::item::skip_hashed_stack(&mut r)?;
                 }
                 crate::game::item::skip_hashed_stack(&mut r)?;
-                if window == 0 && (0..=6).contains(&mode) {
-                    self.game.send(ToGame::Click { id: me, state_id, slot, button, mode: mode as u8 });
+                if (0..=255).contains(&window) && (0..=6).contains(&mode) {
+                    self.game.send(ToGame::Click { id: me, window: window as u8, state_id, slot, button, mode: mode as u8 });
                 }
             }
             sb::CONTAINER_CLOSE => {
-                if r.var()? == 0 {
-                    self.game.send(ToGame::CloseScreen { id: me });
-                }
+                r.var()?;
+                // Vanilla closes whatever is open, whatever id the client names.
+                self.screen = None;
+                self.game.send(ToGame::CloseScreen { id: me });
             }
             sb::PLAYER_ACTION => {
                 let action = r.var()?;
@@ -834,6 +862,27 @@ impl Play {
         self.c.send(cb::SYSTEM_CHAT, |b| {
             b.text_nbt(&msg);
             b.bool(false);
+        });
+    }
+
+    /// recipe_book_add: every book entry of these recipes, with flags (1 notification toast,
+    /// 2 highlight).
+    fn recipe_book_add(&mut self, list: &[(u16, u8)], replace: bool) {
+        let r = crate::game::recipe::recipes();
+        let entries: Vec<(&[u8], u8)> = list
+            .iter()
+            .flat_map(|&(rec, flags)| r.displays_of.get(&rec).into_iter().flatten().map(move |&d| (&*r.displays[d as usize].entry, flags)))
+            .collect();
+        if entries.is_empty() && !replace {
+            return;
+        }
+        self.c.send(cb::RECIPE_BOOK_ADD, |b| {
+            b.var(entries.len() as i32);
+            for (e, f) in &entries {
+                b.bytes(e);
+                b.u8(*f);
+            }
+            b.bool(replace);
         });
     }
 
@@ -1031,6 +1080,95 @@ impl Play {
                         });
                     }
                     self.spawn_player(p);
+                }
+            }
+            Event::RecipeBook { settings, recipes } => {
+                let flat: Vec<bool> = settings.iter().flatten().copied().collect();
+                self.c.send(cb::RECIPE_BOOK_SETTINGS, |b| flat.iter().for_each(|&v| b.bool(v)));
+                let list: Vec<(u16, u8)> = recipes.iter().map(|&(r, hl)| (r, if hl { 2 } else { 0 })).collect();
+                self.recipe_book_add(&list, true);
+            }
+            Event::RecipesUnlocked(list) => {
+                let r = crate::game::recipe::recipes();
+                let list: Vec<(u16, u8)> = list.iter().map(|&i| (i, 2 | r.get(i).show_notification as u8)).collect();
+                self.recipe_book_add(&list, false);
+            }
+            Event::GhostRecipe { window, display } => {
+                let r = crate::game::recipe::recipes();
+                if let Some(d) = r.displays.get(*display as usize) {
+                    let w = *window;
+                    self.c.send(cb::PLACE_GHOST_RECIPE, |b| {
+                        b.var(w as i32);
+                        b.bytes(&d.display);
+                    });
+                }
+            }
+            Event::OpenScreen { window, kind, .. } => {
+                let (w, ty) = (*window, kind.java_type().unwrap_or(0));
+                let title = kind.title();
+                self.c.send(cb::OPEN_SCREEN, |b| {
+                    b.var(w as i32);
+                    b.var(ty);
+                    b.translate_nbt(title);
+                });
+                self.screen = Some((w, kind.own_count()));
+            }
+            Event::ScreenContent { window, state_id, slots, cursor } => {
+                let (w, sid) = (*window, *state_id);
+                self.c.send(cb::CONTAINER_SET_CONTENT, |b| {
+                    b.var(w as i32);
+                    b.var(sid);
+                    b.var(slots.len() as i32);
+                    for s in slots {
+                        s.write_java(b);
+                    }
+                    cursor.write_java(b);
+                });
+            }
+            Event::ScreenSlots { window, state_id, slots } => {
+                let (w, sid) = (*window, *state_id);
+                for (i, s) in slots {
+                    self.c.send(cb::CONTAINER_SET_SLOT, |b| {
+                        b.var(w as i32);
+                        b.var(sid);
+                        b.i16_be(*i);
+                        s.write_java(b);
+                    });
+                }
+            }
+            Event::ScreenClosed { window } => {
+                let w = *window;
+                self.c.send(cb::CONTAINER_CLOSE, |b| b.var(w as i32));
+                self.screen = None;
+            }
+            Event::Inventory { slots, cursor, state_id } if self.screen.is_some() => {
+                // A container is open: its player slots carry the inventory; armor and
+                // offhand (not on screen) go straight to the player's inventory.
+                let (w, own) = self.screen.unwrap();
+                let sid = *state_id;
+                for (i, s) in slots {
+                    let i = *i as usize;
+                    let menu_slot = match i {
+                        0..9 => own + 27 + i,
+                        9..inventory::MAIN_END => own + i - 9,
+                        inventory::FEET..=inventory::OFFHAND => {
+                            self.c.send(cb::SET_PLAYER_INVENTORY, |b| {
+                                b.var(i as i32);
+                                s.write_java(b);
+                            });
+                            continue;
+                        }
+                        _ => continue,
+                    };
+                    self.c.send(cb::CONTAINER_SET_SLOT, |b| {
+                        b.var(w as i32);
+                        b.var(sid);
+                        b.i16_be(menu_slot as i16);
+                        s.write_java(b);
+                    });
+                }
+                if let Some(c) = cursor {
+                    self.c.send(cb::SET_CURSOR_ITEM, |b| c.write_java(b));
                 }
             }
             Event::Inventory { slots, cursor, state_id } => {

@@ -34,6 +34,11 @@ pub struct Player {
     pub tx: EventTx,
     pub moved: bool,
     pub inv: Inventory,
+    /// The open screen (the inventory screen when nothing else is open).
+    pub menu: super::menu::Menu,
+    pub book: super::recipe_book::RecipeBook,
+    /// Last container id handed out (1..=99, shared by both editions' numbering).
+    pub window: u8,
     pub gamemode: u8,
     pub health: f32,
     pub absorption: f32,
@@ -67,12 +72,39 @@ pub struct Player {
 }
 
 impl Player {
+    /// The open screen with the storage behind it, for applying clicks.
+    pub fn view(&mut self) -> super::menu::View<'_> {
+        let creative = self.gamemode == 1;
+        super::menu::View { inv: &mut self.inv, cont: &mut [], menu: &mut self.menu, creative }
+    }
+
+    /// Close the open screen: the cursor and any crafting grid go back into the inventory.
+    /// Returns what did not fit, and the window of the container screen closed (None when
+    /// it was the inventory screen).
+    pub fn close_menu(&mut self) -> (inventory::Drops, Option<u8>) {
+        let drops = self.view().close();
+        let closed = (self.menu.kind != super::menu::MenuKind::Inventory).then_some(self.menu.window);
+        if closed.is_some() {
+            self.menu = super::menu::Menu::inventory();
+        }
+        (drops, closed)
+    }
+
+    /// The next container id (1..=99, like vanilla's 1..=100 but valid for Bedrock too).
+    pub fn next_window(&mut self) -> u8 {
+        self.window = self.window % 99 + 1;
+        self.window
+    }
+
     pub fn new(snap: PlayerSnapshot, tx: EventTx, gamemode: u8) -> Player {
         Player {
             snap,
             tx,
             moved: false,
             inv: Inventory::default(),
+            menu: super::menu::Menu::inventory(),
+            window: 0,
+            book: Default::default(),
             gamemode,
             health: 20.0,
             absorption: 0.0,
@@ -207,6 +239,7 @@ impl Player {
         }
         self.inv.load_nbt(c.list("Inventory"), c.compound("equipment"));
         self.inv.selected = c.int("SelectedItemSlot").unwrap_or(0).clamp(0, 8) as usize;
+        self.book.load_nbt(c.compound("recipeBook"));
         self.dead = self.health <= 0.0;
         self.extra = c;
         pos
@@ -241,6 +274,7 @@ impl Player {
         let (inv, eq) = self.inv.to_nbt();
         c.insert("Inventory", inv);
         c.insert("equipment", Tag::Compound(eq));
+        c.insert("recipeBook", Tag::Compound(self.book.to_nbt()));
         let creative = self.gamemode == 1;
         let spectator = self.gamemode == 3;
         let mut ab = c.compound("abilities").cloned().unwrap_or_default();

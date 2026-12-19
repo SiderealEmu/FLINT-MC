@@ -37,6 +37,7 @@ pub struct Shared {
     item_registry: Vec<u8>,
     biomes: Vec<u8>,
     creative: Vec<u8>,
+    crafting: Vec<u8>,
 }
 
 impl Shared {
@@ -68,12 +69,16 @@ impl Shared {
         let mut creative = Vec::new();
         creative.uvar(CREATIVE_CONTENT);
         creative.extend_from_slice(&super::item::creative_content());
+        let mut crafting = Vec::new();
+        crafting.uvar(CRAFTING_DATA);
+        crafting.extend_from_slice(&super::recipes::table().packet);
         Self {
             oidc,
             encrypt_offline,
             item_registry: compress_one(&mut d, &item_registry),
             biomes: compress_one(&mut d, &biomes),
             creative: compress_one(&mut d, &creative),
+            crafting: compress_one(&mut d, &crafting),
         }
     }
 }
@@ -148,6 +153,8 @@ struct Conn {
     /// Slots named by item stack requests the game has not answered yet.
     pending_reqs: HashMap<i32, Vec<survival::Named>>,
     inv_open: bool,
+    /// The open container screen: window id and kind.
+    screen: Option<(u8, crate::game::menu::MenuKind)>,
     dead: bool,
     /// Item and experience-orb entities spawned on this client.
     entities: HashSet<i32>,
@@ -188,10 +195,11 @@ pub async fn run(sock: Arc<UdpSocket>, mut rx: mpsc::Receiver<Vec<u8>>, rak: Ses
         events: None,
         profile: None,
         others: HashMap::new(),
-        inv: vec![(ItemStack::EMPTY, 0); TRACKED],
+        inv: vec![(ItemStack::EMPTY, 0); TRACKED + survival::MENU_SLOTS],
         next_stack_id: 0,
         pending_reqs: HashMap::new(),
         inv_open: false,
+        screen: None,
         dead: false,
         entities: HashSet::new(),
         pending_entities: HashMap::new(),
@@ -507,6 +515,8 @@ impl Conn {
                     self.flush_batch();
                     let creative = self.shared.creative.clone();
                     self.send_raw_batch(creative);
+                    let crafting = self.shared.crafting.clone();
+                    self.send_raw_batch(crafting);
                 }
             }
             (Stage::Spawning, SET_LOCAL_PLAYER_AS_INITIALISED) => {
@@ -1029,6 +1039,13 @@ impl Conn {
             }
             Event::Inventory { slots, cursor, .. } => self.inventory_event(slots, cursor.as_ref()),
             Event::StackResponse { req, ok, slots } => self.stack_response(*req, *ok, slots),
+            Event::OpenScreen { window, kind, block } => self.open_screen_event(*window, *kind, *block),
+            Event::ScreenContent { window, slots, .. } => {
+                let changed: Vec<(i16, ItemStack)> = slots.iter().cloned().enumerate().map(|(i, s)| (i as i16, s)).collect();
+                self.screen_slots_event(*window, &changed);
+            }
+            Event::ScreenSlots { window, slots, .. } => self.screen_slots_event(*window, slots),
+            Event::ScreenClosed { window } => self.screen_closed_event(*window),
             Event::SelectSlot(slot) => self.select_slot_event(*slot),
             Event::Health { health, food, saturation } => self.health_event(*health, *food, *saturation),
             Event::Experience { progress, level, .. } => self.experience_event(*progress, *level),

@@ -30,6 +30,7 @@ pub mod cb {
     pub const CHANGE_DIFFICULTY: i32 = 11;
     pub const CHUNK_BATCH_FINISHED: i32 = 12;
     pub const CHUNK_BATCH_START: i32 = 13;
+    pub const CONTAINER_CLOSE: i32 = 18;
     pub const CONTAINER_SET_CONTENT: i32 = 19;
     pub const CONTAINER_SET_SLOT: i32 = 21;
     pub const DAMAGE_EVENT: i32 = 26;
@@ -42,11 +43,15 @@ pub mod cb {
     pub const LEVEL_CHUNK_WITH_LIGHT: i32 = 47;
     pub const LEVEL_EVENT: i32 = 48;
     pub const LOGIN: i32 = 51;
+    pub const OPEN_SCREEN: i32 = 61;
+    pub const PLACE_GHOST_RECIPE: i32 = 65;
     pub const PLAYER_ABILITIES: i32 = 66;
     pub const PLAYER_COMBAT_KILL: i32 = 70;
     pub const PLAYER_INFO_REMOVE: i32 = 71;
     pub const PLAYER_INFO_UPDATE: i32 = 72;
     pub const PLAYER_POSITION: i32 = 74;
+    pub const RECIPE_BOOK_ADD: i32 = 76;
+    pub const RECIPE_BOOK_SETTINGS: i32 = 78;
     pub const REMOVE_ENTITIES: i32 = 79;
     pub const RESPAWN: i32 = 85;
     pub const SET_CHUNK_CACHE_CENTER: i32 = 97;
@@ -58,9 +63,11 @@ pub mod cb {
     pub const SET_EXPERIENCE: i32 = 106;
     pub const SET_HEALTH: i32 = 107;
     pub const SET_HELD_SLOT: i32 = 108;
+    pub const SET_PLAYER_INVENTORY: i32 = 111;
     pub const SWING_ANIMATION: i32 = 124;
     pub const SYSTEM_CHAT: i32 = 125;
     pub const TAKE_ITEM_ENTITY: i32 = 128;
+    pub const UPDATE_RECIPES: i32 = 137;
 }
 
 #[allow(dead_code)]
@@ -95,11 +102,14 @@ pub mod sb {
     pub const MOVE_PLAYER_ROT: i32 = 32;
     pub const MOVE_PLAYER_STATUS_ONLY: i32 = 33;
     pub const PICK_ITEM_FROM_BLOCK: i32 = 36;
+    pub const PLACE_RECIPE: i32 = 39;
     pub const PLAYER_ACTION: i32 = 41;
     pub const PLAYER_COMMAND: i32 = 42;
     pub const PLAYER_INPUT: i32 = 43;
     pub const PLAYER_LOADED: i32 = 44;
     pub const PUNCH: i32 = 46;
+    pub const RECIPE_BOOK_CHANGE_SETTINGS: i32 = 47;
+    pub const RECIPE_BOOK_SEEN_RECIPE: i32 = 48;
     pub const SET_CARRIED_ITEM: i32 = 54;
     pub const SET_CREATIVE_MODE_SLOT: i32 = 57;
     pub const USE_ITEM_ON: i32 = 66;
@@ -137,6 +147,16 @@ pub trait JavaPut: Put {
         if cont {
             self.var((scale >> 2) as i32);
         }
+    }
+    /// Anonymous network NBT holding a translated text component.
+    fn translate_nbt(&mut self, key: &str) {
+        self.u8(0x0a);
+        self.u8(0x08);
+        self.u16_be(9);
+        self.bytes(b"translate");
+        self.u16_be(key.len() as u16);
+        self.bytes(key.as_bytes());
+        self.u8(0);
     }
     /// Anonymous network NBT holding a plain string text component.
     fn text_nbt(&mut self, s: &str) {

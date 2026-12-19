@@ -1,0 +1,1001 @@
+//! Vanilla recipes: crafting (shaped, shapeless and the special kinds), cooking,
+//! stonecutting, smithing and brewing.
+//!
+//! `assets/recipes.nbt.gz` is written by `tools/extractor/RecipeDump.java` from vanilla's own
+//! `RecipeManager`: every recipe in vanilla's codec form (so results carry components exactly
+//! as vanilla saves them), the recipe-book entries as vanilla encodes them for the network,
+//! the `update_recipes` packet body, the stonecutter order and the crafting remainders.
+//! Matching and assembling follow the vanilla recipe classes of the same names.
+
+use super::item::ItemStack;
+use crate::data::items::{self, tags};
+use crate::nbt::{Compound, Tag};
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+static RAW: &[u8] = include_bytes!("../../assets/recipes.nbt.gz");
+
+pub const COLORS: [&str; 16] = [
+    "white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black",
+];
+/// `CommonColors.TEXTURE_TINT_COLORS` (leather dyeing).
+const TEXTURE_TINT: [u32; 16] = [
+    16383998, 16351261, 13061821, 3847130, 16701501, 8439583, 15961002, 4673362, 10329495, 1481884, 8991416, 3949738, 8606770, 6192150, 11546150, 1908001,
+];
+/// `FireworkExplosion.DEFAULT_COLOR_TINTS`.
+const FIREWORK_TINT: [u32; 16] = [
+    15790320, 15435844, 12801229, 6719955, 14602026, 4312372, 14188952, 4408131, 11250603, 2651799, 8073150, 2437522, 5320730, 3887386, 11743532, 1973019,
+];
+
+/// A set of items (an `Ingredient`), sorted.
+#[derive(Clone, Debug, Default)]
+pub struct Ing(pub Box<[u16]>);
+
+impl Ing {
+    #[inline]
+    pub fn test(&self, s: &ItemStack) -> bool {
+        !s.is_empty() && self.0.binary_search(&s.id).is_ok()
+    }
+    pub fn items(&self) -> &[u16] {
+        &self.0
+    }
+}
+
+/// A result that may keep the input's item (`TransmuteResult`).
+#[derive(Clone, Debug)]
+pub struct TResult {
+    pub item: Option<u16>,
+    pub count: u8,
+    pub components: Option<Box<Compound>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Station {
+    Furnace,
+    Blast,
+    Smoker,
+    Campfire,
+}
+
+#[derive(Debug)]
+pub enum Kind {
+    Shaped { w: u8, h: u8, cells: Box<[Option<Ing>]>, filled: u8, symmetrical: bool, result: ItemStack },
+    Shapeless { ings: Box<[Ing]>, result: ItemStack },
+    Transmute { input: Ing, material: Ing, min: u8, max: u8, add_count: bool, result: TResult },
+    Dye { target: Ing, dye: Ing, result: ItemStack },
+    Imbue { source: Ing, material: Ing, result: ItemStack },
+    DecoratedPot { back: Ing, left: Ing, right: Ing, front: Ing, result: ItemStack },
+    BookCloning { source: Ing, material: Ing, generations: (u8, u8), result: ItemStack },
+    MapExtending { map: Ing, material: Ing, result: TResult },
+    FireworkRocket { shell: Ing, fuel: Ing, star: Ing, result: ItemStack },
+    FireworkStar { fuel: Ing, dye: Ing, trail: Ing, twinkle: Ing, shapes: Vec<(String, Ing)>, result: ItemStack },
+    FireworkStarFade { target: Ing, dye: Ing, result: ItemStack },
+    BannerDuplicate { banner: Ing, result: ItemStack },
+    ShieldDecoration { target: Ing, banner: Ing, result: ItemStack },
+    RepairItem,
+    Cooking { station: Station, ing: Ing, result: ItemStack, xp: f32, time: u16 },
+    Stonecutting { ing: Ing, result: ItemStack },
+    SmithingTransform { template: Option<Ing>, base: Ing, addition: Option<Ing>, result: ItemStack },
+    SmithingTrim { template: Ing, base: Ing, addition: Ing, pattern: String },
+    Brewing { input: u16, potion: Option<String>, reagent: Ing, output: ItemStack },
+}
+
+impl Kind {
+    pub fn is_crafting(&self) -> bool {
+        !matches!(self, Kind::Cooking { .. } | Kind::Stonecutting { .. } | Kind::SmithingTransform { .. } | Kind::SmithingTrim { .. } | Kind::Brewing { .. })
+    }
+}
+
+#[derive(Debug)]
+pub struct Recipe {
+    pub key: String,
+    pub kind: Kind,
+    pub show_notification: bool,
+}
+
+/// One recipe-book entry, as vanilla encodes it for the network.
+pub struct Display {
+    pub recipe: u16,
+    /// `RecipeDisplayEntry` (recipe_book_add).
+    pub entry: Box<[u8]>,
+    /// `RecipeDisplay` alone (place_ghost_recipe).
+    pub display: Box<[u8]>,
+}
+
+pub struct Recipes {
+    pub list: Vec<Recipe>,
+    pub by_key: HashMap<String, u16>,
+    /// Crafting recipes in vanilla's lookup order.
+    pub crafting: Vec<u16>,
+    /// Recipe-book entries in display-id order.
+    pub displays: Vec<Display>,
+    /// Display ids of each recipe.
+    pub displays_of: HashMap<u16, Vec<u32>>,
+    pub update_recipes: Box<[u8]>,
+    /// Stonecutter recipes in the order the screen lists them.
+    pub stonecutter: Vec<u16>,
+    pub remainders: HashMap<u16, ItemStack>,
+}
+
+fn item_set(name: &str) -> Vec<u16> {
+    if let Some(t) = name.strip_prefix('#') {
+        let Some(bits) = tags().item(t) else { return Vec::new() };
+        (0..items::ITEMS.len() as u16).filter(|&i| bits.contains(i)).collect()
+    } else {
+        items::item_id(name).into_iter().collect()
+    }
+}
+
+fn ing(t: Option<&Tag>) -> Option<Ing> {
+    let mut v = match t? {
+        Tag::String(s) => item_set(s),
+        Tag::List(_, l) => l.iter().filter_map(|t| t.as_str()).flat_map(item_set).collect(),
+        // NBT lists hold one tag type, so vanilla wraps mixed list entries as {"": value}.
+        Tag::Compound(c) if c.0.len() == 1 && c.get("").is_some() => return ing(c.get("")),
+        _ => return None,
+    };
+    v.sort_unstable();
+    v.dedup();
+    if v.is_empty() { None } else { Some(Ing(v.into())) }
+}
+
+fn stack(t: Option<&Tag>) -> ItemStack {
+    match t {
+        Some(Tag::Compound(c)) => ItemStack::from_nbt(c),
+        Some(Tag::String(s)) => items::item_id(s).map_or(ItemStack::EMPTY, |id| ItemStack::new(id, 1)),
+        _ => ItemStack::EMPTY,
+    }
+}
+
+fn tresult(t: Option<&Tag>) -> TResult {
+    match t {
+        Some(Tag::Compound(c)) => TResult {
+            item: c.str("id").and_then(items::item_id),
+            count: c.int("count").unwrap_or(1).clamp(1, 99) as u8,
+            components: c.compound("components").filter(|c| !c.0.is_empty()).map(|c| Box::new(c.clone())),
+        },
+        Some(Tag::String(s)) => TResult { item: items::item_id(s), count: 1, components: None },
+        _ => TResult { item: None, count: 1, components: None },
+    }
+}
+
+fn bounds(t: Option<&Tag>, default: (u8, u8)) -> (u8, u8) {
+    match t {
+        Some(Tag::Compound(c)) => (c.int("min").unwrap_or(0) as u8, c.int("max").unwrap_or(99) as u8),
+        Some(t) => t.as_i64().map_or(default, |n| (n as u8, n as u8)),
+        None => default,
+    }
+}
+
+/// Shaped pattern: trim empty rows/columns (vanilla `ShapedRecipePattern.shrink`).
+fn shaped(r: &Compound) -> Option<Kind> {
+    let pattern: Vec<&str> = r.list("pattern")?.iter().filter_map(|t| t.as_str()).collect();
+    let key = r.compound("key")?;
+    let width = pattern.iter().map(|l| l.len()).max()?;
+    let (mut left, mut right) = (width, 0usize);
+    let (mut top, mut bottom) = (pattern.len(), 0usize);
+    for (y, line) in pattern.iter().enumerate() {
+        for (x, ch) in line.chars().enumerate() {
+            if ch != ' ' {
+                left = left.min(x);
+                right = right.max(x);
+                top = top.min(y);
+                bottom = bottom.max(y);
+            }
+        }
+    }
+    if top > bottom {
+        return None;
+    }
+    let (w, h) = (right - left + 1, bottom - top + 1);
+    let mut cells = Vec::with_capacity(w * h);
+    for line in &pattern[top..=bottom] {
+        let chars: Vec<char> = line.chars().collect();
+        for x in left..=right {
+            let ch = chars.get(x).copied().unwrap_or(' ');
+            cells.push(if ch == ' ' { None } else { Some(ing(key.get(&ch.to_string()))?) });
+        }
+    }
+    let filled = cells.iter().filter(|c| c.is_some()).count() as u8;
+    let symmetrical = (0..h).all(|y| (0..w / 2).all(|x| same(&cells[y * w + x], &cells[y * w + w - 1 - x])));
+    Some(Kind::Shaped { w: w as u8, h: h as u8, cells: cells.into(), filled, symmetrical, result: stack(r.get("result")) })
+}
+
+fn same(a: &Option<Ing>, b: &Option<Ing>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => a.0 == b.0,
+        _ => false,
+    }
+}
+
+fn parse(r: &Compound) -> Option<Kind> {
+    let ty = r.str("type")?.strip_prefix("minecraft:")?;
+    let res = || stack(r.get("result"));
+    Some(match ty {
+        "crafting_shaped" => shaped(r)?,
+        "crafting_shapeless" => {
+            let ings: Option<Vec<Ing>> = r.list("ingredients")?.iter().map(|t| ing(Some(t))).collect();
+            Kind::Shapeless { ings: ings?.into(), result: res() }
+        }
+        "crafting_transmute" => {
+            let (min, max) = bounds(r.get("material_count"), (1, 1));
+            Kind::Transmute {
+                input: ing(r.get("input"))?,
+                material: ing(r.get("material"))?,
+                min,
+                max,
+                add_count: r.int("add_material_count_to_result").unwrap_or(0) != 0,
+                result: tresult(r.get("result")),
+            }
+        }
+        "crafting_dye" => Kind::Dye { target: ing(r.get("target"))?, dye: ing(r.get("dye"))?, result: res() },
+        "crafting_imbue" => Kind::Imbue { source: ing(r.get("source"))?, material: ing(r.get("material"))?, result: res() },
+        "crafting_decorated_pot" => Kind::DecoratedPot { back: ing(r.get("back"))?, left: ing(r.get("left"))?, right: ing(r.get("right"))?, front: ing(r.get("front"))?, result: res() },
+        "crafting_special_bookcloning" => Kind::BookCloning { source: ing(r.get("source"))?, material: ing(r.get("material"))?, generations: bounds(r.get("allowed_generations"), (0, 1)), result: res() },
+        "crafting_special_mapextending" => Kind::MapExtending { map: ing(r.get("map"))?, material: ing(r.get("material"))?, result: tresult(r.get("result")) },
+        "crafting_special_firework_rocket" => Kind::FireworkRocket { shell: ing(r.get("shell"))?, fuel: ing(r.get("fuel"))?, star: ing(r.get("star"))?, result: res() },
+        "crafting_special_firework_star" => {
+            let shapes = r.compound("shapes")?.0.iter().filter_map(|(k, v)| Some((k.clone(), ing(Some(v))?))).collect();
+            Kind::FireworkStar { fuel: ing(r.get("fuel"))?, dye: ing(r.get("dye"))?, trail: ing(r.get("trail"))?, twinkle: ing(r.get("twinkle"))?, shapes, result: res() }
+        }
+        "crafting_special_firework_star_fade" => Kind::FireworkStarFade { target: ing(r.get("target"))?, dye: ing(r.get("dye"))?, result: res() },
+        "crafting_special_bannerduplicate" => Kind::BannerDuplicate { banner: ing(r.get("banner"))?, result: res() },
+        "crafting_special_shielddecoration" => Kind::ShieldDecoration { target: ing(r.get("target"))?, banner: ing(r.get("banner"))?, result: res() },
+        "crafting_special_repairitem" => Kind::RepairItem,
+        "smelting" | "blasting" | "smoking" | "campfire_cooking" => Kind::Cooking {
+            station: match ty {
+                "smelting" => Station::Furnace,
+                "blasting" => Station::Blast,
+                "smoking" => Station::Smoker,
+                _ => Station::Campfire,
+            },
+            ing: ing(r.get("ingredient"))?,
+            result: res(),
+            xp: r.float("experience").unwrap_or(0.0) as f32,
+            time: r.int("cookingtime").unwrap_or(200).clamp(1, 32767) as u16,
+        },
+        "stonecutting" => Kind::Stonecutting { ing: ing(r.get("ingredient"))?, result: res() },
+        "smithing_transform" => Kind::SmithingTransform { template: ing(r.get("template")), base: ing(r.get("base"))?, addition: ing(r.get("addition")), result: res() },
+        "smithing_trim" => Kind::SmithingTrim {
+            template: ing(r.get("template"))?,
+            base: ing(r.get("base"))?,
+            addition: ing(r.get("addition"))?,
+            pattern: r.str("pattern")?.to_string(),
+        },
+        "brewing" => {
+            let input = r.compound("input")?;
+            Kind::Brewing {
+                input: items::item_id(input.str("item")?)?,
+                potion: input.compound("potion_contents").and_then(|p| p.str("potions")).map(str::to_string),
+                reagent: ing(r.compound("reagent")?.get("item"))?,
+                output: stack(r.get("output")),
+            }
+        }
+        _ => return None,
+    })
+}
+
+pub fn recipes() -> &'static Recipes {
+    static R: OnceLock<Recipes> = OnceLock::new();
+    R.get_or_init(|| {
+        use std::io::Read;
+        let mut raw = Vec::new();
+        flate2::read::GzDecoder::new(RAW).read_to_end(&mut raw).expect("recipes.nbt.gz");
+        let root = crate::nbt::read_root(&raw).expect("recipes.nbt.gz");
+        let mut list = Vec::new();
+        let mut by_key = HashMap::new();
+        let mut skipped = 0;
+        for e in root.list("recipes").unwrap_or(&[]) {
+            let Some(e) = e.as_compound() else { continue };
+            let (Some(key), Some(r)) = (e.str("id"), e.compound("recipe")) else { continue };
+            match parse(r) {
+                Some(kind) => {
+                    by_key.insert(key.to_string(), list.len() as u16);
+                    list.push(Recipe { key: key.to_string(), kind, show_notification: r.int("show_notification").unwrap_or(1) != 0 });
+                }
+                None => {
+                    if skipped < 5 {
+                        log::debug!("recipe {key} could not be read");
+                    }
+                    skipped += 1;
+                }
+            }
+        }
+        if skipped > 0 {
+            log::warn!("{skipped} recipes could not be read");
+        }
+        let crafting = (0..list.len() as u16).filter(|&i| list[i as usize].kind.is_crafting()).collect();
+        let mut displays = Vec::new();
+        let mut displays_of: HashMap<u16, Vec<u32>> = HashMap::new();
+        for d in root.list("displays").unwrap_or(&[]) {
+            let Some(d) = d.as_compound() else { continue };
+            let Some(&r) = d.str("recipe").and_then(|k| by_key.get(k)) else { continue };
+            displays_of.entry(r).or_default().push(displays.len() as u32);
+            displays.push(Display { recipe: r, entry: d.byte_array("entry").unwrap_or(&[]).into(), display: d.byte_array("display").unwrap_or(&[]).into() });
+        }
+        let stonecutter = root.list("stonecutter").unwrap_or(&[]).iter().filter_map(|t| t.as_str().and_then(|k| by_key.get(k).copied())).collect();
+        let mut remainders = HashMap::new();
+        if let Some(rem) = root.compound("remainders") {
+            for (k, v) in &rem.0 {
+                if let (Some(id), Tag::Compound(c)) = (items::item_id(k), v) {
+                    remainders.insert(id, ItemStack::from_nbt(c));
+                }
+            }
+        }
+        Recipes { list, by_key, crafting, displays, displays_of, update_recipes: root.byte_array("update_recipes").unwrap_or(&[]).into(), stonecutter, remainders }
+    })
+}
+
+impl Recipes {
+    pub fn get(&self, i: u16) -> &Recipe {
+        &self.list[i as usize]
+    }
+
+    /// The first crafting recipe that matches a grid (`w` wide, row-major) and what it makes.
+    pub fn craft(&self, grid: &[ItemStack], w: usize) -> Option<(u16, ItemStack)> {
+        let input = Input::new(grid, w);
+        if input.count == 0 {
+            return None;
+        }
+        for &i in &self.crafting {
+            if let Some(out) = self.assemble(i, &input) {
+                if !out.is_empty() {
+                    return Some((i, out));
+                }
+            }
+        }
+        None
+    }
+
+    /// Result of one crafting recipe for a grid, if it matches.
+    pub fn craft_with(&self, i: u16, grid: &[ItemStack], w: usize) -> Option<ItemStack> {
+        let input = Input::new(grid, w);
+        self.assemble(i, &input).filter(|s| !s.is_empty())
+    }
+
+    /// What stays in each grid slot after crafting (vanilla `getRemainingItems`).
+    pub fn remaining(&self, i: u16, grid: &[ItemStack]) -> Vec<ItemStack> {
+        let rem = |s: &ItemStack| if s.is_empty() { None } else { self.remainders.get(&s.id).cloned() };
+        let mut out: Vec<ItemStack> = vec![ItemStack::EMPTY; grid.len()];
+        match &self.get(i).kind {
+            Kind::BookCloning { .. } => {
+                for (slot, s) in grid.iter().enumerate() {
+                    if let Some(r) = rem(s) {
+                        out[slot] = r;
+                    } else if s.component("written_book_content").is_some() {
+                        out[slot] = s.with_count(1);
+                        break;
+                    }
+                }
+            }
+            Kind::BannerDuplicate { .. } => {
+                for (slot, s) in grid.iter().enumerate() {
+                    if let Some(r) = rem(s) {
+                        out[slot] = r;
+                    } else if !s.is_empty() && pattern_count(s) > 0 {
+                        out[slot] = s.with_count(1);
+                    }
+                }
+            }
+            _ => {
+                for (slot, s) in grid.iter().enumerate() {
+                    if let Some(r) = rem(s) {
+                        out[slot] = r;
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn assemble(&self, i: u16, input: &Input) -> Option<ItemStack> {
+        let items = &input.items;
+        let nonempty = || items.iter().filter(|s| !s.is_empty());
+        match &self.get(i).kind {
+            Kind::Shaped { w, h, cells, filled, symmetrical, result } => {
+                if input.count != *filled as usize || input.w != *w as usize || input.h != *h as usize {
+                    return None;
+                }
+                let (w, h) = (*w as usize, *h as usize);
+                let fits = |flip: bool| {
+                    (0..h).all(|y| {
+                        (0..w).all(|x| {
+                            let cell = &cells[y * w + if flip { w - 1 - x } else { x }];
+                            let s = &items[y * w + x];
+                            match cell {
+                                Some(ing) => ing.test(s),
+                                None => s.is_empty(),
+                            }
+                        })
+                    })
+                };
+                ((!symmetrical && fits(true)) || fits(false)).then(|| result.clone())
+            }
+            Kind::Shapeless { ings, result } => {
+                if input.count != ings.len() {
+                    return None;
+                }
+                let stacks: Vec<&ItemStack> = nonempty().collect();
+                matching(ings, &stacks).then(|| result.clone())
+            }
+            Kind::Transmute { input: inp, material, min, max, add_count, result } => {
+                if input.count < *min as usize + 1 || input.count > *max as usize + 1 {
+                    return None;
+                }
+                let mut found: Option<&ItemStack> = None;
+                let mut materials = 0u8;
+                for s in nonempty() {
+                    if inp.test(s) {
+                        if found.is_some() {
+                            return None;
+                        }
+                        found = Some(s);
+                    } else if material.test(s) {
+                        materials += 1;
+                    } else {
+                        return None;
+                    }
+                }
+                let found = found?;
+                if materials < *min || materials > *max {
+                    return None;
+                }
+                let extra = if *add_count { materials } else { 0 };
+                let out = transmute(result, found, extra);
+                if result.count + extra == 1 && (out.is_empty() || out.stacks_with(&found.with_count(out.count))) {
+                    return None;
+                }
+                Some(out)
+            }
+            Kind::Dye { target, dye, result } => {
+                if input.count < 2 {
+                    return None;
+                }
+                let mut tgt: Option<&ItemStack> = None;
+                let mut dyes = Vec::new();
+                for s in nonempty() {
+                    if target.test(s) {
+                        if tgt.is_some() {
+                            return None;
+                        }
+                        tgt = Some(s);
+                    } else if dye.test(s) {
+                        dyes.push(dye_color(s)?);
+                    } else {
+                        return None;
+                    }
+                }
+                let tgt = tgt?;
+                if dyes.is_empty() {
+                    return None;
+                }
+                let current = tgt.component("dyed_color").and_then(|t| match t {
+                    Tag::Compound(c) => c.int("rgb"),
+                    t => t.as_i64(),
+                });
+                let mut out = with_components(result, tgt, 0);
+                out.set_component("dyed_color", Tag::Int(apply_dyes(current.map(|c| c as u32), &dyes) as i32));
+                Some(out)
+            }
+            Kind::Imbue { source, material, result } => {
+                if input.w != 3 || input.h != 3 || input.count != 9 {
+                    return None;
+                }
+                for (slot, s) in items.iter().enumerate() {
+                    let ok = if slot == 4 { source.test(s) } else { material.test(s) };
+                    if !ok {
+                        return None;
+                    }
+                }
+                let mut out = result.clone();
+                if let Some(p) = items[4].component("potion_contents") {
+                    out.set_component("potion_contents", p.clone());
+                }
+                Some(out)
+            }
+            Kind::DecoratedPot { back, left, right, front, result } => {
+                if input.w != 3 || input.h != 3 || input.count != 4 {
+                    return None;
+                }
+                let (b, l, r, f) = (&items[1], &items[3], &items[5], &items[7]);
+                if !(back.test(b) && left.test(l) && right.test(r) && front.test(f)) {
+                    return None;
+                }
+                let name = |s: &ItemStack| Tag::String(format!("minecraft:{}", s.info().name));
+                let mut out = result.clone();
+                out.set_component("pot_decorations", Tag::List(8, vec![name(b), name(l), name(r), name(f)]));
+                Some(out)
+            }
+            Kind::BookCloning { source, material, generations, result } => {
+                if input.count < 2 {
+                    return None;
+                }
+                let mut src: Option<&ItemStack> = None;
+                let mut copies = 0u8;
+                for s in nonempty() {
+                    if source.test(s) {
+                        let generation = book_generation(s)?;
+                        if generation < generations.0 || generation > generations.1 || src.is_some() {
+                            return None;
+                        }
+                        src = Some(s);
+                    } else if material.test(s) {
+                        copies += 1;
+                    } else {
+                        return None;
+                    }
+                }
+                let src = src?;
+                if copies == 0 {
+                    return None;
+                }
+                let mut out = with_components(result, src, copies - 1);
+                if let Some(Tag::Compound(mut book)) = src.component("written_book_content").cloned() {
+                    let generation = book.int("generation").unwrap_or(0) as i32;
+                    book.insert("generation", Tag::Int(generation + 1));
+                    out.set_component("written_book_content", Tag::Compound(book));
+                }
+                Some(out)
+            }
+            Kind::MapExtending { .. } => None, // needs map data (maps are not implemented yet)
+            Kind::FireworkRocket { shell, fuel, star, result } => {
+                if input.count < 2 {
+                    return None;
+                }
+                let (mut has_shell, mut fuels) = (false, 0u8);
+                let mut explosions = Vec::new();
+                for s in nonempty() {
+                    if shell.test(s) {
+                        if has_shell {
+                            return None;
+                        }
+                        has_shell = true;
+                    } else if fuel.test(s) {
+                        fuels += 1;
+                        if fuels > 3 {
+                            return None;
+                        }
+                    } else if star.test(s) {
+                        if let Some(e) = s.component("firework_explosion") {
+                            explosions.push(e.clone());
+                        }
+                    } else {
+                        return None;
+                    }
+                }
+                if !has_shell || fuels == 0 {
+                    return None;
+                }
+                let mut fw = Compound::new();
+                fw.insert("flight_duration", Tag::Byte(fuels as i8));
+                fw.insert("explosions", Tag::List(if explosions.is_empty() { 0 } else { 10 }, explosions));
+                let mut out = result.clone();
+                out.set_component("fireworks", Tag::Compound(fw));
+                Some(out)
+            }
+            Kind::FireworkStar { fuel, dye, trail, twinkle, shapes, result } => {
+                if input.count < 2 {
+                    return None;
+                }
+                let (mut has_fuel, mut has_trail, mut has_twinkle) = (false, false, false);
+                let mut shape: Option<&str> = None;
+                let mut colors = Vec::new();
+                for s in nonempty() {
+                    if twinkle.test(s) {
+                        if has_twinkle {
+                            return None;
+                        }
+                        has_twinkle = true;
+                    } else if trail.test(s) {
+                        if has_trail {
+                            return None;
+                        }
+                        has_trail = true;
+                    } else if fuel.test(s) {
+                        if has_fuel {
+                            return None;
+                        }
+                        has_fuel = true;
+                    } else if dye.test(s) && dye_color(s).is_some() {
+                        colors.push(FIREWORK_TINT[dye_color(s)? as usize] as i32);
+                    } else {
+                        let sh = shapes.iter().find(|(_, i)| i.test(s))?;
+                        if shape.is_some() {
+                            return None;
+                        }
+                        shape = Some(&sh.0);
+                    }
+                }
+                if !has_fuel || colors.is_empty() {
+                    return None;
+                }
+                let mut e = Compound::new();
+                e.insert("shape", Tag::String(shape.unwrap_or("small_ball").to_string()));
+                e.insert("colors", Tag::IntArray(colors));
+                e.insert("fade_colors", Tag::IntArray(Vec::new()));
+                e.insert("has_trail", Tag::Byte(has_trail as i8));
+                e.insert("has_twinkle", Tag::Byte(has_twinkle as i8));
+                let mut out = result.clone();
+                out.set_component("firework_explosion", Tag::Compound(e));
+                Some(out)
+            }
+            Kind::FireworkStarFade { target, dye, result } => {
+                if input.count < 2 {
+                    return None;
+                }
+                let mut tgt: Option<&ItemStack> = None;
+                let mut colors = Vec::new();
+                for s in nonempty() {
+                    if dye.test(s) && dye_color(s).is_some() {
+                        colors.push(FIREWORK_TINT[dye_color(s)? as usize] as i32);
+                    } else if target.test(s) {
+                        if tgt.is_some() {
+                            return None;
+                        }
+                        tgt = Some(s);
+                    } else {
+                        return None;
+                    }
+                }
+                let tgt = tgt?;
+                if colors.is_empty() {
+                    return None;
+                }
+                let mut out = with_components(result, tgt, 0);
+                let mut e = match out.component("firework_explosion") {
+                    Some(Tag::Compound(c)) => c.clone(),
+                    _ => {
+                        let mut c = Compound::new();
+                        c.insert("shape", Tag::String("small_ball".into()));
+                        c
+                    }
+                };
+                e.insert("fade_colors", Tag::IntArray(colors));
+                out.set_component("firework_explosion", Tag::Compound(e));
+                Some(out)
+            }
+            Kind::BannerDuplicate { banner, result } => {
+                if input.count != 2 {
+                    return None;
+                }
+                let mut color = None;
+                let (mut src, mut has_target) = (None, false);
+                for s in nonempty() {
+                    let c = banner_color(s);
+                    if !banner.test(s) || c.is_none() {
+                        return None;
+                    }
+                    if color.is_some() && color != c {
+                        return None;
+                    }
+                    color = c;
+                    match pattern_count(s) {
+                        n if n > 6 => return None,
+                        0 => {
+                            if has_target {
+                                return None;
+                            }
+                            has_target = true;
+                        }
+                        _ => {
+                            if src.is_some() {
+                                return None;
+                            }
+                            src = Some(s);
+                        }
+                    }
+                }
+                Some(with_components(result, src.filter(|_| has_target)?, 0))
+            }
+            Kind::ShieldDecoration { target, banner, result } => {
+                if input.count != 2 {
+                    return None;
+                }
+                let (mut tgt, mut ban) = (None, None);
+                for s in nonempty() {
+                    if banner.test(s) && banner_color(s).is_some() {
+                        if ban.is_some() {
+                            return None;
+                        }
+                        ban = Some(s);
+                    } else if target.test(s) {
+                        if tgt.is_some() || pattern_count(s) > 0 {
+                            return None;
+                        }
+                        tgt = Some(s);
+                    } else {
+                        return None;
+                    }
+                }
+                let (tgt, ban) = (tgt?, ban?);
+                let mut out = with_components(result, tgt, 0);
+                match ban.component("banner_patterns") {
+                    Some(p) => out.set_component("banner_patterns", p.clone()),
+                    None => out.remove_component("banner_patterns"),
+                }
+                out.set_component("base_color", Tag::String(COLORS[banner_color(ban)? as usize].to_string()));
+                Some(out)
+            }
+            Kind::RepairItem => {
+                if input.count != 2 {
+                    return None;
+                }
+                let v: Vec<&ItemStack> = nonempty().collect();
+                let (a, b) = (v[0], v[1]);
+                if a.id != b.id || a.count != 1 || b.count != 1 || !a.is_damageable() || !b.is_damageable() {
+                    return None;
+                }
+                let dur = a.max_damage().max(b.max_damage()) as i32;
+                let left = (a.max_damage() - a.damage()) as i32 + (b.max_damage() - b.damage()) as i32 + dur * 5 / 100;
+                let mut out = ItemStack::new(a.id, 1);
+                if dur != a.info().max_damage as i32 {
+                    out.set_component("max_damage", Tag::Int(dur));
+                }
+                out.set_damage((dur - left).max(0) as u16);
+                let mut curses = Compound::new();
+                for s in [a, b] {
+                    if let Some(Tag::Compound(e)) = s.component("enchantments") {
+                        for (k, lvl) in &e.compound("levels").unwrap_or(e).0 {
+                            let n = k.strip_prefix("minecraft:").unwrap_or(k);
+                            if matches!(n, "binding_curse" | "vanishing_curse") {
+                                let l = lvl.as_i64().unwrap_or(0).max(curses.int(k).unwrap_or(0));
+                                curses.insert(k.clone(), Tag::Int(l as i32));
+                            }
+                        }
+                    }
+                }
+                if !curses.0.is_empty() {
+                    out.set_component("enchantments", Tag::Compound(curses));
+                }
+                Some(out)
+            }
+            _ => None,
+        }
+    }
+
+    /// Cooking recipe for an input at a station.
+    pub fn cooking(&self, station: Station, input: &ItemStack) -> Option<u16> {
+        static IDX: OnceLock<[HashMap<u16, u16>; 4]> = OnceLock::new();
+        let idx = IDX.get_or_init(|| {
+            let mut m: [HashMap<u16, u16>; 4] = Default::default();
+            for (i, r) in self.list.iter().enumerate() {
+                if let Kind::Cooking { station, ing, .. } = &r.kind {
+                    for &it in ing.items() {
+                        m[*station as usize].entry(it).or_insert(i as u16);
+                    }
+                }
+            }
+            m
+        });
+        if input.is_empty() { None } else { idx[station as usize].get(&input.id).copied() }
+    }
+
+    /// Stonecutter recipes that take this input, in screen order.
+    pub fn stonecutting(&self, input: &ItemStack) -> Vec<u16> {
+        self.stonecutter.iter().copied().filter(|&i| matches!(&self.get(i).kind, Kind::Stonecutting { ing, .. } if ing.test(input))).collect()
+    }
+}
+
+/// The non-empty part of a crafting grid (vanilla `CraftingInput.ofPositioned`).
+struct Input {
+    w: usize,
+    h: usize,
+    count: usize,
+    items: Vec<ItemStack>,
+}
+
+impl Input {
+    fn new(grid: &[ItemStack], w: usize) -> Input {
+        let h = grid.len() / w.max(1);
+        let (mut l, mut r, mut t, mut b) = (w, 0, h, 0);
+        let mut count = 0;
+        for y in 0..h {
+            for x in 0..w {
+                if !grid[y * w + x].is_empty() {
+                    count += 1;
+                    l = l.min(x);
+                    r = r.max(x);
+                    t = t.min(y);
+                    b = b.max(y);
+                }
+            }
+        }
+        if count == 0 {
+            return Input { w: 0, h: 0, count: 0, items: Vec::new() };
+        }
+        let (nw, nh) = (r - l + 1, b - t + 1);
+        let mut items = Vec::with_capacity(nw * nh);
+        for y in t..=b {
+            for x in l..=r {
+                items.push(grid[y * w + x].clone());
+            }
+        }
+        Input { w: nw, h: nh, count, items }
+    }
+}
+
+/// Whether every stack can be assigned to a distinct ingredient (bipartite matching, as
+/// vanilla's `StackedItemContents.canCraft` does for shapeless recipes).
+fn matching(ings: &[Ing], stacks: &[&ItemStack]) -> bool {
+    let n = ings.len();
+    if stacks.len() != n {
+        return false;
+    }
+    let mut owner: Vec<Option<usize>> = vec![None; n]; // ingredient -> stack
+    fn augment(s: usize, ings: &[Ing], stacks: &[&ItemStack], seen: &mut [bool], owner: &mut [Option<usize>]) -> bool {
+        for (i, ing) in ings.iter().enumerate() {
+            if !seen[i] && ing.test(stacks[s]) {
+                seen[i] = true;
+                if owner[i].is_none_or(|o| augment(o, ings, stacks, seen, owner)) {
+                    owner[i] = Some(s);
+                    return true;
+                }
+            }
+        }
+        false
+    }
+    (0..n).all(|s| augment(s, ings, stacks, &mut vec![false; n], &mut owner))
+}
+
+/// Whether a pool of single items covers every needed ingredient, one item each, with
+/// nothing left over (for Bedrock recipe-book crafts).
+pub fn covers(need: &[Ing], pool: &[ItemStack]) -> bool {
+    if need.len() != pool.len() {
+        return false;
+    }
+    let refs: Vec<&ItemStack> = pool.iter().collect();
+    matching(need, &refs)
+}
+
+/// `TransmuteRecipe.createWithOriginalComponents`: the result item with the input's
+/// component patch applied on top of the result's own.
+fn transmute(result: &TResult, input: &ItemStack, extra: u8) -> ItemStack {
+    let id = result.item.unwrap_or(input.id);
+    let mut out = ItemStack { id, count: (result.count + extra).min(99), components: result.components.clone() };
+    merge_patch(&mut out, input);
+    out
+}
+
+fn with_components(result: &ItemStack, input: &ItemStack, extra: u8) -> ItemStack {
+    let mut out = result.clone();
+    out.count = (out.count + extra).min(99);
+    merge_patch(&mut out, input);
+    out
+}
+
+fn merge_patch(out: &mut ItemStack, input: &ItemStack) {
+    let Some(patch) = &input.components else { return };
+    let c = out.components.get_or_insert_with(Default::default);
+    for (k, v) in &patch.0 {
+        let other = match k.strip_prefix('!') {
+            Some(name) => name.to_string(),
+            None => format!("!{k}"),
+        };
+        c.remove(&other);
+        c.insert(k.clone(), v.clone());
+    }
+    if c.0.is_empty() {
+        out.components = None;
+    }
+}
+
+/// The dye colour an item gives (the `dye` component of the 16 dyes).
+pub fn dye_color(s: &ItemStack) -> Option<u8> {
+    if let Some(Tag::String(c)) = s.component("dye") {
+        return COLORS.iter().position(|n| n == c).map(|i| i as u8);
+    }
+    let name = s.info().name.strip_suffix("_dye")?;
+    COLORS.iter().position(|n| *n == name).map(|i| i as u8)
+}
+
+/// Colour of a banner item (`BannerItem.getColor`).
+pub fn banner_color(s: &ItemStack) -> Option<u8> {
+    let name = s.info().name.strip_suffix("_banner")?;
+    if s.info().class != "BannerItem" && !s.info().name.ends_with("_banner") {
+        return None;
+    }
+    COLORS.iter().position(|n| *n == name).map(|i| i as u8)
+}
+
+fn pattern_count(s: &ItemStack) -> usize {
+    s.component("banner_patterns").and_then(|t| t.as_list()).map_or(0, |l| l.len())
+}
+
+fn book_generation(s: &ItemStack) -> Option<u8> {
+    match s.component("written_book_content")? {
+        Tag::Compound(c) => Some(c.int("generation").unwrap_or(0) as u8),
+        _ => None,
+    }
+}
+
+/// `DyedItemColor.applyDyes`.
+pub fn apply_dyes(current: Option<u32>, dyes: &[u8]) -> u32 {
+    let (mut r, mut g, mut b, mut intensity, mut n) = (0i32, 0i32, 0i32, 0i32, 0i32);
+    let mut add = |c: u32| {
+        let (cr, cg, cb) = ((c >> 16 & 255) as i32, (c >> 8 & 255) as i32, (c & 255) as i32);
+        intensity += cr.max(cg).max(cb);
+        r += cr;
+        g += cg;
+        b += cb;
+        n += 1;
+    };
+    if let Some(c) = current {
+        add(c);
+    }
+    for &d in dyes {
+        add(TEXTURE_TINT[d as usize & 15]);
+    }
+    let (r, g, b) = (r / n, g / n, b / n);
+    let avg = intensity as f32 / n as f32;
+    let max = r.max(g).max(b) as f32;
+    let f = |v: i32| if max == 0.0 { 0 } else { (v as f32 * avg / max) as i32 };
+    ((f(r) as u32 & 255) << 16) | ((f(g) as u32 & 255) << 8) | (f(b) as u32 & 255)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::items::item_id;
+
+    fn st(name: &str, n: u8) -> ItemStack {
+        ItemStack::new(item_id(name).unwrap(), n)
+    }
+
+    #[test]
+    fn crafting() {
+        let r = recipes();
+        for e in ["minecraft:brewing/potion_leaping_fermented_spider_eye", "minecraft:acacia_boat"] {
+            assert!(r.by_key.contains_key(e), "{e} missing");
+        }
+        assert!(r.list.len() > 2000, "{} recipes", r.list.len());
+        assert!(r.displays.len() > 1500 && !r.update_recipes.is_empty() && r.stonecutter.len() > 300);
+        let e = ItemStack::EMPTY;
+        // Planks from a log, anywhere in the grid.
+        let (_, out) = r.craft(&[e.clone(), e.clone(), e.clone(), st("oak_log", 1)], 2).unwrap();
+        assert_eq!((out.id, out.count), (item_id("oak_planks").unwrap(), 4));
+        // Crafting table from mixed planks (tag ingredient).
+        let p = [st("oak_planks", 1), st("birch_planks", 1), st("spruce_planks", 1), st("oak_planks", 1)];
+        assert_eq!(r.craft(&p, 2).unwrap().1.id, item_id("crafting_table").unwrap());
+        // Sticks in a 3×3 grid, mirrored shapes, and a near miss.
+        let mut g = vec![e.clone(); 9];
+        g[2] = st("oak_planks", 1);
+        g[5] = st("oak_planks", 1);
+        assert_eq!(r.craft(&g, 3).unwrap().1, st("stick", 4));
+        g[8] = st("dirt", 1);
+        assert!(r.craft(&g, 3).is_none());
+        // Shapeless with several ingredients: a fire charge needs no shape.
+        let fc = [st("coal", 1), st("gunpowder", 1), st("blaze_powder", 1), e.clone()];
+        assert_eq!(r.craft(&fc, 2).unwrap().1.id, item_id("fire_charge").unwrap());
+        // A cake leaves its milk buckets behind.
+        let mut cake = vec![st("milk_bucket", 1), st("milk_bucket", 1), st("milk_bucket", 1), st("sugar", 1), st("egg", 1), st("sugar", 1), st("wheat", 1), st("wheat", 1), st("wheat", 1)];
+        let (ci, out) = r.craft(&cake, 3).unwrap();
+        assert_eq!(out.id, item_id("cake").unwrap());
+        let rem = r.remaining(ci, &cake);
+        assert_eq!(rem.iter().filter(|s| s.id == item_id("bucket").unwrap()).count(), 3);
+        cake[4] = e.clone();
+        assert!(r.craft(&cake, 3).is_none());
+        // Dyeing leather and recolouring a shulker box (transmute keeps components).
+        let (_, boots) = r.craft(&[st("leather_boots", 1), st("red_dye", 1), e.clone(), e.clone()], 2).unwrap();
+        assert_eq!(boots.component("dyed_color"), Some(&Tag::Int(11546150)));
+        let mut sb = st("shulker_box", 1);
+        sb.set_component("custom_name", Tag::String("x".into()));
+        let (_, out) = r.craft(&[sb, st("blue_dye", 1), e.clone(), e.clone()], 2).unwrap();
+        assert_eq!(out.id, item_id("blue_shulker_box").unwrap());
+        assert!(out.component("custom_name").is_some());
+        // Repairing two damaged pickaxes.
+        let mut a = st("iron_pickaxe", 1);
+        a.set_damage(200);
+        let mut b = st("iron_pickaxe", 1);
+        b.set_damage(200);
+        let (_, out) = r.craft(&[a, b, e.clone(), e.clone()], 2).unwrap();
+        assert_eq!(out.damage(), 250 - (50 + 50 + 12));
+        // Firework rocket with two gunpowder.
+        let (_, out) = r.craft(&[st("paper", 1), st("gunpowder", 1), st("gunpowder", 1), e.clone()], 2).unwrap();
+        assert_eq!((out.id, out.count), (item_id("firework_rocket").unwrap(), 3));
+        // Smelting lookups.
+        assert!(r.cooking(Station::Furnace, &st("iron_ore", 1)).is_some());
+        assert!(r.cooking(Station::Smoker, &st("iron_ore", 1)).is_none());
+        assert!(r.stonecutting(&st("stone", 1)).len() > 5);
+    }
+}

@@ -1,0 +1,1437 @@
+//! Container screens ("menus"): which item each slot of a screen shows, what may go where,
+//! and vanilla's click rules (`AbstractContainerMenu.doClick`, `moveItemStackTo` and each
+//! menu's `quickMoveStack`), applied by the server for any screen. Java clicks and Bedrock
+//! item stack requests both run through here.
+
+use super::inventory::{self, Drops, Inventory, ReqSlot, StackAction, CRAFT, FEET, HEAD, MAIN_END, OFFHAND, RESULT};
+use super::item::ItemStack;
+use super::recipe::{self, recipes};
+use crate::data::items::slot;
+
+/// Where a slot's item is stored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum At {
+    /// The player's inventory (internal slot numbering, see `inventory`).
+    Inv(usize),
+    /// The block's container (chest contents, furnace slots...).
+    Cont(usize),
+    /// Slots owned by the screen itself (the crafting table's grid and result...).
+    Own(usize),
+}
+
+/// What a slot accepts and how taking from it works.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rule {
+    Any,
+    /// An armor slot for this equipment slot (one item, curse of binding sticks).
+    Armor(u8),
+    /// A crafting result: nothing may be placed, taking takes the whole stack and uses up
+    /// the grid.
+    CraftResult,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Slot {
+    pub at: At,
+    pub rule: Rule,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuKind {
+    /// The player's own inventory screen (window 0).
+    Inventory,
+    /// Crafting table: own[0..9] is the grid, own[9] the result.
+    Crafting,
+}
+
+/// The screen a block opens when used, if any.
+pub fn screen_of(block: &str) -> Option<MenuKind> {
+    match block {
+        "crafting_table" => Some(MenuKind::Crafting),
+        _ => None,
+    }
+}
+
+impl MenuKind {
+    /// Java `minecraft:menu` registry id (None for the inventory, which is never opened).
+    pub fn java_type(self) -> Option<i32> {
+        match self {
+            MenuKind::Inventory => None,
+            MenuKind::Crafting => Some(13),
+        }
+    }
+
+    /// Number of slots before the player's inventory slots.
+    pub fn own_count(self) -> usize {
+        match self {
+            MenuKind::Inventory => 0,
+            MenuKind::Crafting => 10,
+        }
+    }
+
+    /// Default screen title (translation key).
+    pub fn title(self) -> &'static str {
+        match self {
+            MenuKind::Inventory => "container.inventory",
+            MenuKind::Crafting => "container.crafting",
+        }
+    }
+}
+
+#[derive(Default, Clone)]
+struct Drag {
+    status: u8,
+    kind: u8,
+    slots: Vec<usize>,
+}
+
+pub struct Menu {
+    pub kind: MenuKind,
+    /// Java container id / Bedrock window id.
+    pub window: u8,
+    pub slots: Vec<Slot>,
+    pub own: Vec<ItemStack>,
+    /// The block this screen belongs to (for distance checks and shared containers).
+    pub block: Option<[i32; 3]>,
+    /// What the Java client was last told each non-player slot holds.
+    pub sent: Vec<ItemStack>,
+    drag: Drag,
+}
+
+/// The player's main inventory and hotbar as screen slots (Java order: main, then hotbar).
+fn player_slots(v: &mut Vec<Slot>) {
+    v.extend((9..MAIN_END).chain(0..9).map(|i| Slot { at: At::Inv(i), rule: Rule::Any }));
+}
+
+impl Menu {
+    fn new(kind: MenuKind, window: u8, slots: Vec<Slot>, own: usize) -> Menu {
+        let n = slots.len();
+        Menu { kind, window, slots, own: vec![ItemStack::EMPTY; own], block: None, sent: vec![ItemStack::EMPTY; n], drag: Drag::default() }
+    }
+
+    /// The inventory screen (vanilla `InventoryMenu` slot order).
+    pub fn inventory() -> Menu {
+        let mut v = vec![Slot { at: At::Inv(RESULT), rule: Rule::CraftResult }];
+        v.extend((0..4).map(|i| Slot { at: At::Inv(CRAFT + i), rule: Rule::Any }));
+        for (i, k) in [(HEAD, slot::HEAD), (inventory::CHEST, slot::CHEST), (inventory::LEGS, slot::LEGS), (FEET, slot::FEET)] {
+            v.push(Slot { at: At::Inv(i), rule: Rule::Armor(k) });
+        }
+        player_slots(&mut v);
+        v.push(Slot { at: At::Inv(OFFHAND), rule: Rule::Any });
+        Menu::new(MenuKind::Inventory, 0, v, 0)
+    }
+
+    /// A crafting table.
+    pub fn crafting(window: u8, block: [i32; 3]) -> Menu {
+        let mut v = vec![Slot { at: At::Own(9), rule: Rule::CraftResult }];
+        v.extend((0..9).map(|i| Slot { at: At::Own(i), rule: Rule::Any }));
+        player_slots(&mut v);
+        let mut m = Menu::new(MenuKind::Crafting, window, v, 10);
+        m.block = Some(block);
+        m
+    }
+
+    /// The item in screen slot `i`, now told to the client (a Bedrock stack response
+    /// carries it).
+    pub fn mark_sent(&mut self, i: usize, cont: &[ItemStack], inv: &mut Inventory) -> ItemStack {
+        let Some(s) = self.slots.get(i) else { return ItemStack::EMPTY };
+        let v = match s.at {
+            At::Inv(j) => {
+                inv.dirty &= !(1u64 << j);
+                return inv.slots[j].clone();
+            }
+            At::Cont(c) => cont.get(c).cloned().unwrap_or_default(),
+            At::Own(o) => self.own[o].clone(),
+        };
+        self.sent[i] = v.clone();
+        v
+    }
+
+    /// Screen slot showing an internal inventory slot, if any.
+    pub fn slot_of_inv(&self, i: usize) -> Option<usize> {
+        self.slots.iter().position(|s| s.at == At::Inv(i))
+    }
+
+    /// The crafting grid of this screen: (grid slots, width, result slot).
+    fn grid(&self) -> Option<(Vec<At>, usize, At)> {
+        match self.kind {
+            MenuKind::Inventory => Some(((0..4).map(|i| At::Inv(CRAFT + i)).collect(), 2, At::Inv(RESULT))),
+            MenuKind::Crafting => Some(((0..9).map(At::Own).collect(), 3, At::Own(9))),
+        }
+    }
+
+    /// Non-player slots whose contents differ from what the Java client was told.
+    pub fn take_changes(&mut self, cont: &[ItemStack], inv: &Inventory) -> Vec<(i16, ItemStack)> {
+        let mut out = Vec::new();
+        for (i, s) in self.slots.iter().enumerate() {
+            let cur = match s.at {
+                At::Inv(_) => continue,
+                At::Cont(c) => cont.get(c).cloned().unwrap_or_default(),
+                At::Own(o) => self.own[o].clone(),
+            };
+            if self.sent[i] != cur {
+                self.sent[i] = cur.clone();
+                out.push((i as i16, cur));
+            }
+        }
+        let _ = inv;
+        out
+    }
+
+    /// Every slot of the screen, for a full resend.
+    pub fn contents(&mut self, cont: &[ItemStack], inv: &Inventory) -> Vec<ItemStack> {
+        let all: Vec<ItemStack> = self
+            .slots
+            .iter()
+            .map(|s| match s.at {
+                At::Inv(i) => inv.slots[i].clone(),
+                At::Cont(c) => cont.get(c).cloned().unwrap_or_default(),
+                At::Own(o) => self.own[o].clone(),
+            })
+            .collect();
+        for (i, s) in self.slots.iter().enumerate() {
+            if !matches!(s.at, At::Inv(_)) {
+                self.sent[i] = all[i].clone();
+            }
+        }
+        all
+    }
+}
+
+/// Vanilla `Inventory.isUsableForCrafting`: worn, enchanted or renamed items are left alone.
+fn usable_for_crafting(s: &ItemStack) -> bool {
+    !s.is_empty() && s.damage() == 0 && s.component("enchantments").is_none() && s.component("custom_name").is_none()
+}
+
+/// One item per ingredient such that each is available `n` times (vanilla
+/// `StackedItemContents.canCraft` with an output), preferring the most plentiful items.
+fn pick(ings: &[&recipe::Ing], counts: &[(u16, u32)], n: u32) -> Option<Vec<u16>> {
+    fn go(i: usize, ings: &[&recipe::Ing], left: &mut Vec<(u16, u32)>, n: u32, out: &mut Vec<u16>) -> bool {
+        if i == ings.len() {
+            return true;
+        }
+        let mut cands: Vec<usize> = (0..left.len()).filter(|&k| left[k].1 >= n && ings[i].items().binary_search(&left[k].0).is_ok()).collect();
+        cands.sort_by_key(|&k| std::cmp::Reverse(left[k].1));
+        for k in cands {
+            left[k].1 -= n;
+            out.push(left[k].0);
+            if go(i + 1, ings, left, n, out) {
+                return true;
+            }
+            out.pop();
+            left[k].1 += n;
+        }
+        false
+    }
+    let mut left = counts.to_vec();
+    let mut out = Vec::with_capacity(ings.len());
+    go(0, ings, &mut left, n, &mut out).then_some(out)
+}
+
+/// Vanilla `PlaceRecipeHelper.placeRecipe`: which grid slot each recipe entry goes to
+/// (small recipes are centred in a big grid). Returns (entry, grid index) pairs.
+fn place_positions(gw: usize, gh: usize, rw: usize, rh: usize, entries: usize) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut next = 0;
+    let mut gi = 0;
+    let mut y = 0;
+    while y < gh {
+        let center_y = (rh as f32) < gh as f32 / 2.0;
+        let start_y = (gh as f32 / 2.0 - rh as f32 / 2.0).floor() as usize;
+        if center_y && start_y > y {
+            gi += gw;
+            y += 1;
+        }
+        for x in 0..gw {
+            if next >= entries {
+                return out;
+            }
+            let center_x = (rw as f32) < gw as f32 / 2.0;
+            let start_x = (gw as f32 / 2.0 - rw as f32 / 2.0).floor() as usize;
+            let mut total = rw;
+            let mut add = x < rw;
+            if center_x {
+                total = start_x + rw;
+                add = start_x <= x && x < start_x + rw;
+            }
+            if add {
+                out.push((next, gi));
+                next += 1;
+            } else if total == x {
+                gi += gw - x;
+                break;
+            }
+            gi += 1;
+        }
+        y += 1;
+    }
+    out
+}
+
+/// A screen together with the storage behind it, for applying clicks.
+pub struct View<'a> {
+    pub inv: &'a mut Inventory,
+    pub cont: &'a mut [ItemStack],
+    pub menu: &'a mut Menu,
+    pub creative: bool,
+}
+
+impl View<'_> {
+    fn at(&self, at: At) -> &ItemStack {
+        match at {
+            At::Inv(i) => &self.inv.slots[i],
+            At::Cont(c) => &self.cont[c],
+            At::Own(o) => &self.menu.own[o],
+        }
+    }
+
+    fn put(&mut self, at: At, s: ItemStack) {
+        match at {
+            At::Inv(i) => self.inv.set(i, s),
+            At::Cont(c) => self.cont[c] = s,
+            At::Own(o) => self.menu.own[o] = s,
+        }
+        if !matches!(at, At::Inv(_)) {
+            // One state id per player covers every screen slot.
+            self.inv.state_id = self.inv.state_id.wrapping_add(1) & 0x7fff;
+        }
+    }
+
+    fn get(&self, i: usize) -> ItemStack {
+        self.at(self.menu.slots[i].at).clone()
+    }
+
+    /// Set a slot's item and react (a changed crafting grid gets a new result).
+    fn set(&mut self, i: usize, s: ItemStack) {
+        let at = self.menu.slots[i].at;
+        self.set_at(at, s);
+    }
+
+    fn set_at(&mut self, at: At, s: ItemStack) {
+        if *self.at(at) == s {
+            return;
+        }
+        self.put(at, s);
+        if let Some((grid, _, _)) = self.menu.grid() {
+            if grid.contains(&at) {
+                self.update_result();
+            }
+        }
+    }
+
+    /// Recompute the crafting result from the grid (`slotChangedCraftingGrid`).
+    pub fn update_result(&mut self) {
+        let Some((grid, w, res)) = self.menu.grid() else { return };
+        let items: Vec<ItemStack> = grid.iter().map(|&a| self.at(a).clone()).collect();
+        let out = recipes().craft(&items, w).map(|(_, s)| s).unwrap_or_default();
+        self.put(res, out);
+    }
+
+    fn rule(&self, i: usize) -> Rule {
+        self.menu.slots[i].rule
+    }
+
+    pub fn may_place(&self, i: usize, s: &ItemStack) -> bool {
+        match self.rule(i) {
+            Rule::Any => true,
+            Rule::Armor(k) => s.info().equip_slot == k,
+            Rule::CraftResult => false,
+        }
+    }
+
+    fn may_pickup(&self, i: usize) -> bool {
+        match self.rule(i) {
+            Rule::Armor(_) => {
+                let s = self.get(i);
+                self.creative || s.is_empty() || s.enchantment("binding_curse") == 0
+            }
+            _ => true,
+        }
+    }
+
+    /// `Slot.getMaxStackSize(stack)`.
+    fn max_size(&self, i: usize, s: &ItemStack) -> u8 {
+        let slot_max = match self.rule(i) {
+            Rule::Armor(_) => 1,
+            _ => 99,
+        };
+        slot_max.min(s.max_stack())
+    }
+
+    /// `Slot.remove`: a crafting result is always taken whole.
+    fn remove(&mut self, i: usize, n: u8) -> ItemStack {
+        let mut s = self.get(i);
+        let out = if self.rule(i) == Rule::CraftResult { std::mem::take(&mut s) } else { s.split(n) };
+        // Taking the result must not recompute it before `on_take` uses the grid up.
+        let at = self.menu.slots[i].at;
+        self.put(at, s);
+        out
+    }
+
+    /// `Slot.tryRemove`.
+    fn try_remove(&mut self, i: usize, amount: u8, max: u8) -> Option<ItemStack> {
+        if !self.may_pickup(i) {
+            return None;
+        }
+        let cur = self.get(i);
+        let allow_modification = self.may_place(i, &cur);
+        if !allow_modification && max < cur.count {
+            return None;
+        }
+        let out = self.remove(i, amount.min(max));
+        if out.is_empty() { None } else { Some(out) }
+    }
+
+    /// `Slot.onTake`: a crafting result uses up the grid.
+    fn on_take(&mut self, i: usize, drops: &mut Drops) {
+        if self.rule(i) == Rule::CraftResult {
+            self.consume_grid(drops);
+        }
+    }
+
+    fn safe_take(&mut self, i: usize, amount: u8, max: u8, drops: &mut Drops) -> ItemStack {
+        match self.try_remove(i, amount, max) {
+            Some(s) => {
+                self.on_take(i, drops);
+                s
+            }
+            None => ItemStack::EMPTY,
+        }
+    }
+
+    /// `Slot.safeInsert`: returns what is left of `stack`.
+    fn safe_insert(&mut self, i: usize, mut stack: ItemStack, amount: u8) -> ItemStack {
+        if stack.is_empty() || !self.may_place(i, &stack) {
+            return stack;
+        }
+        let cur = self.get(i);
+        let n = amount.min(stack.count).min(self.max_size(i, &stack).saturating_sub(cur.count));
+        if n == 0 {
+            return stack;
+        }
+        if cur.is_empty() {
+            let put = stack.split(n);
+            self.set(i, put);
+        } else if cur.stacks_with(&stack) {
+            stack.shrink(n);
+            self.set(i, cur.with_count(cur.count + n));
+        }
+        stack
+    }
+
+    /// `ResultSlot.onTake`: one of each grid item is used; remainders (buckets, bottles)
+    /// go back into the grid, or the inventory, or are dropped.
+    fn consume_grid(&mut self, drops: &mut Drops) {
+        let Some((grid, w, res)) = self.menu.grid() else { return };
+        let items: Vec<ItemStack> = grid.iter().map(|&a| self.at(a).clone()).collect();
+        let rem = match recipes().craft(&items, w) {
+            Some((r, _)) => recipes().remaining(r, &items),
+            None => items.clone(),
+        };
+        for (k, &a) in grid.iter().enumerate() {
+            let mut cur = self.at(a).clone();
+            if !cur.is_empty() {
+                cur.shrink(1);
+                self.put(a, cur.clone());
+            }
+            let r = rem[k].clone();
+            if r.is_empty() {
+                continue;
+            }
+            if cur.is_empty() {
+                self.put(a, r);
+            } else if cur.stacks_with(&r) {
+                self.put(a, r.with_count(r.count + cur.count));
+            } else {
+                let left = self.inv.add(r);
+                if !left.is_empty() {
+                    drops.push(left);
+                }
+            }
+        }
+        let _ = res;
+        self.update_result();
+    }
+
+    fn carried(&self) -> ItemStack {
+        self.inv.cursor.clone()
+    }
+
+    fn set_carried(&mut self, s: ItemStack) {
+        self.inv.set_cursor(s);
+    }
+
+    /// `moveItemStackTo`: true when anything moved.
+    fn move_to(&mut self, stack: &mut ItemStack, start: usize, end: usize, backwards: bool) -> bool {
+        let mut changed = false;
+        let order: Vec<usize> = if backwards { (start..end).rev().collect() } else { (start..end).collect() };
+        if stack.max_stack() > 1 {
+            for &d in &order {
+                if stack.is_empty() {
+                    break;
+                }
+                let target = self.get(d);
+                if !target.is_empty() && target.stacks_with(stack) {
+                    let max = self.max_size(d, &target);
+                    let total = target.count as u16 + stack.count as u16;
+                    if total <= max as u16 {
+                        stack.count = 0;
+                        *stack = ItemStack::EMPTY;
+                        self.set(d, target.with_count(total as u8));
+                        changed = true;
+                    } else if target.count < max {
+                        stack.shrink(max - target.count);
+                        self.set(d, target.with_count(max));
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if !stack.is_empty() {
+            for &d in &order {
+                if self.get(d).is_empty() && self.may_place(d, stack) {
+                    let n = self.max_size(d, stack).min(stack.count);
+                    let put = stack.split(n);
+                    self.set(d, put);
+                    changed = true;
+                    break;
+                }
+            }
+        }
+        changed
+    }
+
+    /// Where shift-click sends a slot's item: alternatives tried in order (the next only if
+    /// the previous moved nothing), each a (start, end, backwards) range.
+    fn quick_routes(&self, i: usize, stack: &ItemStack) -> Vec<(usize, usize, bool)> {
+        match self.menu.kind {
+            MenuKind::Inventory => {
+                let eq = stack.info().equip_slot;
+                let armor_pos = match eq {
+                    slot::HEAD => Some(5),
+                    slot::CHEST => Some(6),
+                    slot::LEGS => Some(7),
+                    slot::FEET => Some(8),
+                    _ => None,
+                };
+                match i {
+                    0 => vec![(9, 45, true)],
+                    1..=8 => vec![(9, 45, false)],
+                    _ if armor_pos.is_some_and(|p| self.get(p).is_empty()) => {
+                        let p = armor_pos.unwrap();
+                        vec![(p, p + 1, false)]
+                    }
+                    _ if eq == slot::OFFHAND && self.get(45).is_empty() => vec![(45, 46, false)],
+                    9..=35 => vec![(36, 45, false)],
+                    36..=44 => vec![(9, 36, false)],
+                    _ => vec![(9, 45, false)],
+                }
+            }
+            MenuKind::Crafting => match i {
+                0 => vec![(10, 46, true)],
+                10..=36 => vec![(1, 10, false), (37, 46, false)],
+                37..=45 => vec![(1, 10, false), (10, 37, false)],
+                _ => vec![(10, 46, false)],
+            },
+        }
+    }
+
+    /// `quickMoveStack`: returns a copy of what was clicked, or empty when nothing moved.
+    fn quick_move(&mut self, i: usize, drops: &mut Drops) -> ItemStack {
+        let mut stack = self.get(i);
+        if stack.is_empty() {
+            return ItemStack::EMPTY;
+        }
+        let clicked = stack.clone();
+        let is_result = self.rule(i) == Rule::CraftResult;
+        if is_result {
+            // The result is about to be taken: take it out first so the grid stays as is
+            // until `on_take`.
+            let at = self.menu.slots[i].at;
+            self.put(at, ItemStack::EMPTY);
+        }
+        let mut moved = false;
+        for (s, e, b) in self.quick_routes(i, &clicked) {
+            if self.move_to(&mut stack, s, e, b) {
+                moved = true;
+                break;
+            }
+        }
+        if !moved {
+            if is_result {
+                let at = self.menu.slots[i].at;
+                self.put(at, clicked);
+            }
+            return ItemStack::EMPTY;
+        }
+        if !is_result {
+            self.set(i, stack.clone());
+        }
+        if stack.count == clicked.count {
+            return ItemStack::EMPTY;
+        }
+        self.on_take(i, drops);
+        if is_result && !stack.is_empty() {
+            drops.push(stack);
+        }
+        clicked
+    }
+
+    /// Apply a Java container click. Returns what to throw into the world.
+    pub fn click(&mut self, slot_num: i16, button: u8, mode: u8) -> Drops {
+        let mut drops = Drops::new();
+        let n = self.menu.slots.len();
+        let idx = if slot_num >= 0 && (slot_num as usize) < n { Some(slot_num as usize) } else { None };
+        if mode == inventory::mode::QUICK_CRAFT {
+            self.quick_craft(idx, button, &mut drops);
+            return drops;
+        }
+        if self.menu.drag.status != 0 {
+            self.menu.drag = Drag::default();
+            return drops;
+        }
+        match mode {
+            inventory::mode::PICKUP | inventory::mode::QUICK_MOVE if button <= 1 => {
+                if slot_num == -999 {
+                    let mut c = self.carried();
+                    if !c.is_empty() {
+                        let out = if button == 0 { std::mem::take(&mut c) } else { c.split(1) };
+                        self.set_carried(c);
+                        drops.push(out);
+                    }
+                    return drops;
+                }
+                let Some(i) = idx else { return drops };
+                if mode == inventory::mode::QUICK_MOVE {
+                    if !self.may_pickup(i) {
+                        return drops;
+                    }
+                    let mut clicked = self.quick_move(i, &mut drops);
+                    let mut guard = 0;
+                    while !clicked.is_empty() && self.get(i).id == clicked.id && guard < 200 {
+                        clicked = self.quick_move(i, &mut drops);
+                        guard += 1;
+                    }
+                    return drops;
+                }
+                let clicked = self.get(i);
+                let mut carried = self.carried();
+                if clicked.is_empty() {
+                    if !carried.is_empty() {
+                        let amount = if button == 0 { carried.count } else { 1 };
+                        let left = self.safe_insert(i, carried, amount);
+                        self.set_carried(left);
+                    }
+                } else if self.may_pickup(i) {
+                    if carried.is_empty() {
+                        let amount = if button == 0 { clicked.count } else { clicked.count.div_ceil(2) };
+                        if let Some(taken) = self.try_remove(i, amount, u8::MAX) {
+                            self.set_carried(taken);
+                            self.on_take(i, &mut drops);
+                        }
+                    } else if self.may_place(i, &carried) {
+                        if clicked.stacks_with(&carried) {
+                            let amount = if button == 0 { carried.count } else { 1 };
+                            let left = self.safe_insert(i, carried, amount);
+                            self.set_carried(left);
+                        } else if carried.count <= self.max_size(i, &carried) {
+                            self.set_carried(clicked);
+                            self.set(i, carried);
+                        }
+                    } else if clicked.stacks_with(&carried) {
+                        let room = carried.max_stack().saturating_sub(carried.count);
+                        if let Some(taken) = self.try_remove(i, clicked.count, room) {
+                            carried.count += taken.count;
+                            self.set_carried(carried);
+                            self.on_take(i, &mut drops);
+                        }
+                    }
+                }
+            }
+            inventory::mode::SWAP if button < 9 || button == 40 => {
+                let Some(i) = idx else { return drops };
+                let src_slot = if button == 40 { OFFHAND } else { button as usize };
+                let mut source = self.inv.slots[src_slot].clone();
+                let target = self.get(i);
+                if source.is_empty() && target.is_empty() {
+                    return drops;
+                }
+                if source.is_empty() {
+                    if self.may_pickup(i) {
+                        self.inv.set(src_slot, target);
+                        let t = self.remove(i, 99);
+                        let _ = t;
+                        self.on_take(i, &mut drops);
+                    }
+                } else if target.is_empty() {
+                    if self.may_place(i, &source) {
+                        let max = self.max_size(i, &source);
+                        if source.count > max {
+                            let put = source.split(max);
+                            self.inv.set(src_slot, source);
+                            self.set(i, put);
+                        } else {
+                            self.inv.set(src_slot, ItemStack::EMPTY);
+                            self.set(i, source);
+                        }
+                    }
+                } else if self.may_pickup(i) && self.may_place(i, &source) {
+                    let max = self.max_size(i, &source);
+                    if source.count > max {
+                        let put = source.split(max);
+                        self.inv.set(src_slot, source);
+                        self.set(i, put);
+                        self.on_take(i, &mut drops);
+                        let left = self.inv.add(target);
+                        if !left.is_empty() {
+                            drops.push(left);
+                        }
+                    } else {
+                        self.inv.set(src_slot, target);
+                        self.set(i, source);
+                        self.on_take(i, &mut drops);
+                    }
+                }
+            }
+            inventory::mode::CLONE => {
+                if self.creative && self.carried().is_empty() {
+                    if let Some(i) = idx {
+                        let s = self.get(i);
+                        if !s.is_empty() {
+                            self.set_carried(s.with_count(s.max_stack()));
+                        }
+                    }
+                }
+            }
+            inventory::mode::THROW => {
+                let Some(i) = idx else { return drops };
+                if !self.carried().is_empty() {
+                    return drops;
+                }
+                let amount = if button == 0 { 1 } else { self.get(i).count };
+                let mut out = self.safe_take(i, amount, u8::MAX, &mut drops);
+                if !out.is_empty() {
+                    drops.push(out.clone());
+                }
+                if button == 1 {
+                    let mut guard = 0;
+                    while !out.is_empty() && self.get(i).id == out.id && guard < 200 {
+                        out = self.safe_take(i, amount, u8::MAX, &mut drops);
+                        if !out.is_empty() {
+                            drops.push(out.clone());
+                        }
+                        guard += 1;
+                    }
+                }
+            }
+            inventory::mode::PICKUP_ALL => {
+                let Some(i) = idx else { return drops };
+                let mut carried = self.carried();
+                if carried.is_empty() || (!self.get(i).is_empty() && self.may_pickup(i)) {
+                    return drops;
+                }
+                let order: Vec<usize> = if button == 0 { (0..n).collect() } else { (0..n).rev().collect() };
+                for pass in 0..2 {
+                    for &t in &order {
+                        if carried.count >= carried.max_stack() {
+                            break;
+                        }
+                        let s = self.get(t);
+                        // `canTakeItemForPickAll`: never from a crafting result.
+                        if s.is_empty() || !s.stacks_with(&carried) || !self.may_pickup(t) || self.rule(t) == Rule::CraftResult {
+                            continue;
+                        }
+                        if pass == 0 && s.count == s.max_stack() {
+                            continue;
+                        }
+                        let room = carried.max_stack() - carried.count;
+                        let taken = self.safe_take(t, s.count, room, &mut drops);
+                        carried.count += taken.count;
+                    }
+                }
+                self.set_carried(carried);
+            }
+            _ => {}
+        }
+        drops
+    }
+
+    /// Mouse drag across slots (QUICK_CRAFT): start, add slots, then spread the carried stack.
+    fn quick_craft(&mut self, idx: Option<usize>, button: u8, drops: &mut Drops) {
+        let expected = self.menu.drag.status;
+        let status = button & 3;
+        let kind = (button >> 2) & 3;
+        self.menu.drag.status = status;
+        if (expected != 1 || status != 2) && expected != status {
+            self.menu.drag = Drag::default();
+            return;
+        }
+        if self.carried().is_empty() {
+            self.menu.drag = Drag::default();
+            return;
+        }
+        match status {
+            0 => {
+                if kind <= 1 || (kind == 2 && self.creative) {
+                    self.menu.drag = Drag { status: 1, kind, slots: Vec::new() };
+                } else {
+                    self.menu.drag = Drag::default();
+                }
+            }
+            1 => {
+                let Some(i) = idx else { return };
+                let carried = self.carried();
+                let cur = self.get(i);
+                let quick_replace = cur.is_empty() || cur.stacks_with(&carried);
+                let k = self.menu.drag.kind;
+                if quick_replace
+                    && self.may_place(i, &carried)
+                    && (k == 2 || carried.count as usize > self.menu.drag.slots.len())
+                    && self.rule(i) != Rule::CraftResult
+                    && !self.menu.drag.slots.contains(&i)
+                {
+                    self.menu.drag.slots.push(i);
+                }
+            }
+            2 => {
+                let d = std::mem::take(&mut self.menu.drag);
+                if d.slots.is_empty() {
+                    return;
+                }
+                if d.slots.len() == 1 {
+                    let s = d.slots[0];
+                    let r = self.click(s as i16, d.kind, inventory::mode::PICKUP);
+                    drops.extend(r);
+                    return;
+                }
+                let source = self.carried();
+                let mut remaining = source.count as i32;
+                let n = d.slots.len();
+                for &s in &d.slots {
+                    let carried = self.carried();
+                    let cur = self.get(s);
+                    let quick_replace = cur.is_empty() || cur.stacks_with(&carried);
+                    if quick_replace && self.may_place(s, &carried) && (d.kind == 2 || carried.count as usize >= n) {
+                        let carry = if cur.is_empty() { 0 } else { cur.count as i32 };
+                        let max = source.max_stack().min(self.max_size(s, &source)) as i32;
+                        let place = match d.kind {
+                            0 => (source.count as usize / n) as i32,
+                            1 => 1,
+                            _ => source.max_stack() as i32,
+                        };
+                        let new = (place + carry).min(max);
+                        remaining -= new - carry;
+                        self.set(s, source.with_count(new as u8));
+                    }
+                }
+                let left = if remaining <= 0 { ItemStack::EMPTY } else { source.with_count(remaining as u8) };
+                self.set_carried(left);
+            }
+            _ => self.menu.drag = Drag::default(),
+        }
+    }
+
+    /// Screen closed: the cursor and any crafting grid go back into the inventory, or are
+    /// thrown when there is no room.
+    pub fn close(&mut self) -> Drops {
+        let mut back = vec![std::mem::take(&mut self.inv.cursor)];
+        if !back[0].is_empty() {
+            self.inv.cursor_dirty = true;
+        }
+        if let Some((grid, _, res)) = self.menu.grid() {
+            for a in grid {
+                let s = std::mem::take(match a {
+                    At::Inv(i) => {
+                        self.inv.dirty |= 1 << i;
+                        &mut self.inv.slots[i]
+                    }
+                    At::Own(o) => &mut self.menu.own[o],
+                    At::Cont(c) => &mut self.cont[c],
+                });
+                back.push(s);
+            }
+            self.put(res, ItemStack::EMPTY);
+        }
+        let mut drops = Drops::new();
+        for s in back {
+            if !s.is_empty() {
+                let rest = self.inv.add(s);
+                if !rest.is_empty() {
+                    drops.push(rest);
+                }
+            }
+        }
+        drops
+    }
+
+    // ---------- the recipe book ----------
+
+    /// Fill the crafting grid from the inventory for a recipe-book click (vanilla
+    /// `ServerPlaceRecipe`). Returns whether the client should show the recipe as a ghost
+    /// (items missing), and what had to be thrown out to clear the grid.
+    pub fn place_recipe(&mut self, recipe: u16, max: bool) -> (bool, Drops) {
+        let mut drops = Drops::new();
+        let Some((grid, gw, _)) = self.menu.grid() else { return (false, drops) };
+        let gh = grid.len() / gw;
+        let r = recipes();
+        let mut ings: Vec<&recipe::Ing> = Vec::new();
+        let mut slot_ing: Vec<i32> = Vec::new();
+        let (rw, rh) = match &r.get(recipe).kind {
+            recipe::Kind::Shaped { w, h, cells, .. } => {
+                if *w as usize > gw || *h as usize > gh {
+                    return (false, drops);
+                }
+                for c in cells.iter() {
+                    match c {
+                        Some(i) => {
+                            slot_ing.push(ings.len() as i32);
+                            ings.push(i);
+                        }
+                        None => slot_ing.push(-1),
+                    }
+                }
+                (*w as usize, *h as usize)
+            }
+            recipe::Kind::Shapeless { ings: list, .. } => {
+                ings.extend(list.iter());
+                (gw, gh)
+            }
+            recipe::Kind::Transmute { input, material, min, .. } => {
+                ings.push(input);
+                ings.extend(std::iter::repeat_n(material, (*min).max(1) as usize));
+                (gw, gh)
+            }
+            _ => return (false, drops),
+        };
+        if ings.is_empty() || ings.len() > grid.len() {
+            return (false, drops);
+        }
+        if slot_ing.is_empty() {
+            slot_ing = (0..ings.len() as i32).collect();
+        }
+        if !self.creative && !self.test_clear_grid(&grid) {
+            return (false, drops);
+        }
+        // What can be used: the inventory (not armor) and what is already in the grid.
+        let mut counts: Vec<(u16, u32)> = Vec::new();
+        let mut account = |s: &ItemStack| {
+            if usable_for_crafting(s) {
+                match counts.iter_mut().find(|(i, _)| *i == s.id) {
+                    Some((_, n)) => *n += s.count as u32,
+                    None => counts.push((s.id, s.count as u32)),
+                }
+            }
+        };
+        self.inv.slots[..MAIN_END].iter().for_each(&mut account);
+        grid.iter().for_each(|&a| account(&self.at(a).clone()));
+        let assign = |n: u32| -> Option<Vec<u16>> { pick(&ings, &counts, n) };
+        if assign(1).is_none() {
+            self.clear_grid(&grid, &mut drops);
+            return (true, drops);
+        }
+        let items: Vec<ItemStack> = grid.iter().map(|&a| self.at(a).clone()).collect();
+        let placed = r.craft_with(recipe, &items, gw).is_some();
+        let (mut lo, mut hi) = (1u32, counts.iter().map(|&(_, n)| n).max().unwrap_or(1));
+        while lo < hi {
+            let mid = (lo + hi).div_ceil(2);
+            if assign(mid).is_some() { lo = mid } else { hi = mid - 1 }
+        }
+        let biggest = lo;
+        if placed && items.iter().any(|s| !s.is_empty() && biggest.min(s.max_stack() as u32) < s.count as u32 + 1) {
+            return (false, drops);
+        }
+        let amount = if max {
+            biggest
+        } else if placed {
+            items.iter().filter(|s| !s.is_empty()).map(|s| s.count as u32).min().map_or(1, |m| m + 1)
+        } else {
+            1
+        };
+        let Some(mut used) = assign(amount) else { return (false, drops) };
+        let adjusted = used.iter().fold(amount, |a, &i| a.min(ItemStack::new(i, 1).max_stack() as u32));
+        if adjusted != amount {
+            match assign(adjusted) {
+                Some(u) => used = u,
+                None => return (false, drops),
+            }
+        }
+        self.clear_grid(&grid, &mut drops);
+        for (entry, gi) in place_positions(gw, gh, rw, rh, slot_ing.len()) {
+            let e = slot_ing[entry];
+            if e < 0 {
+                continue;
+            }
+            let item = used[e as usize];
+            let mut left = adjusted;
+            while left > 0 {
+                match self.move_to_grid(grid[gi], item, left) {
+                    Some(l) => left = l,
+                    None => break,
+                }
+            }
+        }
+        self.update_result();
+        (false, drops)
+    }
+
+    /// Vanilla `testClearGrid`: whether the grid's items would all fit back in the inventory.
+    fn test_clear_grid(&self, grid: &[At]) -> bool {
+        let mut free: Vec<ItemStack> = Vec::new();
+        let free_slots = self.inv.slots[..MAIN_END].iter().filter(|s| s.is_empty()).count();
+        for &a in grid {
+            let mut s = self.at(a).clone();
+            if s.is_empty() {
+                continue;
+            }
+            let room = (0..MAIN_END).chain([OFFHAND]).any(|i| {
+                let t = &self.inv.slots[i];
+                t.stacks_with(&s) && t.count < t.max_stack()
+            });
+            if room {
+                continue;
+            }
+            if free.len() > free_slots {
+                return false;
+            }
+            for f in &mut free {
+                if f.stacks_with(&s) && f.count != f.max_stack() && f.count as u32 + s.count as u32 <= f.max_stack() as u32 {
+                    f.count += s.count;
+                    s.count = 0;
+                    break;
+                }
+            }
+            if s.count > 0 {
+                if free.len() >= free_slots {
+                    return false;
+                }
+                free.push(s);
+            }
+        }
+        true
+    }
+
+    /// Put the grid's items back in the inventory (thrown when there is no room).
+    fn clear_grid(&mut self, grid: &[At], drops: &mut Drops) {
+        for &a in grid {
+            let s = self.at(a).clone();
+            if s.is_empty() {
+                continue;
+            }
+            self.put(a, ItemStack::EMPTY);
+            let rest = self.inv.add(s);
+            if !rest.is_empty() {
+                drops.push(rest);
+            }
+        }
+    }
+
+    /// Vanilla `moveItemToGrid`: move up to `count` of `item` from the inventory into a grid
+    /// slot. Returns how many are still wanted, or None when the inventory has no more.
+    fn move_to_grid(&mut self, target: At, item: u16, count: u32) -> Option<u32> {
+        let cur = self.at(target).clone();
+        let from = (0..MAIN_END).find(|&i| {
+            let s = &self.inv.slots[i];
+            s.id == item && usable_for_crafting(s) && (cur.is_empty() || cur.stacks_with(s))
+        })?;
+        let mut src = self.inv.slots[from].clone();
+        let n = (count.min(src.count as u32)) as u8;
+        let taken = src.split(n);
+        self.inv.set(from, src);
+        let dst = if cur.is_empty() { taken } else { cur.with_count(cur.count + n) };
+        self.put(target, dst);
+        Some(count - n as u32)
+    }
+
+    // ---------- Bedrock item stack requests ----------
+
+    fn req_at(&self, s: ReqSlot) -> Option<At> {
+        match s {
+            ReqSlot::Slot(i) => Some(At::Inv(i as usize)),
+            ReqSlot::Menu(i) => self.menu.slots.get(i as usize).map(|s| s.at),
+            _ => None,
+        }
+    }
+
+    fn req_get(&self, s: ReqSlot, created: &ItemStack) -> ItemStack {
+        match s {
+            ReqSlot::Cursor => self.inv.cursor.clone(),
+            ReqSlot::Created => created.clone(),
+            _ => self.req_at(s).map(|a| self.at(a).clone()).unwrap_or_default(),
+        }
+    }
+
+    fn req_set(&mut self, s: ReqSlot, v: ItemStack, created: &mut ItemStack) {
+        match s {
+            ReqSlot::Cursor => self.set_carried(v),
+            ReqSlot::Created => *created = v,
+            _ => {
+                if let Some(a) = self.req_at(s) {
+                    self.put(a, v);
+                }
+            }
+        }
+    }
+
+    /// The screen slot index behind a request slot (for its placement rules).
+    fn req_index(&self, s: ReqSlot) -> Option<usize> {
+        match s {
+            ReqSlot::Menu(i) => Some(i as usize),
+            ReqSlot::Slot(i) => self.menu.slot_of_inv(i as usize),
+            _ => None,
+        }
+    }
+
+    fn req_accepts(&self, s: ReqSlot, item: &ItemStack) -> bool {
+        match s {
+            ReqSlot::Cursor => true,
+            ReqSlot::Created => false,
+            ReqSlot::Slot(i) if self.menu.slot_of_inv(i as usize).is_none() => {
+                // A player slot this screen does not show (the 2×2 grid while a table is open).
+                (i as usize) < inventory::SIZE && i as usize != RESULT && self.inv.may_place(i as usize, item)
+            }
+            _ => self.req_index(s).is_some_and(|i| self.may_place(i, item)),
+        }
+    }
+
+    fn req_max(&self, s: ReqSlot, item: &ItemStack) -> u8 {
+        match self.req_index(s) {
+            Some(i) => self.max_size(i, item),
+            None => item.max_stack(),
+        }
+    }
+
+    /// Apply one Bedrock item stack request: every action or none. Returns the slots it
+    /// changed and what it threw out; nothing changes on failure.
+    pub fn apply_request(&mut self, actions: &[StackAction]) -> Result<(Vec<ReqSlot>, Drops), &'static str> {
+        let saved = (self.inv.slots.clone(), self.inv.cursor.clone(), self.inv.state_id, self.inv.dirty, self.inv.cursor_dirty);
+        let saved_cont = self.cont.to_vec();
+        let saved_own = self.menu.own.clone();
+        let mut created = ItemStack::EMPTY;
+        let mut changed = Vec::new();
+        let mut drops = Drops::new();
+        let mut craft: Option<Craft> = None;
+        let creative = self.creative;
+        let mut run = |v: &mut Self| -> Result<(), &'static str> {
+            for a in actions {
+                match *a {
+                    StackAction::Move { count, from, to } => {
+                        let mut src = v.req_get(from, &created);
+                        let mut dst = v.req_get(to, &created);
+                        if count == 0 || src.count < count || from == to {
+                            return Err("bad move count");
+                        }
+                        if !v.req_accepts(to, &src) {
+                            return Err("slot does not take that item");
+                        }
+                        if from != ReqSlot::Created && from != ReqSlot::Cursor {
+                            if let Some(i) = v.req_index(from) {
+                                if !v.may_pickup(i) {
+                                    return Err("slot does not give that item");
+                                }
+                            }
+                        }
+                        let max = v.req_max(to, &src);
+                        if dst.is_empty() {
+                            if count > max {
+                                return Err("stack too large");
+                            }
+                            dst = src.with_count(count);
+                        } else if dst.stacks_with(&src) && dst.count as u32 + count as u32 <= max as u32 {
+                            dst.count += count;
+                        } else {
+                            return Err("stacks do not merge");
+                        }
+                        src.shrink(count);
+                        v.req_set(from, src, &mut created);
+                        v.req_set(to, dst, &mut created);
+                        changed.extend([from, to]);
+                    }
+                    StackAction::Swap { a, b } => {
+                        let (x, y) = (v.req_get(a, &created), v.req_get(b, &created));
+                        if (!y.is_empty() && !v.req_accepts(a, &y)) || (!x.is_empty() && !v.req_accepts(b, &x)) {
+                            return Err("slot does not take that item");
+                        }
+                        v.req_set(a, y, &mut created);
+                        v.req_set(b, x, &mut created);
+                        changed.extend([a, b]);
+                    }
+                    StackAction::Drop { count, from } => {
+                        let mut src = v.req_get(from, &created);
+                        if count == 0 || src.count < count {
+                            return Err("bad drop count");
+                        }
+                        drops.push(src.split(count));
+                        v.req_set(from, src, &mut created);
+                        changed.push(from);
+                    }
+                    StackAction::Destroy { count, from } => {
+                        if !creative {
+                            return Err("destroying items needs creative");
+                        }
+                        let mut src = v.req_get(from, &created);
+                        if count == 0 || src.count < count {
+                            return Err("bad destroy count");
+                        }
+                        src.shrink(count);
+                        v.req_set(from, src, &mut created);
+                        changed.push(from);
+                    }
+                    StackAction::Creative { ref item } => {
+                        if !creative {
+                            return Err("creative pick outside creative");
+                        }
+                        created = item.clone();
+                    }
+                    StackAction::Craft { recipe, times, auto } => {
+                        if craft.is_some() || times == 0 {
+                            return Err("one craft per request");
+                        }
+                        let (grid, w, _) = v.menu.grid().ok_or("no crafting grid here")?;
+                        let items: Vec<ItemStack> = grid.iter().map(|&a| v.at(a).clone()).collect();
+                        let out = if auto {
+                            // The recipe book: ingredients come straight from the inventory
+                            // (the consume actions); check them once all are known.
+                            match &recipes().get(recipe).kind {
+                                recipe::Kind::Shaped { result, .. } | recipe::Kind::Shapeless { result, .. } => result.clone(),
+                                _ => return Err("cannot auto-craft that recipe"),
+                            }
+                        } else {
+                            let out = recipes().craft_with(recipe, &items, w).ok_or("grid does not match the recipe")?;
+                            // Each crafting repeat needs one of every grid item.
+                            if items.iter().any(|s| !s.is_empty() && s.count < times) {
+                                return Err("not enough items for that many crafts");
+                            }
+                            out
+                        };
+                        let total = out.count as u32 * times as u32;
+                        if total > 255 {
+                            return Err("too many crafts");
+                        }
+                        created = out.with_count(total as u8);
+                        craft = Some(Craft { recipe, times, auto, grid, items, consumed: Vec::new() });
+                    }
+                    StackAction::Consume { count, from } => {
+                        let c = craft.as_mut().ok_or("consume without a craft")?;
+                        let mut src = v.req_get(from, &created);
+                        if count == 0 || src.count < count {
+                            return Err("bad consume count");
+                        }
+                        let at = v.req_at(from).ok_or("bad consume slot")?;
+                        if !c.auto && !c.grid.contains(&at) {
+                            return Err("consumed from outside the grid");
+                        }
+                        c.consumed.push((at, src.with_count(count)));
+                        src.shrink(count);
+                        v.req_set(from, src, &mut created);
+                        changed.push(from);
+                    }
+                }
+            }
+            if let Some(c) = &craft {
+                v.finish_craft(c, &mut drops)?;
+            }
+            Ok(())
+        };
+        match run(self) {
+            Ok(()) => {
+                changed.retain(|s| *s != ReqSlot::Created);
+                changed.sort_unstable_by_key(|s| match s {
+                    ReqSlot::Slot(i) => *i as u16,
+                    ReqSlot::Menu(i) => 500 + *i as u16,
+                    ReqSlot::Cursor => 1000,
+                    ReqSlot::Created => 1001,
+                });
+                changed.dedup();
+                if self.menu.grid().is_some() && craft.is_none() {
+                    self.update_result();
+                }
+                Ok((changed, drops))
+            }
+            Err(e) => {
+                (self.inv.slots, self.inv.cursor, self.inv.state_id, self.inv.dirty, self.inv.cursor_dirty) = saved;
+                self.cont.clone_from_slice(&saved_cont);
+                self.menu.own = saved_own;
+                Err(e)
+            }
+        }
+    }
+
+    /// Check what a craft consumed and leave the remainders behind.
+    fn finish_craft(&mut self, c: &Craft, drops: &mut Drops) -> Result<(), &'static str> {
+        let r = recipes();
+        if c.auto {
+            // Every repeat must be makeable from what was consumed.
+            let pool: Vec<ItemStack> = c.consumed.iter().flat_map(|(_, s)| std::iter::repeat_n(s.with_count(1), s.count as usize)).collect();
+            let ings: Vec<recipe::Ing> = match &r.get(c.recipe).kind {
+                recipe::Kind::Shaped { cells, .. } => cells.iter().flatten().cloned().collect(),
+                recipe::Kind::Shapeless { ings, .. } => ings.to_vec(),
+                _ => return Err("cannot auto-craft that recipe"),
+            };
+            let need: Vec<recipe::Ing> = (0..c.times).flat_map(|_| ings.iter().cloned()).collect();
+            if !recipe::covers(&need, &pool) {
+                return Err("consumed items do not make the recipe");
+            }
+            // Remainders (milk buckets for a cake) go to the inventory.
+            for (_, s) in &c.consumed {
+                if let Some(rem) = r.remainders.get(&s.id) {
+                    for _ in 0..s.count {
+                        let left = self.inv.add(rem.clone());
+                        if !left.is_empty() {
+                            drops.push(left);
+                        }
+                    }
+                }
+            }
+            return Ok(());
+        }
+        // A grid craft: every filled grid slot gives exactly `times` items.
+        for (k, &a) in c.grid.iter().enumerate() {
+            let used: u32 = c.consumed.iter().filter(|(at, _)| *at == a).map(|(_, s)| s.count as u32).sum();
+            let want = if c.items[k].is_empty() { 0 } else { c.times as u32 };
+            if used != want {
+                return Err("consumed items do not match the grid");
+            }
+        }
+        let rem = r.remaining(c.recipe, &c.items);
+        for (k, &a) in c.grid.iter().enumerate() {
+            let rm = &rem[k];
+            if rm.is_empty() {
+                continue;
+            }
+            let total = rm.with_count((rm.count as u32 * c.times as u32).min(64) as u8);
+            let cur = self.at(a).clone();
+            if cur.is_empty() {
+                self.put(a, total);
+            } else {
+                let left = self.inv.add(total);
+                if !left.is_empty() {
+                    drops.push(left);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+struct Craft {
+    recipe: u16,
+    times: u8,
+    auto: bool,
+    grid: Vec<At>,
+    items: Vec<ItemStack>,
+    consumed: Vec<(At, ItemStack)>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::items::item_id;
+    use inventory::mode;
+
+    fn stack(name: &str, n: u8) -> ItemStack {
+        ItemStack::new(item_id(name).unwrap(), n)
+    }
+
+    #[test]
+    fn inventory_clicks() {
+        let mut inv = Inventory::default();
+        let mut menu = Menu::inventory();
+        let mut v = View { inv: &mut inv, cont: &mut [], menu: &mut menu, creative: false };
+        assert!(v.inv.add(stack("dirt", 70)).is_empty());
+        assert_eq!((v.inv.slots[0].count, v.inv.slots[1].count), (64, 6));
+        // Right-click picks up half (rounded up), left-click on an empty slot puts it down.
+        v.click(36, 1, mode::PICKUP);
+        assert_eq!((v.inv.cursor.count, v.inv.slots[0].count), (32, 32));
+        v.click(20, 0, mode::PICKUP);
+        assert_eq!((v.inv.cursor.count, v.inv.slots[20].count), (0, 32));
+        // Shift-click from the main inventory goes to the hotbar, merging first.
+        v.click(20, 0, mode::QUICK_MOVE);
+        assert_eq!((v.inv.slots[20].count, v.inv.slots[0].count, v.inv.slots[1].count), (0, 64, 6));
+        // Armor only fits its slot; shift-click equips it.
+        assert!(v.inv.add(stack("iron_helmet", 1)).is_empty());
+        let h = (0..36).find(|&i| v.inv.slots[i].id == item_id("iron_helmet").unwrap()).unwrap();
+        v.click(inventory::to_java(h), 0, mode::QUICK_MOVE);
+        assert_eq!(v.inv.slots[HEAD].id, item_id("iron_helmet").unwrap());
+        // Dirt cannot be worn.
+        v.click(36, 0, mode::PICKUP);
+        v.click(8, 0, mode::PICKUP);
+        assert!(v.inv.slots[FEET].is_empty());
+        // Drag 64 dirt left across 3 empty slots: 21 each, 1 left on the cursor.
+        for (s, b) in [(-999, 0), (30, 1), (31, 1), (32, 1), (-999, 2)] {
+            v.click(s, b, mode::QUICK_CRAFT);
+        }
+        assert_eq!((v.inv.slots[30].count, v.inv.slots[31].count, v.inv.slots[32].count, v.inv.cursor.count), (21, 21, 21, 1));
+        // Q on a slot throws one (only with nothing on the cursor).
+        v.click(33, 0, mode::PICKUP);
+        let d = v.click(30, 0, mode::THROW);
+        assert_eq!((d.len(), d[0].count, v.inv.slots[30].count), (1, 1, 20));
+        // Closing returns the cursor to the inventory.
+        assert!(v.close().is_empty());
+        assert!(v.inv.cursor.is_empty());
+    }
+
+    #[test]
+    fn crafting_in_the_inventory_and_at_a_table() {
+        let mut inv = Inventory::default();
+        let mut menu = Menu::inventory();
+        let mut v = View { inv: &mut inv, cont: &mut [], menu: &mut menu, creative: false };
+        v.inv.add(stack("oak_log", 3));
+        // Put the logs in the 2×2 grid: four planks appear in the result.
+        v.click(36, 0, mode::PICKUP);
+        v.click(1, 0, mode::PICKUP);
+        assert_eq!(v.inv.slots[RESULT], stack("oak_planks", 4));
+        // Shift-clicking the result crafts all three logs.
+        v.click(0, 0, mode::QUICK_MOVE);
+        let planks: u32 = v.inv.slots[..MAIN_END].iter().filter(|s| s.id == item_id("oak_planks").unwrap()).map(|s| s.count as u32).sum();
+        assert_eq!(planks, 12);
+        assert!(v.inv.slots[CRAFT].is_empty() && v.inv.slots[RESULT].is_empty());
+        // A crafting table: sticks from two planks, taking the result by clicking.
+        let mut table = Menu::crafting(1, [0, 0, 0]);
+        let mut v = View { inv: &mut inv, cont: &mut [], menu: &mut table, creative: false };
+        let p = (0..36).find(|&i| v.inv.slots[i].id == item_id("oak_planks").unwrap()).unwrap();
+        let js = v.menu.slot_of_inv(p).unwrap() as i16;
+        v.click(js, 0, mode::PICKUP); // pick up the planks
+        v.click(2, 1, mode::PICKUP); // one into the top middle
+        v.click(5, 1, mode::PICKUP); // one below it
+        assert_eq!(v.menu.own[9], stack("stick", 4));
+        v.click(js, 0, mode::PICKUP); // put the rest back
+        v.click(0, 0, mode::PICKUP); // take the sticks
+        assert_eq!(v.inv.cursor, stack("stick", 4));
+        assert!(v.menu.own[1].is_empty() && v.menu.own[4].is_empty() && v.menu.own[9].is_empty());
+        // Closing hands back whatever is left in the grid.
+        v.click(-999, 0, mode::PICKUP);
+        v.click(js, 1, mode::PICKUP);
+        v.click(7, 0, mode::PICKUP);
+        assert!(v.close().is_empty());
+        assert!(v.menu.own.iter().all(|s| s.is_empty()));
+    }
+
+    #[test]
+    fn bedrock_crafting_request() {
+        let mut inv = Inventory::default();
+        let mut menu = Menu::inventory();
+        let mut v = View { inv: &mut inv, cont: &mut [], menu: &mut menu, creative: false };
+        v.inv.add(stack("oak_log", 2));
+        let planks = recipes().by_key["minecraft:oak_planks"];
+        // Log into the grid, craft twice: consume 2, get 8 planks into slot 5.
+        let r = v.apply_request(&[StackAction::Move { count: 2, from: ReqSlot::Slot(0), to: ReqSlot::Slot(CRAFT as u8) }]);
+        assert!(r.is_ok());
+        let r = v.apply_request(&[
+            StackAction::Craft { recipe: planks, times: 2, auto: false },
+            StackAction::Consume { count: 2, from: ReqSlot::Slot(CRAFT as u8) },
+            StackAction::Move { count: 8, from: ReqSlot::Created, to: ReqSlot::Slot(5) },
+        ]);
+        assert!(r.is_ok(), "{r:?}");
+        assert_eq!(v.inv.slots[5], stack("oak_planks", 8));
+        // Asking for more crafts than the grid holds is refused and changes nothing.
+        v.inv.slots[CRAFT] = stack("oak_log", 1);
+        let r = v.apply_request(&[
+            StackAction::Craft { recipe: planks, times: 2, auto: false },
+            StackAction::Consume { count: 1, from: ReqSlot::Slot(CRAFT as u8) },
+            StackAction::Move { count: 8, from: ReqSlot::Created, to: ReqSlot::Slot(6) },
+        ]);
+        assert!(r.is_err());
+        assert_eq!(v.inv.slots[CRAFT].count, 1);
+        assert!(v.inv.slots[6].is_empty());
+    }
+}

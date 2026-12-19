@@ -5,11 +5,32 @@
 use super::*;
 use crate::bedrock::item;
 use crate::game::inventory::{self, ReqSlot, StackAction};
+use crate::game::menu::MenuKind;
 use crate::game::{EntityKind, EntitySnapshot, ItemStack};
 
-/// Internal slots plus the cursor at the end.
+/// Internal slots plus the cursor at the end; the open screen's slots follow.
 pub(super) const CURSOR: usize = inventory::SIZE;
 pub(super) const TRACKED: usize = inventory::SIZE + 1;
+/// Screen slots tracked for stack ids (a double chest has 54, plus the player's 36).
+pub(super) const MENU_SLOTS: usize = 96;
+
+/// Bedrock `ContainerType` of a screen.
+fn container_type(kind: MenuKind) -> u8 {
+    match kind {
+        MenuKind::Inventory => 0xff,
+        MenuKind::Crafting => 1, // workbench
+    }
+}
+
+/// A screen's own slot -> InventorySlot window and slot (None for slots the client keeps
+/// itself, such as the crafting result).
+fn menu_window_slot(kind: MenuKind, i: usize) -> Option<(u32, u32)> {
+    match kind {
+        // The table's 3×3 grid lives in the UI container at 32..41.
+        MenuKind::Crafting if (1..10).contains(&i) => Some((WINDOW_UI, 31 + i as u32)),
+        _ => None,
+    }
+}
 
 /// Base entity flags for a player body.
 pub(super) const PLAYER_FLAGS: i64 =
@@ -23,9 +44,10 @@ pub(super) struct Named {
     index: u8,
 }
 
-/// Bedrock container slot -> Flint slot.
-fn req_slot(container: u8, slot: u8) -> Option<ReqSlot> {
+/// Bedrock container slot -> Flint slot, with screen `screen` open.
+fn req_slot(container: u8, slot: u8, screen: Option<MenuKind>) -> Option<ReqSlot> {
     Some(match container {
+        SLOT_CRAFTING_INPUT if screen == Some(MenuKind::Crafting) && (32..41).contains(&slot) => ReqSlot::Menu(slot - 31),
         SLOT_HOTBAR | SLOT_INVENTORY | SLOT_COMBINED_INVENTORY if (slot as usize) < inventory::MAIN_END => ReqSlot::Slot(slot),
         SLOT_ARMOR => ReqSlot::Slot(match slot {
             0 => inventory::HEAD,
@@ -43,8 +65,12 @@ fn req_slot(container: u8, slot: u8) -> Option<ReqSlot> {
 }
 
 /// Flint slot -> the container and index a response names by default.
-fn default_container(s: ReqSlot) -> (u8, u8) {
+fn default_container(s: ReqSlot, screen: Option<MenuKind>) -> (u8, u8) {
     match s {
+        ReqSlot::Menu(i) => match screen {
+            Some(MenuKind::Crafting) if (1..10).contains(&i) => (SLOT_CRAFTING_INPUT, 31 + i),
+            _ => (SLOT_CRAFTING_INPUT, 0),
+        },
         ReqSlot::Slot(i) => match i as usize {
             i @ 0..9 => (SLOT_HOTBAR, i as u8),
             i @ 9..36 => (SLOT_INVENTORY, i as u8),
@@ -78,6 +104,7 @@ fn window_slot(i: usize) -> Option<(u32, u32)> {
 fn tracked(s: ReqSlot) -> Option<usize> {
     match s {
         ReqSlot::Slot(i) => Some(i as usize),
+        ReqSlot::Menu(i) => ((i as usize) < MENU_SLOTS).then_some(TRACKED + i as usize),
         ReqSlot::Cursor => Some(CURSOR),
         ReqSlot::Created => None,
     }
@@ -91,6 +118,49 @@ fn custom_name(s: &ItemStack) -> String {
         out.push_str(c.str("text").unwrap_or(""));
     }
     out
+}
+
+/// Skip a `StackRequestItemDescriptorCount` (auto-craft ingredients: the server checks
+/// what was consumed instead).
+fn skip_descriptor_count(r: &mut Reader) -> DResult<()> {
+    let v = r.uvar()?;
+    r.u8()?;
+    match v {
+        0 => {}
+        1 => {
+            r.str(256)?;
+            r.zz32()?;
+        }
+        2 => {
+            r.str(4096)?;
+            r.i16_le()?;
+        }
+        3 => {
+            r.str(256)?;
+        }
+        _ => return Err(DecodeError("bad item descriptor")),
+    }
+    r.u16_le()?;
+    Ok(())
+}
+
+/// Skip a `StackRequestItem` (deprecated craft results: informational only).
+fn skip_request_item(r: &mut Reader) -> DResult<()> {
+    let v = r.uvar()?;
+    r.u8()?;
+    match v {
+        0 => {}
+        1 => {
+            r.str(256)?;
+            r.zz32()?;
+        }
+        _ => return Err(DecodeError("bad stack request item")),
+    }
+    r.i16_le()?;
+    r.uvar()?;
+    let n = r.uvar()? as usize;
+    r.skip(n)?;
+    Ok(())
 }
 
 fn read_slot_info(r: &mut Reader) -> DResult<(u8, u8)> {
@@ -206,8 +276,9 @@ impl Conn {
         let mut actions = Vec::new();
         let mut named = Vec::new();
         let mut refuse = false;
+        let screen = self.screen.map(|(_, k)| k);
         let name = |c: u8, s: u8, named: &mut Vec<Named>| -> Option<ReqSlot> {
-            let slot = req_slot(c, s)?;
+            let slot = req_slot(c, s, screen)?;
             named.push(Named { slot, container: c, index: s });
             Some(slot)
         };
@@ -252,10 +323,13 @@ impl Conn {
                     }
                 }
                 5 => {
-                    // Consume: crafting inputs (crafting is not handled here yet).
-                    r.u8()?;
-                    read_slot_info(r)?;
-                    refuse = true;
+                    // Consume: crafting inputs used up by the craft.
+                    let count = r.u8()?;
+                    let (sc, ss) = read_slot_info(r)?;
+                    match name(sc, ss, &mut named) {
+                        Some(from) => actions.push(StackAction::Consume { count, from }),
+                        None => refuse = true,
+                    }
                 }
                 6 => {
                     r.u8()?; // create: the created output is already filled
@@ -272,10 +346,21 @@ impl Conn {
                     r.zz32()?;
                     r.i32_le()?;
                 }
-                12 => {
-                    r.uvar()?;
-                    r.u8()?;
-                    refuse = true; // crafting
+                12 | 13 => {
+                    // Craft (from the grid) or auto-craft (the recipe book, straight from
+                    // the inventory).
+                    let net = r.uvar()?;
+                    let times = r.u8()?.max(1);
+                    if id == 13 {
+                        let n = r.uvar()?.min(64);
+                        for _ in 0..n {
+                            skip_descriptor_count(r)?;
+                        }
+                    }
+                    match super::super::recipes::recipe_of(net) {
+                        Some(recipe) => actions.push(StackAction::Craft { recipe, times, auto: id == 13 }),
+                        None => refuse = true,
+                    }
                 }
                 14 => {
                     let cid = r.uvar()?;
@@ -301,9 +386,15 @@ impl Conn {
                     r.u8()?;
                     refuse = true;
                 }
-                19 => refuse = true,
+                19 => {
+                    // Deprecated craft results: what the client thinks it made.
+                    let n = r.uvar()?.min(64);
+                    for _ in 0..n {
+                        skip_request_item(r)?;
+                    }
+                    r.u8()?;
+                }
                 _ => {
-                    // Auto-craft and deprecated craft results carry item descriptors.
                     self.stack_response(req, false, &[]);
                     return Ok(false);
                 }
@@ -332,11 +423,12 @@ impl Conn {
     /// changed, named the way the client named them.
     pub(super) fn stack_response(&mut self, req: i32, ok: bool, slots: &[(ReqSlot, ItemStack)]) {
         let named = self.pending_reqs.remove(&req).unwrap_or_default();
+        let screen = self.screen.map(|(_, k)| k);
         // Group by container, in the order the client named them.
         let mut groups: Vec<(u8, Vec<(u8, ItemStack, i32)>)> = Vec::new();
         for (slot, s) in slots {
             let (container, index) =
-                named.iter().find(|n| n.slot == *slot && n.container != SLOT_CREATED_OUTPUT).map_or_else(|| default_container(*slot), |n| (n.container, n.index));
+                named.iter().find(|n| n.slot == *slot && n.container != SLOT_CREATED_OUTPUT).map_or_else(|| default_container(*slot, screen), |n| (n.container, n.index));
             let id = match tracked(*slot) {
                 Some(t) => self.stack_id(t, s),
                 None => 0,
@@ -481,6 +573,7 @@ impl Conn {
         let window = r.u8()?;
         let ty = r.u8()?;
         self.inv_open = false;
+        self.screen = None;
         self.game.send(ToGame::CloseScreen { id: self.id });
         self.send(CONTAINER_CLOSE, |b| {
             b.u8(window);
@@ -488,6 +581,58 @@ impl Conn {
             b.bool(false);
         });
         Ok(())
+    }
+
+    // ---------- container screens ----------
+
+    pub(super) fn open_screen_event(&mut self, window: u8, kind: MenuKind, block: Option<[i32; 3]>) {
+        for t in &mut self.inv[TRACKED..] {
+            *t = (ItemStack::EMPTY, 0);
+        }
+        self.inv_open = false;
+        self.screen = Some((window, kind));
+        let [x, y, z] = block.unwrap_or([self.pos.x as i32, self.pos.y as i32, self.pos.z as i32]);
+        self.send(CONTAINER_OPEN, |b| {
+            b.u8(window);
+            b.u8(container_type(kind));
+            b.block_pos(x, y, z);
+            b.zz64(-1);
+        });
+    }
+
+    pub(super) fn screen_slots_event(&mut self, window: u8, slots: &[(i16, ItemStack)]) {
+        let Some((w, kind)) = self.screen else { return };
+        if w != window {
+            return;
+        }
+        for (i, s) in slots {
+            let i = *i as usize;
+            let Some((win, slot)) = menu_window_slot(kind, i) else { continue };
+            if i >= MENU_SLOTS {
+                continue;
+            }
+            let id = self.stack_id(TRACKED + i, s);
+            self.send(INVENTORY_SLOT, |b| {
+                b.uvar(win);
+                b.uvar(slot);
+                b.bool(false);
+                b.bool(false);
+                item::write_instance(b, s, id);
+            });
+        }
+    }
+
+    pub(super) fn screen_closed_event(&mut self, window: u8) {
+        let Some((w, kind)) = self.screen.take() else { return };
+        if w != window {
+            self.screen = Some((w, kind));
+            return;
+        }
+        self.send(CONTAINER_CLOSE, |b| {
+            b.u8(window);
+            b.u8(container_type(kind));
+            b.bool(true); // server initiated
+        });
     }
 
     pub(super) fn respawn_packet(&mut self, r: &mut Reader) -> DResult<()> {

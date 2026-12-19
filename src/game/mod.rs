@@ -12,8 +12,11 @@
 pub mod inventory;
 pub mod item;
 pub mod loot;
+pub mod menu;
 pub mod physics;
 mod place;
+pub mod recipe;
+pub mod recipe_book;
 mod player;
 mod sim;
 
@@ -142,6 +145,20 @@ pub enum Event {
     /// Changed inventory slots (internal numbering), the cursor if it changed, and the
     /// inventory state id.
     Inventory { slots: Vec<(u8, ItemStack)>, cursor: Option<ItemStack>, state_id: i32 },
+    /// A container screen opened (the inventory screen is never opened by the server).
+    OpenScreen { window: u8, kind: menu::MenuKind, block: Option<[i32; 3]> },
+    /// Every slot of the open screen (Java slot order) and the cursor, for a full resend.
+    ScreenContent { window: u8, state_id: i32, slots: Vec<ItemStack>, cursor: ItemStack },
+    /// Changed slots of the open screen that are not player inventory slots.
+    ScreenSlots { window: u8, state_id: i32, slots: Vec<(i16, ItemStack)> },
+    /// The server closed the screen (too far away, block gone, death).
+    ScreenClosed { window: u8 },
+    /// The whole recipe book (join): settings and known recipes with their highlight flag.
+    RecipeBook { settings: [[bool; 2]; 4], recipes: Vec<(u16, bool)> },
+    /// Recipes just learned.
+    RecipesUnlocked(Vec<u16>),
+    /// Show a recipe as a ghost in the grid (its items are missing).
+    GhostRecipe { window: u8, display: u32 },
     /// The outcome of a Bedrock item stack request and the contents of the slots it changed.
     StackResponse { req: i32, ok: bool, slots: Vec<(inventory::ReqSlot, ItemStack)> },
     SelectSlot(u8),
@@ -197,9 +214,16 @@ pub enum ToGame {
     SelectSlot { id: i32, slot: u8 },
     SwapHands { id: i32 },
     DropHeld { id: i32, all: bool },
-    /// Java inventory click on the player's own inventory screen (window 0).
-    Click { id: i32, state_id: i32, slot: i16, button: u8, mode: u8 },
+    /// Java container click on screen `window` (0 is the player's own inventory).
+    Click { id: i32, window: u8, state_id: i32, slot: i16, button: u8, mode: u8 },
+    /// The client closed its screen (whichever is open).
     CloseScreen { id: i32 },
+    /// Recipe book click: fill the open screen's grid for this recipe-book entry.
+    PlaceRecipe { id: i32, window: u8, display: u32, max: bool },
+    /// Recipe book open/filtering setting (`book`: crafting, furnace, blast furnace, smoker).
+    BookSettings { id: i32, book: u8, open: bool, filtering: bool },
+    /// The player looked at a highlighted recipe-book entry.
+    RecipeSeen { id: i32, display: u32 },
     /// Creative inventory: put a stack straight into a slot (internal numbering), or throw
     /// it when `slot` is None.
     CreativeSet { id: i32, slot: Option<u8>, item: ItemStack },

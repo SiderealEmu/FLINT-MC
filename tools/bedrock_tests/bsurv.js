@@ -44,6 +44,9 @@ async function main() {
   watcher.once('start_game', p => { watcher.startGame = p })
   await new Promise(r => watcher.once('spawn', r))
   await sleep(500)
+  // Walk the Watcher a few blocks away so it cannot pick up the Miner's drops itself.
+  const wp = watcher.startGame.player_position
+  for (let i = 1; i <= 10; i++) { input(watcher, { x: wp.x + i * 0.4, y: wp.y, z: wp.z + i * 0.4 }); await sleep(50) }
   const miner = client('Miner')
   let start
   miner.once('start_game', p => { start = p })

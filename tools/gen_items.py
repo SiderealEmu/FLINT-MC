@@ -330,3 +330,10 @@ for (j, kind, a, b), gi in entries:
     if kind in (1, 4): out += bytes([b])
 open(f'{OUT}/bedrock_creative.bin', 'wb').write(out)
 print('bedrock_creative.bin', len(groups), 'groups,', len(entries), 'items,', len(out), 'bytes; skipped', len(skipped), skipped[:40])
+
+# ---------- Bedrock item tags (for recipe ingredients sent to Bedrock clients) ----------
+# One line per tag: "<tag> <item> <item> ...", from Dragonfly's dump of the vanilla tags.
+tags_json = json.load(open(f'{DRAGONFLY}/server/item/recipe/item_tags.json'))
+lines = [' '.join([t] + sorted(v)) for t, v in sorted(tags_json.items())]
+open(f'{OUT}/bedrock_item_tags.txt', 'w').write('\n'.join(lines) + '\n')
+print('bedrock_item_tags.txt', len(lines), 'tags')

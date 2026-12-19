@@ -2,6 +2,8 @@
 //! per second while anyone is online.
 
 use super::inventory::{self, mode};
+use super::menu::{self, Menu, MenuKind};
+use super::recipe;
 use super::item::ItemStack;
 use super::physics::{self, Aabb};
 use super::place::{self, Ctx};
@@ -132,17 +134,61 @@ impl Sim {
         id
     }
 
+    /// Open a block's screen for a player (closing whatever was open).
+    fn open_screen(&mut self, id: i32, kind: MenuKind, block: [i32; 3]) {
+        self.close_screen(id, false);
+        let Some(p) = self.players.get_mut(&id) else { return };
+        let window = p.next_window();
+        p.menu = match kind {
+            MenuKind::Crafting => Menu::crafting(window, block),
+            MenuKind::Inventory => return,
+        };
+        p.using = None;
+        p.send(Event::OpenScreen { window, kind, block: Some(block) });
+        let slots = p.menu.contents(&[], &p.inv);
+        p.send(Event::ScreenContent { window, state_id: p.inv.state_id, slots, cursor: p.inv.cursor.clone() });
+    }
+
+    /// Close a player's screen; `tell` when the server (not the client) closes it.
+    fn close_screen(&mut self, id: i32, tell: bool) {
+        let Some(p) = self.players.get_mut(&id) else { return };
+        let (drops, closed) = p.close_menu();
+        if let (true, Some(window)) = (tell, closed) {
+            p.send(Event::ScreenClosed { window });
+        }
+        for d in drops {
+            self.throw_from(id, d, false);
+        }
+    }
+
+    /// Close screens whose block is gone or out of reach (vanilla `stillValid`).
+    fn check_screens(&mut self) {
+        let world = self.world.clone();
+        let mut close = Vec::new();
+        for p in self.players.values() {
+            let Some([x, y, z]) = p.menu.block else { continue };
+            let pos = &p.snap.pos;
+            let (dx, dy, dz) = (x as f64 + 0.5 - pos.x, y as f64 + 0.5 - pos.y, z as f64 + 0.5 - pos.z);
+            let here = menu::screen_of(registry().block_of(world.get_block(x, y, z)).name);
+            if p.dead || dx * dx + dy * dy + dz * dz > 64.0 || here != Some(p.menu.kind) {
+                close.push(p.snap.id);
+            }
+        }
+        for id in close {
+            self.close_screen(id, true);
+        }
+    }
+
     fn handle(&mut self, msg: ToGame) {
         match msg {
             ToGame::Join { uuid, name, edition, properties, bedrock, saved, tx, reply } => self.join(uuid, name, edition, properties, bedrock, saved, tx, reply),
             ToGame::Leave { id } => {
-                if let Some(mut p) = self.players.remove(&id) {
+                // Whatever was on the cursor or in a crafting grid goes back in, like vanilla
+                // on disconnect; what does not fit drops where the player stood.
+                self.close_screen(id, false);
+                if let Some(p) = self.players.remove(&id) {
                     self.online.store(self.players.len(), Ordering::Relaxed);
                     log::info!("{} left; {} online", p.snap.name, self.players.len());
-                    for s in p.inv.close() {
-                        // Whatever was on the cursor goes back in, like vanilla on disconnect.
-                        let _ = p.inv.add(s);
-                    }
                     self.save_player(&p);
                     self.broadcast(Event::PlayerLeft { id, uuid: p.snap.uuid });
                     self.broadcast(Event::Chat(format!("§e{} left the game", p.snap.name).into()));
@@ -205,25 +251,24 @@ impl Sim {
                     }
                 }
             }
-            ToGame::Click { id, state_id, slot, button, mode } => {
-                if let Some(p) = self.players.get_mut(&id) {
-                    if p.dead {
-                        return;
-                    }
-                    let stale = state_id != p.inv.state_id;
-                    let drops = p.inv.click(slot, button, mode, p.gamemode == 1);
-                    if stale || mode == mode::QUICK_CRAFT || mode == mode::PICKUP_ALL {
-                        // The client's view may differ from ours: resend everything.
-                        p.inv.all_dirty();
-                    }
-                    for d in drops {
-                        self.throw_from(id, d, false);
-                    }
+            ToGame::Click { id, window, state_id, slot, button, mode } => {
+                let Some(p) = self.players.get_mut(&id) else { return };
+                if p.dead || window != p.menu.window {
+                    return;
+                }
+                let stale = state_id != p.inv.state_id;
+                let drops = p.view().click(slot, button, mode);
+                if stale || mode == mode::QUICK_CRAFT || mode == mode::PICKUP_ALL {
+                    // The client's view may differ from ours: resend everything.
+                    resync(p);
+                }
+                for d in drops {
+                    self.throw_from(id, d, false);
                 }
             }
             ToGame::StackRequest { id, req, actions } => {
                 let Some(p) = self.players.get_mut(&id) else { return };
-                let result = if p.dead { Err("dead") } else { p.inv.apply_request(&actions, p.gamemode == 1) };
+                let result = if p.dead { Err("dead") } else { p.view().apply_request(&actions) };
                 match result {
                     Ok((changed, drops)) => {
                         // The response carries these slots; no separate update for them.
@@ -234,6 +279,7 @@ impl Sim {
                                     p.inv.dirty &= !(1u64 << i);
                                     (s, p.inv.slots[i as usize].clone())
                                 }
+                                inventory::ReqSlot::Menu(i) => (s, p.menu.mark_sent(i as usize, &[], &mut p.inv)),
                                 _ => {
                                     p.inv.cursor_dirty = false;
                                     (s, p.inv.cursor.clone())
@@ -251,12 +297,34 @@ impl Sim {
                     }
                 }
             }
-            ToGame::CloseScreen { id } => {
+            ToGame::CloseScreen { id } => self.close_screen(id, false),
+            ToGame::PlaceRecipe { id, window, display, max } => {
+                let Some(p) = self.players.get_mut(&id) else { return };
+                if p.dead || p.gamemode == 3 || window != p.menu.window {
+                    return;
+                }
+                let Some(d) = recipe::recipes().displays.get(display as usize) else { return };
+                if !p.book.known.contains(&d.recipe) {
+                    return;
+                }
+                let (ghost, drops) = p.view().place_recipe(d.recipe, max);
+                if ghost {
+                    p.send(Event::GhostRecipe { window, display });
+                }
+                for s in drops {
+                    self.throw_from(id, s, false);
+                }
+            }
+            ToGame::BookSettings { id, book, open, filtering } => {
                 if let Some(p) = self.players.get_mut(&id) {
-                    let drops = p.inv.close();
-                    for d in drops {
-                        self.throw_from(id, d, false);
+                    if let Some(b) = p.book.settings.get_mut(book as usize) {
+                        *b = [open, filtering];
                     }
+                }
+            }
+            ToGame::RecipeSeen { id, display } => {
+                if let (Some(p), Some(d)) = (self.players.get_mut(&id), recipe::recipes().displays.get(display as usize)) {
+                    p.book.highlight.remove(&d.recipe);
                 }
             }
             ToGame::CreativeSet { id, slot, item } => {
@@ -338,6 +406,14 @@ impl Sim {
         p.health_dirty = true;
         p.xp_dirty = true;
         p.send(Event::SelectSlot(p.inv.selected as u8));
+        let recipes = p.book.known.iter().map(|&r| (r, p.book.highlight.contains(&r))).collect();
+        p.send(Event::RecipeBook { settings: p.book.settings, recipes });
+        let mut new = p.book.check_tick();
+        let held: Vec<u16> = p.inv.slots.iter().filter(|s| !s.is_empty()).map(|s| s.id).collect();
+        new.extend(p.book.check_inventory(&p.inv, &held));
+        if !new.is_empty() {
+            p.send(Event::RecipesUnlocked(new));
+        }
         if p.dead {
             p.send(Event::YouDied { message: format!("{name} died").into() });
         }
@@ -414,6 +490,9 @@ impl Sim {
             self.tick_player(id);
         }
         self.tick_entities();
+        if self.tick % 5 == 0 {
+            self.check_screens();
+        }
         if self.any_moved {
             self.any_moved = false;
             let moves: Vec<MoveUpdate> = self.players.values_mut().filter_map(|p| std::mem::take(&mut p.moved).then_some(MoveUpdate { id: p.snap.id, pos: p.snap.pos })).collect();
@@ -454,6 +533,17 @@ impl Sim {
         if held != p.last_held {
             p.last_held = held;
             p.attack_ticker = 0;
+        }
+        // Boat recipes are learned by standing in water (vanilla enter_block).
+        if tick % 10 == (id as u64 % 10) && p.book.wants_water() {
+            let pos = p.snap.pos;
+            let feet = world.get_block(pos.x.floor() as i32, pos.y.floor() as i32, pos.z.floor() as i32);
+            if registry().block_of(feet).name == "water" {
+                let new = p.book.check_water();
+                if !new.is_empty() {
+                    p.send(Event::RecipesUnlocked(new));
+                }
+            }
         }
 
         // Mining progress: crack overlay for others, and delayed breaks.
@@ -561,7 +651,21 @@ impl Sim {
     fn flush(&mut self) {
         let mut equip = Vec::new();
         for p in self.players.values_mut() {
+            if p.menu.kind != MenuKind::Inventory {
+                let slots = p.menu.take_changes(&[], &p.inv);
+                if !slots.is_empty() {
+                    p.send(Event::ScreenSlots { window: p.menu.window, state_id: p.inv.state_id, slots });
+                }
+            }
             if p.inv.dirty != 0 || p.inv.cursor_dirty {
+                // Vanilla's inventory_changed trigger: new items may teach recipes.
+                let changed: Vec<u16> = (0..41).filter(|&i| p.inv.dirty & (1u64 << i) != 0 && !p.inv.slots[i].is_empty()).map(|i| p.inv.slots[i].id).collect();
+                if !changed.is_empty() {
+                    let new = p.book.check_inventory(&p.inv, &changed);
+                    if !new.is_empty() {
+                        p.send(Event::RecipesUnlocked(new));
+                    }
+                }
                 let (slots, cursor) = p.inv.take_dirty();
                 let slots = slots.into_iter().map(|i| (i as u8, p.inv.slots[i].clone())).collect();
                 let cursor = cursor.then(|| p.inv.cursor.clone());
@@ -750,6 +854,10 @@ impl Sim {
         let both_empty = p.inv.held().is_empty() && p.inv.slots[inventory::OFFHAND].is_empty();
         // Block interactions first (doors, gates...), unless sneaking with something in hand.
         if !sneaking || both_empty {
+            if let Some(kind) = menu::screen_of(registry().block_of(clicked).name) {
+                self.open_screen(id, kind, [x, y, z]);
+                return;
+            }
             if let Some(changes) = place::interact(&world, x, y, z, clicked, &c) {
                 for (cx, cy, cz, s) in changes {
                     self.set_block(cx, cy, cz, s, true);
@@ -1099,10 +1207,13 @@ impl Sim {
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
         let mut drops = Vec::new();
         let mut xp = 0;
+        // The open screen closes: cursor and grid go back in first.
+        let (back, closed) = p.close_menu();
+        drops.extend(back);
+        if let Some(window) = closed {
+            p.send(Event::ScreenClosed { window });
+        }
         if !keep {
-            for s in p.inv.close() {
-                drops.push(s);
-            }
             for i in 0..inventory::SIZE {
                 if !p.inv.slots[i].is_empty() {
                     let s = std::mem::take(&mut p.inv.slots[i]);
@@ -1479,6 +1590,16 @@ impl Sim {
 
 fn is_water(state: u16) -> bool {
     state == ids::WATER || registry().block_of(state).name == "water" || registry().prop(state, "waterlogged") == Some("true")
+}
+
+/// Resend a player's whole open screen (after a click the client predicted differently).
+fn resync(p: &mut Player) {
+    if p.menu.kind == MenuKind::Inventory {
+        p.inv.all_dirty();
+    } else {
+        let slots = p.menu.contents(&[], &p.inv);
+        p.send(Event::ScreenContent { window: p.menu.window, state_id: p.inv.state_id, slots, cursor: p.inv.cursor.clone() });
+    }
 }
 
 fn in_reach(p: &Player, x: i32, y: i32, z: i32) -> bool {

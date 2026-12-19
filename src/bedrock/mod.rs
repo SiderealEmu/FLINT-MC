@@ -8,6 +8,7 @@ mod conn;
 mod item;
 mod packets;
 mod raknet;
+mod recipes;
 mod skin;
 
 use crate::config::Config;

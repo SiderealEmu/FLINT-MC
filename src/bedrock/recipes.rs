@@ -1,0 +1,405 @@
+//! Bedrock `CraftingData`, built once from the vanilla Java recipes.
+//!
+//! Bedrock clients work out crafting results themselves, and only for recipes the server
+//! sent. Their crafts then name the recipe by network id, which maps back to the Java recipe
+//! the server checks and crafts with (the server's result is the one that counts).
+//!
+//! A Java ingredient may accept several items; a Bedrock ingredient names one item or one
+//! Bedrock item tag. When the items match a Bedrock tag exactly, the tag is used; otherwise
+//! the recipe is sent once per combination of choices (capped), the way GeyserMC does it.
+
+use super::item::{self, POTIONS};
+use crate::data::{self, items};
+use crate::game::ItemStack;
+use crate::game::recipe::{Ing, Kind, recipes};
+use crate::net::buf::{DResult, Put, Reader};
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+/// Most variants sent for one Java recipe.
+const MAX_VARIANTS: usize = 500;
+
+pub struct Table {
+    /// The CraftingData packet body.
+    pub packet: Vec<u8>,
+    /// Network id - 1 -> Java recipe index.
+    net: Vec<u16>,
+}
+
+/// The Java recipe a Bedrock recipe network id stands for.
+pub fn recipe_of(net_id: u32) -> Option<u16> {
+    table().net.get((net_id as usize).checked_sub(1)?).copied()
+}
+
+pub fn table() -> &'static Table {
+    static T: OnceLock<Table> = OnceLock::new();
+    T.get_or_init(build)
+}
+
+/// A Bedrock recipe ingredient.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Desc {
+    Empty,
+    Name(&'static str, u16),
+    Tag(&'static str),
+}
+
+fn write_desc(b: &mut Vec<u8>, d: Desc) {
+    match d {
+        Desc::Empty => {
+            b.uvar(0);
+            b.zz32(32767);
+            b.zz32(0);
+        }
+        Desc::Name(n, meta) => {
+            b.uvar(1);
+            b.str("name");
+            b.str(n);
+            b.zz32(meta as i32);
+            b.zz32(1);
+        }
+        Desc::Tag(t) => {
+            b.uvar(1);
+            b.str("item_tag");
+            b.str(t);
+            b.zz32(32767);
+            b.zz32(1);
+        }
+    }
+}
+
+/// Skip one network (varint) little-endian NBT payload of type `ty`.
+fn skip_nbt(r: &mut Reader, ty: u8, depth: u8) -> DResult<()> {
+    if depth > 64 {
+        return Err(crate::net::buf::DecodeError("nbt too deep"));
+    }
+    match ty {
+        1 => r.skip(1)?,
+        2 => r.skip(2)?,
+        3 => {
+            r.zz32()?;
+        }
+        4 => {
+            r.zz64()?;
+        }
+        5 => r.skip(4)?,
+        6 => r.skip(8)?,
+        7 => {
+            let n = r.zz32()?.max(0) as usize;
+            r.skip(n)?;
+        }
+        8 => {
+            let n = r.uvar()? as usize;
+            r.skip(n)?;
+        }
+        9 => {
+            let t = r.u8()?;
+            let n = r.zz32()?.max(0);
+            for _ in 0..n {
+                skip_nbt(r, t, depth + 1)?;
+            }
+        }
+        10 => loop {
+            let t = r.u8()?;
+            if t == 0 {
+                break;
+            }
+            let n = r.uvar()? as usize;
+            r.skip(n)?;
+            skip_nbt(r, t, depth + 1)?;
+        },
+        11 => {
+            let n = r.zz32()?.max(0);
+            for _ in 0..n {
+                r.zz32()?;
+            }
+        }
+        12 => {
+            let n = r.zz32()?.max(0);
+            for _ in 0..n {
+                r.zz64()?;
+            }
+        }
+        _ => return Err(crate::net::buf::DecodeError("bad nbt tag")),
+    }
+    Ok(())
+}
+
+/// Bedrock item network id -> identifier, from the item registry the client receives.
+fn bedrock_names() -> HashMap<i16, &'static str> {
+    let mut out = HashMap::new();
+    let mut r = Reader::new(data::BEDROCK_ITEM_REGISTRY);
+    let mut parse = || -> DResult<()> {
+        let n = r.uvar()?;
+        for _ in 0..n {
+            let name = r.str(256)?;
+            let id = r.i16_le()?;
+            r.bool()?;
+            r.zz32()?;
+            let t = r.u8()?;
+            let l = r.uvar()? as usize;
+            r.skip(l)?;
+            skip_nbt(&mut r, t, 0)?;
+            out.insert(id, name);
+        }
+        Ok(())
+    };
+    if let Err(e) = parse() {
+        log::warn!("bedrock item registry: {}", e.0);
+    }
+    out
+}
+
+struct Builder {
+    names: HashMap<i16, &'static str>,
+    /// Sorted item identifiers -> Bedrock tag.
+    tags: HashMap<Vec<&'static str>, &'static str>,
+    net: Vec<u16>,
+    dropped: usize,
+}
+
+impl Builder {
+    /// Bedrock identifier and meta of a Java item.
+    fn name(&self, java: u16) -> Option<(&'static str, u16)> {
+        let s = ItemStack::new(java, 1);
+        let (id, meta, _) = item::ids(&s);
+        Some((*self.names.get(&id)?, meta))
+    }
+
+    /// The Bedrock choices for one Java ingredient.
+    fn choices(&self, ing: &Ing) -> Vec<Desc> {
+        let mut named: Vec<(&'static str, u16)> = ing.items().iter().filter_map(|&i| self.name(i)).collect();
+        named.sort_unstable();
+        named.dedup();
+        if named.len() > 1 && named.iter().all(|&(_, m)| m == 0) {
+            let key: Vec<&str> = named.iter().map(|&(n, _)| n).collect();
+            if let Some(t) = self.tags.get(&key) {
+                return vec![Desc::Tag(t)];
+            }
+        }
+        named.into_iter().map(|(n, m)| Desc::Name(n, m)).collect()
+    }
+
+    /// Every combination of choices for these ingredient slots. Slots holding the same
+    /// Java ingredient choose together (one planks kind for a whole crafting table).
+    fn combos(&mut self, slots: &[Option<&Ing>]) -> Vec<Vec<Desc>> {
+        let mut groups: Vec<(&Ing, Vec<Desc>)> = Vec::new();
+        let mut slot_group = Vec::with_capacity(slots.len());
+        for s in slots {
+            match s {
+                None => slot_group.push(None),
+                Some(ing) => {
+                    let g = match groups.iter().position(|(i, _)| i.items() == ing.items()) {
+                        Some(g) => g,
+                        None => {
+                            groups.push((ing, self.choices(ing)));
+                            groups.len() - 1
+                        }
+                    };
+                    slot_group.push(Some(g));
+                }
+            }
+        }
+        if groups.iter().any(|(_, c)| c.is_empty()) {
+            self.dropped += 1;
+            return Vec::new();
+        }
+        let total: usize = groups.iter().map(|(_, c)| c.len()).product();
+        let mut out = Vec::with_capacity(total.min(MAX_VARIANTS));
+        for n in 0..total.min(MAX_VARIANTS) {
+            let mut pick = Vec::with_capacity(groups.len());
+            let mut k = n;
+            for (_, c) in &groups {
+                pick.push(c[k % c.len()]);
+                k /= c.len();
+            }
+            out.push(slot_group.iter().map(|g| g.map_or(Desc::Empty, |g| pick[g])).collect());
+        }
+        out
+    }
+
+    fn net_id(&mut self, recipe: u16) -> u32 {
+        self.net.push(recipe);
+        self.net.len() as u32
+    }
+}
+
+/// One shaped or shapeless recipe entry. `shape` is (width, height) for shaped ones.
+fn write_recipe(b: &mut Vec<u8>, id: &str, shape: Option<(u8, u8)>, input: &[Desc], output: &ItemStack, block: &str, net: u32) {
+    b.str(id);
+    if let Some((w, h)) = shape {
+        b.zz32(w as i32);
+        b.zz32(h as i32);
+    }
+    b.uvar(input.len() as u32);
+    for &d in input {
+        write_desc(b, d);
+    }
+    b.uvar(1);
+    item::write_item(b, output);
+    b.bytes(&[0; 16]); // uuid
+    b.str(block);
+    b.zz32(0); // priority
+    if shape.is_some() {
+        b.bool(true); // mirrored patterns match too, as in Java
+    }
+    b.bool(true); // unlock requirement:
+    b.zz32(1); //   always unlocked
+    b.bool(false);
+    b.uvar(net);
+}
+
+fn build() -> Table {
+    let r = recipes();
+    let mut tags = HashMap::new();
+    for line in include_str!("../../assets/bedrock_item_tags.txt").lines() {
+        let mut it = line.split_whitespace();
+        let Some(tag) = it.next() else { continue };
+        let mut v: Vec<&'static str> = it.collect();
+        v.sort_unstable();
+        tags.entry(v).or_insert(tag);
+    }
+    let mut bld = Builder { names: bedrock_names(), tags, net: Vec::new(), dropped: 0 };
+    let (mut shaped, mut shapeless, mut transform, mut trim, mut potions, mut containers) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut n_shaped, mut n_shapeless, mut n_transform, mut n_trim, mut n_potion, mut n_container) = (0u32, 0u32, 0u32, 0u32, 0u32, 0u32);
+    for (idx, rec) in r.list.iter().enumerate() {
+        let idx = idx as u16;
+        let key = rec.key.strip_prefix("minecraft:").unwrap_or(&rec.key);
+        match &rec.kind {
+            Kind::Shaped { w, h, cells, result, .. } => {
+                let slots: Vec<Option<&Ing>> = cells.iter().map(|c| c.as_ref()).collect();
+                for (v, input) in bld.combos(&slots).into_iter().enumerate() {
+                    let net = bld.net_id(idx);
+                    write_recipe(&mut shaped, &format!("{key}_{v}"), Some((*w, *h)), &input, result, "crafting_table", net);
+                    n_shaped += 1;
+                }
+            }
+            Kind::Shapeless { ings, result } => {
+                let slots: Vec<Option<&Ing>> = ings.iter().map(Some).collect();
+                for (v, input) in bld.combos(&slots).into_iter().enumerate() {
+                    let net = bld.net_id(idx);
+                    write_recipe(&mut shapeless, &format!("{key}_{v}"), None, &input, result, "crafting_table", net);
+                    n_shapeless += 1;
+                }
+            }
+            Kind::Transmute { input, material, min, result, .. } => {
+                // One entry per input item: the result may keep the input's item.
+                for (v, &it) in input.items().iter().enumerate().take(MAX_VARIANTS) {
+                    let out = ItemStack::new(result.item.unwrap_or(it), result.count.max(1));
+                    let one = Ing(Box::new([it]));
+                    let mut slots = vec![Some(&one)];
+                    slots.extend(std::iter::repeat_n(Some(material), (*min).max(1) as usize));
+                    if let Some(inputs) = bld.combos(&slots).into_iter().next() {
+                        let net = bld.net_id(idx);
+                        write_recipe(&mut shapeless, &format!("{key}_{v}"), None, &inputs, &out, "crafting_table", net);
+                        n_shapeless += 1;
+                    }
+                }
+            }
+            Kind::Stonecutting { ing, result } => {
+                for (v, input) in bld.combos(&[Some(ing)]).into_iter().enumerate() {
+                    let net = bld.net_id(idx);
+                    write_recipe(&mut shapeless, &format!("{key}_{v}"), None, &input, result, "stonecutter", net);
+                    n_shapeless += 1;
+                }
+            }
+            Kind::SmithingTransform { template, base, addition, result } => {
+                let slots = [template.as_ref(), Some(base), addition.as_ref()];
+                for (v, input) in bld.combos(&slots).into_iter().enumerate() {
+                    let net = bld.net_id(idx);
+                    transform.str(&format!("{key}_{v}"));
+                    for &d in &input {
+                        write_desc(&mut transform, d);
+                    }
+                    item::write_item(&mut transform, result);
+                    transform.str("smithing_table");
+                    transform.uvar(net);
+                    n_transform += 1;
+                }
+            }
+            Kind::SmithingTrim { template, base, addition, .. } => {
+                for (v, input) in bld.combos(&[Some(template), Some(base), Some(addition)]).into_iter().enumerate() {
+                    let net = bld.net_id(idx);
+                    trim.str(&format!("{key}_{v}"));
+                    for &d in &input {
+                        write_desc(&mut trim, d);
+                    }
+                    trim.str("smithing_table");
+                    trim.uvar(net);
+                    n_trim += 1;
+                }
+            }
+            Kind::Brewing { input, potion, reagent, output } => {
+                let in_info = items::item(*input);
+                let out_info = output.info();
+                for &rg in reagent.items() {
+                    let ri = items::item(rg);
+                    match potion {
+                        Some(p) => {
+                            let p = p.strip_prefix("minecraft:").unwrap_or(p);
+                            let Some(pm) = POTIONS.iter().position(|&x| x == p) else { continue };
+                            let (_, om, _) = item::ids(output);
+                            potions.zz32(in_info.bedrock_id as i32);
+                            potions.zz32(pm as i32);
+                            potions.zz32(ri.bedrock_id as i32);
+                            potions.zz32(ri.bedrock_meta as i32);
+                            potions.zz32(out_info.bedrock_id as i32);
+                            potions.zz32(om as i32);
+                            n_potion += 1;
+                        }
+                        None => {
+                            containers.zz32(in_info.bedrock_id as i32);
+                            containers.zz32(ri.bedrock_id as i32);
+                            containers.zz32(out_info.bedrock_id as i32);
+                            n_container += 1;
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut p = Vec::with_capacity(shaped.len() + shapeless.len() + 4096);
+    p.uvar(n_shaped);
+    p.extend_from_slice(&shaped);
+    p.uvar(n_shapeless);
+    p.extend_from_slice(&shapeless);
+    p.uvar(0); // multi
+    p.uvar(0); // shulker box (user data shapeless)
+    p.uvar(0); // shapeless chemistry
+    p.uvar(0); // shaped chemistry
+    p.uvar(n_transform);
+    p.extend_from_slice(&transform);
+    p.uvar(n_trim);
+    p.extend_from_slice(&trim);
+    p.uvar(n_potion);
+    p.extend_from_slice(&potions);
+    p.uvar(n_container);
+    p.extend_from_slice(&containers);
+    p.uvar(0); // material reducers
+    p.bool(true); // clear recipes
+    log::debug!(
+        "bedrock recipes: {n_shaped} shaped, {n_shapeless} shapeless, {n_transform} smithing, {n_trim} trims, {n_potion} potions, {} dropped, {} bytes",
+        bld.dropped,
+        p.len()
+    );
+    Table { packet: p, net: bld.net }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crafting_data() {
+        let t = table();
+        eprintln!("{} bedrock recipes, {} bytes", t.net.len(), t.packet.len());
+        assert!(t.net.len() > 1500, "{} recipes", t.net.len());
+        let r = recipes();
+        let planks = r.by_key["minecraft:crafting_table"];
+        assert!(t.net.contains(&planks));
+        // The crafting table uses the planks tag rather than one entry per wood.
+        assert_eq!(t.net.iter().filter(|&&x| x == planks).count(), 1);
+        assert!(t.packet.len() > 50_000);
+    }
+}
