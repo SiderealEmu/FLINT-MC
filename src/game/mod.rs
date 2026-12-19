@@ -26,6 +26,7 @@ pub mod physics;
 mod place;
 pub mod recipe;
 pub mod recipe_book;
+pub mod rules;
 mod player;
 mod sim;
 

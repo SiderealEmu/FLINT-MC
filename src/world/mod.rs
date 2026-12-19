@@ -148,14 +148,14 @@ fn find_tickers(c: &Chunk) -> Vec<[i32; 3]> {
         .collect()
 }
 
-fn read_gzip_nbt(path: &Path) -> io::Result<Compound> {
+pub(crate) fn read_gzip_nbt(path: &Path) -> io::Result<Compound> {
     let raw = std::fs::read(path)?;
     let mut out = Vec::new();
     flate2::read::GzDecoder::new(&raw[..]).read_to_end(&mut out)?;
     nbt::read_root(&out).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 
-fn write_gzip_nbt(path: &Path, c: &Compound) -> io::Result<()> {
+pub(crate) fn write_gzip_nbt(path: &Path, c: &Compound) -> io::Result<()> {
     let mut raw = Vec::new();
     nbt::write_root(c, &mut raw);
     let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
