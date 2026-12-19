@@ -7,9 +7,12 @@
 
 pub mod basic;
 pub mod cave;
+pub mod dripstone;
 pub mod level;
+pub mod misc;
 pub mod placement;
 pub mod predicate;
+pub mod sculk;
 pub mod shape;
 pub mod state;
 pub mod survive;
@@ -52,6 +55,15 @@ fn parse_type(v: &Value) -> R<Arc<Feature>> {
         return Ok(f);
     }
     if let Some(f) = tree::parse(t, v)? {
+        return Ok(f);
+    }
+    if let Some(f) = misc::parse(t, v)? {
+        return Ok(f);
+    }
+    if let Some(f) = dripstone::parse(t, v)? {
+        return Ok(f);
+    }
+    if let Some(f) = sculk::parse(t, v)? {
         return Ok(f);
     }
     static SEEN: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
@@ -392,12 +404,12 @@ mod tests {
         protos
     }
 
-    /// Compares blocks and post-processing marks of a `GenDump features` file.
-    fn compare(protos: &HashMap<(i32, i32), Proto>, text: &str) -> usize {
+    /// The palette and each chunk's lines of a `GenDump features` file.
+    fn index(text: &str) -> (HashMap<u32, u16>, HashMap<(i32, i32), Vec<&str>>) {
         let mut pal: HashMap<u32, u16> = HashMap::new();
-        let mut bad = 0;
+        let mut chunks: HashMap<(i32, i32), Vec<&str>> = HashMap::new();
         for line in text.lines() {
-            let mut it = line.split(' ');
+            let mut it = line.splitn(4, ' ');
             let kind = it.next().unwrap();
             if kind == "pal" {
                 let id: u32 = it.next().unwrap().parse().unwrap();
@@ -406,8 +418,25 @@ mod tests {
             }
             let cx: i32 = it.next().unwrap().parse().unwrap();
             let cz: i32 = it.next().unwrap().parse().unwrap();
-            let p = &protos[&(cx, cz)];
-            let rest: Vec<&str> = it.collect();
+            chunks.entry((cx, cz)).or_default().push(line);
+        }
+        (pal, chunks)
+    }
+
+    fn state_name(s: u16) -> String {
+        let r = registry();
+        let props: Vec<String> = r.props(s).map(|(k, v)| format!("{k}={v}")).collect();
+        if props.is_empty() { r.block_of(s).name.to_string() } else { format!("{}[{}]", r.block_of(s).name, props.join(",")) }
+    }
+
+    /// Compares one chunk's blocks and post-processing marks; returns the number of differences.
+    fn compare_chunk(p: &Proto, lines: &[&str], pal: &HashMap<u32, u16>, max_kinds: usize) -> usize {
+        let mut bad = 0;
+        let (cx, cz) = (p.cx, p.cz);
+        for line in lines {
+            let mut it = line.split(' ');
+            let kind = it.next().unwrap();
+            let rest: Vec<&str> = it.skip(2).collect();
             match kind {
                 "blocks" => {
                     let mut diffs: HashMap<(u16, u16), (usize, (i32, i32, i32))> = HashMap::new();
@@ -423,13 +452,8 @@ mod tests {
                     }
                     let mut list: Vec<_> = diffs.into_iter().collect();
                     list.sort_by_key(|e| std::cmp::Reverse(e.1.0));
-                    for ((got, want), (n, at)) in list.iter().take(12) {
-                        let name = |s: u16| {
-                            let r = registry();
-                            let props: Vec<String> = r.props(s).map(|(k, v)| format!("{k}={v}")).collect();
-                            if props.is_empty() { r.block_of(s).name.to_string() } else { format!("{}[{}]", r.block_of(s).name, props.join(",")) }
-                        };
-                        eprintln!("chunk {cx},{cz}: {n} x got {} want {} (first at {:?})", name(*got), name(*want), at);
+                    for ((got, want), (n, at)) in list.iter().take(max_kinds) {
+                        eprintln!("chunk {cx},{cz}: {n} x got {} want {} (first at {:?})", state_name(*got), state_name(*want), at);
                     }
                 }
                 "post" => {
@@ -459,7 +483,25 @@ mod tests {
                 _ => {}
             }
         }
-        let _ = registry();
+        bad
+    }
+
+    /// Decorates around each center and compares its 3x3 chunks with the dump.
+    fn compare_centers(g: &Generator, text: &str, centers: &[(i32, i32)], max_kinds: usize) -> usize {
+        let (pal, chunks) = index(text);
+        let mut bad = 0;
+        for &c in centers {
+            let protos = decorate_around(g, c);
+            let mut here = 0;
+            for dz in -1..=1 {
+                for dx in -1..=1 {
+                    let k = (c.0 + dx, c.1 + dz);
+                    here += compare_chunk(&protos[&k], &chunks[&k], &pal, max_kinds);
+                }
+            }
+            eprintln!("center {},{}: {here} differences", c.0, c.1);
+            bad += here;
+        }
         bad
     }
 
@@ -468,7 +510,46 @@ mod tests {
     fn features_match_vanilla() {
         let Ok(text) = std::fs::read_to_string("/tmp/gd/feat1.txt") else { return };
         let g = Generator::new("overworld", Source::MultiNoise(biome::preset("overworld").unwrap()), 12345, -64, 384).unwrap();
-        let protos = decorate_around(&g, (0, 0));
-        assert_eq!(compare(&protos, &text), 0);
+        assert_eq!(compare_centers(&g, &text, &[(0, 0)], 12), 0);
+    }
+
+    /// `GenDump features 12345 /tmp/gd/feat_biomes.txt overworld $(cat /tmp/gd/feat_biomes.centers)`:
+    /// one center in each of 27 biomes.
+    #[test]
+    #[ignore]
+    fn features_match_vanilla_biomes() {
+        let Ok(text) = std::fs::read_to_string("/tmp/gd/feat_biomes.txt") else { return };
+        let Ok(list) = std::fs::read_to_string("/tmp/gd/feat_biomes.centers") else { return };
+        let centers: Vec<(i32, i32)> = list.split_whitespace().map(|c| {
+            let (x, z) = c.split_once(',').unwrap();
+            (x.parse().unwrap(), z.parse().unwrap())
+        }).collect();
+        let g = Generator::new("overworld", Source::MultiNoise(biome::preset("overworld").unwrap()), 12345, -64, 384).unwrap();
+        let max_kinds = std::env::var("FLINT_DIFF_KINDS").ok().and_then(|v| v.parse().ok()).unwrap_or(4);
+        assert_eq!(compare_centers(&g, &text, &centers, max_kinds), 0);
+    }
+
+    /// Lists a chunk for each surface biome (seed 12345), for picking `GenDump features` centers.
+    #[test]
+    #[ignore]
+    fn biome_sample_chunks() {
+        let g = Generator::new("overworld", Source::MultiNoise(biome::preset("overworld").unwrap()), 12345, -64, 384).unwrap();
+        let mut seen: std::collections::BTreeMap<String, (i32, i32)> = Default::default();
+        for r in 0i32..120 {
+            for cz in -r..=r {
+                for cx in -r..=r {
+                    if cx.abs() != r && cz.abs() != r || (cx + cz) % 3 != 0 {
+                        continue;
+                    }
+                    let nb = g.noise_biomes(cx * 2, cz * 2);
+                    let b = nb.get(2, 16, 2);
+                    let name = crate::data::blocks::registry().biomes[b as usize].0.to_string();
+                    seen.entry(name).or_insert((cx * 2, cz * 2));
+                }
+            }
+        }
+        for (k, v) in &seen {
+            eprintln!("{k} {},{}", v.0, v.1);
+        }
     }
 }

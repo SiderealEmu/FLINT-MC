@@ -375,6 +375,7 @@ public class GenDump {
                 case "getFluidState": { var p = (net.minecraft.core.BlockPos) a[0]; return chunk(p.getX() >> 4, p.getZ() >> 4).getFluidState(p); }
                 case "getNearestPlayer": if (c == 5) return null; break;
                 case "getSkyDarken": return 0;
+                case "getBrightness": return 0; // light is not computed before the features step
                 case "getGameTime": return 0L;
                 case "getUncachedBiome": throw new UnsupportedOperationException("uncached biome");
                 case "destroyBlock": if (c == 4) {
@@ -392,6 +393,7 @@ public class GenDump {
                 case "registryAccess": return t.ra;
                 case "enabledFeatures": return net.minecraft.world.flag.FeatureFlags.VANILLA_SET;
                 case "getServer": return null;
+                case "getLevel": return fakeLevel();
                 case "getSeed": return seed;
                 case "getBlockTicks": return blockTicks;
                 case "getFluidTicks": return fluidTicks;
@@ -420,6 +422,34 @@ public class GenDump {
             if (m.isDefault()) return java.lang.reflect.InvocationHandler.invokeDefault(proxy, m, a);
             throw new UnsupportedOperationException("Region." + n + " " + Arrays.toString(m.getParameterTypes()));
         }
+
+        // A ServerLevel shell whose chunk source answers getGenerator() (PaleMossDecorator).
+        Object fakeLevel() throws Exception {
+            if (fake != null) return fake;
+            var uf = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
+            uf.setAccessible(true);
+            var u = (sun.misc.Unsafe) uf.get(null);
+            var sl = u.allocateInstance(net.minecraft.server.level.ServerLevel.class);
+            var cc = u.allocateInstance(net.minecraft.server.level.ServerChunkCache.class);
+            var cm = u.allocateInstance(net.minecraft.server.level.ChunkMap.class);
+            var ctor = net.minecraft.world.level.chunk.status.WorldGenContext.class.getDeclaredConstructors()[0];
+            Object[] args = new Object[ctor.getParameterCount()];
+            args[0] = sl; args[1] = t.gen;
+            var ctx = ctor.newInstance(args);
+            var f = net.minecraft.server.level.ChunkMap.class.getDeclaredField("worldGenContext"); f.setAccessible(true); f.set(cm, ctx);
+            f = net.minecraft.server.level.ServerChunkCache.class.getDeclaredField("chunkMap"); f.setAccessible(true); f.set(cc, cm);
+            f = net.minecraft.server.level.ServerLevel.class.getDeclaredField("chunkSource"); f.setAccessible(true); f.set(sl, cc);
+            // a server shell with a template manager over the vanilla data (fossils)
+            var server = u.allocateInstance(net.minecraft.server.dedicated.DedicatedServer.class);
+            var storage = net.minecraft.world.level.storage.LevelStorageSource.createDefault(java.nio.file.Files.createTempDirectory("gendump")).createAccess("w");
+            var stm = new net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager(Validate.RM, storage,
+                net.minecraft.util.datafix.DataFixers.getDataFixer(), t.ra.lookupOrThrow(Registries.BLOCK));
+            f = net.minecraft.server.MinecraftServer.class.getDeclaredField("structureTemplateManager"); f.setAccessible(true); f.set(server, stm);
+            f = net.minecraft.server.level.ServerLevel.class.getDeclaredField("server"); f.setAccessible(true); f.set(sl, server);
+            fake = sl;
+            return sl;
+        }
+        Object fake;
 
         Object blockEntity(net.minecraft.core.BlockPos pos) {
             var chunk = chunk(pos.getX() >> 4, pos.getZ() >> 4);

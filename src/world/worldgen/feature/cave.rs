@@ -270,12 +270,12 @@ impl Multiface {
         replaceable(existing) || default(existing)
     }
 
-    fn can_spread_into(&self, l: &Region, source: P, at: P, face: Dir) -> bool {
+    pub fn can_spread_into(&self, l: &Region, source: P, at: P, face: Dir) -> bool {
         let e = l.get(at);
         self.can_be_replaced(l, source, at, face, e) && self.valid_for_placement(l, e, at, face)
     }
 
-    fn other_valid_source(&self, s: u16) -> bool {
+    pub fn other_valid_source(&self, s: u16) -> bool {
         self.sculk && block_of(s) != self.block
     }
 
@@ -289,6 +289,41 @@ impl Multiface {
         }
         let candidates = [(p, toward), (p.rel(toward), from), (p.rel(toward).rel(from), toward.opposite())];
         candidates.into_iter().find(|&(q, face)| self.can_spread_into(l, p, q, face))
+    }
+
+    /// `MultifaceSpreader.spreadAll`: spreads from every face toward every direction and
+    /// returns how many spreads happened. `same_only` limits it to the same position (the
+    /// sculk vein's same-space spreader).
+    pub fn spread_all(&self, l: &mut Region, s: u16, p: P, post: bool, same_only: bool) -> u32 {
+        let mut n = 0;
+        for from in Dir::ALL {
+            if !(self.other_valid_source(s) || has_face(s, from)) {
+                continue;
+            }
+            for toward in Dir::ALL {
+                if toward.axis() == from.axis() || !(self.other_valid_source(s) || has_face(s, from) && !has_face(s, toward)) {
+                    continue;
+                }
+                let target = if same_only {
+                    Some((p, toward)).filter(|&(q, face)| self.can_spread_into(l, p, q, face))
+                } else {
+                    let candidates = [(p, toward), (p.rel(toward), from), (p.rel(toward).rel(from), toward.opposite())];
+                    candidates.into_iter().find(|&(q, face)| self.can_spread_into(l, p, q, face))
+                };
+                if let Some((q, face)) = target {
+                    let old = l.get(q);
+                    if let Some(ns) = self.state_for_placement(l, old, q, face) {
+                        if post {
+                            l.mark_post(q);
+                        }
+                        if l.set(q, ns, 2) {
+                            n += 1;
+                        }
+                    }
+                }
+            }
+        }
+        n
     }
 
     /// `spreadFromFaceTowardRandomDirection`.

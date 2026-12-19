@@ -139,6 +139,8 @@ public class Validate {
         System.out.println("ok=" + ok + " bad=" + bad);
     }
 
+    static net.minecraft.server.packs.resources.ResourceManager RM;
+
     static RegistryAccess.Frozen fullRegistries() throws Exception {
         var repo = net.minecraft.server.packs.repository.ServerPacksSource.createVanillaTrustedRepository();
         var pack = new net.minecraft.server.WorldLoader.PackConfig(repo, net.minecraft.world.level.WorldDataConfiguration.DEFAULT, false, true);
@@ -146,7 +148,7 @@ public class Validate {
         java.util.concurrent.Executor ex = Runnable::run;
         return net.minecraft.server.WorldLoader.<Object, RegistryAccess.Frozen>load(init,
             ctx -> new net.minecraft.server.WorldLoader.DataLoadOutput<>(new Object(), ctx.datapackDimensions()),
-            (rm, res, layers, d) -> { res.updateComponentsAndStaticRegistryTags(); return layers.compositeAccess(); },
+            (rm, res, layers, d) -> { RM = rm; res.updateComponentsAndStaticRegistryTags(); return layers.compositeAccess(); },
             ex, ex).get();
     }
 
