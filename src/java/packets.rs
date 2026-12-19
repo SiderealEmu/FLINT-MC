@@ -47,6 +47,7 @@ pub mod cb {
     pub const LEVEL_CHUNK_WITH_LIGHT: i32 = 47;
     pub const LEVEL_EVENT: i32 = 48;
     pub const LOGIN: i32 = 51;
+    pub const MAP_ITEM_DATA: i32 = 53;
     pub const OPEN_SCREEN: i32 = 61;
     pub const PLACE_GHOST_RECIPE: i32 = 65;
     pub const PLAYER_ABILITIES: i32 = 66;

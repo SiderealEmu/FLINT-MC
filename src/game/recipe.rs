@@ -569,7 +569,23 @@ impl Recipes {
                 }
                 Some(out)
             }
-            Kind::MapExtending { .. } => None, // needs map data (maps are not implemented yet)
+            Kind::MapExtending { map, material, result } => {
+                // "###" / "#x#" / "###": paper around a filled map that can still zoom out.
+                if input.w != 3 || input.h != 3 || input.count != 9 {
+                    return None;
+                }
+                let centre = &input.items[4];
+                if !map.test(centre) || input.items.iter().enumerate().any(|(i, s)| i != 4 && !material.test(s)) {
+                    return None;
+                }
+                let id = centre.component("map_id").and_then(Tag::as_i64)?;
+                if super::map::scale_of(id as i32)? >= 4 {
+                    return None;
+                }
+                let mut out = transmute(result, centre, 0);
+                out.set_component("map_post_processing", Tag::Int(1));
+                Some(out)
+            }
             Kind::FireworkRocket { shell, fuel, star, result } => {
                 if input.count < 2 {
                     return None;

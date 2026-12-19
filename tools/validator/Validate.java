@@ -46,6 +46,36 @@ public class Validate {
         System.out.println("ok=" + ok + " bad=" + bad);
     }
 
+    /** Decodes saved maps (data/minecraft/maps: N.dat and last_id.dat) with vanilla codecs. */
+    static void checkMaps(RegistryAccess.Frozen ra, Path dir) throws Exception {
+        var ops = net.minecraft.resources.RegistryOps.create(net.minecraft.nbt.NbtOps.INSTANCE, ra);
+        int ok = 0, bad = 0;
+        List<Path> files = new ArrayList<>();
+        try (var st = Files.list(dir)) { st.sorted().forEach(files::add); }
+        for (Path f : files) {
+            String n = f.getFileName().toString();
+            var tag = net.minecraft.nbt.NbtIo.readCompressed(f, net.minecraft.nbt.NbtAccounter.unlimitedHeap());
+            var data = tag.getCompoundOrEmpty("data");
+            if (n.equals("last_id.dat")) {
+                var r = net.minecraft.world.level.saveddata.maps.MapIndex.CODEC.parse(ops, data);
+                if (r.isError()) { bad++; System.out.println("FAIL last_id: " + r.error().get().message()); }
+                else { ok++; System.out.println("last_id map=" + data.getIntOr("map", -99)); }
+                continue;
+            }
+            var r = net.minecraft.world.level.saveddata.maps.MapItemSavedData.CODEC.parse(ops, data);
+            if (r.isError()) { bad++; System.out.println("FAIL " + n + ": " + r.error().get().message()); continue; }
+            var m = r.getOrThrow();
+            int painted = 0;
+            for (byte b : m.colors) if (b != 0) painted++;
+            var banners = new ArrayList<String>();
+            for (var b : m.getBanners()) banners.add(b.pos().toShortString() + "/" + b.color().getSerializedName());
+            ok++;
+            System.out.println(n + " dimension=" + m.dimension.identifier() + " center=" + m.centerX + "," + m.centerZ + " scale=" + m.scale
+                + " locked=" + m.locked + " painted=" + painted + " banners=" + banners);
+        }
+        System.out.println("ok=" + ok + " bad=" + bad);
+    }
+
     /** Decodes every block entity's items and name in a region directory with vanilla codecs. */
     static void checkRegions(RegistryAccess.Frozen ra, Path dir) throws Exception {
         var ops = net.minecraft.resources.RegistryOps.create(net.minecraft.nbt.NbtOps.INSTANCE, ra);
@@ -126,6 +156,7 @@ public class Validate {
         RegistryAccess.Frozen ra = fullRegistries();
         if (args[0].equals("--player")) { checkPlayer(ra, Path.of(args[1])); return; }
         if (args[0].equals("--regions")) { checkRegions(ra, Path.of(args[1])); return; }
+        if (args[0].equals("--maps")) { checkMaps(ra, Path.of(args[1])); return; }
         ProtocolInfo<?> play = GameProtocols.CLIENTBOUND_TEMPLATE.bind(RegistryFriendlyByteBuf.decorator(ra));
         int ok = 0, bad = 0, skipped = 0;
         List<Path> files = new ArrayList<>();

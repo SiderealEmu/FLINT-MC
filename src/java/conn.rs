@@ -1402,6 +1402,45 @@ impl Play {
                     self.look(*id, look);
                 }
             }
+            Event::MapData(u) => {
+                // Vanilla `ClientboundMapItemDataPacket`.
+                self.c.send(cb::MAP_ITEM_DATA, |b| {
+                    b.var(u.id);
+                    b.push(u.scale);
+                    b.bool(u.locked);
+                    match &u.decorations {
+                        Some(list) => {
+                            b.bool(true);
+                            b.var(list.len() as i32);
+                            for d in list {
+                                b.var(d.ty as i32);
+                                b.push(d.x as u8);
+                                b.push(d.y as u8);
+                                b.push(d.rot & 15);
+                                match &d.name {
+                                    Some(n) => {
+                                        b.bool(true);
+                                        crate::nbt::write_network(n, b);
+                                    }
+                                    None => b.bool(false),
+                                }
+                            }
+                        }
+                        None => b.bool(false),
+                    }
+                    match &u.patch {
+                        Some(p) if p.w > 0 => {
+                            b.push(p.w);
+                            b.push(p.h);
+                            b.push(p.x);
+                            b.push(p.y);
+                            b.var(p.colors.len() as i32);
+                            b.extend_from_slice(&p.colors);
+                        }
+                        _ => b.push(0),
+                    }
+                });
+            }
             Event::Totem { id } => {
                 if *id == self.id || self.entities.contains_key(id) {
                     self.entity_event(*id, 35);

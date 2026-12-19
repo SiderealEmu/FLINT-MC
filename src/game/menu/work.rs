@@ -1,5 +1,5 @@
 //! Work blocks (vanilla `StonecutterMenu`, `SmithingMenu`, `GrindstoneMenu`, `AnvilMenu`,
-//! `EnchantmentMenu` and `LoomMenu`): what their input slots take, the result they show, what taking it uses
+//! `EnchantmentMenu`, `LoomMenu` and `CartographyTableMenu`): what their input slots take, the result they show, what taking it uses
 //! up, their buttons, and the Bedrock requests that do the same.
 
 use super::*;
@@ -24,6 +24,9 @@ pub enum Check {
     Pattern,
     /// Beacon: an item of the `beacon_payment_items` tag.
     Payment,
+    /// Cartography table: a filled map, then paper, an empty map or a glass pane.
+    Map,
+    MapExtra,
 }
 
 /// Something a screen action does outside the screen, carried out by the game loop.
@@ -108,6 +111,7 @@ pub fn result_slot(kind: MenuKind) -> Option<usize> {
         MenuKind::Smithing => Some(3),
         MenuKind::Grindstone | MenuKind::Anvil => Some(2),
         MenuKind::Loom => Some(3),
+        MenuKind::Cartography => Some(2),
         _ => None,
     }
 }
@@ -154,6 +158,8 @@ pub fn accepts(c: Check, s: &ItemStack) -> bool {
         Check::Dye => crate::data::items::tags().item("loom_dyes").is_some_and(|t| t.contains(s.id)) && banner::dye_of(s).is_some(),
         Check::Pattern => crate::data::items::tags().item("loom_patterns").is_some_and(|t| t.contains(s.id)) && !s.info().banner_patterns.is_empty(),
         Check::Payment => crate::data::items::tags().item("beacon_payment_items").is_some_and(|t| t.contains(s.id)),
+        Check::Map => s.component("map_id").is_some(),
+        Check::MapExtra => matches!(s.info().name, "paper" | "map" | "glass_pane"),
     }
 }
 
@@ -532,8 +538,37 @@ impl View<'_> {
                 w.offers = [o.costs[0], o.costs[1], o.costs[2], w.seed, o.clue[0], o.clue[1], o.clue[2], o.level[0], o.level[1], o.level[2]];
             }
             MenuKind::Loom => self.loom_changed(),
+            MenuKind::Cartography => self.cartography_changed(),
             _ => {}
         }
+    }
+
+    /// `CartographyTableMenu.slotsChanged` and `setupResultSlot`: zoom out with paper, lock
+    /// with a glass pane, copy with an empty map. A map with no saved data leaves the result
+    /// as it is.
+    fn cartography_changed(&mut self) {
+        let (map, extra) = (self.own(0), self.own(1));
+        if map.is_empty() || extra.is_empty() {
+            self.set_own(2, ItemStack::EMPTY);
+            return;
+        }
+        let Some((scale, locked)) = map.component("map_id").and_then(Tag::as_i64).and_then(|id| crate::game::map::info_of(id as i32)) else { return };
+        let extendable = crate::data::items::tags().item("extendable_maps").is_some_and(|t| t.contains(map.id));
+        let out = match extra.info().name {
+            "paper" if extendable && !locked && scale < 4 => {
+                let mut r = map.with_count(1);
+                r.set_component("map_post_processing", Tag::Int(1));
+                r
+            }
+            "glass_pane" if !locked => {
+                let mut r = map.with_count(1);
+                r.set_component("map_post_processing", Tag::Int(0));
+                r
+            }
+            "map" => map.with_count(2),
+            _ => ItemStack::EMPTY,
+        };
+        self.set_own(2, out);
     }
 
     /// The patterns a pattern slot holding `s` offers (`getSelectablePatterns`).
@@ -696,6 +731,19 @@ impl View<'_> {
                 }
                 self.work_changed();
                 self.fx.push(Fx::Sound("ui.loom.take_result", "block.loom.use"));
+            }
+            MenuKind::Cartography => {
+                for i in 0..2 {
+                    let mut s = self.own(i);
+                    s.shrink(1);
+                    self.set_own(i, s);
+                }
+                self.work_changed();
+                // At most once a tick, however many a shift-click takes.
+                let sound = Fx::Sound("ui.cartography_table.take_result", "block.cartography_table.use");
+                if !self.fx.contains(&sound) {
+                    self.fx.push(sound);
+                }
             }
             _ => {}
         }
@@ -900,6 +948,16 @@ impl View<'_> {
                 }
                 Ok(ItemStack::EMPTY)
             }
+            (MenuKind::Cartography, WorkReq::Cartography) => {
+                let mut out = self.own(2);
+                if out.is_empty() {
+                    return Err("the cartography table cannot make that");
+                }
+                self.set_own(2, ItemStack::EMPTY);
+                self.work_take();
+                self.crafted(&mut out);
+                Ok(out)
+            }
             _ => Err("not this screen's craft"),
         }
     }
@@ -919,6 +977,8 @@ pub enum WorkReq {
     Loom(String, u8),
     /// The beacon's effects (Java ids), paid with the payment slot's item.
     Beacon(Option<u8>, Option<u8>),
+    /// Taking the cartography table's result.
+    Cartography,
 }
 
 #[cfg(test)]

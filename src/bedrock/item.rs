@@ -65,6 +65,26 @@ pub fn ids(s: &ItemStack) -> (i16, u16, u32) {
             .and_then(|i| GOAT_HORNS.iter().position(|&x| x == strip(i)))
             .unwrap_or(0) as u16,
         "ominous_bottle" => s.component("ominous_bottle_amplifier").and_then(Tag::as_i64).unwrap_or(0).clamp(0, 4) as u16,
+        // Bedrock has one filled map item with a meta per explorer map (Geyser's table).
+        n if n.ends_with("_map") => match n {
+            "ocean_monument_map" => 3,
+            "woodland_mansion_map" => 4,
+            "buried_treasure_map" => 5,
+            "snowy_village_map" => 7,
+            "taiga_village_map" => 8,
+            "plains_village_map" => 9,
+            "savanna_village_map" => 10,
+            "desert_village_map" => 11,
+            "jungle_pyramid_map" => 12,
+            "swamp_hut_map" => 13,
+            "buried_trial_chambers_map" => 14,
+            "abandoned_camp_map" => 18,
+            "buried_ancient_city_map" => 23,
+            "buried_mineshaft_map" => 24,
+            "desert_pyramid_map" => 25,
+            "warm_ocean_ruins_map" => 26,
+            _ => info.bedrock_meta,
+        },
         _ => info.bedrock_meta,
     };
     let block = if info.bedrock_block && info.block != items::NONE {
@@ -81,7 +101,7 @@ fn shield_id() -> i16 {
 }
 
 /// Plain text of a Java text component (as saved: a string or a compound with text/extra).
-fn plain_text(t: &Tag, out: &mut String) {
+pub fn plain_text(t: &Tag, out: &mut String) {
     match t {
         Tag::String(s) => out.push_str(s),
         Tag::Compound(c) => {
@@ -149,6 +169,12 @@ fn user_nbt(s: &ItemStack) -> Option<Compound> {
             t => t.as_i64().unwrap_or(0),
         };
         c.insert("customColor", Tag::Int((0xff00_0000u32 | (rgb as u32 & 0xff_ffff)) as i32));
+    }
+    if let Some(id) = s.component("map_id").and_then(Tag::as_i64) {
+        // The client asks for the picture by this id (MapInfoRequest).
+        c.insert("map_uuid", Tag::Long(id));
+        c.insert("map_name_index", Tag::Int(id as i32));
+        c.insert("map_display_players", Tag::Byte(1));
     }
     if let Some(cost) = s.component("repair_cost").and_then(Tag::as_i64) {
         c.insert("RepairCost", Tag::Int(cost as i32));

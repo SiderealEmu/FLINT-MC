@@ -167,13 +167,20 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   result, slots switched off and on by clicking them, hoppers spreading items one per slot
   around switched-off slots, all saved in vanilla's format. Firing on a redstone pulse
   comes with redstone.
+- Maps (both editions): using an empty map draws the terrain around you as vanilla does
+  (colours, shading by height, water depth), with player markers on and off the map and
+  banner markers added by using a map on a banner. The cartography table copies, locks and
+  zooms out maps, and so do the crafting recipes (paper around a map, empty maps to copy).
+  Maps are saved in vanilla's format and its map id counter. Bedrock players get the
+  same maps as pixels. Item frames showing maps come with entities, explorer maps with
+  structures.
 - The default game mode is survival, on easy difficulty, with PvP on.
 
 ## Not in scope yet
 
 - Skins across editions: Java players' own skins are not yet shown to Bedrock players, nor
   Bedrock skins to Java players (Java only accepts skins signed by Mojang).
-- Being built, in this order: maps and the cartography table, vanilla terrain generation,
+- Being built, in this order: vanilla terrain generation,
   mobs and projectiles, redstone, fluids and crops, the Nether and the End, then the full command
   set with ops, bans and game rules. Chunks that do not exist on disk are generated as
   superflat for now.
@@ -295,6 +302,12 @@ compression_threshold = 256
   grid and switches surviving a restart, breaking) and `bcrafter.js` (9 checks through
   Bedrock's toggle_crafter_slot_request). Vanilla's codecs decoded all 427 recorded Java
   packets and read the saved crafters.
+- **Maps.** [`tools/map_bot.py`](tools/map_bot.py) (33 checks: making a map, terrain and
+  player marker, a banner marker, the cartography table's copy, lock and zoom and its refusals,
+  paper around a map and copying in a crafting table, everything surviving a restart) and
+  `bmap.js` (14 checks: map pixels, map_info_request, the cartography table through
+  Bedrock's optional craft). Vanilla's codecs decoded all 454 recorded Java packets and
+  read the saved maps and id counter (`Validate --maps`).
 - **Not yet checked: real game clients.** Testing with the official Java and Bedrock games
   is the next step.
 

@@ -1,0 +1,841 @@
+//! Maps, ported from vanilla 26.4.1 `MapItem` and `MapItemSavedData`.
+//!
+//! A filled map names its data by the `map_id` component. The data is a 128x128 picture
+//! of the area around its centre (each pixel covers 2^scale blocks a side) plus markers:
+//! the players carrying it, banners marked by using the map on them, and fixed markers
+//! from the item's `map_decorations`. Holding an unlocked map draws the terrain around the
+//! player, a sixteenth of the columns each tick. Every player carrying a map gets the
+//! changed part of the picture and the markers (Java `map_item_data`, Bedrock
+//! `ClientboundMapItemData`). Data lives in `world/data/minecraft/maps/<id>.dat` and the
+//! last id handed out in `maps/last_id.dat`, as vanilla keeps them.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use crate::data::blocks::{flag, registry};
+use crate::data::generated as ids;
+use crate::nbt::{Compound, Tag};
+use crate::world::{ChunkPos, World};
+
+pub const SIZE: usize = 128;
+
+/// Decoration types in registry order (`minecraft:map_decoration_type`), with whether they
+/// count towards the 256 tracked markers (vanilla `trackCount`).
+pub const DECORATIONS: [(&str, bool); 40] = [
+    ("player", true),
+    ("frame", true),
+    ("red_marker", true),
+    ("blue_marker", true),
+    ("target_x", false),
+    ("target_point", false),
+    ("player_off_map", true),
+    ("player_off_limits", true),
+    ("mansion", false),
+    ("monument", false),
+    ("banner_white", true),
+    ("banner_orange", true),
+    ("banner_magenta", true),
+    ("banner_light_blue", true),
+    ("banner_yellow", true),
+    ("banner_lime", true),
+    ("banner_pink", true),
+    ("banner_gray", true),
+    ("banner_light_gray", true),
+    ("banner_cyan", true),
+    ("banner_purple", true),
+    ("banner_blue", true),
+    ("banner_brown", true),
+    ("banner_green", true),
+    ("banner_red", true),
+    ("banner_black", true),
+    ("red_x", false),
+    ("village_desert", false),
+    ("village_plains", false),
+    ("village_savanna", false),
+    ("village_snowy", false),
+    ("village_taiga", false),
+    ("jungle_temple", false),
+    ("swamp_hut", false),
+    ("trial_chambers", false),
+    ("abandoned_camp", false),
+    ("ancient_city", false),
+    ("desert_pyramid", false),
+    ("mineshaft", false),
+    ("ocean_ruin_warm", false),
+];
+pub const PLAYER: u8 = 0;
+pub const PLAYER_OFF_MAP: u8 = 6;
+pub const PLAYER_OFF_LIMITS: u8 = 7;
+/// White banner; the other colours follow in dye order.
+pub const BANNER: u8 = 10;
+const TRACKED_LIMIT: i32 = 256;
+
+pub fn decoration_id(name: &str) -> Option<u8> {
+    let n = name.strip_prefix("minecraft:").unwrap_or(name);
+    DECORATIONS.iter().position(|(d, _)| *d == n).map(|i| i as u8)
+}
+
+// ------------------------------------------------------------------ colours
+
+struct Colors {
+    /// Per block state: map colour id, then the colour shown when the state holds a fluid.
+    states: &'static [u8],
+    base: [u32; 64],
+}
+
+fn colors() -> &'static Colors {
+    static C: OnceLock<Colors> = OnceLock::new();
+    C.get_or_init(|| {
+        static RAW: &[u8] = include_bytes!("../../assets/map_colors.bin");
+        let n = u32::from_le_bytes(RAW[..4].try_into().unwrap()) as usize;
+        let states = &RAW[4..4 + n * 2];
+        let rest = &RAW[4 + n * 2..];
+        let base = std::array::from_fn(|i| u32::from_le_bytes(rest[i * 4..i * 4 + 4].try_into().unwrap()));
+        Colors { states, base }
+    })
+}
+
+/// A block state's map colour id (vanilla `getMapColor`; 0 shows nothing).
+#[inline]
+pub fn color_of(state: u16) -> u8 {
+    colors().states.get(state as usize * 2).copied().unwrap_or(0)
+}
+
+/// The colour of a state that holds a fluid, as the map shows it (vanilla
+/// `getCorrectStateForFluidBlock`: the fluid unless the block's top is sturdy).
+#[inline]
+fn fluid_color_of(state: u16) -> u8 {
+    colors().states.get(state as usize * 2 + 1).copied().unwrap_or(0)
+}
+
+const WATER: u8 = 12;
+const BRIGHTNESS: [u32; 4] = [180, 220, 255, 135];
+const LOW: u8 = 0;
+const NORMAL: u8 = 1;
+const HIGH: u8 = 2;
+
+/// RGB of a packed map colour (colour id << 2 | brightness); None for "nothing here".
+pub fn rgb(packed: u8) -> Option<[u8; 3]> {
+    let id = (packed >> 2) as usize;
+    if id == 0 {
+        return None;
+    }
+    let col = colors().base[id];
+    let m = BRIGHTNESS[(packed & 3) as usize];
+    Some([((col >> 16 & 0xff) * m / 255) as u8, ((col >> 8 & 0xff) * m / 255) as u8, ((col & 0xff) * m / 255) as u8])
+}
+
+// ------------------------------------------------------------------ data
+
+/// A marker on a map (vanilla `MapDecoration`): its type, map position (-128..127, two
+/// steps per pixel) and rotation in sixteenths of a turn.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Deco {
+    pub ty: u8,
+    pub x: i8,
+    pub y: i8,
+    pub rot: u8,
+    pub name: Option<Tag>,
+}
+
+/// A banner marked on a map (vanilla `MapBanner`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Banner {
+    pub pos: [i32; 3],
+    pub color: u8,
+    pub name: Option<Tag>,
+}
+
+impl Banner {
+    fn key(&self) -> String {
+        format!("banner-{},{},{}", self.pos[0], self.pos[1], self.pos[2])
+    }
+}
+
+/// What one player carrying the map has not been sent yet (vanilla `HoldingPlayer`).
+pub struct Holder {
+    pub player: i32,
+    /// The marker key (vanilla: the player's plain name).
+    name: std::sync::Arc<str>,
+    dirty_data: bool,
+    min: (usize, usize),
+    max: (usize, usize),
+    dirty_decos: bool,
+    tick: u32,
+    /// Which sixteenth of the columns the next draw covers.
+    pub step: i32,
+}
+
+impl Holder {
+    fn new(player: i32, name: std::sync::Arc<str>) -> Self {
+        Holder { player, name, dirty_data: true, min: (0, 0), max: (127, 127), dirty_decos: true, tick: 0, step: 0 }
+    }
+
+    fn mark(&mut self, x: usize, y: usize) {
+        if self.dirty_data {
+            self.min = (self.min.0.min(x), self.min.1.min(y));
+            self.max = (self.max.0.max(x), self.max.1.max(y));
+        } else {
+            self.dirty_data = true;
+            self.min = (x, y);
+            self.max = (x, y);
+        }
+    }
+}
+
+/// A rectangle of the picture (vanilla `MapPatch`), colours row by row.
+#[derive(Clone, Debug)]
+pub struct Patch {
+    pub x: u8,
+    pub y: u8,
+    pub w: u8,
+    pub h: u8,
+    pub colors: Vec<u8>,
+}
+
+/// One `map_item_data` packet's worth of changes.
+#[derive(Clone, Debug)]
+pub struct Update {
+    pub id: i32,
+    pub scale: u8,
+    pub locked: bool,
+    pub decorations: Option<Vec<Deco>>,
+    pub patch: Option<Patch>,
+}
+
+pub struct MapData {
+    pub center: [i32; 2],
+    pub dimension: String,
+    pub scale: u8,
+    pub colors: Vec<u8>,
+    pub tracking: bool,
+    pub unlimited: bool,
+    pub locked: bool,
+    banners: Vec<Banner>,
+    /// Item frames holding the map (kept as saved; item frames come with entities).
+    frames: Vec<Tag>,
+    /// Keyed markers in the order they were added (vanilla's LinkedHashMap).
+    decorations: Vec<(String, Deco)>,
+    tracked: i32,
+    pub holders: Vec<Holder>,
+    /// Changed since it was last written to disk.
+    pub dirty: bool,
+}
+
+impl MapData {
+    /// Vanilla `createFresh`: centred on the grid cell (of the map's size) holding the spot.
+    pub fn fresh(x: f64, z: f64, scale: u8, tracking: bool, unlimited: bool, dimension: &str) -> MapData {
+        let size = 128 * (1i32 << scale);
+        let ax = ((x + 64.0) / size as f64).floor() as i32;
+        let az = ((z + 64.0) / size as f64).floor() as i32;
+        MapData {
+            center: [ax * size + size / 2 - 64, az * size + size / 2 - 64],
+            dimension: dimension.to_string(),
+            scale,
+            colors: vec![0; SIZE * SIZE],
+            tracking,
+            unlimited,
+            locked: false,
+            banners: Vec::new(),
+            frames: Vec::new(),
+            decorations: Vec::new(),
+            tracked: 0,
+            holders: Vec::new(),
+            dirty: true,
+        }
+    }
+
+    /// Vanilla `locked`: the same picture and markers, never drawn again.
+    pub fn locked_copy(&self) -> MapData {
+        let mut m = MapData::fresh(0.0, 0.0, self.scale, self.tracking, self.unlimited, &self.dimension);
+        m.center = self.center;
+        m.locked = true;
+        m.banners = self.banners.clone();
+        m.decorations = self.decorations.clone();
+        m.tracked = self.tracked;
+        m.colors.copy_from_slice(&self.colors);
+        m
+    }
+
+    /// Vanilla `scaled`: a blank map one step further out, centred on this one's area.
+    pub fn scaled(&self) -> MapData {
+        MapData::fresh(self.center[0] as f64, self.center[1] as f64, (self.scale + 1).min(4), self.tracking, self.unlimited, &self.dimension)
+    }
+
+    pub fn load(root: &Compound) -> Option<MapData> {
+        let c = root.compound("data")?;
+        let mut m = MapData::fresh(0.0, 0.0, c.int("scale").unwrap_or(0).clamp(0, 4) as u8, true, false, c.str("dimension").unwrap_or("minecraft:overworld"));
+        m.center = [c.int("xCenter")? as i32, c.int("zCenter")? as i32];
+        if let Some(colors) = c.byte_array("colors").filter(|b| b.len() == SIZE * SIZE) {
+            m.colors.copy_from_slice(colors);
+        }
+        let flag = |k: &str, d: bool| c.int(k).map_or(d, |v| v != 0);
+        m.tracking = flag("trackingPosition", true);
+        m.unlimited = flag("unlimitedTracking", false);
+        m.locked = flag("locked", false);
+        for b in c.list("banners").unwrap_or(&[]) {
+            let Some(b) = b.as_compound() else { continue };
+            let Some(Tag::IntArray(p)) = b.get("pos") else { continue };
+            if p.len() != 3 {
+                continue;
+            }
+            let color = b.str("color").and_then(super::banner::dye_id).unwrap_or(0);
+            let banner = Banner { pos: [p[0], p[1], p[2]], color, name: b.get("name").cloned() };
+            let (x, z) = (banner.pos[0] as f64, banner.pos[2] as f64);
+            m.add_decoration(BANNER + color, &banner.key(), x, z, 180.0, banner.name.clone(), None);
+            m.banners.push(banner);
+        }
+        for f in c.list("frames").unwrap_or(&[]) {
+            let Some(fc) = f.as_compound() else { continue };
+            if let (Some(Tag::IntArray(p)), Some(rot), Some(eid)) = (fc.get("pos"), fc.int("rotation"), fc.int("entity_id")) {
+                if p.len() == 3 {
+                    m.add_decoration(1, &format!("frame-{eid}"), p[0] as f64, p[2] as f64, rot as f64, None, None);
+                }
+            }
+            m.frames.push(f.clone());
+        }
+        m.dirty = false;
+        Some(m)
+    }
+
+    pub fn save(&self) -> Compound {
+        let mut c = Compound::new();
+        c.insert("dimension", Tag::String(self.dimension.clone()));
+        c.insert("xCenter", Tag::Int(self.center[0]));
+        c.insert("zCenter", Tag::Int(self.center[1]));
+        c.insert("scale", Tag::Byte(self.scale as i8));
+        c.insert("colors", Tag::ByteArray(self.colors.clone()));
+        c.insert("trackingPosition", Tag::Byte(self.tracking as i8));
+        c.insert("unlimitedTracking", Tag::Byte(self.unlimited as i8));
+        c.insert("locked", Tag::Byte(self.locked as i8));
+        let banners = self
+            .banners
+            .iter()
+            .map(|b| {
+                let mut bc = Compound::new();
+                bc.insert("pos", Tag::IntArray(b.pos.to_vec()));
+                bc.insert("color", Tag::String(super::banner::DYES[b.color as usize & 15].to_string()));
+                if let Some(n) = &b.name {
+                    bc.insert("name", n.clone());
+                }
+                Tag::Compound(bc)
+            })
+            .collect();
+        c.insert("banners", Tag::List(10, banners));
+        c.insert("frames", Tag::List(10, self.frames.clone()));
+        let mut root = Compound::new();
+        root.insert("data", Tag::Compound(c));
+        root.insert("DataVersion", Tag::Int(ids::DATA_VERSION));
+        root
+    }
+
+    pub fn has_decoration(&self, key: &str) -> bool {
+        self.decorations.iter().any(|(k, _)| k == key)
+    }
+
+    /// The player's sync state, added when they start carrying the map.
+    pub fn holder(&mut self, player: i32, name: &std::sync::Arc<str>) -> &mut Holder {
+        let i = match self.holders.iter().position(|h| h.player == player) {
+            Some(i) => i,
+            None => {
+                self.holders.push(Holder::new(player, name.clone()));
+                self.holders.len() - 1
+            }
+        };
+        &mut self.holders[i]
+    }
+
+    /// A player stopped carrying the map (or left): forget them and their marker.
+    pub fn drop_holder(&mut self, player: i32) {
+        if let Some(i) = self.holders.iter().position(|h| h.player == player) {
+            let h = self.holders.remove(i);
+            self.remove_decoration(&h.name);
+        }
+    }
+
+    pub fn update_color(&mut self, x: usize, y: usize, c: u8) -> bool {
+        if self.colors[x + y * SIZE] == c {
+            return false;
+        }
+        self.set_color(x, y, c);
+        true
+    }
+
+    pub fn set_color(&mut self, x: usize, y: usize, c: u8) {
+        self.colors[x + y * SIZE] = c;
+        self.dirty = true;
+        for h in &mut self.holders {
+            h.mark(x, y);
+        }
+    }
+
+    fn decorations_dirty(&mut self) {
+        for h in &mut self.holders {
+            h.dirty_decos = true;
+        }
+    }
+
+    pub fn remove_decoration(&mut self, key: &str) {
+        if let Some(i) = self.decorations.iter().position(|(k, _)| k == key) {
+            let (_, d) = self.decorations.remove(i);
+            if DECORATIONS[d.ty as usize].1 {
+                self.tracked -= 1;
+            }
+        }
+        self.decorations_dirty();
+    }
+
+    /// Vanilla `addDecoration`: place a marker for something at world (x, z) facing `yaw`,
+    /// or take it off if it is outside the map (players then get an off-map marker while
+    /// within 320 pixels). `game_time` turns markers in the Nether into a spinning compass.
+    pub fn add_decoration(&mut self, ty: u8, key: &str, x: f64, z: f64, yaw: f64, name: Option<Tag>, game_time: Option<u64>) {
+        let s = (1i32 << self.scale) as f32;
+        let dx = (x - self.center[0] as f64) as f32 / s;
+        let dz = (z - self.center[1] as f64) as f32 / s;
+        let inside = (-63.0..=63.0).contains(&dx) && (-63.0..=63.0).contains(&dz);
+        let ty = if ty == PLAYER && !inside {
+            if dx.abs() < 320.0 && dz.abs() < 320.0 {
+                PLAYER_OFF_MAP
+            } else if self.unlimited {
+                PLAYER_OFF_LIMITS
+            } else {
+                return self.remove_decoration(key);
+            }
+        } else if ty != PLAYER && !inside && !self.unlimited {
+            return self.remove_decoration(key);
+        } else {
+            ty
+        };
+        let rot = match game_time {
+            Some(t) if self.dimension == "minecraft:the_nether" => {
+                let s = (t / 10) as i32;
+                (s.wrapping_mul(s).wrapping_mul(34187121).wrapping_add(s.wrapping_mul(121)) >> 15 & 15) as u8
+            }
+            _ => {
+                let adjusted = if yaw < 0.0 { yaw - 8.0 } else { yaw + 8.0 };
+                ((adjusted * 16.0 / 360.0) as i32 as i8 as u8) & 15
+            }
+        };
+        let d = Deco { ty, x: clamp_coord(dx), y: clamp_coord(dz), rot, name };
+        let tracks = DECORATIONS[ty as usize].1;
+        match self.decorations.iter().position(|(k, _)| k == key) {
+            Some(i) => {
+                if self.decorations[i].1 == d {
+                    return;
+                }
+                if DECORATIONS[self.decorations[i].1.ty as usize].1 {
+                    self.tracked -= 1;
+                }
+                self.decorations[i].1 = d;
+            }
+            None => self.decorations.push((key.to_string(), d)),
+        }
+        if tracks {
+            self.tracked += 1;
+        }
+        self.decorations_dirty();
+    }
+
+    /// Vanilla `toggleBanner`: using the map on a banner marks it, or unmarks it if it was
+    /// marked. False when the banner is off the map or the map is full of markers.
+    pub fn toggle_banner(&mut self, banner: Banner) -> bool {
+        let (x, z) = (banner.pos[0] as f64 + 0.5, banner.pos[2] as f64 + 0.5);
+        let s = (1i32 << self.scale) as f64;
+        let (dx, dz) = ((x - self.center[0] as f64) / s, (z - self.center[1] as f64) / s);
+        if !((-63.0..=63.0).contains(&dx) && (-63.0..=63.0).contains(&dz)) {
+            return false;
+        }
+        if let Some(i) = self.banners.iter().position(|b| *b == banner) {
+            self.banners.remove(i);
+            self.remove_decoration(&banner.key());
+            self.dirty = true;
+            return true;
+        }
+        if self.tracked > TRACKED_LIMIT {
+            return false;
+        }
+        let key = banner.key();
+        // A changed banner at the same spot replaces the old one.
+        self.banners.retain(|b| b.pos != banner.pos);
+        self.add_decoration(BANNER + banner.color, &key, x, z, 180.0, banner.name.clone(), None);
+        self.banners.push(banner);
+        self.dirty = true;
+        true
+    }
+
+    /// Vanilla `checkBanners`: banners in this column that changed or went away come off.
+    fn check_banners(&mut self, x: i32, z: i32, world: &World) {
+        let gone: Vec<Banner> = self.banners.iter().filter(|b| b.pos[0] == x && b.pos[2] == z && banner_at(world, b.pos).as_ref() != Some(*b)).cloned().collect();
+        for b in gone {
+            self.banners.retain(|o| *o != b);
+            self.remove_decoration(&b.key());
+            self.dirty = true;
+        }
+    }
+
+    /// The next update for a player carrying the map (vanilla `nextUpdatePacket`): the
+    /// changed rectangle of the picture, and the markers at most every fifth call.
+    pub fn next_update(&mut self, id: i32, player: i32) -> Option<Update> {
+        let i = self.holders.iter().position(|h| h.player == player)?;
+        let h = &mut self.holders[i];
+        let patch = if h.dirty_data {
+            h.dirty_data = false;
+            let (x0, y0) = h.min;
+            let (w, hh) = (h.max.0 + 1 - x0, h.max.1 + 1 - y0);
+            let mut colors = vec![0u8; w * hh];
+            for y in 0..hh {
+                colors[y * w..(y + 1) * w].copy_from_slice(&self.colors[x0 + (y0 + y) * SIZE..x0 + w + (y0 + y) * SIZE]);
+            }
+            Some(Patch { x: x0 as u8, y: y0 as u8, w: w as u8, h: hh as u8, colors })
+        } else {
+            None
+        };
+        let decorations = if h.dirty_decos && {
+            let t = h.tick;
+            h.tick = h.tick.wrapping_add(1);
+            t % 5 == 0
+        } {
+            h.dirty_decos = false;
+            Some(self.decorations.iter().map(|(_, d)| d.clone()).collect())
+        } else {
+            None
+        };
+        if patch.is_none() && decorations.is_none() {
+            return None;
+        }
+        Some(Update { id, scale: self.scale, locked: self.locked, decorations, patch })
+    }
+
+    /// Everything, for a client that asks for the whole map (Bedrock `MapInfoRequest`).
+    pub fn full(&self, id: i32) -> Update {
+        Update {
+            id,
+            scale: self.scale,
+            locked: self.locked,
+            decorations: Some(self.decorations.iter().map(|(_, d)| d.clone()).collect()),
+            patch: Some(Patch { x: 0, y: 0, w: 128, h: 128, colors: self.colors.clone() }),
+        }
+    }
+
+    /// Vanilla `MapItem.update`: draw the terrain around a player holding the map, one
+    /// sixteenth of the columns per call (plus any column right after one that changed).
+    pub fn render(&mut self, world: &World, player: i32, name: &std::sync::Arc<str>, px: f64, pz: f64, has_ceiling: bool) {
+        let scale = 1i32 << self.scale;
+        let [cx, cz] = self.center;
+        let pix = (px - cx as f64).floor() as i32 / scale + 64;
+        let piy = (pz - cz as f64).floor() as i32 / scale + 64;
+        let mut radius = 128 / scale;
+        if has_ceiling {
+            radius /= 2;
+        }
+        let step = {
+            let h = self.holder(player, name);
+            h.step += 1;
+            h.step
+        };
+        let r = registry();
+        let check_banners = !self.banners.is_empty();
+        let mut consecutive = false;
+        for ix in (pix - radius + 1)..(pix + radius) {
+            if (ix & 15) != (step & 15) && !consecutive {
+                continue;
+            }
+            consecutive = false;
+            let mut prev_height = 0.0f64;
+            for iy in (piy - radius - 1)..(piy + radius) {
+                if !(ix >= 0 && iy >= -1 && ix < 128 && iy < 128) {
+                    continue;
+                }
+                let dist = (ix - pix) * (ix - pix) + (iy - piy) * (iy - piy);
+                let dither = dist > (radius - 2) * (radius - 2);
+                let ax = (cx / scale + ix - 64) * scale;
+                let az = (cz / scale + iy - 64) * scale;
+                let mut counts: [(u8, u32); 8] = [(0, 0); 8];
+                let mut kinds = 0usize;
+                let mut add = |c: u8, n: u32| {
+                    if let Some(e) = counts[..kinds].iter_mut().find(|e| e.0 == c) {
+                        e.1 += n;
+                    } else if kinds < counts.len() {
+                        counts[kinds] = (c, n);
+                        kinds += 1;
+                    }
+                };
+                let mut water_depth = 0i32;
+                let mut height = 0.0f64;
+                if has_ceiling {
+                    let mut noise = ax.wrapping_add(az.wrapping_mul(231871));
+                    noise = noise.wrapping_mul(noise).wrapping_mul(31287121).wrapping_add(noise.wrapping_mul(11));
+                    if (noise >> 20 & 1) == 0 {
+                        add(color_of(ids::DIRT), 10);
+                    } else {
+                        add(color_of(ids::STONE), 100);
+                    }
+                    height = 100.0;
+                } else {
+                    let (mut cols, mut depth) = ([0u8; 256], [0i32; 256]);
+                    let mut heights = [0i32; 256];
+                    let n = (scale * scale) as usize;
+                    world.read_chunk(ChunkPos::of_block(ax, az), |ch| {
+                        for k in 0..n {
+                            let (bx, bz) = (ax + (k as i32) / scale, az + (k as i32) % scale);
+                            let hm = ch.heightmaps[crate::world::chunk::HM_WORLD_SURFACE][((bz & 15) * 16 + (bx & 15)) as usize] as i32;
+                            // Vanilla: getHeight (the top non-air block) + 1, then down past
+                            // blocks that show nothing.
+                            let mut y = hm; // relative to the world bottom
+                            let mut state;
+                            if y <= 0 {
+                                state = ids::BEDROCK;
+                                y = 0;
+                            } else {
+                                loop {
+                                    y -= 1;
+                                    state = ch.get(bx & 15, y, bz & 15);
+                                    if color_of(state) != 0 || y <= 0 {
+                                        break;
+                                    }
+                                }
+                                if y > 0 && r.info(state).has(flag::HAS_FLUID) {
+                                    let mut solid = y - 1;
+                                    loop {
+                                        let below = ch.get(bx & 15, solid, bz & 15);
+                                        solid -= 1;
+                                        depth[k] += 1;
+                                        if !(solid > 0 && r.info(below).has(flag::HAS_FLUID)) {
+                                            break;
+                                        }
+                                    }
+                                    cols[k] = fluid_color_of(state);
+                                    heights[k] = y;
+                                    continue;
+                                }
+                            }
+                            cols[k] = color_of(state);
+                            heights[k] = y;
+                        }
+                    });
+                    for k in 0..n {
+                        if check_banners {
+                            self.check_banners(ax + (k as i32) / scale, az + (k as i32) % scale, world);
+                        }
+                        water_depth += depth[k];
+                        height += (heights[k] + crate::world::MIN_Y) as f64 / (scale * scale) as f64;
+                        add(cols[k], 1);
+                    }
+                }
+                water_depth /= scale * scale;
+                // The most common colour; ties go to the first seen.
+                let mut color = 0u8;
+                let mut best = 0u32;
+                for &(c, n) in &counts[..kinds] {
+                    if n > best {
+                        best = n;
+                        color = c;
+                    }
+                }
+                let checker = ((ix + iy) & 1) as f64;
+                let brightness = if color == WATER {
+                    let diff = water_depth as f64 * 0.1 + checker * 0.2;
+                    if diff < 0.5 {
+                        HIGH
+                    } else if diff > 0.9 {
+                        LOW
+                    } else {
+                        NORMAL
+                    }
+                } else {
+                    let diff = (height - prev_height) * 4.0 / (scale + 4) as f64 + (checker - 0.5) * 0.4;
+                    if diff > 0.6 {
+                        HIGH
+                    } else if diff < -0.6 {
+                        LOW
+                    } else {
+                        NORMAL
+                    }
+                };
+                prev_height = height;
+                if iy >= 0 && dist < radius * radius && (!dither || (ix + iy) & 1 != 0) {
+                    consecutive |= self.update_color(ix as usize, iy as usize, color << 2 | brightness);
+                }
+            }
+        }
+    }
+}
+
+fn clamp_coord(d: f32) -> i8 {
+    if d <= -63.0 {
+        -128
+    } else if d >= 63.0 {
+        127
+    } else {
+        (d * 2.0 + 0.5) as i32 as i8
+    }
+}
+
+/// The banner at a spot as a map would mark it (vanilla `MapBanner.fromWorld`).
+pub fn banner_at(world: &World, pos: [i32; 3]) -> Option<Banner> {
+    let state = world.get_block(pos[0], pos[1], pos[2]);
+    let color = super::banner::banner_color(registry().block_of(state).name)?;
+    let name = world.block_entity(pos[0], pos[1], pos[2]).and_then(|be| be.get("CustomName").cloned());
+    Some(Banner { pos, color, name })
+}
+
+// ------------------------------------------------------------------ storage
+
+/// Map scales by id, for recipes (which have no world): zooming out needs scale < 4.
+/// Map scale and locked flag by id, for recipes and the cartography table, which do not
+/// see the game loop's maps. Neither ever changes: zooming out or locking makes a new map.
+type InfoCache = (PathBuf, HashMap<i32, Option<(u8, bool)>>);
+static INFO: OnceLock<parking_lot::Mutex<InfoCache>> = OnceLock::new();
+
+fn info() -> &'static parking_lot::Mutex<InfoCache> {
+    INFO.get_or_init(|| parking_lot::Mutex::new((PathBuf::new(), HashMap::new())))
+}
+
+/// A map's scale and whether it is locked (None if there is no such map).
+pub fn info_of(id: i32) -> Option<(u8, bool)> {
+    let mut s = info().lock();
+    if let Some(v) = s.1.get(&id) {
+        return *v;
+    }
+    let v = if id >= 0 && !s.0.as_os_str().is_empty() {
+        super::player::read_file(&s.0.join(format!("{id}.dat")))
+            .and_then(|c| c.compound("data").map(|d| (d.int("scale").unwrap_or(0).clamp(0, 4) as u8, d.int("locked").unwrap_or(0) != 0)))
+    } else {
+        None
+    };
+    s.1.insert(id, v);
+    v
+}
+
+/// A map's scale (None if there is no such map).
+pub fn scale_of(id: i32) -> Option<u8> {
+    info_of(id).map(|(scale, _)| scale)
+}
+
+/// Every map the server has loaded, and the id counter.
+pub struct Maps {
+    dir: PathBuf,
+    loaded: HashMap<i32, Option<MapData>>,
+    last_id: Option<i32>,
+    last_id_dirty: bool,
+}
+
+impl Maps {
+    pub fn new(world_dir: &Path) -> Maps {
+        let dir = world_dir.join("data/minecraft/maps");
+        *info().lock() = (dir.clone(), HashMap::new());
+        Maps { dir, loaded: HashMap::new(), last_id: None, last_id_dirty: false }
+    }
+
+    fn path(&self, id: i32) -> PathBuf {
+        self.dir.join(format!("{id}.dat"))
+    }
+
+    /// The map with this id, loaded from disk the first time.
+    pub fn get(&mut self, id: i32) -> Option<&mut MapData> {
+        if !self.loaded.contains_key(&id) {
+            let m = if id >= 0 { super::player::read_file(&self.path(id)).and_then(|c| MapData::load(&c)) } else { None };
+            self.loaded.insert(id, m);
+        }
+        self.loaded.get_mut(&id).and_then(Option::as_mut)
+    }
+
+    /// Every map loaded so far.
+    pub fn loaded_mut(&mut self) -> impl Iterator<Item = &mut MapData> {
+        self.loaded.values_mut().filter_map(Option::as_mut)
+    }
+
+    /// Vanilla `getFreeMapId` then `setMapData`.
+    pub fn add(&mut self, data: MapData) -> i32 {
+        let last = *self.last_id.get_or_insert_with(|| {
+            super::player::read_file(&self.dir.join("last_id.dat")).and_then(|c| c.compound("data").and_then(|d| d.int("map"))).map_or(-1, |v| v as i32)
+        });
+        let id = last + 1;
+        self.last_id = Some(id);
+        self.last_id_dirty = true;
+        info().lock().1.insert(id, Some((data.scale, data.locked)));
+        self.loaded.insert(id, Some(data));
+        id
+    }
+
+    /// Vanilla `MapItem.onCraftedPostProcess`: a map taken from a cartography table or a
+    /// crafting grid with `map_post_processing` becomes a new, locked or zoomed-out map.
+    pub fn post_process(&mut self, stack: &mut crate::game::item::ItemStack) {
+        let Some(kind) = stack.component("map_post_processing").and_then(Tag::as_i64) else { return };
+        stack.remove_component("map_post_processing");
+        let Some(mid) = stack.component("map_id").and_then(Tag::as_i64) else { return };
+        let Some(data) = self.get(mid as i32) else { return };
+        let new = if kind == 0 { data.locked_copy() } else { data.scaled() };
+        let nid = self.add(new);
+        stack.set_component("map_id", Tag::Int(nid));
+    }
+
+    /// Write maps (and the counter) that changed.
+    pub fn save(&mut self) {
+        if self.last_id_dirty {
+            let mut d = Compound::new();
+            d.insert("map", Tag::Int(self.last_id.unwrap_or(-1)));
+            let mut root = Compound::new();
+            root.insert("data", Tag::Compound(d));
+            root.insert("DataVersion", Tag::Int(ids::DATA_VERSION));
+            match super::player::write_file(&self.dir.join("last_id.dat"), &root) {
+                Ok(()) => self.last_id_dirty = false,
+                Err(e) => log::warn!("could not save the map counter: {e}"),
+            }
+        }
+        let dir = self.dir.clone();
+        for (id, m) in self.loaded.iter_mut() {
+            let Some(m) = m else { continue };
+            if !m.dirty {
+                continue;
+            }
+            match super::player::write_file(&dir.join(format!("{id}.dat")), &m.save()) {
+                Ok(()) => m.dirty = false,
+                Err(e) => log::warn!("could not save map {id}: {e}"),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fresh_maps_snap_to_vanilla_grid() {
+        // Vanilla: scale-0 maps are centred on multiples of 128 (a map made at (10, 10) on
+        // (0, 0), at (100, -70) on (128, -128)); scale 2 at (-300, 700) on (-320, 704).
+        let m = MapData::fresh(10.0, 10.0, 0, true, false, "minecraft:overworld");
+        assert_eq!(m.center, [0, 0]);
+        assert_eq!(MapData::fresh(100.0, -70.0, 0, true, false, "minecraft:overworld").center, [128, -128]);
+        let m = MapData::fresh(-300.0, 700.0, 2, true, false, "minecraft:overworld");
+        assert_eq!(m.center, [-320, 704]);
+        assert_eq!(m.scaled().center, [-576, 448]);
+    }
+
+    #[test]
+    fn colours_and_markers() {
+        // Grass is colour 1 (127,178,56); LOW brightness scales by 180/255.
+        assert_eq!(rgb(1 << 2 | LOW), Some([89, 125, 39]));
+        assert_eq!(rgb(1 << 2 | HIGH), Some([127, 178, 56]));
+        assert_eq!(rgb(0), None);
+        let mut m = MapData::fresh(0.0, 0.0, 0, true, false, "minecraft:overworld");
+        m.holder(7, &"Steve".into());
+        m.add_decoration(PLAYER, "Steve", 20.0, -10.0, 90.0, None, None);
+        let d = &m.decorations[0].1;
+        assert_eq!((d.ty, d.x, d.y, d.rot), (PLAYER, 40, -19, 4));
+        m.add_decoration(PLAYER, "Steve", 200.0, 60.0, 90.0, None, None);
+        assert_eq!(m.decorations[0].1.ty, PLAYER_OFF_MAP);
+        m.add_decoration(PLAYER, "Steve", 10000.0, 60.0, 90.0, None, None);
+        assert!(!m.has_decoration("Steve"));
+        let u = m.next_update(3, 7).unwrap();
+        assert_eq!(u.patch.as_ref().map(|p| (p.w, p.h)), Some((128, 128)));
+        assert!(u.decorations.is_some());
+        assert!(m.next_update(3, 7).is_none());
+        m.set_color(5, 9, 7);
+        m.set_color(2, 11, 7);
+        let p = m.next_update(3, 7).unwrap().patch.unwrap();
+        assert_eq!((p.x, p.y, p.w, p.h), (2, 9, 4, 3));
+    }
+}

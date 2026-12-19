@@ -571,6 +571,12 @@ impl Conn {
             }
             (Stage::Playing, INTERACT) => self.interact(r).map_err(derr)?,
             (Stage::Spawning | Stage::Playing, CONTAINER_CLOSE) => self.container_close(r).map_err(derr)?,
+            (Stage::Playing, MAP_INFO_REQUEST) => {
+                // The pixels the client lists are only a checksum of what it has; it gets
+                // the whole map back.
+                let map = r.zz64().map_err(derr)?;
+                self.game.send(ToGame::MapRequest { id: self.id, map });
+            }
             (Stage::Playing, PLAYER_TOGGLE_CRAFTER_SLOT_REQUEST) => {
                 let pos = [r.i32_le().map_err(derr)?, r.i32_le().map_err(derr)?, r.i32_le().map_err(derr)?];
                 let slot = r.u8().map_err(derr)? as i32;
@@ -1117,6 +1123,7 @@ impl Conn {
             Event::Attributes { speed, .. } => self.speed_event(*speed),
             Event::Look { id, look } => self.look_event(*id, look.clone()),
             Event::Totem { id } => self.totem_event(*id),
+            Event::MapData(u) => self.map_event(u),
             Event::Teleported { .. } => {}
             Event::Teleport(pos) => {
                 self.pos = *pos;

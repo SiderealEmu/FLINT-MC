@@ -318,6 +318,13 @@ impl World {
         }
     }
 
+    /// Look at a whole chunk (loading it if needed) under one read lock.
+    pub fn read_chunk<R>(&self, pos: ChunkPos, f: impl FnOnce(&Chunk) -> R) -> R {
+        let live = self.live(pos);
+        let c = live.chunk.read();
+        f(&c)
+    }
+
     pub fn get_block(&self, x: i32, y: i32, z: i32) -> u16 {
         if !(MIN_Y..MIN_Y + HEIGHT).contains(&y) {
             return ids::AIR;

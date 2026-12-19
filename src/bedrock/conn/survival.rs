@@ -33,6 +33,7 @@ fn container_type(kind: MenuKind) -> u8 {
         MenuKind::Stonecutter => 29,
         MenuKind::Smithing => 33,
         MenuKind::Loom => 24,
+        MenuKind::Cartography => 30,
         MenuKind::Beacon => 13,
         MenuKind::Crafter => 36,
     }
@@ -48,6 +49,7 @@ fn work_ui(kind: MenuKind) -> &'static [(u8, u8)] {
         MenuKind::Anvil => &[(SLOT_ANVIL_INPUT, 1), (SLOT_ANVIL_MATERIAL, 2)],
         MenuKind::Enchanting => &[(SLOT_ENCHANTING_INPUT, 14), (SLOT_ENCHANTING_MATERIAL, 15)],
         MenuKind::Loom => &[(SLOT_LOOM_INPUT, 9), (SLOT_LOOM_DYE, 10), (SLOT_LOOM_MATERIAL, 11)],
+        MenuKind::Cartography => &[(SLOT_CARTOGRAPHY_INPUT, 12), (SLOT_CARTOGRAPHY_ADDITIONAL, 13)],
         MenuKind::Beacon => &[(SLOT_BEACON_PAYMENT, 27)],
         _ => &[],
     }
@@ -482,9 +484,18 @@ impl Conn {
                         }
                     }
                     let enchant = super::super::recipes::enchant_net_base();
+                    let multi = super::super::recipes::multi_of(net);
                     if screen == Some(MenuKind::Enchanting) && (enchant..enchant + 3).contains(&net) {
                         // One of the enchanting table's offers (see `enchant_options_event`).
                         actions.push(StackAction::Craft { recipe: (net - enchant) as u16, times: 1, auto: false });
+                    } else if let Some(k) = multi {
+                        // A built-in map recipe: the cartography table's result, or map
+                        // extending or cloning in a crafting grid.
+                        match (screen, super::super::recipes::multi_recipe(k)) {
+                            (Some(MenuKind::Cartography), _) => actions.push(StackAction::Work(WorkReq::Cartography)),
+                            (_, Some(recipe)) if id == 12 => actions.push(StackAction::Craft { recipe, times, auto: false }),
+                            _ => refuse = true,
+                        }
                     } else {
                         match super::super::recipes::recipe_of(net) {
                             Some(recipe) => actions.push(StackAction::Craft { recipe, times, auto: id == 13 }),
@@ -510,6 +521,9 @@ impl Conn {
                             anvil_name = Some((actions.len(), index));
                             actions.push(StackAction::Work(WorkReq::Anvil(None)));
                         }
+                        // Bedrock can also rename a map here; Java cannot, so the name is
+                        // ignored (and a rename alone has no result).
+                        Some(MenuKind::Cartography) => actions.push(StackAction::Work(WorkReq::Cartography)),
                         _ => refuse = true,
                     }
                 }
@@ -1305,4 +1319,114 @@ fn skip_actions(r: &mut Reader) -> DResult<()> {
         item::read_instance(r)?;
     }
     Ok(())
+}
+
+impl Conn {
+    /// A map's picture and markers (`ClientboundMapItemData`, 1.26.70 layout: optional
+    /// fields instead of update flags). Pixels are ABGR, as Geyser sends them; every marker
+    /// needs a tracked object for the client to draw it.
+    pub(super) fn map_event(&mut self, u: &crate::game::map::Update) {
+        self.send(CLIENTBOUND_MAP_ITEM_DATA, |b| {
+            b.zz64(u.id as i64);
+            b.u8(0); // overworld
+            b.bool(u.locked);
+            b.block_pos(0, 0, 0);
+            b.bool(true); // the maps this one is part of: itself
+            b.uvar(1);
+            b.zz64(u.id as i64);
+            b.bool(true);
+            b.u8(u.scale);
+            match &u.decorations {
+                Some(list) => {
+                    let shown: Vec<_> = list.iter().filter_map(|d| Some((d, bedrock_decoration(d.ty)?))).collect();
+                    b.bool(true);
+                    b.uvar(shown.len() as u32);
+                    for i in 0..shown.len() {
+                        b.i32_le(0); // an entity
+                        b.bool(true);
+                        b.zz64(i as i64);
+                        b.bool(false);
+                    }
+                    b.bool(true);
+                    b.uvar(shown.len() as u32);
+                    for (d, (ty, color)) in shown {
+                        b.u8(ty);
+                        b.u8(d.rot & 15);
+                        b.u8(d.x as u8);
+                        b.u8(d.y as u8);
+                        let mut label = String::new();
+                        if let Some(n) = &d.name {
+                            crate::bedrock::item::plain_text(n, &mut label);
+                        }
+                        b.str(&label);
+                        b.i32_le(color as i32);
+                    }
+                }
+                None => {
+                    b.bool(false);
+                    b.bool(false);
+                }
+            }
+            match &u.patch {
+                Some(p) => {
+                    for v in [p.w as i32, p.h as i32, p.x as i32, p.y as i32] {
+                        b.bool(true);
+                        b.zz32(v);
+                    }
+                    b.bool(true);
+                    b.uvar(p.colors.len() as u32);
+                    for &c in &p.colors {
+                        let abgr = match crate::game::map::rgb(c) {
+                            Some([r, g, bl]) => 0xff00_0000u32 | (bl as u32) << 16 | (g as u32) << 8 | r as u32,
+                            None => 0,
+                        };
+                        b.u32_le(abgr);
+                    }
+                }
+                None => {
+                    for _ in 0..5 {
+                        b.bool(false);
+                    }
+                }
+            }
+        });
+    }
+}
+
+/// Bedrock's marker image and tint for a Java decoration type (Geyser's
+/// map_decorations.json); banners are one tinted image.
+fn bedrock_decoration(ty: u8) -> Option<(u8, u32)> {
+    const BANNER_TINT: [u32; 16] = [
+        0xffffffff, 0xfff9801d, 0xffc74ebd, 0xff3ab3da, 0xfffed83d, 0xff80c71f, 0xfff38baa, 0xff474f52, 0xff9d9d97, 0xff169c9c, 0xff8932b8, 0xff3c44aa, 0xff835432,
+        0xff5e7c16, 0xffb02e26, 0xff1d1d21,
+    ];
+    let name = crate::game::map::DECORATIONS.get(ty as usize)?.0;
+    Some(match name {
+        "player" => (0, 0xffffffff),
+        "frame" => (7, 0xffffffff),
+        "red_marker" => (2, 0xffffffff),
+        "blue_marker" => (3, 0xffffffff),
+        "target_x" => (4, 0xff000000),
+        "target_point" => (5, 0xffffffff),
+        "player_off_map" => (6, 0xffffffff),
+        "player_off_limits" => (13, 0xffffffff),
+        "mansion" => (14, 0xffffffff),
+        "monument" => (15, 0xffffffff),
+        "red_x" => (4, 0xffffffff),
+        "village_desert" => (17, 0xffffffff),
+        "village_plains" => (18, 0xffffffff),
+        "village_savanna" => (19, 0xffffffff),
+        "village_snowy" => (20, 0xffffffff),
+        "village_taiga" => (21, 0xffffffff),
+        "jungle_temple" => (22, 0xffffffff),
+        "swamp_hut" => (23, 0xffffffff),
+        "trial_chambers" => (24, 0xffffffff),
+        "abandoned_camp" => (25, 0xffffffff),
+        "ancient_city" => (26, 0xffffffff),
+        "mineshaft" => (27, 0xffffffff),
+        "desert_pyramid" => (28, 0xffffffff),
+        "ocean_ruin_warm" => (29, 0xffffffff),
+        b if b.starts_with("banner_") => (13, BANNER_TINT[(ty - crate::game::map::BANNER) as usize & 15]),
+        _ => return None,
+    })
 }

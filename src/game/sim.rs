@@ -21,6 +21,7 @@ mod beacon;
 mod campfire;
 mod effects;
 mod hopper;
+mod maps;
 mod work;
 
 /// Server rules that affect gameplay.
@@ -106,11 +107,13 @@ struct Sim {
     hopper_used: HashMap<[i32; 3], u64>,
     /// Dropped items by the block they are in, and the tick that was worked out on.
     item_index: (u64, HashMap<[i32; 3], Vec<i32>>),
+    /// Map data loaded so far.
+    maps: super::map::Maps,
 }
 
 pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, world: Arc<World>, online: Arc<AtomicUsize>, settings: Settings) {
     let view = settings.view_distance;
-    let mut sim = Sim { world: world.clone(), s: settings, players: HashMap::new(), entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()) };
+    let mut sim = Sim { world: world.clone(), s: settings, players: HashMap::new(), entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps: super::map::Maps::new(&world.dir) };
     let mut tick = tokio::time::interval(Duration::from_millis(50));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     // Keeps the chunks around players loaded (everything else unloads when idle).
@@ -377,6 +380,7 @@ impl Sim {
         let creative = p.gamemode == 1;
         p.menu.work.xp_level = p.xp_level;
         let mut view = menu::View::new(&mut p.inv, &mut buf, &mut p.menu, creative);
+        view.maps = Some(&mut self.maps);
         let r = f(&mut view);
         let fx = std::mem::take(&mut view.fx);
         let sources = std::mem::take(&mut p.menu.sources);
@@ -542,6 +546,7 @@ impl Sim {
                     self.online.store(self.players.len(), Ordering::Relaxed);
                     log::info!("{} left; {} online", p.snap.name, self.players.len());
                     self.save_player(&p);
+                    self.maps_forget(id);
                     self.broadcast(Event::PlayerLeft { id, uuid: p.snap.uuid });
                     self.broadcast(Event::Chat(format!("§e{} left the game", p.snap.name).into()));
                 }
@@ -635,13 +640,20 @@ impl Sim {
                                 let slots: Vec<(inventory::ReqSlot, ItemStack)> = changed
                                     .into_iter()
                                     .map(|s| match s {
+                                        // A response names a slot's item but not its data: a
+                                        // filled map (a new one after locking or zooming out)
+                                        // also gets a slot update, so the client learns its id.
                                         inventory::ReqSlot::Slot(i) => {
-                                            v.inv.dirty &= !(1u64 << i);
+                                            if v.inv.slots[i as usize].component("map_id").is_none() {
+                                                v.inv.dirty &= !(1u64 << i);
+                                            }
                                             (s, v.inv.slots[i as usize].clone())
                                         }
                                         inventory::ReqSlot::Menu(i) => (s, v.menu.mark_sent(i as usize, v.cont, v.inv)),
                                         _ => {
-                                            v.inv.cursor_dirty = false;
+                                            if v.inv.cursor.component("map_id").is_none() {
+                                                v.inv.cursor_dirty = false;
+                                            }
                                             (s, v.inv.cursor.clone())
                                         }
                                     })
@@ -703,6 +715,7 @@ impl Sim {
                     }
                 }
             }
+            ToGame::MapRequest { id, map } => self.map_request(id, map),
             ToGame::SetBeacon { id, primary, secondary } => {
                 let Some(p) = self.players.get(&id) else { return };
                 if p.dead || p.menu.kind != MenuKind::Beacon {
@@ -913,11 +926,15 @@ impl Sim {
         let ids: Vec<i32> = self.players.keys().copied().collect();
         for id in ids {
             self.tick_player(id);
+            self.tick_maps(id);
             self.campfire_burns(id);
         }
         self.tick_entities();
         self.refresh_tickers();
         self.tick_machines();
+        if self.tick % 6000 == 0 {
+            self.save_maps();
+        }
         self.release_idle_containers();
         if self.tick % 5 == 0 {
             self.check_screens();
@@ -1616,6 +1633,10 @@ impl Sim {
         if stack.is_empty() {
             return;
         }
+        if self.map_on_banner(&stack, [x, y, z], clicked) {
+            self.broadcast(Event::Swing { id });
+            return;
+        }
         let Some(p) = self.players.get_mut(&id) else { return };
         let info = stack.info();
         if p.gamemode == 2 {
@@ -1690,6 +1711,9 @@ impl Sim {
         }
         let info = stack.info();
         let item = stack.id;
+        if info.name == "map" {
+            return self.use_empty_map(id, hand);
+        }
         if info.consume_ticks > 0 {
             if let Some(f) = &info.food {
                 if !(f.always || p.food < 20 || p.gamemode == 1) {
@@ -2341,6 +2365,7 @@ impl Sim {
     }
 
     fn save_all_blocking(&mut self) {
+        self.save_maps();
         let live: Vec<[i32; 3]> = self.containers.keys().copied().collect();
         for pos in live {
             self.store_container(pos, false);

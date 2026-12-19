@@ -132,7 +132,12 @@ impl ItemStack {
         c.insert("id", Tag::String(format!("minecraft:{}", self.info().name)));
         c.insert("count", Tag::Int(self.count as i32));
         if let Some(comp) = &self.components {
-            c.insert("components", Tag::Compound((**comp).clone()));
+            let mut comp = (**comp).clone();
+            // Only lives on screens (vanilla does not save it).
+            comp.remove("minecraft:map_post_processing");
+            if !comp.0.is_empty() {
+                c.insert("components", Tag::Compound(comp));
+            }
         }
         c
     }
@@ -438,6 +443,11 @@ fn encode_component(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
             b.var(v.as_i64().unwrap_or(0).clamp(0, i32::MAX as i64) as i32);
             true
         }
+        // A map's id, and what taking it from a cartography table will do (0 lock, 1 zoom out).
+        "map_id" | "map_post_processing" => {
+            b.var(v.as_i64().unwrap_or(0) as i32);
+            true
+        }
         "unbreakable" | "glider" | "creative_slot_lock" | "intangible_projectile" => true,
         "enchantment_glint_override" => {
             b.bool(v.as_i64().unwrap_or(0) != 0);
@@ -538,7 +548,8 @@ fn encode_component(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
 
 fn decode_component(name: &str, r: &mut Reader) -> DResult<Tag> {
     Ok(match name {
-        "damage" | "max_damage" | "max_stack_size" | "repair_cost" => Tag::Int(r.var()?),
+        "damage" | "max_damage" | "max_stack_size" | "repair_cost" | "map_id" => Tag::Int(r.var()?),
+        "map_post_processing" => Tag::Int(r.var()?.clamp(0, 1)),
         "unbreakable" | "glider" | "creative_slot_lock" | "intangible_projectile" => Tag::Compound(Compound::new()),
         "enchantment_glint_override" => Tag::Byte(r.bool()? as i8),
         "custom_name" | "item_name" | "custom_data" => read_nbt(r)?,

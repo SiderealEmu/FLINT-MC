@@ -18,6 +18,7 @@ pub mod inventory;
 pub mod item;
 pub mod loot;
 pub mod machine;
+pub mod map;
 pub mod menu;
 pub mod physics;
 mod place;
@@ -222,6 +223,8 @@ pub enum Event {
     Experience { progress: f32, level: i32, total: i32 },
     /// Eating or drinking finished.
     UseFinished,
+    /// Changes to a map the player carries (picture rectangle and/or markers).
+    MapData(Arc<map::Update>),
 }
 
 pub type EventTx = mpsc::UnboundedSender<Arc<Event>>;
@@ -270,6 +273,8 @@ pub enum ToGame {
     Rename { id: i32, name: String },
     /// A crafter grid slot switched on or off: Java names the screen, Bedrock the block.
     CrafterSlot { id: i32, window: Option<u8>, pos: Option<[i32; 3]>, slot: i32, enabled: bool },
+    /// Bedrock `MapInfoRequest`: the client wants the whole picture of a map.
+    MapRequest { id: i32, map: i64 },
     /// Java `set_beacon`: the effects chosen in an open beacon screen (registry ids).
     SetBeacon { id: i32, primary: Option<u8>, secondary: Option<u8> },
     /// Recipe book click: fill the open screen's grid for this recipe-book entry.

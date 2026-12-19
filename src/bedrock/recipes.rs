@@ -36,6 +36,40 @@ pub fn enchant_net_base() -> u32 {
     table().net.len() as u32 + 1
 }
 
+/// The client's built-in ("multi") recipes Flint turns on, in network id order after the
+/// enchanting offers: Geyser's `CARTOGRAPHY_RECIPES` (the cartography table shows nothing
+/// without them), which the crafting grid also uses for map extending and cloning.
+const MULTI: [&str; 4] = [
+    "8b36268c-1829-483c-a0f1-993b7156a8f2", // map extending
+    "442d85ed-8272-4543-a6f1-418f90ded05d", // map cloning
+    "98c84b38-1085-46bd-b1ce-dd38c159e6cc", // map upgrading
+    "602234e4-cac1-4353-8bb7-b1ebff70024b", // map locking
+];
+
+/// A built-in recipe by network id: its index in `MULTI`.
+pub fn multi_of(net_id: u32) -> Option<usize> {
+    let k = net_id.checked_sub(enchant_net_base() + 3)? as usize;
+    (k < MULTI.len()).then_some(k)
+}
+
+/// The Java recipe a built-in grid recipe stands for (map extending and cloning).
+pub fn multi_recipe(k: usize) -> Option<u16> {
+    let key = match k {
+        0 => "minecraft:map_extending",
+        1 => "minecraft:map_cloning",
+        _ => return None,
+    };
+    recipes().list.iter().position(|r| r.key == key).map(|i| i as u16)
+}
+
+/// A UUID as Bedrock writes it: each half little-endian.
+fn write_uuid(b: &mut Vec<u8>, s: &str) {
+    let hex: String = s.chars().filter(|c| *c != '-').collect();
+    let bytes: Vec<u8> = (0..16).map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap_or(0)).collect();
+    b.extend(bytes[..8].iter().rev());
+    b.extend(bytes[8..].iter().rev());
+}
+
 pub fn table() -> &'static Table {
     static T: OnceLock<Table> = OnceLock::new();
     T.get_or_init(build)
@@ -375,7 +409,12 @@ fn build() -> Table {
     p.extend_from_slice(&shaped);
     p.uvar(n_shapeless);
     p.extend_from_slice(&shapeless);
-    p.uvar(0); // multi
+    p.uvar(MULTI.len() as u32);
+    for (k, u) in MULTI.iter().enumerate() {
+        write_uuid(&mut p, u);
+        // After the recipes' ids and the enchanting table's three.
+        p.uvar(bld.net.len() as u32 + 4 + k as u32);
+    }
     p.uvar(0); // shulker box (user data shapeless)
     p.uvar(0); // shapeless chemistry
     p.uvar(0); // shaped chemistry

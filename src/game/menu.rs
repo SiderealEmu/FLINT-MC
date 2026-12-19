@@ -84,6 +84,8 @@ pub enum MenuKind {
     Anvil,
     Enchanting,
     Loom,
+    /// Cartography table: map, paper/map/glass pane, result.
+    Cartography,
     Beacon,
     /// Crafter: its nine grid slots, the player's, then the result preview (slot 45).
     Crafter,
@@ -121,6 +123,7 @@ pub fn screen_of(block: &str) -> Option<MenuKind> {
         "anvil" | "chipped_anvil" | "damaged_anvil" => MenuKind::Anvil,
         "enchanting_table" => MenuKind::Enchanting,
         "loom" => MenuKind::Loom,
+        "cartography_table" => MenuKind::Cartography,
         "beacon" => MenuKind::Beacon,
         "crafter" => MenuKind::Crafter,
         _ => return None,
@@ -148,6 +151,7 @@ impl MenuKind {
             MenuKind::Anvil => 9,
             MenuKind::Enchanting => 14,
             MenuKind::Loom => 19,
+            MenuKind::Cartography => 24,
             MenuKind::Beacon => 10,
             MenuKind::Crafter => 7,
         })
@@ -164,7 +168,7 @@ impl MenuKind {
             MenuKind::Hopper | MenuKind::BrewingStand => 5,
             MenuKind::Furnace | MenuKind::BlastFurnace | MenuKind::Smoker => 3,
             MenuKind::Stonecutter | MenuKind::Enchanting => 2,
-            MenuKind::Grindstone | MenuKind::Anvil => 3,
+            MenuKind::Grindstone | MenuKind::Anvil | MenuKind::Cartography => 3,
             MenuKind::Smithing | MenuKind::Loom => 4,
             MenuKind::Beacon => 1,
         }
@@ -172,7 +176,7 @@ impl MenuKind {
 
     /// Work blocks: screens whose slots belong to the screen, not to a block inventory.
     pub fn is_work(self) -> bool {
-        matches!(self, MenuKind::Stonecutter | MenuKind::Smithing | MenuKind::Grindstone | MenuKind::Anvil | MenuKind::Enchanting | MenuKind::Loom | MenuKind::Beacon)
+        matches!(self, MenuKind::Stonecutter | MenuKind::Smithing | MenuKind::Grindstone | MenuKind::Anvil | MenuKind::Enchanting | MenuKind::Loom | MenuKind::Cartography | MenuKind::Beacon)
     }
 
     /// How many data slots the Java client's menu has: a value past them would crash it, so
@@ -246,6 +250,7 @@ impl MenuKind {
             MenuKind::Anvil => "container.repair",
             MenuKind::Enchanting => "container.enchant",
             MenuKind::Loom => "container.loom",
+            MenuKind::Cartography => "container.cartography_table",
             MenuKind::Beacon => "container.beacon",
             MenuKind::Crafter => "container.crafter",
         }
@@ -349,6 +354,8 @@ impl Menu {
             (MenuKind::Loom, 0) => Rule::In(Check::Banner),
             (MenuKind::Loom, 1) => Rule::In(Check::Dye),
             (MenuKind::Loom, _) => Rule::In(Check::Pattern),
+            (MenuKind::Cartography, 0) => Rule::In(Check::Map),
+            (MenuKind::Cartography, _) => Rule::In(Check::MapExtra),
             (MenuKind::Beacon, _) => Rule::In(Check::Payment),
             _ => Rule::Any,
         };
@@ -532,11 +539,13 @@ pub struct View<'a> {
     pub creative: bool,
     /// What the clicks did outside the screen (a furnace's output taken, levels spent...).
     pub fx: Vec<Fx>,
+    /// The world's maps, for results that make new ones (a locked or zoomed-out map).
+    pub maps: Option<&'a mut super::map::Maps>,
 }
 
 impl<'a> View<'a> {
     pub fn new(inv: &'a mut Inventory, cont: &'a mut [ItemStack], menu: &'a mut Menu, creative: bool) -> View<'a> {
-        View { inv, cont, menu, creative, fx: Vec::new() }
+        View { inv, cont, menu, creative, fx: Vec::new(), maps: None }
     }
 }
 
@@ -661,8 +670,20 @@ impl View<'_> {
         if !allow_modification && max < cur.count {
             return None;
         }
-        let out = self.remove(i, amount.min(max));
+        let mut out = self.remove(i, amount.min(max));
+        if matches!(self.rule(i), Rule::CraftResult | Rule::Out) {
+            self.crafted(&mut out);
+        }
         if out.is_empty() { None } else { Some(out) }
+    }
+
+    /// `Item.onCraftedBy`: a map result with `map_post_processing` becomes a new map.
+    pub(super) fn crafted(&mut self, s: &mut ItemStack) {
+        if s.component("map_post_processing").is_some() {
+            if let Some(maps) = self.maps.as_deref_mut() {
+                maps.post_process(s);
+            }
+        }
     }
 
     /// `Slot.onTake`: a crafting result uses up the grid.
@@ -878,6 +899,20 @@ impl View<'_> {
                 };
                 (v, None)
             }
+            // CartographyTableMenu.quickMoveStack: maps to the first slot, paper, empty maps
+            // and glass panes to the second.
+            MenuKind::Cartography => (
+                match i {
+                    2 => vec![(3, 39, true)],
+                    0 | 1 => vec![(3, 39, false)],
+                    _ if work::accepts(Check::Map, stack) => vec![(0, 1, false)],
+                    _ if work::accepts(Check::MapExtra, stack) => vec![(1, 2, false)],
+                    3..=29 => vec![(30, 39, false)],
+                    30..=38 => vec![(3, 30, false)],
+                    _ => vec![],
+                },
+                None,
+            ),
             // BeaconMenu.quickMoveStack: one payment item into the empty payment slot.
             MenuKind::Beacon => (
                 match i {
@@ -956,6 +991,7 @@ impl View<'_> {
             // until `on_take`.
             let at = self.menu.slots[i].at;
             self.put(at, ItemStack::EMPTY);
+            self.crafted(&mut stack);
         }
         let mut moved = false;
         let mut stop = false;
@@ -969,8 +1005,9 @@ impl View<'_> {
         }
         if !moved {
             if is_result {
+                // Vanilla leaves the (already post-processed) result in its slot.
                 let at = self.menu.slots[i].at;
-                self.put(at, clicked);
+                self.put(at, stack);
             }
             return ItemStack::EMPTY;
         }
@@ -1073,6 +1110,10 @@ impl View<'_> {
                 }
                 if source.is_empty() {
                     if self.may_pickup(i) {
+                        let mut target = target;
+                        if matches!(self.rule(i), Rule::CraftResult | Rule::Out) {
+                            self.crafted(&mut target);
+                        }
                         self.inv.set(src_slot, target);
                         let t = self.remove(i, 99);
                         let _ = t;
@@ -1152,9 +1193,9 @@ impl View<'_> {
                             break;
                         }
                         let s = self.get(t);
-                        // `canTakeItemForPickAll`: never from a crafting, stonecutter or smithing
-                        // result.
-                        let result = self.rule(t) == Rule::CraftResult || (self.rule(t) == Rule::Out && matches!(self.menu.kind, MenuKind::Stonecutter | MenuKind::Smithing));
+                        // `canTakeItemForPickAll`: never from a crafting, stonecutter, smithing or
+                        // cartography result.
+                        let result = self.rule(t) == Rule::CraftResult || (self.rule(t) == Rule::Out && matches!(self.menu.kind, MenuKind::Stonecutter | MenuKind::Smithing | MenuKind::Cartography));
                         if s.is_empty() || !s.stacks_with(&carried) || !self.may_pickup(t) || result {
                             continue;
                         }
@@ -1678,6 +1719,7 @@ impl View<'_> {
                             return Err("too many crafts");
                         }
                         created = out.with_count(total as u8);
+                        v.crafted(&mut created);
                         craft = Some(Craft { recipe, times, auto, grid, items, consumed: Vec::new() });
                     }
                     StackAction::Consume { count, from } => {
