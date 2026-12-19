@@ -17,6 +17,10 @@ pub(super) struct Mobs {
     pub list: BTreeMap<i32, Box<Mob>>,
     /// The mobs each player has been shown.
     pub seen: HashMap<i32, HashSet<i32>>,
+    /// How far pistons moved each entity this game tick on each axis (vanilla
+    /// `Entity.pistonDeltas`), and that tick.
+    piston: HashMap<i32, [f64; 3]>,
+    piston_tick: u64,
 }
 
 /// The world state a mob tick reads, worked out once per tick.
@@ -529,6 +533,102 @@ impl Sim {
         }
         if !updates.is_empty() {
             self.broadcast(Event::MobUpdates(updates));
+        }
+    }
+}
+
+/// Moving entities for pistons, slime and honey blocks (called by `pistons`). Players are not
+/// included: clients move their own player when a piston pushes it, as vanilla clients do.
+impl Sim {
+    /// Ids and boxes of the items, experience orbs and mobs whose box touches `area`.
+    #[allow(dead_code)] // the redstone thread's pistons call it
+    pub(super) fn entities_in_box(&self, area: &Aabb) -> Vec<(i32, Aabb)> {
+        let mut out = Vec::new();
+        for (&id, e) in &self.entities {
+            let s = e.size();
+            let b = Aabb::at(e.pos, s, s);
+            if b.intersects(area) {
+                out.push((id, b));
+            }
+        }
+        for (&id, m) in &self.mobs.list {
+            if m.removed || m.t.name == "marker" || m.t.name == "area_effect_cloud" {
+                continue;
+            }
+            let b = m.bb();
+            if b.intersects(area) {
+                out.push((id, b));
+            }
+        }
+        out
+    }
+
+    /// Vanilla `Entity.move(MoverType.PISTON, d)`: at most 0.51 blocks per axis per game
+    /// tick in all (`limitPistonMovement`, one axis per call), then a normal move that
+    /// collides with blocks.
+    #[allow(dead_code)]
+    pub(super) fn piston_move_entity(&mut self, id: i32, d: [f64; 3]) {
+        if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] <= 1.0e-7 {
+            return;
+        }
+        let now = self.world.game_time();
+        if now != self.mobs.piston_tick {
+            self.mobs.piston.clear();
+            self.mobs.piston_tick = now;
+        }
+        let Some(axis) = (0..3).find(|&a| d[a] != 0.0) else { return };
+        let acc = self.mobs.piston.entry(id).or_default();
+        let e = (d[axis] + acc[axis]).clamp(-0.51, 0.51);
+        let step = e - acc[axis];
+        acc[axis] = e;
+        if step.abs() <= 1.0e-5f32 as f64 {
+            return;
+        }
+        let mut mv = [0.0; 3];
+        mv[axis] = step;
+        if let Some(e) = self.entities.get_mut(&id) {
+            let s = e.size();
+            let m = physics::move_box(&self.world, &Aabb::at(e.pos, s, s), mv);
+            for a in 0..3 {
+                e.pos[a] += m.delta[a];
+            }
+            if axis == 1 {
+                e.on_ground = m.on_ground;
+            }
+            e.sent_pos = [f64::INFINITY; 3]; // resend at the next correction
+            return;
+        }
+        if self.mobs.list.contains_key(&id) {
+            let env = self.mob_env();
+            let scene = Scene::new(Vec::new());
+            let world = self.world.clone();
+            let region = Region::new(&world);
+            let mut out = Vec::new();
+            {
+                let m = self.mobs.list.get_mut(&id).unwrap();
+                let mut cx = env.cx(&region, &scene, &mut out);
+                mob::motion::do_move(m, &mut cx, mv);
+                m.mark_moved();
+            }
+            self.run_mob_actions(&env, &scene, &region, out);
+        }
+    }
+
+    /// An entity's velocity (items, experience orbs and mobs).
+    #[allow(dead_code)]
+    pub(super) fn entity_velocity(&self, id: i32) -> Option<[f64; 3]> {
+        self.entities.get(&id).map(|e| e.vel).or_else(|| self.mobs.list.get(&id).map(|m| m.vel))
+    }
+
+    /// Set an entity's velocity (a slime block launching it); viewers are told.
+    #[allow(dead_code)]
+    pub(super) fn set_entity_velocity(&mut self, id: i32, vel: [f64; 3]) {
+        if let Some(e) = self.entities.get_mut(&id) {
+            e.vel = vel;
+            e.sent_vel = [f64::INFINITY; 3];
+        } else if let Some(m) = self.mobs.list.get_mut(&id) {
+            m.vel = vel;
+            m.tracker.sync_velocity = true;
         }
     }
 }
