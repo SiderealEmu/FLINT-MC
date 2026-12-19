@@ -1,0 +1,37 @@
+# Thirteen blocks are too many; twelve move. Obsidian stops a piston.
+origin 576 0 0
+area -1 -60 -1 15 -60 3
+set 0 -60 0 piston[facing=east]
+set 1 -60 0 stone
+set 2 -60 0 stone
+set 3 -60 0 stone
+set 4 -60 0 stone
+set 5 -60 0 stone
+set 6 -60 0 stone
+set 7 -60 0 stone
+set 8 -60 0 stone
+set 9 -60 0 stone
+set 10 -60 0 stone
+set 11 -60 0 stone
+set 12 -60 0 stone
+set 13 -60 0 stone
+set 0 -60 2 piston[facing=east]
+set 1 -60 2 stone
+set 2 -60 2 stone
+set 3 -60 2 stone
+set 4 -60 2 stone
+set 5 -60 2 stone
+set 6 -60 2 stone
+set 7 -60 2 stone
+set 8 -60 2 stone
+set 9 -60 2 stone
+set 10 -60 2 stone
+set 11 -60 2 stone
+set 12 -60 2 stone
+set 0 -60 3 piston[facing=east]
+set 1 -60 3 obsidian
+step 1
+set -1 -60 0 redstone_block
+set -1 -60 2 redstone_block
+set -1 -60 3 redstone_block
+step 5

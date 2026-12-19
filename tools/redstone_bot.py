@@ -1,7 +1,8 @@
 # Scripted Java 26.4.1 test of redstone against a creative-mode Flint: placing wire between a
 # lever and a lamp (the wire connects), pulling the lever (wire powers, lamp lights, the
 # lamp's 4-tick turn-off delay), a repeater's delay cycling and its 2-tick delay, a note
-# block playing when tuned, and the lamp going out when the wire is broken.
+# block playing when tuned, the lamp going out when the wire is broken, and a piston
+# pushing stone out and retracting (block events, head, moved block).
 #
 #   VANILLA_BLOCKS=/tmp/gen/out/reports/blocks.json python3 tools/redstone_bot.py <host> <port> <out-dir>
 import sys, os, json, time
@@ -96,3 +97,33 @@ w = block_at((WX, y, row))
 expect(bool(w) and w[0] == 'air', f'the wire was broken: {w}')
 m = block_at((MX, y, row))
 expect(bool(m) and m[1]['lit'] == 'false', f'the lamp went out without its wire: {m}')
+
+# A piston (placed while looking east, so it faces west) pushes stone when its lever is
+# pulled: the block event comes first, then the head and the moved stone two ticks later.
+row2 = z + 4
+PX = x + 3
+a.place('stone', PX - 1, y, row2)
+a.place('piston', PX, y, row2)
+a.place('lever', PX + 1, y, row2)
+a.pump(0.3)
+pz = block_at((PX, y, row2))
+expect(bool(pz) and pz[0] == 'piston' and pz[1]['facing'] == 'west', f'the piston faces the player: {pz}')
+a.events.clear()
+a.use_on(PX + 1, y, row2, 1); a.pump(0.6)
+ev = [e for e in a.events if e[0] == 'block_event' and e[1] == (PX, y, row2)]
+expect(bool(ev) and ev[0][2] == 0 and ev[0][3] == 4, f'the piston extends (block event 0, west): {ev}')
+h = block_at((PX - 1, y, row2))
+expect(bool(h) and h[0] == 'piston_head' and h[1]['facing'] == 'west', f'its head is out: {h}')
+st_ = block_at((PX - 2, y, row2))
+expect(bool(st_) and st_[0] == 'stone', f'the stone moved one block: {st_}')
+pz = block_at((PX, y, row2))
+expect(bool(pz) and pz[1]['extended'] == 'true', f'the piston is extended: {pz}')
+a.events.clear()
+a.use_on(PX + 1, y, row2, 1); a.pump(0.6)
+ev = [e for e in a.events if e[0] == 'block_event' and e[1] == (PX, y, row2)]
+expect(bool(ev) and ev[0][2] == 1, f'the piston retracts (block event 1): {ev}')
+h = block_at((PX - 1, y, row2))
+expect(bool(h) and h[0] == 'air', f'the head is gone: {h}')
+expect(block_at((PX - 2, y, row2)) is None, 'the stone stays where it was pushed')
+pz = block_at((PX, y, row2))
+expect(bool(pz) and pz[1]['extended'] == 'false', f'the piston is retracted: {pz}')

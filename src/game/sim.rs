@@ -10,6 +10,7 @@ use super::physics::{self, Aabb};
 use super::place::{self, Ctx};
 use super::player::{self, Dig as DigState, Player, Using};
 use super::*;
+use crate::game::kind::{self, Kind};
 use crate::data::blocks::{flag, registry};
 use crate::data::generated as ids;
 use crate::data::items::{self, block_extra, tags};
@@ -1000,6 +1001,7 @@ impl Sim {
         self.tick_commands();
         self.entities_inside_blocks();
         self.refresh_tickers();
+        self.tick_pistons();
         self.tick_machines();
         if self.tick % 6000 == 0 {
             self.save_maps();
@@ -1080,6 +1082,11 @@ impl Sim {
             let [x, y, z] = pos;
             if !self.containers.contains_key(&pos) {
                 let state = self.world.get_block(x, y, z);
+                if kind::of(state) == Kind::MovingPiston {
+                    // Moving blocks tick in tick_pistons; this picks up ones saved mid-move.
+                    self.adopt_moving(pos);
+                    continue;
+                }
                 if !crate::data::block_entities::of_block(registry().block_of(state).name).is_some_and(super::container::ticks) {
                     continue;
                 }
@@ -1486,6 +1493,10 @@ impl Sim {
                     }
                 }
             }
+        }
+        // A creative player breaking a piston head takes the piston too (no drops).
+        if !survival && kind::of(state) == Kind::PistonHead {
+            self.head_player_will_destroy(state, [x, y, z]);
         }
         // The other half of a door, bed or tall plant goes without dropping anything.
         if let Some((ox, oy, oz)) = place::other_half(x, y, z, state) {

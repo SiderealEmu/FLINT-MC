@@ -14,14 +14,12 @@ pub type P = [i32; 3];
 pub mod fl {
     pub const NEIGHBORS: u32 = 1;
     pub const CLIENTS: u32 = 2;
-    #[allow(dead_code)]
     pub const INVISIBLE: u32 = 4;
     pub const IMMEDIATE: u32 = 8;
     pub const KNOWN_SHAPE: u32 = 16;
     pub const SUPPRESS_DROPS: u32 = 32;
     pub const MOVE_BY_PISTON: u32 = 64;
     pub const SKIP_SHAPE_ON_WIRE: u32 = 128;
-    #[allow(dead_code)]
     pub const SKIP_BE_SIDE_EFFECTS: u32 = 256;
     pub const SKIP_ON_PLACE: u32 = 512;
     pub const ALL: u32 = NEIGHBORS | CLIENTS;
@@ -126,6 +124,8 @@ pub struct Engine {
     pub no_wire_signal: bool,
     /// Tests: every loaded chunk ticks, players or not.
     pub tick_all: bool,
+    /// Moving piston block entities.
+    pub pistons: super::pistons::Pistons,
 }
 
 impl Sim {
@@ -160,6 +160,10 @@ impl Sim {
         let block_changed = kind::block(prev) != kind::block(state);
         if block_changed {
             self.eng.comparators.remove(&p);
+        }
+        if block_changed && kind::of(prev) == Kind::MovingPiston {
+            // The moving block's entity finishes its move (`preRemoveSideEffects`).
+            self.moving_removed(p, flags);
         }
         let moved = flags & fl::MOVE_BY_PISTON != 0;
         if (block_changed || matches!(kind::of(state), Kind::Rail | Kind::PoweredRail | Kind::DetectorRail)) && (flags & fl::NEIGHBORS != 0 || moved) {
@@ -450,6 +454,7 @@ impl Sim {
     pub(super) fn tick_level(&mut self) {
         let now = self.world.game_time() + 1;
         self.world.set_game_time(now);
+        self.eng.pistons.handling_tick = true;
         for k in [ticks::Kind::Block, ticks::Kind::Fluid] {
             let mut cache: HashMap<ChunkPos, bool> = HashMap::new();
             let due = {
@@ -474,6 +479,7 @@ impl Sim {
             }
             self.world.ticks.lock().end_tick();
         }
+        self.eng.pistons.handling_tick = false;
         self.random_ticks();
         self.send_block_changes();
         self.run_block_events();
@@ -518,7 +524,7 @@ impl Sim {
     }
 
     /// Vanilla `updateIndirectNeighbourShapes` (redstone wire diagonals).
-    fn update_indirect_neighbour_shapes(&mut self, state: u16, p: P, flags: u32, limit: i32) {
+    pub(super) fn update_indirect_neighbour_shapes(&mut self, state: u16, p: P, flags: u32, limit: i32) {
         if kind::of(state) == Kind::Wire {
             self.wire_indirect_shapes(state, p, flags, limit);
         }

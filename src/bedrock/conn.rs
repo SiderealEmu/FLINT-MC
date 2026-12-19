@@ -1166,6 +1166,15 @@ impl Conn {
                     });
                 }
             }
+            Event::PistonArm { x, y, z, sticky, state, progress, last } => {
+                if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
+                    let a = crate::world::encode::bedrock_piston_arm(*x, *y, *z, *sticky, *state, *progress, *last);
+                    self.send(BLOCK_ACTOR_DATA, |b| {
+                        b.block_pos(*x, *y, *z);
+                        crate::nbt::write_bedrock_network(&a, b);
+                    });
+                }
+            }
             Event::BedrockBlockEvent { x, y, z, kind, data } => {
                 if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
                     self.send(BLOCK_EVENT, |b| {

@@ -1,0 +1,15 @@
+# In the air: a sticky piston moving a slime block that carries its neighbours, and a
+# honey block beside the slime that does not stick to it.
+origin 512 0 0
+area -1 -59 -2 6 -55 2
+set 0 -58 0 sticky_piston[facing=east]
+set 1 -58 0 slime_block
+set 1 -57 0 stone
+set 1 -58 1 oak_planks
+set 1 -58 -1 honey_block
+set 1 -57 -1 dirt
+step 2
+set -1 -58 0 redstone_block
+step 5
+set -1 -58 0 air
+step 5

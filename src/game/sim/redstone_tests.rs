@@ -57,6 +57,7 @@ impl Sim {
     fn run(&mut self, n: u32) {
         for _ in 0..n {
             self.tick_level();
+            self.tick_pistons();
         }
     }
 
@@ -331,6 +332,73 @@ fn wire_pops_off_without_support() {
 }
 
 #[test]
+fn piston_pushes_and_sticky_piston_pulls() {
+    let mut s = sim("piston");
+    let name = |s: &TestSim, p: P| registry().block_of(s.bs(p)).name;
+    s.put([0, -60, 0], st("piston", &[("facing", "east")]));
+    s.put([1, -60, 0], ids::STONE);
+    s.put([0, -60, 2], st("sticky_piston", &[("facing", "east")]));
+    s.put([1, -60, 2], ids::STONE);
+    s.put([-1, -60, 0], st("redstone_block", &[]));
+    s.put([-1, -60, 2], st("redstone_block", &[]));
+    // The block event runs at the end of the next tick, then the move takes two more.
+    s.run(1);
+    assert_eq!(name(&s, [1, -60, 0]), "moving_piston");
+    s.run(2);
+    assert_eq!(s.prop([0, -60, 0], "extended"), "true");
+    assert_eq!(name(&s, [1, -60, 0]), "piston_head");
+    assert_eq!(s.bs([2, -60, 0]), ids::STONE);
+    assert_eq!(s.bs([2, -60, 2]), ids::STONE);
+    s.set_block_flags([-1, -60, 0], ids::AIR, fl::ALL);
+    s.set_block_flags([-1, -60, 2], ids::AIR, fl::ALL);
+    s.run(4);
+    assert_eq!(s.prop([0, -60, 0], "extended"), "false");
+    assert_eq!(s.bs([1, -60, 0]), ids::AIR, "the plain piston leaves its block");
+    assert_eq!(s.bs([2, -60, 0]), ids::STONE);
+    assert_eq!(s.bs([1, -60, 2]), ids::STONE, "the sticky piston pulls its block back");
+    assert_eq!(s.bs([2, -60, 2]), ids::AIR);
+    assert!(s.eng.pistons.map.is_empty());
+}
+
+#[test]
+fn piston_moves_twelve_blocks_and_pops_torches() {
+    let mut s = sim("piston12");
+    s.put([0, -60, 0], st("piston", &[("facing", "east")]));
+    for x in 1..=13 {
+        s.put([x, -60, 0], ids::STONE);
+    }
+    s.put([0, -60, 2], st("piston", &[("facing", "east")]));
+    for x in 1..=12 {
+        s.put([x, -60, 2], ids::STONE);
+    }
+    s.put([13, -60, 2], st("torch", &[]));
+    s.put([-1, -60, 0], st("redstone_block", &[]));
+    s.put([-1, -60, 2], st("redstone_block", &[]));
+    s.run(4);
+    assert_eq!(s.prop([0, -60, 0], "extended"), "false", "thirteen blocks are too many");
+    assert_eq!(s.prop([0, -60, 2], "extended"), "true");
+    assert_eq!(s.bs([13, -60, 2]), ids::STONE);
+    assert_eq!(s.entities.len(), 1, "the torch dropped");
+}
+
+#[test]
+fn moving_blocks_survive_a_save_mid_move() {
+    let mut s = sim("pistonsave");
+    s.put([0, -60, 0], st("piston", &[("facing", "east")]));
+    s.put([1, -60, 0], ids::STONE);
+    s.put([-1, -60, 0], st("redstone_block", &[]));
+    s.run(1);
+    let be = s.world.block_entity(2, -60, 0).expect("moving block entity in the chunk");
+    assert_eq!(be.str("id"), Some("minecraft:piston"));
+    // Forget the engine's copy: it is picked up again from the chunk.
+    s.eng.pistons = Default::default();
+    s.adopt_moving([2, -60, 0]);
+    s.adopt_moving([1, -60, 0]);
+    s.run(3);
+    assert_eq!(s.bs([2, -60, 0]), ids::STONE);
+}
+
+#[test]
 fn scheduled_ticks_survive_a_reload() {
     let dir = std::env::temp_dir().join(format!("flint-redstone-reload-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -502,6 +570,12 @@ fn parity_scenario() {
                 }
             }
         }
+        // Moving pistons (their saved block entities: progress is the previous tick's).
+        for (p, m) in &s.eng.pistons.map {
+            if (ox + x0..=ox + x1).contains(&p[0]) && (oy + y0..=oy + y1).contains(&p[1]) && (oz + z0..=oz + z1).contains(&p[2]) {
+                lines.push(format!("{tick} B {} {} {} {} {} {} {} {}", p[0], p[1], p[2], state_string(m.moved), m.dir, m.progress_o, m.extending as u8, m.source as u8));
+            }
+        }
     };
     for op in ops {
         match op {
@@ -510,6 +584,7 @@ fn parity_scenario() {
                 record(&mut s, tick, &mut lines);
                 for _ in 0..n {
                     s.tick_level();
+                    s.tick_pistons();
                     tick += 1;
                     record(&mut s, tick, &mut lines);
                 }
