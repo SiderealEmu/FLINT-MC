@@ -1,0 +1,517 @@
+//! Vanilla's command tree (the dedicated server's Brigadier dispatcher, from the data
+//! generator's command report), and the Java `commands` packet built from it.
+
+use crate::net::buf::Put;
+use serde_json::Value;
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+static TREE_Z: &[u8] = include_bytes!("../../assets/commands.json.z");
+
+/// How an argument node parses its text (vanilla `SerializableArgument` types).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Parser {
+    Angle,
+    BlockPos,
+    BlockPredicate,
+    BlockState,
+    Bool,
+    ColumnPos,
+    Component,
+    ContextFloatProvider(u32),
+    ContextIntProvider(u32),
+    Dialog,
+    Dimension,
+    Double(Option<f64>, Option<f64>),
+    Entity { single: bool, players: bool },
+    EntityAnchor,
+    Feature,
+    Float(Option<f32>, Option<f32>),
+    FloatRange,
+    Function,
+    GameProfile,
+    Gamemode,
+    Greedy,
+    Heightmap,
+    HexColor,
+    IntRange,
+    Integer(Option<i32>, Option<i32>),
+    ItemPredicate,
+    ItemSlot,
+    ItemSlots,
+    ItemStack,
+    Long(Option<i64>, Option<i64>),
+    LootModifier(u32),
+    LootPredicate(u32),
+    LootTable(u32),
+    Message,
+    NbtCompound,
+    NbtPath,
+    NbtTag,
+    Objective,
+    ObjectiveCriteria,
+    Operation,
+    Particle,
+    QuotedString,
+    Resource(String),
+    ResourceLocation,
+    ResourceOrTag(String),
+    ResourceSelector(String),
+    Rotation,
+    ScoreHolder { multiple: bool },
+    ScoreboardSlot,
+    SlotSource(u32),
+    Style,
+    SwingAnimation,
+    Swizzle,
+    Team,
+    TeamColor,
+    TemplateMirror,
+    TemplateRotation,
+    Time(Option<i32>),
+    Uuid,
+    Vec2 { center: bool },
+    Vec3 { center: bool },
+    Word,
+}
+
+/// Custom suggestions of an argument (vanilla `SerializableCustomSuggestion`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Suggest {
+    AskServer,
+    AvailableSounds,
+    SummonableEntities,
+    PostEffects,
+    Literal(Vec<String>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Kind {
+    Root,
+    Literal,
+    Argument(Parser),
+}
+
+#[derive(Clone, Debug)]
+pub struct Node {
+    pub name: Box<str>,
+    pub kind: Kind,
+    /// Literal children first, then arguments, each sorted by name (Brigadier's order).
+    pub children: Vec<u32>,
+    pub redirect: Option<u32>,
+    pub executable: bool,
+    /// Permission level needed to use the node (0: everyone).
+    pub level: u8,
+    pub suggest: Option<Suggest>,
+}
+
+pub struct Tree {
+    pub nodes: Vec<Node>,
+    /// Literal children of each node by name.
+    literal_index: Vec<HashMap<Box<str>, u32>>,
+    /// Argument children of each node.
+    arg_children: Vec<Vec<u32>>,
+}
+
+pub const ROOT: u32 = 0;
+
+/// The vanilla command tree.
+pub fn tree() -> &'static Tree {
+    static T: OnceLock<Tree> = OnceLock::new();
+    T.get_or_init(|| {
+        use std::io::Read;
+        let mut s = String::new();
+        flate2::read::ZlibDecoder::new(TREE_Z).read_to_string(&mut s).expect("command tree");
+        Tree::from_json(&serde_json::from_str(&s).expect("command tree json"))
+    })
+}
+
+fn level_of(perm: Option<&Value>) -> u8 {
+    let Some(p) = perm else { return 0 };
+    if p.get("type").and_then(Value::as_str) != Some("minecraft:require") {
+        return 0;
+    }
+    match p.pointer("/permission/level").and_then(Value::as_str) {
+        Some("moderators") => 1,
+        Some("gamemasters") => 2,
+        Some("admins") => 3,
+        Some("owners") => 4,
+        _ => 0,
+    }
+}
+
+fn context_id(v: &Value) -> u32 {
+    let name = v.get("context").and_then(Value::as_str).unwrap_or("");
+    // Registry ids of vanilla's `context_key_set` registry (registries.json).
+    match name.trim_start_matches("minecraft:") {
+        "empty" => 0,
+        "generic" => 1,
+        "chest" => 2,
+        "command_predicate" => 3,
+        "command_modifier" => 4,
+        "command_slot_source" => 5,
+        "command_compute_default" => 6,
+        "command_compute_position" => 7,
+        "command_compute_entity" => 8,
+        "selector" => 9,
+        "villager_trade" => 10,
+        "fishing" => 11,
+        "entity" => 12,
+        other => panic!("unknown context key set {other}"),
+    }
+}
+
+fn parser_of(a: &Value) -> Parser {
+    let ty = a.get("type").and_then(Value::as_str).unwrap_or("").trim_start_matches("minecraft:");
+    let f64v = |k: &str| a.get(k).and_then(Value::as_f64);
+    let i64v = |k: &str| a.get(k).and_then(Value::as_i64);
+    let b = |k: &str| a.get(k).and_then(Value::as_bool).unwrap_or(false);
+    let reg = || a.get("registry").and_then(Value::as_str).unwrap_or("").to_string();
+    match ty {
+        "angle" => Parser::Angle,
+        "block_pos" => Parser::BlockPos,
+        "block_predicate" => Parser::BlockPredicate,
+        "block_state" => Parser::BlockState,
+        "bool" => Parser::Bool,
+        "column_pos" => Parser::ColumnPos,
+        "component" => Parser::Component,
+        "context_float_provider" => Parser::ContextFloatProvider(context_id(a)),
+        "context_int_provider" => Parser::ContextIntProvider(context_id(a)),
+        "dialog" => Parser::Dialog,
+        "dimension" => Parser::Dimension,
+        "double" => Parser::Double(f64v("min"), f64v("max")),
+        "entity" => Parser::Entity { single: b("single_result"), players: b("players_only") },
+        "entity_anchor" => Parser::EntityAnchor,
+        "feature" => Parser::Feature,
+        "float" => Parser::Float(f64v("min").map(|v| v as f32), f64v("max").map(|v| v as f32)),
+        "float_range" => Parser::FloatRange,
+        "function" => Parser::Function,
+        "game_profile" => Parser::GameProfile,
+        "gamemode" => Parser::Gamemode,
+        "greedy_string" => Parser::Greedy,
+        "heightmap" => Parser::Heightmap,
+        "hex_color" => Parser::HexColor,
+        "int_range" => Parser::IntRange,
+        "integer" => Parser::Integer(i64v("min").map(|v| v as i32), i64v("max").map(|v| v as i32)),
+        "item_predicate" => Parser::ItemPredicate,
+        "item_slot" => Parser::ItemSlot,
+        "item_slots" => Parser::ItemSlots,
+        "item_stack" => Parser::ItemStack,
+        "long" => Parser::Long(i64v("min"), i64v("max")),
+        "loot_modifier" => Parser::LootModifier(context_id(a)),
+        "loot_predicate" => Parser::LootPredicate(context_id(a)),
+        "loot_table" => Parser::LootTable(context_id(a)),
+        "message" => Parser::Message,
+        "nbt_compound_tag" => Parser::NbtCompound,
+        "nbt_path" => Parser::NbtPath,
+        "nbt_tag" => Parser::NbtTag,
+        "objective" => Parser::Objective,
+        "objective_criteria" => Parser::ObjectiveCriteria,
+        "operation" => Parser::Operation,
+        "particle" => Parser::Particle,
+        "quoted_string" => Parser::QuotedString,
+        "resource" => Parser::Resource(reg()),
+        "resource_location" => Parser::ResourceLocation,
+        "resource_or_tag" => Parser::ResourceOrTag(reg()),
+        "resource_selector" => Parser::ResourceSelector(reg()),
+        "rotation" => Parser::Rotation,
+        "score_holder" => Parser::ScoreHolder { multiple: b("multiple") },
+        "scoreboard_slot" => Parser::ScoreboardSlot,
+        "slot_source" => Parser::SlotSource(context_id(a)),
+        "style" => Parser::Style,
+        "swing_animation" => Parser::SwingAnimation,
+        "swizzle" => Parser::Swizzle,
+        "team" => Parser::Team,
+        "team_color" => Parser::TeamColor,
+        "template_mirror" => Parser::TemplateMirror,
+        "template_rotation" => Parser::TemplateRotation,
+        "time" => Parser::Time(i64v("min").map(|v| v as i32)),
+        "uuid" => Parser::Uuid,
+        "vec2" => Parser::Vec2 { center: b("auto_center") },
+        "vec3" => Parser::Vec3 { center: b("auto_center") },
+        "word" => Parser::Word,
+        other => panic!("unknown argument type {other}"),
+    }
+}
+
+impl Parser {
+    /// Registry id of the type (`command_argument_type`) for the Java packet.
+    pub fn java_id(&self) -> u32 {
+        match self {
+            Parser::Angle => 0,
+            Parser::BlockPos => 1,
+            Parser::BlockPredicate => 2,
+            Parser::BlockState => 3,
+            Parser::Bool => 4,
+            Parser::ColumnPos => 5,
+            Parser::Component => 6,
+            Parser::ContextFloatProvider(_) => 7,
+            Parser::ContextIntProvider(_) => 8,
+            Parser::Dialog => 9,
+            Parser::Dimension => 10,
+            Parser::Double(..) => 11,
+            Parser::Entity { .. } => 12,
+            Parser::EntityAnchor => 13,
+            Parser::Feature => 14,
+            Parser::Float(..) => 15,
+            Parser::FloatRange => 16,
+            Parser::Function => 17,
+            Parser::GameProfile => 18,
+            Parser::Gamemode => 19,
+            Parser::Greedy => 20,
+            Parser::Heightmap => 21,
+            Parser::HexColor => 22,
+            Parser::IntRange => 23,
+            Parser::Integer(..) => 24,
+            Parser::ItemPredicate => 25,
+            Parser::ItemSlot => 26,
+            Parser::ItemSlots => 27,
+            Parser::ItemStack => 28,
+            Parser::Long(..) => 29,
+            Parser::LootModifier(_) => 30,
+            Parser::LootPredicate(_) => 31,
+            Parser::LootTable(_) => 32,
+            Parser::Message => 33,
+            Parser::NbtCompound => 34,
+            Parser::NbtPath => 35,
+            Parser::NbtTag => 36,
+            Parser::Objective => 37,
+            Parser::ObjectiveCriteria => 38,
+            Parser::Operation => 39,
+            Parser::Particle => 40,
+            Parser::QuotedString => 42,
+            Parser::Resource(_) => 43,
+            Parser::ResourceLocation => 44,
+            Parser::ResourceOrTag(_) => 45,
+            Parser::ResourceSelector(_) => 46,
+            Parser::Rotation => 47,
+            Parser::ScoreHolder { .. } => 48,
+            Parser::ScoreboardSlot => 49,
+            Parser::SlotSource(_) => 50,
+            Parser::Style => 51,
+            Parser::SwingAnimation => 52,
+            Parser::Swizzle => 53,
+            Parser::Team => 54,
+            Parser::TeamColor => 55,
+            Parser::TemplateMirror => 56,
+            Parser::TemplateRotation => 57,
+            Parser::Time(_) => 58,
+            Parser::Uuid => 59,
+            Parser::Vec2 { .. } => 60,
+            Parser::Vec3 { .. } => 61,
+            Parser::Word => 62,
+        }
+    }
+
+    /// The type's properties as the Java packet carries them.
+    fn write_props(&self, b: &mut Vec<u8>) {
+        fn bounds<T: Copy>(b: &mut Vec<u8>, min: Option<T>, max: Option<T>, put: impl Fn(&mut Vec<u8>, T)) {
+            b.u8(min.is_some() as u8 | (max.is_some() as u8) << 1);
+            if let Some(v) = min {
+                put(b, v);
+            }
+            if let Some(v) = max {
+                put(b, v);
+            }
+        }
+        match self {
+            Parser::Integer(lo, hi) => bounds(b, *lo, *hi, |b, v| b.i32_be(v)),
+            Parser::Long(lo, hi) => bounds(b, *lo, *hi, |b, v| b.i64_be(v)),
+            Parser::Float(lo, hi) => bounds(b, *lo, *hi, |b, v| b.f32_be(v)),
+            Parser::Double(lo, hi) => bounds(b, *lo, *hi, |b, v| b.f64_be(v)),
+            Parser::Time(lo) => bounds(b, *lo, None, |b, v| b.i32_be(v)),
+            Parser::Entity { single, players } => b.u8(*single as u8 | (*players as u8) << 1),
+            Parser::ScoreHolder { multiple } => b.bool(*multiple),
+            Parser::Vec2 { center } | Parser::Vec3 { center } => b.bool(*center),
+            Parser::Resource(r) | Parser::ResourceOrTag(r) | Parser::ResourceSelector(r) => b.str(r),
+            Parser::ContextFloatProvider(c) | Parser::ContextIntProvider(c) | Parser::LootModifier(c) | Parser::LootPredicate(c) | Parser::LootTable(c) | Parser::SlotSource(c) => b.uvar(*c),
+            _ => {}
+        }
+    }
+}
+
+impl Tree {
+    fn from_json(root: &Value) -> Tree {
+        let mut nodes: Vec<Node> = Vec::with_capacity(2600);
+        let mut redirects: Vec<(u32, Vec<String>)> = Vec::new();
+        fn add(v: &Value, name: &str, nodes: &mut Vec<Node>, redirects: &mut Vec<(u32, Vec<String>)>) -> u32 {
+            let id = nodes.len() as u32;
+            let kind = match v.get("type").and_then(Value::as_str) {
+                Some("literal") => Kind::Literal,
+                Some("argument") => Kind::Argument(parser_of(&v["argument"])),
+                _ => Kind::Root,
+            };
+            let suggest = v.get("custom_suggestion").map(|s| match s.get("type").and_then(Value::as_str).unwrap_or("") {
+                "minecraft:ask_server" => Suggest::AskServer,
+                "minecraft:available_sounds" => Suggest::AvailableSounds,
+                "minecraft:summonable_entities" => Suggest::SummonableEntities,
+                "minecraft:post_effects" => Suggest::PostEffects,
+                _ => Suggest::Literal(s.get("values").and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default()),
+            });
+            nodes.push(Node {
+                name: name.into(),
+                kind,
+                children: Vec::new(),
+                redirect: None,
+                executable: v.get("executable").and_then(Value::as_bool).unwrap_or(false),
+                level: level_of(v.get("permissions")),
+                suggest,
+            });
+            if let Some(r) = v.get("redirect").and_then(Value::as_array) {
+                redirects.push((id, r.iter().filter_map(|x| x.as_str().map(String::from)).collect()));
+            }
+            // Children in Brigadier's order (registration order), as [name, node] pairs.
+            if let Some(ch) = v.get("children").and_then(Value::as_array) {
+                let mut kids = Vec::with_capacity(ch.len());
+                for pair in ch {
+                    let name = pair[0].as_str().unwrap_or("");
+                    kids.push(add(&pair[1], name, nodes, redirects));
+                }
+                nodes[id as usize].children = kids;
+            }
+            id
+        }
+        add(root, "", &mut nodes, &mut redirects);
+        let mut tree = Tree { nodes, literal_index: Vec::new(), arg_children: Vec::new() };
+        for (id, path) in redirects {
+            let mut at = ROOT;
+            for p in &path {
+                at = tree.nodes[at as usize].children.iter().copied().find(|&c| &*tree.nodes[c as usize].name == p.as_str()).expect("redirect target");
+            }
+            tree.nodes[id as usize].redirect = Some(at);
+        }
+        for n in &tree.nodes {
+            let mut lit = HashMap::new();
+            let mut args = Vec::new();
+            for &c in &n.children {
+                match tree.nodes[c as usize].kind {
+                    Kind::Literal => {
+                        lit.insert(tree.nodes[c as usize].name.clone(), c);
+                    }
+                    _ => args.push(c),
+                }
+            }
+            tree.literal_index.push(lit);
+            tree.arg_children.push(args);
+        }
+        tree
+    }
+
+    pub fn node(&self, id: u32) -> &Node {
+        &self.nodes[id as usize]
+    }
+
+    /// A top-level command by name.
+    pub fn command(&self, name: &str) -> Option<u32> {
+        self.literal_index[ROOT as usize].get(name).copied()
+    }
+
+    pub fn literal_child(&self, id: u32, name: &str) -> Option<u32> {
+        self.literal_index[id as usize].get(name).copied()
+    }
+
+    pub fn has_literals(&self, id: u32) -> bool {
+        !self.literal_index[id as usize].is_empty()
+    }
+
+    pub fn arg_children(&self, id: u32) -> &[u32] {
+        &self.arg_children[id as usize]
+    }
+
+    /// The Java `commands` packet body for a player of this permission level: the nodes they
+    /// may use, numbered breadth-first like vanilla's `ClientboundCommandsPacket`.
+    pub fn java_packet(&self, level: u8) -> Vec<u8> {
+        let visible = |n: u32| self.nodes[n as usize].level <= level;
+        let mut ids: HashMap<u32, u32> = HashMap::new();
+        let mut order: Vec<u32> = Vec::new();
+        let mut queue = std::collections::VecDeque::from([ROOT]);
+        while let Some(n) = queue.pop_front() {
+            if ids.contains_key(&n) {
+                continue;
+            }
+            ids.insert(n, order.len() as u32);
+            order.push(n);
+            let node = &self.nodes[n as usize];
+            queue.extend(node.children.iter().copied().filter(|&c| visible(c)));
+            if let Some(r) = node.redirect.filter(|&r| visible(r)) {
+                queue.push_back(r);
+            }
+        }
+        let mut b = Vec::with_capacity(36 * 1024);
+        b.uvar(order.len() as u32);
+        for &n in &order {
+            let node = &self.nodes[n as usize];
+            let redirect = node.redirect.and_then(|r| ids.get(&r).copied());
+            let mut flags = match node.kind {
+                Kind::Root => 0u8,
+                Kind::Literal => 1,
+                Kind::Argument(_) => 2,
+            };
+            if node.executable {
+                flags |= 4;
+            }
+            if redirect.is_some() {
+                flags |= 8;
+            }
+            if node.suggest.is_some() {
+                flags |= 16;
+            }
+            if node.level > 0 {
+                flags |= 32;
+            }
+            b.u8(flags);
+            let kids: Vec<u32> = node.children.iter().filter_map(|c| ids.get(c).copied()).collect();
+            b.uvar(kids.len() as u32);
+            for k in kids {
+                b.uvar(k);
+            }
+            if let Some(r) = redirect {
+                b.uvar(r);
+            }
+            match &node.kind {
+                Kind::Root => {}
+                Kind::Literal => b.str(&node.name),
+                Kind::Argument(p) => {
+                    b.str(&node.name);
+                    b.uvar(p.java_id());
+                    p.write_props(&mut b);
+                    if let Some(s) = &node.suggest {
+                        match s {
+                            Suggest::AskServer => b.uvar(0),
+                            Suggest::AvailableSounds => b.uvar(1),
+                            Suggest::SummonableEntities => b.uvar(2),
+                            Suggest::PostEffects => b.uvar(3),
+                            Suggest::Literal(v) => {
+                                b.uvar(4);
+                                b.uvar(v.len() as u32);
+                                for s in v {
+                                    b.str(s);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        b.uvar(ids[&ROOT]);
+        b
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn java_packet_matches_vanilla() {
+        let t = tree();
+        for (lvl, want) in [(0u8, &include_bytes!("../../tests/fixtures/commands_level0.bin")[..]), (4, &include_bytes!("../../tests/fixtures/commands_level4.bin")[..])] {
+            let got = t.java_packet(lvl);
+            if let Some(i) = got.iter().zip(want.iter()).position(|(a, b)| a != b) {
+                panic!("level {lvl}: first difference at byte {i} of {}/{}: got {:?} want {:?}", got.len(), want.len(), &got[i.saturating_sub(20)..(i + 40).min(got.len())], &want[i.saturating_sub(20)..(i + 40).min(want.len())]);
+            }
+        }
+        assert_eq!(t.java_packet(0), include_bytes!("../../tests/fixtures/commands_level0.bin"));
+        assert_eq!(t.java_packet(2), include_bytes!("../../tests/fixtures/commands_level2.bin"));
+        assert_eq!(t.java_packet(4), include_bytes!("../../tests/fixtures/commands_level4.bin"));
+    }
+}

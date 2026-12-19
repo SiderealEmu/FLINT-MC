@@ -1,0 +1,230 @@
+//! Brigadier's parser (`CommandDispatcher.parseNodes`): walks the command tree trying each
+//! child the source may use, keeps the best parse, and follows redirects (`execute ... run`,
+//! `tp` -> `teleport`) into a chain of stages.
+
+use super::args::{self, Arg, ParseCtx};
+use super::reader::{CResult, CmdError, Reader, t};
+use super::tree::{Kind, ROOT, Tree};
+
+/// One Brigadier context: the nodes parsed from `root`, and the arguments among them.
+#[derive(Clone, Debug, Default)]
+pub struct Stage {
+    /// The node parsing started from (the tree root, or a redirect target).
+    pub root: u32,
+    pub nodes: Vec<u32>,
+    pub args: Vec<(u32, Arg)>,
+    /// Character range of the stage in the input.
+    pub start: usize,
+    pub end: usize,
+    /// The last node runs a command.
+    pub executable: bool,
+}
+
+impl Stage {
+    /// The command this stage belongs to (`teleport` for `tp`, `execute` for its parts).
+    pub fn command<'t>(&self, tree: &'t Tree) -> &'t str {
+        let first = if self.root == ROOT { self.nodes.first().copied().unwrap_or(ROOT) } else { self.root };
+        &tree.node(first).name
+    }
+    /// Names of the nodes, in order (literals and argument names alike).
+    pub fn path<'t>(&self, tree: &'t Tree) -> Vec<&'t str> {
+        self.nodes.iter().map(|&n| &*tree.node(n).name).collect()
+    }
+    /// Whether a literal or argument with this name was parsed.
+    pub fn has(&self, tree: &Tree, name: &str) -> bool {
+        self.nodes.iter().any(|&n| &*tree.node(n).name == name)
+    }
+    /// The argument with this name.
+    pub fn arg(&self, tree: &Tree, name: &str) -> Option<&Arg> {
+        self.args.iter().find(|(n, _)| &*tree.node(*n).name == name).map(|(_, a)| a)
+    }
+    /// The last node parsed.
+    pub fn last(&self) -> u32 {
+        self.nodes.last().copied().unwrap_or(self.root)
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Ctx {
+    stage: Stage,
+    child: Option<Box<Ctx>>,
+}
+
+struct Outcome {
+    ctx: Ctx,
+    reader: Reader,
+    errors: Vec<(u32, CmdError)>,
+}
+
+/// The children worth trying: a literal matching the next word, else every argument child.
+fn relevant(tree: &Tree, node: u32, r: &Reader) -> Vec<u32> {
+    if tree.has_literals(node) {
+        let mut end = r.pos;
+        while end < r.s.len() && r.s[end] != ' ' {
+            end += 1;
+        }
+        let word = r.slice(r.pos, end);
+        if let Some(l) = tree.literal_child(node, &word) {
+            return vec![l];
+        }
+    }
+    tree.arg_children(node).to_vec()
+}
+
+fn parse_one(tree: &Tree, child: u32, r: &mut Reader, st: &mut Stage, pctx: &ParseCtx) -> CResult<()> {
+    let n = tree.node(child);
+    let start = r.pos;
+    match &n.kind {
+        Kind::Literal => {
+            let lit: Vec<char> = n.name.chars().collect();
+            let ok = r.s.len() >= start + lit.len() && r.s[start..start + lit.len()] == lit[..] && (start + lit.len() == r.s.len() || r.s[start + lit.len()] == ' ');
+            if !ok {
+                return Err(CmdError::tr("argument.literal.incorrect", vec![t(&n.name)]).at(r));
+            }
+            r.pos = start + lit.len();
+        }
+        Kind::Argument(p) => {
+            let a = args::parse(p, r, pctx)?;
+            st.args.push((child, a));
+        }
+        Kind::Root => {}
+    }
+    if st.nodes.is_empty() {
+        st.start = start;
+    }
+    st.nodes.push(child);
+    st.end = r.pos;
+    Ok(())
+}
+
+fn parse_nodes(tree: &Tree, node: u32, reader: &Reader, so_far: Ctx, pctx: &ParseCtx) -> Outcome {
+    let mut errors = Vec::new();
+    let mut potentials: Vec<Outcome> = Vec::new();
+    for child in relevant(tree, node, reader) {
+        let cn = tree.node(child);
+        if cn.level > pctx.level {
+            continue;
+        }
+        let mut ctx = so_far.clone();
+        let mut r = reader.clone();
+        if let Err(e) = parse_one(tree, child, &mut r, &mut ctx.stage, pctx) {
+            errors.push((child, e));
+            continue;
+        }
+        if r.can_read() && r.peek() != ' ' {
+            errors.push((child, CmdError::key("command.expected.separator").at(&r)));
+            continue;
+        }
+        ctx.stage.executable = cn.executable;
+        let need = if cn.redirect.is_none() { 2 } else { 1 };
+        if r.can_read_n(need) {
+            r.skip();
+            if let Some(target) = cn.redirect {
+                let child_ctx = Ctx { stage: Stage { root: target, start: r.pos, end: r.pos, ..Default::default() }, child: None };
+                let sub = parse_nodes(tree, target, &r, child_ctx, pctx);
+                ctx.child = Some(Box::new(sub.ctx));
+                return Outcome { ctx, reader: sub.reader, errors: sub.errors };
+            }
+            potentials.push(parse_nodes(tree, child, &r, ctx, pctx));
+        } else {
+            potentials.push(Outcome { ctx, reader: r, errors: Vec::new() });
+        }
+    }
+    if !potentials.is_empty() {
+        // Brigadier's order: fully consumed input first, then parses without errors.
+        potentials.sort_by_key(|o| (o.reader.can_read(), !o.errors.is_empty()));
+        return potentials.swap_remove(0);
+    }
+    Outcome { ctx: so_far, reader: reader.clone(), errors }
+}
+
+/// Parse a command line (without the leading `/`) into its stages: the `execute` parts that
+/// lead to the command, then the command itself.
+pub fn parse(tree: &Tree, input: &str, pctx: &ParseCtx) -> CResult<Vec<Stage>> {
+    let r = Reader::new(input);
+    let root = Ctx { stage: Stage { root: ROOT, ..Default::default() }, child: None };
+    let out = parse_nodes(tree, ROOT, &r, root, pctx);
+    if out.reader.can_read() {
+        if out.errors.len() == 1 {
+            return Err(out.errors.into_iter().next().unwrap().1);
+        }
+        let key = if out.ctx.stage.nodes.is_empty() { "command.unknown.command" } else { "command.unknown.argument" };
+        return Err(CmdError::key(key).at(&out.reader));
+    }
+    let mut stages = Vec::new();
+    let mut cur = Some(Box::new(out.ctx));
+    while let Some(c) = cur {
+        stages.push(c.stage);
+        cur = c.child;
+    }
+    if !stages.last().is_some_and(|s| s.executable) {
+        return Err(CmdError::key("command.unknown.command").at(&out.reader));
+    }
+    Ok(stages)
+}
+
+/// The two lines vanilla shows for a command error: the message, and the input around
+/// the error with `<--[HERE]` (when the error has a position).
+pub fn error_lines(e: &CmdError, line: &str) -> Vec<crate::text::Text> {
+    use crate::text::Text;
+    let mut out = vec![e.msg.clone().color("red")];
+    if let Some(input) = &e.input {
+        let chars: Vec<char> = input.chars().collect();
+        let cursor = e.cursor.min(chars.len());
+        let mut ctx = Text::empty().color("gray").suggest(&format!("/{line}"));
+        if cursor > 10 {
+            ctx = ctx.append(Text::plain("..."));
+        }
+        ctx = ctx.append(Text::plain(chars[cursor.saturating_sub(10)..cursor].iter().collect::<String>()));
+        if cursor < chars.len() {
+            ctx = ctx.append(Text::plain(chars[cursor..].iter().collect::<String>()).color("red").underlined());
+        }
+        ctx = ctx.append(Text::key("command.context.here").color("red").italic());
+        out.push(ctx);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::command::tree::tree;
+    fn p(s: &str, level: u8) -> CResult<Vec<Stage>> {
+        parse(tree(), s, &ParseCtx { level })
+    }
+    #[test]
+    fn dispatches() {
+        let t = tree();
+        let st = p("gamemode creative @a", 4).unwrap();
+        assert_eq!(st.len(), 1);
+        assert_eq!(st[0].command(t), "gamemode");
+        assert_eq!(st[0].path(t), ["gamemode", "gamemode", "target"]);
+        let st = p("tp @s 1 2 3", 4).unwrap();
+        assert_eq!(st.len(), 2);
+        assert_eq!(st[1].command(t), "teleport");
+        assert_eq!(st[1].path(t), ["targets", "location"]);
+        let st = p("execute as @a at @s run say hi", 4).unwrap();
+        assert_eq!(st.len(), 4);
+        assert_eq!(st[3].command(t), "say");
+        assert_eq!(st[1].path(t), ["at", "targets"]);
+        // Errors.
+        let e = p("gamemode", 4).unwrap_err();
+        assert_eq!(e.msg, crate::text::Text::key("command.unknown.command"));
+        let e = p("nosuch", 4).unwrap_err();
+        assert_eq!(e.msg, crate::text::Text::key("command.unknown.command"));
+        assert_eq!(e.cursor, 0);
+        let e = p("gamemode bogus", 4).unwrap_err();
+        assert_eq!(e.msg, crate::text::Text::tr("argument.gamemode.invalid", vec![crate::text::Text::plain("bogus")]));
+        assert_eq!(e.cursor, 9);
+        // Permission: a level-0 player cannot see gamemode at all.
+        assert!(p("gamemode creative", 0).is_err());
+        assert!(p("list", 0).is_ok());
+        let st = p("give @s diamond 5", 2).unwrap();
+        assert_eq!(st[0].arg(t, "count"), Some(&Arg::Int(5)));
+        // 26.x: `time set day` names a time marker; numbers parse as a time.
+        let st = p("time set day", 2).unwrap();
+        assert_eq!(st[0].path(t), ["time", "set", "timemarker"]);
+        let st = p("time set 1000", 2).unwrap();
+        assert_eq!(st[0].path(t), ["time", "set", "time"]);
+    }
+}

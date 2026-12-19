@@ -5,6 +5,7 @@
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 mod bedrock;
+mod command;
 mod config;
 mod data;
 mod game;
@@ -12,6 +13,7 @@ mod java;
 mod logger;
 mod nbt;
 mod net;
+mod text;
 mod world;
 
 use std::path::PathBuf;

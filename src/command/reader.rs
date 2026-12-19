@@ -1,0 +1,302 @@
+//! Brigadier's `StringReader` and `CommandSyntaxException`, with vanilla's messages.
+
+use crate::text::Text;
+
+/// A command error: the message, and where in the input it happened (if known).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CmdError {
+    pub msg: Text,
+    pub input: Option<String>,
+    pub cursor: usize,
+}
+
+impl CmdError {
+    pub fn new(msg: Text) -> Self {
+        CmdError { msg, input: None, cursor: 0 }
+    }
+    pub fn key(key: &str) -> Self {
+        CmdError::new(Text::key(key))
+    }
+    pub fn tr(key: &str, args: Vec<Text>) -> Self {
+        CmdError::new(Text::tr(key, args))
+    }
+    /// The same error, pointing at the reader's position.
+    pub fn at(mut self, r: &Reader) -> Self {
+        self.input = Some(r.string());
+        self.cursor = r.pos;
+        self
+    }
+    pub fn at_pos(mut self, r: &Reader, pos: usize) -> Self {
+        self.input = Some(r.string());
+        self.cursor = pos;
+        self
+    }
+}
+
+pub type CResult<T> = Result<T, CmdError>;
+
+/// Arguments of a translated error message.
+pub fn t(s: impl ToString) -> Text {
+    Text::plain(s.to_string())
+}
+
+#[derive(Clone, Debug)]
+pub struct Reader {
+    pub s: Vec<char>,
+    pub pos: usize,
+}
+
+impl Reader {
+    pub fn new(s: &str) -> Self {
+        Reader { s: s.chars().collect(), pos: 0 }
+    }
+    pub fn string(&self) -> String {
+        self.s.iter().collect()
+    }
+    pub fn slice(&self, a: usize, b: usize) -> String {
+        self.s[a.min(self.s.len())..b.min(self.s.len())].iter().collect()
+    }
+    pub fn remaining(&self) -> String {
+        self.slice(self.pos, self.s.len())
+    }
+    pub fn remaining_len(&self) -> usize {
+        self.s.len() - self.pos
+    }
+    pub fn can_read_n(&self, n: usize) -> bool {
+        self.pos + n <= self.s.len()
+    }
+    pub fn can_read(&self) -> bool {
+        self.pos < self.s.len()
+    }
+    pub fn peek(&self) -> char {
+        self.s[self.pos]
+    }
+    pub fn peek_at(&self, off: usize) -> Option<char> {
+        self.s.get(self.pos + off).copied()
+    }
+    pub fn read(&mut self) -> char {
+        let c = self.s[self.pos];
+        self.pos += 1;
+        c
+    }
+    pub fn skip(&mut self) {
+        self.pos += 1;
+    }
+    pub fn skip_ws(&mut self) {
+        while self.can_read() && self.peek().is_whitespace() {
+            self.pos += 1;
+        }
+    }
+    pub fn starts_with(&self, p: &str) -> bool {
+        let mut i = self.pos;
+        for c in p.chars() {
+            if self.s.get(i) != Some(&c) {
+                return false;
+            }
+            i += 1;
+        }
+        true
+    }
+
+    pub fn is_allowed_number(c: char) -> bool {
+        c.is_ascii_digit() || c == '.' || c == '-'
+    }
+    pub fn is_quote(c: char) -> bool {
+        c == '"' || c == '\''
+    }
+    pub fn is_unquoted(c: char) -> bool {
+        c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.' || c == '+'
+    }
+
+    fn number_text(&mut self) -> (usize, String) {
+        let start = self.pos;
+        while self.can_read() && Self::is_allowed_number(self.peek()) {
+            self.skip();
+        }
+        (start, self.slice(start, self.pos))
+    }
+
+    pub fn read_int(&mut self) -> CResult<i32> {
+        let (start, n) = self.number_text();
+        if n.is_empty() {
+            return Err(CmdError::key("parsing.int.expected").at(self));
+        }
+        n.parse::<i32>().map_err(|_| {
+            self.pos = start;
+            CmdError::tr("parsing.int.invalid", vec![t(&n)]).at(self)
+        })
+    }
+    pub fn read_long(&mut self) -> CResult<i64> {
+        let (start, n) = self.number_text();
+        if n.is_empty() {
+            return Err(CmdError::key("parsing.long.expected").at(self));
+        }
+        n.parse::<i64>().map_err(|_| {
+            self.pos = start;
+            CmdError::tr("parsing.long.invalid", vec![t(&n)]).at(self)
+        })
+    }
+    pub fn read_double(&mut self) -> CResult<f64> {
+        let (start, n) = self.number_text();
+        if n.is_empty() {
+            return Err(CmdError::key("parsing.double.expected").at(self));
+        }
+        java_double(&n).ok_or_else(|| {
+            self.pos = start;
+            CmdError::tr("parsing.double.invalid", vec![t(&n)]).at(self)
+        })
+    }
+    pub fn read_float(&mut self) -> CResult<f32> {
+        let (start, n) = self.number_text();
+        if n.is_empty() {
+            return Err(CmdError::key("parsing.float.expected").at(self));
+        }
+        java_double(&n).map(|v| v as f32).ok_or_else(|| {
+            self.pos = start;
+            CmdError::tr("parsing.float.invalid", vec![t(&n)]).at(self)
+        })
+    }
+    pub fn read_unquoted(&mut self) -> String {
+        let start = self.pos;
+        while self.can_read() && Self::is_unquoted(self.peek()) {
+            self.skip();
+        }
+        self.slice(start, self.pos)
+    }
+    pub fn read_quoted(&mut self) -> CResult<String> {
+        if !self.can_read() {
+            return Ok(String::new());
+        }
+        let q = self.peek();
+        if !Self::is_quote(q) {
+            return Err(CmdError::key("parsing.quote.expected.start").at(self));
+        }
+        self.skip();
+        self.read_until(q)
+    }
+    pub fn read_until(&mut self, term: char) -> CResult<String> {
+        let mut out = String::new();
+        let mut escaped = false;
+        while self.can_read() {
+            let c = self.read();
+            if escaped {
+                if c == term || c == '\\' {
+                    out.push(c);
+                    escaped = false;
+                } else {
+                    self.pos -= 1;
+                    return Err(CmdError::tr("parsing.quote.escape", vec![t(c)]).at(self));
+                }
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == term {
+                return Ok(out);
+            } else {
+                out.push(c);
+            }
+        }
+        Err(CmdError::key("parsing.quote.expected.end").at(self))
+    }
+    pub fn read_string(&mut self) -> CResult<String> {
+        if !self.can_read() {
+            return Ok(String::new());
+        }
+        let c = self.peek();
+        if Self::is_quote(c) {
+            self.skip();
+            return self.read_until(c);
+        }
+        Ok(self.read_unquoted())
+    }
+    pub fn read_bool(&mut self) -> CResult<bool> {
+        let start = self.pos;
+        let v = self.read_string()?;
+        if v.is_empty() {
+            return Err(CmdError::key("parsing.bool.expected").at(self));
+        }
+        match v.as_str() {
+            "true" => Ok(true),
+            "false" => Ok(false),
+            _ => {
+                self.pos = start;
+                Err(CmdError::tr("parsing.bool.invalid", vec![t(&v)]).at(self))
+            }
+        }
+    }
+    pub fn expect(&mut self, c: char) -> CResult<()> {
+        if !self.can_read() || self.peek() != c {
+            return Err(CmdError::tr("parsing.expected", vec![t(c)]).at(self));
+        }
+        self.skip();
+        Ok(())
+    }
+    /// A resource location (`namespace:path`), vanilla `Identifier.read`.
+    pub fn read_id(&mut self) -> CResult<String> {
+        let start = self.pos;
+        while self.can_read() && is_id_char(self.peek()) {
+            self.skip();
+        }
+        let s = self.slice(start, self.pos);
+        match valid_id(&s) {
+            Some(id) => Ok(id),
+            None => {
+                self.pos = start;
+                Err(CmdError::tr("argument.id.invalid", vec![]).at(self))
+            }
+        }
+    }
+}
+
+pub fn is_id_char(c: char) -> bool {
+    c.is_ascii_digit() || c.is_ascii_lowercase() || c == '_' || c == ':' || c == '/' || c == '.' || c == '-'
+}
+
+/// Check and normalise a resource location: `minecraft:` is added when there is no namespace.
+pub fn valid_id(s: &str) -> Option<String> {
+    let (ns, path) = match s.split_once(':') {
+        Some((n, p)) => (if n.is_empty() { "minecraft" } else { n }, p),
+        None => ("minecraft", s),
+    };
+    let ns_ok = ns.chars().all(|c| c.is_ascii_digit() || c.is_ascii_lowercase() || c == '_' || c == '.' || c == '-');
+    let path_ok = path.chars().all(|c| c.is_ascii_digit() || c.is_ascii_lowercase() || c == '_' || c == '.' || c == '-' || c == '/');
+    (ns_ok && path_ok).then(|| format!("{ns}:{path}"))
+}
+
+/// The path of an id in the `minecraft` namespace, or the whole id.
+pub fn short_id(id: &str) -> &str {
+    id.strip_prefix("minecraft:").unwrap_or(id)
+}
+
+/// Java's `Double.parseDouble` for the characters Brigadier allows (digits, '.', '-').
+fn java_double(s: &str) -> Option<f64> {
+    if s == "." || s == "-" || s == "-." || s.matches('.').count() > 1 || s[1.min(s.len())..].contains('-') {
+        return None;
+    }
+    let fixed = if let Some(r) = s.strip_prefix("-.") { format!("-0.{r}") } else if s.starts_with('.') { format!("0{s}") } else { s.to_string() };
+    fixed.parse::<f64>().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn reads() {
+        let mut r = Reader::new("12 -3.5 \"a \\\"b\" word true");
+        assert_eq!(r.read_int().unwrap(), 12);
+        r.skip();
+        assert_eq!(r.read_double().unwrap(), -3.5);
+        r.skip();
+        assert_eq!(r.read_string().unwrap(), "a \"b");
+        r.skip();
+        assert_eq!(r.read_string().unwrap(), "word");
+        r.skip();
+        assert!(r.read_bool().unwrap());
+        assert!(!r.can_read());
+        let mut r = Reader::new(".5");
+        assert_eq!(r.read_double().unwrap(), 0.5);
+        let mut r = Reader::new("1.2.3");
+        assert!(r.read_double().is_err());
+        assert_eq!(valid_id("Stone"), None);
+        assert_eq!(valid_id("stone").unwrap(), "minecraft:stone");
+    }
+}
