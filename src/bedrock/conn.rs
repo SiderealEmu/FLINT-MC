@@ -1091,6 +1091,7 @@ impl Conn {
             Event::ScreenContent { window, slots, .. } => self.screen_content_event(*window, slots),
             Event::ScreenSlots { window, slots, .. } => self.screen_slots_event(*window, slots),
             Event::ScreenData { window, data, changed } => self.screen_data_event(*window, *data, *changed),
+            Event::EnchantOptions(options) => self.enchant_options_event(options),
             Event::ScreenClosed { window } => self.screen_closed_event(*window),
             Event::SelectSlot(slot) => self.select_slot_event(*slot),
             Event::Health { health, food, saturation } => self.health_event(*health, *food, *saturation),

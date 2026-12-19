@@ -135,14 +135,22 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   and fire charges light them (and candles), standing in a lit one burns, and their food
   spills when broken. Java clients get vanilla's block entity update tags, so chunks no
   longer carry a chest's or furnace's saved data.
+- Work blocks (both editions): the stonecutter (recipe list, cutting stacks, shift-clicking),
+  the smithing table (netherite upgrades keep enchantments and names, armour trims), the
+  grindstone (strips enchantments but keeps curses, repairs two worn items, pays out
+  experience), the anvil (combining enchantments, books and repairs, renaming, prior-work
+  penalty, vanilla's prices, the "Too Expensive!" cap, anvils wearing to chipped, damaged and
+  broken) and the enchanting table (bookshelves within reach, the three offers, their clues
+  and the per-player seed match vanilla's draws exactly, and Bedrock gets its own offer
+  packet). Every screen hands its inputs back when closed.
 - The default game mode is survival, on easy difficulty, with PvP on.
 
 ## Not in scope yet
 
 - Skins across editions: Java players' own skins are not yet shown to Bedrock players, nor
   Bedrock skins to Java players (Java only accepts skins signed by Mojang).
-- Being built, in this order: the work blocks (enchanting,
-  anvils and the rest), vanilla terrain generation, mobs and
+- Being built, in this order: the remaining work blocks (loom, cartography table, beacon,
+  crafter), vanilla terrain generation, mobs and
   projectiles, redstone, fluids and crops, the Nether and the End, then the full command
   set with ops, bans and game rules. Chunks that do not exist on disk are generated as
   superflat for now.
@@ -242,6 +250,12 @@ compression_threshold = 256
   `bcampfire.js` (6) drive Bedrock ones. Vanilla's codecs decoded every
   recorded packet, and vanilla's codecs read the chests, furnaces, brewing stands and hoppers
   Flint saved.
+- **Work blocks.** [`tools/work_bot.py`](tools/work_bot.py) (36 checks: stonecutter,
+  smithing table, grindstone, anvil and an enchanting table ringed by fifteen bookshelves)
+  drives a Java player and `bwork.js` (32 checks) a Bedrock one; vanilla's codecs decoded all
+  441 packets of the Java run. [`tools/validator/EnchCheck.java`](tools/validator/EnchCheck.java)
+  prints vanilla's own enchanting offers for 120 item, seed and bookshelf combinations, and
+  Flint's (`cargo test --release enchant_dump -- --ignored --nocapture`) are identical.
 - **Not yet checked: real game clients.** Testing with the official Java and Bedrock games
   is the next step.
 
@@ -267,7 +281,8 @@ tools/
   extractor/         dumps per-state block properties (light, shapes) from the vanilla jar
   gen_items.py       regenerates the item, loot and Bedrock item tables
   survival_bot.py    two scripted Java players for the survival checks
-  bedrock_tests/     scripted Bedrock clients (bedrock-protocol) for the survival checks
+  *_bot.py, javabot.py  scripted Java players for the container and work block checks
+  bedrock_tests/     scripted Bedrock clients (bedrock-protocol) for the same checks
 bench/run_bench.py   benchmark harness (Linux; reads /proc)
 ```
 
@@ -287,6 +302,8 @@ environment variables:
 
 - `VANILLA_REPORTS` and `VANILLA_DATA`: the reports and the `data/` folder of the vanilla
   server jar.
+- `VANILLA_LANG`: the `en_us.json` language file from the vanilla client assets, for item
+  names (the anvil compares a new name against the item's own).
 - `GEYSER_MAPPINGS`: a GeyserMC/mappings checkout, for Java-to-Bedrock item ids.
 - `DRAGONFLY`: a df-mc/dragonfly checkout, for the layout of Bedrock's creative inventory.
 

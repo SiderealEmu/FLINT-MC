@@ -79,7 +79,7 @@ impl Player {
     /// The open screen with the storage behind it, for applying clicks.
     pub fn view(&mut self) -> super::menu::View<'_> {
         let creative = self.gamemode == 1;
-        super::menu::View { inv: &mut self.inv, cont: &mut [], menu: &mut self.menu, creative, took_output: false }
+        super::menu::View::new(&mut self.inv, &mut [], &mut self.menu, creative)
     }
 
     /// Close the open screen: the cursor and any crafting grid go back into the inventory.

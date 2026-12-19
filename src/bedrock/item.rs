@@ -156,6 +156,12 @@ fn user_nbt(s: &ItemStack) -> Option<Compound> {
     if s.component("unbreakable").is_some() {
         c.insert("Unbreakable", Tag::Byte(1));
     }
+    if let Some(Tag::Compound(t)) = s.component("trim") {
+        let mut tr = Compound::new();
+        tr.insert("Material", Tag::String(strip(t.str("material").unwrap_or("")).to_string()));
+        tr.insert("Pattern", Tag::String(strip(t.str("pattern").unwrap_or("")).to_string()));
+        c.insert("Trim", Tag::Compound(tr));
+    }
     if c.0.is_empty() { None } else { Some(c) }
 }
 

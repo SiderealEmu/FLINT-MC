@@ -98,7 +98,9 @@ pub mod sb {
     pub const CHUNK_BATCH_RECEIVED: i32 = 11;
     pub const CLIENT_COMMAND: i32 = 12;
     pub const CLIENT_INFORMATION: i32 = 14;
+    pub const CONTAINER_BUTTON_CLICK: i32 = 17;
     pub const CONTAINER_CLICK: i32 = 18;
+    pub const RENAME_ITEM: i32 = 49;
     pub const CONTAINER_CLOSE: i32 = 19;
     pub const KEEP_ALIVE: i32 = 28;
     pub const MOVE_PLAYER_POS: i32 = 30;

@@ -120,6 +120,14 @@ pub struct ItemInfo {
     /// `brewing_fuel` uses (0: not a brewing fuel) and speed multiplier.
     pub brew_uses: u8,
     pub brew_speed: f32,
+    /// English display name ("Diamond Sword").
+    pub display: &'static str,
+    /// `repairable` items: an item name or `#tag`, several separated by spaces ("" when none).
+    pub repairable: &'static str,
+    /// `provides_trim_material`: the trim material (armor trim addition), or "".
+    pub trim_material: &'static str,
+    /// `provides_banner_patterns`: the banner pattern tag a loom pattern item unlocks, or "".
+    pub banner_patterns: &'static str,
     pub bedrock_id: i16,
     pub bedrock_meta: u16,
     /// Bedrock treats the item as its block (the item stack carries the block's runtime id).

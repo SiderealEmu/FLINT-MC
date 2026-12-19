@@ -5,7 +5,7 @@
 use super::*;
 use crate::bedrock::item;
 use crate::game::inventory::{self, ReqSlot, StackAction};
-use crate::game::menu::MenuKind;
+use crate::game::menu::{MenuKind, WorkReq};
 use crate::game::{EntityKind, EntitySnapshot, ItemStack};
 
 /// Internal slots plus the cursor at the end; the open screen's slots follow.
@@ -27,6 +27,24 @@ fn container_type(kind: MenuKind) -> u8 {
         MenuKind::BrewingStand => 4,
         MenuKind::BlastFurnace => 27,
         MenuKind::Smoker => 28,
+        MenuKind::Enchanting => 3,
+        MenuKind::Anvil => 5,
+        MenuKind::Grindstone => 26,
+        MenuKind::Stonecutter => 29,
+        MenuKind::Smithing => 33,
+    }
+}
+
+/// A work block's input slots as Bedrock names them: (container, slot in the UI container),
+/// in Java slot order.
+fn work_ui(kind: MenuKind) -> &'static [(u8, u8)] {
+    match kind {
+        MenuKind::Stonecutter => &[(SLOT_STONECUTTER_INPUT, 3)],
+        MenuKind::Smithing => &[(SLOT_SMITHING_TEMPLATE, 53), (SLOT_SMITHING_INPUT, 51), (SLOT_SMITHING_MATERIAL, 52)],
+        MenuKind::Grindstone => &[(SLOT_GRINDSTONE_INPUT, 16), (SLOT_GRINDSTONE_ADDITIONAL, 17)],
+        MenuKind::Anvil => &[(SLOT_ANVIL_INPUT, 1), (SLOT_ANVIL_MATERIAL, 2)],
+        MenuKind::Enchanting => &[(SLOT_ENCHANTING_INPUT, 14), (SLOT_ENCHANTING_MATERIAL, 15)],
+        _ => &[],
     }
 }
 
@@ -88,10 +106,23 @@ fn menu_window_slot(kind: MenuKind, window: u8, i: usize) -> Option<(u32, u32)> 
     match kind {
         // The table's 3×3 grid lives in the UI container at 32..41.
         MenuKind::Crafting if (1..10).contains(&i) => Some((WINDOW_UI, 31 + i as u32)),
+        _ if kind.is_work() => work_ui(kind).get(i).map(|&(_, ui)| (WINDOW_UI, ui as u32)),
         _ if block_screen(kind) && i < kind.own_count() => Some((window as u32, bedrock_index(kind, i) as u32)),
         _ => None,
     }
 }
+
+/// Names the enchanting table shows in the Standard Galactic Alphabet (they mean nothing).
+const ENCHANT_WORDS: [&str; 8] = [
+    "the elements ",
+    "free inside creature ",
+    "bless galvanize ",
+    "abyss imbue range ",
+    "elder shrink ",
+    "spirit fire scrolls ",
+    "light klaatu ",
+    "sphere earth thaumaturgy ",
+];
 
 /// Base entity flags for a player body.
 pub(super) const PLAYER_FLAGS: i64 =
@@ -109,6 +140,7 @@ pub(super) struct Named {
 fn req_slot(container: u8, slot: u8, screen: Option<MenuKind>) -> Option<ReqSlot> {
     Some(match container {
         SLOT_CRAFTING_INPUT if screen == Some(MenuKind::Crafting) && (32..41).contains(&slot) => ReqSlot::Menu(slot - 31),
+        c if screen.is_some_and(|k| work_ui(k).contains(&(c, slot))) => ReqSlot::Menu(work_ui(screen.unwrap()).iter().position(|&x| x == (c, slot)).unwrap() as u8),
         c if screen.is_some_and(|k| block_screen(k) && (slot as usize) < k.own_count() && same_name(slot_name(k, java_index(k, slot as usize)), c)) => {
             ReqSlot::Menu(java_index(screen.unwrap(), slot as usize) as u8)
         }
@@ -133,6 +165,7 @@ fn default_container(s: ReqSlot, screen: Option<MenuKind>) -> (u8, u8) {
     match s {
         ReqSlot::Menu(i) => match screen {
             Some(MenuKind::Crafting) if (1..10).contains(&i) => (SLOT_CRAFTING_INPUT, 31 + i),
+            Some(k) if k.is_work() => work_ui(k).get(i as usize).copied().unwrap_or((SLOT_CREATED_OUTPUT, 50)),
             Some(k) if block_screen(k) => (slot_name(k, i as usize).unwrap_or(SLOT_LEVEL_ENTITY), bedrock_index(k, i as usize) as u8),
             _ => (SLOT_CRAFTING_INPUT, 0),
         },
@@ -351,6 +384,7 @@ impl Conn {
         let mut actions = Vec::new();
         let mut named = Vec::new();
         let mut refuse = false;
+        let mut anvil_name: Option<(usize, i32)> = None;
         let screen = self.screen.map(|(_, k)| k);
         let name = |c: u8, s: u8, named: &mut Vec<Named>| -> Option<ReqSlot> {
             let slot = req_slot(c, s, screen)?;
@@ -432,9 +466,15 @@ impl Conn {
                             skip_descriptor_count(r)?;
                         }
                     }
-                    match super::super::recipes::recipe_of(net) {
-                        Some(recipe) => actions.push(StackAction::Craft { recipe, times, auto: id == 13 }),
-                        None => refuse = true,
+                    let enchant = super::super::recipes::enchant_net_base();
+                    if screen == Some(MenuKind::Enchanting) && (enchant..enchant + 3).contains(&net) {
+                        // One of the enchanting table's offers (see `enchant_options_event`).
+                        actions.push(StackAction::Craft { recipe: (net - enchant) as u16, times: 1, auto: false });
+                    } else {
+                        match super::super::recipes::recipe_of(net) {
+                            Some(recipe) => actions.push(StackAction::Craft { recipe, times, auto: id == 13 }),
+                            None => refuse = true,
+                        }
                     }
                 }
                 14 => {
@@ -446,22 +486,35 @@ impl Conn {
                     }
                 }
                 15 => {
+                    // Craft with an optional name: taking the anvil's result. The name is
+                    // one of the filter strings at the end of the request.
                     r.uvar()?;
-                    r.i32_le()?;
-                    refuse = true;
+                    let index = r.i32_le()?;
+                    match screen {
+                        Some(MenuKind::Anvil) => {
+                            anvil_name = Some((actions.len(), index));
+                            actions.push(StackAction::Work(WorkReq::Anvil(None)));
+                        }
+                        _ => refuse = true,
+                    }
                 }
                 16 => {
                     r.i32_le()?;
                     r.u8()?;
-                    r.zz32()?;
-                    refuse = true;
+                    r.zz32()?; // the client's idea of the cost: the server works it out
+                    match screen {
+                        Some(MenuKind::Grindstone) => actions.push(StackAction::Work(WorkReq::Grindstone)),
+                        _ => refuse = true,
+                    }
                 }
                 17 | 18 => {
+                    // Loom pattern, disc press track: a string and a count.
                     r.str(256)?;
                     r.u8()?;
                     refuse = true;
                 }
-                19 => {
+                19 => {} // not implemented (no payload)
+                20 => {
                     // Deprecated craft results: what the client thinks it made.
                     let n = r.uvar()?.min(64);
                     for _ in 0..n {
@@ -476,8 +529,13 @@ impl Conn {
             }
         }
         let nf = r.uvar()?.min(64);
+        let mut filters = Vec::new();
         for _ in 0..nf {
-            r.str(1024)?;
+            filters.push(r.str(1024)?.to_string());
+        }
+        if let Some((at, index)) = anvil_name {
+            let name = usize::try_from(index).ok().and_then(|i| filters.get(i)).cloned();
+            actions[at] = StackAction::Work(WorkReq::Anvil(name));
         }
         r.i32_le()?; // filter cause
         if refuse || actions.is_empty() {
@@ -720,7 +778,7 @@ impl Conn {
     }
 
     /// Progress bars (Java data slot values, mapped onto Bedrock's keys and scales).
-    pub(super) fn screen_data_event(&mut self, window: u8, data: [i32; 4], changed: u8) {
+    pub(super) fn screen_data_event(&mut self, window: u8, data: [i32; 10], changed: u16) {
         let Some((w, kind)) = self.screen else { return };
         if w != window {
             return;
@@ -757,6 +815,34 @@ impl Conn {
                 send(2, data[3]);
             }
         }
+    }
+
+    /// The enchanting table's offers (Bedrock shows them from this packet, not data slots).
+    pub(super) fn enchant_options_event(&mut self, options: &[(u8, i32, Vec<(u16, i32)>)]) {
+        if self.screen.map(|(_, k)| k) != Some(MenuKind::Enchanting) {
+            return;
+        }
+        let base = super::super::recipes::enchant_net_base();
+        let all = crate::game::enchant::all();
+        self.send(PLAYER_ENCHANT_OPTIONS, |b| {
+            b.uvar(options.len() as u32);
+            for (slot, cost, list) in options {
+                b.u8((*cost).clamp(0, 255) as u8);
+                b.i32_le(*slot as i32);
+                let bedrock: Vec<(u8, u8)> =
+                    list.iter().filter_map(|&(e, l)| Some((item::ENCHANTMENTS.iter().position(|&n| n == all[e as usize].key)? as u8, l.clamp(1, 255) as u8))).collect();
+                // Three lists by activation; the vanilla server puts most in the second.
+                b.uvar(0);
+                b.uvar(bedrock.len() as u32);
+                for (id, lvl) in &bedrock {
+                    b.u8(*id);
+                    b.u8(*lvl);
+                }
+                b.uvar(0);
+                b.str(ENCHANT_WORDS[(*slot as usize * 7 + *cost as usize) % ENCHANT_WORDS.len()]);
+                b.uvar(base + *slot as u32);
+            }
+        });
     }
 
     pub(super) fn screen_closed_event(&mut self, window: u8) {

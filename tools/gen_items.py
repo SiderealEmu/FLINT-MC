@@ -11,6 +11,7 @@
 # Inputs (environment variables, see README "Regenerating data"):
 #   VANILLA_REPORTS  java -DbundlerMainClass=net.minecraft.data.Main -jar server.jar --reports
 #   VANILLA_DATA     the data/ folder of the inner server jar (META-INF/versions/<v>/server-<v>.jar)
+#   VANILLA_LANG     assets/minecraft/lang/en_us.json from the same jar
 #   EXTRACT_FACTS    facts.jsonl written by tools/extractor (second argument)
 #   GEYSER_MAPPINGS  a GeyserMC/mappings checkout (MIT), for Java -> Bedrock item ids
 #   DRAGONFLY        a df-mc/dragonfly checkout (MIT), for the Bedrock creative inventory layout
@@ -91,12 +92,13 @@ open(f'{OUT}/block_extra.bin', 'wb').write(ext)
 print('block_extra.bin', len(ext), 'bytes')
 
 # ---------- Data pack ----------
-# Everything except world generation, structures and tags (tags are resolved above).
+# Everything except world generation, structures and tags (block and item tags are resolved above;
+# enchantment tags are kept as files).
 SKIP = ('worldgen/', 'structure/', 'tags/', 'datapacks/')
 files = []
 for f in sorted(glob.glob(DATA + '/**/*.json', recursive=True)):
     rel = f[len(DATA) + 1:-5]
-    if rel.startswith(SKIP): continue
+    if rel.startswith(SKIP) and not rel.startswith('tags/enchantment/'): continue
     files.append((rel, json.dumps(json.load(open(f)), separators=(',', ':')).encode()))
 index = bytearray(struct.pack('<I', len(files)))
 body = bytearray()
@@ -219,6 +221,9 @@ def brew_fuel_of(c):
         return '0', '1.0'
     return str(provider('context_int_provider', f['uses'], False)), f32(provider('context_float_provider', f.get('speed_multiplier', 1.0), False))
 
+# English names (the server jar's en_us.json), for comparisons like the anvil's "unchanged name".
+LANG = os.environ.get('VANILLA_LANG', '/tmp/vjar/lang/en_us.json')
+lang = json.load(open(LANG))
 missing_bedrock = []
 rows = []
 for key, v in items_reg:
@@ -274,6 +279,10 @@ for key, v in items_reg:
         f"weapon_damage: {c['minecraft:weapon'].get('item_damage_per_attack', 1) if 'minecraft:weapon' in c else 0}, "
         f"blocks_attacks: {'true' if 'minecraft:blocks_attacks' in c else 'false'}, "
         f"fuel: {fuel}, fuel_speed: {fuel_speed}, brew_uses: {brew_uses}, brew_speed: {brew_speed}, "
+        f"display: {rs(lang.get(c.get('minecraft:item_name', {}).get('translate', ''), name))}, "
+        f"repairable: {rs(c['minecraft:repairable']['items'] if isinstance(c['minecraft:repairable']['items'], str) else ' '.join(c['minecraft:repairable']['items'])) if 'minecraft:repairable' in c else '\"\"'}, "
+        f"trim_material: {rs(strip(c['minecraft:provides_trim_material'])) if 'minecraft:provides_trim_material' in c else '\"\"'}, "
+        f"banner_patterns: {rs(c['minecraft:provides_banner_patterns']) if 'minecraft:provides_banner_patterns' in c else '\"\"'}, "
         f"bedrock_id: {bedrock_ids[bid]}, bedrock_meta: {bmeta}, "
         f"bedrock_block: {'true' if g and g.get('is_block') else 'false'} }},")
 with open(os.path.join(ROOT, 'src/data/items_gen.rs'), 'w') as f:

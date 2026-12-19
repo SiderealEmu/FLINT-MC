@@ -60,6 +60,7 @@ pub const PLAYER_AUTH_INPUT: u32 = 144;
 pub const CREATIVE_CONTENT: u32 = 145;
 pub const ITEM_STACK_REQUEST: u32 = 147;
 pub const ITEM_STACK_RESPONSE: u32 = 148;
+pub const PLAYER_ENCHANT_OPTIONS: u32 = 146;
 pub const DEATH_INFO: u32 = 189;
 pub const ITEM_REGISTRY: u32 = 162;
 pub const REQUEST_NETWORK_SETTINGS: u32 = 193;
@@ -84,7 +85,17 @@ pub const INPUT_PERFORM_ITEM_STACK_REQUEST: u32 = 36;
 pub const INPUT_FLAG_COUNT: u32 = 66;
 
 /// Container slot types (`ContainerSlotType`) named by item stack requests.
+pub const SLOT_ANVIL_INPUT: u8 = 0;
+pub const SLOT_ANVIL_MATERIAL: u8 = 1;
+pub const SLOT_SMITHING_INPUT: u8 = 3;
+pub const SLOT_SMITHING_MATERIAL: u8 = 4;
 pub const SLOT_ARMOR: u8 = 6;
+pub const SLOT_ENCHANTING_INPUT: u8 = 22;
+pub const SLOT_ENCHANTING_MATERIAL: u8 = 23;
+pub const SLOT_GRINDSTONE_INPUT: u8 = 50;
+pub const SLOT_GRINDSTONE_ADDITIONAL: u8 = 51;
+pub const SLOT_STONECUTTER_INPUT: u8 = 53;
+pub const SLOT_SMITHING_TEMPLATE: u8 = 61;
 pub const SLOT_BREWING_INPUT: u8 = 9;
 pub const SLOT_BREWING_RESULT: u8 = 10;
 pub const SLOT_BREWING_FUEL: u8 = 11;

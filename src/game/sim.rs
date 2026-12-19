@@ -19,6 +19,7 @@ use std::time::Duration;
 
 mod campfire;
 mod hopper;
+mod work;
 
 /// Server rules that affect gameplay.
 #[derive(Clone, Debug)]
@@ -163,6 +164,7 @@ impl Sim {
         let mut sources = Vec::new();
         match kind {
             MenuKind::Crafting => {}
+            k if k.is_work() => {}
             MenuKind::EnderChest => {
                 if conductor_above(&world, x, y, z) {
                     return;
@@ -221,17 +223,27 @@ impl Sim {
                 self.unpack_loot(pos);
             }
         }
-        let title = sources.iter().find_map(|s| match s {
+        let mut title = sources.iter().find_map(|s| match s {
             Store::Block(pos) => self.containers.get(pos).and_then(|c| c.custom_name().cloned()),
             Store::Ender => None,
         });
+        if kind == MenuKind::Enchanting {
+            // A named enchanting table shows its name.
+            title = world.block_entity(x, y, z).and_then(|be| be.get("CustomName").cloned());
+        }
+        let (seed, bookcases) = if kind == MenuKind::Enchanting { (self.xp_seed(id), self.bookcases(block)) } else { (0, 0) };
         self.close_screen(id, false);
         let Some(p) = self.players.get_mut(&id) else { return };
         let window = p.next_window();
         p.menu = match kind {
             MenuKind::Crafting => Menu::crafting(window, block),
+            k if k.is_work() => Menu::work_screen(kind, window, block),
             _ => Menu::storage(kind, window, block, sources.clone()),
         };
+        (p.menu.work.seed, p.menu.work.bookcases) = (seed, bookcases);
+        if kind == MenuKind::Enchanting {
+            p.menu.work.offers[3] = seed;
+        }
         p.using = None;
         p.send(Event::OpenScreen { window, kind, block: Some(block), title });
         self.resync(id);
@@ -346,9 +358,10 @@ impl Sim {
         let p = self.players.get_mut(&id)?;
         let mut buf = gather(&self.containers, &p.ender, &p.menu);
         let creative = p.gamemode == 1;
-        let mut view = menu::View { inv: &mut p.inv, cont: &mut buf, menu: &mut p.menu, creative, took_output: false };
+        p.menu.work.xp_level = p.xp_level;
+        let mut view = menu::View::new(&mut p.inv, &mut buf, &mut p.menu, creative);
         let r = f(&mut view);
-        let took_output = view.took_output;
+        let fx = std::mem::take(&mut view.fx);
         let sources = std::mem::take(&mut p.menu.sources);
         let mut off = 0;
         for s in &sources {
@@ -383,8 +396,8 @@ impl Sim {
             off += dst.len();
         }
         p.menu.sources = sources;
-        if took_output {
-            self.furnace_output_taken(id);
+        if !fx.is_empty() {
+            self.screen_fx(id, fx);
         }
         Some(r)
     }
@@ -635,6 +648,22 @@ impl Sim {
                 }
             }
             ToGame::CloseScreen { id } => self.close_screen(id, false),
+            ToGame::Button { id, window, button } => {
+                let Some(p) = self.players.get(&id) else { return };
+                if p.dead || p.gamemode == 3 || window != p.menu.window {
+                    return;
+                }
+                if self.with_view(id, |v| v.button(button)) == Some(false) {
+                    self.resync(id);
+                }
+            }
+            ToGame::Rename { id, name } => {
+                let Some(p) = self.players.get(&id) else { return };
+                if p.dead || p.gamemode == 3 {
+                    return;
+                }
+                self.with_view(id, |v| v.rename(&name));
+            }
             ToGame::PlaceRecipe { id, window, display, max } => {
                 let Some(p) = self.players.get_mut(&id) else { return };
                 if p.dead || p.gamemode == 3 || window != p.menu.window {
@@ -1129,21 +1158,37 @@ impl Sim {
                         p.send(Event::ScreenSlots { window: p.menu.window, state_id: p.inv.state_id, slots });
                     }
                 }
-                if p.menu.kind.has_data() {
-                    let data = match p.menu.sources.first() {
-                        Some(Store::Block(pos)) => self.containers.get(pos).and_then(|c| c.machine.as_ref()).map(|m| m.data()),
+                let data = if p.menu.kind.has_data() {
+                    match p.menu.sources.first() {
+                        Some(Store::Block(pos)) => self.containers.get(pos).and_then(|c| c.machine.as_ref()).map(|m| {
+                            let d = m.data();
+                            let mut out = [0; 10];
+                            out[..4].copy_from_slice(&d);
+                            (out, 4)
+                        }),
                         _ => None,
-                    };
-                    if let Some(data) = data {
-                        let mut mask = 0u8;
-                        for i in 0..4 {
-                            if data[i] != p.menu.data_sent[i] {
-                                mask |= 1 << i;
-                            }
+                    }
+                } else {
+                    p.menu.work_data()
+                };
+                if let Some((data, n)) = data {
+                    let mut mask = 0u16;
+                    for i in 0..n {
+                        if data[i] != p.menu.data_sent[i] {
+                            mask |= 1 << i;
                         }
-                        if mask != 0 {
-                            p.menu.data_sent = data;
-                            p.send(Event::ScreenData { window: p.menu.window, data, changed: mask });
+                    }
+                    if mask != 0 {
+                        p.menu.data_sent = data;
+                        p.send(Event::ScreenData { window: p.menu.window, data, changed: mask });
+                        if p.menu.kind == MenuKind::Enchanting {
+                            // Bedrock shows the offers from their own packet.
+                            let item = p.menu.own[0].clone();
+                            let options = (0..3)
+                                .filter(|&i| data[i] > 0)
+                                .map(|i| (i as u8, data[i], super::enchant::table_list(p.menu.work.seed, &item, i, data[i])))
+                                .collect();
+                            p.send(Event::EnchantOptions(options));
                         }
                     }
                 }

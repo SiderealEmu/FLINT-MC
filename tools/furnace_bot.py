@@ -149,8 +149,8 @@ a.events.clear()
 a.creative(36, 'blaze_powder', 2); a.pump(0.15)
 a.click(32, mode=1); a.pump(0.6)
 expect(a.slot(4) == (ITEM['blaze_powder'], 1), f'blaze powder went to the fuel slot and one was used: {a.slot(4)}')
-expect(data(a, 1) == 19 and data(a, 3) == 20 and data(a, 2) == 400 and 380 < (data(a, 0) or 0) <= 400,
-       f'progress bars: fuel {data(a, 1)} of {data(a, 3)}, brewing {data(a, 0)} of {data(a, 2)}')
+expect(data(a, 1) == 19 and 380 < (data(a, 0) or 0) <= 400 and data(a, 2) is None and data(a, 3) is None,
+       f'progress bars: fuel {data(a, 1)}, brewing {data(a, 0)} (Java menus have only these two): {data(a, 2)} {data(a, 3)}')
 a.events.clear()
 a.pump(20.4)
 expect(potion_of(a, 0) == AWKWARD and potion_of(a, 1) == AWKWARD, f'twenty seconds later both are awkward potions: {potion_of(a, 0)} {potion_of(a, 1)}')

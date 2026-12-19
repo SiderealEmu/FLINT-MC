@@ -66,6 +66,8 @@ pub enum StackAction {
     Craft { recipe: u16, times: u8, auto: bool },
     /// Use up crafting ingredients.
     Consume { count: u8, from: ReqSlot },
+    /// A work block's craft (grindstone, anvil...) into the created output.
+    Work(super::menu::WorkReq),
 }
 
 /// Something a click wants thrown into the world.

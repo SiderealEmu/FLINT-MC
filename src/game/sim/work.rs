@@ -1,0 +1,120 @@
+//! Work blocks in the world: what opening one needs (bookshelves around an enchanting table,
+//! the player's enchantment seed), and what their screens do outside themselves (levels
+//! spent, experience orbs, sounds, a worn anvil).
+
+use super::*;
+use crate::game::menu::Fx;
+
+/// Vanilla `EnchantingTableBlock.BOOKSHELF_OFFSETS`: the ring two blocks out, at table height
+/// and one above.
+fn bookshelf_offsets() -> impl Iterator<Item = [i32; 3]> {
+    (0..=1i32).flat_map(|y| (-2..=2i32).flat_map(move |x| (-2..=2i32).map(move |z| [x, y, z]))).filter(|&[x, _, z]| x.abs() == 2 || z.abs() == 2)
+}
+
+impl Sim {
+    /// Bookshelves that power an enchanting table (`isValidBookShelf`: a power provider with
+    /// a transmitter, such as air, between it and the table).
+    pub(super) fn bookcases(&self, pos: [i32; 3]) -> i32 {
+        let t = tags();
+        let (Some(provider), Some(transmitter)) = (t.block("enchantment_power_provider"), t.block("enchantment_power_transmitter")) else { return 0 };
+        let r = registry();
+        let is = |bits: &crate::data::items::Bits, x: i32, y: i32, z: i32| bits.contains(r.block_index(self.world.get_block(x, y, z)));
+        let [x, y, z] = pos;
+        bookshelf_offsets().filter(|&[dx, dy, dz]| is(provider, x + dx, y + dy, z + dz) && is(transmitter, x + dx / 2, y + dy, z + dz / 2)).count() as i32
+    }
+
+    /// A player's enchantment seed (saved as `XpSeed`), drawn on first use.
+    pub(super) fn xp_seed(&mut self, id: i32) -> i32 {
+        let Some(p) = self.players.get_mut(&id) else { return 0 };
+        match p.extra.int("XpSeed") {
+            Some(s) => s as i32,
+            None => {
+                let s = fastrand::i32(..);
+                p.extra.insert("XpSeed", crate::nbt::Tag::Int(s));
+                s
+            }
+        }
+    }
+
+    /// Carry out what a screen action did outside the screen.
+    pub(super) fn screen_fx(&mut self, id: i32, fx: Vec<Fx>) {
+        let block = self.players.get(&id).and_then(|p| p.menu.block);
+        let at = block.map(pos_f);
+        for f in fx {
+            match f {
+                Fx::FurnaceOutput => self.furnace_output_taken(id),
+                Fx::Levels(n) => {
+                    if let Some(p) = self.players.get_mut(&id) {
+                        p.xp_level = p.xp_level.saturating_sub(n);
+                        if p.xp_level < 0 {
+                            p.xp_level = 0;
+                            p.xp_progress = 0.0;
+                            p.xp_total = 0;
+                        }
+                        p.xp_dirty = true;
+                    }
+                }
+                Fx::Orbs(n) => {
+                    if let Some(a) = at {
+                        self.award_xp(a, n);
+                    }
+                }
+                Fx::Sound(java, bedrock) => {
+                    if let Some(a) = at {
+                        let pitch = if java.starts_with("block.enchantment") { 0.9 + fastrand::f32() * 0.1 } else { 1.0 };
+                        self.broadcast_near(a, 16.0, Event::Sound { java, bedrock, pos: a, volume: 1.0, pitch });
+                    }
+                }
+                Fx::LevelEvent(java, bedrock) => {
+                    if let Some([x, y, z]) = block {
+                        self.broadcast(Event::LevelEvent { x, y, z, java, bedrock, data: 0 });
+                    }
+                }
+                Fx::AnvilUsed => {
+                    if let Some(b) = block {
+                        self.anvil_used(b);
+                    }
+                }
+                Fx::Enchanted => {
+                    let seed = fastrand::i32(..);
+                    if let Some(p) = self.players.get_mut(&id) {
+                        p.extra.insert("XpSeed", crate::nbt::Tag::Int(seed));
+                    }
+                    self.with_view(id, |v| v.reseed(seed));
+                }
+            }
+        }
+    }
+
+    /// Vanilla `AnvilMenu.onTake`: 12% of the time the anvil wears down a stage (and breaks
+    /// after the last).
+    fn anvil_used(&mut self, pos: [i32; 3]) {
+        let [x, y, z] = pos;
+        let state = self.world.get_block(x, y, z);
+        let r = registry();
+        let next = match r.block_of(state).name {
+            "anvil" => Some("chipped_anvil"),
+            "chipped_anvil" => Some("damaged_anvil"),
+            "damaged_anvil" => None,
+            _ => return,
+        };
+        if fastrand::f32() >= 0.12 {
+            self.broadcast(Event::LevelEvent { x, y, z, java: 1030, bedrock: 1021, data: 0 });
+            return;
+        }
+        match next.and_then(|n| r.block(n)) {
+            Some(b) => {
+                let mut s = b.default;
+                if let Some(f) = r.prop(state, "facing") {
+                    s = r.with_prop(s, "facing", f);
+                }
+                self.set_block(x, y, z, s, true);
+                self.broadcast(Event::LevelEvent { x, y, z, java: 1030, bedrock: 1021, data: 0 });
+            }
+            None => {
+                self.set_block(x, y, z, ids::AIR, true);
+                self.broadcast(Event::LevelEvent { x, y, z, java: 1029, bedrock: 1020, data: 0 });
+            }
+        }
+    }
+}

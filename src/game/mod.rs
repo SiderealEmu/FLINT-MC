@@ -10,6 +10,7 @@
 //! shared `Arc<Event::Moves>` that every connection receives once.
 
 pub mod container;
+pub mod enchant;
 pub mod inventory;
 pub mod item;
 pub mod loot;
@@ -168,7 +169,11 @@ pub enum Event {
     ScreenSlots { window: u8, state_id: i32, slots: Vec<(i16, ItemStack)> },
     /// Progress bars of the open screen (a furnace's or brewing stand's data slots, Java
     /// order) and which of them changed (bit per slot).
-    ScreenData { window: u8, data: [i32; 4], changed: u8 },
+    /// Data slot values of a screen (progress bars, the anvil's cost, enchanting offers...);
+    /// `changed` has a bit per value that changed.
+    ScreenData { window: u8, data: [i32; 10], changed: u16 },
+    /// The enchanting table's offers for Bedrock: (button, cost in levels, enchantments).
+    EnchantOptions(Vec<(u8, i32, Vec<(u16, i32)>)>),
     /// The server closed the screen (too far away, block gone, death).
     ScreenClosed { window: u8 },
     /// The whole recipe book (join): settings and known recipes with their highlight flag.
@@ -236,6 +241,10 @@ pub enum ToGame {
     Click { id: i32, window: u8, state_id: i32, slot: i16, button: u8, mode: u8 },
     /// The client closed its screen (whichever is open).
     CloseScreen { id: i32 },
+    /// A screen button (stonecutter recipe, enchanting offer...).
+    Button { id: i32, window: u8, button: i32 },
+    /// The anvil's name field changed.
+    Rename { id: i32, name: String },
     /// Recipe book click: fill the open screen's grid for this recipe-book entry.
     PlaceRecipe { id: i32, window: u8, display: u32, max: bool },
     /// Recipe book open/filtering setting (`book`: crafting, furnace, blast furnace, smoker).

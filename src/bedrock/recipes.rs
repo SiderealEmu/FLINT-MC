@@ -31,6 +31,11 @@ pub fn recipe_of(net_id: u32) -> Option<u16> {
     table().net.get((net_id as usize).checked_sub(1)?).copied()
 }
 
+/// Network ids for the enchanting table's three offers: the ids after the recipes'.
+pub fn enchant_net_base() -> u32 {
+    table().net.len() as u32 + 1
+}
+
 pub fn table() -> &'static Table {
     static T: OnceLock<Table> = OnceLock::new();
     T.get_or_init(build)

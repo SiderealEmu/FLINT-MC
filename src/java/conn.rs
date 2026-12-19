@@ -368,7 +368,7 @@ struct Play {
     sneaking: bool,
     dead: bool,
     /// The open container screen: window id and its number of non-player slots.
-    screen: Option<(u8, usize)>,
+    screen: Option<(u8, usize, usize)>,
     teleport_id: i32,
     keepalive_pending: Option<i64>,
 }
@@ -772,6 +772,17 @@ impl Play {
                     self.game.send(ToGame::Click { id: me, window: window as u8, state_id, slot, button, mode: mode as u8 });
                 }
             }
+            sb::CONTAINER_BUTTON_CLICK => {
+                let window = r.var()?;
+                let button = r.var()?;
+                if (0..=255).contains(&window) {
+                    self.game.send(ToGame::Button { id: me, window: window as u8, button });
+                }
+            }
+            sb::RENAME_ITEM => {
+                let name = r.str(32767)?.to_string();
+                self.game.send(ToGame::Rename { id: me, name });
+            }
             sb::CONTAINER_CLOSE => {
                 r.var()?;
                 // Vanilla closes whatever is open, whatever id the client names.
@@ -1162,7 +1173,7 @@ impl Play {
                         None => b.translate_nbt(title),
                     }
                 });
-                self.screen = Some((w, kind.own_count()));
+                self.screen = Some((w, kind.own_count(), kind.java_data()));
             }
             Event::ScreenContent { window, state_id, slots, cursor } => {
                 let (w, sid) = (*window, *state_id);
@@ -1187,9 +1198,11 @@ impl Play {
                     });
                 }
             }
+            Event::EnchantOptions(_) => {}
             Event::ScreenData { window, data, changed } => {
                 let w = *window;
-                for (i, v) in data.iter().enumerate() {
+                let n = self.screen.map_or(0, |s| s.2);
+                for (i, v) in data.iter().enumerate().take(n) {
                     if changed & (1 << i) != 0 {
                         self.c.send(cb::CONTAINER_SET_DATA, |b| {
                             b.var(w as i32);
@@ -1207,7 +1220,7 @@ impl Play {
             Event::Inventory { slots, cursor, state_id } if self.screen.is_some() => {
                 // A container is open: its player slots carry the inventory; armor and
                 // offhand (not on screen) go straight to the player's inventory.
-                let (w, own) = self.screen.unwrap();
+                let (w, own, _) = self.screen.unwrap();
                 let sid = *state_id;
                 for (i, s) in slots {
                     let i = *i as usize;
