@@ -145,13 +145,26 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   packet), and the loom (all 43 banner patterns, pattern items, six layers at most). Banners
   keep their layers when placed and broken, Bedrock players see placed banners' colours and
   layers, and every screen hands its inputs back when closed.
+- Mob effects (both editions): all 41 vanilla effects with vanilla's merging rules (a
+  stronger effect hides a weaker, longer one until it ends), potions, golden and enchanted
+  golden apples, suspicious stew, milk, honey, chorus fruit teleports, ominous bottles,
+  pufferfish and other food effects, and the totem of undying. Regeneration, poison, wither,
+  hunger, saturation, instant health and damage, absorption hearts, health boost, resistance,
+  fire resistance, strength and weakness, haste, mining fatigue and conduit power, jump boost
+  and slow falling act as in vanilla; effects are saved and come back on join, others see
+  the particles, invisibility and the glowing outline.
+- Attributes: Java clients get vanilla's attribute modifiers from held and worn items, their
+  enchantments (Efficiency, Aqua Affinity, Respiration, Depth Strider, Swift Sneak, Sweeping
+  Edge, Fire and Blast Protection), effects and sprinting, so the armour bar, the attack
+  cooldown indicator and client-side mining speed are right. Bedrock gets movement speed,
+  maximum health and absorption.
 - The default game mode is survival, on easy difficulty, with PvP on.
 
 ## Not in scope yet
 
 - Skins across editions: Java players' own skins are not yet shown to Bedrock players, nor
   Bedrock skins to Java players (Java only accepts skins signed by Mojang).
-- Being built, in this order: mob effects and the beacon, the crafter, maps and the
+- Being built, in this order: the beacon, the crafter, maps and the
   cartography table, vanilla terrain generation, mobs and
   projectiles, redstone, fluids and crops, the Nether and the End, then the full command
   set with ops, bans and game rules. Chunks that do not exist on disk are generated as
@@ -258,6 +271,12 @@ compression_threshold = 256
   vanilla's codecs decoded all 462 packets of the Java run and read the saved banner. [`tools/validator/EnchCheck.java`](tools/validator/EnchCheck.java)
   prints vanilla's own enchanting offers for 120 item, seed and bookshelf combinations, and
   Flint's (`cargo test --release enchant_dump -- --ignored --nocapture`) are identical.
+- **Mob effects.** [`tools/effect_bot.py`](tools/effect_bot.py) (29 checks: potions, a golden
+  apple, armour and Efficiency attributes, another player seeing the particles and
+  invisibility, milk, an ominous bottle; then, with the save switched to survival, the effect
+  coming back, poison, Harming II and a totem of undying) and `bfx.js` (11 checks, with a
+  second Bedrock player watching). Vanilla's codecs decoded all 571 recorded Java packets and
+  read the saved effects.
 - **Not yet checked: real game clients.** Testing with the official Java and Bedrock games
   is the next step.
 

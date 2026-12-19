@@ -1,0 +1,253 @@
+//! Player attributes (vanilla `AttributeMap`): base values plus the modifiers that held
+//! and worn items, their enchantments, mob effects and sprinting add. Java clients get the
+//! synced ones (`update_attributes`); the armor bar, the attack cooldown indicator and
+//! client-side mining speed all come from them.
+
+use super::effect;
+use super::inventory;
+use super::item::ItemStack;
+use super::player::Player;
+use crate::nbt::Tag;
+
+// Registry ids (`minecraft:attribute`, also the Java network id).
+pub const ARMOR: u8 = 1;
+pub const ARMOR_TOUGHNESS: u8 = 2;
+pub const ATTACK_DAMAGE: u8 = 3;
+pub const ATTACK_SPEED: u8 = 5;
+pub const BURNING_TIME: u8 = 10;
+pub const EXPLOSION_KNOCKBACK_RESISTANCE: u8 = 12;
+pub const KNOCKBACK_RESISTANCE: u8 = 20;
+pub const LUCK: u8 = 21;
+pub const MAX_ABSORPTION: u8 = 22;
+pub const MAX_HEALTH: u8 = 23;
+pub const MINING_EFFICIENCY: u8 = 24;
+pub const MOVEMENT_SPEED: u8 = 26;
+pub const OXYGEN_BONUS: u8 = 28;
+pub const SAFE_FALL_DISTANCE: u8 = 29;
+pub const SNEAKING_SPEED: u8 = 31;
+pub const SUBMERGED_MINING_SPEED: u8 = 34;
+pub const SWEEPING_DAMAGE_RATIO: u8 = 35;
+pub const WATER_MOVEMENT_EFFICIENCY: u8 = 37;
+pub const WAYPOINT_TRANSMIT_RANGE: u8 = 38;
+
+pub const COUNT: usize = 40;
+
+/// The attributes Flint tracks for players: id, registry name, the player's base value,
+/// range, and whether vanilla syncs it to the client.
+const TRACKED: &[(u8, &str, f64, f64, f64, bool)] = &[
+    (ARMOR, "armor", 0.0, 0.0, 30.0, true),
+    (ARMOR_TOUGHNESS, "armor_toughness", 0.0, 0.0, 20.0, true),
+    (ATTACK_DAMAGE, "attack_damage", 1.0, 0.0, 2048.0, false),
+    (ATTACK_SPEED, "attack_speed", 4.0, 0.0, 1024.0, true),
+    (BURNING_TIME, "burning_time", 1.0, 0.0, 1024.0, true),
+    (EXPLOSION_KNOCKBACK_RESISTANCE, "explosion_knockback_resistance", 0.0, 0.0, 1.0, true),
+    (KNOCKBACK_RESISTANCE, "knockback_resistance", 0.0, -2.0, 1.0, false),
+    (LUCK, "luck", 0.0, -1024.0, 1024.0, true),
+    (MAX_ABSORPTION, "max_absorption", 0.0, 0.0, 2048.0, true),
+    (MAX_HEALTH, "max_health", 20.0, 1.0, 1024.0, true),
+    (MINING_EFFICIENCY, "mining_efficiency", 0.0, 0.0, 1024.0, true),
+    (MOVEMENT_SPEED, "movement_speed", 0.1f32 as f64, 0.0, 1024.0, true),
+    (OXYGEN_BONUS, "oxygen_bonus", 0.0, 0.0, 1024.0, true),
+    (SAFE_FALL_DISTANCE, "safe_fall_distance", 3.0, -1024.0, 1024.0, true),
+    (SNEAKING_SPEED, "sneaking_speed", 0.3, 0.0, 1.0, true),
+    (SUBMERGED_MINING_SPEED, "submerged_mining_speed", 0.2, 0.0, 20.0, true),
+    (SWEEPING_DAMAGE_RATIO, "sweeping_damage_ratio", 0.0, 0.0, 1.0, true),
+    (WATER_MOVEMENT_EFFICIENCY, "water_movement_efficiency", 0.0, 0.0, 1.0, true),
+    (WAYPOINT_TRANSMIT_RANGE, "waypoint_transmit_range", 6.0e7, 0.0, 6.0e7, false),
+];
+
+fn by_name(n: &str) -> Option<u8> {
+    let n = n.strip_prefix("minecraft:").unwrap_or(n);
+    TRACKED.iter().find(|t| t.1 == n).map(|t| t.0)
+}
+
+/// A modifier: its id (`minecraft:...`), amount, and operation (0 add, 1 multiply base,
+/// 2 multiply total).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Modifier {
+    pub id: String,
+    pub amount: f64,
+    pub op: u8,
+}
+
+/// One attribute as the client gets it: base value and modifiers.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Attr {
+    pub id: u8,
+    pub base: f64,
+    pub mods: Vec<Modifier>,
+}
+
+impl Attr {
+    /// Vanilla `AttributeInstance.calculateValue`.
+    pub fn value(&self) -> f64 {
+        let mut v = self.base;
+        for m in self.mods.iter().filter(|m| m.op == 0) {
+            v += m.amount;
+        }
+        let mut r = v;
+        for m in self.mods.iter().filter(|m| m.op == 1) {
+            r += v * m.amount;
+        }
+        for m in self.mods.iter().filter(|m| m.op == 2) {
+            r *= 1.0 + m.amount;
+        }
+        let (min, max) = TRACKED.iter().find(|t| t.0 == self.id).map_or((f64::MIN, f64::MAX), |t| (t.3, t.4));
+        if r.is_nan() { min } else { r.clamp(min, max) }
+    }
+
+    pub fn synced(&self) -> bool {
+        TRACKED.iter().any(|t| t.0 == self.id && t.5)
+    }
+}
+
+/// Equipment slots as vanilla names them, with their inventory slot.
+const SLOTS: [(&str, u8); 6] = [("mainhand", 1), ("offhand", 2), ("feet", 3), ("legs", 4), ("chest", 5), ("head", 6)];
+
+/// Whether an `EquipmentSlotGroup` name covers a slot.
+fn group_has(group: &str, slot: &str) -> bool {
+    match group {
+        "any" => true,
+        "hand" => slot == "mainhand" || slot == "offhand",
+        "armor" => matches!(slot, "feet" | "legs" | "chest" | "head" | "body"),
+        g => g == slot,
+    }
+}
+
+/// Enchantments with attribute effects: name, slot group, attribute, modifier id, and how
+/// the amount grows with the level.
+const ENCH_ATTRS: &[(&str, &str, u8, &str, fn(f32) -> f32, u8)] = &[
+    ("efficiency", "mainhand", MINING_EFFICIENCY, "enchantment.efficiency", |l| l * l + 1.0, 0),
+    ("sweeping_edge", "mainhand", SWEEPING_DAMAGE_RATIO, "enchantment.sweeping_edge", |l| l / (l + 1.0), 0),
+    ("aqua_affinity", "head", SUBMERGED_MINING_SPEED, "enchantment.aqua_affinity", |l| 4.0 * l, 2),
+    ("respiration", "head", OXYGEN_BONUS, "enchantment.respiration", |l| l, 0),
+    ("depth_strider", "feet", WATER_MOVEMENT_EFFICIENCY, "enchantment.depth_strider", |l| 0.333_333_34 * l, 0),
+    ("swift_sneak", "legs", SNEAKING_SPEED, "enchantment.swift_sneak", |l| 0.15 * l, 0),
+    ("fire_protection", "armor", BURNING_TIME, "enchantment.fire_protection", |l| -0.15 * l, 1),
+    ("blast_protection", "armor", EXPLOSION_KNOCKBACK_RESISTANCE, "enchantment.blast_protection", |l| 0.15 * l, 0),
+];
+
+/// Every modifier one item gives in one slot.
+fn item_modifiers(s: &ItemStack, slot: &str, slot_kind: u8, out: &mut impl FnMut(u8, String, f64, u8)) {
+    if s.is_empty() {
+        return;
+    }
+    let maxd = s.max_damage();
+    if maxd > 0 && s.damage() >= maxd {
+        return; // broken items give nothing
+    }
+    match s.component("attribute_modifiers") {
+        Some(t) => {
+            // An override: [{type, id, amount, operation, slot}] (or the older {modifiers: [...]}).
+            let list = match t {
+                Tag::List(_, l) => Some(l),
+                Tag::Compound(c) => match c.get("modifiers") {
+                    Some(Tag::List(_, l)) => Some(l),
+                    _ => None,
+                },
+                _ => None,
+            };
+            for m in list.into_iter().flatten().filter_map(Tag::as_compound) {
+                let Some(attr) = m.str("type").and_then(by_name) else { continue };
+                if !group_has(m.str("slot").unwrap_or("any"), slot) {
+                    continue;
+                }
+                let op = match m.str("operation").unwrap_or("add_value") {
+                    "add_multiplied_base" => 1,
+                    "add_multiplied_total" => 2,
+                    _ => 0,
+                };
+                let id = m.str("id").unwrap_or("minecraft:unknown");
+                let id = if id.contains(':') { id.to_string() } else { format!("minecraft:{id}") };
+                out(attr, id, m.get("amount").and_then(Tag::as_f64).unwrap_or(0.0), op);
+            }
+        }
+        None => {
+            let info = s.info();
+            if slot == "mainhand" && (info.attack_damage != 0.0 || info.attack_speed != 0.0) {
+                out(ATTACK_DAMAGE, "minecraft:base_attack_damage".into(), info.attack_damage as f64, 0);
+                out(ATTACK_SPEED, "minecraft:base_attack_speed".into(), info.attack_speed as f64, 0);
+            }
+            if slot_kind >= 3 && info.equip_slot == slot_kind {
+                let piece = ["boots", "leggings", "chestplate", "helmet"][(slot_kind - 3) as usize];
+                if info.armor > 0.0 {
+                    out(ARMOR, format!("minecraft:armor.{piece}"), info.armor as f64, 0);
+                    out(ARMOR_TOUGHNESS, format!("minecraft:armor.{piece}"), info.toughness as f64, 0);
+                }
+                if info.knockback_resistance > 0.0 {
+                    out(KNOCKBACK_RESISTANCE, format!("minecraft:armor.{piece}"), info.knockback_resistance as f64, 0);
+                }
+                if slot_kind == 6 && info.armor == 0.0 && (info.name == "carved_pumpkin" || info.name.ends_with("_skull") || info.name.ends_with("_head")) {
+                    out(WAYPOINT_TRANSMIT_RANGE, "minecraft:waypoint_transmit_range_hide".into(), -1.0, 2);
+                }
+            }
+        }
+    }
+    for &(ench, group, attr, id, amount, op) in ENCH_ATTRS {
+        if group_has(group, slot) {
+            let level = s.enchantment(ench);
+            if level > 0 {
+                out(attr, format!("minecraft:{id}/{slot}"), amount(level as f32) as f64, op);
+            }
+        }
+    }
+}
+
+/// Visit every modifier the player has.
+fn modifiers(p: &Player, mut out: impl FnMut(u8, String, f64, u8)) {
+    let stacks = [&p.inv.slots[p.inv.selected], &p.inv.slots[inventory::OFFHAND], &p.inv.slots[inventory::FEET], &p.inv.slots[inventory::LEGS], &p.inv.slots[inventory::CHEST], &p.inv.slots[inventory::HEAD]];
+    for (s, (slot, kind)) in stacks.into_iter().zip(SLOTS) {
+        item_modifiers(s, slot, kind, &mut out);
+    }
+    for e in &p.effects {
+        if let Some((attr, id, amount, op)) = effect::modifier(e.id) {
+            let Some(attr) = by_name(attr) else { continue };
+            out(attr, format!("minecraft:{id}"), amount * (e.amplifier as f64 + 1.0), op);
+        }
+    }
+    if p.sprinting {
+        out(MOVEMENT_SPEED, "minecraft:sprinting".into(), 0.3f32 as f64, 2);
+    }
+}
+
+/// Every tracked attribute with its modifiers.
+pub fn snapshot(p: &Player) -> Vec<Attr> {
+    let mut list: Vec<Attr> = TRACKED.iter().map(|t| Attr { id: t.0, base: t.2, mods: Vec::new() }).collect();
+    modifiers(p, |attr, id, amount, op| {
+        if let Some(a) = list.iter_mut().find(|a| a.id == attr) {
+            // One modifier per id, the last one wins (vanilla replaces by id).
+            a.mods.retain(|m| m.id != id);
+            a.mods.push(Modifier { id, amount, op });
+        }
+    });
+    list
+}
+
+/// Each attribute's value, indexed by registry id.
+pub fn values(list: &[Attr]) -> [f64; COUNT] {
+    let mut v = [0.0; COUNT];
+    for t in TRACKED {
+        v[t.0 as usize] = t.2;
+    }
+    for a in list {
+        v[a.id as usize] = a.value();
+    }
+    v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn values_like_vanilla() {
+        let mut a = Attr { id: MOVEMENT_SPEED, base: 0.1f32 as f64, mods: vec![] };
+        a.mods.push(Modifier { id: "minecraft:effect.speed".into(), amount: 0.2f32 as f64 * 2.0, op: 2 });
+        a.mods.push(Modifier { id: "minecraft:sprinting".into(), amount: 0.3f32 as f64, op: 2 });
+        assert!((a.value() - 0.1 * 1.4 * 1.3).abs() < 1e-6);
+        let b = Attr { id: ARMOR, base: 0.0, mods: vec![Modifier { id: "x".into(), amount: 40.0, op: 0 }] };
+        assert_eq!(b.value(), 30.0);
+        let c = Attr { id: BURNING_TIME, base: 1.0, mods: vec![Modifier { id: "x".into(), amount: -0.6, op: 1 }, Modifier { id: "y".into(), amount: -0.15, op: 1 }] };
+        assert!((c.value() - 0.25).abs() < 1e-9);
+    }
+}

@@ -900,12 +900,96 @@ impl Conn {
         });
     }
 
-    pub(super) fn health_event(&mut self, health: f32, food: u8, saturation: f32) {
+    pub(super) fn health_event(&mut self, health: f32, max: f32, food: u8, saturation: f32, absorption: f32) {
+        self.max_health = max;
         self.attributes(&[
-            ("minecraft:health", health.max(0.0).ceil(), 20.0, 20.0),
+            ("minecraft:health", health.max(0.0).ceil(), max, 20.0),
             ("minecraft:player.hunger", food as f32, 20.0, 20.0),
             ("minecraft:player.saturation", saturation, 20.0, 20.0),
         ]);
+        if absorption != self.absorption {
+            self.absorption = absorption;
+            self.attributes(&[("minecraft:absorption", absorption, 1024.0, 0.0)]);
+        }
+    }
+
+    /// One of this player's effects started or changed (MobEffect add 1 / modify 2).
+    pub(super) fn effect_event(&mut self, effect: u8, amplifier: u8, duration: i32, flags: u8, new: bool) {
+        let be = crate::game::effect::bedrock_id(effect);
+        if be == 0 {
+            return; // Bedrock has no such effect (glowing, luck...)
+        }
+        let id = self.id;
+        self.send(MOB_EFFECT, |b| {
+            b.uvar64(id as u64);
+            b.u8(if new { 1 } else { 2 });
+            b.zz32(be);
+            b.zz32(amplifier as i32);
+            b.bool(flags & 2 != 0);
+            b.zz32(duration);
+            b.uvar64(0);
+            b.bool(flags & 1 != 0);
+        });
+    }
+
+    pub(super) fn effect_removed(&mut self, effect: u8) {
+        let be = crate::game::effect::bedrock_id(effect);
+        if be == 0 {
+            return;
+        }
+        let id = self.id;
+        self.send(MOB_EFFECT, |b| {
+            b.uvar64(id as u64);
+            b.u8(3);
+            b.zz32(be);
+            b.zz32(0);
+            b.bool(false);
+            b.zz32(0);
+            b.uvar64(0);
+            b.bool(false);
+        });
+    }
+
+    /// Movement speed (effects and sprinting), as Bedrock's `minecraft:movement`.
+    pub(super) fn speed_event(&mut self, speed: f32) {
+        if speed != self.speed {
+            self.speed = speed;
+            self.attributes(&[("minecraft:movement", speed, f32::MAX, 0.1)]);
+        }
+    }
+
+    /// Another player's effects: invisibility and the particles around them.
+    pub(super) fn look_event(&mut self, id: i32, look: std::sync::Arc<crate::game::effect::Look>) {
+        let Some(o) = self.others.get_mut(&id) else { return };
+        o.look = look.clone();
+        if self.stage != Stage::Playing {
+            return;
+        }
+        let flags = PLAYER_FLAGS | (look.invisible as i64) << FLAG_INVISIBLE;
+        self.send(SET_ACTOR_DATA, |b| {
+            b.uvar64(id as u64);
+            b.uvar(2);
+            meta(b, META_FLAGS, META_T_I64);
+            b.zz64(flags);
+            meta(b, META_VISIBLE_EFFECTS, META_T_I64);
+            b.zz64(look.bedrock);
+            b.uvar(0);
+            b.uvar(0);
+            b.uvar64(0);
+        });
+    }
+
+    /// A totem of undying saved someone: its animation, and the sound where they are.
+    pub(super) fn totem_event(&mut self, id: i32) {
+        let pos = if id == self.id { Some(self.pos) } else { self.others.get(&id).map(|o| o.pos) };
+        self.actor_event(id, ACTOR_EVENT_TOTEM, 0);
+        if let Some(p) = pos {
+            self.send(LEVEL_EVENT, |b| {
+                b.zz32(LEVEL_EVENT_SOUND_TOTEM);
+                b.vec3(p.x as f32, p.y as f32, p.z as f32);
+                b.zz32(0);
+            });
+        }
     }
 
     pub(super) fn experience_event(&mut self, progress: f32, level: i32) {
@@ -1114,7 +1198,8 @@ impl Conn {
         if id == self.id || self.stage != Stage::Playing || !self.others.contains_key(&id) {
             return;
         }
-        let flags = PLAYER_FLAGS | if using { 1 << FLAG_USING_ITEM } else { 0 };
+        let invisible = self.others.get(&id).is_some_and(|o| o.look.invisible);
+        let flags = PLAYER_FLAGS | if using { 1 << FLAG_USING_ITEM } else { 0 } | (invisible as i64) << FLAG_INVISIBLE;
         self.send(SET_ACTOR_DATA, |b| {
             b.uvar64(id as u64);
             b.uvar(1);

@@ -313,8 +313,10 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
         entities: HashMap::new(),
         sneaking: false,
         dead: false,
+        absorption: 0.0,
         screen: None,
         teleport_id: 1,
+        awaiting_tp: 0,
         keepalive_pending: None,
     };
     let result = p.run(rx, join.others, join.entities).await;
@@ -325,11 +327,11 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
 /// Damage type registry ids (the order the client received in configuration).
 fn damage_type_id(kind: DamageKind) -> i32 {
     use std::sync::OnceLock;
-    static IDS: OnceLock<[i32; 7]> = OnceLock::new();
+    static IDS: OnceLock<[i32; 9]> = OnceLock::new();
     let ids = IDS.get_or_init(|| {
         let reg = data::java_registry("minecraft:damage_type");
         let find = |n: &str| reg.iter().position(|x| x.strip_prefix("minecraft:").unwrap_or(x) == n).unwrap_or(0) as i32;
-        [find("generic"), find("fall"), find("out_of_world"), find("starve"), find("player_attack"), find("generic_kill"), find("campfire")]
+        [find("generic"), find("fall"), find("out_of_world"), find("starve"), find("player_attack"), find("generic_kill"), find("campfire"), find("magic"), find("wither")]
     });
     ids[match kind {
         DamageKind::Generic => 0,
@@ -339,6 +341,8 @@ fn damage_type_id(kind: DamageKind) -> i32 {
         DamageKind::PlayerAttack => 4,
         DamageKind::Kill => 5,
         DamageKind::Campfire => 6,
+        DamageKind::Magic => 7,
+        DamageKind::Wither => 8,
     }]
 }
 
@@ -346,7 +350,10 @@ fn damage_type_id(kind: DamageKind) -> i32 {
 mod ser {
     pub const BYTE: i32 = 0;
     pub const INT: i32 = 1;
+    pub const FLOAT: i32 = 3;
     pub const ITEM_STACK: i32 = 7;
+    pub const BOOLEAN: i32 = 8;
+    pub const PARTICLES: i32 = 17;
 }
 
 struct Play {
@@ -367,9 +374,13 @@ struct Play {
     entities: HashMap<i32, Uuid>,
     sneaking: bool,
     dead: bool,
+    /// Absorption hearts the client was last told about.
+    absorption: f32,
     /// The open container screen: window id and its number of non-player slots.
     screen: Option<(u8, usize, usize)>,
     teleport_id: i32,
+    /// A teleport the client has not confirmed yet: its moves are stale until it does.
+    awaiting_tp: i32,
     keepalive_pending: Option<i64>,
 }
 
@@ -471,7 +482,7 @@ impl Play {
         let r = crate::game::recipe::recipes();
         self.c.send(cb::UPDATE_RECIPES, |b| b.bytes(&r.update_recipes));
         // Tab list: ourselves and everyone already online.
-        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, properties: self.properties.clone(), bedrock: None, equipment: Arc::new(Default::default()) };
+        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, properties: self.properties.clone(), bedrock: None, equipment: Arc::new(Default::default()), look: Default::default() };
         self.player_info_add(std::iter::once(&me).chain(others.iter()));
         for o in others {
             self.spawn_player(o);
@@ -496,6 +507,7 @@ impl Play {
 
     fn teleport(&mut self) {
         self.teleport_id += 1;
+        self.awaiting_tp = self.teleport_id;
         let (tid, p) = (self.teleport_id, self.pos);
         self.c.send(cb::PLAYER_POSITION, |b| {
             b.var(tid);
@@ -553,6 +565,33 @@ impl Play {
             b.var(0);
         });
         self.equipment(p.id, &p.equipment);
+        if *p.look != Default::default() {
+            self.look(p.id, &p.look);
+        }
+    }
+
+    /// What a player's effects look like: invisibility and glowing (shared flags), the
+    /// swirling particles and whether they are faint (ambient).
+    fn look(&mut self, id: i32, look: &crate::game::effect::Look) {
+        self.c.send(cb::SET_ENTITY_DATA, |b| {
+            b.var(id);
+            b.u8(0); // Entity.DATA_SHARED_FLAGS_ID
+            b.var(ser::BYTE);
+            b.u8((look.invisible as u8) << 5 | (look.glowing as u8) << 6);
+            b.u8(10); // LivingEntity.DATA_EFFECT_PARTICLES
+            b.var(ser::PARTICLES);
+            b.var(look.particles.len() as i32);
+            for &(ty, color) in &look.particles {
+                b.var(ty as i32);
+                if crate::game::effect::particle_has_color(ty) {
+                    b.i32_be(color as i32);
+                }
+            }
+            b.u8(11); // LivingEntity.DATA_EFFECT_AMBIENCE_ID
+            b.var(ser::BOOLEAN);
+            b.bool(look.ambient);
+            b.u8(0xff);
+        });
     }
 
     fn equipment(&mut self, id: i32, eq: &[crate::game::ItemStack; 6]) {
@@ -674,14 +713,14 @@ impl Play {
                 if !(x.is_finite() && y.is_finite() && z.is_finite()) || x.abs() > 3.0e7 || z.abs() > 3.0e7 {
                     return Err(err("invalid position"));
                 }
-                if self.dead {
+                if self.dead || self.awaiting_tp != 0 {
                     return Ok(());
                 }
                 self.pos = Pos { x, y, z, yaw, pitch, on_ground: flags & 1 != 0 };
                 self.game.send(ToGame::Move { id: me, pos: self.pos });
                 self.update_chunks(false);
             }
-            sb::MOVE_PLAYER_ROT => {
+            sb::MOVE_PLAYER_ROT if self.awaiting_tp == 0 => {
                 self.pos.yaw = r.f32_be()?;
                 self.pos.pitch = r.f32_be()?;
                 self.pos.on_ground = r.u8()? & 1 != 0;
@@ -689,7 +728,7 @@ impl Play {
                     self.game.send(ToGame::Move { id: me, pos: self.pos });
                 }
             }
-            sb::MOVE_PLAYER_STATUS_ONLY => {
+            sb::MOVE_PLAYER_STATUS_ONLY if self.awaiting_tp == 0 => {
                 let on_ground = r.u8()? & 1 != 0;
                 if on_ground != self.pos.on_ground && !self.dead {
                     self.pos.on_ground = on_ground;
@@ -854,7 +893,12 @@ impl Play {
                     self.game.send(ToGame::Respawn { id: me });
                 }
             }
-            sb::ACCEPT_TELEPORTATION | sb::PLAYER_LOADED | sb::CHUNK_BATCH_RECEIVED => {}
+            sb::ACCEPT_TELEPORTATION => {
+                if r.var()? == self.awaiting_tp {
+                    self.awaiting_tp = 0;
+                }
+            }
+            sb::PLAYER_LOADED | sb::CHUNK_BATCH_RECEIVED => {}
             _ => {}
         }
         Ok(())
@@ -1283,13 +1327,80 @@ impl Play {
                 let s = *s;
                 self.c.send(cb::SET_HELD_SLOT, |b| b.var(s as i32));
             }
-            Event::Health { health, food, saturation } => {
+            Event::Health { health, food, saturation, absorption, .. } => {
                 let (h, f, s) = (*health, *food, *saturation);
                 self.c.send(cb::SET_HEALTH, |b| {
                     b.f32_be(h);
                     b.var(f as i32);
                     b.f32_be(s);
                 });
+                if *absorption != self.absorption {
+                    self.absorption = *absorption;
+                    let (id, a) = (self.id, *absorption);
+                    self.c.send(cb::SET_ENTITY_DATA, |b| {
+                        b.var(id);
+                        b.u8(17); // Player.DATA_PLAYER_ABSORPTION_ID
+                        b.var(ser::FLOAT);
+                        b.f32_be(a);
+                        b.u8(0xff);
+                    });
+                }
+            }
+            Event::EffectSet { effect, amplifier, duration, flags, .. } => {
+                let (id, e, a, d, f) = (self.id, *effect, *amplifier, *duration, *flags);
+                self.c.send(cb::UPDATE_MOB_EFFECT, |b| {
+                    b.var(id);
+                    b.var(e as i32);
+                    b.var(a as i32);
+                    b.var(d);
+                    b.u8(f);
+                });
+            }
+            Event::EffectRemoved { effect } => {
+                let (id, e) = (self.id, *effect);
+                self.c.send(cb::REMOVE_MOB_EFFECT, |b| {
+                    b.var(id);
+                    b.var(e as i32);
+                });
+            }
+            Event::Attributes { list, .. } => {
+                if !list.is_empty() {
+                    let id = self.id;
+                    self.c.send(cb::UPDATE_ATTRIBUTES, |b| {
+                        b.var(id);
+                        b.var(list.len() as i32);
+                        for a in list {
+                            b.var(a.id as i32);
+                            b.f64_be(a.base);
+                            b.var(a.mods.len() as i32);
+                            for m in &a.mods {
+                                b.str(&m.id);
+                                b.f64_be(m.amount);
+                                b.var(m.op as i32);
+                            }
+                        }
+                    });
+                }
+            }
+            Event::Look { id, look } => {
+                if *id == self.id || self.entities.contains_key(id) {
+                    self.look(*id, look);
+                }
+            }
+            Event::Totem { id } => {
+                if *id == self.id || self.entities.contains_key(id) {
+                    self.entity_event(*id, 35);
+                }
+            }
+            Event::Teleported { id } => {
+                if *id == self.id || self.entities.contains_key(id) {
+                    self.entity_event(*id, 46);
+                }
+            }
+            Event::Teleport(pos) => {
+                self.pos = *pos;
+                self.teleport();
+                self.update_chunks(false);
             }
             Event::BlockAck(seq) => {
                 let seq = *seq;

@@ -1,0 +1,355 @@
+//! Mob effects on players (vanilla `LivingEntity.addEffect`, `tickEffects` and the effect
+//! classes' `applyEffectTick`), and what eating or drinking does beyond food (potions,
+//! milk, suspicious stew, chorus fruit, ominous bottles; vanilla `ConsumeEffect`s).
+
+use super::*;
+use crate::game::effect::{self, Consume, Effect};
+
+impl Sim {
+    fn effect_packet(p: &Player, e: &Effect, new: bool) {
+        p.send(Event::EffectSet { effect: e.id, amplifier: e.amplifier, duration: e.duration, flags: e.java_flags(new), new });
+    }
+
+    /// Add an effect, or merge it into the running one (vanilla `addEffect`). Returns
+    /// whether anything changed.
+    pub(super) fn add_effect(&mut self, id: i32, new: Effect) -> bool {
+        let Some(p) = self.players.get_mut(&id) else { return false };
+        if p.dead {
+            return false;
+        }
+        let mut changed = false;
+        let mut added = false;
+        match p.effects.iter().position(|e| e.id == new.id) {
+            None => {
+                Self::effect_packet(p, &new, true);
+                p.effects.push(new.clone());
+                changed = true;
+                added = true;
+            }
+            Some(i) => {
+                if p.effects[i].update(&new) {
+                    Self::effect_packet(p, &p.effects[i], false);
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            p.effects_dirty = true;
+            p.refresh_attrs();
+        }
+        // onEffectStarted runs with the new effect's level, merged or not.
+        if new.id == effect::ABSORPTION {
+            let max = p.max_absorption();
+            p.absorption = p.absorption.max(4.0 * (new.amplifier as f32 + 1.0)).min(max);
+            p.health_dirty = true;
+        }
+        if added {
+            // Effects that announce themselves (bad omen, trial omen, raid omen, freezing).
+            let sound = match new.id {
+                effect::BAD_OMEN => Some("event.mob_effect.bad_omen"),
+                effect::TRIAL_OMEN => Some("event.mob_effect.trial_omen"),
+                effect::RAID_OMEN => Some("event.mob_effect.raid_omen"),
+                effect::FREEZING => Some("event.mob_effect.freezing"),
+                _ => None,
+            };
+            if let Some(java) = sound {
+                let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
+                self.broadcast_near(pos, 16.0, Event::Sound { java, bedrock: "", pos, volume: 1.0, pitch: 1.0 });
+            }
+        }
+        changed
+    }
+
+    pub(super) fn remove_effect(&mut self, id: i32, which: u8) -> bool {
+        let Some(p) = self.players.get_mut(&id) else { return false };
+        let Some(i) = p.effects.iter().position(|e| e.id == which) else { return false };
+        p.effects.remove(i);
+        p.send(Event::EffectRemoved { effect: which });
+        p.effects_dirty = true;
+        p.refresh_attrs();
+        true
+    }
+
+    /// Milk, totems and death: every effect ends (vanilla `removeAllEffects`).
+    pub(super) fn clear_effects(&mut self, id: i32) -> bool {
+        let Some(p) = self.players.get_mut(&id) else { return false };
+        if p.effects.is_empty() {
+            return false;
+        }
+        for e in std::mem::take(&mut p.effects) {
+            p.send(Event::EffectRemoved { effect: e.id });
+        }
+        p.effects_dirty = true;
+        p.refresh_attrs();
+        true
+    }
+
+    /// One tick of every running effect (vanilla `tickEffects` and `MobEffectInstance.tickServer`).
+    pub(super) fn tick_effects(&mut self, id: i32) {
+        let Some(p) = self.players.get_mut(&id) else { return };
+        p.age = p.age.wrapping_add(1);
+        // A turtle shell keeps the player breathing while their head is out of water.
+        if p.inv.slots[inventory::HEAD].info().name == "turtle_helmet" && !p.dead {
+            let e = p.eye();
+            let head = self.world.get_block(e[0].floor() as i32, e[1].floor() as i32, e[2].floor() as i32);
+            if !is_water(head) {
+                let mut w = Effect::new(effect::WATER_BREATHING, 200, 0);
+                (w.particles, w.icon) = (false, true);
+                self.add_effect(id, w);
+            }
+        }
+        let Some(p) = self.players.get_mut(&id) else { return };
+        if p.effects.is_empty() || p.dead {
+            return;
+        }
+        let age = p.age as i32;
+        let mut i = 0;
+        let mut hurts: Vec<(f32, DamageKind)> = Vec::new();
+        while i < p.effects.len() {
+            let e = &p.effects[i];
+            let tick_count = if e.infinite() { age } else { e.duration };
+            let mut keep = e.duration != 0;
+            if keep && e.acts(tick_count) {
+                let amp = e.amplifier;
+                match e.id {
+                    effect::REGENERATION => {
+                        let max = p.max_health();
+                        if p.health < max {
+                            p.health = (p.health + 1.0).min(max);
+                            p.health_dirty = true;
+                        }
+                    }
+                    effect::POISON => {
+                        if p.health > 1.0 {
+                            hurts.push((1.0, DamageKind::Magic));
+                        }
+                    }
+                    effect::WITHER => hurts.push((1.0, DamageKind::Wither)),
+                    effect::HUNGER => p.add_exhaustion(0.005 * (amp as f32 + 1.0)),
+                    effect::SATURATION => {
+                        if p.survival_like() || p.gamemode == 1 {
+                            let n = amp as u32 + 1;
+                            p.food = (p.food as u32 + n).min(20) as u8;
+                            p.saturation = (p.saturation + n as f32 * 2.0).clamp(0.0, p.food as f32);
+                            p.health_dirty = true;
+                        }
+                    }
+                    effect::INSTANT_HEALTH => {
+                        let max = p.max_health();
+                        p.health = (p.health + (4u32 << amp.min(29)) as f32).min(max);
+                        p.health_dirty = true;
+                    }
+                    effect::INSTANT_DAMAGE => hurts.push(((6u32 << amp.min(28)) as f32, DamageKind::Magic)),
+                    effect::ABSORPTION => keep = p.absorption > 0.0,
+                    _ => {}
+                }
+            }
+            if !keep {
+                let gone = p.effects.remove(i);
+                p.send(Event::EffectRemoved { effect: gone.id });
+                p.effects_dirty = true;
+                p.refresh_attrs();
+                continue;
+            }
+            let e = &mut p.effects[i];
+            let (running, switched) = e.count_down();
+            if !running {
+                let gone = p.effects.remove(i);
+                p.send(Event::EffectRemoved { effect: gone.id });
+                p.effects_dirty = true;
+                p.refresh_attrs();
+                continue;
+            }
+            if switched {
+                Self::effect_packet(p, &p.effects[i], false);
+                p.effects_dirty = true;
+                p.refresh_attrs();
+            } else if p.effects[i].duration % 600 == 0 {
+                // Vanilla resends running effects every 30 seconds.
+                Self::effect_packet(p, &p.effects[i], false);
+            }
+            i += 1;
+        }
+        for (amount, kind) in hurts {
+            self.hurt(id, amount, kind, None, 0.0);
+        }
+    }
+
+    /// What a consumed item does besides feeding (vanilla `Consumable.onConsume`: the
+    /// stack's consume listeners, then its `on_consume_effects`).
+    pub(super) fn consume_effects(&mut self, id: i32, stack: &ItemStack) {
+        let info = stack.info();
+        // Potions: instant effects act at once, the rest are added.
+        if let Some(contents) = stack.component("potion_contents") {
+            let scale = stack.component("potion_duration_scale").and_then(crate::nbt::Tag::as_f64).unwrap_or(1.0) as f32;
+            for e in effect::potion_effects(Some(contents), scale) {
+                self.apply_now_or_add(id, e);
+            }
+        }
+        if let Some(crate::nbt::Tag::List(_, l)) = stack.component("suspicious_stew_effects") {
+            for t in l {
+                let Some(c) = t.as_compound() else { continue };
+                let Some(eid) = c.str("id").and_then(effect::by_name) else { continue };
+                let d = c.get("duration").and_then(crate::nbt::Tag::as_i64).unwrap_or(160) as i32;
+                self.add_effect(id, Effect::new(eid, d, 0));
+            }
+        }
+        if info.name == "ominous_bottle" {
+            let amp = stack.component("ominous_bottle_amplifier").and_then(crate::nbt::Tag::as_i64).unwrap_or(0).clamp(0, 4) as u8;
+            let mut e = Effect::new(effect::BAD_OMEN, 120000, amp);
+            (e.ambient, e.particles, e.icon) = (false, false, true);
+            self.add_effect(id, e);
+        }
+        let list = match stack.component("consumable").and_then(|c| c.as_compound()).and_then(|c| c.list("on_consume_effects")) {
+            Some(l) => effect::consume_from_nbt(l),
+            None => effect::consume_from_json(info.on_consume),
+        };
+        self.run_consume(id, &list);
+    }
+
+    /// Run consume (or death protection) effects.
+    pub(super) fn run_consume(&mut self, id: i32, list: &[Consume]) {
+        for c in list {
+            match c {
+                Consume::Apply { effects, probability } => {
+                    if fastrand::f32() < *probability {
+                        for e in effects {
+                            self.add_effect(id, e.clone());
+                        }
+                    }
+                }
+                Consume::Remove(ids) => {
+                    for &e in ids {
+                        self.remove_effect(id, e);
+                    }
+                }
+                Consume::ClearAll => {
+                    self.clear_effects(id);
+                }
+                Consume::Teleport { diameter } => self.teleport_randomly(id, *diameter as f64),
+                Consume::Sound(s) => {
+                    let Some(p) = self.players.get(&id) else { continue };
+                    let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
+                    let java: &'static str = match s.strip_prefix("minecraft:").unwrap_or(s) {
+                        "item.ominous_bottle.dispose" => "item.ominous_bottle.dispose",
+                        "item.chorus_fruit.teleport" => "item.chorus_fruit.teleport",
+                        "entity.player.burp" => "entity.player.burp",
+                        "item.totem.use" => "item.totem.use",
+                        _ => continue,
+                    };
+                    self.broadcast_near(pos, 16.0, Event::Sound { java, bedrock: "", pos, volume: 1.0, pitch: 1.0 });
+                }
+            }
+        }
+    }
+
+    /// Potion effects: instant ones act right away (`applyInstantenousEffect`), the rest
+    /// are added.
+    fn apply_now_or_add(&mut self, id: i32, e: Effect) {
+        match e.id {
+            effect::INSTANT_HEALTH => {
+                if let Some(p) = self.players.get_mut(&id) {
+                    let max = p.max_health();
+                    p.health = (p.health + (4u32 << e.amplifier.min(29)) as f32).min(max);
+                    p.health_dirty = true;
+                }
+            }
+            effect::INSTANT_DAMAGE => {
+                self.hurt(id, (6u32 << e.amplifier.min(28)) as f32, DamageKind::Magic, None, 0.0);
+            }
+            effect::SATURATION => {
+                if let Some(p) = self.players.get_mut(&id) {
+                    let n = e.amplifier as u32 + 1;
+                    p.food = (p.food as u32 + n).min(20) as u8;
+                    p.saturation = (p.saturation + n as f32 * 2.0).clamp(0.0, p.food as f32);
+                    p.health_dirty = true;
+                }
+            }
+            _ => {
+                self.add_effect(id, e);
+            }
+        }
+    }
+
+    /// Chorus fruit (vanilla `TeleportRandomlyConsumeEffect` and `randomTeleport`): up to 16
+    /// tries at a random spot within `diameter`, dropping down onto solid ground.
+    fn teleport_randomly(&mut self, id: i32, diameter: f64) {
+        let Some(p) = self.players.get(&id) else { return };
+        let from = p.snap.pos;
+        let r = registry();
+        let name_of = |s: u16| r.block_of(s).name;
+        for _ in 0..16 {
+            let x = from.x + (fastrand::f64() - 0.5) * diameter;
+            let mut y = (from.y + (fastrand::f64() - 0.5) * diameter).clamp(MIN_Y as f64, (MIN_Y + 384 - 1) as f64);
+            let z = from.z + (fastrand::f64() - 0.5) * diameter;
+            let (bx, bz) = (x.floor() as i32, z.floor() as i32);
+            let mut by = y.floor() as i32;
+            let mut landed = false;
+            while !landed && by > MIN_Y {
+                let below = self.world.get_block(bx, by - 1, bz);
+                if r.info(below).has(flag::SOLID) && !matches!(name_of(below), "cobweb" | "bamboo_sapling") {
+                    landed = true;
+                } else {
+                    y -= 1.0;
+                    by -= 1;
+                }
+            }
+            if !landed {
+                continue;
+            }
+            let body = Aabb::at([x, y, z], 0.6, 1.8);
+            if !physics::block_boxes(&self.world, &body).iter().any(|b| b.intersects(&body)) && !self.any_liquid(&body) {
+                let pos = Pos { x, y, z, yaw: from.yaw, pitch: from.pitch, on_ground: true };
+                let p = self.players.get_mut(&id).unwrap();
+                p.snap.pos = pos;
+                p.fall_distance = 0.0;
+                p.moved = true;
+                self.any_moved = true;
+                p.send(Event::Teleport(pos));
+                self.broadcast(Event::Teleported { id });
+                let at = [x, y, z];
+                self.broadcast_near(at, 16.0, Event::Sound { java: "item.chorus_fruit.teleport", bedrock: "teleport", pos: at, volume: 1.0, pitch: 1.0 });
+                return;
+            }
+        }
+    }
+
+    fn any_liquid(&self, b: &Aabb) -> bool {
+        let r = registry();
+        for x in b.min[0].floor() as i32..b.max[0].ceil() as i32 {
+            for y in b.min[1].floor() as i32..b.max[1].ceil() as i32 {
+                for z in b.min[2].floor() as i32..b.max[2].ceil() as i32 {
+                    let info = r.info(self.world.get_block(x, y, z));
+                    if info.has(flag::LIQUID) || info.has(flag::HAS_FLUID) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// A totem of undying in either hand saves a dying player (vanilla
+    /// `checkTotemDeathProtection`). Returns whether it did.
+    pub(super) fn use_totem(&mut self, id: i32, kind: DamageKind) -> bool {
+        if matches!(kind, DamageKind::Void | DamageKind::Kill) {
+            return false; // bypasses_invulnerability damage can't be cheated
+        }
+        let Some(p) = self.players.get_mut(&id) else { return false };
+        let Some(slot) = [p.inv.selected, inventory::OFFHAND].into_iter().find(|&s| p.inv.slots[s].info().name == "totem_of_undying") else {
+            return false;
+        };
+        let mut s = p.inv.slots[slot].clone();
+        let custom = s.component("death_protection").and_then(|c| c.as_compound()).and_then(|c| c.list("death_effects")).map(effect::consume_from_nbt);
+        s.shrink(1);
+        p.inv.set(slot, s);
+        p.health = 1.0;
+        p.health_dirty = true;
+        let list = custom.unwrap_or_else(|| {
+            effect::consume_from_json(r#"[{"type":"minecraft:clear_all_effects"},{"type":"minecraft:apply_effects","effects":[{"amplifier":1,"duration":900,"id":"minecraft:regeneration"},{"amplifier":1,"duration":100,"id":"minecraft:absorption"},{"duration":800,"id":"minecraft:fire_resistance"}]}]"#)
+        });
+        self.run_consume(id, &list);
+        self.broadcast(Event::Totem { id });
+        true
+    }
+}

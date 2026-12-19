@@ -72,6 +72,9 @@ pub mod cb {
     pub const SYSTEM_CHAT: i32 = 125;
     pub const TAKE_ITEM_ENTITY: i32 = 128;
     pub const UPDATE_RECIPES: i32 = 137;
+    pub const UPDATE_MOB_EFFECT: i32 = 136;
+    pub const UPDATE_ATTRIBUTES: i32 = 135;
+    pub const REMOVE_MOB_EFFECT: i32 = 80;
 }
 
 #[allow(dead_code)]

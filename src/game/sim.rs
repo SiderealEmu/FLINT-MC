@@ -18,6 +18,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
 mod campfire;
+mod effects;
 mod hopper;
 mod work;
 
@@ -715,7 +716,10 @@ impl Sim {
             ToGame::Attack { id, target } => self.attack(id, target),
             ToGame::Sprint { id, on } => {
                 if let Some(p) = self.players.get_mut(&id) {
-                    p.sprinting = on;
+                    if p.sprinting != on {
+                        p.sprinting = on;
+                        p.refresh_attrs();
+                    }
                 }
             }
             ToGame::Respawn { id } => self.respawn(id),
@@ -751,7 +755,7 @@ impl Sim {
         let id = self.alloc_id();
         let (sx, sy, sz) = self.world.spawn;
         let spawn = Pos { x: sx, y: sy, z: sz, yaw: 0.0, pitch: 0.0, on_ground: true };
-        let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, properties, bedrock, equipment: Arc::new(Default::default()) };
+        let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, properties, bedrock, equipment: Arc::new(Default::default()), look: Default::default() };
         let mut p = Player::new(snap, tx, self.s.gamemode);
         if let Some(c) = saved {
             if let Some(pos) = p.load_nbt(c) {
@@ -760,6 +764,9 @@ impl Sim {
         }
         p.last_held = (p.inv.selected, p.inv.held().id);
         p.snap.equipment = Arc::new(p.equipment());
+        p.refresh_attrs();
+        p.snap.look = Arc::new(super::effect::look(&p.effects));
+        p.effects_dirty = false;
         let others = self.players.values().map(|o| o.snap.clone()).collect();
         let entities = self.entities.iter().map(|(&eid, e)| e.snapshot(eid)).collect();
         let info = JoinInfo { id, spawn: p.snap.pos, gamemode: p.gamemode, others, entities };
@@ -774,6 +781,9 @@ impl Sim {
         p.health_dirty = true;
         p.xp_dirty = true;
         p.send(Event::SelectSlot(p.inv.selected as u8));
+        for e in &p.effects {
+            p.send(Event::EffectSet { effect: e.id, amplifier: e.amplifier, duration: e.duration, flags: e.java_flags(false), new: true });
+        }
         let recipes = p.book.known.iter().map(|&r| (r, p.book.highlight.contains(&r))).collect();
         p.send(Event::RecipeBook { settings: p.book.settings, recipes });
         let mut new = p.book.check_tick();
@@ -826,7 +836,8 @@ impl Sim {
             p.add_exhaustion(0.1 * horiz as f32);
         }
         let climbable = tags().block("climbable").is_some_and(|t| t.contains(registry().block_index(feet)));
-        if in_water || climbable || dy.abs() > 64.0 {
+        let floating = p.effect(super::effect::SLOW_FALLING).is_some() || p.effect(super::effect::LEVITATION).is_some();
+        if in_water || climbable || floating || dy.abs() > 64.0 {
             p.fall_distance = 0.0;
         } else if pos.on_ground {
             let fell = std::mem::take(&mut p.fall_distance);
@@ -839,7 +850,8 @@ impl Sim {
                     "PowderSnowBlock" => 0.0,
                     _ => 1.0,
                 };
-                let dmg = ((fell - 3.0) * mult).ceil();
+                let safe = p.attr(super::attribute::SAFE_FALL_DISTANCE);
+                let dmg = ((fell - safe) * mult).ceil();
                 if dmg > 0.0 && self.s.fall_damage {
                     self.hurt(id, dmg as f32, DamageKind::Fall, None, fell);
                 }
@@ -999,6 +1011,7 @@ impl Sim {
     }
 
     fn tick_player(&mut self, id: i32) {
+        self.tick_effects(id);
         let difficulty = self.s.difficulty;
         let regen = self.s.natural_regeneration;
         let tick = self.tick;
@@ -1086,12 +1099,13 @@ impl Sim {
                 }
                 p.health_dirty = true;
             }
-            let hurt = p.health < 20.0;
+            let max = p.max_health();
+            let hurt = p.health < max;
             if regen && p.saturation > 0.0 && hurt && p.food >= 20 {
                 p.food_timer += 1;
                 if p.food_timer >= 10 {
                     let f = p.saturation.min(6.0);
-                    p.health = (p.health + f / 6.0).min(20.0);
+                    p.health = (p.health + f / 6.0).min(max);
                     p.add_exhaustion(f);
                     p.food_timer = 0;
                     p.health_dirty = true;
@@ -1099,7 +1113,7 @@ impl Sim {
             } else if regen && p.food >= 18 && hurt {
                 p.food_timer += 1;
                 if p.food_timer >= 80 {
-                    p.health = (p.health + 1.0).min(20.0);
+                    p.health = (p.health + 1.0).min(max);
                     p.add_exhaustion(6.0);
                     p.food_timer = 0;
                     p.health_dirty = true;
@@ -1117,8 +1131,8 @@ impl Sim {
             }
             // Peaceful: health and hunger refill on their own.
             if difficulty == 0 && regen {
-                if tick % 20 == 0 && p.health < 20.0 {
-                    p.health = (p.health + 1.0).min(20.0);
+                if tick % 20 == 0 && p.health < max {
+                    p.health = (p.health + 1.0).min(max);
                     p.health_dirty = true;
                 }
                 if tick % 10 == 0 && p.food < 20 {
@@ -1140,6 +1154,7 @@ impl Sim {
     /// equipment others see.
     fn flush(&mut self) {
         let mut equip = Vec::new();
+        let mut looks = Vec::new();
         for p in self.players.values_mut() {
             if p.menu.kind != MenuKind::Inventory {
                 // Storage screens: only look when one of the sources changed.
@@ -1207,20 +1222,40 @@ impl Sim {
                 let cursor = cursor.then(|| p.inv.cursor.clone());
                 p.send(Event::Inventory { slots, cursor, state_id: p.inv.state_id });
             }
-            if std::mem::take(&mut p.health_dirty) {
-                p.send(Event::Health { health: p.health.max(0.0), food: p.food, saturation: p.saturation });
-            }
-            if std::mem::take(&mut p.xp_dirty) {
-                p.send(Event::Experience { progress: p.xp_progress, level: p.xp_level, total: p.xp_total });
-            }
             let now = p.equipment();
             if *p.snap.equipment != now {
                 p.snap.equipment = Arc::new(now);
                 equip.push((p.snap.id, p.snap.equipment.clone()));
+                p.refresh_attrs();
+            }
+            if std::mem::take(&mut p.attrs_changed) {
+                let list: Vec<_> = p.attrs.iter().filter(|a| a.synced() && !p.attrs_sent.iter().any(|s| s == *a)).cloned().collect();
+                let speed = p.attr(super::attribute::MOVEMENT_SPEED) as f32;
+                let sent_speed = p.attrs_sent.iter().find(|a| a.id == super::attribute::MOVEMENT_SPEED).map(|a| a.value() as f32);
+                if !list.is_empty() || sent_speed != Some(speed) {
+                    p.send(Event::Attributes { list, speed });
+                }
+                p.attrs_sent = p.attrs.clone();
+            }
+            if std::mem::take(&mut p.effects_dirty) {
+                let look = super::effect::look(&p.effects);
+                if *p.snap.look != look {
+                    p.snap.look = Arc::new(look);
+                    looks.push((p.snap.id, p.snap.look.clone()));
+                }
+            }
+            if std::mem::take(&mut p.health_dirty) {
+                p.send(Event::Health { health: p.health.max(0.0), max: p.max_health(), food: p.food, saturation: p.saturation, absorption: p.absorption });
+            }
+            if std::mem::take(&mut p.xp_dirty) {
+                p.send(Event::Experience { progress: p.xp_progress, level: p.xp_level, total: p.xp_total });
             }
         }
         for (id, equipment) in equip {
             self.broadcast(Event::Equipment { id, equipment });
+        }
+        for (id, look) in looks {
+            self.broadcast(Event::Look { id, look });
         }
     }
 
@@ -1640,10 +1675,9 @@ impl Sim {
             p.saturation = (p.saturation + f.saturation).clamp(0.0, p.food as f32);
             p.health_dirty = true;
         }
-        if info.name == "milk_bucket" {
-            // Clears effects once effects exist; the bucket comes back below.
-        }
         p.send(Event::UseFinished);
+        self.consume_effects(id, &stack);
+        let Some(p) = self.players.get_mut(&id) else { return };
         if p.gamemode != 1 {
             stack.shrink(1);
             let remainder = if !info.remainder.is_empty() {
@@ -1712,10 +1746,10 @@ impl Sim {
         }
         let weapon = a.inv.held().clone();
         let info = weapon.info();
-        let mut damage = 1.0 + info.attack_damage;
+        let mut damage = a.attr(super::attribute::ATTACK_DAMAGE) as f32;
         let sharp = weapon.enchantment("sharpness");
         let mut bonus = if sharp > 0 { 0.5 * sharp as f32 + 0.5 } else { 0.0 };
-        let speed = (4.0 + info.attack_speed).max(0.1);
+        let speed = (a.attr(super::attribute::ATTACK_SPEED) as f32).max(0.1);
         let delay = 20.0 / speed;
         let scale = ((a.attack_ticker as f32 + 0.5) / delay).clamp(0.0, 1.0);
         a.attack_ticker = 0;
@@ -1743,7 +1777,7 @@ impl Sim {
         }
         // Knockback: the base push from being hit, plus sprinting and the enchantment.
         let t = self.players.get_mut(&target).unwrap();
-        let kres = (t.inv.slots[inventory::FEET..=inventory::HEAD].iter().map(|s| s.info().knockback_resistance).sum::<f32>()).clamp(0.0, 1.0) as f64;
+        let kres = t.attr(super::attribute::KNOCKBACK_RESISTANCE).clamp(0.0, 1.0);
         let mut vel = [0.0, 0.0, 0.0];
         let on_ground = tp.on_ground;
         let push = |vel: &mut [f64; 3], strength: f64, x: f64, z: f64| {
@@ -1768,6 +1802,7 @@ impl Sim {
         let a = self.players.get_mut(&id).unwrap();
         if sprint_knock {
             a.sprinting = false;
+            a.refresh_attrs();
         }
         a.add_exhaustion(0.1);
         if survival && info.weapon_damage > 0 {
@@ -1786,6 +1821,9 @@ impl Sim {
         if !bypass && (!p.survival_like() || p.spawn_protection > 0) {
             return false;
         }
+        if kind == DamageKind::Campfire && p.effect(super::effect::FIRE_RESISTANCE).is_some() {
+            return false; // is_fire damage
+        }
         let mut dealt;
         if p.invulnerable > 10 && kind != DamageKind::Kill {
             if amount <= p.last_hurt {
@@ -1798,10 +1836,11 @@ impl Sim {
             p.invulnerable = 20;
             dealt = amount;
         }
-        let armor_applies = matches!(kind, DamageKind::Generic | DamageKind::PlayerAttack | DamageKind::Campfire);
+        // Damage types outside the bypasses_armor tag.
+        let armor_applies = matches!(kind, DamageKind::PlayerAttack | DamageKind::Campfire);
         if armor_applies {
-            let armor: f32 = p.inv.slots[inventory::FEET..=inventory::HEAD].iter().map(|s| s.info().armor).sum();
-            let tough: f32 = p.inv.slots[inventory::FEET..=inventory::HEAD].iter().map(|s| s.info().toughness).sum();
+            let armor = p.attr(super::attribute::ARMOR) as f32;
+            let tough = p.attr(super::attribute::ARMOR_TOUGHNESS) as f32;
             let f = 2.0 + tough / 4.0;
             let eff = (armor - dealt / f).clamp(armor * 0.2, 20.0);
             dealt *= 1.0 - eff / 25.0;
@@ -1811,6 +1850,13 @@ impl Sim {
                 if p.inv.slots[slot].info().armor > 0.0 {
                     damage_item(p, slot, wear);
                 }
+            }
+        }
+        // Resistance: 20% less per level (not for starving, the void or /kill).
+        if !matches!(kind, DamageKind::Void | DamageKind::Kill | DamageKind::Starve) {
+            let lvl = p.effect_level(super::effect::RESISTANCE) as f32;
+            if lvl > 0.0 {
+                dealt = (dealt * (25.0 - 5.0 * lvl) / 25.0).max(0.0);
             }
         }
         // Protection enchantments (vanilla "enchantment protection factor", capped at 20).
@@ -1847,18 +1893,8 @@ impl Sim {
     fn die(&mut self, id: i32, kind: DamageKind, attacker: Option<i32>, fell: f64) {
         let killer = attacker.and_then(|a| self.players.get(&a)).map(|a| a.snap.name.clone());
         let keep = self.s.keep_inventory;
-        let Some(p) = self.players.get_mut(&id) else { return };
-        // A totem of undying in either hand saves the player.
-        for slot in [p.inv.selected, inventory::OFFHAND] {
-            if p.inv.slots[slot].info().name == "totem_of_undying" {
-                let mut s = p.inv.slots[slot].clone();
-                s.shrink(1);
-                p.inv.set(slot, s);
-                p.health = 1.0;
-                p.health_dirty = true;
-                self.broadcast(Event::Crit { id });
-                return;
-            }
+        if self.use_totem(id, kind) {
+            return;
         }
         // The open screen closes: cursor and grid go back in first.
         self.close_screen(id, true);
@@ -1872,6 +1908,8 @@ impl Sim {
             (DamageKind::PlayerAttack, Some(k)) => format!("{name} was slain by {k}"),
             (DamageKind::Kill, _) => format!("{name} was killed"),
             (DamageKind::Campfire, _) => format!("{name} went up in flames"),
+            (DamageKind::Magic, _) => format!("{name} was killed by magic"),
+            (DamageKind::Wither, _) => format!("{name} withered away"),
             _ => format!("{name} died"),
         }
         .into();
@@ -1921,12 +1959,15 @@ impl Sim {
 
     fn respawn(&mut self, id: i32) {
         let (sx, sy, sz) = self.world.spawn;
-        let Some(p) = self.players.get_mut(&id) else { return };
-        if !p.dead {
+        if !self.players.get(&id).is_some_and(|p| p.dead) {
             return;
         }
+        self.clear_effects(id);
+        let Some(p) = self.players.get_mut(&id) else { return };
         p.dead = false;
-        p.health = 20.0;
+        p.age = 0;
+        p.refresh_attrs();
+        p.health = p.max_health();
         p.absorption = 0.0;
         p.food = 20;
         p.saturation = 5.0;
@@ -2406,18 +2447,23 @@ fn destroy_progress(world: &World, p: &Player, state: u16) -> f32 {
     let block = reg.block_index(state);
     let tool = p.inv.held();
     let t = tool.info().tool;
+    // Vanilla Player.getDestroySpeed.
+    use super::{attribute, effect};
     let mut speed = t.map_or(1.0, |t| t.speed(block));
     if speed > 1.0 {
-        let eff = tool.enchantment("efficiency") as f32;
-        if eff > 0.0 {
-            speed += eff * eff + 1.0;
-        }
+        speed += p.attr(attribute::MINING_EFFICIENCY) as f32;
+    }
+    let dig_boost = p.effect_level(effect::HASTE).max(p.effect_level(effect::CONDUIT_POWER));
+    if dig_boost > 0 {
+        speed *= 1.0 + dig_boost as f32 * 0.2;
+    }
+    if let Some(f) = p.effect(effect::MINING_FATIGUE) {
+        speed *= 0.3f64.powi(f.amplifier as i32 + 1) as f32;
     }
     let e = p.eye();
     let head = world.get_block(e[0].floor() as i32, e[1].floor() as i32, e[2].floor() as i32);
-    let aqua = p.inv.slots[inventory::HEAD].enchantment("aqua_affinity") > 0;
-    if is_water(head) && !aqua {
-        speed *= 0.2;
+    if is_water(head) {
+        speed *= p.attr(attribute::SUBMERGED_MINING_SPEED) as f32;
     }
     if !p.snap.pos.on_ground {
         speed /= 5.0;

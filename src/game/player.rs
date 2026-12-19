@@ -71,6 +71,18 @@ pub struct Player {
     pub xp_delay: u8,
     pub health_dirty: bool,
     pub xp_dirty: bool,
+    /// Running mob effects, and whether what others see of them (particles, attributes)
+    /// needs sending again.
+    pub effects: Vec<super::effect::Effect>,
+    pub effects_dirty: bool,
+    /// Attributes with their modifiers, each one's value (by registry id), what the client
+    /// was last sent, and whether they changed since.
+    pub attrs: Vec<super::attribute::Attr>,
+    pub attr_values: [f64; super::attribute::COUNT],
+    pub attrs_sent: Vec<super::attribute::Attr>,
+    pub attrs_changed: bool,
+    /// Ticks since the player joined or respawned (endless effects tick by it).
+    pub age: u32,
     /// Everything else from the save file, written back unchanged.
     pub extra: Compound,
 }
@@ -100,6 +112,47 @@ impl Player {
         self.window
     }
 
+    /// A running effect, if any.
+    pub fn effect(&self, id: u8) -> Option<&super::effect::Effect> {
+        self.effects.iter().find(|e| e.id == id)
+    }
+
+    /// The level of an effect counted from 1 (0 when it is not running).
+    pub fn effect_level(&self, id: u8) -> u32 {
+        self.effect(id).map_or(0, |e| e.amplifier as u32 + 1)
+    }
+
+    /// An attribute's current value.
+    pub fn attr(&self, id: u8) -> f64 {
+        self.attr_values[id as usize]
+    }
+
+    pub fn max_health(&self) -> f32 {
+        self.attr(super::attribute::MAX_HEALTH) as f32
+    }
+
+    pub fn max_absorption(&self) -> f32 {
+        self.attr(super::attribute::MAX_ABSORPTION) as f32
+    }
+
+    /// Work the attributes out again after equipment, effects or sprinting changed; health
+    /// and absorption shrink to fit their new maximum (vanilla `onAttributeUpdated`).
+    pub fn refresh_attrs(&mut self) {
+        let list = super::attribute::snapshot(self);
+        self.attr_values = super::attribute::values(&list);
+        self.attrs = list;
+        self.attrs_changed = true;
+        let (mh, ma) = (self.max_health(), self.max_absorption());
+        if self.health > mh {
+            self.health = mh;
+            self.health_dirty = true;
+        }
+        if self.absorption > ma {
+            self.absorption = ma;
+            self.health_dirty = true;
+        }
+    }
+
     pub fn new(snap: PlayerSnapshot, tx: EventTx, gamemode: u8) -> Player {
         Player {
             snap,
@@ -114,6 +167,13 @@ impl Player {
             gamemode,
             health: 20.0,
             absorption: 0.0,
+            effects: Vec::new(),
+            effects_dirty: false,
+            attrs: Vec::new(),
+            attr_values: super::attribute::values(&[]),
+            attrs_sent: Vec::new(),
+            attrs_changed: false,
+            age: 0,
             food: 20,
             saturation: 5.0,
             exhaustion: 0.0,
@@ -227,6 +287,8 @@ impl Player {
             }
             _ => None,
         };
+        self.effects = c.list("active_effects").map_or_else(Vec::new, |l| l.iter().filter_map(|t| super::effect::Effect::read(t.as_compound()?)).collect());
+        self.effects_dirty = true;
         self.health = c.float("Health").unwrap_or(20.0).clamp(0.0, 1024.0) as f32;
         self.absorption = c.float("AbsorptionAmount").unwrap_or(0.0).max(0.0) as f32;
         self.food = c.int("foodLevel").unwrap_or(20).clamp(0, 20) as u8;
@@ -267,6 +329,11 @@ impl Player {
         c.insert("UUID", Tag::IntArray(vec![(u >> 96) as i32, (u >> 64) as i32, (u >> 32) as i32, u as i32]));
         c.insert("Health", Tag::Float(self.health));
         c.insert("AbsorptionAmount", Tag::Float(self.absorption));
+        if self.effects.is_empty() {
+            c.remove("active_effects");
+        } else {
+            c.insert("active_effects", Tag::List(10, self.effects.iter().map(|e| Tag::Compound(e.write())).collect()));
+        }
         c.insert("foodLevel", Tag::Int(self.food as i32));
         c.insert("foodSaturationLevel", Tag::Float(self.saturation));
         c.insert("foodExhaustionLevel", Tag::Float(self.exhaustion));
@@ -354,6 +421,7 @@ mod tests {
             properties: Arc::new([]),
             bedrock: None,
             equipment: Arc::new(Default::default()),
+            look: Default::default(),
         };
         Player::new(snap, tokio::sync::mpsc::unbounded_channel().0, 0)
     }

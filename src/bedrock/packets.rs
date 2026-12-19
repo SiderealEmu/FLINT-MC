@@ -25,6 +25,7 @@ pub const MOVE_PLAYER: u32 = 19;
 pub const UPDATE_BLOCK: u32 = 21;
 pub const LEVEL_EVENT: u32 = 25;
 pub const ACTOR_EVENT: u32 = 27;
+pub const MOB_EFFECT: u32 = 28;
 pub const UPDATE_ATTRIBUTES: u32 = 29;
 pub const INVENTORY_TRANSACTION: u32 = 30;
 pub const MOB_EQUIPMENT: u32 = 31;
@@ -126,6 +127,8 @@ pub const WINDOW_UI: u32 = 124;
 
 /// Entity metadata keys, types and flags.
 pub const META_FLAGS: u32 = 0;
+/// Other players' visible effects (packed ids).
+pub const META_VISIBLE_EFFECTS: u32 = 131;
 pub const META_VALUE: u32 = 15;
 pub const META_T_BYTE: u32 = 0;
 pub const META_T_I16: u32 = 1;
@@ -136,6 +139,7 @@ pub const META_T_I64: u32 = 7;
 pub const FLAG_SNEAKING: i64 = 1;
 pub const FLAG_SPRINTING: i64 = 3;
 pub const FLAG_USING_ITEM: i64 = 4;
+pub const FLAG_INVISIBLE: i64 = 5;
 pub const FLAG_SHOW_NAME: i64 = 14;
 pub const FLAG_CLIMB: i64 = 19;
 pub const FLAG_BREATHING: i64 = 35;
@@ -148,6 +152,7 @@ pub const ACTOR_EVENT_FEED: u8 = 57;
 pub const ACTOR_EVENT_TOTEM: u8 = 65;
 
 pub const LEVEL_EVENT_DESTROY_BLOCK: i32 = 2001;
+pub const LEVEL_EVENT_SOUND_TOTEM: i32 = 1052;
 pub const LEVEL_EVENT_START_CRACK: i32 = 3600;
 pub const LEVEL_EVENT_STOP_CRACK: i32 = 3601;
 

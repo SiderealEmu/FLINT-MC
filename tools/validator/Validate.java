@@ -38,6 +38,11 @@ public class Validate {
             if (r.isError()) { bad++; System.out.println("FAIL equipment " + k + ": " + r.error().get().message()); }
             else { ok++; System.out.println("equipment " + k + " " + r.getOrThrow()); }
         }
+        for (var t : tag.getListOrEmpty("active_effects")) {
+            var r = net.minecraft.world.effect.MobEffectInstance.CODEC.parse(ops, t);
+            if (r.isError()) { bad++; System.out.println("FAIL effect " + t + ": " + r.error().get().message()); }
+            else { ok++; System.out.println("effect " + r.getOrThrow()); }
+        }
         System.out.println("ok=" + ok + " bad=" + bad);
     }
 

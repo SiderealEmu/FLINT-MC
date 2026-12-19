@@ -162,6 +162,10 @@ struct Conn {
     pending_entities: HashMap<i32, EntitySnapshot>,
     /// Blocks other players are cracking (the client animates them).
     cracking: HashSet<(i32, i32, i32)>,
+    /// Absorption, maximum health and movement speed the client was last told about.
+    absorption: f32,
+    max_health: f32,
+    speed: f32,
 }
 
 pub async fn run(sock: Arc<UdpSocket>, mut rx: mpsc::Receiver<Vec<u8>>, rak: Session, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>) -> io::Result<()> {
@@ -195,6 +199,9 @@ pub async fn run(sock: Arc<UdpSocket>, mut rx: mpsc::Receiver<Vec<u8>>, rak: Ses
         events: None,
         profile: None,
         others: HashMap::new(),
+        absorption: 0.0,
+        max_health: 20.0,
+        speed: 0.1,
         inv: vec![(ItemStack::EMPTY, 0); TRACKED + survival::MENU_SLOTS],
         next_stack_id: 0,
         pending_reqs: HashMap::new(),
@@ -726,6 +733,7 @@ impl Conn {
             properties: Vec::new().into(),
             bedrock: self.profile.clone(),
             equipment: Arc::new(Default::default()),
+            look: Default::default(),
         };
         let others: Vec<PlayerSnapshot> = self.others.values().cloned().collect();
         self.player_list_add(std::iter::once(&me).chain(others.iter()));
@@ -780,7 +788,7 @@ impl Conn {
             b.f32_le(p.pos.yaw); // head yaw
             super::item::write_instance(b, &p.equipment[0], 0); // held item
             b.zz32(gm);
-            put_player_metadata(b, &p.name);
+            put_player_metadata(b, &p.name, &p.look);
             b.uvar(0); // entity properties: ints
             b.uvar(0); // floats
             // Ability data
@@ -1095,7 +1103,18 @@ impl Conn {
             Event::EnchantOptions(options) => self.enchant_options_event(options),
             Event::ScreenClosed { window } => self.screen_closed_event(*window),
             Event::SelectSlot(slot) => self.select_slot_event(*slot),
-            Event::Health { health, food, saturation } => self.health_event(*health, *food, *saturation),
+            Event::Health { health, max, food, saturation, absorption } => self.health_event(*health, *max, *food, *saturation, *absorption),
+            Event::EffectSet { effect, amplifier, duration, flags, new } => self.effect_event(*effect, *amplifier, *duration, *flags, *new),
+            Event::EffectRemoved { effect } => self.effect_removed(*effect),
+            Event::Attributes { speed, .. } => self.speed_event(*speed),
+            Event::Look { id, look } => self.look_event(*id, look.clone()),
+            Event::Totem { id } => self.totem_event(*id),
+            Event::Teleported { .. } => {}
+            Event::Teleport(pos) => {
+                self.pos = *pos;
+                self.teleport(*pos);
+                self.update_chunks();
+            }
             Event::Experience { progress, level, .. } => self.experience_event(*progress, *level),
             Event::YouDied { message } => self.died_event(message),
             Event::YouRespawned { pos } => self.respawned_event(*pos),
@@ -1185,7 +1204,7 @@ fn put_list_entry(b: &mut Vec<u8>, p: &PlayerSnapshot) {
 
 /// An empty ItemInstance.
 /// The entity metadata a player body needs: flags, name tag, air and its size.
-fn put_player_metadata(b: &mut Vec<u8>, name: &str) {
+fn put_player_metadata(b: &mut Vec<u8>, name: &str, look: &crate::game::effect::Look) {
     const KEY_NAME: u32 = 4;
     const KEY_AIR: u32 = 7;
     const KEY_SCALE: u32 = 38;
@@ -1193,9 +1212,11 @@ fn put_player_metadata(b: &mut Vec<u8>, name: &str) {
     const KEY_WIDTH: u32 = 53;
     const KEY_HEIGHT: u32 = 54;
     const KEY_ALWAYS_SHOW_NAME: u32 = 81;
-    b.uvar(8);
+    b.uvar(9);
     meta(b, META_FLAGS, META_T_I64);
-    b.zz64(PLAYER_FLAGS);
+    b.zz64(PLAYER_FLAGS | (look.invisible as i64) << FLAG_INVISIBLE);
+    meta(b, META_VISIBLE_EFFECTS, META_T_I64);
+    b.zz64(look.bedrock);
     meta(b, KEY_NAME, META_T_STRING);
     b.str(name);
     meta(b, KEY_AIR, META_T_I16);

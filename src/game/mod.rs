@@ -10,7 +10,9 @@
 //! shared `Arc<Event::Moves>` that every connection receives once.
 
 pub mod banner;
+pub mod attribute;
 pub mod container;
+pub mod effect;
 pub mod enchant;
 pub mod inventory;
 pub mod item;
@@ -62,6 +64,8 @@ pub struct PlayerSnapshot {
     pub bedrock: Option<Arc<BedrockProfile>>,
     /// Held item, offhand, then armor feet..head (what others see the player wearing).
     pub equipment: Arc<[ItemStack; 6]>,
+    /// What others see of the player's effects (invisible, glowing, particles).
+    pub look: Arc<effect::Look>,
 }
 
 /// A Bedrock player's details as other Bedrock clients see them.
@@ -110,6 +114,9 @@ pub enum DamageKind {
     Kill,
     /// Standing in a lit campfire.
     Campfire,
+    /// Poison, instant damage.
+    Magic,
+    Wither,
 }
 
 #[derive(Debug)]
@@ -154,6 +161,12 @@ pub enum Event {
     /// Vanilla `blockEvent`: a chest or shulker lid (action 1, param = viewers), a note...
     /// `block` is the block's registry index.
     BlockAction { x: i32, y: i32, z: i32, action: u8, param: u8, block: u16 },
+    /// How a player's effects look to others changed (invisible, glowing, particles).
+    Look { id: i32, look: Arc<effect::Look> },
+    /// A totem of undying saved `id` (animation and sound).
+    Totem { id: i32 },
+    /// Teleport particles where `id` arrived (chorus fruit).
+    Teleported { id: i32 },
     /// A sound at a position (Java sound event name, Bedrock level sound name).
     Sound { java: &'static str, bedrock: &'static str, pos: [f64; 3], volume: f32, pitch: f32 },
 
@@ -186,7 +199,16 @@ pub enum Event {
     /// The outcome of a Bedrock item stack request and the contents of the slots it changed.
     StackResponse { req: i32, ok: bool, slots: Vec<(inventory::ReqSlot, ItemStack)> },
     SelectSlot(u8),
-    Health { health: f32, food: u8, saturation: f32 },
+    /// Health (its maximum too), hunger, and absorption hearts.
+    Health { health: f32, max: f32, food: u8, saturation: f32, absorption: f32 },
+    /// One of the player's own effects started (`new`) or changed; `flags` as Java's
+    /// `update_mob_effect` has them (ambient 1, particles 2, icon 4).
+    EffectSet { effect: u8, amplifier: u8, duration: i32, flags: u8, new: bool },
+    EffectRemoved { effect: u8 },
+    /// Attributes that changed (Java `update_attributes`) and the movement speed now.
+    Attributes { list: Vec<attribute::Attr>, speed: f32 },
+    /// The server moved the player (chorus fruit).
+    Teleport(Pos),
     /// Block interactions up to this sequence number are processed (Java).
     BlockAck(i32),
     /// The player's own death: show the death screen.
