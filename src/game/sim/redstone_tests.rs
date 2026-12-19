@@ -690,6 +690,56 @@ fn daylight_detector_follows_the_sun() {
     assert_eq!(s.prop([0, -60, 0], "power"), "11");
 }
 
+impl Sim {
+    /// An item entity at `pos` (on the ground when `ground`); its id.
+    fn drop_item_at(&mut self, pos: [f64; 3], ground: bool) -> i32 {
+        self.spawn_entity(pos, [0.0; 3], Body::Item { stack: stack("dirt", 1), pickup_delay: 10 });
+        let id = *self.entities.keys().max().unwrap();
+        self.entities.get_mut(&id).unwrap().on_ground = ground;
+        id
+    }
+}
+
+#[test]
+fn pistons_push_launch_and_drag_entities() {
+    let mut s = sim("pistonents");
+    // A piston pushes an item out of the block in front of it, and on past the stone.
+    s.put([0, -60, 0], st("piston", &[("facing", "east")]));
+    s.put([1, -60, 0], ids::STONE);
+    let item = s.drop_item_at([2.5, -60.0, 0.5], true);
+    s.put([0, -60, 1], st("redstone_block", &[]));
+    s.run(4);
+    assert_eq!(registry().block_of(s.bs([2, -60, 0])).name, "stone");
+    let x = s.entities[&item].pos[0];
+    assert!(x >= 3.0 + 0.125 - 1e-6 && x < 3.8, "pushed clear of the stone: {x}");
+    // A slime block pushed up launches what sits on it.
+    s.put([0, -60, 4], st("piston", &[("facing", "up")]));
+    s.put([0, -59, 4], st("slime_block", &[]));
+    let ball = s.drop_item_at([0.5, -58.0, 4.5], true);
+    s.put([1, -60, 4], st("redstone_block", &[]));
+    s.run(4);
+    assert_eq!(s.entities[&ball].vel[1], 1.0);
+    // A honey block pushed sideways takes what stands on it along (up in the air, where it
+    // sticks to nothing).
+    s.put([0, -58, 8], st("piston", &[("facing", "east")]));
+    s.put([1, -58, 8], st("honey_block", &[]));
+    let rider = s.drop_item_at([1.5, -57.0625, 8.5], true);
+    s.put([0, -58, 9], st("redstone_block", &[]));
+    s.run(4);
+    let x = s.entities[&rider].pos[0];
+    assert!((x - 2.5).abs() < 0.05, "dragged one block east: {x}");
+}
+
+#[test]
+fn dispenser_hatches_spawn_eggs() {
+    let mut s = sim("dispegg");
+    s.put_container([0, -60, 0], st("dispenser", &[("facing", "east")]), "dispenser", 9, &[stack("pig_spawn_egg", 2)]);
+    s.pulse([0, -60, 1]);
+    assert_eq!(s.count_of([0, -60, 0], "pig_spawn_egg"), 1);
+    let pigs: Vec<[f64; 3]> = s.mobs.list.values().filter(|m| m.t.name == "pig").map(|m| m.pos).collect();
+    assert_eq!(pigs, vec![[1.5, -60.0, 0.5]]);
+}
+
 fn state_string(state: u16) -> String {
     let r = registry();
     let b = r.block_of(state);

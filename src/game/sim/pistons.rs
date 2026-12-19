@@ -5,8 +5,9 @@
 //!
 //! Moving blocks keep their data here while they move, ticked in the order they were made
 //! as vanilla's block entity tickers are; their block entity is also written to the chunk
-//! so a save in the middle of a move keeps it. Entities are not pushed yet (Java clients
-//! move themselves; items and mobs come with entity physics).
+//! so a save in the middle of a move keeps it. Moving blocks push items, orbs and mobs out
+//! of their way (slime launches them, honey drags what stands on it); players move
+//! themselves, as vanilla clients do.
 
 use std::sync::OnceLock;
 
@@ -581,9 +582,167 @@ impl Sim {
                 }
             }
         } else {
-            m.progress = (m.progress + 0.5).min(1.0);
+            let before = m.clone();
+            let new_progress = m.progress + 0.5;
+            self.move_collided_entities(p, &before, new_progress);
+            self.move_stuck_entities(p, &before, new_progress);
+            let Some(m) = self.eng.pistons.map.get_mut(&p) else { return };
+            m.progress = new_progress.min(1.0);
             let m = m.clone();
             self.piston_arm_progress(p, &m, false);
+        }
+    }
+
+    // ---------- entities (PistonMovingBlockEntity.moveCollidedEntities) ----------
+
+    /// The box an entity has now (items, orbs and mobs).
+    fn entity_box_now(&self, id: i32) -> Option<physics::Aabb> {
+        if let Some(e) = self.entities.get(&id) {
+            let sz = e.size();
+            return Some(physics::Aabb::at(e.pos, sz, sz));
+        }
+        self.mobs.list.get(&id).map(|m| m.bb())
+    }
+
+    fn entity_on_ground(&self, id: i32) -> bool {
+        self.entities.get(&id).map(|e| e.on_ground).or_else(|| self.mobs.list.get(&id).map(|m| m.on_ground)).unwrap_or(false)
+    }
+
+    fn entity_pos_now(&self, id: i32) -> Option<[f64; 3]> {
+        self.entities.get(&id).map(|e| e.pos).or_else(|| self.mobs.list.get(&id).map(|m| m.pos))
+    }
+
+    /// `moveEntityByPiston`.
+    fn move_entity_by_piston(&mut self, id: i32, delta: f64, movement: u8) {
+        let (dx, dy, dz) = step(movement);
+        self.piston_move_entity(id, [delta * dx as f64, delta * dy as f64, delta * dz as f64]);
+    }
+
+    /// The moving block's collision boxes where the block is now (`moveByPositionAndProgress`).
+    fn moving_boxes(p: P, m: &Moving, state: u16) -> Vec<physics::Aabb> {
+        let reg = registry();
+        let cur = if m.extending { m.progress - 1.0 } else { 1.0 - m.progress } as f64;
+        let (dx, dy, dz) = step(m.dir);
+        let o = [p[0] as f64 + cur * dx as f64, p[1] as f64 + cur * dy as f64, p[2] as f64 + cur * dz as f64];
+        reg.shapes[reg.info(state).shape as usize]
+            .iter()
+            .map(|b| physics::Aabb { min: [o[0] + b[0] as f64, o[1] + b[1] as f64, o[2] + b[2] as f64], max: [o[0] + b[3] as f64, o[1] + b[4] as f64, o[2] + b[5] as f64] })
+            .collect()
+    }
+
+    /// `getCollisionRelatedBlockState`: a retracting piston's own base moves as a head.
+    fn moving_collision_state(m: &Moving) -> u16 {
+        if !m.extending && m.source && is_piston_base(m.moved) {
+            let s = kind::set_bool(ids().head, "short", m.progress > 0.25);
+            let s = kind::set_str(s, "type", if is(m.moved, ids().sticky) { "sticky" } else { "normal" });
+            kind::set_dir(s, "facing", facing(m.moved))
+        } else {
+            m.moved
+        }
+    }
+
+    /// `moveCollidedEntities`: entities in the way of the moving block are pushed out in
+    /// front of it (and bounced along by slime).
+    fn move_collided_entities(&mut self, p: P, m: &Moving, new_progress: f32) {
+        let movement = if m.extending { m.dir } else { opposite(m.dir) };
+        let dp = (new_progress - m.progress) as f64;
+        let boxes = Self::moving_boxes(p, m, Self::moving_collision_state(m));
+        if boxes.is_empty() {
+            return;
+        }
+        let mut bounds = boxes[0];
+        for b in &boxes[1..] {
+            for a in 0..3 {
+                bounds.min[a] = bounds.min[a].min(b.min[a]);
+                bounds.max[a] = bounds.max[a].max(b.max[a]);
+            }
+        }
+        let area = minmax(&movement_area(&bounds, movement, dp), &bounds);
+        let found = self.entities_in_box(&area);
+        if found.is_empty() {
+            return;
+        }
+        let bounce = is(m.moved, ids().slime);
+        let (sx, sy, sz) = step(movement);
+        for (id, _) in found {
+            if bounce {
+                if let Some(mut v) = self.entity_velocity(id) {
+                    match movement >> 1 {
+                        0 => v[1] = sy as f64,
+                        1 => v[2] = sz as f64,
+                        _ => v[0] = sx as f64,
+                    }
+                    self.set_entity_velocity(id, v);
+                }
+            }
+            let Some(ebb) = self.entity_box_now(id) else { continue };
+            let mut delta: f64 = 0.0;
+            for b in &boxes {
+                let mb = movement_area(b, movement, dp);
+                if mb.intersects(&ebb) {
+                    delta = delta.max(get_movement(&mb, movement, &ebb));
+                    if delta >= dp {
+                        break;
+                    }
+                }
+            }
+            if delta > 0.0 {
+                let delta = delta.min(dp) + 0.01;
+                self.move_entity_by_piston(id, delta, movement);
+                if !m.extending && m.source {
+                    self.fix_entity_within_piston_base(p, id, movement, dp);
+                }
+            }
+        }
+    }
+
+    /// `fixEntityWithinPistonBase`: a retracting arm leaves nothing stuck inside its base.
+    fn fix_entity_within_piston_base(&mut self, p: P, id: i32, direction: u8, dp: f64) {
+        let Some(ebb) = self.entity_box_now(id) else { return };
+        let bx = physics::Aabb { min: [p[0] as f64, p[1] as f64, p[2] as f64], max: [p[0] as f64 + 1.0, p[1] as f64 + 1.0, p[2] as f64 + 1.0] };
+        if !ebb.intersects(&bx) {
+            return;
+        }
+        let opp = opposite(direction);
+        let delta = get_movement(&bx, opp, &ebb) + 0.01;
+        let inter = physics::Aabb { min: [0, 1, 2].map(|a| ebb.min[a].max(bx.min[a])), max: [0, 1, 2].map(|a| ebb.max[a].min(bx.max[a])) };
+        let delta_inter = get_movement(&bx, opp, &inter) + 0.01;
+        if (delta - delta_inter).abs() < 0.01 {
+            let delta = delta.min(dp) + 0.01;
+            self.move_entity_by_piston(id, delta, opp);
+        }
+    }
+
+    /// `moveStuckEntities`: entities standing on a honey block moving sideways go with it.
+    fn move_stuck_entities(&mut self, p: P, m: &Moving, new_progress: f32) {
+        if !is(m.moved, ids().honey) {
+            return;
+        }
+        let movement = if m.extending { m.dir } else { opposite(m.dir) };
+        if movement < 2 {
+            return;
+        }
+        let reg = registry();
+        let top = reg.shapes[reg.info(m.moved).shape as usize].iter().map(|b| b[4] as f64).fold(0.0, f64::max);
+        let cur = if m.extending { m.progress - 1.0 } else { 1.0 - m.progress } as f64;
+        let (dx, dy, dz) = step(m.dir);
+        let o = [p[0] as f64 + cur * dx as f64, p[1] as f64 + cur * dy as f64, p[2] as f64 + cur * dz as f64];
+        let aabb = physics::Aabb { min: [o[0], o[1] + top, o[2]], max: [o[0] + 1.0, o[1] + 1.5000010000000001, o[2] + 1.0] };
+        let dp = (new_progress - m.progress) as f64;
+        let stuck: Vec<i32> = self
+            .entities_in_box(&aabb)
+            .into_iter()
+            .map(|(id, _)| id)
+            .filter(|&id| {
+                // `matchesStickyCritera`: on the ground, and standing on this block or with
+                // its centre over the box.
+                let Some(pos) = self.entity_pos_now(id) else { return false };
+                let supported = [pos[0].floor() as i32, (pos[1] - 1.0e-6).floor() as i32, pos[2].floor() as i32] == p;
+                self.entity_on_ground(id) && (supported || (pos[0] >= aabb.min[0] && pos[0] <= aabb.max[0] && pos[2] >= aabb.min[2] && pos[2] <= aabb.max[2]))
+            })
+            .collect();
+        for id in stuck {
+            self.move_entity_by_piston(id, dp, movement);
         }
     }
 
@@ -666,5 +825,39 @@ impl Sim {
         if kind::block(old) != kind::block(state) && !self.eng.pistons.map.contains_key(&p) {
             self.piston_check_if_extend(state, p);
         }
+    }
+}
+
+/// `PistonMath.getMovementArea`: the slab a box sweeps moving `amount` towards `dir`.
+fn movement_area(b: &physics::Aabb, dir: u8, amount: f64) -> physics::Aabb {
+    let positive = matches!(dir, UP | SOUTH | EAST);
+    let delta = if positive { amount } else { -amount };
+    let (lo, hi) = (delta.min(0.0), delta.max(0.0));
+    let mut out = *b;
+    let axis = match dir >> 1 {
+        0 => 1,
+        1 => 2,
+        _ => 0,
+    };
+    let edge = if positive { b.max[axis] } else { b.min[axis] };
+    out.min[axis] = edge + lo;
+    out.max[axis] = edge + hi;
+    out
+}
+
+/// `AABB.minmax`: the box around both.
+fn minmax(a: &physics::Aabb, b: &physics::Aabb) -> physics::Aabb {
+    physics::Aabb { min: [0, 1, 2].map(|i| a.min[i].min(b.min[i])), max: [0, 1, 2].map(|i| a.max[i].max(b.max[i])) }
+}
+
+/// `getMovement`: how far `b` must move along `dir` to leave `outside`.
+fn get_movement(outside: &physics::Aabb, dir: u8, b: &physics::Aabb) -> f64 {
+    match dir {
+        EAST => outside.max[0] - b.min[0],
+        WEST => b.max[0] - outside.min[0],
+        DOWN => b.max[1] - outside.min[1],
+        SOUTH => outside.max[2] - b.min[2],
+        NORTH => b.max[2] - outside.min[2],
+        _ => outside.max[1] - b.min[1],
     }
 }

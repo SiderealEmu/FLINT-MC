@@ -4,7 +4,8 @@
 # block playing when tuned, the lamp going out when the wire is broken, a piston
 # pushing stone out and retracting (block events, head, moved block), a dispenser
 # firing an item, tripwire hooks attaching across string and tripped by the player walking
-# into it, and rails joining and a powered rail switched by a lever.
+# into it, rails joining and a powered rail switched by a lever, and a dispenser hatching a
+# spawn egg.
 #
 #   VANILLA_BLOCKS=/tmp/gen/out/reports/blocks.json python3 tools/redstone_bot.py <host> <port> <out-dir>
 import sys, os, json, time
@@ -218,3 +219,19 @@ a.use_on(TX + 4, y, row5, 1); a.pump(0.4)
 p1, p2 = block_at((TX + 2, y, row5)), block_at((TX + 3, y, row5))
 expect(bool(p2) and p2[1]['powered'] == 'true', f'the lever powers the powered rail next to it: {p2}')
 expect(bool(p1) and p1[1]['powered'] == 'true', f'and the one joined to it: {p1}')
+
+# A dispenser holding a pig spawn egg hatches a pig in front of it.
+PIG = REG['minecraft:entity_type']['entries']['minecraft:pig']['protocol_id']
+row6 = row5 + 2
+EX = TX + 2
+a.look(-90.0, 0.0); a.pump(0.1)
+a.place('dispenser', EX, y, row6)
+a.place('lever', EX + 1, y, row6)
+a.creative(36, 'pig_spawn_egg', 1); a.pump(0.2)
+a.use_on(EX, y, row6, 1); a.pump(0.4)
+a.click(36, mode=1); a.pump(0.3)
+a.close(); a.pump(0.2)
+a.events.clear()
+a.use_on(EX + 1, y, row6, 1); a.pump(0.6)
+pigs = [e for e in a.events if e[0] == 'add_entity' and e[2] == PIG]
+expect(len(pigs) == 1, f'the spawn egg hatched a pig: {[e for e in a.events if e[0] == "add_entity"]}')

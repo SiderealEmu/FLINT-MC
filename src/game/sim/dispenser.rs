@@ -372,10 +372,35 @@ impl Sim {
         }
     }
 
-    /// Behaviours that make or touch entities. The simulation has no projectiles, primed
-    /// TNT, vehicles, armor stands or mobs yet, so they fail and the next behaviour runs.
-    fn dispense_entity(&mut self, _b: &Behavior, _src: &Src, _stack: &mut ItemStack) -> Res {
-        Res::Failure
+    /// Behaviours that make or touch entities. Spawn eggs hatch their mob; projectiles,
+    /// primed TNT, vehicles and armor stands don't exist yet, so those fail and the next
+    /// behaviour runs.
+    fn dispense_entity(&mut self, b: &Behavior, src: &Src, stack: &mut ItemStack) -> Res {
+        match b {
+            Behavior::SpawnMob => self.dispense_spawn_egg(src, stack),
+            _ => Res::Failure,
+        }
+    }
+
+    /// `SpawnMobDispenseBehavior`: the egg's mob appears in front of the dispenser
+    /// (`EntityType.spawn` with the Y offset unless facing up).
+    fn dispense_spawn_egg(&mut self, src: &Src, stack: &mut ItemStack) -> Res {
+        let typed = stack.component("entity_data").and_then(|t| t.as_compound()).and_then(|c| c.str("id")).map(|s| s.to_string());
+        let name = typed.unwrap_or_else(|| stack.info().name.strip_suffix("_spawn_egg").unwrap_or("").to_string());
+        let Some(ty) = crate::game::mob::types::by_name(&name) else { return Res::Failure };
+        let pos = rel(src.p, src.facing);
+        let mut y = pos[1] as f64;
+        if src.facing != UP {
+            // `getYOffset`: the mob's box dropped from the top of the block onto what is in it.
+            let t = crate::game::mob::types::get(ty);
+            let at = [pos[0] as f64 + 0.5, pos[1] as f64 + 1.0, pos[2] as f64 + 0.5];
+            let bb = physics::Aabb::at(at, t.width as f64, t.height as f64);
+            let fall = physics::move_box(&self.world, &bb, [0.0, -1.0, 0.0]);
+            y = pos[1] as f64 + 1.0 + fall.delta[1];
+        }
+        self.spawn_mob(ty, [pos[0] as f64 + 0.5, y, pos[2] as f64 + 0.5], crate::game::mob::SpawnReason::Dispenser, Some(fastrand::f32() * 360.0));
+        stack.shrink(1);
+        Res::Success(stack.clone())
     }
 
     /// `DispenseBehavior.consumeWithRemainder`: use one item; the remainder takes its place
