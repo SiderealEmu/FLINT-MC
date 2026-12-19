@@ -70,9 +70,12 @@ pub fn parse(t: &str, v: &Value) -> R<Option<Arc<Feature>>> {
         "replace_single_block" => Arc::new(ReplaceBlock(replacements(field(v, "targets")?)?)),
         "single_block_pillar" => Arc::new(Pillar {
             block: provider(field(v, "block")?)?,
-            can_replace: BlockPred::parse(field(v, "can_replace")?)?,
+            can_replace: match v.get("can_replace") {
+                Some(c) => BlockPred::parse(c)?,
+                None => BlockPred::True,
+            },
             dir: dir(v, "direction")?,
-            chance: float(v, "chance_to_continue")?,
+            chance: float_or(v, "chance_to_continue", 1.0),
             cap: match v.get("cap_feature") {
                 Some(c) => Some(placed(c)?),
                 None => None,

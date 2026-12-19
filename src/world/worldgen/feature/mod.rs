@@ -10,6 +10,7 @@ pub mod cave;
 pub mod dripstone;
 pub mod level;
 pub mod misc;
+pub mod nether_end;
 pub mod placement;
 pub mod predicate;
 pub mod sculk;
@@ -66,11 +67,19 @@ fn parse_type(v: &Value) -> R<Arc<Feature>> {
     if let Some(f) = sculk::parse(t, v)? {
         return Ok(f);
     }
-    static SEEN: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
-    if SEEN.get_or_init(Default::default).lock().unwrap().insert(t.to_string()) {
+    if let Some(f) = nether_end::parse(t, v)? {
+        return Ok(f);
+    }
+    if unported().lock().unwrap().insert(t.to_string()) {
         log::debug!("feature type {t} is not ported yet");
     }
     Ok(Arc::new(Unported(t.to_string())))
+}
+
+/// Feature types met that are not ported (they place nothing).
+fn unported() -> &'static Mutex<HashSet<String>> {
+    static SEEN: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    SEEN.get_or_init(Default::default)
 }
 
 /// A configured feature: a registry reference or an inline definition.
@@ -505,6 +514,59 @@ mod tests {
         bad
     }
 
+    fn generator(preset: &str) -> Generator {
+        match preset {
+            "nether" => Generator::new("nether", Source::MultiNoise(biome::preset("nether").unwrap()), 12345, 0, 256).unwrap(),
+            "end" => Generator::new("end", Source::the_end(), 12345, 0, 256).unwrap(),
+            _ => Generator::new("overworld", Source::MultiNoise(biome::preset("overworld").unwrap()), 12345, -64, 384).unwrap(),
+        }
+    }
+
+    fn centers_of(list: &str) -> Vec<(i32, i32)> {
+        list.split_whitespace()
+            .map(|c| {
+                let (x, z) = c.split_once(',').unwrap();
+                (x.parse().unwrap(), z.parse().unwrap())
+            })
+            .collect()
+    }
+
+    /// `GenDump features 12345 /tmp/gd/feat_<preset>.txt <preset> $(cat /tmp/gd/feat_<preset>.centers)`
+    /// for the Nether and the End.
+    #[test]
+    #[ignore]
+    fn features_match_vanilla_dimensions() {
+        let max_kinds = std::env::var("FLINT_DIFF_KINDS").ok().and_then(|v| v.parse().ok()).unwrap_or(4);
+        let mut bad = 0;
+        for preset in ["nether", "end"] {
+            let Ok(text) = std::fs::read_to_string(format!("/tmp/gd/feat_{preset}.txt")) else { continue };
+            let Ok(list) = std::fs::read_to_string(format!("/tmp/gd/feat_{preset}.centers")) else { continue };
+            eprintln!("{preset}:");
+            bad += compare_centers(&generator(preset), &text, &centers_of(&list), max_kinds);
+        }
+        assert_eq!(bad, 0);
+    }
+
+    /// Every placed feature of every biome parses, with every feature type ported.
+    #[test]
+    fn all_biome_features_parse() {
+        let mut errors = Vec::new();
+        for d in biome::data() {
+            for name in d.features.iter().flatten() {
+                if let Err(e) = super::placed_ref(name) {
+                    errors.push(format!("{name}: {e}"));
+                }
+            }
+        }
+        errors.sort();
+        errors.dedup();
+        assert!(errors.is_empty(), "{errors:#?}");
+        let unported = super::unported().lock().unwrap().clone();
+        // templates (desert wells, fossils, sulfur springs) come with structures
+        let unported: Vec<_> = unported.into_iter().filter(|t| t != "template" && t != "fossil").collect();
+        assert!(unported.is_empty(), "{unported:?}");
+    }
+
     /// `GenDump features 12345 /tmp/gd/feat1.txt overworld 0,0`
     #[test]
     fn features_match_vanilla() {
@@ -533,7 +595,7 @@ mod tests {
     #[test]
     #[ignore]
     fn biome_sample_chunks() {
-        let g = Generator::new("overworld", Source::MultiNoise(biome::preset("overworld").unwrap()), 12345, -64, 384).unwrap();
+        let g = generator(&std::env::var("FLINT_PRESET").unwrap_or_else(|_| "overworld".into()));
         let mut seen: std::collections::BTreeMap<String, (i32, i32)> = Default::default();
         for r in 0i32..120 {
             for cz in -r..=r {

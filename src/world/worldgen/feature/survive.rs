@@ -158,6 +158,7 @@ pub fn can_survive(l: &Region, p: P, s: u16) -> bool {
             }
             false
         }
+        "TorchBlock" => support_center(l, p.below(), Dir::Up),
         "SporeBlossomBlock" => support_center(l, p.above(), Dir::Down) && !l.fluid(p).is_water(),
         "HangingRootsBlock" => l.sturdy(p.above(), Dir::Down),
         "LeafLitterBlock" => l.sturdy(p.below(), Dir::Up),

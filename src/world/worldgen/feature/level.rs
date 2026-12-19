@@ -459,6 +459,8 @@ pub struct Extra {
     /// Scheduled fluid and block ticks: (block index, fluid or block state, delay).
     pub fluid_ticks: Vec<(u32, u16, i32)>,
     pub block_ticks: Vec<(u32, u16, i32)>,
+    /// Entities features add (end crystals), as saved entity data with "id" and "Pos".
+    pub entities: Vec<crate::nbt::Compound>,
     /// Biomes in the chunk's biome palettes (`collectBiomesInPalette`), as a bit set.
     pub palette: [u64; 4],
 }
