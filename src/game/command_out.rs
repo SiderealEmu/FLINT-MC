@@ -1,0 +1,82 @@
+//! Events only commands cause, sent to players as `Event::Cmd`. Each connection turns them
+//! into its edition's packets.
+
+use crate::nbt::Tag;
+use crate::text::Text;
+use uuid::Uuid;
+
+/// Title screen parts (`/title`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TitleKind {
+    Title,
+    Subtitle,
+    ActionBar,
+}
+
+#[derive(Debug)]
+pub enum CmdEvent {
+    /// Show a title, subtitle or action bar text.
+    Title { kind: TitleKind, text: Text },
+    /// Title fade in, stay and fade out, in ticks.
+    TitleTimes { fade_in: i32, stay: i32, fade_out: i32 },
+    /// Clear the title (`reset`: and the times).
+    ClearTitle { reset: bool },
+    /// A sound by its Java id (`minecraft:entity.pig.ambient`) in a sound category
+    /// (Java `SoundSource` order: master, music, record, weather, block, hostile, neutral,
+    /// player, ambient, voice, ui).
+    Sound { id: String, category: u8, pos: [f64; 3], volume: f32, pitch: f32, seed: i64 },
+    /// Stop sounds: all, or of one category, or one sound.
+    StopSound { category: Option<u8>, id: Option<String> },
+    /// A player's game mode changed (tab list, spectator look).
+    PlayerGameMode { id: i32, uuid: Uuid, gamemode: u8 },
+    /// Send the player to another server (`/transfer`).
+    Transfer { host: String, port: i32 },
+    /// A game rule changed (clients act on a few: immediate respawn, reduced debug info...).
+    GameRule { rule: String, value: i32 },
+    /// The world's difficulty changed (0 peaceful .. 3 hard).
+    Difficulty(u8),
+    /// The world spawn moved (compass target, respawn point).
+    WorldSpawn { pos: [i32; 3], yaw: f32, pitch: f32 },
+    /// A scoreboard objective: method 0 add, 1 remove, 2 update. `format` is the number
+    /// format in its saved form (`{type:"minecraft:fixed",value:...}`).
+    Objective { name: String, method: u8, display: Text, hearts: bool, format: Option<Tag> },
+    /// Show an objective in a display slot (`list`, `sidebar`...; index into vanilla's
+    /// `DisplaySlot` order); an empty name clears the slot.
+    DisplayObjective { slot: u8, name: String },
+    /// A holder's score in a shown objective.
+    Score { holder: String, objective: String, value: i32, display: Option<Text>, format: Option<Tag> },
+    /// Remove a holder's score in one objective, or (None) in all.
+    ResetScore { holder: String, objective: Option<String> },
+    /// A team: method 0 add, 1 remove, 2 update info, 3 add members, 4 remove members.
+    Team { name: String, method: u8, info: Option<TeamInfo>, members: Vec<String> },
+    /// A boss bar change for this player.
+    BossBar { uuid: Uuid, op: BossOp },
+}
+
+/// Boss bar packet operations. Colours: pink, blue, red, green, yellow, purple, white;
+/// styles: progress, notched 6/10/12/20; flags: 1 darken sky, 2 boss music, 4 fog.
+#[derive(Debug, Clone)]
+pub enum BossOp {
+    Add { name: Text, progress: f32, color: u8, style: u8, flags: u8 },
+    Remove,
+    Progress(f32),
+    Name(Text),
+    Style { color: u8, style: u8 },
+    Flags(u8),
+}
+
+/// What clients know about a team.
+#[derive(Debug, Clone)]
+pub struct TeamInfo {
+    pub display: Text,
+    /// 1: friendly fire, 2: see invisible teammates.
+    pub flags: u8,
+    /// always 0, never 1, hideForOtherTeams 2, hideForOwnTeam 3.
+    pub nametag: u8,
+    /// always 0, never 1, pushOtherTeams 2, pushOwnTeam 3.
+    pub collision: u8,
+    /// Team colour 0..15, 16 = none.
+    pub color: u8,
+    pub prefix: Text,
+    pub suffix: Text,
+}

@@ -1,0 +1,596 @@
+//! Commands on players and entities: gamemode, defaultgamemode, difficulty, teleport, give,
+//! clear, kill, experience, effect, tag.
+
+use super::*;
+use crate::command::args::{ItemPredicate, ItemTest};
+use crate::game::effect::{self, Effect};
+
+/// Vanilla `CommandResponseTracker`: per-target values, reported as `.single` (naming the
+/// one target) or `.multiple` (with the count).
+pub(in crate::game::sim) struct Tracker {
+    pub items: Vec<(i32, i32)>,
+}
+
+impl Tracker {
+    pub fn new() -> Self {
+        Tracker { items: Vec::new() }
+    }
+    pub fn track(&mut self, id: i32, v: i32) {
+        self.items.push((id, v));
+    }
+    pub fn total(&self) -> i32 {
+        self.items.iter().map(|i| i.1).sum()
+    }
+    /// Targets counted: all of them, or (`nonzero`) those with a value.
+    fn counted(&self, nonzero: bool) -> Vec<i32> {
+        self.items.iter().filter(|i| !nonzero || i.1 != 0).map(|i| i.0).collect()
+    }
+}
+
+/// Vanilla `String.format("%f")`.
+pub(in crate::game::sim) fn fmt_f(v: f64) -> String {
+    format!("{v:.6}")
+}
+
+impl Sim {
+    /// Send a tracker's feedback: `single(name, total)` for one target, else
+    /// `multiple(count, total)`. Fails with `zero` when nothing was counted.
+    pub(in crate::game::sim) fn respond(&mut self, src: &Source, tr: &Tracker, nonzero: bool, broadcast: bool, zero: Option<CmdError>, single: impl Fn(Text, i32) -> Text, multiple: impl Fn(usize, i32) -> Text) -> CResult<i32> {
+        let ids = tr.counted(nonzero);
+        if ids.is_empty() {
+            if let Some(e) = zero {
+                return Err(e);
+            }
+        }
+        let msg = if ids.len() == 1 { single(self.display_name(ids[0]), tr.total()) } else { multiple(ids.len(), tr.total()) };
+        self.ok(src, msg, broadcast);
+        Ok(tr.total())
+    }
+
+    /// Change a player's game mode (vanilla `setGameMode`). False if it already was.
+    pub(in crate::game::sim) fn set_gamemode(&mut self, id: i32, g: u8) -> bool {
+        let Some(p) = self.players.get_mut(&id) else { return false };
+        if p.gamemode == g {
+            return false;
+        }
+        p.gamemode = g;
+        p.fall_distance = 0.0;
+        p.dig = None;
+        let uuid = p.snap.uuid;
+        p.send(Event::GameMode(g));
+        if g == 3 {
+            self.close_screen(id, true);
+        }
+        self.broadcast(Event::Cmd(Arc::new(command_out::CmdEvent::PlayerGameMode { id, uuid, gamemode: g })));
+        true
+    }
+
+    pub(super) fn cmd_gamemode(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+        let Some(Arg::Gamemode(g)) = a.get("gamemode") else { return Err(CmdError::key("argument.gamemode.invalid")) };
+        let g = *g;
+        let targets = if a.has("target") { self.arg_players(a, "target", src)? } else { vec![self.source_player(src)?] };
+        let mut n = 0;
+        for id in targets {
+            if self.set_gamemode(id, g) {
+                n += 1;
+                let mode = gamemode_text(g);
+                if src.entity == Some(id) {
+                    self.ok(src, Text::tr("commands.gamemode.success.self", vec![mode]), true);
+                } else {
+                    if self.rules.bool("send_command_feedback") {
+                        if let Some(p) = self.players.get(&id) {
+                            p.send(Event::Message { text: Arc::new(Text::tr("gameMode.changed", vec![mode.clone()])), overlay: false });
+                        }
+                    }
+                    let name = self.display_name(id);
+                    self.ok(src, Text::tr("commands.gamemode.success.other", vec![name, mode]), true);
+                }
+            }
+        }
+        Ok(n)
+    }
+
+    /// The source's player (`getPlayerOrException`).
+    pub(in crate::game::sim) fn source_player(&self, src: &Source) -> CResult<i32> {
+        src.entity.filter(|id| self.is_player(*id)).ok_or_else(|| CmdError::key("permissions.requires.player"))
+    }
+
+    /// The source's entity (`getEntityOrException`).
+    pub(in crate::game::sim) fn source_entity(&self, src: &Source) -> CResult<i32> {
+        src.entity.filter(|id| self.ent(*id).is_some()).ok_or_else(|| CmdError::key("permissions.requires.entity"))
+    }
+
+    pub(super) fn cmd_defaultgamemode(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+        let Some(Arg::Gamemode(g)) = a.get("gamemode") else { return Err(CmdError::key("argument.gamemode.invalid")) };
+        let g = *g;
+        self.s.gamemode = g;
+        let mut n = 0;
+        if self.cmd.admin.settings.force_gamemode {
+            let ids: Vec<i32> = self.players.keys().copied().collect();
+            for id in ids {
+                if self.set_gamemode(id, g) {
+                    n += 1;
+                }
+            }
+        }
+        self.ok(src, Text::tr("commands.defaultgamemode.success", vec![Text::key(&format!("gameMode.{}", gamemode_key(g)))]), true);
+        Ok(n)
+    }
+
+    pub(super) fn cmd_difficulty(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+        const NAMES: [&str; 4] = ["peaceful", "easy", "normal", "hard"];
+        let path = a.path();
+        let Some(&name) = path.get(1) else {
+            let d = self.s.difficulty;
+            self.ok(src, Text::tr("commands.difficulty.query", vec![Text::key(&format!("options.difficulty.{}", NAMES[d as usize & 3]))]), false);
+            return Ok(d as i32);
+        };
+        let d = NAMES.iter().position(|n| *n == name).unwrap_or(1) as u8;
+        let text = Text::key(&format!("options.difficulty.{name}"));
+        if self.s.difficulty == d {
+            return Err(CmdError::tr("commands.difficulty.failure", vec![t(name)]));
+        }
+        self.s.difficulty = d;
+        self.broadcast(Event::Cmd(Arc::new(command_out::CmdEvent::Difficulty(d))));
+        self.ok(src, Text::tr("commands.difficulty.success", vec![text]), true);
+        Ok(0)
+    }
+
+    // ---------- teleport ----------
+
+    /// Move an entity (players are told; others' clients see the move).
+    pub(in crate::game::sim) fn teleport_ent(&mut self, id: i32, pos: [f64; 3], rot: Option<[f32; 2]>) {
+        if let Some(p) = self.players.get_mut(&id) {
+            let mut np = p.snap.pos;
+            np.x = pos[0];
+            np.y = pos[1];
+            np.z = pos[2];
+            if let Some([yaw, pitch]) = rot {
+                np.yaw = yaw;
+                np.pitch = pitch.clamp(-90.0, 90.0);
+            }
+            p.snap.pos = np;
+            p.fall_distance = 0.0;
+            p.moved = true;
+            p.send(Event::Teleport(np));
+            self.any_moved = true;
+        } else if let Some(e) = self.entities.get_mut(&id) {
+            e.pos = pos;
+            e.vel = [0.0; 3];
+            e.on_ground = false;
+            e.sent_pos = pos;
+            e.sent_vel = [0.0; 3];
+            self.broadcast(Event::EntitiesMoved(vec![(id, pos, [0.0; 3])]));
+        }
+    }
+
+    pub(super) fn cmd_teleport(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+        let targets = if a.has("targets") { self.arg_entities(a, "targets", src)? } else { vec![self.source_entity(src)?] };
+        if a.has("destination") {
+            let dest = self.arg_entity(a, "destination", src)?;
+            let d = self.ent(dest).ok_or_else(|| CmdError::key("argument.entity.notfound.entity"))?;
+            for &id in &targets {
+                self.teleport_ent(id, d.pos, Some(d.rot));
+            }
+            let dname = self.display_name(dest);
+            if targets.len() == 1 {
+                let n = self.display_name(targets[0]);
+                self.ok(src, Text::tr("commands.teleport.success.entity.single", vec![n, dname]), true);
+            } else {
+                self.ok(src, Text::tr("commands.teleport.success.entity.multiple", vec![t(targets.len()), dname]), true);
+            }
+            return Ok(targets.len() as i32);
+        }
+        let Some(Arg::Pos(coords)) = a.get("location") else { return Err(CmdError::key("argument.pos.missing.double")) };
+        let mut n = 0;
+        let mut last = [0.0; 3];
+        for &id in &targets {
+            let Some(e) = self.ent(id) else { continue };
+            let pos = self.resolve_pos(coords, src);
+            if pos[0].abs() >= 30_000_000.0 || pos[2].abs() >= 30_000_000.0 || pos[1].abs() >= 20_000_000.0 {
+                return Err(CmdError::key("commands.teleport.invalidPosition"));
+            }
+            let rot = if a.has("rotation") {
+                self.arg_rot(a, "rotation", &Source { rot: e.rot, ..src.clone() })
+            } else if a.has("facingLocation") || a.has("facingEntity") {
+                let target = if a.has("facingEntity") {
+                    let f = self.arg_entity(a, "facingEntity", src)?;
+                    let fe = self.ent(f).ok_or_else(|| CmdError::key("argument.entity.notfound.entity"))?;
+                    let eyes = matches!(a.get("facingAnchor"), Some(Arg::Anchor(true)));
+                    [fe.pos[0], fe.pos[1] + if eyes { fe.eye } else { 0.0 }, fe.pos[2]]
+                } else {
+                    self.arg_pos(a, "facingLocation", src)?
+                };
+                Some(look_at([pos[0], pos[1] + e.eye, pos[2]], target))
+            } else {
+                None
+            };
+            self.teleport_ent(id, pos, rot);
+            last = pos;
+            n += 1;
+        }
+        if targets.len() == 1 {
+            let name = self.display_name(targets[0]);
+            self.ok(src, Text::tr("commands.teleport.success.location.single", vec![name, t(fmt_f(last[0])), t(fmt_f(last[1])), t(fmt_f(last[2]))]), true);
+        } else {
+            self.ok(src, Text::tr("commands.teleport.success.location.multiple", vec![t(targets.len()), t(fmt_f(last[0])), t(fmt_f(last[1])), t(fmt_f(last[2]))]), true);
+        }
+        Ok(n)
+    }
+
+    // ---------- items ----------
+
+    pub(super) fn cmd_give(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+        let targets = self.arg_players(a, "targets", src)?;
+        let Some(Arg::Item(input)) = a.get("item") else { return Err(CmdError::key("argument.item.id.invalid")) };
+        let count = a.int("count").unwrap_or(1);
+        let proto = ItemStack { id: input.id, count: 1, components: input.components.clone().map(Box::new) };
+        let max = proto.max_stack().max(1) as i32;
+        if count > max * 100 {
+            return Err(CmdError::tr("commands.give.failed.toomanyitems", vec![t(max * 100), self.item_display(&proto)]));
+        }
+        for &id in &targets {
+            let mut remaining = count;
+            while remaining > 0 {
+                let size = remaining.min(max);
+                remaining -= size;
+                let mut stack = proto.clone();
+                stack.count = size as u8;
+                let Some(p) = self.players.get_mut(&id) else { break };
+                let left = p.inv.add(stack);
+                let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
+                if left.is_empty() {
+                    let pitch = ((fastrand::f32() - fastrand::f32()) * 0.7 + 1.0) * 2.0;
+                    self.broadcast_near(pos, 16.0, Event::Sound { java: "entity.item.pickup", bedrock: "random.pop", pos, volume: 0.2, pitch });
+                } else {
+                    let eye = [pos[0], pos[1] + 1.32, pos[2]];
+                    self.spawn_entity(eye, [0.0; 3], Body::Item { stack: left, pickup_delay: 0 });
+                }
+            }
+        }
+        let item = self.item_display(&proto);
+        if targets.len() == 1 {
+            let n = self.display_name(targets[0]);
+            self.ok(src, Text::tr("commands.give.success.single", vec![t(count), item, n]), true);
+        } else {
+            self.ok(src, Text::tr("commands.give.success.multiple", vec![t(count), item, t(targets.len())]), true);
+        }
+        Ok(targets.len() as i32)
+    }
+
+    /// An item's display name with its hover (vanilla `ItemStack.getDisplayName`).
+    pub(in crate::game::sim) fn item_display(&self, stack: &ItemStack) -> Text {
+        let name = select::item_name(stack);
+        let mut hover = crate::nbt::Compound::new();
+        hover.insert("action", crate::nbt::Tag::String("show_item".into()));
+        hover.insert("id", crate::nbt::Tag::String(format!("minecraft:{}", crate::data::items::item(stack.id).name)));
+        if stack.count > 1 {
+            hover.insert("count", crate::nbt::Tag::Int(stack.count as i32));
+        }
+        if let Some(c) = &stack.components {
+            hover.insert("components", crate::nbt::Tag::Compound((**c).clone()));
+        }
+        let mut c = Text::tr("chat.square_brackets", vec![name]).into_compound();
+        c.insert("hover_event", crate::nbt::Tag::Compound(hover));
+        Text(crate::nbt::Tag::Compound(c))
+    }
+
+    pub(super) fn cmd_clear(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+        let targets = if a.has("targets") { self.arg_players(a, "targets", src)? } else { vec![self.source_player(src)?] };
+        let pred = match a.get("item") {
+            Some(Arg::ItemPred(p)) => Some(p.clone()),
+            _ => None,
+        };
+        let max = a.int("maxCount").unwrap_or(-1);
+        let counting = max == 0;
+        let mut tr = Tracker::new();
+        for &id in &targets {
+            let Some(p) = self.players.get_mut(&id) else { continue };
+            let mut removed = 0i32;
+            let n = p.inv.slots.len();
+            for i in 0..n {
+                let s = &p.inv.slots[i];
+                if s.is_empty() || !pred.as_ref().is_none_or(|pr| item_matches(pr, s)) {
+                    continue;
+                }
+                let take = if max < 0 { s.count as i32 } else { (max - removed).min(s.count as i32) };
+                if take <= 0 {
+                    break;
+                }
+                removed += take;
+                if !counting {
+                    p.inv.remove(i, take as u8);
+                }
+            }
+            let cursor = p.inv.cursor.clone();
+            if !cursor.is_empty() && pred.as_ref().is_none_or(|pr| item_matches(pr, &cursor)) && (max < 0 || removed < max) {
+                let take = if max < 0 { cursor.count as i32 } else { (max - removed).min(cursor.count as i32) };
+                removed += take;
+                if !counting {
+                    let mut c = cursor;
+                    c.count -= take as u8;
+                    p.inv.set_cursor(if c.count == 0 { ItemStack::default() } else { c });
+                }
+            }
+            tr.track(id, removed);
+        }
+        if tr.total() == 0 {
+            return Err(if targets.len() == 1 { CmdError::tr("clear.failed.single", vec![self.display_name(targets[0])]) } else { CmdError::tr("clear.failed.multiple", vec![t(targets.len())]) });
+        }
+        let key = if counting { "commands.clear.test" } else { "commands.clear.success" };
+        self.respond(src, &tr, true, true, None, |n, v| Text::tr(&format!("{key}.single"), vec![t(v), n]), |c, v| Text::tr(&format!("{key}.multiple"), vec![t(v), t(c)]))
+    }
+
+    // ---------- kill, experience, effects, tags ----------
+
+    pub(super) fn cmd_kill(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+        let targets = if a.has("targets") { self.arg_entities(a, "targets", src)? } else { vec![self.source_entity(src)?] };
+        let mut tr = Tracker::new();
+        let mut gone = Vec::new();
+        for &id in &targets {
+            if self.is_player(id) {
+                self.hurt(id, f32::MAX, DamageKind::Kill, None, 0.0);
+            } else if self.entities.remove(&id).is_some() {
+                self.cmd.entity_tags.remove(&id);
+                gone.push(id);
+            }
+            tr.track(id, 1);
+        }
+        if !gone.is_empty() {
+            self.broadcast(Event::EntitiesRemoved(gone));
+        }
+        self.respond(src, &tr, false, true, None, |n, _| Text::tr("commands.kill.success.single", vec![n]), |c, _| Text::tr("commands.kill.success.multiple", vec![t(c)]))
+    }
+
+    pub(super) fn cmd_experience(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+        let path = a.path();
+        let op = path.get(1).copied().unwrap_or("");
+        let levels = a.has("levels");
+        let kind = if levels { "levels" } else { "points" };
+        if op == "query" {
+            let id = self.arg_player(a, "target", src)?;
+            let p = &self.players[&id];
+            let v = if levels { p.xp_level } else { (p.xp_progress * Player::xp_needed(p.xp_level) as f32).floor() as i32 };
+            let name = self.display_name(id);
+            self.ok(src, Text::tr(&format!("commands.experience.query.{kind}"), vec![name, t(v)]), false);
+            return Ok(v);
+        }
+        let targets = self.arg_players(a, "target", src)?;
+        let amount = a.int("amount").unwrap_or(0);
+        let mut tr = Tracker::new();
+        for &id in &targets {
+            let Some(p) = self.players.get_mut(&id) else { continue };
+            let ok = match (op, levels) {
+                ("add", false) => {
+                    p.give_xp(amount);
+                    true
+                }
+                ("add", true) => {
+                    p.xp_level = (p.xp_level + amount).max(0);
+                    if p.xp_level == 0 {
+                        p.xp_progress = 0.0;
+                        p.xp_total = 0;
+                    }
+                    true
+                }
+                ("set", false) => {
+                    let need = Player::xp_needed(p.xp_level);
+                    if amount >= need {
+                        false
+                    } else {
+                        p.xp_progress = amount as f32 / need as f32;
+                        p.xp_total = total_for_level(p.xp_level) + amount;
+                        true
+                    }
+                }
+                _ => {
+                    p.xp_level = amount.max(0);
+                    true
+                }
+            };
+            p.xp_dirty = true;
+            tr.track(id, ok as i32);
+        }
+        let zero = (op == "set" && !levels).then(|| CmdError::key("commands.experience.set.points.invalid"));
+        self.respond(src, &tr, true, true, zero, |n, _| Text::tr(&format!("commands.experience.{op}.{kind}.success.single"), vec![t(amount), n]), |c, _| Text::tr(&format!("commands.experience.{op}.{kind}.success.multiple"), vec![t(amount), t(c)]))
+    }
+
+    pub(super) fn cmd_effect(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+        let path = a.path();
+        let give = path.get(1) == Some(&"give");
+        let effects: Option<Vec<u8>> = match a.get("effect") {
+            None => None,
+            Some(Arg::Id(id)) => Some(effect::by_name(crate::command::reader::short_id(id)).into_iter().collect()),
+            Some(Arg::TagId(tag)) => Some(effect_tag(tag)),
+            _ => Some(Vec::new()),
+        };
+        if give {
+            let targets = self.arg_entities(a, "targets", src)?;
+            let list = effects.unwrap_or_default();
+            if list.is_empty() {
+                return Err(CmdError::key("commands.effect.no_effects"));
+            }
+            let infinite = a.has("infinite");
+            let secs = a.int("seconds");
+            let amp = a.int("amplifier").unwrap_or(0).clamp(0, 255) as u8;
+            let hide = a.bool("hideParticles").unwrap_or(false);
+            let mut tr = Tracker::new();
+            for &id in &targets {
+                let mut added = 0;
+                if self.is_player(id) {
+                    for &e in &list {
+                        let instant = effect::is_instant(e);
+                        let duration = if infinite { -1 } else if let Some(s) = secs { if instant { s } else { s * 20 } } else if instant { 1 } else { 600 };
+                        let mut eff = Effect::new(e, duration, amp);
+                        eff.particles = !hide;
+                        if instant {
+                            self.apply_now_or_add(id, eff);
+                            added += 1;
+                        } else if self.add_effect(id, eff) {
+                            added += 1;
+                        }
+                    }
+                }
+                tr.track(id, added);
+            }
+            let n = list.len();
+            if tr.total() == 0 {
+                return Err(if targets.len() == 1 { CmdError::tr("commands.effect.give.failed.single", vec![t(n), self.display_name(targets[0])]) } else { CmdError::tr("commands.effect.give.failed.multiple", vec![t(n), t(targets.len())]) });
+            }
+            return self.respond(src, &tr, true, true, None, |nm, v| Text::tr("commands.effect.give.success.single", vec![t(v), nm]), |c, v| Text::tr("commands.effect.give.success.multiple", vec![t(v), t(c)]));
+        }
+        let targets = if a.has("targets") { self.arg_entities(a, "targets", src)? } else { vec![self.source_entity(src)?] };
+        let mut tr = Tracker::new();
+        match effects {
+            None => {
+                for &id in &targets {
+                    let r = self.clear_effects(id);
+                    tr.track(id, r as i32);
+                }
+                self.respond(src, &tr, true, true, Some(CmdError::key("commands.effect.clear.everything.failed")), |n, _| Text::tr("commands.effect.clear.everything.success.single", vec![n]), |c, _| Text::tr("commands.effect.clear.everything.success.multiple", vec![t(c)]))
+            }
+            Some(list) => {
+                if list.is_empty() {
+                    return Err(CmdError::key("commands.effect.no_effects"));
+                }
+                for &id in &targets {
+                    let mut n = 0;
+                    for &e in &list {
+                        if self.remove_effect(id, e) {
+                            n += 1;
+                        }
+                    }
+                    tr.track(id, n);
+                }
+                if tr.total() == 0 {
+                    return Err(if targets.len() == 1 { CmdError::tr("commands.effect.clear.specific.failed.single", vec![self.display_name(targets[0])]) } else { CmdError::tr("commands.effect.clear.specific.failed.multiple", vec![t(targets.len())]) });
+                }
+                self.respond(src, &tr, true, true, None, |n, v| Text::tr("commands.effect.clear.specific.success.single", vec![t(v), n]), |c, v| Text::tr("commands.effect.clear.specific.success.multiple", vec![t(v), t(c)]))
+            }
+        }
+    }
+
+    pub(super) fn cmd_tag(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+        let targets = self.arg_entities(a, "targets", src)?;
+        let path = a.path();
+        let op = path.get(2).copied().unwrap_or("");
+        let name = a.str("name").unwrap_or("").to_string();
+        let mut tr = Tracker::new();
+        match op {
+            "add" => {
+                for &id in &targets {
+                    let mut tags = self.ent_tags(id);
+                    let ok = !tags.contains(&name) && tags.len() < 1024;
+                    if ok {
+                        tags.push(name.clone());
+                        self.set_ent_tags(id, tags);
+                    }
+                    tr.track(id, ok as i32);
+                }
+                self.respond(src, &tr, true, true, Some(CmdError::key("commands.tag.add.failed")), |n, _| Text::tr("commands.tag.add.success.single", vec![t(&name), n]), |c, _| Text::tr("commands.tag.add.success.multiple", vec![t(&name), t(c)]))
+            }
+            "remove" => {
+                for &id in &targets {
+                    let mut tags = self.ent_tags(id);
+                    let before = tags.len();
+                    tags.retain(|x| *x != name);
+                    let ok = tags.len() != before;
+                    if ok {
+                        self.set_ent_tags(id, tags);
+                    }
+                    tr.track(id, ok as i32);
+                }
+                self.respond(src, &tr, true, true, Some(CmdError::key("commands.tag.remove.failed")), |n, _| Text::tr("commands.tag.remove.success.single", vec![t(&name), n]), |c, _| Text::tr("commands.tag.remove.success.multiple", vec![t(&name), t(c)]))
+            }
+            _ => {
+                let mut all: Vec<String> = Vec::new();
+                for &id in &targets {
+                    for tag in self.ent_tags(id) {
+                        if !all.contains(&tag) {
+                            all.push(tag);
+                        }
+                    }
+                }
+                let list = Text::join(all.iter().map(|s| Text::plain(s.clone())).collect(), ", ");
+                let msg = match (targets.len(), all.is_empty()) {
+                    (1, true) => Text::tr("commands.tag.list.single.empty", vec![self.display_name(targets[0])]),
+                    (1, false) => Text::tr("commands.tag.list.single.success", vec![self.display_name(targets[0]), t(all.len()), list]),
+                    (n, true) => Text::tr("commands.tag.list.multiple.empty", vec![t(n)]),
+                    (n, false) => Text::tr("commands.tag.list.multiple.success", vec![t(n), t(all.len()), list]),
+                };
+                self.ok(src, msg, false);
+                Ok(all.len() as i32)
+            }
+        }
+    }
+}
+
+/// Total experience points at the start of a level.
+fn total_for_level(level: i32) -> i32 {
+    (0..level).map(Player::xp_needed).sum()
+}
+
+/// Yaw and pitch looking from `from` to `to` (vanilla `lookAt`).
+pub(in crate::game::sim) fn look_at(from: [f64; 3], to: [f64; 3]) -> [f32; 2] {
+    let (dx, dy, dz) = (to[0] - from[0], to[1] - from[1], to[2] - from[2]);
+    let h = (dx * dx + dz * dz).sqrt();
+    let pitch = wrap_degrees(-(dy.atan2(h).to_degrees()) as f32);
+    let yaw = wrap_degrees((dz.atan2(dx).to_degrees() - 90.0) as f32);
+    [yaw, pitch]
+}
+
+/// The effects in a mob effect tag (data pack `tags/mob_effect`).
+fn effect_tag(tag: &str) -> Vec<u8> {
+    let path = crate::command::reader::short_id(tag);
+    let Some(j) = crate::data::items::datapack_json(&format!("tags/mob_effect/{path}")) else { return Vec::new() };
+    j.get("values").and_then(|v| v.as_array()).map(|v| v.iter().filter_map(|x| x.as_str()).filter_map(|s| effect::by_name(crate::command::reader::short_id(s))).collect()).unwrap_or_default()
+}
+
+/// Whether a stack matches an item predicate (`*`, item or tag, and component tests).
+pub(in crate::game::sim) fn item_matches(p: &ItemPredicate, s: &ItemStack) -> bool {
+    if s.is_empty() {
+        return false;
+    }
+    if !p.any {
+        if let Some(id) = p.item {
+            if s.id != id {
+                return false;
+            }
+        }
+        if let Some(tag) = &p.tag {
+            let hit = crate::data::items::tags().item(crate::command::reader::short_id(tag)).is_some_and(|b| b.contains(s.id));
+            if !hit {
+                return false;
+            }
+        }
+    }
+    p.tests.iter().all(|group| {
+        group.iter().any(|test| match test {
+            ItemTest::Component { name, value, negate } => {
+                let key = if name.contains(':') { name.clone() } else { format!("minecraft:{name}") };
+                let have = s.components.as_ref().and_then(|c| c.get(&key));
+                let hit = match value {
+                    None => have.is_some(),
+                    Some(v) => have == Some(v),
+                };
+                hit != *negate
+            }
+            ItemTest::Predicate { name, value, negate } => {
+                let key = crate::command::reader::short_id(name);
+                let hit = match key {
+                    "count" => match value {
+                        crate::nbt::Tag::Int(n) => s.count as i32 == *n,
+                        crate::nbt::Tag::Compound(c) => c.int("min").is_none_or(|m| s.count as i64 >= m) && c.int("max").is_none_or(|m| s.count as i64 <= m),
+                        _ => false,
+                    },
+                    _ => {
+                        let k = format!("minecraft:{key}");
+                        let have = s.components.as_ref().and_then(|c| c.get(&k));
+                        have.is_some_and(|h| select::nbt_matches(value, h))
+                    }
+                };
+                hit != *negate
+            }
+        })
+    })
+}

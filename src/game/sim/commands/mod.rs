@@ -1,0 +1,662 @@
+//! Running vanilla commands inside the simulation: who runs them (`Source`), feedback the
+//! way vanilla's `CommandSourceStack` sends it, entity selection, and the commands
+//! themselves (one file per group).
+
+mod admin;
+mod basic;
+mod bossbar;
+mod data;
+mod entity;
+mod execute;
+mod rules;
+mod scoreboard;
+mod scores;
+mod select;
+mod world;
+
+pub(super) use admin::Admin;
+
+use super::*;
+use crate::command::args::{Arg, Coords, ParseCtx};
+use crate::command::dispatch::{self, Stage};
+use crate::command::reader::{CResult, CmdError, t};
+use crate::command::selector::Selector;
+use crate::command::tree::{ROOT, Tree, tree};
+use crate::text::Text;
+
+/// Where a command's feedback goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Origin {
+    Player(i32),
+    Console,
+    Rcon,
+    /// A function or the server itself: feedback is dropped.
+    Quiet,
+}
+
+/// Vanilla `CommandSourceStack`: who runs the command, where and as what.
+#[derive(Clone, Debug)]
+pub(super) struct Source {
+    pub origin: Origin,
+    pub level: u8,
+    /// The executing entity (`@s`), if any.
+    pub entity: Option<i32>,
+    pub pos: [f64; 3],
+    /// Yaw then pitch, in degrees.
+    pub rot: [f32; 2],
+    /// `anchored eyes`: local coordinates start at the eyes.
+    pub eyes: bool,
+    pub silent: bool,
+    /// Where `execute store` puts each result.
+    pub stores: Vec<execute::Store>,
+    /// Ran under `execute` with more than one branch: failures are not reported.
+    pub forked: bool,
+}
+
+/// Settings the command system reads (vanilla `server.properties` keys).
+#[derive(Clone, Debug)]
+pub struct CmdSettings {
+    pub op_permission_level: u8,
+    pub function_permission_level: u8,
+    pub broadcast_console_to_ops: bool,
+    pub broadcast_rcon_to_ops: bool,
+    pub white_list: bool,
+    pub enforce_whitelist: bool,
+    pub spawn_protection: i32,
+    pub player_idle_timeout: i32,
+    pub force_gamemode: bool,
+    pub hardcore: bool,
+    pub online_mode: bool,
+    pub log_ips: bool,
+    pub accepts_transfers: bool,
+}
+
+impl Default for CmdSettings {
+    fn default() -> Self {
+        CmdSettings {
+            op_permission_level: 4,
+            function_permission_level: 2,
+            broadcast_console_to_ops: true,
+            broadcast_rcon_to_ops: true,
+            white_list: false,
+            enforce_whitelist: false,
+            spawn_protection: 16,
+            player_idle_timeout: 0,
+            force_gamemode: false,
+            hardcore: false,
+            online_mode: true,
+            log_ips: true,
+            accepts_transfers: false,
+        }
+    }
+}
+
+/// The command system's part of the simulation.
+pub(super) struct CmdState {
+    pub admin: Admin,
+    pub control: Arc<Control>,
+    /// Feedback for the console or RCON command being run.
+    out: Vec<String>,
+    /// Commands run so far in this tick (vanilla's `max_command_sequence_length`).
+    pub forks: usize,
+    pub scores: scoreboard::Scoreboard,
+    pub storage: data::Storage,
+    /// Each online player's address (for `ban-ip <player>`).
+    pub ips: HashMap<i32, std::net::IpAddr>,
+    /// Scoreboard tags of entities that are not players (players keep theirs in their save).
+    pub entity_tags: HashMap<i32, Vec<String>>,
+    /// The world seed (`/seed`).
+    pub seed: i64,
+    pub bars: bossbar::Bars,
+}
+
+impl CmdState {
+    pub fn new(dir: &std::path::Path, settings: CmdSettings, control: Arc<Control>) -> Self {
+        CmdState {
+            admin: Admin::load(dir, settings),
+            control,
+            out: Vec::new(),
+            forks: 0,
+            scores: scoreboard::Scoreboard::load(dir),
+            storage: data::Storage::load(dir),
+            ips: HashMap::new(),
+            entity_tags: HashMap::new(),
+            seed: read_seed(dir),
+            bars: bossbar::Bars::load(dir),
+        }
+    }
+
+    /// Write the scoreboard, command storage and boss bars if they changed.
+    pub fn save(&mut self) {
+        self.scores.save();
+        self.storage.save();
+        self.bars.save();
+    }
+}
+
+/// The seed in `world_gen_settings.dat` (or an old level.dat's `WorldGenSettings`), else 0.
+fn read_seed(dir: &std::path::Path) -> i64 {
+    use crate::world::read_gzip_nbt;
+    if let Ok(c) = read_gzip_nbt(&dir.join("data/minecraft/world_gen_settings.dat")) {
+        if let Some(s) = c.compound("data").and_then(|d| d.int("seed")) {
+            return s;
+        }
+    }
+    read_gzip_nbt(&dir.join("level.dat")).ok().and_then(|c| c.compound("Data")?.compound("WorldGenSettings")?.int("seed")).unwrap_or(0)
+}
+
+/// A command's arguments for one source: the parsed stage and the tree to name them.
+pub(super) struct Args<'a> {
+    pub st: &'a Stage,
+    pub tree: &'a Tree,
+}
+
+impl<'a> Args<'a> {
+    pub fn get(&self, name: &str) -> Option<&'a Arg> {
+        self.st.arg(self.tree, name)
+    }
+    pub fn has(&self, name: &str) -> bool {
+        self.st.has(self.tree, name)
+    }
+    /// Node names, starting with the command's own name (`["gamemode", "creative"]`), also
+    /// when the stage began at a redirect (`/xp add` gives `["experience", "add", ...]`).
+    pub fn path(&self) -> Vec<&'a str> {
+        let mut p = self.st.path(self.tree);
+        if self.st.root != ROOT {
+            p.insert(0, &self.tree.node(self.st.root).name);
+        }
+        p
+    }
+    pub fn int(&self, name: &str) -> Option<i32> {
+        match self.get(name)? {
+            Arg::Int(v) | Arg::Time(v) => Some(*v),
+            _ => None,
+        }
+    }
+    pub fn float(&self, name: &str) -> Option<f32> {
+        match self.get(name)? {
+            Arg::Float(v) => Some(*v),
+            _ => None,
+        }
+    }
+    pub fn double(&self, name: &str) -> Option<f64> {
+        match self.get(name)? {
+            Arg::Double(v) => Some(*v),
+            _ => None,
+        }
+    }
+    pub fn bool(&self, name: &str) -> Option<bool> {
+        match self.get(name)? {
+            Arg::Bool(v) => Some(*v),
+            _ => None,
+        }
+    }
+    pub fn str(&self, name: &str) -> Option<&'a str> {
+        match self.get(name)? {
+            Arg::Str(s) | Arg::Id(s) | Arg::TagId(s) => Some(s),
+            _ => None,
+        }
+    }
+    pub fn sel(&self, name: &str) -> Option<&'a Selector> {
+        match self.get(name)? {
+            Arg::Entity(s) | Arg::Profiles(s) => Some(s),
+            _ => None,
+        }
+    }
+    pub fn text(&self, name: &str) -> Option<&'a Text> {
+        match self.get(name)? {
+            Arg::Text(t) => Some(t),
+            _ => None,
+        }
+    }
+}
+
+pub(super) fn gamemode_key(g: u8) -> &'static str {
+    match g {
+        1 => "creative",
+        2 => "adventure",
+        3 => "spectator",
+        _ => "survival",
+    }
+}
+
+pub(super) fn gamemode_text(g: u8) -> Text {
+    Text::key(&format!("gameMode.{}", gamemode_key(g)))
+}
+
+/// Vanilla `Mth.wrapDegrees`.
+pub(super) fn wrap_degrees(d: f32) -> f32 {
+    let mut d = d % 360.0;
+    if d >= 180.0 {
+        d -= 360.0;
+    }
+    if d < -180.0 {
+        d += 360.0;
+    }
+    d
+}
+
+impl Sim {
+    // ---------- sources ----------
+
+    /// The permission level of a player (op level, or 0).
+    pub(super) fn level_of(&self, id: i32) -> u8 {
+        self.players.get(&id).map(|p| self.cmd.admin.level(p.snap.uuid, &p.snap.name)).unwrap_or(0)
+    }
+
+    pub(super) fn player_source(&self, id: i32) -> Option<Source> {
+        let p = self.players.get(&id)?;
+        Some(Source {
+            origin: Origin::Player(id),
+            level: self.cmd.admin.level(p.snap.uuid, &p.snap.name),
+            entity: Some(id),
+            pos: [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z],
+            rot: [p.snap.pos.yaw, p.snap.pos.pitch],
+            eyes: false,
+            silent: false,
+            stores: Vec::new(),
+            forked: false,
+        })
+    }
+
+    pub(super) fn server_source(&self, origin: Origin) -> Source {
+        let (x, y, z) = self.world.spawn();
+        Source { origin, level: 4, entity: None, pos: [x.floor(), y.floor(), z.floor()], rot: [0.0, 0.0], eyes: false, silent: false, stores: Vec::new(), forked: false }
+    }
+
+    // ---------- running ----------
+
+    /// A player typed a command.
+    pub(super) fn player_command(&mut self, id: i32, line: &str) {
+        let Some(src) = self.player_source(id) else { return };
+        if let Some(p) = self.players.get(&id) {
+            log::info!("{} issued server command: /{line}", p.snap.name);
+        }
+        self.cmd.forks = 0;
+        self.run_command(src, line);
+    }
+
+    /// The console or RCON ran a command: returns the feedback lines.
+    pub(super) fn console_command(&mut self, line: &str, rcon: bool) -> Vec<String> {
+        let src = self.server_source(if rcon { Origin::Rcon } else { Origin::Console });
+        self.cmd.out.clear();
+        self.cmd.forks = 0;
+        self.run_command(src, line);
+        std::mem::take(&mut self.cmd.out)
+    }
+
+    /// Parse and run one command line (a leading `/` is allowed). Returns the result.
+    pub(super) fn run_command(&mut self, src: Source, line: &str) -> i32 {
+        let line = line.strip_prefix('/').unwrap_or(line);
+        let tree = tree();
+        match dispatch::parse(tree, line, &ParseCtx { level: src.level }) {
+            Err(e) => {
+                for l in dispatch::error_lines(&e, line) {
+                    self.send_to(src.origin, l);
+                }
+                0
+            }
+            Ok(stages) => self.execute_stages(tree, &stages, src),
+        }
+    }
+
+    /// Run a parsed command: the `execute` stages (and aliases) shape the sources, then the
+    /// last stage runs once for each.
+    fn execute_stages(&mut self, tree: &Tree, stages: &[Stage], src: Source) -> i32 {
+        let (last, mods) = stages.split_last().expect("a parse has a stage");
+        let mut sources = vec![src];
+        for st in mods {
+            let mut next = Vec::new();
+            let forked = sources.len() > 1 || sources.iter().any(|s| s.forked);
+            for s in sources {
+                match self.modify(tree, st, s.clone()) {
+                    Ok(list) => next.extend(list),
+                    Err(e) => {
+                        if !forked {
+                            self.fail(&s, e.msg);
+                            return 0;
+                        }
+                    }
+                }
+            }
+            sources = next;
+            if sources.len() > 1 {
+                for s in &mut sources {
+                    s.forked = true;
+                }
+            }
+            if sources.is_empty() {
+                return 0;
+            }
+        }
+        let mut total = 0i32;
+        let single = sources.len() == 1;
+        for s in sources {
+            self.cmd.forks += 1;
+            let max = self.rules.int("max_command_forks").max(1) as usize;
+            if self.cmd.forks > max {
+                break;
+            }
+            let res = self.run_stage(tree, last, &s);
+            let (ok, value) = match res {
+                Ok(v) => (true, v),
+                Err(e) => {
+                    if !s.forked {
+                        self.fail(&s, e.msg);
+                    }
+                    (false, 0)
+                }
+            };
+            self.apply_stores(&s, ok, value);
+            if ok {
+                // One source: the command's own result; forks: how many succeeded.
+                total = if single { value } else { total + 1 };
+            }
+        }
+        total
+    }
+
+    /// Run the executable stage of a command for one source.
+    fn run_stage(&mut self, tree: &Tree, st: &Stage, src: &Source) -> CResult<i32> {
+        let a = Args { st, tree };
+        let name = st.command(tree);
+        match name {
+            "execute" => self.execute_final(&a, src),
+            "help" => self.cmd_help(&a, src),
+            "list" => self.cmd_list(&a, src),
+            "say" => self.cmd_say(&a, src),
+            "me" => self.cmd_me(&a, src),
+            "msg" | "tell" | "w" => self.cmd_msg(&a, src),
+            "teammsg" | "tm" => self.cmd_teammsg(&a, src),
+            "tellraw" => self.cmd_tellraw(&a, src),
+            "seed" => self.cmd_seed(src),
+            "version" => self.cmd_version(src),
+            "stop" => self.cmd_stop(src),
+            "save-all" => self.cmd_save_all(&a, src),
+            "save-off" => self.cmd_save_toggle(src, false),
+            "save-on" => self.cmd_save_toggle(src, true),
+            "setidletimeout" => self.cmd_setidletimeout(&a, src),
+            "random" => self.cmd_random(&a, src),
+            "title" => self.cmd_title(&a, src),
+            "playsound" => self.cmd_playsound(&a, src),
+            "stopsound" => self.cmd_stopsound(&a, src),
+            "transfer" => self.cmd_transfer(&a, src),
+            "op" => self.cmd_op(&a, src),
+            "deop" => self.cmd_deop(&a, src),
+            "kick" => self.cmd_kick(&a, src),
+            "ban" => self.cmd_ban(&a, src),
+            "ban-ip" => self.cmd_ban_ip(&a, src),
+            "banlist" => self.cmd_banlist(&a, src),
+            "pardon" => self.cmd_pardon(&a, src),
+            "pardon-ip" => self.cmd_pardon_ip(&a, src),
+            "whitelist" => self.cmd_whitelist(&a, src),
+            "gamerule" => self.cmd_gamerule(&a, src),
+            "difficulty" => self.cmd_difficulty(&a, src),
+            "gamemode" => self.cmd_gamemode(&a, src),
+            "defaultgamemode" => self.cmd_defaultgamemode(&a, src),
+            "teleport" | "tp" => self.cmd_teleport(&a, src),
+            "give" => self.cmd_give(&a, src),
+            "clear" => self.cmd_clear(&a, src),
+            "kill" => self.cmd_kill(&a, src),
+            "experience" | "xp" => self.cmd_experience(&a, src),
+            "effect" => self.cmd_effect(&a, src),
+            "tag" => self.cmd_tag(&a, src),
+            "setblock" => self.cmd_setblock(&a, src),
+            "fill" => self.cmd_fill(&a, src),
+            "clone" => self.cmd_clone(&a, src),
+            "setworldspawn" => self.cmd_setworldspawn(&a, src),
+            "data" => self.cmd_data(&a, src),
+            "scoreboard" => self.cmd_scoreboard(&a, src),
+            "team" => self.cmd_team(&a, src),
+            "trigger" => self.cmd_trigger(&a, src),
+            "bossbar" => self.cmd_bossbar(&a, src),
+            _ => Err(CmdError::new(Text::plain(format!("/{name} is not available on Flint yet")))),
+        }
+    }
+
+    // ---------- feedback ----------
+
+    /// Send a line to wherever this origin's feedback goes.
+    pub(super) fn send_to(&mut self, origin: Origin, msg: Text) {
+        match origin {
+            Origin::Player(id) => {
+                if let Some(p) = self.players.get(&id) {
+                    p.send(Event::Message { text: Arc::new(msg), overlay: false });
+                }
+            }
+            Origin::Console | Origin::Rcon => self.cmd.out.push(msg.to_plain()),
+            Origin::Quiet => {}
+        }
+    }
+
+    /// Vanilla `sendSystemMessage`: feedback that ignores `send_command_feedback`.
+    pub(super) fn tell(&mut self, src: &Source, msg: Text) {
+        if !src.silent {
+            self.send_to(src.origin, msg);
+        }
+    }
+
+    /// Vanilla `sendSuccess`: feedback to the source (players only with
+    /// `send_command_feedback`), and with `broadcast` to the other operators and the log.
+    pub(super) fn ok(&mut self, src: &Source, msg: Text, broadcast: bool) {
+        if src.silent {
+            return;
+        }
+        let feedback = self.rules.bool("send_command_feedback");
+        let accepts = match src.origin {
+            Origin::Player(_) => feedback,
+            Origin::Console | Origin::Rcon => true,
+            Origin::Quiet => false,
+        };
+        let inform = match src.origin {
+            Origin::Player(_) => true,
+            Origin::Console => self.cmd.admin.settings.broadcast_console_to_ops,
+            Origin::Rcon => self.cmd.admin.settings.broadcast_rcon_to_ops,
+            Origin::Quiet => false,
+        };
+        if broadcast && inform {
+            let name = self.source_name(src);
+            let line = Text::tr("chat.type.admin", vec![name, msg.clone()]).color("gray").italic();
+            if feedback {
+                let me = match src.origin {
+                    Origin::Player(id) => Some(id),
+                    _ => None,
+                };
+                let ops: Vec<i32> = self.players.values().filter(|p| Some(p.snap.id) != me && self.cmd.admin.is_op(p.snap.uuid, &p.snap.name)).map(|p| p.snap.id).collect();
+                let line = Arc::new(line.clone());
+                for id in ops {
+                    if let Some(p) = self.players.get(&id) {
+                        p.send(Event::Message { text: line.clone(), overlay: false });
+                    }
+                }
+            }
+            if src.origin != Origin::Console && self.rules.bool("log_admin_commands") {
+                log::info!("{}", line.to_plain());
+            }
+        }
+        if accepts {
+            self.send_to(src.origin, msg);
+        }
+    }
+
+    /// Vanilla `sendFailure`: the message in red.
+    pub(super) fn fail(&mut self, src: &Source, msg: Text) {
+        if !src.silent {
+            self.send_to(src.origin, Text::empty().append(msg).color("red"));
+        }
+    }
+
+    /// How the source is named in admin broadcasts and /say.
+    pub(super) fn source_name(&self, src: &Source) -> Text {
+        match src.entity {
+            Some(id) => self.display_name(id),
+            None => Text::plain(match src.origin {
+                Origin::Rcon => "Rcon",
+                _ => "Server",
+            }),
+        }
+    }
+
+    /// A message to every player and the log (vanilla `broadcastSystemMessage`).
+    pub(super) fn broadcast_message(&mut self, msg: Text) {
+        log::info!("{}", msg.to_plain());
+        self.broadcast(Event::Message { text: Arc::new(msg), overlay: false });
+    }
+
+    /// A player's client asks how to complete a command (Java tab completion).
+    pub(super) fn suggest(&mut self, id: i32, transaction: i32, text: &str) {
+        let level = self.level_of(id);
+        let line = text.strip_prefix('/').unwrap_or(text);
+        let offset = (text.len() - line.len()) as u32;
+        let (start, list) = self.suggestions(line, level);
+        if let Some(p) = self.players.get(&id) {
+            let len = line.chars().count() as u32 - start;
+            p.send(Event::Suggestions { transaction, start: start + offset, len, list });
+        }
+    }
+
+    /// Completions for the word being typed at the end of `line`: where it starts (in chars)
+    /// and the candidates.
+    fn suggestions(&self, line: &str, level: u8) -> (u32, Vec<(String, Option<Text>)>) {
+        let chars: Vec<char> = line.chars().collect();
+        let start = chars.iter().rposition(|&c| c == ' ').map_or(0, |i| i + 1);
+        let word: String = chars[start..].iter().collect();
+        let tree = tree();
+        let nodes = dispatch::parse_prefix(tree, &chars[..start].iter().collect::<String>(), &ParseCtx { level });
+        let mut out: Vec<String> = Vec::new();
+        for n in nodes {
+            for &c in &tree.node(n).children {
+                let child = tree.node(c);
+                if child.level > level {
+                    continue;
+                }
+                match &child.kind {
+                    crate::command::tree::Kind::Literal => out.push(child.name.to_string()),
+                    crate::command::tree::Kind::Argument(parser) => out.extend(self.suggest_arg(&child.name, parser)),
+                    _ => {}
+                }
+            }
+        }
+        out.retain(|s| s.starts_with(&word) || s.strip_prefix("minecraft:").is_some_and(|r| r.starts_with(&word)));
+        out.sort();
+        out.dedup();
+        (start as u32, out.into_iter().map(|s| (s, None)).collect())
+    }
+
+    /// Candidates the server knows for an argument (the client completes the rest itself).
+    fn suggest_arg(&self, name: &str, parser: &crate::command::tree::Parser) -> Vec<String> {
+        use crate::command::tree::Parser as P;
+        match parser {
+            P::Objective => self.cmd.scores.objectives.iter().map(|o| o.name.clone()).collect(),
+            P::Team => self.cmd.scores.teams.iter().map(|t| t.name.clone()).collect(),
+            P::ScoreHolder { .. } | P::Entity { .. } | P::GameProfile => self.players.values().map(|p| p.snap.name.to_string()).collect(),
+            P::ResourceLocation if name == "target" || name == "source" => self.cmd.storage.keys(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Tell a player's connection which commands it may use (join, /op, /deop).
+    pub(super) fn send_commands(&self, id: i32) {
+        if let Some(p) = self.players.get(&id) {
+            p.send(Event::Commands { level: self.cmd.admin.level(p.snap.uuid, &p.snap.name) });
+        }
+    }
+
+    // ---------- arguments ----------
+
+    /// A position argument for this source (world or local coordinates).
+    pub(super) fn arg_pos(&self, a: &Args, name: &str, src: &Source) -> CResult<[f64; 3]> {
+        match a.get(name) {
+            Some(Arg::Pos(c)) => Ok(self.resolve_pos(c, src)),
+            _ => Err(CmdError::key("argument.pos.missing.double")),
+        }
+    }
+
+    pub(super) fn resolve_pos(&self, c: &Coords, src: &Source) -> [f64; 3] {
+        match c {
+            Coords::World([x, y, z]) => [x.resolve(src.pos[0]), y.resolve(src.pos[1]), z.resolve(src.pos[2])],
+            Coords::Local([l, u, f]) => {
+                // Vanilla LocalCoordinates.getPosition.
+                let base = if src.eyes { self.eye_pos(src) } else { src.pos };
+                let (yaw, pitch) = (src.rot[0], src.rot[1]);
+                let f1 = ((yaw + 90.0).to_radians()).cos();
+                let f2 = ((yaw + 90.0).to_radians()).sin();
+                let f3 = (-pitch).to_radians().cos();
+                let f4 = (-pitch).to_radians().sin();
+                let f5 = (-pitch + 90.0).to_radians().cos();
+                let f6 = (-pitch + 90.0).to_radians().sin();
+                let fwd = [(f1 * f3) as f64, f4 as f64, (f2 * f3) as f64];
+                let up = [(f1 * f5) as f64, f6 as f64, (f2 * f5) as f64];
+                let left = [fwd[1] * up[2] - fwd[2] * up[1], fwd[2] * up[0] - fwd[0] * up[2], fwd[0] * up[1] - fwd[1] * up[0]];
+                let left = [-left[0], -left[1], -left[2]];
+                [
+                    base[0] + fwd[0] * f + up[0] * u + left[0] * l,
+                    base[1] + fwd[1] * f + up[1] * u + left[1] * l,
+                    base[2] + fwd[2] * f + up[2] * u + left[2] * l,
+                ]
+            }
+        }
+    }
+
+    /// The source's eye position (its entity's eyes, or its position).
+    fn eye_pos(&self, src: &Source) -> [f64; 3] {
+        let h = src.entity.and_then(|id| self.ent(id)).map(|e| e.eye).unwrap_or(0.0);
+        [src.pos[0], src.pos[1] + h, src.pos[2]]
+    }
+
+    /// A block position argument, checked to be inside the world.
+    pub(super) fn arg_block_pos(&self, a: &Args, name: &str, src: &Source) -> CResult<[i32; 3]> {
+        let p = self.arg_pos(a, name, src)?;
+        let b = [p[0].floor() as i32, p[1].floor() as i32, p[2].floor() as i32];
+        if !(MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&b[1]) || b[0].abs() > 30_000_000 || b[2].abs() > 30_000_000 {
+            return Err(CmdError::key("argument.pos.outofworld"));
+        }
+        Ok(b)
+    }
+
+    /// A block position argument that must be loaded (setblock, fill...).
+    pub(super) fn arg_loaded_pos(&self, a: &Args, name: &str, src: &Source) -> CResult<[i32; 3]> {
+        let b = self.arg_block_pos(a, name, src)?;
+        if !self.world.is_loaded(ChunkPos::of_block(b[0], b[2])) {
+            return Err(CmdError::key("argument.pos.unloaded"));
+        }
+        Ok(b)
+    }
+
+    /// A rotation argument (yaw, pitch) for this source.
+    pub(super) fn arg_rot(&self, a: &Args, name: &str, src: &Source) -> Option<[f32; 2]> {
+        match a.get(name)? {
+            Arg::Pos2([y, p], _) => Some([y.resolve(src.rot[0] as f64) as f32, p.resolve(src.rot[1] as f64) as f32]),
+            _ => None,
+        }
+    }
+
+    /// A message argument: its text, with selectors replaced by entity names (players with
+    /// level 2 only).
+    pub(super) fn arg_message(&self, a: &Args, name: &str, src: &Source) -> CResult<Text> {
+        let Some(Arg::Message(parts)) = a.get(name) else { return Ok(Text::empty()) };
+        let mut out = Text::empty();
+        for p in parts {
+            match p {
+                crate::command::args::MessagePart::Text(s) => out = out.append(Text::plain(s.clone())),
+                crate::command::args::MessagePart::Selector(sel) => {
+                    let ids = self.select(sel, src)?;
+                    let names: Vec<Text> = ids.iter().map(|&id| self.display_name(id)).collect();
+                    out = out.append(Text::join(names, ", "));
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn wraps_degrees() {
+        assert_eq!(wrap_degrees(190.0), -170.0);
+        assert_eq!(wrap_degrees(-190.0), 170.0);
+        assert_eq!(wrap_degrees(540.0), -180.0);
+    }
+}

@@ -17,6 +17,8 @@ use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
+mod cmd;
+
 /// Data shared by all Java connections, built once at startup.
 pub struct Shared {
     /// Pre-framed (and, if enabled, pre-compressed) registry + tag packets.
@@ -286,7 +288,7 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
     // ---- play ----
     let (tx, rx) = mpsc::unbounded_channel();
     let properties: Arc<[super::auth::Property]> = properties.into();
-    let join = match game.join(uuid, name.clone().into(), Edition::Java, properties.clone(), None, tx).await {
+    let join = match game.join(uuid, name.clone().into(), Edition::Java, properties.clone(), None, Some(peer.ip()), tx).await {
         Ok(j) => j,
         Err(reason) => {
             c.send(cb::DISCONNECT, |b| b.text_nbt(&reason));
@@ -319,6 +321,7 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
         teleport_id: 1,
         awaiting_tp: 0,
         keepalive_pending: None,
+        kicked: false,
     };
     let result = p.run(rx, join.others, join.entities).await;
     game.send(ToGame::Leave { id });
@@ -385,6 +388,8 @@ struct Play {
     /// A teleport the client has not confirmed yet: its moves are stale until it does.
     awaiting_tp: i32,
     keepalive_pending: Option<i64>,
+    /// Kicked: the disconnect packet is queued; close once it is written.
+    kicked: bool,
 }
 
 impl Play {
@@ -449,6 +454,9 @@ impl Play {
                 }
             }
             self.c.flush().await?;
+            if self.kicked {
+                return Ok(());
+            }
         }
     }
 
@@ -779,9 +787,16 @@ impl Play {
                     self.game.send(ToGame::Chat { id: me, msg: msg.to_string() });
                 }
             }
-            sb::CHAT_COMMAND => {
-                let cmd = r.str(256)?.to_string();
-                self.command(&cmd);
+            sb::CHAT_COMMAND | sb::CHAT_COMMAND_SIGNED => {
+                // Signed commands carry signatures for message arguments; Flint, like an
+                // offline-mode server, runs the command text either way.
+                let line = r.str(32767)?.to_string();
+                self.game.send(ToGame::Command { id: me, line });
+            }
+            sb::COMMAND_SUGGESTION => {
+                let transaction = r.var()?;
+                let text = r.str(32500)?.to_string();
+                self.game.send(ToGame::Suggest { id: me, transaction, text });
             }
             sb::CLIENT_INFORMATION => {
                 let _locale = r.str(16)?;
@@ -952,23 +967,6 @@ impl Play {
         Ok(())
     }
 
-    fn command(&mut self, cmd: &str) {
-        let msg = match cmd.split_whitespace().next().unwrap_or("") {
-            "list" => format!("{} player(s) online", self.game.online()),
-            "flint" => format!(
-                "Flint {} | {} online | {} loaded chunks",
-                env!("CARGO_PKG_VERSION"),
-                self.game.online(),
-                self.game.world.loaded_chunks()
-            ),
-            _ => "Unknown command. Try /list or /flint".to_string(),
-        };
-        self.c.send(cb::SYSTEM_CHAT, |b| {
-            b.text_nbt(&msg);
-            b.bool(false);
-        });
-    }
-
     /// recipe_book_add: every book entry of these recipes, with flags (1 notification toast,
     /// 2 highlight).
     fn recipe_book_add(&mut self, list: &[(u16, u8)], replace: bool) {
@@ -1033,6 +1031,14 @@ impl Play {
                     b.bool(false);
                 });
             }
+            Event::Message { text, overlay } => self.system_chat(text, *overlay),
+            Event::Commands { level } => self.send_commands(*level),
+            Event::Suggestions { transaction, start, len, list } => self.send_suggestions(*transaction, *start, *len, list),
+            Event::Kick(reason) => {
+                self.c.send(cb::DISCONNECT, |b| reason.write_java(b));
+                self.kicked = true;
+            }
+            Event::Cmd(ev) => self.cmd_event(ev),
             Event::BlockChanged { x, y, z, state } => {
                 if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
                     self.c.send(cb::BLOCK_UPDATE, |b| {

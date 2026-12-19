@@ -117,6 +117,8 @@ pub enum PathNode {
 pub struct NbtPath {
     pub text: String,
     pub nodes: Vec<PathNode>,
+    /// Where each node ends in `text` ("Found no elements matching <text up to it>").
+    pub ends: Vec<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1019,6 +1021,7 @@ fn path_name(r: &mut Reader) -> CResult<String> {
 pub fn nbt_path(r: &mut Reader) -> CResult<NbtPath> {
     let start = r.pos;
     let mut nodes = Vec::new();
+    let mut ends = Vec::new();
     let mut root = true;
     while r.can_read() && r.peek() != ' ' {
         match r.peek() {
@@ -1061,6 +1064,7 @@ pub fn nbt_path(r: &mut Reader) -> CResult<NbtPath> {
             }
         }
         root = false;
+        ends.push(r.pos - start);
         if r.can_read() {
             let c = r.peek();
             if c == ' ' || c == '[' || c == '{' {
@@ -1072,7 +1076,7 @@ pub fn nbt_path(r: &mut Reader) -> CResult<NbtPath> {
     if nodes.is_empty() {
         return Err(CmdError::key("arguments.nbtpath.node.invalid").at(r));
     }
-    Ok(NbtPath { text: r.slice(start, r.pos), nodes })
+    Ok(NbtPath { text: r.slice(start, r.pos), nodes, ends })
 }
 
 #[cfg(test)]

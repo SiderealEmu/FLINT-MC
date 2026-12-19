@@ -1,0 +1,445 @@
+//! Chat and server commands: help, list, say, me, msg, teammsg, tellraw, title, playsound,
+//! stopsound, seed, version, stop, save-*, setidletimeout, random, transfer.
+
+use super::command_out::{CmdEvent, TitleKind};
+use super::*;
+use crate::command::dispatch::{parse_prefix, smart_usage};
+use crate::command::tree::ROOT;
+use crate::nbt::Tag;
+
+/// Sound categories in Java `SoundSource` order.
+pub(in crate::game::sim) const SOUND_SOURCES: [&str; 11] = ["master", "music", "record", "weather", "block", "hostile", "neutral", "player", "ambient", "voice", "ui"];
+
+impl Sim {
+    pub(super) fn cmd_help(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+        let tree = tree();
+        match a.str("command") {
+            None => {
+                let lines = smart_usage(tree, ROOT, src.level);
+                for l in &lines {
+                    self.ok(src, Text::plain(format!("/{l}")), false);
+                }
+                Ok(lines.len() as i32)
+            }
+            Some(cmd) => {
+                let nodes = parse_prefix(tree, cmd, &ParseCtx { level: src.level });
+                let Some(&last) = nodes.last() else { return Err(CmdError::key("commands.help.failed")) };
+                let lines = smart_usage(tree, last, src.level);
+                for l in &lines {
+                    self.ok(src, Text::plain(format!("/{cmd} {l}")), false);
+                }
+                Ok(lines.len() as i32)
+            }
+        }
+    }
+
+    pub(super) fn cmd_list(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+        let uuids = a.has("uuids");
+        let mut ids: Vec<i32> = self.players.keys().copied().collect();
+        ids.sort_unstable();
+        let names: Vec<Text> = ids
+            .iter()
+            .map(|&id| {
+                if uuids {
+                    let p = &self.players[&id];
+                    Text::tr("commands.list.nameAndId", vec![Text::plain(p.snap.name.to_string()), t(p.snap.uuid)])
+                } else {
+                    self.display_name(id)
+                }
+            })
+            .collect();
+        let n = names.len();
+        self.ok(src, Text::tr("commands.list.players", vec![t(n), t(self.s.max_players), Text::join(names, ", ")]), false);
+        Ok(n as i32)
+    }
+
+    pub(super) fn cmd_say(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+        let msg = self.arg_message(a, "message", src)?;
+        let name = self.source_name(src);
+        self.broadcast_message(Text::tr("chat.type.announcement", vec![name, msg]));
+        Ok(1)
+    }
+
+    pub(super) fn cmd_me(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+        let msg = self.arg_message(a, "action", src)?;
+        let name = self.source_name(src);
+        self.broadcast_message(Text::tr("chat.type.emote", vec![name, msg]));
+        Ok(1)
+    }
+
+    pub(super) fn cmd_msg(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+        let targets = self.arg_players(a, "targets", src)?;
+        let msg = self.arg_message(a, "message", src)?;
+        let from = self.source_name(src);
+        for &id in &targets {
+            let to = self.display_name(id);
+            self.tell(src, Text::tr("commands.message.display.outgoing", vec![to, msg.clone()]).color("gray").italic());
+            if let Some(p) = self.players.get(&id) {
+                p.send(Event::Message { text: Arc::new(Text::tr("commands.message.display.incoming", vec![from.clone(), msg.clone()]).color("gray").italic()), overlay: false });
+            }
+        }
+        Ok(targets.len() as i32)
+    }
+
+    pub(super) fn cmd_teammsg(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+        let Some(me) = src.entity else { return Err(CmdError::key("permissions.requires.entity")) };
+        let Some(team) = self.team_of(me) else { return Err(CmdError::key("commands.teammsg.failed.noteam")) };
+        let msg = self.arg_message(a, "message", src)?;
+        let tm = self.cmd.scores.team(&team).cloned().expect("team exists");
+        let mut team_name = Text::empty().append(Text::plain("[")).append(tm.display.clone()).append(Text::plain("]"));
+        if tm.color < 16 {
+            team_name = team_name.color(crate::command::args::TEAM_COLORS[tm.color as usize]);
+        }
+        let team_name = team_name.hover(Text::key("chat.type.team.hover")).suggest("/teammsg ");
+        let from = self.source_name(src);
+        let receivers: Vec<i32> = self.players.keys().copied().filter(|&id| id == me || self.team_of(id).as_deref() == Some(team.as_str())).collect();
+        for &id in &receivers {
+            let key = if id == me { "chat.type.team.sent" } else { "chat.type.team.text" };
+            if let Some(p) = self.players.get(&id) {
+                p.send(Event::Message { text: Arc::new(Text::tr(key, vec![team_name.clone(), from.clone(), msg.clone()])), overlay: false });
+            }
+        }
+        Ok(receivers.len() as i32)
+    }
+
+    pub(super) fn cmd_tellraw(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+        let targets = self.arg_players(a, "targets", src)?;
+        let msg = a.text("message").cloned().unwrap_or_default();
+        let mut n = 0;
+        for id in targets {
+            let text = self.resolve_text(&msg, src, Some(id), 0)?;
+            if let Some(p) = self.players.get(&id) {
+                p.send(Event::Message { text: Arc::new(text), overlay: false });
+                n += 1;
+            }
+        }
+        Ok(n)
+    }
+
+    /// Vanilla `ComponentUtils.updateForEntity`: fill in `selector`, `score` and `nbt` parts.
+    pub(in crate::game::sim) fn resolve_text(&self, text: &Text, src: &Source, target: Option<i32>, depth: u32) -> CResult<Text> {
+        if depth > 100 {
+            return Ok(text.clone());
+        }
+        let Tag::Compound(c) = &text.0 else {
+            if let Tag::List(_, items) = &text.0 {
+                let mut out = Vec::new();
+                for i in items {
+                    out.push(Tag::Compound(self.resolve_text(&Text(i.clone()), src, target, depth + 1)?.into_compound()));
+                }
+                return Ok(Text(Tag::List(10, out)));
+            }
+            return Ok(text.clone());
+        };
+        let mut c = c.clone();
+        let mut body: Option<Text> = None;
+        if let Some(sel) = c.str("selector").map(str::to_string) {
+            let mut r = crate::command::reader::Reader::new(&sel);
+            let s = crate::command::selector::parse(&mut r, true)?;
+            let ids = self.select(&s, src)?;
+            let sep = c.get("separator").map(|t| Text(t.clone())).unwrap_or_else(|| Text::plain(", ").color("gray"));
+            let mut out = Text::empty();
+            for (i, id) in ids.iter().enumerate() {
+                if i > 0 {
+                    out = out.append(sep.clone());
+                }
+                out = out.append(self.display_name(*id));
+            }
+            body = Some(out);
+            c.remove("selector");
+            c.remove("separator");
+        } else if let Some(score) = c.compound("score").cloned() {
+            let name = score.str("name").unwrap_or("");
+            let obj = score.str("objective").unwrap_or("");
+            let holder = if name == "*" {
+                target.map(|id| self.score_name(id))
+            } else if name.starts_with('@') {
+                let mut r = crate::command::reader::Reader::new(name);
+                let s = crate::command::selector::parse(&mut r, true)?;
+                let ids = self.select(&s, &Source { entity: target.or(src.entity), ..src.clone() })?;
+                if ids.len() > 1 {
+                    return Err(CmdError::key("argument.entity.toomany"));
+                }
+                ids.first().map(|&id| self.score_name(id))
+            } else {
+                Some(name.to_string())
+            };
+            let v = holder.and_then(|h| self.score_of(&h, obj));
+            body = Some(Text::plain(v.map(|v| v.to_string()).unwrap_or_default()));
+            c.remove("score");
+        }
+        // Children: translation arguments and siblings.
+        if let Some(Tag::List(_, with)) = c.get("with").cloned() {
+            let mut out = Vec::new();
+            for w in with {
+                out.push(Tag::Compound(self.resolve_text(&Text(w), src, target, depth + 1)?.into_compound()));
+            }
+            c.insert("with", Tag::List(10, out));
+        }
+        let extra = match c.remove("extra") {
+            Some(Tag::List(_, e)) => {
+                let mut out = Vec::new();
+                for x in e {
+                    out.push(Tag::Compound(self.resolve_text(&Text(x), src, target, depth + 1)?.into_compound()));
+                }
+                Some(out)
+            }
+            _ => None,
+        };
+        if let Some(b) = body {
+            // The resolved parts become the text, keeping this component's style.
+            c.insert("text", Tag::String(String::new()));
+            let mut ex = vec![Tag::Compound(b.into_compound())];
+            ex.extend(extra.unwrap_or_default());
+            c.insert("extra", Tag::List(10, ex));
+        } else if let Some(e) = extra {
+            c.insert("extra", Tag::List(10, e));
+        }
+        Ok(Text(Tag::Compound(c)))
+    }
+
+    pub(super) fn cmd_title(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+        let targets = self.arg_players(a, "targets", src)?;
+        let path = a.path();
+        let op = path.get(2).copied().unwrap_or("");
+        let mut events: Vec<(i32, CmdEvent)> = Vec::new();
+        let key = match op {
+            "clear" => {
+                for &id in &targets {
+                    events.push((id, CmdEvent::ClearTitle { reset: false }));
+                }
+                "commands.title.cleared"
+            }
+            "reset" => {
+                for &id in &targets {
+                    events.push((id, CmdEvent::ClearTitle { reset: true }));
+                }
+                "commands.title.reset"
+            }
+            "times" => {
+                let (fade_in, stay, fade_out) = (a.int("fadeIn").unwrap_or(10), a.int("stay").unwrap_or(70), a.int("fadeOut").unwrap_or(20));
+                for &id in &targets {
+                    events.push((id, CmdEvent::TitleTimes { fade_in, stay, fade_out }));
+                }
+                "commands.title.times"
+            }
+            "title" | "subtitle" | "actionbar" => {
+                let kind = match op {
+                    "title" => TitleKind::Title,
+                    "subtitle" => TitleKind::Subtitle,
+                    _ => TitleKind::ActionBar,
+                };
+                let msg = a.text("title").cloned().unwrap_or_default();
+                for &id in &targets {
+                    let text = self.resolve_text(&msg, src, Some(id), 0)?;
+                    events.push((id, CmdEvent::Title { kind, text }));
+                }
+                match kind {
+                    TitleKind::Title => "commands.title.show.title",
+                    TitleKind::Subtitle => "commands.title.show.subtitle",
+                    TitleKind::ActionBar => "commands.title.show.actionbar",
+                }
+            }
+            _ => return Err(CmdError::key("command.unknown.argument")),
+        };
+        for (id, ev) in events {
+            if let Some(p) = self.players.get(&id) {
+                p.send(Event::Cmd(Arc::new(ev)));
+            }
+        }
+        self.feedback_many(src, &targets, key, Vec::new(), true);
+        Ok(targets.len() as i32)
+    }
+
+    /// Feedback for a command applied to players: `<key>.single` naming the one player,
+    /// or `<key>.multiple` with the count. `args` follow the player in both.
+    pub(in crate::game::sim) fn feedback_many(&mut self, src: &Source, ids: &[i32], key: &str, args: Vec<Text>, broadcast: bool) {
+        let first = if ids.len() == 1 { self.display_name(ids[0]) } else { t(ids.len()) };
+        let mut all = vec![first];
+        all.extend(args);
+        let key = format!("{key}.{}", if ids.len() == 1 { "single" } else { "multiple" });
+        self.ok(src, Text::tr(&key, all), broadcast);
+    }
+
+    pub(super) fn cmd_playsound(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+        let sound = a.str("sound").unwrap_or("minecraft:empty").to_string();
+        let path = a.path();
+        let category = path.get(2).and_then(|c| SOUND_SOURCES.iter().position(|s| s == c)).unwrap_or(0) as u8;
+        let targets = if a.has("targets") { self.arg_players(a, "targets", src)? } else { src.entity.filter(|id| self.is_player(*id)).into_iter().collect() };
+        if targets.is_empty() {
+            return Err(CmdError::key("argument.entity.notfound.player"));
+        }
+        let pos = if a.has("pos") { self.arg_pos(a, "pos", src)? } else { src.pos };
+        let volume = a.float("volume").unwrap_or(1.0);
+        let pitch = a.float("pitch").unwrap_or(1.0);
+        let min_volume = a.float("minVolume").unwrap_or(0.0);
+        let range = if volume > 1.0 { 16.0 * volume as f64 } else { 16.0 };
+        let seed = fastrand::i64(..);
+        let mut played = Vec::new();
+        for id in targets {
+            let Some(p) = self.players.get(&id) else { continue };
+            let (dx, dy, dz) = (pos[0] - p.snap.pos.x, pos[1] - p.snap.pos.y, pos[2] - p.snap.pos.z);
+            let d2 = dx * dx + dy * dy + dz * dz;
+            let (mut at, mut vol) = (pos, volume);
+            if d2 > range * range {
+                if min_volume <= 0.0 {
+                    continue;
+                }
+                let d = d2.sqrt();
+                at = [p.snap.pos.x + dx / d * 2.0, p.snap.pos.y + dy / d * 2.0, p.snap.pos.z + dz / d * 2.0];
+                vol = min_volume;
+            }
+            p.send(Event::Cmd(Arc::new(CmdEvent::Sound { id: sound.clone(), category, pos: at, volume: vol, pitch, seed })));
+            played.push(id);
+        }
+        if played.is_empty() {
+            return Err(CmdError::key("commands.playsound.failed"));
+        }
+        let who = if played.len() == 1 { self.display_name(played[0]) } else { t(played.len()) };
+        let key = if played.len() == 1 { "commands.playsound.success.single" } else { "commands.playsound.success.multiple" };
+        self.ok(src, Text::tr(key, vec![t(&sound), who]), true);
+        Ok(played.len() as i32)
+    }
+
+    pub(super) fn cmd_stopsound(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+        let targets = self.arg_players(a, "targets", src)?;
+        let path = a.path();
+        let category = path.get(2).and_then(|c| SOUND_SOURCES.iter().position(|s| s == c)).map(|c| c as u8);
+        let sound = a.str("sound").map(str::to_string);
+        for &id in &targets {
+            if let Some(p) = self.players.get(&id) {
+                p.send(Event::Cmd(Arc::new(CmdEvent::StopSound { category, id: sound.clone() })));
+            }
+        }
+        let msg = match (category, &sound) {
+            (Some(c), Some(s)) => Text::tr("commands.stopsound.success.source.sound", vec![t(s), t(SOUND_SOURCES[c as usize])]),
+            (Some(c), None) => Text::tr("commands.stopsound.success.source.any", vec![t(SOUND_SOURCES[c as usize])]),
+            (None, Some(s)) => Text::tr("commands.stopsound.success.sourceless.sound", vec![t(s)]),
+            (None, None) => Text::key("commands.stopsound.success.sourceless.any"),
+        };
+        self.ok(src, msg, true);
+        Ok(targets.len() as i32)
+    }
+
+    pub(super) fn cmd_seed(&mut self, src: &Source) -> CResult<i32> {
+        let seed = self.cmd.seed;
+        let text = Text::tr("chat.square_brackets", vec![Text::plain(seed.to_string()).color("green").copy_on_click(&seed.to_string()).hover(Text::key("chat.copy.click")).insertion(&seed.to_string())]);
+        self.ok(src, Text::tr("commands.seed.success", vec![text]), false);
+        Ok(seed as i32)
+    }
+
+    pub(super) fn cmd_version(&mut self, src: &Source) -> CResult<i32> {
+        let p = crate::java::PROTOCOL;
+        for line in [
+            Text::key("commands.version.header"),
+            Text::tr("commands.version.id", vec![t("26.4.1")]),
+            Text::tr("commands.version.name", vec![t("26.4.1")]),
+            Text::tr("commands.version.data", vec![t(crate::data::generated::DATA_VERSION)]),
+            Text::tr("commands.version.series", vec![t("main")]),
+            Text::tr("commands.version.protocol", vec![t(p), t(format!("0x{p:x}"))]),
+            Text::tr("commands.version.build_time", vec![t(concat!("Flint ", env!("CARGO_PKG_VERSION")))]),
+            Text::key("commands.version.stable.yes"),
+        ] {
+            self.tell(src, line);
+        }
+        Ok(1)
+    }
+
+    pub(super) fn cmd_stop(&mut self, src: &Source) -> CResult<i32> {
+        self.ok(src, Text::key("commands.stop.stopping"), true);
+        self.cmd.control.stop.notify_one();
+        Ok(1)
+    }
+
+    pub(super) fn cmd_save_all(&mut self, _a: &Args, src: &Source) -> CResult<i32> {
+        self.ok(src, Text::key("commands.save.saving"), false);
+        self.save_all_blocking();
+        self.cmd.save();
+        let saved = self.world.save_all();
+        log::info!("Saved {saved} chunk(s)");
+        self.ok(src, Text::key("commands.save.success"), true);
+        Ok(1)
+    }
+
+    pub(super) fn cmd_save_toggle(&mut self, src: &Source, on: bool) -> CResult<i32> {
+        use std::sync::atomic::Ordering::Relaxed;
+        let was_off = self.cmd.control.no_autosave.load(Relaxed);
+        if on {
+            if !was_off {
+                return Err(CmdError::key("commands.save.alreadyOn"));
+            }
+            self.cmd.control.no_autosave.store(false, Relaxed);
+            self.ok(src, Text::key("commands.save.enabled"), true);
+        } else {
+            if was_off {
+                return Err(CmdError::key("commands.save.alreadyOff"));
+            }
+            self.cmd.control.no_autosave.store(true, Relaxed);
+            self.ok(src, Text::key("commands.save.disabled"), true);
+        }
+        Ok(1)
+    }
+
+    pub(super) fn cmd_setidletimeout(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+        let m = a.int("minutes").unwrap_or(0);
+        self.cmd.admin.settings.player_idle_timeout = m;
+        if m > 0 {
+            self.ok(src, Text::tr("commands.setidletimeout.success", vec![t(m)]), true);
+        } else {
+            self.ok(src, Text::key("commands.setidletimeout.success.disabled"), true);
+        }
+        Ok(m)
+    }
+
+    pub(super) fn cmd_random(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+        let path = a.path();
+        match path.get(1).copied().unwrap_or("") {
+            "value" | "roll" => {
+                let Some(Arg::IntRange((lo, hi))) = a.get("range") else { return Err(CmdError::key("commands.random.error.range_too_small")) };
+                let lo = lo.unwrap_or(i32::MIN as i64);
+                let hi = hi.unwrap_or(i32::MAX as i64);
+                let span = hi - lo + 1;
+                if span <= 1 {
+                    return Err(CmdError::key("commands.random.error.range_too_small"));
+                }
+                if span >= i32::MAX as i64 {
+                    return Err(CmdError::key("commands.random.error.range_too_large"));
+                }
+                let v = lo + fastrand::i64(0..span);
+                if path[1] == "roll" {
+                    let name = self.source_name(src);
+                    self.broadcast_message(Text::tr("commands.random.roll", vec![name, t(v), t(lo), t(hi)]));
+                } else {
+                    self.ok(src, Text::tr("commands.random.sample.success", vec![t(v)]), false);
+                }
+                Ok(v as i32)
+            }
+            "reset" => {
+                if a.has("sequence") {
+                    let s = a.str("sequence").unwrap_or("").to_string();
+                    self.ok(src, Text::tr("commands.random.reset.success", vec![t(s)]), false);
+                } else {
+                    self.ok(src, Text::tr("commands.random.reset.all.success", vec![t(0)]), false);
+                }
+                Ok(0)
+            }
+            _ => Err(CmdError::key("command.unknown.argument")),
+        }
+    }
+
+    pub(super) fn cmd_transfer(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+        let host = a.str("hostname").unwrap_or("").to_string();
+        let port = a.int("port").unwrap_or(25565);
+        let targets = if a.has("players") { self.arg_players(a, "players", src)? } else { src.entity.filter(|id| self.is_player(*id)).into_iter().collect() };
+        if targets.is_empty() {
+            return Err(CmdError::key("commands.transfer.error.no_players"));
+        }
+        for &id in &targets {
+            if let Some(p) = self.players.get(&id) {
+                p.send(Event::Cmd(Arc::new(CmdEvent::Transfer { host: host.clone(), port })));
+            }
+        }
+        self.feedback_many(src, &targets, "commands.transfer.success", vec![t(&host), t(port)], true);
+        Ok(targets.len() as i32)
+    }
+}

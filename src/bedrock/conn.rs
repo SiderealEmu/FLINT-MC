@@ -16,6 +16,7 @@ use tokio::net::UdpSocket;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
+mod cmd;
 mod survival;
 use survival::{PLAYER_FLAGS, TRACKED, meta};
 
@@ -169,6 +170,8 @@ struct Conn {
     absorption: f32,
     max_health: f32,
     speed: f32,
+    /// What commands showed this client: scoreboards, boss bars, a pending kick.
+    view: cmd::CmdView,
 }
 
 pub async fn run(sock: Arc<UdpSocket>, mut rx: mpsc::Receiver<Vec<u8>>, rak: Session, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>) -> io::Result<()> {
@@ -217,6 +220,7 @@ pub async fn run(sock: Arc<UdpSocket>, mut rx: mpsc::Receiver<Vec<u8>>, rak: Ses
         entities: HashSet::new(),
         pending_entities: HashMap::new(),
         cracking: HashSet::new(),
+        view: cmd::CmdView::default(),
     };
     let r = c.main(&mut rx).await;
     if c.joined {
@@ -256,7 +260,7 @@ impl Conn {
                         if self.want_join {
                             self.want_join = false;
                             let (tx, rx) = mpsc::unbounded_channel();
-                            let res = self.game.join(self.uuid, self.name.clone(), Edition::Bedrock, Vec::new().into(), self.profile.clone(), tx).await;
+                            let res = self.game.join(self.uuid, self.name.clone(), Edition::Bedrock, Vec::new().into(), self.profile.clone(), Some(self.rak.peer.ip()), tx).await;
                             if let Err(reason) = self.start_game(res, rx) {
                                 self.flush_batch();
                                 self.flush_net().await?;
@@ -312,6 +316,9 @@ impl Conn {
             }
             self.flush_batch();
             self.flush_net().await?;
+            if self.view.kicked {
+                return Ok(());
+            }
         }
     }
 
@@ -588,8 +595,12 @@ impl Conn {
                 }
             }
             (Stage::Spawning | Stage::Playing, COMMAND_REQUEST) => {
-                let line = r.str(512).map_err(derr)?.to_string();
-                self.command(&line);
+                // The origin that follows only repeats who sent it.
+                let line = r.str(32767).map_err(derr)?;
+                let line = line.trim().trim_start_matches('/').to_string();
+                if !line.is_empty() {
+                    self.game.send(ToGame::Command { id: self.id, line });
+                }
             }
             (Stage::Spawning | Stage::Playing, INVENTORY_TRANSACTION) => {
                 if let Err(e) = self.inventory_transaction(r) {
@@ -1037,16 +1048,6 @@ impl Conn {
         }
     }
 
-    fn command(&mut self, line: &str) {
-        let cmd = line.trim_start_matches('/').split_whitespace().next().unwrap_or("");
-        let msg = match cmd {
-            "list" => format!("{} player(s) online", self.game.online()),
-            "flint" => format!("Flint {} | {} online | {} loaded chunks", env!("CARGO_PKG_VERSION"), self.game.online(), self.game.world.loaded_chunks()),
-            _ => "Unknown command. Try /list or /flint".to_string(),
-        };
-        self.text(&msg);
-    }
-
     fn text(&mut self, msg: &str) {
         self.send(TEXT, |b| {
             b.bool(false);
@@ -1064,6 +1065,10 @@ impl Conn {
             return;
         }
         match ev {
+            Event::Message { text, overlay } => self.message_event(text, *overlay),
+            Event::Commands { level } => self.commands_event(*level),
+            Event::Kick(reason) => self.kick_event(reason),
+            Event::Cmd(ev) => self.cmd_event(ev),
             Event::Chat(line) => {
                 let line = line.clone();
                 self.text(&line);

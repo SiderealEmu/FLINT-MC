@@ -143,14 +143,14 @@ fn find_tickers(c: &Chunk) -> Vec<[i32; 3]> {
         .collect()
 }
 
-fn read_gzip_nbt(path: &Path) -> io::Result<Compound> {
+pub(crate) fn read_gzip_nbt(path: &Path) -> io::Result<Compound> {
     let raw = std::fs::read(path)?;
     let mut out = Vec::new();
     flate2::read::GzDecoder::new(&raw[..]).read_to_end(&mut out)?;
     nbt::read_root(&out).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 
-fn write_gzip_nbt(path: &Path, c: &Compound) -> io::Result<()> {
+pub(crate) fn write_gzip_nbt(path: &Path, c: &Compound) -> io::Result<()> {
     let mut raw = Vec::new();
     nbt::write_root(c, &mut raw);
     let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
@@ -311,6 +311,26 @@ impl World {
     /// The world spawn point (block centre).
     pub fn spawn(&self) -> (f64, f64, f64) {
         *self.spawn.lock()
+    }
+
+    /// Move the world spawn (`/setworldspawn`) and record it in level.dat.
+    pub fn set_spawn(&self, pos: [i32; 3], yaw: f32, pitch: f32) {
+        *self.spawn.lock() = (pos[0] as f64 + 0.5, pos[1] as f64, pos[2] as f64 + 0.5);
+        let level_path = self.dir.join("level.dat");
+        let Ok(mut level) = read_gzip_nbt(&level_path) else { return };
+        if let Some(Tag::Compound(data)) = level.get_mut("Data") {
+            let mut sp = data.compound("spawn").cloned().unwrap_or_default();
+            sp.insert("pos", Tag::IntArray(pos.to_vec()));
+            sp.insert("yaw", Tag::Float(yaw));
+            sp.insert("pitch", Tag::Float(pitch));
+            if sp.get("dimension").is_none() {
+                sp.insert("dimension", Tag::String("minecraft:overworld".into()));
+            }
+            data.insert("spawn", Tag::Compound(sp));
+        }
+        if let Err(e) = write_gzip_nbt(&level_path, &level) {
+            log::warn!("could not save the spawn point: {e}");
+        }
     }
 
     /// Superflat world (clients draw a flat-world horizon).
@@ -514,6 +534,11 @@ impl World {
 
     fn loaded(&self, pos: ChunkPos) -> Option<Arc<LiveChunk>> {
         self.shards[pos.shard()].read().get(&pos).cloned()
+    }
+
+    /// Whether a chunk is in memory (commands refuse to touch unloaded positions).
+    pub fn is_loaded(&self, pos: ChunkPos) -> bool {
+        self.shards[pos.shard()].read().contains_key(&pos)
     }
 
     /// Java chunk packet tail for `pos` (shared, cheap to clone), waiting for generation.

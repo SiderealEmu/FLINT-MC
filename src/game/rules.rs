@@ -1,0 +1,180 @@
+//! Game rules: every vanilla 26.4.1 rule with its type and default, stored like vanilla in
+//! `<world>/data/minecraft/game_rules.dat`. `/gamerule` (src/game/sim/commands/rules.rs)
+//! changes them; the rest of the game reads them by name through `Sim::rules`.
+
+use crate::nbt::{Compound, Tag};
+use std::path::{Path, PathBuf};
+
+/// Every vanilla 26.4.1 game rule and its default (bool rules hold 0 or 1), in registry order.
+pub const RULES: &[(&str, bool, i32)] = &[
+    ("advance_time", true, 1),
+    ("advance_weather", true, 1),
+    ("allow_entering_nether_using_portals", true, 1),
+    ("block_drops", true, 1),
+    ("block_explosion_drop_decay", true, 1),
+    ("command_blocks_work", true, 1),
+    ("command_block_output", true, 1),
+    ("drowning_damage", true, 1),
+    ("elytra_movement_check", true, 1),
+    ("ender_pearls_vanish_on_death", true, 1),
+    ("entity_drops", true, 1),
+    ("fall_damage", true, 1),
+    ("fire_damage", true, 1),
+    ("fire_spread_radius_around_player", false, 128),
+    ("forgive_dead_players", true, 1),
+    ("freeze_damage", true, 1),
+    ("global_sound_events", true, 1),
+    ("immediate_respawn", true, 0),
+    ("keep_inventory", true, 0),
+    ("lava_source_conversion", true, 0),
+    ("limited_crafting", true, 0),
+    ("locator_bar", true, 1),
+    ("log_admin_commands", true, 1),
+    ("max_block_modifications", false, 32768),
+    ("max_command_forks", false, 65536),
+    ("max_command_sequence_length", false, 65536),
+    ("max_entity_cramming", false, 24),
+    ("max_minecart_speed", false, 8),
+    ("max_snow_accumulation_height", false, 1),
+    ("mob_drops", true, 1),
+    ("mob_explosion_drop_decay", true, 1),
+    ("mob_griefing", true, 1),
+    ("natural_health_regeneration", true, 1),
+    ("player_movement_check", true, 1),
+    ("players_nether_portal_creative_delay", false, 0),
+    ("players_nether_portal_default_delay", false, 80),
+    ("players_sleeping_percentage", false, 100),
+    ("projectiles_can_break_blocks", true, 1),
+    ("pvp", true, 1),
+    ("raids", true, 1),
+    ("random_tick_speed", false, 3),
+    ("reduced_debug_info", true, 0),
+    ("respawn_radius", false, 10),
+    ("send_command_feedback", true, 1),
+    ("show_advancement_messages", true, 1),
+    ("show_death_messages", true, 1),
+    ("spawner_blocks_work", true, 1),
+    ("spawn_mobs", true, 1),
+    ("spawn_monsters", true, 1),
+    ("spawn_patrols", true, 1),
+    ("spawn_phantoms", true, 1),
+    ("spawn_wandering_traders", true, 1),
+    ("spawn_wardens", true, 1),
+    ("spectators_generate_chunks", true, 1),
+    ("spread_vines", true, 1),
+    ("tnt_explodes", true, 1),
+    ("tnt_explosion_drop_decay", true, 0),
+    ("universal_anger", true, 0),
+    ("water_source_conversion", true, 1),
+];
+
+/// The world's game rules. Bool rules hold 0 or 1.
+pub struct Rules {
+    values: Vec<i32>,
+    path: PathBuf,
+    /// Keys from the file Flint does not know, written back unchanged.
+    extra: Compound,
+    dirty: bool,
+}
+
+/// A rule's position in [`RULES`], by name with or without the `minecraft:` prefix.
+pub fn find(name: &str) -> Option<usize> {
+    let name = name.strip_prefix("minecraft:").unwrap_or(name);
+    RULES.iter().position(|r| r.0 == name)
+}
+
+impl Rules {
+    pub fn load(dir: &Path) -> Rules {
+        let path = dir.join("data/minecraft/game_rules.dat");
+        let mut r = Rules { values: RULES.iter().map(|r| r.2).collect(), path, extra: Compound::new(), dirty: false };
+        if let Ok(root) = crate::world::read_gzip_nbt(&r.path) {
+            if let Some(data) = root.compound("data") {
+                for (k, v) in data.0.iter() {
+                    let n = match v {
+                        Tag::Byte(b) => *b as i32,
+                        Tag::Int(i) => *i,
+                        Tag::String(s) => match s.as_str() {
+                            "true" => 1,
+                            "false" => 0,
+                            s => s.parse().unwrap_or(0),
+                        },
+                        _ => continue,
+                    };
+                    match find(k) {
+                        Some(i) => r.values[i] = n,
+                        None => {
+                            r.extra.insert(k, v.clone());
+                        }
+                    }
+                }
+            }
+        } else {
+            r.dirty = true;
+        }
+        r
+    }
+
+    pub fn get(&self, name: &str) -> i32 {
+        find(name).map(|i| self.values[i]).unwrap_or(0)
+    }
+    pub fn bool(&self, name: &str) -> bool {
+        self.get(name) != 0
+    }
+    pub fn int(&self, name: &str) -> i32 {
+        self.get(name)
+    }
+    pub fn set(&mut self, name: &str, v: i32) {
+        if let Some(i) = find(name) {
+            self.values[i] = v;
+            self.dirty = true;
+        }
+    }
+
+    /// Write `game_rules.dat` if anything changed.
+    pub fn save(&mut self) {
+        if !self.dirty {
+            return;
+        }
+        let mut data = self.extra.clone();
+        for (i, (name, is_bool, _)) in RULES.iter().enumerate() {
+            let v = self.values[i];
+            data.insert(format!("minecraft:{name}"), if *is_bool { Tag::Byte((v != 0) as i8) } else { Tag::Int(v) });
+        }
+        let mut root = Compound::new();
+        root.insert("data", Tag::Compound(data));
+        root.insert("DataVersion", Tag::Int(crate::data::generated::DATA_VERSION));
+        if let Some(dir) = self.path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        match crate::world::write_gzip_nbt(&self.path, &root) {
+            Ok(()) => self.dirty = false,
+            Err(e) => log::warn!("could not save {}: {e}", self.path.display()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saves_and_loads_like_vanilla() {
+        let dir = std::env::temp_dir().join(format!("flint-rules-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut r = Rules::load(&dir);
+        assert!(r.bool("advance_time") && !r.bool("keep_inventory"));
+        assert_eq!(r.int("minecraft:random_tick_speed"), 3);
+        r.set("keep_inventory", 1);
+        r.set("random_tick_speed", 7);
+        r.save();
+        let root = crate::world::read_gzip_nbt(&dir.join("data/minecraft/game_rules.dat")).unwrap();
+        let data = root.compound("data").unwrap();
+        assert!(matches!(data.get("minecraft:keep_inventory"), Some(Tag::Byte(1))));
+        assert!(matches!(data.get("minecraft:random_tick_speed"), Some(Tag::Int(7))));
+        let r = Rules::load(&dir);
+        assert!(r.bool("keep_inventory"));
+        assert_eq!(r.int("random_tick_speed"), 7);
+        assert_eq!(RULES.len(), 59);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

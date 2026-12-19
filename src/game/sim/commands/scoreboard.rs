@@ -1,0 +1,327 @@
+//! Scoreboard objectives, scores and teams, saved in `data/minecraft/scoreboard.dat` the way
+//! vanilla 26.x saves them.
+
+use super::*;
+use crate::nbt::{Compound, Tag};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug)]
+pub(in crate::game::sim) struct Objective {
+    pub name: String,
+    pub criteria: String,
+    pub display: Text,
+    /// `integer` or `hearts`.
+    pub hearts: bool,
+    pub display_auto_update: bool,
+    /// Number format (`styled`/`fixed`/`blank`), kept as saved.
+    pub format: Option<Tag>,
+}
+
+#[derive(Clone, Debug)]
+pub(in crate::game::sim) struct Score {
+    pub value: i32,
+    /// Triggers start locked; `/scoreboard players enable` unlocks them.
+    pub locked: bool,
+    pub display: Option<Text>,
+    pub format: Option<Tag>,
+}
+
+#[derive(Clone, Debug)]
+pub(in crate::game::sim) struct Team {
+    pub name: String,
+    pub display: Text,
+    pub prefix: Text,
+    pub suffix: Text,
+    /// Team colour index (0..15), 16 = reset.
+    pub color: u8,
+    pub friendly_fire: bool,
+    pub see_friendly_invisibles: bool,
+    /// `always`, `never`, `hideForOtherTeams`, `hideForOwnTeam`.
+    pub nametag: String,
+    pub death_messages: String,
+    /// `always`, `never`, `pushOtherTeams`, `pushOwnTeam`.
+    pub collision: String,
+    pub members: Vec<String>,
+}
+
+impl Default for Score {
+    /// New scores start locked, like vanilla's (only triggers care).
+    fn default() -> Self {
+        Score { value: 0, locked: true, display: None, format: None }
+    }
+}
+
+impl Team {
+    pub fn new(name: &str, display: Option<Text>) -> Team {
+        Team {
+            name: name.to_string(),
+            display: display.unwrap_or_else(|| Text::plain(name)),
+            prefix: Text::empty(),
+            suffix: Text::empty(),
+            color: 16,
+            friendly_fire: true,
+            see_friendly_invisibles: true,
+            nametag: "always".into(),
+            death_messages: "always".into(),
+            collision: "always".into(),
+            members: Vec::new(),
+        }
+    }
+}
+
+/// Display slots in vanilla order: list, sidebar, below_name, then sidebar.team.<color>.
+pub(in crate::game::sim) const SLOTS: [&str; 19] = [
+    "list",
+    "sidebar",
+    "below_name",
+    "sidebar.team.black",
+    "sidebar.team.dark_blue",
+    "sidebar.team.dark_green",
+    "sidebar.team.dark_aqua",
+    "sidebar.team.dark_red",
+    "sidebar.team.dark_purple",
+    "sidebar.team.gold",
+    "sidebar.team.gray",
+    "sidebar.team.dark_gray",
+    "sidebar.team.blue",
+    "sidebar.team.green",
+    "sidebar.team.aqua",
+    "sidebar.team.red",
+    "sidebar.team.light_purple",
+    "sidebar.team.yellow",
+    "sidebar.team.white",
+];
+
+#[derive(Default)]
+pub(in crate::game::sim) struct Scoreboard {
+    /// In creation order.
+    pub objectives: Vec<Objective>,
+    /// Holder -> objective -> score.
+    pub scores: BTreeMap<String, BTreeMap<String, Score>>,
+    pub teams: Vec<Team>,
+    /// Display slot index -> objective name.
+    pub slots: [Option<String>; 19],
+    path: PathBuf,
+    pub dirty: bool,
+}
+
+fn text_tag(t: &Text) -> Tag {
+    t.0.clone()
+}
+
+impl Scoreboard {
+    pub fn load(dir: &Path) -> Scoreboard {
+        let mut sb = Scoreboard { path: dir.join("data/minecraft/scoreboard.dat"), ..Default::default() };
+        let Ok(root) = crate::world::read_gzip_nbt(&sb.path) else { return sb };
+        let Some(data) = root.compound("data") else { return sb };
+        if let Some(Tag::List(_, list)) = data.get("Objectives") {
+            for o in list.iter().filter_map(|t| if let Tag::Compound(c) = t { Some(c) } else { None }) {
+                let name = o.str("Name").unwrap_or("").to_string();
+                if name.is_empty() {
+                    continue;
+                }
+                sb.objectives.push(Objective {
+                    criteria: o.str("CriteriaName").unwrap_or("dummy").to_string(),
+                    display: o.get("DisplayName").map(|t| Text(t.clone())).unwrap_or_else(|| Text::plain(name.clone())),
+                    hearts: o.str("RenderType") == Some("hearts"),
+                    display_auto_update: o.int("display_auto_update").unwrap_or(0) != 0,
+                    format: o.get("format").cloned(),
+                    name,
+                });
+            }
+        }
+        if let Some(Tag::List(_, list)) = data.get("PlayerScores") {
+            for s in list.iter().filter_map(|t| if let Tag::Compound(c) = t { Some(c) } else { None }) {
+                let (Some(holder), Some(obj)) = (s.str("Name"), s.str("Objective")) else { continue };
+                let score = Score { value: s.int("Score").unwrap_or(0) as i32, locked: s.int("Locked").unwrap_or(0) != 0, display: s.get("display").map(|t| Text(t.clone())), format: s.get("format").cloned() };
+                sb.scores.entry(holder.to_string()).or_default().insert(obj.to_string(), score);
+            }
+        }
+        if let Some(Tag::List(_, list)) = data.get("Teams") {
+            for c in list.iter().filter_map(|t| if let Tag::Compound(c) = t { Some(c) } else { None }) {
+                let Some(name) = c.str("Name") else { continue };
+                let mut team = Team::new(name, c.get("DisplayName").map(|t| Text(t.clone())));
+                if let Some(p) = c.get("MemberNamePrefix") {
+                    team.prefix = Text(p.clone());
+                }
+                if let Some(p) = c.get("MemberNameSuffix") {
+                    team.suffix = Text(p.clone());
+                }
+                if let Some(col) = c.str("TeamColor") {
+                    team.color = crate::command::args::TEAM_COLORS.iter().position(|n| *n == col).unwrap_or(16) as u8;
+                }
+                team.friendly_fire = c.int("AllowFriendlyFire").unwrap_or(1) != 0;
+                team.see_friendly_invisibles = c.int("SeeFriendlyInvisibles").unwrap_or(1) != 0;
+                if let Some(v) = c.str("NameTagVisibility") {
+                    team.nametag = v.to_string();
+                }
+                if let Some(v) = c.str("DeathMessageVisibility") {
+                    team.death_messages = v.to_string();
+                }
+                if let Some(v) = c.str("CollisionRule") {
+                    team.collision = v.to_string();
+                }
+                if let Some(Tag::List(_, players)) = c.get("Players") {
+                    team.members = players.iter().filter_map(|p| if let Tag::String(s) = p { Some(s.clone()) } else { None }).collect();
+                }
+                sb.teams.push(team);
+            }
+        }
+        if let Some(slots) = data.compound("DisplaySlots") {
+            for (i, slot) in SLOTS.iter().enumerate() {
+                if let Some(o) = slots.str(slot) {
+                    sb.slots[i] = Some(o.to_string());
+                }
+            }
+        }
+        sb
+    }
+
+    pub fn save(&mut self) {
+        if !self.dirty {
+            return;
+        }
+        let mut data = Compound::new();
+        let objs: Vec<Tag> = self
+            .objectives
+            .iter()
+            .map(|o| {
+                let mut c = Compound::new();
+                c.insert("CriteriaName", Tag::String(o.criteria.clone()));
+                c.insert("DisplayName", text_tag(&o.display));
+                c.insert("Name", Tag::String(o.name.clone()));
+                if o.hearts {
+                    c.insert("RenderType", Tag::String("hearts".into()));
+                }
+                if o.display_auto_update {
+                    c.insert("display_auto_update", Tag::Byte(1));
+                }
+                if let Some(f) = &o.format {
+                    c.insert("format", f.clone());
+                }
+                Tag::Compound(c)
+            })
+            .collect();
+        if !objs.is_empty() {
+            data.insert("Objectives", Tag::List(10, objs));
+        }
+        let mut scores = Vec::new();
+        for (holder, m) in &self.scores {
+            for (obj, s) in m {
+                let mut c = Compound::new();
+                c.insert("Objective", Tag::String(obj.clone()));
+                if s.locked {
+                    c.insert("Locked", Tag::Byte(1));
+                }
+                c.insert("Score", Tag::Int(s.value));
+                c.insert("Name", Tag::String(holder.clone()));
+                if let Some(d) = &s.display {
+                    c.insert("display", text_tag(d));
+                }
+                if let Some(f) = &s.format {
+                    c.insert("format", f.clone());
+                }
+                scores.push(Tag::Compound(c));
+            }
+        }
+        if !scores.is_empty() {
+            data.insert("PlayerScores", Tag::List(10, scores));
+        }
+        let mut slots = Compound::new();
+        for (i, s) in self.slots.iter().enumerate() {
+            if let Some(o) = s {
+                slots.insert(SLOTS[i], Tag::String(o.clone()));
+            }
+        }
+        if !slots.0.is_empty() {
+            data.insert("DisplaySlots", Tag::Compound(slots));
+        }
+        let teams: Vec<Tag> = self
+            .teams
+            .iter()
+            .map(|t| {
+                let mut c = Compound::new();
+                c.insert("Name", Tag::String(t.name.clone()));
+                c.insert("DisplayName", text_tag(&t.display));
+                if t.color < 16 {
+                    c.insert("TeamColor", Tag::String(crate::command::args::TEAM_COLORS[t.color as usize].into()));
+                }
+                if !t.prefix.is_empty() {
+                    c.insert("MemberNamePrefix", text_tag(&t.prefix));
+                }
+                if !t.suffix.is_empty() {
+                    c.insert("MemberNameSuffix", text_tag(&t.suffix));
+                }
+                if !t.friendly_fire {
+                    c.insert("AllowFriendlyFire", Tag::Byte(0));
+                }
+                if !t.see_friendly_invisibles {
+                    c.insert("SeeFriendlyInvisibles", Tag::Byte(0));
+                }
+                if t.nametag != "always" {
+                    c.insert("NameTagVisibility", Tag::String(t.nametag.clone()));
+                }
+                if t.death_messages != "always" {
+                    c.insert("DeathMessageVisibility", Tag::String(t.death_messages.clone()));
+                }
+                if t.collision != "always" {
+                    c.insert("CollisionRule", Tag::String(t.collision.clone()));
+                }
+                c.insert("Players", Tag::List(8, t.members.iter().map(|m| Tag::String(m.clone())).collect()));
+                Tag::Compound(c)
+            })
+            .collect();
+        if !teams.is_empty() {
+            data.insert("Teams", Tag::List(10, teams));
+        }
+        let mut root = Compound::new();
+        root.insert("data", Tag::Compound(data));
+        root.insert("DataVersion", Tag::Int(crate::data::generated::DATA_VERSION));
+        if let Some(dir) = self.path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        match crate::world::write_gzip_nbt(&self.path, &root) {
+            Ok(()) => self.dirty = false,
+            Err(e) => log::warn!("could not save {}: {e}", self.path.display()),
+        }
+    }
+
+    pub fn objective(&self, name: &str) -> Option<&Objective> {
+        self.objectives.iter().find(|o| o.name == name)
+    }
+    pub fn team(&self, name: &str) -> Option<&Team> {
+        self.teams.iter().find(|t| t.name == name)
+    }
+    /// The team a scoreboard holder is on.
+    pub fn team_of(&self, holder: &str) -> Option<&Team> {
+        self.teams.iter().find(|t| t.members.iter().any(|m| m == holder))
+    }
+    pub fn score(&self, holder: &str, obj: &str) -> Option<i32> {
+        self.scores.get(holder)?.get(obj).map(|s| s.value)
+    }
+}
+
+impl Sim {
+    /// The team an entity is on.
+    pub(in crate::game::sim) fn team_of(&self, id: i32) -> Option<String> {
+        let holder = self.score_name(id);
+        self.cmd.scores.team_of(&holder).map(|t| t.name.clone())
+    }
+
+    /// A name with its team's prefix, suffix and colour (vanilla `PlayerTeam.formatNameForTeam`).
+    pub(in crate::game::sim) fn team_decorate(&self, id: i32, name: Text) -> Text {
+        let holder = self.score_name(id);
+        let Some(team) = self.cmd.scores.team_of(&holder) else { return name };
+        let mut out = Text::empty().append(team.prefix.clone()).append(name).append(team.suffix.clone());
+        if team.color < 16 {
+            out = out.color(crate::command::args::TEAM_COLORS[team.color as usize]);
+        }
+        out
+    }
+
+    /// A holder's score in an objective.
+    pub(in crate::game::sim) fn score_of(&self, holder: &str, obj: &str) -> Option<i32> {
+        self.cmd.scores.score(holder, obj)
+    }
+}

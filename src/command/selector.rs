@@ -65,7 +65,7 @@ pub struct Selector {
     pub only_type: Option<String>,
     /// `@`-selectors are restricted to permission level 2 in vanilla.
     pub uses_selectors: bool,
-    /// `@a`, `@e` and friends match only living entities (not `@s` or names).
+    /// `@e` and `@n` match only living entities.
     pub alive_only: bool,
 }
 
@@ -215,7 +215,6 @@ pub fn parse(r: &mut Reader, allow_selectors: bool) -> CResult<Selector> {
             'a' => {
                 s.max = usize::MAX;
                 s.only_type = Some("minecraft:player".into());
-                s.alive_only = true;
             }
             'e' => {
                 s.max = usize::MAX;

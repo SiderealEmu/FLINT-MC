@@ -245,7 +245,7 @@ impl Sim {
 
     /// Potion effects: instant ones act right away (`applyInstantenousEffect`), the rest
     /// are added.
-    fn apply_now_or_add(&mut self, id: i32, e: Effect) {
+    pub(super) fn apply_now_or_add(&mut self, id: i32, e: Effect) {
         match e.id {
             effect::INSTANT_HEALTH => {
                 if let Some(p) = self.players.get_mut(&id) {

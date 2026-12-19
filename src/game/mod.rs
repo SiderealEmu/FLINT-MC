@@ -24,8 +24,10 @@ pub mod physics;
 mod place;
 pub mod recipe;
 pub mod recipe_book;
+pub mod rules;
 mod player;
 mod sim;
+pub mod command_out;
 
 pub use item::ItemStack;
 pub use sim::Settings;
@@ -106,7 +108,6 @@ pub struct EntitySnapshot {
 /// Why something took damage (what the death message says).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DamageKind {
-    #[allow(dead_code)] // /kill and other plugin-style damage (milestone 9)
     Generic,
     Fall,
     Void,
@@ -218,13 +219,24 @@ pub enum Event {
     YouRespawned { pos: Pos },
     /// Push the player (knockback).
     Velocity([f64; 3]),
-    #[allow(dead_code)] // sent by /gamemode (milestone 9)
     GameMode(u8),
     Experience { progress: f32, level: i32, total: i32 },
     /// Eating or drinking finished.
     UseFinished,
     /// Changes to a map the player carries (picture rectangle and/or markers).
     MapData(Arc<map::Update>),
+
+    // ----- commands (milestone 9) -----
+    /// A system message: command feedback, /say, /tellraw (`overlay`: above the hotbar).
+    Message { text: Arc<crate::text::Text>, overlay: bool },
+    /// The commands this player may use: send the command tree for this permission level.
+    Commands { level: u8 },
+    /// Java tab completion: replace `len` characters at `start` with one of `list`.
+    Suggestions { transaction: i32, start: u32, len: u32, list: Vec<(String, Option<crate::text::Text>)> },
+    /// Disconnect the player with this reason (/kick, /ban, whitelist).
+    Kick(Arc<crate::text::Text>),
+    /// Something only commands cause (titles, sounds, scoreboards...), see `command_out`.
+    Cmd(Arc<command_out::CmdEvent>),
 }
 
 pub type EventTx = mpsc::UnboundedSender<Arc<Event>>;
@@ -247,7 +259,7 @@ pub enum Dig {
 }
 
 pub enum ToGame {
-    Join { uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, saved: Option<crate::nbt::Compound>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, String>> },
+    Join { uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, String>> },
     Leave { id: i32 },
     Move { id: i32, pos: Pos },
     Chat { id: i32, msg: String },
@@ -294,6 +306,21 @@ pub enum ToGame {
     Respawn { id: i32 },
     /// Save everyone (shutdown); replies when done.
     Save { reply: oneshot::Sender<()> },
+    /// A player ran a command (the line without its leading `/`).
+    Command { id: i32, line: String },
+    /// The console or RCON ran a command; the output lines come back.
+    ServerCommand { line: String, rcon: bool, reply: oneshot::Sender<Vec<String>> },
+    /// Java tab completion for `text` (the chat box contents, with the `/`).
+    Suggest { id: i32, transaction: i32, text: String },
+}
+
+/// Server-wide switches the game controls but other tasks act on.
+#[derive(Default)]
+pub struct Control {
+    /// Set by /stop: main shuts the server down.
+    pub stop: tokio::sync::Notify,
+    /// Cleared by /save-off: the background autosave skips chunks.
+    pub no_autosave: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Clone)]
@@ -303,6 +330,7 @@ pub struct GameHandle {
     pub online: Arc<AtomicUsize>,
     #[allow(dead_code)]
     pub max_players: usize,
+    pub control: Arc<Control>,
 }
 
 impl GameHandle {
@@ -313,13 +341,20 @@ impl GameHandle {
     pub fn online(&self) -> usize {
         self.online.load(Ordering::Relaxed)
     }
-    pub async fn join(&self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, tx: EventTx) -> Result<JoinInfo, String> {
+    #[allow(clippy::too_many_arguments)]
+    pub async fn join(&self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, ip: Option<std::net::IpAddr>, tx: EventTx) -> Result<JoinInfo, String> {
         // Read the save file off the game thread.
         let path = player::data_path(&self.world.dir, &uuid);
         let saved = tokio::task::spawn_blocking(move || player::read_file(&path)).await.ok().flatten();
         let (reply, rx) = oneshot::channel();
-        self.send(ToGame::Join { uuid, name, edition, properties, bedrock, saved, tx, reply });
+        self.send(ToGame::Join { uuid, name, edition, properties, bedrock, ip, saved, tx, reply });
         rx.await.map_err(|_| "server shutting down".to_string())?
+    }
+    /// Run a console or RCON command; returns its output.
+    pub async fn server_command(&self, line: String, rcon: bool) -> Vec<String> {
+        let (reply, rx) = oneshot::channel();
+        self.send(ToGame::ServerCommand { line, rcon, reply });
+        rx.await.unwrap_or_default()
     }
     /// Save all players' data (on shutdown).
     pub async fn save(&self) {
@@ -332,7 +367,8 @@ impl GameHandle {
 pub fn spawn(world: Arc<crate::world::World>, settings: Settings) -> GameHandle {
     let (tx, rx) = mpsc::unbounded_channel();
     let online = Arc::new(AtomicUsize::new(0));
-    let handle = GameHandle { tx, world: world.clone(), online: online.clone(), max_players: settings.max_players };
-    tokio::spawn(sim::run(rx, world, online, settings));
+    let control = Arc::new(Control::default());
+    let handle = GameHandle { tx, world: world.clone(), online: online.clone(), max_players: settings.max_players, control: control.clone() };
+    tokio::spawn(sim::run(rx, world, online, settings, control));
     handle
 }

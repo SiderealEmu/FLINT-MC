@@ -163,6 +163,66 @@ pub fn parse(tree: &Tree, input: &str, pctx: &ParseCtx) -> CResult<Vec<Stage>> {
     Ok(stages)
 }
 
+/// The first stage's nodes as far as the input parses (for `/help <command>`): empty when
+/// not even the command name parses.
+pub fn parse_prefix(tree: &Tree, input: &str, pctx: &ParseCtx) -> Vec<u32> {
+    let r = Reader::new(input);
+    let root = Ctx { stage: Stage { root: ROOT, ..Default::default() }, child: None };
+    parse_nodes(tree, ROOT, &r, root, pctx).ctx.stage.nodes
+}
+
+fn usage_text(tree: &Tree, n: u32) -> String {
+    let node = tree.node(n);
+    match node.kind {
+        Kind::Literal => node.name.to_string(),
+        _ => format!("<{}>", node.name),
+    }
+}
+
+/// Brigadier's `getSmartUsage`: one usage line per child of `node` the level may use.
+pub fn smart_usage(tree: &Tree, node: u32, level: u8) -> Vec<String> {
+    let optional = tree.node(node).executable;
+    tree.node(node).children.iter().filter_map(|&c| usage_of(tree, c, level, optional, false)).collect()
+}
+
+fn usage_of(tree: &Tree, n: u32, level: u8, optional: bool, deep: bool) -> Option<String> {
+    let node = tree.node(n);
+    if node.level > level {
+        return None;
+    }
+    let me = if optional { format!("[{}]", usage_text(tree, n)) } else { usage_text(tree, n) };
+    let child_optional = node.executable;
+    let (open, close) = if child_optional { ("[", "]") } else { ("(", ")") };
+    if !deep {
+        if let Some(r) = node.redirect {
+            return Some(if r == ROOT { format!("{me} ...") } else { format!("{me} -> {}", usage_text(tree, r)) });
+        }
+        let children: Vec<u32> = node.children.iter().copied().filter(|&c| tree.node(c).level <= level).collect();
+        if children.len() == 1 {
+            if let Some(u) = usage_of(tree, children[0], level, child_optional, child_optional) {
+                return Some(format!("{me} {u}"));
+            }
+        } else if children.len() > 1 {
+            let mut seen: Vec<String> = Vec::new();
+            for &c in &children {
+                if let Some(u) = usage_of(tree, c, level, child_optional, true) {
+                    if !seen.contains(&u) {
+                        seen.push(u);
+                    }
+                }
+            }
+            if seen.len() == 1 {
+                let u = &seen[0];
+                return Some(format!("{me} {}", if child_optional { format!("[{u}]") } else { u.clone() }));
+            } else if seen.len() > 1 {
+                let alts: Vec<String> = children.iter().map(|&c| usage_text(tree, c)).collect();
+                return Some(format!("{me} {open}{}{close}", alts.join("|")));
+            }
+        }
+    }
+    Some(me)
+}
+
 /// The two lines vanilla shows for a command error: the message, and the input around
 /// the error with `<--[HERE]` (when the error has a position).
 pub fn error_lines(e: &CmdError, line: &str) -> Vec<crate::text::Text> {
@@ -226,5 +286,35 @@ mod tests {
         assert_eq!(st[0].path(t), ["time", "set", "timemarker"]);
         let st = p("time set 1000", 2).unwrap();
         assert_eq!(st[0].path(t), ["time", "set", "time"]);
+    }
+    #[test]
+    fn usage_matches_vanilla_help() {
+        let t = tree();
+        let lines = smart_usage(t, ROOT, 4);
+        // Lines from vanilla 26.4.1's console `/help`.
+        for want in [
+            "advancement (grant|revoke)",
+            "execute (run|if|unless|as|at|store|positioned|rotated|facing|align|anchored|in|summon|on)",
+            "clear [<targets>]",
+            "difficulty [peaceful|easy|normal|hard]",
+            "xp -> experience",
+            "fill <from> <to> <block> [outline|hollow|destroy|strict|replace|keep]",
+            "function <name> [<arguments>|with]",
+            "playsound <sound> [master|music|record|weather|block|hostile|neutral|player|ambient|voice|ui]",
+            "return (<value>|fail|run)",
+            "teleport (<location>|<destination>|<targets>)",
+            "whitelist (on|off|list|add|remove|reload)",
+            "save-all [flush]",
+            "trigger <objective> [add|set]",
+        ] {
+            assert!(lines.iter().any(|l| l == want), "missing {want}");
+        }
+        assert_eq!(lines.len(), 92);
+        let ex = t.literal_child(ROOT, "execute").unwrap();
+        let lines = smart_usage(t, ex, 4);
+        assert_eq!(lines[0], "run ...");
+        assert_eq!(lines[3], "as <targets> -> execute");
+        // Level 0 sees only its own commands.
+        assert_eq!(smart_usage(t, ROOT, 0).len(), 10);
     }
 }

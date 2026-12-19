@@ -19,6 +19,7 @@ use std::time::Duration;
 
 mod beacon;
 mod campfire;
+mod commands;
 mod effects;
 mod hopper;
 mod maps;
@@ -37,11 +38,15 @@ pub struct Settings {
     pub natural_regeneration: bool,
     pub fall_damage: bool,
     pub show_death_messages: bool,
+    /// Operators, whitelist and other command settings.
+    pub cmd: CmdSettings,
 }
+
+pub use commands::CmdSettings;
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { max_players: 100, view_distance: 10, gamemode: 0, difficulty: 1, pvp: true, keep_inventory: false, natural_regeneration: true, fall_damage: true, show_death_messages: true }
+        Settings { max_players: 100, view_distance: 10, gamemode: 0, difficulty: 1, pvp: true, keep_inventory: false, natural_regeneration: true, fall_damage: true, show_death_messages: true, cmd: CmdSettings::default() }
     }
 }
 
@@ -109,11 +114,17 @@ struct Sim {
     item_index: (u64, HashMap<[i32; 3], Vec<i32>>),
     /// Map data loaded so far.
     maps: super::map::Maps,
+    /// Commands: operators, bans, gamerules, scoreboard, storage.
+    cmd: commands::CmdState,
+    /// Game rules (`/gamerule`), saved in the world's data folder.
+    rules: crate::game::rules::Rules,
 }
 
-pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, world: Arc<World>, online: Arc<AtomicUsize>, settings: Settings) {
+pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, world: Arc<World>, online: Arc<AtomicUsize>, settings: Settings, control: Arc<Control>) {
     let view = settings.view_distance;
-    let mut sim = Sim { world: world.clone(), s: settings, players: HashMap::new(), entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps: super::map::Maps::new(&world.dir) };
+    let cmd = commands::CmdState::new(&world.dir, settings.cmd.clone(), control);
+    let mut sim = Sim { world: world.clone(), s: settings, players: HashMap::new(), entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps: super::map::Maps::new(&world.dir), cmd, rules: crate::game::rules::Rules::load(&world.dir) };
+    sim.apply_rules();
     let mut tick = tokio::time::interval(Duration::from_millis(50));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     // Keeps the chunks around players loaded (everything else unloads when idle).
@@ -537,8 +548,15 @@ impl Sim {
 
     fn handle(&mut self, msg: ToGame) {
         match msg {
-            ToGame::Join { uuid, name, edition, properties, bedrock, saved, tx, reply } => self.join(uuid, name, edition, properties, bedrock, saved, tx, reply),
+            ToGame::Join { uuid, name, edition, properties, bedrock, ip, saved, tx, reply } => self.join(uuid, name, edition, properties, bedrock, ip, saved, tx, reply),
+            ToGame::Command { id, line } => self.player_command(id, &line),
+            ToGame::ServerCommand { line, rcon, reply } => {
+                let out = self.console_command(&line, rcon);
+                let _ = reply.send(out);
+            }
+            ToGame::Suggest { id, transaction, text } => self.suggest(id, transaction, &text),
             ToGame::Leave { id } => {
+                self.cmd.ips.remove(&id);
                 // Whatever was on the cursor or in a crafting grid goes back in, like vanilla
                 // on disconnect; what does not fit drops where the player stood.
                 self.close_screen(id, false);
@@ -783,6 +801,9 @@ impl Sim {
             ToGame::Respawn { id } => self.respawn(id),
             ToGame::Save { reply } => {
                 self.save_all_blocking();
+                self.cmd.save();
+            self.rules.save();
+                self.rules.save();
                 let _ = reply.send(());
             }
         }
@@ -791,7 +812,16 @@ impl Sim {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn join(&mut self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, saved: Option<crate::nbt::Compound>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, String>>) {
+    #[allow(clippy::too_many_arguments)]
+    fn join(&mut self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, String>>) {
+        // Bans, the whitelist and the player limit (vanilla `PlayerList.canPlayerLogin`).
+        let full = self.players.len() >= self.s.max_players && !self.players.values().any(|p| p.snap.uuid == uuid);
+        if let Some(reason) = self.cmd.admin.login_refusal(uuid, &name, ip, full) {
+            log::info!("{name} was refused: {}", reason.to_plain());
+            let _ = reply.send(Err(reason.to_plain()));
+            return;
+        }
+        self.cmd.admin.remember(uuid, &name);
         // Same account again (reconnect after a crash): the new login wins, like vanilla, and
         // keeps the old session's unsaved state.
         let mut saved = saved;
@@ -805,10 +835,6 @@ impl Sim {
                 self.save_player(&p);
                 self.broadcast(Event::PlayerLeft { id: old, uuid: p.snap.uuid });
             }
-        }
-        if self.players.len() >= self.s.max_players {
-            let _ = reply.send(Err("The server is full".into()));
-            return;
         }
         let id = self.alloc_id();
         let (sx, sy, sz) = self.world.spawn();
@@ -853,8 +879,14 @@ impl Sim {
         if p.dead {
             p.send(Event::YouDied { message: format!("{name} died").into() });
         }
+        p.send(Event::Commands { level: self.cmd.admin.level(uuid, &name) });
         self.players.insert(id, p);
+        if let Some(ip) = ip {
+            self.cmd.ips.insert(id, ip);
+        }
         self.online.store(self.players.len(), Ordering::Relaxed);
+        self.scoreboard_sync(id);
+        self.bossbar_sync(id);
     }
 
     fn ack(&self, id: i32, seq: i32) {
@@ -956,6 +988,7 @@ impl Sim {
             for p in self.players.values() {
                 self.save_player(p);
             }
+            self.cmd.save();
             // Working furnaces' timers too, so the world's copy is never far behind.
             let busy: Vec<[i32; 3]> = self.containers.iter().filter(|(_, c)| c.unsaved()).map(|(p, _)| *p).collect();
             for pos in busy {

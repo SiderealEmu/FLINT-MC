@@ -1,0 +1,503 @@
+//! Bedrock packets for what commands do: chat feedback, the command list, titles,
+//! scoreboards and boss bars.
+//!
+//! Bedrock clients check what is typed against the AvailableCommands list before sending
+//! it. Flint parses Java syntax on the server, so the list gives each command its literal
+//! subcommands (for completion) and then one raw-text parameter that accepts anything.
+
+use super::*;
+use crate::command::tree::{Kind, ROOT, tree};
+use crate::game::command_out::{BossOp, CmdEvent, TitleKind};
+use crate::text::Text;
+
+const SET_SPAWN_POSITION: u32 = 43;
+const GAME_RULES_CHANGED: u32 = 72;
+const BOSS_EVENT: u32 = 74;
+const AVAILABLE_COMMANDS: u32 = 76;
+const STOP_SOUND: u32 = 87;
+const SET_TITLE: u32 = 88;
+const REMOVE_OBJECTIVE: u32 = 106;
+const SET_DISPLAY_OBJECTIVE: u32 = 107;
+const SET_SCORE: u32 = 108;
+const UPDATE_PLAYER_GAME_TYPE: u32 = 151;
+
+const ARG_VALID: u32 = 0x10_0000;
+const ARG_ENUM: u32 = 0x20_0000;
+const ARG_RAW_TEXT: u32 = 70;
+/// A command with more literal paths than this gets one raw-text overload.
+const MAX_OVERLOADS: usize = 64;
+
+/// Java boss bar colours (white is 6) to Bedrock's (white is 7, 6 is rebecca purple).
+fn boss_color(c: u8) -> u8 {
+    if c == 6 { 7 } else { c.min(7) }
+}
+
+#[derive(Default)]
+pub(super) struct CmdView {
+    /// Set by a kick: the connection closes once the disconnect packet is out.
+    pub kicked: bool,
+    /// Objectives the client knows: name to display name.
+    objectives: HashMap<String, String>,
+    /// Bedrock display slot to the objective shown there.
+    slots: HashMap<&'static str, String>,
+    /// (objective, holder) to (entry id, score).
+    scores: HashMap<(String, String), (i64, i32)>,
+    next_entry: i64,
+    /// Boss bars in the order they were added; Bedrock shows one, the newest.
+    bars: Vec<(Uuid, Bar)>,
+    shown_bar: Option<Uuid>,
+}
+
+#[derive(Clone)]
+struct Bar {
+    name: String,
+    progress: f32,
+    color: u8,
+    style: u8,
+}
+
+/// One overload: (parameter name, type, optional).
+type Overload = Vec<(String, u32, bool)>;
+
+/// The AvailableCommands packet body for a player of this permission level.
+pub(super) fn available_commands(level: u8) -> Vec<u8> {
+    let t = tree();
+    let mut values: Vec<String> = Vec::new();
+    let mut value_index: HashMap<String, u32> = HashMap::new();
+    let mut enums: Vec<(String, Vec<u32>)> = Vec::new();
+    let mut enum_index: HashMap<String, u32> = HashMap::new();
+    let mut enum_of = |name: &str, opts: &[String], values: &mut Vec<String>, value_index: &mut HashMap<String, u32>| -> u32 {
+        if let Some(&i) = enum_index.get(name) {
+            return i;
+        }
+        let idx = opts
+            .iter()
+            .map(|o| {
+                *value_index.entry(o.clone()).or_insert_with(|| {
+                    values.push(o.clone());
+                    values.len() as u32 - 1
+                })
+            })
+            .collect();
+        enums.push((name.to_string(), idx));
+        enum_index.insert(name.to_string(), enums.len() as u32 - 1);
+        enums.len() as u32 - 1
+    };
+
+    // Aliases: top-level nodes that only redirect to another top-level command.
+    let root = t.node(ROOT);
+    let mut aliases: HashMap<u32, Vec<String>> = HashMap::new();
+    for &c in &root.children {
+        let n = t.node(c);
+        if let Some(target) = n.redirect
+            && n.children.is_empty()
+            && n.level <= level
+            && root.children.contains(&target)
+        {
+            aliases.entry(target).or_default().push(n.name.to_string());
+        }
+    }
+
+    let mut commands: Vec<(String, u32, Vec<Overload>)> = Vec::new();
+    for &c in &root.children {
+        let n = t.node(c);
+        if n.level > level || (n.redirect.is_some() && n.children.is_empty() && root.children.contains(&n.redirect.unwrap())) {
+            continue;
+        }
+        // Literal paths through the command, each ending in raw text where arguments start.
+        let mut overloads: Vec<Vec<(String, bool)>> = Vec::new();
+        let mut stack: Vec<(u32, Vec<String>)> = vec![(c, Vec::new())];
+        while let Some((id, path)) = stack.pop() {
+            let node = t.node(id);
+            let kids: Vec<u32> = node.children.iter().copied().filter(|&k| t.node(k).level <= level).collect();
+            let has_args = node.redirect.is_some() || kids.iter().any(|&k| matches!(t.node(k).kind, Kind::Argument(_)));
+            let lits: Vec<u32> = kids.iter().copied().filter(|&k| t.node(k).kind == Kind::Literal).collect();
+            if has_args {
+                let mut o: Vec<(String, bool)> = path.iter().map(|p| (p.clone(), false)).collect();
+                o.push((String::new(), node.executable));
+                overloads.push(o);
+            } else if node.executable || lits.is_empty() {
+                overloads.push(path.iter().map(|p| (p.clone(), false)).collect());
+            }
+            if path.len() < 6 && overloads.len() <= MAX_OVERLOADS {
+                for &l in lits.iter().rev() {
+                    let mut p = path.clone();
+                    p.push(t.node(l).name.to_string());
+                    stack.push((l, p));
+                }
+            }
+        }
+        if overloads.len() > MAX_OVERLOADS {
+            overloads = vec![vec![(String::new(), true)]];
+        }
+        let overloads = overloads
+            .into_iter()
+            .map(|o| {
+                o.into_iter()
+                    .map(|(lit, optional)| {
+                        if lit.is_empty() {
+                            ("args".to_string(), ARG_VALID | ARG_RAW_TEXT, optional)
+                        } else {
+                            let e = enum_of(&lit, std::slice::from_ref(&lit), &mut values, &mut value_index);
+                            (lit, ARG_VALID | ARG_ENUM | e, optional)
+                        }
+                    })
+                    .collect()
+            })
+            .collect();
+        let alias = match aliases.get(&c) {
+            Some(names) => {
+                let mut opts = names.clone();
+                opts.push(n.name.to_string());
+                enum_of(&format!("{}Aliases", n.name), &opts, &mut values, &mut value_index)
+            }
+            None => u32::MAX,
+        };
+        commands.push((n.name.to_string(), alias, overloads));
+    }
+
+    let mut b = Vec::new();
+    b.uvar(values.len() as u32);
+    for v in &values {
+        b.str(v);
+    }
+    b.uvar(0); // chained subcommand values
+    b.uvar(0); // suffixes
+    b.uvar(enums.len() as u32);
+    for (name, idx) in &enums {
+        b.str(name);
+        b.uvar(idx.len() as u32);
+        for &i in idx {
+            b.u32_le(i);
+        }
+    }
+    b.uvar(0); // chained subcommands
+    b.uvar(commands.len() as u32);
+    for (name, alias, overloads) in &commands {
+        b.str(name);
+        b.str(""); // description
+        b.u16_le(0); // flags
+        b.str("any"); // permission: Flint only lists what the player may use
+        b.u32_le(*alias);
+        b.uvar(0); // chained subcommand offsets
+        b.uvar(overloads.len() as u32);
+        for o in overloads {
+            b.bool(false); // chaining
+            b.uvar(o.len() as u32);
+            for (pname, ty, optional) in o {
+                b.str(pname);
+                b.u32_le(*ty);
+                b.bool(*optional);
+                b.u8(0); // options
+            }
+        }
+    }
+    b.uvar(0); // dynamic enums
+    b.uvar(0); // enum constraints
+    b
+}
+
+impl Conn {
+    pub(super) fn message_event(&mut self, text: &Text, overlay: bool) {
+        let mut msg = text.to_legacy();
+        if msg.is_empty() {
+            msg.push(' '); // the client refuses an empty message
+        }
+        self.send(TEXT, |b| {
+            b.bool(false);
+            b.u8(0); // category: message only
+            b.u8(if overlay { 5 } else { 0 }); // tip or raw
+            b.str(&msg);
+            b.str(""); // xuid
+            b.str(""); // platform chat id
+            b.bool(false); // filtered message
+        });
+    }
+
+    pub(super) fn commands_event(&mut self, level: u8) {
+        let body = available_commands(level);
+        self.send(AVAILABLE_COMMANDS, |b| b.bytes(&body));
+    }
+
+    pub(super) fn kick_event(&mut self, reason: &Text) {
+        let msg = reason.to_legacy();
+        self.send(DISCONNECT, |b| {
+            b.zz32(0);
+            b.uvar(0); // the message follows
+            b.str(&msg);
+            b.str("");
+        });
+        self.view.kicked = true;
+    }
+
+    fn title(&mut self, action: i32, text: &str, times: [i32; 3]) {
+        self.send(SET_TITLE, |b| {
+            b.zz32(action);
+            b.str(text);
+            for t in times {
+                b.zz32(t);
+            }
+            b.str(""); // xuid
+            b.str(""); // platform online id
+            b.str(""); // filtered message
+        });
+    }
+
+    fn display_objective(&mut self, slot: &'static str, name: &str) {
+        let display = self.view.objectives.get(name).cloned().unwrap_or_else(|| name.to_string());
+        self.send(SET_DISPLAY_OBJECTIVE, |b| {
+            b.str(slot);
+            b.str(name);
+            b.str(&display);
+            b.str("dummy");
+            b.zz32(1); // descending, like Java's sidebar
+        });
+        let entries: Vec<(String, i64, i32)> = self.view.scores.iter().filter(|((o, _), _)| o == name).map(|((_, h), &(id, v))| (h.clone(), id, v)).collect();
+        self.set_scores(name, &entries);
+    }
+
+    fn set_scores(&mut self, objective: &str, entries: &[(String, i64, i32)]) {
+        if entries.is_empty() {
+            return;
+        }
+        self.send(SET_SCORE, |b| {
+            b.uvar(entries.len() as u32);
+            for (holder, id, value) in entries {
+                b.uvar(3);
+                b.str("changefakeplayer");
+                b.zz64(*id);
+                b.str(objective);
+                b.i32_le(*value);
+                b.str(holder);
+            }
+        });
+    }
+
+    fn remove_scores(&mut self, ids: &[i64]) {
+        if ids.is_empty() {
+            return;
+        }
+        self.send(SET_SCORE, |b| {
+            b.uvar(ids.len() as u32);
+            for id in ids {
+                b.uvar(0);
+                b.str("remove");
+                b.zz64(*id);
+                b.bool(false); // no objective name
+            }
+        });
+    }
+
+    fn is_displayed(&self, objective: &str) -> bool {
+        self.view.slots.values().any(|o| o == objective)
+    }
+
+    /// Takes an objective off the client and puts it back in the slots it still holds.
+    fn redisplay(&mut self, objective: &str) {
+        self.send(REMOVE_OBJECTIVE, |b| b.str(objective));
+        let slots: Vec<&'static str> = self.view.slots.iter().filter(|(_, o)| *o == objective).map(|(s, _)| *s).collect();
+        for s in slots {
+            self.display_objective(s, objective);
+        }
+    }
+
+    fn show_bar(&mut self) {
+        let id = self.id as i64;
+        match self.view.bars.last().cloned() {
+            Some((uuid, bar)) => {
+                self.send(BOSS_EVENT, |b| {
+                    b.zz64(id);
+                    b.u8(0); // show
+                    b.str(&bar.name);
+                    b.str("");
+                    b.f32_le(bar.progress);
+                    b.u8(boss_color(bar.color));
+                    b.u8(bar.style);
+                });
+                self.view.shown_bar = Some(uuid);
+            }
+            None => {
+                if self.view.shown_bar.take().is_some() {
+                    self.send(BOSS_EVENT, |b| {
+                        b.zz64(id);
+                        b.u8(2); // hide
+                        b.str("");
+                        b.str("");
+                        b.f32_le(0.0);
+                        b.u8(0);
+                        b.u8(0);
+                    });
+                }
+            }
+        }
+    }
+
+    pub(super) fn cmd_event(&mut self, ev: &CmdEvent) {
+        match ev {
+            CmdEvent::Title { kind, text } => {
+                let action = match kind {
+                    TitleKind::Title => 2,
+                    TitleKind::Subtitle => 3,
+                    TitleKind::ActionBar => 4,
+                };
+                self.title(action, &text.to_legacy(), [0; 3]);
+            }
+            CmdEvent::TitleTimes { fade_in, stay, fade_out } => self.title(5, "", [*fade_in, *stay, *fade_out]),
+            CmdEvent::ClearTitle { reset } => self.title(if *reset { 1 } else { 0 }, "", [0; 3]),
+            // Java sound ids and categories have no Bedrock names here yet.
+            CmdEvent::Sound { .. } => {}
+            CmdEvent::StopSound { id, .. } => {
+                let name = id.as_deref().map(|s| s.strip_prefix("minecraft:").unwrap_or(s).to_string());
+                self.send(STOP_SOUND, |b| {
+                    b.str(name.as_deref().unwrap_or(""));
+                    b.bool(name.is_none()); // stop all
+                    b.bool(false);
+                });
+            }
+            CmdEvent::PlayerGameMode { id, gamemode, .. } => {
+                if *id != self.id {
+                    let gm = game_type(*gamemode);
+                    self.send(UPDATE_PLAYER_GAME_TYPE, |b| {
+                        b.zz32(gm);
+                        b.zz64(*id as i64);
+                        b.uvar64(0);
+                    });
+                }
+            }
+            // A transfer names a Java server address.
+            CmdEvent::Transfer { .. } => {}
+            CmdEvent::GameRule { rule, value } => {
+                let (name, v) = match rule.as_str() {
+                    "immediate_respawn" => ("doimmediaterespawn", *value != 0),
+                    "reduced_debug_info" => ("showcoordinates", *value == 0),
+                    _ => return,
+                };
+                self.send(GAME_RULES_CHANGED, |b| {
+                    b.uvar(1);
+                    b.str(name);
+                    b.bool(false);
+                    b.uvar(1); // bool
+                    b.bool(v);
+                });
+            }
+            CmdEvent::Difficulty(d) => self.send(SET_DIFFICULTY, |b| b.uvar(*d as u32)),
+            CmdEvent::WorldSpawn { pos, .. } => {
+                self.send(SET_SPAWN_POSITION, |b| {
+                    b.zz32(1); // world spawn
+                    b.zz32(pos[0]);
+                    b.zz32(pos[1]);
+                    b.zz32(pos[2]);
+                    b.zz32(0); // overworld
+                    b.zz32(pos[0]);
+                    b.zz32(pos[1]);
+                    b.zz32(pos[2]);
+                });
+            }
+            CmdEvent::Objective { name, method, display, .. } => {
+                if *method == 1 {
+                    self.view.objectives.remove(name);
+                    self.view.slots.retain(|_, o| o != name);
+                    self.view.scores.retain(|(o, _), _| o != name);
+                    self.send(REMOVE_OBJECTIVE, |b| b.str(name));
+                } else {
+                    let old = self.view.objectives.insert(name.clone(), display.to_legacy());
+                    if old.is_some() && self.is_displayed(name) {
+                        self.redisplay(name);
+                    }
+                }
+            }
+            CmdEvent::DisplayObjective { slot, name } => {
+                let bslot = match slot {
+                    0 => "list",
+                    1 => "sidebar",
+                    2 => "belowname",
+                    _ => return, // Bedrock has no team-coloured sidebars
+                };
+                if let Some(old) = self.view.slots.remove(bslot) {
+                    if old == *name {
+                        self.view.slots.insert(bslot, old);
+                        return;
+                    }
+                    self.redisplay(&old);
+                }
+                if !name.is_empty() {
+                    self.view.slots.insert(bslot, name.clone());
+                    self.display_objective(bslot, name);
+                }
+            }
+            CmdEvent::Score { holder, objective, value, display, .. } => {
+                let key = (objective.clone(), holder.clone());
+                let id = match self.view.scores.get(&key) {
+                    Some(&(id, _)) => id,
+                    None => {
+                        self.view.next_entry += 1;
+                        self.view.next_entry
+                    }
+                };
+                self.view.scores.insert(key, (id, *value));
+                if self.is_displayed(objective) {
+                    let shown = display.as_ref().map_or_else(|| holder.clone(), |d| d.to_legacy());
+                    self.set_scores(objective, &[(shown, id, *value)]);
+                }
+            }
+            CmdEvent::ResetScore { holder, objective } => {
+                let mut ids = Vec::new();
+                self.view.scores.retain(|(o, h), &mut (id, _)| {
+                    let hit = h == holder && objective.as_ref().is_none_or(|ob| ob == o);
+                    if hit {
+                        ids.push(id);
+                    }
+                    !hit
+                });
+                self.remove_scores(&ids);
+            }
+            // Bedrock has no teams; names keep their plain look.
+            CmdEvent::Team { .. } => {}
+            CmdEvent::BossBar { uuid, op } => {
+                match op {
+                    BossOp::Add { name, progress, color, style, .. } => {
+                        self.view.bars.retain(|(u, _)| u != uuid);
+                        self.view.bars.push((*uuid, Bar { name: name.to_legacy(), progress: *progress, color: *color, style: *style }));
+                    }
+                    BossOp::Remove => self.view.bars.retain(|(u, _)| u != uuid),
+                    BossOp::Progress(p) => {
+                        if let Some((_, b)) = self.view.bars.iter_mut().find(|(u, _)| u == uuid) {
+                            b.progress = *p;
+                        }
+                    }
+                    BossOp::Name(n) => {
+                        if let Some((_, b)) = self.view.bars.iter_mut().find(|(u, _)| u == uuid) {
+                            b.name = n.to_legacy();
+                        }
+                    }
+                    BossOp::Style { color, style } => {
+                        if let Some((_, b)) = self.view.bars.iter_mut().find(|(u, _)| u == uuid) {
+                            b.color = *color;
+                            b.style = *style;
+                        }
+                    }
+                    BossOp::Flags(_) => return,
+                }
+                let top = self.view.bars.last().map(|(u, _)| *u);
+                if top == Some(*uuid) || self.view.shown_bar == Some(*uuid) {
+                    self.show_bar();
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lists_commands_by_level() {
+        let p0 = available_commands(0);
+        let p4 = available_commands(4);
+        assert!(p4.len() > p0.len());
+        let has = |p: &[u8], s: &str| p.windows(s.len()).any(|w| w == s.as_bytes());
+        assert!(has(&p0, "trigger") && !has(&p0, "gamerule"));
+        assert!(has(&p4, "gamerule") && has(&p4, "teleport"));
+    }
+}

@@ -76,6 +76,22 @@ pub mod cb {
     pub const UPDATE_MOB_EFFECT: i32 = 136;
     pub const UPDATE_ATTRIBUTES: i32 = 135;
     pub const REMOVE_MOB_EFFECT: i32 = 80;
+    pub const BOSS_EVENT: i32 = 10;
+    pub const CLEAR_TITLES: i32 = 15;
+    pub const COMMAND_SUGGESTIONS: i32 = 16;
+    pub const COMMANDS: i32 = 17;
+    pub const RESET_SCORE: i32 = 81;
+    pub const SET_ACTION_BAR_TEXT: i32 = 90;
+    pub const SET_DISPLAY_OBJECTIVE: i32 = 101;
+    pub const SET_OBJECTIVE: i32 = 109;
+    pub const SET_PLAYER_TEAM: i32 = 112;
+    pub const SET_SCORE: i32 = 113;
+    pub const SET_SUBTITLE_TEXT: i32 = 115;
+    pub const SET_TIME: i32 = 116;
+    pub const SET_TITLE_TEXT: i32 = 117;
+    pub const SET_TITLES_ANIMATION: i32 = 118;
+    pub const STOP_SOUND: i32 = 122;
+    pub const TRANSFER: i32 = 133;
 }
 
 #[allow(dead_code)]
@@ -98,6 +114,8 @@ pub mod sb {
     pub const ACCEPT_TELEPORTATION: i32 = 0;
     pub const ATTACK: i32 = 1;
     pub const CHAT_COMMAND: i32 = 7;
+    pub const CHAT_COMMAND_SIGNED: i32 = 8;
+    pub const COMMAND_SUGGESTION: i32 = 15;
     pub const CHAT: i32 = 9;
     pub const CHUNK_BATCH_RECEIVED: i32 = 11;
     pub const CLIENT_COMMAND: i32 = 12;

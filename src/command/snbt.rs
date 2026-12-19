@@ -456,6 +456,14 @@ pub fn java_float(v: f64, single: bool) -> String {
     if v.is_infinite() {
         return if v > 0.0 { "Infinity".into() } else { "-Infinity".into() };
     }
+    let a = v.abs();
+    if v != 0.0 && !(1e-3..1e7).contains(&a) {
+        // Java switches to "computerized scientific notation": 1.0E7, 1.5E-4.
+        let e = if single { format!("{:e}", v as f32) } else { format!("{v:e}") };
+        let (m, x) = e.split_once('e').unwrap_or((&e, "0"));
+        let m = if m.contains('.') { m.to_string() } else { format!("{m}.0") };
+        return format!("{m}E{x}");
+    }
     let s = if single { format!("{}", v as f32) } else { format!("{v}") };
     if s.contains('.') || s.contains('e') {
         s

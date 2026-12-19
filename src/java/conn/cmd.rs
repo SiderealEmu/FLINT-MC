@@ -1,0 +1,262 @@
+//! Java packets for what commands do: chat feedback, the command tree, tab completion,
+//! titles, sounds, transfers, scoreboards, teams and boss bars.
+
+use super::*;
+use crate::game::command_out::{BossOp, CmdEvent, TitleKind};
+use crate::nbt::Tag;
+use crate::text::Text;
+
+/// Number formats are sent by their registry id (blank 0, styled 1, fixed 2).
+fn put_number_format(b: &mut Vec<u8>, f: &Option<Tag>) {
+    let Some(Tag::Compound(c)) = f else {
+        b.bool(false);
+        return;
+    };
+    b.bool(true);
+    match c.str("type").map(|t| t.strip_prefix("minecraft:").unwrap_or(t)) {
+        Some("fixed") => {
+            b.var(2);
+            let v = c.get("value").cloned().unwrap_or(Tag::String(String::new()));
+            crate::nbt::write_network(&v, b);
+        }
+        Some("styled") => {
+            b.var(1);
+            let mut style = c.clone();
+            style.remove("type");
+            crate::nbt::write_network(&Tag::Compound(style), b);
+        }
+        _ => b.var(0),
+    }
+}
+
+fn put_text(b: &mut Vec<u8>, t: &Text) {
+    t.write_java(b);
+}
+
+impl Play {
+    pub(super) fn system_chat(&mut self, text: &Text, overlay: bool) {
+        self.c.send(cb::SYSTEM_CHAT, |b| {
+            put_text(b, text);
+            b.bool(overlay);
+        });
+    }
+
+    /// The command tree this player may use, and their permission level (entity event
+    /// 24 + level, which the client uses for F3 shortcuts and the game mode switcher).
+    pub(super) fn send_commands(&mut self, level: u8) {
+        let packet = crate::command::tree::tree().java_packet(level);
+        self.c.send(cb::COMMANDS, |b| b.bytes(&packet));
+        self.entity_event(self.id, 24 + level.min(4));
+    }
+
+    pub(super) fn send_suggestions(&mut self, transaction: i32, start: u32, len: u32, list: &[(String, Option<Text>)]) {
+        self.c.send(cb::COMMAND_SUGGESTIONS, |b| {
+            b.var(transaction);
+            b.var(start as i32);
+            b.var(len as i32);
+            b.var(list.len() as i32);
+            for (s, tip) in list {
+                b.str(s);
+                match tip {
+                    Some(t) => {
+                        b.bool(true);
+                        put_text(b, t);
+                    }
+                    None => b.bool(false),
+                }
+            }
+        });
+    }
+
+    pub(super) fn cmd_event(&mut self, ev: &CmdEvent) {
+        match ev {
+            CmdEvent::Title { kind, text } => {
+                let id = match kind {
+                    TitleKind::Title => cb::SET_TITLE_TEXT,
+                    TitleKind::Subtitle => cb::SET_SUBTITLE_TEXT,
+                    TitleKind::ActionBar => cb::SET_ACTION_BAR_TEXT,
+                };
+                self.c.send(id, |b| put_text(b, text));
+            }
+            CmdEvent::TitleTimes { fade_in, stay, fade_out } => {
+                self.c.send(cb::SET_TITLES_ANIMATION, |b| {
+                    b.i32_be(*fade_in);
+                    b.i32_be(*stay);
+                    b.i32_be(*fade_out);
+                });
+            }
+            CmdEvent::ClearTitle { reset } => self.c.send(cb::CLEAR_TITLES, |b| b.bool(*reset)),
+            CmdEvent::Sound { id, category, pos, volume, pitch, seed } => {
+                self.c.send(cb::SOUND, |b| {
+                    b.var(0); // inline sound event
+                    b.str(id);
+                    b.bool(false); // no fixed range
+                    b.var(*category as i32);
+                    b.i32_be((pos[0] * 8.0) as i32);
+                    b.i32_be((pos[1] * 8.0) as i32);
+                    b.i32_be((pos[2] * 8.0) as i32);
+                    b.f32_be(*volume);
+                    b.f32_be(*pitch);
+                    b.i64_be(*seed);
+                });
+            }
+            CmdEvent::StopSound { category, id } => {
+                self.c.send(cb::STOP_SOUND, |b| {
+                    let flags = category.is_some() as u8 | (id.is_some() as u8) << 1;
+                    b.u8(flags);
+                    if let Some(c) = category {
+                        b.var(*c as i32);
+                    }
+                    if let Some(s) = id {
+                        b.str(s);
+                    }
+                });
+            }
+            CmdEvent::PlayerGameMode { uuid, gamemode, .. } => {
+                self.c.send(cb::PLAYER_INFO_UPDATE, |b| {
+                    b.u8(0x04); // update_game_mode
+                    b.var(1);
+                    b.uuid(uuid);
+                    b.var(*gamemode as i32);
+                });
+            }
+            CmdEvent::Transfer { host, port } => {
+                self.c.send(cb::TRANSFER, |b| {
+                    b.str(host);
+                    b.var(*port);
+                });
+            }
+            CmdEvent::GameRule { rule, value } => match rule.as_str() {
+                // Game event 11: 0 shows the respawn screen, 1 respawns at once.
+                "immediate_respawn" => self.c.send(cb::GAME_EVENT, |b| {
+                    b.u8(11);
+                    b.f32_be(*value as f32);
+                }),
+                "limited_crafting" => self.c.send(cb::GAME_EVENT, |b| {
+                    b.u8(12);
+                    b.f32_be(*value as f32);
+                }),
+                "reduced_debug_info" => self.entity_event(self.id, if *value != 0 { 22 } else { 23 }),
+                _ => {}
+            },
+            CmdEvent::Difficulty(d) => {
+                self.difficulty = *d;
+                self.c.send(cb::CHANGE_DIFFICULTY, |b| {
+                    b.u8(*d);
+                    b.bool(false);
+                });
+            }
+            CmdEvent::WorldSpawn { pos, yaw, pitch } => {
+                self.c.send(cb::SET_DEFAULT_SPAWN_POSITION, |b| {
+                    b.str("minecraft:overworld");
+                    b.block_pos(pos[0], pos[1], pos[2]);
+                    b.f32_be(*yaw);
+                    b.f32_be(*pitch);
+                });
+            }
+            CmdEvent::Objective { name, method, display, hearts, format } => {
+                self.c.send(cb::SET_OBJECTIVE, |b| {
+                    b.str(name);
+                    b.u8(*method);
+                    if *method != 1 {
+                        put_text(b, display);
+                        b.var(*hearts as i32);
+                        put_number_format(b, format);
+                    }
+                });
+            }
+            CmdEvent::DisplayObjective { slot, name } => {
+                self.c.send(cb::SET_DISPLAY_OBJECTIVE, |b| {
+                    b.var(*slot as i32);
+                    b.str(name);
+                });
+            }
+            CmdEvent::Score { holder, objective, value, display, format } => {
+                self.c.send(cb::SET_SCORE, |b| {
+                    b.str(holder);
+                    b.str(objective);
+                    b.var(*value);
+                    match display {
+                        Some(d) => {
+                            b.bool(true);
+                            put_text(b, d);
+                        }
+                        None => b.bool(false),
+                    }
+                    put_number_format(b, format);
+                });
+            }
+            CmdEvent::ResetScore { holder, objective } => {
+                self.c.send(cb::RESET_SCORE, |b| {
+                    b.str(holder);
+                    match objective {
+                        Some(o) => {
+                            b.bool(true);
+                            b.str(o);
+                        }
+                        None => b.bool(false),
+                    }
+                });
+            }
+            CmdEvent::Team { name, method, info, members } => {
+                self.c.send(cb::SET_PLAYER_TEAM, |b| {
+                    b.str(name);
+                    b.u8(*method);
+                    if let (0 | 2, Some(i)) = (*method, info) {
+                        put_text(b, &i.display);
+                        put_text(b, &i.prefix);
+                        put_text(b, &i.suffix);
+                        b.var(i.nametag as i32);
+                        b.var(i.collision as i32);
+                        if i.color < 16 {
+                            b.bool(true);
+                            b.var(i.color as i32);
+                        } else {
+                            b.bool(false);
+                        }
+                        b.u8(i.flags);
+                    }
+                    if matches!(*method, 0 | 3 | 4) {
+                        b.var(members.len() as i32);
+                        for m in members {
+                            b.str(m);
+                        }
+                    }
+                });
+            }
+            CmdEvent::BossBar { uuid, op } => {
+                self.c.send(cb::BOSS_EVENT, |b| {
+                    b.uuid(uuid);
+                    match op {
+                        BossOp::Add { name, progress, color, style, flags } => {
+                            b.var(0);
+                            put_text(b, name);
+                            b.f32_be(*progress);
+                            b.var(*color as i32);
+                            b.var(*style as i32);
+                            b.u8(*flags);
+                        }
+                        BossOp::Remove => b.var(1),
+                        BossOp::Progress(p) => {
+                            b.var(2);
+                            b.f32_be(*p);
+                        }
+                        BossOp::Name(n) => {
+                            b.var(3);
+                            put_text(b, n);
+                        }
+                        BossOp::Style { color, style } => {
+                            b.var(4);
+                            b.var(*color as i32);
+                            b.var(*style as i32);
+                        }
+                        BossOp::Flags(f) => {
+                            b.var(5);
+                            b.u8(*f);
+                        }
+                    }
+                });
+            }
+        }
+    }
+}

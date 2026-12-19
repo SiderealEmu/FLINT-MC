@@ -1,0 +1,489 @@
+//! What commands see of entities, and entity selectors matched against them (vanilla
+//! `EntitySelector`). Players, dropped items and experience orbs exist so far; mobs join
+//! through the same few functions when they land.
+
+use super::*;
+use crate::command::selector::{AdvancementCheck, Filter, Order, Target, in_range};
+use crate::nbt::{Compound, Tag};
+
+/// An entity as commands see it.
+#[derive(Clone, Debug)]
+pub(in crate::game::sim) struct Ent {
+    pub id: i32,
+    pub uuid: Uuid,
+    /// Entity type id with namespace.
+    pub ty: &'static str,
+    pub pos: [f64; 3],
+    /// Yaw then pitch.
+    pub rot: [f32; 2],
+    pub width: f64,
+    pub height: f64,
+    pub eye: f64,
+    pub alive: bool,
+}
+
+impl Ent {
+    fn intersects(&self, lo: [f64; 3], hi: [f64; 3]) -> bool {
+        let w = self.width / 2.0;
+        let (a, b) = ([self.pos[0] - w, self.pos[1], self.pos[2] - w], [self.pos[0] + w, self.pos[1] + self.height, self.pos[2] + w]);
+        (0..3).all(|i| b[i] > lo[i] && a[i] < hi[i])
+    }
+    fn dist_sqr(&self, p: [f64; 3]) -> f64 {
+        (0..3).map(|i| (self.pos[i] - p[i]).powi(2)).sum()
+    }
+}
+
+pub(in crate::game::sim) fn uuid_ints(u: Uuid) -> Vec<i32> {
+    let u = u.as_u128();
+    vec![(u >> 96) as i32, (u >> 64) as i32, (u >> 32) as i32, u as i32]
+}
+
+/// A UUID from its four-int NBT form.
+pub(in crate::game::sim) fn ints_uuid(a: &[i32]) -> Option<Uuid> {
+    let [a, b, c, d] = <[i32; 4]>::try_from(a).ok()?;
+    Some(Uuid::from_u128((a as u32 as u128) << 96 | (b as u32 as u128) << 64 | (c as u32 as u128) << 32 | d as u32 as u128))
+}
+
+/// Vanilla `NbtUtils.compareNbt` with partial lists: everything in `expected` is in `actual`.
+pub(in crate::game::sim) fn nbt_matches(expected: &Tag, actual: &Tag) -> bool {
+    match (expected, actual) {
+        (Tag::Compound(e), Tag::Compound(a)) => e.0.iter().all(|(k, v)| a.get(k).is_some_and(|av| nbt_matches(v, av))),
+        (Tag::List(_, e), Tag::List(_, a)) => {
+            if e.is_empty() {
+                a.is_empty()
+            } else {
+                e.iter().all(|ev| a.iter().any(|av| nbt_matches(ev, av)))
+            }
+        }
+        _ => expected == actual,
+    }
+}
+
+/// Whether an entity type is in an entity type tag (data pack `tags/entity_type`).
+fn type_in_tag(tag: &str, ty: &str, depth: u8) -> bool {
+    let path = crate::command::reader::short_id(tag);
+    let Some(j) = crate::data::items::datapack_json(&format!("tags/entity_type/{path}")) else { return false };
+    let Some(values) = j.get("values").and_then(|v| v.as_array()) else { return false };
+    values.iter().any(|v| {
+        let s = v.as_str().or_else(|| v.get("id").and_then(|i| i.as_str())).unwrap_or("");
+        match s.strip_prefix('#') {
+            Some(inner) => depth < 8 && type_in_tag(inner, ty, depth + 1),
+            None => crate::command::reader::short_id(s) == crate::command::reader::short_id(ty),
+        }
+    })
+}
+
+impl Sim {
+    /// One entity by id.
+    pub(in crate::game::sim) fn ent(&self, id: i32) -> Option<Ent> {
+        if let Some(p) = self.players.get(&id) {
+            let crouch = false;
+            return Some(Ent {
+                id,
+                uuid: p.snap.uuid,
+                ty: "minecraft:player",
+                pos: [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z],
+                rot: [p.snap.pos.yaw, p.snap.pos.pitch],
+                width: 0.6,
+                height: if crouch { 1.5 } else { 1.8 },
+                eye: if crouch { 1.27 } else { 1.62 },
+                alive: !p.dead,
+            });
+        }
+        let e = self.entities.get(&id)?;
+        let (ty, size) = match e.body {
+            Body::Item { .. } => ("minecraft:item", ITEM_SIZE),
+            Body::Xp { .. } => ("minecraft:experience_orb", ORB_SIZE),
+        };
+        Some(Ent { id, uuid: e.uuid, ty, pos: e.pos, rot: [0.0, 0.0], width: size, height: size, eye: size * 0.85, alive: true })
+    }
+
+    /// Every entity: players (in joining order), then the rest.
+    pub(in crate::game::sim) fn all_ents(&self) -> Vec<Ent> {
+        let mut pids: Vec<i32> = self.players.keys().copied().collect();
+        pids.sort_unstable();
+        let mut eids: Vec<i32> = self.entities.keys().copied().collect();
+        eids.sort_unstable();
+        pids.into_iter().chain(eids).filter_map(|id| self.ent(id)).collect()
+    }
+
+    pub(in crate::game::sim) fn is_player(&self, id: i32) -> bool {
+        self.players.contains_key(&id)
+    }
+
+    /// The player with this name (any case), if online.
+    pub(in crate::game::sim) fn player_by_name(&self, name: &str) -> Option<i32> {
+        self.players.values().find(|p| p.snap.name.eq_ignore_ascii_case(name)).map(|p| p.snap.id)
+    }
+
+    /// An entity's plain name (vanilla `getName().getString()`).
+    pub(in crate::game::sim) fn ent_plain_name(&self, id: i32) -> String {
+        if let Some(p) = self.players.get(&id) {
+            return p.snap.name.to_string();
+        }
+        self.ent_name(id).to_plain()
+    }
+
+    /// An entity's name (vanilla `getName()`).
+    fn ent_name(&self, id: i32) -> Text {
+        if let Some(p) = self.players.get(&id) {
+            return Text::plain(p.snap.name.to_string());
+        }
+        match self.entities.get(&id).map(|e| &e.body) {
+            Some(Body::Item { stack, .. }) => item_name(stack),
+            Some(Body::Xp { .. }) => Text::key("entity.minecraft.experience_orb"),
+            None => Text::empty(),
+        }
+    }
+
+    /// An entity's display name (vanilla `getDisplayName()`): team colours, hover, and for
+    /// players a click that starts a private message.
+    pub(in crate::game::sim) fn display_name(&self, id: i32) -> Text {
+        let Some(e) = self.ent(id) else { return Text::empty() };
+        let name = self.ent_name(id);
+        let name = self.team_decorate(id, name);
+        let mut hover = Compound::new();
+        hover.insert("action", Tag::String("show_entity".into()));
+        hover.insert("id", Tag::String(e.ty.into()));
+        hover.insert("uuid", Tag::IntArray(uuid_ints(e.uuid)));
+        hover.insert("name", self.ent_name(id).0);
+        let mut c = name.into_compound();
+        c.insert("hover_event", Tag::Compound(hover));
+        let mut t = Text(Tag::Compound(c));
+        if let Some(p) = self.players.get(&id) {
+            t = t.suggest(&format!("/tell {} ", p.snap.name)).insertion(&p.snap.name);
+        } else {
+            t = t.insertion(&e.uuid.to_string());
+        }
+        t
+    }
+
+    /// Scoreboard tags (`/tag`, `Tags` in saves).
+    pub(in crate::game::sim) fn ent_tags(&self, id: i32) -> Vec<String> {
+        let list = match self.players.get(&id) {
+            Some(p) => p.extra.get("Tags"),
+            None => None,
+        };
+        match list {
+            Some(Tag::List(_, v)) => v.iter().filter_map(|t| if let Tag::String(s) = t { Some(s.clone()) } else { None }).collect(),
+            _ => self.cmd.entity_tags.get(&id).cloned().unwrap_or_default(),
+        }
+    }
+
+    pub(in crate::game::sim) fn set_ent_tags(&mut self, id: i32, tags: Vec<String>) {
+        if let Some(p) = self.players.get_mut(&id) {
+            if tags.is_empty() {
+                p.extra.remove("Tags");
+            } else {
+                p.extra.insert("Tags", Tag::List(8, tags.into_iter().map(Tag::String).collect()));
+            }
+        } else if tags.is_empty() {
+            self.cmd.entity_tags.remove(&id);
+        } else {
+            self.cmd.entity_tags.insert(id, tags);
+        }
+    }
+
+    /// An entity's saved data (what `/data get entity` and `nbt=` see).
+    pub(in crate::game::sim) fn ent_nbt(&self, id: i32) -> Option<Compound> {
+        if let Some(p) = self.players.get(&id) {
+            return Some(p.to_nbt());
+        }
+        let e = self.entities.get(&id)?;
+        let mut c = Compound::new();
+        let ent = self.ent(id)?;
+        c.insert("id", Tag::String(ent.ty.into()));
+        c.insert("Pos", Tag::List(6, e.pos.iter().map(|&v| Tag::Double(v)).collect()));
+        c.insert("Motion", Tag::List(6, e.vel.iter().map(|&v| Tag::Double(v)).collect()));
+        c.insert("Rotation", Tag::List(5, vec![Tag::Float(0.0), Tag::Float(0.0)]));
+        c.insert("OnGround", Tag::Byte(e.on_ground as i8));
+        c.insert("UUID", Tag::IntArray(uuid_ints(e.uuid)));
+        c.insert("Air", Tag::Short(300));
+        c.insert("Fire", Tag::Short(0));
+        c.insert("fall_distance", Tag::Double(0.0));
+        c.insert("Invulnerable", Tag::Byte(0));
+        c.insert("PortalCooldown", Tag::Int(0));
+        match &e.body {
+            Body::Item { stack, pickup_delay } => {
+                c.insert("Age", Tag::Short(e.age.min(i16::MAX as u32) as i16));
+                c.insert("Health", Tag::Short(5));
+                c.insert("PickupDelay", Tag::Short(*pickup_delay as i16));
+                c.insert("Item", Tag::Compound(stack.to_nbt()));
+            }
+            Body::Xp { value, count } => {
+                c.insert("Age", Tag::Short(e.age.min(i16::MAX as u32) as i16));
+                c.insert("Health", Tag::Short(5));
+                c.insert("Value", Tag::Short(*value as i16));
+                c.insert("Count", Tag::Int(*count as i32));
+            }
+        }
+        let tags = self.ent_tags(id);
+        if !tags.is_empty() {
+            c.insert("Tags", Tag::List(8, tags.into_iter().map(Tag::String).collect()));
+        }
+        Some(c)
+    }
+
+    /// Entities a selector matches for this source (vanilla `findEntities`), sorted and
+    /// limited. Never fails for finding nothing.
+    pub(in crate::game::sim) fn select(&self, sel: &Selector, src: &Source) -> CResult<Vec<i32>> {
+        match &sel.target {
+            Target::Name(name) => return Ok(self.player_by_name(name).into_iter().collect()),
+            Target::Uuid(u) => {
+                let hit = self.all_ents().into_iter().find(|e| e.uuid == *u).filter(|e| sel.include_entities || e.ty == "minecraft:player");
+                return Ok(hit.map(|e| e.id).into_iter().collect());
+            }
+            Target::Selector(_) => {}
+        }
+        let mut pos = src.pos;
+        for i in 0..3 {
+            if let Some(v) = sel.pos[i] {
+                pos[i] = v;
+            }
+        }
+        let aabb = if sel.delta.iter().any(|d| d.is_some()) {
+            let mut lo = [0.0; 3];
+            let mut hi = [0.0; 3];
+            for i in 0..3 {
+                let d = sel.delta[i].unwrap_or(0.0);
+                lo[i] = pos[i] + d.min(0.0);
+                hi[i] = pos[i] + d.max(0.0) + 1.0;
+            }
+            Some((lo, hi))
+        } else {
+            None
+        };
+        if sel.current {
+            let Some(id) = src.entity else { return Ok(Vec::new()) };
+            let Some(e) = self.ent(id) else { return Ok(Vec::new()) };
+            if !sel.include_entities && e.ty != "minecraft:player" {
+                return Ok(Vec::new());
+            }
+            return Ok(if self.sel_matches(sel, &e, pos, aabb) { vec![id] } else { Vec::new() });
+        }
+        let mut hits: Vec<Ent> = self.all_ents().into_iter().filter(|e| (sel.include_entities || e.ty == "minecraft:player") && self.sel_matches(sel, e, pos, aabb)).collect();
+        match sel.order {
+            Order::Arbitrary => {}
+            Order::Nearest => hits.sort_by(|a, b| a.dist_sqr(pos).total_cmp(&b.dist_sqr(pos))),
+            Order::Furthest => hits.sort_by(|a, b| b.dist_sqr(pos).total_cmp(&a.dist_sqr(pos))),
+            Order::Random => {
+                for i in (1..hits.len()).rev() {
+                    let j = fastrand::usize(..=i);
+                    hits.swap(i, j);
+                }
+            }
+        }
+        hits.truncate(sel.max);
+        Ok(hits.into_iter().map(|e| e.id).collect())
+    }
+
+    fn sel_matches(&self, sel: &Selector, e: &Ent, pos: [f64; 3], aabb: Option<([f64; 3], [f64; 3])>) -> bool {
+        if sel.alive_only && !e.alive {
+            return false;
+        }
+        if let Some(ty) = &sel.only_type {
+            if crate::command::reader::short_id(ty) != crate::command::reader::short_id(e.ty) {
+                return false;
+            }
+        }
+        if let Some((lo, hi)) = aabb {
+            if !e.intersects(lo, hi) {
+                return false;
+            }
+        }
+        if let Some((lo, hi)) = &sel.distance {
+            let d = e.dist_sqr(pos);
+            if lo.is_some_and(|l| d < l * l) || hi.is_some_and(|h| d > h * h) {
+                return false;
+            }
+        }
+        let player = self.players.get(&e.id);
+        if let Some(range) = &sel.level {
+            match player {
+                Some(p) if in_range(range, p.xp_level as i64) => {}
+                _ => return false,
+            }
+        }
+        if let Some((lo, hi)) = &sel.rot_x {
+            if !wrapped_in(*lo, *hi, wrap_degrees(e.rot[1])) {
+                return false;
+            }
+        }
+        if let Some((lo, hi)) = &sel.rot_y {
+            if !wrapped_in(*lo, *hi, wrap_degrees(e.rot[0])) {
+                return false;
+            }
+        }
+        for f in &sel.filters {
+            let ok = match f {
+                Filter::Name(n, inv) => (self.ent_plain_name(e.id) == *n) != *inv,
+                Filter::Gamemode(g, inv) => match player {
+                    Some(p) => (p.gamemode == *g) != *inv,
+                    None => false,
+                },
+                Filter::Team(team, inv) => {
+                    let t = self.team_of(e.id);
+                    let hit = if team.is_empty() { t.is_none() } else { t.as_deref() == Some(team.as_str()) };
+                    hit != *inv
+                }
+                Filter::Type(ty, inv) => (crate::command::reader::short_id(ty) == crate::command::reader::short_id(e.ty)) != *inv,
+                Filter::TypeTag(tag, inv) => type_in_tag(tag, e.ty, 0) != *inv,
+                Filter::Tag(tag, inv) => {
+                    let tags = self.ent_tags(e.id);
+                    let hit = if tag.is_empty() { tags.is_empty() } else { tags.iter().any(|t| t == tag) };
+                    hit != *inv
+                }
+                Filter::Nbt(c, inv) => {
+                    let actual = self.ent_nbt(e.id).map(|mut n| {
+                        if let Some(p) = player {
+                            // Players also show their held item (vanilla adds SelectedItem).
+                            let held = p.inv.held();
+                            if !held.is_empty() {
+                                n.insert("SelectedItem", Tag::Compound(held.to_nbt()));
+                            }
+                        }
+                        Tag::Compound(n)
+                    });
+                    actual.is_some_and(|a| nbt_matches(&Tag::Compound(c.clone()), &a)) != *inv
+                }
+                Filter::Scores(list) => {
+                    let holder = self.score_name(e.id);
+                    list.iter().all(|(obj, range)| self.score_of(&holder, obj).is_some_and(|v| in_range(range, v as i64)))
+                }
+                Filter::Advancements(list) => {
+                    player.is_some()
+                        && list.iter().all(|(_, check)| match check {
+                            AdvancementCheck::Done(d) => !*d,
+                            AdvancementCheck::Criteria(c) => c.iter().all(|(_, d)| !*d),
+                        })
+                }
+                Filter::Predicate(_, inv) => *inv,
+            };
+            if !ok {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// The name an entity has on the scoreboard (player name or UUID).
+    pub(in crate::game::sim) fn score_name(&self, id: i32) -> String {
+        match self.players.get(&id) {
+            Some(p) => p.snap.name.to_string(),
+            None => self.ent(id).map(|e| e.uuid.to_string()).unwrap_or_default(),
+        }
+    }
+
+    // ---------- argument helpers (vanilla EntityArgument getters) ----------
+
+    /// `getEntities`: at least one entity.
+    pub(in crate::game::sim) fn arg_entities(&self, a: &Args, name: &str, src: &Source) -> CResult<Vec<i32>> {
+        let sel = a.sel(name).ok_or_else(|| CmdError::key("argument.entity.notfound.entity"))?;
+        let list = self.select(sel, src)?;
+        if list.is_empty() {
+            return Err(CmdError::key("argument.entity.notfound.entity"));
+        }
+        Ok(list)
+    }
+
+    /// `getOptionalEntities`: maybe none.
+    pub(in crate::game::sim) fn arg_entities_opt(&self, a: &Args, name: &str, src: &Source) -> CResult<Vec<i32>> {
+        let sel = a.sel(name).ok_or_else(|| CmdError::key("argument.entity.notfound.entity"))?;
+        self.select(sel, src)
+    }
+
+    /// `getEntity`: exactly one.
+    pub(in crate::game::sim) fn arg_entity(&self, a: &Args, name: &str, src: &Source) -> CResult<i32> {
+        let list = self.arg_entities(a, name, src)?;
+        if list.len() > 1 {
+            return Err(CmdError::key("argument.entity.toomany"));
+        }
+        Ok(list[0])
+    }
+
+    /// `getPlayers`: at least one player.
+    /// `getOptionalPlayers`: the players a selector matches, possibly none.
+    pub(in crate::game::sim) fn arg_players_opt(&self, a: &Args, name: &str, src: &Source) -> CResult<Vec<i32>> {
+        let sel = a.sel(name).ok_or_else(|| CmdError::key("argument.entity.notfound.player"))?;
+        Ok(self.select(sel, src)?.into_iter().filter(|id| self.is_player(*id)).collect())
+    }
+
+    pub(in crate::game::sim) fn arg_players(&self, a: &Args, name: &str, src: &Source) -> CResult<Vec<i32>> {
+        let sel = a.sel(name).ok_or_else(|| CmdError::key("argument.entity.notfound.player"))?;
+        let list: Vec<i32> = self.select(sel, src)?.into_iter().filter(|id| self.is_player(*id)).collect();
+        if list.is_empty() {
+            return Err(CmdError::key("argument.entity.notfound.player"));
+        }
+        Ok(list)
+    }
+
+    /// `getPlayer`: exactly one player.
+    pub(in crate::game::sim) fn arg_player(&self, a: &Args, name: &str, src: &Source) -> CResult<i32> {
+        let list = self.arg_players(a, name, src)?;
+        if list.len() > 1 {
+            return Err(CmdError::key("argument.player.toomany"));
+        }
+        Ok(list[0])
+    }
+
+    /// Game profiles (`GameProfileArgument`): online players by selector or name, else the
+    /// name from the user cache (or its offline UUID in offline mode).
+    pub(in crate::game::sim) fn arg_profiles(&self, a: &Args, name: &str, src: &Source) -> CResult<Vec<(Uuid, String)>> {
+        let sel = a.sel(name).ok_or_else(|| CmdError::key("argument.player.unknown"))?;
+        if let Target::Name(n) = &sel.target {
+            if let Some(id) = self.player_by_name(n) {
+                let p = &self.players[&id];
+                return Ok(vec![(p.snap.uuid, p.snap.name.to_string())]);
+            }
+            if let Some((u, real)) = self.cmd.admin.cached_profile(n) {
+                return Ok(vec![(u, real)]);
+            }
+            if !self.cmd.admin.settings.online_mode {
+                return Ok(vec![(admin::offline_uuid(n), n.clone())]);
+            }
+            return Err(CmdError::key("argument.player.unknown"));
+        }
+        let list: Vec<(Uuid, String)> = self.select(sel, src)?.into_iter().filter_map(|id| self.players.get(&id)).map(|p| (p.snap.uuid, p.snap.name.to_string())).collect();
+        if list.is_empty() {
+            return Err(CmdError::key("argument.player.unknown"));
+        }
+        Ok(list)
+    }
+
+    /// `getPosition`-style entity position.
+    pub(in crate::game::sim) fn ent_pos(&self, id: i32) -> Option<[f64; 3]> {
+        self.ent(id).map(|e| e.pos)
+    }
+}
+
+/// Vanilla `WrappedMinMaxBounds.matches`: a min above the max wraps around.
+fn wrapped_in(lo: Option<f32>, hi: Option<f32>, v: f32) -> bool {
+    match (lo, hi) {
+        (Some(l), Some(h)) if l > h => v >= l || v <= h,
+        _ => lo.is_none_or(|l| v >= l) && hi.is_none_or(|h| v <= h),
+    }
+}
+
+/// An item stack's name (custom name, else the item's translated name).
+pub(in crate::game::sim) fn item_name(stack: &ItemStack) -> Text {
+    if let Some(c) = &stack.components {
+        if let Some(n) = c.get("minecraft:custom_name") {
+            return Text(n.clone());
+        }
+        if let Some(n) = c.get("minecraft:item_name") {
+            return Text(n.clone());
+        }
+    }
+    Text::key(&item_key(stack.id))
+}
+
+/// The translation key of an item (`block.minecraft.stone` or `item.minecraft.diamond`).
+pub(in crate::game::sim) fn item_key(id: u16) -> String {
+    let name = crate::data::items::item(id).name;
+    let block = format!("block.minecraft.{name}");
+    if crate::text::lang().contains_key(&block) && !crate::text::lang().contains_key(&format!("item.minecraft.{name}")) {
+        block
+    } else {
+        format!("item.minecraft.{name}")
+    }
+}
