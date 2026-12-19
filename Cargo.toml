@@ -23,6 +23,16 @@ toml = { version = "0.8", default-features = false, features = ["parse"] }
 base64 = "0.22"
 fastrand = "2"
 log = { version = "0.4", features = ["std"] }
+# Online mode: Java (RSA + AES-CFB8, Mojang session server) and Bedrock (ECDH P-384, AES-256)
+aes = "0.8"
+rsa = { version = "0.9", default-features = false, features = ["std"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+sha1 = "0.10"
+sha2 = { version = "0.10", features = ["oid"] }
+p384 = { version = "0.13", default-features = false, features = ["std", "ecdh", "ecdsa", "pkcs8"] }
+ctr = "0.9"
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
 [profile.release]
 opt-level = 3

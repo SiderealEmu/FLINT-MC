@@ -22,13 +22,17 @@ const CHUNKS_PER_BATCH: usize = 32;
 
 /// Data shared by all Bedrock connections, built once.
 pub struct Shared {
+    /// Xbox Live token signing keys (online mode only).
+    pub oidc: Option<Arc<super::auth::OidcKeys>>,
+    /// Test hook: encrypt in offline mode too (FLINT_TEST_BEDROCK_ENCRYPTION=1).
+    encrypt_offline: bool,
     /// Pre-built compressed batches sent to every client during spawn.
     item_registry: Vec<u8>,
     biomes: Vec<u8>,
 }
 
 impl Shared {
-    pub fn new(_cfg: &Config) -> Self {
+    pub fn new(cfg: &Config) -> Self {
         let mut item_registry = Vec::with_capacity(data::BEDROCK_ITEM_REGISTRY.len() + 8);
         item_registry.uvar(ITEM_REGISTRY);
         item_registry.extend_from_slice(data::BEDROCK_ITEM_REGISTRY);
@@ -51,7 +55,9 @@ impl Shared {
         biomes.str("plains");
 
         let mut d = Deflater::new(9);
-        Self { item_registry: compress_one(&mut d, &item_registry), biomes: compress_one(&mut d, &biomes) }
+        let oidc = cfg.online_mode.then(|| Arc::new(super::auth::OidcKeys::new(super::VERSION_NAME)));
+        let encrypt_offline = std::env::var("FLINT_TEST_BEDROCK_ENCRYPTION").is_ok_and(|v| v == "1");
+        Self { oidc, encrypt_offline, item_registry: compress_one(&mut d, &item_registry), biomes: compress_one(&mut d, &biomes) }
     }
 }
 
@@ -76,6 +82,10 @@ fn derr(e: DecodeError) -> io::Error {
 enum Stage {
     NetworkSettings,
     Login,
+    /// Identity being checked.
+    Verifying,
+    /// Waiting for ClientToServerHandshake (encryption on).
+    Handshake,
     Packs,
     Spawning,
     Playing,
@@ -89,6 +99,10 @@ struct Conn {
     shared: Arc<Shared>,
     stage: Stage,
     compression: bool,
+    /// Encryption (online mode): outgoing and incoming stream ciphers.
+    seal: Option<super::auth::BatchCipher>,
+    open: Option<super::auth::BatchCipher>,
+    pending_login: Option<Vec<u8>>,
     level: u32,
     /// Packets (length-prefixed) waiting for the next batch.
     batch: Vec<u8>,
@@ -118,6 +132,9 @@ pub async fn run(sock: Arc<UdpSocket>, mut rx: mpsc::Receiver<Vec<u8>>, rak: Ses
         shared,
         stage: Stage::NetworkSettings,
         compression: false,
+        seal: None,
+        open: None,
+        pending_login: None,
         level,
         batch: Vec::new(),
         id: 0,
@@ -158,11 +175,19 @@ impl Conn {
                         self.rak.receive(&d, &mut msgs).map_err(derr)?;
                     }
                     for m in std::mem::take(&mut msgs) {
-                        self.game_batch(&m)?;
+                        self.game_batch(m)?;
+                        if let Some(req) = self.pending_login.take() {
+                            if let Err(reason) = self.login(req).await {
+                                log::info!("Bedrock login from {} refused: {reason}", self.rak.peer);
+                                self.flush_batch();
+                                self.flush_net().await?;
+                                return Ok(());
+                            }
+                        }
                         if self.want_join {
                             self.want_join = false;
                             let (tx, rx) = mpsc::unbounded_channel();
-                            let res = self.game.join(self.uuid, self.name.clone(), Edition::Bedrock, tx).await;
+                            let res = self.game.join(self.uuid, self.name.clone(), Edition::Bedrock, Vec::new().into(), tx).await;
                             if let Err(reason) = self.start_game(res, rx) {
                                 self.flush_batch();
                                 self.flush_net().await?;
@@ -204,9 +229,13 @@ impl Conn {
 
     // ---------- batches ----------
 
-    fn game_batch(&mut self, m: &[u8]) -> io::Result<()> {
+    fn game_batch(&mut self, mut m: Vec<u8>) -> io::Result<()> {
         // m[0] == 0xFE
-        let body = &m[1..];
+        let mut end = m.len();
+        if let Some(c) = &mut self.open {
+            end = 1 + c.open(&mut m[1..]).ok_or(err("bad batch checksum"))?;
+        }
+        let body = &m[1..end];
         let plain: Vec<u8>;
         let data: &[u8] = if self.compression {
             let (&alg, rest) = body.split_first().ok_or(err("empty batch"))?;
@@ -271,12 +300,92 @@ impl Conn {
             out.extend_from_slice(&self.batch);
         }
         self.batch.clear();
-        self.rak.send(out);
+        self.send_sealed(out);
     }
 
     fn send_raw_batch(&mut self, b: Vec<u8>) {
         self.flush_batch();
+        self.send_sealed(b);
+    }
+
+    /// Hand a finished 0xFE batch to RakNet, encrypting it first in online mode.
+    fn send_sealed(&mut self, mut b: Vec<u8>) {
+        if let Some(c) = &mut self.seal {
+            c.seal(&mut b);
+        }
         self.rak.send(b);
+    }
+
+    fn disconnect_msg(&mut self, msg: &str) {
+        self.send(DISCONNECT, |b| {
+            b.zz32(0);
+            b.uvar(0);
+            b.str(msg);
+            b.str("");
+        });
+    }
+
+    /// Verify the player's identity; in online mode, start encryption.
+    async fn login(&mut self, req: Vec<u8>) -> Result<(), String> {
+        let id = match &self.shared.oidc {
+            Some(keys) => {
+                let (keys, kid) = (keys.clone(), super::auth::token_kid(&req));
+                let req2 = req.clone();
+                let r = tokio::task::spawn_blocking(move || {
+                    if kid.is_some() {
+                        keys.ensure(kid.as_deref());
+                    }
+                    super::auth::verify_login(&req2, Some(&keys))
+                })
+                .await
+                .map_err(|_| "auth task failed".to_string())?;
+                match r {
+                    Ok(id) if id.authenticated => id,
+                    Ok(_) => {
+                        self.disconnect_msg("disconnectionScreen.notAuthenticated");
+                        return Err("not signed in to Xbox Live".into());
+                    }
+                    Err(e) => {
+                        self.disconnect_msg("disconnectionScreen.notAuthenticated");
+                        return Err(e);
+                    }
+                }
+            }
+            None => super::auth::verify_login(&req, None).map_err(|e| {
+                self.disconnect_msg("disconnectionScreen.invalidName");
+                e
+            })?,
+        };
+        if id.authenticated {
+            log::info!("{} signed in with Xbox Live (XUID {})", id.name, id.xuid);
+        }
+        self.name = id.name.clone().into();
+        self.uuid = id.uuid;
+        if self.shared.oidc.is_some() || self.shared.encrypt_offline {
+            let (jwt, key) = super::auth::server_handshake(&id.key);
+            self.send(SERVER_TO_CLIENT_HANDSHAKE, |b| b.str(&jwt));
+            self.flush_batch();
+            self.seal = Some(super::auth::BatchCipher::new(&key));
+            self.open = Some(super::auth::BatchCipher::new(&key));
+            self.stage = Stage::Handshake;
+        } else {
+            self.login_success();
+        }
+        Ok(())
+    }
+
+    fn login_success(&mut self) {
+        self.send(PLAY_STATUS, |b| b.i32_be(PLAY_STATUS_LOGIN_SUCCESS));
+        self.send(RESOURCE_PACKS_INFO, |b| {
+            b.bool(false); // required
+            b.bool(false); // addons
+            b.bool(false); // scripts
+            b.bool(false); // force disable vibrant visuals
+            b.bytes(&[0; 16]); // world template uuid
+            b.str(""); // world template version
+            b.u16_le(0); // texture packs
+        });
+        self.stage = Stage::Packs;
     }
 
     // ---------- packets ----------
@@ -307,23 +416,11 @@ impl Conn {
             (Stage::Login, LOGIN) => {
                 let _proto = r.i32_be().map_err(derr)?;
                 let req_len = r.uvar().map_err(derr)? as usize;
-                let req = r.take(req_len).map_err(derr)?;
-                let (name, uuid) = parse_login(req).ok_or(err("bad login"))?;
-                self.name = name.into();
-                self.uuid = uuid;
-                // Offline mode, no encryption: straight to LoginSuccess.
-                self.send(PLAY_STATUS, |b| b.i32_be(PLAY_STATUS_LOGIN_SUCCESS));
-                self.send(RESOURCE_PACKS_INFO, |b| {
-                    b.bool(false); // required
-                    b.bool(false); // addons
-                    b.bool(false); // scripts
-                    b.bool(false); // force disable vibrant visuals
-                    b.bytes(&[0; 16]); // world template uuid
-                    b.str(""); // world template version
-                    b.u16_le(0); // texture packs
-                });
-                self.stage = Stage::Packs;
+                // Verified (possibly over the network) once this batch is done.
+                self.pending_login = Some(r.take(req_len).map_err(derr)?.to_vec());
+                self.stage = Stage::Verifying;
             }
+            (Stage::Handshake, CLIENT_TO_SERVER_HANDSHAKE) => self.login_success(),
             (Stage::Packs, RESOURCE_PACK_CLIENT_RESPONSE) => {
                 let status = r.uvar().map_err(derr)?;
                 match status {
@@ -729,7 +826,7 @@ impl Conn {
                 self.loaded.insert(*p);
             }
             out.extend_from_slice(&FINAL_BLOCK);
-            self.rak.send(out);
+            self.send_sealed(out);
         }
     }
 
@@ -756,7 +853,7 @@ impl Conn {
     }
 
     fn event(&mut self, ev: &Event) {
-        if self.stage == Stage::Login || self.stage == Stage::Packs {
+        if matches!(self.stage, Stage::Login | Stage::Verifying | Stage::Handshake | Stage::Packs) {
             return;
         }
         match ev {
@@ -793,72 +890,3 @@ fn read_item_block(r: &mut Reader) -> DResult<Option<u32>> {
     Ok(if id != 0 && block != 0 { Some(block) } else { None })
 }
 
-/// Extract (display name, identity uuid) from a Bedrock login request without
-/// verifying signatures (offline mode).
-fn parse_login(req: &[u8]) -> Option<(String, Uuid)> {
-    let mut r = Reader::new(req);
-    let chain_len = r.i32_le().ok()? as usize;
-    let chain = r.take(chain_len).ok()?;
-    let raw_len = r.i32_le().ok()? as usize;
-    let raw = r.take(raw_len).ok()?;
-    let outer: serde_json::Value = serde_json::from_slice(chain).ok()?;
-    let mut jwts: Vec<String> = Vec::new();
-    if let Some(tok) = outer.get("Token").and_then(|t| t.as_str()) {
-        if !tok.is_empty() {
-            jwts.push(tok.to_string());
-        }
-    }
-    let cert: Option<serde_json::Value> = match outer.get("Certificate") {
-        Some(serde_json::Value::String(s)) => serde_json::from_str(s).ok(),
-        _ => Some(outer.clone()),
-    };
-    if let Some(chain) = cert.as_ref().and_then(|c| c.get("chain")).and_then(|c| c.as_array()) {
-        for j in chain {
-            if let Some(s) = j.as_str() {
-                jwts.push(s.to_string());
-            }
-        }
-    }
-    let mut name = None;
-    let mut ident = None;
-    for j in &jwts {
-        let Some(claims) = jwt_claims(j) else { continue };
-        if let Some(n) = claims.get("xname").and_then(|v| v.as_str()) {
-            name.get_or_insert(n.to_string());
-        }
-        if let Some(u) = claims.get("leguuid").and_then(|v| v.as_str()) {
-            ident.get_or_insert(u.to_string());
-        }
-        if let Some(extra) = claims.get("extraData") {
-            if let Some(n) = extra.get("displayName").and_then(|v| v.as_str()) {
-                name.get_or_insert(n.to_string());
-            }
-            if let Some(u) = extra.get("identity").and_then(|v| v.as_str()) {
-                ident.get_or_insert(u.to_string());
-            }
-        }
-    }
-    if name.is_none() {
-        if let Some(claims) = jwt_claims(std::str::from_utf8(raw).ok()?) {
-            if let Some(n) = claims.get("ThirdPartyName").and_then(|v| v.as_str()) {
-                name = Some(n.to_string());
-            }
-        }
-    }
-    let name: String = name?.chars().filter(|c| !c.is_control()).take(32).collect();
-    if name.is_empty() {
-        return None;
-    }
-    let uuid = ident.and_then(|u| Uuid::parse_str(&u).ok()).unwrap_or_else(|| Uuid::new_v3(&Uuid::NAMESPACE_OID, name.as_bytes()));
-    Some((name, uuid))
-}
-
-fn jwt_claims(jwt: &str) -> Option<serde_json::Value> {
-    use base64::Engine;
-    let payload = jwt.split('.').nth(1)?;
-    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(payload.trim_end_matches('='))
-        .or_else(|_| base64::engine::general_purpose::STANDARD.decode(payload))
-        .ok()?;
-    serde_json::from_slice(&bytes).ok()
-}

@@ -32,11 +32,13 @@ jobs:
       - name: Build bench bot
         run: cargo build --release
         working-directory: tools/bench
-      - name: Smoke test (server starts and answers a status ping)
+      - name: Smoke test (server starts, 3 bots join and receive chunks)
         shell: bash
         run: |
           mkdir smoke && cd smoke
-          ../target/release/${{ matrix.bin }} > flint.log 2>&1 &
+          # Test bots are not Mojang accounts, so the smoke test runs in offline mode.
+          printf 'online_mode = false\n' > flint.toml
+          ../target/release/${{ matrix.bin }} flint.toml > flint.log 2>&1 &
           for i in $(seq 1 50); do grep -q "Flint ready" flint.log && break; sleep 0.2; done
           cat flint.log
           ../tools/bench/target/release/flint-bench 127.0.0.1:25565 3 3 walk 50 | tee result.json

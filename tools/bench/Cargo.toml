@@ -10,6 +10,9 @@ description = "Headless Java Edition bot swarm used to load-test Flint and other
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "macros", "io-util", "sync"] }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 fastrand = "2"
+aes = "0.8"
+rsa = { version = "0.9", default-features = false, features = ["std"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
 
 [profile.release]
 opt-level = 3

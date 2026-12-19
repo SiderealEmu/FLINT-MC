@@ -37,6 +37,11 @@ three servers used offline mode, a flat world and view distance 10. The raw resu
 in a single run, so treat small differences as noise. The gaps of 20 to 30 times are not
 noise.
 
+All servers in the table ran in offline mode (no encryption), so the comparison is fair.
+With online mode on, Flint used 27 % CPU for the same 100 players: Java's AES-CFB8 cipher has
+to process one byte at a time (about 22 ns per byte here). Vanilla and Paper pay the same
+cost per byte on top of their numbers above.
+
 **Real terrain.** On a copy of a normal vanilla-generated world (hills, caves, rivers),
 Flint served 100 walking bots with 9.2 % CPU and 145 MB, and 50 exploring bots with 8.3 %
 CPU and 195 MB peak (chunks load from disk on demand and unload when nobody is near).
@@ -72,25 +77,29 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
 ## What works
 
 - Both editions in one world, seeing each other's block changes and chat.
-- Java: status ping, offline login, the configuration phase with vanilla registries and
+- Java: status ping, online and offline login, the configuration phase with vanilla registries and
   tags, chunk streaming and unloading, movement, other players (tab list, spawning,
   movement, arm swing), chat, `/list` and `/flint`, block breaking and placing.
 - Bedrock: LAN/server-list ping, RakNet (reliability, ordering, splitting, ACK/NACK,
-  resends), offline login, resource-pack handshake, StartGame, item registry, chunk
+  resends), online and offline login, resource-pack handshake, StartGame, item registry, chunk
   streaming, movement, chat, commands, block breaking (server-authoritative) and placing.
 - Block states are translated between editions (37,840 Java states mapped to Bedrock).
 - Real worlds: Flint opens Java worlds saved by vanilla 26.4.1 (Anvil region files, with
   per-block biomes, light and block entities) and saves changes back in the same format,
   every 5 minutes and on shutdown. It holds vanilla's `session.lock`, so two servers never
   write one world. A new world is superflat.
+- Online mode (on by default, like vanilla): Java players are checked with Mojang's session
+  server (real UUIDs and skins) and their connection is encrypted with AES-CFB8. Bedrock
+  players are checked against Xbox Live (the multiplayer token signed by Minecraft's
+  authorization service, or the older Mojang-rooted certificate chain), and their
+  connection is encrypted with AES-256 after a P-384 key exchange, with a checksum on
+  every batch.
 - Lighting: sky light and block light, updated incrementally on every block change,
   including across chunk borders.
 - The default game mode is creative.
 
 ## Not in scope yet
 
-- No online-mode authentication (Mojang/Xbox) and no encryption. Run Flint behind a
-  firewall or allowlist, or on a LAN.
 - Bedrock clients do not yet see other players' bodies; they see their chat and blocks.
   That needs the PlayerList and skin packets.
 - No mobs, items, inventories, survival mechanics, redstone, fluids or terrain generation
@@ -125,6 +134,7 @@ max_players = 100
 view_distance = 10        # chunks, upper bound for both editions
 gamemode = "creative"     # survival | creative | adventure | spectator
 world = "world"           # world folder in vanilla format; point it at an existing Java world
+online_mode = true        # verify Mojang / Xbox Live accounts and encrypt; false for LAN or a proxy
 compression_level = 4     # 1-9; chunks are precompressed once, so this mainly affects other packets
 worker_threads = 0        # 0 = one per CPU core
 
@@ -154,6 +164,13 @@ compression_threshold = 256
 - **Vanilla can read what Flint writes.** A test edits a vanilla world in Flint, the world
   is opened and saved by vanilla 26.4.1 (no chunk errors logged), and Flint then finds every
   edit intact (`cargo test -- --ignored vanilla_roundtrip`).
+- **Online mode.** An encrypting Java bot logged in against a local stand-in for Mojang's
+  session server (100 bots, all chunks decrypted correctly), and the PrismarineJS client
+  completed an encrypted Bedrock login and spawn. Unit tests cover the server hash against
+  known values, AES-CFB8 against OpenSSL, the Bedrock key exchange, and token signatures
+  (valid, wrong audience, unknown key, forged client data). The real Mojang and Xbox Live
+  services could not be reached from the test machine, so a login with real accounts is
+  still to be confirmed.
 - **Independent Bedrock client.** The PrismarineJS `bedrock-protocol` client for 1.26.70
   logged in, spawned, decoded all 317 chunks and the StartGame packet, and exchanged chat
   with a Java player.

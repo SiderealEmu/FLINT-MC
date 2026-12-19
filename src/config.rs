@@ -17,6 +17,8 @@ pub struct Config {
     /// zlib level for network compression (1 = fastest, 9 = smallest).
     pub compression_level: u32,
     pub gamemode: String,
+    /// Verify accounts with Mojang (Java) and Xbox Live (Bedrock), and encrypt connections.
+    pub online_mode: bool,
     /// World folder (vanilla format). Created as a superflat world if it does not exist.
     pub world: String,
 }
@@ -28,6 +30,8 @@ pub struct JavaConfig {
     pub bind: String,
     /// Packets at least this large are compressed; -1 disables compression (best for LAN).
     pub compression_threshold: i32,
+    /// Mojang session server (only changed for testing).
+    pub session_server: String,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -51,13 +55,14 @@ impl Default for Config {
             compression_level: 4,
             gamemode: "creative".into(),
             world: "world".into(),
+            online_mode: true,
         }
     }
 }
 
 impl Default for JavaConfig {
     fn default() -> Self {
-        Self { enabled: true, bind: "0.0.0.0:25565".into(), compression_threshold: 256 }
+        Self { enabled: true, bind: "0.0.0.0:25565".into(), compression_threshold: 256, session_server: "https://sessionserver.mojang.com".into() }
     }
 }
 
@@ -77,6 +82,9 @@ view_distance = 10
 gamemode = "creative"
 # World folder in vanilla's format: point this at an existing Java world to use it.
 world = "world"
+# Check accounts with Mojang (Java) and Xbox Live (Bedrock) and encrypt traffic, like
+# vanilla. Set to false only on a LAN or behind a proxy that authenticates players.
+online_mode = true
 # Tokio worker threads; 0 = one per CPU core.
 worker_threads = 0
 # Network compression level, 1 (fastest) .. 9 (smallest).

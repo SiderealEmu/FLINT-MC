@@ -21,6 +21,8 @@ use uuid::Uuid;
 pub struct Shared {
     /// Pre-framed (and, if enabled, pre-compressed) registry + tag packets.
     config_frames: Vec<u8>,
+    /// RSA key for online mode (None in offline mode).
+    pub key: Option<super::auth::ServerKey>,
 }
 
 impl Shared {
@@ -34,7 +36,13 @@ impl Shared {
             let n = r.uvar().unwrap() as usize;
             w.frame(r.take(n).unwrap());
         }
-        Self { config_frames: w.out }
+        let key = cfg.online_mode.then(|| {
+            let t = std::time::Instant::now();
+            let k = super::auth::ServerKey::generate();
+            log::debug!("RSA key generated in {:.0} ms", t.elapsed().as_secs_f64() * 1000.0);
+            k
+        });
+        Self { config_frames: w.out, key }
     }
 }
 
@@ -57,6 +65,7 @@ struct Conn {
 impl Conn {
     async fn flush(&mut self) -> io::Result<()> {
         if !self.wr.out.is_empty() {
+            self.wr.seal();
             self.sock.write_all(&self.wr.out).await?;
             self.wr.after_flush();
         }
@@ -71,9 +80,11 @@ impl Conn {
                 let id = r.var()?;
                 return Ok((id, r.rest().to_vec()));
             }
+            let start = self.rd.buf.len();
             if self.sock.read_buf(&mut self.rd.buf).await? == 0 {
                 return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "closed"));
             }
+            self.rd.decrypt_from(start);
         }
     }
 
@@ -145,13 +156,60 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
         return Err(err("expected hello"));
     }
     let mut r = Reader::new(&data);
-    let name = r.str(16)?.to_string();
+    let mut name = r.str(16)?.to_string();
     if name.is_empty() || name.len() > 16 || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
         c.disconnect_login("Invalid username").await?;
         return Ok(());
     }
-    // Offline mode: vanilla's offline UUID.
-    let uuid = offline_uuid(&name);
+    // Offline mode: vanilla's offline UUID. Online mode: the account's, from Mojang.
+    let mut uuid = offline_uuid(&name);
+    let mut properties: Vec<super::auth::Property> = Vec::new();
+    if let Some(key) = &shared.key {
+        let challenge: [u8; 4] = fastrand::u32(..).to_be_bytes();
+        c.send(cb::ENCRYPTION_REQUEST, |b| {
+            b.str(""); // server id
+            b.var(key.der.len() as i32);
+            b.bytes(&key.der);
+            b.var(4);
+            b.bytes(&challenge);
+            b.bool(true); // should authenticate
+        });
+        c.flush().await?;
+        let (id, data) = tokio::time::timeout(timeout, c.read_packet()).await.map_err(|_| err("login timeout"))??;
+        if id != sb::ENCRYPTION_RESPONSE {
+            return Err(err("expected encryption response"));
+        }
+        let mut r = Reader::new(&data);
+        let n = r.var()? as usize;
+        let secret_enc = r.take(n.min(512))?.to_vec();
+        let n = r.var()? as usize;
+        let challenge_enc = r.take(n.min(512))?.to_vec();
+        let secret: [u8; 16] = match key.decrypt(&secret_enc).and_then(|s| s.try_into().ok()) {
+            Some(s) if key.decrypt(&challenge_enc).as_deref() == Some(&challenge[..]) => s,
+            _ => return Err(err("bad encryption response")),
+        };
+        c.rd.enable_encryption(&secret);
+        c.wr.enable_encryption(&secret);
+        let hash = super::auth::server_hash("", &secret, &key.der);
+        let (base, who) = (cfg.java.session_server.clone(), name.clone());
+        match tokio::task::spawn_blocking(move || super::auth::has_joined(&base, &who, &hash)).await.map_err(|_| err("auth task"))? {
+            Ok(Some(profile)) => {
+                uuid = profile.uuid;
+                name = profile.name;
+                properties = profile.properties;
+            }
+            Ok(None) => {
+                log::info!("{name} ({peer}) failed to verify username");
+                c.disconnect_login("Failed to verify username!").await?;
+                return Ok(());
+            }
+            Err(e) => {
+                log::warn!("session server unreachable while {name} logged in: {e}");
+                c.disconnect_login("Authentication servers are down. Please try again later, sorry!").await?;
+                return Ok(());
+            }
+        }
+    }
 
     // 26.4 flow: setup_compression, then login_finished with the compression flag; both
     // sides switch on compression right after login_acknowledged.
@@ -162,7 +220,7 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
     c.send(cb::LOGIN_FINISHED, |b| {
         b.uuid(&uuid);
         b.str(&name);
-        b.var(0); // properties
+        put_properties(b, &properties);
         b.uuid(&Uuid::nil()); // session id
         b.u8(if compress { 2 } else { 0 });
     });
@@ -227,7 +285,8 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
 
     // ---- play ----
     let (tx, rx) = mpsc::unbounded_channel();
-    let join = match game.join(uuid, name.clone().into(), Edition::Java, tx).await {
+    let properties: Arc<[super::auth::Property]> = properties.into();
+    let join = match game.join(uuid, name.clone().into(), Edition::Java, properties.clone(), tx).await {
         Ok(j) => j,
         Err(reason) => {
             c.send(cb::DISCONNECT, |b| b.text_nbt(&reason));
@@ -243,6 +302,7 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
         id,
         name: name.into(),
         uuid,
+        properties,
         gamemode: cfg.gamemode_id(),
         pos: join.spawn,
         view,
@@ -265,6 +325,7 @@ struct Play {
     id: i32,
     name: Arc<str>,
     uuid: Uuid,
+    properties: Arc<[super::auth::Property]>,
     gamemode: u8,
     pos: Pos,
     view: u32,
@@ -289,7 +350,10 @@ impl Play {
         loop {
             tokio::select! {
                 n = self.c.sock.read_buf(&mut self.c.rd.buf) => {
-                    if n? == 0 { return Ok(()); }
+                    let n = n?;
+                    if n == 0 { return Ok(()); }
+                    let start = self.c.rd.buf.len() - n;
+                    self.c.rd.decrypt_from(start);
                     while let Some(p) = self.c.rd.next()? {
                         let mut r = Reader::new(p.as_slice());
                         let id = r.var()?;
@@ -356,7 +420,7 @@ impl Play {
             b.f32_be(0.1);
         });
         // Tab list: ourselves and everyone already online.
-        let me = crate::game::PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos };
+        let me = crate::game::PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, properties: self.properties.clone() };
         self.player_info_add(std::iter::once(&me).chain(others.iter()));
         for o in others {
             self.spawn_player(o);
@@ -398,7 +462,7 @@ impl Play {
             for p in &list {
                 b.uuid(&p.uuid);
                 b.str(&p.name);
-                b.var(0); // properties
+                put_properties(b, &p.properties);
                 b.bool(false); // chat session
                 b.var(gm as i32);
                 b.bool(true); // listed
@@ -654,6 +718,18 @@ impl Play {
                     });
                 }
             }
+        }
+    }
+}
+
+fn put_properties(b: &mut Vec<u8>, props: &[super::auth::Property]) {
+    b.var(props.len() as i32);
+    for p in props {
+        b.str(&p.name);
+        b.str(&p.value);
+        b.bool(p.signature.is_some());
+        if let Some(sig) = &p.signature {
+            b.str(sig);
         }
     }
 }

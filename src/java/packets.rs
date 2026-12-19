@@ -11,6 +11,7 @@ pub mod cb {
     pub const PONG_RESPONSE: i32 = 1;
     // login
     pub const LOGIN_DISCONNECT: i32 = 0;
+    pub const ENCRYPTION_REQUEST: i32 = 1;
     pub const LOGIN_FINISHED: i32 = 2;
     pub const SETUP_COMPRESSION: i32 = 3;
     // configuration
@@ -53,6 +54,7 @@ pub mod sb {
     pub const PING_REQUEST: i32 = 1;
     // login
     pub const HELLO: i32 = 0;
+    pub const ENCRYPTION_RESPONSE: i32 = 1;
     pub const LOGIN_ACKNOWLEDGED: i32 = 3;
     // configuration
     pub const CFG_CLIENT_INFORMATION: i32 = 0;
@@ -127,7 +129,7 @@ pub fn offline_uuid(name: &str) -> Uuid {
 }
 
 /// Minimal MD5 (RFC 1321) used only for offline-mode UUIDs.
-fn md5(input: &[u8]) -> [u8; 16] {
+pub fn md5(input: &[u8]) -> [u8; 16] {
     const S: [u32; 64] = [
         7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11,
         16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,

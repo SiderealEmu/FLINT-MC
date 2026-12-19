@@ -3,6 +3,7 @@
 //! One UDP socket, one receive task that answers offline pings directly and routes
 //! datagrams of established sessions to their own task through a bounded channel.
 
+pub mod auth;
 mod conn;
 mod packets;
 mod raknet;
@@ -27,6 +28,10 @@ pub async fn listen(cfg: Arc<Config>, game: GameHandle) -> std::io::Result<Socke
     let guid: u64 = fastrand::u64(..);
     let sessions: Sessions = Arc::new(Mutex::new(HashMap::new()));
     let shared = Arc::new(conn::Shared::new(&cfg));
+    if let Some(keys) = shared.oidc.clone() {
+        // Load Xbox Live signing keys in the background so the first login is quick.
+        tokio::task::spawn_blocking(move || keys.ensure(None));
+    }
     tokio::spawn(async move {
         let mut buf = vec![0u8; 2048];
         loop {

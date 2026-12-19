@@ -12,11 +12,26 @@ pub struct FrameReader {
     pub buf: BytesMut,
     compression: bool,
     scratch: Vec<u8>,
+    cipher: Option<super::auth::Cfb8>,
 }
 
 impl FrameReader {
     pub fn new() -> Self {
-        Self { buf: BytesMut::with_capacity(1024), compression: false, scratch: Vec::new() }
+        Self { buf: BytesMut::with_capacity(1024), compression: false, scratch: Vec::new(), cipher: None }
+    }
+
+    /// Decrypt everything from here on, including bytes already buffered.
+    pub fn enable_encryption(&mut self, secret: &[u8; 16]) {
+        self.cipher = Some(super::auth::Cfb8::new(secret));
+        self.decrypt_from(0);
+    }
+
+    /// Decrypt bytes appended to `buf` at or after `start` (call after every read).
+    #[inline]
+    pub fn decrypt_from(&mut self, start: usize) {
+        if let Some(c) = &mut self.cipher {
+            c.decrypt(&mut self.buf[start..]);
+        }
     }
 
     pub fn enable_compression(&mut self) {
@@ -83,6 +98,7 @@ impl PacketBytes<'_> {
 /// Outgoing frame buffer: packets are appended and flushed with a single write.
 pub struct FrameWriter {
     pub out: Vec<u8>,
+    cipher: Option<super::auth::Cfb8>,
     threshold: Option<usize>,
     level: u32,
     body: Vec<u8>,
@@ -91,7 +107,19 @@ pub struct FrameWriter {
 
 impl FrameWriter {
     pub fn new(level: u32) -> Self {
-        Self { out: Vec::with_capacity(4 * 1024), threshold: None, level, body: Vec::with_capacity(256), tmp: Vec::new() }
+        Self { out: Vec::with_capacity(4 * 1024), cipher: None, threshold: None, level, body: Vec::with_capacity(256), tmp: Vec::new() }
+    }
+
+    pub fn enable_encryption(&mut self, secret: &[u8; 16]) {
+        self.cipher = Some(super::auth::Cfb8::new(secret));
+    }
+
+    /// Encrypt the queued output in place (just before it is written).
+    #[inline]
+    pub fn seal(&mut self) {
+        if let Some(c) = &mut self.cipher {
+            c.encrypt(&mut self.out);
+        }
     }
 
     pub fn set_threshold(&mut self, t: usize) {

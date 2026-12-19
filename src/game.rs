@@ -38,6 +38,8 @@ pub struct PlayerSnapshot {
     pub name: Arc<str>,
     pub edition: Edition,
     pub pos: Pos,
+    /// Profile properties (the signed skin texture in online mode).
+    pub properties: Arc<[crate::java::auth::Property]>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -67,7 +69,7 @@ pub struct JoinInfo {
 }
 
 pub enum ToGame {
-    Join { uuid: Uuid, name: Arc<str>, edition: Edition, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, String>> },
+    Join { uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, String>> },
     Leave { id: i32 },
     Move { id: i32, pos: Pos },
     Chat { id: i32, msg: String },
@@ -92,9 +94,9 @@ impl GameHandle {
     pub fn online(&self) -> usize {
         self.online.load(Ordering::Relaxed)
     }
-    pub async fn join(&self, uuid: Uuid, name: Arc<str>, edition: Edition, tx: EventTx) -> Result<JoinInfo, String> {
+    pub async fn join(&self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, tx: EventTx) -> Result<JoinInfo, String> {
         let (reply, rx) = oneshot::channel();
-        self.send(ToGame::Join { uuid, name, edition, tx, reply });
+        self.send(ToGame::Join { uuid, name, edition, properties, tx, reply });
         rx.await.map_err(|_| "server shutting down".to_string())?
     }
 }
@@ -134,7 +136,7 @@ async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, world: Arc<World>, online:
             msg = rx.recv() => {
                 let Some(msg) = msg else { break };
                 match msg {
-                    ToGame::Join { uuid, name, edition, tx, reply } => {
+                    ToGame::Join { uuid, name, edition, properties, tx, reply } => {
                         // Same account again (reconnect after a crash): the new login wins, like vanilla.
                         let stale: Vec<i32> = players.values().filter(|p| p.snap.uuid == uuid || *p.snap.name == *name).map(|p| p.snap.id).collect();
                         for old in stale {
@@ -152,7 +154,7 @@ async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, world: Arc<World>, online:
                         next_id = next_id.wrapping_add(1).max(1);
                         let (sx, sy, sz) = world.spawn;
                         let spawn = Pos { x: sx, y: sy, z: sz, yaw: 0.0, pitch: 0.0, on_ground: true };
-                        let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn };
+                        let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, properties };
                         let others = players.values().map(|p| p.snap.clone()).collect();
                         broadcast(&players, Event::PlayerJoined(snap.clone()));
                         broadcast(&players, Event::Chat(format!("§e{name} joined the game").into()));

@@ -47,7 +47,40 @@ fn get_var(b: &[u8], i: &mut usize) -> Option<i32> {
     None
 }
 
+/// AES-128-CFB8 (Java Edition stream cipher, key = IV = shared secret).
+struct Cfb8 {
+    aes: aes::Aes128,
+    iv: u128,
+}
+impl Cfb8 {
+    fn new(k: &[u8; 16]) -> Self {
+        use aes::cipher::KeyInit;
+        Self { aes: aes::Aes128::new(k.into()), iv: u128::from_be_bytes(*k) }
+    }
+    fn ks(&self) -> u8 {
+        use aes::cipher::BlockEncrypt;
+        let mut b = self.iv.to_be_bytes().into();
+        self.aes.encrypt_block(&mut b);
+        b[0]
+    }
+    fn enc(&mut self, d: &mut [u8]) {
+        for x in d {
+            *x ^= self.ks();
+            self.iv = (self.iv << 8) | *x as u128;
+        }
+    }
+    fn dec(&mut self, d: &mut [u8]) {
+        for x in d {
+            let c = *x;
+            *x ^= self.ks();
+            self.iv = (self.iv << 8) | c as u128;
+        }
+    }
+}
+
 struct Conn {
+    enc: Option<Cfb8>,
+    dec: Option<Cfb8>,
     s: TcpStream,
     buf: Vec<u8>,
     start: usize,
@@ -87,6 +120,9 @@ impl Conn {
     }
     async fn flush(&mut self) -> std::io::Result<()> {
         if !self.out.is_empty() {
+            if let Some(c) = &mut self.enc {
+                c.enc(&mut self.out);
+            }
             self.s.write_all(&self.out).await?;
             self.out.clear();
         }
@@ -132,6 +168,9 @@ impl Conn {
                 return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "closed"));
             }
             self.stats.bytes.fetch_add(n as u64, Relaxed);
+            if let Some(c) = &mut self.dec {
+                c.dec(&mut tmp[..n]);
+            }
             self.buf.extend_from_slice(&tmp[..n]);
         }
     }
@@ -141,7 +180,7 @@ async fn bot(addr: String, name: String, secs: u64, explore: bool, stats: Arc<St
     let t0 = Instant::now();
     let s = TcpStream::connect(&addr).await?;
     s.set_nodelay(true)?;
-    let mut c = Conn { s, buf: Vec::new(), start: 0, threshold: None, inflate: Decompress::new(true), deflate: Compress::new(Compression::new(1), true), out: Vec::new(), stats: stats.clone() };
+    let mut c = Conn { enc: None, dec: None, s, buf: Vec::new(), start: 0, threshold: None, inflate: Decompress::new(true), deflate: Compress::new(Compression::new(1), true), out: Vec::new(), stats: stats.clone() };
     let (host, port) = addr.rsplit_once(':').unwrap();
     let mut b = Vec::new();
     put_var(&mut b, PROTOCOL);
@@ -169,6 +208,36 @@ async fn bot(addr: String, name: String, secs: u64, explore: bool, stats: Arc<St
                 c.flush().await?;
                 c.threshold = pending;
                 break;
+            }
+            1 => {
+                // Encryption request (online mode): server id, public key, challenge.
+                use rsa::pkcs8::DecodePublicKey;
+                let mut i = 0;
+                let n = get_var(&d, &mut i).unwrap() as usize;
+                i += n;
+                let n = get_var(&d, &mut i).unwrap() as usize;
+                let key = rsa::RsaPublicKey::from_public_key_der(&d[i..i + n]).map_err(std::io::Error::other)?;
+                i += n;
+                let n = get_var(&d, &mut i).unwrap() as usize;
+                let challenge = d[i..i + n].to_vec();
+                let secret: [u8; 16] = std::array::from_fn(|_| fastrand::u8(..));
+                let mut rng = rand_core::OsRng;
+                let es = key.encrypt(&mut rng, rsa::Pkcs1v15Encrypt, &secret).map_err(std::io::Error::other)?;
+                let ec = key.encrypt(&mut rng, rsa::Pkcs1v15Encrypt, &challenge).map_err(std::io::Error::other)?;
+                let mut b = Vec::new();
+                put_var(&mut b, es.len() as i32);
+                b.extend_from_slice(&es);
+                put_var(&mut b, ec.len() as i32);
+                b.extend_from_slice(&ec);
+                c.queue(1, &b);
+                c.flush().await?;
+                c.enc = Some(Cfb8::new(&secret));
+                c.dec = Some(Cfb8::new(&secret));
+                // Bytes read past the request are already ciphertext.
+                let rest = c.start;
+                if let Some(dc) = &mut c.dec {
+                    dc.dec(&mut c.buf[rest..]);
+                }
             }
             0 => return Err(std::io::Error::other(format!("login disconnect: {}", String::from_utf8_lossy(&d)))),
             _ => {}
