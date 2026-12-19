@@ -115,6 +115,7 @@ class Chunk:
         self.saved_at = root.get("LastUpdate", 0)
         self.fluid_ticks = root.get("fluid_ticks", [])
         self.pistons = [b for b in root.get("block_entities", []) if b.get("id") == "minecraft:piston"]
+        self.containers = [b for b in root.get("block_entities", []) if "Items" in b]
 
     def get(self, x, y, z):
         sec = self.sections.get(y >> 4)
@@ -198,6 +199,10 @@ def main():
                     if delay <= 0:
                         continue  # ran since the chunk was last saved
                     lines.append("%d T %d %d %d %s %d %d" % (tick, t["x"], t["y"], t["z"], t["i"], delay, t["p"]))
+            for b in c.containers:
+                if ox + x0 <= b["x"] <= ox + x1 and oy + y0 <= b["y"] <= oy + y1 and oz + z0 <= b["z"] <= oz + z1:
+                    for it in b["Items"]:
+                        lines.append("%d I %d %d %d %d %s %d" % (tick, b["x"], b["y"], b["z"], it["Slot"], it["id"], it.get("count", 1)))
             for b in c.pistons:
                 if ox + x0 <= b["x"] <= ox + x1 and oy + y0 <= b["y"] <= oy + y1 and oz + z0 <= b["z"] <= oz + z1:
                     lines.append("%d B %d %d %d %s %d %g %d %d" % (tick, b["x"], b["y"], b["z"], state_str(b["blockState"]), b["facing"], b["progress"], b["extending"], b["source"]))

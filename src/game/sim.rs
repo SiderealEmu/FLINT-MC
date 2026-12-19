@@ -21,6 +21,7 @@ use std::time::Duration;
 mod beacon;
 mod campfire;
 mod commands;
+mod dispenser;
 mod effects;
 mod fluids;
 mod hopper;
@@ -1109,6 +1110,10 @@ impl Sim {
                 }
                 super::machine::Machine::Beacon(_) => {
                     self.tick_beacon(pos);
+                    continue;
+                }
+                super::machine::Machine::Crafter(_) => {
+                    self.tick_crafter(pos);
                     continue;
                 }
                 _ => {}

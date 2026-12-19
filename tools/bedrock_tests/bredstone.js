@@ -123,6 +123,27 @@ c.once('spawn', async () => {
   use(PX + 1, by, PZ); await sleep(600)
   states = arm(be).map(v => v.State.value)
   check('and back in (state 3, then 0)', states.includes(3) && states[states.length - 1] === 0, short(arm(be)))
+
+  // A dispenser (facing the player, north) with cobblestone in it fires when its lever is
+  // pulled: the click, the smoke out of its north face and one item flying out.
+  const DX = bx - 5, DZ = bz + 2
+  await place('minecraft:dispenser', DX, by, DZ)
+  await place('minecraft:lever', DX + 1, by, DZ)
+  const cob = await pick('minecraft:cobblestone', 3, 1)
+  let o = count('container_open')
+  use(DX, by, DZ); await sleep(400)
+  const win = since('container_open', o).find(p => p.window_type === 'dispenser')
+  check('the dispenser opened', win, short(since('container_open', o)))
+  const r = await request([{ type_id: 'place', legacy_type_id: 1, count: 3, source: slot('hotbar', 1, cob), destination: slot('container', 0, 0) }])
+  check('cobblestone put into the dispenser', r && r.status === 'ok', short(r))
+  if (win) { c.queue('container_close', { window_id: win.window_id, window_type: win.window_type, server: false }); await sleep(300) }
+  const le = count('level_event'), items = count('add_item_entity')
+  use(DX + 1, by, DZ); await sleep(600)
+  const evs2 = since('level_event', le).filter(p => Math.floor(p.position.x) === DX && Math.floor(p.position.z) <= DZ)
+  check('Bedrock heard the dispenser click', evs2.some(p => p.event === 'sound_click'), short(since('level_event', le)))
+  check('and saw smoke out of its north face', evs2.some(p => p.event === 'particle_shoot' && p.data === 1), short(evs2))
+  const flew = since('add_item_entity', items).filter(p => p.item && p.item.network_id === ids['minecraft:cobblestone'])
+  check('one cobblestone flew out', flew.length === 1, short(since('add_item_entity', items)))
   finish()
 })
 
@@ -132,4 +153,4 @@ function finish() {
   console.log(`${pass}/${results.length} passed`)
   c.disconnect(); setTimeout(() => process.exit(0), 200)
 }
-setTimeout(() => { console.log('TIMEOUT'); finish() }, 30000)
+setTimeout(() => { console.log('TIMEOUT'); finish() }, 40000)

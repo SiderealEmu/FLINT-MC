@@ -1236,6 +1236,15 @@ impl Conn {
                     });
                 }
             }
+            Event::BedrockLevelEvent { pos, id, data } => {
+                if self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
+                    self.send(LEVEL_EVENT, |b| {
+                        b.zz32(*id);
+                        b.vec3(pos[0], pos[1], pos[2]);
+                        b.zz32(*data);
+                    });
+                }
+            }
             Event::BedrockBlockEvent { x, y, z, kind, data } => {
                 if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
                     self.send(BLOCK_EVENT, |b| {

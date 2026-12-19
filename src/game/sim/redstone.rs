@@ -1572,10 +1572,6 @@ impl Sim {
         self.world.set_block_entity(p[0], p[1], p[2], "crafter", be);
     }
 
-    /// A dispenser, dropper or crafter fires (`dispenseFrom`); filled in with the
-    /// dispensing behaviours.
-    fn dispense_from(&mut self, _k: Kind, _state: u16, _p: P) {}
-
     /// Light a TNT block (`TntBlock.prime`); false while primed TNT is not simulated.
     pub(super) fn prime_tnt(&mut self, _p: P, _by: Option<i32>) -> bool {
         false

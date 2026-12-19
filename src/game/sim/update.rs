@@ -518,7 +518,7 @@ impl Sim {
         }
         match kind::of(state) {
             Kind::Air | Kind::Liquid => state,
-            Kind::Other => place::shape(&self.world, p[0], p[1], p[2], state),
+            Kind::Other => copper_chest_shape(place::shape(&self.world, p[0], p[1], p[2], state), dir, nstate),
             k => self.redstone_update_shape(k, state, p, dir, npos, nstate),
         }
     }
@@ -580,4 +580,25 @@ pub fn conductor(state: u16) -> bool {
 #[inline]
 pub fn sturdy(state: u16, face: u8) -> bool {
     behavior::sturdy(state, face, Support::Full)
+}
+
+/// `CopperChestBlock.updateShape`: half of a double copper chest becomes the same copper
+/// chest as its other half (waxing or scraping one half changes both).
+fn copper_chest_shape(state: u16, dir: u8, nstate: u16) -> u16 {
+    let t = crate::data::items::tags().block("copper_chests");
+    let r = registry();
+    let is_copper = |s: u16| t.is_some_and(|t| t.contains(r.block_index(s)));
+    if !is_copper(state) || !is_copper(nstate) || r.prop(nstate, "type").is_none() {
+        return state;
+    }
+    let (Some(ty), Some(facing)) = (r.prop(state, "type"), kind::get_dir(state, "facing")) else { return state };
+    let connected = match ty {
+        "single" => return state,
+        "left" => clockwise(facing),
+        _ => clockwise(clockwise(clockwise(facing))),
+    };
+    if connected != dir || r.block_index(state) == r.block_index(nstate) {
+        return state;
+    }
+    crate::world::worldgen::feature::state::with_properties_of(r.block_of(nstate).default, state)
 }

@@ -31,7 +31,7 @@ static ALL_SLOTS: [usize; 54] = {
 
 /// The side of a block an item goes in or out through, as sided inventories see it.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Face {
+pub(super) enum Face {
     Down,
     Up,
     Side,
@@ -40,10 +40,10 @@ enum Face {
 /// A block inventory as hoppers see it (vanilla `Container`): one block, or both halves of
 /// a double chest with the right half's slots first (`CompoundContainer`).
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct Inv {
+pub(super) struct Inv {
     parts: [[i32; 3]; 2],
     double: bool,
-    ty: &'static str,
+    pub(super) ty: &'static str,
 }
 
 impl Inv {
@@ -94,7 +94,7 @@ fn full_block(state: u16) -> bool {
 
 impl Sim {
     /// The inventory hoppers reach at a block, made live (vanilla `getBlockContainer`).
-    fn hopper_inv(&mut self, pos: [i32; 3]) -> Option<Inv> {
+    pub(super) fn hopper_inv(&mut self, pos: [i32; 3]) -> Option<Inv> {
         let [x, y, z] = pos;
         let state = self.world.get_block(x, y, z);
         let r = registry();
@@ -120,13 +120,13 @@ impl Sim {
         Some(inv)
     }
 
-    fn inv_get(&self, inv: &Inv, slot: usize) -> ItemStack {
+    pub(super) fn inv_get(&self, inv: &Inv, slot: usize) -> ItemStack {
         let (p, i) = inv.cell(slot);
         self.containers.get(&p).and_then(|c| c.items.get(i)).cloned().unwrap_or_default()
     }
 
     /// Replace a slot's stack (vanilla `setItem`, so a furnace given new input restarts).
-    fn inv_put(&mut self, inv: &Inv, slot: usize, new: ItemStack) {
+    pub(super) fn inv_put(&mut self, inv: &Inv, slot: usize, new: ItemStack) {
         let (p, i) = inv.cell(slot);
         let Some(c) = self.containers.get_mut(&p) else { return };
         let Some(old) = c.items.get(i).cloned() else { return };
@@ -191,7 +191,7 @@ impl Sim {
     }
 
     /// Vanilla `HopperBlockEntity.addItem(from, container, stack, direction)`: what is left.
-    fn inv_add(&mut self, from: Option<&Inv>, inv: &Inv, mut stack: ItemStack, face: Option<Face>) -> ItemStack {
+    pub(super) fn inv_add(&mut self, from: Option<&Inv>, inv: &Inv, mut stack: ItemStack, face: Option<Face>) -> ItemStack {
         let slots = match face {
             Some(f) => inv.slots(f),
             None => &ALL_SLOTS[..inv.size().min(54)],

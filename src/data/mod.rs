@@ -8,6 +8,8 @@ pub mod items;
 pub mod block_entities;
 #[rustfmt::skip]
 mod items_gen;
+#[rustfmt::skip]
+pub mod dispense_gen;
 
 use std::sync::OnceLock;
 

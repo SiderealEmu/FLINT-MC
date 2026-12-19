@@ -68,6 +68,18 @@ impl Sim {
     fn lit(&self, p: P) -> bool {
         self.prop(p, "lit") == "true"
     }
+
+    /// Every block entity ticks (the test world has no players for them to be near).
+    fn tick_block_entities(&mut self) {
+        for (_, list) in self.world.tickers() {
+            for p in list {
+                if self.ticking.insert(p) {
+                    self.tickers.push(p);
+                }
+            }
+        }
+        self.tick_machines();
+    }
 }
 
 #[test]
@@ -427,6 +439,163 @@ fn scheduled_ticks_survive_a_reload() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+fn stack(name: &str, n: u8) -> item::ItemStack {
+    item::ItemStack::new(crate::data::items::item_id(name).unwrap_or_else(|| panic!("no item {name}")), n)
+}
+
+impl Sim {
+    /// Put a container block down holding these items in its first slots.
+    fn put_container(&mut self, p: P, state: u16, ty: &str, size: usize, items: &[item::ItemStack]) {
+        self.put(p, state);
+        let mut all = vec![item::ItemStack::default(); size];
+        for (slot, s) in all.iter_mut().zip(items) {
+            *slot = s.clone();
+        }
+        let mut be = crate::nbt::Compound::new();
+        be.insert("Items", super::super::container::write_items(&all));
+        self.world.set_block_entity(p[0], p[1], p[2], ty, be);
+    }
+
+    /// A container's items, live or saved.
+    fn items_at(&self, p: P) -> Vec<item::ItemStack> {
+        if let Some(c) = self.containers.get(&p) {
+            return c.items.clone();
+        }
+        let be = self.world.block_entity(p[0], p[1], p[2]).unwrap_or_default();
+        super::super::container::read_items(be.list("Items"), 27)
+    }
+
+    fn count_of(&self, p: P, name: &str) -> u32 {
+        let id = crate::data::items::item_id(name).unwrap();
+        self.items_at(p).iter().filter(|s| s.id == id && !s.is_empty()).map(|s| s.count as u32).sum()
+    }
+
+    /// Power a block from the side for a moment: it fires once.
+    fn pulse(&mut self, at: P) {
+        self.put(at, st("redstone_block", &[]));
+        self.run(5);
+        self.put(at, ids::AIR);
+        self.run(1);
+    }
+}
+
+#[test]
+fn dropper_passes_items_into_a_chest() {
+    let mut s = sim("dropper");
+    s.put_container([0, -60, 0], st("dropper", &[("facing", "east")]), "dropper", 9, &[stack("cobblestone", 3)]);
+    s.put_container([1, -60, 0], st("chest", &[("facing", "north")]), "chest", 27, &[]);
+    s.pulse([0, -60, 1]);
+    assert_eq!((s.count_of([0, -60, 0], "cobblestone"), s.count_of([1, -60, 0], "cobblestone")), (2, 1));
+    s.pulse([0, -60, 1]);
+    assert_eq!((s.count_of([0, -60, 0], "cobblestone"), s.count_of([1, -60, 0], "cobblestone")), (1, 2));
+    // Nothing in front: the item flies out instead.
+    s.put([1, -60, 0], ids::AIR);
+    let before = s.entities.len();
+    s.pulse([0, -60, 1]);
+    assert_eq!(s.count_of([0, -60, 0], "cobblestone"), 0);
+    assert_eq!(s.entities.len(), before + 1);
+}
+
+#[test]
+fn dispenser_drops_one_item_per_pulse() {
+    let mut s = sim("dispenser");
+    s.put_container([0, -60, 0], st("dispenser", &[("facing", "up")]), "dispenser", 9, &[stack("dirt", 2)]);
+    s.pulse([1, -60, 0]);
+    assert_eq!(s.count_of([0, -60, 0], "dirt"), 1);
+    assert_eq!(s.entities.len(), 1);
+    let e = s.entities.values().next().unwrap();
+    assert!((e.pos[1] - (-60.0 + 0.5 + 0.7 - 0.125)).abs() < 1e-9 && e.vel[1] > 0.0);
+    // Power reaching the block above counts too (quasi-connectivity), once something
+    // next to the dispenser changes.
+    s.put([0, -59, 1], st("redstone_block", &[]));
+    s.run(5);
+    assert_eq!(s.count_of([0, -60, 0], "dirt"), 1);
+    s.put([-1, -60, 0], ids::STONE);
+    s.run(5);
+    assert_eq!(s.count_of([0, -60, 0], "dirt"), 0);
+}
+
+#[test]
+fn dispenser_fills_bottles_and_waxes_copper() {
+    let mut s = sim("dispbottle");
+    s.put_container([0, -60, 0], st("dispenser", &[("facing", "east")]), "dispenser", 9, &[stack("glass_bottle", 2), stack("honeycomb", 1)]);
+    s.put([1, -60, 0], st("water", &[]));
+    // Slots are picked at random: fire until both kinds were used where they apply.
+    for _ in 0..20 {
+        if s.count_of([0, -60, 0], "glass_bottle") == 1 {
+            break;
+        }
+        s.pulse([0, -60, 1]);
+    }
+    assert_eq!(s.count_of([0, -60, 0], "glass_bottle"), 1);
+    assert_eq!(s.count_of([0, -60, 0], "potion"), 1, "the water bottle goes back into the dispenser");
+    let mut s = sim("dispwax");
+    s.put_container([0, -60, 0], st("dispenser", &[("facing", "east")]), "dispenser", 9, &[stack("honeycomb", 2)]);
+    s.put([1, -60, 0], st("cut_copper_stairs", &[("facing", "south"), ("half", "top")]));
+    s.pulse([0, -60, 1]);
+    assert_eq!(registry().block_of(s.bs([1, -60, 0])).name, "waxed_cut_copper_stairs");
+    assert_eq!((s.prop([1, -60, 0], "facing"), s.prop([1, -60, 0], "half")), ("south", "top"));
+    assert_eq!(s.count_of([0, -60, 0], "honeycomb"), 1);
+    // Already waxed: the honeycomb is dropped instead.
+    s.pulse([0, -60, 1]);
+    assert_eq!(s.count_of([0, -60, 0], "honeycomb"), 0);
+    assert_eq!(s.entities.len(), 1);
+}
+
+#[test]
+fn dispenser_places_shulker_boxes_and_charges_anchors() {
+    let mut s = sim("dispshulker");
+    let mut boxed = stack("red_shulker_box", 1);
+    let inner = [stack("diamond", 5)];
+    boxed.set_component("container", super::super::container::items_to_component(&inner).unwrap());
+    s.put_container([0, -60, 0], st("dispenser", &[("facing", "east")]), "dispenser", 9, &[boxed]);
+    s.pulse([0, -60, 1]);
+    assert_eq!(registry().block_of(s.bs([1, -60, 0])).name, "red_shulker_box");
+    // Grass below the spot: the box faces up.
+    assert_eq!(s.prop([1, -60, 0], "facing"), "up");
+    assert_eq!(s.count_of([1, -60, 0], "diamond"), 5);
+    assert!(s.items_at([0, -60, 0]).iter().all(|i| i.is_empty()));
+    let mut s = sim("dispanchor");
+    s.put_container([0, -60, 0], st("dispenser", &[("facing", "east")]), "dispenser", 9, &[stack("glowstone", 6)]);
+    s.put([1, -60, 0], st("respawn_anchor", &[]));
+    for _ in 0..5 {
+        s.pulse([0, -60, 1]);
+    }
+    // Four charges fill it; the fifth pulse does nothing (the glowstone stays).
+    assert_eq!(s.prop([1, -60, 0], "charges"), "4");
+    assert_eq!(s.count_of([0, -60, 0], "glowstone"), 2);
+}
+
+#[test]
+fn crafter_crafts_into_the_chest_in_front() {
+    let mut s = sim("crafter");
+    s.put_container([0, -60, 0], st("crafter", &[("orientation", "east_up")]), "crafter", 9, &[stack("oak_log", 2)]);
+    s.put_container([1, -60, 0], st("chest", &[("facing", "north")]), "chest", 27, &[]);
+    s.put([0, -60, 1], st("redstone_block", &[]));
+    s.run(5);
+    assert_eq!(s.count_of([1, -60, 0], "oak_planks"), 4);
+    assert_eq!(s.count_of([0, -60, 0], "oak_log"), 1);
+    assert_eq!(s.prop([0, -60, 0], "crafting"), "true");
+    for _ in 0..6 {
+        s.tick_crafter([0, -60, 0]);
+    }
+    assert_eq!(s.prop([0, -60, 0], "crafting"), "false");
+    // Unpowered and powered again: no chest now, so the planks fly out.
+    s.put([0, -60, 1], ids::AIR);
+    s.put([1, -60, 0], ids::AIR);
+    s.run(1);
+    s.put([0, -60, 1], st("redstone_block", &[]));
+    s.run(5);
+    assert_eq!(s.count_of([0, -60, 0], "oak_log"), 0);
+    assert_eq!(s.entities.len(), 1);
+    // An empty grid makes nothing.
+    s.put([0, -60, 1], ids::AIR);
+    s.run(1);
+    s.put([0, -60, 1], st("redstone_block", &[]));
+    s.run(5);
+    assert_eq!(s.entities.len(), 1);
+}
+
 /// `minecraft:name[k=v,...]` with properties sorted by name, like the vanilla driver prints.
 fn state_string(state: u16) -> String {
     let r = registry();
@@ -462,6 +631,10 @@ fn parse_state(spec: &str) -> (u16, Vec<String>) {
 impl Sim {
     /// Vanilla `/setblock x y z <state>` (replace mode, not strict).
     fn command_setblock(&mut self, p: P, spec: &str) {
+        let (spec, tag) = match spec.find('{') {
+            Some(i) => (&spec[..i], Some(&spec[i..])),
+            None => (spec, None),
+        };
         let (input, named) = parse_state(spec);
         let old = self.bs(p);
         let mut s = self.update_from_neighbour_shapes(input, p);
@@ -473,7 +646,32 @@ impl Sim {
                 s = kind::set_str(s, k, v);
             }
         }
-        if !self.set_block_flags(p, s, fl::CLIENTS | fl::SKIP_BE_SIDE_EFFECTS) {
+        let changed = self.set_block_flags(p, s, fl::CLIENTS | fl::SKIP_BE_SIDE_EFFECTS);
+        if let Some(tag) = tag {
+            // The block entity's items (`{Items:[{Slot:0b,id:"minecraft:x",count:2},...]}`),
+            // then `setChanged`.
+            let ty = crate::data::block_entities::of_block(registry().block_of(self.bs(p)).name).expect("block entity");
+            let mut items = vec![item::ItemStack::default(); super::super::container::size_of(ty)];
+            let body = tag.trim_start_matches("{Items:[").trim_end_matches("]}");
+            for e in body.split("},{").filter(|e| !e.is_empty()) {
+                let (mut slot, mut id, mut count) = (0usize, "", 1u8);
+                for kv in e.trim_matches(|c| c == '{' || c == '}').split(',') {
+                    let (k, v) = kv.split_once(':').unwrap();
+                    match k {
+                        "Slot" => slot = v.trim_end_matches('b').parse().unwrap(),
+                        "id" => id = v.trim_matches('"').trim_start_matches("minecraft:"),
+                        "count" => count = v.parse().unwrap(),
+                        _ => {}
+                    }
+                }
+                items[slot] = stack(id, count);
+            }
+            self.containers.remove(&p);
+            let mut be = self.world.block_entity(p[0], p[1], p[2]).unwrap_or_default();
+            be.insert("Items", super::super::container::write_items(&items));
+            self.world.set_block_entity(p[0], p[1], p[2], ty, be);
+            self.contents_changed(p);
+        } else if !changed {
             return;
         }
         // `updateNeighboursOnBlockSet`.
@@ -570,6 +768,23 @@ fn parity_scenario() {
                 }
             }
         }
+        // Container contents.
+        for x in x0..=x1 {
+            for z in z0..=z1 {
+                for y in y0..=y1 {
+                    let p = [ox + x, oy + y, oz + z];
+                    let st = s.bs(p);
+                    if crate::data::block_entities::of_block(registry().block_of(st).name).is_none_or(|t| super::super::container::size_of(t) == 27 && !matches!(t, "chest" | "trapped_chest" | "barrel" | "shulker_box")) {
+                        continue;
+                    }
+                    for (slot, it) in s.items_at(p).iter().enumerate() {
+                        if !it.is_empty() {
+                            lines.push(format!("{tick} I {} {} {} {slot} minecraft:{} {}", p[0], p[1], p[2], it.info().name, it.count));
+                        }
+                    }
+                }
+            }
+        }
         // Moving pistons (their saved block entities: progress is the previous tick's).
         for (p, m) in &s.eng.pistons.map {
             if (ox + x0..=ox + x1).contains(&p[0]) && (oy + y0..=oy + y1).contains(&p[1]) && (oz + z0..=oz + z1).contains(&p[2]) {
@@ -585,6 +800,7 @@ fn parity_scenario() {
                 for _ in 0..n {
                     s.tick_level();
                     s.tick_pistons();
+                    s.tick_block_entities();
                     tick += 1;
                     record(&mut s, tick, &mut lines);
                 }

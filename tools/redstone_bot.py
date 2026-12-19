@@ -1,8 +1,9 @@
 # Scripted Java 26.4.1 test of redstone against a creative-mode Flint: placing wire between a
 # lever and a lamp (the wire connects), pulling the lever (wire powers, lamp lights, the
 # lamp's 4-tick turn-off delay), a repeater's delay cycling and its 2-tick delay, a note
-# block playing when tuned, the lamp going out when the wire is broken, and a piston
-# pushing stone out and retracting (block events, head, moved block).
+# block playing when tuned, the lamp going out when the wire is broken, a piston
+# pushing stone out and retracting (block events, head, moved block), and a dispenser
+# firing an item.
 #
 #   VANILLA_BLOCKS=/tmp/gen/out/reports/blocks.json python3 tools/redstone_bot.py <host> <port> <out-dir>
 import sys, os, json, time
@@ -127,3 +128,33 @@ expect(bool(h) and h[0] == 'air', f'the head is gone: {h}')
 expect(block_at((PX - 2, y, row2)) is None, 'the stone stays where it was pushed')
 pz = block_at((PX, y, row2))
 expect(bool(pz) and pz[1]['extended'] == 'false', f'the piston is retracted: {pz}')
+
+# A dispenser (placed looking east, so it faces west) holding cobblestone fires when the
+# lever beside it is pulled: the click and smoke level events, and one item flying out.
+ITEM_ENTITY = 74
+row3 = z + 6
+DX = x + 3
+a.place('dispenser', DX, y, row3)
+a.place('lever', DX + 1, y, row3)
+a.pump(0.2)
+d = block_at((DX, y, row3))
+expect(bool(d) and d[0] == 'dispenser' and d[1]['facing'] == 'west', f'the dispenser faces the player: {d}')
+a.creative(36, 'cobblestone', 3); a.pump(0.2)
+a.events.clear()
+a.use_on(DX, y, row3, 1); a.pump(0.4)
+expect(bool(a.opened()), 'the dispenser screen opened')
+a.click(36, mode=1); a.pump(0.3)
+expect(a.slot(0) == (ITEM['cobblestone'], 3), f'shift-click put the cobblestone in the dispenser: {a.slot(0)}')
+a.close(); a.pump(0.2)
+a.events.clear()
+a.use_on(DX + 1, y, row3, 1); a.pump(0.6)
+lev = [e for e in a.events if e[0] == 'level_event' and e[2] == (DX, y, row3)]
+expect(any(e[1] == 1000 for e in lev) and any(e[1] == 2000 and e[3] == 4 for e in lev), f'click and smoke out of the west face: {lev}')
+drops = [e for e in a.events if e[0] == 'add_entity' and e[2] == ITEM_ENTITY]
+expect(len(drops) == 1, f'one cobblestone flew out: {drops}')
+d = block_at((DX, y, row3))
+expect(bool(d) and d[1]['triggered'] == 'true', f'the dispenser is triggered while powered: {d}')
+a.events.clear()
+a.use_on(DX, y, row3, 1); a.pump(0.4)
+expect(a.slot(0) == (ITEM['cobblestone'], 2), f'two cobblestone are left: {a.slot(0)}')
+a.close(); a.pump(0.2)
