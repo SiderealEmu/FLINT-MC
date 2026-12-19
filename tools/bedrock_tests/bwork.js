@@ -232,6 +232,42 @@ c.once('spawn', async () => {
   const bare = grindSlot && grindSlot.item && !(grindSlot.item.extra && grindSlot.item.extra.nbt && JSON.stringify(grindSlot.item.extra.nbt).includes('ench'))
   check('the ground pickaxe has no enchantments (if its slot was resent)', !grindSlot || bare, short(grindSlot))
   await close(o)
+
+  // ---- loom: a red stripe on a banner ----
+  const L = bx + 6
+  await place('minecraft:loom', L)
+  o = await open(L, 'loom')
+  check('loom opened (loom window)', o, short(since('container_open', 0).slice(-1)))
+  if (!o) return finishAll()
+  await pick('minecraft:banner', 2, 1)
+  await pick('minecraft:red_dye', 2, 2)
+  const bn = await put(1, 2, 'loom_input', 9)
+  const dy = await put(2, 2, 'loom_dye', 10)
+  check('banners and dye placed', bn && dy && bn.count === 2 && dy.count === 2, short([bn, dy]))
+  r = await request([{ type_id: 'craft_loom_request', legacy_type_id: 17, pattern: 'bs', times_crafted: 1 },
+    { type_id: 'results_deprecated', legacy_type_id: 20, result_items: [], times_crafted: 1 },
+    { type_id: 'consume', legacy_type_id: 5, count: 1, source: slot('loom_input', 9, bn && bn.item_stack_id) },
+    { type_id: 'consume', legacy_type_id: 5, count: 1, source: slot('loom_dye', 10, dy && dy.item_stack_id) },
+    { type_id: 'take', legacy_type_id: 0, count: 1, source: slot('creative_output', 50, 0), destination: slot('hotbar', 3, 0) }])
+  check('weaving a bottom stripe is accepted', ok(r), short(r))
+  check('it uses one banner and one dye', (slotOf(r, 'loom_input', 9) || {}).count === 1 && (slotOf(r, 'loom_dye', 10) || {}).count === 1, short(r))
+  check('and the striped banner lands in the hotbar', (slotOf(r, 'hotbar', 3) || {}).count === 1, short(r))
+  r = await request([{ type_id: 'craft_loom_request', legacy_type_id: 17, pattern: 'flo', times_crafted: 1 },
+    { type_id: 'consume', legacy_type_id: 5, count: 1, source: slot('loom_input', 9, 0) },
+    { type_id: 'consume', legacy_type_id: 5, count: 1, source: slot('loom_dye', 10, 0) },
+    { type_id: 'take', legacy_type_id: 0, count: 1, source: slot('creative_output', 50, 0), destination: slot('hotbar', 4, 0) }])
+  check('the flower pattern without its pattern item is refused', r && r.status === 'error', short(r))
+  await close(o)
+  // Place the striped banner: its block actor carries the colour and the stripe.
+  const h3 = hot[3]
+  if (hot[0] && hot[0][1] > 0) await request([{ type_id: 'destroy', legacy_type_id: 4, count: hot[0][1], source: slot('hotbar', 0, hot[0][0]) }])
+  r = await request([{ type_id: 'take', legacy_type_id: 0, count: 1, source: slot('hotbar', 3, h3 && h3[0]), destination: slot('hotbar', 0, 0) }])
+  check('moved the banner to slot 0', ok(r), short(r))
+  const be0 = count('block_entity_data')
+  use(bx - 6, by - 1, bz); await sleep(400)
+  const actor = since('block_entity_data', be0).map(p => p.nbt).filter(n => JSON.stringify(n).includes('Banner')).pop()
+  const txt = JSON.stringify(actor || {})
+  check('a placed striped banner sends its block actor with the stripe', actor && txt.includes('"bs"') && txt.includes('Base'), short(since('block_entity_data', be0)))
   finish()
 })
 

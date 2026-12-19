@@ -1401,12 +1401,14 @@ impl Sim {
     /// custom name, a shulker box's contents, a lock, a loot table, raw block entity data.
     fn apply_item_to_block(&mut self, x: i32, y: i32, z: i32, stack: &ItemStack) {
         use crate::nbt::Tag;
-        let Some(comp) = &stack.components else { return };
+        if stack.components.is_none() {
+            return;
+        }
         let name = registry().block_of(self.world.get_block(x, y, z)).name;
         let Some(ty) = crate::data::block_entities::of_block(name) else { return };
         let mut be = self.world.block_entity(x, y, z).unwrap_or_default();
         let before = be.clone();
-        if let Some(Tag::Compound(data)) = comp.get("block_entity_data") {
+        if let Some(Tag::Compound(data)) = stack.component("block_entity_data") {
             for (k, v) in &data.0 {
                 if !matches!(k.as_str(), "id" | "x" | "y" | "z") {
                     be.insert(k.clone(), v.clone());
@@ -1414,18 +1416,23 @@ impl Sim {
             }
         }
         let container = menu::screen_of(name).is_some_and(|k| k.block_size().is_some());
-        if let Some(n) = comp.get("custom_name") {
+        if let Some(n) = stack.component("custom_name") {
             be.insert("CustomName", n.clone());
         }
+        if ty == "banner" {
+            if let Some(p) = stack.component("banner_patterns") {
+                be.insert("patterns", p.clone());
+            }
+        }
         if container {
-            if let Some(l) = comp.get("lock") {
+            if let Some(l) = stack.component("lock") {
                 be.insert("lock", l.clone());
             }
-            if let Some(c) = comp.get("container") {
+            if let Some(c) = stack.component("container") {
                 let items = super::container::items_from_component(Some(c), menu::screen_of(name).and_then(|k| k.block_size()).unwrap_or(27));
                 be.insert("Items", super::container::write_items(&items));
             }
-            if let Some(Tag::Compound(l)) = comp.get("container_loot") {
+            if let Some(Tag::Compound(l)) = stack.component("container_loot") {
                 if let Some(t) = l.get("loot_table") {
                     be.insert("LootTable", t.clone());
                 }
@@ -1435,7 +1442,12 @@ impl Sim {
             }
         }
         if be != before {
-            self.world.set_block_entity(x, y, z, ty, be);
+            self.world.set_block_entity(x, y, z, ty, be.clone());
+            if ty == "banner" {
+                // Banners show their layers from the block entity (vanilla sends its update tag).
+                let state = self.world.get_block(x, y, z);
+                self.broadcast(Event::BlockEntityData { x, y, z, state, ty, data: std::sync::Arc::new(be) });
+            }
         }
     }
 

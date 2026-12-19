@@ -959,7 +959,7 @@ impl Play {
                     });
                 }
             }
-            Event::BlockEntityData { x, y, z, ty, data } => {
+            Event::BlockEntityData { x, y, z, ty, data, .. } => {
                 if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
                     let tag = crate::world::encode::java_update_tag(ty, data);
                     let id = ids::BLOCK_ENTITY_TYPES.iter().position(|t| t == ty).unwrap_or(0);

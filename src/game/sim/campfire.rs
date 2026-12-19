@@ -69,7 +69,8 @@ impl Sim {
         self.store_container(pos, false);
         let [x, y, z] = pos;
         if let Some(be) = self.world.block_entity(x, y, z) {
-            self.broadcast(Event::BlockEntityData { x, y, z, ty: "campfire", data: Arc::new(be) });
+            let state = self.world.get_block(x, y, z);
+            self.broadcast(Event::BlockEntityData { x, y, z, state, ty: "campfire", data: Arc::new(be) });
         }
     }
 

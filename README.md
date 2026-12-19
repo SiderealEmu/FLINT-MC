@@ -142,15 +142,17 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   penalty, vanilla's prices, the "Too Expensive!" cap, anvils wearing to chipped, damaged and
   broken) and the enchanting table (bookshelves within reach, the three offers, their clues
   and the per-player seed match vanilla's draws exactly, and Bedrock gets its own offer
-  packet). Every screen hands its inputs back when closed.
+  packet), and the loom (all 43 banner patterns, pattern items, six layers at most). Banners
+  keep their layers when placed and broken, Bedrock players see placed banners' colours and
+  layers, and every screen hands its inputs back when closed.
 - The default game mode is survival, on easy difficulty, with PvP on.
 
 ## Not in scope yet
 
 - Skins across editions: Java players' own skins are not yet shown to Bedrock players, nor
   Bedrock skins to Java players (Java only accepts skins signed by Mojang).
-- Being built, in this order: the remaining work blocks (loom, cartography table, beacon,
-  crafter), vanilla terrain generation, mobs and
+- Being built, in this order: mob effects and the beacon, the crafter, maps and the
+  cartography table, vanilla terrain generation, mobs and
   projectiles, redstone, fluids and crops, the Nether and the End, then the full command
   set with ops, bans and game rules. Chunks that do not exist on disk are generated as
   superflat for now.
@@ -250,10 +252,10 @@ compression_threshold = 256
   `bcampfire.js` (6) drive Bedrock ones. Vanilla's codecs decoded every
   recorded packet, and vanilla's codecs read the chests, furnaces, brewing stands and hoppers
   Flint saved.
-- **Work blocks.** [`tools/work_bot.py`](tools/work_bot.py) (36 checks: stonecutter,
-  smithing table, grindstone, anvil and an enchanting table ringed by fifteen bookshelves)
-  drives a Java player and `bwork.js` (32 checks) a Bedrock one; vanilla's codecs decoded all
-  441 packets of the Java run. [`tools/validator/EnchCheck.java`](tools/validator/EnchCheck.java)
+- **Work blocks.** [`tools/work_bot.py`](tools/work_bot.py) (46 checks: stonecutter,
+  smithing table, grindstone, anvil, an enchanting table ringed by fifteen bookshelves, the
+  loom and placed banners) drives a Java player and `bwork.js` (40 checks) a Bedrock one;
+  vanilla's codecs decoded all 462 packets of the Java run and read the saved banner. [`tools/validator/EnchCheck.java`](tools/validator/EnchCheck.java)
   prints vanilla's own enchanting offers for 120 item, seed and bookshelf combinations, and
   Flint's (`cargo test --release enchant_dump -- --ignored --nocapture`) are identical.
 - **Not yet checked: real game clients.** Testing with the official Java and Bedrock games

@@ -1,9 +1,9 @@
-//! Work blocks (vanilla `StonecutterMenu`, `SmithingMenu`, `GrindstoneMenu`, `AnvilMenu` and
-//! `EnchantmentMenu`): what their input slots take, the result they show, what taking it uses
+//! Work blocks (vanilla `StonecutterMenu`, `SmithingMenu`, `GrindstoneMenu`, `AnvilMenu`,
+//! `EnchantmentMenu` and `LoomMenu`): what their input slots take, the result they show, what taking it uses
 //! up, their buttons, and the Bedrock requests that do the same.
 
 use super::*;
-use crate::game::enchant;
+use crate::game::{banner, enchant};
 use crate::nbt::Tag;
 use std::sync::OnceLock;
 
@@ -18,6 +18,10 @@ pub enum Check {
     /// Enchanting table: one item of anything.
     EnchantItem,
     Lapis,
+    /// Loom: a banner, a dye, a banner pattern item.
+    Banner,
+    Dye,
+    Pattern,
 }
 
 /// Something a screen action does outside the screen, carried out by the game loop.
@@ -62,6 +66,8 @@ pub struct Work {
     pub error: bool,
     /// The player's experience level (anvil and enchanting costs).
     pub xp_level: i32,
+    /// Loom: the patterns on offer for the pattern slot (selected is the index chosen).
+    pub patterns: Vec<u16>,
 }
 
 impl Default for Work {
@@ -79,6 +85,7 @@ impl Default for Work {
             offers: [0, 0, 0, 0, -1, -1, -1, -1, -1, -1],
             error: false,
             xp_level: 0,
+            patterns: Vec::new(),
         }
     }
 }
@@ -89,6 +96,7 @@ pub fn result_slot(kind: MenuKind) -> Option<usize> {
         MenuKind::Stonecutter => Some(1),
         MenuKind::Smithing => Some(3),
         MenuKind::Grindstone | MenuKind::Anvil => Some(2),
+        MenuKind::Loom => Some(3),
         _ => None,
     }
 }
@@ -98,7 +106,7 @@ pub fn data(menu: &Menu) -> Option<([i32; 10], usize)> {
     let w = &menu.work;
     let mut d = [0; 10];
     let n = match menu.kind {
-        MenuKind::Stonecutter => {
+        MenuKind::Stonecutter | MenuKind::Loom => {
             d[0] = w.selected;
             1
         }
@@ -127,6 +135,9 @@ pub fn accepts(c: Check, s: &ItemStack) -> bool {
         Check::Grind => s.is_damageable() || enchant::has_any(s),
         Check::EnchantItem => true,
         Check::Lapis => s.info().name == "lapis_lazuli",
+        Check::Banner => s.info().class == "BannerItem",
+        Check::Dye => crate::data::items::tags().item("loom_dyes").is_some_and(|t| t.contains(s.id)) && banner::dye_of(s).is_some(),
+        Check::Pattern => crate::data::items::tags().item("loom_patterns").is_some_and(|t| t.contains(s.id)) && !s.info().banner_patterns.is_empty(),
     }
 }
 
@@ -504,8 +515,78 @@ impl View<'_> {
                 let o = enchant::offers(w.seed, w.bookcases, &item);
                 w.offers = [o.costs[0], o.costs[1], o.costs[2], w.seed, o.clue[0], o.clue[1], o.clue[2], o.level[0], o.level[1], o.level[2]];
             }
+            MenuKind::Loom => self.loom_changed(),
             _ => {}
         }
+    }
+
+    /// The patterns a pattern slot holding `s` offers (`getSelectablePatterns`).
+    fn loom_patterns(s: &ItemStack) -> Vec<u16> {
+        if s.is_empty() {
+            banner::tag("no_item_required")
+        } else {
+            banner::tag(s.info().banner_patterns)
+        }
+    }
+
+    /// `LoomMenu.slotsChanged`.
+    fn loom_changed(&mut self) {
+        let (b, d, p) = (self.own(0), self.own(1), self.own(2));
+        if b.is_empty() || d.is_empty() {
+            self.set_own(3, ItemStack::EMPTY);
+            self.menu.work.patterns = Vec::new();
+            self.menu.work.selected = -1;
+            return;
+        }
+        let w = &mut self.menu.work;
+        let sel = w.selected;
+        let previous = std::mem::replace(&mut w.patterns, Self::loom_patterns(&p));
+        let valid = sel >= 0 && (sel as usize) < previous.len();
+        let show = if w.patterns.len() == 1 {
+            w.selected = 0;
+            Some(w.patterns[0])
+        } else if !valid {
+            w.selected = -1;
+            None
+        } else {
+            let keep = previous[sel as usize];
+            match w.patterns.iter().position(|&x| x == keep) {
+                Some(i) => {
+                    w.selected = i as i32;
+                    Some(keep)
+                }
+                None => {
+                    w.selected = -1;
+                    None
+                }
+            }
+        };
+        match show {
+            Some(_) if banner::layers(b.component("banner_patterns")).len() >= banner::MAX_LAYERS => {
+                self.menu.work.selected = -1;
+                self.set_own(3, ItemStack::EMPTY);
+            }
+            Some(pat) => self.loom_result(pat),
+            None => self.set_own(3, ItemStack::EMPTY),
+        }
+    }
+
+    /// The banner with one more layer of `pattern` in the dye's colour (`setupResultSlot`).
+    fn loom_make(banner_item: &ItemStack, dye: &ItemStack, pattern: u16) -> ItemStack {
+        let Some(color) = banner::dye_of(dye) else { return ItemStack::EMPTY };
+        if banner_item.is_empty() {
+            return ItemStack::EMPTY;
+        }
+        let mut out = banner_item.with_count(1);
+        let mut layers = banner::layers(out.component("banner_patterns"));
+        layers.push((pattern, color));
+        out.set_component("banner_patterns", banner::layers_tag(&layers));
+        out
+    }
+
+    fn loom_result(&mut self, pattern: u16) {
+        let out = Self::loom_make(&self.own(0), &self.own(1), pattern);
+        self.set_own(3, out);
     }
 
     /// The stonecutter's result for the selected recipe (`setupResultSlot`).
@@ -588,6 +669,18 @@ impl View<'_> {
                     self.fx.push(Fx::LevelEvent(1030, 1021));
                 }
             }
+            MenuKind::Loom => {
+                for i in 0..2 {
+                    let mut s = self.own(i);
+                    s.shrink(1);
+                    self.set_own(i, s);
+                }
+                if self.own(0).is_empty() || self.own(1).is_empty() {
+                    self.menu.work.selected = -1;
+                }
+                self.work_changed();
+                self.fx.push(Fx::Sound("ui.loom.take_result", "block.loom.use"));
+            }
             _ => {}
         }
     }
@@ -604,6 +697,14 @@ impl View<'_> {
                 true
             }
             MenuKind::Enchanting => self.enchant(id).is_some(),
+            MenuKind::Loom => match usize::try_from(id).ok().and_then(|i| self.menu.work.patterns.get(i)) {
+                Some(&p) => {
+                    self.menu.work.selected = id;
+                    self.loom_result(p);
+                    true
+                }
+                None => false,
+            },
             _ => false,
         }
     }
@@ -738,6 +839,28 @@ impl View<'_> {
                 self.set_own(0, ItemStack::EMPTY);
                 Ok(out)
             }
+            (MenuKind::Loom, WorkReq::Loom(code, times)) => {
+                // Dragonfly's `handleLoomCraft`: the pattern must be on offer for the pattern
+                // slot, and the banner and dye are used once per craft.
+                let times = (*times).max(1);
+                let pattern = banner::by_bedrock_code(code).ok_or("unknown banner pattern")?;
+                let (b, d, p) = (self.own(0), self.own(1), self.own(2));
+                if !accepts(Check::Banner, &b) || !accepts(Check::Dye, &d) || b.count < times || d.count < times {
+                    return Err("the loom needs a banner and a dye");
+                }
+                if !Self::loom_patterns(&p).contains(&pattern) && !banner::tag("no_item_required").contains(&pattern) {
+                    return Err("that pattern needs its pattern item");
+                }
+                if banner::layers(b.component("banner_patterns")).len() >= banner::MAX_LAYERS {
+                    return Err("the banner is full");
+                }
+                let out = Self::loom_make(&b, &d, pattern).with_count(times);
+                self.set_own(0, b.with_count(b.count - times));
+                self.set_own(1, d.with_count(d.count - times));
+                self.work_changed();
+                self.fx.push(Fx::Sound("ui.loom.take_result", "block.loom.use"));
+                Ok(out)
+            }
             _ => Err("not this screen's craft"),
         }
     }
@@ -753,6 +876,8 @@ pub enum WorkReq {
     Anvil(Option<String>),
     /// One of the enchanting table's three offers.
     Enchant(u8),
+    /// The loom: a pattern by its Bedrock name, made this many times.
+    Loom(String, u8),
 }
 
 #[cfg(test)]

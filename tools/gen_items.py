@@ -98,7 +98,7 @@ SKIP = ('worldgen/', 'structure/', 'tags/', 'datapacks/')
 files = []
 for f in sorted(glob.glob(DATA + '/**/*.json', recursive=True)):
     rel = f[len(DATA) + 1:-5]
-    if rel.startswith(SKIP) and not rel.startswith('tags/enchantment/'): continue
+    if rel.startswith(SKIP) and not rel.startswith(('tags/enchantment/', 'tags/banner_pattern/')): continue
     files.append((rel, json.dumps(json.load(open(f)), separators=(',', ':')).encode()))
 index = bytearray(struct.pack('<I', len(files)))
 body = bytearray()

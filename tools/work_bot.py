@@ -14,9 +14,11 @@ HOST, PORT, OUT = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 ITEM = {'stonecutter': 1539, 'stone': 1, 'smithing_table': 1538, 'netherite_upgrade_smithing_template': 1607,
         'diamond_sword': 1073, 'netherite_ingot': 1046, 'netherite_sword': 1078, 'grindstone': 1537,
         'iron_sword': 1068, 'anvil': 570, 'enchanting_table': 524, 'bookshelf': 402, 'iron_pickaxe': 1070,
-        'lapis_lazuli': 1037, 'book': 1170, 'enchanted_book': 1420, 'dirt': 67}
+        'lapis_lazuli': 1037, 'book': 1170, 'enchanted_book': 1420, 'dirt': 67,
+        'barrel': 1532, 'loom': 1519, 'white_banner': 1442, 'red_dye': 1237, 'flower_banner_pattern': 1520}
 javabot.setup(HOST, PORT, OUT, ITEM)
-C_ENCH, C_DAMAGE, C_NAME = 13, 3, 6
+C_ENCH, C_DAMAGE, C_NAME, C_PATTERNS = 13, 3, 6, 75
+BANNER_BE = 20
 SHARPNESS, MENDING, VANISHING = 33, 23, 41
 ORB = 50
 
@@ -185,4 +187,45 @@ expect(a.slot(0)[0] == ITEM['iron_pickaxe'] and a.comps.get((a.window, 0), b'') 
 expect(data(3) != seed, f'and the enchantment seed changes: {seed} -> {data(3)}')
 expect(a.slot(1) == (ITEM['lapis_lazuli'], 10), f'creative keeps its lapis: {a.slot(1)}')
 a.close(); a.pump(0.3)
+
+# ---- loom ----
+LX, LZ = x + 14, row
+walk(LX - 1.5, LZ - 1.5)
+a.place('loom', LX, y, LZ)
+N = 4
+open_block(LX, y, LZ, 19, 'the loom')
+put(0, 0, 'white_banner', 2)
+put(1, 1, 'red_dye', 2)
+expect(data(0) == -1 and a.slot(3)[1] == 0, f'a banner and a dye but no pattern picked: {data(0)} {a.slot(3)}')
+a.send(17, vi(a.window) + vi(4)); a.pump(0.3)        # the fifth pattern without an item: stripe_bottom
+res = a.slot(3)
+pat = a.comps.get((a.window, 3), b'')
+expect(res == (ITEM['white_banner'], 1) and data(0) == 4, f'picking a pattern shows one banner: {res} {data(0)}')
+expect(pat[:4] == b'\x01\x00' + vi(C_PATTERNS) + b'\x01' and pat[-1] == 14, f'with one red layer: {pat}')
+a.events.clear()
+a.click(3); a.pump(0.3)
+expect(a.slot(0) == (ITEM['white_banner'], 1) and a.slot(1) == (ITEM['red_dye'], 1), f'taking it uses a banner and a dye: {a.slot(0)} {a.slot(1)}')
+expect(data(0) == 4 and a.slot(3)[0] == ITEM['white_banner'], f'and the pattern stays picked for the next: {data(0)} {a.slot(3)}')
+a.click(-999); a.pump(0.1)
+put(2, 2, 'flower_banner_pattern', 1)
+res = a.slot(3)
+expect(data(0) == 0 and res[0] == ITEM['white_banner'] and a.comps.get((a.window, 3), b'') != pat, f'a flower pattern item offers just its pattern, picked: {data(0)} {res}')
+before = held_screen('flower_banner_pattern')
+a.close(); a.pump(0.3)
+expect(held('flower_banner_pattern') == before + 1, 'closing hands the pattern item back')
+# A banner carrying layers keeps them when placed.
+a.creative(36, 'white_banner', 1, [(C_PATTERNS, pat[3:])]); a.pump(0.15)
+a.events.clear()
+a.use_on(LX + 1, y - 1, LZ, 1); a.pump(0.4)
+be = [e for e in a.events if e[0] == 'block_entity' and e[1] == (LX + 1, y, LZ)]
+expect(be and be[-1][2] == BANNER_BE and b'patterns' in be[-1][3], f'a placed banner sends its layers: {[(e[1], e[2]) for e in be]}')
+# A named barrel keeps its name when placed (the screen title).
+a.creative(36, 'barrel', 1, [(C_NAME, b'\x08' + struct.pack('>H', 9) + b'Loot Room')]); a.pump(0.15)
+a.use_on(LX + 2, y - 1, LZ, 1); a.pump(0.3)
+a.sneak(False); a.pump(0.1)
+a.events.clear()
+a.use_on(LX + 2, y, LZ); a.pump(0.4)
+op = a.opened()
+expect(bool(op) and b'Loot Room' in op[-1][3], f'a named barrel opens with its name: {op[-1][3][:40] if op else op}')
+a.close(); a.pump(0.2)
 print('done')

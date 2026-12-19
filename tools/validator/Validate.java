@@ -76,7 +76,13 @@ public class Validate {
                             }
                             if (c.contains("CustomName")) {
                                 var r = net.minecraft.network.chat.ComponentSerialization.CODEC.parse(ops, c.get("CustomName"));
-                                if (r.isError()) { bad++; System.out.println("FAIL " + id + " name: " + r.error().get().message()); } else ok++;
+                                if (r.isError()) { bad++; System.out.println("FAIL " + id + " name: " + r.error().get().message()); }
+                                else { ok++; System.out.println(id + " CustomName " + r.getOrThrow().getString()); }
+                            }
+                            if (c.contains("patterns")) {
+                                var r = net.minecraft.world.level.block.entity.BannerPatternLayers.CODEC.parse(ops, c.get("patterns"));
+                                if (r.isError()) { bad++; System.out.println("FAIL " + id + " patterns: " + r.error().get().message()); }
+                                else { ok++; System.out.println(id + " patterns " + r.getOrThrow().layers().stream().map(l -> l.pattern().getRegisteredName() + "/" + l.color()).toList()); }
                             }
                         }
                     }

@@ -162,6 +162,15 @@ fn user_nbt(s: &ItemStack) -> Option<Compound> {
         tr.insert("Pattern", Tag::String(strip(t.str("pattern").unwrap_or("")).to_string()));
         c.insert("Trim", Tag::Compound(tr));
     }
+    // Banners and shields: pattern layers (and a shield's base colour, which a banner gets
+    // from its item meta instead).
+    let layers = crate::game::banner::layers(s.component("banner_patterns"));
+    crate::game::banner::bedrock_patterns(&layers, &mut c);
+    if let Some(Tag::String(base)) = s.component("base_color") {
+        if let Some(d) = crate::game::banner::dye_id(base) {
+            c.insert("Base", Tag::Int(15 - d as i32));
+        }
+    }
     if c.0.is_empty() { None } else { Some(c) }
 }
 

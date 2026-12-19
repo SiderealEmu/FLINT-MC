@@ -32,6 +32,7 @@ fn container_type(kind: MenuKind) -> u8 {
         MenuKind::Grindstone => 26,
         MenuKind::Stonecutter => 29,
         MenuKind::Smithing => 33,
+        MenuKind::Loom => 24,
     }
 }
 
@@ -44,6 +45,7 @@ fn work_ui(kind: MenuKind) -> &'static [(u8, u8)] {
         MenuKind::Grindstone => &[(SLOT_GRINDSTONE_INPUT, 16), (SLOT_GRINDSTONE_ADDITIONAL, 17)],
         MenuKind::Anvil => &[(SLOT_ANVIL_INPUT, 1), (SLOT_ANVIL_MATERIAL, 2)],
         MenuKind::Enchanting => &[(SLOT_ENCHANTING_INPUT, 14), (SLOT_ENCHANTING_MATERIAL, 15)],
+        MenuKind::Loom => &[(SLOT_LOOM_INPUT, 9), (SLOT_LOOM_DYE, 10), (SLOT_LOOM_MATERIAL, 11)],
         _ => &[],
     }
 }
@@ -507,8 +509,17 @@ impl Conn {
                         _ => refuse = true,
                     }
                 }
-                17 | 18 => {
-                    // Loom pattern, disc press track: a string and a count.
+                17 => {
+                    // Loom: the pattern's Bedrock name and how many banners.
+                    let code = r.str(256)?;
+                    let times = r.u8()?;
+                    match screen {
+                        Some(MenuKind::Loom) => actions.push(StackAction::Work(WorkReq::Loom(code.to_string(), times))),
+                        _ => refuse = true,
+                    }
+                }
+                18 => {
+                    // Disc press (not a vanilla Java block): a track and a count.
                     r.str(256)?;
                     r.u8()?;
                     refuse = true;

@@ -79,6 +79,7 @@ pub enum MenuKind {
     Grindstone,
     Anvil,
     Enchanting,
+    Loom,
 }
 
 /// Where a container screen's items are kept.
@@ -112,6 +113,7 @@ pub fn screen_of(block: &str) -> Option<MenuKind> {
         "grindstone" => MenuKind::Grindstone,
         "anvil" | "chipped_anvil" | "damaged_anvil" => MenuKind::Anvil,
         "enchanting_table" => MenuKind::Enchanting,
+        "loom" => MenuKind::Loom,
         _ => return None,
     })
 }
@@ -136,6 +138,7 @@ impl MenuKind {
             MenuKind::Grindstone => 16,
             MenuKind::Anvil => 9,
             MenuKind::Enchanting => 14,
+            MenuKind::Loom => 19,
         })
     }
 
@@ -151,13 +154,13 @@ impl MenuKind {
             MenuKind::Furnace | MenuKind::BlastFurnace | MenuKind::Smoker => 3,
             MenuKind::Stonecutter | MenuKind::Enchanting => 2,
             MenuKind::Grindstone | MenuKind::Anvil => 3,
-            MenuKind::Smithing => 4,
+            MenuKind::Smithing | MenuKind::Loom => 4,
         }
     }
 
     /// Work blocks: screens whose slots belong to the screen, not to a block inventory.
     pub fn is_work(self) -> bool {
-        matches!(self, MenuKind::Stonecutter | MenuKind::Smithing | MenuKind::Grindstone | MenuKind::Anvil | MenuKind::Enchanting)
+        matches!(self, MenuKind::Stonecutter | MenuKind::Smithing | MenuKind::Grindstone | MenuKind::Anvil | MenuKind::Enchanting | MenuKind::Loom)
     }
 
     /// How many data slots the Java client's menu has: a value past them would crash it, so
@@ -166,7 +169,7 @@ impl MenuKind {
         match self {
             MenuKind::Furnace | MenuKind::BlastFurnace | MenuKind::Smoker => 4,
             MenuKind::BrewingStand => 2,
-            MenuKind::Stonecutter | MenuKind::Smithing | MenuKind::Anvil => 1,
+            MenuKind::Stonecutter | MenuKind::Smithing | MenuKind::Anvil | MenuKind::Loom => 1,
             MenuKind::Enchanting => 10,
             _ => 0,
         }
@@ -226,6 +229,7 @@ impl MenuKind {
             MenuKind::Grindstone => "container.grindstone_title",
             MenuKind::Anvil => "container.repair",
             MenuKind::Enchanting => "container.enchant",
+            MenuKind::Loom => "container.loom",
         }
     }
 }
@@ -317,6 +321,9 @@ impl Menu {
             (MenuKind::Grindstone, _) => Rule::In(Check::Grind),
             (MenuKind::Enchanting, 0) => Rule::In(Check::EnchantItem),
             (MenuKind::Enchanting, _) => Rule::In(Check::Lapis),
+            (MenuKind::Loom, 0) => Rule::In(Check::Banner),
+            (MenuKind::Loom, 1) => Rule::In(Check::Dye),
+            (MenuKind::Loom, _) => Rule::In(Check::Pattern),
             _ => Rule::Any,
         };
         let mut v: Vec<Slot> = (0..n).map(|i| Slot { at: At::Own(i), rule: rule(i) }).collect();
@@ -825,6 +832,20 @@ impl View<'_> {
                     _ if !full => vec![(0, 2, false)],
                     3..=29 => vec![(30, 39, false)],
                     30..=38 => vec![(3, 30, false)],
+                    _ => vec![],
+                };
+                (v, None)
+            }
+            // LoomMenu.quickMoveStack: banners, dyes and pattern items to their slots.
+            MenuKind::Loom => {
+                let v = match i {
+                    3 => vec![(4, 40, true)],
+                    0..=2 => vec![(4, 40, false)],
+                    _ if work::accepts(Check::Banner, stack) => vec![(0, 1, false)],
+                    _ if work::accepts(Check::Dye, stack) => vec![(1, 2, false)],
+                    _ if work::accepts(Check::Pattern, stack) => vec![(2, 3, false)],
+                    4..=30 => vec![(31, 40, false)],
+                    31..=39 => vec![(4, 31, false)],
                     _ => vec![],
                 };
                 (v, None)

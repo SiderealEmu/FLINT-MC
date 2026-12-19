@@ -278,6 +278,19 @@ pub fn bedrock_block_actor(x: i32, y: i32, z: i32, state: u16, be: Option<&crate
     if name == "campfire" || name == "soul_campfire" {
         return be.map(|be| bedrock_campfire(x, y, z, be));
     }
+    if let Some(color) = crate::game::banner::banner_color(name) {
+        // Bedrock banner blocks have no colour: the block actor carries it and the layers.
+        let mut c = crate::nbt::Compound::new();
+        c.insert("id", Tag::String("Banner".into()));
+        c.insert("x", Tag::Int(x));
+        c.insert("y", Tag::Int(y));
+        c.insert("z", Tag::Int(z));
+        c.insert("Base", Tag::Int(15 - color as i32));
+        c.insert("Type", Tag::Int(0));
+        let layers = crate::game::banner::layers(be.and_then(|be| be.get("patterns")));
+        crate::game::banner::bedrock_patterns(&layers, &mut c);
+        return Some(c);
+    }
     if !(name == "chest" || name == "trapped_chest" || name.ends_with("copper_chest")) {
         return None;
     }
@@ -356,7 +369,7 @@ pub fn bedrock_tail(c: &Chunk, pos: super::ChunkPos) -> (u32, Vec<u8>) {
         let state = c.get(lx, ly, lz);
         let (x, y, z) = (pos.x * 16 + lx, ly + super::MIN_Y, pos.z * 16 + lz);
         if let Some(a) = bedrock_block_actor(x, y, z, state, Some(be)) {
-            if a.get("pairx").is_some() || a.get("Item1").is_some() || a.get("Item2").is_some() || a.get("Item3").is_some() || a.get("Item4").is_some() {
+            if a.get("pairx").is_some() || a.str("id") == Some("Banner") || a.get("Item1").is_some() || a.get("Item2").is_some() || a.get("Item3").is_some() || a.get("Item4").is_some() {
                 crate::nbt::write_bedrock_network(&a, &mut out);
             }
         }

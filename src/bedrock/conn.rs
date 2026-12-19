@@ -1013,13 +1013,14 @@ impl Conn {
                     }
                 }
             }
-            Event::BlockEntityData { x, y, z, ty, data } => {
-                if *ty == "campfire" && self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
-                    let a = crate::world::encode::bedrock_campfire(*x, *y, *z, data);
-                    self.send(BLOCK_ACTOR_DATA, |b| {
-                        b.block_pos(*x, *y, *z);
-                        crate::nbt::write_bedrock_network(&a, b);
-                    });
+            Event::BlockEntityData { x, y, z, state, data, .. } => {
+                if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
+                    if let Some(a) = crate::world::encode::bedrock_block_actor(*x, *y, *z, *state, Some(data)) {
+                        self.send(BLOCK_ACTOR_DATA, |b| {
+                            b.block_pos(*x, *y, *z);
+                            crate::nbt::write_bedrock_network(&a, b);
+                        });
+                    }
                 }
             }
             Event::LevelEvent { x, y, z, bedrock, data, .. } => {
