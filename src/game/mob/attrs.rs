@@ -6,7 +6,7 @@ use super::types_gen::attr::{self, COUNT, INFO};
 use std::borrow::Cow;
 
 /// Attributes the Java client keeps in sync (vanilla `Attribute.isClientSyncable`).
-const SYNCABLE: u64 = {
+pub const SYNCABLE: u64 = {
     let mut m = 0u64;
     let ids = [
         attr::AIR_DRAG_MODIFIER,
@@ -188,6 +188,14 @@ impl Attrs {
             }
         }
         out
+    }
+
+    /// Syncable attributes changed since the last sync, whatever their value now.
+    pub fn sync_changed(&self) -> Vec<(u8, f64, Vec<Modifier>)> {
+        (0..COUNT as u8)
+            .filter(|&a| SYNCABLE & self.changed & (1 << a) != 0)
+            .map(|a| (a, self.base(a), self.mods.iter().filter(|m| m.attr == a).cloned().collect()))
+            .collect()
     }
 
     pub fn is_syncable(a: u8) -> bool {

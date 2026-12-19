@@ -1,0 +1,319 @@
+//! Java Edition packets for mobs: spawning (ADD_ENTITY and what pairing sends after it) and
+//! the changes `ServerEntity.sendChanges` sends, written from `game::mob::track`.
+
+use super::packets::{JavaPut, angle};
+use crate::game::mob::data::{Synced, Value};
+use crate::game::mob::track::{MobSpawn, MobUpdate, pack_degrees};
+use crate::game::mob::types_gen::ser;
+use crate::game::mob::{attrs, types};
+use crate::net::buf::Put;
+
+/// Clientbound play packet ids (26.4.1) used only here.
+pub mod id {
+    pub const ANIMATE: i32 = 3;
+    pub const DAMAGE_EVENT: i32 = 26;
+    pub const ENTITY_POSITION_SYNC: i32 = 36;
+    pub const HURT_ANIMATION: i32 = 44;
+    pub const MOVE_ENTITY_POS: i32 = 55;
+    pub const MOVE_ENTITY_POS_ROT: i32 = 56;
+    pub const MOVE_ENTITY_ROT: i32 = 58;
+    pub const ROTATE_HEAD: i32 = 86;
+    pub const SET_ENTITY_MOTION: i32 = 104;
+    pub const SET_EQUIPMENT: i32 = 105;
+    pub const SET_PASSENGERS: i32 = 110;
+    pub const UPDATE_ATTRIBUTES: i32 = 135;
+}
+
+/// The Java entity type id of a mob type.
+pub fn entity_type(ty: u16) -> i32 {
+    crate::data::items::entity_type(types::get(ty).name)
+}
+
+/// ADD_ENTITY for a mob.
+pub fn add_entity(b: &mut Vec<u8>, s: &MobSpawn) {
+    b.var(s.id);
+    b.uuid(&s.uuid);
+    b.var(entity_type(s.ty));
+    b.f64_be(s.pos[0]);
+    b.f64_be(s.pos[1]);
+    b.f64_be(s.pos[2]);
+    b.lp_vec3(s.vel);
+    b.u8(pack_degrees(s.pitch));
+    b.u8(pack_degrees(s.yaw));
+    b.u8(pack_degrees(s.head_yaw));
+    b.var(0);
+}
+
+/// SET_ENTITY_DATA with the values in `mask` (bit = data id). False if there is nothing to send.
+pub fn entity_data(b: &mut Vec<u8>, id: i32, data: &Synced, mask: u64) -> bool {
+    if mask == 0 {
+        return false;
+    }
+    b.var(id);
+    let mut m = mask;
+    while m != 0 {
+        let i = m.trailing_zeros() as u8;
+        m &= m - 1;
+        if i as usize >= data.vals.len() {
+            break;
+        }
+        let s = data.serializer(i);
+        b.u8(i);
+        b.var(s as i32);
+        write_value(b, s, data.get(i));
+    }
+    b.u8(0xff);
+    true
+}
+
+fn write_value(b: &mut Vec<u8>, s: u8, v: &Value) {
+    let s = s as i32;
+    match v {
+        Value::Byte(x) => b.u8(*x),
+        Value::Int(x) => b.var(*x),
+        Value::Long(x) => b.uvar64(*x as u64),
+        Value::Float(x) => b.f32_be(*x),
+        Value::Str(x) => b.str(x),
+        Value::Text(t) => {
+            if s == ser::OPTIONAL_COMPONENT {
+                b.bool(t.is_some());
+                if let Some(t) = t {
+                    crate::nbt::write_network(t, b);
+                }
+            } else {
+                match t {
+                    Some(t) => crate::nbt::write_network(t, b),
+                    None => b.text_nbt(""),
+                }
+            }
+        }
+        Value::Item(i) => i.write_java(b),
+        Value::Bool(x) => b.bool(*x),
+        Value::Rotations(r) => {
+            for f in r {
+                b.f32_be(*f);
+            }
+        }
+        Value::Pos(p) => {
+            if s == ser::OPTIONAL_BLOCK_POS {
+                b.bool(p.is_some());
+            }
+            if let Some([x, y, z]) = p {
+                b.block_pos(*x, *y, *z);
+            } else if s != ser::OPTIONAL_BLOCK_POS {
+                b.block_pos(0, 0, 0);
+            }
+        }
+        Value::Uuid(u) => {
+            b.bool(u.is_some());
+            if let Some(u) = u {
+                b.uuid(u);
+            }
+        }
+        Value::State(st) => b.var(*st as i32),
+        Value::Particle(p) => {
+            b.var(p.ty);
+            if crate::game::effect::particle_has_color(p.ty as u16) {
+                b.i32_be(p.color);
+            }
+        }
+        Value::Particles(list) => {
+            b.var(list.len() as i32);
+            for p in list.iter() {
+                b.var(p.ty);
+                if crate::game::effect::particle_has_color(p.ty as u16) {
+                    b.i32_be(p.color);
+                }
+            }
+        }
+        Value::Villager { ty, profession, level } => {
+            b.var(*ty);
+            b.var(*profession);
+            b.var(*level);
+        }
+        Value::OptUint(u) => b.var(u.map_or(0, |x| x as i32 + 1)),
+        Value::GlobalPos(g) => {
+            b.bool(g.is_some());
+            if let Some((dim, [x, y, z])) = g {
+                b.str(dim);
+                b.block_pos(*x, *y, *z);
+            }
+        }
+        Value::Vec3(v) => {
+            for f in v {
+                b.f32_be(*f);
+            }
+        }
+        Value::Quat(q) => {
+            for f in q {
+                b.f32_be(*f);
+            }
+        }
+    }
+}
+
+/// UPDATE_ATTRIBUTES. False if the list is empty.
+pub fn attributes(b: &mut Vec<u8>, id: i32, list: &[(u8, f64, Vec<attrs::Modifier>)]) -> bool {
+    if list.is_empty() {
+        return false;
+    }
+    b.var(id);
+    b.var(list.len() as i32);
+    for (a, base, mods) in list {
+        b.var(*a as i32);
+        b.f64_be(*base);
+        b.var(mods.len() as i32);
+        for m in mods {
+            b.str(&m.id);
+            b.f64_be(m.amount);
+            b.u8(m.op as u8);
+        }
+    }
+    true
+}
+
+/// SET_EQUIPMENT (Java equipment slot ids: mainhand 0, offhand 1, feet 2 ... head 5, body 6,
+/// saddle 7). False if there is nothing to send.
+pub fn equipment(b: &mut Vec<u8>, id: i32, slots: &[(u8, crate::game::ItemStack)]) -> bool {
+    if slots.is_empty() {
+        return false;
+    }
+    b.var(id);
+    for (i, (slot, item)) in slots.iter().enumerate() {
+        b.u8(if i + 1 < slots.len() { slot | 0x80 } else { *slot });
+        item.write_java(b);
+    }
+    true
+}
+
+/// One tracked change as a Java packet: (packet id, body). None when Java has nothing for it.
+pub fn update(u: &MobUpdate) -> Option<(i32, Vec<u8>)> {
+    let mut b = Vec::with_capacity(32);
+    let pid = match u {
+        MobUpdate::Move { id, from, to, pos, rot, sync, yaw, pitch, head_yaw: _, on_ground } => {
+            if *sync {
+                // ENTITY_POSITION_SYNC: linear path to the absolute position.
+                b.var(*id);
+                b.var(0);
+                for c in to {
+                    b.f64_be(*c);
+                }
+                b.f32_be(*yaw);
+                b.f32_be(*pitch);
+                b.f32_be(*yaw);
+                b.bool(*on_ground);
+                id::ENTITY_POSITION_SYNC
+            } else {
+                b.var(*id);
+                if *pos {
+                    // 26.x VecDelta with no steps: three shorts of 1/4096 block.
+                    b.var(*on_ground as i32);
+                    for k in 0..3 {
+                        // VecDeltaCodec: Math.round(v * 4096).
+                        let enc = |v: f64| (v * 4096.0 + 0.5).floor() as i64;
+                        let d = (enc(to[k]) - enc(from[k])) as i16;
+                        b.i16_be(d);
+                    }
+                    if *rot {
+                        b.u8(angle(*yaw));
+                        b.u8(angle(*pitch));
+                        id::MOVE_ENTITY_POS_ROT
+                    } else {
+                        id::MOVE_ENTITY_POS
+                    }
+                } else {
+                    b.u8(angle(*yaw));
+                    b.u8(angle(*pitch));
+                    b.bool(*on_ground);
+                    id::MOVE_ENTITY_ROT
+                }
+            }
+        }
+        MobUpdate::Head { id, head_yaw } => {
+            b.var(*id);
+            b.u8(angle(*head_yaw));
+            id::ROTATE_HEAD
+        }
+        MobUpdate::Motion { id, vel } => {
+            b.var(*id);
+            b.lp_vec3(*vel);
+            id::SET_ENTITY_MOTION
+        }
+        MobUpdate::Data { id, data, dirty, .. } => {
+            if !entity_data(&mut b, *id, data, *dirty) {
+                return None;
+            }
+            super::packets::cb::SET_ENTITY_DATA
+        }
+        MobUpdate::Attributes { id, list } => {
+            if !attributes(&mut b, *id, list) {
+                return None;
+            }
+            id::UPDATE_ATTRIBUTES
+        }
+        MobUpdate::Equipment { id, slots } => {
+            if !equipment(&mut b, *id, slots) {
+                return None;
+            }
+            id::SET_EQUIPMENT
+        }
+        MobUpdate::Event { id, event } => {
+            b.i32_be(*id);
+            b.u8(*event);
+            super::packets::cb::ENTITY_EVENT
+        }
+        MobUpdate::Damage { id, kind, attacker, direct, pos } => {
+            b.var(*id);
+            b.var(super::conn::damage_type_id(*kind));
+            b.var(attacker.map_or(0, |a| a + 1));
+            b.var(direct.map_or(0, |a| a + 1));
+            b.bool(pos.is_some());
+            if let Some(p) = pos {
+                for c in p {
+                    b.f64_be(*c);
+                }
+            }
+            id::DAMAGE_EVENT
+        }
+        MobUpdate::Swing { id, action } => {
+            b.var(*id);
+            b.u8(*action);
+            id::ANIMATE
+        }
+        MobUpdate::Passengers { id, list } => {
+            b.var(*id);
+            b.var(list.len() as i32);
+            for p in list {
+                b.var(*p);
+            }
+            id::SET_PASSENGERS
+        }
+    };
+    Some((pid, b))
+}
+
+/// Everything pairing sends after ADD_ENTITY (vanilla `ServerEntity.sendPairingData`):
+/// non-default data, syncable attributes, equipment, passengers.
+pub fn pairing(s: &MobSpawn) -> Vec<(i32, Vec<u8>)> {
+    let mut out = Vec::new();
+    let mut b = Vec::new();
+    if entity_data(&mut b, s.id, &s.data, s.data.set) {
+        out.push((super::packets::cb::SET_ENTITY_DATA, std::mem::take(&mut b)));
+    }
+    if attributes(&mut b, s.id, &s.attrs) {
+        out.push((id::UPDATE_ATTRIBUTES, std::mem::take(&mut b)));
+    }
+    let slots: Vec<(u8, crate::game::ItemStack)> = s.equipment.iter().enumerate().filter(|(_, i)| !i.is_empty()).map(|(k, i)| (k as u8, i.clone())).collect();
+    if equipment(&mut b, s.id, &slots) {
+        out.push((id::SET_EQUIPMENT, std::mem::take(&mut b)));
+    }
+    if !s.passengers.is_empty() {
+        b.var(s.id);
+        b.var(s.passengers.len() as i32);
+        for p in &s.passengers {
+            b.var(*p);
+        }
+        out.push((id::SET_PASSENGERS, b));
+    }
+    out
+}

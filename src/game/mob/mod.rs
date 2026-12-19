@@ -20,6 +20,7 @@ pub mod nav;
 pub mod path;
 pub mod scene;
 pub mod tick;
+pub mod track;
 pub mod types;
 #[rustfmt::skip]
 pub mod types_gen;
@@ -339,43 +340,19 @@ impl Cx<'_> {
     }
 }
 
-/// `Level.skyDarken` from the `sky_light_level` environment attribute: the overworld's day
-/// timeline, blended towards 4 by rain and thunder (`WeatherAttributes`).
+/// Level.skyDarken in a dimension: the overworld follows the day timeline and the weather
+/// (`game::time`); the others have a fixed sky light level.
 pub fn sky_darken(dim: &Dim, day_time: i64, rain: f32, thunder: f32) -> i32 {
-    let mut level = dim.sky_light_level;
     if dim.day_cycle {
-        // timeline/day.json gameplay/sky_light_level keyframes (multiply), linear and periodic.
-        const K: [(i64, f32); 4] = [(133, 1.0), (11867, 1.0), (13670, 0.26666668), (22330, 0.26666668)];
-        let t = day_time.rem_euclid(24000);
-        let mut f = K[0].1;
-        for i in 0..K.len() {
-            let (a, va) = K[i];
-            let (b, vb) = if i + 1 < K.len() { K[i + 1] } else { (K[0].0 + 24000, K[0].1) };
-            let tt = if t < K[0].0 { t + 24000 } else { t };
-            if tt >= a && tt < b {
-                f = va + (vb - va) * ((tt - a) as f32 / (b - a) as f32);
-                break;
-            }
-        }
-        level *= f;
+        let (rain, thunder) = if dim.weather { (rain, thunder) } else { (0.0, 0.0) };
+        return crate::game::time::sky_darken(day_time, rain, thunder);
     }
-    if dim.weather {
-        let rain_only = rain - thunder;
-        if rain_only > 0.0 {
-            let v = level + (4.0 - level) * 0.3125;
-            level += (v - level) * rain_only;
-        }
-        if thunder > 0.0 {
-            let v = level + (4.0 - level) * 0.52734375;
-            level += (v - level) * thunder;
-        }
-    }
-    (15.0 - level.clamp(0.0, 15.0)) as i32
+    (15.0 - dim.sky_light_level.clamp(0.0, 15.0)) as i32
 }
 
 /// The `monsters_burn` attribute: true from tick 23460 to 12542 of an overworld day.
 pub fn monsters_burn(dim: &Dim, day_time: i64) -> bool {
-    dim.day_cycle && !(12542..23460).contains(&day_time.rem_euclid(24000))
+    dim.day_cycle && crate::game::time::monsters_burn(day_time)
 }
 
 /// Facts about the dimension a mob is in.
@@ -461,23 +438,6 @@ pub enum Leash {
     /// Saved holder not resolved yet.
     Uuid(Uuid),
     Knot([i32; 3]),
-}
-
-/// What clients were last told about a mob's position (vanilla `ServerEntity`).
-#[derive(Clone, Debug, Default)]
-pub struct Sent {
-    /// The position base deltas are relative to (Java quantizes to 1/4096).
-    pub pos: [f64; 3],
-    pub yaw: u8,
-    pub pitch: u8,
-    pub head: u8,
-    pub vel: [f64; 3],
-    pub on_ground: bool,
-    /// Ticks since the mob started being tracked (`ServerEntity.tickCount`).
-    pub ticks: u32,
-    pub teleport_delay: u32,
-    /// Something forces a position update now (a teleport, a knockback).
-    pub force: bool,
 }
 
 /// One mob.
@@ -601,7 +561,8 @@ pub struct Mob {
 
     // ----- client state -----
     pub data: Data,
-    pub sent: Sent,
+    /// What viewers were last told (positions, rotations, motion).
+    pub tracker: track::Tracker,
     /// Players this mob is shown to.
     pub viewers: Vec<i32>,
     pub removed: bool,
@@ -743,7 +704,7 @@ impl Mob {
             owner: None,
             sitting: false,
             data: Data::new(ty),
-            sent: Sent::default(),
+            tracker: track::Tracker::default(),
             viewers: Vec::new(),
             removed: false,
             fresh: true,
@@ -946,7 +907,7 @@ impl Mob {
 
     /// Mark the next position update as a must (knockback, teleport).
     pub fn mark_moved(&mut self) {
-        self.sent.force = true;
+        self.tracker.force = true;
     }
 }
 

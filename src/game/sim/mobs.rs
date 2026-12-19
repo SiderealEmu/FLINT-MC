@@ -1,0 +1,552 @@
+//! Mobs in the simulation: ticking them in vanilla's order, applying what they did to the
+//! world and to other entities, and telling each player about the mobs in tracking range
+//! (vanilla `ChunkMap.TrackedEntity` and `ServerEntity`).
+
+use super::*;
+use crate::game::mob::scene::Ent;
+use crate::game::mob::track::{self, MobSpawn, MobUpdate};
+use crate::game::mob::view::Region;
+use crate::game::mob::{self, Action, BlockView, Cx, Difficulty, Dim, Mob, Scene, SpawnReason, combat};
+use std::collections::BTreeMap;
+
+/// Every mob in the world and who sees which.
+#[derive(Default)]
+pub(super) struct Mobs {
+    /// By id; ids grow, so this is also the order mobs joined (vanilla ticks entities in
+    /// the order they were added).
+    pub list: BTreeMap<i32, Box<Mob>>,
+    /// The mobs each player has been shown.
+    pub seen: HashMap<i32, HashSet<i32>>,
+}
+
+/// The world state a mob tick reads, worked out once per tick.
+#[derive(Clone, Copy)]
+pub(super) struct Env {
+    tick: u64,
+    day_time: i64,
+    difficulty: Difficulty,
+    mob_griefing: bool,
+    raining: bool,
+    thundering: bool,
+    sky_darken: i32,
+    monsters_burn: bool,
+    max_cramming: i32,
+    mob_drops: bool,
+}
+
+impl Env {
+    fn cx<'a>(&self, view: &'a dyn BlockView, scene: &'a Scene, out: &'a mut Vec<Action>) -> Cx<'a> {
+        Cx {
+            view,
+            scene,
+            tick: self.tick,
+            day_time: self.day_time,
+            difficulty: self.difficulty,
+            mob_griefing: self.mob_griefing,
+            raining: self.raining,
+            thundering: self.thundering,
+            dim: &Dim::OVERWORLD,
+            sky_darken: self.sky_darken,
+            monsters_burn: self.monsters_burn,
+            max_cramming: self.max_cramming,
+            mob_drops: self.mob_drops,
+            out,
+        }
+    }
+}
+
+/// A mob as other entities see it this tick.
+fn mob_ent(m: &Mob) -> Ent {
+    let mut flags = 0;
+    let mut set = |f: u32, on: bool| {
+        if on {
+            flags |= f;
+        }
+    };
+    set(Ent::ALIVE, m.alive());
+    set(Ent::LIVING, m.t.has(mob::MobType::LIVING));
+    set(Ent::PUSHABLE, m.b.pushable(m));
+    set(Ent::INVISIBLE, m.has_effect(crate::game::effect::INVISIBILITY));
+    set(Ent::BABY, m.is_baby());
+    set(Ent::ON_GROUND, m.on_ground);
+    set(Ent::IN_WATER, m.in_water());
+    set(Ent::ON_FIRE, m.on_fire());
+    set(Ent::TAME, m.tame());
+    set(Ent::PERSISTENT, m.persistent);
+    set(Ent::SPRINTING, m.sprinting);
+    set(Ent::CROUCHING, m.crouching);
+    set(Ent::NOT_TARGETABLE, m.invulnerable);
+    let id = |s: usize| m.equipment[s].id;
+    use mob::slot;
+    Ent {
+        id: m.id,
+        uuid: m.uuid,
+        ty: m.ty,
+        player: false,
+        pos: m.pos,
+        vel: m.vel,
+        bb: m.bb(),
+        eye_height: m.eye_height(),
+        yaw: m.yaw,
+        head_yaw: m.head_yaw,
+        pitch: m.pitch,
+        flags,
+        health: m.health,
+        max_health: m.max_health(),
+        hands: [id(slot::MAINHAND), id(slot::OFFHAND)],
+        armor: [id(slot::FEET), id(slot::LEGS), id(slot::CHEST), id(slot::HEAD)],
+        owner: m.owner,
+        target: m.target,
+        looting: m.equipment[slot::MAINHAND].enchantment("looting") as u8,
+        team: m.team.clone(),
+    }
+}
+
+/// A player as mobs see it.
+fn player_ent(p: &Player) -> Ent {
+    let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
+    let mut flags = Ent::LIVING;
+    if !p.dead {
+        flags |= Ent::ALIVE | Ent::PUSHABLE;
+    }
+    if p.gamemode == 1 {
+        flags |= Ent::CREATIVE;
+    }
+    if p.gamemode == 3 {
+        flags |= Ent::SPECTATOR;
+    }
+    if p.snap.pos.on_ground {
+        flags |= Ent::ON_GROUND;
+    }
+    if p.sprinting {
+        flags |= Ent::SPRINTING;
+    }
+    if p.effect(crate::game::effect::INVISIBILITY).is_some() {
+        flags |= Ent::INVISIBLE;
+    }
+    let held = p.inv.held();
+    Ent {
+        id: p.snap.id,
+        uuid: p.snap.uuid,
+        ty: mob::types_gen::id::PLAYER,
+        player: true,
+        pos,
+        vel: [0.0; 3],
+        bb: Aabb::at(pos, PLAYER_WIDTH, PLAYER_HEIGHT),
+        eye_height: 1.62,
+        yaw: p.snap.pos.yaw,
+        head_yaw: p.snap.pos.yaw,
+        pitch: p.snap.pos.pitch,
+        flags,
+        health: p.health,
+        max_health: p.attr(super::attribute::MAX_HEALTH) as f32,
+        hands: [held.id, p.inv.slots[inventory::OFFHAND].id],
+        armor: [p.inv.slots[inventory::FEET].id, p.inv.slots[inventory::LEGS].id, p.inv.slots[inventory::CHEST].id, p.inv.slots[inventory::HEAD].id],
+        owner: None,
+        target: None,
+        looting: held.enchantment("looting") as u8,
+        team: None,
+    }
+}
+
+impl Sim {
+    fn mob_env(&self) -> Env {
+        let day_time = self.time.day_time();
+        Env {
+            tick: self.world.game_time(),
+            day_time,
+            difficulty: match self.s.difficulty {
+                0 => Difficulty::Peaceful,
+                1 => Difficulty::Easy,
+                2 => Difficulty::Normal,
+                _ => Difficulty::Hard,
+            },
+            mob_griefing: self.rules.bool("mob_griefing"),
+            raining: self.time.is_raining(),
+            thundering: self.time.is_thundering(),
+            sky_darken: self.time.sky_darken(),
+            monsters_burn: mob::monsters_burn(&Dim::OVERWORLD, day_time),
+            max_cramming: self.rules.int("max_entity_cramming"),
+            mob_drops: self.rules.bool("mob_drops"),
+        }
+    }
+
+    fn mob_scene(&self) -> Scene {
+        let mut ents: Vec<Ent> = Vec::with_capacity(self.players.len() + self.mobs.list.len());
+        ents.extend(self.players.values().map(player_ent));
+        ents.extend(self.mobs.list.values().filter(|m| !m.removed).map(|m| mob_ent(m)));
+        Scene::new(ents)
+    }
+
+    /// Put a new mob into the world. Players in range see it at the end of the tick.
+    pub(super) fn add_mob(&mut self, mut m: Mob) -> i32 {
+        if m.id == 0 || self.mobs.list.contains_key(&m.id) {
+            m.id = self.alloc_id();
+        }
+        m.tracker = track::Tracker::start(&m);
+        let id = m.id;
+        self.mobs.list.insert(id, Box::new(m));
+        id
+    }
+
+    /// A new mob of a type at a position, set up as vanilla's `EntityType.spawn` does
+    /// (random facing, `finalizeSpawn`). Returns its id.
+    pub(crate) fn spawn_mob(&mut self, ty: u16, pos: [f64; 3], reason: SpawnReason, yaw: Option<f32>) -> i32 {
+        let id = self.alloc_id();
+        let mut m = Mob::new(ty, id, pos, reason);
+        if let Some(y) = yaw {
+            m.yaw = mob::wrap_degrees(y);
+            m.head_yaw = m.yaw;
+            m.body_yaw = m.yaw;
+        }
+        let env = self.mob_env();
+        let scene = self.mob_scene();
+        let world = self.world.clone();
+        let region = Region::new(&world);
+        let mut out = Vec::new();
+        {
+            let mut cx = env.cx(&region, &scene, &mut out);
+            let b = m.b;
+            b.finalize_spawn(&mut m, &mut cx);
+            if reason == SpawnReason::SpawnItemUse || reason == SpawnReason::Command {
+                mob::tick::play_ambient_sound(&mut m, &mut cx);
+            }
+        }
+        let id = self.add_mob(m);
+        self.run_mob_actions(&env, &scene, &region, out);
+        id
+    }
+
+    /// `/summon`: a mob of a type by name ("pig" or "minecraft:pig") at a position.
+    #[allow(dead_code)] // the commands thread calls it
+    pub(crate) fn summon(&mut self, name: &str, pos: [f64; 3]) -> Option<i32> {
+        let ty = mob::types::by_name(name.strip_prefix("minecraft:").unwrap_or(name))?;
+        if !mob::types::get(ty).has(mob::MobType::SUMMON) {
+            return None;
+        }
+        Some(self.spawn_mob(ty, pos, SpawnReason::Command, None))
+    }
+
+    /// A spawn egg used on a block (vanilla `SpawnEggItem.useOn` and `EntityType.spawn`
+    /// with an aligned position): the mob stands in the clicked block if it has no
+    /// collision shape, else in front of the clicked face, dropped onto what is below.
+    pub(super) fn use_spawn_egg(&mut self, id: i32, slot: usize, clicked: [i32; 3], state: u16, face: u8) {
+        let Some(p) = self.players.get(&id) else { return };
+        let stack = p.inv.slots[slot].clone();
+        let name = stack.info().name;
+        let Some(ty) = name.strip_suffix("_spawn_egg").and_then(mob::types::by_name) else { return };
+        let reg = registry();
+        let empty = reg.shapes[reg.info(state).shape as usize].is_empty();
+        const OFF: [[i32; 3]; 6] = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]];
+        let pos = if empty { clicked } else { [0, 1, 2].map(|a| clicked[a] + OFF[face as usize][a]) };
+        let invert = pos != clicked && face == 1;
+        // getYOffset: drop the mob's box from the top of the block onto what is in it (and
+        // in the block below when placed on top of one).
+        let t = mob::types::get(ty);
+        let at = [pos[0] as f64 + 0.5, pos[1] as f64 + 1.0, pos[2] as f64 + 0.5];
+        let bb = Aabb::at(at, t.width as f64, t.height as f64);
+        let fall = physics::move_box(&self.world, &bb, [0.0, if invert { -2.0 } else { -1.0 }, 0.0]);
+        let y = pos[1] as f64 + 1.0 + fall.delta[1];
+        self.spawn_mob(ty, [at[0], y, at[2]], SpawnReason::SpawnItemUse, Some(fastrand::f32() * 360.0));
+        let Some(p) = self.players.get_mut(&id) else { return };
+        if p.gamemode != 1 {
+            let mut s = p.inv.slots[slot].clone();
+            s.shrink(1);
+            p.inv.set(slot, s);
+        }
+        self.broadcast(Event::Swing { id });
+    }
+
+    /// One tick of every mob near a player, then what they did, then what players see.
+    pub(super) fn tick_mobs(&mut self) {
+        if self.mobs.list.is_empty() && self.mobs.seen.values().all(|s| s.is_empty()) {
+            return;
+        }
+        let env = self.mob_env();
+        let scene = self.mob_scene();
+        let world = self.world.clone();
+        let region = Region::new(&world);
+        let dist = self.s.view_distance;
+        let near: Vec<(i32, i32)> = self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect();
+        let mut out = Vec::new();
+        for m in self.mobs.list.values_mut() {
+            let (bx, bz) = (m.pos[0].floor() as i32, m.pos[2].floor() as i32);
+            let (cx_, cz_) = (bx >> 4, bz >> 4);
+            // Vanilla ticks entities in chunks within simulation distance of a player.
+            if !near.iter().any(|&(px, pz)| (cx_ - px).abs() <= dist && (cz_ - pz).abs() <= dist) || !region.loaded(bx, bz) {
+                continue;
+            }
+            let mut cx = env.cx(&region, &scene, &mut out);
+            mob::tick::tick(m, &mut cx);
+        }
+        self.run_mob_actions(&env, &scene, &region, out);
+        drop(region);
+        self.track_mobs();
+    }
+
+    /// Apply what mobs did. Actions that hurt or change other mobs may lead to more.
+    fn run_mob_actions(&mut self, env: &Env, scene: &Scene, region: &Region, actions: Vec<Action>) {
+        if actions.is_empty() {
+            return;
+        }
+        let mut queue: VecDeque<Action> = actions.into();
+        let mut updates: Vec<MobUpdate> = Vec::new();
+        let mut budget = 10_000;
+        while let Some(a) = queue.pop_front() {
+            budget -= 1;
+            if budget == 0 {
+                break;
+            }
+            let mut more = Vec::new();
+            match a {
+                Action::Hurt { target, amount, damage, knockback, event_only } => {
+                    if event_only {
+                        updates.push(MobUpdate::Damage { id: target, kind: damage.kind, attacker: damage.attacker, direct: damage.direct, pos: damage.pos });
+                    } else if let Some(m) = self.mobs.list.get_mut(&target) {
+                        let mut cx = env.cx(region, scene, &mut more);
+                        if combat::hurt(m, &mut cx, damage, amount) {
+                            if let Some((s, x, z)) = knockback {
+                                combat::knockback(m, s, x, z);
+                            }
+                        }
+                    } else if self.players.contains_key(&target) {
+                        if self.hurt(target, amount, damage.kind, damage.attacker, 0.0) {
+                            if let Some((s, x, z)) = knockback {
+                                self.knock_player(target, s, x, z);
+                            }
+                        }
+                    }
+                }
+                Action::AddEffect { target, effect, source } => {
+                    if let Some(m) = self.mobs.list.get_mut(&target) {
+                        let mut cx = env.cx(region, scene, &mut more);
+                        combat::add_effect(m, &mut cx, effect, source);
+                    } else if self.players.contains_key(&target) {
+                        self.add_effect(target, effect);
+                    }
+                }
+                Action::Spawn(s) => {
+                    self.add_mob(*s.0);
+                }
+                Action::DropItem { pos, stack, vel } => {
+                    if !stack.is_empty() {
+                        let vel = vel.unwrap_or_else(|| [fastrand::f64() * 0.2 - 0.1, 0.2, fastrand::f64() * 0.2 - 0.1]);
+                        self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: 10 });
+                    }
+                }
+                Action::Xp { pos, amount } => self.award_xp(pos, amount),
+                Action::SetBlock { pos: [x, y, z], state } => {
+                    self.set_block(x, y, z, state, true);
+                    region.invalidate(x, z);
+                }
+                Action::DestroyBlock { pos: [x, y, z], drop, .. } => {
+                    self.destroy_block_world([x, y, z], drop, 512);
+                    region.invalidate(x, z);
+                }
+                Action::Sound { java, bedrock, pos, volume, pitch, source, mob } => match mob {
+                    Some((ty, baby)) => {
+                        self.broadcast(Event::MobSound { java, bedrock, pos, volume, pitch, source, entity: mob::types::get(ty).bedrock, baby })
+                    }
+                    None => self.broadcast(Event::Sound { java, bedrock, pos, volume, pitch }),
+                },
+                Action::LevelEvent { pos: [x, y, z], java, bedrock, data } => self.broadcast(Event::LevelEvent { x, y, z, java, bedrock, data }),
+                Action::Remove(id) => {
+                    if let Some(m) = self.mobs.list.get_mut(&id) {
+                        m.removed = true;
+                    } else if self.entities.remove(&id).is_some() {
+                        self.broadcast(Event::EntitiesRemoved(vec![id]));
+                    }
+                }
+                Action::EntityEvent { id, event } => updates.push(MobUpdate::Event { id, event }),
+                Action::Ignite { target, ticks } => {
+                    if let Some(m) = self.mobs.list.get_mut(&target) {
+                        if m.fire_ticks < ticks {
+                            m.fire_ticks = ticks;
+                        }
+                    }
+                }
+                // Not wired yet: explosions, conversions, item pickup, portals, block
+                // reactions to mobs (milestone 6 work in progress).
+                Action::Explode { .. }
+                | Action::Convert { .. }
+                | Action::Pickup { .. }
+                | Action::LowerCauldron { .. }
+                | Action::Portal { .. }
+                | Action::Touch { .. }
+                | Action::Trample { .. }
+                | Action::WitherRose { .. } => {}
+            }
+            queue.extend(more);
+        }
+        if !updates.is_empty() {
+            self.broadcast(Event::MobUpdates(updates));
+        }
+    }
+
+    /// `LivingEntity.knockback` for a player (the client moves itself, so it gets the push).
+    fn knock_player(&mut self, id: i32, strength: f64, mut x: f64, mut z: f64) {
+        let Some(p) = self.players.get(&id) else { return };
+        let strength = strength * (1.0 - p.attr(super::attribute::KNOCKBACK_RESISTANCE).clamp(0.0, 1.0));
+        if strength <= 0.0 {
+            return;
+        }
+        while x * x + z * z < 1.0e-5 {
+            x = (fastrand::f64() - fastrand::f64()) * 0.01;
+            z = (fastrand::f64() - fastrand::f64()) * 0.01;
+        }
+        let len = (x * x + z * z).sqrt();
+        let (vx, vz) = (x / len * strength, z / len * strength);
+        let vy = if p.snap.pos.on_ground { strength.min(0.4) } else { 0.0 };
+        p.send(Event::Velocity([-vx, vy, -vz]));
+    }
+
+    /// A player hits a mob (vanilla `Player.attack` against a living entity).
+    pub(super) fn attack_mob(&mut self, id: i32, target: i32) {
+        let Some(a) = self.players.get_mut(&id) else { return };
+        if a.dead || a.gamemode == 3 {
+            return;
+        }
+        let Some(m) = self.mobs.list.get(&target) else { return };
+        if m.removed || !m.alive() {
+            return;
+        }
+        let tp = m.pos;
+        let tid = m.ty;
+        let weapon = a.inv.held().clone();
+        let info = weapon.info();
+        let mut damage = a.attr(super::attribute::ATTACK_DAMAGE) as f32;
+        let mut bonus = enchant_bonus(&weapon, tid);
+        let speed = (a.attr(super::attribute::ATTACK_SPEED) as f32).max(0.1);
+        let scale = ((a.attack_ticker as f32 + 0.5) / (20.0 / speed)).clamp(0.0, 1.0);
+        a.attack_ticker = 0;
+        damage *= 0.2 + scale * scale * 0.8;
+        bonus *= scale;
+        let sprint_knock = scale > 0.9 && a.sprinting;
+        let crit = scale > 0.9 && a.fall_distance > 0.0 && !a.snap.pos.on_ground && !a.sprinting;
+        if crit {
+            damage *= 1.5;
+        }
+        let (apos, ayaw) = ([a.snap.pos.x, a.snap.pos.y, a.snap.pos.z], a.snap.pos.yaw);
+        let (dx, dy, dz) = (tp[0] - apos[0], tp[1] - apos[1], tp[2] - apos[2]);
+        if dx * dx + dy * dy + dz * dz > 6.0 * 6.0 {
+            return;
+        }
+        let knock = weapon.enchantment("knockback") as f32 + sprint_knock as u8 as f32;
+        let fire = weapon.enchantment("fire_aspect");
+        let survival = a.survival_like();
+        let env = self.mob_env();
+        let scene = self.mob_scene();
+        let world = self.world.clone();
+        let region = Region::new(&world);
+        let mut out = Vec::new();
+        let hurt = {
+            let m = self.mobs.list.get_mut(&target).unwrap();
+            let mut cx = env.cx(&region, &scene, &mut out);
+            let ok = combat::hurt(m, &mut cx, mob::Damage::by(DamageKind::PlayerAttack, id), damage + bonus);
+            if ok {
+                if knock > 0.0 {
+                    let r = (ayaw as f64).to_radians();
+                    combat::knockback(m, knock as f64 * 0.5, r.sin(), -r.cos());
+                }
+                if fire > 0 {
+                    m.fire_ticks = m.fire_ticks.max(fire as i32 * 80);
+                }
+            }
+            ok
+        };
+        self.run_mob_actions(&env, &scene, &region, out);
+        if !hurt {
+            return;
+        }
+        if crit {
+            self.broadcast(Event::Crit { id: target });
+        }
+        let a = self.players.get_mut(&id).unwrap();
+        if sprint_knock {
+            a.sprinting = false;
+            a.refresh_attrs();
+        }
+        a.add_exhaustion(0.1);
+        if survival && info.weapon_damage > 0 {
+            let sel = a.inv.selected;
+            damage_item(a, sel, info.weapon_damage as u16);
+        }
+    }
+
+    /// Show and hide mobs as they and the players move, drop removed mobs, and send what
+    /// changed (vanilla `ChunkMap.tick`: `updatePlayers`, then `sendChanges`).
+    fn track_mobs(&mut self) {
+        let view = self.s.view_distance;
+        let players: Vec<(i32, [f64; 3], (i32, i32))> = self
+            .players
+            .values()
+            .map(|p| {
+                let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
+                (p.snap.id, pos, ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4))
+            })
+            .collect();
+        self.mobs.seen.retain(|id, _| players.iter().any(|p| p.0 == *id));
+        let gone: Vec<i32> = self.mobs.list.iter().filter(|(_, m)| m.removed).map(|(id, _)| *id).collect();
+        let mut shown: HashMap<i32, Vec<MobSpawn>> = HashMap::new();
+        let mut hidden: HashMap<i32, Vec<i32>> = HashMap::new();
+        for id in &gone {
+            self.mobs.list.remove(id);
+        }
+        for &(pid, pos, (pcx, pcz)) in &players {
+            let seen = self.mobs.seen.entry(pid).or_default();
+            seen.retain(|mid| {
+                let keep = !gone.contains(mid) && self.mobs.list.contains_key(mid);
+                if !keep {
+                    hidden.entry(pid).or_default().push(*mid);
+                }
+                keep
+            });
+            for (&mid, m) in self.mobs.list.iter() {
+                let range = ((m.t.tracking as i32 * 16).min((view - 1).max(1) * 16)) as f64;
+                let (dx, dz) = (m.pos[0] - pos[0], m.pos[2] - pos[2]);
+                let (mcx, mcz) = ((m.pos[0].floor() as i32) >> 4, (m.pos[2].floor() as i32) >> 4);
+                let inside = dx * dx + dz * dz <= range * range && (mcx - pcx).abs() <= view && (mcz - pcz).abs() <= view;
+                if inside && seen.insert(mid) {
+                    shown.entry(pid).or_default().push(track::spawn(m));
+                } else if !inside && seen.remove(&mid) {
+                    hidden.entry(pid).or_default().push(mid);
+                }
+            }
+        }
+        for (pid, list) in hidden {
+            if let Some(p) = self.players.get(&pid) {
+                p.send(Event::MobsHidden(list));
+            }
+        }
+        for (pid, list) in shown {
+            if let Some(p) = self.players.get(&pid) {
+                p.send(Event::MobsShown(list));
+            }
+        }
+        let mut updates = Vec::new();
+        for m in self.mobs.list.values_mut() {
+            track::changes(m, &mut updates);
+        }
+        if !updates.is_empty() {
+            self.broadcast(Event::MobUpdates(updates));
+        }
+    }
+}
+
+/// Sharpness, smite and bane of arthropods against a mob type (vanilla enchantment effects).
+fn enchant_bonus(weapon: &ItemStack, ty: u16) -> f32 {
+    let mut bonus = 0.0;
+    let sharp = weapon.enchantment("sharpness");
+    if sharp > 0 {
+        bonus += 0.5 * sharp as f32 + 0.5;
+    }
+    let smite = weapon.enchantment("smite");
+    if smite > 0 && mob::types::is(ty, "sensitive_to_smite") {
+        bonus += 2.5 * smite as f32;
+    }
+    let bane = weapon.enchantment("bane_of_arthropods");
+    if bane > 0 && mob::types::is(ty, "sensitive_to_bane_of_arthropods") {
+        bonus += 2.5 * bane as f32;
+    }
+    bonus
+}

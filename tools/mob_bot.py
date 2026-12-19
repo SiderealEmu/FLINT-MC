@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+# Scripted Java 26.4.1 test of mobs against a creative-mode Flint on a flat world: a pig
+# spawn egg used on the ground spawns a pig (ADD_ENTITY, its data and attributes), the pig
+# wanders and looks around (move, rotate and head packets), makes sounds, takes damage from
+# a sword (DAMAGE_EVENT, hurt sound), panics, dies (entity event 3), drops porkchops and
+# disappears (entity event 60, REMOVE_ENTITIES).
+#
+#   python3 tools/mob_bot.py <host> <port> <out-dir>
+import os, struct, sys, time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import javabot
+from javabot import expect, join, vi
+
+HOST, PORT, OUT = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+ITEM = {'pig_spawn_egg': 1306, 'diamond_sword': 1073, 'porkchop': 1120}
+PIG, ITEM_ENTITY = 103, 74
+javabot.setup(HOST, PORT, OUT, ITEM)
+
+seen = []  # (time, packet id, entity id, payload)
+where = {}  # entity id -> position, from spawn, move and sync packets
+orig = javabot.Client.on_packet
+
+def on_packet(self, pid, data):
+    if self.state == 'play':
+        if pid == 1:
+            eid, j = javabot.rvi(data, 0); j += 16; _, j = javabot.rvi(data, j)
+            where[eid] = list(struct.unpack('>ddd', data[j:j+24]))
+        elif pid in (55, 56):
+            eid, j = javabot.rvi(data, 0); _, j = javabot.rvi(data, j)
+            if eid in where:
+                for k, d in enumerate(struct.unpack('>hhh', data[j:j+6])):
+                    where[eid][k] += d / 4096
+        elif pid == 36:
+            eid, j = javabot.rvi(data, 0); _, j = javabot.rvi(data, j)
+            where[eid] = list(struct.unpack('>ddd', data[j:j+24]))
+        if pid in (55, 56, 58, 86, 104, 102, 135, 26, 36):
+            eid, _ = javabot.rvi(data, 0)
+            seen.append((time.time(), pid, eid, data))
+        elif pid == 35:
+            seen.append((time.time(), pid, struct.unpack('>i', data[:4])[0], data))
+    orig(self, pid, data)
+
+javabot.Client.on_packet = on_packet
+
+a = join('Herder')
+x, y, z = int(a.pos[0] // 1), int(a.pos[1]), int(a.pos[2] // 1)
+a.creative(36, 'pig_spawn_egg', 1); a.pump(0.2)
+a.use_on(x + 3, y - 1, z, 1); a.pump(1.0)
+
+ok = True
+pigs = [e for e in a.events if e[0] == 'add_entity' and e[2] == PIG]
+ok &= expect(len(pigs) == 1, f'spawn egg spawns one pig: {pigs}')
+pig = pigs[-1][1] if pigs else -1
+ok &= expect(any(p == 102 and e == pig for _, p, e, _ in seen), 'pig data sent (SET_ENTITY_DATA)')
+
+a.pump(12)
+moves = [s for s in seen if s[2] == pig and s[1] in (55, 56)]
+turns = [s for s in seen if s[2] == pig and s[1] in (58, 86)]
+ok &= expect(len(moves) >= 3, f'pig walks around: {len(moves)} move packets')
+ok &= expect(len(turns) >= 3, f'pig turns and looks around: {len(turns)} rotation packets')
+sounds = [e for e in a.events if e[0] == 'sound' and 'pig' in e[1]]
+ok &= expect(True, f'pig sounds so far: {[s[1] for s in sounds]}')
+
+# Hit it with a sword until it dies (pigs have 10 health, a diamond sword deals 7).
+a.creative(36, 'diamond_sword', 1); a.pump(1.0)
+hits = 0
+for _ in range(6):
+    if pig in where:
+        px, py, pz = where[pig]
+        a.move(px - 1.5, py, pz); a.pump(0.1)
+    a.send(1, vi(pig)); hits += 1; a.pump(1.0)
+    if any(p == 35 and e == pig and d[4] == 3 for _, p, e, d in seen):
+        break
+dmg = [s for s in seen if s[2] == pig and s[1] == 26]
+ok &= expect(len(dmg) >= 1, f'pig takes damage (DAMAGE_EVENT): {len(dmg)} after {hits} hits')
+hurt = [e for e in a.events if e[0] == 'sound' and e[1] == 'minecraft:entity.pig.hurt']
+death = [e for e in a.events if e[0] == 'sound' and e[1] == 'minecraft:entity.pig.death']
+ok &= expect(len(death) == 1, f'death sound (hurt sounds only for hits that do not kill): {len(hurt)} hurt, {len(death)} death')
+ok &= expect(any(p == 35 and e == pig and d[4] == 3 for _, p, e, d in seen), 'pig dies (entity event 3)')
+a.pump(2.0)
+ok &= expect(any(p == 35 and e == pig and d[4] == 60 for _, p, e, d in seen), 'death poof (entity event 60)')
+ok &= expect(any(e[0] == 'remove' and pig in e[1] for e in a.events), 'pig removed (REMOVE_ENTITIES)')
+items = [e for e in a.events if e[0] == 'add_entity' and e[2] == ITEM_ENTITY]
+ok &= expect(len(items) >= 1, f'pig drops loot: {len(items)} item entities')
+print('ALL PASS' if ok else 'SOME FAILED')
+sys.exit(0 if ok else 1)

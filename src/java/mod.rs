@@ -3,6 +3,7 @@
 pub mod auth;
 mod codec;
 mod conn;
+mod mobs;
 pub mod packets;
 
 use crate::config::Config;

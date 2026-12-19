@@ -245,6 +245,18 @@ pub enum Event {
     Time(time::TimeSync),
     /// Rain started or stopped, or its strength changed (overworld).
     Weather(time::WeatherUpdate),
+    /// What changed on mobs this tick (every player gets the list and keeps the updates
+    /// for mobs it was shown).
+    MobUpdates(Vec<mob::track::MobUpdate>),
+    /// A mob's own sound: Java plays the event in the mob's sound source, Bedrock plays
+    /// the level sound event `bedrock` for the actor identifier `entity`.
+    MobSound { java: &'static str, bedrock: &'static str, pos: [f64; 3], volume: f32, pitch: f32, source: u8, entity: &'static str, baby: bool },
+
+    // ----- for one player only (mobs) -----
+    /// Mobs that came into this player's tracking range.
+    MobsShown(Vec<mob::track::MobSpawn>),
+    /// Mobs that left this player's range or the world.
+    MobsHidden(Vec<i32>),
 }
 
 pub type EventTx = mpsc::UnboundedSender<Arc<Event>>;
