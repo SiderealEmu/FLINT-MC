@@ -432,6 +432,83 @@ impl Sim {
         }
     }
 
+    /// Hurt a mob from outside a mob tick (/damage, /kill): vanilla `hurtServer` with its
+    /// death, drops and sounds. Returns whether it took the damage.
+    #[allow(dead_code)] // the commands thread calls it
+    pub(super) fn hurt_mob(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>) -> bool {
+        if !self.mobs.list.get(&id).is_some_and(|m| !m.removed) {
+            return false;
+        }
+        let env = self.mob_env();
+        let scene = self.mob_scene();
+        let world = self.world.clone();
+        let region = Region::new(&world);
+        let mut out = Vec::new();
+        let d = match attacker {
+            Some(a) => mob::Damage::by(kind, a),
+            None => mob::Damage::of(kind),
+        };
+        let hurt = {
+            let m = self.mobs.list.get_mut(&id).unwrap();
+            let mut cx = env.cx(&region, &scene, &mut out);
+            combat::hurt(m, &mut cx, d, amount)
+        };
+        self.run_mob_actions(&env, &scene, &region, out);
+        hurt
+    }
+
+    /// A mob's full saved form (/data get entity, `nbt=` selectors).
+    #[allow(dead_code)]
+    pub(crate) fn mob_nbt(&self, id: i32) -> Option<crate::nbt::Compound> {
+        self.mobs.list.get(&id).filter(|m| !m.removed).map(|m| mob::save::save(m))
+    }
+
+    /// Replace a mob's state with a saved form (/data merge entity: the caller merges into
+    /// `mob_nbt` and hands the result back). The mob keeps its id and UUID (vanilla
+    /// `EntityDataAccessor.setData`); viewers get it shown again.
+    #[allow(dead_code)]
+    pub(crate) fn load_mob_nbt(&mut self, id: i32, c: &crate::nbt::Compound) -> bool {
+        let Some(old) = self.mobs.list.get(&id) else { return false };
+        let uuid = old.uuid;
+        let mut c = c.clone();
+        c.insert("id", crate::nbt::Tag::String(format!("minecraft:{}", old.t.name)));
+        let Some(mut m) = mob::save::load(&c, id) else { return false };
+        m.uuid = uuid;
+        m.tracker = track::Tracker::start(&m);
+        self.mobs.list.insert(id, Box::new(m));
+        for (pid, seen) in self.mobs.seen.iter_mut() {
+            if seen.remove(&id) {
+                if let Some(p) = self.players.get(pid) {
+                    p.send(Event::MobsHidden(vec![id]));
+                }
+            }
+        }
+        true
+    }
+
+    /// /summon with NBT: the type by name at a position, with the given saved data (vanilla
+    /// summons with empty data run `finalizeSpawn`, those with data do not).
+    #[allow(dead_code)]
+    pub(crate) fn summon_nbt(&mut self, name: &str, pos: [f64; 3], nbt: &crate::nbt::Compound) -> Option<i32> {
+        if nbt.0.is_empty() {
+            return self.summon(name, pos);
+        }
+        let ty = mob::types::by_name(name.strip_prefix("minecraft:").unwrap_or(name))?;
+        if !mob::types::get(ty).has(mob::MobType::SUMMON) {
+            return None;
+        }
+        let mut c = nbt.clone();
+        c.insert("id", crate::nbt::Tag::String(format!("minecraft:{}", mob::types::get(ty).name)));
+        c.insert("Pos", crate::nbt::Tag::List(6, pos.iter().map(|&v| crate::nbt::Tag::Double(v)).collect()));
+        let id = self.alloc_id();
+        let mut m = mob::save::load(&c, id)?;
+        if c.get("UUID").is_none() {
+            m.uuid = Uuid::new_v4();
+        }
+        m.spawn_reason = SpawnReason::Command;
+        Some(self.add_mob(m))
+    }
+
     /// One tick of every mob near a player, then what they did, then what players see.
     pub(super) fn tick_mobs(&mut self) {
         self.update_entity_chunks();
