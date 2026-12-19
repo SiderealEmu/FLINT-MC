@@ -326,6 +326,21 @@ def main():
     op.run('kill @e[type=item]')
     op.run('team remove pigteam')
 
+    r = op.run('particle minecraft:flame ~ ~1 ~ 0.5 0.5 0.5 0.1 10')
+    expect('Displaying particle minecraft:flame' in r and op.got(49), f'/particle sends particles ({r})')
+    r = op.run('particle dust{color:[1.0,0.0,0.0],scale:1.5} ~ ~1 ~ 0 0 0 0 5 force')
+    expect('Displaying particle minecraft:dust' in r and op.got(49), f'/particle with options ({r})')
+    r = op.run('particle block{block_state:{Name:"minecraft:oak_stairs",Properties:{facing:"east"}}} ~ ~1 ~')
+    expect('Displaying particle minecraft:block' in r, f'/particle with a block state ({r})')
+    r = op.run('particle item{item:{id:"minecraft:diamond",count:2}} ~ ~1 ~')
+    expect('Displaying particle minecraft:item' in r, f'/particle with an item ({r})')
+    r = op.run('particle dust ~ ~ ~')
+    expect(any("Can't parse particle options: No key color" in x for x in r), f'/particle checks options ({r})')
+    r = op.run('particle minecraft:nope')
+    expect(any("Unknown particle 'minecraft:nope'" in x for x in r), f'/particle unknown type ({r})')
+    r = op.run('particle flame 1000 100 1000')
+    expect('The particle was not visible for anybody' in r, f'/particle out of range ({r})')
+
     r = op.run(f'tp CmdOp 8 {y + 1} 8', 0.8)
     expect(any('Teleported CmdOp' in x for x in r) and op.pos and abs(op.pos[0] - 8.5) < 0.01, f'/tp moves the player ({r}, {op.pos})')
 

@@ -98,6 +98,7 @@ pub mod cb {
     pub const SET_BORDER_SIZE: i32 = 93;
     pub const SET_BORDER_WARNING_DELAY: i32 = 94;
     pub const SET_BORDER_WARNING_DISTANCE: i32 = 95;
+    pub const LEVEL_PARTICLES: i32 = 49;
 }
 
 #[allow(dead_code)]

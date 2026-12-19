@@ -37,6 +37,9 @@ pub enum CmdEvent {
     Difficulty(u8),
     /// The player's spawn point was blocked when they respawned (vanilla game event 0).
     NoRespawnBlock,
+    /// Particles (`/particle`): `count` 0 is one particle moving along `delta` × `speed`,
+    /// else `count` particles spread by `delta` (Java works them out itself).
+    Particle { particle: crate::game::particle::Particle, force: bool, pos: [f64; 3], delta: [f32; 3], speed: f32, count: i32 },
     /// The world spawn moved (compass target, respawn point).
     WorldSpawn { pos: [i32; 3], yaw: f32, pitch: f32 },
     /// A scoreboard objective: method 0 add, 1 remove, 2 update. `format` is the number

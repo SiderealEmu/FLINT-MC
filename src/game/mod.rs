@@ -24,6 +24,7 @@ pub mod machine;
 pub mod map;
 pub mod menu;
 pub mod mob;
+pub mod particle;
 pub mod physics;
 mod place;
 pub mod recipe;

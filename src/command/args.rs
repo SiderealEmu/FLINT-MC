@@ -505,8 +505,16 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
         Parser::IntRange => Arg::IntRange(selector::read_range_i64(r)?),
         Parser::FloatRange => Arg::FloatRange(selector::read_range_f64(r)?),
         Parser::Particle => {
+            let start = r.pos;
             let id = r.read_id()?;
+            let Some(ty) = crate::game::particle::by_name(&id) else {
+                r.pos = start;
+                return Err(CmdError::tr("particle.notFound", vec![t(&id)]).at(r));
+            };
             let opts = if r.can_read() && r.peek() == '{' { Some(snbt::parse_compound(r)?) } else { None };
+            if let Err(e) = crate::game::particle::parse(ty, opts.as_ref()) {
+                return Err(CmdError::tr("particle.invalidOptions", vec![t(&e)]).at(r));
+            }
             Arg::Particle(id, opts)
         }
         Parser::Heightmap => enum_arg(r, &["world_surface", "motion_blocking", "motion_blocking_no_leaves", "ocean_floor"])?,
