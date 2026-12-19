@@ -3,6 +3,7 @@
 //! themselves (one file per group).
 
 mod admin;
+mod attrcmd;
 mod basic;
 mod border;
 mod bossbar;
@@ -466,6 +467,7 @@ impl Sim {
             "summon" => self.cmd_summon(&a, src),
             "particle" => self.cmd_particle(&a, src),
             "tick" => self.cmd_tick(&a, src),
+            "attribute" => self.cmd_attribute(&a, src),
             "experience" | "xp" => self.cmd_experience(&a, src),
             "effect" => self.cmd_effect(&a, src),
             "tag" => self.cmd_tag(&a, src),
