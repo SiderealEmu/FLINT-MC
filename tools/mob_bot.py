@@ -4,14 +4,18 @@
 # wanders and looks around (move, rotate and head packets), makes sounds, takes damage from
 # a sword (DAMAGE_EVENT, hurt sound), panics, dies (entity event 3), drops porkchops and
 # disappears (entity event 60, REMOVE_ENTITIES).
+# Phase "save" spawns three pigs and leaves them; stop the server with SIGINT, start it again
+# on the same world and run phase "load": the pigs come back where they were (entity region
+# files).
 #
-#   python3 tools/mob_bot.py <host> <port> <out-dir>
+#   python3 tools/mob_bot.py <host> <port> <out-dir> [kill|save|load]
 import os, struct, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import javabot
 from javabot import expect, join, vi
 
 HOST, PORT, OUT = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+PHASE = sys.argv[4] if len(sys.argv) > 4 else 'kill'
 ITEM = {'pig_spawn_egg': 1306, 'diamond_sword': 1073, 'porkchop': 1120}
 PIG, ITEM_ENTITY = 103, 74
 javabot.setup(HOST, PORT, OUT, ITEM)
@@ -44,6 +48,28 @@ javabot.Client.on_packet = on_packet
 
 a = join('Herder')
 x, y, z = int(a.pos[0] // 1), int(a.pos[1]), int(a.pos[2] // 1)
+if PHASE == 'save':
+    for k in range(3):
+        a.creative(36, 'pig_spawn_egg', 1); a.pump(0.2)
+        a.use_on(x + 2 + k, y - 1, z + 2, 1); a.pump(0.5)
+    a.pump(3)
+    pigs = [e for e in a.events if e[0] == 'add_entity' and e[2] == PIG]
+    ok = expect(len(pigs) == 3, f'three pigs spawned: {[(e[1], [round(v, 2) for v in where.get(e[1], [])]) for e in pigs]}')
+    open(os.path.join(OUT, 'pigs.txt'), 'w').write(repr([where[e[1]] for e in pigs if e[1] in where]))
+    print('ALL PASS' if ok else 'SOME FAILED')
+    sys.exit(0 if ok else 1)
+if PHASE == 'load':
+    a.pump(3)
+    pigs = [e for e in a.events if e[0] == 'add_entity' and e[2] == PIG]
+    before = eval(open(os.path.join(OUT, 'pigs.txt')).read())
+    ok = expect(len(pigs) == 3, f'three pigs back after a restart: {[(e[1], [round(v, 2) for v in where.get(e[1], [])]) for e in pigs]}')
+    near = all(any(abs(p[0] - b[0]) < 3 and abs(p[2] - b[2]) < 3 for b in before) for p in [where[e[1]] for e in pigs if e[1] in where])
+    ok &= expect(near and len(pigs) > 0, f'where they were left: before {[[round(v, 2) for v in b] for b in before]}')
+    a.pump(4)
+    moves = [s for s in seen if s[1] in (55, 56) and any(s[2] == e[1] for e in pigs)]
+    ok &= expect(len(moves) >= 1, f'loaded pigs still wander: {len(moves)} moves')
+    print('ALL PASS' if ok else 'SOME FAILED')
+    sys.exit(0 if ok else 1)
 a.creative(36, 'pig_spawn_egg', 1); a.pump(0.2)
 a.use_on(x + 3, y - 1, z, 1); a.pump(1.0)
 

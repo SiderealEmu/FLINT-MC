@@ -202,12 +202,18 @@ impl Attrs {
         SYNCABLE & (1 << a) != 0
     }
 
-    /// Saved form (vanilla `attributes` list).
-    pub fn to_nbt(&self) -> crate::nbt::Tag {
+    /// Saved form (vanilla `attributes` list): attributes with modifiers or a base other
+    /// than the type's default (a missing entry loads as the default).
+    pub fn to_nbt(&self, t: &MobType) -> crate::nbt::Tag {
         use crate::nbt::{Compound, Tag};
         let mut list = Vec::new();
         for a in 0..COUNT as u8 {
             if !self.has(a) {
+                continue;
+            }
+            let has_mods = self.mods.iter().any(|m| m.attr == a && !m.transient);
+            let default = t.attr(a).unwrap_or(INFO[a as usize].1);
+            if !has_mods && (self.base(a) - default).abs() <= 1e-9 {
                 continue;
             }
             let mut c = Compound::new();

@@ -1,0 +1,336 @@
+//! Saving and loading mobs in vanilla's entity format (26.x `Entity.saveWithoutId`,
+//! `LivingEntity`/`Mob`/`AgeableMob`/`Animal.addAdditionalSaveData`, then the type's own
+//! fields through `Behavior::save`/`load`), as entity region files hold them.
+
+use super::types_gen::{base, meta};
+use super::{Leash, Mob, MobType, SpawnReason, slot, types};
+use crate::game::ItemStack;
+use crate::nbt::{Compound, Tag};
+use std::sync::Arc;
+use uuid::Uuid;
+
+fn doubles(v: [f64; 3]) -> Tag {
+    Tag::List(6, v.iter().map(|&d| Tag::Double(d)).collect())
+}
+
+pub fn uuid_tag(u: Uuid) -> Tag {
+    let b = u.as_u128();
+    Tag::IntArray(vec![(b >> 96) as u32 as i32, (b >> 64) as u32 as i32, (b >> 32) as u32 as i32, b as u32 as i32])
+}
+
+pub fn uuid_of(t: &Tag) -> Option<Uuid> {
+    match t {
+        Tag::IntArray(a) if a.len() == 4 => Some(Uuid::from_u128(a.iter().fold(0u128, |acc, &x| (acc << 32) | x as u32 as u128))),
+        _ => None,
+    }
+}
+
+fn read_doubles(c: &Compound, k: &str) -> Option<[f64; 3]> {
+    let l = c.list(k)?;
+    if l.len() != 3 {
+        return None;
+    }
+    let v = [l[0].as_f64()?, l[1].as_f64()?, l[2].as_f64()?];
+    v.iter().all(|x| x.is_finite()).then_some(v)
+}
+
+fn flag(c: &Compound, k: &str) -> bool {
+    c.int(k).is_some_and(|v| v != 0)
+}
+
+fn byte(on: bool) -> Tag {
+    Tag::Byte(on as i8)
+}
+
+/// A mob as vanilla saves it, with its `id`.
+pub fn save(m: &Mob) -> Compound {
+    let mut c = Compound::new();
+    c.insert("id", Tag::String(format!("minecraft:{}", m.t.name)));
+    // Entity
+    c.insert("Pos", doubles(m.pos));
+    c.insert("Motion", doubles(m.vel));
+    c.insert("Rotation", Tag::List(5, vec![Tag::Float(m.yaw), Tag::Float(m.pitch)]));
+    c.insert("fall_distance", Tag::Double(m.fall_distance));
+    c.insert("Fire", Tag::Short(m.fire_ticks.clamp(-32768, 32767) as i16));
+    c.insert("Air", Tag::Short(m.air.clamp(-32768, 32767) as i16));
+    c.insert("OnGround", byte(m.on_ground));
+    c.insert("Invulnerable", byte(m.invulnerable));
+    c.insert("PortalCooldown", Tag::Int(0));
+    c.insert("UUID", uuid_tag(m.uuid));
+    if let Some(n) = &m.custom_name {
+        c.insert("CustomName", (**n).clone());
+    }
+    if m.data.bool(meta::ENTITY_CUSTOM_NAME_VISIBLE) {
+        c.insert("CustomNameVisible", byte(true));
+    }
+    if m.silent {
+        c.insert("Silent", byte(true));
+    }
+    if m.no_gravity {
+        c.insert("NoGravity", byte(true));
+    }
+    if m.glowing {
+        c.insert("Glowing", byte(true));
+    }
+    if m.frozen_ticks > 0 {
+        c.insert("TicksFrozen", Tag::Int(m.frozen_ticks));
+    }
+    if !m.tags.is_empty() {
+        c.insert("Tags", Tag::List(8, m.tags.iter().map(|t| Tag::String(t.clone())).collect()));
+    }
+    c.insert("current_impulse_context_reset_grace_time", Tag::Int(0));
+    if m.t.has(MobType::LIVING) {
+        save_living(m, &mut c);
+    }
+    m.b.save(m, &mut c);
+    c
+}
+
+fn save_living(m: &Mob, c: &mut Compound) {
+    c.insert("Health", Tag::Float(m.health));
+    c.insert("HurtTime", Tag::Short(m.hurt_time as i16));
+    c.insert("DeathTime", Tag::Short(m.death_time as i16));
+    c.insert("AbsorptionAmount", Tag::Float(m.absorption));
+    c.insert("attributes", m.attrs.to_nbt(m.t));
+    if !m.effects.is_empty() {
+        c.insert("active_effects", Tag::List(10, m.effects.iter().map(|e| Tag::Compound(e.write())).collect()));
+    }
+    c.insert("FallFlying", byte(m.data.flag(meta::ENTITY_SHARED_FLAGS, super::data::flag::FALL_FLYING)));
+    let mut eq = Compound::new();
+    for (s, name) in slot::NAMES.iter().enumerate() {
+        if !m.equipment[s].is_empty() {
+            eq.insert(*name, Tag::Compound(m.equipment[s].to_nbt()));
+        }
+    }
+    if !eq.0.is_empty() {
+        c.insert("equipment", Tag::Compound(eq));
+    }
+    if !m.t.is_a(base::MOB) {
+        return;
+    }
+    // Mob
+    c.insert("CanPickUpLoot", byte(m.can_pick_up_loot));
+    c.insert("PersistenceRequired", byte(m.persistent));
+    c.insert("LeftHanded", byte(m.left_handed));
+    if m.no_ai {
+        c.insert("NoAI", byte(true));
+    }
+    let mut dc = Compound::new();
+    for (s, name) in slot::NAMES.iter().enumerate() {
+        let ch = m.drop_chances[s];
+        if (ch - default_drop_chance(m, s)).abs() > 1e-6 {
+            dc.insert(*name, Tag::Float(ch));
+        }
+    }
+    if !dc.0.is_empty() {
+        c.insert("drop_chances", Tag::Compound(dc));
+    }
+    match &m.leash {
+        Some(Leash::Knot(p)) => c.insert("leash", Tag::IntArray(p.to_vec())),
+        Some(Leash::Uuid(u)) => {
+            let mut l = Compound::new();
+            l.insert("UUID", uuid_tag(*u));
+            c.insert("leash", Tag::Compound(l));
+        }
+        Some(Leash::Entity(_)) | None => {}
+    }
+    if let Some((p, r)) = m.home {
+        c.insert("home_pos", Tag::IntArray(p.to_vec()));
+        c.insert("home_radius", Tag::Int(r));
+    }
+    if m.t.is_a(base::AGEABLEMOB) {
+        c.insert("Age", Tag::Int(m.baby_age));
+        c.insert("ForcedAge", Tag::Int(m.forced_age));
+        c.insert("AgeLocked", byte(m.data.bool(meta::AGEABLE_MOB_AGE_LOCKED)));
+    }
+    if m.t.is_a(base::ANIMAL) {
+        c.insert("InLove", Tag::Int(m.in_love));
+        if let Some(u) = m.love_cause {
+            c.insert("LoveCause", uuid_tag(u));
+        }
+    }
+    if m.t.is_a(base::TAMABLEANIMAL) {
+        if let Some(u) = m.owner {
+            c.insert("Owner", uuid_tag(u));
+        }
+        c.insert("Sitting", byte(m.sitting));
+    }
+}
+
+/// Mob equipment drop chance unless a type sets its own (`Mob.DEFAULT_EQUIPMENT_DROP_CHANCE`;
+/// the body slot of an animal is always dropped).
+fn default_drop_chance(_m: &Mob, s: usize) -> f32 {
+    match s {
+        slot::BODY | slot::SADDLE => 2.0,
+        _ => 0.085,
+    }
+}
+
+/// A saved mob back as a live one with a new entity id. None for types Flint does not keep
+/// as mobs or broken data.
+pub fn load(c: &Compound, id: i32) -> Option<Mob> {
+    let name = c.str("id")?;
+    let ty = types::by_name(name.strip_prefix("minecraft:").unwrap_or(name))?;
+    if !types::get(ty).has(MobType::SAVE) {
+        return None;
+    }
+    let pos = read_doubles(c, "Pos")?;
+    let mut m = Mob::new(ty, id, pos, SpawnReason::Load);
+    m.old_pos = pos;
+    if let Some(v) = read_doubles(c, "Motion") {
+        m.vel = v.map(|x| if x.abs() > 10.0 { 0.0 } else { x });
+    }
+    if let Some(r) = c.list("Rotation") {
+        if let (Some(y), Some(p)) = (r.first().and_then(Tag::as_f64), r.get(1).and_then(Tag::as_f64)) {
+            m.yaw = super::wrap_degrees(y as f32);
+            m.pitch = (p as f32).clamp(-90.0, 90.0);
+            m.old_yaw = m.yaw;
+            m.head_yaw = m.yaw;
+            m.body_yaw = m.yaw;
+        }
+    }
+    m.fall_distance = c.float("fall_distance").or_else(|| c.float("FallDistance")).unwrap_or(0.0);
+    m.fire_ticks = c.int("Fire").unwrap_or(0) as i32;
+    if let Some(a) = c.int("Air") {
+        super::motion::set_air(&mut m, a as i32);
+    }
+    m.on_ground = flag(c, "OnGround");
+    m.invulnerable = flag(c, "Invulnerable");
+    if let Some(u) = c.get("UUID").and_then(uuid_of) {
+        m.uuid = u;
+    }
+    if let Some(n) = c.get("CustomName") {
+        m.set_custom_name(Some(Arc::new(n.clone())));
+    }
+    m.data.set_bool(meta::ENTITY_CUSTOM_NAME_VISIBLE, flag(c, "CustomNameVisible"));
+    m.set_silent(flag(c, "Silent"));
+    m.set_no_gravity(flag(c, "NoGravity"));
+    m.glowing = flag(c, "Glowing");
+    m.set_shared_flag(super::data::flag::GLOWING, m.glowing);
+    m.frozen_ticks = c.int("TicksFrozen").unwrap_or(0) as i32;
+    m.data.set_int(meta::ENTITY_TICKS_FROZEN, m.frozen_ticks);
+    if let Some(t) = c.list("Tags") {
+        m.tags = t.iter().filter_map(|t| t.as_str().map(str::to_string)).collect();
+    }
+    if m.t.has(MobType::LIVING) {
+        load_living(&mut m, c);
+    }
+    let b = m.b;
+    b.load(&mut m, c);
+    Some(m)
+}
+
+fn load_living(m: &mut Mob, c: &Compound) {
+    if let Some(l) = c.list("attributes") {
+        m.attrs.load_nbt(l);
+    }
+    if let Some(a) = c.float("AbsorptionAmount") {
+        m.absorption = (a as f32).max(0.0);
+    }
+    m.effects = c.list("active_effects").map_or_else(Vec::new, |l| l.iter().filter_map(|t| crate::game::effect::Effect::read(t.as_compound()?)).collect());
+    m.effects_dirty = !m.effects.is_empty();
+    if let Some(h) = c.float("Health") {
+        m.set_health(h as f32);
+    }
+    m.hurt_time = c.int("HurtTime").unwrap_or(0).max(0) as u16;
+    m.death_time = c.int("DeathTime").unwrap_or(0).max(0) as u16;
+    m.set_shared_flag(super::data::flag::FALL_FLYING, flag(c, "FallFlying"));
+    if let Some(eq) = c.compound("equipment") {
+        for (s, name) in slot::NAMES.iter().enumerate() {
+            if let Some(t) = eq.compound(name) {
+                m.set_item(s, ItemStack::from_nbt(t));
+            }
+        }
+    }
+    if !m.t.is_a(base::MOB) {
+        return;
+    }
+    m.can_pick_up_loot = flag(c, "CanPickUpLoot");
+    m.persistent = flag(c, "PersistenceRequired");
+    m.set_left_handed(flag(c, "LeftHanded"));
+    m.set_no_ai(flag(c, "NoAI"));
+    if let Some(dc) = c.compound("drop_chances") {
+        for (s, name) in slot::NAMES.iter().enumerate() {
+            if let Some(v) = dc.float(name) {
+                m.drop_chances[s] = v as f32;
+            }
+        }
+    }
+    m.leash = match c.get("leash") {
+        Some(Tag::IntArray(p)) if p.len() == 3 => Some(Leash::Knot([p[0], p[1], p[2]])),
+        Some(Tag::Compound(l)) => l.get("UUID").and_then(uuid_of).map(Leash::Uuid),
+        _ => None,
+    };
+    if let (Some(Tag::IntArray(p)), Some(r)) = (c.get("home_pos"), c.int("home_radius")) {
+        if p.len() == 3 {
+            m.home = Some(([p[0], p[1], p[2]], r as i32));
+        }
+    }
+    if m.t.is_a(base::AGEABLEMOB) {
+        m.set_baby_age(c.int("Age").unwrap_or(0) as i32);
+        m.forced_age = c.int("ForcedAge").unwrap_or(0) as i32;
+        m.data.set_bool(meta::AGEABLE_MOB_AGE_LOCKED, flag(c, "AgeLocked"));
+    }
+    if m.t.is_a(base::ANIMAL) {
+        m.in_love = c.int("InLove").unwrap_or(0) as i32;
+        m.love_cause = c.get("LoveCause").and_then(uuid_of);
+    }
+    if m.t.is_a(base::TAMABLEANIMAL) {
+        m.owner = c.get("Owner").and_then(uuid_of);
+        m.sitting = flag(c, "Sitting");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trip() {
+        let pig = types::by_name("pig").unwrap();
+        let mut m = Mob::new(pig, 7, [1.5, 64.0, -2.25], SpawnReason::Command);
+        m.yaw = 33.0;
+        m.set_health(6.5);
+        m.persistent = true;
+        m.set_baby_age(-1200);
+        m.set_custom_name(Some(Arc::new(Tag::String("Wilbur".into()))));
+        m.tags.push("farm".into());
+        let c = save(&m);
+        assert_eq!(c.str("id"), Some("minecraft:pig"));
+        let mut buf = Vec::new();
+        crate::nbt::write_root(&c, &mut buf);
+        let back = crate::nbt::read_root(&buf).unwrap();
+        let n = load(&back, 9).unwrap();
+        assert_eq!(n.id, 9);
+        assert_eq!(n.uuid, m.uuid);
+        assert_eq!(n.pos, m.pos);
+        assert_eq!(n.yaw, 33.0);
+        assert_eq!(n.health, 6.5);
+        assert!(n.persistent && n.is_baby() && n.baby_age == -1200);
+        assert_eq!(n.tags, vec!["farm".to_string()]);
+        assert!(n.custom_name.is_some());
+    }
+
+    #[test]
+    fn loads_vanilla_pig() {
+        // As a vanilla 26.4.1 server saved a summoned pig.
+        let mut c = Compound::new();
+        c.insert("id", Tag::String("minecraft:pig".into()));
+        c.insert("Pos", doubles([0.5, -60.0, 0.5]));
+        c.insert("Motion", doubles([0.0; 3]));
+        c.insert("Rotation", Tag::List(5, vec![Tag::Float(90.0), Tag::Float(0.0)]));
+        c.insert("Health", Tag::Float(10.0));
+        c.insert("Age", Tag::Int(0));
+        c.insert("UUID", Tag::IntArray(vec![1166933845, -537311859, -1144542791, 1434916171]));
+        let mut a = Compound::new();
+        a.insert("id", Tag::String("minecraft:follow_range".into()));
+        a.insert("base", Tag::Double(16.0));
+        c.insert("attributes", Tag::List(10, vec![Tag::Compound(a)]));
+        let m = load(&c, 1).unwrap();
+        assert_eq!(m.t.name, "pig");
+        assert_eq!(m.yaw, 90.0);
+        assert_eq!(m.health, 10.0);
+        assert!(!m.is_baby());
+        assert_eq!(save(&m).get("UUID"), c.get("UUID"));
+    }
+}

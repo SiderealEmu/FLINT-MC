@@ -158,6 +158,7 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, world: Arc<World>, onl
             _ = tick.tick(), if !sim.players.is_empty() => sim.run_tick(),
         }
     }
+    sim.save_mobs(true);
     sim.save_all_blocking();
 }
 
@@ -833,6 +834,7 @@ impl Sim {
             }
             ToGame::Respawn { id } => self.respawn(id),
             ToGame::Save { reply } => {
+                self.save_mobs(true);
                 self.save_all_blocking();
                 self.cmd.save();
                 let _ = reply.send(());
@@ -1034,6 +1036,7 @@ impl Sim {
             self.cmd.save();
             self.rules.save();
             self.save_time();
+            self.save_mobs(false);
             // Working furnaces' timers too, so the world's copy is never far behind.
             let busy: Vec<[i32; 3]> = self.containers.iter().filter(|(_, c)| c.unsaved()).map(|(p, _)| *p).collect();
             for pos in busy {
@@ -2454,6 +2457,7 @@ impl Sim {
     }
 
     fn save_all_blocking(&mut self) {
+        self.save_mobs(false);
         self.save_maps();
         self.rules.save();
         self.save_time();

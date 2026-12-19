@@ -792,6 +792,28 @@ impl World {
         self.live(ChunkPos::of_block(x, z)).chunk.read().block_entities.get(&chunk::be_key(x, y, z)).cloned()
     }
 
+    /// Entities world generation left in a loaded chunk (vanilla proto chunk `entities`),
+    /// taken out so they join the world once.
+    pub fn take_generated_entities(&self, pos: ChunkPos) -> Vec<crate::nbt::Compound> {
+        use crate::nbt::Tag;
+        let Some(l) = self.shards[pos.shard()].read().get(&pos).cloned() else { return Vec::new() };
+        if l.chunk.read().extra.get("entities").is_none() {
+            return Vec::new();
+        }
+        let list = Arc::make_mut(&mut *l.chunk.write()).extra.remove("entities");
+        l.dirty.store(true, Ordering::Relaxed);
+        match list {
+            Some(Tag::List(_, v)) => v.into_iter().filter_map(|t| if let Tag::Compound(c) = t { Some(c) } else { None }).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Where this dimension's entity region files live (vanilla `entities` beside `region`).
+    pub fn entities_dir(&self) -> std::path::PathBuf {
+        let modern = self.dir.join("dimensions/minecraft/overworld");
+        if !modern.exists() && self.dir.join("region").exists() { self.dir.join("entities") } else { modern.join("entities") }
+    }
+
     /// Store a block entity's data; `id`, `x`, `y` and `z` are filled in.
     pub fn set_block_entity(&self, x: i32, y: i32, z: i32, id: &str, mut c: crate::nbt::Compound) {
         use crate::nbt::Tag;

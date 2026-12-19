@@ -21,6 +21,20 @@ pub(super) struct Mobs {
     /// `Entity.pistonDeltas`), and that tick.
     piston: HashMap<i32, [f64; 3]>,
     piston_tick: u64,
+    /// Entity region files (opened on first use).
+    store: Option<mob::store::Store>,
+    /// Chunks whose saved entities are being read or are in the world.
+    chunks: HashMap<(i32, i32), Saved>,
+}
+
+/// A chunk's saved entities.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Saved {
+    Loading,
+    /// In the world; `had`: its file holds entities (so an empty chunk must be written).
+    Loaded {
+        had: bool,
+    },
 }
 
 /// The world state a mob tick reads, worked out once per tick.
@@ -261,8 +275,166 @@ impl Sim {
         self.broadcast(Event::Swing { id });
     }
 
+    fn mob_store(&mut self) -> &mob::store::Store {
+        if self.mobs.store.is_none() {
+            self.mobs.store = Some(mob::store::Store::open(self.world.entities_dir()));
+        }
+        self.mobs.store.as_ref().unwrap()
+    }
+
+    /// Bring saved entities in around players and put away those far from everyone
+    /// (vanilla entity sections follow chunk loading: entities load with chunks within view
+    /// distance, plus one so mobs at the edge have somewhere to walk, and leave two further out).
+    fn update_entity_chunks(&mut self) {
+        let loaded = self.mobs.store.as_ref().map_or_else(Vec::new, |s| s.take_loaded());
+        for l in loaded {
+            if self.mobs.chunks.get(&(l.cx, l.cz)) != Some(&Saved::Loading) {
+                continue; // let go of while it was being read
+            }
+            let mut had = !l.entities.is_empty();
+            let mut list = l.entities;
+            // Entities world generation placed (end crystals, structure mobs), once.
+            let generated = self.world.take_generated_entities(ChunkPos { x: l.cx, z: l.cz });
+            had |= !generated.is_empty();
+            list.extend(generated);
+            self.mobs.chunks.insert((l.cx, l.cz), Saved::Loaded { had });
+            for c in list {
+                let id = self.alloc_id();
+                let Some(m) = mob::save::load(&c, id) else {
+                    if let Some(n) = c.str("id") {
+                        log::debug!("not loading entity {n} in chunk {} {}", l.cx, l.cz);
+                    }
+                    continue;
+                };
+                if self.mobs.list.values().any(|o| o.uuid == m.uuid && !o.removed) {
+                    continue; // already in the world (vanilla refuses duplicate UUIDs too)
+                }
+                self.add_mob(m);
+            }
+        }
+        if self.tick % 5 != 0 {
+            return;
+        }
+        let view = self.s.view_distance;
+        let centers: Vec<(i32, i32)> = self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect();
+        let near = |c: (i32, i32), r: i32| centers.iter().any(|&(x, z)| (c.0 - x).abs() <= r && (c.1 - z).abs() <= r);
+        // Load.
+        let mut want = Vec::new();
+        for &(px, pz) in &centers {
+            for dz in -(view + 1)..=view + 1 {
+                for dx in -(view + 1)..=view + 1 {
+                    let c = (px + dx, pz + dz);
+                    if !self.mobs.chunks.contains_key(&c) && self.world.is_loaded(ChunkPos { x: c.0, z: c.1 }) {
+                        want.push(c);
+                    }
+                }
+            }
+        }
+        // A mob that walked into a chunk whose entities are not in the world brings them in,
+        // so the chunk is saved whole later.
+        for m in self.mobs.list.values() {
+            let c = ((m.pos[0].floor() as i32) >> 4, (m.pos[2].floor() as i32) >> 4);
+            if !m.removed && !self.mobs.chunks.contains_key(&c) && near(c, view + 2) {
+                want.push(c);
+            }
+        }
+        for c in want {
+            if self.mobs.chunks.contains_key(&c) {
+                continue;
+            }
+            self.mobs.chunks.insert(c, Saved::Loading);
+            self.mob_store().read(c.0, c.1);
+        }
+        // Unload.
+        let far: Vec<((i32, i32), Saved)> = self.mobs.chunks.iter().filter(|(c, _)| !near(**c, view + 2)).map(|(c, s)| (*c, *s)).collect();
+        let mut by_chunk: HashMap<(i32, i32), Vec<i32>> = HashMap::new();
+        for (id, m) in &self.mobs.list {
+            if m.removed {
+                continue;
+            }
+            let c = ((m.pos[0].floor() as i32) >> 4, (m.pos[2].floor() as i32) >> 4);
+            if !near(c, view + 2) {
+                by_chunk.entry(c).or_default().push(*id);
+            }
+        }
+        for (c, state) in far {
+            self.mobs.chunks.remove(&c);
+            if let Saved::Loaded { had } = state {
+                let ids = by_chunk.remove(&c).unwrap_or_default();
+                if had || !ids.is_empty() {
+                    let list = self.put_away(&ids);
+                    self.mob_store().write(c.0, c.1, list);
+                }
+            }
+        }
+        // Mobs far away in chunks whose entities were never loaded.
+        for (c, ids) in by_chunk {
+            let list = self.put_away(&ids);
+            if !list.is_empty() {
+                self.mob_store().append(c.0, c.1, list);
+            }
+        }
+    }
+
+    /// Save mobs and take them out of the world (players stop seeing them).
+    fn put_away(&mut self, ids: &[i32]) -> Vec<crate::nbt::Compound> {
+        let mut out = Vec::new();
+        for id in ids {
+            if let Some(m) = self.mobs.list.get_mut(id) {
+                if m.b.saved(m) {
+                    out.push(mob::save::save(m));
+                }
+                m.removed = true;
+            }
+        }
+        out
+    }
+
+    /// Write the mobs of every chunk whose entities are in the world (periodic saves and
+    /// /save-all), then wait for the disk. `shutdown` also writes mobs standing in chunks
+    /// still being read, adding them to what the file holds, and takes them out of the world
+    /// so a second shutdown save does not write them twice.
+    pub(super) fn save_mobs(&mut self, shutdown: bool) {
+        if self.mobs.chunks.is_empty() && self.mobs.list.is_empty() {
+            return;
+        }
+        let mut by_chunk: HashMap<(i32, i32), Vec<crate::nbt::Compound>> = HashMap::new();
+        for m in self.mobs.list.values() {
+            if m.removed || !m.b.saved(m) {
+                continue;
+            }
+            let c = ((m.pos[0].floor() as i32) >> 4, (m.pos[2].floor() as i32) >> 4);
+            by_chunk.entry(c).or_default().push(mob::save::save(m));
+        }
+        let chunks: Vec<((i32, i32), Saved)> = self.mobs.chunks.iter().map(|(c, s)| (*c, *s)).collect();
+        for (c, state) in chunks {
+            if let Saved::Loaded { had } = state {
+                let list = by_chunk.remove(&c).unwrap_or_default();
+                if had || !list.is_empty() {
+                    self.mobs.chunks.insert(c, Saved::Loaded { had: !list.is_empty() });
+                    self.mob_store().write(c.0, c.1, list);
+                }
+            }
+        }
+        if shutdown && !by_chunk.is_empty() {
+            for m in self.mobs.list.values_mut() {
+                let c = ((m.pos[0].floor() as i32) >> 4, (m.pos[2].floor() as i32) >> 4);
+                if by_chunk.contains_key(&c) {
+                    m.removed = true;
+                }
+            }
+            for (c, list) in by_chunk {
+                self.mob_store().append(c.0, c.1, list);
+            }
+        }
+        if let Some(s) = &self.mobs.store {
+            s.flush();
+        }
+    }
+
     /// One tick of every mob near a player, then what they did, then what players see.
     pub(super) fn tick_mobs(&mut self) {
+        self.update_entity_chunks();
         if self.mobs.list.is_empty() && self.mobs.seen.values().all(|s| s.is_empty()) {
             return;
         }

@@ -37,6 +37,14 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
         return;
     }
 
+    // Entities that are not living have only their type's own tick (vanilla `Entity.tick`
+    // overrides): no AI, no LivingEntity travel.
+    if !m.t.has(MobType::LIVING) {
+        let b = m.b;
+        b.tick(m, cx);
+        return;
+    }
+
     // LivingEntity.tick
     if m.equipment_dirty {
         combat::refresh_equipment(m);
