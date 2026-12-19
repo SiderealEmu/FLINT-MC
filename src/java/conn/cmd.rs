@@ -2,7 +2,7 @@
 //! titles, sounds, transfers, scoreboards, teams and boss bars.
 
 use super::*;
-use crate::game::command_out::{BossOp, CmdEvent, TitleKind};
+use crate::game::command_out::{BorderOp, BossOp, CmdEvent, TitleKind};
 use crate::nbt::Tag;
 use crate::text::Text;
 
@@ -224,6 +224,30 @@ impl Play {
                     }
                 });
             }
+            CmdEvent::Border(op) => match op {
+                BorderOp::Init { center, old, new, lerp, max, warning_blocks, warning_time } => self.c.send(cb::INITIALIZE_BORDER, |b| {
+                    b.f64_be(center[0]);
+                    b.f64_be(center[1]);
+                    b.f64_be(*old);
+                    b.f64_be(*new);
+                    b.uvar64(*lerp as u64);
+                    b.var(*max);
+                    b.var(*warning_blocks);
+                    b.var(*warning_time);
+                }),
+                BorderOp::Center(c) => self.c.send(cb::SET_BORDER_CENTER, |b| {
+                    b.f64_be(c[0]);
+                    b.f64_be(c[1]);
+                }),
+                BorderOp::Size(s) => self.c.send(cb::SET_BORDER_SIZE, |b| b.f64_be(*s)),
+                BorderOp::Lerp { old, new, ticks } => self.c.send(cb::SET_BORDER_LERP_SIZE, |b| {
+                    b.f64_be(*old);
+                    b.f64_be(*new);
+                    b.uvar64(*ticks as u64);
+                }),
+                BorderOp::WarningTime(v) => self.c.send(cb::SET_BORDER_WARNING_DELAY, |b| b.var(*v)),
+                BorderOp::WarningBlocks(v) => self.c.send(cb::SET_BORDER_WARNING_DISTANCE, |b| b.var(*v)),
+            },
             CmdEvent::BossBar { uuid, op } => {
                 self.c.send(cb::BOSS_EVENT, |b| {
                     b.uuid(uuid);

@@ -4,7 +4,9 @@
 
 mod admin;
 mod basic;
+mod border;
 mod bossbar;
+mod clock;
 mod data;
 mod entity;
 mod execute;
@@ -108,6 +110,7 @@ pub(super) struct CmdState {
     /// The world seed (`/seed`).
     pub seed: i64,
     pub bars: bossbar::Bars,
+    pub border: border::Border,
 }
 
 impl CmdState {
@@ -123,6 +126,7 @@ impl CmdState {
             entity_tags: HashMap::new(),
             seed: read_seed(dir),
             bars: bossbar::Bars::load(dir),
+            border: border::Border::load(dir),
         }
     }
 
@@ -131,6 +135,7 @@ impl CmdState {
         self.scores.save();
         self.storage.save();
         self.bars.save();
+        self.border.save();
     }
 }
 
@@ -405,6 +410,9 @@ impl Sim {
             "fill" => self.cmd_fill(&a, src),
             "clone" => self.cmd_clone(&a, src),
             "setworldspawn" => self.cmd_setworldspawn(&a, src),
+            "worldborder" => self.cmd_worldborder(&a, src),
+            "time" => self.cmd_time(&a, src),
+            "weather" => self.cmd_weather(&a, src),
             "data" => self.cmd_data(&a, src),
             "scoreboard" => self.cmd_scoreboard(&a, src),
             "team" => self.cmd_team(&a, src),
@@ -554,8 +562,14 @@ impl Sim {
             P::Team => self.cmd.scores.teams.iter().map(|t| t.name.clone()).collect(),
             P::ScoreHolder { .. } | P::Entity { .. } | P::GameProfile => self.players.values().map(|p| p.snap.name.to_string()).collect(),
             P::ResourceLocation if name == "target" || name == "source" => self.cmd.storage.keys(),
+            P::ResourceLocation if name == "timemarker" => Self::time_markers(crate::game::time::OVERWORLD),
             _ => Vec::new(),
         }
+    }
+
+    /// Command-side work each tick: the world border.
+    pub(in crate::game::sim) fn tick_commands(&mut self) {
+        self.tick_border();
     }
 
     /// Tell a player's connection which commands it may use (join, /op, /deop).
@@ -624,6 +638,14 @@ impl Sim {
             return Err(CmdError::key("argument.pos.unloaded"));
         }
         Ok(b)
+    }
+
+    /// A `vec2` argument (x, z) against the source's position.
+    pub(super) fn arg_vec2(&self, a: &Args, name: &str, src: &Source) -> CResult<[f64; 2]> {
+        match a.get(name) {
+            Some(Arg::Pos2([x, z], false)) => Ok([x.resolve(src.pos[0]), z.resolve(src.pos[2])]),
+            _ => Err(CmdError::key("argument.pos2d.incomplete")),
+        }
     }
 
     /// A rotation argument (yaw, pitch) for this source.

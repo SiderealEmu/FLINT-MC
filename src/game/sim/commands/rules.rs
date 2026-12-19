@@ -43,6 +43,9 @@ impl Sim {
 
     /// Tell clients about rules they act on.
     fn rule_changed(&mut self, rule: &str, v: i32) {
+        if rule == "advance_time" {
+            self.advance_time_changed();
+        }
         self.broadcast(Event::Cmd(Arc::new(command_out::CmdEvent::GameRule { rule: rule.to_string(), value: v })));
     }
 }

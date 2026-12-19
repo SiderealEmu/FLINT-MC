@@ -51,6 +51,7 @@ pub enum CmdEvent {
     Team { name: String, method: u8, info: Option<TeamInfo>, members: Vec<String> },
     /// A boss bar change for this player.
     BossBar { uuid: Uuid, op: BossOp },
+    Border(BorderOp),
 }
 
 /// Boss bar packet operations. Colours: pink, blue, red, green, yellow, purple, white;
@@ -79,4 +80,15 @@ pub struct TeamInfo {
     pub color: u8,
     pub prefix: Text,
     pub suffix: Text,
+}
+
+/// World border changes (Java only: Bedrock has no world border).
+#[derive(Debug, Clone)]
+pub enum BorderOp {
+    Init { center: [f64; 2], old: f64, new: f64, lerp: i64, max: i32, warning_blocks: i32, warning_time: i32 },
+    Center([f64; 2]),
+    Size(f64),
+    Lerp { old: f64, new: f64, ticks: i64 },
+    WarningTime(i32),
+    WarningBlocks(i32),
 }

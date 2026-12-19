@@ -914,6 +914,7 @@ impl Sim {
         self.online.store(self.players.len(), Ordering::Relaxed);
         self.scoreboard_sync(id);
         self.bossbar_sync(id);
+        self.border_sync(id);
     }
 
     fn ack(&mut self, id: i32, seq: i32) {
@@ -996,6 +997,7 @@ impl Sim {
             self.campfire_burns(id);
         }
         self.tick_entities();
+        self.tick_commands();
         self.entities_inside_blocks();
         self.refresh_tickers();
         self.tick_machines();

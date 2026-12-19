@@ -92,6 +92,12 @@ pub mod cb {
     pub const SET_TITLES_ANIMATION: i32 = 118;
     pub const STOP_SOUND: i32 = 122;
     pub const TRANSFER: i32 = 133;
+    pub const INITIALIZE_BORDER: i32 = 45;
+    pub const SET_BORDER_CENTER: i32 = 91;
+    pub const SET_BORDER_LERP_SIZE: i32 = 92;
+    pub const SET_BORDER_SIZE: i32 = 93;
+    pub const SET_BORDER_WARNING_DELAY: i32 = 94;
+    pub const SET_BORDER_WARNING_DISTANCE: i32 = 95;
 }
 
 #[allow(dead_code)]
