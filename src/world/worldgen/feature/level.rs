@@ -176,6 +176,16 @@ impl Dir {
     pub fn from_2d(i: i32) -> Dir {
         [Dir::South, Dir::West, Dir::North, Dir::East][i.rem_euclid(4) as usize]
     }
+    /// `get2DDataValue` (-1 for up and down).
+    pub fn data_2d(self) -> i32 {
+        match self {
+            Dir::South => 0,
+            Dir::West => 1,
+            Dir::North => 2,
+            Dir::East => 3,
+            _ => -1,
+        }
+    }
 }
 
 /// `Util.shuffledCopy` / `Util.shuffle` for a small list (Fisher-Yates from the end).
@@ -747,6 +757,15 @@ impl<'a> Region<'a> {
         if p.y >= ch.min_y && p.y < ch.min_y + ch.height {
             let i = ch.idx(p.x & 15, p.y, p.z & 15) as u32;
             ch.extra.block_ticks.push((i, block_state, delay));
+        }
+    }
+
+    /// `addFreshEntity`: the entity goes into the chunk its position is in.
+    pub fn add_entity(&mut self, e: crate::nbt::Compound) {
+        let pos: Vec<f64> = e.list("Pos").map(|l| l.iter().filter_map(|t| t.as_f64()).collect()).unwrap_or_default();
+        if pos.len() == 3 {
+            let (x, z) = (pos[0].floor() as i32, pos[2].floor() as i32);
+            self.chunk_mut(x, z).extra.entities.push(e);
         }
     }
 

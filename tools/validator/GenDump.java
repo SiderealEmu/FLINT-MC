@@ -67,6 +67,10 @@ public class GenDump {
             case "biomes" -> biomes(Validate.fullRegistries());
             case "terrain" -> terrain(Validate.fullRegistries(), seed, args[3], Arrays.copyOfRange(args, 4, args.length));
             case "features" -> features(Validate.fullRegistries(), seed, args[3], Arrays.copyOfRange(args, 4, args.length));
+            case "heights" -> heights(Validate.fullRegistries(), seed, args[3], Arrays.copyOfRange(args, 4, args.length));
+            case "transforms" -> transforms(args[3]);
+            case "rings" -> rings(Validate.fullRegistries(), seed, args[3]);
+            case "starts" -> starts(Validate.fullRegistries(), seed, args[3], Integer.parseInt(args[4]), Integer.parseInt(args[5]), Integer.parseInt(args[6]), Integer.parseInt(args[7]));
             default -> throw new IllegalArgumentException(mode);
         }
         out.close();
@@ -281,6 +285,83 @@ public class GenDump {
             for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) t.noiseBiomes(cx + dx, cz + dz);
             out.println(t.noiseLine(cx, cz));
             dumpChunk(t.chunk(cx, cz), t.height);
+        }
+    }
+
+
+    // Column heights from the noise alone (what structures use before terrain exists):
+    // GenDump heights seed out preset x,z... prints "h x z world_surface_wg ocean_floor_wg".
+    static void heights(RegistryAccess ra, long seed, String preset, String[] points) throws Exception {
+        Terrain t = new Terrain(ra, seed, preset);
+        for (String p : points) {
+            String[] xz = p.split(",");
+            int x = Integer.parseInt(xz[0]), z = Integer.parseInt(xz[1]);
+            int ws = t.gen.getFirstFreeHeight(x, z, Heightmap.Types.WORLD_SURFACE_WG, t.height, t.rs);
+            int of = t.gen.getFirstFreeHeight(x, z, Heightmap.Types.OCEAN_FLOOR_WG, t.height, t.rs);
+            out.println("h " + x + " " + z + " " + ws + " " + of);
+        }
+    }
+
+    // BlockState.rotate / mirror for every state: 5 little-endian u16 arrays of (result - state) (rotations
+    // clockwise_90, 180, counterclockwise_90; mirrors left_right, front_back), raw deflated.
+    static void transforms(String file) throws Exception {
+        var reg = net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY;
+        int n = reg.size();
+        var buf = java.nio.ByteBuffer.allocate(n * 10 + 4).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        buf.putInt(n);
+        var rots = new net.minecraft.world.level.block.Rotation[]{net.minecraft.world.level.block.Rotation.CLOCKWISE_90, net.minecraft.world.level.block.Rotation.CLOCKWISE_180, net.minecraft.world.level.block.Rotation.COUNTERCLOCKWISE_90};
+        var mirs = new net.minecraft.world.level.block.Mirror[]{net.minecraft.world.level.block.Mirror.LEFT_RIGHT, net.minecraft.world.level.block.Mirror.FRONT_BACK};
+        int changed = 0;
+        for (var r : rots) for (int i = 0; i < n; i++) { int j = reg.getId(reg.byId(i).rotate(r)); if (j != i) changed++; buf.putShort((short) (j - i)); }
+        for (var m : mirs) for (int i = 0; i < n; i++) { int j = reg.getId(reg.byId(i).mirror(m)); if (j != i) changed++; buf.putShort((short) (j - i)); }
+        var def = new java.util.zip.Deflater(9, true);
+        def.setInput(buf.array());
+        def.finish();
+        var o = new java.io.ByteArrayOutputStream();
+        byte[] tmp = new byte[65536];
+        while (!def.finished()) { int k = def.deflate(tmp); o.write(tmp, 0, k); }
+        Files.write(Path.of(file), o.toByteArray());
+        out.println("states " + n + " changed " + changed + " bytes " + o.size());
+    }
+
+    // Concentric ring positions (strongholds): "ring <set> cx cz" in vanilla's order.
+    static void rings(RegistryAccess ra, long seed, String preset) throws Exception {
+        Terrain t = new Terrain(ra, seed, preset);
+        var state = t.gen.createState(ra.lookupOrThrow(Registries.STRUCTURE_SET), t.rs, seed);
+        state.ensureStructuresGenerated();
+        for (var set : state.possibleStructureSets()) {
+            if (set.value().placement() instanceof net.minecraft.world.level.levelgen.structure.placement.ConcentricRingsStructurePlacement p) {
+                for (var pos : state.getRingPositionsFor(p)) out.println("ring " + set.unwrapKey().get().identifier() + " " + pos.x() + " " + pos.z());
+            }
+        }
+    }
+
+    // Structure starts of every chunk in [cx0,cx1] x [cz0,cz1], as vanilla saves them:
+    // "start cx cz id <base64 NBT of StructureStart.createTag>". GenDump starts seed out preset cx0 cz0 cx1 cz1
+    static void starts(RegistryAccess ra, long seed, String preset, int cx0, int cz0, int cx1, int cz1) throws Exception {
+        Terrain t = new Terrain(ra, seed, preset);
+        var state = t.gen.createState(ra.lookupOrThrow(Registries.STRUCTURE_SET), t.rs, seed);
+        state.ensureStructuresGenerated();
+        var tmp = java.nio.file.Files.createTempDirectory("gendump");
+        var access = net.minecraft.world.level.storage.LevelStorageSource.createDefault(tmp).createAccess("gd");
+        var templates = new net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager(Validate.RM, access, net.minecraft.util.datafix.DataFixers.getDataFixer(), ra.lookupOrThrow(Registries.BLOCK));
+        var ctx = new net.minecraft.world.level.levelgen.structure.pieces.StructurePieceSerializationContext(ra, templates);
+        var dim = preset.equals("nether") ? net.minecraft.world.level.Level.NETHER : preset.equals("end") ? net.minecraft.world.level.Level.END : net.minecraft.world.level.Level.OVERWORLD;
+        var climate = t.rs.createClimateSampler(net.minecraft.world.level.levelgen.densityfunction.SamplerContext.builder().enableCaches().build());
+        var structures = ra.lookupOrThrow(Registries.STRUCTURE);
+        for (var set : state.possibleStructureSets()) out.println("set " + set.unwrapKey().get().identifier());
+        for (int cx = cx0; cx <= cx1; cx++) for (int cz = cz0; cz <= cz1; cz++) {
+            var pos = new net.minecraft.world.level.ChunkPos(cx, cz);
+            for (var set : state.possibleStructureSets()) {
+                if (!set.value().placement().isStructureChunk(state, cx, cz)) continue;
+                var start = set.value().tryGenerateStartInChunk(t.gen, ra, state, pos, t.height, templates, dim, climate);
+                String setId = set.unwrapKey().get().identifier().toString();
+                if (start == null) { out.println("none " + cx + " " + cz + " " + setId); continue; }
+                var tag = start.createTag(ctx, pos);
+                var bytes = new java.io.ByteArrayOutputStream();
+                net.minecraft.nbt.NbtIo.write(tag, new java.io.DataOutputStream(bytes));
+                out.println("start " + cx + " " + cz + " " + structures.getKey(start.getStructure()) + " " + java.util.Base64.getEncoder().encodeToString(bytes.toByteArray()));
+            }
         }
     }
 

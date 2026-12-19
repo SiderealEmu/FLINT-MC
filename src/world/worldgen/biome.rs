@@ -333,6 +333,20 @@ impl Source {
         }
     }
 
+    /// Multi-noise biomes of a volume of quarts (`createResolverForChunk`), in volume order.
+    pub fn volume_biomes(&self, rs: &RandomState, ctx: &mut Ctx, vol: &Volume) -> Vec<BiomeId> {
+        let Source::MultiNoise(tree) = self else { return Vec::new() };
+        let bufs: Vec<Vec<f32>> = CLIMATE
+            .iter()
+            .map(|&f| {
+                let mut b = vec![0f32; vol.size()];
+                rs.router[f].sample_volume(ctx, &mut b, vol);
+                b
+            })
+            .collect();
+        (0..vol.size()).map(|i| tree.find(std::array::from_fn(|k| quantize(bufs[k][i])))).collect()
+    }
+
     /// `createNoiseBiomes` for one chunk: noise biomes for its 4 x height/4 x 4 cells, with a
     /// fresh caching context like vanilla.
     pub fn chunk_noise_biomes(&self, rs: &RandomState, cx: i32, cz: i32, min_y: i32, height: i32) -> NoiseBiomes {

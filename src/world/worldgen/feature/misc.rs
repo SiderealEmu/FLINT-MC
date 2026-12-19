@@ -740,7 +740,7 @@ impl Place for Lake {
 struct MonsterRoom;
 
 /// `StructurePiece.reorient` for a chest (default facing north).
-fn reorient(l: &Region, p: P, s: u16) -> u16 {
+pub fn reorient(l: &Region, p: P, s: u16) -> u16 {
     let mut solid: Option<Dir> = None;
     for d in Dir::HORIZONTAL {
         let n = l.get(p.rel(d));

@@ -200,6 +200,46 @@ impl Generator {
         self.decorator.get_or_init(|| super::feature::Decorator::new(&self.source)).decorate(&mut region);
     }
 
+    /// `NoiseBasedChunkGenerator.getBaseColumn` at a block column: the noise blocks (`AIR`,
+    /// `SOLID` or a fluid) from the bottom of the noise up to the top non-air block, with the
+    /// noise's bottom y. Structures place themselves with this before any terrain exists.
+    pub fn base_column(&self, x: i32, z: i32) -> (i32, Vec<u16>) {
+        let s = &self.settings;
+        if s.height <= 0 {
+            return (s.min_y, Vec::new());
+        }
+        let vol = Volume::blocks(1, s.height, 1, x, s.min_y, z);
+        let mut ctx = Ctx::cached();
+        let mut aquifer = Aquifer::new(&self.rs, &mut ctx, &vol, self.picker);
+        let mut density = vec![0f32; vol.size()];
+        self.rs.router[router::FINAL_DENSITY].sample_volume(&mut ctx, &mut density, &vol);
+        let mut top = -1;
+        for y in (0..vol.size_y).rev() {
+            if aquifer.compute(&mut ctx, x, vol.block_y(y), z, density[vol.index(0, y, 0)] as f64) != AIR {
+                top = y;
+                break;
+            }
+        }
+        let mut column = Vec::with_capacity((top + 1) as usize);
+        for y in 0..=top {
+            column.push(aquifer.compute(&mut ctx, x, vol.block_y(y), z, density[vol.index(0, y, 0)] as f64));
+        }
+        (s.min_y, column)
+    }
+
+    /// `ChunkGenerator.getFirstFreeHeight` for the worldgen heightmaps: WORLD_SURFACE_WG
+    /// (`world_surface` true: above any noise block) or OCEAN_FLOOR_WG (above solid noise).
+    pub fn first_free_height(&self, x: i32, z: i32, world_surface: bool) -> i32 {
+        let (min_y, column) = self.base_column(x, z);
+        if world_surface {
+            return min_y + column.len() as i32;
+        }
+        match column.iter().rposition(|&b| b == SOLID) {
+            Some(i) => min_y + i as i32 + 1,
+            None => min_y,
+        }
+    }
+
     fn build_terrain(&self, p: &mut Proto) {
         let s = &self.settings;
         let rs = &self.rs;
