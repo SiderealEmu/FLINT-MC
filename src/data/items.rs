@@ -115,6 +115,8 @@ pub struct ItemInfo {
     pub blocks_attacks: bool,
     pub bedrock_id: i16,
     pub bedrock_meta: u16,
+    /// Bedrock treats the item as its block (the item stack carries the block's runtime id).
+    pub bedrock_block: bool,
 }
 
 #[inline]

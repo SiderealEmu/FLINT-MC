@@ -110,12 +110,6 @@ pub fn move_box(world: &World, b: &Aabb, d: [f64; 3]) -> Moved {
     Moved { delta: out, on_ground: hit[1] && d[1] < 0.0, hit }
 }
 
-/// Whether something stands on solid ground at `pos` (a box of the given width).
-pub fn on_ground(world: &World, pos: [f64; 3], width: f64) -> bool {
-    let b = Aabb::at(pos, width, 0.1);
-    move_box(world, &b, [0.0, -0.03, 0.0]).on_ground
-}
-
 /// Friction of the block under a position (vanilla `getBlockPosBelowThatAffectsMyMovement`).
 pub fn friction_below(world: &World, pos: [f64; 3]) -> f32 {
     let s = world.get_block(pos[0].floor() as i32, (pos[1] - 0.5000001).floor() as i32, pos[2].floor() as i32);

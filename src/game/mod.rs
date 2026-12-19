@@ -94,6 +94,7 @@ pub struct EntitySnapshot {
 /// Why something took damage (what the death message says).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DamageKind {
+    #[allow(dead_code)] // /kill and other plugin-style damage (milestone 9)
     Generic,
     Fall,
     Void,
@@ -114,7 +115,8 @@ pub enum Event {
     /// Block break particles and sound, for everyone but the breaker.
     BlockBroken { by: i32, x: i32, y: i32, z: i32, state: u16 },
     /// Crack overlay (0..=9, or -1 to clear) on a block someone is mining.
-    BreakProgress { by: i32, x: i32, y: i32, z: i32, stage: i8 },
+    /// Crack overlay stage 0..9 (-1 clears it); `ticks` is the expected total break time.
+    BreakProgress { by: i32, x: i32, y: i32, z: i32, stage: i8, ticks: u16 },
     EntitySpawned(EntitySnapshot),
     /// Entities whose motion changed: position and velocity (clients simulate in between).
     EntitiesMoved(Vec<(i32, [f64; 3], [f64; 3])>),
@@ -140,6 +142,8 @@ pub enum Event {
     /// Changed inventory slots (internal numbering), the cursor if it changed, and the
     /// inventory state id.
     Inventory { slots: Vec<(u8, ItemStack)>, cursor: Option<ItemStack>, state_id: i32 },
+    /// The outcome of a Bedrock item stack request and the contents of the slots it changed.
+    StackResponse { req: i32, ok: bool, slots: Vec<(inventory::ReqSlot, ItemStack)> },
     SelectSlot(u8),
     Health { health: f32, food: u8, saturation: f32 },
     /// Block interactions up to this sequence number are processed (Java).
@@ -150,6 +154,7 @@ pub enum Event {
     YouRespawned { pos: Pos },
     /// Push the player (knockback).
     Velocity([f64; 3]),
+    #[allow(dead_code)] // sent by /gamemode (milestone 9)
     GameMode(u8),
     Experience { progress: f32, level: i32, total: i32 },
     /// Eating or drinking finished.
@@ -198,6 +203,8 @@ pub enum ToGame {
     /// Creative inventory: put a stack straight into a slot (internal numbering), or throw
     /// it when `slot` is None.
     CreativeSet { id: i32, slot: Option<u8>, item: ItemStack },
+    /// A Bedrock item stack request (applied whole or not at all).
+    StackRequest { id: i32, req: i32, actions: Vec<inventory::StackAction> },
     PickBlock { id: i32, x: i32, y: i32, z: i32 },
     Attack { id: i32, target: i32 },
     Sprint { id: i32, on: bool },

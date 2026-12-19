@@ -99,14 +99,28 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   every batch.
 - Lighting: sky light and block light, updated incrementally on every block change,
   including across chunk borders.
-- The default game mode is creative.
+- Survival (both editions, server-authoritative): the full vanilla item set (1,686 items with
+  their components), the player inventory with offhand, armour and cursor, block drops from
+  vanilla's loot tables (tools, Silk Touch and Fortune), mining speed by tool, enchantment and
+  effects, item entities you can drop and pick up, experience orbs, health, hunger, saturation
+  and exhaustion, natural regeneration and starvation, fall and void damage, melee PvP with
+  attack cooldown, critical hits, knockback and armour, eating, death messages, death drops
+  and respawn. Player data (inventory, health, food, XP, position) is saved in vanilla's
+  `players/data/<uuid>.dat` format, and vanilla 26.4.1 reads Flint's saves.
+- Creative mode: Java creative inventory, and Bedrock's creative inventory with vanilla's
+  1,930 entries in 124 groups (enchanted books, potions, goat horns and so on).
+- Bedrock uses server-authoritative inventory (item stack requests): moves, swaps, drops,
+  creative picks and creative destroy are checked by the server and answered per request.
+- The default game mode is survival, on easy difficulty, with PvP on.
 
 ## Not in scope yet
 
 - Skins across editions: Java players' own skins are not yet shown to Bedrock players, nor
   Bedrock skins to Java players (Java only accepts skins signed by Mojang).
-- No mobs, items, inventories, survival mechanics, redstone, fluids or terrain generation
-  yet. Chunks that do not exist on disk are generated as superflat.
+- Being built, in this order: crafting and containers, vanilla terrain generation, mobs and
+  projectiles, redstone, fluids and crops, the Nether and the End, then the full command
+  set with ops, bans and game rules. Chunks that do not exist on disk are generated as
+  superflat for now.
 - The Nether and the End are not loaded yet (only the overworld).
 - Bedrock uses RakNet. Bedrock 1.26.50 and later can also use NetherNet (WebRTC); current
   clients still speak RakNet. The transport is kept separate so NetherNet can be added later.
@@ -135,7 +149,9 @@ Type `list` or `stop` in the console. Set `FLINT_LOG=debug` for verbose logs.
 motd = "A Flint server"
 max_players = 100
 view_distance = 10        # chunks, upper bound for both editions
-gamemode = "creative"     # survival | creative | adventure | spectator
+gamemode = "survival"     # survival | creative | adventure | spectator
+difficulty = "easy"       # peaceful | easy | normal | hard
+pvp = true
 world = "world"           # world folder in vanilla format; point it at an existing Java world
 online_mode = true        # verify Mojang / Xbox Live accounts and encrypt; false for LAN or a proxy
 compression_level = 4     # 1-9; chunks are precompressed once, so this mainly affects other packets
@@ -179,6 +195,17 @@ compression_threshold = 256
   with a Java player. Two of these clients saw each other (player list with their 256×256
   skins, spawn, leave), and saw 100 walking Java bots, decoding all 37,722 movement packets
   each; a Java bot saw the Bedrock player spawn.
+- **Survival, Java.** [`tools/survival_bot.py`](tools/survival_bot.py) runs two Java
+  players through mining, pickup, placing, dropping, fall damage, PvP, void death and
+  respawn (11 checks), and records every packet. Vanilla's codecs, loaded with the full
+  data-pack registries, decoded all 421 recorded packets with nothing left over. Vanilla's own
+  item codecs read a Flint player save (enchanted, damaged and stacked items, armour and
+  shield) with no errors, and Flint keeps every unknown key of vanilla player files.
+- **Survival, Bedrock.** The scripted clients in [`tools/bedrock_tests`](tools/bedrock_tests)
+  pass 23 survival checks (mining, drops, pickup, placing, item stack requests, refused
+  creative picks, PvP, void death with the death screen, respawn) and the creative-inventory
+  test. A Bedrock client watching the Java bots saw their items, pickups, block breaks, held
+  items, hurt and death with no decode errors.
 - **Not yet checked: real game clients.** Testing with the official Java and Bedrock games
   is the next step.
 
@@ -202,6 +229,9 @@ tools/
   java_capture.py    minimal Java client that records a server's packets
   chunk_compare.py   compares two servers' chunk packets for the same world
   extractor/         dumps per-state block properties (light, shapes) from the vanilla jar
+  gen_items.py       regenerates the item, loot and Bedrock item tables
+  survival_bot.py    two scripted Java players for the survival checks
+  bedrock_tests/     scripted Bedrock clients (bedrock-protocol) for the survival checks
 bench/run_bench.py   benchmark harness (Linux; reads /proc)
 ```
 
@@ -216,14 +246,24 @@ environment variables:
 - `MINECRAFT_DATA`: a PrismarineJS/minecraft-data checkout, for the Java-to-Bedrock block map.
 - `DRAGONFLY`: a df-mc/dragonfly checkout, for the Bedrock item table.
 
+`tools/gen_items.py` regenerates the item data (`src/data/items_gen.rs`, item tags,
+`assets/datapack.bin` with the loot tables, and `assets/bedrock_creative.bin`) from:
+
+- `VANILLA_REPORTS` and `VANILLA_DATA`: the reports and the `data/` folder of the vanilla
+  server jar.
+- `GEYSER_MAPPINGS`: a GeyserMC/mappings checkout, for Java-to-Bedrock item ids.
+- `DRAGONFLY`: a df-mc/dragonfly checkout, for the layout of Bedrock's creative inventory.
+
 ## Credits
 
 - Protocol references: [gophertunnel](https://github.com/Sandertv/gophertunnel) (MIT) for
   Bedrock, and decompiled vanilla 26.4.1 classes for Java. Pumpkin was read as
   documentation only; no code was copied.
 - Data: [PrismarineJS/minecraft-data](https://github.com/PrismarineJS/minecraft-data)
-  (MIT) for block mappings, and [dragonfly](https://github.com/df-mc/dragonfly) (MIT) for
-  the Bedrock item table. Registry, tag and block data comes from Mojang's own data
+  (MIT) for block mappings, [GeyserMC/mappings](https://github.com/GeyserMC/mappings) (MIT)
+  for Java-to-Bedrock item ids, and [dragonfly](https://github.com/df-mc/dragonfly) (MIT) for
+  the Bedrock item table and creative inventory layout. Dragonfly was also the reference for
+  Bedrock's server-side inventory and death flow. Registry, tag and block data comes from Mojang's own data
   generator.
 - Minecraft is a trademark of Mojang Studios. Flint is not affiliated with Mojang or
   Microsoft.

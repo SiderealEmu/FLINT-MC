@@ -1,0 +1,818 @@
+//! Bedrock survival: the server-authoritative inventory (item stack requests), health and
+//! hunger attributes, death and respawn, item and experience-orb entities, equipment and the
+//! combat and mining effects other players see.
+
+use super::*;
+use crate::bedrock::item;
+use crate::game::inventory::{self, ReqSlot, StackAction};
+use crate::game::{EntityKind, EntitySnapshot, ItemStack};
+
+/// Internal slots plus the cursor at the end.
+pub(super) const CURSOR: usize = inventory::SIZE;
+pub(super) const TRACKED: usize = inventory::SIZE + 1;
+
+/// Base entity flags for a player body.
+pub(super) const PLAYER_FLAGS: i64 =
+    (1 << FLAG_SHOW_NAME) | (1 << FLAG_CLIMB) | (1 << FLAG_BREATHING) | (1 << FLAG_HAS_COLLISION) | (1 << FLAG_HAS_GRAVITY);
+
+/// What a stack request slot means: the slot itself, and the container the client named.
+#[derive(Clone, Copy)]
+pub(super) struct Named {
+    slot: ReqSlot,
+    container: u8,
+    index: u8,
+}
+
+/// Bedrock container slot -> Flint slot.
+fn req_slot(container: u8, slot: u8) -> Option<ReqSlot> {
+    Some(match container {
+        SLOT_HOTBAR | SLOT_INVENTORY | SLOT_COMBINED_INVENTORY if (slot as usize) < inventory::MAIN_END => ReqSlot::Slot(slot),
+        SLOT_ARMOR => ReqSlot::Slot(match slot {
+            0 => inventory::HEAD,
+            1 => inventory::CHEST,
+            2 => inventory::LEGS,
+            3 => inventory::FEET,
+            _ => return None,
+        } as u8),
+        SLOT_OFFHAND => ReqSlot::Slot(inventory::OFFHAND as u8),
+        SLOT_CURSOR => ReqSlot::Cursor,
+        SLOT_CRAFTING_INPUT if (28..32).contains(&slot) => ReqSlot::Slot((inventory::CRAFT + (slot - 28) as usize) as u8),
+        SLOT_CREATED_OUTPUT => ReqSlot::Created,
+        _ => return None,
+    })
+}
+
+/// Flint slot -> the container and index a response names by default.
+fn default_container(s: ReqSlot) -> (u8, u8) {
+    match s {
+        ReqSlot::Slot(i) => match i as usize {
+            i @ 0..9 => (SLOT_HOTBAR, i as u8),
+            i @ 9..36 => (SLOT_INVENTORY, i as u8),
+            inventory::HEAD => (SLOT_ARMOR, 0),
+            inventory::CHEST => (SLOT_ARMOR, 1),
+            inventory::LEGS => (SLOT_ARMOR, 2),
+            inventory::FEET => (SLOT_ARMOR, 3),
+            inventory::OFFHAND => (SLOT_OFFHAND, 1),
+            i => (SLOT_CRAFTING_INPUT, (28 + i.saturating_sub(inventory::CRAFT)) as u8),
+        },
+        ReqSlot::Cursor => (SLOT_CURSOR, 0),
+        ReqSlot::Created => (SLOT_CREATED_OUTPUT, 50),
+    }
+}
+
+/// Tracked index (internal slot, or CURSOR) -> InventorySlot window and slot.
+fn window_slot(i: usize) -> Option<(u32, u32)> {
+    Some(match i {
+        0..36 => (WINDOW_INVENTORY, i as u32),
+        inventory::HEAD => (WINDOW_ARMOUR, 0),
+        inventory::CHEST => (WINDOW_ARMOUR, 1),
+        inventory::LEGS => (WINDOW_ARMOUR, 2),
+        inventory::FEET => (WINDOW_ARMOUR, 3),
+        inventory::OFFHAND => (WINDOW_OFFHAND, 0),
+        i if (inventory::CRAFT..inventory::RESULT).contains(&i) => (WINDOW_UI, (28 + i - inventory::CRAFT) as u32),
+        CURSOR => (WINDOW_UI, 0),
+        _ => return None,
+    })
+}
+
+fn tracked(s: ReqSlot) -> Option<usize> {
+    match s {
+        ReqSlot::Slot(i) => Some(i as usize),
+        ReqSlot::Cursor => Some(CURSOR),
+        ReqSlot::Created => None,
+    }
+}
+
+fn custom_name(s: &ItemStack) -> String {
+    let mut out = String::new();
+    if let Some(crate::nbt::Tag::String(n)) = s.component("custom_name") {
+        out.push_str(n);
+    } else if let Some(crate::nbt::Tag::Compound(c)) = s.component("custom_name") {
+        out.push_str(c.str("text").unwrap_or(""));
+    }
+    out
+}
+
+fn read_slot_info(r: &mut Reader) -> DResult<(u8, u8)> {
+    let container = r.u8()?;
+    if r.bool()? {
+        r.u32_le()?; // dynamic container id
+    }
+    let slot = r.u8()?;
+    r.i32_le()?; // stack network id: the server's own contents decide
+    Ok((container, slot))
+}
+
+impl Conn {
+    // ---------- inventory sync ----------
+
+    /// The stack network id for what a slot now holds: kept while the same item only changes
+    /// count, new when the item changes, none when empty.
+    fn stack_id(&mut self, i: usize, s: &ItemStack) -> i32 {
+        let (old, old_id) = &self.inv[i];
+        let id = if s.is_empty() {
+            0
+        } else if !old.is_empty() && old.stacks_with(s) && *old_id != 0 {
+            *old_id
+        } else {
+            self.next_stack_id += 1;
+            self.next_stack_id
+        };
+        self.inv[i] = (s.clone(), id);
+        id
+    }
+
+    pub(super) fn inventory_event(&mut self, slots: &[(u8, ItemStack)], cursor: Option<&ItemStack>) {
+        if slots.len() >= inventory::SIZE {
+            // Everything (join, respawn, resync): whole windows.
+            let mut all: Vec<ItemStack> = vec![ItemStack::EMPTY; inventory::SIZE];
+            for (i, s) in slots {
+                if let Some(x) = all.get_mut(*i as usize) {
+                    *x = s.clone();
+                }
+            }
+            let main: Vec<(ItemStack, i32)> = (0..inventory::MAIN_END).map(|i| (all[i].clone(), self.stack_id(i, &all[i]))).collect();
+            self.inventory_content(WINDOW_INVENTORY, &main);
+            let off = vec![(all[inventory::OFFHAND].clone(), self.stack_id(inventory::OFFHAND, &all[inventory::OFFHAND]))];
+            self.inventory_content(WINDOW_OFFHAND, &off);
+            let armor: Vec<(ItemStack, i32)> = [inventory::HEAD, inventory::CHEST, inventory::LEGS, inventory::FEET]
+                .into_iter()
+                .map(|i| (all[i].clone(), self.stack_id(i, &all[i])))
+                .collect();
+            self.inventory_content(WINDOW_ARMOUR, &armor);
+            for i in inventory::CRAFT..inventory::RESULT {
+                self.inventory_slot(i, &all[i]);
+            }
+        } else {
+            for (i, s) in slots {
+                self.inventory_slot(*i as usize, s);
+            }
+        }
+        if let Some(c) = cursor {
+            self.inventory_slot(CURSOR, c);
+        }
+    }
+
+    fn inventory_content(&mut self, window: u32, items: &[(ItemStack, i32)]) {
+        self.send(INVENTORY_CONTENT, |b| {
+            b.uvar(window);
+            b.uvar(items.len() as u32);
+            for (s, id) in items {
+                item::write_instance(b, s, *id);
+            }
+            b.u8(0); // full container name: id
+            b.bool(false); // no dynamic id
+            item::write_instance(b, &ItemStack::EMPTY, 0); // storage item
+        });
+    }
+
+    fn inventory_slot(&mut self, i: usize, s: &ItemStack) {
+        let Some((window, slot)) = window_slot(i) else { return };
+        let id = self.stack_id(i, s);
+        self.send(INVENTORY_SLOT, |b| {
+            b.uvar(window);
+            b.uvar(slot);
+            b.bool(false); // no container name
+            b.bool(false); // no storage item
+            item::write_instance(b, s, id);
+        });
+    }
+
+    pub(super) fn select_slot_event(&mut self, slot: u8) {
+        self.send(PLAYER_HOT_BAR, |b| {
+            b.uvar(slot as u32);
+            b.u8(0);
+            b.bool(true);
+        });
+    }
+
+    // ---------- item stack requests ----------
+
+    /// ItemStackRequest packet (several requests) or the one inside PlayerAuthInput.
+    pub(super) fn stack_requests(&mut self, r: &mut Reader) -> DResult<()> {
+        let n = r.uvar()?.min(64);
+        for _ in 0..n {
+            if !self.stack_request(r)? {
+                break; // could not parse past an unsupported action
+            }
+        }
+        Ok(())
+    }
+
+    /// One request. Returns false when the rest of the packet cannot be parsed.
+    pub(super) fn stack_request(&mut self, r: &mut Reader) -> DResult<bool> {
+        let req = r.zz32()?;
+        let n = r.uvar()?.min(64);
+        let mut actions = Vec::new();
+        let mut named = Vec::new();
+        let mut refuse = false;
+        let name = |c: u8, s: u8, named: &mut Vec<Named>| -> Option<ReqSlot> {
+            let slot = req_slot(c, s)?;
+            named.push(Named { slot, container: c, index: s });
+            Some(slot)
+        };
+        for _ in 0..n {
+            let variant = r.uvar()?;
+            r.u8()?; // legacy id
+            // The two removed container actions (7, 8) are skipped in the variant numbering.
+            let id = if variant >= 7 { variant + 2 } else { variant };
+            match id {
+                0 | 1 => {
+                    let count = r.u8()?;
+                    let (sc, ss) = read_slot_info(r)?;
+                    let (dc, ds) = read_slot_info(r)?;
+                    match (name(sc, ss, &mut named), name(dc, ds, &mut named)) {
+                        (Some(from), Some(to)) => actions.push(StackAction::Move { count, from, to }),
+                        _ => refuse = true,
+                    }
+                }
+                2 => {
+                    let (sc, ss) = read_slot_info(r)?;
+                    let (dc, ds) = read_slot_info(r)?;
+                    match (name(sc, ss, &mut named), name(dc, ds, &mut named)) {
+                        (Some(a), Some(b)) => actions.push(StackAction::Swap { a, b }),
+                        _ => refuse = true,
+                    }
+                }
+                3 => {
+                    let count = r.u8()?;
+                    let (sc, ss) = read_slot_info(r)?;
+                    r.bool()?; // randomly
+                    match name(sc, ss, &mut named) {
+                        Some(from) => actions.push(StackAction::Drop { count, from }),
+                        None => refuse = true,
+                    }
+                }
+                4 => {
+                    let count = r.u8()?;
+                    let (sc, ss) = read_slot_info(r)?;
+                    match name(sc, ss, &mut named) {
+                        Some(from) => actions.push(StackAction::Destroy { count, from }),
+                        None => refuse = true,
+                    }
+                }
+                5 => {
+                    // Consume: crafting inputs (crafting is not handled here yet).
+                    r.u8()?;
+                    read_slot_info(r)?;
+                    refuse = true;
+                }
+                6 => {
+                    r.u8()?; // create: the created output is already filled
+                }
+                9 => refuse = true, // lab table
+                10 => {
+                    r.zz32()?;
+                    r.zz32()?;
+                    refuse = true; // beacon
+                }
+                11 => {
+                    // Mine block: the client predicts tool damage; the server applies its own.
+                    r.zz32()?;
+                    r.zz32()?;
+                    r.i32_le()?;
+                }
+                12 => {
+                    r.uvar()?;
+                    r.u8()?;
+                    refuse = true; // crafting
+                }
+                14 => {
+                    let cid = r.uvar()?;
+                    r.u8()?;
+                    match item::creative_item(cid) {
+                        Some(item) => actions.push(StackAction::Creative { item }),
+                        None => refuse = true,
+                    }
+                }
+                15 => {
+                    r.uvar()?;
+                    r.i32_le()?;
+                    refuse = true;
+                }
+                16 => {
+                    r.i32_le()?;
+                    r.u8()?;
+                    r.zz32()?;
+                    refuse = true;
+                }
+                17 | 18 => {
+                    r.str(256)?;
+                    r.u8()?;
+                    refuse = true;
+                }
+                19 => refuse = true,
+                _ => {
+                    // Auto-craft and deprecated craft results carry item descriptors.
+                    self.stack_response(req, false, &[]);
+                    return Ok(false);
+                }
+            }
+        }
+        let nf = r.uvar()?.min(64);
+        for _ in 0..nf {
+            r.str(1024)?;
+        }
+        r.i32_le()?; // filter cause
+        if refuse || actions.is_empty() {
+            self.stack_response(req, !refuse, &[]);
+            return Ok(true);
+        }
+        self.pending_reqs.insert(req, named);
+        if self.pending_reqs.len() > 64 {
+            // A client that never sees responses: forget the oldest.
+            let oldest = *self.pending_reqs.keys().min().unwrap();
+            self.pending_reqs.remove(&oldest);
+        }
+        self.game.send(ToGame::StackRequest { id: self.id, req, actions });
+        Ok(true)
+    }
+
+    /// ItemStackResponse: the request's outcome and the final contents of the slots it
+    /// changed, named the way the client named them.
+    pub(super) fn stack_response(&mut self, req: i32, ok: bool, slots: &[(ReqSlot, ItemStack)]) {
+        let named = self.pending_reqs.remove(&req).unwrap_or_default();
+        // Group by container, in the order the client named them.
+        let mut groups: Vec<(u8, Vec<(u8, ItemStack, i32)>)> = Vec::new();
+        for (slot, s) in slots {
+            let (container, index) =
+                named.iter().find(|n| n.slot == *slot && n.container != SLOT_CREATED_OUTPUT).map_or_else(|| default_container(*slot), |n| (n.container, n.index));
+            let id = match tracked(*slot) {
+                Some(t) => self.stack_id(t, s),
+                None => 0,
+            };
+            match groups.iter_mut().find(|(c, _)| *c == container) {
+                Some((_, v)) => v.push((index, s.clone(), id)),
+                None => groups.push((container, vec![(index, s.clone(), id)])),
+            }
+        }
+        self.send(ITEM_STACK_RESPONSE, |b| {
+            b.uvar(1);
+            b.u8(if ok { 0 } else { 1 });
+            b.zz32(req);
+            b.bool(ok && !groups.is_empty());
+            if ok && !groups.is_empty() {
+                b.uvar(groups.len() as u32);
+                for (container, list) in &groups {
+                    b.u8(*container);
+                    b.bool(false);
+                    b.uvar(list.len() as u32);
+                    for (index, s, id) in list {
+                        b.u8(*index);
+                        b.u8(*index);
+                        b.u8(s.count);
+                        b.bool(*id > 0);
+                        if *id > 0 {
+                            b.zz32(*id);
+                        }
+                        b.str(&custom_name(s));
+                        b.bool(false); // filtered name
+                        b.zz32(s.damage() as i32);
+                    }
+                }
+            }
+        });
+    }
+
+    // ---------- client packets ----------
+
+    /// InventoryTransaction: using items on blocks, in the air and on entities.
+    pub(super) fn inventory_transaction(&mut self, r: &mut Reader) -> DResult<()> {
+        let legacy = r.zz32()?;
+        if r.bool()? {
+            skip_legacy_slots(r)?;
+        }
+        let _ = legacy;
+        let ty = r.uvar()?;
+        skip_actions(r)?;
+        match ty {
+            2 => self.use_item_data(r),
+            3 => {
+                let target = r.uvar64()? as i32;
+                let action = r.zz32()?;
+                let slot = r.zz32()?;
+                r.u8()?; // hand
+                item::read_instance(r)?;
+                if (0..9).contains(&slot) {
+                    self.game.send(ToGame::SelectSlot { id: self.id, slot: slot as u8 });
+                }
+                if action == 1 && target != self.id {
+                    self.game.send(ToGame::Attack { id: self.id, target });
+                }
+                Ok(())
+            }
+            4 => {
+                let action = r.zz32()?;
+                // 0: released early (bows, stopping eating); 1: finished eating, which the
+                // server times itself.
+                if action == 0 {
+                    self.game.send(ToGame::ReleaseUse { id: self.id });
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// UseItem transaction data (also inside PlayerAuthInput).
+    pub(super) fn use_item_data(&mut self, r: &mut Reader) -> DResult<()> {
+        let action = r.zz32()?;
+        let _trigger = r.u8()?;
+        let (x, y, z) = (r.zz32()?, r.zz32()?, r.zz32()?);
+        let face = r.u8()?;
+        let slot = r.zz32()?;
+        let hand = r.u8()?;
+        item::read_instance(r)?;
+        let _pos = (r.f32_le()?, r.f32_le()?, r.f32_le()?);
+        let cursor = [r.f32_le()?, r.f32_le()?, r.f32_le()?];
+        let _block = r.uvar()?;
+        let _prediction = r.u8()?;
+        let _cooldown = r.u8()?;
+        if !(0..9).contains(&slot) {
+            return Ok(());
+        }
+        self.game.send(ToGame::SelectSlot { id: self.id, slot: slot as u8 });
+        match action {
+            0 if face <= 5 => self.game.send(ToGame::UseItemOn { id: self.id, hand: hand.min(1), x, y, z, face, cursor, sneaking: self.sneaking, seq: 0 }),
+            1 => self.game.send(ToGame::UseItem { id: self.id, hand: hand.min(1), seq: 0 }),
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// PlayerAuthInput's item interaction: legacy slots, actions, then UseItem data.
+    pub(super) fn auth_item_interaction(&mut self, r: &mut Reader) -> DResult<()> {
+        r.zz32()?;
+        if r.bool()? {
+            skip_legacy_slots(r)?;
+        }
+        skip_actions(r)?;
+        self.use_item_data(r)
+    }
+
+    pub(super) fn mob_equipment(&mut self, r: &mut Reader) -> DResult<()> {
+        r.uvar64()?;
+        item::read_instance(r)?;
+        let _inv_slot = r.u8()?;
+        let hotbar = r.u8()?;
+        let window = r.u8()?;
+        if window == 0 && hotbar < 9 {
+            self.game.send(ToGame::SelectSlot { id: self.id, slot: hotbar });
+        }
+        Ok(())
+    }
+
+    pub(super) fn interact(&mut self, r: &mut Reader) -> DResult<()> {
+        const OPEN_INVENTORY: u8 = 6;
+        if r.u8()? == OPEN_INVENTORY && !self.inv_open {
+            self.inv_open = true;
+            let p = self.pos;
+            self.send(CONTAINER_OPEN, |b| {
+                b.u8(0);
+                b.u8(0xff); // the player's own inventory
+                b.block_pos(p.x as i32, p.y as i32, p.z as i32);
+                b.zz64(-1);
+            });
+        }
+        Ok(())
+    }
+
+    pub(super) fn container_close(&mut self, r: &mut Reader) -> DResult<()> {
+        let window = r.u8()?;
+        let ty = r.u8()?;
+        self.inv_open = false;
+        self.game.send(ToGame::CloseScreen { id: self.id });
+        self.send(CONTAINER_CLOSE, |b| {
+            b.u8(window);
+            b.u8(ty);
+            b.bool(false);
+        });
+        Ok(())
+    }
+
+    pub(super) fn respawn_packet(&mut self, r: &mut Reader) -> DResult<()> {
+        r.skip(12)?;
+        let state = r.u8()?;
+        const CLIENT_READY: u8 = 2;
+        if state == CLIENT_READY && self.dead {
+            self.game.send(ToGame::Respawn { id: self.id });
+        }
+        Ok(())
+    }
+
+    // ---------- own state ----------
+
+    fn attributes(&mut self, list: &[(&str, f32, f32, f32)]) {
+        let id = self.id;
+        self.send(UPDATE_ATTRIBUTES, |b| {
+            b.uvar64(id as u64);
+            b.uvar(list.len() as u32);
+            for &(name, value, max, default) in list {
+                b.f32_le(0.0);
+                b.f32_le(max);
+                b.f32_le(value);
+                b.f32_le(0.0);
+                b.f32_le(max);
+                b.f32_le(default);
+                b.str(name);
+                b.uvar(0); // modifiers
+            }
+            b.uvar64(0);
+        });
+    }
+
+    pub(super) fn health_event(&mut self, health: f32, food: u8, saturation: f32) {
+        self.attributes(&[
+            ("minecraft:health", health.max(0.0).ceil(), 20.0, 20.0),
+            ("minecraft:player.hunger", food as f32, 20.0, 20.0),
+            ("minecraft:player.saturation", saturation, 20.0, 20.0),
+        ]);
+    }
+
+    pub(super) fn experience_event(&mut self, progress: f32, level: i32) {
+        self.attributes(&[("minecraft:player.level", level as f32, 24791.0, 0.0), ("minecraft:player.experience", progress.clamp(0.0, 1.0), 1.0, 0.0)]);
+    }
+
+    pub(super) fn died_event(&mut self, message: &str) {
+        self.dead = true;
+        self.attributes(&[("minecraft:health", 0.0, 20.0, 20.0)]);
+        let msg = message.to_string();
+        self.send(DEATH_INFO, |b| {
+            b.str(&msg);
+            b.uvar(0);
+        });
+    }
+
+    pub(super) fn respawned_event(&mut self, pos: Pos) {
+        self.dead = false;
+        self.pos = pos;
+        let id = self.id;
+        self.send(RESPAWN, |b| {
+            b.vec3(pos.x as f32, (pos.y + EYE) as f32, pos.z as f32);
+            b.u8(1); // ready to spawn
+            b.uvar64(id as u64);
+        });
+        self.teleport(pos);
+        self.center = None;
+        self.update_chunks();
+    }
+
+    pub(super) fn teleport(&mut self, pos: Pos) {
+        let id = self.id;
+        self.send(MOVE_PLAYER, |b| {
+            b.uvar64(id as u64);
+            b.vec3(pos.x as f32, (pos.y + EYE) as f32, pos.z as f32);
+            b.f32_le(pos.pitch);
+            b.f32_le(pos.yaw);
+            b.f32_le(pos.yaw);
+            b.u8(1); // reset
+            b.bool(pos.on_ground);
+            b.uvar64(0);
+            b.bool(false); // no teleport data
+            b.uvar64(0);
+        });
+    }
+
+    pub(super) fn velocity_event(&mut self, v: [f64; 3]) {
+        let id = self.id;
+        self.send(SET_ACTOR_MOTION, |b| {
+            b.uvar64(id as u64);
+            b.vec3(v[0] as f32, v[1] as f32, v[2] as f32);
+            b.uvar64(0);
+        });
+    }
+
+    pub(super) fn game_mode_event(&mut self, gm: u8) {
+        self.gamemode = gm;
+        self.send(SET_PLAYER_GAME_TYPE, |b| b.zz32(game_type(gm)));
+    }
+
+    // ---------- entities ----------
+
+    pub(super) fn spawn_entity(&mut self, e: &EntitySnapshot) {
+        if self.stage != Stage::Playing || !self.loaded.contains(&ChunkPos::of_block(e.pos[0].floor() as i32, e.pos[2].floor() as i32)) {
+            return;
+        }
+        self.entities.insert(e.id);
+        let (p, v) = (e.pos, e.vel);
+        match &e.kind {
+            EntityKind::Item(s) => {
+                let s = s.clone();
+                self.send(ADD_ITEM_ACTOR, |b| {
+                    b.zz64(e.id as i64);
+                    b.uvar64(e.id as u64);
+                    item::write_instance(b, &s, 0);
+                    b.vec3(p[0] as f32, p[1] as f32, p[2] as f32);
+                    b.vec3(v[0] as f32, v[1] as f32, v[2] as f32);
+                    b.uvar(1);
+                    meta(b, META_FLAGS, META_T_I64);
+                    b.zz64(1 << FLAG_HAS_GRAVITY);
+                    b.bool(false); // from fishing
+                });
+            }
+            EntityKind::Xp(value) => {
+                let value = *value;
+                self.send(ADD_ACTOR, |b| {
+                    b.zz64(e.id as i64);
+                    b.uvar64(e.id as u64);
+                    b.str("minecraft:xp_orb");
+                    b.vec3(p[0] as f32, p[1] as f32, p[2] as f32);
+                    b.vec3(v[0] as f32, v[1] as f32, v[2] as f32);
+                    for _ in 0..4 {
+                        b.f32_le(0.0); // pitch, yaw, head yaw, body yaw
+                    }
+                    b.uvar(0); // attributes
+                    b.uvar(2);
+                    meta(b, META_FLAGS, META_T_I64);
+                    b.zz64(1 << FLAG_HAS_GRAVITY);
+                    meta(b, META_VALUE, META_T_I32);
+                    b.zz32(value as i32);
+                    b.uvar(0); // int properties
+                    b.uvar(0); // float properties
+                    b.uvar(0); // links
+                    b.bool(false); // not riding a block
+                });
+            }
+        }
+    }
+
+    pub(super) fn remove_entities(&mut self, ids: &[i32]) {
+        for &id in ids {
+            if self.entities.remove(&id) || (id != self.id && self.others.contains_key(&id) && self.stage == Stage::Playing) {
+                self.send(REMOVE_ACTOR, |b| b.zz64(id as i64));
+            }
+        }
+    }
+
+    pub(super) fn entities_moved(&mut self, moves: &[(i32, [f64; 3], [f64; 3])]) {
+        for &(id, p, v) in moves {
+            if !self.entities.contains(&id) {
+                continue;
+            }
+            self.send(MOVE_ACTOR_ABSOLUTE, |b| {
+                b.uvar64(id as u64);
+                b.u8(0);
+                b.vec3(p[0] as f32, p[1] as f32, p[2] as f32);
+                b.u8(0);
+                b.u8(0);
+                b.u8(0);
+            });
+            self.send(SET_ACTOR_MOTION, |b| {
+                b.uvar64(id as u64);
+                b.vec3(v[0] as f32, v[1] as f32, v[2] as f32);
+                b.uvar64(0);
+            });
+        }
+    }
+
+    pub(super) fn entity_changed(&mut self, e: &EntitySnapshot) {
+        // Bedrock cannot change an item entity's stack in place: replace it.
+        if self.entities.remove(&e.id) {
+            self.send(REMOVE_ACTOR, |b| b.zz64(e.id as i64));
+        }
+        self.spawn_entity(e);
+    }
+
+    pub(super) fn take_item(&mut self, collector: i32, item: i32) {
+        let visible_collector = collector == self.id || self.others.contains_key(&collector);
+        if self.entities.contains(&item) && visible_collector {
+            self.send(TAKE_ITEM_ACTOR, |b| {
+                b.uvar64(item as u64);
+                b.uvar64(collector as u64);
+            });
+        }
+    }
+
+    pub(super) fn equipment(&mut self, id: i32, eq: &[ItemStack; 6]) {
+        if id == self.id || self.stage != Stage::Playing || !self.others.contains_key(&id) {
+            return;
+        }
+        let eq = eq.clone();
+        for (stack, window) in [(&eq[0], 0u8), (&eq[1], WINDOW_OFFHAND as u8)] {
+            self.send(MOB_EQUIPMENT, |b| {
+                b.uvar64(id as u64);
+                item::write_instance(b, stack, 0);
+                b.u8(0);
+                b.u8(0);
+                b.u8(window);
+            });
+        }
+        self.send(MOB_ARMOUR_EQUIPMENT, |b| {
+            b.uvar64(id as u64);
+            for i in [5, 4, 3, 2] {
+                item::write_instance(b, &eq[i], 0); // head, chest, legs, feet
+            }
+            item::write_instance(b, &ItemStack::EMPTY, 0); // body
+        });
+    }
+
+    pub(super) fn actor_event(&mut self, id: i32, event: u8, data: i32) {
+        if id != self.id && !self.others.contains_key(&id) && !self.entities.contains(&id) {
+            return;
+        }
+        self.send(ACTOR_EVENT, |b| {
+            b.uvar64(id as u64);
+            b.u8(event);
+            b.zz32(data);
+            b.bool(false);
+        });
+    }
+
+    pub(super) fn crit(&mut self, id: i32) {
+        if id != self.id && !self.others.contains_key(&id) {
+            return;
+        }
+        self.send(ANIMATE, |b| {
+            b.u8(4); // critical hit
+            b.uvar64(id as u64);
+            b.f32_le(55.0);
+            b.bool(false);
+            b.u8(0);
+        });
+    }
+
+    pub(super) fn using(&mut self, id: i32, using: bool) {
+        if id == self.id || self.stage != Stage::Playing || !self.others.contains_key(&id) {
+            return;
+        }
+        let flags = PLAYER_FLAGS | if using { 1 << FLAG_USING_ITEM } else { 0 };
+        self.send(SET_ACTOR_DATA, |b| {
+            b.uvar64(id as u64);
+            b.uvar(1);
+            meta(b, META_FLAGS, META_T_I64);
+            b.zz64(flags);
+            b.uvar(0);
+            b.uvar(0);
+            b.uvar64(0);
+        });
+    }
+
+    pub(super) fn block_broken(&mut self, by: i32, x: i32, y: i32, z: i32, state: u16) {
+        if by == self.id || !self.loaded.contains(&ChunkPos::of_block(x, z)) {
+            return; // the breaker's own client shows its particles
+        }
+        let hash = data::java_to_bedrock().get(state as usize).copied().unwrap_or(0);
+        self.level_event(LEVEL_EVENT_DESTROY_BLOCK, x, y, z, hash as i32);
+    }
+
+    pub(super) fn break_progress(&mut self, by: i32, x: i32, y: i32, z: i32, stage: i8, ticks: u16) {
+        if by == self.id || !self.loaded.contains(&ChunkPos::of_block(x, z)) {
+            return;
+        }
+        if stage < 0 {
+            if self.cracking.remove(&(x, y, z)) {
+                self.level_event(LEVEL_EVENT_STOP_CRACK, x, y, z, 0);
+            }
+        } else if self.cracking.insert((x, y, z)) {
+            // The client animates the crack itself, advancing 65535/ticks per tick.
+            let left = (ticks as i32 * (10 - stage as i32) / 10).max(1);
+            self.level_event(LEVEL_EVENT_START_CRACK, x, y, z, 65535 / left);
+        }
+    }
+
+    pub(super) fn block_changed_crack(&mut self, x: i32, y: i32, z: i32) {
+        self.cracking.remove(&(x, y, z));
+    }
+
+    fn level_event(&mut self, ev: i32, x: i32, y: i32, z: i32, data: i32) {
+        self.send(LEVEL_EVENT, |b| {
+            b.zz32(ev);
+            b.vec3(x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5);
+            b.zz32(data);
+        });
+    }
+}
+
+/// One entity-metadata key and its type (with the legacy type byte).
+pub(super) fn meta(b: &mut Vec<u8>, key: u32, ty: u32) {
+    b.uvar(key);
+    b.uvar(ty);
+    b.u8(ty as u8);
+}
+
+fn skip_legacy_slots(r: &mut Reader) -> DResult<()> {
+    let n = r.uvar()?.min(64);
+    for _ in 0..n {
+        r.u8()?;
+        let k = r.uvar()? as usize;
+        r.skip(k)?;
+    }
+    Ok(())
+}
+
+fn skip_actions(r: &mut Reader) -> DResult<()> {
+    let n = r.uvar()?.min(64);
+    for _ in 0..n {
+        r.uvar()?; // source type
+        if r.bool()? {
+            r.u8()?; // window id
+        }
+        if r.bool()? {
+            r.uvar()?; // source flags
+        }
+        r.uvar()?; // slot
+        item::read_instance(r)?;
+        item::read_instance(r)?;
+    }
+    Ok(())
+}

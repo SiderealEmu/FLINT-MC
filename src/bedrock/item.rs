@@ -1,0 +1,512 @@
+//! Bedrock item stacks.
+//!
+//! The game keeps Java item stacks (item id + vanilla component patch). Bedrock sees them as
+//! `ItemInstance`s: a Bedrock network id and meta from the GeyserMC mapping, the block's runtime
+//! id for block items, and little-endian NBT for damage, enchantments, names and dye colours.
+//! The server stays authoritative, so Bedrock item data is never trusted for anything but
+//! picking from the creative inventory, which is resolved by creative id to a Java stack.
+
+use crate::data::{self, items};
+use crate::game::ItemStack;
+use crate::nbt::{Compound, Tag};
+use crate::net::buf::{DResult, DecodeError, Put, Reader};
+use std::sync::OnceLock;
+
+/// Bedrock potion ids (`PotionType`) as Java potion names; 36 (decay) has no Java potion.
+pub const POTIONS: [&str; 47] = [
+    "water", "mundane", "luck", "thick", "awkward", "night_vision", "long_night_vision", "invisibility",
+    "long_invisibility", "leaping", "long_leaping", "strong_leaping", "fire_resistance", "long_fire_resistance",
+    "swiftness", "long_swiftness", "strong_swiftness", "slowness", "long_slowness", "water_breathing",
+    "long_water_breathing", "healing", "strong_healing", "harming", "strong_harming", "poison", "long_poison",
+    "strong_poison", "regeneration", "long_regeneration", "strong_regeneration", "strength", "long_strength",
+    "strong_strength", "weakness", "long_weakness", "", "turtle_master", "long_turtle_master",
+    "strong_turtle_master", "slow_falling", "long_slow_falling", "strong_slowness", "wind_charged", "weaving",
+    "oozing", "infested",
+];
+
+/// Bedrock enchantment ids as Java enchantment names.
+pub const ENCHANTMENTS: [&str; 42] = [
+    "protection", "fire_protection", "feather_falling", "blast_protection", "projectile_protection", "thorns",
+    "respiration", "depth_strider", "aqua_affinity", "sharpness", "smite", "bane_of_arthropods", "knockback",
+    "fire_aspect", "looting", "efficiency", "silk_touch", "unbreaking", "fortune", "power", "punch", "flame",
+    "infinity", "luck_of_the_sea", "lure", "frost_walker", "mending", "binding_curse", "vanishing_curse", "impaling",
+    "riptide", "loyalty", "channeling", "multishot", "piercing", "quick_charge", "soul_speed", "swift_sneak",
+    "wind_burst", "density", "breach", "lunge",
+];
+
+/// Goat horn instruments by Bedrock meta.
+const GOAT_HORNS: [&str; 8] = [
+    "ponder_goat_horn", "sing_goat_horn", "seek_goat_horn", "feel_goat_horn", "admire_goat_horn", "call_goat_horn",
+    "yearn_goat_horn", "dream_goat_horn",
+];
+
+fn strip(s: &str) -> &str {
+    s.strip_prefix("minecraft:").unwrap_or(s)
+}
+
+fn potion_of(s: &ItemStack) -> Option<u16> {
+    let p = match s.component("potion_contents")? {
+        Tag::String(p) => p.as_str(),
+        Tag::Compound(c) => c.str("potion")?,
+        _ => return None,
+    };
+    POTIONS.iter().position(|&x| !x.is_empty() && x == strip(p)).map(|i| i as u16)
+}
+
+/// Bedrock network id, meta and block runtime id of a Java stack.
+pub fn ids(s: &ItemStack) -> (i16, u16, u32) {
+    let info = s.info();
+    let meta = match info.name {
+        "potion" | "splash_potion" | "lingering_potion" => potion_of(s).unwrap_or(0),
+        "tipped_arrow" => potion_of(s).map_or(0, |m| m + 1),
+        "goat_horn" => s
+            .component("instrument")
+            .and_then(Tag::as_str)
+            .and_then(|i| GOAT_HORNS.iter().position(|&x| x == strip(i)))
+            .unwrap_or(0) as u16,
+        "ominous_bottle" => s.component("ominous_bottle_amplifier").and_then(Tag::as_i64).unwrap_or(0).clamp(0, 4) as u16,
+        _ => info.bedrock_meta,
+    };
+    let block = if info.bedrock_block && info.block != items::NONE {
+        data::java_to_bedrock().get(info.block as usize).copied().unwrap_or(0)
+    } else {
+        0
+    };
+    (info.bedrock_id, meta, block)
+}
+
+fn shield_id() -> i16 {
+    static ID: OnceLock<i16> = OnceLock::new();
+    *ID.get_or_init(|| items::item_id("shield").map_or(i16::MIN, |i| items::item(i).bedrock_id))
+}
+
+/// Plain text of a Java text component (as saved: a string or a compound with text/extra).
+fn plain_text(t: &Tag, out: &mut String) {
+    match t {
+        Tag::String(s) => out.push_str(s),
+        Tag::Compound(c) => {
+            if let Some(s) = c.str("text") {
+                out.push_str(s);
+            }
+            if let Some(extra) = c.list("extra") {
+                for e in extra {
+                    plain_text(e, out);
+                }
+            }
+        }
+        Tag::List(_, l) => l.iter().for_each(|e| plain_text(e, out)),
+        _ => {}
+    }
+}
+
+/// The Bedrock item NBT for what Bedrock can show of a Java stack.
+fn user_nbt(s: &ItemStack) -> Option<Compound> {
+    s.components.as_ref()?;
+    let mut c = Compound::new();
+    let damage = s.damage();
+    if damage > 0 {
+        c.insert("Damage", Tag::Int(damage as i32));
+    }
+    let mut ench = Vec::new();
+    for key in ["enchantments", "stored_enchantments"] {
+        let Some(Tag::Compound(e)) = s.component(key) else { continue };
+        let levels = e.compound("levels").unwrap_or(e);
+        for (name, lvl) in &levels.0 {
+            if let Some(id) = ENCHANTMENTS.iter().position(|&x| x == strip(name)) {
+                let mut en = Compound::new();
+                en.insert("id", Tag::Short(id as i16));
+                en.insert("lvl", Tag::Short(lvl.as_i64().unwrap_or(1).clamp(1, 255) as i16));
+                ench.push(Tag::Compound(en));
+            }
+        }
+    }
+    if !ench.is_empty() {
+        c.insert("ench", Tag::List(10, ench));
+    }
+    let mut display = Compound::new();
+    if let Some(name) = s.component("custom_name") {
+        let mut text = String::new();
+        plain_text(name, &mut text);
+        display.insert("Name", Tag::String(text));
+    }
+    if let Some(Tag::List(_, lore)) = s.component("lore") {
+        let lines = lore
+            .iter()
+            .map(|l| {
+                let mut t = String::new();
+                plain_text(l, &mut t);
+                Tag::String(t)
+            })
+            .collect::<Vec<_>>();
+        display.insert("Lore", Tag::List(8, lines));
+    }
+    if !display.0.is_empty() {
+        c.insert("display", Tag::Compound(display));
+    }
+    if let Some(v) = s.component("dyed_color") {
+        let rgb = match v {
+            Tag::Compound(d) => d.int("rgb").unwrap_or(0),
+            t => t.as_i64().unwrap_or(0),
+        };
+        c.insert("customColor", Tag::Int((0xff00_0000u32 | (rgb as u32 & 0xff_ffff)) as i32));
+    }
+    if let Some(cost) = s.component("repair_cost").and_then(Tag::as_i64) {
+        c.insert("RepairCost", Tag::Int(cost as i32));
+    }
+    if s.component("unbreakable").is_some() {
+        c.insert("Unbreakable", Tag::Byte(1));
+    }
+    if c.0.is_empty() { None } else { Some(c) }
+}
+
+fn write_user_data(b: &mut Vec<u8>, s: &ItemStack, net_id: i16) {
+    let mut d = Vec::new();
+    match user_nbt(s) {
+        Some(c) => {
+            d.i16_le(-1);
+            d.u8(1); // NBT version
+            le::write_root(&c, &mut d);
+        }
+        None => d.i16_le(0),
+    }
+    d.u32_le(0); // can place on
+    d.u32_le(0); // can destroy
+    if net_id == shield_id() {
+        d.extend_from_slice(&0i64.to_le_bytes()); // blocking tick
+    }
+    b.uvar(d.len() as u32);
+    b.bytes(&d);
+}
+
+/// `ItemInstance`: a stack in an inventory, with its stack network id (0 for none).
+pub fn write_instance(b: &mut Vec<u8>, s: &ItemStack, net_id: i32) {
+    if s.is_empty() {
+        b.i16_le(0);
+        b.u16_le(0);
+        b.uvar(0);
+        b.bool(false);
+        b.uvar(0);
+        b.uvar(0);
+        return;
+    }
+    let (id, meta, block) = ids(s);
+    b.i16_le(id);
+    b.u16_le(s.count as u16);
+    b.uvar(meta as u32);
+    b.bool(net_id != 0);
+    if net_id != 0 {
+        b.zz32(net_id);
+    }
+    b.uvar(block);
+    write_user_data(b, s, id);
+}
+
+/// `Item` (no stack id), as the creative inventory lists items.
+pub fn write_item(b: &mut Vec<u8>, s: &ItemStack) {
+    if s.is_empty() {
+        b.zz32(0);
+        b.u16_le(0);
+        b.uvar(0);
+        b.zz32(0);
+        b.uvar(0);
+        return;
+    }
+    let (id, meta, block) = ids(s);
+    b.zz32(id as i32);
+    b.u16_le(s.count as u16);
+    b.uvar(meta as u32);
+    b.zz32(block as i32);
+    write_user_data(b, s, id);
+}
+
+/// Read an `ItemInstance`: the Java stack it maps to and its stack network id.
+pub fn read_instance(r: &mut Reader) -> DResult<(ItemStack, i32)> {
+    let id = r.i16_le()?;
+    let count = r.u16_le()?;
+    let meta = r.uvar()?;
+    let net = if r.bool()? { r.zz32()? } else { 0 };
+    let _block = r.uvar()?;
+    let n = r.uvar()? as usize;
+    let data = r.take(n)?;
+    if id == 0 {
+        return Ok((ItemStack::EMPTY, net));
+    }
+    let Some(item) = items::item_from_bedrock(id, meta as u16) else { return Ok((ItemStack::EMPTY, net)) };
+    let mut s = ItemStack::new(item, count.clamp(1, 99) as u8);
+    let mut d = Reader::new(data);
+    if d.i16_le().ok() == Some(-1) && d.u8().ok() == Some(1) {
+        if let Ok(c) = le::read_root(&mut d) {
+            if let Some(dmg) = c.int("Damage").filter(|&v| v > 0) {
+                s.set_damage(dmg.clamp(0, 65535) as u16);
+            }
+            if let Some(list) = c.list("ench") {
+                let mut e = Compound::new();
+                for en in list.iter().filter_map(Tag::as_compound) {
+                    if let Some(name) = en.int("id").and_then(|i| ENCHANTMENTS.get(i as usize)) {
+                        e.insert(format!("minecraft:{name}"), Tag::Int(en.int("lvl").unwrap_or(1).clamp(1, 255) as i32));
+                    }
+                }
+                if !e.0.is_empty() {
+                    let key = if s.info().name == "enchanted_book" { "stored_enchantments" } else { "enchantments" };
+                    s.set_component(key, Tag::Compound(e));
+                }
+            }
+        }
+    }
+    Ok((s, net))
+}
+
+// ---------- creative inventory ----------
+
+static CREATIVE_RAW: &[u8] = include_bytes!("../../assets/bedrock_creative.bin");
+
+pub struct Creative {
+    /// Category, localised name and icon of each group.
+    pub groups: Vec<(u8, String, ItemStack)>,
+    /// Items in creative-id order (creative id = index + 1) with their group.
+    pub items: Vec<(ItemStack, u16)>,
+}
+
+pub fn creative() -> &'static Creative {
+    static C: OnceLock<Creative> = OnceLock::new();
+    C.get_or_init(|| {
+        let mut r = Reader::new(CREATIVE_RAW);
+        let s8 = |r: &mut Reader| -> String {
+            let n = r.u8().unwrap() as usize;
+            String::from_utf8_lossy(r.take(n).unwrap()).into_owned()
+        };
+        let ng = r.u16_le().unwrap();
+        let mut groups = Vec::with_capacity(ng as usize);
+        for _ in 0..ng {
+            let cat = r.u8().unwrap();
+            let name = s8(&mut r);
+            let icon = r.u16_le().unwrap();
+            groups.push((cat, name, if icon == u16::MAX { ItemStack::EMPTY } else { ItemStack::new(icon, 1) }));
+        }
+        let ni = r.u16_le().unwrap();
+        let mut list = Vec::with_capacity(ni as usize);
+        for _ in 0..ni {
+            let id = r.u16_le().unwrap();
+            let group = r.u16_le().unwrap();
+            let kind = r.u8().unwrap();
+            let mut s = ItemStack::new(id, 1);
+            match kind {
+                1 => {
+                    let e = s8(&mut r);
+                    let lvl = r.u8().unwrap();
+                    let mut c = Compound::new();
+                    c.insert(format!("minecraft:{e}"), Tag::Int(lvl as i32));
+                    s.set_component("stored_enchantments", Tag::Compound(c));
+                }
+                2 => {
+                    let p = s8(&mut r);
+                    let mut c = Compound::new();
+                    c.insert("potion", Tag::String(format!("minecraft:{p}")));
+                    s.set_component("potion_contents", Tag::Compound(c));
+                }
+                3 => {
+                    let i = s8(&mut r);
+                    s.set_component("instrument", Tag::String(format!("minecraft:{i}")));
+                }
+                4 => {
+                    let a = r.u8().unwrap();
+                    s.set_component("ominous_bottle_amplifier", Tag::Int(a as i32));
+                }
+                _ => {}
+            }
+            list.push((s, group));
+        }
+        Creative { groups, items: list }
+    })
+}
+
+/// The CreativeContent packet body.
+pub fn creative_content() -> Vec<u8> {
+    let c = creative();
+    let mut b = Vec::with_capacity(64 * 1024);
+    b.uvar(c.groups.len() as u32);
+    for (cat, name, icon) in &c.groups {
+        b.u8(*cat);
+        b.str(name);
+        write_item(&mut b, icon);
+    }
+    b.uvar(c.items.len() as u32);
+    for (i, (s, group)) in c.items.iter().enumerate() {
+        b.uvar(i as u32 + 1);
+        write_item(&mut b, s);
+        b.uvar(*group as u32);
+    }
+    b
+}
+
+/// A full stack of a creative item, by creative id.
+pub fn creative_item(id: u32) -> Option<ItemStack> {
+    let (s, _) = creative().items.get((id as usize).checked_sub(1)?)?;
+    Some(s.with_count(s.max_stack()))
+}
+
+/// Little-endian NBT (Bedrock item data): u16 string lengths, i32 list lengths.
+mod le {
+    use super::*;
+
+    pub fn write_root(c: &Compound, out: &mut Vec<u8>) {
+        out.push(10);
+        put_str(out, "");
+        put_compound(out, c);
+    }
+
+    fn put_str(out: &mut Vec<u8>, s: &str) {
+        let b = &s.as_bytes()[..s.len().min(u16::MAX as usize)];
+        out.extend_from_slice(&(b.len() as u16).to_le_bytes());
+        out.extend_from_slice(b);
+    }
+
+    fn put_compound(out: &mut Vec<u8>, c: &Compound) {
+        for (k, v) in &c.0 {
+            out.push(v.id());
+            put_str(out, k);
+            put(out, v);
+        }
+        out.push(0);
+    }
+
+    fn put(out: &mut Vec<u8>, t: &Tag) {
+        match t {
+            Tag::Byte(v) => out.push(*v as u8),
+            Tag::Short(v) => out.extend_from_slice(&v.to_le_bytes()),
+            Tag::Int(v) => out.extend_from_slice(&v.to_le_bytes()),
+            Tag::Long(v) => out.extend_from_slice(&v.to_le_bytes()),
+            Tag::Float(v) => out.extend_from_slice(&v.to_le_bytes()),
+            Tag::Double(v) => out.extend_from_slice(&v.to_le_bytes()),
+            Tag::ByteArray(v) => {
+                out.extend_from_slice(&(v.len() as i32).to_le_bytes());
+                out.extend_from_slice(v);
+            }
+            Tag::String(s) => put_str(out, s),
+            Tag::List(et, v) => {
+                out.push(if v.is_empty() { 0 } else { *et });
+                out.extend_from_slice(&(v.len() as i32).to_le_bytes());
+                v.iter().for_each(|e| put(out, e));
+            }
+            Tag::Compound(c) => put_compound(out, c),
+            Tag::IntArray(v) => {
+                out.extend_from_slice(&(v.len() as i32).to_le_bytes());
+                v.iter().for_each(|x| out.extend_from_slice(&x.to_le_bytes()));
+            }
+            Tag::LongArray(v) => {
+                out.extend_from_slice(&(v.len() as i32).to_le_bytes());
+                v.iter().for_each(|x| out.extend_from_slice(&x.to_le_bytes()));
+            }
+        }
+    }
+
+    pub fn read_root(r: &mut Reader) -> DResult<Compound> {
+        if r.u8()? != 10 {
+            return Err(DecodeError("item nbt is not a compound"));
+        }
+        str(r)?;
+        match payload(r, 10, 0)? {
+            Tag::Compound(c) => Ok(c),
+            _ => unreachable!(),
+        }
+    }
+
+    fn str(r: &mut Reader) -> DResult<String> {
+        let n = r.u16_le()? as usize;
+        Ok(String::from_utf8_lossy(r.take(n)?).into_owned())
+    }
+
+    fn len(r: &mut Reader, each: usize) -> DResult<usize> {
+        let n = r.i32_le()?;
+        if n < 0 || (n as usize).saturating_mul(each.max(1)) > r.remaining() {
+            return Err(DecodeError("bad nbt length"));
+        }
+        Ok(n as usize)
+    }
+
+    fn payload(r: &mut Reader, t: u8, depth: u32) -> DResult<Tag> {
+        if depth > 32 {
+            return Err(DecodeError("item nbt too deep"));
+        }
+        Ok(match t {
+            1 => Tag::Byte(r.u8()? as i8),
+            2 => Tag::Short(r.i16_le()?),
+            3 => Tag::Int(r.i32_le()?),
+            4 => Tag::Long(i64::from_le_bytes(r.take(8)?.try_into().unwrap())),
+            5 => Tag::Float(r.f32_le()?),
+            6 => Tag::Double(f64::from_le_bytes(r.take(8)?.try_into().unwrap())),
+            7 => {
+                let n = len(r, 1)?;
+                Tag::ByteArray(r.take(n)?.to_vec())
+            }
+            8 => Tag::String(str(r)?),
+            9 => {
+                let et = r.u8()?;
+                let n = len(r, 1)?;
+                let mut v = Vec::with_capacity(n.min(256));
+                for _ in 0..n {
+                    v.push(payload(r, et, depth + 1)?);
+                }
+                Tag::List(et, v)
+            }
+            10 => {
+                let mut c = Compound::new();
+                loop {
+                    let et = r.u8()?;
+                    if et == 0 {
+                        break;
+                    }
+                    let k = str(r)?;
+                    c.0.push((k, payload(r, et, depth + 1)?));
+                }
+                Tag::Compound(c)
+            }
+            11 => {
+                let n = len(r, 4)?;
+                Tag::IntArray((0..n).map(|_| r.i32_le()).collect::<DResult<_>>()?)
+            }
+            12 => {
+                let n = len(r, 8)?;
+                Tag::LongArray((0..n).map(|_| Ok(i64::from_le_bytes(r.take(8)?.try_into().unwrap()))).collect::<DResult<_>>()?)
+            }
+            _ => return Err(DecodeError("bad nbt tag")),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trip_and_creative() {
+        let sword = items::item_id("diamond_sword").unwrap();
+        let mut s = ItemStack::new(sword, 1);
+        s.set_damage(17);
+        let mut e = Compound::new();
+        e.insert("minecraft:sharpness", Tag::Int(4));
+        s.set_component("enchantments", Tag::Compound(e));
+        let mut b = Vec::new();
+        write_instance(&mut b, &s, 7);
+        let (back, net) = read_instance(&mut Reader::new(&b)).unwrap();
+        assert_eq!(net, 7);
+        assert_eq!(back.id, sword);
+        assert_eq!(back.damage(), 17);
+        assert_eq!(back.enchantment("sharpness"), 4);
+
+        // Flattened blocks use meta 0 now (Geyser still lists the pre-flattening meta).
+        let planks = ItemStack::new(items::item_id("spruce_planks").unwrap(), 3);
+        let (_, meta, block) = ids(&planks);
+        assert_eq!(meta, 0);
+        assert_ne!(block, 0);
+
+        let c = creative();
+        assert!(c.items.len() > 1500, "{}", c.items.len());
+        let potions = c.items.iter().filter(|(s, _)| s.info().name == "potion").count();
+        assert!(potions >= 40);
+        let healing = c.items.iter().find(|(s, _)| s.info().name == "potion" && ids(s).1 == 21).unwrap();
+        assert_eq!(potion_of(&healing.0), Some(21));
+        assert_eq!(creative_item(1).unwrap().count, 64);
+        assert!(creative_content().len() > 10_000);
+    }
+}

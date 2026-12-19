@@ -25,6 +25,7 @@ pub fn java_to_bedrock() -> &'static [u32] {
 }
 
 /// Bedrock network block hash -> Java block state id (first match wins).
+#[allow(dead_code)] // for Bedrock pick-block and structure blocks
 pub fn bedrock_to_java(hash: u32) -> Option<u16> {
     static T: OnceLock<std::collections::HashMap<u32, u16>> = OnceLock::new();
     T.get_or_init(|| {
@@ -39,6 +40,7 @@ pub fn bedrock_to_java(hash: u32) -> Option<u16> {
 }
 
 /// Java item id -> default block state (for placing blocks).
+#[allow(dead_code)]
 pub fn item_to_block(item: u32) -> Option<u16> {
     generated::ITEM_TO_BLOCK.binary_search_by_key(&item, |&(i, _)| i).ok().map(|i| generated::ITEM_TO_BLOCK[i].1)
 }

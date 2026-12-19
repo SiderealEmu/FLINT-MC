@@ -5,6 +5,7 @@
 
 pub mod auth;
 mod conn;
+mod item;
 mod packets;
 mod raknet;
 mod skin;

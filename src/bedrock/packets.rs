@@ -16,13 +16,33 @@ pub const TEXT: u32 = 9;
 pub const SET_TIME: u32 = 10;
 pub const START_GAME: u32 = 11;
 pub const ADD_PLAYER: u32 = 12;
+pub const ADD_ACTOR: u32 = 13;
+pub const ADD_ITEM_ACTOR: u32 = 15;
+pub const TAKE_ITEM_ACTOR: u32 = 17;
 pub const REMOVE_ACTOR: u32 = 14;
 pub const MOVE_ACTOR_ABSOLUTE: u32 = 18;
 pub const MOVE_PLAYER: u32 = 19;
 pub const UPDATE_BLOCK: u32 = 21;
+pub const LEVEL_EVENT: u32 = 25;
+pub const ACTOR_EVENT: u32 = 27;
+pub const UPDATE_ATTRIBUTES: u32 = 29;
 pub const INVENTORY_TRANSACTION: u32 = 30;
+pub const MOB_EQUIPMENT: u32 = 31;
+pub const MOB_ARMOUR_EQUIPMENT: u32 = 32;
+pub const INTERACT: u32 = 33;
+pub const PLAYER_ACTION: u32 = 36;
+pub const SET_ACTOR_DATA: u32 = 39;
+pub const SET_ACTOR_MOTION: u32 = 40;
+pub const RESPAWN: u32 = 45;
+pub const CONTAINER_OPEN: u32 = 46;
+pub const CONTAINER_CLOSE: u32 = 47;
+pub const PLAYER_HOT_BAR: u32 = 48;
+pub const INVENTORY_CONTENT: u32 = 49;
+pub const INVENTORY_SLOT: u32 = 50;
 pub const ANIMATE: u32 = 44;
 pub const LEVEL_CHUNK: u32 = 58;
+pub const SET_DIFFICULTY: u32 = 60;
+pub const SET_PLAYER_GAME_TYPE: u32 = 62;
 pub const PLAYER_LIST: u32 = 63;
 pub const REQUEST_CHUNK_RADIUS: u32 = 69;
 pub const CHUNK_RADIUS_UPDATED: u32 = 70;
@@ -33,6 +53,9 @@ pub const BIOME_DEFINITION_LIST: u32 = 122;
 pub const NETWORK_SETTINGS: u32 = 143;
 pub const PLAYER_AUTH_INPUT: u32 = 144;
 pub const CREATIVE_CONTENT: u32 = 145;
+pub const ITEM_STACK_REQUEST: u32 = 147;
+pub const ITEM_STACK_RESPONSE: u32 = 148;
+pub const DEATH_INFO: u32 = 189;
 pub const ITEM_REGISTRY: u32 = 162;
 pub const REQUEST_NETWORK_SETTINGS: u32 = 193;
 pub const JIGSAW_STRUCTURE_DATA: u32 = 213;
@@ -54,6 +77,49 @@ pub const INPUT_PERFORM_ITEM_INTERACTION: u32 = 34;
 pub const INPUT_PERFORM_BLOCK_ACTIONS: u32 = 35;
 pub const INPUT_PERFORM_ITEM_STACK_REQUEST: u32 = 36;
 pub const INPUT_FLAG_COUNT: u32 = 66;
+
+/// Container slot types (`ContainerSlotType`) named by item stack requests.
+pub const SLOT_ARMOR: u8 = 6;
+pub const SLOT_COMBINED_INVENTORY: u8 = 12;
+pub const SLOT_CRAFTING_INPUT: u8 = 13;
+pub const SLOT_HOTBAR: u8 = 28;
+pub const SLOT_INVENTORY: u8 = 29;
+pub const SLOT_OFFHAND: u8 = 34;
+pub const SLOT_CURSOR: u8 = 59;
+pub const SLOT_CREATED_OUTPUT: u8 = 60;
+
+/// Window ids for InventoryContent / InventorySlot.
+pub const WINDOW_INVENTORY: u32 = 0;
+pub const WINDOW_OFFHAND: u32 = 119;
+pub const WINDOW_ARMOUR: u32 = 120;
+pub const WINDOW_UI: u32 = 124;
+
+/// Entity metadata keys, types and flags.
+pub const META_FLAGS: u32 = 0;
+pub const META_VALUE: u32 = 15;
+pub const META_T_BYTE: u32 = 0;
+pub const META_T_I16: u32 = 1;
+pub const META_T_I32: u32 = 2;
+pub const META_T_F32: u32 = 3;
+pub const META_T_STRING: u32 = 4;
+pub const META_T_I64: u32 = 7;
+pub const FLAG_SNEAKING: i64 = 1;
+pub const FLAG_SPRINTING: i64 = 3;
+pub const FLAG_USING_ITEM: i64 = 4;
+pub const FLAG_SHOW_NAME: i64 = 14;
+pub const FLAG_CLIMB: i64 = 19;
+pub const FLAG_BREATHING: i64 = 35;
+pub const FLAG_HAS_COLLISION: i64 = 48;
+pub const FLAG_HAS_GRAVITY: i64 = 49;
+
+pub const ACTOR_EVENT_HURT: u8 = 2;
+pub const ACTOR_EVENT_DEATH: u8 = 3;
+pub const ACTOR_EVENT_FEED: u8 = 57;
+pub const ACTOR_EVENT_TOTEM: u8 = 65;
+
+pub const LEVEL_EVENT_DESTROY_BLOCK: i32 = 2001;
+pub const LEVEL_EVENT_START_CRACK: i32 = 3600;
+pub const LEVEL_EVENT_STOP_CRACK: i32 = 3601;
 
 pub const ACTION_START_BREAK: i32 = 0;
 pub const ACTION_ABORT_BREAK: i32 = 1;

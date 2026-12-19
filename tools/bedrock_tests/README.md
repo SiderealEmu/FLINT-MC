@@ -1,0 +1,11 @@
+# Bedrock test clients
+
+Scripted Bedrock 1.26.70 clients (PrismarineJS bedrock-protocol) that drive a running Flint
+server in offline mode and print PASS/FAIL lines.
+
+    npm install
+    node bsurv.js 19132       # survival: mining, pickup, placing, stack requests, combat, void death, respawn
+    node bcreative.js 19132   # creative: creative-inventory picks and destroy (server in creative mode)
+    node bwatch.js 19132 45   # watcher for a mixed run while tools/survival_bot.py drives Java players
+
+Run the server with `online_mode = false`.

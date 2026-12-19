@@ -221,6 +221,36 @@ impl Sim {
                     }
                 }
             }
+            ToGame::StackRequest { id, req, actions } => {
+                let Some(p) = self.players.get_mut(&id) else { return };
+                let result = if p.dead { Err("dead") } else { p.inv.apply_request(&actions, p.gamemode == 1) };
+                match result {
+                    Ok((changed, drops)) => {
+                        // The response carries these slots; no separate update for them.
+                        let slots = changed
+                            .into_iter()
+                            .map(|s| match s {
+                                inventory::ReqSlot::Slot(i) => {
+                                    p.inv.dirty &= !(1u64 << i);
+                                    (s, p.inv.slots[i as usize].clone())
+                                }
+                                _ => {
+                                    p.inv.cursor_dirty = false;
+                                    (s, p.inv.cursor.clone())
+                                }
+                            })
+                            .collect();
+                        p.send(Event::StackResponse { req, ok: true, slots });
+                        for d in drops {
+                            self.throw_from(id, d, false);
+                        }
+                    }
+                    Err(e) => {
+                        log::debug!("{}: item stack request {req} refused: {e}", p.snap.name);
+                        p.send(Event::StackResponse { req, ok: false, slots: Vec::new() });
+                    }
+                }
+            }
             ToGame::CloseScreen { id } => {
                 if let Some(p) = self.players.get_mut(&id) {
                     let drops = p.inv.close();
@@ -433,13 +463,14 @@ impl Sim {
             if state != dstate {
                 p.dig = None;
             } else {
-                let progress = destroy_progress(&world, p, state) * (tick - start + 1) as f32;
+                let per_tick = destroy_progress(&world, p, state);
+                let progress = per_tick * (tick - start + 1) as f32;
                 let stage = ((progress * 10.0) as i32).clamp(0, 9) as i8;
                 if finishing && progress >= 1.0 {
                     finish_dig = Some((x, y, z));
                 } else if stage != stage0 {
                     p.dig.as_mut().unwrap().stage = stage;
-                    broadcast_to(&self.players, Event::BreakProgress { by: id, x, y, z, stage });
+                    broadcast_to(&self.players, Event::BreakProgress { by: id, x, y, z, stage, ticks: (1.0 / per_tick.max(1e-4)).ceil().min(60000.0) as u16 });
                 }
             }
         }
@@ -587,7 +618,7 @@ impl Sim {
             }
             Dig::Abort => {
                 if let Some(d) = p.dig.take() {
-                    self.broadcast(Event::BreakProgress { by: id, x: d.x, y: d.y, z: d.z, stage: -1 });
+                    self.broadcast(Event::BreakProgress { by: id, x: d.x, y: d.y, z: d.z, stage: -1, ticks: 0 });
                 }
             }
             Dig::Finish => {
@@ -615,7 +646,7 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return };
         if let Some(d) = p.dig.take() {
             if (d.x, d.y, d.z) != (x, y, z) || d.stage >= 0 {
-                self.broadcast(Event::BreakProgress { by: id, x: d.x, y: d.y, z: d.z, stage: -1 });
+                self.broadcast(Event::BreakProgress { by: id, x: d.x, y: d.y, z: d.z, stage: -1, ticks: 0 });
             }
         }
         let Some(p) = self.players.get_mut(&id) else { return };

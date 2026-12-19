@@ -908,7 +908,7 @@ impl Play {
                     });
                 }
             }
-            Event::BreakProgress { by, x, y, z, stage } => {
+            Event::BreakProgress { by, x, y, z, stage, .. } => {
                 if *by != self.id {
                     self.c.send(cb::BLOCK_DESTRUCTION, |b| {
                         b.var(*by);
@@ -1131,6 +1131,7 @@ impl Play {
                 });
             }
             Event::UseFinished => self.entity_event(self.id, 9),
+            Event::StackResponse { .. } => {} // Bedrock only
         }
     }
 }

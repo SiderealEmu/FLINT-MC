@@ -5,7 +5,6 @@ use super::item::ItemStack;
 use crate::data::items::slot;
 
 /// Internal slot layout.
-pub const HOTBAR: usize = 0; // 0..9
 pub const MAIN_END: usize = 36; // 9..36 is the main inventory
 pub const FEET: usize = 36;
 pub const LEGS: usize = 37;
@@ -45,6 +44,29 @@ struct Drag {
     active: bool,
     kind: u8,
     slots: Vec<usize>,
+}
+
+/// A slot named by a Bedrock item stack request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReqSlot {
+    /// An internal slot (see the layout above).
+    Slot(u8),
+    Cursor,
+    /// The creative/crafting output, which only lives for one request.
+    Created,
+}
+
+/// One action of a Bedrock item stack request.
+#[derive(Clone, Debug)]
+pub enum StackAction {
+    /// Take or place: move `count` items, merging onto a matching stack.
+    Move { count: u8, from: ReqSlot, to: ReqSlot },
+    Swap { a: ReqSlot, b: ReqSlot },
+    Drop { count: u8, from: ReqSlot },
+    /// Creative only: delete items.
+    Destroy { count: u8, from: ReqSlot },
+    /// Creative only: put a full stack of this item in the created output.
+    Creative { item: ItemStack },
 }
 
 /// Something a click wants thrown into the world.
@@ -109,10 +131,6 @@ pub fn armor_slot(kind: u8) -> Option<usize> {
 }
 
 impl Inventory {
-    pub fn get(&self, i: usize) -> &ItemStack {
-        &self.slots[i]
-    }
-
     pub fn set(&mut self, i: usize, s: ItemStack) {
         if self.slots[i] != s {
             self.slots[i] = s;
@@ -185,7 +203,8 @@ impl Inventory {
         s
     }
 
-    /// Room for (part of) a stack, without changing anything.
+    /// Room for (part of) a stack, without changing anything (for hoppers, milestone 4).
+    #[allow(dead_code)]
     pub fn can_take(&self, s: &ItemStack) -> bool {
         (0..MAIN_END).chain(std::iter::once(OFFHAND)).any(|i| {
             let c = &self.slots[i];
@@ -469,6 +488,133 @@ impl Inventory {
             }
         }
         drops
+    }
+
+    // ---------- Bedrock item stack requests ----------
+
+    fn req_get(&self, s: ReqSlot, created: &ItemStack) -> ItemStack {
+        match s {
+            ReqSlot::Slot(i) => self.slots[i as usize].clone(),
+            ReqSlot::Cursor => self.cursor.clone(),
+            ReqSlot::Created => created.clone(),
+        }
+    }
+
+    fn req_set(&mut self, s: ReqSlot, v: ItemStack, created: &mut ItemStack) {
+        match s {
+            ReqSlot::Slot(i) => self.set(i as usize, v),
+            ReqSlot::Cursor => self.set_cursor(v),
+            ReqSlot::Created => *created = v,
+        }
+    }
+
+    fn req_accepts(&self, s: ReqSlot, item: &ItemStack) -> bool {
+        match s {
+            ReqSlot::Slot(i) => (i as usize) < SIZE && self.may_place(i as usize, item),
+            ReqSlot::Cursor => true,
+            ReqSlot::Created => false,
+        }
+    }
+
+    /// Apply one Bedrock item stack request: every action or none. Returns the slots it
+    /// changed and what it threw out; the inventory is left untouched on failure.
+    pub fn apply_request(&mut self, actions: &[StackAction], creative: bool) -> Result<(Vec<ReqSlot>, Drops), &'static str> {
+        let (saved, saved_cursor, saved_state) = (self.slots.clone(), self.cursor.clone(), self.state_id);
+        let (dirty, cursor_dirty) = (self.dirty, self.cursor_dirty);
+        let mut created = ItemStack::EMPTY;
+        let mut changed = Vec::new();
+        let mut drops = Drops::new();
+        let mut run = || -> Result<(), &'static str> {
+            for a in actions {
+                match *a {
+                    StackAction::Move { count, from, to } => {
+                        let mut src = self.req_get(from, &created);
+                        let mut dst = self.req_get(to, &created);
+                        if count == 0 || src.count < count || from == to {
+                            return Err("bad move count");
+                        }
+                        if !self.req_accepts(to, &src) {
+                            return Err("slot does not take that item");
+                        }
+                        let max = match to {
+                            ReqSlot::Slot(i) => self.slot_max(i as usize, &src),
+                            _ => src.max_stack(),
+                        };
+                        if dst.is_empty() {
+                            if count > max {
+                                return Err("stack too large");
+                            }
+                            dst = src.with_count(count);
+                        } else if dst.stacks_with(&src) && dst.count as u32 + count as u32 <= max as u32 {
+                            dst.count += count;
+                        } else {
+                            return Err("stacks do not merge");
+                        }
+                        src.shrink(count);
+                        self.req_set(from, src, &mut created);
+                        self.req_set(to, dst, &mut created);
+                        changed.extend([from, to]);
+                    }
+                    StackAction::Swap { a, b } => {
+                        let (x, y) = (self.req_get(a, &created), self.req_get(b, &created));
+                        if (!y.is_empty() && !self.req_accepts(a, &y)) || (!x.is_empty() && !self.req_accepts(b, &x)) {
+                            return Err("slot does not take that item");
+                        }
+                        self.req_set(a, y, &mut created);
+                        self.req_set(b, x, &mut created);
+                        changed.extend([a, b]);
+                    }
+                    StackAction::Drop { count, from } => {
+                        let mut src = self.req_get(from, &created);
+                        if count == 0 || src.count < count {
+                            return Err("bad drop count");
+                        }
+                        drops.push(src.split(count));
+                        self.req_set(from, src, &mut created);
+                        changed.push(from);
+                    }
+                    StackAction::Destroy { count, from } => {
+                        if !creative {
+                            return Err("destroying items needs creative");
+                        }
+                        let mut src = self.req_get(from, &created);
+                        if count == 0 || src.count < count {
+                            return Err("bad destroy count");
+                        }
+                        src.shrink(count);
+                        self.req_set(from, src, &mut created);
+                        changed.push(from);
+                    }
+                    StackAction::Creative { ref item } => {
+                        if !creative {
+                            return Err("creative pick outside creative");
+                        }
+                        created = item.clone();
+                    }
+                }
+            }
+            Ok(())
+        };
+        match run() {
+            Ok(()) => {
+                changed.retain(|s| *s != ReqSlot::Created);
+                changed.sort_unstable_by_key(|s| match s {
+                    ReqSlot::Slot(i) => *i as u16,
+                    ReqSlot::Cursor => 1000,
+                    ReqSlot::Created => 1001,
+                });
+                changed.dedup();
+                Ok((changed, drops))
+            }
+            Err(e) => {
+                self.slots = saved;
+                self.cursor = saved_cursor;
+                self.state_id = saved_state;
+                self.dirty = dirty;
+                self.cursor_dirty = cursor_dirty;
+                Err(e)
+            }
+        }
     }
 
     // ---------- save format ----------

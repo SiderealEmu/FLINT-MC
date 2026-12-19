@@ -4,10 +4,10 @@ use super::packets::*;
 use super::raknet::{ID_GAME, Session};
 use crate::config::Config;
 use crate::data;
-use crate::game::{BedrockProfile, Dig, Edition, Event, GameHandle, PlayerSnapshot, Pos, ToGame};
+use crate::game::{BedrockProfile, Dig, Edition, EntitySnapshot, Event, GameHandle, ItemStack, PlayerSnapshot, Pos, ToGame};
 use crate::net::buf::{DResult, DecodeError, Put, Reader};
 use crate::net::deflate::{Deflater, FINAL_BLOCK, inflate, raw_splice, with_deflater};
-use crate::world::{ChunkPos, MIN_Y};
+use crate::world::ChunkPos;
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::sync::Arc;
@@ -15,6 +15,9 @@ use std::time::{Duration, Instant};
 use tokio::net::UdpSocket;
 use tokio::sync::mpsc;
 use uuid::Uuid;
+
+mod survival;
+use survival::{PLAYER_FLAGS, TRACKED, meta};
 
 const MAX_DECOMPRESSED: usize = 8 * 1024 * 1024;
 /// Chunks per spliced batch: keeps a batch comfortably under the client's limits.
@@ -33,6 +36,7 @@ pub struct Shared {
     /// Pre-built compressed batches sent to every client during spawn.
     item_registry: Vec<u8>,
     biomes: Vec<u8>,
+    creative: Vec<u8>,
 }
 
 impl Shared {
@@ -61,7 +65,16 @@ impl Shared {
         let mut d = Deflater::new(9);
         let oidc = cfg.online_mode.then(|| Arc::new(super::auth::OidcKeys::new(super::VERSION_NAME)));
         let encrypt_offline = std::env::var("FLINT_TEST_BEDROCK_ENCRYPTION").is_ok_and(|v| v == "1");
-        Self { oidc, encrypt_offline, item_registry: compress_one(&mut d, &item_registry), biomes: compress_one(&mut d, &biomes) }
+        let mut creative = Vec::new();
+        creative.uvar(CREATIVE_CONTENT);
+        creative.extend_from_slice(&super::item::creative_content());
+        Self {
+            oidc,
+            encrypt_offline,
+            item_registry: compress_one(&mut d, &item_registry),
+            biomes: compress_one(&mut d, &biomes),
+            creative: compress_one(&mut d, &creative),
+        }
     }
 }
 
@@ -128,6 +141,20 @@ struct Conn {
     /// Everyone else online. They are in this client's player list from the start and
     /// spawned as entities once the client is in the world (Stage::Playing).
     others: HashMap<i32, PlayerSnapshot>,
+    /// What this client was last told each inventory slot (and the cursor) holds, with the
+    /// stack network id it was given.
+    inv: Vec<(ItemStack, i32)>,
+    next_stack_id: i32,
+    /// Slots named by item stack requests the game has not answered yet.
+    pending_reqs: HashMap<i32, Vec<survival::Named>>,
+    inv_open: bool,
+    dead: bool,
+    /// Item and experience-orb entities spawned on this client.
+    entities: HashSet<i32>,
+    /// Entities that exist while the client is still loading in.
+    pending_entities: HashMap<i32, EntitySnapshot>,
+    /// Blocks other players are cracking (the client animates them).
+    cracking: HashSet<(i32, i32, i32)>,
 }
 
 pub async fn run(sock: Arc<UdpSocket>, mut rx: mpsc::Receiver<Vec<u8>>, rak: Session, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>) -> io::Result<()> {
@@ -161,6 +188,14 @@ pub async fn run(sock: Arc<UdpSocket>, mut rx: mpsc::Receiver<Vec<u8>>, rak: Ses
         events: None,
         profile: None,
         others: HashMap::new(),
+        inv: vec![(ItemStack::EMPTY, 0); TRACKED],
+        next_stack_id: 0,
+        pending_reqs: HashMap::new(),
+        inv_open: false,
+        dead: false,
+        entities: HashSet::new(),
+        pending_entities: HashMap::new(),
+        cracking: HashSet::new(),
     };
     let r = c.main(&mut rx).await;
     if c.joined {
@@ -469,10 +504,9 @@ impl Conn {
                 self.update_chunks();
                 if self.stage == Stage::Spawning {
                     self.send(PLAY_STATUS, |b| b.i32_be(PLAY_STATUS_PLAYER_SPAWN));
-                    self.send(CREATIVE_CONTENT, |b| {
-                        b.uvar(0);
-                        b.uvar(0);
-                    });
+                    self.flush_batch();
+                    let creative = self.shared.creative.clone();
+                    self.send_raw_batch(creative);
                 }
             }
             (Stage::Spawning, SET_LOCAL_PLAYER_AS_INITIALISED) => {
@@ -480,6 +514,11 @@ impl Conn {
                 let others: Vec<PlayerSnapshot> = self.others.values().cloned().collect();
                 for p in &others {
                     self.add_player(p);
+                }
+                let mut pending: Vec<EntitySnapshot> = std::mem::take(&mut self.pending_entities).into_values().collect();
+                pending.sort_by_key(|e| e.id);
+                for e in &pending {
+                    self.spawn_entity(e);
                 }
             }
             (Stage::Spawning | Stage::Playing, PLAYER_AUTH_INPUT) => self.auth_input(r).map_err(derr)?,
@@ -506,6 +545,15 @@ impl Conn {
                     log::trace!("inventory transaction: {e}");
                 }
             }
+            (Stage::Spawning | Stage::Playing, ITEM_STACK_REQUEST) => {
+                if let Err(e) = self.stack_requests(r) {
+                    log::trace!("item stack request: {e}");
+                }
+            }
+            (Stage::Playing, INTERACT) => self.interact(r).map_err(derr)?,
+            (Stage::Spawning | Stage::Playing, CONTAINER_CLOSE) => self.container_close(r).map_err(derr)?,
+            (Stage::Spawning | Stage::Playing, MOB_EQUIPMENT) => self.mob_equipment(r).map_err(derr)?,
+            (Stage::Spawning | Stage::Playing, RESPAWN) => self.respawn_packet(r).map_err(derr)?,
             // The client says it is leaving (some clients send this instead of RakNet's own notice).
             (_, DISCONNECT) => self.rak.closed = true,
             (Stage::Spawning | Stage::Playing, ANIMATE) => {
@@ -538,6 +586,7 @@ impl Conn {
         self.stage = Stage::Spawning;
         self.others = join.others.into_iter().map(|p| (p.id, p)).collect();
         self.gamemode = join.gamemode;
+        self.pending_entities = join.entities.into_iter().map(|e| (e.id, e)).collect();
 
         let (id, gm, p) = (self.id, game_type(self.gamemode), self.pos);
         let motd = self.cfg.motd.clone();
@@ -632,7 +681,7 @@ impl Conn {
             b.zz32(0); // enchantment seed
             b.uvar(0); // custom blocks
             b.str(&Uuid::new_v4().to_string());
-            b.bool(false); // server authoritative inventory
+            b.bool(true); // server authoritative inventory
             b.str(super::VERSION_NAME);
             b.bytes(&[0x0a, 0x00, 0x00]); // property data: empty compound
             b.u64_le(0); // block state checksum
@@ -719,7 +768,7 @@ impl Conn {
             b.f32_le(p.pos.pitch);
             b.f32_le(p.pos.yaw);
             b.f32_le(p.pos.yaw); // head yaw
-            put_empty_item(b); // held item
+            super::item::write_instance(b, &p.equipment[0], 0); // held item
             b.zz32(gm);
             put_player_metadata(b, &p.name);
             b.uvar(0); // entity properties: ints
@@ -740,6 +789,8 @@ impl Conn {
             b.str(p.bedrock.as_ref().map_or("", |b| b.device_id.as_str()));
             b.i32_le(p.bedrock.as_ref().map_or(-1, |b| b.platform));
         });
+        let eq = p.equipment.clone();
+        self.equipment(p.id, &eq);
     }
 
     fn move_player(&mut self, id: i32, p: Pos) {
@@ -802,100 +853,38 @@ impl Conn {
                 self.update_chunks();
             }
         }
-        // Block breaking (server-authoritative): only parse when nothing complex precedes it.
-        if flags & (1 << INPUT_PERFORM_BLOCK_ACTIONS) != 0
-            && flags & (1 << INPUT_PERFORM_ITEM_INTERACTION) == 0
-            && flags & (1 << INPUT_PERFORM_ITEM_STACK_REQUEST) == 0
-        {
-            r.uvar()?; // input mode
-            r.uvar()?; // play mode
-            r.zz32()?; // interaction model
-            r.skip(8)?; // interact pitch/yaw
-            r.uvar64()?; // tick
-            r.skip(12)?; // delta
-            if r.bool()? {
-                return Ok(());
-            }
-            if r.bool()? {
-                return Ok(());
-            }
-            if r.bool()? {
-                let n = r.uvar()?.min(64);
-                for _ in 0..n {
-                    let action = r.zz32()?;
-                    let (bx, by, bz) = (r.zz32()?, r.zz32()?, r.zz32()?);
-                    let _face = r.zz32()?;
-                    let dig = match action {
-                        ACTION_START_BREAK => Some(Dig::Start),
-                        ACTION_ABORT_BREAK => Some(Dig::Abort),
-                        ACTION_PREDICT_DESTROY_BLOCK => Some(Dig::Finish),
-                        _ => None,
-                    };
-                    if let Some(action) = dig {
+        r.uvar()?; // input mode
+        r.uvar()?; // play mode
+        r.zz32()?; // interaction model
+        r.skip(8)?; // interact pitch/yaw
+        r.uvar64()?; // tick
+        r.skip(12)?; // delta
+        if r.bool()? {
+            self.auth_item_interaction(r)?;
+        }
+        if r.bool()? && !self.stack_request(r)? {
+            return Ok(()); // unparseable request: the rest of the packet is lost
+        }
+        if r.bool()? {
+            let n = r.uvar()?.min(64);
+            for _ in 0..n {
+                let action = r.zz32()?;
+                let (bx, by, bz) = (r.zz32()?, r.zz32()?, r.zz32()?);
+                let _face = r.zz32()?;
+                let dig = match action {
+                    ACTION_START_BREAK => Some(Dig::Start),
+                    ACTION_ABORT_BREAK => Some(Dig::Abort),
+                    ACTION_PREDICT_DESTROY_BLOCK => Some(Dig::Finish),
+                    _ => None,
+                };
+                if let Some(action) = dig {
+                    if self.stage == Stage::Playing {
                         self.game.send(ToGame::Dig { id: self.id, action, x: bx, y: by, z: bz, seq: 0 });
                     }
                 }
             }
         }
         Ok(())
-    }
-
-    fn inventory_transaction(&mut self, r: &mut Reader) -> DResult<()> {
-        let legacy = r.zz32()?;
-        if legacy < -1 && legacy & 1 == 0 {
-            let n = r.uvar()?.min(64);
-            for _ in 0..n {
-                r.u8()?;
-                let k = r.uvar()? as usize;
-                r.skip(k)?;
-            }
-        }
-        let ty = r.uvar()?;
-        let actions = r.uvar()?.min(64);
-        for _ in 0..actions {
-            let _source = r.uvar()?;
-            if r.bool()? {
-                r.u8()?; // window id
-            }
-            if r.bool()? {
-                r.uvar()?; // source flags
-            }
-            r.uvar()?; // slot
-            skip_item_instance(r)?;
-            skip_item_instance(r)?;
-        }
-        if ty != 2 {
-            return Ok(()); // only UseItem
-        }
-        let action = r.zz32()?;
-        let _trigger = r.u8()?;
-        let (x, y, z) = (r.zz32()?, r.zz32()?, r.zz32()?);
-        let face = r.u8()?;
-        let slot = r.zz32()?;
-        let hand = r.u8()?;
-        let held = read_item(r)?;
-        let _pos = (r.f32_le()?, r.f32_le()?, r.f32_le()?);
-        let cursor = [r.f32_le()?, r.f32_le()?, r.f32_le()?];
-        if !(0..9).contains(&slot) || face > 5 {
-            return Ok(());
-        }
-        self.game.send(ToGame::SelectSlot { id: self.id, slot: slot as u8 });
-        // Creative: the client picks items from its own creative menu, so take its word for
-        // what is in hand.
-        if self.gamemode == 1 {
-            self.game.send(ToGame::CreativeSet { id: self.id, slot: Some(slot as u8), item: held });
-        }
-        match action {
-            0 => self.game.send(ToGame::UseItemOn { id: self.id, hand: hand.min(1), x, y, z, face, cursor, sneaking: self.sneaking, seq: 0 }),
-            1 => self.game.send(ToGame::UseItem { id: self.id, hand: hand.min(1), seq: 0 }),
-            _ => {}
-        }
-        Ok(())
-    }
-
-    fn in_reach(&self, x: i32, y: i32, z: i32) -> bool {
-        let (dx, dy, dz) = (x as f64 + 0.5 - self.pos.x, y as f64 + 0.5 - (self.pos.y + 1.62), z as f64 + 0.5 - self.pos.z);
-        dx * dx + dy * dy + dz * dz <= 12.0 * 12.0 && y >= MIN_Y
     }
 
     fn update_block(&mut self, x: i32, y: i32, z: i32, state: u16) {
@@ -1003,6 +992,7 @@ impl Conn {
                 self.text(&line);
             }
             Event::BlockChanged { x, y, z, state } => {
+                self.block_changed_crack(*x, *y, *z);
                 if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
                     self.update_block(*x, *y, *z, *state);
                 }
@@ -1037,6 +1027,62 @@ impl Conn {
                     }
                 }
             }
+            Event::Inventory { slots, cursor, .. } => self.inventory_event(slots, cursor.as_ref()),
+            Event::StackResponse { req, ok, slots } => self.stack_response(*req, *ok, slots),
+            Event::SelectSlot(slot) => self.select_slot_event(*slot),
+            Event::Health { health, food, saturation } => self.health_event(*health, *food, *saturation),
+            Event::Experience { progress, level, .. } => self.experience_event(*progress, *level),
+            Event::YouDied { message } => self.died_event(message),
+            Event::YouRespawned { pos } => self.respawned_event(*pos),
+            Event::Velocity(v) => self.velocity_event(*v),
+            Event::GameMode(gm) => self.game_mode_event(*gm),
+            Event::EntitySpawned(e) => {
+                if self.stage == Stage::Playing {
+                    self.spawn_entity(e);
+                } else {
+                    self.pending_entities.insert(e.id, e.clone());
+                }
+            }
+            Event::EntityChanged(e) => {
+                if self.stage == Stage::Playing {
+                    self.entity_changed(e);
+                } else {
+                    self.pending_entities.insert(e.id, e.clone());
+                }
+            }
+            Event::EntitiesRemoved(ids) => {
+                for id in ids {
+                    self.pending_entities.remove(id);
+                }
+                self.remove_entities(ids);
+            }
+            Event::EntitiesMoved(moves) => self.entities_moved(moves),
+            Event::TakeItem { collector, item, .. } => self.take_item(*collector, *item),
+            Event::Equipment { id, equipment } => {
+                if let Some(o) = self.others.get_mut(id) {
+                    o.equipment = equipment.clone();
+                }
+                self.equipment(*id, equipment);
+            }
+            Event::Hurt { id, .. } => self.actor_event(*id, ACTOR_EVENT_HURT, 0),
+            Event::Crit { id } => self.crit(*id),
+            Event::Died { id } => {
+                if *id != self.id {
+                    self.actor_event(*id, ACTOR_EVENT_DEATH, 0);
+                }
+            }
+            Event::Using { id, hand } => self.using(*id, hand.is_some()),
+            Event::PlayerRespawned(p) => {
+                if p.id != self.id && self.others.contains_key(&p.id) {
+                    self.others.insert(p.id, p.clone());
+                    if self.stage == Stage::Playing {
+                        self.send(REMOVE_ACTOR, |b| b.zz64(p.id as i64));
+                        self.add_player(p);
+                    }
+                }
+            }
+            Event::BlockBroken { by, x, y, z, state } => self.block_broken(*by, *x, *y, *z, *state),
+            Event::BreakProgress { by, x, y, z, stage, ticks } => self.break_progress(*by, *x, *y, *z, *stage, *ticks),
             Event::Swing { id } => {
                 if *id != self.id && self.stage == Stage::Playing && self.others.contains_key(id) {
                     self.send(ANIMATE, |b| {
@@ -1073,18 +1119,8 @@ fn put_list_entry(b: &mut Vec<u8>, p: &PlayerSnapshot) {
 }
 
 /// An empty ItemInstance.
-fn put_empty_item(b: &mut Vec<u8>) {
-    b.i16_le(0); // network id
-    b.u16_le(0); // count
-    b.uvar(0); // metadata
-    b.bool(false); // no stack network id
-    b.uvar(0); // block runtime id
-    b.uvar(0); // no user data
-}
-
 /// The entity metadata a player body needs: flags, name tag, air and its size.
 fn put_player_metadata(b: &mut Vec<u8>, name: &str) {
-    const KEY_FLAGS: u32 = 0;
     const KEY_NAME: u32 = 4;
     const KEY_AIR: u32 = 7;
     const KEY_SCALE: u32 = 38;
@@ -1092,37 +1128,22 @@ fn put_player_metadata(b: &mut Vec<u8>, name: &str) {
     const KEY_WIDTH: u32 = 53;
     const KEY_HEIGHT: u32 = 54;
     const KEY_ALWAYS_SHOW_NAME: u32 = 81;
-    const T_BYTE: u32 = 0;
-    const T_I16: u32 = 1;
-    const T_F32: u32 = 3;
-    const T_STRING: u32 = 4;
-    const T_I64: u32 = 7;
-    const FLAG_SHOW_NAME: i64 = 14;
-    const FLAG_CLIMB: i64 = 19;
-    const FLAG_BREATHING: i64 = 35;
-    const FLAG_HAS_COLLISION: i64 = 48;
-    const FLAG_HAS_GRAVITY: i64 = 49;
-    let ty = |b: &mut Vec<u8>, key: u32, t: u32| {
-        b.uvar(key);
-        b.uvar(t);
-        b.u8(t as u8); // legacy type byte
-    };
     b.uvar(8);
-    ty(b, KEY_FLAGS, T_I64);
-    b.zz64((1 << FLAG_SHOW_NAME) | (1 << FLAG_CLIMB) | (1 << FLAG_BREATHING) | (1 << FLAG_HAS_COLLISION) | (1 << FLAG_HAS_GRAVITY));
-    ty(b, KEY_NAME, T_STRING);
+    meta(b, META_FLAGS, META_T_I64);
+    b.zz64(PLAYER_FLAGS);
+    meta(b, KEY_NAME, META_T_STRING);
     b.str(name);
-    ty(b, KEY_AIR, T_I16);
+    meta(b, KEY_AIR, META_T_I16);
     b.i16_le(300);
-    ty(b, KEY_SCALE, T_F32);
+    meta(b, KEY_SCALE, META_T_F32);
     b.f32_le(1.0);
-    ty(b, KEY_MAX_AIR, T_I16);
+    meta(b, KEY_MAX_AIR, META_T_I16);
     b.i16_le(300);
-    ty(b, KEY_WIDTH, T_F32);
+    meta(b, KEY_WIDTH, META_T_F32);
     b.f32_le(0.6);
-    ty(b, KEY_HEIGHT, T_F32);
+    meta(b, KEY_HEIGHT, META_T_F32);
     b.f32_le(1.8);
-    ty(b, KEY_ALWAYS_SHOW_NAME, T_BYTE);
+    meta(b, KEY_ALWAYS_SHOW_NAME, META_T_BYTE);
     b.u8(0);
 }
 
@@ -1131,25 +1152,4 @@ fn angle_byte(deg: f32) -> u8 {
     (deg.rem_euclid(360.0) / (360.0 / 256.0)) as u8
 }
 
-fn skip_item_instance(r: &mut Reader) -> DResult<()> {
-    read_item(r).map(|_| ())
-}
-
-/// A Bedrock `ItemInstance`, as the Java item it maps to (components are not carried over).
-fn read_item(r: &mut Reader) -> DResult<crate::game::ItemStack> {
-    let id = r.i16_le()?;
-    let count = r.u16_le()?;
-    let meta = r.uvar()?;
-    if r.bool()? {
-        r.zz32()?; // stack network id
-    }
-    let _block = r.uvar()?;
-    let n = r.uvar()? as usize; // user data
-    r.skip(n)?;
-    if id == 0 {
-        return Ok(crate::game::ItemStack::EMPTY);
-    }
-    let item = data::items::item_from_bedrock(id, meta as u16).unwrap_or(0);
-    Ok(crate::game::ItemStack::new(item, count.min(99) as u8))
-}
 
