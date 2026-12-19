@@ -1,0 +1,320 @@
+//! flint-bench: N offline-mode Java Edition (protocol 779) bots that join a server,
+//! answer keep-alives, acknowledge chunk batches and walk around.
+//!
+//! usage: flint-bench <host:port> <bots> <seconds> [walk|explore] [join_interval_ms]
+
+use flate2::{Compress, Compression, Decompress, FlushCompress, FlushDecompress};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+
+const PROTOCOL: i32 = 779;
+
+#[derive(Default)]
+struct Stats {
+    joined: AtomicUsize,
+    failed: AtomicUsize,
+    bytes: AtomicU64,
+    packets: AtomicU64,
+    chunks: AtomicU64,
+    join_ms: std::sync::Mutex<Vec<u64>>,
+}
+
+fn put_var(out: &mut Vec<u8>, v: i32) {
+    let mut v = v as u32;
+    while v >= 0x80 {
+        out.push(v as u8 | 0x80);
+        v >>= 7;
+    }
+    out.push(v as u8);
+}
+fn put_str(out: &mut Vec<u8>, s: &str) {
+    put_var(out, s.len() as i32);
+    out.extend_from_slice(s.as_bytes());
+}
+fn get_var(b: &[u8], i: &mut usize) -> Option<i32> {
+    let mut r = 0u32;
+    for s in 0..5 {
+        let c = *b.get(*i)?;
+        *i += 1;
+        r |= ((c & 0x7f) as u32) << (7 * s);
+        if c & 0x80 == 0 {
+            return Some(r as i32);
+        }
+    }
+    None
+}
+
+struct Conn {
+    s: TcpStream,
+    buf: Vec<u8>,
+    start: usize,
+    threshold: Option<usize>,
+    inflate: Decompress,
+    deflate: Compress,
+    out: Vec<u8>,
+    stats: Arc<Stats>,
+}
+
+impl Conn {
+    fn queue(&mut self, id: i32, body: &[u8]) {
+        let mut p = Vec::with_capacity(body.len() + 5);
+        put_var(&mut p, id);
+        p.extend_from_slice(body);
+        match self.threshold {
+            None => {
+                put_var(&mut self.out, p.len() as i32);
+                self.out.extend_from_slice(&p);
+            }
+            Some(t) if p.len() < t => {
+                put_var(&mut self.out, p.len() as i32 + 1);
+                self.out.push(0);
+                self.out.extend_from_slice(&p);
+            }
+            Some(_) => {
+                let mut z = Vec::with_capacity(p.len() + 64);
+                self.deflate.reset();
+                self.deflate.compress_vec(&p, &mut z, FlushCompress::Finish).unwrap();
+                let mut inner = Vec::new();
+                put_var(&mut inner, p.len() as i32);
+                put_var(&mut self.out, (inner.len() + z.len()) as i32);
+                self.out.extend_from_slice(&inner);
+                self.out.extend_from_slice(&z);
+            }
+        }
+    }
+    async fn flush(&mut self) -> std::io::Result<()> {
+        if !self.out.is_empty() {
+            self.s.write_all(&self.out).await?;
+            self.out.clear();
+        }
+        Ok(())
+    }
+    /// Next packet as (id, payload).
+    async fn next(&mut self) -> std::io::Result<(i32, Vec<u8>)> {
+        loop {
+            let avail = &self.buf[self.start..];
+            let mut i = 0;
+            if let Some(len) = get_var(avail, &mut i) {
+                let len = len as usize;
+                if avail.len() >= i + len {
+                    let frame = avail[i..i + len].to_vec();
+                    self.start += i + len;
+                    if self.start > 1 << 20 {
+                        self.buf.drain(..self.start);
+                        self.start = 0;
+                    }
+                    self.stats.packets.fetch_add(1, Relaxed);
+                    let data = if self.threshold.is_some() {
+                        let mut j = 0;
+                        let dlen = get_var(&frame, &mut j).unwrap() as usize;
+                        if dlen == 0 {
+                            frame[j..].to_vec()
+                        } else {
+                            let mut o = Vec::with_capacity(dlen);
+                            self.inflate.reset(true);
+                            self.inflate.decompress_vec(&frame[j..], &mut o, FlushDecompress::Finish).map_err(|e| std::io::Error::other(e))?;
+                            o
+                        }
+                    } else {
+                        frame
+                    };
+                    let mut k = 0;
+                    let id = get_var(&data, &mut k).unwrap_or(-1);
+                    return Ok((id, data[k..].to_vec()));
+                }
+            }
+            let mut tmp = [0u8; 65536];
+            let n = self.s.read(&mut tmp).await?;
+            if n == 0 {
+                return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "closed"));
+            }
+            self.stats.bytes.fetch_add(n as u64, Relaxed);
+            self.buf.extend_from_slice(&tmp[..n]);
+        }
+    }
+}
+
+async fn bot(addr: String, name: String, secs: u64, explore: bool, stats: Arc<Stats>) -> std::io::Result<()> {
+    let t0 = Instant::now();
+    let s = TcpStream::connect(&addr).await?;
+    s.set_nodelay(true)?;
+    let mut c = Conn { s, buf: Vec::new(), start: 0, threshold: None, inflate: Decompress::new(true), deflate: Compress::new(Compression::new(1), true), out: Vec::new(), stats: stats.clone() };
+    let (host, port) = addr.rsplit_once(':').unwrap();
+    let mut b = Vec::new();
+    put_var(&mut b, PROTOCOL);
+    put_str(&mut b, host);
+    b.extend_from_slice(&port.parse::<u16>().unwrap().to_be_bytes());
+    put_var(&mut b, 2);
+    c.queue(0, &b);
+    let mut b = Vec::new();
+    put_str(&mut b, &name);
+    b.extend_from_slice(&[0u8; 16]);
+    c.queue(0, &b);
+    c.flush().await?;
+    // login (26.4: compression starts after login_acknowledged, in both directions)
+    let mut pending = None;
+    loop {
+        let (id, d) = c.next().await?;
+        match id {
+            3 => {
+                let mut i = 0;
+                let t = get_var(&d, &mut i).unwrap();
+                pending = if t >= 0 { Some(t as usize) } else { None };
+            }
+            2 => {
+                c.queue(3, &[]);
+                c.flush().await?;
+                c.threshold = pending;
+                break;
+            }
+            0 => return Err(std::io::Error::other(format!("login disconnect: {}", String::from_utf8_lossy(&d)))),
+            _ => {}
+        }
+    }
+    // configuration
+    let mut b = Vec::new();
+    put_str(&mut b, "en_us");
+    b.push(10); // view distance
+    put_var(&mut b, 0);
+    b.push(1);
+    b.push(0x7f);
+    put_var(&mut b, 1);
+    b.push(0);
+    b.push(1);
+    put_var(&mut b, 0);
+    c.queue(0, &b);
+    c.flush().await?;
+    loop {
+        let (id, d) = c.next().await?;
+        match id {
+            0x0f => {
+                // select_known_packs: echo
+                c.queue(7, &d);
+                c.flush().await?;
+            }
+            4 => {
+                c.queue(4, &d);
+                c.flush().await?;
+            }
+            3 => {
+                c.queue(3, &[]);
+                c.flush().await?;
+                break;
+            }
+            2 => return Err(std::io::Error::other("config disconnect")),
+            _ => {}
+        }
+    }
+    // play
+    let (mut x, mut y, mut z) = (0.5f64, -60.0f64, 0.5f64);
+    let mut spawned = false;
+    let end = Instant::now() + Duration::from_secs(secs);
+    let mut tick = tokio::time::interval(Duration::from_millis(50));
+    let mut angle = fastrand::f64() * std::f64::consts::TAU;
+    let (cx, cz) = (fastrand::f64() * 32.0 - 16.0, fastrand::f64() * 32.0 - 16.0);
+    let dir = fastrand::f64() * std::f64::consts::TAU;
+    loop {
+        tokio::select! {
+            r = c.next() => {
+                let (id, d) = r?;
+                match id {
+                    46 => { c.queue(28, &d); }
+                    47 => { stats.chunks.fetch_add(1, Relaxed); }
+                    12 => {
+                        c.queue(11, &25.0f32.to_be_bytes());
+                    }
+                    74 => {
+                        let mut i = 0;
+                        let tid = get_var(&d, &mut i).unwrap();
+                        let f = |o: usize| f64::from_be_bytes(d[i + o..i + o + 8].try_into().unwrap());
+                        x = f(0); y = f(8); z = f(16);
+                        let mut b = Vec::new();
+                        put_var(&mut b, tid);
+                        for v in [x, y, z] { b.extend_from_slice(&v.to_be_bytes()); }
+                        b.extend_from_slice(&0f32.to_be_bytes());
+                        b.extend_from_slice(&0f32.to_be_bytes());
+                        c.queue(0, &b);
+                        if !spawned {
+                            spawned = true;
+                            c.queue(44, &[]);
+                            stats.joined.fetch_add(1, Relaxed);
+                            stats.join_ms.lock().unwrap().push(t0.elapsed().as_millis() as u64);
+                        }
+                    }
+                    33 => return Err(std::io::Error::other("kicked")),
+                    _ => {}
+                }
+                c.flush().await?;
+            }
+            _ = tick.tick() => {
+                if Instant::now() > end { return Ok(()); }
+                if spawned {
+                    if explore {
+                        x += dir.cos() * 0.5; // 10 blocks/s in a straight line
+                        z += dir.sin() * 0.5;
+                    } else {
+                        angle += 0.05;
+                        x = cx + angle.cos() * 6.0;
+                        z = cz + angle.sin() * 6.0;
+                    }
+                    let mut b = Vec::new();
+                    for v in [x, y, z] { b.extend_from_slice(&v.to_be_bytes()); }
+                    b.extend_from_slice(&((angle.to_degrees() as f32) % 360.0).to_be_bytes());
+                    b.extend_from_slice(&0f32.to_be_bytes());
+                    b.push(1);
+                    c.queue(31, &b);
+                    c.queue(13, &[]); // client_tick_end
+                    c.flush().await?;
+                }
+            }
+        }
+    }
+}
+
+#[tokio::main]
+async fn main() {
+    let a: Vec<String> = std::env::args().collect();
+    if a.len() < 4 {
+        eprintln!("usage: flint-bench <host:port> <bots> <seconds> [walk|explore] [join_interval_ms]");
+        std::process::exit(2);
+    }
+    let addr = a[1].clone();
+    let n: usize = a[2].parse().unwrap();
+    let secs: u64 = a[3].parse().unwrap();
+    let explore = a.get(4).map(|s| s == "explore").unwrap_or(false);
+    let interval: u64 = a.get(5).and_then(|s| s.parse().ok()).unwrap_or(50);
+    let stats = Arc::new(Stats::default());
+    let started = Instant::now();
+    let mut handles = Vec::new();
+    for i in 0..n {
+        let (addr, stats) = (addr.clone(), stats.clone());
+        let stay = secs.saturating_sub((i as u64 * interval) / 1000);
+        handles.push(tokio::spawn(async move {
+            if let Err(e) = bot(addr, format!("bot{i}"), stay, explore, stats.clone()).await {
+                stats.failed.fetch_add(1, Relaxed);
+                eprintln!("bot{i}: {e}");
+            }
+        }));
+        tokio::time::sleep(Duration::from_millis(interval)).await;
+    }
+    for h in handles {
+        let _ = h.await;
+    }
+    let mut j = stats.join_ms.lock().unwrap().clone();
+    j.sort();
+    let pct = |p: f64| if j.is_empty() { 0 } else { j[((j.len() - 1) as f64 * p) as usize] };
+    println!(
+        "{{\"bots\":{n},\"joined\":{},\"failed\":{},\"join_ms_p50\":{},\"join_ms_p95\":{},\"rx_mb\":{:.1},\"packets\":{},\"chunks\":{},\"elapsed_s\":{:.1}}}",
+        stats.joined.load(Relaxed),
+        stats.failed.load(Relaxed),
+        pct(0.5),
+        pct(0.95),
+        stats.bytes.load(Relaxed) as f64 / 1e6,
+        stats.packets.load(Relaxed),
+        stats.chunks.load(Relaxed),
+        started.elapsed().as_secs_f64()
+    );
+}

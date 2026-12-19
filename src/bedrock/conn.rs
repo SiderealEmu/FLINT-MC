@@ -1,0 +1,864 @@
+//! One Bedrock connection: network settings → login → resource packs → start game → play.
+
+use super::packets::*;
+use super::raknet::{ID_GAME, Session};
+use crate::config::Config;
+use crate::data;
+use crate::game::{Edition, Event, GameHandle, Pos, ToGame};
+use crate::net::buf::{DResult, DecodeError, Put, Reader};
+use crate::net::deflate::{Deflater, FINAL_BLOCK, inflate, raw_splice, with_deflater};
+use crate::world::{ChunkPos, MIN_Y};
+use std::collections::HashSet;
+use std::io;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::net::UdpSocket;
+use tokio::sync::mpsc;
+use uuid::Uuid;
+
+const MAX_DECOMPRESSED: usize = 8 * 1024 * 1024;
+/// Chunks per spliced batch: keeps a batch comfortably under the client's limits.
+const CHUNKS_PER_BATCH: usize = 32;
+
+/// Data shared by all Bedrock connections, built once.
+pub struct Shared {
+    /// Pre-built compressed batches sent to every client during spawn.
+    item_registry: Vec<u8>,
+    biomes: Vec<u8>,
+}
+
+impl Shared {
+    pub fn new(_cfg: &Config) -> Self {
+        let mut item_registry = Vec::with_capacity(data::BEDROCK_ITEM_REGISTRY.len() + 8);
+        item_registry.uvar(ITEM_REGISTRY);
+        item_registry.extend_from_slice(data::BEDROCK_ITEM_REGISTRY);
+
+        let mut biomes = Vec::new();
+        biomes.uvar(BIOME_DEFINITION_LIST);
+        biomes.uvar(1);
+        biomes.i16_le(0); // name index -> "plains"
+        biomes.i16_le(1); // biome id
+        biomes.f32_le(0.8); // temperature
+        biomes.f32_le(0.4); // downfall
+        biomes.f32_le(0.0); // foliage snow
+        biomes.f32_le(0.125); // depth
+        biomes.f32_le(0.05); // scale
+        biomes.i32_le(0xff44_aff5_u32 as i32); // map water colour (ARGB)
+        biomes.bool(true); // rain
+        biomes.bool(false); // tags
+        biomes.bool(false); // chunk generation
+        biomes.uvar(1);
+        biomes.str("plains");
+
+        let mut d = Deflater::new(9);
+        Self { item_registry: compress_one(&mut d, &item_registry), biomes: compress_one(&mut d, &biomes) }
+    }
+}
+
+/// A full 0xFE batch with one packet, compressed.
+fn compress_one(d: &mut Deflater, packet: &[u8]) -> Vec<u8> {
+    let mut plain = Vec::with_capacity(packet.len() + 5);
+    plain.uvar(packet.len() as u32);
+    plain.extend_from_slice(packet);
+    let mut out = vec![ID_GAME, 0x00];
+    d.raw(&plain, &mut out);
+    out
+}
+
+fn err(m: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, m)
+}
+fn derr(e: DecodeError) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, e.0)
+}
+
+#[derive(PartialEq, Eq, Clone, Copy, Debug)]
+enum Stage {
+    NetworkSettings,
+    Login,
+    Packs,
+    Spawning,
+    Playing,
+}
+
+struct Conn {
+    sock: Arc<UdpSocket>,
+    rak: Session,
+    cfg: Arc<Config>,
+    game: GameHandle,
+    shared: Arc<Shared>,
+    stage: Stage,
+    compression: bool,
+    level: u32,
+    /// Packets (length-prefixed) waiting for the next batch.
+    batch: Vec<u8>,
+    // player
+    id: i32,
+    uuid: Uuid,
+    name: Arc<str>,
+    gamemode: u8,
+    pos: Pos,
+    radius: i32,
+    center: Option<ChunkPos>,
+    loaded: HashSet<ChunkPos>,
+    joined: bool,
+    want_join: bool,
+    events: Option<mpsc::UnboundedReceiver<Arc<Event>>>,
+}
+
+pub async fn run(sock: Arc<UdpSocket>, mut rx: mpsc::Receiver<Vec<u8>>, rak: Session, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>) -> io::Result<()> {
+    let level = cfg.compression_level;
+    let gamemode = cfg.gamemode_id();
+    let radius = cfg.view_distance as i32;
+    let mut c = Conn {
+        sock,
+        rak,
+        cfg,
+        game,
+        shared,
+        stage: Stage::NetworkSettings,
+        compression: false,
+        level,
+        batch: Vec::new(),
+        id: 0,
+        uuid: Uuid::nil(),
+        name: "".into(),
+        gamemode,
+        pos: Pos { x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, pitch: 0.0, on_ground: true },
+        radius,
+        center: None,
+        loaded: HashSet::new(),
+        joined: false,
+        want_join: false,
+        events: None,
+    };
+    let r = c.main(&mut rx).await;
+    if c.joined {
+        c.game.send(ToGame::Leave { id: c.id });
+    }
+    if !c.rak.closed {
+        c.rak.disconnect();
+        let _ = c.flush_net().await;
+    }
+    r
+}
+
+impl Conn {
+    async fn main(&mut self, rx: &mut mpsc::Receiver<Vec<u8>>) -> io::Result<()> {
+        let mut msgs = Vec::new();
+        let mut idle = tokio::time::interval(Duration::from_secs(5));
+        idle.tick().await;
+        loop {
+            let deadline = self.rak.next_deadline();
+            tokio::select! {
+                d = rx.recv() => {
+                    let Some(d) = d else { return Ok(()) };
+                    self.rak.receive(&d, &mut msgs).map_err(derr)?;
+                    while let Ok(d) = rx.try_recv() {
+                        self.rak.receive(&d, &mut msgs).map_err(derr)?;
+                    }
+                    for m in std::mem::take(&mut msgs) {
+                        self.game_batch(&m)?;
+                        if self.want_join {
+                            self.want_join = false;
+                            let (tx, rx) = mpsc::unbounded_channel();
+                            let res = self.game.join(self.uuid, self.name.clone(), Edition::Bedrock, tx).await;
+                            if let Err(reason) = self.start_game(res, rx) {
+                                self.flush_batch();
+                                self.flush_net().await?;
+                                return Err(io::Error::other(reason));
+                            }
+                        }
+                    }
+                }
+                ev = async { match self.events.as_mut() { Some(rx) => rx.recv().await, None => std::future::pending().await } } => {
+                    let Some(ev) = ev else { return Ok(()) };
+                    self.event(&ev);
+                    while let Some(Ok(ev)) = self.events.as_mut().map(|r| r.try_recv()) {
+                        self.event(&ev);
+                    }
+                }
+                _ = async { match deadline { Some(d) => tokio::time::sleep_until(d.into()).await, None => std::future::pending().await } } => {}
+                _ = idle.tick() => {
+                    if self.rak.last_recv.elapsed() > Duration::from_secs(20) {
+                        return Err(err("timed out"));
+                    }
+                }
+            }
+            if self.rak.closed {
+                return Ok(());
+            }
+            self.flush_batch();
+            self.flush_net().await?;
+        }
+    }
+
+    async fn flush_net(&mut self) -> io::Result<()> {
+        if self.rak.has_output() || self.rak.next_deadline().is_some_and(|d| d <= Instant::now()) {
+            for d in self.rak.flush() {
+                self.sock.send_to(&d, self.rak.peer).await?;
+            }
+        }
+        Ok(())
+    }
+
+    // ---------- batches ----------
+
+    fn game_batch(&mut self, m: &[u8]) -> io::Result<()> {
+        // m[0] == 0xFE
+        let body = &m[1..];
+        let plain: Vec<u8>;
+        let data: &[u8] = if self.compression {
+            let (&alg, rest) = body.split_first().ok_or(err("empty batch"))?;
+            match alg {
+                0xff => rest,
+                0x00 => {
+                    let mut out = Vec::new();
+                    if !inflate(false, rest, &mut out, MAX_DECOMPRESSED) {
+                        return Err(err("bad deflate batch"));
+                    }
+                    plain = out;
+                    &plain
+                }
+                _ => return Err(err("unsupported compression")),
+            }
+        } else {
+            plain = Vec::new();
+            let _ = &plain;
+            body
+        };
+        let mut r = Reader::new(data);
+        let mut count = 0;
+        while r.remaining() > 0 {
+            let len = r.uvar().map_err(derr)? as usize;
+            let pk = r.take(len).map_err(derr)?;
+            let mut pr = Reader::new(pk);
+            let header = pr.uvar().map_err(derr)?;
+            self.packet(header & 0x3ff, &mut pr)?;
+            count += 1;
+            if count > 1024 {
+                return Err(err("too many packets in batch"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Queue one packet; `f` writes the payload after the header.
+    fn send(&mut self, id: u32, f: impl FnOnce(&mut Vec<u8>)) {
+        let mut p = Vec::with_capacity(64);
+        p.uvar(id);
+        f(&mut p);
+        self.batch.uvar(p.len() as u32);
+        self.batch.extend_from_slice(&p);
+    }
+
+    fn flush_batch(&mut self) {
+        if self.batch.is_empty() {
+            return;
+        }
+        let mut out = Vec::with_capacity(self.batch.len() + 8);
+        out.push(ID_GAME);
+        if self.compression {
+            if self.batch.len() >= self.cfg.bedrock.compression_threshold as usize {
+                out.push(0x00);
+                let batch = &self.batch;
+                with_deflater(self.level, |d| d.raw(batch, &mut out));
+            } else {
+                out.push(0xff);
+                out.extend_from_slice(&self.batch);
+            }
+        } else {
+            out.extend_from_slice(&self.batch);
+        }
+        self.batch.clear();
+        self.rak.send(out);
+    }
+
+    fn send_raw_batch(&mut self, b: Vec<u8>) {
+        self.flush_batch();
+        self.rak.send(b);
+    }
+
+    // ---------- packets ----------
+
+    fn packet(&mut self, id: u32, r: &mut Reader) -> io::Result<()> {
+        match (self.stage, id) {
+            (Stage::NetworkSettings, REQUEST_NETWORK_SETTINGS) => {
+                let proto = r.i32_be().map_err(derr)?;
+                if proto != super::PROTOCOL {
+                    let st = if proto > super::PROTOCOL { PLAY_STATUS_FAILED_SERVER } else { PLAY_STATUS_FAILED_CLIENT };
+                    self.send(PLAY_STATUS, |b| b.i32_be(st));
+                    self.flush_batch();
+                    return Err(err("protocol mismatch"));
+                }
+                let threshold = self.cfg.bedrock.compression_threshold;
+                self.send(NETWORK_SETTINGS, |b| {
+                    b.u16_le(threshold.max(1));
+                    b.u16_le(0); // flate
+                    b.bool(false);
+                    b.u8(0);
+                    b.f32_le(0.0);
+                    b.u8(1); // SCTP recovery profile: fast
+                });
+                self.flush_batch();
+                self.compression = true;
+                self.stage = Stage::Login;
+            }
+            (Stage::Login, LOGIN) => {
+                let _proto = r.i32_be().map_err(derr)?;
+                let req_len = r.uvar().map_err(derr)? as usize;
+                let req = r.take(req_len).map_err(derr)?;
+                let (name, uuid) = parse_login(req).ok_or(err("bad login"))?;
+                self.name = name.into();
+                self.uuid = uuid;
+                // Offline mode, no encryption: straight to LoginSuccess.
+                self.send(PLAY_STATUS, |b| b.i32_be(PLAY_STATUS_LOGIN_SUCCESS));
+                self.send(RESOURCE_PACKS_INFO, |b| {
+                    b.bool(false); // required
+                    b.bool(false); // addons
+                    b.bool(false); // scripts
+                    b.bool(false); // force disable vibrant visuals
+                    b.bytes(&[0; 16]); // world template uuid
+                    b.str(""); // world template version
+                    b.u16_le(0); // texture packs
+                });
+                self.stage = Stage::Packs;
+            }
+            (Stage::Packs, RESOURCE_PACK_CLIENT_RESPONSE) => {
+                let status = r.uvar().map_err(derr)?;
+                match status {
+                    1 | 2 => {
+                        self.send(RESOURCE_PACK_STACK, |b| {
+                            b.bool(false);
+                            b.uvar(0); // packs
+                            b.str(super::VERSION_NAME);
+                            b.u32_le(0); // experiments
+                            b.bool(false);
+                            b.u8(0); // editor pack types
+                        });
+                    }
+                    3 => self.want_join = true,
+                    _ => return Err(err("resource packs refused")),
+                }
+            }
+            (Stage::Spawning | Stage::Playing, REQUEST_CHUNK_RADIUS) => {
+                let want = r.zz32().map_err(derr)?;
+                self.radius = want.clamp(2, self.cfg.view_distance as i32);
+                let radius = self.radius;
+                self.send(CHUNK_RADIUS_UPDATED, |b| b.zz32(radius));
+                self.center = None;
+                self.update_chunks();
+                if self.stage == Stage::Spawning {
+                    self.send(PLAY_STATUS, |b| b.i32_be(PLAY_STATUS_PLAYER_SPAWN));
+                    self.send(CREATIVE_CONTENT, |b| {
+                        b.uvar(0);
+                        b.uvar(0);
+                    });
+                }
+            }
+            (Stage::Spawning, SET_LOCAL_PLAYER_AS_INITIALISED) => {
+                self.stage = Stage::Playing;
+            }
+            (Stage::Spawning | Stage::Playing, PLAYER_AUTH_INPUT) => self.auth_input(r).map_err(derr)?,
+            (Stage::Spawning | Stage::Playing, TEXT) => {
+                // needs_translation, category, type, ...
+                let _nt = r.bool().map_err(derr)?;
+                let _cat = r.u8().map_err(derr)?;
+                let ty = r.u8().map_err(derr)?;
+                if ty == 1 {
+                    let _source = r.str(256).map_err(derr)?;
+                    let msg = r.str(512).map_err(derr)?;
+                    let msg = msg.trim();
+                    if !msg.is_empty() {
+                        self.game.send(ToGame::Chat { id: self.id, msg: msg.chars().take(256).collect() });
+                    }
+                }
+            }
+            (Stage::Spawning | Stage::Playing, COMMAND_REQUEST) => {
+                let line = r.str(512).map_err(derr)?.to_string();
+                self.command(&line);
+            }
+            (Stage::Spawning | Stage::Playing, INVENTORY_TRANSACTION) => {
+                if let Err(e) = self.inventory_transaction(r) {
+                    log::trace!("inventory transaction: {e}");
+                }
+            }
+            (Stage::Spawning | Stage::Playing, ANIMATE) => {
+                if r.u8().map_err(derr)? == 1 {
+                    self.game.send(ToGame::Swing { id: self.id });
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn start_game(&mut self, join: Result<crate::game::JoinInfo, String>, rx: mpsc::UnboundedReceiver<Arc<Event>>) -> Result<(), String> {
+        let join = match join {
+            Ok(j) => j,
+            Err(reason) => {
+                self.send(DISCONNECT, |b| {
+                    b.zz32(0);
+                    b.uvar(0);
+                    b.str(&reason);
+                    b.str("");
+                });
+                return Err(reason);
+            }
+        };
+        self.joined = true;
+        self.id = join.id;
+        self.pos = join.spawn;
+        self.events = Some(rx);
+        self.stage = Stage::Spawning;
+
+        let (id, gm, p) = (self.id, game_type(self.gamemode), self.pos);
+        let motd = self.cfg.motd.clone();
+        self.send(JIGSAW_STRUCTURE_DATA, |b| {
+            // {"processors":[], "template_pools":[], "jigsaws":[], "structure_sets":[]} as network NBT
+            b.u8(10);
+            b.uvar(0);
+            for k in ["processors", "template_pools", "jigsaws", "structure_sets"] {
+                b.u8(9);
+                b.str(k);
+                b.u8(10); // list of compounds
+                b.zz32(0);
+            }
+            b.u8(0);
+        });
+        self.send(VOXEL_SHAPES, |b| {
+            b.uvar(0);
+            b.uvar(0);
+            b.u16_le(0);
+        });
+        self.send(START_GAME, |b| {
+            b.zz64(id as i64);
+            b.uvar64(id as u64);
+            b.zz32(gm);
+            b.vec3(p.x as f32, (p.y + 1.62) as f32, p.z as f32);
+            b.f32_le(p.pitch);
+            b.f32_le(p.yaw);
+            b.i64_le(0); // seed
+            b.i16_le(0); // spawn biome type
+            b.str("plains");
+            b.zz32(0); // overworld
+            b.zz32(2); // flat generator
+            b.zz32(gm);
+            b.bool(false); // hardcore
+            b.zz32(1); // difficulty easy
+            b.block_pos(p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32);
+            b.bool(true); // achievements disabled
+            b.zz32(0); // editor world type
+            b.bool(false);
+            b.bool(false);
+            b.u8(0); // editor level migration version
+            b.zz32(0); // day cycle lock time
+            b.uvar(0); // education offer
+            b.bool(false);
+            b.str("");
+            b.f32_le(0.0); // rain
+            b.f32_le(0.0); // lightning
+            b.bool(false); // platform locked content
+            b.bool(true); // multiplayer
+            b.bool(true); // LAN broadcast
+            b.zz32(4); // XBL broadcast: public
+            b.zz32(4); // platform broadcast: public
+            b.bool(true); // commands enabled
+            b.bool(false); // texture packs required
+            // game rules
+            b.uvar(2);
+            b.str("dodaylightcycle");
+            b.bool(false);
+            b.uvar(1);
+            b.bool(false);
+            b.str("showcoordinates");
+            b.bool(false);
+            b.uvar(1);
+            b.bool(true);
+            b.u32_le(0); // experiments
+            b.bool(false);
+            b.bool(false); // bonus chest
+            b.bool(false); // start with map
+            b.u8(1); // permissions: member
+            b.i32_le(4); // server chunk tick radius
+            for _ in 0..10 {
+                b.bool(false); // locked packs/templates/gamertags/persona/skins/emotes...
+            }
+            b.str("*"); // base game version
+            b.i32_le(0);
+            b.i32_le(0);
+            b.bool(true); // new nether
+            b.str("");
+            b.str(""); // education shared resource uri
+            b.bool(false); // force experimental gameplay: absent
+            b.u8(0); // chat restriction
+            b.bool(false); // disable player interactions
+            b.zz32(0); // server editor connection policy
+            b.bool(false); // anonymous block drops in editor
+            b.str("flint"); // level id
+            b.str(&motd); // world name
+            b.str(""); // template content identity
+            b.bool(false); // trial
+            b.zz32(40); // rewind history
+            b.bool(true); // server authoritative block breaking
+            b.i64_le(6000); // time
+            b.zz32(0); // enchantment seed
+            b.uvar(0); // custom blocks
+            b.str(&Uuid::new_v4().to_string());
+            b.bool(false); // server authoritative inventory
+            b.str(super::VERSION_NAME);
+            b.bytes(&[0x0a, 0x00, 0x00]); // property data: empty compound
+            b.u64_le(0); // block state checksum
+            b.bytes(&[0; 16]); // world template id
+            b.bool(false); // client side generation
+            b.bool(true); // block network ids are hashes
+            b.bool(false); // server authoritative sound
+            b.bool(true); // server join information present
+            b.bool(false);
+            b.bool(false);
+            b.bool(false);
+            b.bool(true); // managed chat join info
+            b.bool(false);
+            b.str("");
+            b.str("");
+            b.str("");
+            b.str("");
+        });
+        self.flush_batch();
+        let reg = self.shared.item_registry.clone();
+        self.send_raw_batch(reg);
+        let bio = self.shared.biomes.clone();
+        self.send_raw_batch(bio);
+        Ok(())
+    }
+
+    fn auth_input(&mut self, r: &mut Reader) -> DResult<()> {
+        let pitch = r.f32_le()?;
+        let yaw = r.f32_le()?;
+        let (x, y, z) = (r.f32_le()?, r.f32_le()?, r.f32_le()?);
+        r.skip(8)?; // move vector
+        let _head_yaw = r.f32_le()?;
+        let n = r.uvar()?;
+        if n > INPUT_FLAG_COUNT {
+            return Err(DecodeError("too many input flags"));
+        }
+        let mut flags = 0u128;
+        for _ in 0..n {
+            let f = r.zz32()?;
+            if (0..128).contains(&f) {
+                flags |= 1 << f;
+            }
+        }
+        if !(x.is_finite() && y.is_finite() && z.is_finite()) {
+            return Err(DecodeError("bad position"));
+        }
+        let pos = Pos { x: x as f64, y: y as f64 - 1.62, z: z as f64, yaw, pitch, on_ground: true };
+        let moved = (pos.x - self.pos.x).abs() > 1e-4 || (pos.y - self.pos.y).abs() > 1e-4 || (pos.z - self.pos.z).abs() > 1e-4;
+        let turned = (pos.yaw - self.pos.yaw).abs() > 0.01 || (pos.pitch - self.pos.pitch).abs() > 0.01;
+        if self.stage == Stage::Playing && (moved || turned) {
+            self.pos = pos;
+            self.game.send(ToGame::Move { id: self.id, pos });
+            if moved {
+                self.update_chunks();
+            }
+        }
+        // Block breaking (server-authoritative): only parse when nothing complex precedes it.
+        if flags & (1 << INPUT_PERFORM_BLOCK_ACTIONS) != 0
+            && flags & (1 << INPUT_PERFORM_ITEM_INTERACTION) == 0
+            && flags & (1 << INPUT_PERFORM_ITEM_STACK_REQUEST) == 0
+        {
+            r.uvar()?; // input mode
+            r.uvar()?; // play mode
+            r.zz32()?; // interaction model
+            r.skip(8)?; // interact pitch/yaw
+            r.uvar64()?; // tick
+            r.skip(12)?; // delta
+            if r.bool()? {
+                return Ok(());
+            }
+            if r.bool()? {
+                return Ok(());
+            }
+            if r.bool()? {
+                let n = r.uvar()?.min(64);
+                for _ in 0..n {
+                    let action = r.zz32()?;
+                    let (bx, by, bz) = (r.zz32()?, r.zz32()?, r.zz32()?);
+                    let _face = r.zz32()?;
+                    let instant = self.gamemode == 1 && action == ACTION_START_BREAK;
+                    if (instant || action == ACTION_PREDICT_DESTROY_BLOCK) && self.in_reach(bx, by, bz) {
+                        self.game.send(ToGame::SetBlock { x: bx, y: by, z: bz, state: data::generated::AIR });
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn inventory_transaction(&mut self, r: &mut Reader) -> DResult<()> {
+        let legacy = r.zz32()?;
+        if legacy < -1 && legacy & 1 == 0 {
+            let n = r.uvar()?.min(64);
+            for _ in 0..n {
+                r.u8()?;
+                let k = r.uvar()? as usize;
+                r.skip(k)?;
+            }
+        }
+        let ty = r.uvar()?;
+        let actions = r.uvar()?.min(64);
+        for _ in 0..actions {
+            let _source = r.uvar()?;
+            if r.bool()? {
+                r.u8()?; // window id
+            }
+            if r.bool()? {
+                r.uvar()?; // source flags
+            }
+            r.uvar()?; // slot
+            skip_item_instance(r)?;
+            skip_item_instance(r)?;
+        }
+        if ty != 2 {
+            return Ok(()); // only UseItem
+        }
+        let action = r.zz32()?;
+        let _trigger = r.u8()?;
+        let (x, y, z) = (r.zz32()?, r.zz32()?, r.zz32()?);
+        let face = r.u8()? as i32;
+        let _slot = r.zz32()?;
+        let _hand = r.u8()?;
+        let held_block = read_item_block(r)?;
+        if action != 0 {
+            return Ok(()); // click block only
+        }
+        let (dx, dy, dz) = match face {
+            0 => (0, -1, 0),
+            1 => (0, 1, 0),
+            2 => (0, 0, -1),
+            3 => (0, 0, 1),
+            4 => (-1, 0, 0),
+            _ => (1, 0, 0),
+        };
+        let (px, py, pz) = (x + dx, y + dy, z + dz);
+        if let Some(hash) = held_block {
+            if let Some(state) = data::bedrock_to_java(hash) {
+                if state != data::generated::AIR && self.in_reach(px, py, pz) && self.game.world.get_block(px, py, pz) == data::generated::AIR {
+                    self.game.send(ToGame::SetBlock { x: px, y: py, z: pz, state });
+                    return Ok(());
+                }
+            }
+        }
+        // Rejected: tell the client the real block so its prediction is undone.
+        let state = self.game.world.get_block(px, py, pz);
+        self.update_block(px, py, pz, state);
+        Ok(())
+    }
+
+    fn in_reach(&self, x: i32, y: i32, z: i32) -> bool {
+        let (dx, dy, dz) = (x as f64 + 0.5 - self.pos.x, y as f64 + 0.5 - (self.pos.y + 1.62), z as f64 + 0.5 - self.pos.z);
+        dx * dx + dy * dy + dz * dz <= 12.0 * 12.0 && y >= MIN_Y
+    }
+
+    fn update_block(&mut self, x: i32, y: i32, z: i32, state: u16) {
+        let hash = data::java_to_bedrock()[state as usize];
+        self.send(UPDATE_BLOCK, |b| {
+            b.block_pos(x, y, z);
+            b.uvar(hash);
+            b.uvar(0b11); // neighbours | network
+            b.uvar(0);
+        });
+    }
+
+    fn update_chunks(&mut self) {
+        let c = ChunkPos::of_block(self.pos.x.floor() as i32, self.pos.z.floor() as i32);
+        if self.center == Some(c) {
+            return;
+        }
+        self.center = Some(c);
+        let r = self.radius;
+        let (bx, by, bz) = (self.pos.x.floor() as i32, self.pos.y.floor() as i32, self.pos.z.floor() as i32);
+        self.send(NETWORK_CHUNK_PUBLISHER_UPDATE, |b| {
+            b.block_pos(bx, by, bz);
+            b.uvar((r * 16) as u32);
+            b.u32_le(0);
+        });
+        // Forget chunks outside the circle (the client drops them on its own).
+        self.loaded.retain(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2) <= (r + 1).pow(2));
+        let mut want = Vec::new();
+        for dz in -r..=r {
+            for dx in -r..=r {
+                if dx * dx + dz * dz > r * r {
+                    continue;
+                }
+                let p = ChunkPos { x: c.x + dx, z: c.z + dz };
+                if !self.loaded.contains(&p) {
+                    want.push(p);
+                }
+            }
+        }
+        if want.is_empty() {
+            return;
+        }
+        want.sort_by_key(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2));
+        self.flush_batch();
+        let world = self.game.world.clone();
+        for group in want.chunks(CHUNKS_PER_BATCH) {
+            // One batch: stored(head_i) + precompressed tail_i ... + final block.
+            let mut out = Vec::with_capacity(group.len() * 600);
+            out.push(ID_GAME);
+            out.push(0x00);
+            let mut head = Vec::with_capacity(32);
+            for p in group {
+                let enc = world.encoded(*p);
+                let payload_len = enc.bedrock_raw.len() - 1; // last byte is client_biome_update
+                let mut pk = Vec::with_capacity(24);
+                pk.uvar(LEVEL_CHUNK);
+                pk.zz32(p.x);
+                pk.zz32(p.z);
+                pk.zz32(0); // dimension
+                pk.uvar(enc.bedrock_sub_chunk_count);
+                pk.bool(false); // no sub-chunk limit
+                pk.bool(false); // no blob cache
+                pk.uvar(0); // blob hashes
+                pk.uvar(payload_len as u32);
+                head.clear();
+                head.uvar((pk.len() + enc.bedrock_raw.len()) as u32);
+                head.extend_from_slice(&pk);
+                raw_splice(&head, &enc.bedrock, &mut out);
+                self.loaded.insert(*p);
+            }
+            out.extend_from_slice(&FINAL_BLOCK);
+            self.rak.send(out);
+        }
+    }
+
+    fn command(&mut self, line: &str) {
+        let cmd = line.trim_start_matches('/').split_whitespace().next().unwrap_or("");
+        let msg = match cmd {
+            "list" => format!("{} player(s) online", self.game.online()),
+            "flint" => format!("Flint {} | {} online | {} modified chunks", env!("CARGO_PKG_VERSION"), self.game.online(), self.game.world.modified_chunks()),
+            _ => "Unknown command. Try /list or /flint".to_string(),
+        };
+        self.text(&msg);
+    }
+
+    fn text(&mut self, msg: &str) {
+        self.send(TEXT, |b| {
+            b.bool(false);
+            b.u8(0); // message only
+            b.u8(0); // raw
+            b.str(msg);
+            b.str(""); // xuid
+            b.str(""); // platform chat id
+            b.bool(false); // filtered message
+        });
+    }
+
+    fn event(&mut self, ev: &Event) {
+        if self.stage == Stage::Login || self.stage == Stage::Packs {
+            return;
+        }
+        match ev {
+            Event::Chat(line) => {
+                let line = line.clone();
+                self.text(&line);
+            }
+            Event::BlockChanged { x, y, z, state } => {
+                if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
+                    self.update_block(*x, *y, *z, *state);
+                }
+            }
+            // Showing other players to Bedrock clients needs PlayerList + skins (phase 2).
+            Event::PlayerJoined(_) | Event::PlayerLeft { .. } | Event::Moves(_) | Event::Swing { .. } => {}
+        }
+    }
+}
+
+fn skip_item_instance(r: &mut Reader) -> DResult<()> {
+    read_item_block(r).map(|_| ())
+}
+
+/// Read an ItemInstance, returning the block runtime id (hash) it places, if any.
+fn read_item_block(r: &mut Reader) -> DResult<Option<u32>> {
+    let id = r.i16_le()?;
+    let _count = r.u16_le()?;
+    let _meta = r.uvar()?;
+    if r.bool()? {
+        r.zz32()?; // stack network id
+    }
+    let block = r.uvar()?;
+    let n = r.uvar()? as usize; // user data
+    r.skip(n)?;
+    Ok(if id != 0 && block != 0 { Some(block) } else { None })
+}
+
+/// Extract (display name, identity uuid) from a Bedrock login request without
+/// verifying signatures (offline mode).
+fn parse_login(req: &[u8]) -> Option<(String, Uuid)> {
+    let mut r = Reader::new(req);
+    let chain_len = r.i32_le().ok()? as usize;
+    let chain = r.take(chain_len).ok()?;
+    let raw_len = r.i32_le().ok()? as usize;
+    let raw = r.take(raw_len).ok()?;
+    let outer: serde_json::Value = serde_json::from_slice(chain).ok()?;
+    let mut jwts: Vec<String> = Vec::new();
+    if let Some(tok) = outer.get("Token").and_then(|t| t.as_str()) {
+        if !tok.is_empty() {
+            jwts.push(tok.to_string());
+        }
+    }
+    let cert: Option<serde_json::Value> = match outer.get("Certificate") {
+        Some(serde_json::Value::String(s)) => serde_json::from_str(s).ok(),
+        _ => Some(outer.clone()),
+    };
+    if let Some(chain) = cert.as_ref().and_then(|c| c.get("chain")).and_then(|c| c.as_array()) {
+        for j in chain {
+            if let Some(s) = j.as_str() {
+                jwts.push(s.to_string());
+            }
+        }
+    }
+    let mut name = None;
+    let mut ident = None;
+    for j in &jwts {
+        let Some(claims) = jwt_claims(j) else { continue };
+        if let Some(n) = claims.get("xname").and_then(|v| v.as_str()) {
+            name.get_or_insert(n.to_string());
+        }
+        if let Some(u) = claims.get("leguuid").and_then(|v| v.as_str()) {
+            ident.get_or_insert(u.to_string());
+        }
+        if let Some(extra) = claims.get("extraData") {
+            if let Some(n) = extra.get("displayName").and_then(|v| v.as_str()) {
+                name.get_or_insert(n.to_string());
+            }
+            if let Some(u) = extra.get("identity").and_then(|v| v.as_str()) {
+                ident.get_or_insert(u.to_string());
+            }
+        }
+    }
+    if name.is_none() {
+        if let Some(claims) = jwt_claims(std::str::from_utf8(raw).ok()?) {
+            if let Some(n) = claims.get("ThirdPartyName").and_then(|v| v.as_str()) {
+                name = Some(n.to_string());
+            }
+        }
+    }
+    let name: String = name?.chars().filter(|c| !c.is_control()).take(32).collect();
+    if name.is_empty() {
+        return None;
+    }
+    let uuid = ident.and_then(|u| Uuid::parse_str(&u).ok()).unwrap_or_else(|| Uuid::new_v3(&Uuid::NAMESPACE_OID, name.as_bytes()));
+    Some((name, uuid))
+}
+
+fn jwt_claims(jwt: &str) -> Option<serde_json::Value> {
+    use base64::Engine;
+    let payload = jwt.split('.').nth(1)?;
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload.trim_end_matches('='))
+        .or_else(|_| base64::engine::general_purpose::STANDARD.decode(payload))
+        .ok()?;
+    serde_json::from_slice(&bytes).ok()
+}

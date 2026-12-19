@@ -1,0 +1,659 @@
+//! One Java Edition connection: handshake → status | login → configuration → play.
+
+use super::codec::{FrameReader, FrameWriter};
+use super::packets::{JavaPut, angle, cb, offline_uuid, sb, status_json, unpack_block_pos};
+use crate::config::Config;
+use crate::data::{self, generated as ids};
+use crate::game::{Edition, Event, EventRx, GameHandle, Pos, ToGame};
+use crate::net::buf::{Put, Reader};
+use crate::world::{ChunkPos, MIN_Y};
+use std::collections::{HashMap, HashSet};
+use std::io;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+use tokio::sync::mpsc;
+use uuid::Uuid;
+
+/// Data shared by all Java connections, built once at startup.
+pub struct Shared {
+    /// Pre-framed (and, if enabled, pre-compressed) registry + tag packets.
+    config_frames: Vec<u8>,
+}
+
+impl Shared {
+    pub fn new(cfg: &Config) -> Self {
+        let mut w = FrameWriter::new(9); // compressed once, so spend effort on size
+        if cfg.java.compression_threshold >= 0 {
+            w.set_threshold(cfg.java.compression_threshold as usize);
+        }
+        let mut r = Reader::new(data::JAVA_CONFIG);
+        while r.remaining() > 0 {
+            let n = r.uvar().unwrap() as usize;
+            w.frame(r.take(n).unwrap());
+        }
+        Self { config_frames: w.out }
+    }
+}
+
+fn err(msg: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, msg)
+}
+
+impl From<crate::net::buf::DecodeError> for io::Error {
+    fn from(e: crate::net::buf::DecodeError) -> Self {
+        io::Error::new(io::ErrorKind::InvalidData, e.0)
+    }
+}
+
+struct Conn {
+    sock: TcpStream,
+    rd: FrameReader,
+    wr: FrameWriter,
+}
+
+impl Conn {
+    async fn flush(&mut self) -> io::Result<()> {
+        if !self.wr.out.is_empty() {
+            self.sock.write_all(&self.wr.out).await?;
+            self.wr.after_flush();
+        }
+        Ok(())
+    }
+
+    /// Read until one full packet is available; returns (id, payload).
+    async fn read_packet(&mut self) -> io::Result<(i32, Vec<u8>)> {
+        loop {
+            if let Some(p) = self.rd.next()? {
+                let mut r = Reader::new(p.as_slice());
+                let id = r.var()?;
+                return Ok((id, r.rest().to_vec()));
+            }
+            if self.sock.read_buf(&mut self.rd.buf).await? == 0 {
+                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "closed"));
+            }
+        }
+    }
+
+    fn send(&mut self, id: i32, f: impl FnOnce(&mut Vec<u8>)) {
+        f(self.wr.begin(id));
+        self.wr.finish();
+    }
+
+    async fn disconnect_login(&mut self, reason: &str) -> io::Result<()> {
+        let json = serde_json::json!({ "text": reason }).to_string();
+        self.send(cb::LOGIN_DISCONNECT, |b| b.str(&json));
+        self.flush().await
+    }
+}
+
+pub async fn handle(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>) -> io::Result<()> {
+    let mut c = Conn { sock, rd: FrameReader::new(), wr: FrameWriter::new(cfg.compression_level) };
+
+    // Legacy (pre-1.7) server list ping starts with 0xFE: just close.
+    let (id, data) = tokio::time::timeout(Duration::from_secs(10), c.read_packet()).await.map_err(|_| err("handshake timeout"))??;
+    if id != sb::INTENTION {
+        return Err(err("expected handshake"));
+    }
+    let mut r = Reader::new(&data);
+    let protocol = r.var()?;
+    let _host = r.str(1024)?;
+    let _port = r.u16_be()?;
+    let intent = r.var()?;
+    match intent {
+        1 => status(&mut c, &cfg, &game).await,
+        2 | 3 => {
+            if protocol != super::PROTOCOL {
+                let (_, hello) = c.read_packet().await?;
+                let _ = hello;
+                c.disconnect_login(&format!("Flint supports Minecraft {} (protocol {}). You are on protocol {protocol}.", super::VERSION_NAME, super::PROTOCOL))
+                    .await?;
+                return Ok(());
+            }
+            login(c, peer, cfg, game, shared).await
+        }
+        _ => Err(err("bad intent")),
+    }
+}
+
+async fn status(c: &mut Conn, cfg: &Config, game: &GameHandle) -> io::Result<()> {
+    for _ in 0..2 {
+        let (id, data) = tokio::time::timeout(Duration::from_secs(10), c.read_packet()).await.map_err(|_| err("status timeout"))??;
+        match id {
+            sb::STATUS_REQUEST => {
+                let json = status_json(&cfg.motd, game.online(), cfg.max_players);
+                c.send(cb::STATUS_RESPONSE, |b| b.str(&json));
+            }
+            sb::PING_REQUEST => {
+                c.send(cb::PONG_RESPONSE, |b| b.bytes(&data));
+                c.flush().await?;
+                return Ok(());
+            }
+            _ => return Err(err("bad status packet")),
+        }
+        c.flush().await?;
+    }
+    Ok(())
+}
+
+async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>) -> io::Result<()> {
+    let timeout = Duration::from_secs(20);
+    let (id, data) = tokio::time::timeout(timeout, c.read_packet()).await.map_err(|_| err("login timeout"))??;
+    if id != sb::HELLO {
+        return Err(err("expected hello"));
+    }
+    let mut r = Reader::new(&data);
+    let name = r.str(16)?.to_string();
+    if name.is_empty() || name.len() > 16 || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+        c.disconnect_login("Invalid username").await?;
+        return Ok(());
+    }
+    // Offline mode: vanilla's offline UUID.
+    let uuid = offline_uuid(&name);
+
+    // 26.4 flow: setup_compression, then login_finished with the compression flag; both
+    // sides switch on compression right after login_acknowledged.
+    let compress = cfg.java.compression_threshold >= 0;
+    if compress {
+        c.send(cb::SETUP_COMPRESSION, |b| b.var(cfg.java.compression_threshold));
+    }
+    c.send(cb::LOGIN_FINISHED, |b| {
+        b.uuid(&uuid);
+        b.str(&name);
+        b.var(0); // properties
+        b.uuid(&Uuid::nil()); // session id
+        b.u8(if compress { 2 } else { 0 });
+    });
+    c.flush().await?;
+    let (id, _) = tokio::time::timeout(timeout, c.read_packet()).await.map_err(|_| err("login timeout"))??;
+    if id != sb::LOGIN_ACKNOWLEDGED {
+        return Err(err("expected login_acknowledged"));
+    }
+    if compress {
+        c.rd.enable_compression();
+        c.wr.set_threshold(cfg.java.compression_threshold as usize);
+    }
+
+    // ---- configuration ----
+    c.send(cb::CFG_CUSTOM_PAYLOAD, |b| {
+        b.str("minecraft:brand");
+        b.str("Flint");
+    });
+    c.send(cb::CFG_UPDATE_ENABLED_FEATURES, |b| {
+        b.var(1);
+        b.str("minecraft:vanilla");
+    });
+    c.send(cb::CFG_SELECT_KNOWN_PACKS, |b| {
+        b.var(1);
+        b.str("minecraft");
+        b.str("core");
+        b.str(super::VERSION_NAME);
+    });
+    c.flush().await?;
+    let mut view = cfg.view_distance;
+    loop {
+        let (id, data) = tokio::time::timeout(timeout, c.read_packet()).await.map_err(|_| err("config timeout"))??;
+        match id {
+            sb::CFG_SELECT_KNOWN_PACKS => {
+                let mut r = Reader::new(&data);
+                let n = r.var()?;
+                let mut has_core = false;
+                for _ in 0..n.min(64) {
+                    let (ns, id, ver) = (r.str(256)?, r.str(256)?, r.str(256)?);
+                    has_core |= ns == "minecraft" && id == "core" && ver == super::VERSION_NAME;
+                }
+                if !has_core {
+                    c.send(cb::CFG_DISCONNECT, |b| b.text_nbt("Your client does not share the vanilla data pack"));
+                    c.flush().await?;
+                    return Ok(());
+                }
+                // Registries + tags: identical for every client, framed once at startup.
+                c.wr.out.extend_from_slice(&shared.config_frames);
+                c.send(cb::CFG_FINISH, |_| {});
+                c.flush().await?;
+            }
+            sb::CFG_CLIENT_INFORMATION => {
+                let mut r = Reader::new(&data);
+                let _locale = r.str(16)?;
+                view = (r.u8()? as u32).clamp(2, cfg.view_distance);
+            }
+            sb::CFG_FINISH => break,
+            sb::CFG_KEEP_ALIVE => {}
+            _ => {}
+        }
+    }
+
+    // ---- play ----
+    let (tx, rx) = mpsc::unbounded_channel();
+    let join = match game.join(uuid, name.clone().into(), Edition::Java, tx).await {
+        Ok(j) => j,
+        Err(reason) => {
+            c.send(cb::DISCONNECT, |b| b.text_nbt(&reason));
+            c.flush().await?;
+            return Ok(());
+        }
+    };
+    let id = join.id;
+    log::debug!("{name} ({peer}) is entity {id}");
+    let mut p = Play {
+        c,
+        game: game.clone(),
+        id,
+        name: name.into(),
+        uuid,
+        gamemode: cfg.gamemode_id(),
+        pos: join.spawn,
+        view,
+        max_view: cfg.view_distance,
+        center: ChunkPos::of_block(join.spawn.x.floor() as i32, join.spawn.z.floor() as i32),
+        loaded: HashSet::new(),
+        entities: HashMap::new(),
+        hotbar: [0; 9],
+        held: 0,
+        keepalive_pending: None,
+    };
+    let result = p.run(rx, join.others).await;
+    game.send(ToGame::Leave { id });
+    result
+}
+
+struct Play {
+    c: Conn,
+    game: GameHandle,
+    id: i32,
+    name: Arc<str>,
+    uuid: Uuid,
+    gamemode: u8,
+    pos: Pos,
+    view: u32,
+    max_view: u32,
+    center: ChunkPos,
+    loaded: HashSet<ChunkPos>,
+    /// Other players this client knows about: entity id -> uuid.
+    entities: HashMap<i32, Uuid>,
+    /// Java item ids in hotbar slots.
+    hotbar: [u32; 9],
+    held: usize,
+    keepalive_pending: Option<i64>,
+}
+
+impl Play {
+    async fn run(&mut self, mut rx: EventRx, others: Vec<crate::game::PlayerSnapshot>) -> io::Result<()> {
+        self.join_sequence(&others);
+        self.c.flush().await?;
+
+        let mut keepalive = tokio::time::interval(Duration::from_secs(15));
+        keepalive.tick().await;
+        loop {
+            tokio::select! {
+                n = self.c.sock.read_buf(&mut self.c.rd.buf) => {
+                    if n? == 0 { return Ok(()); }
+                    while let Some(p) = self.c.rd.next()? {
+                        let mut r = Reader::new(p.as_slice());
+                        let id = r.var()?;
+                        let body = r.rest().to_vec();
+                        self.handle(id, &body)?;
+                    }
+                }
+                ev = rx.recv() => {
+                    let Some(ev) = ev else { return Ok(()) };
+                    self.event(&ev);
+                    // Drain everything already queued so it goes out in one write.
+                    while let Ok(ev) = rx.try_recv() {
+                        self.event(&ev);
+                    }
+                }
+                _ = keepalive.tick() => {
+                    if self.keepalive_pending.is_some() {
+                        self.c.send(cb::DISCONNECT, |b| b.text_nbt("Timed out"));
+                        self.c.flush().await?;
+                        return Ok(());
+                    }
+                    let k = fastrand::i64(..);
+                    self.keepalive_pending = Some(k);
+                    self.c.send(cb::KEEP_ALIVE, |b| b.i64_be(k));
+                }
+            }
+            self.c.flush().await?;
+        }
+    }
+
+    fn join_sequence(&mut self, others: &[crate::game::PlayerSnapshot]) {
+        let gm = self.gamemode;
+        let (view, id) = (self.view, self.id);
+        self.c.send(cb::LOGIN, |b| {
+            b.i32_be(id);
+            b.bool(false); // hardcore
+            b.var(1);
+            b.str("minecraft:overworld");
+            b.var(1000); // max players (display only)
+            b.var(view as i32);
+            b.var(view as i32); // simulation distance
+            b.bool(false); // reduced debug info
+            b.bool(true); // respawn screen
+            b.bool(false); // limited crafting
+            b.var(0); // dimension type: overworld
+            b.str("minecraft:overworld");
+            b.var(gm as i32);
+            b.var(0); // previous game mode: none
+            b.bool(true); // flat
+            b.bool(false); // death location
+            b.var(0); // portal cooldown
+            b.var(-63); // sea level
+            b.bool(false); // online mode
+            b.bool(false); // enforces secure chat
+        });
+        let flags: u8 = match gm {
+            1 => 0x01 | 0x04 | 0x08,
+            3 => 0x01 | 0x02 | 0x04,
+            _ => 0,
+        };
+        self.c.send(cb::PLAYER_ABILITIES, |b| {
+            b.u8(flags);
+            b.f32_be(0.05);
+            b.f32_be(0.1);
+        });
+        // Tab list: ourselves and everyone already online.
+        let me = crate::game::PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos };
+        self.player_info_add(std::iter::once(&me).chain(others.iter()));
+        for o in others {
+            self.spawn_player(o);
+        }
+        self.c.send(cb::GAME_EVENT, |b| {
+            b.u8(13); // level chunks load start
+            b.f32_be(0.0);
+        });
+        let (x, y, z) = (self.pos.x, self.pos.y, self.pos.z);
+        self.c.send(cb::SET_DEFAULT_SPAWN_POSITION, |b| {
+            b.str("minecraft:overworld");
+            b.block_pos(x.floor() as i32, y.floor() as i32, z.floor() as i32);
+            b.f32_be(0.0);
+            b.f32_be(0.0);
+        });
+        self.update_chunks(true);
+        self.c.send(cb::PLAYER_POSITION, |b| {
+            b.var(1); // teleport id
+            b.f64_be(x);
+            b.f64_be(y);
+            b.f64_be(z);
+            b.f64_be(0.0);
+            b.f64_be(0.0);
+            b.f64_be(0.0);
+            b.f32_be(0.0);
+            b.f32_be(0.0);
+            b.i32_be(0); // absolute
+        });
+    }
+
+    fn player_info_add<'a>(&mut self, players: impl Iterator<Item = &'a crate::game::PlayerSnapshot>) {
+        let list: Vec<_> = players.collect();
+        let gm = self.gamemode;
+        self.c.send(cb::PLAYER_INFO_UPDATE, |b| {
+            // add_player, initialize_chat, update_game_mode, update_listed, update_latency,
+            // update_display_name, update_list_order, update_hat
+            b.u8(0xff);
+            b.var(list.len() as i32);
+            for p in &list {
+                b.uuid(&p.uuid);
+                b.str(&p.name);
+                b.var(0); // properties
+                b.bool(false); // chat session
+                b.var(gm as i32);
+                b.bool(true); // listed
+                b.var(0); // latency
+                b.bool(false); // display name
+                b.var(0); // list order
+                b.bool(true); // show hat
+            }
+        });
+    }
+
+    fn spawn_player(&mut self, p: &crate::game::PlayerSnapshot) {
+        if p.id == self.id {
+            return;
+        }
+        self.entities.insert(p.id, p.uuid);
+        self.c.send(cb::ADD_ENTITY, |b| {
+            b.var(p.id);
+            b.uuid(&p.uuid);
+            b.var(ids::ENTITY_PLAYER);
+            b.f64_be(p.pos.x);
+            b.f64_be(p.pos.y);
+            b.f64_be(p.pos.z);
+            b.u8(0); // velocity (LpVec3 zero)
+            b.u8(angle(p.pos.pitch));
+            b.u8(angle(p.pos.yaw));
+            b.u8(angle(p.pos.yaw));
+            b.var(0);
+        });
+    }
+
+    /// Send/unload chunks so the client has exactly the view square around `center`.
+    fn update_chunks(&mut self, force: bool) {
+        let new_center = ChunkPos::of_block(self.pos.x.floor() as i32, self.pos.z.floor() as i32);
+        if !force && new_center == self.center {
+            return;
+        }
+        self.center = new_center;
+        let r = self.view as i32;
+        let (cx, cz) = (new_center.x, new_center.z);
+        self.c.send(cb::SET_CHUNK_CACHE_CENTER, |b| {
+            b.var(cx);
+            b.var(cz);
+        });
+        // Unload chunks out of range (with a 1-chunk hysteresis like vanilla).
+        let far: Vec<ChunkPos> = self.loaded.iter().copied().filter(|p| (p.x - cx).abs() > r + 1 || (p.z - cz).abs() > r + 1).collect();
+        for p in far {
+            self.loaded.remove(&p);
+            self.c.send(cb::FORGET_LEVEL_CHUNK, |b| b.i64_be((p.x as u32 as i64) | ((p.z as u32 as i64) << 32)));
+        }
+        let mut want: Vec<ChunkPos> = Vec::new();
+        for dz in -r..=r {
+            for dx in -r..=r {
+                let p = ChunkPos { x: cx + dx, z: cz + dz };
+                if !self.loaded.contains(&p) {
+                    want.push(p);
+                }
+            }
+        }
+        if want.is_empty() {
+            return;
+        }
+        want.sort_by_key(|p| (p.x - cx).pow(2) + (p.z - cz).pow(2));
+        self.c.send(cb::CHUNK_BATCH_START, |_| {});
+        let world = self.game.world.clone();
+        let mut head = [0u8; 9];
+        head[0] = cb::LEVEL_CHUNK_WITH_LIGHT as u8; // single-byte VarInt id
+        for p in &want {
+            let enc = world.encoded(*p);
+            head[1..5].copy_from_slice(&p.x.to_be_bytes());
+            head[5..9].copy_from_slice(&p.z.to_be_bytes());
+            self.c.wr.frame_spliced(&head, &enc.java_raw, &enc.java);
+            self.loaded.insert(*p);
+        }
+        let n = want.len() as i32;
+        self.c.send(cb::CHUNK_BATCH_FINISHED, |b| b.var(n));
+    }
+
+    fn handle(&mut self, id: i32, data: &[u8]) -> io::Result<()> {
+        let mut r = Reader::new(data);
+        match id {
+            sb::MOVE_PLAYER_POS | sb::MOVE_PLAYER_POS_ROT => {
+                let (x, y, z) = (r.f64_be()?, r.f64_be()?, r.f64_be()?);
+                let (yaw, pitch) = if id == sb::MOVE_PLAYER_POS_ROT { (r.f32_be()?, r.f32_be()?) } else { (self.pos.yaw, self.pos.pitch) };
+                let flags = r.u8()?;
+                if !(x.is_finite() && y.is_finite() && z.is_finite()) || x.abs() > 3.0e7 || z.abs() > 3.0e7 {
+                    return Err(err("invalid position"));
+                }
+                self.pos = Pos { x, y, z, yaw, pitch, on_ground: flags & 1 != 0 };
+                self.game.send(ToGame::Move { id: self.id, pos: self.pos });
+                self.update_chunks(false);
+            }
+            sb::MOVE_PLAYER_ROT => {
+                self.pos.yaw = r.f32_be()?;
+                self.pos.pitch = r.f32_be()?;
+                self.pos.on_ground = r.u8()? & 1 != 0;
+                self.game.send(ToGame::Move { id: self.id, pos: self.pos });
+            }
+            sb::MOVE_PLAYER_STATUS_ONLY => {}
+            sb::KEEP_ALIVE => {
+                if self.keepalive_pending == Some(r.i64_be()?) {
+                    self.keepalive_pending = None;
+                }
+            }
+            sb::CHAT => {
+                let msg = r.str(256)?;
+                if !msg.is_empty() {
+                    self.game.send(ToGame::Chat { id: self.id, msg: msg.to_string() });
+                }
+            }
+            sb::CHAT_COMMAND => {
+                let cmd = r.str(256)?.to_string();
+                self.command(&cmd);
+            }
+            sb::CLIENT_INFORMATION => {
+                let _locale = r.str(16)?;
+                let v = (r.u8()? as u32).clamp(2, self.max_view);
+                if v != self.view {
+                    self.view = v;
+                    self.update_chunks(true);
+                }
+            }
+            sb::SET_CARRIED_ITEM => {
+                self.held = (r.i16_be()?.clamp(0, 8)) as usize;
+            }
+            sb::SET_CREATIVE_MODE_SLOT => {
+                let slot = r.i16_be()?;
+                let count = r.var()?;
+                let item = if count > 0 { r.var()? as u32 } else { 0 };
+                if (36..=44).contains(&slot) {
+                    self.hotbar[(slot - 36) as usize] = item;
+                }
+            }
+            sb::PLAYER_ACTION => {
+                let status = r.var()?;
+                let (x, y, z) = unpack_block_pos(r.i64_be()?);
+                let _face = r.u8()?;
+                let seq = r.var()?;
+                // Creative breaks instantly on "start"; survival on "finished".
+                if (status == 0 && self.gamemode == 1) || status == 2 {
+                    if self.in_reach(x, y, z) {
+                        self.game.send(ToGame::SetBlock { x, y, z, state: ids::AIR });
+                    }
+                }
+                self.c.send(cb::BLOCK_CHANGED_ACK, |b| b.var(seq));
+            }
+            sb::USE_ITEM_ON => {
+                let _hand = r.var()?;
+                let (x, y, z) = unpack_block_pos(r.i64_be()?);
+                let face = r.var()?;
+                r.skip(12 + 2)?; // cursor xyz, inside, world border
+                let seq = r.var()?;
+                let (dx, dy, dz) = match face {
+                    0 => (0, -1, 0),
+                    1 => (0, 1, 0),
+                    2 => (0, 0, -1),
+                    3 => (0, 0, 1),
+                    4 => (-1, 0, 0),
+                    _ => (1, 0, 0),
+                };
+                let (px, py, pz) = (x + dx, y + dy, z + dz);
+                if let Some(state) = data::item_to_block(self.hotbar[self.held]) {
+                    if self.in_reach(px, py, pz) && self.game.world.get_block(px, py, pz) == ids::AIR {
+                        self.game.send(ToGame::SetBlock { x: px, y: py, z: pz, state });
+                    }
+                }
+                self.c.send(cb::BLOCK_CHANGED_ACK, |b| b.var(seq));
+            }
+            sb::ACCEPT_TELEPORTATION | sb::PLAYER_LOADED | sb::CHUNK_BATCH_RECEIVED => {}
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn in_reach(&self, x: i32, y: i32, z: i32) -> bool {
+        let (dx, dy, dz) = (x as f64 + 0.5 - self.pos.x, y as f64 + 0.5 - (self.pos.y + 1.62), z as f64 + 0.5 - self.pos.z);
+        dx * dx + dy * dy + dz * dz <= 8.0 * 8.0 && y >= MIN_Y
+    }
+
+    fn command(&mut self, cmd: &str) {
+        let msg = match cmd.split_whitespace().next().unwrap_or("") {
+            "list" => format!("{} player(s) online", self.game.online()),
+            "flint" => format!(
+                "Flint {} | {} online | {} modified chunks",
+                env!("CARGO_PKG_VERSION"),
+                self.game.online(),
+                self.game.world.modified_chunks()
+            ),
+            _ => "Unknown command. Try /list or /flint".to_string(),
+        };
+        self.c.send(cb::SYSTEM_CHAT, |b| {
+            b.text_nbt(&msg);
+            b.bool(false);
+        });
+    }
+
+    fn event(&mut self, ev: &Event) {
+        match ev {
+            Event::PlayerJoined(p) => {
+                self.player_info_add(std::iter::once(p));
+                self.spawn_player(p);
+            }
+            Event::PlayerLeft { id, uuid } => {
+                if self.entities.remove(id).is_some() {
+                    self.c.send(cb::REMOVE_ENTITIES, |b| {
+                        b.var(1);
+                        b.var(*id);
+                    });
+                }
+                self.c.send(cb::PLAYER_INFO_REMOVE, |b| {
+                    b.var(1);
+                    b.uuid(uuid);
+                });
+            }
+            Event::Moves(moves) => {
+                for m in moves {
+                    if m.id == self.id || !self.entities.contains_key(&m.id) {
+                        continue;
+                    }
+                    let p = m.pos;
+                    self.c.send(cb::ENTITY_POSITION_SYNC, |b| {
+                        b.var(m.id);
+                        b.var(0); // PositionPath::Linear
+                        b.f64_be(p.x);
+                        b.f64_be(p.y);
+                        b.f64_be(p.z);
+                        b.f32_be(p.yaw);
+                        b.f32_be(p.pitch);
+                        b.f32_be(p.yaw); // head yaw
+                        b.bool(p.on_ground);
+                    });
+                }
+            }
+            Event::Chat(line) => {
+                self.c.send(cb::SYSTEM_CHAT, |b| {
+                    b.text_nbt(line);
+                    b.bool(false);
+                });
+            }
+            Event::BlockChanged { x, y, z, state } => {
+                if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
+                    self.c.send(cb::BLOCK_UPDATE, |b| {
+                        b.block_pos(*x, *y, *z);
+                        b.var(*state as i32);
+                    });
+                }
+            }
+            Event::Swing { id } => {
+                if *id != self.id && self.entities.contains_key(id) {
+                    self.c.send(cb::ANIMATE, |b| {
+                        b.var(*id);
+                        b.u8(0);
+                    });
+                }
+            }
+        }
+    }
+}

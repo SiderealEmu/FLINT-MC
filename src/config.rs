@@ -1,0 +1,112 @@
+//! `flint.toml` configuration. A commented default file is written on first start.
+
+use serde::Deserialize;
+use std::path::Path;
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct Config {
+    pub motd: String,
+    pub max_players: usize,
+    /// Chunk radius sent to clients (clients may ask for less).
+    pub view_distance: u32,
+    pub java: JavaConfig,
+    pub bedrock: BedrockConfig,
+    /// Tokio worker threads; 0 = one per CPU core.
+    pub worker_threads: usize,
+    /// zlib level for network compression (1 = fastest, 9 = smallest).
+    pub compression_level: u32,
+    pub gamemode: String,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct JavaConfig {
+    pub enabled: bool,
+    pub bind: String,
+    /// Packets at least this large are compressed; -1 disables compression (best for LAN).
+    pub compression_threshold: i32,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct BedrockConfig {
+    pub enabled: bool,
+    pub bind: String,
+    /// Batches at least this large are compressed.
+    pub compression_threshold: u16,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            motd: "A Flint server".into(),
+            max_players: 100,
+            view_distance: 10,
+            java: JavaConfig::default(),
+            bedrock: BedrockConfig::default(),
+            worker_threads: 0,
+            compression_level: 4,
+            gamemode: "creative".into(),
+        }
+    }
+}
+
+impl Default for JavaConfig {
+    fn default() -> Self {
+        Self { enabled: true, bind: "0.0.0.0:25565".into(), compression_threshold: 256 }
+    }
+}
+
+impl Default for BedrockConfig {
+    fn default() -> Self {
+        Self { enabled: true, bind: "0.0.0.0:19132".into(), compression_threshold: 256 }
+    }
+}
+
+pub const DEFAULT_FILE: &str = r#"# Flint server configuration
+
+motd = "A Flint server"
+max_players = 100
+# Chunk radius sent to clients (clients may request less).
+view_distance = 10
+# survival | creative | adventure | spectator
+gamemode = "creative"
+# Tokio worker threads; 0 = one per CPU core.
+worker_threads = 0
+# Network compression level, 1 (fastest) .. 9 (smallest).
+compression_level = 4
+
+[java]
+enabled = true
+bind = "0.0.0.0:25565"
+# Packets at least this many bytes are compressed. -1 disables compression (best on a LAN).
+compression_threshold = 256
+
+[bedrock]
+enabled = true
+bind = "0.0.0.0:19132"
+compression_threshold = 256
+"#;
+
+impl Config {
+    pub fn gamemode_id(&self) -> u8 {
+        match self.gamemode.to_ascii_lowercase().as_str() {
+            "survival" => 0,
+            "adventure" => 2,
+            "spectator" => 3,
+            _ => 1,
+        }
+    }
+
+    pub fn load(path: &Path) -> Result<Self, String> {
+        match std::fs::read_to_string(path) {
+            Ok(s) => toml::from_str(&s).map_err(|e| format!("{}: {e}", path.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let _ = std::fs::write(path, DEFAULT_FILE);
+                Ok(Self::default())
+            }
+            Err(e) => Err(format!("{}: {e}", path.display())),
+        }
+    }
+}

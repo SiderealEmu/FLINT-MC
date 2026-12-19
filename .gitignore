@@ -1,0 +1,5 @@
+/target
+*.log
+/tools/bench/target
+/tools/validator/*.class
+flint.toml

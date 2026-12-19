@@ -1,0 +1,152 @@
+{
+ "date": "2026-12-19",
+ "machine": "Linux container, 4 vCPU, 15 GB RAM; bots and server on the same machine",
+ "servers": {
+  "flint": "Flint 0.1.0 (release build)",
+  "vanilla": "Mojang server 26.4.1, OpenJDK 25, -Xms1G -Xmx2G",
+  "paper": "Paper 26.4.1 build 74, OpenJDK 25, -Xms1G -Xmx2G"
+ },
+ "settings": "offline mode, flat world, view distance 10, no structures; Flint defaults to creative, vanilla/Paper to survival",
+ "load": "walk100 = 100 bots walking circles near spawn for 60 s (sampled 40 s while all online); explore50 = 50 bots moving 10 blocks/s in straight lines for 40 s (sampled 25 s)",
+ "cpu_pct": "percent of one core (100 = one full core)",
+ "results": {
+  "flint": {
+   "server": "flint",
+   "startup_s": 0.01,
+   "idle": {
+    "cpu_pct": 0.0,
+    "rss_mb_avg": 20.1,
+    "rss_mb_peak": 20.1
+   },
+   "walk100": {
+    "cpu_pct": 8.2,
+    "rss_mb_avg": 47.6,
+    "rss_mb_peak": 52.0
+   },
+   "walk100_bots": {
+    "bots": 100,
+    "joined": 100,
+    "failed": 0,
+    "join_ms_p50": 5,
+    "join_ms_p95": 6,
+    "rx_mb": 482.4,
+    "packets": 11323830,
+    "chunks": 48661,
+    "elapsed_s": 61.1
+   },
+   "explore50": {
+    "cpu_pct": 5.0,
+    "rss_mb_avg": 44.5,
+    "rss_mb_peak": 44.5
+   },
+   "explore50_bots": {
+    "bots": 50,
+    "joined": 50,
+    "failed": 0,
+    "join_ms_p50": 4,
+    "join_ms_p95": 5,
+    "rx_mb": 90.1,
+    "packets": 1991502,
+    "chunks": 54820,
+    "elapsed_s": 41.0
+   },
+   "after": {
+    "cpu_pct": 0.0,
+    "rss_mb_avg": 44.3,
+    "rss_mb_peak": 44.3
+   }
+  },
+  "vanilla": {
+   "server": "vanilla",
+   "startup_s": 7.61,
+   "idle": {
+    "cpu_pct": 2.0,
+    "rss_mb_avg": 1021.2,
+    "rss_mb_peak": 1021.4
+   },
+   "walk100": {
+    "cpu_pct": 180.6,
+    "rss_mb_avg": 1326.6,
+    "rss_mb_peak": 1350.4
+   },
+   "walk100_bots": {
+    "bots": 100,
+    "joined": 100,
+    "failed": 0,
+    "join_ms_p50": 195,
+    "join_ms_p95": 920,
+    "rx_mb": 425.2,
+    "packets": 20044460,
+    "chunks": 96690,
+    "elapsed_s": 61.5
+   },
+   "explore50": {
+    "cpu_pct": 150.3,
+    "rss_mb_avg": 1441.0,
+    "rss_mb_peak": 1444.6
+   },
+   "explore50_bots": {
+    "bots": 50,
+    "joined": 50,
+    "failed": 0,
+    "join_ms_p50": 115,
+    "join_ms_p95": 196,
+    "rx_mb": 73.5,
+    "packets": 3084244,
+    "chunks": 54379,
+    "elapsed_s": 41.1
+   },
+   "after": {
+    "cpu_pct": 0.8,
+    "rss_mb_avg": 1758.4,
+    "rss_mb_peak": 1758.4
+   }
+  },
+  "paper": {
+   "server": "paper",
+   "startup_s": 14.33,
+   "idle": {
+    "cpu_pct": 3.7,
+    "rss_mb_avg": 1417.3,
+    "rss_mb_peak": 1417.6
+   },
+   "walk100": {
+    "cpu_pct": 242.3,
+    "rss_mb_avg": 1560.9,
+    "rss_mb_peak": 1573.6
+   },
+   "walk100_bots": {
+    "bots": 100,
+    "joined": 100,
+    "failed": 0,
+    "join_ms_p50": 756,
+    "join_ms_p95": 1574,
+    "rx_mb": 827.1,
+    "packets": 26122106,
+    "chunks": 100884,
+    "elapsed_s": 62.9
+   },
+   "explore50": {
+    "cpu_pct": 128.9,
+    "rss_mb_avg": 1676.4,
+    "rss_mb_peak": 1686.0
+   },
+   "explore50_bots": {
+    "bots": 50,
+    "joined": 50,
+    "failed": 0,
+    "join_ms_p50": 84,
+    "join_ms_p95": 107,
+    "rx_mb": 114.9,
+    "packets": 2705667,
+    "chunks": 52663,
+    "elapsed_s": 41.1
+   },
+   "after": {
+    "cpu_pct": 22.4,
+    "rss_mb_avg": 1698.7,
+    "rss_mb_peak": 1699.7
+   }
+  }
+ }
+}

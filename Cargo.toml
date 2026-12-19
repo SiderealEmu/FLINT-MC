@@ -1,0 +1,36 @@
+[package]
+name = "flint-mc"
+version = "0.1.0"
+edition = "2024"
+description = "A from-scratch, performance-first Minecraft server for Java and Bedrock clients"
+license = "MIT"
+rust-version = "1.85"
+repository = "https://github.com/SiderealEmu/flint"
+
+[features]
+default = ["mimalloc"]
+
+[dependencies]
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "net", "time", "sync", "macros", "io-util", "io-std", "signal"] }
+bytes = "1"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+mimalloc = { version = "0.1", default-features = false, optional = true }
+parking_lot = "0.12"
+uuid = { version = "1", features = ["v3", "v4"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = { version = "0.8", default-features = false, features = ["parse"] }
+base64 = "0.22"
+fastrand = "2"
+log = { version = "0.4", features = ["std"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[[bin]]
+name = "flint"
+path = "src/main.rs"

@@ -1,0 +1,192 @@
+//! Java 26.4.1 packet ids (from the vanilla data generator's `packets.json`) and
+//! payload encoders for the packets Flint sends.
+
+use crate::net::buf::Put;
+use uuid::Uuid;
+
+#[allow(dead_code)]
+pub mod cb {
+    // status
+    pub const STATUS_RESPONSE: i32 = 0;
+    pub const PONG_RESPONSE: i32 = 1;
+    // login
+    pub const LOGIN_DISCONNECT: i32 = 0;
+    pub const LOGIN_FINISHED: i32 = 2;
+    pub const SETUP_COMPRESSION: i32 = 3;
+    // configuration
+    pub const CFG_CUSTOM_PAYLOAD: i32 = 1;
+    pub const CFG_DISCONNECT: i32 = 2;
+    pub const CFG_FINISH: i32 = 3;
+    pub const CFG_KEEP_ALIVE: i32 = 4;
+    pub const CFG_UPDATE_ENABLED_FEATURES: i32 = 13;
+    pub const CFG_SELECT_KNOWN_PACKS: i32 = 15;
+    // play
+    pub const ADD_ENTITY: i32 = 1;
+    pub const ANIMATE: i32 = 3;
+    pub const BLOCK_CHANGED_ACK: i32 = 5;
+    pub const BLOCK_UPDATE: i32 = 9;
+    pub const CHUNK_BATCH_FINISHED: i32 = 12;
+    pub const CHUNK_BATCH_START: i32 = 13;
+    pub const DISCONNECT: i32 = 33;
+    pub const ENTITY_POSITION_SYNC: i32 = 36;
+    pub const FORGET_LEVEL_CHUNK: i32 = 39;
+    pub const GAME_EVENT: i32 = 40;
+    pub const KEEP_ALIVE: i32 = 46;
+    pub const LEVEL_CHUNK_WITH_LIGHT: i32 = 47;
+    pub const LOGIN: i32 = 51;
+    pub const PLAYER_ABILITIES: i32 = 66;
+    pub const PLAYER_INFO_REMOVE: i32 = 71;
+    pub const PLAYER_INFO_UPDATE: i32 = 72;
+    pub const PLAYER_POSITION: i32 = 74;
+    pub const REMOVE_ENTITIES: i32 = 79;
+    pub const SET_CHUNK_CACHE_CENTER: i32 = 97;
+    pub const SET_DEFAULT_SPAWN_POSITION: i32 = 100;
+    pub const SYSTEM_CHAT: i32 = 125;
+}
+
+#[allow(dead_code)]
+pub mod sb {
+    // handshake
+    pub const INTENTION: i32 = 0;
+    // status
+    pub const STATUS_REQUEST: i32 = 0;
+    pub const PING_REQUEST: i32 = 1;
+    // login
+    pub const HELLO: i32 = 0;
+    pub const LOGIN_ACKNOWLEDGED: i32 = 3;
+    // configuration
+    pub const CFG_CLIENT_INFORMATION: i32 = 0;
+    pub const CFG_FINISH: i32 = 3;
+    pub const CFG_KEEP_ALIVE: i32 = 4;
+    pub const CFG_SELECT_KNOWN_PACKS: i32 = 7;
+    // play
+    pub const ACCEPT_TELEPORTATION: i32 = 0;
+    pub const CHAT_COMMAND: i32 = 7;
+    pub const CHAT: i32 = 9;
+    pub const CHUNK_BATCH_RECEIVED: i32 = 11;
+    pub const CLIENT_INFORMATION: i32 = 14;
+    pub const KEEP_ALIVE: i32 = 28;
+    pub const MOVE_PLAYER_POS: i32 = 30;
+    pub const MOVE_PLAYER_POS_ROT: i32 = 31;
+    pub const MOVE_PLAYER_ROT: i32 = 32;
+    pub const MOVE_PLAYER_STATUS_ONLY: i32 = 33;
+    pub const PLAYER_ACTION: i32 = 41;
+    pub const PLAYER_LOADED: i32 = 44;
+    pub const SET_CARRIED_ITEM: i32 = 54;
+    pub const SET_CREATIVE_MODE_SLOT: i32 = 57;
+    pub const USE_ITEM_ON: i32 = 66;
+}
+
+pub trait JavaPut: Put {
+    fn uuid(&mut self, u: &Uuid) {
+        self.bytes(u.as_bytes())
+    }
+    fn block_pos(&mut self, x: i32, y: i32, z: i32) {
+        let v = ((x as i64 & 0x3FF_FFFF) << 38) | ((z as i64 & 0x3FF_FFFF) << 12) | (y as i64 & 0xFFF);
+        self.i64_be(v)
+    }
+    /// Anonymous network NBT holding a plain string text component.
+    fn text_nbt(&mut self, s: &str) {
+        self.u8(0x08);
+        let b = s.as_bytes();
+        self.u16_be(b.len() as u16);
+        self.bytes(b);
+    }
+}
+impl JavaPut for Vec<u8> {}
+
+pub fn unpack_block_pos(v: i64) -> (i32, i32, i32) {
+    let x = (v >> 38) as i32;
+    let z = ((v << 26) >> 38) as i32;
+    let y = ((v << 52) >> 52) as i32;
+    (x, y, z)
+}
+
+#[inline]
+pub fn angle(deg: f32) -> u8 {
+    ((deg.rem_euclid(360.0)) * 256.0 / 360.0) as i32 as u8
+}
+
+pub fn status_json(motd: &str, online: usize, max: usize) -> String {
+    format!(
+        r#"{{"version":{{"name":"{}","protocol":{}}},"players":{{"max":{},"online":{}}},"description":{{"text":{}}},"enforcesSecureChat":false}}"#,
+        super::VERSION_NAME,
+        super::PROTOCOL,
+        max,
+        online,
+        serde_json::to_string(motd).unwrap()
+    )
+}
+
+pub fn offline_uuid(name: &str) -> Uuid {
+    // Same as vanilla: UUID v3 of "OfflinePlayer:<name>".
+    let mut hash = md5(format!("OfflinePlayer:{name}").as_bytes());
+    hash[6] = (hash[6] & 0x0f) | 0x30;
+    hash[8] = (hash[8] & 0x3f) | 0x80;
+    Uuid::from_bytes(hash)
+}
+
+/// Minimal MD5 (RFC 1321) used only for offline-mode UUIDs.
+fn md5(input: &[u8]) -> [u8; 16] {
+    const S: [u32; 64] = [
+        7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11,
+        16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+    ];
+    let k: [u32; 64] = std::array::from_fn(|i| ((i as f64 + 1.0).sin().abs() * 4294967296.0) as u32);
+    let (mut a0, mut b0, mut c0, mut d0) = (0x67452301u32, 0xefcdab89u32, 0x98badcfeu32, 0x10325476u32);
+    let mut msg = input.to_vec();
+    let bit_len = (input.len() as u64).wrapping_mul(8);
+    msg.push(0x80);
+    while msg.len() % 64 != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bit_len.to_le_bytes());
+    for chunk in msg.chunks(64) {
+        let m: [u32; 16] = std::array::from_fn(|i| u32::from_le_bytes(chunk[i * 4..i * 4 + 4].try_into().unwrap()));
+        let (mut a, mut b, mut c, mut d) = (a0, b0, c0, d0);
+        for i in 0..64 {
+            let (f, g) = match i / 16 {
+                0 => ((b & c) | (!b & d), i),
+                1 => ((d & b) | (!d & c), (5 * i + 1) % 16),
+                2 => (b ^ c ^ d, (3 * i + 5) % 16),
+                _ => (c ^ (b | !d), (7 * i) % 16),
+            };
+            let f2 = f.wrapping_add(a).wrapping_add(k[i]).wrapping_add(m[g]);
+            a = d;
+            d = c;
+            c = b;
+            b = b.wrapping_add(f2.rotate_left(S[i]));
+        }
+        a0 = a0.wrapping_add(a);
+        b0 = b0.wrapping_add(b);
+        c0 = c0.wrapping_add(c);
+        d0 = d0.wrapping_add(d);
+    }
+    let mut out = [0u8; 16];
+    out[..4].copy_from_slice(&a0.to_le_bytes());
+    out[4..8].copy_from_slice(&b0.to_le_bytes());
+    out[8..12].copy_from_slice(&c0.to_le_bytes());
+    out[12..].copy_from_slice(&d0.to_le_bytes());
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn md5_known() {
+        assert_eq!(md5(b"").iter().map(|b| format!("{b:02x}")).collect::<String>(), "d41d8cd98f00b204e9800998ecf8427e");
+    }
+    #[test]
+    fn offline_uuid_matches_uuid_crate() {
+        // uuid v3 with a nil namespace is MD5(name) with version/variant bits, same as Java's nameUUIDFromBytes.
+        assert_eq!(offline_uuid("Notch").to_string(), "b50ad385-829d-3141-a216-7e7d7539ba7f");
+    }
+    #[test]
+    fn block_pos_roundtrip() {
+        let mut v = Vec::new();
+        v.block_pos(-1234, -61, 98765);
+        let n = i64::from_be_bytes(v[..8].try_into().unwrap());
+        assert_eq!(unpack_block_pos(n), (-1234, -61, 98765));
+    }
+}

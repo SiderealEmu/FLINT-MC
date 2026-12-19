@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x86_64,   os: ubuntu-latest,  bin: flint }
+          - { name: linux-arm64,    os: ubuntu-24.04-arm, bin: flint }
+          - { name: windows-x86_64, os: windows-latest, bin: flint.exe }
+          - { name: macos-arm64,    os: macos-latest,   bin: flint }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            tools/bench
+      - name: Test
+        run: cargo test --release --locked
+      - name: Build
+        run: cargo build --release --locked
+      - name: Build bench bot
+        run: cargo build --release
+        working-directory: tools/bench
+      - name: Smoke test (server starts and answers a status ping)
+        shell: bash
+        run: |
+          mkdir smoke && cd smoke
+          ../target/release/${{ matrix.bin }} > flint.log 2>&1 &
+          for i in $(seq 1 50); do grep -q "Flint ready" flint.log && break; sleep 0.2; done
+          cat flint.log
+          ../tools/bench/target/release/flint-bench 127.0.0.1:25565 3 3 walk 50 | tee result.json
+          grep -q '"joined":3' result.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flint-${{ matrix.name }}
+          path: target/release/${{ matrix.bin }}

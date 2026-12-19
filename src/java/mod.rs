@@ -1,0 +1,40 @@
+//! Java Edition (TCP) front end: 26.4.1, protocol 779.
+
+mod codec;
+mod conn;
+pub mod packets;
+
+use crate::config::Config;
+use crate::game::GameHandle;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use tokio::net::TcpListener;
+
+pub const PROTOCOL: i32 = 779;
+pub const VERSION_NAME: &str = "26.4.1";
+
+pub async fn listen(cfg: Arc<Config>, game: GameHandle) -> std::io::Result<SocketAddr> {
+    let listener = TcpListener::bind(&cfg.java.bind).await?;
+    let addr = listener.local_addr()?;
+    let shared = Arc::new(conn::Shared::new(&cfg));
+    tokio::spawn(async move {
+        loop {
+            match listener.accept().await {
+                Ok((sock, peer)) => {
+                    let _ = sock.set_nodelay(true);
+                    let (cfg, game, shared) = (cfg.clone(), game.clone(), shared.clone());
+                    tokio::spawn(async move {
+                        if let Err(e) = conn::handle(sock, peer, cfg, game, shared).await {
+                            log::debug!("java {peer}: {e}");
+                        }
+                    });
+                }
+                Err(e) => {
+                    log::warn!("accept failed: {e}");
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                }
+            }
+        }
+    });
+    Ok(addr)
+}

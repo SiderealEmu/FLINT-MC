@@ -1,0 +1,15 @@
+[package]
+name = "flint-bench"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Headless Java Edition bot swarm used to load-test Flint and other servers"
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "macros", "io-util", "sync"] }
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+fastrand = "2"
+
+[profile.release]
+opt-level = 3

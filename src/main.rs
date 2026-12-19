@@ -1,0 +1,76 @@
+//! Flint: a from-scratch, performance-first Minecraft server for Java and Bedrock.
+
+#[cfg(feature = "mimalloc")]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+mod bedrock;
+mod config;
+mod data;
+mod game;
+mod java;
+mod logger;
+mod net;
+mod world;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+fn main() {
+    logger::init();
+    let path = std::env::args().nth(1).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("flint.toml"));
+    let cfg = match config::Config::load(&path) {
+        Ok(c) => c,
+        Err(e) => {
+            log::error!("config error: {e}");
+            std::process::exit(1);
+        }
+    };
+    let mut rt = tokio::runtime::Builder::new_multi_thread();
+    if cfg.worker_threads > 0 {
+        rt.worker_threads(cfg.worker_threads);
+    }
+    let rt = rt.enable_all().thread_name("flint-worker").build().expect("tokio runtime");
+    rt.block_on(run(cfg));
+}
+
+async fn run(cfg: config::Config) {
+    let started = std::time::Instant::now();
+    let world = Arc::new(world::World::new_flat(cfg.compression_level));
+    let game = game::spawn(world, cfg.max_players);
+    let cfg = Arc::new(cfg);
+
+    if cfg.java.enabled {
+        match java::listen(cfg.clone(), game.clone()).await {
+            Ok(addr) => log::info!("Java Edition listening on {addr} (protocol {})", java::PROTOCOL),
+            Err(e) => log::error!("Java listener failed: {e}"),
+        }
+    }
+    if cfg.bedrock.enabled {
+        match bedrock::listen(cfg.clone(), game.clone()).await {
+            Ok(addr) => log::info!("Bedrock Edition listening on {addr} (protocol {})", bedrock::PROTOCOL),
+            Err(e) => log::error!("Bedrock listener failed: {e}"),
+        }
+    }
+    log::info!("Flint ready in {:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
+    // Stop on Ctrl+C or a "stop" line on the console.
+    let console = async {
+        use tokio::io::AsyncBufReadExt;
+        let mut lines = tokio::io::BufReader::new(tokio::io::stdin()).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            match line.trim() {
+                "stop" | "exit" => return,
+                "list" => log::info!("{} player(s) online", game.online()),
+                "" => {}
+                other => log::info!("Unknown console command: {other} (try: list, stop)"),
+            }
+        }
+        // stdin closed (e.g. running as a service): wait for a signal instead.
+        std::future::pending::<()>().await
+    };
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        _ = console => {}
+    }
+    log::info!("Shutting down");
+}
