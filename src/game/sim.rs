@@ -17,6 +17,7 @@ use crate::world::{ChunkPos, MIN_Y, World};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
+mod campfire;
 mod hopper;
 
 /// Server rules that affect gameplay.
@@ -826,6 +827,7 @@ impl Sim {
         let ids: Vec<i32> = self.players.keys().copied().collect();
         for id in ids {
             self.tick_player(id);
+            self.campfire_burns(id);
         }
         self.tick_entities();
         self.refresh_tickers();
@@ -910,9 +912,16 @@ impl Sim {
             }
             let Some(c) = self.containers.get_mut(&pos) else { continue };
             let Some(m) = &mut c.machine else { continue };
-            if matches!(m, super::machine::Machine::Hopper(_)) {
-                self.tick_hopper(pos);
-                continue;
+            match m {
+                super::machine::Machine::Hopper(_) => {
+                    self.tick_hopper(pos);
+                    continue;
+                }
+                super::machine::Machine::Campfire(_) => {
+                    self.tick_campfire(pos);
+                    continue;
+                }
+                _ => {}
             }
             let before = m.data();
             let out = m.tick(&mut c.items);
@@ -1290,6 +1299,9 @@ impl Sim {
                         self.spawn_entity(pos, [fastrand::f64() * 0.2 - 0.1, 0.2, fastrand::f64() * 0.2 - 0.1], Body::Item { stack: box_item, pickup_delay: 10 });
                     }
                 }
+            } else if campfire::is_campfire(name) {
+                // Food on a campfire falls off (vanilla `preRemoveSideEffects`).
+                self.drop_contents([x, y, z], super::container::read_items(be.list("Items"), 4));
             } else if menu::screen_of(name).is_some_and(|k| k.block_size().is_some()) {
                 // Chests, barrels, dispensers, droppers, hoppers, furnaces and brewing stands
                 // spill their contents.
@@ -1447,6 +1459,9 @@ impl Sim {
         let both_empty = p.inv.held().is_empty() && p.inv.slots[inventory::OFFHAND].is_empty();
         // Block interactions first (doors, gates...), unless sneaking with something in hand.
         if !sneaking || both_empty {
+            if self.use_on_fire_block(id, slot, [x, y, z], clicked) {
+                return;
+            }
             if let Some(kind) = menu::screen_of(registry().block_of(clicked).name) {
                 self.open_screen(id, kind, [x, y, z]);
                 return;
@@ -1461,10 +1476,15 @@ impl Sim {
         if stack.is_empty() {
             return;
         }
+        let Some(p) = self.players.get_mut(&id) else { return };
         let info = stack.info();
         if p.gamemode == 2 {
             return; // adventure: only with can_place_on items (not yet)
         }
+        if self.item_on_fire_block(id, slot, [x, y, z], clicked, face) {
+            return;
+        }
+        let Some(p) = self.players.get_mut(&id) else { return };
         if let Some((changes, roots)) = place::tool_action(&world, x, y, z, clicked, face, info.class) {
             let survival = p.survival_like();
             if survival && info.max_damage > 0 {
@@ -1721,7 +1741,7 @@ impl Sim {
             p.invulnerable = 20;
             dealt = amount;
         }
-        let armor_applies = matches!(kind, DamageKind::Generic | DamageKind::PlayerAttack);
+        let armor_applies = matches!(kind, DamageKind::Generic | DamageKind::PlayerAttack | DamageKind::Campfire);
         if armor_applies {
             let armor: f32 = p.inv.slots[inventory::FEET..=inventory::HEAD].iter().map(|s| s.info().armor).sum();
             let tough: f32 = p.inv.slots[inventory::FEET..=inventory::HEAD].iter().map(|s| s.info().toughness).sum();
@@ -1744,6 +1764,9 @@ impl Sim {
                 epf += s.enchantment("protection") as u32;
                 if kind == DamageKind::Fall {
                     epf += 3 * s.enchantment("feather_falling") as u32;
+                }
+                if kind == DamageKind::Campfire {
+                    epf += 2 * s.enchantment("fire_protection") as u32;
                 }
             }
             dealt *= 1.0 - epf.min(20) as f32 / 25.0;
@@ -1791,6 +1814,7 @@ impl Sim {
             (DamageKind::Starve, _) => format!("{name} starved to death"),
             (DamageKind::PlayerAttack, Some(k)) => format!("{name} was slain by {k}"),
             (DamageKind::Kill, _) => format!("{name} was killed"),
+            (DamageKind::Campfire, _) => format!("{name} went up in flames"),
             _ => format!("{name} died"),
         }
         .into();

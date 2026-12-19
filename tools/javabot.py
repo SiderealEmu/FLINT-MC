@@ -118,6 +118,16 @@ class Client:
             elif pid == 1:
                 eid, j = rvi(data, 0); j += 16; ty, j = rvi(data, j)
                 self.events.append(('add_entity', eid, ty))
+            elif pid == 107:
+                hp = struct.unpack('>f', data[:4])[0]
+                self.health = hp
+                self.events.append(('health', hp))
+            elif pid == 7:
+                p = struct.unpack('>q', data[:8])[0]; ty, j = rvi(data, 8)
+                self.events.append(('block_entity', unpos(p), ty, data[j:]))
+            elif pid == 48:
+                ev, p, d = struct.unpack('>iqi', data[:16])
+                self.events.append(('level_event', ev, unpos(p), d))
             elif pid == 79:
                 n, j = rvi(data, 0); gone = []
                 for _ in range(n):

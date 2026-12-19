@@ -20,6 +20,16 @@ pub enum Machine {
     Furnace(Furnace),
     Brewing(Brewing),
     Hopper(Hopper),
+    Campfire(Campfire),
+}
+
+/// Vanilla `CampfireBlockEntity`'s timers for its four slots: ticks cooked so far
+/// (`CookingTimes`) and ticks needed (`CookingTotalTimes`). The cooking itself lives in
+/// `sim::campfire`, as it depends on the block being lit.
+#[derive(Clone, Debug, Default)]
+pub struct Campfire {
+    pub progress: [i32; 4],
+    pub total: [i32; 4],
 }
 
 /// Vanilla `HopperBlockEntity`'s timing: `cooldownTime` (saved as `TransferCooldown`) and
@@ -97,6 +107,18 @@ impl Machine {
                 recipes_used,
             }));
         }
+        if ty == "campfire" {
+            let arr = |be: &mut Compound, k: &str| {
+                let mut out = [0; 4];
+                if let Some(Tag::IntArray(v)) = be.remove(k) {
+                    for (o, x) in out.iter_mut().zip(v) {
+                        *o = x;
+                    }
+                }
+                out
+            };
+            return Some(Machine::Campfire(Campfire { progress: arr(be, "CookingTimes"), total: arr(be, "CookingTotalTimes") }));
+        }
         if ty == "hopper" {
             return Some(Machine::Hopper(Hopper { cooldown: int(be, "TransferCooldown", -1), ticked: 0 }));
         }
@@ -148,6 +170,14 @@ impl Machine {
             Machine::Hopper(h) => {
                 c.insert("TransferCooldown", Tag::Int(h.cooldown));
             }
+            Machine::Campfire(f) => {
+                // Vanilla saves the item list even when it is empty.
+                if c.get("Items").is_none() {
+                    c.insert("Items", Tag::List(0, Vec::new()));
+                }
+                c.insert("CookingTimes", Tag::IntArray(f.progress.to_vec()));
+                c.insert("CookingTotalTimes", Tag::IntArray(f.total.to_vec()));
+            }
         }
     }
 
@@ -157,6 +187,7 @@ impl Machine {
             Machine::Furnace(f) => [f.lit_remaining, f.lit_total, f.cook_timer, f.cook_total],
             Machine::Brewing(b) => [b.brew_time, b.fuel, b.total_brew_time, b.total_fuel],
             Machine::Hopper(h) => [h.cooldown, 0, 0, 0],
+            Machine::Campfire(f) => f.progress,
         }
     }
 
@@ -175,8 +206,18 @@ impl Machine {
         match self {
             Machine::Furnace(f) => f.tick(items),
             Machine::Brewing(b) => b.tick(items),
-            Machine::Hopper(_) => TickOut::default(),
+            Machine::Hopper(_) | Machine::Campfire(_) => TickOut::default(),
         }
+    }
+}
+
+/// What a campfire turns an item into, and how many ticks it takes (vanilla
+/// `CampfireCookingRecipe`).
+pub fn campfire_recipe(input: &ItemStack) -> Option<(ItemStack, i32)> {
+    let r = recipes().cooking(Station::Campfire, input)?;
+    match &recipes().get(r).kind {
+        Kind::Cooking { result, time, .. } => Some((result.clone(), *time as i32)),
+        _ => None,
     }
 }
 

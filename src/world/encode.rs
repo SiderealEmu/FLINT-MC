@@ -141,10 +141,7 @@ pub fn java_tail(c: &Chunk) -> Vec<u8> {
         out.u8((((key & 15) << 4) | ((key >> 4) & 15)) as u8);
         out.i16_be(((key >> 8) as i32 + super::MIN_Y) as i16);
         out.var(ty as i32);
-        let mut tag = be.clone();
-        for k in ["id", "x", "y", "z", "Items", "keepPacked"] {
-            tag.remove(k);
-        }
+        let tag = java_update_tag(ids::BLOCK_ENTITY_TYPES.get(ty).copied().unwrap_or(""), be);
         nbt::write_network(&Tag::Compound(tag), &mut out);
     }
 
@@ -243,11 +240,44 @@ pub fn chest_partner(x: i32, z: i32, state: u16) -> Option<(i32, i32)> {
     Some((x + dx, z + dz))
 }
 
+/// What a Java client is told about a block entity (vanilla `getUpdateTag`): most send
+/// nothing; campfires and shelves their items; signs, banners, skulls, beacons and the like
+/// everything they save.
+pub fn java_update_tag(ty: &str, be: &crate::nbt::Compound) -> crate::nbt::Compound {
+    let mut out = crate::nbt::Compound::new();
+    match ty {
+        "campfire" | "shelf" => {
+            out.insert("Items", be.get("Items").cloned().unwrap_or(Tag::List(0, Vec::new())));
+            if let Some(v) = be.get("align_items_to_bottom") {
+                out.insert("align_items_to_bottom", v.clone());
+            }
+        }
+        "brushable_block" => {
+            if let Some(v) = be.get("item") {
+                out.insert("item", v.clone());
+            }
+        }
+        "banner" | "beacon" | "conduit" | "creaking_heart" | "decorated_pot" | "sign" | "hanging_sign" | "skull" | "end_gateway" | "mob_spawner" | "trial_spawner"
+        | "vault" | "structure_block" | "jigsaw" | "test_block" | "test_instance_block" | "command_block" => {
+            out = be.clone();
+            for k in ["id", "x", "y", "z", "keepPacked", "SpawnPotentials"] {
+                out.remove(k);
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
 /// What a Bedrock client needs to know about a block's block actor, if anything. Bedrock
-/// chest states carry no left/right: double chests pair through their block actors.
-pub fn bedrock_block_actor(x: i32, y: i32, z: i32, state: u16) -> Option<crate::nbt::Compound> {
+/// chest states carry no left/right: double chests pair through their block actors; a
+/// campfire's food is drawn from its block actor (given its saved data).
+pub fn bedrock_block_actor(x: i32, y: i32, z: i32, state: u16, be: Option<&crate::nbt::Compound>) -> Option<crate::nbt::Compound> {
     use crate::nbt::Tag;
     let name = registry().block_of(state).name;
+    if name == "campfire" || name == "soul_campfire" {
+        return be.map(|be| bedrock_campfire(x, y, z, be));
+    }
     if !(name == "chest" || name == "trapped_chest" || name.ends_with("copper_chest")) {
         return None;
     }
@@ -261,6 +291,28 @@ pub fn bedrock_block_actor(x: i32, y: i32, z: i32, state: u16) -> Option<crate::
         c.insert("pairz", Tag::Int(pz));
     }
     Some(c)
+}
+
+/// A campfire's Bedrock block actor: its food as `Item1`..`Item4` with cooking times.
+pub fn bedrock_campfire(x: i32, y: i32, z: i32, be: &crate::nbt::Compound) -> crate::nbt::Compound {
+    use crate::nbt::Tag;
+    let mut c = crate::nbt::Compound::new();
+    c.insert("id", Tag::String("Campfire".into()));
+    c.insert("x", Tag::Int(x));
+    c.insert("y", Tag::Int(y));
+    c.insert("z", Tag::Int(z));
+    let items = crate::game::container::read_items(be.list("Items"), 4);
+    let times = match be.get("CookingTimes") {
+        Some(Tag::IntArray(v)) => v.clone(),
+        _ => Vec::new(),
+    };
+    for (i, s) in items.iter().enumerate() {
+        if let Some(item) = crate::bedrock::item_disk_nbt(s) {
+            c.insert(format!("Item{}", i + 1), Tag::Compound(item));
+            c.insert(format!("ItemTime{}", i + 1), Tag::Int(times.get(i).copied().unwrap_or(0)));
+        }
+    }
+    c
 }
 
 pub fn bedrock_tail(c: &Chunk, pos: super::ChunkPos) -> (u32, Vec<u8>) {
@@ -297,13 +349,14 @@ pub fn bedrock_tail(c: &Chunk, pos: super::ChunkPos) -> (u32, Vec<u8>) {
         prev = Some(cur);
     }
     out.u8(0); // border blocks
-    // Block actors the client cannot work out from the blocks (paired chests).
-    for &key in c.block_entities.keys() {
+    // Block actors the client cannot work out from the blocks (paired chests, food on
+    // campfires).
+    for (&key, be) in &c.block_entities {
         let (lx, lz, ly) = ((key & 15) as i32, ((key >> 4) & 15) as i32, (key >> 8) as i32);
         let state = c.get(lx, ly, lz);
         let (x, y, z) = (pos.x * 16 + lx, ly + super::MIN_Y, pos.z * 16 + lz);
-        if let Some(a) = bedrock_block_actor(x, y, z, state) {
-            if a.get("pairx").is_some() {
+        if let Some(a) = bedrock_block_actor(x, y, z, state, Some(be)) {
+            if a.get("pairx").is_some() || a.get("Item1").is_some() || a.get("Item2").is_some() || a.get("Item3").is_some() || a.get("Item4").is_some() {
                 crate::nbt::write_bedrock_network(&a, &mut out);
             }
         }

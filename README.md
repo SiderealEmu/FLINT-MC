@@ -130,13 +130,18 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   from above, fuel from the sides and gives its output below; a brewing stand takes its
   reagent from above, bottles and blaze powder from the sides), double chests as one
   inventory, hopper chains timed tick for tick, loot chests filling when a hopper touches them.
+- Campfires and soul campfires: up to four foods cook on them (shown to both editions) and
+  drop off when done, signal smoke over a hay bale, shovels put them out, flint and steel
+  and fire charges light them (and candles), standing in a lit one burns, and their food
+  spills when broken. Java clients get vanilla's block entity update tags, so chunks no
+  longer carry a chest's or furnace's saved data.
 - The default game mode is survival, on easy difficulty, with PvP on.
 
 ## Not in scope yet
 
 - Skins across editions: Java players' own skins are not yet shown to Bedrock players, nor
   Bedrock skins to Java players (Java only accepts skins signed by Mojang).
-- Being built, in this order: campfires, the work blocks (enchanting,
+- Being built, in this order: the work blocks (enchanting,
   anvils and the rest), vanilla terrain generation, mobs and
   projectiles, redstone, fluids and crops, the Nether and the End, then the full command
   set with ops, bans and game rules. Chunks that do not exist on disk are generated as
@@ -226,13 +231,15 @@ compression_threshold = 256
   creative picks, PvP, void death with the death screen, respawn) and the creative-inventory
   test. A Bedrock client watching the Java bots saw their items, pickups, block breaks, held
   items, hurt and death with no decode errors.
-- **Crafting, storage, furnaces, brewing and hoppers.** [`tools/craft_bot.py`](tools/craft_bot.py)
+- **Crafting, storage, furnaces, brewing, hoppers and campfires.** [`tools/craft_bot.py`](tools/craft_bot.py)
   (17 checks), [`tools/storage_bot.py`](tools/storage_bot.py) (32 checks, including two
   players sharing a chest and contents surviving a restart) and
   [`tools/furnace_bot.py`](tools/furnace_bot.py) (29 checks, plus 3 after a restart: a blast
-  furnace still burning with its items) and [`tools/hopper_bot.py`](tools/hopper_bot.py) (21
-  checks, plus 2 after a restart) drive Java players; `bcraft.js` (13), `bstore.js` (22),
-  `bfurnace.js` (23) and `bhopper.js` (4) drive Bedrock ones. Vanilla's codecs decoded every
+  furnace still burning with its items), [`tools/hopper_bot.py`](tools/hopper_bot.py) (21
+  checks, plus 2 after a restart) and [`tools/campfire_bot.py`](tools/campfire_bot.py) (15,
+  plus 2 on a survival server: standing in a lit campfire hurts) drive Java players;
+  `bcraft.js` (13), `bstore.js` (22), `bfurnace.js` (23), `bhopper.js` (4) and
+  `bcampfire.js` (6) drive Bedrock ones. Vanilla's codecs decoded every
   recorded packet, and vanilla's codecs read the chests, furnaces, brewing stands and hoppers
   Flint saved.
 - **Not yet checked: real game clients.** Testing with the official Java and Bedrock games

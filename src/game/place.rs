@@ -297,7 +297,7 @@ pub fn interact(world: &World, x: i32, y: i32, z: i32, state: u16, c: &Ctx) -> O
         c if c.ends_with("ChestBlock")
             || matches!(
                 c,
-                "FurnaceBlock" | "SmokerBlock" | "BlastFurnaceBlock" | "CraftingTableBlock" | "AnvilBlock" | "EnchantingTableBlock" | "BarrelBlock" | "ShulkerBoxBlock" | "HopperBlock" | "DispenserBlock" | "DropperBlock" | "BrewingStandBlock" | "GrindstoneBlock" | "StonecutterBlock" | "LoomBlock" | "CartographyTableBlock" | "SmithingTableBlock" | "BeaconBlock" | "LecternBlock" | "CrafterBlock" | "BedBlock" | "StrawBedBlock" | "NoteBlock" | "RepeaterBlock" | "ComparatorBlock" | "DaylightDetectorBlock" | "ButtonBlock" | "CakeBlock" | "CandleCakeBlock" | "EnderChestBlock" | "JukeboxBlock" | "RespawnAnchorBlock" | "CommandBlock" | "StructureBlock" | "JigsawBlock" | "ChiseledBookShelfBlock" | "DecoratedPotBlock" | "ShelfBlock" | "VaultBlock" | "BellBlock" | "ComposterBlock" | "CampfireBlock"
+                "FurnaceBlock" | "SmokerBlock" | "BlastFurnaceBlock" | "CraftingTableBlock" | "AnvilBlock" | "EnchantingTableBlock" | "BarrelBlock" | "ShulkerBoxBlock" | "HopperBlock" | "DispenserBlock" | "DropperBlock" | "BrewingStandBlock" | "GrindstoneBlock" | "StonecutterBlock" | "LoomBlock" | "CartographyTableBlock" | "SmithingTableBlock" | "BeaconBlock" | "LecternBlock" | "CrafterBlock" | "BedBlock" | "StrawBedBlock" | "NoteBlock" | "RepeaterBlock" | "ComparatorBlock" | "DaylightDetectorBlock" | "ButtonBlock" | "CakeBlock" | "CandleCakeBlock" | "EnderChestBlock" | "JukeboxBlock" | "RespawnAnchorBlock" | "CommandBlock" | "StructureBlock" | "JigsawBlock" | "ChiseledBookShelfBlock" | "DecoratedPotBlock" | "ShelfBlock" | "VaultBlock" | "BellBlock" | "ComposterBlock"
             ) =>
         {
             Some(Vec::new())
@@ -573,6 +573,9 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
     }
     if water && r.prop(s, "waterlogged").is_some() {
         s = set(s, "waterlogged", "true");
+        if cls == "CampfireBlock" {
+            s = set(s, "lit", "false");
+        }
     }
     if !can_survive(world, px, py, pz, s) {
         return None;
@@ -686,6 +689,8 @@ pub fn shape(world: &World, x: i32, y: i32, z: i32, state: u16) -> u16 {
     };
     let mut s = state;
     match cls {
+        // A hay bale under a campfire makes its smoke rise high (signal fire).
+        "CampfireBlock" => s = r.with_prop(s, "signal_fire", if name(nb(DOWN)) == "hay_block" { "true" } else { "false" }),
         "FenceBlock" => {
             let nether = n == "nether_brick_fence";
             for d in 2..6u8 {

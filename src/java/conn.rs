@@ -325,11 +325,11 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
 /// Damage type registry ids (the order the client received in configuration).
 fn damage_type_id(kind: DamageKind) -> i32 {
     use std::sync::OnceLock;
-    static IDS: OnceLock<[i32; 6]> = OnceLock::new();
+    static IDS: OnceLock<[i32; 7]> = OnceLock::new();
     let ids = IDS.get_or_init(|| {
         let reg = data::java_registry("minecraft:damage_type");
         let find = |n: &str| reg.iter().position(|x| x.strip_prefix("minecraft:").unwrap_or(x) == n).unwrap_or(0) as i32;
-        [find("generic"), find("fall"), find("out_of_world"), find("starve"), find("player_attack"), find("generic_kill")]
+        [find("generic"), find("fall"), find("out_of_world"), find("starve"), find("player_attack"), find("generic_kill"), find("campfire")]
     });
     ids[match kind {
         DamageKind::Generic => 0,
@@ -338,6 +338,7 @@ fn damage_type_id(kind: DamageKind) -> i32 {
         DamageKind::Starve => 3,
         DamageKind::PlayerAttack => 4,
         DamageKind::Kill => 5,
+        DamageKind::Campfire => 6,
     }]
 }
 
@@ -947,8 +948,29 @@ impl Play {
                     });
                 }
             }
+            Event::BlockEntityData { x, y, z, ty, data } => {
+                if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
+                    let tag = crate::world::encode::java_update_tag(ty, data);
+                    let id = ids::BLOCK_ENTITY_TYPES.iter().position(|t| t == ty).unwrap_or(0);
+                    self.c.send(cb::BLOCK_ENTITY_DATA, |b| {
+                        b.block_pos(*x, *y, *z);
+                        b.var(id as i32);
+                        crate::nbt::write_network(&crate::nbt::Tag::Compound(tag), b);
+                    });
+                }
+            }
+            Event::LevelEvent { x, y, z, java, data, .. } => {
+                if *java != 0 && self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
+                    self.c.send(cb::LEVEL_EVENT, |b| {
+                        b.i32_be(*java);
+                        b.block_pos(*x, *y, *z);
+                        b.i32_be(*data);
+                        b.bool(false);
+                    });
+                }
+            }
             Event::Sound { java, pos, volume, pitch, .. } => {
-                if self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
+                if !java.is_empty() && self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
                     self.c.send(cb::SOUND, |b| {
                         b.var(0); // direct sound event: identifier, no fixed range
                         b.str(&format!("minecraft:{java}"));

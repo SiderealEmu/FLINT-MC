@@ -106,6 +106,8 @@ pub enum DamageKind {
     Starve,
     PlayerAttack,
     Kill,
+    /// Standing in a lit campfire.
+    Campfire,
 }
 
 #[derive(Debug)]
@@ -116,6 +118,11 @@ pub enum Event {
     /// A chat line, already formatted as plain text.
     Chat(Arc<str>),
     BlockChanged { x: i32, y: i32, z: i32, state: u16 },
+    /// A block entity the clients draw changed (food on a campfire): its type and saved data.
+    BlockEntityData { x: i32, y: i32, z: i32, ty: &'static str, data: Arc<crate::nbt::Compound> },
+    /// A Java level event (sounds and particles the client works out; 0: none) and its
+    /// Bedrock counterpart (0: none).
+    LevelEvent { x: i32, y: i32, z: i32, java: i32, bedrock: i32, data: i32 },
     Swing { id: i32 },
     /// Block break particles and sound, for everyone but the breaker.
     BlockBroken { by: i32, x: i32, y: i32, z: i32, state: u16 },

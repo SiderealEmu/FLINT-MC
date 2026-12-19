@@ -11,6 +11,8 @@ mod raknet;
 mod recipes;
 mod skin;
 
+pub(crate) use item::disk_nbt as item_disk_nbt;
+
 use crate::config::Config;
 use crate::game::GameHandle;
 use parking_lot::Mutex;

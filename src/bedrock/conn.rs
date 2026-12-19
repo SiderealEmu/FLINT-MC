@@ -1005,12 +1005,30 @@ impl Conn {
                 self.block_changed_crack(*x, *y, *z);
                 if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
                     self.update_block(*x, *y, *z, *state);
-                    if let Some(a) = crate::world::encode::bedrock_block_actor(*x, *y, *z, *state) {
+                    if let Some(a) = crate::world::encode::bedrock_block_actor(*x, *y, *z, *state, None) {
                         self.send(BLOCK_ACTOR_DATA, |b| {
                             b.block_pos(*x, *y, *z);
                             crate::nbt::write_bedrock_network(&a, b);
                         });
                     }
+                }
+            }
+            Event::BlockEntityData { x, y, z, ty, data } => {
+                if *ty == "campfire" && self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
+                    let a = crate::world::encode::bedrock_campfire(*x, *y, *z, data);
+                    self.send(BLOCK_ACTOR_DATA, |b| {
+                        b.block_pos(*x, *y, *z);
+                        crate::nbt::write_bedrock_network(&a, b);
+                    });
+                }
+            }
+            Event::LevelEvent { x, y, z, bedrock, data, .. } => {
+                if *bedrock != 0 && self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
+                    self.send(LEVEL_EVENT, |b| {
+                        b.zz32(*bedrock);
+                        b.vec3(*x as f32 + 0.5, *y as f32 + 0.5, *z as f32 + 0.5);
+                        b.zz32(*data);
+                    });
                 }
             }
             Event::BlockAction { x, y, z, action, param, .. } => {

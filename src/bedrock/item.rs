@@ -179,6 +179,25 @@ fn write_user_data(b: &mut Vec<u8>, s: &ItemStack, net_id: i16) {
 }
 
 /// `ItemInstance`: a stack in an inventory, with its stack network id (0 for none).
+/// The item as Bedrock saves it inside a block actor (`Name`, `Count`, `Damage`, `tag`), as
+/// a campfire's food is sent. None for an empty stack or an item Bedrock lacks.
+pub fn disk_nbt(s: &ItemStack) -> Option<Compound> {
+    if s.is_empty() {
+        return None;
+    }
+    let (net, meta, _) = ids(s);
+    let name = super::recipes::bedrock_name(net)?;
+    let mut c = Compound::new();
+    c.insert("Name", Tag::String(name.into()));
+    c.insert("Count", Tag::Byte(s.count as i8));
+    c.insert("Damage", Tag::Short(meta as i16));
+    c.insert("WasPickedUp", Tag::Byte(0));
+    if let Some(t) = user_nbt(s) {
+        c.insert("tag", Tag::Compound(t));
+    }
+    Some(c)
+}
+
 pub fn write_instance(b: &mut Vec<u8>, s: &ItemStack, net_id: i32) {
     if s.is_empty() {
         b.i16_le(0);

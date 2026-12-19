@@ -125,6 +125,12 @@ fn skip_nbt(r: &mut Reader, ty: u8, depth: u8) -> DResult<()> {
     Ok(())
 }
 
+/// A Bedrock item network id's identifier ("minecraft:beef").
+pub(super) fn bedrock_name(id: i16) -> Option<&'static str> {
+    static NAMES: std::sync::OnceLock<HashMap<i16, &'static str>> = std::sync::OnceLock::new();
+    NAMES.get_or_init(bedrock_names).get(&id).copied()
+}
+
 /// Bedrock item network id -> identifier, from the item registry the client receives.
 fn bedrock_names() -> HashMap<i16, &'static str> {
     let mut out = HashMap::new();
