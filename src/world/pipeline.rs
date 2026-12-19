@@ -12,9 +12,12 @@
 
 use super::chunk::{BIOME_MIN_BITS, BLOCK_MIN_BITS, Blocks, Chunk, SECTIONS};
 use super::light::{self, LightView};
+use super::worldgen::biome::BiomeId;
+use super::worldgen::feature::level::facts;
 use super::worldgen::terrain::{Generator, Proto};
 use super::{ChunkPos, MIN_Y};
-use crate::nbt::Tag;
+use crate::data::blocks::{flag, registry};
+use crate::nbt::{Compound, Tag};
 use parking_lot::{Condvar, Mutex};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -31,7 +34,10 @@ enum Stage {
 
 struct Slot {
     stage: Stage,
+    /// The world chunk, once its blocks are final (or it already existed).
     chunk: Option<Arc<Mutex<Chunk>>>,
+    /// The generated chunk while features of its 3x3 may still change it.
+    proto: Option<Held>,
     /// A step is using this chunk (as its own chunk or as a neighbour it writes).
     busy: bool,
     /// Standalone light computed (done once its blocks are final).
@@ -46,6 +52,60 @@ enum Job {
     Terrain(ChunkPos),
     Features(ChunkPos),
     Full(ChunkPos),
+    /// Nothing else can run: pack an unpacked proto chunk that waits for its neighbours.
+    Pack(ChunkPos),
+}
+
+/// A proto chunk kept between steps. Edge chunks can wait a long time for neighbours, so
+/// idle workers pack them like world chunk sections (about a tenth of the memory).
+enum Held {
+    Open(Box<Proto>),
+    Packed(Box<PackedProto>),
+}
+
+struct PackedProto {
+    cx: i32,
+    cz: i32,
+    min_y: i32,
+    height: i32,
+    blocks: Vec<Blocks>,
+    biomes: Vec<Blocks>,
+    post: Vec<u32>,
+    extra: super::worldgen::feature::level::Extra,
+}
+
+impl Held {
+    fn open(self) -> Box<Proto> {
+        match self {
+            Held::Open(p) => p,
+            Held::Packed(k) => {
+                let k = *k;
+                let mut p = Box::new(Proto { cx: k.cx, cz: k.cz, min_y: k.min_y, height: k.height, blocks: vec![0; 0], biomes: Vec::new(), post: k.post, extra: k.extra });
+                p.blocks = unpack(&k.blocks, |v| v);
+                p.biomes = unpack(&k.biomes, |v| v as BiomeId);
+                p
+            }
+        }
+    }
+
+    fn pack(p: Box<Proto>) -> Held {
+        let p = *p;
+        let blocks = p.blocks.chunks(4096).map(|s| pack(s.iter().copied(), BLOCK_MIN_BITS)).collect();
+        let biomes = p.biomes.chunks(4096).map(|s| pack(s.iter().map(|&b| b as u16), BIOME_MIN_BITS)).collect();
+        Held::Packed(Box::new(PackedProto { cx: p.cx, cz: p.cz, min_y: p.min_y, height: p.height, blocks, biomes, post: p.post, extra: p.extra }))
+    }
+}
+
+fn unpack<T: Copy + Default>(sections: &[Blocks], f: impl Fn(u16) -> T) -> Vec<T> {
+    let mut out = vec![T::default(); sections.len() * 4096];
+    for (s, b) in sections.iter().enumerate() {
+        let dst = &mut out[s * 4096..(s + 1) * 4096];
+        match b {
+            Blocks::Single(v) => dst.fill(f(*v)),
+            b => dst.iter_mut().enumerate().for_each(|(i, d)| *d = f(b.get(i))),
+        }
+    }
+    out
 }
 
 #[derive(Default)]
@@ -60,6 +120,8 @@ struct Inner {
     plan_q: VecDeque<(ChunkPos, u64)>,
     /// Full chunks whose slots were dropped: they count as done for their neighbours.
     full_gone: HashSet<ChunkPos>,
+    /// Slots holding an unpacked proto that waits (candidates for `Job::Pack`).
+    open: HashSet<ChunkPos>,
     stop: bool,
 }
 
@@ -166,7 +228,7 @@ impl Pipeline {
             }
             match g.slots.get_mut(&q) {
                 None => {
-                    g.slots.insert(q, Slot { stage: Stage::Pending, chunk: None, busy: true, lit: false, prio });
+                    g.slots.insert(q, Slot { stage: Stage::Pending, chunk: None, proto: None, busy: true, lit: false, prio });
                     out.push(q);
                 }
                 Some(s) if s.prio > prio => {
@@ -278,10 +340,18 @@ impl Pipeline {
             g.slots.get_mut(&p).unwrap().busy = true;
             return Some(Job::Terrain(p));
         }
+        while let Some(&p) = g.open.iter().next() {
+            g.open.remove(&p);
+            if let Some(s) = g.slots.get_mut(&p).filter(|s| !s.busy && matches!(s.proto, Some(Held::Open(_)))) {
+                s.busy = true;
+                return Some(Job::Pack(p));
+            }
+        }
         None
     }
 
     fn worker(self: Arc<Self>) {
+        let mut worked = false;
         loop {
             let job = {
                 let mut g = self.inner.lock();
@@ -292,9 +362,16 @@ impl Pipeline {
                     if let Some(j) = Self::next_job(&mut g) {
                         break j;
                     }
+                    if worked {
+                        // Going idle after a burst: give the memory it freed back.
+                        worked = false;
+                        parking_lot::MutexGuard::unlocked(&mut g, crate::release_free_memory);
+                        continue;
+                    }
                     self.work.wait(&mut g);
                 }
             };
+            worked = true;
             match job {
                 Job::Plan(pos, prio) => {
                     // Generated before and dropped here: the world has it (memory or disk).
@@ -324,26 +401,83 @@ impl Pipeline {
                     }
                 }
                 Job::Terrain(p) => {
-                    let proto = self.generator.generate(p.x, p.z);
-                    let chunk = to_chunk(&proto);
+                    let proto = Box::new(self.generator.generate(p.x, p.z));
                     let mut g = self.inner.lock();
                     let s = g.slots.get_mut(&p).unwrap();
-                    s.chunk = Some(Arc::new(Mutex::new(chunk)));
+                    s.proto = Some(Held::Open(proto));
                     s.stage = Stage::Terrain;
                     s.busy = false;
+                    g.open.insert(p);
                     for q in around(p, 1) {
                         self.check_features(&mut g, q);
                     }
                 }
                 Job::Features(p) => {
-                    // Features are not ported yet: the step only orders the pipeline.
+                    // The 3x3 are busy, so their protos are this step's alone. A neighbour that
+                    // was already a full chunk is read from a copy: features never change it.
+                    let taken: Vec<(Option<Held>, Option<Arc<Mutex<Chunk>>>)> = {
+                        let mut g = self.inner.lock();
+                        around(p, 1)
+                            .map(|q| {
+                                let s = g.slots.get_mut(&q).unwrap();
+                                (s.proto.take(), s.chunk.clone())
+                            })
+                            .collect()
+                    };
+                    let mut protos: Vec<Box<Proto>> = taken
+                        .into_iter()
+                        .zip(around(p, 1))
+                        .map(|((proto, chunk), q)| match proto {
+                            Some(h) => h.open(),
+                            None => Box::new(from_chunk(&chunk.expect("neighbour has terrain").lock(), q.x, q.z)),
+                        })
+                        .collect();
+                    self.generator.decorate(protos.iter_mut().map(|b| &mut **b).collect());
+                    // Chunks whose 3x3 have all had their features can no longer change: they
+                    // become world chunks (and stay busy until then).
+                    let finals: Vec<(ChunkPos, Box<Proto>)> = {
+                        let mut g = self.inner.lock();
+                        g.slots.get_mut(&p).unwrap().stage = Stage::Featured;
+                        let mut finals = Vec::new();
+                        for (q, proto) in around(p, 1).zip(protos) {
+                            if g.slots[&q].stage == Stage::Full {
+                                g.slots.get_mut(&q).unwrap().busy = false;
+                                continue;
+                            }
+                            if around(q, 1).all(|r| Self::done_enough(&g, r, Stage::Featured)) {
+                                finals.push((q, proto));
+                            } else {
+                                let s = g.slots.get_mut(&q).unwrap();
+                                s.proto = Some(Held::Open(proto));
+                                s.busy = false;
+                                g.open.insert(q);
+                            }
+                        }
+                        finals
+                    };
+                    let chunks: Vec<(ChunkPos, Chunk)> = finals.into_iter().map(|(q, proto)| (q, to_chunk(&proto))).collect();
+                    // (`open` may still name them: `Job::Pack` skips slots without a proto.)
                     let mut g = self.inner.lock();
-                    around(p, 1).for_each(|q| g.slots.get_mut(&q).unwrap().busy = false);
-                    g.slots.get_mut(&p).unwrap().stage = Stage::Featured;
+                    for (q, chunk) in chunks {
+                        let s = g.slots.get_mut(&q).unwrap();
+                        s.chunk = Some(Arc::new(Mutex::new(chunk)));
+                        s.busy = false;
+                    }
                     let wanted: Vec<ChunkPos> = around(p, 2).filter(|q| g.wanted.contains_key(q)).collect();
                     for q in wanted {
                         self.check_full(&mut g, q);
                     }
+                }
+                Job::Pack(p) => {
+                    let proto = self.inner.lock().slots.get_mut(&p).unwrap().proto.take();
+                    let held = match proto {
+                        Some(Held::Open(proto)) => Held::pack(proto),
+                        other => other.expect("packing a slot without a proto"),
+                    };
+                    let mut g = self.inner.lock();
+                    let s = g.slots.get_mut(&p).unwrap();
+                    s.proto = Some(held);
+                    s.busy = false;
                 }
                 Job::Full(p) => {
                     let (chunks, unlit): (Vec<Arc<Mutex<Chunk>>>, Vec<bool>) = {
@@ -482,5 +616,200 @@ pub fn to_chunk(p: &Proto) -> Chunk {
         }
         c.extra.insert("PostProcessing", Tag::List(9, lists.into_iter().map(|l| Tag::List(if l.is_empty() { 0 } else { 2 }, l)).collect()));
     }
+    let r = registry();
+    let (bx, bz) = (p.cx * 16, p.cz * 16);
+    let at = |i: u32| (bx + (i & 15) as i32, p.min_y + (i >> 8) as i32, bz + ((i >> 4) & 15) as i32);
+    // Block entities: a block that still has one gets its data, or a fresh one for vanilla's
+    // "DUMMY" marker (`LevelChunk.promotePendingBlockEntity`).
+    for (&i, data) in &p.extra.block_entities {
+        let state = p.blocks[i as usize];
+        if !r.info(state).has(flag::BLOCK_ENTITY) {
+            continue;
+        }
+        let mut be = match data {
+            Some(d) => d.clone(),
+            None => match crate::data::block_entities::of_block(r.block_of(state).name) {
+                Some(ty) => {
+                    let mut be = Compound::new();
+                    be.insert("id", Tag::String(format!("minecraft:{ty}")));
+                    be
+                }
+                None => continue,
+            },
+        };
+        let (x, y, z) = at(i);
+        be.insert("x", Tag::Int(x));
+        be.insert("y", Tag::Int(y));
+        be.insert("z", Tag::Int(z));
+        c.block_entities.insert(i, be);
+    }
+    // Scheduled ticks as a proto chunk saves them (`ProtoChunkTicks`): one per type and
+    // position, the first scheduled, with delay 0 (they run as soon as the chunk ticks).
+    let ticks = |list: &[(u32, u16, i32)], id: &dyn Fn(u16) -> String| -> Option<Tag> {
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for &(i, s, _) in list {
+            let id = id(s);
+            if !seen.insert((i, id.clone())) {
+                continue;
+            }
+            let (x, y, z) = at(i);
+            let mut t = Compound::new();
+            t.insert("i", Tag::String(id));
+            t.insert("x", Tag::Int(x));
+            t.insert("y", Tag::Int(y));
+            t.insert("z", Tag::Int(z));
+            t.insert("t", Tag::Int(0));
+            t.insert("p", Tag::Int(0));
+            out.push(Tag::Compound(t));
+        }
+        (!out.is_empty()).then(|| Tag::List(10, out))
+    };
+    if let Some(t) = ticks(&p.extra.block_ticks, &|s| format!("minecraft:{}", r.block_of(s).name)) {
+        c.extra.insert("block_ticks", t);
+    }
+    let fluid_id = |s: u16| {
+        let f = facts().fluid(s);
+        let kind = if f.is_lava() { "lava" } else { "water" };
+        if f.source { format!("minecraft:{kind}") } else { format!("minecraft:flowing_{kind}") }
+    };
+    if let Some(t) = ticks(&p.extra.fluid_ticks, &fluid_id) {
+        c.extra.insert("fluid_ticks", t);
+    }
+    // Entities placed by world generation (end crystals; later structure mobs), saved as a
+    // proto chunk keeps them until the chunk is live.
+    if !p.extra.entities.is_empty() {
+        c.extra.insert("entities", Tag::List(10, p.extra.entities.iter().cloned().map(Tag::Compound).collect()));
+    }
     c
+}
+
+/// A world chunk as a proto chunk, for a neighbour's features step to read. Its blocks are
+/// final, so whatever is written into the copy is dropped.
+pub fn from_chunk(c: &Chunk, cx: i32, cz: i32) -> Proto {
+    let mut p = Proto::new(cx, cz, MIN_Y, super::HEIGHT);
+    let mut palette = [0u64; 4];
+    for (s, sec) in c.sections.iter().enumerate() {
+        let r = s * 4096..(s + 1) * 4096;
+        match &sec.blocks {
+            Blocks::Single(b) => p.blocks[r.clone()].fill(*b),
+            b => p.blocks[r.clone()].iter_mut().enumerate().for_each(|(i, v)| *v = b.get(i)),
+        }
+        match &sec.biomes {
+            Blocks::Single(b) => {
+                p.biomes[r].fill(*b as BiomeId);
+                palette[*b as usize / 64] |= 1 << (b % 64);
+            }
+            b @ Blocks::Paletted { palette: pal, .. } => {
+                p.biomes[r].iter_mut().enumerate().for_each(|(i, v)| *v = b.get(i) as BiomeId);
+                for &v in pal {
+                    palette[v as usize / 64] |= 1 << (v % 64);
+                }
+            }
+        }
+    }
+    p.prime();
+    p.extra.palette = palette;
+    for &k in c.block_entities.keys() {
+        p.extra.block_entities.insert(k, None);
+    }
+    p
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::worldgen::biome::{self, Source};
+
+    struct Sink(Mutex<HashMap<ChunkPos, Chunk>>);
+    impl Host for Sink {
+        fn existing(&self, pos: ChunkPos) -> Option<Chunk> {
+            self.0.lock().get(&pos).cloned()
+        }
+        fn deliver(&self, pos: ChunkPos, chunk: Chunk) {
+            self.0.lock().insert(pos, chunk);
+        }
+    }
+
+    fn rss_kb() -> u64 {
+        std::fs::read_to_string("/proc/self/status").ok().and_then(|s| s.lines().find(|l| l.starts_with("VmRSS")).and_then(|l| l.split_whitespace().nth(1)?.parse().ok())).unwrap_or(0)
+    }
+
+    /// A player's view (radius 10) generated from scratch: time, what the pipeline keeps
+    /// afterwards, and memory. `cargo test --release pipeline_view -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn pipeline_view() {
+        let start = rss_kb();
+        let g = Generator::new("overworld", Source::MultiNoise(biome::preset("overworld").unwrap()), 12345, -64, 384).unwrap();
+        let before = rss_kb();
+        eprintln!("generator: +{} MB", (before - start) / 1024);
+        let p = Pipeline::new(g, 3);
+        let sink_any = Arc::new(Sink(Mutex::new(HashMap::new())));
+        let sink: Arc<dyn Host> = sink_any.clone();
+        p.set_host(Arc::downgrade(&sink));
+        let t = std::time::Instant::now();
+        let mut order: Vec<ChunkPos> = around(ChunkPos { x: 6, z: -2 }, 10).collect();
+        order.sort_by_key(|c| (c.x - 6).abs().max((c.z + 2).abs()));
+        for &c in &order {
+            p.request(c);
+        }
+        let mut peak_open = 0;
+        while order.iter().any(|&c| p.is_wanted(c)) && t.elapsed().as_secs() < 60 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            let n = p.inner.lock().slots.values().filter(|s| matches!(s.proto, Some(Held::Open(_)))).count();
+            peak_open = peak_open.max(n);
+        }
+        let hwm = std::fs::read_to_string("/proc/self/status").ok().and_then(|s| s.lines().find(|l| l.starts_with("VmHWM")).and_then(|l| l.split_whitespace().nth(1)?.parse::<u64>().ok())).unwrap_or(0);
+        eprintln!("peak open protos {peak_open}, peak rss {} MB", hwm >> 10);
+        if let Some(&c) = order.iter().find(|&&c| p.is_wanted(c)) {
+            let g = p.inner.lock();
+            eprintln!("stuck on {c:?}: queues terrain {} features {} full {} plan {}", g.terrain_q.len(), g.features_q.len(), g.full_q.len(), g.plan_q.len());
+            for q in around(c, 3) {
+                match g.slots.get(&q) {
+                    Some(s) => eprintln!("  {q:?} {:?} busy {} proto {} chunk {} featq {} fullq {}", s.stage, s.busy, s.proto.is_some(), s.chunk.is_some(), g.features_q.contains(&key(s.prio, q)), g.full_q.contains(&key(s.prio, q))),
+                    None => eprintln!("  {q:?} no slot (gone {})", g.full_gone.contains(&q)),
+                }
+            }
+            panic!("pipeline stuck");
+        }
+        let took = t.elapsed();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let g = p.inner.lock();
+        let (mut open, mut packed, mut chunks) = (0, 0, 0);
+        for s in g.slots.values() {
+            match s.proto {
+                Some(Held::Open(_)) => open += 1,
+                Some(Held::Packed(_)) => packed += 1,
+                None => {}
+            }
+            chunks += s.chunk.is_some() as usize;
+        }
+        eprintln!("{} chunks in {took:?}; slots {} (open protos {open}, packed {packed}, chunks {chunks}); rss +{} MB", order.len(), g.slots.len(), (rss_kb() - before) / 1024);
+        // Rough heap sizes: light arrays and paletted sections of the delivered chunks.
+        let size = |c: &Chunk| -> usize {
+            let blocks = |b: &Blocks| match b {
+                Blocks::Single(_) => 0,
+                Blocks::Paletted { palette, idx } => palette.len() * 2 + idx.data.len() * 8,
+            };
+            let light = |l: &crate::world::chunk::Light| if matches!(l, crate::world::chunk::Light::Uniform(_)) { 0 } else { 2048 };
+            c.sections.iter().map(|s| blocks(&s.blocks) + blocks(&s.biomes)).sum::<usize>() + c.sky.iter().chain(c.block_light.iter()).map(light).sum::<usize>()
+        };
+        let delivered: usize = sink_any.0.lock().values().map(size).sum();
+        let kept: usize = g.slots.values().filter_map(|s| s.chunk.as_ref()).map(|c| size(&c.lock())).sum();
+        let packed: usize = g
+            .slots
+            .values()
+            .filter_map(|s| match &s.proto {
+                Some(Held::Packed(k)) => Some(k.blocks.iter().chain(k.biomes.iter()).map(|b| match b {
+                    Blocks::Single(_) => 0,
+                    Blocks::Paletted { palette, idx } => palette.len() * 2 + idx.data.len() * 8,
+                }).sum::<usize>()),
+                _ => None,
+            })
+            .sum();
+        eprintln!("heap estimate: delivered {} MB, kept chunks {} MB, packed protos {} MB", delivered >> 20, kept >> 20, packed >> 20);
+        drop(g);
+        p.stop();
+    }
 }

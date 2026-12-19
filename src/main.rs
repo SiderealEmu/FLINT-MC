@@ -4,6 +4,17 @@
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+/// Returns the calling thread's freed memory to the OS. mimalloc only does that as the
+/// thread keeps allocating, so threads that go idle after a burst (world generation)
+/// call this, or the memory stays counted against the process.
+pub fn release_free_memory() {
+    #[cfg(feature = "mimalloc")]
+    // SAFETY: mi_collect only touches the calling thread's heap and is safe to call at any time.
+    unsafe {
+        libmimalloc_sys::mi_collect(true)
+    };
+}
+
 mod bedrock;
 mod config;
 mod data;

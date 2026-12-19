@@ -615,3 +615,60 @@ mod tests {
         }
     }
 }
+
+/// How much the order neighbouring chunks are decorated in changes the result: vanilla's
+/// own worlds differ the same way between runs, so live worlds can't be compared block for
+/// block (GenDump decorates in a fixed order instead).
+#[cfg(test)]
+mod order_probe {
+    use super::super::biome::{self, Source};
+    use super::super::terrain::{Generator, Proto};
+    use std::collections::HashMap;
+
+    fn run(g: &Generator, c: (i32, i32), order: &[(i32, i32)]) -> HashMap<(i32, i32), Proto> {
+        let mut protos = HashMap::new();
+        for dz in -3..=3 {
+            for dx in -3..=3 {
+                protos.insert((c.0 + dx, c.1 + dz), g.generate(c.0 + dx, c.1 + dz));
+            }
+        }
+        for &(dx, dz) in order {
+            let (cx, cz) = (c.0 + dx, c.1 + dz);
+            let mut taken: Vec<Proto> = Vec::new();
+            for oz in -1..=1 {
+                for ox in -1..=1 {
+                    taken.push(protos.remove(&(cx + ox, cz + oz)).unwrap());
+                }
+            }
+            g.decorate(taken.iter_mut().collect());
+            for p in taken {
+                protos.insert((p.cx, p.cz), p);
+            }
+        }
+        protos
+    }
+
+    #[test]
+    #[ignore]
+    fn decoration_order_effect() {
+        let g = Generator::new("overworld", Source::MultiNoise(biome::preset("overworld").unwrap()), 12345, -64, 384).unwrap();
+        let c = (6, -3);
+        let mut fwd = Vec::new();
+        for dz in -2..=2 {
+            for dx in -2..=2 {
+                fwd.push((dx, dz));
+            }
+        }
+        let rev: Vec<_> = fwd.iter().rev().copied().collect();
+        let a = run(&g, c, &fwd);
+        let b = run(&g, c, &rev);
+        for dz in -1..=1 {
+            for dx in -1..=1 {
+                let k = (c.0 + dx, c.1 + dz);
+                let n = a[&k].blocks.iter().zip(&b[&k].blocks).filter(|(x, y)| x != y).count();
+                eprintln!("chunk {:?}: {n} blocks differ between orders", k);
+            }
+        }
+    }
+}
+
