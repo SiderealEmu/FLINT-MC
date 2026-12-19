@@ -811,7 +811,7 @@ impl Sim {
             return;
         }
         let id = self.alloc_id();
-        let (sx, sy, sz) = self.world.spawn;
+        let (sx, sy, sz) = self.world.spawn();
         let spawn = Pos { x: sx, y: sy, z: sz, yaw: 0.0, pitch: 0.0, on_ground: true };
         let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, properties, bedrock, equipment: Arc::new(Default::default()), look: Default::default() };
         let mut p = Player::new(snap, tx, self.s.gamemode);
@@ -2030,7 +2030,7 @@ impl Sim {
     }
 
     fn respawn(&mut self, id: i32) {
-        let (sx, sy, sz) = self.world.spawn;
+        let (sx, sy, sz) = self.world.spawn();
         if !self.players.get(&id).is_some_and(|p| p.dead) {
             return;
         }

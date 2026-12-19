@@ -32,7 +32,7 @@ pub struct Param {
 
 impl Param {
     #[inline]
-    fn distance(self, t: i64) -> i64 {
+    pub fn distance(self, t: i64) -> i64 {
         let above = t - self.max + 1;
         let below = self.min - t;
         if above > 0 { above } else { below.max(0) }

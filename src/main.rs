@@ -37,8 +37,9 @@ fn main() {
 
 async fn run(cfg: config::Config) {
     let started = std::time::Instant::now();
-    let world = match world::World::open(std::path::Path::new(&cfg.world), cfg.compression_level, cfg.java.compression_threshold) {
-        Ok(w) => Arc::new(w),
+    let gen_opts = world::GenOptions { level_type: cfg.level_type.clone(), seed: cfg.seed.clone(), threads: cfg.generation_threads };
+    let world = match world::World::open_with(std::path::Path::new(&cfg.world), cfg.compression_level, cfg.java.compression_threshold, &gen_opts) {
+        Ok(w) => w,
         Err(e) => {
             log::error!("cannot open world \"{}\": {e}", cfg.world);
             return;
@@ -114,6 +115,7 @@ async fn run(cfg: config::Config) {
         _ = console => {}
     }
     log::info!("Shutting down");
+    world_for_save.stop_generation();
     game.save().await;
     let w = world_for_save.clone();
     let saved = tokio::task::spawn_blocking(move || w.save_all()).await.unwrap_or(0);

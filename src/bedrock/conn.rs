@@ -138,6 +138,8 @@ struct Conn {
     sneaking: bool,
     center: Option<ChunkPos>,
     loaded: HashSet<ChunkPos>,
+    /// Generated chunks as they become ready (None in superflat worlds).
+    chunks_rx: Option<tokio::sync::broadcast::Receiver<ChunkPos>>,
     joined: bool,
     want_join: bool,
     events: Option<mpsc::UnboundedReceiver<Arc<Event>>>,
@@ -173,6 +175,7 @@ pub async fn run(sock: Arc<UdpSocket>, mut rx: mpsc::Receiver<Vec<u8>>, rak: Ses
     let level = cfg.compression_level;
     let gamemode = cfg.gamemode_id();
     let radius = cfg.view_distance as i32;
+    let chunks_rx = game.world.chunks_ready();
     let mut c = Conn {
         sock,
         rak,
@@ -195,6 +198,7 @@ pub async fn run(sock: Arc<UdpSocket>, mut rx: mpsc::Receiver<Vec<u8>>, rak: Ses
         sneaking: false,
         center: None,
         loaded: HashSet::new(),
+        chunks_rx,
         joined: false,
         want_join: false,
         events: None,
@@ -269,6 +273,34 @@ impl Conn {
                     }
                 }
                 _ = async { match deadline { Some(d) => tokio::time::sleep_until(d.into()).await, None => std::future::pending().await } } => {}
+                got = async { match self.chunks_rx.as_mut() { Some(rx) => rx.recv().await, None => std::future::pending().await } } => {
+                    use tokio::sync::broadcast::error::{RecvError, TryRecvError};
+                    let mut rescan = false;
+                    let mut ready = Vec::new();
+                    match got {
+                        Ok(p) => {
+                            ready.push(p);
+                            while let Some(rx) = self.chunks_rx.as_mut() {
+                                match rx.try_recv() {
+                                    Ok(p) => ready.push(p),
+                                    Err(TryRecvError::Lagged(_)) => { rescan = true; break; }
+                                    Err(_) => break,
+                                }
+                            }
+                        }
+                        Err(RecvError::Lagged(_)) => rescan = true,
+                        Err(RecvError::Closed) => self.chunks_rx = None,
+                    }
+                    if let Some(c) = self.center {
+                        let r = self.radius;
+                        if rescan {
+                            ready = self.missing_chunks(c);
+                        }
+                        ready.retain(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2) <= r * r && !self.loaded.contains(p));
+                        ready.sort_by_key(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2));
+                        self.send_chunks(&ready);
+                    }
+                }
                 _ = idle.tick() => {
                     if self.rak.last_recv.elapsed() > Duration::from_secs(20) {
                         return Err(err("timed out"));
@@ -638,6 +670,7 @@ impl Conn {
             b.uvar(0);
             b.u16_le(0);
         });
+        let flat = self.game.world.is_flat();
         self.send(START_GAME, |b| {
             b.zz64(id as i64);
             b.uvar64(id as u64);
@@ -649,7 +682,7 @@ impl Conn {
             b.i16_le(0); // spawn biome type
             b.str("plains");
             b.zz32(0); // overworld
-            b.zz32(2); // flat generator
+            b.zz32(if flat { 2 } else { 1 }); // generator: flat or infinite
             b.zz32(gm);
             b.bool(false); // hardcore
             b.zz32(1); // difficulty easy
@@ -944,6 +977,14 @@ impl Conn {
         });
         // Forget chunks outside the circle (the client drops them on its own).
         self.loaded.retain(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2) <= (r + 1).pow(2));
+        let mut want = self.missing_chunks(c);
+        want.sort_by_key(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2));
+        self.send_chunks(&want);
+    }
+
+    /// Chunks in the view circle around `c` the client does not have.
+    fn missing_chunks(&self, c: ChunkPos) -> Vec<ChunkPos> {
+        let r = self.radius;
         let mut want = Vec::new();
         for dz in -r..=r {
             for dx in -r..=r {
@@ -956,20 +997,24 @@ impl Conn {
                 }
             }
         }
-        if want.is_empty() {
+        want
+    }
+
+    /// Send the chunks of `list` that are ready (the rest follow as they are generated).
+    fn send_chunks(&mut self, list: &[ChunkPos]) {
+        let world = self.game.world.clone();
+        let ready: Vec<_> = list.iter().filter_map(|p| world.bedrock_chunk_ready(*p).map(|e| (*p, e))).collect();
+        if ready.is_empty() {
             return;
         }
-        want.sort_by_key(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2));
         self.flush_batch();
-        let world = self.game.world.clone();
-        for group in want.chunks(CHUNKS_PER_BATCH) {
+        for group in ready.chunks(CHUNKS_PER_BATCH) {
             // One batch: stored(head_i) + precompressed tail_i ... + final block.
             let mut out = Vec::with_capacity(group.len() * 600);
             out.push(ID_GAME);
             out.push(0x00);
             let mut head = Vec::with_capacity(32);
-            for p in group {
-                let enc = world.bedrock_chunk(*p);
+            for (p, enc) in group {
                 let payload_len = enc.raw_len - 1; // last byte is client_biome_update
                 let mut pk = Vec::with_capacity(24);
                 pk.uvar(LEVEL_CHUNK);

@@ -247,6 +247,34 @@ pub fn relight_chunk_standalone(c: &mut Chunk) {
     }
 }
 
+/// Finish the light of the centre chunk of a 3x3 area whose chunks each hold their
+/// standalone light (`relight_chunk_standalone`): light flows across every border inside
+/// the area. Light only travels 15 blocks, so the centre ends up exactly as if the whole
+/// world had been lit; the neighbours only gain light, never more than their true value.
+pub fn relight_borders<V: LightView + ?Sized>(v: &mut V, cx: i32, cz: i32) {
+    let (x0, z0) = ((cx - 1) * 16, (cz - 1) * 16);
+    for sky in [true, false] {
+        let mut q = VecDeque::new();
+        for b in [16, 32] {
+            for t in 0..48 {
+                // Each pair of columns facing each other across a border. Above both
+                // columns' tops everything is open sky on both sides, so nothing changes.
+                for (ax, az, bx, bz) in [(x0 + b - 1, z0 + t, x0 + b, z0 + t), (x0 + t, z0 + b - 1, x0 + t, z0 + b)] {
+                    let top = if sky { v.column_top(ax, az).max(v.column_top(bx, bz)).min(LY_MAX) } else { LY_MAX };
+                    for ly in 0..top {
+                        for (x, z) in [(ax, az), (bx, bz)] {
+                            if v.light(sky, x, ly, z) > 1 {
+                                q.push_back((x, ly, z));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        propagate(v, sky, &mut q);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

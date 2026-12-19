@@ -310,6 +310,7 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
         max_view: cfg.view_distance,
         center: ChunkPos::of_block(join.spawn.x.floor() as i32, join.spawn.z.floor() as i32),
         loaded: HashSet::new(),
+        chunks_rx: game.world.chunks_ready(),
         entities: HashMap::new(),
         sneaking: false,
         dead: false,
@@ -370,6 +371,8 @@ struct Play {
     max_view: u32,
     center: ChunkPos,
     loaded: HashSet<ChunkPos>,
+    /// Generated chunks as they become ready (None in superflat worlds).
+    chunks_rx: Option<tokio::sync::broadcast::Receiver<ChunkPos>>,
     /// Entities this client knows about: entity id -> uuid.
     entities: HashMap<i32, Uuid>,
     sneaking: bool,
@@ -413,6 +416,27 @@ impl Play {
                         self.event(&ev);
                     }
                 }
+                got = async { match self.chunks_rx.as_mut() { Some(rx) => rx.recv().await, None => std::future::pending().await } } => {
+                    use tokio::sync::broadcast::error::{RecvError, TryRecvError};
+                    match got {
+                        Ok(p) => {
+                            let mut ready = vec![p];
+                            while let Some(rx) = self.chunks_rx.as_mut() {
+                                match rx.try_recv() {
+                                    Ok(p) => ready.push(p),
+                                    Err(TryRecvError::Lagged(_)) => { ready.clear(); self.update_chunks(true); break; }
+                                    Err(_) => break,
+                                }
+                            }
+                            let (cx, cz, r) = (self.center.x, self.center.z, self.view as i32);
+                            ready.retain(|p| (p.x - cx).abs() <= r && (p.z - cz).abs() <= r && !self.loaded.contains(p));
+                            ready.sort_by_key(|p| (p.x - cx).pow(2) + (p.z - cz).pow(2));
+                            self.send_chunks(&ready);
+                        }
+                        Err(RecvError::Lagged(_)) => self.update_chunks(true),
+                        Err(RecvError::Closed) => self.chunks_rx = None,
+                    }
+                }
                 _ = keepalive.tick() => {
                     if self.keepalive_pending.is_some() {
                         self.c.send(cb::DISCONNECT, |b| b.text_nbt("Timed out"));
@@ -433,10 +457,11 @@ impl Play {
         b.str("minecraft:overworld");
         b.var(self.gamemode as i32);
         b.var(0); // previous game mode: none
-        b.bool(true); // flat
+        let flat = self.game.world.is_flat();
+        b.bool(flat);
         b.bool(false); // death location
         b.var(0); // portal cooldown
-        b.var(-63); // sea level
+        b.var(if flat { -63 } else { 63 }); // sea level
     }
 
     fn abilities(&mut self) {
@@ -494,7 +519,7 @@ impl Play {
             b.u8(13); // level chunks load start
             b.f32_be(0.0);
         });
-        let (sx, sy, sz) = self.game.world.spawn;
+        let (sx, sy, sz) = self.game.world.spawn();
         self.c.send(cb::SET_DEFAULT_SPAWN_POSITION, |b| {
             b.str("minecraft:overworld");
             b.block_pos(sx.floor() as i32, sy.floor() as i32, sz.floor() as i32);
@@ -687,18 +712,26 @@ impl Play {
             return;
         }
         want.sort_by_key(|p| (p.x - cx).pow(2) + (p.z - cz).pow(2));
-        self.c.send(cb::CHUNK_BATCH_START, |_| {});
+        self.send_chunks(&want);
+    }
+
+    /// Send the chunks of `list` that are ready (the rest follow as they are generated).
+    fn send_chunks(&mut self, list: &[ChunkPos]) {
         let world = self.game.world.clone();
+        let ready: Vec<_> = list.iter().filter_map(|p| world.java_chunk_ready(*p).map(|e| (*p, e))).collect();
+        if ready.is_empty() {
+            return;
+        }
+        self.c.send(cb::CHUNK_BATCH_START, |_| {});
         let mut head = [0u8; 9];
         head[0] = cb::LEVEL_CHUNK_WITH_LIGHT as u8; // single-byte VarInt id
-        for p in &want {
-            let enc = world.java_chunk(*p);
+        for (p, enc) in &ready {
             head[1..5].copy_from_slice(&p.x.to_be_bytes());
             head[5..9].copy_from_slice(&p.z.to_be_bytes());
             self.c.wr.frame_spliced(&head, &enc.raw, &enc.spliced);
             self.loaded.insert(*p);
         }
-        let n = want.len() as i32;
+        let n = ready.len() as i32;
         self.c.send(cb::CHUNK_BATCH_FINISHED, |b| b.var(n));
     }
 

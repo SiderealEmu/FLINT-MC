@@ -65,6 +65,8 @@ pub struct Generator {
     pub rules: Rules,
     picker: FluidPicker,
     noise_biomes: Mutex<HashMap<(i32, i32), Arc<NoiseBiomes>>>,
+    /// `spawn_target`: climate ranges a good spawn lies in (any one of the lists).
+    spawn_target: Vec<Vec<(Arc<crate::world::worldgen::sampler::Sampler>, biome::Param)>>,
 }
 
 impl Generator {
@@ -84,7 +86,65 @@ impl Generator {
         let fluid = settings.json.get("default_fluid").and_then(|f| f.as_str().map(String::from).or_else(|| f.get("Name").and_then(|n| n.as_str()).map(String::from)));
         let default_fluid = fluid.and_then(|f| registry().state(&f, |_| None)).unwrap_or(crate::data::generated::WATER);
         let picker = FluidPicker { sea_level: settings.sea_level, default_fluid };
-        Ok(Generator { seed, min_y, height, settings, rs, source, rules, picker, noise_biomes: Mutex::new(HashMap::new()) })
+        let mut spawn_target = Vec::new();
+        for point in settings.json.get("spawn_target").and_then(|v| v.as_array()).into_iter().flatten() {
+            let mut list = Vec::new();
+            for (id, range) in point.as_object().into_iter().flatten() {
+                let f = loader.parse(&serde_json::Value::String(id.clone()))?;
+                let (lo, hi) = match range {
+                    serde_json::Value::Array(a) if a.len() == 2 => (a[0].as_f64().unwrap_or(0.0) as f32, a[1].as_f64().unwrap_or(0.0) as f32),
+                    v => {
+                        let x = v.as_f64().unwrap_or(0.0) as f32;
+                        (x, x)
+                    }
+                };
+                list.push((rs.sampler(&f), biome::Param { min: biome::quantize(lo), max: biome::quantize(hi) }));
+            }
+            spawn_target.push(list);
+        }
+        Ok(Generator { seed, min_y, height, settings, rs, source, rules, picker, noise_biomes: Mutex::new(HashMap::new()), spawn_target })
+    }
+
+    /// `NoiseSpawnFinder.findSpawnPosition`: the block x/z the spawn search starts from
+    /// (0, 0 for settings without spawn targets).
+    pub fn spawn_origin(&self) -> (i32, i32) {
+        if self.spawn_target.is_empty() {
+            return (0, 0);
+        }
+        let mut ctx = Ctx::cached();
+        let mut fitness = |x: i32, z: i32| -> i64 {
+            let (qx, qz) = ((x >> 2) << 2, (z >> 2) << 2);
+            let mut min = i64::MAX;
+            for point in &self.spawn_target {
+                let mut f = 0i64;
+                for (sampler, param) in point {
+                    let d = param.distance(biome::quantize(sampler.sample_value(&mut ctx, qx, 0, qz)));
+                    f = f.wrapping_add(d.wrapping_mul(d));
+                }
+                min = min.min(f);
+            }
+            min.wrapping_mul(2048 * 2048).wrapping_add((x as i64) * (x as i64) + (z as i64) * (z as i64))
+        };
+        let mut best = ((0, 0), fitness(0, 0));
+        for (max_radius, step) in [(2048.0f32, 512.0f32), (512.0, 32.0)] {
+            let mut angle = 0.0f32;
+            let mut radius = step;
+            let origin = best.0;
+            while radius <= max_radius {
+                let x = origin.0 + ((angle as f64).sin() * radius as f64) as i32;
+                let z = origin.1 + ((angle as f64).cos() * radius as f64) as i32;
+                let f = fitness(x, z);
+                if f < best.1 {
+                    best = ((x, z), f);
+                }
+                angle += step / radius;
+                if angle as f64 > std::f64::consts::PI * 2.0 {
+                    angle = 0.0;
+                    radius += step;
+                }
+            }
+        }
+        best.0
     }
 
     /// Noise biomes of a chunk, computed once and kept while neighbours may need them.

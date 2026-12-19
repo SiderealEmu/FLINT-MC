@@ -10,6 +10,7 @@ pub mod chunk;
 pub mod encode;
 pub mod worldgen;
 pub mod light;
+pub mod pipeline;
 pub mod region;
 
 use crate::data::blocks::{flag, registry};
@@ -65,16 +66,65 @@ pub struct LiveChunk {
     last_used: AtomicU32,
 }
 
+/// How new terrain is made.
+#[derive(Clone, Debug)]
+pub struct GenOptions {
+    /// "normal" (vanilla terrain) or "flat" (superflat), for new worlds.
+    pub level_type: String,
+    /// Seed for new worlds: a number, any text (hashed like vanilla), or empty for random.
+    pub seed: String,
+    /// Worker threads for terrain generation; 0 = one fewer than the CPU cores.
+    pub threads: usize,
+}
+
+impl GenOptions {
+    pub fn flat() -> Self {
+        GenOptions { level_type: "flat".into(), seed: String::new(), threads: 1 }
+    }
+}
+
+/// `WorldOptions.parseSeed`: a number, else Java's `String.hashCode`, else random.
+pub fn parse_seed(s: &str) -> i64 {
+    let s = s.trim();
+    if s.is_empty() {
+        return fastrand::i64(..);
+    }
+    if let Ok(v) = s.parse::<i64>() {
+        return v;
+    }
+    s.encode_utf16().fold(0i32, |h, c| h.wrapping_mul(31).wrapping_add(c as i32)) as i64
+}
+
+/// The overworld generator a world's settings describe, if Flint can make that terrain.
+fn generator_for(gen_settings: &Compound) -> Option<(String, i64)> {
+    let data = gen_settings.compound("data").or(Some(gen_settings))?;
+    let seed = data.int("seed")?;
+    let ow = data.compound("dimensions")?.compound("minecraft:overworld")?.compound("generator")?;
+    if ow.str("type")? != "minecraft:noise" {
+        return None;
+    }
+    let settings = ow.str("settings")?.strip_prefix("minecraft:")?.to_string();
+    let bs = ow.compound("biome_source")?;
+    if bs.str("type")? != "minecraft:multi_noise" || bs.str("preset")? != "minecraft:overworld" {
+        return None;
+    }
+    Some((settings, seed))
+}
+
 pub struct World {
     template: Arc<Chunk>,
+    /// Terrain generation for worlds with vanilla terrain (None: superflat template).
+    pipeline: Option<Arc<pipeline::Pipeline>>,
     template_java: OnceLock<Arc<JavaChunk>>,
     template_bedrock: OnceLock<Arc<BedrockChunk>>,
     java_raw_below: usize,
     shards: Vec<RwLock<HashMap<ChunkPos, Arc<LiveChunk>>>>,
+    /// Chunks asked of the generator and not delivered yet (sharded like `shards`).
+    pending: Vec<Mutex<std::collections::HashSet<ChunkPos>>>,
     store: Mutex<RegionStore>,
     #[allow(dead_code)]
     pub dir: PathBuf,
-    pub spawn: (f64, f64, f64),
+    spawn: Mutex<(f64, f64, f64)>,
     compression_level: u32,
     started: Instant,
     /// Block entities that work on their own (furnaces, brewing stands...) in loaded chunks.
@@ -113,8 +163,15 @@ fn write_gzip_nbt(path: &Path, c: &Compound) -> io::Result<()> {
 impl World {
     /// Open the world in `dir`, creating a new superflat world there if none exists.
     /// `java_threshold`: the Java compression threshold (-1 = compression off).
-    pub fn open(dir: &Path, compression_level: u32, java_threshold: i32) -> io::Result<Self> {
+    #[allow(dead_code)]
+    pub fn open(dir: &Path, compression_level: u32, java_threshold: i32) -> io::Result<Arc<Self>> {
+        Self::open_with(dir, compression_level, java_threshold, &GenOptions::flat())
+    }
+
+    /// Open the world in `dir`, creating it as `gen` says if none exists.
+    pub fn open_with(dir: &Path, compression_level: u32, java_threshold: i32, opts: &GenOptions) -> io::Result<Arc<Self>> {
         let level_path = dir.join("level.dat");
+        let normal = !opts.level_type.eq_ignore_ascii_case("flat");
         let template = Arc::new(chunk::flat_template());
         let mut created = false;
         if !level_path.exists() {
@@ -135,9 +192,56 @@ impl World {
                 }
             }
             write_gzip_nbt(&level_path, &level)?;
-            std::fs::write(dir.join("data/minecraft/world_gen_settings.dat"), NEW_WORLD_GEN)?;
+            if normal {
+                let mut ws = {
+                    let mut out = Vec::new();
+                    flate2::read::GzDecoder::new(NEW_WORLD_GEN).read_to_end(&mut out)?;
+                    nbt::read_root(&out).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?
+                };
+                if let Some(Tag::Compound(data)) = ws.get_mut("data") {
+                    data.insert("seed", Tag::Long(parse_seed(&opts.seed)));
+                    data.insert("generate_structures", Tag::Byte(1));
+                    if let Some(Tag::Compound(dims)) = data.get_mut("dimensions") {
+                        if let Some(Tag::Compound(ow)) = dims.get_mut("minecraft:overworld") {
+                            let mut bs = Compound::new();
+                            bs.insert("preset", Tag::String("minecraft:overworld".into()));
+                            bs.insert("type", Tag::String("minecraft:multi_noise".into()));
+                            let mut g = Compound::new();
+                            g.insert("settings", Tag::String("minecraft:overworld".into()));
+                            g.insert("biome_source", Tag::Compound(bs));
+                            g.insert("type", Tag::String("minecraft:noise".into()));
+                            ow.insert("generator", Tag::Compound(g));
+                        }
+                    }
+                }
+                write_gzip_nbt(&dir.join("data/minecraft/world_gen_settings.dat"), &ws)?;
+            } else {
+                std::fs::write(dir.join("data/minecraft/world_gen_settings.dat"), NEW_WORLD_GEN)?;
+            }
             created = true;
         }
+        // The terrain generator: from data/minecraft/world_gen_settings.dat, or level.dat's
+        // WorldGenSettings in worlds older than 26.x.
+        let gen_settings = read_gzip_nbt(&dir.join("data/minecraft/world_gen_settings.dat"))
+            .ok()
+            .or_else(|| read_gzip_nbt(&level_path).ok().and_then(|l| l.compound("Data")?.compound("WorldGenSettings").cloned()));
+        let pipeline = match gen_settings.as_ref().and_then(generator_for) {
+            Some((preset, seed)) => {
+                let source = worldgen::biome::Source::MultiNoise(worldgen::biome::preset("overworld").expect("overworld biome preset"));
+                match worldgen::terrain::Generator::new(&preset, source, seed, MIN_Y, HEIGHT) {
+                    Ok(g) => {
+                        let threads = if opts.threads > 0 { opts.threads } else { std::thread::available_parallelism().map(|n| n.get().saturating_sub(1)).unwrap_or(1).max(1) };
+                        log::info!("Terrain: vanilla \"{preset}\", seed {seed}, {threads} generator thread(s)");
+                        Some(pipeline::Pipeline::new(g, threads))
+                    }
+                    Err(e) => {
+                        log::warn!("cannot generate \"{preset}\" terrain ({e}); new chunks will be superflat");
+                        None
+                    }
+                }
+            }
+            None => None,
+        };
         let level = read_gzip_nbt(&level_path)?;
         let data = level.compound("Data").cloned().unwrap_or_default();
         let spawn = match data.compound("spawn").and_then(|s| s.get("pos")) {
@@ -166,21 +270,120 @@ impl World {
             spawn.1,
             spawn.2
         );
-        Ok(Self {
+        let world = Self {
             template,
+            pipeline,
             template_java: OnceLock::new(),
             template_bedrock: OnceLock::new(),
             java_raw_below: if java_threshold < 0 { usize::MAX } else { java_threshold as usize },
             shards: (0..SHARDS).map(|_| RwLock::new(HashMap::new())).collect(),
+            pending: (0..SHARDS).map(|_| Mutex::new(Default::default())).collect(),
             store: Mutex::new(RegionStore::new(region_dir)),
             dir: dir.to_path_buf(),
-            spawn,
+            spawn: Mutex::new(spawn),
             compression_level,
             started: Instant::now(),
             tickers: Mutex::new(HashMap::new()),
             tickers_version: AtomicU32::new(0),
             _lock: Some(lock),
+        };
+        let world = Arc::new(world);
+        if let Some(p) = &world.pipeline {
+            let host: Arc<dyn pipeline::Host> = world.clone();
+            p.set_host(Arc::downgrade(&host));
+        }
+        if created && world.pipeline.is_some() {
+            let t = Instant::now();
+            let (x, y, z) = world.find_spawn();
+            *world.spawn.lock() = (x as f64 + 0.5, y as f64, z as f64 + 0.5);
+            let mut level = read_gzip_nbt(&level_path)?;
+            if let Some(Tag::Compound(data)) = level.get_mut("Data") {
+                if let Some(Tag::Compound(sp)) = data.get_mut("spawn") {
+                    sp.insert("pos", Tag::IntArray(vec![x, y, z]));
+                }
+            }
+            write_gzip_nbt(&level_path, &level)?;
+            log::info!("Spawn point {x} {y} {z} ({:.1} s)", t.elapsed().as_secs_f64());
+        }
+        Ok(world)
+    }
+
+    /// The world spawn point (block centre).
+    pub fn spawn(&self) -> (f64, f64, f64) {
+        *self.spawn.lock()
+    }
+
+    /// Superflat world (clients draw a flat-world horizon).
+    pub fn is_flat(&self) -> bool {
+        self.pipeline.is_none()
+    }
+
+    /// Vanilla's initial spawn: the climate-based origin, then the first chunk of an 11x11
+    /// spiral around it with a dry spot to stand on.
+    fn find_spawn(&self) -> (i32, i32, i32) {
+        let p = self.pipeline.as_ref().unwrap();
+        let (ox, oz) = p.generator.spawn_origin();
+        let center = ChunkPos::of_block(ox, oz);
+        let mut spawn = (center.x * 16 + 8, 64, center.z * 16 + 8);
+        let (mut x, mut z, mut dx, mut dz) = (0i32, 0i32, 0i32, -1i32);
+        for _ in 0..121 {
+            if (-5..=5).contains(&x) && (-5..=5).contains(&z) {
+                if let Some(found) = self.spawn_in_chunk(ChunkPos { x: center.x + x, z: center.z + z }) {
+                    spawn = found;
+                    break;
+                }
+            }
+            if x == z || (x < 0 && x == -z) || (x > 0 && x == 1 - z) {
+                let old = dx;
+                dx = -dz;
+                dz = old;
+            }
+            x += dx;
+            z += dz;
+        }
+        spawn
+    }
+
+    /// `PlayerSpawnFinder.getSpawnPosInChunk`.
+    fn spawn_in_chunk(&self, pos: ChunkPos) -> Option<(i32, i32, i32)> {
+        let r = registry();
+        let top_full = |s: u16| r.shapes[r.info(s).shape as usize].iter().any(|b| b[4] >= 1.0 && b[0] <= 0.0 && b[2] <= 0.0 && b[3] >= 1.0 && b[5] >= 1.0);
+        self.read_chunk(pos, |c| {
+            for lx in 0..16 {
+                for lz in 0..16 {
+                    let col = (lz * 16 + lx) as usize;
+                    let top = c.heightmaps[chunk::HM_MOTION_BLOCKING][col] as i32 + MIN_Y;
+                    let surface = c.heightmaps[chunk::HM_WORLD_SURFACE][col] as i32 + MIN_Y;
+                    let floor = c.heightmaps[chunk::HM_OCEAN_FLOOR][col] as i32 + MIN_Y;
+                    if surface <= top && surface > floor {
+                        continue;
+                    }
+                    let mut y = (top + 1).min(MIN_Y + HEIGHT - 1);
+                    while y >= MIN_Y {
+                        let s = c.get(lx, y - MIN_Y, lz);
+                        if r.info(s).has(flag::HAS_FLUID) {
+                            break;
+                        }
+                        if top_full(s) {
+                            return Some((pos.x * 16 + lx, y + 1, pos.z * 16 + lz));
+                        }
+                        y -= 1;
+                    }
+                }
+            }
+            None
         })
+    }
+
+    /// Positions of generated chunks as they become ready (None for superflat worlds).
+    pub fn chunks_ready(&self) -> Option<tokio::sync::broadcast::Receiver<ChunkPos>> {
+        self.pipeline.as_ref().map(|p| p.ready.subscribe())
+    }
+
+    pub fn stop_generation(&self) {
+        if let Some(p) = &self.pipeline {
+            p.stop();
+        }
     }
 
     #[inline]
@@ -212,37 +415,74 @@ impl World {
         }
     }
 
-    fn live(&self, pos: ChunkPos) -> Arc<LiveChunk> {
-        let shard = &self.shards[pos.shard()];
-        if let Some(l) = shard.read().get(&pos) {
-            l.last_used.store(self.now(), Ordering::Relaxed);
+    /// Put a chunk into the loaded set (or return the one already there).
+    fn insert(&self, w: &mut HashMap<ChunkPos, Arc<LiveChunk>>, pos: ChunkPos, chunk: Arc<Chunk>, generated: bool, dirty: bool) -> Arc<LiveChunk> {
+        if let Some(l) = w.get(&pos) {
             return l.clone();
         }
-        let loaded = self.load(pos);
-        let found = loaded.as_ref().map(find_tickers).unwrap_or_default();
-        let mut inserted = false;
-        let live = shard
-            .write()
-            .entry(pos)
-            .or_insert_with(|| {
-                inserted = true;
-                let generated = loaded.is_none();
-                let chunk = loaded.map(Arc::new).unwrap_or_else(|| self.template.clone());
-                Arc::new(LiveChunk {
-                    chunk: RwLock::new(chunk),
-                    java: RwLock::new(None),
-                    bedrock: RwLock::new(None),
-                    generated: AtomicBool::new(generated),
-                    dirty: AtomicBool::new(false),
-                    last_used: AtomicU32::new(self.now()),
-                })
-            })
-            .clone();
-        if inserted && !found.is_empty() {
+        let found = if generated { Vec::new() } else { find_tickers(&chunk) };
+        let live = Arc::new(LiveChunk {
+            chunk: RwLock::new(chunk),
+            java: RwLock::new(None),
+            bedrock: RwLock::new(None),
+            generated: AtomicBool::new(generated),
+            dirty: AtomicBool::new(dirty),
+            last_used: AtomicU32::new(self.now()),
+        });
+        w.insert(pos, live.clone());
+        if !found.is_empty() {
             self.tickers.lock().insert(pos, found);
             self.tickers_version.fetch_add(1, Ordering::Relaxed);
         }
         live
+    }
+
+    /// The chunk at `pos` if it can be had without waiting: loaded, on disk, or (in a
+    /// superflat world) the template. With a generator, a missing chunk is queued and None
+    /// is returned until it is ready.
+    fn try_live(&self, pos: ChunkPos) -> Option<Arc<LiveChunk>> {
+        let shard = &self.shards[pos.shard()];
+        if let Some(l) = shard.read().get(&pos) {
+            l.last_used.store(self.now(), Ordering::Relaxed);
+            return Some(l.clone());
+        }
+        let Some(pl) = &self.pipeline else {
+            let loaded = self.load(pos);
+            let generated = loaded.is_none();
+            let chunk = loaded.map(Arc::new).unwrap_or_else(|| self.template.clone());
+            return Some(self.insert(&mut shard.write(), pos, chunk, generated, false));
+        };
+        let pending = &self.pending[pos.shard()];
+        if pending.lock().contains(&pos) {
+            return None;
+        }
+        if let Some(c) = self.load(pos) {
+            return Some(self.insert(&mut shard.write(), pos, Arc::new(c), false, false));
+        }
+        let w = shard.read();
+        if let Some(l) = w.get(&pos) {
+            return Some(l.clone());
+        }
+        if pending.lock().insert(pos) {
+            pl.request(pos);
+        }
+        None
+    }
+
+    /// The chunk at `pos`, waiting for it to be generated if need be.
+    fn live(&self, pos: ChunkPos) -> Arc<LiveChunk> {
+        if let Some(l) = self.try_live(pos) {
+            return l;
+        }
+        let pl = self.pipeline.as_ref().expect("only generated chunks can be missing");
+        let t = Instant::now();
+        loop {
+            pl.wait_ready(pos);
+            if let Some(l) = self.try_live(pos) {
+                log::debug!("waited {:.0} ms for chunk {} {}", t.elapsed().as_secs_f64() * 1000.0, pos.x, pos.z);
+                return l;
+            }
+        }
     }
 
     /// Changes whenever a ticking block entity appears or goes away.
@@ -276,9 +516,23 @@ impl World {
         self.shards[pos.shard()].read().get(&pos).cloned()
     }
 
-    /// Java chunk packet tail for `pos` (shared, cheap to clone).
+    /// Java chunk packet tail for `pos` (shared, cheap to clone), waiting for generation.
+    #[allow(dead_code)]
     pub fn java_chunk(&self, pos: ChunkPos) -> Arc<JavaChunk> {
-        let live = self.live(pos);
+        self.java_encode(self.live(pos))
+    }
+
+    /// Java chunk packet tail for `pos` if the chunk is ready (else it is queued).
+    pub fn java_chunk_ready(&self, pos: ChunkPos) -> Option<Arc<JavaChunk>> {
+        self.try_live(pos).map(|l| self.java_encode(l))
+    }
+
+    /// Bedrock chunk packet tail for `pos` if the chunk is ready (else it is queued).
+    pub fn bedrock_chunk_ready(&self, pos: ChunkPos) -> Option<Arc<BedrockChunk>> {
+        self.try_live(pos).map(|l| self.bedrock_encode(l, pos))
+    }
+
+    fn java_encode(&self, live: Arc<LiveChunk>) -> Arc<JavaChunk> {
         if live.generated.load(Ordering::Acquire) {
             return self.template_java.get_or_init(|| Arc::new(JavaChunk::build(&self.template, self.compression_level, self.java_raw_below))).clone();
         }
@@ -291,9 +545,13 @@ impl World {
         e
     }
 
-    /// Bedrock chunk packet tail for `pos` (shared, cheap to clone).
+    /// Bedrock chunk packet tail for `pos` (shared, cheap to clone), waiting for generation.
+    #[allow(dead_code)]
     pub fn bedrock_chunk(&self, pos: ChunkPos) -> Arc<BedrockChunk> {
-        let live = self.live(pos);
+        self.bedrock_encode(self.live(pos), pos)
+    }
+
+    fn bedrock_encode(&self, live: Arc<LiveChunk>, pos: ChunkPos) -> Arc<BedrockChunk> {
         if live.generated.load(Ordering::Acquire) {
             return self.template_bedrock.get_or_init(|| Arc::new(BedrockChunk::build(&self.template, self.compression_level, pos))).clone();
         }
@@ -478,6 +736,22 @@ impl World {
             }
         }
         n
+    }
+}
+
+impl pipeline::Host for World {
+    fn existing(&self, pos: ChunkPos) -> Option<Chunk> {
+        if let Some(l) = self.loaded(pos) {
+            return Some((**l.chunk.read()).clone());
+        }
+        self.load(pos)
+    }
+
+    fn deliver(&self, pos: ChunkPos, chunk: Chunk) {
+        let mut w = self.shards[pos.shard()].write();
+        // New terrain is saved when it unloads, like vanilla.
+        self.insert(&mut w, pos, Arc::new(chunk), false, true);
+        self.pending[pos.shard()].lock().remove(&pos);
     }
 }
 

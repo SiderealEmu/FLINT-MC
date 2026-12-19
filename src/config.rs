@@ -23,8 +23,14 @@ pub struct Config {
     pub pvp: bool,
     /// Verify accounts with Mojang (Java) and Xbox Live (Bedrock), and encrypt connections.
     pub online_mode: bool,
-    /// World folder (vanilla format). Created as a superflat world if it does not exist.
+    /// World folder (vanilla format). Created if it does not exist.
     pub world: String,
+    /// Terrain of new worlds: "normal" (vanilla) or "flat".
+    pub level_type: String,
+    /// Seed of new worlds; empty = random.
+    pub seed: String,
+    /// Threads generating terrain; 0 = one fewer than the CPU cores.
+    pub generation_threads: usize,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -61,6 +67,9 @@ impl Default for Config {
             difficulty: "easy".into(),
             pvp: true,
             world: "world".into(),
+            level_type: "normal".into(),
+            seed: String::new(),
+            generation_threads: 0,
             online_mode: true,
         }
     }
@@ -92,6 +101,12 @@ difficulty = "easy"
 pvp = true
 # World folder in vanilla's format: point this at an existing Java world to use it.
 world = "world"
+# Terrain for a new world: "normal" (vanilla's) or "flat" (superflat).
+level_type = "normal"
+# Seed for a new world: a number or any text, like vanilla. Empty picks a random one.
+seed = ""
+# Threads that generate terrain; 0 = one fewer than the CPU cores.
+generation_threads = 0
 # Check accounts with Mojang (Java) and Xbox Live (Bedrock) and encrypt traffic, like
 # vanilla. Set to false only on a LAN or behind a proxy that authenticates players.
 online_mode = true
