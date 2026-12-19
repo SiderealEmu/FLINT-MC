@@ -79,7 +79,7 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
 - Both editions in one world, seeing each other, each other's block changes and chat.
 - Java: status ping, online and offline login, the configuration phase with vanilla registries and
   tags, chunk streaming and unloading, movement, other players (tab list, spawning,
-  movement, arm swing), chat, `/list` and `/flint`, block breaking and placing.
+  movement, arm swing), chat, commands with tab completion, block breaking and placing.
 - Bedrock: LAN/server-list ping, RakNet (reliability, ordering, splitting, ACK/NACK,
   resends), online and offline login, resource-pack handshake, StartGame, item registry, chunk
   streaming, movement, chat, commands, block breaking (server-authoritative) and placing,
@@ -185,6 +185,20 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   buttons, pressure plates, redstone lamps, note blocks, doors, trapdoors, fence gates,
   copper bulbs, bells and trapped chests. Pistons, dispensers, droppers, daylight detectors,
   crafter firing, rails, tripwire and TNT are next, then fluids and crops.
+- Commands (both editions and the console), parsed with vanilla 26.4.1's own command tree
+  and Brigadier rules, with vanilla's messages and errors: operators and permission levels
+  (`ops.json`), whitelist, bans and IP bans (vanilla's files), `execute` (as, at, positioned,
+  rotated, facing, align, anchored, in, on, if/unless and store), every target selector
+  argument, `/data` with command storage,
+  `/scoreboard`, `/team`, `/trigger`, `/bossbar`, `/gamerule` (all 59 rules, saved in
+  `game_rules.dat`), `/gamemode`, `/teleport`, `/give`, `/clear`, `/kill`, `/effect`,
+  `/experience`, `/tag`, `/setblock`, `/fill`, `/clone`, `/setworldspawn`, `/title`,
+  `/playsound`, `/stopsound`, `/tellraw`, `/msg`, `/say`, `/me`, `/teammsg`, `/random`,
+  `/difficulty`, `/defaultgamemode`, `/seed`, `/kick`, `/list`, `/save-all`, `/save-off`,
+  `/save-on`, `/stop`, `/transfer` and `/help`. Java gets vanilla's command tree for the
+  player's level; Bedrock gets a matching command list. RCON speaks vanilla's protocol.
+  The remaining commands (time, weather, worldborder, item, functions and data packs,
+  loot, locate, summon and the rest) are being added.
 - The default game mode is survival, on easy difficulty, with PvP on.
 
 ## Not in scope yet
@@ -215,7 +229,8 @@ Players then join the server in one of two ways:
 - **Bedrock:** add a server with `your-host` and port `19132`. Flint also appears under
   LAN games.
 
-Type `list` or `stop` in the console. Set `FLINT_LOG=debug` for verbose logs.
+Type any vanilla command in the console (`op <name>`, `whitelist add <name>`, `list`,
+`stop`, ...). Set `FLINT_LOG=debug` for verbose logs.
 
 ### Configuration (`flint.toml`)
 
@@ -230,6 +245,11 @@ world = "world"           # world folder in vanilla format; point it at an exist
 online_mode = true        # verify Mojang / Xbox Live accounts and encrypt; false for LAN or a proxy
 compression_level = 4     # 1-9; chunks are precompressed once, so this mainly affects other packets
 worker_threads = 0        # 0 = one per CPU core
+op_permission_level = 4   # level /op gives (1-4)
+white_list = false        # only whitelisted players may join
+enforce_whitelist = false # kick the rest when the whitelist changes
+broadcast_console_to_ops = true
+broadcast_rcon_to_ops = true
 
 [java]
 enabled = true
@@ -240,6 +260,11 @@ compression_threshold = 256   # -1 disables compression (good on a LAN)
 enabled = true
 bind = "0.0.0.0:19132"
 compression_threshold = 256
+
+[rcon]                    # remote console; stays off without a password
+enabled = false
+bind = "0.0.0.0:25575"
+password = ""
 ```
 
 ## How it was checked
@@ -334,7 +359,9 @@ compression_threshold = 256
 
 ```
 src/
-  main.rs, config.rs, logger.rs
+  main.rs, config.rs, logger.rs, rcon.rs
+  command/           vanilla command tree, Brigadier parser, argument types, selectors, SNBT
+  text.rs            text components and vanilla's English translations
   nbt.rs             NBT reader/writer (files and network)
   game.rs            game actor: players, chat, block edits, movement batching
   world/             chunks (packed palettes), region files, light engine, encoders
@@ -352,7 +379,8 @@ tools/
   extractor/         dumps per-state block properties (light, shapes) from the vanilla jar
   gen_items.py       regenerates the item, loot and Bedrock item tables
   survival_bot.py    two scripted Java players for the survival checks
-  *_bot.py, javabot.py  scripted Java players for the container and work block checks
+  *_bot.py, javabot.py  scripted Java players for the container, work block and command checks
+  gen_commands.py    regenerates the command tree and translations from the vanilla jar
   parity/            runs the same redstone scenarios on vanilla and Flint and compares them
   bedrock_tests/     scripted Bedrock clients (bedrock-protocol) for the same checks
 bench/run_bench.py   benchmark harness (Linux; reads /proc)
