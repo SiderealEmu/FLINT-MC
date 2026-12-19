@@ -185,16 +185,17 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   buttons, pressure plates, redstone lamps, note blocks, doors, trapdoors, fence gates,
   copper bulbs, bells and trapped chests. Pistons and sticky pistons push and pull up to 12
   blocks, with slime and honey blocks dragging their neighbours and moving blocks saved
-  mid-push. Dispensers and droppers fire from a random slot as vanilla does, using 26.x's
+  mid-push; moving blocks push items and mobs, slime launches them and honey drags what
+  stands on it. Dispensers and droppers fire from a random slot as vanilla does, using 26.x's
   data-driven dispense behaviours: dropping items, passing them into containers, equipping
-  players, placing shulker boxes and carved pumpkins, filling bottles, charging respawn
+  players, hatching spawn eggs, placing shulker boxes and carved pumpkins, filling bottles, charging respawn
   anchors, waxing copper, shearing beehives. Rails join, curve and slope as vanilla's do
   (a signal switches a junction), and powered and activator rails pass power up to 8 rails
   along a line. Tripwire hooks attach across up to 40 strings, trip when a player or item
   touches the string or it is cut, and shears disarm it. Daylight detectors follow the
   sun, night and rain. Detector rails wait for minecarts; TNT, target blocks, sculk
-  sensors and the dispense behaviours that spawn entities or use buckets, fire and bone
-  meal are next, then fluids and crops.
+  sensors and the dispense behaviours that shoot projectiles, place vehicles or use
+  buckets, fire and bone meal are next, then fluids and crops.
 - Commands (both editions and the console), parsed with vanilla 26.4.1's own command tree
   and Brigadier rules, with vanilla's messages and errors: operators and permission levels
   (`ops.json`), whitelist, bans and IP bans (vanilla's files), `execute` (as, at, positioned,
@@ -360,10 +361,10 @@ password = ""
   block state, scheduled tick and container's items each game tick; all 16 scenarios
   (including pistons, slime blocks, quasi-connectivity, a dropper chain, a crafter, rails
   and tripwire) matched exactly. Unit tests cover each component, and
-  [`tools/redstone_bot.py`](tools/redstone_bot.py) (45 checks: wire connecting, a lever
+  [`tools/redstone_bot.py`](tools/redstone_bot.py) (46 checks: wire connecting, a lever
   lighting a lamp through a repeater, the lamp's turn-off delay, the repeater's delay, a note
   block, breaking the wire, a piston, a dispenser firing, tripwire hooks attaching and the
-  player tripping the string, rails) and `bredstone.js` (23 checks, with Bedrock's own
+  player tripping the string, rails, a spawn egg hatching) and `bredstone.js` (23 checks, with Bedrock's own
   sounds, note particles, piston arm, dispenser smoke and tripwire) drive it from real
   clients' packets.
 - **Not yet checked: real game clients.** Testing with the official Java and Bedrock games
