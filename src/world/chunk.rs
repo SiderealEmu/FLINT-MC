@@ -599,7 +599,7 @@ fn unwrap_elem(t: &Tag) -> &Tag {
     t
 }
 
-fn palette_entry(t: &Tag) -> Option<u16> {
+pub fn palette_entry(t: &Tag) -> Option<u16> {
     let r = registry();
     match unwrap_elem(t) {
         Tag::String(name) => r.block(name).map(|b| b.default),
@@ -612,7 +612,7 @@ fn palette_entry(t: &Tag) -> Option<u16> {
     }
 }
 
-fn state_nbt(s: u16) -> Compound {
+pub fn state_nbt(s: u16) -> Compound {
     let r = registry();
     let b = r.block_of(s);
     let mut c = Compound::new();

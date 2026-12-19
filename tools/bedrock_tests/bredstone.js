@@ -3,7 +3,8 @@
 // with Bedrock's "power.on" sound; pulling it back puts the lamp out after its delay
 // (the lamp returns to its first block); a note block tuned with a click plays Bedrock's
 // "note" sound ((instrument << 8) | note) and its particle block event (bedrock-protocol
-// names block event type 1 "change_state": it is the instrument here).
+// names block event type 1 "change_state": it is the instrument here); a piston pushing
+// stone, its arm drawn from PistonArm block actor data.
 // usage: node bredstone.js <port>
 const bedrock = require('bedrock-protocol')
 const port = +process.argv[2]
@@ -57,10 +58,10 @@ c.once('spawn', async () => {
     transaction_data: { action_type: 'click_block', trigger_type: 'player_input', block_position: { x, y, z }, face: 1, hotbar_slot: 0, hand: 'main_hand',
       held_item: { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: { has_nbt: 'false', can_place_on: [], can_destroy: [] } }, player_pos: sg, click_pos: { x: 0.5, y: 1, z: 0.5 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
   let held = 0
-  const place = async (name, x, y) => {
+  const place = async (name, x, y, z = bz) => {
     if (held) await request([{ type_id: 'destroy', legacy_type_id: 4, count: 1, source: slot('hotbar', 0, held) }])
     held = await pick(name, 1, 0)
-    use(x, y - 1, bz); await sleep(300)
+    use(x, y - 1, z); await sleep(300)
   }
   const at = (x, y) => p => p.position.x === x && p.position.y === y && p.position.z === bz
   const last = (x, y, n) => { const u = since('update_block', n || 0).filter(at(x, y)); return u.length ? u[u.length - 1].block_runtime_id : null }
@@ -103,6 +104,25 @@ c.once('spawn', async () => {
   check('the tuned note block played a bass drum, note 1', notes.some(p => p.extra_data === ((1 << 8) | 1)), short(since('level_sound_event', snd)))
   const evs = since('block_event', ev).filter(p => p.position.x === N && p.position.y === by + 1)
   check('with its note particle (block event: instrument 1, note 1)', evs.some(p => (p.type === 1 || p.type === 'change_state') && p.data === 1), short(since('block_event', ev)))
+
+  // A piston faces the player who placed it (north here); a lever beside it pushes the
+  // stone in front of it one block further north.
+  const PX = bx - 2, PZ = bz + 2
+  await place('minecraft:piston', PX, by, PZ)
+  await place('minecraft:stone', PX, by, PZ - 1)
+  await place('minecraft:lever', PX + 1, by, PZ)
+  const arm = n => since('block_entity_data', n).filter(p => p.position.x === PX && p.position.y === by && p.position.z === PZ && JSON.stringify(p.nbt).includes('PistonArm')).map(p => p.nbt.value)
+  let be = count('block_entity_data'); n = count('update_block'); snd = count('level_sound_event')
+  use(PX + 1, by, PZ); await sleep(600)
+  let states = arm(be).map(v => v.State.value)
+  check('the piston arm animates out (PistonArm state 1, then 2)', states.includes(1) && states[states.length - 1] === 2, short(arm(be)))
+  const moved = since('update_block', n).filter(p => p.position.x === PX && p.position.y === by && p.position.z === PZ - 2)
+  check('the stone moved one block', moved.length > 0, short(since('update_block', n)))
+  check('Bedrock heard the piston (piston.out)', since('level_sound_event', snd).some(p => p.sound_id === 'piston.out'), short(since('level_sound_event', snd)))
+  be = count('block_entity_data'); n = count('update_block')
+  use(PX + 1, by, PZ); await sleep(600)
+  states = arm(be).map(v => v.State.value)
+  check('and back in (state 3, then 0)', states.includes(3) && states[states.length - 1] === 0, short(arm(be)))
   finish()
 })
 

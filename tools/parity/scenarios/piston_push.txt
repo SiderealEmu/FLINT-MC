@@ -1,0 +1,17 @@
+# A piston and a sticky piston pushing and pulling a line of blocks from a lever-like
+# redstone block pulse; a torch in the way pops off.
+origin 448 0 0
+area -1 -60 -1 8 -58 3
+set 0 -60 0 piston[facing=east]
+set 1 -60 0 stone
+set 2 -60 0 oak_planks
+set 3 -60 0 torch
+set 0 -60 2 sticky_piston[facing=east]
+set 1 -60 2 stone
+step 2
+set -1 -60 0 redstone_block
+set -1 -60 2 redstone_block
+step 6
+set -1 -60 0 air
+set -1 -60 2 air
+step 6

@@ -166,6 +166,11 @@ pub enum Event {
     /// and button sounds pick the block's own sound set). `entity` names the entity type
     /// for mob sounds. Java players get nothing (they get `Sound`).
     LevelSound { pos: [f64; 3], name: &'static str, extra: i32, state: u16, entity: &'static str },
+    /// A piston's arm for Bedrock players, who draw it from the piston's block actor:
+    /// `state` 0 retracted, 1 extending, 2 extended, 3 retracting; `progress` and `last`
+    /// say how far out the arm is now and was a tick ago. Java clients move pistons
+    /// themselves from the block event.
+    PistonArm { x: i32, y: i32, z: i32, sticky: bool, state: u8, progress: f32, last: f32 },
     /// A Bedrock-only block event (BlockEventPacket), such as a note block's particle
     /// (`kind` = Bedrock instrument, `data` = note).
     BedrockBlockEvent { x: i32, y: i32, z: i32, kind: i32, data: i32 },

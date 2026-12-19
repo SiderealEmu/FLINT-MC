@@ -536,6 +536,7 @@ impl Sim {
                     self.remove_block(p, false);
                 }
             }
+            Kind::Piston | Kind::PistonHead => self.piston_neighbor_changed(k, state, p, block),
             _ => {}
         }
     }
@@ -603,6 +604,8 @@ impl Sim {
                 }
             }
             Kind::Door => self.door_update_shape(state, p, dir, nstate),
+            Kind::PistonHead => self.head_update_shape(state, p, dir),
+            Kind::Piston | Kind::MovingPiston => state,
             _ => {
                 let _ = npos;
                 place::shape(&self.world, p[0], p[1], p[2], state)
@@ -651,6 +654,7 @@ impl Sim {
                     self.remove_block(p, false);
                 }
             }
+            Kind::Piston => self.piston_on_place(state, p, old),
             _ => {}
         }
     }
@@ -691,6 +695,7 @@ impl Sim {
                     self.diode_update_front(kind::set_bool(state, "powered", false), p);
                 }
             }
+            Kind::PistonHead => self.head_after_removal(state, p),
             _ => {}
         }
     }
@@ -1133,6 +1138,9 @@ impl Sim {
         let state = self.bs(p);
         if is_diode(state) && self.diode_should_turn_on(state, p) {
             self.schedule_block(p, kind::block(state), 1, prio::NORMAL);
+        }
+        if kind::of(state) == Kind::Piston {
+            self.piston_check_if_extend(state, p);
         }
     }
 

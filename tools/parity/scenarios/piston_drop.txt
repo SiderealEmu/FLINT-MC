@@ -1,0 +1,13 @@
+# A one-tick pulse makes a sticky piston drop its block; an observer clock drives a
+# piston back and forth.
+origin 640 0 0
+area -2 -60 -1 6 -58 3
+set 0 -60 0 sticky_piston[facing=east]
+set 1 -60 0 stone
+set -1 -60 0 observer[facing=west]
+set 0 -60 2 piston[facing=east]
+set -2 -60 2 observer[facing=east]
+set -1 -60 2 observer[facing=west]
+step 2
+set -2 -60 0 stone
+step 10

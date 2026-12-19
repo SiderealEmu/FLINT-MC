@@ -1,0 +1,17 @@
+# Quasi-connectivity: a piston powered only from the block diagonally above waits for a
+# block update; an upward piston pushes a sand-free stack; a downward sticky piston pulls.
+origin 704 0 0
+area -1 -60 -1 3 -55 2
+set 0 -60 0 piston[facing=east]
+set 0 -59 1 redstone_block
+step 3
+set -1 -60 0 stone
+step 4
+set 2 -60 2 piston[facing=up]
+set 2 -59 2 oak_planks
+set 2 -58 2 stone
+step 2
+set 1 -60 2 redstone_block
+step 4
+set 1 -60 2 air
+step 4

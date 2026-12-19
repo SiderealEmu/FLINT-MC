@@ -272,6 +272,25 @@ pub fn java_update_tag(ty: &str, be: &crate::nbt::Compound) -> crate::nbt::Compo
 /// What a Bedrock client needs to know about a block's block actor, if anything. Bedrock
 /// chest states carry no left/right: double chests pair through their block actors; a
 /// campfire's food is drawn from its block actor (given its saved data).
+/// Bedrock's `PistonArm` block actor (the arm is drawn from it, not from blocks).
+pub fn bedrock_piston_arm(x: i32, y: i32, z: i32, sticky: bool, state: u8, progress: f32, last: f32) -> crate::nbt::Compound {
+    use crate::nbt::Tag;
+    let mut c = crate::nbt::Compound::new();
+    c.insert("id", Tag::String("PistonArm".into()));
+    c.insert("x", Tag::Int(x));
+    c.insert("y", Tag::Int(y));
+    c.insert("z", Tag::Int(z));
+    c.insert("Progress", Tag::Float(progress));
+    c.insert("LastProgress", Tag::Float(last));
+    c.insert("State", Tag::Byte(state as i8));
+    c.insert("NewState", Tag::Byte(state as i8));
+    c.insert("Sticky", Tag::Byte(sticky as i8));
+    c.insert("isMovable", Tag::Byte(0));
+    c.insert("AttachedBlocks", Tag::List(3, Vec::new()));
+    c.insert("BreakBlocks", Tag::List(3, Vec::new()));
+    c
+}
+
 pub fn bedrock_block_actor(x: i32, y: i32, z: i32, state: u16, be: Option<&crate::nbt::Compound>) -> Option<crate::nbt::Compound> {
     use crate::nbt::Tag;
     let name = registry().block_of(state).name;
@@ -423,8 +442,39 @@ pub fn bedrock_tail(c: &Chunk, pos: super::ChunkPos) -> (u32, Vec<u8>) {
             }
         }
     }
+    // Extended pistons: Bedrock draws the arm from a PistonArm block actor, which Java
+    // pistons do not have, so one is made for each.
+    for (si, sec) in c.sections.iter().enumerate() {
+        let has = |st: u16| is_extended_piston(st);
+        let any = match &sec.blocks {
+            super::chunk::Blocks::Single(st) => has(*st),
+            super::chunk::Blocks::Paletted { palette, .. } => palette.iter().any(|&st| has(st)),
+        };
+        if !any {
+            continue;
+        }
+        for i in 0..4096usize {
+            let st = sec.blocks.get(i);
+            if has(st) {
+                let (lx, ly, lz) = ((i & 15) as i32, (i >> 8) as i32, ((i >> 4) & 15) as i32);
+                let (x, y, z) = (pos.x * 16 + lx, super::MIN_Y + si as i32 * 16 + ly, pos.z * 16 + lz);
+                let sticky = r.block_of(st).name == "sticky_piston";
+                crate::nbt::write_bedrock_network(&bedrock_piston_arm(x, y, z, sticky, 2, 1.0, 1.0), &mut out);
+            }
+        }
+    }
     out.u8(0); // client_biome_update (trailing packet field)
     (count, out)
+}
+
+/// An extended piston or sticky piston (its arm is out).
+fn is_extended_piston(state: u16) -> bool {
+    use std::sync::OnceLock;
+    static IDS: OnceLock<(u16, u16)> = OnceLock::new();
+    let r = registry();
+    let (a, b) = *IDS.get_or_init(|| (r.block("piston").map_or(u16::MAX, |b| r.block_index(b.default)), r.block("sticky_piston").map_or(u16::MAX, |b| r.block_index(b.default))));
+    let k = r.block_index(state);
+    (k == a || k == b) && r.prop(state, "extended") == Some("true")
 }
 
 #[cfg(test)]
