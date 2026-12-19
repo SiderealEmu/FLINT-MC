@@ -1005,6 +1005,36 @@ impl Conn {
                 self.block_changed_crack(*x, *y, *z);
                 if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
                     self.update_block(*x, *y, *z, *state);
+                    if let Some(a) = crate::world::encode::bedrock_block_actor(*x, *y, *z, *state) {
+                        self.send(BLOCK_ACTOR_DATA, |b| {
+                            b.block_pos(*x, *y, *z);
+                            crate::nbt::write_bedrock_network(&a, b);
+                        });
+                    }
+                }
+            }
+            Event::BlockAction { x, y, z, action, param, .. } => {
+                // Chest, ender chest and shulker box lids.
+                if *action == 1 && self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
+                    self.send(BLOCK_EVENT, |b| {
+                        b.block_pos(*x, *y, *z);
+                        b.zz32(1); // change chest state
+                        b.zz32((*param > 0) as i32);
+                    });
+                }
+            }
+            Event::Sound { bedrock, pos, .. } => {
+                if !bedrock.is_empty() && self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
+                    self.send(LEVEL_SOUND_EVENT, |b| {
+                        b.str(bedrock);
+                        b.vec3(pos[0] as f32, pos[1] as f32, pos[2] as f32);
+                        b.zz32(-1);
+                        b.str(":");
+                        b.bool(false); // baby
+                        b.bool(false); // relative volume
+                        b.i64_le(-1);
+                        b.bool(false); // no separate firing position
+                    });
                 }
             }
             Event::PlayerJoined(p) => {
@@ -1039,11 +1069,8 @@ impl Conn {
             }
             Event::Inventory { slots, cursor, .. } => self.inventory_event(slots, cursor.as_ref()),
             Event::StackResponse { req, ok, slots } => self.stack_response(*req, *ok, slots),
-            Event::OpenScreen { window, kind, block } => self.open_screen_event(*window, *kind, *block),
-            Event::ScreenContent { window, slots, .. } => {
-                let changed: Vec<(i16, ItemStack)> = slots.iter().cloned().enumerate().map(|(i, s)| (i as i16, s)).collect();
-                self.screen_slots_event(*window, &changed);
-            }
+            Event::OpenScreen { window, kind, block, .. } => self.open_screen_event(*window, *kind, *block),
+            Event::ScreenContent { window, slots, .. } => self.screen_content_event(*window, slots),
             Event::ScreenSlots { window, slots, .. } => self.screen_slots_event(*window, slots),
             Event::ScreenClosed { window } => self.screen_closed_event(*window),
             Event::SelectSlot(slot) => self.select_slot_event(*slot),

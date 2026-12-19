@@ -28,6 +28,8 @@ pub enum Rule {
     /// A crafting result: nothing may be placed, taking takes the whole stack and uses up
     /// the grid.
     CraftResult,
+    /// A shulker box slot: anything but another shulker box.
+    NoShulker,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -42,23 +44,54 @@ pub enum MenuKind {
     Inventory,
     /// Crafting table: own[0..9] is the grid, own[9] the result.
     Crafting,
+    /// A chest, trapped chest or copper chest: 3 rows, or 6 for a double chest.
+    Chest(u8),
+    Barrel,
+    EnderChest,
+    ShulkerBox,
+    Dispenser,
+    Dropper,
+    Hopper,
 }
 
-/// The screen a block opens when used, if any.
+/// Where a container screen's items are kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Store {
+    /// A block's inventory (its block entity).
+    Block([i32; 3]),
+    /// The player's ender chest inventory.
+    Ender,
+}
+
+/// The screen a block opens when used, if any (a chest's double form is decided by the
+/// caller, which can see the neighbour).
 pub fn screen_of(block: &str) -> Option<MenuKind> {
-    match block {
-        "crafting_table" => Some(MenuKind::Crafting),
-        _ => None,
-    }
+    Some(match block {
+        "crafting_table" => MenuKind::Crafting,
+        "chest" | "trapped_chest" => MenuKind::Chest(3),
+        b if b.ends_with("copper_chest") => MenuKind::Chest(3),
+        "barrel" => MenuKind::Barrel,
+        "ender_chest" => MenuKind::EnderChest,
+        b if b.ends_with("shulker_box") => MenuKind::ShulkerBox,
+        "dispenser" => MenuKind::Dispenser,
+        "dropper" => MenuKind::Dropper,
+        "hopper" => MenuKind::Hopper,
+        _ => return None,
+    })
 }
 
 impl MenuKind {
     /// Java `minecraft:menu` registry id (None for the inventory, which is never opened).
     pub fn java_type(self) -> Option<i32> {
-        match self {
-            MenuKind::Inventory => None,
-            MenuKind::Crafting => Some(13),
-        }
+        Some(match self {
+            MenuKind::Inventory => return None,
+            MenuKind::Crafting => 13,
+            MenuKind::Chest(rows) => rows.clamp(1, 6) as i32 - 1,
+            MenuKind::Barrel | MenuKind::EnderChest => 2,
+            MenuKind::ShulkerBox => 21,
+            MenuKind::Dispenser | MenuKind::Dropper => 6,
+            MenuKind::Hopper => 17,
+        })
     }
 
     /// Number of slots before the player's inventory slots.
@@ -66,7 +99,25 @@ impl MenuKind {
         match self {
             MenuKind::Inventory => 0,
             MenuKind::Crafting => 10,
+            MenuKind::Chest(rows) => rows as usize * 9,
+            MenuKind::Barrel | MenuKind::EnderChest | MenuKind::ShulkerBox => 27,
+            MenuKind::Dispenser | MenuKind::Dropper => 9,
+            MenuKind::Hopper => 5,
         }
+    }
+
+    /// Size of one block's inventory for a storage screen (None for other screens).
+    pub fn block_size(self) -> Option<usize> {
+        match self {
+            MenuKind::Chest(_) => Some(27),
+            MenuKind::Barrel | MenuKind::ShulkerBox | MenuKind::Dispenser | MenuKind::Dropper | MenuKind::Hopper => Some(self.own_count()),
+            _ => None,
+        }
+    }
+
+    /// The same kind of screen (a single and a double chest count as the same).
+    pub fn same(self, other: MenuKind) -> bool {
+        matches!((self, other), (MenuKind::Chest(_), MenuKind::Chest(_))) || self == other
     }
 
     /// Default screen title (translation key).
@@ -74,8 +125,21 @@ impl MenuKind {
         match self {
             MenuKind::Inventory => "container.inventory",
             MenuKind::Crafting => "container.crafting",
+            MenuKind::Chest(6) => "container.chestDouble",
+            MenuKind::Chest(_) => "container.chest",
+            MenuKind::Barrel => "container.barrel",
+            MenuKind::EnderChest => "container.enderchest",
+            MenuKind::ShulkerBox => "container.shulkerBox",
+            MenuKind::Dispenser => "container.dispenser",
+            MenuKind::Dropper => "container.dropper",
+            MenuKind::Hopper => "container.hopper",
         }
     }
+}
+
+/// Whether an item may go inside a shulker box (vanilla `canFitInsideContainerItems`).
+pub fn fits_in_shulker(s: &ItemStack) -> bool {
+    !s.info().name.ends_with("shulker_box")
 }
 
 #[derive(Default, Clone)]
@@ -95,6 +159,10 @@ pub struct Menu {
     pub block: Option<[i32; 3]>,
     /// What the Java client was last told each non-player slot holds.
     pub sent: Vec<ItemStack>,
+    /// For storage screens: where the container slots' items are kept, in slot order.
+    pub sources: Vec<Store>,
+    /// The source versions the client was last told about (skips unchanged containers).
+    pub seen: Vec<u32>,
     drag: Drag,
 }
 
@@ -106,7 +174,20 @@ fn player_slots(v: &mut Vec<Slot>) {
 impl Menu {
     fn new(kind: MenuKind, window: u8, slots: Vec<Slot>, own: usize) -> Menu {
         let n = slots.len();
-        Menu { kind, window, slots, own: vec![ItemStack::EMPTY; own], block: None, sent: vec![ItemStack::EMPTY; n], drag: Drag::default() }
+        Menu { kind, window, slots, own: vec![ItemStack::EMPTY; own], block: None, sent: vec![ItemStack::EMPTY; n], sources: Vec::new(), seen: Vec::new(), drag: Drag::default() }
+    }
+
+    /// A storage screen (chest, barrel, ender chest, shulker box, dispenser, dropper,
+    /// hopper) over the given sources.
+    pub fn storage(kind: MenuKind, window: u8, block: [i32; 3], sources: Vec<Store>) -> Menu {
+        let rule = if kind == MenuKind::ShulkerBox { Rule::NoShulker } else { Rule::Any };
+        let mut v: Vec<Slot> = (0..kind.own_count()).map(|i| Slot { at: At::Cont(i), rule }).collect();
+        player_slots(&mut v);
+        let mut m = Menu::new(kind, window, v, 0);
+        m.block = Some(block);
+        m.seen = vec![u32::MAX; sources.len()];
+        m.sources = sources;
+        m
     }
 
     /// The inventory screen (vanilla `InventoryMenu` slot order).
@@ -157,6 +238,7 @@ impl Menu {
         match self.kind {
             MenuKind::Inventory => Some(((0..4).map(|i| At::Inv(CRAFT + i)).collect(), 2, At::Inv(RESULT))),
             MenuKind::Crafting => Some(((0..9).map(At::Own).collect(), 3, At::Own(9))),
+            _ => None,
         }
     }
 
@@ -336,6 +418,7 @@ impl View<'_> {
             Rule::Any => true,
             Rule::Armor(k) => s.info().equip_slot == k,
             Rule::CraftResult => false,
+            Rule::NoShulker => fits_in_shulker(s),
         }
     }
 
@@ -533,6 +616,12 @@ impl View<'_> {
                 37..=45 => vec![(1, 10, false), (10, 37, false)],
                 _ => vec![(10, 46, false)],
             },
+            // ChestMenu, ShulkerBoxMenu, DispenserMenu, HopperMenu: container slots go to the
+            // inventory from the end, inventory slots fill the container from the start.
+            _ => {
+                let n = self.menu.kind.own_count();
+                if i < n { vec![(n, n + 36, true)] } else { vec![(0, n, false)] }
+            }
         }
     }
 
@@ -1330,6 +1419,48 @@ mod tests {
 
     fn stack(name: &str, n: u8) -> ItemStack {
         ItemStack::new(item_id(name).unwrap(), n)
+    }
+
+    #[test]
+    fn storage_screens() {
+        // A double chest: 54 container slots, then the player's 36.
+        let mut inv = Inventory::default();
+        let mut cont = vec![ItemStack::EMPTY; 54];
+        let mut menu = Menu::storage(MenuKind::Chest(6), 1, [0, 0, 0], vec![Store::Block([0, 0, 0]), Store::Block([1, 0, 0])]);
+        assert_eq!(menu.slots.len(), 90);
+        let mut v = View { inv: &mut inv, cont: &mut cont, menu: &mut menu, creative: false };
+        v.inv.set(0, stack("cobblestone", 64));
+        v.inv.set(1, stack("cobblestone", 10));
+        // Shift-click from the hotbar (screen slot 54 + 27) fills the chest from its start.
+        v.click(81, 0, mode::QUICK_MOVE);
+        assert_eq!((v.cont[0].count, v.inv.slots[0].count), (64, 0));
+        v.click(82, 0, mode::QUICK_MOVE);
+        assert_eq!((v.cont[0].count, v.cont[1].count), (64, 10));
+        // Shift-click from the chest goes to the inventory from its end (the hotbar's last slot).
+        v.click(1, 0, mode::QUICK_MOVE);
+        assert_eq!((v.cont[1].count, v.inv.slots[8].count), (0, 10));
+        // Pick up and put down inside the chest.
+        v.click(0, 0, mode::PICKUP);
+        v.click(53, 0, mode::PICKUP);
+        assert_eq!((v.cont[0].count, v.cont[53].count), (0, 64));
+
+        // A shulker box refuses another shulker box.
+        let mut inv = Inventory::default();
+        let mut cont = vec![ItemStack::EMPTY; 27];
+        let mut menu = Menu::storage(MenuKind::ShulkerBox, 2, [0, 0, 0], vec![Store::Block([0, 0, 0])]);
+        let mut v = View { inv: &mut inv, cont: &mut cont, menu: &mut menu, creative: false };
+        v.inv.set(0, stack("red_shulker_box", 1));
+        v.inv.set(1, stack("dirt", 1));
+        v.click(54, 0, mode::QUICK_MOVE);
+        v.click(55, 0, mode::QUICK_MOVE);
+        assert!(v.cont[0].id == item_id("dirt").unwrap() && v.cont[1].is_empty());
+        v.click(54, 0, mode::PICKUP);
+        v.click(5, 0, mode::PICKUP);
+        assert!(v.cont[5].is_empty() && !v.inv.cursor.is_empty());
+
+        // A hopper: 5 slots.
+        let menu = Menu::storage(MenuKind::Hopper, 3, [0, 0, 0], vec![Store::Block([0, 0, 0])]);
+        assert_eq!((menu.slots.len(), MenuKind::Hopper.java_type()), (41, Some(17)));
     }
 
     #[test]

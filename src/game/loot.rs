@@ -22,6 +22,10 @@ pub struct Ctx<'a> {
     pub killed_by_player: bool,
     /// Looting level of the killer's weapon, for entity loot.
     pub looting: u8,
+    /// Where the loot is generated (chest loot: exploration maps search from here).
+    pub origin: Option<[f64; 3]>,
+    /// The broken block's block entity (vanilla form), for `copy_components`.
+    pub block_entity: Option<&'a Compound>,
 }
 
 fn cache() -> &'static Mutex<HashMap<String, Option<Arc<Value>>>> {
@@ -47,12 +51,69 @@ pub fn roll(table: &str, ctx: &Ctx) -> Vec<ItemStack> {
 
 /// What a block drops when broken (with `tool`, or by hand).
 pub fn block_drops(state: u16, tool: Option<&ItemStack>) -> Vec<ItemStack> {
+    block_drops_with(state, tool, None)
+}
+
+/// What a block drops when broken, knowing its block entity (names, shulker contents).
+pub fn block_drops_with(state: u16, tool: Option<&ItemStack>, block_entity: Option<&Compound>) -> Vec<ItemStack> {
     let reg = blocks::registry();
     let table = items::block_extra(reg.block_index(state)).loot;
     if table.is_empty() {
         return Vec::new();
     }
-    roll(table, &Ctx { tool, block_state: Some(state), ..Default::default() })
+    roll(table, &Ctx { tool, block_state: Some(state), block_entity, ..Default::default() })
+}
+
+/// Vanilla `LootTable.fill`: rolled items go to random empty slots, stacks split up to
+/// spread over the free room.
+pub fn fill(slots: &mut [ItemStack], rolled: Vec<ItemStack>) {
+    let mut free: Vec<usize> = (0..slots.len()).filter(|&i| slots[i].is_empty()).collect();
+    fastrand::shuffle(&mut free);
+    let (mut items, mut split): (Vec<ItemStack>, Vec<ItemStack>) = rolled.into_iter().filter(|s| !s.is_empty()).partition(|s| s.count <= 1);
+    // `shuffleAndSplitItems`: halve random stacks while there are more free slots than items.
+    while free.len() > items.len() + split.len() && !split.is_empty() {
+        let i = fastrand::usize(..split.len());
+        let mut s = split.swap_remove(i);
+        let half = fastrand::u8(1..=s.count / 2);
+        let part = s.split(half);
+        for t in [s, part] {
+            if t.count > 1 && fastrand::bool() {
+                split.push(t);
+            } else {
+                items.push(t);
+            }
+        }
+    }
+    items.extend(split);
+    fastrand::shuffle(&mut items);
+    for s in items {
+        let Some(i) = free.pop() else { break };
+        slots[i] = s;
+    }
+}
+
+/// An item component as a block entity holds it (vanilla `collectImplicitComponents`).
+fn block_entity_component(be: &Compound, name: &str) -> Option<Tag> {
+    Some(match name {
+        "custom_name" => be.get("CustomName")?.clone(),
+        "lock" => be.get("lock")?.clone(),
+        "container" => super::container::items_to_component(&super::container::read_items(be.list("Items"), 27))?,
+        "container_loot" => {
+            let mut c = Compound::new();
+            c.insert("loot_table", be.get("LootTable")?.clone());
+            if let Some(seed) = be.get("LootTableSeed") {
+                c.insert("seed", seed.clone());
+            }
+            Tag::Compound(c)
+        }
+        "banner_patterns" => be.get("patterns")?.clone(),
+        "pot_decorations" => be.get("sherds")?.clone(),
+        "bees" => be.get("bees")?.clone(),
+        "note_block_sound" => be.get("note_block_sound")?.clone(),
+        "profile" => be.get("profile")?.clone(),
+        "item_name" => be.get("item_name")?.clone(),
+        _ => return None,
+    })
 }
 
 fn roll_table(t: &Value, ctx: &Ctx, out: &mut Vec<ItemStack>, depth: u8) {
@@ -481,8 +542,18 @@ fn modify(ty: &str, f: &Value, ctx: &Ctx, s: &mut ItemStack) -> bool {
                 }
             }
         }
-        // Components from block entities (shulker contents, banners...), smelting, random
-        // enchantments, names and potions arrive with containers, furnaces and enchanting.
+        "copy_components" => {
+            if let (Some(be), Some("block_entity")) = (ctx.block_entity, f["source"].as_str()) {
+                for n in arr(&f["include"]) {
+                    let Some(n) = n.as_str().map(strip) else { continue };
+                    if let Some(v) = block_entity_component(be, n) {
+                        s.set_component(n, v);
+                    }
+                }
+            }
+        }
+        // Smelting, random enchantments, names and potions arrive with furnaces and
+        // enchanting.
         _ => {}
     }
     true

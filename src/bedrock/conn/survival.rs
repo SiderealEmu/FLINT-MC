@@ -19,15 +19,30 @@ fn container_type(kind: MenuKind) -> u8 {
     match kind {
         MenuKind::Inventory => 0xff,
         MenuKind::Crafting => 1, // workbench
+        MenuKind::Chest(_) | MenuKind::Barrel | MenuKind::EnderChest | MenuKind::ShulkerBox => 0,
+        MenuKind::Dispenser => 6,
+        MenuKind::Dropper => 7,
+        MenuKind::Hopper => 8,
+    }
+}
+
+/// The container name a storage screen's own slots go by in item stack requests.
+fn storage_name(kind: MenuKind) -> Option<u8> {
+    match kind {
+        MenuKind::Chest(_) | MenuKind::EnderChest | MenuKind::Dispenser | MenuKind::Dropper | MenuKind::Hopper => Some(SLOT_LEVEL_ENTITY),
+        MenuKind::Barrel => Some(SLOT_BARREL),
+        MenuKind::ShulkerBox => Some(SLOT_SHULKER_BOX),
+        _ => None,
     }
 }
 
 /// A screen's own slot -> InventorySlot window and slot (None for slots the client keeps
 /// itself, such as the crafting result).
-fn menu_window_slot(kind: MenuKind, i: usize) -> Option<(u32, u32)> {
+fn menu_window_slot(kind: MenuKind, window: u8, i: usize) -> Option<(u32, u32)> {
     match kind {
         // The table's 3×3 grid lives in the UI container at 32..41.
         MenuKind::Crafting if (1..10).contains(&i) => Some((WINDOW_UI, 31 + i as u32)),
+        _ if storage_name(kind).is_some() && i < kind.own_count() => Some((window as u32, i as u32)),
         _ => None,
     }
 }
@@ -48,6 +63,7 @@ pub(super) struct Named {
 fn req_slot(container: u8, slot: u8, screen: Option<MenuKind>) -> Option<ReqSlot> {
     Some(match container {
         SLOT_CRAFTING_INPUT if screen == Some(MenuKind::Crafting) && (32..41).contains(&slot) => ReqSlot::Menu(slot - 31),
+        c if screen.is_some_and(|k| storage_name(k) == Some(c) && (slot as usize) < k.own_count()) => ReqSlot::Menu(slot),
         SLOT_HOTBAR | SLOT_INVENTORY | SLOT_COMBINED_INVENTORY if (slot as usize) < inventory::MAIN_END => ReqSlot::Slot(slot),
         SLOT_ARMOR => ReqSlot::Slot(match slot {
             0 => inventory::HEAD,
@@ -69,6 +85,7 @@ fn default_container(s: ReqSlot, screen: Option<MenuKind>) -> (u8, u8) {
     match s {
         ReqSlot::Menu(i) => match screen {
             Some(MenuKind::Crafting) if (1..10).contains(&i) => (SLOT_CRAFTING_INPUT, 31 + i),
+            Some(k) if storage_name(k).is_some() => (storage_name(k).unwrap(), i),
             _ => (SLOT_CRAFTING_INPUT, 0),
         },
         ReqSlot::Slot(i) => match i as usize {
@@ -607,7 +624,7 @@ impl Conn {
         }
         for (i, s) in slots {
             let i = *i as usize;
-            let Some((win, slot)) = menu_window_slot(kind, i) else { continue };
+            let Some((win, slot)) = menu_window_slot(kind, window, i) else { continue };
             if i >= MENU_SLOTS {
                 continue;
             }
@@ -620,6 +637,23 @@ impl Conn {
                 item::write_instance(b, s, id);
             });
         }
+    }
+
+    /// A screen's whole contents: storage goes in one InventoryContent, other screens slot
+    /// by slot.
+    pub(super) fn screen_content_event(&mut self, window: u8, slots: &[ItemStack]) {
+        let Some((w, kind)) = self.screen else { return };
+        if w != window {
+            return;
+        }
+        if storage_name(kind).is_some() {
+            let n = kind.own_count().min(slots.len()).min(MENU_SLOTS);
+            let items: Vec<(ItemStack, i32)> = (0..n).map(|i| (slots[i].clone(), self.stack_id(TRACKED + i, &slots[i]))).collect();
+            self.inventory_content(window as u32, &items);
+            return;
+        }
+        let changed: Vec<(i16, ItemStack)> = slots.iter().cloned().enumerate().map(|(i, s)| (i as i16, s)).collect();
+        self.screen_slots_event(window, &changed);
     }
 
     pub(super) fn screen_closed_event(&mut self, window: u8) {

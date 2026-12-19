@@ -2,7 +2,8 @@
 //! per second while anyone is online.
 
 use super::inventory::{self, mode};
-use super::menu::{self, Menu, MenuKind};
+use super::container::BlockInv;
+use super::menu::{self, Menu, MenuKind, Store};
 use super::recipe;
 use super::item::ItemStack;
 use super::physics::{self, Aabb};
@@ -85,11 +86,15 @@ struct Sim {
     tick: u64,
     online: Arc<AtomicUsize>,
     any_moved: bool,
+    /// Live block inventories (loaded while a screen is open on them).
+    containers: HashMap<[i32; 3], BlockInv>,
+    /// Players with each block's screen open (lids, sounds, barrels' open state).
+    openers: HashMap<[i32; 3], u16>,
 }
 
 pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, world: Arc<World>, online: Arc<AtomicUsize>, settings: Settings) {
     let view = settings.view_distance;
-    let mut sim = Sim { world: world.clone(), s: settings, players: HashMap::new(), entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false };
+    let mut sim = Sim { world: world.clone(), s: settings, players: HashMap::new(), entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new() };
     let mut tick = tokio::time::interval(Duration::from_millis(50));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     // Keeps the chunks around players loaded (everything else unloads when idle).
@@ -136,28 +141,289 @@ impl Sim {
 
     /// Open a block's screen for a player (closing whatever was open).
     fn open_screen(&mut self, id: i32, kind: MenuKind, block: [i32; 3]) {
+        let world = self.world.clone();
+        let [x, y, z] = block;
+        let state = world.get_block(x, y, z);
+        let Some(spectator) = self.players.get(&id).map(|p| p.gamemode == 3) else { return };
+        // Where the items are, and whether the block can be opened at all.
+        let mut kind = kind;
+        let mut sources = Vec::new();
+        match kind {
+            MenuKind::Crafting => {}
+            MenuKind::EnderChest => {
+                if conductor_above(&world, x, y, z) {
+                    return;
+                }
+                sources.push(Store::Ender);
+            }
+            MenuKind::Chest(_) => {
+                if conductor_above(&world, x, y, z) {
+                    return;
+                }
+                sources.push(Store::Block(block));
+                if let Some((px, pz)) = crate::world::encode::chest_partner(x, z, state) {
+                    let other = world.get_block(px, y, pz);
+                    let r = registry();
+                    if r.block_of(other).name == r.block_of(state).name && crate::world::encode::chest_partner(px, pz, other) == Some((x, z)) {
+                        if conductor_above(&world, px, y, pz) {
+                            return;
+                        }
+                        // Vanilla's double chest: the RIGHT half's slots come first.
+                        if r.prop(state, "type") == Some("right") {
+                            sources.push(Store::Block([px, y, pz]));
+                        } else {
+                            sources.insert(0, Store::Block([px, y, pz]));
+                        }
+                        kind = MenuKind::Chest(6);
+                    }
+                }
+            }
+            MenuKind::ShulkerBox => {
+                if self.openers.get(&block).copied().unwrap_or(0) == 0 && shulker_blocked(&world, x, y, z, state) {
+                    return;
+                }
+                sources.push(Store::Block(block));
+            }
+            MenuKind::Inventory => return,
+            _ => sources.push(Store::Block(block)),
+        }
+        for s in &sources {
+            if let Store::Block(pos) = *s {
+                self.load_container(pos, kind);
+            }
+        }
+        // A lock (vanilla `LockCode`) needs a matching item in the main hand.
+        let held = self.players.get(&id).map(|p| p.inv.held().clone()).unwrap_or_default();
+        let locked = sources.iter().any(|s| matches!(s, Store::Block(pos) if self.containers.get(pos).is_some_and(|c| !lock_opens(c.rest.get("lock"), &held))));
+        if locked && !spectator {
+            let pos = [x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5];
+            if let Some(p) = self.players.get(&id) {
+                p.send(Event::Sound { java: "block.chest.locked", bedrock: "", pos, volume: 1.0, pitch: 1.0 });
+            }
+            return;
+        }
+        // Loot chests fill when first opened (vanilla `unpackLootTable`).
+        for s in &sources {
+            if let Store::Block(pos) = *s {
+                self.unpack_loot(pos);
+            }
+        }
+        let title = sources.iter().find_map(|s| match s {
+            Store::Block(pos) => self.containers.get(pos).and_then(|c| c.custom_name().cloned()),
+            Store::Ender => None,
+        });
         self.close_screen(id, false);
         let Some(p) = self.players.get_mut(&id) else { return };
         let window = p.next_window();
         p.menu = match kind {
             MenuKind::Crafting => Menu::crafting(window, block),
-            MenuKind::Inventory => return,
+            _ => Menu::storage(kind, window, block, sources.clone()),
         };
         p.using = None;
-        p.send(Event::OpenScreen { window, kind, block: Some(block) });
-        let slots = p.menu.contents(&[], &p.inv);
-        p.send(Event::ScreenContent { window, state_id: p.inv.state_id, slots, cursor: p.inv.cursor.clone() });
+        p.send(Event::OpenScreen { window, kind, block: Some(block), title });
+        self.resync(id);
+        if !spectator {
+            // Lids open: each chest half, the ender chest or shulker box itself.
+            let lids: Vec<[i32; 3]> = match kind {
+                MenuKind::EnderChest => vec![block],
+                _ => sources.iter().filter_map(|s| if let Store::Block(p) = s { Some(*p) } else { None }).collect(),
+            };
+            for pos in lids {
+                self.lid(pos, 1);
+            }
+        }
+    }
+
+    /// Make sure a block's inventory is live (read from its block entity on first use).
+    fn load_container(&mut self, pos: [i32; 3], kind: MenuKind) {
+        if self.containers.contains_key(&pos) {
+            return;
+        }
+        let [x, y, z] = pos;
+        let name = registry().block_of(self.world.get_block(x, y, z)).name;
+        let ty = crate::data::block_entities::of_block(name).unwrap_or("chest");
+        let size = kind.block_size().unwrap_or(27);
+        self.containers.insert(pos, BlockInv::load(self.world.block_entity(x, y, z), ty, size));
+    }
+
+    /// Fill a container from its loot table, the first time anyone opens it.
+    fn unpack_loot(&mut self, pos: [i32; 3]) {
+        let Some(c) = self.containers.get_mut(&pos) else { return };
+        let Some(table) = c.rest.str("LootTable").map(str::to_string) else { return };
+        c.rest.remove("LootTable");
+        c.rest.remove("LootTableSeed");
+        let [x, y, z] = pos;
+        let ctx = super::loot::Ctx { origin: Some([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5]), ..Default::default() };
+        let rolled = super::loot::roll(&table, &ctx);
+        super::loot::fill(&mut c.items, rolled);
+        c.version = c.version.wrapping_add(1);
+    }
+
+    /// Someone opened (+1) or closed (-1) a block's screen: lid animation, sounds, and a
+    /// barrel's open state, like vanilla's `ContainerOpenersCounter`.
+    fn lid(&mut self, pos: [i32; 3], delta: i32) {
+        let [x, y, z] = pos;
+        let state = self.world.get_block(x, y, z);
+        let r = registry();
+        let name = r.block_of(state).name;
+        let prev = self.openers.get(&pos).copied().unwrap_or(0);
+        let now = (prev as i32 + delta).clamp(0, u16::MAX as i32) as u16;
+        if now == 0 {
+            self.openers.remove(&pos);
+        } else {
+            self.openers.insert(pos, now);
+        }
+        if prev == now {
+            return;
+        }
+        let Some(snd) = lid_sounds(name) else { return };
+        if snd.block_event {
+            self.broadcast(Event::BlockAction { x, y, z, action: 1, param: now.min(255) as u8, block: r.block_index(state) });
+        }
+        if prev != 0 && now != 0 {
+            return;
+        }
+        let open = now > 0;
+        let mut at = [x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5];
+        if snd.chest {
+            // Only one half of a double chest sounds, from between the two.
+            match r.prop(state, "type") {
+                Some("left") => return self.after_lid(pos, open, None),
+                Some("right") => {
+                    if let Some((px, pz)) = crate::world::encode::chest_partner(x, z, state) {
+                        at[0] += (px - x) as f64 * 0.5;
+                        at[2] += (pz - z) as f64 * 0.5;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if name == "barrel" {
+            let (dx, dy, dz) = place::facing_step(r.prop(state, "facing").unwrap_or("up"));
+            at = [at[0] + dx as f64 / 2.0, at[1] + dy as f64 / 2.0, at[2] + dz as f64 / 2.0];
+        }
+        let (java, bedrock) = if open { (snd.open, snd.bedrock_open) } else { (snd.close, snd.bedrock_close) };
+        self.after_lid(pos, open, Some(Event::Sound { java, bedrock, pos: at, volume: 0.5, pitch: fastrand::f32() * 0.1 + 0.9 }));
+    }
+
+    fn after_lid(&mut self, pos: [i32; 3], open: bool, sound: Option<Event>) {
+        if let Some(e) = sound {
+            self.broadcast_near(pos_f(pos), 16.0, e);
+        }
+        let [x, y, z] = pos;
+        let state = self.world.get_block(x, y, z);
+        if registry().block_of(state).name == "barrel" {
+            let s = registry().with_prop(state, "open", if open { "true" } else { "false" });
+            self.set_block(x, y, z, s, false);
+        }
+    }
+
+    /// Send an event to players within `range` blocks of `pos`.
+    fn broadcast_near(&self, pos: [f64; 3], range: f64, ev: Event) {
+        let ev = Arc::new(ev);
+        for p in self.players.values() {
+            let (dx, dy, dz) = (p.snap.pos.x - pos[0], p.snap.pos.y - pos[1], p.snap.pos.z - pos[2]);
+            if dx * dx + dy * dy + dz * dz <= range * range {
+                let _ = p.tx.send(ev.clone());
+            }
+        }
+    }
+
+    /// Apply something to a player's open screen with the storage behind it.
+    fn with_view<R>(&mut self, id: i32, f: impl FnOnce(&mut menu::View) -> R) -> Option<R> {
+        let p = self.players.get_mut(&id)?;
+        let mut buf = gather(&self.containers, &p.ender, &p.menu);
+        let creative = p.gamemode == 1;
+        let r = f(&mut menu::View { inv: &mut p.inv, cont: &mut buf, menu: &mut p.menu, creative });
+        let sources = std::mem::take(&mut p.menu.sources);
+        let mut off = 0;
+        for s in &sources {
+            let dst = match *s {
+                Store::Block(pos) => match self.containers.get_mut(&pos) {
+                    Some(c) => {
+                        let n = c.items.len().min(buf.len().saturating_sub(off));
+                        if c.items[..n] != buf[off..off + n] {
+                            c.items[..n].clone_from_slice(&buf[off..off + n]);
+                            c.version = c.version.wrapping_add(1);
+                        }
+                        off += c.items.len();
+                        continue;
+                    }
+                    None => continue,
+                },
+                Store::Ender => &mut p.ender,
+            };
+            let n = dst.len().min(buf.len().saturating_sub(off));
+            if dst[..n] != buf[off..off + n] {
+                dst[..n].clone_from_slice(&buf[off..off + n]);
+                p.ender_version = p.ender_version.wrapping_add(1);
+            }
+            off += dst.len();
+        }
+        p.menu.sources = sources;
+        Some(r)
+    }
+
+    /// Resend a player's whole open screen (after a click the client predicted differently).
+    fn resync(&mut self, id: i32) {
+        let Some(p) = self.players.get_mut(&id) else { return };
+        if p.menu.kind == MenuKind::Inventory {
+            p.inv.all_dirty();
+            return;
+        }
+        let cont = gather(&self.containers, &p.ender, &p.menu);
+        let slots = p.menu.contents(&cont, &p.inv);
+        p.menu.seen = source_versions(&self.containers, p);
+        p.send(Event::ScreenContent { window: p.menu.window, state_id: p.inv.state_id, slots, cursor: p.inv.cursor.clone() });
     }
 
     /// Close a player's screen; `tell` when the server (not the client) closes it.
     fn close_screen(&mut self, id: i32, tell: bool) {
         let Some(p) = self.players.get_mut(&id) else { return };
+        let sources = std::mem::take(&mut p.menu.sources);
+        let (kind, block, spectator) = (p.menu.kind, p.menu.block, p.gamemode == 3);
         let (drops, closed) = p.close_menu();
         if let (true, Some(window)) = (tell, closed) {
             p.send(Event::ScreenClosed { window });
         }
         for d in drops {
             self.throw_from(id, d, false);
+        }
+        if closed.is_none() {
+            return;
+        }
+        if !spectator {
+            let lids: Vec<[i32; 3]> = match (kind, block) {
+                (MenuKind::EnderChest, Some(b)) => vec![b],
+                _ => sources.iter().filter_map(|s| if let Store::Block(p) = s { Some(*p) } else { None }).collect(),
+            };
+            for pos in lids {
+                self.lid(pos, -1);
+            }
+        }
+        // Nobody left looking: write the inventory back and let it go.
+        for s in sources {
+            if let Store::Block(pos) = s {
+                if !self.players.values().any(|p| p.menu.sources.contains(&s)) {
+                    self.store_container(pos, true);
+                }
+            }
+        }
+    }
+
+    /// Write a live inventory back to its block entity (if it changed); `release` drops the
+    /// live copy too.
+    fn store_container(&mut self, pos: [i32; 3], release: bool) {
+        let [x, y, z] = pos;
+        if let Some(c) = self.containers.get_mut(&pos) {
+            let here = crate::data::block_entities::of_block(registry().block_of(self.world.get_block(x, y, z)).name);
+            if c.version != c.saved && here == Some(c.ty) {
+                c.saved = c.version;
+                self.world.set_block_entity(x, y, z, c.ty, c.to_nbt());
+            }
+        }
+        if release {
+            self.containers.remove(&pos);
         }
     }
 
@@ -169,8 +435,10 @@ impl Sim {
             let Some([x, y, z]) = p.menu.block else { continue };
             let pos = &p.snap.pos;
             let (dx, dy, dz) = (x as f64 + 0.5 - pos.x, y as f64 + 0.5 - pos.y, z as f64 + 0.5 - pos.z);
-            let here = menu::screen_of(registry().block_of(world.get_block(x, y, z)).name);
-            if p.dead || dx * dx + dy * dy + dz * dz > 64.0 || here != Some(p.menu.kind) {
+            let kind = p.menu.kind;
+            let here = |x: i32, y: i32, z: i32| menu::screen_of(registry().block_of(world.get_block(x, y, z)).name).is_some_and(|k| k.same(kind));
+            let gone = !here(x, y, z) || p.menu.sources.iter().any(|s| matches!(*s, Store::Block([sx, sy, sz]) if !here(sx, sy, sz)));
+            if p.dead || dx * dx + dy * dy + dz * dz > 64.0 || gone {
                 close.push(p.snap.id);
             }
         }
@@ -252,40 +520,56 @@ impl Sim {
                 }
             }
             ToGame::Click { id, window, state_id, slot, button, mode } => {
-                let Some(p) = self.players.get_mut(&id) else { return };
+                let Some(p) = self.players.get(&id) else { return };
                 if p.dead || window != p.menu.window {
                     return;
                 }
+                if p.gamemode == 3 {
+                    // Spectators may look but not touch.
+                    self.resync(id);
+                    return;
+                }
                 let stale = state_id != p.inv.state_id;
-                let drops = p.view().click(slot, button, mode);
+                let drops = self.with_view(id, |v| v.click(slot, button, mode)).unwrap_or_default();
                 if stale || mode == mode::QUICK_CRAFT || mode == mode::PICKUP_ALL {
                     // The client's view may differ from ours: resend everything.
-                    resync(p);
+                    self.resync(id);
                 }
                 for d in drops {
                     self.throw_from(id, d, false);
                 }
             }
             ToGame::StackRequest { id, req, actions } => {
-                let Some(p) = self.players.get_mut(&id) else { return };
-                let result = if p.dead { Err("dead") } else { p.view().apply_request(&actions) };
-                match result {
-                    Ok((changed, drops)) => {
-                        // The response carries these slots; no separate update for them.
-                        let slots = changed
-                            .into_iter()
-                            .map(|s| match s {
-                                inventory::ReqSlot::Slot(i) => {
-                                    p.inv.dirty &= !(1u64 << i);
-                                    (s, p.inv.slots[i as usize].clone())
-                                }
-                                inventory::ReqSlot::Menu(i) => (s, p.menu.mark_sent(i as usize, &[], &mut p.inv)),
-                                _ => {
-                                    p.inv.cursor_dirty = false;
-                                    (s, p.inv.cursor.clone())
-                                }
+                let Some(p) = self.players.get(&id) else { return };
+                let blocked = if p.dead { Some("dead") } else if p.gamemode == 3 { Some("spectator") } else { None };
+                let result = match blocked {
+                    Some(e) => Err(e),
+                    None => self
+                        .with_view(id, |v| {
+                            v.apply_request(&actions).map(|(changed, drops)| {
+                                // The response carries these slots; no separate update for them.
+                                let slots: Vec<(inventory::ReqSlot, ItemStack)> = changed
+                                    .into_iter()
+                                    .map(|s| match s {
+                                        inventory::ReqSlot::Slot(i) => {
+                                            v.inv.dirty &= !(1u64 << i);
+                                            (s, v.inv.slots[i as usize].clone())
+                                        }
+                                        inventory::ReqSlot::Menu(i) => (s, v.menu.mark_sent(i as usize, v.cont, v.inv)),
+                                        _ => {
+                                            v.inv.cursor_dirty = false;
+                                            (s, v.inv.cursor.clone())
+                                        }
+                                    })
+                                    .collect();
+                                (slots, drops)
                             })
-                            .collect();
+                        })
+                        .unwrap_or(Err("gone")),
+                };
+                let Some(p) = self.players.get_mut(&id) else { return };
+                match result {
+                    Ok((slots, drops)) => {
                         p.send(Event::StackResponse { req, ok: true, slots });
                         for d in drops {
                             self.throw_from(id, d, false);
@@ -307,7 +591,9 @@ impl Sim {
                 if !p.book.known.contains(&d.recipe) {
                     return;
                 }
-                let (ghost, drops) = p.view().place_recipe(d.recipe, max);
+                let recipe = d.recipe;
+                let Some((ghost, drops)) = self.with_view(id, |v| v.place_recipe(recipe, max)) else { return };
+                let Some(p) = self.players.get(&id) else { return };
                 if ghost {
                     p.send(Event::GhostRecipe { window, display });
                 }
@@ -500,6 +786,12 @@ impl Sim {
                 self.broadcast(Event::Moves(moves));
             }
         }
+        if self.tick % 20 == 0 {
+            let dirty: Vec<[i32; 3]> = self.containers.iter().filter(|(_, c)| c.version != c.saved).map(|(p, _)| *p).collect();
+            for pos in dirty {
+                self.store_container(pos, false);
+            }
+        }
         if self.tick % SAVE_INTERVAL == 0 {
             for p in self.players.values() {
                 self.save_player(p);
@@ -652,9 +944,21 @@ impl Sim {
         let mut equip = Vec::new();
         for p in self.players.values_mut() {
             if p.menu.kind != MenuKind::Inventory {
-                let slots = p.menu.take_changes(&[], &p.inv);
-                if !slots.is_empty() {
-                    p.send(Event::ScreenSlots { window: p.menu.window, state_id: p.inv.state_id, slots });
+                // Storage screens: only look when one of the sources changed.
+                let changed = p.menu.sources.is_empty()
+                    || p.menu.sources.iter().zip(&p.menu.seen).any(|(s, &seen)| {
+                        seen != match s {
+                            Store::Block(pos) => self.containers.get(pos).map_or(0, |c| c.version),
+                            Store::Ender => p.ender_version,
+                        }
+                    });
+                if changed {
+                    let cont = gather(&self.containers, &p.ender, &p.menu);
+                    p.menu.seen = source_versions(&self.containers, p);
+                    let slots = p.menu.take_changes(&cont, &p.inv);
+                    if !slots.is_empty() {
+                        p.send(Event::ScreenSlots { window: p.menu.window, state_id: p.inv.state_id, slots });
+                    }
                 }
             }
             if p.inv.dirty != 0 || p.inv.cursor_dirty {
@@ -781,11 +1085,40 @@ impl Sim {
                 self.set_block(ox, oy, oz, rest, false);
             }
         }
+        // A container's screens close first (writing it back), then its block entity goes.
+        let be = self.take_block_entity([x, y, z]);
         let after = if reg.prop(state, "waterlogged") == Some("true") { ids::WATER } else { ids::AIR };
         self.set_block(x, y, z, after, true);
         self.broadcast(Event::BlockBroken { by: id, x, y, z, state });
+        let name = reg.block_of(state).name;
+        let shulker = name.ends_with("shulker_box");
+        if let Some(be) = &be {
+            if shulker {
+                // Creative players still get a filled shulker box back (vanilla
+                // `ShulkerBoxBlock.playerWillDestroy`); survival drops come from the loot table.
+                let items = super::container::read_items(be.list("Items"), 27);
+                if !survival && items.iter().any(|s| !s.is_empty()) {
+                    if let Some(item) = items::item_id(name) {
+                        let mut box_item = ItemStack::new(item, 1);
+                        for (k, v) in [("custom_name", be.get("CustomName")), ("lock", be.get("lock"))] {
+                            if let Some(v) = v {
+                                box_item.set_component(k, v.clone());
+                            }
+                        }
+                        if let Some(c) = super::container::items_to_component(&items) {
+                            box_item.set_component("container", c);
+                        }
+                        let pos = [x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5];
+                        self.spawn_entity(pos, [fastrand::f64() * 0.2 - 0.1, 0.2, fastrand::f64() * 0.2 - 0.1], Body::Item { stack: box_item, pickup_delay: 10 });
+                    }
+                }
+            } else if menu::screen_of(name).is_some_and(|k| k.block_size().is_some()) {
+                // Chests, barrels, dispensers, droppers and hoppers spill their contents.
+                self.drop_contents([x, y, z], super::container::read_items(be.list("Items"), 27));
+            }
+        }
         if survival && harvest {
-            let drops = super::loot::block_drops(place::loot_half(state), Some(&tool));
+            let drops = super::loot::block_drops_with(place::loot_half(state), Some(&tool), be.as_ref());
             for d in drops {
                 self.pop_resource(x, y, z, d);
             }
@@ -798,10 +1131,80 @@ impl Sim {
         }
     }
 
+    /// A block entity about to be removed with its block: open screens on it close (their
+    /// changes written back) and its saved data is returned.
+    fn take_block_entity(&mut self, pos: [i32; 3]) -> Option<crate::nbt::Compound> {
+        let viewers: Vec<i32> = self.players.values().filter(|p| p.menu.block == Some(pos) || p.menu.sources.contains(&Store::Block(pos))).map(|p| p.snap.id).collect();
+        for v in viewers {
+            self.close_screen(v, true);
+        }
+        self.store_container(pos, true);
+        self.openers.remove(&pos);
+        let [x, y, z] = pos;
+        self.world.block_entity(x, y, z)
+    }
+
+    /// Vanilla `Containers.dropContents`: each stack spills in random clumps of 10 to 30.
+    fn drop_contents(&mut self, [x, y, z]: [i32; 3], items: Vec<ItemStack>) {
+        let tri = |mode: f64| mode + 0.11485000171139836 * (fastrand::f64() - fastrand::f64());
+        for mut s in items {
+            let range = 1.0 - ITEM_SIZE;
+            let pos = [x as f64 + fastrand::f64() * range + ITEM_SIZE / 2.0, y as f64 + fastrand::f64() * range, z as f64 + fastrand::f64() * range + ITEM_SIZE / 2.0];
+            while !s.is_empty() {
+                let part = s.split(fastrand::u8(10..=30));
+                self.spawn_entity(pos, [tri(0.0), tri(0.2), tri(0.0)], Body::Item { stack: part, pickup_delay: 0 });
+            }
+        }
+    }
+
+    /// Data a placed block takes from its item (vanilla `BlockEntity.applyComponents`): a
+    /// custom name, a shulker box's contents, a lock, a loot table, raw block entity data.
+    fn apply_item_to_block(&mut self, x: i32, y: i32, z: i32, stack: &ItemStack) {
+        use crate::nbt::Tag;
+        let Some(comp) = &stack.components else { return };
+        let name = registry().block_of(self.world.get_block(x, y, z)).name;
+        let Some(ty) = crate::data::block_entities::of_block(name) else { return };
+        let mut be = self.world.block_entity(x, y, z).unwrap_or_default();
+        let before = be.clone();
+        if let Some(Tag::Compound(data)) = comp.get("block_entity_data") {
+            for (k, v) in &data.0 {
+                if !matches!(k.as_str(), "id" | "x" | "y" | "z") {
+                    be.insert(k.clone(), v.clone());
+                }
+            }
+        }
+        let container = menu::screen_of(name).is_some_and(|k| k.block_size().is_some());
+        if let Some(n) = comp.get("custom_name") {
+            be.insert("CustomName", n.clone());
+        }
+        if container {
+            if let Some(l) = comp.get("lock") {
+                be.insert("lock", l.clone());
+            }
+            if let Some(c) = comp.get("container") {
+                let items = super::container::items_from_component(Some(c), menu::screen_of(name).and_then(|k| k.block_size()).unwrap_or(27));
+                be.insert("Items", super::container::write_items(&items));
+            }
+            if let Some(Tag::Compound(l)) = comp.get("container_loot") {
+                if let Some(t) = l.get("loot_table") {
+                    be.insert("LootTable", t.clone());
+                }
+                if let Some(seed) = l.get("seed") {
+                    be.insert("LootTableSeed", seed.clone());
+                }
+            }
+        }
+        if be != before {
+            self.world.set_block_entity(x, y, z, ty, be);
+        }
+    }
+
     /// Set a block and run vanilla-style neighbour updates (support, connections).
     fn set_block(&mut self, x: i32, y: i32, z: i32, state: u16, update: bool) {
-        if self.world.set_block(x, y, z, state).is_none() {
-            return;
+        let Some(prev) = self.world.set_block(x, y, z, state) else { return };
+        if self.containers.contains_key(&[x, y, z]) && registry().block_of(prev).name != registry().block_of(state).name {
+            // Replaced without breaking: the inventory goes with the block.
+            self.containers.remove(&[x, y, z]);
         }
         self.broadcast(Event::BlockChanged { x, y, z, state });
         if update {
@@ -844,10 +1247,17 @@ impl Sim {
     fn use_item_on(&mut self, id: i32, hand: u8, x: i32, y: i32, z: i32, face: u8, cursor: [f32; 3], sneaking: bool) {
         let world = self.world.clone();
         let Some(p) = self.players.get_mut(&id) else { return };
-        if p.dead || p.gamemode == 3 || !in_reach(p, x, y, z) || face > 5 {
+        if p.dead || !in_reach(p, x, y, z) || face > 5 {
             return;
         }
-        let c = Ctx { x, y, z, face, cursor, yaw: p.snap.pos.yaw, pitch: p.snap.pos.pitch };
+        if p.gamemode == 3 {
+            // Spectators can look into containers, nothing else.
+            if let Some(kind) = menu::screen_of(registry().block_of(world.get_block(x, y, z)).name) {
+                self.open_screen(id, kind, [x, y, z]);
+            }
+            return;
+        }
+        let c = Ctx { x, y, z, face, cursor, yaw: p.snap.pos.yaw, pitch: p.snap.pos.pitch, sneaking };
         let clicked = world.get_block(x, y, z);
         let slot = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
         let stack = p.inv.slots[slot].clone();
@@ -912,9 +1322,11 @@ impl Sim {
                 }
             }
         }
+        let main = changes[0];
         for (cx, cy, cz, s) in changes {
             self.set_block(cx, cy, cz, s, true);
         }
+        self.apply_item_to_block(main.0, main.1, main.2, &stack);
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.gamemode != 1 {
             let mut s = p.inv.slots[slot].clone();
@@ -1185,6 +1597,9 @@ impl Sim {
                 return;
             }
         }
+        // The open screen closes: cursor and grid go back in first.
+        self.close_screen(id, true);
+        let Some(p) = self.players.get_mut(&id) else { return };
         let name = p.snap.name.clone();
         let message: Arc<str> = match (kind, killer) {
             (DamageKind::Fall, _) if fell > 5.0 => format!("{name} fell from a high place"),
@@ -1207,12 +1622,6 @@ impl Sim {
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
         let mut drops = Vec::new();
         let mut xp = 0;
-        // The open screen closes: cursor and grid go back in first.
-        let (back, closed) = p.close_menu();
-        drops.extend(back);
-        if let Some(window) = closed {
-            p.send(Event::ScreenClosed { window });
-        }
         if !keep {
             for i in 0..inventory::SIZE {
                 if !p.inv.slots[i].is_empty() {
@@ -1578,7 +1987,11 @@ impl Sim {
         });
     }
 
-    fn save_all_blocking(&self) {
+    fn save_all_blocking(&mut self) {
+        let live: Vec<[i32; 3]> = self.containers.keys().copied().collect();
+        for pos in live {
+            self.store_container(pos, false);
+        }
         for p in self.players.values() {
             let path = player::data_path(&self.world.dir, &p.snap.uuid);
             if let Err(e) = player::write_file(&path, &p.to_nbt()) {
@@ -1592,14 +2005,119 @@ fn is_water(state: u16) -> bool {
     state == ids::WATER || registry().block_of(state).name == "water" || registry().prop(state, "waterlogged") == Some("true")
 }
 
-/// Resend a player's whole open screen (after a click the client predicted differently).
-fn resync(p: &mut Player) {
-    if p.menu.kind == MenuKind::Inventory {
-        p.inv.all_dirty();
-    } else {
-        let slots = p.menu.contents(&[], &p.inv);
-        p.send(Event::ScreenContent { window: p.menu.window, state_id: p.inv.state_id, slots, cursor: p.inv.cursor.clone() });
+/// A screen's container slots, gathered from its sources in slot order (padded so every
+/// container slot exists even if a source went missing).
+fn gather(containers: &HashMap<[i32; 3], BlockInv>, ender: &[ItemStack], menu: &Menu) -> Vec<ItemStack> {
+    if menu.sources.is_empty() {
+        return Vec::new();
     }
+    let mut v = Vec::with_capacity(menu.kind.own_count());
+    for s in &menu.sources {
+        match s {
+            Store::Block(pos) => match containers.get(pos) {
+                Some(c) => v.extend_from_slice(&c.items),
+                None => v.resize(v.len() + menu.kind.block_size().unwrap_or(27), ItemStack::EMPTY),
+            },
+            Store::Ender => v.extend_from_slice(ender),
+        }
+    }
+    v.resize(v.len().max(menu.kind.own_count()), ItemStack::EMPTY);
+    v
+}
+
+/// The current version of each of a player's screen sources.
+fn source_versions(containers: &HashMap<[i32; 3], BlockInv>, p: &Player) -> Vec<u32> {
+    p.menu
+        .sources
+        .iter()
+        .map(|s| match s {
+            Store::Block(pos) => containers.get(pos).map_or(0, |c| c.version),
+            Store::Ender => p.ender_version,
+        })
+        .collect()
+}
+
+/// Vanilla `ChestBlock.isBlockedChestByBlock`: a solid block on top keeps the lid shut.
+fn conductor_above(world: &World, x: i32, y: i32, z: i32) -> bool {
+    registry().info(world.get_block(x, y + 1, z)).has(flag::CONDUCTOR)
+}
+
+/// Vanilla `ShulkerBoxBlock.canOpen`: the lid needs half a block of room in front.
+fn shulker_blocked(world: &World, x: i32, y: i32, z: i32, state: u16) -> bool {
+    let r = registry();
+    let (dx, dy, dz) = place::facing_step(r.prop(state, "facing").unwrap_or("up"));
+    let n = world.get_block(x + dx, y + dy, z + dz);
+    // The lid's sweep inside the neighbour: the half next to the box.
+    let mut lo = [0.0f32; 3];
+    let mut hi = [1.0f32; 3];
+    for (i, d) in [dx, dy, dz].into_iter().enumerate() {
+        if d > 0 {
+            hi[i] = 0.5;
+        } else if d < 0 {
+            lo[i] = 0.5;
+        }
+    }
+    let e = 1.0e-6;
+    r.shapes[r.info(n).shape as usize].iter().any(|b| (0..3).all(|i| b[i] < hi[i] - e && b[i + 3] > lo[i] + e))
+}
+
+/// Vanilla `LockCode.canUnlock`: no lock, or the held item matches the lock's predicate
+/// (item ids and an exact custom name).
+fn lock_opens(lock: Option<&crate::nbt::Tag>, held: &ItemStack) -> bool {
+    use crate::nbt::Tag;
+    let Some(Tag::Compound(l)) = lock else { return true };
+    if held.is_empty() {
+        return false;
+    }
+    if let Some(items) = l.get("items") {
+        let name = format!("minecraft:{}", held.info().name);
+        let ok = match items {
+            Tag::String(s) => *s == name || s.strip_prefix('#').is_some_and(|t| items::tags().item(t).is_some_and(|b| b.contains(held.id))),
+            Tag::List(_, v) => v.iter().any(|t| matches!(t, Tag::String(s) if *s == name)),
+            _ => false,
+        };
+        if !ok {
+            return false;
+        }
+    }
+    if let Some(Tag::Compound(c)) = l.get("components") {
+        for (k, v) in &c.0 {
+            if held.component(k.strip_prefix("minecraft:").unwrap_or(k)) != Some(v) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Open and close sounds of a block with a lid.
+struct LidSounds {
+    open: &'static str,
+    close: &'static str,
+    bedrock_open: &'static str,
+    bedrock_close: &'static str,
+    /// Sends `blockEvent` 1 with the viewer count (chests, ender chests, shulker boxes).
+    block_event: bool,
+    /// Double chest rules (one half sounds).
+    chest: bool,
+}
+
+fn lid_sounds(name: &str) -> Option<LidSounds> {
+    let s = |open, close, bedrock_open, bedrock_close, block_event, chest| Some(LidSounds { open, close, bedrock_open, bedrock_close, block_event, chest });
+    match name {
+        "chest" | "trapped_chest" => s("block.chest.open", "block.chest.close", "chest.open", "chest.closed", true, true),
+        n if n.ends_with("weathered_copper_chest") => s("block.copper_chest_weathered.open", "block.copper_chest_weathered.close", "chest.open", "chest.closed", true, true),
+        n if n.ends_with("oxidized_copper_chest") => s("block.copper_chest_oxidized.open", "block.copper_chest_oxidized.close", "chest.open", "chest.closed", true, true),
+        n if n.ends_with("copper_chest") => s("block.copper_chest.open", "block.copper_chest.close", "chest.open", "chest.closed", true, true),
+        "ender_chest" => s("block.ender_chest.open", "block.ender_chest.close", "enderchest.open", "enderchest.closed", true, false),
+        n if n.ends_with("shulker_box") => s("block.shulker_box.open", "block.shulker_box.close", "shulkerbox.open", "shulkerbox.closed", true, false),
+        "barrel" => s("block.barrel.open", "block.barrel.close", "block.barrel.open", "block.barrel.close", false, false),
+        _ => None,
+    }
+}
+
+fn pos_f([x, y, z]: [i32; 3]) -> [f64; 3] {
+    [x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5]
 }
 
 fn in_reach(p: &Player, x: i32, y: i32, z: i32) -> bool {

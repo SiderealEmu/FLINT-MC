@@ -9,6 +9,7 @@
 //! `Event`s back into their own protocol. Movement is batched: each tick produces a single
 //! shared `Arc<Event::Moves>` that every connection receives once.
 
+pub mod container;
 pub mod inventory;
 pub mod item;
 pub mod loot;
@@ -140,13 +141,19 @@ pub enum Event {
     ItemBroke { id: i32, slot: u8 },
     /// A player came back to life somewhere else (others respawn their body).
     PlayerRespawned(PlayerSnapshot),
+    /// Vanilla `blockEvent`: a chest or shulker lid (action 1, param = viewers), a note...
+    /// `block` is the block's registry index.
+    BlockAction { x: i32, y: i32, z: i32, action: u8, param: u8, block: u16 },
+    /// A sound at a position (Java sound event name, Bedrock level sound name).
+    Sound { java: &'static str, bedrock: &'static str, pos: [f64; 3], volume: f32, pitch: f32 },
 
     // ----- for one player only -----
     /// Changed inventory slots (internal numbering), the cursor if it changed, and the
     /// inventory state id.
     Inventory { slots: Vec<(u8, ItemStack)>, cursor: Option<ItemStack>, state_id: i32 },
     /// A container screen opened (the inventory screen is never opened by the server).
-    OpenScreen { window: u8, kind: menu::MenuKind, block: Option<[i32; 3]> },
+    /// `title` is a custom name (text component) when the block has one.
+    OpenScreen { window: u8, kind: menu::MenuKind, block: Option<[i32; 3]>, title: Option<crate::nbt::Tag> },
     /// Every slot of the open screen (Java slot order) and the cursor, for a full resend.
     ScreenContent { window: u8, state_id: i32, slots: Vec<ItemStack>, cursor: ItemStack },
     /// Changed slots of the open screen that are not player inventory slots.

@@ -1,0 +1,130 @@
+//! Block inventories: chests, barrels, shulker boxes, dispensers, droppers and hoppers.
+//!
+//! A block's items live in its block entity (vanilla's `Items` list). While a screen is open
+//! on the block the simulation keeps a live copy here; changes are written back to the
+//! world every second and when the last viewer closes the screen.
+
+use super::item::ItemStack;
+use crate::nbt::{Compound, Tag};
+
+pub struct BlockInv {
+    pub items: Vec<ItemStack>,
+    /// Block entity type ("chest", "barrel"...).
+    pub ty: &'static str,
+    /// Bumped on every change; screens compare it to skip unchanged containers.
+    pub version: u32,
+    /// The version last written to the world.
+    pub saved: u32,
+    /// The block entity's other saved fields (CustomName, Lock, LootTable...), kept as is.
+    pub rest: Compound,
+}
+
+impl BlockInv {
+    /// From a block entity's saved data (None: a new, empty container).
+    pub fn load(be: Option<Compound>, ty: &'static str, size: usize) -> BlockInv {
+        let mut rest = be.unwrap_or_default();
+        let items = read_items(rest.list("Items"), size);
+        for k in ["Items", "id", "x", "y", "z", "keepPacked"] {
+            rest.remove(k);
+        }
+        BlockInv { items, ty, version: 0, saved: 0, rest }
+    }
+
+    /// The block entity as saved (without id and position, which the world adds).
+    pub fn to_nbt(&self) -> Compound {
+        let mut c = self.rest.clone();
+        if self.items.iter().any(|s| !s.is_empty()) {
+            c.insert("Items", write_items(&self.items));
+        }
+        c
+    }
+
+    /// The custom name given with a named item (an anvil-renamed chest), if any.
+    pub fn custom_name(&self) -> Option<&Tag> {
+        self.rest.get("CustomName")
+    }
+}
+
+/// Vanilla `ContainerHelper.loadAllItems`: a list of items with a `Slot` byte.
+pub fn read_items(list: Option<&[Tag]>, size: usize) -> Vec<ItemStack> {
+    let mut items = vec![ItemStack::EMPTY; size];
+    for t in list.unwrap_or(&[]) {
+        if let Tag::Compound(c) = t {
+            let slot = c.int("Slot").unwrap_or(-1) as u8 as usize;
+            if slot < size {
+                items[slot] = ItemStack::from_nbt(c);
+            }
+        }
+    }
+    items
+}
+
+/// Vanilla `ContainerHelper.saveAllItems`: non-empty slots with their `Slot` byte.
+pub fn write_items(items: &[ItemStack]) -> Tag {
+    let list = items
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| !s.is_empty())
+        .map(|(i, s)| {
+            let mut c = s.to_nbt();
+            c.insert("Slot", Tag::Byte(i as i8));
+            Tag::Compound(c)
+        })
+        .collect();
+    Tag::List(10, list)
+}
+
+/// The `container` item component (a shulker box's contents as an item): a list of
+/// `{slot, item}` entries.
+pub fn items_to_component(items: &[ItemStack]) -> Option<Tag> {
+    let list: Vec<Tag> = items
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| !s.is_empty())
+        .map(|(i, s)| {
+            let mut c = Compound::new();
+            c.insert("slot", Tag::Int(i as i32));
+            c.insert("item", Tag::Compound(s.to_nbt()));
+            Tag::Compound(c)
+        })
+        .collect();
+    (!list.is_empty()).then_some(Tag::List(10, list))
+}
+
+/// Items from a `container` item component.
+pub fn items_from_component(t: Option<&Tag>, size: usize) -> Vec<ItemStack> {
+    let mut items = vec![ItemStack::EMPTY; size];
+    if let Some(Tag::List(_, list)) = t {
+        for e in list {
+            if let Tag::Compound(c) = e {
+                let slot = c.int("slot").unwrap_or(-1);
+                if let (true, Some(item)) = ((0..size as i64).contains(&slot), c.compound("item")) {
+                    items[slot as usize] = ItemStack::from_nbt(item);
+                }
+            }
+        }
+    }
+    items
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn items_round_trip() {
+        let mut items = vec![ItemStack::EMPTY; 27];
+        items[0] = ItemStack::new(1, 64);
+        items[26] = ItemStack::new(2, 3);
+        let mut be = Compound::new();
+        be.insert("Items", write_items(&items));
+        be.insert("CustomName", Tag::String("Loot".into()));
+        let inv = BlockInv::load(Some(be), "chest", 27);
+        assert_eq!(inv.items, items);
+        assert!(inv.custom_name().is_some());
+        let back = inv.to_nbt();
+        assert_eq!(back.list("Items").map(|l| l.len()), Some(2));
+        let c = items_to_component(&items);
+        assert_eq!(items_from_component(c.as_ref(), 27), items);
+    }
+}

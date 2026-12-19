@@ -39,6 +39,10 @@ pub struct Player {
     pub book: super::recipe_book::RecipeBook,
     /// Last container id handed out (1..=99, shared by both editions' numbering).
     pub window: u8,
+    /// The ender chest inventory (27 slots, vanilla `EnderItems`).
+    pub ender: Vec<ItemStack>,
+    /// Bumped when the ender chest inventory changes (screens skip unchanged sources).
+    pub ender_version: u32,
     pub gamemode: u8,
     pub health: f32,
     pub absorption: f32,
@@ -103,6 +107,8 @@ impl Player {
             moved: false,
             inv: Inventory::default(),
             menu: super::menu::Menu::inventory(),
+            ender: vec![ItemStack::EMPTY; 27],
+            ender_version: 0,
             window: 0,
             book: Default::default(),
             gamemode,
@@ -240,6 +246,7 @@ impl Player {
         self.inv.load_nbt(c.list("Inventory"), c.compound("equipment"));
         self.inv.selected = c.int("SelectedItemSlot").unwrap_or(0).clamp(0, 8) as usize;
         self.book.load_nbt(c.compound("recipeBook"));
+        self.ender = super::container::read_items(c.list("EnderItems"), 27);
         self.dead = self.health <= 0.0;
         self.extra = c;
         pos
@@ -275,6 +282,7 @@ impl Player {
         c.insert("Inventory", inv);
         c.insert("equipment", Tag::Compound(eq));
         c.insert("recipeBook", Tag::Compound(self.book.to_nbt()));
+        c.insert("EnderItems", super::container::write_items(&self.ender));
         let creative = self.gamemode == 1;
         let spectator = self.gamemode == 3;
         let mut ab = c.compound("abilities").cloned().unwrap_or_default();

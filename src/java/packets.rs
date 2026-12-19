@@ -26,7 +26,9 @@ pub mod cb {
     pub const ANIMATE: i32 = 3;
     pub const BLOCK_CHANGED_ACK: i32 = 5;
     pub const BLOCK_DESTRUCTION: i32 = 6;
+    pub const BLOCK_EVENT: i32 = 8;
     pub const BLOCK_UPDATE: i32 = 9;
+    pub const SOUND: i32 = 120;
     pub const CHANGE_DIFFICULTY: i32 = 11;
     pub const CHUNK_BATCH_FINISHED: i32 = 12;
     pub const CHUNK_BATCH_START: i32 = 13;

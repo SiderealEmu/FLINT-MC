@@ -306,6 +306,68 @@ pub fn write_network(t: &Tag, out: &mut Vec<u8>) {
     put_payload(out, t);
 }
 
+/// Write a root compound in Bedrock's network NBT (little-endian, varint lengths and
+/// zigzag varint ints), as BlockActorData and chunk block entities use.
+pub fn write_bedrock_network(c: &Compound, out: &mut Vec<u8>) {
+    fn uvar(out: &mut Vec<u8>, mut v: u32) {
+        while v >= 0x80 {
+            out.push(v as u8 | 0x80);
+            v >>= 7;
+        }
+        out.push(v as u8);
+    }
+    fn uvar64(out: &mut Vec<u8>, mut v: u64) {
+        while v >= 0x80 {
+            out.push(v as u8 | 0x80);
+            v >>= 7;
+        }
+        out.push(v as u8);
+    }
+    fn s(out: &mut Vec<u8>, v: &str) {
+        uvar(out, v.len() as u32);
+        out.extend_from_slice(v.as_bytes());
+    }
+    fn payload(out: &mut Vec<u8>, t: &Tag) {
+        match t {
+            Tag::Byte(v) => out.push(*v as u8),
+            Tag::Short(v) => out.extend_from_slice(&v.to_le_bytes()),
+            Tag::Int(v) => uvar(out, ((v << 1) ^ (v >> 31)) as u32),
+            Tag::Long(v) => uvar64(out, ((v << 1) ^ (v >> 63)) as u64),
+            Tag::Float(v) => out.extend_from_slice(&v.to_le_bytes()),
+            Tag::Double(v) => out.extend_from_slice(&v.to_le_bytes()),
+            Tag::ByteArray(v) => {
+                payload(out, &Tag::Int(v.len() as i32));
+                out.extend_from_slice(v);
+            }
+            Tag::String(v) => s(out, v),
+            Tag::List(ty, v) => {
+                out.push(if v.is_empty() { 0 } else { *ty });
+                payload(out, &Tag::Int(v.len() as i32));
+                v.iter().for_each(|e| payload(out, e));
+            }
+            Tag::Compound(c) => {
+                for (k, v) in &c.0 {
+                    out.push(v.id());
+                    s(out, k);
+                    payload(out, v);
+                }
+                out.push(0);
+            }
+            Tag::IntArray(v) => {
+                payload(out, &Tag::Int(v.len() as i32));
+                v.iter().for_each(|&x| payload(out, &Tag::Int(x)));
+            }
+            Tag::LongArray(v) => {
+                payload(out, &Tag::Int(v.len() as i32));
+                v.iter().for_each(|&x| payload(out, &Tag::Long(x)));
+            }
+        }
+    }
+    out.push(10);
+    s(out, "");
+    payload(out, &Tag::Compound(c.clone()));
+}
+
 // Java "modified UTF-8": NUL is 0xC0 0x80 and supplementary characters are surrogate pairs.
 fn decode_mutf8(b: &[u8]) -> String {
     if let Ok(s) = std::str::from_utf8(b) {

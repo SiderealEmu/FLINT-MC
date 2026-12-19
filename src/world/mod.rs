@@ -244,13 +244,13 @@ impl World {
     pub fn bedrock_chunk(&self, pos: ChunkPos) -> Arc<BedrockChunk> {
         let live = self.live(pos);
         if live.generated.load(Ordering::Acquire) {
-            return self.template_bedrock.get_or_init(|| Arc::new(BedrockChunk::build(&self.template, self.compression_level))).clone();
+            return self.template_bedrock.get_or_init(|| Arc::new(BedrockChunk::build(&self.template, self.compression_level, pos))).clone();
         }
         if let Some(e) = live.bedrock.read().as_ref() {
             return e.clone();
         }
         let chunk = live.chunk.read().clone();
-        let e = Arc::new(BedrockChunk::build(&chunk, self.compression_level));
+        let e = Arc::new(BedrockChunk::build(&chunk, self.compression_level, pos));
         *live.bedrock.write() = Some(e.clone());
         e
     }
@@ -300,8 +300,23 @@ impl World {
             return None;
         }
         let r = registry();
-        if r.block_of(prev).name != r.block_of(state).name || !r.info(state).has(flag::BLOCK_ENTITY) {
-            c.block_entities.remove(&chunk::be_key(x, y, z));
+        let key = chunk::be_key(x, y, z);
+        let name = r.block_of(state).name;
+        if r.block_of(prev).name != name || !r.info(state).has(flag::BLOCK_ENTITY) {
+            c.block_entities.remove(&key);
+        }
+        // A new block entity starts empty; clients need its entry in chunk data to draw
+        // chests, signs, banners and the like.
+        if r.info(state).has(flag::BLOCK_ENTITY) && !c.block_entities.contains_key(&key) {
+            if let Some(ty) = crate::data::block_entities::of_block(name) {
+                use crate::nbt::Tag;
+                let mut be = crate::nbt::Compound::new();
+                be.insert("id", Tag::String(format!("minecraft:{ty}")));
+                be.insert("x", Tag::Int(x));
+                be.insert("y", Tag::Int(y));
+                be.insert("z", Tag::Int(z));
+                c.block_entities.insert(key, be);
+            }
         }
         let new_src = light::sky_source(&area, x, z);
         light::on_block_changed(&mut area, x, ly, z, old_src, new_src);
@@ -318,6 +333,32 @@ impl World {
             }
         }
         Some(prev)
+    }
+
+    /// A block entity's saved data (vanilla form, with id and position), if any.
+    pub fn block_entity(&self, x: i32, y: i32, z: i32) -> Option<crate::nbt::Compound> {
+        if !(MIN_Y..MIN_Y + HEIGHT).contains(&y) {
+            return None;
+        }
+        self.live(ChunkPos::of_block(x, z)).chunk.read().block_entities.get(&chunk::be_key(x, y, z)).cloned()
+    }
+
+    /// Store a block entity's data; `id`, `x`, `y` and `z` are filled in.
+    pub fn set_block_entity(&self, x: i32, y: i32, z: i32, id: &str, mut c: crate::nbt::Compound) {
+        use crate::nbt::Tag;
+        if !(MIN_Y..MIN_Y + HEIGHT).contains(&y) {
+            return;
+        }
+        c.insert("id", Tag::String(format!("minecraft:{id}")));
+        c.insert("x", Tag::Int(x));
+        c.insert("y", Tag::Int(y));
+        c.insert("z", Tag::Int(z));
+        let l = self.live(ChunkPos::of_block(x, z));
+        Arc::make_mut(&mut *l.chunk.write()).block_entities.insert(chunk::be_key(x, y, z), c);
+        l.dirty.store(true, Ordering::Relaxed);
+        l.generated.store(false, Ordering::Release);
+        *l.java.write() = None;
+        *l.bedrock.write() = None;
     }
 
     pub fn loaded_chunks(&self) -> usize {

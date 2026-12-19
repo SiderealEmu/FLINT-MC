@@ -27,6 +27,8 @@ pub struct Ctx {
     pub cursor: [f32; 3],
     pub yaw: f32,
     pub pitch: f32,
+    /// Placing while sneaking (a chest then only joins the chest clicked).
+    pub sneaking: bool,
 }
 
 #[inline]
@@ -39,6 +41,11 @@ fn dir_by_name(n: &str) -> Option<u8> {
 }
 
 #[inline]
+/// The unit step of a direction named by a `facing` property ("up", "north"...).
+pub fn facing_step(name: &str) -> (i32, i32, i32) {
+    dir_by_name(name).map_or((0, 0, 0), |d| DIRS[d as usize])
+}
+
 fn step(x: i32, y: i32, z: i32, d: u8) -> (i32, i32, i32) {
     let (dx, dy, dz) = DIRS[d as usize];
     (x + dx, y + dy, z + dz)
@@ -513,19 +520,39 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
                 s = set(s, "rotation", &rotation16(c.yaw).to_string());
             }
             "ChestBlock" | "TrappedChestBlock" | "CopperChestBlock" | "WeatheringCopperChestBlock" => {
-                let f = opposite(h);
-                s = set(s, "facing", DIR_NAMES[f as usize]);
-                // Join an adjacent single chest facing the same way (not when sneaking-clicking
-                // a chest's side, which vanilla also treats as a join request).
-                for (side, ty, oty) in [(clockwise(f), "left", "right"), (counter_clockwise(f), "right", "left")] {
+                // Vanilla `ChestBlock.getStateForPlacement`.
+                let partner_facing = |d: u8| -> Option<u8> {
+                    let (ox, oy, oz) = step(px, py, pz, d);
+                    let o = world.get_block(ox, oy, oz);
+                    (r.block_of(o).name == bname && r.prop(o, "type") == Some("single")).then(|| r.prop(o, "facing").and_then(dir_by_name)).flatten()
+                };
+                let mut f = opposite(h);
+                let mut ty = "single";
+                let horizontal_face = face >= 2;
+                if horizontal_face && c.sneaking {
+                    // Sneak-clicking a chest's side joins that chest, whichever way it faces.
+                    if let Some(nf) = partner_facing(opposite(face)) {
+                        if (nf ^ face) > 1 {
+                            f = nf;
+                            ty = if counter_clockwise(nf) == opposite(face) { "right" } else { "left" };
+                        }
+                    }
+                }
+                if ty == "single" && !c.sneaking {
+                    if partner_facing(clockwise(f)) == Some(f) {
+                        ty = "left";
+                    } else if partner_facing(counter_clockwise(f)) == Some(f) {
+                        ty = "right";
+                    }
+                }
+                s = set(set(s, "facing", DIR_NAMES[f as usize]), "type", ty);
+                if ty != "single" {
+                    let side = if ty == "left" { clockwise(f) } else { counter_clockwise(f) };
                     let (ox, oy, oz) = step(px, py, pz, side);
                     let o = world.get_block(ox, oy, oz);
-                    if r.block_of(o).name == bname && r.prop(o, "type") == Some("single") && r.prop(o, "facing") == Some(DIR_NAMES[f as usize]) {
-                        s = set(s, "type", ty);
-                        let mut out = vec![(px, py, pz, if water { set(s, "waterlogged", "true") } else { s })];
-                        out.push((ox, oy, oz, set(o, "type", oty)));
-                        return Some(out);
-                    }
+                    let mut out = vec![(px, py, pz, if water { set(s, "waterlogged", "true") } else { s })];
+                    out.push((ox, oy, oz, set(o, "type", if ty == "left" { "right" } else { "left" })));
+                    return Some(out);
                 }
             }
             "RepeaterBlock" | "ComparatorBlock" | "DiodeBlock" => s = set(s, "facing", DIR_NAMES[opposite(h) as usize]),

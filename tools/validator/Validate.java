@@ -27,11 +27,53 @@ public class Validate {
             if (r.isError()) { bad++; System.out.println("FAIL inventory " + t + ": " + r.error().get().message()); }
             else { ok++; var s = r.getOrThrow(); System.out.println("item slot " + s.slot() + " " + s.stack() + " " + s.stack().getComponentsPatch()); }
         }
+        for (var t : tag.getListOrEmpty("EnderItems")) {
+            var r = net.minecraft.world.ItemStackWithSlot.CODEC.parse(ops, t);
+            if (r.isError()) { bad++; System.out.println("FAIL ender " + t + ": " + r.error().get().message()); }
+            else { ok++; System.out.println("ender slot " + r.getOrThrow().slot() + " " + r.getOrThrow().stack()); }
+        }
         var eq = tag.getCompoundOrEmpty("equipment");
         for (String k : eq.keySet()) {
             var r = net.minecraft.world.item.ItemStack.CODEC.parse(ops, eq.get(k));
             if (r.isError()) { bad++; System.out.println("FAIL equipment " + k + ": " + r.error().get().message()); }
             else { ok++; System.out.println("equipment " + k + " " + r.getOrThrow()); }
+        }
+        System.out.println("ok=" + ok + " bad=" + bad);
+    }
+
+    /** Decodes every block entity's items and name in a region directory with vanilla codecs. */
+    static void checkRegions(RegistryAccess.Frozen ra, Path dir) throws Exception {
+        var ops = net.minecraft.resources.RegistryOps.create(net.minecraft.nbt.NbtOps.INSTANCE, ra);
+        int ok = 0, bad = 0;
+        var info = new net.minecraft.world.level.chunk.storage.RegionStorageInfo("check", net.minecraft.world.level.Level.OVERWORLD, "chunk");
+        try (var files = java.nio.file.Files.list(dir)) {
+            for (Path f : files.filter(p -> p.toString().endsWith(".mca")).toList()) {
+                var rf = new net.minecraft.world.level.chunk.storage.RegionFile(info, f, dir, false);
+                String[] parts = f.getFileName().toString().split("\\.");
+                int rx = Integer.parseInt(parts[1]), rz = Integer.parseInt(parts[2]);
+                for (int i = 0; i < 1024; i++) {
+                    var cp = new net.minecraft.world.level.ChunkPos(rx * 32 + (i & 31), rz * 32 + (i >> 5));
+                    if (!rf.doesChunkExist(cp)) continue;
+                    try (var in = rf.getChunkDataInputStream(cp)) {
+                        if (in == null) continue;
+                        var tag = net.minecraft.nbt.NbtIo.read(in);
+                        for (var be : tag.getListOrEmpty("block_entities")) {
+                            var c = be.asCompound().orElseThrow();
+                            String id = c.getStringOr("id", "?");
+                            for (var t : c.getListOrEmpty("Items")) {
+                                var r = net.minecraft.world.ItemStackWithSlot.CODEC.parse(ops, t);
+                                if (r.isError()) { bad++; System.out.println("FAIL " + id + " item " + t + ": " + r.error().get().message()); }
+                                else { ok++; System.out.println(id + " at " + c.getIntOr("x", 0) + "," + c.getIntOr("y", 0) + "," + c.getIntOr("z", 0) + " slot " + r.getOrThrow().slot() + " " + r.getOrThrow().stack()); }
+                            }
+                            if (c.contains("CustomName")) {
+                                var r = net.minecraft.network.chat.ComponentSerialization.CODEC.parse(ops, c.get("CustomName"));
+                                if (r.isError()) { bad++; System.out.println("FAIL " + id + " name: " + r.error().get().message()); } else ok++;
+                            }
+                        }
+                    }
+                }
+                rf.close();
+            }
         }
         System.out.println("ok=" + ok + " bad=" + bad);
     }
@@ -52,6 +94,7 @@ public class Validate {
         Bootstrap.bootStrap();
         RegistryAccess.Frozen ra = fullRegistries();
         if (args[0].equals("--player")) { checkPlayer(ra, Path.of(args[1])); return; }
+        if (args[0].equals("--regions")) { checkRegions(ra, Path.of(args[1])); return; }
         ProtocolInfo<?> play = GameProtocols.CLIENTBOUND_TEMPLATE.bind(RegistryFriendlyByteBuf.decorator(ra));
         int ok = 0, bad = 0, skipped = 0;
         List<Path> files = new ArrayList<>();

@@ -4,6 +4,7 @@
 pub mod generated;
 pub mod blocks;
 pub mod items;
+pub mod block_entities;
 #[rustfmt::skip]
 mod items_gen;
 

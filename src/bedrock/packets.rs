@@ -37,6 +37,9 @@ pub const RESPAWN: u32 = 45;
 pub const CONTAINER_OPEN: u32 = 46;
 pub const CONTAINER_CLOSE: u32 = 47;
 pub const CRAFTING_DATA: u32 = 52;
+pub const BLOCK_EVENT: u32 = 26;
+pub const BLOCK_ACTOR_DATA: u32 = 56;
+pub const LEVEL_SOUND_EVENT: u32 = 123;
 pub const PLAYER_HOT_BAR: u32 = 48;
 pub const INVENTORY_CONTENT: u32 = 49;
 pub const INVENTORY_SLOT: u32 = 50;
@@ -81,6 +84,9 @@ pub const INPUT_FLAG_COUNT: u32 = 66;
 
 /// Container slot types (`ContainerSlotType`) named by item stack requests.
 pub const SLOT_ARMOR: u8 = 6;
+pub const SLOT_LEVEL_ENTITY: u8 = 7;
+pub const SLOT_SHULKER_BOX: u8 = 30;
+pub const SLOT_BARREL: u8 = 58;
 pub const SLOT_COMBINED_INVENTORY: u8 = 12;
 pub const SLOT_CRAFTING_INPUT: u8 = 13;
 pub const SLOT_HOTBAR: u8 = 28;

@@ -937,6 +937,32 @@ impl Play {
                     });
                 }
             }
+            Event::BlockAction { x, y, z, action, param, block } => {
+                if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
+                    self.c.send(cb::BLOCK_EVENT, |b| {
+                        b.block_pos(*x, *y, *z);
+                        b.u8(*action);
+                        b.u8(*param);
+                        b.var(*block as i32);
+                    });
+                }
+            }
+            Event::Sound { java, pos, volume, pitch, .. } => {
+                if self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
+                    self.c.send(cb::SOUND, |b| {
+                        b.var(0); // direct sound event: identifier, no fixed range
+                        b.str(&format!("minecraft:{java}"));
+                        b.bool(false);
+                        b.var(4); // SoundSource.BLOCKS
+                        b.i32_be((pos[0] * 8.0) as i32);
+                        b.i32_be((pos[1] * 8.0) as i32);
+                        b.i32_be((pos[2] * 8.0) as i32);
+                        b.f32_be(*volume);
+                        b.f32_be(*pitch);
+                        b.i64_be(fastrand::i64(..));
+                    });
+                }
+            }
             Event::Swing { id } => {
                 if *id != self.id && self.entities.contains_key(id) {
                     self.c.send(cb::SWING_ANIMATION, |b| {
@@ -1103,13 +1129,16 @@ impl Play {
                     });
                 }
             }
-            Event::OpenScreen { window, kind, .. } => {
+            Event::OpenScreen { window, kind, title: custom, .. } => {
                 let (w, ty) = (*window, kind.java_type().unwrap_or(0));
                 let title = kind.title();
                 self.c.send(cb::OPEN_SCREEN, |b| {
                     b.var(w as i32);
                     b.var(ty);
-                    b.translate_nbt(title);
+                    match custom {
+                        Some(t) => crate::nbt::write_network(t, b),
+                        None => b.translate_nbt(title),
+                    }
                 });
                 self.screen = Some((w, kind.own_count()));
             }

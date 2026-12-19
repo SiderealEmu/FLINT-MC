@@ -41,8 +41,8 @@ pub struct BedrockChunk {
 }
 
 impl BedrockChunk {
-    pub fn build(c: &Chunk, level: u32) -> Self {
-        let (sub_chunk_count, raw) = bedrock_tail(c);
+    pub fn build(c: &Chunk, level: u32, pos: super::ChunkPos) -> Self {
+        let (sub_chunk_count, raw) = bedrock_tail(c, pos);
         Self { sub_chunk_count, raw_len: raw.len(), spliced: SplicedTail::new(&raw, level) }
     }
 }
@@ -227,7 +227,43 @@ fn bedrock_storage(out: &mut Vec<u8>, pal: &[i32], idx: impl Fn(usize, usize, us
     }
 }
 
-pub fn bedrock_tail(c: &Chunk) -> (u32, Vec<u8>) {
+/// The other half of a double chest (Java `ChestBlock.getConnectedDirection`), if paired.
+pub fn chest_partner(x: i32, z: i32, state: u16) -> Option<(i32, i32)> {
+    let r = registry();
+    let facing = r.prop(state, "facing")?;
+    let (dx, dz) = match (r.prop(state, "type")?, facing) {
+        ("single", _) => return None,
+        // LEFT: the partner is clockwise of the facing; RIGHT: counter-clockwise.
+        ("left", "north") | ("right", "south") => (1, 0),
+        ("left", "south") | ("right", "north") => (-1, 0),
+        ("left", "east") | ("right", "west") => (0, 1),
+        ("left", "west") | ("right", "east") => (0, -1),
+        _ => return None,
+    };
+    Some((x + dx, z + dz))
+}
+
+/// What a Bedrock client needs to know about a block's block actor, if anything. Bedrock
+/// chest states carry no left/right: double chests pair through their block actors.
+pub fn bedrock_block_actor(x: i32, y: i32, z: i32, state: u16) -> Option<crate::nbt::Compound> {
+    use crate::nbt::Tag;
+    let name = registry().block_of(state).name;
+    if !(name == "chest" || name == "trapped_chest" || name.ends_with("copper_chest")) {
+        return None;
+    }
+    let mut c = crate::nbt::Compound::new();
+    c.insert("id", Tag::String("Chest".into()));
+    c.insert("x", Tag::Int(x));
+    c.insert("y", Tag::Int(y));
+    c.insert("z", Tag::Int(z));
+    if let Some((px, pz)) = chest_partner(x, z, state) {
+        c.insert("pairx", Tag::Int(px));
+        c.insert("pairz", Tag::Int(pz));
+    }
+    Some(c)
+}
+
+pub fn bedrock_tail(c: &Chunk, pos: super::ChunkPos) -> (u32, Vec<u8>) {
     let j2b = data::java_to_bedrock();
     let r = registry();
     let water = j2b[ids::WATER as usize] as i32;
@@ -261,6 +297,17 @@ pub fn bedrock_tail(c: &Chunk) -> (u32, Vec<u8>) {
         prev = Some(cur);
     }
     out.u8(0); // border blocks
+    // Block actors the client cannot work out from the blocks (paired chests).
+    for &key in c.block_entities.keys() {
+        let (lx, lz, ly) = ((key & 15) as i32, ((key >> 4) & 15) as i32, (key >> 8) as i32);
+        let state = c.get(lx, ly, lz);
+        let (x, y, z) = (pos.x * 16 + lx, ly + super::MIN_Y, pos.z * 16 + lz);
+        if let Some(a) = bedrock_block_actor(x, y, z, state) {
+            if a.get("pairx").is_some() {
+                crate::nbt::write_bedrock_network(&a, &mut out);
+            }
+        }
+    }
     out.u8(0); // client_biome_update (trailing packet field)
     (count, out)
 }
