@@ -17,6 +17,8 @@ use crate::world::{ChunkPos, MIN_Y, World};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
+mod hopper;
+
 /// Server rules that affect gameplay.
 #[derive(Clone, Debug)]
 pub struct Settings {
@@ -96,11 +98,15 @@ struct Sim {
     ticking: HashSet<[i32; 3]>,
     /// The world's ticker list version last looked at.
     tickers_seen: u32,
+    /// Containers a hopper made live, with the tick it last touched them.
+    hopper_used: HashMap<[i32; 3], u64>,
+    /// Dropped items by the block they are in, and the tick that was worked out on.
+    item_index: (u64, HashMap<[i32; 3], Vec<i32>>),
 }
 
 pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, world: Arc<World>, online: Arc<AtomicUsize>, settings: Settings) {
     let view = settings.view_distance;
-    let mut sim = Sim { world: world.clone(), s: settings, players: HashMap::new(), entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX };
+    let mut sim = Sim { world: world.clone(), s: settings, players: HashMap::new(), entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()) };
     let mut tick = tokio::time::interval(Duration::from_millis(50));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     // Keeps the chunks around players loaded (everything else unloads when idle).
@@ -824,6 +830,7 @@ impl Sim {
         self.tick_entities();
         self.refresh_tickers();
         self.tick_machines();
+        self.release_idle_containers();
         if self.tick % 5 == 0 {
             self.check_screens();
         }
@@ -903,6 +910,10 @@ impl Sim {
             }
             let Some(c) = self.containers.get_mut(&pos) else { continue };
             let Some(m) = &mut c.machine else { continue };
+            if matches!(m, super::machine::Machine::Hopper(_)) {
+                self.tick_hopper(pos);
+                continue;
+            }
             let before = m.data();
             let out = m.tick(&mut c.items);
             if out.changed {

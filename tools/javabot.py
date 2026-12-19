@@ -118,6 +118,11 @@ class Client:
             elif pid == 1:
                 eid, j = rvi(data, 0); j += 16; ty, j = rvi(data, j)
                 self.events.append(('add_entity', eid, ty))
+            elif pid == 79:
+                n, j = rvi(data, 0); gone = []
+                for _ in range(n):
+                    e, j = rvi(data, j); gone.append(e)
+                self.events.append(('remove', gone))
             elif pid == 8:
                 p = struct.unpack('>q', data[:8])[0]
                 self.events.append(('block_event', unpos(p), data[8], data[9]))
@@ -179,6 +184,16 @@ class Client:
     def dig(self, x, y, z):
         self.dig_seq += 1
         self.send(41, vi(0) + pos_long(x, y, z) + bytes([1]) + vi(self.dig_seq))
+
+    def sneak(self, on):
+        self.send(43, bytes([0x20 if on else 0]))
+
+    def look(self, yaw, pitch):
+        self.send(32, struct.pack('>ffB', yaw, pitch, 1))
+
+    def drop_one(self):
+        """Drop one of the held item (the Q key)."""
+        self.send(41, vi(5) + pos_long(0, 0, 0) + bytes([0]) + vi(0))
 
     def creative(self, slot, item, count, comps=()):
         self.send(57, struct.pack('>h', slot) + stack(item, count, comps))

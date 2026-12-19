@@ -71,7 +71,7 @@ public class Validate {
                                 if (r.isError()) { bad++; System.out.println("FAIL " + id + " RecipesUsed: " + r.error().get().message()); }
                                 else { ok++; System.out.println(id + " RecipesUsed " + r.getOrThrow()); }
                             }
-                            for (String k : new String[]{"cooking_time_spent", "cooking_total_time", "lit_time_remaining", "lit_total_time", "BrewTime", "Fuel", "total_brew_time", "total_fuel"}) {
+                            for (String k : new String[]{"cooking_time_spent", "cooking_total_time", "lit_time_remaining", "lit_total_time", "BrewTime", "Fuel", "total_brew_time", "total_fuel", "TransferCooldown"}) {
                                 if (c.contains(k)) System.out.println(id + " " + k + "=" + c.getIntOr(k, -1));
                             }
                             if (c.contains("CustomName")) {

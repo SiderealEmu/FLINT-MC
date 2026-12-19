@@ -1,5 +1,6 @@
 //! Block entities that work on their own every tick: furnaces (and smokers and blast
-//! furnaces) and brewing stands. Ported from vanilla 26.4.1 `AbstractFurnaceBlockEntity` and
+//! furnaces), brewing stands and hoppers (whose moving of items lives in `sim::hopper`, as
+//! it reaches into neighbouring blocks). Ported from vanilla 26.4.1 `AbstractFurnaceBlockEntity` and
 //! `BrewingStandBlockEntity`: same fields, same saved names, same order of steps.
 //!
 //! The state lives next to the block's items in its `BlockInv`. `tick` advances it by one
@@ -18,6 +19,15 @@ const MAX_STACK: u8 = 99;
 pub enum Machine {
     Furnace(Furnace),
     Brewing(Brewing),
+    Hopper(Hopper),
+}
+
+/// Vanilla `HopperBlockEntity`'s timing: `cooldownTime` (saved as `TransferCooldown`) and
+/// the game tick it last ticked on.
+#[derive(Clone, Debug)]
+pub struct Hopper {
+    pub cooldown: i32,
+    pub ticked: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -87,6 +97,9 @@ impl Machine {
                 recipes_used,
             }));
         }
+        if ty == "hopper" {
+            return Some(Machine::Hopper(Hopper { cooldown: int(be, "TransferCooldown", -1), ticked: 0 }));
+        }
         if ty == "brewing_stand" {
             return Some(Machine::Brewing(Brewing {
                 brew_time: int(be, "BrewTime", 0),
@@ -132,6 +145,9 @@ impl Machine {
                 c.insert("total_fuel", Tag::Int(b.total_fuel));
                 c.insert("speed_multiplier", Tag::Float(b.speed));
             }
+            Machine::Hopper(h) => {
+                c.insert("TransferCooldown", Tag::Int(h.cooldown));
+            }
         }
     }
 
@@ -140,6 +156,7 @@ impl Machine {
         match self {
             Machine::Furnace(f) => [f.lit_remaining, f.lit_total, f.cook_timer, f.cook_total],
             Machine::Brewing(b) => [b.brew_time, b.fuel, b.total_brew_time, b.total_fuel],
+            Machine::Hopper(h) => [h.cooldown, 0, 0, 0],
         }
     }
 
@@ -158,6 +175,7 @@ impl Machine {
         match self {
             Machine::Furnace(f) => f.tick(items),
             Machine::Brewing(b) => b.tick(items),
+            Machine::Hopper(_) => TickOut::default(),
         }
     }
 }
