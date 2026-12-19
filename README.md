@@ -177,6 +177,14 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   Maps are saved in vanilla's format and its map id counter. Bedrock players get the
   same maps as pixels. Item frames showing maps come with entities, explorer maps with
   structures.
+- Redstone (both editions), ported from vanilla 26.4.1 with its block update order: block
+  updates and shape updates in vanilla's order, scheduled block ticks with their priorities
+  (saved with each chunk in vanilla's format), redstone wire (including its power update
+  order), torches and torch burnout, repeaters (delay, locking), comparators (compare and
+  subtract, reading containers, cauldrons, composters and the rest), observers, levers,
+  buttons, pressure plates, redstone lamps, note blocks, doors, trapdoors, fence gates,
+  copper bulbs, bells and trapped chests. Pistons, dispensers, droppers, daylight detectors,
+  crafter firing, rails, tripwire and TNT are next, then fluids and crops.
 - The default game mode is survival, on easy difficulty, with PvP on.
 
 ## Not in scope yet
@@ -311,6 +319,14 @@ compression_threshold = 256
   `bmap.js` (14 checks: map pixels, map_info_request, the cartography table through
   Bedrock's optional craft). Vanilla's codecs decoded all 454 recorded Java packets and
   read the saved maps and id counter (`Validate --maps`).
+- **Redstone.** The block update engine was compared with a vanilla 26.4.1 server tick by
+  tick: [`tools/parity/`](tools/parity) builds the same contraptions in both (wire lines,
+  repeaters, comparators, observers, torch burnout, clocks, powered blocks) and records every
+  block state and scheduled tick each game tick; all seven scenarios matched exactly. Unit
+  tests cover each component, and [`tools/redstone_bot.py`](tools/redstone_bot.py)
+  (16 checks: wire connecting, a lever lighting a lamp through a repeater, the lamp's turn-off
+  delay, the repeater's delay, a note block, breaking the wire) and `bredstone.js` (12 checks,
+  with Bedrock's own sounds and note particles) drive it from real clients' packets.
 - **Not yet checked: real game clients.** Testing with the official Java and Bedrock games
   is the next step.
 
@@ -337,6 +353,7 @@ tools/
   gen_items.py       regenerates the item, loot and Bedrock item tables
   survival_bot.py    two scripted Java players for the survival checks
   *_bot.py, javabot.py  scripted Java players for the container and work block checks
+  parity/            runs the same redstone scenarios on vanilla and Flint and compares them
   bedrock_tests/     scripted Bedrock clients (bedrock-protocol) for the same checks
 bench/run_bench.py   benchmark harness (Linux; reads /proc)
 ```

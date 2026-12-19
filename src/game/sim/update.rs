@@ -1,0 +1,577 @@
+//! Vanilla's block update engine: `Level.setBlock` with its update flags, neighbour updates
+//! in `CollectingNeighborUpdater` order, shape updates, scheduled block and fluid ticks, and
+//! block events. Block behaviour (redstone, fluids, plants...) plugs in through the dispatch
+//! functions at the bottom.
+
+use super::*;
+use crate::data::behavior::{self, Support};
+use crate::game::kind::{self, Kind};
+use crate::world::ticks;
+
+pub type P = [i32; 3];
+
+/// `Block.UPDATE_*` flags.
+pub mod fl {
+    pub const NEIGHBORS: u32 = 1;
+    pub const CLIENTS: u32 = 2;
+    #[allow(dead_code)]
+    pub const INVISIBLE: u32 = 4;
+    pub const IMMEDIATE: u32 = 8;
+    pub const KNOWN_SHAPE: u32 = 16;
+    pub const SUPPRESS_DROPS: u32 = 32;
+    pub const MOVE_BY_PISTON: u32 = 64;
+    pub const SKIP_SHAPE_ON_WIRE: u32 = 128;
+    #[allow(dead_code)]
+    pub const SKIP_BE_SIDE_EFFECTS: u32 = 256;
+    pub const SKIP_ON_PLACE: u32 = 512;
+    pub const ALL: u32 = NEIGHBORS | CLIENTS;
+    pub const ALL_IMMEDIATE: u32 = ALL | IMMEDIATE;
+}
+
+/// Vanilla `UPDATE_LIMIT`: how deep shape updates may recurse.
+pub const UPDATE_LIMIT: i32 = 512;
+/// Vanilla `maxChainedNeighborUpdates` (gamerule default 1000000).
+const MAX_CHAINED: u32 = 1_000_000;
+
+// Directions in vanilla ordinal order.
+pub const DOWN: u8 = 0;
+pub const UP: u8 = 1;
+pub const NORTH: u8 = 2;
+pub const SOUTH: u8 = 3;
+pub const WEST: u8 = 4;
+pub const EAST: u8 = 5;
+/// `NeighborUpdater.UPDATE_ORDER`.
+pub const UPDATE_ORDER: [u8; 6] = [WEST, EAST, DOWN, UP, NORTH, SOUTH];
+/// `BlockBehaviour.UPDATE_SHAPE_ORDER`.
+pub const SHAPE_ORDER: [u8; 6] = [WEST, EAST, NORTH, SOUTH, DOWN, UP];
+/// `Direction.values()`.
+pub const ALL_DIRS: [u8; 6] = [DOWN, UP, NORTH, SOUTH, WEST, EAST];
+/// `Direction.Plane.HORIZONTAL`.
+pub const HORIZONTAL: [u8; 4] = [NORTH, EAST, SOUTH, WEST];
+/// `Direction.Plane.VERTICAL`.
+pub const VERTICAL: [u8; 2] = [UP, DOWN];
+
+#[inline]
+pub fn rel(p: P, d: u8) -> P {
+    let (dx, dy, dz) = place::DIRS[d as usize];
+    [p[0] + dx, p[1] + dy, p[2] + dz]
+}
+
+#[inline]
+pub fn opposite(d: u8) -> u8 {
+    d ^ 1
+}
+
+/// Clockwise seen from above (north -> east -> south -> west).
+#[inline]
+pub fn clockwise(d: u8) -> u8 {
+    match d {
+        NORTH => EAST,
+        EAST => SOUTH,
+        SOUTH => WEST,
+        WEST => NORTH,
+        x => x,
+    }
+}
+
+#[inline]
+pub fn counter_clockwise(d: u8) -> u8 {
+    match d {
+        NORTH => WEST,
+        WEST => SOUTH,
+        SOUTH => EAST,
+        EAST => NORTH,
+        x => x,
+    }
+}
+
+#[inline]
+pub fn axis(d: u8) -> u8 {
+    d >> 1
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Upd {
+    Shape { dir: u8, nstate: u16, pos: P, npos: P, flags: u32, limit: i32 },
+    Simple { pos: P, block: u16 },
+    Full { state: u16, pos: P, block: u16, moved: bool },
+    /// Neighbours of `src` in update order, skipping `skip` (6 = none); `idx` is the next one.
+    Multi { src: P, block: u16, skip: u8, idx: u8 },
+}
+
+/// Vanilla `CollectingNeighborUpdater` state.
+#[derive(Default)]
+pub struct Updater {
+    stack: Vec<Upd>,
+    added: Vec<Upd>,
+    count: u32,
+}
+
+/// Engine state the simulation carries.
+#[derive(Default)]
+pub struct Engine {
+    pub upd: Updater,
+    /// Positions whose blocks changed and are not sent yet (vanilla sends each changed block
+    /// once, with its state at that moment, after the tick's block work).
+    pub pending: Vec<P>,
+    pub pending_set: HashSet<P>,
+    /// Queued block events (vanilla `blockEvent`): position, block, two parameters.
+    pub block_events: VecDeque<(P, u16, i32, i32)>,
+    /// Redstone torches toggled in the last 60 ticks (burnout), with the game time.
+    pub torch_toggles: VecDeque<(P, u64)>,
+    /// Comparator output signals (their block entity's `OutputSignal`).
+    pub comparators: HashMap<P, i32>,
+    /// Vanilla `RedstoneWireBlock.shouldSignal` turned off: wires give no power while a wire
+    /// works out its own.
+    pub no_wire_signal: bool,
+    /// Tests: every loaded chunk ticks, players or not.
+    pub tick_all: bool,
+}
+
+impl Sim {
+    // ---------- reading ----------
+
+    #[inline]
+    pub(super) fn bs(&self, p: P) -> u16 {
+        self.world.get_block(p[0], p[1], p[2])
+    }
+
+    /// Game time (ticks).
+    #[inline]
+    pub(super) fn game_time(&self) -> u64 {
+        self.world.game_time()
+    }
+
+    // ---------- writing (vanilla Level.setBlock) ----------
+
+    pub(super) fn set_block_flags(&mut self, p: P, state: u16, flags: u32) -> bool {
+        self.set_block_limit(p, state, flags, UPDATE_LIMIT)
+    }
+
+    pub(super) fn set_block_limit(&mut self, p: P, state: u16, flags: u32, limit: i32) -> bool {
+        let [x, y, z] = p;
+        // LevelChunk.setBlockState.
+        let Some(prev) = self.world.set_block(x, y, z, state) else { return false };
+        let r = registry();
+        if self.containers.contains_key(&p) && r.block_of(prev).name != r.block_of(state).name {
+            // Replaced without breaking: the inventory goes with the block.
+            self.containers.remove(&p);
+        }
+        let block_changed = kind::block(prev) != kind::block(state);
+        if block_changed {
+            self.eng.comparators.remove(&p);
+        }
+        let moved = flags & fl::MOVE_BY_PISTON != 0;
+        if (block_changed || matches!(kind::of(state), Kind::Rail | Kind::PoweredRail | Kind::DetectorRail)) && (flags & fl::NEIGHBORS != 0 || moved) {
+            self.affect_neighbors_after_removal(prev, p, moved);
+        }
+        if kind::block(self.bs(p)) != kind::block(state) {
+            return false;
+        }
+        if flags & fl::SKIP_ON_PLACE == 0 {
+            self.on_place(state, p, prev, moved);
+        }
+        // Level.setBlock.
+        if self.bs(p) == state {
+            if flags & fl::CLIENTS != 0 {
+                self.mark_changed(p);
+            }
+            if flags & fl::NEIGHBORS != 0 {
+                self.update_neighbors_at(p, kind::block(prev));
+                if behavior::analog_output(state) {
+                    self.update_neighbour_for_output_signal(p, kind::block(state));
+                }
+            }
+            if flags & fl::KNOWN_SHAPE == 0 && limit > 0 {
+                let nf = flags & !(fl::NEIGHBORS | fl::SUPPRESS_DROPS);
+                self.update_indirect_neighbour_shapes(prev, p, nf, limit - 1);
+                self.update_neighbour_shapes(state, p, nf, limit - 1);
+                self.update_indirect_neighbour_shapes(state, p, nf, limit - 1);
+            }
+        }
+        true
+    }
+
+    /// `setBlockAndUpdate`.
+    #[inline]
+    pub(super) fn set_and_update(&mut self, p: P, state: u16) -> bool {
+        self.set_block_flags(p, state, fl::ALL)
+    }
+
+    /// Vanilla `removeBlock`: what is left is the block's fluid (or air).
+    pub(super) fn remove_block(&mut self, p: P, moved: bool) -> bool {
+        let rest = super::super::fluid::legacy_block(self.bs(p));
+        self.set_block_flags(p, rest, fl::ALL | if moved { fl::MOVE_BY_PISTON } else { 0 })
+    }
+
+    /// Vanilla `destroyBlock`: break particles, drops (no tool), then the fluid or air left.
+    pub(super) fn destroy_block_world(&mut self, p: P, drop: bool, limit: i32) -> bool {
+        let state = self.bs(p);
+        if registry().info(state).has(flag::AIR) {
+            return false;
+        }
+        self.broadcast(Event::BlockBroken { by: 0, x: p[0], y: p[1], z: p[2], state });
+        if drop {
+            self.drop_block_resources(state, p);
+        }
+        let rest = super::super::fluid::legacy_block(state);
+        self.set_block_limit(p, rest, fl::ALL, limit)
+    }
+
+    /// Vanilla `Block.dropResources` without a tool: the loot table, plus a container's items.
+    pub(super) fn drop_block_resources(&mut self, state: u16, p: P) {
+        let be = if registry().info(state).has(flag::BLOCK_ENTITY) { self.world.block_entity(p[0], p[1], p[2]) } else { None };
+        for d in super::super::loot::block_drops_with(state, None, be.as_ref()) {
+            self.pop_resource(p[0], p[1], p[2], d);
+        }
+    }
+
+    /// Queue a block for sending to clients (once, at its state when sent).
+    pub(super) fn mark_changed(&mut self, p: P) {
+        if self.eng.pending_set.insert(p) {
+            self.eng.pending.push(p);
+        }
+    }
+
+    /// Send the blocks changed since the last call.
+    pub(super) fn send_block_changes(&mut self) {
+        if self.eng.pending.is_empty() {
+            return;
+        }
+        let list = std::mem::take(&mut self.eng.pending);
+        self.eng.pending_set.clear();
+        for [x, y, z] in list {
+            let state = self.world.get_block(x, y, z);
+            self.broadcast(Event::BlockChanged { x, y, z, state });
+        }
+    }
+
+    // ---------- neighbour updates (vanilla CollectingNeighborUpdater) ----------
+
+    fn add_and_run(&mut self, u: Upd) {
+        let running = self.eng.upd.count > 0;
+        let too_many = self.eng.upd.count >= MAX_CHAINED;
+        self.eng.upd.count += 1;
+        if !too_many {
+            if running {
+                self.eng.upd.added.push(u);
+            } else {
+                self.eng.upd.stack.push(u);
+            }
+        } else if self.eng.upd.count - 1 == MAX_CHAINED {
+            log::error!("Too many chained neighbor updates. Skipping the rest.");
+        }
+        if !running {
+            self.run_updates();
+        }
+    }
+
+    fn run_updates(&mut self) {
+        while !self.eng.upd.stack.is_empty() || !self.eng.upd.added.is_empty() {
+            while let Some(u) = self.eng.upd.added.pop() {
+                self.eng.upd.stack.push(u);
+            }
+            loop {
+                let top = self.eng.upd.stack.len() - 1;
+                let more = self.run_next(top);
+                if !more {
+                    self.eng.upd.stack.pop();
+                    break;
+                }
+                if !self.eng.upd.added.is_empty() {
+                    break;
+                }
+            }
+        }
+        self.eng.upd.stack.clear();
+        self.eng.upd.added.clear();
+        self.eng.upd.count = 0;
+    }
+
+    /// Run the next step of the update at stack index `i`; whether it has more steps.
+    fn run_next(&mut self, i: usize) -> bool {
+        match self.eng.upd.stack[i] {
+            Upd::Shape { dir, nstate, pos, npos, flags, limit } => {
+                self.exec_shape_update(dir, pos, npos, nstate, flags, limit);
+                false
+            }
+            Upd::Simple { pos, block } => {
+                let state = self.bs(pos);
+                self.exec_neighbor_changed(state, pos, block, false);
+                false
+            }
+            Upd::Full { state, pos, block, moved } => {
+                self.exec_neighbor_changed(state, pos, block, moved);
+                false
+            }
+            Upd::Multi { src, block, skip, idx } => {
+                let dir = UPDATE_ORDER[idx as usize];
+                let mut next = idx + 1;
+                if (next as usize) < 6 && UPDATE_ORDER[next as usize] == skip {
+                    next += 1;
+                }
+                if let Upd::Multi { idx, .. } = &mut self.eng.upd.stack[i] {
+                    *idx = next;
+                }
+                let npos = rel(src, dir);
+                let state = self.bs(npos);
+                self.exec_neighbor_changed(state, npos, block, false);
+                (next as usize) < 6
+            }
+        }
+    }
+
+    /// `updateNeighborsAt`: every neighbour in update order.
+    pub(super) fn update_neighbors_at(&mut self, p: P, block: u16) {
+        self.update_neighbors_except(p, block, 6);
+    }
+
+    /// `updateNeighborsAtExceptFromFacing` (`skip` 6 = none).
+    pub(super) fn update_neighbors_except(&mut self, p: P, block: u16, skip: u8) {
+        let idx = if UPDATE_ORDER[0] == skip { 1 } else { 0 };
+        self.add_and_run(Upd::Multi { src: p, block, skip, idx });
+    }
+
+    /// `neighborChanged(pos, block)`: the block at `p` hears that `block` next to it changed.
+    pub(super) fn neighbor_changed(&mut self, p: P, block: u16) {
+        self.add_and_run(Upd::Simple { pos: p, block });
+    }
+
+    /// `neighborChanged(state, pos, block, movedByPiston)`.
+    pub(super) fn neighbor_changed_state(&mut self, state: u16, p: P, block: u16, moved: bool) {
+        self.add_and_run(Upd::Full { state, pos: p, block, moved });
+    }
+
+    /// `neighborShapeChanged`: the block at `p` re-checks its shape against `npos`.
+    pub(super) fn neighbor_shape_changed(&mut self, dir: u8, p: P, npos: P, nstate: u16, flags: u32, limit: i32) {
+        self.add_and_run(Upd::Shape { dir, nstate, pos: p, npos, flags, limit });
+    }
+
+    /// `BlockState.updateNeighbourShapes`.
+    pub(super) fn update_neighbour_shapes(&mut self, state: u16, p: P, flags: u32, limit: i32) {
+        for d in SHAPE_ORDER {
+            self.neighbor_shape_changed(opposite(d), rel(p, d), p, state, flags, limit);
+        }
+    }
+
+    fn exec_shape_update(&mut self, dir: u8, p: P, npos: P, nstate: u16, flags: u32, limit: i32) {
+        let cur = self.bs(p);
+        if flags & fl::SKIP_SHAPE_ON_WIRE == 0 || kind::of(cur) != Kind::Wire {
+            let new = self.update_shape(cur, p, dir, npos, nstate);
+            self.update_or_destroy(cur, new, p, flags, limit);
+        }
+    }
+
+    /// `Block.updateOrDestroy`.
+    pub(super) fn update_or_destroy(&mut self, old: u16, new: u16, p: P, flags: u32, limit: i32) {
+        if new != old {
+            if registry().info(new).has(flag::AIR) {
+                self.destroy_block_world(p, flags & fl::SUPPRESS_DROPS == 0, limit);
+            } else {
+                self.set_block_limit(p, new, flags & !fl::SUPPRESS_DROPS, limit);
+            }
+        }
+    }
+
+    /// `Block.updateFromNeighbourShapes`.
+    #[allow(dead_code)]
+    pub(super) fn update_from_neighbour_shapes(&mut self, state: u16, p: P) -> u16 {
+        let mut s = state;
+        for d in SHAPE_ORDER {
+            let np = rel(p, d);
+            let ns = self.bs(np);
+            s = self.update_shape(s, p, d, np, ns);
+        }
+        s
+    }
+
+    /// `Level.updateNeighbourForOutputSignal`: comparators next to (or behind a conductor
+    /// next to) a block whose analog output may have changed.
+    pub(super) fn update_neighbour_for_output_signal(&mut self, p: P, block: u16) {
+        for d in HORIZONTAL {
+            let mut np = rel(p, d);
+            if !self.world.is_loaded(ChunkPos::of_block(np[0], np[2])) {
+                continue;
+            }
+            let s = self.bs(np);
+            if kind::of(s) == Kind::Comparator {
+                self.neighbor_changed_state(s, np, block, false);
+            } else if conductor(s) {
+                np = rel(np, d);
+                let s = self.bs(np);
+                if kind::of(s) == Kind::Comparator {
+                    self.neighbor_changed_state(s, np, block, false);
+                }
+            }
+        }
+    }
+
+    // ---------- scheduled ticks and block events ----------
+
+    pub(super) fn schedule_block(&self, p: P, block: u16, delay: u32, priority: i8) {
+        self.world.schedule_tick(ticks::Kind::Block, p, block, delay, priority);
+    }
+
+    pub(super) fn schedule_fluid(&self, p: P, fluid: u8, delay: u32) {
+        self.world.schedule_tick(ticks::Kind::Fluid, p, fluid as u16, delay, 0);
+    }
+
+    pub(super) fn has_block_tick(&self, p: P, block: u16) -> bool {
+        self.world.ticks.lock().has(ticks::Kind::Block, p, block)
+    }
+
+    pub(super) fn will_tick_this_tick(&self, p: P, block: u16) -> bool {
+        self.world.ticks.lock().will_tick_this_tick(ticks::Kind::Block, p, block)
+    }
+
+    /// Queue a block event (vanilla `blockEvent`), run after this tick's block ticks.
+    pub(super) fn block_event(&mut self, p: P, block: u16, a: i32, b: i32) {
+        let e = (p, block, a, b);
+        if !self.eng.block_events.contains(&e) {
+            self.eng.block_events.push_back(e);
+        }
+    }
+
+    /// Whether blocks at a chunk tick: loaded with its neighbours, near a player.
+    pub(super) fn chunk_ticks(&self, cp: ChunkPos) -> bool {
+        if self.eng.tick_all {
+            return self.world.is_loaded(cp);
+        }
+        let d = self.s.view_distance;
+        let near = self.players.values().any(|p| {
+            let (px, pz) = ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4);
+            (cp.x - px).abs() <= d && (cp.z - pz).abs() <= d
+        });
+        near && (-1..=1).all(|dx| (-1..=1).all(|dz| self.world.is_loaded(ChunkPos { x: cp.x + dx, z: cp.z + dz })))
+    }
+
+    /// One game tick of scheduled block ticks, fluid ticks and block events (vanilla
+    /// `ServerLevel.tick`, the parts before entities).
+    pub(super) fn tick_level(&mut self) {
+        let now = self.world.game_time() + 1;
+        self.world.set_game_time(now);
+        for k in [ticks::Kind::Block, ticks::Kind::Fluid] {
+            let mut cache: HashMap<ChunkPos, bool> = HashMap::new();
+            let due = {
+                let me = &*self;
+                me.world.ticks.lock().collect(k, now, 65536, &mut |cp| *cache.entry(cp).or_insert_with(|| me.chunk_ticks(cp)))
+            };
+            for t in due {
+                self.world.ticks.lock().running(k, &t);
+                let state = self.bs(t.pos);
+                match k {
+                    ticks::Kind::Block => {
+                        if kind::block(state) == t.ty {
+                            self.tick_block(state, t.pos);
+                        }
+                    }
+                    ticks::Kind::Fluid => {
+                        if behavior::fluid(state).0 as u16 == t.ty {
+                            self.tick_fluid(state, t.pos);
+                        }
+                    }
+                }
+            }
+            self.world.ticks.lock().end_tick();
+        }
+        self.random_ticks();
+        self.send_block_changes();
+        self.run_block_events();
+    }
+
+    fn run_block_events(&mut self) {
+        while let Some((p, block, a, b)) = self.eng.block_events.pop_front() {
+            let state = self.bs(p);
+            if kind::block(state) == block && self.trigger_event(state, p, a, b) {
+                self.broadcast_near(pos_f(p), 64.0, Event::BlockAction { x: p[0], y: p[1], z: p[2], action: a as u8, param: b as u8, block });
+            }
+        }
+    }
+
+    // ---------- behaviour dispatch ----------
+
+    /// Vanilla `neighborChanged`.
+    fn exec_neighbor_changed(&mut self, state: u16, p: P, block: u16, moved: bool) {
+        match kind::of(state) {
+            Kind::Air | Kind::Other => {}
+            Kind::Liquid => self.liquid_neighbor_changed(state, p),
+            k => self.redstone_neighbor_changed(k, state, p, block, moved),
+        }
+        if behavior::fluid(state).0 != 0 && kind::of(state) != Kind::Liquid {
+            // Waterlogged blocks keep their fluid moving (vanilla does it from updateShape;
+            // nothing to do here).
+        }
+    }
+
+    /// Vanilla `updateShape`: the block's new state after its neighbour in `dir` changed.
+    pub(super) fn update_shape(&mut self, state: u16, p: P, dir: u8, npos: P, nstate: u16) -> u16 {
+        // Fluids inside the block flow again (waterlogged blocks, liquids).
+        let (fk, _, _) = behavior::fluid(state);
+        if fk != 0 {
+            self.fluid_shape_update(state, p, fk, dir, nstate);
+        }
+        match kind::of(state) {
+            Kind::Air | Kind::Liquid => state,
+            Kind::Other => place::shape(&self.world, p[0], p[1], p[2], state),
+            k => self.redstone_update_shape(k, state, p, dir, npos, nstate),
+        }
+    }
+
+    /// Vanilla `updateIndirectNeighbourShapes` (redstone wire diagonals).
+    fn update_indirect_neighbour_shapes(&mut self, state: u16, p: P, flags: u32, limit: i32) {
+        if kind::of(state) == Kind::Wire {
+            self.wire_indirect_shapes(state, p, flags, limit);
+        }
+    }
+
+    /// Vanilla `onPlace` (also for state changes of the same block).
+    fn on_place(&mut self, state: u16, p: P, old: u16, moved: bool) {
+        match kind::of(state) {
+            Kind::Air | Kind::Other => {}
+            Kind::Liquid => self.liquid_on_place(state, p, old),
+            k => self.redstone_on_place(k, state, p, old, moved),
+        }
+    }
+
+    /// Vanilla `affectNeighborsAfterRemoval`: the old block was replaced by another.
+    pub(super) fn affect_neighbors_after_removal(&mut self, old: u16, p: P, moved: bool) {
+        match kind::of(old) {
+            Kind::Air | Kind::Other | Kind::Liquid => {}
+            k => self.redstone_after_removal(k, old, p, moved),
+        }
+    }
+
+    /// A scheduled block tick.
+    fn tick_block(&mut self, state: u16, p: P) {
+        match kind::of(state) {
+            Kind::Air | Kind::Other | Kind::Liquid => {}
+            k => self.redstone_tick(k, state, p),
+        }
+    }
+
+    /// Vanilla `triggerEvent` for a queued block event; true to tell clients.
+    fn trigger_event(&mut self, state: u16, p: P, a: i32, b: i32) -> bool {
+        match kind::of(state) {
+            Kind::Piston => self.piston_trigger_event(state, p, a, b),
+            Kind::NoteBlock => self.note_trigger_event(state, p, a, b),
+            _ => false,
+        }
+    }
+
+    /// Random ticks for the chunks around players (vanilla `tickChunk`, randomTickSpeed 3).
+    fn random_ticks(&mut self) {
+        // Filled in by the plant/fluid behaviour (milestone 7 later parts).
+    }
+}
+
+/// Vanilla `isRedstoneConductor` (full solid blocks, a few exceptions).
+#[inline]
+pub fn conductor(state: u16) -> bool {
+    registry().info(state).has(flag::CONDUCTOR)
+}
+
+/// Vanilla `isFaceSturdy` (full support).
+#[inline]
+pub fn sturdy(state: u16, face: u8) -> bool {
+    behavior::sturdy(state, face, Support::Full)
+}

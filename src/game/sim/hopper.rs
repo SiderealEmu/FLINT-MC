@@ -136,6 +136,7 @@ impl Sim {
         }
         c.items[i] = new;
         c.version = c.version.wrapping_add(1);
+        self.contents_changed(p);
     }
 
     fn inv_empty(&self, inv: &Inv) -> bool {
@@ -288,6 +289,7 @@ impl Sim {
                 c.machine_dirty = true;
                 c.version = c.version.wrapping_add(1);
             }
+            self.contents_changed(pos);
         }
     }
 

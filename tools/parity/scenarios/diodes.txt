@@ -1,0 +1,23 @@
+# Repeater (delay 2) into wire into a torch on a block into a lamp; comparator side input.
+origin 64 0 0
+area -1 -61 -2 10 -58 3
+set 0 -60 0 stone
+set 2 -60 0 repeater[facing=west,delay=2]
+set 3 -60 0 redstone_wire
+set 4 -60 0 stone
+set 5 -60 0 redstone_wall_torch[facing=east]
+set 6 -60 0 redstone_wire
+set 7 -60 0 redstone_lamp
+set 6 -60 1 comparator[facing=north,mode=subtract]
+set 6 -60 2 redstone_wire
+set 6 -60 3 redstone_block
+set 1 -60 0 redstone_wire
+set 7 -60 -1 redstone_lamp
+set 0 -59 0 redstone_block
+step 12
+set 0 -59 0 air
+step 12
+set 0 -59 0 redstone_block
+step 2
+set 0 -59 0 air
+step 12

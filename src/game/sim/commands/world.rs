@@ -39,39 +39,34 @@ impl Sim {
 
     /// Break a block as `destroyBlock(pos, true)` does: particles, sound and drops.
     fn destroy_for_command(&mut self, pos: [i32; 3]) -> bool {
-        let old = self.world.get_block(pos[0], pos[1], pos[2]);
-        if registry().info(old).has(flag::AIR) {
-            return false;
-        }
-        let be = self.take_block_entity(pos);
-        self.set_block(pos[0], pos[1], pos[2], ids::AIR, false);
-        self.broadcast(Event::BlockBroken { by: 0, x: pos[0], y: pos[1], z: pos[2], state: old });
-        for d in super::loot::block_drops(place::loot_half(old), None) {
-            self.pop_resource(pos[0], pos[1], pos[2], d);
-        }
-        if let Some(c) = be {
-            let size = c.str("id").and_then(|id| crate::data::block_entities::of_block(id.strip_prefix("minecraft:").unwrap_or(id))).map_or(54, super::container::size_of);
-            let items: Vec<ItemStack> = super::container::read_items(c.list("Items"), size).into_iter().filter(|s| !s.is_empty()).collect();
-            if !items.is_empty() {
-                self.drop_contents(pos, items);
-            }
-        }
-        true
+        // A live container writes its items back first so they drop.
+        self.store_container(pos, true);
+        self.destroy_block_world(pos, true, 512)
     }
 
-    /// Place a block from a `block_state` argument (vanilla `BlockInput.place`). False if
-    /// nothing changed.
-    fn place_input(&mut self, b: &BlockInput, pos: [i32; 3], update: bool) -> bool {
-        let old = self.world.get_block(pos[0], pos[1], pos[2]);
-        let changed_state = old != b.state;
-        if changed_state {
-            if registry().block_of(old).name != registry().block_of(b.state).name {
-                self.containers.remove(&pos);
-            }
-            self.set_block(pos[0], pos[1], pos[2], b.state, update);
+    /// Place a block from a `block_state` argument: vanilla `BlockInput.place` with the
+    /// command flags `2 | (strict ? 816 : 256)`. False if nothing changed.
+    fn place_input(&mut self, b: &BlockInput, pos: [i32; 3], strict: bool) -> bool {
+        use super::update::fl;
+        let flags = fl::CLIENTS | if strict { 816 } else { fl::SKIP_BE_SIDE_EFFECTS };
+        let mut state = if strict { b.state } else { self.update_from_neighbour_shapes(b.state, pos) };
+        if crate::data::behavior::air(state) {
+            state = b.state;
         }
+        // overwriteWithDefinedProperties: the properties written in the argument win.
+        for (k, _) in &b.props {
+            if let Some(v) = registry().prop(b.state, k) {
+                state = crate::game::kind::set_str(state, k, v);
+            }
+        }
+        let old = self.world.get_block(pos[0], pos[1], pos[2]);
+        if registry().block_of(old).name != registry().block_of(state).name {
+            self.containers.remove(&pos);
+        }
+        let mut affected = self.set_block_flags(pos, state, flags);
         if let Some(nbt) = &b.nbt {
-            if let Some(ty) = crate::data::block_entities::of_block(registry().block_of(b.state).name) {
+            let now = self.world.get_block(pos[0], pos[1], pos[2]);
+            if let Some(ty) = crate::data::block_entities::of_block(registry().block_of(now).name) {
                 let mut c: Compound = self.world.block_entity(pos[0], pos[1], pos[2]).unwrap_or_default();
                 for (k, v) in nbt.0.iter() {
                     if !matches!(k.as_str(), "x" | "y" | "z" | "id") {
@@ -80,11 +75,25 @@ impl Sim {
                 }
                 self.containers.remove(&pos);
                 self.world.set_block_entity(pos[0], pos[1], pos[2], ty, c.clone());
-                self.broadcast(Event::BlockEntityData { x: pos[0], y: pos[1], z: pos[2], state: b.state, ty, data: Arc::new(c) });
-                return true;
+                self.send_block_changes();
+                self.broadcast(Event::BlockEntityData { x: pos[0], y: pos[1], z: pos[2], state: now, ty, data: Arc::new(c) });
+                affected = true;
             }
         }
-        changed_state
+        affected
+    }
+
+    /// Vanilla `Level.updateNeighboursOnBlockSet`, run after a non-strict command placement.
+    fn update_neighbours_on_block_set(&mut self, pos: [i32; 3], old: u16) {
+        use crate::game::kind;
+        let now = self.bs(pos);
+        if kind::block(old) != kind::block(now) {
+            self.affect_neighbors_after_removal(old, pos, false);
+        }
+        self.update_neighbors_at(pos, kind::block(now));
+        if crate::data::behavior::analog_output(now) {
+            self.update_neighbour_for_output_signal(pos, kind::block(now));
+        }
     }
 
     pub(super) fn cmd_setblock(&mut self, a: &Args, src: &Source) -> CResult<i32> {
@@ -100,8 +109,12 @@ impl Sim {
             self.destroy_for_command(pos);
             place = !registry().info(b.state).has(flag::AIR) || !registry().info(self.world.get_block(pos[0], pos[1], pos[2])).has(flag::AIR);
         }
-        if place && !self.place_input(&b, pos, !strict) {
+        let old = self.world.get_block(pos[0], pos[1], pos[2]);
+        if place && !self.place_input(&b, pos, strict) {
             return Err(CmdError::key("commands.setblock.failed"));
+        }
+        if !strict {
+            self.update_neighbours_on_block_set(pos, old);
         }
         self.ok(src, Text::tr("commands.setblock.success", vec![t(pos[0]), t(pos[1]), t(pos[2])]), true);
         Ok(1)
@@ -148,6 +161,7 @@ impl Sim {
                     if keep && !registry().info(self.world.get_block(x, y, z)).has(flag::AIR) {
                         continue;
                     }
+                    let old = self.world.get_block(x, y, z);
                     let edge = x == lo[0] || x == hi[0] || y == lo[1] || y == hi[1] || z == lo[2] || z == hi[2];
                     let affected = mode == "destroy" && self.destroy_for_command(pos);
                     let input = match mode {
@@ -156,9 +170,9 @@ impl Sim {
                         _ => Some(&b),
                     };
                     match input {
-                        Some(i) if self.place_input(i, pos, false) => {
+                        Some(i) if self.place_input(i, pos, strict) => {
                             if !strict {
-                                updates.push(pos);
+                                updates.push((pos, old));
                             }
                             count += 1;
                         }
@@ -171,8 +185,8 @@ impl Sim {
                 }
             }
         }
-        for p in updates {
-            self.update_neighbours(p[0], p[1], p[2]);
+        for (p, old) in updates {
+            self.update_neighbours_on_block_set(p, old);
         }
         if count == 0 {
             return Err(CmdError::key("commands.fill.failed"));
@@ -210,10 +224,20 @@ impl Sim {
             _ => None,
         };
         let strict = path.contains(&"strict");
-        // Read the source first (overlapping copies must see the original).
-        let mut blocks: Vec<([i32; 3], u16, Option<Compound>)> = Vec::new();
-        for y in lo[1]..=hi[1] {
-            for z in lo[2]..=hi[2] {
+        use super::update::fl;
+        use std::collections::VecDeque;
+        // Read the source first (overlapping copies must see the original), sorted like
+        // vanilla: solid blocks, then block entities, then the rest (which need support).
+        struct Info {
+            pos: [i32; 3],
+            state: u16,
+            be: Option<Compound>,
+            before: u16,
+        }
+        let (mut solid, mut with_be, mut other) = (Vec::new(), Vec::new(), Vec::new());
+        let mut clear: VecDeque<[i32; 3]> = VecDeque::new();
+        for z in lo[2]..=hi[2] {
+            for y in lo[1]..=hi[1] {
                 for x in lo[0]..=hi[0] {
                     let pos = [x, y, z];
                     let state = self.world.get_block(x, y, z);
@@ -225,51 +249,66 @@ impl Sim {
                             continue;
                         }
                     }
+                    let to = [dlo[0] + x - lo[0], dlo[1] + y - lo[1], dlo[2] + z - lo[2]];
+                    let before = self.world.get_block(to[0], to[1], to[2]);
                     self.store_container(pos, false);
                     let be = self.world.block_entity(x, y, z);
-                    blocks.push(([x - lo[0], y - lo[1], z - lo[2]], state, be));
+                    if be.is_some() {
+                        with_be.push(Info { pos: to, state, be, before });
+                        clear.push_back(pos);
+                    } else if !crate::data::behavior::solid_render(state) && !crate::data::behavior::full_block_shape(state) {
+                        other.push(Info { pos: to, state, be: None, before });
+                        clear.push_front(pos);
+                    } else {
+                        solid.push(Info { pos: to, state, be: None, before });
+                        clear.push_back(pos);
+                    }
                 }
             }
         }
+        let flags = fl::CLIENTS | if strict { 816 } else { 0 };
+        let barrier = registry().block("barrier").map_or(ids::AIR, |b| b.default);
         if moving {
-            for (off, _, _) in &blocks {
-                let p = [lo[0] + off[0], lo[1] + off[1], lo[2] + off[2]];
+            for &p in &clear {
                 self.containers.remove(&p);
-                self.set_block(p[0], p[1], p[2], registry().block("barrier").map_or(ids::AIR, |b| b.default), false);
+                self.set_block_flags(p, barrier, flags | 816);
             }
-            for (off, _, _) in &blocks {
-                let p = [lo[0] + off[0], lo[1] + off[1], lo[2] + off[2]];
-                self.set_block(p[0], p[1], p[2], ids::AIR, false);
+            let standard = if strict { flags } else { fl::ALL };
+            for &p in &clear {
+                self.set_block_flags(p, ids::AIR, standard);
             }
+        }
+        let n_solid = solid.len();
+        let n_be = with_be.len();
+        let mut list = solid;
+        list.append(&mut with_be);
+        list.append(&mut other);
+        for i in list.iter().rev() {
+            self.containers.remove(&i.pos);
+            self.set_block_flags(i.pos, barrier, flags | 816);
         }
         let mut count = 0;
-        let mut placed = Vec::new();
-        for (off, state, be) in &blocks {
-            let p = [dlo[0] + off[0], dlo[1] + off[1], dlo[2] + off[2]];
-            let before = self.world.get_block(p[0], p[1], p[2]);
-            self.containers.remove(&p);
-            if before != *state {
-                self.set_block(p[0], p[1], p[2], *state, false);
+        for i in &list {
+            if self.set_block_flags(i.pos, i.state, flags) {
                 count += 1;
             }
-            if let Some(c) = be {
-                if let Some(ty) = crate::data::block_entities::of_block(registry().block_of(*state).name) {
-                    let mut c = c.clone();
-                    for k in ["x", "y", "z", "id"] {
-                        c.remove(k);
-                    }
-                    self.world.set_block_entity(p[0], p[1], p[2], ty, c.clone());
-                    self.broadcast(Event::BlockEntityData { x: p[0], y: p[1], z: p[2], state: *state, ty, data: Arc::new(c) });
-                    if before == *state {
-                        count += 1;
-                    }
+        }
+        for i in &list[n_solid..n_solid + n_be] {
+            let now = self.world.get_block(i.pos[0], i.pos[1], i.pos[2]);
+            if let (Some(c), Some(ty)) = (&i.be, crate::data::block_entities::of_block(registry().block_of(now).name)) {
+                let mut c = c.clone();
+                for k in ["x", "y", "z", "id"] {
+                    c.remove(k);
                 }
+                self.world.set_block_entity(i.pos[0], i.pos[1], i.pos[2], ty, c.clone());
+                self.send_block_changes();
+                self.broadcast(Event::BlockEntityData { x: i.pos[0], y: i.pos[1], z: i.pos[2], state: now, ty, data: Arc::new(c) });
             }
-            placed.push(p);
+            self.set_block_flags(i.pos, i.state, flags);
         }
         if !strict {
-            for p in placed {
-                self.update_neighbours(p[0], p[1], p[2]);
+            for i in list.iter().rev() {
+                self.update_neighbours_on_block_set(i.pos, i.before);
             }
         }
         if count == 0 {

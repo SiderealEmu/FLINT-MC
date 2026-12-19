@@ -11,6 +11,7 @@ server in offline mode and print PASS/FAIL lines.
     node bfurnace.js 19132    # blast furnace, furnace and brewing stand: slots, fuel, progress bars, output, brewing (creative)
     node bhopper.js 19132     # a hopper on a chest passing items down, its open screen updating (creative)
     node bcampfire.js 19132   # food on a campfire in its block actor data, a shovel putting it out (creative)
+    node bredstone.js 19132   # lever, wire and lamp, Bedrock power/note sounds, note particles (creative)
     node bwatch.js 19132 45   # watcher for a mixed run while tools/survival_bot.py drives Java players
 
 Run the server with `online_mode = false`.

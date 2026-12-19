@@ -14,8 +14,10 @@ pub mod attribute;
 pub mod container;
 pub mod effect;
 pub mod enchant;
+pub mod fluid;
 pub mod inventory;
 pub mod item;
+pub mod kind;
 pub mod loot;
 pub mod machine;
 pub mod map;
@@ -171,6 +173,14 @@ pub enum Event {
     Teleported { id: i32 },
     /// A sound at a position (Java sound event name, Bedrock level sound name).
     Sound { java: &'static str, bedrock: &'static str, pos: [f64; 3], volume: f32, pitch: f32 },
+    /// A Bedrock level sound event (registry name, such as "power.on") with its extra data.
+    /// When `state` is not air its Bedrock block runtime id is sent as the extra data (door
+    /// and button sounds pick the block's own sound set). `entity` names the entity type
+    /// for mob sounds. Java players get nothing (they get `Sound`).
+    LevelSound { pos: [f64; 3], name: &'static str, extra: i32, state: u16, entity: &'static str },
+    /// A Bedrock-only block event (BlockEventPacket), such as a note block's particle
+    /// (`kind` = Bedrock instrument, `data` = note).
+    BedrockBlockEvent { x: i32, y: i32, z: i32, kind: i32, data: i32 },
 
     // ----- for one player only -----
     /// Changed inventory slots (internal numbering), the cursor if it changed, and the

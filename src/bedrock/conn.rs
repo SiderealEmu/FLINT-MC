@@ -1128,6 +1128,30 @@ impl Conn {
                     });
                 }
             }
+            Event::LevelSound { pos, name, extra, state, entity } => {
+                if self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
+                    let extra = if *state != 0 { data::java_to_bedrock()[*state as usize] as i32 } else { *extra };
+                    self.send(LEVEL_SOUND_EVENT, |b| {
+                        b.str(name);
+                        b.vec3(pos[0] as f32, pos[1] as f32, pos[2] as f32);
+                        b.zz32(extra);
+                        b.str(if entity.is_empty() { ":" } else { entity });
+                        b.bool(false); // baby
+                        b.bool(false); // relative volume
+                        b.i64_le(-1);
+                        b.bool(false); // no separate firing position
+                    });
+                }
+            }
+            Event::BedrockBlockEvent { x, y, z, kind, data } => {
+                if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
+                    self.send(BLOCK_EVENT, |b| {
+                        b.block_pos(*x, *y, *z);
+                        b.zz32(*kind);
+                        b.zz32(*data);
+                    });
+                }
+            }
             Event::PlayerJoined(p) => {
                 if p.id == self.id {
                     return;

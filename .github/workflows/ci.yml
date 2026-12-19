@@ -41,7 +41,9 @@ jobs:
           ../target/release/${{ matrix.bin }} flint.toml > flint.log 2>&1 &
           for i in $(seq 1 50); do grep -q "Flint ready" flint.log && break; sleep 0.2; done
           cat flint.log
-          ../tools/bench/target/release/flint-bench 127.0.0.1:25565 3 3 walk 50 | tee result.json
+          # New worlds generate vanilla terrain around spawn before players get their
+          # position; a CI runner with one generator thread can need several seconds.
+          ../tools/bench/target/release/flint-bench 127.0.0.1:25565 3 20 walk 50 | tee result.json
           grep -q '"joined":3' result.json
       - uses: actions/upload-artifact@v4
         with:

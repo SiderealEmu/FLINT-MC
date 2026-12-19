@@ -230,11 +230,19 @@ pub struct Section {
     pub biomes: Blocks,
     pub non_air: u16,
     pub fluids: u16,
+    /// Blocks (and lava) that take random ticks (vanilla `isRandomlyTicking`).
+    pub ticking: u16,
+}
+
+/// Whether a state takes random ticks: the block itself or its fluid (lava).
+#[inline]
+pub fn random_ticks(state: u16) -> bool {
+    registry().info(state).has(flag::RANDOM_TICKS) || crate::data::behavior::fluid(state).0 == crate::data::behavior::LAVA
 }
 
 impl Section {
     pub fn empty(biome: u8) -> Self {
-        Self { blocks: Blocks::Single(ids::AIR), biomes: Blocks::Single(biome as u16), non_air: 0, fluids: 0 }
+        Self { blocks: Blocks::Single(ids::AIR), biomes: Blocks::Single(biome as u16), non_air: 0, fluids: 0, ticking: 0 }
     }
     pub fn recount(&mut self) {
         let r = registry();
@@ -246,8 +254,12 @@ impl Section {
         }
         self.non_air = 0;
         self.fluids = 0;
+        self.ticking = 0;
         for (p, c) in pal.iter().zip(counts) {
             let i = r.info(*p);
+            if random_ticks(*p) {
+                self.ticking += c;
+            }
             if !i.has(flag::AIR) {
                 self.non_air += c;
             }
@@ -319,6 +331,12 @@ impl Chunk {
         }
         if ni.has(flag::HAS_FLUID) {
             s.fluids += 1;
+        }
+        if random_ticks(old) {
+            s.ticking -= 1;
+        }
+        if random_ticks(v) {
+            s.ticking += 1;
         }
         let col = (z * 16 + x) as usize;
         for kind in 0..4 {

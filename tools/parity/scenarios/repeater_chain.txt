@@ -1,0 +1,23 @@
+# Repeaters of every delay in a chain with a side-locking branch and a 1-tick pulse.
+origin 384 0 0
+area -1 -61 -3 14 -59 2
+set 1 -60 0 repeater[facing=west,delay=1]
+set 2 -60 0 repeater[facing=west,delay=2]
+set 3 -60 0 repeater[facing=west,delay=3]
+set 4 -60 0 repeater[facing=west,delay=4]
+set 5 -60 0 redstone_wire
+set 6 -60 0 redstone_wire
+set 6 -60 -1 repeater[facing=south,delay=1]
+set 6 -60 -2 redstone_wire
+set 7 -60 -2 repeater[facing=west,delay=1]
+set 7 -60 0 repeater[facing=west,delay=1]
+set 8 -60 0 redstone_lamp
+set 7 -60 -1 redstone_wire
+set 0 -60 0 redstone_block
+step 25
+set 0 -60 0 air
+step 25
+set 0 -60 0 redstone_block
+step 1
+set 0 -60 0 air
+step 25

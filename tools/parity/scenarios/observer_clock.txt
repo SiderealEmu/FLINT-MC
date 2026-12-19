@@ -1,0 +1,8 @@
+# Two observers facing each other make a clock; a third reads a lamp.
+origin 192 0 0
+area -1 -60 -1 4 -59 1
+set 0 -60 0 observer[facing=east]
+set 1 -60 0 observer[facing=west]
+set 2 -60 0 redstone_lamp
+set -1 -60 0 redstone_wire
+step 30
