@@ -23,6 +23,7 @@ mod effects;
 mod fluids;
 mod hopper;
 mod maps;
+mod time;
 mod pistons;
 mod redstone;
 #[cfg(test)]
@@ -117,6 +118,10 @@ struct Sim {
     maps: super::map::Maps,
     /// The block update engine (neighbour updates, scheduled ticks, block events).
     eng: update::Engine,
+    /// Game rules (data/minecraft/game_rules.dat).
+    rules: super::rules::Rules,
+    /// World clocks (day/night) and weather.
+    time: super::time::Time,
 }
 
 pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, world: Arc<World>, online: Arc<AtomicUsize>, settings: Settings) {
@@ -147,7 +152,9 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, world: Arc<World>, onl
 impl Sim {
     fn new(world: Arc<World>, online: Arc<AtomicUsize>, settings: Settings) -> Sim {
         let maps = super::map::Maps::new(&world.dir);
-        Sim { world, s: settings, players: HashMap::new(), entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine::default() }
+        let rules = super::rules::Rules::load(&world.dir);
+        let time = super::time::Time::load(&world.dir);
+        Sim { rules, time, world, s: settings, players: HashMap::new(), entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine::default() }
     }
 }
 
@@ -849,7 +856,7 @@ impl Sim {
         p.effects_dirty = false;
         let others = self.players.values().map(|o| o.snap.clone()).collect();
         let entities = self.entities.iter().map(|(&eid, e)| e.snapshot(eid)).collect();
-        let info = JoinInfo { id, spawn: p.snap.pos, gamemode: p.gamemode, others, entities };
+        let info = JoinInfo { id, spawn: p.snap.pos, gamemode: p.gamemode, others, entities, time: self.full_time_sync(), weather: self.join_weather() };
         self.broadcast(Event::PlayerJoined(p.snap.clone()));
         self.broadcast(Event::Chat(format!("§e{name} joined the game").into()));
         log::info!("{name} joined ({edition:?}, entity {id}); {} online", self.players.len() + 1);
@@ -947,6 +954,9 @@ impl Sim {
 
     fn run_tick(&mut self) {
         self.tick += 1;
+        // Vanilla `MinecraftServer.tickChildren`: clocks and the time sync, then the
+        // overworld's weather, before the level tick (which moves the game time on).
+        self.tick_time();
         // Vanilla `ServerLevel.tick`: scheduled block and fluid ticks, then block events.
         self.tick_level();
         let ids: Vec<i32> = self.players.keys().copied().collect();
@@ -983,6 +993,8 @@ impl Sim {
             for p in self.players.values() {
                 self.save_player(p);
             }
+            self.rules.save();
+            self.save_time();
             // Working furnaces' timers too, so the world's copy is never far behind.
             let busy: Vec<[i32; 3]> = self.containers.iter().filter(|(_, c)| c.unsaved()).map(|(p, _)| *p).collect();
             for pos in busy {
@@ -2388,6 +2400,8 @@ impl Sim {
 
     fn save_all_blocking(&mut self) {
         self.save_maps();
+        self.rules.save();
+        self.save_time();
         let live: Vec<[i32; 3]> = self.containers.keys().copied().collect();
         for pos in live {
             self.store_container(pos, false);

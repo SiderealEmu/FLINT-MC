@@ -43,6 +43,7 @@ pub mod cb {
     pub const ENTITY_POSITION_SYNC: i32 = 36;
     pub const FORGET_LEVEL_CHUNK: i32 = 39;
     pub const GAME_EVENT: i32 = 40;
+    pub const SET_TIME: i32 = 116;
     pub const KEEP_ALIVE: i32 = 46;
     pub const LEVEL_CHUNK_WITH_LIGHT: i32 = 47;
     pub const LEVEL_EVENT: i32 = 48;

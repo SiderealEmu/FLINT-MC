@@ -165,6 +165,26 @@ pub(crate) fn write_gzip_nbt(path: &Path, c: &Compound) -> io::Result<()> {
     std::fs::rename(tmp, path)
 }
 
+/// Write vanilla saved data: `data/minecraft/<name>.dat` = `{data: ..., DataVersion}`.
+pub(crate) fn write_saved_data(dir: &Path, name: &str, data: Compound) -> io::Result<()> {
+    let d = dir.join("data/minecraft");
+    std::fs::create_dir_all(&d)?;
+    let mut root = Compound::new();
+    root.insert("data", Tag::Compound(data));
+    root.insert("DataVersion", Tag::Int(crate::data::generated::DATA_VERSION));
+    write_gzip_nbt(&d.join(format!("{name}.dat")), &root)
+}
+
+/// Change level.dat's `Data` compound in place.
+pub(crate) fn update_level_dat(dir: &Path, f: impl FnOnce(&mut Compound)) -> io::Result<()> {
+    let path = dir.join("level.dat");
+    let mut level = read_gzip_nbt(&path)?;
+    if let Some(Tag::Compound(data)) = level.get_mut("Data") {
+        f(data);
+    }
+    write_gzip_nbt(&path, &level)
+}
+
 impl World {
     /// Open the world in `dir`, creating a new superflat world there if none exists.
     /// `java_threshold`: the Java compression threshold (-1 = compression off).
@@ -191,6 +211,8 @@ impl World {
                 data.insert("LevelName", Tag::String(name));
                 let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
                 data.insert("LastPlayed", Tag::Long(now));
+                // A new world starts at game time 0 (the template was saved a little later).
+                data.insert("Time", Tag::Long(0));
                 let top = template.top_y() + 1;
                 if let Some(Tag::Compound(sp)) = data.get_mut("spawn") {
                     sp.insert("pos", Tag::IntArray(vec![0, top, 0]));

@@ -31,6 +31,7 @@ pub mod recipe_book;
 pub mod rules;
 mod player;
 mod sim;
+pub mod time;
 
 pub use item::ItemStack;
 pub use sim::Settings;
@@ -223,6 +224,10 @@ pub enum Event {
     UseFinished,
     /// Changes to a map the player carries (picture rectangle and/or markers).
     MapData(Arc<map::Update>),
+    /// The game time, and world clocks that changed (Java SET_TIME; Bedrock SetTime).
+    Time(time::TimeSync),
+    /// Rain started or stopped, or its strength changed (overworld).
+    Weather(time::WeatherUpdate),
 }
 
 pub type EventTx = mpsc::UnboundedSender<Arc<Event>>;
@@ -234,6 +239,10 @@ pub struct JoinInfo {
     pub gamemode: u8,
     pub others: Vec<PlayerSnapshot>,
     pub entities: Vec<EntitySnapshot>,
+    /// The game time and every world clock.
+    pub time: time::TimeSync,
+    /// Rain and thunder strengths (0 to 1) when it is raining, else None.
+    pub weather: Option<(f32, f32)>,
 }
 
 /// Mining actions.

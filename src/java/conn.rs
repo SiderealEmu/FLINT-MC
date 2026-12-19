@@ -320,7 +320,7 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
         awaiting_tp: 0,
         keepalive_pending: None,
     };
-    let result = p.run(rx, join.others, join.entities).await;
+    let result = p.run(rx, join.others, join.entities, join.time, join.weather).await;
     game.send(ToGame::Leave { id });
     result
 }
@@ -377,8 +377,8 @@ struct Play {
 }
 
 impl Play {
-    async fn run(&mut self, mut rx: EventRx, others: Vec<PlayerSnapshot>, entities: Vec<EntitySnapshot>) -> io::Result<()> {
-        self.join_sequence(&others, &entities);
+    async fn run(&mut self, mut rx: EventRx, others: Vec<PlayerSnapshot>, entities: Vec<EntitySnapshot>, time: crate::game::time::TimeSync, weather: Option<(f32, f32)>) -> io::Result<()> {
+        self.join_sequence(&others, &entities, &time, weather);
         self.c.flush().await?;
 
         let mut keepalive = tokio::time::interval(Duration::from_secs(15));
@@ -453,6 +453,34 @@ impl Play {
         b.var(if flat { -63 } else { 63 }); // sea level
     }
 
+    fn game_event(&mut self, event: u8, value: f32) {
+        self.c.send(cb::GAME_EVENT, |b| {
+            b.u8(event);
+            b.f32_be(value);
+        });
+    }
+
+    /// ClientboundSetTimePacket: the game time and the clocks that changed, by their
+    /// `minecraft:world_clock` registry id.
+    fn send_time(&mut self, t: &crate::game::time::TimeSync) {
+        static IDS: std::sync::OnceLock<Vec<i32>> = std::sync::OnceLock::new();
+        let ids = IDS.get_or_init(|| {
+            let reg = crate::data::java_registry("world_clock");
+            crate::game::time::CLOCKS.iter().map(|c| reg.iter().position(|n| Some(*n) == c.strip_prefix("minecraft:")).map_or(-1, |i| i as i32)).collect()
+        });
+        self.c.send(cb::SET_TIME, |b| {
+            b.i64_be(t.game_time);
+            let known: Vec<_> = t.clocks.iter().filter(|(c, _)| ids[*c] >= 0).collect();
+            b.var(known.len() as i32);
+            for (c, n) in known {
+                b.var(ids[*c]);
+                b.uvar64(n.total as u64);
+                b.f32_be(n.partial);
+                b.f32_be(n.rate);
+            }
+        });
+    }
+
     fn abilities(&mut self) {
         let flags: u8 = match self.gamemode {
             1 => 0x01 | 0x04 | 0x08,
@@ -466,7 +494,7 @@ impl Play {
         });
     }
 
-    fn join_sequence(&mut self, others: &[PlayerSnapshot], entities: &[EntitySnapshot]) {
+    fn join_sequence(&mut self, others: &[PlayerSnapshot], entities: &[EntitySnapshot], time: &crate::game::time::TimeSync, weather: Option<(f32, f32)>) {
         let id = self.id;
         let view = self.view;
         let mut info = Vec::new();
@@ -504,10 +532,14 @@ impl Play {
         for e in entities {
             self.spawn_entity(e);
         }
-        self.c.send(cb::GAME_EVENT, |b| {
-            b.u8(13); // level chunks load start
-            b.f32_be(0.0);
-        });
+        // Vanilla PlayerList.sendLevelInfo: the clocks, then the weather if it is raining.
+        self.send_time(time);
+        if let Some((rain, thunder)) = weather {
+            self.game_event(1, 0.0); // START_RAINING
+            self.game_event(7, rain);
+            self.game_event(8, thunder);
+        }
+        self.game_event(13, 0.0); // level chunks load start
         let (sx, sy, sz) = self.game.world.spawn();
         self.c.send(cb::SET_DEFAULT_SPAWN_POSITION, |b| {
             b.str("minecraft:overworld");
@@ -1515,6 +1547,18 @@ impl Play {
                     b.var(id);
                     b.lp_vec3(v);
                 });
+            }
+            Event::Time(t) => self.send_time(t),
+            Event::Weather(w) => {
+                if let Some(started) = w.started {
+                    self.game_event(if started { 1 } else { 2 }, 0.0);
+                }
+                if let Some(r) = w.rain {
+                    self.game_event(7, r);
+                }
+                if let Some(t) = w.thunder {
+                    self.game_event(8, t);
+                }
             }
             Event::GameMode(g) => {
                 self.gamemode = *g;
