@@ -25,6 +25,7 @@ mod effects;
 mod fluids;
 mod hopper;
 mod maps;
+mod mobs;
 mod time;
 mod pistons;
 mod redstone;
@@ -130,6 +131,8 @@ struct Sim {
     rules: super::rules::Rules,
     /// World clocks (day/night) and weather.
     time: super::time::Time,
+    /// Every mob and which players see it.
+    mobs: mobs::Mobs,
 }
 
 pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, world: Arc<World>, online: Arc<AtomicUsize>, settings: Settings, control: Arc<Control>) {
@@ -164,7 +167,7 @@ impl Sim {
         let cmd = commands::CmdState::new(&world.dir, settings.cmd.clone(), Arc::new(super::Control::default()));
         let rules = super::rules::Rules::load(&world.dir);
         let time = super::time::Time::load(&world.dir);
-        let mut sim = Sim { rules, time, world, s: settings, players: HashMap::new(), entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine::default(), cmd };
+        let mut sim = Sim { rules, time, world, s: settings, players: HashMap::new(), entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine::default(), cmd, mobs: mobs::Mobs::default() };
         sim.apply_rules();
         sim
     }
@@ -1000,6 +1003,7 @@ impl Sim {
             self.campfire_burns(id);
         }
         self.tick_entities();
+        self.tick_mobs();
         self.tick_commands();
         self.entities_inside_blocks();
         self.refresh_tickers();
@@ -1719,6 +1723,10 @@ impl Sim {
         if self.item_on_fire_block(id, slot, [x, y, z], clicked, face) {
             return;
         }
+        if info.name.ends_with("_spawn_egg") {
+            self.use_spawn_egg(id, slot, [x, y, z], clicked, face);
+            return;
+        }
         let Some(p) = self.players.get_mut(&id) else { return };
         if let Some((changes, roots)) = place::tool_action(&world, x, y, z, clicked, face, info.class) {
             let survival = p.survival_like();
@@ -1889,6 +1897,9 @@ impl Sim {
     // ---------- combat ----------
 
     fn attack(&mut self, id: i32, target: i32) {
+        if self.mobs.list.contains_key(&target) {
+            return self.attack_mob(id, target);
+        }
         if id == target || !self.s.pvp {
             return;
         }
@@ -1989,7 +2000,7 @@ impl Sim {
             dealt = amount;
         }
         // Damage types outside the bypasses_armor tag.
-        let armor_applies = matches!(kind, DamageKind::PlayerAttack | DamageKind::Campfire);
+        let armor_applies = !kind.bypasses_armor();
         if armor_applies {
             let armor = p.attr(super::attribute::ARMOR) as f32;
             let tough = p.attr(super::attribute::ARMOR_TOUGHNESS) as f32;

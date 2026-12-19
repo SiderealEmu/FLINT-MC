@@ -164,6 +164,10 @@ struct Conn {
     entities: HashSet<i32>,
     /// Entities that exist while the client is still loading in.
     pending_entities: HashMap<i32, EntitySnapshot>,
+    /// Mobs shown on this client, as it sees them.
+    mobs: HashMap<i32, super::mobs::Shown>,
+    /// Mobs shown while the client is still loading in (kept up to date until then).
+    pending_mobs: HashMap<i32, crate::game::mob::track::MobSpawn>,
     /// Whether the client runs the day cycle itself (gamerule dodaylightcycle): only while the
     /// overworld clock runs at rate 1.
     day_cycle: bool,
@@ -225,6 +229,8 @@ pub async fn run(sock: Arc<UdpSocket>, mut rx: mpsc::Receiver<Vec<u8>>, rak: Ses
         dead: false,
         entities: HashSet::new(),
         pending_entities: HashMap::new(),
+        mobs: HashMap::new(),
+        pending_mobs: HashMap::new(),
         day_cycle: false,
         rain: 0.0,
         thunder: 0.0,
@@ -587,6 +593,11 @@ impl Conn {
                 for e in &pending {
                     self.spawn_entity(e);
                 }
+                let mut mobs: Vec<crate::game::mob::track::MobSpawn> = std::mem::take(&mut self.pending_mobs).into_values().collect();
+                mobs.sort_by_key(|m| m.id);
+                for m in &mobs {
+                    self.show_mob(m);
+                }
             }
             (Stage::Spawning | Stage::Playing, PLAYER_AUTH_INPUT) => self.auth_input(r).map_err(derr)?,
             (Stage::Spawning | Stage::Playing, TEXT) => {
@@ -890,6 +901,56 @@ impl Conn {
         });
         let eq = p.equipment.clone();
         self.equipment(p.id, &eq);
+    }
+
+    /// Spawn a mob on this client (types Bedrock cannot show are skipped).
+    fn show_mob(&mut self, m: &crate::game::mob::track::MobSpawn) {
+        if crate::game::mob::types::get(m.ty).bedrock.is_empty() || self.mobs.contains_key(&m.id) {
+            return;
+        }
+        self.mobs.insert(m.id, super::mobs::Shown { ty: m.ty, pos: m.pos, yaw: m.yaw, pitch: m.pitch, head_yaw: m.head_yaw, on_ground: m.on_ground });
+        for (pid, body) in super::mobs::add_actor(m) {
+            self.send(pid, |b| b.extend_from_slice(&body));
+        }
+    }
+
+    fn mob_updates(&mut self, list: &[crate::game::mob::track::MobUpdate]) {
+        use crate::game::mob::track::MobUpdate;
+        let mut out = Vec::new();
+        for u in list {
+            let id = u.id();
+            if let Some(p) = self.pending_mobs.get_mut(&id) {
+                // Still loading in: keep the spawn current.
+                match u {
+                    MobUpdate::Move { to, pos, rot, sync, yaw, pitch, head_yaw, on_ground, .. } => {
+                        if *pos || *sync {
+                            p.pos = *to;
+                        }
+                        if *rot || *sync {
+                            p.yaw = *yaw;
+                            p.pitch = *pitch;
+                        }
+                        p.on_ground = *on_ground;
+                        if *sync {
+                            p.head_yaw = *head_yaw;
+                        }
+                    }
+                    MobUpdate::Head { head_yaw, .. } => p.head_yaw = *head_yaw,
+                    MobUpdate::Data { data, health, max_health, .. } => {
+                        p.data = data.clone();
+                        p.health = *health;
+                        p.max_health = *max_health;
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+            let Some(shown) = self.mobs.get_mut(&id) else { continue };
+            super::mobs::update(u, shown, &mut out);
+        }
+        for (pid, body) in out {
+            self.send(pid, |b| b.extend_from_slice(&body));
+        }
     }
 
     fn move_player(&mut self, id: i32, p: Pos) {
@@ -1299,6 +1360,30 @@ impl Conn {
                 self.remove_entities(ids);
             }
             Event::EntitiesMoved(moves) => self.entities_moved(moves),
+            Event::MobsShown(list) => {
+                for m in list {
+                    if self.stage == Stage::Playing {
+                        self.show_mob(m);
+                    } else {
+                        self.pending_mobs.insert(m.id, m.clone());
+                    }
+                }
+            }
+            Event::MobsHidden(list) => {
+                for id in list {
+                    self.pending_mobs.remove(id);
+                    if self.mobs.remove(id).is_some() {
+                        self.send(REMOVE_ACTOR, |b| b.zz64(*id as i64));
+                    }
+                }
+            }
+            Event::MobUpdates(list) => self.mob_updates(list),
+            Event::MobSound { bedrock, pos, entity, baby, .. } => {
+                if !bedrock.is_empty() && self.stage == Stage::Playing && self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
+                    let (pid, body) = super::mobs::sound(bedrock, *pos, entity, *baby);
+                    self.send(pid, |b| b.extend_from_slice(&body));
+                }
+            }
             Event::TakeItem { collector, item, .. } => self.take_item(*collector, *item),
             Event::Equipment { id, equipment } => {
                 if let Some(o) = self.others.get_mut(id) {

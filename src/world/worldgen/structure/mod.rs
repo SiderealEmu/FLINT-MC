@@ -1,0 +1,829 @@
+//! Structures (`Structure`, `StructureSet`, `StructurePlacement`): which chunks start a
+//! structure, the pieces it is made of, and their saved form.
+
+pub mod bb;
+pub mod mineshaft;
+pub mod piece;
+pub mod scattered;
+
+pub use bb::BoundingBox;
+pub use piece::PieceBase;
+
+use super::biome::{BiomeId, Source};
+use super::feature::level::{Hm, P, Region};
+use super::rand::Random;
+use super::sampler;
+use super::terrain::Generator;
+use super::volume::Volume;
+use crate::data::items::datapack_json;
+use crate::nbt::{Compound, Tag};
+use serde_json::Value;
+use std::collections::HashSet;
+use std::sync::OnceLock;
+
+fn strip(s: &str) -> &str {
+    s.strip_prefix("minecraft:").unwrap_or(s)
+}
+
+// ---------------------------------------------------------------- definitions
+
+/// A set of biomes (`HolderSet<Biome>`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BiomeSet([u64; 4]);
+
+impl BiomeSet {
+    pub fn parse(v: &Value) -> BiomeSet {
+        let mut list = Vec::new();
+        let mut add = |s: &str| {
+            if let Some(t) = s.strip_prefix('#') {
+                super::feature::predicate::biome_tag(t, &mut list);
+            } else if let Some(b) = crate::data::blocks::registry().biome(strip(s)) {
+                list.push(b);
+            }
+        };
+        match v {
+            Value::String(s) => add(s),
+            Value::Array(a) => a.iter().filter_map(|x| x.as_str()).for_each(add),
+            _ => {}
+        }
+        let mut s = BiomeSet::default();
+        for b in list {
+            s.0[(b >> 6) as usize] |= 1 << (b & 63);
+        }
+        s
+    }
+
+    #[inline]
+    pub fn contains(&self, b: BiomeId) -> bool {
+        self.0[(b >> 6) as usize] >> (b & 63) & 1 != 0
+    }
+
+    pub fn any_of(&self, list: &[BiomeId]) -> bool {
+        list.iter().any(|&b| self.contains(b))
+    }
+}
+
+/// `TerrainAdjustment`: how terrain is shaped around a structure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Adapt {
+    None,
+    Bury,
+    BeardThin,
+    BeardBox,
+    Encapsulate,
+}
+
+/// `GenerationStep.Decoration` names, in order.
+pub const STEPS: [&str; 11] = [
+    "raw_generation",
+    "lakes",
+    "local_modifications",
+    "underground_structures",
+    "surface_structures",
+    "strongholds",
+    "underground_ores",
+    "underground_decoration",
+    "fluid_springs",
+    "vegetal_decoration",
+    "top_layer_modification",
+];
+
+/// A structure from the data pack (`Structure` with its settings).
+pub struct Def {
+    /// Id without namespace, e.g. "desert_pyramid".
+    pub id: String,
+    /// Structure type without namespace, e.g. "jigsaw".
+    pub ty: String,
+    pub biomes: BiomeSet,
+    pub step: usize,
+    pub adapt: Adapt,
+    pub json: Value,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reducer {
+    Default,
+    Legacy1,
+    Legacy2,
+    Legacy3,
+}
+
+#[derive(Clone, Debug)]
+pub enum Placement {
+    Spread { spacing: i32, separation: i32, triangular: bool },
+    Rings { distance: i32, spread: i32, count: i32, preferred: BiomeSet },
+    Origin,
+}
+
+/// A structure set from the data pack.
+pub struct SetDef {
+    pub id: String,
+    /// (structure index, weight).
+    pub entries: Vec<(usize, i32)>,
+    pub placement: Placement,
+    pub locate_offset: (i32, i32, i32),
+    pub reducer: Reducer,
+    pub frequency: f32,
+    pub salt: i32,
+    /// (other set index, chunk count).
+    pub exclusion: Option<(usize, i32)>,
+}
+
+pub struct Registry {
+    /// Every structure, by id order.
+    pub defs: Vec<Def>,
+    /// Every structure set, by id order (vanilla lists them so).
+    pub sets: Vec<SetDef>,
+}
+
+impl Registry {
+    pub fn def(&self, id: &str) -> Option<usize> {
+        let id = strip(id);
+        self.defs.iter().position(|d| d.id == id)
+    }
+    pub fn set(&self, id: &str) -> Option<usize> {
+        let id = strip(id);
+        self.sets.iter().position(|d| d.id == id)
+    }
+}
+
+fn load() -> Registry {
+    let mut ids: Vec<&str> = crate::data::items::datapack_list("worldgen/structure/").map(|p| &p["worldgen/structure/".len()..]).collect();
+    ids.sort_unstable();
+    let mut defs = Vec::new();
+    for id in ids {
+        let Some(j) = datapack_json(&format!("worldgen/structure/{id}")) else { continue };
+        let ty = strip(j.get("type").and_then(|t| t.as_str()).unwrap_or("")).to_string();
+        let biomes = j.get("biomes").map(BiomeSet::parse).unwrap_or_default();
+        let step = j.get("step").and_then(|s| s.as_str()).and_then(|s| STEPS.iter().position(|x| *x == s)).unwrap_or(4);
+        let adapt = match j.get("terrain_adaptation").and_then(|s| s.as_str()).unwrap_or("none") {
+            "bury" => Adapt::Bury,
+            "beard_thin" => Adapt::BeardThin,
+            "beard_box" => Adapt::BeardBox,
+            "encapsulate" => Adapt::Encapsulate,
+            _ => Adapt::None,
+        };
+        defs.push(Def { id: id.to_string(), ty, biomes, step, adapt, json: j });
+    }
+    let mut set_ids: Vec<&str> = crate::data::items::datapack_list("worldgen/structure_set/").map(|p| &p["worldgen/structure_set/".len()..]).collect();
+    set_ids.sort_unstable();
+    let mut sets = Vec::new();
+    let mut exclusions = Vec::new();
+    for id in &set_ids {
+        let Some(j) = datapack_json(&format!("worldgen/structure_set/{id}")) else { continue };
+        let mut entries = Vec::new();
+        for e in j.get("structures").and_then(|s| s.as_array()).into_iter().flatten() {
+            let name = e.get("structure").and_then(|s| s.as_str()).unwrap_or("");
+            if let Some(i) = defs.iter().position(|d| d.id == strip(name)) {
+                entries.push((i, e.get("weight").and_then(|w| w.as_i64()).unwrap_or(1) as i32));
+            }
+        }
+        let p = j.get("placement").cloned().unwrap_or(Value::Null);
+        let int = |k: &str, d: i64| p.get(k).and_then(|v| v.as_i64()).unwrap_or(d) as i32;
+        let placement = match strip(p.get("type").and_then(|t| t.as_str()).unwrap_or("")) {
+            "concentric_rings" => Placement::Rings {
+                distance: int("distance", 0),
+                spread: int("spread", 0),
+                count: int("count", 1),
+                preferred: p.get("preferred_biomes").map(BiomeSet::parse).unwrap_or_default(),
+            },
+            "dimension_origin" => Placement::Origin,
+            _ => Placement::Spread {
+                spacing: int("spacing", 1),
+                separation: int("separation", 0),
+                triangular: p.get("spread_type").and_then(|s| s.as_str()) == Some("triangular"),
+            },
+        };
+        let lo =
+            p.get("locate_offset").and_then(|v| v.as_array()).map(|a| a.iter().map(|x| x.as_i64().unwrap_or(0) as i32).collect::<Vec<_>>()).unwrap_or_default();
+        let reducer = match p.get("frequency_reduction_method").and_then(|s| s.as_str()).unwrap_or("default") {
+            "legacy_type_1" => Reducer::Legacy1,
+            "legacy_type_2" => Reducer::Legacy2,
+            "legacy_type_3" => Reducer::Legacy3,
+            _ => Reducer::Default,
+        };
+        exclusions.push(p.get("exclusion_zone").map(|e| {
+            (e.get("other_set").and_then(|s| s.as_str()).unwrap_or("").to_string(), e.get("chunk_count").and_then(|c| c.as_i64()).unwrap_or(1) as i32)
+        }));
+        sets.push(SetDef {
+            id: id.to_string(),
+            entries,
+            placement,
+            locate_offset: (lo.first().copied().unwrap_or(0), lo.get(1).copied().unwrap_or(0), lo.get(2).copied().unwrap_or(0)),
+            reducer,
+            frequency: p.get("frequency").and_then(|f| f.as_f64()).unwrap_or(1.0) as f32,
+            salt: int("salt", 0),
+            exclusion: None,
+        });
+    }
+    for (i, e) in exclusions.into_iter().enumerate() {
+        if let Some((other, n)) = e {
+            sets[i].exclusion = set_ids.iter().position(|s| *s == strip(&other)).map(|o| (o, n));
+        }
+    }
+    Registry { defs, sets }
+}
+
+pub fn registry() -> &'static Registry {
+    static R: OnceLock<Registry> = OnceLock::new();
+    R.get_or_init(load)
+}
+
+// ---------------------------------------------------------------- placement
+
+/// `ChunkGeneratorStructureState`: the structure sets a dimension can have, and where the
+/// concentric-ring sets (strongholds) go.
+pub struct State {
+    pub seed: i64,
+    /// Indices of the sets with a structure in one of the dimension's biomes, in order.
+    pub possible: Vec<usize>,
+    possible_biomes: Vec<BiomeId>,
+    rings: Vec<OnceLock<Option<(Vec<(i32, i32)>, HashSet<(i32, i32)>)>>>,
+    pub origin: (i32, i32),
+}
+
+impl State {
+    pub fn new(source: &Source, seed: i64) -> State {
+        let reg = registry();
+        let possible_biomes = source.possible_biomes();
+        let possible = (0..reg.sets.len()).filter(|&i| reg.sets[i].entries.iter().any(|&(s, _)| reg.defs[s].biomes.any_of(&possible_biomes))).collect();
+        State { seed, possible, possible_biomes, rings: (0..reg.sets.len()).map(|_| OnceLock::new()).collect(), origin: (0, 0) }
+    }
+
+    /// `StructurePlacement.isStructureChunk`.
+    pub fn is_structure_chunk(&self, g: &Generator, set: usize, cx: i32, cz: i32) -> bool {
+        let s = &registry().sets[set];
+        match &s.placement {
+            Placement::Origin => (cx, cz) == self.origin,
+            Placement::Spread { .. } => self.spread_chunk(s, cx, cz) == (cx, cz) && self.reduce(s, cx, cz) && !self.excluded(g, s, cx, cz),
+            Placement::Rings { .. } => {
+                self.ring_positions(g, set).is_some_and(|(_, h)| h.contains(&(cx, cz))) && self.reduce(s, cx, cz) && !self.excluded(g, s, cx, cz)
+            }
+        }
+    }
+
+    /// `RandomSpreadStructurePlacement.getPotentialStructureChunk`.
+    pub fn spread_chunk(&self, s: &SetDef, cx: i32, cz: i32) -> (i32, i32) {
+        let Placement::Spread { spacing, separation, triangular } = s.placement else { return (cx, cz) };
+        let gx = cx.div_euclid(spacing);
+        let gz = cz.div_euclid(spacing);
+        let mut r = Random::legacy(0);
+        r.set_large_feature_with_salt(self.seed, gx, gz, s.salt);
+        let limit = spacing - separation;
+        let mut eval = |r: &mut Random| if triangular { (r.next_int_bound(limit) + r.next_int_bound(limit)) / 2 } else { r.next_int_bound(limit) };
+        let x = eval(&mut r);
+        let z = eval(&mut r);
+        (gx * spacing + x, gz * spacing + z)
+    }
+
+    /// `applyAdditionalChunkRestrictions`: the frequency reducers.
+    fn reduce(&self, s: &SetDef, cx: i32, cz: i32) -> bool {
+        if s.frequency >= 1.0 {
+            return true;
+        }
+        let seed = self.seed;
+        let mut r = Random::legacy(0);
+        match s.reducer {
+            Reducer::Default => {
+                // Vanilla passes (salt, x, z) where (x, z, salt) is expected.
+                r.set_large_feature_with_salt(seed, s.salt, cx, cz);
+                r.next_float() < s.frequency
+            }
+            Reducer::Legacy1 => {
+                let (x, z) = (cx >> 4, cz >> 4);
+                r.set_seed((x ^ (z << 4)) as i64 ^ seed);
+                r.next_int();
+                r.next_int_bound((1.0f32 / s.frequency) as i32) == 0
+            }
+            Reducer::Legacy2 => {
+                r.set_large_feature_with_salt(seed, cx, cz, 10387320);
+                r.next_float() < s.frequency
+            }
+            Reducer::Legacy3 => {
+                r.set_large_feature_seed(seed, cx, cz);
+                r.next_double() < s.frequency as f64
+            }
+        }
+    }
+
+    /// `ExclusionZone.isPlacementForbidden`.
+    fn excluded(&self, g: &Generator, s: &SetDef, cx: i32, cz: i32) -> bool {
+        let Some((other, n)) = s.exclusion else { return false };
+        for x in cx - n..=cx + n {
+            for z in cz - n..=cz + n {
+                if self.is_structure_chunk(g, other, x, z) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// `getRingPositionsFor`: computed once, the biome searches in parallel like vanilla.
+    pub fn ring_positions(&self, g: &Generator, set: usize) -> Option<&(Vec<(i32, i32)>, HashSet<(i32, i32)>)> {
+        self.rings[set]
+            .get_or_init(|| {
+                let reg = registry();
+                let s = &reg.sets[set];
+                let Placement::Rings { distance, mut spread, count, preferred } = s.placement else { return None };
+                if !self.possible.contains(&set) || !s.entries.iter().any(|&(d, _)| reg.defs[d].biomes.any_of(&self.possible_biomes)) {
+                    return None;
+                }
+                let list = ring_positions(g, self.seed, distance, &mut spread, count, &preferred);
+                let set: HashSet<(i32, i32)> = list.iter().copied().collect();
+                Some((list, set))
+            })
+            .as_ref()
+    }
+}
+
+/// `ChunkGeneratorStructureState.generateRingPositions`.
+fn ring_positions(g: &Generator, seed: i64, distance: i32, spread: &mut i32, count: i32, preferred: &BiomeSet) -> Vec<(i32, i32)> {
+    if count == 0 {
+        return Vec::new();
+    }
+    let mut r = Random::legacy(seed);
+    let mut angle = r.next_double() * std::f64::consts::PI * 2.0;
+    let mut position_in_circle = 0;
+    let mut circle = 0;
+    let mut tasks = Vec::with_capacity(count as usize);
+    for i in 0..count {
+        let dist = (4 * distance + distance * circle * 6) as f64 + (r.next_double() - 0.5) * (distance as f64 * 2.5);
+        let x = java_round(angle.cos() * dist) as i32;
+        let z = java_round(angle.sin() * dist) as i32;
+        let search = r.fork();
+        tasks.push((x, z, search));
+        angle += std::f64::consts::PI * 2.0 / *spread as f64;
+        position_in_circle += 1;
+        if position_in_circle == *spread {
+            circle += 1;
+            position_in_circle = 0;
+            *spread += 2 * *spread / (circle + 1);
+            *spread = (*spread).min(count - i);
+            angle += r.next_double() * std::f64::consts::PI * 2.0;
+        }
+    }
+    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).clamp(1, 8);
+    let chunk = tasks.len().div_ceil(threads);
+    let mut out = vec![(0, 0); tasks.len()];
+    std::thread::scope(|sc| {
+        for (slot, part) in out.chunks_mut(chunk).zip(tasks.chunks_mut(chunk)) {
+            sc.spawn(move || {
+                let mut ctx = sampler::Ctx::cached();
+                for (o, (x, z, rnd)) in slot.iter_mut().zip(part.iter_mut()) {
+                    *o = match find_biome_horizontal(g, &mut ctx, (*x << 4) + 8, 0, (*z << 4) + 8, 112, preferred, rnd) {
+                        Some((bx, bz)) => (bx >> 4, bz >> 4),
+                        None => (*x, *z),
+                    };
+                }
+            });
+        }
+    });
+    out
+}
+
+/// `Math.round(double)` as an int-sized long.
+fn java_round(v: f64) -> i64 {
+    (v + 0.5).floor() as i64
+}
+
+/// `BiomeSource.findBiomeHorizontal` (not closest-first, one step): a random matching quart
+/// on the ring of the search radius... over the whole square, picked like reservoir sampling.
+fn find_biome_horizontal(g: &Generator, ctx: &mut sampler::Ctx, x: i32, y: i32, z: i32, radius: i32, allowed: &BiomeSet, r: &mut Random) -> Option<(i32, i32)> {
+    let (qcx, qcz, qr, qy) = (x >> 2, z >> 2, radius >> 2, y >> 2);
+    let mut result = None;
+    let mut found = 0;
+    for dz in -qr..=qr {
+        for dx in -qr..=qr {
+            let (qx, qz) = (qcx + dx, qcz + dz);
+            let b = g.source.noise_biome(&g.rs, ctx, qx, qy, qz);
+            if allowed.contains(b) {
+                if result.is_none() || r.next_int_bound(found + 1) == 0 {
+                    result = Some((qx << 2, qz << 2));
+                }
+                found += 1;
+            }
+        }
+    }
+    result
+}
+
+// ---------------------------------------------------------------- generation
+
+/// `Structure.GenerationContext`.
+pub struct Gc<'a> {
+    pub g: &'a Generator,
+    pub def: &'a Def,
+    pub random: Random,
+    pub seed: i64,
+    pub cx: i32,
+    pub cz: i32,
+    /// The height accessor (the chunk): the dimension's build range.
+    pub min_y: i32,
+    pub height: i32,
+    pub climate: sampler::Ctx<'static>,
+}
+
+impl<'a> Gc<'a> {
+    pub fn new(g: &'a Generator, def: &'a Def, cx: i32, cz: i32) -> Self {
+        let mut random = Random::legacy(0);
+        random.set_large_feature_seed(g.seed, cx, cz);
+        Gc { g, def, random, seed: g.seed, cx, cz, min_y: g.min_y, height: g.height, climate: sampler::Ctx::cached() }
+    }
+
+    pub fn max_y(&self) -> i32 {
+        self.min_y + self.height - 1
+    }
+
+    /// `isValidBiome`: the biome at the start position (point path).
+    pub fn is_valid_biome(&mut self, p: P) -> bool {
+        let b = self.g.source.noise_biome(&self.g.rs, &mut self.climate, p.x >> 2, p.y >> 2, p.z >> 2);
+        self.def.biomes.contains(b)
+    }
+
+    /// `couldStructureExistInColumn` (multi-noise sources sample the column as a volume).
+    pub fn could_exist_in_column(&mut self, x: i32, z: i32, min_y: i32, max_y: i32) -> bool {
+        let (qx, qz, qmin, qmax) = (x >> 2, z >> 2, min_y >> 2, max_y >> 2);
+        let g = self.g;
+        match &g.source {
+            Source::MultiNoise(_) => {
+                let n = qmax - qmin + 1;
+                let vol = Volume::stepped(1, n, 1, qx << 2, qmin << 2, qz << 2, 4, 4, 4);
+                let biomes = g.source.volume_biomes(&g.rs, &mut self.climate, &vol);
+                biomes.iter().any(|&b| self.def.biomes.contains(b))
+            }
+            _ => (qmin..=qmax).any(|qy| {
+                let b = g.source.noise_biome(&g.rs, &mut self.climate, qx, qy, qz);
+                self.def.biomes.contains(b)
+            }),
+        }
+    }
+
+    pub fn could_exist_in_terrain_column(&mut self, x: i32, z: i32) -> bool {
+        let (lo, hi) = (self.min_y - 1, self.max_y());
+        self.could_exist_in_column(x, z, lo, hi)
+    }
+
+    pub fn could_exist_on_top_of_chunk_center(&mut self) -> bool {
+        let (x, z) = (self.cx * 16 + 8, self.cz * 16 + 8);
+        self.could_exist_in_terrain_column(x, z)
+    }
+
+    /// `getFirstFreeHeight`.
+    pub fn first_free_height(&self, x: i32, z: i32, hm: Hm) -> i32 {
+        self.g.first_free_height(x, z, hm == Hm::WorldSurfaceWg)
+    }
+
+    /// `getFirstOccupiedHeight`.
+    pub fn first_occupied_height(&self, x: i32, z: i32, hm: Hm) -> i32 {
+        self.first_free_height(x, z, hm) - 1
+    }
+
+    fn corner_heights(&self, min_x: i32, size_x: i32, min_z: i32, size_z: i32) -> [i32; 4] {
+        let h = |x, z| self.first_occupied_height(x, z, Hm::WorldSurfaceWg);
+        [h(min_x, min_z), h(min_x, min_z + size_z), h(min_x + size_x, min_z), h(min_x + size_x, min_z + size_z)]
+    }
+
+    /// `getMeanFirstOccupiedHeight`.
+    pub fn mean_first_occupied_height(&self, min_x: i32, size_x: i32, min_z: i32, size_z: i32) -> i32 {
+        let c = self.corner_heights(min_x, size_x, min_z, size_z);
+        (c[0] + c[1] + c[2] + c[3]) / 4
+    }
+
+    /// `getLowestY` over a box at the chunk's corner.
+    pub fn lowest_y(&self, size_x: i32, size_z: i32) -> i32 {
+        self.lowest_y_at(self.cx * 16, self.cz * 16, size_x, size_z)
+    }
+
+    pub fn lowest_y_at(&self, min_x: i32, min_z: i32, size_x: i32, size_z: i32) -> i32 {
+        let c = self.corner_heights(min_x, size_x, min_z, size_z);
+        c[0].min(c[1]).min(c[2].min(c[3]))
+    }
+
+    /// `onTopOfChunkCenter`: the generation point on the surface at the chunk's middle, if a
+    /// valid biome could exist in that column.
+    pub fn on_top_of_chunk_center(&mut self, hm: Hm) -> Option<P> {
+        if !self.could_exist_on_top_of_chunk_center() {
+            return None;
+        }
+        let (x, z) = (self.cx * 16 + 8, self.cz * 16 + 8);
+        Some(P::new(x, self.first_occupied_height(x, z, hm), z))
+    }
+
+    /// `onTopOfChunkCenterWithoutBiomeCheck`.
+    pub fn on_top_of_chunk_center_unchecked(&self, hm: Hm) -> P {
+        let (x, z) = (self.cx * 16 + 8, self.cz * 16 + 8);
+        P::new(x, self.first_occupied_height(x, z, hm), z)
+    }
+
+    /// The structure's world-generation anchors (`WorldGenerationContext`).
+    pub fn anchors(&self) -> super::df::Anchors {
+        let a = self.g.settings.anchors();
+        super::df::Anchors { min_y: a.min_y.max(self.min_y), height: a.height.min(self.height), sea_level: a.sea_level }
+    }
+}
+
+// ---------------------------------------------------------------- pieces and starts
+
+/// A piece of a structure start.
+pub trait Piece: Send + Sync + std::any::Any {
+    fn base(&self) -> &PieceBase;
+    fn base_mut(&mut self) -> &mut PieceBase;
+    /// The piece's own saved fields (`addAdditionalSaveData`).
+    fn save(&self, _tag: &mut Compound) {}
+    /// `postProcess`: places the part of the piece inside `cbb` (the chunk being decorated).
+    fn place(&mut self, w: &mut Region, g: &Generator, r: &mut Random, cbb: &BoundingBox, ref_pos: P);
+    fn as_any(&self) -> &dyn std::any::Any;
+
+    fn bb(&self) -> &BoundingBox {
+        &self.base().bb
+    }
+    fn tag(&self) -> Compound {
+        let mut c = self.base().tag();
+        self.save(&mut c);
+        c
+    }
+}
+
+/// `StructureStart`.
+pub struct Start {
+    pub structure: usize,
+    pub cx: i32,
+    pub cz: i32,
+    pub references: i32,
+    pub pieces: Vec<Box<dyn Piece>>,
+}
+
+impl Start {
+    /// `PiecesContainer.calculateBoundingBox`.
+    pub fn pieces_box(&self) -> BoundingBox {
+        BoundingBox::encapsulating(self.pieces.iter().map(|p| *p.bb())).unwrap_or(BoundingBox::new(0, 0, 0, 0, 0, 0))
+    }
+
+    /// The start's box (`getBoundingBox`: the pieces' box, `adjustBoundingBox`ed).
+    pub fn bounding_box(&self) -> BoundingBox {
+        let b = self.pieces_box();
+        if registry().defs[self.structure].adapt != Adapt::None { b.inflated(12, 12, 12) } else { b }
+    }
+
+    /// `placeInChunk`.
+    pub fn place_in_chunk(&mut self, w: &mut Region, g: &Generator, r: &mut Random, cbb: &BoundingBox) {
+        let Some(first) = self.pieces.first() else { return };
+        let fb = *first.bb();
+        let c = fb.center();
+        let ref_pos = P::new(c.x, fb.min_y, c.z);
+        for p in self.pieces.iter_mut() {
+            if p.bb().intersects(cbb) {
+                p.place(w, g, r, cbb, ref_pos);
+            }
+        }
+        match registry().defs[self.structure].ty.as_str() {
+            "desert_pyramid" => scattered::desert_pyramid_after_place(self, w, cbb),
+            _ => {}
+        }
+    }
+
+    /// `StructureStart.createTag` (saved under the structure's id).
+    pub fn tag(&self) -> Compound {
+        let mut c = Compound::new();
+        c.insert("ChunkX", Tag::Int(self.cx));
+        c.insert("ChunkZ", Tag::Int(self.cz));
+        c.insert("references", Tag::Int(self.references));
+        c.insert("Children", Tag::List(10, self.pieces.iter().map(|p| Tag::Compound(p.tag())).collect()));
+        c
+    }
+}
+
+/// Builds the pieces of one structure at a chunk, if it can start there.
+type Builder = fn(&mut Gc) -> Option<Vec<Box<dyn Piece>>>;
+
+/// The generator for a structure type, if ported.
+fn builder(ty: &str) -> Option<Builder> {
+    Some(match ty {
+        "desert_pyramid" => scattered::desert_pyramid,
+        "jungle_temple" => scattered::jungle_temple,
+        "swamp_hut" => scattered::swamp_hut,
+        "buried_treasure" => scattered::buried_treasure,
+        "mineshaft" => mineshaft::generate,
+        _ => return None,
+    })
+}
+
+/// `StructureSet.tryGenerateStartInChunk`.
+pub fn try_generate(g: &Generator, set: usize, cx: i32, cz: i32) -> Option<Start> {
+    let reg = registry();
+    let s = &reg.sets[set];
+    let generate = |d: usize| -> Option<Start> {
+        let def = &reg.defs[d];
+        let build = builder(&def.ty)?;
+        let mut gc = Gc::new(g, def, cx, cz);
+        let pieces = build(&mut gc)?;
+        if pieces.is_empty() {
+            return None;
+        }
+        Some(Start { structure: d, cx, cz, references: 0, pieces })
+    };
+    if s.entries.len() == 1 {
+        return generate(s.entries[0].0);
+    }
+    let mut options = s.entries.clone();
+    let mut r = Random::legacy(0);
+    r.set_large_feature_seed(g.seed, cx, cz);
+    let mut total: i32 = options.iter().map(|e| e.1).sum();
+    while !options.is_empty() {
+        let mut choice = r.next_int_bound(total);
+        let mut index = 0;
+        for o in &options {
+            choice -= o.1;
+            if choice < 0 {
+                break;
+            }
+            index += 1;
+        }
+        let (d, w) = options[index];
+        if let Some(start) = generate(d) {
+            return Some(start);
+        }
+        options.remove(index);
+        total -= w;
+    }
+    None
+}
+
+/// The structure starts of a chunk (`createStructures`), one per qualifying set.
+pub fn starts(g: &Generator, state: &State, cx: i32, cz: i32) -> Vec<Start> {
+    let mut out = Vec::new();
+    for &set in &state.possible {
+        if state.is_structure_chunk(g, set, cx, cz) {
+            if let Some(s) = try_generate(g, set, cx, cz) {
+                out.push(s);
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::worldgen::biome;
+
+    fn overworld(seed: i64) -> Generator {
+        Generator::new("overworld", Source::MultiNoise(biome::preset("overworld").unwrap()), seed, -64, 384).unwrap()
+    }
+
+    /// `first_free_height` against vanilla's getFirstFreeHeight (GenDump heights).
+    #[test]
+    fn heights_match_vanilla() {
+        let Ok(text) = std::fs::read_to_string("/tmp/gd/heights.txt") else { return };
+        let g = overworld(12345);
+        let mut bad = 0;
+        let mut n = 0;
+        for l in text.lines() {
+            let v: Vec<i32> = l.split(' ').skip(1).map(|x| x.parse().unwrap()).collect();
+            let (ws, of) = (g.first_free_height(v[0], v[1], true), g.first_free_height(v[0], v[1], false));
+            n += 1;
+            if (ws, of) != (v[2], v[3]) {
+                bad += 1;
+                if bad < 10 {
+                    eprintln!("{} {}: ours {ws} {of}, vanilla {} {}", v[0], v[1], v[2], v[3]);
+                }
+            }
+        }
+        assert_eq!(bad, 0, "{bad} of {n} columns differ");
+    }
+
+    /// Stronghold ring positions against GenDump rings.
+    #[test]
+    fn rings_match_vanilla() {
+        let Ok(text) = std::fs::read_to_string("/tmp/gd/rings.txt") else { return };
+        let g = overworld(12345);
+        let state = State::new(&g.source, 12345);
+        let set = registry().set("strongholds").unwrap();
+        let t = std::time::Instant::now();
+        let (ours, _) = state.ring_positions(&g, set).unwrap();
+        eprintln!("rings in {:?}", t.elapsed());
+        let want: Vec<(i32, i32)> = text
+            .lines()
+            .map(|l| {
+                let f: Vec<&str> = l.split(' ').collect();
+                (f[2].parse().unwrap(), f[3].parse().unwrap())
+            })
+            .collect();
+        let bad: Vec<_> = ours.iter().zip(&want).enumerate().filter(|(_, (a, b))| a != b).collect();
+        assert!(bad.is_empty() && ours.len() == want.len(), "{} of {} differ: {:?}", bad.len(), want.len(), &bad[..bad.len().min(5)]);
+    }
+
+    /// Which sets qualify in which chunks (placement, reducers, exclusion zones) and the
+    /// starts of ported structure types, against GenDump starts.
+    #[test]
+    fn starts_match_vanilla() {
+        let Ok(text) = std::fs::read_to_string("/tmp/gd/starts2.txt").or_else(|_| std::fs::read_to_string("/tmp/gd/starts1.txt")) else { return };
+        let g = overworld(12345);
+        let state = State::new(&g.source, 12345);
+        let reg = registry();
+        let sets: Vec<&str> = text.lines().filter_map(|l| l.strip_prefix("set minecraft:")).collect();
+        let ours: Vec<&str> = state.possible.iter().map(|&i| reg.sets[i].id.as_str()).collect();
+        assert_eq!(ours, sets);
+        let mut want = std::collections::BTreeMap::new();
+        let (mut x0, mut z0, mut x1, mut z1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+        for l in text.lines() {
+            let f: Vec<&str> = l.split(' ').collect();
+            if f[0] != "start" && f[0] != "none" {
+                continue;
+            }
+            let (cx, cz): (i32, i32) = (f[1].parse().unwrap(), f[2].parse().unwrap());
+            (x0, z0, x1, z1) = (x0.min(cx), z0.min(cz), x1.max(cx), z1.max(cz));
+            want.entry((cx, cz)).or_insert_with(Vec::new).push((f[0].to_string(), f[3].to_string(), f.get(4).map(|s| s.to_string())));
+        }
+        let mut bad = 0;
+        let mut checked = 0;
+        let mut missing = std::collections::BTreeMap::new();
+        for cx in x0..=x1 {
+            for cz in z0..=z1 {
+                let w = want.get(&(cx, cz)).cloned().unwrap_or_default();
+                let mut got_sets = Vec::new();
+                for &set in &state.possible {
+                    if state.is_structure_chunk(&g, set, cx, cz) {
+                        got_sets.push(set);
+                    }
+                }
+                if got_sets.len() != w.len() {
+                    bad += 1;
+                    eprintln!("chunk {cx} {cz}: sets {:?}, vanilla {:?}", got_sets.iter().map(|&s| &reg.sets[s].id).collect::<Vec<_>>(), w);
+                    continue;
+                }
+                for (&set, (kind, id, nbt)) in got_sets.iter().zip(&w) {
+                    let start = try_generate(&g, set, cx, cz);
+                    let ported = reg.sets[set].entries.iter().all(|&(d, _)| builder(&reg.defs[d].ty).is_some());
+                    if !ported {
+                        *missing.entry(reg.sets[set].id.clone()).or_insert(0) += 1;
+                        continue;
+                    }
+                    checked += 1;
+                    match (kind.as_str(), start) {
+                        ("none", None) => {}
+                        ("start", Some(s)) => {
+                            let name = format!("minecraft:{}", reg.defs[s.structure].id);
+                            if &name != id {
+                                bad += 1;
+                                eprintln!("chunk {cx} {cz}: {name}, vanilla {id}");
+                                continue;
+                            }
+                            let want = decode(nbt.as_deref().unwrap());
+                            let got = s.tag();
+                            if let Some(d) = diff(&Tag::Compound(want), &Tag::Compound(got), "") {
+                                bad += 1;
+                                eprintln!("chunk {cx} {cz} {id}: {d}");
+                            }
+                        }
+                        (k, s) => {
+                            bad += 1;
+                            eprintln!("chunk {cx} {cz}: vanilla {k} {id}, ours {:?}", s.map(|s| reg.defs[s.structure].id.clone()));
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!("checked {checked} starts; not ported yet: {missing:?}");
+        assert_eq!(bad, 0);
+    }
+
+    fn decode(b64: &str) -> Compound {
+        use base64::Engine;
+        let bytes = base64::engine::general_purpose::STANDARD.decode(b64).unwrap();
+        crate::nbt::read_root(&bytes).unwrap()
+    }
+
+    /// The first difference between two tags (compound keys compared as sets).
+    pub fn diff(a: &Tag, b: &Tag, path: &str) -> Option<String> {
+        match (a, b) {
+            (Tag::Compound(x), Tag::Compound(y)) => {
+                for (k, v) in &x.0 {
+                    match y.get(k) {
+                        Some(w) => {
+                            if let Some(d) = diff(v, w, &format!("{path}.{k}")) {
+                                return Some(d);
+                            }
+                        }
+                        None => return Some(format!("{path}.{k} missing (vanilla {v:?})")),
+                    }
+                }
+                for (k, v) in &y.0 {
+                    if x.get(k).is_none() {
+                        return Some(format!("{path}.{k} extra ({v:?})"));
+                    }
+                }
+                None
+            }
+            (Tag::List(_, x), Tag::List(_, y)) => {
+                if x.len() != y.len() {
+                    return Some(format!("{path}: {} entries, vanilla {}", y.len(), x.len()));
+                }
+                x.iter().zip(y).enumerate().find_map(|(i, (v, w))| diff(v, w, &format!("{path}[{i}]")))
+            }
+            _ if a == b => None,
+            _ => Some(format!("{path}: ours {b:?}, vanilla {a:?}")),
+        }
+    }
+}

@@ -314,6 +314,7 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
         loaded: HashSet::new(),
         chunks_rx: game.world.chunks_ready(),
         entities: HashMap::new(),
+        mobs: HashSet::new(),
         sneaking: false,
         dead: false,
         absorption: 0.0,
@@ -329,7 +330,7 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
 }
 
 /// Damage type registry ids (the order the client received in configuration).
-fn damage_type_id(kind: DamageKind) -> i32 {
+pub(super) fn damage_type_id(kind: DamageKind) -> i32 {
     use std::sync::OnceLock;
     static IDS: OnceLock<Vec<i32>> = OnceLock::new();
     let ids = IDS.get_or_init(|| {
@@ -367,6 +368,8 @@ struct Play {
     chunks_rx: Option<tokio::sync::broadcast::Receiver<ChunkPos>>,
     /// Entities this client knows about: entity id -> uuid.
     entities: HashMap<i32, Uuid>,
+    /// Mobs this client was shown.
+    mobs: HashSet<i32>,
     sneaking: bool,
     dead: bool,
     /// Absorption hearts the client was last told about.
@@ -1555,6 +1558,55 @@ impl Play {
                 });
             }
             Event::Time(t) => self.send_time(t),
+            Event::MobsShown(list) => {
+                for m in list {
+                    if !self.mobs.insert(m.id) {
+                        continue;
+                    }
+                    self.c.send(cb::ADD_ENTITY, |b| super::mobs::add_entity(b, m));
+                    for (pid, body) in super::mobs::pairing(m) {
+                        self.c.send(pid, |b| b.extend_from_slice(&body));
+                    }
+                }
+            }
+            Event::MobsHidden(list) => {
+                let gone: Vec<i32> = list.iter().copied().filter(|id| self.mobs.remove(id)).collect();
+                if !gone.is_empty() {
+                    self.c.send(cb::REMOVE_ENTITIES, |b| {
+                        b.var(gone.len() as i32);
+                        for id in &gone {
+                            b.var(*id);
+                        }
+                    });
+                }
+            }
+            Event::MobUpdates(list) => {
+                for u in list {
+                    if !self.mobs.contains(&u.id()) {
+                        continue;
+                    }
+                    if let Some((pid, body)) = super::mobs::update(u) {
+                        self.c.send(pid, |b| b.extend_from_slice(&body));
+                    }
+                }
+            }
+            Event::MobSound { java, pos, volume, pitch, source, .. } => {
+                if !java.is_empty() {
+                    let (pos, volume, pitch, source) = (*pos, *volume, *pitch, *source);
+                    self.c.send(cb::SOUND, |b| {
+                        b.var(0); // direct sound event: identifier, no fixed range
+                        b.str(&format!("minecraft:{java}"));
+                        b.bool(false);
+                        b.var(source as i32);
+                        b.i32_be((pos[0] * 8.0) as i32);
+                        b.i32_be((pos[1] * 8.0) as i32);
+                        b.i32_be((pos[2] * 8.0) as i32);
+                        b.f32_be(volume);
+                        b.f32_be(pitch);
+                        b.i64_be(fastrand::i64(..));
+                    });
+                }
+            }
             Event::Weather(w) => {
                 if let Some(started) = w.started {
                     self.game_event(if started { 1 } else { 2 }, 0.0);

@@ -293,10 +293,28 @@ pub trait Behavior: Sync + Send {
 pub struct Generic;
 impl Behavior for Generic {}
 
+/// Animals until their own types land: the goals every vanilla animal shares
+/// (float, panic, stroll avoiding water, look at players, look around).
+pub struct BasicAnimal;
+impl Behavior for BasicAnimal {
+    fn goals(&self, m: &mut Mob) {
+        use crate::game::mob::goals::basic::*;
+        let float = Float::new(m);
+        m.ai.goals.add(0, float);
+        m.ai.goals.add(1, Panic::new(1.25));
+        m.ai.goals.add(6, RandomStroll::avoiding_water(1.0));
+        m.ai.goals.add(7, LookAtPlayer::new(LookTarget::Player, 6.0));
+        m.ai.goals.add(8, RandomLookAround::new());
+    }
+}
+
 static GENERIC: Generic = Generic;
+static BASIC_ANIMAL: BasicAnimal = BasicAnimal;
 
 /// The behaviour of a type.
 pub fn behavior(ty: u16) -> &'static dyn Behavior {
-    let _ = ty;
+    if super::types::get(ty).is_a(super::types_gen::base::ANIMAL) {
+        return &BASIC_ANIMAL;
+    }
     &GENERIC
 }

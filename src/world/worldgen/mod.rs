@@ -14,6 +14,7 @@ pub mod rand;
 pub mod router;
 pub mod sampler;
 pub mod spline;
+pub mod structure;
 pub mod terrain;
 pub mod upscale;
 pub mod volume;
