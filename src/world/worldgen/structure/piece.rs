@@ -264,7 +264,7 @@ impl PieceBase {
     /// `getBlock`: air outside the chunk's box.
     pub fn get(&self, w: &Region, x: i32, y: i32, z: i32, chunk_bb: &BoundingBox) -> u16 {
         let p = self.world_pos(x, y, z);
-        if chunk_bb.is_inside(p) { w.get(p) } else { blocks().air }
+        if chunk_bb.is_inside(p) { w.get(p) } else { blocks().s_air }
     }
 
     /// `isInterior`: below the ocean-floor heightmap.
@@ -274,7 +274,7 @@ impl PieceBase {
     }
 
     pub fn air_box(&self, w: &mut Region, chunk_bb: &BoundingBox, x0: i32, y0: i32, z0: i32, x1: i32, y1: i32, z1: i32) {
-        let air = blocks().air;
+        let air = blocks().s_air;
         for y in y0..=y1 {
             for x in x0..=x1 {
                 for z in z0..=z1 {
@@ -463,3 +463,4 @@ pub fn create_chest(w: &mut Region, chunk_bb: &BoundingBox, r: &mut Random, p: P
     }
     true
 }
+

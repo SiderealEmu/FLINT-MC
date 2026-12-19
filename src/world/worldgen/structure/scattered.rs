@@ -143,7 +143,6 @@ impl Piece for DesertPyramid {
 
             for x in 0..width {
                 for z in 0..depth {
-                    let mut start_y = -5;
                     b.fill_column_down(w, bs!("sandstone"), x, -5, z, cbb);
                 }
             }
@@ -323,7 +322,6 @@ impl Piece for DesertPyramid {
 
             self.add_cellar(w, cbb);
         }
-        self.add_cellar(w, cbb);
     }
 }
 

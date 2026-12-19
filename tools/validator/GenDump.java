@@ -12,6 +12,9 @@
 //           aquifers, ore veins, carvers) for a few chunks: GenDump terrain seed out preset cx,cz...
 //   features blocks of the 3x3 chunks around each center after decorating the 5x5 around it
 //           (no structures): GenDump features seed out preset cx,cz...
+//   structures the same with structures: starts, references, terrain shaped by structures
+//           (beardifier), structure pieces placed during decoration. "beard cx cz" marks
+//           chunks of the 7x7 whose terrain a structure shaped. GenDump structures seed out preset cx,cz...
 //
 // Each output line is "<label> <hex float bits or decimal>", easy to parse from Rust.
 
@@ -67,6 +70,7 @@ public class GenDump {
             case "biomes" -> biomes(Validate.fullRegistries());
             case "terrain" -> terrain(Validate.fullRegistries(), seed, args[3], Arrays.copyOfRange(args, 4, args.length));
             case "features" -> features(Validate.fullRegistries(), seed, args[3], Arrays.copyOfRange(args, 4, args.length));
+            case "structures" -> structures(Validate.fullRegistries(), seed, args[3], Arrays.copyOfRange(args, 4, args.length));
             case "heights" -> heights(Validate.fullRegistries(), seed, args[3], Arrays.copyOfRange(args, 4, args.length));
             case "transforms" -> transforms(args[3]);
             case "rings" -> rings(Validate.fullRegistries(), seed, args[3]);
@@ -182,6 +186,8 @@ public class GenDump {
         final java.lang.reflect.Method createNoiseChunk, carvingMask;
         final Map<Long, net.minecraft.world.level.chunk.ProtoChunk> noiseChunks = new HashMap<>();
         final Map<Long, net.minecraft.world.level.chunk.ProtoChunk> built = new HashMap<>();
+        // Set by the structures mode: the beardifier for a chunk's terrain (null: none).
+        java.util.function.Function<net.minecraft.world.level.chunk.ProtoChunk, net.minecraft.util.context.ContextMap> samplerFields;
 
         Terrain(RegistryAccess ra, long seed, String preset) throws Exception {
             this.ra = ra;
@@ -240,7 +246,8 @@ public class GenDump {
             var possible = chunk.collectBiomesInPalette(new HashSet<>());
             var ns = settings.noiseSettings().clampToHeightAccessor(height);
             DensityVolume volume = new DensityVolume(16, ns.height(), 16, cx * 16, ns.minY(), cz * 16);
-            try (NoiseChunk noiseChunk = (NoiseChunk) createNoiseChunk.invoke(gen, rs, volume, net.minecraft.util.context.ContextMap.EMPTY)) {
+            var fields = samplerFields == null ? net.minecraft.util.context.ContextMap.EMPTY : samplerFields.apply(chunk);
+            try (NoiseChunk noiseChunk = (NoiseChunk) createNoiseChunk.invoke(gen, rs, volume, fields)) {
                 var climate = settings.noiseRouter().createClimateSampler(noiseChunk.cachingSamplers());
                 var biomeResolver = source.createResolver(climate);
                 var mask = carvingMask.invoke(gen, chunk, blender, rs, null, biomeResolver, height, rs.verticalAnchors());
@@ -394,10 +401,164 @@ public class GenDump {
                 ch.setNoiseBiomeChunk(null);
                 var level = Region.create(t, dimType, seed, ch);
                 var sm = new net.minecraft.world.level.StructureManager(level, options, null);
-                t.gen.applyBiomeDecoration(level, ch, sm);
+                String[] rng = System.getenv("GENDUMP_RNG") == null ? null : System.getenv("GENDUMP_RNG").split(",");
+                if (rng != null && Integer.parseInt(rng[1]) == cx + dx && Integer.parseInt(rng[2]) == cz + dz) decorateTraced(t, level, ch, rng[0]);
+                else t.gen.applyBiomeDecoration(level, ch, sm);
                 ch.setPersistedStatus(net.minecraft.world.level.chunk.status.ChunkStatus.FEATURES);
             }
             for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) dumpChunk(t.chunk(cx + dx, cz + dz), t.height);
+        }
+    }
+
+    // Like features, with structures: starts for every chunk within 11 of the center (the 7x7
+    // terrain chunks read references, which read starts 8 chunks away), references, terrain
+    // with the beardifier, then decoration with structure pieces.
+    static void structures(RegistryAccess ra, long seed, String preset, String[] chunkArgs) throws Exception {
+        Region.noEntities = System.getenv("GENDUMP_NO_ENTITIES") != null;
+        Terrain t = new Terrain(ra, seed, preset);
+        var dimKey = preset.equals("nether") ? net.minecraft.world.level.dimension.BuiltinDimensionTypes.NETHER
+            : preset.equals("end") ? net.minecraft.world.level.dimension.BuiltinDimensionTypes.END
+            : net.minecraft.world.level.dimension.BuiltinDimensionTypes.OVERWORLD;
+        var dimType = ra.lookupOrThrow(Registries.DIMENSION_TYPE).getOrThrow(dimKey).value();
+        var dim = preset.equals("nether") ? net.minecraft.world.level.Level.NETHER : preset.equals("end") ? net.minecraft.world.level.Level.END : net.minecraft.world.level.Level.OVERWORLD;
+        var heights = java.util.EnumSet.of(Heightmap.Types.MOTION_BLOCKING, Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, Heightmap.Types.OCEAN_FLOOR, Heightmap.Types.WORLD_SURFACE);
+        var options = new WorldOptions(seed, true, false);
+        var state = t.gen.createState(ra.lookupOrThrow(Registries.STRUCTURE_SET), t.rs, seed);
+        state.ensureStructuresGenerated();
+        var tmp = java.nio.file.Files.createTempDirectory("gendump");
+        var access = net.minecraft.world.level.storage.LevelStorageSource.createDefault(tmp).createAccess("gd");
+        var templates = new net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager(Validate.RM, access, net.minecraft.util.datafix.DataFixers.getDataFixer(), ra.lookupOrThrow(Registries.BLOCK));
+        var plain = new net.minecraft.world.level.StructureManager(null, options, null);
+        Set<Long> started = new HashSet<>();
+        Set<Long> referenced = new HashSet<>();
+        java.util.function.BiConsumer<Integer, Integer> ensureStarts = (x, z) -> {
+            if (!started.add(net.minecraft.world.level.ChunkPos.pack(x, z))) return;
+            var pc = t.noiseBiomes(x, z);
+            t.gen.createStructures(ra, state, plain, pc, templates, dim).join();
+        };
+        java.util.function.BiConsumer<Integer, Integer> ensureRefs = (x, z) -> {
+            if (!referenced.add(net.minecraft.world.level.ChunkPos.pack(x, z))) return;
+            for (int sx = x - 8; sx <= x + 8; sx++) for (int sz = z - 8; sz <= z + 8; sz++) ensureStarts.accept(sx, sz);
+            var target = t.noiseBiomes(x, z);
+            for (int sx = x - 8; sx <= x + 8; sx++) for (int sz = z - 8; sz <= z + 8; sz++) {
+                long key = net.minecraft.world.level.ChunkPos.pack(sx, sz);
+                for (var start : t.noiseBiomes(sx, sz).getAllStarts().values())
+                    if (start.getBoundingBox().intersects(x * 16, z * 16, x * 16 + 15, z * 16 + 15)) target.addReferenceForStructure(start.getStructure(), key);
+            }
+        };
+        Set<Long> beards = new HashSet<>();
+        t.samplerFields = pc -> {
+            int x = pc.getPos().x(), z = pc.getPos().z();
+            ensureRefs.accept(x, z);
+            var level = Region.create(t, dimType, seed, pc);
+            var sm = new net.minecraft.world.level.StructureManager(level, options, null);
+            var beard = net.minecraft.world.level.levelgen.Beardifier.forStructuresInChunk(sm, pc.getPos());
+            if (beard != net.minecraft.world.level.levelgen.Beardifier.EMPTY) beards.add(net.minecraft.world.level.ChunkPos.pack(x, z));
+            return net.minecraft.util.context.ContextMap.builder().set(net.minecraft.world.level.levelgen.Beardifier.CONTEXT_KEY, beard).build();
+        };
+        for (String c : chunkArgs) {
+            String[] xz = c.split(",");
+            int cx = Integer.parseInt(xz[0]), cz = Integer.parseInt(xz[1]);
+            for (int dz = -3; dz <= 3; dz++) for (int dx = -3; dx <= 3; dx++) {
+                ensureRefs.accept(cx + dx, cz + dz);
+                var ch = t.chunk(cx + dx, cz + dz);
+                if (ch.getPersistedStatus() == net.minecraft.world.level.chunk.status.ChunkStatus.BIOMES) {
+                    Heightmap.primeHeightmaps(ch, heights);
+                    Heightmap.copyHeightmap(ch, Heightmap.Types.WORLD_SURFACE, Heightmap.Types.WORLD_SURFACE_WG);
+                    Heightmap.copyHeightmap(ch, Heightmap.Types.OCEAN_FLOOR, Heightmap.Types.OCEAN_FLOOR_WG);
+                    ch.setPersistedStatus(net.minecraft.world.level.chunk.status.ChunkStatus.TERRAIN);
+                }
+            }
+            // noise biomes of the 7x7 (exact climate ties: vanilla's pick depends on its thread)
+            for (int dz = -3; dz <= 3; dz++) for (int dx = -3; dx <= 3; dx++)
+                if (t.noiseBiomes(cx + dx, cz + dz).getNoiseBiomeChunk() != null) out.println(t.noiseLine(cx + dx, cz + dz));
+            for (int dz = -2; dz <= 2; dz++) for (int dx = -2; dx <= 2; dx++) {
+                var ch = t.chunk(cx + dx, cz + dz);
+                if (ch.getPersistedStatus() != net.minecraft.world.level.chunk.status.ChunkStatus.TERRAIN) continue;
+                ch.setNoiseBiomeChunk(null);
+                var level = Region.create(t, dimType, seed, ch);
+                var sm = new net.minecraft.world.level.StructureManager(level, options, null);
+                String[] rng = System.getenv("GENDUMP_RNG") == null ? null : System.getenv("GENDUMP_RNG").split(",");
+                if (rng != null && Integer.parseInt(rng[1]) == cx + dx && Integer.parseInt(rng[2]) == cz + dz) decorateTraced(t, level, ch, rng[0], sm);
+                else t.gen.applyBiomeDecoration(level, ch, sm);
+                ch.setPersistedStatus(net.minecraft.world.level.chunk.status.ChunkStatus.FEATURES);
+            }
+            for (int dz = -3; dz <= 3; dz++) for (int dx = -3; dx <= 3; dx++)
+                if (beards.contains(net.minecraft.world.level.ChunkPos.pack(cx + dx, cz + dz))) out.println("beard " + (cx + dx) + " " + (cz + dz));
+            var structures = ra.lookupOrThrow(Registries.STRUCTURE);
+            for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
+                var ch = t.chunk(cx + dx, cz + dz);
+                dumpChunk(ch, t.height);
+                // references in iteration order: "refs cx cz structure sx,sz ..."
+                for (var e : ch.getAllReferences().entrySet()) {
+                    StringBuilder rb = new StringBuilder("refs " + (cx + dx) + " " + (cz + dz) + " " + structures.getKey(e.getKey()));
+                    for (long k : e.getValue()) rb.append(' ').append(net.minecraft.world.level.ChunkPos.unpack(k).x()).append(',').append(net.minecraft.world.level.ChunkPos.unpack(k).z());
+                    out.println(rb);
+                }
+            }
+        }
+    }
+
+    // A WorldgenRandom that prints every bit draw while on.
+    static class LoggingRandom extends WorldgenRandom {
+        boolean on;
+        LoggingRandom(RandomSource r) { super(r); }
+        @Override public int next(int bits) { int v = super.next(bits); if (on) System.err.println("RNG " + bits + " " + v); return v; }
+    }
+
+    // applyBiomeDecoration's feature loop (structures off) with a LoggingRandom that is on
+    // while the named placed feature places.
+    @SuppressWarnings("unchecked")
+    static void decorateTraced(Terrain t, net.minecraft.world.level.WorldGenLevel level, net.minecraft.world.level.chunk.ChunkAccess chunk, String name) throws Exception {
+        decorateTraced(t, level, chunk, name, null);
+    }
+
+    static void decorateTraced(Terrain t, net.minecraft.world.level.WorldGenLevel level, net.minecraft.world.level.chunk.ChunkAccess chunk, String name,
+            net.minecraft.world.level.StructureManager sm) throws Exception {
+        var g = t.gen;
+        var fps = net.minecraft.world.level.chunk.ChunkGenerator.class.getDeclaredField("featuresPerStep"); fps.setAccessible(true);
+        var gsg = net.minecraft.world.level.chunk.ChunkGenerator.class.getDeclaredField("generationSettingsGetter"); gsg.setAccessible(true);
+        var featureList = ((java.util.function.Supplier<List<net.minecraft.world.level.biome.FeatureSorter.StepFeatureData>>) fps.get(g)).get();
+        var settings = (java.util.function.Function<Holder<net.minecraft.world.level.biome.Biome>, net.minecraft.world.level.biome.BiomeGenerationSettings>) gsg.get(g);
+        var center = chunk.getPos();
+        var origin = net.minecraft.core.SectionPos.of(center, level.getMinSectionY()).origin();
+        var random = new LoggingRandom(new XoroshiroRandomSource(0L));
+        long decorationSeed = random.setDecorationSeed(level.getSeed(), origin.getX(), origin.getZ());
+        Set<Holder<net.minecraft.world.level.biome.Biome>> possible = new it.unimi.dsi.fastutil.objects.ObjectArraySet<>();
+        for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) level.getChunk(center.x() + dx, center.z() + dz).collectBiomesInPalette(possible);
+        possible.retainAll(g.getBiomeSource().possibleBiomes());
+        var placer = new net.minecraft.world.level.levelgen.placement.FeaturePlacer(level, g);
+        var reg = level.registryAccess().lookupOrThrow(Registries.PLACED_FEATURE);
+        var structuresRegistry = level.registryAccess().lookupOrThrow(Registries.STRUCTURE);
+        Map<Integer, List<net.minecraft.world.level.levelgen.structure.Structure>> byStep = structuresRegistry.stream()
+            .collect(java.util.stream.Collectors.groupingBy(st -> st.step().ordinal()));
+        var wa = new net.minecraft.world.level.levelgen.structure.BoundingBox(center.getMinBlockX(), level.getMinY() + 1, center.getMinBlockZ(), center.getMinBlockX() + 15, level.getMaxY(), center.getMinBlockZ() + 15);
+        for (int step = 0; step < Math.max(11, featureList.size()); step++) {
+            if (sm != null) {
+                int index = 0;
+                for (var st : byStep.getOrDefault(step, List.of())) {
+                    random.setFeatureSeed(decorationSeed, index, step);
+                    random.on = structuresRegistry.getKey(st).getPath().equals(name);
+                    for (var start : sm.startsForStructure(center.x(), center.z(), st)) start.placeInChunk(level, sm, g, random, wa, center);
+                    random.on = false;
+                    index++;
+                }
+            }
+            if (step >= featureList.size()) continue;
+            it.unimi.dsi.fastutil.ints.IntSet set = new it.unimi.dsi.fastutil.ints.IntArraySet();
+            for (var b : possible) {
+                var fs = settings.apply(b).features();
+                if (step < fs.size()) { var sfd = featureList.get(step); for (var h : fs.get(step)) set.add(sfd.indexMapping().applyAsInt(h.value())); }
+            }
+            int[] idx = set.toIntArray(); Arrays.sort(idx);
+            var sfd = featureList.get(step);
+            for (int i : idx) {
+                var f = sfd.features().get(i);
+                random.setFeatureSeed(decorationSeed, i, step);
+                random.on = reg.getKey(f).getPath().equals(name);
+                placer.placeWithBiomeCheck(f, random, origin);
+                random.on = false;
+            }
         }
     }
 
@@ -449,10 +610,19 @@ public class GenDump {
             int c = a == null ? 0 : a.length;
             switch (n) {
                 case "getChunk":
+                    // structure starts and references are read up to 8 chunks away
+                    if ((c == 4 || c == 3) && (a[2] == net.minecraft.world.level.chunk.status.ChunkStatus.STRUCTURE_STARTS
+                        || a[2] == net.minecraft.world.level.chunk.status.ChunkStatus.STRUCTURE_REFERENCES)) return t.noiseBiomes((Integer) a[0], (Integer) a[1]);
                     if (c == 4 || (c == 2 && a[0] instanceof Integer)) return chunk((Integer) a[0], (Integer) a[1]);
                     break;
                 case "hasChunk": return Math.max(Math.abs((Integer) a[0] - ccx), Math.abs((Integer) a[1] - ccz)) <= 1;
-                case "getBlockState": { var p = (net.minecraft.core.BlockPos) a[0]; return chunk(p.getX() >> 4, p.getZ() >> 4).getBlockState(p); }
+                case "getBlockState": {
+                    var p = (net.minecraft.core.BlockPos) a[0];
+                    var st = chunk(p.getX() >> 4, p.getZ() >> 4).getBlockState(p);
+                    if (READS != null && generating.endsWith(READS[0] + "]") && ccx == Integer.parseInt(READS[1]) && ccz == Integer.parseInt(READS[2]))
+                        System.err.println("READ " + p.getX() + " " + p.getY() + " " + p.getZ());
+                    return st;
+                }
                 case "getFluidState": { var p = (net.minecraft.core.BlockPos) a[0]; return chunk(p.getX() >> 4, p.getZ() >> 4).getFluidState(p); }
                 case "getNearestPlayer": if (c == 5) return null; break;
                 case "getSkyDarken": return 0;
@@ -470,6 +640,14 @@ public class GenDump {
                 case "addFreshEntity": return true;
                 case "removeBlock": return self.setBlock((net.minecraft.core.BlockPos) a[0], net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3);
                 case "getWorldBorder": return new net.minecraft.world.level.border.WorldBorder();
+                case "getCurrentDifficultyAt": return new net.minecraft.world.DifficultyInstance(net.minecraft.world.Difficulty.NORMAL, 0L, 0L, 1.0F);
+                case "getLevelData": return java.lang.reflect.Proxy.newProxyInstance(GenDump.class.getClassLoader(),
+                    new Class<?>[]{net.minecraft.world.level.storage.LevelData.class}, (pp, mm, aa) -> switch (mm.getName()) {
+                        case "getDifficulty" -> net.minecraft.world.Difficulty.NORMAL;
+                        case "isHardcore" -> false;
+                        case "getGameTime", "getDayTime" -> 0L;
+                        default -> mm.isDefault() ? java.lang.reflect.InvocationHandler.invokeDefault(pp, mm, aa) : null;
+                    });
                 case "isClientSide": return false;
                 case "registryAccess": return t.ra;
                 case "enabledFeatures": return net.minecraft.world.flag.FeatureFlags.VANILLA_SET;
@@ -486,7 +664,8 @@ public class GenDump {
                     break;
                 case "getMinY": if (c == 0) return dim.minY(); break;
                 case "anyHeightMatches": return anyHeight((Heightmap.Types) a[0], (Integer) a[1], (Integer) a[2], (Integer) a[3], (Integer) a[4], (Integer) a[5], (Integer) a[6]);
-                case "playSound": case "addParticle": case "levelEvent": case "gameEvent": case "setCurrentlyGenerating": return null;
+                case "setCurrentlyGenerating": generating = a[0] == null ? "" : String.valueOf(((java.util.function.Supplier<?>) a[0]).get()); return null;
+                case "playSound": case "addParticle": case "levelEvent": case "gameEvent": return null;
                 case "dimensionType": return dim;
                 case "isStateAtPosition": return ((java.util.function.Predicate<Object>) a[1]).test(self.getBlockState((net.minecraft.core.BlockPos) a[0]));
                 case "isFluidAtPosition": return ((java.util.function.Predicate<Object>) a[1]).test(self.getFluidState((net.minecraft.core.BlockPos) a[0]));
@@ -529,13 +708,33 @@ public class GenDump {
             f = net.minecraft.server.MinecraftServer.class.getDeclaredField("structureTemplateManager"); f.setAccessible(true); f.set(server, stm);
             // world data that only answers enabledFeatures() (entity creation: end crystals)
             var wd = java.lang.reflect.Proxy.newProxyInstance(GenDump.class.getClassLoader(), new Class<?>[]{net.minecraft.world.level.storage.WorldData.class},
-                (p, m, a) -> m.getName().equals("enabledFeatures") ? net.minecraft.world.flag.FeatureFlags.REGISTRY.allFlags() : null);
+                (p, m, a) -> m.getName().equals("enabledFeatures") ? (noEntities ? net.minecraft.world.flag.FeatureFlagSet.of() : net.minecraft.world.flag.FeatureFlags.REGISTRY.allFlags()) : null);
             f = net.minecraft.server.MinecraftServer.class.getDeclaredField("worldData"); f.setAccessible(true); f.set(server, wd);
             f = net.minecraft.server.level.ServerLevel.class.getDeclaredField("server"); f.setAccessible(true); f.set(sl, server);
+            // what entity constructors read from their level (structure mobs, minecarts)
+            u.putObject(sl, u.objectFieldOffset(net.minecraft.world.level.Level.class.getDeclaredField("registryAccess")), t.ra);
+            u.putObject(sl, u.objectFieldOffset(net.minecraft.world.level.Level.class.getDeclaredField("damageSources")), new net.minecraft.world.damagesource.DamageSources(t.ra));
+            u.putObject(sl, u.objectFieldOffset(net.minecraft.world.level.Level.class.getDeclaredField("random")), RandomSource.create(0));
+            u.putObject(sl, u.objectFieldOffset(net.minecraft.server.level.ServerLevel.class.getDeclaredField("structureManager")),
+                new net.minecraft.world.level.StructureManager(self, new WorldOptions(seed, true, false), null));
+            // Normal difficulty: structure mobs are created as on a real server.
+            var ld = net.minecraft.world.level.Level.class.getDeclaredField("levelData");
+            u.putObject(sl, u.objectFieldOffset(ld), java.lang.reflect.Proxy.newProxyInstance(GenDump.class.getClassLoader(),
+                new Class<?>[]{net.minecraft.world.level.storage.WritableLevelData.class}, (pp, mm, aa) -> switch (mm.getName()) {
+                    case "getDifficulty" -> net.minecraft.world.Difficulty.NORMAL;
+                    case "isHardcore" -> false;
+                    case "getGameTime", "getDayTime" -> 0L;
+                    default -> mm.isDefault() ? java.lang.reflect.InvocationHandler.invokeDefault(pp, mm, aa) : null;
+                }));
             fake = sl;
             return sl;
         }
         Object fake;
+        String generating = "";
+        // GENDUMP_READS=feature,cx,cz prints every block read while that feature decorates that chunk
+        static final String[] READS = System.getenv("GENDUMP_READS") == null ? null : System.getenv("GENDUMP_READS").split(",");
+        // GENDUMP_NO_ENTITIES: no entity can be created
+        static boolean noEntities;
 
         Object blockEntity(net.minecraft.core.BlockPos pos) {
             var chunk = chunk(pos.getX() >> 4, pos.getZ() >> 4);

@@ -647,6 +647,8 @@ impl<'a> Region<'a> {
 
     #[inline]
     pub fn get(&self, p: P) -> u16 {
+        #[cfg(test)]
+        trace_read(self.cx, self.cz, p);
         self.chunk(p.x, p.z).block(p.x & 15, p.y, p.z & 15)
     }
     #[inline]
@@ -795,6 +797,29 @@ impl<'a> Region<'a> {
 
 /// Debugging aid for tests: FLINT_TRACE=x0,y0,z0,x1,y1,z1 prints every write in that box.
 #[cfg(test)]
+thread_local! {
+    /// What is placing blocks now (feature or structure), for FLINT_TRACE.
+    pub static TRACE_WHAT: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+/// FLINT_READS=feature,cx,cz prints every block read while that feature decorates that chunk.
+#[cfg(test)]
+fn trace_read(cx: i32, cz: i32, p: P) {
+    static R: OnceLock<Option<(String, i32, i32)>> = OnceLock::new();
+    let r = R.get_or_init(|| {
+        std::env::var("FLINT_READS").ok().map(|v| {
+            let parts: Vec<&str> = v.split(',').collect();
+            (parts[0].to_string(), parts[1].parse().unwrap(), parts[2].parse().unwrap())
+        })
+    });
+    if let Some((what, x, z)) = r {
+        if (cx, cz) == (*x, *z) && TRACE_WHAT.with(|w| w.borrow().starts_with(what.as_str())) {
+            eprintln!("READ {} {} {}", p.x, p.y, p.z);
+        }
+    }
+}
+
+#[cfg(test)]
 fn trace_set(cx: i32, cz: i32, p: P, s: u16, flags: u32) {
     static B: OnceLock<Option<Vec<i32>>> = OnceLock::new();
     let b = B.get_or_init(|| std::env::var("FLINT_TRACE").ok().map(|v| v.split(',').map(|x| x.parse().unwrap()).collect()));
@@ -802,7 +827,8 @@ fn trace_set(cx: i32, cz: i32, p: P, s: u16, flags: u32) {
         if p.x >= b[0] && p.x <= b[3] && p.y >= b[1] && p.y <= b[4] && p.z >= b[2] && p.z <= b[5] {
             let r = registry();
             let props: Vec<String> = r.props(s).map(|(k, v)| format!("{k}={v}")).collect();
-            eprintln!("TRACE {cx},{cz} {} {} {} {}[{}] f{flags}", p.x, p.y, p.z, r.block_of(s).name, props.join(","));
+            let what = TRACE_WHAT.with(|w| w.borrow().clone());
+            eprintln!("TRACE {cx},{cz} {} {} {} {}[{}] f{flags} {what}", p.x, p.y, p.z, r.block_of(s).name, props.join(","));
         }
     }
 }
