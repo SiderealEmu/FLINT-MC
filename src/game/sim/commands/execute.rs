@@ -34,8 +34,11 @@ impl Sim {
     /// Apply one non-final stage to a source: an alias passes it through; an `execute` part
     /// turns it into zero or more sources.
     pub(super) fn modify(&mut self, tree: &Tree, st: &Stage, src: Source) -> CResult<Vec<Source>> {
-        if st.command(tree) != "execute" {
-            return Ok(vec![src]);
+        match st.command(tree) {
+            "execute" => {}
+            // `return run ...`: the rest of the chain hands its result to the function.
+            "return" => return Ok(vec![Source { returning: true, ..src }]),
+            _ => return Ok(vec![src]),
         }
         let a = Args { st, tree };
         let p = exec_path(&a);
@@ -198,6 +201,7 @@ impl Sim {
                 Ok(count)
             }
             "entity" => Ok(self.arg_entities_opt(a, "entities", src)?.len() as i32),
+            "function" => self.function_condition(a, src),
             "loaded" => {
                 let pos = self.arg_block_pos(a, "pos", src)?;
                 Ok(self.world.is_loaded(ChunkPos::of_block(pos[0], pos[2])) as i32)
@@ -249,7 +253,6 @@ impl Sim {
                 Ok(stacks.iter().filter(|s| entity::item_matches(pred, s)).map(|s| s.count as i32).sum())
             }
             "predicate" => Ok(0),
-            "function" => Err(CmdError::new(Text::plain("execute if function is not available on Flint yet"))),
             "stopwatch" => Ok(0),
             _ => Err(CmdError::key("command.unknown.argument")),
         }

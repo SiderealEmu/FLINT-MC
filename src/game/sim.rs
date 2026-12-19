@@ -989,6 +989,8 @@ impl Sim {
         // Vanilla `MinecraftServer.tickChildren`: clocks and the time sync, then the
         // overworld's weather, before the level tick (which moves the game time on).
         self.tick_time();
+        // Vanilla `ServerFunctionManager.tick`: `#minecraft:load` after a reload, `#minecraft:tick`.
+        self.tick_functions();
         // Vanilla `ServerLevel.tick`: scheduled block and fluid ticks, then block events.
         self.tick_level();
         let ids: Vec<i32> = self.players.keys().copied().collect();

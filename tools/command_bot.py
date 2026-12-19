@@ -98,9 +98,41 @@ class Bot(javabot.Client):
     def got(self, pid):
         return [d for p, d in self.pk if p == pid]
 
+# A test data pack (a folder) and a zipped one, for the function checks.
+PACK = {
+    'pack.mcmeta': json.dumps({'pack': {'description': 'Flint test pack', 'min_format': 129, 'max_format': 129}}),
+    'data/minecraft/tags/function/load.json': json.dumps({'values': ['flinttest:load']}),
+    'data/minecraft/tags/function/tick.json': json.dumps({'values': ['flinttest:tick']}),
+    'data/flinttest/function/load.mcfunction': 'scoreboard objectives add fn dummy\nscoreboard players set #loaded fn 1\n',
+    'data/flinttest/function/tick.mcfunction': 'scoreboard players add #ticks fn 1\n',
+    'data/flinttest/function/ret.mcfunction': '# returns early\nreturn 42\nscoreboard players set #unreachable fn 1\n',
+    'data/flinttest/function/macro.mcfunction': '$scoreboard players set $(who) fn $(n)\n',
+    'data/flinttest/function/rec.mcfunction': 'scoreboard players add #depth fn 1\nexecute if score #depth fn matches ..9999 run function flinttest:rec\n',
+    'data/flinttest/function/cond.mcfunction': 'return 1\n',
+    'data/flinttest/function/retrun.mcfunction': 'return run scoreboard players get #loaded fn\n',
+    'data/flinttest/function/sched.mcfunction': 'scoreboard players set #sched fn 7\n',
+}
+ZPACK = {
+    'pack.mcmeta': json.dumps({'pack': {'description': 'zipped', 'min_format': 129, 'max_format': 129}}),
+    'data/ziptest/function/hello.mcfunction': 'scoreboard players set #zip fn 3\n',
+}
+
+def write_packs(world):
+    import zipfile
+    for name, body in PACK.items():
+        path = os.path.join(world, 'datapacks', 'flinttest', name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        open(path, 'w').write(body)
+    with zipfile.ZipFile(os.path.join(world, 'datapacks', 'ziptest.zip'), 'w', zipfile.ZIP_DEFLATED) as z:
+        for name, body in ZPACK.items():
+            z.writestr(name, body)
+
 def main():
     if sys.argv[1] == 'ops':
         print(json.dumps([{'uuid': offline_uuid('CmdOp'), 'name': 'CmdOp', 'level': 4, 'bypassesPlayerLimit': False}], indent=2))
+        return
+    if sys.argv[1] == 'pack':
+        write_packs(sys.argv[2])
         return
     host, port, out = sys.argv[1], int(sys.argv[2]), sys.argv[3]
     javabot.setup(host, port, out, {})
@@ -211,6 +243,47 @@ def main():
     op.run('kill CmdOp')
     op.send(12, vi(0)); op.pump(1.0)
     expect(op.pos and abs(op.pos[0] - 5.5) < 0.01 and abs(op.pos[2] - 5.5) < 0.01, f'respawns at the spawn point ({op.pos})')
+
+    # Functions and data packs (the server's world has the packs from `command_bot.py pack`).
+    r = op.run('scoreboard players get #loaded fn')
+    expect('#loaded has 1 [fn]' in r, f'#minecraft:load ran the load function ({r})')
+    t1 = list(op.run('scoreboard players get #ticks fn')); op.pump(0.5); t2 = list(op.run('scoreboard players get #ticks fn'))
+    num = lambda r: int(r[0].split(' has ')[1].split(' ')[0]) if r and ' has ' in r[0] else -1
+    expect(num(t2) > num(t1) > 0, f'#minecraft:tick runs every tick ({t1}, {t2})')
+    r = op.run('function flinttest:ret')
+    expect('Running function flinttest:ret' in r and 'Function flinttest:ret returned 42' in r, f'/function and return ({r})')
+    r = op.run('scoreboard players get #unreachable fn')
+    expect(any("Can't get value of" in x for x in r), f'return stops the function ({r})')
+    op.run('function flinttest:macro {who:"#m",n:5}')
+    r = op.run('scoreboard players get #m fn')
+    expect('#m has 5 [fn]' in r, f'macro arguments ({r})')
+    r = op.run('function flinttest:macro')
+    expect(any('Missing arguments to function flinttest:macro' in x for x in r), f'macros need arguments ({r})')
+    op.run('function flinttest:rec', 1.0)
+    r = op.run('scoreboard players get #depth fn')
+    expect('#depth has 10000 [fn]' in r, f'10000 nested function calls ({r})')
+    r = op.run('execute if function flinttest:cond run say cond passed')
+    expect('[CmdOp] cond passed' in r, f'execute if function ({r})')
+    op.run('execute store result score #r fn run function flinttest:retrun')
+    r = op.run('scoreboard players get #r fn')
+    expect('#r has 1 [fn]' in r, f'return run hands back a result ({r})')
+    r = op.run('schedule function flinttest:sched 2t', 0.6)
+    expect(any(x.startswith("Scheduled function 'flinttest:sched' in 2 tick(s) at gametime") for x in r), f'/schedule ({r})')
+    r = op.run('scoreboard players get #sched fn')
+    expect('#sched has 7 [fn]' in r, f'the scheduled function ran ({r})')
+    r = op.run('datapack list enabled')
+    expect('There are 3 data pack(s) enabled: [vanilla (built-in)], [file/flinttest (world)], [file/ziptest.zip (world)]' in r, f'/datapack list ({r})')
+    op.run('function ziptest:hello')
+    r = op.run('scoreboard players get #zip fn')
+    expect('#zip has 3 [fn]' in r, f'functions load from zipped packs ({r})')
+    r = op.run('datapack disable "file/ziptest.zip"')
+    expect('Disabling data pack [file/ziptest.zip (world)]' in r, f'/datapack disable ({r})')
+    r = op.run('function ziptest:hello')
+    expect(any("Unknown function 'ziptest:hello'" in x for x in r), f'a disabled pack has no functions ({r})')
+    r = op.run('datapack enable "file/ziptest.zip"')
+    expect('Enabling data pack [file/ziptest.zip (world)]' in r, f'/datapack enable ({r})')
+    r = op.run('reload')
+    expect('Reloading!' in r, f'/reload ({r})')
 
     r = op.run(f'tp CmdOp 8 {y + 1} 8', 0.8)
     expect(any('Teleported CmdOp' in x for x in r) and op.pos and abs(op.pos[0] - 8.5) < 0.01, f'/tp moves the player ({r}, {op.pos})')
