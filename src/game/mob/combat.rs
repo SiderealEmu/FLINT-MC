@@ -1,0 +1,652 @@
+//! Health for mobs: damage (vanilla `LivingEntity.hurtServer` and `actuallyHurt`), armor
+//! and protection, knockback, death and drops, healing, and effects.
+
+use super::types_gen::{attr, meta};
+use super::{Action, Cx, Damage, Mob, MobType, slot};
+use crate::game::DamageKind;
+use crate::game::ItemStack;
+use crate::game::effect::{self, Effect};
+
+/// A sound made by a mob, heard by players near it. `bedrock` is the Bedrock level sound
+/// event name ("hurt", "ambient"...), played with the mob's identifier.
+pub fn mob_sound(m: &Mob, cx: &mut Cx, java: &'static str, bedrock: &'static str, volume: f32, pitch: f32) {
+    if m.silent || (java.is_empty() && bedrock.is_empty()) {
+        return;
+    }
+    cx.push(Action::Sound { java, bedrock, pos: m.pos, volume, pitch, source: m.b.sound_source(m), mob: Some((m.ty, m.is_baby())) });
+}
+
+/// Vanilla `getVoicePitch`.
+pub fn voice_pitch(m: &mut Mob) -> f32 {
+    let base = if m.is_baby() { 1.5 } else { 1.0 };
+    (m.rng.float() - m.rng.float()) * 0.2 + base
+}
+
+/// Frost Walker on the boots: immune to magma blocks.
+pub fn frost_walker(m: &Mob) -> bool {
+    m.equipment[slot::FEET].enchantment("frost_walker") > 0
+}
+
+/// `isInvulnerableTo`.
+pub fn invulnerable_to(m: &Mob, _cx: &Cx, kind: DamageKind) -> bool {
+    m.removed
+        || (m.invulnerable && !kind.bypasses_invulnerability())
+        || (kind.is_fire() && m.t.has(MobType::FIRE_IMMUNE))
+        || (kind.is_fall() && m.tagged("fall_damage_immune"))
+        || (kind == DamageKind::HotFloor && frost_walker(m))
+        || m.b.immune_to(m, kind)
+}
+
+/// Where the damage came from, for knockback (`DamageSource.getSourcePosition`).
+fn source_pos(cx: &Cx, d: &Damage) -> Option<[f64; 3]> {
+    d.pos.or_else(|| d.direct.and_then(|id| cx.scene.get(id)).map(|e| e.pos))
+}
+
+/// Vanilla `LivingEntity.hurtServer`. Returns whether the mob was hurt.
+pub fn hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
+    if !m.t.has(MobType::LIVING) {
+        return m.b.hurt_non_living(m, cx, d, amount);
+    }
+    if invulnerable_to(m, cx, d.kind) || m.health <= 0.0 || m.dead {
+        return false;
+    }
+    if d.kind.is_fire() && m.has_effect(effect::FIRE_RESISTANCE) {
+        return false;
+    }
+    let Some(mut dmg) = m.b.on_hurt(m, cx, &d, amount) else {
+        return false;
+    };
+    m.no_action_time = 0;
+    if dmg < 0.0 {
+        dmg = 0.0;
+    }
+    if d.kind.is_freezing() && m.tagged("freeze_hurts_extra_types") {
+        dmg *= 5.0;
+    }
+    if d.kind.damages_helmet() && !m.equipment[slot::HEAD].is_empty() {
+        let n = ((dmg / 4.0) as i32).max(1);
+        damage_item(m, cx, slot::HEAD, n);
+        dmg *= 0.75;
+    }
+    if !dmg.is_finite() {
+        dmg = f32::MAX;
+    }
+    let full;
+    if m.invulnerable_time > 10 && !d.kind.bypasses_cooldown() {
+        if dmg <= m.last_hurt {
+            return false;
+        }
+        actually_hurt(m, cx, &d, dmg - m.last_hurt);
+        m.last_hurt = dmg;
+        full = false;
+    } else {
+        m.last_hurt = dmg;
+        m.invulnerable_time = 20;
+        actually_hurt(m, cx, &d, dmg);
+        m.hurt_duration = 10;
+        m.hurt_time = 10;
+        full = true;
+    }
+    // resolveMobResponsibleForDamage / resolvePlayerResponsibleForDamage
+    if let Some(a) = d.attacker {
+        if let Some(e) = cx.scene.get(a) {
+            if e.living() && !d.kind.no_anger() && !(d.kind == DamageKind::WindCharge && m.tagged("no_anger_from_wind_charge")) {
+                m.last_hurt_by_mob = Some(a);
+                m.last_hurt_by_mob_time = m.age;
+            }
+            if e.player {
+                m.last_hurt_by_player = Some((a, e.uuid));
+                m.last_hurt_by_player_time = 100;
+            } else if e.ty == super::types_gen::id::WOLF && e.owner.is_some() {
+                if let Some(o) = e.owner.and_then(|u| cx.scene.player_by_uuid(u)) {
+                    m.last_hurt_by_player = Some((o.id, o.uuid));
+                    m.last_hurt_by_player_time = 100;
+                }
+            }
+        }
+    }
+    if full {
+        cx.push(Action::Hurt { target: m.id, amount: 0.0, damage: d, knockback: None, event_only: true });
+        if !d.kind.no_impact() {
+            m.mark_moved();
+        }
+        if !d.kind.no_knockback() {
+            let (mut xd, mut zd) = (0.0, 0.0);
+            if let Some(p) = source_pos(cx, &d) {
+                xd = p[0] - m.pos[0];
+                zd = p[2] - m.pos[2];
+            }
+            knockback(m, 0.4, xd, zd);
+        }
+    }
+    if m.health <= 0.0 {
+        if !try_totem(m, cx) {
+            if full {
+                let (j, b) = m.b.death_sound(m);
+                let (v, p) = (m.b.sound_volume(m), voice_pitch(m));
+                mob_sound(m, cx, j, b, v, p);
+            }
+            die(m, cx, d);
+        }
+    } else if full {
+        m.ambient_sound_time = -m.b.ambient_sound_interval(m);
+        let (j, b) = m.b.hurt_sound(m, &d);
+        let (v, p) = (m.b.sound_volume(m), voice_pitch(m));
+        mob_sound(m, cx, j, b, v, p);
+    }
+    m.last_damage = Some(d);
+    m.last_damage_tick = cx.tick;
+    m.b.after_hurt(m, cx, &d, dmg);
+    true
+}
+
+/// `actuallyHurt`: armor, resistance, protection, absorption, then health.
+fn actually_hurt(m: &mut Mob, cx: &mut Cx, d: &Damage, mut dmg: f32) {
+    if invulnerable_to(m, cx, d.kind) {
+        return;
+    }
+    if !d.kind.bypasses_armor() {
+        hurt_armor(m, cx, dmg);
+        let armor = m.attr(attr::ARMOR) as f32;
+        let tough = m.attr(attr::ARMOR_TOUGHNESS) as f32;
+        let t = 2.0 + tough / 4.0;
+        let real = (armor - dmg / t).clamp(armor * 0.2, 20.0);
+        dmg *= 1.0 - real / 25.0;
+    }
+    if !d.kind.bypasses_effects() {
+        if let Some(r) = m.effect(effect::RESISTANCE) {
+            if !d.kind.bypasses_resistance() {
+                let v = (r.amplifier as i32 + 1) * 5;
+                dmg = (dmg * (25 - v) as f32 / 25.0).max(0.0);
+            }
+        }
+        if dmg > 0.0 && !d.kind.bypasses_enchantments() {
+            let epf = protection(m, d.kind);
+            if epf > 0.0 {
+                dmg *= 1.0 - epf.clamp(0.0, 20.0) / 25.0;
+            }
+        }
+    }
+    let before = dmg;
+    dmg = (dmg - m.absorption).max(0.0);
+    set_absorption(m, m.absorption - (before - dmg));
+    if dmg != 0.0 {
+        m.set_health(m.health - dmg);
+        set_absorption(m, m.absorption - dmg);
+    }
+}
+
+fn set_absorption(m: &mut Mob, a: f32) {
+    m.absorption = a.clamp(0.0, m.attr(attr::MAX_ABSORPTION) as f32);
+}
+
+/// Enchantment protection factor of worn armor against a damage type.
+fn protection(m: &Mob, kind: DamageKind) -> f32 {
+    let mut epf = 0u32;
+    for s in [slot::FEET, slot::LEGS, slot::CHEST, slot::HEAD] {
+        let st = &m.equipment[s];
+        if st.is_empty() {
+            continue;
+        }
+        if !kind.bypasses_invulnerability() {
+            epf += st.enchantment("protection") as u32;
+            if kind.is_fire() {
+                epf += 2 * st.enchantment("fire_protection") as u32;
+            }
+        }
+        if kind.is_explosion() {
+            epf += 2 * st.enchantment("blast_protection") as u32;
+        }
+        if kind.is_projectile() {
+            epf += 2 * st.enchantment("projectile_protection") as u32;
+        }
+        if kind.is_fall() {
+            epf += 3 * st.enchantment("feather_falling") as u32;
+        }
+    }
+    epf as f32
+}
+
+/// Worn armor loses durability (`hurtArmor`: a quarter of the damage, at least 1).
+fn hurt_armor(m: &mut Mob, cx: &mut Cx, dmg: f32) {
+    if dmg <= 0.0 {
+        return;
+    }
+    let n = ((dmg / 4.0) as i32).max(1);
+    for s in [slot::FEET, slot::LEGS, slot::CHEST, slot::HEAD, slot::BODY] {
+        let st = &m.equipment[s];
+        if !st.is_empty() && st.info().armor > 0.0 {
+            damage_item(m, cx, s, n);
+        }
+    }
+}
+
+/// `ItemStack.hurtAndBreak` for a mob's equipment.
+pub fn damage_item(m: &mut Mob, cx: &mut Cx, s: usize, amount: i32) {
+    let mut st = m.equipment[s].clone();
+    if amount <= 0 || st.is_empty() || !st.is_damageable() || st.component("unbreakable").is_some() {
+        return;
+    }
+    let unbreaking = st.enchantment("unbreaking") as f64;
+    let armor = matches!(s, slot::FEET | slot::LEGS | slot::CHEST | slot::HEAD | slot::BODY);
+    let mut n = 0u16;
+    for _ in 0..amount {
+        let skip =
+            unbreaking > 0.0 && if armor { m.rng.double() < 0.6 * unbreaking / (unbreaking + 1.0) } else { m.rng.double() < unbreaking / (unbreaking + 1.0) };
+        if !skip {
+            n += 1;
+        }
+    }
+    if n == 0 {
+        return;
+    }
+    let d = st.damage() + n;
+    if d >= st.max_damage() {
+        m.set_item(s, ItemStack::EMPTY);
+        cx.push(Action::EntityEvent { id: m.id, event: break_event(s) });
+        refresh_equipment(m);
+    } else {
+        st.set_damage(d);
+        m.set_item(s, st);
+    }
+}
+
+/// Entity event for an item breaking in a slot (`EquipmentSlot` → 47..52, 65 for body).
+fn break_event(s: usize) -> u8 {
+    match s {
+        slot::MAINHAND => 47,
+        slot::OFFHAND => 48,
+        slot::HEAD => 49,
+        slot::CHEST => 50,
+        slot::LEGS => 52,
+        slot::FEET => 51,
+        slot::BODY => 65,
+        _ => 68,
+    }
+}
+
+/// `LivingEntity.knockback`.
+pub fn knockback(m: &mut Mob, power: f64, mut xd: f64, mut zd: f64) {
+    let power = power * (1.0 - m.attr(attr::KNOCKBACK_RESISTANCE));
+    if power <= 0.0 {
+        return;
+    }
+    m.mark_moved();
+    while xd * xd + zd * zd < 1.0e-5_f32 as f64 {
+        xd = (m.rng.double() - m.rng.double()) * 0.01;
+        zd = (m.rng.double() - m.rng.double()) * 0.01;
+    }
+    let l = (xd * xd + zd * zd).sqrt();
+    let (kx, kz) = (xd / l * power, zd / l * power);
+    let v = m.vel;
+    m.vel = [v[0] / 2.0 - kx, if m.on_ground { (0.4f64).min(v[1] / 2.0 + power) } else { v[1] }, v[2] / 2.0 - kz];
+}
+
+/// A totem of undying in either hand saves the mob (`checkTotemDeathProtection`).
+fn try_totem(m: &mut Mob, cx: &mut Cx) -> bool {
+    for s in [slot::MAINHAND, slot::OFFHAND] {
+        if m.equipment[s].info().name == "totem_of_undying" {
+            let mut st = m.equipment[s].clone();
+            st.count -= 1;
+            m.set_item(s, if st.count == 0 { ItemStack::EMPTY } else { st });
+            m.set_health(1.0);
+            m.effects.clear();
+            m.effects_dirty = true;
+            add_effect(m, cx, Effect::new(effect::REGENERATION, 900, 1), None);
+            add_effect(m, cx, Effect::new(effect::ABSORPTION, 100, 1), None);
+            add_effect(m, cx, Effect::new(effect::FIRE_RESISTANCE, 800, 0), None);
+            cx.push(Action::EntityEvent { id: m.id, event: 35 });
+            return true;
+        }
+    }
+    false
+}
+
+/// `LivingEntity.die`: drops, experience, the death animation.
+pub fn die(m: &mut Mob, cx: &mut Cx, d: Damage) {
+    if m.removed || m.dead {
+        return;
+    }
+    m.dead = true;
+    m.b.on_death(m, cx, &d);
+    let killer = d.attacker.or(m.last_hurt_by_mob);
+    drop_all_loot(m, cx, &d);
+    // A wither kill grows a wither rose (`createWitherRose`).
+    if let Some(k) = killer.and_then(|k| cx.scene.get(k)) {
+        if k.ty == super::types_gen::id::WITHER {
+            cx.push(Action::WitherRose { pos: m.pos, by: k.id });
+        }
+    }
+    cx.push(Action::EntityEvent { id: m.id, event: 3 });
+    m.set_pose(super::data::pose::DYING);
+}
+
+/// `dropAllDeathLoot`: loot table, equipment, experience.
+fn drop_all_loot(m: &mut Mob, cx: &mut Cx, d: &Damage) {
+    let by_player = m.last_hurt_by_player_time > 0;
+    let looting = d.attacker.and_then(|a| cx.scene.get(a)).map_or(0, |e| e.looting);
+    if m.b.drops_loot(m) && cx.mob_drops {
+        if !m.t.loot.is_empty() {
+            let ctx = crate::game::loot::Ctx {
+                tool: None,
+                block_state: None,
+                explosion_radius: None,
+                killed_by_player: by_player,
+                looting,
+                origin: Some(m.pos),
+                block_entity: None,
+            };
+            let table = m.b.loot_table(m).unwrap_or(m.t.loot);
+            let mut drops = crate::game::loot::roll(table, &ctx);
+            if m.on_fire() {
+                for s in &mut drops {
+                    if let Some(c) = cooked(s) {
+                        *s = c;
+                    }
+                }
+            }
+            for s in drops {
+                drop_item(m, cx, s);
+            }
+        }
+        m.b.drop_custom_loot(m, cx, d, by_player, looting);
+        drop_equipment(m, cx, by_player, looting);
+    }
+    if by_player && cx.mob_drops && m.b.drops_experience(m) {
+        let xp = m.b.xp_reward(m, cx);
+        if xp > 0 {
+            cx.push(Action::Xp { pos: m.pos, amount: xp });
+        }
+    }
+}
+
+/// Meat dropped by a burning mob comes out cooked (`furnace_smelt` on `is_on_fire`).
+fn cooked(s: &ItemStack) -> Option<ItemStack> {
+    let to = match s.info().name {
+        "beef" => "cooked_beef",
+        "porkchop" => "cooked_porkchop",
+        "chicken" => "cooked_chicken",
+        "mutton" => "cooked_mutton",
+        "rabbit" => "cooked_rabbit",
+        "cod" => "cooked_cod",
+        "salmon" => "cooked_salmon",
+        _ => return None,
+    };
+    crate::data::items::item_id(to).map(|id| ItemStack::new(id, s.count))
+}
+
+/// `Mob.dropCustomDeathLoot`'s equipment part.
+fn drop_equipment(m: &mut Mob, cx: &mut Cx, by_player: bool, looting: u8) {
+    for s in 0..slot::COUNT {
+        let st = m.equipment[s].clone();
+        let mut chance = m.drop_chances[s];
+        if chance == 0.0 || st.is_empty() {
+            continue;
+        }
+        let preserve = chance > 1.0;
+        chance += 0.01 * looting as f32;
+        if st.enchantment("vanishing_curse") > 0 {
+            continue;
+        }
+        if (by_player || preserve) && m.rng.float() < chance {
+            let mut st = st;
+            if !preserve && st.is_damageable() {
+                let max = st.max_damage() as i32;
+                let inner = m.rng.int((max - 3).max(1));
+                let r = m.rng.int(1 + inner);
+                st.set_damage((max - r).max(0) as u16);
+            }
+            drop_item(m, cx, st);
+            m.set_item(s, ItemStack::EMPTY);
+        }
+    }
+}
+
+/// `spawnAtLocation`: an item dropped at the mob's feet.
+pub fn drop_item(m: &Mob, cx: &mut Cx, stack: ItemStack) {
+    if stack.is_empty() {
+        return;
+    }
+    cx.push(Action::DropItem { pos: m.pos, stack, vel: None });
+}
+
+/// `LivingEntity.tickDeath`: the body lies for 20 ticks, then poofs.
+pub fn tick_death(m: &mut Mob, cx: &mut Cx) {
+    m.death_time += 1;
+    if m.death_time >= 20 && !m.removed {
+        cx.push(Action::EntityEvent { id: m.id, event: 60 });
+        m.removed = true;
+    }
+}
+
+/// `LivingEntity.heal`.
+pub fn heal(m: &mut Mob, amount: f32) {
+    if m.health > 0.0 {
+        m.set_health(m.health + amount);
+    }
+}
+
+/// Whether an effect can be given to the mob (`canBeAffected`).
+pub fn can_be_affected(m: &Mob, e: &Effect) -> bool {
+    if m.tagged("immune_to_infested") && e.id == effect::INFESTED {
+        return false;
+    }
+    if m.tagged("immune_to_oozing") && e.id == effect::OOZING {
+        return false;
+    }
+    if m.tagged("ignores_poison_and_regen") && (e.id == effect::REGENERATION || e.id == effect::POISON) {
+        return false;
+    }
+    m.b.can_be_affected(m, e)
+}
+
+/// Add or merge an effect (`addEffect`). Returns whether anything changed.
+pub fn add_effect(m: &mut Mob, cx: &mut Cx, new: Effect, _source: Option<i32>) -> bool {
+    if !can_be_affected(m, &new) {
+        return false;
+    }
+    if effect::is_instant(new.id) {
+        apply_instant(m, cx, new.id, new.amplifier);
+        return true;
+    }
+    let changed = match m.effects.iter().position(|e| e.id == new.id) {
+        None => {
+            m.effects.push(new.clone());
+            true
+        }
+        Some(i) => m.effects[i].update(&new),
+    };
+    if new.id == effect::ABSORPTION {
+        let a = m.absorption.max(4.0 * (new.amplifier as f32 + 1.0));
+        set_absorption(m, a);
+    }
+    if changed {
+        effects_changed(m);
+    }
+    changed
+}
+
+/// Remove an effect (milk, death); true if it was there.
+pub fn remove_effect(m: &mut Mob, id: u8) -> bool {
+    let Some(i) = m.effects.iter().position(|e| e.id == id) else {
+        return false;
+    };
+    m.effects.remove(i);
+    effects_changed(m);
+    true
+}
+
+fn effects_changed(m: &mut Mob) {
+    m.effects_dirty = true;
+    refresh_effect_attrs(m);
+    m.refresh_look();
+}
+
+/// Attribute modifiers from effects (speed, slowness, strength...).
+pub fn refresh_effect_attrs(m: &mut Mob) {
+    for i in 0..effect::COUNT as u8 {
+        if let Some((a, id, _, _)) = effect::modifier(i) {
+            if let Some(a) = crate::game::attribute::by_name(a) {
+                m.attrs.remove_modifier(a, &format!("minecraft:{id}"));
+            }
+        }
+    }
+    for e in m.effects.clone() {
+        if let Some((a, id, amount, op)) = effect::modifier(e.id) {
+            if let Some(a) = crate::game::attribute::by_name(a) {
+                m.attrs.set_transient(a, format!("minecraft:{id}"), amount * (e.amplifier as f64 + 1.0), op);
+            }
+        }
+    }
+    let max = m.max_health();
+    if m.health > max {
+        m.set_health(max);
+    }
+}
+
+/// Attribute modifiers from equipment (armor points, attack damage...).
+pub fn refresh_equipment(m: &mut Mob) {
+    let ids: Vec<(u8, String)> = m.attrs.modifiers().iter().filter(|md| md.from_equipment).map(|md| (md.attr, md.id.to_string())).collect();
+    for (a, id) in ids {
+        m.attrs.remove_modifier(a, &id);
+    }
+    let names = ["mainhand", "offhand", "feet", "legs", "chest", "head", "body", "saddle"];
+    let kinds = [1u8, 2, 3, 4, 5, 6, 7, 8];
+    for s in 0..slot::COUNT {
+        let st = m.equipment[s].clone();
+        crate::game::attribute::item_modifiers(&st, names[s], kinds[s], &mut |a, id, amount, op| {
+            m.attrs.set_equipment_modifier(a, id, amount, op);
+        });
+    }
+}
+
+fn apply_instant(m: &mut Mob, cx: &mut Cx, id: u8, amp: u8) {
+    let undead = m.tagged("inverted_healing_and_harm");
+    let heal_amount = (4u32 << amp.min(29)) as f32;
+    let harm_amount = (6u32 << amp.min(28)) as f32;
+    match (id, undead) {
+        (effect::INSTANT_HEALTH, false) | (effect::INSTANT_DAMAGE, true) => heal(m, heal_amount),
+        (effect::INSTANT_HEALTH, true) | (effect::INSTANT_DAMAGE, false) => {
+            hurt(m, cx, Damage::of(DamageKind::Magic), harm_amount);
+        }
+        _ => {}
+    }
+}
+
+/// One tick of every running effect (`tickEffects`).
+pub fn tick_effects(m: &mut Mob, cx: &mut Cx) {
+    if m.effects.is_empty() {
+        return;
+    }
+    let age = m.age as i32;
+    let mut i = 0;
+    let mut changed = false;
+    let mut acts: Vec<(u8, u8)> = Vec::new();
+    while i < m.effects.len() {
+        let e = &m.effects[i];
+        let tick_count = if e.infinite() { age } else { e.duration };
+        let mut keep = e.duration != 0;
+        if keep && e.acts(tick_count) {
+            if e.id == effect::ABSORPTION {
+                keep = m.absorption > 0.0;
+            } else {
+                acts.push((e.id, e.amplifier));
+            }
+        }
+        if !keep {
+            m.effects.remove(i);
+            changed = true;
+            continue;
+        }
+        let (running, switched) = m.effects[i].count_down();
+        if !running {
+            m.effects.remove(i);
+            changed = true;
+            continue;
+        }
+        changed |= switched;
+        i += 1;
+    }
+    if changed {
+        effects_changed(m);
+    }
+    let undead = m.tagged("inverted_healing_and_harm");
+    for (id, amp) in acts {
+        match id {
+            effect::REGENERATION => {
+                if m.health < m.max_health() {
+                    heal(m, 1.0);
+                }
+            }
+            effect::POISON => {
+                if m.health > 1.0 {
+                    hurt(m, cx, Damage::of(DamageKind::Magic), 1.0);
+                }
+            }
+            effect::WITHER => {
+                hurt(m, cx, Damage::of(DamageKind::Wither), 1.0);
+            }
+            effect::INSTANT_HEALTH | effect::INSTANT_DAMAGE => apply_instant(m, cx, id, amp),
+            _ => {}
+        }
+        let _ = undead;
+    }
+}
+
+/// Damage a mob deals to a target it attacks (`doHurtTarget`'s base damage, before the
+/// target's armor): the attack damage attribute plus weapon enchantments.
+pub fn attack_damage(m: &Mob, target_ty: u16) -> f32 {
+    let mut d = m.attr(attr::ATTACK_DAMAGE) as f32;
+    let w = &m.equipment[slot::MAINHAND];
+    if !w.is_empty() {
+        let sharp = w.enchantment("sharpness");
+        if sharp > 0 {
+            d += 0.5 * sharp as f32 + 0.5;
+        }
+        let smite = w.enchantment("smite");
+        if smite > 0 && super::types::is(target_ty, "sensitive_to_smite") {
+            d += 2.5 * smite as f32;
+        }
+        let bane = w.enchantment("bane_of_arthropods");
+        if bane > 0 && super::types::is(target_ty, "sensitive_to_bane_of_arthropods") {
+            d += 2.5 * bane as f32;
+        }
+    }
+    d
+}
+
+/// `Mob.doHurtTarget`: hit the target with the mob's attack damage, knockback and fire
+/// aspect. The hit lands when actions are applied.
+pub fn do_hurt_target(m: &mut Mob, cx: &mut Cx, target: i32) {
+    let Some(t) = cx.scene.get(target) else {
+        return;
+    };
+    let ty = t.ty;
+    let tpos = t.pos;
+    let dmg = attack_damage(m, ty);
+    let mut kb = m.attr(attr::ATTACK_KNOCKBACK) as f32;
+    let w = m.equipment[slot::MAINHAND].clone();
+    kb += w.enchantment("knockback") as f32;
+    let kind = if m.b.aggro_attack(m) { DamageKind::MobAttack } else { DamageKind::MobAttackNoAggro };
+    let knockback = if kb > 0.0 { Some((kb as f64 * 0.5, sin(m.yaw * super::DEG) as f64, -cos(m.yaw * super::DEG) as f64)) } else { None };
+    cx.push(Action::Hurt {
+        target,
+        amount: dmg,
+        damage: Damage { kind, attacker: Some(m.id), direct: Some(m.id), pos: Some(m.pos) },
+        knockback,
+        event_only: false,
+    });
+    let fire = w.enchantment("fire_aspect");
+    if fire > 0 {
+        cx.push(Action::Ignite { target, ticks: 80 * fire as i32 });
+    }
+    if kb > 0.0 {
+        m.vel[0] *= 0.6;
+        m.vel[2] *= 0.6;
+    }
+    m.last_hurt_mob = Some(target);
+    m.last_hurt_mob_time = m.age;
+    let _ = tpos;
+}
+
+use super::{cos, sin};

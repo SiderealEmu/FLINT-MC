@@ -1,0 +1,987 @@
+//! Mobs: every vanilla entity that is not a player, item or experience orb, simulated by the
+//! game task. Ports of vanilla's `Entity`/`LivingEntity`/`Mob` logic live here; per-type
+//! behaviour is in `kinds`, AI goals in `goals`, and the sim integration (tracking,
+//! saving, damage from players) in `game::sim::mobs`.
+//!
+//! A tick reads the world through chunk snapshots (`view::Region`) and other entities
+//! through a snapshot taken at the start of the tick (`scene::Scene`); what a mob does to
+//! anything but itself is queued as an `Action` and applied after every mob has ticked.
+
+pub mod attrs;
+pub mod blocks;
+pub mod combat;
+pub mod data;
+pub mod fluid;
+pub mod goal;
+pub mod goals;
+pub mod kinds;
+pub mod motion;
+pub mod nav;
+pub mod path;
+pub mod scene;
+pub mod tick;
+pub mod types;
+#[rustfmt::skip]
+pub mod types_gen;
+pub mod view;
+
+use crate::game::ItemStack;
+use crate::game::effect::{self, Effect};
+use crate::game::physics::Aabb;
+use crate::nbt::Tag;
+use attrs::Attrs;
+use data::Data;
+use std::sync::Arc;
+pub use types::MobType;
+use types_gen::{attr, meta};
+use uuid::Uuid;
+
+pub use scene::Scene;
+pub use view::BlockView;
+
+/// Equipment slots in vanilla `EquipmentSlot` order (also Java `SET_EQUIPMENT` ids).
+pub mod slot {
+    pub const MAINHAND: usize = 0;
+    pub const OFFHAND: usize = 1;
+    pub const FEET: usize = 2;
+    pub const LEGS: usize = 3;
+    pub const CHEST: usize = 4;
+    pub const HEAD: usize = 5;
+    pub const BODY: usize = 6;
+    pub const SADDLE: usize = 7;
+    pub const COUNT: usize = 8;
+    /// Names as entities save them in `equipment`.
+    pub const NAMES: [&str; COUNT] = ["mainhand", "offhand", "feet", "legs", "chest", "head", "body", "saddle"];
+}
+
+/// `java.util.Random`-like helpers over a fast generator (entities in vanilla each have
+/// their own unseeded random, so only the distributions matter).
+#[derive(Clone, Debug)]
+pub struct Rng(fastrand::Rng);
+
+impl Rng {
+    pub fn new() -> Rng {
+        Rng(fastrand::Rng::new())
+    }
+    pub fn seeded(seed: u64) -> Rng {
+        Rng(fastrand::Rng::with_seed(seed))
+    }
+    /// 0..n (n > 0; 0 for n <= 0).
+    #[inline]
+    pub fn int(&mut self, n: i32) -> i32 {
+        if n <= 0 { 0 } else { self.0.i32(0..n) }
+    }
+    /// lo..=hi.
+    #[inline]
+    pub fn range(&mut self, lo: i32, hi: i32) -> i32 {
+        if hi <= lo { lo } else { self.0.i32(lo..=hi) }
+    }
+    #[inline]
+    pub fn float(&mut self) -> f32 {
+        self.0.f32()
+    }
+    #[inline]
+    pub fn double(&mut self) -> f64 {
+        self.0.f64()
+    }
+    #[inline]
+    pub fn bool(&mut self) -> bool {
+        self.0.bool()
+    }
+    /// Vanilla `RandomSource.triangle`: mode ± deviation, peaked at the mode.
+    pub fn triangle(&mut self, mode: f64, deviation: f64) -> f64 {
+        mode + deviation * (self.double() - self.double())
+    }
+    pub fn gaussian(&mut self) -> f64 {
+        // Box-Muller (vanilla uses Marsaglia's polar method; only the distribution matters).
+        let u1 = self.double().max(1e-12);
+        let u2 = self.double();
+        (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos()
+    }
+    /// Random float in [lo, hi) (vanilla `Mth.randomBetween`).
+    pub fn between(&mut self, lo: f32, hi: f32) -> f32 {
+        self.float() * (hi - lo) + lo
+    }
+    pub fn u64(&mut self) -> u64 {
+        self.0.u64(..)
+    }
+}
+
+impl Default for Rng {
+    fn default() -> Self {
+        Rng::new()
+    }
+}
+
+/// Why something took damage: a vanilla damage type and who caused it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Damage {
+    pub kind: crate::game::DamageKind,
+    /// The entity responsible (the shooter of an arrow).
+    pub attacker: Option<i32>,
+    /// The entity that hit (the arrow itself); the attacker for melee.
+    pub direct: Option<i32>,
+    /// Where the damage came from (explosions, for knockback and armor).
+    pub pos: Option<[f64; 3]>,
+}
+
+impl Damage {
+    pub fn of(kind: crate::game::DamageKind) -> Damage {
+        Damage { kind, attacker: None, direct: None, pos: None }
+    }
+    pub fn by(kind: crate::game::DamageKind, attacker: i32) -> Damage {
+        Damage { kind, attacker: Some(attacker), direct: Some(attacker), pos: None }
+    }
+}
+
+/// Something a mob does to the world or to other entities, applied after the mob ticks.
+#[derive(Debug)]
+pub enum Action {
+    /// Hurt another entity (player or mob); knockback is applied as vanilla does for a
+    /// melee hit when `knockback` is set: (strength, x, z).
+    Hurt {
+        target: i32,
+        amount: f32,
+        damage: Damage,
+        knockback: Option<(f64, f64, f64)>,
+        event_only: bool,
+    },
+    /// Set an effect on another entity.
+    AddEffect {
+        target: i32,
+        effect: Effect,
+        source: Option<i32>,
+    },
+    /// Spawn a new entity (a baby, a projectile...).
+    Spawn(Spawned),
+    DropItem {
+        pos: [f64; 3],
+        stack: ItemStack,
+        vel: Option<[f64; 3]>,
+    },
+    Xp {
+        pos: [f64; 3],
+        amount: i32,
+    },
+    SetBlock {
+        pos: [i32; 3],
+        state: u16,
+    },
+    /// Break a block as a mob would (dropping it if `drop`).
+    DestroyBlock {
+        pos: [i32; 3],
+        drop: bool,
+        by: i32,
+    },
+    /// A sound heard near a position (Java sound event name, Bedrock sound name).
+    /// `mob` is set for a mob's own sounds: (type, baby), which Bedrock plays by entity.
+    Sound {
+        java: &'static str,
+        bedrock: &'static str,
+        pos: [f64; 3],
+        volume: f32,
+        pitch: f32,
+        source: u8,
+        mob: Option<(u16, bool)>,
+    },
+    /// A level event (sounds and particles clients work out).
+    LevelEvent {
+        pos: [i32; 3],
+        java: i32,
+        bedrock: i32,
+        data: i32,
+    },
+    Explode {
+        pos: [f64; 3],
+        power: f32,
+        fire: bool,
+        griefing: bool,
+        by: Option<i32>,
+    },
+    /// Remove an entity (it was picked up, merged...).
+    Remove(i32),
+    /// Turn into another type (zombie villager cures, pig into zombified piglin...).
+    Convert {
+        id: i32,
+        to: u16,
+    },
+    /// Pick up an item entity.
+    Pickup {
+        by: i32,
+        item: i32,
+    },
+    /// A mob put out its fire in a water cauldron (lower its level).
+    LowerCauldron {
+        pos: [i32; 3],
+    },
+    /// A mob is inside a portal block.
+    Portal {
+        id: i32,
+        pos: [i32; 3],
+        end: bool,
+    },
+    /// A mob touches a block that reacts (pressure plates, tripwires, redstone ore...).
+    Touch {
+        pos: [i32; 3],
+        by: i32,
+    },
+    /// A mob tramples farmland or a turtle egg (`fall` is the fall distance, 0 for steps).
+    Trample {
+        pos: [i32; 3],
+        by: i32,
+        fall: f32,
+    },
+    /// An entity event (Java `ENTITY_EVENT` id; Bedrock translates).
+    EntityEvent {
+        id: i32,
+        event: u8,
+    },
+    /// A wither killed something: plant a wither rose (or drop one) where it died.
+    WitherRose {
+        pos: [f64; 3],
+        by: i32,
+    },
+    /// Set another entity on fire.
+    Ignite {
+        target: i32,
+        ticks: i32,
+    },
+}
+
+/// A mob made during a tick, waiting to join the world.
+pub struct Spawned(pub Box<Mob>);
+
+impl std::fmt::Debug for Spawned {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Spawned({} #{})", self.0.t.name, self.0.id)
+    }
+}
+
+/// What falls from the sky at a block (vanilla `Biome.Precipitation`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Precipitation {
+    None,
+    Rain,
+    Snow,
+}
+
+/// Vanilla difficulty.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Difficulty {
+    Peaceful,
+    Easy,
+    Normal,
+    Hard,
+}
+
+/// What a mob tick gets to look at and where it writes its actions.
+pub struct Cx<'a> {
+    pub view: &'a dyn BlockView,
+    pub scene: &'a Scene,
+    /// Server tick count (game time).
+    pub tick: u64,
+    /// Time of day in ticks (0..24000 is one day).
+    pub day_time: i64,
+    pub difficulty: Difficulty,
+    pub mob_griefing: bool,
+    pub raining: bool,
+    pub thundering: bool,
+    /// The dimension's `ultrawarm`, `has_skylight`, `natural`...
+    pub dim: &'a Dim,
+    /// `Level.skyDarken` (0 at noon, 11 at midnight, more in storms).
+    pub sky_darken: i32,
+    /// The `monsters_burn` environment attribute (daytime in the overworld).
+    pub monsters_burn: bool,
+    /// Game rules mobs read.
+    pub max_cramming: i32,
+    pub mob_drops: bool,
+    pub out: &'a mut Vec<Action>,
+}
+
+impl Cx<'_> {
+    #[inline]
+    pub fn push(&mut self, a: Action) {
+        self.out.push(a);
+    }
+    pub fn sound(&mut self, java: &'static str, bedrock: &'static str, pos: [f64; 3], volume: f32, pitch: f32) {
+        self.out.push(Action::Sound { java, bedrock, pos, volume, pitch, source: 5, mob: None });
+    }
+    /// Vanilla `isBrightOutside`: the dimension has a sky and it is not darkened much.
+    pub fn is_day(&self) -> bool {
+        self.dim.has_skylight && self.sky_darken < 4
+    }
+    /// `getMaxLocalRawBrightness`: sky light less the darkening, or block light.
+    pub fn raw_brightness(&self, p: [i32; 3]) -> i32 {
+        let (sky, block) = self.view.light(p[0], p[1], p[2]);
+        (sky as i32 - self.sky_darken).max(block as i32)
+    }
+    /// `getLightLevelDependentMagicValue`.
+    pub fn brightness(&self, p: [i32; 3]) -> f32 {
+        let v = self.raw_brightness(p) as f32 / 15.0;
+        let curved = v / (4.0 - 3.0 * v);
+        self.dim.ambient_light + (1.0 - self.dim.ambient_light) * curved
+    }
+    /// `getPathfindingCostFromLightLevels`.
+    pub fn light_cost(&self, p: [i32; 3]) -> f32 {
+        self.brightness(p) - 0.5
+    }
+    /// `Biome.getPrecipitationAt`.
+    pub fn precipitation(&self, x: i32, y: i32, z: i32) -> Precipitation {
+        use crate::world::worldgen::biome;
+        let b = self.view.biome(x, y, z);
+        if !biome::data().get(b as usize).is_some_and(|d| d.precipitation) {
+            Precipitation::None
+        } else if biome::cold_enough_to_snow(b, x, y, z, self.dim.sea_level) {
+            Precipitation::Snow
+        } else {
+            Precipitation::Rain
+        }
+    }
+}
+
+/// `Level.skyDarken` from the `sky_light_level` environment attribute: the overworld's day
+/// timeline, blended towards 4 by rain and thunder (`WeatherAttributes`).
+pub fn sky_darken(dim: &Dim, day_time: i64, rain: f32, thunder: f32) -> i32 {
+    let mut level = dim.sky_light_level;
+    if dim.day_cycle {
+        // timeline/day.json gameplay/sky_light_level keyframes (multiply), linear and periodic.
+        const K: [(i64, f32); 4] = [(133, 1.0), (11867, 1.0), (13670, 0.26666668), (22330, 0.26666668)];
+        let t = day_time.rem_euclid(24000);
+        let mut f = K[0].1;
+        for i in 0..K.len() {
+            let (a, va) = K[i];
+            let (b, vb) = if i + 1 < K.len() { K[i + 1] } else { (K[0].0 + 24000, K[0].1) };
+            let tt = if t < K[0].0 { t + 24000 } else { t };
+            if tt >= a && tt < b {
+                f = va + (vb - va) * ((tt - a) as f32 / (b - a) as f32);
+                break;
+            }
+        }
+        level *= f;
+    }
+    if dim.weather {
+        let rain_only = rain - thunder;
+        if rain_only > 0.0 {
+            let v = level + (4.0 - level) * 0.3125;
+            level += (v - level) * rain_only;
+        }
+        if thunder > 0.0 {
+            let v = level + (4.0 - level) * 0.52734375;
+            level += (v - level) * thunder;
+        }
+    }
+    (15.0 - level.clamp(0.0, 15.0)) as i32
+}
+
+/// The `monsters_burn` attribute: true from tick 23460 to 12542 of an overworld day.
+pub fn monsters_burn(dim: &Dim, day_time: i64) -> bool {
+    dim.day_cycle && !(12542..23460).contains(&day_time.rem_euclid(24000))
+}
+
+/// Facts about the dimension a mob is in.
+#[derive(Clone, Debug)]
+pub struct Dim {
+    pub name: &'static str,
+    pub has_skylight: bool,
+    pub has_ceiling: bool,
+    pub ultrawarm: bool,
+    pub natural: bool,
+    pub min_y: i32,
+    pub height: i32,
+    pub sea_level: i32,
+    pub ambient_light: f32,
+    /// Base `sky_light_level` attribute (15, the Nether 4).
+    pub sky_light_level: f32,
+    /// Has the day timeline (sky light and monsters burning follow the time of day).
+    pub day_cycle: bool,
+    /// Rain and thunder happen here.
+    pub weather: bool,
+}
+
+impl Dim {
+    pub const OVERWORLD: Dim = Dim {
+        name: "minecraft:overworld",
+        has_skylight: true,
+        has_ceiling: false,
+        ultrawarm: false,
+        natural: true,
+        min_y: -64,
+        height: 384,
+        sea_level: 63,
+        ambient_light: 0.0,
+        sky_light_level: 15.0,
+        day_cycle: true,
+        weather: true,
+    };
+    pub const NETHER: Dim = Dim {
+        name: "minecraft:the_nether",
+        has_skylight: false,
+        has_ceiling: true,
+        ultrawarm: true,
+        natural: false,
+        min_y: 0,
+        height: 256,
+        sea_level: 32,
+        ambient_light: 0.1,
+        sky_light_level: 4.0,
+        day_cycle: false,
+        weather: false,
+    };
+    pub const END: Dim = Dim {
+        name: "minecraft:the_end",
+        has_skylight: true,
+        has_ceiling: false,
+        ultrawarm: false,
+        natural: false,
+        min_y: 0,
+        height: 256,
+        sea_level: 0,
+        ambient_light: 0.25,
+        sky_light_level: 15.0,
+        day_cycle: false,
+        weather: false,
+    };
+}
+
+/// A fluid a mob touches: how deep it is in it and whether its eyes are under it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FluidContact {
+    pub height: f64,
+    pub eyes: bool,
+    pub was_in: bool,
+    pub touched: bool,
+    /// A block of this fluid the mob touches.
+    pub pos: Option<[i32; 3]>,
+}
+
+/// Where a mob is pinned: a leash knot, a player or another mob holding it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Leash {
+    Entity(i32),
+    /// Saved holder not resolved yet.
+    Uuid(Uuid),
+    Knot([i32; 3]),
+}
+
+/// What clients were last told about a mob's position (vanilla `ServerEntity`).
+#[derive(Clone, Debug, Default)]
+pub struct Sent {
+    /// The position base deltas are relative to (Java quantizes to 1/4096).
+    pub pos: [f64; 3],
+    pub yaw: u8,
+    pub pitch: u8,
+    pub head: u8,
+    pub vel: [f64; 3],
+    pub on_ground: bool,
+    /// Ticks since the mob started being tracked (`ServerEntity.tickCount`).
+    pub ticks: u32,
+    pub teleport_delay: u32,
+    /// Something forces a position update now (a teleport, a knockback).
+    pub force: bool,
+}
+
+/// One mob.
+pub struct Mob {
+    pub id: i32,
+    pub uuid: Uuid,
+    pub ty: u16,
+    pub t: &'static MobType,
+    pub rng: Rng,
+
+    // ----- position and motion (Entity) -----
+    pub pos: [f64; 3],
+    pub old_pos: [f64; 3],
+    pub vel: [f64; 3],
+    pub yaw: f32,
+    pub pitch: f32,
+    pub old_yaw: f32,
+    pub head_yaw: f32,
+    pub body_yaw: f32,
+    pub on_ground: bool,
+    pub h_collision: bool,
+    pub v_collision: bool,
+    pub v_collision_below: bool,
+    pub minor_h_collision: bool,
+    pub fall_distance: f64,
+    /// The block the mob stands on (vanilla `mainSupportingBlockPos`).
+    pub support: Option<[i32; 3]>,
+    pub on_ground_no_blocks: bool,
+    /// Cobwebs, berry bushes, powder snow: movement is scaled by this for one move.
+    pub stuck: [f64; 3],
+    pub water: FluidContact,
+    pub lava: FluidContact,
+    pub in_powder_snow: bool,
+    pub was_in_powder_snow: bool,
+    pub swimming: bool,
+    pub sprinting: bool,
+    pub crouching: bool,
+    /// Moves of this tick (from, to), for the blocks the mob passed through.
+    pub moves: Vec<([f64; 3], [f64; 3])>,
+    pub no_physics: bool,
+    /// Entities whose boxes others collide with (boats, shulkers).
+    pub solid: bool,
+
+    // ----- LivingEntity -----
+    pub jumping: bool,
+    pub no_jump_delay: u8,
+    pub xxa: f32,
+    pub yya: f32,
+    pub zza: f32,
+    pub speed: f32,
+    pub health: f32,
+    pub absorption: f32,
+    pub dead: bool,
+    pub death_time: u16,
+    pub hurt_time: u16,
+    pub hurt_duration: u16,
+    pub invulnerable_time: i32,
+    pub last_hurt: f32,
+    pub last_hurt_by_mob: Option<i32>,
+    pub last_hurt_by_mob_time: u32,
+    pub last_hurt_by_player: Option<(i32, Uuid)>,
+    pub last_hurt_by_player_time: i32,
+    pub last_hurt_mob: Option<i32>,
+    pub last_hurt_mob_time: u32,
+    pub last_damage: Option<Damage>,
+    pub last_damage_tick: u64,
+    pub fire_ticks: i32,
+    /// Ticks before the next extinguish sound may play.
+    pub extinguish_cooldown: i32,
+    pub air: i32,
+    pub frozen_ticks: i32,
+    /// `tickCount`.
+    pub age: u32,
+    pub no_action_time: i32,
+    pub attrs: Attrs,
+    pub effects: Vec<Effect>,
+    pub effects_dirty: bool,
+    pub equipment: [ItemStack; slot::COUNT],
+    pub drop_chances: [f32; slot::COUNT],
+    pub equipment_dirty: bool,
+    pub swing_time: i8,
+
+    // ----- Mob -----
+    pub persistent: bool,
+    pub no_ai: bool,
+    pub left_handed: bool,
+    pub can_pick_up_loot: bool,
+    pub silent: bool,
+    pub no_gravity: bool,
+    pub glowing: bool,
+    pub invulnerable: bool,
+    pub custom_name: Option<Arc<Tag>>,
+    pub tags: Vec<String>,
+    /// Scoreboard team name.
+    pub team: Option<Arc<str>>,
+    pub target: Option<i32>,
+    /// Where the mob is told to stay (`restrictCenter`) and how far it may go.
+    pub home: Option<([i32; 3], i32)>,
+    pub leash: Option<Leash>,
+    /// Passengers, first is the one that steers (if it can).
+    pub passengers: Vec<i32>,
+    /// The passenger steering this mob.
+    pub controller: Option<i32>,
+    /// What this mob rides.
+    pub vehicle: Option<i32>,
+    /// The controller is a mob (a jockey's rider steers), so goals leave moving to it.
+    pub controlled_by_mob: bool,
+    pub in_boat: bool,
+    pub ambient_sound_time: i32,
+    pub xp_reward: i32,
+    pub spawn_reason: SpawnReason,
+
+    // ----- AgeableMob / Animal / TamableAnimal -----
+    /// Negative while a baby (vanilla `age`).
+    pub baby_age: i32,
+    pub forced_age: i32,
+    pub in_love: i32,
+    pub love_cause: Option<Uuid>,
+    pub owner: Option<Uuid>,
+    pub sitting: bool,
+
+    // ----- client state -----
+    pub data: Data,
+    pub sent: Sent,
+    /// Players this mob is shown to.
+    pub viewers: Vec<i32>,
+    pub removed: bool,
+    /// Picked up from a saved chunk this tick: not yet shown.
+    pub fresh: bool,
+
+    pub ai: goal::Ai,
+    pub kind: kinds::Kind,
+    pub b: &'static dyn kinds::Behavior,
+}
+
+/// Why a mob appeared (vanilla `EntitySpawnReason`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpawnReason {
+    Natural,
+    ChunkGeneration,
+    Spawner,
+    Structure,
+    Breeding,
+    MobSummoned,
+    Jockey,
+    Event,
+    Conversion,
+    Reinforcement,
+    Triggered,
+    Bucket,
+    SpawnItemUse,
+    Command,
+    Dispenser,
+    Patrol,
+    TrialSpawner,
+    Load,
+    Dimension,
+}
+
+impl Mob {
+    /// A new mob of a type at a position, with its default attributes and full health.
+    /// Its behaviour sets up goals and type state; `finalize_spawn` does the rest of a new
+    /// mob (equipment, variants).
+    pub fn new(ty: u16, id: i32, pos: [f64; 3], reason: SpawnReason) -> Mob {
+        let t = types::get(ty);
+        let attrs = Attrs::new(t);
+        let health = attrs.get(attr::MAX_HEALTH) as f32;
+        let b = kinds::behavior(ty);
+        let mut m = Mob {
+            id,
+            uuid: Uuid::new_v4(),
+            ty,
+            t,
+            rng: Rng::new(),
+            pos,
+            old_pos: pos,
+            vel: [0.0; 3],
+            yaw: 0.0,
+            pitch: 0.0,
+            old_yaw: 0.0,
+            head_yaw: 0.0,
+            body_yaw: 0.0,
+            on_ground: false,
+            h_collision: false,
+            v_collision: false,
+            v_collision_below: false,
+            minor_h_collision: false,
+            fall_distance: 0.0,
+            support: None,
+            on_ground_no_blocks: false,
+            stuck: [0.0; 3],
+            water: FluidContact::default(),
+            lava: FluidContact::default(),
+            in_powder_snow: false,
+            was_in_powder_snow: false,
+            swimming: false,
+            sprinting: false,
+            crouching: false,
+            moves: Vec::new(),
+            no_physics: false,
+            solid: false,
+            jumping: false,
+            no_jump_delay: 0,
+            xxa: 0.0,
+            yya: 0.0,
+            zza: 0.0,
+            speed: 0.0,
+            health,
+            absorption: 0.0,
+            dead: false,
+            death_time: 0,
+            hurt_time: 0,
+            hurt_duration: 10,
+            invulnerable_time: 0,
+            last_hurt: 0.0,
+            last_hurt_by_mob: None,
+            last_hurt_by_mob_time: 0,
+            last_hurt_by_player: None,
+            last_hurt_by_player_time: 0,
+            last_hurt_mob: None,
+            last_hurt_mob_time: 0,
+            last_damage: None,
+            last_damage_tick: 0,
+            fire_ticks: 0,
+            extinguish_cooldown: 0,
+            air: 300,
+            frozen_ticks: 0,
+            age: 0,
+            no_action_time: 0,
+            attrs,
+            effects: Vec::new(),
+            effects_dirty: false,
+            equipment: Default::default(),
+            drop_chances: [0.085, 0.085, 0.085, 0.085, 0.085, 0.085, 0.085, 0.085],
+            equipment_dirty: false,
+            swing_time: 0,
+            persistent: false,
+            no_ai: false,
+            left_handed: false,
+            can_pick_up_loot: false,
+            silent: false,
+            no_gravity: false,
+            glowing: false,
+            invulnerable: false,
+            custom_name: None,
+            tags: Vec::new(),
+            team: None,
+            target: None,
+            home: None,
+            leash: None,
+            passengers: Vec::new(),
+            controller: None,
+            vehicle: None,
+            controlled_by_mob: false,
+            in_boat: false,
+            ambient_sound_time: 0,
+            xp_reward: 0,
+            spawn_reason: reason,
+            baby_age: 0,
+            forced_age: 0,
+            in_love: 0,
+            love_cause: None,
+            owner: None,
+            sitting: false,
+            data: Data::new(ty),
+            sent: Sent::default(),
+            viewers: Vec::new(),
+            removed: false,
+            fresh: true,
+            ai: goal::Ai::default(),
+            kind: kinds::Kind::None,
+            b,
+        };
+        m.yaw = m.rng.float() * 360.0;
+        m.head_yaw = m.yaw;
+        m.body_yaw = m.yaw;
+        m.data.set_int(meta::ENTITY_AIR_SUPPLY, 300);
+        if t.has(MobType::LIVING) {
+            m.data.set_float(meta::LIVING_ENTITY_HEALTH, health);
+        }
+        b.create(&mut m);
+        let mut nav = std::mem::take(&mut m.ai.nav);
+        nav.configure(&m);
+        m.ai.nav = nav;
+        b.goals(&mut m);
+        m
+    }
+
+    // ----- geometry -----
+
+    /// Scale from the `scale` attribute and babies (vanilla `getScale` × age scale).
+    pub fn scale(&self) -> f64 {
+        let s = if self.t.has(MobType::LIVING) { self.attrs.get(attr::SCALE) } else { 1.0 };
+        s * self.b.age_scale(self)
+    }
+    pub fn width(&self) -> f64 {
+        self.b.dimensions(self).0 as f64 * self.scale()
+    }
+    pub fn height(&self) -> f64 {
+        self.b.dimensions(self).1 as f64 * self.scale()
+    }
+    pub fn eye_height(&self) -> f64 {
+        self.b.dimensions(self).2 as f64 * self.scale()
+    }
+    pub fn bb(&self) -> Aabb {
+        Aabb::at(self.pos, self.width(), self.height())
+    }
+    pub fn bb_at(&self, pos: [f64; 3]) -> Aabb {
+        Aabb::at(pos, self.width(), self.height())
+    }
+    pub fn eye(&self) -> [f64; 3] {
+        [self.pos[0], self.pos[1] + self.eye_height(), self.pos[2]]
+    }
+    pub fn block_pos(&self) -> [i32; 3] {
+        [self.pos[0].floor() as i32, self.pos[1].floor() as i32, self.pos[2].floor() as i32]
+    }
+    pub fn dist_sqr(&self, p: [f64; 3]) -> f64 {
+        let d = [self.pos[0] - p[0], self.pos[1] - p[1], self.pos[2] - p[2]];
+        d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
+    }
+
+    // ----- state -----
+
+    pub fn alive(&self) -> bool {
+        !self.removed && self.health > 0.0 && !self.dead
+    }
+    pub fn is_baby(&self) -> bool {
+        self.baby_age < 0
+    }
+    pub fn attr(&self, a: u8) -> f64 {
+        self.attrs.get(a)
+    }
+    pub fn max_health(&self) -> f32 {
+        self.attrs.get(attr::MAX_HEALTH) as f32
+    }
+    pub fn set_health(&mut self, h: f32) {
+        self.health = h.clamp(0.0, self.max_health());
+        if self.t.has(MobType::LIVING) {
+            self.data.set_float(meta::LIVING_ENTITY_HEALTH, self.health);
+        }
+    }
+    pub fn effect(&self, id: u8) -> Option<&Effect> {
+        self.effects.iter().find(|e| e.id == id)
+    }
+    pub fn has_effect(&self, id: u8) -> bool {
+        self.effect(id).is_some()
+    }
+    /// Amplifier + 1 of an effect, 0 without it.
+    pub fn effect_level(&self, id: u8) -> i32 {
+        self.effect(id).map_or(0, |e| e.amplifier as i32 + 1)
+    }
+    pub fn on_fire(&self) -> bool {
+        self.fire_ticks > 0 && !self.t.has(MobType::FIRE_IMMUNE)
+    }
+    pub fn in_water(&self) -> bool {
+        self.water.height > 0.0
+    }
+    pub fn in_lava(&self) -> bool {
+        self.lava.height > 0.0
+    }
+    pub fn in_liquid(&self) -> bool {
+        self.in_water() || self.in_lava()
+    }
+    pub fn under_water(&self) -> bool {
+        self.water.eyes
+    }
+    /// Vanilla `getFluidJumpThreshold`.
+    pub fn fluid_jump_threshold(&self) -> f64 {
+        if self.eye_height() < 0.4 { 0.0 } else { 0.4 }
+    }
+    pub fn tagged(&self, tag: &str) -> bool {
+        types::is(self.ty, tag)
+    }
+    /// Tamed (has an owner).
+    pub fn tame(&self) -> bool {
+        self.owner.is_some()
+    }
+    /// Ridden by something that steers it (players on saddled mounts).
+    pub fn has_controlling_passenger(&self) -> bool {
+        self.controller.is_some()
+    }
+    pub fn holding(&self, item: u16) -> bool {
+        self.equipment[slot::MAINHAND].id == item || self.equipment[slot::OFFHAND].id == item
+    }
+
+    pub fn set_item(&mut self, s: usize, stack: ItemStack) {
+        if self.equipment[s] != stack {
+            self.equipment[s] = stack;
+            self.equipment_dirty = true;
+        }
+    }
+
+    // ----- synched data helpers -----
+
+    pub fn set_shared_flag(&mut self, bit: u8, on: bool) {
+        self.data.set_flag(meta::ENTITY_SHARED_FLAGS, bit, on);
+    }
+    pub fn set_pose(&mut self, pose: i32) {
+        self.data.set_int(meta::ENTITY_POSE, pose);
+    }
+    pub fn pose(&self) -> i32 {
+        self.data.int(meta::ENTITY_POSE)
+    }
+    pub fn set_aggressive(&mut self, on: bool) {
+        self.data.set_flag(meta::MOB_MOB_FLAGS, data::mob_flag::AGGRESSIVE, on);
+    }
+    pub fn aggressive(&self) -> bool {
+        self.data.flag(meta::MOB_MOB_FLAGS, data::mob_flag::AGGRESSIVE)
+    }
+    pub fn set_baby_age(&mut self, age: i32) {
+        let was = self.is_baby();
+        self.baby_age = age;
+        if was != self.is_baby() {
+            self.data.set_bool(meta::AGEABLE_MOB_BABY, self.is_baby());
+            self.attrs.recompute_all();
+        }
+    }
+    pub fn set_custom_name(&mut self, name: Option<Arc<Tag>>) {
+        self.custom_name = name.clone();
+        self.data.set(meta::ENTITY_CUSTOM_NAME, data::Value::Text(name));
+    }
+    pub fn set_silent(&mut self, on: bool) {
+        self.silent = on;
+        self.data.set_bool(meta::ENTITY_SILENT, on);
+    }
+    pub fn set_no_gravity(&mut self, on: bool) {
+        self.no_gravity = on;
+        self.data.set_bool(meta::ENTITY_NO_GRAVITY, on);
+    }
+    pub fn set_no_ai(&mut self, on: bool) {
+        self.no_ai = on;
+        self.data.set_flag(meta::MOB_MOB_FLAGS, data::mob_flag::NO_AI, on);
+    }
+    pub fn set_left_handed(&mut self, on: bool) {
+        self.left_handed = on;
+        self.data.set_flag(meta::MOB_MOB_FLAGS, data::mob_flag::LEFT_HANDED, on);
+    }
+
+    /// Effects as viewers see them (particles, invisibility, glowing).
+    pub fn refresh_look(&mut self) {
+        let look = effect::look(&self.effects);
+        self.set_shared_flag(data::flag::INVISIBLE, look.invisible);
+        self.set_shared_flag(data::flag::GLOWING, look.glowing || self.glowing);
+        if self.t.has(MobType::LIVING) {
+            let parts: Vec<data::Particle> = look.particles.iter().map(|&(ty, c)| data::Particle { ty: ty as i32, color: c as i32 }).collect();
+            self.data.set(meta::LIVING_ENTITY_EFFECT_PARTICLES, data::Value::Particles(parts.into()));
+            self.data.set_bool(meta::LIVING_ENTITY_EFFECT_AMBIENCE, look.ambient);
+        }
+    }
+
+    /// Distance at which the mob notices players (`follow_range`).
+    pub fn follow_range(&self) -> f64 {
+        self.attrs.get(attr::FOLLOW_RANGE)
+    }
+
+    /// Vanilla `Mob.isWithinHome` (`isWithinRestriction`).
+    pub fn within_home(&self, p: [i32; 3]) -> bool {
+        match self.home {
+            None => true,
+            Some((c, r)) => {
+                let d = [(p[0] - c[0]) as f64, (p[1] - c[1]) as f64, (p[2] - c[2]) as f64];
+                d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < (r as f64) * (r as f64)
+            }
+        }
+    }
+
+    /// Mark the next position update as a must (knockback, teleport).
+    pub fn mark_moved(&mut self) {
+        self.sent.force = true;
+    }
+}
+
+/// `Mth.wrapDegrees` (floats).
+pub fn wrap_degrees(a: f32) -> f32 {
+    let mut f = a % 360.0;
+    if f >= 180.0 {
+        f -= 360.0;
+    }
+    if f < -180.0 {
+        f += 360.0;
+    }
+    f
+}
+
+/// `Mth.rotLerp`-style step: turn `from` towards `to` by at most `max` degrees.
+pub fn rotlerp(from: f32, to: f32, max: f32) -> f32 {
+    let d = wrap_degrees(to - from).clamp(-max, max);
+    let mut r = from + d;
+    if r < 0.0 {
+        r += 360.0;
+    } else if r > 360.0 {
+        r -= 360.0;
+    }
+    r
+}
+
+/// Table-based sine and cosine (`Mth.sin`, `Mth.cos`), so motion matches vanilla.
+#[inline]
+pub fn sin(x: f32) -> f32 {
+    crate::world::worldgen::mth::sin(x as f64)
+}
+#[inline]
+pub fn cos(x: f32) -> f32 {
+    crate::world::worldgen::mth::cos(x as f64)
+}
+
+pub const DEG: f32 = std::f32::consts::PI / 180.0;

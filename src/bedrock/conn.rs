@@ -164,6 +164,12 @@ struct Conn {
     entities: HashSet<i32>,
     /// Entities that exist while the client is still loading in.
     pending_entities: HashMap<i32, EntitySnapshot>,
+    /// Whether the client runs the day cycle itself (gamerule dodaylightcycle): only while the
+    /// overworld clock runs at rate 1.
+    day_cycle: bool,
+    /// Rain and thunder strengths the client was last told about.
+    rain: f32,
+    thunder: f32,
     /// Blocks other players are cracking (the client animates them).
     cracking: HashSet<(i32, i32, i32)>,
     /// Absorption, maximum health and movement speed the client was last told about.
@@ -219,6 +225,9 @@ pub async fn run(sock: Arc<UdpSocket>, mut rx: mpsc::Receiver<Vec<u8>>, rak: Ses
         dead: false,
         entities: HashSet::new(),
         pending_entities: HashMap::new(),
+        day_cycle: false,
+        rain: 0.0,
+        thunder: 0.0,
         cracking: HashSet::new(),
         view: cmd::CmdView::default(),
     };
@@ -661,6 +670,11 @@ impl Conn {
         self.others = join.others.into_iter().map(|p| (p.id, p)).collect();
         self.gamemode = join.gamemode;
         self.pending_entities = join.entities.into_iter().map(|e| (e.id, e)).collect();
+        let clock = join.time.overworld();
+        self.day_cycle = clock.is_some_and(|c| c.rate == 1.0);
+        let day_time = crate::game::time::bedrock_time(clock.map_or(0, |c| c.total));
+        (self.rain, self.thunder) = join.weather.unwrap_or((0.0, 0.0));
+        let (day_cycle, rain, thunder) = (self.day_cycle, self.rain, self.thunder);
 
         let (id, gm, p) = (self.id, game_type(self.gamemode), self.pos);
         let motd = self.cfg.motd.clone();
@@ -707,8 +721,8 @@ impl Conn {
             b.uvar(0); // education offer
             b.bool(false);
             b.str("");
-            b.f32_le(0.0); // rain
-            b.f32_le(0.0); // lightning
+            b.f32_le(rain);
+            b.f32_le(if rain > 0.0 { thunder } else { 0.0 }); // lightning
             b.bool(false); // platform locked content
             b.bool(true); // multiplayer
             b.bool(true); // LAN broadcast
@@ -721,7 +735,7 @@ impl Conn {
             b.str("dodaylightcycle");
             b.bool(false);
             b.uvar(1);
-            b.bool(false);
+            b.bool(day_cycle);
             b.str("showcoordinates");
             b.bool(false);
             b.uvar(1);
@@ -752,7 +766,7 @@ impl Conn {
             b.bool(false); // trial
             b.zz32(40); // rewind history
             b.bool(true); // server authoritative block breaking
-            b.i64_le(6000); // time
+            b.i64_le(day_time as i64); // time
             b.zz32(0); // enchantment seed
             b.uvar(0); // custom blocks
             b.str(&Uuid::new_v4().to_string());
@@ -796,6 +810,15 @@ impl Conn {
         let others: Vec<PlayerSnapshot> = self.others.values().cloned().collect();
         self.player_list_add(std::iter::once(&me).chain(others.iter()));
         Ok(())
+    }
+
+    /// Rain and thunder LevelEvents (no position).
+    fn weather_event(&mut self, ev: i32, data: i32) {
+        self.send(LEVEL_EVENT, |b| {
+            b.zz32(ev);
+            b.vec3(0.0, 0.0, 0.0);
+            b.zz32(data);
+        });
     }
 
     // ---------- other players ----------
@@ -1209,6 +1232,43 @@ impl Conn {
             Event::YouRespawned { pos } => self.respawned_event(*pos),
             Event::Velocity(v) => self.velocity_event(*v),
             Event::GameMode(gm) => self.game_mode_event(*gm),
+            Event::Time(t) => {
+                if let Some(c) = t.overworld() {
+                    let tick_itself = c.rate == 1.0;
+                    if tick_itself != self.day_cycle {
+                        self.day_cycle = tick_itself;
+                        self.send(GAME_RULES_CHANGED, |b| {
+                            b.uvar(1);
+                            b.str("dodaylightcycle");
+                            b.bool(false);
+                            b.uvar(1);
+                            b.bool(tick_itself);
+                        });
+                    }
+                    let time = crate::game::time::bedrock_time(c.total);
+                    self.send(SET_TIME, |b| b.zz32(time));
+                }
+            }
+            Event::Weather(w) => {
+                // Geyser's updateRain/updateThunder: LevelEvent start/stop with the strength
+                // scaled to 0..65535; thunder only shows while it rains.
+                if let Some(r) = w.rain {
+                    let was = self.rain > 0.0;
+                    self.rain = r;
+                    let now = r > 0.0;
+                    self.weather_event(if now { LEVEL_EVENT_START_RAINING } else { LEVEL_EVENT_STOP_RAINING }, (r * 65535.0) as i32);
+                    if was != now && self.thunder > 0.0 {
+                        let t = self.thunder;
+                        self.weather_event(if now { LEVEL_EVENT_START_THUNDERSTORM } else { LEVEL_EVENT_STOP_THUNDERSTORM }, if now { (t * 65535.0) as i32 } else { 0 });
+                    }
+                }
+                if let Some(t) = w.thunder {
+                    self.thunder = t;
+                    if self.rain > 0.0 {
+                        self.weather_event(if t > 0.0 { LEVEL_EVENT_START_THUNDERSTORM } else { LEVEL_EVENT_STOP_THUNDERSTORM }, (t * 65535.0) as i32);
+                    }
+                }
+            }
             Event::EntitySpawned(e) => {
                 if self.stage == Stage::Playing {
                     self.spawn_entity(e);

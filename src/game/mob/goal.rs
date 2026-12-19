@@ -1,0 +1,247 @@
+//! Goal-based AI (vanilla `GoalSelector`, `WrappedGoal`, `Goal`) and the controls goals
+//! steer (`Ai`).
+
+use super::nav::{BodyRotation, JumpControl, LookControl, MoveControl, Navigation};
+use super::{Cx, Mob};
+use std::any::Any;
+
+/// Which controls a goal takes over (vanilla `Goal.Flag`).
+pub mod flag {
+    pub const MOVE: u8 = 1;
+    pub const LOOK: u8 = 2;
+    pub const JUMP: u8 = 4;
+    pub const TARGET: u8 = 8;
+}
+
+/// A vanilla goal. `can_use` and `can_continue` may update the goal's own state (most pick
+/// a target there), as vanilla's do.
+pub trait Goal: Send + Any {
+    fn flags(&self) -> u8 {
+        0
+    }
+    fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool;
+    fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        self.can_use(m, cx)
+    }
+    fn interruptible(&self) -> bool {
+        true
+    }
+    fn start(&mut self, _m: &mut Mob, _cx: &mut Cx) {}
+    fn stop(&mut self, _m: &mut Mob, _cx: &mut Cx) {}
+    fn every_tick(&self) -> bool {
+        false
+    }
+    fn tick(&mut self, _m: &mut Mob, _cx: &mut Cx) {}
+    fn as_any(&self) -> &dyn Any;
+    fn as_any_mut(&mut self) -> &mut dyn Any;
+}
+
+/// `Goal.adjustedTickDelay`: goals that do not tick every tick run every other tick.
+pub fn adjusted(g: &dyn Goal, ticks: i32) -> i32 {
+    if g.every_tick() { ticks } else { reduced(ticks) }
+}
+
+/// `Goal.reducedTickDelay`.
+pub fn reduced(ticks: i32) -> i32 {
+    (ticks + 1) / 2
+}
+
+/// Implements the `Any` plumbing of `Goal` for a type.
+#[macro_export]
+macro_rules! goal_any {
+    () => {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    };
+}
+
+struct Wrapped {
+    prio: i32,
+    running: bool,
+    goal: Box<dyn Goal>,
+}
+
+/// Goals by priority and the controls each running one holds.
+#[derive(Default)]
+pub struct GoalSelector {
+    goals: Vec<Wrapped>,
+    /// Index of the goal holding each flag (bit index), if any.
+    locked: [Option<u16>; 4],
+    disabled: u8,
+}
+
+impl GoalSelector {
+    pub fn add(&mut self, prio: i32, goal: impl Goal) {
+        self.goals.push(Wrapped { prio, running: false, goal: Box::new(goal) });
+    }
+
+    pub fn add_boxed(&mut self, prio: i32, goal: Box<dyn Goal>) {
+        self.goals.push(Wrapped { prio, running: false, goal });
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.goals.is_empty()
+    }
+
+    /// Remove goals of a type (stopping them if running).
+    pub fn remove<G: Goal>(&mut self, m: &mut Mob, cx: &mut Cx) {
+        for w in &mut self.goals {
+            if w.running && w.goal.as_any().is::<G>() {
+                w.goal.stop(m, cx);
+                w.running = false;
+            }
+        }
+        self.goals.retain(|w| !w.goal.as_any().is::<G>());
+        self.relock();
+    }
+
+    /// Remove goals of a type without running their `stop` (setting AI up).
+    pub fn remove_quiet<G: Goal>(&mut self) {
+        self.goals.retain(|w| !w.goal.as_any().is::<G>());
+        self.relock();
+    }
+
+    fn relock(&mut self) {
+        for f in 0..4 {
+            self.locked[f] = None;
+        }
+        for (i, w) in self.goals.iter().enumerate() {
+            if w.running {
+                for f in 0..4 {
+                    if w.goal.flags() & (1 << f) != 0 {
+                        self.locked[f] = Some(i as u16);
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn get<G: Goal>(&self) -> Option<&G> {
+        self.goals.iter().find_map(|w| w.goal.as_any().downcast_ref::<G>())
+    }
+    pub fn get_mut<G: Goal>(&mut self) -> Option<&mut G> {
+        self.goals.iter_mut().find_map(|w| w.goal.as_any_mut().downcast_mut::<G>())
+    }
+    pub fn running<G: Goal>(&self) -> bool {
+        self.goals.iter().any(|w| w.running && w.goal.as_any().is::<G>())
+    }
+    /// Whether any goal is running.
+    pub fn any_running(&self) -> bool {
+        self.goals.iter().any(|w| w.running)
+    }
+
+    pub fn set_flag(&mut self, flag: u8, enabled: bool) {
+        if enabled { self.disabled &= !flag } else { self.disabled |= flag }
+    }
+
+    fn replaceable(&self, i: usize) -> bool {
+        let g = &self.goals[i];
+        let flags = g.goal.flags();
+        (0..4).all(|f| {
+            if flags & (1 << f) == 0 {
+                return true;
+            }
+            match self.locked[f] {
+                None => true,
+                Some(j) => {
+                    let o = &self.goals[j as usize];
+                    o.goal.interruptible() && g.prio < o.prio
+                }
+            }
+        })
+    }
+
+    pub fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
+        for i in 0..self.goals.len() {
+            let w = &mut self.goals[i];
+            if w.running && (w.goal.flags() & self.disabled != 0 || !w.goal.can_continue(m, cx)) {
+                w.goal.stop(m, cx);
+                w.running = false;
+            }
+        }
+        for f in 0..4 {
+            if let Some(j) = self.locked[f] {
+                if !self.goals[j as usize].running {
+                    self.locked[f] = None;
+                }
+            }
+        }
+        for i in 0..self.goals.len() {
+            if self.goals[i].running || self.goals[i].goal.flags() & self.disabled != 0 || !self.replaceable(i) {
+                continue;
+            }
+            if !self.goals[i].goal.can_use(m, cx) {
+                continue;
+            }
+            let flags = self.goals[i].goal.flags();
+            for f in 0..4 {
+                if flags & (1 << f) != 0 {
+                    if let Some(j) = self.locked[f] {
+                        let o = &mut self.goals[j as usize];
+                        if o.running {
+                            o.goal.stop(m, cx);
+                            o.running = false;
+                        }
+                    }
+                    self.locked[f] = Some(i as u16);
+                }
+            }
+            self.goals[i].running = true;
+            self.goals[i].goal.start(m, cx);
+        }
+        self.tick_running(m, cx, true);
+    }
+
+    pub fn tick_running(&mut self, m: &mut Mob, cx: &mut Cx, all: bool) {
+        for w in &mut self.goals {
+            if w.running && (all || w.goal.every_tick()) {
+                w.goal.tick(m, cx);
+            }
+        }
+    }
+
+    /// Stop every running goal (the mob died or its AI was switched off).
+    pub fn stop_all(&mut self, m: &mut Mob, cx: &mut Cx) {
+        for w in &mut self.goals {
+            if w.running {
+                w.goal.stop(m, cx);
+                w.running = false;
+            }
+        }
+        self.locked = [None; 4];
+    }
+}
+
+/// A mob's brain: its goals and the controls they steer.
+#[derive(Default)]
+pub struct Ai {
+    pub goals: GoalSelector,
+    pub targets: GoalSelector,
+    pub nav: Navigation,
+    pub mover: MoveControl,
+    pub look: LookControl,
+    pub jump: JumpControl,
+    pub body: BodyRotation,
+    /// Per-mob overrides of path type costs (vanilla `setPathfindingMalus`).
+    pub malus: Vec<(super::blocks::PathType, f32)>,
+    /// Entities this mob can or cannot see this tick (vanilla `Sensing`).
+    pub seen: Vec<i32>,
+    pub unseen: Vec<i32>,
+}
+
+impl Ai {
+    pub fn malus(&self, t: super::blocks::PathType) -> f32 {
+        self.malus.iter().find(|(p, _)| *p == t).map_or(t.malus(), |(_, v)| *v)
+    }
+    pub fn set_malus(&mut self, t: super::blocks::PathType, v: f32) {
+        if let Some(e) = self.malus.iter_mut().find(|(p, _)| *p == t) {
+            e.1 = v;
+        } else {
+            self.malus.push((t, v));
+        }
+    }
+}

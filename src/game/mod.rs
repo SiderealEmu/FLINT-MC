@@ -12,6 +12,7 @@
 pub mod banner;
 pub mod attribute;
 pub mod container;
+pub mod damage;
 pub mod effect;
 pub mod enchant;
 pub mod fluid;
@@ -22,6 +23,7 @@ pub mod loot;
 pub mod machine;
 pub mod map;
 pub mod menu;
+pub mod mob;
 pub mod physics;
 mod place;
 pub mod recipe;
@@ -30,6 +32,7 @@ pub mod rules;
 mod player;
 mod sim;
 pub mod command_out;
+pub mod time;
 
 pub use item::ItemStack;
 pub use sim::{CmdSettings, Settings};
@@ -107,21 +110,7 @@ pub struct EntitySnapshot {
     pub kind: EntityKind,
 }
 
-/// Why something took damage (what the death message says).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DamageKind {
-    Generic,
-    Fall,
-    Void,
-    Starve,
-    PlayerAttack,
-    Kill,
-    /// Standing in a lit campfire.
-    Campfire,
-    /// Poison, instant damage.
-    Magic,
-    Wither,
-}
+pub use damage::DamageKind;
 
 #[derive(Debug)]
 pub enum Event {
@@ -247,6 +236,10 @@ pub enum Event {
     Kick(Arc<crate::text::Text>),
     /// Something only commands cause (titles, sounds, scoreboards...), see `command_out`.
     Cmd(Arc<command_out::CmdEvent>),
+    /// The game time, and world clocks that changed (Java SET_TIME; Bedrock SetTime).
+    Time(time::TimeSync),
+    /// Rain started or stopped, or its strength changed (overworld).
+    Weather(time::WeatherUpdate),
 }
 
 pub type EventTx = mpsc::UnboundedSender<Arc<Event>>;
@@ -258,6 +251,10 @@ pub struct JoinInfo {
     pub gamemode: u8,
     pub others: Vec<PlayerSnapshot>,
     pub entities: Vec<EntitySnapshot>,
+    /// The game time and every world clock.
+    pub time: time::TimeSync,
+    /// Rain and thunder strengths (0 to 1) when it is raining, else None.
+    pub weather: Option<(f32, f32)>,
 }
 
 /// Mining actions.

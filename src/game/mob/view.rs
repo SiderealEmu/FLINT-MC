@@ -1,0 +1,317 @@
+//! Reading the world from mob code: chunk snapshots taken once per tick, so block, light
+//! and collision lookups take no locks.
+
+use crate::data::blocks::registry;
+use crate::data::generated as ids;
+use crate::game::physics::Aabb;
+use crate::world::chunk::Chunk;
+use crate::world::{ChunkPos, HEIGHT, MIN_Y, World};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// Read access to blocks for mobs. Unloaded chunks read as air and are reported by `loaded`.
+pub trait BlockView {
+    fn block(&self, x: i32, y: i32, z: i32) -> u16;
+    fn loaded(&self, x: i32, z: i32) -> bool;
+    /// (sky light, block light) at a position.
+    fn light(&self, x: i32, y: i32, z: i32) -> (u8, u8);
+    /// Height of the first block above the column's top match of a heightmap
+    /// (0 world surface, 1 motion blocking, 2 motion blocking no leaves, 3 ocean floor).
+    fn height(&self, kind: usize, x: i32, z: i32) -> i32;
+    /// Biome registry index at a block (plains in views without biomes).
+    fn biome(&self, _x: i32, _y: i32, _z: i32) -> u8 {
+        0
+    }
+}
+
+/// Heightmap indices (as chunks store them).
+pub const HM_WORLD_SURFACE: usize = 0;
+pub const HM_MOTION_BLOCKING: usize = 1;
+pub const HM_MOTION_BLOCKING_NO_LEAVES: usize = 2;
+pub const HM_OCEAN_FLOOR: usize = 3;
+
+/// Chunk snapshots for one tick.
+pub struct Region<'w> {
+    world: &'w World,
+    chunks: RefCell<HashMap<(i32, i32), Option<Arc<Chunk>>>>,
+    last: RefCell<Option<((i32, i32), Option<Arc<Chunk>>)>>,
+}
+
+impl<'w> Region<'w> {
+    pub fn new(world: &'w World) -> Self {
+        Region { world, chunks: RefCell::new(HashMap::new()), last: RefCell::new(None) }
+    }
+
+    #[inline]
+    fn with<R>(&self, cx: i32, cz: i32, f: impl FnOnce(Option<&Chunk>) -> R) -> R {
+        {
+            let last = self.last.borrow();
+            if let Some((k, c)) = last.as_ref() {
+                if *k == (cx, cz) {
+                    return f(c.as_deref());
+                }
+            }
+        }
+        let c = self.chunks.borrow_mut().entry((cx, cz)).or_insert_with(|| self.world.chunk_if_loaded(ChunkPos { x: cx, z: cz })).clone();
+        let r = f(c.as_deref());
+        *self.last.borrow_mut() = Some(((cx, cz), c));
+        r
+    }
+
+    /// Forget a chunk's snapshot (after a mob changed a block in it).
+    pub fn invalidate(&self, x: i32, z: i32) {
+        let k = (x >> 4, z >> 4);
+        self.chunks.borrow_mut().remove(&k);
+        let mut last = self.last.borrow_mut();
+        if last.as_ref().is_some_and(|(lk, _)| *lk == k) {
+            *last = None;
+        }
+    }
+
+    pub fn world(&self) -> &'w World {
+        self.world
+    }
+}
+
+impl BlockView for Region<'_> {
+    #[inline]
+    fn block(&self, x: i32, y: i32, z: i32) -> u16 {
+        if !(MIN_Y..MIN_Y + HEIGHT).contains(&y) {
+            return ids::AIR;
+        }
+        self.with(x >> 4, z >> 4, |c| c.map_or(ids::AIR, |c| c.get(x & 15, y - MIN_Y, z & 15)))
+    }
+    fn loaded(&self, x: i32, z: i32) -> bool {
+        self.with(x >> 4, z >> 4, |c| c.is_some())
+    }
+    fn light(&self, x: i32, y: i32, z: i32) -> (u8, u8) {
+        let ly = y - MIN_Y + 16;
+        if ly < 0 {
+            return (0, 0);
+        }
+        if ly >= (crate::world::chunk::LIGHT_SECTIONS * 16) as i32 {
+            return (15, 0);
+        }
+        self.with(x >> 4, z >> 4, |c| {
+            let Some(c) = c else { return (0, 0) };
+            let i = (((ly & 15) << 8) | ((z & 15) << 4) | (x & 15)) as usize;
+            (c.sky[(ly >> 4) as usize].get(i), c.block_light[(ly >> 4) as usize].get(i))
+        })
+    }
+    fn height(&self, kind: usize, x: i32, z: i32) -> i32 {
+        self.with(x >> 4, z >> 4, |c| c.map_or(MIN_Y, |c| c.heightmaps[kind][(((z & 15) << 4) | (x & 15)) as usize] as i32 + MIN_Y))
+    }
+    fn biome(&self, x: i32, y: i32, z: i32) -> u8 {
+        self.with(x >> 4, z >> 4, |c| c.map_or(0, |c| c.biome_at(x & 15, (y - MIN_Y).clamp(0, HEIGHT - 1), z & 15)))
+    }
+}
+
+/// Collision boxes of the blocks a box touches.
+pub fn block_boxes<V: BlockView + ?Sized>(v: &V, area: &Aabb, out: &mut Vec<Aabb>) {
+    let reg = registry();
+    let (x0, x1) = (area.min[0].floor() as i32, area.max[0].ceil() as i32);
+    let (y0, y1) = ((area.min[1].floor() as i32) - 1, area.max[1].ceil() as i32);
+    let (z0, z1) = (area.min[2].floor() as i32, area.max[2].ceil() as i32);
+    if (x1 - x0) as i64 * (y1 - y0) as i64 * (z1 - z0) as i64 > 8192 {
+        return;
+    }
+    for x in x0..x1 {
+        for z in z0..z1 {
+            for y in y0..y1 {
+                let s = v.block(x, y, z);
+                let info = reg.info(s);
+                for b in &reg.shapes[info.shape as usize] {
+                    let bb = Aabb {
+                        min: [x as f64 + b[0] as f64, y as f64 + b[1] as f64, z as f64 + b[2] as f64],
+                        max: [x as f64 + b[3] as f64, y as f64 + b[4] as f64, z as f64 + b[5] as f64],
+                    };
+                    if bb.intersects(area) {
+                        out.push(bb);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Whether a box overlaps any block's collision shape (vanilla `noCollision`, blocks only).
+pub fn has_collision<V: BlockView + ?Sized>(v: &V, area: &Aabb) -> bool {
+    let reg = registry();
+    let (x0, x1) = (area.min[0].floor() as i32, area.max[0].ceil() as i32);
+    let (y0, y1) = ((area.min[1].floor() as i32) - 1, area.max[1].ceil() as i32);
+    let (z0, z1) = (area.min[2].floor() as i32, area.max[2].ceil() as i32);
+    for x in x0..x1 {
+        for z in z0..z1 {
+            for y in y0..y1 {
+                let s = v.block(x, y, z);
+                for b in &reg.shapes[reg.info(s).shape as usize] {
+                    let bb = Aabb {
+                        min: [x as f64 + b[0] as f64, y as f64 + b[1] as f64, z as f64 + b[2] as f64],
+                        max: [x as f64 + b[3] as f64, y as f64 + b[4] as f64, z as f64 + b[5] as f64],
+                    };
+                    if bb.intersects(area) {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Where a ray from `from` to `to` first hits a block's collision shape (or a fluid's
+/// surface with `fluids`): the hit point and the block (vanilla `Level.clip` with
+/// `ClipContext.Block.COLLIDER`).
+pub fn clip<V: BlockView + ?Sized>(v: &V, from: [f64; 3], to: [f64; 3], fluids: bool) -> Option<([f64; 3], [i32; 3])> {
+    if from == to {
+        return None;
+    }
+    let reg = registry();
+    // Vanilla nudges both ends by -1e-7 (`Mth.lerp(-1.0E-7, ...)`).
+    let lerp = |t: f64, a: f64, b: f64| a + t * (b - a);
+    let (tx, ty, tz) = (lerp(-1.0e-7, to[0], from[0]), lerp(-1.0e-7, to[1], from[1]), lerp(-1.0e-7, to[2], from[2]));
+    let (fx, fy, fz) = (lerp(-1.0e-7, from[0], to[0]), lerp(-1.0e-7, from[1], to[1]), lerp(-1.0e-7, from[2], to[2]));
+    let (mut x, mut y, mut z) = (fx.floor() as i32, fy.floor() as i32, fz.floor() as i32);
+    let test = |x: i32, y: i32, z: i32| -> Option<[f64; 3]> {
+        let s = v.block(x, y, z);
+        let mut best: Option<(f64, [f64; 3])> = None;
+        let mut try_box = |b: [f64; 6]| {
+            if let Some(t) = ray_box(from, to, [x as f64 + b[0], y as f64 + b[1], z as f64 + b[2]], [x as f64 + b[3], y as f64 + b[4], z as f64 + b[5]]) {
+                if best.is_none_or(|(bt, _)| t < bt) {
+                    best = Some((t, [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t, from[2] + (to[2] - from[2]) * t]));
+                }
+            }
+        };
+        for b in &reg.shapes[reg.info(s).shape as usize] {
+            try_box([b[0] as f64, b[1] as f64, b[2] as f64, b[3] as f64, b[4] as f64, b[5] as f64]);
+        }
+        if fluids {
+            let f = super::fluid::of(s);
+            if !f.is_empty() {
+                let h = if f.is_source() && super::fluid::of(v.block(x, y + 1, z)).kind == f.kind { 1.0 } else { f.own_height() as f64 };
+                try_box([0.0, 0.0, 0.0, 1.0, h, 1.0]);
+            }
+        }
+        best.map(|b| b.1)
+    };
+    if let Some(p) = test(x, y, z) {
+        return Some((p, [x, y, z]));
+    }
+    let (dx, dy, dz) = (tx - fx, ty - fy, tz - fz);
+    let (sx, sy, sz) = (dx.signum() as i32, dy.signum() as i32, dz.signum() as i32);
+    let ddx = if sx == 0 { f64::MAX } else { sx as f64 / dx };
+    let ddy = if sy == 0 { f64::MAX } else { sy as f64 / dy };
+    let ddz = if sz == 0 { f64::MAX } else { sz as f64 / dz };
+    let frac = |v: f64| v - v.floor();
+    let mut tmx = ddx * if sx > 0 { 1.0 - frac(fx) } else { frac(fx) };
+    let mut tmy = ddy * if sy > 0 { 1.0 - frac(fy) } else { frac(fy) };
+    let mut tmz = ddz * if sz > 0 { 1.0 - frac(fz) } else { frac(fz) };
+    let mut steps = 0;
+    while tmx <= 1.0 || tmy <= 1.0 || tmz <= 1.0 {
+        steps += 1;
+        if steps > 1024 {
+            break;
+        }
+        if tmx < tmy {
+            if tmx < tmz {
+                x += sx;
+                tmx += ddx;
+            } else {
+                z += sz;
+                tmz += ddz;
+            }
+        } else if tmy < tmz {
+            y += sy;
+            tmy += ddy;
+        } else {
+            z += sz;
+            tmz += ddz;
+        }
+        if let Some(p) = test(x, y, z) {
+            return Some((p, [x, y, z]));
+        }
+    }
+    None
+}
+
+/// Where along `from`..`to` (0..=1) a segment enters a box, if it does.
+fn ray_box(from: [f64; 3], to: [f64; 3], min: [f64; 3], max: [f64; 3]) -> Option<f64> {
+    let mut t0: f64 = 0.0;
+    let mut t1: f64 = 1.0;
+    for a in 0..3 {
+        let d = to[a] - from[a];
+        if d.abs() < 1e-12 {
+            if from[a] < min[a] || from[a] > max[a] {
+                return None;
+            }
+        } else {
+            let (mut ta, mut tb) = ((min[a] - from[a]) / d, (max[a] - from[a]) / d);
+            if ta > tb {
+                std::mem::swap(&mut ta, &mut tb);
+            }
+            t0 = t0.max(ta);
+            t1 = t1.min(tb);
+            if t0 > t1 {
+                return None;
+            }
+        }
+    }
+    Some(t0)
+}
+
+/// Top of a block's collision shape relative to the block (0 if it has none).
+pub fn shape_top(state: u16) -> f64 {
+    let reg = registry();
+    reg.shapes[reg.info(state).shape as usize].iter().map(|b| b[4] as f64).fold(0.0, f64::max)
+}
+
+/// Whether a block has any collision shape.
+#[inline]
+pub fn has_shape(state: u16) -> bool {
+    let reg = registry();
+    !reg.shapes[reg.info(state).shape as usize].is_empty()
+}
+
+/// A world for tests: a map of blocks over air, every chunk loaded, full sky light.
+#[cfg(test)]
+pub struct TestView {
+    pub blocks: HashMap<(i32, i32, i32), u16>,
+}
+
+#[cfg(test)]
+impl TestView {
+    pub fn new() -> Self {
+        TestView { blocks: HashMap::new() }
+    }
+    pub fn set(&mut self, x: i32, y: i32, z: i32, name: &str) {
+        self.blocks.insert((x, y, z), registry().block(name).unwrap().default);
+    }
+    pub fn set_state(&mut self, x: i32, y: i32, z: i32, state: u16) {
+        self.blocks.insert((x, y, z), state);
+    }
+    /// A floor of `name` at height y over a square.
+    pub fn floor(&mut self, y: i32, r: i32, name: &str) {
+        for x in -r..=r {
+            for z in -r..=r {
+                self.set(x, y, z, name);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+impl BlockView for TestView {
+    fn block(&self, x: i32, y: i32, z: i32) -> u16 {
+        self.blocks.get(&(x, y, z)).copied().unwrap_or(ids::AIR)
+    }
+    fn loaded(&self, _x: i32, _z: i32) -> bool {
+        true
+    }
+    fn light(&self, _x: i32, _y: i32, _z: i32) -> (u8, u8) {
+        (15, 0)
+    }
+    fn height(&self, _kind: usize, x: i32, z: i32) -> i32 {
+        (MIN_Y..MIN_Y + HEIGHT).rev().find(|&y| self.block(x, y, z) != ids::AIR).map_or(MIN_Y, |y| y + 1)
+    }
+}

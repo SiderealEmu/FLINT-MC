@@ -1,0 +1,302 @@
+//! Per-type mob behaviour: one `Behavior` per vanilla entity class (its overrides of
+//! `Entity`, `LivingEntity` and `Mob`), and `Kind`, the per-type state a mob carries
+//! (wool colour, swell timer, trades...).
+
+use super::fluid::Fluid;
+use super::nav::NavKind;
+use super::scene::Ent;
+use super::types_gen::{SOUNDS, base};
+use super::{Cx, Damage, Mob, slot};
+use crate::game::DamageKind;
+use crate::game::ItemStack;
+use crate::game::effect::Effect;
+use crate::nbt::Compound;
+
+/// What a player's right click on a mob did (vanilla `InteractionResult`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Interact {
+    /// Nothing: let the item do its own thing.
+    Pass,
+    /// Handled; swing the arm.
+    Success,
+    /// Handled, and the held item changes (used up, filled...).
+    Consume(ItemStack),
+}
+
+/// Per-type state.
+#[derive(Clone, Debug, Default)]
+pub enum Kind {
+    #[default]
+    None,
+}
+
+/// A vanilla entity class's overrides. Every method has vanilla's base behaviour as its
+/// default, so a type implements only what its class changes.
+#[allow(unused_variables)]
+pub trait Behavior: Sync + Send {
+    // ----- setup -----
+    /// Type state and attributes for a new mob (constructor).
+    fn create(&self, m: &mut Mob) {}
+    /// Goals and target goals (`registerGoals`).
+    fn goals(&self, m: &mut Mob) {}
+    /// A freshly spawned mob picks its looks and gear (`finalizeSpawn`).
+    fn finalize_spawn(&self, m: &mut Mob, cx: &mut Cx) {}
+
+    // ----- size -----
+    fn age_scale(&self, m: &Mob) -> f64 {
+        if m.is_baby() { 0.5 } else { 1.0 }
+    }
+    /// (width, height, eye height) before scaling.
+    fn dimensions(&self, m: &Mob) -> (f32, f32, f32) {
+        (m.t.width, m.t.height, m.t.eye)
+    }
+
+    // ----- movement -----
+    fn nav_kind(&self, m: &Mob) -> NavKind {
+        NavKind::Ground
+    }
+    fn stands_on_lava(&self, m: &Mob) -> bool {
+        false
+    }
+    /// `canStandOnFluid` (striders on lava).
+    fn stands_on_fluid(&self, m: &Mob, f: Fluid) -> bool {
+        false
+    }
+    fn affected_by_fluids(&self, m: &Mob) -> bool {
+        true
+    }
+    fn pushed_by_fluid(&self, m: &Mob) -> bool {
+        true
+    }
+    fn pushable(&self, m: &Mob) -> bool {
+        true
+    }
+    fn omnidirectional_air_mover(&self, m: &Mob) -> bool {
+        false
+    }
+    /// `shouldDiscardFriction`.
+    fn discard_friction(&self, m: &Mob) -> bool {
+        false
+    }
+    /// `getFlyingSpeed`: acceleration in the air.
+    fn flying_speed(&self, m: &Mob) -> f32 {
+        0.02
+    }
+    fn water_slow_down(&self, m: &Mob) -> f32 {
+        0.8
+    }
+    /// Replace `travel` (flying mobs, fish). Return true when handled.
+    fn travel(&self, m: &mut Mob, cx: &mut Cx, input: [f64; 3]) -> bool {
+        false
+    }
+    /// `MoveKind::Custom` move control.
+    fn move_tick(&self, m: &mut Mob, cx: &mut Cx) {}
+    /// `LookKind::Custom` look control.
+    fn look_tick(&self, m: &mut Mob, cx: &mut Cx) {}
+    fn head_rot_speed(&self, m: &Mob) -> i32 {
+        10
+    }
+    fn max_head_x_rot(&self, m: &Mob) -> i32 {
+        40
+    }
+    fn max_head_y_rot(&self, m: &Mob) -> i32 {
+        75
+    }
+    /// `jumpInLiquid` (`lava` when only lava is deep enough).
+    fn jump_in_liquid(&self, m: &mut Mob, lava: bool) {
+        m.vel[1] += 0.04_f32 as f64;
+    }
+    /// `isImmobile`.
+    fn immobile(&self, m: &Mob) -> bool {
+        m.health <= 0.0
+    }
+    /// Keeps moving with `NoAI` (vanilla still runs travel for no-AI mobs' gravity).
+    fn moves_without_ai(&self, m: &Mob) -> bool {
+        false
+    }
+
+    // ----- breathing, burning, falling -----
+    fn max_air(&self, m: &Mob) -> i32 {
+        300
+    }
+    fn can_breathe_underwater(&self, m: &Mob) -> bool {
+        m.tagged("can_breathe_under_water")
+    }
+    /// Hurt by water and rain (endermen, blazes, snow golems).
+    fn sensitive_to_water(&self, m: &Mob) -> bool {
+        false
+    }
+    fn causes_fall_damage(&self, m: &Mob) -> bool {
+        true
+    }
+    /// The slot whose item shields a burning undead mob from the sun.
+    fn sun_protection_slot(&self, m: &Mob) -> usize {
+        slot::HEAD
+    }
+    fn burns_in_daylight(&self, m: &Mob) -> bool {
+        m.tagged("burn_in_daylight")
+    }
+
+    // ----- sounds -----
+    /// `SoundSource` for the mob's sounds (5 hostile, 6 neutral, 8 ambient).
+    fn sound_source(&self, m: &Mob) -> u8 {
+        if m.t.is_a(base::MONSTER) { 5 } else { 6 }
+    }
+    fn sound_volume(&self, m: &Mob) -> f32 {
+        1.0
+    }
+    /// (Java sound event, Bedrock level sound event).
+    fn ambient_sound(&self, m: &Mob) -> (&'static str, &'static str) {
+        (SOUNDS[m.ty as usize][0], "ambient")
+    }
+    fn hurt_sound(&self, m: &Mob, d: &Damage) -> (&'static str, &'static str) {
+        let s = SOUNDS[m.ty as usize][1];
+        (
+            if !s.is_empty() {
+                s
+            } else if m.t.is_a(base::MONSTER) {
+                "entity.hostile.hurt"
+            } else {
+                "entity.generic.hurt"
+            },
+            "hurt",
+        )
+    }
+    fn death_sound(&self, m: &Mob) -> (&'static str, &'static str) {
+        let s = SOUNDS[m.ty as usize][2];
+        (
+            if !s.is_empty() {
+                s
+            } else if m.t.is_a(base::MONSTER) {
+                "entity.hostile.death"
+            } else {
+                "entity.generic.death"
+            },
+            "death",
+        )
+    }
+    /// Ticks between ambient sounds (`getAmbientSoundInterval`).
+    fn ambient_sound_interval(&self, m: &Mob) -> i32 {
+        80
+    }
+    fn splash_sound(&self, m: &Mob) -> (&'static str, &'static str) {
+        (if m.t.is_a(base::MONSTER) { "entity.hostile.splash" } else { "entity.generic.splash" }, "splash")
+    }
+    fn splash_sound_fast(&self, m: &Mob) -> (&'static str, &'static str) {
+        (if m.t.is_a(base::MONSTER) { "entity.hostile.splash" } else { "entity.generic.splash" }, "splash")
+    }
+    fn fall_sound_small(&self, m: &Mob) -> (&'static str, &'static str) {
+        (if m.t.is_a(base::MONSTER) { "entity.hostile.small_fall" } else { "entity.generic.small_fall" }, "fall.small")
+    }
+    fn fall_sound_big(&self, m: &Mob) -> (&'static str, &'static str) {
+        (if m.t.is_a(base::MONSTER) { "entity.hostile.big_fall" } else { "entity.generic.big_fall" }, "fall.big")
+    }
+
+    // ----- damage and death -----
+    fn immune_to(&self, m: &Mob, kind: DamageKind) -> bool {
+        false
+    }
+    /// Before damage applies: change the amount, or cancel with `None` (endermen dodge
+    /// arrows, shields...).
+    fn on_hurt(&self, m: &mut Mob, cx: &mut Cx, d: &Damage, amount: f32) -> Option<f32> {
+        Some(amount)
+    }
+    fn after_hurt(&self, m: &mut Mob, cx: &mut Cx, d: &Damage, amount: f32) {}
+    /// Damage to entities that are not living (boats, minecarts, end crystals).
+    fn hurt_non_living(&self, m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
+        false
+    }
+    fn on_death(&self, m: &mut Mob, cx: &mut Cx, d: &Damage) {}
+    /// `shouldDropLoot`.
+    fn drops_loot(&self, m: &Mob) -> bool {
+        m.t.is_a(base::MONSTER) || !m.is_baby()
+    }
+    /// A loot table other than the type's (sheep colours, frog variants).
+    fn loot_table(&self, m: &Mob) -> Option<&'static str> {
+        None
+    }
+    /// `dropCustomDeathLoot` beyond equipment (creeper discs, wither stars).
+    fn drop_custom_loot(&self, m: &mut Mob, cx: &mut Cx, d: &Damage, by_player: bool, looting: u8) {}
+    /// `shouldDropExperience`.
+    fn drops_experience(&self, m: &Mob) -> bool {
+        m.t.is_a(base::MONSTER) || !m.is_baby()
+    }
+    /// `getBaseExperienceReward`.
+    fn xp_reward(&self, m: &mut Mob, cx: &mut Cx) -> i32 {
+        if m.t.is_a(base::ANIMAL) {
+            return 1 + m.rng.int(3);
+        }
+        let mut r = m.xp_reward;
+        if r > 0 {
+            for s in 0..slot::COUNT {
+                if s == slot::SADDLE {
+                    continue;
+                }
+                if !m.equipment[s].is_empty() && m.drop_chances[s] <= 1.0 {
+                    r += 1 + m.rng.int(3);
+                }
+            }
+        }
+        r
+    }
+    fn can_be_affected(&self, m: &Mob, e: &Effect) -> bool {
+        true
+    }
+    /// Melee hits use `mob_attack` (true) or `mob_attack_no_aggro`.
+    /// Type-specific `canAttack` checks (on top of the common ones).
+    fn can_attack(&self, m: &Mob, target: &Ent) -> bool {
+        true
+    }
+    fn aggro_attack(&self, m: &Mob) -> bool {
+        true
+    }
+
+    // ----- ticking -----
+    /// Extra work each tick after movement and AI (`tick` overrides).
+    /// `PathfinderMob.getWalkTargetValue`: how much the mob likes a spot (random strolls
+    /// pick the best of ten).
+    fn walk_target_value(&self, m: &Mob, cx: &Cx, p: [i32; 3]) -> f32 {
+        if m.t.is_a(base::ANIMAL) {
+            if crate::data::blocks::registry().block_of(cx.view.block(p[0], p[1] - 1, p[2])).name == "grass_block" { 10.0 } else { cx.light_cost(p) }
+        } else if m.t.is_a(base::MONSTER) {
+            -cx.light_cost(p)
+        } else {
+            0.0
+        }
+    }
+    fn tick(&self, m: &mut Mob, cx: &mut Cx) {}
+    /// `customServerAiStep`: AI that is not goals.
+    fn custom_ai(&self, m: &mut Mob, cx: &mut Cx) {}
+    /// `aiStep` additions (eggs laid, items picked up...).
+    fn ai_step(&self, m: &mut Mob, cx: &mut Cx) {}
+    /// `removeWhenFarAway`.
+    fn remove_when_far_away(&self, m: &Mob, dist_sqr: f64) -> bool {
+        !(m.t.is_a(base::ANIMAL) || m.t.is_a(base::ABSTRACTGOLEM))
+    }
+    /// `requiresCustomPersistence`.
+    fn requires_persistence(&self, m: &Mob) -> bool {
+        m.leash.is_some()
+    }
+
+    // ----- players -----
+    /// A player's right click on the mob (`mobInteract`).
+    fn interact(&self, m: &mut Mob, cx: &mut Cx, player: &Ent, hand: u8, item: &ItemStack) -> Interact {
+        Interact::Pass
+    }
+
+    // ----- saving -----
+    fn save(&self, m: &Mob, c: &mut Compound) {}
+    fn load(&self, m: &mut Mob, c: &Compound) {}
+}
+
+/// Types with nothing of their own yet.
+pub struct Generic;
+impl Behavior for Generic {}
+
+static GENERIC: Generic = Generic;
+
+/// The behaviour of a type.
+pub fn behavior(ty: u16) -> &'static dyn Behavior {
+    let _ = ty;
+    &GENERIC
+}

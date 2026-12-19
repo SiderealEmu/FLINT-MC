@@ -144,8 +144,9 @@ fn ban_from(v: &Value, key: &str) -> Option<BanEntry> {
 impl Admin {
     /// Read the lists from `dir` (the server's working directory), creating empty files
     /// like vanilla does.
-    pub fn load(_world: &Path, settings: CmdSettings) -> Admin {
-        let dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    pub fn load(world: &Path, settings: CmdSettings) -> Admin {
+        // Tests keep their files inside their own world folder.
+        let dir = if cfg!(test) { world.to_path_buf() } else { std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")) };
         Self::load_from(dir, settings)
     }
 
