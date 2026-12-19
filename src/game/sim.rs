@@ -141,6 +141,8 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, world: Arc<World>, onl
     sim.cmd.control = control;
     let mut tick = tokio::time::interval(Duration::from_millis(50));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    // `/tick rate` changes the period; `/tick sprint` runs ticks back to back.
+    let mut period = sim.tick_period();
     // Keeps the chunks around players loaded (everything else unloads when idle).
     let mut keep = tokio::time::interval(Duration::from_secs(5));
     loop {
@@ -155,7 +157,16 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, world: Arc<World>, onl
                     world.keep_loaded(c, view + 1);
                 }
             }
-            _ = tick.tick(), if !sim.players.is_empty() => sim.run_tick(),
+            _ = tick.tick(), if !sim.players.is_empty() && !period.1 => sim.run_tick(),
+            _ = std::future::ready(()), if !sim.players.is_empty() && period.1 => sim.run_tick(),
+        }
+        let now = sim.tick_period();
+        if now != period {
+            if now.0 != period.0 {
+                tick = tokio::time::interval_at(tokio::time::Instant::now() + now.0, now.0);
+                tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            }
+            period = now;
         }
     }
     sim.save_all_blocking();
@@ -919,6 +930,7 @@ impl Sim {
         self.scoreboard_sync(id);
         self.bossbar_sync(id);
         self.border_sync(id);
+        self.tick_rate_sync(id);
     }
 
     fn ack(&mut self, id: i32, seq: i32) {
@@ -989,26 +1001,39 @@ impl Sim {
 
     fn run_tick(&mut self) {
         self.tick += 1;
+        let started = std::time::Instant::now();
+        // `/tick freeze`: only players (and functions) tick while the game is frozen.
+        let runs = self.tick_rate_begin();
         // Vanilla `MinecraftServer.tickChildren`: clocks and the time sync, then the
         // overworld's weather, before the level tick (which moves the game time on).
-        self.tick_time();
+        if runs {
+            self.tick_time();
+        }
         // Vanilla `ServerFunctionManager.tick`: `#minecraft:load` after a reload, `#minecraft:tick`.
         self.tick_functions();
         // Vanilla `ServerLevel.tick`: scheduled block and fluid ticks, then block events.
-        self.tick_level();
+        if runs {
+            self.tick_level();
+        }
         let ids: Vec<i32> = self.players.keys().copied().collect();
         for id in ids {
             self.tick_player(id);
             self.tick_maps(id);
             self.campfire_burns(id);
         }
-        self.tick_entities();
-        self.tick_mobs();
-        self.tick_commands();
-        self.entities_inside_blocks();
+        if runs {
+            self.tick_entities();
+            self.tick_mobs();
+            self.tick_commands();
+            self.entities_inside_blocks();
+        } else {
+            self.track_mobs();
+        }
         self.refresh_tickers();
-        self.tick_pistons();
-        self.tick_machines();
+        if runs {
+            self.tick_pistons();
+            self.tick_machines();
+        }
         if self.tick % 6000 == 0 {
             self.save_maps();
         }
@@ -1043,6 +1068,7 @@ impl Sim {
             }
         }
         self.flush();
+        self.tick_rate_end(started);
     }
 
     /// Which block entities tick: those in chunks within view distance of a player (vanilla

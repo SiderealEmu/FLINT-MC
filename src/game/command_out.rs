@@ -37,6 +37,10 @@ pub enum CmdEvent {
     Difficulty(u8),
     /// The player's spawn point was blocked when they respawned (vanilla game event 0).
     NoRespawnBlock,
+    /// The server's tick rate and whether the game is frozen (`/tick`).
+    TickingState { rate: f32, frozen: bool },
+    /// Ticks a frozen game still steps forward.
+    TickingStep(i32),
     /// Particles (`/particle`): `count` 0 is one particle moving along `delta` × `speed`,
     /// else `count` particles spread by `delta` (Java works them out itself).
     Particle { particle: crate::game::particle::Particle, force: bool, pos: [f64; 3], delta: [f32; 3], speed: f32, count: i32 },

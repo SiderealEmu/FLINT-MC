@@ -19,6 +19,7 @@ mod rules;
 mod scoreboard;
 mod scores;
 mod select;
+mod tick;
 mod visual;
 mod world;
 
@@ -119,6 +120,7 @@ pub(super) struct CmdState {
     pub seed: i64,
     pub bars: bossbar::Bars,
     pub border: border::Border,
+    pub tick: tick::TickRate,
     /// Data packs, functions, function tags and scheduled calls.
     pub fns: functions::Functions,
     /// Commands the current call chain may still run (`max_command_sequence_length`).
@@ -148,6 +150,7 @@ impl CmdState {
             seed: read_seed(dir),
             bars: bossbar::Bars::load(dir),
             border: border::Border::load(dir),
+            tick: tick::TickRate::default(),
             fns: functions::Functions::load(dir, function_level),
             quota: 0,
             aborted: false,
@@ -462,6 +465,7 @@ impl Sim {
             "kill" => self.cmd_kill(&a, src),
             "summon" => self.cmd_summon(&a, src),
             "particle" => self.cmd_particle(&a, src),
+            "tick" => self.cmd_tick(&a, src),
             "experience" | "xp" => self.cmd_experience(&a, src),
             "effect" => self.cmd_effect(&a, src),
             "tag" => self.cmd_tag(&a, src),

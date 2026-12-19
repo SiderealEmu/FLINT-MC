@@ -150,6 +150,11 @@ impl Play {
                 b.u8(0);
                 b.f32_be(0.0);
             }),
+            CmdEvent::TickingState { rate, frozen } => self.c.send(cb::TICKING_STATE, |b| {
+                b.f32_be(*rate);
+                b.bool(*frozen);
+            }),
+            CmdEvent::TickingStep(n) => self.c.send(cb::TICKING_STEP, |b| b.var(*n)),
             CmdEvent::Particle { particle, force, pos, delta, speed, count } => self.c.send(cb::LEVEL_PARTICLES, |b| {
                 b.bytes(&particle.java);
                 b.bool(*force);

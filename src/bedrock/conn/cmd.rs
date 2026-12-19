@@ -388,6 +388,7 @@ impl Conn {
             }
             CmdEvent::Difficulty(d) => self.send(SET_DIFFICULTY, |b| b.uvar(*d as u32)),
             CmdEvent::NoRespawnBlock => self.message_event(&Text::key("block.minecraft.spawn.not_valid"), false),
+            CmdEvent::TickingState { .. } | CmdEvent::TickingStep(_) => {}
             CmdEvent::Particle { particle, pos, delta, count, .. } => {
                 if particle.bedrock.is_empty() {
                     return;
