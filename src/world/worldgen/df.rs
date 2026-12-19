@@ -680,8 +680,8 @@ impl CompileCtx {
     /// `RandomState.getOrCreateNoise` (and the legacy nether climate noises).
     pub fn noise(&mut self, n: &NoiseRef) -> Arc<NoiseStack> {
         match n.key.as_str() {
-            "minecraft:temperature_nether" => return Arc::new(n.params.create_legacy_nether(&mut Random::legacy(self.seed))),
-            "minecraft:vegetation_nether" => return Arc::new(n.params.create_legacy_nether(&mut Random::legacy(self.seed.wrapping_add(1)))),
+            "minecraft:nether/temperature" => return Arc::new(n.params.create_legacy_nether(&mut Random::legacy(self.seed))),
+            "minecraft:nether/vegetation" => return Arc::new(n.params.create_legacy_nether(&mut Random::legacy(self.seed.wrapping_add(1)))),
             _ => {}
         }
         let random = self.random;

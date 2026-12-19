@@ -1,0 +1,510 @@
+//! The terrain step (`NoiseBasedChunkGenerator.buildTerrain`): noise, aquifers, carvers and
+//! material rules into a chunk, plus the biome steps before it, for one dimension and seed.
+
+use super::aquifer::{AIR, Aquifer, FluidPicker, SOLID, WAY_BELOW_MIN_Y};
+use super::biome::{self, BiomeId, NoiseBiomes, Source};
+use super::carver::{Carver, Mask};
+use super::df::Loader;
+use super::material::{Rules, State};
+use super::rand::Random;
+use super::router::{self, NoiseSettings, RandomState};
+use super::sampler::Ctx;
+use super::volume::Volume;
+use crate::data::blocks::registry;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+/// Blocks and biomes of a chunk being generated (`ProtoChunk`).
+pub struct Proto {
+    pub cx: i32,
+    pub cz: i32,
+    pub min_y: i32,
+    pub height: i32,
+    /// Block states, index ((y - min_y) * 16 + z) * 16 + x.
+    pub blocks: Vec<u16>,
+    /// Biome per block, same indexing.
+    pub biomes: Vec<BiomeId>,
+    /// Blocks whose fluid needs a tick once the chunk is live (`markPosForPostProcessing`).
+    pub post: Vec<u32>,
+}
+
+impl Proto {
+    pub fn new(cx: i32, cz: i32, min_y: i32, height: i32) -> Self {
+        let n = (16 * 16 * height) as usize;
+        Proto { cx, cz, min_y, height, blocks: vec![AIR; n], biomes: vec![0; n], post: Vec::new() }
+    }
+
+    #[inline]
+    pub fn idx(&self, x: i32, y: i32, z: i32) -> usize {
+        (((y - self.min_y) * 16 + z) * 16 + x) as usize
+    }
+
+    #[inline]
+    pub fn get(&self, x: i32, y: i32, z: i32) -> u16 {
+        if y < self.min_y || y >= self.min_y + self.height { AIR } else { self.blocks[self.idx(x, y, z)] }
+    }
+
+    /// `ChunkAccess.getBiome` with block coordinates relative to the chunk (y clamped).
+    #[inline]
+    pub fn biome(&self, x: i32, y: i32, z: i32) -> BiomeId {
+        let y = y.clamp(self.min_y, self.min_y + self.height - 1);
+        self.biomes[self.idx(x & 15, y, z & 15)]
+    }
+}
+
+/// Everything needed to generate one dimension's terrain for one seed.
+pub struct Generator {
+    pub seed: i64,
+    /// The dimension's build range (the chunk), which can be taller than the noise
+    /// (the Nether and End build to 256, their noise stops at 128).
+    pub min_y: i32,
+    pub height: i32,
+    pub settings: NoiseSettings,
+    pub rs: RandomState,
+    pub source: Source,
+    pub rules: Rules,
+    picker: FluidPicker,
+    noise_biomes: Mutex<HashMap<(i32, i32), Arc<NoiseBiomes>>>,
+}
+
+impl Generator {
+    /// `preset` is a noise settings id (overworld, nether, end, ...); `min_y` and `height`
+    /// are the dimension type's build range.
+    pub fn new(preset: &str, source: Source, seed: i64, min_y: i32, height: i32) -> Result<Self, String> {
+        let mut loader = Loader::default();
+        let mut settings = NoiseSettings::load(&mut loader, preset)?;
+        // NoiseSettings.clampToHeightAccessor: noise only where the dimension has blocks.
+        let noise_min = settings.min_y.max(min_y);
+        let noise_max = (settings.min_y + settings.height).min(min_y + height);
+        settings.min_y = noise_min;
+        settings.height = (noise_max - noise_min).max(0);
+        let rs = RandomState::new(&settings, seed);
+        let rule_json = settings.json.get("material_rule").cloned().ok_or("noise settings without material_rule")?;
+        let rules = Rules::new(&rs, &mut loader, &rule_json, settings.sea_level, settings.anchors())?;
+        let fluid = settings.json.get("default_fluid").and_then(|f| f.as_str().map(String::from).or_else(|| f.get("Name").and_then(|n| n.as_str()).map(String::from)));
+        let default_fluid = fluid.and_then(|f| registry().state(&f, |_| None)).unwrap_or(crate::data::generated::WATER);
+        let picker = FluidPicker { sea_level: settings.sea_level, default_fluid };
+        Ok(Generator { seed, min_y, height, settings, rs, source, rules, picker, noise_biomes: Mutex::new(HashMap::new()) })
+    }
+
+    /// Noise biomes of a chunk, computed once and kept while neighbours may need them.
+    pub fn noise_biomes(&self, cx: i32, cz: i32) -> Arc<NoiseBiomes> {
+        if let Some(n) = self.noise_biomes.lock().unwrap().get(&(cx, cz)) {
+            return n.clone();
+        }
+        let n = Arc::new(self.source.chunk_noise_biomes(&self.rs, cx, cz, self.min_y, self.height));
+        let mut m = self.noise_biomes.lock().unwrap();
+        if m.len() > 4096 {
+            m.clear();
+        }
+        m.entry((cx, cz)).or_insert(n).clone()
+    }
+
+    /// Replaces a chunk's cached noise biomes (tests: vanilla's answer for exact climate ties).
+    #[cfg(test)]
+    fn set_noise_biomes(&self, cx: i32, cz: i32, n: NoiseBiomes) {
+        self.noise_biomes.lock().unwrap().insert((cx, cz), Arc::new(n));
+    }
+
+    /// The biome steps and the terrain step for one chunk.
+    pub fn generate(&self, cx: i32, cz: i32) -> Proto {
+        let mut p = Proto::new(cx, cz, self.min_y, self.height);
+        biome::fill_block_biomes(cx, cz, self.min_y, self.height, self.seed, &|dx, dz| self.noise_biomes(cx + dx, cz + dz), &mut p.biomes);
+        if self.settings.height > 0 {
+            self.build_terrain(&mut p);
+        }
+        p
+    }
+
+    fn build_terrain(&self, p: &mut Proto) {
+        let s = &self.settings;
+        let rs = &self.rs;
+        let (cx, cz) = (p.cx, p.cz);
+        let vol = Volume::blocks(16, s.height, 16, cx << 4, s.min_y, cz << 4);
+        let mut ctx = Ctx::cached();
+        // NoiseChunk: aquifer first, then the density volume and each column's top.
+        let mut aquifer = Aquifer::new(rs, &mut ctx, &vol, self.picker);
+        let mut density = vec![0f32; vol.size()];
+        rs.router[router::FINAL_DENSITY].sample_volume(&mut ctx, &mut density, &vol);
+        let sy = vol.size_y;
+        let mut max_ys = [0i32; 256];
+        for z in 0..16 {
+            for x in 0..16 {
+                let (bx, bz) = (vol.block_x(x), vol.block_z(z));
+                let mut index = vol.index(x, sy - 1, z);
+                let mut found = -1;
+                for y in (0..sy).rev() {
+                    let d = density[index];
+                    index = index.wrapping_sub(1);
+                    if aquifer.compute(&mut ctx, bx, vol.block_y(y), bz, d as f64) != AIR {
+                        found = y;
+                        break;
+                    }
+                }
+                max_ys[(x + z * 16) as usize] = found;
+            }
+        }
+        let max_y_of = |x: i32, z: i32| max_ys[(x + z * 16) as usize];
+        // Carvers.
+        let mask = self.carving_mask(&mut ctx, cx, cz);
+        // ChunkTerrainBuilder: compiling the rules prefills the ore vein densities.
+        let top = *max_ys.iter().max().unwrap();
+        let with_blocks = Volume::blocks(16, (vol.block_y(top) - vol.min_y + 1).max(1), 16, vol.min_x, vol.min_y, vol.min_z);
+        let mut st = State::new(&self.rules, rs, &mut ctx, with_blocks);
+        let eroded = registry().biome("eroded_badlands");
+        let frozen = registry().biome("frozen_ocean");
+        let deep_frozen = registry().biome("deep_frozen_ocean");
+        let mut column = vec![AIR; sy as usize];
+        let mut fluid_updates = vec![false; sy as usize];
+        for x in 0..16 {
+            let bx = vol.block_x(x);
+            for z in 0..16 {
+                let bz = vol.block_z(z);
+                // prepareColumn
+                let max_y = max_y_of(x, z);
+                column.fill(AIR);
+                fluid_updates.fill(false);
+                let mut top_index = max_y;
+                let grad_x = max_y_of((x + 1).min(15), z) - max_y_of((x - 1).max(0), z);
+                let grad_z = max_y_of(x, (z + 1).min(15)) - max_y_of(x, (z - 1).max(0));
+                let mut di = vol.index(x, 0, z);
+                for y in 0..=max_y {
+                    let b = aquifer.compute(&mut ctx, bx, vol.block_y(y), bz, density[di] as f64);
+                    di += 1;
+                    if b != AIR {
+                        column[y as usize] = b;
+                        if b != SOLID && aquifer.should_schedule_fluid_update() {
+                            fluid_updates[y as usize] = true;
+                        }
+                    }
+                }
+                let initial_height = s.min_y + top_index + 1;
+                let surface_biome = p.biome(x, initial_height, z);
+                if Some(surface_biome) == eroded {
+                    self.rules.ext.eroded_badlands(&mut column, &mut top_index, s.min_y, bx, bz);
+                }
+                self.fill_column(p, &mut st, &mut ctx, &mut aquifer, &column, &fluid_updates, top_index, x, z, grad_x, grad_z, mask.as_ref());
+                if Some(surface_biome) == frozen || Some(surface_biome) == deep_frozen {
+                    let min_surface = st.min_surface_level(&mut ctx);
+                    let carved = |y: i32| mask.as_ref().is_some_and(|m| m.is_carved(x, y, z));
+                    let (min_y, max_y) = (p.min_y, p.min_y + p.height - 1);
+                    let cell = std::cell::RefCell::new(&mut *p);
+                    self.rules.ext.frozen_ocean(
+                        min_surface,
+                        surface_biome,
+                        bx,
+                        bz,
+                        initial_height,
+                        &mut |y| cell.borrow().get(x, y, z),
+                        &mut |y, b| {
+                            if y >= min_y && y <= max_y && !carved(y) {
+                                let mut p = cell.borrow_mut();
+                                let i = p.idx(x, y, z);
+                                p.blocks[i] = b;
+                            }
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    fn carving_mask(&self, ctx: &mut Ctx, cx: i32, cz: i32) -> Option<Mask> {
+        let a = self.settings.anchors();
+        let min_y = a.min_y.max(self.min_y) + 1;
+        let max_y = (a.min_y + a.height - 1).min(self.min_y + self.height - 1) - 7;
+        let mut mask = Mask::new(min_y, max_y);
+        let data = biome::data();
+        let mut random = Random::legacy(0);
+        for dx in -8..=8 {
+            for dz in -8..=8 {
+                let (sx, sz) = (cx + dx, cz + dz);
+                let b = self.source.noise_biome(&self.rs, ctx, (sx << 4) >> 2, 0, (sz << 4) >> 2);
+                for (index, id) in data[b as usize].carvers.iter().enumerate() {
+                    let Some(carver) = Carver::get(id) else { continue };
+                    random.set_large_feature_seed(self.seed.wrapping_add(index as i64), sx, sz);
+                    if carver.is_start_chunk(&mut random) {
+                        carver.carve(&a, &mut random, cx, cz, sx, sz, &mut mask);
+                    }
+                }
+            }
+        }
+        if mask.is_empty() { None } else { Some(mask) }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn fill_column(
+        &self,
+        p: &mut Proto,
+        st: &mut State,
+        ctx: &mut Ctx,
+        aquifer: &mut Aquifer,
+        column: &[u16],
+        fluid_updates: &[bool],
+        top_index: i32,
+        x: i32,
+        z: i32,
+        grad_x: i32,
+        grad_z: i32,
+        mask: Option<&Mask>,
+    ) {
+        let min_y = self.settings.min_y;
+        let (bx, bz) = ((p.cx << 4) + x, (p.cz << 4) + z);
+        st.update_xz(bx, bz, grad_x, grad_z);
+        let mut solid_above = 0;
+        let mut fluid_height = i32::MIN;
+        let mut next_ceiling = i32::MAX;
+        let mut carved_top = false;
+        let uncarvable = crate::data::items::tags().block("uncarvable");
+        let dirt = crate::data::generated::DIRT;
+        let (pmin, ph) = (p.min_y, p.height);
+        let col_biomes: Vec<BiomeId> = (0..ph).map(|yy| p.biomes[((yy * 16 + z) * 16 + x) as usize]).collect();
+        let biomes = |_bx: i32, by: i32, _bz: i32| col_biomes[(by.clamp(pmin, pmin + ph - 1) - pmin) as usize];
+        let mut y = top_index;
+        while y >= 0 {
+            let by = min_y + y;
+            let carved = mask.is_some_and(|m| m.is_carved(x, by, z));
+            let noise = column[y as usize];
+            if noise == AIR {
+                solid_above = 0;
+                fluid_height = i32::MIN;
+                carved_top &= carved;
+            } else if noise != SOLID {
+                if fluid_height == i32::MIN {
+                    fluid_height = by + 1;
+                }
+                let i = p.idx(x, by, z);
+                p.blocks[i] = noise;
+                if fluid_updates[y as usize] {
+                    p.post.push(i as u32);
+                }
+                carved_top &= carved;
+            } else {
+                if y <= next_ceiling {
+                    // getCeilingBelowIndex
+                    next_ceiling = WAY_BELOW_MIN_Y;
+                    let mut probe = y - 1;
+                    while probe >= 0 {
+                        if column[probe as usize] != SOLID {
+                            next_ceiling = probe + 1;
+                            break;
+                        }
+                        probe -= 1;
+                    }
+                }
+                solid_above += 1;
+                let solid_below = y - next_ceiling + 1;
+                st.update_y(solid_above, solid_below, fluid_height, by);
+                let mut block = st.apply(ctx, &biomes);
+                if carved && !block.is_some_and(|b| uncarvable.is_some_and(|t| t.contains(registry().block_index(b)))) {
+                    let a = aquifer.compute(ctx, bx, by, bz, 0.0);
+                    if a == AIR {
+                        carved_top |= solid_above == 1;
+                        y -= 1;
+                        continue;
+                    }
+                    if a != SOLID {
+                        carved_top |= solid_above == 1;
+                        let i = p.idx(x, by, z);
+                        p.blocks[i] = a;
+                        if aquifer.should_schedule_fluid_update() {
+                            p.post.push(i as u32);
+                        }
+                        y -= 1;
+                        continue;
+                    }
+                }
+                if carved_top {
+                    if block == Some(dirt) {
+                        st.update_y(1, solid_below, fluid_height, by);
+                        block = st.apply(ctx, &biomes);
+                    }
+                    carved_top = false;
+                }
+                if let Some(b) = block {
+                    let i = p.idx(x, by, z);
+                    p.blocks[i] = b;
+                    if registry().info(b).has(crate::data::blocks::flag::HAS_FLUID) {
+                        p.post.push(i as u32);
+                    }
+                }
+            }
+            y -= 1;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    fn overworld(seed: i64) -> Generator {
+        Generator::new("overworld", Source::MultiNoise(biome::preset("overworld").unwrap()), seed, -64, 384).unwrap()
+    }
+
+    /// `GenDump terrain 12345 /tmp/gd/terrain.txt overworld 0,0 -37,112 5,-3 100,100 -200,50 33,-77`
+    #[test]
+    fn terrain_matches_vanilla() {
+        check(&["/tmp/gd/terrain.txt"], || overworld(12345));
+    }
+
+    /// 40 random chunks within 3000 blocks: `GenDump terrain 987654321 /tmp/gd/terrain_ow2.txt overworld ...`.
+    /// terrain_ow3.txt (the 3x3 chunks around -5,1774) supplies vanilla's side of a climate tie
+    /// in the neighbouring chunk -4,1774.
+    #[test]
+    fn terrain_matches_vanilla_more() {
+        check(&["/tmp/gd/terrain_ow3.txt", "/tmp/gd/terrain_ow2.txt"], || overworld(987654321));
+    }
+
+    /// `GenDump terrain 12345 /tmp/gd/terrain_nether.txt nether 0,0 -37,112 5,-3 100,100 -20,50 33,-77`
+    #[test]
+    fn nether_terrain_matches_vanilla() {
+        check(&["/tmp/gd/terrain_nether.txt"], || {
+            Generator::new("nether", Source::MultiNoise(biome::preset("nether").unwrap()), 12345, 0, 256).unwrap()
+        });
+    }
+
+    /// `GenDump terrain 12345 /tmp/gd/terrain_end.txt end 0,0 3,-2 100,0 -70,80 33,-77 200,10`
+    #[test]
+    fn end_terrain_matches_vanilla() {
+        check(&["/tmp/gd/terrain_end.txt"], || Generator::new("end", Source::the_end(), 12345, 0, 256).unwrap());
+    }
+
+    /// Compares noise biomes, per-block biomes, blocks and fluid post-processing marks of the
+    /// chunks in GenDump terrain files with Flint's. Skips when a file is missing.
+    ///
+    /// Noise biomes are compared first, for every file. A difference is allowed only where both
+    /// biomes are exactly as near to the climate (vanilla picks by its worker thread's last
+    /// result there); vanilla's noise biomes then replace Flint's so the later steps compare.
+    fn check(files: &[&str], make: impl FnOnce() -> Generator) {
+        let mut texts = Vec::new();
+        for f in files {
+            let Ok(t) = std::fs::read_to_string(f) else { return };
+            texts.push(t);
+        }
+        let g = make();
+        let names: Vec<&str> = registry().biomes.iter().map(|(n, _)| *n).collect();
+        let mut bad = 0usize;
+        for text in &texts {
+            for line in text.lines().filter(|l| l.starts_with("noise ")) {
+                let mut it = line.split(' ').skip(1);
+                let cx: i32 = it.next().unwrap().parse().unwrap();
+                let cz: i32 = it.next().unwrap().parse().unwrap();
+                let want: Vec<BiomeId> = it.map(|v| registry().biome(v).unwrap()).collect();
+                let nb = g.noise_biomes(cx, cz);
+                let (mut ties, mut nbad, mut i) = (0, 0, 0);
+                let mut fixed = (*nb).clone();
+                for qy in (g.min_y >> 2)..((g.min_y + g.height) >> 2) {
+                    for qz in 0..4 {
+                        for qx in 0..4 {
+                            let got = nb.get(qx, qy, qz);
+                            if got != want[i] {
+                                let q = (qx, qy - (g.min_y >> 2), qz);
+                                if g.source.tied(&g.rs, cx, cz, g.min_y, g.height, q, got, want[i]) {
+                                    ties += 1;
+                                    fixed.biomes[NoiseBiomes::idx(q.0, q.1, q.2)] = want[i];
+                                } else {
+                                    if nbad < 3 {
+                                        eprintln!("noise biome {cx},{cz} q({qx},{qy},{qz}): got {} want {}", names[got as usize], names[want[i] as usize]);
+                                    }
+                                    nbad += 1;
+                                }
+                            }
+                            i += 1;
+                        }
+                    }
+                }
+                if nbad > 0 {
+                    eprintln!("chunk {cx},{cz}: {nbad} noise biomes differ");
+                }
+                if ties > 0 {
+                    eprintln!("chunk {cx},{cz}: {ties} noise biomes are exact climate ties (vanilla's taken)");
+                    g.set_noise_biomes(cx, cz, fixed);
+                }
+                bad += nbad;
+            }
+        }
+        for text in &texts {
+            bad += compare_steps(&g, text, &names);
+        }
+        assert_eq!(bad, 0);
+    }
+
+    fn compare_steps(g: &Generator, text: &str, names: &[&str]) -> usize {
+        let mut pal: HashMap<u32, u16> = HashMap::new();
+        let mut protos: HashMap<(i32, i32), Proto> = HashMap::new();
+        let mut bad = 0usize;
+        for line in text.lines() {
+            let mut it = line.split(' ');
+            let kind = it.next().unwrap();
+            if kind == "pal" {
+                let id: u32 = it.next().unwrap().parse().unwrap();
+                let st = it.next().unwrap();
+                pal.insert(id, crate::world::worldgen::material::block_state(st).unwrap());
+                continue;
+            }
+            let cx: i32 = it.next().unwrap().parse().unwrap();
+            let cz: i32 = it.next().unwrap().parse().unwrap();
+            let rest: Vec<&str> = it.collect();
+            match kind {
+                "noise" => {
+                    let t = std::time::Instant::now();
+                    let p = g.generate(cx, cz);
+                    eprintln!("chunk {cx},{cz} generated in {:?}", t.elapsed());
+                    protos.insert((cx, cz), p);
+                }
+                "blocks" | "biomes" => {
+                    let p = &protos[&(cx, cz)];
+                    let mut n = 0;
+                    let mut first = None;
+                    for (i, v) in rest.iter().enumerate() {
+                        let (got, want) = if kind == "blocks" {
+                            let w = pal[&v.parse::<u32>().unwrap()];
+                            (p.blocks[i] as u32, w as u32)
+                        } else {
+                            (p.biomes[i] as u32, registry().biome(v).unwrap() as u32)
+                        };
+                        if got != want {
+                            n += 1;
+                            if first.is_none() {
+                                first = Some((i, got, want));
+                            }
+                        }
+                    }
+                    if let Some((i, got, want)) = first {
+                        let (x, z, y) = (i % 16, (i / 16) % 16, i as i32 / 256 + g.min_y);
+                        let show = |v: u32| if kind == "blocks" { registry().block_of(v as u16).name.to_string() } else { names[v as usize].to_string() };
+                        eprintln!("chunk {cx},{cz} {kind}: {n} differ, first at {x},{y},{z}: got {} want {}", show(got), show(want));
+                    }
+                    bad += n;
+                }
+                "post" => {
+                    let p = &protos[&(cx, cz)];
+                    let mut want: Vec<u32> = rest
+                        .iter()
+                        .filter(|s| !s.is_empty())
+                        .map(|s| {
+                            let (sec, packed) = s.split_once(':').unwrap();
+                            let sec: i32 = sec.parse().unwrap();
+                            let packed: i32 = packed.parse::<i32>().unwrap() & 0xFFFF;
+                            let (x, y, z) = (packed & 15, (packed >> 4) & 15, (packed >> 8) & 15);
+                            (((sec * 16 + y) * 16 + z) * 16 + x) as u32
+                        })
+                        .collect();
+                    let mut got = p.post.clone();
+                    want.sort();
+                    want.dedup();
+                    got.sort();
+                    got.dedup();
+                    if got != want {
+                        eprintln!("chunk {cx},{cz}: post processing differs ({} vs {} marks)", got.len(), want.len());
+                        bad += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+        bad
+    }
+}

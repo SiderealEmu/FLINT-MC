@@ -7,6 +7,9 @@
 //   noise   normal-noise values (point path and volume path) for every overworld noise
 //   router  every noise-router function at scattered points (uncached point path), and the
 //           final density of two chunks sampled as one volume with caches, like NoiseChunk
+//   biomes  the multi-noise biome parameter lists (overworld, nether) in registry order
+//   terrain noise biomes, per-block biomes and blocks after the terrain step (noise, surface,
+//           aquifers, ore veins, carvers) for a few chunks: GenDump terrain seed out preset cx,cz...
 //
 // Each output line is "<label> <hex float bits or decimal>", easy to parse from Rust.
 
@@ -59,6 +62,8 @@ public class GenDump {
             case "rng" -> rng(seed);
             case "noise" -> noise(Validate.fullRegistries(), seed);
             case "router" -> router(Validate.fullRegistries(), seed, args.length > 3 ? args[3] : "overworld");
+            case "biomes" -> biomes(Validate.fullRegistries());
+            case "terrain" -> terrain(Validate.fullRegistries(), seed, args[3], Arrays.copyOfRange(args, 4, args.length));
             default -> throw new IllegalArgumentException(mode);
         }
         out.close();
@@ -136,6 +141,102 @@ public class GenDump {
                     out.println("cpt " + names[f] + " " + hx(rs.getSampler(fns[f]).sampleValue(ctx, x, y, z)));
                 }
             }
+        }
+    }
+
+    static void biomes(RegistryAccess ra) {
+        var lists = ra.lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST);
+        for (String preset : new String[]{"overworld", "nether"}) {
+            var list = lists.getOrThrow(ResourceKey.create(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST, Identifier.withDefaultNamespace(preset)))
+                .value().parameters();
+            for (var pair : list.values()) {
+                var p = pair.getFirst();
+                StringBuilder sb = new StringBuilder("p " + preset + " " + pair.getSecond().getRegisteredName().replace("minecraft:", ""));
+                for (var q : new net.minecraft.world.level.biome.Climate.Parameter[]{p.temperature(), p.humidity(), p.continentalness(), p.erosion(), p.depth(), p.weirdness()}) {
+                    sb.append(' ').append(q.min()).append(' ').append(q.max());
+                }
+                sb.append(' ').append(p.offset());
+                out.println(sb);
+            }
+        }
+    }
+
+    static void terrain(RegistryAccess ra, long seed, String preset, String[] chunkArgs) throws Exception {
+        var settingsHolder = ra.lookupOrThrow(Registries.NOISE_SETTINGS)
+            .getOrThrow(ResourceKey.create(Registries.NOISE_SETTINGS, Identifier.withDefaultNamespace(preset)));
+        NoiseGeneratorSettings settings = settingsHolder.value();
+        net.minecraft.world.level.biome.BiomeSource source;
+        if (preset.equals("end")) {
+            source = net.minecraft.world.level.biome.TheEndBiomeSource.create(ra.lookupOrThrow(Registries.BIOME));
+        } else {
+            source = net.minecraft.world.level.biome.MultiNoiseBiomeSource.createFromPreset(ra.lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST)
+                .getOrThrow(ResourceKey.create(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST, Identifier.withDefaultNamespace(preset))));
+        }
+        NoiseBasedChunkGenerator gen = new NoiseBasedChunkGenerator(source, settingsHolder);
+        // The dimension's build height (the Nether and End build up to 256, above their noise).
+        var height = preset.equals("nether") || preset.equals("end")
+            ? net.minecraft.world.level.LevelHeightAccessor.create(0, 256)
+            : net.minecraft.world.level.LevelHeightAccessor.create(-64, 384);
+        var factory = net.minecraft.world.level.chunk.PalettedContainerFactory.create(ra);
+        RandomState rs = RandomState.createForGenerator(ra.lookupOrThrow(Registries.NOISE), seed, gen, height);
+        var blender = net.minecraft.world.level.levelgen.blending.Blender.empty();
+        var createNoiseChunk = NoiseBasedChunkGenerator.class.getDeclaredMethod("createNoiseChunk", RandomState.class, DensityVolume.class, net.minecraft.util.context.ContextMap.class);
+        createNoiseChunk.setAccessible(true);
+        var carvingMask = java.util.Arrays.stream(NoiseBasedChunkGenerator.class.getDeclaredMethods()).filter(m -> m.getName().equals("generateCarvingMask")).findFirst().orElseThrow();
+        carvingMask.setAccessible(true);
+        Map<Long, net.minecraft.world.level.chunk.ProtoChunk> noiseChunks = new HashMap<>();
+        java.util.function.BiFunction<Integer, Integer, net.minecraft.world.level.chunk.ProtoChunk> noiseBiomes = (x, z) ->
+            noiseChunks.computeIfAbsent(net.minecraft.world.level.ChunkPos.pack(x, z), k -> {
+                var pc = new net.minecraft.world.level.chunk.ProtoChunk(new net.minecraft.world.level.ChunkPos(x, z),
+                    net.minecraft.world.level.chunk.UpgradeData.EMPTY, height, factory, null);
+                gen.createNoiseBiomes(rs, blender, pc, factory).join();
+                return pc;
+            });
+        Map<String, Integer> palette = new LinkedHashMap<>();
+        for (String c : chunkArgs) {
+            String[] xz = c.split(",");
+            int cx = Integer.parseInt(xz[0]), cz = Integer.parseInt(xz[1]);
+            var chunk = noiseBiomes.apply(cx, cz);
+            for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) noiseBiomes.apply(cx + dx, cz + dz);
+            net.minecraft.world.level.biome.NoiseBiomeResolver resolver = (qx, qy, qz) ->
+                noiseChunks.get(net.minecraft.world.level.ChunkPos.pack(qx >> 2, qz >> 2)).getNoiseBiomeChunk().getNoiseBiome(qx, qy, qz);
+            // noise biomes of the chunk itself
+            StringBuilder nb = new StringBuilder("noise " + cx + " " + cz);
+            for (int qy = height.getMinY() >> 2; qy < (height.getMinY() + height.getHeight()) >> 2; qy++)
+                for (int qz = 0; qz < 4; qz++) for (int qx = 0; qx < 4; qx++)
+                    nb.append(' ').append(resolver.getNoiseBiome(cx * 4 + qx, qy, cz * 4 + qz).getRegisteredName().replace("minecraft:", ""));
+            out.println(nb);
+            gen.createBiomes(resolver, rs, chunk).join();
+            chunk.setPersistedStatus(net.minecraft.world.level.chunk.status.ChunkStatus.BIOMES);
+            var possible = chunk.collectBiomesInPalette(new HashSet<>());
+            // terrain, as NoiseBasedChunkGenerator.buildTerrain does without structures
+            var ns = settings.noiseSettings().clampToHeightAccessor(height);
+            DensityVolume volume = new DensityVolume(16, ns.height(), 16, cx * 16, ns.minY(), cz * 16);
+            try (NoiseChunk noiseChunk = (NoiseChunk) createNoiseChunk.invoke(gen, rs, volume, net.minecraft.util.context.ContextMap.EMPTY)) {
+                var climate = settings.noiseRouter().createClimateSampler(noiseChunk.cachingSamplers());
+                var biomeResolver = source.createResolver(climate);
+                var mask = carvingMask.invoke(gen, chunk, blender, rs, null, biomeResolver, height, rs.verticalAnchors());
+                var builder = new ChunkTerrainBuilder(rs, noiseChunk.cachingSamplers(), noiseChunk.volumeWithBlocks(), settings.materialRule().value(), chunk, possible);
+                builder.fillChunk(chunk, noiseChunk, (net.minecraft.world.level.chunk.CarvingMask) mask);
+            }
+            StringBuilder bb = new StringBuilder("blocks " + cx + " " + cz);
+            StringBuilder bi = new StringBuilder("biomes " + cx + " " + cz);
+            var pos = new net.minecraft.core.BlockPos.MutableBlockPos();
+            for (int y = height.getMinY(); y < height.getMinY() + height.getHeight(); y++)
+                for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
+                    pos.set(cx * 16 + x, y, cz * 16 + z);
+                    String st = net.minecraft.commands.arguments.blocks.BlockStateParser.serialize(chunk.getBlockState(pos)).replace("minecraft:", "");
+                    Integer id = palette.get(st);
+                    if (id == null) { id = palette.size(); palette.put(st, id); out.println("pal " + id + " " + st); }
+                    bb.append(' ').append(id);
+                    bi.append(' ').append(chunk.getBiome(pos.getX(), y, pos.getZ()).getRegisteredName().replace("minecraft:", ""));
+                }
+            out.println(bb);
+            out.println(bi);
+            StringBuilder pp = new StringBuilder("post " + cx + " " + cz);
+            var post = chunk.getPostProcessing();
+            for (int i = 0; i < post.length; i++) if (post[i] != null) for (short s : post[i].toShortArray()) pp.append(' ').append(i).append(':').append(s);
+            out.println(pp);
         }
     }
 }

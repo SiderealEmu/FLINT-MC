@@ -1,0 +1,585 @@
+//! Biomes for world generation: the multi-noise climate search (`Climate.RTree`), the
+//! overworld/nether/end biome sources, noise biomes (one per 4x4x4 cell) and the per-block
+//! biome zoom (`CachedChunkBiomeResolver`), plus the biome data generation needs
+//! (temperature, carvers, features).
+
+use super::noise::Simplex;
+use super::rand::Random;
+use super::router::{self, RandomState};
+use super::sampler::{Ctx, Sampler};
+use super::volume::Volume;
+use crate::data::blocks::registry;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::io::Read;
+use std::sync::{Arc, OnceLock};
+
+pub type BiomeId = u8;
+
+// ---------------------------------------------------------------- climate
+
+/// `Climate.quantizeCoord`.
+#[inline]
+pub fn quantize(v: f32) -> i64 {
+    (v * 10000.0) as i64
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Param {
+    pub min: i64,
+    pub max: i64,
+}
+
+impl Param {
+    #[inline]
+    fn distance(self, t: i64) -> i64 {
+        let above = t - self.max + 1;
+        let below = self.min - t;
+        if above > 0 { above } else { below.max(0) }
+    }
+
+    fn span(self, o: Option<Param>) -> Param {
+        match o {
+            None => self,
+            Some(o) => Param { min: self.min.min(o.min), max: self.max.max(o.max) },
+        }
+    }
+
+    #[inline]
+    fn center(self) -> i64 {
+        (self.min + self.max) / 2
+    }
+}
+
+enum Node {
+    Leaf { space: [Param; 7], value: BiomeId, id: u32 },
+    Sub { space: [Param; 7], children: Vec<Node> },
+}
+
+impl Node {
+    fn space(&self) -> &[Param; 7] {
+        match self {
+            Node::Leaf { space, .. } | Node::Sub { space, .. } => space,
+        }
+    }
+
+    #[inline]
+    fn distance(&self, t: &[i64; 7]) -> i64 {
+        let s = self.space();
+        let mut d = 0i64;
+        for i in 0..7 {
+            let v = s[i].distance(t[i]);
+            d = d.wrapping_add(v.wrapping_mul(v));
+        }
+        d
+    }
+}
+
+/// `Climate.RTree`: nearest parameter point search, built and searched exactly like vanilla
+/// (ties go to the previous result of the same thread, as vanilla's thread-local does).
+pub struct RTree {
+    root: Node,
+    leaves: Vec<([Param; 7], BiomeId)>,
+    key: usize,
+}
+
+fn sub(children: Vec<Node>) -> Node {
+    let mut space: [Option<Param>; 7] = [None; 7];
+    for c in &children {
+        for d in 0..7 {
+            space[d] = Some(c.space()[d].span(space[d]));
+        }
+    }
+    Node::Sub { space: space.map(|p| p.unwrap()), children }
+}
+
+fn sort_dim(nodes: &mut [Node], dim: usize, absolute: bool) {
+    let key = |n: &Node| -> [i64; 7] {
+        let s = n.space();
+        std::array::from_fn(|i| {
+            let c = s[(dim + i) % 7].center();
+            if absolute { c.abs() } else { c }
+        })
+    };
+    nodes.sort_by_cached_key(key);
+}
+
+fn bucketize(nodes: Vec<Node>, per_node: usize) -> Vec<Node> {
+    let expected = (per_node as f64).powf(((nodes.len() as f64 - 0.01).ln() / (per_node as f64).ln()).floor()) as usize;
+    let mut buckets = Vec::new();
+    let mut cur = Vec::new();
+    for n in nodes {
+        cur.push(n);
+        if cur.len() >= expected {
+            buckets.push(sub(std::mem::take(&mut cur)));
+        }
+    }
+    if !cur.is_empty() {
+        buckets.push(sub(cur));
+    }
+    buckets
+}
+
+fn cost(space: &[Param; 7]) -> i64 {
+    space.iter().map(|p| (p.max - p.min).abs()).sum()
+}
+
+/// Clone a node tree (bucketize consumes; vanilla keeps sorting the same list).
+fn clone_node(n: &Node) -> Node {
+    match n {
+        Node::Leaf { space, value, id } => Node::Leaf { space: *space, value: *value, id: *id },
+        Node::Sub { space, children } => Node::Sub { space: *space, children: children.iter().map(clone_node).collect() },
+    }
+}
+
+fn build(mut children: Vec<Node>, per_node: usize) -> Node {
+    if children.len() == 1 {
+        return children.pop().unwrap();
+    }
+    if children.len() <= per_node {
+        children.sort_by_cached_key(|n| n.space().iter().map(|p| p.center().abs()).sum::<i64>());
+        return sub(children);
+    }
+    let mut min_cost = i64::MAX;
+    let mut min_dim = 0;
+    let mut min_buckets: Option<Vec<Node>> = None;
+    for d in 0..7 {
+        sort_dim(&mut children, d, false);
+        let buckets = bucketize(children.iter().map(clone_node).collect(), per_node);
+        let total: i64 = buckets.iter().map(|b| cost(b.space())).sum();
+        if min_cost > total {
+            min_cost = total;
+            min_dim = d;
+            min_buckets = Some(buckets);
+        }
+    }
+    let mut buckets = min_buckets.unwrap();
+    sort_dim(&mut buckets, min_dim, true);
+    sub(buckets
+        .into_iter()
+        .map(|b| match b {
+            Node::Sub { children, .. } => build(children, per_node),
+            leaf => leaf,
+        })
+        .collect())
+}
+
+thread_local! {
+    static LAST: RefCell<HashMap<usize, usize>> = RefCell::new(HashMap::new());
+}
+
+impl RTree {
+    pub fn new(entries: Vec<([Param; 7], BiomeId)>) -> Self {
+        let leaves: Vec<Node> = entries.iter().enumerate().map(|(i, (s, v))| Node::Leaf { space: *s, value: *v, id: i as u32 }).collect();
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+        RTree { root: build(leaves, 19), leaves: entries, key: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) }
+    }
+
+    fn leaf_distance(&self, i: usize, t: &[i64; 7]) -> i64 {
+        let s = &self.leaves[i].0;
+        let mut d = 0i64;
+        for k in 0..7 {
+            let v = s[k].distance(t[k]);
+            d = d.wrapping_add(v.wrapping_mul(v));
+        }
+        d
+    }
+
+    fn search_node(&self, n: &Node, t: &[i64; 7], cand: Option<usize>) -> Option<usize> {
+        match n {
+            Node::Leaf { id, .. } => Some(*id as usize),
+            Node::Sub { children, .. } => {
+                let mut min = cand.map_or(i64::MAX, |c| self.leaf_distance(c, t));
+                let mut closest = cand;
+                for c in children {
+                    let cd = c.distance(t);
+                    if min > cd {
+                        let leaf = self.search_node(c, t, closest);
+                        let ld = match c {
+                            Node::Leaf { .. } => cd,
+                            _ => leaf.map_or(i64::MAX, |l| self.leaf_distance(l, t)),
+                        };
+                        if min > ld {
+                            min = ld;
+                            closest = leaf;
+                        }
+                    }
+                }
+                closest
+            }
+        }
+    }
+
+    /// `findValue` for a quantized target (the 7th coordinate, offset, is 0).
+    pub fn find(&self, target: [i64; 6]) -> BiomeId {
+        let t = [target[0], target[1], target[2], target[3], target[4], target[5], 0];
+        let last = LAST.with(|l| l.borrow().get(&self.key).copied());
+        let leaf = self.search_node(&self.root, &t, last).unwrap();
+        LAST.with(|l| l.borrow_mut().insert(self.key, leaf));
+        self.leaves[leaf].1
+    }
+}
+
+/// The vanilla multi-noise presets (`tools/gen_biome_params.py`).
+pub fn preset(name: &str) -> Option<Arc<RTree>> {
+    static PRESETS: OnceLock<HashMap<String, Arc<RTree>>> = OnceLock::new();
+    let p = PRESETS.get_or_init(|| {
+        static RAW: &[u8] = include_bytes!("../../../assets/biome_params.bin");
+        let mut data = Vec::new();
+        flate2::read::ZlibDecoder::new(RAW).read_to_end(&mut data).unwrap();
+        let mut i = 0usize;
+        let mut u8_ = |i: &mut usize| {
+            *i += 1;
+            data[*i - 1]
+        };
+        let _ = &mut u8_;
+        let mut out = HashMap::new();
+        let read_str = |data: &[u8], i: &mut usize| {
+            let n = data[*i] as usize;
+            *i += 1 + n;
+            String::from_utf8(data[*i - n..*i].to_vec()).unwrap()
+        };
+        let np = data[i];
+        i += 1;
+        for _ in 0..np {
+            let name = read_str(&data, &mut i);
+            let nb = data[i] as usize;
+            i += 1;
+            let biomes: Vec<BiomeId> = (0..nb).map(|_| registry().biome(&read_str(&data, &mut i)).expect("unknown biome in presets")).collect();
+            let n = u16::from_le_bytes([data[i], data[i + 1]]) as usize;
+            i += 2;
+            let mut entries = Vec::with_capacity(n);
+            for _ in 0..n {
+                let b = biomes[data[i] as usize];
+                i += 1;
+                let v: Vec<i64> = (0..13).map(|k| i16::from_le_bytes([data[i + 2 * k], data[i + 2 * k + 1]]) as i64).collect();
+                i += 26;
+                let mut s = [Param { min: 0, max: 0 }; 7];
+                for d in 0..6 {
+                    s[d] = Param { min: v[2 * d], max: v[2 * d + 1] };
+                }
+                s[6] = Param { min: v[12], max: v[12] };
+                entries.push((s, b));
+            }
+            out.insert(name, Arc::new(RTree::new(entries)));
+        }
+        out
+    });
+    p.get(name.strip_prefix("minecraft:").unwrap_or(name)).cloned()
+}
+
+// ---------------------------------------------------------------- biome sources
+
+/// A dimension's `BiomeSource`.
+#[derive(Clone)]
+pub enum Source {
+    MultiNoise(Arc<RTree>),
+    End { end: BiomeId, highlands: BiomeId, midlands: BiomeId, islands: BiomeId, barrens: BiomeId },
+    Fixed(BiomeId),
+}
+
+impl Source {
+    pub fn the_end() -> Self {
+        let b = |n: &str| registry().biome(n).unwrap();
+        Source::End { end: b("the_end"), highlands: b("end_highlands"), midlands: b("end_midlands"), islands: b("small_end_islands"), barrens: b("end_barrens") }
+    }
+
+    /// `Climate.Sampler.sample` + `getNoiseBiome`: the point path, used by carvers and the End.
+    pub fn noise_biome(&self, rs: &RandomState, ctx: &mut Ctx, qx: i32, qy: i32, qz: i32) -> BiomeId {
+        match self {
+            Source::Fixed(b) => *b,
+            Source::MultiNoise(tree) => {
+                let (x, y, z) = (qx << 2, qy << 2, qz << 2);
+                let t: [i64; 6] = std::array::from_fn(|i| quantize(rs.router[CLIMATE[i]].sample_value(ctx, x, y, z)));
+                tree.find(t)
+            }
+            Source::End { end, highlands, midlands, islands, barrens } => {
+                let (bx, by, bz) = (qx << 2, qy << 2, qz << 2);
+                let (cx, cz) = (bx >> 4, bz >> 4);
+                if (cx as i64) * cx as i64 + (cz as i64) * cz as i64 <= 4096 {
+                    return *end;
+                }
+                let wx = ((bx >> 4) * 2 + 1) * 8;
+                let wz = ((bz >> 4) * 2 + 1) * 8;
+                let h = rs.router[router::EROSION].sample_value(ctx, wx, by, wz) as f64;
+                if h > 0.25 {
+                    *highlands
+                } else if h >= -0.0625 {
+                    *midlands
+                } else if h < -0.21875 {
+                    *islands
+                } else {
+                    *barrens
+                }
+            }
+        }
+    }
+
+    /// `createNoiseBiomes` for one chunk: noise biomes for its 4 x height/4 x 4 cells, with a
+    /// fresh caching context like vanilla.
+    pub fn chunk_noise_biomes(&self, rs: &RandomState, cx: i32, cz: i32, min_y: i32, height: i32) -> NoiseBiomes {
+        let qh = height >> 2;
+        let mut ctx = Ctx::cached();
+        let mut biomes = vec![0u8; (16 * qh) as usize];
+        match self {
+            Source::MultiNoise(tree) => {
+                let vol = Volume::stepped(4, qh, 4, cx << 4, min_y, cz << 4, 4, 4, 4);
+                let bufs: Vec<Vec<f32>> = CLIMATE
+                    .iter()
+                    .map(|&f| {
+                        let mut b = vec![0f32; vol.size()];
+                        rs.router[f].sample_volume(&mut ctx, &mut b, &vol);
+                        b
+                    })
+                    .collect();
+                for qx in 0..4 {
+                    for qz in 0..4 {
+                        for qy in 0..qh {
+                            let i = vol.index(qx, qy, qz);
+                            let t: [i64; 6] = std::array::from_fn(|k| quantize(bufs[k][i]));
+                            biomes[NoiseBiomes::idx(qx, qy, qz)] = tree.find(t);
+                        }
+                    }
+                }
+            }
+            _ => {
+                // NoiseBiomeChunk.fillSections walks sections bottom-up, cells y, z, x.
+                for qy in 0..qh {
+                    for qz in 0..4 {
+                        for qx in 0..4 {
+                            biomes[NoiseBiomes::idx(qx, qy, qz)] = self.noise_biome(rs, &mut ctx, (cx << 2) + qx, (min_y >> 2) + qy, (cz << 2) + qz);
+                        }
+                    }
+                }
+            }
+        }
+        NoiseBiomes { biomes, qh, min_qy: min_y >> 2 }
+    }
+}
+
+#[cfg(test)]
+impl Source {
+    /// Whether biomes `a` and `b` are both nearest (an exact tie) at a quart of a chunk's
+    /// noise biomes. Vanilla breaks such ties with the last result of the worker thread,
+    /// so either is a correct answer.
+    pub fn tied(&self, rs: &RandomState, cx: i32, cz: i32, min_y: i32, height: i32, q: (i32, i32, i32), a: BiomeId, b: BiomeId) -> bool {
+        let Source::MultiNoise(tree) = self else { return false };
+        let vol = Volume::stepped(4, height >> 2, 4, cx << 4, min_y, cz << 4, 4, 4, 4);
+        let mut ctx = Ctx::cached();
+        let i = vol.index(q.0, q.1, q.2);
+        let t: Vec<i64> = CLIMATE
+            .iter()
+            .map(|&f| {
+                let mut buf = vec![0f32; vol.size()];
+                rs.router[f].sample_volume(&mut ctx, &mut buf, &vol);
+                quantize(buf[i])
+            })
+            .collect();
+        let t7 = [t[0], t[1], t[2], t[3], t[4], t[5], 0];
+        let d: Vec<i64> = (0..tree.leaves.len()).map(|l| tree.leaf_distance(l, &t7)).collect();
+        let best = *d.iter().min().unwrap();
+        let has = |v: BiomeId| (0..d.len()).any(|l| d[l] == best && tree.leaves[l].1 == v);
+        has(a) && has(b)
+    }
+}
+
+/// Router slots of the climate parameters in `Climate.TargetPoint` order.
+const CLIMATE: [usize; 6] = [router::TEMPERATURE, router::VEGETATION, router::CONTINENTS, router::EROSION, router::DEPTH, router::RIDGES];
+
+/// One chunk's noise biomes (`NoiseBiomeChunk`).
+#[derive(Clone)]
+pub struct NoiseBiomes {
+    pub(crate) biomes: Vec<BiomeId>,
+    qh: i32,
+    min_qy: i32,
+}
+
+impl NoiseBiomes {
+    #[inline]
+    pub(crate) fn idx(qx: i32, qy: i32, qz: i32) -> usize {
+        ((qy * 4 + qz) * 4 + qx) as usize
+    }
+
+    /// By absolute quart y; x and z are taken mod 4 and y is clamped, as vanilla does.
+    #[inline]
+    pub fn get(&self, qx: i32, qy: i32, qz: i32) -> BiomeId {
+        let y = (qy - self.min_qy).clamp(0, self.qh - 1);
+        self.biomes[Self::idx(qx & 3, y, qz & 3)]
+    }
+}
+
+/// `BiomeManager.obfuscateSeed`: the first 8 bytes (little endian) of SHA-256 of the seed.
+pub fn zoom_seed(seed: i64) -> i64 {
+    use sha2::Digest;
+    let h = sha2::Sha256::digest(seed.to_le_bytes());
+    i64::from_le_bytes(h[..8].try_into().unwrap())
+}
+
+#[inline]
+fn lcg(seed: i64, salt: i64) -> i64 {
+    seed.wrapping_mul(seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)).wrapping_add(salt)
+}
+
+#[inline]
+fn fiddle(r: i64) -> f64 {
+    let uniform = (r >> 24).rem_euclid(1024) as f64 / 1024.0;
+    (uniform - 0.5) * 0.9
+}
+
+/// Per-block biomes of one chunk from the noise biomes of it and its 8 neighbours
+/// (`CachedChunkBiomeResolver`). `nb(dx, dz)` gives the neighbour at chunk offset dx, dz.
+pub fn fill_block_biomes(cx: i32, cz: i32, min_y: i32, height: i32, seed: i64, nb: &dyn Fn(i32, i32) -> Arc<NoiseBiomes>, out: &mut [BiomeId]) {
+    let zseed = zoom_seed(seed);
+    let min_qx = (cx << 2) - 1;
+    let min_qy = (min_y >> 2) - 1;
+    let min_qz = (cz << 2) - 1;
+    let ysize = (height >> 2) + 2;
+    let n = (6 * ysize * 6) as usize;
+    let mut cells = vec![0u8; n];
+    let mut fid = vec![0f64; n * 3];
+    let index = |x: i32, y: i32, z: i32| ((x * 6 + z) * ysize + y) as usize;
+    let chunks: Vec<Arc<NoiseBiomes>> = (0..9).map(|i| nb(i / 3 - 1, i % 3 - 1)).collect();
+    for x in 0..6 {
+        for z in 0..6 {
+            for y in 0..ysize {
+                let i = index(x, y, z);
+                let (qx, qy, qz) = (min_qx + x, min_qy + y, min_qz + z);
+                let c = &chunks[(((qx >> 2) - cx + 1) * 3 + ((qz >> 2) - cz + 1)) as usize];
+                cells[i] = c.get(qx, qy, qz);
+                let mut f = zseed;
+                for s in [qx, qy, qz, qx, qy, qz] {
+                    f = lcg(f, s as i64);
+                }
+                fid[3 * i] = fiddle(f);
+                f = lcg(f, zseed);
+                fid[3 * i + 1] = fiddle(f);
+                f = lcg(f, zseed);
+                fid[3 * i + 2] = fiddle(f);
+            }
+        }
+    }
+    let (bx0, bz0) = (cx << 4, cz << 4);
+    for y in 0..height {
+        let by = min_y + y;
+        for z in 0..16 {
+            for x in 0..16 {
+                let (ax, ay, az) = (bx0 + x - 2, by - 2, bz0 + z - 2);
+                let (px, py, pz) = ((ax >> 2) - min_qx, (ay >> 2) - min_qy, (az >> 2) - min_qz);
+                let (fx, fy, fz) = ((ax & 3) as f64 / 4.0, (ay & 3) as f64 / 4.0, (az & 3) as f64 / 4.0);
+                let mut min_i = 0;
+                let mut min_d = f64::INFINITY;
+                for i in 0..8 {
+                    let (xe, ye, ze) = (i & 4 == 0, i & 2 == 0, i & 1 == 0);
+                    let k = index(if xe { px } else { px + 1 }, if ye { py } else { py + 1 }, if ze { pz } else { pz + 1 });
+                    let dx = if xe { fx } else { fx - 1.0 } + fid[3 * k];
+                    let dy = if ye { fy } else { fy - 1.0 } + fid[3 * k + 1];
+                    let dz = if ze { fz } else { fz - 1.0 } + fid[3 * k + 2];
+                    let d = dx * dx + dy * dy + dz * dz;
+                    if min_d > d {
+                        min_i = i;
+                        min_d = d;
+                    }
+                }
+                let k = index(
+                    if min_i & 4 == 0 { px } else { px + 1 },
+                    if min_i & 2 == 0 { py } else { py + 1 },
+                    if min_i & 1 == 0 { pz } else { pz + 1 },
+                );
+                out[((y * 16 + z) * 16 + x) as usize] = cells[k];
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- biome data
+
+#[derive(Clone, Debug, Default)]
+pub struct BiomeData {
+    pub temperature: f32,
+    pub downfall: f32,
+    pub precipitation: bool,
+    pub frozen: bool,
+    pub carvers: Vec<String>,
+    pub features: Vec<Vec<String>>,
+}
+
+/// Generation data of every biome, by Flint biome id.
+pub fn data() -> &'static [BiomeData] {
+    static D: OnceLock<Vec<BiomeData>> = OnceLock::new();
+    D.get_or_init(|| {
+        registry()
+            .biomes
+            .iter()
+            .map(|(name, _)| {
+                let Some(j) = crate::data::items::datapack_json(&format!("worldgen/biome/{name}")) else { return BiomeData::default() };
+                let strs = |v: Option<&serde_json::Value>| -> Vec<String> {
+                    match v {
+                        Some(serde_json::Value::Array(a)) => a.iter().filter_map(|x| x.as_str()).map(String::from).collect(),
+                        Some(serde_json::Value::String(s)) => vec![s.clone()],
+                        _ => Vec::new(),
+                    }
+                };
+                BiomeData {
+                    temperature: j.get("temperature").and_then(|v| v.as_f64()).unwrap_or(0.5) as f32,
+                    downfall: j.get("downfall").and_then(|v| v.as_f64()).unwrap_or(0.5) as f32,
+                    precipitation: j.get("has_precipitation").and_then(|v| v.as_bool()).unwrap_or(true),
+                    frozen: j.get("temperature_modifier").and_then(|v| v.as_str()) == Some("frozen"),
+                    carvers: strs(j.get("carvers")),
+                    features: j.get("features").and_then(|f| f.as_array()).map(|a| a.iter().map(|s| strs(Some(s))).collect()).unwrap_or_default(),
+                }
+            })
+            .collect()
+    })
+}
+
+struct ClimateNoises {
+    temperature: Simplex,
+    frozen: [(Simplex, f64, f32); 3],
+    info: Simplex,
+}
+
+fn climate_noises() -> &'static ClimateNoises {
+    static N: OnceLock<ClimateNoises> = OnceLock::new();
+    N.get_or_init(|| {
+        let temperature = Simplex::new_scaled(&mut Random::legacy(1234), 0.0);
+        let mut r = Random::legacy(3456);
+        let a = Simplex::new_scaled(&mut r, 0.0);
+        let b = Simplex::new_scaled(&mut r, 0.0);
+        let c = Simplex::new_scaled(&mut r, 0.0);
+        let info = Simplex::new_scaled(&mut Random::legacy(2345), 0.0);
+        ClimateNoises { temperature, frozen: [(a, 1.0, 0.14285715), (b, 0.5, 0.2857143), (c, 0.25, 0.5714286)], info }
+    })
+}
+
+/// `Biome.getTemperature` (height adjusted, with the frozen modifier).
+pub fn temperature(b: BiomeId, x: i32, y: i32, z: i32, sea_level: i32) -> f32 {
+    let d = &data()[b as usize];
+    let mut t = d.temperature;
+    if d.frozen {
+        let n = climate_noises();
+        let mut large = 0f32;
+        for (s, f, a) in &n.frozen {
+            large += *a * s.get2(x as f64 * 0.05 * f, z as f64 * 0.05 * f);
+        }
+        let large = (large * 7.0) as f64;
+        let edge = n.info.get2(x as f64 * 0.2, z as f64 * 0.2) as f64;
+        if large + edge < 0.3 && (n.info.get2(x as f64 * 0.09, z as f64 * 0.09) as f64) < 0.8 {
+            t = 0.2;
+        }
+    }
+    let snow = sea_level + 17;
+    if y > snow {
+        let v = climate_noises().temperature.get2((x as f32 / 8.0) as f64, (z as f32 / 8.0) as f64) * 8.0;
+        t - (v + y as f32 - snow as f32) * 0.05 / 40.0
+    } else {
+        t
+    }
+}
+
+pub fn cold_enough_to_snow(b: BiomeId, x: i32, y: i32, z: i32, sea_level: i32) -> bool {
+    temperature(b, x, y, z, sea_level) < 0.15
+}
+
+#[allow(dead_code)]
+fn _unused(_: &Sampler) {}
+
