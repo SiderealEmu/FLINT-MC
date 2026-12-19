@@ -6,6 +6,7 @@
 pub mod auth;
 mod conn;
 mod item;
+mod mobs;
 mod packets;
 mod raknet;
 mod recipes;

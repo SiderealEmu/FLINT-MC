@@ -10,7 +10,7 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 /// Everything a client needs to show a mob (vanilla `sendPairingData`).
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct MobSpawn {
     pub id: i32,
     pub uuid: Uuid,
