@@ -710,22 +710,22 @@ impl Conn {
             out.push(0x00);
             let mut head = Vec::with_capacity(32);
             for p in group {
-                let enc = world.encoded(*p);
-                let payload_len = enc.bedrock_raw.len() - 1; // last byte is client_biome_update
+                let enc = world.bedrock_chunk(*p);
+                let payload_len = enc.raw_len - 1; // last byte is client_biome_update
                 let mut pk = Vec::with_capacity(24);
                 pk.uvar(LEVEL_CHUNK);
                 pk.zz32(p.x);
                 pk.zz32(p.z);
                 pk.zz32(0); // dimension
-                pk.uvar(enc.bedrock_sub_chunk_count);
+                pk.uvar(enc.sub_chunk_count);
                 pk.bool(false); // no sub-chunk limit
                 pk.bool(false); // no blob cache
                 pk.uvar(0); // blob hashes
                 pk.uvar(payload_len as u32);
                 head.clear();
-                head.uvar((pk.len() + enc.bedrock_raw.len()) as u32);
+                head.uvar((pk.len() + enc.raw_len) as u32);
                 head.extend_from_slice(&pk);
-                raw_splice(&head, &enc.bedrock, &mut out);
+                raw_splice(&head, &enc.spliced, &mut out);
                 self.loaded.insert(*p);
             }
             out.extend_from_slice(&FINAL_BLOCK);
@@ -737,7 +737,7 @@ impl Conn {
         let cmd = line.trim_start_matches('/').split_whitespace().next().unwrap_or("");
         let msg = match cmd {
             "list" => format!("{} player(s) online", self.game.online()),
-            "flint" => format!("Flint {} | {} online | {} modified chunks", env!("CARGO_PKG_VERSION"), self.game.online(), self.game.world.modified_chunks()),
+            "flint" => format!("Flint {} | {} online | {} loaded chunks", env!("CARGO_PKG_VERSION"), self.game.online(), self.game.world.loaded_chunks()),
             _ => "Unknown command. Try /list or /flint".to_string(),
         };
         self.text(&msg);

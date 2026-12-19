@@ -17,6 +17,8 @@ pub struct Config {
     /// zlib level for network compression (1 = fastest, 9 = smallest).
     pub compression_level: u32,
     pub gamemode: String,
+    /// World folder (vanilla format). Created as a superflat world if it does not exist.
+    pub world: String,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -48,6 +50,7 @@ impl Default for Config {
             worker_threads: 0,
             compression_level: 4,
             gamemode: "creative".into(),
+            world: "world".into(),
         }
     }
 }
@@ -72,6 +75,8 @@ max_players = 100
 view_distance = 10
 # survival | creative | adventure | spectator
 gamemode = "creative"
+# World folder in vanilla's format: point this at an existing Java world to use it.
+world = "world"
 # Tokio worker threads; 0 = one per CPU core.
 worker_threads = 0
 # Network compression level, 1 (fastest) .. 9 (smallest).

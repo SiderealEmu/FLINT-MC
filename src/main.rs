@@ -10,6 +10,7 @@ mod data;
 mod game;
 mod java;
 mod logger;
+mod nbt;
 mod net;
 mod world;
 
@@ -36,8 +37,40 @@ fn main() {
 
 async fn run(cfg: config::Config) {
     let started = std::time::Instant::now();
-    let world = Arc::new(world::World::new_flat(cfg.compression_level));
-    let game = game::spawn(world, cfg.max_players);
+    let world = match world::World::open(std::path::Path::new(&cfg.world), cfg.compression_level, cfg.java.compression_threshold) {
+        Ok(w) => Arc::new(w),
+        Err(e) => {
+            log::error!("cannot open world \"{}\": {e}", cfg.world);
+            return;
+        }
+    };
+    // Background upkeep: unload chunks no player is near every 10 s, autosave every 5 minutes.
+    {
+        let world = world.clone();
+        tokio::spawn(async move {
+            let mut t = tokio::time::interval(std::time::Duration::from_secs(10));
+            t.tick().await;
+            let mut n = 0u32;
+            loop {
+                t.tick().await;
+                n += 1;
+                let w = world.clone();
+                let autosave = n % 30 == 0;
+                let _ = tokio::task::spawn_blocking(move || {
+                    if autosave {
+                        let saved = w.save_all();
+                        if saved > 0 {
+                            log::info!("Autosaved {saved} chunk(s)");
+                        }
+                    }
+                    w.unload_idle(20);
+                })
+                .await;
+            }
+        });
+    }
+    let world_for_save = world.clone();
+    let game = game::spawn(world, cfg.max_players, cfg.view_distance as i32);
     let cfg = Arc::new(cfg);
 
     if cfg.java.enabled {
@@ -73,4 +106,7 @@ async fn run(cfg: config::Config) {
         _ = console => {}
     }
     log::info!("Shutting down");
+    let w = world_for_save.clone();
+    let saved = tokio::task::spawn_blocking(move || w.save_all()).await.unwrap_or(0);
+    log::info!("Saved {saved} chunk(s)");
 }

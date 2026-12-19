@@ -467,10 +467,10 @@ impl Play {
         let mut head = [0u8; 9];
         head[0] = cb::LEVEL_CHUNK_WITH_LIGHT as u8; // single-byte VarInt id
         for p in &want {
-            let enc = world.encoded(*p);
+            let enc = world.java_chunk(*p);
             head[1..5].copy_from_slice(&p.x.to_be_bytes());
             head[5..9].copy_from_slice(&p.z.to_be_bytes());
-            self.c.wr.frame_spliced(&head, &enc.java_raw, &enc.java);
+            self.c.wr.frame_spliced(&head, &enc.raw, &enc.spliced);
             self.loaded.insert(*p);
         }
         let n = want.len() as i32;
@@ -582,10 +582,10 @@ impl Play {
         let msg = match cmd.split_whitespace().next().unwrap_or("") {
             "list" => format!("{} player(s) online", self.game.online()),
             "flint" => format!(
-                "Flint {} | {} online | {} modified chunks",
+                "Flint {} | {} online | {} loaded chunks",
                 env!("CARGO_PKG_VERSION"),
                 self.game.online(),
-                self.game.world.modified_chunks()
+                self.game.world.loaded_chunks()
             ),
             _ => "Unknown command. Try /list or /flint".to_string(),
         };

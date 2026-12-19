@@ -1,0 +1,376 @@
+//! Java Edition NBT (big-endian), as used by region files, level.dat and the network.
+#![allow(dead_code)] // full NBT API; some helpers are used by later milestones
+
+use std::fmt;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Tag {
+    Byte(i8),
+    Short(i16),
+    Int(i32),
+    Long(i64),
+    Float(f32),
+    Double(f64),
+    ByteArray(Vec<u8>),
+    String(String),
+    /// Element type id + elements (all of that type).
+    List(u8, Vec<Tag>),
+    Compound(Compound),
+    IntArray(Vec<i32>),
+    LongArray(Vec<i64>),
+}
+
+/// Insertion-ordered compound; chunk compounds are small enough that a linear scan is
+/// faster than hashing.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Compound(pub Vec<(String, Tag)>);
+
+#[derive(Debug)]
+pub struct NbtError(pub &'static str);
+impl fmt::Display for NbtError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0)
+    }
+}
+impl std::error::Error for NbtError {}
+type R<T> = Result<T, NbtError>;
+
+impl Tag {
+    pub fn id(&self) -> u8 {
+        match self {
+            Tag::Byte(_) => 1,
+            Tag::Short(_) => 2,
+            Tag::Int(_) => 3,
+            Tag::Long(_) => 4,
+            Tag::Float(_) => 5,
+            Tag::Double(_) => 6,
+            Tag::ByteArray(_) => 7,
+            Tag::String(_) => 8,
+            Tag::List(..) => 9,
+            Tag::Compound(_) => 10,
+            Tag::IntArray(_) => 11,
+            Tag::LongArray(_) => 12,
+        }
+    }
+    pub fn as_i64(&self) -> Option<i64> {
+        Some(match *self {
+            Tag::Byte(v) => v as i64,
+            Tag::Short(v) => v as i64,
+            Tag::Int(v) => v as i64,
+            Tag::Long(v) => v,
+            _ => return None,
+        })
+    }
+    pub fn as_f64(&self) -> Option<f64> {
+        Some(match *self {
+            Tag::Float(v) => v as f64,
+            Tag::Double(v) => v,
+            _ => return self.as_i64().map(|v| v as f64),
+        })
+    }
+    pub fn as_str(&self) -> Option<&str> {
+        if let Tag::String(s) = self { Some(s) } else { None }
+    }
+    pub fn as_compound(&self) -> Option<&Compound> {
+        if let Tag::Compound(c) = self { Some(c) } else { None }
+    }
+    pub fn as_list(&self) -> Option<&[Tag]> {
+        if let Tag::List(_, v) = self { Some(v) } else { None }
+    }
+}
+
+impl Compound {
+    pub fn new() -> Self {
+        Self(Vec::new())
+    }
+    pub fn get(&self, k: &str) -> Option<&Tag> {
+        self.0.iter().find(|(n, _)| n == k).map(|(_, v)| v)
+    }
+    pub fn get_mut(&mut self, k: &str) -> Option<&mut Tag> {
+        self.0.iter_mut().find(|(n, _)| n == k).map(|(_, v)| v)
+    }
+    pub fn insert(&mut self, k: impl Into<String>, v: Tag) {
+        let k = k.into();
+        match self.0.iter_mut().find(|(n, _)| *n == k) {
+            Some(slot) => slot.1 = v,
+            None => self.0.push((k, v)),
+        }
+    }
+    pub fn remove(&mut self, k: &str) -> Option<Tag> {
+        let i = self.0.iter().position(|(n, _)| n == k)?;
+        Some(self.0.remove(i).1)
+    }
+    pub fn int(&self, k: &str) -> Option<i64> {
+        self.get(k)?.as_i64()
+    }
+    pub fn float(&self, k: &str) -> Option<f64> {
+        self.get(k)?.as_f64()
+    }
+    pub fn str(&self, k: &str) -> Option<&str> {
+        self.get(k)?.as_str()
+    }
+    pub fn compound(&self, k: &str) -> Option<&Compound> {
+        self.get(k)?.as_compound()
+    }
+    pub fn list(&self, k: &str) -> Option<&[Tag]> {
+        self.get(k)?.as_list()
+    }
+    pub fn long_array(&self, k: &str) -> Option<&[i64]> {
+        if let Some(Tag::LongArray(v)) = self.get(k) { Some(v) } else { None }
+    }
+    pub fn byte_array(&self, k: &str) -> Option<&[u8]> {
+        if let Some(Tag::ByteArray(v)) = self.get(k) { Some(v) } else { None }
+    }
+}
+
+// ---------------- reading ----------------
+
+struct Rd<'a> {
+    b: &'a [u8],
+    i: usize,
+    depth: u32,
+}
+
+impl<'a> Rd<'a> {
+    fn take(&mut self, n: usize) -> R<&'a [u8]> {
+        let end = self.i.checked_add(n).ok_or(NbtError("overflow"))?;
+        let s = self.b.get(self.i..end).ok_or(NbtError("unexpected end of NBT"))?;
+        self.i = end;
+        Ok(s)
+    }
+    fn u8(&mut self) -> R<u8> {
+        Ok(self.take(1)?[0])
+    }
+    fn arr<const N: usize>(&mut self) -> R<[u8; N]> {
+        Ok(self.take(N)?.try_into().unwrap())
+    }
+    fn len(&mut self) -> R<usize> {
+        let n = i32::from_be_bytes(self.arr()?);
+        if n < 0 {
+            return Err(NbtError("negative length"));
+        }
+        let n = n as usize;
+        if n > self.b.len() - self.i {
+            return Err(NbtError("length exceeds data"));
+        }
+        Ok(n)
+    }
+    fn string(&mut self) -> R<String> {
+        let n = u16::from_be_bytes(self.arr()?) as usize;
+        Ok(decode_mutf8(self.take(n)?))
+    }
+    fn payload(&mut self, t: u8) -> R<Tag> {
+        Ok(match t {
+            1 => Tag::Byte(self.u8()? as i8),
+            2 => Tag::Short(i16::from_be_bytes(self.arr()?)),
+            3 => Tag::Int(i32::from_be_bytes(self.arr()?)),
+            4 => Tag::Long(i64::from_be_bytes(self.arr()?)),
+            5 => Tag::Float(f32::from_be_bytes(self.arr()?)),
+            6 => Tag::Double(f64::from_be_bytes(self.arr()?)),
+            7 => {
+                let n = self.len()?;
+                Tag::ByteArray(self.take(n)?.to_vec())
+            }
+            8 => Tag::String(self.string()?),
+            9 => {
+                let et = self.u8()?;
+                let n = self.len()?;
+                self.depth += 1;
+                if self.depth > 512 {
+                    return Err(NbtError("NBT too deep"));
+                }
+                let mut v = Vec::with_capacity(n.min(4096));
+                for _ in 0..n {
+                    v.push(self.payload(et)?);
+                }
+                self.depth -= 1;
+                Tag::List(if n == 0 { 0 } else { et }, v)
+            }
+            10 => {
+                self.depth += 1;
+                if self.depth > 512 {
+                    return Err(NbtError("NBT too deep"));
+                }
+                let mut c = Compound::new();
+                loop {
+                    let et = self.u8()?;
+                    if et == 0 {
+                        break;
+                    }
+                    let k = self.string()?;
+                    let v = self.payload(et)?;
+                    c.0.push((k, v));
+                }
+                self.depth -= 1;
+                Tag::Compound(c)
+            }
+            11 => {
+                let n = self.len()?;
+                let raw = self.take(n.checked_mul(4).ok_or(NbtError("overflow"))?)?;
+                Tag::IntArray(raw.chunks_exact(4).map(|c| i32::from_be_bytes(c.try_into().unwrap())).collect())
+            }
+            12 => {
+                let n = self.len()?;
+                let raw = self.take(n.checked_mul(8).ok_or(NbtError("overflow"))?)?;
+                Tag::LongArray(raw.chunks_exact(8).map(|c| i64::from_be_bytes(c.try_into().unwrap())).collect())
+            }
+            _ => return Err(NbtError("bad tag type")),
+        })
+    }
+}
+
+/// Read a named root compound (files). Returns the compound; the root name is dropped.
+pub fn read_root(b: &[u8]) -> R<Compound> {
+    let mut r = Rd { b, i: 0, depth: 0 };
+    if r.u8()? != 10 {
+        return Err(NbtError("root is not a compound"));
+    }
+    r.string()?;
+    match r.payload(10)? {
+        Tag::Compound(c) => Ok(c),
+        _ => unreachable!(),
+    }
+}
+
+/// Read a nameless root tag (network NBT since 1.20.2). Returns the tag and bytes used.
+pub fn read_network(b: &[u8]) -> R<(Tag, usize)> {
+    let mut r = Rd { b, i: 0, depth: 0 };
+    let t = r.u8()?;
+    let tag = r.payload(t)?;
+    Ok((tag, r.i))
+}
+
+// ---------------- writing ----------------
+
+fn put_str(out: &mut Vec<u8>, s: &str) {
+    let enc = encode_mutf8(s);
+    out.extend_from_slice(&(enc.len().min(u16::MAX as usize) as u16).to_be_bytes());
+    out.extend_from_slice(&enc[..enc.len().min(u16::MAX as usize)]);
+}
+
+fn put_payload(out: &mut Vec<u8>, t: &Tag) {
+    match t {
+        Tag::Byte(v) => out.push(*v as u8),
+        Tag::Short(v) => out.extend_from_slice(&v.to_be_bytes()),
+        Tag::Int(v) => out.extend_from_slice(&v.to_be_bytes()),
+        Tag::Long(v) => out.extend_from_slice(&v.to_be_bytes()),
+        Tag::Float(v) => out.extend_from_slice(&v.to_be_bytes()),
+        Tag::Double(v) => out.extend_from_slice(&v.to_be_bytes()),
+        Tag::ByteArray(v) => {
+            out.extend_from_slice(&(v.len() as i32).to_be_bytes());
+            out.extend_from_slice(v);
+        }
+        Tag::String(s) => put_str(out, s),
+        Tag::List(et, v) => {
+            out.push(if v.is_empty() { 0 } else { *et });
+            out.extend_from_slice(&(v.len() as i32).to_be_bytes());
+            for e in v {
+                put_payload(out, e);
+            }
+        }
+        Tag::Compound(c) => put_compound_body(out, c),
+        Tag::IntArray(v) => {
+            out.extend_from_slice(&(v.len() as i32).to_be_bytes());
+            for x in v {
+                out.extend_from_slice(&x.to_be_bytes());
+            }
+        }
+        Tag::LongArray(v) => {
+            out.extend_from_slice(&(v.len() as i32).to_be_bytes());
+            for x in v {
+                out.extend_from_slice(&x.to_be_bytes());
+            }
+        }
+    }
+}
+
+fn put_compound_body(out: &mut Vec<u8>, c: &Compound) {
+    for (k, v) in &c.0 {
+        out.push(v.id());
+        put_str(out, k);
+        put_payload(out, v);
+    }
+    out.push(0);
+}
+
+/// Write a named root compound (files).
+pub fn write_root(c: &Compound, out: &mut Vec<u8>) {
+    out.push(10);
+    put_str(out, "");
+    put_compound_body(out, c);
+}
+
+/// Write a nameless root tag (network).
+pub fn write_network(t: &Tag, out: &mut Vec<u8>) {
+    out.push(t.id());
+    put_payload(out, t);
+}
+
+// Java "modified UTF-8": NUL is 0xC0 0x80 and supplementary characters are surrogate pairs.
+fn decode_mutf8(b: &[u8]) -> String {
+    if let Ok(s) = std::str::from_utf8(b) {
+        if !b.contains(&0xed) {
+            return s.to_string();
+        }
+    }
+    let mut units: Vec<u16> = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i] as u32;
+        let (u, n) = if c < 0x80 {
+            (c, 1)
+        } else if c & 0xe0 == 0xc0 && i + 1 < b.len() {
+            (((c & 0x1f) << 6) | (b[i + 1] as u32 & 0x3f), 2)
+        } else if c & 0xf0 == 0xe0 && i + 2 < b.len() {
+            (((c & 0x0f) << 12) | ((b[i + 1] as u32 & 0x3f) << 6) | (b[i + 2] as u32 & 0x3f), 3)
+        } else {
+            (0xfffd, 1)
+        };
+        units.push(u as u16);
+        i += n;
+    }
+    String::from_utf16_lossy(&units)
+}
+
+fn encode_mutf8(s: &str) -> std::borrow::Cow<'_, [u8]> {
+    if s.bytes().all(|b| b != 0 && b < 0xf0) {
+        return std::borrow::Cow::Borrowed(s.as_bytes());
+    }
+    let mut out = Vec::with_capacity(s.len() + 8);
+    for u in s.encode_utf16() {
+        let u = u as u32;
+        if u != 0 && u < 0x80 {
+            out.push(u as u8);
+        } else if u < 0x800 {
+            out.push(0xc0 | (u >> 6) as u8);
+            out.push(0x80 | (u & 0x3f) as u8);
+        } else {
+            out.push(0xe0 | (u >> 12) as u8);
+            out.push(0x80 | ((u >> 6) & 0x3f) as u8);
+            out.push(0x80 | (u & 0x3f) as u8);
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn roundtrip() {
+        let mut c = Compound::new();
+        c.insert("a", Tag::Int(5));
+        c.insert("s", Tag::String("héllo \u{1F600} \0".into()));
+        c.insert("l", Tag::List(4, vec![Tag::Long(1), Tag::Long(-2)]));
+        c.insert("la", Tag::LongArray(vec![1, 2, 3]));
+        let mut inner = Compound::new();
+        inner.insert("x", Tag::Byte(1));
+        c.insert("c", Tag::Compound(inner));
+        let mut out = Vec::new();
+        write_root(&c, &mut out);
+        assert_eq!(read_root(&out).unwrap(), c);
+        let mut out = Vec::new();
+        write_network(&Tag::Compound(c.clone()), &mut out);
+        assert_eq!(read_network(&out).unwrap().0, Tag::Compound(c));
+    }
+}

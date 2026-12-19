@@ -105,20 +105,22 @@ struct Player {
     dirty: bool,
 }
 
-pub fn spawn(world: Arc<World>, max_players: usize) -> GameHandle {
+pub fn spawn(world: Arc<World>, max_players: usize, view_distance: i32) -> GameHandle {
     let (tx, rx) = mpsc::unbounded_channel();
     let online = Arc::new(AtomicUsize::new(0));
     let handle = GameHandle { tx, world: world.clone(), online: online.clone(), max_players };
-    tokio::spawn(run(rx, world, online, max_players));
+    tokio::spawn(run(rx, world, online, max_players, view_distance));
     handle
 }
 
-async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, world: Arc<World>, online: Arc<AtomicUsize>, max_players: usize) {
+async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, world: Arc<World>, online: Arc<AtomicUsize>, max_players: usize, view_distance: i32) {
     let mut players: HashMap<i32, Player> = HashMap::new();
     let mut next_id: i32 = 1;
     let mut any_dirty = false;
     let mut tick = tokio::time::interval(Duration::from_millis(50));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    // Keeps the chunks around players loaded (everything else unloads when idle).
+    let mut keep = tokio::time::interval(Duration::from_secs(5));
 
     let broadcast = |players: &HashMap<i32, Player>, ev: Event| {
         let ev = Arc::new(ev);
@@ -189,6 +191,12 @@ async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, world: Arc<World>, online:
                         }
                     }
                     ToGame::Swing { id } => broadcast(&players, Event::Swing { id }),
+                }
+            }
+            _ = keep.tick(), if !players.is_empty() => {
+                for p in players.values() {
+                    let c = crate::world::ChunkPos::of_block(p.snap.pos.x.floor() as i32, p.snap.pos.z.floor() as i32);
+                    world.keep_loaded(c, view_distance + 1);
                 }
             }
             _ = tick.tick(), if any_dirty => {

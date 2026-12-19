@@ -3,3 +3,5 @@
 /tools/bench/target
 /tools/validator/*.class
 flint.toml
+/world
+/tools/*/logs

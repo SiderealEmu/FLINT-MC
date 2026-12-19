@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "A from-scratch, performance-first Minecraft server for Java and Bedrock clients"
 license = "MIT"
-rust-version = "1.85"
+rust-version = "1.89"
 repository = "https://github.com/SiderealEmu/flint"
 
 [features]

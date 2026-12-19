@@ -139,7 +139,8 @@ impl FrameWriter {
     /// Frame a packet whose body is `head ++ tail`, where `tail` is shared and
     /// precompressed. No compression work happens here.
     pub fn frame_spliced(&mut self, head: &[u8], tail_raw: &[u8], tail: &SplicedTail) {
-        let total = head.len() + tail_raw.len();
+        let total = head.len() + tail.len;
+        debug_assert!(tail_raw.len() == tail.len || total >= self.threshold.unwrap_or(usize::MAX));
         match self.threshold {
             None => {
                 self.out.uvar(total as u32);

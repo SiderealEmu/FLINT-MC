@@ -19,15 +19,15 @@ The numbers below come from the same machine, the same settings and the same loa
 straight lines to force constant chunk streaming. CPU is shown as a percentage of one
 core.
 
-| | Flint 0.1.0 | Vanilla 26.4.1 | Paper 26.4.1 |
+| | Flint (main) | Vanilla 26.4.1 | Paper 26.4.1 |
 |---|---:|---:|---:|
-| Startup time | **0.01 s** | 7.6 s | 14.3 s |
-| Idle RAM | **20 MB** | 1,021 MB | 1,417 MB |
+| Startup time | **0.02 s** | 7.6 s | 14.3 s |
+| Idle RAM | **21 MB** | 1,021 MB | 1,417 MB |
 | Idle CPU | **0.0 %** | 2.0 % | 3.7 % |
-| 100 players: CPU | **8.2 %** | 180.6 % | 242.3 % |
-| 100 players: RAM | **48 MB** | 1,327 MB | 1,561 MB |
-| 50 players exploring: CPU | **5.0 %** | 150.3 % | 128.9 % |
-| 50 players exploring: RAM | **45 MB** | 1,441 MB | 1,676 MB |
+| 100 players: CPU | **7.4 %** | 180.6 % | 242.3 % |
+| 100 players: RAM | **57 MB** | 1,327 MB | 1,561 MB |
+| 50 players exploring: CPU | **4.7 %** | 150.3 % | 128.9 % |
+| 50 players exploring: RAM | **56 MB** | 1,441 MB | 1,676 MB |
 | Join time (median) | **5 ms** | 195 ms | 756 ms |
 
 Test setup: a Linux container with 4 vCPUs and 15 GB RAM, with the bots running on the
@@ -37,17 +37,26 @@ three servers used offline mode, a flat world and view distance 10. The raw resu
 in a single run, so treat small differences as noise. The gaps of 20 to 30 times are not
 noise.
 
+**Real terrain.** On a copy of a normal vanilla-generated world (hills, caves, rivers),
+Flint served 100 walking bots with 9.2 % CPU and 145 MB, and 50 exploring bots with 8.3 %
+CPU and 195 MB peak (chunks load from disk on demand and unload when nobody is near).
+Vanilla on the same world is not directly comparable with these bots: they walk at a fixed
+height, so its movement checks kicked about half of them. With roughly 50 connected it
+used 250 % CPU and 1.37 GB.
+
 **This is not a like-for-like comparison of features.** Vanilla and Paper simulate a whole
-game: mobs, physics, redstone, block ticks, lighting, saving and more. Flint does much
-less, as the scope list below shows. The numbers show what that scope costs when it is
+game: mobs, physics, redstone, block ticks, world generation and more. Flint does much
+less so far, as the scope list below shows. The numbers show what that scope costs when it is
 built for efficiency. They do not show Flint running the full vanilla game 25 times faster.
 
 ## Why it is cheap
 
-- **Chunks are copy-on-write.** Every chunk nobody has changed is one shared template.
-  RAM grows only with the chunks players edit, not with the area they explore.
-- **Chunks are encoded once.** The network form of a chunk (Java and Bedrock) is built a
-  single time and reused for every player until the chunk changes.
+- **Chunks are stored like vanilla stores them.** Blocks and biomes are kept as a palette
+  plus packed indices, so a typical section takes about 2 KB instead of 8 KB, and the Java
+  encoding is mostly a copy. Chunks load lazily from the region files and unload once no
+  player is near. Terrain that does not exist on disk is one shared, copy-on-write template.
+- **Chunks are encoded once.** The network form of a chunk is built once per edition, only
+  when a player of that edition needs it, and reused for every player until it changes.
 - **Chunks are compressed once.** Chunk packets differ only in their X/Z header. Flint
   compresses the shared part a single time, then puts each header in front as an
   uncompressed deflate block. For Java it computes the zlib checksum by combining the two
@@ -70,7 +79,13 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   resends), offline login, resource-pack handshake, StartGame, item registry, chunk
   streaming, movement, chat, commands, block breaking (server-authoritative) and placing.
 - Block states are translated between editions (37,840 Java states mapped to Bedrock).
-- A flat world (bedrock, two dirt, grass), with the default game mode set to creative.
+- Real worlds: Flint opens Java worlds saved by vanilla 26.4.1 (Anvil region files, with
+  per-block biomes, light and block entities) and saves changes back in the same format,
+  every 5 minutes and on shutdown. It holds vanilla's `session.lock`, so two servers never
+  write one world. A new world is superflat.
+- Lighting: sky light and block light, updated incrementally on every block change,
+  including across chunk borders.
+- The default game mode is creative.
 
 ## Not in scope yet
 
@@ -78,8 +93,9 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   firewall or allowlist, or on a LAN.
 - Bedrock clients do not yet see other players' bodies; they see their chat and blocks.
   That needs the PlayerList and skin packets.
-- No mobs, items, inventories, survival mechanics, redstone, lighting updates, terrain
-  generation beyond the flat world, or saving to disk. Changes live in memory.
+- No mobs, items, inventories, survival mechanics, redstone, fluids or terrain generation
+  yet. Chunks that do not exist on disk are generated as superflat.
+- The Nether and the End are not loaded yet (only the overworld).
 - Bedrock uses RakNet. Bedrock 1.26.50 and later can also use NetherNet (WebRTC); current
   clients still speak RakNet. The transport is kept separate so NetherNet can be added later.
 
@@ -108,6 +124,7 @@ motd = "A Flint server"
 max_players = 100
 view_distance = 10        # chunks, upper bound for both editions
 gamemode = "creative"     # survival | creative | adventure | spectator
+world = "world"           # world folder in vanilla format; point it at an existing Java world
 compression_level = 4     # 1-9; chunks are precompressed once, so this mainly affects other packets
 worker_threads = 0        # 0 = one per CPU core
 
@@ -130,6 +147,13 @@ compression_threshold = 256
   decoded with the vanilla server's own packet codecs ([`tools/validator`](tools/validator)).
   All 490 decoded with no bytes left over. The login packet needs the world registries to
   decode and was compared by hand instead. Vanilla's own login packet is in the same position.
+- **Same chunks as vanilla.** Vanilla and Flint served the same vanilla-generated world and
+  the chunk packets were compared field by field ([`tools/chunk_compare.py`](tools/chunk_compare.py)):
+  0 differences in 4.8 million block states, and none in biomes, heightmaps, block entities,
+  sky light or block light. Vanilla's codecs decoded all 289 of Flint's chunks.
+- **Vanilla can read what Flint writes.** A test edits a vanilla world in Flint, the world
+  is opened and saved by vanilla 26.4.1 (no chunk errors logged), and Flint then finds every
+  edit intact (`cargo test -- --ignored vanilla_roundtrip`).
 - **Independent Bedrock client.** The PrismarineJS `bedrock-protocol` client for 1.26.70
   logged in, spawned, decoded all 317 chunks and the StartGame packet, and exchanged chat
   with a Java player.
@@ -141,8 +165,9 @@ compression_threshold = 256
 ```
 src/
   main.rs, config.rs, logger.rs
+  nbt.rs             NBT reader/writer (files and network)
   game.rs            game actor: players, chat, block edits, movement batching
-  world/             copy-on-write chunk storage, Java + Bedrock chunk encoders
+  world/             chunks (packed palettes), region files, light engine, encoders
   net/               byte buffers, deflate splicing, thread-local compression
   java/              TCP framing, login/config/play state machine
   bedrock/           RakNet, batches, login/StartGame/play
@@ -153,6 +178,8 @@ tools/
   validator/         decodes captured packets with vanilla's own codecs
   gen_assets.py      regenerates assets/ and src/data/generated.rs
   java_capture.py    minimal Java client that records a server's packets
+  chunk_compare.py   compares two servers' chunk packets for the same world
+  extractor/         dumps per-state block properties (light, shapes) from the vanilla jar
 bench/run_bench.py   benchmark harness (Linux; reads /proc)
 ```
 

@@ -5,38 +5,45 @@
 //! and shared by every player; sending a chunk is then a handful of header bytes plus a
 //! memcpy (see `net::deflate`).
 
-use super::chunk::{Chunk, SECTIONS, Section, is_air};
+use super::chunk::{Chunk, HM_MOTION_BLOCKING, HM_MOTION_BLOCKING_NO_LEAVES, HM_WORLD_SURFACE, LIGHT_SECTIONS, Light};
 use crate::data;
+use crate::data::blocks::registry;
+use crate::data::generated as ids;
+use crate::nbt::{self, Tag};
 use crate::net::buf::Put;
 use crate::net::deflate::SplicedTail;
 
-/// Plains in the Java biome registry order sent by vanilla 26.4.1.
-pub const JAVA_PLAINS: u32 = 42;
-/// Plains in Bedrock's biome id space.
+/// Plains in Bedrock's biome id space (fallback for biomes Bedrock lacks).
 pub const BEDROCK_PLAINS: i32 = 1;
 
-pub struct EncodedChunk {
-    /// Java: everything after `id, x, z` in `level_chunk_with_light`.
-    pub java_raw: Vec<u8>,
-    pub java: SplicedTail,
-    /// Bedrock: `level_chunk` fields that depend on content.
-    pub bedrock_sub_chunk_count: u32,
-    /// Bedrock: payload ByteArray contents + trailing `client_biome_update` byte.
-    pub bedrock_raw: Vec<u8>,
-    pub bedrock: SplicedTail,
+/// Java: everything after `id, x, z` in `level_chunk_with_light`, precompressed.
+pub struct JavaChunk {
+    /// Uncompressed bytes, kept only when they may be sent uncompressed.
+    pub raw: Vec<u8>,
+    pub spliced: SplicedTail,
 }
 
-impl EncodedChunk {
+impl JavaChunk {
+    /// `keep_raw_below`: keep the raw bytes if shorter (the compression threshold).
+    pub fn build(c: &Chunk, level: u32, keep_raw_below: usize) -> Self {
+        let raw = java_tail(c);
+        let spliced = SplicedTail::new(&raw, level);
+        Self { raw: if raw.len() < keep_raw_below { raw } else { Vec::new() }, spliced }
+    }
+}
+
+/// Bedrock: the content-dependent part of `level_chunk`, precompressed.
+pub struct BedrockChunk {
+    pub sub_chunk_count: u32,
+    /// Length of the payload ByteArray contents + trailing `client_biome_update` byte.
+    pub raw_len: usize,
+    pub spliced: SplicedTail,
+}
+
+impl BedrockChunk {
     pub fn build(c: &Chunk, level: u32) -> Self {
-        let java_raw = java_tail(c);
-        let (count, bedrock_raw) = bedrock_tail(c);
-        Self {
-            java: SplicedTail::new(&java_raw, level),
-            java_raw,
-            bedrock_sub_chunk_count: count,
-            bedrock: SplicedTail::new(&bedrock_raw, level),
-            bedrock_raw,
-        }
+        let (sub_chunk_count, raw) = bedrock_tail(c);
+        Self { sub_chunk_count, raw_len: raw.len(), spliced: SplicedTail::new(&raw, level) }
     }
 }
 
@@ -68,24 +75,26 @@ fn pack_longs(out: &mut Vec<u8>, values: impl Iterator<Item = u64>, bits: u32, c
     debug_assert_eq!(written, longs);
 }
 
+/// Biome registry size, for the direct (global) palette width.
+fn biome_bits() -> u32 {
+    bits_for(registry().biomes.len())
+}
+
 pub fn java_tail(c: &Chunk) -> Vec<u8> {
     let mut out = Vec::with_capacity(4096);
-    // Heightmaps (same order vanilla uses): motion_blocking_no_leaves, world_surface, motion_blocking.
-    let hm = c.heightmap();
-    let mut hm_bytes = Vec::with_capacity(37 * 8);
-    pack_longs(&mut hm_bytes, hm.iter().map(|&h| h as u64), 9, 256);
+    // Heightmaps, in vanilla's order: motion_blocking_no_leaves, world_surface, motion_blocking.
     out.var(3);
-    for ty in [5, 1, 4] {
+    for (ty, k) in [(5, HM_MOTION_BLOCKING_NO_LEAVES), (1, HM_WORLD_SURFACE), (4, HM_MOTION_BLOCKING)] {
         out.var(ty);
         out.var(37);
-        out.bytes(&hm_bytes);
+        pack_longs(&mut out, c.heightmaps[k].iter().map(|&h| h as u64), 9, 256);
     }
     // Sections.
     let mut sections = Vec::with_capacity(2048);
     for s in &c.sections {
-        sections.i16_be(s.non_air() as i16);
-        sections.i16_be(0); // fluid count
-        let (pal, idx) = s.palette();
+        sections.i16_be(s.non_air as i16);
+        sections.i16_be(s.fluids as i16);
+        let (pal, idx) = s.blocks.compact();
         if pal.len() == 1 {
             sections.u8(0);
             sections.var(pal[0] as i32);
@@ -96,59 +105,84 @@ pub fn java_tail(c: &Chunk) -> Vec<u8> {
             for &p in &pal {
                 sections.var(p as i32);
             }
-            let idx = idx.unwrap();
-            pack_longs(&mut sections, idx.iter().map(|&i| i as u64), bits, 4096);
+            pack_longs(&mut sections, idx.unwrap().iter().map(|&i| i as u64), bits, 4096);
         } else {
-            let bits = bits_for(data::generated::JAVA_STATE_COUNT);
+            let bits = bits_for(ids::JAVA_STATE_COUNT);
             sections.u8(bits as u8);
-            let Section::Full(b) = s else { unreachable!() };
-            pack_longs(&mut sections, b.iter().map(|&v| v as u64), bits, 4096);
+            pack_longs(&mut sections, idx.unwrap().iter().map(|&i| pal[i as usize] as u64), bits, 4096);
         }
-        // Biomes: single plains.
-        sections.u8(0);
-        sections.var(JAVA_PLAINS as i32);
+        // Biomes, one per block: single value, palette (1-8 bits) or direct registry ids.
+        let (bpal, bidx) = s.biomes.compact();
+        if bpal.len() == 1 {
+            sections.u8(0);
+            sections.var(bpal[0] as i32);
+        } else if bpal.len() <= 256 {
+            let bits = bits_for(bpal.len());
+            sections.u8(bits as u8);
+            sections.var(bpal.len() as i32);
+            for &b in &bpal {
+                sections.var(b as i32);
+            }
+            pack_longs(&mut sections, bidx.unwrap().iter().map(|&i| i as u64), bits, 4096);
+        } else {
+            let bits = biome_bits();
+            sections.u8(bits as u8);
+            pack_longs(&mut sections, bidx.unwrap().iter().map(|&i| bpal[i as usize] as u64), bits, 4096);
+        }
     }
     out.var(sections.len() as i32);
     out.bytes(&sections);
-    out.var(0); // block entities
 
-    // Light: sky light derived from the heightmap for the sections that contain blocks
-    // (plus the virtual section below the world and one lit section above), exactly like
-    // vanilla does for open-sky terrain; nothing above that (the client assumes full sky).
+    // Block entities: packed xz, y, type, then the network NBT the client renders from.
+    out.var(c.block_entities.len() as i32);
+    for (&key, be) in &c.block_entities {
+        let id = be.str("id").unwrap_or("");
+        let ty = ids::BLOCK_ENTITY_TYPES.iter().position(|t| *t == id.strip_prefix("minecraft:").unwrap_or(id)).unwrap_or(0);
+        out.u8((((key & 15) << 4) | ((key >> 4) & 15)) as u8);
+        out.i16_be(((key >> 8) as i32 + super::MIN_Y) as i16);
+        out.var(ty as i32);
+        let mut tag = be.clone();
+        for k in ["id", "x", "y", "z", "Items", "keepPacked"] {
+            tag.remove(k);
+        }
+        nbt::write_network(&Tag::Compound(tag), &mut out);
+    }
+
+    // Light. Sky light for every section up to one above the highest block (the client
+    // assumes full sky beyond that); block light as data where non-zero, otherwise
+    // flagged empty.
     let top = c.highest_non_empty_section().map(|s| s as i32).unwrap_or(-1);
-    let last_bit = (top + 2).min(SECTIONS as i32 + 1) as usize; // bits 0..=last_bit
-    let mut sky_mask: u64 = 0;
-    for b in 0..=last_bit {
-        sky_mask |= 1 << b;
+    let last = (top + 2).min(LIGHT_SECTIONS as i32 - 1) as usize;
+    let (mut sky_mask, mut block_mask, mut empty_block) = (0u64, 0u64, 0u64);
+    for li in 0..=last {
+        sky_mask |= 1 << li;
+        if matches!(c.block_light[li], Light::Uniform(0)) {
+            empty_block |= 1 << li;
+        } else {
+            block_mask |= 1 << li;
+        }
     }
-    write_bitset(&mut out, sky_mask); // sky light mask
-    write_bitset(&mut out, 0); // block light mask
+    for li in last + 1..LIGHT_SECTIONS {
+        if !matches!(c.block_light[li], Light::Uniform(0)) {
+            block_mask |= 1 << li;
+        }
+    }
+    write_bitset(&mut out, sky_mask);
+    write_bitset(&mut out, block_mask);
     write_bitset(&mut out, 0); // empty sky light mask
-    write_bitset(&mut out, sky_mask); // empty block light mask
-    out.var((last_bit + 1) as i32);
-    for b in 0..=last_bit {
+    write_bitset(&mut out, empty_block);
+    out.var(sky_mask.count_ones() as i32);
+    for li in 0..=last {
         out.var(2048);
-        if b == 0 {
-            out.extend(std::iter::repeat_n(0u8, 2048));
-            continue;
-        }
-        let sec = b as i32 - 1;
-        let mut arr = [0u8; 2048];
-        for ly in 0..16 {
-            let y = sec * 16 + ly;
-            for z in 0..16 {
-                for x in 0..16 {
-                    let lit = y >= hm[(z * 16 + x) as usize] as i32;
-                    if lit {
-                        let i = ((ly << 8) | (z << 4) | x) as usize;
-                        arr[i >> 1] |= if i & 1 == 0 { 0x0f } else { 0xf0 };
-                    }
-                }
-            }
-        }
-        out.bytes(&arr);
+        out.bytes(&c.sky[li].to_bytes());
     }
-    out.var(0); // block light arrays
+    out.var(block_mask.count_ones() as i32);
+    for li in 0..LIGHT_SECTIONS {
+        if block_mask & (1 << li) != 0 {
+            out.var(2048);
+            out.bytes(&c.block_light[li].to_bytes());
+        }
+    }
     out
 }
 
@@ -160,66 +194,74 @@ fn write_bitset(out: &mut Vec<u8>, bits: u64) {
     out.bytes(&bytes[..n]);
 }
 
+/// One Bedrock palette storage of 4096 entries (index x<<8 | z<<4 | y).
+fn bedrock_storage(out: &mut Vec<u8>, pal: &[i32], idx: impl Fn(usize, usize, usize) -> u32) {
+    if pal.len() == 1 {
+        out.u8(1); // 0 bits, network flag
+        out.zz32(pal[0]);
+        return;
+    }
+    let bits = match bits_for(pal.len()) {
+        0..=1 => 1,
+        b @ 2..=6 => b,
+        7 | 8 => 8,
+        _ => 16,
+    };
+    out.u8(((bits << 1) | 1) as u8);
+    let per = (32 / bits) as usize;
+    let mut packed = vec![0u32; 4096usize.div_ceil(per)];
+    for x in 0..16usize {
+        for z in 0..16usize {
+            for y in 0..16usize {
+                let bi = (x << 8) | (z << 4) | y;
+                packed[bi / per] |= idx(x, y, z) << ((bi % per) as u32 * bits);
+            }
+        }
+    }
+    for w in packed {
+        out.u32_le(w);
+    }
+    out.zz32(pal.len() as i32);
+    for &h in pal {
+        out.zz32(h);
+    }
+}
+
 pub fn bedrock_tail(c: &Chunk) -> (u32, Vec<u8>) {
     let j2b = data::java_to_bedrock();
+    let r = registry();
+    let water = j2b[ids::WATER as usize] as i32;
     let count = c.highest_non_empty_section().map(|s| s as u32 + 1).unwrap_or(0);
     let mut out = Vec::with_capacity(2048);
     for si in 0..count as usize {
         let s = &c.sections[si];
+        let (pal, idx) = s.blocks.compact();
+        let logged: Vec<bool> = pal.iter().map(|&j| r.prop(j, "waterlogged") == Some("true")).collect();
+        let layers = if logged.iter().any(|&w| w) { 2 } else { 1 };
         out.u8(9); // sub-chunk version
-        out.u8(1); // one storage layer
+        out.u8(layers);
         out.u8((si as i32 - 4) as i8 as u8); // absolute sub-chunk Y index
-        let (pal, idx) = s.palette();
-        let pal_b: Vec<u32> = pal.iter().map(|&j| j2b[j as usize]).collect();
-        if pal.len() == 1 {
-            out.u8(1); // 0 bits, network flag
-            out.zz32(pal_b[0] as i32);
-            continue;
-        }
-        let bits = match bits_for(pal.len()) {
-            0..=1 => 1,
-            2 => 2,
-            3 => 3,
-            4 => 4,
-            5 => 5,
-            6 => 6,
-            7 | 8 => 8,
-            _ => 16,
-        };
-        out.u8(((bits << 1) | 1) as u8);
-        let per = 32 / bits;
-        let words = 4096usize.div_ceil(per as usize);
-        let idx = idx.unwrap();
-        let mut packed = vec![0u32; words];
-        // Bedrock storage order is x, z, y (index = x<<8 | z<<4 | y).
-        for x in 0..16usize {
-            for z in 0..16usize {
-                for y in 0..16usize {
-                    let bi = (x << 8) | (z << 4) | y;
-                    let v = idx[(y << 8) | (z << 4) | x] as u32;
-                    let w = bi / per as usize;
-                    let off = (bi % per as usize) as u32 * bits;
-                    packed[w] |= v << off;
-                }
-            }
-        }
-        for w in packed {
-            out.u32_le(w);
-        }
-        out.zz32(pal_b.len() as i32);
-        for h in pal_b {
-            out.zz32(h as i32);
+        let pal_b: Vec<i32> = pal.iter().map(|&j| j2b[j as usize] as i32).collect();
+        let at = |x: usize, y: usize, z: usize| idx.as_ref().map_or(0, |v| v[(y << 8) | (z << 4) | x]) as usize;
+        bedrock_storage(&mut out, &pal_b, |x, y, z| at(x, y, z) as u32);
+        if layers == 2 {
+            bedrock_storage(&mut out, &[ids::BEDROCK_STATE_AIR as i32, water], |x, y, z| logged[at(x, y, z)] as u32);
         }
     }
-    // 24 biome storages: the first is single plains, the rest "same as previous".
-    out.u8(1);
-    out.zz32(BEDROCK_PLAINS);
-    for _ in 1..SECTIONS {
-        out.u8(0xff);
+    // 24 biome storages, per block; repeated storages are sent as "same as previous".
+    let mut prev: Option<(Vec<u16>, Option<Vec<u16>>)> = None;
+    for s in &c.sections {
+        let cur = s.biomes.compact();
+        if prev.as_ref() == Some(&cur) {
+            out.u8(0xff);
+            continue;
+        }
+        let ids_b: Vec<i32> = cur.0.iter().map(|&b| r.biomes[b as usize].1).map(|i| if i < 0 { BEDROCK_PLAINS } else { i as i32 }).collect();
+        bedrock_storage(&mut out, &ids_b, |x, y, z| cur.1.as_ref().map_or(0, |v| v[(y << 8) | (z << 4) | x]) as u32);
+        prev = Some(cur);
     }
     out.u8(0); // border blocks
     out.u8(0); // client_biome_update (trailing packet field)
-    let _ = is_air;
     (count, out)
 }
 

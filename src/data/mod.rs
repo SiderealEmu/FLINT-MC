@@ -2,6 +2,7 @@
 
 #[allow(dead_code)] // generated table of constants
 pub mod generated;
+pub mod blocks;
 
 use std::sync::OnceLock;
 

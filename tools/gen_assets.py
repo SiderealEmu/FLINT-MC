@@ -172,6 +172,7 @@ consts = {
     'GRASS_BLOCK': jdef('minecraft:grass_block'), 'BEDROCK': jdef('minecraft:bedrock'),
 }
 reg = json.load(open(f'{VAN}/registries.json'))
+reg_all = reg
 ent = reg['minecraft:entity_type']['entries']
 blk = reg['minecraft:block']['entries']
 itm = reg['minecraft:item']['entries']
@@ -189,4 +190,83 @@ with open(os.path.join(ROOT, 'src/data/generated.rs'), 'w') as f:
     pairs.sort()
     f.write('/// (java item id, default java block state) for items that place a block of the same name.\n')
     f.write('pub static ITEM_TO_BLOCK: &[(u32, u16)] = &[' + ','.join(f'({a},{b})' for a, b in pairs) + '];\n')
+    def names_by_id(reg):
+        e = reg_all[reg]['entries']
+        out = [None] * (max(v['protocol_id'] for v in e.values()) + 1)
+        for k, v in e.items(): out[v['protocol_id']] = k.removeprefix('minecraft:')
+        return out
+    f.write('/// block_entity_type registry, indexed by network id.\n')
+    f.write('pub static BLOCK_ENTITY_TYPES: &[&str] = &[' + ','.join(f'"{n}"' for n in names_by_id('minecraft:block_entity_type')) + '];\n')
+    f.write('/// item registry, indexed by network id.\n')
+    f.write('pub static ITEM_NAMES: &[&str] = &[' + ','.join(f'"{n}"' for n in names_by_id('minecraft:item')) + '];\n')
+    f.write(f"pub const WATER: u16 = {jdef('minecraft:water')};\n")
+    f.write(f"pub const LAVA: u16 = {jdef('minecraft:lava')};\n")
+    f.write(f"pub const DATA_VERSION: i32 = {json.load(open(VAN + '/../../version.json'))['world_version'] if os.path.exists(VAN + '/../../version.json') else 5141};\n")
 print('generated.rs written')
+
+# ---------- Block state registry (names + properties), for world files and commands ----------
+import itertools
+blk_out = bytearray(struct.pack('<H', len(jb)))
+for name, v in jb.items():
+    props = v.get('properties', {})
+    states = v['states']
+    base = min(s['id'] for s in states)
+    default = [s['id'] for s in states if s.get('default')][0]
+    def fits(keys):
+        for s in states:
+            idx = 0
+            for k in keys:
+                vals = props[k]; idx = idx * len(vals) + vals.index(s['properties'][k])
+            if base + idx != s['id']: return False
+        return True
+    order = list(props.keys())
+    if not fits(order):
+        order = next(list(p) for p in itertools.permutations(order) if fits(list(p)))
+    n = name.removeprefix('minecraft:').encode()
+    blk_out += bytes([len(n)]) + n + struct.pack('<HH', base, default) + bytes([len(order)])
+    for k in order:
+        kb = k.encode(); blk_out += bytes([len(kb)]) + kb + bytes([len(props[k])])
+        for val in props[k]:
+            vb = val.encode(); blk_out += bytes([len(vb)]) + vb
+open(f'{OUT}/blocks.bin', 'wb').write(blk_out)
+print('blocks.bin', len(jb), 'blocks', len(blk_out), 'bytes')
+
+# ---------- Biomes: Java network order (from the captured registry_data) + Bedrock ids ----------
+import re
+def rd_var(b, i):
+    r = 0; s = 0
+    while True:
+        c = b[i]; i += 1; r |= (c & 0x7f) << s; s += 7
+        if not c & 0x80: return r, i
+def rd_str(b, i):
+    n, i = rd_var(b, i); return b[i:i+n].decode(), i + n
+java_biomes = None
+for f in sorted(glob.glob(CAPTURE + '/*_config_07.bin')):
+    d = open(f, 'rb').read()
+    reg, i = rd_str(d, 0)
+    if reg != 'minecraft:worldgen/biome': continue
+    n, i = rd_var(d, i)
+    java_biomes = []
+    for _ in range(n):
+        e, i = rd_str(d, i)
+        has = d[i]; i += 1
+        assert not has, 'expected known-pack entries without data'
+        java_biomes.append(e.removeprefix('minecraft:'))
+assert java_biomes, 'biome registry not found in capture'
+bedrock_ids = {}
+for f in glob.glob(DRAGONFLY + '/server/world/biome/*.go'):
+    src = open(f).read()
+    # dragonfly's Go type names follow the Java ids (Badlands -> badlands); String() is the Bedrock name.
+    for ty, bid in re.findall(r'func \((\w+)\) EncodeBiome\(\) int \{\s*return (\d+)', src):
+        snake = re.sub(r'(?<!^)(?=[A-Z])', '_', ty).lower()
+        bedrock_ids[snake] = int(bid)
+# Java ids whose dragonfly type has an older name.
+for j, alias in {'the_end': 'end', 'end_barrens': 'end', 'end_highlands': 'end', 'end_midlands': 'end',
+                 'small_end_islands': 'end', 'sparse_jungle': 'jungle_edge', 'wooded_badlands': 'wooded_badlands_plateau'}.items():
+    if alias in bedrock_ids: bedrock_ids.setdefault(j, bedrock_ids[alias])
+bio_out = bytearray(struct.pack('<H', len(java_biomes)))
+for b_ in java_biomes:
+    nb = b_.encode()
+    bio_out += bytes([len(nb)]) + nb + struct.pack('<h', bedrock_ids.get(b_, 1))
+open(f'{OUT}/biomes.bin', 'wb').write(bio_out)
+print('biomes.bin', len(java_biomes), 'biomes;', sum(1 for b_ in java_biomes if b_ in bedrock_ids), 'with Bedrock ids')

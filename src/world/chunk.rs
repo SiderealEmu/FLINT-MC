@@ -1,156 +1,635 @@
-//! Chunk column storage, keyed by Java block-state ids (the canonical id space; Bedrock
-//! ids are derived through a lookup table at encode time).
+//! Chunk column storage.
+//!
+//! Blocks are kept in the same packed-palette layout vanilla uses on disk and on the wire
+//! (values packed into u64s, no value spans two longs), so memory stays small (a typical
+//! terrain section is ~2 KiB instead of 8 KiB) and Java encoding is mostly a copy.
+//! Block ids are Java block-state ids; Bedrock ids are derived when encoding.
 
+use crate::data::blocks::{flag, registry};
 use crate::data::generated as ids;
+use crate::nbt::{Compound, Tag};
+use std::collections::BTreeMap;
 
 pub const SECTIONS: usize = 24;
+/// Light is stored for one extra section below and above the world.
+pub const LIGHT_SECTIONS: usize = SECTIONS + 2;
+pub const MIN_SECTION: i32 = -4;
 
-#[derive(Clone)]
-pub enum Section {
-    /// Every block in the 16³ section is the same state (the common case: air, stone…).
-    Uniform(u16),
-    /// Full storage, index = (y << 8) | (z << 4) | x.
-    Full(Box<[u16; 4096]>),
+#[inline]
+fn bits_for(n: usize) -> u8 {
+    if n <= 1 { 0 } else { (usize::BITS - (n - 1).leading_zeros()) as u8 }
 }
 
-impl Section {
+// ---------------------------------------------------------------- packed arrays
+
+#[derive(Clone, Debug)]
+pub struct Packed {
+    pub bits: u8,
+    pub data: Box<[u64]>,
+}
+
+impl Packed {
+    pub fn new(bits: u8, len: usize) -> Self {
+        let per = 64 / bits as usize;
+        Self { bits, data: vec![0u64; len.div_ceil(per)].into_boxed_slice() }
+    }
+    #[inline]
+    pub fn get(&self, i: usize) -> u32 {
+        let per = 64 / self.bits as usize;
+        let mask = (1u64 << self.bits) - 1;
+        ((self.data[i / per] >> ((i % per) * self.bits as usize)) & mask) as u32
+    }
+    #[inline]
+    pub fn set(&mut self, i: usize, v: u32) {
+        let per = 64 / self.bits as usize;
+        let mask = (1u64 << self.bits) - 1;
+        let sh = (i % per) * self.bits as usize;
+        let w = &mut self.data[i / per];
+        *w = (*w & !(mask << sh)) | ((v as u64 & mask) << sh);
+    }
+    pub fn from_longs(bits: u8, longs: &[i64], len: usize) -> Option<Self> {
+        let per = 64 / bits as usize;
+        if longs.len() != len.div_ceil(per) {
+            return None;
+        }
+        Some(Self { bits, data: longs.iter().map(|&l| l as u64).collect() })
+    }
+}
+
+// ---------------------------------------------------------------- paletted storage
+
+/// 4096 values (blocks or biomes) as a palette plus packed indices, like vanilla.
+/// Blocks use at least 4 bits per index, biomes at least 1.
+#[derive(Clone, Debug)]
+pub enum Blocks {
+    Single(u16),
+    Paletted { palette: Vec<u16>, idx: Packed },
+}
+
+pub const BLOCK_MIN_BITS: u8 = 4;
+pub const BIOME_MIN_BITS: u8 = 1;
+
+impl Blocks {
     #[inline]
     pub fn get(&self, i: usize) -> u16 {
         match self {
-            Section::Uniform(s) => *s,
-            Section::Full(b) => b[i],
+            Blocks::Single(s) => *s,
+            Blocks::Paletted { palette, idx } => palette[idx.get(i) as usize],
         }
     }
 
-    pub fn set(&mut self, i: usize, v: u16) {
+    pub fn set(&mut self, i: usize, v: u16, min_bits: u8) -> u16 {
         match self {
-            Section::Uniform(s) if *s == v => {}
-            Section::Uniform(s) => {
-                let mut b = Box::new([*s; 4096]);
-                b[i] = v;
-                *self = Section::Full(b);
-            }
-            Section::Full(b) => {
-                b[i] = v;
-                if b.iter().all(|&x| x == v) {
-                    *self = Section::Uniform(v);
+            Blocks::Single(s) => {
+                let old = *s;
+                if old != v {
+                    let mut idx = Packed::new(min_bits.max(1), 4096);
+                    idx.set(i, 1);
+                    *self = Blocks::Paletted { palette: vec![old, v], idx };
                 }
+                old
             }
-        }
-    }
-
-    /// Distinct states in first-seen order, plus a per-block palette index.
-    pub fn palette(&self) -> (Vec<u16>, Option<Box<[u16; 4096]>>) {
-        match self {
-            Section::Uniform(s) => (vec![*s], None),
-            Section::Full(b) => {
-                let mut pal: Vec<u16> = Vec::new();
-                let mut idx = Box::new([0u16; 4096]);
-                for (i, &s) in b.iter().enumerate() {
-                    let p = match pal.iter().position(|&x| x == s) {
-                        Some(p) => p,
-                        None => {
-                            pal.push(s);
-                            pal.len() - 1
+            Blocks::Paletted { palette, idx } => {
+                let old = palette[idx.get(i) as usize];
+                if old == v {
+                    return old;
+                }
+                let p = match palette.iter().position(|&x| x == v) {
+                    Some(p) => p,
+                    None => {
+                        palette.push(v);
+                        if palette.len() > 1 << idx.bits {
+                            let nb = bits_for(palette.len()).max(min_bits);
+                            let mut n = Packed::new(nb, 4096);
+                            for j in 0..4096 {
+                                n.set(j, idx.get(j));
+                            }
+                            *idx = n;
                         }
-                    };
-                    idx[i] = p as u16;
-                }
-                (pal, Some(idx))
+                        palette.len() - 1
+                    }
+                };
+                idx.set(i, p as u32);
+                old
             }
         }
     }
 
-    pub fn non_air(&self) -> u16 {
+    /// Palette in first-seen order with indices, dropping unused entries.
+    pub fn compact(&self) -> (Vec<u16>, Option<Vec<u16>>) {
         match self {
-            Section::Uniform(s) => {
-                if is_air(*s) {
-                    0
-                } else {
-                    4096
+            Blocks::Single(s) => (vec![*s], None),
+            Blocks::Paletted { palette, idx } => {
+                let mut remap = vec![u16::MAX; palette.len()];
+                let mut pal = Vec::new();
+                let mut out = Vec::with_capacity(4096);
+                for i in 0..4096 {
+                    let p = idx.get(i) as usize;
+                    if remap[p] == u16::MAX {
+                        remap[p] = pal.len() as u16;
+                        pal.push(palette[p]);
+                    }
+                    out.push(remap[p]);
                 }
+                if pal.len() == 1 { (pal, None) } else { (pal, Some(out)) }
             }
-            Section::Full(b) => b.iter().filter(|&&s| !is_air(s)).count() as u16,
         }
     }
+
+    pub fn from_compact(pal: Vec<u16>, idx: Option<Vec<u16>>, min_bits: u8) -> Self {
+        match idx {
+            None => Blocks::Single(pal[0]),
+            Some(v) => {
+                let mut p = Packed::new(bits_for(pal.len()).max(min_bits), 4096);
+                for (i, &x) in v.iter().enumerate() {
+                    p.set(i, x as u32);
+                }
+                Blocks::Paletted { palette: pal, idx: p }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- light
+
+#[derive(Clone, Debug)]
+pub enum Light {
+    Uniform(u8),
+    Array(Box<[u8; 2048]>),
+}
+
+impl Light {
+    #[inline]
+    pub fn get(&self, i: usize) -> u8 {
+        match self {
+            Light::Uniform(v) => *v,
+            Light::Array(a) => (a[i >> 1] >> ((i & 1) * 4)) & 15,
+        }
+    }
+    #[inline]
+    pub fn set(&mut self, i: usize, v: u8) {
+        if let Light::Uniform(u) = self {
+            if *u == v {
+                return;
+            }
+            let b = *u | (*u << 4);
+            *self = Light::Array(Box::new([b; 2048]));
+        }
+        if let Light::Array(a) = self {
+            let sh = (i & 1) * 4;
+            a[i >> 1] = (a[i >> 1] & !(15 << sh)) | (v << sh);
+        }
+    }
+    /// Collapse an array that has become uniform.
+    pub fn normalize(&mut self) {
+        if let Light::Array(a) = self {
+            let b = a[0];
+            if (b & 15) == (b >> 4) && a.iter().all(|&x| x == b) {
+                *self = Light::Uniform(b & 15);
+            }
+        }
+    }
+    pub fn to_bytes(&self) -> Vec<u8> {
+        match self {
+            Light::Uniform(v) => vec![*v | (*v << 4); 2048],
+            Light::Array(a) => a.to_vec(),
+        }
+    }
+}
+
+// ---------------------------------------------------------------- heightmaps
+
+pub const HM_WORLD_SURFACE: usize = 0;
+pub const HM_MOTION_BLOCKING: usize = 1;
+pub const HM_MOTION_BLOCKING_NO_LEAVES: usize = 2;
+#[allow(dead_code)]
+pub const HM_OCEAN_FLOOR: usize = 3;
+pub const HM_NAMES: [&str; 4] = ["WORLD_SURFACE", "MOTION_BLOCKING", "MOTION_BLOCKING_NO_LEAVES", "OCEAN_FLOOR"];
+
+fn blocks_motion(s: u16) -> bool {
+    let r = registry();
+    r.info(s).has(flag::SOLID) && r.block_of(s).name != "cobweb" && r.block_of(s).name != "bamboo_sapling"
+}
+fn hm_test(kind: usize, s: u16) -> bool {
+    let r = registry();
+    let i = r.info(s);
+    match kind {
+        HM_WORLD_SURFACE => !i.has(flag::AIR),
+        HM_MOTION_BLOCKING => blocks_motion(s) || i.has(flag::HAS_FLUID),
+        HM_MOTION_BLOCKING_NO_LEAVES => (blocks_motion(s) || i.has(flag::HAS_FLUID)) && !r.block_of(s).name.ends_with("_leaves"),
+        _ => blocks_motion(s),
+    }
+}
+
+// ---------------------------------------------------------------- sections & chunk
+
+#[derive(Clone, Debug)]
+pub struct Section {
+    pub blocks: Blocks,
+    /// Biome registry index per block (26.x stores biomes at block resolution).
+    pub biomes: Blocks,
+    pub non_air: u16,
+    pub fluids: u16,
+}
+
+impl Section {
+    pub fn empty(biome: u8) -> Self {
+        Self { blocks: Blocks::Single(ids::AIR), biomes: Blocks::Single(biome as u16), non_air: 0, fluids: 0 }
+    }
+    pub fn recount(&mut self) {
+        let r = registry();
+        let (pal, idx) = self.blocks.compact();
+        let mut counts = vec![0u16; pal.len()];
+        match &idx {
+            None => counts[0] = 4096,
+            Some(v) => v.iter().for_each(|&i| counts[i as usize] += 1),
+        }
+        self.non_air = 0;
+        self.fluids = 0;
+        for (p, c) in pal.iter().zip(counts) {
+            let i = r.info(*p);
+            if !i.has(flag::AIR) {
+                self.non_air += c;
+            }
+            if i.has(flag::HAS_FLUID) {
+                self.fluids += c;
+            }
+        }
+    }
+    pub fn is_empty(&self) -> bool {
+        self.non_air == 0
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Chunk {
+    pub sections: [Section; SECTIONS],
+    pub sky: [Light; LIGHT_SECTIONS],
+    pub block_light: [Light; LIGHT_SECTIONS],
+    /// Per column: (height of the first free block above the top match) - MIN_Y.
+    pub heightmaps: [[u16; 256]; 4],
+    /// Keyed by (y - MIN_Y) << 8 | z << 4 | x.
+    pub block_entities: BTreeMap<u32, Compound>,
+    /// Vanilla chunk fields Flint does not interpret, written back unchanged.
+    pub extra: Compound,
 }
 
 #[inline]
-pub fn is_air(s: u16) -> bool {
-    s == ids::AIR
-}
-
-#[derive(Clone)]
-pub struct Chunk {
-    pub sections: [Section; SECTIONS],
+pub fn be_key(x: i32, y: i32, z: i32) -> u32 {
+    (((y - super::MIN_Y) as u32) << 8) | (((z & 15) as u32) << 4) | (x & 15) as u32
 }
 
 impl Chunk {
-    pub fn empty() -> Self {
-        Self { sections: std::array::from_fn(|_| Section::Uniform(ids::AIR)) }
+    pub fn empty(biome: u8) -> Self {
+        Self {
+            sections: std::array::from_fn(|_| Section::empty(biome)),
+            sky: std::array::from_fn(|_| Light::Uniform(15)),
+            block_light: std::array::from_fn(|_| Light::Uniform(0)),
+            heightmaps: [[0; 256]; 4],
+            block_entities: BTreeMap::new(),
+            extra: Compound::new(),
+        }
     }
 
     /// `y` is relative to the bottom of the world (0..384).
     #[inline]
     pub fn get(&self, x: i32, y: i32, z: i32) -> u16 {
-        self.sections[(y >> 4) as usize].get(((y as usize & 15) << 8) | ((z as usize) << 4) | x as usize)
+        self.sections[(y >> 4) as usize].blocks.get(((y as usize & 15) << 8) | (((z & 15) as usize) << 4) | (x & 15) as usize)
     }
 
-    #[inline]
-    pub fn set(&mut self, x: i32, y: i32, z: i32, v: u16) {
-        self.sections[(y >> 4) as usize].set(((y as usize & 15) << 8) | ((z as usize) << 4) | x as usize, v)
-    }
-
-    /// Highest non-air world Y (absolute), or the world bottom.
-    pub fn top_y(&self) -> i32 {
-        for y in (0..(SECTIONS as i32 * 16)).rev() {
-            for z in 0..16 {
-                for x in 0..16 {
-                    if !is_air(self.get(x, y, z)) {
-                        return y + super::MIN_Y;
-                    }
+    /// Set a block (y relative to the world bottom); keeps counts and heightmaps current.
+    /// Returns the previous state.
+    pub fn set(&mut self, x: i32, y: i32, z: i32, v: u16) -> u16 {
+        let (x, z) = (x & 15, z & 15);
+        let s = &mut self.sections[(y >> 4) as usize];
+        let old = s.blocks.set(((y as usize & 15) << 8) | ((z as usize) << 4) | x as usize, v, BLOCK_MIN_BITS);
+        if old == v {
+            return old;
+        }
+        let r = registry();
+        let (oi, ni) = (r.info(old), r.info(v));
+        if !oi.has(flag::AIR) {
+            s.non_air -= 1;
+        }
+        if !ni.has(flag::AIR) {
+            s.non_air += 1;
+        }
+        if oi.has(flag::HAS_FLUID) {
+            s.fluids -= 1;
+        }
+        if ni.has(flag::HAS_FLUID) {
+            s.fluids += 1;
+        }
+        let col = (z * 16 + x) as usize;
+        for kind in 0..4 {
+            let h = self.heightmaps[kind][col] as i32;
+            if hm_test(kind, v) {
+                if y + 1 > h {
+                    self.heightmaps[kind][col] = (y + 1) as u16;
                 }
+            } else if y + 1 == h {
+                let mut ny = y - 1;
+                while ny >= 0 && !hm_test(kind, self.get(x, ny, z)) {
+                    ny -= 1;
+                }
+                self.heightmaps[kind][col] = (ny + 1) as u16;
             }
         }
-        super::MIN_Y
+        old
     }
 
-    /// Per-column heightmap values (height above the world bottom of the first air block).
-    pub fn heightmap(&self) -> [u16; 256] {
-        let mut out = [0u16; 256];
-        // Skip fully-air sections from the top quickly.
-        let top_section = (0..SECTIONS).rev().find(|&s| !matches!(self.sections[s], Section::Uniform(a) if is_air(a)));
-        let Some(top_section) = top_section else { return out };
+    pub fn recompute_heightmaps(&mut self) {
+        let top = self.highest_non_empty_section().map(|s| (s as i32 + 1) * 16).unwrap_or(0);
         for z in 0..16 {
             for x in 0..16 {
-                let mut h = 0;
-                for y in (0..((top_section as i32 + 1) * 16)).rev() {
-                    if !is_air(self.get(x, y, z)) {
-                        h = y + 1;
-                        break;
+                let col = (z * 16 + x) as usize;
+                for kind in 0..4 {
+                    let mut y = top - 1;
+                    while y >= 0 && !hm_test(kind, self.get(x, y, z)) {
+                        y -= 1;
                     }
+                    self.heightmaps[kind][col] = (y + 1) as u16;
                 }
-                out[(z * 16 + x) as usize] = h as u16;
             }
         }
-        out
     }
 
     pub fn highest_non_empty_section(&self) -> Option<usize> {
-        (0..SECTIONS).rev().find(|&s| !matches!(self.sections[s], Section::Uniform(a) if is_air(a)))
+        (0..SECTIONS).rev().find(|&s| !self.sections[s].is_empty())
     }
+
+    /// Highest non-air absolute Y, or the world bottom.
+    pub fn top_y(&self) -> i32 {
+        let m = self.heightmaps[HM_WORLD_SURFACE].iter().copied().max().unwrap_or(0) as i32;
+        m - 1 + super::MIN_Y
+    }
+
+    #[allow(dead_code)]
+    pub fn biome_at(&self, x: i32, y: i32, z: i32) -> u8 {
+        let s = &self.sections[(y >> 4).clamp(0, SECTIONS as i32 - 1) as usize];
+        s.biomes.get((((y & 15) << 8) | ((z & 15) << 4) | (x & 15)) as usize) as u8
+    }
+
+    // ------------------------------------------------------------ NBT (vanilla format)
+
+    pub fn from_nbt(c: &Compound) -> Result<Self, &'static str> {
+        let r = registry();
+        let plains = r.biome("plains").unwrap_or(0);
+        let mut ch = Chunk::empty(plains);
+        let mut sky: [Option<Light>; LIGHT_SECTIONS] = std::array::from_fn(|_| None);
+        let mut any_sky = false;
+        for st in c.list("sections").unwrap_or(&[]) {
+            let Some(st) = st.as_compound() else { continue };
+            let y = st.int("Y").unwrap_or(0) as i32;
+            let li = (y - MIN_SECTION + 1) as usize;
+            if let Some(b) = st.byte_array("BlockLight") {
+                if li < LIGHT_SECTIONS && b.len() == 2048 {
+                    let mut l = Light::Array(Box::new(b.try_into().unwrap()));
+                    l.normalize();
+                    ch.block_light[li] = l;
+                }
+            }
+            if let Some(b) = st.byte_array("SkyLight") {
+                if li < LIGHT_SECTIONS && b.len() == 2048 {
+                    let mut l = Light::Array(Box::new(b.try_into().unwrap()));
+                    l.normalize();
+                    sky[li] = Some(l);
+                    any_sky = true;
+                }
+            }
+            let si = y - MIN_SECTION;
+            if !(0..SECTIONS as i32).contains(&si) {
+                continue;
+            }
+            let sec = &mut ch.sections[si as usize];
+            if let Some(bs) = st.compound("block_states") {
+                let pal: Vec<u16> = bs
+                    .list("palette")
+                    .unwrap_or(&[])
+                    .iter()
+                    .map(|e| palette_entry(e).unwrap_or(ids::AIR))
+                    .collect();
+                if pal.is_empty() {
+                    return Err("empty block palette");
+                }
+                sec.blocks = match bs.long_array("data") {
+                    Some(d) if pal.len() > 1 => {
+                        let bits = bits_for(pal.len()).max(4);
+                        let idx = Packed::from_longs(bits, d, 4096).ok_or("bad block data length")?;
+                        Blocks::Paletted { palette: pal, idx }
+                    }
+                    _ => Blocks::Single(pal[0]),
+                };
+            }
+            if let Some(bm) = st.compound("biomes") {
+                let pal: Vec<u16> = bm.list("palette").unwrap_or(&[]).iter().map(|e| unwrap_elem(e).as_str().and_then(|n| r.biome(n)).unwrap_or(plains) as u16).collect();
+                if pal.len() == 1 {
+                    sec.biomes = Blocks::Single(pal[0]);
+                } else if let (Some(d), true) = (bm.long_array("data"), pal.len() > 1) {
+                    let bits = bits_for(pal.len());
+                    let clamp = |v: u32| (v as usize).min(pal.len() - 1) as u16;
+                    if let Some(p) = Packed::from_longs(bits, d, 4096) {
+                        sec.biomes = Blocks::from_compact(pal.clone(), Some((0..4096).map(|i| clamp(p.get(i))).collect()), BIOME_MIN_BITS);
+                    } else if let Some(p) = Packed::from_longs(bits, d, 64) {
+                        // Pre-26 worlds: one biome per 4x4x4 cell.
+                        let idx = (0..4096usize).map(|i| clamp(p.get(((i >> 10) << 4) | (((i >> 6) & 3) << 2) | ((i >> 2) & 3)))).collect();
+                        sec.biomes = Blocks::from_compact(pal.clone(), Some(idx), BIOME_MIN_BITS);
+                    }
+                }
+            }
+            sec.recount();
+        }
+        // Sections without stored sky light inherit the bottom layer of the section above
+        // (fully lit above the terrain), as vanilla's light storage does.
+        if any_sky {
+            let mut above = Light::Uniform(15);
+            for li in (0..LIGHT_SECTIONS).rev() {
+                let l = match sky[li].take() {
+                    Some(l) => l,
+                    None => match &above {
+                        Light::Uniform(v) => Light::Uniform(*v),
+                        Light::Array(_) => {
+                            let mut l = Light::Uniform(0);
+                            for z in 0..16 {
+                                for x in 0..16 {
+                                    let v = above.get((z << 4) | x);
+                                    for y in 0..16 {
+                                        l.set((y << 8) | (z << 4) | x, v);
+                                    }
+                                }
+                            }
+                            l.normalize();
+                            l
+                        }
+                    },
+                };
+                above = l.clone();
+                ch.sky[li] = l;
+            }
+        }
+        let mut have = 0;
+        if let Some(hm) = c.compound("Heightmaps") {
+            for (k, name) in HM_NAMES.iter().enumerate() {
+                if let Some(p) = hm.long_array(name).and_then(|d| Packed::from_longs(9, d, 256)) {
+                    for i in 0..256 {
+                        ch.heightmaps[k][i] = p.get(i) as u16;
+                    }
+                    have += 1;
+                }
+            }
+        }
+        if have < HM_NAMES.len() {
+            ch.recompute_heightmaps();
+        }
+        for be in c.list("block_entities").unwrap_or(&[]) {
+            if let Some(be) = be.as_compound() {
+                let (x, y, z) = (be.int("x").unwrap_or(0) as i32, be.int("y").unwrap_or(0) as i32, be.int("z").unwrap_or(0) as i32);
+                if (super::MIN_Y..super::MIN_Y + super::HEIGHT).contains(&y) {
+                    ch.block_entities.insert(be_key(x, y, z), be.clone());
+                }
+            }
+        }
+        let mut extra = c.clone();
+        for k in ["sections", "Heightmaps", "block_entities", "isLightOn", "DataVersion", "flint:light"] {
+            extra.remove(k);
+        }
+        ch.extra = extra;
+        // Light written by vanilla (isLightOn) or by Flint itself is trusted.
+        if !any_sky || (c.int("isLightOn").unwrap_or(0) == 0 && c.get("flint:light").is_none()) {
+            super::light::relight_chunk_standalone(&mut ch);
+        }
+        Ok(ch)
+    }
+
+    pub fn to_nbt(&self, cx: i32, cz: i32) -> Compound {
+        let r = registry();
+        let mut c = self.extra.clone();
+        c.insert("DataVersion", Tag::Int(ids::DATA_VERSION));
+        c.insert("xPos", Tag::Int(cx));
+        c.insert("zPos", Tag::Int(cz));
+        c.insert("yPos", Tag::Int(MIN_SECTION));
+        if c.get("status").is_none() {
+            c.insert("status", Tag::String("minecraft:full".into()));
+        }
+        for (k, v) in [("LastUpdate", 0i64), ("InhabitedTime", 0)] {
+            if c.get(k).is_none() {
+                c.insert(k, Tag::Long(v));
+            }
+        }
+        let mut sections = Vec::with_capacity(LIGHT_SECTIONS);
+        for li in 0..LIGHT_SECTIONS {
+            let y = li as i32 - 1 + MIN_SECTION;
+            let mut st = Compound::new();
+            st.insert("Y", Tag::Byte(y as i8));
+            let si = li as i32 - 1;
+            if (0..SECTIONS as i32).contains(&si) {
+                let sec = &self.sections[si as usize];
+                let (pal, idx) = sec.blocks.compact();
+                let mut bs = Compound::new();
+                bs.insert("palette", Tag::List(10, pal.iter().map(|&s| Tag::Compound(state_nbt(s))).collect()));
+                if let Some(idx) = idx {
+                    let mut p = Packed::new(bits_for(pal.len()).max(4), 4096);
+                    for (i, &v) in idx.iter().enumerate() {
+                        p.set(i, v as u32);
+                    }
+                    bs.insert("data", Tag::LongArray(p.data.iter().map(|&l| l as i64).collect()));
+                }
+                st.insert("block_states", Tag::Compound(bs));
+                let (bpal, bidx) = sec.biomes.compact();
+                let mut bm = Compound::new();
+                bm.insert("palette", Tag::List(8, bpal.iter().map(|&b| Tag::String(format!("minecraft:{}", r.biomes[b as usize].0))).collect()));
+                if let Some(bidx) = bidx {
+                    let mut p = Packed::new(bits_for(bpal.len()), 4096);
+                    for (i, &v) in bidx.iter().enumerate() {
+                        p.set(i, v as u32);
+                    }
+                    bm.insert("data", Tag::LongArray(p.data.iter().map(|&l| l as i64).collect()));
+                }
+                st.insert("biomes", Tag::Compound(bm));
+            }
+            if !matches!(self.block_light[li], Light::Uniform(0)) {
+                st.insert("BlockLight", Tag::ByteArray(self.block_light[li].to_bytes()));
+            }
+            st.insert("SkyLight", Tag::ByteArray(self.sky[li].to_bytes()));
+            sections.push(Tag::Compound(st));
+        }
+        c.insert("sections", Tag::List(10, sections));
+        let mut hm = Compound::new();
+        for (k, name) in HM_NAMES.iter().enumerate() {
+            let mut p = Packed::new(9, 256);
+            for i in 0..256 {
+                p.set(i, self.heightmaps[k][i] as u32);
+            }
+            hm.insert(*name, Tag::LongArray(p.data.iter().map(|&l| l as i64).collect()));
+        }
+        c.insert("Heightmaps", Tag::Compound(hm));
+        c.insert("block_entities", Tag::List(10, self.block_entities.values().cloned().map(Tag::Compound).collect()));
+        // Vanilla recomputes light for chunks marked unlit; Flint trusts its own marker.
+        c.insert("isLightOn", Tag::Byte(0));
+        c.insert("flint:light", Tag::Byte(1));
+        c
+    }
+}
+
+/// Heterogeneous lists (26.x) wrap non-compound elements as {"": value}.
+fn unwrap_elem(t: &Tag) -> &Tag {
+    if let Tag::Compound(c) = t {
+        if c.0.len() == 1 && c.0[0].0.is_empty() {
+            return &c.0[0].1;
+        }
+    }
+    t
+}
+
+fn palette_entry(t: &Tag) -> Option<u16> {
+    let r = registry();
+    match unwrap_elem(t) {
+        Tag::String(name) => r.block(name).map(|b| b.default),
+        Tag::Compound(c) => {
+            let name = c.str("id").or_else(|| c.str("Name"))?;
+            let props = c.compound("properties").or_else(|| c.compound("Properties"));
+            r.state(name, |k| props.and_then(|p| p.str(k)))
+        }
+        _ => None,
+    }
+}
+
+fn state_nbt(s: u16) -> Compound {
+    let r = registry();
+    let b = r.block_of(s);
+    let mut c = Compound::new();
+    c.insert("id", Tag::String(format!("minecraft:{}", b.name)));
+    if s != b.default && !b.props.is_empty() {
+        let mut p = Compound::new();
+        for (k, v) in r.props(s) {
+            p.insert(k, Tag::String(v.to_string()));
+        }
+        c.insert("properties", Tag::Compound(p));
+    }
+    c
 }
 
 /// The superflat preset: bedrock, two dirt, grass (y = -64..=-61).
 pub fn flat_template() -> Chunk {
-    let mut c = Chunk::empty();
+    let r = registry();
+    let mut c = Chunk::empty(r.biome("plains").unwrap_or(0));
     let layers = [ids::BEDROCK, ids::DIRT, ids::DIRT, ids::GRASS_BLOCK];
-    for (y, &state) in layers.iter().enumerate() {
-        for z in 0..16 {
-            for x in 0..16 {
-                c.set(x, y as i32, z, state);
-            }
+    // Build section 0 directly in vanilla's palette order (bottom-up first occurrence).
+    let mut idx = vec![3u16; 4096];
+    for (y, _) in layers.iter().enumerate() {
+        let p = match y {
+            0 => 0,
+            1 | 2 => 1,
+            _ => 2,
+        };
+        for i in 0..256 {
+            idx[(y << 8) | i] = p;
         }
     }
+    c.sections[0].blocks = Blocks::from_compact(vec![ids::BEDROCK, ids::DIRT, ids::GRASS_BLOCK, ids::AIR], Some(idx), BLOCK_MIN_BITS);
+    c.sections[0].recount();
+    c.extra.insert("status", Tag::String("minecraft:full".into()));
+    c.recompute_heightmaps();
+    super::light::relight_chunk_standalone(&mut c);
     c
 }
