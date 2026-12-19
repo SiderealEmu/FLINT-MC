@@ -437,6 +437,7 @@ public class GenDump {
             args[0] = sl; args[1] = t.gen;
             var ctx = ctor.newInstance(args);
             var f = net.minecraft.server.level.ChunkMap.class.getDeclaredField("worldGenContext"); f.setAccessible(true); f.set(cm, ctx);
+            f = net.minecraft.server.level.ChunkMap.class.getDeclaredField("entityMap"); f.setAccessible(true); f.set(cm, new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>());
             f = net.minecraft.server.level.ServerChunkCache.class.getDeclaredField("chunkMap"); f.setAccessible(true); f.set(cc, cm);
             f = net.minecraft.server.level.ServerLevel.class.getDeclaredField("chunkSource"); f.setAccessible(true); f.set(sl, cc);
             // a server shell with a template manager over the vanilla data (fossils)
@@ -445,6 +446,10 @@ public class GenDump {
             var stm = new net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager(Validate.RM, storage,
                 net.minecraft.util.datafix.DataFixers.getDataFixer(), t.ra.lookupOrThrow(Registries.BLOCK));
             f = net.minecraft.server.MinecraftServer.class.getDeclaredField("structureTemplateManager"); f.setAccessible(true); f.set(server, stm);
+            // world data that only answers enabledFeatures() (entity creation: end crystals)
+            var wd = java.lang.reflect.Proxy.newProxyInstance(GenDump.class.getClassLoader(), new Class<?>[]{net.minecraft.world.level.storage.WorldData.class},
+                (p, m, a) -> m.getName().equals("enabledFeatures") ? net.minecraft.world.flag.FeatureFlags.REGISTRY.allFlags() : null);
+            f = net.minecraft.server.MinecraftServer.class.getDeclaredField("worldData"); f.setAccessible(true); f.set(server, wd);
             f = net.minecraft.server.level.ServerLevel.class.getDeclaredField("server"); f.setAccessible(true); f.set(sl, server);
             fake = sl;
             return sl;
