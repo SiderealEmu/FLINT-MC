@@ -39,8 +39,15 @@ pub trait Behavior: Sync + Send {
     fn create(&self, m: &mut Mob) {}
     /// Goals and target goals (`registerGoals`).
     fn goals(&self, m: &mut Mob) {}
-    /// A freshly spawned mob picks its looks and gear (`finalizeSpawn`).
-    fn finalize_spawn(&self, m: &mut Mob, cx: &mut Cx) {}
+    /// A freshly spawned mob picks its looks and gear (`finalizeSpawn`). Overrides call
+    /// `spawn::finalize_base` where vanilla calls `super.finalizeSpawn`.
+    fn finalize_spawn(&self, m: &mut Mob, cx: &mut Cx, group: &mut super::spawn::Group) {
+        super::spawn::finalize_base(m, cx, group);
+    }
+    /// `isMaxGroupSizeReached`: natural spawning stops adding to this mob's group.
+    fn spawn_group_full(&self, m: &Mob, size: i32) -> bool {
+        false
+    }
 
     // ----- size -----
     fn age_scale(&self, m: &Mob) -> f64 {

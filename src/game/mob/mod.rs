@@ -20,6 +20,7 @@ pub mod nav;
 pub mod path;
 pub mod save;
 pub mod scene;
+pub mod spawn;
 pub mod store;
 pub mod tick;
 pub mod track;
@@ -375,6 +376,10 @@ pub struct Dim {
     pub day_cycle: bool,
     /// Rain and thunder happen here.
     pub weather: bool,
+    /// `monster_spawn_block_light_limit`.
+    pub monster_block_light_limit: i32,
+    /// `monster_spawn_light_level` as an inclusive range (a constant has min == max).
+    pub monster_light: (i32, i32),
 }
 
 impl Dim {
@@ -391,6 +396,8 @@ impl Dim {
         sky_light_level: 15.0,
         day_cycle: true,
         weather: true,
+        monster_block_light_limit: 0,
+        monster_light: (0, 7),
     };
     pub const NETHER: Dim = Dim {
         name: "minecraft:the_nether",
@@ -405,6 +412,8 @@ impl Dim {
         sky_light_level: 4.0,
         day_cycle: false,
         weather: false,
+        monster_block_light_limit: 15,
+        monster_light: (7, 7),
     };
     pub const END: Dim = Dim {
         name: "minecraft:the_end",
@@ -419,6 +428,8 @@ impl Dim {
         sky_light_level: 15.0,
         day_cycle: false,
         weather: false,
+        monster_block_light_limit: 0,
+        monster_light: (15, 15),
     };
 }
 

@@ -677,10 +677,9 @@ pub fn to_chunk(p: &Proto) -> Chunk {
         c.extra.insert("fluid_ticks", t);
     }
     // Entities placed by world generation (end crystals; later structure mobs), saved as a
-    // proto chunk keeps them until the chunk is live.
-    if !p.extra.entities.is_empty() {
-        c.extra.insert("entities", Tag::List(10, p.extra.entities.iter().cloned().map(Tag::Compound).collect()));
-    }
+    // proto chunk keeps them until the chunk is live. Always present (maybe empty) so the
+    // mob code knows the chunk is new and runs vanilla's chunk generation spawns once.
+    c.extra.insert("entities", Tag::List(10, p.extra.entities.iter().cloned().map(Tag::Compound).collect()));
     c
 }
 

@@ -2,6 +2,8 @@
 //! world and to other entities, and telling each player about the mobs in tracking range
 //! (vanilla `ChunkMap.TrackedEntity` and `ServerEntity`).
 
+mod spawner;
+
 use super::*;
 use crate::game::mob::scene::Ent;
 use crate::game::mob::track::{self, MobSpawn, MobUpdate};
@@ -25,6 +27,8 @@ pub(super) struct Mobs {
     store: Option<mob::store::Store>,
     /// Chunks whose saved entities are being read or are in the world.
     chunks: HashMap<(i32, i32), Saved>,
+    /// The level's random for spawning.
+    rng: mob::Rng,
 }
 
 /// A chunk's saved entities.
@@ -225,7 +229,7 @@ impl Sim {
         {
             let mut cx = env.cx(&region, &scene, &mut out);
             let b = m.b;
-            b.finalize_spawn(&mut m, &mut cx);
+            b.finalize_spawn(&mut m, &mut cx, &mut mob::spawn::Group::default());
             if reason == SpawnReason::SpawnItemUse || reason == SpawnReason::Command {
                 mob::tick::play_ambient_sound(&mut m, &mut cx);
             }
@@ -285,7 +289,7 @@ impl Sim {
     /// Bring saved entities in around players and put away those far from everyone
     /// (vanilla entity sections follow chunk loading: entities load with chunks within view
     /// distance, plus one so mobs at the edge have somewhere to walk, and leave two further out).
-    fn update_entity_chunks(&mut self) {
+    fn update_entity_chunks(&mut self, env: &Env) {
         let loaded = self.mobs.store.as_ref().map_or_else(Vec::new, |s| s.take_loaded());
         for l in loaded {
             if self.mobs.chunks.get(&(l.cx, l.cz)) != Some(&Saved::Loading) {
@@ -293,11 +297,17 @@ impl Sim {
             }
             let mut had = !l.entities.is_empty();
             let mut list = l.entities;
-            // Entities world generation placed (end crystals, structure mobs), once.
+            // Entities world generation placed (end crystals, structure mobs), once; a fresh
+            // chunk also gets vanilla's chunk generation animals.
             let generated = self.world.take_generated_entities(ChunkPos { x: l.cx, z: l.cz });
+            let fresh = generated.is_some();
+            let generated = generated.unwrap_or_default();
             had |= !generated.is_empty();
             list.extend(generated);
             self.mobs.chunks.insert((l.cx, l.cz), Saved::Loaded { had });
+            if fresh {
+                self.spawn_for_chunk_generation(env, l.cx, l.cz);
+            }
             for c in list {
                 let id = self.alloc_id();
                 let Some(m) = mob::save::load(&c, id) else {
@@ -511,11 +521,12 @@ impl Sim {
 
     /// One tick of every mob near a player, then what they did, then what players see.
     pub(super) fn tick_mobs(&mut self) {
-        self.update_entity_chunks();
+        let env = self.mob_env();
+        self.update_entity_chunks(&env);
+        self.tick_spawning(&env);
         if self.mobs.list.is_empty() && self.mobs.seen.values().all(|s| s.is_empty()) {
             return;
         }
-        let env = self.mob_env();
         let scene = self.mob_scene();
         let world = self.world.clone();
         let region = Region::new(&world);

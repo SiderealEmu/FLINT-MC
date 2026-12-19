@@ -23,7 +23,10 @@ c.on('spawn', () => {
   }, 50)
 })
 setTimeout(() => {
-  const pigs = (got.add_entity || []).filter(p => p.entity_type === 'minecraft:pig')
+  // The pig the Java bot hatched near spawn (natural spawning may add others further out).
+  const home = sg ? sg.player_position : { x: 0, z: 0 }
+  const far = p => (p.position.x - home.x) ** 2 + (p.position.z - home.z) ** 2
+  const pigs = (got.add_entity || []).filter(p => p.entity_type === 'minecraft:pig' && far(p) < 16 * 16)
   const pig = pigs.length ? pigs[pigs.length - 1] : null
   const rid = pig && BigInt(pig.runtime_id)
   const mine = (list) => (list || []).filter(p => rid !== null && BigInt(p.runtime_entity_id ?? p.runtime_id ?? -1) === rid)

@@ -1,0 +1,739 @@
+//! Spawning rules: vanilla `MobSpawnSettings` (biome spawn lists), `SpawnPlacements`, the
+//! per-type spawn rules and the checks `NaturalSpawner` makes on a new mob. The sim
+//! (`sim/spawner.rs`) chooses chunks, counts mobs against the caps and adds what spawns.
+
+use super::blocks::{SpawnClass, pathfindable_land, valid_spawn};
+use super::scene::Ent;
+use super::types::{Category, MobType, Placement};
+use super::types_gen::base;
+use super::view::{BlockView, HM_WORLD_SURFACE};
+use super::{Cx, Difficulty, Mob, SpawnReason, attr, fluid};
+use crate::data::behavior;
+use crate::data::blocks::{flag, registry};
+use crate::data::items::{Bits, datapack_json, tags};
+use crate::game::physics::Aabb;
+use std::sync::OnceLock;
+
+/// The random numbers spawning draws: the level's random, or world generation's seeded one.
+pub trait Rand {
+    /// 0..n (n > 0).
+    fn int(&mut self, n: i32) -> i32;
+    fn float(&mut self) -> f32;
+    fn bool(&mut self) -> bool;
+}
+
+impl Rand for super::Rng {
+    fn int(&mut self, n: i32) -> i32 {
+        super::Rng::int(self, n)
+    }
+    fn float(&mut self) -> f32 {
+        super::Rng::float(self)
+    }
+    fn bool(&mut self) -> bool {
+        super::Rng::bool(self)
+    }
+}
+
+impl Rand for crate::world::worldgen::rand::Random {
+    fn int(&mut self, n: i32) -> i32 {
+        self.next_int_bound(n)
+    }
+    fn float(&mut self) -> f32 {
+        self.next_float()
+    }
+    fn bool(&mut self) -> bool {
+        self.next_bool()
+    }
+}
+
+// ---------------------------------------------------------------- spawn lists
+
+/// A spawn entry's group size (`ConstantInt` or `UniformInt`; equal only to the same kind).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Count {
+    Const(i32),
+    Uniform(i32, i32),
+}
+
+impl Count {
+    pub fn sample(self, r: &mut impl Rand) -> i32 {
+        match self {
+            Count::Const(v) => v,
+            Count::Uniform(lo, hi) => r.int(hi - lo + 1) + lo,
+        }
+    }
+}
+
+/// `MobSpawnSettings.SpawnerData` with its weight.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Entry {
+    pub ty: u16,
+    pub count: Count,
+    pub weight: i32,
+}
+
+/// A weighted spawn list (`WeightedList<SpawnerData>`).
+#[derive(Clone, Debug, Default)]
+pub struct List {
+    pub entries: Vec<Entry>,
+    pub total: i32,
+}
+
+impl List {
+    pub const EMPTY: List = List { entries: Vec::new(), total: 0 };
+
+    pub fn is_empty(&self) -> bool {
+        self.total <= 0
+    }
+    /// `WeightedList.getRandom`.
+    pub fn random(&self, r: &mut impl Rand) -> Option<Entry> {
+        if self.total <= 0 {
+            return None;
+        }
+        let mut i = r.int(self.total);
+        for e in &self.entries {
+            i -= e.weight;
+            if i < 0 {
+                return Some(*e);
+            }
+        }
+        None
+    }
+    /// `WeightedList.contains`: the same type and group size (weights are not compared).
+    pub fn contains(&self, e: &Entry) -> bool {
+        self.entries.iter().any(|x| x.ty == e.ty && x.count == e.count)
+    }
+
+    fn parse(j: &serde_json::Value) -> List {
+        let mut l = List::default();
+        for e in j.as_array().into_iter().flatten() {
+            let name = e.get("type").and_then(|v| v.as_str()).unwrap_or("");
+            let Some(mut ty) = super::types::by_name(name.strip_prefix("minecraft:").unwrap_or(name)) else {
+                log::warn!("unknown mob {name} in a spawn list");
+                continue;
+            };
+            // Vanilla turns misc entries into pigs.
+            if super::types::get(ty).category == Category::Misc {
+                ty = super::types_gen::id::PIG;
+            }
+            let count = match e.get("count") {
+                Some(serde_json::Value::Number(n)) => Count::Const(n.as_i64().unwrap_or(1) as i32),
+                Some(c) => {
+                    let lo = c.get("min_inclusive").and_then(|v| v.as_i64()).unwrap_or(1) as i32;
+                    let hi = c.get("max_inclusive").and_then(|v| v.as_i64()).unwrap_or(lo as i64) as i32;
+                    Count::Uniform(lo, hi)
+                }
+                None => Count::Const(1),
+            };
+            let weight = e.get("weight").and_then(|v| v.as_i64()).unwrap_or(1) as i32;
+            l.total += weight;
+            l.entries.push(Entry { ty, count, weight });
+        }
+        l
+    }
+}
+
+/// `MobSpawnCost`: how much a mob charges the spawn potential around it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cost {
+    pub budget: f64,
+    pub charge: f64,
+}
+
+/// A biome's `natural_mob_spawns` and `creature_world_gen_spawn_probability` attributes.
+#[derive(Debug, Default)]
+pub struct Settings {
+    lists: [Option<List>; 8],
+    costs: Vec<(u16, Cost)>,
+    pub creature_probability: f32,
+}
+
+impl Settings {
+    /// `getMobsToSpawn`.
+    pub fn mobs(&self, c: Category) -> &List {
+        static EMPTY: List = List::EMPTY;
+        self.lists[c.index()].as_ref().unwrap_or(&EMPTY)
+    }
+    pub fn cost(&self, ty: u16) -> Option<Cost> {
+        self.costs.iter().find(|(t, _)| *t == ty).map(|(_, c)| *c)
+    }
+
+    fn parse(j: Option<&serde_json::Value>) -> Settings {
+        let mut s = Settings { creature_probability: 0.1, ..Default::default() };
+        let Some(attrs) = j.and_then(|j| j.get("attributes")) else { return s };
+        if let Some(p) = attrs.get("minecraft:gameplay/creature_world_gen_spawn_probability").and_then(|v| v.as_f64()) {
+            s.creature_probability = p as f32;
+        }
+        // The dimension layers define no natural spawns, so the biome's overlay is the value.
+        let Some(arg) = attrs.get("minecraft:gameplay/natural_mob_spawns").and_then(|a| a.get("argument")) else { return s };
+        if let Some(cats) = arg.get("spawns_by_category").and_then(|v| v.as_object()) {
+            for (name, list) in cats {
+                if let Some(c) = CATEGORIES.iter().find(|c| c.name() == name) {
+                    s.lists[c.index()] = Some(List::parse(list));
+                }
+            }
+        }
+        if let Some(costs) = arg.get("spawn_costs").and_then(|v| v.as_object()) {
+            for (name, c) in costs {
+                let Some(ty) = super::types::by_name(name.strip_prefix("minecraft:").unwrap_or(name)) else { continue };
+                let budget = c.get("energy_budget").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                let charge = c.get("charge").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                s.costs.push((ty, Cost { budget, charge }));
+            }
+        }
+        s
+    }
+}
+
+const CATEGORIES: [Category; 8] = [
+    Category::Monster,
+    Category::Creature,
+    Category::Ambient,
+    Category::Axolotls,
+    Category::UndergroundWaterCreature,
+    Category::WaterCreature,
+    Category::WaterAmbient,
+    Category::Misc,
+];
+
+/// The spawn settings of a biome (by registry index).
+pub fn biome_settings(biome: u8) -> &'static Settings {
+    static S: OnceLock<Vec<Settings>> = OnceLock::new();
+    let all = S.get_or_init(|| registry().biomes.iter().map(|(name, _)| Settings::parse(datapack_json(&format!("worldgen/biome/{name}")).as_ref())).collect());
+    static NONE: OnceLock<Settings> = OnceLock::new();
+    all.get(biome as usize).unwrap_or_else(|| NONE.get_or_init(|| Settings { creature_probability: 0.1, ..Default::default() }))
+}
+
+fn biome_in(biome: u8, tag: &str) -> bool {
+    static T: OnceLock<std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>> = OnceLock::new();
+    let mut m = T.get_or_init(Default::default).lock().unwrap();
+    m.entry(tag.to_string())
+        .or_insert_with(|| {
+            let mut out = Vec::new();
+            crate::world::worldgen::feature::predicate::biome_tag(tag, &mut out);
+            out
+        })
+        .contains(&biome)
+}
+
+// ---------------------------------------------------------------- blocks
+
+struct BlockTags {
+    animals: &'static Bits,
+    prevent_inside: &'static Bits,
+    fire: &'static Bits,
+    sand: &'static Bits,
+    leaves: &'static Bits,
+}
+
+fn block_tags() -> &'static BlockTags {
+    static T: OnceLock<BlockTags> = OnceLock::new();
+    T.get_or_init(|| BlockTags {
+        animals: tag("animals_spawnable_on"),
+        prevent_inside: tag("prevent_mob_spawning_inside"),
+        fire: tag("fire"),
+        sand: tag("sand"),
+        leaves: tag("leaves"),
+    })
+}
+
+fn tag(name: &str) -> &'static Bits {
+    static EMPTY: Bits = Bits::empty();
+    tags().block(name).unwrap_or(&EMPTY)
+}
+
+#[inline]
+fn is(bits: &Bits, state: u16) -> bool {
+    bits.contains(registry().block_index(state))
+}
+
+#[inline]
+fn name(state: u16) -> &'static str {
+    registry().block_of(state).name
+}
+
+fn spawn_class(t: &MobType) -> SpawnClass {
+    match t.name {
+        "polar_bear" => SpawnClass::PolarBear,
+        "ocelot" => SpawnClass::Ocelot,
+        "parrot" => SpawnClass::Parrot,
+        _ if t.has(MobType::FIRE_IMMUNE) => SpawnClass::FireImmune,
+        _ => SpawnClass::Normal,
+    }
+}
+
+/// `EntityType.isBlockDangerous`.
+pub fn dangerous(t: &MobType, state: u16) -> bool {
+    let immune = match t.name {
+        "fox" => Some("fox_immune_to"),
+        "polar_bear" => Some("polar_bear_immune_to"),
+        "snow_golem" => Some("snow_golem_immune_to"),
+        "stray" => Some("stray_immune_to"),
+        "wither" => Some("wither_immune_to"),
+        "wither_skeleton" => Some("wither_skeleton_immune_to"),
+        _ => None,
+    };
+    if immune.is_some_and(|n| is(tag(n), state)) {
+        return false;
+    }
+    let n = name(state);
+    if !t.has(MobType::FIRE_IMMUNE) && burning(state) {
+        return true;
+    }
+    matches!(n, "wither_rose" | "sweet_berry_bush" | "cactus" | "powder_snow")
+}
+
+/// `NodeEvaluator.isBurningBlock`.
+fn burning(state: u16) -> bool {
+    if is(block_tags().fire, state) {
+        return true;
+    }
+    match name(state) {
+        "lava" | "magma_block" | "lava_cauldron" => true,
+        "campfire" | "soul_campfire" => registry().prop(state, "lit") == Some("true"),
+        _ => false,
+    }
+}
+
+/// `NaturalSpawner.isValidEmptySpawnBlock` (with the block's own fluid unless `no_fluid`).
+pub fn valid_empty(t: &MobType, state: u16, no_fluid: bool) -> bool {
+    !behavior::full_block_shape(state)
+        && !behavior::signal_source(state)
+        && (no_fluid || fluid::of(state).is_empty())
+        && !is(block_tags().prevent_inside, state)
+        && !dangerous(t, state)
+}
+
+/// `SpawnPlacements.isSpawnPositionOk` (inside the world border).
+pub fn placement_ok(t: &MobType, v: &dyn BlockView, p: [i32; 3]) -> bool {
+    let [x, y, z] = p;
+    match t.placement {
+        Placement::None => true,
+        Placement::InWater => fluid::of(v.block(x, y, z)).is_water() && !registry().info(v.block(x, y + 1, z)).has(flag::CONDUCTOR),
+        Placement::InLava => fluid::of(v.block(x, y, z)).is_lava(),
+        Placement::OnGround => {
+            valid_spawn(v.block(x, y - 1, z), spawn_class(t)) && valid_empty(t, v.block(x, y, z), false) && valid_empty(t, v.block(x, y + 1, z), false)
+        }
+    }
+}
+
+/// `SpawnPlacementType.adjustSpawnPosition`: ground mobs step down onto a block they can
+/// walk through (snow layers, carpets).
+pub fn adjust_position(t: &MobType, v: &dyn BlockView, p: [i32; 3]) -> [i32; 3] {
+    if t.placement == Placement::OnGround && pathfindable_land(v.block(p[0], p[1] - 1, p[2])) { [p[0], p[1] - 1, p[2]] } else { p }
+}
+
+// ---------------------------------------------------------------- spawn rules
+
+/// What spawn rules read besides the mob context: the world's seed and sea level.
+#[derive(Clone, Copy, Debug)]
+pub struct Level {
+    pub seed: i64,
+    pub sea_level: i32,
+    /// Generating a chunk: the slime chunk check works (`WorldGenLevel`).
+    pub worldgen: bool,
+}
+
+fn is_spawner(r: SpawnReason) -> bool {
+    matches!(r, SpawnReason::Spawner | SpawnReason::TrialSpawner)
+}
+
+fn ignores_light(r: SpawnReason) -> bool {
+    r == SpawnReason::TrialSpawner
+}
+
+fn sky(cx: &Cx, p: [i32; 3]) -> i32 {
+    cx.view.light(p[0], p[1], p[2]).0 as i32
+}
+
+fn block_light(cx: &Cx, p: [i32; 3]) -> i32 {
+    cx.view.light(p[0], p[1], p[2]).1 as i32
+}
+
+/// `getRawBrightness(pos, darkening)`.
+fn raw(cx: &Cx, p: [i32; 3], darkening: i32) -> i32 {
+    let (s, b) = cx.view.light(p[0], p[1], p[2]);
+    (s as i32 - darkening).max(b as i32)
+}
+
+fn can_see_sky(cx: &Cx, p: [i32; 3]) -> bool {
+    sky(cx, p) >= 15
+}
+
+fn below(cx: &Cx, p: [i32; 3]) -> u16 {
+    cx.view.block(p[0], p[1] - 1, p[2])
+}
+
+fn bright_enough(cx: &Cx, p: [i32; 3]) -> bool {
+    raw(cx, p, 0) > 8
+}
+
+/// `Mob.checkMobSpawnRules`.
+fn mob_rule(t: &MobType, cx: &Cx, r: SpawnReason, p: [i32; 3]) -> bool {
+    is_spawner(r) || valid_spawn(below(cx, p), spawn_class(t))
+}
+
+/// `Animal.checkAnimalSpawnRules`.
+fn animal_rule(cx: &Cx, r: SpawnReason, p: [i32; 3]) -> bool {
+    is(block_tags().animals, below(cx, p)) && (ignores_light(r) || bright_enough(cx, p))
+}
+
+/// `Monster.isDarkEnoughToSpawn`.
+pub fn dark_enough(cx: &Cx, p: [i32; 3], rnd: &mut impl Rand) -> bool {
+    if sky(cx, p) > rnd.int(32) {
+        return false;
+    }
+    let limit = cx.dim.monster_block_light_limit;
+    if limit < 15 && block_light(cx, p) > limit {
+        return false;
+    }
+    let brightness = raw(cx, p, if cx.thundering { 10 } else { cx.sky_darken });
+    let (lo, hi) = cx.dim.monster_light;
+    let level = if hi > lo { rnd.int(hi - lo + 1) + lo } else { lo };
+    brightness <= level
+}
+
+fn monster_rule(t: &MobType, cx: &Cx, r: SpawnReason, p: [i32; 3], rnd: &mut impl Rand) -> bool {
+    (ignores_light(r) || dark_enough(cx, p, rnd)) && mob_rule(t, cx, r, p)
+}
+
+fn tagged_bright(cx: &Cx, p: [i32; 3], t: &str) -> bool {
+    is(tag(t), below(cx, p)) && bright_enough(cx, p)
+}
+
+fn water_below_above(cx: &Cx, p: [i32; 3]) -> bool {
+    fluid::of(below(cx, p)).is_water() && name(cx.view.block(p[0], p[1] + 1, p[2])) == "water"
+}
+
+/// `WaterAnimal.checkSurfaceWaterAnimalSpawnRules` (and the ageable water creature copy).
+fn surface_water_rule(cx: &Cx, lv: &Level, p: [i32; 3]) -> bool {
+    p[1] >= lv.sea_level - 13 && p[1] <= lv.sea_level && water_below_above(cx, p)
+}
+
+/// The surface slime spawn chance (the moon timeline's track; 0 off the overworld).
+pub fn surface_slime_chance(cx: &Cx) -> f32 {
+    if !cx.dim.day_cycle {
+        return 0.0;
+    }
+    const PHASES: [f32; 8] = [0.5, 0.375, 0.25, 0.125, 0.0, 0.125, 0.25, 0.375];
+    PHASES[(cx.day_time.rem_euclid(192_000) / 24_000) as usize]
+}
+
+/// `SpawnPlacements.checkSpawnRules`: the type's registered spawn predicate.
+pub fn check_rules(t: &MobType, cx: &Cx, lv: &Level, r: SpawnReason, p: [i32; 3], rnd: &mut impl Rand) -> bool {
+    let peaceful = cx.difficulty == Difficulty::Peaceful;
+    match t.name {
+        "axolotl" => is(tag("axolotls_spawnable_on"), below(cx, p)),
+        "cod" | "pufferfish" | "salmon" | "dolphin" | "squid" => surface_water_rule(cx, lv, p),
+        "drowned" => {
+            if !fluid::of(below(cx, p)).is_water() && !is_spawner(r) {
+                return false;
+            }
+            let biome = cx.view.biome(p[0], p[1], p[2]);
+            let can = !peaceful && (ignores_light(r) || dark_enough(cx, p, rnd)) && (is_spawner(r) || fluid::of(cx.view.block(p[0], p[1], p[2])).is_water());
+            if can && (is_spawner(r) || r == SpawnReason::Reinforcement) {
+                true
+            } else if biome_in(biome, "more_frequent_drowned_spawns") {
+                rnd.int(15) == 0 && can
+            } else {
+                rnd.int(40) == 0 && p[1] < lv.sea_level - 5 && can
+            }
+        }
+        "guardian" | "elder_guardian" => {
+            (rnd.int(20) == 0 || !can_see_sky_from_below_water(cx, lv, p))
+                && !peaceful
+                && (is_spawner(r) || fluid::of(cx.view.block(p[0], p[1], p[2])).is_water())
+                && fluid::of(below(cx, p)).is_water()
+        }
+        "tropical_fish" => {
+            water_below_above(cx, p)
+                && (biome_in(cx.view.biome(p[0], p[1], p[2]), "allows_tropical_fish_spawns_at_any_height") || surface_water_rule(cx, lv, p))
+        }
+        "armadillo" => tagged_bright(cx, p, "armadillo_spawnable_on"),
+        "bat" => {
+            if p[1] >= cx.view.height(HM_WORLD_SURFACE, p[0], p[2]) || rnd.bool() || raw(cx, p, cx.sky_darken) > rnd.int(4) {
+                return false;
+            }
+            is(tag("bats_spawnable_on"), below(cx, p)) && mob_rule(t, cx, r, p)
+        }
+        "blaze" | "breeze" | "zoglin" => mob_rule(t, cx, r, p),
+        "camel" => tagged_bright(cx, p, "camels_spawnable_on"),
+        "camel_husk" | "husk" | "parched" => monster_rule(t, cx, r, p, rnd) && (is_spawner(r) || can_see_sky(cx, p)),
+        "chicken" | "cow" | "donkey" | "happy_ghast" | "horse" | "llama" | "mule" | "pig" | "sheep" | "cat" | "panda" | "trader_llama" => animal_rule(cx, r, p),
+        "endermite" | "silverfish" => {
+            if !mob_rule(t, cx, r, p) {
+                false
+            } else if is_spawner(r) {
+                true
+            } else {
+                let c = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
+                cx.scene.nearest_player(c, 5.0, |e: &Ent| !e.has(Ent::CREATIVE) && !e.has(Ent::SPECTATOR)).is_none()
+            }
+        }
+        "ender_dragon" | "iron_golem" | "snow_golem" | "villager" | "phantom" | "shulker" | "wandering_trader" => mob_rule(t, cx, r, p),
+        "frog" => tagged_bright(cx, p, "frogs_spawnable_on"),
+        "frostbite" | "stray" => {
+            let ok = monster_rule(t, cx, r, p, rnd);
+            if biome_in(cx.view.biome(p[0], p[1], p[2]), "spawns_cold_variants_underground") {
+                return ok;
+            }
+            let mut q = p;
+            loop {
+                q[1] += 1;
+                if name(cx.view.block(q[0], q[1], q[2])) != "powder_snow" {
+                    break;
+                }
+            }
+            ok && (is_spawner(r) || can_see_sky(cx, [q[0], q[1] - 1, q[2]]))
+        }
+        "ghast" => !peaceful && rnd.int(20) == 0 && mob_rule(t, cx, r, p),
+        "glow_squid" => p[1] <= lv.sea_level - 33 && raw(cx, p, 0) == 0 && name(cx.view.block(p[0], p[1], p[2])) == "water",
+        "goat" => tagged_bright(cx, p, "goats_spawnable_on"),
+        "magma_cube" => !peaceful,
+        "sulfur_cube" => true,
+        "mooshroom" => tagged_bright(cx, p, "mooshrooms_spawnable_on"),
+        "nautilus" => p[1] >= lv.sea_level - 25 && p[1] <= lv.sea_level - 5 && water_below_above(cx, p),
+        "ocelot" => rnd.int(3) != 0,
+        "parrot" => tagged_bright(cx, p, "parrots_spawnable_on"),
+        "hoglin" | "piglin" => name(below(cx, p)) != "nether_wart_block",
+        "pillager" => block_light(cx, p) <= 8 && mob_rule(t, cx, r, p),
+        "polar_bear" => {
+            if biome_in(cx.view.biome(p[0], p[1], p[2]), "polar_bears_spawn_on_alternate_blocks") {
+                bright_enough(cx, p) && is(tag("polar_bears_spawnable_on_alternate"), below(cx, p))
+            } else {
+                animal_rule(cx, r, p)
+            }
+        }
+        "rabbit" => tagged_bright(cx, p, "rabbits_spawnable_on"),
+        "skeleton_horse" => {
+            if !is_spawner(r) {
+                animal_rule(cx, r, p)
+            } else {
+                ignores_light(r) || bright_enough(cx, p)
+            }
+        }
+        "slime" => slime_rule(t, cx, lv, r, p, rnd),
+        "strider" => {
+            let mut q = p;
+            loop {
+                q[1] += 1;
+                if !fluid::of(cx.view.block(q[0], q[1], q[2])).is_lava() {
+                    break;
+                }
+            }
+            registry().info(cx.view.block(q[0], q[1], q[2])).has(flag::AIR)
+        }
+        "turtle" => p[1] < lv.sea_level + 4 && is(block_tags().sand, below(cx, p)) && bright_enough(cx, p),
+        "wolf" => tagged_bright(cx, p, "wolves_spawnable_on"),
+        "zombified_piglin" => !peaceful && name(below(cx, p)) != "nether_wart_block",
+        "fox" => tagged_bright(cx, p, "foxes_spawnable_on"),
+        "bogged" | "cave_spider" | "creeper" | "enderman" | "giant" | "skeleton" | "spider" | "witch" | "wither" | "wither_skeleton" | "creaking"
+        | "zombie" | "zombie_horse" | "zombie_villager" | "ravager" | "evoker" | "illusioner" | "vex" | "vindicator" | "warden" => {
+            monster_rule(t, cx, r, p, rnd)
+        }
+        _ => true,
+    }
+}
+
+fn slime_rule(t: &MobType, cx: &Cx, lv: &Level, r: SpawnReason, p: [i32; 3], rnd: &mut impl Rand) -> bool {
+    if cx.difficulty == Difficulty::Peaceful {
+        return false;
+    }
+    if is_spawner(r) {
+        return mob_rule(t, cx, r, p);
+    }
+    if biome_in(cx.view.biome(p[0], p[1], p[2]), "allows_surface_slime_spawns") && p[1] > 50 && p[1] < 70 {
+        let chance = surface_slime_chance(cx);
+        if rnd.float() < chance && raw(cx, p, cx.sky_darken) <= rnd.int(8) {
+            return mob_rule(t, cx, r, p);
+        }
+    }
+    // The slime chunk test needs a `WorldGenLevel`, which the server level is.
+    let _ = lv.worldgen;
+    if rnd.int(10) == 0 && slime_chunk(lv.seed, p[0] >> 4, p[2] >> 4) && p[1] < 40 {
+        return mob_rule(t, cx, r, p);
+    }
+    false
+}
+
+/// Whether slimes spawn underground in a chunk.
+pub fn slime_chunk(seed: i64, cx: i32, cz: i32) -> bool {
+    crate::world::worldgen::rand::Random::seed_slime_chunk(cx, cz, seed, 987_234_911).next_int_bound(10) == 0
+}
+
+/// `LevelReader.canSeeSkyFromBelowWater`.
+fn can_see_sky_from_below_water(cx: &Cx, lv: &Level, p: [i32; 3]) -> bool {
+    if p[1] >= lv.sea_level {
+        return can_see_sky(cx, p);
+    }
+    if !can_see_sky(cx, [p[0], lv.sea_level, p[2]]) {
+        return false;
+    }
+    let mut y = lv.sea_level - 1;
+    while y > p[1] {
+        let info = registry().info(cx.view.block(p[0], y, p[2]));
+        if info.dampening > 0 && !info.has(flag::LIQUID) {
+            return false;
+        }
+        y -= 1;
+    }
+    true
+}
+
+// ---------------------------------------------------------------- the new mob
+
+/// `Mob.checkSpawnRules`: pathfinding mobs need a spot they like (not too bright for
+/// monsters).
+pub fn mob_spawn_rules(m: &Mob, cx: &Cx) -> bool {
+    !m.t.is_a(base::PATHFINDERMOB) || m.b.walk_target_value(m, cx, m.block_pos()) >= 0.0
+}
+
+/// No living entity (or one spawned this tick) overlaps the mob (`isUnobstructed`).
+fn unobstructed(m: &Mob, cx: &Cx, fresh: &[Aabb]) -> bool {
+    let bb = m.bb();
+    !cx.scene.touching(&bb).any(|e| e.living() && e.id != m.id && !e.has(Ent::SPECTATOR)) && !fresh.iter().any(|b| b.intersects(&bb))
+}
+
+/// `Mob.checkSpawnObstruction` and its overrides.
+pub fn spawn_obstruction_ok(m: &Mob, cx: &Cx, fresh: &[Aabb]) -> bool {
+    let liquid = || super::motion::contains_liquid(cx.view, &m.bb());
+    let t = m.t;
+    if t.is_a(base::WATERANIMAL) || t.is_a(base::AGEABLEWATERCREATURE) {
+        return unobstructed(m, cx, fresh);
+    }
+    match t.name {
+        "axolotl" | "nautilus" | "zombie_nautilus" | "strider" | "guardian" | "elder_guardian" | "drowned" => unobstructed(m, cx, fresh),
+        "ravager" => !liquid(),
+        "ocelot" => {
+            if !unobstructed(m, cx, fresh) || liquid() {
+                return false;
+            }
+            let p = m.block_pos();
+            let below = cx.view.block(p[0], p[1] - 1, p[2]);
+            // Vanilla compares with the level's sea level; the mob context has the dimension's.
+            p[1] >= cx.dim.sea_level && (name(below) == "grass_block" || is(block_tags().leaves, below))
+        }
+        "iron_golem" => {
+            let p = m.block_pos();
+            // `entityCanStandOn`: a full top face.
+            behavior::sturdy(cx.view.block(p[0], p[1] - 1, p[2]), 1, behavior::Support::Full)
+                && (1..3).all(|i| valid_empty(t, cx.view.block(p[0], p[1] + i, p[2]), false))
+                && valid_empty(t, cx.view.block(p[0], p[1], p[2]), true)
+                && unobstructed(m, cx, fresh)
+        }
+        "warden" => !liquid() && unobstructed(m, cx, fresh) && !super::view::has_collision(cx.view, &m.bb()),
+        _ => !liquid() && unobstructed(m, cx, fresh),
+    }
+}
+
+/// `Mob.getMaxSpawnClusterSize`.
+pub fn max_cluster(m: &Mob) -> i32 {
+    match m.t.name {
+        "wolf" => 8,
+        "salmon" => 5,
+        "happy_ghast" | "ghast" | "pillager" => 1,
+        _ if m.t.is_a(base::ABSTRACTHORSE) => 6,
+        _ if m.t.is_a(base::ABSTRACTFISH) => 8,
+        _ => 4,
+    }
+}
+
+/// `Mob.isMaxGroupSizeReached` (tropical fish that do not school spawn alone).
+pub fn group_full(m: &Mob, size: i32) -> bool {
+    m.b.spawn_group_full(m, size)
+}
+
+// ---------------------------------------------------------------- finalizeSpawn
+
+/// `SpawnGroupData` shared by the mobs of one spawn group.
+#[derive(Clone, Debug, Default)]
+pub struct Group {
+    /// The group data exists (vanilla's non-null check).
+    pub started: bool,
+    /// `AgeableMobGroupData`.
+    pub ageable: bool,
+    pub size: i32,
+    pub baby: bool,
+    pub baby_chance: f32,
+    /// Type data a group shares (a horse's colour, a fox's type, a llama's variant...).
+    pub variant: i32,
+    pub flag: bool,
+}
+
+impl Group {
+    /// `new AgeableMobGroupData(shouldSpawnBaby, babySpawnChance)`.
+    pub fn ageable(baby: bool, baby_chance: f32) -> Group {
+        Group { started: true, ageable: true, size: 0, baby, baby_chance, variant: 0, flag: false }
+    }
+}
+
+/// Vanilla `AgeableMob.finalizeSpawn` and `Mob.finalizeSpawn`: babies in groups, a random
+/// follow range bonus and left-handedness. Types call it from their own `finalize_spawn`.
+pub fn finalize_base(m: &mut Mob, cx: &mut Cx, group: &mut Group) {
+    let _ = cx;
+    if m.t.is_a(base::AGEABLEMOB) {
+        if !group.started {
+            *group = Group::ageable(true, 0.05);
+        }
+        if group.ageable && group.baby && group.size > 0 && m.rng.float() <= group.baby_chance {
+            m.set_baby_age(-24000);
+        }
+        group.size += 1;
+    }
+    if m.attrs.has(attr::FOLLOW_RANGE) && m.attrs.modifier(attr::FOLLOW_RANGE, "minecraft:random_spawn_bonus").is_none() {
+        let bonus = m.rng.triangle(0.0, 0.11485000000000001);
+        m.attrs.set_modifier(attr::FOLLOW_RANGE, "minecraft:random_spawn_bonus", bonus, 1);
+    }
+    let left = m.rng.float() < 0.05;
+    m.set_left_handed(left);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plains_spawns() {
+        let plains = registry().biome("plains").unwrap();
+        let s = biome_settings(plains);
+        let c = s.mobs(Category::Creature);
+        assert_eq!(c.total, 12 + 10 + 10 + 8 + 5 + 1);
+        let horse = super::super::types::by_name("horse").unwrap();
+        assert!(c.entries.iter().any(|e| e.ty == horse && e.count == Count::Uniform(2, 6) && e.weight == 5));
+        assert!(s.mobs(Category::Monster).total > 0);
+        assert!(s.mobs(Category::WaterCreature).is_empty());
+        assert!((s.creature_probability - 0.1).abs() < 1e-6);
+        let snowy = biome_settings(registry().biome("snowy_plains").unwrap());
+        assert!((snowy.creature_probability - 0.07).abs() < 1e-6);
+        let ssv = biome_settings(registry().biome("soul_sand_valley").unwrap());
+        assert!(ssv.cost(super::super::types::by_name("ghast").unwrap()).is_some());
+    }
+
+    #[test]
+    fn weighted_pick() {
+        let l = List { entries: vec![Entry { ty: 1, count: Count::Const(1), weight: 3 }, Entry { ty: 2, count: Count::Const(1), weight: 1 }], total: 4 };
+        struct Seq(Vec<i32>);
+        impl Rand for Seq {
+            fn int(&mut self, _n: i32) -> i32 {
+                self.0.remove(0)
+            }
+            fn float(&mut self) -> f32 {
+                0.0
+            }
+            fn bool(&mut self) -> bool {
+                false
+            }
+        }
+        let mut r = Seq(vec![0, 2, 3]);
+        assert_eq!(l.random(&mut r).unwrap().ty, 1);
+        assert_eq!(l.random(&mut r).unwrap().ty, 1);
+        assert_eq!(l.random(&mut r).unwrap().ty, 2);
+    }
+
+    #[test]
+    fn slime_chunks() {
+        // Known slime chunks for seed 0 (vanilla seedSlimeChunk).
+        let found: Vec<(i32, i32)> = (-8..8).flat_map(|x| (-8..8).map(move |z| (x, z))).filter(|&(x, z)| slime_chunk(0, x, z)).collect();
+        assert!(!found.is_empty() && found.len() < 64);
+    }
+}

@@ -48,19 +48,24 @@ javabot.Client.on_packet = on_packet
 
 a = join('Herder')
 x, y, z = int(a.pos[0] // 1), int(a.pos[1]), int(a.pos[2] // 1)
+
+def my_pigs():
+    # Pigs near the bot: natural spawning adds others 24+ blocks away.
+    return [e for e in a.events if e[0] == 'add_entity' and e[2] == PIG
+            and (e[1] not in where or (where[e[1]][0] - x) ** 2 + (where[e[1]][2] - z) ** 2 < 16 * 16)]
 if PHASE == 'save':
     for k in range(3):
         a.creative(36, 'pig_spawn_egg', 1); a.pump(0.2)
         a.use_on(x + 2 + k, y - 1, z + 2, 1); a.pump(0.5)
     a.pump(3)
-    pigs = [e for e in a.events if e[0] == 'add_entity' and e[2] == PIG]
+    pigs = my_pigs()
     ok = expect(len(pigs) == 3, f'three pigs spawned: {[(e[1], [round(v, 2) for v in where.get(e[1], [])]) for e in pigs]}')
     open(os.path.join(OUT, 'pigs.txt'), 'w').write(repr([where[e[1]] for e in pigs if e[1] in where]))
     print('ALL PASS' if ok else 'SOME FAILED')
     sys.exit(0 if ok else 1)
 if PHASE == 'load':
     a.pump(3)
-    pigs = [e for e in a.events if e[0] == 'add_entity' and e[2] == PIG]
+    pigs = my_pigs()
     before = eval(open(os.path.join(OUT, 'pigs.txt')).read())
     ok = expect(len(pigs) == 3, f'three pigs back after a restart: {[(e[1], [round(v, 2) for v in where.get(e[1], [])]) for e in pigs]}')
     near = all(any(abs(p[0] - b[0]) < 3 and abs(p[2] - b[2]) < 3 for b in before) for p in [where[e[1]] for e in pigs if e[1] in where])
@@ -74,7 +79,7 @@ a.creative(36, 'pig_spawn_egg', 1); a.pump(0.2)
 a.use_on(x + 3, y - 1, z, 1); a.pump(1.0)
 
 ok = True
-pigs = [e for e in a.events if e[0] == 'add_entity' and e[2] == PIG]
+pigs = my_pigs()
 ok &= expect(len(pigs) == 1, f'spawn egg spawns one pig: {pigs}')
 pig = pigs[-1][1] if pigs else -1
 ok &= expect(any(p == 102 and e == pig for _, p, e, _ in seen), 'pig data sent (SET_ENTITY_DATA)')
