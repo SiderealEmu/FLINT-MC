@@ -1010,7 +1010,7 @@ impl Sim {
                 if self.torch_too_frequent(p, true) {
                     // Burnout: fizz and smoke (level event 1502), back after 160 ticks.
                     self.broadcast_near(pos_f(p), 64.0, Event::LevelEvent { x: p[0], y: p[1], z: p[2], java: 1502, bedrock: 0, data: 0 });
-                    self.play(p, "block.redstone_torch.burnout", "random.fizz", 0.5, 2.6 + (fastrand::f32() - fastrand::f32()) * 0.8);
+                    self.play(p, "block.redstone_torch.burnout", "fizz", 0.5, 2.6 + (fastrand::f32() - fastrand::f32()) * 0.8);
                     let b = kind::block(self.bs(p));
                     self.schedule_block(p, b, 160, prio::NORMAL);
                 }
@@ -1210,7 +1210,7 @@ impl Sim {
         self.set_and_update(p, s);
         self.attached_update(s, p);
         let pitch = if powered(s) { 0.6 } else { 0.5 };
-        self.play(p, "block.lever.click", "random.click", 0.3, pitch);
+        self.play_block(p, "block.lever.click", if powered(s) { "power.on" } else { "power.off" }, s, 0.3, pitch);
     }
 
     fn button_ticks(state: u16) -> u32 {
@@ -1249,7 +1249,7 @@ impl Sim {
         self.attached_update(state, p);
         self.schedule_block(p, kind::block(state), Self::button_ticks(state), prio::NORMAL);
         let name = registry().block_of(state).name;
-        self.play(p, Self::set_sound(name, "button", true), "random.click", 1.0, 0.6);
+        self.play_block(p, Self::set_sound(name, "button", true), "button.click_on", state, 1.0, 0.6);
         true
     }
 
@@ -1260,7 +1260,7 @@ impl Sim {
             self.set_and_update(p, kind::set_bool(state, "powered", pressed));
             self.attached_update(state, p);
             let name = registry().block_of(state).name;
-            self.play(p, Self::set_sound(name, "button", pressed), "random.click", 1.0, if pressed { 0.6 } else { 0.5 });
+            self.play_block(p, Self::set_sound(name, "button", pressed), if pressed { "button.click_on" } else { "button.click_off" }, state, 1.0, if pressed { 0.6 } else { 0.5 });
         }
         if pressed {
             self.schedule_block(p, kind::block(state), Self::button_ticks(state), prio::NORMAL);
@@ -1351,9 +1351,9 @@ impl Sim {
         }
         let name = registry().block_of(state).name;
         if !is && was {
-            self.play(p, Self::set_sound(name, "pressure_plate", false), "random.click", 1.0, 0.5);
+            self.play_block(p, Self::set_sound(name, "pressure_plate", false), "pressure_plate.click_off", state, 1.0, 0.5);
         } else if is && !was {
-            self.play(p, Self::set_sound(name, "pressure_plate", true), "random.click", 1.0, 0.6);
+            self.play_block(p, Self::set_sound(name, "pressure_plate", true), "pressure_plate.click_on", state, 1.0, 0.6);
         }
         if is {
             let delay = if kind::of(state) == Kind::WeightedPlate { 10 } else { 20 };
@@ -1444,9 +1444,10 @@ impl Sim {
         const NAMES: [&str; 26] = [
             "harp", "basedrum", "snare", "hat", "bass", "flute", "bell", "guitar", "chime", "xylophone", "iron_xylophone", "cow_bell", "didgeridoo", "bit", "banjo", "pling", "trumpet", "trumpet_exposed", "trumpet_oxidized", "trumpet_weathered", "zombie", "skeleton", "creeper", "ender_dragon", "wither_skeleton", "piglin",
         ];
-        const BEDROCK: [&str; 26] = [
-            "note.harp", "note.bd", "note.snare", "note.hat", "note.bassattack", "note.flute", "note.bell", "note.guitar", "note.chime", "note.xylophone", "note.iron_xylophone", "note.cow_bell", "note.didgeridoo", "note.bit", "note.banjo", "note.pling", "note.trumpet", "note.trumpet_exposed", "note.trumpet_oxidized", "note.trumpet_weathered", "mob.zombie.say", "mob.skeleton.say", "random.fuse", "mob.enderdragon.growl", "mob.skeleton.say", "mob.piglin.celebrate",
-        ];
+        // Bedrock level sounds: "note" carries (instrument << 8) | note for the 16 classic
+        // instruments; mob heads use the parrot imitation sounds. Bedrock's ids for the
+        // copper trumpets are not known yet, so they play nothing there.
+        const IMITATE: [&str; 6] = ["imitate.zombie", "imitate.skeleton", "imitate.creeper", "imitate.ender_dragon", "imitate.wither_skeleton", ""];
         let inst = kind::get(state, "instrument").unwrap_or(0);
         if inst >= 26 {
             // Custom heads play the head's `note_block_sound` (not simulated yet).
@@ -1455,7 +1456,14 @@ impl Sim {
         let pitch = if inst < 20 { 2f32.powf((kind::get_int(state, "note") - 12) as f32 / 12.0) } else { 1.0 };
         let java = if inst < 20 { format!("block.note_block.{}", NAMES[inst]) } else { format!("block.note_block.imitate.{}", NAMES[inst]) };
         let at = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
-        self.broadcast_near(at, 48.0, Event::Sound { java: intern(&java), bedrock: BEDROCK[inst], pos: at, volume: 3.0, pitch });
+        self.broadcast_near(at, 48.0, Event::Sound { java: intern(&java), bedrock: "", pos: at, volume: 3.0, pitch });
+        let note = kind::get_int(state, "note");
+        if inst < 16 {
+            self.broadcast_near(at, 48.0, Event::LevelSound { pos: at, name: "note", extra: ((inst as i32) << 8) | note, state: 0, entity: "" });
+            self.broadcast_near(at, 48.0, Event::BedrockBlockEvent { x: p[0], y: p[1], z: p[2], kind: inst as i32, data: note });
+        } else if inst >= 20 && !IMITATE[inst - 20].is_empty() {
+            self.broadcast_near(at, 48.0, Event::LevelSound { pos: at, name: IMITATE[inst - 20], extra: -1, state: 0, entity: "" });
+        }
         true
     }
 
@@ -1477,19 +1485,19 @@ impl Sim {
     fn door_sound(&mut self, state: u16, p: P, open: bool) {
         let n = registry().block_of(state).name;
         let java = Self::door_sound_name(n, "door", open);
-        self.play(p, java, if open { "random.door_open" } else { "random.door_close" }, 1.0, fastrand::f32() * 0.1 + 0.9);
+        self.play_block(p, java, if open { "door.open" } else { "door.close" }, state, 1.0, fastrand::f32() * 0.1 + 0.9);
     }
 
     fn trapdoor_sound(&mut self, state: u16, p: P, open: bool) {
         let n = registry().block_of(state).name;
         let java = Self::door_sound_name(n, "trapdoor", open);
-        self.play(p, java, if open { "random.door_open" } else { "random.door_close" }, 1.0, fastrand::f32() * 0.1 + 0.9);
+        self.play_block(p, java, if open { "trapdoor.open" } else { "trapdoor.close" }, state, 1.0, fastrand::f32() * 0.1 + 0.9);
     }
 
     fn gate_sound(&mut self, state: u16, p: P, open: bool) {
         let n = registry().block_of(state).name;
         let java = Self::door_sound_name(n, "fence_gate", open);
-        self.play(p, java, if open { "random.door_open" } else { "random.door_close" }, 1.0, fastrand::f32() * 0.1 + 0.9);
+        self.play_block(p, java, if open { "fence_gate.open" } else { "fence_gate.close" }, state, 1.0, fastrand::f32() * 0.1 + 0.9);
     }
 
     /// `BlockSetType` door, trapdoor and gate sounds.
@@ -1590,6 +1598,15 @@ impl Sim {
         self.broadcast_near(at, 16.0 * volume.max(1.0) as f64, Event::Sound { java, bedrock, pos: at, volume, pitch });
     }
 
+    /// `play` whose Bedrock sound carries the block's runtime id (door, button and pressure
+    /// plate sounds pick the block's own sound set from it).
+    pub(super) fn play_block(&self, p: P, java: &'static str, bedrock: &'static str, state: u16, volume: f32, pitch: f32) {
+        let at = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
+        let range = 16.0 * volume.max(1.0) as f64;
+        self.broadcast_near(at, range, Event::Sound { java, bedrock: "", pos: at, volume, pitch });
+        self.broadcast_near(at, range, Event::LevelSound { pos: at, name: bedrock, extra: -1, state, entity: "" });
+    }
+
     // ======================================================================
     // Interactions
     // ======================================================================
@@ -1618,7 +1635,7 @@ impl Sim {
                 }
                 let sub = kind::value(state, "mode") == Some("compare");
                 let s = kind::set_str(state, "mode", if sub { "subtract" } else { "compare" });
-                self.play(p, "block.comparator.click", "random.click", 0.3, if sub { 0.55 } else { 0.5 });
+                self.play(p, "block.comparator.click", if sub { "power.on" } else { "power.off" }, 0.3, if sub { 0.55 } else { 0.5 });
                 self.set_block_flags(p, s, fl::CLIENTS);
                 if kind::of(self.bs(p)) == Kind::Comparator {
                     self.comparator_refresh(s, p);

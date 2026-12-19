@@ -1,0 +1,98 @@
+# Scripted Java 26.4.1 test of redstone against a creative-mode Flint: placing wire between a
+# lever and a lamp (the wire connects), pulling the lever (wire powers, lamp lights, the
+# lamp's 4-tick turn-off delay), a repeater's delay cycling and its 2-tick delay, a note
+# block playing when tuned, and the lamp going out when the wire is broken.
+#
+#   VANILLA_BLOCKS=/tmp/gen/out/reports/blocks.json python3 tools/redstone_bot.py <host> <port> <out-dir>
+import sys, os, json, time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import javabot
+from javabot import expect, join
+
+HOST, PORT, OUT = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+REPORTS = os.path.dirname(os.environ.get('VANILLA_BLOCKS', '/tmp/gen/out/reports/blocks.json'))
+REG = json.load(open(os.path.join(REPORTS, 'registries.json')))
+ITEM = {k.split(':')[1]: v['protocol_id'] for k, v in REG['minecraft:item']['entries'].items()}
+BLOCKS = json.load(open(os.path.join(REPORTS, 'blocks.json')))
+STATE = {}
+for name, b in BLOCKS.items():
+    for s in b['states']:
+        STATE[s['id']] = (name.split(':')[1], s.get('properties', {}))
+javabot.setup(HOST, PORT, OUT, ITEM)
+
+a = join('Redstone')
+x, y, z = int(a.pos[0] // 1), int(a.pos[1]), int(a.pos[2] // 1)
+row = z + 2
+LX, WX, RX, MX = x + 1, x + 2, x + 3, x + 4      # lever, wire, repeater, lamp
+
+def block_at(pos):
+    ups = [e[2] for e in a.events if e[0] == 'block_update' and e[1] == pos]
+    return STATE.get(ups[-1]) if ups else None
+
+def updates_of(pos):
+    return [STATE.get(e[2]) for e in a.events if e[0] == 'block_update' and e[1] == pos]
+
+# Look east so the repeater faces west (input from the west, output east).
+a.look(-90.0, 0.0); a.pump(0.1)
+a.place('lever', LX, y, row)
+a.place('redstone_lamp', MX, y, row)
+a.place('redstone', WX, y, row)
+a.place('repeater', RX, y, row)
+a.pump(0.3)
+w = block_at((WX, y, row))
+expect(bool(w) and w[0] == 'redstone_wire' and w[1]['east'] == 'side' and w[1]['west'] == 'side', f'the wire connects to the lever and the repeater: {w}')
+r = block_at((RX, y, row))
+expect(bool(r) and r[0] == 'repeater' and r[1]['facing'] == 'west', f'the repeater faces away from the player: {r}')
+
+# Pull the lever: the wire powers at once, the lamp after the repeater's 2 ticks.
+a.events.clear()
+a.use_on(LX, y, row, 1); t0 = time.time(); a.pump(0.5)
+lv = block_at((LX, y, row))
+expect(bool(lv) and lv[1]['powered'] == 'true', f'the lever is on: {lv}')
+w = block_at((WX, y, row))
+expect(bool(w) and w[1]['power'] == '15', f'the wire carries 15: {w}')
+r = block_at((RX, y, row))
+expect(bool(r) and r[1]['powered'] == 'true', f'the repeater turned on: {r}')
+m = block_at((MX, y, row))
+expect(bool(m) and m[1]['lit'] == 'true', f'the lamp is lit: {m}')
+# Each changed block is sent once per change, never with stale in-between states.
+expect(len(updates_of((WX, y, row))) == 1, f'one update for the wire: {updates_of((WX, y, row))}')
+
+# Off again: the lamp waits 4 ticks after the repeater (2 ticks).
+a.events.clear()
+a.use_on(LX, y, row, 1); a.pump(0.12)
+m = block_at((MX, y, row))
+expect(m is None or m[1]['lit'] == 'true', f'the lamp is still lit right after: {m}')
+a.pump(0.6)
+m = block_at((MX, y, row))
+expect(bool(m) and m[1]['lit'] == 'false', f'the lamp went out: {m}')
+
+# Right-click the repeater: delay 2.
+a.events.clear()
+a.use_on(RX, y, row, 1); a.pump(0.3)
+r = block_at((RX, y, row))
+expect(bool(r) and r[1]['delay'] == '2', f'the repeater delay cycles to 2: {r}')
+
+# A note block on stone: tuning plays it (block event 0, note 1).
+NX = x + 6
+a.place('stone', NX, y, row)
+a.place('note_block', NX, y + 1, row)
+a.pump(0.2)
+nb = block_at((NX, y + 1, row))
+expect(bool(nb) and nb[1]['instrument'] == 'basedrum', f'a note block on stone is a bass drum: {nb}')
+a.events.clear()
+a.use_on(NX, y + 1, row, 2); a.pump(0.3)
+nb = block_at((NX, y + 1, row))
+expect(bool(nb) and nb[1]['note'] == '1', f'tuning raises the note: {nb}')
+expect(any(e[0] == 'block_event' and e[1] == (NX, y + 1, row) for e in a.events), 'the note block played (block event)')
+
+# Lever on, then break the wire: the lamp goes out.
+a.use_on(LX, y, row, 1); a.pump(0.5)
+m = block_at((MX, y, row))
+expect(bool(m) and m[1]['lit'] == 'true', f'the lamp is lit again: {m}')
+a.events.clear()
+a.dig(WX, y, row); a.pump(0.8)
+w = block_at((WX, y, row))
+expect(bool(w) and w[0] == 'air', f'the wire was broken: {w}')
+m = block_at((MX, y, row))
+expect(bool(m) and m[1]['lit'] == 'false', f'the lamp went out without its wire: {m}')

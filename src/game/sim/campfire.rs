@@ -70,6 +70,8 @@ impl Sim {
         let [x, y, z] = pos;
         if let Some(be) = self.world.block_entity(x, y, z) {
             let state = self.world.get_block(x, y, z);
+            // Block changes go out first, as vanilla sends them before block entity data.
+            self.send_block_changes();
             self.broadcast(Event::BlockEntityData { x, y, z, state, ty: "campfire", data: Arc::new(be) });
         }
     }

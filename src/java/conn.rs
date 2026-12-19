@@ -1072,6 +1072,8 @@ impl Play {
                     });
                 }
             }
+            // Bedrock-only sounds and block events.
+            Event::LevelSound { .. } | Event::BedrockBlockEvent { .. } => {}
             Event::Sound { java, pos, volume, pitch, .. } => {
                 if !java.is_empty() && self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
                     self.c.send(cb::SOUND, |b| {

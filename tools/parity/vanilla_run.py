@@ -162,6 +162,8 @@ def main():
     cx0, cz0, cx1, cz1 = (ox + x0 - 16) >> 4, (oz + z0 - 16) >> 4, (ox + x1 + 16) >> 4, (oz + z1 + 16) >> 4
     r.cmd("forceload add %d %d %d %d" % (cx0 * 16, cz0 * 16, cx1 * 16 + 15, cz1 * 16 + 15))
     r.cmd("tick freeze")
+    r.cmd("gamerule random_tick_speed 0")
+    r.cmd("gamerule randomTickSpeed 0")
     time.sleep(0.5)
     lines = []
     tick = 0
@@ -169,7 +171,13 @@ def main():
     def gametime():
         return int(next(w for w in r.cmd("time query gametime").split() if w.isdigit()))
 
+    keys = sorted({((ox + x) >> 4, (oz + z) >> 4) for x in range(x0, x1 + 1) for z in range(z0, z1 + 1)})
+
     def record():
+        # Scheduling a tick does not mark a chunk for saving: touch a marker block at the
+        # top of each chunk so every chunk is written (Flint does the same).
+        for (cx, cz) in keys:
+            r.cmd("setblock %d 319 %d %s" % (cx * 16, cz * 16, "stone" if tick % 2 == 0 else "air"))
         r.cmd("save-all flush")
         chunks = {}
         for x in range(x0, x1 + 1):

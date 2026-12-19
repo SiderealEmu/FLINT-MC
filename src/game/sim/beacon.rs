@@ -142,6 +142,8 @@ impl Sim {
         // Bedrock clients show the chosen effects from the block actor.
         let [x, y, z] = pos;
         let state = self.world.get_block(x, y, z);
+        // Block changes go out first, as vanilla sends them before block entity data.
+        self.send_block_changes();
         self.broadcast(Event::BlockEntityData { x, y, z, state, ty: "beacon", data: Arc::new(data) });
     }
 

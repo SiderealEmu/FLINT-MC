@@ -1582,6 +1582,8 @@ impl Sim {
             if ty == "banner" {
                 // Banners show their layers from the block entity (vanilla sends its update tag).
                 let state = self.world.get_block(x, y, z);
+                // Block changes go out first, as vanilla sends them before block entity data.
+                self.send_block_changes();
                 self.broadcast(Event::BlockEntityData { x, y, z, state, ty, data: std::sync::Arc::new(be) });
             }
         }

@@ -460,7 +460,21 @@ fn parity_scenario() {
     }
     let mut lines = Vec::new();
     let mut tick = 0;
+    let mut keys: Vec<ChunkPos> = Vec::new();
+    for x in x0..=x1 {
+        for z in z0..=z1 {
+            let cp = ChunkPos::of_block(ox + x, oz + z);
+            if !keys.contains(&cp) {
+                keys.push(cp);
+            }
+        }
+    }
+    keys.sort_by_key(|c| (c.x, c.z));
     let record = |s: &mut TestSim, tick: u32, lines: &mut Vec<String>| {
+        // The vanilla driver touches a marker block per chunk so every chunk is saved.
+        for cp in &keys {
+            s.command_setblock([cp.x * 16, 319, cp.z * 16], if tick % 2 == 0 { "stone" } else { "air" });
+        }
         for x in x0..=x1 {
             for z in z0..=z1 {
                 for y in y0..=y1 {
