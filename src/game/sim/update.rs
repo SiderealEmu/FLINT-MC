@@ -456,10 +456,12 @@ impl Sim {
         self.world.set_game_time(now);
         self.eng.pistons.handling_tick = true;
         for k in [ticks::Kind::Block, ticks::Kind::Fluid] {
-            let mut cache: HashMap<ChunkPos, bool> = HashMap::new();
             let due = {
                 let me = &*self;
-                me.world.ticks.lock().collect(k, now, 65536, &mut |cp| *cache.entry(cp).or_insert_with(|| me.chunk_ticks(cp)))
+                // Never ask the world (chunk locks) while holding the ticks lock: see due_chunks.
+                let candidates = me.world.ticks.lock().due_chunks(k, now);
+                let ticking: HashSet<ChunkPos> = candidates.into_iter().filter(|&cp| me.chunk_ticks(cp)).collect();
+                me.world.ticks.lock().collect(k, now, 65536, &mut |cp| ticking.contains(&cp))
             };
             for t in due {
                 self.world.ticks.lock().running(k, &t);

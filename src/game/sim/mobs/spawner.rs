@@ -395,6 +395,7 @@ impl Sim {
                         if spawn::mob_spawn_rules(&m, &cx) && spawn::spawn_obstruction_ok(&m, &cx, &fresh) {
                             let b = m.b;
                             b.finalize_spawn(&mut m, &mut cx, &mut group);
+                            log::debug!("chunk generation spawn: {} at {fx} {} {fz} in {cx_} {cz_}", t.name, p[1]);
                             fresh.push(m.bb());
                             drop(cx);
                             self.add_mob(m);
