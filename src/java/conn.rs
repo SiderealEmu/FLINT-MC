@@ -328,23 +328,12 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
 /// Damage type registry ids (the order the client received in configuration).
 fn damage_type_id(kind: DamageKind) -> i32 {
     use std::sync::OnceLock;
-    static IDS: OnceLock<[i32; 9]> = OnceLock::new();
+    static IDS: OnceLock<Vec<i32>> = OnceLock::new();
     let ids = IDS.get_or_init(|| {
         let reg = data::java_registry("minecraft:damage_type");
-        let find = |n: &str| reg.iter().position(|x| x.strip_prefix("minecraft:").unwrap_or(x) == n).unwrap_or(0) as i32;
-        [find("generic"), find("fall"), find("out_of_world"), find("starve"), find("player_attack"), find("generic_kill"), find("campfire"), find("magic"), find("wither")]
+        DamageKind::ALL.iter().map(|k| reg.iter().position(|x| x.strip_prefix("minecraft:").unwrap_or(x) == k.name()).unwrap_or(0) as i32).collect()
     });
-    ids[match kind {
-        DamageKind::Generic => 0,
-        DamageKind::Fall => 1,
-        DamageKind::Void => 2,
-        DamageKind::Starve => 3,
-        DamageKind::PlayerAttack => 4,
-        DamageKind::Kill => 5,
-        DamageKind::Campfire => 6,
-        DamageKind::Magic => 7,
-        DamageKind::Wither => 8,
-    }]
+    ids[kind as usize]
 }
 
 /// Entity data serializer ids (vanilla `EntityDataSerializers`).

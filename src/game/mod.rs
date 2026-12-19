@@ -12,6 +12,7 @@
 pub mod banner;
 pub mod attribute;
 pub mod container;
+pub mod damage;
 pub mod effect;
 pub mod enchant;
 pub mod fluid;
@@ -22,6 +23,7 @@ pub mod loot;
 pub mod machine;
 pub mod map;
 pub mod menu;
+pub mod mob;
 pub mod physics;
 mod place;
 pub mod recipe;
@@ -106,22 +108,7 @@ pub struct EntitySnapshot {
     pub kind: EntityKind,
 }
 
-/// Why something took damage (what the death message says).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DamageKind {
-    #[allow(dead_code)] // /kill and other plugin-style damage (milestone 9)
-    Generic,
-    Fall,
-    Void,
-    Starve,
-    PlayerAttack,
-    Kill,
-    /// Standing in a lit campfire.
-    Campfire,
-    /// Poison, instant damage.
-    Magic,
-    Wither,
-}
+pub use damage::DamageKind;
 
 #[derive(Debug)]
 pub enum Event {

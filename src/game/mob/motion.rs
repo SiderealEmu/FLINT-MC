@@ -1,0 +1,1676 @@
+//! Movement physics for mobs: a port of vanilla `Entity.move` (block collision with step
+//! up, bounces), `LivingEntity.travel` (walking, swimming, lava, gliding), fluid contact
+//! and currents (`EntityFluidInteraction`), the effects of blocks mobs touch, stand on and
+//! fall on, and the per-tick base logic (`Entity.baseTick`, `LivingEntity.baseTick`,
+//! `LivingEntity.aiStep`) that drives them.
+
+use super::blocks::{self, Special};
+use super::fluid::{self, Fluid};
+use super::types_gen::attr;
+use super::view::{self, BlockView};
+use super::{Cx, DEG, Damage, FluidContact, Mob, combat, cos, sin};
+use crate::data::blocks::{flag as bflag, registry};
+use crate::data::generated as ids;
+use crate::data::items::block_extra;
+use crate::game::DamageKind;
+use crate::game::effect;
+use crate::game::physics::Aabb;
+
+/// Vanilla `Shapes.collide` epsilon.
+const EPS: f64 = 1e-7;
+
+// ----- small vector and box helpers -----
+
+#[inline]
+fn len2(v: [f64; 3]) -> f64 {
+    v[0] * v[0] + v[1] * v[1] + v[2] * v[2]
+}
+#[inline]
+fn hlen2(v: [f64; 3]) -> f64 {
+    v[0] * v[0] + v[2] * v[2]
+}
+#[inline]
+fn add(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+#[inline]
+fn scale(a: [f64; 3], s: f64) -> [f64; 3] {
+    [a[0] * s, a[1] * s, a[2] * s]
+}
+fn normalize(v: [f64; 3]) -> [f64; 3] {
+    let l = len2(v).sqrt();
+    if l < 1.0e-5 { [0.0; 3] } else { [v[0] / l, v[1] / l, v[2] / l] }
+}
+#[inline]
+pub fn moved(b: &Aabb, d: [f64; 3]) -> Aabb {
+    Aabb { min: add(b.min, d), max: add(b.max, d) }
+}
+pub fn expand_towards(b: &Aabb, d: [f64; 3]) -> Aabb {
+    let mut r = *b;
+    for a in 0..3 {
+        if d[a] < 0.0 {
+            r.min[a] += d[a];
+        } else {
+            r.max[a] += d[a];
+        }
+    }
+    r
+}
+pub fn deflate(b: &Aabb, e: f64) -> Aabb {
+    b.inflate(-e, -e, -e)
+}
+/// `Mth.equal` for doubles.
+#[inline]
+fn mth_equal(a: f64, b: f64) -> bool {
+    (b - a).abs() < 1.0e-5
+}
+#[inline]
+fn lerp(t: f64, a: f64, b: f64) -> f64 {
+    a + t * (b - a)
+}
+
+/// Vanilla `LivingEntity.computeModifiedFriction`.
+#[inline]
+pub fn modified_friction(friction: f32, modifier: f32) -> f32 {
+    (1.0 - (1.0 - friction) * modifier).clamp(0.0, 1.0)
+}
+
+fn extra(state: u16) -> &'static crate::data::items::BlockExtra {
+    block_extra(registry().block_index(state))
+}
+
+fn block_name(state: u16) -> &'static str {
+    registry().block_of(state).name
+}
+
+/// Block tags mobs check every tick, looked up once.
+fn tag_has(tag: &'static str, state: u16) -> bool {
+    crate::data::items::tags().block(tag).is_some_and(|t| t.contains(registry().block_index(state)))
+}
+
+// ----- collision -----
+
+/// How far `b` can move along `axis` by `d` before hitting the box `o` (vanilla
+/// `VoxelShape.collide` for one box).
+fn box_collide(axis: usize, b: &Aabb, o: &Aabb, d: f64) -> f64 {
+    let (a1, a2) = ((axis + 1) % 3, (axis + 2) % 3);
+    if !(b.min[a1] + EPS < o.max[a1] && b.max[a1] - EPS >= o.min[a1] && b.min[a2] + EPS < o.max[a2] && b.max[a2] - EPS >= o.min[a2]) {
+        return d;
+    }
+    if d > 0.0 {
+        if o.min[axis] > b.max[axis] - EPS {
+            let n = o.min[axis] - b.max[axis];
+            if n >= -EPS {
+                return d.min(n);
+            }
+        }
+    } else if d < 0.0 && o.max[axis] < b.min[axis] + EPS {
+        let n = o.max[axis] - b.min[axis];
+        if n <= EPS {
+            return d.max(n);
+        }
+    }
+    d
+}
+
+/// `Shapes.collide`.
+fn shapes_collide(axis: usize, b: &Aabb, boxes: &[Aabb], mut d: f64) -> f64 {
+    for o in boxes {
+        if d.abs() < EPS {
+            return 0.0;
+        }
+        d = box_collide(axis, b, o, d);
+    }
+    d
+}
+
+/// `Entity.collideWithShapes`: Y first, then the larger horizontal axis last.
+fn collide_with(mv: [f64; 3], b: &Aabb, boxes: &[Aabb]) -> [f64; 3] {
+    if boxes.is_empty() {
+        return mv;
+    }
+    let mut r = [0.0; 3];
+    let order = if mv[0].abs() < mv[2].abs() { [1, 2, 0] } else { [1, 0, 2] };
+    for axis in order {
+        if mv[axis] != 0.0 {
+            r[axis] = shapes_collide(axis, &moved(b, r), boxes, mv[axis]);
+        }
+    }
+    r
+}
+
+/// Collision boxes for a moving mob: blocks, plus solid entities later (boats, shulkers).
+fn colliders(v: &dyn BlockView, area: &Aabb, out: &mut Vec<Aabb>) {
+    out.clear();
+    view::block_boxes(v, area, out);
+}
+
+/// `Entity.collide`: the movement left after blocks stop it, stepping up ledges no higher
+/// than the step height.
+pub fn collide(m: &Mob, v: &dyn BlockView, mv: [f64; 3]) -> [f64; 3] {
+    let bb = m.bb();
+    let step = m.attr(attr::STEP_HEIGHT) as f32;
+    let mut boxes = Vec::new();
+    let ms = if len2(mv) == 0.0 {
+        mv
+    } else {
+        colliders(v, &expand_towards(&bb, mv), &mut boxes);
+        collide_with(mv, &bb, &boxes)
+    };
+    let (xc, yc, zc) = (mv[0] != ms[0], mv[1] != ms[1], mv[2] != ms[2]);
+    let grounded_after = yc && mv[1] < 0.0;
+    if step > 0.0 && (grounded_after || m.on_ground) && (xc || zc) {
+        let grounded = if grounded_after { moved(&bb, [0.0, ms[1], 0.0]) } else { bb };
+        let mut up = expand_towards(&grounded, [mv[0], step as f64, mv[2]]);
+        if !grounded_after {
+            up = expand_towards(&up, [0.0, -1.0e-5_f32 as f64, 0.0]);
+        }
+        colliders(v, &up, &mut boxes);
+        let skip = ms[1] as f32;
+        let mut cands: Vec<f32> = Vec::with_capacity(4);
+        for o in &boxes {
+            for c in [o.min[1], o.max[1]] {
+                let rel = (c - grounded.min[1]) as f32;
+                if rel < 0.0 || rel == skip {
+                    continue;
+                }
+                if rel > step {
+                    break;
+                }
+                if !cands.contains(&rel) {
+                    cands.push(rel);
+                }
+            }
+        }
+        cands.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        for c in cands {
+            let s = collide_with([mv[0], c as f64, mv[2]], &grounded, &boxes);
+            if hlen2(s) > hlen2(ms) {
+                let d = bb.min[1] - grounded.min[1];
+                return [s[0], s[1] - d, s[2]];
+            }
+        }
+    }
+    ms
+}
+
+/// Whether a box is clear of blocks and liquids (vanilla `Entity.isFree`).
+pub fn is_free(v: &dyn BlockView, b: &Aabb) -> bool {
+    !view::has_collision(v, b) && !contains_liquid(v, b)
+}
+
+/// `Level.containsAnyLiquid`.
+pub fn contains_liquid(v: &dyn BlockView, b: &Aabb) -> bool {
+    let (x0, x1) = (b.min[0].floor() as i32, b.max[0].ceil() as i32);
+    let (y0, y1) = (b.min[1].floor() as i32, b.max[1].ceil() as i32);
+    let (z0, z1) = (b.min[2].floor() as i32, b.max[2].ceil() as i32);
+    for x in x0..x1 {
+        for y in y0..y1 {
+            for z in z0..z1 {
+                if !fluid::of(v.block(x, y, z)).is_empty() {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+// ----- support and the block under a mob -----
+
+/// `CollisionGetter.findSupportingBlock`: the block whose collision box meets `area`
+/// closest to the mob.
+fn find_support(v: &dyn BlockView, pos: [f64; 3], area: &Aabb) -> Option<[i32; 3]> {
+    let reg = registry();
+    let (x0, x1) = (area.min[0].floor() as i32, area.max[0].ceil() as i32);
+    let (y0, y1) = ((area.min[1].floor() as i32) - 1, area.max[1].ceil() as i32);
+    let (z0, z1) = (area.min[2].floor() as i32, area.max[2].ceil() as i32);
+    let mut best: Option<([i32; 3], f64)> = None;
+    for x in x0..x1 {
+        for y in y0..y1 {
+            for z in z0..z1 {
+                let s = v.block(x, y, z);
+                let hit = reg.shapes[reg.info(s).shape as usize].iter().any(|b| {
+                    let bb = Aabb {
+                        min: [x as f64 + b[0] as f64, y as f64 + b[1] as f64, z as f64 + b[2] as f64],
+                        max: [x as f64 + b[3] as f64, y as f64 + b[4] as f64, z as f64 + b[5] as f64],
+                    };
+                    bb.intersects(area)
+                });
+                if !hit {
+                    continue;
+                }
+                let d = (x as f64 + 0.5 - pos[0]).powi(2) + (y as f64 + 0.5 - pos[1]).powi(2) + (z as f64 + 0.5 - pos[2]).powi(2);
+                let better = match best {
+                    None => true,
+                    Some((p, bd)) => d < bd || (d == bd && (p[1], p[2], p[0]) < (y, z, x)),
+                };
+                if better {
+                    best = Some(([x, y, z], d));
+                }
+            }
+        }
+    }
+    best.map(|(p, _)| p)
+}
+
+/// `Entity.checkSupportingBlock`.
+fn check_support(m: &mut Mob, v: &dyn BlockView, mv: Option<[f64; 3]>) {
+    if m.on_ground {
+        let bb = m.bb();
+        let test = Aabb { min: [bb.min[0], bb.min[1] - 1.0e-6, bb.min[2]], max: [bb.max[0], bb.min[1], bb.max[2]] };
+        let mut s = find_support(v, m.pos, &test);
+        if s.is_some() || m.on_ground_no_blocks {
+            m.support = s;
+        } else if let Some(mv) = mv {
+            s = find_support(v, m.pos, &moved(&test, [-mv[0], 0.0, -mv[2]]));
+            m.support = s;
+        }
+        m.on_ground_no_blocks = s.is_none();
+    } else {
+        m.on_ground_no_blocks = false;
+        m.support = None;
+    }
+}
+
+/// `Entity.getOnPos(offset)`.
+pub fn on_pos(m: &Mob, v: &dyn BlockView, off: f32) -> [i32; 3] {
+    if let Some(s) = m.support {
+        if off <= 1.0e-5 {
+            return s;
+        }
+        let sp = blocks::special(v.block(s[0], s[1], s[2]));
+        if (off <= 0.5 && sp == Special::Fence) || sp == Special::Wall || sp == Special::FenceGate {
+            s
+        } else {
+            [s[0], (m.pos[1] - off as f64).floor() as i32, s[2]]
+        }
+    } else {
+        [m.pos[0].floor() as i32, (m.pos[1] - off as f64).floor() as i32, m.pos[2].floor() as i32]
+    }
+}
+
+/// `getOnPosLegacy`: the block whose step, bounce and fall effects apply.
+pub fn on_pos_legacy(m: &Mob, v: &dyn BlockView) -> [i32; 3] {
+    on_pos(m, v, 0.2)
+}
+
+/// `getBlockPosBelowThatAffectsMyMovement`: the block whose friction and speed apply.
+pub fn pos_below(m: &Mob, v: &dyn BlockView) -> [i32; 3] {
+    on_pos(m, v, 0.500001)
+}
+
+fn state_at(v: &dyn BlockView, p: [i32; 3]) -> u16 {
+    v.block(p[0], p[1], p[2])
+}
+
+/// `getBlockSpeedFactor` with the `movement_efficiency` lerp of living entities.
+fn block_speed_factor(m: &Mob, v: &dyn BlockView) -> f32 {
+    let bp = m.block_pos();
+    let here_state = state_at(v, bp);
+    let here = extra(here_state).speed_factor;
+    let name = block_name(here_state);
+    let base = if name == "water" || name == "bubble_column" {
+        here
+    } else if here == 1.0 {
+        extra(state_at(v, pos_below(m, v))).speed_factor
+    } else {
+        here
+    };
+    lerp(m.attr(attr::MOVEMENT_EFFICIENCY), base as f64, 1.0) as f32
+}
+
+/// `getBlockJumpFactor`.
+fn block_jump_factor(m: &Mob, v: &dyn BlockView) -> f32 {
+    let here = extra(state_at(v, m.block_pos())).jump_factor;
+    if here == 1.0 { extra(state_at(v, pos_below(m, v))).jump_factor } else { here }
+}
+
+// ----- gravity, friction -----
+
+/// `getGravity`: the `gravity` attribute unless the mob has no gravity.
+pub fn gravity(m: &Mob) -> f64 {
+    if m.no_gravity { 0.0 } else { m.attr(attr::GRAVITY) }
+}
+
+/// `getEffectiveGravity`: slow falling caps gravity while falling.
+pub fn effective_gravity(m: &Mob) -> f64 {
+    let g = gravity(m);
+    if m.vel[1] <= 0.0 && m.has_effect(effect::SLOW_FALLING) { g.min(0.01) } else { g }
+}
+
+/// `getAirDrag` (living entities).
+fn air_drag(m: &Mob) -> f32 {
+    let base = if m.b.omnidirectional_air_mover(m) { 0.91 } else { 0.98 };
+    modified_friction(base, m.attr(attr::AIR_DRAG_MODIFIER) as f32)
+}
+
+/// `Entity.restituteMovementAfterCollisions`: bounce off walls (the `bounciness`
+/// attribute) and off slime blocks and beds.
+fn restitute(m: &mut Mob, cx: &mut Cx, effect_state: u16, xc: bool, zc: bool, mv: [f64; 3]) {
+    let suppress = m.crouching;
+    let mut rest = if suppress { 0.0 } else { m.attr(attr::BOUNCINESS) };
+    let cur = m.vel;
+    let mut after = cur;
+    if xc {
+        after[0] = -cur[0] * rest;
+    }
+    if zc {
+        after[2] = -cur[2] * rest;
+    }
+    let mut bounced = rest > 0.0 && (xc || zc);
+    if m.v_collision {
+        if m.v_collision_below {
+            let block_rest = match blocks::special(effect_state) {
+                Special::Slime => 1.0,
+                Special::Bed => 0.75,
+                _ => 0.0,
+            };
+            rest = if !(-cur[1] <= effective_gravity(m)) && !suppress && !tag_has("suppresses_bounce", effect_state) { rest.max(block_rest) } else { 0.0 };
+        }
+        let (comp, drag) = if rest > 0.0 {
+            let portion = mv[1] / cur[1];
+            bounced = true;
+            (portion * effective_gravity(m), lerp(portion, 1.0, air_drag(m) as f64))
+        } else {
+            (0.0, 1.0)
+        };
+        after[1] = (comp - cur[1]) * drag * rest;
+    }
+    if bounced {
+        if registry().block_of(effect_state).name == "shelf_mushroom" {
+            let p = pos_below(m, cx.view);
+            cx.sound("block.shelf_mushroom.bounce", "", [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5], 1.0, 1.0);
+        }
+        m.mark_moved();
+    }
+    m.vel = after;
+}
+
+/// Vanilla `Entity.move(MoverType.SELF, delta)`.
+pub fn do_move(m: &mut Mob, cx: &mut Cx, mut d: [f64; 3]) {
+    if m.no_physics {
+        m.pos = add(m.pos, d);
+        m.h_collision = false;
+        m.v_collision = false;
+        m.v_collision_below = false;
+        m.minor_h_collision = false;
+        return;
+    }
+    if len2(m.stuck) > 1.0e-7 {
+        d = [d[0] * m.stuck[0], d[1] * m.stuck[1], d[2] * m.stuck[2]];
+        m.stuck = [0.0; 3];
+        m.vel = [0.0; 3];
+    }
+    let mv = collide(m, cx.view, d);
+    let l = len2(mv);
+    if l > 1.0e-7 || len2(d) - l < 1.0e-7 {
+        let from = m.pos;
+        m.pos = add(m.pos, mv);
+        if m.moves.len() >= 100 {
+            let a = m.moves.remove(0);
+            let b = m.moves.remove(0);
+            m.moves.insert(0, (a.0, b.1));
+        }
+        m.moves.push((from, m.pos));
+    }
+    let xc = !mth_equal(d[0], mv[0]);
+    let zc = !mth_equal(d[2], mv[2]);
+    m.h_collision = xc || zc;
+    // Server mobs are authoritative, so the ground check runs on every move.
+    m.v_collision = d[1] != mv[1];
+    m.v_collision_below = m.v_collision && d[1] < 0.0;
+    m.on_ground = m.v_collision_below;
+    check_support(m, cx.view, Some(mv));
+    m.minor_h_collision = false;
+    let ep = on_pos_legacy(m, cx.view);
+    let es = state_at(cx.view, ep);
+    if (d[1].abs() > 0.0 && m.v_collision) || m.h_collision {
+        restitute(m, cx, es, xc, zc, mv);
+    }
+    let f = block_speed_factor(m, cx.view) as f64;
+    m.vel[0] *= f;
+    m.vel[2] *= f;
+}
+
+/// `Entity.getInputVector` added to the velocity (`moveRelative`).
+pub fn move_relative(m: &mut Mob, speed: f32, input: [f64; 3]) {
+    let l = len2(input);
+    if l < 1.0e-7 {
+        return;
+    }
+    let mv = scale(if l > 1.0 { normalize(input) } else { input }, speed as f64);
+    let (s, c) = (sin(m.yaw * DEG) as f64, cos(m.yaw * DEG) as f64);
+    m.vel[0] += mv[0] * c - mv[2] * s;
+    m.vel[1] += mv[1];
+    m.vel[2] += mv[2] * c + mv[0] * s;
+}
+
+// ----- climbing -----
+
+/// `LivingEntity.onClimbable` (no `lastClimbablePos` bookkeeping: it only feeds death
+/// messages).
+pub fn on_climbable(m: &Mob, v: &dyn BlockView) -> bool {
+    let p = m.block_pos();
+    let s = state_at(v, p);
+    match blocks::special(s) {
+        Special::Ladder | Special::Scaffolding | Special::Climbable => true,
+        _ => {
+            // An open trapdoor above a ladder with the same facing.
+            let reg = registry();
+            if block_name(s).ends_with("_trapdoor") && reg.prop(s, "open") == Some("true") {
+                let below = state_at(v, [p[0], p[1] - 1, p[2]]);
+                blocks::special(below) == Special::Ladder && reg.prop(below, "facing") == reg.prop(s, "facing")
+            } else {
+                false
+            }
+        }
+    }
+}
+
+fn handle_on_climbable(m: &mut Mob, v: &dyn BlockView, d: [f64; 3]) -> [f64; 3] {
+    if on_climbable(m, v) {
+        m.fall_distance = 0.0;
+        let max = 0.15_f32 as f64;
+        [d[0].clamp(-max, max), d[1].max(-max), d[2].clamp(-max, max)]
+    } else {
+        d
+    }
+}
+
+// ----- travel -----
+
+/// `LivingEntity.travel`.
+pub fn travel(m: &mut Mob, cx: &mut Cx, input: [f64; 3]) {
+    if m.b.travel(m, cx, input) {
+        return;
+    }
+    let here = fluid::of(state_at(cx.view, m.block_pos()));
+    if m.in_liquid() && m.b.affected_by_fluids(m) && !m.b.stands_on_fluid(m, here) {
+        travel_in_fluid(m, cx, input);
+    } else if m.data.flag(super::types_gen::meta::ENTITY_SHARED_FLAGS, super::data::flag::FALL_FLYING) {
+        travel_fall_flying(m, cx, input);
+    } else {
+        travel_in_air(m, cx, input);
+    }
+}
+
+/// `travelFlying` (flying mobs: bats, bees, parrots, allays...).
+pub fn travel_flying(m: &mut Mob, cx: &mut Cx, input: [f64; 3], fluid_speed: f32, air_speed: f32) {
+    let drag = fluid_drag(m);
+    move_relative(m, if drag.is_some() { fluid_speed } else { air_speed }, input);
+    let v = m.vel;
+    do_move(m, cx, v);
+    m.vel = scale(m.vel, drag.unwrap_or(0.91_f32 as f64));
+}
+
+/// `EntityFluidInteraction.getDrag`: the lowest drag of the fluids the mob is in.
+pub fn fluid_drag(m: &Mob) -> Option<f64> {
+    let mut d: Option<f64> = None;
+    if m.water.height > 0.0 {
+        d = Some(0.8_f32 as f64);
+    }
+    if m.lava.height > 0.0 {
+        let l = 0.5_f32 as f64;
+        d = Some(d.map_or(l, |x| x.min(l)));
+    }
+    d
+}
+
+fn travel_in_air(m: &mut Mob, cx: &mut Cx, input: [f64; 3]) {
+    let below = pos_below(m, cx.view);
+    let bf = if m.on_ground { modified_friction(extra(state_at(cx.view, below)).friction, m.attr(attr::FRICTION_MODIFIER) as f32) } else { 1.0 };
+    let speed = if m.on_ground { if bf > 0.6 { m.speed * (0.21600002 / (bf * bf * bf)) } else { m.speed } } else { m.b.flying_speed(m) };
+    move_relative(m, speed, input);
+    m.vel = handle_on_climbable(m, cx.view, m.vel);
+    let v = m.vel;
+    do_move(m, cx, v);
+    let mut mv = m.vel;
+    if (m.h_collision || m.jumping) && (on_climbable(m, cx.view) || (m.was_in_powder_snow && can_walk_on_powder_snow(m))) {
+        mv[1] = 0.2;
+    }
+    let mut my = mv[1];
+    if let Some(lev) = m.effect(effect::LEVITATION) {
+        my += (0.05 * (lev.amplifier as f64 + 1.0) - mv[1]) * 0.2;
+    } else if cx.view.loaded(below[0], below[2]) {
+        my -= effective_gravity(m);
+    } else if m.pos[1] > cx.dim.min_y as f64 {
+        my = -0.1;
+    } else {
+        my = 0.0;
+    }
+    if m.b.discard_friction(m) {
+        m.vel = [mv[0], my, mv[2]];
+    } else {
+        let adm = m.attr(attr::AIR_DRAG_MODIFIER) as f32;
+        let drag = modified_friction(0.91, adm);
+        let f = (bf * drag) as f64;
+        let vf = if m.b.omnidirectional_air_mover(m) { drag } else { modified_friction(0.98, adm) } as f64;
+        m.vel = [mv[0] * f, my * vf, mv[2] * f];
+    }
+}
+
+fn travel_in_fluid(m: &mut Mob, cx: &mut Cx, input: [f64; 3]) {
+    let falling = m.vel[1] <= 0.0;
+    let old_y = m.pos[1];
+    let g = effective_gravity(m);
+    if m.in_water() {
+        let mut slow = if m.sprinting { 0.9 } else { m.b.water_slow_down(m) };
+        let mut speed = 0.02_f32;
+        let mut ww = m.attr(attr::WATER_MOVEMENT_EFFICIENCY) as f32;
+        if !m.on_ground {
+            ww *= 0.5;
+        }
+        if ww > 0.0 {
+            slow += (0.54600006 - slow) * ww;
+            speed += (m.speed - speed) * ww;
+        }
+        if m.has_effect(effect::DOLPHINS_GRACE) {
+            slow = 0.96;
+        }
+        move_relative(m, speed, input);
+        let v = m.vel;
+        do_move(m, cx, v);
+        let mut mv = m.vel;
+        if m.h_collision && on_climbable(m, cx.view) {
+            mv[1] = 0.2;
+        }
+        mv = [mv[0] * slow as f64, mv[1] * 0.8_f32 as f64, mv[2] * slow as f64];
+        m.vel = fluid_falling_adjusted(m, g, falling, mv);
+        jump_out_of_fluid(m, cx, old_y);
+    } else {
+        move_relative(m, 0.02, input);
+        let v = m.vel;
+        do_move(m, cx, v);
+        let lava_drag = 0.5_f32 as f64;
+        if m.lava.height > m.fluid_jump_threshold() {
+            m.vel = scale(m.vel, lava_drag);
+        } else {
+            m.vel = [m.vel[0] * lava_drag, m.vel[1] * 0.8_f32 as f64, m.vel[2] * lava_drag];
+            m.vel = fluid_falling_adjusted(m, g, falling, m.vel);
+        }
+        if g != 0.0 {
+            m.vel[1] -= g / 4.0;
+        }
+        jump_out_of_fluid(m, cx, old_y);
+    }
+}
+
+/// `getFluidFallingAdjustedMovement`.
+pub fn fluid_falling_adjusted(m: &Mob, g: f64, falling: bool, mv: [f64; 3]) -> [f64; 3] {
+    if g != 0.0 && !m.sprinting {
+        let yd = if falling && (mv[1] - 0.005).abs() >= 0.003 && (mv[1] - g / 16.0).abs() < 0.003 { -0.003 } else { mv[1] - g / 16.0 };
+        [mv[0], yd, mv[2]]
+    } else {
+        mv
+    }
+}
+
+fn jump_out_of_fluid(m: &mut Mob, cx: &mut Cx, old_y: f64) {
+    if m.jumping || m.swimming {
+        let v = m.vel;
+        if m.h_collision && is_free(cx.view, &moved(&m.bb(), [v[0], v[1] + 0.6_f32 as f64 - m.pos[1] + old_y, v[2]])) {
+            m.vel[1] = 0.3_f32 as f64;
+        }
+    }
+}
+
+fn travel_fall_flying(m: &mut Mob, cx: &mut Cx, input: [f64; 3]) {
+    if on_climbable(m, cx.view) {
+        travel_in_air(m, cx, input);
+        m.set_shared_flag(super::data::flag::FALL_FLYING, false);
+        return;
+    }
+    let last = m.vel;
+    let last_speed = hlen2(last).sqrt();
+    // updateFallFlyingMovement
+    let look = view_vector(m.pitch, m.yaw);
+    let lean = m.pitch * DEG;
+    let look_h = (look[0] * look[0] + look[2] * look[2]).sqrt();
+    let move_h = hlen2(last).sqrt();
+    let g = effective_gravity(m);
+    let lift = (lean as f64).cos().powi(2);
+    let mut mv = add(last, [0.0, g * (-1.0 + lift * 0.75), 0.0]);
+    if mv[1] < 0.0 && look_h > 0.0 {
+        let c = mv[1] * -0.1 * lift;
+        mv = add(mv, [look[0] * c / look_h, c, look[2] * c / look_h]);
+    }
+    if lean < 0.0 && look_h > 0.0 {
+        let c = move_h * -(sin(lean) as f64) * 0.04;
+        mv = add(mv, [-look[0] * c / look_h, c * 3.2, -look[2] * c / look_h]);
+    }
+    if look_h > 0.0 {
+        mv = add(mv, [(look[0] / look_h * move_h - mv[0]) * 0.1, 0.0, (look[2] / look_h * move_h - mv[2]) * 0.1]);
+    }
+    m.vel = [mv[0] * 0.99_f32 as f64, mv[1] * 0.98_f32 as f64, mv[2] * 0.99_f32 as f64];
+    let v = m.vel;
+    do_move(m, cx, v);
+    if m.h_collision {
+        let dmg = ((last_speed - hlen2(m.vel).sqrt()) * 10.0 - 3.0) as f32;
+        if dmg > 0.0 {
+            combat::hurt(m, cx, Damage::of(DamageKind::FlyIntoWall), dmg);
+        }
+    }
+}
+
+/// `Entity.calculateViewVector(xRot, yRot)`.
+pub fn view_vector(pitch: f32, yaw: f32) -> [f64; 3] {
+    let xr = pitch * DEG;
+    let yr = -yaw * DEG;
+    let (yc, ys) = (cos(yr), sin(yr));
+    let (xc, xs) = (cos(xr), sin(xr));
+    [(ys * xc) as f64, -xs as f64, (yc * xc) as f64]
+}
+
+/// `PowderSnowBlock.canEntityWalkOnPowderSnow`: leather boots or the tag.
+pub fn can_walk_on_powder_snow(m: &Mob) -> bool {
+    m.tagged("powder_snow_walkable_mobs") || m.equipment[super::slot::FEET].info().name == "leather_boots"
+}
+
+// ----- jumping -----
+
+/// `LivingEntity.jumpFromGround`.
+pub fn jump_from_ground(m: &mut Mob, cx: &Cx) {
+    let jb = m.effect(effect::JUMP_BOOST).map_or(0.0, |e| 0.1 * (e.amplifier as f32 + 1.0));
+    let power = m.attr(attr::JUMP_STRENGTH) as f32 * block_jump_factor(m, cx.view) + jb;
+    if power <= 1.0e-5 {
+        return;
+    }
+    m.vel[1] = (power as f64).max(m.vel[1]);
+    if m.sprinting {
+        let a = m.yaw * DEG;
+        m.vel[0] += -(sin(a) as f64) * 0.2;
+        m.vel[2] += cos(a) as f64 * 0.2;
+    }
+    m.mark_moved();
+}
+
+// ----- fluids -----
+
+/// `FluidState.getHeight`: a full block when the same fluid is above.
+pub fn fluid_height(v: &dyn BlockView, f: Fluid, x: i32, y: i32, z: i32) -> f32 {
+    if f.is_empty() {
+        return 0.0;
+    }
+    if fluid::of(v.block(x, y + 1, z)).kind == f.kind { 1.0 } else { f.own_height() }
+}
+
+/// Whether a block face is sturdy enough to bend a falling fluid's current
+/// (`isFaceSturdy` approximated by a collision box covering the face).
+fn face_sturdy(state: u16, dir: (i32, i32)) -> bool {
+    let reg = registry();
+    reg.shapes[reg.info(state).shape as usize].iter().any(|b| {
+        let full_y = b[1] <= 0.0 && b[4] >= 1.0;
+        match dir {
+            // Faces seen from the fluid: the neighbour's face towards it.
+            (0, -1) => full_y && b[0] <= 0.0 && b[3] >= 1.0 && b[5] >= 1.0,
+            (0, 1) => full_y && b[0] <= 0.0 && b[3] >= 1.0 && b[2] <= 0.0,
+            (1, 0) => full_y && b[2] <= 0.0 && b[5] >= 1.0 && b[0] <= 0.0,
+            _ => full_y && b[2] <= 0.0 && b[5] >= 1.0 && b[3] >= 1.0,
+        }
+    })
+}
+
+/// `FlowingFluid.getFlow`: which way a fluid block pushes (unit vector, or zero).
+pub fn flow(v: &dyn BlockView, f: Fluid, x: i32, y: i32, z: i32) -> [f64; 3] {
+    // Direction.Plane.HORIZONTAL: north, east, south, west.
+    const DIRS: [(i32, i32); 4] = [(0, -1), (1, 0), (0, 1), (-1, 0)];
+    let same = |n: Fluid| n.is_empty() || n.kind == f.kind;
+    let own = f.own_height();
+    let (mut fx, mut fz) = (0.0f64, 0.0f64);
+    for (dx, dz) in DIRS {
+        let ns = v.block(x + dx, y, z + dz);
+        let n = fluid::of(ns);
+        if !same(n) {
+            continue;
+        }
+        let mut nh = n.own_height();
+        let mut dist = 0.0f32;
+        if nh == 0.0 {
+            if !tag_has("blocks_fluid_flow", ns) {
+                let b = fluid::of(v.block(x + dx, y - 1, z + dz));
+                if same(b) {
+                    nh = b.own_height();
+                    if nh > 0.0 {
+                        dist = own - (nh - 0.8888889);
+                    }
+                }
+            }
+        } else if nh > 0.0 {
+            dist = own - nh;
+        }
+        if dist != 0.0 {
+            fx += dx as f64 * dist as f64;
+            fz += dz as f64 * dist as f64;
+        }
+    }
+    let mut fl = [fx, 0.0, fz];
+    if f.falling {
+        for (dx, dz) in DIRS {
+            let solid = |yy: i32| {
+                let s = v.block(x + dx, yy, z + dz);
+                let sf = fluid::of(s);
+                if sf.kind == f.kind {
+                    false
+                } else if registry().block_of(s).name.ends_with("ice") && extra(s).class == "IceBlock" {
+                    false
+                } else {
+                    face_sturdy(s, (dx, dz))
+                }
+            };
+            if solid(y) || solid(y + 1) {
+                fl = add(normalize(fl), [0.0, -6.0, 0.0]);
+                break;
+            }
+        }
+    }
+    normalize(fl)
+}
+
+/// `EntityFluidInteraction.update` plus `applyCurrentsTo` and entering splashes.
+fn update_fluids(m: &mut Mob, cx: &mut Cx, first_tick: bool) {
+    let reset = |c: &mut FluidContact| {
+        c.was_in = c.height > 0.0 || c.eyes;
+        c.height = 0.0;
+        c.eyes = false;
+        c.touched = false;
+        c.pos = None;
+    };
+    reset(&mut m.water);
+    reset(&mut m.lava);
+    let bb = deflate(&m.bb(), 0.001);
+    let (x0, y0, z0) = (bb.min[0].floor() as i32, bb.min[1].floor() as i32, bb.min[2].floor() as i32);
+    let (x1, y1, z1) = (bb.max[0].ceil() as i32 - 1, bb.max[1].ceil() as i32 - 1, bb.max[2].ceil() as i32 - 1);
+    if !cx.view.loaded(x0 - 1, z0 - 1) || !cx.view.loaded(x1 + 1, z1 + 1) {
+        return;
+    }
+    let pushed = m.b.pushed_by_fluid(m);
+    let entity_y = m.pos[1];
+    let (ex, ez) = (m.pos[0].floor() as i32, m.pos[2].floor() as i32);
+    let eye_y = m.pos[1] + m.eye_height();
+    // (height, flow sum, count) per fluid for currents.
+    let mut cur = [(0.0f64, [0.0f64; 3], 0u32); 2];
+    for x in x0..=x1 {
+        for y in y0..=y1 {
+            for z in z0..=z1 {
+                let f = fluid::of(cx.view.block(x, y, z));
+                if f.is_empty() {
+                    continue;
+                }
+                let bottom = y as f64;
+                let top = bottom + fluid_height(cx.view, f, x, y, z) as f64;
+                if top < bb.min[1] {
+                    continue;
+                }
+                let (c, ci) = if f.is_water() { (&mut m.water, 0) } else { (&mut m.lava, 1) };
+                c.pos = Some([x, y, z]);
+                if x == ex && z == ez && eye_y >= bottom && eye_y <= top {
+                    c.eyes = true;
+                }
+                c.height = c.height.max(top - entity_y);
+                if pushed {
+                    let mut fl = flow(cx.view, f, x, y, z);
+                    let acc = &mut cur[ci];
+                    acc.0 = acc.0.max(c.height);
+                    if acc.0 < 0.4 {
+                        fl = scale(fl, acc.0);
+                    }
+                    acc.1 = add(acc.1, fl);
+                    acc.2 += 1;
+                }
+            }
+        }
+    }
+    if !first_tick && !m.water.was_in && m.water.height > 0.0 {
+        water_splash(m, cx);
+    }
+    if pushed {
+        let mut impulse = [0.0; 3];
+        for (i, acc) in cur.iter().enumerate() {
+            if acc.2 != 0 && len2(acc.1) >= 1.0e-5_f32 as f64 {
+                let s = if i == 0 {
+                    0.014
+                } else if cx.dim.ultrawarm {
+                    0.007
+                } else {
+                    0.0023333333333333335
+                };
+                impulse = add(impulse, scale(normalize(acc.1), s));
+            }
+        }
+        if len2(impulse) > 0.0 {
+            let old = m.vel;
+            let il = len2(impulse).sqrt();
+            let (nx, nz) = (old[0] + impulse[0], old[2] + impulse[2]);
+            if nx * nx + nz * nz < 9.0e-6 && il > 1.0e-5_f32 as f64 && il < 0.0045000000000000005 {
+                impulse = scale(normalize(impulse), 0.0045000000000000005);
+            }
+            m.vel = add(m.vel, impulse);
+        }
+    }
+}
+
+fn water_splash(m: &mut Mob, cx: &mut Cx) {
+    let v = m.vel;
+    let speed = (((v[0] * v[0] * 0.2_f32 as f64 + v[1] * v[1] + v[2] * v[2] * 0.2_f32 as f64).sqrt() as f32) * 0.2).min(1.0);
+    let pitch = 1.0 + (m.rng.float() - m.rng.float()) * 0.4;
+    let (java, bedrock) = if speed < 0.25 { m.b.splash_sound(m) } else { m.b.splash_sound_fast(m) };
+    combat::mob_sound(m, cx, java, bedrock, speed, pitch);
+}
+
+/// `updateSwimming`.
+fn update_swimming(m: &mut Mob, cx: &Cx) {
+    let swim = if m.swimming { m.sprinting && m.in_water() } else { m.sprinting && m.water.eyes && fluid::of(state_at(cx.view, m.block_pos())).is_water() };
+    if swim != m.swimming {
+        m.swimming = swim;
+        m.set_shared_flag(super::data::flag::SWIMMING, swim);
+    }
+}
+
+/// `Entity.isInRain`: rain falls where the mob stands (or at its head).
+pub fn in_rain(m: &Mob, cx: &Cx) -> bool {
+    if !cx.raining {
+        return false;
+    }
+    let p = m.block_pos();
+    let rains = |y: i32| cx.view.height(view::HM_MOTION_BLOCKING, p[0], p[2]) <= y && cx.precipitation(p[0], y, p[2]) == super::Precipitation::Rain;
+    rains(p[1]) || rains((m.pos[1] + m.height()).floor() as i32)
+}
+
+pub fn in_water_or_rain(m: &Mob, cx: &Cx) -> bool {
+    m.in_water() || in_rain(m, cx)
+}
+
+// ----- block effects -----
+
+/// What touching blocks does this tick, applied in vanilla's `InsideBlockEffectType` order:
+/// freeze, clear freeze, fire ignite, lava ignite, extinguish.
+#[derive(Default)]
+struct Inside {
+    on: [bool; 5],
+    after: Vec<(usize, After)>,
+    before: Vec<(usize, After)>,
+}
+
+const FREEZE: usize = 0;
+const CLEAR_FREEZE: usize = 1;
+const FIRE_IGNITE: usize = 2;
+const LAVA_IGNITE: usize = 3;
+const EXTINGUISH: usize = 4;
+
+enum After {
+    Hurt(DamageKind, f32),
+    LavaHurt,
+    /// Burning mobs melt powder snow (when griefing is on).
+    MeltPowderSnow([i32; 3]),
+    /// Burning mobs put out by a water cauldron lower its level.
+    Cauldron([i32; 3]),
+}
+
+impl Inside {
+    fn apply(self, m: &mut Mob, cx: &mut Cx) {
+        let run = |m: &mut Mob, cx: &mut Cx, a: &After| match *a {
+            After::Hurt(kind, amount) => {
+                combat::hurt(m, cx, Damage::of(kind), amount);
+            }
+            After::LavaHurt => {
+                if !m.t.has(super::MobType::FIRE_IMMUNE) && combat::hurt(m, cx, Damage::of(DamageKind::Lava), 4.0) && !m.silent {
+                    let p = 2.0 + m.rng.float() * 0.4;
+                    combat::mob_sound(m, cx, "entity.generic.burn", "fizz", 0.4, p);
+                }
+            }
+            After::MeltPowderSnow(p) => {
+                if m.on_fire() && cx.mob_griefing {
+                    cx.push(super::Action::DestroyBlock { pos: p, drop: false, by: m.id });
+                }
+            }
+            After::Cauldron(p) => {
+                if m.on_fire() {
+                    cx.push(super::Action::LowerCauldron { pos: p });
+                }
+            }
+        };
+        for t in 0..5 {
+            for (tt, a) in &self.before {
+                if *tt == t && m.alive() {
+                    run(m, cx, a);
+                }
+            }
+            if self.on[t] && m.alive() {
+                match t {
+                    FREEZE => {
+                        m.in_powder_snow = true;
+                        freeze_for(m, 1);
+                    }
+                    CLEAR_FREEZE => set_frozen(m, 0),
+                    FIRE_IGNITE => {
+                        if !m.t.has(super::MobType::FIRE_IMMUNE) {
+                            if m.fire_ticks < 0 {
+                                m.fire_ticks += 1;
+                            }
+                            if m.fire_ticks >= 0 {
+                                ignite_for_ticks(m, 160);
+                            }
+                        }
+                    }
+                    LAVA_IGNITE => {
+                        if !m.t.has(super::MobType::FIRE_IMMUNE) {
+                            ignite_for_ticks(m, 300);
+                        }
+                    }
+                    _ => m.fire_ticks = m.fire_ticks.min(0),
+                }
+            }
+            for (tt, a) in &self.after {
+                if *tt == t && m.alive() {
+                    run(m, cx, a);
+                }
+            }
+        }
+    }
+}
+
+/// `Entity.igniteForTicks`.
+pub fn ignite_for_ticks(m: &mut Mob, ticks: i32) {
+    if m.fire_ticks < ticks {
+        m.fire_ticks = ticks;
+    }
+    set_frozen(m, 0);
+}
+
+/// `Entity.canFreeze` (living: no freeze-immune armour).
+pub fn can_freeze(m: &Mob) -> bool {
+    if m.tagged("immune_to_freezing") || m.on_fire() {
+        return false;
+    }
+    let tags = crate::data::items::tags();
+    let Some(t) = tags.item("freeze_immune_wearables") else {
+        return true;
+    };
+    ![super::slot::FEET, super::slot::LEGS, super::slot::CHEST, super::slot::HEAD].iter().any(|&s| !m.equipment[s].is_empty() && t.contains(m.equipment[s].id))
+}
+
+pub const TICKS_TO_FREEZE: i32 = 140;
+
+fn set_frozen(m: &mut Mob, t: i32) {
+    m.frozen_ticks = t;
+    m.data.set_int(super::types_gen::meta::ENTITY_TICKS_FROZEN, t);
+}
+
+fn freeze_for(m: &mut Mob, t: i32) {
+    if can_freeze(m) {
+        set_frozen(m, TICKS_TO_FREEZE.min(m.frozen_ticks + t));
+    }
+}
+
+/// `Entity.makeStuckInBlock`.
+fn stuck_in(m: &mut Mob, mult: [f64; 3]) {
+    m.fall_distance = 0.0;
+    m.stuck = mult;
+}
+
+/// Whether a swept box (from `bb` along `d`) meets `o` (vanilla `AABB.collidedAlongVector`).
+fn swept_hits(bb: &Aabb, d: [f64; 3], o: &Aabb) -> bool {
+    let grown = Aabb {
+        min: [o.min[0] - (bb.max[0] - bb.min[0]) / 2.0, o.min[1] - (bb.max[1] - bb.min[1]) / 2.0, o.min[2] - (bb.max[2] - bb.min[2]) / 2.0],
+        max: [o.max[0] + (bb.max[0] - bb.min[0]) / 2.0, o.max[1] + (bb.max[1] - bb.min[1]) / 2.0, o.max[2] + (bb.max[2] - bb.min[2]) / 2.0],
+    };
+    let c = [(bb.min[0] + bb.max[0]) / 2.0, (bb.min[1] + bb.max[1]) / 2.0, (bb.min[2] + bb.max[2]) / 2.0];
+    if (0..3).all(|a| c[a] > grown.min[a] && c[a] < grown.max[a]) {
+        return true;
+    }
+    segment_hits(c, add(c, d), &grown)
+}
+
+/// Whether the segment from `a` to `b` passes through a box (slab test).
+fn segment_hits(a: [f64; 3], b: [f64; 3], o: &Aabb) -> bool {
+    let (mut t0, mut t1) = (0.0f64, 1.0f64);
+    for i in 0..3 {
+        let d = b[i] - a[i];
+        if d.abs() < 1e-12 {
+            if a[i] < o.min[i] || a[i] > o.max[i] {
+                return false;
+            }
+        } else {
+            let (mut lo, mut hi) = ((o.min[i] - a[i]) / d, (o.max[i] - a[i]) / d);
+            if lo > hi {
+                std::mem::swap(&mut lo, &mut hi);
+            }
+            t0 = t0.max(lo);
+            t1 = t1.min(hi);
+            if t0 > t1 {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// The box of an inside-effect shape for blocks that do not use the full block.
+fn inside_shape(state: u16, sp: Special) -> Option<[f64; 6]> {
+    match sp {
+        // Lava cauldron interior; water cauldrons up to their content.
+        Special::LavaCauldron => Some([2.0 / 16.0, 4.0 / 16.0, 2.0 / 16.0, 14.0 / 16.0, 15.0 / 16.0, 14.0 / 16.0]),
+        Special::WaterCauldron => {
+            let level = registry().prop(state, "level").and_then(|v| v.parse::<f64>().ok()).unwrap_or(1.0);
+            Some([2.0 / 16.0, 4.0 / 16.0, 2.0 / 16.0, 14.0 / 16.0, (6.0 + level * 3.0) / 16.0, 14.0 / 16.0])
+        }
+        Special::EndPortal => Some([0.0, 6.0 / 16.0, 0.0, 1.0, 12.0 / 16.0, 1.0]),
+        _ => None,
+    }
+}
+
+/// `Entity.checkInsideBlocks` and `applyEffectsFromBlocks`.
+pub fn block_effects(m: &mut Mob, cx: &mut Cx) {
+    if m.removed || m.no_physics {
+        return;
+    }
+    let mut moves = std::mem::take(&mut m.moves);
+    if moves.is_empty() {
+        moves.push((m.old_pos, m.pos));
+    } else {
+        let last = moves.last().unwrap().1;
+        if len2([last[0] - m.pos[0], last[1] - m.pos[1], last[2] - m.pos[2]]) > 9.9999994e-11_f32 as f64 {
+            moves.push((last, m.pos));
+        }
+    }
+    let ep = on_pos_legacy(m, cx.view);
+    let es = state_at(cx.view, ep);
+    if m.on_ground {
+        step_on(m, cx, ep, es);
+    }
+    let was_on_fire = m.on_fire();
+    let was_freezing = m.frozen_ticks > 0;
+    let prev_fire = m.fire_ticks;
+    let mut inside = Inside::default();
+    let mut visited: Vec<[i32; 3]> = Vec::new();
+    let (w, h) = (m.width(), m.height());
+    for &(from, to) in &moves {
+        let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+        let at_to = deflate(&Aabb::at(to, w, h), 1.0e-5_f32 as f64);
+        let at_from = Aabb::at(from, w, h);
+        let area = expand_towards(&deflate(&at_from, 1.0e-5_f32 as f64), d);
+        let moved_far = len2(d) > 0.9999900000002526f64.powi(2);
+        let (x0, x1) = (area.min[0].floor() as i32, area.max[0].floor() as i32);
+        let (y0, y1) = (area.min[1].floor() as i32, area.max[1].floor() as i32);
+        let (z0, z1) = (area.min[2].floor() as i32, area.max[2].floor() as i32);
+        for x in x0..=x1 {
+            for y in y0..=y1 {
+                for z in z0..=z1 {
+                    let p = [x, y, z];
+                    let cell = Aabb { min: [x as f64, y as f64, z as f64], max: [x as f64 + 1.0, y as f64 + 1.0, z as f64 + 1.0] };
+                    if len2(d) >= (1.0e-5f64).powi(2) && !swept_hits(&deflate(&at_from, 1.0e-5_f32 as f64), d, &cell) && !cell.intersects(&at_to) {
+                        continue;
+                    }
+                    let s = cx.view.block(x, y, z);
+                    if registry().info(s).has(bflag::AIR) {
+                        continue;
+                    }
+                    let sp = blocks::special(s);
+                    let in_block = match inside_shape(s, sp) {
+                        None => true,
+                        Some(b) => {
+                            let o = Aabb { min: [x as f64 + b[0], y as f64 + b[1], z as f64 + b[2]], max: [x as f64 + b[3], y as f64 + b[4], z as f64 + b[5]] };
+                            swept_hits(&at_from, d, &o)
+                        }
+                    };
+                    let f = fluid::of(s);
+                    let in_fluid = !f.is_empty() && {
+                        let top = fluid_height(cx.view, f, x, y, z) as f64;
+                        let o = Aabb { min: [x as f64, y as f64, z as f64], max: [x as f64 + 1.0, y as f64 + top, z as f64 + 1.0] };
+                        swept_hits(&at_from, d, &o)
+                    };
+                    if !(in_block || in_fluid) || visited.contains(&p) {
+                        continue;
+                    }
+                    visited.push(p);
+                    if in_block {
+                        let precise = moved_far || at_to.intersects(&cell);
+                        entity_inside(m, cx, &mut inside, p, s, sp, precise);
+                        // Falling through ladders, vines, cobwebs and berry bushes resets falls.
+                        if (blocks::climbable(s) || matches!(sp, Special::SweetBerryBush | Special::Cobweb)) && segment_hits(from, to, &cell) {
+                            m.fall_distance = 0.0;
+                        }
+                    }
+                    if in_fluid {
+                        if f.is_water() {
+                            m.water.touched = true;
+                            inside.on[EXTINGUISH] = true;
+                        } else {
+                            m.lava.touched = true;
+                            inside.on[CLEAR_FREEZE] = true;
+                            inside.on[LAVA_IGNITE] = true;
+                            inside.after.push((LAVA_IGNITE, After::LavaHurt));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    inside.apply(m, cx);
+    // updateFallDistanceAndCheckFallDamage
+    let dy: f64 = moves.iter().map(|(f, t)| t[1] - f[1]).sum();
+    if dy < 0.0 {
+        m.fall_distance -= dy;
+    }
+    m.fall_distance *= fall_distance_multiplier(m);
+    check_fall_damage(m, cx, es, ep);
+    if in_rain(m, cx) {
+        m.fire_ticks = m.fire_ticks.min(0);
+    }
+    if (was_on_fire && !m.on_fire()) || (was_freezing && m.frozen_ticks <= 0) {
+        extinguish_sound(m, cx);
+    }
+    let ignited = m.fire_ticks > prev_fire;
+    if !m.on_fire() && !ignited {
+        m.fire_ticks = 0;
+    }
+    moves.clear();
+    m.moves = moves;
+}
+
+fn extinguish_sound(m: &mut Mob, cx: &mut Cx) {
+    if m.extinguish_cooldown <= 0 {
+        m.extinguish_cooldown = 20;
+        if !m.silent {
+            let p = 1.6 + (m.rng.float() - m.rng.float()) * 0.4;
+            combat::mob_sound(m, cx, "entity.generic.extinguish_fire", "extinguish.fire", 0.7, p);
+        }
+    }
+}
+
+/// `EntityFluidInteraction.getFallDistanceMultiplier`.
+fn fall_distance_multiplier(m: &Mob) -> f64 {
+    if m.water.touched {
+        return 0.0;
+    }
+    let mut f = 1.0f64;
+    if m.water.height > 0.0 {
+        f = 0.0;
+    }
+    if m.lava.height > 0.0 {
+        f = f.min(0.5);
+    }
+    f
+}
+
+/// Vanilla `Block.entityInside` for the blocks that do something.
+fn entity_inside(m: &mut Mob, cx: &mut Cx, inside: &mut Inside, p: [i32; 3], s: u16, sp: Special, precise: bool) {
+    match sp {
+        Special::Cobweb => {
+            let mult = if m.has_effect(effect::WEAVING) { [0.5, 0.25, 0.5] } else { [0.25, 0.05_f32 as f64, 0.25] };
+            stuck_in(m, mult);
+        }
+        Special::SweetBerryBush => {
+            use super::types_gen::id;
+            if m.ty != id::FOX && m.ty != id::BEE {
+                stuck_in(m, [0.8_f32 as f64, 0.75, 0.8_f32 as f64]);
+                if registry().prop(s, "age") != Some("0") {
+                    let d = [m.old_pos[0] - m.pos[0], m.old_pos[2] - m.pos[2]];
+                    if d[0] * d[0] + d[1] * d[1] > 0.0 && (d[0].abs() >= 0.003_f32 as f64 || d[1].abs() >= 0.003_f32 as f64) {
+                        combat::hurt(m, cx, Damage::of(DamageKind::SweetBerryBush), 1.0);
+                    }
+                }
+            }
+        }
+        Special::PowderSnow => {
+            if block_name(state_at(cx.view, m.block_pos())) == "powder_snow" {
+                stuck_in(m, [0.9_f32 as f64, 1.5, 0.9_f32 as f64]);
+            }
+            inside.before.push((EXTINGUISH, After::MeltPowderSnow(p)));
+            inside.on[FREEZE] = true;
+            inside.on[EXTINGUISH] = true;
+        }
+        Special::Fire | Special::SoulFire => {
+            inside.on[CLEAR_FREEZE] = true;
+            inside.on[FIRE_IGNITE] = true;
+            inside.after.push((FIRE_IGNITE, After::Hurt(DamageKind::InFire, if sp == Special::SoulFire { 2.0 } else { 1.0 })));
+        }
+        Special::Campfire | Special::SoulCampfire => {
+            if registry().prop(s, "lit") == Some("true") {
+                combat::hurt(m, cx, Damage::of(DamageKind::Campfire), if sp == Special::SoulCampfire { 2.0 } else { 1.0 });
+            }
+        }
+        Special::Cactus => {
+            combat::hurt(m, cx, Damage::of(DamageKind::Cactus), 1.0);
+        }
+        Special::WitherRose => {
+            if cx.difficulty != super::Difficulty::Peaceful && !combat::invulnerable_to(m, cx, DamageKind::Wither) {
+                combat::add_effect(m, cx, crate::game::effect::Effect::new(effect::WITHER, 40, 0), None);
+            }
+        }
+        Special::Honey => {
+            if honey_sliding(m, p) {
+                honey_slide(m);
+            }
+        }
+        Special::BubbleColumn => {
+            if precise {
+                let above = state_at(cx.view, [p[0], p[1] + 1, p[2]]);
+                let down = registry().prop(s, "drag") == Some("true");
+                let nothing_above = registry().shapes[registry().info(above).shape as usize].is_empty() && fluid::of(above).is_empty();
+                let v = &mut m.vel;
+                if nothing_above {
+                    v[1] = if down { (-0.9f64).max(v[1] - 0.03) } else { (1.8f64).min(v[1] + 0.1) };
+                } else {
+                    v[1] = if down { (-0.3f64).max(v[1] - 0.03) } else { (0.7f64).min(v[1] + 0.06) };
+                    m.fall_distance = 0.0;
+                }
+            }
+        }
+        Special::LavaCauldron => {
+            inside.on[CLEAR_FREEZE] = true;
+            inside.on[LAVA_IGNITE] = true;
+            inside.after.push((LAVA_IGNITE, After::LavaHurt));
+        }
+        Special::WaterCauldron => {
+            inside.before.push((EXTINGUISH, After::Cauldron(p)));
+            inside.on[EXTINGUISH] = true;
+        }
+        Special::EndPortal | Special::NetherPortal => cx.push(super::Action::Portal { id: m.id, pos: p, end: sp == Special::EndPortal }),
+        _ => {
+            // Pressure plates, tripwires, big dripleaves, crops trampled by ravagers...
+            if blocks::touch_sensitive(s) {
+                cx.push(super::Action::Touch { pos: p, by: m.id });
+            }
+        }
+    }
+}
+
+/// `HoneyBlock.isSlidingDown`.
+fn honey_sliding(m: &Mob, p: [i32; 3]) -> bool {
+    if m.on_ground {
+        return false;
+    }
+    if m.pos[1] > p[1] as f64 + 0.9375 - 1.0e-7 {
+        return false;
+    }
+    if m.vel[1] >= -0.08 {
+        return false;
+    }
+    let dx = (p[0] as f64 + 0.5 - m.pos[0]).abs();
+    let dz = (p[2] as f64 + 0.5 - m.pos[2]).abs();
+    let r = 0.4375 + m.width() / 2.0;
+    dx + 1.0e-7 > r || dz + 1.0e-7 > r
+}
+
+/// `HoneyBlock.doSlideMovement`.
+fn honey_slide(m: &mut Mob) {
+    let v = m.vel;
+    if v[1] < -0.13 {
+        let f = -0.05 / v[1];
+        m.vel = [v[0] * f, -0.05, v[2] * f];
+    } else {
+        m.vel = [v[0], -0.05, v[2]];
+    }
+    m.fall_distance = 0.0;
+}
+
+/// `Block.stepOn`.
+fn step_on(m: &mut Mob, cx: &mut Cx, p: [i32; 3], s: u16) {
+    match blocks::special(s) {
+        Special::Magma => {
+            if !m.crouching && !combat::frost_walker(m) {
+                combat::hurt(m, cx, Damage::of(DamageKind::HotFloor), 1.0);
+            }
+        }
+        Special::Slime => {
+            let ay = m.vel[1].abs();
+            if ay < 0.1 && !m.crouching {
+                let f = 0.4 + ay * 0.2;
+                m.vel[0] *= f;
+                m.vel[2] *= f;
+            }
+        }
+        Special::TurtleEgg => {
+            if m.rng.int(100) == 0 {
+                cx.push(super::Action::Trample { pos: p, by: m.id, fall: 0.0 });
+            }
+        }
+        _ => {
+            if block_name(s) == "redstone_ore" || block_name(s) == "deepslate_redstone_ore" {
+                cx.push(super::Action::Touch { pos: p, by: m.id });
+            }
+        }
+    }
+}
+
+/// `checkFallDamage` and `Block.fallOn`.
+fn check_fall_damage(m: &mut Mob, cx: &mut Cx, s: u16, p: [i32; 3]) {
+    if !m.on_ground {
+        return;
+    }
+    if m.fall_distance > 0.0 {
+        let fd = m.fall_distance;
+        match blocks::special(s) {
+            Special::Slime => {
+                if !m.crouching {
+                    cause_fall_damage(m, cx, fd, 0.0);
+                }
+            }
+            Special::Hay => {
+                cause_fall_damage(m, cx, fd, 0.2);
+            }
+            Special::Honey => {
+                combat::mob_sound(m, cx, "block.honey_block.slide", "", 1.0, 1.0);
+                cause_fall_damage(m, cx, fd, 0.2);
+            }
+            Special::Bed => {
+                cause_fall_damage(m, cx, fd * 0.5, 1.0);
+            }
+            Special::PointedDripstone => {
+                let tip_up = registry().prop(s, "vertical_direction") == Some("up") && registry().prop(s, "thickness") == Some("tip");
+                if tip_up {
+                    cause_fall_damage_kind(m, cx, fd + 2.5, 2.0, DamageKind::Stalagmite);
+                } else {
+                    cause_fall_damage(m, cx, fd, 1.0);
+                }
+            }
+            Special::Farmland => {
+                // FarmlandBlock.fallOn: trample with chance fall - 0.5.
+                if m.rng.float() < (fd as f32 - 0.5) && m.width() * m.width() * m.height() > 0.512 && cx.mob_griefing {
+                    cx.push(super::Action::Trample { pos: p, by: m.id, fall: fd as f32 });
+                }
+                cause_fall_damage(m, cx, fd, 1.0);
+            }
+            Special::TurtleEgg => {
+                if m.rng.int(3) == 0 {
+                    cx.push(super::Action::Trample { pos: p, by: m.id, fall: fd as f32 });
+                }
+                cause_fall_damage(m, cx, fd, 1.0);
+            }
+            Special::PowderSnow => {
+                if fd >= 4.0 {
+                    let (j, b) = if fd < 7.0 { m.b.fall_sound_small(m) } else { m.b.fall_sound_big(m) };
+                    combat::mob_sound(m, cx, j, b, 1.0, 1.0);
+                }
+            }
+            _ => cause_fall_damage(m, cx, fd, 1.0),
+        }
+    }
+    m.fall_distance = 0.0;
+}
+
+fn cause_fall_damage(m: &mut Mob, cx: &mut Cx, fd: f64, modifier: f32) {
+    cause_fall_damage_kind(m, cx, fd, modifier, DamageKind::Fall);
+}
+
+/// `LivingEntity.causeFallDamage` (`calculateFallDamage`).
+fn cause_fall_damage_kind(m: &mut Mob, cx: &mut Cx, fd: f64, modifier: f32, kind: DamageKind) {
+    if !m.b.causes_fall_damage(m) {
+        return;
+    }
+    let safe = m.attr(attr::SAFE_FALL_DISTANCE);
+    let mul = m.attr(attr::FALL_DAMAGE_MULTIPLIER);
+    let dmg = ((fd + 1.0e-6 - safe) * modifier as f64 * mul).floor() as i32;
+    if dmg > 0 {
+        let (j, b) = if dmg > 4 { m.b.fall_sound_big(m) } else { m.b.fall_sound_small(m) };
+        combat::mob_sound(m, cx, j, b, 1.0, 1.0);
+        combat::hurt(m, cx, Damage::of(kind), dmg as f32);
+    }
+}
+
+// ----- the tick -----
+
+/// `Entity.baseTick` and `LivingEntity.baseTick` (without effects and death, which
+/// `combat` ticks).
+pub fn base_tick(m: &mut Mob, cx: &mut Cx) {
+    let first = m.age <= 1;
+    if m.swing_time > 0 {
+        m.swing_time -= 1;
+    }
+    m.extinguish_cooldown -= 1;
+    m.was_in_powder_snow = m.in_powder_snow;
+    m.in_powder_snow = false;
+    update_fluids(m, cx, first);
+    update_swimming(m, cx);
+    if m.fire_ticks > 0 {
+        if m.t.has(super::MobType::FIRE_IMMUNE) {
+            m.fire_ticks = m.fire_ticks.min(0);
+        } else {
+            if m.fire_ticks % 20 == 0 && !m.in_lava() {
+                combat::hurt(m, cx, Damage::of(DamageKind::OnFire), 1.0);
+            }
+            m.fire_ticks -= 1;
+        }
+    }
+    if m.pos[1] < (cx.dim.min_y - 64) as f64 {
+        combat::hurt(m, cx, Damage::of(DamageKind::Void), 4.0);
+    }
+    let fire = m.fire_ticks > 0;
+    m.set_shared_flag(super::data::flag::ON_FIRE, fire);
+    if !m.t.has(super::MobType::LIVING) {
+        return;
+    }
+    if m.alive() {
+        if in_wall(m, cx.view) {
+            combat::hurt(m, cx, Damage::of(DamageKind::InWall), 1.0);
+        }
+        let eye = m.eye();
+        let eye_block = state_at(cx.view, [eye[0].floor() as i32, eye[1].floor() as i32, eye[2].floor() as i32]);
+        let max_air = m.b.max_air(m);
+        if m.water.eyes && block_name(eye_block) != "bubble_column" {
+            let can_drown = !m.b.can_breathe_underwater(m) && !m.has_effect(effect::WATER_BREATHING) && !m.has_effect(effect::CONDUIT_POWER);
+            if can_drown {
+                let resp = m.attr(attr::OXYGEN_BONUS) as i32;
+                if !(resp > 0 && m.rng.double() >= 1.0 / (resp as f64 + 1.0)) {
+                    set_air(m, m.air - 1);
+                }
+                if m.air <= -20 {
+                    set_air(m, 0);
+                    cx.push(super::Action::EntityEvent { id: m.id, event: 67 });
+                    combat::hurt(m, cx, Damage::of(DamageKind::Drown), 2.0);
+                }
+            } else if m.air < max_air && (m.has_effect(effect::WATER_BREATHING) || m.has_effect(effect::CONDUIT_POWER)) {
+                set_air(m, (m.air + 4).min(max_air));
+            }
+        } else if m.air < max_air {
+            set_air(m, (m.air + 4).min(max_air));
+        }
+    }
+    if m.hurt_time > 0 {
+        m.hurt_time -= 1;
+    }
+    if m.invulnerable_time > 0 {
+        m.invulnerable_time -= 1;
+    }
+}
+
+pub fn set_air(m: &mut Mob, air: i32) {
+    m.air = air;
+    m.data.set_int(super::types_gen::meta::ENTITY_AIR_SUPPLY, air);
+}
+
+/// `LivingEntity.isInWall`: the eyes are inside a suffocating block.
+pub fn in_wall(m: &Mob, v: &dyn BlockView) -> bool {
+    if m.no_physics {
+        return false;
+    }
+    let w = m.width() * 0.8;
+    let e = m.eye();
+    let eb = Aabb { min: [e[0] - w / 2.0, e[1] - 5.0e-7, e[2] - w / 2.0], max: [e[0] + w / 2.0, e[1] + 5.0e-7, e[2] + w / 2.0] };
+    let reg = registry();
+    for x in eb.min[0].floor() as i32..=eb.max[0].floor() as i32 {
+        for y in eb.min[1].floor() as i32..=eb.max[1].floor() as i32 {
+            for z in eb.min[2].floor() as i32..=eb.max[2].floor() as i32 {
+                let s = v.block(x, y, z);
+                let info = reg.info(s);
+                if info.has(bflag::AIR) || !info.has(bflag::CONDUCTOR) {
+                    continue;
+                }
+                let hit = reg.shapes[info.shape as usize].iter().any(|b| {
+                    let o = Aabb {
+                        min: [x as f64 + b[0] as f64, y as f64 + b[1] as f64, z as f64 + b[2] as f64],
+                        max: [x as f64 + b[3] as f64, y as f64 + b[4] as f64, z as f64 + b[5] as f64],
+                    };
+                    o.intersects(&eb)
+                });
+                if hit {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// `LivingEntity.aiStep` (`serverAiStep` passed in as `ai`, since only `Mob` has goals).
+pub fn ai_step(m: &mut Mob, cx: &mut Cx, ai: impl FnOnce(&mut Mob, &mut Cx)) {
+    if m.no_jump_delay > 0 {
+        m.no_jump_delay -= 1;
+    }
+    let v = m.vel;
+    m.vel = [if v[0].abs() < 0.003 { 0.0 } else { v[0] }, if v[1].abs() < 0.003 { 0.0 } else { v[1] }, if v[2].abs() < 0.003 { 0.0 } else { v[2] }];
+    m.xxa *= 0.98;
+    m.zza *= 0.98;
+    if m.health <= 0.0 || m.dead || m.b.immobile(m) {
+        m.jumping = false;
+        m.xxa = 0.0;
+        m.zza = 0.0;
+    } else if !m.no_ai {
+        ai(m, cx);
+    }
+    if m.jumping && m.b.affected_by_fluids(m) {
+        let threshold = if m.on_ground { m.fluid_jump_threshold() } else { 0.0 };
+        let in_water = m.water.height > threshold;
+        let in_lava = m.lava.height > threshold;
+        if in_water || in_lava {
+            m.b.jump_in_liquid(m, in_lava && !in_water);
+        } else if m.on_ground && m.no_jump_delay == 0 {
+            jump_from_ground(m, cx);
+            m.no_jump_delay = 10;
+        }
+    } else {
+        m.no_jump_delay = 0;
+    }
+    let input = [m.xxa as f64, m.yya as f64, m.zza as f64];
+    if m.has_effect(effect::SLOW_FALLING) || m.has_effect(effect::LEVITATION) {
+        m.fall_distance = 0.0;
+    }
+    if !m.no_ai || m.b.moves_without_ai(m) {
+        travel(m, cx, input);
+    } else {
+        // Mobs without AI still fall and get pushed (vanilla moves them through travel too).
+        travel(m, cx, [0.0; 3]);
+    }
+    block_effects(m, cx);
+    // freezing
+    if !can_freeze(m) || (!m.in_powder_snow && !m.has_effect(effect::FREEZING)) {
+        set_frozen(m, (m.frozen_ticks - 2).max(0));
+    }
+    let slow = if m.frozen_ticks > 0 { Some(-0.05 * (m.frozen_ticks.min(TICKS_TO_FREEZE) as f64 / TICKS_TO_FREEZE as f64)) } else { None };
+    match slow {
+        Some(a) => m.attrs.set_transient(attr::MOVEMENT_SPEED, "minecraft:powder_snow", a as f32 as f64, 0),
+        None => m.attrs.remove_modifier(attr::MOVEMENT_SPEED, "minecraft:powder_snow"),
+    }
+    if m.age % 40 == 0 && m.frozen_ticks >= TICKS_TO_FREEZE && can_freeze(m) {
+        let d = if m.has_effect(effect::FREEZING) { 1.5 } else { 1.0 };
+        combat::hurt(m, cx, Damage::of(DamageKind::Freeze), d);
+    }
+    push_entities(m, cx);
+    if m.b.sensitive_to_water(m) && in_water_or_rain(m, cx) {
+        combat::hurt(m, cx, Damage::of(DamageKind::Drown), 1.0);
+    }
+}
+
+/// `LivingEntity.pushEntities`: shove away from overlapping mobs and players. Each pair
+/// pushes twice a tick in vanilla (once from each side), so each mob applies its own half
+/// twice; cramming damage too.
+fn push_entities(m: &mut Mob, cx: &mut Cx) {
+    if !pushable(m, cx) {
+        return;
+    }
+    let bb = m.bb();
+    let mut count = 0usize;
+    let mut imp = [0.0f64; 3];
+    for e in cx.scene.near(&bb) {
+        if e.id == m.id || !e.pushable() || !e.bb.intersects(&bb) {
+            continue;
+        }
+        count += 1;
+        let (xa, za) = (m.pos[0] - e.pos[0], m.pos[2] - e.pos[2]);
+        let mut dd = xa.abs().max(za.abs());
+        if dd >= 0.01_f32 as f64 {
+            dd = dd.sqrt();
+            let pow = (1.0 / dd).min(1.0);
+            let k = pow / dd * 0.05_f32 as f64;
+            imp[0] += xa * k * 2.0;
+            imp[2] += za * k * 2.0;
+        }
+    }
+    if count == 0 {
+        return;
+    }
+    let cram = cx.max_cramming;
+    if cram > 0 && count > (cram - 1) as usize && m.rng.int(4) == 0 {
+        combat::hurt(m, cx, Damage::of(DamageKind::Cramming), 6.0);
+    }
+    m.vel = add(m.vel, imp);
+}
+
+/// `LivingEntity.isPushable`.
+pub fn pushable(m: &Mob, cx: &Cx) -> bool {
+    m.alive() && m.b.pushable(m) && !on_climbable(m, cx.view)
+}
+
+/// Mobs that burn in daylight (`Mob.burnUndead`).
+pub fn burn_in_daylight(m: &mut Mob, cx: &mut Cx) {
+    if !m.alive() || !cx.monsters_burn {
+        return;
+    }
+    let e = m.eye();
+    let p = [m.pos[0].floor() as i32, e[1].floor() as i32, m.pos[2].floor() as i32];
+    let br = cx.brightness(p);
+    let wet = in_water_or_rain(m, cx) || m.in_powder_snow || m.was_in_powder_snow;
+    if br > 0.5 && m.rng.float() * 30.0 < (br - 0.4) * 2.0 && !wet && super::nav::can_see_sky(cx.view, p) {
+        let slot = m.b.sun_protection_slot(m);
+        if !m.equipment[slot].is_empty() {
+            let n = m.rng.int(2);
+            combat::damage_item(m, cx, slot, n);
+        } else {
+            ignite_for_ticks(m, 160);
+        }
+    }
+}
+
+/// `LivingEntity.tick` after `aiStep`: body and head turning.
+pub fn turn(m: &mut Mob) {
+    super::nav::body_tick(m);
+    while m.yaw - m.old_yaw < -180.0 {
+        m.old_yaw -= 360.0;
+    }
+    while m.yaw - m.old_yaw >= 180.0 {
+        m.old_yaw += 360.0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bx(x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64) -> Aabb {
+        Aabb { min: [x0, y0, z0], max: [x1, y1, z1] }
+    }
+
+    #[test]
+    fn collides_like_vanilla() {
+        let mob = bx(0.2, 1.0, 0.2, 0.8, 2.0, 0.8);
+        let floor = bx(0.0, 0.0, 0.0, 1.0, 1.0, 1.0);
+        // Falling onto a block stops at its top.
+        assert_eq!(collide_with([0.0, -0.5, 0.0], &mob, &[floor]), [0.0, 0.0, 0.0]);
+        // Touching sides do not stop horizontal movement.
+        let wall = bx(1.0, 0.0, 0.0, 2.0, 1.0, 1.0);
+        assert_eq!(collide_with([0.5, 0.0, 0.0], &mob, &[wall]), [0.5, 0.0, 0.0]);
+        let wall2 = bx(1.0, 1.0, 0.0, 2.0, 2.0, 1.0);
+        let r = collide_with([0.5, 0.0, 0.0], &mob, &[wall2]);
+        assert!((r[0] - 0.2).abs() < 1e-9);
+    }
+
+    #[test]
+    fn swept_box_tests() {
+        let b = bx(0.0, 0.0, 0.0, 1.0, 1.0, 1.0);
+        assert!(swept_hits(&b, [2.0, 0.0, 0.0], &bx(2.5, 0.0, 0.0, 3.0, 1.0, 1.0)));
+        assert!(!swept_hits(&b, [2.0, 0.0, 0.0], &bx(2.5, 2.0, 0.0, 3.0, 3.0, 1.0)));
+        assert!(swept_hits(&b, [0.0, 0.0, 0.0], &bx(0.5, 0.5, 0.5, 2.0, 2.0, 2.0)));
+    }
+}

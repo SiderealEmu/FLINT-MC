@@ -1,0 +1,159 @@
+//! One mob tick, in vanilla's order: `ServerLevel` despawn check, `Entity.baseTick`,
+//! `LivingEntity.baseTick`, `Mob.baseTick` (ambient sounds), `LivingEntity.tick`
+//! (`aiStep` with `Mob.serverAiStep`), `Mob.aiStep` (burning in daylight) and `Mob.tick`.
+
+use super::goal::flag;
+use super::nav::{look_tick, move_tick};
+use super::types::Category;
+use super::{Cx, Difficulty, Mob, MobType, combat, motion};
+
+/// Tick a mob once. It may end up `removed` (despawned, died).
+pub fn tick(m: &mut Mob, cx: &mut Cx) {
+    if m.removed {
+        return;
+    }
+    check_despawn(m, cx);
+    if m.removed {
+        return;
+    }
+    // setOldPosAndRot, tickCount++
+    m.old_pos = m.pos;
+    m.old_yaw = m.yaw;
+    m.age = m.age.wrapping_add(1);
+
+    // Entity.baseTick / LivingEntity.baseTick
+    motion::base_tick(m, cx);
+    if m.t.has(MobType::LIVING) {
+        living_base_tail(m, cx);
+        // Mob.baseTick
+        let t = m.ambient_sound_time;
+        m.ambient_sound_time += 1;
+        if m.alive() && m.rng.int(1000) < t {
+            m.ambient_sound_time = -m.b.ambient_sound_interval(m);
+            play_ambient_sound(m, cx);
+        }
+    }
+    if m.removed {
+        return;
+    }
+
+    // LivingEntity.tick
+    if m.equipment_dirty {
+        combat::refresh_equipment(m);
+    }
+    motion::ai_step(m, cx, server_ai_step);
+    // Mob.aiStep
+    if m.b.burns_in_daylight(m) {
+        motion::burn_in_daylight(m, cx);
+    }
+    let b = m.b;
+    b.ai_step(m, cx);
+    motion::turn(m);
+
+    // Mob.tick
+    if m.age % 5 == 0 {
+        update_control_flags(m);
+    }
+    b.tick(m, cx);
+}
+
+/// The end of `LivingEntity.baseTick`: death, memories of attackers, effects.
+fn living_base_tail(m: &mut Mob, cx: &mut Cx) {
+    if m.health <= 0.0 || m.dead {
+        combat::tick_death(m, cx);
+    }
+    if m.last_hurt_by_player_time > 0 {
+        m.last_hurt_by_player_time -= 1;
+    } else {
+        m.last_hurt_by_player = None;
+    }
+    if let Some(id) = m.last_hurt_mob {
+        if !cx.scene.get(id).is_some_and(|e| e.alive()) {
+            m.last_hurt_mob = None;
+        }
+    }
+    if let Some(id) = m.last_hurt_by_mob {
+        let alive = cx.scene.get(id).is_some_and(|e| e.alive());
+        if !alive || m.age.wrapping_sub(m.last_hurt_by_mob_time) > 100 {
+            m.last_hurt_by_mob = None;
+        }
+    }
+    combat::tick_effects(m, cx);
+}
+
+/// `Mob.playAmbientSound`.
+pub fn play_ambient_sound(m: &mut Mob, cx: &mut Cx) {
+    let (j, b) = m.b.ambient_sound(m);
+    if j.is_empty() && b.is_empty() {
+        return;
+    }
+    let (v, p) = (m.b.sound_volume(m), combat::voice_pitch(m));
+    combat::mob_sound(m, cx, j, b, v, p);
+}
+
+/// `Mob.serverAiStep`: sensing, goals (every other tick unless they tick every tick),
+/// navigation, type AI, then the move, look and jump controls.
+pub fn server_ai_step(m: &mut Mob, cx: &mut Cx) {
+    m.no_action_time += 1;
+    m.ai.seen.clear();
+    m.ai.unseen.clear();
+    let full = (m.age as i64 + m.id as i64) % 2 == 0 || m.age <= 1;
+    let mut targets = std::mem::take(&mut m.ai.targets);
+    if full {
+        targets.tick(m, cx)
+    } else {
+        targets.tick_running(m, cx, false)
+    }
+    m.ai.targets = targets;
+    let mut goals = std::mem::take(&mut m.ai.goals);
+    if full {
+        goals.tick(m, cx)
+    } else {
+        goals.tick_running(m, cx, false)
+    }
+    m.ai.goals = goals;
+
+    let mut nav = std::mem::take(&mut m.ai.nav);
+    nav.tick(m, cx);
+    m.ai.nav = nav;
+
+    let b = m.b;
+    b.custom_ai(m, cx);
+    move_tick(m, cx);
+    look_tick(m, cx);
+    // JumpControl.tick
+    m.jumping = m.ai.jump.jump;
+    m.ai.jump.jump = false;
+}
+
+/// `Mob.updateControlFlags`: a mob steered by another mob leaves moving and looking to it.
+fn update_control_flags(m: &mut Mob) {
+    let no_controller = !m.controlled_by_mob;
+    let not_in_boat = !m.in_boat;
+    m.ai.goals.set_flag(flag::MOVE, no_controller);
+    m.ai.goals.set_flag(flag::JUMP, no_controller && not_in_boat);
+    m.ai.goals.set_flag(flag::LOOK, no_controller);
+}
+
+/// `Mob.checkDespawn`.
+pub fn check_despawn(m: &mut Mob, cx: &mut Cx) {
+    if cx.difficulty == Difficulty::Peaceful && !m.t.has(MobType::PEACEFUL) {
+        m.removed = true;
+        return;
+    }
+    let persistent = m.persistent || m.b.requires_persistence(m);
+    let Some(p) = cx.scene.players().filter(|p| !p.has(super::scene::Ent::SPECTATOR)).map(|p| p.dist_sqr(m.pos)).min_by(|a, b| a.total_cmp(b)) else {
+        return;
+    };
+    let cat: Category = m.t.category;
+    let far = cat.despawn_distance() as f64;
+    if !persistent && p > far * far && m.b.remove_when_far_away(m, p) {
+        m.removed = true;
+    }
+    let near = Category::NO_DESPAWN_DISTANCE as f64;
+    if !persistent && m.no_action_time > 600 && m.rng.int(800) == 0 && p > near * near && m.b.remove_when_far_away(m, p) {
+        m.removed = true;
+    } else if p < near * near {
+        m.no_action_time = 0;
+    }
+}

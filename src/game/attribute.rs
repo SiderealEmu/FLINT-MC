@@ -56,7 +56,7 @@ const TRACKED: &[(u8, &str, f64, f64, f64, bool)] = &[
     (WAYPOINT_TRANSMIT_RANGE, "waypoint_transmit_range", 6.0e7, 0.0, 6.0e7, false),
 ];
 
-fn by_name(n: &str) -> Option<u8> {
+pub fn by_name(n: &str) -> Option<u8> {
     let n = n.strip_prefix("minecraft:").unwrap_or(n);
     TRACKED.iter().find(|t| t.1 == n).map(|t| t.0)
 }
@@ -128,7 +128,7 @@ const ENCH_ATTRS: &[(&str, &str, u8, &str, fn(f32) -> f32, u8)] = &[
 ];
 
 /// Every modifier one item gives in one slot.
-fn item_modifiers(s: &ItemStack, slot: &str, slot_kind: u8, out: &mut impl FnMut(u8, String, f64, u8)) {
+pub fn item_modifiers(s: &ItemStack, slot: &str, slot_kind: u8, out: &mut impl FnMut(u8, String, f64, u8)) {
     if s.is_empty() {
         return;
     }

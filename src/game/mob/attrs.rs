@@ -1,0 +1,281 @@
+//! Mob attributes (vanilla `AttributeMap`): base values from the type's defaults plus
+//! modifiers (baby speed, effects, equipment, spawn bonuses...), with cached values.
+
+use super::types::MobType;
+use super::types_gen::attr::{self, COUNT, INFO};
+use std::borrow::Cow;
+
+/// Attributes the Java client keeps in sync (vanilla `Attribute.isClientSyncable`).
+const SYNCABLE: u64 = {
+    let mut m = 0u64;
+    let ids = [
+        attr::AIR_DRAG_MODIFIER,
+        attr::ARMOR,
+        attr::ARMOR_TOUGHNESS,
+        attr::ATTACK_SPEED,
+        attr::BELOW_NAME_DISTANCE,
+        attr::BLOCK_BREAK_SPEED,
+        attr::BLOCK_INTERACTION_RANGE,
+        attr::BOUNCINESS,
+        attr::BURNING_TIME,
+        attr::CAMERA_DISTANCE,
+        attr::EXPLOSION_KNOCKBACK_RESISTANCE,
+        attr::ENTITY_INTERACTION_RANGE,
+        attr::FALL_DAMAGE_MULTIPLIER,
+        attr::FLYING_SPEED,
+        attr::FRICTION_MODIFIER,
+        attr::GRAVITY,
+        attr::JUMP_STRENGTH,
+        attr::LUCK,
+        attr::MAX_ABSORPTION,
+        attr::MAX_HEALTH,
+        attr::MINING_EFFICIENCY,
+        attr::MOVEMENT_EFFICIENCY,
+        attr::MOVEMENT_SPEED,
+        attr::NAME_TAG_DISTANCE,
+        attr::OXYGEN_BONUS,
+        attr::SAFE_FALL_DISTANCE,
+        attr::SCALE,
+        attr::SNEAKING_SPEED,
+        attr::STEP_HEIGHT,
+        attr::SUBMERGED_MINING_SPEED,
+        attr::SWEEPING_DAMAGE_RATIO,
+        attr::WATER_MOVEMENT_EFFICIENCY,
+    ];
+    let mut i = 0;
+    while i < ids.len() {
+        m |= 1 << ids[i];
+        i += 1;
+    }
+    m
+};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Modifier {
+    pub attr: u8,
+    pub id: Cow<'static, str>,
+    pub amount: f64,
+    /// 0 add value, 1 add multiplied base, 2 add multiplied total.
+    pub op: u8,
+    /// Not saved (effects, powder snow, equipment).
+    pub transient: bool,
+    /// From worn or held items (replaced whenever equipment changes).
+    pub from_equipment: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Attrs {
+    base: [f32; COUNT],
+    value: [f64; COUNT],
+    mods: Vec<Modifier>,
+    /// Attributes whose value changed since the clients were told (bit per id).
+    pub changed: u64,
+    present: u64,
+}
+
+impl Attrs {
+    pub fn new(t: &MobType) -> Attrs {
+        let mut base = [f32::NAN; COUNT];
+        let mut present = 0u64;
+        for &(id, v) in t.attrs {
+            base[id as usize] = v;
+            present |= 1 << id;
+        }
+        let mut value = [0.0; COUNT];
+        for i in 0..COUNT {
+            value[i] = if base[i].is_nan() { INFO[i].1 } else { base[i] as f64 };
+        }
+        Attrs { base, value, mods: Vec::new(), changed: 0, present }
+    }
+
+    #[inline]
+    pub fn get(&self, a: u8) -> f64 {
+        self.value[a as usize]
+    }
+    #[inline]
+    pub fn has(&self, a: u8) -> bool {
+        self.present & (1 << a) != 0
+    }
+    pub fn base(&self, a: u8) -> f64 {
+        let b = self.base[a as usize];
+        if b.is_nan() { INFO[a as usize].1 } else { b as f64 }
+    }
+    pub fn set_base(&mut self, a: u8, v: f64) {
+        self.base[a as usize] = v as f32;
+        self.present |= 1 << a;
+        self.recompute(a);
+    }
+    pub fn modifiers(&self) -> &[Modifier] {
+        &self.mods
+    }
+    pub fn modifier(&self, a: u8, id: &str) -> Option<&Modifier> {
+        self.mods.iter().find(|m| m.attr == a && m.id == id)
+    }
+    /// Add or replace a modifier (saved with the mob).
+    pub fn set_modifier(&mut self, a: u8, id: impl Into<Cow<'static, str>>, amount: f64, op: u8) {
+        self.put(a, id.into(), amount, op, false, false);
+    }
+    /// Add or replace a modifier that is not saved (effects, powder snow, babies).
+    pub fn set_transient(&mut self, a: u8, id: impl Into<Cow<'static, str>>, amount: f64, op: u8) {
+        self.put(a, id.into(), amount, op, true, false);
+    }
+    /// A modifier from equipment (`refresh_equipment` replaces them all).
+    pub fn set_equipment_modifier(&mut self, a: u8, id: impl Into<Cow<'static, str>>, amount: f64, op: u8) {
+        self.put(a, id.into(), amount, op, true, true);
+    }
+    fn put(&mut self, a: u8, id: Cow<'static, str>, amount: f64, op: u8, transient: bool, from_equipment: bool) {
+        if let Some(m) = self.mods.iter_mut().find(|m| m.attr == a && m.id == id) {
+            if m.amount == amount && m.op == op {
+                return;
+            }
+            m.amount = amount;
+            m.op = op;
+            m.transient = transient;
+            m.from_equipment = from_equipment;
+        } else {
+            self.mods.push(Modifier { attr: a, id, amount, op, transient, from_equipment });
+        }
+        self.recompute(a);
+    }
+    /// Recompute every value (after base changes in bulk).
+    pub fn recompute_all(&mut self) {
+        for a in 0..COUNT as u8 {
+            self.recompute(a);
+        }
+    }
+    pub fn remove_modifier(&mut self, a: u8, id: &str) {
+        let n = self.mods.len();
+        self.mods.retain(|m| !(m.attr == a && m.id == id));
+        if self.mods.len() != n {
+            self.recompute(a);
+        }
+    }
+
+    /// Vanilla `AttributeInstance.calculateValue`.
+    fn recompute(&mut self, a: u8) {
+        let mut b = self.base(a);
+        for m in self.mods.iter().filter(|m| m.attr == a && m.op == 0) {
+            b += m.amount;
+        }
+        let mut v = b;
+        for m in self.mods.iter().filter(|m| m.attr == a && m.op == 1) {
+            v += b * m.amount;
+        }
+        for m in self.mods.iter().filter(|m| m.attr == a && m.op == 2) {
+            v *= 1.0 + m.amount;
+        }
+        let (_, _, lo, hi) = INFO[a as usize];
+        let v = v.clamp(lo, hi);
+        if v != self.value[a as usize] {
+            self.value[a as usize] = v;
+            self.changed |= 1 << a;
+        }
+    }
+
+    /// Syncable attributes that differ from the type's plain defaults (what a client needs
+    /// on top of its own defaults): (id, base, modifiers).
+    pub fn sync_list(&self, t: &MobType, all_changed: bool) -> Vec<(u8, f64, Vec<Modifier>)> {
+        let mut out = Vec::new();
+        for a in 0..COUNT as u8 {
+            if SYNCABLE & (1 << a) == 0 {
+                continue;
+            }
+            let has_mods = self.mods.iter().any(|m| m.attr == a);
+            let default = t.attr(a).unwrap_or(INFO[a as usize].1);
+            let differs = has_mods || (self.base(a) - default).abs() > 1e-9;
+            if differs && (all_changed || self.changed & (1 << a) != 0) {
+                out.push((a, self.base(a), self.mods.iter().filter(|m| m.attr == a).cloned().collect()));
+            }
+        }
+        out
+    }
+
+    pub fn is_syncable(a: u8) -> bool {
+        SYNCABLE & (1 << a) != 0
+    }
+
+    /// Saved form (vanilla `attributes` list).
+    pub fn to_nbt(&self) -> crate::nbt::Tag {
+        use crate::nbt::{Compound, Tag};
+        let mut list = Vec::new();
+        for a in 0..COUNT as u8 {
+            if !self.has(a) {
+                continue;
+            }
+            let mut c = Compound::new();
+            c.insert("id", Tag::String(format!("minecraft:{}", INFO[a as usize].0)));
+            c.insert("base", Tag::Double(self.base(a)));
+            let mods: Vec<Tag> = self
+                .mods
+                .iter()
+                .filter(|m| m.attr == a && !m.transient)
+                .map(|m| {
+                    let mut mc = Compound::new();
+                    mc.insert("id", Tag::String(m.id.to_string()));
+                    mc.insert("amount", Tag::Double(m.amount));
+                    mc.insert("operation", Tag::String(["add_value", "add_multiplied_base", "add_multiplied_total"][m.op as usize % 3].to_string()));
+                    Tag::Compound(mc)
+                })
+                .collect();
+            if !mods.is_empty() {
+                c.insert("modifiers", Tag::List(10, mods));
+            }
+            list.push(Tag::Compound(c));
+        }
+        Tag::List(10, list)
+    }
+
+    pub fn load_nbt(&mut self, list: &[crate::nbt::Tag]) {
+        for t in list {
+            let crate::nbt::Tag::Compound(c) = t else {
+                continue;
+            };
+            let Some(id) = c.str("id") else { continue };
+            let name = id.strip_prefix("minecraft:").unwrap_or(id);
+            let Some(a) = INFO.iter().position(|i| i.0 == name) else {
+                continue;
+            };
+            let a = a as u8;
+            if let Some(b) = c.float("base") {
+                self.set_base(a, b);
+            }
+            if let Some(mods) = c.list("modifiers") {
+                for m in mods {
+                    let crate::nbt::Tag::Compound(m) = m else {
+                        continue;
+                    };
+                    let (Some(id), Some(amount)) = (m.str("id"), m.float("amount")) else {
+                        continue;
+                    };
+                    let op = match m.str("operation") {
+                        Some("add_multiplied_base") => 1,
+                        Some("add_multiplied_total") => 2,
+                        _ => 0,
+                    };
+                    self.set_modifier(a, id.to_string(), amount, op);
+                }
+            }
+        }
+        self.changed = 0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::mob::types::get;
+    use crate::game::mob::types_gen::id;
+
+    #[test]
+    fn modifiers() {
+        let mut a = Attrs::new(get(id::ZOMBIE));
+        assert!((a.get(attr::MOVEMENT_SPEED) - 0.23).abs() < 1e-6);
+        a.set_modifier(attr::MOVEMENT_SPEED, "minecraft:baby", 0.5, 1);
+        assert!((a.get(attr::MOVEMENT_SPEED) - 0.345).abs() < 1e-6);
+        a.set_modifier(attr::MOVEMENT_SPEED, "minecraft:effect.speed", 0.2, 2);
+        assert!((a.get(attr::MOVEMENT_SPEED) - 0.345 * 1.2).abs() < 1e-6);
+        a.remove_modifier(attr::MOVEMENT_SPEED, "minecraft:baby");
+        assert!((a.get(attr::MOVEMENT_SPEED) - 0.23 * 1.2).abs() < 1e-6);
+        assert!(a.sync_list(get(id::ZOMBIE), true).iter().any(|x| x.0 == attr::MOVEMENT_SPEED));
+    }
+}

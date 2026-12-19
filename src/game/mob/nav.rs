@@ -1,0 +1,908 @@
+//! Steering: path navigation (vanilla `PathNavigation` and its ground, water, flying,
+//! amphibious and wall climbing kinds) and the move, look, jump and body rotation controls
+//! goals drive.
+
+use super::blocks::PathType;
+use super::path::{self, Eval, Finder, Path, PathMob};
+use super::types_gen::attr;
+use super::view::{self, BlockView};
+use super::{Cx, Mob, rotlerp, wrap_degrees};
+use crate::data::blocks::registry;
+use crate::data::generated as ids;
+
+/// Which kind of navigation a mob has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum NavKind {
+    #[default]
+    Ground,
+    /// Spiders: keep pushing towards the target when no path is found.
+    WallClimber,
+    /// Fish, squid, dolphins.
+    Water,
+    Fly,
+    Amphibious,
+}
+
+/// Vanilla `PathNavigation` (one struct for every kind).
+#[derive(Default)]
+pub struct Navigation {
+    pub kind: NavKind,
+    pub path: Option<Path>,
+    pub speed: f64,
+    tick: i32,
+    last_stuck_check: i32,
+    last_stuck_pos: [f64; 3],
+    timeout_node: [i32; 3],
+    timeout_timer: u64,
+    last_timeout_check: u64,
+    timeout_limit: f64,
+    max_dist_to_waypoint: f32,
+    delayed_recompute: bool,
+    last_recompute: u64,
+    target: Option<[i32; 3]>,
+    reach: i32,
+    pub visited_multiplier: f32,
+    pub stuck: bool,
+    pub required_len: f32,
+    // node evaluator settings
+    pub can_float: bool,
+    pub can_open_doors: bool,
+    pub can_pass_doors: bool,
+    pub can_walk_over_fences: bool,
+    pub avoid_sun: bool,
+    pub below_surface: bool,
+    /// Spiders' target when no path was found.
+    climb_to: Option<[i32; 3]>,
+}
+
+impl Navigation {
+    /// Set up for a mob's navigation kind (from its behaviour).
+    pub fn configure(&mut self, m: &Mob) {
+        self.kind = m.b.nav_kind(m);
+        self.visited_multiplier = 1.0;
+        self.required_len = 16.0;
+        self.can_pass_doors = self.kind != NavKind::Water;
+        self.max_dist_to_waypoint = 0.5;
+    }
+
+    fn eval(&self, m: &Mob) -> Eval {
+        match self.kind {
+            NavKind::Ground | NavKind::WallClimber => Eval::Walk,
+            NavKind::Water => Eval::Swim { breach: m.ty == super::types_gen::id::DOLPHIN },
+            NavKind::Fly => Eval::Fly,
+            NavKind::Amphibious => Eval::Amphibious { shallow: false },
+        }
+    }
+
+    fn max_path_len(&self, m: &Mob) -> f32 {
+        (m.attr(attr::FOLLOW_RANGE) as f32).max(self.required_len)
+    }
+
+    fn can_update_path(&self, m: &Mob) -> bool {
+        match self.kind {
+            NavKind::Ground | NavKind::WallClimber => m.on_ground || m.in_liquid(),
+            NavKind::Water => m.ty == super::types_gen::id::DOLPHIN || m.in_liquid(),
+            NavKind::Fly => true,
+            NavKind::Amphibious => true,
+        }
+    }
+
+    pub fn done(&self) -> bool {
+        self.path.as_ref().is_none_or(|p| p.done())
+    }
+    pub fn in_progress(&self) -> bool {
+        !self.done()
+    }
+    pub fn stop(&mut self) {
+        self.path = None;
+    }
+    pub fn target_pos(&self) -> Option<[i32; 3]> {
+        self.target
+    }
+
+    pub fn path_mob(&self, m: &Mob, cx: &Cx) -> PathMob {
+        let mut malus = [0.0; super::blocks::PATH_TYPES];
+        for (i, v) in malus.iter_mut().enumerate() {
+            *v = m.ai.malus(PathType::from_u8(i as u8));
+        }
+        if let NavKind::Amphibious = self.kind {
+            malus[PathType::Water as usize] = 0.0;
+            malus[PathType::Walkable as usize] = 6.0;
+            malus[PathType::WaterBorder as usize] = 4.0;
+        }
+        let max_fall = if m.target.is_none() {
+            3
+        } else {
+            let mut s = (m.health - m.max_health() * 0.33) as i32;
+            s -= (3 - cx.difficulty as i32) * 4;
+            s.max(0) + 3
+        };
+        PathMob {
+            pos: m.pos,
+            width: m.width() as f32,
+            height: m.height() as f32,
+            step: m.attr(attr::STEP_HEIGHT) as f32,
+            on_ground: m.on_ground,
+            in_water: m.in_water(),
+            malus,
+            can_float: self.can_float,
+            can_open_doors: self.can_open_doors,
+            can_pass_doors: self.can_pass_doors,
+            can_walk_over_fences: self.can_walk_over_fences,
+            stands_on_lava: m.b.stands_on_lava(m),
+            max_fall,
+            min_y: cx.dim.min_y,
+            sea_level: 63,
+        }
+    }
+
+    /// `createPath(Set<BlockPos>, radiusOffset, above, reachRange)`.
+    fn create(&mut self, m: &Mob, cx: &Cx, targets: &[[i32; 3]], reach: i32, max_len: Option<f32>) -> Option<Path> {
+        if targets.is_empty() || m.pos[1] < cx.dim.min_y as f64 || !self.can_update_path(m) {
+            return None;
+        }
+        if let (Some(p), Some(t)) = (&self.path, self.target) {
+            if !p.done() && targets.contains(&t) {
+                return Some(p.clone());
+            }
+        }
+        let max_len = max_len.unwrap_or_else(|| self.max_path_len(m));
+        let pm = self.path_mob(m, cx);
+        let visited = ((self.max_path_len(m) * 16.0).floor() * self.visited_multiplier) as i32;
+        let p = Finder::new(cx.view, &pm, self.eval(m)).find(targets, max_len, reach, visited);
+        if let Some(p) = &p {
+            self.target = Some(p.target);
+            self.reach = reach;
+            self.reset_timeout();
+        }
+        p
+    }
+
+    /// A path to a block (ground navigations aim for the surface there).
+    pub fn create_path(&mut self, m: &Mob, cx: &Cx, mut pos: [i32; 3], reach: i32) -> Option<Path> {
+        if matches!(self.kind, NavKind::Ground | NavKind::WallClimber) {
+            if !cx.view.loaded(pos[0], pos[2]) {
+                return None;
+            }
+            if !self.below_surface {
+                pos = surface(cx.view, pos, cx.dim.min_y, cx.dim.min_y + cx.dim.height - 1);
+            }
+            if self.kind == NavKind::WallClimber {
+                self.climb_to = Some(pos);
+            }
+        }
+        self.create(m, cx, &[pos], reach, None)
+    }
+
+    pub fn create_path_to_entity(&mut self, m: &Mob, cx: &Cx, pos: [f64; 3], reach: i32) -> Option<Path> {
+        let bp = [pos[0].floor() as i32, pos[1].floor() as i32, pos[2].floor() as i32];
+        self.create_path(m, cx, bp, reach)
+    }
+
+    pub fn move_to_pos(&mut self, m: &Mob, cx: &Cx, pos: [f64; 3], reach: i32, speed: f64) -> bool {
+        let bp = [pos[0].floor() as i32, pos[1].floor() as i32, pos[2].floor() as i32];
+        let p = self.create_path(m, cx, bp, reach);
+        self.move_along(m, cx, p, speed)
+    }
+
+    pub fn move_to(&mut self, m: &Mob, cx: &Cx, pos: [f64; 3], speed: f64) -> bool {
+        self.move_to_pos(m, cx, pos, 1, speed)
+    }
+
+    pub fn move_to_entity(&mut self, m: &Mob, cx: &Cx, pos: [f64; 3], speed: f64) -> bool {
+        let reach = if self.kind == NavKind::WallClimber { 0 } else { 1 };
+        let p = self.create_path_to_entity(m, cx, pos, reach);
+        if p.is_none() && self.kind == NavKind::WallClimber {
+            self.climb_to = Some([pos[0].floor() as i32, pos[1].floor() as i32, pos[2].floor() as i32]);
+            self.speed = speed;
+            return true;
+        }
+        p.is_some() && self.move_along(m, cx, p, speed)
+    }
+
+    /// `moveTo(Path, speed)`.
+    pub fn move_along(&mut self, m: &Mob, cx: &Cx, p: Option<Path>, speed: f64) -> bool {
+        let Some(p) = p else {
+            self.path = None;
+            return false;
+        };
+        let changed = !self.path.as_ref().is_some_and(|o| p.same_as(o));
+        if changed {
+            self.path = Some(p);
+        }
+        if self.done() {
+            return false;
+        }
+        self.trim(m, cx);
+        if self.path.as_ref().is_none_or(|p| p.nodes.is_empty()) {
+            return false;
+        }
+        self.speed = speed;
+        if changed {
+            self.reset_stuck(m);
+        }
+        true
+    }
+
+    fn trim(&mut self, m: &Mob, cx: &Cx) {
+        let Some(p) = &mut self.path else { return };
+        let reg = registry();
+        for i in 0..p.nodes.len() {
+            let n = p.nodes[i].clone();
+            let s = cx.view.block(n.x, n.y, n.z);
+            if reg.block_of(s).name.ends_with("cauldron") {
+                p.nodes[i].y = n.y + 1;
+                if i + 1 < p.nodes.len() && n.y >= p.nodes[i + 1].y {
+                    p.nodes[i + 1].y = n.y + 1;
+                }
+            }
+        }
+        if self.avoid_sun && matches!(self.kind, NavKind::Ground | NavKind::WallClimber) {
+            let here = [m.pos[0].floor() as i32, (m.pos[1] + 0.5).floor() as i32, m.pos[2].floor() as i32];
+            if can_see_sky(cx.view, here) {
+                return;
+            }
+            if let Some(i) = p.nodes.iter().position(|n| can_see_sky(cx.view, n.pos())) {
+                p.truncate(i);
+            }
+        }
+    }
+
+    pub fn recompute(&mut self, m: &Mob, cx: &Cx) {
+        if cx.tick.saturating_sub(self.last_recompute) <= 20 || !self.can_update_path(m) {
+            self.delayed_recompute = true;
+        } else if let Some(t) = self.target {
+            self.path = None;
+            let reach = self.reach;
+            self.path = self.create(m, cx, &[t], reach, None);
+            self.last_recompute = cx.tick;
+            self.delayed_recompute = false;
+        }
+    }
+
+    /// Whether a block change at `pos` may invalidate the path.
+    pub fn should_recompute(&self, m: &Mob, pos: [i32; 3]) -> bool {
+        if self.delayed_recompute {
+            return false;
+        }
+        let Some(p) = &self.path else { return false };
+        if p.done() || p.nodes.is_empty() {
+            return false;
+        }
+        let e = p.end().unwrap();
+        let mid = [(e.x as f64 + m.pos[0]) / 2.0, (e.y as f64 + m.pos[1]) / 2.0, (e.z as f64 + m.pos[2]) / 2.0];
+        let d = [pos[0] as f64 + 0.5 - mid[0], pos[1] as f64 + 0.5 - mid[1], pos[2] as f64 + 0.5 - mid[2]];
+        let r = (p.nodes.len() - p.next) as f64;
+        d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < r * r
+    }
+
+    fn temp_mob_pos(&self, m: &Mob, cx: &Cx) -> [f64; 3] {
+        match self.kind {
+            NavKind::Ground | NavKind::WallClimber => [m.pos[0], self.surface_y(m, cx) as f64, m.pos[2]],
+            NavKind::Water | NavKind::Amphibious => [m.pos[0], m.pos[1] + m.height() * 0.5, m.pos[2]],
+            NavKind::Fly => m.pos,
+        }
+    }
+
+    fn surface_y(&self, m: &Mob, cx: &Cx) -> i32 {
+        if m.in_water() && self.can_float {
+            let mut y = m.pos[1].floor() as i32;
+            let (x, z) = (m.pos[0].floor() as i32, m.pos[2].floor() as i32);
+            let mut steps = 0;
+            while super::fluid::of(cx.view.block(x, y, z)).is_water() {
+                y += 1;
+                steps += 1;
+                if steps > 16 {
+                    return m.pos[1].floor() as i32;
+                }
+            }
+            y
+        } else {
+            (m.pos[1] + 0.5).floor() as i32
+        }
+    }
+
+    fn ground_y(&self, cx: &Cx, t: [f64; 3]) -> f64 {
+        match self.kind {
+            NavKind::Water | NavKind::Amphibious | NavKind::Fly => t[1],
+            _ => {
+                let b = [t[0].floor() as i32, t[1].floor() as i32, t[2].floor() as i32];
+                if cx.view.block(b[0], b[1] - 1, b[2]) == ids::AIR { t[1] } else { path::floor_level(cx.view, b[0], b[1], b[2]) }
+            }
+        }
+    }
+
+    /// One tick: follow the path and tell the move control where to go.
+    pub fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
+        self.tick += 1;
+        if self.delayed_recompute {
+            self.recompute(m, cx);
+        }
+        if self.kind == NavKind::WallClimber && self.done() {
+            if let Some(c) = self.climb_to {
+                let w = m.width();
+                let near = |p: [f64; 3]| {
+                    let d = [c[0] as f64 + 0.5 - p[0], c[1] as f64 + 0.5 - p[1], c[2] as f64 + 0.5 - p[2]];
+                    d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < w * w
+                };
+                let level = [m.pos[0], (m.pos[1]).floor() + 0.0, m.pos[2]];
+                let near_level = {
+                    let d = [c[0] as f64 + 0.5 - m.pos[0], m.pos[1].floor() + 0.5 - m.pos[1], c[2] as f64 + 0.5 - m.pos[2]];
+                    let _ = level;
+                    d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < w * w
+                };
+                if !near(m.pos) && (!(m.pos[1] > c[1] as f64) || !near_level) {
+                    m.ai.mover.set_wanted([c[0] as f64, c[1] as f64, c[2] as f64], self.speed);
+                } else {
+                    self.climb_to = None;
+                }
+            }
+            return;
+        }
+        if self.done() {
+            return;
+        }
+        if self.can_update_path(m) {
+            self.follow(m, cx);
+        } else if self.path.is_some() {
+            let surface = self.surface_y(m, cx) as f64;
+            let p = self.path.as_mut().unwrap();
+            if !p.done() {
+                let pos = p.entity_pos_at(m.width(), p.next);
+                if self.kind == NavKind::Fly {
+                    if m.block_pos() == [pos[0].floor() as i32, pos[1].floor() as i32, pos[2].floor() as i32] {
+                        p.next += 1;
+                    }
+                } else {
+                    let mp = [m.pos[0], surface, m.pos[2]];
+                    if mp[1] > pos[1] && !m.on_ground && mp[0].floor() == pos[0].floor() && mp[2].floor() == pos[2].floor() {
+                        p.next += 1;
+                    }
+                }
+            }
+        }
+        if let Some(p) = &self.path {
+            if !p.done() {
+                let t = p.entity_pos_at(m.width(), p.next);
+                let y = self.ground_y(cx, t);
+                m.ai.mover.set_wanted([t[0], y, t[2]], self.speed);
+            }
+        }
+    }
+
+    fn follow(&mut self, m: &mut Mob, cx: &mut Cx) {
+        let mp = self.temp_mob_pos(m, cx);
+        let w = m.width() as f32;
+        self.max_dist_to_waypoint = if w > 0.75 { w / 2.0 } else { 0.75 - w / 2.0 };
+        let max_vertical = if self.kind == NavKind::Water { 0.5 } else { 1.0 };
+        let Some(p) = &self.path else { return };
+        let n = p.next_pos();
+        let close = (m.pos[0] - (n[0] as f64 + 0.5)).abs() < self.max_dist_to_waypoint as f64
+            && (m.pos[2] - (n[2] as f64 + 0.5)).abs() < self.max_dist_to_waypoint as f64
+            && (m.pos[1] - n[1] as f64).abs() < max_vertical;
+        if close || (can_cut_corner(p.next_node().ty) && self.target_next_in_direction(m, cx, mp)) {
+            self.advance(m);
+        }
+        self.stuck_detection(m, cx, mp);
+    }
+
+    fn target_next_in_direction(&self, m: &Mob, cx: &Cx, mp: [f64; 3]) -> bool {
+        let Some(p) = &self.path else { return false };
+        if p.next + 1 >= p.nodes.len() {
+            return false;
+        }
+        let n = p.next_pos();
+        let cur = [n[0] as f64 + 0.5, n[1] as f64, n[2] as f64 + 0.5];
+        let d2 = |a: [f64; 3], b: [f64; 3]| (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2);
+        if d2(mp, cur) >= 4.0 {
+            return false;
+        }
+        if self.can_move_directly(m, cx, mp, p.entity_pos_at(m.width(), p.next)) {
+            return true;
+        }
+        let nn = p.nodes[p.next + 1].pos();
+        let next = [nn[0] as f64 + 0.5, nn[1] as f64, nn[2] as f64 + 0.5];
+        let to_cur = [cur[0] - mp[0], cur[1] - mp[1], cur[2] - mp[2]];
+        let to_next = [next[0] - mp[0], next[1] - mp[1], next[2] - mp[2]];
+        let (lc, ln) = (to_cur.iter().map(|v| v * v).sum::<f64>(), to_next.iter().map(|v| v * v).sum::<f64>());
+        if !(ln < lc) && !(lc < 0.5) {
+            return false;
+        }
+        let (a, b) = (lc.sqrt(), ln.sqrt());
+        if a == 0.0 || b == 0.0 {
+            return false;
+        }
+        (to_cur[0] * to_next[0] + to_cur[1] * to_next[1] + to_cur[2] * to_next[2]) / (a * b) < 0.0
+    }
+
+    fn can_move_directly(&self, m: &Mob, cx: &Cx, from: [f64; 3], to: [f64; 3]) -> bool {
+        match self.kind {
+            NavKind::Water => clear_between(cx.view, m, from, to, false),
+            NavKind::Fly => clear_between(cx.view, m, from, to, true),
+            NavKind::Amphibious => m.in_liquid() && clear_between(cx.view, m, from, to, false),
+            _ => false,
+        }
+    }
+
+    fn advance(&mut self, m: &Mob) {
+        if let Some(p) = &mut self.path {
+            p.next += 1;
+        }
+        self.reset_stuck(m);
+    }
+
+    fn reset_stuck(&mut self, m: &Mob) {
+        self.last_stuck_check = self.tick;
+        self.last_stuck_pos = m.pos;
+    }
+
+    fn reset_timeout(&mut self) {
+        self.timeout_node = [0; 3];
+        self.timeout_timer = 0;
+        self.timeout_limit = 0.0;
+        self.stuck = false;
+    }
+
+    fn stuck_detection(&mut self, m: &Mob, cx: &Cx, mp: [f64; 3]) {
+        if self.tick - self.last_stuck_check > 100 {
+            let s = m.speed;
+            let eff = if s >= 1.0 { s } else { s * s };
+            let thr = (eff * 100.0 * 0.25) as f64;
+            let d = (mp[0] - self.last_stuck_pos[0]).powi(2) + (mp[1] - self.last_stuck_pos[1]).powi(2) + (mp[2] - self.last_stuck_pos[2]).powi(2);
+            if d < thr * thr {
+                self.stuck = true;
+                self.stop();
+            } else {
+                self.stuck = false;
+            }
+            self.last_stuck_check = self.tick;
+            self.last_stuck_pos = mp;
+        }
+        if let Some(p) = &self.path {
+            if !p.done() {
+                let pos = p.next_pos();
+                let time = cx.tick;
+                if pos == self.timeout_node {
+                    self.timeout_timer += time - self.last_timeout_check;
+                } else {
+                    self.timeout_node = pos;
+                    let c = [pos[0] as f64 + 0.5, pos[1] as f64, pos[2] as f64 + 0.5];
+                    let dist = ((mp[0] - c[0]).powi(2) + (mp[1] - c[1]).powi(2) + (mp[2] - c[2]).powi(2)).sqrt();
+                    self.timeout_limit = if m.speed > 0.0 { dist / m.speed as f64 * 20.0 } else { 0.0 };
+                }
+                if self.timeout_limit > 0.0 && self.timeout_timer as f64 > self.timeout_limit * 3.0 {
+                    self.reset_timeout();
+                    self.stop();
+                }
+                self.last_timeout_check = time;
+            }
+        }
+    }
+
+    /// `isStableDestination`.
+    pub fn stable_destination(&self, v: &dyn BlockView, p: [i32; 3]) -> bool {
+        let reg = registry();
+        match self.kind {
+            NavKind::Water => !reg.info(v.block(p[0], p[1], p[2])).has(crate::data::blocks::flag::SOLID_RENDER),
+            NavKind::Amphibious => v.block(p[0], p[1] - 1, p[2]) != ids::AIR,
+            NavKind::Fly => view::has_shape(v.block(p[0], p[1], p[2])),
+            _ => reg.info(v.block(p[0], p[1] - 1, p[2])).has(crate::data::blocks::flag::SOLID_RENDER),
+        }
+    }
+
+    pub fn can_navigate_ground(&self) -> bool {
+        !matches!(self.kind, NavKind::Water | NavKind::Fly)
+    }
+
+    /// The path type at a position for this mob (`NodeEvaluator.getPathType`).
+    pub fn path_type(&self, m: &Mob, cx: &Cx, p: [i32; 3]) -> PathType {
+        let pm = self.path_mob(m, cx);
+        Finder::new(cx.view, &pm, self.eval(m)).type_at(p[0], p[1], p[2])
+    }
+}
+
+fn can_cut_corner(t: PathType) -> bool {
+    !matches!(t, PathType::FireInNeighbor | PathType::DamagingInNeighbor | PathType::WalkableDoor)
+}
+
+fn clear_between(v: &dyn BlockView, m: &Mob, from: [f64; 3], to: [f64; 3], fluids: bool) -> bool {
+    let to = [to[0], to[1] + m.height() * 0.5, to[2]];
+    view::clip(v, from, to, fluids).is_none()
+}
+
+/// `canSeeSky`: full sky light at the block.
+pub fn can_see_sky(v: &dyn BlockView, p: [i32; 3]) -> bool {
+    v.light(p[0], p[1], p[2]).0 >= 15
+}
+
+/// `GroundPathNavigation.findSurfacePosition`.
+fn surface(v: &dyn BlockView, pos: [i32; 3], min_y: i32, max_y: i32) -> [i32; 3] {
+    let reg = registry();
+    let solid = |s: u16| reg.info(s).has(crate::data::blocks::flag::SOLID);
+    let [x, mut y, z] = pos;
+    if v.block(x, y, z) == ids::AIR {
+        let mut c = y - 1;
+        while c >= min_y && v.block(x, c, z) == ids::AIR {
+            c -= 1;
+        }
+        if c >= min_y {
+            return [x, c + 1, z];
+        }
+        c = y + 1;
+        while c <= max_y && v.block(x, c, z) == ids::AIR {
+            c += 1;
+        }
+        y = c;
+    }
+    if !solid(v.block(x, y, z)) {
+        return [x, y, z];
+    }
+    let mut c = y + 1;
+    while c <= max_y && solid(v.block(x, c, z)) {
+        c += 1;
+    }
+    [x, c, z]
+}
+
+/// How a mob turns its wishes into movement (vanilla `MoveControl` and its kinds).
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub enum MoveKind {
+    #[default]
+    Standard,
+    /// `FlyingMoveControl(maxTurn, hoversInPlace)`.
+    Flying { max_turn: i32, hovers: bool },
+    /// `SmoothSwimmingMoveControl`.
+    SmoothSwimming { max_turn_x: i32, max_turn_y: i32, in_water: f32, outside: f32, gravity: bool },
+    /// The mob's behaviour moves it (`Behavior::move_tick`).
+    Custom,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Op {
+    #[default]
+    Wait,
+    MoveTo,
+    Strafe,
+    Jumping,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct MoveControl {
+    pub kind: MoveKind,
+    pub wanted: [f64; 3],
+    pub speed: f64,
+    pub strafe_fwd: f32,
+    pub strafe_right: f32,
+    pub op: Op,
+}
+
+impl MoveControl {
+    pub fn has_wanted(&self) -> bool {
+        self.op == Op::MoveTo
+    }
+    pub fn set_wanted(&mut self, p: [f64; 3], speed: f64) {
+        self.wanted = p;
+        self.speed = speed;
+        if self.op != Op::Jumping {
+            self.op = Op::MoveTo;
+        }
+    }
+    pub fn strafe(&mut self, fwd: f32, right: f32) {
+        self.op = Op::Strafe;
+        self.strafe_fwd = fwd;
+        self.strafe_right = right;
+        self.speed = 0.25;
+    }
+    pub fn set_wait(&mut self) {
+        self.op = Op::Wait;
+    }
+}
+
+/// `MoveControl.tick` (and the flying and swimming kinds).
+pub fn move_tick(m: &mut Mob, cx: &mut Cx) {
+    let kind = m.ai.mover.kind;
+    match kind {
+        MoveKind::Standard => standard_move(m, cx),
+        MoveKind::Flying { max_turn, hovers } => flying_move(m, max_turn, hovers),
+        MoveKind::SmoothSwimming { max_turn_x, max_turn_y, in_water, outside, gravity } => {
+            smooth_swim_move(m, max_turn_x, max_turn_y, in_water, outside, gravity)
+        }
+        MoveKind::Custom => {
+            let b = m.b;
+            b.move_tick(m, cx);
+        }
+    }
+}
+
+fn standard_move(m: &mut Mob, cx: &mut Cx) {
+    let mc = &mut m.ai.mover;
+    match mc.op {
+        Op::Strafe => {
+            let speed = m.attrs.get(attr::MOVEMENT_SPEED) as f32;
+            let sm = mc.speed as f32 * speed;
+            let (mut xa, mut za) = (mc.strafe_fwd, mc.strafe_right);
+            let mut dist = (xa * xa + za * za).sqrt();
+            if dist < 1.0 {
+                dist = 1.0;
+            }
+            dist = sm / dist;
+            xa *= dist;
+            za *= dist;
+            let (s, c) = (super::sin(m.yaw * super::DEG), super::cos(m.yaw * super::DEG));
+            let dx = xa * c - za * s;
+            let dz = za * c + xa * s;
+            let p = [(m.pos[0] + dx as f64).floor() as i32, m.pos[1].floor() as i32, (m.pos[2] + dz as f64).floor() as i32];
+            let walkable = m.ai.nav.path_type(m, cx, p) == PathType::Walkable;
+            let mc = &mut m.ai.mover;
+            if !walkable {
+                mc.strafe_fwd = 1.0;
+                mc.strafe_right = 0.0;
+            }
+            let (f, r) = (mc.strafe_fwd, mc.strafe_right);
+            mc.op = Op::Wait;
+            m.speed = sm;
+            m.zza = f;
+            m.xxa = r;
+        }
+        Op::MoveTo => {
+            mc.op = Op::Wait;
+            let w = mc.wanted;
+            let (xd, yd, zd) = (w[0] - m.pos[0], w[1] - m.pos[1], w[2] - m.pos[2]);
+            if xd * xd + yd * yd + zd * zd < 2.5000003e-7 {
+                m.zza = 0.0;
+                return;
+            }
+            let target = (zd.atan2(xd) * 180.0 / std::f64::consts::PI) as f32 - 90.0;
+            m.yaw = rotlerp(m.yaw, target, 90.0);
+            m.speed = (m.ai.mover.speed * m.attrs.get(attr::MOVEMENT_SPEED)) as f32;
+            let bp = m.block_pos();
+            let s = cx.view.block(bp[0], bp[1], bp[2]);
+            let shape = view::has_shape(s);
+            let reg = registry();
+            let name = reg.block_of(s).name;
+            let door_or_fence = name.ends_with("_door") || crate::data::items::block_extra(reg.block_index(s)).class == "FenceBlock";
+            let step = m.attrs.get(attr::STEP_HEIGHT);
+            if (yd > step && xd * xd + zd * zd < m.width().max(1.0)) || (shape && m.pos[1] < view::shape_top(s) + bp[1] as f64 && !door_or_fence) {
+                m.ai.jump.jump();
+                m.ai.mover.op = Op::Jumping;
+            }
+        }
+        Op::Jumping => {
+            m.speed = (mc.speed * m.attrs.get(attr::MOVEMENT_SPEED)) as f32;
+            if m.on_ground || (m.in_liquid() && m.b.affected_by_fluids(m)) {
+                m.ai.mover.op = Op::Wait;
+            }
+        }
+        Op::Wait => m.zza = 0.0,
+    }
+}
+
+fn flying_move(m: &mut Mob, max_turn: i32, hovers: bool) {
+    if m.ai.mover.op == Op::MoveTo {
+        m.ai.mover.op = Op::Wait;
+        m.set_no_gravity(true);
+        let w = m.ai.mover.wanted;
+        let (xd, yd, zd) = (w[0] - m.pos[0], w[1] - m.pos[1], w[2] - m.pos[2]);
+        if xd * xd + yd * yd + zd * zd < 2.5000003e-7 {
+            m.yya = 0.0;
+            m.zza = 0.0;
+            return;
+        }
+        let target = (zd.atan2(xd) * 180.0 / std::f64::consts::PI) as f32 - 90.0;
+        m.yaw = rotlerp(m.yaw, target, 90.0);
+        let speed = if m.on_ground { m.ai.mover.speed * m.attrs.get(attr::MOVEMENT_SPEED) } else { m.ai.mover.speed * m.attrs.get(attr::FLYING_SPEED) } as f32;
+        m.speed = speed;
+        let sd = (xd * xd + zd * zd).sqrt();
+        if yd.abs() > 1e-5 || sd.abs() > 1e-5 {
+            let xr = -(yd.atan2(sd) * 180.0 / std::f64::consts::PI) as f32;
+            m.pitch = rotlerp(m.pitch, xr, max_turn as f32);
+            m.yya = if yd > 0.0 { speed } else { -speed };
+        }
+    } else {
+        if !hovers {
+            m.set_no_gravity(false);
+        }
+        m.yya = 0.0;
+        m.zza = 0.0;
+    }
+}
+
+fn smooth_swim_move(m: &mut Mob, max_x: i32, max_y: i32, in_water: f32, outside: f32, gravity: bool) {
+    if gravity && m.in_water() {
+        m.vel[1] += 0.005;
+    }
+    if m.ai.mover.op == Op::MoveTo && !m.ai.nav.done() {
+        let w = m.ai.mover.wanted;
+        let (xd, yd, zd) = (w[0] - m.pos[0], w[1] - m.pos[1], w[2] - m.pos[2]);
+        if xd * xd + yd * yd + zd * zd < 2.5000003e-7 {
+            m.zza = 0.0;
+            return;
+        }
+        let target = (zd.atan2(xd) * 180.0 / std::f64::consts::PI) as f32 - 90.0;
+        m.yaw = rotlerp(m.yaw, target, max_y as f32);
+        m.body_yaw = m.yaw;
+        m.head_yaw = m.yaw;
+        let speed = (m.ai.mover.speed * m.attrs.get(attr::MOVEMENT_SPEED)) as f32;
+        if m.in_water() {
+            m.speed = speed * in_water;
+            let sq = (xd * xd + zd * zd).sqrt();
+            if yd.abs() > 1e-5 || sq.abs() > 1e-5 {
+                let xr = -(yd.atan2(sq) * 180.0 / std::f64::consts::PI) as f32;
+                let xr = wrap_degrees(xr).clamp(-max_x as f32, max_x as f32);
+                m.pitch = rotate_towards(m.pitch, xr, 5.0);
+            }
+            let (c, s) = (super::cos(m.pitch * super::DEG), super::sin(m.pitch * super::DEG));
+            m.zza = c * speed;
+            m.yya = -s * speed;
+        } else {
+            let left = wrap_degrees(m.yaw - target).abs();
+            let f = 1.0 - ((left - 10.0) / 50.0).clamp(0.0, 1.0);
+            m.speed = speed * outside * f;
+        }
+    } else {
+        m.speed = 0.0;
+        m.xxa = 0.0;
+        m.yya = 0.0;
+        m.zza = 0.0;
+    }
+}
+
+/// `Control.rotateTowards`.
+pub fn rotate_towards(from: f32, to: f32, max: f32) -> f32 {
+    from + wrap_degrees(to - from).clamp(-max, max)
+}
+
+/// `Mth.rotateIfNecessary`.
+pub fn rotate_if_necessary(base: f32, target: f32, max: f32) -> f32 {
+    target - wrap_degrees(target - base).clamp(-max, max)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub enum LookKind {
+    #[default]
+    Standard,
+    /// `SmoothSwimmingLookControl(maxYRotFromCenter)`.
+    SmoothSwimming(i32),
+    /// Keeps the head pitch (`resetXRotOnTick` false), e.g. for mobs that aim.
+    KeepPitch,
+    /// The behaviour turns the head (`Behavior::look_tick`).
+    Custom,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct LookControl {
+    pub kind: LookKind,
+    pub wanted: [f64; 3],
+    pub y_speed: f32,
+    pub x_max: f32,
+    pub cooldown: i32,
+}
+
+impl LookControl {
+    /// Look at a point at the mob's default turning speed.
+    pub fn set(&mut self, m_head_speed: f32, m_max_x: f32, p: [f64; 3]) {
+        self.set_with(p, m_head_speed, m_max_x);
+    }
+    pub fn set_with(&mut self, p: [f64; 3], y_speed: f32, x_max: f32) {
+        self.wanted = p;
+        self.y_speed = y_speed;
+        self.x_max = x_max;
+        self.cooldown = 2;
+    }
+    pub fn looking(&self) -> bool {
+        self.cooldown > 0
+    }
+}
+
+/// Make a mob look at a point at its default speeds (`setLookAt(x, y, z)`).
+pub fn look_at(m: &mut Mob, p: [f64; 3]) {
+    let (ys, xm) = (m.b.head_rot_speed(m) as f32, m.b.max_head_x_rot(m) as f32);
+    m.ai.look.set_with(p, ys, xm);
+}
+
+fn x_rot_d(m: &Mob, w: [f64; 3]) -> Option<f32> {
+    let e = m.eye();
+    let (xd, yd, zd) = (w[0] - m.pos[0], w[1] - e[1], w[2] - m.pos[2]);
+    let sd = (xd * xd + zd * zd).sqrt();
+    if yd.abs() <= 1e-5 && sd.abs() <= 1e-5 { None } else { Some(-(yd.atan2(sd) * 180.0 / std::f64::consts::PI) as f32) }
+}
+
+fn y_rot_d(m: &Mob, w: [f64; 3]) -> Option<f32> {
+    let (xd, zd) = (w[0] - m.pos[0], w[2] - m.pos[2]);
+    if zd.abs() <= 1e-5 && xd.abs() <= 1e-5 { None } else { Some((zd.atan2(xd) * 180.0 / std::f64::consts::PI) as f32 - 90.0) }
+}
+
+/// `LookControl.tick`.
+pub fn look_tick(m: &mut Mob, cx: &mut Cx) {
+    let max_y = m.b.max_head_y_rot(m) as f32;
+    match m.ai.look.kind {
+        LookKind::Standard | LookKind::KeepPitch => {
+            if m.ai.look.kind == LookKind::Standard {
+                m.pitch = 0.0;
+            }
+            let l = m.ai.look.clone();
+            if l.cooldown > 0 {
+                m.ai.look.cooldown -= 1;
+                if let Some(y) = y_rot_d(m, l.wanted) {
+                    m.head_yaw = rotate_towards(m.head_yaw, y, l.y_speed);
+                }
+                if let Some(x) = x_rot_d(m, l.wanted) {
+                    m.pitch = rotate_towards(m.pitch, x, l.x_max);
+                }
+            } else {
+                m.head_yaw = rotate_towards(m.head_yaw, m.body_yaw, 10.0);
+            }
+            if !m.ai.nav.done() {
+                m.head_yaw = rotate_if_necessary(m.head_yaw, m.body_yaw, max_y);
+            }
+        }
+        LookKind::SmoothSwimming(max_center) => {
+            let l = m.ai.look.clone();
+            if l.cooldown > 0 {
+                m.ai.look.cooldown -= 1;
+                if let Some(y) = y_rot_d(m, l.wanted) {
+                    m.head_yaw = rotate_towards(m.head_yaw, y + 20.0, l.y_speed);
+                }
+                if let Some(x) = x_rot_d(m, l.wanted) {
+                    m.pitch = rotate_towards(m.pitch, x + 10.0, l.x_max);
+                }
+            } else {
+                if m.ai.nav.done() {
+                    m.pitch = rotate_towards(m.pitch, 0.0, 5.0);
+                }
+                m.head_yaw = rotate_towards(m.head_yaw, m.body_yaw, l.y_speed);
+            }
+            let d = wrap_degrees(m.head_yaw - m.body_yaw);
+            if d < -(max_center as f32) {
+                m.body_yaw -= 4.0;
+            } else if d > max_center as f32 {
+                m.body_yaw += 4.0;
+            }
+        }
+        LookKind::Custom => {
+            let b = m.b;
+            b.look_tick(m, cx);
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct JumpControl {
+    pub jump: bool,
+}
+
+impl JumpControl {
+    pub fn jump(&mut self) {
+        self.jump = true;
+    }
+}
+
+/// `BodyRotationControl` (vanilla runs its `clientTick` on the server too).
+#[derive(Clone, Debug, Default)]
+pub struct BodyRotation {
+    pub stable_time: i32,
+    pub last_stable_head: f32,
+}
+
+pub fn body_tick(m: &mut Mob) {
+    let max = m.b.max_head_y_rot(m) as f32;
+    let (xd, zd) = (m.pos[0] - m.old_pos[0], m.pos[2] - m.old_pos[2]);
+    if xd * xd + zd * zd > 2.5000003e-7 {
+        m.body_yaw = m.yaw;
+        m.head_yaw = rotate_if_necessary(m.head_yaw, m.body_yaw, max);
+        m.ai.body.last_stable_head = m.head_yaw;
+        m.ai.body.stable_time = 0;
+    } else if (m.head_yaw - m.ai.body.last_stable_head).abs() > 15.0 {
+        m.ai.body.stable_time = 0;
+        m.ai.body.last_stable_head = m.head_yaw;
+        m.body_yaw = rotate_if_necessary(m.body_yaw, m.head_yaw, max);
+    } else {
+        m.ai.body.stable_time += 1;
+        if m.ai.body.stable_time > 10 {
+            let t = m.ai.body.stable_time - 10;
+            let f = (t as f32 / 10.0).clamp(0.0, 1.0);
+            let remaining = max * (1.0 - f);
+            m.body_yaw = rotate_if_necessary(m.body_yaw, m.head_yaw, remaining);
+        }
+    }
+}

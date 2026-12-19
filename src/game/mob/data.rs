@@ -1,0 +1,269 @@
+//! Synched entity data (vanilla `SynchedEntityData`), kept in the Java layout: Java clients
+//! get it as it is, Bedrock connections translate it per type (as Geyser does).
+
+use super::types_gen::{LAYOUT, ser};
+use crate::game::ItemStack;
+use crate::nbt::Tag;
+use std::sync::Arc;
+use uuid::Uuid;
+
+/// A particle as entity data carries it: its type id and, for the colour particles
+/// (`entity_effect`, `dust`...), an ARGB colour.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Particle {
+    pub ty: i32,
+    pub color: i32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Value {
+    Byte(u8),
+    /// INT, and every serializer that is a VarInt on the wire: registry holders (variants),
+    /// enums (pose, direction, dye colour, sniffer and armadillo states...).
+    Int(i32),
+    Long(i64),
+    Float(f32),
+    Str(Arc<str>),
+    /// COMPONENT and OPTIONAL_COMPONENT (a text component as NBT).
+    Text(Option<Arc<Tag>>),
+    Item(ItemStack),
+    Bool(bool),
+    Rotations([f32; 3]),
+    /// BLOCK_POS (always Some) and OPTIONAL_BLOCK_POS.
+    Pos(Option<[i32; 3]>),
+    /// OPTIONAL_LIVING_ENTITY_REFERENCE.
+    Uuid(Option<Uuid>),
+    /// BLOCK_STATE and OPTIONAL_BLOCK_STATE (0, air, is "none").
+    State(u16),
+    Particle(Particle),
+    Particles(Arc<[Particle]>),
+    Villager {
+        ty: i32,
+        profession: i32,
+        level: i32,
+    },
+    /// OPTIONAL_UNSIGNED_INT.
+    OptUint(Option<u32>),
+    /// OPTIONAL_GLOBAL_POS: dimension and position.
+    GlobalPos(Option<(Arc<str>, [i32; 3])>),
+    Vec3([f32; 3]),
+    Quat([f32; 4]),
+}
+
+impl Value {
+    /// What a value of this serializer is when nothing set it (as the client assumes for
+    /// values the server never sent, with the exceptions types set at creation).
+    pub fn zero(serializer: u8) -> Value {
+        match serializer as i32 {
+            ser::BYTE => Value::Byte(0),
+            ser::LONG => Value::Long(0),
+            ser::FLOAT => Value::Float(0.0),
+            ser::STRING => Value::Str(Arc::from("")),
+            ser::COMPONENT | ser::OPTIONAL_COMPONENT => Value::Text(None),
+            ser::ITEM_STACK => Value::Item(ItemStack::EMPTY),
+            ser::BOOLEAN => Value::Bool(false),
+            ser::ROTATIONS => Value::Rotations([0.0; 3]),
+            ser::BLOCK_POS => Value::Pos(Some([0; 3])),
+            ser::OPTIONAL_BLOCK_POS => Value::Pos(None),
+            ser::OPTIONAL_LIVING_ENTITY_REFERENCE => Value::Uuid(None),
+            ser::BLOCK_STATE | ser::OPTIONAL_BLOCK_STATE => Value::State(0),
+            ser::PARTICLE => Value::Particle(Particle { ty: 0, color: 0 }),
+            ser::PARTICLES => Value::Particles(Arc::from([])),
+            ser::VILLAGER_DATA => Value::Villager { ty: 0, profession: 0, level: 1 },
+            ser::OPTIONAL_UNSIGNED_INT => Value::OptUint(None),
+            ser::OPTIONAL_GLOBAL_POS => Value::GlobalPos(None),
+            ser::VECTOR3 => Value::Vec3([0.0; 3]),
+            ser::QUATERNION => Value::Quat([0.0, 0.0, 0.0, 1.0]),
+            _ => Value::Int(0),
+        }
+    }
+
+    pub fn as_byte(&self) -> u8 {
+        match self {
+            Value::Byte(b) => *b,
+            _ => 0,
+        }
+    }
+    pub fn as_int(&self) -> i32 {
+        match self {
+            Value::Int(i) => *i,
+            Value::Byte(b) => *b as i32,
+            _ => 0,
+        }
+    }
+    pub fn as_float(&self) -> f32 {
+        match self {
+            Value::Float(f) => *f,
+            _ => 0.0,
+        }
+    }
+    pub fn as_bool(&self) -> bool {
+        match self {
+            Value::Bool(b) => *b,
+            _ => false,
+        }
+    }
+}
+
+/// One entity's data values by Java data id, and which of them were ever set (those are
+/// what a client gets when the entity appears).
+#[derive(Clone, Debug)]
+pub struct Synced {
+    pub ty: u16,
+    pub vals: Vec<Value>,
+    pub set: u64,
+}
+
+impl Synced {
+    pub fn new(ty: u16) -> Synced {
+        let layout = LAYOUT[ty as usize];
+        Synced { ty, vals: layout.iter().map(|&s| Value::zero(s)).collect(), set: 0 }
+    }
+
+    #[inline]
+    pub fn get(&self, id: u8) -> &Value {
+        &self.vals[id as usize]
+    }
+
+    /// The serializer of a data id in this type's layout.
+    #[inline]
+    pub fn serializer(&self, id: u8) -> u8 {
+        LAYOUT[self.ty as usize][id as usize]
+    }
+}
+
+/// A mob's data with change tracking; readers get cheap shared snapshots.
+#[derive(Clone, Debug)]
+pub struct Data {
+    cur: Arc<Synced>,
+    /// Ids changed since the last `take_dirty`.
+    pub dirty: u64,
+}
+
+impl Data {
+    pub fn new(ty: u16) -> Data {
+        Data { cur: Arc::new(Synced::new(ty)), dirty: 0 }
+    }
+
+    #[inline]
+    pub fn get(&self, id: u8) -> &Value {
+        self.cur.get(id)
+    }
+    pub fn byte(&self, id: u8) -> u8 {
+        self.get(id).as_byte()
+    }
+    pub fn int(&self, id: u8) -> i32 {
+        self.get(id).as_int()
+    }
+    pub fn float(&self, id: u8) -> f32 {
+        self.get(id).as_float()
+    }
+    pub fn bool(&self, id: u8) -> bool {
+        self.get(id).as_bool()
+    }
+
+    /// Set a value; a no-op when it is unchanged. Ids past the layout are ignored (a type
+    /// without that field).
+    pub fn set(&mut self, id: u8, v: Value) {
+        if id as usize >= self.cur.vals.len() || self.cur.vals[id as usize] == v {
+            return;
+        }
+        let s = Arc::make_mut(&mut self.cur);
+        s.vals[id as usize] = v;
+        s.set |= 1 << id;
+        self.dirty |= 1 << id;
+    }
+    pub fn set_byte(&mut self, id: u8, v: u8) {
+        self.set(id, Value::Byte(v));
+    }
+    pub fn set_int(&mut self, id: u8, v: i32) {
+        self.set(id, Value::Int(v));
+    }
+    pub fn set_float(&mut self, id: u8, v: f32) {
+        self.set(id, Value::Float(v));
+    }
+    pub fn set_bool(&mut self, id: u8, v: bool) {
+        self.set(id, Value::Bool(v));
+    }
+    /// Set or clear one bit of a byte of flags.
+    pub fn set_flag(&mut self, id: u8, bit: u8, on: bool) {
+        let b = self.byte(id);
+        self.set_byte(id, if on { b | bit } else { b & !bit });
+    }
+    pub fn flag(&self, id: u8, bit: u8) -> bool {
+        self.byte(id) & bit != 0
+    }
+
+    /// A snapshot to hand to connections.
+    pub fn snapshot(&self) -> Arc<Synced> {
+        self.cur.clone()
+    }
+    pub fn take_dirty(&mut self) -> u64 {
+        std::mem::take(&mut self.dirty)
+    }
+    pub fn ty(&self) -> u16 {
+        self.cur.ty
+    }
+}
+
+/// Shared entity flags (data 0).
+pub mod flag {
+    pub const ON_FIRE: u8 = 1;
+    pub const CROUCHING: u8 = 2;
+    pub const SPRINTING: u8 = 8;
+    pub const SWIMMING: u8 = 16;
+    pub const INVISIBLE: u8 = 32;
+    pub const GLOWING: u8 = 64;
+    pub const FALL_FLYING: u8 = 128;
+}
+
+/// Mob flags (Mob data 15).
+pub mod mob_flag {
+    pub const NO_AI: u8 = 1;
+    pub const LEFT_HANDED: u8 = 2;
+    pub const AGGRESSIVE: u8 = 4;
+}
+
+/// Vanilla `Pose` ids.
+pub mod pose {
+    pub const STANDING: i32 = 0;
+    pub const FALL_FLYING: i32 = 1;
+    pub const SLEEPING: i32 = 2;
+    pub const SWIMMING: i32 = 3;
+    pub const SPIN_ATTACK: i32 = 4;
+    pub const CROUCHING: i32 = 5;
+    pub const LONG_JUMPING: i32 = 6;
+    pub const DYING: i32 = 7;
+    pub const CROAKING: i32 = 8;
+    pub const USING_TONGUE: i32 = 9;
+    pub const SITTING: i32 = 10;
+    pub const ROARING: i32 = 11;
+    pub const SNIFFING: i32 = 12;
+    pub const EMERGING: i32 = 13;
+    pub const DIGGING: i32 = 14;
+    pub const SLIDING: i32 = 15;
+    pub const SHOOTING: i32 = 16;
+    pub const INHALING: i32 = 17;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::mob::types_gen::{id, meta};
+
+    #[test]
+    fn set_tracks_changes() {
+        let mut d = Data::new(id::SHEEP);
+        assert_eq!(d.byte(meta::SHEEP_WOOL), 0);
+        d.set_byte(meta::SHEEP_WOOL, 0x10 | 3);
+        assert_eq!(d.take_dirty(), 1 << meta::SHEEP_WOOL);
+        d.set_byte(meta::SHEEP_WOOL, 0x10 | 3);
+        assert_eq!(d.take_dirty(), 0);
+        let snap = d.snapshot();
+        d.set_flag(meta::SHEEP_WOOL, 0x10, false);
+        assert_eq!(snap.get(meta::SHEEP_WOOL).as_byte(), 0x13);
+        assert_eq!(d.byte(meta::SHEEP_WOOL), 3);
+        assert_eq!(d.snapshot().set, 1 << meta::SHEEP_WOOL);
+        assert_eq!(Synced::new(id::SHEEP).serializer(meta::LIVING_ENTITY_HEALTH), ser::FLOAT as u8);
+    }
+}

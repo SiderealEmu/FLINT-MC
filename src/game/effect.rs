@@ -35,7 +35,20 @@ pub const CONDUIT_POWER: u8 = 28;
 pub const BAD_OMEN: u8 = 30;
 pub const TRIAL_OMEN: u8 = 33;
 pub const RAID_OMEN: u8 = 34;
+pub const NAUSEA: u8 = 8;
+pub const BLINDNESS: u8 = 14;
+pub const NIGHT_VISION: u8 = 15;
+pub const DOLPHINS_GRACE: u8 = 29;
+pub const HERO_OF_THE_VILLAGE: u8 = 31;
+pub const DARKNESS: u8 = 32;
+pub const WIND_CHARGED: u8 = 35;
+pub const WEAVING: u8 = 36;
+pub const OOZING: u8 = 37;
+pub const INFESTED: u8 = 38;
+pub const BREATH_OF_THE_NAUTILUS: u8 = 39;
 pub const FREEZING: u8 = 40;
+/// Number of effects.
+pub const COUNT: usize = 41;
 
 /// Each effect's particle colour (RGB), whether it is beneficial (for the beacon and
 /// tooltips: 1 good, 0 neutral, -1 harmful), and Bedrock's id (0: Bedrock lacks it).

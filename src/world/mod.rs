@@ -524,6 +524,12 @@ impl World {
         self.shards[pos.shard()].read().get(&pos).cloned()
     }
 
+    /// A snapshot of a chunk that is in memory (never loads or generates). Mobs read blocks
+    /// through these so a tick takes no locks per block.
+    pub fn chunk_if_loaded(&self, pos: ChunkPos) -> Option<Arc<Chunk>> {
+        self.shards[pos.shard()].read().get(&pos).map(|l| l.chunk.read().clone())
+    }
+
     /// Java chunk packet tail for `pos` (shared, cheap to clone), waiting for generation.
     #[allow(dead_code)]
     pub fn java_chunk(&self, pos: ChunkPos) -> Arc<JavaChunk> {

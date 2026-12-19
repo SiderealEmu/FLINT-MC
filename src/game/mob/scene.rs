@@ -1,0 +1,188 @@
+//! A read-only picture of every player and mob, taken at the start of a tick, so mobs can
+//! look at each other (targets, pushing, sensing) while each one changes only itself.
+
+use crate::game::physics::Aabb;
+use std::collections::HashMap;
+use uuid::Uuid;
+
+/// One entity as others see it this tick.
+#[derive(Clone, Debug)]
+pub struct Ent {
+    pub id: i32,
+    pub uuid: Uuid,
+    /// Entity type (`types_gen::id`), `PLAYER` for players.
+    pub ty: u16,
+    pub player: bool,
+    pub pos: [f64; 3],
+    pub vel: [f64; 3],
+    pub bb: Aabb,
+    pub eye_height: f64,
+    pub yaw: f32,
+    pub head_yaw: f32,
+    pub pitch: f32,
+    pub flags: u32,
+    pub health: f32,
+    pub max_health: f32,
+    /// Held items (main hand, off hand) and worn armor (feet, legs, chest, head) item ids.
+    pub hands: [u16; 2],
+    pub armor: [u16; 4],
+    /// The owner of a tamed animal.
+    pub owner: Option<Uuid>,
+    /// What a mob is attacking.
+    pub target: Option<i32>,
+    /// Looting level of the held weapon (players and mobs), for drops of what they kill.
+    pub looting: u8,
+    /// The team name (scoreboard teams), for friend checks.
+    pub team: Option<std::sync::Arc<str>>,
+}
+
+impl Ent {
+    pub const ALIVE: u32 = 1;
+    pub const PUSHABLE: u32 = 2;
+    pub const INVISIBLE: u32 = 4;
+    pub const SPECTATOR: u32 = 8;
+    pub const CREATIVE: u32 = 16;
+    pub const CROUCHING: u32 = 32;
+    pub const BABY: u32 = 64;
+    pub const ON_GROUND: u32 = 128;
+    pub const IN_WATER: u32 = 256;
+    pub const SLEEPING: u32 = 512;
+    pub const LIVING: u32 = 1024;
+    pub const ON_FIRE: u32 = 2048;
+    /// Tame or otherwise not attacked by its kind (`isAlliedTo`-like checks use owner).
+    pub const TAME: u32 = 4096;
+    pub const PERSISTENT: u32 = 8192;
+    pub const SPRINTING: u32 = 16384;
+    pub const GLIDING: u32 = 32768;
+    /// A mob that cannot be targeted (no AI marker, invulnerable armour stands...).
+    pub const NOT_TARGETABLE: u32 = 65536;
+
+    #[inline]
+    pub fn has(&self, f: u32) -> bool {
+        self.flags & f != 0
+    }
+    pub fn alive(&self) -> bool {
+        self.has(Self::ALIVE)
+    }
+    pub fn living(&self) -> bool {
+        self.has(Self::LIVING)
+    }
+    pub fn pushable(&self) -> bool {
+        self.has(Self::PUSHABLE) && self.alive() && !self.has(Self::SPECTATOR)
+    }
+    pub fn eye(&self) -> [f64; 3] {
+        [self.pos[0], self.pos[1] + self.eye_height, self.pos[2]]
+    }
+    pub fn dist_sqr(&self, p: [f64; 3]) -> f64 {
+        let d = [self.pos[0] - p[0], self.pos[1] - p[1], self.pos[2] - p[2]];
+        d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
+    }
+    /// A player mobs may attack (`EntitySelector.NO_CREATIVE_OR_SPECTATOR`, alive).
+    pub fn attackable_player(&self) -> bool {
+        self.player && self.alive() && !self.has(Self::CREATIVE) && !self.has(Self::SPECTATOR)
+    }
+    pub fn holding(&self, item: u16) -> bool {
+        self.hands[0] == item || self.hands[1] == item
+    }
+}
+
+/// Every entity of the tick, with a grid for area queries.
+#[derive(Default)]
+pub struct Scene {
+    pub ents: Vec<Ent>,
+    index: HashMap<i32, u32>,
+    grid: HashMap<(i32, i32), Vec<u32>>,
+    players: Vec<u32>,
+}
+
+/// Grid cells are 16 blocks wide; queries reach 2 blocks further for big entities, as
+/// vanilla's entity sections do.
+const CELL: i32 = 16;
+const REACH: f64 = 2.0;
+
+impl Scene {
+    pub fn new(ents: Vec<Ent>) -> Scene {
+        let mut s = Scene { ents, ..Default::default() };
+        for (i, e) in s.ents.iter().enumerate() {
+            s.index.insert(e.id, i as u32);
+            let k = ((e.pos[0].floor() as i32).div_euclid(CELL), (e.pos[2].floor() as i32).div_euclid(CELL));
+            s.grid.entry(k).or_default().push(i as u32);
+            if e.player {
+                s.players.push(i as u32);
+            }
+        }
+        s
+    }
+
+    pub fn get(&self, id: i32) -> Option<&Ent> {
+        self.index.get(&id).map(|&i| &self.ents[i as usize])
+    }
+
+    pub fn player_by_uuid(&self, u: Uuid) -> Option<&Ent> {
+        self.players().find(|p| p.uuid == u)
+    }
+
+    pub fn by_uuid(&self, u: Uuid) -> Option<&Ent> {
+        self.ents.iter().find(|e| e.uuid == u)
+    }
+
+    pub fn players(&self) -> impl Iterator<Item = &Ent> {
+        self.players.iter().map(|&i| &self.ents[i as usize])
+    }
+
+    /// Entities whose position is within reach of a box (check `bb` yourself for overlap).
+    pub fn near<'a>(&'a self, area: &Aabb) -> impl Iterator<Item = &'a Ent> + 'a {
+        let x0 = ((area.min[0] - REACH).floor() as i32).div_euclid(CELL);
+        let x1 = ((area.max[0] + REACH).floor() as i32).div_euclid(CELL);
+        let z0 = ((area.min[2] - REACH).floor() as i32).div_euclid(CELL);
+        let z1 = ((area.max[2] + REACH).floor() as i32).div_euclid(CELL);
+        let area = *area;
+        (x0..=x1)
+            .flat_map(move |x| (z0..=z1).map(move |z| (x, z)))
+            .filter_map(move |k| self.grid.get(&k))
+            .flatten()
+            .map(move |&i| &self.ents[i as usize])
+            .filter(move |e| e.bb.intersects(&area.inflate(REACH, REACH, REACH)) || e.bb.intersects(&area))
+    }
+
+    /// Entities whose box overlaps `area`.
+    pub fn touching<'a>(&'a self, area: &'a Aabb) -> impl Iterator<Item = &'a Ent> + 'a {
+        self.near(area).filter(move |e| e.bb.intersects(area))
+    }
+
+    /// The nearest player within `max` blocks (any distance if `max` < 0) that passes `ok`
+    /// (vanilla `getNearestPlayer`).
+    pub fn nearest_player(&self, pos: [f64; 3], max: f64, mut ok: impl FnMut(&Ent) -> bool) -> Option<&Ent> {
+        let mut best: Option<(&Ent, f64)> = None;
+        for p in self.players() {
+            if !ok(p) {
+                continue;
+            }
+            let d = p.dist_sqr(pos);
+            if (max < 0.0 || d < max * max) && best.is_none_or(|(_, bd)| d < bd) {
+                best = Some((p, d));
+            }
+        }
+        best.map(|(p, _)| p)
+    }
+
+    /// The nearest entity in an area passing `ok` (vanilla `getNearestEntity`).
+    pub fn nearest<'a>(&'a self, area: &Aabb, pos: [f64; 3], mut ok: impl FnMut(&Ent) -> bool) -> Option<&'a Ent> {
+        let mut best: Option<(&Ent, f64)> = None;
+        for e in self.near(area) {
+            if !e.bb.intersects(area) || !ok(e) {
+                continue;
+            }
+            let d = e.dist_sqr(pos);
+            if best.is_none_or(|(_, bd)| d < bd) {
+                best = Some((e, d));
+            }
+        }
+        best.map(|(e, _)| e)
+    }
+
+    /// Whether any player is within `r` blocks of a point (spawners, despawning).
+    pub fn any_player_near(&self, pos: [f64; 3], r: f64) -> bool {
+        self.players().any(|p| !p.has(Ent::SPECTATOR) && p.dist_sqr(pos) < r * r)
+    }
+}
