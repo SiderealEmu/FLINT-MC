@@ -146,6 +146,10 @@ impl Play {
                     b.bool(false);
                 });
             }
+            CmdEvent::NoRespawnBlock => self.c.send(cb::GAME_EVENT, |b| {
+                b.u8(0);
+                b.f32_be(0.0);
+            }),
             CmdEvent::WorldSpawn { pos, yaw, pitch } => {
                 self.c.send(cb::SET_DEFAULT_SPAWN_POSITION, |b| {
                     b.str("minecraft:overworld");

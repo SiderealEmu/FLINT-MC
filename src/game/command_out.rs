@@ -35,6 +35,8 @@ pub enum CmdEvent {
     GameRule { rule: String, value: i32 },
     /// The world's difficulty changed (0 peaceful .. 3 hard).
     Difficulty(u8),
+    /// The player's spawn point was blocked when they respawned (vanilla game event 0).
+    NoRespawnBlock,
     /// The world spawn moved (compass target, respawn point).
     WorldSpawn { pos: [i32; 3], yaw: f32, pitch: f32 },
     /// A scoreboard objective: method 0 add, 1 remove, 2 update. `format` is the number

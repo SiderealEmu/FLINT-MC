@@ -191,7 +191,8 @@ impl Sim {
                 return Err(CmdError::key("commands.teleport.invalidPosition"));
             }
             let rot = if a.has("rotation") {
-                self.arg_rot(a, "rotation", &Source { rot: e.rot, ..src.clone() })
+                // Relative rotations count from the source's rotation, like vanilla.
+                self.arg_rot(a, "rotation", src)
             } else if a.has("facingLocation") || a.has("facingEntity") {
                 let target = if a.has("facingEntity") {
                     let f = self.arg_entity(a, "facingEntity", src)?;

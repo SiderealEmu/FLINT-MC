@@ -2112,6 +2112,17 @@ impl Sim {
         if !self.players.get(&id).is_some_and(|p| p.dead) {
             return;
         }
+        // A /spawnpoint, if it is still free (commands/living.rs).
+        let ([sx, sy, sz], spawn_yaw, spawn_pitch) = match self.respawn_point(id) {
+            Ok(Some(at)) => at,
+            Ok(None) => ([sx, sy, sz], 0.0, 0.0),
+            Err(()) => {
+                if let Some(p) = self.players.get(&id) {
+                    p.send(Event::Cmd(Arc::new(super::command_out::CmdEvent::NoRespawnBlock)));
+                }
+                ([sx, sy, sz], 0.0, 0.0)
+            }
+        };
         self.clear_effects(id);
         let Some(p) = self.players.get_mut(&id) else { return };
         p.dead = false;
@@ -2129,7 +2140,7 @@ impl Sim {
         p.health_dirty = true;
         p.xp_dirty = true;
         p.inv.all_dirty();
-        p.snap.pos = Pos { x: sx, y: sy, z: sz, yaw: 0.0, pitch: 0.0, on_ground: true };
+        p.snap.pos = Pos { x: sx, y: sy, z: sz, yaw: spawn_yaw, pitch: spawn_pitch, on_ground: true };
         p.snap.equipment = Arc::new(p.equipment());
         p.send(Event::YouRespawned { pos: p.snap.pos });
         let snap = p.snap.clone();

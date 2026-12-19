@@ -381,6 +381,7 @@ impl Conn {
                 });
             }
             CmdEvent::Difficulty(d) => self.send(SET_DIFFICULTY, |b| b.uvar(*d as u32)),
+            CmdEvent::NoRespawnBlock => self.message_event(&Text::key("block.minecraft.spawn.not_valid"), false),
             CmdEvent::WorldSpawn { pos, .. } => {
                 self.send(SET_SPAWN_POSITION, |b| {
                     b.zz32(1); // world spawn

@@ -201,7 +201,7 @@ impl Sim {
                     return Err(CmdError::key("commands.worldborder.set.failed.small"));
                 }
                 if target > MAX_SIZE {
-                    return Err(CmdError::tr("commands.worldborder.set.failed.big", vec![t(MAX_SIZE as f32)]));
+                    return Err(CmdError::tr("commands.worldborder.set.failed.big", vec![jd(MAX_SIZE as f32 as f64)]));
                 }
                 let shown = t(format!("{target:.1}"));
                 if ticks > 0 {
@@ -223,7 +223,7 @@ impl Sim {
                     return Err(CmdError::key("commands.worldborder.center.failed"));
                 }
                 if x.abs() > MAX_CENTER || z.abs() > MAX_CENTER {
-                    return Err(CmdError::tr("commands.worldborder.set.failed.far", vec![t(MAX_CENTER)]));
+                    return Err(CmdError::tr("commands.worldborder.set.failed.far", vec![jd(MAX_CENTER)]));
                 }
                 self.cmd.border.center = [x, z];
                 self.cmd.border.dirty = true;

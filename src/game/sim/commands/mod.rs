@@ -10,6 +10,7 @@ mod clock;
 mod data;
 mod entity;
 mod execute;
+mod living;
 mod rules;
 mod scoreboard;
 mod scores;
@@ -21,7 +22,7 @@ pub(super) use admin::Admin;
 use super::*;
 use crate::command::args::{Arg, Coords, ParseCtx};
 use crate::command::dispatch::{self, Stage};
-use crate::command::reader::{CResult, CmdError, t};
+use crate::command::reader::{CResult, CmdError, jd, jf, t};
 use crate::command::selector::Selector;
 use crate::command::tree::{ROOT, Tree, tree};
 use crate::text::Text;
@@ -413,6 +414,11 @@ impl Sim {
             "worldborder" => self.cmd_worldborder(&a, src),
             "time" => self.cmd_time(&a, src),
             "weather" => self.cmd_weather(&a, src),
+            "damage" => self.cmd_damage(&a, src),
+            "enchant" => self.cmd_enchant(&a, src),
+            "rotate" => self.cmd_rotate(&a, src),
+            "spreadplayers" => self.cmd_spreadplayers(&a, src),
+            "spawnpoint" => self.cmd_spawnpoint(&a, src),
             "data" => self.cmd_data(&a, src),
             "scoreboard" => self.cmd_scoreboard(&a, src),
             "team" => self.cmd_team(&a, src),

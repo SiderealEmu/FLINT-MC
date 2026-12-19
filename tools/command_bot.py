@@ -191,6 +191,27 @@ def main():
     r = op.run('weather rain')
     expect('Set the weather to rain' in r and op.got(40), f'/weather rain starts rain ({r})')
 
+    r = op.run('damage CmdOp 2')
+    expect(any('Target is invulnerable to the given damage type' in x for x in r), f'/damage cannot hurt a creative player ({r})')
+    r = op.run('damage CmdOp 2 minecraft:out_of_world')
+    expect('Applied 2.0 damage to CmdOp' in r and op.health == 18.0, f'/damage out_of_world hurts ({r}, {op.health})')
+    op.run('clear CmdOp'); op.run('give CmdOp diamond_sword')
+    r = op.run('enchant CmdOp sharpness 3')
+    expect("Applied enchantment Sharpness III to CmdOp's item" in r, f'/enchant ({r})')
+    r = op.run('enchant CmdOp sharpness 2')
+    expect('Diamond Sword cannot support that enchantment' in r, f'/enchant refuses a second sharpness ({r})')
+    r = op.run('rotate CmdOp 90 10')
+    tp = op.got(74)
+    rot = struct.unpack('>ff', tp[-1][rvi(tp[-1], 0)[1] + 48:][:8]) if tp else None
+    expect('Rotated CmdOp' in r and rot == (90.0, 10.0), f'/rotate turns the player ({r}, {rot})')
+    r = op.run('spreadplayers 0 0 1 5 false CmdOp')
+    expect('Spread 1 entity/entities around 0.5, 0.5 with an average distance of 0.00 block(s) apart' in r and op.pos and abs(op.pos[0] - 0.5) <= 5.5, f'/spreadplayers ({r}, {op.pos})')
+    r = op.run(f'spawnpoint CmdOp 5 {y + 1} 5')
+    expect(f'Set spawn point to 5, {y + 1}, 5 [0.0] in 0.0 for minecraft:overworld' in r, f'/spawnpoint ({r})')
+    op.run('kill CmdOp')
+    op.send(12, vi(0)); op.pump(1.0)
+    expect(op.pos and abs(op.pos[0] - 5.5) < 0.01 and abs(op.pos[2] - 5.5) < 0.01, f'respawns at the spawn point ({op.pos})')
+
     r = op.run(f'tp CmdOp 8 {y + 1} 8', 0.8)
     expect(any('Teleported CmdOp' in x for x in r) and op.pos and abs(op.pos[0] - 8.5) < 0.01, f'/tp moves the player ({r}, {op.pos})')
 
