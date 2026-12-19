@@ -12,6 +12,8 @@ mod entity;
 mod execute;
 mod functions;
 mod living;
+mod mobcmd;
+mod mobshim;
 mod packs;
 mod rules;
 mod scoreboard;
@@ -457,6 +459,7 @@ impl Sim {
             "give" => self.cmd_give(&a, src),
             "clear" => self.cmd_clear(&a, src),
             "kill" => self.cmd_kill(&a, src),
+            "summon" => self.cmd_summon(&a, src),
             "experience" | "xp" => self.cmd_experience(&a, src),
             "effect" => self.cmd_effect(&a, src),
             "tag" => self.cmd_tag(&a, src),

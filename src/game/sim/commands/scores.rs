@@ -51,10 +51,7 @@ impl Sim {
     /// A score holder's name in feedback (`ScoreHolder.getFeedbackDisplayName`): an online
     /// player's or entity's display name with its scoreboard name on hover, else plain text.
     pub(in crate::game::sim) fn holder_display(&self, holder: &str) -> Text {
-        let id = self.player_by_name(holder).or_else(|| {
-            let uuid = uuid::Uuid::parse_str(holder).ok()?;
-            self.entities.iter().find(|(_, e)| e.uuid == uuid).map(|(id, _)| *id)
-        });
+        let id = self.player_by_name(holder).or_else(|| self.ent_by_uuid(uuid::Uuid::parse_str(holder).ok()?));
         match id {
             Some(id) => self.display_name(id).hover(Text::plain(holder)),
             None => Text::plain(holder),
@@ -256,6 +253,7 @@ impl Sim {
         t.members.push(holder.to_string());
         self.cmd.scores.dirty = true;
         self.sb_send(CmdEvent::Team { name: team.to_string(), method: 3, info: None, members: vec![holder.to_string()] });
+        self.sync_mob_team(holder);
         true
     }
 
@@ -266,6 +264,7 @@ impl Sim {
         let name = t.name.clone();
         self.cmd.scores.dirty = true;
         self.sb_send(CmdEvent::Team { name, method: 4, info: None, members: vec![holder.to_string()] });
+        self.sync_mob_team(holder);
         true
     }
 
@@ -815,6 +814,9 @@ impl Sim {
                 self.cmd.scores.teams.retain(|x| x.name != name);
                 self.cmd.scores.dirty = true;
                 self.sb_send(CmdEvent::Team { name, method: 1, info: None, members: Vec::new() });
+                for m in &tm.members {
+                    self.sync_mob_team(m);
+                }
                 self.ok(src, Text::tr("commands.team.remove.success", vec![Self::team_text(&tm)]), true);
                 Ok(self.cmd.scores.teams.len() as i32)
             }

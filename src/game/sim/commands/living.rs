@@ -30,8 +30,11 @@ impl Sim {
         if a.has("cause") {
             self.arg_entity(a, "cause", src)?;
         }
+        let name = self.display_name(target);
         let hurt = if self.is_player(target) {
             self.hurt(target, amount, kind, attacker, 0.0)
+        } else if self.mob(target).is_some() {
+            self.hurt_mob(target, amount, kind, attacker)
         } else if self.entities.contains_key(&target) {
             // Items and experience orbs have 5 health and break when it runs out.
             if amount >= 5.0 {
@@ -46,7 +49,6 @@ impl Sim {
         if !hurt {
             return Err(CmdError::key("commands.damage.invulnerable"));
         }
-        let name = self.display_name(target);
         self.ok(src, Text::tr("commands.damage.success", vec![jf(amount), name]), true);
         Ok(1)
     }

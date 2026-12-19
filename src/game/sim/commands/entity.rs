@@ -161,6 +161,8 @@ impl Sim {
             e.sent_pos = pos;
             e.sent_vel = [0.0; 3];
             self.broadcast(Event::EntitiesMoved(vec![(id, pos, [0.0; 3])]));
+        } else {
+            self.teleport_mob(id, pos, rot);
         }
     }
 
@@ -331,6 +333,8 @@ impl Sim {
         for &id in &targets {
             if self.is_player(id) {
                 self.hurt(id, f32::MAX, DamageKind::Kill, None, 0.0);
+            } else if self.mob(id).is_some() {
+                self.hurt_mob(id, f32::MAX, DamageKind::Kill, None);
             } else if self.entities.remove(&id).is_some() {
                 self.cmd.entity_tags.remove(&id);
                 gone.push(id);
@@ -418,18 +422,21 @@ impl Sim {
             let mut tr = Tracker::new();
             for &id in &targets {
                 let mut added = 0;
-                if self.is_player(id) {
-                    for &e in &list {
-                        let instant = effect::is_instant(e);
-                        let duration = if infinite { -1 } else if let Some(s) = secs { if instant { s } else { s * 20 } } else if instant { 1 } else { 600 };
-                        let mut eff = Effect::new(e, duration, amp);
-                        eff.particles = !hide;
-                        if instant {
-                            self.apply_now_or_add(id, eff);
-                            added += 1;
-                        } else if self.add_effect(id, eff) {
+                let player = self.is_player(id);
+                for &e in &list {
+                    let instant = effect::is_instant(e);
+                    let duration = if infinite { -1 } else if let Some(s) = secs { if instant { s } else { s * 20 } } else if instant { 1 } else { 600 };
+                    let mut eff = Effect::new(e, duration, amp);
+                    eff.particles = !hide;
+                    if !player {
+                        if self.mob_add_effect(id, eff) {
                             added += 1;
                         }
+                    } else if instant {
+                        self.apply_now_or_add(id, eff);
+                        added += 1;
+                    } else if self.add_effect(id, eff) {
+                        added += 1;
                     }
                 }
                 tr.track(id, added);
@@ -445,7 +452,7 @@ impl Sim {
         match effects {
             None => {
                 for &id in &targets {
-                    let r = self.clear_effects(id);
+                    let r = if self.is_player(id) { self.clear_effects(id) } else { self.mob_clear_effects(id) };
                     tr.track(id, r as i32);
                 }
                 self.respond(src, &tr, true, true, Some(CmdError::key("commands.effect.clear.everything.failed")), |n, _| Text::tr("commands.effect.clear.everything.success.single", vec![n]), |c, _| Text::tr("commands.effect.clear.everything.success.multiple", vec![t(c)]))
@@ -457,7 +464,7 @@ impl Sim {
                 for &id in &targets {
                     let mut n = 0;
                     for &e in &list {
-                        if self.remove_effect(id, e) {
+                        if if self.is_player(id) { self.remove_effect(id, e) } else { self.mob_remove_effect(id, e) } {
                             n += 1;
                         }
                     }

@@ -196,7 +196,8 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   `/playsound`, `/stopsound`, `/tellraw`, `/msg`, `/say`, `/me`, `/teammsg`, `/random`,
   `/difficulty`, `/defaultgamemode`, `/seed`, `/kick`, `/list`, `/save-all`, `/save-off`,
   `/save-on`, `/stop`, `/transfer`, `/help`, `/worldborder` (saved in `world_border.dat`),
-  `/time`, `/weather`, `/damage`, `/enchant`, `/rotate`, `/spreadplayers` and `/spawnpoint`.
+  `/time`, `/weather`, `/damage`, `/enchant`, `/rotate`, `/spreadplayers`, `/spawnpoint` and
+  `/summon`. Entity commands and selectors (`@e`, `type=`, `nbt=`...) reach mobs too.
   Java gets vanilla's command tree for the player's level; Bedrock gets a matching command
   list. RCON speaks vanilla's protocol.
 - Data packs and functions: packs in the world's `datapacks` folder (folders or zip files,
