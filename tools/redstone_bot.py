@@ -2,8 +2,9 @@
 # lever and a lamp (the wire connects), pulling the lever (wire powers, lamp lights, the
 # lamp's 4-tick turn-off delay), a repeater's delay cycling and its 2-tick delay, a note
 # block playing when tuned, the lamp going out when the wire is broken, a piston
-# pushing stone out and retracting (block events, head, moved block), and a dispenser
-# firing an item.
+# pushing stone out and retracting (block events, head, moved block), a dispenser
+# firing an item, tripwire hooks attaching across string and tripped by the player walking
+# into it, and rails joining and a powered rail switched by a lever.
 #
 #   VANILLA_BLOCKS=/tmp/gen/out/reports/blocks.json python3 tools/redstone_bot.py <host> <port> <out-dir>
 import sys, os, json, time
@@ -158,3 +159,62 @@ a.events.clear()
 a.use_on(DX, y, row3, 1); a.pump(0.4)
 expect(a.slot(0) == (ITEM['cobblestone'], 2), f'two cobblestone are left: {a.slot(0)}')
 a.close(); a.pump(0.2)
+
+# Tripwire: hooks on two walls facing each other attach when the second one goes in (with
+# string between them); the player walking into the string powers them, and once off it
+# they let go 10 ticks later. First walk (a block at a time) to just south of where the
+# string goes, so it is in reach.
+row4 = z + 8
+TX = x + 2
+px, py, pz = a.pos
+for k in range(1, int(row4 + 2.5 - pz) + 1):
+    a.move(px, py, pz + k); a.pump(0.05)
+for k in range(1, int(TX + 2.5 - px) + 1):
+    a.move(px + k, py, row4 + 2.5); a.pump(0.05)
+a.look(-90.0, 0.0); a.pump(0.1)          # looking east: the hook faces west
+a.place('stone', TX - 1, y, row4)
+a.place('stone', TX + 5, y, row4)
+a.place('tripwire_hook', TX + 4, y, row4)
+for i in range(1, 4):
+    a.place('string', TX + i, y, row4)
+a.look(90.0, 0.0); a.pump(0.1)           # looking west: the hook faces east
+a.events.clear()
+a.place('tripwire_hook', TX, y, row4)
+a.pump(0.3)
+h1, h2 = block_at((TX, y, row4)), block_at((TX + 4, y, row4))
+expect(bool(h1) and h1[1]['facing'] == 'east' and h1[1]['attached'] == 'true', f'the second hook faces east and attaches: {h1}')
+expect(bool(h2) and h2[1]['facing'] == 'west' and h2[1]['attached'] == 'true', f'and the first hook attaches too: {h2}')
+strs = [block_at((TX + i, y, row4)) for i in range(1, 4)]
+expect(all(s_ and s_[1]['attached'] == 'true' and s_[1]['east'] == 'true' and s_[1]['west'] == 'true' for s_ in strs), f'the string is attached and joined up: {strs}')
+expect(('sound', 'minecraft:block.tripwire.attach') in a.events, 'with the attach click')
+# Step onto the middle string.
+a.move(TX + 2.5, y, row4 + 1.5); a.pump(0.1)
+a.events.clear()
+a.move(TX + 2.5, y, row4 + 0.5); a.pump(0.4)
+s2 = block_at((TX + 2, y, row4))
+h1 = block_at((TX, y, row4))
+expect(bool(s2) and s2[1]['powered'] == 'true', f'the string is pressed under the player: {s2}')
+expect(bool(h1) and h1[1]['powered'] == 'true', f'and the hooks are powered: {h1}')
+expect(('sound', 'minecraft:block.tripwire.click_on') in a.events, 'with the click-on sound')
+a.events.clear()
+a.move(TX + 2.5, y, row4 + 1.5); a.pump(0.2)
+a.move(TX + 2.5, y, row4 + 2.5); a.pump(1.0)
+h1 = block_at((TX, y, row4))
+expect(bool(h1) and h1[1]['powered'] == 'false' and h1[1]['attached'] == 'true', f'stepping off lets the hooks go: {h1}')
+expect(('sound', 'minecraft:block.tripwire.click_off') in a.events, 'with the click-off sound')
+
+# Rails placed looking east run east-west; a lever beside a powered rail powers it and the
+# rail joined to it.
+row5 = row4 + 4
+a.look(-90.0, 0.0); a.pump(0.1)
+a.place('rail', TX, y, row5)
+a.place('powered_rail', TX + 2, y, row5)
+a.place('powered_rail', TX + 3, y, row5)
+a.place('lever', TX + 4, y, row5)
+r1, p1 = block_at((TX, y, row5)), block_at((TX + 2, y, row5))
+expect(bool(r1) and r1[1]['shape'] == 'east_west', f'the rail runs east-west: {r1}')
+expect(bool(p1) and p1[1]['shape'] == 'east_west', f'and so do the powered rails: {p1}')
+a.use_on(TX + 4, y, row5, 1); a.pump(0.4)
+p1, p2 = block_at((TX + 2, y, row5)), block_at((TX + 3, y, row5))
+expect(bool(p2) and p2[1]['powered'] == 'true', f'the lever powers the powered rail next to it: {p2}')
+expect(bool(p1) and p1[1]['powered'] == 'true', f'and the one joined to it: {p1}')

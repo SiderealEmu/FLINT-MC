@@ -4,7 +4,8 @@
 // (the lamp returns to its first block); a note block tuned with a click plays Bedrock's
 // "note" sound ((instrument << 8) | note) and its particle block event (bedrock-protocol
 // names block event type 1 "change_state": it is the instrument here); a piston pushing
-// stone, its arm drawn from PistonArm block actor data.
+// stone, its arm drawn from PistonArm block actor data; a dispenser firing; tripwire hooks
+// attaching across string.
 // usage: node bredstone.js <port>
 const bedrock = require('bedrock-protocol')
 const port = +process.argv[2]
@@ -144,6 +145,22 @@ c.once('spawn', async () => {
   check('and saw smoke out of its north face', evs2.some(p => p.event === 'particle_shoot' && p.data === 1), short(evs2))
   const flew = since('add_item_entity', items).filter(p => p.item && p.item.network_id === ids['minecraft:cobblestone'])
   check('one cobblestone flew out', flew.length === 1, short(since('add_item_entity', items)))
+
+  // Tripwire: two hooks on walls facing each other along x, two blocks north of the
+  // player, string between them; the second hook attaches both (Bedrock's "attach" sound)
+  // and the string changes.
+  const TX = bx - 3, TZ = bz - 4
+  await place('minecraft:stone', TX - 1, by, TZ)
+  await place('minecraft:stone', TX + 5, by, TZ)
+  await place('minecraft:tripwire_hook', TX, by, TZ)
+  for (let i = 1; i <= 3; i++) await place('minecraft:string', TX + i, by, TZ)
+  const tn = count('update_block'), ts = count('level_sound_event')
+  await place('minecraft:tripwire_hook', TX + 4, by, TZ)
+  await sleep(300)
+  const att = since('level_sound_event', ts).filter(p => p.sound_id === 'attach')
+  check('the hooks attach with Bedrock\'s attach sound', att.length >= 1, short(since('level_sound_event', ts)))
+  const strUps = since('update_block', tn).filter(p => p.position.z === TZ && p.position.y === by && p.position.x > TX && p.position.x < TX + 4)
+  check('and the string between them changed (attached)', new Set(strUps.map(p => p.position.x)).size === 3, short(strUps))
   finish()
 })
 

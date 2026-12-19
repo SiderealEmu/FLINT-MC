@@ -597,6 +597,99 @@ fn crafter_crafts_into_the_chest_in_front() {
 }
 
 /// `minecraft:name[k=v,...]` with properties sorted by name, like the vanilla driver prints.
+#[test]
+fn rails_join_curve_and_slope() {
+    let mut s = sim("rails");
+    let rail = |sh: &str| st("rail", &[("shape", sh)]);
+    s.put([0, -60, 0], rail("north_south"));
+    s.put([1, -60, 0], rail("north_south"));
+    assert_eq!((s.prop([0, -60, 0], "shape"), s.prop([1, -60, 0], "shape")), ("east_west", "east_west"));
+    // A third rail to the south turns the first into a curve.
+    s.put([0, -60, 1], rail("north_south"));
+    assert_eq!(s.prop([0, -60, 0], "shape"), "south_east");
+    // A rail one block up next to the end of a line makes it slope.
+    s.put([3, -60, 0], ids::STONE);
+    s.put([3, -59, 0], rail("north_south"));
+    s.put([2, -60, 0], rail("north_south"));
+    assert_eq!(s.prop([2, -60, 0], "shape"), "ascending_east");
+    assert_eq!(s.prop([3, -59, 0], "shape"), "east_west");
+    // Rails need ground: taking the stone away drops the upper rail.
+    s.set_block_flags([3, -60, 0], ids::AIR, fl::ALL);
+    assert_eq!(registry().block_of(s.bs([3, -59, 0])).name, "air");
+}
+
+#[test]
+fn powered_rails_carry_power_eight_rails() {
+    let mut s = sim("poweredrail");
+    for x in 0..11 {
+        s.put([x, -60, 0], st("powered_rail", &[("shape", "east_west")]));
+    }
+    s.put([0, -60, 1], st("redstone_block", &[]));
+    let on: Vec<&str> = (0..11).map(|x| s.prop([x, -60, 0], "powered")).collect();
+    assert_eq!(on, ["true", "true", "true", "true", "true", "true", "true", "true", "true", "false", "false"]);
+    s.set_block_flags([0, -60, 1], ids::AIR, fl::ALL);
+    assert!((0..11).all(|x| s.prop([x, -60, 0], "powered") == "false"));
+}
+
+#[test]
+fn tripwire_hooks_attach_and_trip() {
+    let mut s = sim("tripwire");
+    s.put([-1, -60, 0], ids::STONE);
+    s.put([5, -60, 0], ids::STONE);
+    s.put([0, -60, 0], st("tripwire_hook", &[("facing", "east")]));
+    for x in 1..4 {
+        s.put([x, -60, 0], st("tripwire", &[]));
+    }
+    s.put([4, -60, 0], st("tripwire_hook", &[("facing", "west")]));
+    assert_eq!((s.prop([0, -60, 0], "attached"), s.prop([4, -60, 0], "attached")), ("true", "true"));
+    assert!((1..4).all(|x| s.prop([x, -60, 0], "attached") == "true"));
+    assert_eq!(s.prop([2, -60, 0], "east"), "true");
+    // An item on the string powers both hooks, and the wall behind them.
+    s.spawn_entity([2.5, -60.0, 0.5], [0.0; 3], Body::Item { stack: stack("dirt", 1), pickup_delay: 10 });
+    s.entities_inside_blocks();
+    assert_eq!((s.prop([0, -60, 0], "powered"), s.prop([4, -60, 0], "powered")), ("true", "true"));
+    assert_eq!(s.direct_signal_to([-1, -60, 0]), 15);
+    let ids_: Vec<i32> = s.entities.keys().copied().collect();
+    for id in ids_ {
+        s.entities.remove(&id);
+    }
+    s.run(11);
+    assert_eq!(s.prop([2, -60, 0], "powered"), "false");
+    assert_eq!((s.prop([0, -60, 0], "powered"), s.prop([4, -60, 0], "powered")), ("false", "false"));
+    // Cutting the string trips the hooks once, then they detach.
+    s.set_block_flags([2, -60, 0], ids::AIR, fl::ALL);
+    assert_eq!(s.prop([0, -60, 0], "powered"), "true");
+    s.run(11);
+    assert_eq!((s.prop([0, -60, 0], "powered"), s.prop([0, -60, 0], "attached")), ("false", "false"));
+    assert_eq!(s.prop([1, -60, 0], "attached"), "false");
+    // Shears disarm a string: breaking it then detaches the hooks without powering them.
+    s.put([2, -60, 0], st("tripwire", &[]));
+    assert_eq!(s.prop([4, -60, 0], "attached"), "true");
+    let w = s.bs([3, -60, 0]);
+    s.wire_player_will_destroy([3, -60, 0], w, true);
+    s.set_block_flags([3, -60, 0], ids::AIR, fl::ALL);
+    assert_eq!((s.prop([4, -60, 0], "powered"), s.prop([4, -60, 0], "attached")), ("false", "false"));
+}
+
+#[test]
+fn daylight_detector_follows_the_sun() {
+    let mut s = sim("daylight");
+    s.put([0, -60, 0], st("daylight_detector", &[]));
+    s.set_clock(0, 6000);
+    let d = s.bs([0, -60, 0]);
+    s.daylight_update(d, [0, -60, 0]);
+    assert_eq!(s.prop([0, -60, 0], "power"), "15");
+    s.set_clock(0, 18000);
+    let d = s.bs([0, -60, 0]);
+    s.daylight_update(d, [0, -60, 0]);
+    assert_eq!(s.prop([0, -60, 0], "power"), "0");
+    // Inverted, it gives 15 minus the sky light.
+    let inv = kind::set_bool(s.bs([0, -60, 0]), "inverted", true);
+    s.set_block_flags([0, -60, 0], inv, fl::CLIENTS);
+    s.daylight_update(inv, [0, -60, 0]);
+    assert_eq!(s.prop([0, -60, 0], "power"), "11");
+}
+
 fn state_string(state: u16) -> String {
     let r = registry();
     let b = r.block_of(state);

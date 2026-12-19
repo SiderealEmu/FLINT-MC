@@ -29,9 +29,11 @@ mod maps;
 mod mobs;
 mod time;
 mod pistons;
+mod rails;
 mod redstone;
 #[cfg(test)]
 mod redstone_tests;
+mod tripwire;
 mod update;
 mod work;
 
@@ -1092,6 +1094,10 @@ impl Sim {
                     self.adopt_moving(pos);
                     continue;
                 }
+                if kind::of(state) == Kind::DaylightDetector {
+                    self.tick_daylight_detector(pos);
+                    continue;
+                }
                 if !crate::data::block_entities::of_block(registry().block_of(state).name).is_some_and(super::container::ticks) {
                     continue;
                 }
@@ -1506,6 +1512,10 @@ impl Sim {
         // A creative player breaking a piston head takes the piston too (no drops).
         if !survival && kind::of(state) == Kind::PistonHead {
             self.head_player_will_destroy(state, [x, y, z]);
+        }
+        // Shears disarm string before it breaks (`TripWireBlock.playerWillDestroy`).
+        if kind::of(state) == Kind::Tripwire {
+            self.wire_player_will_destroy([x, y, z], state, tool.info().name == "shears");
         }
         // The other half of a door, bed or tall plant goes without dropping anything.
         if let Some((ox, oy, oz)) = place::other_half(x, y, z, state) {
