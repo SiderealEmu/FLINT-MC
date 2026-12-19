@@ -105,6 +105,7 @@ pub mod sb {
     pub const CONTAINER_CLICK: i32 = 18;
     pub const RENAME_ITEM: i32 = 49;
     pub const SET_BEACON: i32 = 53;
+    pub const CONTAINER_SLOT_STATE_CHANGED: i32 = 20;
     pub const CONTAINER_CLOSE: i32 = 19;
     pub const KEEP_ALIVE: i32 = 28;
     pub const MOVE_PLAYER_POS: i32 = 30;

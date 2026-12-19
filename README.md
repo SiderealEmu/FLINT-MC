@@ -163,15 +163,18 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   and vanilla's rules for which effects each level allows (a second effect, or the same one
   at level II, from level 4), and the effects reaching every player within range every four
   seconds. The chosen effects are saved in vanilla's format.
+- Crafters (both editions): placed facing the player, a 3x3 grid that previews the recipe
+  result, slots switched off and on by clicking them, hoppers spreading items one per slot
+  around switched-off slots, all saved in vanilla's format. Firing on a redstone pulse
+  comes with redstone.
 - The default game mode is survival, on easy difficulty, with PvP on.
 
 ## Not in scope yet
 
 - Skins across editions: Java players' own skins are not yet shown to Bedrock players, nor
   Bedrock skins to Java players (Java only accepts skins signed by Mojang).
-- Being built, in this order: the crafter, maps and the
-  cartography table, vanilla terrain generation, mobs and
-  projectiles, redstone, fluids and crops, the Nether and the End, then the full command
+- Being built, in this order: maps and the cartography table, vanilla terrain generation,
+  mobs and projectiles, redstone, fluids and crops, the Nether and the End, then the full command
   set with ops, bans and game rules. Chunks that do not exist on disk are generated as
   superflat for now.
 - The Nether and the End are not loaded yet (only the overworld).
@@ -287,6 +290,11 @@ compression_threshold = 256
   second player, the choice surviving a restart, a block over the beam, breaking) and
   `bbeacon.js` (9 checks through Bedrock's beacon_payment request). Vanilla's codecs decoded
   all 1,539 recorded Java packets and read the saved beacon.
+- **Crafters.** [`tools/crafter_bot.py`](tools/crafter_bot.py) (32 checks: placement facing,
+  the preview, switching slots, refused items, shift-clicks, a hopper feeding the grid, the
+  grid and switches surviving a restart, breaking) and `bcrafter.js` (9 checks through
+  Bedrock's toggle_crafter_slot_request). Vanilla's codecs decoded all 427 recorded Java
+  packets and read the saved crafters.
 - **Not yet checked: real game clients.** Testing with the official Java and Bedrock games
   is the next step.
 

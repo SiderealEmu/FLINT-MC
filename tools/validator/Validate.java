@@ -76,8 +76,13 @@ public class Validate {
                                 if (r.isError()) { bad++; System.out.println("FAIL " + id + " RecipesUsed: " + r.error().get().message()); }
                                 else { ok++; System.out.println(id + " RecipesUsed " + r.getOrThrow()); }
                             }
-                            for (String k : new String[]{"cooking_time_spent", "cooking_total_time", "lit_time_remaining", "lit_total_time", "BrewTime", "Fuel", "total_brew_time", "total_fuel", "TransferCooldown"}) {
+                            for (String k : new String[]{"cooking_time_spent", "cooking_total_time", "lit_time_remaining", "lit_total_time", "BrewTime", "Fuel", "total_brew_time", "total_fuel", "TransferCooldown", "crafting_ticks_remaining", "triggered"}) {
                                 if (c.contains(k)) System.out.println(id + " " + k + "=" + c.getIntOr(k, -1));
+                            }
+                            if (c.contains("disabled_slots")) {
+                                var t = c.get("disabled_slots");
+                                if (t instanceof net.minecraft.nbt.IntArrayTag ia) { ok++; System.out.println(id + " disabled_slots " + java.util.Arrays.toString(ia.getAsIntArray())); }
+                                else { bad++; System.out.println("FAIL " + id + " disabled_slots is " + t.getType().getName()); }
                             }
                             if (c.contains("CustomName")) {
                                 var r = net.minecraft.network.chat.ComponentSerialization.CODEC.parse(ops, c.get("CustomName"));

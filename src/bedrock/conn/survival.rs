@@ -34,6 +34,7 @@ fn container_type(kind: MenuKind) -> u8 {
         MenuKind::Smithing => 33,
         MenuKind::Loom => 24,
         MenuKind::Beacon => 13,
+        MenuKind::Crafter => 36,
     }
 }
 
@@ -59,6 +60,7 @@ fn storage_name(kind: MenuKind) -> Option<u8> {
         MenuKind::Chest(_) | MenuKind::EnderChest | MenuKind::Dispenser | MenuKind::Dropper | MenuKind::Hopper => Some(SLOT_LEVEL_ENTITY),
         MenuKind::Barrel => Some(SLOT_BARREL),
         MenuKind::ShulkerBox => Some(SLOT_SHULKER_BOX),
+        MenuKind::Crafter => Some(SLOT_CRAFTER),
         _ => None,
     }
 }
@@ -111,6 +113,8 @@ fn menu_window_slot(kind: MenuKind, window: u8, i: usize) -> Option<(u32, u32)> 
         // The table's 3×3 grid lives in the UI container at 32..41.
         MenuKind::Crafting if (1..10).contains(&i) => Some((WINDOW_UI, 31 + i as u32)),
         _ if kind.is_work() => work_ui(kind).get(i).map(|&(_, ui)| (WINDOW_UI, ui as u32)),
+        // The crafter's result preview is slot 50 of its own window (as Geyser does).
+        MenuKind::Crafter if i == 45 => Some((window as u32, 50)),
         _ if block_screen(kind) && i < kind.own_count() => Some((window as u32, bedrock_index(kind, i) as u32)),
         _ => None,
     }
@@ -193,6 +197,8 @@ fn default_container(s: ReqSlot, screen: Option<MenuKind>) -> (u8, u8) {
 fn same_name(want: Option<u8>, got: u8) -> bool {
     const INGREDIENTS: [u8; 3] = [SLOT_FURNACE_INGREDIENT, SLOT_BLAST_FURNACE_INGREDIENT, SLOT_SMOKER_INGREDIENT];
     match want {
+        // The crafter's grid goes by its own name or the generic block container's.
+        Some(SLOT_CRAFTER) => got == SLOT_CRAFTER || got == SLOT_LEVEL_ENTITY,
         Some(w) => w == got || (INGREDIENTS.contains(&w) && INGREDIENTS.contains(&got)),
         None => false,
     }
@@ -743,6 +749,7 @@ impl Conn {
         self.inv_open = false;
         self.screen = Some((window, kind));
         let [x, y, z] = block.unwrap_or([self.pos.x as i32, self.pos.y as i32, self.pos.z as i32]);
+        self.screen_block = [x, y, z];
         self.send(CONTAINER_OPEN, |b| {
             b.u8(window);
             b.u8(container_type(kind));
@@ -789,6 +796,9 @@ impl Conn {
                 items[bedrock_index(kind, j)] = it;
             }
             self.inventory_content(window as u32, &items);
+            if kind == MenuKind::Crafter && slots.len() > 45 {
+                self.screen_slots_event(window, &[(45, slots[45].clone())]);
+            }
             return;
         }
         let changed: Vec<(i16, ItemStack)> = slots.iter().cloned().enumerate().map(|(i, s)| (i as i16, s)).collect();
@@ -821,6 +831,15 @@ impl Conn {
             if ch(1) {
                 send(2, data[1]);
             }
+        } else if kind == MenuKind::Crafter {
+            // Bedrock shows the switched-off slots and the powered look from the block actor.
+            let [x, y, z] = self.screen_block;
+            let mut c = crate::nbt::Compound::new();
+            crate::world::encode::bedrock_crafter(x, y, z, &data, &mut c);
+            self.send(BLOCK_ACTOR_DATA, |b| {
+                b.block_pos(x, y, z);
+                crate::nbt::write_bedrock_network(&c, b);
+            });
         } else if kind == MenuKind::BrewingStand {
             // Bedrock counts brewing down from 400.
             if ch(0) || ch(2) {

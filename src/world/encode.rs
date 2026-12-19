@@ -291,6 +291,22 @@ pub fn bedrock_block_actor(x: i32, y: i32, z: i32, state: u16, be: Option<&crate
         crate::game::banner::bedrock_patterns(&layers, &mut c);
         return Some(c);
     }
+    if name == "crafter" {
+        let mut data = [0; 10];
+        if let Some(be) = be {
+            if let Some(Tag::IntArray(v)) = be.get("disabled_slots") {
+                for &i in v {
+                    if (0..9).contains(&i) {
+                        data[i as usize] = 1;
+                    }
+                }
+            }
+            data[9] = be.int("triggered").unwrap_or(0) as i32;
+        }
+        let mut c = crate::nbt::Compound::new();
+        bedrock_crafter(x, y, z, &data, &mut c);
+        return Some(c);
+    }
     if name == "beacon" {
         // The chosen effects by Bedrock id (the client works out the levels and the beam).
         // Geyser and PocketMine name them in lower case, Dragonfly capitalised: both go out.
@@ -323,6 +339,20 @@ pub fn bedrock_block_actor(x: i32, y: i32, z: i32, state: u16, be: Option<&crate
         c.insert("pairz", Tag::Int(pz));
     }
     Some(c)
+}
+
+/// A crafter's Bedrock block actor from its screen data (1 per switched-off slot, then
+/// powered): the slots as a bit mask, and a long crafting time while powered (Geyser's way
+/// of showing it).
+pub fn bedrock_crafter(x: i32, y: i32, z: i32, data: &[i32; 10], c: &mut crate::nbt::Compound) {
+    use crate::nbt::Tag;
+    c.insert("id", Tag::String("Crafter".into()));
+    c.insert("x", Tag::Int(x));
+    c.insert("y", Tag::Int(y));
+    c.insert("z", Tag::Int(z));
+    let mask = (0..9).filter(|&i| data[i] != 0).fold(0i16, |m, i| m | 1 << i);
+    c.insert("disabled_slots", Tag::Short(mask));
+    c.insert("crafting_ticks_remaining", Tag::Int(if data[9] != 0 { 10_000 } else { 0 }));
 }
 
 /// A campfire's Bedrock block actor: its food as `Item1`..`Item4` with cooking times.
@@ -388,7 +418,7 @@ pub fn bedrock_tail(c: &Chunk, pos: super::ChunkPos) -> (u32, Vec<u8>) {
         let state = c.get(lx, ly, lz);
         let (x, y, z) = (pos.x * 16 + lx, ly + super::MIN_Y, pos.z * 16 + lz);
         if let Some(a) = bedrock_block_actor(x, y, z, state, Some(be)) {
-            if a.get("pairx").is_some() || matches!(a.str("id"), Some("Banner" | "Beacon")) || a.get("Item1").is_some() || a.get("Item2").is_some() || a.get("Item3").is_some() || a.get("Item4").is_some() {
+            if a.get("pairx").is_some() || matches!(a.str("id"), Some("Banner" | "Beacon" | "Crafter")) || a.get("Item1").is_some() || a.get("Item2").is_some() || a.get("Item3").is_some() || a.get("Item4").is_some() {
                 crate::nbt::write_bedrock_network(&a, &mut out);
             }
         }

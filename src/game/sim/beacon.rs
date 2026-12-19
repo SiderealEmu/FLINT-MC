@@ -146,7 +146,7 @@ impl Sim {
     }
 
     /// Everyone with this beacon's screen open sees its current data.
-    fn beacon_viewers(&mut self, pos: [i32; 3], d: [i32; 4]) {
+    fn beacon_viewers(&mut self, pos: [i32; 3], d: [i32; 10]) {
         for p in self.players.values_mut() {
             if p.menu.kind == MenuKind::Beacon && p.menu.block == Some(pos) {
                 p.menu.work.beacon = [d[0], d[1], d[2]];

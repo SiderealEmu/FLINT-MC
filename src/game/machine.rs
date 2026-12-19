@@ -23,6 +23,30 @@ pub enum Machine {
     Hopper(Hopper),
     Campfire(Campfire),
     Beacon(Beacon),
+    Crafter(Crafter),
+}
+
+/// Vanilla `CrafterBlockEntity`'s state beside its nine items: which grid slots are switched
+/// off, whether it is powered, and the ticks left of its crafting animation. (Crafting itself
+/// is set off by redstone.)
+#[derive(Clone, Debug, Default)]
+pub struct Crafter {
+    pub disabled: [bool; 9],
+    pub triggered: bool,
+    pub ticks: i32,
+}
+
+impl Crafter {
+    /// Vanilla `canPlaceItem`, for hoppers: not into a switched-off slot or a full stack,
+    /// and into a non-empty slot only if no later slot holds less of the same item (or
+    /// nothing), so hoppers spread items over the grid.
+    pub fn accepts(&self, items: &[ItemStack], slot: usize) -> bool {
+        let Some(cur) = items.get(slot) else { return false };
+        if self.disabled[slot] || cur.count >= cur.max_stack() {
+            return false;
+        }
+        cur.is_empty() || !(slot + 1..9).any(|i| !self.disabled[i] && (items[i].is_empty() || items[i].count < cur.count && items[i].stacks_with(cur)))
+    }
 }
 
 /// Vanilla `BeaconBlockEntity`: the pyramid's levels and the chosen effects. Levels are
@@ -173,6 +197,18 @@ impl Machine {
             let secondary = Beacon::load_effect(be, "secondary_effect");
             return Some(Machine::Beacon(Beacon { levels: 0, primary, secondary, beam: false, checked: false }));
         }
+        if ty == "crafter" {
+            let mut disabled = [false; 9];
+            if let Some(Tag::IntArray(v)) = be.remove("disabled_slots") {
+                for i in v {
+                    if (0..9).contains(&i) {
+                        disabled[i as usize] = true;
+                    }
+                }
+            }
+            let triggered = int(be, "triggered", 0) == 1;
+            return Some(Machine::Crafter(Crafter { disabled, triggered, ticks: int(be, "crafting_ticks_remaining", 0) }));
+        }
         if ty == "hopper" {
             return Some(Machine::Hopper(Hopper { cooldown: int(be, "TransferCooldown", -1), ticked: 0 }));
         }
@@ -193,10 +229,15 @@ impl Machine {
     /// Called after loading, with the items: a brewing stand that was brewing remembers its
     /// reagent (vanilla sets it from the ingredient slot).
     pub fn loaded(&mut self, items: &[ItemStack]) {
-        if let Machine::Brewing(b) = self {
-            if b.brew_time > 0 {
-                b.ingredient = items.get(3).map_or(0, |s| s.id);
+        match self {
+            Machine::Brewing(b) if b.brew_time > 0 => b.ingredient = items.get(3).map_or(0, |s| s.id),
+            // Only empty slots can be switched off (vanilla `slotCanBeDisabled`).
+            Machine::Crafter(c) => {
+                for (d, s) in c.disabled.iter_mut().zip(items) {
+                    *d &= s.is_empty();
+                }
             }
+            _ => {}
         }
     }
 
@@ -243,29 +284,46 @@ impl Machine {
                 }
                 c.insert("Levels", Tag::Int(b.levels));
             }
+            Machine::Crafter(f) => {
+                c.insert("crafting_ticks_remaining", Tag::Int(f.ticks));
+                c.insert("disabled_slots", Tag::IntArray((0..9).filter(|&i| f.disabled[i as usize]).collect()));
+                c.insert("triggered", Tag::Int(f.triggered as i32));
+            }
         }
     }
 
     /// The screen's data slots in Java order (`ContainerData`).
-    pub fn data(&self) -> [i32; 4] {
+    pub fn data(&self) -> [i32; 10] {
+        let mut d = [0; 10];
         match self {
-            Machine::Furnace(f) => [f.lit_remaining, f.lit_total, f.cook_timer, f.cook_total],
-            Machine::Brewing(b) => [b.brew_time, b.fuel, b.total_brew_time, b.total_fuel],
-            Machine::Hopper(h) => [h.cooldown, 0, 0, 0],
-            Machine::Campfire(f) => f.progress,
+            Machine::Furnace(f) => d[..4].copy_from_slice(&[f.lit_remaining, f.lit_total, f.cook_timer, f.cook_total]),
+            Machine::Brewing(b) => d[..4].copy_from_slice(&[b.brew_time, b.fuel, b.total_brew_time, b.total_fuel]),
+            Machine::Hopper(h) => d[0] = h.cooldown,
+            Machine::Campfire(f) => d[..4].copy_from_slice(&f.progress),
             // BeaconMenu's data: levels, then each effect's registry id + 1 (0: none).
-            Machine::Beacon(b) => [b.levels, b.primary.map_or(0, |e| e as i32 + 1), b.secondary.map_or(0, |e| e as i32 + 1), 0],
+            Machine::Beacon(b) => d[..3].copy_from_slice(&[b.levels, b.primary.map_or(0, |e| e as i32 + 1), b.secondary.map_or(0, |e| e as i32 + 1)]),
+            // CrafterMenu's data: 1 for each switched-off slot, then whether it is powered.
+            Machine::Crafter(c) => {
+                for i in 0..9 {
+                    d[i] = c.disabled[i] as i32;
+                }
+                d[9] = c.triggered as i32;
+            }
         }
+        d
     }
 
     /// A slot's item was replaced (vanilla `setItem`): a furnace given a different input
     /// starts cooking it from zero.
     pub fn slot_set(&mut self, slot: usize, old: &ItemStack, new: &ItemStack) {
-        if let Machine::Furnace(f) = self {
-            if slot == 0 && !new.is_empty() && !old.stacks_with(new) {
+        match self {
+            Machine::Furnace(f) if slot == 0 && !new.is_empty() && !old.stacks_with(new) => {
                 f.cook_total = f.total_cook_time(new);
                 f.cook_timer = 0;
             }
+            // An item put in a switched-off crafter slot switches it back on (`setItem`).
+            Machine::Crafter(c) if slot < 9 && !new.is_empty() => c.disabled[slot] = false,
+            _ => {}
         }
     }
 
@@ -273,7 +331,7 @@ impl Machine {
         match self {
             Machine::Furnace(f) => f.tick(items),
             Machine::Brewing(b) => b.tick(items),
-            Machine::Hopper(_) | Machine::Campfire(_) | Machine::Beacon(_) => TickOut::default(),
+            Machine::Hopper(_) | Machine::Campfire(_) | Machine::Beacon(_) | Machine::Crafter(_) => TickOut::default(),
         }
     }
 }
@@ -611,7 +669,7 @@ mod tests {
         let mut m = Machine::Brewing(Brewing { brew_time: 0, total_brew_time: 400, fuel: 0, total_fuel: 20, speed: 1.0, ingredient: 0, bottles: None });
         let first = m.tick(&mut items);
         assert_eq!(first.bottles, Some([true, false, true]));
-        assert_eq!(m.data(), [400, 19, 400, 20]);
+        assert_eq!(m.data()[..4], [400, 19, 400, 20]);
         let mut brewed = false;
         for _ in 0..400 {
             brewed |= m.tick(&mut items).brewed;

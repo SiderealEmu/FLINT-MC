@@ -373,6 +373,7 @@ impl Sim {
     fn with_view<R>(&mut self, id: i32, f: impl FnOnce(&mut menu::View) -> R) -> Option<R> {
         let p = self.players.get_mut(&id)?;
         let mut buf = gather(&self.containers, &p.ender, &p.menu);
+        crafter_view(&self.containers, &mut p.menu, &buf);
         let creative = p.gamemode == 1;
         p.menu.work.xp_level = p.xp_level;
         let mut view = menu::View::new(&mut p.inv, &mut buf, &mut p.menu, creative);
@@ -451,6 +452,7 @@ impl Sim {
             return;
         }
         let cont = gather(&self.containers, &p.ender, &p.menu);
+        crafter_view(&self.containers, &mut p.menu, &cont);
         let slots = p.menu.contents(&cont, &p.inv);
         p.menu.seen = source_versions(&self.containers, p);
         p.send(Event::ScreenContent { window: p.menu.window, state_id: p.inv.state_id, slots, cursor: p.inv.cursor.clone() });
@@ -679,6 +681,27 @@ impl Sim {
                     return;
                 }
                 self.with_view(id, |v| v.rename(&name));
+            }
+            ToGame::CrafterSlot { id, window, pos, slot, enabled } => {
+                // Vanilla `CrafterBlockEntity.setSlotState`: only empty grid slots switch.
+                let Some(p) = self.players.get(&id) else { return };
+                if p.dead || p.gamemode == 3 || p.menu.kind != MenuKind::Crafter {
+                    return;
+                }
+                if window.is_some_and(|w| w != p.menu.window) || pos.is_some_and(|b| Some(b) != p.menu.block) {
+                    return;
+                }
+                let (Some(Store::Block(b)), Ok(slot @ 0..9)) = (p.menu.sources.first().copied(), usize::try_from(slot)) else { return };
+                let Some(c) = self.containers.get_mut(&b) else { return };
+                if !c.items[slot].is_empty() {
+                    return;
+                }
+                if let Some(super::machine::Machine::Crafter(m)) = &mut c.machine {
+                    if m.disabled[slot] == enabled {
+                        m.disabled[slot] = !enabled;
+                        c.machine_dirty = true;
+                    }
+                }
             }
             ToGame::SetBeacon { id, primary, secondary } => {
                 let Some(p) = self.players.get(&id) else { return };
@@ -1193,6 +1216,7 @@ impl Sim {
                     });
                 if changed {
                     let cont = gather(&self.containers, &p.ender, &p.menu);
+                    crafter_view(&self.containers, &mut p.menu, &cont);
                     p.menu.seen = source_versions(&self.containers, p);
                     let slots = p.menu.take_changes(&cont, &p.inv);
                     if !slots.is_empty() {
@@ -1201,12 +1225,7 @@ impl Sim {
                 }
                 let data = if p.menu.kind.has_data() {
                     match p.menu.sources.first() {
-                        Some(Store::Block(pos)) => self.containers.get(pos).and_then(|c| c.machine.as_ref()).map(|m| {
-                            let d = m.data();
-                            let mut out = [0; 10];
-                            out[..4].copy_from_slice(&d);
-                            (out, 4)
-                        }),
+                        Some(Store::Block(pos)) => self.containers.get(pos).and_then(|c| c.machine.as_ref()).map(|m| (m.data(), if p.menu.kind == MenuKind::Crafter { 10 } else { 4 })),
                         _ => None,
                     }
                 } else {
@@ -2357,6 +2376,22 @@ fn gather(containers: &HashMap<[i32; 3], BlockInv>, ender: &[ItemStack], menu: &
     }
     v.resize(v.len().max(menu.kind.own_count()), ItemStack::EMPTY);
     v
+}
+
+/// A crafter screen's view of its block: the switched-off slots (for the slot rules) and the
+/// result preview of the grid (vanilla `CrafterMenu.refreshRecipeResult`).
+fn crafter_view(containers: &HashMap<[i32; 3], BlockInv>, menu: &mut Menu, cont: &[ItemStack]) {
+    if menu.kind != MenuKind::Crafter {
+        return;
+    }
+    if let Some(Store::Block(pos)) = menu.sources.first() {
+        if let Some(m @ super::machine::Machine::Crafter(_)) = containers.get(pos).and_then(|c| c.machine.as_ref()) {
+            menu.work.crafter = m.data();
+        }
+    }
+    if cont.len() >= 9 {
+        menu.own[0] = recipe::recipes().craft(&cont[..9], 3).map(|(_, s)| s).unwrap_or_default();
+    }
 }
 
 /// The current version of each of a player's screen sources.

@@ -48,6 +48,10 @@ pub enum Rule {
     In(Check),
     /// A work block's result: nothing may be placed, taking uses up the inputs.
     Out,
+    /// A crafter grid slot: nothing goes into a switched-off one.
+    CrafterGrid,
+    /// The crafter's result preview (vanilla `NonInteractiveResultSlot`): look, don't touch.
+    Preview,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -81,6 +85,8 @@ pub enum MenuKind {
     Enchanting,
     Loom,
     Beacon,
+    /// Crafter: its nine grid slots, the player's, then the result preview (slot 45).
+    Crafter,
 }
 
 /// Where a container screen's items are kept.
@@ -116,6 +122,7 @@ pub fn screen_of(block: &str) -> Option<MenuKind> {
         "enchanting_table" => MenuKind::Enchanting,
         "loom" => MenuKind::Loom,
         "beacon" => MenuKind::Beacon,
+        "crafter" => MenuKind::Crafter,
         _ => return None,
     })
 }
@@ -142,6 +149,7 @@ impl MenuKind {
             MenuKind::Enchanting => 14,
             MenuKind::Loom => 19,
             MenuKind::Beacon => 10,
+            MenuKind::Crafter => 7,
         })
     }
 
@@ -152,7 +160,7 @@ impl MenuKind {
             MenuKind::Crafting => 10,
             MenuKind::Chest(rows) => rows as usize * 9,
             MenuKind::Barrel | MenuKind::EnderChest | MenuKind::ShulkerBox => 27,
-            MenuKind::Dispenser | MenuKind::Dropper => 9,
+            MenuKind::Dispenser | MenuKind::Dropper | MenuKind::Crafter => 9,
             MenuKind::Hopper | MenuKind::BrewingStand => 5,
             MenuKind::Furnace | MenuKind::BlastFurnace | MenuKind::Smoker => 3,
             MenuKind::Stonecutter | MenuKind::Enchanting => 2,
@@ -176,13 +184,15 @@ impl MenuKind {
             MenuKind::Stonecutter | MenuKind::Smithing | MenuKind::Anvil | MenuKind::Loom => 1,
             MenuKind::Enchanting => 10,
             MenuKind::Beacon => 3,
+            MenuKind::Crafter => 10,
             _ => 0,
         }
     }
 
-    /// Screens with progress bars (Java data slots): furnaces and brewing stands.
+    /// Storage screens whose block has data slots: furnaces and brewing stands (progress
+    /// bars), the crafter (switched-off slots).
     pub fn has_data(self) -> bool {
-        matches!(self, MenuKind::Furnace | MenuKind::BlastFurnace | MenuKind::Smoker | MenuKind::BrewingStand)
+        matches!(self, MenuKind::Furnace | MenuKind::BlastFurnace | MenuKind::Smoker | MenuKind::BrewingStand | MenuKind::Crafter)
     }
 
     /// Furnace screens.
@@ -202,7 +212,8 @@ impl MenuKind {
             | MenuKind::Furnace
             | MenuKind::BlastFurnace
             | MenuKind::Smoker
-            | MenuKind::BrewingStand => Some(self.own_count()),
+            | MenuKind::BrewingStand
+            | MenuKind::Crafter => Some(self.own_count()),
             _ => None,
         }
     }
@@ -236,6 +247,7 @@ impl MenuKind {
             MenuKind::Enchanting => "container.enchant",
             MenuKind::Loom => "container.loom",
             MenuKind::Beacon => "container.beacon",
+            MenuKind::Crafter => "container.crafter",
         }
     }
 }
@@ -303,11 +315,18 @@ impl Menu {
             MenuKind::ShulkerBox => Rule::NoShulker,
             MenuKind::Furnace | MenuKind::BlastFurnace | MenuKind::Smoker => [Rule::Any, Rule::FurnaceFuel, Rule::FurnaceResult][i],
             MenuKind::BrewingStand => [Rule::Potion, Rule::Potion, Rule::Potion, Rule::BrewIngredient, Rule::BrewFuel][i],
+            MenuKind::Crafter => Rule::CrafterGrid,
             _ => Rule::Any,
         };
         let mut v: Vec<Slot> = (0..kind.own_count()).map(|i| Slot { at: At::Cont(i), rule: rule(i) }).collect();
         player_slots(&mut v);
-        let mut m = Menu::new(kind, window, v, 0);
+        let own = if kind == MenuKind::Crafter {
+            v.push(Slot { at: At::Own(0), rule: Rule::Preview });
+            1
+        } else {
+            0
+        };
+        let mut m = Menu::new(kind, window, v, own);
         m.block = Some(block);
         m.seen = vec![u32::MAX; sources.len()];
         m.sources = sources;
@@ -593,7 +612,8 @@ impl View<'_> {
             Rule::BrewIngredient => machine::is_reagent(s),
             Rule::BrewFuel => machine::is_brewing_fuel(s),
             Rule::In(c) => work::accepts(c, s),
-            Rule::Out => false,
+            Rule::Out | Rule::Preview => false,
+            Rule::CrafterGrid => self.menu.work.crafter[i] == 0,
         }
     }
 
@@ -604,6 +624,7 @@ impl View<'_> {
                 self.creative || s.is_empty() || s.enchantment("binding_curse") == 0
             }
             Rule::Out => self.work_may_take(),
+            Rule::Preview => false,
             _ => true,
         }
     }

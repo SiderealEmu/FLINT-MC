@@ -5,7 +5,8 @@
 //! Blocks with sided inventories follow vanilla's `WorldlyContainer` rules: a furnace takes
 //! its input from above and fuel from the sides and gives its output (and empty buckets)
 //! from below; a brewing stand takes its reagent from above and bottles and blaze powder
-//! from the sides. A double chest is one 54-slot inventory, right half first, and hoppers
+//! from the sides; a crafter takes items only into switched-on slots, spreading them over
+//! its grid. A double chest is one 54-slot inventory, right half first, and hoppers
 //! reach it even when a block on top keeps it from opening.
 
 use super::*;
@@ -81,7 +82,7 @@ impl Inv {
 
 /// Block entity types hoppers move items in and out of.
 fn reachable(ty: &str) -> bool {
-    matches!(ty, "chest" | "trapped_chest" | "barrel" | "shulker_box" | "dispenser" | "dropper" | "hopper" | "furnace" | "blast_furnace" | "smoker" | "brewing_stand")
+    matches!(ty, "chest" | "trapped_chest" | "barrel" | "shulker_box" | "dispenser" | "dropper" | "hopper" | "furnace" | "blast_furnace" | "smoker" | "brewing_stand" | "crafter")
 }
 
 /// Vanilla `BlockState.isCollisionShapeFullBlock`.
@@ -166,6 +167,13 @@ impl Sim {
                 _ => machine::is_potion_input(s) && self.inv_get(inv, slot).is_empty(),
             },
             "shulker_box" => !s.info().name.ends_with("shulker_box"),
+            "crafter" => match self.containers.get(&inv.parts[0]) {
+                Some(c) => match &c.machine {
+                    Some(Machine::Crafter(m)) => m.accepts(&c.items, slot),
+                    _ => true,
+                },
+                None => false,
+            },
             _ => true,
         }
     }

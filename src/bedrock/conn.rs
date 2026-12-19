@@ -153,8 +153,9 @@ struct Conn {
     /// Slots named by item stack requests the game has not answered yet.
     pending_reqs: HashMap<i32, Vec<survival::Named>>,
     inv_open: bool,
-    /// The open container screen: window id and kind.
+    /// The open container screen: window id and kind, and the block it belongs to.
     screen: Option<(u8, crate::game::menu::MenuKind)>,
+    screen_block: [i32; 3],
     dead: bool,
     /// Item and experience-orb entities spawned on this client.
     entities: HashSet<i32>,
@@ -207,6 +208,7 @@ pub async fn run(sock: Arc<UdpSocket>, mut rx: mpsc::Receiver<Vec<u8>>, rak: Ses
         pending_reqs: HashMap::new(),
         inv_open: false,
         screen: None,
+        screen_block: [0; 3],
         dead: false,
         entities: HashSet::new(),
         pending_entities: HashMap::new(),
@@ -569,6 +571,12 @@ impl Conn {
             }
             (Stage::Playing, INTERACT) => self.interact(r).map_err(derr)?,
             (Stage::Spawning | Stage::Playing, CONTAINER_CLOSE) => self.container_close(r).map_err(derr)?,
+            (Stage::Playing, PLAYER_TOGGLE_CRAFTER_SLOT_REQUEST) => {
+                let pos = [r.i32_le().map_err(derr)?, r.i32_le().map_err(derr)?, r.i32_le().map_err(derr)?];
+                let slot = r.u8().map_err(derr)? as i32;
+                let disabled = r.bool().map_err(derr)?;
+                self.game.send(ToGame::CrafterSlot { id: self.id, window: None, pos: Some(pos), slot, enabled: !disabled });
+            }
             (Stage::Spawning | Stage::Playing, MOB_EQUIPMENT) => self.mob_equipment(r).map_err(derr)?,
             (Stage::Spawning | Stage::Playing, RESPAWN) => self.respawn_packet(r).map_err(derr)?,
             // The client says it is leaving (some clients send this instead of RakNet's own notice).

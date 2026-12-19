@@ -503,6 +503,18 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
             }
             "PistonBaseBlock" | "DispenserBlock" | "DropperBlock" | "CommandBlock" | "BarrelBlock" => s = set(s, "facing", DIR_NAMES[opposite(look_any(c)) as usize]),
             "ObserverBlock" => s = set(s, "facing", DIR_NAMES[look_any(c) as usize]),
+            // Front faces the player; the top follows where they face when the front is vertical
+            // (vanilla `CrafterBlock`/`JigsawBlock.getStateForPlacement`).
+            "CrafterBlock" | "JigsawBlock" => {
+                let front = if cls == "CrafterBlock" { opposite(look_any(c)) } else { face };
+                let top = match front {
+                    DOWN => opposite(h),
+                    UP if cls == "CrafterBlock" => h,
+                    UP => opposite(h),
+                    _ => UP,
+                };
+                s = set(s, "orientation", &format!("{}_{}", DIR_NAMES[front as usize], DIR_NAMES[top as usize]));
+            }
             "EndRodBlock" | "LightningRodBlock" | "WeatheringLightningRodBlock" | "AmethystClusterBlock" | "ShulkerBoxBlock" | "IceCrystalBlock" => {
                 let mut f = face;
                 // End rods flip when placed onto another rod facing the same way.

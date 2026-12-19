@@ -268,6 +268,8 @@ pub enum ToGame {
     Button { id: i32, window: u8, button: i32 },
     /// The anvil's name field changed.
     Rename { id: i32, name: String },
+    /// A crafter grid slot switched on or off: Java names the screen, Bedrock the block.
+    CrafterSlot { id: i32, window: Option<u8>, pos: Option<[i32; 3]>, slot: i32, enabled: bool },
     /// Java `set_beacon`: the effects chosen in an open beacon screen (registry ids).
     SetBeacon { id: i32, primary: Option<u8>, secondary: Option<u8> },
     /// Recipe book click: fill the open screen's grid for this recipe-book entry.

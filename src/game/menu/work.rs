@@ -75,6 +75,8 @@ pub struct Work {
     /// Beacon: its data slots (levels, primary and secondary effect + 1), kept in step with
     /// the block by the game loop.
     pub beacon: [i32; 3],
+    /// Crafter: its data slots (1 for each switched-off slot, then powered), from the block.
+    pub crafter: [i32; 10],
 }
 
 impl Default for Work {
@@ -94,6 +96,7 @@ impl Default for Work {
             xp_level: 0,
             patterns: Vec::new(),
             beacon: [0; 3],
+            crafter: [0; 10],
         }
     }
 }

@@ -822,6 +822,14 @@ impl Play {
                 let name = r.str(32767)?.to_string();
                 self.game.send(ToGame::Rename { id: me, name });
             }
+            sb::CONTAINER_SLOT_STATE_CHANGED => {
+                let slot = r.var()?;
+                let window = r.var()?;
+                let enabled = r.bool()?;
+                if let Ok(window) = u8::try_from(window) {
+                    self.game.send(ToGame::CrafterSlot { id: me, window: Some(window), pos: None, slot, enabled });
+                }
+            }
             sb::SET_BEACON => {
                 // Two optional effect holders: a presence flag, then the registry id.
                 let mut effect = || -> crate::net::buf::DResult<Option<u8>> { Ok(if r.bool()? { u8::try_from(r.var()?).ok() } else { None }) };
