@@ -175,6 +175,22 @@ def main():
         ok = tr == 7 and names == ['CmdOp'] and s0 == 24 and ln == 2
     expect(ok, 'tab completion suggests player names')
 
+    r = op.run('worldborder set 100')
+    expect('Set the world border to 100.0 block(s) wide' in r and op.got(93), f'/worldborder set sends the size ({r})')
+    r = op.run('worldborder add 20 2s')
+    expect('Growing the world border to 120.0 block(s) wide over 2.00 second(s)' in r and op.got(92), f'/worldborder add moves the border ({r})')
+    r = op.run('worldborder center 10 20')  # vec2 centers whole numbers like vanilla
+    expect('Set the center of the world border to 10.50, 20.50' in r and op.got(91), f'/worldborder center ({r})')
+    op.pump(2.0)
+    r = op.run('worldborder get')
+    expect('The world border is currently 120 block(s) wide' in r, f'the border finishes growing ({r})')
+    r = op.run('time set 1000')
+    expect('Set minecraft:overworld to 1000 tick(s)' in r and op.got(116), f'/time set sends the time ({r})')
+    r = op.run('time query minecraft:day')
+    expect(any(x.startswith('Timeline minecraft:day is at 10') for x in r), f'/time query a timeline ({r})')
+    r = op.run('weather rain')
+    expect('Set the weather to rain' in r and op.got(40), f'/weather rain starts rain ({r})')
+
     r = op.run(f'tp CmdOp 8 {y + 1} 8', 0.8)
     expect(any('Teleported CmdOp' in x for x in r) and op.pos and abs(op.pos[0] - 8.5) < 0.01, f'/tp moves the player ({r}, {op.pos})')
 
