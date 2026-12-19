@@ -5,3 +5,4 @@
 flint.toml
 /world
 /tools/*/logs
+__pycache__/
