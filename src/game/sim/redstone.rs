@@ -1,0 +1,1668 @@
+//! Redstone components, ported from vanilla 26.4.1 (`RedstoneWireBlock` with
+//! `DefaultRedstoneWireEvaluator`, `DiodeBlock`, `RepeaterBlock`, `ComparatorBlock`,
+//! `RedstoneTorchBlock`, levers, buttons, pressure plates, lamps, observers, note blocks,
+//! doors and the other blocks redstone powers). Each function names the vanilla method it
+//! follows; the order of reads, writes and updates is kept, because contraptions depend on it.
+
+use super::update::*;
+use super::*;
+use crate::data::behavior::{self, Support};
+use crate::game::kind::{self, Kind};
+
+/// Vanilla `TickPriority` values.
+pub mod prio {
+    pub const EXTREMELY_HIGH: i8 = -3;
+    pub const VERY_HIGH: i8 = -2;
+    pub const HIGH: i8 = -1;
+    pub const NORMAL: i8 = 0;
+}
+
+/// `RedstoneSide`: up, side, none (the order of the wire's side property values).
+const SIDE_UP: usize = 0;
+const SIDE_SIDE: usize = 1;
+const SIDE_NONE: usize = 2;
+
+const DIR_PROP: [&str; 6] = ["", "", "north", "south", "west", "east"];
+
+#[inline]
+fn wire_side(state: u16, d: u8) -> usize {
+    kind::get(state, DIR_PROP[d as usize]).unwrap_or(SIDE_NONE)
+}
+
+#[inline]
+fn wire_connected(state: u16, d: u8) -> bool {
+    wire_side(state, d) != SIDE_NONE
+}
+
+#[inline]
+fn with_side(state: u16, d: u8, side: usize) -> u16 {
+    kind::set(state, DIR_PROP[d as usize], side)
+}
+
+#[inline]
+fn power(state: u16) -> i32 {
+    kind::get_int(state, "power")
+}
+
+#[inline]
+fn powered(state: u16) -> bool {
+    kind::get_bool(state, "powered")
+}
+
+#[inline]
+fn facing(state: u16) -> u8 {
+    kind::get_dir(state, "facing").unwrap_or(NORTH)
+}
+
+fn is_cross(state: u16) -> bool {
+    HORIZONTAL.iter().all(|&d| wire_connected(state, d))
+}
+
+fn is_dot(state: u16) -> bool {
+    HORIZONTAL.iter().all(|&d| !wire_connected(state, d))
+}
+
+fn wire_default() -> u16 {
+    registry().block("redstone_wire").map_or(0, |b| b.default)
+}
+
+fn wire_cross() -> u16 {
+    let mut s = wire_default();
+    for d in HORIZONTAL {
+        s = with_side(s, d, SIDE_SIDE);
+    }
+    s
+}
+
+/// `FaceAttachedHorizontalDirectionalBlock.getConnectedDirection`: the side the block hangs
+/// from, seen from the block (floor: down... no: vanilla returns UP for floor, DOWN for ceiling).
+fn attached_dir(state: u16) -> u8 {
+    match kind::value(state, "face") {
+        Some("ceiling") => DOWN,
+        Some("floor") => UP,
+        _ => facing(state),
+    }
+}
+
+fn is_diode(state: u16) -> bool {
+    matches!(kind::of(state), Kind::Repeater | Kind::Comparator)
+}
+
+/// Vanilla `Mth.lerpDiscrete(t, 0, 15)`, how containers turn fullness into a signal.
+fn lerp_discrete(t: f32) -> i32 {
+    (t * 14.0).floor() as i32 + if t > 0.0 { 1 } else { 0 }
+}
+
+/// A sound name built at run time, kept for the life of the server (a few dozen at most).
+fn intern(s: &str) -> &'static str {
+    static SET: std::sync::OnceLock<parking_lot::Mutex<HashSet<&'static str>>> = std::sync::OnceLock::new();
+    let mut set = SET.get_or_init(Default::default).lock();
+    if let Some(&v) = set.get(s) {
+        return v;
+    }
+    let v: &'static str = Box::leak(s.to_string().into_boxed_str());
+    set.insert(v);
+    v
+}
+
+/// The order a Java `HashSet<BlockPos>` holding these positions iterates in (16 buckets).
+pub fn java_hash_order(ps: &mut Vec<P>) {
+    let bucket = |p: &P| {
+        let h = (p[1].wrapping_add(p[2].wrapping_mul(31))).wrapping_mul(31).wrapping_add(p[0]);
+        let h = h ^ ((h as u32) >> 16) as i32;
+        (h & 15) as usize
+    };
+    // Stable: positions in the same bucket keep their insertion order.
+    ps.sort_by_key(bucket);
+}
+
+impl Sim {
+    // ======================================================================
+    // Signals (vanilla SignalGetter and each block's getSignal/getDirectSignal)
+    // ======================================================================
+
+    /// `isSignalSource`.
+    pub(super) fn is_signal_source(&self, state: u16) -> bool {
+        if kind::of(state) == Kind::Wire {
+            return !self.eng.no_wire_signal;
+        }
+        behavior::signal_source(state)
+    }
+
+    /// `ownSignal` / `getOwnSignal`.
+    pub(super) fn own_signal(&self, state: u16, p: P) -> i32 {
+        match kind::of(state) {
+            Kind::Wire | Kind::WeightedPlate | Kind::Target | Kind::DaylightDetector | Kind::SculkSensor => power(state),
+            Kind::RedTorch | Kind::RedWallTorch => {
+                if kind::get_bool(state, "lit") {
+                    15
+                } else {
+                    0
+                }
+            }
+            Kind::Repeater => {
+                if powered(state) {
+                    15
+                } else {
+                    0
+                }
+            }
+            Kind::Comparator => {
+                if powered(state) {
+                    self.comparator_output(p)
+                } else {
+                    0
+                }
+            }
+            Kind::RedstoneBlock => 15,
+            Kind::Lever | Kind::Button | Kind::PressurePlate | Kind::Observer | Kind::TripwireHook | Kind::DetectorRail | Kind::Lectern | Kind::LightningRod => {
+                if powered(state) {
+                    15
+                } else {
+                    0
+                }
+            }
+            Kind::TrappedChest => self.openers.get(&p).map_or(0, |&n| (n as i32).clamp(0, 15)),
+            _ => 0,
+        }
+    }
+
+    /// `BlockState.getSignal(level, pos, direction)`: `dir` points from the asking block
+    /// to this one.
+    pub(super) fn signal(&self, state: u16, p: P, dir: u8) -> i32 {
+        match kind::of(state) {
+            Kind::Wire => {
+                if self.eng.no_wire_signal || dir == DOWN {
+                    return 0;
+                }
+                let pw = power(state);
+                if pw == 0 {
+                    return 0;
+                }
+                if dir != UP && !wire_connected(self.wire_connection_state(state, p), opposite(dir)) {
+                    0
+                } else {
+                    pw
+                }
+            }
+            Kind::RedTorch => {
+                if dir != UP {
+                    self.own_signal(state, p)
+                } else {
+                    0
+                }
+            }
+            Kind::RedWallTorch => {
+                if facing(state) != dir {
+                    self.own_signal(state, p)
+                } else {
+                    0
+                }
+            }
+            Kind::Repeater | Kind::Comparator | Kind::Observer => {
+                if facing(state) == dir {
+                    self.own_signal(state, p)
+                } else {
+                    0
+                }
+            }
+            Kind::Air | Kind::Other => 0,
+            _ => self.own_signal(state, p),
+        }
+    }
+
+    /// `BlockState.getDirectSignal`: strong power into the block in direction `-dir`.
+    pub(super) fn direct_signal(&self, state: u16, p: P, dir: u8) -> i32 {
+        match kind::of(state) {
+            Kind::Wire => {
+                if self.eng.no_wire_signal {
+                    0
+                } else {
+                    self.signal(state, p, dir)
+                }
+            }
+            Kind::RedTorch | Kind::RedWallTorch => {
+                if dir == DOWN {
+                    self.signal(state, p, dir)
+                } else {
+                    0
+                }
+            }
+            Kind::Repeater | Kind::Comparator | Kind::Observer => self.signal(state, p, dir),
+            Kind::Lever | Kind::Button => {
+                if powered(state) && attached_dir(state) == dir {
+                    15
+                } else {
+                    0
+                }
+            }
+            Kind::PressurePlate | Kind::WeightedPlate | Kind::TrappedChest | Kind::SculkSensor => {
+                if dir == UP {
+                    self.signal(state, p, dir)
+                } else {
+                    0
+                }
+            }
+            Kind::TripwireHook | Kind::LightningRod => {
+                if powered(state) && facing(state) == dir {
+                    15
+                } else {
+                    0
+                }
+            }
+            Kind::DetectorRail | Kind::Lectern => {
+                if powered(state) && dir == UP {
+                    15
+                } else {
+                    0
+                }
+            }
+            _ => 0,
+        }
+    }
+
+    /// `SignalGetter.getSignal(pos, direction)`: weak power, plus strong power through a
+    /// conductor.
+    pub(super) fn get_signal(&self, p: P, dir: u8) -> i32 {
+        let state = self.bs(p);
+        let s = self.signal(state, p, dir);
+        if conductor(state) {
+            s.max(self.direct_signal_to(p))
+        } else {
+            s
+        }
+    }
+
+    #[inline]
+    pub(super) fn has_signal(&self, p: P, dir: u8) -> bool {
+        self.get_signal(p, dir) > 0
+    }
+
+    /// `getDirectSignalTo`: strong power reaching a block, in direction order.
+    pub(super) fn direct_signal_to(&self, p: P) -> i32 {
+        let mut r = 0;
+        for d in ALL_DIRS {
+            let q = rel(p, d);
+            r = r.max(self.direct_signal(self.bs(q), q, d));
+            if r >= 15 {
+                return r;
+            }
+        }
+        r
+    }
+
+    /// `hasNeighborSignal`.
+    pub(super) fn has_neighbor_signal(&self, p: P) -> bool {
+        ALL_DIRS.iter().any(|&d| self.get_signal(rel(p, d), d) > 0)
+    }
+
+    /// `getBestNeighborSignal`.
+    pub(super) fn best_neighbor_signal(&self, p: P) -> i32 {
+        let mut best = 0;
+        for d in ALL_DIRS {
+            let s = self.get_signal(rel(p, d), d);
+            if s >= 15 {
+                return 15;
+            }
+            best = best.max(s);
+        }
+        best
+    }
+
+    /// `getControlInputSignal`: what reaches a diode's side.
+    fn control_input_signal(&self, p: P, dir: u8, only_diodes: bool) -> i32 {
+        let s = self.bs(p);
+        if only_diodes {
+            return if is_diode(s) { self.direct_signal(s, p, dir) } else { 0 };
+        }
+        match kind::of(s) {
+            Kind::RedstoneBlock => 15,
+            Kind::Wire => power(s),
+            _ => {
+                if self.is_signal_source(s) {
+                    self.direct_signal(s, p, dir)
+                } else {
+                    0
+                }
+            }
+        }
+    }
+
+    /// `getAnalogOutputSignal`: what a comparator reads from a block.
+    pub(super) fn analog_signal(&mut self, state: u16, p: P) -> i32 {
+        let r = registry();
+        let name = r.block_of(state).name;
+        let int = |k: &str| kind::get_int(state, k);
+        match kind::of(state) {
+            Kind::Comparator => return 0,
+            Kind::CopperBulb => return if kind::get_bool(state, "lit") { 15 } else { 0 },
+            Kind::Crafter => return self.crafter_signal(p),
+            _ => {}
+        }
+        match name {
+            "water_cauldron" | "powder_snow_cauldron" => return int("level"),
+            "lava_cauldron" => return 3,
+            "cake" => return (7 - int("bites")) * 2,
+            "composter" => return int("level"),
+            "end_portal_frame" => return if kind::get_bool(state, "eye") { 15 } else { 0 },
+            "respawn_anchor" => return ((int("charges") as f32 / 4.0) * 15.0).floor() as i32,
+            "beehive" | "bee_nest" => return int("honey_level"),
+            n if n.ends_with("candle_cake") => return 14,
+            _ => {}
+        }
+        if let Some(ty) = crate::data::block_entities::of_block(name) {
+            if matches!(ty, "chest" | "trapped_chest" | "barrel" | "shulker_box" | "dispenser" | "dropper" | "hopper" | "furnace" | "blast_furnace" | "smoker" | "brewing_stand") {
+                let mut cells = vec![p];
+                if ty == "chest" || ty == "trapped_chest" {
+                    if let Some(other) = super::hopper::double_chest_partner(&self.world, p, state) {
+                        cells = if r.prop(state, "type") == Some("right") { vec![p, other] } else { vec![other, p] };
+                    }
+                }
+                let mut sum = 0.0f32;
+                let mut size = 0usize;
+                for c in cells {
+                    let items = self.container_items(c, ty);
+                    size += items.len();
+                    for s in &items {
+                        if !s.is_empty() {
+                            sum += s.count as f32 / (s.max_stack().min(64) as f32);
+                        }
+                    }
+                }
+                if size == 0 {
+                    return 0;
+                }
+                return lerp_discrete(sum / size as f32);
+            }
+            if ty == "chiseled_bookshelf" {
+                return self.world.block_entity(p[0], p[1], p[2]).and_then(|be| be.int("last_interacted_slot")).map_or(0, |s| s as i32 + 1);
+            }
+        }
+        0
+    }
+
+    /// A container's items, live or as saved.
+    fn container_items(&self, p: P, ty: &str) -> Vec<item::ItemStack> {
+        if let Some(c) = self.containers.get(&p) {
+            return c.items.clone();
+        }
+        let be = self.world.block_entity(p[0], p[1], p[2]);
+        super::super::container::read_items(be.as_ref().and_then(|b| b.list("Items")), super::super::container::size_of(ty))
+    }
+
+    /// `CrafterBlockEntity.getRedstoneSignal`: filled or disabled slots.
+    fn crafter_signal(&self, p: P) -> i32 {
+        let items = self.container_items(p, "crafter");
+        let disabled = match self.containers.get(&p).and_then(|c| c.machine.as_ref()) {
+            Some(super::super::machine::Machine::Crafter(c)) => c.disabled,
+            _ => {
+                let be = self.world.block_entity(p[0], p[1], p[2]);
+                let mut d = [false; 9];
+                if let Some(crate::nbt::Tag::IntArray(a)) = be.as_ref().and_then(|b| b.get("disabled_slots")) {
+                    for &i in a {
+                        if (0..9).contains(&i) {
+                            d[i as usize] = true;
+                        }
+                    }
+                }
+                d
+            }
+        };
+        (0..9).filter(|&i| disabled[i] || items.get(i).is_some_and(|s| !s.is_empty())).count() as i32
+    }
+
+    // ======================================================================
+    // Behaviour dispatch from the update engine
+    // ======================================================================
+
+    pub(super) fn redstone_neighbor_changed(&mut self, k: Kind, state: u16, p: P, block: u16, _moved: bool) {
+        match k {
+            Kind::Wire => {
+                if self.wire_can_survive(p) {
+                    self.wire_update_power(p, state);
+                } else {
+                    self.drop_block_resources(state, p);
+                    self.remove_block(p, false);
+                }
+            }
+            Kind::RedTorch | Kind::RedWallTorch => {
+                if kind::get_bool(state, "lit") == self.torch_input(state, p) && !self.will_tick_this_tick(p, kind::block(state)) {
+                    self.schedule_block(p, kind::block(state), 2, prio::NORMAL);
+                }
+            }
+            Kind::Repeater | Kind::Comparator => {
+                if kind::block(self.bs(p)) != kind::block(state) {
+                    return;
+                }
+                if self.diode_can_survive(p) {
+                    self.diode_check_tick(state, p);
+                } else {
+                    self.drop_block_resources(state, p);
+                    self.remove_block(p, false);
+                    for d in ALL_DIRS {
+                        self.update_neighbors_at(rel(p, d), kind::block(state));
+                    }
+                }
+            }
+            Kind::Lamp => {
+                let lit = kind::get_bool(state, "lit");
+                if lit != self.has_neighbor_signal(p) {
+                    if lit {
+                        self.schedule_block(p, kind::block(state), 4, prio::NORMAL);
+                    } else {
+                        self.set_block_flags(p, kind::set_bool(state, "lit", true), fl::CLIENTS);
+                    }
+                }
+            }
+            Kind::NoteBlock => {
+                let signal = self.has_neighbor_signal(p);
+                if signal != powered(state) {
+                    if signal {
+                        self.play_note(state, p);
+                    }
+                    self.set_and_update(p, kind::set_bool(state, "powered", signal));
+                }
+            }
+            Kind::Door => {
+                let other = rel(p, if kind::value(state, "half") == Some("lower") { UP } else { DOWN });
+                let signal = self.has_neighbor_signal(p) || self.has_neighbor_signal(other);
+                if block != kind::block(state) && signal != powered(state) {
+                    if signal != kind::get_bool(state, "open") {
+                        self.door_sound(state, p, signal);
+                    }
+                    let s = kind::set_bool(kind::set_bool(state, "powered", signal), "open", signal);
+                    self.set_block_flags(p, s, fl::CLIENTS);
+                }
+            }
+            Kind::TrapDoor => {
+                let signal = self.has_neighbor_signal(p);
+                if signal != powered(state) {
+                    let mut s = state;
+                    if kind::get_bool(s, "open") != signal {
+                        s = kind::set_bool(s, "open", signal);
+                        self.trapdoor_sound(state, p, signal);
+                    }
+                    self.set_block_flags(p, kind::set_bool(s, "powered", signal), fl::CLIENTS);
+                    if kind::get_bool(s, "waterlogged") {
+                        self.schedule_fluid(p, behavior::WATER, 5);
+                    }
+                }
+            }
+            Kind::FenceGate => {
+                let signal = self.has_neighbor_signal(p);
+                if powered(state) != signal {
+                    let s = kind::set_bool(kind::set_bool(state, "powered", signal), "open", signal);
+                    self.set_block_flags(p, s, fl::CLIENTS);
+                    if kind::get_bool(state, "open") != signal {
+                        self.gate_sound(state, p, signal);
+                    }
+                }
+            }
+            Kind::CopperBulb => self.bulb_check_and_flip(state, p),
+            Kind::Bell => {
+                let signal = self.has_neighbor_signal(p);
+                if signal != powered(state) {
+                    if signal {
+                        self.ring_bell(state, p);
+                    }
+                    self.set_and_update(p, kind::set_bool(state, "powered", signal));
+                }
+            }
+            Kind::Hopper => self.hopper_check_powered(state, p),
+            Kind::Dispenser | Kind::Dropper => {
+                let trigger = self.has_neighbor_signal(p) || self.has_neighbor_signal(rel(p, UP));
+                let triggered = kind::get_bool(state, "triggered");
+                if trigger && !triggered {
+                    self.schedule_block(p, kind::block(state), 4, prio::NORMAL);
+                    self.set_block_flags(p, kind::set_bool(state, "triggered", true), fl::CLIENTS);
+                } else if !trigger && triggered {
+                    self.set_block_flags(p, kind::set_bool(state, "triggered", false), fl::CLIENTS);
+                }
+            }
+            Kind::Crafter => {
+                let trigger = self.has_neighbor_signal(p);
+                let triggered = kind::get_bool(state, "triggered");
+                if trigger && !triggered {
+                    self.schedule_block(p, kind::block(state), 4, prio::NORMAL);
+                    self.set_block_flags(p, kind::set_bool(state, "triggered", true), fl::CLIENTS);
+                    self.crafter_set_triggered(p, true);
+                } else if !trigger && triggered {
+                    self.set_block_flags(p, kind::set_bool(kind::set_bool(state, "triggered", false), "crafting", false), fl::CLIENTS);
+                    self.crafter_set_triggered(p, false);
+                }
+            }
+            Kind::Tnt => {
+                if self.has_neighbor_signal(p) && self.prime_tnt(p, None) {
+                    self.remove_block(p, false);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn redstone_update_shape(&mut self, k: Kind, state: u16, p: P, dir: u8, npos: P, nstate: u16) -> u16 {
+        let air = || crate::data::generated::AIR;
+        match k {
+            Kind::Wire => self.wire_update_shape(state, p, dir, nstate),
+            Kind::RedTorch => {
+                if dir == DOWN && !behavior::sturdy(nstate, UP, Support::Center) {
+                    air()
+                } else {
+                    state
+                }
+            }
+            Kind::RedWallTorch => {
+                if opposite(dir) == facing(state) && !sturdy(nstate, facing(state)) {
+                    air()
+                } else {
+                    state
+                }
+            }
+            Kind::Repeater => {
+                if dir == DOWN && !behavior::sturdy(nstate, UP, Support::Rigid) {
+                    air()
+                } else if axis(dir) != axis(facing(state)) {
+                    kind::set_bool(state, "locked", self.repeater_locked(state, p))
+                } else {
+                    state
+                }
+            }
+            Kind::Comparator => {
+                if dir == DOWN && !behavior::sturdy(nstate, UP, Support::Rigid) {
+                    air()
+                } else {
+                    state
+                }
+            }
+            Kind::Lever | Kind::Button => {
+                let att = attached_dir(state);
+                if opposite(att) == dir && !sturdy(nstate, att) {
+                    air()
+                } else {
+                    state
+                }
+            }
+            Kind::PressurePlate | Kind::WeightedPlate => {
+                if dir == DOWN && !(behavior::sturdy(nstate, UP, Support::Rigid) || behavior::sturdy(nstate, UP, Support::Center)) {
+                    air()
+                } else {
+                    state
+                }
+            }
+            Kind::Observer => {
+                if facing(state) == dir && !powered(state) && !self.has_block_tick(p, kind::block(state)) {
+                    self.schedule_block(p, kind::block(state), 2, prio::NORMAL);
+                }
+                state
+            }
+            Kind::NoteBlock => {
+                if axis(dir) == 0 {
+                    self.note_instrument(state, p)
+                } else {
+                    state
+                }
+            }
+            Kind::Door => self.door_update_shape(state, p, dir, nstate),
+            _ => {
+                let _ = npos;
+                place::shape(&self.world, p[0], p[1], p[2], state)
+            }
+        }
+    }
+
+    pub(super) fn redstone_on_place(&mut self, k: Kind, state: u16, p: P, old: u16, _moved: bool) {
+        let new_block = kind::block(old) != kind::block(state);
+        match k {
+            Kind::Wire => {
+                if new_block {
+                    self.wire_update_power(p, state);
+                    for d in VERTICAL {
+                        self.update_neighbors_at(rel(p, d), kind::block(state));
+                    }
+                    self.wire_update_neighbors_of_wires(p);
+                }
+            }
+            Kind::RedTorch | Kind::RedWallTorch => self.torch_notify(state, p),
+            Kind::Repeater | Kind::Comparator => self.diode_update_front(state, p),
+            Kind::Observer => {
+                if new_block && powered(state) && !self.has_block_tick(p, kind::block(state)) {
+                    let s = kind::set_bool(state, "powered", false);
+                    self.set_block_flags(p, s, fl::CLIENTS | fl::KNOWN_SHAPE);
+                    self.diode_update_front(s, p);
+                }
+            }
+            Kind::CopperBulb => {
+                if new_block {
+                    self.bulb_check_and_flip(state, p);
+                }
+            }
+            Kind::Hopper => {
+                if new_block {
+                    self.hopper_check_powered(state, p);
+                }
+            }
+            Kind::Target => {
+                if new_block && power(state) > 0 && !self.has_block_tick(p, kind::block(state)) {
+                    self.set_block_flags(p, kind::set_int(state, "power", 0), fl::CLIENTS | fl::KNOWN_SHAPE);
+                }
+            }
+            Kind::Tnt => {
+                if new_block && self.has_neighbor_signal(p) && self.prime_tnt(p, None) {
+                    self.remove_block(p, false);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn redstone_after_removal(&mut self, k: Kind, state: u16, p: P, moved: bool) {
+        match k {
+            Kind::Wire => {
+                if !moved {
+                    for d in ALL_DIRS {
+                        self.update_neighbors_at(rel(p, d), kind::block(state));
+                    }
+                    self.wire_update_power(p, state);
+                    self.wire_update_neighbors_of_wires(p);
+                }
+            }
+            Kind::RedTorch | Kind::RedWallTorch => {
+                if !moved {
+                    self.torch_notify(state, p);
+                }
+            }
+            Kind::Repeater | Kind::Comparator => {
+                if !moved {
+                    self.diode_update_front(state, p);
+                }
+            }
+            Kind::Lever | Kind::Button => {
+                if !moved && powered(state) {
+                    self.attached_update(state, p);
+                }
+            }
+            Kind::PressurePlate | Kind::WeightedPlate => {
+                if !moved && self.plate_signal(state) > 0 {
+                    self.plate_update(state, p);
+                }
+            }
+            Kind::Observer => {
+                if powered(state) && self.has_block_tick(p, kind::block(state)) {
+                    self.diode_update_front(kind::set_bool(state, "powered", false), p);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn redstone_tick(&mut self, k: Kind, state: u16, p: P) {
+        match k {
+            Kind::RedTorch | Kind::RedWallTorch => self.torch_tick(state, p),
+            Kind::Repeater => {
+                if self.repeater_locked(state, p) {
+                    return;
+                }
+                let on = powered(state);
+                let should = self.diode_input(state, p) > 0;
+                if on && !should {
+                    self.set_block_flags(p, kind::set_bool(state, "powered", false), fl::CLIENTS);
+                } else if !on {
+                    self.set_block_flags(p, kind::set_bool(state, "powered", true), fl::CLIENTS);
+                    if !should {
+                        self.schedule_block(p, kind::block(state), kind::get_int(state, "delay") as u32 * 2, prio::VERY_HIGH);
+                    }
+                }
+            }
+            Kind::Comparator => self.comparator_refresh(state, p),
+            Kind::Lamp => {
+                if kind::get_bool(state, "lit") && !self.has_neighbor_signal(p) {
+                    self.set_block_flags(p, kind::set_bool(state, "lit", false), fl::CLIENTS);
+                }
+            }
+            Kind::Observer => {
+                if powered(state) {
+                    self.set_block_flags(p, kind::set_bool(state, "powered", false), fl::CLIENTS);
+                } else {
+                    self.set_block_flags(p, kind::set_bool(state, "powered", true), fl::CLIENTS);
+                    self.schedule_block(p, kind::block(state), 2, prio::NORMAL);
+                }
+                self.diode_update_front(state, p);
+            }
+            Kind::Button => {
+                if powered(state) {
+                    self.button_check_pressed(state, p);
+                }
+            }
+            Kind::PressurePlate | Kind::WeightedPlate => {
+                let s = self.plate_signal(state);
+                if s > 0 {
+                    self.plate_check_pressed(state, p, s);
+                }
+            }
+            Kind::Target => {
+                if power(state) != 0 {
+                    self.set_and_update(p, kind::set_int(state, "power", 0));
+                }
+            }
+            Kind::Dispenser | Kind::Dropper | Kind::Crafter => self.dispense_from(k, state, p),
+            _ => {}
+        }
+    }
+
+    // ======================================================================
+    // Redstone wire
+    // ======================================================================
+
+    /// `canSurviveOn`: a sturdy top face, or a hopper.
+    fn wire_can_survive_on(state: u16) -> bool {
+        sturdy(state, UP) || kind::of(state) == Kind::Hopper
+    }
+
+    fn wire_can_survive(&self, p: P) -> bool {
+        Self::wire_can_survive_on(self.bs(rel(p, DOWN)))
+    }
+
+    /// `shouldRedstoneWireConnectTo`.
+    fn should_connect_to(&self, state: u16, dir: Option<u8>) -> bool {
+        match kind::of(state) {
+            Kind::Wire => true,
+            Kind::Repeater => dir.is_some_and(|d| facing(state) == d || opposite(facing(state)) == d),
+            Kind::Observer => dir == Some(facing(state)),
+            _ => dir.is_some() && self.is_signal_source(state),
+        }
+    }
+
+    /// `getConnectingSide(level, pos, direction, canConnectUp)`.
+    fn wire_connecting_side(&self, p: P, d: u8, can_up: bool) -> usize {
+        let rp = rel(p, d);
+        let rs = self.bs(rp);
+        if can_up {
+            let placeable_above = kind::of(rs) == Kind::TrapDoor || Self::wire_can_survive_on(rs);
+            if placeable_above && self.should_connect_to(self.bs(rel(rp, UP)), None) {
+                return if sturdy(rs, opposite(d)) { SIDE_UP } else { SIDE_SIDE };
+            }
+        }
+        if !self.should_connect_to(rs, Some(d)) && (conductor(rs) || !self.should_connect_to(self.bs(rel(rp, DOWN)), None)) {
+            SIDE_NONE
+        } else {
+            SIDE_SIDE
+        }
+    }
+
+    fn wire_can_connect_up(&self, p: P) -> bool {
+        !conductor(self.bs(rel(p, UP)))
+    }
+
+    /// `getMissingConnections`.
+    fn wire_missing_connections(&self, mut state: u16, p: P) -> u16 {
+        let can_up = self.wire_can_connect_up(p);
+        for d in HORIZONTAL {
+            if !wire_connected(state, d) {
+                state = with_side(state, d, self.wire_connecting_side(p, d, can_up));
+            }
+        }
+        state
+    }
+
+    /// `getConnectionState`.
+    pub(super) fn wire_connection_state(&self, state: u16, p: P) -> u16 {
+        let was_dot = is_dot(state);
+        let mut s = self.wire_missing_connections(kind::set_int(wire_default(), "power", power(state)), p);
+        if was_dot && is_dot(s) {
+            return s;
+        }
+        let (n, so, e, w) = (wire_connected(s, NORTH), wire_connected(s, SOUTH), wire_connected(s, EAST), wire_connected(s, WEST));
+        let ns_empty = !n && !so;
+        let ew_empty = !e && !w;
+        if !w && ns_empty {
+            s = with_side(s, WEST, SIDE_SIDE);
+        }
+        if !e && ns_empty {
+            s = with_side(s, EAST, SIDE_SIDE);
+        }
+        if !n && ew_empty {
+            s = with_side(s, NORTH, SIDE_SIDE);
+        }
+        if !so && ew_empty {
+            s = with_side(s, SOUTH, SIDE_SIDE);
+        }
+        s
+    }
+
+    /// The state a newly placed wire takes (`getStateForPlacement`).
+    pub(super) fn wire_placement_state(&self, p: P) -> u16 {
+        self.wire_connection_state(wire_cross(), p)
+    }
+
+    fn wire_update_shape(&mut self, state: u16, p: P, dir: u8, nstate: u16) -> u16 {
+        if dir == DOWN {
+            return if Self::wire_can_survive_on(nstate) { state } else { crate::data::generated::AIR };
+        }
+        if dir == UP {
+            return self.wire_connection_state(state, p);
+        }
+        let side = self.wire_connecting_side(p, dir, self.wire_can_connect_up(p));
+        if (side != SIDE_NONE) == wire_connected(state, dir) && !is_cross(state) {
+            with_side(state, dir, side)
+        } else {
+            self.wire_connection_state(with_side(kind::set_int(wire_cross(), "power", power(state)), dir, side), p)
+        }
+    }
+
+    /// `updateIndirectNeighbourShapes`: wires diagonally above and below.
+    pub(super) fn wire_indirect_shapes(&mut self, state: u16, p: P, flags: u32, limit: i32) {
+        let wire = kind::block(state);
+        for d in HORIZONTAL {
+            if wire_side(state, d) != SIDE_NONE && kind::block(self.bs(rel(p, d))) != wire {
+                let down = rel(rel(p, d), DOWN);
+                if kind::block(self.bs(down)) == wire {
+                    let np = rel(down, opposite(d));
+                    let ns = self.bs(np);
+                    self.neighbor_shape_changed(opposite(d), down, np, ns, flags, limit);
+                }
+                let up = rel(rel(p, d), UP);
+                if kind::block(self.bs(up)) == wire {
+                    let np = rel(up, opposite(d));
+                    let ns = self.bs(np);
+                    self.neighbor_shape_changed(opposite(d), up, np, ns, flags, limit);
+                }
+            }
+        }
+    }
+
+    /// `DefaultRedstoneWireEvaluator.updatePowerStrength`.
+    fn wire_update_power(&mut self, p: P, state: u16) {
+        let target = self.wire_target_strength(p);
+        if power(state) == target {
+            return;
+        }
+        if self.bs(p) == state {
+            self.set_block_flags(p, kind::set_int(state, "power", target), fl::CLIENTS);
+        }
+        let mut set = Vec::with_capacity(7);
+        set.push(p);
+        for d in ALL_DIRS {
+            set.push(rel(p, d));
+        }
+        java_hash_order(&mut set);
+        let wire = kind::block(state);
+        for q in set {
+            self.update_neighbors_at(q, wire);
+        }
+    }
+
+    fn wire_target_strength(&mut self, p: P) -> i32 {
+        // `getBlockSignal`: wires stop signalling while their neighbours are asked.
+        self.eng.no_wire_signal = true;
+        let block = self.best_neighbor_signal(p);
+        self.eng.no_wire_signal = false;
+        if block == 15 {
+            15
+        } else {
+            block.max(self.wire_incoming(p))
+        }
+    }
+
+    /// `getIncomingWireSignal`.
+    fn wire_incoming(&self, p: P) -> i32 {
+        let ws = |s: u16| if kind::of(s) == Kind::Wire { power(s) } else { 0 };
+        let mut w = 0;
+        for d in HORIZONTAL {
+            let np = rel(p, d);
+            let ns = self.bs(np);
+            w = w.max(ws(ns));
+            let above = rel(p, UP);
+            if conductor(ns) && !conductor(self.bs(above)) {
+                w = w.max(ws(self.bs(rel(np, UP))));
+            } else if !conductor(ns) {
+                w = w.max(ws(self.bs(rel(np, DOWN))));
+            }
+        }
+        (w - 1).max(0)
+    }
+
+    /// `checkCornerChangeAt`.
+    fn wire_check_corner(&mut self, p: P, wire: u16) {
+        if kind::block(self.bs(p)) == wire {
+            self.update_neighbors_at(p, wire);
+            for d in ALL_DIRS {
+                self.update_neighbors_at(rel(p, d), wire);
+            }
+        }
+    }
+
+    /// `updateNeighborsOfNeighboringWires`.
+    fn wire_update_neighbors_of_wires(&mut self, p: P) {
+        let wire = registry().block_index(wire_default());
+        for d in HORIZONTAL {
+            self.wire_check_corner(rel(p, d), wire);
+        }
+        for d in HORIZONTAL {
+            let t = rel(p, d);
+            if conductor(self.bs(t)) {
+                self.wire_check_corner(rel(t, UP), wire);
+            } else {
+                self.wire_check_corner(rel(t, DOWN), wire);
+            }
+        }
+    }
+
+    /// Right-click on a dot or cross toggles between the two (`useWithoutItem`).
+    pub(super) fn wire_use(&mut self, state: u16, p: P) -> bool {
+        if !(is_cross(state) || is_dot(state)) {
+            return false;
+        }
+        let base = if is_cross(state) { wire_default() } else { wire_cross() };
+        let new = self.wire_connection_state(kind::set_int(base, "power", power(state)), p);
+        if new == state {
+            return false;
+        }
+        self.set_and_update(p, new);
+        // `updatesOnShapeChange`.
+        for d in HORIZONTAL {
+            let rp = rel(p, d);
+            if wire_connected(state, d) != wire_connected(new, d) && conductor(self.bs(rp)) {
+                self.update_neighbors_except(rp, kind::block(new), opposite(d));
+            }
+        }
+        true
+    }
+
+    // ======================================================================
+    // Redstone torches
+    // ======================================================================
+
+    /// `hasNeighborSignal` of a torch: the block it stands on or hangs from.
+    fn torch_input(&self, state: u16, p: P) -> bool {
+        if kind::of(state) == Kind::RedWallTorch {
+            let d = opposite(facing(state));
+            self.has_signal(rel(p, d), d)
+        } else {
+            self.has_signal(rel(p, DOWN), DOWN)
+        }
+    }
+
+    /// `notifyNeighbors`.
+    fn torch_notify(&mut self, state: u16, p: P) {
+        for d in ALL_DIRS {
+            self.update_neighbors_at(rel(p, d), kind::block(state));
+        }
+    }
+
+    /// `isToggledTooFrequently`: 8 toggles within 60 ticks burn a torch out.
+    fn torch_too_frequent(&mut self, p: P, add: bool) -> bool {
+        if add {
+            let t = self.game_time();
+            self.eng.torch_toggles.push_back((p, t));
+        }
+        self.eng.torch_toggles.iter().filter(|(q, _)| *q == p).nth(7).is_some()
+    }
+
+    fn torch_tick(&mut self, state: u16, p: P) {
+        let signal = self.torch_input(state, p);
+        let now = self.game_time();
+        while self.eng.torch_toggles.front().is_some_and(|&(_, t)| now - t > 60) {
+            self.eng.torch_toggles.pop_front();
+        }
+        if kind::get_bool(state, "lit") {
+            if signal {
+                self.set_and_update(p, kind::set_bool(state, "lit", false));
+                if self.torch_too_frequent(p, true) {
+                    // Burnout: fizz and smoke (level event 1502), back after 160 ticks.
+                    self.broadcast_near(pos_f(p), 64.0, Event::LevelEvent { x: p[0], y: p[1], z: p[2], java: 1502, bedrock: 0, data: 0 });
+                    self.play(p, "block.redstone_torch.burnout", "random.fizz", 0.5, 2.6 + (fastrand::f32() - fastrand::f32()) * 0.8);
+                    let b = kind::block(self.bs(p));
+                    self.schedule_block(p, b, 160, prio::NORMAL);
+                }
+            }
+        } else if !signal && !self.torch_too_frequent(p, false) {
+            self.set_and_update(p, kind::set_bool(state, "lit", true));
+        }
+    }
+
+    // ======================================================================
+    // Repeaters and comparators (DiodeBlock)
+    // ======================================================================
+
+    fn diode_can_survive(&self, p: P) -> bool {
+        behavior::sturdy(self.bs(rel(p, DOWN)), UP, Support::Rigid)
+    }
+
+    /// `getInputSignal` (with the comparator's container reading).
+    fn diode_input(&mut self, state: u16, p: P) -> i32 {
+        let d = facing(state);
+        let tp = rel(p, d);
+        let mut input = self.get_signal(tp, d);
+        let ts = self.bs(tp);
+        if input < 15 && kind::of(ts) == Kind::Wire {
+            input = input.max(power(ts));
+        }
+        if kind::of(state) != Kind::Comparator {
+            return input;
+        }
+        if behavior::analog_output(ts) {
+            return self.analog_signal(ts, tp);
+        }
+        if input < 15 && conductor(ts) {
+            let tp2 = rel(tp, d);
+            let ts2 = self.bs(tp2);
+            // Item frames on the far block are not simulated yet.
+            if behavior::analog_output(ts2) {
+                return self.analog_signal(ts2, tp2);
+            }
+        }
+        input
+    }
+
+    /// `getAlternateSignal`: the stronger side input.
+    fn diode_side(&self, state: u16, p: P) -> i32 {
+        let d = facing(state);
+        let (cw, ccw) = (clockwise(d), counter_clockwise(d));
+        let only = kind::of(state) == Kind::Repeater;
+        self.control_input_signal(rel(p, cw), cw, only).max(self.control_input_signal(rel(p, ccw), ccw, only))
+    }
+
+    fn repeater_locked(&self, state: u16, p: P) -> bool {
+        self.diode_side(state, p) > 0
+    }
+
+    /// `shouldTurnOn`.
+    fn diode_should_turn_on(&mut self, state: u16, p: P) -> bool {
+        let input = self.diode_input(state, p);
+        if kind::of(state) != Kind::Comparator {
+            return input > 0;
+        }
+        if input == 0 {
+            return false;
+        }
+        let side = self.diode_side(state, p);
+        input > side || (input == side && kind::value(state, "mode") == Some("compare"))
+    }
+
+    /// `shouldPrioritize`: the diode feeds into another diode that does not face back.
+    fn diode_prioritize(&self, state: u16, p: P) -> bool {
+        let d = opposite(facing(state));
+        let os = self.bs(rel(p, d));
+        is_diode(os) && facing(os) != d
+    }
+
+    /// `checkTickOnNeighbor`.
+    fn diode_check_tick(&mut self, state: u16, p: P) {
+        let block = kind::block(state);
+        if kind::of(state) == Kind::Comparator {
+            if self.will_tick_this_tick(p, block) {
+                return;
+            }
+            let out = self.comparator_calculate(state, p);
+            let old = self.comparator_output(p);
+            if out != old || powered(state) != self.diode_should_turn_on(state, p) {
+                let pr = if self.diode_prioritize(state, p) { prio::HIGH } else { prio::NORMAL };
+                self.schedule_block(p, block, 2, pr);
+            }
+            return;
+        }
+        if self.repeater_locked(state, p) {
+            return;
+        }
+        let on = powered(state);
+        let should = self.diode_should_turn_on(state, p);
+        if on != should && !self.will_tick_this_tick(p, block) {
+            let pr = if self.diode_prioritize(state, p) {
+                prio::EXTREMELY_HIGH
+            } else if on {
+                prio::VERY_HIGH
+            } else {
+                prio::HIGH
+            };
+            self.schedule_block(p, block, kind::get_int(state, "delay") as u32 * 2, pr);
+        }
+    }
+
+    /// `updateNeighborsInFront` (diodes and observers): the block in front, then its other
+    /// neighbours.
+    fn diode_update_front(&mut self, state: u16, p: P) {
+        let d = facing(state);
+        let op = rel(p, opposite(d));
+        let block = kind::block(state);
+        self.neighbor_changed(op, block);
+        self.update_neighbors_except(op, block, d);
+    }
+
+    /// After placing a repeater or comparator (`setPlacedBy`).
+    pub(super) fn diode_placed(&mut self, p: P) {
+        let state = self.bs(p);
+        if is_diode(state) && self.diode_should_turn_on(state, p) {
+            self.schedule_block(p, kind::block(state), 1, prio::NORMAL);
+        }
+    }
+
+    /// The repeater lock a newly placed repeater takes.
+    pub(super) fn repeater_placement(&self, state: u16, p: P) -> u16 {
+        kind::set_bool(state, "locked", self.repeater_locked(state, p))
+    }
+
+    pub(super) fn comparator_output(&self, p: P) -> i32 {
+        if let Some(&v) = self.eng.comparators.get(&p) {
+            return v;
+        }
+        self.world.block_entity(p[0], p[1], p[2]).and_then(|be| be.int("OutputSignal")).unwrap_or(0) as i32
+    }
+
+    fn set_comparator_output(&mut self, p: P, v: i32) {
+        let old = self.comparator_output(p);
+        self.eng.comparators.insert(p, v);
+        if old != v {
+            let mut be = self.world.block_entity(p[0], p[1], p[2]).unwrap_or_default();
+            be.insert("OutputSignal", crate::nbt::Tag::Int(v));
+            self.world.set_block_entity(p[0], p[1], p[2], "comparator", be);
+        }
+    }
+
+    /// `calculateOutputSignal`.
+    fn comparator_calculate(&mut self, state: u16, p: P) -> i32 {
+        let input = self.diode_input(state, p);
+        if input == 0 {
+            return 0;
+        }
+        let side = self.diode_side(state, p);
+        if side > input {
+            0
+        } else if kind::value(state, "mode") == Some("subtract") {
+            input - side
+        } else {
+            input
+        }
+    }
+
+    /// `refreshOutputState`.
+    fn comparator_refresh(&mut self, state: u16, p: P) {
+        let out = self.comparator_calculate(state, p);
+        let old = self.comparator_output(p);
+        self.set_comparator_output(p, out);
+        if old != out || kind::value(state, "mode") == Some("compare") {
+            let source_on = self.diode_should_turn_on(state, p);
+            let on = powered(state);
+            if on && !source_on {
+                self.set_block_flags(p, kind::set_bool(state, "powered", false), fl::CLIENTS);
+            } else if !on && source_on {
+                self.set_block_flags(p, kind::set_bool(state, "powered", true), fl::CLIENTS);
+            }
+            self.diode_update_front(state, p);
+        }
+    }
+
+    // ======================================================================
+    // Levers, buttons, pressure plates
+    // ======================================================================
+
+    /// `updateNeighbours` of levers and buttons: around the block, then around the block
+    /// it is attached to.
+    fn attached_update(&mut self, state: u16, p: P) {
+        let front = opposite(attached_dir(state));
+        let block = kind::block(state);
+        self.update_neighbors_at(p, block);
+        self.update_neighbors_at(rel(p, front), block);
+    }
+
+    /// `LeverBlock.pull`.
+    pub(super) fn lever_pull(&mut self, state: u16, p: P) {
+        let s = kind::set_bool(state, "powered", !powered(state));
+        self.set_and_update(p, s);
+        self.attached_update(s, p);
+        let pitch = if powered(s) { 0.6 } else { 0.5 };
+        self.play(p, "block.lever.click", "random.click", 0.3, pitch);
+    }
+
+    fn button_ticks(state: u16) -> u32 {
+        if Self::stone_set(registry().block_of(state).name) { 20 } else { 30 }
+    }
+
+    fn stone_set(name: &str) -> bool {
+        name.starts_with("stone_") || name.starts_with("polished_blackstone_")
+    }
+
+    /// `BlockSetType` sound prefix for buttons and pressure plates.
+    fn set_sound(name: &str, what: &str, on: bool) -> &'static str {
+        let set = if Self::stone_set(name) {
+            "stone"
+        } else if name.starts_with("cherry_") {
+            "cherry_wood"
+        } else if name.starts_with("bamboo_") {
+            "bamboo_wood"
+        } else if name.starts_with("crimson_") || name.starts_with("warped_") {
+            "nether_wood"
+        } else if name.starts_with("light_weighted") || name.starts_with("heavy_weighted") {
+            "metal"
+        } else {
+            "wooden"
+        };
+        let key = format!("block.{set}_{what}.click_{}", if on { "on" } else { "off" });
+        intern(&key)
+    }
+
+    /// `ButtonBlock.press`.
+    pub(super) fn button_press(&mut self, state: u16, p: P) -> bool {
+        if powered(state) {
+            return false;
+        }
+        self.set_and_update(p, kind::set_bool(state, "powered", true));
+        self.attached_update(state, p);
+        self.schedule_block(p, kind::block(state), Self::button_ticks(state), prio::NORMAL);
+        let name = registry().block_of(state).name;
+        self.play(p, Self::set_sound(name, "button", true), "random.click", 1.0, 0.6);
+        true
+    }
+
+    /// `checkPressed`: arrows keep wooden buttons pressed (no arrows are simulated yet).
+    fn button_check_pressed(&mut self, state: u16, p: P) {
+        let pressed = false;
+        if pressed != powered(state) {
+            self.set_and_update(p, kind::set_bool(state, "powered", pressed));
+            self.attached_update(state, p);
+            let name = registry().block_of(state).name;
+            self.play(p, Self::set_sound(name, "button", pressed), "random.click", 1.0, if pressed { 0.6 } else { 0.5 });
+        }
+        if pressed {
+            self.schedule_block(p, kind::block(state), Self::button_ticks(state), prio::NORMAL);
+        }
+    }
+
+    /// `getSignalForState`.
+    fn plate_signal(&self, state: u16) -> i32 {
+        if kind::of(state) == Kind::WeightedPlate {
+            power(state)
+        } else if powered(state) {
+            15
+        } else {
+            0
+        }
+    }
+
+    /// `getSignalStrength`: entities on the plate.
+    fn plate_strength(&self, state: u16, p: P) -> i32 {
+        let name = registry().block_of(state).name;
+        // `TOUCH_AABB`: 14 pixels wide, 4 high.
+        let bb = physics::Aabb { min: [p[0] as f64 + 0.0625, p[1] as f64, p[2] as f64 + 0.0625], max: [p[0] as f64 + 0.9375, p[1] as f64 + 0.25, p[2] as f64 + 0.9375] };
+        match kind::of(state) {
+            Kind::WeightedPlate => {
+                let max = if name.starts_with("light") { 15 } else { 150 };
+                let count = self.entities_touching(&bb, false, max as usize).min(max);
+                if count > 0 {
+                    ((count.min(max) as f32 / max as f32) * 15.0).ceil() as i32
+                } else {
+                    0
+                }
+            }
+            _ => {
+                let living_only = Self::stone_set(name);
+                if self.entities_touching(&bb, living_only, 1) > 0 {
+                    15
+                } else {
+                    0
+                }
+            }
+        }
+    }
+
+    /// Entities (not spectators) whose box overlaps `bb`, counting up to `limit`.
+    fn entities_touching(&self, bb: &physics::Aabb, living_only: bool, limit: usize) -> usize {
+        let mut n = 0;
+        for pl in self.players.values() {
+            if pl.dead || pl.gamemode == 3 {
+                continue;
+            }
+            let b = physics::Aabb::at([pl.snap.pos.x, pl.snap.pos.y, pl.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT);
+            if b.intersects(bb) {
+                n += 1;
+                if n >= limit {
+                    return n;
+                }
+            }
+        }
+        if living_only {
+            return n;
+        }
+        for e in self.entities.values() {
+            let b = physics::Aabb::at(e.pos, e.size(), e.size());
+            if b.intersects(bb) {
+                n += 1;
+                if n >= limit {
+                    return n;
+                }
+            }
+        }
+        n
+    }
+
+    fn plate_update(&mut self, state: u16, p: P) {
+        let block = kind::block(state);
+        self.update_neighbors_at(p, block);
+        self.update_neighbors_at(rel(p, DOWN), block);
+    }
+
+    /// `checkPressed`.
+    fn plate_check_pressed(&mut self, state: u16, p: P, old: i32) {
+        let signal = self.plate_strength(state, p);
+        let (was, is) = (old > 0, signal > 0);
+        if old != signal {
+            let new = if kind::of(state) == Kind::WeightedPlate { kind::set_int(state, "power", signal) } else { kind::set_bool(state, "powered", is) };
+            self.set_block_flags(p, new, fl::CLIENTS);
+            self.plate_update(state, p);
+        }
+        let name = registry().block_of(state).name;
+        if !is && was {
+            self.play(p, Self::set_sound(name, "pressure_plate", false), "random.click", 1.0, 0.5);
+        } else if is && !was {
+            self.play(p, Self::set_sound(name, "pressure_plate", true), "random.click", 1.0, 0.6);
+        }
+        if is {
+            let delay = if kind::of(state) == Kind::WeightedPlate { 10 } else { 20 };
+            self.schedule_block(p, kind::block(state), delay, prio::NORMAL);
+        }
+    }
+
+    /// `entityInside` for the blocks entities stand in (pressure plates), run after entities
+    /// move each tick.
+    pub(super) fn entities_inside_blocks(&mut self) {
+        let mut cells: Vec<P> = Vec::new();
+        let mut add = |pos: [f64; 3], w: f64| {
+            let h = w / 2.0;
+            let y = (pos[1] + 1e-5).floor() as i32;
+            let (x0, x1) = ((pos[0] - h + 1e-5).floor() as i32, (pos[0] + h - 1e-5).floor() as i32);
+            let (z0, z1) = ((pos[2] - h + 1e-5).floor() as i32, (pos[2] + h - 1e-5).floor() as i32);
+            for x in x0..=x1 {
+                for z in z0..=z1 {
+                    cells.push([x, y, z]);
+                }
+            }
+        };
+        for pl in self.players.values() {
+            if !pl.dead && pl.gamemode != 3 {
+                add([pl.snap.pos.x, pl.snap.pos.y, pl.snap.pos.z], PLAYER_WIDTH);
+            }
+        }
+        for e in self.entities.values() {
+            add(e.pos, e.size());
+        }
+        if cells.is_empty() {
+            return;
+        }
+        for c in cells {
+            let Some(state) = self.world.loaded_block(c[0], c[1], c[2]) else { continue };
+            if matches!(kind::of(state), Kind::PressurePlate | Kind::WeightedPlate) && self.plate_signal(state) == 0 {
+                self.plate_check_pressed(state, c, 0);
+            }
+        }
+    }
+
+    // ======================================================================
+    // Other powered blocks
+    // ======================================================================
+
+    /// `NoteBlock.setInstrument`.
+    fn note_instrument(&self, state: u16, p: P) -> u16 {
+        let above = behavior::instrument(self.bs(rel(p, UP)));
+        // Mob heads and custom heads (ordinals 20 and up) work from above the note block.
+        if above >= 20 {
+            return kind::set(state, "instrument", above as usize);
+        }
+        let below = behavior::instrument(self.bs(rel(p, DOWN)));
+        kind::set(state, "instrument", if below >= 20 { 0 } else { below as usize })
+    }
+
+    /// The instrument a newly placed note block takes.
+    pub(super) fn note_placement(&self, state: u16, p: P) -> u16 {
+        self.note_instrument(state, p)
+    }
+
+    /// `playNote`.
+    fn play_note(&mut self, state: u16, p: P) {
+        let inst = kind::get(state, "instrument").unwrap_or(0);
+        if inst >= 20 || behavior::air(self.bs(rel(p, UP))) {
+            self.block_event(p, kind::block(state), 0, 0);
+        }
+    }
+
+    /// Right-click tunes the note block and plays it.
+    pub(super) fn note_use(&mut self, state: u16, p: P) {
+        let n = (kind::get_int(state, "note") + 1) % 25;
+        let s = kind::set_int(state, "note", n);
+        self.set_and_update(p, s);
+        let s = self.bs(p);
+        if kind::of(s) == Kind::NoteBlock {
+            self.play_note(s, p);
+        }
+    }
+
+    /// Left-click plays the note block.
+    pub(super) fn note_attack(&mut self, state: u16, p: P) {
+        self.play_note(state, p);
+    }
+
+    /// `NoteBlock.triggerEvent`.
+    pub(super) fn note_trigger_event(&mut self, state: u16, p: P, _a: i32, _b: i32) -> bool {
+        const NAMES: [&str; 26] = [
+            "harp", "basedrum", "snare", "hat", "bass", "flute", "bell", "guitar", "chime", "xylophone", "iron_xylophone", "cow_bell", "didgeridoo", "bit", "banjo", "pling", "trumpet", "trumpet_exposed", "trumpet_oxidized", "trumpet_weathered", "zombie", "skeleton", "creeper", "ender_dragon", "wither_skeleton", "piglin",
+        ];
+        const BEDROCK: [&str; 26] = [
+            "note.harp", "note.bd", "note.snare", "note.hat", "note.bassattack", "note.flute", "note.bell", "note.guitar", "note.chime", "note.xylophone", "note.iron_xylophone", "note.cow_bell", "note.didgeridoo", "note.bit", "note.banjo", "note.pling", "note.trumpet", "note.trumpet_exposed", "note.trumpet_oxidized", "note.trumpet_weathered", "mob.zombie.say", "mob.skeleton.say", "random.fuse", "mob.enderdragon.growl", "mob.skeleton.say", "mob.piglin.celebrate",
+        ];
+        let inst = kind::get(state, "instrument").unwrap_or(0);
+        if inst >= 26 {
+            // Custom heads play the head's `note_block_sound` (not simulated yet).
+            return false;
+        }
+        let pitch = if inst < 20 { 2f32.powf((kind::get_int(state, "note") - 12) as f32 / 12.0) } else { 1.0 };
+        let java = if inst < 20 { format!("block.note_block.{}", NAMES[inst]) } else { format!("block.note_block.imitate.{}", NAMES[inst]) };
+        let at = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
+        self.broadcast_near(at, 48.0, Event::Sound { java: intern(&java), bedrock: BEDROCK[inst], pos: at, volume: 3.0, pitch });
+        true
+    }
+
+    fn door_update_shape(&mut self, state: u16, _p: P, dir: u8, nstate: u16) -> u16 {
+        let lower = kind::value(state, "half") == Some("lower");
+        if axis(dir) == 0 && lower == (dir == UP) {
+            return if kind::block(nstate) == kind::block(state) && kind::value(nstate, "half") != kind::value(state, "half") {
+                kind::set_str(nstate, "half", if lower { "lower" } else { "upper" })
+            } else {
+                crate::data::generated::AIR
+            };
+        }
+        if lower && dir == DOWN && !sturdy(nstate, UP) {
+            return crate::data::generated::AIR;
+        }
+        state
+    }
+
+    fn door_sound(&mut self, state: u16, p: P, open: bool) {
+        let n = registry().block_of(state).name;
+        let java = Self::door_sound_name(n, "door", open);
+        self.play(p, java, if open { "random.door_open" } else { "random.door_close" }, 1.0, fastrand::f32() * 0.1 + 0.9);
+    }
+
+    fn trapdoor_sound(&mut self, state: u16, p: P, open: bool) {
+        let n = registry().block_of(state).name;
+        let java = Self::door_sound_name(n, "trapdoor", open);
+        self.play(p, java, if open { "random.door_open" } else { "random.door_close" }, 1.0, fastrand::f32() * 0.1 + 0.9);
+    }
+
+    fn gate_sound(&mut self, state: u16, p: P, open: bool) {
+        let n = registry().block_of(state).name;
+        let java = Self::door_sound_name(n, "fence_gate", open);
+        self.play(p, java, if open { "random.door_open" } else { "random.door_close" }, 1.0, fastrand::f32() * 0.1 + 0.9);
+    }
+
+    /// `BlockSetType` door, trapdoor and gate sounds.
+    fn door_sound_name(name: &str, what: &str, open: bool) -> &'static str {
+        let set = if name.starts_with("iron_") {
+            "iron_"
+        } else if name.contains("copper") {
+            "copper_"
+        } else if name.starts_with("cherry_") {
+            "cherry_wood_"
+        } else if name.starts_with("bamboo_") {
+            "bamboo_wood_"
+        } else if name.starts_with("crimson_") || name.starts_with("warped_") {
+            "nether_wood_"
+        } else if what == "fence_gate" {
+            ""
+        } else {
+            "wooden_"
+        };
+        let key = format!("block.{set}{what}.{}", if open { "open" } else { "close" });
+        intern(&key)
+    }
+
+    /// `CopperBulbBlock.checkAndFlip`.
+    fn bulb_check_and_flip(&mut self, state: u16, p: P) {
+        let signal = self.has_neighbor_signal(p);
+        if signal != powered(state) {
+            let mut s = state;
+            if !powered(state) {
+                let lit = !kind::get_bool(s, "lit");
+                s = kind::set_bool(s, "lit", lit);
+                let java = if lit { "block.copper_bulb.turn_on" } else { "block.copper_bulb.turn_off" };
+                self.play(p, java, if lit { "block.copper_bulb.turn_on" } else { "block.copper_bulb.turn_off" }, 1.0, 1.0);
+            }
+            self.set_and_update(p, kind::set_bool(s, "powered", signal));
+        }
+    }
+
+    /// `BellBlock.attemptToRing` from redstone: rings towards its facing.
+    fn ring_bell(&mut self, state: u16, p: P) {
+        let d = facing(state);
+        self.play(p, "block.bell.use", "block.bell.hit", 2.0, 1.0);
+        self.block_event(p, kind::block(state), 1, d as i32);
+    }
+
+    /// `HopperBlock.checkPoweredState`.
+    fn hopper_check_powered(&mut self, state: u16, p: P) {
+        let on = !self.has_neighbor_signal(p);
+        if on != kind::get_bool(state, "enabled") {
+            self.set_block_flags(p, kind::set_bool(state, "enabled", on), fl::CLIENTS);
+        }
+    }
+
+    fn crafter_set_triggered(&mut self, p: P, on: bool) {
+        if let Some(c) = self.containers.get_mut(&p) {
+            if let Some(super::super::machine::Machine::Crafter(m)) = &mut c.machine {
+                m.triggered = on;
+                c.machine_dirty = true;
+                return;
+            }
+        }
+        let mut be = self.world.block_entity(p[0], p[1], p[2]).unwrap_or_default();
+        be.insert("triggered", crate::nbt::Tag::Int(on as i32));
+        self.world.set_block_entity(p[0], p[1], p[2], "crafter", be);
+    }
+
+    /// A dispenser, dropper or crafter fires (`dispenseFrom`); filled in with the
+    /// dispensing behaviours.
+    fn dispense_from(&mut self, _k: Kind, _state: u16, _p: P) {}
+
+    /// Light a TNT block (`TntBlock.prime`); false while primed TNT is not simulated.
+    pub(super) fn prime_tnt(&mut self, _p: P, _by: Option<i32>) -> bool {
+        false
+    }
+
+    /// Trapped chests tell their neighbours when the number of viewers changes
+    /// (`TrappedChestBlockEntity.signalOpenCount`).
+    pub(super) fn trapped_chest_opened(&mut self, p: P, state: u16) {
+        if kind::of(state) == Kind::TrappedChest {
+            let b = kind::block(state);
+            self.update_neighbors_at(p, b);
+            self.update_neighbors_at(rel(p, DOWN), b);
+        }
+    }
+
+    /// A container's contents changed: comparators reading it look again (vanilla
+    /// `BlockEntity.setChanged`).
+    pub(super) fn contents_changed(&mut self, p: P) {
+        let state = self.bs(p);
+        if behavior::analog_output(state) {
+            self.update_neighbour_for_output_signal(p, kind::block(state));
+        }
+    }
+
+    /// Play a sound at a block to players within range (vanilla `playSound`).
+    pub(super) fn play(&self, p: P, java: &'static str, bedrock: &'static str, volume: f32, pitch: f32) {
+        let at = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
+        self.broadcast_near(at, 16.0 * volume.max(1.0) as f64, Event::Sound { java, bedrock, pos: at, volume, pitch });
+    }
+
+    // ======================================================================
+    // Interactions
+    // ======================================================================
+
+    /// Right-click on a redstone block (vanilla `useWithoutItem`); true when handled.
+    pub(super) fn redstone_use(&mut self, p: P, state: u16, may_build: bool) -> bool {
+        match kind::of(state) {
+            Kind::Lever => {
+                self.lever_pull(state, p);
+                true
+            }
+            Kind::Button => {
+                self.button_press(state, p);
+                true
+            }
+            Kind::Repeater => {
+                if may_build {
+                    let d = kind::get_int(state, "delay") % 4 + 1;
+                    self.set_and_update(p, kind::set_int(state, "delay", d));
+                }
+                may_build
+            }
+            Kind::Comparator => {
+                if !may_build {
+                    return false;
+                }
+                let sub = kind::value(state, "mode") == Some("compare");
+                let s = kind::set_str(state, "mode", if sub { "subtract" } else { "compare" });
+                self.play(p, "block.comparator.click", "random.click", 0.3, if sub { 0.55 } else { 0.5 });
+                self.set_block_flags(p, s, fl::CLIENTS);
+                if kind::of(self.bs(p)) == Kind::Comparator {
+                    self.comparator_refresh(s, p);
+                }
+                true
+            }
+            Kind::Wire => may_build && self.wire_use(state, p),
+            Kind::NoteBlock => {
+                self.note_use(state, p);
+                true
+            }
+            Kind::DaylightDetector => {
+                if !may_build {
+                    return false;
+                }
+                let s = kind::set_bool(state, "inverted", !kind::get_bool(state, "inverted"));
+                self.set_block_flags(p, s, fl::CLIENTS);
+                self.daylight_update(s, p);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The state a block placed at `p` takes where redstone decides it (vanilla
+    /// `getStateForPlacement` of wire, repeaters, lamps and note blocks).
+    pub(super) fn redstone_placement_state(&self, p: P, state: u16) -> u16 {
+        match kind::of(state) {
+            Kind::Wire => self.wire_placement_state(p),
+            Kind::Repeater => self.repeater_placement(state, p),
+            Kind::Lamp => kind::set_bool(state, "lit", self.has_neighbor_signal(p)),
+            Kind::NoteBlock => self.note_placement(state, p),
+            _ => state,
+        }
+    }
+
+    /// `DaylightDetectorBlock.updateSignalStrength` (the sun stands at noon: the world has
+    /// no day cycle yet).
+    pub(super) fn daylight_update(&mut self, state: u16, p: P) {
+        let sky = self.world.sky_light(p[0], p[1], p[2]) as i32;
+        let target = if kind::get_bool(state, "inverted") { 15 - sky } else { sky };
+        let target = target.clamp(0, 15);
+        if power(state) != target {
+            self.set_and_update(p, kind::set_int(state, "power", target));
+        }
+    }
+}

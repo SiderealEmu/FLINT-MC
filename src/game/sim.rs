@@ -20,8 +20,14 @@ use std::time::Duration;
 mod beacon;
 mod campfire;
 mod effects;
+mod fluids;
 mod hopper;
 mod maps;
+mod pistons;
+mod redstone;
+#[cfg(test)]
+mod redstone_tests;
+mod update;
 mod work;
 
 /// Server rules that affect gameplay.
@@ -109,11 +115,13 @@ struct Sim {
     item_index: (u64, HashMap<[i32; 3], Vec<i32>>),
     /// Map data loaded so far.
     maps: super::map::Maps,
+    /// The block update engine (neighbour updates, scheduled ticks, block events).
+    eng: update::Engine,
 }
 
 pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, world: Arc<World>, online: Arc<AtomicUsize>, settings: Settings) {
     let view = settings.view_distance;
-    let mut sim = Sim { world: world.clone(), s: settings, players: HashMap::new(), entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps: super::map::Maps::new(&world.dir) };
+    let mut sim = Sim::new(world.clone(), online, settings);
     let mut tick = tokio::time::interval(Duration::from_millis(50));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     // Keeps the chunks around players loaded (everything else unloads when idle).
@@ -134,6 +142,13 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, world: Arc<World>, onl
         }
     }
     sim.save_all_blocking();
+}
+
+impl Sim {
+    fn new(world: Arc<World>, online: Arc<AtomicUsize>, settings: Settings) -> Sim {
+        let maps = super::map::Maps::new(&world.dir);
+        Sim { world, s: settings, players: HashMap::new(), entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine::default() }
+    }
 }
 
 fn broadcast_to(players: &HashMap<i32, Player>, ev: Event) {
@@ -300,6 +315,7 @@ impl Sim {
         let rolled = super::loot::roll(&table, &ctx);
         super::loot::fill(&mut c.items, rolled);
         c.version = c.version.wrapping_add(1);
+        self.contents_changed(pos);
     }
 
     /// Someone opened (+1) or closed (-1) a block's screen: lid animation, sounds, and a
@@ -319,6 +335,7 @@ impl Sim {
         if prev == now {
             return;
         }
+        self.trapped_chest_opened(pos, state);
         let Some(snd) = lid_sounds(name) else { return };
         if snd.block_event {
             self.broadcast(Event::BlockAction { x, y, z, action: 1, param: now.min(255) as u8, block: r.block_index(state) });
@@ -357,7 +374,7 @@ impl Sim {
         let state = self.world.get_block(x, y, z);
         if registry().block_of(state).name == "barrel" {
             let s = registry().with_prop(state, "open", if open { "true" } else { "false" });
-            self.set_block(x, y, z, s, false);
+            self.set_block(x, y, z, s, true);
         }
     }
 
@@ -385,6 +402,7 @@ impl Sim {
         let fx = std::mem::take(&mut view.fx);
         let sources = std::mem::take(&mut p.menu.sources);
         let mut off = 0;
+        let mut touched = Vec::new();
         for s in &sources {
             let dst = match *s {
                 Store::Block(pos) => match self.containers.get_mut(&pos) {
@@ -401,6 +419,7 @@ impl Sim {
                                 }
                             }
                             c.version = c.version.wrapping_add(1);
+                            touched.push(pos);
                         }
                         off += c.items.len();
                         continue;
@@ -419,6 +438,9 @@ impl Sim {
         p.menu.sources = sources;
         if !fx.is_empty() {
             self.screen_fx(id, fx);
+        }
+        for pos in touched {
+            self.contents_changed(pos);
         }
         Some(r)
     }
@@ -857,7 +879,9 @@ impl Sim {
         self.online.store(self.players.len(), Ordering::Relaxed);
     }
 
-    fn ack(&self, id: i32, seq: i32) {
+    fn ack(&mut self, id: i32, seq: i32) {
+        // The blocks the action changed go first, so the client never rolls back to stale ones.
+        self.send_block_changes();
         if seq > 0 {
             if let Some(p) = self.players.get(&id) {
                 p.send(Event::BlockAck(seq));
@@ -923,6 +947,8 @@ impl Sim {
 
     fn run_tick(&mut self) {
         self.tick += 1;
+        // Vanilla `ServerLevel.tick`: scheduled block and fluid ticks, then block events.
+        self.tick_level();
         let ids: Vec<i32> = self.players.keys().copied().collect();
         for id in ids {
             self.tick_player(id);
@@ -930,6 +956,7 @@ impl Sim {
             self.campfire_burns(id);
         }
         self.tick_entities();
+        self.entities_inside_blocks();
         self.refresh_tickers();
         self.tick_machines();
         if self.tick % 6000 == 0 {
@@ -1037,6 +1064,9 @@ impl Sim {
             }
             if out.changed || m.data() != before {
                 c.machine_dirty = true;
+            }
+            if out.changed {
+                self.contents_changed(pos);
             }
             if let Some(lit) = out.lit {
                 let state = self.world.get_block(x, y, z);
@@ -1219,6 +1249,7 @@ impl Sim {
     /// Send what changed for each player: inventory slots, health, experience, and the
     /// equipment others see.
     fn flush(&mut self) {
+        self.send_block_changes();
         let mut equip = Vec::new();
         let mut looks = Vec::new();
         for p in self.players.values_mut() {
@@ -1346,6 +1377,11 @@ impl Sim {
                 if p.gamemode == 2 {
                     return; // adventure: only with can_break items (not yet)
                 }
+                if registry().block_of(state).name == "note_block" {
+                    // Vanilla `attack`: a left-click plays the note.
+                    self.note_attack(state, [x, y, z]);
+                }
+                let Some(p) = self.players.get_mut(&id) else { return };
                 let per_tick = destroy_progress(&world, p, state);
                 if per_tick >= 1.0 {
                     self.destroy_block(id, x, y, z);
@@ -1411,7 +1447,7 @@ impl Sim {
             let o = world.get_block(ox, oy, oz);
             if reg.block_of(o).name == reg.block_of(state).name {
                 let rest = if reg.prop(o, "waterlogged") == Some("true") { ids::WATER } else { ids::AIR };
-                self.set_block(ox, oy, oz, rest, false);
+                self.set_block_flags([ox, oy, oz], rest, update::fl::ALL | update::fl::SUPPRESS_DROPS);
             }
         }
         // A container's screens close first (writing it back), then its block entity goes.
@@ -1551,46 +1587,10 @@ impl Sim {
         }
     }
 
-    /// Set a block and run vanilla-style neighbour updates (support, connections).
+    /// Set a block through the update engine: `update` is vanilla `setBlockAndUpdate`
+    /// (neighbour and shape updates), otherwise only clients are told (flag 2).
     fn set_block(&mut self, x: i32, y: i32, z: i32, state: u16, update: bool) {
-        let Some(prev) = self.world.set_block(x, y, z, state) else { return };
-        if self.containers.contains_key(&[x, y, z]) && registry().block_of(prev).name != registry().block_of(state).name {
-            // Replaced without breaking: the inventory goes with the block.
-            self.containers.remove(&[x, y, z]);
-        }
-        self.broadcast(Event::BlockChanged { x, y, z, state });
-        if update {
-            self.update_neighbours(x, y, z);
-        }
-    }
-
-    fn update_neighbours(&mut self, x: i32, y: i32, z: i32) {
-        let mut queue: VecDeque<(i32, i32, i32)> = place::DIRS.iter().map(|(dx, dy, dz)| (x + dx, y + dy, z + dz)).collect();
-        let mut budget = 512;
-        while let Some((nx, ny, nz)) = queue.pop_front() {
-            budget -= 1;
-            if budget == 0 {
-                break;
-            }
-            let old = self.world.get_block(nx, ny, nz);
-            let new = place::shape(&self.world, nx, ny, nz, old);
-            if new == old {
-                continue;
-            }
-            let gone = new == ids::AIR || (new == ids::WATER && old != ids::WATER);
-            self.world.set_block(nx, ny, nz, new);
-            self.broadcast(Event::BlockChanged { x: nx, y: ny, z: nz, state: new });
-            if gone {
-                // Lost its support: pops off as an item (vanilla `destroyBlock` with drops).
-                self.broadcast(Event::BlockBroken { by: 0, x: nx, y: ny, z: nz, state: old });
-                for d in super::loot::block_drops(place::loot_half(old), None) {
-                    self.pop_resource(nx, ny, nz, d);
-                }
-            }
-            for (dx, dy, dz) in place::DIRS {
-                queue.push_back((nx + dx, ny + dy, nz + dz));
-            }
-        }
+        self.set_block_flags([x, y, z], state, if update { update::fl::ALL } else { update::fl::CLIENTS });
     }
 
     // ---------- using items ----------
@@ -1623,9 +1623,23 @@ impl Sim {
                 self.open_screen(id, kind, [x, y, z]);
                 return;
             }
+            let may_build = self.players.get(&id).is_some_and(|p| p.gamemode != 2);
+            if self.redstone_use([x, y, z], clicked, may_build) {
+                return;
+            }
             if let Some(changes) = place::interact(&world, x, y, z, clicked, &c) {
+                // Doors and gates: vanilla flags 10 (no neighbour updates; the other half
+                // follows through its shape update); trapdoors flag 2.
+                let flags = match super::kind::of(clicked) {
+                    super::kind::Kind::Door | super::kind::Kind::FenceGate => update::fl::CLIENTS | update::fl::IMMEDIATE,
+                    super::kind::Kind::TrapDoor => update::fl::CLIENTS,
+                    _ => update::fl::ALL,
+                };
                 for (cx, cy, cz, s) in changes {
-                    self.set_block(cx, cy, cz, s, true);
+                    self.set_block_flags([cx, cy, cz], s, flags);
+                }
+                if super::kind::of(clicked) == super::kind::Kind::TrapDoor && registry().prop(clicked, "waterlogged") == Some("true") {
+                    self.schedule_fluid([x, y, z], crate::data::behavior::WATER, 5);
                 }
                 return;
             }
@@ -1665,7 +1679,11 @@ impl Sim {
         if info.block == items::NONE {
             return;
         }
-        let Some(changes) = place::place(&world, &c, info.block, info.wall_block, info.name) else { return };
+        let Some(mut changes) = place::place(&world, &c, info.block, info.wall_block, info.name) else { return };
+        // Placement states that depend on redstone (vanilla `getStateForPlacement`).
+        if let Some(first) = changes.first_mut() {
+            first.3 = self.redstone_placement_state([first.0, first.1, first.2], first.3);
+        }
         // Never place a solid block inside a player.
         for &(cx, cy, cz, s) in &changes {
             let reg = registry();
@@ -1691,6 +1709,8 @@ impl Sim {
             self.set_block(cx, cy, cz, s, true);
         }
         self.apply_item_to_block(main.0, main.1, main.2, &stack);
+        // Vanilla `setPlacedBy`.
+        self.diode_placed([main.0, main.1, main.2]);
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.gamemode != 1 {
             let mut s = p.inv.slots[slot].clone();

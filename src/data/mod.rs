@@ -2,6 +2,7 @@
 
 #[allow(dead_code)] // generated table of constants
 pub mod generated;
+pub mod behavior;
 pub mod blocks;
 pub mod items;
 pub mod block_entities;

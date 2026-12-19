@@ -1,0 +1,240 @@
+//! Per-state facts for block behaviour (redstone, pistons, fluids, fire), dumped from vanilla
+//! by `tools/extractor/BehaviorDump.java` into `assets/behavior.bin`.
+
+// Facts for the pistons, fluids and fire parts of milestone 7 are loaded ahead of their users.
+#![allow(dead_code)]
+
+use std::sync::OnceLock;
+
+static RAW: &[u8] = include_bytes!("../../assets/behavior.bin");
+
+/// Directions in vanilla `Direction` ordinal order: down, up, north, south, west, east.
+pub const DOWN: u8 = 0;
+pub const UP: u8 = 1;
+
+/// Fluid kinds (the fluid registry order: empty, water, lava).
+pub const EMPTY: u8 = 0;
+pub const WATER: u8 = 1;
+pub const LAVA: u8 = 2;
+
+/// Vanilla `PushReaction`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Push {
+    /// Pushed and pulled.
+    Normal,
+    /// Pushed but never pulled (glazed terracotta).
+    PushOnly,
+    /// Destroyed (dropping items) when pushed.
+    Destroy,
+    /// Stops pistons.
+    Block,
+    /// Ignored when moving entities.
+    Ignore,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct State {
+    fluid: u8,
+    sturdy: [u8; 3],
+    flags: u8,
+    instrument: u8,
+    flags2: u8,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct BlockFacts {
+    ignite: u8,
+    burn: u8,
+    class: u8,
+}
+
+struct Table {
+    states: Vec<State>,
+    blocks: Vec<BlockFacts>,
+}
+
+fn table() -> &'static Table {
+    static T: OnceLock<Table> = OnceLock::new();
+    T.get_or_init(|| {
+        let n = u32::from_le_bytes(RAW[0..4].try_into().unwrap()) as usize;
+        let mut i = 4;
+        let states = (0..n)
+            .map(|_| {
+                let s = State { fluid: RAW[i], sturdy: [RAW[i + 1], RAW[i + 2], RAW[i + 3]], flags: RAW[i + 4], instrument: RAW[i + 5], flags2: RAW[i + 6] };
+                i += 7;
+                s
+            })
+            .collect();
+        let nb = u16::from_le_bytes([RAW[i], RAW[i + 1]]) as usize;
+        i += 2;
+        let blocks = (0..nb)
+            .map(|_| {
+                let b = BlockFacts { ignite: RAW[i], burn: RAW[i + 1], class: RAW[i + 2] };
+                i += 3;
+                b
+            })
+            .collect();
+        Table { states, blocks }
+    })
+}
+
+/// Support kinds for `isFaceSturdy`.
+#[derive(Clone, Copy)]
+pub enum Support {
+    Full = 0,
+    Center = 1,
+    Rigid = 2,
+}
+
+/// Vanilla `isFaceSturdy(face, support)`; `face` in vanilla direction order.
+#[inline]
+pub fn sturdy(state: u16, face: u8, support: Support) -> bool {
+    table().states[state as usize].sturdy[support as usize] & (1 << face) != 0
+}
+
+/// The state's fluid: (kind, amount 0..=8, source).
+#[inline]
+pub fn fluid(state: u16) -> (u8, u8, bool) {
+    let f = table().states[state as usize].fluid;
+    (f & 3, (f >> 3) & 15, f & 4 != 0)
+}
+
+#[inline]
+pub fn push(state: u16) -> Push {
+    match table().states[state as usize].flags & 7 {
+        0 => Push::Normal,
+        1 => Push::PushOnly,
+        2 => Push::Destroy,
+        3 => Push::Block,
+        _ => Push::Ignore,
+    }
+}
+
+/// The note block instrument this state gives (vanilla `NoteBlockInstrument` ordinal, the
+/// same order as the note block's `instrument` property).
+#[inline]
+pub fn instrument(state: u16) -> u8 {
+    table().states[state as usize].instrument
+}
+
+/// Vanilla `isSolid` (the legacy "solid" flag signs, banners and fluids look at).
+#[inline]
+pub fn solid(state: u16) -> bool {
+    table().states[state as usize].flags2 & 1 != 0
+}
+
+/// Vanilla `isAir`.
+#[inline]
+pub fn air(state: u16) -> bool {
+    table().states[state as usize].flags2 & 2 != 0
+}
+
+/// Vanilla `canBeReplaced()` (no placement context).
+#[inline]
+pub fn replaceable(state: u16) -> bool {
+    table().states[state as usize].flags2 & 4 != 0
+}
+
+/// Vanilla `isSolidRender`.
+#[inline]
+pub fn solid_render(state: u16) -> bool {
+    table().states[state as usize].flags2 & 8 != 0
+}
+
+/// Vanilla `liquid()` (the legacy liquid flag).
+#[inline]
+pub fn liquid(state: u16) -> bool {
+    table().states[state as usize].flags2 & 16 != 0
+}
+
+/// Vanilla `isSignalSource` (redstone wire always says yes).
+#[inline]
+pub fn signal_source(state: u16) -> bool {
+    table().states[state as usize].flags & 8 != 0
+}
+
+/// Vanilla `hasAnalogOutputSignal` (comparators read it).
+#[inline]
+pub fn analog_output(state: u16) -> bool {
+    table().states[state as usize].flags & 16 != 0
+}
+
+/// The collision shape is exactly the full block.
+#[inline]
+pub fn full_block_shape(state: u16) -> bool {
+    table().states[state as usize].flags & 32 != 0
+}
+
+/// The collision shape is empty.
+#[inline]
+pub fn empty_shape(state: u16) -> bool {
+    table().states[state as usize].flags & 64 != 0
+}
+
+/// Fire: how readily the block catches fire from a neighbour (0: never).
+#[inline]
+pub fn ignite_odds(block: u16) -> u8 {
+    table().blocks.get(block as usize).map_or(0, |b| b.ignite)
+}
+
+/// Fire: how readily a burning block is consumed.
+#[inline]
+pub fn burn_odds(block: u16) -> u8 {
+    table().blocks.get(block as usize).map_or(0, |b| b.burn)
+}
+
+/// The block holds fluids itself (vanilla `LiquidBlockContainer`: waterloggable blocks, kelp...).
+#[inline]
+pub fn liquid_container(block: u16) -> bool {
+    table().blocks.get(block as usize).is_some_and(|b| b.class & 1 != 0)
+}
+
+/// Vanilla `BucketPickup`.
+#[inline]
+pub fn bucket_pickup(block: u16) -> bool {
+    table().blocks.get(block as usize).is_some_and(|b| b.class & 2 != 0)
+}
+
+/// Vanilla `hasDynamicShape` (shape depends on more than the state).
+#[inline]
+#[allow(dead_code)]
+pub fn dynamic_shape(block: u16) -> bool {
+    table().blocks.get(block as usize).is_some_and(|b| b.class & 4 != 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::blocks::registry;
+    use crate::data::generated as ids;
+
+    #[test]
+    fn facts_match_vanilla() {
+        let r = registry();
+        assert!(sturdy(ids::STONE, UP, Support::Full));
+        assert!(full_block_shape(ids::STONE));
+        assert!(empty_shape(ids::AIR));
+        assert_eq!(fluid(ids::WATER), (WATER, 8, true));
+        let flowing = r.state("lava", |k| (k == "level").then_some("3")).unwrap();
+        assert_eq!(fluid(flowing), (LAVA, 5, false));
+        let falling = r.state("water", |k| (k == "level").then_some("8")).unwrap();
+        assert_eq!(fluid(falling), (WATER, 8, false));
+        let wl = r.state("oak_slab", |k| (k == "waterlogged").then_some("true")).unwrap();
+        assert_eq!(fluid(wl).0, WATER);
+        assert_eq!(push(r.state("obsidian", |_| None).unwrap()), Push::Block);
+        assert_eq!(push(r.state("torch", |_| None).unwrap()), Push::Destroy);
+        assert!(signal_source(r.state("redstone_wire", |_| None).unwrap()));
+        assert!(analog_output(r.state("chest", |_| None).unwrap()));
+        let planks = r.block("oak_planks").unwrap();
+        assert_eq!((ignite_odds(r.block_index(planks.default)), burn_odds(r.block_index(planks.default))), (5, 20));
+        assert!(liquid_container(r.block_index(wl)));
+        let slab_bottom = r.state("oak_slab", |_| None).unwrap();
+        assert!(sturdy(slab_bottom, DOWN, Support::Full) && !sturdy(slab_bottom, UP, Support::Full));
+        // Note block instruments: stone is the bass drum (1), gold blocks bells (6), heads custom.
+        assert_eq!(instrument(ids::STONE), 1);
+        assert_eq!(instrument(r.state("gold_block", |_| None).unwrap()), 6);
+        assert_eq!(instrument(r.state("zombie_head", |_| None).unwrap()), 20);
+        assert!(solid(ids::STONE) && !solid(ids::AIR) && air(ids::AIR) && replaceable(ids::AIR) && replaceable(ids::WATER));
+        assert!(liquid(ids::WATER) && !liquid(ids::STONE) && solid_render(ids::STONE));
+    }
+}

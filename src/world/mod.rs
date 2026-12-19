@@ -12,6 +12,7 @@ pub mod worldgen;
 pub mod light;
 pub mod pipeline;
 pub mod region;
+pub mod ticks;
 
 use crate::data::blocks::{flag, registry};
 use crate::data::generated as ids;
@@ -25,7 +26,7 @@ use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::Instant;
 
 pub const MIN_Y: i32 = -64;
@@ -131,6 +132,10 @@ pub struct World {
     tickers: Mutex<HashMap<ChunkPos, Vec<[i32; 3]>>>,
     /// Bumped whenever `tickers` changes.
     tickers_version: AtomicU32,
+    /// Scheduled block and fluid ticks of loaded chunks.
+    pub ticks: Mutex<ticks::Ticks>,
+    /// The game time in ticks (scheduled tick delays count from it).
+    game_time: AtomicU64,
     _lock: Option<std::fs::File>,
 }
 
@@ -285,6 +290,8 @@ impl World {
             started: Instant::now(),
             tickers: Mutex::new(HashMap::new()),
             tickers_version: AtomicU32::new(0),
+            ticks: Mutex::new(ticks::Ticks::default()),
+            game_time: AtomicU64::new(data.int("Time").unwrap_or(0).max(0) as u64),
             _lock: Some(lock),
         };
         let world = Arc::new(world);
@@ -430,6 +437,7 @@ impl World {
             last_used: AtomicU32::new(self.now()),
         });
         w.insert(pos, live.clone());
+        self.ticks.lock().load_chunk(pos, &live.chunk.read().extra, self.game_time());
         if !found.is_empty() {
             self.tickers.lock().insert(pos, found);
             self.tickers_version.fetch_add(1, Ordering::Relaxed);
@@ -584,11 +592,70 @@ impl World {
         f(&c)
     }
 
+    /// The game time in ticks.
+    #[inline]
+    pub fn game_time(&self) -> u64 {
+        self.game_time.load(Ordering::Relaxed)
+    }
+
+    pub fn set_game_time(&self, t: u64) {
+        self.game_time.store(t, Ordering::Relaxed);
+    }
+
+    /// Whether the chunk is in memory (never loads or generates it).
+    #[inline]
+    pub fn is_loaded(&self, pos: ChunkPos) -> bool {
+        self.shards[pos.shard()].read().contains_key(&pos)
+    }
+
+    /// The block at a position if its chunk is in memory (never loads or waits). Outside the
+    /// world's height: air.
+    #[inline]
+    pub fn loaded_block(&self, x: i32, y: i32, z: i32) -> Option<u16> {
+        if !(MIN_Y..MIN_Y + HEIGHT).contains(&y) {
+            return Some(ids::AIR);
+        }
+        let l = self.loaded(ChunkPos::of_block(x, z))?;
+        let c = l.chunk.read();
+        Some(c.get(x & 15, y - MIN_Y, z & 15))
+    }
+
+    /// Schedule a block (`kind` Block, `ty` = block index) or fluid tick `delay` ticks from now.
+    /// Ignored when the chunk is not loaded or the position already waits for one.
+    pub fn schedule_tick(&self, kind: ticks::Kind, pos: [i32; 3], ty: ticks::TickType, delay: u32, priority: i8) {
+        let now = self.game_time();
+        if self.ticks.lock().schedule(kind, pos, ty, now + delay as u64, priority) {
+            if let Some(l) = self.loaded(ChunkPos::of_block(pos[0], pos[2])) {
+                l.dirty.store(true, Ordering::Relaxed);
+            }
+        }
+    }
+
+    /// Look at a chunk under one read lock if it is in memory (never loads it).
+    pub fn with_loaded_chunk<R>(&self, pos: ChunkPos, f: impl FnOnce(&Chunk) -> R) -> Option<R> {
+        let l = self.loaded(pos)?;
+        let c = l.chunk.read();
+        Some(f(&c))
+    }
+
     pub fn get_block(&self, x: i32, y: i32, z: i32) -> u16 {
         if !(MIN_Y..MIN_Y + HEIGHT).contains(&y) {
             return ids::AIR;
         }
         self.live(ChunkPos::of_block(x, z)).chunk.read().get(x & 15, y - MIN_Y, z & 15)
+    }
+
+    /// Sky light at a block (15 above the world, 0 below it).
+    pub fn sky_light(&self, x: i32, y: i32, z: i32) -> u8 {
+        if y >= MIN_Y + HEIGHT {
+            return 15;
+        }
+        if y < MIN_Y {
+            return 0;
+        }
+        let li = ((y - MIN_Y) >> 4) as usize + 1;
+        let i = (((y & 15) << 8) | ((z & 15) << 4) | (x & 15)) as usize;
+        self.live(ChunkPos::of_block(x, z)).chunk.read().sky[li].get(i)
     }
 
     /// Set a block and update light; returns the previous state, or None if out of
@@ -599,6 +666,26 @@ impl World {
         }
         let center = ChunkPos::of_block(x, z);
         let center_live = self.live(center);
+        let r = registry();
+        // Most changes (redstone power, crop age, fluid levels) leave light alone: then only
+        // this chunk is touched (vanilla `LightEngine.hasDifferentLightProperties`).
+        let cur = center_live.chunk.read().get(x & 15, y - MIN_Y, z & 15);
+        if cur == state {
+            return None;
+        }
+        if !light_differs(cur, state) {
+            let mut g = center_live.chunk.write();
+            let c = Arc::make_mut(&mut *g);
+            let prev = c.set(x & 15, y - MIN_Y, z & 15, state);
+            if prev == state {
+                return None;
+            }
+            fix_block_entity(c, x, y, z, prev, state);
+            drop(g);
+            self.changed(&center_live);
+            self.after_set(x, y, z, prev, state);
+            return Some(prev);
+        }
         let lives: Vec<Option<Arc<LiveChunk>>> = (0..9)
             .map(|i| {
                 let p = ChunkPos { x: center.x + i % 3 - 1, z: center.z + i / 3 - 1 };
@@ -615,25 +702,7 @@ impl World {
         if prev == state {
             return None;
         }
-        let r = registry();
-        let key = chunk::be_key(x, y, z);
-        let name = r.block_of(state).name;
-        if r.block_of(prev).name != name || !r.info(state).has(flag::BLOCK_ENTITY) {
-            c.block_entities.remove(&key);
-        }
-        // A new block entity starts empty; clients need its entry in chunk data to draw
-        // chests, signs, banners and the like.
-        if r.info(state).has(flag::BLOCK_ENTITY) && !c.block_entities.contains_key(&key) {
-            if let Some(ty) = crate::data::block_entities::of_block(name) {
-                use crate::nbt::Tag;
-                let mut be = crate::nbt::Compound::new();
-                be.insert("id", Tag::String(format!("minecraft:{ty}")));
-                be.insert("x", Tag::Int(x));
-                be.insert("y", Tag::Int(y));
-                be.insert("z", Tag::Int(z));
-                c.block_entities.insert(key, be);
-            }
-        }
+        fix_block_entity(c, x, y, z, prev, state);
         let new_src = light::sky_source(&area, x, z);
         light::on_block_changed(&mut area, x, ly, z, old_src, new_src);
         area.touched[4] = true;
@@ -642,18 +711,29 @@ impl World {
         drop(guards);
         for (i, l) in lives.iter().enumerate() {
             if let (true, Some(l)) = (touched[i], l) {
-                l.dirty.store(true, Ordering::Relaxed);
-                l.generated.store(false, Ordering::Release);
-                *l.java.write() = None;
-                *l.bedrock.write() = None;
+                self.changed(l);
             }
         }
+        let _ = r;
+        self.after_set(x, y, z, prev, state);
+        Some(prev)
+    }
+
+    /// A chunk's contents changed: save it, rebuild its network encodings.
+    fn changed(&self, l: &LiveChunk) {
+        l.dirty.store(true, Ordering::Relaxed);
+        l.generated.store(false, Ordering::Release);
+        *l.java.write() = None;
+        *l.bedrock.write() = None;
+    }
+
+    fn after_set(&self, x: i32, y: i32, z: i32, prev: u16, state: u16) {
+        let r = registry();
         let ticking = |s: u16| crate::data::block_entities::of_block(r.block_of(s).name).is_some_and(crate::game::container::ticks);
         let (was, is) = (ticking(prev), ticking(state));
         if was != is {
             self.set_ticker(x, y, z, is);
         }
-        Some(prev)
     }
 
     /// A block entity's saved data (vanilla form, with id and position), if any.
@@ -692,7 +772,9 @@ impl World {
         }
         let chunk = l.chunk.read().clone();
         let mut buf = Vec::with_capacity(16 * 1024);
-        nbt::write_root(&chunk.to_nbt(pos.x, pos.z), &mut buf);
+        let mut c = chunk.to_nbt(pos.x, pos.z);
+        self.ticks.lock().save_chunk(pos, &mut c, self.game_time());
+        nbt::write_root(&c, &mut buf);
         if let Err(e) = self.store.lock().write(pos.x, pos.z, &buf) {
             log::error!("saving chunk {} {} failed: {e}", pos.x, pos.z);
             l.dirty.store(true, Ordering::Relaxed);
@@ -728,6 +810,7 @@ impl World {
                 // Only drop it if nobody started using it again meanwhile.
                 if Arc::strong_count(&l) == 2 && !l.dirty.load(Ordering::Relaxed) && now.saturating_sub(l.last_used.load(Ordering::Relaxed)) >= idle_secs {
                     w.remove(&p);
+                    self.ticks.lock().unload_chunk(p);
                     n += 1;
                     if self.tickers.lock().remove(&p).is_some() {
                         self.tickers_version.fetch_add(1, Ordering::Relaxed);
@@ -736,6 +819,39 @@ impl World {
             }
         }
         n
+    }
+}
+
+/// Vanilla `LightEngine.hasDifferentLightProperties` (plus sky passing, which Flint's sky
+/// light reads from the state).
+fn light_differs(old: u16, new: u16) -> bool {
+    let r = registry();
+    let (o, n) = (r.info(old), r.info(new));
+    o.emission != n.emission
+        || o.dampening != n.dampening
+        || o.has(flag::SHAPE_OCCLUSION)
+        || n.has(flag::SHAPE_OCCLUSION)
+        || o.has(flag::SKYLIGHT_DOWN) != n.has(flag::SKYLIGHT_DOWN)
+}
+
+/// Drop a block entity that no longer fits the block, and start an empty one for a new block
+/// that has one (clients need its entry in chunk data to draw chests, signs, banners...).
+fn fix_block_entity(c: &mut Chunk, x: i32, y: i32, z: i32, prev: u16, state: u16) {
+    let r = registry();
+    let key = chunk::be_key(x, y, z);
+    let name = r.block_of(state).name;
+    if r.block_of(prev).name != name || !r.info(state).has(flag::BLOCK_ENTITY) {
+        c.block_entities.remove(&key);
+    }
+    if r.info(state).has(flag::BLOCK_ENTITY) && !c.block_entities.contains_key(&key) {
+        if let Some(ty) = crate::data::block_entities::of_block(name) {
+            let mut be = Compound::new();
+            be.insert("id", Tag::String(format!("minecraft:{ty}")));
+            be.insert("x", Tag::Int(x));
+            be.insert("y", Tag::Int(y));
+            be.insert("z", Tag::Int(z));
+            c.block_entities.insert(key, be);
+        }
     }
 }
 
