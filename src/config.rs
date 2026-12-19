@@ -17,6 +17,10 @@ pub struct Config {
     /// zlib level for network compression (1 = fastest, 9 = smallest).
     pub compression_level: u32,
     pub gamemode: String,
+    /// peaceful | easy | normal | hard
+    pub difficulty: String,
+    /// Players can hurt each other.
+    pub pvp: bool,
     /// Verify accounts with Mojang (Java) and Xbox Live (Bedrock), and encrypt connections.
     pub online_mode: bool,
     /// World folder (vanilla format). Created as a superflat world if it does not exist.
@@ -53,7 +57,9 @@ impl Default for Config {
             bedrock: BedrockConfig::default(),
             worker_threads: 0,
             compression_level: 4,
-            gamemode: "creative".into(),
+            gamemode: "survival".into(),
+            difficulty: "easy".into(),
+            pvp: true,
             world: "world".into(),
             online_mode: true,
         }
@@ -79,7 +85,11 @@ max_players = 100
 # Chunk radius sent to clients (clients may request less).
 view_distance = 10
 # survival | creative | adventure | spectator
-gamemode = "creative"
+gamemode = "survival"
+# peaceful | easy | normal | hard
+difficulty = "easy"
+# Whether players can hurt each other.
+pvp = true
 # World folder in vanilla's format: point this at an existing Java world to use it.
 world = "world"
 # Check accounts with Mojang (Java) and Xbox Live (Bedrock) and encrypt traffic, like
@@ -105,9 +115,18 @@ compression_threshold = 256
 impl Config {
     pub fn gamemode_id(&self) -> u8 {
         match self.gamemode.to_ascii_lowercase().as_str() {
-            "survival" => 0,
+            "creative" => 1,
             "adventure" => 2,
             "spectator" => 3,
+            _ => 0,
+        }
+    }
+
+    pub fn difficulty_id(&self) -> u8 {
+        match self.difficulty.to_ascii_lowercase().as_str() {
+            "peaceful" => 0,
+            "normal" => 2,
+            "hard" => 3,
             _ => 1,
         }
     }

@@ -7,6 +7,9 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.EmptyBlockGetter;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.StandingAndWallBlockItem;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
@@ -15,6 +18,9 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 /**
  * Dumps per-block-state game properties from the vanilla server into assets/blockinfo.bin.
  * Run with the vanilla server jar and its libraries on the classpath (see README).
+ * A second argument also writes per-item and per-block facts as JSON lines (for gen_assets.py):
+ *   {"item":id,"name":..,"class":..,"block":default state or -1,"wall":wall state or -1}
+ *   {"block":id,"name":..,"class":..,"friction":..,"speed":..,"jump":..,"resistance":..,"loot":..}
  *
  * Format (little-endian):
  *   u32 state_count
@@ -76,6 +82,35 @@ public class Extract {
             out.write(bb.array());
         }
         Files.write(Path.of(args[0]), out.toByteArray());
+        if (args.length > 1) {
+            StringBuilder j = new StringBuilder();
+            for (Item item : BuiltInRegistries.ITEM) {
+                int block = -1, wall = -1;
+                if (item instanceof BlockItem bi) block = Block.getId(bi.getBlock().defaultBlockState());
+                if (item instanceof StandingAndWallBlockItem sw) {
+                    try {
+                        java.lang.reflect.Field f = StandingAndWallBlockItem.class.getDeclaredField("wallBlock");
+                        f.setAccessible(true);
+                        wall = Block.getId(((Block) f.get(sw)).defaultBlockState());
+                    } catch (ReflectiveOperationException e) { throw new RuntimeException(e); }
+                }
+                j.append("{\"item\":").append(BuiltInRegistries.ITEM.getId(item))
+                 .append(",\"name\":\"").append(BuiltInRegistries.ITEM.getKey(item).getPath())
+                 .append("\",\"class\":\"").append(item.getClass().getSimpleName())
+                 .append("\",\"block\":").append(block).append(",\"wall\":").append(wall).append("}\n");
+            }
+            for (Block block : BuiltInRegistries.BLOCK) {
+                j.append("{\"block\":").append(BuiltInRegistries.BLOCK.getId(block))
+                 .append(",\"name\":\"").append(BuiltInRegistries.BLOCK.getKey(block).getPath())
+                 .append("\",\"class\":\"").append(block.getClass().getSimpleName())
+                 .append("\",\"friction\":").append(block.getFriction())
+                 .append(",\"speed\":").append(block.getSpeedFactor())
+                 .append(",\"jump\":").append(block.getJumpFactor())
+                 .append(",\"resistance\":").append(block.getExplosionResistance())
+                 .append(",\"loot\":\"").append(block.getLootTable().map(k -> k.identifier().getPath()).orElse("")).append("\"}\n");
+            }
+            Files.writeString(Path.of(args[1]), j.toString());
+        }
         System.out.println("states=" + n + " shapes=" + shapes.size() + " bytes=" + out.size());
     }
 }

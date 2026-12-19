@@ -44,12 +44,19 @@ pub const PLAY_STATUS_FAILED_SERVER: i32 = 2;
 pub const PLAY_STATUS_PLAYER_SPAWN: i32 = 3;
 
 /// PlayerAuthInput flag bits we care about.
+pub const INPUT_SNEAKING: u32 = 8;
+pub const INPUT_START_SPRINTING: u32 = 25;
+pub const INPUT_STOP_SPRINTING: u32 = 26;
+pub const INPUT_MISSED_SWING: u32 = 39;
+pub const INPUT_VERTICAL_COLLISION: u32 = 50;
+pub const INPUT_SWAP_OFFHAND: u32 = 65;
 pub const INPUT_PERFORM_ITEM_INTERACTION: u32 = 34;
 pub const INPUT_PERFORM_BLOCK_ACTIONS: u32 = 35;
 pub const INPUT_PERFORM_ITEM_STACK_REQUEST: u32 = 36;
 pub const INPUT_FLAG_COUNT: u32 = 66;
 
 pub const ACTION_START_BREAK: i32 = 0;
+pub const ACTION_ABORT_BREAK: i32 = 1;
 pub const ACTION_CRACK_BREAK: i32 = 18;
 pub const ACTION_PREDICT_DESTROY_BLOCK: i32 = 26;
 

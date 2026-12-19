@@ -4,9 +4,9 @@ use super::codec::{FrameReader, FrameWriter};
 use super::packets::{JavaPut, angle, cb, offline_uuid, sb, status_json, unpack_block_pos};
 use crate::config::Config;
 use crate::data::{self, generated as ids};
-use crate::game::{Edition, Event, EventRx, GameHandle, Pos, ToGame};
+use crate::game::{DamageKind, Dig, Edition, EntityKind, EntitySnapshot, Event, EventRx, GameHandle, PlayerSnapshot, Pos, ToGame, inventory};
 use crate::net::buf::{Put, Reader};
-use crate::world::{ChunkPos, MIN_Y};
+use crate::world::ChunkPos;
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::net::SocketAddr;
@@ -303,20 +303,48 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
         name: name.into(),
         uuid,
         properties,
-        gamemode: cfg.gamemode_id(),
+        gamemode: join.gamemode,
+        difficulty: cfg.difficulty_id(),
         pos: join.spawn,
         view,
         max_view: cfg.view_distance,
         center: ChunkPos::of_block(join.spawn.x.floor() as i32, join.spawn.z.floor() as i32),
         loaded: HashSet::new(),
         entities: HashMap::new(),
-        hotbar: [0; 9],
-        held: 0,
+        sneaking: false,
+        dead: false,
+        teleport_id: 1,
         keepalive_pending: None,
     };
-    let result = p.run(rx, join.others).await;
+    let result = p.run(rx, join.others, join.entities).await;
     game.send(ToGame::Leave { id });
     result
+}
+
+/// Damage type registry ids (the order the client received in configuration).
+fn damage_type_id(kind: DamageKind) -> i32 {
+    use std::sync::OnceLock;
+    static IDS: OnceLock<[i32; 6]> = OnceLock::new();
+    let ids = IDS.get_or_init(|| {
+        let reg = data::java_registry("minecraft:damage_type");
+        let find = |n: &str| reg.iter().position(|x| x.strip_prefix("minecraft:").unwrap_or(x) == n).unwrap_or(0) as i32;
+        [find("generic"), find("fall"), find("out_of_world"), find("starve"), find("player_attack"), find("generic_kill")]
+    });
+    ids[match kind {
+        DamageKind::Generic => 0,
+        DamageKind::Fall => 1,
+        DamageKind::Void => 2,
+        DamageKind::Starve => 3,
+        DamageKind::PlayerAttack => 4,
+        DamageKind::Kill => 5,
+    }]
+}
+
+/// Entity data serializer ids (vanilla `EntityDataSerializers`).
+mod ser {
+    pub const BYTE: i32 = 0;
+    pub const INT: i32 = 1;
+    pub const ITEM_STACK: i32 = 7;
 }
 
 struct Play {
@@ -327,22 +355,23 @@ struct Play {
     uuid: Uuid,
     properties: Arc<[super::auth::Property]>,
     gamemode: u8,
+    difficulty: u8,
     pos: Pos,
     view: u32,
     max_view: u32,
     center: ChunkPos,
     loaded: HashSet<ChunkPos>,
-    /// Other players this client knows about: entity id -> uuid.
+    /// Entities this client knows about: entity id -> uuid.
     entities: HashMap<i32, Uuid>,
-    /// Java item ids in hotbar slots.
-    hotbar: [u32; 9],
-    held: usize,
+    sneaking: bool,
+    dead: bool,
+    teleport_id: i32,
     keepalive_pending: Option<i64>,
 }
 
 impl Play {
-    async fn run(&mut self, mut rx: EventRx, others: Vec<crate::game::PlayerSnapshot>) -> io::Result<()> {
-        self.join_sequence(&others);
+    async fn run(&mut self, mut rx: EventRx, others: Vec<PlayerSnapshot>, entities: Vec<EntitySnapshot>) -> io::Result<()> {
+        self.join_sequence(&others, &entities);
         self.c.flush().await?;
 
         let mut keepalive = tokio::time::interval(Duration::from_secs(15));
@@ -384,9 +413,35 @@ impl Play {
         }
     }
 
-    fn join_sequence(&mut self, others: &[crate::game::PlayerSnapshot]) {
-        let gm = self.gamemode;
-        let (view, id) = (self.view, self.id);
+    fn spawn_info(&self, b: &mut Vec<u8>) {
+        b.var(0); // dimension type: overworld
+        b.str("minecraft:overworld");
+        b.var(self.gamemode as i32);
+        b.var(0); // previous game mode: none
+        b.bool(true); // flat
+        b.bool(false); // death location
+        b.var(0); // portal cooldown
+        b.var(-63); // sea level
+    }
+
+    fn abilities(&mut self) {
+        let flags: u8 = match self.gamemode {
+            1 => 0x01 | 0x04 | 0x08,
+            3 => 0x01 | 0x02 | 0x04,
+            _ => 0,
+        };
+        self.c.send(cb::PLAYER_ABILITIES, |b| {
+            b.u8(flags);
+            b.f32_be(0.05);
+            b.f32_be(0.1);
+        });
+    }
+
+    fn join_sequence(&mut self, others: &[PlayerSnapshot], entities: &[EntitySnapshot]) {
+        let id = self.id;
+        let view = self.view;
+        let mut info = Vec::new();
+        self.spawn_info(&mut info);
         self.c.send(cb::LOGIN, |b| {
             b.i32_be(id);
             b.bool(false); // hardcore
@@ -398,60 +453,58 @@ impl Play {
             b.bool(false); // reduced debug info
             b.bool(true); // respawn screen
             b.bool(false); // limited crafting
-            b.var(0); // dimension type: overworld
-            b.str("minecraft:overworld");
-            b.var(gm as i32);
-            b.var(0); // previous game mode: none
-            b.bool(true); // flat
-            b.bool(false); // death location
-            b.var(0); // portal cooldown
-            b.var(-63); // sea level
+            b.extend_from_slice(&info);
             b.bool(false); // online mode
             b.bool(false); // enforces secure chat
         });
-        let flags: u8 = match gm {
-            1 => 0x01 | 0x04 | 0x08,
-            3 => 0x01 | 0x02 | 0x04,
-            _ => 0,
-        };
-        self.c.send(cb::PLAYER_ABILITIES, |b| {
-            b.u8(flags);
-            b.f32_be(0.05);
-            b.f32_be(0.1);
+        let difficulty = self.difficulty;
+        self.c.send(cb::CHANGE_DIFFICULTY, |b| {
+            b.u8(difficulty);
+            b.bool(true);
         });
+        self.abilities();
         // Tab list: ourselves and everyone already online.
-        let me = crate::game::PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, properties: self.properties.clone(), bedrock: None };
+        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, properties: self.properties.clone(), bedrock: None, equipment: Arc::new(Default::default()) };
         self.player_info_add(std::iter::once(&me).chain(others.iter()));
         for o in others {
             self.spawn_player(o);
+        }
+        for e in entities {
+            self.spawn_entity(e);
         }
         self.c.send(cb::GAME_EVENT, |b| {
             b.u8(13); // level chunks load start
             b.f32_be(0.0);
         });
-        let (x, y, z) = (self.pos.x, self.pos.y, self.pos.z);
+        let (sx, sy, sz) = self.game.world.spawn;
         self.c.send(cb::SET_DEFAULT_SPAWN_POSITION, |b| {
             b.str("minecraft:overworld");
-            b.block_pos(x.floor() as i32, y.floor() as i32, z.floor() as i32);
+            b.block_pos(sx.floor() as i32, sy.floor() as i32, sz.floor() as i32);
             b.f32_be(0.0);
             b.f32_be(0.0);
         });
         self.update_chunks(true);
+        self.teleport();
+    }
+
+    fn teleport(&mut self) {
+        self.teleport_id += 1;
+        let (tid, p) = (self.teleport_id, self.pos);
         self.c.send(cb::PLAYER_POSITION, |b| {
-            b.var(1); // teleport id
-            b.f64_be(x);
-            b.f64_be(y);
-            b.f64_be(z);
+            b.var(tid);
+            b.f64_be(p.x);
+            b.f64_be(p.y);
+            b.f64_be(p.z);
             b.f64_be(0.0);
             b.f64_be(0.0);
             b.f64_be(0.0);
-            b.f32_be(0.0);
-            b.f32_be(0.0);
+            b.f32_be(p.yaw);
+            b.f32_be(p.pitch);
             b.i32_be(0); // absolute
         });
     }
 
-    fn player_info_add<'a>(&mut self, players: impl Iterator<Item = &'a crate::game::PlayerSnapshot>) {
+    fn player_info_add<'a>(&mut self, players: impl Iterator<Item = &'a PlayerSnapshot>) {
         let list: Vec<_> = players.collect();
         let gm = self.gamemode;
         self.c.send(cb::PLAYER_INFO_UPDATE, |b| {
@@ -474,7 +527,7 @@ impl Play {
         });
     }
 
-    fn spawn_player(&mut self, p: &crate::game::PlayerSnapshot) {
+    fn spawn_player(&mut self, p: &PlayerSnapshot) {
         if p.id == self.id {
             return;
         }
@@ -491,6 +544,68 @@ impl Play {
             b.u8(angle(p.pos.yaw));
             b.u8(angle(p.pos.yaw));
             b.var(0);
+        });
+        self.equipment(p.id, &p.equipment);
+    }
+
+    fn equipment(&mut self, id: i32, eq: &[crate::game::ItemStack; 6]) {
+        if eq.iter().all(|s| s.is_empty()) {
+            return;
+        }
+        // Java EquipmentSlot ordinals: mainhand 0, offhand 1, feet 2, legs 3, chest 4, head 5.
+        self.c.send(cb::SET_EQUIPMENT, |b| {
+            b.var(id);
+            for (i, s) in eq.iter().enumerate() {
+                b.u8(i as u8 | if i < 5 { 0x80 } else { 0 });
+                s.write_java(b);
+            }
+        });
+    }
+
+    fn spawn_entity(&mut self, e: &EntitySnapshot) {
+        self.entities.insert(e.id, e.uuid);
+        let ty = match e.kind {
+            EntityKind::Item(_) => data::items::entity_type("item"),
+            EntityKind::Xp(_) => data::items::entity_type("experience_orb"),
+        };
+        self.c.send(cb::ADD_ENTITY, |b| {
+            b.var(e.id);
+            b.uuid(&e.uuid);
+            b.var(ty);
+            b.f64_be(e.pos[0]);
+            b.f64_be(e.pos[1]);
+            b.f64_be(e.pos[2]);
+            b.lp_vec3(e.vel);
+            b.u8(0);
+            b.u8(0);
+            b.u8(0);
+            b.var(0);
+        });
+        self.entity_data(e);
+    }
+
+    fn entity_data(&mut self, e: &EntitySnapshot) {
+        self.c.send(cb::SET_ENTITY_DATA, |b| {
+            b.var(e.id);
+            b.u8(8);
+            match &e.kind {
+                EntityKind::Item(s) => {
+                    b.var(ser::ITEM_STACK);
+                    s.write_java(b);
+                }
+                EntityKind::Xp(v) => {
+                    b.var(ser::INT);
+                    b.var(*v as i32);
+                }
+            }
+            b.u8(0xff);
+        });
+    }
+
+    fn entity_event(&mut self, id: i32, event: u8) {
+        self.c.send(cb::ENTITY_EVENT, |b| {
+            b.i32_be(id);
+            b.u8(event);
         });
     }
 
@@ -543,6 +658,7 @@ impl Play {
 
     fn handle(&mut self, id: i32, data: &[u8]) -> io::Result<()> {
         let mut r = Reader::new(data);
+        let me = self.id;
         match id {
             sb::MOVE_PLAYER_POS | sb::MOVE_PLAYER_POS_ROT => {
                 let (x, y, z) = (r.f64_be()?, r.f64_be()?, r.f64_be()?);
@@ -551,17 +667,28 @@ impl Play {
                 if !(x.is_finite() && y.is_finite() && z.is_finite()) || x.abs() > 3.0e7 || z.abs() > 3.0e7 {
                     return Err(err("invalid position"));
                 }
+                if self.dead {
+                    return Ok(());
+                }
                 self.pos = Pos { x, y, z, yaw, pitch, on_ground: flags & 1 != 0 };
-                self.game.send(ToGame::Move { id: self.id, pos: self.pos });
+                self.game.send(ToGame::Move { id: me, pos: self.pos });
                 self.update_chunks(false);
             }
             sb::MOVE_PLAYER_ROT => {
                 self.pos.yaw = r.f32_be()?;
                 self.pos.pitch = r.f32_be()?;
                 self.pos.on_ground = r.u8()? & 1 != 0;
-                self.game.send(ToGame::Move { id: self.id, pos: self.pos });
+                if !self.dead {
+                    self.game.send(ToGame::Move { id: me, pos: self.pos });
+                }
             }
-            sb::MOVE_PLAYER_STATUS_ONLY => {}
+            sb::MOVE_PLAYER_STATUS_ONLY => {
+                let on_ground = r.u8()? & 1 != 0;
+                if on_ground != self.pos.on_ground && !self.dead {
+                    self.pos.on_ground = on_ground;
+                    self.game.send(ToGame::Move { id: me, pos: self.pos });
+                }
+            }
             sb::KEEP_ALIVE => {
                 if self.keepalive_pending == Some(r.i64_be()?) {
                     self.keepalive_pending = None;
@@ -570,7 +697,7 @@ impl Play {
             sb::CHAT => {
                 let msg = r.str(256)?;
                 if !msg.is_empty() {
-                    self.game.send(ToGame::Chat { id: self.id, msg: msg.to_string() });
+                    self.game.send(ToGame::Chat { id: me, msg: msg.to_string() });
                 }
             }
             sb::CHAT_COMMAND => {
@@ -586,60 +713,111 @@ impl Play {
                 }
             }
             sb::SET_CARRIED_ITEM => {
-                self.held = (r.i16_be()?.clamp(0, 8)) as usize;
+                let slot = r.i16_be()?;
+                if (0..9).contains(&slot) {
+                    self.game.send(ToGame::SelectSlot { id: me, slot: slot as u8 });
+                }
             }
             sb::SET_CREATIVE_MODE_SLOT => {
                 let slot = r.i16_be()?;
-                let count = r.var()?;
-                let item = if count > 0 { r.var()? as u32 } else { 0 };
-                if (36..=44).contains(&slot) {
-                    self.hotbar[(slot - 36) as usize] = item;
+                let item = crate::game::ItemStack::read_java_untrusted(&mut r)?;
+                let slot = if slot < 0 { None } else { Some(inventory::from_java(slot).ok_or_else(|| err("bad slot"))? as u8) };
+                self.game.send(ToGame::CreativeSet { id: me, slot, item });
+            }
+            sb::CONTAINER_CLICK => {
+                let window = r.var()?;
+                let state_id = r.var()?;
+                let slot = r.i16_be()?;
+                let button = r.u8()?;
+                let mode = r.var()?;
+                // The client's predicted changes and cursor: the server recomputes them.
+                let n = r.var()?;
+                if !(0..=128).contains(&n) {
+                    return Err(err("too many changed slots"));
+                }
+                for _ in 0..n {
+                    r.i16_be()?;
+                    crate::game::item::skip_hashed_stack(&mut r)?;
+                }
+                crate::game::item::skip_hashed_stack(&mut r)?;
+                if window == 0 && (0..=6).contains(&mode) {
+                    self.game.send(ToGame::Click { id: me, state_id, slot, button, mode: mode as u8 });
+                }
+            }
+            sb::CONTAINER_CLOSE => {
+                if r.var()? == 0 {
+                    self.game.send(ToGame::CloseScreen { id: me });
                 }
             }
             sb::PLAYER_ACTION => {
-                let status = r.var()?;
+                let action = r.var()?;
                 let (x, y, z) = unpack_block_pos(r.i64_be()?);
                 let _face = r.u8()?;
                 let seq = r.var()?;
-                // Creative breaks instantly on "start"; survival on "finished".
-                if (status == 0 && self.gamemode == 1) || status == 2 {
-                    if self.in_reach(x, y, z) {
-                        self.game.send(ToGame::SetBlock { x, y, z, state: ids::AIR });
-                    }
+                let dig = |a| ToGame::Dig { id: me, action: a, x, y, z, seq };
+                match action {
+                    0 => self.game.send(dig(Dig::Start)),
+                    2 => self.game.send(dig(Dig::Abort)),
+                    3 => self.game.send(dig(Dig::Finish)),
+                    4 => self.game.send(ToGame::DropHeld { id: me, all: true }),
+                    5 => self.game.send(ToGame::DropHeld { id: me, all: false }),
+                    6 | 7 => self.game.send(ToGame::ReleaseUse { id: me }),
+                    8 => self.game.send(ToGame::SwapHands { id: me }),
+                    _ => {}
                 }
-                self.c.send(cb::BLOCK_CHANGED_ACK, |b| b.var(seq));
+                if seq > 0 && !matches!(action, 0 | 2 | 3) {
+                    self.c.send(cb::BLOCK_CHANGED_ACK, |b| b.var(seq));
+                }
             }
             sb::USE_ITEM_ON => {
-                let _hand = r.var()?;
+                let hand = r.var()?;
                 let (x, y, z) = unpack_block_pos(r.i64_be()?);
                 let face = r.var()?;
-                r.skip(12 + 2)?; // cursor xyz, inside, world border
+                let cursor = [r.f32_be()?, r.f32_be()?, r.f32_be()?];
+                let _inside = r.bool()?;
+                let _border = r.bool()?;
                 let seq = r.var()?;
-                let (dx, dy, dz) = match face {
-                    0 => (0, -1, 0),
-                    1 => (0, 1, 0),
-                    2 => (0, 0, -1),
-                    3 => (0, 0, 1),
-                    4 => (-1, 0, 0),
-                    _ => (1, 0, 0),
-                };
-                let (px, py, pz) = (x + dx, y + dy, z + dz);
-                if let Some(state) = data::item_to_block(self.hotbar[self.held]) {
-                    if self.in_reach(px, py, pz) && self.game.world.get_block(px, py, pz) == ids::AIR {
-                        self.game.send(ToGame::SetBlock { x: px, y: py, z: pz, state });
-                    }
+                if !(0..6).contains(&face) || !(0..2).contains(&hand) {
+                    return Err(err("bad use_item_on"));
                 }
-                self.c.send(cb::BLOCK_CHANGED_ACK, |b| b.var(seq));
+                self.game.send(ToGame::UseItemOn { id: me, hand: hand as u8, x, y, z, face: face as u8, cursor, sneaking: self.sneaking, seq });
+            }
+            sb::USE_ITEM => {
+                let hand = r.var()?;
+                let seq = r.var()?;
+                if (0..2).contains(&hand) {
+                    self.game.send(ToGame::UseItem { id: me, hand: hand as u8, seq });
+                }
+            }
+            sb::PICK_ITEM_FROM_BLOCK => {
+                let (x, y, z) = unpack_block_pos(r.i64_be()?);
+                self.game.send(ToGame::PickBlock { id: me, x, y, z });
+            }
+            sb::ATTACK => {
+                let target = r.var()?;
+                self.game.send(ToGame::Attack { id: me, target });
+            }
+            sb::PUNCH => self.game.send(ToGame::Swing { id: me }),
+            sb::PLAYER_COMMAND => {
+                let _id = r.var()?;
+                match r.var()? {
+                    1 => self.game.send(ToGame::Sprint { id: me, on: true }),
+                    2 => self.game.send(ToGame::Sprint { id: me, on: false }),
+                    _ => {}
+                }
+            }
+            sb::PLAYER_INPUT => {
+                self.sneaking = r.u8()? & 0x20 != 0;
+            }
+            sb::CLIENT_COMMAND => {
+                if r.var()? == 0 {
+                    self.game.send(ToGame::Respawn { id: me });
+                }
             }
             sb::ACCEPT_TELEPORTATION | sb::PLAYER_LOADED | sb::CHUNK_BATCH_RECEIVED => {}
             _ => {}
         }
         Ok(())
-    }
-
-    fn in_reach(&self, x: i32, y: i32, z: i32) -> bool {
-        let (dx, dy, dz) = (x as f64 + 0.5 - self.pos.x, y as f64 + 0.5 - (self.pos.y + 1.62), z as f64 + 0.5 - self.pos.z);
-        dx * dx + dy * dy + dz * dz <= 8.0 * 8.0 && y >= MIN_Y
     }
 
     fn command(&mut self, cmd: &str) {
@@ -712,12 +890,247 @@ impl Play {
             }
             Event::Swing { id } => {
                 if *id != self.id && self.entities.contains_key(id) {
-                    self.c.send(cb::ANIMATE, |b| {
+                    self.c.send(cb::SWING_ANIMATION, |b| {
                         b.var(*id);
-                        b.u8(0);
+                        b.var(0); // main hand
+                        b.var(1); // SwingAnimationType.WHACK
+                        b.var(6); // duration
                     });
                 }
             }
+            Event::BlockBroken { by, x, y, z, state } => {
+                if *by != self.id && self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
+                    self.c.send(cb::LEVEL_EVENT, |b| {
+                        b.i32_be(2001); // particles and sound of a block breaking
+                        b.block_pos(*x, *y, *z);
+                        b.i32_be(*state as i32);
+                        b.bool(false);
+                    });
+                }
+            }
+            Event::BreakProgress { by, x, y, z, stage } => {
+                if *by != self.id {
+                    self.c.send(cb::BLOCK_DESTRUCTION, |b| {
+                        b.var(*by);
+                        b.block_pos(*x, *y, *z);
+                        b.u8(*stage as u8);
+                    });
+                }
+            }
+            Event::EntitySpawned(e) => self.spawn_entity(e),
+            Event::EntitiesMoved(list) => {
+                for (id, pos, vel) in list {
+                    if !self.entities.contains_key(id) {
+                        continue;
+                    }
+                    self.c.send(cb::ENTITY_POSITION_SYNC, |b| {
+                        b.var(*id);
+                        b.var(0);
+                        b.f64_be(pos[0]);
+                        b.f64_be(pos[1]);
+                        b.f64_be(pos[2]);
+                        b.f32_be(0.0);
+                        b.f32_be(0.0);
+                        b.f32_be(0.0);
+                        b.bool(false);
+                    });
+                    self.c.send(cb::SET_ENTITY_MOTION, |b| {
+                        b.var(*id);
+                        b.lp_vec3(*vel);
+                    });
+                }
+            }
+            Event::EntityChanged(e) => {
+                if self.entities.contains_key(&e.id) {
+                    self.entity_data(e);
+                }
+            }
+            Event::EntitiesRemoved(list) => {
+                let gone: Vec<i32> = list.iter().copied().filter(|id| *id != self.id && self.entities.remove(id).is_some()).collect();
+                if !gone.is_empty() {
+                    self.c.send(cb::REMOVE_ENTITIES, |b| {
+                        b.var(gone.len() as i32);
+                        for id in &gone {
+                            b.var(*id);
+                        }
+                    });
+                }
+            }
+            Event::TakeItem { collector, item, count } => {
+                if self.entities.contains_key(item) {
+                    self.c.send(cb::TAKE_ITEM_ENTITY, |b| {
+                        b.var(*item);
+                        b.var(*collector);
+                        b.var(*count as i32);
+                    });
+                }
+            }
+            Event::Equipment { id, equipment } => {
+                if *id != self.id && self.entities.contains_key(id) {
+                    let eq = equipment.clone();
+                    self.c.send(cb::SET_EQUIPMENT, |b| {
+                        b.var(*id);
+                        for (i, s) in eq.iter().enumerate() {
+                            b.u8(i as u8 | if i < 5 { 0x80 } else { 0 });
+                            s.write_java(b);
+                        }
+                    });
+                }
+            }
+            Event::Hurt { id, kind, attacker } => {
+                if *id == self.id || self.entities.contains_key(id) {
+                    let ty = damage_type_id(*kind);
+                    let cause = attacker.map_or(0, |a| a + 1);
+                    self.c.send(cb::DAMAGE_EVENT, |b| {
+                        b.var(*id);
+                        b.var(ty);
+                        b.var(cause);
+                        b.var(cause);
+                        b.bool(false);
+                    });
+                }
+            }
+            Event::Crit { id } => {
+                if *id == self.id || self.entities.contains_key(id) {
+                    self.c.send(cb::ANIMATE, |b| {
+                        b.var(*id);
+                        b.u8(1); // critical hit
+                    });
+                }
+            }
+            Event::Died { id } => {
+                if self.entities.contains_key(id) {
+                    self.entity_event(*id, 3);
+                }
+            }
+            Event::Using { id, hand } => {
+                if *id == self.id || self.entities.contains_key(id) {
+                    let flags = hand.map_or(0u8, |h| 1 | (h << 1));
+                    self.c.send(cb::SET_ENTITY_DATA, |b| {
+                        b.var(*id);
+                        b.u8(8); // living entity flags
+                        b.var(ser::BYTE);
+                        b.u8(flags);
+                        b.u8(0xff);
+                    });
+                }
+            }
+            Event::ItemBroke { id, slot } => {
+                // Entity events 47..=52: main hand, offhand, head, chest, legs, feet.
+                let ev = [47, 48, 52, 51, 50, 49][(*slot as usize).min(5)];
+                if *id == self.id || self.entities.contains_key(id) {
+                    self.entity_event(*id, ev);
+                }
+            }
+            Event::PlayerRespawned(p) => {
+                if p.id != self.id {
+                    if self.entities.remove(&p.id).is_some() {
+                        self.c.send(cb::REMOVE_ENTITIES, |b| {
+                            b.var(1);
+                            b.var(p.id);
+                        });
+                    }
+                    self.spawn_player(p);
+                }
+            }
+            Event::Inventory { slots, cursor, state_id } => {
+                let sid = *state_id;
+                if slots.len() == inventory::SIZE && cursor.is_some() {
+                    let mut all = vec![crate::game::ItemStack::EMPTY; inventory::SIZE];
+                    for (i, s) in slots {
+                        all[inventory::to_java(*i as usize) as usize] = s.clone();
+                    }
+                    let carried = cursor.clone().unwrap_or_default();
+                    self.c.send(cb::CONTAINER_SET_CONTENT, |b| {
+                        b.var(0);
+                        b.var(sid);
+                        b.var(all.len() as i32);
+                        for s in &all {
+                            s.write_java(b);
+                        }
+                        carried.write_java(b);
+                    });
+                } else {
+                    for (i, s) in slots {
+                        let js = inventory::to_java(*i as usize);
+                        self.c.send(cb::CONTAINER_SET_SLOT, |b| {
+                            b.var(0);
+                            b.var(sid);
+                            b.i16_be(js);
+                            s.write_java(b);
+                        });
+                    }
+                    if let Some(c) = cursor {
+                        self.c.send(cb::SET_CURSOR_ITEM, |b| c.write_java(b));
+                    }
+                }
+            }
+            Event::SelectSlot(s) => {
+                let s = *s;
+                self.c.send(cb::SET_HELD_SLOT, |b| b.var(s as i32));
+            }
+            Event::Health { health, food, saturation } => {
+                let (h, f, s) = (*health, *food, *saturation);
+                self.c.send(cb::SET_HEALTH, |b| {
+                    b.f32_be(h);
+                    b.var(f as i32);
+                    b.f32_be(s);
+                });
+            }
+            Event::BlockAck(seq) => {
+                let seq = *seq;
+                self.c.send(cb::BLOCK_CHANGED_ACK, |b| b.var(seq));
+            }
+            Event::YouDied { message } => {
+                self.dead = true;
+                let id = self.id;
+                self.c.send(cb::PLAYER_COMBAT_KILL, |b| {
+                    b.var(id);
+                    b.text_nbt(message);
+                });
+            }
+            Event::YouRespawned { pos } => {
+                self.dead = false;
+                self.pos = *pos;
+                let mut info = Vec::new();
+                self.spawn_info(&mut info);
+                self.c.send(cb::RESPAWN, |b| {
+                    b.extend_from_slice(&info);
+                    b.u8(0); // keep nothing
+                });
+                self.abilities();
+                self.c.send(cb::GAME_EVENT, |b| {
+                    b.u8(13);
+                    b.f32_be(0.0);
+                });
+                self.update_chunks(true);
+                self.teleport();
+            }
+            Event::Velocity(v) => {
+                let (id, v) = (self.id, *v);
+                self.c.send(cb::SET_ENTITY_MOTION, |b| {
+                    b.var(id);
+                    b.lp_vec3(v);
+                });
+            }
+            Event::GameMode(g) => {
+                self.gamemode = *g;
+                let g = *g as f32;
+                self.c.send(cb::GAME_EVENT, |b| {
+                    b.u8(3); // change game mode
+                    b.f32_be(g);
+                });
+                self.abilities();
+            }
+            Event::Experience { progress, level, total } => {
+                let (p, l, t) = (*progress, *level, *total);
+                self.c.send(cb::SET_EXPERIENCE, |b| {
+                    b.f32_be(p);
+                    b.var(l);
+                    b.var(t);
+                });
+            }
+            Event::UseFinished => self.entity_event(self.id, 9),
         }
     }
 }

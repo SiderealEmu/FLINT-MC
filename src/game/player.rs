@@ -1,0 +1,363 @@
+//! A player as the simulation sees it, and its vanilla save file
+//! (`<world>/players/data/<uuid>.dat`).
+
+use super::inventory::{self, Inventory};
+use super::item::ItemStack;
+use super::{EventTx, PlayerSnapshot, Pos};
+use crate::nbt::{self, Compound, Tag};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// A block being mined.
+pub struct Dig {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub state: u16,
+    pub start: u64,
+    /// Last crack stage shown to others.
+    pub stage: i8,
+    /// The client said it finished before the server agreed: break when progress reaches 1.
+    pub finishing: bool,
+}
+
+/// An item being used (eaten, drunk, a shield raised...).
+pub struct Using {
+    pub hand: u8,
+    pub start: u64,
+    pub item: u16,
+}
+
+pub struct Player {
+    pub snap: PlayerSnapshot,
+    pub tx: EventTx,
+    pub moved: bool,
+    pub inv: Inventory,
+    pub gamemode: u8,
+    pub health: f32,
+    pub absorption: f32,
+    pub food: u8,
+    pub saturation: f32,
+    pub exhaustion: f32,
+    pub food_timer: u32,
+    pub fall_distance: f64,
+    pub dead: bool,
+    pub death_ticks: u32,
+    /// Vanilla `invulnerableTime`: hits within 10 ticks of the last only deal the difference.
+    pub invulnerable: u32,
+    pub last_hurt: f32,
+    /// Ticks after joining or respawning during which nothing but the void can hurt.
+    pub spawn_protection: u32,
+    pub sprinting: bool,
+    pub dig: Option<Dig>,
+    pub using: Option<Using>,
+    /// Ticks since the last attack or held-item change (attack cooldown).
+    pub attack_ticker: u32,
+    pub last_held: (usize, u16),
+    pub xp_level: i32,
+    pub xp_progress: f32,
+    pub xp_total: i32,
+    pub score: i32,
+    pub xp_delay: u8,
+    pub health_dirty: bool,
+    pub xp_dirty: bool,
+    /// Everything else from the save file, written back unchanged.
+    pub extra: Compound,
+}
+
+impl Player {
+    pub fn new(snap: PlayerSnapshot, tx: EventTx, gamemode: u8) -> Player {
+        Player {
+            snap,
+            tx,
+            moved: false,
+            inv: Inventory::default(),
+            gamemode,
+            health: 20.0,
+            absorption: 0.0,
+            food: 20,
+            saturation: 5.0,
+            exhaustion: 0.0,
+            food_timer: 0,
+            fall_distance: 0.0,
+            dead: false,
+            death_ticks: 0,
+            invulnerable: 0,
+            last_hurt: 0.0,
+            spawn_protection: 60,
+            sprinting: false,
+            dig: None,
+            using: None,
+            attack_ticker: 0,
+            last_held: (0, 0),
+            xp_level: 0,
+            xp_progress: 0.0,
+            xp_total: 0,
+            score: 0,
+            xp_delay: 0,
+            health_dirty: true,
+            xp_dirty: true,
+            extra: Compound::new(),
+        }
+    }
+
+    #[inline]
+    pub fn send(&self, ev: super::Event) {
+        let _ = self.tx.send(Arc::new(ev));
+    }
+
+    /// Survival or adventure: takes damage, gets hungry, drops what it mines.
+    #[inline]
+    pub fn survival_like(&self) -> bool {
+        self.gamemode == 0 || self.gamemode == 2
+    }
+
+    pub fn eye(&self) -> [f64; 3] {
+        [self.snap.pos.x, self.snap.pos.y + 1.62, self.snap.pos.z]
+    }
+
+    pub fn add_exhaustion(&mut self, e: f32) {
+        if self.survival_like() {
+            self.exhaustion = (self.exhaustion + e).min(40.0);
+        }
+    }
+
+    /// Experience needed to go from `level` to the next (vanilla `getXpNeededForNextLevel`).
+    pub fn xp_needed(level: i32) -> i32 {
+        if level >= 30 {
+            112 + (level - 30) * 9
+        } else if level >= 15 {
+            37 + (level - 15) * 5
+        } else {
+            7 + level * 2
+        }
+    }
+
+    pub fn give_xp(&mut self, n: i32) {
+        self.score = self.score.saturating_add(n);
+        self.xp_progress += n as f32 / Self::xp_needed(self.xp_level) as f32;
+        self.xp_total = self.xp_total.saturating_add(n).max(0);
+        while self.xp_progress < 0.0 {
+            let f = self.xp_progress * Self::xp_needed(self.xp_level) as f32;
+            if self.xp_level > 0 {
+                self.xp_level -= 1;
+                self.xp_progress = 1.0 + f / Self::xp_needed(self.xp_level) as f32;
+            } else {
+                self.xp_level = 0;
+                self.xp_progress = 0.0;
+            }
+        }
+        while self.xp_progress >= 1.0 {
+            self.xp_progress = (self.xp_progress - 1.0) * Self::xp_needed(self.xp_level) as f32;
+            self.xp_level += 1;
+            self.xp_progress /= Self::xp_needed(self.xp_level) as f32;
+        }
+        self.xp_dirty = true;
+    }
+
+    /// Experience dropped on death (vanilla: 7 per level, at most 100).
+    pub fn death_xp(&self) -> i32 {
+        (self.xp_level * 7).min(100)
+    }
+
+    /// What others see the player holding and wearing: main hand, offhand, feet..head.
+    pub fn equipment(&self) -> [ItemStack; 6] {
+        let s = &self.inv.slots;
+        [
+            self.inv.held().clone(),
+            s[inventory::OFFHAND].clone(),
+            s[inventory::FEET].clone(),
+            s[inventory::LEGS].clone(),
+            s[inventory::CHEST].clone(),
+            s[inventory::HEAD].clone(),
+        ]
+    }
+
+    // ---------- save file ----------
+
+    /// Apply a save file. Returns the saved position, if any.
+    pub fn load_nbt(&mut self, c: Compound) -> Option<Pos> {
+        let pos = match (c.list("Pos"), c.list("Rotation")) {
+            (Some([x, y, z]), rot) => {
+                let (yaw, pitch) = match rot {
+                    Some([a, b]) => (a.as_f64().unwrap_or(0.0) as f32, b.as_f64().unwrap_or(0.0) as f32),
+                    _ => (0.0, 0.0),
+                };
+                let p = Pos { x: x.as_f64()?, y: y.as_f64()?, z: z.as_f64()?, yaw, pitch, on_ground: c.int("OnGround").unwrap_or(0) != 0 };
+                (p.x.is_finite() && p.y.is_finite() && p.z.is_finite()).then_some(p)
+            }
+            _ => None,
+        };
+        self.health = c.float("Health").unwrap_or(20.0).clamp(0.0, 1024.0) as f32;
+        self.absorption = c.float("AbsorptionAmount").unwrap_or(0.0).max(0.0) as f32;
+        self.food = c.int("foodLevel").unwrap_or(20).clamp(0, 20) as u8;
+        self.saturation = c.float("foodSaturationLevel").unwrap_or(5.0).clamp(0.0, 20.0) as f32;
+        self.exhaustion = c.float("foodExhaustionLevel").unwrap_or(0.0).clamp(0.0, 40.0) as f32;
+        self.food_timer = c.int("foodTickTimer").unwrap_or(0).max(0) as u32;
+        self.fall_distance = c.float("fall_distance").unwrap_or(0.0).max(0.0);
+        self.xp_level = c.int("XpLevel").unwrap_or(0).max(0) as i32;
+        self.xp_progress = c.float("XpP").unwrap_or(0.0).clamp(0.0, 1.0) as f32;
+        self.xp_total = c.int("XpTotal").unwrap_or(0).max(0) as i32;
+        self.score = c.int("Score").unwrap_or(0) as i32;
+        if let Some(g) = c.int("playerGameType") {
+            if (0..=3).contains(&g) {
+                self.gamemode = g as u8;
+            }
+        }
+        self.inv.load_nbt(c.list("Inventory"), c.compound("equipment"));
+        self.inv.selected = c.int("SelectedItemSlot").unwrap_or(0).clamp(0, 8) as usize;
+        self.dead = self.health <= 0.0;
+        self.extra = c;
+        pos
+    }
+
+    pub fn to_nbt(&self) -> Compound {
+        let mut c = self.extra.clone();
+        let p = self.snap.pos;
+        c.insert("DataVersion", Tag::Int(crate::data::generated::DATA_VERSION));
+        c.insert("Pos", Tag::List(6, vec![Tag::Double(p.x), Tag::Double(p.y), Tag::Double(p.z)]));
+        c.insert("Rotation", Tag::List(5, vec![Tag::Float(p.yaw), Tag::Float(p.pitch)]));
+        if c.get("Motion").is_none() {
+            c.insert("Motion", Tag::List(6, vec![Tag::Double(0.0); 3]));
+        }
+        c.insert("OnGround", Tag::Byte(p.on_ground as i8));
+        c.insert("Dimension", Tag::String("minecraft:overworld".into()));
+        let u = self.snap.uuid.as_u128();
+        c.insert("UUID", Tag::IntArray(vec![(u >> 96) as i32, (u >> 64) as i32, (u >> 32) as i32, u as i32]));
+        c.insert("Health", Tag::Float(self.health));
+        c.insert("AbsorptionAmount", Tag::Float(self.absorption));
+        c.insert("foodLevel", Tag::Int(self.food as i32));
+        c.insert("foodSaturationLevel", Tag::Float(self.saturation));
+        c.insert("foodExhaustionLevel", Tag::Float(self.exhaustion));
+        c.insert("foodTickTimer", Tag::Int(self.food_timer as i32));
+        c.insert("fall_distance", Tag::Double(self.fall_distance));
+        c.insert("XpLevel", Tag::Int(self.xp_level));
+        c.insert("XpP", Tag::Float(self.xp_progress));
+        c.insert("XpTotal", Tag::Int(self.xp_total));
+        c.insert("Score", Tag::Int(self.score));
+        c.insert("playerGameType", Tag::Int(self.gamemode as i32));
+        c.insert("SelectedItemSlot", Tag::Int(self.inv.selected as i32));
+        let (inv, eq) = self.inv.to_nbt();
+        c.insert("Inventory", inv);
+        c.insert("equipment", Tag::Compound(eq));
+        let creative = self.gamemode == 1;
+        let spectator = self.gamemode == 3;
+        let mut ab = c.compound("abilities").cloned().unwrap_or_default();
+        ab.insert("invulnerable", Tag::Byte((creative || spectator) as i8));
+        ab.insert("mayfly", Tag::Byte((creative || spectator) as i8));
+        ab.insert("instabuild", Tag::Byte(creative as i8));
+        ab.insert("mayBuild", Tag::Byte((self.gamemode != 2 && !spectator) as i8));
+        if ab.get("flying").is_none() || !(creative || spectator) {
+            ab.insert("flying", Tag::Byte(spectator as i8));
+        }
+        if ab.get("flySpeed").is_none() {
+            ab.insert("flySpeed", Tag::Float(0.05));
+            ab.insert("walkSpeed", Tag::Float(0.1));
+        }
+        c.insert("abilities", Tag::Compound(ab));
+        c
+    }
+}
+
+pub fn data_path(world: &Path, uuid: &uuid::Uuid) -> PathBuf {
+    world.join("players/data").join(format!("{}.dat", uuid.hyphenated()))
+}
+
+pub fn read_file(path: &Path) -> Option<Compound> {
+    let raw = std::fs::read(path).ok()?;
+    let mut out = Vec::new();
+    flate2::read::GzDecoder::new(&raw[..]).read_to_end(&mut out).ok()?;
+    match nbt::read_root(&out) {
+        Ok(c) => Some(c),
+        Err(e) => {
+            log::warn!("{}: unreadable player data ({e})", path.display());
+            None
+        }
+    }
+}
+
+/// Write a save file the way vanilla does: to a temporary file, keeping the previous one as
+/// `.dat_old`, so a crash mid-write never loses a player.
+pub fn write_file(path: &Path, c: &Compound) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut raw = Vec::new();
+    nbt::write_root(c, &mut raw);
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    gz.write_all(&raw)?;
+    let bytes = gz.finish()?;
+    let tmp = path.with_extension("dat_tmp");
+    std::fs::write(&tmp, &bytes)?;
+    if path.exists() {
+        let _ = std::fs::rename(path, path.with_extension("dat_old"));
+    }
+    std::fs::rename(&tmp, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::items::item_id;
+    use crate::game::Edition;
+
+    fn player() -> Player {
+        let snap = PlayerSnapshot {
+            id: 1,
+            uuid: uuid::Uuid::nil(),
+            name: "t".into(),
+            edition: Edition::Java,
+            pos: Pos { x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, pitch: 0.0, on_ground: true },
+            properties: Arc::new([]),
+            bedrock: None,
+            equipment: Arc::new(Default::default()),
+        };
+        Player::new(snap, tokio::sync::mpsc::unbounded_channel().0, 0)
+    }
+
+    /// Loads every vanilla-written player file it is pointed at (`FLINT_VANILLA_PLAYERS`), and
+    /// writes a save with enchanted, damaged and named items to `FLINT_DUMP_PLAYER` so that
+    /// tools/validator can decode it with vanilla's own codecs.
+    #[test]
+    #[ignore]
+    fn vanilla_player_files() {
+        if let Ok(dir) = std::env::var("FLINT_VANILLA_PLAYERS") {
+            for e in std::fs::read_dir(dir).unwrap() {
+                let path = e.unwrap().path();
+                if path.extension().and_then(|e| e.to_str()) != Some("dat") {
+                    continue;
+                }
+                let c = read_file(&path).expect("vanilla file reads");
+                let mut p = player();
+                let pos = p.load_nbt(c.clone()).expect("position");
+                assert_eq!(pos.x, c.list("Pos").unwrap()[0].as_f64().unwrap());
+                // Everything Flint does not model survives a save unchanged.
+                let out = p.to_nbt();
+                for k in ["recipeBook", "attributes", "warden_spawn_tracker", "EnderItems", "abilities"] {
+                    assert!(out.get(k).is_some(), "{k} lost from {}", path.display());
+                }
+            }
+        }
+        if let Ok(out) = std::env::var("FLINT_DUMP_PLAYER") {
+            let mut p = player();
+            let mut sword = ItemStack::new(item_id("diamond_sword").unwrap(), 1);
+            sword.set_damage(40);
+            let mut e = Compound::new();
+            e.insert("minecraft:sharpness", Tag::Int(5));
+            e.insert("minecraft:unbreaking", Tag::Int(3));
+            sword.set_component("enchantments", Tag::Compound(e));
+            p.inv.slots[0] = sword;
+            p.inv.slots[1] = ItemStack::new(item_id("cobblestone").unwrap(), 64);
+            p.inv.slots[35] = ItemStack::new(item_id("bread").unwrap(), 7);
+            p.inv.slots[crate::game::inventory::HEAD] = ItemStack::new(item_id("iron_helmet").unwrap(), 1);
+            p.inv.slots[crate::game::inventory::OFFHAND] = ItemStack::new(item_id("shield").unwrap(), 1);
+            write_file(Path::new(&out), &p.to_nbt()).unwrap();
+            let back = read_file(Path::new(&out)).unwrap();
+            let mut q = player();
+            q.load_nbt(back);
+            assert_eq!(q.inv.slots[0], p.inv.slots[0]);
+            assert_eq!(q.inv.slots[crate::game::inventory::OFFHAND].id, item_id("shield").unwrap());
+        }
+    }
+}

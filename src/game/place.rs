@@ -1,0 +1,776 @@
+//! Block placement (vanilla `getStateForPlacement`), right-click interactions (doors, gates),
+//! tool actions on blocks (stripping, paths, farmland) and neighbour shape updates (fences,
+//! walls, panes, stairs, double blocks, blocks that need support).
+//!
+//! Rules are chosen by the vanilla block class, which the extractor records for every block,
+//! so one rule covers every block that shares the behaviour.
+
+use crate::data::blocks::{flag, registry};
+use crate::data::generated as ids;
+use crate::data::items::{block_extra, tags};
+use crate::world::World;
+
+/// Directions in vanilla order: down, up, north, south, west, east.
+pub const DIRS: [(i32, i32, i32); 6] = [(0, -1, 0), (0, 1, 0), (0, 0, -1), (0, 0, 1), (-1, 0, 0), (1, 0, 0)];
+pub const DIR_NAMES: [&str; 6] = ["down", "up", "north", "south", "west", "east"];
+const DOWN: u8 = 0;
+const UP: u8 = 1;
+
+pub type Change = (i32, i32, i32, u16);
+
+/// What the player clicked and how they were looking.
+pub struct Ctx {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub face: u8,
+    pub cursor: [f32; 3],
+    pub yaw: f32,
+    pub pitch: f32,
+}
+
+#[inline]
+fn opposite(d: u8) -> u8 {
+    d ^ 1
+}
+
+fn dir_by_name(n: &str) -> Option<u8> {
+    DIR_NAMES.iter().position(|x| *x == n).map(|i| i as u8)
+}
+
+#[inline]
+fn step(x: i32, y: i32, z: i32, d: u8) -> (i32, i32, i32) {
+    let (dx, dy, dz) = DIRS[d as usize];
+    (x + dx, y + dy, z + dz)
+}
+
+/// The horizontal direction the player faces (vanilla `Direction.fromYRot`).
+pub fn horizontal(yaw: f32) -> u8 {
+    match ((yaw as f64 / 90.0 + 0.5).floor() as i32) & 3 {
+        0 => 3, // south
+        1 => 4, // west
+        2 => 2, // north
+        _ => 5, // east
+    }
+}
+
+/// Clockwise seen from above: north -> east -> south -> west.
+fn clockwise(d: u8) -> u8 {
+    match d {
+        2 => 5,
+        5 => 3,
+        3 => 4,
+        4 => 2,
+        x => x,
+    }
+}
+
+fn counter_clockwise(d: u8) -> u8 {
+    match d {
+        2 => 4,
+        4 => 3,
+        3 => 5,
+        5 => 2,
+        x => x,
+    }
+}
+
+/// Directions ordered by how directly the player looks along them (vanilla
+/// `BlockPlaceContext.getNearestLookingDirections`, with the clicked face first).
+fn nearest_looking(c: &Ctx, replace_clicked: bool) -> Vec<u8> {
+    let (yaw, pitch) = (c.yaw.to_radians() as f64, c.pitch.to_radians() as f64);
+    let v = [-yaw.sin() * pitch.cos(), -pitch.sin(), yaw.cos() * pitch.cos()];
+    let mut ds: Vec<(f64, u8)> = (0..6u8)
+        .map(|d| {
+            let (dx, dy, dz) = DIRS[d as usize];
+            (v[0] * dx as f64 + v[1] * dy as f64 + v[2] * dz as f64, d)
+        })
+        .collect();
+    ds.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    let mut out: Vec<u8> = ds.into_iter().map(|(_, d)| d).collect();
+    if !replace_clicked {
+        let first = opposite(c.face);
+        out.retain(|&d| d != first);
+        out.insert(0, first);
+    }
+    out
+}
+
+fn axis_name(d: u8) -> &'static str {
+    match d {
+        0 | 1 => "y",
+        2 | 3 => "z",
+        _ => "x",
+    }
+}
+
+#[inline]
+fn class(state: u16) -> &'static str {
+    block_extra(registry().block_index(state)).class
+}
+
+fn name(state: u16) -> &'static str {
+    registry().block_of(state).name
+}
+
+fn in_tag(tag: &str, state: u16) -> bool {
+    tags().block(tag).is_some_and(|t| t.contains(registry().block_index(state)))
+}
+
+fn replaceable(state: u16) -> bool {
+    registry().info(state).has(flag::REPLACEABLE)
+}
+
+fn is_water_source(state: u16) -> bool {
+    state == ids::WATER
+}
+
+/// Whether a block's collision box covers the whole block (a sturdy face on every side).
+pub fn full_cube(state: u16) -> bool {
+    let r = registry();
+    let boxes = &r.shapes[r.info(state).shape as usize];
+    boxes.iter().any(|b| b[0] <= 0.0 && b[1] <= 0.0 && b[2] <= 0.0 && b[3] >= 1.0 && b[4] >= 1.0 && b[5] >= 1.0)
+}
+
+/// A rough `isFaceSturdy`: full blocks, plus the full-height side of slabs and stairs.
+fn sturdy(state: u16, face: u8) -> bool {
+    if full_cube(state) {
+        return true;
+    }
+    let r = registry();
+    match class(state) {
+        "SlabBlock" | "WeatheringCopperSlabBlock" => match r.prop(state, "type") {
+            Some("double") => true,
+            Some("top") => face == UP,
+            Some("bottom") => face == DOWN,
+            _ => false,
+        },
+        "StairBlock" | "WeatheringCopperStairBlock" => match r.prop(state, "half") {
+            Some("top") => face == UP,
+            _ => face == DOWN,
+        },
+        _ => false,
+    }
+}
+
+/// Exceptions vanilla never connects fences, panes and walls to.
+fn connection_exception(state: u16) -> bool {
+    in_tag("leaves", state) || in_tag("shulker_boxes", state) || matches!(name(state), "barrier" | "carved_pumpkin" | "jack_o_lantern" | "melon" | "pumpkin")
+}
+
+/// Floor plants and the tag naming what they grow on.
+fn plant_support_tag(cls: &str, block: &str) -> Option<&'static str> {
+    Some(match cls {
+        "SaplingBlock" | "FlowerBlock" | "TallGrassBlock" | "BushBlock" | "DoublePlantBlock" | "TallFlowerBlock" | "FlowerBedBlock" | "SweetBerryBushBlock" | "LeafLitterBlock" | "FireflyBushBlock" | "ShortDryGrassBlock" | "TallDryGrassBlock" => {
+            if cls == "BushBlock" && block == "dead_bush" { "supports_dry_vegetation" } else { "supports_vegetation" }
+        }
+        "CropBlock" | "CarrotBlock" | "PotatoBlock" | "BeetrootBlock" | "TorchflowerCropBlock" | "PitcherCropBlock" => "supports_crops",
+        "StemBlock" => "supports_stem_crops",
+        "SugarCaneBlock" => "supports_sugar_cane",
+        "CactusBlock" => "supports_cactus",
+        "NetherWartBlock" => "supports_nether_wart",
+        _ => return None,
+    })
+}
+
+/// The direction a block leans on for support, if it needs any.
+fn support_dir(state: u16) -> Option<u8> {
+    let r = registry();
+    let cls = class(state);
+    let facing = || r.prop(state, "facing").and_then(dir_by_name);
+    match cls {
+        "TorchBlock" | "RedstoneTorchBlock" | "CarpetBlock" | "WoolCarpetBlock" | "PressurePlateBlock" | "WeightedPressurePlateBlock" | "RailBlock" | "PoweredRailBlock" | "DetectorRailBlock" | "RedstoneWireBlock" | "RepeaterBlock" | "ComparatorBlock" | "StandingSignBlock" | "BannerBlock" | "SnowLayerBlock" => Some(DOWN),
+        "DoorBlock" | "WeatheringCopperDoorBlock" => (r.prop(state, "half") == Some("lower")).then_some(DOWN),
+        "WallTorchBlock" | "RedstoneWallTorchBlock" | "LadderBlock" | "WallSignBlock" | "WallBannerBlock" | "TripWireHookBlock" | "CocoaBlock" | "BaseCoralWallFanBlock" | "CoralWallFanBlock" => facing().map(opposite),
+        "ButtonBlock" | "LeverBlock" => match r.prop(state, "face") {
+            Some("floor") => Some(DOWN),
+            Some("ceiling") => Some(UP),
+            _ => facing().map(opposite),
+        },
+        "LanternBlock" | "WeatheringLanternBlock" => Some(if r.prop(state, "hanging") == Some("true") { UP } else { DOWN }),
+        "CeilingHangingSignBlock" => Some(UP),
+        _ => plant_support_tag(cls, name(state)).map(|_| DOWN).filter(|_| !(matches!(cls, "DoublePlantBlock" | "TallFlowerBlock" | "PitcherCropBlock") && r.prop(state, "half") == Some("upper"))),
+    }
+}
+
+/// Vanilla `canSurvive`, for the blocks that depend on a neighbour.
+pub fn can_survive(world: &World, x: i32, y: i32, z: i32, state: u16) -> bool {
+    let Some(d) = support_dir(state) else { return true };
+    let (sx, sy, sz) = step(x, y, z, d);
+    let below = world.get_block(sx, sy, sz);
+    let cls = class(state);
+    if let Some(tag) = plant_support_tag(cls, name(state)) {
+        // Sugar cane and cactus also stack on themselves.
+        return in_tag(tag, below) || (matches!(cls, "SugarCaneBlock" | "CactusBlock") && class(below) == cls);
+    }
+    match cls {
+        "CarpetBlock" | "WoolCarpetBlock" => !registry().info(below).has(flag::AIR),
+        "SnowLayerBlock" => !registry().info(below).has(flag::AIR) && !matches!(name(below), "ice" | "packed_ice" | "barrier"),
+        "LanternBlock" | "WeatheringLanternBlock" | "CeilingHangingSignBlock" => !registry().info(below).has(flag::AIR) && (sturdy(below, opposite(d)) || class(below).contains("Chain") || class(below).contains("Fence") || class(below).contains("Wall") || class(below).contains("Bars") || class(below).contains("Pane")),
+        "CocoaBlock" => in_tag("supports_cocoa", below),
+        _ => sturdy(below, opposite(d)),
+    }
+}
+
+/// Is `state` a stair-like block (for stair shapes).
+fn is_stairs(state: u16) -> bool {
+    matches!(class(state), "StairBlock" | "WeatheringCopperStairBlock")
+}
+
+/// The other half of a two-block block, if `state` is one.
+pub fn other_half(x: i32, y: i32, z: i32, state: u16) -> Option<(i32, i32, i32)> {
+    let r = registry();
+    match r.prop(state, "half") {
+        Some("upper") if !is_stairs(state) && !class(state).contains("TrapDoor") => return Some((x, y - 1, z)),
+        Some("lower") => return Some((x, y + 1, z)),
+        _ => {}
+    }
+    if let Some(part) = r.prop(state, "part") {
+        let f = r.prop(state, "facing").and_then(dir_by_name)?;
+        let d = if part == "foot" { f } else { opposite(f) };
+        return Some(step(x, y, z, d));
+    }
+    None
+}
+
+/// The state whose loot a two-block block drops (doors and tall plants drop from the lower
+/// half, beds from the head).
+pub fn loot_half(state: u16) -> u16 {
+    let r = registry();
+    match r.prop(state, "half") {
+        Some("upper") if !is_stairs(state) && !class(state).contains("TrapDoor") => r.with_prop(state, "half", "lower"),
+        _ => match r.prop(state, "part") {
+            Some("foot") => r.with_prop(state, "part", "head"),
+            _ => state,
+        },
+    }
+}
+
+/// Right-click on a block with an empty hand or while not sneaking. Returns the changes, or
+/// None when the block has no interaction (the item in hand is used instead).
+pub fn interact(world: &World, x: i32, y: i32, z: i32, state: u16, c: &Ctx) -> Option<Vec<Change>> {
+    let r = registry();
+    let n = name(state);
+    match class(state) {
+        "DoorBlock" | "WeatheringCopperDoorBlock" if n != "iron_door" => {
+            let open = if r.prop(state, "open") == Some("true") { "false" } else { "true" };
+            let mut out = vec![(x, y, z, r.with_prop(state, "open", open))];
+            if let Some((ox, oy, oz)) = other_half(x, y, z, state) {
+                let o = world.get_block(ox, oy, oz);
+                if r.block_of(o).name == n {
+                    out.push((ox, oy, oz, r.with_prop(o, "open", open)));
+                }
+            }
+            Some(out)
+        }
+        "TrapDoorBlock" | "WeatheringCopperTrapDoorBlock" if n != "iron_trapdoor" => {
+            let open = if r.prop(state, "open") == Some("true") { "false" } else { "true" };
+            Some(vec![(x, y, z, r.with_prop(state, "open", open))])
+        }
+        "FenceGateBlock" => {
+            let mut s = state;
+            if r.prop(state, "open") == Some("true") {
+                s = r.with_prop(s, "open", "false");
+            } else {
+                // Opening swings away from the player.
+                let h = horizontal(c.yaw);
+                if r.prop(s, "facing").and_then(dir_by_name) == Some(opposite(h)) {
+                    s = r.with_prop(s, "facing", DIR_NAMES[h as usize]);
+                }
+                s = r.with_prop(s, "open", "true");
+            }
+            Some(vec![(x, y, z, s)])
+        }
+        "LeverBlock" => {
+            let p = if r.prop(state, "powered") == Some("true") { "false" } else { "true" };
+            Some(vec![(x, y, z, r.with_prop(state, "powered", p))])
+        }
+        // Blocks with screens or other uses that later milestones fill in: clicking them
+        // never places the held block against them.
+        c if c.ends_with("ChestBlock")
+            || matches!(
+                c,
+                "FurnaceBlock" | "SmokerBlock" | "BlastFurnaceBlock" | "CraftingTableBlock" | "AnvilBlock" | "EnchantingTableBlock" | "BarrelBlock" | "ShulkerBoxBlock" | "HopperBlock" | "DispenserBlock" | "DropperBlock" | "BrewingStandBlock" | "GrindstoneBlock" | "StonecutterBlock" | "LoomBlock" | "CartographyTableBlock" | "SmithingTableBlock" | "BeaconBlock" | "LecternBlock" | "CrafterBlock" | "BedBlock" | "StrawBedBlock" | "NoteBlock" | "RepeaterBlock" | "ComparatorBlock" | "DaylightDetectorBlock" | "ButtonBlock" | "CakeBlock" | "CandleCakeBlock" | "EnderChestBlock" | "JukeboxBlock" | "RespawnAnchorBlock" | "CommandBlock" | "StructureBlock" | "JigsawBlock" | "ChiseledBookShelfBlock" | "DecoratedPotBlock" | "ShelfBlock" | "VaultBlock" | "BellBlock" | "ComposterBlock" | "CampfireBlock"
+            ) =>
+        {
+            Some(Vec::new())
+        }
+        _ => None,
+    }
+}
+
+/// Axe, shovel and hoe actions. Returns the changes and whether a hanging-roots item drops.
+pub fn tool_action(world: &World, x: i32, y: i32, z: i32, state: u16, face: u8, item_class: &str) -> Option<(Vec<Change>, bool)> {
+    let r = registry();
+    let n = name(state);
+    let above_air = || r.info(world.get_block(x, y + 1, z)).has(flag::AIR);
+    match item_class {
+        "AxeItem" => {
+            let stripped = if n.ends_with("_log") || n.ends_with("_wood") || n.ends_with("_stem") || n.ends_with("_hyphae") || n == "bamboo_block" {
+                format!("stripped_{n}")
+            } else {
+                return None;
+            };
+            if n.starts_with("stripped_") {
+                return None;
+            }
+            let axis = r.prop(state, "axis").unwrap_or("y");
+            let s = r.state(&stripped, |k| (k == "axis").then_some(axis))?;
+            Some((vec![(x, y, z, s)], false))
+        }
+        "ShovelItem" if face != DOWN && in_tag("turns_into_dirt_path", state) && above_air() => {
+            Some((vec![(x, y, z, r.state("dirt_path", |_| None)?)], false))
+        }
+        "HoeItem" if face != DOWN && above_air() => {
+            if in_tag("turns_into_farmland", state) {
+                Some((vec![(x, y, z, r.state("farmland", |_| None)?)], false))
+            } else if n == "coarse_dirt" {
+                Some((vec![(x, y, z, ids::DIRT)], false))
+            } else if n == "rooted_dirt" {
+                Some((vec![(x, y, z, ids::DIRT)], true))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Where a block item placed against `c` goes, and the states to set. None when it can't
+/// be placed there.
+pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &str) -> Option<Vec<Change>> {
+    let r = registry();
+    let clicked = world.get_block(c.x, c.y, c.z);
+    let cls = class(block);
+    let bname = name(block);
+
+    // Merging into the clicked block: slabs into doubles, more candles, pickles, eggs, petals.
+    if let Some(s) = merge_into(clicked, block, c, false) {
+        return Some(vec![(c.x, c.y, c.z, s)]);
+    }
+    let replace_clicked = replaceable(clicked) && !(name(clicked) == bname && cls == "SnowLayerBlock");
+    let (px, py, pz) = if replace_clicked { (c.x, c.y, c.z) } else { step(c.x, c.y, c.z, c.face) };
+    let target = world.get_block(px, py, pz);
+    if !(crate::world::MIN_Y..crate::world::MIN_Y + crate::world::HEIGHT).contains(&py) {
+        return None;
+    }
+    if !replace_clicked {
+        if let Some(s) = merge_into(target, block, c, true) {
+            return Some(vec![(px, py, pz, s)]);
+        }
+    }
+    if !replaceable(target) {
+        return None;
+    }
+    let water = is_water_source(target);
+    let face = if replace_clicked { UP } else { c.face };
+    let look = nearest_looking(c, replace_clicked);
+    let h = horizontal(c.yaw);
+    let set = |s: u16, k: &str, v: &str| r.with_prop(s, k, v);
+    let mut s = block;
+
+    // Wall variants (torches, signs, banners, heads, coral fans, hanging signs).
+    if wall_block != crate::data::items::NONE {
+        let hanging = bname.ends_with("_hanging_sign");
+        let attach = if hanging { UP } else { DOWN };
+        let mut chosen = None;
+        for &d in &look {
+            if d == opposite(attach) {
+                continue;
+            }
+            let cand = if d == attach {
+                let mut st = block;
+                if hanging {
+                    let attached = !full_cube(world.get_block(px, py + 1, pz));
+                    st = set(st, "attached", if attached { "true" } else { "false" });
+                    let rot = if attached { rotation16(c.yaw) } else { [8, 0, 4, 12][(opposite(h) - 2) as usize] };
+                    st = set(st, "rotation", &rot.to_string());
+                } else if r.prop(st, "rotation").is_some() {
+                    st = set(st, "rotation", &rotation16(c.yaw).to_string());
+                }
+                st
+            } else {
+                if hanging && axis_name(d) == axis_name(face) {
+                    continue;
+                }
+                set(wall_block, "facing", DIR_NAMES[opposite(d) as usize])
+            };
+            if can_survive(world, px, py, pz, cand) {
+                chosen = Some(cand);
+                break;
+            }
+        }
+        s = chosen?;
+    } else {
+        match cls {
+            _ if r.prop(s, "axis").is_some() && cls != "NetherPortalBlock" => s = set(s, "axis", axis_name(face)),
+            "SlabBlock" | "WeatheringCopperSlabBlock" => {
+                let top = face == DOWN || (face != UP && c.cursor[1] > 0.5);
+                s = set(s, "type", if top { "top" } else { "bottom" });
+            }
+            "StairBlock" | "WeatheringCopperStairBlock" => {
+                let top = face == DOWN || (face != UP && c.cursor[1] > 0.5);
+                s = set(set(s, "facing", DIR_NAMES[h as usize]), "half", if top { "top" } else { "bottom" });
+            }
+            "TrapDoorBlock" | "WeatheringCopperTrapDoorBlock" => {
+                if face == UP || face == DOWN {
+                    s = set(set(s, "facing", DIR_NAMES[opposite(h) as usize]), "half", if face == UP { "bottom" } else { "top" });
+                } else {
+                    s = set(set(s, "facing", DIR_NAMES[face as usize]), "half", if c.cursor[1] > 0.5 { "top" } else { "bottom" });
+                }
+            }
+            "DoorBlock" | "WeatheringCopperDoorBlock" => {
+                let above = world.get_block(px, py + 1, pz);
+                if !replaceable(above) || py + 1 >= crate::world::MIN_Y + crate::world::HEIGHT {
+                    return None;
+                }
+                s = set(set(s, "facing", DIR_NAMES[h as usize]), "half", "lower");
+                s = set(s, "hinge", door_hinge(world, px, py, pz, h, c));
+                let upper = set(s, "half", "upper");
+                if !can_survive(world, px, py, pz, s) {
+                    return None;
+                }
+                return Some(vec![(px, py, pz, s), (px, py + 1, pz, upper)]);
+            }
+            "BedBlock" | "StrawBedBlock" => {
+                let (hx, hy, hz) = step(px, py, pz, h);
+                if !replaceable(world.get_block(hx, hy, hz)) || !sturdy(world.get_block(px, py - 1, pz), UP) {
+                    return None;
+                }
+                let foot = set(set(s, "facing", DIR_NAMES[h as usize]), "part", "foot");
+                return Some(vec![(px, py, pz, foot), (hx, hy, hz, set(foot, "part", "head"))]);
+            }
+            "DoublePlantBlock" | "TallFlowerBlock" | "SmallDripleafBlock" | "TallSeagrassBlock" => {
+                if !replaceable(world.get_block(px, py + 1, pz)) {
+                    return None;
+                }
+                if r.prop(s, "facing").is_some() {
+                    s = set(s, "facing", DIR_NAMES[opposite(h) as usize]);
+                }
+                let lower = set(s, "half", "lower");
+                if !can_survive(world, px, py, pz, lower) {
+                    return None;
+                }
+                return Some(vec![(px, py, pz, lower), (px, py + 1, pz, set(lower, "half", "upper"))]);
+            }
+            "ButtonBlock" | "LeverBlock" | "GrindstoneBlock" => {
+                let mut chosen = None;
+                for &d in &look {
+                    let cand = match d {
+                        DOWN => set(set(s, "face", "floor"), "facing", DIR_NAMES[h as usize]),
+                        UP => set(set(s, "face", "ceiling"), "facing", DIR_NAMES[h as usize]),
+                        _ => set(set(s, "face", "wall"), "facing", DIR_NAMES[opposite(d) as usize]),
+                    };
+                    if cls == "GrindstoneBlock" || can_survive(world, px, py, pz, cand) {
+                        chosen = Some(cand);
+                        break;
+                    }
+                }
+                s = chosen?;
+            }
+            "LadderBlock" | "TripWireHookBlock" | "CocoaBlock" => {
+                let mut chosen = None;
+                for &d in &look {
+                    if d > 1 {
+                        let cand = set(s, "facing", DIR_NAMES[if cls == "CocoaBlock" { d } else { opposite(d) } as usize]);
+                        if can_survive(world, px, py, pz, cand) {
+                            chosen = Some(cand);
+                            break;
+                        }
+                    }
+                }
+                s = chosen?;
+            }
+            "LanternBlock" | "WeatheringLanternBlock" => {
+                let hang = set(s, "hanging", "true");
+                let stand = set(s, "hanging", "false");
+                s = if face == DOWN && can_survive(world, px, py, pz, hang) {
+                    hang
+                } else if can_survive(world, px, py, pz, stand) {
+                    stand
+                } else if can_survive(world, px, py, pz, hang) {
+                    hang
+                } else {
+                    return None;
+                };
+            }
+            "PistonBaseBlock" | "DispenserBlock" | "DropperBlock" | "CommandBlock" | "BarrelBlock" => s = set(s, "facing", DIR_NAMES[opposite(look_any(c)) as usize]),
+            "ObserverBlock" => s = set(s, "facing", DIR_NAMES[look_any(c) as usize]),
+            "EndRodBlock" | "LightningRodBlock" | "WeatheringLightningRodBlock" | "AmethystClusterBlock" | "ShulkerBoxBlock" | "IceCrystalBlock" => {
+                let mut f = face;
+                // End rods flip when placed onto another rod facing the same way.
+                if cls == "EndRodBlock" && class(clicked) == cls && r.prop(clicked, "facing") == Some(DIR_NAMES[face as usize]) {
+                    f = opposite(face);
+                }
+                s = set(s, "facing", DIR_NAMES[f as usize]);
+            }
+            "HopperBlock" => {
+                let d = opposite(face);
+                s = set(s, "facing", if d == DOWN || d == UP { "down" } else { DIR_NAMES[d as usize] });
+            }
+            "AnvilBlock" => s = set(s, "facing", DIR_NAMES[clockwise(h) as usize]),
+            "StandingSignBlock" | "BannerBlock" | "SkullBlock" | "PlayerHeadBlock" | "WitherSkullBlock" | "PiglinHeadBlock" | "CeilingHangingSignBlock" => {
+                s = set(s, "rotation", &rotation16(c.yaw).to_string());
+            }
+            "ChestBlock" | "TrappedChestBlock" | "CopperChestBlock" | "WeatheringCopperChestBlock" => {
+                let f = opposite(h);
+                s = set(s, "facing", DIR_NAMES[f as usize]);
+                // Join an adjacent single chest facing the same way (not when sneaking-clicking
+                // a chest's side, which vanilla also treats as a join request).
+                for (side, ty, oty) in [(clockwise(f), "left", "right"), (counter_clockwise(f), "right", "left")] {
+                    let (ox, oy, oz) = step(px, py, pz, side);
+                    let o = world.get_block(ox, oy, oz);
+                    if r.block_of(o).name == bname && r.prop(o, "type") == Some("single") && r.prop(o, "facing") == Some(DIR_NAMES[f as usize]) {
+                        s = set(s, "type", ty);
+                        let mut out = vec![(px, py, pz, if water { set(s, "waterlogged", "true") } else { s })];
+                        out.push((ox, oy, oz, set(o, "type", oty)));
+                        return Some(out);
+                    }
+                }
+            }
+            "RepeaterBlock" | "ComparatorBlock" | "DiodeBlock" => s = set(s, "facing", DIR_NAMES[opposite(h) as usize]),
+            "CampfireBlock" | "DecoratedPotBlock" | "FenceGateBlock" => s = set(s, "facing", DIR_NAMES[h as usize]),
+            "BellBlock" => {
+                s = match face {
+                    UP | DOWN => set(set(s, "attachment", if face == UP { "floor" } else { "ceiling" }), "facing", DIR_NAMES[h as usize]),
+                    f => set(set(s, "attachment", "single_wall"), "facing", DIR_NAMES[opposite(f) as usize]),
+                };
+            }
+            _ if r.prop(s, "facing").is_some() => {
+                // Most directional blocks (furnaces, pumpkins, looms...) face the player.
+                let f = r.block_of(s).props.iter().find(|p| p.name == "facing").map(|p| p.values.len()).unwrap_or(4);
+                s = if f == 6 { set(s, "facing", DIR_NAMES[opposite(look_any(c)) as usize]) } else { set(s, "facing", DIR_NAMES[opposite(h) as usize]) };
+            }
+            _ => {}
+        }
+    }
+    if water && r.prop(s, "waterlogged").is_some() {
+        s = set(s, "waterlogged", "true");
+    }
+    if !can_survive(world, px, py, pz, s) {
+        return None;
+    }
+    let _ = item_name;
+    s = shape(world, px, py, pz, s);
+    Some(vec![(px, py, pz, s)])
+}
+
+fn look_any(c: &Ctx) -> u8 {
+    nearest_looking(c, true)[0]
+}
+
+fn rotation16(yaw: f32) -> i32 {
+    (((180.0 + yaw as f64) * 16.0 / 360.0 + 0.5).floor() as i32) & 15
+}
+
+fn door_hinge(world: &World, x: i32, y: i32, z: i32, facing: u8, c: &Ctx) -> &'static str {
+    // Vanilla: hinge on the side with more solid blocks, else towards an adjacent door, else by
+    // where on the face the player clicked.
+    let r = registry();
+    let left = counter_clockwise(facing);
+    let right = clockwise(facing);
+    let solid = |d: u8, dy: i32| {
+        let (ax, ay, az) = step(x, y + dy, z, d);
+        full_cube(world.get_block(ax, ay, az)) as i32
+    };
+    let score = solid(left, 0) + solid(left, 1) - solid(right, 0) - solid(right, 1);
+    let door_at = |d: u8| {
+        let (ax, ay, az) = step(x, y, z, d);
+        let s = world.get_block(ax, ay, az);
+        matches!(class(s), "DoorBlock" | "WeatheringCopperDoorBlock") && r.prop(s, "half") == Some("lower")
+    };
+    if door_at(left) && !door_at(right) {
+        "right"
+    } else if door_at(right) && !door_at(left) {
+        "left"
+    } else if score > 0 {
+        "left"
+    } else if score < 0 {
+        "right"
+    } else {
+        let (sx, sz) = (DIRS[facing as usize].0, DIRS[facing as usize].2);
+        let (cx, cz) = (c.cursor[0] as f64 - 0.5, c.cursor[2] as f64 - 0.5);
+        let side = if sx < 0 { cz < 0.0 } else if sx > 0 { cz > 0.0 } else if sz < 0 { cx > 0.0 } else { cx < 0.0 };
+        if side { "right" } else { "left" }
+    }
+}
+
+/// Placing an item into a block of its own kind: slab halves, candles, pickles, eggs, petals,
+/// snow layers.
+fn merge_into(existing: u16, block: u16, c: &Ctx, adjacent: bool) -> Option<u16> {
+    let r = registry();
+    if r.block_of(existing).name != r.block_of(block).name {
+        return None;
+    }
+    let cls = class(block);
+    let bump = |prop: &str, max: u32| -> Option<u16> {
+        let n: u32 = r.prop(existing, prop)?.parse().ok()?;
+        (n < max).then(|| r.with_prop(existing, prop, &(n + 1).to_string()))
+    };
+    match cls {
+        "SlabBlock" | "WeatheringCopperSlabBlock" => {
+            let ty = r.prop(existing, "type")?;
+            let ok = if adjacent {
+                true
+            } else {
+                (ty == "bottom" && c.face == UP) || (ty == "top" && c.face == DOWN)
+            };
+            (ty != "double" && ok).then(|| r.with_prop(r.with_prop(existing, "type", "double"), "waterlogged", "false"))
+        }
+        "CandleBlock" => bump("candles", 4),
+        "SeaPickleBlock" => bump("pickles", 4),
+        "TurtleEggBlock" => bump("eggs", 4),
+        "FlowerBedBlock" => bump("flower_amount", 4),
+        "LeafLitterBlock" => bump("segment_amount", 4),
+        "SnowLayerBlock" => bump("layers", 8),
+        _ => None,
+    }
+}
+
+/// Recompute the properties that depend on neighbours (fences, panes, walls, stairs, snowy
+/// grass, chests), or return AIR when the block can no longer stay (lost support, half of a
+/// door or bed gone).
+pub fn shape(world: &World, x: i32, y: i32, z: i32, state: u16) -> u16 {
+    let r = registry();
+    if r.info(state).has(flag::AIR) {
+        return state;
+    }
+    let cls = class(state);
+    let n = name(state);
+    // Two-block blocks lose the other half: both go.
+    if let Some((ox, oy, oz)) = other_half(x, y, z, state) {
+        let o = world.get_block(ox, oy, oz);
+        let paired = r.block_of(o).name == n
+            && match (r.prop(state, "half"), r.prop(state, "part")) {
+                (Some(h), _) => r.prop(o, "half") == Some(if h == "upper" { "lower" } else { "upper" }),
+                (_, Some(p)) => r.prop(o, "part") == Some(if p == "foot" { "head" } else { "foot" }),
+                _ => true,
+            };
+        if !paired {
+            return if r.prop(state, "waterlogged") == Some("true") { ids::WATER } else { ids::AIR };
+        }
+    }
+    if !can_survive(world, x, y, z, state) {
+        return if r.prop(state, "waterlogged") == Some("true") { ids::WATER } else { ids::AIR };
+    }
+    let nb = |d: u8| {
+        let (ax, ay, az) = step(x, y, z, d);
+        world.get_block(ax, ay, az)
+    };
+    let mut s = state;
+    match cls {
+        "FenceBlock" => {
+            let nether = n == "nether_brick_fence";
+            for d in 2..6u8 {
+                let o = nb(d);
+                let oc = class(o);
+                let c = (oc == "FenceBlock" && (name(o) == "nether_brick_fence") == nether)
+                    || (oc == "FenceGateBlock" && gate_perpendicular(o, d))
+                    || (!connection_exception(o) && sturdy(o, opposite(d)));
+                s = r.with_prop(s, DIR_NAMES[d as usize], if c { "true" } else { "false" });
+            }
+        }
+        "IronBarsBlock" | "StainedGlassPaneBlock" | "WeatheringCopperBarsBlock" => {
+            for d in 2..6u8 {
+                let o = nb(d);
+                let oc = class(o);
+                let c = matches!(oc, "IronBarsBlock" | "StainedGlassPaneBlock" | "WeatheringCopperBarsBlock" | "WallBlock") || (!connection_exception(o) && sturdy(o, opposite(d)));
+                s = r.with_prop(s, DIR_NAMES[d as usize], if c { "true" } else { "false" });
+            }
+        }
+        "WallBlock" => {
+            let mut conn = [false; 6];
+            for d in 2..6u8 {
+                let o = nb(d);
+                let oc = class(o);
+                conn[d as usize] = oc == "WallBlock" || matches!(oc, "IronBarsBlock" | "StainedGlassPaneBlock" | "WeatheringCopperBarsBlock") || (oc == "FenceGateBlock" && gate_perpendicular(o, d)) || (!connection_exception(o) && sturdy(o, opposite(d)));
+            }
+            let above = nb(UP);
+            let tall = full_cube(above) || class(above) == "WallBlock";
+            for d in 2..6u8 {
+                s = r.with_prop(s, DIR_NAMES[d as usize], if !conn[d as usize] { "none" } else if tall { "tall" } else { "low" });
+            }
+            let straight = (conn[2] && conn[3] && !conn[4] && !conn[5]) || (conn[4] && conn[5] && !conn[2] && !conn[3]);
+            let up = !straight || class(above) == "WallBlock" || in_tag("wall_post_override", above);
+            s = r.with_prop(s, "up", if up { "true" } else { "false" });
+        }
+        "StairBlock" | "WeatheringCopperStairBlock" => s = r.with_prop(s, "shape", stair_shape(world, x, y, z, s)),
+        "GrassBlock" | "MyceliumBlock" | "SnowyBlock" => {
+            let snowy = in_tag("snow", nb(UP));
+            s = r.with_prop(s, "snowy", if snowy { "true" } else { "false" });
+        }
+        c if c.ends_with("ChestBlock") && r.prop(s, "type").is_some_and(|t| t != "single") => {
+            let f = r.prop(s, "facing").and_then(dir_by_name).unwrap_or(2);
+            let side = if r.prop(s, "type") == Some("left") { clockwise(f) } else { counter_clockwise(f) };
+            let o = nb(side);
+            let want = if r.prop(s, "type") == Some("left") { "right" } else { "left" };
+            if r.block_of(o).name != n || r.prop(o, "type") != Some(want) {
+                s = r.with_prop(s, "type", "single");
+            }
+        }
+        _ => {}
+    }
+    s
+}
+
+fn gate_perpendicular(gate: u16, d: u8) -> bool {
+    // A gate connects along the axis it spans, i.e. perpendicular to where it faces.
+    let f = registry().prop(gate, "facing").and_then(dir_by_name).unwrap_or(2);
+    axis_name(f) != axis_name(d)
+}
+
+fn stair_shape(world: &World, x: i32, y: i32, z: i32, s: u16) -> &'static str {
+    let r = registry();
+    let facing = r.prop(s, "facing").and_then(dir_by_name).unwrap_or(2);
+    let half = r.prop(s, "half");
+    let at = |d: u8| {
+        let (ax, ay, az) = step(x, y, z, d);
+        world.get_block(ax, ay, az)
+    };
+    let can_take = |d: u8| {
+        let o = at(d);
+        !is_stairs(o) || r.prop(o, "facing") != r.prop(s, "facing") || r.prop(o, "half") != half
+    };
+    let back = at(facing);
+    if is_stairs(back) && r.prop(back, "half") == half {
+        let d1 = r.prop(back, "facing").and_then(dir_by_name).unwrap_or(facing);
+        if axis_name(d1) != axis_name(facing) && can_take(opposite(d1)) {
+            return if d1 == counter_clockwise(facing) { "outer_left" } else { "outer_right" };
+        }
+    }
+    let front = at(opposite(facing));
+    if is_stairs(front) && r.prop(front, "half") == half {
+        let d2 = r.prop(front, "facing").and_then(dir_by_name).unwrap_or(facing);
+        if axis_name(d2) != axis_name(facing) && can_take(d2) {
+            return if d2 == counter_clockwise(facing) { "inner_left" } else { "inner_right" };
+        }
+    }
+    "straight"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn directions() {
+        assert_eq!(horizontal(0.0), 3);
+        assert_eq!(horizontal(90.0), 4);
+        assert_eq!(horizontal(180.0), 2);
+        assert_eq!(horizontal(-90.0), 5);
+        for d in 2..6 {
+            assert_eq!(counter_clockwise(clockwise(d)), d);
+        }
+        assert_eq!(rotation16(0.0), 8);
+        let r = registry();
+        let oak_log = r.state("oak_log", |_| None).unwrap();
+        assert_eq!(support_dir(oak_log), None);
+        let torch = r.state("torch", |_| None).unwrap();
+        assert_eq!(support_dir(torch), Some(DOWN));
+        let door = r.state("oak_door", |k| (k == "half").then_some("upper")).unwrap();
+        assert_eq!(other_half(0, 5, 0, door), Some((0, 4, 0)));
+        assert_eq!(r.prop(loot_half(door), "half"), Some("lower"));
+        assert!(full_cube(ids::STONE));
+        assert!(!full_cube(torch));
+    }
+}

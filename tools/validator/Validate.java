@@ -15,10 +15,43 @@ import net.minecraft.server.Bootstrap;
 
 /** Decodes every captured clientbound packet with vanilla's own codecs. */
 public class Validate {
+    /** Loads the vanilla data pack the way a dedicated server does, so data-driven registries
+     *  (damage_type, dimension_type, ...) exist and item components are bound. */
+    /** Decodes a player save's items with vanilla's own codecs (what vanilla does on login). */
+    static void checkPlayer(RegistryAccess.Frozen ra, Path f) throws Exception {
+        var tag = net.minecraft.nbt.NbtIo.readCompressed(f, net.minecraft.nbt.NbtAccounter.unlimitedHeap());
+        var ops = net.minecraft.resources.RegistryOps.create(net.minecraft.nbt.NbtOps.INSTANCE, ra);
+        int ok = 0, bad = 0;
+        for (var t : tag.getListOrEmpty("Inventory")) {
+            var r = net.minecraft.world.ItemStackWithSlot.CODEC.parse(ops, t);
+            if (r.isError()) { bad++; System.out.println("FAIL inventory " + t + ": " + r.error().get().message()); }
+            else { ok++; var s = r.getOrThrow(); System.out.println("item slot " + s.slot() + " " + s.stack() + " " + s.stack().getComponentsPatch()); }
+        }
+        var eq = tag.getCompoundOrEmpty("equipment");
+        for (String k : eq.keySet()) {
+            var r = net.minecraft.world.item.ItemStack.CODEC.parse(ops, eq.get(k));
+            if (r.isError()) { bad++; System.out.println("FAIL equipment " + k + ": " + r.error().get().message()); }
+            else { ok++; System.out.println("equipment " + k + " " + r.getOrThrow()); }
+        }
+        System.out.println("ok=" + ok + " bad=" + bad);
+    }
+
+    static RegistryAccess.Frozen fullRegistries() throws Exception {
+        var repo = net.minecraft.server.packs.repository.ServerPacksSource.createVanillaTrustedRepository();
+        var pack = new net.minecraft.server.WorldLoader.PackConfig(repo, net.minecraft.world.level.WorldDataConfiguration.DEFAULT, false, true);
+        var init = new net.minecraft.server.WorldLoader.InitConfig(pack, net.minecraft.commands.Commands.CommandSelection.DEDICATED, net.minecraft.server.permissions.LevelBasedPermissionSet.OWNER);
+        java.util.concurrent.Executor ex = Runnable::run;
+        return net.minecraft.server.WorldLoader.<Object, RegistryAccess.Frozen>load(init,
+            ctx -> new net.minecraft.server.WorldLoader.DataLoadOutput<>(new Object(), ctx.datapackDimensions()),
+            (rm, res, layers, d) -> { res.updateComponentsAndStaticRegistryTags(); return layers.compositeAccess(); },
+            ex, ex).get();
+    }
+
     public static void main(String[] args) throws Exception {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
-        RegistryAccess.Frozen ra = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
+        RegistryAccess.Frozen ra = fullRegistries();
+        if (args[0].equals("--player")) { checkPlayer(ra, Path.of(args[1])); return; }
         ProtocolInfo<?> play = GameProtocols.CLIENTBOUND_TEMPLATE.bind(RegistryFriendlyByteBuf.decorator(ra));
         int ok = 0, bad = 0, skipped = 0;
         List<Path> files = new ArrayList<>();
@@ -52,7 +85,9 @@ public class Validate {
                 String msg = String.valueOf(t);
                 if (msg.contains("dimension_type") || msg.contains("Unknown registry") || msg.contains("worldgen")) { skipped++; System.out.println("SKIP(needs world registries) " + n); continue; }
                 bad++;
-                System.out.println("FAIL " + n + ": " + t);
+                Throwable c = t; StringBuilder sb = new StringBuilder(String.valueOf(t));
+                while (c.getCause() != null && c.getCause() != c) { c = c.getCause(); sb.append(" <- ").append(c); }
+                System.out.println("FAIL " + n + ": " + sb);
             }
         }
         System.out.println("ok=" + ok + " bad=" + bad + " skipped=" + skipped);

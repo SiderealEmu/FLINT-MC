@@ -1,0 +1,248 @@
+//! The game simulation: owns players (position, inventory, health, hunger) and entities,
+//! applies what connections ask for, and fans events back out to them.
+//!
+//! It runs as one task. Requests are handled the moment they arrive; the 20 Hz tick
+//! (hunger, healing, item physics, eating, movement fan-out) runs only while someone is
+//! online, so an idle server uses no CPU at all.
+//!
+//! Connections are edition-specific: they turn packets into `ToGame` requests and turn
+//! `Event`s back into their own protocol. Movement is batched: each tick produces a single
+//! shared `Arc<Event::Moves>` that every connection receives once.
+
+pub mod inventory;
+pub mod item;
+pub mod loot;
+pub mod physics;
+mod place;
+mod player;
+mod sim;
+
+pub use item::ItemStack;
+pub use sim::Settings;
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use tokio::sync::{mpsc, oneshot};
+use uuid::Uuid;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edition {
+    Java,
+    Bedrock,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Pos {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub on_ground: bool,
+}
+
+#[derive(Clone, Debug)]
+#[allow(dead_code)] // edition is used by front ends that render the other edition differently
+pub struct PlayerSnapshot {
+    pub id: i32,
+    pub uuid: Uuid,
+    pub name: Arc<str>,
+    pub edition: Edition,
+    pub pos: Pos,
+    /// Profile properties (the signed skin texture in online mode).
+    pub properties: Arc<[crate::java::auth::Property]>,
+    /// What Bedrock viewers need to draw a Bedrock player (None for Java players).
+    pub bedrock: Option<Arc<BedrockProfile>>,
+    /// Held item, offhand, then armor feet..head (what others see the player wearing).
+    pub equipment: Arc<[ItemStack; 6]>,
+}
+
+/// A Bedrock player's details as other Bedrock clients see them.
+#[derive(Debug)]
+pub struct BedrockProfile {
+    pub xuid: String,
+    /// The skin, already encoded in the PlayerList wire format.
+    pub skin: Box<[u8]>,
+    /// BuildPlatform (DeviceOS), -1 when unknown.
+    pub platform: i32,
+    pub device_id: String,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct MoveUpdate {
+    pub id: i32,
+    pub pos: Pos,
+}
+
+/// A non-player entity Flint simulates.
+#[derive(Clone, Debug)]
+pub enum EntityKind {
+    Item(ItemStack),
+    /// An experience orb worth this many points.
+    Xp(u16),
+}
+
+#[derive(Clone, Debug)]
+pub struct EntitySnapshot {
+    pub id: i32,
+    pub uuid: Uuid,
+    pub pos: [f64; 3],
+    pub vel: [f64; 3],
+    pub kind: EntityKind,
+}
+
+/// Why something took damage (what the death message says).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DamageKind {
+    Generic,
+    Fall,
+    Void,
+    Starve,
+    PlayerAttack,
+    Kill,
+}
+
+#[derive(Debug)]
+pub enum Event {
+    PlayerJoined(PlayerSnapshot),
+    PlayerLeft { id: i32, uuid: Uuid },
+    Moves(Vec<MoveUpdate>),
+    /// A chat line, already formatted as plain text.
+    Chat(Arc<str>),
+    BlockChanged { x: i32, y: i32, z: i32, state: u16 },
+    Swing { id: i32 },
+    /// Block break particles and sound, for everyone but the breaker.
+    BlockBroken { by: i32, x: i32, y: i32, z: i32, state: u16 },
+    /// Crack overlay (0..=9, or -1 to clear) on a block someone is mining.
+    BreakProgress { by: i32, x: i32, y: i32, z: i32, stage: i8 },
+    EntitySpawned(EntitySnapshot),
+    /// Entities whose motion changed: position and velocity (clients simulate in between).
+    EntitiesMoved(Vec<(i32, [f64; 3], [f64; 3])>),
+    /// An entity's contents changed (stacks merged).
+    EntityChanged(EntitySnapshot),
+    EntitiesRemoved(Vec<i32>),
+    /// `collector` picked up `count` from entity `item` (the pickup animation).
+    TakeItem { collector: i32, item: i32, count: u8 },
+    Equipment { id: i32, equipment: Arc<[ItemStack; 6]> },
+    Hurt { id: i32, kind: DamageKind, attacker: Option<i32> },
+    /// A critical hit landed on `id` (sparkles).
+    Crit { id: i32 },
+    /// Death animation for others.
+    Died { id: i32 },
+    /// A player started (`Some(hand)`) or stopped using an item (eating animation).
+    Using { id: i32, hand: Option<u8> },
+    /// A held or worn item broke (`slot`: 0 main hand, 1 offhand, 2..=5 feet..head).
+    ItemBroke { id: i32, slot: u8 },
+    /// A player came back to life somewhere else (others respawn their body).
+    PlayerRespawned(PlayerSnapshot),
+
+    // ----- for one player only -----
+    /// Changed inventory slots (internal numbering), the cursor if it changed, and the
+    /// inventory state id.
+    Inventory { slots: Vec<(u8, ItemStack)>, cursor: Option<ItemStack>, state_id: i32 },
+    SelectSlot(u8),
+    Health { health: f32, food: u8, saturation: f32 },
+    /// Block interactions up to this sequence number are processed (Java).
+    BlockAck(i32),
+    /// The player's own death: show the death screen.
+    YouDied { message: Arc<str> },
+    /// The player respawned at `pos`.
+    YouRespawned { pos: Pos },
+    /// Push the player (knockback).
+    Velocity([f64; 3]),
+    GameMode(u8),
+    Experience { progress: f32, level: i32, total: i32 },
+    /// Eating or drinking finished.
+    UseFinished,
+}
+
+pub type EventTx = mpsc::UnboundedSender<Arc<Event>>;
+pub type EventRx = mpsc::UnboundedReceiver<Arc<Event>>;
+
+pub struct JoinInfo {
+    pub id: i32,
+    pub spawn: Pos,
+    pub gamemode: u8,
+    pub others: Vec<PlayerSnapshot>,
+    pub entities: Vec<EntitySnapshot>,
+}
+
+/// Mining actions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dig {
+    Start,
+    Abort,
+    Finish,
+}
+
+pub enum ToGame {
+    Join { uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, saved: Option<crate::nbt::Compound>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, String>> },
+    Leave { id: i32 },
+    Move { id: i32, pos: Pos },
+    Chat { id: i32, msg: String },
+    Swing { id: i32 },
+    /// Mine a block. `seq` is echoed back in `Event::BlockAck` (Java; 0 for Bedrock).
+    Dig { id: i32, action: Dig, x: i32, y: i32, z: i32, seq: i32 },
+    /// Right-click on a block face with `hand` (0 main, 1 off). Cursor is within the block.
+    UseItemOn { id: i32, hand: u8, x: i32, y: i32, z: i32, face: u8, cursor: [f32; 3], sneaking: bool, seq: i32 },
+    /// Right-click in the air (start eating...).
+    UseItem { id: i32, hand: u8, seq: i32 },
+    /// Let go of the use button.
+    ReleaseUse { id: i32 },
+    SelectSlot { id: i32, slot: u8 },
+    SwapHands { id: i32 },
+    DropHeld { id: i32, all: bool },
+    /// Java inventory click on the player's own inventory screen (window 0).
+    Click { id: i32, state_id: i32, slot: i16, button: u8, mode: u8 },
+    CloseScreen { id: i32 },
+    /// Creative inventory: put a stack straight into a slot (internal numbering), or throw
+    /// it when `slot` is None.
+    CreativeSet { id: i32, slot: Option<u8>, item: ItemStack },
+    PickBlock { id: i32, x: i32, y: i32, z: i32 },
+    Attack { id: i32, target: i32 },
+    Sprint { id: i32, on: bool },
+    Respawn { id: i32 },
+    /// Save everyone (shutdown); replies when done.
+    Save { reply: oneshot::Sender<()> },
+}
+
+#[derive(Clone)]
+pub struct GameHandle {
+    tx: mpsc::UnboundedSender<ToGame>,
+    pub world: Arc<crate::world::World>,
+    pub online: Arc<AtomicUsize>,
+    #[allow(dead_code)]
+    pub max_players: usize,
+}
+
+impl GameHandle {
+    #[inline]
+    pub fn send(&self, m: ToGame) {
+        let _ = self.tx.send(m);
+    }
+    pub fn online(&self) -> usize {
+        self.online.load(Ordering::Relaxed)
+    }
+    pub async fn join(&self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, tx: EventTx) -> Result<JoinInfo, String> {
+        // Read the save file off the game thread.
+        let path = player::data_path(&self.world.dir, &uuid);
+        let saved = tokio::task::spawn_blocking(move || player::read_file(&path)).await.ok().flatten();
+        let (reply, rx) = oneshot::channel();
+        self.send(ToGame::Join { uuid, name, edition, properties, bedrock, saved, tx, reply });
+        rx.await.map_err(|_| "server shutting down".to_string())?
+    }
+    /// Save all players' data (on shutdown).
+    pub async fn save(&self) {
+        let (reply, rx) = oneshot::channel();
+        self.send(ToGame::Save { reply });
+        let _ = rx.await;
+    }
+}
+
+pub fn spawn(world: Arc<crate::world::World>, settings: Settings) -> GameHandle {
+    let (tx, rx) = mpsc::unbounded_channel();
+    let online = Arc::new(AtomicUsize::new(0));
+    let handle = GameHandle { tx, world: world.clone(), online: online.clone(), max_players: settings.max_players };
+    tokio::spawn(sim::run(rx, world, online, settings));
+    handle
+}

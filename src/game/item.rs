@@ -1,0 +1,426 @@
+//! Item stacks.
+//!
+//! A stack is a Java item id, a count and an optional component patch. The patch is kept in
+//! vanilla's save format (the `components` compound of an item, with `!name` for removed
+//! components), so items read from a world are written back unchanged, even components
+//! Flint does not interpret. The Java network encoding is produced from that compound for
+//! the components Flint knows how to encode; the rest stay on disk only.
+
+use crate::data::items::{self, ItemInfo};
+use crate::nbt::{Compound, Tag};
+use crate::net::buf::{DResult, DecodeError, Put, Reader};
+use std::sync::OnceLock;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ItemStack {
+    pub id: u16,
+    pub count: u8,
+    pub components: Option<Box<Compound>>,
+}
+
+impl ItemStack {
+    pub const EMPTY: ItemStack = ItemStack { id: 0, count: 0, components: None };
+
+    pub fn new(id: u16, count: u8) -> Self {
+        if id == 0 || count == 0 { Self::EMPTY } else { ItemStack { id, count, components: None } }
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.count == 0 || self.id == 0
+    }
+
+    #[inline]
+    pub fn info(&self) -> &'static ItemInfo {
+        items::item(self.id)
+    }
+
+    /// Stack limit, honouring a `max_stack_size` override.
+    pub fn max_stack(&self) -> u8 {
+        self.int_component("max_stack_size").map_or(self.info().max_stack, |v| v.clamp(1, 99) as u8)
+    }
+
+    pub fn max_damage(&self) -> u16 {
+        self.int_component("max_damage").map_or(self.info().max_damage, |v| v.clamp(0, 65535) as u16)
+    }
+
+    pub fn damage(&self) -> u16 {
+        self.int_component("damage").unwrap_or(0).clamp(0, 65535) as u16
+    }
+
+    pub fn is_damageable(&self) -> bool {
+        self.max_damage() > 0 && self.component("unbreakable").is_none()
+    }
+
+    pub fn set_damage(&mut self, d: u16) {
+        if d == 0 {
+            self.remove_component("damage");
+        } else {
+            self.set_component("damage", Tag::Int(d as i32));
+        }
+    }
+
+    /// Same item and components (so the two can share a slot).
+    pub fn stacks_with(&self, other: &ItemStack) -> bool {
+        self.id == other.id && self.components == other.components
+    }
+
+    /// Take up to `n` items off this stack.
+    pub fn split(&mut self, n: u8) -> ItemStack {
+        let n = n.min(self.count);
+        let mut out = self.clone();
+        out.count = n;
+        self.count -= n;
+        if self.count == 0 {
+            *self = Self::EMPTY;
+        }
+        if n == 0 { Self::EMPTY } else { out }
+    }
+
+    pub fn with_count(&self, n: u8) -> ItemStack {
+        if n == 0 {
+            return Self::EMPTY;
+        }
+        let mut s = self.clone();
+        s.count = n;
+        s
+    }
+
+    pub fn shrink(&mut self, n: u8) {
+        self.count = self.count.saturating_sub(n);
+        if self.count == 0 {
+            *self = Self::EMPTY;
+        }
+    }
+
+    pub fn component(&self, name: &str) -> Option<&Tag> {
+        self.components.as_ref()?.get(&format!("minecraft:{name}"))
+    }
+
+    fn int_component(&self, name: &str) -> Option<i64> {
+        self.component(name)?.as_i64()
+    }
+
+    pub fn set_component(&mut self, name: &str, v: Tag) {
+        let c = self.components.get_or_insert_with(Default::default);
+        c.remove(&format!("!minecraft:{name}"));
+        c.insert(format!("minecraft:{name}"), v);
+    }
+
+    pub fn remove_component(&mut self, name: &str) {
+        if let Some(c) = &mut self.components {
+            c.remove(&format!("minecraft:{name}"));
+            if c.0.is_empty() {
+                self.components = None;
+            }
+        }
+    }
+
+    /// Enchantment level on this item (0 when absent).
+    pub fn enchantment(&self, name: &str) -> u8 {
+        let Some(Tag::Compound(e)) = self.component("enchantments") else { return 0 };
+        // 1.21.5+ stores the map directly; older saves wrap it in "levels".
+        let levels = e.compound("levels").unwrap_or(e);
+        levels.int(&format!("minecraft:{name}")).unwrap_or(0).clamp(0, 255) as u8
+    }
+
+    // ---------- save format ----------
+
+    /// Vanilla's item compound: {id, count, components}.
+    pub fn to_nbt(&self) -> Compound {
+        let mut c = Compound::new();
+        c.insert("id", Tag::String(format!("minecraft:{}", self.info().name)));
+        c.insert("count", Tag::Int(self.count as i32));
+        if let Some(comp) = &self.components {
+            c.insert("components", Tag::Compound((**comp).clone()));
+        }
+        c
+    }
+
+    pub fn from_nbt(c: &Compound) -> ItemStack {
+        let Some(id) = c.str("id").and_then(items::item_id) else { return Self::EMPTY };
+        // Pre-1.20.5 saves use "Count" (byte).
+        let count = c.int("count").or_else(|| c.int("Count")).unwrap_or(1).clamp(0, 99) as u8;
+        let components = c.compound("components").filter(|c| !c.0.is_empty()).map(|c| Box::new(c.clone()));
+        if count == 0 { Self::EMPTY } else { ItemStack { id, count, components } }
+    }
+
+    // ---------- Java network format ----------
+
+    /// `ItemStack.OPTIONAL_STREAM_CODEC`.
+    pub fn write_java(&self, b: &mut Vec<u8>) {
+        if self.is_empty() {
+            b.var(0);
+            return;
+        }
+        b.var(self.count as i32);
+        b.var(self.id as i32);
+        let Some(comp) = &self.components else {
+            b.var(0);
+            b.var(0);
+            return;
+        };
+        let mut added = Vec::new();
+        let mut removed = Vec::new();
+        for (k, v) in &comp.0 {
+            if let Some(name) = k.strip_prefix("!minecraft:") {
+                if let Some(id) = component_id(name) {
+                    removed.push(id);
+                }
+            } else if let Some(name) = k.strip_prefix("minecraft:") {
+                let Some(id) = component_id(name) else { continue };
+                let mut body = Vec::new();
+                if encode_component(name, v, &mut body) {
+                    added.push((id, body));
+                }
+            }
+        }
+        b.var(added.len() as i32);
+        b.var(removed.len() as i32);
+        for (id, body) in added {
+            b.var(id as i32);
+            b.extend_from_slice(&body);
+        }
+        for id in removed {
+            b.var(id as i32);
+        }
+    }
+
+    /// Read a stack in `OPTIONAL_STREAM_CODEC` form. Components Flint cannot decode make the
+    /// whole read fail, since this format has no lengths to skip them by.
+    #[allow(dead_code)]
+    pub fn read_java(r: &mut Reader) -> DResult<ItemStack> {
+        Self::read_java_impl(r, false)
+    }
+
+    /// Read a stack in `OPTIONAL_UNTRUSTED_STREAM_CODEC` form (creative-mode slots), where
+    /// every component value is length-prefixed; ones Flint cannot decode are dropped.
+    pub fn read_java_untrusted(r: &mut Reader) -> DResult<ItemStack> {
+        Self::read_java_impl(r, true)
+    }
+
+    fn read_java_impl(r: &mut Reader, delimited: bool) -> DResult<ItemStack> {
+        let count = r.var()?;
+        if count <= 0 {
+            return Ok(Self::EMPTY);
+        }
+        let id = r.var()?;
+        if id <= 0 || id as usize >= items::ITEMS.len() {
+            return Err(DecodeError("bad item id"));
+        }
+        let added = r.var()?;
+        let removed = r.var()?;
+        if !(0..=64).contains(&added) || !(0..=64).contains(&removed) {
+            return Err(DecodeError("too many components"));
+        }
+        let mut comp = Compound::new();
+        for _ in 0..added {
+            let t = r.var()?;
+            if delimited {
+                let len = r.var()?;
+                if !(0..=1 << 21).contains(&len) {
+                    return Err(DecodeError("bad component length"));
+                }
+                let body = r.take(len as usize)?;
+                if let Some(name) = component_name(t) {
+                    if let Ok(v) = decode_component(name, &mut Reader::new(body)) {
+                        comp.insert(format!("minecraft:{name}"), v);
+                    }
+                }
+                continue;
+            }
+            let name = component_name(t).ok_or(DecodeError("bad component type"))?;
+            let v = decode_component(name, r)?;
+            comp.insert(format!("minecraft:{name}"), v);
+        }
+        for _ in 0..removed {
+            let t = r.var()?;
+            let name = component_name(t).ok_or(DecodeError("bad component type"))?;
+            comp.insert(format!("!minecraft:{name}"), Tag::Compound(Compound::new()));
+        }
+        Ok(ItemStack {
+            id: id as u16,
+            count: count.clamp(1, 99) as u8,
+            components: (!comp.0.is_empty()).then(|| Box::new(comp)),
+        })
+    }
+}
+
+/// Skip a `HashedStack` (container_click): the server is authoritative, so the client's
+/// view of the result is only read past.
+pub fn skip_hashed_stack(r: &mut Reader) -> DResult<()> {
+    if !r.bool()? {
+        return Ok(());
+    }
+    r.var()?; // item
+    r.var()?; // count
+    let added = r.var()?;
+    if !(0..=256).contains(&added) {
+        return Err(DecodeError("bad hashed stack"));
+    }
+    for _ in 0..added {
+        r.var()?;
+        r.i32_be()?;
+    }
+    let removed = r.var()?;
+    if !(0..=256).contains(&removed) {
+        return Err(DecodeError("bad hashed stack"));
+    }
+    for _ in 0..removed {
+        r.var()?;
+    }
+    Ok(())
+}
+
+fn component_id(name: &str) -> Option<u16> {
+    items::COMPONENT_TYPES.iter().position(|&n| n == name).map(|i| i as u16)
+}
+
+fn component_name(id: i32) -> Option<&'static str> {
+    items::COMPONENT_TYPES.get(usize::try_from(id).ok()?).copied()
+}
+
+fn enchantment_ids() -> &'static [&'static str] {
+    static E: OnceLock<&'static [&'static str]> = OnceLock::new();
+    E.get_or_init(|| crate::data::java_registry("enchantment"))
+}
+
+fn write_text(b: &mut Vec<u8>, v: &Tag) {
+    crate::nbt::write_network(v, b);
+}
+
+fn write_enchantments(b: &mut Vec<u8>, v: &Tag) -> bool {
+    let Tag::Compound(c) = v else { return false };
+    let levels = c.compound("levels").unwrap_or(c);
+    let ids = enchantment_ids();
+    let list: Vec<(usize, i64)> = levels
+        .0
+        .iter()
+        .filter_map(|(k, v)| Some((ids.iter().position(|&e| e == k.strip_prefix("minecraft:").unwrap_or(k))?, v.as_i64()?)))
+        .collect();
+    b.var(list.len() as i32);
+    for (id, lvl) in list {
+        b.var(id as i32);
+        b.var(lvl.clamp(1, 255) as i32);
+    }
+    true
+}
+
+/// Encode one component's network value from its saved form. False when Flint does not
+/// encode this component (it is then left out of the packet, not the item).
+fn encode_component(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
+    match name {
+        "damage" | "max_damage" | "max_stack_size" | "repair_cost" => {
+            b.var(v.as_i64().unwrap_or(0).clamp(0, i32::MAX as i64) as i32);
+            true
+        }
+        "unbreakable" | "glider" | "creative_slot_lock" | "intangible_projectile" => true,
+        "enchantment_glint_override" => {
+            b.bool(v.as_i64().unwrap_or(0) != 0);
+            true
+        }
+        "custom_name" | "item_name" => {
+            write_text(b, v);
+            true
+        }
+        "lore" => {
+            let Tag::List(_, l) = v else { return false };
+            b.var(l.len() as i32);
+            for t in l {
+                write_text(b, t);
+            }
+            true
+        }
+        "enchantments" | "stored_enchantments" => write_enchantments(b, v),
+        "dyed_color" => {
+            let rgb = match v {
+                Tag::Compound(c) => c.int("rgb").unwrap_or(0),
+                t => t.as_i64().unwrap_or(0),
+            };
+            b.i32_be(rgb as i32);
+            true
+        }
+        "custom_data" => {
+            let Tag::Compound(_) = v else { return false };
+            crate::nbt::write_network(v, b);
+            true
+        }
+        "rarity" => {
+            let r = ["common", "uncommon", "rare", "epic"].iter().position(|&x| Some(x) == v.as_str()).unwrap_or(0);
+            b.var(r as i32);
+            true
+        }
+        _ => false,
+    }
+}
+
+fn decode_component(name: &str, r: &mut Reader) -> DResult<Tag> {
+    Ok(match name {
+        "damage" | "max_damage" | "max_stack_size" | "repair_cost" => Tag::Int(r.var()?),
+        "unbreakable" | "glider" | "creative_slot_lock" | "intangible_projectile" => Tag::Compound(Compound::new()),
+        "enchantment_glint_override" => Tag::Byte(r.bool()? as i8),
+        "custom_name" | "item_name" | "custom_data" => read_nbt(r)?,
+        "lore" => {
+            let n = r.var()?;
+            if !(0..=256).contains(&n) {
+                return Err(DecodeError("lore too long"));
+            }
+            let mut l = Vec::with_capacity(n as usize);
+            for _ in 0..n {
+                l.push(read_nbt(r)?);
+            }
+            let et = l.first().map_or(8, |t| t.id());
+            Tag::List(et, l)
+        }
+        "enchantments" | "stored_enchantments" => {
+            let n = r.var()?;
+            if !(0..=64).contains(&n) {
+                return Err(DecodeError("too many enchantments"));
+            }
+            let ids = enchantment_ids();
+            let mut c = Compound::new();
+            for _ in 0..n {
+                let id = r.var()?;
+                let lvl = r.var()?;
+                let e = ids.get(id as usize).ok_or(DecodeError("bad enchantment"))?;
+                c.insert(format!("minecraft:{e}"), Tag::Int(lvl.clamp(1, 255)));
+            }
+            Tag::Compound(c)
+        }
+        "dyed_color" => Tag::Int(r.i32_be()?),
+        "rarity" => Tag::String(["common", "uncommon", "rare", "epic"].get(r.var()? as usize).copied().unwrap_or("common").into()),
+        _ => return Err(DecodeError("unsupported component")),
+    })
+}
+
+fn read_nbt(r: &mut Reader) -> DResult<Tag> {
+    let rest = r.buf;
+    let (t, used) = crate::nbt::read_network(rest).map_err(|_| DecodeError("bad nbt"))?;
+    r.skip(used)?;
+    Ok(t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn java_round_trip() {
+        let sword = items::item_id("diamond_sword").unwrap();
+        let mut s = ItemStack::new(sword, 1);
+        s.set_damage(12);
+        let mut e = Compound::new();
+        e.insert("minecraft:sharpness", Tag::Int(3));
+        s.set_component("enchantments", Tag::Compound(e));
+        let mut b = Vec::new();
+        s.write_java(&mut b);
+        let back = ItemStack::read_java(&mut Reader::new(&b)).unwrap();
+        assert_eq!(back.damage(), 12);
+        assert_eq!(back.enchantment("sharpness"), 3);
+        let nbt = back.to_nbt();
+        assert_eq!(ItemStack::from_nbt(&nbt), back);
+        let mut b = Vec::new();
+        ItemStack::EMPTY.write_java(&mut b);
+        assert_eq!(b, [0]);
+    }
+}

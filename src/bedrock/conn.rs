@@ -4,7 +4,7 @@ use super::packets::*;
 use super::raknet::{ID_GAME, Session};
 use crate::config::Config;
 use crate::data;
-use crate::game::{BedrockProfile, Edition, Event, GameHandle, PlayerSnapshot, Pos, ToGame};
+use crate::game::{BedrockProfile, Dig, Edition, Event, GameHandle, PlayerSnapshot, Pos, ToGame};
 use crate::net::buf::{DResult, DecodeError, Put, Reader};
 use crate::net::deflate::{Deflater, FINAL_BLOCK, inflate, raw_splice, with_deflater};
 use crate::world::{ChunkPos, MIN_Y};
@@ -117,6 +117,7 @@ struct Conn {
     gamemode: u8,
     pos: Pos,
     radius: i32,
+    sneaking: bool,
     center: Option<ChunkPos>,
     loaded: HashSet<ChunkPos>,
     joined: bool,
@@ -152,6 +153,7 @@ pub async fn run(sock: Arc<UdpSocket>, mut rx: mpsc::Receiver<Vec<u8>>, rak: Ses
         gamemode,
         pos: Pos { x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, pitch: 0.0, on_ground: true },
         radius,
+        sneaking: false,
         center: None,
         loaded: HashSet::new(),
         joined: false,
@@ -535,6 +537,7 @@ impl Conn {
         self.events = Some(rx);
         self.stage = Stage::Spawning;
         self.others = join.others.into_iter().map(|p| (p.id, p)).collect();
+        self.gamemode = join.gamemode;
 
         let (id, gm, p) = (self.id, game_type(self.gamemode), self.pos);
         let motd = self.cfg.motd.clone();
@@ -663,6 +666,7 @@ impl Conn {
             pos: self.pos,
             properties: Vec::new().into(),
             bedrock: self.profile.clone(),
+            equipment: Arc::new(Default::default()),
         };
         let others: Vec<PlayerSnapshot> = self.others.values().cloned().collect();
         self.player_list_add(std::iter::once(&me).chain(others.iter()));
@@ -769,10 +773,29 @@ impl Conn {
         if !(x.is_finite() && y.is_finite() && z.is_finite()) {
             return Err(DecodeError("bad position"));
         }
-        let pos = Pos { x: x as f64, y: y as f64 - 1.62, z: z as f64, yaw, pitch, on_ground: true };
+        let has = |f: u32| flags & (1u128 << f) != 0;
+        self.sneaking = has(INPUT_SNEAKING);
+        if self.stage == Stage::Playing {
+            if has(INPUT_START_SPRINTING) {
+                self.game.send(ToGame::Sprint { id: self.id, on: true });
+            }
+            if has(INPUT_STOP_SPRINTING) {
+                self.game.send(ToGame::Sprint { id: self.id, on: false });
+            }
+            if has(INPUT_MISSED_SWING) {
+                self.game.send(ToGame::Swing { id: self.id });
+            }
+            if has(INPUT_SWAP_OFFHAND) {
+                self.game.send(ToGame::SwapHands { id: self.id });
+            }
+        }
+        let fy = y as f64 - 1.62;
+        // Standing on something: a vertical collision while not moving up.
+        let on_ground = has(INPUT_VERTICAL_COLLISION) && fy <= self.pos.y + 1e-4;
+        let pos = Pos { x: x as f64, y: fy, z: z as f64, yaw, pitch, on_ground };
         let moved = (pos.x - self.pos.x).abs() > 1e-4 || (pos.y - self.pos.y).abs() > 1e-4 || (pos.z - self.pos.z).abs() > 1e-4;
         let turned = (pos.yaw - self.pos.yaw).abs() > 0.01 || (pos.pitch - self.pos.pitch).abs() > 0.01;
-        if self.stage == Stage::Playing && (moved || turned) {
+        if self.stage == Stage::Playing && (moved || turned || on_ground != self.pos.on_ground) {
             self.pos = pos;
             self.game.send(ToGame::Move { id: self.id, pos });
             if moved {
@@ -802,9 +825,14 @@ impl Conn {
                     let action = r.zz32()?;
                     let (bx, by, bz) = (r.zz32()?, r.zz32()?, r.zz32()?);
                     let _face = r.zz32()?;
-                    let instant = self.gamemode == 1 && action == ACTION_START_BREAK;
-                    if (instant || action == ACTION_PREDICT_DESTROY_BLOCK) && self.in_reach(bx, by, bz) {
-                        self.game.send(ToGame::SetBlock { x: bx, y: by, z: bz, state: data::generated::AIR });
+                    let dig = match action {
+                        ACTION_START_BREAK => Some(Dig::Start),
+                        ACTION_ABORT_BREAK => Some(Dig::Abort),
+                        ACTION_PREDICT_DESTROY_BLOCK => Some(Dig::Finish),
+                        _ => None,
+                    };
+                    if let Some(action) = dig {
+                        self.game.send(ToGame::Dig { id: self.id, action, x: bx, y: by, z: bz, seq: 0 });
                     }
                 }
             }
@@ -842,33 +870,26 @@ impl Conn {
         let action = r.zz32()?;
         let _trigger = r.u8()?;
         let (x, y, z) = (r.zz32()?, r.zz32()?, r.zz32()?);
-        let face = r.u8()? as i32;
-        let _slot = r.zz32()?;
-        let _hand = r.u8()?;
-        let held_block = read_item_block(r)?;
-        if action != 0 {
-            return Ok(()); // click block only
+        let face = r.u8()?;
+        let slot = r.zz32()?;
+        let hand = r.u8()?;
+        let held = read_item(r)?;
+        let _pos = (r.f32_le()?, r.f32_le()?, r.f32_le()?);
+        let cursor = [r.f32_le()?, r.f32_le()?, r.f32_le()?];
+        if !(0..9).contains(&slot) || face > 5 {
+            return Ok(());
         }
-        let (dx, dy, dz) = match face {
-            0 => (0, -1, 0),
-            1 => (0, 1, 0),
-            2 => (0, 0, -1),
-            3 => (0, 0, 1),
-            4 => (-1, 0, 0),
-            _ => (1, 0, 0),
-        };
-        let (px, py, pz) = (x + dx, y + dy, z + dz);
-        if let Some(hash) = held_block {
-            if let Some(state) = data::bedrock_to_java(hash) {
-                if state != data::generated::AIR && self.in_reach(px, py, pz) && self.game.world.get_block(px, py, pz) == data::generated::AIR {
-                    self.game.send(ToGame::SetBlock { x: px, y: py, z: pz, state });
-                    return Ok(());
-                }
-            }
+        self.game.send(ToGame::SelectSlot { id: self.id, slot: slot as u8 });
+        // Creative: the client picks items from its own creative menu, so take its word for
+        // what is in hand.
+        if self.gamemode == 1 {
+            self.game.send(ToGame::CreativeSet { id: self.id, slot: Some(slot as u8), item: held });
         }
-        // Rejected: tell the client the real block so its prediction is undone.
-        let state = self.game.world.get_block(px, py, pz);
-        self.update_block(px, py, pz, state);
+        match action {
+            0 => self.game.send(ToGame::UseItemOn { id: self.id, hand: hand.min(1), x, y, z, face, cursor, sneaking: self.sneaking, seq: 0 }),
+            1 => self.game.send(ToGame::UseItem { id: self.id, hand: hand.min(1), seq: 0 }),
+            _ => {}
+        }
         Ok(())
     }
 
@@ -1027,6 +1048,7 @@ impl Conn {
                     });
                 }
             }
+            _ => {}
         }
     }
 }
@@ -1110,20 +1132,24 @@ fn angle_byte(deg: f32) -> u8 {
 }
 
 fn skip_item_instance(r: &mut Reader) -> DResult<()> {
-    read_item_block(r).map(|_| ())
+    read_item(r).map(|_| ())
 }
 
-/// Read an ItemInstance, returning the block runtime id (hash) it places, if any.
-fn read_item_block(r: &mut Reader) -> DResult<Option<u32>> {
+/// A Bedrock `ItemInstance`, as the Java item it maps to (components are not carried over).
+fn read_item(r: &mut Reader) -> DResult<crate::game::ItemStack> {
     let id = r.i16_le()?;
-    let _count = r.u16_le()?;
-    let _meta = r.uvar()?;
+    let count = r.u16_le()?;
+    let meta = r.uvar()?;
     if r.bool()? {
         r.zz32()?; // stack network id
     }
-    let block = r.uvar()?;
+    let _block = r.uvar()?;
     let n = r.uvar()? as usize; // user data
     r.skip(n)?;
-    Ok(if id != 0 && block != 0 { Some(block) } else { None })
+    if id == 0 {
+        return Ok(crate::game::ItemStack::EMPTY);
+    }
+    let item = data::items::item_from_bedrock(id, meta as u16).unwrap_or(0);
+    Ok(crate::game::ItemStack::new(item, count.min(99) as u8))
 }
 

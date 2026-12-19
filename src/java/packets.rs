@@ -25,24 +25,42 @@ pub mod cb {
     pub const ADD_ENTITY: i32 = 1;
     pub const ANIMATE: i32 = 3;
     pub const BLOCK_CHANGED_ACK: i32 = 5;
+    pub const BLOCK_DESTRUCTION: i32 = 6;
     pub const BLOCK_UPDATE: i32 = 9;
+    pub const CHANGE_DIFFICULTY: i32 = 11;
     pub const CHUNK_BATCH_FINISHED: i32 = 12;
     pub const CHUNK_BATCH_START: i32 = 13;
+    pub const CONTAINER_SET_CONTENT: i32 = 19;
+    pub const CONTAINER_SET_SLOT: i32 = 21;
+    pub const DAMAGE_EVENT: i32 = 26;
     pub const DISCONNECT: i32 = 33;
+    pub const ENTITY_EVENT: i32 = 35;
     pub const ENTITY_POSITION_SYNC: i32 = 36;
     pub const FORGET_LEVEL_CHUNK: i32 = 39;
     pub const GAME_EVENT: i32 = 40;
     pub const KEEP_ALIVE: i32 = 46;
     pub const LEVEL_CHUNK_WITH_LIGHT: i32 = 47;
+    pub const LEVEL_EVENT: i32 = 48;
     pub const LOGIN: i32 = 51;
     pub const PLAYER_ABILITIES: i32 = 66;
+    pub const PLAYER_COMBAT_KILL: i32 = 70;
     pub const PLAYER_INFO_REMOVE: i32 = 71;
     pub const PLAYER_INFO_UPDATE: i32 = 72;
     pub const PLAYER_POSITION: i32 = 74;
     pub const REMOVE_ENTITIES: i32 = 79;
+    pub const RESPAWN: i32 = 85;
     pub const SET_CHUNK_CACHE_CENTER: i32 = 97;
+    pub const SET_CURSOR_ITEM: i32 = 99;
     pub const SET_DEFAULT_SPAWN_POSITION: i32 = 100;
+    pub const SET_ENTITY_DATA: i32 = 102;
+    pub const SET_ENTITY_MOTION: i32 = 104;
+    pub const SET_EQUIPMENT: i32 = 105;
+    pub const SET_EXPERIENCE: i32 = 106;
+    pub const SET_HEALTH: i32 = 107;
+    pub const SET_HELD_SLOT: i32 = 108;
+    pub const SWING_ANIMATION: i32 = 124;
     pub const SYSTEM_CHAT: i32 = 125;
+    pub const TAKE_ITEM_ENTITY: i32 = 128;
 }
 
 #[allow(dead_code)]
@@ -63,20 +81,29 @@ pub mod sb {
     pub const CFG_SELECT_KNOWN_PACKS: i32 = 7;
     // play
     pub const ACCEPT_TELEPORTATION: i32 = 0;
+    pub const ATTACK: i32 = 1;
     pub const CHAT_COMMAND: i32 = 7;
     pub const CHAT: i32 = 9;
     pub const CHUNK_BATCH_RECEIVED: i32 = 11;
+    pub const CLIENT_COMMAND: i32 = 12;
     pub const CLIENT_INFORMATION: i32 = 14;
+    pub const CONTAINER_CLICK: i32 = 18;
+    pub const CONTAINER_CLOSE: i32 = 19;
     pub const KEEP_ALIVE: i32 = 28;
     pub const MOVE_PLAYER_POS: i32 = 30;
     pub const MOVE_PLAYER_POS_ROT: i32 = 31;
     pub const MOVE_PLAYER_ROT: i32 = 32;
     pub const MOVE_PLAYER_STATUS_ONLY: i32 = 33;
+    pub const PICK_ITEM_FROM_BLOCK: i32 = 36;
     pub const PLAYER_ACTION: i32 = 41;
+    pub const PLAYER_COMMAND: i32 = 42;
+    pub const PLAYER_INPUT: i32 = 43;
     pub const PLAYER_LOADED: i32 = 44;
+    pub const PUNCH: i32 = 46;
     pub const SET_CARRIED_ITEM: i32 = 54;
     pub const SET_CREATIVE_MODE_SLOT: i32 = 57;
     pub const USE_ITEM_ON: i32 = 66;
+    pub const USE_ITEM: i32 = 67;
 }
 
 pub trait JavaPut: Put {
@@ -86,6 +113,30 @@ pub trait JavaPut: Put {
     fn block_pos(&mut self, x: i32, y: i32, z: i32) {
         let v = ((x as i64 & 0x3FF_FFFF) << 38) | ((z as i64 & 0x3FF_FFFF) << 12) | (y as i64 & 0xFFF);
         self.i64_be(v)
+    }
+    /// Vanilla `Vec3.LP_STREAM_CODEC` (`LpVec3`): a velocity packed into 6 bytes, plus a
+    /// VarInt when the largest component is 4 or more.
+    fn lp_vec3(&mut self, v: [f64; 3]) {
+        const MAX: f64 = 1.7179869183E10;
+        let s = |d: f64| if d.is_nan() { 0.0 } else { d.clamp(-MAX, MAX) };
+        let (x, y, z) = (s(v[0]), s(v[1]), s(v[2]));
+        let m = x.abs().max(y.abs()).max(z.abs());
+        if m < 3.051944088384301E-5 {
+            self.u8(0);
+            return;
+        }
+        let scale = m.ceil() as i64;
+        let cont = (scale & 3) != scale;
+        let markers = if cont { (scale & 3) | 4 } else { scale };
+        let pack = |d: f64| ((d * 0.5 + 0.5) * 32766.0).round() as i64;
+        let sc = scale as f64;
+        let v = markers | pack(x / sc) << 3 | pack(y / sc) << 18 | pack(z / sc) << 33;
+        self.u8(v as u8);
+        self.u8((v >> 8) as u8);
+        self.i32_be((v >> 16) as i32);
+        if cont {
+            self.var((scale >> 2) as i32);
+        }
     }
     /// Anonymous network NBT holding a plain string text component.
     fn text_nbt(&mut self, s: &str) {

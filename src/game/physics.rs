@@ -1,0 +1,123 @@
+//! Block collision for entities (vanilla `Entity.move` without step-up), using the
+//! collision shapes extracted from the vanilla server.
+
+use crate::data::blocks;
+use crate::world::World;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Aabb {
+    pub min: [f64; 3],
+    pub max: [f64; 3],
+}
+
+impl Aabb {
+    /// A box of `width`×`height` standing at `pos` (feet centre).
+    pub fn at(pos: [f64; 3], width: f64, height: f64) -> Aabb {
+        let h = width / 2.0;
+        Aabb { min: [pos[0] - h, pos[1], pos[2] - h], max: [pos[0] + h, pos[1] + height, pos[2] + h] }
+    }
+    pub fn inflate(&self, x: f64, y: f64, z: f64) -> Aabb {
+        Aabb { min: [self.min[0] - x, self.min[1] - y, self.min[2] - z], max: [self.max[0] + x, self.max[1] + y, self.max[2] + z] }
+    }
+    pub fn intersects(&self, o: &Aabb) -> bool {
+        (0..3).all(|a| self.min[a] < o.max[a] && self.max[a] > o.min[a])
+    }
+    fn offset(&self, d: [f64; 3]) -> Aabb {
+        Aabb { min: [self.min[0] + d[0], self.min[1] + d[1], self.min[2] + d[2]], max: [self.max[0] + d[0], self.max[1] + d[1], self.max[2] + d[2]] }
+    }
+    /// Expand towards a movement (the swept box).
+    fn expand_towards(&self, d: [f64; 3]) -> Aabb {
+        let mut b = *self;
+        for a in 0..3 {
+            if d[a] < 0.0 { b.min[a] += d[a] } else { b.max[a] += d[a] }
+        }
+        b
+    }
+}
+
+/// Collision boxes of the blocks a box touches, in world coordinates.
+pub fn block_boxes(world: &World, area: &Aabb) -> Vec<Aabb> {
+    let reg = blocks::registry();
+    let mut out = Vec::new();
+    let (x0, x1) = (area.min[0].floor() as i32, area.max[0].ceil() as i32);
+    let (y0, y1) = ((area.min[1].floor() as i32) - 1, area.max[1].ceil() as i32);
+    let (z0, z1) = (area.min[2].floor() as i32, area.max[2].ceil() as i32);
+    if (x1 - x0) * (y1 - y0) * (z1 - z0) > 4096 {
+        return out; // absurd movement; let it pass rather than scan the world
+    }
+    for x in x0..x1 {
+        for z in z0..z1 {
+            for y in y0..y1 {
+                let s = world.get_block(x, y, z);
+                let info = reg.info(s);
+                for b in &reg.shapes[info.shape as usize] {
+                    let bb = Aabb {
+                        min: [x as f64 + b[0] as f64, y as f64 + b[1] as f64, z as f64 + b[2] as f64],
+                        max: [x as f64 + b[3] as f64, y as f64 + b[4] as f64, z as f64 + b[5] as f64],
+                    };
+                    if bb.intersects(area) {
+                        out.push(bb);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// How far `b` can move along `axis` by `d` before hitting `o` (vanilla `Shapes.collide`).
+fn clip(axis: usize, b: &Aabb, o: &Aabb, d: f64) -> f64 {
+    let (a1, a2) = ((axis + 1) % 3, (axis + 2) % 3);
+    if !(b.max[a1] > o.min[a1] && b.min[a1] < o.max[a1] && b.max[a2] > o.min[a2] && b.min[a2] < o.max[a2]) {
+        return d;
+    }
+    const EPS: f64 = 1e-7;
+    if d > 0.0 && o.min[axis] >= b.max[axis] - EPS {
+        d.min(o.min[axis] - b.max[axis])
+    } else if d < 0.0 && o.max[axis] <= b.min[axis] + EPS {
+        d.max(o.max[axis] - b.min[axis])
+    } else {
+        d
+    }
+}
+
+pub struct Moved {
+    pub delta: [f64; 3],
+    pub on_ground: bool,
+    pub hit: [bool; 3],
+}
+
+/// Move a box through the world, stopping at blocks. Y first, then the larger horizontal axis.
+pub fn move_box(world: &World, b: &Aabb, d: [f64; 3]) -> Moved {
+    let boxes = block_boxes(world, &b.expand_towards(d));
+    let mut cur = *b;
+    let mut out = [0.0; 3];
+    let order = if d[0].abs() < d[2].abs() { [1, 2, 0] } else { [1, 0, 2] };
+    for axis in order {
+        let mut m = d[axis];
+        if m == 0.0 {
+            continue;
+        }
+        for o in &boxes {
+            m = clip(axis, &cur, o, m);
+        }
+        let mut step = [0.0; 3];
+        step[axis] = m;
+        cur = cur.offset(step);
+        out[axis] = m;
+    }
+    let hit = [out[0] != d[0], out[1] != d[1], out[2] != d[2]];
+    Moved { delta: out, on_ground: hit[1] && d[1] < 0.0, hit }
+}
+
+/// Whether something stands on solid ground at `pos` (a box of the given width).
+pub fn on_ground(world: &World, pos: [f64; 3], width: f64) -> bool {
+    let b = Aabb::at(pos, width, 0.1);
+    move_box(world, &b, [0.0, -0.03, 0.0]).on_ground
+}
+
+/// Friction of the block under a position (vanilla `getBlockPosBelowThatAffectsMyMovement`).
+pub fn friction_below(world: &World, pos: [f64; 3]) -> f32 {
+    let s = world.get_block(pos[0].floor() as i32, (pos[1] - 0.5000001).floor() as i32, pos[2].floor() as i32);
+    crate::data::items::block_extra(blocks::registry().block_index(s)).friction
+}

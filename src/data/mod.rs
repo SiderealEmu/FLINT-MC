@@ -3,6 +3,9 @@
 #[allow(dead_code)] // generated table of constants
 pub mod generated;
 pub mod blocks;
+pub mod items;
+#[rustfmt::skip]
+mod items_gen;
 
 use std::sync::OnceLock;
 
@@ -38,4 +41,35 @@ pub fn bedrock_to_java(hash: u32) -> Option<u16> {
 /// Java item id -> default block state (for placing blocks).
 pub fn item_to_block(item: u32) -> Option<u16> {
     generated::ITEM_TO_BLOCK.binary_search_by_key(&item, |&(i, _)| i).ok().map(|i| generated::ITEM_TO_BLOCK[i].1)
+}
+
+/// Entry names of a data-driven registry (enchantments, damage types...) in network order,
+/// as vanilla sends them in the configuration phase.
+pub fn java_registry(name: &str) -> &'static [&'static str] {
+    static T: OnceLock<std::collections::HashMap<&'static str, Vec<&'static str>>> = OnceLock::new();
+    let t = T.get_or_init(|| {
+        use crate::net::buf::Reader;
+        let mut m = std::collections::HashMap::new();
+        let mut r = Reader::new(JAVA_CONFIG);
+        while r.remaining() > 0 {
+            let n = r.uvar().unwrap() as usize;
+            let mut p = Reader::new(r.take(n).unwrap());
+            if !matches!(p.uvar(), Ok(7)) {
+                continue; // not registry_data
+            }
+            let Ok(reg) = p.str(256) else { continue };
+            let count = p.uvar().unwrap_or(0);
+            let mut names = Vec::with_capacity(count as usize);
+            for _ in 0..count {
+                let Ok(e) = p.str(256) else { break };
+                if p.bool().unwrap_or(false) {
+                    break; // inline data: not produced by the vanilla capture
+                }
+                names.push(e.strip_prefix("minecraft:").unwrap_or(e));
+            }
+            m.insert(reg.strip_prefix("minecraft:").unwrap_or(reg), names);
+        }
+        m
+    });
+    t.get(name.strip_prefix("minecraft:").unwrap_or(name)).map_or(&[], |v| v.as_slice())
 }

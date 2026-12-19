@@ -161,6 +161,12 @@ impl Registry {
         &self.info[state as usize]
     }
 
+    /// Index of the block a state belongs to (registry order of `blocks.bin`).
+    #[inline]
+    pub fn block_index(&self, state: u16) -> u16 {
+        self.state_block[state as usize]
+    }
+
     #[inline]
     pub fn block_of(&self, state: u16) -> &BlockDef {
         &self.blocks[self.state_block[state as usize] as usize]

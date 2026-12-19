@@ -70,7 +70,15 @@ async fn run(cfg: config::Config) {
         });
     }
     let world_for_save = world.clone();
-    let game = game::spawn(world, cfg.max_players, cfg.view_distance as i32);
+    let settings = game::Settings {
+        max_players: cfg.max_players,
+        view_distance: cfg.view_distance as i32,
+        gamemode: cfg.gamemode_id(),
+        difficulty: cfg.difficulty_id(),
+        pvp: cfg.pvp,
+        ..Default::default()
+    };
+    let game = game::spawn(world, settings);
     let cfg = Arc::new(cfg);
 
     if cfg.java.enabled {
@@ -106,6 +114,7 @@ async fn run(cfg: config::Config) {
         _ = console => {}
     }
     log::info!("Shutting down");
+    game.save().await;
     let w = world_for_save.clone();
     let saved = tokio::task::spawn_blocking(move || w.save_all()).await.unwrap_or(0);
     log::info!("Saved {saved} chunk(s)");
