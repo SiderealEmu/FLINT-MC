@@ -4,11 +4,11 @@ use super::packets::*;
 use super::raknet::{ID_GAME, Session};
 use crate::config::Config;
 use crate::data;
-use crate::game::{Edition, Event, GameHandle, Pos, ToGame};
+use crate::game::{BedrockProfile, Edition, Event, GameHandle, PlayerSnapshot, Pos, ToGame};
 use crate::net::buf::{DResult, DecodeError, Put, Reader};
 use crate::net::deflate::{Deflater, FINAL_BLOCK, inflate, raw_splice, with_deflater};
 use crate::world::{ChunkPos, MIN_Y};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -19,6 +19,10 @@ use uuid::Uuid;
 const MAX_DECOMPRESSED: usize = 8 * 1024 * 1024;
 /// Chunks per spliced batch: keeps a batch comfortably under the client's limits.
 const CHUNKS_PER_BATCH: usize = 32;
+/// PlayerList data (skins) per batch before it is flushed.
+const SKIN_BYTES_PER_BATCH: usize = 512 * 1024;
+/// Eye height: Bedrock positions players by their eyes.
+const EYE: f64 = 1.62;
 
 /// Data shared by all Bedrock connections, built once.
 pub struct Shared {
@@ -118,6 +122,11 @@ struct Conn {
     joined: bool,
     want_join: bool,
     events: Option<mpsc::UnboundedReceiver<Arc<Event>>>,
+    /// This player's skin and device, as other Bedrock clients will see them.
+    profile: Option<Arc<BedrockProfile>>,
+    /// Everyone else online. They are in this client's player list from the start and
+    /// spawned as entities once the client is in the world (Stage::Playing).
+    others: HashMap<i32, PlayerSnapshot>,
 }
 
 pub async fn run(sock: Arc<UdpSocket>, mut rx: mpsc::Receiver<Vec<u8>>, rak: Session, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>) -> io::Result<()> {
@@ -148,6 +157,8 @@ pub async fn run(sock: Arc<UdpSocket>, mut rx: mpsc::Receiver<Vec<u8>>, rak: Ses
         joined: false,
         want_join: false,
         events: None,
+        profile: None,
+        others: HashMap::new(),
     };
     let r = c.main(&mut rx).await;
     if c.joined {
@@ -187,7 +198,7 @@ impl Conn {
                         if self.want_join {
                             self.want_join = false;
                             let (tx, rx) = mpsc::unbounded_channel();
-                            let res = self.game.join(self.uuid, self.name.clone(), Edition::Bedrock, Vec::new().into(), tx).await;
+                            let res = self.game.join(self.uuid, self.name.clone(), Edition::Bedrock, Vec::new().into(), self.profile.clone(), tx).await;
                             if let Err(reason) = self.start_game(res, rx) {
                                 self.flush_batch();
                                 self.flush_net().await?;
@@ -361,6 +372,15 @@ impl Conn {
         }
         self.name = id.name.clone().into();
         self.uuid = id.uuid;
+        if id.skin.is_none() {
+            log::debug!("{}: no usable skin in the login; using the built-in one", id.name);
+        }
+        self.profile = Some(Arc::new(BedrockProfile {
+            skin: id.skin.unwrap_or_else(|| super::skin::default_skin().into()),
+            xuid: id.xuid.clone(),
+            platform: id.platform,
+            device_id: id.device_id.clone(),
+        }));
         if self.shared.oidc.is_some() || self.shared.encrypt_offline {
             let (jwt, key) = super::auth::server_handshake(&id.key);
             self.send(SERVER_TO_CLIENT_HANDSHAKE, |b| b.str(&jwt));
@@ -455,6 +475,10 @@ impl Conn {
             }
             (Stage::Spawning, SET_LOCAL_PLAYER_AS_INITIALISED) => {
                 self.stage = Stage::Playing;
+                let others: Vec<PlayerSnapshot> = self.others.values().cloned().collect();
+                for p in &others {
+                    self.add_player(p);
+                }
             }
             (Stage::Spawning | Stage::Playing, PLAYER_AUTH_INPUT) => self.auth_input(r).map_err(derr)?,
             (Stage::Spawning | Stage::Playing, TEXT) => {
@@ -480,6 +504,8 @@ impl Conn {
                     log::trace!("inventory transaction: {e}");
                 }
             }
+            // The client says it is leaving (some clients send this instead of RakNet's own notice).
+            (_, DISCONNECT) => self.rak.closed = true,
             (Stage::Spawning | Stage::Playing, ANIMATE) => {
                 if r.u8().map_err(derr)? == 1 {
                     self.game.send(ToGame::Swing { id: self.id });
@@ -508,6 +534,7 @@ impl Conn {
         self.pos = join.spawn;
         self.events = Some(rx);
         self.stage = Stage::Spawning;
+        self.others = join.others.into_iter().map(|p| (p.id, p)).collect();
 
         let (id, gm, p) = (self.id, game_type(self.gamemode), self.pos);
         let motd = self.cfg.motd.clone();
@@ -626,7 +653,100 @@ impl Conn {
         self.send_raw_batch(reg);
         let bio = self.shared.biomes.clone();
         self.send_raw_batch(bio);
+
+        // Player list: this player first, then everyone already online.
+        let me = PlayerSnapshot {
+            id: self.id,
+            uuid: self.uuid,
+            name: self.name.clone(),
+            edition: Edition::Bedrock,
+            pos: self.pos,
+            properties: Vec::new().into(),
+            bedrock: self.profile.clone(),
+        };
+        let others: Vec<PlayerSnapshot> = self.others.values().cloned().collect();
+        self.player_list_add(std::iter::once(&me).chain(others.iter()));
         Ok(())
+    }
+
+    // ---------- other players ----------
+
+    /// PlayerList entries (with skins), flushed in batches of a bounded size.
+    fn player_list_add<'a>(&mut self, players: impl Iterator<Item = &'a PlayerSnapshot>) {
+        let mut pending: Vec<&PlayerSnapshot> = Vec::new();
+        let mut bytes = 0;
+        let mut players = players.peekable();
+        while let Some(p) = players.next() {
+            bytes += p.bedrock.as_ref().map_or(super::skin::default_skin().len(), |b| b.skin.len());
+            pending.push(p);
+            if bytes >= SKIN_BYTES_PER_BATCH || players.peek().is_none() {
+                let list = std::mem::take(&mut pending);
+                self.send(PLAYER_LIST, |b| {
+                    b.uvar(list.len() as u32);
+                    for p in &list {
+                        put_list_entry(b, p);
+                    }
+                });
+                self.flush_batch();
+                bytes = 0;
+            }
+        }
+    }
+
+    fn player_list_remove(&mut self, uuid: &Uuid) {
+        self.send(PLAYER_LIST, |b| {
+            b.uvar(1);
+            b.uvar(0); // remove
+            b.u8(1); // legacy action byte: remove
+            b.b_uuid(uuid);
+        });
+    }
+
+    /// Spawn another player's body. Its PlayerList entry (and so its skin) must come first.
+    fn add_player(&mut self, p: &PlayerSnapshot) {
+        let gm = game_type(self.gamemode);
+        self.send(ADD_PLAYER, |b| {
+            b.b_uuid(&p.uuid);
+            b.str(&p.name);
+            b.uvar64(p.id as u64);
+            b.str(""); // platform chat id
+            b.vec3(p.pos.x as f32, p.pos.y as f32, p.pos.z as f32);
+            b.vec3(0.0, 0.0, 0.0); // velocity
+            b.f32_le(p.pos.pitch);
+            b.f32_le(p.pos.yaw);
+            b.f32_le(p.pos.yaw); // head yaw
+            put_empty_item(b); // held item
+            b.zz32(gm);
+            put_player_metadata(b, &p.name);
+            b.uvar(0); // entity properties: ints
+            b.uvar(0); // floats
+            // Ability data
+            b.i64_le(p.id as i64);
+            b.u8(1); // player permissions: member
+            b.u8(0); // command permissions: normal
+            b.uvar(1);
+            b.u16_le(1); // base layer
+            b.u32_le((1 << 19) - 1); // every ability is set by this layer
+            b.u32_le(0x3f); // build, mine, doors, containers, attack players, attack mobs
+            b.f32_le(0.05);
+            b.f32_le(1.0);
+            b.f32_le(0.1);
+            b.uvar(0); // entity links
+            b.bool(false); // not riding a block
+            b.str(p.bedrock.as_ref().map_or("", |b| b.device_id.as_str()));
+            b.i32_le(p.bedrock.as_ref().map_or(-1, |b| b.platform));
+        });
+    }
+
+    fn move_player(&mut self, id: i32, p: Pos) {
+        self.send(MOVE_ACTOR_ABSOLUTE, |b| {
+            b.uvar64(id as u64);
+            b.u8(if p.on_ground { 1 } else { 0 });
+            b.vec3(p.x as f32, (p.y + EYE) as f32, p.z as f32);
+            b.u8(angle_byte(p.pitch));
+            b.u8(angle_byte(p.yaw));
+            b.u8(angle_byte(p.yaw)); // head yaw
+        });
     }
 
     fn auth_input(&mut self, r: &mut Reader) -> DResult<()> {
@@ -866,10 +986,127 @@ impl Conn {
                     self.update_block(*x, *y, *z, *state);
                 }
             }
-            // Showing other players to Bedrock clients needs PlayerList + skins (phase 2).
-            Event::PlayerJoined(_) | Event::PlayerLeft { .. } | Event::Moves(_) | Event::Swing { .. } => {}
+            Event::PlayerJoined(p) => {
+                if p.id == self.id {
+                    return;
+                }
+                self.player_list_add(std::iter::once(p));
+                if self.stage == Stage::Playing {
+                    self.add_player(p);
+                }
+                self.others.insert(p.id, p.clone());
+            }
+            Event::PlayerLeft { id, uuid } => {
+                if self.others.remove(id).is_some() && self.stage == Stage::Playing {
+                    self.send(REMOVE_ACTOR, |b| b.zz64(*id as i64));
+                }
+                self.player_list_remove(uuid);
+            }
+            Event::Moves(moves) => {
+                let playing = self.stage == Stage::Playing;
+                for m in moves {
+                    if m.id == self.id {
+                        continue;
+                    }
+                    if let Some(o) = self.others.get_mut(&m.id) {
+                        o.pos = m.pos;
+                        if playing {
+                            self.move_player(m.id, m.pos);
+                        }
+                    }
+                }
+            }
+            Event::Swing { id } => {
+                if *id != self.id && self.stage == Stage::Playing && self.others.contains_key(id) {
+                    self.send(ANIMATE, |b| {
+                        b.u8(1); // swing arm
+                        b.uvar64(*id as u64);
+                        b.f32_le(0.0);
+                        b.bool(false); // no swing source
+                        b.u8(0); // main hand
+                    });
+                }
+            }
         }
     }
+}
+
+/// One PlayerList "add" entry.
+fn put_list_entry(b: &mut Vec<u8>, p: &PlayerSnapshot) {
+    let bp = p.bedrock.as_deref();
+    b.uvar(1); // add
+    b.u8(0); // legacy action byte: add
+    b.b_uuid(&p.uuid);
+    b.zz64(p.id as i64);
+    b.str(&p.name);
+    b.str(bp.map_or("", |b| b.xuid.as_str()));
+    b.str(""); // PlayFab id
+    b.str(""); // platform chat id
+    b.i32_le(bp.map_or(-1, |b| b.platform));
+    b.bytes(bp.map_or(super::skin::default_skin(), |b| &b.skin));
+    b.bool(false); // teacher
+    b.bool(false); // host
+    b.bool(false); // sub-client
+    b.bytes(&[0, 0, 0, 0xff]); // player colour
+}
+
+/// An empty ItemInstance.
+fn put_empty_item(b: &mut Vec<u8>) {
+    b.i16_le(0); // network id
+    b.u16_le(0); // count
+    b.uvar(0); // metadata
+    b.bool(false); // no stack network id
+    b.uvar(0); // block runtime id
+    b.uvar(0); // no user data
+}
+
+/// The entity metadata a player body needs: flags, name tag, air and its size.
+fn put_player_metadata(b: &mut Vec<u8>, name: &str) {
+    const KEY_FLAGS: u32 = 0;
+    const KEY_NAME: u32 = 4;
+    const KEY_AIR: u32 = 7;
+    const KEY_SCALE: u32 = 38;
+    const KEY_MAX_AIR: u32 = 42;
+    const KEY_WIDTH: u32 = 53;
+    const KEY_HEIGHT: u32 = 54;
+    const KEY_ALWAYS_SHOW_NAME: u32 = 81;
+    const T_BYTE: u32 = 0;
+    const T_I16: u32 = 1;
+    const T_F32: u32 = 3;
+    const T_STRING: u32 = 4;
+    const T_I64: u32 = 7;
+    const FLAG_SHOW_NAME: i64 = 14;
+    const FLAG_CLIMB: i64 = 19;
+    const FLAG_BREATHING: i64 = 35;
+    const FLAG_HAS_COLLISION: i64 = 48;
+    const FLAG_HAS_GRAVITY: i64 = 49;
+    let ty = |b: &mut Vec<u8>, key: u32, t: u32| {
+        b.uvar(key);
+        b.uvar(t);
+        b.u8(t as u8); // legacy type byte
+    };
+    b.uvar(8);
+    ty(b, KEY_FLAGS, T_I64);
+    b.zz64((1 << FLAG_SHOW_NAME) | (1 << FLAG_CLIMB) | (1 << FLAG_BREATHING) | (1 << FLAG_HAS_COLLISION) | (1 << FLAG_HAS_GRAVITY));
+    ty(b, KEY_NAME, T_STRING);
+    b.str(name);
+    ty(b, KEY_AIR, T_I16);
+    b.i16_le(300);
+    ty(b, KEY_SCALE, T_F32);
+    b.f32_le(1.0);
+    ty(b, KEY_MAX_AIR, T_I16);
+    b.i16_le(300);
+    ty(b, KEY_WIDTH, T_F32);
+    b.f32_le(0.6);
+    ty(b, KEY_HEIGHT, T_F32);
+    b.f32_le(1.8);
+    ty(b, KEY_ALWAYS_SHOW_NAME, T_BYTE);
+    b.u8(0);
+}
+
+/// Degrees to the 1/256-turn byte used by MoveActorAbsolute.
+fn angle_byte(deg: f32) -> u8 {
+    (deg.rem_euclid(360.0) / (360.0 / 256.0)) as u8
 }
 
 fn skip_item_instance(r: &mut Reader) -> DResult<()> {

@@ -7,6 +7,7 @@ pub mod auth;
 mod conn;
 mod packets;
 mod raknet;
+mod skin;
 
 use crate::config::Config;
 use crate::game::GameHandle;

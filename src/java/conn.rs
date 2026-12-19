@@ -286,7 +286,7 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
     // ---- play ----
     let (tx, rx) = mpsc::unbounded_channel();
     let properties: Arc<[super::auth::Property]> = properties.into();
-    let join = match game.join(uuid, name.clone().into(), Edition::Java, properties.clone(), tx).await {
+    let join = match game.join(uuid, name.clone().into(), Edition::Java, properties.clone(), None, tx).await {
         Ok(j) => j,
         Err(reason) => {
             c.send(cb::DISCONNECT, |b| b.text_nbt(&reason));
@@ -420,7 +420,7 @@ impl Play {
             b.f32_be(0.1);
         });
         // Tab list: ourselves and everyone already online.
-        let me = crate::game::PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, properties: self.properties.clone() };
+        let me = crate::game::PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, properties: self.properties.clone(), bedrock: None };
         self.player_info_add(std::iter::once(&me).chain(others.iter()));
         for o in others {
             self.spawn_player(o);

@@ -35,6 +35,11 @@ pub struct Identity {
     pub key: PublicKey,
     /// True when Xbox Live vouched for this identity.
     pub authenticated: bool,
+    /// The player's skin, encoded for PlayerList (None: malformed or missing).
+    pub skin: Option<Box<[u8]>>,
+    /// DeviceOS from the client data (BuildPlatform on the wire), -1 when unknown.
+    pub platform: i32,
+    pub device_id: String,
 }
 
 struct Jwt<'a> {
@@ -237,7 +242,7 @@ pub fn verify_login(req: &[u8], keys: Option<&OidcKeys>) -> Result<Identity, Str
         let key = c["cpk"].as_str().and_then(parse_key).ok_or("token without a client key")?;
         let xuid = c["xid"].as_str().unwrap_or("").to_string();
         let uuid = c["leguuid"].as_str().and_then(|u| Uuid::parse_str(u).ok()).unwrap_or_else(|| if xuid.is_empty() { Uuid::new_v4() } else { uuid_from_xuid(&xuid) });
-        Identity { name: c["xname"].as_str().unwrap_or("").to_string(), uuid, xuid, key, authenticated }
+        Identity { name: c["xname"].as_str().unwrap_or("").to_string(), uuid, xuid, key, authenticated, skin: None, platform: -1, device_id: String::new() }
     } else {
         legacy_chain(&chain)?
     };
@@ -250,6 +255,9 @@ pub fn verify_login(req: &[u8], keys: Option<&OidcKeys>) -> Result<Identity, Str
     if id.name.is_empty() {
         id.name = cd.claims["ThirdPartyName"].as_str().unwrap_or("").to_string();
     }
+    id.skin = super::skin::from_client_data(&cd.claims);
+    id.platform = cd.claims["DeviceOS"].as_i64().filter(|v| (-1..=64).contains(v)).unwrap_or(-1) as i32;
+    id.device_id = cd.claims["DeviceId"].as_str().unwrap_or("").chars().take(64).collect();
     id.name = id.name.chars().filter(|c| !c.is_control()).take(32).collect();
     if id.name.is_empty() {
         return Err("login without a name".into());
@@ -277,7 +285,7 @@ fn legacy_chain(chain: &[String]) -> Result<Identity, String> {
     let x = &c["extraData"];
     let xuid = x["XUID"].as_str().unwrap_or("").to_string();
     let uuid = x["identity"].as_str().and_then(|u| Uuid::parse_str(u).ok()).unwrap_or_else(Uuid::new_v4);
-    Ok(Identity { name: x["displayName"].as_str().unwrap_or("").to_string(), uuid, authenticated: rooted && !xuid.is_empty(), xuid, key })
+    Ok(Identity { name: x["displayName"].as_str().unwrap_or("").to_string(), uuid, authenticated: rooted && !xuid.is_empty(), xuid, key, skin: None, platform: -1, device_id: String::new() })
 }
 
 // ---------------------------------------------------------------- encryption

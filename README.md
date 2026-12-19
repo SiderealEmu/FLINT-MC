@@ -76,13 +76,16 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
 
 ## What works
 
-- Both editions in one world, seeing each other's block changes and chat.
+- Both editions in one world, seeing each other, each other's block changes and chat.
 - Java: status ping, online and offline login, the configuration phase with vanilla registries and
   tags, chunk streaming and unloading, movement, other players (tab list, spawning,
   movement, arm swing), chat, `/list` and `/flint`, block breaking and placing.
 - Bedrock: LAN/server-list ping, RakNet (reliability, ordering, splitting, ACK/NACK,
   resends), online and offline login, resource-pack handshake, StartGame, item registry, chunk
-  streaming, movement, chat, commands, block breaking (server-authoritative) and placing.
+  streaming, movement, chat, commands, block breaking (server-authoritative) and placing,
+  other players (player list with skins, spawning, movement, arm swing). A Bedrock player's
+  own skin is shown to other Bedrock players; Java players appear to Bedrock players with a
+  built-in skin, and Bedrock players appear to Java players with the default skin.
 - Block states are translated between editions (37,840 Java states mapped to Bedrock).
 - Real worlds: Flint opens Java worlds saved by vanilla 26.4.1 (Anvil region files, with
   per-block biomes, light and block entities) and saves changes back in the same format,
@@ -100,8 +103,8 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
 
 ## Not in scope yet
 
-- Bedrock clients do not yet see other players' bodies; they see their chat and blocks.
-  That needs the PlayerList and skin packets.
+- Skins across editions: Java players' own skins are not yet shown to Bedrock players, nor
+  Bedrock skins to Java players (Java only accepts skins signed by Mojang).
 - No mobs, items, inventories, survival mechanics, redstone, fluids or terrain generation
   yet. Chunks that do not exist on disk are generated as superflat.
 - The Nether and the End are not loaded yet (only the overworld).
@@ -173,7 +176,9 @@ compression_threshold = 256
   still to be confirmed.
 - **Independent Bedrock client.** The PrismarineJS `bedrock-protocol` client for 1.26.70
   logged in, spawned, decoded all 317 chunks and the StartGame packet, and exchanged chat
-  with a Java player.
+  with a Java player. Two of these clients saw each other (player list with their 256×256
+  skins, spawn, leave), and saw 100 walking Java bots, decoding all 37,722 movement packets
+  each; a Java bot saw the Bedrock player spawn.
 - **Not yet checked: real game clients.** Testing with the official Java and Bedrock games
   is the next step.
 
