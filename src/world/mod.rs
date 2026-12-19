@@ -8,6 +8,7 @@
 
 pub mod chunk;
 pub mod encode;
+pub mod worldgen;
 pub mod light;
 pub mod region;
 

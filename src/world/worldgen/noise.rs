@@ -1,0 +1,683 @@
+//! Vanilla 26.x noise generators, bit for bit: gradient (Perlin) noise with its float
+//! interpolation, the "smeared" Perlin of the old blended noise, simplex noise, noise stacks
+//! (octaves) and `NormalNoise` parameters with their normalization.
+//!
+//! Every noise has two paths, as in vanilla: `get` for one point and `add_to_volume` for a
+//! grid. They round slightly differently in rare cases, and vanilla's caches mix the two, so
+//! both are ported exactly.
+
+use super::interval::Interval;
+use super::rand::{Positional, Random};
+use super::volume::Volume;
+
+const GRADIENT: [[i32; 3]; 16] = [
+    [1, 1, 0],
+    [-1, 1, 0],
+    [1, -1, 0],
+    [-1, -1, 0],
+    [1, 0, 1],
+    [-1, 0, 1],
+    [1, 0, -1],
+    [-1, 0, -1],
+    [0, 1, 1],
+    [0, -1, 1],
+    [0, 1, -1],
+    [0, -1, -1],
+    [1, 1, 0],
+    [0, -1, 1],
+    [-1, 1, 0],
+    [0, -1, -1],
+];
+
+#[inline]
+fn grad_dot(hash: i32, x: f32, y: f32, z: f32) -> f32 {
+    let g = GRADIENT[(hash & 15) as usize];
+    g[0] as f32 * x + g[1] as f32 * y + g[2] as f32 * z
+}
+
+#[inline]
+fn dot_xz(g: [i32; 3], x: f32, z: f32) -> f32 {
+    g[0] as f32 * x + g[2] as f32 * z
+}
+
+#[inline]
+pub fn smoothstep(x: f32) -> f32 {
+    x * x * x * (x * (x * 6.0 - 15.0) + 10.0)
+}
+
+#[inline]
+pub fn lerp(a: f32, p0: f32, p1: f32) -> f32 {
+    p0 + a * (p1 - p0)
+}
+
+#[inline]
+pub fn lerp_d(a: f64, p0: f64, p1: f64) -> f64 {
+    p0 + a * (p1 - p0)
+}
+
+#[inline]
+pub fn lerp2(a1: f32, a2: f32, x00: f32, x10: f32, x01: f32, x11: f32) -> f32 {
+    lerp(a2, lerp(a1, x00, x10), lerp(a1, x01, x11))
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub fn lerp3(a1: f32, a2: f32, a3: f32, x000: f32, x100: f32, x010: f32, x110: f32, x001: f32, x101: f32, x011: f32, x111: f32) -> f32 {
+    lerp(a3, lerp2(a1, a2, x000, x100, x010, x110), lerp2(a1, a2, x001, x101, x011, x111))
+}
+
+/// `Mth.floor(double)`.
+#[inline]
+pub fn floor(v: f64) -> i32 {
+    v.floor() as i32
+}
+
+/// `GradientNoise.wrap`: keeps coordinates in range so far-away terrain stays detailed.
+#[inline]
+fn wrap(x: f64) -> f64 {
+    const HALF_ROUND_OFF: f64 = 16777215.999999998; // Math.nextDown(2^24)
+    if (-HALF_ROUND_OFF..HALF_ROUND_OFF).contains(&x) { x } else { x - (x / 3.3554432E7 + 0.5).floor() * 3.3554432E7 }
+}
+
+/// One octave of gradient noise (`PerlinNoise`, or `SmearedPerlinNoise` when `fudge_y` is set).
+#[derive(Clone, Debug)]
+pub struct Perlin {
+    perms: [u8; 256],
+    pub ox: f64,
+    pub oy: f64,
+    pub oz: f64,
+    /// `SmearedPerlinNoise.fudgeYScale`; `None` for plain Perlin noise.
+    fudge_y: Option<f64>,
+}
+
+impl Perlin {
+    pub fn new(r: &mut Random) -> Self {
+        Self::with_offset(r, 256.0, None)
+    }
+
+    pub fn smeared(r: &mut Random, fudge_y: f64) -> Self {
+        Self::with_offset(r, 256.0, Some(fudge_y))
+    }
+
+    fn with_offset(r: &mut Random, scale: f64, fudge_y: Option<f64>) -> Self {
+        let ox = r.next_double() * scale;
+        let oy = r.next_double() * scale;
+        let oz = r.next_double() * scale;
+        let mut perms: [u8; 256] = std::array::from_fn(|i| i as u8);
+        for i in 0..256 {
+            let off = r.next_int_bound(256 - i as i32) as usize;
+            perms.swap(i, off + i);
+        }
+        Self { perms, ox, oy, oz, fudge_y }
+    }
+
+    #[inline]
+    fn p(&self, x: i32) -> i32 {
+        self.perms[(x & 0xFF) as usize] as i32
+    }
+
+    pub fn range(&self) -> Interval {
+        match self.fudge_y {
+            None => Interval::symmetric(2.0),
+            Some(f) => Interval::symmetric((f.abs() + 2.0) as f32),
+        }
+    }
+
+    pub fn get2(&self, x: f64, y: f64) -> f32 {
+        self.get(wrap(x), 0.0, wrap(y))
+    }
+
+    pub fn get(&self, x0: f64, y0: f64, z0: f64) -> f32 {
+        let x = wrap(x0) + self.ox;
+        let y = wrap(y0) + self.oy;
+        let z = wrap(z0) + self.oz;
+        let fx = floor(x);
+        let fy = floor(y);
+        let fz = floor(z);
+        let rx = (x - fx as f64) as f32;
+        let rz = (z - fz as f64) as f32;
+        match self.fudge_y {
+            None => {
+                let ry = (y - fy as f64) as f32;
+                self.sample_and_lerp(fx, fy, fz, rx, ry, rz, ry)
+            }
+            Some(_) => {
+                let ry = y - fy as f64;
+                let fudged = (ry - self.fudge(y0, ry)) as f32;
+                self.sample_and_lerp(fx, fy, fz, rx, fudged, rz, ry as f32)
+            }
+        }
+    }
+
+    #[inline]
+    fn fudge(&self, original_y: f64, ry: f64) -> f64 {
+        let scale = self.fudge_y.unwrap_or(1.0);
+        let limit = if original_y >= 0.0 && original_y < ry { original_y } else { ry };
+        floor(limit / scale + 1.0E-7f32 as f64) as f64 * scale
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline]
+    fn sample_and_lerp(&self, x: i32, y: i32, z: i32, rx: f32, ry: f32, rz: f32, ory: f32) -> f32 {
+        let x0 = self.p(x);
+        let x1 = self.p(x.wrapping_add(1));
+        let xy00 = self.p(x0.wrapping_add(y));
+        let xy01 = self.p(x0.wrapping_add(y).wrapping_add(1));
+        let xy10 = self.p(x1.wrapping_add(y));
+        let xy11 = self.p(x1.wrapping_add(y).wrapping_add(1));
+        let d000 = grad_dot(self.p(xy00.wrapping_add(z)), rx, ry, rz);
+        let d100 = grad_dot(self.p(xy10.wrapping_add(z)), rx - 1.0, ry, rz);
+        let d010 = grad_dot(self.p(xy01.wrapping_add(z)), rx, ry - 1.0, rz);
+        let d110 = grad_dot(self.p(xy11.wrapping_add(z)), rx - 1.0, ry - 1.0, rz);
+        let d001 = grad_dot(self.p(xy00.wrapping_add(z).wrapping_add(1)), rx, ry, rz - 1.0);
+        let d101 = grad_dot(self.p(xy10.wrapping_add(z).wrapping_add(1)), rx - 1.0, ry, rz - 1.0);
+        let d011 = grad_dot(self.p(xy01.wrapping_add(z).wrapping_add(1)), rx, ry - 1.0, rz - 1.0);
+        let d111 = grad_dot(self.p(xy11.wrapping_add(z).wrapping_add(1)), rx - 1.0, ry - 1.0, rz - 1.0);
+        lerp3(smoothstep(rx), smoothstep(ory), smoothstep(rz), d000, d100, d010, d110, d001, d101, d011, d111)
+    }
+
+    pub fn add_to_volume(&self, buf: &mut [f32], vol: &Volume, xz_scale: f64, y_scale: f64, amplitude: f32) {
+        let mut d = [0f32; 8];
+        let mut g = [0f32; 8];
+        let mut index = 0;
+        for ix in 0..vol.size_x {
+            let x = wrap(vol.block_x(ix) as f64 * xz_scale) + self.ox;
+            let fx = floor(x);
+            let rx = (x - fx as f64) as f32;
+            let x0 = self.p(fx);
+            let x1 = self.p(fx.wrapping_add(1));
+            let ax = smoothstep(rx);
+            for iz in 0..vol.size_z {
+                let z = wrap(vol.block_z(iz) as f64 * xz_scale) + self.oz;
+                let fz = floor(z);
+                let rz = (z - fz as f64) as f32;
+                let az = smoothstep(rz);
+                let mut last_fy = i32::MIN;
+                for iy in 0..vol.size_y {
+                    let original_y = vol.block_y(iy) as f64 * y_scale;
+                    let y = wrap(original_y) + self.oy;
+                    let fy = floor(y);
+                    let (ay, ry) = match self.fudge_y {
+                        None => {
+                            let ry = (y - fy as f64) as f32;
+                            (smoothstep(ry), ry)
+                        }
+                        Some(_) => {
+                            let ry = y - fy as f64;
+                            (smoothstep(ry as f32), (ry - self.fudge(original_y, ry)) as f32)
+                        }
+                    };
+                    if last_fy != fy {
+                        let xy00 = self.p(x0.wrapping_add(fy));
+                        let xy01 = self.p(x0.wrapping_add(fy).wrapping_add(1));
+                        let xy10 = self.p(x1.wrapping_add(fy));
+                        let xy11 = self.p(x1.wrapping_add(fy).wrapping_add(1));
+                        let corners = [
+                            (xy00, 0, rx, rz),
+                            (xy10, 0, rx - 1.0, rz),
+                            (xy01, 0, rx, rz),
+                            (xy11, 0, rx - 1.0, rz),
+                            (xy00, 1, rx, rz - 1.0),
+                            (xy10, 1, rx - 1.0, rz - 1.0),
+                            (xy01, 1, rx, rz - 1.0),
+                            (xy11, 1, rx - 1.0, rz - 1.0),
+                        ];
+                        for (i, (h, dz, cx, cz)) in corners.into_iter().enumerate() {
+                            let gr = GRADIENT[(self.p(h.wrapping_add(fz).wrapping_add(dz)) & 15) as usize];
+                            d[i] = dot_xz(gr, cx, cz);
+                            g[i] = gr[1] as f32;
+                        }
+                        last_fy = fy;
+                    }
+                    let v = lerp3(
+                        ax,
+                        ay,
+                        az,
+                        d[0] + g[0] * ry,
+                        d[1] + g[1] * ry,
+                        d[2] + g[2] * (ry - 1.0),
+                        d[3] + g[3] * (ry - 1.0),
+                        d[4] + g[4] * ry,
+                        d[5] + g[5] * ry,
+                        d[6] + g[6] * (ry - 1.0),
+                        d[7] + g[7] * (ry - 1.0),
+                    );
+                    buf[index] += amplitude * v;
+                    index += 1;
+                }
+            }
+        }
+    }
+}
+
+/// `SimplexNoise` (used by the End islands and biome temperature variation).
+#[derive(Clone, Debug)]
+pub struct Simplex {
+    perms: [u8; 256],
+    ox: f64,
+    oy: f64,
+    oz: f64,
+}
+
+impl Simplex {
+    pub fn new(r: &mut Random) -> Self {
+        Self::new_scaled(r, 256.0)
+    }
+
+    /// `SimplexNoise(random, discardNoiseOffset)`: offset scale 0 or 256.
+    pub fn new_scaled(r: &mut Random, scale: f64) -> Self {
+        let p = Perlin::with_offset(r, scale, None);
+        Self { perms: p.perms, ox: p.ox, oy: p.oy, oz: p.oz }
+    }
+
+    #[inline]
+    fn p(&self, x: i32) -> i32 {
+        self.perms[(x & 0xFF) as usize] as i32
+    }
+
+    fn corner(index: i32, x: f64, y: f64, z: f64, base: f64) -> f64 {
+        let mut t0 = base - x * x - y * y - z * z;
+        if t0 < 0.0 {
+            0.0
+        } else {
+            t0 *= t0;
+            let g = GRADIENT[index as usize];
+            t0 * t0 * (g[0] as f64 * x + g[1] as f64 * y + g[2] as f64 * z)
+        }
+    }
+
+    pub fn get2(&self, xin0: f64, yin0: f64) -> f32 {
+        let sqrt3 = 3f64.sqrt();
+        let f2 = 0.5 * (sqrt3 - 1.0);
+        let g2 = (3.0 - sqrt3) / 6.0;
+        let xin = xin0 + self.ox;
+        let yin = yin0 + self.oy;
+        let s = (xin + yin) * f2;
+        let i = floor(xin + s);
+        let j = floor(yin + s);
+        let t = (i.wrapping_add(j)) as f64 * g2;
+        let x0 = xin - (i as f64 - t);
+        let y0 = yin - (j as f64 - t);
+        let (i1, j1) = if x0 > y0 { (1, 0) } else { (0, 1) };
+        let x1 = x0 - i1 as f64 + g2;
+        let y1 = y0 - j1 as f64 + g2;
+        let x2 = x0 - 1.0 + 2.0 * g2;
+        let y2 = y0 - 1.0 + 2.0 * g2;
+        let ii = i & 0xFF;
+        let jj = j & 0xFF;
+        let gi0 = self.p(ii + self.p(jj)) % 12;
+        let gi1 = self.p(ii + i1 + self.p(jj + j1)) % 12;
+        let gi2 = self.p(ii + 1 + self.p(jj + 1)) % 12;
+        let n0 = Self::corner(gi0, x0, y0, 0.0, 0.5);
+        let n1 = Self::corner(gi1, x1, y1, 0.0, 0.5);
+        let n2 = Self::corner(gi2, x2, y2, 0.0, 0.5);
+        (70.0 * (n0 + n1 + n2)) as f32
+    }
+
+    pub fn get3(&self, xin0: f64, yin0: f64, zin0: f64) -> f32 {
+        let xin = xin0 + self.ox;
+        let yin = yin0 + self.oy;
+        let zin = zin0 + self.oz;
+        let s = (xin + yin + zin) * 0.3333333333333333;
+        let i = floor(xin + s);
+        let j = floor(yin + s);
+        let k = floor(zin + s);
+        let t = (i.wrapping_add(j).wrapping_add(k)) as f64 * 0.16666666666666666;
+        let x0 = xin - (i as f64 - t);
+        let y0 = yin - (j as f64 - t);
+        let z0 = zin - (k as f64 - t);
+        let (i1, j1, k1, i2, j2, k2) = if x0 >= y0 {
+            if y0 >= z0 {
+                (1, 0, 0, 1, 1, 0)
+            } else if x0 >= z0 {
+                (1, 0, 0, 1, 0, 1)
+            } else {
+                (0, 0, 1, 1, 0, 1)
+            }
+        } else if y0 < z0 {
+            (0, 0, 1, 0, 1, 1)
+        } else if x0 < z0 {
+            (0, 1, 0, 0, 1, 1)
+        } else {
+            (0, 1, 0, 1, 1, 0)
+        };
+        let x1 = x0 - i1 as f64 + 0.16666666666666666;
+        let y1 = y0 - j1 as f64 + 0.16666666666666666;
+        let z1 = z0 - k1 as f64 + 0.16666666666666666;
+        let x2 = x0 - i2 as f64 + 0.3333333333333333;
+        let y2 = y0 - j2 as f64 + 0.3333333333333333;
+        let z2 = z0 - k2 as f64 + 0.3333333333333333;
+        let x3 = x0 - 1.0 + 0.5;
+        let y3 = y0 - 1.0 + 0.5;
+        let z3 = z0 - 1.0 + 0.5;
+        let ii = i & 0xFF;
+        let jj = j & 0xFF;
+        let kk = k & 0xFF;
+        let gi0 = self.p(ii + self.p(jj + self.p(kk))) % 12;
+        let gi1 = self.p(ii + i1 + self.p(jj + j1 + self.p(kk + k1))) % 12;
+        let gi2 = self.p(ii + i2 + self.p(jj + j2 + self.p(kk + k2))) % 12;
+        let gi3 = self.p(ii + 1 + self.p(jj + 1 + self.p(kk + 1))) % 12;
+        let n0 = Self::corner(gi0, x0, y0, z0, 0.6);
+        let n1 = Self::corner(gi1, x1, y1, z1, 0.6);
+        let n2 = Self::corner(gi2, x2, y2, z2, 0.6);
+        let n3 = Self::corner(gi3, x3, y3, z3, 0.6);
+        (32.0 * (n0 + n1 + n2 + n3)) as f32
+    }
+}
+
+/// A sum of octaves (`NoiseStack`): what a `NormalNoise` turns into once seeded.
+#[derive(Clone, Debug)]
+pub struct NoiseStack {
+    pub layers: Vec<(Perlin, f64, f32)>,
+    range: Interval,
+}
+
+impl NoiseStack {
+    pub fn new(layers: Vec<(Perlin, f64, f32)>) -> Self {
+        let mut range = Interval::exact(0.0);
+        for (n, _, amp) in &layers {
+            range = Interval::add(range, Interval::mul(n.range(), Interval::exact(*amp)));
+        }
+        Self { layers, range }
+    }
+
+    pub fn range(&self) -> Interval {
+        self.range
+    }
+
+    pub fn get(&self, x: f64, y: f64, z: f64) -> f32 {
+        let mut v = 0f32;
+        for (n, f, a) in &self.layers {
+            v += *a * n.get(x * f, y * f, z * f);
+        }
+        v
+    }
+
+    pub fn get2(&self, x: f64, y: f64) -> f32 {
+        let mut v = 0f32;
+        for (n, f, a) in &self.layers {
+            v += *a * n.get2(x * f, y * f);
+        }
+        v
+    }
+
+    pub fn add_to_volume(&self, buf: &mut [f32], vol: &Volume, xz_scale: f64, y_scale: f64, amplitude: f32) {
+        for (n, f, a) in &self.layers {
+            n.add_to_volume(buf, vol, xz_scale * f, y_scale * f, amplitude * a);
+        }
+    }
+}
+
+// ---------------------------------------------------------------- NormalNoise
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Normalization {
+    Disabled,
+    Enabled,
+    Legacy,
+}
+
+/// The parameters of a `NormalNoise` (the `worldgen/noise` registry).
+#[derive(Clone, Debug)]
+pub struct NormalNoise {
+    pub base_amplitude: f64,
+    pub base_octave: i32,
+    pub octave_count: i32,
+    pub normalize: Normalization,
+    pub modifiers: Vec<f64>,
+    /// (octave index, frequency, amplitude)
+    octaves: Vec<(i32, f64, f64)>,
+    normalization: f64,
+    range: Interval,
+}
+
+/// Java's `DoubleStream.sum()` (compensated summation).
+fn java_sum(values: impl Iterator<Item = f64>) -> f64 {
+    let (mut sum, mut comp, mut simple) = (0f64, 0f64, 0f64);
+    for v in values {
+        let tmp = v - comp;
+        let velvel = sum + tmp;
+        comp = (velvel - sum) - tmp;
+        sum = velvel;
+        simple += v;
+    }
+    let tmp = sum - comp;
+    if tmp.is_nan() && simple.is_infinite() { simple } else { tmp }
+}
+
+impl NormalNoise {
+    pub fn from_json(v: &serde_json::Value) -> Option<Self> {
+        let base_amplitude = v.get("base_amplitude").and_then(|x| x.as_f64()).unwrap_or(1.0);
+        let base_octave = v.get("base_octave")?.as_i64()? as i32;
+        let octave_count = v.get("octave_count").and_then(|x| x.as_i64()).unwrap_or(1) as i32;
+        let normalize = match v.get("normalize") {
+            None => Normalization::Enabled,
+            Some(serde_json::Value::Bool(b)) => {
+                if *b {
+                    Normalization::Enabled
+                } else {
+                    Normalization::Disabled
+                }
+            }
+            Some(_) => Normalization::Legacy,
+        };
+        let modifiers = v
+            .get("amplitude_modifiers")
+            .and_then(|a| a.as_array())
+            .map(|a| a.iter().filter_map(|x| x.as_f64()).collect())
+            .unwrap_or_default();
+        Some(Self::new(base_amplitude, base_octave, octave_count, normalize, modifiers))
+    }
+
+    pub fn new(base_amplitude: f64, base_octave: i32, octave_count: i32, normalize: Normalization, modifiers: Vec<f64>) -> Self {
+        let octaves = build_octaves(base_octave, base_amplitude, octave_count, normalize != Normalization::Disabled, &modifiers);
+        let mut target = java_sum(octaves.iter().map(|o| o.2.abs()));
+        let mut factor = normalization_factor(target, &octaves);
+        if normalize == Normalization::Legacy && factor != 0.0 {
+            let parity = parity_normalization_factor(base_amplitude, octave_count, &modifiers);
+            target *= parity / factor;
+            factor = parity;
+        }
+        let range = Interval::symmetric((target * 0.3333333333333333 * 6.0) as f32);
+        Self { base_amplitude, base_octave, octave_count, normalize, modifiers, octaves, normalization: factor, range }
+    }
+
+    pub fn range(&self) -> Interval {
+        self.range
+    }
+
+    /// `NormalNoise.create`.
+    pub fn create(&self, r: &mut Random) -> NoiseStack {
+        let first = r.fork_positional();
+        let second = r.fork_positional();
+        let mut layers = Vec::with_capacity(self.octaves.len() * 2);
+        for &(index, freq, amp) in &self.octaves {
+            let seed = format!("octave_{index}");
+            let a = Perlin::new(&mut first.from_hash(&seed));
+            let b = Perlin::new(&mut second.from_hash(&seed));
+            let value = (self.normalization * amp) as f32;
+            layers.push((a, freq, value));
+            layers.push((b, freq * 1.0181268882175227, value));
+        }
+        NoiseStack::new(layers)
+    }
+
+    /// `NormalNoise.createForLegacyNetherBiome`.
+    pub fn create_legacy_nether(&self, r: &mut Random) -> NoiseStack {
+        let amps: Vec<f64> = if self.modifiers.is_empty() { vec![1.0; self.octave_count as usize] } else { self.modifiers.clone() };
+        let first = legacy_fbm(r, self.base_octave, &amps);
+        let second = legacy_fbm(r, self.base_octave, &amps);
+        let value = (self.normalization * self.base_amplitude) as f32;
+        let mut layers = Vec::new();
+        for (n, f, a) in first {
+            layers.push((n, f, a * value));
+        }
+        for (n, f, a) in second {
+            layers.push((n, f * 1.0181268882175227, a * value));
+        }
+        NoiseStack::new(layers)
+    }
+}
+
+fn amp_mod(m: &[f64], i: i32) -> f64 {
+    if m.is_empty() { 1.0 } else { m[i as usize] }
+}
+
+fn build_octaves(base_octave: i32, base_amplitude: f64, count: i32, normalize: bool, m: &[f64]) -> Vec<(i32, f64, f64)> {
+    let mut freq = 2f64.powi(base_octave);
+    let mut amp = base_amplitude;
+    if normalize {
+        amp *= 0.5f64.powi(-(count - 1)) / (0.5f64.powi(-count) - 1.0);
+    }
+    let mut out = Vec::new();
+    for i in 0..count {
+        let am = amp_mod(m, i);
+        if am != 0.0 {
+            out.push((base_octave + i, freq, amp * am));
+        }
+        freq *= 2.0;
+        amp *= 0.5;
+    }
+    out
+}
+
+fn normalization_factor(target: f64, octaves: &[(i32, f64, f64)]) -> f64 {
+    let mut variance = 0.0;
+    for o in octaves {
+        let d = 0.2702247831245211 * o.2.abs();
+        variance += d * d;
+    }
+    let dev = variance.sqrt();
+    if dev == 0.0 {
+        return 0.0;
+    }
+    let input_sum_dev = dev * 2f64.sqrt();
+    target * 0.3333333333333333 / input_sum_dev
+}
+
+fn parity_normalization_factor(base_amplitude: f64, count: i32, m: &[f64]) -> f64 {
+    let (mut lo, mut hi) = (i32::MAX, i32::MIN);
+    for i in 0..count {
+        if amp_mod(m, i) != 0.0 {
+            lo = lo.min(i);
+            hi = hi.max(i);
+        }
+    }
+    let span = hi.wrapping_sub(lo);
+    base_amplitude * 0.5 * 0.3333333333333333 / (0.1 * (1.0 + 1.0 / (span + 1) as f64))
+}
+
+/// `LegacyFbmInitializer.createForLegacyNetherBiome`: layers as (noise, frequency, amplitude).
+fn legacy_fbm(r: &mut Random, first_octave: i32, amps: &[f64]) -> Vec<(Perlin, f64, f32)> {
+    let octaves = amps.len() as i32;
+    let zero = -first_octave;
+    let mut levels: Vec<Option<Perlin>> = vec![None; octaves as usize];
+    let zero_octave = Perlin::new(r);
+    if zero >= 0 && zero < octaves && amps[zero as usize] != 0.0 {
+        levels[zero as usize] = Some(zero_octave);
+    }
+    let mut i = zero - 1;
+    while i >= 0 {
+        if i < octaves && amps[i as usize] != 0.0 {
+            levels[i as usize] = Some(Perlin::new(r));
+        } else {
+            r.consume(262);
+        }
+        i -= 1;
+    }
+    let mut factor = 2f64.powi(-zero);
+    let mut value = 2f64.powi(octaves - 1) / (2f64.powi(octaves) - 1.0);
+    let mut out = Vec::new();
+    for (ix, n) in levels.into_iter().enumerate() {
+        if let Some(n) = n {
+            out.push((n, factor, (value * amps[ix]) as f32));
+        }
+        factor *= 2.0;
+        value /= 2.0;
+    }
+    out
+}
+
+/// `BlendedNoise.createFbm`.
+pub fn blended_fbm(r: &mut Random, first_octave: i32, smear_y: f64, mut value: f64) -> NoiseStack {
+    let octaves = -first_octave + 1;
+    let mut factor = 1.0;
+    value /= 2f64.powi(octaves) - 1.0;
+    let mut layers = Vec::new();
+    for _ in 0..octaves {
+        layers.push((Perlin::smeared(r, smear_y * factor), factor, value as f32));
+        factor /= 2.0;
+        value *= 2.0;
+    }
+    NoiseStack::new(layers)
+}
+
+/// `BlendedNoise.computeFbmRange`.
+pub fn blended_fbm_range(first_octave: i32, smear_y: f64, mut value: f64) -> Interval {
+    let octaves = -first_octave + 1;
+    let mut factor = 1.0;
+    value /= 2f64.powi(octaves) - 1.0;
+    let mut range = Interval::exact(0.0);
+    for _ in 0..octaves {
+        let layer = Interval::symmetric(((smear_y * factor).abs() + 2.0) as f32);
+        range = Interval::add(range, Interval::mul(layer, Interval::exact(value as f32)));
+        factor /= 2.0;
+        value *= 2.0;
+    }
+    range
+}
+
+/// `Noises.instantiate`: a registry noise seeded from the world's positional random.
+pub fn instantiate(params: &NormalNoise, random: &Positional, id: &str) -> NoiseStack {
+    params.create(&mut random.from_hash(id))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::worldgen::rand::tests::dump;
+
+    fn points() -> Vec<[i32; 3]> {
+        let mut s: i64 = 12345;
+        (0..200)
+            .map(|_| {
+                s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                let x = ((s >> 40) as i32) % 20000;
+                s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                let y = (((s as u64) >> 40) % 384) as i32 - 64;
+                s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                let z = ((s >> 40) as i32) % 20000;
+                [x, y, z]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn normal_noise_matches_vanilla() {
+        let Some(d) = dump("noise.txt") else { return };
+        let pf = Random::xoroshiro(12345).fork_positional();
+        let pts = points();
+        let vol = Volume { size_x: 3, size_y: 5, size_z: 2, min_x: -17, min_y: -64, min_z: 40, step_x: 4, step_y: 8, step_z: 4 };
+        let mut i = 0;
+        let mut checked = 0;
+        while i < d.len() {
+            let id = d[i].0.split(' ').nth(1).unwrap().to_string();
+            let path = format!("worldgen/noise/{}", id.strip_prefix("minecraft:").unwrap());
+            let params = NormalNoise::from_json(&crate::data::items::datapack_json(&path).expect(&path)).unwrap();
+            let n = instantiate(&params, &pf, &id);
+            for p in &pts {
+                let got = format!("{:x}", n.get(p[0] as f64 * 0.25, p[1] as f64 * 0.5, p[2] as f64 * 0.25).to_bits());
+                assert_eq!(got, d[i].1, "{id} point {p:?}");
+                i += 1;
+            }
+            let mut buf = vec![0f32; vol.size()];
+            n.add_to_volume(&mut buf, &vol, 0.25, 0.125, 1.0);
+            for v in buf {
+                assert_eq!(format!("{:x}", v.to_bits()), d[i].1, "{id} volume");
+                i += 1;
+            }
+            checked += 1;
+        }
+        assert!(checked > 60, "{checked} noises");
+    }
+}

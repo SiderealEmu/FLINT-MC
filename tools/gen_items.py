@@ -92,13 +92,13 @@ open(f'{OUT}/block_extra.bin', 'wb').write(ext)
 print('block_extra.bin', len(ext), 'bytes')
 
 # ---------- Data pack ----------
-# Everything except world generation, structures and tags (block and item tags are resolved above;
-# enchantment, banner pattern and instrument tags are kept as files).
-SKIP = ('worldgen/', 'structure/', 'tags/', 'datapacks/')
+# Everything except structure templates and tags (block and item tags are resolved above;
+# enchantment, banner pattern, instrument and worldgen tags are kept as files).
+SKIP = ('structure/', 'tags/', 'datapacks/')
 files = []
 for f in sorted(glob.glob(DATA + '/**/*.json', recursive=True)):
     rel = f[len(DATA) + 1:-5]
-    if rel.startswith(SKIP) and not rel.startswith(('tags/enchantment/', 'tags/banner_pattern/', 'tags/instrument/')): continue
+    if rel.startswith(SKIP) and not rel.startswith(('tags/enchantment/', 'tags/banner_pattern/', 'tags/instrument/', 'tags/worldgen/')): continue
     files.append((rel, json.dumps(json.load(open(f)), separators=(',', ':')).encode()))
 index = bytearray(struct.pack('<I', len(files)))
 body = bytearray()
