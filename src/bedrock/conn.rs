@@ -29,6 +29,70 @@ const CHUNKS_PER_BATCH: usize = 32;
 const SKIN_BYTES_PER_BATCH: usize = 512 * 1024;
 /// Eye height: Bedrock positions players by their eyes.
 const EYE: f64 = 1.62;
+
+/// World clock ids, as Mojang's server 1.26.71 sends them (hashes of the names).
+const OVERWORLD_CLOCK: u64 = 7194480507151251734;
+/// The overworld clock's time markers: id, name, time of day.
+const CLOCK_MARKERS: &[(i64, &str, i32)] = &[
+    (-4807795260250801598, "minecraft:day", 1000),
+    (6827470627776846754, "minecraft:noon", 6000),
+    (-1781951082890426794, "minecraft:sunset", 12000),
+    (4918950784056990566, "minecraft:night", 13000),
+    (-7184653752370368672, "minecraft:midnight", 18000),
+    (2625810911898139949, "minecraft:sunrise", 23000),
+];
+
+/// A game rule value in StartGame.
+#[derive(Clone, Copy)]
+enum Rule {
+    Bool(bool),
+    Int(u32),
+}
+
+/// The game rules sent in StartGame: the list and defaults of Mojang's server 1.26.71.
+/// `doDayLightCycle` is filled in from the world clock.
+const START_GAME_RULES: &[(&str, Rule)] = &[
+    ("commandBlockOutput", Rule::Bool(true)),
+    ("commandBlocksEnabled", Rule::Bool(true)),
+    ("doDayLightCycle", Rule::Bool(true)),
+    ("doEntityDrops", Rule::Bool(true)),
+    ("doFireTick", Rule::Bool(true)),
+    ("doImmediateRespawn", Rule::Bool(false)),
+    ("doInsomnia", Rule::Bool(true)),
+    ("doLimitedCrafting", Rule::Bool(false)),
+    ("doMobLoot", Rule::Bool(true)),
+    ("doMobSpawning", Rule::Bool(true)),
+    ("doTileDrops", Rule::Bool(true)),
+    ("doWeatherCycle", Rule::Bool(true)),
+    ("drowningDamage", Rule::Bool(true)),
+    ("fallDamage", Rule::Bool(true)),
+    ("fireDamage", Rule::Bool(true)),
+    ("freezeDamage", Rule::Bool(true)),
+    ("functionCommandLimit", Rule::Int(10000)),
+    ("invisibleArmor", Rule::Bool(false)),
+    ("keepInventory", Rule::Bool(false)),
+    ("locatorbar", Rule::Bool(true)),
+    ("maxCommandChainLength", Rule::Int(65535)),
+    ("mobGriefing", Rule::Bool(true)),
+    ("naturalRegeneration", Rule::Bool(true)),
+    ("playerWaypoints", Rule::Int(1)),
+    ("playersSleepingPercentage", Rule::Int(100)),
+    ("projectilesCanBreakBlocks", Rule::Bool(true)),
+    ("pvp", Rule::Bool(true)),
+    ("randomTickSpeed", Rule::Int(1)),
+    ("recipesUnlock", Rule::Bool(false)),
+    ("respawnBlocksExplode", Rule::Bool(true)),
+    ("sendCommandFeedback", Rule::Bool(true)),
+    ("showBorderEffect", Rule::Bool(true)),
+    ("showCoordinates", Rule::Bool(true)),
+    ("showDaysPlayed", Rule::Bool(false)),
+    ("showDeathMessages", Rule::Bool(true)),
+    ("showRecipeMessages", Rule::Bool(true)),
+    ("showTags", Rule::Bool(true)),
+    ("spawnRadius", Rule::Int(10)),
+    ("tntExplodes", Rule::Bool(true)),
+    ("tntExplosionDropDecay", Rule::Bool(false)),
+];
 /// The body of the VoxelShapes packet: vanilla's block collision shapes, sent before
 /// StartGame as Bedrock Dedicated Server does. Blocks whose shape is missing lose their
 /// collision in the game. Built by tools/gen_voxel_shapes.py.
@@ -571,6 +635,17 @@ impl Conn {
         Ok(())
     }
 
+    /// The overworld clock's time (SyncWorldClocks, sync state).
+    fn sync_clock(&mut self, time: i32) {
+        self.send(SYNC_WORLD_CLOCKS, |b| {
+            b.uvar(0); // sync state
+            b.uvar(1);
+            b.uvar64(OVERWORLD_CLOCK);
+            b.zz32(time);
+            b.bool(false); // not paused
+        });
+    }
+
     fn login_success(&mut self) {
         self.send(PLAY_STATUS, |b| b.i32_be(PLAY_STATUS_LOGIN_SUCCESS));
         self.send(RESOURCE_PACKS_INFO, |b| {
@@ -579,7 +654,7 @@ impl Conn {
             b.bool(false); // scripts
             b.bool(false); // force disable vibrant visuals
             b.bytes(&[0; 16]); // world template uuid
-            b.str(""); // world template version
+            b.str("0.0.0"); // world template version (as Mojang's server writes "none")
             b.uvar(0); // texture packs (VarUInt32 count since the Cereal format)
         });
         self.stage = Stage::Packs;
@@ -625,7 +700,7 @@ impl Conn {
                         self.send(RESOURCE_PACK_STACK, |b| {
                             b.bool(false);
                             b.uvar(0); // packs
-                            b.str(super::VERSION_NAME);
+                            b.str("*"); // base game version: any, as Mojang's server sends
                             b.u32_le(0); // experiments
                             b.bool(false);
                             b.u8(0); // editor pack types
@@ -799,6 +874,10 @@ impl Conn {
 
         let (id, gm, p) = (self.id, game_type(self.gamemode), self.pos);
         let motd = self.cfg.motd.clone();
+        // The game reads the time of day from world clocks (Mojang's server 1.26.71 sends no
+        // SetTime at all). In its order: the overworld clock's time before StartGame, the
+        // clock with its time markers after.
+        self.sync_clock(day_time);
         self.send(JIGSAW_STRUCTURE_DATA, |b| {
             // {"processors":[], "template_pools":[], "jigsaws":[], "structure_sets":[]} as network NBT
             b.u8(10);
@@ -815,6 +894,14 @@ impl Conn {
         let flat = self.dim == Dim::Overworld && self.world.is_flat();
         let dim = self.dim.bedrock_id();
         let hardcore = self.cfg.hardcore;
+        let difficulty = if hardcore { 3 } else { self.cfg.difficulty_id() as i32 };
+        // The world spawn (where compasses point); outside the overworld the player's own spot.
+        let ws = if self.dim == Dim::Overworld {
+            let (x, y, z) = self.world.spawn();
+            [x.floor() as i32, y.floor() as i32, z.floor() as i32]
+        } else {
+            [p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32]
+        };
         self.send(START_GAME, |b| {
             b.zz64(id as i64);
             b.uvar64(id as u64);
@@ -824,13 +911,13 @@ impl Conn {
             b.f32_le(p.yaw);
             b.i64_le(0); // seed
             b.i16_le(0); // spawn biome type
-            b.str("plains");
+            b.str("minecraft:plains");
             b.zz32(dim);
             b.zz32(if flat { 2 } else { 1 }); // generator: flat or infinite
             b.zz32(gm);
             b.bool(hardcore);
-            b.zz32(1); // difficulty easy
-            b.block_pos(p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32);
+            b.zz32(difficulty);
+            b.block_pos(ws[0], ws[1], ws[2]);
             b.bool(true); // achievements disabled
             b.zz32(0); // editor world type
             b.bool(false);
@@ -849,16 +936,28 @@ impl Conn {
             b.zz32(4); // platform broadcast: public
             b.bool(true); // commands enabled
             b.bool(false); // texture packs required
-            // game rules
-            b.uvar(2);
-            b.str("dodaylightcycle");
-            b.bool(false);
-            b.uvar(1);
-            b.bool(day_cycle);
-            b.str("showcoordinates");
-            b.bool(false);
-            b.uvar(1);
-            b.bool(true);
+            // Game rules: every rule Mojang's server lists, so the client never falls back
+            // on a default of its own. Recipes are not locked behind discovery here
+            // (Flint sends no UnlockedRecipes), and coordinates show as on Java's F3 screen.
+            b.uvar(START_GAME_RULES.len() as u32);
+            for &(name, value) in START_GAME_RULES {
+                b.str(name);
+                b.bool(false); // players cannot change it from the pause screen
+                match (name, value) {
+                    ("doDayLightCycle", _) => {
+                        b.uvar(1);
+                        b.bool(day_cycle);
+                    }
+                    (_, Rule::Bool(v)) => {
+                        b.uvar(1);
+                        b.bool(v);
+                    }
+                    (_, Rule::Int(v)) => {
+                        b.uvar(2);
+                        b.u32_le(v);
+                    }
+                }
+            }
             b.u32_le(0); // experiments
             b.bool(false);
             b.bool(false); // bonus chest
@@ -881,7 +980,7 @@ impl Conn {
             b.bool(false); // anonymous block drops in editor
             b.str("flint"); // level id
             b.str(&motd); // world name
-            b.str(""); // template content identity
+            b.str("00000000-0000-0000-0000-000000000000"); // template content identity: none
             b.bool(false); // trial
             b.zz32(40); // rewind history
             b.bool(true); // server authoritative block breaking
@@ -913,6 +1012,24 @@ impl Conn {
         self.send_raw_batch(reg);
         let bio = self.shared.biomes.clone();
         self.send_raw_batch(bio);
+        self.send(SYNC_WORLD_CLOCKS, |b| {
+            b.uvar(1); // initialise the registry
+            b.uvar(1);
+            b.uvar64(OVERWORLD_CLOCK);
+            b.str("minecraft:overworld");
+            b.zz32(day_time);
+            b.bool(false); // not paused
+            b.uvar(CLOCK_MARKERS.len() as u32);
+            for &(id, name, time) in CLOCK_MARKERS {
+                b.uvar64(id as u64);
+                b.str(name);
+                b.zz32(time);
+                b.bool(true); // a period follows
+                b.i32_le(24000);
+            }
+        });
+        self.send(SET_DIFFICULTY, |b| b.uvar(difficulty as u32));
+        self.send(SET_COMMANDS_ENABLED, |b| b.bool(true));
         self.own_setup();
 
         // Player list: this player first, then everyone already online.
@@ -1786,6 +1903,7 @@ impl Conn {
                     }
                     let time = crate::game::time::bedrock_time(c.total);
                     self.send(SET_TIME, |b| b.zz32(time));
+                    self.sync_clock(time);
                 }
             }
             Event::Weather(w) => {
@@ -1977,8 +2095,6 @@ fn put_player_metadata(b: &mut Vec<u8>, name: &str, look: &crate::game::effect::
     b.uvar(9);
     meta(b, META_FLAGS, META_T_I64);
     b.zz64(survival::body_flags(look, false, false, MAX_AIR));
-    meta(b, META_VISIBLE_EFFECTS, META_T_I64);
-    b.zz64(look.bedrock);
     meta(b, KEY_NAME, META_T_STRING);
     b.str(name);
     meta(b, KEY_AIR, META_T_I16);
@@ -1991,8 +2107,11 @@ fn put_player_metadata(b: &mut Vec<u8>, name: &str, look: &crate::game::effect::
     b.f32_le(0.6);
     meta(b, KEY_HEIGHT, META_T_F32);
     b.f32_le(1.8);
+    // Players' names always show (Mojang's server sends 1); keys go in rising order.
     meta(b, KEY_ALWAYS_SHOW_NAME, META_T_BYTE);
-    b.u8(0);
+    b.u8(1);
+    meta(b, META_VISIBLE_EFFECTS, META_T_I64);
+    b.zz64(look.bedrock);
 }
 
 /// Degrees to the 1/256-turn byte used by MoveActorAbsolute.

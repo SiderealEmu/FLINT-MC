@@ -1279,14 +1279,24 @@ impl Sim {
         let floating = p.effect(super::effect::SLOW_FALLING).is_some() || p.effect(super::effect::LEVITATION).is_some();
         if in_water || climbable || floating || dy.abs() > 64.0 {
             p.fall_distance = 0.0;
-        } else if pos.on_ground {
+            return;
+        }
+        // `Entity.updateFallDistanceAndCheckFallDamage`: the drop of this move counts first,
+        // also on the move that lands (it can be over a block at the end of a long fall).
+        if dy < 0.0 {
+            p.fall_distance -= dy;
+        }
+        if pos.on_ground {
             let fell = std::mem::take(&mut p.fall_distance);
             if fell > 0.0 {
                 let below = world.get_block(pos.x.floor() as i32, (pos.y - 0.2).floor() as i32, pos.z.floor() as i32);
-                let mult = match block_extra(registry().block_index(below)).class {
+                /// The attribute id of `fall_damage_multiplier`.
+                const FALL_DAMAGE_MULTIPLIER: u8 = 14;
+                let class = block_extra(registry().block_index(below)).class;
+                let bed = matches!(class, "BedBlock" | "StrawBedBlock");
+                let mult = match class {
                     "SlimeBlock" => 0.0,
                     "HayBlock" | "HoneyBlock" => 0.2,
-                    "BedBlock" | "StrawBedBlock" => 0.5,
                     "PowderSnowBlock" => 0.0,
                     _ => 1.0,
                 };
@@ -1303,8 +1313,11 @@ impl Sim {
                     }
                     None => fell,
                 };
+                // `LivingEntity.calculateFallDamage`: rounded down, with the fall damage
+                // multiplier attribute. A bed halves the distance, not the damage.
                 let safe = p.attr(super::attribute::SAFE_FALL_DISTANCE);
-                let dmg = ((fell - safe) * mult).ceil();
+                let (power, mult) = if bed { (fell * 0.5, 1.0) } else { (fell, mult) };
+                let dmg = ((power + 1.0e-6 - safe) * mult * p.attr(FALL_DAMAGE_MULTIPLIER)).floor();
                 if dmg > 0.0 {
                     p.impulse_y = None;
                     p.impulse_grace = 0;
@@ -1318,8 +1331,6 @@ impl Sim {
                     self.turtle_egg_trample(under, 3);
                 }
             }
-        } else if dy < 0.0 {
-            p.fall_distance -= dy;
         }
     }
 
