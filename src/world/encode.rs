@@ -5,7 +5,7 @@
 //! and shared by every player; sending a chunk is then a handful of header bytes plus a
 //! memcpy (see `net::deflate`).
 
-use super::chunk::{Chunk, HM_MOTION_BLOCKING, HM_MOTION_BLOCKING_NO_LEAVES, HM_WORLD_SURFACE, LIGHT_SECTIONS, Light};
+use super::chunk::{Chunk, HM_MOTION_BLOCKING, HM_MOTION_BLOCKING_NO_LEAVES, HM_WORLD_SURFACE, Light};
 use crate::data;
 use crate::data::blocks::registry;
 use crate::data::generated as ids;
@@ -104,7 +104,7 @@ fn write_java_biomes(out: &mut Vec<u8>, s: &super::chunk::Section) {
 /// Every section's biomes, as Java's chunks_biomes packet carries a chunk.
 pub fn java_biomes(c: &Chunk) -> Vec<u8> {
     let mut out = Vec::with_capacity(512);
-    for s in &c.sections {
+    for s in &c.sections[c.dim.section_range()] {
         write_java_biomes(&mut out, s);
     }
     out
@@ -117,11 +117,12 @@ pub fn java_tail(c: &Chunk) -> Vec<u8> {
     for (ty, k) in [(5, HM_MOTION_BLOCKING_NO_LEAVES), (1, HM_WORLD_SURFACE), (4, HM_MOTION_BLOCKING)] {
         out.var(ty);
         out.var(37);
-        pack_longs(&mut out, c.heightmaps[k].iter().map(|&h| h as u64), 9, 256);
+        let off = c.dim.heightmap_offset();
+        pack_longs(&mut out, c.heightmaps[k].iter().map(|&h| h.saturating_sub(off) as u64), 9, 256);
     }
-    // Sections.
+    // Sections (the dimension's range).
     let mut sections = Vec::with_capacity(2048);
-    for s in &c.sections {
+    for s in &c.sections[c.dim.section_range()] {
         sections.i16_be(s.non_air as i16);
         sections.i16_be(s.fluids as i16);
         let (pal, idx) = s.blocks.compact();
@@ -158,23 +159,25 @@ pub fn java_tail(c: &Chunk) -> Vec<u8> {
         nbt::write_network(&Tag::Compound(tag), &mut out);
     }
 
-    // Light. Sky light for every section up to one above the highest block (the client
-    // assumes full sky beyond that); block light as data where non-zero, otherwise
-    // flagged empty.
+    // Light, over the dimension's light sections (bit 0 = one section below its floor).
+    // Sky light for every section up to one above the highest block (the client assumes
+    // full sky beyond that), none where the dimension has no sky; block light as data
+    // where non-zero, otherwise flagged empty.
+    let lr = c.dim.light_range();
+    let sky = c.dim.has_skylight();
     let top = c.highest_non_empty_section().map(|s| s as i32).unwrap_or(-1);
-    let last = (top + 2).min(LIGHT_SECTIONS as i32 - 1) as usize;
+    let last = (top + 2).min(lr.end as i32 - 1);
     let (mut sky_mask, mut block_mask, mut empty_block) = (0u64, 0u64, 0u64);
-    for li in 0..=last {
-        sky_mask |= 1 << li;
-        if matches!(c.block_light[li], Light::Uniform(0)) {
-            empty_block |= 1 << li;
-        } else {
-            block_mask |= 1 << li;
+    for li in lr.clone() {
+        let bit = 1u64 << (li - lr.start);
+        let below_top = li as i32 <= last;
+        if below_top && sky {
+            sky_mask |= bit;
         }
-    }
-    for li in last + 1..LIGHT_SECTIONS {
         if !matches!(c.block_light[li], Light::Uniform(0)) {
-            block_mask |= 1 << li;
+            block_mask |= bit;
+        } else if below_top {
+            empty_block |= bit;
         }
     }
     write_bitset(&mut out, sky_mask);
@@ -182,13 +185,15 @@ pub fn java_tail(c: &Chunk) -> Vec<u8> {
     write_bitset(&mut out, 0); // empty sky light mask
     write_bitset(&mut out, empty_block);
     out.var(sky_mask.count_ones() as i32);
-    for li in 0..=last {
-        out.var(2048);
-        out.bytes(&c.sky[li].to_bytes());
+    for li in lr.clone() {
+        if sky_mask & (1 << (li - lr.start)) != 0 {
+            out.var(2048);
+            out.bytes(&c.sky[li].to_bytes());
+        }
     }
     out.var(block_mask.count_ones() as i32);
-    for li in 0..LIGHT_SECTIONS {
-        if block_mask & (1 << li) != 0 {
+    for li in lr.clone() {
+        if block_mask & (1 << (li - lr.start)) != 0 {
             out.var(2048);
             out.bytes(&c.block_light[li].to_bytes());
         }
@@ -413,9 +418,12 @@ pub fn bedrock_tail(c: &Chunk, pos: super::ChunkPos) -> (u32, Vec<u8>) {
     let j2b = data::java_to_bedrock();
     let r = registry();
     let water = j2b[ids::WATER as usize] as i32;
-    let count = c.highest_non_empty_section().map(|s| s as u32 + 1).unwrap_or(0);
+    // Sub-chunks from the dimension's floor (Bedrock's Nether stops at 128).
+    let (first, bedrock_sections) = (c.dim.first_section(), c.dim.bedrock_sections());
+    let count = c.highest_non_empty_section().map(|s| (s as i32 + 1 - first as i32).clamp(0, bedrock_sections as i32) as u32).unwrap_or(0);
+    let top_y = c.dim.min_y() + bedrock_sections as i32 * 16;
     let mut out = Vec::with_capacity(2048);
-    for si in 0..count as usize {
+    for si in first..first + count as usize {
         let s = &c.sections[si];
         let (pal, idx) = s.blocks.compact();
         let logged: Vec<bool> = pal.iter().map(|&j| r.prop(j, "waterlogged") == Some("true")).collect();
@@ -430,9 +438,9 @@ pub fn bedrock_tail(c: &Chunk, pos: super::ChunkPos) -> (u32, Vec<u8>) {
             bedrock_storage(&mut out, &[ids::BEDROCK_STATE_AIR as i32, water], |x, y, z| logged[at(x, y, z)] as u32);
         }
     }
-    // 24 biome storages, per block; repeated storages are sent as "same as previous".
+    // A biome storage per sub-chunk, per block; repeated storages are sent as "same as previous".
     let mut prev: Option<(Vec<u16>, Option<Vec<u16>>)> = None;
-    for s in &c.sections {
+    for s in &c.sections[first..first + bedrock_sections] {
         let cur = s.biomes.compact();
         if prev.as_ref() == Some(&cur) {
             out.u8(0xff);
@@ -449,6 +457,9 @@ pub fn bedrock_tail(c: &Chunk, pos: super::ChunkPos) -> (u32, Vec<u8>) {
         let (lx, lz, ly) = ((key & 15) as i32, ((key >> 4) & 15) as i32, (key >> 8) as i32);
         let state = c.get(lx, ly, lz);
         let (x, y, z) = (pos.x * 16 + lx, ly + super::MIN_Y, pos.z * 16 + lz);
+        if y >= top_y {
+            continue;
+        }
         if let Some(a) = bedrock_block_actor(x, y, z, state, Some(be)) {
             if a.get("pairx").is_some() || matches!(a.str("id"), Some("Banner" | "Beacon" | "Crafter")) || a.get("Item1").is_some() || a.get("Item2").is_some() || a.get("Item3").is_some() || a.get("Item4").is_some() {
                 crate::nbt::write_bedrock_network(&a, &mut out);
@@ -457,7 +468,7 @@ pub fn bedrock_tail(c: &Chunk, pos: super::ChunkPos) -> (u32, Vec<u8>) {
     }
     // Extended pistons: Bedrock draws the arm from a PistonArm block actor, which Java
     // pistons do not have, so one is made for each.
-    for (si, sec) in c.sections.iter().enumerate() {
+    for (si, sec) in c.sections.iter().enumerate().take(first + bedrock_sections).skip(first) {
         let has = |st: u16| is_extended_piston(st);
         let any = match &sec.blocks {
             super::chunk::Blocks::Single(st) => has(*st),
