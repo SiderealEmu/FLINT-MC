@@ -77,6 +77,8 @@ pub const PACKET_VIOLATION_WARNING: u32 = 156;
 pub const ITEM_STACK_RESPONSE: u32 = 148;
 pub const PLAYER_ENCHANT_OPTIONS: u32 = 146;
 pub const DEATH_INFO: u32 = 189;
+pub const UPDATE_ABILITIES: u32 = 187;
+pub const UPDATE_ADVENTURE_SETTINGS: u32 = 188;
 pub const ITEM_REGISTRY: u32 = 162;
 pub const REQUEST_NETWORK_SETTINGS: u32 = 193;
 // Bedrock has no packet ids 200-299: the numbering jumps from 199 to 300.
@@ -228,6 +230,28 @@ pub trait BedrockPut: Put {
 }
 impl BedrockPut for Vec<u8> {}
 
+/// Ability bits (UpdateAbilities, AddPlayer): build, mine, doors and switches, open
+/// containers, attack players and attack mobs, which every survival player has.
+pub const ABILITY_SURVIVAL: u32 = 0x3f;
+const ABILITY_BUILD_MINE: u32 = 0x03;
+const ABILITY_INVULNERABLE: u32 = 1 << 8;
+const ABILITY_FLYING: u32 = 1 << 9;
+const ABILITY_MAY_FLY: u32 = 1 << 10;
+const ABILITY_INSTABUILD: u32 = 1 << 11;
+const ABILITY_NO_CLIP: u32 = 1 << 17;
+/// Every ability there is (up to vertical fly speed): a base layer sets them all, as BDS's does.
+pub const ABILITY_ALL: u32 = (1 << 20) - 1;
+
+/// The abilities of a Java game mode.
+pub fn ability_values(java: u8) -> u32 {
+    match java {
+        1 => ABILITY_SURVIVAL | ABILITY_INVULNERABLE | ABILITY_MAY_FLY | ABILITY_INSTABUILD,
+        2 => ABILITY_SURVIVAL & !ABILITY_BUILD_MINE,
+        3 => ABILITY_INVULNERABLE | ABILITY_FLYING | ABILITY_MAY_FLY | ABILITY_NO_CLIP,
+        _ => ABILITY_SURVIVAL,
+    }
+}
+
 /// Java game mode id to Bedrock game type.
 pub fn game_type(java: u8) -> i32 {
     match java {
@@ -235,6 +259,24 @@ pub fn game_type(java: u8) -> i32 {
         2 => 2,
         3 => 6,
         _ => 0,
+    }
+}
+
+#[cfg(test)]
+mod ability_tests {
+    use super::*;
+
+    /// What BDS gives a survival player (values 63 in a layer that sets every ability), and
+    /// creative's flight and instant breaking on top.
+    #[test]
+    fn game_mode_abilities() {
+        assert_eq!(ability_values(0), 63);
+        assert_eq!(ABILITY_ALL, 1_048_575);
+        let creative = ability_values(1);
+        assert_eq!(creative & 63, 63);
+        assert!(creative & ABILITY_MAY_FLY != 0 && creative & ABILITY_INSTABUILD != 0);
+        assert_eq!(ability_values(2) & ABILITY_BUILD_MINE, 0, "adventure players neither build nor mine");
+        assert!(ability_values(3) & ABILITY_NO_CLIP != 0);
     }
 }
 

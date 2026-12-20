@@ -908,6 +908,7 @@ impl Conn {
         self.send_raw_batch(reg);
         let bio = self.shared.biomes.clone();
         self.send_raw_batch(bio);
+        self.own_setup();
 
         // Player list: this player first, then everyone already online.
         let me = PlayerSnapshot {
@@ -998,8 +999,8 @@ impl Conn {
             b.u8(0); // command permissions: normal
             b.uvar(1);
             b.u16_le(1); // base layer
-            b.u32_le((1 << 19) - 1); // every ability is set by this layer
-            b.u32_le(0x3f); // build, mine, doors, containers, attack players, attack mobs
+            b.u32_le(ABILITY_ALL); // every ability is set by this layer
+            b.u32_le(ABILITY_SURVIVAL);
             b.f32_le(0.05);
             b.f32_le(1.0);
             b.f32_le(0.1);
@@ -1416,6 +1417,7 @@ impl Conn {
                 b.uvar64(id as u64);
             });
         }
+        self.own_data();
         self.teleport(p);
         self.update_chunks();
         if self.stage == Stage::Playing {
