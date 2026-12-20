@@ -7,6 +7,7 @@ use crate::data::{self, generated as ids};
 use crate::game::{DamageKind, Dig, Edition, EntityKind, EntitySnapshot, Event, EventRx, GameHandle, PlayerSnapshot, Pos, ToGame, inventory};
 use crate::net::buf::{Put, Reader};
 use crate::world::ChunkPos;
+use crate::world::dim::Dim;
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::net::SocketAddr;
@@ -316,7 +317,9 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
         max_view: cfg.view_distance,
         center: ChunkPos::of_block(join.spawn.x.floor() as i32, join.spawn.z.floor() as i32),
         loaded: HashSet::new(),
-        chunks_rx: game.world.chunks_ready(),
+        chunks_rx: join.world.chunks_ready(),
+        dim: join.dim,
+        world: join.world.clone(),
         entities: HashMap::new(),
         mobs: HashSet::new(),
         sneaking: false,
@@ -331,6 +334,18 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
     let result = p.run(rx, join.others, join.entities, join.time, join.weather).await;
     game.send(ToGame::Leave { id });
     result
+}
+
+/// A dimension's `minecraft:dimension_type` registry id (the order the client received in
+/// configuration).
+pub(super) fn dimension_type_id(d: Dim) -> i32 {
+    use std::sync::OnceLock;
+    static IDS: OnceLock<[i32; 3]> = OnceLock::new();
+    let ids = IDS.get_or_init(|| {
+        let reg = data::java_registry("minecraft:dimension_type");
+        Dim::ALL.map(|d| reg.iter().position(|x| x.strip_prefix("minecraft:").unwrap_or(x) == d.key().strip_prefix("minecraft:").unwrap_or(d.key())).unwrap_or(0) as i32)
+    });
+    ids[d.index()]
 }
 
 /// Damage type registry ids (the order the client received in configuration).
@@ -351,6 +366,7 @@ mod ser {
     pub const FLOAT: i32 = 3;
     pub const ITEM_STACK: i32 = 7;
     pub const BOOLEAN: i32 = 8;
+    pub const BLOCK_STATE: i32 = 14;
     pub const PARTICLES: i32 = 17;
 }
 
@@ -370,6 +386,9 @@ struct Play {
     loaded: HashSet<ChunkPos>,
     /// Generated chunks as they become ready (None in superflat worlds).
     chunks_rx: Option<tokio::sync::broadcast::Receiver<ChunkPos>>,
+    /// The dimension the player is in, and its world.
+    dim: Dim,
+    world: Arc<crate::world::World>,
     /// Entities this client knows about: entity id -> uuid.
     entities: HashMap<i32, Uuid>,
     /// Mobs this client was shown.
@@ -457,15 +476,75 @@ impl Play {
     }
 
     fn spawn_info(&self, b: &mut Vec<u8>) {
-        b.var(0); // dimension type: overworld
-        b.str("minecraft:overworld");
+        b.var(dimension_type_id(self.dim));
+        b.str(self.dim.key());
         b.var(self.gamemode as i32);
         b.var(0); // previous game mode: none
-        let flat = self.game.world.is_flat();
+        let flat = self.dim == Dim::Overworld && self.world.is_flat();
         b.bool(flat);
         b.bool(false); // death location
         b.var(0); // portal cooldown
-        b.var(if flat { -63 } else { 63 }); // sea level
+        // The noise settings' sea level.
+        b.var(match self.dim {
+            Dim::Overworld if flat => -63,
+            Dim::Overworld => 63,
+            Dim::Nether => 32,
+            Dim::End => 0,
+        });
+    }
+
+    /// Go to another dimension (vanilla `ServerPlayer.teleport` to another level): the
+    /// client drops its chunks and entities and loads the new dimension.
+    fn change_dimension(&mut self, c: &crate::game::DimChange) {
+        self.dim = c.dim;
+        self.world = c.world.clone();
+        self.chunks_rx = c.world.chunks_ready();
+        self.loaded.clear();
+        self.entities.clear();
+        self.mobs.clear();
+        self.screen = None;
+        self.pos = c.pos;
+        self.gamemode = c.gamemode;
+        if c.respawn {
+            self.dead = false;
+        }
+        let mut info = Vec::new();
+        self.spawn_info(&mut info);
+        // Travel keeps the player's attributes and data; a respawn starts over.
+        let keep: u8 = if c.respawn { 0 } else { 3 };
+        self.c.send(cb::RESPAWN, |b| {
+            b.extend_from_slice(&info);
+            b.u8(keep);
+        });
+        let difficulty = self.difficulty;
+        self.c.send(cb::CHANGE_DIFFICULTY, |b| {
+            b.u8(difficulty);
+            b.bool(true);
+        });
+        self.abilities();
+        // Vanilla PlayerList.sendLevelInfo.
+        self.send_time(&c.time);
+        if let Some((rain, thunder)) = c.weather {
+            self.game_event(1, 0.0); // START_RAINING
+            self.game_event(7, rain);
+            self.game_event(8, thunder);
+        }
+        self.game_event(13, 0.0); // level chunks load start
+        let (sx, sy, sz) = self.game.world.spawn();
+        self.c.send(cb::SET_DEFAULT_SPAWN_POSITION, |b| {
+            b.str("minecraft:overworld");
+            b.block_pos(sx.floor() as i32, sy.floor() as i32, sz.floor() as i32);
+            b.f32_be(0.0);
+            b.f32_be(0.0);
+        });
+        self.update_chunks(true);
+        self.teleport();
+        for o in &c.others {
+            self.spawn_player(o);
+        }
+        for e in &c.entities {
+            self.spawn_entity(e);
+        }
     }
 
     fn game_event(&mut self, event: u8, value: f32) {
@@ -517,8 +596,11 @@ impl Play {
         self.c.send(cb::LOGIN, |b| {
             b.i32_be(id);
             b.bool(false); // hardcore
-            b.var(1);
-            b.str("minecraft:overworld");
+            // Every dimension the server has.
+            b.var(Dim::ALL.len() as i32);
+            for d in Dim::ALL {
+                b.str(d.key());
+            }
             b.var(1000); // max players (display only)
             b.var(view as i32);
             b.var(view as i32); // simulation distance
@@ -539,10 +621,12 @@ impl Play {
         let r = crate::game::recipe::recipes();
         self.c.send(cb::UPDATE_RECIPES, |b| b.bytes(&r.update_recipes));
         // Tab list: ourselves and everyone already online.
-        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, properties: self.properties.clone(), bedrock: None, equipment: Arc::new(Default::default()), look: Default::default() };
+        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, properties: self.properties.clone(), bedrock: None, equipment: Arc::new(Default::default()), look: Default::default(), dim: self.dim };
         self.player_info_add(std::iter::once(&me).chain(others.iter()));
         for o in others {
-            self.spawn_player(o);
+            if o.dim == self.dim {
+                self.spawn_player(o);
+            }
         }
         for e in entities {
             self.spawn_entity(e);
@@ -678,6 +762,7 @@ impl Play {
             EntityKind::Item(_) => data::items::entity_type("item"),
             EntityKind::Xp(_) => data::items::entity_type("experience_orb"),
             EntityKind::FallingBlock(_) => data::items::entity_type("falling_block"),
+            EntityKind::Tnt { .. } => data::items::entity_type("tnt"),
         };
         // A falling block's spawn data is the block state it shows.
         let spawn_data = if let EntityKind::FallingBlock(s) = e.kind { s as i32 } else { 0 };
@@ -714,6 +799,14 @@ impl Play {
                     b.var(*v as i32);
                 }
                 EntityKind::FallingBlock(_) => {}
+                EntityKind::Tnt { fuse, state } => {
+                    // Data 8 is the fuse, 9 the block it shows (`PrimedTnt`).
+                    b.var(ser::INT);
+                    b.var(*fuse);
+                    b.u8(9);
+                    b.var(ser::BLOCK_STATE);
+                    b.var(*state as i32);
+                }
             }
             b.u8(0xff);
         });
@@ -763,7 +856,7 @@ impl Play {
 
     /// Send the chunks of `list` that are ready (the rest follow as they are generated).
     fn send_chunks(&mut self, list: &[ChunkPos]) {
-        let world = self.game.world.clone();
+        let world = self.world.clone();
         let ready: Vec<_> = list.iter().filter_map(|p| world.java_chunk_ready(*p).map(|e| (*p, e))).collect();
         if ready.is_empty() {
             return;
@@ -1059,8 +1152,25 @@ impl Play {
         match ev {
             Event::PlayerJoined(p) => {
                 self.player_info_add(std::iter::once(p));
-                self.spawn_player(p);
+                if p.dim == self.dim {
+                    self.spawn_player(p);
+                }
             }
+            // Someone else went to another dimension: gone from here, or arrived here.
+            Event::PlayerDimension(p) => {
+                if p.id != self.id {
+                    if self.entities.remove(&p.id).is_some() {
+                        self.c.send(cb::REMOVE_ENTITIES, |b| {
+                            b.var(1);
+                            b.var(p.id);
+                        });
+                    }
+                    if p.dim == self.dim {
+                        self.spawn_player(p);
+                    }
+                }
+            }
+            Event::ChangeDimension(c) => self.change_dimension(c),
             Event::PlayerLeft { id, uuid } => {
                 if self.entities.remove(id).is_some() {
                     self.c.send(cb::REMOVE_ENTITIES, |b| {
@@ -1305,7 +1415,9 @@ impl Play {
                             b.var(p.id);
                         });
                     }
-                    self.spawn_player(p);
+                    if p.dim == self.dim {
+                        self.spawn_player(p);
+                    }
                 }
             }
             Event::RecipeBook { settings, recipes } => {
@@ -1614,6 +1726,41 @@ impl Play {
                 });
                 self.update_chunks(true);
                 self.teleport();
+            }
+            Event::Explosion { center, radius, blocks, small } => {
+                // Vanilla ServerLevel.explode: ClientboundExplodePacket with the default TNT
+                // particles, the generic explosion sound and Level's block particle list.
+                let (center, radius, blocks) = (*center, *radius, *blocks);
+                let particle = |n: &str| crate::game::particle::by_name(n).unwrap_or(0) as i32;
+                let big = particle(if *small { "minecraft:explosion" } else { "minecraft:explosion_emitter" });
+                let (poof, smoke) = (particle("minecraft:poof"), particle("minecraft:smoke"));
+                self.c.send(cb::EXPLODE, |b| {
+                    b.f64_be(center[0]);
+                    b.f64_be(center[1]);
+                    b.f64_be(center[2]);
+                    b.f32_be(radius);
+                    b.i32_be(blocks);
+                    b.bool(true);
+                    b.var(big);
+                    b.bool(true);
+                    b.var(0); // direct sound event
+                    b.str("minecraft:entity.generic.explode");
+                    b.bool(false);
+                    b.var(2);
+                    for (p, scaling) in [(poof, 0.5f32), (smoke, 1.0)] {
+                        b.var(p);
+                        b.f32_be(scaling);
+                        b.f32_be(1.0); // speed
+                        b.var(1); // weight
+                    }
+                });
+            }
+            Event::Impulse(v) => {
+                let (id, v) = (self.id, *v);
+                self.c.send(cb::ADD_ENTITY_MOTION, |b| {
+                    b.var(id);
+                    b.lp_vec3(v);
+                });
             }
             Event::Velocity(v) => {
                 let (id, v) = (self.id, *v);

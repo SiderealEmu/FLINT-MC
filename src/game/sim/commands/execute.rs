@@ -34,6 +34,8 @@ impl Sim {
     /// Apply one non-final stage to a source: an alias passes it through; an `execute` part
     /// turns it into zero or more sources.
     pub(super) fn modify(&mut self, tree: &Tree, st: &Stage, src: Source) -> CResult<Vec<Source>> {
+        // Conditions and selectors look at the source's dimension.
+        self.enter(src.dim);
         match st.command(tree) {
             "execute" => {}
             // `return run ...`: the rest of the chain hands its result to the function.
@@ -111,11 +113,9 @@ impl Sim {
                 Ok(vec![Source { eyes, ..src }])
             }
             "in" => {
-                let dim = a.str("dimension").unwrap_or("minecraft:overworld");
-                if dim != "minecraft:overworld" {
-                    return Err(CmdError::tr("argument.dimension.invalid", vec![t(dim)]));
-                }
-                Ok(vec![src])
+                let name = a.str("dimension").unwrap_or("minecraft:overworld");
+                let Some(dim) = crate::world::dim::Dim::from_key(name) else { return Err(CmdError::tr("argument.dimension.invalid", vec![t(name)])) };
+                Ok(vec![Source { dim, ..src }])
             }
             "on" => {
                 // Entity relations (vehicle, passengers, owner, leasher, target, attacker,
@@ -206,7 +206,7 @@ impl Sim {
                 let pos = self.arg_block_pos(a, "pos", src)?;
                 Ok(self.world.is_loaded(ChunkPos::of_block(pos[0], pos[2])) as i32)
             }
-            "dimension" => Ok((a.str("dimension") == Some("minecraft:overworld")) as i32),
+            "dimension" => Ok((a.str("dimension").and_then(crate::world::dim::Dim::from_key) == Some(src.dim)) as i32),
             "biome" => {
                 let pos = self.arg_loaded_pos(a, "pos", src)?;
                 let biome = self.biome_name_at(pos);

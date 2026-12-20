@@ -143,6 +143,8 @@ pub(super) const MAX_AIR: i32 = 300;
 /// Actor data key: how strongly the powder snow overlay shows (0..1).
 const KEY_FREEZING_EFFECT_STRENGTH: u32 = 120;
 const KEY_AIR: u32 = 7;
+/// Geyser's TNT offset: Bedrock draws primed TNT from 0.49 above its position.
+const TNT_OFFSET: f64 = 0.49;
 
 /// The flags of a player body: visible effects, burning, using an item, and whether it holds
 /// its breath (the client shows the bubble bar while the flag is off).
@@ -1144,6 +1146,47 @@ impl Conn {
         });
     }
 
+    /// Vanilla's explosion packet as Geyser translates it: the block explosion level event
+    /// (BDS sends it), the explosion particle and the explode sound.
+    pub(super) fn explosion(&mut self, center: [f64; 3], small: bool) {
+        if !self.loaded.contains(&ChunkPos::of_block(center[0].floor() as i32, center[2].floor() as i32)) {
+            return;
+        }
+        let mut tag = crate::nbt::Compound::new();
+        tag.insert("originX", crate::nbt::Tag::Float(center[0] as f32));
+        tag.insert("originY", crate::nbt::Tag::Float(center[1] as f32));
+        tag.insert("originZ", crate::nbt::Tag::Float(center[2] as f32));
+        let mut nbt = Vec::new();
+        crate::nbt::write_bedrock_network(&tag, &mut nbt);
+        // The event data is the compound's tags without the root's type and name.
+        let body = nbt[2..].to_vec();
+        self.send(LEVEL_EVENT_GENERIC, |b| {
+            b.zz32(LEVEL_EVENT_PARTICLE_BLOCK_EXPLOSION);
+            b.bytes(&body);
+        });
+        let ty = crate::game::particle::by_name(if small { "minecraft:explosion" } else { "minecraft:explosion_emitter" }).unwrap_or(0);
+        let particle = crate::game::particle::bedrock_name(ty);
+        if !particle.is_empty() {
+            self.send(SPAWN_PARTICLE_EFFECT, |b| {
+                b.u8(0);
+                b.zz64(-1);
+                b.vec3(center[0] as f32, center[1] as f32, center[2] as f32);
+                b.str(particle);
+                b.bool(false);
+            });
+        }
+        self.send(LEVEL_SOUND_EVENT, |b| {
+            b.str("explode");
+            b.vec3(center[0] as f32, center[1] as f32, center[2] as f32);
+            b.zz32(-1);
+            b.str(":");
+            b.bool(false); // baby
+            b.bool(false); // relative volume
+            b.i64_le(-1);
+            b.bool(false); // no separate firing position
+        });
+    }
+
     pub(super) fn game_mode_event(&mut self, gm: u8) {
         self.gamemode = gm;
         self.send(SET_PLAYER_GAME_TYPE, |b| b.zz32(game_type(gm)));
@@ -1195,6 +1238,30 @@ impl Conn {
                     b.bool(false); // not riding a block
                 });
             }
+            EntityKind::Tnt { fuse, .. } => {
+                let fuse = *fuse;
+                self.tnt.insert(e.id);
+                self.send(ADD_ACTOR, |b| {
+                    b.zz64(e.id as i64);
+                    b.uvar64(e.id as u64);
+                    b.str("minecraft:tnt");
+                    b.vec3(p[0] as f32, (p[1] + TNT_OFFSET) as f32, p[2] as f32);
+                    b.vec3(v[0] as f32, v[1] as f32, v[2] as f32);
+                    for _ in 0..4 {
+                        b.f32_le(0.0); // pitch, yaw, head yaw, body yaw
+                    }
+                    b.uvar(0); // attributes
+                    b.uvar(2);
+                    meta(b, META_FLAGS, META_T_I64);
+                    b.zz64(1 << FLAG_HAS_GRAVITY | 1 << FLAG_IGNITED);
+                    meta(b, META_FUSE_TIME, META_T_I32);
+                    b.zz32(fuse);
+                    b.uvar(0); // int properties
+                    b.uvar(0); // float properties
+                    b.uvar(0); // links
+                    b.bool(false); // not riding a block
+                });
+            }
             EntityKind::FallingBlock(state) => {
                 let block = crate::data::java_to_bedrock()[*state as usize];
                 self.send(ADD_ACTOR, |b| {
@@ -1223,6 +1290,7 @@ impl Conn {
 
     pub(super) fn remove_entities(&mut self, ids: &[i32]) {
         for &id in ids {
+            self.tnt.remove(&id);
             if self.entities.remove(&id) || (id != self.id && self.others.contains_key(&id) && self.stage == Stage::Playing) {
                 self.send(REMOVE_ACTOR, |b| b.zz64(id as i64));
             }
@@ -1234,10 +1302,11 @@ impl Conn {
             if !self.entities.contains(&id) {
                 continue;
             }
+            let dy = if self.tnt.contains(&id) { TNT_OFFSET } else { 0.0 };
             self.send(MOVE_ACTOR_ABSOLUTE, |b| {
                 b.uvar64(id as u64);
                 b.u8(0);
-                b.vec3(p[0] as f32, p[1] as f32, p[2] as f32);
+                b.vec3(p[0] as f32, (p[1] + dy) as f32, p[2] as f32);
                 b.u8(0);
                 b.u8(0);
                 b.u8(0);

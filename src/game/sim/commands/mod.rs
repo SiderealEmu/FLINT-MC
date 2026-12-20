@@ -73,6 +73,8 @@ pub(super) struct Source {
     pub forked: bool,
     /// Under `return run`: the command's result ends the function.
     pub returning: bool,
+    /// The dimension the command runs in (`execute in`).
+    pub dim: crate::world::dim::Dim,
 }
 
 /// Settings the command system reads (vanilla `server.properties` keys).
@@ -321,12 +323,14 @@ impl Sim {
             stores: Vec::new(),
             forked: false,
             returning: false,
+            dim: p.snap.dim,
         })
     }
 
     pub(super) fn server_source(&self, origin: Origin) -> Source {
-        let (x, y, z) = self.world.spawn();
-        Source { origin, level: 4, entity: None, pos: [x.floor(), y.floor(), z.floor()], rot: [0.0, 0.0], eyes: false, silent: false, stores: Vec::new(), forked: false, returning: false }
+        let (x, y, z) = self.worlds.overworld.spawn();
+        let dim = crate::world::dim::Dim::Overworld;
+        Source { origin, level: 4, entity: None, pos: [x.floor(), y.floor(), z.floor()], rot: [0.0, 0.0], eyes: false, silent: false, stores: Vec::new(), forked: false, returning: false, dim }
     }
 
     // ---------- running ----------
@@ -457,6 +461,8 @@ impl Sim {
 
     /// Run the executable stage of a command for one source.
     fn run_stage(&mut self, tree: &Tree, st: &Stage, src: &Source) -> CResult<i32> {
+        // The command acts on the source's dimension.
+        self.enter(src.dim);
         let a = Args { st, tree };
         let name = st.command(tree);
         match name {
@@ -591,7 +597,7 @@ impl Sim {
                     Origin::Player(id) => Some(id),
                     _ => None,
                 };
-                let ops: Vec<i32> = self.players.values().filter(|p| Some(p.snap.id) != me && self.cmd.admin.is_op(p.snap.uuid, &p.snap.name)).map(|p| p.snap.id).collect();
+                let ops: Vec<i32> = self.players.all().filter(|p| Some(p.snap.id) != me && self.cmd.admin.is_op(p.snap.uuid, &p.snap.name)).map(|p| p.snap.id).collect();
                 let line = Arc::new(line.clone());
                 for id in ops {
                     if let Some(p) = self.players.get(&id) {
@@ -684,7 +690,7 @@ impl Sim {
         match parser {
             P::Objective => self.cmd.scores.objectives.iter().map(|o| o.name.clone()).collect(),
             P::Team => self.cmd.scores.teams.iter().map(|t| t.name.clone()).collect(),
-            P::ScoreHolder { .. } | P::Entity { .. } | P::GameProfile => self.players.values().map(|p| p.snap.name.to_string()).collect(),
+            P::ScoreHolder { .. } | P::Entity { .. } | P::GameProfile => self.players.all().map(|p| p.snap.name.to_string()).collect(),
             P::ResourceLocation if name == "target" || name == "source" => self.cmd.storage.keys(),
             P::ResourceLocation if name == "timemarker" => Self::time_markers(crate::game::time::OVERWORLD),
             P::Function => self.cmd.fns.suggestions(),

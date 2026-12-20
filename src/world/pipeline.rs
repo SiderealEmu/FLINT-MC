@@ -10,14 +10,14 @@
 //! Requests come from the world (players' view areas); workers always take the most urgent
 //! runnable step, preferring the later stages so that finished chunks flow out early.
 
-use super::chunk::{BIOME_MIN_BITS, BLOCK_MIN_BITS, Blocks, Chunk, SECTIONS};
+use super::ChunkPos;
+use super::chunk::{BIOME_MIN_BITS, BLOCK_MIN_BITS, Blocks, Chunk};
 use super::light::{self, LightView};
 use super::worldgen::biome::BiomeId;
 use super::worldgen::feature::level::facts;
 use super::worldgen::sampler::FieldSampler;
 use super::worldgen::structure::beard::Beardifier;
 use super::worldgen::terrain::{Generator, Proto};
-use super::{ChunkPos, MIN_Y};
 use crate::data::blocks::{flag, registry};
 use crate::nbt::{Compound, Tag};
 use parking_lot::{Condvar, Mutex};
@@ -137,6 +137,8 @@ pub trait Host: Send + Sync {
 
 pub struct Pipeline {
     pub generator: Generator,
+    /// The dimension the chunks are for.
+    pub dim: super::dim::Dim,
     /// Structure starts, when the world generates structures (`generate_structures`).
     pub structures: Option<super::worldgen::structure::Store>,
     host: std::sync::OnceLock<std::sync::Weak<dyn Host>>,
@@ -164,9 +166,26 @@ impl Pipeline {
 
     /// `structures`: whether new chunks get structures (villages, temples, ...).
     pub fn with_structures(generator: Generator, threads: usize, structures: bool) -> Arc<Self> {
+        Self::for_dim(generator, threads, structures, super::dim::Dim::Overworld)
+    }
+
+    /// A pipeline making chunks of dimension `dim` (the generator's range must be the
+    /// dimension's).
+    pub fn for_dim(generator: Generator, threads: usize, structures: bool, dim: super::dim::Dim) -> Arc<Self> {
+        assert_eq!((generator.min_y, generator.height), (dim.min_y(), dim.height()), "generator range of {}", dim.key());
         let (ready, _) = tokio::sync::broadcast::channel(1024);
         let structures = structures.then(super::worldgen::structure::Store::new);
-        let p = Arc::new(Pipeline { generator, structures, host: std::sync::OnceLock::new(), inner: Mutex::new(Inner::default()), work: Condvar::new(), done: Condvar::new(), seq: AtomicU64::new(0), ready });
+        let p = Arc::new(Pipeline {
+            generator,
+            dim,
+            structures,
+            host: std::sync::OnceLock::new(),
+            inner: Mutex::new(Inner::default()),
+            work: Condvar::new(),
+            done: Condvar::new(),
+            seq: AtomicU64::new(0),
+            ready,
+        });
         for i in 0..threads.max(1) {
             let p = p.clone();
             std::thread::Builder::new().name(format!("worldgen-{i}")).spawn(move || p.worker()).expect("spawn worldgen thread");
@@ -506,7 +525,7 @@ impl Pipeline {
                     let chunks: Vec<(ChunkPos, Chunk)> = finals
                         .into_iter()
                         .map(|(q, proto)| {
-                            let mut c = to_chunk(&proto);
+                            let mut c = to_chunk(&proto, self.dim);
                             if let Some(st) = &self.structures {
                                 c.extra.insert("structures", Tag::Compound(st.chunk_tag(&self.generator, q.x, q.z)));
                             }
@@ -623,6 +642,9 @@ impl LightView for Area<'_> {
     fn column_top(&self, x: i32, z: i32) -> i32 {
         self.slot(x, z).map_or(light::LY_MAX, |i| self.chunks[i].column_top(x & 15, z & 15))
     }
+    fn has_sky(&self) -> bool {
+        self.chunks[4].dim.has_skylight()
+    }
 }
 
 /// Paletted values for one section, palette in first-seen order like vanilla.
@@ -649,13 +671,14 @@ fn pack(vals: impl Iterator<Item = u16>, min_bits: u8) -> Blocks {
     if pal.len() == 1 { Blocks::Single(pal[0]) } else { Blocks::from_compact(pal, Some(idx), min_bits) }
 }
 
-/// A generated proto chunk as a world chunk (overworld height only for now).
-pub fn to_chunk(p: &Proto) -> Chunk {
-    assert_eq!((p.min_y, p.height), (MIN_Y, super::HEIGHT), "only overworld-sized chunks are stored yet");
-    let mut c = Chunk::empty(0);
-    for s in 0..SECTIONS {
+/// A generated proto chunk (the dimension's range) as a world chunk (the storage window).
+pub fn to_chunk(p: &Proto, dim: super::dim::Dim) -> Chunk {
+    assert_eq!((p.min_y, p.height), (dim.min_y(), dim.height()), "proto range of {}", dim.key());
+    let mut c = Chunk::empty_in(0, dim);
+    let first = dim.first_section();
+    for s in 0..dim.sections() {
         let r = s * 4096..(s + 1) * 4096;
-        let sec = &mut c.sections[s];
+        let sec = &mut c.sections[first + s];
         sec.blocks = pack(p.blocks[r.clone()].iter().copied(), BLOCK_MIN_BITS);
         sec.biomes = pack(p.biomes[r].iter().map(|&b| b as u16), BIOME_MIN_BITS);
         sec.recount();
@@ -663,8 +686,8 @@ pub fn to_chunk(p: &Proto) -> Chunk {
     c.recompute_heightmaps();
     c.extra.insert("status", Tag::String("minecraft:full".into()));
     if !p.post.is_empty() {
-        // Vanilla's PostProcessing: per section, packed x | y << 4 | z << 8.
-        let mut lists: Vec<Vec<Tag>> = vec![Vec::new(); SECTIONS];
+        // Vanilla's PostProcessing: per section of the range, packed x | y << 4 | z << 8.
+        let mut lists: Vec<Vec<Tag>> = vec![Vec::new(); dim.sections()];
         for &i in &p.post {
             let i = i as usize;
             let (sec, rem) = (i / 4096, i % 4096);
@@ -698,7 +721,7 @@ pub fn to_chunk(p: &Proto) -> Chunk {
         be.insert("x", Tag::Int(x));
         be.insert("y", Tag::Int(y));
         be.insert("z", Tag::Int(z));
-        c.block_entities.insert(i, be);
+        c.block_entities.insert(crate::world::chunk::be_key(x, y, z), be);
     }
     // Scheduled ticks as a proto chunk saves them (`ProtoChunkTicks`): one per type and
     // position, the first scheduled, with delay 0 (they run as soon as the chunk ticks).
@@ -743,9 +766,11 @@ pub fn to_chunk(p: &Proto) -> Chunk {
 /// A world chunk as a proto chunk, for a neighbour's features step to read. Its blocks are
 /// final, so whatever is written into the copy is dropped.
 pub fn from_chunk(c: &Chunk, cx: i32, cz: i32) -> Proto {
-    let mut p = Proto::new(cx, cz, MIN_Y, super::HEIGHT);
+    let dim = c.dim;
+    let mut p = Proto::new(cx, cz, dim.min_y(), dim.height());
     let mut palette = [0u64; 4];
-    for (s, sec) in c.sections.iter().enumerate() {
+    let first = dim.first_section();
+    for (s, sec) in c.sections[dim.section_range()].iter().enumerate() {
         let r = s * 4096..(s + 1) * 4096;
         match &sec.blocks {
             Blocks::Single(b) => p.blocks[r.clone()].fill(*b),
@@ -766,8 +791,11 @@ pub fn from_chunk(c: &Chunk, cx: i32, cz: i32) -> Proto {
     }
     p.prime();
     p.extra.palette = palette;
+    let shift = (first as u32 * 16) << 8;
     for &k in c.block_entities.keys() {
-        p.extra.block_entities.insert(k, None);
+        if k >= shift {
+            p.extra.block_entities.insert(k - shift, None);
+        }
     }
     p
 }

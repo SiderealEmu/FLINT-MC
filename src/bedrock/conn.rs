@@ -8,6 +8,7 @@ use crate::game::{BedrockProfile, Dig, Edition, EntitySnapshot, Event, GameHandl
 use crate::net::buf::{DResult, DecodeError, Put, Reader};
 use crate::net::deflate::{Deflater, FINAL_BLOCK, inflate, raw_splice, with_deflater};
 use crate::world::ChunkPos;
+use crate::world::dim::Dim;
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::sync::Arc;
@@ -141,6 +142,11 @@ struct Conn {
     loaded: HashSet<ChunkPos>,
     /// Generated chunks as they become ready (None in superflat worlds).
     chunks_rx: Option<tokio::sync::broadcast::Receiver<ChunkPos>>,
+    /// The dimension the player is in, and its world.
+    dim: Dim,
+    world: Arc<crate::world::World>,
+    /// The last dimension change's loading screen id.
+    loading_screen: u32,
     joined: bool,
     want_join: bool,
     events: Option<mpsc::UnboundedReceiver<Arc<Event>>>,
@@ -162,6 +168,8 @@ struct Conn {
     dead: bool,
     /// Item and experience-orb entities spawned on this client.
     entities: HashSet<i32>,
+    /// Primed TNT shown on this client: Bedrock places it 0.49 higher (Geyser's offset).
+    tnt: HashSet<i32>,
     /// Entities that exist while the client is still loading in.
     pending_entities: HashMap<i32, EntitySnapshot>,
     /// Mobs shown on this client, as it sees them.
@@ -192,6 +200,7 @@ pub async fn run(sock: Arc<UdpSocket>, mut rx: mpsc::Receiver<Vec<u8>>, rak: Ses
     let gamemode = cfg.gamemode_id();
     let radius = cfg.view_distance as i32;
     let chunks_rx = game.world.chunks_ready();
+    let world = game.world.clone();
     let mut c = Conn {
         sock,
         rak,
@@ -215,6 +224,9 @@ pub async fn run(sock: Arc<UdpSocket>, mut rx: mpsc::Receiver<Vec<u8>>, rak: Ses
         center: None,
         loaded: HashSet::new(),
         chunks_rx,
+        dim: Dim::Overworld,
+        world,
+        loading_screen: 0,
         joined: false,
         want_join: false,
         events: None,
@@ -233,6 +245,7 @@ pub async fn run(sock: Arc<UdpSocket>, mut rx: mpsc::Receiver<Vec<u8>>, rak: Ses
         screen_block: [0; 3],
         dead: false,
         entities: HashSet::new(),
+        tnt: HashSet::new(),
         pending_entities: HashMap::new(),
         mobs: HashMap::new(),
         pending_mobs: HashMap::new(),
@@ -681,6 +694,9 @@ impl Conn {
         self.joined = true;
         self.id = join.id;
         self.pos = join.spawn;
+        self.dim = join.dim;
+        self.chunks_rx = join.world.chunks_ready();
+        self.world = join.world.clone();
         self.events = Some(rx);
         self.stage = Stage::Spawning;
         self.others = join.others.into_iter().map(|p| (p.id, p)).collect();
@@ -711,7 +727,8 @@ impl Conn {
             b.uvar(0);
             b.u16_le(0);
         });
-        let flat = self.game.world.is_flat();
+        let flat = self.dim == Dim::Overworld && self.world.is_flat();
+        let dim = self.dim.bedrock_id();
         self.send(START_GAME, |b| {
             b.zz64(id as i64);
             b.uvar64(id as u64);
@@ -722,7 +739,7 @@ impl Conn {
             b.i64_le(0); // seed
             b.i16_le(0); // spawn biome type
             b.str("plains");
-            b.zz32(0); // overworld
+            b.zz32(dim);
             b.zz32(if flat { 2 } else { 1 }); // generator: flat or infinite
             b.zz32(gm);
             b.bool(false); // hardcore
@@ -822,6 +839,7 @@ impl Conn {
             bedrock: self.profile.clone(),
             equipment: Arc::new(Default::default()),
             look: Default::default(),
+            dim: self.dim,
         };
         let others: Vec<PlayerSnapshot> = self.others.values().cloned().collect();
         self.player_list_add(std::iter::once(&me).chain(others.iter()));
@@ -872,6 +890,10 @@ impl Conn {
 
     /// Spawn another player's body. Its PlayerList entry (and so its skin) must come first.
     fn add_player(&mut self, p: &PlayerSnapshot) {
+        // Players in other dimensions are only in the player list.
+        if p.dim != self.dim {
+            return;
+        }
         let gm = game_type(self.gamemode);
         self.send(ADD_PLAYER, |b| {
             b.b_uuid(&p.uuid);
@@ -1066,6 +1088,78 @@ impl Conn {
         });
     }
 
+    /// Go to another dimension: the loading screen, then the new dimension's chunks (the
+    /// sequence Bedrock servers such as Dragonfly use).
+    fn change_dimension(&mut self, c: &crate::game::DimChange) {
+        // Everything shown in the old dimension goes.
+        let mut gone: Vec<i64> = self.entities.drain().map(|i| i as i64).collect();
+        gone.extend(self.mobs.drain().map(|(i, _)| i as i64));
+        gone.extend(self.others.values().filter(|o| o.dim == self.dim).map(|o| o.id as i64));
+        for id in gone {
+            self.send(REMOVE_ACTOR, |b| b.zz64(id));
+        }
+        self.pending_entities.clear();
+        self.pending_mobs.clear();
+        self.cracking.clear();
+        self.dim = c.dim;
+        self.world = c.world.clone();
+        self.chunks_rx = c.world.chunks_ready();
+        self.loaded.clear();
+        self.center = None;
+        self.pos = c.pos;
+        if c.respawn {
+            self.dead = false;
+        }
+        if self.gamemode != c.gamemode {
+            self.game_mode_event(c.gamemode);
+        }
+        for o in &c.others {
+            self.others.insert(o.id, o.clone());
+        }
+        self.loading_screen = self.loading_screen.wrapping_add(1);
+        let (dim, p, respawn, screen, id) = (c.dim.bedrock_id(), c.pos, c.respawn, self.loading_screen, self.id);
+        self.send(CHANGE_DIMENSION, |b| {
+            b.zz32(dim);
+            b.vec3(p.x as f32, (p.y + EYE) as f32, p.z as f32);
+            b.bool(respawn);
+            b.bool(true);
+            b.u32_le(screen);
+        });
+        self.send(STOP_SOUND, |b| {
+            b.str("");
+            b.bool(false); // stop all: no, the portal sound plays on
+            b.bool(false);
+        });
+        self.send(PLAY_STATUS, |b| b.i32_be(PLAY_STATUS_PLAYER_SPAWN));
+        // Since 1.19.50 the server sends the dimension change acknowledgement itself.
+        self.send(PLAYER_ACTION, |b| {
+            b.uvar64(id as u64);
+            b.zz32(14); // dimension change done
+            b.block_pos(0, 0, 0);
+            b.block_pos(0, 0, 0);
+            b.zz32(0);
+        });
+        if respawn {
+            self.send(RESPAWN, |b| {
+                b.vec3(p.x as f32, (p.y + EYE) as f32, p.z as f32);
+                b.u8(1); // ready to spawn
+                b.uvar64(id as u64);
+            });
+        }
+        self.teleport(p);
+        self.update_chunks();
+        if self.stage == Stage::Playing {
+            for o in &c.others {
+                self.add_player(o);
+            }
+            for e in &c.entities {
+                self.spawn_entity(e);
+            }
+        } else {
+            self.pending_entities = c.entities.iter().map(|e| (e.id, e.clone())).collect();
+        }
+    }
+
     fn update_chunks(&mut self) {
         let c = ChunkPos::of_block(self.pos.x.floor() as i32, self.pos.z.floor() as i32);
         if self.center == Some(c) {
@@ -1106,7 +1200,8 @@ impl Conn {
 
     /// Send the chunks of `list` that are ready (the rest follow as they are generated).
     fn send_chunks(&mut self, list: &[ChunkPos]) {
-        let world = self.game.world.clone();
+        let world = self.world.clone();
+        let dim = self.dim.bedrock_id();
         let ready: Vec<_> = list.iter().filter_map(|p| world.bedrock_chunk_ready(*p).map(|e| (*p, e))).collect();
         if ready.is_empty() {
             return;
@@ -1124,7 +1219,7 @@ impl Conn {
                 pk.uvar(LEVEL_CHUNK);
                 pk.zz32(p.x);
                 pk.zz32(p.z);
-                pk.zz32(0); // dimension
+                pk.zz32(dim);
                 pk.uvar(enc.sub_chunk_count);
                 pk.bool(false); // no sub-chunk limit
                 pk.bool(false); // no blob cache
@@ -1287,7 +1382,7 @@ impl Conn {
                     }
                     if let Some(o) = self.others.get_mut(&m.id) {
                         o.pos = m.pos;
-                        if playing {
+                        if playing && o.dim == self.dim {
                             self.move_player(m.id, m.pos);
                         }
                     }
@@ -1379,6 +1474,8 @@ impl Conn {
                 self.remove_entities(ids);
             }
             Event::EntitiesMoved(moves) => self.entities_moved(moves),
+            Event::Explosion { center, radius: _, blocks: _, small } => self.explosion(*center, *small),
+            Event::Impulse(v) => self.velocity_event(*v),
             Event::MobsShown(list) => {
                 for m in list {
                     if self.stage == Stage::Playing {
@@ -1418,15 +1515,20 @@ impl Conn {
                 }
             }
             Event::Using { id, hand } => self.using(*id, hand.is_some()),
-            Event::PlayerRespawned(p) => {
+            // Someone else respawned or went to another dimension: gone from here, or
+            // arrived here.
+            Event::PlayerRespawned(p) | Event::PlayerDimension(p) => {
                 if p.id != self.id && self.others.contains_key(&p.id) {
-                    self.others.insert(p.id, p.clone());
+                    let was_here = self.others.insert(p.id, p.clone()).is_some_and(|o| o.dim == self.dim);
                     if self.stage == Stage::Playing {
-                        self.send(REMOVE_ACTOR, |b| b.zz64(p.id as i64));
+                        if was_here {
+                            self.send(REMOVE_ACTOR, |b| b.zz64(p.id as i64));
+                        }
                         self.add_player(p);
                     }
                 }
             }
+            Event::ChangeDimension(c) => self.change_dimension(c),
             Event::BlockBroken { by, x, y, z, state } => self.block_broken(*by, *x, *y, *z, *state),
             Event::BreakProgress { by, x, y, z, stage, ticks } => self.break_progress(*by, *x, *y, *z, *stage, *ticks),
             Event::Swing { id } => {

@@ -11,6 +11,7 @@ use crate::game::attribute;
 use crate::game::command_out::{CmdEvent, WaypointIcon, WaypointKind};
 use crate::game::mob::MobType;
 use crate::game::mob::types_gen::attr as mob_attr;
+use crate::world::dim::Dim;
 use std::collections::HashMap;
 
 /// Vanilla `WaypointTransmitter.REALLY_FAR_DISTANCE`.
@@ -85,6 +86,12 @@ struct Rx {
 pub(in crate::game::sim) struct Waypoints {
     /// Icons set by `/waypoint` on mobs (players keep theirs in their save).
     pub mob_icons: HashMap<i32, Icon>,
+    /// Each level's connections (vanilla keeps a `ServerWaypointManager` per level).
+    levels: HashMap<Dim, LevelWaypoints>,
+}
+
+#[derive(Default)]
+struct LevelWaypoints {
     /// Receiver -> transmitter -> what it was sent.
     conns: HashMap<i32, HashMap<i32, Conn>>,
     /// Where each side was at the last update.
@@ -92,10 +99,10 @@ pub(in crate::game::sim) struct Waypoints {
     last_rx: HashMap<i32, [f64; 3]>,
     /// Transmitters whose icon `/waypoint modify` changed: untracked everywhere, then
     /// tracked again.
-    pub remake: Vec<i32>,
+    remake: Vec<i32>,
     /// Players whose team changed (vanilla `remakeConnections`, once per change): tracked
     /// again with the new colour, without untracking first.
-    pub retrack: Vec<i32>,
+    retrack: Vec<i32>,
 }
 
 fn block_of(p: [f64; 3]) -> [i32; 3] {
@@ -226,36 +233,74 @@ impl Sim {
     /// A player joined or left a team, or their team changed (`ServerScoreboard
     /// .updatePlayerWaypoint`): their locator bar colour may differ.
     pub(in crate::game::sim) fn waypoint_team_changed(&mut self, holder: &str) {
-        if let Some((&id, _)) = self.players.iter().find(|(_, p)| p.snap.name.eq_ignore_ascii_case(holder)) {
-            self.cmd.waypoints.retrack.push(id);
+        if let Some(p) = self.players.all().find(|p| p.snap.name.eq_ignore_ascii_case(holder)) {
+            let (id, d) = (p.snap.id, p.snap.dim);
+            self.cmd.waypoints.levels.entry(d).or_default().retrack.push(id);
         }
     }
 
-    /// Every tick: connect, update and break locator bar connections.
+    /// Players who left a level that stopped ticking (nobody is left in it) still hold
+    /// its connections: untrack them, as vanilla does when a player leaves a level.
+    fn waypoint_leave_levels(&mut self) {
+        let here = self.dim();
+        let mut sends = Vec::new();
+        for (&d, st) in self.cmd.waypoints.levels.iter_mut() {
+            if d == here {
+                continue;
+            }
+            let players = &self.players;
+            let gone = |id: &i32| players.get(id).is_some_and(|p| p.snap.dim != d);
+            st.conns.retain(|&r, list| {
+                let keep = players.get(&r).is_some_and(|p| p.snap.dim == d);
+                if !keep {
+                    sends.extend(list.values().map(|c| (r, c.uuid)));
+                }
+                keep
+            });
+            for (&r, list) in st.conns.iter_mut() {
+                list.retain(|t, c| {
+                    let keep = !gone(t);
+                    if !keep {
+                        sends.push((r, c.uuid));
+                    }
+                    keep
+                });
+            }
+            st.last_rx.retain(|r, _| players.get(r).is_some_and(|p| p.snap.dim == d));
+            st.last_tx.retain(|t, _| !gone(t));
+        }
+        for (r, uuid) in sends {
+            self.waypoint_send(r, uuid, 1, None);
+        }
+    }
+
+    /// Every tick of each level: connect, update and break its locator bar connections.
     pub(in crate::game::sim) fn tick_waypoints(&mut self) {
         if !self.rules.bool("locator_bar") {
-            // `breakAllConnections`.
-            let conns = std::mem::take(&mut self.cmd.waypoints.conns);
-            for (r, list) in conns {
-                for c in list.values() {
-                    self.waypoint_send(r, c.uuid, 1, None);
+            // `breakAllConnections`, in every level.
+            let levels = std::mem::take(&mut self.cmd.waypoints.levels);
+            for st in levels.values() {
+                for (&r, list) in &st.conns {
+                    for c in list.values() {
+                        self.waypoint_send(r, c.uuid, 1, None);
+                    }
                 }
             }
-            self.cmd.waypoints.last_tx.clear();
-            self.cmd.waypoints.last_rx.clear();
             return;
         }
+        self.waypoint_leave_levels();
         let (txs, rxs) = self.waypoint_sides();
-        let remake: std::collections::HashSet<i32> = std::mem::take(&mut self.cmd.waypoints.remake).into_iter().collect();
+        let here = self.dim();
+        let wp = self.cmd.waypoints.levels.entry(here).or_default();
+        let remake: std::collections::HashSet<i32> = std::mem::take(&mut wp.remake).into_iter().collect();
         let mut retrack: HashMap<i32, usize> = HashMap::new();
-        for id in std::mem::take(&mut self.cmd.waypoints.retrack) {
+        for id in std::mem::take(&mut wp.retrack) {
             *retrack.entry(id).or_default() += 1;
         }
         // Transmitters and receivers that are gone: untrack them.
         let tx_ids: std::collections::HashSet<i32> = txs.iter().map(|t| t.id).collect();
         let rx_ids: std::collections::HashSet<i32> = rxs.iter().map(|r| r.id).collect();
         let mut sends: Vec<(i32, Uuid, u8, Option<(WaypointIcon, WaypointKind)>)> = Vec::new();
-        let wp = &mut self.cmd.waypoints;
         // Receivers that stopped receiving (`removePlayer`) drop every connection.
         wp.conns.retain(|&r, list| {
             let keep = rx_ids.contains(&r);
@@ -472,15 +517,17 @@ impl Sim {
                 }
             }
         }
-        self.cmd.waypoints.remake.push(id);
+        let d = self.players.get(&id).map_or(self.dim(), |p| p.snap.dim);
+        self.cmd.waypoints.levels.entry(d).or_default().remake.push(id);
     }
 
     /// `/waypoint list`.
     fn waypoint_list(&mut self, src: &Source) -> CResult<i32> {
-        const DIM: &str = "minecraft:overworld";
+        // The source's level (commands run in it).
+        let dim = self.dim().key();
         let (txs, _) = self.waypoint_sides();
         if txs.is_empty() {
-            self.ok(src, Text::tr("commands.waypoint.list.empty", vec![t(DIM)]), false);
+            self.ok(src, Text::tr("commands.waypoint.list.empty", vec![t(dim)]), false);
             return Ok(0);
         }
         let mut names = Text::empty();
@@ -492,13 +539,13 @@ impl Sim {
             let own = self.icon_of(tx.id);
             let name = self
                 .display_name(tx.id)
-                .suggest(&format!("/execute in {DIM} run tp @s {} {} {}", b[0], b[1], b[2]))
+                .suggest(&format!("/execute in {dim} run tp @s {} {} {}", b[0], b[1], b[2]))
                 .hover(Text::key("chat.coordinates.tooltip"))
                 .color(&format!("#{:06X}", own.color.unwrap_or(-1) & 0xFFFFFF));
             names = names.append(name);
         }
         let n = txs.len();
-        self.ok(src, Text::tr("commands.waypoint.list.success", vec![t(n.to_string()), t(DIM), names]), false);
+        self.ok(src, Text::tr("commands.waypoint.list.success", vec![t(n.to_string()), t(dim), names]), false);
         Ok(n as i32)
     }
 }

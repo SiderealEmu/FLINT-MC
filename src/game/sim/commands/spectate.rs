@@ -59,6 +59,10 @@ impl Sim {
         }
         let list: Vec<(i32, i32)> = self.cmd.cameras.iter().map(|(&p, &t)| (p, t)).collect();
         for (player, target) in list {
+            // Cameras tick with their player's level.
+            if self.players.get(&player).is_none_or(|p| p.snap.dim != self.dim()) {
+                continue;
+            }
             let removed = self.mobs.list.get(&target).is_some_and(|m| m.removed);
             let alive = self.ent(target).filter(|e| e.alive && !removed);
             let Some(e) = alive else {

@@ -18,6 +18,11 @@ pub fn by_name(name: &str) -> Option<u16> {
     NAMES.iter().position(|&x| x == n).map(|i| i as u16)
 }
 
+/// The Bedrock particle effect for a type, empty when there is none.
+pub fn bedrock_name(ty: u16) -> &'static str {
+    BEDROCK.get(ty as usize).copied().unwrap_or("")
+}
+
 pub fn name(ty: u16) -> &'static str {
     NAMES.get(ty as usize).copied().unwrap_or("")
 }

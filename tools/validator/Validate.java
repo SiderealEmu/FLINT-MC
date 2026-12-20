@@ -141,6 +141,33 @@ public class Validate {
 
     static net.minecraft.server.packs.resources.ResourceManager RM;
 
+    /** `--chunk <capture of level_chunk_with_light> <sections>`: decode the chunk's sections
+     *  with vanilla's codecs (the count is the dimension's height / 16) and print what each
+     *  section holds, bottom up. Leftover bytes mean the section count or format is wrong. */
+    static void checkChunk(RegistryAccess.Frozen ra, Path f, int sections) throws Exception {
+        ProtocolInfo<?> play = GameProtocols.CLIENTBOUND_TEMPLATE.bind(RegistryFriendlyByteBuf.decorator(ra));
+        String n = f.getFileName().toString();
+        int id = Integer.parseInt(n.replace(".bin", "").split("_")[2], 16);
+        ByteBuf buf = Unpooled.buffer();
+        new FriendlyByteBuf(buf).writeVarInt(id);
+        buf.writeBytes(Files.readAllBytes(f));
+        var pk = (net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket) ((net.minecraft.network.codec.StreamCodec<ByteBuf, Object>) (net.minecraft.network.codec.StreamCodec) play.codec()).decode(buf);
+        var data = pk.chunkData().getReadBuffer();
+        var factory = net.minecraft.world.level.chunk.PalettedContainerFactory.create(ra);
+        System.out.println("chunk " + pk.x() + "," + pk.z() + " light sky=" + pk.lightData().skyYMask() + " block=" + pk.lightData().blockYMask());
+        for (int i = 0; i < sections; i++) {
+            var sec = new net.minecraft.world.level.chunk.LevelChunkSection(factory);
+            sec.read(data);
+            java.util.Map<String, Integer> count = new java.util.TreeMap<>();
+            for (int y = 0; y < 16; y++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
+                String b = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(sec.getBlockState(x, y, z).getBlock()).getPath();
+                count.merge(b, 1, Integer::sum);
+            }
+            System.out.println("section " + i + " " + count);
+        }
+        System.out.println("leftover " + data.readableBytes());
+    }
+
     static RegistryAccess.Frozen fullRegistries() throws Exception {
         var repo = net.minecraft.server.packs.repository.ServerPacksSource.createVanillaTrustedRepository();
         var pack = new net.minecraft.server.WorldLoader.PackConfig(repo, net.minecraft.world.level.WorldDataConfiguration.DEFAULT, false, true);
@@ -159,6 +186,7 @@ public class Validate {
         if (args[0].equals("--player")) { checkPlayer(ra, Path.of(args[1])); return; }
         if (args[0].equals("--regions")) { checkRegions(ra, Path.of(args[1])); return; }
         if (args[0].equals("--maps")) { checkMaps(ra, Path.of(args[1])); return; }
+        if (args[0].equals("--chunk")) { checkChunk(ra, Path.of(args[1]), Integer.parseInt(args[2])); return; }
         ProtocolInfo<?> play = GameProtocols.CLIENTBOUND_TEMPLATE.bind(RegistryFriendlyByteBuf.decorator(ra));
         int ok = 0, bad = 0, skipped = 0;
         List<Path> files = new ArrayList<>();

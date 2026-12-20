@@ -127,7 +127,7 @@ impl Sim {
                 log::info!("{}", msg.to_plain());
                 if self.rules.bool("send_command_feedback") && self.cmd.admin.settings.broadcast_console_to_ops {
                     let line = Arc::new(Text::tr("chat.type.admin", vec![Text::plain("Server"), msg]).color("gray").italic());
-                    for p in self.players.values().filter(|p| self.cmd.admin.is_op(p.snap.uuid, &p.snap.name)) {
+                    for p in self.players.all().filter(|p| self.cmd.admin.is_op(p.snap.uuid, &p.snap.name)) {
                         p.send(Event::Message { text: line.clone(), overlay: false });
                     }
                 }

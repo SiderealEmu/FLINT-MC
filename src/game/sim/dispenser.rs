@@ -427,6 +427,18 @@ impl Sim {
     fn dispense_entity(&mut self, b: &Behavior, src: &Src, stack: &mut ItemStack) -> Res {
         match b {
             Behavior::SpawnMob => self.dispense_spawn_egg(src, stack),
+            Behavior::SpawnTnt => {
+                // `SpawnTNTDispenseBehavior`.
+                if !self.rules.bool("tnt_explodes") {
+                    return Res::Failure;
+                }
+                let t = rel(src.p, src.facing);
+                let pos = [t[0] as f64 + 0.5, t[1] as f64, t[2] as f64 + 0.5];
+                self.spawn_primed_tnt(pos, None, None);
+                self.broadcast_near(pos, 16.0, Event::Sound { java: "entity.tnt.primed", bedrock: "fuse", pos, volume: 1.0, pitch: 1.0 });
+                stack.shrink(1);
+                Res::Success(stack.clone())
+            }
             _ => Res::Failure,
         }
     }

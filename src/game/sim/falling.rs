@@ -300,6 +300,9 @@ impl Sim {
         if super::speleothem::kind_of(state).is_some() {
             return self.speleothem_can_survive(state, p);
         }
+        if super::scaffolding::is_scaffolding(state) {
+            return self.scaffolding_can_survive(p);
+        }
         place::can_survive(&self.world, p[0], p[1], p[2], state)
     }
 

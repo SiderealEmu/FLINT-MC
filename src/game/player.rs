@@ -360,7 +360,13 @@ impl Player {
         self.book.load_nbt(c.compound("recipeBook"));
         self.ender = super::container::read_items(c.list("EnderItems"), 27);
         self.dead = self.health <= 0.0;
+        // A dimension this server does not have puts the player back in the overworld spawn.
+        let dim = c.str("Dimension").map(crate::world::dim::Dim::from_key).or_else(|| c.int("Dimension").map(|i| crate::world::dim::Dim::from_key(&i.to_string())));
+        self.snap.dim = dim.flatten().unwrap_or_default();
         self.extra = c;
+        if dim.is_some_and(|d| d.is_none()) {
+            return None;
+        }
         pos
     }
 
@@ -374,7 +380,7 @@ impl Player {
             c.insert("Motion", Tag::List(6, vec![Tag::Double(0.0); 3]));
         }
         c.insert("OnGround", Tag::Byte(p.on_ground as i8));
-        c.insert("Dimension", Tag::String("minecraft:overworld".into()));
+        c.insert("Dimension", Tag::String(self.snap.dim.key().into()));
         let u = self.snap.uuid.as_u128();
         c.insert("UUID", Tag::IntArray(vec![(u >> 96) as i32, (u >> 64) as i32, (u >> 32) as i32, u as i32]));
         c.insert("Health", Tag::Float(self.health));
@@ -479,6 +485,7 @@ mod tests {
             bedrock: None,
             equipment: Arc::new(Default::default()),
             look: Default::default(),
+            dim: Default::default(),
         };
         Player::new(snap, tokio::sync::mpsc::unbounded_channel().0, 0)
     }

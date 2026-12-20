@@ -7,12 +7,13 @@
 //! Saves use vanilla's 26.x format so the same world opens in vanilla and in Flint.
 
 pub mod chunk;
+pub mod dim;
 pub mod encode;
-pub mod worldgen;
 pub mod light;
 pub mod pipeline;
 pub mod region;
 pub mod ticks;
+pub mod worldgen;
 
 use crate::data::blocks::{flag, registry};
 use crate::data::generated as ids;
@@ -25,8 +26,8 @@ use region::RegionStore;
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 pub const MIN_Y: i32 = -64;
@@ -98,21 +99,47 @@ pub fn parse_seed(s: &str) -> i64 {
 
 /// The overworld generator a world's settings describe, if Flint can make that terrain.
 fn generator_for(gen_settings: &Compound) -> Option<(String, i64)> {
+    generator_in(gen_settings, dim::Dim::Overworld).map(|(p, _, seed)| (p, seed))
+}
+
+/// A dimension's generator in the world's settings, if Flint can make that terrain: the
+/// noise settings id, the biome source and the seed.
+fn generator_in(gen_settings: &Compound, d: dim::Dim) -> Option<(String, worldgen::biome::Source, i64)> {
     let data = gen_settings.compound("data").or(Some(gen_settings))?;
     let seed = data.int("seed")?;
-    let ow = data.compound("dimensions")?.compound("minecraft:overworld")?.compound("generator")?;
-    if ow.str("type")? != "minecraft:noise" {
+    let g = data.compound("dimensions")?.compound(d.key())?.compound("generator")?;
+    if g.str("type")? != "minecraft:noise" {
         return None;
     }
-    let settings = ow.str("settings")?.strip_prefix("minecraft:")?.to_string();
-    let bs = ow.compound("biome_source")?;
-    if bs.str("type")? != "minecraft:multi_noise" || bs.str("preset")? != "minecraft:overworld" {
-        return None;
-    }
-    Some((settings, seed))
+    let settings = g.str("settings")?.strip_prefix("minecraft:")?.to_string();
+    let bs = g.compound("biome_source")?;
+    let source = match (bs.str("type")?, bs.str("preset")) {
+        ("minecraft:multi_noise", Some(preset)) => {
+            let want = match d {
+                dim::Dim::Overworld => "minecraft:overworld",
+                dim::Dim::Nether => "minecraft:nether",
+                dim::Dim::End => return None,
+            };
+            if preset != want {
+                return None;
+            }
+            worldgen::biome::Source::MultiNoise(worldgen::biome::preset(want.trim_start_matches("minecraft:"))?)
+        }
+        ("minecraft:the_end", _) if d == dim::Dim::End => worldgen::biome::Source::the_end(),
+        _ => return None,
+    };
+    Some((settings, source, seed))
+}
+
+fn gen_settings_of(dir: &Path) -> Option<Compound> {
+    read_gzip_nbt(&dir.join("data/minecraft/world_gen_settings.dat"))
+        .ok()
+        .or_else(|| read_gzip_nbt(&dir.join("level.dat")).ok().and_then(|l| l.compound("Data")?.compound("WorldGenSettings").cloned()))
 }
 
 pub struct World {
+    /// Which dimension this is.
+    pub dim: dim::Dim,
     template: Arc<Chunk>,
     /// Terrain generation for worlds with vanilla terrain (None: superflat template).
     pipeline: Option<Arc<pipeline::Pipeline>>,
@@ -141,6 +168,9 @@ pub struct World {
     /// Loaded chunks with generation `PostProcessing` left to run (vanilla runs it when the
     /// chunk starts ticking: `LevelChunk.postProcessGeneration`).
     pub post_pending: Mutex<Vec<ChunkPos>>,
+    /// Generator threads and whether structures generate (for the other dimensions).
+    gen_threads: usize,
+    structures: bool,
     _lock: Option<std::fs::File>,
 }
 
@@ -254,17 +284,16 @@ impl World {
         }
         // The terrain generator: from data/minecraft/world_gen_settings.dat, or level.dat's
         // WorldGenSettings in worlds older than 26.x.
-        let gen_settings = read_gzip_nbt(&dir.join("data/minecraft/world_gen_settings.dat"))
-            .ok()
-            .or_else(|| read_gzip_nbt(&level_path).ok().and_then(|l| l.compound("Data")?.compound("WorldGenSettings").cloned()));
+        let gen_settings = gen_settings_of(dir);
+        let threads = if opts.threads > 0 { opts.threads } else { std::thread::available_parallelism().map(|n| n.get().saturating_sub(1)).unwrap_or(1).max(1) };
+        let structures =
+            gen_settings.as_ref().and_then(|s| s.compound("data").or(Some(s))?.get("generate_structures").cloned()).is_none_or(|t| !matches!(t, Tag::Byte(0)));
         let pipeline = match gen_settings.as_ref().and_then(generator_for) {
             Some((preset, seed)) => {
                 let source = worldgen::biome::Source::MultiNoise(worldgen::biome::preset("overworld").expect("overworld biome preset"));
                 match worldgen::terrain::Generator::new(&preset, source, seed, MIN_Y, HEIGHT) {
                     Ok(g) => {
-                        let threads = if opts.threads > 0 { opts.threads } else { std::thread::available_parallelism().map(|n| n.get().saturating_sub(1)).unwrap_or(1).max(1) };
                         log::info!("Terrain: vanilla \"{preset}\", seed {seed}, {threads} generator thread(s)");
-                        let structures = gen_settings.as_ref().and_then(|s| s.compound("data").or(Some(s))?.get("generate_structures").cloned()).is_none_or(|t| !matches!(t, Tag::Byte(0)));
                         if !structures {
                             log::info!("Structures are off (generate_structures)");
                         }
@@ -287,8 +316,7 @@ impl World {
                 _ => (0.5, (template.top_y() + 1) as f64, 0.5),
             },
         };
-        let modern = dir.join("dimensions/minecraft/overworld");
-        let region_dir = if !modern.exists() && dir.join("region").exists() { dir.join("region") } else { modern.join("region") };
+        let region_dir = dim::Dim::Overworld.folder(dir).join("region");
 
         // Hold vanilla's session lock so two servers never write the same world.
         let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join("session.lock"))?;
@@ -307,6 +335,7 @@ impl World {
             spawn.2
         );
         let world = Self {
+            dim: dim::Dim::Overworld,
             template,
             pipeline,
             template_java: OnceLock::new(),
@@ -325,6 +354,8 @@ impl World {
             post_pending: Mutex::new(Vec::new()),
             game_time: AtomicU64::new(data.int("Time").unwrap_or(0).max(0) as u64),
             seed: gen_settings.as_ref().and_then(|g| g.compound("data").or(Some(g))?.int("seed")).unwrap_or(0),
+            gen_threads: threads,
+            structures,
             _lock: Some(lock),
         };
         let world = Arc::new(world);
@@ -346,6 +377,66 @@ impl World {
             log::info!("Spawn point {x} {y} {z} ({:.1} s)", t.elapsed().as_secs_f64());
         }
         Ok(world)
+    }
+
+    /// Another dimension of an open world, which holds the session lock for it. Its chunks
+    /// live in the dimension's own folder; it shares the world's seed and game time.
+    pub fn open_dimension(overworld: &World, d: dim::Dim) -> Arc<Self> {
+        assert_ne!(d, dim::Dim::Overworld);
+        let dir = &overworld.dir;
+        let pipeline = match gen_settings_of(dir).as_ref().and_then(|g| generator_in(g, d)) {
+            Some((preset, source, seed)) => match worldgen::terrain::Generator::new(&preset, source, seed, d.min_y(), d.height()) {
+                Ok(g) => {
+                    log::info!("{}: vanilla \"{preset}\" terrain, {} generator thread(s)", d.key(), overworld.gen_threads);
+                    Some(pipeline::Pipeline::for_dim(g, overworld.gen_threads, overworld.structures, d))
+                }
+                Err(e) => {
+                    log::warn!("cannot generate {} terrain ({e}); new chunks will be empty", d.key());
+                    None
+                }
+            },
+            None => None,
+        };
+        let r = registry();
+        let biome = r.biome(if d == dim::Dim::Nether { "nether_wastes" } else { "the_end" }).unwrap_or(0);
+        let mut template = Chunk::empty_in(biome, d);
+        template.extra.insert("status", Tag::String("minecraft:full".into()));
+        let world = Self {
+            dim: d,
+            template: Arc::new(template),
+            pipeline,
+            template_java: OnceLock::new(),
+            template_bedrock: OnceLock::new(),
+            java_raw_below: overworld.java_raw_below,
+            shards: (0..SHARDS).map(|_| RwLock::new(HashMap::new())).collect(),
+            pending: (0..SHARDS).map(|_| Mutex::new(Default::default())).collect(),
+            store: Mutex::new(RegionStore::new(d.folder(dir).join("region"))),
+            dir: dir.to_path_buf(),
+            spawn: Mutex::new(if d == dim::Dim::End { (100.5, 49.0, 0.5) } else { (0.5, 64.0, 0.5) }),
+            compression_level: overworld.compression_level,
+            started: overworld.started,
+            tickers: Mutex::new(HashMap::new()),
+            tickers_version: AtomicU32::new(0),
+            ticks: Mutex::new(ticks::Ticks::default()),
+            post_pending: Mutex::new(Vec::new()),
+            game_time: AtomicU64::new(overworld.game_time()),
+            seed: overworld.seed,
+            gen_threads: overworld.gen_threads,
+            structures: overworld.structures,
+            _lock: None,
+        };
+        let world = Arc::new(world);
+        if let Some(p) = &world.pipeline {
+            let host: Arc<dyn pipeline::Host> = world.clone();
+            p.set_host(Arc::downgrade(&host));
+        }
+        world
+    }
+
+    /// Which dimension this world is.
+    #[inline]
+    pub fn dim(&self) -> dim::Dim {
+        self.dim
     }
 
     /// The world spawn point (block centre).
@@ -459,7 +550,7 @@ impl World {
                 return None;
             }
         };
-        let parsed = nbt::read_root(&bytes).map_err(|e| e.0).and_then(|c| Chunk::from_nbt(&c).map(|ch| (ch, c)));
+        let parsed = nbt::read_root(&bytes).map_err(|e| e.0).and_then(|c| Chunk::from_nbt_in(&c, self.dim).map(|ch| (ch, c)));
         match parsed {
             Ok((ch, c)) => {
                 // Chunks vanilla only partly generated (no blocks yet) are treated as absent.
@@ -515,7 +606,7 @@ impl World {
             for t in v {
                 let Tag::Short(packed) = t else { continue };
                 let packed = *packed as i32;
-                let y = (MIN_Y >> 4) * 16 + i as i32 * 16 + ((packed >> 4) & 15);
+                let y = self.dim.min_y() + i as i32 * 16 + ((packed >> 4) & 15);
                 out.push([pos.x * 16 + (packed & 15), y, pos.z * 16 + ((packed >> 8) & 15)]);
             }
         }
@@ -742,7 +833,7 @@ impl World {
     /// world's height: air.
     #[inline]
     pub fn loaded_block(&self, x: i32, y: i32, z: i32) -> Option<u16> {
-        if !(MIN_Y..MIN_Y + HEIGHT).contains(&y) {
+        if !self.dim.contains_y(y) {
             return Some(ids::AIR);
         }
         let l = self.loaded(ChunkPos::of_block(x, z))?;
@@ -769,18 +860,21 @@ impl World {
     }
 
     pub fn get_block(&self, x: i32, y: i32, z: i32) -> u16 {
-        if !(MIN_Y..MIN_Y + HEIGHT).contains(&y) {
+        if !self.dim.contains_y(y) {
             return ids::AIR;
         }
         self.live(ChunkPos::of_block(x, z)).chunk.read().get(x & 15, y - MIN_Y, z & 15)
     }
 
-    /// Sky light at a block (15 above the world, 0 below it).
+    /// Sky light at a block (15 above the world, 0 below it; always 0 in the Nether).
     pub fn sky_light(&self, x: i32, y: i32, z: i32) -> u8 {
-        if y >= MIN_Y + HEIGHT {
+        if !self.dim.has_skylight() {
+            return 0;
+        }
+        if y >= self.dim.max_y() {
             return 15;
         }
-        if y < MIN_Y {
+        if y < self.dim.min_y() {
             return 0;
         }
         let li = ((y - MIN_Y) >> 4) as usize + 1;
@@ -790,7 +884,7 @@ impl World {
 
     /// Block light at a block (0 outside the world).
     pub fn block_light(&self, x: i32, y: i32, z: i32) -> u8 {
-        if !(MIN_Y..MIN_Y + HEIGHT).contains(&y) {
+        if !self.dim.contains_y(y) {
             return 0;
         }
         let li = ((y - MIN_Y) >> 4) as usize + 1;
@@ -807,7 +901,7 @@ impl World {
     /// Set a block and update light; returns the previous state, or None if out of
     /// range or unchanged.
     pub fn set_block(&self, x: i32, y: i32, z: i32, state: u16) -> Option<u16> {
-        if !(MIN_Y..MIN_Y + HEIGHT).contains(&y) || state as usize >= ids::JAVA_STATE_COUNT {
+        if !self.dim.contains_y(y) || state as usize >= ids::JAVA_STATE_COUNT {
             return None;
         }
         let center = ChunkPos::of_block(x, z);
@@ -884,7 +978,7 @@ impl World {
 
     /// A block entity's saved data (vanilla form, with id and position), if any.
     pub fn block_entity(&self, x: i32, y: i32, z: i32) -> Option<crate::nbt::Compound> {
-        if !(MIN_Y..MIN_Y + HEIGHT).contains(&y) {
+        if !self.dim.contains_y(y) {
             return None;
         }
         self.live(ChunkPos::of_block(x, z)).chunk.read().block_entities.get(&chunk::be_key(x, y, z)).cloned()
@@ -913,14 +1007,13 @@ impl World {
 
     /// Where this dimension's entity region files live (vanilla `entities` beside `region`).
     pub fn entities_dir(&self) -> std::path::PathBuf {
-        let modern = self.dir.join("dimensions/minecraft/overworld");
-        if !modern.exists() && self.dir.join("region").exists() { self.dir.join("entities") } else { modern.join("entities") }
+        self.dim.folder(&self.dir).join("entities")
     }
 
     /// Store a block entity's data; `id`, `x`, `y` and `z` are filled in.
     pub fn set_block_entity(&self, x: i32, y: i32, z: i32, id: &str, mut c: crate::nbt::Compound) {
         use crate::nbt::Tag;
-        if !(MIN_Y..MIN_Y + HEIGHT).contains(&y) {
+        if !self.dim.contains_y(y) {
             return;
         }
         c.insert("id", Tag::String(format!("minecraft:{id}")));
@@ -963,7 +1056,8 @@ impl World {
     pub fn save_all(&self) -> usize {
         let mut n = 0;
         for shard in &self.shards {
-            let entries: Vec<(ChunkPos, Arc<LiveChunk>)> = shard.read().iter().filter(|(_, l)| l.dirty.load(Ordering::Relaxed)).map(|(p, l)| (*p, l.clone())).collect();
+            let entries: Vec<(ChunkPos, Arc<LiveChunk>)> =
+                shard.read().iter().filter(|(_, l)| l.dirty.load(Ordering::Relaxed)).map(|(p, l)| (*p, l.clone())).collect();
             for (p, l) in entries {
                 self.save_chunk(p, &l);
                 n += 1;
@@ -980,8 +1074,12 @@ impl World {
         let now = self.now();
         let mut n = 0;
         for shard in &self.shards {
-            let idle: Vec<(ChunkPos, Arc<LiveChunk>)> =
-                shard.read().iter().filter(|(_, l)| now.saturating_sub(l.last_used.load(Ordering::Relaxed)) >= idle_secs).map(|(p, l)| (*p, l.clone())).collect();
+            let idle: Vec<(ChunkPos, Arc<LiveChunk>)> = shard
+                .read()
+                .iter()
+                .filter(|(_, l)| now.saturating_sub(l.last_used.load(Ordering::Relaxed)) >= idle_secs)
+                .map(|(p, l)| (*p, l.clone()))
+                .collect();
             for (p, l) in idle {
                 self.save_chunk(p, &l);
                 let mut w = shard.write();
@@ -1090,6 +1188,49 @@ impl LightView for Area<'_> {
     fn column_top(&self, x: i32, z: i32) -> i32 {
         self.chunk(x, z).map_or(light::LY_MAX, |c| c.column_top(x & 15, z & 15))
     }
+    fn has_sky(&self) -> bool {
+        self.slots[4].as_deref().is_none_or(|c| c.dim.has_skylight())
+    }
+}
+
+/// Every dimension of a world. The overworld is always open; the Nether and the End open the
+/// first time something needs them, so a dimension nobody visits costs no threads, memory or
+/// files.
+pub struct Worlds {
+    pub overworld: Arc<World>,
+    others: [OnceLock<Arc<World>>; 2],
+}
+
+impl Worlds {
+    pub fn new(overworld: Arc<World>) -> Arc<Self> {
+        Arc::new(Worlds { overworld, others: [OnceLock::new(), OnceLock::new()] })
+    }
+
+    /// The world of a dimension, opening it if it is not open yet.
+    pub fn get(&self, d: dim::Dim) -> Arc<World> {
+        match d {
+            dim::Dim::Overworld => self.overworld.clone(),
+            _ => self.others[d.index() - 1]
+                .get_or_init(|| {
+                    log::info!("Opening {}", d.key());
+                    World::open_dimension(&self.overworld, d)
+                })
+                .clone(),
+        }
+    }
+
+    /// The world of a dimension if it is open.
+    pub fn opened(&self, d: dim::Dim) -> Option<Arc<World>> {
+        match d {
+            dim::Dim::Overworld => Some(self.overworld.clone()),
+            _ => self.others[d.index() - 1].get().cloned(),
+        }
+    }
+
+    /// Every open world, the overworld first.
+    pub fn open(&self) -> Vec<Arc<World>> {
+        dim::Dim::ALL.iter().filter_map(|&d| self.opened(d)).collect()
+    }
 }
 
 #[cfg(test)]
@@ -1123,6 +1264,125 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The Nether and the End generate in their own worlds, keep their build ranges and
+    /// light rules, and survive a save and reload.
+    #[test]
+    fn nether_and_end_generate_save_reload() {
+        use dim::Dim;
+        let dir = std::env::temp_dir().join(format!("flint-dims-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let opts = GenOptions { level_type: "normal".into(), seed: "12345".into(), threads: 2 };
+        let glow = registry().state("glowstone", |_| None).unwrap();
+        let pos = ChunkPos { x: 0, z: 0 };
+        let mut kept = Vec::new();
+        {
+            let ow = World::open_with(&dir, 1, 256, &opts).unwrap();
+            for d in [Dim::Nether, Dim::End] {
+                let w = World::open_dimension(&ow, d);
+                assert!(w.generator().is_some(), "{} has a generator", d.key());
+                let c = w.read_chunk(pos, |c| c.clone());
+                assert_eq!(c.dim, d);
+                // Nothing outside the build range, in storage or on the wire.
+                for si in (0..chunk::SECTIONS).filter(|s| !d.section_range().contains(s)) {
+                    assert!(c.sections[si].is_empty(), "{} section {si}", d.key());
+                }
+                if d == Dim::Nether {
+                    assert_eq!(w.get_block(3, 0, 5), ids::BEDROCK);
+                    assert_eq!(w.get_block(3, 127, 5), ids::BEDROCK);
+                    assert_eq!(w.sky_light(3, 200, 5), 0);
+                    assert!(c.sky.iter().all(|l| matches!(l, chunk::Light::Uniform(0))));
+                    assert_eq!(w.set_block(3, 300, 5, ids::STONE), None);
+                    assert_eq!(w.set_block(3, -5, 5, ids::STONE), None);
+                } else {
+                    let end_stone = registry().state("end_stone", |_| None).unwrap();
+                    assert!((40..80).any(|y| w.get_block(0, y, 0) == end_stone), "the main island is at 0 0");
+                    assert_eq!(w.sky_light(0, 200, 0), 15);
+                }
+                assert!(w.set_block(4, 100, 4, glow).is_some());
+                assert_eq!(w.block_light(4, 101, 4), 14);
+                assert!(w.save_all() >= 1);
+                w.stop_generation();
+                kept.push((d, w.read_chunk(pos, |c| c.clone())));
+            }
+            ow.stop_generation();
+        }
+        let ow = World::open_with(&dir, 1, 256, &opts).unwrap();
+        for (d, want) in kept {
+            let w = World::open_dimension(&ow, d);
+            let got = w.read_chunk(pos, |c| c.clone());
+            for si in 0..chunk::SECTIONS {
+                for i in 0..4096 {
+                    assert_eq!(got.sections[si].blocks.get(i), want.sections[si].blocks.get(i), "{} section {si} block {i}", d.key());
+                }
+            }
+            assert_eq!(got.heightmaps, want.heightmaps, "{} heightmaps", d.key());
+            assert_eq!(w.get_block(4, 100, 4), glow);
+            assert_eq!(w.block_light(4, 101, 4), 14);
+            if d == Dim::Nether {
+                assert!(got.sky.iter().all(|l| matches!(l, chunk::Light::Uniform(0))));
+            }
+            // Chunk packets cover only the range (16 sections; Bedrock's Nether 8).
+            let tail = encode::bedrock_tail(&got, pos);
+            assert!(tail.0 as usize <= d.bedrock_sections());
+            let java = encode::java_tail(&got);
+            assert!(!java.is_empty());
+            w.stop_generation();
+        }
+        ow.stop_generation();
+        drop(ow);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Vanilla's own Nether and End chunks load, and save back the same (`FLINT_VANILLA_WORLD`,
+    /// default /home/user/vworld/world, with chunk 0 0 generated in both).
+    #[test]
+    fn vanilla_nether_end_chunks_roundtrip() {
+        use dim::Dim;
+        let world = PathBuf::from(std::env::var("FLINT_VANILLA_WORLD").unwrap_or("/home/user/vworld/world".into()));
+        for d in [Dim::Nether, Dim::End] {
+            let mut store = RegionStore::new(d.folder(&world).join("region"));
+            let Ok(Some(bytes)) = store.read(0, 0) else { continue };
+            let orig = nbt::read_root(&bytes).unwrap();
+            let c = Chunk::from_nbt_in(&orig, d).unwrap();
+            let out = c.to_nbt(0, 0);
+            assert_eq!(out.int("yPos"), orig.int("yPos"), "{}", d.key());
+            // Vanilla may leave out the light-only sections below and above the range.
+            let ys = |t: &Compound| {
+                t.list("sections")
+                    .unwrap()
+                    .iter()
+                    .map(|s| s.as_compound().unwrap())
+                    .filter(|s| s.get("block_states").is_some())
+                    .map(|s| s.int("Y").unwrap())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(ys(&out), ys(&orig), "{} section Ys", d.key());
+            let by_y = |t: &Compound, y: i64| t.list("sections").unwrap().iter().map(|s| s.as_compound().unwrap()).find(|s| s.int("Y") == Some(y)).cloned();
+            for b in orig.list("sections").unwrap() {
+                let b = b.as_compound().unwrap();
+                let a = by_y(&out, b.int("Y").unwrap()).expect("section kept");
+                let zero = |l: Option<&[u8]>| l.is_none_or(|l| l.iter().all(|&v| v == 0));
+                if !(zero(a.byte_array("BlockLight")) && zero(b.byte_array("BlockLight"))) {
+                    assert_eq!(a.byte_array("BlockLight"), b.byte_array("BlockLight"), "{} block light Y {:?}", d.key(), a.int("Y"));
+                }
+                assert_eq!(a.byte_array("SkyLight").is_some(), d.has_skylight());
+            }
+            let back = Chunk::from_nbt_in(&out, d).unwrap();
+            for si in d.section_range() {
+                for i in 0..4096 {
+                    assert_eq!(back.sections[si].blocks.get(i), c.sections[si].blocks.get(i));
+                }
+            }
+            for name in chunk::HM_NAMES {
+                assert_eq!(out.compound("Heightmaps").unwrap().long_array(name), orig.compound("Heightmaps").unwrap().long_array(name), "{} {name}", d.key());
+            }
+            if d == Dim::Nether {
+                assert_eq!(c.get(0, 0 - MIN_Y, 0), ids::BEDROCK);
+            }
+            println!("{}: chunk 0 0 round-trips", d.key());
+        }
+    }
+
     /// Round trip through vanilla: `FLINT_TEST_WORLD=<dir> FLINT_TEST_PHASE=edit|check`.
     /// Run "edit", open and stop the world in vanilla, then run "check".
     #[test]
@@ -1133,13 +1393,15 @@ mod tests {
         let r = registry();
         let gold = r.state("gold_block", |_| None).unwrap();
         let glow = r.state("glowstone", |_| None).unwrap();
-        let stairs = r.state("oak_stairs", |k| match k {
-            "facing" => Some("east"),
-            "half" => Some("top"),
-            _ => None,
-        })
-        .unwrap();
-        let edits: Vec<(i32, i32, i32, u16)> = (0..12).map(|i| (-16, 75 + i, 16, gold)).chain([(-1, 90, 15, glow), (0, 90, 16, stairs), (-20, 80, 20, ids::AIR)]).collect();
+        let stairs = r
+            .state("oak_stairs", |k| match k {
+                "facing" => Some("east"),
+                "half" => Some("top"),
+                _ => None,
+            })
+            .unwrap();
+        let edits: Vec<(i32, i32, i32, u16)> =
+            (0..12).map(|i| (-16, 75 + i, 16, gold)).chain([(-1, 90, 15, glow), (0, 90, 16, stairs), (-20, 80, 20, ids::AIR)]).collect();
         let w = World::open(&dir, 1, 256).unwrap();
         if phase == "edit" {
             for &(x, y, z, s) in &edits {

@@ -1,0 +1,22 @@
+# Scaffolding: a tower with an arm settles its distances, a seventh piece out falls and
+# lands, then the tower loses its base and comes down.
+origin 1536 0 0
+area -1 -62 -1 9 -50 2
+set 0 -60 0 scaffolding
+set 0 -59 0 scaffolding
+set 0 -58 0 scaffolding
+step 3
+set 1 -58 0 scaffolding
+set 2 -58 0 scaffolding
+set 3 -58 0 scaffolding
+set 4 -58 0 scaffolding
+set 5 -58 0 scaffolding
+set 6 -58 0 scaffolding
+step 8
+set 7 -58 0 scaffolding
+step 30
+set 3 -60 1 stone
+set 3 -59 1 scaffolding
+step 4
+set 0 -61 0 air
+step 20
