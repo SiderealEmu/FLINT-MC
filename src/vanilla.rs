@@ -19,7 +19,7 @@ pub const VERSION: &str = "26.4.1";
 const JAR_URL: &str = "https://piston-data.mojang.com/v1/objects/20079a472e74225dc17f924ae69eb7710b372f58/server.jar";
 const JAR_SHA1: &str = "20079a472e74225dc17f924ae69eb7710b372f58";
 /// Bump when what goes into the packs changes, so older caches are rebuilt.
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 3;
 
 const DATAPACK: &str = "datapack.pack";
 const STRUCTURES: &str = "structures.pack";
@@ -105,11 +105,10 @@ fn build(jar: &[u8], d: &Path) -> Result<(), String> {
         return Err(format!("the server jar is version {}, Flint needs {VERSION}", id.as_deref().unwrap_or("unknown")));
     }
 
-    // data pack: every JSON file of the vanilla pack except structure templates and tags
-    // (block and item tags are resolved into assets/tags.bin; enchantment, banner pattern,
-    // instrument, worldgen and block tags stay as files) and the optional feature packs
+    // data pack: every JSON file of the vanilla pack (tags included: predicates and
+    // selectors read entity type, item and other tags) except structure templates and the
+    // optional feature packs
     const ROOT: &str = "data/minecraft/";
-    const KEEP_TAGS: [&str; 5] = ["tags/enchantment/", "tags/banner_pattern/", "tags/instrument/", "tags/worldgen/", "tags/block/"];
     let mut files = Vec::new();
     let mut templates = Vec::new();
     for e in &zip.entries {
@@ -121,7 +120,7 @@ fn build(jar: &[u8], d: &Path) -> Result<(), String> {
             continue;
         }
         let Some(name) = rel.strip_suffix(".json") else { continue };
-        let skip = ["structure/", "tags/", "datapacks/"].iter().any(|p| name.starts_with(p)) && !KEEP_TAGS.iter().any(|p| name.starts_with(p));
+        let skip = ["structure/", "datapacks/"].iter().any(|p| name.starts_with(p));
         if !skip {
             files.push((name.to_string(), zip.read(e)?));
         }
@@ -133,7 +132,19 @@ fn build(jar: &[u8], d: &Path) -> Result<(), String> {
     write_pack(&d.join(STRUCTURES), templates)?;
 
     let en = zip.find("assets/minecraft/lang/en_us.json").ok_or("the server jar has no en_us.json")?;
-    let all: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(&zip.read(en)?).map_err(|e| format!("en_us.json: {e}"))?;
+    let mut all: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(&zip.read(en)?).map_err(|e| format!("en_us.json: {e}"))?;
+    // Vanilla's Language applies deprecated.json: removed keys go, renamed ones move.
+    if let Some(e) = zip.find("assets/minecraft/lang/deprecated.json") {
+        let dep: serde_json::Value = serde_json::from_slice(&zip.read(e)?).map_err(|e| format!("deprecated.json: {e}"))?;
+        for k in dep["removed"].as_array().into_iter().flatten().filter_map(|v| v.as_str()) {
+            all.remove(k);
+        }
+        for (old, new) in dep["renamed"].as_object().into_iter().flatten() {
+            if let (Some(v), Some(new)) = (all.remove(old), new.as_str()) {
+                all.entry(new.to_string()).or_insert(v);
+            }
+        }
+    }
     let kept: serde_json::Map<_, _> = all.into_iter().filter(|(k, _)| LANG_KEEP.iter().any(|p| k.starts_with(p))).collect();
     write_atomic(&d.join(LANG), &serde_json::to_vec(&kept).unwrap())?;
     write_atomic(&d.join(STAMP), stamp().as_bytes())
@@ -318,7 +329,9 @@ mod tests {
     fn packs_hold_vanilla_files() {
         let d = super::datapack();
         assert!(d.contains("loot_table/blocks/stone") && d.contains("worldgen/noise_settings/overworld"));
-        assert!(!d.names().any(|n| n.starts_with("structure/") || n.starts_with("tags/item/") || n.starts_with("datapacks/")));
+        assert!(!d.names().any(|n| n.starts_with("structure/") || n.starts_with("datapacks/")));
+        // Every tag folder is kept: predicates and selectors look up item and entity tags.
+        assert!(d.names().any(|n| n.starts_with("tags/item/")) && d.names().any(|n| n.starts_with("tags/entity_type/undead")));
         let s = super::structures();
         assert_eq!(s.names().count(), 1511);
         assert!(s.get("igloo/top").is_some_and(|nbt| nbt[0] == 10));

@@ -30,6 +30,22 @@ fn exec_path<'a>(a: &Args<'a>) -> Vec<&'a str> {
     p
 }
 
+/// Whether a stage is one of vanilla's fork nodes (as, at, positioned as, rotated as, facing
+/// entity, on, summon, and conditions before the end): from there on, a failing branch is
+/// silent, even when only one source is left.
+pub(super) fn is_fork(tree: &Tree, st: &Stage) -> bool {
+    if st.command(tree) != "execute" {
+        return false;
+    }
+    let p = exec_path(&Args { st, tree });
+    match p.first().copied().unwrap_or("") {
+        "as" | "at" | "on" | "summon" | "if" | "unless" => true,
+        "positioned" | "rotated" => p.get(1) == Some(&"as"),
+        "facing" => p.get(1) == Some(&"entity"),
+        _ => false,
+    }
+}
+
 impl Sim {
     /// Apply one non-final stage to a source: an alias passes it through; an `execute` part
     /// turns it into zero or more sources.
@@ -252,7 +268,18 @@ impl Sim {
                 let Some(Arg::ItemPred(pred)) = a.get("item_predicate") else { return Ok(0) };
                 Ok(stacks.iter().filter(|s| entity::item_matches(pred, s)).map(|s| s.count as i32).sum())
             }
-            "predicate" => Ok(0),
+            "predicate" => {
+                let cond = match a.get("predicate") {
+                    Some(Arg::Inline(crate::command::args::IdOrInline::Id(id))) => crate::game::predicate::Cond::Ref(id.clone()),
+                    Some(Arg::Inline(crate::command::args::IdOrInline::Inline(t))) => match crate::game::predicate::direct_condition(t) {
+                        Ok(c) => c,
+                        Err(e) => return Err(CmdError::tr("argument.resource_or_id.failed_to_parse", vec![Text::plain(e)])),
+                    },
+                    _ => return Ok(0),
+                };
+                let ctx = super::predicate::LootCtx { this: src.entity, origin: Some(src.pos), ..Default::default() };
+                Ok(self.test_cond(&cond, &ctx, 0) as i32)
+            }
             "stopwatch" => {
                 let id = stopwatch::full_id(a.str("id").unwrap_or(""));
                 let secs = self.cmd.stopwatches.elapsed_secs(&id)?;

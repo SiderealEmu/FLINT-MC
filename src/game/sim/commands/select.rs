@@ -445,7 +445,11 @@ impl Sim {
                             }
                         })
                 }
-                Filter::Predicate(_, inv) => *inv,
+                Filter::Predicate(id, inv) => {
+                    let ctx = super::predicate::LootCtx { this: Some(e.id), origin: Some(e.pos), ..Default::default() };
+                    // A predicate that does not exist fails, negated or not.
+                    crate::game::predicate::registry_has("predicate", id) && self.test_cond(&crate::game::predicate::Cond::Ref(id.clone()), &ctx, 0) != *inv
+                }
             };
             if !ok {
                 return false;

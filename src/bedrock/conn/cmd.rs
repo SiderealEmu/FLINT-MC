@@ -390,7 +390,8 @@ impl Conn {
             CmdEvent::NoRespawnBlock => self.message_event(&Text::key("block.minecraft.spawn.not_valid"), false),
             CmdEvent::TickingState { .. } | CmdEvent::TickingStep(_) | CmdEvent::Camera(_) | CmdEvent::Advancements { .. } | CmdEvent::AdvancementTab(_) => {}
             // Java dialogs have no Bedrock screen yet.
-            CmdEvent::ShowDialog(_) | CmdEvent::ClearDialog => {}
+            // Bedrock has no dialogs or post-processing shaders.
+            CmdEvent::ShowDialog(_) | CmdEvent::ClearDialog | CmdEvent::PostEffects(_) => {}
             // Bedrock has its own locator bar, driven by the client.
             CmdEvent::Waypoint { .. } => {}
             // Bedrock's Animate only has the plain arm swing.

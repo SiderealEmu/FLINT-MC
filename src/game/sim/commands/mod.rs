@@ -11,6 +11,7 @@ mod basic;
 mod border;
 mod bossbar;
 mod clock;
+mod compute;
 mod data;
 mod entity;
 mod execute;
@@ -24,6 +25,8 @@ mod lootcmd;
 mod mobcmd;
 mod packs;
 mod place;
+pub(super) mod predicate;
+pub(super) mod profiling;
 mod recipecmd;
 mod rules;
 mod scoreboard;
@@ -52,6 +55,8 @@ pub(super) enum Origin {
     Rcon,
     /// A function or the server itself: feedback is dropped.
     Quiet,
+    /// `/debug function`: feedback goes to the trace file.
+    Trace,
 }
 
 /// Vanilla `CommandSourceStack`: who runs the command, where and as what.
@@ -156,6 +161,13 @@ pub(super) struct CmdState {
     pub no_result: bool,
     /// The last command failed without a message (`return fail`).
     pub silent_fail: bool,
+    /// `/debug`, `/perf`, `/jfr` and background replies (`/fetchprofile`).
+    pub prof: profiling::Profiling,
+    /// `/debug function` is tracing: the trace, how deep in functions we are, and the
+    /// function line being run.
+    pub trace: Option<profiling::Tracer>,
+    pub depth: i32,
+    pub trace_line: Option<Arc<str>>,
 }
 
 impl CmdState {
@@ -185,6 +197,10 @@ impl CmdState {
             ret: None,
             no_result: false,
             silent_fail: false,
+            prof: profiling::Profiling::default(),
+            trace: None,
+            depth: 0,
+            trace_line: None,
         }
     }
 
@@ -394,11 +410,13 @@ impl Sim {
         let mut sources = vec![src];
         for st in mods {
             let mut next = Vec::new();
-            let forked = sources.len() > 1 || sources.iter().any(|s| s.forked);
+            let fork = execute::is_fork(tree, st);
+            let forked = fork || sources.len() > 1 || sources.iter().any(|s| s.forked);
             for s in sources {
                 match self.modify(tree, st, s.clone()) {
                     Ok(list) => next.extend(list),
                     Err(e) => {
+                        self.trace_error(&e.msg);
                         if !forked {
                             self.fail(&s, e.msg);
                             return 0;
@@ -407,7 +425,7 @@ impl Sim {
                 }
             }
             sources = next;
-            if sources.len() > 1 {
+            if fork || sources.len() > 1 {
                 for s in &mut sources {
                     s.forked = true;
                 }
@@ -428,8 +446,18 @@ impl Sim {
             self.cmd.silent_fail = false;
             let res = self.run_stage(tree, last, &s);
             let (mut ok, mut value) = match res {
-                Ok(v) => (true, v),
+                Ok(v) => {
+                    // Vanilla traces the result of ordinary commands (not `function` or
+                    // `return`, which run as custom executors).
+                    if self.cmd.trace.is_some() && !matches!(last.command(tree), "function" | "return") {
+                        if let (Some(line), Some(tr)) = (self.cmd.trace_line.clone(), self.cmd.trace.as_mut()) {
+                            tr.on_return(self.cmd.depth, &line, v);
+                        }
+                    }
+                    (true, v)
+                }
                 Err(e) => {
+                    self.trace_error(&e.msg);
                     if !s.forked {
                         self.fail(&s, e.msg);
                     }
@@ -519,6 +547,12 @@ impl Sim {
             "stopwatch" => self.cmd_stopwatch(&a, src),
             "swing" => self.cmd_swing(&a, src),
             "dialog" => self.cmd_dialog(&a, src),
+            "posteffect" => self.cmd_posteffect(&a, src),
+            "compute" => self.cmd_compute(&a, src),
+            "debug" => self.cmd_debug(&a, src),
+            "perf" => self.cmd_perf(&a, src),
+            "jfr" => self.cmd_jfr(&a, src),
+            "fetchprofile" => self.cmd_fetchprofile(&a, src),
             "waypoint" => self.cmd_waypoint(&a, src),
             "experience" | "xp" => self.cmd_experience(&a, src),
             "effect" => self.cmd_effect(&a, src),
@@ -561,6 +595,11 @@ impl Sim {
             }
             Origin::Console | Origin::Rcon => self.cmd.out.push(msg.to_plain()),
             Origin::Quiet => {}
+            Origin::Trace => {
+                if let Some(tr) = self.cmd.trace.as_mut() {
+                    tr.message(&msg.to_plain());
+                }
+            }
         }
     }
 
@@ -580,14 +619,14 @@ impl Sim {
         let feedback = self.rules.bool("send_command_feedback");
         let accepts = match src.origin {
             Origin::Player(_) => feedback,
-            Origin::Console | Origin::Rcon => true,
+            Origin::Console | Origin::Rcon | Origin::Trace => true,
             Origin::Quiet => false,
         };
         let inform = match src.origin {
             Origin::Player(_) => true,
             Origin::Console => self.cmd.admin.settings.broadcast_console_to_ops,
             Origin::Rcon => self.cmd.admin.settings.broadcast_rcon_to_ops,
-            Origin::Quiet => false,
+            Origin::Quiet | Origin::Trace => false,
         };
         if broadcast && inform {
             let name = self.source_name(src);
@@ -758,7 +797,8 @@ impl Sim {
     pub(super) fn arg_block_pos(&self, a: &Args, name: &str, src: &Source) -> CResult<[i32; 3]> {
         let p = self.arg_pos(a, name, src)?;
         let b = [p[0].floor() as i32, p[1].floor() as i32, p[2].floor() as i32];
-        if !(MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&b[1]) || b[0].abs() > 30_000_000 || b[2].abs() > 30_000_000 {
+        let horizontal = |v: i32| (-30_000_000..30_000_000).contains(&v);
+        if !(MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&b[1]) || !horizontal(b[0]) || !horizontal(b[2]) {
             return Err(CmdError::key("argument.pos.outofworld"));
         }
         Ok(b)
@@ -766,9 +806,16 @@ impl Sim {
 
     /// A block position argument that must be loaded (setblock, fill...).
     pub(super) fn arg_loaded_pos(&self, a: &Args, name: &str, src: &Source) -> CResult<[i32; 3]> {
-        let b = self.arg_block_pos(a, name, src)?;
+        // Vanilla `getLoadedBlockPos`: `hasChunkAt` (the chunk column only) first, then
+        // `isInWorldBounds` (build height, and -30M <= x, z < 30M).
+        let p = self.arg_pos(a, name, src)?;
+        let b = [p[0].floor() as i32, p[1].floor() as i32, p[2].floor() as i32];
         if !self.world.is_loaded(ChunkPos::of_block(b[0], b[2])) {
             return Err(CmdError::key("argument.pos.unloaded"));
+        }
+        let horizontal = |v: i32| (-30_000_000..30_000_000).contains(&v);
+        if !(MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&b[1]) || !horizontal(b[0]) || !horizontal(b[2]) {
+            return Err(CmdError::key("argument.pos.outofworld"));
         }
         Ok(b)
     }

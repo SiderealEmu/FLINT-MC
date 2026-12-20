@@ -1,0 +1,1419 @@
+//! Loot predicates and number providers in their 26.x form (vanilla `LootItemCondition`,
+//! `ContextFloatProvider`, `ContextIntProvider`, `EntityPredicate`, `LocationPredicate`,
+//! `ItemPredicate`...), decoded from NBT (inline in commands) or JSON (data packs) into a
+//! tree that the simulation evaluates (sim/commands/predicate.rs).
+//!
+//! Decoding follows vanilla's codecs closely enough to give the same error messages for
+//! the usual mistakes ("No key type in MapLike[{}]", unknown types and registry elements).
+
+use crate::command::snbt;
+use crate::nbt::{Compound, Tag};
+use parking_lot::RwLock;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::OnceLock;
+
+pub type DR<T> = Result<T, String>;
+
+// ---------------------------------------------------------------------------------------
+// Data-pack entries (predicates and number providers from the enabled packs).
+
+fn packs() -> &'static RwLock<BTreeMap<String, Tag>> {
+    static P: OnceLock<RwLock<BTreeMap<String, Tag>>> = OnceLock::new();
+    P.get_or_init(|| RwLock::new(BTreeMap::new()))
+}
+
+/// The registries whose data-pack entries are kept here.
+pub const PACK_DIRS: [&str; 3] = ["predicate", "context_float_provider", "context_int_provider"];
+
+/// Replace the data-pack entries (on `/reload` and at startup): "predicate/ns:name" -> JSON.
+pub fn set_pack_entries(files: BTreeMap<String, serde_json::Value>) {
+    let mut p = packs().write();
+    p.clear();
+    for (k, v) in files {
+        p.insert(k, json_tag(&v));
+    }
+}
+
+/// A registry entry from the data packs or the vanilla data, as NBT.
+pub fn registry_entry(dir: &str, id: &str) -> Option<Tag> {
+    let full = full(id);
+    if let Some(t) = packs().read().get(&format!("{dir}/{full}")) {
+        return Some(t.clone());
+    }
+    let short = full.strip_prefix("minecraft:")?;
+    crate::data::items::datapack_json(&format!("{dir}/{short}")).map(|v| json_tag(&v))
+}
+
+pub fn registry_has(dir: &str, id: &str) -> bool {
+    let full = full(id);
+    if packs().read().contains_key(&format!("{dir}/{full}")) {
+        return true;
+    }
+    full.strip_prefix("minecraft:").is_some_and(|s| crate::vanilla::datapack().get(&format!("{dir}/{s}.json")).is_some() || crate::data::items::datapack_json(&format!("{dir}/{s}")).is_some())
+}
+
+fn full(id: &str) -> String {
+    if id.contains(':') { id.to_string() } else { format!("minecraft:{id}") }
+}
+
+/// A data-pack JSON value as NBT, the way vanilla's JsonOps-to-NbtOps conversion does it.
+pub fn json_tag(v: &serde_json::Value) -> Tag {
+    use serde_json::Value;
+    match v {
+        Value::Null => Tag::Byte(0),
+        Value::Bool(b) => Tag::Byte(*b as i8),
+        Value::Number(n) => match n.as_i64() {
+            Some(i) if i32::try_from(i).is_ok() => Tag::Int(i as i32),
+            Some(i) => Tag::Long(i),
+            None => Tag::Double(n.as_f64().unwrap_or(0.0)),
+        },
+        Value::String(x) => Tag::String(x.clone()),
+        Value::Array(l) => {
+            let items: Vec<Tag> = l.iter().map(json_tag).collect();
+            let ty = items.first().map_or(0, Tag::id);
+            Tag::List(ty, items)
+        }
+        Value::Object(m) => {
+            let mut c = Compound::new();
+            for (k, x) in m {
+                c.insert(k.as_str(), json_tag(x));
+            }
+            Tag::Compound(c)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// The tree.
+
+/// A loot condition.
+#[derive(Clone, Debug)]
+pub enum Cond {
+    AllOf(Vec<Cond>),
+    AnyOf(Vec<Cond>),
+    Inverted(Box<Cond>),
+    /// A predicate from the registry, looked up when tested.
+    Ref(String),
+    RandomChance(Box<FloatP>),
+    /// `random_chance_with_enchanted_bonus`: the unenchanted chance (commands have no
+    /// attacker, so the enchanted chance never applies).
+    RandomChanceUnenchanted(f32),
+    Entity { target: Target, pred: Option<EntityPred> },
+    Scores { target: Target, scores: Vec<(String, IntRange)> },
+    FloatCheck(Box<FloatP>, FloatRange),
+    IntCheck(Box<IntP>, IntRange),
+    KilledByPlayer,
+    SurvivesExplosion,
+    Location { pred: Option<Box<LocPred>>, offset: [i32; 3] },
+    MatchBlock(BlockPred),
+    MatchTool(Option<ItemPred>),
+    /// `table_bonus`: the chance for enchantment level 0 (no tool in commands).
+    TableBonus(Vec<f32>),
+    Time { clock: String, period: Option<i64>, value: IntRange },
+    Weather { raining: Option<bool>, thundering: Option<bool> },
+    DamageSource,
+    EnchantmentActive(bool),
+    EnvAttribute(String),
+}
+
+/// Which entity of the loot context a condition looks at (vanilla `LootContext.EntityTarget`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Target {
+    This,
+    Attacker,
+    DirectAttacker,
+    AttackingPlayer,
+    TargetEntity,
+    InteractingEntity,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Unary {
+    Abs,
+    Ceil,
+    Floor,
+    Round,
+    Trunc,
+    Negate,
+    Sqrt,
+    Sin,
+    Cos,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Binary {
+    Sub,
+    Div,
+    Mod,
+    FloorDiv,
+    FloorMod,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Aggregate {
+    Sum,
+    Product,
+    Min,
+    Max,
+    Avg,
+    Length,
+}
+
+/// Where a `storage` number provider reads.
+#[derive(Clone, Debug)]
+pub struct Stored {
+    pub storage: String,
+    pub path: crate::command::args::NbtPath,
+}
+
+#[derive(Clone, Debug)]
+pub enum FloatP {
+    Const(f32),
+    Ref(String),
+    Uniform(Box<FloatP>, Box<FloatP>),
+    Unary(Unary, Box<FloatP>),
+    Binary(Binary, Box<FloatP>, Box<FloatP>),
+    Aggregate(Aggregate, Vec<FloatP>),
+    Pow(Box<FloatP>, Box<FloatP>),
+    Conditional(Box<Cond>, Box<FloatP>, Box<FloatP>),
+    Dispatch(Vec<(Cond, FloatP)>, Box<FloatP>),
+    Weighted(Vec<(FloatP, i32)>),
+    Storage(Stored, Box<FloatP>),
+    FromInt(Box<IntP>),
+    EnchantmentLevel,
+    EnvAttribute(String),
+}
+
+#[derive(Clone, Debug)]
+pub enum ScoreHolder {
+    Context(Target),
+    Fixed(String),
+}
+
+#[derive(Clone, Debug)]
+pub enum IntP {
+    Const(i32),
+    Ref(String),
+    Uniform(Box<IntP>, Box<IntP>),
+    Binomial(Box<IntP>, Box<FloatP>),
+    Unary(Unary, Box<IntP>),
+    Binary(Binary, Box<IntP>, Box<IntP>),
+    Aggregate(Aggregate, Vec<IntP>),
+    Pow(Box<IntP>, Box<IntP>),
+    Conditional(Box<Cond>, Box<IntP>, Box<IntP>),
+    Dispatch(Vec<(Cond, IntP)>, Box<IntP>),
+    Weighted(Vec<(IntP, i32)>),
+    Storage(Stored, Box<IntP>),
+    Score(ScoreHolder, String, Box<IntP>),
+    FromFloat(Box<FloatP>),
+    EnvAttribute(String),
+}
+
+/// `IntRangePredicate`: one value or optional bounds, each a number provider.
+#[derive(Clone, Debug)]
+pub enum IntRange {
+    Point(Box<IntP>),
+    Line(Option<Box<IntP>>, Option<Box<IntP>>),
+}
+
+#[derive(Clone, Debug)]
+pub enum FloatRange {
+    Point(Box<FloatP>),
+    Line(Option<Box<FloatP>>, Option<Box<FloatP>>),
+}
+
+/// `MinMaxBounds`: fixed bounds.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Bounds {
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+}
+
+impl Bounds {
+    pub fn any(&self) -> bool {
+        self.min.is_none() && self.max.is_none()
+    }
+    pub fn matches(&self, v: f64) -> bool {
+        self.min.is_none_or(|m| m <= v) && self.max.is_none_or(|m| v <= m)
+    }
+    /// Compare a squared value (distances).
+    pub fn matches_sqr(&self, v: f64) -> bool {
+        self.min.is_none_or(|m| v >= m * m.abs()) && self.max.is_none_or(|m| v <= m * m.abs())
+    }
+}
+
+/// A set of registry elements (`"id"`, `"#tag"` or a list of ids), held as full ids.
+#[derive(Clone, Debug, Default)]
+pub struct Holders(pub Vec<String>);
+
+impl Holders {
+    pub fn has(&self, id: &str) -> bool {
+        if id.contains(':') { self.0.iter().any(|x| x == id) } else { self.0.iter().any(|x| x.strip_prefix("minecraft:") == Some(id)) }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct EntityPred {
+    pub parts: Vec<EPart>,
+}
+
+#[derive(Clone, Debug)]
+pub enum EPart {
+    Type(Holders),
+    Location(LocPred),
+    SteppingOn(LocPred),
+    MovementAffectedBy(LocPred),
+    Distance(Distance),
+    Movement(Box<[Bounds; 7]>),
+    Effects(Vec<(String, EffectPred)>),
+    Nbt(Compound),
+    Flags(Vec<(Flag, bool)>),
+    Equipment(Vec<(i32, ItemPred)>),
+    Periodic(i32),
+    Vehicle(Box<EntityPred>),
+    Passenger(Box<EntityPred>),
+    Targeted(Box<EntityPred>),
+    Team(String),
+    Slots(Vec<(Vec<i32>, ItemPred)>),
+    Components(Compound),
+    PartialComponents(Vec<CompPred>),
+    Tags { any: Option<Vec<String>>, all: Option<Vec<String>>, none: Option<Vec<String>> },
+    Player(Box<PlayerPred>),
+    Sheep(Option<bool>),
+    CubeMob(Bounds),
+    Raider { has_raid: bool, captain: bool },
+    Lightning,
+    FishingHook(Option<bool>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Flag {
+    OnGround,
+    OnFire,
+    Sneaking,
+    Sprinting,
+    Swimming,
+    Flying,
+    Baby,
+    InWater,
+    FallFlying,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Distance {
+    pub x: Bounds,
+    pub y: Bounds,
+    pub z: Bounds,
+    pub horizontal: Bounds,
+    pub absolute: Bounds,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct EffectPred {
+    pub amplifier: Bounds,
+    pub duration: Bounds,
+    pub ambient: Option<bool>,
+    pub visible: Option<bool>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct PlayerPred {
+    pub level: Bounds,
+    pub food: Bounds,
+    pub saturation: Bounds,
+    pub gamemodes: Option<Vec<u8>>,
+    pub stats: usize,
+    pub recipes: Vec<(String, bool)>,
+    pub advancements: Vec<(String, AdvCheck)>,
+    pub looking_at: Option<EntityPred>,
+    pub input: Vec<(usize, bool)>,
+}
+
+#[derive(Clone, Debug)]
+pub enum AdvCheck {
+    Done(bool),
+    Criteria(Vec<(String, bool)>),
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct LocPred {
+    pub x: Bounds,
+    pub y: Bounds,
+    pub z: Bounds,
+    pub biomes: Option<Holders>,
+    pub structures: Option<Holders>,
+    pub dimension: Option<String>,
+    pub smokey: Option<bool>,
+    pub light: Option<Bounds>,
+    pub block: Option<BlockPred>,
+    pub fluid: Option<FluidPred>,
+    pub can_see_sky: Option<bool>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct BlockPred {
+    pub blocks: Option<Holders>,
+    pub state: Vec<(String, StateMatch)>,
+    pub nbt: Option<Compound>,
+    pub components: Option<Compound>,
+    pub partial: Vec<CompPred>,
+}
+
+#[derive(Clone, Debug)]
+pub enum StateMatch {
+    Exact(String),
+    Range(Option<String>, Option<String>),
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct FluidPred {
+    pub fluids: Option<Holders>,
+    pub state: Vec<(String, StateMatch)>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ItemPred {
+    pub items: Option<Holders>,
+    pub count: Bounds,
+    /// Exact component values (`components`).
+    pub components: Option<Compound>,
+    /// Data component predicates (`predicates`).
+    pub partial: Vec<CompPred>,
+}
+
+/// A data component predicate (`predicates` of an item predicate): the component it
+/// reads and the vanilla test, kept as NBT and run by the simulation.
+#[derive(Clone, Debug)]
+pub struct CompPred {
+    pub ty: String,
+    pub value: Tag,
+}
+
+// ---------------------------------------------------------------------------------------
+// Decoding helpers with vanilla's DataFixerUpper messages.
+
+/// SNBT as vanilla prints a tag in codec errors (HashMap key order).
+pub fn show(t: &Tag) -> String {
+    let mut t = t.clone();
+    crate::nbt::java_map_order(&mut t);
+    snbt::to_snbt(&t)
+}
+
+fn map(t: &Tag) -> DR<&Compound> {
+    t.as_compound().ok_or_else(|| format!("Not a map: {}", show(t)))
+}
+
+fn req<'a>(c: &'a Compound, k: &str) -> DR<&'a Tag> {
+    c.get(k).ok_or_else(|| format!("No key {k} in MapLike[{}]", show(&Tag::Compound(c.clone()))))
+}
+
+fn num(t: &Tag) -> DR<f64> {
+    t.as_f64().ok_or_else(|| "Not a number".to_string())
+}
+
+fn float(t: &Tag) -> DR<f32> {
+    Ok(num(t)? as f32)
+}
+
+/// `Codec.INT`: `Number.intValue()` of any numeric tag.
+fn int(t: &Tag) -> DR<i32> {
+    match t {
+        Tag::Float(f) => Ok(*f as i32),
+        Tag::Double(f) => Ok(*f as i32),
+        _ => t.as_i64().map(|v| v as i32).ok_or_else(|| "Not a number".to_string()),
+    }
+}
+
+fn boolean(t: &Tag) -> DR<bool> {
+    match t {
+        Tag::Byte(b) => Ok(*b != 0),
+        Tag::Short(_) | Tag::Int(_) | Tag::Long(_) => Ok(t.as_i64().unwrap_or(0) as i8 != 0),
+        Tag::Float(f) => Ok(*f as i32 as i8 != 0),
+        Tag::Double(f) => Ok(*f as i32 as i8 != 0),
+        _ => Err("Not a number".to_string()),
+    }
+}
+
+fn string(t: &Tag) -> DR<&str> {
+    t.as_str().ok_or_else(|| format!("Not a string: {}", show(t)))
+}
+
+fn ident(t: &Tag) -> DR<String> {
+    let s = string(t)?;
+    crate::command::reader::valid_id(s).ok_or_else(|| format!("Not a valid resource location: {s} Non [a-z0-9/._-] character in path of location: {s}"))
+}
+
+fn opt<'a>(c: &'a Compound, k: &str) -> Option<&'a Tag> {
+    c.get(k)
+}
+
+fn opt_bool(c: &Compound, k: &str) -> DR<Option<bool>> {
+    opt(c, k).map(boolean).transpose()
+}
+
+fn list(t: &Tag) -> DR<&[Tag]> {
+    match t {
+        Tag::List(_, l) => Ok(l.as_slice()),
+        _ => Err(format!("Not a list: {}", show(t))),
+    }
+}
+
+fn either<T>(first: DR<T>, second: impl FnOnce() -> DR<T>) -> DR<T> {
+    match first {
+        Ok(v) => Ok(v),
+        Err(a) => match second() {
+            Ok(v) => Ok(v),
+            Err(b) => Err(format!("Failed to parse either. First: {a}; Second: {b}")),
+        },
+    }
+}
+
+/// `MinMaxBounds`: a number or `{min, max}`.
+pub fn bounds(t: &Tag) -> DR<Bounds> {
+    either(
+        map(t).and_then(|c| Ok(Bounds { min: opt(c, "min").map(num).transpose()?, max: opt(c, "max").map(num).transpose()? })),
+        || num(t).map(|v| Bounds { min: Some(v), max: Some(v) }),
+    )
+}
+
+fn opt_bounds(c: &Compound, k: &str) -> DR<Bounds> {
+    Ok(opt(c, k).map(bounds).transpose()?.unwrap_or_default())
+}
+
+/// Members of a vanilla tag (`tags/<dir>/<name>.json`, nested tags resolved).
+pub fn tag_members(dir: &str, id: &str) -> Option<Vec<String>> {
+    static CACHE: OnceLock<RwLock<HashMap<String, Option<Vec<String>>>>> = OnceLock::new();
+    let key = format!("{dir}#{id}");
+    let cache = CACHE.get_or_init(|| RwLock::new(HashMap::new()));
+    if let Some(v) = cache.read().get(&key) {
+        return v.clone();
+    }
+    fn walk(dir: &str, id: &str, depth: u8, out: &mut Vec<String>) -> bool {
+        let Some(short) = id.strip_prefix("minecraft:") else { return false };
+        let Some(j) = crate::data::items::datapack_json(&format!("tags/{dir}/{short}")) else { return false };
+        for v in j.get("values").and_then(|v| v.as_array()).into_iter().flatten() {
+            let (s, required) = match v {
+                serde_json::Value::String(s) => (s.as_str(), true),
+                serde_json::Value::Object(o) => (o.get("id").and_then(|x| x.as_str()).unwrap_or(""), o.get("required").and_then(|x| x.as_bool()).unwrap_or(true)),
+                _ => continue,
+            };
+            match s.strip_prefix('#') {
+                Some(t) if depth < 16 => {
+                    if !walk(dir, &full(t), depth + 1, out) && required {
+                        return false;
+                    }
+                }
+                Some(_) => {}
+                None => out.push(full(s)),
+            }
+        }
+        true
+    }
+    let mut out = Vec::new();
+    let r = walk(dir, &full(id), 0, &mut out).then_some(out);
+    cache.write().insert(key, r.clone());
+    r
+}
+
+/// Whether a registry has an element (the registries predicates name).
+pub fn element_exists(reg: &str, id: &str) -> bool {
+    let Some(short) = id.strip_prefix("minecraft:") else {
+        // Other namespaces only come from data packs.
+        return matches!(reg, "worldgen/biome" | "worldgen/structure" | "enchantment" | "damage_type") && registry_has(reg, id);
+    };
+    match reg {
+        "item" => crate::data::items::item_id(short).is_some(),
+        "block" => crate::data::blocks::registry().block(short).is_some(),
+        "entity_type" => crate::game::mob::types::by_name(short).is_some() || NON_MOB_ENTITIES.contains(&short),
+        "fluid" => matches!(short, "empty" | "water" | "flowing_water" | "lava" | "flowing_lava"),
+        "mob_effect" => crate::game::effect::by_name(short).is_some(),
+        "worldgen/biome" => crate::data::blocks::registry().biome(short).is_some(),
+        "dimension" => true,
+        _ => registry_has(reg, id),
+    }
+}
+
+/// Entity types the mob registry does not list.
+const NON_MOB_ENTITIES: [&str; 6] = ["player", "item", "experience_orb", "falling_block", "tnt", "lightning_bolt"];
+
+/// `RegistryCodecs.holderSet`: `"#tag"`, a list of ids, or one id.
+fn holders(t: &Tag, reg: &str) -> DR<Holders> {
+    let tag_dir = reg;
+    if let Some(s) = t.as_str() {
+        if let Some(tag) = s.strip_prefix('#') {
+            let id = crate::command::reader::valid_id(tag).ok_or_else(|| format!("Not a valid resource location: {tag}"))?;
+            return match tag_members(tag_dir, &id) {
+                Some(m) => Ok(Holders(m)),
+                None => Err(format!("Missing tag: '{id}' in 'minecraft:{reg}'")),
+            };
+        }
+    }
+    let one = |t: &Tag| -> DR<String> {
+        let id = ident(t)?;
+        if element_exists(reg, &id) { Ok(id) } else { Err(format!("Failed to get element {id} from registry minecraft:{reg}")) }
+    };
+    either(Err("Not a tag id".to_string()), || {
+        either(list(t).and_then(|l| l.iter().map(one).collect::<DR<Vec<_>>>()).map(Holders), || one(t).map(|id| Holders(vec![id])))
+    })
+}
+
+fn target(t: &Tag) -> DR<Target> {
+    let s = string(t)?;
+    Ok(match s {
+        "this" => Target::This,
+        "attacker" => Target::Attacker,
+        "direct_attacker" => Target::DirectAttacker,
+        "attacking_player" => Target::AttackingPlayer,
+        "target_entity" => Target::TargetEntity,
+        "interacting_entity" => Target::InteractingEntity,
+        _ => return Err(format!("Unknown element name: {s}")),
+    })
+}
+
+/// The `type` of a dispatched map, checked against a registry's names.
+fn dispatch_type(c: &Compound, reg: &str, names: &[&str]) -> DR<String> {
+    let id = ident(req(c, "type")?)?;
+    match id.strip_prefix("minecraft:") {
+        Some(s) if names.contains(&s) => Ok(s.to_string()),
+        _ => Err(format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:{reg}]: {id}")),
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Conditions.
+
+const CONDITION_TYPES: [&str; 20] = [
+    "all_of",
+    "any_of",
+    "damage_source_properties",
+    "enchantment_active_check",
+    "entity_properties",
+    "entity_scores",
+    "environment_attribute_check",
+    "float_value_check",
+    "int_value_check",
+    "inverted",
+    "killed_by_player",
+    "location_check",
+    "match_block",
+    "match_tool",
+    "random_chance",
+    "random_chance_with_enchanted_bonus",
+    "survives_explosion",
+    "table_bonus",
+    "time_check",
+    "weather_check",
+];
+
+/// `LootItemCondition.CODEC` (a holder: a predicate id or an inline condition).
+pub fn condition(t: &Tag) -> DR<Cond> {
+    if t.as_str().is_some() {
+        let id = ident(t)?;
+        return if registry_has("predicate", &id) { Ok(Cond::Ref(id)) } else { Err(format!("Failed to get element {id} from registry minecraft:predicate")) };
+    }
+    direct_condition(t)
+}
+
+/// `LootItemCondition.DIRECT_CODEC`: an inline condition.
+pub fn direct_condition(t: &Tag) -> DR<Cond> {
+    let c = map(t)?;
+    let ty = dispatch_type(c, "loot_condition_type", &CONDITION_TYPES)?;
+    Ok(match ty.as_str() {
+        "all_of" | "any_of" => {
+            let terms = list(req(c, "terms")?)?.iter().map(condition).collect::<DR<Vec<_>>>()?;
+            if ty == "all_of" { Cond::AllOf(terms) } else { Cond::AnyOf(terms) }
+        }
+        "inverted" => Cond::Inverted(Box::new(condition(req(c, "term")?)?)),
+        "random_chance" => Cond::RandomChance(Box::new(float_provider(req(c, "chance")?)?)),
+        "random_chance_with_enchanted_bonus" => {
+            let chance = float(req(c, "unenchanted_chance")?)?;
+            if !(0.0..=1.0).contains(&chance) {
+                return Err(format!("Value {chance} outside of range [0.0:1.0]"));
+            }
+            req(c, "enchanted_chance")?;
+            enchantment(req(c, "enchantment")?)?;
+            Cond::RandomChanceUnenchanted(chance)
+        }
+        "entity_properties" => {
+            let target = target(req(c, "entity")?)?;
+            let pred = opt(c, "predicate").map(entity_pred).transpose()?;
+            Cond::Entity { target, pred }
+        }
+        "entity_scores" => {
+            let scores = map(req(c, "scores")?)?.0.iter().map(|(k, v)| Ok((k.clone(), int_range(v)?))).collect::<DR<Vec<_>>>()?;
+            Cond::Scores { target: target(req(c, "entity")?)?, scores }
+        }
+        "float_value_check" => Cond::FloatCheck(Box::new(float_provider(req(c, "value")?)?), float_range(req(c, "test")?)?),
+        "int_value_check" => Cond::IntCheck(Box::new(int_provider(req(c, "value")?)?), int_range(req(c, "test")?)?),
+        "killed_by_player" => Cond::KilledByPlayer,
+        "survives_explosion" => Cond::SurvivesExplosion,
+        "location_check" => {
+            let pred = opt(c, "predicate").map(location).transpose()?.map(Box::new);
+            let o = |k| opt(c, k).map(int).transpose().map(|v| v.unwrap_or(0));
+            Cond::Location { pred, offset: [o("offsetX")?, o("offsetY")?, o("offsetZ")?] }
+        }
+        "match_block" => Cond::MatchBlock(block_pred(c)?),
+        "match_tool" => Cond::MatchTool(opt(c, "predicate").map(item_pred).transpose()?),
+        "table_bonus" => {
+            enchantment(req(c, "enchantment")?)?;
+            let chances = list(req(c, "chances")?)?.iter().map(float).collect::<DR<Vec<_>>>()?;
+            if chances.is_empty() {
+                return Err("List must have contents".to_string());
+            }
+            Cond::TableBonus(chances)
+        }
+        "time_check" => {
+            let clock = ident(req(c, "clock")?)?;
+            if !registry_has("world_clock", &clock) {
+                return Err(format!("Failed to get element {clock} from registry minecraft:world_clock"));
+            }
+            let period = opt(c, "period").map(|t| t.as_i64().ok_or_else(|| "Not a number".to_string())).transpose()?;
+            Cond::Time { clock, period, value: int_range(req(c, "value")?)? }
+        }
+        "weather_check" => Cond::Weather { raining: opt_bool(c, "raining")?, thundering: opt_bool(c, "thundering")? },
+        "damage_source_properties" => Cond::DamageSource,
+        "enchantment_active_check" => Cond::EnchantmentActive(boolean(req(c, "active")?)?),
+        _ => Cond::EnvAttribute(env_attribute(req(c, "attribute")?, None)?),
+    })
+}
+
+fn enchantment(t: &Tag) -> DR<String> {
+    let id = ident(t)?;
+    if element_exists("enchantment", &id) { Ok(id) } else { Err(format!("Failed to get element {id} from registry minecraft:enchantment")) }
+}
+
+/// Environment attributes (`EnvironmentAttributes.CODEC`); `convert` names the number
+/// type a provider needs ("a float", "an integer").
+fn env_attribute(t: &Tag, convert: Option<&str>) -> DR<String> {
+    let id = ident(t)?;
+    let Some(short) = id.strip_prefix("minecraft:") else { return Err(format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:environment_attribute]: {id}")) };
+    let Some(&(_, kind)) = ENV_ATTRIBUTES.iter().find(|(n, _)| *n == short) else {
+        return Err(format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:environment_attribute]: {id}"));
+    };
+    if let Some(what) = convert {
+        let ok = match what {
+            "a float" => matches!(kind, 'f' | 'i'),
+            _ => matches!(kind, 'f' | 'i'),
+        };
+        if !ok {
+            return Err(format!("{id} cannot be converted to {what}"));
+        }
+    }
+    Ok(id)
+}
+
+/// Vanilla environment attributes and their value kinds: f float, i int (number kinds
+/// convert to providers), b boolean, c colour, o other.
+const ENV_ATTRIBUTES: [(&str, char); 39] = [
+    ("audio/ambient_sounds", 'o'),
+    ("audio/background_music", 'o'),
+    ("audio/firefly_bush_sounds", 'b'),
+    ("audio/music_volume", 'f'),
+    ("gameplay/baby_villager_activity", 'o'),
+    ("gameplay/bed_rule", 'o'),
+    ("gameplay/bees_stay_in_hive", 'b'),
+    ("gameplay/can_pillager_patrol_spawn", 'b'),
+    ("gameplay/can_start_raid", 'b'),
+    ("gameplay/cat_waking_up_gift_chance", 'f'),
+    ("gameplay/creaking_active", 'b'),
+    ("gameplay/eyeblossom_open", 'o'),
+    ("gameplay/fast_lava", 'b'),
+    ("gameplay/increased_fire_burnout", 'b'),
+    ("gameplay/monsters_burn", 'b'),
+    ("gameplay/nether_portal_spawns_piglin", 'b'),
+    ("gameplay/piglins_zombify", 'b'),
+    ("gameplay/respawn_anchor_works", 'b'),
+    ("gameplay/sky_light_level", 'f'),
+    ("gameplay/snow_golem_melts", 'b'),
+    ("gameplay/surface_slime_spawn_chance", 'f'),
+    ("gameplay/turtle_egg_hatch_chance", 'f'),
+    ("gameplay/villager_activity", 'o'),
+    ("gameplay/water_evaporates", 'b'),
+    ("visual/ambient_light_color", 'c'),
+    ("visual/ambient_particles", 'o'),
+    ("visual/block_light_tint", 'c'),
+    ("visual/cloud_color", 'c'),
+    ("visual/cloud_fog_end_distance", 'f'),
+    ("visual/cloud_height", 'f'),
+    ("visual/default_dripstone_particle", 'o'),
+    ("visual/fog_color", 'c'),
+    ("visual/fog_end_distance", 'f'),
+    ("visual/fog_start_distance", 'f'),
+    ("visual/moon_angle", 'f'),
+    ("visual/moon_phase", 'o'),
+    ("visual/night_vision_color", 'c'),
+    ("visual/sky_color", 'c'),
+    ("visual/sky_light_color", 'c'),
+];
+
+// ---------------------------------------------------------------------------------------
+// Number providers.
+
+const FLOAT_TYPES: [&str; 28] = [
+    "abs",
+    "add",
+    "avg",
+    "ceil",
+    "conditional",
+    "constant",
+    "cos",
+    "div",
+    "enchantment_level",
+    "environment_attribute",
+    "floor",
+    "from_int",
+    "length",
+    "max",
+    "min",
+    "mod",
+    "mul",
+    "negate",
+    "number_dispatcher",
+    "pow",
+    "round",
+    "sin",
+    "sqrt",
+    "storage",
+    "sub",
+    "truncate",
+    "uniform",
+    "weighted_list",
+];
+
+const INT_TYPES: [&str; 23] = [
+    "abs",
+    "add",
+    "avg",
+    "binomial",
+    "conditional",
+    "constant",
+    "div",
+    "environment_attribute",
+    "floor_div",
+    "floor_mod",
+    "from_float",
+    "max",
+    "min",
+    "mod",
+    "mul",
+    "negate",
+    "number_dispatcher",
+    "pow",
+    "score",
+    "storage",
+    "sub",
+    "uniform",
+    "weighted_list",
+];
+
+/// `ContextFloatProviders.CODEC`: a registry id, a number or a typed provider.
+pub fn float_provider(t: &Tag) -> DR<FloatP> {
+    if t.as_str().is_some() {
+        let id = ident(t)?;
+        return if registry_has("context_float_provider", &id) {
+            Ok(FloatP::Ref(id))
+        } else {
+            Err(format!("Failed to get element {id} from registry minecraft:context_float_provider"))
+        };
+    }
+    direct_float(t)
+}
+
+/// `ContextFloatProviders.DIRECT_CODEC`: a number or a typed provider.
+pub fn direct_float(t: &Tag) -> DR<FloatP> {
+    either(float(t).map(FloatP::Const), || typed_float(t))
+}
+
+fn typed_float(t: &Tag) -> DR<FloatP> {
+    let c = map(t)?;
+    let ty = dispatch_type(c, "context_float_provider_type", &FLOAT_TYPES)?;
+    let f = |k: &str| float_provider(req(c, k)?).map(Box::new);
+    Ok(match ty.as_str() {
+        "constant" => FloatP::Const(float(req(c, "value")?)?),
+        "uniform" => FloatP::Uniform(f("min")?, f("max")?),
+        "abs" | "ceil" | "floor" | "round" | "truncate" | "negate" | "sqrt" | "sin" | "cos" => FloatP::Unary(unary(&ty), f("input")?),
+        "sub" | "div" | "mod" => FloatP::Binary(binary(&ty), f("left")?, f("right")?),
+        "add" | "mul" | "min" | "max" | "avg" | "length" => {
+            let l = list(req(c, "inputs")?)?.iter().map(float_provider).collect::<DR<Vec<_>>>()?;
+            FloatP::Aggregate(aggregate(&ty), l)
+        }
+        "pow" => FloatP::Pow(f("base")?, f("exponent")?),
+        "conditional" => {
+            let on_false = opt(c, "on_false").map(float_provider).transpose()?.unwrap_or(FloatP::Const(0.0));
+            FloatP::Conditional(Box::new(condition(req(c, "condition")?)?), f("on_true")?, Box::new(on_false))
+        }
+        "number_dispatcher" => {
+            let cases = list(req(c, "cases")?)?
+                .iter()
+                .map(|x| {
+                    let m = map(x)?;
+                    Ok((condition(req(m, "condition")?)?, float_provider(req(m, "value")?)?))
+                })
+                .collect::<DR<Vec<_>>>()?;
+            let d = opt(c, "default").map(float_provider).transpose()?.unwrap_or(FloatP::Const(0.0));
+            FloatP::Dispatch(cases, Box::new(d))
+        }
+        "weighted_list" => FloatP::Weighted(weighted(req(c, "distribution")?, float_provider)?),
+        "storage" => {
+            let fb = opt(c, "fallback").map(float_provider).transpose()?.unwrap_or(FloatP::Const(0.0));
+            FloatP::Storage(stored(c)?, Box::new(fb))
+        }
+        "from_int" => FloatP::FromInt(Box::new(int_provider(req(c, "input")?)?)),
+        "enchantment_level" => {
+            req(c, "amount")?;
+            FloatP::EnchantmentLevel
+        }
+        _ => FloatP::EnvAttribute(env_attribute(req(c, "attribute")?, Some("a float"))?),
+    })
+}
+
+/// `ContextIntProviders.CODEC`.
+pub fn int_provider(t: &Tag) -> DR<IntP> {
+    if t.as_str().is_some() {
+        let id = ident(t)?;
+        return if registry_has("context_int_provider", &id) { Ok(IntP::Ref(id)) } else { Err(format!("Failed to get element {id} from registry minecraft:context_int_provider")) };
+    }
+    direct_int(t)
+}
+
+pub fn direct_int(t: &Tag) -> DR<IntP> {
+    either(int(t).map(IntP::Const), || typed_int(t))
+}
+
+fn typed_int(t: &Tag) -> DR<IntP> {
+    let c = map(t)?;
+    let ty = dispatch_type(c, "context_int_provider_type", &INT_TYPES)?;
+    let f = |k: &str| int_provider(req(c, k)?).map(Box::new);
+    Ok(match ty.as_str() {
+        "constant" => IntP::Const(int(req(c, "value")?)?),
+        "uniform" => IntP::Uniform(f("min")?, f("max")?),
+        "binomial" => IntP::Binomial(f("n")?, Box::new(float_provider(req(c, "p")?)?)),
+        "abs" | "negate" => IntP::Unary(unary(&ty), f("input")?),
+        "sub" | "div" | "mod" | "floor_div" | "floor_mod" => IntP::Binary(binary(&ty), f("left")?, f("right")?),
+        "add" | "mul" | "min" | "max" | "avg" => {
+            let l = list(req(c, "inputs")?)?.iter().map(int_provider).collect::<DR<Vec<_>>>()?;
+            IntP::Aggregate(aggregate(&ty), l)
+        }
+        "pow" => IntP::Pow(f("base")?, f("exponent")?),
+        "conditional" => {
+            let on_false = opt(c, "on_false").map(int_provider).transpose()?.unwrap_or(IntP::Const(0));
+            IntP::Conditional(Box::new(condition(req(c, "condition")?)?), f("on_true")?, Box::new(on_false))
+        }
+        "number_dispatcher" => {
+            let cases = list(req(c, "cases")?)?
+                .iter()
+                .map(|x| {
+                    let m = map(x)?;
+                    Ok((condition(req(m, "condition")?)?, int_provider(req(m, "value")?)?))
+                })
+                .collect::<DR<Vec<_>>>()?;
+            let d = opt(c, "default").map(int_provider).transpose()?.unwrap_or(IntP::Const(0));
+            IntP::Dispatch(cases, Box::new(d))
+        }
+        "weighted_list" => IntP::Weighted(weighted(req(c, "distribution")?, int_provider)?),
+        "storage" => {
+            let fb = opt(c, "fallback").map(int_provider).transpose()?.unwrap_or(IntP::Const(0));
+            IntP::Storage(stored(c)?, Box::new(fb))
+        }
+        "score" => {
+            let holder = score_holder(req(c, "target")?)?;
+            let score = string(req(c, "score")?)?.to_string();
+            let fb = opt(c, "fallback").map(int_provider).transpose()?.unwrap_or(IntP::Const(0));
+            IntP::Score(holder, score, Box::new(fb))
+        }
+        "from_float" => IntP::FromFloat(Box::new(float_provider(req(c, "input")?)?)),
+        _ => IntP::EnvAttribute(env_attribute(req(c, "attribute")?, Some("an integer"))?),
+    })
+}
+
+fn unary(ty: &str) -> Unary {
+    match ty {
+        "abs" => Unary::Abs,
+        "ceil" => Unary::Ceil,
+        "floor" => Unary::Floor,
+        "round" => Unary::Round,
+        "truncate" => Unary::Trunc,
+        "sqrt" => Unary::Sqrt,
+        "sin" => Unary::Sin,
+        "cos" => Unary::Cos,
+        _ => Unary::Negate,
+    }
+}
+
+fn binary(ty: &str) -> Binary {
+    match ty {
+        "sub" => Binary::Sub,
+        "div" => Binary::Div,
+        "floor_div" => Binary::FloorDiv,
+        "floor_mod" => Binary::FloorMod,
+        _ => Binary::Mod,
+    }
+}
+
+fn aggregate(ty: &str) -> Aggregate {
+    match ty {
+        "add" => Aggregate::Sum,
+        "mul" => Aggregate::Product,
+        "min" => Aggregate::Min,
+        "max" => Aggregate::Max,
+        "avg" => Aggregate::Avg,
+        _ => Aggregate::Length,
+    }
+}
+
+/// `WeightedList.nonEmptyCodec`: `[{data, weight}]`.
+fn weighted<T>(t: &Tag, f: fn(&Tag) -> DR<T>) -> DR<Vec<(T, i32)>> {
+    let l = list(t)?;
+    if l.is_empty() {
+        return Err("Weighted list must contain at least one entry with non-zero weight".to_string());
+    }
+    l.iter()
+        .map(|x| {
+            let m = map(x)?;
+            let w = int(req(m, "weight")?)?;
+            if w < 0 {
+                return Err(format!("Value must be non-negative: {w}"));
+            }
+            Ok((f(req(m, "data")?)?, w))
+        })
+        .collect()
+}
+
+fn stored(c: &Compound) -> DR<Stored> {
+    let storage = ident(req(c, "storage")?)?;
+    let p = string(req(c, "path")?)?;
+    let mut r = crate::command::reader::Reader::new(p);
+    let path = crate::command::args::nbt_path(&mut r).map_err(|e| format!("Failed to parse path {p}: {}", e.msg.to_plain()))?;
+    Ok(Stored { storage, path })
+}
+
+/// `ScoreboardNameProviders.CODEC`: an entity target, or `fixed` / `context` providers.
+fn score_holder(t: &Tag) -> DR<ScoreHolder> {
+    either(target(t).map(ScoreHolder::Context), || {
+        let c = map(t)?;
+        let ty = dispatch_type(c, "loot_score_provider_type", &["fixed", "context"])?;
+        Ok(if ty == "fixed" { ScoreHolder::Fixed(string(req(c, "name")?)?.to_string()) } else { ScoreHolder::Context(target(req(c, "target")?)?) })
+    })
+}
+
+pub fn int_range(t: &Tag) -> DR<IntRange> {
+    either(int_provider(t).map(|p| IntRange::Point(Box::new(p))), || {
+        let c = map(t)?;
+        let min = opt(c, "min").map(int_provider).transpose()?.map(Box::new);
+        let max = opt(c, "max").map(int_provider).transpose()?.map(Box::new);
+        Ok(IntRange::Line(min, max))
+    })
+}
+
+pub fn float_range(t: &Tag) -> DR<FloatRange> {
+    either(float_provider(t).map(|p| FloatRange::Point(Box::new(p))), || {
+        let c = map(t)?;
+        let min = opt(c, "min").map(float_provider).transpose()?.map(Box::new);
+        let max = opt(c, "max").map(float_provider).transpose()?.map(Box::new);
+        Ok(FloatRange::Line(min, max))
+    })
+}
+
+impl FloatP {
+    /// Parts that need the enchantment level, which no command context has (vanilla's
+    /// validation then fails).
+    pub fn needs_enchantment_level(&self) -> bool {
+        match self {
+            FloatP::EnchantmentLevel => true,
+            FloatP::Uniform(a, b) | FloatP::Binary(_, a, b) | FloatP::Pow(a, b) | FloatP::Conditional(_, a, b) => a.needs_enchantment_level() || b.needs_enchantment_level(),
+            FloatP::Unary(_, a) => a.needs_enchantment_level(),
+            FloatP::Aggregate(_, l) => l.iter().any(|x| x.needs_enchantment_level()),
+            FloatP::Dispatch(l, d) => d.needs_enchantment_level() || l.iter().any(|(_, x)| x.needs_enchantment_level()),
+            FloatP::Weighted(l) => l.iter().any(|(x, _)| x.needs_enchantment_level()),
+            FloatP::Storage(_, f) => f.needs_enchantment_level(),
+            FloatP::FromInt(i) => i.needs_enchantment_level(),
+            _ => false,
+        }
+    }
+}
+
+impl IntP {
+    pub fn needs_enchantment_level(&self) -> bool {
+        match self {
+            IntP::Uniform(a, b) | IntP::Binary(_, a, b) | IntP::Pow(a, b) | IntP::Conditional(_, a, b) => a.needs_enchantment_level() || b.needs_enchantment_level(),
+            IntP::Binomial(n, p) => n.needs_enchantment_level() || p.needs_enchantment_level(),
+            IntP::Unary(_, a) => a.needs_enchantment_level(),
+            IntP::Aggregate(_, l) => l.iter().any(|x| x.needs_enchantment_level()),
+            IntP::Dispatch(l, d) => d.needs_enchantment_level() || l.iter().any(|(_, x)| x.needs_enchantment_level()),
+            IntP::Weighted(l) => l.iter().any(|(x, _)| x.needs_enchantment_level()),
+            IntP::Storage(_, f) | IntP::Score(_, _, f) => f.needs_enchantment_level(),
+            IntP::FromFloat(f) => f.needs_enchantment_level(),
+            _ => false,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Entity predicates.
+
+const SUB_PREDICATES: [&str; 25] = [
+    "components",
+    "distance",
+    "effects",
+    "entity_tags",
+    "entity_type",
+    "equipment",
+    "flags",
+    "location",
+    "movement",
+    "movement_affected_by",
+    "nbt",
+    "passenger",
+    "periodic_tick",
+    "predicates",
+    "slots",
+    "stepping_on",
+    "targeted_entity",
+    "team",
+    "type_specific/cube_mob",
+    "type_specific/fishing_hook",
+    "type_specific/lightning",
+    "type_specific/player",
+    "type_specific/raider",
+    "type_specific/sheep",
+    "vehicle",
+];
+
+/// `EntityPredicate.CODEC`: a map from sub-predicate types to their values.
+pub fn entity_pred(t: &Tag) -> DR<EntityPred> {
+    let c = map(t)?;
+    let mut parts = Vec::new();
+    let missed = || format!(" missed input: {}", show(t));
+    for (k, v) in c.0.iter() {
+        let id = crate::command::reader::valid_id(k).unwrap_or_default();
+        let Some(short) = id.strip_prefix("minecraft:").filter(|s| SUB_PREDICATES.contains(s)) else {
+            let e = format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:entity_sub_predicate_type]: {id}");
+            return Err(format!("{e}; {e}{}", missed()));
+        };
+        let part = sub_predicate(short, v).map_err(|e| format!("{e}{}", missed()))?;
+        parts.push((order(&part), part));
+    }
+    // Vanilla tests the type first and other entities and NBT last.
+    parts.sort_by_key(|(o, _)| *o);
+    Ok(EntityPred { parts: parts.into_iter().map(|(_, p)| p).collect() })
+}
+
+fn order(p: &EPart) -> i32 {
+    match p {
+        EPart::Type(_) => -1,
+        EPart::Vehicle(_) | EPart::Passenger(_) | EPart::Targeted(_) | EPart::Lightning | EPart::Player(_) => 1,
+        EPart::Nbt(_) => 2,
+        _ => 0,
+    }
+}
+
+fn sub_predicate(ty: &str, v: &Tag) -> DR<EPart> {
+    Ok(match ty {
+        "entity_type" => EPart::Type(holders(v, "entity_type")?),
+        "location" => EPart::Location(location(v)?),
+        "stepping_on" => EPart::SteppingOn(location(v)?),
+        "movement_affected_by" => EPart::MovementAffectedBy(location(v)?),
+        "distance" => {
+            let c = map(v)?;
+            EPart::Distance(Distance {
+                x: opt_bounds(c, "x")?,
+                y: opt_bounds(c, "y")?,
+                z: opt_bounds(c, "z")?,
+                horizontal: opt_bounds(c, "horizontal")?,
+                absolute: opt_bounds(c, "absolute")?,
+            })
+        }
+        "movement" => {
+            let c = map(v)?;
+            let keys = ["x", "y", "z", "speed", "horizontal_speed", "vertical_speed", "fall_distance"];
+            let mut b = [Bounds::default(); 7];
+            for (i, k) in keys.iter().enumerate() {
+                b[i] = opt_bounds(c, k)?;
+            }
+            EPart::Movement(Box::new(b))
+        }
+        "effects" => {
+            let c = map(v)?;
+            let mut out = Vec::new();
+            for (k, x) in c.0.iter() {
+                let id = crate::command::reader::valid_id(k).unwrap_or_default();
+                if !element_exists("mob_effect", &id) {
+                    return Err(format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:mob_effect]: {id}"));
+                }
+                let m = map(x)?;
+                out.push((
+                    id,
+                    EffectPred { amplifier: opt_bounds(m, "amplifier")?, duration: opt_bounds(m, "duration")?, ambient: opt_bool(m, "ambient")?, visible: opt_bool(m, "visible")? },
+                ));
+            }
+            EPart::Effects(out)
+        }
+        "nbt" => EPart::Nbt(nbt_compound(v)?),
+        "flags" => {
+            let c = map(v)?;
+            let keys = [
+                ("is_on_ground", Flag::OnGround),
+                ("is_on_fire", Flag::OnFire),
+                ("is_sneaking", Flag::Sneaking),
+                ("is_sprinting", Flag::Sprinting),
+                ("is_swimming", Flag::Swimming),
+                ("is_flying", Flag::Flying),
+                ("is_baby", Flag::Baby),
+                ("is_in_water", Flag::InWater),
+                ("is_fall_flying", Flag::FallFlying),
+            ];
+            let mut out = Vec::new();
+            for (k, f) in keys {
+                if let Some(b) = opt_bool(c, k)? {
+                    out.push((f, b));
+                }
+            }
+            EPart::Flags(out)
+        }
+        "equipment" => {
+            let c = map(v)?;
+            let slots = [("head", 103), ("chest", 102), ("legs", 101), ("feet", 100), ("body", 105), ("saddle", 106), ("mainhand", 98), ("offhand", 99)];
+            let mut out = Vec::new();
+            for (k, n) in slots {
+                if let Some(x) = opt(c, k) {
+                    out.push((n, item_pred(x)?));
+                }
+            }
+            EPart::Equipment(out)
+        }
+        "periodic_tick" => {
+            let n = int(v)?;
+            if n <= 0 {
+                return Err(format!("Value must be positive: {n}"));
+            }
+            EPart::Periodic(n)
+        }
+        "vehicle" => EPart::Vehicle(Box::new(entity_pred(v)?)),
+        "passenger" => EPart::Passenger(Box::new(entity_pred(v)?)),
+        "targeted_entity" => EPart::Targeted(Box::new(entity_pred(v)?)),
+        "team" => EPart::Team(string(v)?.to_string()),
+        "slots" => EPart::Slots(slots(v)?),
+        "components" => EPart::Components(map(v)?.clone()),
+        "predicates" => EPart::PartialComponents(comp_preds(v)?),
+        "entity_tags" => {
+            let c = map(v)?;
+            let l = |k: &str| -> DR<Option<Vec<String>>> { opt(c, k).map(|x| list(x)?.iter().map(|s| string(s).map(str::to_string)).collect()).transpose() };
+            EPart::Tags { any: l("any_of")?, all: l("all_of")?, none: l("none_of")? }
+        }
+        "type_specific/player" => EPart::Player(Box::new(player_pred(v)?)),
+        "type_specific/sheep" => EPart::Sheep(opt_bool(map(v)?, "sheared")?),
+        "type_specific/cube_mob" => EPart::CubeMob(opt_bounds(map(v)?, "size")?),
+        "type_specific/raider" => {
+            let c = map(v)?;
+            EPart::Raider { has_raid: opt_bool(c, "has_raid")?.unwrap_or(false), captain: opt_bool(c, "is_captain")?.unwrap_or(false) }
+        }
+        "type_specific/fishing_hook" => EPart::FishingHook(opt_bool(map(v)?, "in_open_water")?),
+        _ => {
+            map(v)?;
+            EPart::Lightning
+        }
+    })
+}
+
+/// `TagParser.LENIENT_CODEC`: a compound, or a string of SNBT.
+fn nbt_compound(t: &Tag) -> DR<Compound> {
+    match t {
+        Tag::Compound(c) => Ok(c.clone()),
+        Tag::String(s) => match snbt::parse_str(s) {
+            Ok(Tag::Compound(c)) => Ok(c),
+            Ok(_) => Err(format!("Expected compound tag: {s}")),
+            Err(e) => Err(e.msg.to_plain()),
+        },
+        _ => Err(format!("Not a map: {}", show(t))),
+    }
+}
+
+fn slots(t: &Tag) -> DR<Vec<(Vec<i32>, ItemPred)>> {
+    let c = map(t)?;
+    c.0.iter()
+        .map(|(k, v)| {
+            let range = crate::command::args::slot_range(k).ok_or_else(|| format!("Unknown slot range: {k}"))?;
+            Ok((range, item_pred(v)?))
+        })
+        .collect()
+}
+
+fn player_pred(t: &Tag) -> DR<PlayerPred> {
+    let c = map(t)?;
+    let mut p = PlayerPred { level: opt_bounds(c, "level")?, ..Default::default() };
+    if let Some(f) = opt(c, "food") {
+        let m = map(f)?;
+        p.food = opt_bounds(m, "level")?;
+        p.saturation = opt_bounds(m, "saturation")?;
+    }
+    if let Some(g) = opt(c, "gamemode") {
+        let modes = list(g)?
+            .iter()
+            .map(|x| {
+                let s = string(x)?;
+                ["survival", "creative", "adventure", "spectator"].iter().position(|m| *m == s).map(|i| i as u8).ok_or_else(|| format!("Unknown element name: {s}"))
+            })
+            .collect::<DR<Vec<_>>>()?;
+        p.gamemodes = Some(modes);
+    }
+    if let Some(s) = opt(c, "stats") {
+        p.stats = list(s)?.len();
+    }
+    if let Some(r) = opt(c, "recipes") {
+        p.recipes = map(r)?.0.iter().map(|(k, v)| Ok((full(k), boolean(v)?))).collect::<DR<Vec<_>>>()?;
+    }
+    if let Some(a) = opt(c, "advancements") {
+        p.advancements = map(a)?
+            .0
+            .iter()
+            .map(|(k, v)| {
+                let check = either(boolean(v).map(AdvCheck::Done), || {
+                    Ok(AdvCheck::Criteria(map(v)?.0.iter().map(|(n, b)| Ok((n.clone(), boolean(b)?))).collect::<DR<Vec<_>>>()?))
+                })?;
+                Ok((full(k), check))
+            })
+            .collect::<DR<Vec<_>>>()?;
+    }
+    if let Some(l) = opt(c, "looking_at") {
+        p.looking_at = Some(entity_pred(l)?);
+    }
+    if let Some(i) = opt(c, "input") {
+        let m = map(i)?;
+        for (n, k) in ["forward", "backward", "left", "right", "jump", "sneak", "sprint"].iter().enumerate() {
+            if let Some(b) = opt_bool(m, k)? {
+                p.input.push((n, b));
+            }
+        }
+    }
+    Ok(p)
+}
+
+// ---------------------------------------------------------------------------------------
+// Locations, blocks, fluids, items.
+
+pub fn location(t: &Tag) -> DR<LocPred> {
+    let c = map(t)?;
+    let mut l = LocPred::default();
+    if let Some(p) = opt(c, "position") {
+        let m = map(p)?;
+        l.x = opt_bounds(m, "x")?;
+        l.y = opt_bounds(m, "y")?;
+        l.z = opt_bounds(m, "z")?;
+    }
+    l.biomes = opt(c, "biomes").map(|x| holders(x, "worldgen/biome")).transpose()?;
+    l.structures = opt(c, "structures").map(|x| holders(x, "worldgen/structure")).transpose()?;
+    l.dimension = opt(c, "dimension").map(ident).transpose()?;
+    l.smokey = opt_bool(c, "smokey")?;
+    if let Some(x) = opt(c, "light") {
+        l.light = Some(opt_bounds(map(x)?, "light")?);
+    }
+    l.block = opt(c, "block").map(|x| map(x).and_then(block_pred)).transpose()?;
+    if let Some(x) = opt(c, "fluid") {
+        let m = map(x)?;
+        l.fluid = Some(FluidPred { fluids: opt(m, "fluids").map(|f| holders(f, "fluid")).transpose()?, state: state_props(m)? });
+    }
+    l.can_see_sky = opt_bool(c, "can_see_sky")?;
+    Ok(l)
+}
+
+fn state_props(c: &Compound) -> DR<Vec<(String, StateMatch)>> {
+    let Some(s) = opt(c, "state") else { return Ok(Vec::new()) };
+    map(s)?
+        .0
+        .iter()
+        .map(|(k, v)| {
+            let m = match v {
+                Tag::Compound(r) => {
+                    let s = |key: &str| -> DR<Option<String>> { opt(r, key).map(|x| scalar(x)).transpose() };
+                    StateMatch::Range(s("min")?, s("max")?)
+                }
+                _ => StateMatch::Exact(scalar(v)?),
+            };
+            Ok((k.clone(), m))
+        })
+        .collect()
+}
+
+/// A state property value written as a string, number or boolean.
+fn scalar(t: &Tag) -> DR<String> {
+    Ok(match t {
+        Tag::String(s) => s.clone(),
+        Tag::Byte(b) => if *b != 0 { "true" } else { "false" }.to_string(),
+        _ => t.as_i64().map(|v| v.to_string()).ok_or_else(|| format!("Not a string: {}", show(t)))?,
+    })
+}
+
+/// `BlockPredicate.MAP_CODEC` (fields of the given map).
+pub fn block_pred(c: &Compound) -> DR<BlockPred> {
+    Ok(BlockPred {
+        blocks: opt(c, "blocks").map(|x| holders(x, "block")).transpose()?,
+        state: state_props(c)?,
+        nbt: opt(c, "nbt").map(nbt_compound).transpose()?,
+        components: opt(c, "components").map(|x| map(x).cloned()).transpose()?,
+        partial: opt(c, "predicates").map(comp_preds).transpose()?.unwrap_or_default(),
+    })
+}
+
+pub fn item_pred(t: &Tag) -> DR<ItemPred> {
+    let c = map(t)?;
+    Ok(ItemPred {
+        items: opt(c, "items").map(|x| holders(x, "item")).transpose()?,
+        count: opt_bounds(c, "count")?,
+        components: opt(c, "components").map(|x| map(x).cloned()).transpose()?,
+        partial: opt(c, "predicates").map(comp_preds).transpose()?.unwrap_or_default(),
+    })
+}
+
+const COMPONENT_PREDICATES: [&str; 15] = [
+    "attribute_modifiers",
+    "bundle_contents",
+    "container",
+    "custom_data",
+    "damage",
+    "enchantments",
+    "firework_explosion",
+    "fireworks",
+    "jukebox_playable",
+    "potion_contents",
+    "stored_enchantments",
+    "trim",
+    "villager/variant",
+    "writable_book_content",
+    "written_book_content",
+];
+
+fn comp_preds(t: &Tag) -> DR<Vec<CompPred>> {
+    let c = map(t)?;
+    c.0.iter()
+        .map(|(k, v)| {
+            let id = crate::command::reader::valid_id(k).unwrap_or_default();
+            match id.strip_prefix("minecraft:").filter(|s| COMPONENT_PREDICATES.contains(s)) {
+                Some(s) => Ok(CompPred { ty: s.to_string(), value: v.clone() }),
+                None => Err(format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:data_component_predicate_type]: {id}")),
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(s: &str) -> Tag {
+        snbt::parse_str(s).unwrap()
+    }
+
+    #[test]
+    fn decodes_and_reports_like_vanilla() {
+        assert!(matches!(direct_condition(&parse("{type:\"minecraft:weather_check\",raining:0b}")), Ok(Cond::Weather { raining: Some(false), .. })));
+        assert_eq!(direct_condition(&parse("{}")).unwrap_err(), "No key type in MapLike[{}]");
+        assert_eq!(direct_condition(&parse("{type:\"minecraft:nope\"}")).unwrap_err(), "Unknown registry key in ResourceKey[minecraft:root / minecraft:loot_condition_type]: minecraft:nope");
+        assert_eq!(
+            direct_condition(&parse("{type:\"minecraft:random_chance\",chance:{type:\"minecraft:nope\"}}")).unwrap_err(),
+            "Failed to parse either. First: Not a number; Second: Unknown registry key in ResourceKey[minecraft:root / minecraft:context_float_provider_type]: minecraft:nope"
+        );
+        assert_eq!(direct_condition(&parse("{type:\"minecraft:entity_properties\",entity:\"nobody\"}")).unwrap_err(), "Unknown element name: nobody");
+        assert!(direct_float(&parse("{type:\"minecraft:uniform\",min:1,max:2}")).is_ok());
+        assert!(matches!(int_provider(&parse("\"minecraft:compostable/low\"")), Ok(IntP::Ref(_))));
+    }
+}
