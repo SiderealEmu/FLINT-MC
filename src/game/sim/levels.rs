@@ -1,0 +1,331 @@
+//! Dimensions in the simulation. One simulation runs every dimension: the active level's
+//! state (its world, entities, mobs, block entities, update engine) sits in the `Sim` fields
+//! the rest of the game code uses, and the other levels wait in `Sim::levels` until a player,
+//! a message or the tick needs them. Switching is a handful of pointer swaps.
+//!
+//! Players are kept in one map for everyone (commands, chat and the tab list see all of
+//! them), but iterating it only yields the active level's players, so world events,
+//! mob AI and block entities only ever see the players of their own dimension.
+use super::*;
+use crate::world::dim::Dim;
+use std::collections::hash_map::{Iter, Keys, Values, ValuesMut};
+
+/// Every online player, iterated by level (see the module comment).
+pub(super) struct Players {
+    map: HashMap<i32, Player>,
+    /// The active level.
+    pub dim: Dim,
+}
+
+impl std::ops::Index<&i32> for Players {
+    type Output = Player;
+    fn index(&self, id: &i32) -> &Player {
+        &self.map[id]
+    }
+}
+
+impl Players {
+    pub fn new() -> Self {
+        Players { map: HashMap::new(), dim: Dim::Overworld }
+    }
+
+    // ----- any player, whatever their dimension -----
+
+    #[inline]
+    pub fn get(&self, id: &i32) -> Option<&Player> {
+        self.map.get(id)
+    }
+    #[inline]
+    pub fn get_mut(&mut self, id: &i32) -> Option<&mut Player> {
+        self.map.get_mut(id)
+    }
+    #[inline]
+    pub fn contains_key(&self, id: &i32) -> bool {
+        self.map.contains_key(id)
+    }
+    pub fn insert(&mut self, id: i32, p: Player) -> Option<Player> {
+        self.map.insert(id, p)
+    }
+    pub fn remove(&mut self, id: &i32) -> Option<Player> {
+        self.map.remove(id)
+    }
+    /// Everyone online, in every dimension.
+    pub fn all(&self) -> Values<'_, i32, Player> {
+        self.map.values()
+    }
+    pub fn all_mut(&mut self) -> ValuesMut<'_, i32, Player> {
+        self.map.values_mut()
+    }
+    pub fn all_ids(&self) -> Keys<'_, i32, Player> {
+        self.map.keys()
+    }
+    /// How many are online, in every dimension.
+    pub fn total(&self) -> usize {
+        self.map.len()
+    }
+    /// Nobody online at all.
+    pub fn nobody(&self) -> bool {
+        self.map.is_empty()
+    }
+    /// Whether anyone is in a dimension.
+    pub fn any_in(&self, d: Dim) -> bool {
+        self.map.values().any(|p| p.snap.dim == d)
+    }
+
+    // ----- the active level's players -----
+
+    pub fn values(&self) -> Here<'_> {
+        Here { it: self.map.iter(), dim: self.dim }
+    }
+    pub fn values_mut(&mut self) -> HereMut<'_> {
+        HereMut { it: self.map.values_mut(), dim: self.dim }
+    }
+    pub fn keys(&self) -> HereKeys<'_> {
+        HereKeys(self.iter())
+    }
+    pub fn iter(&self) -> HereIter<'_> {
+        HereIter { it: self.map.iter(), dim: self.dim }
+    }
+    pub fn len(&self) -> usize {
+        self.values().count()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.values().next().is_none()
+    }
+}
+
+/// The active level's players.
+#[derive(Clone)]
+pub(super) struct Here<'a> {
+    it: Iter<'a, i32, Player>,
+    dim: Dim,
+}
+
+impl<'a> Iterator for Here<'a> {
+    type Item = &'a Player;
+    fn next(&mut self) -> Option<&'a Player> {
+        self.it.by_ref().map(|(_, p)| p).find(|p| p.snap.dim == self.dim)
+    }
+}
+
+/// The active level's players, with their ids.
+#[derive(Clone)]
+pub(super) struct HereIter<'a> {
+    it: Iter<'a, i32, Player>,
+    dim: Dim,
+}
+
+impl<'a> Iterator for HereIter<'a> {
+    type Item = (&'a i32, &'a Player);
+    fn next(&mut self) -> Option<(&'a i32, &'a Player)> {
+        let d = self.dim;
+        self.it.by_ref().find(|(_, p)| p.snap.dim == d)
+    }
+}
+
+/// The active level's player ids.
+#[derive(Clone)]
+pub(super) struct HereKeys<'a>(HereIter<'a>);
+
+impl<'a> Iterator for HereKeys<'a> {
+    type Item = &'a i32;
+    fn next(&mut self) -> Option<&'a i32> {
+        self.0.next().map(|(id, _)| id)
+    }
+}
+
+pub(super) struct HereMut<'a> {
+    it: ValuesMut<'a, i32, Player>,
+    dim: Dim,
+}
+
+impl<'a> Iterator for HereMut<'a> {
+    type Item = &'a mut Player;
+    fn next(&mut self) -> Option<&'a mut Player> {
+        let d = self.dim;
+        self.it.by_ref().find(|p| p.snap.dim == d)
+    }
+}
+
+impl<'a> IntoIterator for &'a Players {
+    type Item = (&'a i32, &'a Player);
+    type IntoIter = HereIter<'a>;
+    fn into_iter(self) -> HereIter<'a> {
+        self.iter()
+    }
+}
+
+/// A level that is not the active one: the `Sim` fields it swaps with.
+pub(super) struct Level {
+    world: Arc<World>,
+    entities: HashMap<i32, Entity>,
+    containers: HashMap<[i32; 3], BlockInv>,
+    openers: HashMap<[i32; 3], u16>,
+    tickers: Vec<[i32; 3]>,
+    ticking: HashSet<[i32; 3]>,
+    tickers_seen: u32,
+    hopper_used: HashMap<[i32; 3], u64>,
+    item_index: (u64, HashMap<[i32; 3], Vec<i32>>),
+    eng: update::Engine,
+    mobs: mobs::Mobs,
+    any_moved: bool,
+}
+
+impl Level {
+    fn new(world: Arc<World>) -> Level {
+        Level {
+            world,
+            entities: HashMap::new(),
+            containers: HashMap::new(),
+            openers: HashMap::new(),
+            tickers: Vec::new(),
+            ticking: HashSet::new(),
+            tickers_seen: u32::MAX,
+            hopper_used: HashMap::new(),
+            item_index: (u64::MAX, HashMap::new()),
+            eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() },
+            mobs: mobs::Mobs::default(),
+            any_moved: false,
+        }
+    }
+}
+
+impl Sim {
+    /// Swap a stored level with the active one.
+    fn swap_level(&mut self, l: &mut Level) {
+        use std::mem::swap;
+        swap(&mut self.world, &mut l.world);
+        swap(&mut self.entities, &mut l.entities);
+        swap(&mut self.containers, &mut l.containers);
+        swap(&mut self.openers, &mut l.openers);
+        swap(&mut self.tickers, &mut l.tickers);
+        swap(&mut self.ticking, &mut l.ticking);
+        swap(&mut self.tickers_seen, &mut l.tickers_seen);
+        swap(&mut self.hopper_used, &mut l.hopper_used);
+        swap(&mut self.item_index, &mut l.item_index);
+        swap(&mut self.eng, &mut l.eng);
+        swap(&mut self.mobs, &mut l.mobs);
+        swap(&mut self.any_moved, &mut l.any_moved);
+    }
+
+    /// The active level.
+    #[inline]
+    pub(super) fn dim(&self) -> Dim {
+        self.players.dim
+    }
+
+    /// Make `d` the active level, opening its world the first time.
+    pub(super) fn enter(&mut self, d: Dim) {
+        let from = self.dim();
+        if from == d {
+            return;
+        }
+        let mut l = match self.levels[d.index()].take() {
+            Some(l) => l,
+            None => Box::new(Level::new(self.worlds.get(d))),
+        };
+        self.swap_level(&mut l);
+        self.levels[from.index()] = Some(l);
+        self.players.dim = d;
+    }
+
+    /// Make the level of player `id` the active one (nothing happens for unknown ids).
+    pub(super) fn enter_player(&mut self, id: i32) {
+        if let Some(d) = self.players.get(&id).map(|p| p.snap.dim) {
+            self.enter(d);
+        }
+    }
+
+    /// The levels that tick: the overworld always (vanilla keeps it ticking), the others
+    /// while someone is in them.
+    pub(super) fn ticking_levels(&self) -> Vec<Dim> {
+        Dim::ALL.iter().copied().filter(|&d| d == Dim::Overworld || self.players.any_in(d)).collect()
+    }
+
+    /// Every level that is open (active or stored).
+    pub(super) fn open_levels(&self) -> Vec<Dim> {
+        Dim::ALL.iter().copied().filter(|&d| d == self.dim() || self.levels[d.index()].is_some()).collect()
+    }
+
+    /// Run `f` in every open level, then go back to the level that was active.
+    pub(super) fn each_level(&mut self, mut f: impl FnMut(&mut Sim)) {
+        let back = self.dim();
+        for d in self.open_levels() {
+            self.enter(d);
+            f(self);
+        }
+        self.enter(back);
+    }
+
+    /// Send an event to everyone online, in every dimension.
+    pub(super) fn broadcast_all(&self, ev: Event) {
+        let ev = Arc::new(ev);
+        for p in self.players.all() {
+            let _ = p.tx.send(ev.clone());
+        }
+    }
+
+    /// Move a player to `pos` in another dimension (vanilla `ServerPlayer.teleport` to
+    /// another level): screens close, mining and eating stop, the old level's mobs forget
+    /// the player, and the client loads the new dimension. `respawn`: the player died and
+    /// comes back to life there (the caller has reset their health and the like).
+    pub(super) fn change_dimension(&mut self, id: i32, to: Dim, pos: Pos, respawn: bool) {
+        self.enter_player(id);
+        let Some(from) = self.players.get(&id).map(|p| p.snap.dim) else { return };
+        if from == to {
+            return;
+        }
+        // Leave the old level.
+        self.close_screen(id, true);
+        self.stop_using(id);
+        self.mobs.seen.remove(&id);
+        let Some(p) = self.players.get_mut(&id) else { return };
+        if p.dig.take().is_some() {
+            self.broadcast(Event::BreakProgress { by: id, x: 0, y: 0, z: 0, stage: -1, ticks: 0 });
+        }
+        let Some(p) = self.players.get_mut(&id) else { return };
+        p.snap.dim = to;
+        p.snap.pos = pos;
+        p.moved = false;
+        p.fall_distance = 0.0;
+        let snap = p.snap.clone();
+        log::info!("{} went to {} at {:.1} {:.1} {:.1}", snap.name, to.key(), pos.x, pos.y, pos.z);
+        // Arrive in the new one.
+        self.enter(to);
+        let others = self.players.values().filter(|o| o.snap.id != id).map(|o| o.snap.clone()).collect();
+        let entities = self.entities.iter().map(|(&eid, e)| e.snapshot(eid)).collect();
+        let (time, weather) = (self.full_time_sync(), self.join_weather());
+        let Some(p) = self.players.get_mut(&id) else { return };
+        let change = DimChange { dim: to, world: self.world.clone(), pos, gamemode: p.gamemode, respawn, others, entities, time, weather };
+        p.send(Event::ChangeDimension(Box::new(change)));
+        // The client starts the new dimension with nothing: everything about the player goes
+        // out again (vanilla resends abilities, experience, health and effects).
+        p.inv.all_dirty();
+        p.health_dirty = true;
+        p.xp_dirty = true;
+        p.attrs_sent.clear();
+        p.attrs_changed = true;
+        p.env.air_sent = -1;
+        p.send(Event::SelectSlot(p.inv.selected as u8));
+        for e in &p.effects {
+            p.send(Event::EffectSet { effect: e.id, amplifier: e.amplifier, duration: e.duration, flags: e.java_flags(false), new: true });
+        }
+        self.broadcast_all(Event::PlayerDimension(snap));
+        self.flush();
+    }
+
+    /// Teleport a player into dimension `to` if they are in another one (vanilla's
+    /// `teleportTo` with a different level). Returns false when there was nothing to do
+    /// (same dimension, or not a player: other entities stay in their dimension for now).
+    pub(super) fn teleport_across(&mut self, id: i32, to: Dim, pos: [f64; 3], rot: Option<[f32; 2]>) -> bool {
+        let Some(p) = self.players.get(&id) else { return false };
+        if p.snap.dim == to {
+            return false;
+        }
+        let [yaw, pitch] = rot.unwrap_or([p.snap.pos.yaw, p.snap.pos.pitch]);
+        let back = self.dim();
+        self.change_dimension(id, to, Pos { x: pos[0], y: pos[1], z: pos[2], yaw, pitch, on_ground: false }, false);
+        self.enter(back);
+        true
+    }
+}

@@ -35,7 +35,7 @@ impl Sim {
 
     pub(super) fn cmd_list(&mut self, a: &Args, src: &Source) -> CResult<i32> {
         let uuids = a.has("uuids");
-        let mut ids: Vec<i32> = self.players.keys().copied().collect();
+        let mut ids: Vec<i32> = self.players.all_ids().copied().collect();
         ids.sort_unstable();
         let names: Vec<Text> = ids
             .iter()
@@ -92,7 +92,7 @@ impl Sim {
         }
         let team_name = team_name.hover(Text::key("chat.type.team.hover")).suggest("/teammsg ");
         let from = self.source_name(src);
-        let receivers: Vec<i32> = self.players.keys().copied().filter(|&id| id == me || self.team_of(id).as_deref() == Some(team.as_str())).collect();
+        let receivers: Vec<i32> = self.players.all_ids().copied().filter(|&id| id == me || self.team_of(id).as_deref() == Some(team.as_str())).collect();
         for &id in &receivers {
             let key = if id == me { "chat.type.team.sent" } else { "chat.type.team.text" };
             if let Some(p) = self.players.get(&id) {

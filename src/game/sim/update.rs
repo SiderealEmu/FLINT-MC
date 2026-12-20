@@ -454,7 +454,8 @@ impl Sim {
     /// One game tick of scheduled block ticks, fluid ticks and block events (vanilla
     /// `ServerLevel.tick`, the parts before entities).
     pub(super) fn tick_level(&mut self) {
-        let now = self.world.game_time() + 1;
+        // The game time is the overworld's: it moves on there, the other levels follow.
+        let now = if self.dim() == crate::world::dim::Dim::Overworld { self.world.game_time() + 1 } else { self.worlds.overworld.game_time() };
         self.world.set_game_time(now);
         self.post_process_chunks();
         self.eng.pistons.handling_tick = true;

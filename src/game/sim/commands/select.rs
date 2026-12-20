@@ -92,7 +92,7 @@ impl Sim {
 
     /// An entity id by UUID (players, items, orbs and mobs).
     pub(in crate::game::sim) fn ent_by_uuid(&self, u: Uuid) -> Option<i32> {
-        if let Some(p) = self.players.values().find(|p| p.snap.uuid == u) {
+        if let Some(p) = self.players.all().find(|p| p.snap.uuid == u) {
             return Some(p.snap.id);
         }
         if let Some((id, _)) = self.entities.iter().find(|(_, e)| e.uuid == u) {
@@ -143,9 +143,10 @@ impl Sim {
     }
 
     /// Every entity in the order it was added (ids are handed out in order, like
-    /// vanilla's insertion-ordered entity lookup).
-    pub(in crate::game::sim) fn all_ents(&self) -> Vec<Ent> {
-        let mut ids: Vec<i32> = self.players.keys().copied().collect();
+    /// vanilla's insertion-ordered entity lookup). `every_dim`: players of every dimension,
+    /// not just the active one (selectors without a position, like vanilla's).
+    pub(in crate::game::sim) fn all_ents(&self, every_dim: bool) -> Vec<Ent> {
+        let mut ids: Vec<i32> = if every_dim { self.players.all_ids().copied().collect() } else { self.players.keys().copied().collect() };
         ids.extend(self.entities.keys().copied());
         ids.extend(self.mobs.list.iter().filter(|(_, m)| !m.removed).map(|(id, _)| *id));
         ids.sort_unstable();
@@ -158,7 +159,7 @@ impl Sim {
 
     /// The player with this name (any case), if online.
     pub(in crate::game::sim) fn player_by_name(&self, name: &str) -> Option<i32> {
-        self.players.values().find(|p| p.snap.name.eq_ignore_ascii_case(name)).map(|p| p.snap.id)
+        self.players.all().find(|p| p.snap.name.eq_ignore_ascii_case(name)).map(|p| p.snap.id)
     }
 
     /// An entity's plain name (vanilla `getName().getString()`).
@@ -309,7 +310,7 @@ impl Sim {
         match &sel.target {
             Target::Name(name) => return Ok(self.player_by_name(name).into_iter().collect()),
             Target::Uuid(u) => {
-                let hit = self.all_ents().into_iter().find(|e| e.uuid == *u).filter(|e| sel.include_entities || e.ty == "minecraft:player");
+                let hit = self.all_ents(true).into_iter().find(|e| e.uuid == *u).filter(|e| sel.include_entities || e.ty == "minecraft:player");
                 return Ok(hit.map(|e| e.id).into_iter().collect());
             }
             Target::Selector(_) => {}
@@ -340,7 +341,10 @@ impl Sim {
             }
             return Ok(if self.sel_matches(sel, &e, pos, aabb) { vec![id] } else { Vec::new() });
         }
-        let mut hits: Vec<Ent> = self.all_ents().into_iter().filter(|e| (sel.include_entities || e.ty == "minecraft:player") && self.sel_matches(sel, e, pos, aabb)).collect();
+        // Vanilla `isWorldLimited`: a position, box or distance keeps the selector to the
+        // source's dimension; otherwise players come from every dimension.
+        let limited = sel.pos.iter().any(|v| v.is_some()) || sel.delta.iter().any(|d| d.is_some()) || sel.distance.is_some();
+        let mut hits: Vec<Ent> = self.all_ents(!limited).into_iter().filter(|e| (sel.include_entities || e.ty == "minecraft:player") && self.sel_matches(sel, e, pos, aabb)).collect();
         match sel.order {
             Order::Arbitrary => {}
             Order::Nearest => hits.sort_by(|a, b| a.dist_sqr(pos).total_cmp(&b.dist_sqr(pos))),

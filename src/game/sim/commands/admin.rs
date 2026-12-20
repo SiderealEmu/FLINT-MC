@@ -311,7 +311,7 @@ impl Sim {
                 self.cmd.admin.save_ops();
                 self.ok(src, Text::tr("commands.op.success", vec![t(&name)]), true);
                 count += 1;
-                if let Some(id) = self.players.values().find(|p| p.snap.uuid == uuid).map(|p| p.snap.id) {
+                if let Some(id) = self.players.all().find(|p| p.snap.uuid == uuid).map(|p| p.snap.id) {
                     self.send_commands(id);
                 }
             }
@@ -330,7 +330,7 @@ impl Sim {
                 self.cmd.admin.save_ops();
                 self.ok(src, Text::tr("commands.deop.success", vec![t(&name)]), true);
                 count += 1;
-                if let Some(id) = self.players.values().find(|p| p.snap.uuid == uuid).map(|p| p.snap.id) {
+                if let Some(id) = self.players.all().find(|p| p.snap.uuid == uuid).map(|p| p.snap.id) {
                     self.send_commands(id);
                 }
             }
@@ -369,7 +369,7 @@ impl Sim {
             self.cmd.admin.save_bans();
             count += 1;
             self.ok(src, Text::tr("commands.ban.success", vec![Text::plain(name.clone()), why]), true);
-            if let Some(id) = self.players.values().find(|p| p.snap.uuid == uuid).map(|p| p.snap.id) {
+            if let Some(id) = self.players.all().find(|p| p.snap.uuid == uuid).map(|p| p.snap.id) {
                 self.kick(id, Text::key("multiplayer.disconnect.banned"));
             }
         }
@@ -541,7 +541,7 @@ impl Sim {
         if !(admin.settings.white_list && admin.settings.enforce_whitelist) {
             return;
         }
-        let gone: Vec<i32> = self.players.values().filter(|p| !admin.is_op(p.snap.uuid, &p.snap.name) && !admin.is_whitelisted(p.snap.uuid, &p.snap.name)).map(|p| p.snap.id).collect();
+        let gone: Vec<i32> = self.players.all().filter(|p| !admin.is_op(p.snap.uuid, &p.snap.name) && !admin.is_whitelisted(p.snap.uuid, &p.snap.name)).map(|p| p.snap.id).collect();
         for id in gone {
             self.kick(id, Text::key("multiplayer.disconnect.not_whitelisted"));
         }
