@@ -17,8 +17,11 @@ use crate::game::mob::types_gen::{id as ty, meta};
 use crate::game::mob::{self, Damage, Mob, MobType, combat};
 use crate::nbt::Tag;
 
+mod bullet;
+mod eye;
 mod firework;
 mod fishing;
+mod spit;
 
 /// A block a ray reached (vanilla `BlockHitResult`): the point, the block, the face it went
 /// in through, and whether the ray started inside the block's shape.
@@ -320,6 +323,45 @@ fn lerp_rotation(mut old: f32, new: f32) -> f32 {
     old + 0.2 * (new - old)
 }
 
+/// `Projectile.updateRotation`: turn a fifth of the way towards the motion.
+fn update_rotation(m: &mut Mob) {
+    let v = m.vel;
+    let sd = (v[0] * v[0] + v[2] * v[2]).sqrt();
+    m.pitch = lerp_rotation(m.pitch, (v[1].atan2(sd) * (180.0 / std::f64::consts::PI)) as f32);
+    m.yaw = lerp_rotation(m.yaw, (v[0].atan2(v[2]) * (180.0 / std::f64::consts::PI)) as f32);
+    m.head_yaw = m.yaw;
+}
+
+/// `ProjectileUtil.rotateTowardsMovement`: turn part of the way (`speed`) towards the motion.
+fn rotate_towards_movement(m: &mut Mob, speed: f32) {
+    let v = m.vel;
+    if v == [0.0; 3] {
+        return;
+    }
+    let deg = 180.0 / std::f64::consts::PI;
+    let sd = (v[0] * v[0] + v[2] * v[2]).sqrt();
+    let mut yaw = (v[2].atan2(v[0]) * deg) as f32 + 90.0;
+    let mut pitch = (sd.atan2(v[1]) * deg) as f32 - 90.0;
+    let (mut oy, mut op) = (m.yaw, m.pitch);
+    while pitch - op < -180.0 {
+        op -= 360.0;
+    }
+    while pitch - op >= 180.0 {
+        op += 360.0;
+    }
+    while yaw - oy < -180.0 {
+        oy -= 360.0;
+    }
+    while yaw - oy >= 180.0 {
+        oy += 360.0;
+    }
+    pitch = op + speed * (pitch - op);
+    yaw = oy + speed * (yaw - oy);
+    m.pitch = pitch;
+    m.yaw = yaw;
+    m.head_yaw = yaw;
+}
+
 /// Gravity per tick for a type (`getDefaultGravity`).
 fn gravity(t: u16) -> f64 {
     match t {
@@ -354,6 +396,8 @@ fn bedrock_sound(java: &str) -> &'static str {
         "entity.firework_rocket.launch" | "entity.firework_rocket.shoot" => "launch",
         "entity.fishing_bobber.throw" => "throw",
         "entity.fishing_bobber.splash" => "splash",
+        "entity.shulker_bullet.hit" | "entity.shulker_bullet.hurt" => "bullet.hit",
+        "entity.ender_eye.launch" => "throw",
         _ => "",
     }
 }
@@ -407,6 +451,9 @@ impl Sim {
                 Some(Class::Hurting) => self.hurting_tick(&mut m),
                 Some(Class::Firework) => self.firework_tick(&mut m),
                 Some(Class::Bobber) => self.bobber_tick(&mut m),
+                Some(Class::Spit) => self.spit_tick(&mut m),
+                Some(Class::Bullet) => self.bullet_tick(&mut m),
+                Some(Class::Eye) => self.eye_tick(&mut m),
                 None if m.ty == ty::AREA_EFFECT_CLOUD => self.cloud_tick(&mut m),
                 None if m.ty == ty::LIGHTNING_BOLT => self.lightning_tick(&mut m),
                 None => {}
@@ -482,7 +529,9 @@ impl Sim {
     fn hit_targets_in(&self, m: &Mob, area: &Aabb) -> Vec<Target> {
         let mut out = self.targets_in(area);
         for (&id, o) in &self.mobs.list {
-            if o.removed || !pj::is_flown(o.ty) || !o.tagged("redirectable_projectile") || !o.bb().intersects(area) {
+            // Shulker bullets can be shot down (`ShulkerBullet.isPickable`).
+            let pickable = o.tagged("redirectable_projectile") || o.ty == ty::SHULKER_BULLET;
+            if o.removed || !pj::is_flown(o.ty) || !pickable || !o.bb().intersects(area) {
                 continue;
             }
             if o.no_physics && pj::class(m.ty) == Some(Class::Hurting) {
@@ -491,6 +540,11 @@ impl Sim {
             out.push(Target { id, player: false, bb: o.bb(), pos: o.pos });
         }
         out
+    }
+
+    /// Whether an entity is a living one (a player or a living mob).
+    fn is_living(&self, id: i32, player: bool) -> bool {
+        player || self.mobs.list.get(&id).is_some_and(|o| o.t.has(MobType::LIVING))
     }
 
     fn is_projectile(&self, t: Target) -> bool {
@@ -561,7 +615,27 @@ impl Sim {
         if p.pierced.as_ref().is_some_and(|l| l.contains(&t.id)) {
             return false;
         }
+        // `AbstractHurtingProjectile` and `ShulkerBullet.canHitEntity`: they pass through
+        // entities without physics (vexes, other shulker bullets).
+        if matches!(pj::class(m.ty), Some(Class::Hurting | Class::Bullet)) && !t.player && self.mobs.list.get(&t.id).is_some_and(|o| o.no_physics) {
+            return false;
+        }
         true
+    }
+
+    /// `ProjectileUtil.getHitResultOnMoveVector`: the first block along this tick's motion,
+    /// or the nearest entity before it.
+    fn hit_on_move_vector(&self, m: &Mob, owner: Option<Owner>) -> Option<Hit> {
+        let from = m.pos;
+        let mut to = add(from, m.vel);
+        let mut hit = clip_blocks(&self.world, from, to).map(Hit::Block);
+        if let Some(h) = hit {
+            to = h.pos();
+        }
+        if let Some((t, at)) = self.nearest_entity_hit(m, owner, from, to) {
+            hit = Some(Hit::Entity(t, at));
+        }
+        hit
     }
 
     /// `Player.canHarmPlayer`: false for teammates on a team without friendly fire.
@@ -842,10 +916,16 @@ impl Sim {
             self.projectile_hit_block(m, owner, b);
         }
         // `Projectile.onHit`: a projectile that hits a fireball or wind charge sends it the way
-        // its own owner looks, and makes it theirs.
+        // its own owner looks (a shulker bullet: the way the bullet flew), and makes it theirs.
         if let Hit::Entity(t, _) = hit {
-            if self.is_projectile(t) {
-                let look = owner.and_then(|o| self.look_of(o));
+            if self.is_projectile(t) && self.mobs.list.get(&t.id).is_some_and(|o| o.tagged("redirectable_projectile")) {
+                let look = if m.ty == ty::SHULKER_BULLET {
+                    // `ProjectileDeflection.MOMENTUM_DEFLECT` at power 1.
+                    let l = length(m.vel);
+                    Some(if l < 1.0e-4 { [0.0; 3] } else { [m.vel[0] / l, m.vel[1] / l, m.vel[2] / l] })
+                } else {
+                    owner.and_then(|o| self.look_of(o))
+                };
                 let p = pj::proj(m).unwrap();
                 let new_owner = p.owner.map(|u| (p.owner_id, u, p.owner_player));
                 if let Some(o) = self.mobs.list.get_mut(&t.id) {
@@ -882,7 +962,9 @@ impl Sim {
             Some(Class::Hurting) => self.hurting_hit(m, owner, hit),
             Some(Class::Firework) => self.firework_hit(m, owner, hit),
             Some(Class::Bobber) => self.bobber_hit(m, hit),
-            None => {}
+            Some(Class::Spit) => self.spit_hit(m, owner, hit),
+            Some(Class::Bullet) => self.bullet_hit(m, owner, hit),
+            Some(Class::Eye) | None => {}
         }
     }
 
@@ -890,6 +972,10 @@ impl Sim {
     /// thrown damage source). Knockback goes the way the projectile flew. Returns whether
     /// it was hurt.
     fn projectile_hurt(&mut self, m: &Mob, owner: Option<Owner>, t: Target, kind: DamageKind, amount: f32, push: [f64; 3]) -> bool {
+        // A shulker bullet goes at any hit (`ShulkerBullet.hurtServer`).
+        if !t.player && self.mobs.list.get(&t.id).is_some_and(|o| o.ty == ty::SHULKER_BULLET) {
+            return self.bullet_hurt(t.id);
+        }
         let attacker = owner.map(|o| o.id);
         // Knockback from a projectile follows its motion (`calculateHorizontalHurtKnockbackDirection`).
         let (kx, kz) = (m.vel[0], m.vel[2]);
@@ -1021,7 +1107,7 @@ impl Sim {
         let hurt = self.projectile_hurt(m, owner, t, DamageKind::Arrow, damage as f32, push);
         if hurt {
             if !t.player && pierce == 0 {
-                if let Some(mm) = self.mobs.list.get_mut(&t.id) {
+                if let Some(mm) = self.mobs.list.get_mut(&t.id).filter(|mm| mm.t.has(MobType::LIVING)) {
                     let n = mm.data.int(meta::LIVING_ENTITY_ARROW_COUNT);
                     mm.data.set_int(meta::LIVING_ENTITY_ARROW_COUNT, n + 1);
                 }
@@ -1095,9 +1181,16 @@ impl Sim {
     }
 
     /// `Player.deflectProjectile`: a player hitting a fireball or wind charge bats it the way
-    /// they look and makes it theirs. True when it was batted (the attack ends there).
+    /// they look and makes it theirs; hitting a shulker bullet breaks it. True when it was
+    /// batted or broken (the attack ends there).
     pub(super) fn deflect_by_attack(&mut self, id: i32, target: i32) -> bool {
-        let Some(p) = self.players.get(&id).filter(|p| !p.dead && p.gamemode != 3) else { return false };
+        if !self.players.get(&id).is_some_and(|p| !p.dead && p.gamemode != 3) {
+            return false;
+        }
+        if self.mobs.list.get(&target).is_some_and(|o| o.ty == ty::SHULKER_BULLET && !o.removed) {
+            return self.bullet_hurt(target);
+        }
+        let Some(p) = self.players.get(&id) else { return false };
         let (pitch, yaw, uuid, pos) = (p.snap.pos.pitch, p.snap.pos.yaw, p.snap.uuid, [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z]);
         let Some(o) = self.mobs.list.get_mut(&target) else { return false };
         if o.removed || !pj::is_flown(o.ty) || !o.tagged("redirectable_projectile") {
@@ -1519,32 +1612,7 @@ impl Sim {
         if let Some((t, at)) = self.nearest_entity_hit(m, owner, from, to) {
             hit = Some(Hit::Entity(t, at));
         }
-        // `ProjectileUtil.rotateTowardsMovement(0.2)`.
-        let v = m.vel;
-        if v != [0.0; 3] {
-            let deg = 180.0 / std::f64::consts::PI;
-            let sd = (v[0] * v[0] + v[2] * v[2]).sqrt();
-            let mut yaw = (v[2].atan2(v[0]) * deg) as f32 + 90.0;
-            let mut pitch = (sd.atan2(v[1]) * deg) as f32 - 90.0;
-            let (mut oy, mut op) = (m.yaw, m.pitch);
-            while pitch - op < -180.0 {
-                op -= 360.0;
-            }
-            while pitch - op >= 180.0 {
-                op += 360.0;
-            }
-            while yaw - oy < -180.0 {
-                oy -= 360.0;
-            }
-            while yaw - oy >= 180.0 {
-                oy += 360.0;
-            }
-            pitch = op + 0.2 * (pitch - op);
-            yaw = oy + 0.2 * (yaw - oy);
-            m.pitch = pitch;
-            m.yaw = yaw;
-            m.head_yaw = yaw;
-        }
+        rotate_towards_movement(m, 0.2);
         m.pos = hit.map_or(to, |h| h.pos());
         self.projectile_inside_blocks(m, from);
         self.projectile_tick_tail(m, owner);
@@ -2218,6 +2286,7 @@ impl Sim {
             "trident" => return self.start_aiming_trident(id, hand),
             "firework_rocket" => return self.boost_with_firework(id, hand),
             "fishing_rod" => return self.use_fishing_rod(id, hand),
+            "ender_eye" => return self.throw_ender_eye(id, hand),
             _ => return false,
         };
         if self.on_cooldown(id, stack.id) {
