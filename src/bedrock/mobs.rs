@@ -14,6 +14,7 @@ use crate::net::buf::Put;
 /// Bedrock metadata keys used here.
 mod key {
     pub const FLAGS: u32 = 0;
+    pub const VARIANT: u32 = 2;
     pub const COLOR: u32 = 3;
     pub const NAME: u32 = 4;
     pub const AIR: u32 = 7;
@@ -24,6 +25,10 @@ mod key {
     pub const MAX_AIR: u32 = 42;
     pub const WIDTH: u32 = 53;
     pub const HEIGHT: u32 = 54;
+    /// Where a rider sits on what it rides (vec3), and whether it keeps its rotation.
+    pub const SEAT_OFFSET: u32 = 56;
+    pub const SEAT_LOCK_RIDER_ROTATION: u32 = 57;
+    pub const BLOCK_TARGET: u32 = 47;
     pub const CLOUD_RADIUS: u32 = 61;
     pub const CLOUD_PARTICLE: u32 = 63;
     pub const ALWAYS_SHOW_NAME: u32 = 81;
@@ -37,6 +42,7 @@ mod key {
 mod bf {
     pub const ON_FIRE: u32 = 0;
     pub const SNEAKING: u32 = 1;
+    pub const RIDING: u32 = 2;
     pub const SPRINTING: u32 = 3;
     pub const INVISIBLE: u32 = 5;
     pub const BABY: u32 = 11;
@@ -45,6 +51,7 @@ mod bf {
     pub const NO_AI: u32 = 16;
     pub const SILENT: u32 = 17;
     pub const CLIMB: u32 = 19;
+    pub const RESTING: u32 = 23;
     pub const SITTING: u32 = 24;
     pub const ANGRY: u32 = 25;
     pub const INTERESTED: u32 = 26;
@@ -52,12 +59,15 @@ mod bf {
     pub const SHEARED: u32 = 31;
     pub const GLIDING: u32 = 32;
     pub const BREATHING: u32 = 35;
+    pub const SHAKING: u32 = 40;
+    pub const SHOW_BOTTOM: u32 = 38;
     pub const HAS_COLLISION: u32 = 48;
     pub const HAS_GRAVITY: u32 = 49;
     pub const FIRE_IMMUNE: u32 = 50;
     pub const LINGERING: u32 = 47;
     pub const ENCHANTED: u32 = 52;
     pub const SWIMMING: u32 = 57;
+    pub const TRUSTING: u32 = 66;
     pub const BRIBED: u32 = 58;
     pub const SLEEPING: u32 = 76;
 }
@@ -78,6 +88,7 @@ pub mod ev {
     pub const VILLAGER_ANGRY: u8 = 22;
     pub const VILLAGER_HAPPY: u8 = 23;
     pub const WITCH_HAT_MAGIC: u8 = 24;
+    pub const DRAGON_START_DEATH_ANIM: u8 = 37;
     pub const DEATH_SMOKE_CLOUD: u8 = 61;
     pub const TALISMAN_ACTIVATE: u8 = 65;
     pub const WETNESS_STOP: u8 = 79;
@@ -90,6 +101,9 @@ pub fn actor_event(java: u8) -> Option<u8> {
         4 => ev::START_ATTACKING,
         6 => ev::TAMING_FAILED,
         7 => ev::TAMING_SUCCEEDED,
+        // An ocelot's feeding try (Geyser: smoke and hearts as taming events).
+        40 => ev::TAMING_FAILED,
+        41 => ev::TAMING_SUCCEEDED,
         8 => ev::SHAKE_WETNESS,
         10 => ev::EAT_GRASS,
         11 => ev::START_OFFER_FLOWER,
@@ -178,6 +192,7 @@ fn metadata(d: &Synced) -> Meta {
     set(bf::INVISIBLE, shared & flag::INVISIBLE != 0);
     set(bf::GLIDING, shared & flag::FALL_FLYING != 0);
     set(bf::HAS_GRAVITY, !d.get(m::ENTITY_NO_GRAVITY).as_bool());
+    set(bf::RIDING, d.riding);
     // The server sends every mob sound, so the client must not play its own.
     set(bf::SILENT, true);
     set(bf::FIRE_IMMUNE, t.has(types::MobType::FIRE_IMMUNE));
@@ -214,12 +229,70 @@ fn metadata(d: &Synced) -> Meta {
         set(bf::SITTING, f & 1 != 0);
         set(bf::TAMED, f & 4 != 0);
     }
+    if d.ty == ty::ENDER_DRAGON {
+        // Geyser: the perched phases (flaming, scanning, attacking) sit.
+        set(bf::SITTING, matches!(d.get(m::ENDER_DRAGON_PHASE).as_int(), 5..=7));
+    }
+    if d.ty == ty::END_CRYSTAL {
+        // Geyser: fire immune so the fire under it doesn't show on it; no beam is (0, 0, 0).
+        set(bf::FIRE_IMMUNE, true);
+        set(bf::SHOW_BOTTOM, d.get(m::END_CRYSTAL_SHOW_BOTTOM).as_bool());
+        let t = match d.get(m::END_CRYSTAL_BEAM_TARGET) {
+            Value::Pos(Some(p)) => *p,
+            _ => [0; 3],
+        };
+        out.put(key::BLOCK_TARGET, META_T_POS, |b| {
+            b.zz32(t[0]);
+            b.zz32(t[1]);
+            b.zz32(t[2]);
+        });
+    }
     if d.ty == ty::WOLF {
         // Geyser shows the collar colour on COLOR; anger ends are game times, and a calm
         // wolf has -1 (stopBeingAngry), so any other value is shown as angry.
         set(bf::INTERESTED, d.get(m::WOLF_INTERESTED).as_bool());
         set(bf::ANGRY, !matches!(d.get(m::WOLF_ANGER_END_TIME), Value::Long(-1) | Value::Long(0)));
         color = Some(d.get(m::WOLF_COLLAR_COLOR).as_int() as u8 & 15);
+    }
+    if d.ty == ty::CAT || d.ty == ty::OCELOT {
+        // Stalking cats crouch (a pose, not the shift flag); Bedrock's feline models
+        // animate from the sneaking flag.
+        set(bf::SNEAKING, d.get(m::ENTITY_POSE).as_int() == crate::game::mob::data::pose::CROUCHING);
+    }
+    if d.ty == ty::OCELOT {
+        set(bf::TRUSTING, d.get(m::OCELOT_TRUSTING).as_bool());
+    }
+    if matches!(d.ty, ty::ZOMBIE | ty::HUSK | ty::DROWNED | ty::ZOMBIE_VILLAGER) {
+        // Bedrock zombies shake (is_shaking) while they turn into drowned or frostbites.
+        let converting = d.get(m::ZOMBIE_DROWNED_CONVERSION).as_bool() || d.get(m::ZOMBIE_FROSTBITE_CONVERSION).as_bool();
+        set(bf::SHAKING, converting);
+    }
+    let mut variant = None;
+    if d.ty == ty::PARROT {
+        variant = Some(d.get(m::PARROT_VARIANT).as_int());
+    }
+    if d.ty == ty::CAT {
+        // Geyser: lying is RESTING; Bedrock numbers cat variants its own way; wild cats
+        // get no collar colour (or they show a red one).
+        set(bf::RESTING, d.get(m::CAT_IS_LYING).as_bool());
+        let name = crate::game::mob::kinds::animal::variant_name("cat_variant", d.get(m::CAT_VARIANT).as_int()).unwrap_or("black");
+        variant = Some(match name {
+            "white" => 0,
+            "black" => 1,
+            "red" => 2,
+            "siamese" => 3,
+            "british_shorthair" => 4,
+            "calico" => 5,
+            "persian" => 6,
+            "ragdoll" => 7,
+            "tabby" => 8,
+            "all_black" => 9,
+            "jellie" => 10,
+            _ => 1,
+        });
+        if d.get(m::TAMABLE_ANIMAL_FLAGS).as_byte() & 4 != 0 {
+            color = Some(d.get(m::CAT_COLLAR_COLOR).as_int() as u8 & 15);
+        }
     }
     // Projectiles, as Geyser shows them: crit arrows, spectral arrows (BRIBED picks their
     // texture), tipped arrows by colour, shiny tridents, thrown items at half size, potions
@@ -281,6 +354,9 @@ fn metadata(d: &Synced) -> Meta {
     let two = (flags >> 64) as u64 as i64;
     if two != 0 {
         out.put(key::FLAGS_TWO, META_T_I64, |b| b.zz64(two));
+    }
+    if let Some(v) = variant {
+        out.put(key::VARIANT, META_T_I32, |b| b.zz32(v));
     }
     if let Some(c) = color {
         out.put(key::COLOR, META_T_BYTE, |b| b.u8(c));
@@ -375,21 +451,132 @@ pub fn add_actor(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
     metadata(&s.data).write(&mut b);
     b.uvar(0); // int properties
     b.uvar(0); // float properties
-    b.uvar(s.passengers.len() as u32);
-    for (i, p) in s.passengers.iter().enumerate() {
-        b.zz64(s.id as i64);
-        b.zz64(*p as i64);
-        b.u8(if i == 0 { 1 } else { 2 }); // rider / passenger
-        b.bool(false); // immediate
-        b.bool(i == 0); // rider initiated
-        b.f32_le(0.0); // vehicle angular velocity
-    }
+    b.uvar(0); // links: sent on their own (the connection seats passengers it shows)
     b.bool(false); // not riding a block
     let mut out = vec![(ADD_ACTOR, b)];
     if s.equipment.iter().any(|i| !i.is_empty()) {
         out.extend(equipment(s.id, &s.equipment));
     }
     out
+}
+
+/// A parrot on a player's shoulder as Bedrock draws it (Bedrock has no shoulder parrots;
+/// Geyser does the same): a parrot actor sitting left or right on the player. Returns the
+/// AddActor and the SetEntityLink that seats it; clients need a moment between the two when
+/// the player is new to them.
+pub fn shoulder_parrot(actor: i32, player: i32, variant: u8, left: bool, pos: [f32; 3]) -> (Vec<u8>, Vec<u8>) {
+    let mut data = crate::game::mob::data::Data::new(ty::PARROT);
+    data.set_int(m::PARROT_VARIANT, variant as i32);
+    let mut meta = metadata(&data.snapshot());
+    let side = if left { 0.4 } else { -0.4 };
+    meta.put(key::SEAT_OFFSET, META_T_VEC3, |b| b.vec3(side, -0.22, -0.1));
+    meta.put(key::SEAT_LOCK_RIDER_ROTATION, META_T_BYTE, |b| b.u8(1));
+    let mut b = Vec::with_capacity(160);
+    b.zz64(actor as i64);
+    b.uvar64(actor as u64);
+    b.str(types::get(ty::PARROT).bedrock);
+    b.vec3(pos[0], pos[1], pos[2]);
+    b.vec3(0.0, 0.0, 0.0);
+    for _ in 0..4 {
+        b.f32_le(0.0); // pitch, yaw, head yaw, body yaw
+    }
+    b.uvar(1);
+    b.str("minecraft:health");
+    b.f32_le(0.0);
+    b.f32_le(6.0);
+    b.f32_le(6.0);
+    meta.write(&mut b);
+    b.uvar(0); // int properties
+    b.uvar(0); // float properties
+    b.uvar(0); // links (sent on their own)
+    b.bool(false); // not riding a block
+    let mut link = Vec::with_capacity(24);
+    link.zz64(player as i64);
+    link.zz64(actor as i64);
+    link.u8(if left { 1 } else { 2 }); // rider / passenger
+    link.bool(false); // immediate
+    link.bool(false); // rider initiated
+    link.f32_le(0.0); // vehicle angular velocity
+    (b, link)
+}
+
+/// SetActorLink: `rider` gets on `vehicle` (`kind` 1 as the one in control, 2 as a passenger)
+/// or off (`kind` 0).
+pub fn link(vehicle: i32, rider: i32, kind: u8) -> Vec<u8> {
+    let mut b = Vec::with_capacity(24);
+    b.zz64(vehicle as i64);
+    b.zz64(rider as i64);
+    b.u8(kind);
+    b.bool(false); // immediate
+    b.bool(kind == 1); // rider initiated
+    b.f32_le(0.0); // vehicle angular velocity
+    b
+}
+
+/// SetActorData with only the seat offset of a rider (where on its vehicle it sits, in the
+/// vehicle's frame); other metadata keys keep their values.
+pub fn seat_data(id: i32, seat: [f32; 3]) -> Vec<u8> {
+    let mut meta = Meta(Vec::new());
+    meta.put(key::SEAT_OFFSET, META_T_VEC3, |b| b.vec3(seat[0], seat[1], seat[2]));
+    let mut b = Vec::with_capacity(32);
+    b.uvar64(id as u64);
+    meta.write(&mut b);
+    b.uvar(0);
+    b.uvar(0);
+    b.uvar64(0);
+    b
+}
+
+/// Geyser's dragon parts: invisible armour stands as big as each part's hit box, so Bedrock
+/// players hit the dragon where Java players do. They take the ids Java clients give the
+/// parts (the dragon's own id plus 1 to 8).
+pub fn dragon_parts(id: i32, pos: [f64; 3]) -> Vec<(u32, Vec<u8>)> {
+    let mut out = Vec::new();
+    for (i, (w, h)) in crate::game::mob::dragon::part::SIZES.iter().enumerate() {
+        let pid = id + 1 + i as i32;
+        let mut b = Vec::with_capacity(96);
+        b.zz64(pid as i64);
+        b.uvar64(pid as u64);
+        b.str("minecraft:armor_stand");
+        b.vec3(pos[0] as f32, pos[1] as f32, pos[2] as f32);
+        b.vec3(0.0, 0.0, 0.0);
+        for _ in 0..4 {
+            b.f32_le(0.0); // pitch, yaw, head yaw, body yaw
+        }
+        b.uvar(0); // attributes
+        let mut meta = Meta(Vec::new());
+        let flags: u64 = 1 << bf::INVISIBLE | 1 << bf::SILENT | 1 << bf::FIRE_IMMUNE | 1 << bf::HAS_COLLISION;
+        meta.put(key::FLAGS, META_T_I64, |b| b.zz64(flags as i64));
+        meta.put(key::NAME, META_T_STRING, |b| b.str(""));
+        meta.put(key::SCALE, META_T_F32, |b| b.f32_le(1.0));
+        meta.put(key::WIDTH, META_T_F32, |b| b.f32_le(*w));
+        meta.put(key::HEIGHT, META_T_F32, |b| b.f32_le(*h));
+        meta.write(&mut b);
+        b.uvar(0); // int properties
+        b.uvar(0); // float properties
+        b.uvar(0); // links
+        b.bool(false); // not riding a block
+        out.push((ADD_ACTOR, b));
+    }
+    out
+}
+
+/// Moves for a dragon's parts (bottom centres of their boxes).
+pub fn dragon_part_moves(id: i32, parts: &[[f32; 3]; 8]) -> Vec<(u32, Vec<u8>)> {
+    parts
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let mut b = Vec::with_capacity(24);
+            b.uvar64((id + 1 + i as i32) as u64);
+            b.u8(0);
+            b.vec3(p[0], p[1], p[2]);
+            b.u8(0);
+            b.u8(0);
+            b.u8(0);
+            (MOVE_ACTOR_ABSOLUTE, b)
+        })
+        .collect()
 }
 
 /// MobEquipment (hands) and MobArmourEquipment for a mob's equipment.
@@ -469,6 +656,10 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
             if types::get(data.ty).has(types::MobType::LIVING) {
                 out.push(health_attr(*id, *health, *max_health));
             }
+            // Geyser: a dying dragon at no health starts the death animation.
+            if data.ty == ty::ENDER_DRAGON && *health <= 0.0 && data.get(m::ENDER_DRAGON_PHASE).as_int() == 9 {
+                out.push(actor_event_packet(*id, ev::DRAGON_START_DEATH_ANIM));
+            }
         }
         MobUpdate::Attributes { .. } => {}
         MobUpdate::Equipment { id, slots } => {
@@ -527,11 +718,12 @@ fn health_attr(id: i32, health: f32, max: f32) -> (u32, Vec<u8>) {
 }
 
 /// LevelSoundEvent for a mob's own sound (played by actor identifier, like vanilla Bedrock).
-pub fn sound(name: &str, pos: [f64; 3], entity: &str, baby: bool) -> (u32, Vec<u8>) {
+/// `extra` is the block a step sound is for (network block id), -1 otherwise.
+pub fn sound(name: &str, pos: [f64; 3], extra: i32, entity: &str, baby: bool) -> (u32, Vec<u8>) {
     let mut b = Vec::new();
     b.str(name);
     b.vec3(pos[0] as f32, pos[1] as f32, pos[2] as f32);
-    b.zz32(-1);
+    b.zz32(extra);
     b.str(if entity.is_empty() { ":" } else { entity });
     b.bool(baby);
     b.bool(false); // relative volume

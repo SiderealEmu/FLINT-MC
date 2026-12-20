@@ -369,6 +369,7 @@ mod ser {
     pub const OPTIONAL_BLOCK_POS: i32 = 11;
     pub const BLOCK_STATE: i32 = 14;
     pub const PARTICLES: i32 = 17;
+    pub const OPTIONAL_UNSIGNED_INT: i32 = 19;
     pub const POSE: i32 = 20;
 }
 
@@ -623,7 +624,7 @@ impl Play {
         let r = crate::game::recipe::recipes();
         self.c.send(cb::UPDATE_RECIPES, |b| b.bytes(&r.update_recipes));
         // Tab list: ourselves and everyone already online.
-        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, properties: self.properties.clone(), bedrock: None, equipment: Arc::new(Default::default()), look: Default::default(), dim: self.dim };
+        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, properties: self.properties.clone(), bedrock: None, equipment: Arc::new(Default::default()), look: Default::default(), dim: self.dim, shoulders: [None; 2] };
         self.player_info_add(std::iter::once(&me).chain(others.iter()));
         for o in others {
             if o.dim == self.dim {
@@ -715,6 +716,23 @@ impl Play {
         if *p.look != Default::default() {
             self.look(p.id, &p.look);
         }
+        if p.shoulders.iter().any(Option::is_some) {
+            self.shoulders(p.id, &p.shoulders);
+        }
+    }
+
+    /// The parrots on a player's shoulders (`Player.DATA_SHOULDER_PARROT_LEFT/RIGHT`: the
+    /// variant, or nothing).
+    fn shoulders(&mut self, id: i32, s: &[Option<crate::game::Shoulder>; 2]) {
+        self.c.send(cb::SET_ENTITY_DATA, |b| {
+            b.var(id);
+            for (i, side) in s.iter().enumerate() {
+                b.u8(19 + i as u8);
+                b.var(ser::OPTIONAL_UNSIGNED_INT);
+                b.var(side.map_or(0, |s| s.variant as i32 + 1));
+            }
+            b.u8(0xff);
+        });
     }
 
     /// What a player's effects look like: invisibility and glowing (shared flags), the
@@ -1100,6 +1118,10 @@ impl Play {
                 }
             }
             sb::PUNCH => self.game.send(ToGame::Swing { id: me }),
+            sb::PLAYER_ABILITIES => {
+                let on = r.u8()? & 0x02 != 0;
+                self.game.send(ToGame::Flying { id: me, on });
+            }
             sb::PLAYER_COMMAND => {
                 let _id = r.var()?;
                 match r.var()? {
@@ -1267,8 +1289,16 @@ impl Play {
                     });
                 }
             }
+            Event::GlobalLevelEvent { pos, java, data, global, .. } => {
+                self.c.send(cb::LEVEL_EVENT, |b| {
+                    b.i32_be(*java);
+                    b.block_pos(pos[0], pos[1], pos[2]);
+                    b.i32_be(*data);
+                    b.bool(*global);
+                });
+            }
             // Bedrock-only sounds and block events.
-            Event::LevelSound { .. } | Event::BedrockBlockEvent { .. } | Event::BedrockLevelEvent { .. } | Event::PistonArm { .. } => {}
+            Event::LevelSound { .. } | Event::BedrockBlockEvent { .. } | Event::BedrockLevelEvent { .. } | Event::PistonArm { .. } | Event::DragonParts { .. } => {}
             Event::Sound { java, pos, volume, pitch, .. } => {
                 if !java.is_empty() && self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
                     self.c.send(cb::SOUND, |b| {
@@ -1654,6 +1684,11 @@ impl Play {
             Event::Look { id, look } => {
                 if *id == self.id || self.entities.contains_key(id) {
                     self.look(*id, look);
+                }
+            }
+            Event::Shoulders { id, shoulders } => {
+                if *id == self.id || self.entities.contains_key(id) {
+                    self.shoulders(*id, shoulders);
                 }
             }
             Event::MapData(u) => {

@@ -8,7 +8,6 @@
 
 use super::update::*;
 use super::*;
-use crate::game::mob::MobType;
 use crate::game::mob::view::{self, BlockView};
 use std::collections::HashSet;
 
@@ -272,8 +271,9 @@ impl Sim {
                     }
                 }
                 Target::Mob(id) => {
-                    let living = self.mobs.list.get(&id).is_some_and(|m| m.t.has(MobType::LIVING));
-                    if living && damages {
+                    // Every entity takes the hit (`hurtServer`); those that aren't living
+                    // decide for themselves (end crystals blow up, projectiles shrug it off).
+                    if damages {
                         self.hurt_mob(id, damage, kind, by);
                     }
                     if let Some(v) = self.entity_velocity(id) {

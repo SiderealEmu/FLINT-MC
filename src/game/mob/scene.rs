@@ -69,6 +69,14 @@ impl Ent {
     /// Hurt in the last 100 ticks by damage tamed animals avenge (`getLastDamageSource(100)`
     /// is set and not `no_wolf_retaliation`).
     pub const RETALIATES: u32 = 1 << 20;
+    /// A cat lying down or getting ready to (`isLying() || isRelaxStateOne()`).
+    pub const CAT_RELAXED: u32 = 1 << 21;
+    /// `isSilent` (parrots don't imitate silent mobs).
+    pub const SILENT: u32 = 1 << 22;
+    /// A flying player (`getAbilities().flying`).
+    pub const FLYING: u32 = 1 << 23;
+    /// In powder snow (`isInPowderSnow`).
+    pub const IN_POWDER_SNOW: u32 = 1 << 24;
 
     #[inline]
     pub fn has(&self, f: u32) -> bool {
@@ -106,6 +114,8 @@ pub struct Scene {
     index: HashMap<i32, u32>,
     grid: HashMap<(i32, i32), Vec<u32>>,
     players: Vec<u32>,
+    /// Blocks whose container screen someone has open (`ContainerOpenersCounter` > 0).
+    pub open: Vec<[i32; 3]>,
 }
 
 /// Grid cells are 16 blocks wide; queries reach 2 blocks further for big entities, as

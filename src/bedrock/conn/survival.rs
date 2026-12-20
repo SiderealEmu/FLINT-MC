@@ -760,8 +760,14 @@ impl Conn {
     }
 
     pub(super) fn interact(&mut self, r: &mut Reader) -> DResult<()> {
+        const LEAVE_VEHICLE: u8 = 3;
         const OPEN_INVENTORY: u8 = 6;
-        if r.u8()? == OPEN_INVENTORY && !self.inv_open {
+        let action = r.u8()?;
+        if action == LEAVE_VEHICLE && self.stage == Stage::Playing {
+            self.game.send(ToGame::Dismount { id: self.id });
+            return Ok(());
+        }
+        if action == OPEN_INVENTORY && !self.inv_open {
             self.inv_open = true;
             let p = self.pos;
             self.send(CONTAINER_OPEN, |b| {

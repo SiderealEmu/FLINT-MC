@@ -81,7 +81,7 @@ pub struct Tempt {
     pub items: fn(u16) -> bool,
     pub can_scare: bool,
     pub stop_distance: f64,
-    player: Option<i32>,
+    pub player: Option<i32>,
     /// The player's position and rotation when the mob started (or last got far away).
     p: [f64; 3],
     rot: [f32; 2],

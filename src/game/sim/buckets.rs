@@ -254,7 +254,7 @@ impl Sim {
 
     /// Vanilla `ItemUtils.createFilledResult`: creative players keep their item (and get the
     /// new one if they have none); others use one up and get the new item.
-    fn filled_result(&mut self, id: i32, slot: usize, mut stack: ItemStack, new: ItemStack) -> ItemStack {
+    pub(super) fn filled_result(&mut self, id: i32, slot: usize, mut stack: ItemStack, new: ItemStack) -> ItemStack {
         let Some(p) = self.players.get_mut(&id) else { return stack };
         if p.gamemode == 1 {
             if !p.inv.slots.iter().any(|s| s.id == new.id && !s.is_empty()) {

@@ -57,10 +57,14 @@ pub(super) struct Env {
     mob_drops: bool,
     universal_anger: bool,
     forgive_dead_players: bool,
+    spawn_monsters: bool,
+    /// The active level's dimension type.
+    dim: &'static Dim,
+    fight: Option<mob::dragon::FightInfo>,
 }
 
 impl Env {
-    fn cx<'a>(&self, view: &'a dyn BlockView, scene: &'a Scene, out: &'a mut Vec<Action>) -> Cx<'a> {
+    pub(super) fn cx<'a>(&self, view: &'a dyn BlockView, scene: &'a Scene, out: &'a mut Vec<Action>) -> Cx<'a> {
         Cx {
             view,
             scene,
@@ -70,13 +74,15 @@ impl Env {
             mob_griefing: self.mob_griefing,
             raining: self.raining,
             thundering: self.thundering,
-            dim: &Dim::OVERWORLD,
+            dim: self.dim,
             sky_darken: self.sky_darken,
             monsters_burn: self.monsters_burn,
             max_cramming: self.max_cramming,
             mob_drops: self.mob_drops,
             universal_anger: self.universal_anger,
             forgive_dead_players: self.forgive_dead_players,
+            spawn_monsters: self.spawn_monsters,
+            fight: self.fight,
             out,
         }
     }
@@ -106,6 +112,8 @@ fn mob_ent(m: &Mob) -> Ent {
     set(Ent::IN_LOVE, m.in_love > 0);
     set(Ent::PANICKING, m.ai.goals.running::<mob::goals::basic::Panic>());
     set(Ent::SITTING, m.in_sitting_pose());
+    set(Ent::CAT_RELAXED, m.ty == mob::types_gen::id::CAT && (m.data.bool(mob::types_gen::meta::CAT_IS_LYING) || m.data.bool(mob::types_gen::meta::CAT_RELAX_STATE_ONE)));
+    set(Ent::SILENT, m.silent);
     let id = |s: usize| m.equipment[s].id;
     use mob::slot;
     Ent {
@@ -153,6 +161,15 @@ fn player_ent(p: &Player, now: u64) -> Ent {
     if p.sprinting {
         flags |= Ent::SPRINTING;
     }
+    if p.is_flying() {
+        flags |= Ent::FLYING;
+    }
+    if p.env.in_water {
+        flags |= Ent::IN_WATER;
+    }
+    if p.env.in_powder_snow {
+        flags |= Ent::IN_POWDER_SNOW;
+    }
     if p.effect(crate::game::effect::INVISIBILITY).is_some() {
         flags |= Ent::INVISIBLE;
     }
@@ -191,6 +208,11 @@ fn player_ent(p: &Player, now: u64) -> Ent {
 impl Sim {
     fn mob_env(&self) -> Env {
         let day_time = self.time.day_time();
+        let dim: &'static Dim = match self.dim() {
+            crate::world::dim::Dim::Overworld => &Dim::OVERWORLD,
+            crate::world::dim::Dim::Nether => &Dim::NETHER,
+            crate::world::dim::Dim::End => &Dim::END,
+        };
         Env {
             tick: self.world.game_time(),
             day_time,
@@ -204,11 +226,15 @@ impl Sim {
             raining: self.time.is_raining(),
             thundering: self.time.is_thundering(),
             sky_darken: self.time.sky_darken(),
-            monsters_burn: mob::monsters_burn(&Dim::OVERWORLD, day_time),
+            monsters_burn: mob::monsters_burn(dim, day_time),
             max_cramming: self.rules.int("max_entity_cramming"),
             mob_drops: self.rules.bool("mob_drops"),
             universal_anger: self.rules.bool("universal_anger"),
             forgive_dead_players: self.rules.bool("forgive_dead_players"),
+            // ServerLevel.isSpawningMonsters.
+            spawn_monsters: self.rules.bool("spawn_mobs") && self.rules.bool("spawn_monsters"),
+            dim,
+            fight: self.fight_info(),
         }
     }
 
@@ -217,13 +243,25 @@ impl Sim {
         let now = self.world.game_time();
         ents.extend(self.players.values().map(|p| player_ent(p, now)));
         ents.extend(self.mobs.list.values().filter(|m| !m.removed).map(|m| mob_ent(m)));
-        Scene::new(ents)
+        let mut s = Scene::new(ents);
+        s.open = self.openers.keys().copied().collect();
+        s
     }
 
     /// Put a new mob into the world. Players in range see it at the end of the tick.
     pub(super) fn add_mob(&mut self, mut m: Mob) -> i32 {
         if m.id == 0 || self.mobs.list.contains_key(&m.id) {
             m.id = self.alloc_id();
+        }
+        if m.ty == mob::types_gen::id::ENDER_DRAGON {
+            // Clients number the dragon's eight body parts after its own id: keep those
+            // ids free (ids only ever count up, so a fresh id has free ones after it).
+            if m.id.wrapping_add(1) != self.next_id {
+                m.id = self.alloc_id();
+            }
+            for _ in 0..mob::dragon::part::COUNT {
+                self.alloc_id();
+            }
         }
         m.tracker = track::Tracker::start(&m);
         // Teams list entities by UUID (vanilla looks them up on the scoreboard), so a mob
@@ -249,7 +287,9 @@ impl Sim {
         let world = self.world.clone();
         let region = Region::new(&world);
         let mut out = Vec::new();
-        {
+        // EntityType.spawn: only a Mob gets finalizeSpawn (markers, display entities and the
+        // like have no mob data to set up).
+        if m.t.is_a(mob::types_gen::base::MOB) {
             let mut cx = env.cx(&region, &scene, &mut out);
             let b = m.b;
             b.finalize_spawn(&mut m, &mut cx, &mut mob::spawn::Group::default());
@@ -332,17 +372,12 @@ impl Sim {
                 self.spawn_for_chunk_generation(env, l.cx, l.cz);
             }
             for c in list {
-                let id = self.alloc_id();
-                let Some(m) = mob::save::load(&c, id) else {
-                    if let Some(n) = c.str("id") {
-                        log::debug!("not loading entity {n} in chunk {} {}", l.cx, l.cz);
-                    }
-                    continue;
-                };
-                if self.mobs.list.values().any(|o| o.uuid == m.uuid && !o.removed) {
-                    continue; // already in the world (vanilla refuses duplicate UUIDs too)
+                // With whatever rides it (`Passengers`).
+                if self.load_with_passengers(&c).is_none()
+                    && let Some(n) = c.str("id")
+                {
+                    log::debug!("not loading entity {n} in chunk {} {}", l.cx, l.cz);
                 }
-                self.add_mob(m);
             }
         }
         if self.tick % 5 != 0 {
@@ -352,8 +387,22 @@ impl Sim {
         let centers: Vec<(i32, i32)> = self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect();
         // Force-loaded chunks (/forceload) keep their entities in the world, as vanilla's
         // forced tickets do.
-        let forced: Vec<(i32, i32)> = self.cmd.forced.chunks.iter().copied().collect();
-        let near = |c: (i32, i32), r: i32| centers.iter().any(|&(x, z)| (c.0 - x).abs() <= r && (c.1 - z).abs() <= r) || forced.contains(&c);
+        let mut forced: Vec<(i32, i32)> = self.cmd.forced.chunks.iter().copied().collect();
+        // The dragon fight's arena keeps its entities loaded like a forced area.
+        let arena = super::dragon_fight::ARENA_RADIUS;
+        if self.arena_active() {
+            for z in -arena..=arena {
+                for x in -arena..=arena {
+                    if !self.mobs.chunks.contains_key(&(x, z)) {
+                        forced.push((x, z));
+                    }
+                }
+            }
+        }
+        let arena_on = self.arena_active();
+        let near = |c: (i32, i32), r: i32| {
+            centers.iter().any(|&(x, z)| (c.0 - x).abs() <= r && (c.1 - z).abs() <= r) || forced.contains(&c) || (arena_on && c.0.abs() <= arena && c.1.abs() <= arena)
+        };
         // Load.
         let mut want = Vec::new();
         for &c in &forced {
@@ -417,16 +466,27 @@ impl Sim {
         }
     }
 
+    /// Whether a chunk's saved entities are in the world.
+    pub(super) fn entities_loaded(&self, c: (i32, i32)) -> bool {
+        matches!(self.mobs.chunks.get(&c), Some(Saved::Loaded { .. }))
+    }
+
     /// Save mobs and take them out of the world (players stop seeing them).
+    /// A mob goes with its passengers (saved under it); a passenger goes with its vehicle, so
+    /// it stays while the vehicle does.
     fn put_away(&mut self, ids: &[i32]) -> Vec<crate::nbt::Compound> {
         let mut out = Vec::new();
         for id in ids {
-            if let Some(m) = self.mobs.list.get_mut(id) {
-                if m.b.saved(m) {
-                    out.push(mob::save::save(m));
-                }
-                m.removed = true;
+            let Some(m) = self.mobs.list.get(id) else { continue };
+            if m.removed || !self.saves_as_root(m) {
+                continue;
             }
+            if !m.dead && m.t.has(mob::MobType::SAVE)
+                && let Some(c) = self.save_with_passengers(*id)
+            {
+                out.push(c);
+            }
+            self.remove_with_passengers(*id);
         }
         out
     }
@@ -440,12 +500,17 @@ impl Sim {
             return;
         }
         let mut by_chunk: HashMap<(i32, i32), Vec<crate::nbt::Compound>> = HashMap::new();
+        let mut roots: HashMap<(i32, i32), Vec<i32>> = HashMap::new();
         for m in self.mobs.list.values() {
-            if m.removed || !m.b.saved(m) {
+            // Stacks are saved from the bottom mob, with their passengers.
+            if m.removed || m.dead || !m.t.has(mob::MobType::SAVE) || !self.saves_as_root(m) {
                 continue;
             }
             let c = ((m.pos[0].floor() as i32) >> 4, (m.pos[2].floor() as i32) >> 4);
-            by_chunk.entry(c).or_default().push(mob::save::save(m));
+            if let Some(tag) = self.save_with_passengers(m.id) {
+                by_chunk.entry(c).or_default().push(tag);
+                roots.entry(c).or_default().push(m.id);
+            }
         }
         let chunks: Vec<((i32, i32), Saved)> = self.mobs.chunks.iter().map(|(c, s)| (*c, *s)).collect();
         for (c, state) in chunks {
@@ -458,10 +523,9 @@ impl Sim {
             }
         }
         if shutdown && !by_chunk.is_empty() {
-            for m in self.mobs.list.values_mut() {
-                let c = ((m.pos[0].floor() as i32) >> 4, (m.pos[2].floor() as i32) >> 4);
-                if by_chunk.contains_key(&c) {
-                    m.removed = true;
+            for c in by_chunk.keys() {
+                for id in roots.remove(c).unwrap_or_default() {
+                    self.remove_with_passengers(id);
                 }
             }
             for (c, list) in by_chunk {
@@ -501,7 +565,7 @@ impl Sim {
     /// A mob's full saved form (/data get entity, `nbt=` selectors).
     #[allow(dead_code)]
     pub(crate) fn mob_nbt(&self, id: i32) -> Option<crate::nbt::Compound> {
-        self.mobs.list.get(&id).filter(|m| !m.removed).map(|m| mob::save::save(m))
+        self.save_with_passengers(id)
     }
 
     /// Replace a mob's state with a saved form (/data merge entity: the caller merges into
@@ -513,8 +577,12 @@ impl Sim {
         let uuid = old.uuid;
         let mut c = c.clone();
         c.insert("id", crate::nbt::Tag::String(format!("minecraft:{}", old.t.name)));
+        // `Entity.load` ignores Passengers: who rides what stays as it is.
+        c.remove("Passengers");
         let Some(mut m) = mob::save::load(&c, id) else { return false };
         m.uuid = uuid;
+        (m.vehicle, m.passengers, m.controller, m.controlled_by_mob, m.boarding_cooldown) =
+            (old.vehicle, old.passengers.clone(), old.controller, old.controlled_by_mob, old.boarding_cooldown);
         m.tracker = track::Tracker::start(&m);
         self.mobs.list.insert(id, Box::new(m));
         for (pid, seen) in self.mobs.seen.iter_mut() {
@@ -541,13 +609,16 @@ impl Sim {
         let mut c = nbt.clone();
         c.insert("id", crate::nbt::Tag::String(format!("minecraft:{}", mob::types::get(ty).name)));
         c.insert("Pos", crate::nbt::Tag::List(6, pos.iter().map(|&v| crate::nbt::Tag::Double(v)).collect()));
-        let id = self.alloc_id();
-        let mut m = mob::save::load(&c, id)?;
-        if c.get("UUID").is_none() {
-            m.uuid = Uuid::new_v4();
-        }
-        m.spawn_reason = SpawnReason::Command;
-        Some(self.add_mob(m))
+        // `loadEntityRecursive`: every mob of the stack starts at the summon position, and the
+        // passengers are then put on their seats.
+        self.load_tree(&c, 0, &mut |m, saved| {
+            m.pos = pos;
+            m.old_pos = pos;
+            if saved.get("UUID").is_none() {
+                m.uuid = Uuid::new_v4();
+            }
+            m.spawn_reason = SpawnReason::Command;
+        })
     }
 
     /// Run something against one mob with a mob context, then apply what it did (the
@@ -585,12 +656,17 @@ impl Sim {
         let near: Vec<(i32, i32)> = self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect();
         let mut out = Vec::new();
         let forced = &self.cmd.forced.chunks;
+        let mut riding_ticking: HashSet<i32> = HashSet::new();
+        let mut riders = false;
+        let arena = self.arena_active();
         for m in self.mobs.list.values_mut() {
             let (bx, bz) = (m.pos[0].floor() as i32, m.pos[2].floor() as i32);
             let (cx_, cz_) = (bx >> 4, bz >> 4);
-            // Vanilla ticks entities in chunks within simulation distance of a player, and
-            // in force-loaded chunks.
-            let ticking = near.iter().any(|&(px, pz)| (cx_ - px).abs() <= dist && (cz_ - pz).abs() <= dist) || forced.contains(&(cx_, cz_));
+            // Vanilla ticks entities in chunks within simulation distance of a player, in
+            // force-loaded chunks, and on the End's arena during the dragon fight.
+            let ticking = near.iter().any(|&(px, pz)| (cx_ - px).abs() <= dist && (cz_ - pz).abs() <= dist)
+                || forced.contains(&(cx_, cz_))
+                || (arena && cx_.abs() <= super::dragon_fight::ARENA_RADIUS - 2 && cz_.abs() <= super::dragon_fight::ARENA_RADIUS - 2);
             if !ticking || !region.loaded(bx, bz) {
                 continue;
             }
@@ -599,8 +675,17 @@ impl Sim {
             if mob::projectile::sim_ticked(m.ty) {
                 continue;
             }
+            // Passengers tick after the mobs they ride (`tick_riders`).
+            if m.vehicle.is_some() {
+                riding_ticking.insert(m.id);
+                continue;
+            }
+            riders |= !m.passengers.is_empty();
             let mut cx = env.cx(&region, &scene, &mut out);
             mob::tick::tick(m, &mut cx);
+        }
+        if riders || !riding_ticking.is_empty() || self.players.values().any(|p| p.vehicle.is_some() || p.boarding_cooldown > 0) {
+            self.tick_riders(&env, &region, &scene, &mut out, &|m: &Mob| riding_ticking.contains(&m.id));
         }
         self.run_mob_actions(&env, &scene, &region, out);
         drop(region);
@@ -623,21 +708,34 @@ impl Sim {
             }
             let mut more = Vec::new();
             match a {
-                Action::Hurt { target, amount, damage, knockback, event_only } => {
+                Action::Hurt { target, amount, damage, knockback, event_only, on_hit } => {
+                    let source = damage.attacker;
+                    let mut hit = false;
                     if event_only {
                         updates.push(MobUpdate::Damage { id: target, kind: damage.kind, attacker: damage.attacker, direct: damage.direct, pos: damage.pos });
                     } else if let Some(m) = self.mobs.list.get_mut(&target) {
                         let mut cx = env.cx(region, scene, &mut more);
                         if combat::hurt(m, &mut cx, damage, amount) {
+                            hit = true;
                             if let Some((s, x, z)) = knockback {
                                 combat::knockback(m, s, x, z);
                             }
                         }
                     } else if self.players.contains_key(&target) {
                         if self.hurt(target, amount, damage.kind, damage.attacker, 0.0) {
+                            hit = true;
                             if let Some((s, x, z)) = knockback {
                                 self.knock_player(target, s, x, z);
                             }
+                        }
+                    }
+                    // Post-attack effects of a landed hit (fire aspect, burning zombies, husks).
+                    if hit {
+                        if on_hit.ignite > 0 {
+                            more.push(Action::Ignite { target, ticks: on_hit.ignite });
+                        }
+                        if let Some(effect) = on_hit.effect {
+                            more.push(Action::AddEffect { target, effect, source });
                         }
                     }
                 }
@@ -667,9 +765,9 @@ impl Sim {
                     self.destroy_block_world([x, y, z], drop, 512);
                     region.invalidate(x, z);
                 }
-                Action::Sound { java, bedrock, pos, volume, pitch, source, mob } => match mob {
+                Action::Sound { java, bedrock, pos, volume, pitch, source, mob, block } => match mob {
                     Some((ty, baby)) => {
-                        self.broadcast(Event::MobSound { java, bedrock, pos, volume, pitch, source, entity: mob::types::get(ty).bedrock, baby })
+                        self.broadcast(Event::MobSound { java, bedrock, pos, volume, pitch, source, entity: mob::types::get(ty).bedrock, baby, block })
                     }
                     None => self.broadcast(Event::Sound { java, bedrock, pos, volume, pitch }),
                 },
@@ -720,11 +818,14 @@ impl Sim {
                 }
                 // Particle packets come with the commands branch's particle support.
                 Action::Particle { .. } => {}
+                Action::SitOnShoulder { parrot, player } => self.land_on_shoulder(player, parrot),
                 Action::Ignite { target, ticks } => {
                     if let Some(m) = self.mobs.list.get_mut(&target) {
                         if m.fire_ticks < ticks {
                             m.fire_ticks = ticks;
                         }
+                    } else if let Some(p) = self.players.get_mut(&target) {
+                        super::environment::ignite_for(p, ticks);
                     }
                 }
                 // Not wired yet: explosions, conversions, item pickup, portals, block
@@ -733,6 +834,13 @@ impl Sim {
                 Action::Explode { pos, power, fire, griefing, by } => {
                     let how = if griefing { super::explosion::Interaction::Mob } else { super::explosion::Interaction::None };
                     self.explode(pos, power, fire, how, by, by);
+                }
+                Action::Converted { from, team, mob } => {
+                    let _ = from;
+                    if let Some(t) = team {
+                        self.join_team(&mob.0.uuid.to_string(), &t);
+                    }
+                    self.add_mob(*mob.0);
                 }
                 // `entityInside` of pressure plates, tripwires and big dripleaves.
                 Action::Touch { pos, by } => {
@@ -744,8 +852,16 @@ impl Sim {
                         self.dripleaf_stood_on(pos, y, ground);
                     }
                 }
-                Action::Convert { .. }
-                | Action::Pickup { .. }
+                Action::ExplodeBlocks { pos, power, source, by } => {
+                    self.explode(pos, power, false, super::explosion::Interaction::Block, source, by);
+                }
+                Action::Push { target, vel } => self.push_entity(target, vel),
+                Action::RemoveBlock { pos } => {
+                    self.remove_block(pos, false);
+                    region.invalidate(pos[0], pos[2]);
+                }
+                Action::Fight(ev) => self.fight_event(ev),
+                Action::Pickup { .. }
                 | Action::LowerCauldron { .. }
                 | Action::Portal { .. }
                 | Action::Trample { .. }
@@ -856,6 +972,15 @@ impl Sim {
         if self.deflect_by_attack(id, target) {
             return;
         }
+        // One of the dragon's body parts: the dragon, hit there.
+        let (target, part) = if self.mobs.list.contains_key(&target) {
+            (target, None)
+        } else {
+            match self.dragon_part(target) {
+                Some((d, i)) => (d, Some(i)),
+                None => return,
+            }
+        };
         let Some(a) = self.players.get_mut(&id) else { return };
         if a.dead || a.gamemode == 3 {
             return;
@@ -866,6 +991,8 @@ impl Sim {
         }
         let tp = m.pos;
         let tid = m.ty;
+        // The dragon is far bigger than reach: measure to the part's box (or the dragon's).
+        let dragon_box = mob::dragon::dragon(m).map(|d| part.map_or_else(|| m.bb(), |i| d.part_box(i)));
         let weapon = a.inv.held().clone();
         let info = weapon.info();
         let mut damage = a.attr(super::attribute::ATTACK_DAMAGE) as f32;
@@ -881,12 +1008,21 @@ impl Sim {
             damage *= 1.5;
         }
         let (apos, ayaw) = ([a.snap.pos.x, a.snap.pos.y, a.snap.pos.z], a.snap.pos.yaw);
-        let (dx, dy, dz) = (tp[0] - apos[0], tp[1] - apos[1], tp[2] - apos[2]);
+        let (dx, dy, dz) = match &dragon_box {
+            Some(b) => {
+                let c = [0, 1, 2].map(|i| apos[i].clamp(b.min[i], b.max[i]) - apos[i]);
+                (c[0], c[1], c[2])
+            }
+            None => (tp[0] - apos[0], tp[1] - apos[1], tp[2] - apos[2]),
+        };
         if dx * dx + dy * dy + dz * dz > 6.0 * 6.0 {
             return;
         }
-        let knock = weapon.enchantment("knockback") as f32 + sprint_knock as u8 as f32;
-        let fire = weapon.enchantment("fire_aspect");
+        // Parts are not living entities: no knockback or fire from the hit (vanilla
+        // `Player.attack` only does those to living targets).
+        let part_hit = dragon_box.is_some();
+        let knock = if part_hit { 0.0 } else { weapon.enchantment("knockback") as f32 + sprint_knock as u8 as f32 };
+        let fire = if part_hit { 0 } else { weapon.enchantment("fire_aspect") };
         let survival = a.survival_like();
         let env = self.mob_env();
         let scene = self.mob_scene();
@@ -895,6 +1031,9 @@ impl Sim {
         let mut out = Vec::new();
         let hurt = {
             let m = self.mobs.list.get_mut(&target).unwrap();
+            if let (Some(i), Some(d)) = (part, mob::dragon::dragon_mut(m)) {
+                d.hit_part = i;
+            }
             let mut cx = env.cx(&region, &scene, &mut out);
             let ok = combat::hurt(m, &mut cx, mob::Damage::by(DamageKind::PlayerAttack, id), damage + bonus);
             if ok {
@@ -974,7 +1113,12 @@ impl Sim {
                 p.send(Event::MobsHidden(list));
             }
         }
-        for (pid, list) in shown {
+        for (pid, mut list) in shown {
+            for s in &mut list {
+                if s.vehicle.is_some() || !s.passengers.is_empty() {
+                    self.fill_riding(Some(s), None);
+                }
+            }
             if let Some(p) = self.players.get(&pid) {
                 p.send(Event::MobsShown(list));
             }
@@ -982,6 +1126,11 @@ impl Sim {
         let mut updates = Vec::new();
         for m in self.mobs.list.values_mut() {
             track::changes(m, &mut updates);
+        }
+        for u in &mut updates {
+            if matches!(u, MobUpdate::Passengers { .. }) {
+                self.fill_riding(None, Some(u));
+            }
         }
         if !updates.is_empty() {
             self.broadcast(Event::MobUpdates(updates));

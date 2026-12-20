@@ -112,13 +112,19 @@ impl Sim {
 
     /// The player's box overlaps lava (vanilla `isInLava`, the box shrunk by 0.001).
     fn player_in_lava(&self, p: &Player) -> bool {
+        self.player_in_fluid(p, crate::data::behavior::LAVA)
+    }
+
+    /// The player's box (shrunk by 0.001) touches a fluid of this kind: vanilla
+    /// `updateFluidHeightAndDoFluidPushing` (`isInWater`, `isInLava`).
+    fn player_in_fluid(&self, p: &Player, kind: u8) -> bool {
         let b = Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], PLAYER_WIDTH, height(p));
         let (lo, hi) = (b.min.map(|v| (v + 0.001).floor() as i32), b.max.map(|v| (v - 0.001).floor() as i32));
         for x in lo[0]..=hi[0] {
             for y in lo[1]..=hi[1] {
                 for z in lo[2]..=hi[2] {
                     let (f, h) = self.fluid_height_at(x, y, z);
-                    if f.kind == crate::data::behavior::LAVA && y as f64 + h >= b.min[1] + 0.001 {
+                    if f.kind == kind && y as f64 + h >= b.min[1] + 0.001 {
                         return true;
                     }
                 }
@@ -185,6 +191,7 @@ impl Sim {
     /// `Entity.baseTick` (burning) and `LivingEntity.baseTick` (walls, breath).
     fn env_base_tick(&mut self, id: i32) {
         let Some(p) = self.players.get(&id) else { return };
+        let in_water = self.player_in_fluid(p, crate::data::behavior::WATER);
         let in_lava = self.player_in_lava(p);
         let in_wall = self.player_in_wall(p);
         let eye_water = self.player_eye_in_water(p) && {
@@ -193,6 +200,7 @@ impl Sim {
         };
         let mut hurts: Vec<(DamageKind, f32)> = Vec::new();
         let Some(p) = self.players.get_mut(&id) else { return };
+        p.env.in_water = in_water;
         p.env.extinguish_cooldown -= 1;
         p.env.in_powder_snow = false;
         if p.env.fire > 0 {

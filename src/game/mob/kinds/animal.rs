@@ -213,7 +213,7 @@ pub fn ageable_interact(m: &mut Mob, cx: &mut Cx, player: &Ent, item: &ItemStack
             let p = m.block_pos();
             let at = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
             let java = if locked { "item.golden_dandelion.use" } else { "item.golden_dandelion.unuse" };
-            cx.push(Action::Sound { java, bedrock: "", pos: at, volume: 1.0, pitch: 1.0, source: 7, mob: None });
+            cx.push(Action::Sound { java, bedrock: "", pos: at, volume: 1.0, pitch: 1.0, source: 7, mob: None, block: 0 });
         }
         return Interact::Consume(use_item(item, player));
     }
@@ -434,6 +434,11 @@ pub struct SoundSet {
     pub growl: &'static str,
     pub pant: &'static str,
     pub whine: &'static str,
+    pub stray_ambient: &'static str,
+    pub hiss: &'static str,
+    pub beg: &'static str,
+    pub purr: &'static str,
+    pub purreow: &'static str,
 }
 
 /// A sound variant registry's entries: (adult sounds, baby sounds).
@@ -455,6 +460,11 @@ pub fn sound_sets(registry: &'static str) -> &'static [(SoundSet, SoundSet)] {
             growl: leak(&j["growl_sound"]),
             pant: leak(&j["pant_sound"]),
             whine: leak(&j["whine_sound"]),
+            stray_ambient: leak(&j["stray_ambient_sound"]),
+            hiss: leak(&j["hiss_sound"]),
+            beg: leak(&j["beg_for_food_sound"]),
+            purr: leak(&j["purr_sound"]),
+            purreow: leak(&j["purreow_sound"]),
         };
         let v: Vec<(SoundSet, SoundSet)> = variant_names(registry)
             .iter()
@@ -543,6 +553,12 @@ pub struct Cow(Farm);
 pub static COW: Cow = Cow(Farm { variant: ("cow_variant", meta::COW_VARIANT), sound: ("cow_sound_variant", meta::COW_SOUND_VARIANT) });
 
 impl Behavior for Cow {
+    fn step_sound(&self, m: &mut Mob, cx: &mut Cx, _pos: [i32; 3], state: u16) {
+        let s = self.0.sounds(m).step;
+        if !s.is_empty() {
+            cx.push(super::steps::step(m, s, 0.15, 1.0, state));
+        }
+    }
     fn age_scale(&self, _m: &Mob) -> f64 {
         1.0
     }
@@ -605,6 +621,12 @@ pub struct Pig(Farm);
 pub static PIG: Pig = Pig(Farm { variant: ("pig_variant", meta::PIG_VARIANT), sound: ("pig_sound_variant", meta::PIG_SOUND_VARIANT) });
 
 impl Behavior for Pig {
+    fn step_sound(&self, m: &mut Mob, cx: &mut Cx, _pos: [i32; 3], state: u16) {
+        let s = self.0.sounds(m).step;
+        if !s.is_empty() {
+            cx.push(super::steps::step(m, s, 0.15, 1.0, state));
+        }
+    }
     fn age_scale(&self, _m: &Mob) -> f64 {
         1.0
     }
@@ -689,6 +711,12 @@ pub fn chicken_jockey(m: &Mob) -> bool {
 }
 
 impl Behavior for Chicken {
+    fn step_sound(&self, m: &mut Mob, cx: &mut Cx, _pos: [i32; 3], state: u16) {
+        let s = self.0.sounds(m).step;
+        if !s.is_empty() {
+            cx.push(super::steps::step(m, s, 0.15, 1.0, state));
+        }
+    }
     fn age_scale(&self, _m: &Mob) -> f64 {
         1.0
     }
@@ -935,7 +963,7 @@ impl Behavior for Sheep {
 /// `Sheep.shear`: wool from the shearing loot table pops off, and the sheep is bare.
 /// `source` is the sound source (players 7, blocks 4 for dispensers).
 pub fn shear_sheep(m: &mut Mob, cx: &mut Cx, source: u8) {
-    cx.push(Action::Sound { java: "entity.sheep.shear", bedrock: "shear", pos: m.pos, volume: 1.0, pitch: 1.0, source, mob: None });
+    cx.push(Action::Sound { java: "entity.sheep.shear", bedrock: "shear", pos: m.pos, volume: 1.0, pitch: 1.0, source, mob: None, block: 0 });
     let mut this = This::default();
     SHEEP.loot_this(m, &mut this);
     let ctx = crate::game::loot::Ctx { origin: Some(m.pos), this: Some(&this), ..Default::default() };

@@ -176,6 +176,16 @@ struct Conn {
     mobs: HashMap<i32, super::mobs::Shown>,
     /// Mobs shown while the client is still loading in (kept up to date until then).
     pending_mobs: HashMap<i32, crate::game::mob::track::MobSpawn>,
+    /// Shoulder parrots shown for each player (this one too), and this player's own (shown
+    /// once the client is ready).
+    shoulders: HashMap<i32, [Option<crate::game::Shoulder>; 2]>,
+    my_shoulders: [Option<crate::game::Shoulder>; 2],
+    /// Seat links held back a moment (due time, rider actor, SetActorLink body).
+    delayed_links: Vec<(Instant, i32, Vec<u8>)>,
+    /// Who rides each shown mob according to the server: (passengers, seat offsets).
+    rides: HashMap<i32, (Vec<i32>, Vec<[f32; 3]>)>,
+    /// The riders this client has seated on each mob (SetActorLink sent).
+    linked: HashMap<i32, Vec<i32>>,
     /// Whether the client runs the day cycle itself (gamerule dodaylightcycle): only while the
     /// overworld clock runs at rate 1.
     day_cycle: bool,
@@ -249,6 +259,11 @@ pub async fn run(sock: Arc<UdpSocket>, mut rx: mpsc::Receiver<Vec<u8>>, rak: Ses
         pending_entities: HashMap::new(),
         mobs: HashMap::new(),
         pending_mobs: HashMap::new(),
+        shoulders: HashMap::new(),
+        my_shoulders: [None; 2],
+        delayed_links: Vec::new(),
+        rides: HashMap::new(),
+        linked: HashMap::new(),
         day_cycle: false,
         rain: 0.0,
         thunder: 0.0,
@@ -416,6 +431,22 @@ impl Conn {
         f(&mut p);
         self.batch.uvar(p.len() as u32);
         self.batch.extend_from_slice(&p);
+    }
+
+    /// PlaySound: a sound by its resource pack name (the position goes in eighths of a block).
+    fn play_sound(&mut self, name: &str, pos: [f32; 3], volume: f32, pitch: f32) {
+        self.send(PLAY_SOUND, |b| {
+            b.str(name);
+            b.block_pos((pos[0] * 8.0) as i32, (pos[1] * 8.0) as i32, (pos[2] * 8.0) as i32);
+            b.f32_le(volume);
+            b.f32_le(pitch);
+            b.zz32(0); // loop count
+            b.bool(false); // bypass the listener range check
+            b.bool(false); // no handle
+            b.bool(false); // no playback position
+            b.bool(false); // no start delay
+            b.bool(false); // not attached to an entity
+        });
     }
 
     fn flush_batch(&mut self) {
@@ -606,6 +637,8 @@ impl Conn {
                 for p in &others {
                     self.add_player(p);
                 }
+                let (me, mine, pos) = (self.id, self.my_shoulders, self.pos);
+                self.show_shoulders(me, mine, pos, true);
                 let mut pending: Vec<EntitySnapshot> = std::mem::take(&mut self.pending_entities).into_values().collect();
                 pending.sort_by_key(|e| e.id);
                 for e in &pending {
@@ -862,6 +895,7 @@ impl Conn {
             equipment: Arc::new(Default::default()),
             look: Default::default(),
             dim: self.dim,
+            shoulders: [None; 2],
         };
         let others: Vec<PlayerSnapshot> = self.others.values().cloned().collect();
         self.player_list_add(std::iter::once(&me).chain(others.iter()));
@@ -950,6 +984,61 @@ impl Conn {
         });
         let eq = p.equipment.clone();
         self.equipment(p.id, &eq);
+        if p.shoulders.iter().any(Option::is_some) {
+            self.show_shoulders(p.id, p.shoulders, p.pos, true);
+        }
+    }
+
+    /// Show what is on a player's shoulders now: a parrot actor seated on the player for each
+    /// (`delay`: the player is new to this client, which needs a moment before the seat link).
+    fn show_shoulders(&mut self, player: i32, new: [Option<crate::game::Shoulder>; 2], pos: Pos, delay: bool) {
+        let old = self.shoulders.get(&player).copied().unwrap_or([None; 2]);
+        for i in 0..2 {
+            if old[i] == new[i] {
+                continue;
+            }
+            if let Some(o) = old[i] {
+                self.delayed_links.retain(|d| d.1 != o.actor);
+                self.send(REMOVE_ACTOR, |b| b.zz64(o.actor as i64));
+            }
+            if let Some(n) = new[i] {
+                let (add, link) = super::mobs::shoulder_parrot(n.actor, player, n.variant, i == 0, [pos.x as f32, pos.y as f32, pos.z as f32]);
+                self.send(ADD_ACTOR, |b| b.extend_from_slice(&add));
+                if delay {
+                    self.delayed_links.push((Instant::now() + Duration::from_millis(500), n.actor, link));
+                } else {
+                    self.send(SET_ACTOR_LINK, |b| b.extend_from_slice(&link));
+                }
+            }
+        }
+        if new.iter().any(Option::is_some) {
+            self.shoulders.insert(player, new);
+        } else {
+            self.shoulders.remove(&player);
+        }
+    }
+
+    /// Take a player's shoulder parrots off this client (the player leaves or is redrawn).
+    fn hide_shoulders(&mut self, player: i32) {
+        if let Some(old) = self.shoulders.remove(&player) {
+            for o in old.into_iter().flatten() {
+                self.delayed_links.retain(|d| d.1 != o.actor);
+                self.send(REMOVE_ACTOR, |b| b.zz64(o.actor as i64));
+            }
+        }
+    }
+
+    /// Send the seat links whose moment has come.
+    fn flush_delayed_links(&mut self) {
+        if self.delayed_links.is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        let (due, wait): (Vec<_>, Vec<_>) = std::mem::take(&mut self.delayed_links).into_iter().partition(|d| d.0 <= now);
+        self.delayed_links = wait;
+        for (_, _, link) in due {
+            self.send(SET_ACTOR_LINK, |b| b.extend_from_slice(&link));
+        }
     }
 
     /// Spawn a mob on this client (types Bedrock cannot show are skipped).
@@ -961,11 +1050,95 @@ impl Conn {
         for (pid, body) in super::mobs::add_actor(m) {
             self.send(pid, |b| b.extend_from_slice(&body));
         }
+        if m.ty == crate::game::mob::types_gen::id::ENDER_DRAGON {
+            for (pid, body) in super::mobs::dragon_parts(m.id, m.pos) {
+                self.send(pid, |b| b.extend_from_slice(&body));
+            }
+        }
+        if !m.passengers.is_empty() {
+            self.rides.insert(m.id, (m.passengers.clone(), m.seats.clone()));
+            self.sync_links(m.id);
+        }
+        if let Some(v) = m.vehicle
+            && self.mobs.contains_key(&v)
+        {
+            self.rides.insert(v, (m.vehicle_passengers.clone(), m.vehicle_seats.clone()));
+            self.sync_links(v);
+        }
+    }
+
+    /// Whether this client has an actor for an entity id (a shown mob, a player here, itself).
+    fn shows(&self, id: i32) -> bool {
+        id == self.id || self.mobs.contains_key(&id) || self.others.get(&id).is_some_and(|o| o.dim == self.dim)
+    }
+
+    /// Seat (or unseat) the riders of a shown mob so the client matches the server: links for
+    /// riders it shows, with their seat offsets (players stand at eye height on Bedrock).
+    fn sync_links(&mut self, vehicle: i32) {
+        let (want, seats) = self.rides.get(&vehicle).cloned().unwrap_or_default();
+        let have = self.linked.remove(&vehicle).unwrap_or_default();
+        let shown_vehicle = self.mobs.contains_key(&vehicle);
+        for &p in &have {
+            if (!want.contains(&p) || !shown_vehicle) && self.shows(p) {
+                self.send(SET_ACTOR_LINK, |b| b.extend_from_slice(&super::mobs::link(vehicle, p, 0)));
+            }
+        }
+        if !shown_vehicle {
+            return;
+        }
+        let mut now = Vec::new();
+        for (i, &p) in want.iter().enumerate() {
+            if !self.shows(p) {
+                continue;
+            }
+            let mut seat = seats.get(i).copied().unwrap_or_default();
+            if p == self.id || self.others.contains_key(&p) {
+                seat[1] += EYE as f32;
+            }
+            self.send(SET_ACTOR_DATA, |b| b.extend_from_slice(&super::mobs::seat_data(p, seat)));
+            let kind = if i == 0 { 1 } else { 2 };
+            let was = have.iter().position(|&h| h == p).map(|j| if j == 0 { 1 } else { 2 });
+            if was != Some(kind) {
+                self.send(SET_ACTOR_LINK, |b| b.extend_from_slice(&super::mobs::link(vehicle, p, kind)));
+            }
+            now.push(p);
+        }
+        if !now.is_empty() {
+            self.linked.insert(vehicle, now);
+        }
+    }
+
+    /// An actor went away: forget the seats it had or took.
+    fn forget_links(&mut self, id: i32) {
+        self.rides.remove(&id);
+        self.linked.remove(&id);
+        for l in self.linked.values_mut() {
+            l.retain(|&p| p != id);
+        }
+    }
+
+    /// A player became visible: seat them if they ride something shown.
+    fn seat_player(&mut self, id: i32) {
+        let vehicles: Vec<i32> = self.rides.iter().filter(|(_, r)| r.0.contains(&id)).map(|(v, _)| *v).collect();
+        for v in vehicles {
+            self.sync_links(v);
+        }
+    }
+
+    /// A mob this client shows goes, with a dragon's part hit boxes.
+    fn hide_mob(&mut self, id: i32, ty: u16) {
+        self.send(REMOVE_ACTOR, |b| b.zz64(id as i64));
+        if ty == crate::game::mob::types_gen::id::ENDER_DRAGON {
+            for i in 1..=8 {
+                self.send(REMOVE_ACTOR, |b| b.zz64((id + i) as i64));
+            }
+        }
     }
 
     fn mob_updates(&mut self, list: &[crate::game::mob::track::MobUpdate]) {
         use crate::game::mob::track::MobUpdate;
         let mut out = Vec::new();
+        let mut reseat = Vec::new();
         for u in list {
             let id = u.id();
             if let Some(p) = self.pending_mobs.get_mut(&id) {
@@ -995,15 +1168,26 @@ impl Conn {
                         p.health = *health;
                         p.max_health = *max_health;
                     }
+                    MobUpdate::Passengers { list, seats, .. } => {
+                        p.passengers = list.clone();
+                        p.seats = seats.clone();
+                    }
                     _ => {}
                 }
                 continue;
             }
             let Some(shown) = self.mobs.get_mut(&id) else { continue };
             super::mobs::update(u, shown, &mut out);
+            if let MobUpdate::Passengers { list, seats, .. } = u {
+                self.rides.insert(id, (list.clone(), seats.clone()));
+                reseat.push(id);
+            }
         }
         for (pid, body) in out {
             self.send(pid, |b| b.extend_from_slice(&body));
+        }
+        for v in reseat {
+            self.sync_links(v);
         }
     }
 
@@ -1019,6 +1203,7 @@ impl Conn {
     }
 
     fn auth_input(&mut self, r: &mut Reader) -> DResult<()> {
+        self.flush_delayed_links();
         let pitch = r.f32_le()?;
         let yaw = r.f32_le()?;
         let (x, y, z) = (r.f32_le()?, r.f32_le()?, r.f32_le()?);
@@ -1050,6 +1235,12 @@ impl Conn {
             }
             if has(INPUT_STOP_SPRINTING) {
                 self.game.send(ToGame::Sprint { id: self.id, on: false });
+            }
+            if has(INPUT_START_FLYING) {
+                self.game.send(ToGame::Flying { id: self.id, on: true });
+            }
+            if has(INPUT_STOP_FLYING) {
+                self.game.send(ToGame::Flying { id: self.id, on: false });
             }
             if has(INPUT_MISSED_SWING) {
                 self.game.send(ToGame::Swing { id: self.id });
@@ -1122,9 +1313,18 @@ impl Conn {
     /// Go to another dimension: the loading screen, then the new dimension's chunks (the
     /// sequence Bedrock servers such as Dragonfly use).
     fn change_dimension(&mut self, c: &crate::game::DimChange) {
-        // Everything shown in the old dimension goes.
+        // Everything shown in the old dimension goes (shoulder parrots first: they ride).
+        let seated: Vec<i32> = self.shoulders.keys().copied().collect();
+        for p in seated {
+            self.hide_shoulders(p);
+        }
         let mut gone: Vec<i64> = self.entities.drain().map(|i| i as i64).collect();
-        gone.extend(self.mobs.drain().map(|(i, _)| i as i64));
+        for (i, m) in std::mem::take(&mut self.mobs) {
+            gone.push(i as i64);
+            if m.ty == crate::game::mob::types_gen::id::ENDER_DRAGON {
+                gone.extend((1..=8).map(|k| (i + k) as i64));
+            }
+        }
         gone.extend(self.others.values().filter(|o| o.dim == self.dim).map(|o| o.id as i64));
         for id in gone {
             self.send(REMOVE_ACTOR, |b| b.zz64(id));
@@ -1186,6 +1386,8 @@ impl Conn {
             for e in &c.entities {
                 self.spawn_entity(e);
             }
+            let (me, mine, pos) = (self.id, self.my_shoulders, self.pos);
+            self.show_shoulders(me, mine, pos, true);
         } else {
             self.pending_entities = c.entities.iter().map(|e| (e.id, e.clone())).collect();
         }
@@ -1404,6 +1606,14 @@ impl Conn {
                     });
                 }
             }
+            Event::GlobalLevelEvent { pos, bedrock, global, .. } => {
+                if !bedrock.is_empty() {
+                    // Geyser's sounds for these: the death roar carries; the summoning roar
+                    // has a random pitch.
+                    let (volume, pitch) = if *global { (4.0, 1.0) } else { (64.0, 0.8 + fastrand::f32() * 0.3) };
+                    self.play_sound(bedrock, [pos[0] as f32 + 0.5, pos[1] as f32 + 0.5, pos[2] as f32 + 0.5], volume, pitch);
+                }
+            }
             Event::BedrockBlockEvent { x, y, z, kind, data } => {
                 if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
                     self.send(BLOCK_EVENT, |b| {
@@ -1422,9 +1632,12 @@ impl Conn {
                     self.add_player(p);
                 }
                 self.others.insert(p.id, p.clone());
+                self.seat_player(p.id);
             }
             Event::PlayerLeft { id, uuid } => {
+                self.forget_links(*id);
                 if self.others.remove(id).is_some() && self.stage == Stage::Playing {
+                    self.hide_shoulders(*id);
                     self.send(REMOVE_ACTOR, |b| b.zz64(*id as i64));
                 }
                 self.player_list_remove(uuid);
@@ -1573,15 +1786,32 @@ impl Conn {
             Event::MobsHidden(list) => {
                 for id in list {
                     self.pending_mobs.remove(id);
-                    if self.mobs.remove(id).is_some() {
-                        self.send(REMOVE_ACTOR, |b| b.zz64(*id as i64));
+                    self.forget_links(*id);
+                    if let Some(m) = self.mobs.remove(id) {
+                        self.hide_mob(*id, m.ty);
                     }
                 }
             }
             Event::MobUpdates(list) => self.mob_updates(list),
-            Event::MobSound { bedrock, pos, entity, baby, .. } => {
+            Event::DragonParts { id, parts, flap, growl } => {
+                if let Some(m) = self.mobs.get(id) {
+                    let at = [m.pos[0] as f32, m.pos[1] as f32, m.pos[2] as f32];
+                    for (pid, body) in super::mobs::dragon_part_moves(*id, parts) {
+                        self.send(pid, |b| b.extend_from_slice(&body));
+                    }
+                    // Geyser's dragon sounds (Java clients make these themselves).
+                    if *flap {
+                        self.play_sound("mob.enderdragon.flap", at, 5.0, 0.8 + fastrand::f32() * 0.3);
+                    }
+                    if *growl {
+                        self.play_sound("mob.enderdragon.growl", at, 2.5, 0.8 + fastrand::f32() * 0.3);
+                    }
+                }
+            }
+            Event::MobSound { bedrock, pos, entity, baby, block, .. } => {
                 if !bedrock.is_empty() && self.stage == Stage::Playing && self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
-                    let (pid, body) = super::mobs::sound(bedrock, *pos, entity, *baby);
+                    let extra = if *block != 0 { data::java_to_bedrock()[*block as usize] as i32 } else { -1 };
+                    let (pid, body) = super::mobs::sound(bedrock, *pos, extra, entity, *baby);
                     self.send(pid, |b| b.extend_from_slice(&body));
                 }
             }
@@ -1607,9 +1837,26 @@ impl Conn {
                     let was_here = self.others.insert(p.id, p.clone()).is_some_and(|o| o.dim == self.dim);
                     if self.stage == Stage::Playing {
                         if was_here {
+                            self.hide_shoulders(p.id);
                             self.send(REMOVE_ACTOR, |b| b.zz64(p.id as i64));
                         }
                         self.add_player(p);
+                    }
+                }
+            }
+            Event::Shoulders { id, shoulders } => {
+                let playing = self.stage == Stage::Playing;
+                if *id == self.id {
+                    self.my_shoulders = *shoulders;
+                    if playing {
+                        let pos = self.pos;
+                        self.show_shoulders(*id, *shoulders, pos, false);
+                    }
+                } else if let Some(o) = self.others.get_mut(id) {
+                    o.shoulders = *shoulders;
+                    let (pos, here) = (o.pos, o.dim == self.dim);
+                    if playing && here {
+                        self.show_shoulders(*id, *shoulders, pos, false);
                     }
                 }
             }

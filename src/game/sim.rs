@@ -78,6 +78,10 @@ mod plants_tests;
 mod growth_tests;
 mod plugins;
 mod rails;
+mod shoulders;
+mod riding;
+#[cfg(test)]
+mod riding_tests;
 mod redstone;
 #[cfg(test)]
 mod redstone_tests;
@@ -88,6 +92,9 @@ mod levels;
 mod portal;
 mod bed;
 mod gateway;
+mod dragon_fight;
+#[cfg(test)]
+mod dragon_fight_tests;
 #[cfg(test)]
 mod gateway_tests;
 #[cfg(test)]
@@ -222,6 +229,8 @@ struct Sim {
     item_cooldowns: HashMap<(i32, u16), u64>,
     /// End gateway block entities in use (gateway.rs).
     gateways: gateway::Gateways,
+    /// The End's dragon fight, loaded the first time the End ticks (dragon_fight.rs).
+    fight: Option<Box<dragon_fight::Fight>>,
 }
 
 pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, settings: Settings, control: Arc<Control>) {
@@ -236,11 +245,18 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::wor
     let mut period = sim.tick_period();
     // Keeps the chunks around players loaded (everything else unloads when idle).
     let mut keep = tokio::time::interval(Duration::from_secs(5));
+    let mut stopped = None;
     loop {
         tokio::select! {
             msg = rx.recv() => {
-                let Some(msg) = msg else { break };
-                sim.handle(msg);
+                match msg {
+                    None => break,
+                    Some(ToGame::Stop { reply }) => {
+                        stopped = Some(reply);
+                        break;
+                    }
+                    Some(msg) => sim.handle(msg),
+                }
             }
             _ = keep.tick(), if !sim.players.nobody() || sim.has_forced_chunks() => {
                 for p in sim.players.all() {
@@ -271,8 +287,19 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::wor
         }
     }
     sim.stop_plugins();
+    // Like vanilla's PlayerList.removeAll on shutdown: riders take their mounts with them.
+    sim.each_level(|s| {
+        let riders: Vec<i32> = s.players.values().filter(|p| p.vehicle.is_some()).map(|p| p.snap.id).collect();
+        for id in riders {
+            s.leave_vehicle_on_quit(id);
+        }
+    });
     sim.each_level(|s| s.save_mobs(true));
     sim.save_all_blocking();
+    sim.cmd.save();
+    if let Some(reply) = stopped {
+        let _ = reply.send(());
+    }
 }
 
 impl Sim {
@@ -286,7 +313,7 @@ impl Sim {
         let cmd = commands::CmdState::new(&world.dir, settings.cmd.clone(), Arc::new(super::Control::default()));
         let rules = super::rules::Rules::load(&world.dir);
         let time = super::time::Time::load(&world.dir);
-        let mut sim = Sim { rules, time, world, s: settings, players: Players::new(), worlds, levels: [None, None, None], entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new() };
+        let mut sim = Sim { rules, time, world, s: settings, players: Players::new(), worlds, levels: [None, None, None], entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None };
         sim.apply_rules();
         sim
     }
@@ -732,6 +759,12 @@ impl Sim {
                 let _ = reply.send(out);
             }
             ToGame::Suggest { id, transaction, text } => self.suggest(id, transaction, &text),
+            ToGame::Flying { id, on } => {
+                if let Some(p) = self.players.get_mut(&id) {
+                    // `handlePlayerAbilities`: only when the abilities allow flying.
+                    p.flying = on && (p.gamemode == 1 || p.gamemode == 3);
+                }
+            }
             ToGame::Sneak { id, sneaking } => {
                 if let Some(p) = self.players.get_mut(&id) {
                     p.env.sneaking = sneaking;
@@ -754,6 +787,7 @@ impl Sim {
                 // on disconnect; what does not fit drops where the player stood.
                 self.close_screen(id, false);
                 self.plugin_quit(id);
+                self.leave_vehicle_on_quit(id);
                 if let Some(p) = self.players.remove(&id) {
                     self.online.store(self.players.total(), Ordering::Relaxed);
                     log::info!("{} left; {} online", p.snap.name, self.players.total());
@@ -989,6 +1023,11 @@ impl Sim {
             ToGame::Attack { id, target } => self.attack(id, target),
             ToGame::InteractEntity { id, target, hand } => self.interact_mob(id, target, hand),
             ToGame::LeaveBed { id } => self.leave_bed(id),
+            ToGame::Dismount { id } => {
+                if self.players.get(&id).is_some_and(|p| p.vehicle.is_some()) {
+                    self.stop_riding(id);
+                }
+            }
             ToGame::Sprint { id, on } => {
                 if let Some(p) = self.players.get_mut(&id) {
                     if p.sprinting != on {
@@ -998,6 +1037,7 @@ impl Sim {
                 }
             }
             ToGame::Respawn { id } => self.respawn(id),
+            ToGame::Stop { .. } => {} // handled by the game loop
             ToGame::Save { reply } => {
                 self.each_level(|s| s.save_mobs(true));
                 self.save_all_blocking();
@@ -1026,6 +1066,7 @@ impl Sim {
         let stale: Vec<i32> = self.players.all().filter(|p| p.snap.uuid == uuid || *p.snap.name == *name).map(|p| p.snap.id).collect();
         for old in stale {
             self.enter_player(old);
+            self.leave_vehicle_on_quit(old);
             if let Some(p) = self.players.remove(&old) {
                 log::info!("{} logged in again; dropping the old connection", p.snap.name);
                 if p.snap.uuid == uuid {
@@ -1038,7 +1079,7 @@ impl Sim {
         let id = self.alloc_id();
         let (sx, sy, sz) = self.world.spawn();
         let spawn = Pos { x: sx, y: sy, z: sz, yaw: 0.0, pitch: 0.0, on_ground: true };
-        let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, properties, bedrock, equipment: Arc::new(Default::default()), look: Default::default(), dim: Dim::Overworld };
+        let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, properties, bedrock, equipment: Arc::new(Default::default()), look: Default::default(), dim: Dim::Overworld, shoulders: [None; 2] };
         let mut p = Player::new(snap, tx, self.s.gamemode);
         if let Some(c) = saved {
             if let Some(pos) = p.load_nbt(c) {
@@ -1051,6 +1092,8 @@ impl Sim {
         p.snap.equipment = Arc::new(p.equipment());
         p.refresh_attrs();
         p.snap.look = Arc::new(p.look());
+        let tags = p.shoulder.clone();
+        p.snap.shoulders = self.shoulder_state(&tags, [None; 2]);
         p.effects_dirty = false;
         let others = self.players.all().map(|o| o.snap.clone()).collect();
         let entities = self.entities.iter().map(|(&eid, e)| e.snapshot(eid)).collect();
@@ -1081,7 +1124,14 @@ impl Sim {
             p.send(Event::YouDied { message: format!("{name} died").into() });
         }
         p.send(Event::Commands { level: self.cmd.admin.level(uuid, &name), tree: self.plugins.tree() });
+        if p.snap.shoulders.iter().any(Option::is_some) {
+            p.send(Event::Shoulders { id, shoulders: p.snap.shoulders });
+        }
+        let mount = p.root_vehicle.take();
         self.players.insert(id, p);
+        if let Some(mount) = mount {
+            self.restore_root_vehicle(id, &mount);
+        }
         if let Some(ip) = ip {
             self.cmd.ips.insert(id, ip);
         }
@@ -1121,6 +1171,16 @@ impl Sim {
             let o = p.snap.pos;
             if (pos.x - o.x).powi(2) + (pos.y - o.y).powi(2) + (pos.z - o.z).powi(2) > 1.0 {
                 p.send(Event::Teleport(Pos { yaw: pos.yaw, pitch: pos.pitch, ..o }));
+            }
+            return;
+        }
+        // A passenger's position comes from its seat (vanilla handleMovePlayer only takes
+        // the rotation while riding).
+        if p.vehicle.is_some() {
+            if (p.snap.pos.yaw, p.snap.pos.pitch) != (pos.yaw, pos.pitch) {
+                (p.snap.pos.yaw, p.snap.pos.pitch) = (pos.yaw, pos.pitch);
+                p.moved = true;
+                self.any_moved = true;
             }
             return;
         }
@@ -1221,6 +1281,7 @@ impl Sim {
             self.tick_one_level(runs);
         }
         self.enter(Dim::Overworld);
+        self.fight_drop_absent();
         if self.tick % 6000 == 0 {
             self.save_maps();
         }
@@ -1252,14 +1313,18 @@ impl Sim {
             self.sleep_tick(id);
             self.tick_player(id);
             self.player_environment(id);
+            self.player_shoulders(id);
             self.tick_maps(id);
             self.campfire_burns(id);
             // Last: a portal may take the player to another level.
             self.player_portal_tick(id);
         }
         if runs {
+            // The End's dragon fight (vanilla ticks it between block and entity ticks).
+            self.fight_tick();
             self.tick_entities();
             self.tick_mobs();
+            self.send_dragon_parts();
             self.entities_inside_blocks();
             self.entity_portals();
         } else {
@@ -1292,6 +1357,7 @@ impl Sim {
         if self.tick % SAVE_INTERVAL == 0 {
             self.save_mobs(false);
             self.store_gateways();
+            self.save_fight();
             // Working furnaces' timers too, so the world's copy is never far behind.
             let busy: Vec<[i32; 3]> = self.containers.iter().filter(|(_, c)| c.unsaved()).map(|(p, _)| *p).collect();
             for pos in busy {
@@ -2055,6 +2121,10 @@ impl Sim {
             self.use_spawn_egg(id, slot, [x, y, z], clicked, face);
             return;
         }
+        if info.name == "end_crystal" {
+            self.use_end_crystal(id, slot, [x, y, z], clicked);
+            return;
+        }
         if buckets::bucket_content(info.name).is_some() {
             // Java clients follow up with a use-item packet (the bucket traces the view
             // itself); Bedrock clients send the block they aimed at, fluids included.
@@ -2164,6 +2234,10 @@ impl Sim {
         if self.use_projectile_item(id, hand) {
             return;
         }
+        let bottle = self.players.get(&id).is_some_and(|p| (if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] }).info().name == "glass_bottle");
+        if bottle && self.bottle_dragon_breath(id, hand) {
+            return;
+        }
         let Some(p) = self.players.get_mut(&id) else { return };
         let stack = if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] };
         if stack.is_empty() {
@@ -2174,6 +2248,7 @@ impl Sim {
         if info.name == "map" {
             return self.use_empty_map(id, hand);
         }
+
         if buckets::bucket_content(info.name).is_some() {
             return self.use_bucket(id, hand, None);
         }
@@ -2276,7 +2351,7 @@ impl Sim {
     // ---------- combat ----------
 
     fn attack(&mut self, id: i32, target: i32) {
-        if self.mobs.list.contains_key(&target) {
+        if self.mobs.list.contains_key(&target) || self.dragon_part(target).is_some() {
             return self.attack_mob(id, target);
         }
         if id == target || !self.s.pvp {
@@ -2385,6 +2460,8 @@ impl Sim {
         if !self.plugin_damage(id, amount, kind, attacker) {
             return false;
         }
+        // `Player.hurtServer`: any hurt shakes the parrots off the shoulders.
+        self.drop_shoulder_parrots(id);
         self.wake_up(id);
         // A raised shield takes what it can (`applyItemBlocking`).
         let blocked = self.apply_item_blocking(id, amount, kind, attacker, from);
@@ -2490,6 +2567,7 @@ impl Sim {
         if self.use_totem(id, kind) {
             return;
         }
+        self.drop_shoulder_parrots(id);
         self.wake_up(id);
         // The open screen closes: cursor and grid go back in first.
         self.close_screen(id, true);
@@ -2943,6 +3021,7 @@ impl Sim {
         self.each_level(|s| {
             s.save_mobs(false);
             s.store_gateways();
+            s.save_fight();
             let live: Vec<[i32; 3]> = s.containers.keys().copied().collect();
             for pos in live {
                 s.store_container(pos, false);

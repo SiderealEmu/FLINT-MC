@@ -248,7 +248,7 @@ impl Sim {
     }
 
     /// `addPlayerToTeam`: false if already on it.
-    fn join_team(&mut self, holder: &str, team: &str) -> bool {
+    pub(crate) fn join_team(&mut self, holder: &str, team: &str) -> bool {
         if self.cmd.scores.team_of(holder).is_some_and(|t| t.name == team) {
             return false;
         }

@@ -137,6 +137,45 @@ pub enum Stroll {
     Default,
     /// `WaterAvoidingRandomStrollGoal`: dry land, except with this small chance.
     AvoidWater(f32),
+    /// `ParrotWanderGoal`: a free spot on leaves or logs nearby, else
+    /// `WaterAvoidingRandomFlyingGoal` (hovering ahead, or anywhere in air or water).
+    Parrot,
+}
+
+/// `WaterAvoidingRandomFlyingGoal.getPosition`.
+fn flying_pos(m: &mut Mob, cx: &Cx) -> Option<[f64; 3]> {
+    // getViewVector(0): only its horizontal part is used.
+    let (yaw, pitch) = ((m.yaw as f64).to_radians(), (m.pitch as f64).to_radians());
+    let (xd, zd) = ((-yaw).sin() * pitch.cos(), (-yaw).cos() * pitch.cos());
+    let half_pi = std::f32::consts::FRAC_PI_2;
+    pos::hover(m, cx, 8, 7, xd, zd, half_pi, 3, 1).or_else(|| pos::air_and_water(m, cx, 8, 4, -2, xd, zd, half_pi as f64))
+}
+
+/// `ParrotWanderGoal.getTreePos`: the first free two-high spot on leaves or a log within 3
+/// across and 6 up or down (x fastest, then y, then z).
+fn tree_pos(m: &Mob, cx: &Cx) -> Option<[f64; 3]> {
+    use crate::data::blocks::{flag as bflag, registry};
+    static LOGS: crate::game::mob::kinds::animal::BlockTag = crate::game::mob::kinds::animal::BlockTag::new("logs");
+    static LEAVES: crate::game::mob::kinds::animal::BlockTag = crate::game::mob::kinds::animal::BlockTag::new("leaves");
+    let reg = registry();
+    let at = m.block_pos();
+    let (x0, y0, z0) = ((m.pos[0] - 3.0).floor() as i32, (m.pos[1] - 6.0).floor() as i32, (m.pos[2] - 3.0).floor() as i32);
+    let (x1, y1, z1) = ((m.pos[0] + 3.0).floor() as i32, (m.pos[1] + 6.0).floor() as i32, (m.pos[2] + 3.0).floor() as i32);
+    let air = |x: i32, y: i32, z: i32| reg.info(cx.view.block(x, y, z)).has(bflag::AIR);
+    for z in z0..=z1 {
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                if [x, y, z] == at {
+                    continue;
+                }
+                let below = reg.block_index(cx.view.block(x, y - 1, z));
+                if (LEAVES.has(below) || LOGS.has(below)) && air(x, y, z) && air(x, y + 1, z) {
+                    return Some([x as f64 + 0.5, y as f64, z as f64 + 0.5]);
+                }
+            }
+        }
+    }
+    None
 }
 
 /// `RandomStrollGoal` and `WaterAvoidingRandomStrollGoal`.
@@ -156,6 +195,10 @@ impl RandomStroll {
     pub fn avoiding_water(speed: f64) -> RandomStroll {
         RandomStroll { kind: Stroll::AvoidWater(0.001), ..RandomStroll::new(speed) }
     }
+    /// `ParrotWanderGoal`.
+    pub fn parrot(speed: f64) -> RandomStroll {
+        RandomStroll { kind: Stroll::Parrot, ..RandomStroll::new(speed) }
+    }
     pub fn avoiding_water_with(speed: f64, probability: f32) -> RandomStroll {
         RandomStroll { kind: Stroll::AvoidWater(probability), ..RandomStroll::new(speed) }
     }
@@ -171,6 +214,16 @@ impl RandomStroll {
     fn position(&self, m: &mut Mob, cx: &Cx) -> Option<[f64; 3]> {
         match self.kind {
             Stroll::Default => pos::default_pos(m, cx, 10, 7),
+            Stroll::Parrot => {
+                let mut p = None;
+                if m.in_water() {
+                    p = pos::land_pos(m, cx, 15, 15);
+                }
+                if m.rng.float() >= 0.001 {
+                    p = tree_pos(m, cx);
+                }
+                p.or_else(|| flying_pos(m, cx))
+            }
             Stroll::AvoidWater(p) => {
                 if m.in_water() {
                     pos::land_pos(m, cx, 15, 7).or_else(|| pos::default_pos(m, cx, 10, 7))
@@ -381,6 +434,84 @@ impl Goal for RandomLookAround {
         self.look_time -= 1;
         let e = m.eye();
         look_at(m, [m.pos[0] + self.rel[0], e[1], m.pos[2] + self.rel[1]]);
+    }
+    goal_any!();
+}
+
+/// `FollowMobGoal`: keep near some other kind of mob (parrots flock around anything).
+pub struct FollowMob {
+    speed: f64,
+    stop_distance: f32,
+    area: f32,
+    following: Option<i32>,
+    recalc: i32,
+    old_water_cost: f32,
+}
+
+impl FollowMob {
+    pub fn new(speed: f64, stop_distance: f32, area: f32) -> FollowMob {
+        FollowMob { speed, stop_distance, area, following: None, recalc: 0, old_water_cost: 0.0 }
+    }
+}
+
+impl Goal for FollowMob {
+    fn flags(&self) -> u8 {
+        flag::MOVE | flag::LOOK
+    }
+    fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        let a = self.area as f64;
+        let area = m.bb().inflate(a, a, a);
+        // Any mob of another kind (vanilla compares classes), in the order found.
+        let found = cx.scene.near(&area).find(|e| e.id != m.id && !e.player && super::super::types::get(e.ty).is_a(super::super::types_gen::base::MOB) && e.ty != m.ty && e.bb.intersects(&area) && !e.has(Ent::INVISIBLE));
+        self.following = found.map(|e| e.id);
+        self.following.is_some()
+    }
+    fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        let Some(e) = self.following.and_then(|id| cx.scene.get(id)) else { return false };
+        let s = self.stop_distance as f64;
+        !m.ai.nav.done() && m.dist_sqr(e.pos) > s * s
+    }
+    fn start(&mut self, m: &mut Mob, _cx: &mut Cx) {
+        use super::super::blocks::PathType;
+        self.recalc = 0;
+        self.old_water_cost = m.ai.malus(PathType::Water);
+        m.ai.set_malus(PathType::Water, 0.0);
+    }
+    fn stop(&mut self, m: &mut Mob, _cx: &mut Cx) {
+        use super::super::blocks::PathType;
+        self.following = None;
+        m.ai.nav.stop();
+        m.ai.set_malus(PathType::Water, self.old_water_cost);
+    }
+    fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
+        let Some(e) = self.following.and_then(|id| cx.scene.get(id)).cloned() else { return };
+        if m.leash.is_some() {
+            return;
+        }
+        let max_x = m.b.max_head_x_rot(m) as f32;
+        m.ai.look.set_with(e.eye(), 10.0, max_x);
+        self.recalc -= 1;
+        if self.recalc > 0 {
+            return;
+        }
+        self.recalc = adjusted(self, 10);
+        let d = m.dist_sqr(e.pos);
+        let s = self.stop_distance as f64;
+        if d > s * s {
+            let (p, sp) = (e.pos, self.speed);
+            nav(m, |n, m| n.move_to_entity(m, cx, p, sp));
+        } else {
+            m.ai.nav.stop();
+            // Vanilla compares with the stop distance itself, not its square: too close,
+            // so step back. (Its other case, standing exactly where the other mob looks,
+            // never happens.)
+            if d <= s {
+                let (dx, dz) = (e.pos[0] - m.pos[0], e.pos[2] - m.pos[2]);
+                let to = [m.pos[0] - dx, m.pos[1], m.pos[2] - dz];
+                let sp = self.speed;
+                nav(m, |n, m| n.move_to(m, cx, to, sp));
+            }
+        }
     }
     goal_any!();
 }

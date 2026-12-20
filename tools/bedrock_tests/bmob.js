@@ -34,6 +34,7 @@ setTimeout(() => {
   const moves = mine(got.move_entity)
   const events = mine(got.entity_event).map(p => p.event_id)
   const sounds = (got.level_sound_event || []).filter(p => p.entity_type === 'minecraft:pig').map(p => p.sound_id)
+  const steps = (got.level_sound_event || []).filter(p => p.entity_type === 'minecraft:pig' && p.sound_id === 'step' && p.extra_data !== -1).map(p => p.extra_data)
   const removed = (got.remove_entity || []).some(p => rid !== null && BigInt(p.entity_id_self) === rid)
   const health = pig && pig.attributes.find(a => a.name === 'minecraft:health')
   const checks = [
@@ -42,6 +43,7 @@ setTimeout(() => {
     ['health attribute 10/10', health && health.value === 10 && health.max === 10, health],
     ['pig moves (MoveActorAbsolute)', moves.length >= 3, moves.length],
     ['pig sounds by identifier', sounds.includes('ambient') || sounds.includes('death'), sounds],
+    ['pig steps (step with the block it walks on)', steps.length >= 2, steps.slice(0, 3)],
     ['hurt and death events', events.includes('hurt_animation') && events.includes('death_animation'), events],
     ['pig removed', removed, removed],
     ['no decode errors', log.length === 0, log],

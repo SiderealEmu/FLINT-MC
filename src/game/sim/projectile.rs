@@ -445,8 +445,14 @@ impl Sim {
             let h = if p.env.sneaking { 1.5 } else { PLAYER_HEIGHT };
             return Some(Target { id, player: true, bb: Aabb::at(pos, PLAYER_WIDTH, h), pos });
         }
-        let m = self.mobs.list.get(&id)?;
-        if m.removed || !m.t.has(MobType::LIVING) || !m.alive() || m.t.name == "armor_stand" && m.no_physics {
+        let Some(m) = self.mobs.list.get(&id) else {
+            // One of the dragon's body parts (the dragon itself can't be hit, its parts can).
+            let (d, i) = self.dragon_part(id)?;
+            let m = self.mobs.list.get(&d)?;
+            let part = mob::dragon::dragon(m)?;
+            return m.alive().then(|| Target { id, player: false, bb: part.part_box(i), pos: part.parts[i] });
+        };
+        if m.removed || !m.t.has(MobType::LIVING) || !m.alive() || m.t.name == "armor_stand" && m.no_physics || m.ty == ty::ENDER_DRAGON {
             return None;
         }
         Some(Target { id, player: false, bb: m.bb(), pos: m.pos })
@@ -484,6 +490,17 @@ impl Sim {
             }
         }
         for (&id, m) in &self.mobs.list {
+            if let Some(d) = mob::dragon::dragon(m) {
+                if !m.removed && m.alive() {
+                    for i in 0..mob::dragon::part::COUNT {
+                        let bb = d.part_box(i);
+                        if bb.intersects(area) {
+                            out.push(Target { id: id + 1 + i as i32, player: false, bb, pos: d.parts[i] });
+                        }
+                    }
+                }
+                continue;
+            }
             if !m.bb().intersects(area) {
                 continue;
             }
@@ -853,6 +870,17 @@ impl Sim {
                 self.knock_player_along(t.id, 0.4, kx, kz, push);
             }
             hurt
+        } else if let Some((dragon, part)) = self.mobs.list.get(&t.id).is_none().then(|| self.dragon_part(t.id)).flatten() {
+            // A dragon part: the dragon is hurt there (`EnderDragonPart.hurtServer`); parts
+            // are not living, so no knockback.
+            let d = Damage { kind, attacker, direct: Some(m.id), pos: Some([t.pos[0] - kx, t.pos[1], t.pos[2] - kz]) };
+            self.with_mob(dragon, |mm, cx| {
+                if let Some(dd) = mob::dragon::dragon_mut(mm) {
+                    dd.hit_part = part;
+                }
+                combat::hurt(mm, cx, d, amount)
+            })
+            .unwrap_or(false)
         } else {
             let d = Damage { kind, attacker, direct: Some(m.id), pos: Some([t.pos[0] - kx, t.pos[1], t.pos[2] - kz]) };
             self.with_mob(t.id, |mm, cx| {
@@ -1507,6 +1535,8 @@ impl Sim {
                 }
                 self.skull_explode(m, owner);
             }
+            // `DragonFireball.onHit`: nothing when it reaches its owner.
+            ty::DRAGON_FIREBALL if matches!(hit, Hit::Entity(t, _) if owner.is_some_and(|o| o.id == t.id)) => {}
             ty::DRAGON_FIREBALL => self.dragon_breath(m, owner),
             _ => {}
         }

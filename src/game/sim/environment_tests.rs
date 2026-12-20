@@ -19,6 +19,7 @@ pub(super) fn join(s: &mut Sim, at: [f64; 3]) -> (i32, tokio::sync::mpsc::Unboun
         equipment: Arc::new(Default::default()),
         look: Default::default(),
         dim: Default::default(),
+        shoulders: [None; 2],
     };
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     let mut p = Player::new(snap, tx, 0);

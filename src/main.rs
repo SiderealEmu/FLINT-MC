@@ -167,7 +167,7 @@ async fn run(cfg: config::Config) {
     for w in worlds.open() {
         w.stop_generation();
     }
-    game.save().await;
+    game.stop().await;
     let open = worlds.open();
     let saved = tokio::task::spawn_blocking(move || open.iter().map(|w| w.save_all()).sum::<usize>()).await.unwrap_or(0);
     log::info!("Saved {saved} chunk(s)");

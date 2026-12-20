@@ -277,7 +277,8 @@ impl Sim {
         if from == to {
             return;
         }
-        // Leave the old level.
+        // Leave the old level (and whatever the player rode there).
+        self.remove_vehicle(id);
         self.close_screen(id, true);
         self.stop_using(id);
         self.mobs.seen.remove(&id);
