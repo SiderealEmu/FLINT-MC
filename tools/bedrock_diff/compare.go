@@ -1,0 +1,429 @@
+package main
+
+import (
+	"bufio"
+	"fmt"
+	"os"
+	"reflect"
+	"regexp"
+	"sort"
+	"strings"
+)
+
+// Check is something a scenario verified about how the game went for its player.
+type Check struct {
+	Name   string
+	OK     bool
+	Detail string
+}
+
+// Metric is a number a scenario measured (a distance walked, a health value): the two
+// servers' values must agree within Tol. AtMost metrics only fail when Flint's is higher.
+type Metric struct {
+	Name   string
+	Value  float64
+	Tol    float64
+	AtMost bool
+}
+
+// Recording is what one scripted player saw on one server during one scenario.
+type Recording struct {
+	Server, Client string
+	Recs           []Rec
+	Chunks         []string // problems found decoding chunk payloads
+	Stats          string
+}
+
+// Result is one scenario's outcome on one server.
+type Result struct {
+	Server     string
+	Recordings map[string]*Recording
+	Checks     []Check
+	Metrics    []Metric
+	Err        string
+}
+
+// inst is one packet instance prepared for comparison.
+type inst struct {
+	name, key, phase string
+	tree             any
+	wild             bool
+}
+
+// noisy packets come at a rate or in numbers that depend on timing: only the first of each
+// kind is compared, not how many came.
+var noisy = map[string]bool{
+	"LevelChunk": true, "SubChunk": true, "NetworkChunkPublisherUpdate": true,
+	"MoveActorDelta": true, "MoveActorAbsolute": true, "SetActorMotion": true, "SetTime": true,
+	"NetworkStackLatency": true, "SyncWorldClocks": true, "CurrentStructureFeature": true,
+	"MovementEffect": true, "ServerStats": true, "LevelSoundEvent": true, "MovePlayer": true,
+}
+
+func packetName(r Rec) string {
+	if r.Pk == nil {
+		return fmt.Sprintf("UnknownPacket%d", r.ID)
+	}
+	return strings.TrimPrefix(fmt.Sprintf("%T", r.Pk), "*packet.")
+}
+
+var numbered = regexp.MustCompile(`#\d+$`)
+
+// prepare turns a recording into comparable instances. mobs lists the entity types the
+// scenario itself brings in: other mobs (animals that were simply there) are left out.
+func prepare(rec *Recording, mobs []string) []inst {
+	r := newRoles()
+	wild := map[string]bool{}
+	var out []inst
+	for _, x := range rec.Recs {
+		if !x.FromServer || x.Pk == nil || x.Err != "" {
+			continue
+		}
+		before := len(r.names)
+		r.learn(x.Pk)
+		name := packetName(x)
+		tree, _ := toTree(reflect.ValueOf(x.Pk), r, "").(map[string]any)
+		key := instanceKey(name, tree)
+		if len(r.names) > before && numbered.MatchString(key) && !strings.HasPrefix(key, "item#") {
+			kind := numbered.ReplaceAllString(key, "")
+			expected := false
+			for _, m := range mobs {
+				expected = expected || strings.TrimPrefix(m, "minecraft:") == kind
+			}
+			if !expected {
+				wild[key] = true // animals and such that were simply there
+			}
+		}
+		ent := key
+		if i := strings.Index(ent, " "); i >= 0 {
+			ent = ent[:i]
+		}
+		out = append(out, inst{name: name, key: key, phase: x.Phase, tree: tree, wild: wild[ent] || ent == "unknown-entity"})
+	}
+	return out
+}
+
+// instanceKey says which of several packets of one type a packet is, so that both servers'
+// packets about the same thing are compared with each other.
+func instanceKey(name string, t map[string]any) string {
+	get := func(m map[string]any, k string) string {
+		if v, ok := m[k]; ok && v != nil {
+			return fmt.Sprint(v)
+		}
+		return ""
+	}
+	ent := get(t, "EntityRuntimeID")
+	if ent == "" {
+		ent = get(t, "EntityUniqueID")
+	}
+	switch name {
+	case "AddPlayer":
+		return "player:" + get(t, "Username")
+	case "UpdateAbilities":
+		if a, ok := t["AbilityData"].(map[string]any); ok {
+			return get(a, "EntityUniqueID")
+		}
+	case "InventoryContent":
+		return "window " + get(t, "WindowID")
+	case "InventorySlot":
+		return "window " + get(t, "WindowID") + " slot " + get(t, "Slot")
+	case "UpdateBlock":
+		return get(t, "Position") + " layer " + get(t, "Layer")
+	case "BlockActorData":
+		return get(t, "Position")
+	case "PlayStatus":
+		return "status " + get(t, "Status")
+	case "Respawn":
+		return "state " + get(t, "State")
+	case "LevelEvent":
+		return "event " + get(t, "EventType")
+	case "LevelSoundEvent":
+		return get(t, "SoundType")
+	case "ActorEvent":
+		return ent + " event " + get(t, "EventType")
+	case "Animate":
+		return ent + " action " + get(t, "ActionType")
+	case "MobEffect":
+		return ent + " effect " + get(t, "EffectType")
+	case "Text":
+		return "type " + get(t, "TextType")
+	case "TakeItemActor":
+		return get(t, "ItemEntityRuntimeID")
+	case "RemoveActor":
+		return ent
+	case "PlayerList":
+		return "action " + get(t, "ActionType")
+	case "LevelChunk", "SubChunk", "NetworkChunkPublisherUpdate":
+		return ""
+	}
+	return ent
+}
+
+// Compare lists the differences between the reference server's and Flint's results.
+func Compare(s *Scenario, bds, flint *Result) (diffs []Diff, warnings []string) {
+	scn := s.Name
+	if bds.Err != "" {
+		warnings = append(warnings, fmt.Sprintf("%s: the scenario failed on the reference server (a problem with the scenario, not Flint): %s", scn, bds.Err))
+	}
+	if flint.Err != "" {
+		diffs = append(diffs, Diff{Scenario: scn, Phase: "-", Packet: "scenario", Kind: "check", BDS: "ran", Flint: flint.Err})
+	}
+	// Checks: what the simulated player experienced.
+	ref := map[string]Check{}
+	for _, c := range bds.Checks {
+		ref[c.Name] = c
+		if !c.OK {
+			warnings = append(warnings, fmt.Sprintf("%s: check %q fails on the reference server too (%s): fix the scenario", scn, c.Name, c.Detail))
+		}
+	}
+	for _, c := range flint.Checks {
+		if c.OK {
+			continue
+		}
+		if rc, ok := ref[c.Name]; ok && !rc.OK {
+			continue
+		}
+		diffs = append(diffs, Diff{Scenario: scn, Phase: "-", Packet: "check", Key: c.Name, Kind: "check", BDS: "ok " + ref[c.Name].Detail, Flint: "FAILED " + c.Detail})
+	}
+	refMetric := map[string]Metric{}
+	for _, m := range bds.Metrics {
+		refMetric[m.Name] = m
+	}
+	for _, m := range flint.Metrics {
+		r, ok := refMetric[m.Name]
+		if !ok {
+			continue
+		}
+		if m.Value > r.Value+m.Tol || !m.AtMost && m.Value < r.Value-m.Tol {
+			diffs = append(diffs, Diff{Scenario: scn, Phase: "-", Packet: "measure", Key: m.Name, Kind: "check", BDS: fmt.Sprintf("%.4g", r.Value), Flint: fmt.Sprintf("%.4g", m.Value)})
+		}
+	}
+	clients := make([]string, 0, len(bds.Recordings))
+	for name := range bds.Recordings {
+		clients = append(clients, name)
+	}
+	sort.Strings(clients)
+	for _, cl := range clients {
+		br, fr := bds.Recordings[cl], flint.Recordings[cl]
+		if fr == nil {
+			continue
+		}
+		view := scn
+		if len(clients) > 1 {
+			view = scn + "@" + cl
+		}
+		// Strict decoding.
+		seen := map[string]bool{}
+		refStrict := map[string]bool{}
+		for _, x := range br.Recs {
+			if x.FromServer && x.Err != "" {
+				refStrict[packetName(x)] = true
+				if !seen["w"+packetName(x)] {
+					seen["w"+packetName(x)] = true
+					warnings = append(warnings, fmt.Sprintf("%s: the reference server's %s does not decode strictly (%s): the decoder is out of date for it", view, packetName(x), x.Err))
+				}
+			}
+		}
+		canonical := map[string]bool{}
+		for _, x := range br.Recs {
+			if x.FromServer && x.Err == "" {
+				n := packetName(x)
+				if _, ok := canonical[n]; !ok {
+					canonical[n] = true
+				}
+				canonical[n] = canonical[n] && x.Canonical
+			}
+		}
+		for _, x := range fr.Recs {
+			if !x.FromServer {
+				continue
+			}
+			n := packetName(x)
+			if x.Phase == "join" && scn != "join" {
+				continue
+			}
+			if x.Err != "" && !refStrict[n] {
+				if k := "s" + n + x.Err[:min(len(x.Err), 30)]; !seen[k] {
+					seen[k] = true
+					diffs = append(diffs, Diff{Scenario: view, Phase: x.Phase, Packet: n, Kind: "strict", BDS: "decodes", Flint: x.Err})
+				}
+			} else if x.Err == "" && !x.Canonical && canonical[n] && !seen["c"+n] {
+				seen["c"+n] = true
+				diffs = append(diffs, Diff{Scenario: view, Phase: x.Phase, Packet: n, Kind: "encoding", BDS: "re-encodes to the same bytes", Flint: "decodes, but not from the bytes a standard encoder writes"})
+			}
+		}
+		for _, p := range fr.Chunks {
+			if k := "k" + p[:min(len(p), 40)]; !seen[k] {
+				seen[k] = true
+				diffs = append(diffs, Diff{Scenario: view, Phase: "-", Packet: "chunk data", Kind: "strict", BDS: "decodes", Flint: p})
+			}
+		}
+		for _, p := range br.Chunks {
+			warnings = append(warnings, fmt.Sprintf("%s: reference chunk data: %s", view, p))
+		}
+		// Packets, phase by phase.
+		type slot struct{ b, f []any }
+		slots := map[string]*slot{}
+		var order []string
+		put := func(list []inst, isRef bool) {
+			for _, in := range list {
+				if in.wild || in.phase == "join" && scn != "join" {
+					continue // the join itself is compared once, in the join scenario
+				}
+				k := in.phase + "\x00" + in.name + "\x00" + in.key
+				s := slots[k]
+				if s == nil {
+					s = &slot{}
+					slots[k] = s
+					order = append(order, k)
+				}
+				if isRef {
+					s.b = append(s.b, in.tree)
+				} else {
+					s.f = append(s.f, in.tree)
+				}
+			}
+		}
+		put(prepare(br, s.Mobs), true)
+		put(prepare(fr, s.Mobs), false)
+		for _, k := range order {
+			parts := strings.Split(k, "\x00")
+			s := slots[k]
+			base := Diff{Scenario: view, Phase: parts[0], Packet: parts[1], Key: parts[2]}
+			switch {
+			case len(s.f) == 0:
+				d := base
+				d.Kind, d.BDS, d.Flint = "never-sent", fmt.Sprintf("sent %d", len(s.b)), "never sent"
+				diffs = append(diffs, d)
+				continue
+			case len(s.b) == 0:
+				d := base
+				d.Kind, d.BDS, d.Flint = "only-flint", "never sent", fmt.Sprintf("sent %d", len(s.f))
+				diffs = append(diffs, d)
+				continue
+			case len(s.b) != len(s.f) && !noisy[parts[1]]:
+				d := base
+				d.Kind, d.BDS, d.Flint = "count", fmt.Sprintf("sent %d", len(s.b)), fmt.Sprintf("sent %d", len(s.f))
+				diffs = append(diffs, d)
+			}
+			n := min(len(s.b), len(s.f))
+			if noisy[parts[1]] {
+				n = 1
+			}
+			for i := 0; i < n; i++ {
+				b := base
+				if i > 0 {
+					b.Key = strings.TrimSpace(fmt.Sprintf("%s #%d", base.Key, i+1))
+				}
+				diffTrees(s.b[i], s.f[i], "", b, &diffs)
+			}
+		}
+	}
+	return diffs, warnings
+}
+
+// Expected is the list of differences that are understood and accepted, each with the
+// reason it is fine (expected_diffs.txt).
+type Expected struct {
+	patterns []*regexp.Regexp
+	lines    []string
+	used     []int
+}
+
+// LoadExpected reads lines of the form "pattern   # reason". A pattern is matched against a
+// difference's full name and its grouped name; * stands for any text.
+func LoadExpected(path string) (*Expected, error) {
+	e := &Expected{}
+	if path == "" {
+		return e, nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	for n := 1; sc.Scan(); n++ {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		pat, reason, ok := strings.Cut(line, "  #")
+		if !ok || strings.TrimSpace(reason) == "" {
+			return nil, fmt.Errorf("%s:%d: every expected difference needs a reason after two spaces and #", path, n)
+		}
+		pat = strings.TrimSpace(pat)
+		re := "^" + strings.ReplaceAll(regexp.QuoteMeta(pat), `\*`, ".*") + "$"
+		e.patterns = append(e.patterns, regexp.MustCompile(re))
+		e.lines = append(e.lines, pat)
+		e.used = append(e.used, 0)
+	}
+	return e, sc.Err()
+}
+
+// Match reports whether a difference is expected.
+func (e *Expected) Match(d Diff) bool {
+	id, group := d.ID(), d.Group()
+	for i, p := range e.patterns {
+		if p.MatchString(id) || p.MatchString(group) {
+			e.used[i]++
+			return true
+		}
+	}
+	return false
+}
+
+// Unused lists patterns that matched nothing: the difference they excuse is gone.
+func (e *Expected) Unused() []string {
+	var out []string
+	for i, n := range e.used {
+		if n == 0 {
+			out = append(out, e.lines[i])
+		}
+	}
+	return out
+}
+
+// Report prints the differences grouped, and returns how many groups are unexpected.
+func Report(w *bufio.Writer, diffs []Diff, exp *Expected, verbose bool) int {
+	type group struct {
+		name     string
+		examples []Diff
+		n        int
+	}
+	groups := map[string]*group{}
+	var order []string
+	expected := 0
+	for _, d := range diffs {
+		if exp.Match(d) {
+			expected++
+			continue
+		}
+		g := groups[d.Group()]
+		if g == nil {
+			g = &group{name: d.Group()}
+			groups[d.Group()] = g
+			order = append(order, d.Group())
+		}
+		g.n++
+		if len(g.examples) < 3 {
+			g.examples = append(g.examples, d)
+		}
+	}
+	for _, name := range order {
+		g := groups[name]
+		fmt.Fprintf(w, "DIFF %s", g.name)
+		if g.n > 1 {
+			fmt.Fprintf(w, "  x%d", g.n)
+		}
+		fmt.Fprintln(w)
+		for _, d := range g.examples {
+			where := ""
+			if d.ID() != g.name {
+				where = d.Path + ": "
+			}
+			fmt.Fprintf(w, "     %smojang %s | flint %s\n", where, d.BDS, d.Flint)
+		}
+	}
+	fmt.Fprintf(w, "%d unexpected difference(s) in %d group(s); %d expected difference(s) accepted\n", len(diffs)-expected, len(order), expected)
+	return len(order)
+}

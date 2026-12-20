@@ -10,3 +10,6 @@ __pycache__/
 /plugin-sdk/target
 /tools/nethernet_bot/nethernet_bot
 nethernet-key.pem
+/tools/bedrock_diff/bedrock_diff
+/tools/bedrock_diff/bedrock_diff_out
+/tools/bedrock_diff/bds
