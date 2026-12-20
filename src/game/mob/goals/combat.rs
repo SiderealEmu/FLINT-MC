@@ -32,11 +32,31 @@ pub struct MeleeAttack {
     raise_arms: Option<i32>,
     /// `SpiderAttackGoal`: not while carrying a rider, and bright light may end the chase.
     spider: bool,
+    /// An extra test for using and keeping the goal (`DrownedAttackGoal.okTarget`).
+    only_if: Option<fn(&Mob, &Cx) -> bool>,
 }
 
 impl MeleeAttack {
     pub fn new(speed: f64, follow_unseen: bool) -> MeleeAttack {
-        MeleeAttack { speed, follow_unseen, interval: 20, path: None, pathed: [0.0; 3], recalc: 0, next_attack: 0, last_can_use: 0, raise_arms: None, spider: false }
+        MeleeAttack {
+            speed,
+            follow_unseen,
+            interval: 20,
+            path: None,
+            pathed: [0.0; 3],
+            recalc: 0,
+            next_attack: 0,
+            last_can_use: 0,
+            raise_arms: None,
+            spider: false,
+            only_if: None,
+        }
+    }
+
+    /// Only while this holds too (checked after the goal's own tests, as subclasses do).
+    pub fn only_if(mut self, f: fn(&Mob, &Cx) -> bool) -> MeleeAttack {
+        self.only_if = Some(f);
+        self
     }
 
     /// `SpiderAttackGoal`: a spider with a rider leaves the fighting to it, and in bright
@@ -51,6 +71,23 @@ impl MeleeAttack {
     pub fn zombie_arms(mut self) -> MeleeAttack {
         self.raise_arms = Some(0);
         self
+    }
+
+    /// `MeleeAttackGoal.canContinueToUse`.
+    fn can_continue_base(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        if self.spider && m.light_value(cx) >= 0.5 && m.rng.int(100) == 0 {
+            m.target = None;
+            return false;
+        }
+        let Some(t) = m.target.and_then(|id| cx.scene.get(id)) else { return false };
+        if !t.alive() {
+            return false;
+        }
+        if !self.follow_unseen {
+            return !nav_of(m).done();
+        }
+        let bp = [t.pos[0].floor() as i32, t.pos[1].floor() as i32, t.pos[2].floor() as i32];
+        m.within_home(bp) && !(t.player && (t.has(Ent::SPECTATOR) || t.has(Ent::CREATIVE)))
     }
 
     /// `checkAndPerformAttack`.
@@ -80,22 +117,10 @@ impl Goal for MeleeAttack {
         }
         let tp = t.pos;
         self.path = nav(m, |n, m| n.create_path_to_entity(m, cx, tp, 0));
-        (self.path.is_some() || within_melee_range(m, &t)) && !(self.spider && !m.passengers.is_empty())
+        (self.path.is_some() || within_melee_range(m, &t)) && !(self.spider && !m.passengers.is_empty()) && self.only_if.is_none_or(|f| f(m, cx))
     }
     fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
-        if self.spider && m.light_value(cx) >= 0.5 && m.rng.int(100) == 0 {
-            m.target = None;
-            return false;
-        }
-        let Some(t) = m.target.and_then(|id| cx.scene.get(id)) else { return false };
-        if !t.alive() {
-            return false;
-        }
-        if !self.follow_unseen {
-            return !nav_of(m).done();
-        }
-        let bp = [t.pos[0].floor() as i32, t.pos[1].floor() as i32, t.pos[2].floor() as i32];
-        m.within_home(bp) && !(t.player && (t.has(Ent::SPECTATOR) || t.has(Ent::CREATIVE)))
+        self.can_continue_base(m, cx) && self.only_if.is_none_or(|f| f(m, cx))
     }
     fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
         let (p, s) = (self.path.take(), self.speed);
