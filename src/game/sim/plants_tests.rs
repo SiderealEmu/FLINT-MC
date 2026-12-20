@@ -329,6 +329,7 @@ fn bone_meal_grows_crops_grass_and_berries() {
     assert_eq!(s.name([6, -58, 0]), "kelp");
     assert_eq!(s.prop([6, -58, 0], "age"), "4");
     // Stone takes none.
+    s.command_setblock([0, -61, 3], "stone");
     assert!(!s.grow_crop([0, -61, 3]));
 }
 
