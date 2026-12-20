@@ -1,0 +1,377 @@
+//! End gateways: vanilla `EndGatewayBlock`, `TheEndGatewayBlockEntity` and the outer-island
+//! end of `EndGatewayFeature`.
+//!
+//! A gateway's block entity keeps its age (the purple "spawning" beam shows for its first
+//! 200 ticks), a 40-tick cooldown after anything goes through it (a beam flash, block event
+//! 1, also every 2400 ticks of age on its own), and where it leads. The gateways the dragon
+//! fight builds around the main island have no exit yet: the first trip searches 1024 blocks
+//! out along the same direction for land (or makes an island), builds a gateway there
+//! leading back, and remembers it.
+//!
+//! The state lives in `Sim.gateways` while its chunk ticks and goes back into the chunk's
+//! block entity when the chunk stops ticking, at autosave, and when the exit or the
+//! spawning beam changes (chunk packets carry the age, so players who see the gateway later
+//! get the right beam).
+
+use super::portal::{Exit, Rot};
+use super::update::*;
+use super::*;
+use crate::nbt::{Compound, Tag};
+use crate::world::chunk::Chunk;
+use crate::world::dim::Dim;
+use std::sync::Arc;
+
+/// `TheEndGatewayBlockEntity.SPAWN_TIME`.
+const SPAWN_TIME: i64 = 200;
+/// `COOLDOWN_TIME`.
+const COOLDOWN_TIME: i32 = 40;
+/// `ATTENTION_INTERVAL`: the beam flashes on its own this often.
+const ATTENTION_INTERVAL: i64 = 2400;
+/// `GATEWAY_HEIGHT_ABOVE_SURFACE`.
+const HEIGHT_ABOVE_SURFACE: i32 = 10;
+
+/// One gateway's block entity.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(in crate::game) struct Gateway {
+    pub age: i64,
+    pub cooldown: i32,
+    pub exit: Option<P>,
+    pub exact: bool,
+}
+
+/// Gateways whose block entity is in use, by dimension and position.
+pub(in crate::game) type Gateways = HashMap<(Dim, P), Gateway>;
+
+/// `Level.isInSpawnableBounds`.
+fn spawnable(p: P) -> bool {
+    p[0].abs() < 30_000_000 && p[2].abs() < 30_000_000 && (-20_000_000..20_000_000).contains(&p[1])
+}
+
+impl Gateway {
+    /// `loadAdditional`.
+    pub fn load(c: &Compound) -> Gateway {
+        let exit = match c.get("exit_portal") {
+            Some(Tag::IntArray(v)) if v.len() == 3 => Some([v[0], v[1], v[2]]).filter(|&p| spawnable(p)),
+            _ => None,
+        };
+        Gateway { age: c.int("Age").unwrap_or(0), cooldown: 0, exit, exact: c.int("ExactTeleport").unwrap_or(0) != 0 }
+    }
+
+    /// `saveAdditional`, over what the block entity already holds.
+    pub fn save(&self, c: &mut Compound) {
+        c.insert("Age", Tag::Long(self.age));
+        match self.exit {
+            Some(p) => c.insert("exit_portal", Tag::IntArray(p.to_vec())),
+            None => {
+                c.remove("exit_portal");
+            }
+        }
+        if self.exact {
+            c.insert("ExactTeleport", Tag::Byte(1));
+        } else {
+            c.remove("ExactTeleport");
+        }
+    }
+}
+
+/// Whole chunks read without a lock per block (the exit search looks at tens of thousands).
+struct Snap<'a> {
+    world: &'a crate::world::World,
+    chunks: HashMap<ChunkPos, Arc<Chunk>>,
+}
+
+impl<'a> Snap<'a> {
+    fn new(world: &'a crate::world::World) -> Self {
+        Snap { world, chunks: HashMap::new() }
+    }
+
+    /// A chunk, loaded or generated if need be (vanilla `getChunk`, status FULL).
+    fn chunk(&mut self, cp: ChunkPos) -> Arc<Chunk> {
+        let w = self.world;
+        self.chunks
+            .entry(cp)
+            .or_insert_with(|| {
+                w.read_chunk(cp, |_| ());
+                w.chunk_if_loaded(cp).unwrap_or_else(|| Arc::new(Chunk::empty_in(0, w.dim())))
+            })
+            .clone()
+    }
+
+    fn get(&mut self, p: P) -> u16 {
+        if !(MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&p[1]) {
+            return 0;
+        }
+        self.chunk(ChunkPos::of_block(p[0], p[2])).get(p[0] & 15, p[1] - MIN_Y, p[2] & 15)
+    }
+
+    /// `getHighestFilledSectionIndex() == -1`.
+    fn chunk_empty(&mut self, pos: [f64; 2]) -> bool {
+        self.chunk(ChunkPos { x: (pos[0] / 16.0).floor() as i32, z: (pos[1] / 16.0).floor() as i32 }).highest_non_empty_section().is_none()
+    }
+}
+
+fn is(state: u16, name: &str) -> bool {
+    registry().block_of(state).name == name
+}
+
+/// `TheEndGatewayBlockEntity.findTallestBlock`: the highest full block in the square around
+/// a position (its own column only when `allow_bedrock`), else the position itself.
+fn tallest_block(s: &mut Snap, d: Dim, around: P, dist: i32, allow_bedrock: bool) -> P {
+    let mut tallest: Option<P> = None;
+    for xd in -dist..=dist {
+        for zd in -dist..=dist {
+            if xd == 0 && zd == 0 && !allow_bedrock {
+                continue;
+            }
+            let floor = tallest.map_or(d.min_y(), |t| t[1]);
+            let mut y = d.max_y() - 1;
+            while y > floor {
+                let p = [around[0] + xd, y, around[2] + zd];
+                let state = s.get(p);
+                if crate::data::behavior::full_block_shape(state) && (allow_bedrock || !is(state, "bedrock")) {
+                    tallest = Some(p);
+                    break;
+                }
+                y -= 1;
+            }
+        }
+    }
+    tallest.unwrap_or(around)
+}
+
+/// `findExitPortalXZPosTentative`: 1024 blocks out from the middle along the gateway's
+/// direction, stepped back past land, then forward to the first chunk with blocks.
+fn exit_xz_tentative(s: &mut Snap, entry: P) -> [f64; 2] {
+    let len = ((entry[0] as f64).powi(2) + (entry[2] as f64).powi(2)).sqrt();
+    // `Vec3.normalize`: zero when shorter than 1e-5 (a gateway at the very middle).
+    let dir = if len < 1.0e-5 { [0.0, 0.0] } else { [entry[0] as f64 / len, entry[2] as f64 / len] };
+    let mut pos = [dir[0] * 1024.0, dir[1] * 1024.0];
+    let mut limit = 16;
+    while !s.chunk_empty(pos) {
+        if limit == 0 {
+            break;
+        }
+        limit -= 1;
+        pos = [pos[0] + dir[0] * -16.0, pos[1] + dir[1] * -16.0];
+    }
+    let mut limit = 16;
+    while s.chunk_empty(pos) {
+        if limit == 0 {
+            break;
+        }
+        limit -= 1;
+        pos = [pos[0] + dir[0] * 16.0, pos[1] + dir[1] * 16.0];
+    }
+    pos
+}
+
+/// `findValidSpawnInChunk`: the end stone with two blocks of room above it nearest the
+/// world's middle, from y 30 up to the top of the chunk's highest section with blocks.
+fn valid_spawn_in_chunk(s: &mut Snap, cp: ChunkPos) -> Option<P> {
+    let chunk = s.chunk(cp);
+    let top = match chunk.highest_non_empty_section() {
+        Some(i) => MIN_Y + i as i32 * 16 + 15,
+        None => MIN_Y - 1,
+    };
+    let end_stone = registry().block("end_stone").map(|b| registry().block_index(b.default));
+    let mut best: Option<(P, f64)> = None;
+    // `BlockPos.betweenClosed` order: x fastest, then y, then z.
+    for z in cp.z * 16..cp.z * 16 + 16 {
+        for y in 30..=top {
+            for x in cp.x * 16..cp.x * 16 + 16 {
+                let state = chunk.get(x & 15, y - MIN_Y, z & 15);
+                if Some(registry().block_index(state)) != end_stone {
+                    continue;
+                }
+                let room = |dy: i32| y + dy > top || !crate::data::behavior::full_block_shape(chunk.get(x & 15, y + dy - MIN_Y, z & 15));
+                if room(1) && room(2) {
+                    let dist = (x as f64 + 0.5).powi(2) + (y as f64 + 0.5).powi(2) + (z as f64 + 0.5).powi(2);
+                    if best.is_none_or(|(_, d)| dist < d) {
+                        best = Some(([x, y, z], dist));
+                    }
+                }
+            }
+        }
+    }
+    best.map(|(p, _)| p)
+}
+
+/// `BlockPos.asLong`.
+fn pos_long(p: P) -> i64 {
+    ((p[0] as i64 & 0x3FF_FFFF) << 38) | ((p[2] as i64 & 0x3FF_FFFF) << 12) | (p[1] as i64 & 0xFFF)
+}
+
+impl Sim {
+    /// A gateway's block entity, from the chunk the first time it is needed.
+    fn gateway_mut(&mut self, p: P) -> &mut Gateway {
+        let key = (self.dim(), p);
+        if !self.gateways.contains_key(&key) {
+            let g = self.world.block_entity(p[0], p[1], p[2]).map(|c| Gateway::load(&c)).unwrap_or_default();
+            self.gateways.insert(key, g);
+        }
+        self.gateways.get_mut(&key).expect("just inserted")
+    }
+
+    /// `TheEndGatewayBlockEntity.portalTick`, for each ticking gateway.
+    pub(super) fn tick_gateway(&mut self, p: P) {
+        let state = self.bs(p);
+        if !is(state, "end_gateway") {
+            return;
+        }
+        let g = self.gateway_mut(p);
+        let (spawning, cooling) = (g.age < SPAWN_TIME, g.cooldown > 0);
+        g.age += 1;
+        if cooling {
+            g.cooldown -= 1;
+        } else if g.age % ATTENTION_INTERVAL == 0 {
+            self.trigger_gateway(p, state);
+        }
+        if spawning && self.gateway_mut(p).age >= SPAWN_TIME {
+            self.write_gateway(p);
+        }
+    }
+
+    /// `triggerCooldown`: the beam flashes and nothing goes through for 2 seconds.
+    fn trigger_gateway(&mut self, p: P, state: u16) {
+        self.gateway_mut(p).cooldown = COOLDOWN_TIME;
+        self.block_event(p, kind::block(state), 1, 0);
+    }
+
+    /// `TheEndGatewayBlockEntity.triggerEvent`.
+    pub(super) fn gateway_trigger_event(&mut self, p: P, a: i32) -> bool {
+        if a != 1 {
+            return false;
+        }
+        self.gateway_mut(p).cooldown = COOLDOWN_TIME;
+        true
+    }
+
+    /// `EndGatewayBlock.entityInside`: a gateway that isn't cooling down lets the entity in
+    /// and starts its cooldown.
+    pub(super) fn gateway_admits(&mut self, p: P) -> bool {
+        let state = self.bs(p);
+        if !is(state, "end_gateway") || self.gateway_mut(p).cooldown > 0 {
+            return false;
+        }
+        self.trigger_gateway(p, state);
+        true
+    }
+
+    /// `EndGatewayBlock.getPortalDestination`: on top of the land beside the exit gateway
+    /// (exactly at it for exact gateways), finding and building the far gateway first if
+    /// this one has none yet (in the End only). Rotation and speed are kept; ender pearls
+    /// come out still.
+    pub(super) fn gateway_exit(&mut self, entry: P) -> Option<Exit> {
+        if !is(self.bs(entry), "end_gateway") {
+            return None;
+        }
+        let d = self.dim();
+        if self.gateway_mut(entry).exit.is_none() && d == Dim::End {
+            let surface = self.find_or_create_teleport_pos(entry);
+            let exit = [surface[0], surface[1] + HEIGHT_ABOVE_SURFACE, surface[2]];
+            self.spawn_gateway(exit, Some(entry), false);
+            let g = self.gateway_mut(entry);
+            g.exit = Some(exit);
+            self.write_gateway(entry);
+        }
+        let g = self.gateway_mut(entry).clone();
+        let exit = g.exit?;
+        let at = if g.exact {
+            exit
+        } else {
+            // `findExitPosition`.
+            let world = self.world.clone();
+            let t = tallest_block(&mut Snap::new(&world), d, [exit[0], exit[1] + 2, exit[2]], 5, false);
+            [t[0], t[1] + 1, t[2]]
+        };
+        Some(Exit { dim: d, pos: [at[0] as f64 + 0.5, at[1] as f64, at[2] as f64 + 0.5], rot: Rot::Add(0.0), sound: false })
+    }
+
+    /// `findOrCreateValidTeleportPos`: land to put the far gateway above.
+    fn find_or_create_teleport_pos(&mut self, entry: P) -> P {
+        let world = self.world.clone();
+        let d = self.dim();
+        let mut s = Snap::new(&world);
+        let xz = exit_xz_tentative(&mut s, entry);
+        let cp = ChunkPos { x: (xz[0] / 16.0).floor() as i32, z: (xz[1] / 16.0).floor() as i32 };
+        let found = valid_spawn_in_chunk(&mut s, cp);
+        let base = match found {
+            Some(p) => p,
+            None => {
+                let p = [(xz[0] + 0.5).floor() as i32, 75, (xz[1] + 0.5).floor() as i32];
+                log::debug!("no land for the gateway at {xz:?}: an island at {p:?}");
+                self.place_feature_json(&serde_json::json!({ "type": "minecraft:end_island" }), p, crate::world::worldgen::rand::Random::legacy(pos_long(p)));
+                p
+            }
+        };
+        // The island may have changed the chunks: look again.
+        tallest_block(&mut Snap::new(&world), d, base, 16, true)
+    }
+
+    /// `EndGatewayFeature` at a position, leading to `exit` if given.
+    pub(super) fn spawn_gateway(&mut self, at: P, exit: Option<P>, exact: bool) {
+        let mut json = serde_json::json!({ "type": "minecraft:end_gateway", "exact": exact });
+        if let Some(e) = exit {
+            json["exit"] = serde_json::json!(e);
+        }
+        self.place_feature_json(&json, at, crate::world::worldgen::rand::Random::legacy(fastrand::i64(..)));
+        // The block entity the feature wrote is the one to use from now on.
+        self.gateways.remove(&(self.dim(), at));
+    }
+
+    /// Run an inline configured feature on the live world (as `/place feature` does).
+    pub(super) fn place_feature_json(&mut self, json: &serde_json::Value, at: P, mut random: crate::world::worldgen::rand::Random) -> bool {
+        use crate::world::worldgen::feature;
+        let f = match feature::configured(json) {
+            Ok(f) => f,
+            Err(e) => {
+                log::warn!("feature {json}: {e}");
+                return false;
+            }
+        };
+        let (cx, cz) = (at[0] >> 4, at[2] >> 4);
+        for dz in -1..=1 {
+            for dx in -1..=1 {
+                self.world.read_chunk(ChunkPos { x: cx + dx, z: cz + dz }, |_| ());
+            }
+        }
+        let p = crate::world::worldgen::feature::level::P::new(at[0], at[1], at[2]);
+        self.with_gen_region(cx, cz, false, |l| f.place(feature::Features::get(), l, &mut random, p)) == Some(true)
+    }
+
+    /// Put a gateway's state into its chunk's block entity.
+    fn write_gateway(&mut self, p: P) {
+        let Some(g) = self.gateways.get(&(self.dim(), p)).cloned() else { return };
+        if !is(self.bs(p), "end_gateway") {
+            self.gateways.remove(&(self.dim(), p));
+            return;
+        }
+        let mut c = self.world.block_entity(p[0], p[1], p[2]).unwrap_or_default();
+        for k in ["id", "x", "y", "z"] {
+            c.remove(k);
+        }
+        g.save(&mut c);
+        self.world.set_block_entity(p[0], p[1], p[2], "end_gateway", c);
+    }
+
+    /// A gateway's chunk stopped ticking (or the world is saving): write it back, and let
+    /// it go if `forget`.
+    pub(super) fn store_gateway(&mut self, p: P, forget: bool) {
+        if !self.gateways.contains_key(&(self.dim(), p)) {
+            return;
+        }
+        self.write_gateway(p);
+        if forget {
+            self.gateways.remove(&(self.dim(), p));
+        }
+    }
+
+    /// Autosave: every gateway of the active level back into its chunk.
+    pub(super) fn store_gateways(&mut self) {
+        let d = self.dim();
+        let mine: Vec<P> = self.gateways.keys().filter(|k| k.0 == d).map(|k| k.1).collect();
+        for p in mine {
+            self.write_gateway(p);
+        }
+    }
+}

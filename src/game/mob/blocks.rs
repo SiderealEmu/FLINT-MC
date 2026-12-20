@@ -197,6 +197,7 @@ pub enum Special {
     WaterCauldron,
     EndPortal,
     NetherPortal,
+    EndGateway,
     Ladder,
     Scaffolding,
     /// Other climbable blocks (vines, cave vines...).
@@ -238,6 +239,7 @@ pub fn special(state: u16) -> Special {
                     "LayeredCauldronBlock" if name == "water_cauldron" => Special::WaterCauldron,
                     "EndPortalBlock" => Special::EndPortal,
                     "NetherPortalBlock" => Special::NetherPortal,
+                    "EndGatewayBlock" => Special::EndGateway,
                     "LadderBlock" => Special::Ladder,
                     "ScaffoldingBlock" => Special::Scaffolding,
                     "VineBlock"

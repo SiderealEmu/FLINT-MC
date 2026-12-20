@@ -597,6 +597,7 @@ impl Sim {
         match kind::of(state) {
             Kind::Piston => self.piston_trigger_event(state, p, a, b),
             Kind::NoteBlock => self.note_trigger_event(state, p, a, b),
+            _ if registry().block_of(state).name == "end_gateway" => self.gateway_trigger_event(p, a),
             _ => false,
         }
     }

@@ -253,7 +253,8 @@ impl Sim {
                     protos.push(p);
                 }
                 None => {
-                    let mut p = Proto::new(x, z, MIN_Y, crate::world::HEIGHT);
+                    let d = self.world.dim();
+                    let mut p = Proto::new(x, z, d.min_y(), d.height());
                     p.prime();
                     before.push(None);
                     protos.push(p);
@@ -265,7 +266,7 @@ impl Sim {
 
     /// Run generator code on the 3x3 chunks around a chunk and put what it changed into the
     /// world. `strict` keeps neighbours' shapes as they are.
-    fn with_gen_region<R>(&mut self, cx: i32, cz: i32, strict: bool, f: impl FnOnce(&mut Region) -> R) -> Option<R> {
+    pub(in crate::game::sim) fn with_gen_region<R>(&mut self, cx: i32, cz: i32, strict: bool, f: impl FnOnce(&mut Region) -> R) -> Option<R> {
         if !self.world.is_loaded(ChunkPos { x: cx, z: cz }) && !(0..9).any(|i| self.world.is_loaded(ChunkPos { x: cx + i % 3 - 1, z: cz + i / 3 - 1 })) {
             return None;
         }
@@ -276,8 +277,9 @@ impl Sim {
                 chunks: area.protos.iter_mut().collect(),
                 cx,
                 cz,
-                min_y: MIN_Y,
-                height: crate::world::HEIGHT,
+                // The level's own range (the Nether and End are 0..256).
+                min_y: self.world.dim().min_y(),
+                height: self.world.dim().height(),
                 sea_level,
                 seed,
                 anchors,
@@ -300,7 +302,7 @@ impl Sim {
             let (bx, bz) = (p.cx * 16, p.cz * 16);
             for (i, (&now, &was)) in p.blocks.iter().zip(before.iter()).enumerate() {
                 if now != was {
-                    let pos = [bx + (i & 15) as i32, MIN_Y + (i >> 8) as i32, bz + ((i >> 4) & 15) as i32];
+                    let pos = [bx + (i & 15) as i32, p.min_y + (i >> 8) as i32, bz + ((i >> 4) & 15) as i32];
                     if self.set_block_flags(pos, now, flags) {
                         changed.push((pos, now));
                     }
@@ -318,7 +320,8 @@ impl Sim {
                 continue;
             }
             let (bx, bz) = (p.cx * 16, p.cz * 16);
-            let at = |i: u32| [bx + (i & 15) as i32, MIN_Y + (i >> 8) as i32, bz + ((i >> 4) & 15) as i32];
+            let min_y = p.min_y;
+            let at = |i: u32| [bx + (i & 15) as i32, min_y + (i >> 8) as i32, bz + ((i >> 4) & 15) as i32];
             for (&i, data) in &p.extra.block_entities {
                 let Some(d) = data else { continue };
                 let pos = at(i);
