@@ -1,0 +1,1337 @@
+//! Plants and other blocks that change by themselves: a port of vanilla 26.4.1's random
+//! ticks (`ServerLevel.tickChunk`) and the blocks behind them. Crops, stems, nether wart,
+//! sweet berries, cocoa, sugar cane, cactus, bamboo, kelp and the nether and cave vines,
+//! vines, farmland, grass and mycelium, nylium, leaves, ice, snow layers, weathering copper
+//! and budding amethyst. Their shape updates and scheduled ticks are vanilla's too
+//! (sugar cane, cactus and bamboo break a tick after losing support; leaves keep their
+//! distance to the nearest log and decay at 7).
+//!
+//! Every ticking chunk picks `random_tick_speed` random blocks in each section that holds a
+//! randomly ticking block, with vanilla's linear congruential position generator.
+
+use super::update::*;
+use super::*;
+use crate::data::behavior::{self, Support, LAVA, WATER};
+use crate::data::blocks::{flag, registry};
+use crate::game::fluid;
+use crate::game::place::DIR_NAMES;
+use std::sync::OnceLock;
+
+/// What a block does on a random tick, shape update or scheduled tick (by vanilla class).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Plant {
+    None,
+    /// `CropBlock` and its subclasses: the age that is fully grown.
+    Crop(CropKind),
+    Stem,
+    AttachedStem,
+    NetherWart,
+    SweetBerry,
+    Cocoa,
+    SugarCane,
+    Cactus,
+    Farmland,
+    Bamboo,
+    BambooSapling,
+    /// `GrowingPlantHeadBlock` / `GrowingPlantBodyBlock`: an index into `VINES`.
+    Head(u8),
+    Body(u8),
+    Vine,
+    /// `SpreadingSnowyBlock`: grass block and mycelium.
+    Spreading,
+    Nylium,
+    Leaves,
+    Ice,
+    SnowLayer,
+    /// Weathering copper that still has a next stage.
+    Copper,
+    BuddingAmethyst,
+    /// `SaplingBlock` (trees grow from `growth.rs`).
+    Sapling,
+    Propagule,
+    Mushroom,
+    /// The rarer plants of `flora.rs`.
+    PitcherCrop,
+    Eyeblossom,
+    PottedEyeblossom,
+    ChorusFlower,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum CropKind {
+    Wheat,
+    Beetroot,
+    Torchflower,
+}
+
+impl CropKind {
+    fn max_age(self) -> i32 {
+        match self {
+            CropKind::Wheat => 7,
+            CropKind::Beetroot => 3,
+            CropKind::Torchflower => 2,
+        }
+    }
+}
+
+/// A growing plant (`GrowingPlantHeadBlock` and its body block).
+pub(super) struct Vines {
+    head: u16,
+    body: u16,
+    dir: u8,
+    /// Kelp lives in water: it schedules water ticks on shape updates.
+    fluid: bool,
+    prob: f64,
+    kind: VineKind,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum VineKind {
+    Kelp,
+    Weeping,
+    Twisting,
+    Cave,
+}
+
+/// Blocks looked up by name.
+struct Names {
+    table: Vec<Plant>,
+    vines: Vec<Vines>,
+    farmland: u16,
+    dirt: u16,
+    netherrack: u16,
+    water: u16,
+    snow: u16,
+    sugar_cane: u16,
+    cactus: u16,
+    cactus_flower: u16,
+    bamboo: u16,
+    bamboo_sapling: u16,
+    torchflower: u16,
+    pumpkin: u16,
+    melon: u16,
+    pumpkin_stem: u16,
+    melon_stem: u16,
+    attached_pumpkin_stem: u16,
+    attached_melon_stem: u16,
+    buds: [u16; 4],
+}
+
+fn names() -> &'static Names {
+    static N: OnceLock<Names> = OnceLock::new();
+    N.get_or_init(|| {
+        let r = registry();
+        let idx = |n: &str| r.block_index(r.block(n).unwrap_or_else(|| panic!("no block {n}")).default);
+        let mut vines = Vec::new();
+        for (head, body, dir, fluid, prob, kind) in [
+            ("kelp", "kelp_plant", UP, true, 0.14, VineKind::Kelp),
+            ("weeping_vines", "weeping_vines_plant", DOWN, false, 0.1, VineKind::Weeping),
+            ("twisting_vines", "twisting_vines_plant", UP, false, 0.1, VineKind::Twisting),
+            ("cave_vines", "cave_vines_plant", DOWN, false, 0.1, VineKind::Cave),
+        ] {
+            vines.push(Vines { head: idx(head), body: idx(body), dir, fluid, prob, kind });
+        }
+        let table = (0..r.blocks.len() as u16)
+            .map(|b| {
+                let name = r.blocks[b as usize].name;
+                if let Some(i) = vines.iter().position(|v| v.head == b) {
+                    return Plant::Head(i as u8);
+                }
+                if let Some(i) = vines.iter().position(|v| v.body == b) {
+                    return Plant::Body(i as u8);
+                }
+                match crate::data::items::block_extra(b).class {
+                    "CropBlock" | "CarrotBlock" | "PotatoBlock" => Plant::Crop(CropKind::Wheat),
+                    "BeetrootBlock" => Plant::Crop(CropKind::Beetroot),
+                    "TorchflowerCropBlock" => Plant::Crop(CropKind::Torchflower),
+                    "StemBlock" => Plant::Stem,
+                    "AttachedStemBlock" => Plant::AttachedStem,
+                    "NetherWartBlock" => Plant::NetherWart,
+                    "SweetBerryBushBlock" => Plant::SweetBerry,
+                    "CocoaBlock" => Plant::Cocoa,
+                    "SugarCaneBlock" => Plant::SugarCane,
+                    "CactusBlock" => Plant::Cactus,
+                    "FarmlandBlock" => Plant::Farmland,
+                    "BambooStalkBlock" => Plant::Bamboo,
+                    "BambooSaplingBlock" => Plant::BambooSapling,
+                    "VineBlock" => Plant::Vine,
+                    "GrassBlock" | "MyceliumBlock" => Plant::Spreading,
+                    "NyliumBlock" => Plant::Nylium,
+                    c if c.ends_with("LeavesBlock") => Plant::Leaves,
+                    "IceBlock" => Plant::Ice,
+                    "SnowLayerBlock" => Plant::SnowLayer,
+                    c if c.starts_with("WeatheringCopper") || c == "WeatheringLanternBlock" || c == "WeatheringLightningRodBlock" => {
+                        if copper_next_name(name).is_some_and(|n| r.block(&n).is_some()) {
+                            Plant::Copper
+                        } else {
+                            Plant::None
+                        }
+                    }
+                    "BuddingAmethystBlock" => Plant::BuddingAmethyst,
+                    "SaplingBlock" => Plant::Sapling,
+                    "MangrovePropaguleBlock" => Plant::Propagule,
+                    "MushroomBlock" => Plant::Mushroom,
+                    "PitcherCropBlock" => Plant::PitcherCrop,
+                    "EyeblossomBlock" => Plant::Eyeblossom,
+                    "FlowerPotBlock" if name.contains("eyeblossom") => Plant::PottedEyeblossom,
+                    "ChorusFlowerBlock" => Plant::ChorusFlower,
+                    _ => Plant::None,
+                }
+            })
+            .collect();
+        Names {
+            table,
+            vines,
+            farmland: idx("farmland"),
+            dirt: idx("dirt"),
+            netherrack: idx("netherrack"),
+            water: idx("water"),
+            snow: idx("snow"),
+            sugar_cane: idx("sugar_cane"),
+            cactus: idx("cactus"),
+            cactus_flower: idx("cactus_flower"),
+            bamboo: idx("bamboo"),
+            bamboo_sapling: idx("bamboo_sapling"),
+            torchflower: idx("torchflower"),
+            pumpkin: idx("pumpkin"),
+            melon: idx("melon"),
+            pumpkin_stem: idx("pumpkin_stem"),
+            melon_stem: idx("melon_stem"),
+            attached_pumpkin_stem: idx("attached_pumpkin_stem"),
+            attached_melon_stem: idx("attached_melon_stem"),
+            buds: [idx("small_amethyst_bud"), idx("medium_amethyst_bud"), idx("large_amethyst_bud"), idx("amethyst_cluster")],
+        }
+    })
+}
+
+/// The plant behaviour of a state's block.
+#[inline]
+pub(super) fn plant(state: u16) -> Plant {
+    names().table[kind::block(state) as usize]
+}
+
+/// The next weathering stage's block name (`WeatheringCopper.NEXT_BY_BLOCK`): copper_block
+/// -> exposed_copper -> weathered_copper -> oxidized_copper, cut_copper -> exposed_cut_copper...
+fn copper_next_name(name: &str) -> Option<String> {
+    const STAGES: [&str; 3] = ["exposed_", "weathered_", "oxidized_"];
+    if name.starts_with("waxed_") || name.starts_with("oxidized_") {
+        return None;
+    }
+    for (i, s) in STAGES.iter().enumerate().take(2) {
+        if let Some(base) = name.strip_prefix(s) {
+            return Some(format!("{}{base}", STAGES[i + 1]));
+        }
+    }
+    let base = if name == "copper_block" { "copper" } else { name };
+    Some(format!("exposed_{base}"))
+}
+
+const NUMS: [&str; 26] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25"];
+
+/// An integer property's value.
+#[inline]
+fn int(state: u16, name: &str) -> i32 {
+    kind::value(state, name).and_then(|v| v.parse().ok()).unwrap_or(0)
+}
+
+#[inline]
+fn set_int(state: u16, name: &str, v: i32) -> u16 {
+    kind::set_str(state, name, NUMS[v.clamp(0, 25) as usize])
+}
+
+#[inline]
+fn in_tag(tag: &str, state: u16) -> bool {
+    crate::data::items::tags().block(tag).is_some_and(|t| t.contains(kind::block(state)))
+}
+
+#[inline]
+fn is_air(state: u16) -> bool {
+    registry().info(state).has(flag::AIR)
+}
+
+#[inline]
+fn default_of(block: u16) -> u16 {
+    registry().blocks[block as usize].default
+}
+
+/// `Direction.getRandom` (all six, in vanilla order).
+#[inline]
+fn random_dir() -> u8 {
+    ALL_DIRS[fastrand::usize(0..6)]
+}
+
+impl Sim {
+    // ---------- the random tick loop ----------
+
+    /// Vanilla `ServerLevel.tickChunk` (the block part) for every block-ticking chunk.
+    pub(super) fn tick_random_blocks(&mut self) {
+        let speed = self.rules.int("random_tick_speed");
+        if speed <= 0 {
+            return;
+        }
+        let mut chunks = self.world.loaded_positions();
+        // Block-ticking chunks have their neighbours loaded: plants read across the border.
+        chunks.retain(|&cp| self.chunk_ticks(cp) && (-1..=1).all(|dx| (-1..=1).all(|dz| self.world.is_loaded(ChunkPos { x: cp.x + dx, z: cp.z + dz }))));
+        for cp in chunks {
+            let Some(sections) = self.world.with_loaded_chunk(cp, |c| (0..crate::world::chunk::SECTIONS).filter(|&i| c.sections[i].ticking > 0).collect::<Vec<_>>()) else {
+                continue;
+            };
+            let (min_x, min_z) = (cp.x * 16, cp.z * 16);
+            for s in sections {
+                let min_y = MIN_Y + s as i32 * 16;
+                for _ in 0..speed {
+                    // Level.getBlockRandomPos.
+                    self.eng.rand_value = self.eng.rand_value.wrapping_mul(3).wrapping_add(1013904223);
+                    let v = self.eng.rand_value >> 2;
+                    let p = [min_x + (v & 15), min_y + (v >> 16 & 15), min_z + (v >> 8 & 15)];
+                    let state = self.bs(p);
+                    if registry().info(state).has(flag::RANDOM_TICKS) {
+                        self.random_tick(state, p);
+                    }
+                    let state = self.bs(p);
+                    if behavior::fluid(state).0 == LAVA {
+                        self.lava_random_tick(state, p);
+                    }
+                }
+            }
+        }
+    }
+
+    /// `BlockState.randomTick`.
+    pub(super) fn random_tick(&mut self, state: u16, p: P) {
+        match plant(state) {
+            Plant::Crop(k) => self.crop_random_tick(state, p, k),
+            Plant::Stem => self.stem_random_tick(state, p),
+            Plant::NetherWart => {
+                let age = int(state, "age");
+                if age < 3 && fastrand::i32(0..10) == 0 {
+                    self.set_block_flags(p, set_int(state, "age", age + 1), fl::CLIENTS);
+                }
+            }
+            Plant::SweetBerry => {
+                let age = int(state, "age");
+                if age < 3 && fastrand::i32(0..5) == 0 && self.raw_brightness(rel(p, UP)) >= 9 {
+                    self.set_block_flags(p, set_int(state, "age", age + 1), fl::CLIENTS);
+                }
+            }
+            Plant::Cocoa => {
+                if fastrand::i32(0..5) == 0 {
+                    let age = int(state, "age");
+                    if age < 2 {
+                        self.set_block_flags(p, set_int(state, "age", age + 1), fl::CLIENTS);
+                    }
+                }
+            }
+            Plant::SugarCane => self.sugar_cane_random_tick(state, p),
+            Plant::Cactus => self.cactus_random_tick(state, p),
+            Plant::Farmland => self.farmland_random_tick(state, p),
+            Plant::Bamboo => {
+                if int(state, "stage") == 0 && fastrand::i32(0..3) == 0 && is_air(self.bs(rel(p, UP))) && self.raw_brightness(rel(p, UP)) >= 9 {
+                    let height = self.bamboo_below(p) + 1;
+                    if height < 16 {
+                        self.grow_bamboo(state, p, height);
+                    }
+                }
+            }
+            Plant::BambooSapling => {
+                if fastrand::i32(0..3) == 0 && is_air(self.bs(rel(p, UP))) && self.raw_brightness(rel(p, UP)) >= 9 {
+                    self.grow_bamboo_from_sapling(p);
+                }
+            }
+            Plant::Head(i) => {
+                let v = &names().vines[i as usize];
+                if int(state, "age") < 25 && fastrand::f64() < v.prob {
+                    let g = rel(p, v.dir);
+                    if self.vine_can_grow_into(i, self.bs(g)) {
+                        let next = self.vine_grow_into_state(i, state);
+                        self.set_and_update(g, next);
+                    }
+                }
+            }
+            Plant::Vine => self.vine_random_tick(state, p),
+            Plant::Spreading => self.spreading_random_tick(state, p),
+            Plant::Nylium => {
+                if !can_stay_alive(state, self.bs(rel(p, UP)), false) {
+                    self.set_and_update(p, default_of(names().netherrack));
+                }
+            }
+            Plant::Leaves => {
+                if !kind::get_bool(state, "persistent") && int(state, "distance") == 7 {
+                    self.drop_block_resources(state, p);
+                    self.remove_block(p, false);
+                }
+            }
+            Plant::Ice => {
+                if self.world.block_light(p[0], p[1], p[2]) as i32 > 11 - registry().info(state).dampening as i32 {
+                    self.melt_ice(p);
+                }
+            }
+            Plant::SnowLayer => {
+                if self.world.block_light(p[0], p[1], p[2]) > 11 {
+                    self.drop_block_resources(state, p);
+                    self.remove_block(p, false);
+                }
+            }
+            Plant::Copper => {
+                if fastrand::f32() < 0.05688889 {
+                    if let Some(next) = self.copper_next_state(state, p) {
+                        self.set_and_update(p, next);
+                    }
+                }
+            }
+            Plant::BuddingAmethyst => self.amethyst_random_tick(p),
+            Plant::Sapling => self.sapling_random_tick(state, p),
+            Plant::Propagule => self.propagule_random_tick(state, p),
+            Plant::Mushroom => self.mushroom_random_tick(state, p),
+            Plant::PitcherCrop => self.pitcher_random_tick(state, p),
+            Plant::Eyeblossom => {
+                self.eyeblossom_change(state, p, true);
+            }
+            Plant::PottedEyeblossom => self.potted_eyeblossom_random_tick(state, p),
+            Plant::ChorusFlower => self.chorus_random_tick(state, p),
+            _ => {
+                if kind::of(state) == Kind::RedstoneOre && kind::get_bool(state, "lit") {
+                    self.set_and_update(p, kind::set_bool(state, "lit", false));
+                }
+            }
+        }
+    }
+
+    /// `LavaFluid.randomTick`: lava sets fire to flammable blocks nearby (with fire).
+    fn lava_random_tick(&mut self, _state: u16, _p: P) {}
+
+    // ---------- light and weather ----------
+
+    /// `getRawBrightness(pos, 0)`.
+    pub(super) fn raw_brightness(&self, p: P) -> i32 {
+        self.world.raw_brightness(p[0], p[1], p[2], 0)
+    }
+
+    /// `getMaxLocalRawBrightness`: light with the sky darkened by the time of day.
+    pub(super) fn max_local_raw_brightness(&self, p: P) -> i32 {
+        self.world.raw_brightness(p[0], p[1], p[2], self.sky_darken())
+    }
+
+    /// `Level.isRainingAt`: raining, open to the sky, nothing above that blocks motion, and a
+    /// biome where it rains (not snows) here.
+    pub(super) fn is_raining_at(&self, p: P) -> bool {
+        use crate::world::chunk::HM_MOTION_BLOCKING;
+        use crate::world::worldgen::biome;
+        if !self.time.is_raining() || self.world.sky_light(p[0], p[1], p[2]) < 15 {
+            return false;
+        }
+        let cp = ChunkPos::of_block(p[0], p[2]);
+        let Some((top, b)) = self.world.with_loaded_chunk(cp, |c| {
+            let top = c.heightmaps[HM_MOTION_BLOCKING][(((p[2] & 15) << 4) | (p[0] & 15)) as usize] as i32 + MIN_Y;
+            (top, c.biome_at(p[0] & 15, (p[1] - MIN_Y).clamp(0, crate::world::HEIGHT - 1), p[2] & 15))
+        }) else {
+            return false;
+        };
+        top <= p[1] && biome::data().get(b as usize).is_some_and(|d| d.precipitation) && !biome::cold_enough_to_snow(b, p[0], p[1], p[2], 63)
+    }
+
+    // ---------- crops ----------
+
+    /// `CropBlock.randomTick` (beetroots and torchflowers skip a third of their ticks).
+    fn crop_random_tick(&mut self, state: u16, p: P, k: CropKind) {
+        if k != CropKind::Wheat && fastrand::i32(0..3) == 0 {
+            return;
+        }
+        if self.raw_brightness(p) >= 9 {
+            let age = int(state, "age");
+            if age < k.max_age() {
+                let speed = self.growth_speed(state, p);
+                if fastrand::i32(0..(25.0 / speed) as i32 + 1) == 0 {
+                    self.set_block_flags(p, crop_state_for_age(state, k, age + 1), fl::CLIENTS);
+                }
+            }
+        }
+    }
+
+    /// `CropBlock.getGrowthSpeed`: farmland around (wet counts three times), halved when the
+    /// same crop grows in rows on both axes or on a diagonal.
+    pub(super) fn growth_speed(&self, state: u16, p: P) -> f32 {
+        let block = kind::block(state);
+        let mut speed = 1.0f32;
+        for dx in -1..=1 {
+            for dz in -1..=1 {
+                let s = self.bs([p[0] + dx, p[1] - 1, p[2] + dz]);
+                let mut b = 0.0f32;
+                if in_tag("grows_crops", s) {
+                    b = 1.0;
+                    if kind::value(s, "moisture").is_some_and(|m| m != "0") {
+                        b = 3.0;
+                    }
+                }
+                if dx != 0 || dz != 0 {
+                    b /= 4.0;
+                }
+                speed += b;
+            }
+        }
+        let is = |dx: i32, dz: i32| kind::block(self.bs([p[0] + dx, p[1], p[2] + dz])) == block;
+        let horizontal = is(-1, 0) || is(1, 0);
+        let vertical = is(0, -1) || is(0, 1);
+        if horizontal && vertical {
+            speed /= 2.0;
+        } else if is(-1, -1) || is(1, -1) || is(1, 1) || is(-1, 1) {
+            speed /= 2.0;
+        }
+        speed
+    }
+
+    /// `StemBlock.randomTick`: grows to age 7, then puts a pumpkin or melon beside itself.
+    fn stem_random_tick(&mut self, state: u16, p: P) {
+        if self.raw_brightness(p) < 9 {
+            return;
+        }
+        let speed = self.growth_speed(state, p);
+        if fastrand::i32(0..(25.0 / speed) as i32 + 1) != 0 {
+            return;
+        }
+        let age = int(state, "age");
+        if age < 7 {
+            self.set_block_flags(p, set_int(state, "age", age + 1), fl::CLIENTS);
+            return;
+        }
+        let n = names();
+        let d = HORIZONTAL[fastrand::usize(0..4)];
+        let q = rel(p, d);
+        let below = self.bs(rel(q, DOWN));
+        let (fruit, attached, support) = if kind::block(state) == n.pumpkin_stem {
+            (n.pumpkin, n.attached_pumpkin_stem, "supports_pumpkin_stem_fruit")
+        } else {
+            (n.melon, n.attached_melon_stem, "supports_melon_stem_fruit")
+        };
+        if is_air(self.bs(q)) && in_tag(support, below) {
+            self.set_and_update(q, default_of(fruit));
+            let s = kind::set_str(default_of(attached), "facing", DIR_NAMES[d as usize]);
+            self.set_and_update(p, s);
+        }
+    }
+
+    // ---------- sugar cane, cactus, bamboo ----------
+
+    fn sugar_cane_random_tick(&mut self, state: u16, p: P) {
+        if !is_air(self.bs(rel(p, UP))) {
+            return;
+        }
+        let block = kind::block(state);
+        let mut height = 1;
+        while kind::block(self.bs([p[0], p[1] - height, p[2]])) == block {
+            height += 1;
+        }
+        if height < 3 {
+            let age = int(state, "age");
+            if age == 15 {
+                self.set_and_update(rel(p, UP), default_of(block));
+                self.set_block_flags(p, set_int(state, "age", 0), fl::INVISIBLE | fl::SKIP_BE_SIDE_EFFECTS);
+            } else {
+                self.set_block_flags(p, set_int(state, "age", age + 1), fl::INVISIBLE | fl::SKIP_BE_SIDE_EFFECTS);
+            }
+        }
+    }
+
+    fn sugar_cane_survives(&self, p: P) -> bool {
+        let below = self.bs(rel(p, DOWN));
+        if kind::block(below) == names().sugar_cane {
+            return true;
+        }
+        if in_tag("supports_sugar_cane", below) {
+            let b = rel(p, DOWN);
+            for d in HORIZONTAL {
+                let s = self.bs(rel(b, d));
+                if behavior::fluid(s).0 == WATER || in_tag("supports_sugar_cane_adjacently", s) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn cactus_random_tick(&mut self, state: u16, p: P) {
+        let above = rel(p, UP);
+        if !is_air(self.bs(above)) {
+            return;
+        }
+        let block = kind::block(state);
+        let age = int(state, "age");
+        let mut height = 1;
+        while kind::block(self.bs([p[0], p[1] - height, p[2]])) == block {
+            height += 1;
+            if height == 3 && age == 15 {
+                return;
+            }
+        }
+        if age == 8 && self.cactus_survives(above) {
+            let chance = if height >= 3 { 0.25 } else { 0.1 };
+            if fastrand::f64() <= chance {
+                self.set_and_update(above, default_of(names().cactus_flower));
+            }
+        } else if age == 15 && height < 3 {
+            self.set_and_update(above, default_of(block));
+            let s = set_int(state, "age", 0);
+            self.set_block_flags(p, s, fl::INVISIBLE | fl::SKIP_BE_SIDE_EFFECTS);
+            let top = self.bs(above);
+            self.neighbor_changed_state(top, above, block, false);
+        }
+        if age < 15 {
+            self.set_block_flags(p, set_int(state, "age", age + 1), fl::INVISIBLE | fl::SKIP_BE_SIDE_EFFECTS);
+        }
+    }
+
+    /// `CactusBlock.canSurvive` (for a cactus at `p`).
+    fn cactus_survives(&self, p: P) -> bool {
+        for d in HORIZONTAL {
+            let s = self.bs(rel(p, d));
+            if behavior::solid(s) || behavior::fluid(s).0 == LAVA {
+                return false;
+            }
+        }
+        let below = self.bs(rel(p, DOWN));
+        (kind::block(below) == names().cactus || in_tag("supports_cactus", below)) && !behavior::liquid(self.bs(rel(p, UP)))
+    }
+
+    fn bamboo_below(&self, p: P) -> i32 {
+        let b = names().bamboo;
+        let mut h = 0;
+        while h < 16 && kind::block(self.bs([p[0], p[1] - h - 1, p[2]])) == b {
+            h += 1;
+        }
+        h
+    }
+
+    fn bamboo_above(&self, p: P) -> i32 {
+        let b = names().bamboo;
+        let mut h = 0;
+        while h < 16 && kind::block(self.bs([p[0], p[1] + h + 1, p[2]])) == b {
+            h += 1;
+        }
+        h
+    }
+
+    /// `BambooStalkBlock.growBamboo`.
+    fn grow_bamboo(&mut self, state: u16, p: P, height: i32) {
+        let b = names().bamboo;
+        let below_p = rel(p, DOWN);
+        let below = self.bs(below_p);
+        let two_p = [p[0], p[1] - 2, p[2]];
+        let two = self.bs(two_p);
+        let mut leaves = "none";
+        if height >= 1 {
+            let below_bamboo = kind::block(below) == b;
+            if !below_bamboo || kind::value(below, "leaves") == Some("none") {
+                leaves = "small";
+            } else {
+                leaves = "large";
+                if kind::block(two) == b {
+                    self.set_and_update(below_p, kind::set_str(below, "leaves", "small"));
+                    self.set_and_update(two_p, kind::set_str(two, "leaves", "none"));
+                }
+            }
+        }
+        let age = if int(state, "age") != 1 && kind::block(two) != b { 0 } else { 1 };
+        let stage = if (height < 11 || fastrand::f32() >= 0.25) && height != 15 { 0 } else { 1 };
+        let mut s = default_of(b);
+        s = set_int(s, "age", age);
+        s = kind::set_str(s, "leaves", leaves);
+        s = set_int(s, "stage", stage);
+        self.set_and_update(rel(p, UP), s);
+    }
+
+    fn grow_bamboo_from_sapling(&mut self, p: P) {
+        let s = kind::set_str(default_of(names().bamboo), "leaves", "small");
+        self.set_and_update(rel(p, UP), s);
+    }
+
+    // ---------- farmland ----------
+
+    fn farmland_random_tick(&mut self, state: u16, p: P) {
+        let moisture = int(state, "moisture");
+        if !self.near_water(p) && !self.is_raining_at(rel(p, UP)) {
+            if moisture > 0 {
+                self.set_block_flags(p, set_int(state, "moisture", moisture - 1), fl::CLIENTS);
+            } else if !in_tag("maintains_farmland", self.bs(rel(p, UP))) {
+                self.turn_to_dirt(p);
+            }
+        } else if moisture < 7 {
+            self.set_block_flags(p, set_int(state, "moisture", 7), fl::CLIENTS);
+        }
+    }
+
+    /// `FarmlandBlock.isNearWater`: water within 4 blocks across and one up.
+    fn near_water(&self, p: P) -> bool {
+        for y in 0..=1 {
+            for x in -4..=4 {
+                for z in -4..=4 {
+                    if behavior::fluid(self.bs([p[0] + x, p[1] + y, p[2] + z])).0 == WATER {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    fn farmland_survives(&self, p: P) -> bool {
+        let above = self.bs(rel(p, UP));
+        !behavior::solid(above) || in_tag("maintains_farmland", above)
+    }
+
+    /// `FarmlandBlock.turnToBaseBlock` (entities standing on it are not pushed up yet).
+    pub(super) fn turn_to_dirt(&mut self, p: P) {
+        self.set_and_update(p, default_of(names().dirt));
+    }
+
+    // ---------- growing plants (kelp, weeping, twisting and cave vines) ----------
+
+    fn vine_can_grow_into(&self, i: u8, s: u16) -> bool {
+        match names().vines[i as usize].kind {
+            VineKind::Kelp => kind::block(s) == names().water,
+            _ => is_air(s),
+        }
+    }
+
+    /// `getGrowIntoState`: one older (cave vines grow berries 11% of the time).
+    fn vine_grow_into_state(&self, i: u8, state: u16) -> u16 {
+        let age = int(state, "age");
+        let s = set_int(state, "age", (age + 1) % 26);
+        if names().vines[i as usize].kind == VineKind::Cave {
+            kind::set_bool(s, "berries", fastrand::f32() < 0.11)
+        } else {
+            s
+        }
+    }
+
+    pub(super) fn vine_kind_is_cave(&self, i: u8) -> bool {
+        names().vines[i as usize].kind == VineKind::Cave
+    }
+
+    pub(super) fn vine_dir(&self, i: u8) -> u8 {
+        names().vines[i as usize].dir
+    }
+
+    pub(super) fn vine_can_grow(&self, i: u8, s: u16) -> bool {
+        self.vine_can_grow_into(i, s)
+    }
+
+    /// `BlockUtil.getTopConnectedBlock`: the head at the end of a body run.
+    pub(super) fn vine_head_pos(&self, i: u8, p: P) -> Option<P> {
+        let v = &names().vines[i as usize];
+        let mut q = p;
+        loop {
+            q = rel(q, v.dir);
+            if !(MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&q[1]) {
+                return None;
+            }
+            let b = kind::block(self.bs(q));
+            if b == v.head {
+                return Some(q);
+            }
+            if b != v.body {
+                return None;
+            }
+        }
+    }
+
+    /// `GrowingPlantHeadBlock.performBonemeal`: one block for kelp, a run for nether vines.
+    pub(super) fn vine_bonemeal(&mut self, i: u8, state: u16, p: P) {
+        let v = &names().vines[i as usize];
+        let mut fwd = rel(p, v.dir);
+        let mut age = (int(state, "age") + 1).min(25);
+        let count = match v.kind {
+            VineKind::Weeping | VineKind::Twisting => {
+                let mut prob = 1.0f64;
+                let mut n = 0;
+                while fastrand::f64() < prob {
+                    prob *= 0.826;
+                    n += 1;
+                }
+                n
+            }
+            _ => 1,
+        };
+        let mut i_grown = 0;
+        while i_grown < count && self.vine_can_grow_into(i, self.bs(fwd)) && (MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&fwd[1]) {
+            self.set_and_update(fwd, set_int(state, "age", age));
+            fwd = rel(fwd, v.dir);
+            age = (age + 1).min(25);
+            i_grown += 1;
+        }
+    }
+
+    pub(super) fn bamboo_height_above(&self, p: P) -> i32 {
+        self.bamboo_above(p)
+    }
+
+    pub(super) fn bamboo_height_below(&self, p: P) -> i32 {
+        self.bamboo_below(p)
+    }
+
+    /// `BambooStalkBlock.performBonemeal`: one or two more stalks on top.
+    pub(super) fn bamboo_bonemeal(&mut self, p: P) {
+        let mut above = self.bamboo_above(p);
+        let below = self.bamboo_below(p);
+        let mut total = above + below + 1;
+        let n = 1 + fastrand::i32(0..2);
+        for _ in 0..n {
+            let top = [p[0], p[1] + above, p[2]];
+            let ts = self.bs(top);
+            let g = rel(top, UP);
+            if total >= 16 || int(ts, "stage") == 1 || !is_air(self.bs(g)) || !(MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&g[1]) {
+                return;
+            }
+            self.grow_bamboo(ts, top, total);
+            above += 1;
+            total += 1;
+        }
+    }
+
+    /// `GrowingPlantBlock.canSurvive`.
+    fn vine_survives(&self, i: u8, p: P) -> bool {
+        let v = &names().vines[i as usize];
+        let at = rel(p, opposite(v.dir));
+        let s = self.bs(at);
+        if v.kind == VineKind::Kelp && in_tag("cannot_support_kelp", s) {
+            return false;
+        }
+        let b = kind::block(s);
+        b == v.head || b == v.body || sturdy(s, v.dir)
+    }
+
+    /// A head placed in place of a body (`getStateForPlacement(random)`): a random age.
+    fn vine_head_for(&self, i: u8, body: u16) -> u16 {
+        let v = &names().vines[i as usize];
+        let s = set_int(default_of(v.head), "age", fastrand::i32(0..25));
+        if v.kind == VineKind::Cave {
+            kind::set_bool(s, "berries", kind::get_bool(body, "berries"))
+        } else {
+            s
+        }
+    }
+
+    fn vine_body_for(&self, i: u8, head: u16) -> u16 {
+        let v = &names().vines[i as usize];
+        let s = default_of(v.body);
+        if v.kind == VineKind::Cave {
+            kind::set_bool(s, "berries", kind::get_bool(head, "berries"))
+        } else {
+            s
+        }
+    }
+
+    // ---------- vines ----------
+
+    /// `MultifaceBlock.canAttachTo` (vanilla `VineBlock.isAcceptableNeighbour`).
+    fn vine_acceptable(&self, p: P, dir: u8) -> bool {
+        let s = self.bs(p);
+        behavior::sturdy(s, opposite(dir), Support::Full) || super::fluids::face_full(s, opposite(dir))
+    }
+
+    fn vine_can_support_at_face(&self, p: P, dir: u8) -> bool {
+        if dir == DOWN {
+            return false;
+        }
+        if self.vine_acceptable(rel(p, dir), dir) {
+            return true;
+        }
+        if dir == UP {
+            return false;
+        }
+        let above = self.bs(rel(p, UP));
+        kind::block(above) == kind::block(self.bs(p)) && kind::get_bool(above, DIR_NAMES[dir as usize])
+    }
+
+    /// `VineBlock.getUpdatedState`: faces that lost their support go.
+    fn vine_updated_state(&self, mut state: u16, p: P) -> u16 {
+        let up = rel(p, UP);
+        if kind::get_bool(state, "up") {
+            state = kind::set_bool(state, "up", self.vine_acceptable(up, DOWN));
+        }
+        let vine = kind::block(state);
+        for d in HORIZONTAL {
+            let face = DIR_NAMES[d as usize];
+            if kind::get_bool(state, face) {
+                let mut ok = self.vine_can_support_at_face_of(vine, p, d);
+                if !ok {
+                    let above = self.bs(up);
+                    ok = kind::block(above) == vine && kind::get_bool(above, face);
+                }
+                state = kind::set_bool(state, face, ok);
+            }
+        }
+        state
+    }
+
+    /// `canSupportAtFace` for a vine block that may not be placed yet.
+    fn vine_can_support_at_face_of(&self, vine: u16, p: P, dir: u8) -> bool {
+        if dir == DOWN {
+            return false;
+        }
+        if self.vine_acceptable(rel(p, dir), dir) {
+            return true;
+        }
+        if dir == UP {
+            return false;
+        }
+        let above = self.bs(rel(p, UP));
+        kind::block(above) == vine && kind::get_bool(above, DIR_NAMES[dir as usize])
+    }
+
+    /// At most four of this block within 4 across and 1 up or down (vines and mushrooms).
+    fn few_nearby(&self, p: P, block: u16) -> bool {
+        let mut n = 0;
+        for y in -1..=1 {
+            for x in -4..=4 {
+                for z in -4..=4 {
+                    if kind::block(self.bs([p[0] + x, p[1] + y, p[2] + z])) == block {
+                        n += 1;
+                        if n > 4 {
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    fn vine_random_tick(&mut self, state: u16, p: P) {
+        if !self.rules.bool("spread_vines") || fastrand::i32(0..4) != 0 {
+            return;
+        }
+        let vine = kind::block(state);
+        let def = default_of(vine);
+        let face = |d: u8| DIR_NAMES[d as usize];
+        let has_faces = |s: u16| HORIZONTAL.iter().any(|&d| kind::get_bool(s, face(d)));
+        let test = random_dir();
+        let above = rel(p, UP);
+        if axis(test) != 0 && !kind::get_bool(state, face(test)) {
+            if !self.few_nearby(p, vine) {
+                return;
+            }
+            let tp = rel(p, test);
+            let edge = self.bs(tp);
+            if is_air(edge) {
+                let (cw, ccw) = (clockwise(test), counter_clockwise(test));
+                let cw_has = kind::get_bool(state, face(cw));
+                let ccw_has = kind::get_bool(state, face(ccw));
+                let (cw_p, ccw_p) = (rel(tp, cw), rel(tp, ccw));
+                if cw_has && self.vine_acceptable(cw_p, cw) {
+                    self.set_block_flags(tp, kind::set_bool(def, face(cw), true), fl::CLIENTS);
+                } else if ccw_has && self.vine_acceptable(ccw_p, ccw) {
+                    self.set_block_flags(tp, kind::set_bool(def, face(ccw), true), fl::CLIENTS);
+                } else {
+                    let opp = opposite(test);
+                    if cw_has && is_air(self.bs(cw_p)) && self.vine_acceptable(rel(p, cw), opp) {
+                        self.set_block_flags(cw_p, kind::set_bool(def, face(opp), true), fl::CLIENTS);
+                    } else if ccw_has && is_air(self.bs(ccw_p)) && self.vine_acceptable(rel(p, ccw), opp) {
+                        self.set_block_flags(ccw_p, kind::set_bool(def, face(opp), true), fl::CLIENTS);
+                    } else if fastrand::f32() < 0.05 && self.vine_acceptable(rel(tp, UP), UP) {
+                        self.set_block_flags(tp, kind::set_bool(def, "up", true), fl::CLIENTS);
+                    }
+                }
+            } else if self.vine_acceptable(tp, test) {
+                self.set_block_flags(p, kind::set_bool(state, face(test), true), fl::CLIENTS);
+            }
+            return;
+        }
+        if test == UP && p[1] < MIN_Y + crate::world::HEIGHT - 1 {
+            if self.vine_can_support_at_face(p, UP) {
+                self.set_block_flags(p, kind::set_bool(state, "up", true), fl::CLIENTS);
+                return;
+            }
+            if is_air(self.bs(above)) {
+                if !self.few_nearby(p, vine) {
+                    return;
+                }
+                let mut s = state;
+                for d in HORIZONTAL {
+                    if fastrand::bool() || !self.vine_acceptable(rel(above, d), d) {
+                        s = kind::set_bool(s, face(d), false);
+                    }
+                }
+                if has_faces(s) {
+                    self.set_block_flags(above, s, fl::CLIENTS);
+                }
+                return;
+            }
+        }
+        if p[1] > MIN_Y {
+            let bp = rel(p, DOWN);
+            let below = self.bs(bp);
+            if is_air(below) || kind::block(below) == vine {
+                let before = if is_air(below) { def } else { below };
+                let mut after = before;
+                for d in HORIZONTAL {
+                    if fastrand::bool() && kind::get_bool(state, face(d)) {
+                        after = kind::set_bool(after, face(d), true);
+                    }
+                }
+                if before != after && has_faces(after) {
+                    self.set_block_flags(bp, after, fl::CLIENTS);
+                }
+            }
+        }
+    }
+
+    // ---------- grass and mycelium ----------
+
+    /// `SpreadingSnowyBlock.randomTick`: dies to dirt under an opaque block or water, else
+    /// spreads to dirt nearby in good light.
+    fn spreading_random_tick(&mut self, state: u16, p: P) {
+        let n = names();
+        let above = self.bs(rel(p, UP));
+        if !can_stay_alive(state, above, true) {
+            self.set_and_update(p, default_of(n.dirt));
+            return;
+        }
+        if self.max_local_raw_brightness(rel(p, UP)) >= 9 {
+            let def = default_of(kind::block(state));
+            for _ in 0..4 {
+                let t = [p[0] + fastrand::i32(0..3) - 1, p[1] + fastrand::i32(0..5) - 3, p[2] + fastrand::i32(0..3) - 1];
+                if kind::block(self.bs(t)) == n.dirt {
+                    let ta = self.bs(rel(t, UP));
+                    if can_stay_alive(def, ta, true) && behavior::fluid(ta).0 != WATER {
+                        self.set_and_update(t, kind::set_bool(def, "snowy", in_tag("snow", ta)));
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------- leaves ----------
+
+    /// `LeavesBlock.updateDistance`: one more than the nearest log or leaves.
+    fn leaves_distance(&self, p: P) -> i32 {
+        let mut d = 7;
+        for dir in ALL_DIRS {
+            d = d.min(leaf_distance_at(self.bs(rel(p, dir))) + 1);
+            if d == 1 {
+                break;
+            }
+        }
+        d
+    }
+
+    // ---------- ice, copper, amethyst ----------
+
+    /// `IceBlock.melt`.
+    fn melt_ice(&mut self, p: P) {
+        let water = default_of(names().water);
+        self.set_and_update(p, water);
+        self.neighbor_changed(p, names().water);
+    }
+
+    /// `ChangeOverTimeBlock.getNextState`: weathers only if no less weathered copper is within
+    /// 4 blocks (Manhattan), and more readily next to more weathered copper.
+    fn copper_next_state(&self, state: u16, p: P) -> Option<u16> {
+        let age = copper_age(state);
+        let (mut same, mut older) = (0u32, 0u32);
+        for dx in -4i32..=4 {
+            for dy in -4i32..=4 {
+                for dz in -4i32..=4 {
+                    if dx.abs() + dy.abs() + dz.abs() > 4 || (dx, dy, dz) == (0, 0, 0) {
+                        continue;
+                    }
+                    let s = self.bs([p[0] + dx, p[1] + dy, p[2] + dz]);
+                    if !is_weathering(s) {
+                        continue;
+                    }
+                    let a = copper_age(s);
+                    if a < age {
+                        return None;
+                    }
+                    if a > age {
+                        older += 1;
+                    } else {
+                        same += 1;
+                    }
+                }
+            }
+        }
+        let chance = (older + 1) as f32 / (older + same + 1) as f32;
+        let modifier = if age == 0 { 0.75 } else { 1.0 };
+        if fastrand::f32() < chance * chance * modifier {
+            copper_next(state)
+        } else {
+            None
+        }
+    }
+
+    fn amethyst_random_tick(&mut self, p: P) {
+        if fastrand::i32(0..5) != 0 {
+            return;
+        }
+        let n = names();
+        let d = ALL_DIRS[fastrand::usize(0..6)];
+        let gp = rel(p, d);
+        let s = self.bs(gp);
+        let b = kind::block(s);
+        let f = fluid::of(s);
+        let facing = || kind::get_dir(s, "facing") == Some(d);
+        let next = if is_air(s) || (b == n.water && f.source) {
+            Some(n.buds[0])
+        } else if b == n.buds[0] && facing() {
+            Some(n.buds[1])
+        } else if b == n.buds[1] && facing() {
+            Some(n.buds[2])
+        } else if b == n.buds[2] && facing() {
+            Some(n.buds[3])
+        } else {
+            None
+        };
+        if let Some(next) = next {
+            let mut t = kind::set_str(default_of(next), "facing", DIR_NAMES[d as usize]);
+            t = kind::set_bool(t, "waterlogged", f.kind == WATER && f.source);
+            self.set_and_update(gp, t);
+        }
+    }
+
+    // ---------- shape updates and scheduled ticks ----------
+
+    /// Shape updates of the plant blocks (None for other blocks).
+    pub(super) fn plant_update_shape(&mut self, state: u16, p: P, dir: u8, nstate: u16) -> Option<u16> {
+        let n = names();
+        let air = || ids::AIR;
+        Some(match plant(state) {
+            Plant::Crop(_) => {
+                if self.raw_brightness(p) >= 8 && in_tag("supports_crops", self.bs(rel(p, DOWN))) {
+                    state
+                } else {
+                    air()
+                }
+            }
+            Plant::AttachedStem => {
+                let fruit = if kind::block(state) == n.attached_pumpkin_stem { n.pumpkin } else { n.melon };
+                if kind::block(nstate) != fruit && kind::get_dir(state, "facing") == Some(dir) {
+                    let stem = if kind::block(state) == n.attached_pumpkin_stem { n.pumpkin_stem } else { n.melon_stem };
+                    set_int(default_of(stem), "age", 7)
+                } else if in_tag(if kind::block(state) == n.attached_pumpkin_stem { "supports_pumpkin_stem" } else { "supports_melon_stem" }, self.bs(rel(p, DOWN))) {
+                    state
+                } else {
+                    air()
+                }
+            }
+            Plant::SugarCane => {
+                if !self.sugar_cane_survives(p) {
+                    self.schedule_block(p, kind::block(state), 1, 0);
+                }
+                state
+            }
+            Plant::Cactus => {
+                if !self.cactus_survives(p) {
+                    self.schedule_block(p, kind::block(state), 1, 0);
+                }
+                state
+            }
+            Plant::Farmland => {
+                if dir == UP && !self.farmland_survives(p) {
+                    self.schedule_block(p, kind::block(state), 1, 0);
+                }
+                state
+            }
+            Plant::Bamboo => {
+                if !in_tag("supports_bamboo", self.bs(rel(p, DOWN))) {
+                    self.schedule_block(p, kind::block(state), 1, 0);
+                }
+                if dir == UP && kind::block(nstate) == n.bamboo && int(nstate, "age") > int(state, "age") {
+                    set_int(state, "age", (int(state, "age") + 1) % 2)
+                } else {
+                    state
+                }
+            }
+            Plant::BambooSapling => {
+                if !in_tag("supports_bamboo", self.bs(rel(p, DOWN))) {
+                    air()
+                } else if dir == UP && kind::block(nstate) == n.bamboo {
+                    default_of(n.bamboo)
+                } else {
+                    state
+                }
+            }
+            Plant::Head(i) => {
+                let v = &n.vines[i as usize];
+                if dir == opposite(v.dir) {
+                    if !self.vine_survives(i, p) {
+                        self.schedule_block(p, kind::block(state), 1, 0);
+                    } else {
+                        let g = kind::block(self.bs(rel(p, v.dir)));
+                        if g == v.head || g == v.body {
+                            return Some(self.vine_body_for(i, state));
+                        }
+                    }
+                }
+                let nb = kind::block(nstate);
+                if dir != v.dir || (nb != v.head && nb != v.body) {
+                    if v.fluid {
+                        self.schedule_fluid(p, WATER, self.fluid_tick_delay(WATER));
+                    }
+                    state
+                } else {
+                    self.vine_body_for(i, state)
+                }
+            }
+            Plant::Body(i) => {
+                let v = &n.vines[i as usize];
+                if dir == opposite(v.dir) && !self.vine_survives(i, p) {
+                    self.schedule_block(p, kind::block(state), 1, 0);
+                }
+                let nb = kind::block(nstate);
+                if dir == v.dir && nb != v.body && nb != v.head {
+                    return Some(self.vine_head_for(i, state));
+                }
+                if v.fluid {
+                    self.schedule_fluid(p, WATER, self.fluid_tick_delay(WATER));
+                }
+                state
+            }
+            Plant::Vine => {
+                if dir == DOWN {
+                    return Some(state);
+                }
+                let s = self.vine_updated_state(state, p);
+                if ["up", "north", "east", "south", "west"].iter().any(|f| kind::get_bool(s, f)) {
+                    s
+                } else {
+                    air()
+                }
+            }
+            Plant::Cocoa => {
+                if kind::get_dir(state, "facing") == Some(dir) && !in_tag("supports_cocoa", nstate) {
+                    air()
+                } else {
+                    state
+                }
+            }
+            Plant::Leaves => {
+                if kind::get_bool(state, "waterlogged") {
+                    self.schedule_fluid(p, WATER, self.fluid_tick_delay(WATER));
+                }
+                if int(state, "distance") != leaf_distance_at(nstate) + 1 {
+                    self.schedule_block(p, kind::block(state), 1, 0);
+                }
+                state
+            }
+            _ => return None,
+        })
+    }
+
+    /// Scheduled ticks of the plant blocks; true if handled.
+    pub(super) fn plant_tick(&mut self, state: u16, p: P) -> bool {
+        match plant(state) {
+            Plant::SugarCane => {
+                if !self.sugar_cane_survives(p) {
+                    self.destroy_block_world(p, true, UPDATE_LIMIT);
+                }
+            }
+            Plant::Cactus => {
+                if !self.cactus_survives(p) {
+                    self.destroy_block_world(p, true, UPDATE_LIMIT);
+                }
+            }
+            Plant::Bamboo => {
+                if !in_tag("supports_bamboo", self.bs(rel(p, DOWN))) {
+                    self.destroy_block_world(p, true, UPDATE_LIMIT);
+                }
+            }
+            Plant::Head(i) | Plant::Body(i) => {
+                if !self.vine_survives(i, p) {
+                    self.destroy_block_world(p, true, UPDATE_LIMIT);
+                }
+            }
+            Plant::Farmland => {
+                if !self.farmland_survives(p) {
+                    self.turn_to_dirt(p);
+                }
+            }
+            Plant::Leaves => {
+                let s = set_int(state, "distance", self.leaves_distance(p));
+                if s != state {
+                    self.set_and_update(p, s);
+                }
+            }
+            _ => return self.flora_tick(state, p),
+        }
+        true
+    }
+}
+
+/// A crop at an age (`getStateForAge`; a torchflower crop at age 2 is a torchflower).
+fn crop_state_for_age(state: u16, k: CropKind, age: i32) -> u16 {
+    if k == CropKind::Torchflower && age >= 2 {
+        return default_of(names().torchflower);
+    }
+    set_int(default_of(kind::block(state)), "age", age)
+}
+
+/// `LeavesBlock.getDistanceAt`: logs count as 0, leaves as their distance, the rest 7.
+fn leaf_distance_at(s: u16) -> i32 {
+    if in_tag("prevents_nearby_leaf_decay", s) {
+        return 0;
+    }
+    if plant(s) == Plant::Leaves {
+        return int(s, "distance");
+    }
+    7
+}
+
+/// `SpreadingSnowyBlock.canStayAlive` / `NyliumBlock.canBeNylium`: the block above lets
+/// enough light through its bottom face (one layer of snow always does, for grass).
+fn can_stay_alive(state: u16, above: u16, snowy: bool) -> bool {
+    if snowy {
+        if kind::block(above) == names().snow && int(above, "layers") == 1 {
+            return true;
+        }
+        let f = behavior::fluid(above);
+        if f.0 != 0 && f.1 >= 8 {
+            return false;
+        }
+    }
+    light_dampening_into(state, above, UP) < 15
+}
+
+/// `LightEngine.getLightDampeningInto`: 16 when the two faces together close the gap (blocks
+/// that occlude by their shape), else the upper block's own light dampening.
+fn light_dampening_into(from: u16, to: u16, dir: u8) -> i32 {
+    let r = registry();
+    let empty = |s: u16| !r.info(s).has(flag::CAN_OCCLUDE) || !r.info(s).has(flag::SHAPE_OCCLUSION);
+    let simple = r.info(to).dampening as i32;
+    if empty(from) && empty(to) {
+        return simple;
+    }
+    let from_face = !empty(from) && super::fluids::face_full(from, dir);
+    let to_face = !empty(to) && super::fluids::face_full(to, opposite(dir));
+    if from_face || to_face {
+        16
+    } else {
+        simple
+    }
+}
+
+/// Weathering copper blocks (any stage, waxed ones excluded).
+fn is_weathering(s: u16) -> bool {
+    let c = crate::data::items::block_extra(kind::block(s)).class;
+    c.starts_with("WeatheringCopper") || c == "WeatheringLanternBlock" || c == "WeatheringLightningRodBlock"
+}
+
+/// 0 unaffected .. 3 oxidized, by the block name.
+fn copper_age(s: u16) -> u8 {
+    let n = registry().block_of(s).name;
+    if n.starts_with("exposed_") {
+        1
+    } else if n.starts_with("weathered_") {
+        2
+    } else if n.starts_with("oxidized_") {
+        3
+    } else {
+        0
+    }
+}
+
+/// The next stage with the same properties.
+fn copper_next(s: u16) -> Option<u16> {
+    let r = registry();
+    let next = r.block(&copper_next_name(r.block_of(s).name)?)?.default;
+    Some(crate::world::worldgen::feature::state::with_properties_of(next, s))
+}

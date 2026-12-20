@@ -1,0 +1,21 @@
+# Two droppers on an observer clock pass items along into a chest; comparators read the
+# second dropper and the chest. Then the clock stops.
+origin 896 0 0
+area -2 -60 -2 4 -60 2
+set 0 -60 0 dropper[facing=east]{Items:[{Slot:0b,id:"minecraft:cobblestone",count:5}]}
+set 1 -60 0 dropper[facing=east]
+set 2 -60 0 chest[facing=north]
+set 3 -60 0 comparator[facing=west]
+set 4 -60 0 redstone_wire
+set 1 -60 -1 comparator[facing=south]
+set 1 -60 -2 redstone_wire
+set 0 -60 1 repeater[facing=south]
+set 1 -60 1 repeater[facing=south]
+set 0 -60 2 redstone_wire
+set 1 -60 2 redstone_wire
+step 2
+set -2 -60 2 observer[facing=east]
+set -1 -60 2 observer[facing=west]
+step 50
+set -2 -60 2 air
+step 10

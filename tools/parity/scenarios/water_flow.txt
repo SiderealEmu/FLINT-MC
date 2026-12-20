@@ -1,0 +1,14 @@
+# A water source spreads over flat ground: it heads for a hole within reach, flows around
+# walls, a bottom slab and a fence, falls into the hole, then drains when the source goes.
+origin 1088 0 0
+area -7 -61 -7 7 -60 7
+set 3 -61 0 air
+set 0 -60 3 stone
+set 1 -60 3 stone
+set -1 -60 3 oak_slab[type=bottom]
+set -3 -60 -3 oak_fence
+set -2 -60 -5 stone_slab[type=top]
+set 0 -60 0 water
+step 45
+set 0 -60 0 air
+step 45

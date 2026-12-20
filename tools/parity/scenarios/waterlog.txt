@@ -1,0 +1,14 @@
+# Two water sources make a third between them, waterlog a slab between them, wash away a
+# torch, a rail and redstone dust, and freeze into brittle ice beside blue ice.
+origin 1280 0 0
+area -6 -61 -6 6 -60 6
+set 0 -60 -2 torch
+set 1 -60 -2 rail
+set 2 -60 -2 redstone_wire
+set 0 -60 2 oak_slab[type=bottom]
+set 4 -60 4 blue_ice
+set -1 -60 0 water
+set 1 -60 0 water
+set -1 -60 2 water
+set 1 -60 2 water
+step 50

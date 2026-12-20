@@ -1,0 +1,50 @@
+# Rails: plain rails joining, curving and sloping; a T junction switched by a redstone
+# block; powered and activator rails passing power along a line and up a slope (and the
+# slope losing its support); a detector rail with no minecart.
+origin 960 0 0
+area -2 -60 -2 11 -57 5
+set 0 -60 0 rail
+set 1 -60 0 rail
+step 1
+set 0 -60 1 rail
+step 1
+set 2 -60 0 rail
+set 3 -60 0 rail
+set 2 -60 1 rail
+step 1
+set 2 -60 -1 redstone_block
+step 2
+set 2 -60 -1 air
+step 2
+set 4 -60 0 stone
+set 4 -59 0 rail
+step 1
+set 0 -60 3 powered_rail[shape=east_west]
+set 1 -60 3 powered_rail[shape=east_west]
+set 2 -60 3 powered_rail[shape=east_west]
+set 3 -60 3 powered_rail[shape=east_west]
+set 4 -60 3 powered_rail[shape=east_west]
+set 5 -60 3 powered_rail[shape=east_west]
+set 6 -60 3 powered_rail[shape=east_west]
+set 7 -60 3 powered_rail[shape=east_west]
+set 8 -60 3 powered_rail[shape=east_west]
+set 9 -60 3 powered_rail[shape=east_west]
+set 10 -60 3 powered_rail[shape=east_west]
+step 1
+set -1 -60 3 redstone_block
+step 3
+set -1 -60 3 air
+step 3
+set 0 -60 5 activator_rail
+set 1 -60 5 stone
+set 1 -59 5 activator_rail
+set 2 -59 5 stone
+set 2 -58 5 activator_rail
+step 1
+set -1 -60 5 redstone_block
+step 2
+set 1 -60 5 air
+step 3
+set 6 -60 0 detector_rail
+set 7 -60 0 rail
+step 3

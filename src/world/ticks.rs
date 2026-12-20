@@ -106,6 +106,12 @@ impl LevelTicks {
         self.chunks.get(&ChunkPos::of_block(pos[0], pos[2])).is_some_and(|c| c.keys.contains(&(pos, ty)))
     }
 
+    /// Chunks whose first tick is due at `now`: the ones `collect` asks `ticking` about.
+    fn due_chunks(&self, now: u64) -> Vec<ChunkPos> {
+        let due = |cp: &ChunkPos| self.chunks.get(cp).and_then(|c| c.peek()).is_some_and(|h| h.trigger <= now);
+        self.next.iter().filter(|&(cp, &next)| next <= now && due(cp)).map(|(&cp, _)| cp).collect()
+    }
+
     /// Collect the ticks due at `now` in chunks that `ticking` accepts, in vanilla's run order.
     fn collect(&mut self, now: u64, max: usize, ticking: &mut dyn FnMut(ChunkPos) -> bool) -> Vec<Scheduled> {
         let mut heap = BinaryHeap::new();
@@ -212,6 +218,16 @@ impl Ticks {
     /// A collected tick is about to run (it no longer counts for `will_tick_this_tick`).
     pub fn running(&mut self, k: Kind, t: &Scheduled) {
         self.level(k).this_tick.remove(&(t.pos, t.ty));
+    }
+
+    /// Chunks with ticks due at `now`. Work out which of them tick (that reads the world's
+    /// chunk locks) before `collect`, with the ticks lock released: World::insert takes a chunk
+    /// lock and then the ticks lock, so asking the world inside `collect` can deadlock.
+    pub fn due_chunks(&self, k: Kind, now: u64) -> Vec<ChunkPos> {
+        match k {
+            Kind::Block => self.blocks.due_chunks(now),
+            Kind::Fluid => self.fluids.due_chunks(now),
+        }
     }
 
     pub fn collect(&mut self, k: Kind, now: u64, max: usize, ticking: &mut dyn FnMut(ChunkPos) -> bool) -> Vec<Scheduled> {

@@ -1,0 +1,758 @@
+//! Dispensers, droppers and crafters firing, ported from vanilla 26.4.1
+//! (`DispenserBlock.dispenseFrom`, `DispenserBlockEntity`, `DispenseBehavior` with the
+//! data-driven behaviour lists in data/minecraft/dispense_behavior, `DropperBlock`,
+//! `CrafterBlock.dispenseFrom` and `CrafterBlockEntity.serverTick`).
+//!
+//! A dispenser fires a random filled slot: the item's `dispense_behavior` component names a
+//! list of behaviours, tried in order until one succeeds or stops. A dropper always uses
+//! the `dropper` list (into the container in front, else drop the item). A crafter crafts
+//! its grid and puts the result into the container in front, or drops it.
+//!
+//! Behaviours that make or touch entities (projectiles, primed TNT, boats, minecarts,
+//! armor stands, spawn eggs, golems, the wither, and equipping, shearing or brushing mobs)
+//! go through `dispense_entity`, which fails until the simulation has those entities.
+//! Buckets, flint and steel and bone meal come with flowing fluids, fire and crops.
+
+use super::hopper::{Face, Inv};
+use super::update::*;
+use super::*;
+use crate::data::items::slot as eslot;
+use crate::game::fluid;
+use crate::game::kind::{self, Kind};
+use crate::game::machine::Machine;
+use crate::game::transform;
+use crate::nbt::{Compound, Tag};
+use serde_json::Value;
+use std::sync::OnceLock;
+
+/// One entry of a behaviour list (vanilla `DispenseBehaviorTypes`).
+#[derive(Clone, Debug)]
+pub(super) enum Behavior {
+    DropItem,
+    InsertIntoContainer,
+    Equip,
+    EquipSulfurCube,
+    EquipChest,
+    PlaceBlock,
+    FillBucket,
+    EmptyBucket,
+    FillBottle,
+    Ignite,
+    TransformBlock(String),
+    ChargeRespawnAnchor,
+    ConvertToMud,
+    Shear,
+    GrowPlant,
+    BrushArmadillo,
+    /// `shoot_projectile`, with its settings as the data gives them.
+    ShootProjectile(#[allow(dead_code)] Value),
+    SpawnTnt,
+    SpawnMob,
+    PlaceBoat,
+    PlaceMinecart,
+    PlaceArmorStand,
+    SpawnGolemFromCarvedPumpkin,
+    SpawnWitherFromWitherSkeletonSkull,
+    Unknown,
+}
+
+fn parse(v: &Value) -> Behavior {
+    let ty = v.get("type").and_then(|t| t.as_str()).unwrap_or("");
+    match ty.strip_prefix("minecraft:").unwrap_or(ty) {
+        "drop_item" => Behavior::DropItem,
+        "insert_into_container" => Behavior::InsertIntoContainer,
+        "equip" => Behavior::Equip,
+        "equip_sulfur_cube" => Behavior::EquipSulfurCube,
+        "equip_chest" => Behavior::EquipChest,
+        "place_block" => Behavior::PlaceBlock,
+        "fill_bucket" => Behavior::FillBucket,
+        "empty_bucket" => Behavior::EmptyBucket,
+        "fill_bottle" => Behavior::FillBottle,
+        "ignite" => Behavior::Ignite,
+        "transform_block" => Behavior::TransformBlock(v.get("transformer").and_then(|t| t.as_str()).unwrap_or("").to_string()),
+        "charge_respawn_anchor" => Behavior::ChargeRespawnAnchor,
+        "convert_to_mud" => Behavior::ConvertToMud,
+        "shear" => Behavior::Shear,
+        "grow_plant" => Behavior::GrowPlant,
+        "brush_armadillo" => Behavior::BrushArmadillo,
+        "shoot_projectile" => Behavior::ShootProjectile(v.clone()),
+        "spawn_tnt" => Behavior::SpawnTnt,
+        "spawn_mob" => Behavior::SpawnMob,
+        "place_boat" => Behavior::PlaceBoat,
+        "place_minecart" => Behavior::PlaceMinecart,
+        "place_armor_stand" => Behavior::PlaceArmorStand,
+        "spawn_golem_from_carved_pumpkin" => Behavior::SpawnGolemFromCarvedPumpkin,
+        "spawn_wither_from_wither_skeleton_skull" => Behavior::SpawnWitherFromWitherSkeletonSkull,
+        _ => Behavior::Unknown,
+    }
+}
+
+/// A behaviour list by id ("default", "dropper"...), parsed once; empty if unknown.
+pub(super) fn behaviors(id: &str) -> &'static [Behavior] {
+    static ALL: OnceLock<HashMap<String, Vec<Behavior>>> = OnceLock::new();
+    let all = ALL.get_or_init(|| {
+        let mut m = HashMap::new();
+        for path in items::datapack_list("dispense_behavior/") {
+            let Some(Value::Array(list)) = items::datapack_json(path) else { continue };
+            m.insert(path.trim_start_matches("dispense_behavior/").to_string(), list.iter().map(parse).collect());
+        }
+        m
+    });
+    all.get(id.strip_prefix("minecraft:").unwrap_or(id)).map_or(&[], |v| v.as_slice())
+}
+
+/// The list an item uses: its `dispense_behavior` component, else its item's default.
+fn item_behaviors(s: &ItemStack) -> &'static [Behavior] {
+    if let Some(Tag::String(id)) = s.component("dispense_behavior") {
+        return behaviors(id);
+    }
+    static BY_ITEM: OnceLock<HashMap<u16, &'static str>> = OnceLock::new();
+    let by_item = BY_ITEM.get_or_init(|| crate::data::dispense_gen::DISPENSE.iter().filter_map(|&(item, b)| Some((items::item_id(item)?, b))).collect());
+    behaviors(by_item.get(&s.id).copied().unwrap_or("default"))
+}
+
+/// What a behaviour did (vanilla `DispenseResult`).
+enum Res {
+    /// Done: the slot now holds this.
+    Success(ItemStack),
+    /// Not done: try the next behaviour.
+    Failure,
+    /// Not done, and no other behaviour may try (`stoppingFailure`).
+    Stop,
+}
+
+/// The firing block (vanilla `BlockSource`) and the slot it fires from.
+#[derive(Clone, Copy)]
+struct Src {
+    p: P,
+    facing: u8,
+    inv: Inv,
+    slot: usize,
+}
+
+impl Src {
+    fn front(&self) -> P {
+        rel(self.p, self.facing)
+    }
+}
+
+fn center(p: P) -> [f64; 3] {
+    [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5]
+}
+
+/// The face of the block in front that items go in through.
+fn entry_face(facing: u8) -> Face {
+    match opposite(facing) {
+        UP => Face::Up,
+        DOWN => Face::Down,
+        _ => Face::Side,
+    }
+}
+
+fn in_tag(tag: &str, state: u16) -> bool {
+    tags().block(tag).is_some_and(|t| t.contains(registry().block_index(state)))
+}
+
+/// The potion of a potion item (`potion_contents`, either the bare id or `{potion: id}`).
+fn potion_of(s: &ItemStack) -> Option<&str> {
+    match s.component("potion_contents")? {
+        Tag::String(p) => Some(p),
+        Tag::Compound(c) => c.str("potion"),
+        _ => None,
+    }
+}
+
+fn water_bottle() -> ItemStack {
+    let mut s = ItemStack::new(items::item_id("potion").unwrap_or(0), 1);
+    let mut c = Compound::new();
+    c.insert("potion", Tag::String("minecraft:water".into()));
+    s.set_component("potion_contents", Tag::Compound(c));
+    s
+}
+
+fn item(name: &str) -> ItemStack {
+    ItemStack::new(items::item_id(name).unwrap_or(0), 1)
+}
+
+/// Wear an item down with nobody holding it (`hurtAndBreak` with no player): Unbreaking
+/// may skip each point, and a worn-out item is used up.
+fn wear(stack: &mut ItemStack, amount: i32) {
+    if amount <= 0 || !stack.is_damageable() || stack.component("unbreakable").is_some() {
+        return;
+    }
+    let unbreaking = stack.enchantment("unbreaking") as u32;
+    let n = (0..amount).filter(|_| unbreaking == 0 || fastrand::u32(..unbreaking + 1) == 0).count() as u16;
+    if n == 0 {
+        return;
+    }
+    let d = stack.damage() + n;
+    stack.set_damage(d);
+    if d >= stack.max_damage() {
+        stack.shrink(1);
+    }
+}
+
+/// The Bedrock LevelSoundEvent name for a transformer's Java sound.
+fn bedrock_transform_sound(java: &str) -> &'static str {
+    match java {
+        "item.honeycomb.wax_on" => "copper.wax.on",
+        "item.axe.wax_off" => "copper.wax.off",
+        "item.axe.scrape" => "scrape",
+        _ => "",
+    }
+}
+
+impl Sim {
+    /// A dispenser, dropper or crafter fires (vanilla `dispenseFrom`, from its scheduled
+    /// tick).
+    pub(super) fn dispense_from(&mut self, k: Kind, state: u16, p: P) {
+        if k == Kind::Crafter {
+            return self.crafter_fire(state, p);
+        }
+        let Some(inv) = self.hopper_inv(p) else { return };
+        if !matches!(inv.ty, "dispenser" | "dropper") {
+            return;
+        }
+        // `getRandomSlot`: each filled slot replaces the pick with odds 1/n.
+        let mut slot = None;
+        let mut odds = 1u32;
+        for i in 0..9 {
+            if !self.inv_get(&inv, i).is_empty() {
+                if fastrand::u32(..odds) == 0 {
+                    slot = Some(i);
+                }
+                odds += 1;
+            }
+        }
+        let Some(slot) = slot else {
+            self.dispense_sound(p, false);
+            return;
+        };
+        let src = Src { p, facing: kind::get_dir(state, "facing").unwrap_or(NORTH), inv, slot };
+        let stack = self.inv_get(&inv, slot);
+        let list = if k == Kind::Dropper { behaviors("dropper") } else { item_behaviors(&stack) };
+        let out = self.dispense(list, &src, stack);
+        self.inv_put(&inv, slot, out);
+    }
+
+    /// Vanilla `DispenseBehavior.dispense`: the first behaviour that does something wins.
+    fn dispense(&mut self, list: &[Behavior], src: &Src, mut stack: ItemStack) -> ItemStack {
+        for b in list {
+            match self.run_behavior(b, src, &mut stack) {
+                Res::Failure => continue,
+                Res::Stop => {
+                    if !matches!(b, Behavior::InsertIntoContainer) {
+                        self.dispense_smoke(src.p, src.facing);
+                        self.dispense_sound(src.p, false);
+                    }
+                    return stack;
+                }
+                Res::Success(rest) => {
+                    match b {
+                        Behavior::InsertIntoContainer => {}
+                        Behavior::FillBottle => {
+                            self.dispense_smoke(src.p, src.facing);
+                            let (dx, dy, dz) = place::DIRS[src.facing as usize];
+                            let c = center(src.p);
+                            self.sound_at([c[0] + 0.5 * dx as f64, c[1] + 0.5 * dy as f64, c[2] + 0.5 * dz as f64], "item.bottle.fill", "bottle.fill", 1.0, 1.0);
+                        }
+                        _ => {
+                            self.dispense_smoke(src.p, src.facing);
+                            self.dispense_sound(src.p, true);
+                        }
+                    }
+                    return rest;
+                }
+            }
+        }
+        self.dispense_sound(src.p, false);
+        self.dispense_smoke(src.p, src.facing);
+        stack
+    }
+
+    fn run_behavior(&mut self, b: &Behavior, src: &Src, stack: &mut ItemStack) -> Res {
+        match b {
+            Behavior::DropItem => {
+                let one = stack.split(1);
+                self.spawn_item_from(src.p, src.facing, one);
+                Res::Success(stack.clone())
+            }
+            Behavior::InsertIntoContainer => {
+                let Some(into) = self.hopper_inv(src.front()) else { return Res::Failure };
+                let rest = self.inv_add(Some(&src.inv), &into, stack.with_count(1), Some(entry_face(src.facing)));
+                if rest.is_empty() {
+                    let mut left = stack.clone();
+                    left.shrink(1);
+                    Res::Success(left)
+                } else {
+                    Res::Stop
+                }
+            }
+            Behavior::Equip => match self.equip_player(src, stack) {
+                Res::Failure => self.dispense_entity(b, src, stack),
+                r => r,
+            },
+            Behavior::PlaceBlock => self.dispense_place_block(src, stack),
+            Behavior::FillBottle => {
+                let f = src.front();
+                let st = self.bs(f);
+                if in_tag("beehives", st) && kind::get_int(st, "honey_level") >= 5 {
+                    self.empty_hive(f, st);
+                    return self.consume_with_remainder(src, stack, item("honey_bottle"));
+                }
+                if fluid::of(st).kind == crate::data::behavior::WATER {
+                    return self.consume_with_remainder(src, stack, water_bottle());
+                }
+                Res::Failure
+            }
+            Behavior::ChargeRespawnAnchor => {
+                let f = src.front();
+                let st = self.bs(f);
+                if registry().block_of(st).name != "respawn_anchor" {
+                    return Res::Failure;
+                }
+                let charges = kind::get_int(st, "charges");
+                if charges == 4 {
+                    return Res::Stop;
+                }
+                // `RespawnAnchorBlock.charge`.
+                self.set_block_flags(f, kind::set_int(st, "charges", charges + 1), fl::ALL);
+                self.sound_at(center(f), "block.respawn_anchor.charge", "respawn_anchor.charge", 1.0, 1.0);
+                stack.shrink(1);
+                Res::Success(stack.clone())
+            }
+            Behavior::ConvertToMud => {
+                if !matches!(potion_of(stack), Some("minecraft:water" | "water")) {
+                    return Res::Failure;
+                }
+                let f = src.front();
+                if !in_tag("convertible_to_mud", self.bs(f)) {
+                    return Res::Failure;
+                }
+                self.sound_at(center(src.p), "item.bottle.empty", "bottle.empty", 1.0, 1.0);
+                if let Some(mud) = registry().block("mud") {
+                    self.set_block_flags(f, mud.default, fl::ALL);
+                }
+                self.consume_with_remainder(src, stack, item("glass_bottle"))
+            }
+            Behavior::TransformBlock(id) => {
+                if self.transform_block(id, src.front(), opposite(src.facing), stack) {
+                    Res::Success(stack.clone())
+                } else {
+                    Res::Failure
+                }
+            }
+            Behavior::Shear => {
+                let f = src.front();
+                let st = self.bs(f);
+                if in_tag("beehives", st) && kind::get_int(st, "honey_level") >= 5 {
+                    // `ShearDispenseBehavior.tryShearBeehive`.
+                    self.sound_at(center(f), "block.beehive.shear", "block.beehive.shear", 1.0, 1.0);
+                    let be = self.world.block_entity(f[0], f[1], f[2]);
+                    let ctx = loot::Ctx { tool: Some(stack), block_state: Some(st), origin: Some(center(f)), block_entity: be.as_ref(), ..Default::default() };
+                    for drop in loot::roll("harvest/beehive", &ctx) {
+                        self.pop_resource(f[0], f[1], f[2], drop);
+                    }
+                    self.empty_hive(f, st);
+                    wear(stack, 1);
+                    return Res::Success(stack.clone());
+                }
+                match self.dispense_entity(b, src, stack) {
+                    Res::Success(_) => {
+                        wear(stack, 1);
+                        Res::Success(stack.clone())
+                    }
+                    r => r,
+                }
+            }
+            // With flowing fluids, fire and crops.
+            Behavior::FillBucket => {
+                // `FillBucketDispenseBehavior`.
+                let f = src.front();
+                let st = self.bs(f);
+                if !crate::data::behavior::bucket_pickup(kind::block(st)) {
+                    return Res::Failure;
+                }
+                let Some((filled, java, bedrock)) = self.pickup_block(f, st) else { return Res::Failure };
+                self.sound_at(center(f), java, bedrock, 1.0, 1.0);
+                self.consume_with_remainder(src, stack, item(filled))
+            }
+            Behavior::EmptyBucket => {
+                // `EmptyBucketDispenseBehavior`.
+                let Some(content) = super::buckets::bucket_content(stack.info().name).filter(|&c| c != 0) else { return Res::Failure };
+                if !self.empty_contents(None, content, src.front(), None) {
+                    return Res::Failure;
+                }
+                self.consume_with_remainder(src, stack, item("bucket"))
+            }
+            Behavior::GrowPlant => {
+                // `GrowPlantDispenseBehavior`: bone meal on the block in front.
+                let f = src.front();
+                if !self.grow_crop(f) && !self.grow_water_plant(f, None) {
+                    return Res::Failure;
+                }
+                self.bonemeal_particles(f);
+                stack.shrink(1);
+                Res::Success(stack.clone())
+            }
+            Behavior::Ignite => Res::Failure,
+            Behavior::Unknown => Res::Failure,
+            _ => self.dispense_entity(b, src, stack),
+        }
+    }
+
+    /// Behaviours that make or touch entities. Spawn eggs hatch their mob; projectiles,
+    /// primed TNT, vehicles and armor stands don't exist yet, so those fail and the next
+    /// behaviour runs.
+    fn dispense_entity(&mut self, b: &Behavior, src: &Src, stack: &mut ItemStack) -> Res {
+        match b {
+            Behavior::SpawnMob => self.dispense_spawn_egg(src, stack),
+            _ => Res::Failure,
+        }
+    }
+
+    /// `SpawnMobDispenseBehavior`: the egg's mob appears in front of the dispenser
+    /// (`EntityType.spawn` with the Y offset unless facing up).
+    fn dispense_spawn_egg(&mut self, src: &Src, stack: &mut ItemStack) -> Res {
+        let typed = stack.component("entity_data").and_then(|t| t.as_compound()).and_then(|c| c.str("id")).map(|s| s.to_string());
+        let name = typed.unwrap_or_else(|| stack.info().name.strip_suffix("_spawn_egg").unwrap_or("").to_string());
+        let Some(ty) = crate::game::mob::types::by_name(&name) else { return Res::Failure };
+        let pos = rel(src.p, src.facing);
+        let mut y = pos[1] as f64;
+        if src.facing != UP {
+            // `getYOffset`: the mob's box dropped from the top of the block onto what is in it.
+            let t = crate::game::mob::types::get(ty);
+            let at = [pos[0] as f64 + 0.5, pos[1] as f64 + 1.0, pos[2] as f64 + 0.5];
+            let bb = physics::Aabb::at(at, t.width as f64, t.height as f64);
+            let fall = physics::move_box(&self.world, &bb, [0.0, -1.0, 0.0]);
+            y = pos[1] as f64 + 1.0 + fall.delta[1];
+        }
+        self.spawn_mob(ty, [pos[0] as f64 + 0.5, y, pos[2] as f64 + 0.5], crate::game::mob::SpawnReason::Dispenser, Some(fastrand::f32() * 360.0));
+        stack.shrink(1);
+        Res::Success(stack.clone())
+    }
+
+    /// `DispenseBehavior.consumeWithRemainder`: use one item; the remainder takes its place
+    /// when it was the last one, else goes into the dispenser or out of it.
+    fn consume_with_remainder(&mut self, src: &Src, stack: &mut ItemStack, remainder: ItemStack) -> Res {
+        stack.shrink(1);
+        if stack.is_empty() {
+            return Res::Success(remainder);
+        }
+        // The smaller stack is already in its slot (vanilla shrinks it in place).
+        self.set_item_quiet(src.p, src.slot, stack.clone());
+        let rest = self.dispenser_insert(src, remainder);
+        if !rest.is_empty() {
+            self.spawn_item_from(src.p, src.facing, rest);
+            self.dispense_sound(src.p, true);
+            self.dispense_smoke(src.p, src.facing);
+        }
+        Res::Success(stack.clone())
+    }
+
+    /// `DispenserBlockEntity.insertItem`: fill matching stacks and empty slots in order.
+    fn dispenser_insert(&mut self, src: &Src, mut stack: ItemStack) -> ItemStack {
+        for i in 0..9 {
+            let target = self.inv_get(&src.inv, i);
+            if target.is_empty() || target.stacks_with(&stack) {
+                let max = stack.max_stack().min(99);
+                let n = stack.count.min(max.saturating_sub(target.count));
+                if n > 0 {
+                    if target.is_empty() {
+                        let part = stack.split(n);
+                        self.inv_put(&src.inv, i, part);
+                    } else {
+                        stack.shrink(n);
+                        self.set_item_quiet(src.p, i, target.with_count(target.count + n));
+                    }
+                }
+                if stack.is_empty() {
+                    break;
+                }
+            }
+        }
+        stack
+    }
+
+    /// Change a slot of a live container without telling comparators (vanilla changes the
+    /// stack in place).
+    fn set_item_quiet(&mut self, p: P, slot: usize, s: ItemStack) {
+        if let Some(c) = self.containers.get_mut(&p) {
+            if let Some(x) = c.items.get_mut(slot) {
+                *x = s;
+                c.version = c.version.wrapping_add(1);
+            }
+        }
+    }
+
+    /// `DropItemDispenseBehavior.spawnItem` with accuracy 6: an item flying out of the face.
+    fn spawn_item_from(&mut self, p: P, dir: u8, stack: ItemStack) {
+        let (dx, dy, dz) = place::DIRS[dir as usize];
+        let c = center(p);
+        let mut pos = [c[0] + 0.7 * dx as f64, c[1] + 0.7 * dy as f64, c[2] + 0.7 * dz as f64];
+        pos[1] -= if dy != 0 { 0.125 } else { 0.15625 };
+        let pow = fastrand::f64() * 0.1 + 0.2;
+        let dev = 0.0172275 * 6.0;
+        let tri = |mode: f64| mode + dev * (fastrand::f64() - fastrand::f64());
+        let vel = [tri(dx as f64 * pow), tri(0.2), tri(dz as f64 * pow)];
+        self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: 0 });
+    }
+
+    /// Level events 1000 (click) and 1001 (failed click).
+    fn dispense_sound(&self, p: P, ok: bool) {
+        let (java, data) = if ok { (1000, 1000) } else { (1001, 1200) };
+        self.broadcast_near(center(p), 64.0, Event::LevelEvent { x: p[0], y: p[1], z: p[2], java, bedrock: java, data });
+    }
+
+    /// Level event 2000: smoke out of the face. Bedrock places it itself (as Geyser does).
+    fn dispense_smoke(&self, p: P, dir: u8) {
+        let c = center(p);
+        self.broadcast_near(c, 64.0, Event::LevelEvent { x: p[0], y: p[1], z: p[2], java: 2000, bedrock: 0, data: dir as i32 });
+        let (data, off) = match dir {
+            DOWN => (4, [0.0, -0.9, 0.0]),
+            UP => (4, [0.0, 0.5, 0.0]),
+            NORTH => (1, [0.0, -0.2, -0.7]),
+            SOUTH => (7, [0.0, -0.2, 0.7]),
+            WEST => (3, [-0.7, -0.2, 0.0]),
+            _ => (5, [0.7, -0.2, 0.0]),
+        };
+        let pos = [(c[0] + off[0]) as f32, (c[1] + off[1]) as f32, (c[2] + off[2]) as f32];
+        self.broadcast_near(c, 64.0, Event::BedrockLevelEvent { pos, id: 2000, data });
+    }
+
+    /// A sound at a point for both editions (Bedrock: a LevelSoundEvent name).
+    pub(super) fn sound_at(&self, at: [f64; 3], java: &'static str, bedrock: &'static str, volume: f32, pitch: f32) {
+        let range = 16.0 * volume.max(1.0) as f64;
+        if !java.is_empty() {
+            self.broadcast_near(at, range, Event::Sound { java, bedrock: "", pos: at, volume, pitch });
+        }
+        if !bedrock.is_empty() {
+            self.broadcast_near(at, range, Event::LevelSound { pos: at, name: bedrock, extra: -1, state: 0, entity: "" });
+        }
+    }
+
+    /// `EquipDispenseBehavior` for players: armor, heads, carved pumpkins, elytra and
+    /// shields go onto the first player in the block in front with that slot free.
+    fn equip_player(&mut self, src: &Src, stack: &mut ItemStack) -> Res {
+        let slot = match stack.info().equip_slot {
+            eslot::HEAD => inventory::HEAD,
+            eslot::CHEST => inventory::CHEST,
+            eslot::LEGS => inventory::LEGS,
+            eslot::FEET => inventory::FEET,
+            eslot::OFFHAND => inventory::OFFHAND,
+            _ => return Res::Failure,
+        };
+        let f = src.front();
+        let bb = Aabb { min: [f[0] as f64, f[1] as f64, f[2] as f64], max: [f[0] as f64 + 1.0, f[1] as f64 + 1.0, f[2] as f64 + 1.0] };
+        let target = self
+            .players
+            .values()
+            .filter(|p| !p.dead && p.gamemode != 3 && p.inv.slots[slot].is_empty())
+            .filter(|p| Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT).intersects(&bb))
+            .map(|p| p.snap.id)
+            .min();
+        let Some(id) = target else { return Res::Failure };
+        let one = stack.split(1);
+        if let Some(p) = self.players.get_mut(&id) {
+            p.inv.set(slot, one);
+        }
+        Res::Success(stack.clone())
+    }
+
+    /// `PlaceBlockDispenseBehavior` (shulker boxes): placed in front, facing away from the
+    /// dispenser, or up when there is a block below.
+    fn dispense_place_block(&mut self, src: &Src, stack: &mut ItemStack) -> Res {
+        let info = stack.info();
+        if info.block == items::NONE {
+            return Res::Failure;
+        }
+        let f = src.front();
+        if !(MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&f[1]) {
+            return Res::Failure;
+        }
+        let r = registry();
+        let face = if r.info(self.bs(rel(f, DOWN))).has(flag::AIR) { src.facing } else { UP };
+        if !r.info(self.bs(f)).has(flag::REPLACEABLE) {
+            return Res::Failure;
+        }
+        let mut s = info.block;
+        if r.block_of(s).props.iter().any(|p| p.name == "facing") {
+            s = r.with_prop(s, "facing", place::DIR_NAMES[face as usize]);
+        }
+        // `isUnobstructed`: no player inside the block's shape.
+        for b in &r.shapes[r.info(s).shape as usize] {
+            let bb = Aabb {
+                min: [f[0] as f64 + b[0] as f64, f[1] as f64 + b[1] as f64, f[2] as f64 + b[2] as f64],
+                max: [f[0] as f64 + b[3] as f64, f[1] as f64 + b[4] as f64, f[2] as f64 + b[5] as f64],
+            };
+            if self.players.values().any(|p| !p.dead && p.gamemode != 3 && Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT).intersects(&bb)) {
+                return Res::Failure;
+            }
+        }
+        self.set_block_flags(f, s, fl::ALL_IMMEDIATE);
+        self.apply_item_to_block(f[0], f[1], f[2], stack);
+        stack.shrink(1);
+        Res::Success(stack.clone())
+    }
+
+    /// `BeehiveBlock.releaseBeesAndResetHoneyLevel`: the honey is gone. (Bees stay inside
+    /// until bees are simulated.)
+    fn empty_hive(&mut self, p: P, state: u16) {
+        self.set_block_flags(p, kind::set_int(state, "honey_level", 0), fl::ALL);
+    }
+
+    /// Vanilla `BlockTransformer.transformBlock` with no player: the first entry that
+    /// changes the block at `p` (clicked on `face`) wins; true when one did.
+    pub(super) fn transform_block(&mut self, id: &str, p: P, face: u8, stack: &mut ItemStack) -> bool {
+        let world = self.world.clone();
+        let get = |q: P| world.get_block(q[0], q[1], q[2]);
+        for t in transform::transformer(id) {
+            if !t.allows_face(face) {
+                continue;
+            }
+            let Some(new) = t.new_state(&get, p) else { continue };
+            let updated = if t.update_from_neighbors { self.update_from_neighbour_shapes(new, p) } else { new };
+            let old = self.bs(p);
+            if let Some(table) = &t.loot {
+                let be = self.world.block_entity(p[0], p[1], p[2]);
+                let ctx = loot::Ctx { tool: Some(stack), block_state: Some(old), origin: Some(center(p)), block_entity: be.as_ref(), ..Default::default() };
+                for drop in loot::roll(table, &ctx) {
+                    self.pop_resource(p[0], p[1], p[2], drop);
+                }
+            }
+            if stack.max_stack() > 1 {
+                if t.consume_on_use {
+                    stack.shrink(1);
+                }
+            } else {
+                wear(stack, t.item_damage);
+            }
+            self.set_block_flags(p, updated, fl::ALL_IMMEDIATE);
+            if let Some(s) = t.sound.as_deref() {
+                self.sound_at(center(p), s, bedrock_transform_sound(s), 1.0, 1.0);
+            }
+            if let Some((java, bedrock)) = t.particle.level_events() {
+                self.broadcast_near(center(p), 64.0, Event::LevelEvent { x: p[0], y: p[1], z: p[2], java, bedrock, data: 0 });
+            }
+            return true;
+        }
+        false
+    }
+
+    // ---------- crafter ----------
+
+    /// `CrafterBlock.dispenseFrom`: craft the grid, put the result (and what the recipe
+    /// leaves behind) in front, and use up one of each ingredient.
+    fn crafter_fire(&mut self, state: u16, p: P) {
+        let Some(inv) = self.hopper_inv(p) else { return };
+        if inv.ty != "crafter" {
+            return;
+        }
+        let grid: Vec<ItemStack> = (0..9).map(|i| self.inv_get(&inv, i)).collect();
+        let Some((ri, result)) = recipe::recipes().craft(&grid, 3) else {
+            self.broadcast_near(center(p), 64.0, Event::LevelEvent { x: p[0], y: p[1], z: p[2], java: 1050, bedrock: 0, data: 0 });
+            self.sound_at(center(p), "", "crafter.fail", 1.0, 1.0);
+            return;
+        };
+        if let Some(c) = self.containers.get_mut(&p) {
+            if let Some(Machine::Crafter(m)) = &mut c.machine {
+                m.ticks = 6;
+                c.machine_dirty = true;
+            }
+        }
+        self.set_block_flags(p, kind::set_bool(state, "crafting", true), fl::CLIENTS);
+        let front = crafter_front(state);
+        self.crafter_eject(p, front, &inv, result);
+        for rest in recipe::recipes().remaining(ri, &grid) {
+            if !rest.is_empty() {
+                self.crafter_eject(p, front, &inv, rest);
+            }
+        }
+        for i in 0..9 {
+            let mut s = self.inv_get(&inv, i);
+            if !s.is_empty() {
+                s.shrink(1);
+                self.set_item_quiet(p, i, s);
+            }
+        }
+        if let Some(c) = self.containers.get_mut(&p) {
+            c.version = c.version.wrapping_add(1);
+        }
+        self.contents_changed(p);
+    }
+
+    /// `CrafterBlock.dispenseItem`.
+    fn crafter_eject(&mut self, p: P, dir: u8, me: &Inv, results: ItemStack) {
+        let mut left = results;
+        if let Some(into) = self.hopper_inv(rel(p, dir)) {
+            let face = Some(entry_face(dir));
+            if into.ty == "crafter" || left.count > left.max_stack().min(99) {
+                while !left.is_empty() {
+                    if !self.inv_add(Some(me), &into, left.with_count(1), face).is_empty() {
+                        break;
+                    }
+                    left.shrink(1);
+                }
+            } else {
+                while !left.is_empty() {
+                    let before = left.count;
+                    left = self.inv_add(Some(me), &into, left, face);
+                    if left.count == before {
+                        break;
+                    }
+                }
+            }
+        }
+        if !left.is_empty() {
+            self.spawn_item_from(p, dir, left);
+            self.broadcast_near(center(p), 64.0, Event::LevelEvent { x: p[0], y: p[1], z: p[2], java: 1049, bedrock: 0, data: 0 });
+            self.sound_at(center(p), "", "crafter.craft", 1.0, 1.0);
+            self.broadcast_near(center(p), 64.0, Event::LevelEvent { x: p[0], y: p[1], z: p[2], java: 2010, bedrock: 0, data: dir as i32 });
+        }
+    }
+
+    /// `CrafterBlockEntity.serverTick`: the crafting look ends after 6 ticks.
+    pub(super) fn tick_crafter(&mut self, p: P) {
+        let Some(c) = self.containers.get_mut(&p) else { return };
+        let Some(Machine::Crafter(m)) = &mut c.machine else { return };
+        let left = m.ticks - 1;
+        if left < 0 {
+            return;
+        }
+        m.ticks = left;
+        c.machine_dirty = true;
+        if left == 0 {
+            let state = self.bs(p);
+            if kind::of(state) == Kind::Crafter {
+                self.set_block_flags(p, kind::set_bool(state, "crafting", false), fl::ALL);
+            }
+        }
+    }
+}
+
+/// The way a crafter faces (the first half of its `orientation`, e.g. "north_up").
+fn crafter_front(state: u16) -> u8 {
+    let o = kind::value(state, "orientation").unwrap_or("north_up");
+    let front = o.split('_').next().unwrap_or("north");
+    place::DIR_NAMES.iter().position(|n| *n == front).unwrap_or(NORTH as usize) as u8
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn behaviour_lists_come_from_the_data() {
+        assert!(matches!(behaviors("dropper"), [Behavior::InsertIntoContainer, Behavior::DropItem]));
+        assert!(matches!(behaviors("default"), [Behavior::EquipSulfurCube, Behavior::DropItem]));
+        assert!(matches!(behaviors("honeycomb"), [Behavior::TransformBlock(t), Behavior::DropItem] if t == "minecraft:honeycomb"));
+        let st = |n: &str| ItemStack::new(items::item_id(n).unwrap(), 1);
+        assert!(matches!(item_behaviors(&st("stone")), [Behavior::EquipSulfurCube, Behavior::DropItem]));
+        assert!(matches!(item_behaviors(&st("diamond_helmet")), [Behavior::Equip, Behavior::DropItem]));
+        assert!(matches!(item_behaviors(&st("red_shulker_box")), [Behavior::PlaceBlock]));
+        assert!(matches!(item_behaviors(&st("arrow")), [Behavior::ShootProjectile(_)]));
+        assert!(matches!(item_behaviors(&st("water_bucket")), [Behavior::EmptyBucket, Behavior::DropItem]));
+        assert_eq!(crate::data::dispense_gen::DISPENSE.len(), 254);
+        assert!(crate::data::dispense_gen::DISPENSE.iter().all(|(i, b)| items::item_id(i).is_some() && !behaviors(b).is_empty()));
+    }
+}

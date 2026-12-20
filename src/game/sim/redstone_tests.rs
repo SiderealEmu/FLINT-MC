@@ -4,7 +4,7 @@ use super::update::*;
 use super::*;
 use crate::game::kind;
 
-struct TestSim {
+pub(super) struct TestSim {
     sim: Sim,
     dir: std::path::PathBuf,
 }
@@ -28,12 +28,14 @@ impl std::ops::DerefMut for TestSim {
     }
 }
 
-fn sim(name: &str) -> TestSim {
+pub(super) fn sim(name: &str) -> TestSim {
     let dir = std::env::temp_dir().join(format!("flint-redstone-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let world = World::open(&dir, 1, 256).unwrap();
     let mut sim = Sim::new(world, Arc::new(AtomicUsize::new(0)), Settings::default());
     sim.eng.tick_all = true;
+    // Random ticks only where a test asks for them.
+    sim.rules.set("random_tick_speed", 0);
     for cx in -2..=2 {
         for cz in -2..=2 {
             sim.world.get_block(cx * 16, 0, cz * 16);
@@ -42,7 +44,7 @@ fn sim(name: &str) -> TestSim {
     TestSim { sim, dir }
 }
 
-fn st(name: &str, props: &[(&str, &str)]) -> u16 {
+pub(super) fn st(name: &str, props: &[(&str, &str)]) -> u16 {
     registry().state(name, |k| props.iter().find(|(a, _)| *a == k).map(|(_, v)| *v)).unwrap_or_else(|| panic!("no state {name} {props:?}"))
 }
 
@@ -54,19 +56,31 @@ impl Sim {
         self.diode_placed(p);
     }
 
-    fn run(&mut self, n: u32) {
+    pub(super) fn run(&mut self, n: u32) {
         for _ in 0..n {
             self.tick_level();
             self.tick_pistons();
         }
     }
 
-    fn prop(&self, p: P, k: &str) -> &'static str {
+    pub(super) fn prop(&self, p: P, k: &str) -> &'static str {
         registry().prop(self.bs(p), k).unwrap_or("-")
     }
 
     fn lit(&self, p: P) -> bool {
         self.prop(p, "lit") == "true"
+    }
+
+    /// Every block entity ticks (the test world has no players for them to be near).
+    fn tick_block_entities(&mut self) {
+        for (_, list) in self.world.tickers() {
+            for p in list {
+                if self.ticking.insert(p) {
+                    self.tickers.push(p);
+                }
+            }
+        }
+        self.tick_machines();
     }
 }
 
@@ -427,7 +441,307 @@ fn scheduled_ticks_survive_a_reload() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+pub(super) fn stack(name: &str, n: u8) -> item::ItemStack {
+    item::ItemStack::new(crate::data::items::item_id(name).unwrap_or_else(|| panic!("no item {name}")), n)
+}
+
+impl Sim {
+    /// Put a container block down holding these items in its first slots.
+    pub(super) fn put_container(&mut self, p: P, state: u16, ty: &str, size: usize, items: &[item::ItemStack]) {
+        self.put(p, state);
+        let mut all = vec![item::ItemStack::default(); size];
+        for (slot, s) in all.iter_mut().zip(items) {
+            *slot = s.clone();
+        }
+        let mut be = crate::nbt::Compound::new();
+        be.insert("Items", super::super::container::write_items(&all));
+        self.world.set_block_entity(p[0], p[1], p[2], ty, be);
+    }
+
+    /// A container's items, live or saved.
+    fn items_at(&self, p: P) -> Vec<item::ItemStack> {
+        if let Some(c) = self.containers.get(&p) {
+            return c.items.clone();
+        }
+        let be = self.world.block_entity(p[0], p[1], p[2]).unwrap_or_default();
+        super::super::container::read_items(be.list("Items"), 27)
+    }
+
+    pub(super) fn count_of(&self, p: P, name: &str) -> u32 {
+        let id = crate::data::items::item_id(name).unwrap();
+        self.items_at(p).iter().filter(|s| s.id == id && !s.is_empty()).map(|s| s.count as u32).sum()
+    }
+
+    /// Power a block from the side for a moment: it fires once.
+    pub(super) fn pulse(&mut self, at: P) {
+        self.put(at, st("redstone_block", &[]));
+        self.run(5);
+        self.put(at, ids::AIR);
+        self.run(1);
+    }
+}
+
+#[test]
+fn dropper_passes_items_into_a_chest() {
+    let mut s = sim("dropper");
+    s.put_container([0, -60, 0], st("dropper", &[("facing", "east")]), "dropper", 9, &[stack("cobblestone", 3)]);
+    s.put_container([1, -60, 0], st("chest", &[("facing", "north")]), "chest", 27, &[]);
+    s.pulse([0, -60, 1]);
+    assert_eq!((s.count_of([0, -60, 0], "cobblestone"), s.count_of([1, -60, 0], "cobblestone")), (2, 1));
+    s.pulse([0, -60, 1]);
+    assert_eq!((s.count_of([0, -60, 0], "cobblestone"), s.count_of([1, -60, 0], "cobblestone")), (1, 2));
+    // Nothing in front: the item flies out instead.
+    s.put([1, -60, 0], ids::AIR);
+    let before = s.entities.len();
+    s.pulse([0, -60, 1]);
+    assert_eq!(s.count_of([0, -60, 0], "cobblestone"), 0);
+    assert_eq!(s.entities.len(), before + 1);
+}
+
+#[test]
+fn dispenser_drops_one_item_per_pulse() {
+    let mut s = sim("dispenser");
+    s.put_container([0, -60, 0], st("dispenser", &[("facing", "up")]), "dispenser", 9, &[stack("dirt", 2)]);
+    s.pulse([1, -60, 0]);
+    assert_eq!(s.count_of([0, -60, 0], "dirt"), 1);
+    assert_eq!(s.entities.len(), 1);
+    let e = s.entities.values().next().unwrap();
+    assert!((e.pos[1] - (-60.0 + 0.5 + 0.7 - 0.125)).abs() < 1e-9 && e.vel[1] > 0.0);
+    // Power reaching the block above counts too (quasi-connectivity), once something
+    // next to the dispenser changes.
+    s.put([0, -59, 1], st("redstone_block", &[]));
+    s.run(5);
+    assert_eq!(s.count_of([0, -60, 0], "dirt"), 1);
+    s.put([-1, -60, 0], ids::STONE);
+    s.run(5);
+    assert_eq!(s.count_of([0, -60, 0], "dirt"), 0);
+}
+
+#[test]
+fn dispenser_fills_bottles_and_waxes_copper() {
+    let mut s = sim("dispbottle");
+    s.put_container([0, -60, 0], st("dispenser", &[("facing", "east")]), "dispenser", 9, &[stack("glass_bottle", 2), stack("honeycomb", 1)]);
+    s.put([1, -60, 0], st("water", &[]));
+    // Slots are picked at random: fire until both kinds were used where they apply.
+    for _ in 0..20 {
+        if s.count_of([0, -60, 0], "glass_bottle") == 1 {
+            break;
+        }
+        s.pulse([0, -60, 1]);
+    }
+    assert_eq!(s.count_of([0, -60, 0], "glass_bottle"), 1);
+    assert_eq!(s.count_of([0, -60, 0], "potion"), 1, "the water bottle goes back into the dispenser");
+    let mut s = sim("dispwax");
+    s.put_container([0, -60, 0], st("dispenser", &[("facing", "east")]), "dispenser", 9, &[stack("honeycomb", 2)]);
+    s.put([1, -60, 0], st("cut_copper_stairs", &[("facing", "south"), ("half", "top")]));
+    s.pulse([0, -60, 1]);
+    assert_eq!(registry().block_of(s.bs([1, -60, 0])).name, "waxed_cut_copper_stairs");
+    assert_eq!((s.prop([1, -60, 0], "facing"), s.prop([1, -60, 0], "half")), ("south", "top"));
+    assert_eq!(s.count_of([0, -60, 0], "honeycomb"), 1);
+    // Already waxed: the honeycomb is dropped instead.
+    s.pulse([0, -60, 1]);
+    assert_eq!(s.count_of([0, -60, 0], "honeycomb"), 0);
+    assert_eq!(s.entities.len(), 1);
+}
+
+#[test]
+fn dispenser_places_shulker_boxes_and_charges_anchors() {
+    let mut s = sim("dispshulker");
+    let mut boxed = stack("red_shulker_box", 1);
+    let inner = [stack("diamond", 5)];
+    boxed.set_component("container", super::super::container::items_to_component(&inner).unwrap());
+    s.put_container([0, -60, 0], st("dispenser", &[("facing", "east")]), "dispenser", 9, &[boxed]);
+    s.pulse([0, -60, 1]);
+    assert_eq!(registry().block_of(s.bs([1, -60, 0])).name, "red_shulker_box");
+    // Grass below the spot: the box faces up.
+    assert_eq!(s.prop([1, -60, 0], "facing"), "up");
+    assert_eq!(s.count_of([1, -60, 0], "diamond"), 5);
+    assert!(s.items_at([0, -60, 0]).iter().all(|i| i.is_empty()));
+    let mut s = sim("dispanchor");
+    s.put_container([0, -60, 0], st("dispenser", &[("facing", "east")]), "dispenser", 9, &[stack("glowstone", 6)]);
+    s.put([1, -60, 0], st("respawn_anchor", &[]));
+    for _ in 0..5 {
+        s.pulse([0, -60, 1]);
+    }
+    // Four charges fill it; the fifth pulse does nothing (the glowstone stays).
+    assert_eq!(s.prop([1, -60, 0], "charges"), "4");
+    assert_eq!(s.count_of([0, -60, 0], "glowstone"), 2);
+}
+
+#[test]
+fn crafter_crafts_into_the_chest_in_front() {
+    let mut s = sim("crafter");
+    s.put_container([0, -60, 0], st("crafter", &[("orientation", "east_up")]), "crafter", 9, &[stack("oak_log", 2)]);
+    s.put_container([1, -60, 0], st("chest", &[("facing", "north")]), "chest", 27, &[]);
+    s.put([0, -60, 1], st("redstone_block", &[]));
+    s.run(5);
+    assert_eq!(s.count_of([1, -60, 0], "oak_planks"), 4);
+    assert_eq!(s.count_of([0, -60, 0], "oak_log"), 1);
+    assert_eq!(s.prop([0, -60, 0], "crafting"), "true");
+    for _ in 0..6 {
+        s.tick_crafter([0, -60, 0]);
+    }
+    assert_eq!(s.prop([0, -60, 0], "crafting"), "false");
+    // Unpowered and powered again: no chest now, so the planks fly out.
+    s.put([0, -60, 1], ids::AIR);
+    s.put([1, -60, 0], ids::AIR);
+    s.run(1);
+    s.put([0, -60, 1], st("redstone_block", &[]));
+    s.run(5);
+    assert_eq!(s.count_of([0, -60, 0], "oak_log"), 0);
+    assert_eq!(s.entities.len(), 1);
+    // An empty grid makes nothing.
+    s.put([0, -60, 1], ids::AIR);
+    s.run(1);
+    s.put([0, -60, 1], st("redstone_block", &[]));
+    s.run(5);
+    assert_eq!(s.entities.len(), 1);
+}
+
 /// `minecraft:name[k=v,...]` with properties sorted by name, like the vanilla driver prints.
+#[test]
+fn rails_join_curve_and_slope() {
+    let mut s = sim("rails");
+    let rail = |sh: &str| st("rail", &[("shape", sh)]);
+    s.put([0, -60, 0], rail("north_south"));
+    s.put([1, -60, 0], rail("north_south"));
+    assert_eq!((s.prop([0, -60, 0], "shape"), s.prop([1, -60, 0], "shape")), ("east_west", "east_west"));
+    // A third rail to the south turns the first into a curve.
+    s.put([0, -60, 1], rail("north_south"));
+    assert_eq!(s.prop([0, -60, 0], "shape"), "south_east");
+    // A rail one block up next to the end of a line makes it slope.
+    s.put([3, -60, 0], ids::STONE);
+    s.put([3, -59, 0], rail("north_south"));
+    s.put([2, -60, 0], rail("north_south"));
+    assert_eq!(s.prop([2, -60, 0], "shape"), "ascending_east");
+    assert_eq!(s.prop([3, -59, 0], "shape"), "east_west");
+    // Rails need ground: taking the stone away drops the upper rail.
+    s.set_block_flags([3, -60, 0], ids::AIR, fl::ALL);
+    assert_eq!(registry().block_of(s.bs([3, -59, 0])).name, "air");
+}
+
+#[test]
+fn powered_rails_carry_power_eight_rails() {
+    let mut s = sim("poweredrail");
+    for x in 0..11 {
+        s.put([x, -60, 0], st("powered_rail", &[("shape", "east_west")]));
+    }
+    s.put([0, -60, 1], st("redstone_block", &[]));
+    let on: Vec<&str> = (0..11).map(|x| s.prop([x, -60, 0], "powered")).collect();
+    assert_eq!(on, ["true", "true", "true", "true", "true", "true", "true", "true", "true", "false", "false"]);
+    s.set_block_flags([0, -60, 1], ids::AIR, fl::ALL);
+    assert!((0..11).all(|x| s.prop([x, -60, 0], "powered") == "false"));
+}
+
+#[test]
+fn tripwire_hooks_attach_and_trip() {
+    let mut s = sim("tripwire");
+    s.put([-1, -60, 0], ids::STONE);
+    s.put([5, -60, 0], ids::STONE);
+    s.put([0, -60, 0], st("tripwire_hook", &[("facing", "east")]));
+    for x in 1..4 {
+        s.put([x, -60, 0], st("tripwire", &[]));
+    }
+    s.put([4, -60, 0], st("tripwire_hook", &[("facing", "west")]));
+    assert_eq!((s.prop([0, -60, 0], "attached"), s.prop([4, -60, 0], "attached")), ("true", "true"));
+    assert!((1..4).all(|x| s.prop([x, -60, 0], "attached") == "true"));
+    assert_eq!(s.prop([2, -60, 0], "east"), "true");
+    // An item on the string powers both hooks, and the wall behind them.
+    s.spawn_entity([2.5, -60.0, 0.5], [0.0; 3], Body::Item { stack: stack("dirt", 1), pickup_delay: 10 });
+    s.entities_inside_blocks();
+    assert_eq!((s.prop([0, -60, 0], "powered"), s.prop([4, -60, 0], "powered")), ("true", "true"));
+    assert_eq!(s.direct_signal_to([-1, -60, 0]), 15);
+    let ids_: Vec<i32> = s.entities.keys().copied().collect();
+    for id in ids_ {
+        s.entities.remove(&id);
+    }
+    s.run(11);
+    assert_eq!(s.prop([2, -60, 0], "powered"), "false");
+    assert_eq!((s.prop([0, -60, 0], "powered"), s.prop([4, -60, 0], "powered")), ("false", "false"));
+    // Cutting the string trips the hooks once, then they detach.
+    s.set_block_flags([2, -60, 0], ids::AIR, fl::ALL);
+    assert_eq!(s.prop([0, -60, 0], "powered"), "true");
+    s.run(11);
+    assert_eq!((s.prop([0, -60, 0], "powered"), s.prop([0, -60, 0], "attached")), ("false", "false"));
+    assert_eq!(s.prop([1, -60, 0], "attached"), "false");
+    // Shears disarm a string: breaking it then detaches the hooks without powering them.
+    s.put([2, -60, 0], st("tripwire", &[]));
+    assert_eq!(s.prop([4, -60, 0], "attached"), "true");
+    let w = s.bs([3, -60, 0]);
+    s.wire_player_will_destroy([3, -60, 0], w, true);
+    s.set_block_flags([3, -60, 0], ids::AIR, fl::ALL);
+    assert_eq!((s.prop([4, -60, 0], "powered"), s.prop([4, -60, 0], "attached")), ("false", "false"));
+}
+
+#[test]
+fn daylight_detector_follows_the_sun() {
+    let mut s = sim("daylight");
+    s.put([0, -60, 0], st("daylight_detector", &[]));
+    s.set_clock(0, 6000);
+    let d = s.bs([0, -60, 0]);
+    s.daylight_update(d, [0, -60, 0]);
+    assert_eq!(s.prop([0, -60, 0], "power"), "15");
+    s.set_clock(0, 18000);
+    let d = s.bs([0, -60, 0]);
+    s.daylight_update(d, [0, -60, 0]);
+    assert_eq!(s.prop([0, -60, 0], "power"), "0");
+    // Inverted, it gives 15 minus the sky light.
+    let inv = kind::set_bool(s.bs([0, -60, 0]), "inverted", true);
+    s.set_block_flags([0, -60, 0], inv, fl::CLIENTS);
+    s.daylight_update(inv, [0, -60, 0]);
+    assert_eq!(s.prop([0, -60, 0], "power"), "11");
+}
+
+impl Sim {
+    /// An item entity at `pos` (on the ground when `ground`); its id.
+    fn drop_item_at(&mut self, pos: [f64; 3], ground: bool) -> i32 {
+        self.spawn_entity(pos, [0.0; 3], Body::Item { stack: stack("dirt", 1), pickup_delay: 10 });
+        let id = *self.entities.keys().max().unwrap();
+        self.entities.get_mut(&id).unwrap().on_ground = ground;
+        id
+    }
+}
+
+#[test]
+fn pistons_push_launch_and_drag_entities() {
+    let mut s = sim("pistonents");
+    // A piston pushes an item out of the block in front of it, and on past the stone.
+    s.put([0, -60, 0], st("piston", &[("facing", "east")]));
+    s.put([1, -60, 0], ids::STONE);
+    let item = s.drop_item_at([2.5, -60.0, 0.5], true);
+    s.put([0, -60, 1], st("redstone_block", &[]));
+    s.run(4);
+    assert_eq!(registry().block_of(s.bs([2, -60, 0])).name, "stone");
+    let x = s.entities[&item].pos[0];
+    assert!(x >= 3.0 + 0.125 - 1e-6 && x < 3.8, "pushed clear of the stone: {x}");
+    // A slime block pushed up launches what sits on it.
+    s.put([0, -60, 4], st("piston", &[("facing", "up")]));
+    s.put([0, -59, 4], st("slime_block", &[]));
+    let ball = s.drop_item_at([0.5, -58.0, 4.5], true);
+    s.put([1, -60, 4], st("redstone_block", &[]));
+    s.run(4);
+    assert_eq!(s.entities[&ball].vel[1], 1.0);
+    // A honey block pushed sideways takes what stands on it along (up in the air, where it
+    // sticks to nothing).
+    s.put([0, -58, 8], st("piston", &[("facing", "east")]));
+    s.put([1, -58, 8], st("honey_block", &[]));
+    let rider = s.drop_item_at([1.5, -57.0625, 8.5], true);
+    s.put([0, -58, 9], st("redstone_block", &[]));
+    s.run(4);
+    let x = s.entities[&rider].pos[0];
+    assert!((x - 2.5).abs() < 0.05, "dragged one block east: {x}");
+}
+
+#[test]
+fn dispenser_hatches_spawn_eggs() {
+    let mut s = sim("dispegg");
+    s.put_container([0, -60, 0], st("dispenser", &[("facing", "east")]), "dispenser", 9, &[stack("pig_spawn_egg", 2)]);
+    s.pulse([0, -60, 1]);
+    assert_eq!(s.count_of([0, -60, 0], "pig_spawn_egg"), 1);
+    let pigs: Vec<[f64; 3]> = s.mobs.list.values().filter(|m| m.t.name == "pig").map(|m| m.pos).collect();
+    assert_eq!(pigs, vec![[1.5, -60.0, 0.5]]);
+}
+
 fn state_string(state: u16) -> String {
     let r = registry();
     let b = r.block_of(state);
@@ -461,7 +775,11 @@ fn parse_state(spec: &str) -> (u16, Vec<String>) {
 
 impl Sim {
     /// Vanilla `/setblock x y z <state>` (replace mode, not strict).
-    fn command_setblock(&mut self, p: P, spec: &str) {
+    pub(super) fn command_setblock(&mut self, p: P, spec: &str) {
+        let (spec, tag) = match spec.find('{') {
+            Some(i) => (&spec[..i], Some(&spec[i..])),
+            None => (spec, None),
+        };
         let (input, named) = parse_state(spec);
         let old = self.bs(p);
         let mut s = self.update_from_neighbour_shapes(input, p);
@@ -473,7 +791,32 @@ impl Sim {
                 s = kind::set_str(s, k, v);
             }
         }
-        if !self.set_block_flags(p, s, fl::CLIENTS | fl::SKIP_BE_SIDE_EFFECTS) {
+        let changed = self.set_block_flags(p, s, fl::CLIENTS | fl::SKIP_BE_SIDE_EFFECTS);
+        if let Some(tag) = tag {
+            // The block entity's items (`{Items:[{Slot:0b,id:"minecraft:x",count:2},...]}`),
+            // then `setChanged`.
+            let ty = crate::data::block_entities::of_block(registry().block_of(self.bs(p)).name).expect("block entity");
+            let mut items = vec![item::ItemStack::default(); super::super::container::size_of(ty)];
+            let body = tag.trim_start_matches("{Items:[").trim_end_matches("]}");
+            for e in body.split("},{").filter(|e| !e.is_empty()) {
+                let (mut slot, mut id, mut count) = (0usize, "", 1u8);
+                for kv in e.trim_matches(|c| c == '{' || c == '}').split(',') {
+                    let (k, v) = kv.split_once(':').unwrap();
+                    match k {
+                        "Slot" => slot = v.trim_end_matches('b').parse().unwrap(),
+                        "id" => id = v.trim_matches('"').trim_start_matches("minecraft:"),
+                        "count" => count = v.parse().unwrap(),
+                        _ => {}
+                    }
+                }
+                items[slot] = stack(id, count);
+            }
+            self.containers.remove(&p);
+            let mut be = self.world.block_entity(p[0], p[1], p[2]).unwrap_or_default();
+            be.insert("Items", super::super::container::write_items(&items));
+            self.world.set_block_entity(p[0], p[1], p[2], ty, be);
+            self.contents_changed(p);
+        } else if !changed {
             return;
         }
         // `updateNeighboursOnBlockSet`.
@@ -568,6 +911,30 @@ fn parity_scenario() {
                         lines.push(format!("{tick} T {tx} {ty} {tz} {} {} {}", t.str("i").unwrap(), t.int("t").unwrap(), t.int("p").unwrap()));
                     }
                 }
+                for t in c.list("fluid_ticks").unwrap_or(&[]) {
+                    let crate::nbt::Tag::Compound(t) = t else { continue };
+                    let (tx, ty, tz) = (t.int("x").unwrap() as i32, t.int("y").unwrap() as i32, t.int("z").unwrap() as i32);
+                    if (ox + x0..=ox + x1).contains(&tx) && (oy + y0..=oy + y1).contains(&ty) && (oz + z0..=oz + z1).contains(&tz) {
+                        lines.push(format!("{tick} F {tx} {ty} {tz} {} {}", t.str("i").unwrap(), t.int("t").unwrap()));
+                    }
+                }
+            }
+        }
+        // Container contents.
+        for x in x0..=x1 {
+            for z in z0..=z1 {
+                for y in y0..=y1 {
+                    let p = [ox + x, oy + y, oz + z];
+                    let st = s.bs(p);
+                    if crate::data::block_entities::of_block(registry().block_of(st).name).is_none_or(|t| super::super::container::size_of(t) == 27 && !matches!(t, "chest" | "trapped_chest" | "barrel" | "shulker_box")) {
+                        continue;
+                    }
+                    for (slot, it) in s.items_at(p).iter().enumerate() {
+                        if !it.is_empty() {
+                            lines.push(format!("{tick} I {} {} {} {slot} minecraft:{} {}", p[0], p[1], p[2], it.info().name, it.count));
+                        }
+                    }
+                }
             }
         }
         // Moving pistons (their saved block entities: progress is the previous tick's).
@@ -585,6 +952,7 @@ fn parity_scenario() {
                 for _ in 0..n {
                     s.tick_level();
                     s.tick_pistons();
+                    s.tick_block_entities();
                     tick += 1;
                     record(&mut s, tick, &mut lines);
                 }
@@ -592,4 +960,118 @@ fn parity_scenario() {
         }
     }
     std::fs::write(&out, lines.join("\n") + "\n").unwrap();
+}
+
+// ---------------------------------------------------------------- fluids
+
+#[test]
+fn water_spreads_and_drains() {
+    let mut s = sim("water");
+    let w = |l: &str| st("water", &[("level", l)]);
+    s.command_setblock([0, -60, 0], "water");
+    s.run(40);
+    assert_eq!(s.bs([0, -60, 0]), crate::data::generated::WATER);
+    assert_eq!(s.bs([1, -60, 0]), w("1"));
+    assert_eq!(s.bs([7, -60, 0]), w("7"));
+    assert_eq!(s.bs([3, -60, 4]), w("7"));
+    assert_eq!(s.bs([8, -60, 0]), crate::data::generated::AIR);
+    s.command_setblock([0, -60, 0], "air");
+    s.run(60);
+    assert_eq!(s.bs([1, -60, 0]), crate::data::generated::AIR);
+    assert_eq!(s.bs([6, -60, 0]), crate::data::generated::AIR);
+}
+
+#[test]
+fn water_heads_for_the_nearest_hole() {
+    let mut s = sim("waterhole");
+    s.command_setblock([3, -61, 0], "air");
+    s.command_setblock([0, -60, 0], "water");
+    s.run(5);
+    // Only the side towards the hole gets water at first.
+    assert_eq!(s.prop([1, -60, 0], "level"), "1");
+    assert_eq!(s.bs([-1, -60, 0]), crate::data::generated::AIR);
+    assert_eq!(s.bs([0, -60, 1]), crate::data::generated::AIR);
+    s.run(15);
+    assert_eq!(s.prop([3, -61, 0], "level"), "8", "falling water fills the hole");
+}
+
+#[test]
+fn two_sources_make_a_third_and_waterlog_a_slab() {
+    let mut s = sim("infinite");
+    s.command_setblock([-1, -60, 0], "water");
+    s.command_setblock([1, -60, 0], "water");
+    s.command_setblock([0, -60, 2], "oak_slab[type=bottom]");
+    s.command_setblock([-1, -60, 2], "water");
+    s.command_setblock([1, -60, 2], "water");
+    s.run(20);
+    assert_eq!(s.bs([0, -60, 0]), crate::data::generated::WATER);
+    assert_eq!(s.prop([0, -60, 2], "waterlogged"), "true");
+}
+
+#[test]
+fn lava_and_water_harden() {
+    let mut s = sim("lavawater");
+    let name = |s: &TestSim, p: P| registry().block_of(s.bs(p)).name;
+    // A lava source next to water: obsidian.
+    s.command_setblock([-20, -60, -20], "water");
+    s.command_setblock([-19, -60, -20], "lava");
+    assert_eq!(name(&s, [-19, -60, -20]), "obsidian");
+    // Lava falling onto water: stone.
+    s.command_setblock([20, -61, -20], "water");
+    s.command_setblock([20, -59, -20], "lava");
+    // Flowing lava touching water: cobblestone.
+    s.command_setblock([0, -60, 20], "lava");
+    s.run(31);
+    assert_eq!(s.prop([1, -60, 20], "level"), "2");
+    s.command_setblock([2, -60, 20], "water");
+    assert_eq!(name(&s, [1, -60, 20]), "cobblestone");
+    s.run(40);
+    assert_eq!(name(&s, [20, -61, -20]), "stone");
+}
+
+#[test]
+fn bubble_columns_follow_the_block_below() {
+    let mut s = sim("bubbles");
+    s.command_setblock([0, -61, 0], "soul_sand");
+    s.command_setblock([3, -61, 0], "magma_block");
+    for y in [-60, -59] {
+        for (x, z) in [(-1, 0), (1, 0), (0, -1), (0, 1), (2, 0), (4, 0), (3, -1), (3, 1)] {
+            s.command_setblock([x, y, z], "stone");
+        }
+        s.command_setblock([0, y, 0], "water");
+        s.command_setblock([3, y, 0], "water");
+    }
+    s.run(25);
+    assert_eq!(state_string(s.bs([0, -59, 0])), "minecraft:bubble_column[drag=false]");
+    assert_eq!(state_string(s.bs([3, -59, 0])), "minecraft:bubble_column");
+    s.command_setblock([0, -61, 0], "dirt");
+    s.run(10);
+    assert_eq!(s.bs([0, -59, 0]), crate::data::generated::WATER);
+}
+
+#[test]
+fn dispensers_fill_and_empty_buckets() {
+    let mut s = sim("dispbucket");
+    // A water bucket pours a source; an empty bucket takes it back.
+    s.put_container([0, -60, 0], st("dispenser", &[("facing", "east")]), "dispenser", 9, &[stack("water_bucket", 1)]);
+    s.pulse([0, -60, 1]);
+    assert_eq!(s.bs([1, -60, 0]), crate::data::generated::WATER);
+    assert_eq!(s.count_of([0, -60, 0], "bucket"), 1);
+    s.pulse([0, -60, 1]);
+    assert_eq!(s.bs([1, -60, 0]), crate::data::generated::AIR);
+    assert_eq!(s.count_of([0, -60, 0], "water_bucket"), 1);
+    // Waterlogging: a water bucket into a slab, then back out.
+    s.command_setblock([6, -60, 0], "oak_slab[type=bottom]");
+    s.put_container([5, -60, 0], st("dispenser", &[("facing", "east")]), "dispenser", 9, &[stack("water_bucket", 1)]);
+    s.pulse([5, -60, 1]);
+    assert_eq!(s.prop([6, -60, 0], "waterlogged"), "true");
+    s.pulse([5, -60, 1]);
+    assert_eq!(s.prop([6, -60, 0], "waterlogged"), "false");
+    // Several empty buckets: the filled one goes into a free slot.
+    s.command_setblock([11, -60, 0], "lava");
+    s.put_container([10, -60, 0], st("dispenser", &[("facing", "east")]), "dispenser", 9, &[stack("bucket", 3)]);
+    s.pulse([10, -60, 1]);
+    assert_eq!(s.bs([11, -60, 0]), crate::data::generated::AIR);
+    assert_eq!(s.count_of([10, -60, 0], "bucket"), 2);
+    assert_eq!(s.count_of([10, -60, 0], "lava_bucket"), 1);
 }
