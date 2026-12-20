@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 const MAX_SIZE: f64 = 5.999997E7;
 const MAX_CENTER: f64 = 2.9999984E7;
-const ABSOLUTE_MAX: i32 = 29_999_984;
+pub(super) const ABSOLUTE_MAX: i32 = 29_999_984;
 
 /// A size change in progress (vanilla `MovingBorderExtent`).
 #[derive(Clone, Copy)]
@@ -30,12 +30,15 @@ pub(in crate::game::sim) struct Border {
     lerp: Option<Lerp>,
     path: PathBuf,
     dirty: bool,
+    /// How far from 0 the border's edges may be (vanilla `absoluteMaxSize`, server.properties
+    /// max-world-size).
+    pub max: i32,
 }
 
 impl Border {
     pub fn load(dir: &Path) -> Border {
         let path = dir.join("data/minecraft/world_border.dat");
-        let mut b = Border { center: [0.0; 2], damage_per_block: 0.2, safe_zone: 5.0, warning_time: 300, warning_blocks: 5, size: MAX_SIZE, lerp: None, path, dirty: false };
+        let mut b = Border { center: [0.0; 2], damage_per_block: 0.2, safe_zone: 5.0, warning_time: 300, warning_blocks: 5, size: MAX_SIZE, lerp: None, path, dirty: false, max: ABSOLUTE_MAX };
         let Ok(root) = crate::world::read_gzip_nbt(&b.path) else { return b };
         let Some(d) = root.compound("data") else { return b };
         let f = |k: &str, def: f64| d.float(k).unwrap_or(def);
@@ -119,7 +122,7 @@ impl Border {
     }
 
     fn bounds(&self) -> [f64; 4] {
-        let m = ABSOLUTE_MAX as f64;
+        let m = self.max as f64;
         let h = self.size / 2.0;
         [(self.center[0] - h).clamp(-m, m), (self.center[1] - h).clamp(-m, m), (self.center[0] + h).clamp(-m, m), (self.center[1] + h).clamp(-m, m)]
     }
@@ -143,7 +146,7 @@ impl Border {
     }
 
     pub fn init_op(&self) -> BorderOp {
-        BorderOp::Init { center: self.center, old: self.size, new: self.lerp_target(), lerp: self.lerp_time(), max: ABSOLUTE_MAX, warning_blocks: self.warning_blocks, warning_time: self.warning_time }
+        BorderOp::Init { center: self.center, old: self.size, new: self.lerp_target(), lerp: self.lerp_time(), max: self.max, warning_blocks: self.warning_blocks, warning_time: self.warning_time }
     }
 }
 

@@ -224,6 +224,10 @@ impl Sim {
         }
         let range = if creative { 5.0 } else { 4.5 };
         let Some((pos, face)) = hit.or_else(|| self.clip_view(eye, yaw, pitch, range, content == 0)) else { return };
+        // `level.mayInteract`: spawn protection and the world border.
+        if !self.may_interact(id, pos) {
+            return;
+        }
         let off = rel(pos, face);
         if !(MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&off[1]) {
             return;

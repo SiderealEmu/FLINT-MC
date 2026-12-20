@@ -70,7 +70,8 @@ a.events.clear()
 a.creative(36, 'beef', 1); a.pump(0.15)
 a.use_on(FX, y, row); a.pump(0.3)
 expect(not any(e[0] == 'block_entity' for e in a.events), 'a fifth does not fit')
-expect(not any(e[0] == 'block_update' and e[1] == (FX, y + 1, row) for e in a.events), 'and food is never placed as a block')
+# (Vanilla resends the clicked block and the one above after every click: air there is fine.)
+expect(not any(e[0] == 'block_update' and e[1] == (FX, y + 1, row) and e[2] != 0 for e in a.events), 'and food is never placed as a block')
 
 # ---- a dirt block clicked onto it goes on top ----
 a.creative(36, 'dirt', 1); a.pump(0.15)
