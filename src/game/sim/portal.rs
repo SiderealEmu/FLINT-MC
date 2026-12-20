@@ -206,6 +206,14 @@ impl Sim {
     /// `Entity.setAsInsidePortal` for a player (from the blocks they stand in).
     pub(super) fn player_in_portal(&mut self, id: i32, kind: PortalKind, pos: P) {
         let in_end = self.dim() == Dim::End;
+        if kind == PortalKind::Gateway {
+            // `EndGatewayBlock.entityInside`: only living, waking players, and only through a
+            // gateway that isn't cooling down (which then starts cooling down).
+            let can = self.players.get(&id).is_some_and(|p| !p.dead && !p.portal.won_game && p.sleep.bed.is_none());
+            if !can || !self.gateway_admits(pos) {
+                return;
+            }
+        }
         let delay = self.rules.int("players_nether_portal_default_delay");
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.dead || p.portal.won_game {
@@ -260,7 +268,7 @@ impl Sim {
         // `getPortalTransitionTime`: the game rule delays for nether portals, none for the End.
         let delay = match t.kind {
             PortalKind::Nether => (if invulnerable { creative_delay } else { default_delay }).max(0),
-            PortalKind::End => 0,
+            PortalKind::End | PortalKind::Gateway => 0,
         };
         let time = t.time;
         t.time += 1;
@@ -371,6 +379,7 @@ impl Sim {
                     let s = self.world.get_block(x, y, z);
                     match crate::game::mob::blocks::special(s) {
                         crate::game::mob::blocks::Special::NetherPortal => return Some((PortalKind::Nether, [x, y, z])),
+                        crate::game::mob::blocks::Special::EndGateway => return Some((PortalKind::Gateway, [x, y, z])),
                         crate::game::mob::blocks::Special::EndPortal => {
                             let shape =
                                 Aabb { min: [x as f64, y as f64 + 6.0 / 16.0, z as f64], max: [x as f64 + 1.0, y as f64 + 12.0 / 16.0, z as f64 + 1.0] };
@@ -398,6 +407,10 @@ impl Sim {
             let Some(e) = self.entities.get_mut(&id) else { continue };
             e.portal_cooldown = e.portal_cooldown.saturating_sub(1);
             let Some((kind, at)) = inside else { continue };
+            if kind == PortalKind::Gateway && !self.gateway_admits(at) {
+                continue;
+            }
+            let Some(e) = self.entities.get_mut(&id) else { continue };
             if e.portal_cooldown > 0 {
                 e.portal_cooldown = ENTITY_COOLDOWN;
                 continue;
@@ -448,6 +461,7 @@ impl Sim {
         match kind {
             PortalKind::Nether => self.nether_exit(t, entry),
             PortalKind::End => Some(self.end_exit(t)),
+            PortalKind::Gateway => self.gateway_exit(entry),
         }
     }
 

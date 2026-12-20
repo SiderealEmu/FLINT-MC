@@ -77,6 +77,9 @@ mod work;
 mod levels;
 mod portal;
 mod bed;
+mod gateway;
+#[cfg(test)]
+mod gateway_tests;
 #[cfg(test)]
 mod bed_tests;
 #[cfg(test)]
@@ -207,6 +210,8 @@ struct Sim {
     plugin_settings: crate::plugin::Settings,
     /// Items each player can't use yet (`ItemCooldowns`): (player, item) to the tick it ends.
     item_cooldowns: HashMap<(i32, u16), u64>,
+    /// End gateway block entities in use (gateway.rs).
+    gateways: gateway::Gateways,
 }
 
 pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, settings: Settings, control: Arc<Control>) {
@@ -271,7 +276,7 @@ impl Sim {
         let cmd = commands::CmdState::new(&world.dir, settings.cmd.clone(), Arc::new(super::Control::default()));
         let rules = super::rules::Rules::load(&world.dir);
         let time = super::time::Time::load(&world.dir);
-        let mut sim = Sim { rules, time, world, s: settings, players: Players::new(), worlds, levels: [None, None, None], entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new() };
+        let mut sim = Sim { rules, time, world, s: settings, players: Players::new(), worlds, levels: [None, None, None], entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new() };
         sim.apply_rules();
         sim
     }
@@ -1275,6 +1280,7 @@ impl Sim {
         }
         if self.tick % SAVE_INTERVAL == 0 {
             self.save_mobs(false);
+            self.store_gateways();
             // Working furnaces' timers too, so the world's copy is never far behind.
             let busy: Vec<[i32; 3]> = self.containers.iter().filter(|(_, c)| c.unsaved()).map(|(p, _)| *p).collect();
             for pos in busy {
@@ -1314,6 +1320,7 @@ impl Sim {
         self.tickers.extend(fresh);
         self.ticking = active;
         for pos in gone {
+            self.store_gateway(pos, true);
             // Out of everyone's range: write it back and let it go unless a screen is open.
             let viewed = self.players.values().any(|p| p.menu.sources.contains(&Store::Block(pos)));
             self.store_container(pos, !viewed);
@@ -1334,6 +1341,10 @@ impl Sim {
                 }
                 if kind::of(state) == Kind::DaylightDetector {
                     self.tick_daylight_detector(pos);
+                    continue;
+                }
+                if registry().block_of(state).name == "end_gateway" {
+                    self.tick_gateway(pos);
                     continue;
                 }
                 if !crate::data::block_entities::of_block(registry().block_of(state).name).is_some_and(super::container::ticks) {
@@ -2887,6 +2898,7 @@ impl Sim {
         self.save_time();
         self.each_level(|s| {
             s.save_mobs(false);
+            s.store_gateways();
             let live: Vec<[i32; 3]> = s.containers.keys().copied().collect();
             for pos in live {
                 s.store_container(pos, false);
