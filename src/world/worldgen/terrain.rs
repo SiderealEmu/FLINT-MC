@@ -235,6 +235,7 @@ impl Generator {
             chunks,
             cx,
             cz,
+            r: 1,
             min_y: self.min_y,
             height: self.height,
             sea_level: self.settings.sea_level,

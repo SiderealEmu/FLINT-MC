@@ -608,10 +608,13 @@ impl Proto {
 
 /// `WorldGenRegion` around a chunk being decorated: reads and writes within one chunk.
 pub struct Region<'a> {
-    /// The 3x3 chunks, index (dz + 1) * 3 + (dx + 1).
+    /// The (2r + 1)² chunks around the centre, index (dz + r) * (2r + 1) + (dx + r).
     pub chunks: Vec<&'a mut Proto>,
     pub cx: i32,
     pub cz: i32,
+    /// Chunks on each side of the centre: 1 (3x3) for world generation; /place template
+    /// uses a bigger area so a whole template goes in at once, like vanilla's live world.
+    pub r: i32,
     pub min_y: i32,
     pub height: i32,
     pub sea_level: i32,
@@ -626,10 +629,9 @@ pub struct Region<'a> {
 impl<'a> Region<'a> {
     #[inline]
     fn slot(&self, x: i32, z: i32) -> usize {
-        let dx = (x >> 4) - self.cx;
-        let dz = (z >> 4) - self.cz;
-        assert!(dx.abs() <= 1 && dz.abs() <= 1, "chunk {},{} outside the region of {},{}", x >> 4, z >> 4, self.cx, self.cz);
-        ((dz + 1) * 3 + (dx + 1)) as usize
+        let (dx, dz, r) = ((x >> 4) - self.cx, (z >> 4) - self.cz, self.r);
+        assert!(dx.abs() <= r && dz.abs() <= r, "chunk {},{} outside the region of {},{}", x >> 4, z >> 4, self.cx, self.cz);
+        ((dz + r) * (2 * r + 1) + (dx + r)) as usize
     }
     #[inline]
     pub fn chunk(&self, x: i32, z: i32) -> &Proto {
@@ -642,7 +644,7 @@ impl<'a> Region<'a> {
     }
     /// Whether a chunk (by chunk coordinates) is in the region (`hasChunk`).
     pub fn has_chunk(&self, cx: i32, cz: i32) -> bool {
-        (cx - self.cx).abs() <= 1 && (cz - self.cz).abs() <= 1
+        (cx - self.cx).abs() <= self.r && (cz - self.cz).abs() <= self.r
     }
 
     #[inline]
@@ -681,7 +683,7 @@ impl<'a> Region<'a> {
         self.chunk(p.x, p.z).biome(p.x & 15, p.y, p.z & 15)
     }
     pub fn can_write(&self, p: P) -> bool {
-        ((p.x >> 4) - self.cx).abs() <= 1 && ((p.z >> 4) - self.cz).abs() <= 1
+        ((p.x >> 4) - self.cx).abs() <= self.r && ((p.z >> 4) - self.cz).abs() <= self.r
     }
 
     /// `WorldGenRegion.setBlock`. Flag 16 skips post-processing marks.

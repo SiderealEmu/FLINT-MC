@@ -249,6 +249,7 @@ impl Sim {
                 chunks: protos.iter_mut().collect(),
                 cx: cc.x,
                 cz: cc.z,
+                r: 1,
                 min_y: MIN_Y,
                 height: crate::world::HEIGHT,
                 sea_level,
