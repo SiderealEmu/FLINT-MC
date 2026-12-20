@@ -37,6 +37,9 @@ mod scaffolding;
 #[cfg(test)]
 mod scaffolding_tests;
 mod turtle_egg;
+mod dried_ghast;
+#[cfg(test)]
+mod dried_ghast_tests;
 #[cfg(test)]
 mod turtle_egg_tests;
 mod fire;
@@ -55,6 +58,9 @@ mod maps;
 mod mobs;
 mod time;
 mod pistons;
+mod projectile;
+#[cfg(test)]
+mod projectile_tests;
 mod plants;
 #[cfg(test)]
 mod plants_tests;
@@ -71,6 +77,9 @@ mod update;
 mod work;
 mod levels;
 mod portal;
+mod bed;
+#[cfg(test)]
+mod bed_tests;
 #[cfg(test)]
 mod levels_tests;
 #[cfg(test)]
@@ -197,6 +206,8 @@ struct Sim {
     /// WebAssembly plugins, and their settings (for `/plugins reload`).
     plugins: crate::plugin::Plugins,
     plugin_settings: crate::plugin::Settings,
+    /// Items each player can't use yet (`ItemCooldowns`): (player, item) to the tick it ends.
+    item_cooldowns: HashMap<(i32, u16), u64>,
 }
 
 pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, settings: Settings, control: Arc<Control>) {
@@ -238,8 +249,8 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::wor
                 sim.enter(here);
             }
             // Plugin timers keep running while nobody is online (the game itself waits).
-            _ = tick.tick(), if (!sim.players.nobody() && !period.1) || (sim.players.nobody() && sim.plugins.timers) => {
-                if sim.players.nobody() { sim.plugin_tick() } else { sim.run_tick() }
+            _ = tick.tick(), if (!sim.players.nobody() && !period.1) || (sim.players.nobody() && (sim.plugins.timers || sim.cmd.prof.active())) => {
+                if sim.players.nobody() { sim.idle_tick() } else { sim.run_tick() }
             }
             _ = std::future::ready(()), if !sim.players.nobody() && period.1 => sim.run_tick(),
         }
@@ -272,7 +283,7 @@ impl Sim {
         let cmd = commands::CmdState::new(&world.dir, settings.cmd.clone(), Arc::new(super::Control::default()));
         let rules = super::rules::Rules::load(&world.dir);
         let time = super::time::Time::load(&world.dir);
-        let mut sim = Sim { rules, time, world, s: settings, players: Players::new(), worlds, levels: [None, None, None], entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default() };
+        let mut sim = Sim { rules, time, world, s: settings, players: Players::new(), worlds, levels: [None, None, None], entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new() };
         sim.apply_rules();
         sim
     }
@@ -740,6 +751,7 @@ impl Sim {
                 self.cmd.ips.remove(&id);
                 self.cameras_forget(id);
                 self.adv_leave(id);
+                self.leave_bed_on_quit(id);
                 // Whatever was on the cursor or in a crafting grid goes back in, like vanilla
                 // on disconnect; what does not fit drops where the player stood.
                 self.close_screen(id, false);
@@ -752,6 +764,7 @@ impl Sim {
                     self.broadcast(Event::PlayerLeft { id, uuid: p.snap.uuid });
                     self.broadcast(Event::Chat(format!("§e{} left the game", p.snap.name).into()));
                 }
+                self.update_sleeping_list();
             }
             ToGame::Move { id, pos } => self.moved(id, pos),
             ToGame::Chat { id, msg } => {
@@ -977,6 +990,7 @@ impl Sim {
             ToGame::PickBlock { id, x, y, z } => self.pick_block(id, x, y, z),
             ToGame::Attack { id, target } => self.attack(id, target),
             ToGame::InteractEntity { id, target, hand } => self.interact_mob(id, target, hand),
+            ToGame::LeaveBed { id } => self.leave_bed(id),
             ToGame::Sprint { id, on } => {
                 if let Some(p) = self.players.get_mut(&id) {
                     if p.sprinting != on {
@@ -1083,6 +1097,7 @@ impl Sim {
         self.scoreboard_sync(id);
         self.bossbar_sync(id);
         self.adv_join(id);
+        self.send_post_effects(id);
         self.border_sync(id);
         self.tick_rate_sync(id);
         self.plugin_join(id);
@@ -1107,6 +1122,14 @@ impl Sim {
         // `hasChangedDimension` on the teleport confirmation that comes first).
         p.portal.changing = false;
         if p.dead || p.snap.pos == pos {
+            return;
+        }
+        // Asleep, the player stays in bed: vanilla puts them back if they stray a block away.
+        if p.sleep.bed.is_some() {
+            let o = p.snap.pos;
+            if (pos.x - o.x).powi(2) + (pos.y - o.y).powi(2) + (pos.z - o.z).powi(2) > 1.0 {
+                p.send(Event::Teleport(Pos { yaw: pos.yaw, pitch: pos.pitch, ..o }));
+            }
             return;
         }
         let old = p.snap.pos;
@@ -1148,8 +1171,25 @@ impl Sim {
                     "PowderSnowBlock" => 0.0,
                     _ => 1.0,
                 };
+                // `LivingEntity.causeFallDamage`: after a wind charge's push only the drop
+                // below where it hit counts.
+                let fell = match p.impulse_y {
+                    Some(y) => {
+                        let f = fell.min(y - pos.y);
+                        if f <= 0.0 || p.impulse_grace == 0 {
+                            p.impulse_y = None;
+                            p.impulse_grace = 0;
+                        }
+                        f
+                    }
+                    None => fell,
+                };
                 let safe = p.attr(super::attribute::SAFE_FALL_DISTANCE);
                 let dmg = ((fell - safe) * mult).ceil();
+                if dmg > 0.0 {
+                    p.impulse_y = None;
+                    p.impulse_grace = 0;
+                }
                 if dmg > 0.0 && self.s.fall_damage {
                     self.hurt(id, dmg as f32, DamageKind::Fall, None, fell);
                 }
@@ -1164,6 +1204,8 @@ impl Sim {
     // ---------- the tick ----------
 
     fn run_tick(&mut self) {
+        // `/debug` and `/perf` start here; replies from background work are handed over.
+        self.prof_tick_start();
         self.tick += 1;
         let started = std::time::Instant::now();
         // `/tick freeze`: only players (and functions) tick while the game is frozen.
@@ -1201,10 +1243,13 @@ impl Sim {
         self.plugin_tick();
         self.flush();
         self.tick_rate_end(started);
+        self.prof_tick_end(started);
     }
 
     /// One tick of the active level and its players (vanilla `ServerLevel.tick`).
     fn tick_one_level(&mut self, runs: bool) {
+        // Enough players asleep: morning (bed.rs).
+        self.sleep_level_tick();
         self.tick_cameras();
         // Scheduled block and fluid ticks, then block events.
         if runs {
@@ -1212,6 +1257,7 @@ impl Sim {
         }
         let ids: Vec<i32> = self.players.keys().copied().collect();
         for id in ids {
+            self.sleep_tick(id);
             self.tick_player(id);
             self.player_environment(id);
             self.player_shoulders(id);
@@ -1410,6 +1456,7 @@ impl Sim {
         }
         p.attack_ticker = p.attack_ticker.saturating_add(1);
         p.invulnerable = p.invulnerable.saturating_sub(1);
+        p.impulse_grace = p.impulse_grace.saturating_sub(1);
         p.spawn_protection = p.spawn_protection.saturating_sub(1);
         p.xp_delay = p.xp_delay.saturating_sub(1);
         let held = (p.inv.selected, p.inv.held().id);
@@ -1462,6 +1509,8 @@ impl Sim {
                 let info = stack.info();
                 if info.consume_ticks > 0 && tick - u.start >= info.consume_ticks as u64 {
                     self.finish_using(id);
+                } else if info.name == "crossbow" {
+                    self.crossbow_tick(id);
                 }
             }
         }
@@ -1935,8 +1984,18 @@ impl Sim {
         let slot = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
         let stack = p.inv.slots[slot].clone();
         let both_empty = p.inv.held().is_empty() && p.inv.slots[inventory::OFFHAND].is_empty();
+        // Beds and respawn anchors (bed.rs); `pass`: the block passed, the item is used.
+        let pass = if !sneaking || both_empty {
+            match self.respawn_block_use(id, hand, slot, [x, y, z], clicked) {
+                Some(true) => return,
+                Some(false) => true,
+                None => false,
+            }
+        } else {
+            false
+        };
         // Block interactions first (doors, gates...), unless sneaking with something in hand.
-        if !sneaking || both_empty {
+        if (!sneaking || both_empty) && !pass {
             if self.use_on_fire_block(id, slot, [x, y, z], clicked) {
                 return;
             }
@@ -2094,6 +2153,9 @@ impl Sim {
         if !self.plugin_interact(id, hand, None) {
             return;
         }
+        if self.use_projectile_item(id, hand) {
+            return;
+        }
         let Some(p) = self.players.get_mut(&id) else { return };
         let stack = if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] };
         if stack.is_empty() {
@@ -2122,11 +2184,10 @@ impl Sim {
     }
 
     fn stop_using(&mut self, id: i32) {
-        if let Some(p) = self.players.get_mut(&id) {
-            if p.using.take().is_some() {
-                self.broadcast(Event::Using { id, hand: None });
-            }
-        }
+        let Some(p) = self.players.get_mut(&id) else { return };
+        let Some(u) = p.using.take() else { return };
+        self.release_projectile_item(id, u);
+        self.broadcast(Event::Using { id, hand: None });
     }
 
     fn finish_using(&mut self, id: i32) {
@@ -2312,6 +2373,7 @@ impl Sim {
         }
         // `Player.hurtServer`: any hurt shakes the parrots off the shoulders.
         self.drop_shoulder_parrots(id);
+        self.wake_up(id);
         let Some(p) = self.players.get_mut(&id) else { return false };
         // Falling anvils, blocks and stalactites wear the helmet and do a quarter less.
         let mut amount = amount;
@@ -2401,6 +2463,7 @@ impl Sim {
             return;
         }
         self.drop_shoulder_parrots(id);
+        self.wake_up(id);
         // The open screen closes: cursor and grid go back in first.
         self.close_screen(id, true);
         let Some(p) = self.players.get_mut(&id) else { return };
@@ -2429,6 +2492,7 @@ impl Sim {
             (DamageKind::Stalagmite, _) => format!("{name} was impaled on a stalagmite"),
             (DamageKind::PlayerExplosion, Some(k)) => format!("{name} was blown up by {k}"),
             (DamageKind::Explosion | DamageKind::PlayerExplosion, _) => format!("{name} blew up"),
+            (DamageKind::BadRespawnPoint, _) => format!("{name} was killed by [Intentional Game Design]"),
             _ => format!("{name} died"),
         }
         .into();
@@ -2484,8 +2548,9 @@ impl Sim {
             return;
         }
         let Some(from) = self.players.get(&id).filter(|p| p.dead).map(|p| p.snap.dim) else { return };
-        // A spawn point, if it still works, else the world spawn (portal.rs).
-        let (to, [sx, sy, sz], spawn_yaw, spawn_pitch) = self.respawn_target(id);
+        // A spawn point, if it still works (an anchor loses a charge), else the world spawn
+        // (portal.rs).
+        let (to, [sx, sy, sz], spawn_yaw, spawn_pitch) = self.respawn_target(id, true, true);
         self.clear_effects(id);
         let Some(p) = self.players.get_mut(&id) else { return };
         p.dead = false;
@@ -2512,6 +2577,8 @@ impl Sim {
             // The spawn point is in another dimension.
             self.change_dimension(id, to, pos, true);
             self.enter(from);
+            self.reset_post_effects(id);
+            self.respawn_anchor_sound(id);
             self.plugin_respawn(id);
             return;
         }
@@ -2523,6 +2590,8 @@ impl Sim {
         for o in self.players.values().filter(|o| o.snap.id != id) {
             let _ = o.tx.send(ev.clone());
         }
+        self.reset_post_effects(id);
+        self.respawn_anchor_sound(id);
         self.plugin_respawn(id);
     }
 

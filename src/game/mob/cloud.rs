@@ -1,0 +1,254 @@
+//! Area effect clouds (vanilla `AreaEffectCloud`): the state a lingering potion's cloud
+//! carries, its synched data (radius, waiting, particle), its size and how it is saved. The
+//! sim ticks clouds (`sim/projectile.rs` `cloud_tick`), because applying effects reaches
+//! players and mobs alike.
+
+use super::data::{Particle, Value};
+use super::kinds::{Behavior, Kind};
+use super::types_gen::{id, meta};
+use super::{Cx, Damage, Mob, SpawnReason};
+use crate::game::ItemStack;
+use crate::nbt::{Compound, Tag};
+use uuid::Uuid;
+
+/// `ParticleTypes.ENTITY_EFFECT`.
+const ENTITY_EFFECT: i32 = 28;
+/// `PotionContents` colour with no effects.
+const EMPTY_COLOR: i32 = -13083194;
+
+#[derive(Clone, Debug)]
+pub struct Cloud {
+    /// The `potion_contents` component as the item carries it (None for `PotionContents.EMPTY`).
+    pub potion: Option<Tag>,
+    pub duration_scale: f32,
+    /// `custom_particle` as saved, kept only when Flint can send it.
+    pub custom_particle: Option<Tag>,
+    /// Entities already hit, with the tick count when they may be hit again.
+    pub victims: Vec<(i32, i32)>,
+    /// -1 is infinite.
+    pub duration: i32,
+    pub wait_time: i32,
+    pub reapplication_delay: i32,
+    pub duration_on_use: i32,
+    pub radius_on_use: f32,
+    pub radius_per_tick: f32,
+    pub owner: Option<Uuid>,
+    /// The owner's entity id when last found (0: not found).
+    pub owner_id: i32,
+}
+
+impl Default for Cloud {
+    fn default() -> Self {
+        Cloud {
+            potion: None,
+            duration_scale: 1.0,
+            custom_particle: None,
+            victims: Vec::new(),
+            duration: -1,
+            wait_time: 20,
+            reapplication_delay: 20,
+            duration_on_use: 0,
+            radius_on_use: 0.0,
+            radius_per_tick: 0.0,
+            owner: None,
+            owner_id: 0,
+        }
+    }
+}
+
+pub fn cloud(m: &Mob) -> Option<&Cloud> {
+    match &m.kind {
+        Kind::Cloud(c) => Some(c),
+        _ => None,
+    }
+}
+
+pub fn cloud_mut(m: &mut Mob) -> Option<&mut Cloud> {
+    match &mut m.kind {
+        Kind::Cloud(c) => Some(c),
+        _ => None,
+    }
+}
+
+pub fn radius(m: &Mob) -> f32 {
+    m.data.float(meta::AREA_EFFECT_CLOUD_RADIUS)
+}
+
+/// `setRadius`: clamped to 0..32 (the box follows, keeping the position).
+pub fn set_radius(m: &mut Mob, r: f32) {
+    m.data.set_float(meta::AREA_EFFECT_CLOUD_RADIUS, r.clamp(0.0, 32.0));
+}
+
+pub fn waiting(m: &Mob) -> bool {
+    m.data.bool(meta::AREA_EFFECT_CLOUD_WAITING)
+}
+
+pub fn set_waiting(m: &mut Mob, w: bool) {
+    m.data.set_bool(meta::AREA_EFFECT_CLOUD_WAITING, w);
+}
+
+/// `setPotionContents` and `setPotionDurationScale`.
+pub fn set_potion(m: &mut Mob, contents: Option<Tag>, scale: f32) {
+    if let Some(c) = cloud_mut(m) {
+        c.potion = contents;
+        c.duration_scale = scale;
+    }
+    update_particle(m);
+}
+
+/// `updateParticle`: the custom particle, else `entity_effect` in the potion's colour.
+fn update_particle(m: &mut Mob) {
+    let Some(c) = cloud(m) else { return };
+    let p = c.custom_particle.as_ref().and_then(sendable_particle).unwrap_or_else(|| {
+        let color = super::projectile::potion_color(c.potion.as_ref()).unwrap_or(EMPTY_COLOR);
+        Particle { ty: ENTITY_EFFECT, color: color | 0xff00_0000u32 as i32 }
+    });
+    m.data.set(meta::AREA_EFFECT_CLOUD_PARTICLE, Value::Particle(p));
+}
+
+/// A saved particle (`{type: "minecraft:...", ...options}`) as entity data can carry it:
+/// `entity_effect` with its colour or a type without options.
+fn sendable_particle(t: &Tag) -> Option<Particle> {
+    let c = t.as_compound()?;
+    let ty = crate::game::particle::by_name(c.str("type")?)?;
+    let parsed = crate::game::particle::parse(ty, Some(c)).ok()?;
+    let mut head = Vec::new();
+    crate::net::buf::Put::var(&mut head, ty as i32);
+    if ty as i32 == ENTITY_EFFECT && parsed.java.len() == head.len() + 4 {
+        let b = &parsed.java[head.len()..];
+        return Some(Particle { ty: ENTITY_EFFECT, color: i32::from_be_bytes([b[0], b[1], b[2], b[3]]) });
+    }
+    (parsed.java.len() == head.len()).then_some(Particle { ty: ty as i32, color: 0 })
+}
+
+/// The cloud a lingering potion leaves (`ThrownLingeringPotion.onHitAsPotion`): radius 3
+/// shrinking to nothing over 600 ticks and by half a block per entity it affects, after
+/// 10 ticks of waiting; the item's potion at its duration scale (a quarter by default).
+pub fn lingering(pos: [f64; 3], owner: Option<(Uuid, i32)>, item: &ItemStack) -> Mob {
+    let mut m = Mob::new(id::AREA_EFFECT_CLOUD, 0, pos, SpawnReason::Triggered);
+    set_radius(&mut m, 3.0);
+    let r = radius(&m);
+    let c = cloud_mut(&mut m).unwrap();
+    if let Some((u, i)) = owner {
+        c.owner = Some(u);
+        c.owner_id = i;
+    }
+    c.radius_on_use = -0.5;
+    c.duration = 600;
+    c.wait_time = 10;
+    c.radius_per_tick = -r / c.duration as f32;
+    let scale = match item.component("potion_duration_scale").and_then(|t| t.as_f64()) {
+        Some(s) => s as f32,
+        None if item.info().name == "lingering_potion" => 0.25,
+        None => 1.0,
+    };
+    set_potion(&mut m, item.component("potion_contents").cloned(), scale);
+    m
+}
+
+pub struct CloudBehavior;
+pub static CLOUD: CloudBehavior = CloudBehavior;
+
+impl Behavior for CloudBehavior {
+    fn create(&self, m: &mut Mob) {
+        m.kind = Kind::Cloud(Box::default());
+        m.no_physics = true;
+        m.data.set_float(meta::AREA_EFFECT_CLOUD_RADIUS, 3.0);
+        m.data.set_bool(meta::AREA_EFFECT_CLOUD_WAITING, false);
+        m.data.set(meta::AREA_EFFECT_CLOUD_PARTICLE, Value::Particle(Particle { ty: ENTITY_EFFECT, color: -1 }));
+    }
+
+    /// `EntityDimensions.scalable(radius * 2, 0.5)`.
+    fn dimensions(&self, m: &Mob) -> (f32, f32, f32) {
+        (radius(m) * 2.0, 0.5, 0.5 * 0.85)
+    }
+
+    fn hurt_non_living(&self, _m: &mut Mob, _cx: &mut Cx, _d: Damage, _amount: f32) -> bool {
+        false
+    }
+
+    fn save(&self, m: &Mob, c: &mut Compound) {
+        let Some(k) = cloud(m) else { return };
+        c.insert("Age", Tag::Int(m.age as i32));
+        c.insert("Duration", Tag::Int(k.duration));
+        c.insert("WaitTime", Tag::Int(k.wait_time));
+        c.insert("ReapplicationDelay", Tag::Int(k.reapplication_delay));
+        c.insert("DurationOnUse", Tag::Int(k.duration_on_use));
+        c.insert("RadiusOnUse", Tag::Float(k.radius_on_use));
+        c.insert("RadiusPerTick", Tag::Float(k.radius_per_tick));
+        c.insert("Radius", Tag::Float(radius(m)));
+        if let Some(p) = &k.custom_particle {
+            c.insert("custom_particle", p.clone());
+        }
+        if let Some(o) = k.owner {
+            c.insert("Owner", super::save::uuid_tag(o));
+        }
+        if let Some(p) = &k.potion {
+            c.insert("potion_contents", p.clone());
+        }
+        if k.duration_scale != 1.0 {
+            c.insert("potion_duration_scale", Tag::Float(k.duration_scale));
+        }
+    }
+
+    fn load(&self, m: &mut Mob, c: &Compound) {
+        m.age = c.int("Age").unwrap_or(0) as i32 as u32;
+        let f = |k: &str, d: f32| c.float(k).map_or(d, |v| v as f32);
+        set_radius(m, f("Radius", 3.0));
+        let owner = c.get("Owner").and_then(super::save::uuid_of);
+        let k = cloud_mut(m).unwrap();
+        k.duration = c.int("Duration").unwrap_or(-1) as i32;
+        k.wait_time = c.int("WaitTime").unwrap_or(20) as i32;
+        k.reapplication_delay = c.int("ReapplicationDelay").unwrap_or(20) as i32;
+        k.duration_on_use = c.int("DurationOnUse").unwrap_or(0) as i32;
+        k.radius_on_use = f("RadiusOnUse", 0.0);
+        k.radius_per_tick = f("RadiusPerTick", 0.0);
+        k.owner = owner;
+        k.owner_id = 0;
+        k.custom_particle = c.get("custom_particle").filter(|t| sendable_particle(t).is_some()).cloned();
+        let potion = c.get("potion_contents").cloned();
+        set_potion(m, potion, f("potion_duration_scale", 1.0));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lingering_cloud_is_set_up_like_vanilla() {
+        let mut item = ItemStack::new(crate::data::items::item_id("lingering_potion").unwrap(), 1);
+        item.set_component("potion_contents", Tag::String("minecraft:poison".into()));
+        let m = lingering([0.5, 64.0, 0.5], None, &item);
+        let c = cloud(&m).unwrap();
+        assert_eq!(radius(&m), 3.0);
+        assert_eq!((c.duration, c.wait_time, c.radius_on_use, c.duration_scale), (600, 10, -0.5, 0.25));
+        assert_eq!(c.radius_per_tick, -3.0 / 600.0);
+        assert_eq!(m.width(), 6.0);
+        // Poison's colour, opaque.
+        assert_eq!(m.data.get(meta::AREA_EFFECT_CLOUD_PARTICLE), &Value::Particle(Particle { ty: ENTITY_EFFECT, color: 0xff87a363u32 as i32 }));
+    }
+
+    #[test]
+    fn clouds_save_and_load() {
+        let mut item = ItemStack::new(crate::data::items::item_id("lingering_potion").unwrap(), 1);
+        item.set_component("potion_contents", Tag::String("minecraft:healing".into()));
+        let mut m = lingering([0.5, 64.0, 0.5], Some((Uuid::from_u128(7), 3)), &item);
+        m.age = 42;
+        set_radius(&mut m, 2.5);
+        let mut c = Compound::new();
+        CLOUD.save(&m, &mut c);
+        let mut n = Mob::new(id::AREA_EFFECT_CLOUD, 0, [0.0; 3], SpawnReason::Triggered);
+        CLOUD.load(&mut n, &c);
+        let (a, b) = (cloud(&m).unwrap(), cloud(&n).unwrap());
+        assert_eq!(n.age, 42);
+        assert_eq!(radius(&n), 2.5);
+        assert_eq!(
+            (b.duration, b.wait_time, b.radius_on_use, b.radius_per_tick, b.duration_scale),
+            (a.duration, a.wait_time, a.radius_on_use, a.radius_per_tick, a.duration_scale)
+        );
+        assert_eq!(b.owner, Some(Uuid::from_u128(7)));
+        assert_eq!(b.potion, a.potion);
+        assert_eq!(n.data.get(meta::AREA_EFFECT_CLOUD_PARTICLE), m.data.get(meta::AREA_EFFECT_CLOUD_PARTICLE));
+    }
+}

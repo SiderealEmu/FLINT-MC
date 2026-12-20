@@ -51,6 +51,11 @@ pub struct Player {
     pub exhaustion: f32,
     pub food_timer: u32,
     pub fall_distance: f64,
+    /// `currentImpulseImpactPos` (its height): a wind charge's push spares falls ending above
+    /// it. Cleared by `impulse_grace` running out on a landing.
+    pub impulse_y: Option<f64>,
+    /// `currentImpulseContextResetGraceTime`.
+    pub impulse_grace: u32,
     pub dead: bool,
     pub death_ticks: u32,
     /// Vanilla `invulnerableTime`: hits within 10 ticks of the last only deal the difference.
@@ -101,6 +106,8 @@ pub struct Player {
     pub flying: bool,
     /// Standing in portals (sim/portal.rs).
     pub portal: PortalState,
+    /// Sleeping in a bed (sim/bed.rs).
+    pub sleep: Sleep,
     /// Everything else from the save file, written back unchanged.
     pub extra: Compound,
 }
@@ -126,6 +133,16 @@ pub struct Env {
     pub last_pos: Option<[f64; 3]>,
     /// The air supply the client was last told.
     pub air_sent: i32,
+}
+
+/// Sleeping in a bed: vanilla `sleepingPos` and `Player.sleepCounter`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Sleep {
+    /// The bed block slept in (its head), while asleep.
+    pub bed: Option<[i32; 3]>,
+    /// Ticks asleep (up to 100: sleeping long enough to skip the night), then ticks since
+    /// waking (back to 0 at 110).
+    pub counter: i32,
 }
 
 /// Which kind of portal a player stands in.
@@ -257,6 +274,8 @@ impl Player {
             exhaustion: 0.0,
             food_timer: 0,
             fall_distance: 0.0,
+            impulse_y: None,
+            impulse_grace: 0,
             dead: false,
             death_ticks: 0,
             invulnerable: 0,
@@ -282,6 +301,7 @@ impl Player {
             shoulder_since: 0,
             flying: false,
             portal: PortalState::default(),
+            sleep: Sleep::default(),
             extra: Compound::new(),
         }
     }
@@ -399,6 +419,7 @@ impl Player {
         self.env.air = c.int("Air").unwrap_or(300).clamp(-20, 300) as i32;
         self.env.frozen = c.int("TicksFrozen").unwrap_or(0).clamp(0, 140) as i32;
         self.portal.cooldown = c.int("PortalCooldown").unwrap_or(0).max(0) as i32;
+        self.sleep.counter = c.int("SleepTimer").unwrap_or(0).clamp(0, 110) as i32;
         self.xp_level = c.int("XpLevel").unwrap_or(0).max(0) as i32;
         self.xp_progress = c.float("XpP").unwrap_or(0.0).clamp(0.0, 1.0) as f32;
         self.xp_total = c.int("XpTotal").unwrap_or(0).max(0) as i32;
@@ -420,6 +441,8 @@ impl Player {
         let dim = c.str("Dimension").map(crate::world::dim::Dim::from_key).or_else(|| c.int("Dimension").map(|i| crate::world::dim::Dim::from_key(&i.to_string())));
         self.snap.dim = dim.flatten().unwrap_or_default();
         self.extra = c;
+        // A player saved asleep wakes up on loading (vanilla `ServerPlayer.readAdditionalSaveData`).
+        self.extra.remove("sleeping_pos");
         if dim.is_some_and(|d| d.is_none()) {
             return None;
         }
@@ -466,6 +489,13 @@ impl Player {
             c.remove("TicksFrozen");
         }
         c.insert("PortalCooldown", Tag::Int(self.portal.cooldown));
+        c.insert("SleepTimer", Tag::Short(self.sleep.counter as i16));
+        match self.sleep.bed {
+            Some(b) => c.insert("sleeping_pos", Tag::IntArray(b.to_vec())),
+            None => {
+                c.remove("sleeping_pos");
+            }
+        }
         c.insert("XpLevel", Tag::Int(self.xp_level));
         c.insert("XpP", Tag::Float(self.xp_progress));
         c.insert("XpTotal", Tag::Int(self.xp_total));

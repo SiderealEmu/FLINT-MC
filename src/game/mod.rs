@@ -21,6 +21,7 @@ pub mod inventory;
 pub mod item;
 pub mod kind;
 pub mod loot;
+pub mod predicate;
 pub mod machine;
 pub mod map;
 pub mod menu;
@@ -131,6 +132,43 @@ pub struct EntitySnapshot {
 
 pub use damage::DamageKind;
 
+/// What kind of blast it is (vanilla's damage calculator, particles and sound for each
+/// caller of `Level.explode`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Blast {
+    /// TNT, creepers, beds: `ExplosionDamageCalculator` with the default particles and sound.
+    #[default]
+    Normal,
+    /// `WindCharge`: no damage, knockback x1.22, `#blocks_wind_charge_explosions` hold.
+    WindCharge,
+    /// `BreezeWindCharge`: no damage, knockback x1, triggers blocks only with mob griefing.
+    BreezeWindCharge,
+}
+
+impl Blast {
+    pub(crate) fn damages_entities(self) -> bool {
+        self == Blast::Normal
+    }
+    pub(crate) fn knockback(self) -> f32 {
+        match self {
+            Blast::WindCharge => 1.22,
+            _ => 1.0,
+        }
+    }
+    /// Blocks the blast cannot pass or touch (`SimpleExplosionDamageCalculator.immuneBlocks`).
+    pub(crate) fn immune_tag(self) -> Option<&'static str> {
+        (self != Blast::Normal).then_some("blocks_wind_charge_explosions")
+    }
+    /// (small particle, large particle, sound, block particles), as `ServerLevel.explode` sends them.
+    pub fn look(self) -> (&'static str, &'static str, &'static str, bool) {
+        match self {
+            Blast::Normal => ("minecraft:explosion", "minecraft:explosion_emitter", "minecraft:entity.generic.explode", true),
+            Blast::WindCharge => ("minecraft:gust_emitter_small", "minecraft:gust_emitter_large", "minecraft:entity.wind_charge.wind_burst", false),
+            Blast::BreezeWindCharge => ("minecraft:gust_emitter_small", "minecraft:gust_emitter_large", "minecraft:entity.breeze.wind_burst", false),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub enum Event {
     PlayerJoined(PlayerSnapshot),
@@ -191,7 +229,12 @@ pub enum Event {
     /// A sound at a position (Java sound event name, Bedrock level sound name).
     Sound { java: &'static str, bedrock: &'static str, pos: [f64; 3], volume: f32, pitch: f32 },
     /// An explosion's effects: its sound and particles, and how many blocks it hit.
-    Explosion { center: [f64; 3], radius: f32, blocks: i32, small: bool },
+    Explosion { center: [f64; 3], radius: f32, blocks: i32, small: bool, blast: Blast },
+    /// A game state change for this player (`ClientboundGameEventPacket`), such as 6, an
+    /// arrow of theirs hitting a player.
+    GameEvent { event: u8, value: f32 },
+    /// An item this player can't use for `ticks` (ender pearls, wind charges).
+    Cooldown { item: u16, ticks: i32 },
     /// A push added to the player's own motion (explosion knockback).
     Impulse([f64; 3]),
     /// A Bedrock level sound event (registry name, such as "power.on") with its extra data.
@@ -204,6 +247,9 @@ pub enum Event {
     /// say how far out the arm is now and was a tick ago. Java clients move pistons
     /// themselves from the block event.
     PistonArm { x: i32, y: i32, z: i32, sticky: bool, state: u8, progress: f32, last: f32 },
+    /// A player lay down in the bed at `bed`, or got up (`None`): the sleeping pose, and the
+    /// wake-up animation.
+    Sleeping { id: i32, bed: Option<[i32; 3]> },
     /// A Bedrock-only block event (BlockEventPacket), such as a note block's particle
     /// (`kind` = Bedrock instrument, `data` = note).
     BedrockBlockEvent { x: i32, y: i32, z: i32, kind: i32, data: i32 },
@@ -261,6 +307,9 @@ pub enum Event {
     PortalTravel,
     /// Roll the end credits; the client asks to respawn when they are over.
     ShowCredits,
+    /// The player's spawn point is now this bed or respawn anchor (Bedrock SetSpawnPosition;
+    /// Java clients are not told).
+    SpawnPoint { dim: crate::world::dim::Dim, pos: [i32; 3] },
     /// Push the player (knockback).
     Velocity([f64; 3]),
     GameMode(u8),
@@ -404,6 +453,8 @@ pub enum ToGame {
     InteractEntity { id: i32, target: i32, hand: u8 },
     Sprint { id: i32, on: bool },
     Respawn { id: i32 },
+    /// The player pressed "Leave Bed".
+    LeaveBed { id: i32 },
     /// Save everyone (shutdown); replies when done.
     Save { reply: oneshot::Sender<()> },
     /// Shut down: the game loop ends, plugins stop, everything is saved, then the reply
@@ -422,6 +473,7 @@ impl ToGame {
     pub fn player(&self) -> Option<i32> {
         match self {
             ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::Swing { id, .. } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } => Some(*id),
+            ToGame::LeaveBed { id } => Some(*id),
             ToGame::Join { .. } | ToGame::Save { .. } | ToGame::Stop { .. } | ToGame::ServerCommand { .. } => None,
         }
     }

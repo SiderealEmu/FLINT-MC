@@ -582,7 +582,7 @@ impl Sim {
         match kind::of(state) {
             Kind::Air => {}
             Kind::Other => {
-                if !self.fire_tick(state, p) && !self.speleothem_tick(state, p) && !self.cauldron_tick(state, p) && !self.falling_tick(state, p) && !self.scaffolding_tick(state, p) {
+                if !self.fire_tick(state, p) && !self.speleothem_tick(state, p) && !self.cauldron_tick(state, p) && !self.falling_tick(state, p) && !self.scaffolding_tick(state, p) && !self.dried_ghast_tick(state, p) {
                     self.plant_tick(state, p);
                 }
             }

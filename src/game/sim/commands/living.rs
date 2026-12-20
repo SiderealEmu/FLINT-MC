@@ -337,30 +337,6 @@ impl Sim {
             },
         )
     }
-
-    /// Where a player respawns: `Ok(None)` for the world spawn, `Ok(Some(..))` for their
-    /// spawn point (position, yaw, pitch), `Err(())` when the spawn point is blocked (vanilla
-    /// tells the player and uses the world spawn).
-    pub(in crate::game::sim) fn respawn_point(&self, id: i32) -> Result<Option<(crate::world::dim::Dim, [f64; 3], f32, f32)>, ()> {
-        let Some(p) = self.players.get(&id) else { return Ok(None) };
-        let Some(cfg) = p.extra.compound("respawn") else { return Ok(None) };
-        let Some(Tag::IntArray(v)) = cfg.get("pos") else { return Ok(None) };
-        // A dimension this server doesn't have means the world spawn (vanilla: no level).
-        let dim = cfg.str("dimension").map_or(Some(crate::world::dim::Dim::Overworld), crate::world::dim::Dim::from_key);
-        let Some(dim) = dim.filter(|_| v.len() == 3) else { return Ok(None) };
-        let world = self.worlds.get(dim);
-        let free = |y: i32| {
-            let s = world.get_block(v[0], y, v[2]);
-            !crate::data::behavior::solid(s) && !crate::data::behavior::liquid(s)
-        };
-        // Beds and respawn anchors are not in Flint yet, so only forced spawn points count.
-        if cfg.int("forced").unwrap_or(0) == 0 || !free(v[1]) || !free(v[1] + 1) {
-            return Err(());
-        }
-        let yaw = cfg.float("yaw").unwrap_or(0.0) as f32;
-        let pitch = cfg.float("pitch").unwrap_or(0.0) as f32;
-        Ok(Some((dim, [v[0] as f64 + 0.5, v[1] as f64 + 0.1, v[2] as f64 + 0.5], yaw, pitch)))
-    }
 }
 
 /// Vanilla `Enchantment.getFullname`.

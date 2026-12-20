@@ -21,6 +21,8 @@ pub mod kinds;
 pub mod motion;
 pub mod nav;
 pub mod path;
+pub mod projectile;
+pub mod cloud;
 pub mod save;
 pub mod scene;
 pub mod spawn;

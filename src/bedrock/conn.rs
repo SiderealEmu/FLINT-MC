@@ -695,6 +695,12 @@ impl Conn {
             }
             // The client says it is leaving (some clients send this instead of RakNet's own notice).
             (_, DISCONNECT) => self.rak.closed = true,
+            (Stage::Playing, PLAYER_ACTION) => {
+                let _ = r.uvar64().map_err(derr)?;
+                if r.zz32().map_err(derr)? == ACTION_STOP_SLEEPING {
+                    self.game.send(ToGame::LeaveBed { id: self.id });
+                }
+            }
             (Stage::Spawning | Stage::Playing, ANIMATE) => {
                 if r.u8().map_err(derr)? == 1 {
                     self.game.send(ToGame::Swing { id: self.id });
@@ -1046,6 +1052,11 @@ impl Conn {
                         }
                     }
                     MobUpdate::Head { head_yaw, .. } => p.head_yaw = *head_yaw,
+                    MobUpdate::Flight { pos, yaw, pitch, .. } => {
+                        p.pos = *pos;
+                        p.yaw = *yaw;
+                        p.pitch = *pitch;
+                    }
                     MobUpdate::Data { data, health, max_health, .. } => {
                         p.data = data.clone();
                         p.health = *health;
@@ -1156,6 +1167,10 @@ impl Conn {
                     ACTION_START_BREAK => Some(Dig::Start),
                     ACTION_ABORT_BREAK => Some(Dig::Abort),
                     ACTION_PREDICT_DESTROY_BLOCK => Some(Dig::Finish),
+                    ACTION_STOP_SLEEPING if self.stage == Stage::Playing => {
+                        self.game.send(ToGame::LeaveBed { id: self.id });
+                        None
+                    }
                     _ => None,
                 };
                 if let Some(action) = dig {
@@ -1511,6 +1526,8 @@ impl Conn {
             Event::Experience { progress, level, .. } => self.experience_event(*progress, *level),
             Event::YouDied { message } => self.died_event(message),
             Event::YouRespawned { pos } => self.respawned_event(*pos),
+            Event::Sleeping { id, bed } => self.sleeping(*id, *bed),
+            Event::SpawnPoint { dim, pos } => self.spawn_point(*dim, *pos),
             Event::PortalTravel => {
                 let p = self.pos;
                 self.send(LEVEL_SOUND_EVENT, |b| {
@@ -1591,8 +1608,16 @@ impl Conn {
                 self.remove_entities(ids);
             }
             Event::EntitiesMoved(moves) => self.entities_moved(moves),
-            Event::Explosion { center, radius: _, blocks: _, small } => self.explosion(*center, *small),
+            Event::Explosion { center, radius: _, blocks: _, small, blast } => self.explosion(*center, *small, *blast),
             Event::Impulse(v) => self.velocity_event(*v),
+            Event::GameEvent { event, value: _ } => self.game_event(*event),
+            Event::Cooldown { item, ticks } => {
+                let (name, ticks) = (crate::data::items::item(*item).name, *ticks);
+                self.send(CLIENT_START_ITEM_COOLDOWN, |b| {
+                    b.str(name);
+                    b.zz32(ticks);
+                });
+            }
             Event::MobsShown(list) => {
                 for m in list {
                     if self.stage == Stage::Playing {

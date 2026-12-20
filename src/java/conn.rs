@@ -366,9 +366,11 @@ mod ser {
     pub const FLOAT: i32 = 3;
     pub const ITEM_STACK: i32 = 7;
     pub const BOOLEAN: i32 = 8;
+    pub const OPTIONAL_BLOCK_POS: i32 = 11;
     pub const BLOCK_STATE: i32 = 14;
     pub const PARTICLES: i32 = 17;
     pub const OPTIONAL_UNSIGNED_INT: i32 = 19;
+    pub const POSE: i32 = 20;
 }
 
 struct Play {
@@ -1077,6 +1079,15 @@ impl Play {
             sb::USE_ITEM => {
                 let hand = r.var()?;
                 let seq = r.var()?;
+                // Vanilla turns the player to the packet's rotation first (handleUseItem).
+                if r.remaining() >= 8 {
+                    let (yaw, pitch) = (r.f32_be()?, r.f32_be()?);
+                    if (yaw, pitch) != (self.pos.yaw, self.pos.pitch) && yaw.is_finite() && pitch.is_finite() && self.awaiting_tp == 0 && !self.dead {
+                        self.pos.yaw = yaw;
+                        self.pos.pitch = pitch.clamp(-90.0, 90.0);
+                        self.game.send(ToGame::Move { id: me, pos: self.pos });
+                    }
+                }
                 if (0..2).contains(&hand) {
                     self.game.send(ToGame::UseItem { id: me, hand: hand as u8, seq });
                 }
@@ -1114,6 +1125,7 @@ impl Play {
             sb::PLAYER_COMMAND => {
                 let _id = r.var()?;
                 match r.var()? {
+                    0 => self.game.send(ToGame::LeaveBed { id: me }),
                     1 => self.game.send(ToGame::Sprint { id: me, on: true }),
                     2 => self.game.send(ToGame::Sprint { id: me, on: false }),
                     _ => {}
@@ -1364,7 +1376,7 @@ impl Play {
                 }
             }
             Event::TakeItem { collector, item, count } => {
-                if self.entities.contains_key(item) {
+                if self.entities.contains_key(item) || self.mobs.contains(item) {
                     self.c.send(cb::TAKE_ITEM_ENTITY, |b| {
                         b.var(*item);
                         b.var(*collector);
@@ -1737,6 +1749,32 @@ impl Play {
                     b.text_nbt(message);
                 });
             }
+            Event::Sleeping { id, bed } => {
+                if *id == self.id || self.entities.contains_key(id) {
+                    if bed.is_none() {
+                        self.c.send(cb::ANIMATE, |b| {
+                            b.var(*id);
+                            b.u8(0); // wake up
+                        });
+                    }
+                    // Pose (SLEEPING 2, STANDING 0) and the living entity's sleeping position.
+                    self.c.send(cb::SET_ENTITY_DATA, |b| {
+                        b.var(*id);
+                        b.u8(6);
+                        b.var(ser::POSE);
+                        b.var(if bed.is_some() { 2 } else { 0 });
+                        b.u8(14);
+                        b.var(ser::OPTIONAL_BLOCK_POS);
+                        b.bool(bed.is_some());
+                        if let Some([x, y, z]) = *bed {
+                            b.block_pos(x, y, z);
+                        }
+                        b.u8(0xff);
+                    });
+                }
+            }
+            // Java clients only know the world spawn.
+            Event::SpawnPoint { .. } => {}
             Event::PortalTravel => {
                 // Vanilla `TeleportTransition.playPortalSound`: level event 1032, which the
                 // client plays where the player is.
@@ -1771,12 +1809,14 @@ impl Play {
                 self.update_chunks(true);
                 self.teleport();
             }
-            Event::Explosion { center, radius, blocks, small } => {
-                // Vanilla ServerLevel.explode: ClientboundExplodePacket with the default TNT
-                // particles, the generic explosion sound and Level's block particle list.
+            Event::Explosion { center, radius, blocks, small, blast } => {
+                // Vanilla ServerLevel.explode: ClientboundExplodePacket with the caller's
+                // particles and sound (TNT's, a wind charge's) and Level's block particle list
+                // (none for wind charges).
                 let (center, radius, blocks) = (*center, *radius, *blocks);
+                let (small_p, large_p, sound, block_particles) = blast.look();
                 let particle = |n: &str| crate::game::particle::by_name(n).unwrap_or(0) as i32;
-                let big = particle(if *small { "minecraft:explosion" } else { "minecraft:explosion_emitter" });
+                let big = particle(if *small { small_p } else { large_p });
                 let (poof, smoke) = (particle("minecraft:poof"), particle("minecraft:smoke"));
                 self.c.send(cb::EXPLODE, |b| {
                     b.f64_be(center[0]);
@@ -1788,15 +1828,30 @@ impl Play {
                     b.var(big);
                     b.bool(true);
                     b.var(0); // direct sound event
-                    b.str("minecraft:entity.generic.explode");
+                    b.str(sound);
                     b.bool(false);
-                    b.var(2);
-                    for (p, scaling) in [(poof, 0.5f32), (smoke, 1.0)] {
+                    let list: &[(i32, f32)] = if block_particles { &[(poof, 0.5), (smoke, 1.0)] } else { &[] };
+                    b.var(list.len() as i32);
+                    for &(p, scaling) in list {
                         b.var(p);
                         b.f32_be(scaling);
                         b.f32_be(1.0); // speed
                         b.var(1); // weight
                     }
+                });
+            }
+            Event::GameEvent { event, value } => {
+                let (event, value) = (*event, *value);
+                self.c.send(cb::GAME_EVENT, |b| {
+                    b.u8(event);
+                    b.f32_be(value);
+                });
+            }
+            Event::Cooldown { item, ticks } => {
+                let (name, ticks) = (crate::data::items::item(*item).name, *ticks);
+                self.c.send(cb::COOLDOWN, |b| {
+                    b.str(&format!("minecraft:{name}"));
+                    b.var(ticks);
                 });
             }
             Event::Impulse(v) => {

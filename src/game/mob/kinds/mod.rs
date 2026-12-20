@@ -64,6 +64,10 @@ pub enum Kind {
         drown: zombie::Affliction,
         freeze: zombie::Affliction,
     },
+    /// Arrows, tridents and thrown items (`mob::projectile`).
+    Projectile(Box<super::projectile::Proj>),
+    /// Area effect clouds (`mob::cloud`).
+    Cloud(Box<super::cloud::Cloud>),
 }
 
 /// `Entity.playSound` for a mob's own sound: at the mob, in its sound source, played by
@@ -398,6 +402,10 @@ pub trait Behavior: Sync + Send {
     }
     fn save(&self, m: &Mob, c: &mut Compound) {}
     fn load(&self, m: &mut Mob, c: &Compound) {}
+    /// The `data` field of the entity's spawn packet (a projectile's owner id).
+    fn spawn_data(&self, m: &Mob) -> i32 {
+        0
+    }
 }
 
 /// Types with nothing of their own yet.
@@ -452,10 +460,14 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::PARROT => return &parrot::PARROT,
         id::ZOMBIE => return &zombie::ZOMBIE,
         id::HUSK => return &zombie::HUSK,
+        id::AREA_EFFECT_CLOUD => return &super::cloud::CLOUD,
         _ => {}
     }
     if super::types::get(ty).is_a(super::types_gen::base::ANIMAL) {
         return &BASIC_ANIMAL;
+    }
+    if super::projectile::is_flown(ty) {
+        return &super::projectile::PROJECTILE;
     }
     &GENERIC
 }

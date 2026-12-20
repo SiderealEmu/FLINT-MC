@@ -42,7 +42,7 @@ pub fn add_entity(b: &mut Vec<u8>, s: &MobSpawn) {
     b.u8(pack_degrees(s.pitch));
     b.u8(pack_degrees(s.yaw));
     b.u8(pack_degrees(s.head_yaw));
-    b.var(0);
+    b.var(s.spawn_data);
 }
 
 /// SET_ENTITY_DATA with the values in `mask` (bit = data id). False if there is nothing to send.
@@ -285,6 +285,7 @@ pub fn update(u: &MobUpdate) -> Option<(i32, Vec<u8>)> {
             b.var(6);
             id::SWING_ANIMATION
         }
+        MobUpdate::Flight { .. } => return None,
         MobUpdate::Passengers { id, list } => {
             b.var(*id);
             b.var(list.len() as i32);

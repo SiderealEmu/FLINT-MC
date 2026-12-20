@@ -139,6 +139,13 @@ impl Text {
         h.insert("command", Tag::String(cmd.to_string()));
         self.with("click_event", Tag::Compound(h))
     }
+    /// Run `cmd` (as the player) when clicked.
+    pub fn run_on_click(self, cmd: &str) -> Text {
+        let mut h = Compound::new();
+        h.insert("action", Tag::String("run_command".into()));
+        h.insert("command", Tag::String(cmd.to_string()));
+        self.with("click_event", Tag::Compound(h))
+    }
     pub fn copy_on_click(self, value: &str) -> Text {
         let mut h = Compound::new();
         h.insert("action", Tag::String("copy_to_clipboard".into()));
@@ -264,6 +271,15 @@ fn render(t: &Tag, out: &mut String, legacy: bool, stack: &mut Vec<Style>) {
                 out.push_str(sc.str("value").unwrap_or(""));
             } else if let Some(sel) = c.str("selector") {
                 out.push_str(sel);
+            } else if c.get("player").is_some() || c.str("object") == Some("player") {
+                // An object component (a player head): its fallback, or vanilla's default.
+                match c.get("fallback") {
+                    Some(f) => render(f, out, legacy, stack),
+                    None => match c.compound("player").and_then(|p| p.str("name")).or(c.str("player")) {
+                        Some(name) => out.push_str(&format!("[{name} head]")),
+                        None => out.push_str("[unknown player head]"),
+                    },
+                }
             }
             if let Some(extra) = c.list("extra") {
                 for e in extra {

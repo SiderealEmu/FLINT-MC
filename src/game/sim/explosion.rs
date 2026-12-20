@@ -27,7 +27,7 @@ pub(super) struct Tnt {
 
 /// `Level.ExplosionInteraction`: what the explosion may do to blocks.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-#[allow(dead_code)] // Block: beds and respawn anchors; Trigger: wind charges.
+#[allow(dead_code)] // Block: beds and respawn anchors.
 pub(in crate::game) enum Interaction {
     None,
     Block,
@@ -35,6 +35,8 @@ pub(in crate::game) enum Interaction {
     Tnt,
     Trigger,
 }
+
+pub(in crate::game) use crate::game::Blast;
 
 /// `Explosion.BlockInteraction`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -65,6 +67,17 @@ impl BlockView for Cache<'_> {
     fn height(&self, kind: usize, x: i32, z: i32) -> i32 {
         self.view.height(kind, x, z)
     }
+}
+
+/// What sets an explosion apart from a plain one (`explode_ext`).
+#[derive(Clone, Copy, Debug, Default)]
+pub(in crate::game) struct Special {
+    /// The damage type instead of (player) explosion.
+    pub damage: Option<DamageKind>,
+    /// A block that resists like water (a respawn anchor's spot when water is next to it).
+    pub water_at: Option<P>,
+    /// The damage calculator, particles and sound (wind charges').
+    pub blast: Blast,
 }
 
 /// An entity the blast can reach.
@@ -98,6 +111,22 @@ impl Sim {
     /// `Level.explode`: an explosion of `power` at `center`. `source` is the exploding entity
     /// (kept out of the blast), `by` the one who caused it (the damage is theirs).
     pub(in crate::game) fn explode(&mut self, center: [f64; 3], power: f32, fire: bool, interaction: Interaction, source: Option<i32>, by: Option<i32>) {
+        self.explode_ext(center, power, fire, interaction, source, by, Special::default());
+    }
+
+    /// `Level.explode` with a damage calculator, particles and sound other than the default
+    /// (wind charges).
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::game) fn explode_as(&mut self, center: [f64; 3], power: f32, fire: bool, interaction: Interaction, source: Option<i32>, by: Option<i32>, blast: Blast) {
+        self.explode_ext(center, power, fire, interaction, source, by, Special { blast, ..Special::default() });
+    }
+
+    /// `Level.explode` with a damage source of its own (beds and respawn anchors: "bad
+    /// respawn point") and, for a respawn anchor next to water, water's blast resistance at
+    /// one block (the anchor's `ExplosionDamageCalculator`), or a blast of another kind.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::game) fn explode_ext(&mut self, center: [f64; 3], power: f32, fire: bool, interaction: Interaction, source: Option<i32>, by: Option<i32>, special: Special) {
+        let blast = special.blast;
         let decay = |rule: &str| if self.rules.bool(rule) { Mode::DestroyWithDecay } else { Mode::Destroy };
         let mode = match interaction {
             Interaction::None => Mode::Keep,
@@ -109,10 +138,19 @@ impl Sim {
         };
         let world = self.world.clone();
         let cache = Cache { view: view::Region::new(&world), seen: Default::default() };
-        let blocks = exploded_positions(&cache, center, power);
-        self.explosion_hurt_entities(&cache, center, power, mode, source, by);
+        let blocks = exploded_positions(&cache, center, power, special.water_at, blast.immune_tag());
+        self.explosion_hurt_entities(&cache, center, power, mode, source, by, special.damage, blast);
         drop(cache);
-        if mode != Mode::Keep && mode != Mode::TriggerBlock {
+        if mode == Mode::TriggerBlock {
+            // `canTriggerBlocks`: a breeze's charges need mob griefing.
+            if blast != Blast::BreezeWindCharge || self.rules.bool("mob_griefing") {
+                let mut order = blocks.clone();
+                fastrand::shuffle(&mut order);
+                for p in order {
+                    self.trigger_block(p);
+                }
+            }
+        } else if mode != Mode::Keep {
             self.explosion_break_blocks(&blocks, power, mode, by);
         }
         if fire {
@@ -125,12 +163,13 @@ impl Sim {
         }
         self.send_block_changes();
         let small = power < 2.0 || mode == Mode::Keep;
-        let ev = Event::Explosion { center, radius: power, blocks: blocks.len() as i32, small };
+        let ev = Event::Explosion { center, radius: power, blocks: blocks.len() as i32, small, blast };
         self.broadcast_near(center, 64.0, ev);
     }
 
     /// `ServerExplosion.hurtEntities`.
-    fn explosion_hurt_entities(&mut self, cache: &Cache, center: [f64; 3], power: f32, mode: Mode, source: Option<i32>, by: Option<i32>) {
+    #[allow(clippy::too_many_arguments)]
+    fn explosion_hurt_entities(&mut self, cache: &Cache, center: [f64; 3], power: f32, mode: Mode, source: Option<i32>, by: Option<i32>, damage: Option<DamageKind>, blast: Blast) {
         if power < 1e-5 {
             return;
         }
@@ -179,7 +218,7 @@ impl Sim {
         found.sort_by_key(|t| match t.0 {
             Target::Player(i) | Target::Mob(i) | Target::Simple(i) => i,
         });
-        let kind = if by.is_some() { DamageKind::PlayerExplosion } else { DamageKind::Explosion };
+        let kind = damage.unwrap_or(if by.is_some() { DamageKind::PlayerExplosion } else { DamageKind::Explosion });
         let difficulty = self.s.difficulty;
         for (t, pos, bb, from) in found {
             let d = (pos[0] - center[0]).powi(2) + (pos[1] - center[1]).powi(2) + (pos[2] - center[2]).powi(2);
@@ -192,11 +231,12 @@ impl Sim {
                 let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
                 if l < 1e-4 { [0.0; 3] } else { [v[0] / l, v[1] / l, v[2] / l] }
             };
+            let damages = blast.damages_entities();
             let exposure = seen_percent(cache, center, &bb);
             // `getEntityDamageAmount`.
             let pw = (1.0 - dist) * exposure as f64;
-            let damage = ((pw * pw + pw) / 2.0 * 7.0 * r2 + 1.0) as f32;
-            let push = (1.0 - dist) * exposure as f64;
+            let damage = if damages { ((pw * pw + pw) / 2.0 * 7.0 * r2 + 1.0) as f32 } else { 0.0 };
+            let push = (1.0 - dist) * exposure as f64 * blast.knockback() as f64;
             match t {
                 Target::Player(id) => {
                     // Explosion damage always scales with difficulty for players.
@@ -206,10 +246,10 @@ impl Sim {
                         3 => damage * 1.5,
                         _ => damage,
                     };
-                    if scaled > 0.0 {
+                    if damages && scaled > 0.0 {
                         self.hurt(id, scaled, kind, by, 0.0);
                     }
-                    let Some(p) = self.players.get(&id) else { continue };
+                    let Some(p) = self.players.get_mut(&id) else { continue };
                     if p.dead {
                         continue;
                     }
@@ -217,10 +257,18 @@ impl Sim {
                     let k = push * (1.0 - resist);
                     let v = [dir[0] * k, dir[1] * k, dir[2] * k];
                     p.send(Event::Impulse(v));
+                    // `ServerPlayer.onExplosionHit`: a wind charge's blast spares the fall that
+                    // follows from above where it hit (`setIgnoreFallDamageFromCurrentImpulse`).
+                    if blast == Blast::WindCharge {
+                        p.impulse_y = Some(p.snap.pos.y);
+                        p.impulse_grace = p.impulse_grace.max(40);
+                    } else {
+                        p.impulse_grace = 0;
+                    }
                 }
                 Target::Mob(id) => {
                     let living = self.mobs.list.get(&id).is_some_and(|m| m.t.has(MobType::LIVING));
-                    if living {
+                    if living && damages {
                         self.hurt_mob(id, damage, kind, by);
                     }
                     if let Some(v) = self.entity_velocity(id) {
@@ -231,7 +279,8 @@ impl Sim {
                     let Some(e) = self.entities.get_mut(&id) else { continue };
                     // Items and orbs have 5 health, kept as an int (`(int)(5 - damage) <= 0`);
                     // a nether star shrugs explosions off.
-                    let breaks = match &e.body {
+                    let breaks = damages
+                        && match &e.body {
                         Body::Item { stack, .. } => damage > 4.0 && !(by_mob && !griefing) && stack.info().name != "nether_star" && stack.component("damage_resistant").is_none(),
                         Body::Xp { .. } => damage > 4.0,
                         _ => false,
@@ -417,7 +466,8 @@ impl Sim {
 }
 
 /// `ServerExplosion.calculateExplodedPositions`.
-fn exploded_positions(v: &Cache, center: [f64; 3], power: f32) -> Vec<P> {
+fn exploded_positions(v: &Cache, center: [f64; 3], power: f32, water_at: Option<P>, immune: Option<&str>) -> Vec<P> {
+    let immune = immune.and_then(|t| crate::data::items::tags().block(t));
     let mut set: HashSet<P> = HashSet::new();
     let mut out = Vec::new();
     for xx in 0..16 {
@@ -440,7 +490,15 @@ fn exploded_positions(v: &Cache, center: [f64; 3], power: f32) -> Vec<P> {
                     if !in_world(p) {
                         break;
                     }
-                    if let Some(r) = resistance(v.block(p[0], p[1], p[2])) {
+                    let state = v.block(p[0], p[1], p[2]);
+                    let r = if water_at == Some(p) {
+                        Some(100.0)
+                    } else if immune.is_some_and(|t| t.contains(registry().block_index(state))) {
+                        Some(3_600_000.0)
+                    } else {
+                        resistance(state)
+                    };
+                    if let Some(r) = r {
                         remaining -= (r + 0.3) * 0.3;
                     }
                     if remaining > 0.0 && set.insert(p) {

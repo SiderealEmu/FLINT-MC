@@ -143,6 +143,13 @@ pub(super) const MAX_AIR: i32 = 300;
 /// Actor data key: how strongly the powder snow overlay shows (0..1).
 const KEY_FREEZING_EFFECT_STRENGTH: u32 = 120;
 const KEY_AIR: u32 = 7;
+/// Actor data keys for players: their flags (bit 1: asleep) and the bed they sleep in.
+const KEY_PLAYER_FLAGS: u32 = 26;
+const KEY_BED_POSITION: u32 = 28;
+const PLAYER_FLAG_SLEEP: u8 = 2;
+/// Actor data type of block positions.
+const META_T_POS: u32 = 6;
+const SET_SPAWN_POSITION_ID: u32 = 43;
 /// Geyser's TNT offset: Bedrock draws primed TNT from 0.49 above its position.
 const TNT_OFFSET: f64 = 0.49;
 
@@ -1137,6 +1144,29 @@ impl Conn {
         });
     }
 
+    /// The Java game events Bedrock has no packet for, as Geyser plays them: 6, an arrow
+    /// of this player's hitting another player, is the orb sound at the player, low.
+    pub(super) fn game_event(&mut self, event: u8) {
+        if event != 6 {
+            return;
+        }
+        let pos = [self.pos.x as f32, self.pos.y as f32, self.pos.z as f32];
+        self.send(PLAY_SOUND, |b| {
+            b.str("random.orb");
+            b.zz32((pos[0] * 8.0) as i32);
+            b.zz32((pos[1] * 8.0) as i32);
+            b.zz32((pos[2] * 8.0) as i32);
+            b.f32_le(1.0);
+            b.f32_le(0.5);
+            b.zz32(0); // loop count
+            b.bool(false); // bypass the listener range check
+            b.bool(false); // handle
+            b.bool(false); // playback position
+            b.bool(false); // start delay
+            b.bool(false); // attach options
+        });
+    }
+
     pub(super) fn velocity_event(&mut self, v: [f64; 3]) {
         let id = self.id;
         self.send(SET_ACTOR_MOTION, |b| {
@@ -1148,10 +1178,17 @@ impl Conn {
 
     /// Vanilla's explosion packet as Geyser translates it: the block explosion level event
     /// (BDS sends it), the explosion particle and the explode sound.
-    pub(super) fn explosion(&mut self, center: [f64; 3], small: bool) {
+    pub(super) fn explosion(&mut self, center: [f64; 3], small: bool, blast: crate::game::Blast) {
+        use crate::game::Blast;
         if !self.loaded.contains(&ChunkPos::of_block(center[0].floor() as i32, center[2].floor() as i32)) {
             return;
         }
+        let (small_p, large_p, _, block_particles) = blast.look();
+        let sound = match blast {
+            Blast::Normal => "explode",
+            Blast::WindCharge => "wind_charge.burst",
+            Blast::BreezeWindCharge => "breeze_wind_charge.burst",
+        };
         let mut tag = crate::nbt::Compound::new();
         tag.insert("originX", crate::nbt::Tag::Float(center[0] as f32));
         tag.insert("originY", crate::nbt::Tag::Float(center[1] as f32));
@@ -1160,11 +1197,13 @@ impl Conn {
         crate::nbt::write_bedrock_network(&tag, &mut nbt);
         // The event data is the compound's tags without the root's type and name.
         let body = nbt[2..].to_vec();
-        self.send(LEVEL_EVENT_GENERIC, |b| {
-            b.zz32(LEVEL_EVENT_PARTICLE_BLOCK_EXPLOSION);
-            b.bytes(&body);
-        });
-        let ty = crate::game::particle::by_name(if small { "minecraft:explosion" } else { "minecraft:explosion_emitter" }).unwrap_or(0);
+        if block_particles {
+            self.send(LEVEL_EVENT_GENERIC, |b| {
+                b.zz32(LEVEL_EVENT_PARTICLE_BLOCK_EXPLOSION);
+                b.bytes(&body);
+            });
+        }
+        let ty = crate::game::particle::by_name(if small { small_p } else { large_p }).unwrap_or(0);
         let particle = crate::game::particle::bedrock_name(ty);
         if !particle.is_empty() {
             self.send(SPAWN_PARTICLE_EFFECT, |b| {
@@ -1176,7 +1215,7 @@ impl Conn {
             });
         }
         self.send(LEVEL_SOUND_EVENT, |b| {
-            b.str("explode");
+            b.str(sound);
             b.vec3(center[0] as f32, center[1] as f32, center[2] as f32);
             b.zz32(-1);
             b.str(":");
@@ -1329,7 +1368,7 @@ impl Conn {
 
     pub(super) fn take_item(&mut self, collector: i32, item: i32) {
         let visible_collector = collector == self.id || self.others.contains_key(&collector);
-        if self.entities.contains(&item) && visible_collector {
+        if (self.entities.contains(&item) || self.mobs.contains_key(&item)) && visible_collector {
             self.send(TAKE_ITEM_ACTOR, |b| {
                 b.uvar64(item as u64);
                 b.uvar64(collector as u64);
@@ -1382,6 +1421,49 @@ impl Conn {
             b.f32_le(55.0);
             b.bool(false);
             b.u8(0);
+        });
+    }
+
+    /// A player lay down in a bed (`Some`) or got up: the sleeping player flag and the bed
+    /// position, and the wake-up animation.
+    pub(super) fn sleeping(&mut self, id: i32, bed: Option<[i32; 3]>) {
+        if self.stage != Stage::Playing || (id != self.id && !self.others.contains_key(&id)) {
+            return;
+        }
+        if bed.is_none() {
+            self.send(ANIMATE, |b| {
+                b.u8(3); // wake up
+                b.uvar64(id as u64);
+                b.f32_le(0.0);
+                b.bool(false);
+                b.u8(0);
+            });
+        }
+        let [x, y, z] = bed.unwrap_or_default();
+        self.send(SET_ACTOR_DATA, |b| {
+            b.uvar64(id as u64);
+            b.uvar(2);
+            meta(b, KEY_PLAYER_FLAGS, META_T_BYTE);
+            b.u8(if bed.is_some() { PLAYER_FLAG_SLEEP } else { 0 });
+            meta(b, KEY_BED_POSITION, META_T_POS);
+            b.block_pos(x, y, z);
+            b.uvar(0);
+            b.uvar(0);
+            b.uvar64(0);
+        });
+    }
+
+    /// The player's own spawn point moved to a bed or anchor (SetSpawnPosition, player
+    /// spawn): the client then doesn't announce the bed as a new spawn point itself.
+    pub(super) fn spawn_point(&mut self, dim: Dim, pos: [i32; 3]) {
+        if self.stage != Stage::Playing {
+            return;
+        }
+        self.send(SET_SPAWN_POSITION_ID, |b| {
+            b.zz32(0); // player spawn
+            b.block_pos(pos[0], pos[1], pos[2]);
+            b.zz32(dim.bedrock_id());
+            b.block_pos(pos[0], pos[1], pos[2]);
         });
     }
 

@@ -82,4 +82,91 @@ impl Sim {
         };
         self.respond(src, &tr, false, true, None, |name, _| Text::tr(single, vec![name]), |n, _| Text::tr(multiple, vec![t(n.to_string())]))
     }
+
+    // ------------------------------------------------------------ /posteffect
+
+    /// A player's post effects (vanilla `ServerPlayer.postEffects`, saved as `post_effects`).
+    fn post_effects(&self, id: i32) -> Vec<String> {
+        let Some(p) = self.players.get(&id) else { return Vec::new() };
+        match p.extra.get("post_effects") {
+            Some(crate::nbt::Tag::List(_, l)) => l.iter().filter_map(|t| t.as_str().map(str::to_string)).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Store a player's post effects and send them (`sendPostEffects`).
+    fn set_post_effects(&mut self, id: i32, list: Vec<String>) {
+        let Some(p) = self.players.get_mut(&id) else { return };
+        let tags = list.iter().map(|s| crate::nbt::Tag::String(s.clone())).collect();
+        p.extra.insert("post_effects", crate::nbt::Tag::List(8, tags));
+        p.send(Event::Cmd(Arc::new(command_out::CmdEvent::PostEffects(list))));
+    }
+
+    /// Send a player their post effects: on joining and after a dimension change (vanilla
+    /// sends them on the first tick and from `teleport`).
+    pub(in crate::game::sim) fn send_post_effects(&mut self, id: i32) {
+        let list = self.post_effects(id);
+        self.set_post_effects(id, list);
+    }
+
+    /// A respawned player starts without post effects (vanilla makes a new `ServerPlayer`
+    /// and does not copy them).
+    pub(in crate::game::sim) fn reset_post_effects(&mut self, id: i32) {
+        self.set_post_effects(id, Vec::new());
+    }
+
+    /// `/posteffect add|remove|clear|list` (vanilla `PostEffectCommand`).
+    pub(super) fn cmd_posteffect(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+        let p = a.path();
+        let op = p.get(1).copied().unwrap_or("");
+        if op == "list" {
+            let id = *self.arg_players(a, "target", src)?.first().ok_or_else(|| CmdError::key("argument.entity.notfound.player"))?;
+            let list = self.post_effects(id);
+            let name = self.display_name(id);
+            if list.is_empty() {
+                self.ok(src, Text::tr("commands.posteffect.list.empty", vec![name]), false);
+            } else {
+                self.ok(src, Text::tr("commands.posteffect.list.success", vec![name, t(list.len().to_string()), t(list.join(", "))]), false);
+            }
+            return Ok(list.len() as i32);
+        }
+        let targets = self.arg_players(a, "targets", src)?;
+        let effect = a.str("posteffect").map(|s| if s.contains(':') { s.to_string() } else { format!("minecraft:{s}") });
+        let mut tr = super::entity::Tracker::new();
+        for id in targets {
+            let mut list = self.post_effects(id);
+            let changed = match (op, &effect) {
+                ("add", Some(e)) => !list.contains(e) && {
+                    list.push(e.clone());
+                    true
+                },
+                ("remove", Some(e)) => list.iter().position(|x| x == e).map(|i| list.remove(i)).is_some(),
+                _ => !list.is_empty() && {
+                    list.clear();
+                    true
+                },
+            };
+            if changed {
+                self.set_post_effects(id, list);
+            }
+            tr.track(id, changed as i32);
+        }
+        let e = t(effect.clone().unwrap_or_default());
+        let (fail, single, multiple) = match op {
+            "add" => ("commands.posteffect.add.failed", "commands.posteffect.add.success.single", "commands.posteffect.add.success.multiple"),
+            "remove" => ("commands.posteffect.remove.failed", "commands.posteffect.remove.success.single", "commands.posteffect.remove.success.multiple"),
+            _ => ("commands.posteffect.clear.failed", "commands.posteffect.clear.success.single", "commands.posteffect.clear.success.multiple"),
+        };
+        let with_effect = op != "clear";
+        let e2 = e.clone();
+        self.respond(
+            src,
+            &tr,
+            true,
+            true,
+            Some(CmdError::key(fail)),
+            |name, _| if with_effect { Text::tr(single, vec![e.clone(), name]) } else { Text::tr(single, vec![name]) },
+            |n, _| if with_effect { Text::tr(multiple, vec![e2.clone(), t(n.to_string())]) } else { Text::tr(multiple, vec![t(n.to_string())]) },
+        )
+    }
 }

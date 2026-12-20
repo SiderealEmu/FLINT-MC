@@ -326,7 +326,7 @@ impl Sim {
         }
         p.portal.won_game = false;
         let from = p.snap.dim;
-        let (dim, at, yaw, pitch) = self.respawn_target(id);
+        let (dim, at, yaw, pitch) = self.respawn_target(id, false, true);
         let pos = Pos { x: at[0], y: at[1], z: at[2], yaw, pitch, on_ground: true };
         let back = self.dim();
         if dim == from {
@@ -339,16 +339,20 @@ impl Sim {
     }
 
     /// Where a player goes when they respawn: their spawn point if it still works, else the
-    /// world spawn (`findRespawnPositionAndUseSpawnBlock`; a blocked spawn point tells the
-    /// player).
-    pub(super) fn respawn_target(&mut self, id: i32) -> (Dim, [f64; 3], f32, f32) {
+    /// world spawn (`findRespawnPositionAndUseSpawnBlock`, bed.rs). `consume`: an anchor
+    /// loses a charge. A missing or blocked spawn point tells the player, and respawning
+    /// (`forget`) forgets it (vanilla `PlayerList.respawn` doesn't copy it).
+    pub(super) fn respawn_target(&mut self, id: i32, consume: bool, forget: bool) -> (Dim, [f64; 3], f32, f32) {
         let (sx, sy, sz) = self.worlds.overworld.spawn();
-        match self.respawn_point(id) {
-            Ok(Some(at)) => at,
-            Ok(None) => (Dim::Overworld, [sx, sy, sz], 0.0, 0.0),
-            Err(()) => {
-                if let Some(p) = self.players.get(&id) {
+        match self.find_respawn(id, consume) {
+            super::bed::Respawn::At(d, at, yaw, pitch) => (d, at, yaw, pitch),
+            super::bed::Respawn::World => (Dim::Overworld, [sx, sy, sz], 0.0, 0.0),
+            super::bed::Respawn::Missing => {
+                if let Some(p) = self.players.get_mut(&id) {
                     p.send(Event::Cmd(Arc::new(super::command_out::CmdEvent::NoRespawnBlock)));
+                    if forget {
+                        p.extra.remove("respawn");
+                    }
                 }
                 (Dim::Overworld, [sx, sy, sz], 0.0, 0.0)
             }
@@ -452,7 +456,7 @@ impl Sim {
         let from = self.dim();
         if from == Dim::End {
             if let Some(id) = t.player {
-                let (dim, pos, yaw, pitch) = self.respawn_target(id);
+                let (dim, pos, yaw, pitch) = self.respawn_target(id, false, false);
                 return Exit { dim, pos, rot: Rot::Both(yaw, pitch), sound: false };
             }
             // `Entity.adjustSpawnLocation`: on top of the world spawn's column.

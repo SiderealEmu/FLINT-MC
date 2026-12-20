@@ -1578,6 +1578,54 @@ impl Sim {
         }
     }
 
+    /// `onExplosionHit` for a blast that triggers blocks (wind charges): buttons press,
+    /// levers flip, doors, trapdoors and gates swing (not iron ones, nor powered ones), bells
+    /// ring and lit candles go out.
+    pub(super) fn trigger_block(&mut self, p: P) {
+        let state = self.bs(p);
+        let name = registry().block_of(state).name;
+        match kind::of(state) {
+            Kind::Button => {
+                self.button_press(state, p);
+            }
+            Kind::Lever => self.lever_pull(state, p),
+            Kind::Door if kind::value(state, "half") == Some("lower") && !name.starts_with("iron_") && !powered(state) => {
+                let open = !kind::get_bool(state, "open");
+                let flags = fl::CLIENTS | fl::IMMEDIATE;
+                self.set_block_flags(p, kind::set_bool(state, "open", open), flags);
+                let up = rel(p, UP);
+                let other = self.bs(up);
+                if registry().block_of(other).name == name {
+                    self.set_block_flags(up, kind::set_bool(other, "open", open), flags);
+                }
+                self.door_sound(state, p, open);
+            }
+            Kind::TrapDoor if !name.starts_with("iron_") && !powered(state) => {
+                let open = !kind::get_bool(state, "open");
+                self.set_block_flags(p, kind::set_bool(state, "open", open), fl::CLIENTS);
+                if kind::get_bool(state, "waterlogged") {
+                    self.schedule_fluid(p, behavior::WATER, 5);
+                }
+                self.trapdoor_sound(state, p, open);
+            }
+            Kind::FenceGate if !powered(state) => {
+                let open = kind::get_bool(state, "open");
+                self.set_and_update(p, kind::set_bool(state, "open", !open));
+                self.gate_sound(state, p, !open);
+            }
+            Kind::Bell => self.ring_bell(state, p),
+            _ => {
+                let tags = crate::data::items::tags();
+                let b = registry().block_index(state);
+                let candle = ["candles", "candle_cakes"].iter().any(|t| tags.block(t).is_some_and(|t| t.contains(b)));
+                if candle && kind::get_bool(state, "lit") {
+                    self.set_block_flags(p, kind::set_bool(state, "lit", false), fl::ALL | fl::IMMEDIATE);
+                    self.play(p, "block.candle.extinguish", "extinguish.candle", 1.0, 1.0);
+                }
+            }
+        }
+    }
+
     /// `BellBlock.attemptToRing` from redstone: rings towards its facing.
     fn ring_bell(&mut self, state: u16, p: P) {
         let d = facing(state);

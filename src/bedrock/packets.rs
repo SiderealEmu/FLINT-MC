@@ -19,6 +19,8 @@ pub const ADD_PLAYER: u32 = 12;
 pub const ADD_ACTOR: u32 = 13;
 pub const ADD_ITEM_ACTOR: u32 = 15;
 pub const TAKE_ITEM_ACTOR: u32 = 17;
+pub const PLAY_SOUND: u32 = 86;
+pub const CLIENT_START_ITEM_COOLDOWN: u32 = 176;
 pub const REMOVE_ACTOR: u32 = 14;
 pub const SET_ACTOR_LINK: u32 = 41;
 pub const MOVE_ACTOR_ABSOLUTE: u32 = 18;
@@ -189,6 +191,8 @@ pub const ACTION_START_BREAK: i32 = 0;
 pub const ACTION_ABORT_BREAK: i32 = 1;
 pub const ACTION_CRACK_BREAK: i32 = 18;
 pub const ACTION_PREDICT_DESTROY_BLOCK: i32 = 26;
+/// The player pressed "Leave Bed" (PlayerAction, or a PlayerAuthInput block action).
+pub const ACTION_STOP_SLEEPING: i32 = 6;
 
 pub trait BedrockPut: Put {
     fn b_uuid(&mut self, u: &Uuid) {

@@ -39,6 +39,7 @@ pub mod cb {
     pub const CONTAINER_SET_CONTENT: i32 = 19;
     pub const CONTAINER_SET_DATA: i32 = 20;
     pub const CONTAINER_SET_SLOT: i32 = 21;
+    pub const COOLDOWN: i32 = 23;
     pub const DAMAGE_EVENT: i32 = 26;
     pub const DISCONNECT: i32 = 33;
     pub const ENTITY_EVENT: i32 = 35;
@@ -109,6 +110,7 @@ pub mod cb {
     pub const WAYPOINT: i32 = 142;
     pub const CLEAR_DIALOG: i32 = 143;
     pub const SHOW_DIALOG: i32 = 144;
+    pub const POST_EFFECTS: i32 = 84;
     pub const TICKING_STATE: i32 = 131;
     pub const TICKING_STEP: i32 = 132;
 }
