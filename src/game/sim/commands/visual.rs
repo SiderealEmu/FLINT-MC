@@ -35,3 +35,51 @@ impl Sim {
         Ok(n)
     }
 }
+
+impl Sim {
+    /// `/dialog show|clear` (vanilla `DialogCommand`).
+    pub(super) fn cmd_dialog(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+        let targets = self.arg_players(a, "targets", src)?;
+        let show = a.path().get(1) == Some(&"show");
+        let ev = if show {
+            let dialog = match a.get("dialog") {
+                Some(Arg::Inline(crate::command::args::IdOrInline::Inline(tag))) => {
+                    let mut tag = tag.clone();
+                    // Vanilla writes the dialog back through its dispatch codec, which adds
+                    // "type" after the fields (it shares a hash bucket with "title").
+                    if let crate::nbt::Tag::Compound(c) = &mut tag {
+                        if let Some(ty) = c.remove("type") {
+                            c.insert("type", ty);
+                        }
+                    }
+                    crate::nbt::java_map_order(&mut tag);
+                    command_out::Dialog::Inline(tag)
+                }
+                Some(Arg::Inline(crate::command::args::IdOrInline::Id(id))) => {
+                    // Registry names are kept without "minecraft:".
+                    let short = id.strip_prefix("minecraft:").unwrap_or(id);
+                    let i = crate::data::java_registry("minecraft:dialog").iter().position(|&n| n == short).unwrap_or(0);
+                    command_out::Dialog::Registered(i as i32)
+                }
+                _ => return Err(CmdError::key("command.unknown.argument")),
+            };
+            command_out::CmdEvent::ShowDialog(dialog)
+        } else {
+            command_out::CmdEvent::ClearDialog
+        };
+        let ev = Arc::new(ev);
+        let mut tr = super::entity::Tracker::new();
+        for id in targets {
+            if let Some(p) = self.players.get(&id) {
+                p.send(Event::Cmd(ev.clone()));
+            }
+            tr.track(id, 1);
+        }
+        let (single, multiple) = if show {
+            ("commands.dialog.show.single", "commands.dialog.show.multiple")
+        } else {
+            ("commands.dialog.clear.single", "commands.dialog.clear.multiple")
+        };
+        self.respond(src, &tr, false, true, None, |name, _| Text::tr(single, vec![name]), |n, _| Text::tr(multiple, vec![t(n.to_string())]))
+    }
+}

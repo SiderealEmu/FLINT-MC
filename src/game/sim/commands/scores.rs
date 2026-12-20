@@ -235,8 +235,12 @@ impl Sim {
     fn team_changed(&mut self, name: &str) {
         let Some(t) = self.cmd.scores.team(name) else { return };
         let ev = CmdEvent::Team { name: t.name.clone(), method: 2, info: Some(Self::team_info(t)), members: Vec::new() };
+        let members = t.members.clone();
         self.cmd.scores.dirty = true;
         self.sb_send(ev);
+        for m in &members {
+            self.waypoint_team_changed(m);
+        }
     }
 
     fn team_mut(&mut self, name: &str) -> Option<&mut Team> {
@@ -254,6 +258,7 @@ impl Sim {
         self.cmd.scores.dirty = true;
         self.sb_send(CmdEvent::Team { name: team.to_string(), method: 3, info: None, members: vec![holder.to_string()] });
         self.sync_mob_team(holder);
+        self.waypoint_team_changed(holder);
         true
     }
 
@@ -265,6 +270,7 @@ impl Sim {
         self.cmd.scores.dirty = true;
         self.sb_send(CmdEvent::Team { name, method: 4, info: None, members: vec![holder.to_string()] });
         self.sync_mob_team(holder);
+        self.waypoint_team_changed(holder);
         true
     }
 
@@ -816,6 +822,7 @@ impl Sim {
                 self.sb_send(CmdEvent::Team { name, method: 1, info: None, members: Vec::new() });
                 for m in &tm.members {
                     self.sync_mob_team(m);
+                    self.waypoint_team_changed(m);
                 }
                 self.ok(src, Text::tr("commands.team.remove.success", vec![Self::team_text(&tm)]), true);
                 Ok(self.cmd.scores.teams.len() as i32)

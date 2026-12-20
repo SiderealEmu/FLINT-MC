@@ -88,6 +88,9 @@ pub struct Player {
     pub attrs_changed: bool,
     /// Ticks since the player joined or respawned (endless effects tick by it).
     pub age: u32,
+    /// The client's view distance in chunks (vanilla `ChunkMap.getPlayerViewDistance`);
+    /// 0 until a Java client has told it.
+    pub view: i32,
     /// Burning, breath and freezing (sim/environment.rs).
     pub env: Env,
     /// The saved forms of the parrots on the left and right shoulder (empty: none), and the
@@ -216,6 +219,7 @@ impl Player {
             attrs_sent: Vec::new(),
             attrs_changed: false,
             age: 0,
+            view: 0,
             food: 20,
             saturation: 5.0,
             exhaustion: 0.0,

@@ -294,7 +294,7 @@ fn is_global(ev: &Event) -> bool {
     use super::command_out::CmdEvent as C;
     match ev {
         Event::Chat(_) | Event::Message { .. } | Event::PlayerJoined(_) | Event::PlayerLeft { .. } | Event::PlayerRespawned(_) | Event::PlayerDimension(_) | Event::Time(_) | Event::Weather(_) => true,
-        Event::Cmd(c) => !matches!(**c, C::Sound { .. } | C::StopSound { .. } | C::Particle { .. } | C::ChunkBiomes { .. } | C::Camera { .. } | C::ViewPos { .. }),
+        Event::Cmd(c) => !matches!(**c, C::Sound { .. } | C::StopSound { .. } | C::Particle { .. } | C::ChunkBiomes { .. } | C::Camera { .. } | C::ViewPos { .. } | C::SwingArm { .. }),
         _ => false,
     }
 }
@@ -724,6 +724,11 @@ impl Sim {
                     p.env.sneaking = sneaking;
                 }
                 self.player_sneak(id, sneaking)
+            }
+            ToGame::ViewDistance { id, view } => {
+                if let Some(p) = self.players.get_mut(&id) {
+                    p.view = view;
+                }
             }
             ToGame::SeenAdvancements { id, tab } => self.adv_seen_tab(id, &tab),
             ToGame::Leave { id } => {
@@ -1212,6 +1217,8 @@ impl Sim {
         } else {
             self.track_mobs();
         }
+        // The level's locator bar connections (vanilla updates them as entities move).
+        self.tick_waypoints();
         self.refresh_tickers();
         if runs {
             self.tick_pistons();

@@ -253,7 +253,12 @@ impl Sim {
                 Ok(stacks.iter().filter(|s| entity::item_matches(pred, s)).map(|s| s.count as i32).sum())
             }
             "predicate" => Ok(0),
-            "stopwatch" => Ok(0),
+            "stopwatch" => {
+                let id = stopwatch::full_id(a.str("id").unwrap_or(""));
+                let secs = self.cmd.stopwatches.elapsed_secs(&id)?;
+                let Some(Arg::FloatRange((lo, hi))) = a.get("range") else { return Ok(0) };
+                Ok((lo.is_none_or(|l| secs >= l) && hi.is_none_or(|h| secs <= h)) as i32)
+            }
             _ => Err(CmdError::key("command.unknown.argument")),
         }
     }
