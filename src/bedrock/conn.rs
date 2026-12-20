@@ -29,6 +29,10 @@ const CHUNKS_PER_BATCH: usize = 32;
 const SKIN_BYTES_PER_BATCH: usize = 512 * 1024;
 /// Eye height: Bedrock positions players by their eyes.
 const EYE: f64 = 1.62;
+/// The body of the VoxelShapes packet: vanilla's block collision shapes, sent before
+/// StartGame as Bedrock Dedicated Server does. Blocks whose shape is missing lose their
+/// collision in the game. Built by tools/gen_voxel_shapes.py.
+static VOXEL_SHAPES_RAW: &[u8] = include_bytes!("../../assets/bedrock_voxel_shapes.bin");
 
 /// Data shared by all Bedrock connections, built once.
 pub struct Shared {
@@ -808,11 +812,7 @@ impl Conn {
             }
             b.u8(0);
         });
-        self.send(VOXEL_SHAPES, |b| {
-            b.uvar(0);
-            b.uvar(0);
-            b.u16_le(0);
-        });
+        self.send(VOXEL_SHAPES, |b| b.extend_from_slice(VOXEL_SHAPES_RAW));
         let flat = self.dim == Dim::Overworld && self.world.is_flat();
         let dim = self.dim.bedrock_id();
         let hardcore = self.cfg.hardcore;
@@ -1980,4 +1980,37 @@ fn angle_byte(deg: f32) -> u8 {
     (deg.rem_euclid(360.0) / (360.0 / 256.0)) as u8
 }
 
+#[cfg(test)]
+mod voxel_shape_tests {
+    use super::VOXEL_SHAPES_RAW;
+    use crate::net::buf::{DResult, Reader};
 
+    /// The VoxelShapes body reads back whole, the way the game parses it.
+    #[test]
+    fn voxel_shapes_body_is_complete() {
+        fn read(r: &mut Reader) -> DResult<(usize, usize)> {
+            let shapes = r.uvar()? as usize;
+            for _ in 0..shapes {
+                let size = [r.u8()?, r.u8()?, r.u8()?];
+                let cells = r.uvar()? as usize;
+                assert_eq!(cells, size.iter().map(|&n| n as usize).product::<usize>().div_ceil(8)); // one bit a cell
+                r.take(cells)?;
+                for _ in 0..3 {
+                    let n = r.uvar()? as usize;
+                    r.take(n * 4)?;
+                }
+            }
+            let names = r.uvar()? as usize;
+            for _ in 0..names {
+                assert!(r.str(256)?.starts_with("minecraft:"));
+                r.take(2)?;
+            }
+            r.take(2)?;
+            Ok((shapes, names))
+        }
+        let mut r = Reader::new(VOXEL_SHAPES_RAW);
+        let (shapes, names) = read(&mut r).expect("VoxelShapes body");
+        assert_eq!((shapes, names), (287, 220));
+        assert_eq!(r.remaining(), 0);
+    }
+}
