@@ -100,7 +100,9 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   every 5 minutes and on shutdown. It holds vanilla's `session.lock`, so two servers never
   write one world.
 - Online mode (on by default, like vanilla): Java players are checked with Mojang's session
-  server (real UUIDs and skins) and their connection is encrypted with AES-CFB8. Bedrock
+  server (real UUIDs and skins) and their connection is encrypted with AES-CFB8, keyed by
+  the X25519 and HKDF-SHA256 key exchange that 26.4 brought in (a key and IV for each
+  direction, and an HMAC that proves both sides saw the same exchange). Bedrock
   players are checked against Xbox Live (the multiplayer token signed by Minecraft's
   authorization service, or the older Mojang-rooted certificate chain), and their
   connection is encrypted with AES-256 after a P-384 key exchange, with a checksum on
@@ -363,11 +365,15 @@ timeout_ms = 1000         # longest one event may run before the plugin is stopp
 - **Vanilla can read what Flint writes.** A test edits a vanilla world in Flint, the world
   is opened and saved by vanilla 26.4.1 (no chunk errors logged), and Flint then finds every
   edit intact (`cargo test -- --ignored vanilla_roundtrip`).
-- **Online mode.** An encrypting Java bot logged in against a local stand-in for Mojang's
-  session server (100 bots, all chunks decrypted correctly), and the PrismarineJS client
-  completed an encrypted Bedrock login and spawn. Unit tests cover the server hash against
-  known values, AES-CFB8 against OpenSSL, the Bedrock key exchange, and token signatures
-  (valid, wrong audience, unknown key, forged client data). The real Mojang and Xbox Live
+- **Online mode.** [`tools/online_bot.py`](../tools/online_bot.py) does 26.4's Java key
+  exchange against a local stand-in for Mojang's session server: it joins over the encrypted
+  connection, a wrong signature is refused before the session server is asked, and a name
+  the session server rejects gets "Failed to verify username!". The PrismarineJS client
+  completed an encrypted Bedrock login and spawn. Unit tests cover the Java key derivation
+  against the known answers Velocity and Gate test their ports with, AES-CFB8 against
+  OpenSSL, the Bedrock key exchange, and token signatures (valid, wrong audience, unknown
+  key, forged client data). `flint-bench` still speaks the RSA login from before 26.4, so
+  its online mode no longer works against Flint. The real Mojang and Xbox Live
   services could not be reached from the test machine, so a login with real accounts is
   still to be confirmed.
 - **Independent Bedrock client.** The PrismarineJS `bedrock-protocol` client for 1.26.70
