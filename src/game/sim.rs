@@ -91,6 +91,8 @@ mod riding_tests;
 mod skeleton_tests;
 #[cfg(test)]
 mod spider_tests;
+#[cfg(test)]
+mod creeper_tests;
 mod redstone;
 #[cfg(test)]
 mod redstone_tests;
@@ -267,7 +269,10 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::wor
                         stopped = Some(reply);
                         break;
                     }
-                    Some(msg) => sim.handle(msg),
+                    Some(msg) => {
+                        sim.handle(msg);
+                        sim.flush_chat();
+                    }
                 }
             }
             _ = keep.tick(), if !sim.players.nobody() || sim.has_forced_chunks() => {
@@ -284,8 +289,10 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::wor
                 sim.enter(here);
             }
             // Plugin timers keep running while nobody is online (the game itself waits).
-            _ = tick.tick(), if (!sim.players.nobody() && !period.1) || (sim.players.nobody() && (sim.plugins.timers || sim.cmd.prof.active())) => {
-                if sim.players.nobody() { sim.idle_tick() } else { sim.run_tick() }
+            // With nobody online the game runs for pause_when_empty_seconds, then only plugin
+            // timers and profilers keep the loop going.
+            _ = tick.tick(), if (!sim.players.nobody() && !period.1) || (sim.players.nobody() && (sim.plugins.timers || sim.cmd.prof.active() || sim.awake_while_empty())) => {
+                if sim.count_empty_tick() { sim.run_tick() } else { sim.idle_tick() }
             }
             _ = std::future::ready(()), if !sim.players.nobody() && period.1 => sim.run_tick(),
         }
@@ -1300,6 +1307,10 @@ impl Sim {
         }
         self.enter(Dim::Overworld);
         self.fight_drop_absent();
+        // Vanilla `GameTestTicker`: tests tick after the levels.
+        if runs {
+            self.gametest_tick();
+        }
         if self.tick % 6000 == 0 {
             self.save_maps();
         }
@@ -1312,6 +1323,7 @@ impl Sim {
             self.save_time();
         }
         self.plugin_tick();
+        self.flush_chat();
         self.flush();
         self.tick_rate_end(started);
         self.prof_tick_end(started);

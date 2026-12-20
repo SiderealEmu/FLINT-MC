@@ -42,6 +42,8 @@ pub enum CmdEvent {
     ChunkBiomes(Vec<(crate::world::ChunkPos, Vec<u8>)>),
     /// Look through this entity (the player's own id: their own eyes again).
     Camera(i32),
+    /// `/test pos`: highlight a block (its absolute and test-relative positions).
+    TestHighlight { abs: [i32; 3], rel: [i32; 3] },
     /// A locator bar change (`waypoint`): op 0 track, 1 untrack, 2 update; the icon and
     /// where it is (None when untracking).
     Waypoint { op: u8, uuid: uuid::Uuid, body: Option<(WaypointIcon, WaypointKind)> },

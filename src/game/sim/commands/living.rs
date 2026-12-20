@@ -246,6 +246,8 @@ impl Sim {
             };
             let p = pos[i];
             let y = self.spread_y(p, max_height);
+            // `teleportTo`: a passenger gets off first.
+            self.stop_riding(id);
             self.teleport_ent(id, [p[0].floor() + 0.5, y as f64, p[1].floor() + 0.5], None);
             let closest = pos.iter().enumerate().filter(|&(j, _)| j != i).map(|(_, &q)| dist(p, q)).fold(f64::MAX, f64::min);
             avg += closest;

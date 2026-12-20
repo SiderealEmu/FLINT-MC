@@ -29,6 +29,8 @@ pub struct Ctx<'a> {
     pub block_entity: Option<&'a Compound>,
     /// The entity the table is about ("this"), for `entity_properties` conditions.
     pub this: Option<&'a This>,
+    /// The entity that killed it ("attacker": creepers drop music discs to skeletons).
+    pub attacker: Option<&'a This>,
     /// Makes an explorer map (`exploration_map`): a new map id and the structure it points
     /// at, or None when nothing was found. Without it explorer maps stay blank.
     pub explore: Option<&'a dyn Fn(&ExploreMap) -> Option<(i32, [i32; 3])>>,
@@ -62,6 +64,22 @@ pub struct This {
     pub on_fire: bool,
     /// `type_specific/fishing_hook`: whether the bobber fishes in open water.
     pub open_water: Option<bool>,
+    /// Its entity type (`minecraft:entity_type`).
+    pub entity_type: Option<u16>,
+}
+
+/// `minecraft:entity_type` of an entity predicate: a type, a #tag or a list of types.
+fn entity_type_matches(ty: u16, v: &Value) -> bool {
+    use crate::game::mob::types;
+    let one = |s: &str| match s.strip_prefix('#') {
+        Some(tag) => types::is(ty, tag),
+        None => types::by_name(s) == Some(ty),
+    };
+    match v {
+        Value::String(s) => one(s),
+        Value::Array(a) => a.iter().any(|x| x.as_str().is_some_and(one)),
+        _ => false,
+    }
 }
 
 /// An entity predicate against the "this" entity. Parts it cannot test fail.
@@ -74,6 +92,7 @@ fn this_matches(t: &This, p: &Value) -> bool {
                 cv.as_str().is_some_and(|want| t.components.iter().any(|(n, val)| n == ck && strip(val) == strip(want)))
             })
         }),
+        "entity_type" => t.entity_type.is_some_and(|ty| entity_type_matches(ty, v)),
         "type_specific/sheep" => v["sheared"].as_bool().is_none_or(|s| t.sheared == Some(s)),
         "type_specific/fishing_hook" => v["in_open_water"].as_bool().is_none_or(|w| t.open_water == Some(w)),
         "flags" => v.as_object().is_some_and(|o| o.iter().all(|(f, want)| f == "is_on_fire" && want.as_bool() == Some(t.on_fire))),
@@ -309,7 +328,9 @@ fn produce(e: &Value, ctx: &Ctx, out: &mut Vec<ItemStack>, depth: u8) {
             _ => {}
         },
         "tag" => {
-            let tag = e["name"].as_str().unwrap_or("");
+            // 26.x names the tag under "items" ("#minecraft:creeper_drop_music_discs").
+            let tag = e["name"].as_str().or_else(|| e["items"].as_str()).unwrap_or("");
+            let tag = tag.strip_prefix('#').unwrap_or(tag);
             let members: Vec<u16> = (0..items::ITEMS.len() as u16).filter(|&i| item_in_tag(i, tag)).collect();
             if e["expand"].as_bool() == Some(true) {
                 if !members.is_empty() {
@@ -403,7 +424,11 @@ fn condition(c: &Value, ctx: &Ctx) -> bool {
                     }
             })
         }
-        "entity_properties" => strip(c["entity"].as_str().unwrap_or("")) == "this" && ctx.this.is_some_and(|t| this_matches(t, &c["predicate"])),
+        "entity_properties" => match strip(c["entity"].as_str().unwrap_or("")) {
+            "this" => ctx.this.is_some_and(|t| this_matches(t, &c["predicate"])),
+            "attacker" => ctx.attacker.is_some_and(|t| this_matches(t, &c["predicate"])),
+            _ => false,
+        },
         "value_check" => {
             let v = number(&c["value"], ctx);
             range_ok(v as f64, &c["range"])

@@ -27,10 +27,9 @@ Last updated: 20 December 2026.
 
 Done: cows, pigs, chickens and sheep (breeding, shearing, milking), wolves, cats, ocelots,
 parrots, zombies and husks, all five skeletons (skeletons, strays, bogged, parched, wither
-skeletons), spiders and cave spiders, the ender dragon, natural spawning, riding and
-jockeys.
+skeletons), spiders and cave spiders, creepers (charged by lightning), the ender dragon,
+natural spawning, riding and jockeys.
 
-- [ ] Creepers (in progress)
 - [ ] Endermen and endermites
 - [ ] Slimes and magma cubes
 - [ ] Drowned, zombie villagers (and curing them), zombified piglins

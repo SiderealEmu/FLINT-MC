@@ -146,6 +146,24 @@ pub fn lingering(pos: [f64; 3], owner: Option<(Uuid, i32)>, item: &ItemStack) ->
     m
 }
 
+/// The cloud an exploding creeper leaves of its effects (`Creeper.spawnLingeringCloud`):
+/// radius 2.5 shrinking to nothing over 300 ticks and by half a block per entity it
+/// affects, after 10 ticks; the effects at a quarter of their remaining durations.
+pub fn creeper(pos: [f64; 3], effects: &[crate::game::effect::Effect]) -> Mob {
+    let mut m = Mob::new(id::AREA_EFFECT_CLOUD, 0, pos, SpawnReason::Triggered);
+    set_radius(&mut m, 2.5);
+    let r = radius(&m);
+    let c = cloud_mut(&mut m).unwrap();
+    c.radius_on_use = -0.5;
+    c.wait_time = 10;
+    c.duration = 300;
+    c.radius_per_tick = -r / c.duration as f32;
+    let mut contents = Compound::new();
+    contents.insert("custom_effects", Tag::List(10, effects.iter().map(|e| Tag::Compound(e.write())).collect()));
+    set_potion(&mut m, Some(Tag::Compound(contents)), 0.25);
+    m
+}
+
 /// The cloud a dragon fireball leaves (`DragonFireball.onHit`): dragon's breath, radius 3
 /// growing to 7 over 600 ticks, instant damage II at a quarter of its duration.
 pub fn dragon_breath(pos: [f64; 3], owner: Option<(Uuid, i32)>) -> Mob {
