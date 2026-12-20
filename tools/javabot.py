@@ -113,7 +113,9 @@ class Client:
             elif pid == 74:
                 tid, j = rvi(data, 0); x, y, z = struct.unpack('>ddd', data[j:j+24])
                 self.pos = [x, y, z]
-                self.send(0, vi(tid)); self.send(44)
+                yaw, pitch = struct.unpack('>ff', data[j+48:j+56])
+                # 26.4 echoes the position and rotation back (vanilla refuses the bare id).
+                self.send(0, vi(tid) + struct.pack('>dddff', x, y, z, yaw, pitch)); self.send(44)
             elif pid == 12: self.send(11, struct.pack('>f', 9.0))
             elif pid == 1:
                 eid, j = rvi(data, 0); j += 16; ty, j = rvi(data, j)
@@ -179,8 +181,11 @@ class Client:
                 self.events.append(('close', win)); self.window = 0
 
     def move(self, x, y, z, ground=True):
+        # 26.x vanilla disconnects a client that sends two positions in one client tick: end
+        # the tick after each move (CLIENT_TICK_END, 13), as the real client does.
         self.pos = [x, y, z]
         self.send(30, struct.pack('>dddB', x, y, z, 1 if ground else 0))
+        self.send(13)
 
     def use_on(self, x, y, z, face=1):
         self.dig_seq += 1
@@ -234,6 +239,36 @@ class Client:
 
     def opened(self):
         return [e for e in self.events if e[0] == 'open_screen']
+
+def read_delta(d, j):
+    # MOVE_ENTITY_POS(_ROT) body after the entity id: properties (bit 0 on ground, the rest the
+    # step count), then three shorts, or a start flag and (ticks, three shorts) per step, each
+    # step relative to the one before. Returns ((dx, dy, dz) in blocks, on_ground, offset).
+    props, j = rvi(d, j)
+    n = props >> 1
+    if n <= 0:
+        dx, dy, dz = struct.unpack('>hhh', d[j:j+6]); j += 6
+    else:
+        j += 1
+        dx = dy = dz = 0
+        for _ in range(n):
+            _, j = rvi(d, j)
+            a, b, c = struct.unpack('>hhh', d[j:j+6]); j += 6
+            dx += a; dy += b; dz += c
+    return (dx / 4096, dy / 4096, dz / 4096), props & 1 == 1, j
+
+def read_path(d, j):
+    # A PositionPath (ENTITY_POSITION_SYNC): linear (0) end position, or stepped (1) positions
+    # with ticks and a start flag. Returns (end position, offset).
+    ty, j = rvi(d, j)
+    if ty == 0:
+        return list(struct.unpack('>ddd', d[j:j+24])), j + 24
+    n, j = rvi(d, j)
+    pos = None
+    for _ in range(n):
+        pos = list(struct.unpack('>ddd', d[j:j+24])); j += 24
+        _, j = rvi(d, j)
+    return pos, j + 1
 
 def expect(cond, what):
     print(('PASS ' if cond else 'FAIL ') + what)

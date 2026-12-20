@@ -31,13 +31,13 @@ def on_packet(self, pid, data):
             eid, j = javabot.rvi(data, 0); j += 16; _, j = javabot.rvi(data, j)
             where[eid] = list(struct.unpack('>ddd', data[j:j+24]))
         elif pid in (55, 56):
-            eid, j = javabot.rvi(data, 0); _, j = javabot.rvi(data, j)
+            eid, j = javabot.rvi(data, 0)
             if eid in where:
-                for k, d in enumerate(struct.unpack('>hhh', data[j:j+6])):
-                    where[eid][k] += d / 4096
+                for k, d in enumerate(javabot.read_delta(data, j)[0]):
+                    where[eid][k] += d
         elif pid == 36:
-            eid, j = javabot.rvi(data, 0); _, j = javabot.rvi(data, j)
-            where[eid] = list(struct.unpack('>ddd', data[j:j+24]))
+            eid, j = javabot.rvi(data, 0)
+            where[eid] = javabot.read_path(data, j)[0]
         if pid in (55, 56, 58, 86, 104, 102, 135, 26, 36):
             eid, _ = javabot.rvi(data, 0)
             seen.append((time.time(), pid, eid, data))

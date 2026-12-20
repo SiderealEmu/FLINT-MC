@@ -224,6 +224,9 @@ fn metadata(d: &Synced) -> Meta {
         set(bf::TRUSTING, d.get(m::OCELOT_TRUSTING).as_bool());
     }
     let mut variant = None;
+    if d.ty == ty::PARROT {
+        variant = Some(d.get(m::PARROT_VARIANT).as_int());
+    }
     if d.ty == ty::CAT {
         // Geyser: lying is RESTING; Bedrock numbers cat variants its own way; wild cats
         // get no collar colour (or they show a red one).

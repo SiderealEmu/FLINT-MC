@@ -386,6 +386,52 @@ fn restitute(m: &mut Mob, cx: &mut Cx, effect_state: u16, xc: bool, zc: bool, mv
     m.vel = after;
 }
 
+/// `Entity.isStateClimbable`.
+fn climbable_state(state: u16) -> bool {
+    tag_has("climbable", state) || block_name(state) == "powder_snow"
+}
+
+/// `Entity.applyMovementEmissionAndPlaySound`: step sounds while walking, wing flaps in the
+/// air.
+fn movement_emission(m: &mut Mob, cx: &mut Cx, mv: [f64; 3], effect_pos: [i32; 3], effect_state: u16) {
+    let moved = (len2(mv).sqrt() * 0.6) as f32;
+    let h_moved = (hlen2(mv).sqrt() * 0.6) as f32;
+    let sp = on_pos(m, cx.view, 1.0e-5);
+    let ss = state_at(cx.view, sp);
+    let air = registry().info(ss).has(bflag::AIR);
+    m.move_dist += if climbable_state(ss) { moved } else { h_moved };
+    m.fly_dist += moved;
+    if m.move_dist > m.next_step && !air {
+        let only_effect = sp == effect_pos;
+        let mut effects = step_effects(m, cx, effect_pos, effect_state, true, mv);
+        if !only_effect {
+            effects |= step_effects(m, cx, sp, ss, false, mv);
+        }
+        if effects || m.in_water() {
+            // (Swimming sounds and game events are not sent yet.)
+            m.next_step = m.move_dist as i32 as f32 + 1.0;
+        }
+    } else if air && m.b.is_flapping(m) {
+        let b = m.b;
+        b.on_flap(m, cx);
+    }
+}
+
+/// `vibrationAndSoundEffectsFromBlock`: a step on a block that makes one.
+fn step_effects(m: &mut Mob, cx: &mut Cx, pos: [i32; 3], state: u16, sound: bool, mv: [f64; 3]) -> bool {
+    if registry().info(state).has(bflag::AIR) {
+        return false;
+    }
+    if (m.on_ground || climbable_state(state) || (m.crouching && mv[1] == 0.0)) && !m.swimming {
+        if sound && !m.silent {
+            let b = m.b;
+            b.step_sound(m, cx, pos, state);
+        }
+        return true;
+    }
+    false
+}
+
 /// Vanilla `Entity.move(MoverType.SELF, delta)`.
 pub fn do_move(m: &mut Mob, cx: &mut Cx, mut d: [f64; 3]) {
     if m.no_physics {
@@ -426,6 +472,9 @@ pub fn do_move(m: &mut Mob, cx: &mut Cx, mut d: [f64; 3]) {
     let es = state_at(cx.view, ep);
     if (d[1].abs() > 0.0 && m.v_collision) || m.h_collision {
         restitute(m, cx, es, xc, zc, mv);
+    }
+    if m.vehicle.is_none() {
+        movement_emission(m, cx, mv, ep, es);
     }
     let f = block_speed_factor(m, cx.view) as f64;
     m.vel[0] *= f;

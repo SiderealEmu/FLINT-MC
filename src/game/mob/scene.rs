@@ -71,6 +71,8 @@ impl Ent {
     pub const RETALIATES: u32 = 1 << 20;
     /// A cat lying down or getting ready to (`isLying() || isRelaxStateOne()`).
     pub const CAT_RELAXED: u32 = 1 << 21;
+    /// `isSilent` (parrots don't imitate silent mobs).
+    pub const SILENT: u32 = 1 << 22;
 
     #[inline]
     pub fn has(&self, f: u32) -> bool {

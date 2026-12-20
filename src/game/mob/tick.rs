@@ -101,6 +101,9 @@ fn living_base_tail(m: &mut Mob, cx: &mut Cx) {
 /// `Mob.playAmbientSound`.
 pub fn play_ambient_sound(m: &mut Mob, cx: &mut Cx) {
     let b = m.b;
+    if b.play_ambient(m, cx) {
+        return;
+    }
     let (j, b) = b.ambient_sound(m);
     if j.is_empty() && b.is_empty() {
         return;

@@ -16,6 +16,7 @@ use crate::nbt::Compound;
 pub mod animal;
 pub mod cat;
 pub mod ocelot;
+pub mod parrot;
 pub mod tame;
 pub mod wolf;
 
@@ -43,6 +44,12 @@ pub enum Kind {
     Chicken {
         egg_time: i32,
         jockey: bool,
+    },
+    Parrot {
+        flap_speed: f32,
+        flapping: f32,
+        next_flap: f32,
+        ride_cooldown: i32,
     },
     Wolf {
         wet: bool,
@@ -211,9 +218,22 @@ pub trait Behavior: Sync + Send {
         )
     }
     /// Ticks between ambient sounds (`getAmbientSoundInterval`).
+    /// Play the ambient sound itself (true) when it needs more than `ambient_sound` gives
+    /// (a parrot's imitations depend on the difficulty and sound like another mob).
+    fn play_ambient(&self, m: &mut Mob, cx: &mut Cx) -> bool {
+        false
+    }
     fn ambient_sound_interval(&self, m: &Mob) -> i32 {
         80
     }
+    /// `isFlapping`: whether the mob flaps its wings now (`flyDist` past its next flap).
+    fn is_flapping(&self, m: &Mob) -> bool {
+        false
+    }
+    /// `onFlap`: the wing sound of a flapping mob.
+    fn on_flap(&self, m: &mut Mob, cx: &mut Cx) {}
+    /// `playStepSound` for the block stepped on (most mobs play the block's own step sound).
+    fn step_sound(&self, m: &mut Mob, cx: &mut Cx, pos: [i32; 3], state: u16) {}
     fn splash_sound(&self, m: &Mob) -> (&'static str, &'static str) {
         (if m.t.is_a(base::MONSTER) { "entity.hostile.splash" } else { "entity.generic.splash" }, "splash")
     }
@@ -414,6 +434,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::WOLF => return &wolf::WOLF,
         id::CAT => return &cat::CAT,
         id::OCELOT => return &ocelot::OCELOT,
+        id::PARROT => return &parrot::PARROT,
         _ => {}
     }
     if super::types::get(ty).is_a(super::types_gen::base::ANIMAL) {

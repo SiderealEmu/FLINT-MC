@@ -107,6 +107,7 @@ fn mob_ent(m: &Mob) -> Ent {
     set(Ent::PANICKING, m.ai.goals.running::<mob::goals::basic::Panic>());
     set(Ent::SITTING, m.in_sitting_pose());
     set(Ent::CAT_RELAXED, m.ty == mob::types_gen::id::CAT && (m.data.bool(mob::types_gen::meta::CAT_IS_LYING) || m.data.bool(mob::types_gen::meta::CAT_RELAX_STATE_ONE)));
+    set(Ent::SILENT, m.silent);
     let id = |s: usize| m.equipment[s].id;
     use mob::slot;
     Ent {

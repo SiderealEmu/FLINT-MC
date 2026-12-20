@@ -533,6 +533,11 @@ pub struct Mob {
     pub water: FluidContact,
     pub lava: FluidContact,
     pub in_powder_snow: bool,
+    /// `moveDist`, `flyDist`, `nextStep`: distance walked and flown, for step sounds and
+    /// wing flaps.
+    pub move_dist: f32,
+    pub fly_dist: f32,
+    pub next_step: f32,
     pub was_in_powder_snow: bool,
     pub swimming: bool,
     pub sprinting: bool,
@@ -705,6 +710,9 @@ impl Mob {
             water: FluidContact::default(),
             lava: FluidContact::default(),
             in_powder_snow: false,
+            move_dist: 0.0,
+            fly_dist: 0.0,
+            next_step: 1.0,
             was_in_powder_snow: false,
             swimming: false,
             sprinting: false,
