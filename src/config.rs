@@ -52,6 +52,18 @@ pub struct Config {
     pub spawn_protection: i32,
     /// Kick players who do nothing for this many minutes (vanilla player-idle-timeout); 0 never.
     pub player_idle_timeout: i32,
+    /// Answer server list pings (vanilla enable-status).
+    pub enable_status: bool,
+    /// Leave player names out of the server list (vanilla hide-online-players).
+    pub hide_online_players: bool,
+    /// Let clients transferred from another server join (vanilla accepts-transfers).
+    pub accepts_transfers: bool,
+    /// Contact shown with the server status (vanilla status-contact-details); empty: none.
+    pub status_contact_details: String,
+    /// The world border can't reach further than this from 0 (vanilla max-world-size).
+    pub max_world_size: i32,
+    /// Show players' IP addresses in the log (vanilla log-ips).
+    pub log_ips: bool,
     pub rcon: RconConfig,
     pub plugins: PluginsConfig,
 }
@@ -138,6 +150,12 @@ impl Default for Config {
             pause_when_empty_seconds: 60,
             spawn_protection: 16,
             player_idle_timeout: 0,
+            enable_status: true,
+            hide_online_players: false,
+            accepts_transfers: false,
+            status_contact_details: String::new(),
+            max_world_size: 29_999_984,
+            log_ips: true,
             rcon: RconConfig::default(),
             plugins: PluginsConfig::default(),
         }
@@ -206,6 +224,18 @@ pause_when_empty_seconds = 60
 spawn_protection = 16
 # Kick players who do nothing for this many minutes (/setidletimeout changes it); 0 never.
 player_idle_timeout = 0
+# Answer server list pings; hide_online_players keeps names out of the list (the count
+# stays). A 64x64 server-icon.png next to this file is shown as the server's icon.
+enable_status = true
+hide_online_players = false
+# Let players sent here from another server (/transfer) join.
+accepts_transfers = false
+# Contact shown with the server status (vanilla status-contact-details).
+status_contact_details = ""
+# The world border can't reach further than this many blocks from 0 (vanilla max-world-size).
+max_world_size = 29999984
+# Show players' IP addresses in the log.
+log_ips = true
 
 [java]
 enabled = true

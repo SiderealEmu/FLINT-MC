@@ -87,6 +87,8 @@ async fn run(cfg: config::Config) {
             pause_when_empty_seconds: cfg.pause_when_empty_seconds,
             spawn_protection: cfg.spawn_protection,
             player_idle_timeout: cfg.player_idle_timeout,
+            max_world_size: cfg.max_world_size,
+            log_ips: cfg.log_ips,
             ..Default::default()
         },
         plugins: plugin::Settings { enabled: cfg.plugins.enabled, folder: cfg.plugins.folder.clone().into(), max_memory_mb: cfg.plugins.max_memory_mb, timeout_ms: cfg.plugins.timeout_ms },

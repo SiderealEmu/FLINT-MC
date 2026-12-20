@@ -104,6 +104,8 @@ pub struct CmdSettings {
     pub accepts_transfers: bool,
     /// Vanilla `pause-when-empty-seconds` (0: never pause).
     pub pause_when_empty_seconds: u32,
+    /// Vanilla `max-world-size`: the world border's edges stay this close to 0.
+    pub max_world_size: i32,
 }
 
 impl Default for CmdSettings {
@@ -123,6 +125,7 @@ impl Default for CmdSettings {
             log_ips: true,
             accepts_transfers: false,
             pause_when_empty_seconds: 60,
+            max_world_size: border::ABSOLUTE_MAX,
         }
     }
 }
@@ -188,6 +191,8 @@ pub(super) struct CmdState {
 impl CmdState {
     pub fn new(dir: &std::path::Path, settings: CmdSettings, control: Arc<Control>) -> Self {
         let function_level = settings.function_permission_level;
+        let mut border = border::Border::load(dir);
+        border.max = settings.max_world_size.clamp(1, border::ABSOLUTE_MAX);
         CmdState {
             admin: Admin::load(dir, settings),
             control,
@@ -199,7 +204,7 @@ impl CmdState {
             entity_tags: HashMap::new(),
             seed: read_seed(dir),
             bars: bossbar::Bars::load(dir),
-            border: border::Border::load(dir),
+            border,
             tick: tick::TickRate::default(),
             cameras: HashMap::new(),
             forced: forceload::Forced::load(dir),

@@ -840,7 +840,16 @@ impl Sim {
                 self.ack(id, seq);
             }
             ToGame::UseItemOn { id, hand, x, y, z, face, cursor, sneaking, seq } => {
+                // Vanilla `handleUseItemOn` resends the clicked block and the one beside it
+                // after every click in reach and in the build range, so a client that guessed
+                // wrong is put right.
+                let d = self.world.dim();
+                let resend = face <= 5 && (d.min_y()..d.max_y()).contains(&y) && self.players.get(&id).is_some_and(|p| !p.dead && in_reach(p, x, y, z));
                 self.use_item_on(id, hand, x, y, z, face, cursor, sneaking);
+                if resend {
+                    self.resend_block(id, [x, y, z]);
+                    self.resend_block(id, commands::face_step([x, y, z], face));
+                }
                 self.ack(id, seq);
             }
             ToGame::UseItem { id, hand, seq } => {
@@ -1122,7 +1131,13 @@ impl Sim {
         let info = JoinInfo { id, spawn: p.snap.pos, dim: p.snap.dim, world: self.world.clone(), gamemode: p.gamemode, others, entities, time: self.full_time_sync(), weather: self.join_weather() };
         self.broadcast(Event::PlayerJoined(p.snap.clone()));
         self.broadcast(Event::Chat(format!("§e{name} joined the game").into()));
-        log::info!("{name} joined ({edition:?}, entity {id}, {}); {} online", p.snap.dim.key(), self.players.total() + 1);
+        // log-ips: the address in brackets, or "IP hidden", like vanilla.
+        let addr = match ip {
+            Some(ip) if self.cmd.admin.settings.log_ips => format!("/{ip}"),
+            Some(_) => "IP hidden".into(),
+            None => "local".into(),
+        };
+        log::info!("{name}[{addr}] joined ({edition:?}, entity {id}, {}); {} online", p.snap.dim.key(), self.players.total() + 1);
         if reply.send(Ok(info)).is_err() {
             return;
         }
@@ -2084,15 +2099,13 @@ impl Sim {
             return;
         }
         // Spawn protection and the world border (vanilla `handleUseItemOn`: outside the
-        // border it shows the build height message); the client gets both blocks back.
+        // border it shows the build height message); the caller sends both blocks back.
         if !self.may_interact(id, [x, y, z]) {
             if self.under_spawn_protection(id, [x, y, z]) {
                 self.spawn_protection_message(id, [x, y, z]);
             } else {
                 self.build_limit_message(id, true);
             }
-            self.resend_block(id, [x, y, z]);
-            self.resend_block(id, commands::face_step([x, y, z], face));
             return;
         }
         if !self.plugin_interact(id, hand, Some([x, y, z])) {
