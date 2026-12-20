@@ -29,6 +29,7 @@ mod place;
 pub(super) mod predicate;
 pub(super) mod profiling;
 mod recipecmd;
+mod ride;
 mod rules;
 mod scoreboard;
 mod scores;
@@ -99,6 +100,8 @@ pub struct CmdSettings {
     pub online_mode: bool,
     pub log_ips: bool,
     pub accepts_transfers: bool,
+    /// Vanilla `pause-when-empty-seconds` (0: never pause).
+    pub pause_when_empty_seconds: u32,
 }
 
 impl Default for CmdSettings {
@@ -117,6 +120,7 @@ impl Default for CmdSettings {
             online_mode: true,
             log_ips: true,
             accepts_transfers: false,
+            pause_when_empty_seconds: 60,
         }
     }
 }
@@ -173,6 +177,8 @@ pub(super) struct CmdState {
     pub gametest: gametest::GameTests,
     /// `/say` and `/me` messages waiting for the end of the command or tick.
     pub pending_chat: Vec<Text>,
+    /// Ticks in a row with nobody online (vanilla `MinecraftServer.emptyTicks`).
+    pub empty_ticks: u32,
 }
 
 impl CmdState {
@@ -208,6 +214,7 @@ impl CmdState {
             trace_line: None,
             gametest: gametest::GameTests::load(dir),
             pending_chat: Vec::new(),
+            empty_ticks: 0,
         }
     }
 
@@ -548,6 +555,7 @@ impl Sim {
             "forceload" => self.cmd_forceload(&a, src),
             "loot" => self.cmd_loot(&a, src),
             "spectate" => self.cmd_spectate(&a, src),
+            "ride" => self.cmd_ride(&a, src),
             "place" => self.cmd_place(&a, src),
             "test" => self.cmd_test(&a, src),
             "locate" => self.cmd_locate(&a, src),

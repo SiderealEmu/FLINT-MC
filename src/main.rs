@@ -81,6 +81,7 @@ async fn run(cfg: config::Config) {
             broadcast_rcon_to_ops: cfg.broadcast_rcon_to_ops,
             force_gamemode: cfg.force_gamemode,
             online_mode: cfg.online_mode,
+            pause_when_empty_seconds: cfg.pause_when_empty_seconds,
             ..Default::default()
         },
         plugins: plugin::Settings { enabled: cfg.plugins.enabled, folder: cfg.plugins.folder.clone().into(), max_memory_mb: cfg.plugins.max_memory_mb, timeout_ms: cfg.plugins.timeout_ms },

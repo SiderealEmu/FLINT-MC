@@ -1037,8 +1037,13 @@ impl Sim {
 
     /// Apply saved data to an item or experience orb, keeping its UUID (vanilla
     /// `Entity.load` + `setUUID`).
-    fn load_entity_nbt(&mut self, id: i32, c: &Compound) {
+    pub(super) fn load_entity_nbt(&mut self, id: i32, c: &Compound) {
         let tags: Option<Vec<String>> = c.list("Tags").map(|l| l.iter().filter_map(|t| t.as_str().map(str::to_string)).collect());
+        // `PrimedTnt` "owner" (an entity reference by UUID).
+        let owner = match c.get("owner") {
+            Some(Tag::IntArray(a)) => select::ints_uuid(a).and_then(|u| self.ent_by_uuid(u)),
+            _ => None,
+        };
         let Some(e) = self.entities.get_mut(&id) else { return };
         let list3 = |k: &str| -> Option<[f64; 3]> {
             let l = c.list(k)?;
@@ -1074,6 +1079,9 @@ impl Sim {
                 }
             }
             Body::Tnt(t) => {
+                if owner.is_some() {
+                    t.owner = owner;
+                }
                 if let Some(f) = c.int("fuse") {
                     t.fuse = f as i32;
                 }

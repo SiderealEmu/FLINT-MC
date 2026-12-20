@@ -184,7 +184,12 @@ impl Sim {
         match self.entities.get(&id).map(|e| &e.body) {
             Some(Body::Item { stack, .. }) => item_name(stack),
             Some(Body::Xp { .. }) => Text::key("entity.minecraft.experience_orb"),
-            Some(Body::Falling(_)) => Text::key("entity.minecraft.falling_block"),
+            // `FallingBlockEntity.getTypeName`: "Falling <block>".
+            Some(Body::Falling(f)) => {
+                let r = registry();
+                let name = r.block_of(f.state).name;
+                Text::tr("entity.minecraft.falling_block_type", vec![Text::key(&format!("block.minecraft.{name}"))])
+            }
             Some(Body::Tnt(_)) => Text::key("entity.minecraft.tnt"),
             None => Text::empty(),
         }
