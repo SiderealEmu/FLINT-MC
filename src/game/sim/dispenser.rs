@@ -250,6 +250,10 @@ impl Sim {
                 Res::Success(rest) => {
                     match b {
                         Behavior::InsertIntoContainer => {}
+                        Behavior::Ignite => {
+                            self.dispense_smoke(src.p, src.facing);
+                            self.flint_and_steel_sound(src.front());
+                        }
                         Behavior::FillBottle => {
                             self.dispense_smoke(src.p, src.facing);
                             let (dx, dy, dz) = place::DIRS[src.facing as usize];
@@ -395,7 +399,23 @@ impl Sim {
                 stack.shrink(1);
                 Res::Success(stack.clone())
             }
-            Behavior::Ignite => Res::Failure,
+            Behavior::Ignite => {
+                // `IgniteDispenseBehavior` (sulfur cubes aren't simulated yet).
+                let f = src.front();
+                let target = self.bs(f);
+                if self.fire_can_be_placed_at(f, src.facing) {
+                    let s = self.fire_state_at(f);
+                    self.set_and_update(f, s);
+                } else if super::campfire::can_light(target) {
+                    self.set_and_update(f, kind::set_bool(target, "lit", true));
+                } else if !(kind::of(target) == Kind::Tnt && self.prime_tnt(f, None)) {
+                    return Res::Failure;
+                } else {
+                    self.remove_block(f, false);
+                }
+                wear(stack, 1);
+                Res::Success(stack.clone())
+            }
             Behavior::Unknown => Res::Failure,
             _ => self.dispense_entity(b, src, stack),
         }

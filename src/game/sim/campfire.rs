@@ -15,7 +15,7 @@ fn in_block_tag(tag: &str, state: u16) -> bool {
 }
 
 /// Vanilla `CampfireBlock.canLight`, `CandleBlock.canLight` and `CandleCakeBlock.canLight`.
-fn can_light(state: u16) -> bool {
+pub(super) fn can_light(state: u16) -> bool {
     let r = registry();
     let unlit = r.prop(state, "lit") == Some("false");
     let dry = r.prop(state, "waterlogged") != Some("true");
@@ -179,6 +179,26 @@ impl Sim {
                     }
                 }
                 self.broadcast(Event::Swing { id });
+                true
+            }
+            "FlintAndSteelItem" | "FireChargeItem" => {
+                // Nothing to light: fire goes against the clicked face.
+                let flint = class == "FlintAndSteelItem";
+                let forward = place::horizontal(p.snap.pos.yaw);
+                if self.ignite_from_item(update::rel(pos, face), forward, flint) {
+                    if let Some(p) = self.players.get_mut(&id) {
+                        if p.survival_like() {
+                            if flint {
+                                damage_item(p, slot, 1);
+                            } else {
+                                let mut s = stack;
+                                s.shrink(1);
+                                p.inv.set(slot, s);
+                            }
+                        }
+                    }
+                    self.broadcast(Event::Swing { id });
+                }
                 true
             }
             "ShovelItem" if face != 0 && is_campfire(r.block_of(state).name) && r.prop(state, "lit") == Some("true") => {

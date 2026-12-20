@@ -392,13 +392,12 @@ impl Sim {
             _ => {
                 if kind::of(state) == Kind::RedstoneOre && kind::get_bool(state, "lit") {
                     self.set_and_update(p, kind::set_bool(state, "lit", false));
+                } else {
+                    self.portal_random_tick(state, p);
                 }
             }
         }
     }
-
-    /// `LavaFluid.randomTick`: lava sets fire to flammable blocks nearby (with fire).
-    fn lava_random_tick(&mut self, _state: u16, _p: P) {}
 
     // ---------- light and weather ----------
 
