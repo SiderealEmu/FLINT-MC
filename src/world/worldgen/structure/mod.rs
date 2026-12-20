@@ -8,6 +8,7 @@ pub mod fortress;
 pub mod igloo;
 pub mod jigsaw;
 pub mod mineshaft;
+pub mod monument;
 pub mod nether_fossil;
 pub mod ocean_ruin;
 pub mod piece;
@@ -627,6 +628,7 @@ fn builder(ty: &str) -> Option<Builder> {
         "jigsaw" => jigsaw::generate,
         "stronghold" => stronghold::generate,
         "fortress" => fortress::generate,
+        "ocean_monument" => monument::generate,
         _ => return None,
     })
 }
