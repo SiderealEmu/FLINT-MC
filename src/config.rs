@@ -64,6 +64,13 @@ pub struct Config {
     pub max_world_size: i32,
     /// Show players' IP addresses in the log (vanilla log-ips).
     pub log_ips: bool,
+    /// Survival players may float in the air without being kicked (vanilla allow-flight).
+    pub allow_flight: bool,
+    /// Players (not ops) sending chat messages or commands faster than about one every this
+    /// many seconds / 10 are kicked (vanilla chat-spam-threshold-seconds and
+    /// command-spam-threshold-seconds); 0 turns the check off.
+    pub chat_spam_threshold_seconds: i32,
+    pub command_spam_threshold_seconds: i32,
     pub rcon: RconConfig,
     pub plugins: PluginsConfig,
 }
@@ -156,6 +163,9 @@ impl Default for Config {
             status_contact_details: String::new(),
             max_world_size: 29_999_984,
             log_ips: true,
+            allow_flight: false,
+            chat_spam_threshold_seconds: 10,
+            command_spam_threshold_seconds: 10,
             rcon: RconConfig::default(),
             plugins: PluginsConfig::default(),
         }
@@ -236,6 +246,12 @@ status_contact_details = ""
 max_world_size = 29999984
 # Show players' IP addresses in the log.
 log_ips = true
+# Let survival players float in the air; otherwise those who do for 4 seconds are kicked.
+allow_flight = false
+# Players (not operators) who send 10 chat messages or commands faster than these many
+# seconds are kicked for spamming. 0 turns the check off.
+chat_spam_threshold_seconds = 10
+command_spam_threshold_seconds = 10
 
 [java]
 enabled = true

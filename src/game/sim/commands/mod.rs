@@ -106,6 +106,11 @@ pub struct CmdSettings {
     pub pause_when_empty_seconds: u32,
     /// Vanilla `max-world-size`: the world border's edges stay this close to 0.
     pub max_world_size: i32,
+    /// Vanilla `allow-flight`: survival players may float without being kicked.
+    pub allow_flight: bool,
+    /// Vanilla `chat-spam-threshold-seconds` and `command-spam-threshold-seconds`.
+    pub chat_spam_threshold_seconds: i32,
+    pub command_spam_threshold_seconds: i32,
 }
 
 impl Default for CmdSettings {
@@ -126,6 +131,9 @@ impl Default for CmdSettings {
             accepts_transfers: false,
             pause_when_empty_seconds: 60,
             max_world_size: border::ABSOLUTE_MAX,
+            allow_flight: false,
+            chat_spam_threshold_seconds: 10,
+            command_spam_threshold_seconds: 10,
         }
     }
 }
@@ -184,8 +192,9 @@ pub(super) struct CmdState {
     pub pending_chat: Vec<Text>,
     /// Ticks in a row with nobody online (vanilla `MinecraftServer.emptyTicks`).
     pub empty_ticks: u32,
-    /// When each online player last did something (`player-idle-timeout`).
-    pub last_action: HashMap<i32, std::time::Instant>,
+    /// Per-connection state vanilla keeps in the packet listener (idle timer, spam
+    /// throttles, floating): props.rs.
+    pub conns: HashMap<i32, props::ConnState>,
 }
 
 impl CmdState {
@@ -224,7 +233,7 @@ impl CmdState {
             gametest: gametest::GameTests::load(dir),
             pending_chat: Vec::new(),
             empty_ticks: 0,
-            last_action: HashMap::new(),
+            conns: HashMap::new(),
         }
     }
 

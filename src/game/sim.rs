@@ -771,7 +771,13 @@ impl Sim {
             Some(id) => self.enter_player(id),
             None => self.enter(Dim::Overworld),
         }
-        self.note_activity(&msg);
+        self.on_packet(&msg);
+        // Vanilla counts chat and commands against the spam limits after handling them.
+        let spam = match &msg {
+            ToGame::Chat { id, .. } => Some((*id, false)),
+            ToGame::Command { id, .. } => Some((*id, true)),
+            _ => None,
+        };
         match msg {
             ToGame::Join { uuid, name, edition, properties, bedrock, ip, saved, tx, reply } => self.join(uuid, name, edition, properties, bedrock, ip, saved, tx, reply),
             ToGame::Command { id, line } => self.player_command(id, &line),
@@ -1076,6 +1082,9 @@ impl Sim {
                 let _ = reply.send(());
             }
         }
+        if let Some((id, command)) = spam {
+            self.count_spam(id, command);
+        }
         // Inventory, health and equipment changes go out right away, not at the next tick.
         self.flush();
     }
@@ -1172,7 +1181,7 @@ impl Sim {
         if let Some(ip) = ip {
             self.cmd.ips.insert(id, ip);
         }
-        self.cmd.last_action.insert(id, std::time::Instant::now());
+        self.cmd.conns.insert(id, Default::default());
         self.online.store(self.players.total(), Ordering::Relaxed);
         self.scoreboard_sync(id);
         self.bossbar_sync(id);
@@ -1312,8 +1321,8 @@ impl Sim {
         // Vanilla `ServerFunctionManager.tick`: `#minecraft:load` after a reload, `#minecraft:tick`.
         self.tick_functions();
         self.tick_advancements();
-        // `player-idle-timeout` (vanilla checks it in each connection's tick).
-        self.kick_idle();
+        // Vanilla's connection ticks: spam counters, the floating and idle kicks.
+        self.tick_connections();
         if runs {
             // The world border and scheduled functions (the overworld's level tick).
             self.tick_commands();

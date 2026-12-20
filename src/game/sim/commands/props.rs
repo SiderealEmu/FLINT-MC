@@ -58,22 +58,34 @@ impl Sim {
         }
     }
 
-    /// Note that a player did something (vanilla `resetLastActionTime`): the packets vanilla
-    /// counts are player input, actions (digging, dropping, swapping hands), using items, the
-    /// hotbar slot, signed commands, attacks and entity use, player commands, respawning,
-    /// container clicks and buttons, recipe placement, and moving more than ~0.003 blocks.
-    pub(in crate::game::sim) fn note_activity(&mut self, msg: &ToGame) {
-        let id = match msg {
-            ToGame::Move { id, pos } => match self.players.get(id) {
-                Some(p) => {
-                    let o = p.snap.pos;
-                    if (pos.x - o.x).powi(2) + (pos.y - o.y).powi(2) + (pos.z - o.z).powi(2) <= 1.0e-5 {
-                        return;
-                    }
-                    *id
+    /// Vanilla packet-handler bookkeeping that comes before the game acts on a packet: the
+    /// idle timer (`resetLastActionTime`) and the floating check (`clientIsFloating`).
+    pub(in crate::game::sim) fn on_packet(&mut self, msg: &ToGame) {
+        if let ToGame::Leave { id } = msg {
+            self.cmd.conns.remove(id);
+            return;
+        }
+        if let ToGame::Move { id, pos } = msg {
+            self.check_floating(*id, *pos);
+        }
+        if let Some(id) = self.counts_as_action(msg) {
+            self.cmd.conns.entry(id).or_default().last_action = Instant::now();
+        }
+    }
+
+    /// The packets vanilla counts as doing something: player input, actions (digging,
+    /// dropping, swapping hands), using items, the hotbar slot, commands, attacks and entity
+    /// use, player commands, respawning, container clicks and buttons, recipe placement, and
+    /// moving more than ~0.003 blocks.
+    fn counts_as_action(&self, msg: &ToGame) -> Option<i32> {
+        Some(match msg {
+            ToGame::Move { id, pos } => {
+                let o = self.players.get(id)?.snap.pos;
+                if (pos.x - o.x).powi(2) + (pos.y - o.y).powi(2) + (pos.z - o.z).powi(2) <= 1.0e-5 {
+                    return None;
                 }
-                None => return,
-            },
+                *id
+            }
             ToGame::Sneak { id, .. }
             | ToGame::Dig { id, .. }
             | ToGame::UseItemOn { id, .. }
@@ -94,34 +106,135 @@ impl Sim {
             | ToGame::StackRequest { id, .. }
             | ToGame::Button { id, .. }
             | ToGame::PlaceRecipe { id, .. } => *id,
-            ToGame::Leave { id } => {
-                self.cmd.last_action.remove(id);
-                return;
-            }
-            _ => return,
-        };
-        self.cmd.last_action.insert(id, Instant::now());
+            _ => return None,
+        })
     }
 
-    /// Kick players idle for longer than `player-idle-timeout` minutes ("You have been idle
-    /// for too long!"); players watching the credits stay.
-    pub(in crate::game::sim) fn kick_idle(&mut self) {
-        let minutes = self.cmd.admin.settings.player_idle_timeout;
-        if minutes <= 0 {
-            return;
-        }
-        let limit = std::time::Duration::from_secs(minutes as u64 * 60);
-        let now = Instant::now();
-        let reason = Arc::new(Text::key("multiplayer.disconnect.idling"));
-        for p in self.players.all() {
-            let last = self.cmd.last_action.entry(p.snap.id).or_insert(now);
-            if now.duration_since(*last) > limit && !p.portal.won_game {
-                // Kicked once: the connection closes and `Leave` follows.
-                *last = now + std::time::Duration::from_secs(3600 * 24 * 365);
-                log::info!("Kicked {}: {}", p.snap.name, reason.to_plain());
-                p.send(Event::Kick(reason.clone()));
+    /// Vanilla `handleMovePlayer`'s `clientIsFloating`: not going down, not standing on
+    /// anything, no air-free block around, and nothing that lets the player stay up
+    /// (allow-flight, creative or spectator flight, levitation, elytra, a riptide spin).
+    fn check_floating(&mut self, id: i32, to: crate::game::Pos) {
+        let allow = self.cmd.admin.settings.allow_flight;
+        let Some(p) = self.players.get(&id) else { return };
+        let from = p.snap.pos;
+        let floating = !allow
+            && to.y - from.y >= -0.03125
+            && !to.on_ground
+            && p.gamemode != 1
+            && p.gamemode != 3
+            && p.effect(crate::game::effect::LEVITATION).is_none()
+            && !p.fall_flying
+            && !self.eng.spins.contains_key(&id)
+            && self.no_blocks_around(to, if p.env.sneaking { 1.5 } else { 1.8 });
+        self.cmd.conns.entry(id).or_default().floating = floating;
+    }
+
+    /// Vanilla `noBlocksAround`: every block in the player's box grown by 1/16 and stretched
+    /// 0.55 down is air.
+    fn no_blocks_around(&self, at: crate::game::Pos, height: f64) -> bool {
+        let r = 0.3 + 0.0625;
+        let (lo, hi) = ([at.x - r, at.y - 0.0625 - 0.55, at.z - r], [at.x + r, at.y + height + 0.0625, at.z + r]);
+        for x in lo[0].floor() as i32..=hi[0].floor() as i32 {
+            for y in lo[1].floor() as i32..=hi[1].floor() as i32 {
+                for z in lo[2].floor() as i32..=hi[2].floor() as i32 {
+                    if !registry().info(self.world.get_block(x, y, z)).has(flag::AIR) {
+                        return false;
+                    }
+                }
             }
         }
+        true
+    }
+
+    /// Vanilla's chat and command throttles (`TickThrottler(20, 20 * threshold seconds)`):
+    /// each message adds 20, each tick takes 1 away; reaching the limit kicks anyone but ops.
+    pub(in crate::game::sim) fn count_spam(&mut self, id: i32, command: bool) {
+        let settings = &self.cmd.admin.settings;
+        let limit = 20 * if command { settings.command_spam_threshold_seconds } else { settings.chat_spam_threshold_seconds };
+        let c = self.cmd.conns.entry(id).or_default();
+        let count = if command { &mut c.commands } else { &mut c.chat };
+        *count += 20;
+        if limit <= 0 || *count < limit as u32 {
+            return;
+        }
+        let Some(p) = self.players.get(&id) else { return };
+        if !self.cmd.admin.is_op(p.snap.uuid, &p.snap.name) {
+            self.kick(id, Text::key("disconnect.spam"));
+        }
+    }
+
+    /// Vanilla's per-connection tick: the spam counters run down, players floating too long
+    /// without leave to fly are kicked, and so are players idle for longer than
+    /// `player-idle-timeout` minutes (but not while they watch the credits).
+    pub(in crate::game::sim) fn tick_connections(&mut self) {
+        let minutes = self.cmd.admin.settings.player_idle_timeout;
+        let idle_limit = (minutes > 0).then(|| std::time::Duration::from_secs(minutes as u64 * 60));
+        let now = Instant::now();
+        // (id, may float: not asleep, riding or dead; the most ticks gravity allows; watching the credits)
+        let players: Vec<(i32, bool, u32, bool)> = self
+            .players
+            .all()
+            .map(|p| {
+                let g = p.attr(crate::game::mob::types_gen::attr::GRAVITY);
+                let max = if g < 1.0e-5 { u32::MAX } else { (80.0 * (0.08 / g).max(1.0)).ceil() as u32 };
+                (p.snap.id, p.sleep.bed.is_none() && !p.dead && self.vehicle_of(p.snap.id).is_none(), max, p.portal.won_game)
+            })
+            .collect();
+        let mut kicks: Vec<(i32, &'static str)> = Vec::new();
+        for (id, may_float, max, credits) in players {
+            let c = self.cmd.conns.entry(id).or_default();
+            c.chat = c.chat.saturating_sub(1);
+            c.commands = c.commands.saturating_sub(1);
+            if c.kicked {
+                continue;
+            }
+            // `tickPlayer`: floating for longer than gravity allows.
+            if c.floating && may_float {
+                c.above_ground += 1;
+                if c.above_ground > max {
+                    c.kicked = true;
+                    kicks.push((id, "multiplayer.disconnect.flying"));
+                    continue;
+                }
+            } else {
+                c.floating = false;
+                c.above_ground = 0;
+            }
+            if idle_limit.is_some_and(|limit| now.duration_since(c.last_action) > limit) && !credits {
+                c.kicked = true;
+                kicks.push((id, "multiplayer.disconnect.idling"));
+            }
+        }
+        for (id, key) in kicks {
+            if let Some(p) = self.players.all().find(|p| p.snap.id == id) {
+                if key == "multiplayer.disconnect.flying" {
+                    log::warn!("{} was kicked for floating too long!", p.snap.name);
+                }
+                let reason = Text::key(key);
+                log::info!("Kicked {}: {}", p.snap.name, reason.to_plain());
+                p.send(Event::Kick(Arc::new(reason)));
+            }
+        }
+    }
+}
+
+/// What vanilla keeps per connection (`ServerGamePacketListenerImpl`) that Flint keeps here.
+pub(in crate::game::sim) struct ConnState {
+    /// The last action (vanilla `lastActionTime`, which starts at the join).
+    pub last_action: Instant,
+    /// Chat and command throttles.
+    pub chat: u32,
+    pub commands: u32,
+    /// The last move left the player floating, and for how many ticks they have been.
+    pub floating: bool,
+    pub above_ground: u32,
+    /// Kicked already: the connection is closing.
+    pub kicked: bool,
+}
+
+impl Default for ConnState {
+    fn default() -> Self {
+        ConnState { last_action: Instant::now(), chat: 0, commands: 0, floating: false, above_ground: 0, kicked: false }
     }
 }
 
@@ -207,21 +320,21 @@ mod tests {
         let (id, mut rx) = join(&mut t, [0.5, -60.0, 0.5]);
         t.cmd.admin.settings.player_idle_timeout = 1;
         let long_ago = std::time::Instant::now() - std::time::Duration::from_secs(50);
-        t.cmd.last_action.insert(id, long_ago);
-        t.kick_idle();
+        t.cmd.conns.entry(id).or_default().last_action = long_ago;
+        t.tick_connections();
         assert!(!std::iter::from_fn(|| rx.try_recv().ok()).any(|e| matches!(&*e, Event::Kick(_))), "50 s is not idle yet");
         // Turning the head is not an action; selecting a hotbar slot is.
         let pos = t.players[&id].snap.pos;
-        t.note_activity(&ToGame::Move { id, pos: crate::game::Pos { yaw: 90.0, ..pos } });
-        assert_eq!(t.cmd.last_action[&id], long_ago);
-        t.note_activity(&ToGame::SelectSlot { id, slot: 2 });
-        assert!(t.cmd.last_action[&id] > long_ago);
-        t.cmd.last_action.insert(id, std::time::Instant::now() - std::time::Duration::from_secs(61));
-        t.kick_idle();
+        t.on_packet(&ToGame::Move { id, pos: crate::game::Pos { yaw: 90.0, ..pos } });
+        assert_eq!(t.cmd.conns[&id].last_action, long_ago);
+        t.on_packet(&ToGame::SelectSlot { id, slot: 2 });
+        assert!(t.cmd.conns[&id].last_action > long_ago);
+        t.cmd.conns.get_mut(&id).unwrap().last_action = std::time::Instant::now() - std::time::Duration::from_secs(61);
+        t.tick_connections();
         let kicks: Vec<String> = std::iter::from_fn(|| rx.try_recv().ok()).filter_map(|e| match &*e { Event::Kick(r) => Some(r.to_plain()), _ => None }).collect();
         assert_eq!(kicks, vec!["You have been idle for too long!".to_string()]);
         // Once.
-        t.kick_idle();
+        t.tick_connections();
         assert!(!std::iter::from_fn(|| rx.try_recv().ok()).any(|e| matches!(&*e, Event::Kick(_))));
     }
 }

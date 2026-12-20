@@ -89,6 +89,9 @@ async fn run(cfg: config::Config) {
             player_idle_timeout: cfg.player_idle_timeout,
             max_world_size: cfg.max_world_size,
             log_ips: cfg.log_ips,
+            allow_flight: cfg.allow_flight,
+            chat_spam_threshold_seconds: cfg.chat_spam_threshold_seconds,
+            command_spam_threshold_seconds: cfg.command_spam_threshold_seconds,
             ..Default::default()
         },
         plugins: plugin::Settings { enabled: cfg.plugins.enabled, folder: cfg.plugins.folder.clone().into(), max_memory_mb: cfg.plugins.max_memory_mb, timeout_ms: cfg.plugins.timeout_ms },
