@@ -53,6 +53,7 @@ class Client:
         self.sock = socket.create_connection((HOST, PORT)); self.sock.settimeout(0.05)
         self.buf = b''; self.comp = -1; self.state = 'login'; self.seq = 0; self.dig_seq = 100
         self.id = None; self.pos = None; self.events = []
+        self.sounds = []  # (name, source, (x, y, z), volume, pitch) of direct sound events
         self.state_id = 0; self.window = 0; self.slots = {}; self.comps = {}; self.data = {}
         os.makedirs(out, exist_ok=True)
         uid = uuid.uuid3(uuid.NAMESPACE_DNS, name).bytes
@@ -145,7 +146,12 @@ class Client:
                 h, j = rvi(data, 0)
                 name = ''
                 if h == 0:
-                    n, j = rvi(data, j); name = data[j:j+n].decode()
+                    n, j = rvi(data, j); name = data[j:j+n].decode(); j += n
+                    if data[j]: j += 5  # fixed range
+                    else: j += 1
+                    src, j = rvi(data, j)
+                    x, y, z, vol, pitch = struct.unpack('>iiiff', data[j:j+20])
+                    self.sounds.append((name, src, (x / 8, y / 8, z / 8), round(vol, 4), round(pitch, 4)))
                 self.events.append(('sound', name))
             elif pid == 21:
                 win, j = rvi(data, 0); sid, j = rvi(data, j); slot = struct.unpack('>h', data[j:j+2])[0]; j += 2

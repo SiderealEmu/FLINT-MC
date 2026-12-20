@@ -6,6 +6,7 @@ pub mod behavior;
 pub mod blocks;
 pub mod items;
 pub mod block_entities;
+pub mod sounds;
 #[rustfmt::skip]
 mod items_gen;
 #[rustfmt::skip]

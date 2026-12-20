@@ -51,6 +51,7 @@ const timer = setInterval(() => {
   const stood = firstSit >= 0 && sits.indexOf(false, firstSit) > firstSit
   const collar = t === undefined ? undefined : lastOf(t, 'color')
   const sounds = (got.level_sound_event || []).filter(p => p.entity_type === 'minecraft:cat').map(p => p.sound_id)
+  const steps = (got.level_sound_event || []).filter(p => p.entity_type === 'minecraft:cat' && p.sound_id === 'step' && p.extra_data !== -1).map(p => p.extra_data)
   const checks = [
     ['two cats appear (AddActor)', cats.length >= 2, cats.map(big)],
     ['the cat has a variant (0..10)', typeof variant === 'number' && variant >= 0 && variant <= 10, variant],
@@ -60,6 +61,7 @@ const timer = setInterval(() => {
     ['blue collar (colour 11)', collar === 11, collar],
     ['resting flag (lying on the bed)', t !== undefined && flag(t, 'resting'), null],
     ['the cat purrs', sounds.includes('purr'), [...new Set(sounds)]],
+    ['cats step on blocks (step with a block id)', steps.length >= 2, steps.slice(0, 3)],
     ['the wild cat hurts the rabbit', rabbitHurt() >= 1, rabbitHurt()],
     ['no decode errors', log.length === 0, log],
   ]

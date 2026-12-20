@@ -113,7 +113,7 @@ pub fn imitate_nearby(m: &mut Mob, cx: &mut Cx, at: [f64; 3]) -> bool {
     }
     let p = pitch(m);
     let (j, b) = imitation(t).unwrap_or(("", ""));
-    cx.push(Action::Sound { java: j, bedrock: b, pos: at, volume: 0.7, pitch: p, source: m.b.sound_source(m), mob: Some((ty::PARROT, false)) });
+    cx.push(Action::Sound { java: j, bedrock: b, pos: at, volume: 0.7, pitch: p, source: m.b.sound_source(m), mob: Some((ty::PARROT, false)), block: 0 });
     true
 }
 
@@ -206,8 +206,8 @@ impl Behavior for Parrot {
             *next_flap = next;
         }
     }
-    fn step_sound(&self, m: &mut Mob, cx: &mut Cx, _pos: [i32; 3], _state: u16) {
-        cx.push(own_sound(m, "entity.parrot.step", "step", 0.15, 1.0));
+    fn step_sound(&self, m: &mut Mob, cx: &mut Cx, _pos: [i32; 3], state: u16) {
+        cx.push(super::steps::step(m, "entity.parrot.step", 0.15, 1.0, state));
     }
     fn play_ambient(&self, m: &mut Mob, cx: &mut Cx) -> bool {
         let (j, b) = ambient(m, cx.difficulty);

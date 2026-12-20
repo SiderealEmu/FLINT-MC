@@ -13,7 +13,7 @@ pub fn mob_sound(m: &Mob, cx: &mut Cx, java: &'static str, bedrock: &'static str
     if m.silent || (java.is_empty() && bedrock.is_empty()) {
         return;
     }
-    cx.push(Action::Sound { java, bedrock, pos: m.pos, volume, pitch, source: m.b.sound_source(m), mob: Some((m.ty, m.is_baby())) });
+    cx.push(Action::Sound { java, bedrock, pos: m.pos, volume, pitch, source: m.b.sound_source(m), mob: Some((m.ty, m.is_baby())), block: 0 });
 }
 
 /// Vanilla `getVoicePitch`.

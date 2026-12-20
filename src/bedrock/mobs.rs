@@ -485,11 +485,12 @@ fn health_attr(id: i32, health: f32, max: f32) -> (u32, Vec<u8>) {
 }
 
 /// LevelSoundEvent for a mob's own sound (played by actor identifier, like vanilla Bedrock).
-pub fn sound(name: &str, pos: [f64; 3], entity: &str, baby: bool) -> (u32, Vec<u8>) {
+/// `extra` is the block a step sound is for (network block id), -1 otherwise.
+pub fn sound(name: &str, pos: [f64; 3], extra: i32, entity: &str, baby: bool) -> (u32, Vec<u8>) {
     let mut b = Vec::new();
     b.str(name);
     b.vec3(pos[0] as f32, pos[1] as f32, pos[2] as f32);
-    b.zz32(-1);
+    b.zz32(extra);
     b.str(if entity.is_empty() { ":" } else { entity });
     b.bool(baby);
     b.bool(false); // relative volume

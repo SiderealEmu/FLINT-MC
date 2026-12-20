@@ -17,6 +17,7 @@ pub mod animal;
 pub mod cat;
 pub mod ocelot;
 pub mod parrot;
+pub mod steps;
 pub mod tame;
 pub mod wolf;
 
@@ -62,7 +63,7 @@ pub enum Kind {
 /// `Entity.playSound` for a mob's own sound: at the mob, in its sound source, played by
 /// entity on Bedrock.
 pub fn own_sound(m: &Mob, java: &'static str, bedrock: &'static str, volume: f32, pitch: f32) -> Action {
-    Action::Sound { java, bedrock, pos: m.pos, volume, pitch, source: m.b.sound_source(m), mob: Some((m.ty, m.is_baby())) }
+    Action::Sound { java, bedrock, pos: m.pos, volume, pitch, source: m.b.sound_source(m), mob: Some((m.ty, m.is_baby())), block: 0 }
 }
 
 /// A vanilla entity class's overrides. Every method has vanilla's base behaviour as its
@@ -232,8 +233,11 @@ pub trait Behavior: Sync + Send {
     }
     /// `onFlap`: the wing sound of a flapping mob.
     fn on_flap(&self, m: &mut Mob, cx: &mut Cx) {}
-    /// `playStepSound` for the block stepped on (most mobs play the block's own step sound).
-    fn step_sound(&self, m: &mut Mob, cx: &mut Cx, pos: [i32; 3], state: u16) {}
+    /// `playStepSound` for the block stepped on: the block's own step sound, or the type's
+    /// (see `steps::type_step_sound`, which covers the classes without a Behavior yet).
+    fn step_sound(&self, m: &mut Mob, cx: &mut Cx, pos: [i32; 3], state: u16) {
+        steps::type_step_sound(m, cx, pos, state);
+    }
     fn splash_sound(&self, m: &Mob) -> (&'static str, &'static str) {
         (if m.t.is_a(base::MONSTER) { "entity.hostile.splash" } else { "entity.generic.splash" }, "splash")
     }

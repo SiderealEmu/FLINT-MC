@@ -1575,9 +1575,10 @@ impl Conn {
                 }
             }
             Event::MobUpdates(list) => self.mob_updates(list),
-            Event::MobSound { bedrock, pos, entity, baby, .. } => {
+            Event::MobSound { bedrock, pos, entity, baby, block, .. } => {
                 if !bedrock.is_empty() && self.stage == Stage::Playing && self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
-                    let (pid, body) = super::mobs::sound(bedrock, *pos, entity, *baby);
+                    let extra = if *block != 0 { data::java_to_bedrock()[*block as usize] as i32 } else { -1 };
+                    let (pid, body) = super::mobs::sound(bedrock, *pos, extra, entity, *baby);
                     self.send(pid, |b| b.extend_from_slice(&body));
                 }
             }

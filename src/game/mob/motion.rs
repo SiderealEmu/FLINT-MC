@@ -6,6 +6,7 @@
 
 use super::blocks::{self, Special};
 use super::fluid::{self, Fluid};
+use super::kinds::steps;
 use super::types_gen::attr;
 use super::view::{self, BlockView};
 use super::{Cx, DEG, Damage, FluidContact, Mob, combat, cos, sin};
@@ -407,9 +408,14 @@ fn movement_emission(m: &mut Mob, cx: &mut Cx, mv: [f64; 3], effect_pos: [i32; 3
         if !only_effect {
             effects |= step_effects(m, cx, sp, ss, false, mv);
         }
-        if effects || m.in_water() {
-            // (Swimming sounds and game events are not sent yet.)
-            m.next_step = m.move_dist as i32 as f32 + 1.0;
+        if effects {
+            m.next_step = steps::next_step(m);
+        } else if m.in_water() {
+            // (Game events are not sent yet.)
+            m.next_step = steps::next_step(m);
+            if steps::emits_sounds(m.ty) && !m.silent {
+                steps::swim_sound(m, cx);
+            }
         }
     } else if air && m.b.is_flapping(m) {
         let b = m.b;
@@ -423,9 +429,11 @@ fn step_effects(m: &mut Mob, cx: &mut Cx, pos: [i32; 3], state: u16, sound: bool
         return false;
     }
     if (m.on_ground || climbable_state(state) || (m.crouching && mv[1] == 0.0)) && !m.swimming {
-        if sound && !m.silent {
+        // `walkingStepSound`.
+        if sound && !m.silent && steps::emits_sounds(m.ty) {
             let b = m.b;
             b.step_sound(m, cx, pos, state);
+            steps::amethyst_chime(m, cx, state);
         }
         return true;
     }
@@ -473,7 +481,7 @@ pub fn do_move(m: &mut Mob, cx: &mut Cx, mut d: [f64; 3]) {
     if (d[1].abs() > 0.0 && m.v_collision) || m.h_collision {
         restitute(m, cx, es, xc, zc, mv);
     }
-    if m.vehicle.is_none() {
+    if m.vehicle.is_none() && steps::emits_anything(m.ty) {
         movement_emission(m, cx, mv, ep, es);
     }
     let f = block_speed_factor(m, cx.view) as f64;

@@ -287,7 +287,7 @@ pub enum Event {
     MobUpdates(Vec<mob::track::MobUpdate>),
     /// A mob's own sound: Java plays the event in the mob's sound source, Bedrock plays
     /// the level sound event `bedrock` for the actor identifier `entity`.
-    MobSound { java: &'static str, bedrock: &'static str, pos: [f64; 3], volume: f32, pitch: f32, source: u8, entity: &'static str, baby: bool },
+    MobSound { java: &'static str, bedrock: &'static str, pos: [f64; 3], volume: f32, pitch: f32, source: u8, entity: &'static str, baby: bool, block: u16 },
 
     // ----- for one player only (mobs) -----
     /// Mobs that came into this player's tracking range.

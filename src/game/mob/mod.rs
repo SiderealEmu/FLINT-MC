@@ -220,6 +220,8 @@ pub enum Action {
         pitch: f32,
         source: u8,
         mob: Option<(u16, bool)>,
+        /// The block state a step sound is for (Bedrock plays it by block), 0 otherwise.
+        block: u16,
     },
     /// A level event (sounds and particles clients work out).
     LevelEvent {
@@ -362,7 +364,7 @@ impl Cx<'_> {
         self.out.push(a);
     }
     pub fn sound(&mut self, java: &'static str, bedrock: &'static str, pos: [f64; 3], volume: f32, pitch: f32) {
-        self.out.push(Action::Sound { java, bedrock, pos, volume, pitch, source: 5, mob: None });
+        self.out.push(Action::Sound { java, bedrock, pos, volume, pitch, source: 5, mob: None, block: 0 });
     }
     /// Vanilla `isBrightOutside`: the dimension has a sky and it is not darkened much.
     pub fn is_day(&self) -> bool {
@@ -543,6 +545,9 @@ pub struct Mob {
     pub move_dist: f32,
     pub fly_dist: f32,
     pub next_step: f32,
+    /// `crystalSoundIntensity`, `lastCrystalSoundPlayTick`: the amethyst chime of walking mobs.
+    pub crystal_intensity: f32,
+    pub last_crystal_tick: i32,
     pub was_in_powder_snow: bool,
     pub swimming: bool,
     pub sprinting: bool,
@@ -718,6 +723,8 @@ impl Mob {
             move_dist: 0.0,
             fly_dist: 0.0,
             next_step: 1.0,
+            crystal_intensity: 0.0,
+            last_crystal_tick: 0,
             was_in_powder_snow: false,
             swimming: false,
             sprinting: false,

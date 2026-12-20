@@ -643,9 +643,9 @@ impl Sim {
                     self.destroy_block_world([x, y, z], drop, 512);
                     region.invalidate(x, z);
                 }
-                Action::Sound { java, bedrock, pos, volume, pitch, source, mob } => match mob {
+                Action::Sound { java, bedrock, pos, volume, pitch, source, mob, block } => match mob {
                     Some((ty, baby)) => {
-                        self.broadcast(Event::MobSound { java, bedrock, pos, volume, pitch, source, entity: mob::types::get(ty).bedrock, baby })
+                        self.broadcast(Event::MobSound { java, bedrock, pos, volume, pitch, source, entity: mob::types::get(ty).bedrock, baby, block })
                     }
                     None => self.broadcast(Event::Sound { java, bedrock, pos, volume, pitch }),
                 },

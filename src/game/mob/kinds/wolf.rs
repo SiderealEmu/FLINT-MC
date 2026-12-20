@@ -138,6 +138,12 @@ fn crackiness(damage: u16, max: u16) -> u8 {
 }
 
 impl Behavior for Wolf {
+    fn step_sound(&self, m: &mut Mob, cx: &mut Cx, _pos: [i32; 3], state: u16) {
+        let s = sounds(m).step;
+        if !s.is_empty() {
+            cx.push(super::steps::step(m, s, 0.15, 1.0, state));
+        }
+    }
     fn create(&self, m: &mut Mob) {
         if let Some(v) = variant_id(VARIANTS, "pale") {
             m.data.set_int(meta::WOLF_VARIANT, v);

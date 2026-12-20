@@ -3,7 +3,8 @@
 # spawns with a variant and a red collar; raw cod tames it (entity event 7 after some
 # smoke, 6), and it sits; a click stands it up; blue dye makes its collar blue; it walks
 # over to sit on a chest (sitting pose without being told to sit); it climbs to lie down
-# on a raised bed (lying data) and purrs; cat sounds play; a wild cat hunts a rabbit by itself.
+# on a raised bed (lying data) and purrs; cat sounds play; a wild cat hunts a rabbit by itself;
+# walking cats play the grass block's step sound.
 #
 #   python3 tools/cat_bot.py <host> <port> <out-dir>
 import os, struct, sys, time
@@ -195,6 +196,9 @@ for _ in range(60):
     a.pump(0.5)
 ok &= expect(any(cause == wild_id for _, cause in damage), f'the wild cat hunts: {[(v, k) for v, k in damage if k == wild_id]}')
 ok &= expect(len(sounds('minecraft:entity.cat')) > 0, f'cat sounds: {set(sounds("minecraft:entity.cat"))}')
+# Cats have no step sound of their own: they play the block's (grass: 0.15 volume, neutral source).
+grass = [x for x in a.sounds if x[0] == 'minecraft:block.grass.step']
+ok &= expect(len(grass) >= 2 and all(x[1] == 6 and x[3] == 0.15 and x[4] == 1.0 for x in grass), f'cats step on grass with its sound: {grass[:3]} ({len(grass)})')
 
 print('ALL PASS' if ok else 'SOME FAILED')
 sys.exit(0 if ok else 1)

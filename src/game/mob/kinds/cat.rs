@@ -387,7 +387,7 @@ impl Behavior for Cat {
                 if COLLAR_DYES.has(item.id) {
                     if let Some(c) = crate::game::recipe::dye_color(item) {
                         if c as i32 != m.data.int(meta::CAT_COLLAR_COLOR) {
-                            cx.push(Action::Sound { java: "item.dye.use", bedrock: "dye.use", pos: m.pos, volume: 1.0, pitch: 1.0, source: 7, mob: None });
+                            cx.push(Action::Sound { java: "item.dye.use", bedrock: "dye.use", pos: m.pos, volume: 1.0, pitch: 1.0, source: 7, mob: None, block: 0 });
                             set_collar(m, c as i32);
                             m.persistent = true;
                             return Interact::Consume(use_item(item, player));

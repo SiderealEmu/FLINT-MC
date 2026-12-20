@@ -108,7 +108,7 @@ impl Sim {
         }
         let (java, bedrock) = parrot::ambient_sound(self.s.difficulty == 0, |n| fastrand::i32(0..n));
         let pitch = (fastrand::f32() - fastrand::f32()) * 0.2 + 1.0;
-        self.broadcast(Event::MobSound { java, bedrock, pos, volume: 1.0, pitch, source: PLAYERS, entity: mob::types::get(ty::PARROT).bedrock, baby: false });
+        self.broadcast(Event::MobSound { java, bedrock, pos, volume: 1.0, pitch, source: PLAYERS, entity: mob::types::get(ty::PARROT).bedrock, baby: false, block: 0 });
     }
 
     /// `Parrot.imitateNearbyMobs` for a player: half the time, one of the mobs a parrot can
@@ -130,7 +130,7 @@ impl Sim {
         }
         let Some((java, bedrock)) = parrot::imitation(t) else { return false };
         let pitch = (fastrand::f32() - fastrand::f32()) * 0.2 + 1.0;
-        self.broadcast(Event::MobSound { java, bedrock, pos, volume: 0.7, pitch, source: PLAYERS, entity: mob::types::get(ty::PARROT).bedrock, baby: false });
+        self.broadcast(Event::MobSound { java, bedrock, pos, volume: 0.7, pitch, source: PLAYERS, entity: mob::types::get(ty::PARROT).bedrock, baby: false, block: 0 });
         true
     }
 
