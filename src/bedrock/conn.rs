@@ -1489,9 +1489,33 @@ impl Conn {
                     });
                 }
             }
-            Event::BlockAction { x, y, z, action, param, .. } => {
-                // Chest, ender chest and shulker box lids.
-                if *action == 1 && self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
+            Event::BlockAction { x, y, z, action, param, block } => {
+                let name = crate::data::blocks::registry().blocks[*block as usize].name;
+                if *action != 1 || !self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
+                } else if name == "bell" {
+                    // Bedrock swings a bell from its block actor (Geyser `JavaBlockEventTranslator`):
+                    // directions south, west, north, east are 0 to 3.
+                    let dir = match *param {
+                        3 => 0,
+                        4 => 1,
+                        2 => 2,
+                        _ => 3,
+                    };
+                    let mut c = crate::nbt::Compound::new();
+                    c.insert("id", crate::nbt::Tag::String("Bell".into()));
+                    c.insert("isMovable", crate::nbt::Tag::Byte(1));
+                    c.insert("x", crate::nbt::Tag::Int(*x));
+                    c.insert("y", crate::nbt::Tag::Int(*y));
+                    c.insert("z", crate::nbt::Tag::Int(*z));
+                    c.insert("Direction", crate::nbt::Tag::Int(dir));
+                    c.insert("Ringing", crate::nbt::Tag::Byte(1));
+                    c.insert("Ticks", crate::nbt::Tag::Int(0));
+                    self.send(BLOCK_ACTOR_DATA, |b| {
+                        b.block_pos(*x, *y, *z);
+                        crate::nbt::write_bedrock_network(&c, b);
+                    });
+                } else if name.ends_with("chest") || name.ends_with("shulker_box") {
+                    // Chest, ender chest and shulker box lids.
                     self.send(BLOCK_EVENT, |b| {
                         b.block_pos(*x, *y, *z);
                         b.zz32(1); // change chest state

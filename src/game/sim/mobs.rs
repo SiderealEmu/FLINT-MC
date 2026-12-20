@@ -805,10 +805,19 @@ impl Sim {
                     }
                     self.add_mob(*mob.0);
                 }
+                // `entityInside` of pressure plates, tripwires and big dripleaves.
+                Action::Touch { pos, by } => {
+                    let state = self.world.get_block(pos[0], pos[1], pos[2]);
+                    if Self::reacts_to_entities(state) {
+                        self.entity_inside_block(pos, state);
+                    } else if let Some(m) = self.mobs.list.get(&by).filter(|_| super::flora::is_big_dripleaf(state)) {
+                        let (y, ground) = (m.pos[1], m.on_ground);
+                        self.dripleaf_stood_on(pos, y, ground);
+                    }
+                }
                 Action::Pickup { .. }
                 | Action::LowerCauldron { .. }
                 | Action::Portal { .. }
-                | Action::Touch { .. }
                 | Action::Trample { .. }
                 | Action::WitherRose { .. } => {}
             }

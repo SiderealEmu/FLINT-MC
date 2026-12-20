@@ -93,12 +93,18 @@ pub fn block_drops(state: u16, tool: Option<&ItemStack>) -> Vec<ItemStack> {
 
 /// What a block drops when broken, knowing its block entity (names, shulker contents).
 pub fn block_drops_with(state: u16, tool: Option<&ItemStack>, block_entity: Option<&Compound>) -> Vec<ItemStack> {
+    block_drops_by(state, tool, block_entity, None)
+}
+
+/// What a block drops when an entity breaks it (`this`: the player mining it, the
+/// projectile that broke it). Chorus flowers and snow drop only then.
+pub fn block_drops_by(state: u16, tool: Option<&ItemStack>, block_entity: Option<&Compound>, this: Option<&This>) -> Vec<ItemStack> {
     let reg = blocks::registry();
     let table = items::block_extra(reg.block_index(state)).loot;
     if table.is_empty() {
         return Vec::new();
     }
-    roll(table, &Ctx { tool, block_state: Some(state), block_entity, ..Default::default() })
+    roll(table, &Ctx { tool, block_state: Some(state), block_entity, this, ..Default::default() })
 }
 
 /// Whether a data-pack file exists ("item_modifier", "loot_table"...).
@@ -288,7 +294,21 @@ fn produce(e: &Value, ctx: &Ctx, out: &mut Vec<ItemStack>, depth: u8) {
                 out.extend(members.into_iter().map(|i| ItemStack::new(i, 1)));
             }
         }
-        _ => {} // empty, dynamic (block entity contents: not modelled yet)
+        // A cracked decorated pot drops its sherds (vanilla `DecoratedPotBlock.getDrops`:
+        // left, back, front, right; sides without one drop nothing).
+        "dynamic" if strip(e["name"].as_str().unwrap_or("")) == "sherds" => {
+            if let Some(Tag::Compound(s)) = ctx.block_entity.and_then(|be| be.get("sherds")) {
+                for side in ["left", "back", "front", "right"] {
+                    let stack = match s.get(side) {
+                        Some(Tag::String(id)) => items::item_id(id).map(|i| ItemStack::new(i, 1)),
+                        Some(Tag::Compound(c)) => Some(ItemStack::from_nbt(c)).filter(|s| !s.is_empty()),
+                        _ => None,
+                    };
+                    out.extend(stack);
+                }
+            }
+        }
+        _ => {} // empty, other dynamic drops (shulker contents go through copy_components)
     }
     apply_modifiers(&e["modifier"], ctx, out, start);
     apply_modifiers(&e["functions"], ctx, out, start);
