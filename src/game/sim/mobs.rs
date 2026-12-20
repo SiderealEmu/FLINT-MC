@@ -684,6 +684,7 @@ impl Sim {
         let dist = self.s.view_distance;
         let near: Vec<(i32, i32)> = self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect();
         let mut out = Vec::new();
+        self.players_touch_mobs(&env, &region, &scene, &mut out);
         let forced = &self.cmd.forced.chunks;
         let mut riding_ticking: HashSet<i32> = HashSet::new();
         let mut riders = false;
@@ -720,6 +721,31 @@ impl Sim {
         drop(region);
         self.tick_projectiles();
         self.track_mobs();
+    }
+
+    /// `Player.aiStep`'s touch: each living, non-spectator player touches the mobs its box
+    /// (grown by 1, 0.5 and 1 blocks) overlaps, for the types that care (slimes hurt them).
+    /// Players tick before the level's entities, so this comes first.
+    fn players_touch_mobs(&mut self, env: &Env, region: &Region, scene: &Scene, out: &mut Vec<Action>) {
+        for p in self.players.values() {
+            if p.dead || p.gamemode == 3 {
+                continue;
+            }
+            let Some(pe) = scene.get(p.snap.id) else { continue };
+            let area = pe.bb.inflate(1.0, 0.5, 1.0);
+            for e in scene.near(&area) {
+                if e.player || !e.bb.intersects(&area) {
+                    continue;
+                }
+                let Some(m) = self.mobs.list.get_mut(&e.id) else { continue };
+                if m.removed || !m.b.touched_by_players() {
+                    continue;
+                }
+                let mut cx = env.cx(region, scene, out);
+                let b = m.b;
+                b.player_touch(m, &mut cx, pe);
+            }
+        }
     }
 
     /// Apply what mobs did. Actions that hurt or change other mobs may lead to more.
@@ -765,6 +791,9 @@ impl Sim {
                         }
                         if let Some(effect) = on_hit.effect {
                             more.push(Action::AddEffect { target, effect, source });
+                        }
+                        if let Some(h) = on_hit.sound {
+                            more.push(Action::Sound { java: h.java, bedrock: h.bedrock, pos: h.pos, volume: h.volume, pitch: h.pitch, source: h.source, mob: h.mob, block: 0 });
                         }
                     }
                 }
@@ -904,6 +933,17 @@ impl Sim {
                     self.remove_block(pos, false);
                     region.invalidate(pos[0], pos[2]);
                 }
+                Action::TakeBlock { by, pos, state } => {
+                    if self.world.get_block(pos[0], pos[1], pos[2]) == state && self.mobs.list.get(&by).is_some_and(|m| m.alive()) {
+                        self.remove_block(pos, false);
+                        region.invalidate(pos[0], pos[2]);
+                        let held = crate::data::blocks::registry().block_of(state).default;
+                        if let Some(m) = self.mobs.list.get_mut(&by) {
+                            mob::kinds::enderman::set_carried(m, held);
+                        }
+                    }
+                }
+                Action::PlaceCarried { by, pos, state } => self.place_carried(by, pos, state, &region),
                 Action::Fight(ev) => self.fight_event(ev),
                 Action::Pickup { .. }
                 | Action::LowerCauldron { .. }
@@ -1187,6 +1227,34 @@ impl Sim {
 /// Moving entities for pistons, slime and honey blocks (called by `pistons`). Players are not
 /// included: clients move their own player when a piston pushes it, as vanilla clients do.
 impl Sim {
+    /// `EndermanLeaveBlockGoal`'s placing: the carried block, shaped by its neighbours, if it
+    /// can stay there and no entity but the enderman is in the block.
+    fn place_carried(&mut self, by: i32, pos: [i32; 3], state: u16, region: &Region) {
+        let [x, y, z] = pos;
+        if !self.mobs.list.get(&by).is_some_and(|m| m.alive()) || !crate::data::blocks::registry().info(self.world.get_block(x, y, z)).has(crate::data::blocks::flag::AIR) {
+            return;
+        }
+        let state = self.update_from_neighbour_shapes(state, pos);
+        if !crate::game::place::can_survive(&self.world, x, y, z, state) {
+            return;
+        }
+        let cell = Aabb { min: [x as f64, y as f64, z as f64], max: [x as f64 + 1.0, y as f64 + 1.0, z as f64 + 1.0] };
+        if self.entities_in_box(&cell).iter().any(|&(id, _)| id != by) {
+            return;
+        }
+        let player_in = self.players.values().any(|p| {
+            p.gamemode != 3 && !p.dead && Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT).intersects(&cell)
+        });
+        if player_in {
+            return;
+        }
+        self.set_block(x, y, z, state, true);
+        region.invalidate(x, z);
+        if let Some(m) = self.mobs.list.get_mut(&by) {
+            mob::kinds::enderman::set_carried(m, 0);
+        }
+    }
+
     /// Ids and boxes of the items, experience orbs and mobs whose box touches `area`.
     #[allow(dead_code)] // the redstone thread's pistons call it
     pub(super) fn entities_in_box(&self, area: &Aabb) -> Vec<(i32, Aabb)> {

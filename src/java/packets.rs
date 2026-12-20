@@ -11,9 +11,10 @@ pub mod cb {
     pub const PONG_RESPONSE: i32 = 1;
     // login
     pub const LOGIN_DISCONNECT: i32 = 0;
-    pub const ENCRYPTION_REQUEST: i32 = 1;
+    pub const KEY: i32 = 1;
     pub const LOGIN_FINISHED: i32 = 2;
     pub const SETUP_COMPRESSION: i32 = 3;
+    pub const APPLY_OPTIONS: i32 = 6;
     // configuration
     pub const CFG_CUSTOM_PAYLOAD: i32 = 1;
     pub const CFG_DISCONNECT: i32 = 2;
@@ -128,8 +129,9 @@ pub mod sb {
     pub const PING_REQUEST: i32 = 1;
     // login
     pub const HELLO: i32 = 0;
-    pub const ENCRYPTION_RESPONSE: i32 = 1;
+    pub const KEY: i32 = 1;
     pub const LOGIN_ACKNOWLEDGED: i32 = 3;
+    pub const OPTIONS_APPLIED: i32 = 5;
     // configuration
     pub const CFG_CLIENT_INFORMATION: i32 = 0;
     pub const CFG_FINISH: i32 = 3;

@@ -21,8 +21,8 @@ impl FrameReader {
     }
 
     /// Decrypt everything from here on, including bytes already buffered.
-    pub fn enable_encryption(&mut self, secret: &[u8; 16]) {
-        self.cipher = Some(super::auth::Cfb8::new(secret));
+    pub fn enable_encryption(&mut self, key: &[u8; 16], iv: &[u8; 16]) {
+        self.cipher = Some(super::auth::Cfb8::new(key, iv));
         self.decrypt_from(0);
     }
 
@@ -110,8 +110,8 @@ impl FrameWriter {
         Self { out: Vec::with_capacity(4 * 1024), cipher: None, threshold: None, level, body: Vec::with_capacity(256), tmp: Vec::new() }
     }
 
-    pub fn enable_encryption(&mut self, secret: &[u8; 16]) {
-        self.cipher = Some(super::auth::Cfb8::new(secret));
+    pub fn enable_encryption(&mut self, key: &[u8; 16], iv: &[u8; 16]) {
+        self.cipher = Some(super::auth::Cfb8::new(key, iv));
     }
 
     /// Encrypt the queued output in place (just before it is written).
