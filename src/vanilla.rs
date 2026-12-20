@@ -1,0 +1,328 @@
+//! Vanilla game files Flint reads but does not ship: the structure templates, the data pack's
+//! JSON and the English text. Mojang's EULA does not allow passing them around, so the first
+//! time Flint starts it takes them from Mojang's official server jar (downloaded once from
+//! Mojang and SHA-1 checked, or the jar `FLINT_SERVER_JAR` names) and keeps compact packs of
+//! them in `cache/vanilla-<version>/` (`FLINT_VANILLA_DIR` moves it). The jar itself is not kept.
+//!
+//! A pack is `u32 index size`, the index (`u32 count`, then per file: `u16 name length`, name,
+//! `u32 offset`, `u32 deflated size`, `u32 raw size`), then the raw-deflate bodies. Only the
+//! index stays in memory; bodies are read from the file when asked for.
+
+use parking_lot::Mutex;
+use std::collections::HashMap;
+use std::fs::{self, File};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+pub const VERSION: &str = "26.4.1";
+const JAR_URL: &str = "https://piston-data.mojang.com/v1/objects/20079a472e74225dc17f924ae69eb7710b372f58/server.jar";
+const JAR_SHA1: &str = "20079a472e74225dc17f924ae69eb7710b372f58";
+/// Bump when what goes into the packs changes, so older caches are rebuilt.
+const FORMAT: u32 = 1;
+
+const DATAPACK: &str = "datapack.pack";
+const STRUCTURES: &str = "structures.pack";
+const LANG: &str = "lang_en.json";
+const STAMP: &str = "ready";
+
+/// Translation keys kept from en_us.json: the ones commands, deaths and the console use.
+const LANG_KEEP: &[&str] = &[
+    "commands.", "command.", "argument.", "arguments.", "parsing.", "gameMode.", "multiplayer.", "chat.", "death.", "team.", "permissions.", "gamerule.",
+    "options.difficulty", "item.minecraft.", "block.minecraft.", "entity.minecraft.", "effect.minecraft.", "enchantment.", "attribute.", "biome.", "container.",
+    "filled_map", "slot.", "particle.", "connect.", "disconnect.", "advancements.", "snbt.", "color.minecraft.", "difficulty.", "generator.", "stat.",
+    "stat_type.", "clear.", "mirror.", "rotation.", "dataPack.", "pack.", "selectWorld.gameMode", "jukebox_song.", "painting.", "trim_", "instrument.",
+    "sleep.", "gui.", "menu.", "title.", "potion.", "item_modifier.", "predicate.", "translation.", "filled_map.", "structure_block.", "test", "world_clock",
+    "timeline",
+];
+
+/// Where the packs live.
+pub fn dir() -> PathBuf {
+    std::env::var_os("FLINT_VANILLA_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("cache").join(format!("vanilla-{VERSION}")))
+}
+
+fn stamp() -> String {
+    format!("{VERSION} {FORMAT}")
+}
+
+/// Makes sure the packs exist, building them from the server jar the first time. Called at
+/// startup so a missing network shows up at once, not in the middle of a game.
+pub fn ensure() -> Result<(), String> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    let d = dir();
+    let ready = |d: &Path| fs::read_to_string(d.join(STAMP)).is_ok_and(|s| s.trim() == stamp());
+    if ready(&d) {
+        return Ok(());
+    }
+    let _g = LOCK.lock();
+    if ready(&d) {
+        return Ok(());
+    }
+    fs::create_dir_all(&d).map_err(|e| format!("cannot create {}: {e}", d.display()))?;
+    let jar = match std::env::var_os("FLINT_SERVER_JAR") {
+        Some(p) => fs::read(&p).map_err(|e| format!("cannot read FLINT_SERVER_JAR {}: {e}", Path::new(&p).display()))?,
+        None => {
+            log::info!("First start: downloading Minecraft's server jar {VERSION} from Mojang (61 MB, once) to read vanilla data");
+            download()?
+        }
+    };
+    let started = std::time::Instant::now();
+    build(&jar, &d)?;
+    log::info!("Vanilla data ready in {} ({:.1} s)", d.display(), started.elapsed().as_secs_f32());
+    Ok(())
+}
+
+fn download() -> Result<Vec<u8>, String> {
+    use sha1::{Digest, Sha1};
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(600))).build().into();
+    let fail = |e: String| format!("cannot download {JAR_URL}: {e}. Put the {VERSION} server jar somewhere and set FLINT_SERVER_JAR to its path");
+    let mut resp = agent.get(JAR_URL).call().map_err(|e| fail(e.to_string()))?;
+    let jar = resp.body_mut().with_config().limit(256 << 20).read_to_vec().map_err(|e| fail(e.to_string()))?;
+    let hash: String = Sha1::digest(&jar).iter().map(|b| format!("{b:02x}")).collect();
+    if hash != JAR_SHA1 {
+        return Err(fail(format!("SHA-1 is {hash}, expected {JAR_SHA1}")));
+    }
+    Ok(jar)
+}
+
+/// Writes the packs from a server jar: the bundler jar Mojang publishes, or the server jar
+/// inside it.
+fn build(jar: &[u8], d: &Path) -> Result<(), String> {
+    let outer = Zip::parse(jar)?;
+    let inner_name = format!("META-INF/versions/{VERSION}/server-{VERSION}.jar");
+    let inner_buf;
+    let zip = match outer.find(&inner_name) {
+        Some(e) => {
+            inner_buf = outer.read(e)?;
+            Zip::parse(&inner_buf)?
+        }
+        None => outer,
+    };
+    let version = zip.find("version.json").map(|e| zip.read(e)).transpose()?.unwrap_or_default();
+    let id = serde_json::from_slice::<serde_json::Value>(&version).ok().and_then(|v| v["id"].as_str().map(str::to_string));
+    if id.as_deref() != Some(VERSION) {
+        return Err(format!("the server jar is version {}, Flint needs {VERSION}", id.as_deref().unwrap_or("unknown")));
+    }
+
+    // data pack: every JSON file of the vanilla pack except structure templates and tags
+    // (block and item tags are resolved into assets/tags.bin; enchantment, banner pattern,
+    // instrument, worldgen and block tags stay as files) and the optional feature packs
+    const ROOT: &str = "data/minecraft/";
+    const KEEP_TAGS: [&str; 5] = ["tags/enchantment/", "tags/banner_pattern/", "tags/instrument/", "tags/worldgen/", "tags/block/"];
+    let mut files = Vec::new();
+    let mut templates = Vec::new();
+    for e in &zip.entries {
+        let Some(rel) = e.name.strip_prefix(ROOT) else { continue };
+        if let Some(name) = rel.strip_prefix("structure/").and_then(|n| n.strip_suffix(".nbt")) {
+            let mut raw = Vec::new();
+            flate2::read::GzDecoder::new(&zip.read(e)?[..]).read_to_end(&mut raw).map_err(|err| format!("{}: {err}", e.name))?;
+            templates.push((name.to_string(), raw));
+            continue;
+        }
+        let Some(name) = rel.strip_suffix(".json") else { continue };
+        let skip = ["structure/", "tags/", "datapacks/"].iter().any(|p| name.starts_with(p)) && !KEEP_TAGS.iter().any(|p| name.starts_with(p));
+        if !skip {
+            files.push((name.to_string(), zip.read(e)?));
+        }
+    }
+    if files.is_empty() || templates.is_empty() {
+        return Err("the server jar holds no vanilla data pack".into());
+    }
+    write_pack(&d.join(DATAPACK), files)?;
+    write_pack(&d.join(STRUCTURES), templates)?;
+
+    let en = zip.find("assets/minecraft/lang/en_us.json").ok_or("the server jar has no en_us.json")?;
+    let all: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(&zip.read(en)?).map_err(|e| format!("en_us.json: {e}"))?;
+    let kept: serde_json::Map<_, _> = all.into_iter().filter(|(k, _)| LANG_KEEP.iter().any(|p| k.starts_with(p))).collect();
+    write_atomic(&d.join(LANG), &serde_json::to_vec(&kept).unwrap())?;
+    write_atomic(&d.join(STAMP), stamp().as_bytes())
+}
+
+fn write_pack(path: &Path, mut files: Vec<(String, Vec<u8>)>) -> Result<(), String> {
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut index = (files.len() as u32).to_le_bytes().to_vec();
+    let mut body = Vec::new();
+    for (name, raw) in &files {
+        let mut z = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::best());
+        z.write_all(raw).unwrap();
+        let z = z.finish().unwrap();
+        index.extend((name.len() as u16).to_le_bytes());
+        index.extend(name.as_bytes());
+        for v in [body.len() as u32, z.len() as u32, raw.len() as u32] {
+            index.extend(v.to_le_bytes());
+        }
+        body.extend(z);
+    }
+    let mut out = (index.len() as u32).to_le_bytes().to_vec();
+    out.extend(index);
+    out.extend(body);
+    write_atomic(path, &out)
+}
+
+/// Writes through a temporary file, so a second process never reads half a file.
+fn write_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
+    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+    fs::write(&tmp, data).and_then(|_| fs::rename(&tmp, path)).map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
+// ---------------------------------------------------------------- packs
+
+pub struct Pack {
+    index: HashMap<&'static str, (u32, u32, u32)>,
+    file: Mutex<File>,
+    body: u64,
+}
+
+impl Pack {
+    fn open(path: &Path) -> Result<Pack, String> {
+        let fail = |e: std::io::Error| format!("cannot read {}: {e}", path.display());
+        let mut f = File::open(path).map_err(fail)?;
+        let mut n = [0u8; 4];
+        f.read_exact(&mut n).map_err(fail)?;
+        let n = u32::from_le_bytes(n) as usize;
+        let mut buf = vec![0u8; n];
+        f.read_exact(&mut buf).map_err(fail)?;
+        // the names are borrowed for the life of the server
+        let raw: &'static [u8] = Box::leak(buf.into_boxed_slice());
+        let u32_at = |i: usize| u32::from_le_bytes(raw[i..i + 4].try_into().unwrap());
+        let count = u32_at(0) as usize;
+        let mut index = HashMap::with_capacity(count);
+        let mut i = 4;
+        for _ in 0..count {
+            let len = u16::from_le_bytes([raw[i], raw[i + 1]]) as usize;
+            let name = std::str::from_utf8(&raw[i + 2..i + 2 + len]).map_err(|e| e.to_string())?;
+            i += 2 + len;
+            index.insert(name, (u32_at(i), u32_at(i + 4), u32_at(i + 8)));
+            i += 12;
+        }
+        Ok(Pack { index, file: Mutex::new(f), body: 4 + n as u64 })
+    }
+
+    pub fn names(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.index.keys().copied()
+    }
+
+    pub fn contains(&self, name: &str) -> bool {
+        self.index.contains_key(name)
+    }
+
+    /// A file's bytes.
+    pub fn get(&self, name: &str) -> Option<Vec<u8>> {
+        let &(off, len, raw) = self.index.get(name)?;
+        let mut z = vec![0u8; len as usize];
+        {
+            let mut f = self.file.lock();
+            f.seek(SeekFrom::Start(self.body + off as u64)).ok()?;
+            f.read_exact(&mut z).ok()?;
+        }
+        let mut out = Vec::with_capacity(raw as usize);
+        crate::net::deflate::inflate(false, &z, &mut out, raw as usize + 1).then_some(out)
+    }
+}
+
+fn open(name: &str) -> Pack {
+    ensure().and_then(|_| Pack::open(&dir().join(name))).unwrap_or_else(|e| panic!("vanilla data: {e}"))
+}
+
+/// The vanilla data pack's JSON files, by path without extension ("loot_table/blocks/stone").
+pub fn datapack() -> &'static Pack {
+    static P: OnceLock<Pack> = OnceLock::new();
+    P.get_or_init(|| open(DATAPACK))
+}
+
+/// The vanilla structure templates as uncompressed NBT, by name without namespace or extension.
+pub fn structures() -> &'static Pack {
+    static P: OnceLock<Pack> = OnceLock::new();
+    P.get_or_init(|| open(STRUCTURES))
+}
+
+/// The English text of the translation keys Flint uses (a JSON object).
+pub fn lang_json() -> Vec<u8> {
+    ensure().and_then(|_| fs::read(dir().join(LANG)).map_err(|e| e.to_string())).unwrap_or_else(|e| panic!("vanilla data: {e}"))
+}
+
+// ---------------------------------------------------------------- zip
+
+struct Entry<'a> {
+    name: &'a str,
+    method: u16,
+    size: u32,
+    raw_size: u32,
+    offset: u32,
+}
+
+/// Just enough of a zip reader for Mojang's jars (stored and deflated entries, no zip64).
+struct Zip<'a> {
+    data: &'a [u8],
+    entries: Vec<Entry<'a>>,
+}
+
+impl<'a> Zip<'a> {
+    fn parse(data: &'a [u8]) -> Result<Zip<'a>, String> {
+        let u16_at = |i: usize| data.get(i..i + 2).map(|b| u16::from_le_bytes([b[0], b[1]])).ok_or("truncated zip");
+        let u32_at = |i: usize| data.get(i..i + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).ok_or("truncated zip");
+        if data.len() < 22 {
+            return Err("not a zip file".into());
+        }
+        let lowest = data.len().saturating_sub(22 + 65535);
+        let end = (lowest..=data.len() - 22).rev().find(|&i| data[i..i + 4] == [0x50, 0x4b, 0x05, 0x06]).ok_or("not a zip file")?;
+        let count = u16_at(end + 10)? as usize;
+        let mut i = u32_at(end + 16)? as usize;
+        if count == 0xffff || i == 0xffff_ffff as usize {
+            return Err("zip64 jars are not supported".into());
+        }
+        let mut entries = Vec::with_capacity(count);
+        for _ in 0..count {
+            if u32_at(i)? != 0x0201_4b50 {
+                return Err("bad zip directory".into());
+            }
+            let (name_len, extra_len, comment_len) = (u16_at(i + 28)? as usize, u16_at(i + 30)? as usize, u16_at(i + 32)? as usize);
+            let name = data.get(i + 46..i + 46 + name_len).and_then(|b| std::str::from_utf8(b).ok()).ok_or("bad zip entry name")?;
+            entries.push(Entry { name, method: u16_at(i + 10)?, size: u32_at(i + 20)?, raw_size: u32_at(i + 24)?, offset: u32_at(i + 42)? });
+            i += 46 + name_len + extra_len + comment_len;
+        }
+        Ok(Zip { data, entries })
+    }
+
+    fn find(&self, name: &str) -> Option<&Entry<'a>> {
+        self.entries.iter().find(|e| e.name == name)
+    }
+
+    fn read(&self, e: &Entry) -> Result<Vec<u8>, String> {
+        let h = e.offset as usize;
+        let field = |i: usize| self.data.get(h + i..h + i + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize).ok_or("truncated zip");
+        if self.data.get(h..h + 4) != Some(&[0x50, 0x4b, 0x03, 0x04][..]) {
+            return Err(format!("bad zip entry {}", e.name));
+        }
+        let start = h + 30 + field(26)? + field(28)?;
+        let body = self.data.get(start..start + e.size as usize).ok_or("truncated zip")?;
+        match e.method {
+            0 => Ok(body.to_vec()),
+            8 => {
+                let mut out = Vec::with_capacity(e.raw_size as usize);
+                if crate::net::deflate::inflate(false, body, &mut out, e.raw_size as usize + 1) && out.len() == e.raw_size as usize {
+                    Ok(out)
+                } else {
+                    Err(format!("cannot inflate {}", e.name))
+                }
+            }
+            m => Err(format!("{}: zip method {m} is not supported", e.name)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn packs_hold_vanilla_files() {
+        let d = super::datapack();
+        assert!(d.contains("loot_table/blocks/stone") && d.contains("worldgen/noise_settings/overworld"));
+        assert!(!d.names().any(|n| n.starts_with("structure/") || n.starts_with("tags/item/") || n.starts_with("datapacks/")));
+        let s = super::structures();
+        assert_eq!(s.names().count(), 1511);
+        assert!(s.get("igloo/top").is_some_and(|nbt| nbt[0] == 10));
+        let lang: serde_json::Value = serde_json::from_slice(&super::lang_json()).unwrap();
+        assert_eq!(lang["block.minecraft.stone"], "Stone");
+    }
+}

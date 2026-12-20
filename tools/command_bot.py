@@ -10,7 +10,8 @@ sys.path.insert(0, os.path.dirname(__file__))
 import javabot
 from javabot import vi, rvi, st, expect
 
-LANG = json.loads(zlib.decompress(open(os.path.join(os.path.dirname(__file__), '..', 'assets', 'lang_en.json.z'), 'rb').read()))
+# English text from Flint's vanilla cache (written at first start from Mojang's server jar)
+LANG = json.load(open(os.environ.get('FLINT_LANG', os.path.join(os.path.dirname(__file__), '..', 'cache', 'vanilla-26.4.1', 'lang_en.json'))))
 
 def offline_uuid(name):
     h = bytearray(hashlib.md5(b'OfflinePlayer:' + name.encode()).digest())

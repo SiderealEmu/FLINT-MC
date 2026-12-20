@@ -36,6 +36,11 @@ jobs:
             tools/bench
           # Branch runs reuse main's cache; only main saves, so branches don't evict it.
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      # Vanilla data Flint reads from Mojang's server jar (downloaded on the first test run)
+      - uses: actions/cache@v4
+        with:
+          path: cache
+          key: vanilla-26.4.1-v1
       - name: Test
         run: cargo test --release --locked
       - name: Build

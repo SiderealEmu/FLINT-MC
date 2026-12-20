@@ -6,17 +6,11 @@ use crate::nbt::{Compound, Tag};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-static LANG_Z: &[u8] = include_bytes!("../assets/lang_en.json.z");
-
-/// Vanilla's English text for the translation keys commands use.
+/// Vanilla's English text for the translation keys commands use (from Mojang's server jar on
+/// first start, see `crate::vanilla`).
 pub fn lang() -> &'static HashMap<String, String> {
     static T: OnceLock<HashMap<String, String>> = OnceLock::new();
-    T.get_or_init(|| {
-        use std::io::Read;
-        let mut s = String::new();
-        let _ = flate2::read::ZlibDecoder::new(LANG_Z).read_to_string(&mut s);
-        serde_json::from_str(&s).unwrap_or_default()
-    })
+    T.get_or_init(|| serde_json::from_slice(&crate::vanilla::lang_json()).unwrap_or_default())
 }
 
 /// A text component.
