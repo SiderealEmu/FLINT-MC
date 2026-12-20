@@ -50,7 +50,12 @@ fn unwrap(t: &Tag) -> Tag {
 impl SignText {
     /// A side as saved (`SignText.CODEC`); anything invalid reads as an empty side.
     pub(super) fn read(be: &Compound, front: bool) -> SignText {
-        let Some(c) = be.compound(key(front)) else { return SignText::default() };
+        be.compound(key(front)).map_or_else(SignText::default, SignText::of)
+    }
+
+    /// One side from its saved form, also the form of the `sign_text_front` and
+    /// `sign_text_back` item components.
+    pub(super) fn of(c: &Compound) -> SignText {
         let Some(messages) = four(c.list("messages")) else { return SignText::default() };
         let color = c.str("color").filter(|n| crate::game::banner::DYES.contains(n)).unwrap_or("black").to_string();
         SignText { messages, filtered: four(c.list("filtered_messages")), color, glowing: c.int("has_glowing_text").unwrap_or(0) != 0 }
@@ -229,7 +234,7 @@ impl Sim {
     /// Whether someone else holds the sign's editor (`otherPlayerIsEditingSign`). An editor
     /// who left or walked out of reach no longer counts (`clearInvalidPlayerWhoMayEdit`).
     fn sign_other_editor(&mut self, id: i32, pos: P) -> bool {
-        let k = (self.players.dim, pos);
+        let k = pos;
         let Some(&(editor, _)) = self.bx.sign_editors.get(&k) else { return false };
         if self.sign_editor_gone(editor, pos) {
             self.bx.sign_editors.remove(&k);
@@ -250,7 +255,7 @@ impl Sim {
 
     /// `SignBlock.openTextEdit`.
     fn sign_open(&mut self, id: i32, pos: P, front: bool) {
-        self.bx.sign_editors.insert((self.players.dim, pos), (id, front));
+        self.bx.sign_editors.insert(pos, (id, front));
         // The client needs the sign itself before the editor opens on it.
         self.send_block_changes();
         let state = self.bs(pos);
@@ -259,13 +264,20 @@ impl Sim {
         }
     }
 
-    /// `SignBlock.setPlacedBy`: a sign just placed opens its editor on the front.
-    pub(super) fn sign_placed(&mut self, id: i32, pos: P) {
+    /// A sign was placed. `applyImplicitComponents`: its text and wax are the item's
+    /// `sign_text_front`, `sign_text_back` and `waxed` components (blank and unwaxed on a
+    /// plain sign), whatever block entity data the item also had. Then `setPlacedBy`: the
+    /// editor opens on the front.
+    pub(super) fn sign_placed(&mut self, id: i32, pos: P, stack: &ItemStack) {
         let Some((ty, mut be)) = self.sign_entity(pos) else { return };
-        // Vanilla sends a changed block's block entity after the block: text the item carried
-        // (a sign picked with its data in creative) shows at once. A new sign has both sides
-        // and the wax flag from the start, as vanilla saves them.
-        sign_fields(&mut be, None, false);
+        for (front, component) in [(true, "sign_text_front"), (false, "sign_text_back")] {
+            let text = match stack.component(component) {
+                Some(Tag::Compound(c)) => SignText::of(c),
+                _ => SignText::default(),
+            };
+            be.insert(key(front), Tag::Compound(text.to_nbt()));
+        }
+        be.insert("is_waxed", Tag::Byte(stack.component("waxed").is_some() as i8));
         self.sign_store(pos, ty, be.clone());
         if be.int("is_waxed").unwrap_or(0) == 0 && SignText::read(&be, true).editable() {
             self.sign_open(id, pos, true);
@@ -420,7 +432,7 @@ impl Sim {
             return;
         }
         let Some((ty, mut be)) = self.sign_entity(pos) else { return };
-        let k = (self.players.dim, pos);
+        let k = pos;
         let editor = self.bx.sign_editors.get(&k).map(|e| e.0);
         if be.int("is_waxed").unwrap_or(0) != 0 || editor != Some(id) || self.sign_editor_gone(id, pos) {
             if editor.is_some_and(|e| self.sign_editor_gone(e, pos)) {
@@ -454,7 +466,7 @@ impl Sim {
     /// Bedrock's sign editor closed: its client sends both sides' whole text, and the side
     /// that was open is the one that changes.
     pub(super) fn sign_update_bedrock(&mut self, id: i32, pos: P, front_text: &str, back_text: &str) {
-        let Some(&(editor, front)) = self.bx.sign_editors.get(&(self.players.dim, pos)) else { return };
+        let Some(&(editor, front)) = self.bx.sign_editors.get(&pos) else { return };
         if editor != id {
             return;
         }

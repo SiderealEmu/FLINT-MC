@@ -1,7 +1,8 @@
 // Bedrock sign check against a creative-mode Flint: placing a sign opens its editor
 // (OpenSign), the text the editor sends back (BlockActorData) reaches the sign's block actor,
 // dye colours it, a glow ink sac lights it, an empty hand opens the editor again, honeycomb
-// seals it, and a hanging sign under a block is a HangingSign actor.
+// seals it, a hanging sign under a block is a HangingSign actor, and a client that joins
+// afterwards reads both texts out of its chunks.
 // usage: node bsign.js <port>
 //        node bsign.js <port> watch <seconds>   prints the sign actors a Java player's edits send
 const bedrock = require('bedrock-protocol')
@@ -147,6 +148,15 @@ c.once('spawn', async () => {
   c.queue('block_entity_data', { position: { x: hx - 1, y: by, z: bz }, nbt: signNbt('HangingSign', 'Hung', '') }); await sleep(500)
   a = actor(be, hx - 1, by, bz)
   check('and is a HangingSign actor with the text', val(a, 'id') === 'HangingSign' && val(a, 'FrontText', 'Text') === 'Hung', short(a))
+  // ---- a client that joins later reads the text out of its chunk ----
+  const late = bedrock.createClient({ host: '127.0.0.1', port, offline: true, username: 'SignLate', raknetBackend: 'jsp-raknet', version: '1.26.70' })
+  const chunks = []
+  late.on('packet', d => { if (d.data.name === 'level_chunk') chunks.push(Buffer.from(d.data.params.payload)) })
+  late.on('error', () => {})
+  await new Promise(r => { late.once('spawn', r); setTimeout(r, 10000) })
+  await sleep(1500)
+  check('a client that joins later finds both texts in its chunks', chunks.some(p => p.includes('Edited\n\n\nlast')) && chunks.some(p => p.includes('Hung')), `${chunks.length} chunks`)
+  late.disconnect()
   console.log(`signs at ${bx} ${by} ${bz} and ${hx - 1} ${by} ${bz}`)
   finish()
 })
@@ -157,4 +167,4 @@ function finish() {
   console.log(`${pass}/${results.length} passed`)
   c.disconnect(); setTimeout(() => process.exit(0), 200)
 }
-if (!watch) setTimeout(() => { console.log('TIMEOUT'); finish() }, 40000)
+if (!watch) setTimeout(() => { console.log('TIMEOUT'); finish() }, 60000)

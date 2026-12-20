@@ -365,31 +365,51 @@ fn hanging_signs_hang_the_way_vanilla_hangs_them() {
 }
 
 #[test]
-fn only_operators_place_signs_that_carry_text() {
+fn a_placed_sign_takes_its_text_from_the_item_components() {
     use crate::nbt::Tag;
-    let data = |text: &str| {
+    let side = |text: &str| {
         let mut front = Compound::default();
         front.insert("messages", Tag::List(8, vec![Tag::String(text.into()), Tag::String("".into()), Tag::String("".into()), Tag::String("".into())]));
+        front.insert("color", Tag::String("blue".into()));
+        Tag::Compound(front)
+    };
+    let mut s = sim("sign_item_data");
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 1.5]);
+    s.players.get_mut(&id).unwrap().gamemode = 1;
+    let slot = s.players[&id].inv.selected;
+    // `sign_text_front` and `waxed` (what picking a sign with its data gives): anyone's
+    // sign takes them, and a waxed sign opens no editor.
+    give(&mut s, id, "oak_sign", 1);
+    s.players.get_mut(&id).unwrap().inv.slots[slot].set_component("sign_text_front", side("copied"));
+    s.players.get_mut(&id).unwrap().inv.slots[slot].set_component("waxed", Tag::Compound(Compound::default()));
+    drain(&mut rx);
+    s.use_item_on(id, 0, 0, -61, 0, 1, [0.5, 1.0, 0.5], false);
+    assert_eq!(lines(&s, [0, -60, 0], true), ["copied", "", "", ""]);
+    assert_eq!(SignText::read(&be(&s, [0, -60, 0]), true).color, "blue");
+    assert_eq!(be(&s, [0, -60, 0]).int("is_waxed"), Some(1));
+    assert_eq!(opened(&drain(&mut rx)), None);
+    // Raw block entity data only counts for operators in creative, and even theirs gives no
+    // text: the sign's text is the component's, blank on a plain sign.
+    let data = {
         let mut c = Compound::default();
         c.insert("id", Tag::String("minecraft:sign".into()));
-        c.insert("front_text", Tag::Compound(front));
+        c.insert("front_text", side("free commands"));
         c.insert("allow_op_features", Tag::Byte(1));
         Tag::Compound(c)
     };
-    let mut s = sim("sign_item_data");
-    let (id, _rx) = join(&mut s, [0.5, -60.0, 1.5]);
-    s.players.get_mut(&id).unwrap().gamemode = 1;
-    give(&mut s, id, "oak_sign", 2);
-    let slot = s.players[&id].inv.selected;
-    s.players.get_mut(&id).unwrap().inv.slots[slot].set_component("block_entity_data", data("free commands"));
-    s.use_item_on(id, 0, 0, -61, 0, 1, [0.5, 1.0, 0.5], false);
-    assert_eq!(lines(&s, [0, -60, 0], true), ["", "", "", ""], "a creative player who is no operator places a blank sign");
-    assert_eq!(be(&s, [0, -60, 0]).int("allow_op_features"), None);
+    give(&mut s, id, "oak_sign", 1);
+    s.players.get_mut(&id).unwrap().inv.slots[slot].set_component("block_entity_data", data.clone());
+    s.use_item_on(id, 0, 3, -61, 0, 1, [0.5, 1.0, 0.5], false);
+    assert_eq!(lines(&s, [3, -60, 0], true), ["", "", "", ""]);
+    assert_eq!(be(&s, [3, -60, 0]).int("allow_op_features"), None, "no operator flag for a player who is not one");
     let name = s.players[&id].snap.name.to_string();
     s.console_command(&format!("op {name}"), false);
     assert!(s.level_of(id) >= 2);
-    s.use_item_on(id, 0, 3, -61, 0, 1, [0.5, 1.0, 0.5], false);
-    assert_eq!(lines(&s, [3, -60, 0], true)[0], "free commands", "an operator in creative keeps the item's text");
+    give(&mut s, id, "oak_sign", 1);
+    s.players.get_mut(&id).unwrap().inv.slots[slot].set_component("block_entity_data", data);
+    s.use_item_on(id, 0, 6, -61, 0, 1, [0.5, 1.0, 0.5], false);
+    assert_eq!(be(&s, [6, -60, 0]).int("allow_op_features"), Some(1), "an operator in creative keeps the flag");
+    assert_eq!(lines(&s, [6, -60, 0], true), ["", "", "", ""]);
 }
 
 #[test]
@@ -403,4 +423,17 @@ fn bedrock_text_goes_to_the_side_that_was_open() {
     // Without an open editor nothing is written.
     s.sign_update_bedrock(id, SIGN, "more", "");
     assert_eq!(lines(&s, SIGN, true)[0], "Hello");
+}
+
+/// A Bedrock client that loads the chunk later reads the sign's text from the chunk itself.
+#[test]
+fn bedrock_chunks_carry_sign_text() {
+    let (mut s, id, mut rx) = sign_and_player("sign_bedrock_chunk");
+    write(&mut s, id, &mut rx, four("Chunked", "text", "", ""));
+    let pos = crate::world::ChunkPos { x: 0, z: 0 };
+    let chunk = s.world.chunk_if_loaded(pos).expect("the chunk is loaded");
+    let (_, tail) = crate::world::encode::bedrock_tail(&chunk, pos);
+    let has = |needle: &[u8]| tail.windows(needle.len()).any(|w| w == needle);
+    assert!(has(b"FrontText"), "the sign's block actor is in the chunk");
+    assert!(has(b"Chunked\ntext"), "with its text");
 }

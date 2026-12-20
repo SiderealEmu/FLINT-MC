@@ -467,7 +467,7 @@ pub fn bedrock_tail(c: &Chunk, pos: super::ChunkPos) -> (u32, Vec<u8>) {
             continue;
         }
         if let Some(a) = bedrock_block_actor(x, y, z, state, Some(be)) {
-            if a.get("pairx").is_some() || matches!(a.str("id"), Some("Banner" | "Beacon" | "Crafter")) || a.get("Item1").is_some() || a.get("Item2").is_some() || a.get("Item3").is_some() || a.get("Item4").is_some() {
+            if a.get("pairx").is_some() || matches!(a.str("id"), Some("Banner" | "Beacon" | "Crafter")) || crate::game::blockfx::in_bedrock_chunk(&a) || a.get("Item1").is_some() || a.get("Item2").is_some() || a.get("Item3").is_some() || a.get("Item4").is_some() {
                 crate::nbt::write_bedrock_network(&a, &mut out);
             }
         }

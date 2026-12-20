@@ -14,6 +14,7 @@ _reg = json.load(open(f'{REPORTS}/registries.json'))
 ITEM = {k.split(':')[1]: v['protocol_id'] for k, v in _reg['minecraft:item']['entries'].items()}
 ITEM_NAME = {v: k for k, v in ITEM.items()}
 SOUND = {v['protocol_id']: k for k, v in _reg['minecraft:sound_event']['entries'].items()}
+COMPONENT = {k.split(':')[1]: v['protocol_id'] for k, v in _reg['minecraft:data_component_type']['entries'].items()}
 BLOCK_ENTITY = {v['protocol_id']: k.split(':')[1] for k, v in _reg['minecraft:block_entity_type']['entries'].items()}
 STATE = {}
 for _name, _b in json.load(open(f'{REPORTS}/blocks.json')).items():
@@ -62,6 +63,11 @@ def nbt(b, i=0):
     t = b[i]
     if t == 0: return None, i + 1
     return nbt_payload(t, b, i + 1)
+
+def nbt_string(s):
+    """A string as network NBT (a plain text component on the wire)."""
+    s = s.encode()
+    return b'\x08' + struct.pack('>H', len(s)) + s
 
 def plain(c):
     """The plain text of a text component read from NBT."""

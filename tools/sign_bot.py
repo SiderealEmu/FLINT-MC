@@ -15,7 +15,8 @@ import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import javabot
 from javabot import expect
-from interactbot import Bot, ITEM, ops_json
+from interactbot import Bot, ITEM, COMPONENT, ops_json, nbt_string
+from javabot import vi
 
 def messages(be, side='front_text'):
     from interactbot import plain
@@ -38,6 +39,7 @@ def main():
     H = (x + 2, y + 1, z + 2)            # the hanging sign, under a stone block
     C = (x + 2, y, z - 2)                # a sign with a click command
     D = (x + 2, y, z - 4)                # the same without the operator flag
+    G = (x + 2, y, z - 6)                # a sign placed from an item that carries text
 
     if phase == '2':
         a.run(f'data get block {S[0]} {S[1]} {S[2]} front_text.messages', 0.6)
@@ -52,7 +54,7 @@ def main():
         return
 
     b = Bot('Reader', f'{out}/Reader').join()
-    a.run(f'fill {x+1} {y} {z-5} {x+5} {y+3} {z+3} air')
+    a.run(f'fill {x+1} {y} {z-7} {x+5} {y+3} {z+3} air')
     a.move(x + 0.5, y, z + 0.5); a.look(-90, 30); a.pump(0.2)
     a.run(f'tp Reader {x + 0.5} {y} {z - 0.5}'); b.pump(0.5)     # vanilla spreads players around the spawn
     b.look(-90, 30); b.pump(0.2)
@@ -179,6 +181,18 @@ def main():
     expect(not a.block((D[0], D[1] + 3, D[2])) and not a.signs, f'a sign without the operator flag does not: {a.block((D[0], D[1] + 3, D[2]))} {a.signs}')
     over = [e[1] for e in a.events if e[0] == 'chat' and e[2]]
     expect(any('click_actions_disabled' in t for t in over), f'  and says so above the hotbar: {over}')
+
+    # ---- a sign item with text on it (what picking a sign with its data gives) ----
+    front = b''.join(nbt_string(l) for l in ['Copied', '', '', '']) + b'\x00' + vi(11) + b'\x01'    # no filtered lines, blue, glowing
+    a.move(x + 0.5, y, z - 5.5); a.pump(0.3)
+    a.creative(36, 'oak_sign', 1, [(COMPONENT['sign_text_front'], front), (COMPONENT['waxed'], b'')]); a.pump(0.15)
+    a.fresh()
+    a.click((G[0], G[1] - 1, G[2]), 1, (0.5, 1.0, 0.5)); a.wait(lambda: a.entity(G), 1.0); a.pump(0.3)
+    be = a.entity(G)
+    expect(messages(be) == ['Copied', '', '', ''] and be[1]['front_text'].get('color') == 'blue' and be[1]['front_text'].get('has_glowing_text') == 1 and be[1].get('is_waxed') == 1,
+           f'a sign item that carries text and wax is placed with them: {be and be[1]}')
+    expect(not a.signs, f'  and, waxed, opens no editor: {a.signs}')
+    a.move(x + 0.5, y, z - 3.5); a.pump(0.2)
     a.move(x + 0.5, y, z + 0.5); a.pump(0.3)     # phase 2 finds the signs from where the player logs out
     print('done')
 

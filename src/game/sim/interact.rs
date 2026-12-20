@@ -6,7 +6,6 @@
 use super::update::P;
 use super::*;
 use crate::game::blockfx::{Act, Fx};
-use crate::world::dim::Dim;
 use std::sync::OnceLock;
 
 /// What a block makes of a right-click.
@@ -50,12 +49,12 @@ pub(super) fn ib(state: u16) -> Ib {
     table()[registry().block_index(state) as usize]
 }
 
-/// What these features keep between ticks.
+/// What these features keep between ticks, for one dimension (it lives in the `Level`).
 #[derive(Default)]
 pub(super) struct State {
     /// Signs being edited: who may send their text (vanilla `playerWhoMayEdit`), and the
-    /// side their editor opened on (true: the front).
-    pub sign_editors: HashMap<(Dim, P), (i32, bool)>,
+    /// side their editor opened on (true: the front). Only looked up by position.
+    pub sign_editors: HashMap<P, (i32, bool)>,
 }
 
 impl Sim {
@@ -78,10 +77,10 @@ impl Sim {
     }
 
     /// A block was placed by a player (vanilla `setPlacedBy`).
-    pub(super) fn block_placed_by(&mut self, id: i32, pos: P) {
+    pub(super) fn block_placed_by(&mut self, id: i32, pos: P, stack: &ItemStack) {
         let state = self.bs(pos);
         if ib(state) != Ib::None {
-            self.sign_placed(id, pos);
+            self.sign_placed(id, pos, stack);
         }
     }
 

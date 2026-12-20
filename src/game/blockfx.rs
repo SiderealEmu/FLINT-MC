@@ -39,6 +39,8 @@ pub enum Act {
 
 // ---------- Bedrock block actors ----------
 
+pub mod components;
+
 use crate::nbt::{Compound, Tag};
 
 /// The text colour Bedrock gives a sign for each dye (ARGB), in dye order; black is pure
@@ -124,6 +126,12 @@ pub fn bedrock_actor(ty: &str, x: i32, y: i32, z: i32, be: Option<&Compound>) ->
     c.insert("y", Tag::Int(y));
     c.insert("z", Tag::Int(z));
     Some(c)
+}
+
+/// Whether a Bedrock block actor of these features has to travel inside the chunk: the
+/// client cannot work it out from the block (a sign's text).
+pub fn in_bedrock_chunk(actor: &Compound) -> bool {
+    matches!(actor.str("id"), Some("Sign" | "HangingSign"))
 }
 
 /// Text typed into Bedrock's sign editor (one string with line breaks) as Java's four

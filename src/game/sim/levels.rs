@@ -171,6 +171,7 @@ pub(super) struct Level {
     eng: update::Engine,
     mobs: mobs::Mobs,
     any_moved: bool,
+    bx: interact::State,
 }
 
 impl Level {
@@ -188,6 +189,7 @@ impl Level {
             eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() },
             mobs: mobs::Mobs::default(),
             any_moved: false,
+            bx: Default::default(),
         }
     }
 }
@@ -208,6 +210,7 @@ impl Sim {
         swap(&mut self.eng, &mut l.eng);
         swap(&mut self.mobs, &mut l.mobs);
         swap(&mut self.any_moved, &mut l.any_moved);
+        swap(&mut self.bx, &mut l.bx);
     }
 
     /// The active level.

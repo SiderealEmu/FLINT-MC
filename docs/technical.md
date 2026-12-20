@@ -195,10 +195,12 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   own four lines, formatting codes typed into them are dropped, dyes colour the text, glow
   ink sacs light it and ink sacs put it out, honeycomb seals the sign, and one player edits
   at a time. Hanging signs hang from blocks, from wall brackets and under each other the
-  way vanilla hangs them. Click commands on a sign run only where an operator allowed
-  them, and only operators in creative can place a sign that already carries text. Java
-  uses vanilla's sign editor packets; Bedrock gets sign block actors and its own editor,
-  whose text is wrapped into the sign's four lines.
+  way vanilla hangs them. A sign item can carry its text and wax (26.4's `sign_text_front`,
+  `sign_text_back` and `waxed` item components) and is placed with them. Click commands on
+  a sign run only where an operator allowed them, and only operators in creative can place
+  a sign whose item carries block entity data. Java uses vanilla's sign editor packets;
+  Bedrock gets sign block actors (also inside its chunks, for players who arrive later) and
+  its own editor, whose text is wrapped into the sign's four lines.
 - Redstone (both editions), ported from vanilla 26.4.1 with its block update order: block
   updates and shape updates in vanilla's order, scheduled block ticks with their priorities
   (saved with each chunk in vanilla's format), redstone wire (including its power update
@@ -441,16 +443,17 @@ timeout_ms = 1000         # longest one event may run before the plugin is stopp
   `bmap.js` (14 checks: map pixels, map_info_request, the cartography table through
   Bedrock's optional craft). Vanilla's codecs decoded all 454 recorded Java packets and
   read the saved maps and id counter (`Validate --maps`).
-- **Signs.** [`tools/sign_bot.py`](../tools/sign_bot.py) (31 checks with two Java players,
+- **Signs.** [`tools/sign_bot.py`](../tools/sign_bot.py) (33 checks with two Java players,
   3 more after a restart) runs unchanged against Flint and against a real vanilla 26.4.1
   server and passes on both: the editor opening on the side faced, text reaching both
   players, dyes, glow ink and ink sacs with their sounds, one editor at a time, text from a
   player who is not editing ignored, the back side, wax, hanging signs chained under each
-  other, click commands with and without the operator flag, and the saved text read back
-  with `/data get` (the same output on both servers). `bsign.js` (16 checks) does the same
-  from Bedrock: OpenSign, the text the editor sends back, sign actors with colour, glow and
-  wax, Bedrock's sounds. Run together, a Bedrock client is sent every edit a Java player
-  makes, and signs written from Bedrock read back on Java.
+  other, click commands with and without the operator flag, a sign item that carries text
+  and wax, and the saved text read back with `/data get` (the same output on both servers).
+  `bsign.js` (17 checks) does the same from Bedrock: OpenSign, the text the editor sends
+  back, sign actors with colour, glow and wax, Bedrock's sounds, and a second client that
+  joins afterwards finding the text in its chunks. Run together, a Bedrock client is sent
+  every edit a Java player makes, and signs written from Bedrock read back on Java.
 - **Redstone.** The block update engine was compared with a vanilla 26.4.1 server tick by
   tick: [`tools/parity/`](../tools/parity) builds the same contraptions in both (wire lines,
   repeaters, comparators, observers, torch burnout, clocks, powered blocks) and records every

@@ -2333,7 +2333,7 @@ impl Sim {
         self.apply_item_to_block(main.0, main.1, main.2, &stack);
         // Vanilla `setPlacedBy`.
         self.diode_placed([main.0, main.1, main.2]);
-        self.block_placed_by(id, [main.0, main.1, main.2]);
+        self.block_placed_by(id, [main.0, main.1, main.2], &stack);
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.gamemode != 1 {
             let mut s = p.inv.slots[slot].clone();
