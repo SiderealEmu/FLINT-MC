@@ -14,6 +14,7 @@ use crate::game::mob::projectile::{self as pj, Class, Pickup, Shooter};
 use crate::game::mob::track::MobUpdate;
 use crate::game::mob::types_gen::{id as ty, meta};
 use crate::game::mob::{self, Damage, Mob, MobType, combat};
+use crate::nbt::Tag;
 
 /// A block a ray reached (vanilla `BlockHitResult`): the point, the block, the face it went
 /// in through, and whether the ray started inside the block's shape.
@@ -281,6 +282,11 @@ fn bedrock_sound(java: &str) -> &'static str {
     match java {
         "entity.arrow.hit" | "item.crossbow.hit" => "bow.hit",
         "entity.arrow.shoot" => "bow",
+        "item.crossbow.shoot" => "crossbow.shoot",
+        "item.crossbow.loading_start" => "crossbow.loading.start",
+        "item.crossbow.loading_middle" => "crossbow.loading.middle",
+        "item.crossbow.loading_end" => "crossbow.loading.end",
+        "item.crossbow.quick_charge_1" | "item.crossbow.quick_charge_2" | "item.crossbow.quick_charge_3" => "crossbow.quick_charge.start",
         "item.trident.hit" => "item.trident.hit",
         "item.trident.hit_ground" => "item.trident.hit_ground",
         "item.trident.return" => "item.trident.return",
@@ -1331,6 +1337,7 @@ impl Sim {
                 None => return false,
             },
             "bow" => return self.start_drawing_bow(id, hand),
+            "crossbow" => return self.use_crossbow(id, hand),
             "trident" => return self.start_aiming_trident(id, hand),
             _ => return false,
         };
@@ -1517,6 +1524,132 @@ impl Sim {
         self.broadcast_near(at, 16.0, Event::Sound { java: sound, bedrock: bedrock_sound(sound), pos: at, volume: 1.0, pitch: 1.0 });
     }
 
+    // ---------- crossbows ----------
+
+    /// `CrossbowItem.use`: a loaded crossbow fires; an empty one starts loading if there is
+    /// ammo (creative players always have some).
+    fn use_crossbow(&mut self, id: i32, hand: u8) -> bool {
+        let Some(p) = self.players.get_mut(&id) else { return true };
+        let slot = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
+        let cb = p.inv.slots[slot].clone();
+        if !charged(&cb).is_empty() {
+            self.shoot_crossbow(id, slot, cb);
+            self.broadcast(Event::Swing { id });
+            return true;
+        }
+        if p.gamemode != 1 && find_ammo(p).is_none() {
+            return true;
+        }
+        p.using = Some(Using { hand, start: self.tick, item: cb.id });
+        self.broadcast(Event::Using { id, hand: Some(hand) });
+        true
+    }
+
+    /// `CrossbowItem.onUseTick`: the loading sounds at a fifth and half way, then loading
+    /// when fully drawn.
+    pub(super) fn crossbow_tick(&mut self, id: i32) {
+        let Some(p) = self.players.get(&id) else { return };
+        let Some(u) = &p.using else { return };
+        let slot = if u.hand == 0 { p.inv.selected } else { inventory::OFFHAND };
+        let cb = p.inv.slots[slot].clone();
+        if cb.id != u.item || cb.info().name != "crossbow" {
+            return;
+        }
+        let held = self.tick.saturating_sub(u.start) as i32;
+        let charge = crossbow_charge_ticks(&cb);
+        let pct = |t: i32| t as f32 / charge as f32;
+        let crossed = |at: f32| pct(held) >= at && (held == 0 || pct(held - 1) < at);
+        let qc = cb.enchantment("quick_charge");
+        let (start, mid): (&'static str, Option<&'static str>) = match qc {
+            0 => ("item.crossbow.loading_start", Some("item.crossbow.loading_middle")),
+            1 => ("item.crossbow.quick_charge_1", None),
+            2 => ("item.crossbow.quick_charge_2", None),
+            _ => ("item.crossbow.quick_charge_3", None),
+        };
+        let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
+        if crossed(0.2) {
+            self.broadcast_near(pos, 16.0, Event::Sound { java: start, bedrock: bedrock_sound(start), pos, volume: 0.5, pitch: 1.0 });
+        }
+        if let Some(mid) = mid.filter(|_| crossed(0.5)) {
+            self.broadcast_near(pos, 16.0, Event::Sound { java: mid, bedrock: bedrock_sound(mid), pos, volume: 0.5, pitch: 1.0 });
+        }
+        if pct(held) >= 1.0 && charged(&cb).is_empty() && self.load_crossbow(id, slot, cb) {
+            let end = "item.crossbow.loading_end";
+            let pitch = 1.0 / (fastrand::f32() * 0.5 + 1.0) + 0.2;
+            self.broadcast_near(pos, 16.0, Event::Sound { java: end, bedrock: bedrock_sound(end), pos, volume: 1.0, pitch });
+        }
+    }
+
+    /// `CrossbowItem.tryLoadProjectiles` (`draw`): one arrow, and with Multishot two free
+    /// copies, go into the crossbow's `charged_projectiles`.
+    fn load_crossbow(&mut self, id: i32, slot: usize, mut cb: ItemStack) -> bool {
+        let Some(p) = self.players.get_mut(&id) else { return false };
+        let creative = p.gamemode == 1;
+        let ammo_slot = find_ammo(p);
+        let ammo = match ammo_slot {
+            Some(i) => p.inv.slots[i].clone(),
+            None if creative => ItemStack::new(items::item_id("arrow").unwrap_or(0), 1),
+            None => return false,
+        };
+        let n = 1 + 2 * cb.enchantment("multishot") as usize;
+        let mut drawn = Vec::with_capacity(n);
+        for i in 0..n {
+            // `useAmmo`: free (and intangible) for the copies, in creative, or with Infinity
+            // on plain arrows.
+            let free = i > 0 || creative || (cb.enchantment("infinity") > 0 && ammo.info().name == "arrow");
+            let mut one = ammo.with_count(1);
+            if free {
+                one.set_component("intangible_projectile", Tag::Compound(crate::nbt::Compound::new()));
+            } else if let Some(a) = ammo_slot {
+                let mut s = p.inv.slots[a].clone();
+                s.shrink(1);
+                p.inv.set(a, s);
+            }
+            drawn.push(Tag::Compound(one.to_nbt()));
+        }
+        cb.set_component("charged_projectiles", Tag::List(10, drawn));
+        p.inv.set(slot, cb);
+        true
+    }
+
+    /// `CrossbowItem.performShooting` for a player: every loaded arrow, crits, Multishot's
+    /// spread, a durability point each.
+    fn shoot_crossbow(&mut self, id: i32, slot: usize, mut cb: ItemStack) {
+        let loaded = charged(&cb);
+        cb.remove_component("charged_projectiles");
+        let Some(p) = self.players.get_mut(&id) else { return };
+        let creative = p.gamemode == 1;
+        p.inv.set(slot, cb.clone());
+        let Some(s) = self.shooter(id) else { return };
+        let power = if loaded.iter().any(|x| x.info().name == "firework_rocket") { 1.6 } else { 3.15 };
+        let spread = 10.0 * cb.enchantment("multishot") as f32;
+        let angles = pj::spread_angles(loaded.len(), spread);
+        for (i, (stack, angle)) in loaded.into_iter().zip(angles).enumerate() {
+            let name = stack.info().name;
+            if name == "firework_rocket" {
+                // No firework rocket entity yet: the rocket is spent.
+            } else {
+                let t = if name == "spectral_arrow" { ty::SPECTRAL_ARROW } else { ty::ARROW };
+                let mut m = pj::from_shooter(t, &s, stack, Some(cb.clone()));
+                pj::set_crit(&mut m, true);
+                if let Some(p) = pj::proj_mut(&mut m) {
+                    p.sound = "item.crossbow.hit";
+                }
+                pj::shoot(&mut m, pj::crossbow_direction(s.pitch, s.yaw, angle), power, 1.0);
+                self.add_mob(m);
+            }
+            let pitch = pj::crossbow_shot_pitch(i);
+            self.broadcast_near(s.pos, 16.0, Event::Sound { java: "item.crossbow.shoot", bedrock: "crossbow.shoot", pos: s.pos, volume: 1.0, pitch });
+            if !creative {
+                let p = self.players.get_mut(&id).unwrap();
+                damage_item(p, slot, if name == "firework_rocket" { 3 } else { 1 });
+                if p.inv.slots[slot].is_empty() {
+                    break;
+                }
+            }
+        }
+    }
+
     // ---------- item cooldowns ----------
 
     fn on_cooldown(&self, id: i32, item: u16) -> bool {
@@ -1531,6 +1664,20 @@ impl Sim {
             p.send(Event::Cooldown { item, ticks });
         }
     }
+}
+
+/// What a crossbow holds (`charged_projectiles`).
+pub(super) fn charged(cb: &ItemStack) -> Vec<ItemStack> {
+    match cb.component("charged_projectiles") {
+        Some(Tag::List(_, l)) => l.iter().filter_map(|t| t.as_compound()).map(ItemStack::from_nbt).filter(|x| !x.is_empty()).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// `CrossbowItem.getChargeDuration`: 1.25 s, a quarter second less a level of Quick Charge.
+pub(super) fn crossbow_charge_ticks(cb: &ItemStack) -> i32 {
+    let secs = 1.25 - 0.25 * cb.enchantment("quick_charge") as f32;
+    (secs * 20.0).floor().max(0.0) as i32
 }
 
 /// `BowItem.getPowerForTime`.

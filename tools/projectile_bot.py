@@ -2,8 +2,9 @@
 # arrow (add_entity with the shooter's id as its data, the shoot sound, one arrow used), the
 # arrow sticks in a wall (in_ground entity data, the hit sound), walking up to it picks it up
 # (take_item_entity and the arrow back in the slot), an arrow hurts a cow (damage_event), a
-# snowball flies and breaks, and an ender pearl starts a cooldown, can't be thrown again
-# while it lasts, and takes the thrower to where it lands for 5 damage.
+# snowball flies and breaks, an ender pearl starts a cooldown, can't be thrown again while
+# it lasts, and takes the thrower to where it lands for 5 damage, and a crossbow loads (its
+# three sounds, one arrow) and fires a crit arrow when used again.
 #
 # The server runs in survival, offline mode, on a flat world, with ops.json naming ProjOp:
 #   python3 tools/projectile_bot.py ops > <server folder>/ops.json
@@ -196,6 +197,25 @@ def main():
     a.move(a.pos[0], a.pos[1], min(a.pos[2], z + 11.6)); a.pump(0.6)
     expect(hp0 - a.health == 5, f'for 5 damage ({hp0} -> {a.health})')
     expect('minecraft:entity.player.teleport' in a.sounds(), f'with the teleport sound ({a.sounds()})')
+
+    # ---- crossbows: load for 1.25 s, then fire ----
+    a.run('give ProjOp crossbow', 0.4)
+    a.hold(4); a.look(180, 0); a.pump(0.2)
+    arrows0 = a.slot(37, 0)
+    a.events.clear(); a.spawned.clear()
+    a.use_item(180, 0); a.pump(1.6)
+    a.release(); a.pump(0.3)
+    heard = a.sounds()
+    expect(all(f'minecraft:item.crossbow.loading_{k}' in heard for k in ('start', 'middle', 'end')), f'the loading sounds ({heard})')
+    expect(a.slot(37, 0) == (ITEM_ARROW, arrows0[1] - 1), f'one arrow goes in ({arrows0} -> {a.slot(37, 0)})')
+    expect(not a.of(ARROW), f'nothing fired while loading ({a.spawned})')
+    a.events.clear(); a.spawned.clear()
+    a.use_item(180, 0); a.pump(0.4)
+    shot = [s for s in a.of(ARROW) if s[5] == a.id]
+    expect(len(shot) == 1, f'using it again fires the arrow ({a.spawned})')
+    expect('minecraft:item.crossbow.shoot' in a.sounds(), f'with the crossbow sound ({a.sounds()})')
+    if shot:
+        expect(a.first.get(shot[0][0], {}).get(8, 0) & 1 == 1, f'a crit ({a.first.get(shot[0][0])})')
     print('done')
 
 if __name__ == '__main__':

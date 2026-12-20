@@ -1445,6 +1445,8 @@ impl Sim {
                 let info = stack.info();
                 if info.consume_ticks > 0 && tick - u.start >= info.consume_ticks as u64 {
                     self.finish_using(id);
+                } else if info.name == "crossbow" {
+                    self.crossbow_tick(id);
                 }
             }
         }
