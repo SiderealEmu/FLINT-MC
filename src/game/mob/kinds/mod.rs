@@ -76,6 +76,8 @@ pub enum Kind {
     Projectile(Box<super::projectile::Proj>),
     /// Area effect clouds (`mob::cloud`).
     Cloud(Box<super::cloud::Cloud>),
+    /// Lightning bolts (`mob::lightning`).
+    Lightning(Box<super::lightning::Bolt>),
     /// The ender dragon's phases, body parts and flight history (`mob::dragon`).
     Dragon(Box<super::dragon::Dragon>),
 }
@@ -540,6 +542,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::SPIDER => return &spider::SPIDER,
         id::CAVE_SPIDER => return &spider::CAVE_SPIDER,
         id::AREA_EFFECT_CLOUD => return &super::cloud::CLOUD,
+        id::LIGHTNING_BOLT => return &super::lightning::LIGHTNING,
         id::ENDER_DRAGON => return &super::dragon::DRAGON,
         id::END_CRYSTAL => return &super::crystal::CRYSTAL,
         _ => {}

@@ -643,3 +643,51 @@ fn wind_charges_hit_mobs_for_one_and_save_their_acceleration() {
     crate::game::mob::kinds::Behavior::load(&pj::PROJECTILE, &mut m, &crate::nbt::Compound::new());
     assert_eq!(pj::proj(&m).unwrap().acceleration, 0.1, "vanilla's default when the key is missing");
 }
+
+#[test]
+fn riptide_spins_the_thrower_into_what_they_fly_at() {
+    let mut s = sim("proj_riptide");
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.command_setblock([0, -60, 0], "water");
+    s.command_setblock([0, -59, 0], "water");
+    give(&mut s, id, 0, enchanted("trident", "riptide", 1));
+    let cow = s.summon("cow", [0.5, -60.0, 6.5]).unwrap();
+    s.use_item(id, 0);
+    s.tick += 10;
+    drain(&mut rx);
+    s.stop_using(id);
+    assert_eq!(count(&s, id, "trident"), 1, "kept: riptide throws the player, not the trident");
+    assert!(flying(&s, ty::TRIDENT).is_empty());
+    assert!(s.eng.spins.contains_key(&id), "spinning");
+    let evs = drain(&mut rx);
+    assert!(evs.iter().any(|e| matches!(**e, Event::SpinAttack { id: i, on: true } if i == id)), "everyone sees the spin");
+    assert!(evs.iter().any(|e| matches!(**e, Event::Sound { java: "item.trident.riptide_1", .. })));
+    // The client flies itself; a tick later it is at the cow.
+    fly(&mut s, 1);
+    assert_eq!(s.mobs.list[&cow].health, 10.0, "nothing touched yet");
+    {
+        let p = s.players.get_mut(&id).unwrap();
+        p.snap.pos.z = 6.2;
+        p.attack_ticker = 100;
+    }
+    fly(&mut s, 1);
+    assert_eq!(s.mobs.list[&cow].health, 2.0, "8 spin damage");
+    assert!(!s.eng.spins.contains_key(&id), "the hit ends the spin");
+    assert!(drain(&mut rx).iter().any(|e| matches!(**e, Event::SpinAttack { id: i, on: false } if i == id)));
+
+    // Out of the water riptide does nothing; a spin that touches nothing ends after 20 ticks.
+    s.players.get_mut(&id).unwrap().snap.pos.z = 3.5;
+    s.use_item(id, 0);
+    s.tick += 10;
+    s.stop_using(id);
+    assert!(!s.eng.spins.contains_key(&id), "dry: no spin");
+    s.players.get_mut(&id).unwrap().snap.pos.z = 0.5;
+    s.use_item(id, 0);
+    s.tick += 10;
+    s.stop_using(id);
+    s.players.get_mut(&id).unwrap().snap.pos.y = -50.0;
+    fly(&mut s, 19);
+    assert!(s.eng.spins.contains_key(&id));
+    fly(&mut s, 1);
+    assert!(!s.eng.spins.contains_key(&id), "20 ticks");
+}

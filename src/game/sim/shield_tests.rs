@@ -1,0 +1,174 @@
+//! Shields (vanilla `BlocksAttacks`) on the flat test world (grass top at y = -61, so players
+//! stand at y = -60).
+
+use super::environment_tests::join;
+use super::redstone_tests::{sim, stack};
+use super::*;
+use crate::game::mob::projectile as pj;
+use crate::game::mob::types_gen::id as ty;
+
+/// Projectile ticks, clearing what was removed.
+fn fly(s: &mut Sim, n: u32) {
+    for _ in 0..n {
+        s.tick += 1;
+        s.tick_projectiles();
+        s.mobs.list.retain(|_, m| !m.removed);
+    }
+}
+
+/// An arrow flying straight at 1.5 a tick (3 damage), owned by no one.
+fn arrow(s: &mut Sim, from: [f64; 3], dir: [f64; 3]) -> i32 {
+    let mut a = pj::new(ty::ARROW, from);
+    a.no_gravity = true;
+    pj::shoot(&mut a, dir, 1.5, 0.0);
+    s.add_mob(a)
+}
+
+fn drain(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>) -> Vec<Arc<Event>> {
+    let mut v = Vec::new();
+    while let Ok(e) = rx.try_recv() {
+        v.push(e);
+    }
+    v
+}
+
+fn sounds(evs: &[Arc<Event>]) -> Vec<&'static str> {
+    evs.iter().filter_map(|e| if let Event::Sound { java, .. } = **e { Some(java) } else { None }).collect()
+}
+
+/// A player facing south (yaw 0) with a shield in the off hand, raised and past its delay.
+fn shield_up(s: &mut Sim, id: i32) {
+    s.players.get_mut(&id).unwrap().inv.set(inventory::OFFHAND, stack("shield", 1));
+    s.use_item(id, 1);
+    assert!(s.players[&id].using.is_some(), "raised");
+    assert!(!s.is_blocking(id), "not blocking for its first quarter second");
+    s.tick += 5;
+    assert!(s.is_blocking(id), "blocking after 5 ticks");
+}
+
+#[test]
+fn a_raised_shield_stops_arrows_from_the_front_and_wears() {
+    let mut s = sim("shield_arrow");
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    shield_up(&mut s, id);
+    drain(&mut rx);
+    let front = arrow(&mut s, [0.5, -59.0, 6.5], [0.0, 0.0, -1.0]);
+    fly(&mut s, 6);
+    let evs = drain(&mut rx);
+    assert_eq!(s.players[&id].health, 20.0, "no damage from the front");
+    assert!(sounds(&evs).contains(&"item.shield.block"), "the block sound: {:?}", sounds(&evs));
+    assert!(!evs.iter().any(|e| matches!(**e, Event::Hurt { .. })), "no hurt");
+    assert!(s.mobs.list.get(&front).is_none_or(|a| a.vel[2] > 0.0), "the arrow bounced off");
+    // 3 blocked: floor(1 + 3) of wear.
+    assert_eq!(s.players[&id].inv.slots[inventory::OFFHAND].damage(), 4, "the shield wears");
+    // From behind it hurts.
+    s.tick += 20;
+    s.players.get_mut(&id).unwrap().invulnerable = 0;
+    arrow(&mut s, [0.5, -59.0, -5.5], [0.0, 0.0, 1.0]);
+    fly(&mut s, 6);
+    assert_eq!(s.players[&id].health, 17.0, "3 from behind");
+}
+
+#[test]
+fn piercing_arrows_and_lava_get_past_a_shield() {
+    let mut s = sim("shield_pierce");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    shield_up(&mut s, id);
+    let a = arrow(&mut s, [0.5, -59.0, 6.5], [0.0, 0.0, -1.0]);
+    pj::set_pierce_level(s.mobs.list.get_mut(&a).unwrap(), 1);
+    fly(&mut s, 6);
+    assert_eq!(s.players[&id].health, 17.0, "Piercing goes through");
+    s.players.get_mut(&id).unwrap().invulnerable = 0;
+    assert!(s.hurt(id, 4.0, DamageKind::Lava, None, 0.0), "lava bypasses shields");
+}
+
+#[test]
+fn an_axe_knocks_a_shield_down_for_five_seconds() {
+    let mut s = sim("shield_axe");
+    let (a, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let (b, _rxb) = join(&mut s, [0.5, -60.0, 2.5]);
+    shield_up(&mut s, a);
+    // The attacker faces north, at the defender.
+    s.players.get_mut(&b).unwrap().snap.pos.yaw = 180.0;
+    s.players.get_mut(&b).unwrap().inv.set(0, stack("iron_axe", 1));
+    s.players.get_mut(&b).unwrap().attack_ticker = 100;
+    drain(&mut rx);
+    s.attack(b, a);
+    let evs = drain(&mut rx);
+    assert_eq!(s.players[&a].health, 20.0, "the shield took the hit");
+    assert!(s.players[&a].using.is_none(), "and went down");
+    assert!(sounds(&evs).contains(&"item.shield.break"), "with the disable sound: {:?}", sounds(&evs));
+    let shield = crate::data::items::item_id("shield").unwrap();
+    assert!(s.on_cooldown(a, shield), "on cooldown");
+    assert!(evs.iter().any(|e| matches!(**e, Event::Cooldown { ticks: 100, .. })), "for 100 ticks");
+    s.use_item(a, 1);
+    assert!(s.players[&a].using.is_none(), "can't be raised while it cools down");
+    // A sword hit is blocked but leaves the shield up.
+    s.tick += 101;
+    shield_up(&mut s, a);
+    s.players.get_mut(&a).unwrap().invulnerable = 0;
+    s.players.get_mut(&b).unwrap().inv.set(0, stack("iron_sword", 1));
+    s.players.get_mut(&b).unwrap().attack_ticker = 100;
+    s.attack(b, a);
+    assert_eq!(s.players[&a].health, 20.0, "blocked");
+    assert!(s.is_blocking(a), "still up");
+}
+
+#[test]
+fn shields_block_blasts_and_snowballs_they_face() {
+    let mut s = sim("shield_blast");
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    shield_up(&mut s, id);
+    s.explode([0.5, -60.0, 2.5], 2.0, false, super::explosion::Interaction::None, None, None);
+    assert_eq!(s.players[&id].health, 20.0, "a blast in front is blocked");
+    s.players.get_mut(&id).unwrap().invulnerable = 0;
+    drain(&mut rx);
+    let mut ball = pj::new(ty::SNOWBALL, [0.5, -59.0, 4.5]);
+    ball.no_gravity = true;
+    pj::shoot(&mut ball, [0.0, 0.0, -1.0], 1.0, 0.0);
+    s.add_mob(ball);
+    fly(&mut s, 6);
+    let evs = drain(&mut rx);
+    assert!(!evs.iter().any(|e| matches!(**e, Event::Hurt { .. } | Event::Velocity(_))), "no hurt, no push");
+    assert!(sounds(&evs).contains(&"item.shield.block"), "{:?}", sounds(&evs));
+    s.players.get_mut(&id).unwrap().invulnerable = 0;
+    s.explode([0.5, -60.0, -1.5], 2.0, false, super::explosion::Interaction::None, None, None);
+    assert!(s.players[&id].health < 20.0, "a blast behind is not");
+}
+
+#[test]
+fn bedrock_players_raise_a_shield_by_sneaking() {
+    let mut s = sim("shield_bedrock");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.players.get_mut(&id).unwrap().snap.edition = Edition::Bedrock;
+    s.bedrock_shield_sneak(id, true);
+    assert!(s.players[&id].using.is_none(), "nothing to raise");
+    s.bedrock_shield_sneak(id, false);
+    s.players.get_mut(&id).unwrap().inv.set(inventory::OFFHAND, stack("shield", 1));
+    s.bedrock_shield_sneak(id, true);
+    assert_eq!(s.players[&id].using.as_ref().map(|u| u.hand), Some(1), "raised in the off hand");
+    s.tick += 5;
+    assert!(s.is_blocking(id));
+    s.bedrock_shield_sneak(id, false);
+    assert!(s.players[&id].using.is_none(), "lowered on standing up");
+}
+
+#[test]
+fn any_item_with_blocks_attacks_blocks_as_its_component_says() {
+    let mut s = sim("shield_component");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let mut sword = stack("iron_sword", 1);
+    let mut r = crate::nbt::Compound::new();
+    r.insert("base", crate::nbt::Tag::Float(0.0));
+    r.insert("factor", crate::nbt::Tag::Float(0.5));
+    let mut c = crate::nbt::Compound::new();
+    c.insert("damage_reductions", crate::nbt::Tag::List(10, vec![crate::nbt::Tag::Compound(r)]));
+    sword.set_component("blocks_attacks", crate::nbt::Tag::Compound(c));
+    let slot = s.players[&id].inv.selected;
+    s.players.get_mut(&id).unwrap().inv.set(slot, sword);
+    s.use_item(id, 0);
+    assert!(s.is_blocking(id), "no delay by default");
+    arrow(&mut s, [0.5, -59.0, 6.5], [0.0, 0.0, -1.0]);
+    fly(&mut s, 6);
+    assert_eq!(s.players[&id].health, 18.5, "half of 3 blocked");
+}

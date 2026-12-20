@@ -13,7 +13,10 @@
 # an arrow with the launch sound, and a fire charge as a small fireball (the blaze shoot
 # sound) that lights the space in front of the wall it hits, and hitting a fireball sends it
 # back the way the bot looks (set_entity_motion, the no-damage sound) into the wall, where it
-# explodes.
+# explodes, and a raised shield stops a dispenser's arrow (the shield block sound, no
+# damage_event) while the next arrow, with the shield lowered, hurts, and a summoned lightning
+# bolt (add_entity) lights the block it strikes and goes away, and a riptide trident used in
+# water sets the thrower's spin attack flag (living entity flags 4) for a second.
 #
 # The server runs in survival, offline mode, on a flat world, with ops.json naming ProjOp:
 #   python3 tools/projectile_bot.py ops > <server folder>/ops.json
@@ -27,7 +30,7 @@ from tnt_bot import parse_explode
 ADD_ENTITY, SET_ENTITY_DATA, TAKE_ITEM_ENTITY, COOLDOWN, DAMAGE_EVENT, UPDATE_MOB_EFFECT = 1, 102, 128, 23, 26, 136
 ADD_ENTITY_MOTION, EXPLODE, SET_ENTITY_MOTION, BLOCK_UPDATE = 2, 37, 104, 8
 ARROW, SNOWBALL, ENDER_PEARL, COW, AREA_EFFECT_CLOUD, WIND_CHARGE = 6, 125, 45, 30, 3, 149
-FIREBALL, SMALL_FIREBALL = 53, 123
+FIREBALL, SMALL_FIREBALL, LIGHTNING_BOLT = 53, 123, 80
 GUST_EMITTER_SMALL = 35
 ITEM_ARROW, ITEM_SNOWBALL, ITEM_PEARL = 1032, 1155, 1289
 
@@ -139,7 +142,7 @@ class Bot(javabot.Client):
     def removed(self):
         return [i for e in self.events if e[0] == 'remove' for i in e[1]]
 
-    def sounds(self):
+    def sound_names(self):
         return [e[1] for e in self.events if e[0] == 'sound']
 
 def main():
@@ -170,7 +173,7 @@ def main():
     a.release(); a.pump(0.4)
     arrows = [s for s in a.of(ARROW) if s[5] == a.id]
     expect(len(arrows) == 1, f'the bow shoots one arrow, its data naming the shooter ({a.spawned}, me {a.id})')
-    expect('minecraft:entity.arrow.shoot' in a.sounds(), f'with the shoot sound ({a.sounds()})')
+    expect('minecraft:entity.arrow.shoot' in a.sound_names(), f'with the shoot sound ({a.sound_names()})')
     expect(a.slot(37, 0) == (ITEM_ARROW, 2), f'one arrow used ({a.slot(37, 0)})')
     if arrows:
         aid = arrows[0][0]
@@ -179,7 +182,7 @@ def main():
         expect(a.data.get(aid, {}).get(8, 1) & 1 == 0, f'which ends when it hits the wall ({a.data.get(aid)})')
         a.pump(1.0)
         expect(a.data.get(aid, {}).get(10) == 1, f'it sticks in the wall (in_ground data, {a.data.get(aid)})')
-        expect('minecraft:entity.arrow.hit' in a.sounds(), f'with the hit sound ({a.sounds()})')
+        expect('minecraft:entity.arrow.hit' in a.sound_names(), f'with the hit sound ({a.sound_names()})')
 
         # ---- walking up picks it up ----
         a.taken.clear()
@@ -200,7 +203,7 @@ def main():
         a.use_item(yaw, pitch); a.pump(1.3)
         a.release(); a.pump(0.8)
         expect(cows[0][0] in a.damaged, f'the arrow hurts the cow ({a.damaged})')
-        expect({'minecraft:entity.cow.hurt', 'minecraft:entity.cow.death'} & set(a.sounds()), f'it moos in pain, or dies ({a.sounds()})')
+        expect({'minecraft:entity.cow.hurt', 'minecraft:entity.cow.death'} & set(a.sound_names()), f'it moos in pain, or dies ({a.sound_names()})')
         a.run(f'kill @e[type=cow]')
 
     # ---- snowballs ----
@@ -210,7 +213,7 @@ def main():
     a.use_item(0, -20); a.pump(0.4)
     balls = [s for s in a.of(SNOWBALL) if s[5] == a.id]
     expect(len(balls) == 1, f'a snowball is thrown ({a.spawned})')
-    expect('minecraft:entity.snowball.throw' in a.sounds(), f'with the throw sound ({a.sounds()})')
+    expect('minecraft:entity.snowball.throw' in a.sound_names(), f'with the throw sound ({a.sound_names()})')
     expect(a.slot(38, 0) == (ITEM_SNOWBALL, 3), f'one used ({a.slot(38, 0)})')
     a.pump(2.5)
     expect(balls and balls[0][0] in a.removed(), 'it breaks')
@@ -234,7 +237,7 @@ def main():
     # client pushes itself out of the blocks, so step back as it would.
     a.move(a.pos[0], a.pos[1], min(a.pos[2], z + 11.6)); a.pump(0.6)
     expect(hp0 - a.health == 5, f'for 5 damage ({hp0} -> {a.health})')
-    expect('minecraft:entity.player.teleport' in a.sounds(), f'with the teleport sound ({a.sounds()})')
+    expect('minecraft:entity.player.teleport' in a.sound_names(), f'with the teleport sound ({a.sound_names()})')
 
     # ---- crossbows: load for 1.25 s, then fire ----
     a.run('give ProjOp crossbow', 0.4)
@@ -243,7 +246,7 @@ def main():
     a.events.clear(); a.spawned.clear()
     a.use_item(180, 0); a.pump(1.6)
     a.release(); a.pump(0.3)
-    heard = a.sounds()
+    heard = a.sound_names()
     expect(all(f'minecraft:item.crossbow.loading_{k}' in heard for k in ('start', 'middle', 'end')), f'the loading sounds ({heard})')
     expect(a.slot(37, 0) == (ITEM_ARROW, arrows0[1] - 1), f'one arrow goes in ({arrows0} -> {a.slot(37, 0)})')
     expect(not a.of(ARROW), f'nothing fired while loading ({a.spawned})')
@@ -251,7 +254,7 @@ def main():
     a.use_item(180, 0); a.pump(0.4)
     shot = [s for s in a.of(ARROW) if s[5] == a.id]
     expect(len(shot) == 1, f'using it again fires the arrow ({a.spawned})')
-    expect('minecraft:item.crossbow.shoot' in a.sounds(), f'with the crossbow sound ({a.sounds()})')
+    expect('minecraft:item.crossbow.shoot' in a.sound_names(), f'with the crossbow sound ({a.sound_names()})')
     if shot:
         expect(a.first.get(shot[0][0], {}).get(8, 0) & 1 == 1, f'a crit ({a.first.get(shot[0][0])})')
 
@@ -304,7 +307,7 @@ def main():
     a.release(); a.pump(0.6)
     rings = [e for e in a.events if e[0] == 'block_event' and e[1] == bell]
     expect(len(rings) == 1 and rings[0][2:] == (1, 2), f'block_event 1 swings the bell from the north ({rings})')
-    expect('minecraft:block.bell.use' in a.sounds(), f'with the bell sound ({a.sounds()})')
+    expect('minecraft:block.bell.use' in a.sound_names(), f'with the bell sound ({a.sound_names()})')
 
     # ---- a powered dispenser shoots an arrow ----
     a.run(f'setblock {x - 2} {y} {z + 6} dispenser[facing=west]{{Items:[{{Slot:0b,id:"minecraft:arrow",count:2}}]}}', 0.4)
@@ -312,7 +315,7 @@ def main():
     a.run(f'setblock {x - 2} {y + 1} {z + 6} redstone_block', 0.6)
     shot = a.of(ARROW)
     expect(len(shot) == 1 and shot[0][5] == 0, f'one arrow, owned by no one ({a.spawned})')
-    expect('minecraft:block.dispenser.launch' in a.sounds(), f'with the dispenser launch sound ({a.sounds()})')
+    expect('minecraft:block.dispenser.launch' in a.sound_names(), f'with the dispenser launch sound ({a.sound_names()})')
 
     # ---- a fire charge from a dispenser: a small fireball that lights the wall's face ----
     a.run(f'setblock {x + 2} {y} {z + 8} dispenser[facing=south]{{Items:[{{Slot:0b,id:"minecraft:fire_charge",count:1}}]}}', 0.4)
@@ -320,7 +323,7 @@ def main():
     a.run(f'setblock {x + 2} {y + 1} {z + 8} redstone_block', 1.5)
     small = a.of(SMALL_FIREBALL)
     expect(len(small) == 1 and small[0][5] == 0, f'a small fireball, owned by no one ({a.spawned})')
-    expect('minecraft:entity.blaze.shoot' in a.sounds(), f'with the blaze shoot sound ({a.sounds()})')
+    expect('minecraft:entity.blaze.shoot' in a.sound_names(), f'with the blaze shoot sound ({a.sound_names()})')
     lit = [e for e in a.events if e[0] == 'block_update' and e[1] == (x + 2, y, z + 11)]
     expect(lit and lit[-1][2] != 0, f'it lit the space in front of the wall ({lit})')
 
@@ -333,9 +336,52 @@ def main():
     if balls:
         a.send(1, vi(balls[0][0])); a.pump(1.5)
         expect(balls[0][0] in a.velocities, f'set_entity_motion for the fireball ({a.velocities})')
-        expect('minecraft:entity.player.attack.nodamage' in a.sounds(), f'with the no-damage sound ({a.sounds()})')
+        expect('minecraft:entity.player.attack.nodamage' in a.sound_names(), f'with the no-damage sound ({a.sound_names()})')
         expect(len(a.explosions) == 1, f'it flew into the wall and exploded ({len(a.explosions)} explosions)')
         expect(balls[0][0] in a.removed(), 'and is gone')
+
+    # ---- a raised shield stops a dispenser's arrow; lowered, the next one hurts ----
+    a.run('clear ProjOp')
+    a.run('give ProjOp shield', 0.4)
+    a.hold(0)
+    a.run(f'setblock {x + 3} {y} {z + 2} dispenser[facing=west]{{Items:[{{Slot:0b,id:"minecraft:arrow",count:2}}]}}', 0.4)
+    a.walk(x + 0.5, z + 2.5); a.look(-90, 0); a.pump(0.3)
+    a.use_item(-90, 0); a.pump(0.5)   # past the shield's quarter second delay
+    a.damaged.clear(); a.events.clear()
+    a.run(f'setblock {x + 3} {y + 1} {z + 2} redstone_block', 0.8)
+    expect('minecraft:item.shield.block' in a.sound_names(), f'the shield block sound ({a.sound_names()})')
+    expect(a.id not in a.damaged, f'and no damage ({a.damaged})')
+    a.release(); a.pump(1.2)          # lowered, and past the blocked hit's invulnerability
+    a.run(f'setblock {x + 3} {y + 1} {z + 2} air', 0.3)
+    a.damaged.clear(); a.events.clear()
+    a.run(f'setblock {x + 3} {y + 1} {z + 2} redstone_block', 0.8)
+    expect(a.id in a.damaged, f'lowered, the second arrow hurts ({a.damaged})')
+    expect('minecraft:item.shield.block' not in a.sound_names(), f'without the block sound ({a.sound_names()})')
+
+    # ---- a summoned lightning bolt sets the grass alight and is gone after its flashes ----
+    a.spawned.clear(); a.events.clear()
+    a.run(f'summon lightning_bolt {x - 3} {y} {z + 3}', 1.5)
+    bolts = a.of(LIGHTNING_BOLT)
+    expect(len(bolts) == 1, f'add_entity for the bolt ({a.spawned})')
+    fire = [e for e in a.events if e[0] == 'block_update' and e[1] == (x - 3, y, z + 3)]
+    expect(fire and fire[0][2] != 0, f'it lit the block it struck ({fire})')
+    expect(bolts and bolts[0][0] in a.removed(), 'and is gone')
+
+    # ---- riptide in water: the spin attack flag (living entity flags 4), then off again ----
+    a.run(f'setblock {x} {y} {z + 2} water')
+    a.run(f'setblock {x} {y + 1} {z + 2} water')
+    a.run('clear ProjOp')
+    a.run('give ProjOp trident[enchantments={riptide:1}]', 0.4)
+    a.hold(0); a.pump(0.2)
+    a.hist.get(a.id, {}).pop(8, None); a.events.clear()
+    a.use_item(-90, 0); a.pump(0.7)
+    a.release(); a.pump(0.3)
+    flags = a.hist.get(a.id, {}).get(8, [])
+    expect(4 in flags, f'the spin attack flag for the thrower ({flags})')
+    expect('minecraft:item.trident.riptide_1' in a.sound_names(), f'with the riptide sound ({a.sound_names()})')
+    a.pump(1.2)
+    flags = a.hist.get(a.id, {}).get(8, [])
+    expect(flags and flags[-1] == 0, f'off again after a second ({flags})')
     print('done')
 
 if __name__ == '__main__':

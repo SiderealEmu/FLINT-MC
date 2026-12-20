@@ -719,7 +719,7 @@ pub fn is_flown(ty: u16) -> bool {
 /// Whether the sim ticks a type itself (`Sim::tick_projectiles`) instead of `tick_mobs`:
 /// projectiles and area effect clouds.
 pub fn sim_ticked(ty: u16) -> bool {
-    ty == id::AREA_EFFECT_CLOUD || is_flown(ty)
+    ty == id::AREA_EFFECT_CLOUD || ty == id::LIGHTNING_BOLT || is_flown(ty)
 }
 
 #[cfg(test)]

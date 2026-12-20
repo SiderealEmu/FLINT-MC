@@ -24,6 +24,7 @@ pub mod nav;
 pub mod path;
 pub mod projectile;
 pub mod cloud;
+pub mod lightning;
 pub mod crystal;
 pub mod dragon;
 pub mod save;

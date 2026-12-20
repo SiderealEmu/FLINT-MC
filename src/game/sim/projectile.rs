@@ -27,6 +27,15 @@ pub(super) struct BlockHit {
     pub inside: bool,
 }
 
+/// A player's riptide spin attack (`LivingEntity.autoSpinAttackTicks`, `autoSpinAttackDmg`,
+/// `autoSpinAttackItemStack`).
+#[derive(Clone, Debug)]
+pub struct Spin {
+    pub ticks: i32,
+    pub damage: f32,
+    pub item: ItemStack,
+}
+
 /// An entity a projectile can hit.
 #[derive(Clone, Copy, Debug)]
 struct Target {
@@ -357,6 +366,7 @@ impl Sim {
     /// entities; here they go after the mobs, in spawn order), then let players pick up
     /// arrows and tridents.
     pub(super) fn tick_projectiles(&mut self) {
+        self.tick_spin_attacks();
         let dist = self.s.view_distance;
         let near: Vec<(i32, i32)> = self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect();
         if near.is_empty() {
@@ -390,6 +400,7 @@ impl Sim {
                 Some(Class::Throwable) => self.throwable_tick(&mut m),
                 Some(Class::Hurting) => self.hurting_tick(&mut m),
                 None if m.ty == ty::AREA_EFFECT_CLOUD => self.cloud_tick(&mut m),
+                None if m.ty == ty::LIGHTNING_BOLT => self.lightning_tick(&mut m),
                 None => {}
             }
             if !m.removed && m.pos != m.old_pos && !pj::proj(&m).is_some_and(|p| p.in_ground) {
@@ -834,7 +845,14 @@ impl Sim {
         match pj::class(m.ty) {
             Some(Class::Arrow) => match hit {
                 Hit::Entity(t, _) => self.arrow_hit_entity(m, owner, t),
-                Hit::Block(b) => self.arrow_hit_block(m, b),
+                Hit::Block(b) => {
+                    // `hitBlockEnchantmentEffects` with the trident itself as the weapon.
+                    if m.ty == ty::TRIDENT {
+                        let item = pj::proj(m).unwrap().item.clone();
+                        self.channeling_hit_block(&item, owner.filter(|o| o.player).map(|o| o.id), b.block, b.pos);
+                    }
+                    self.arrow_hit_block(m, b)
+                }
             },
             Some(Class::Throwable) => self.throwable_hit(m, owner, hit),
             Some(Class::Hurting) => self.hurting_hit(m, owner, hit),
@@ -854,6 +872,9 @@ impl Sim {
             if owner.is_some_and(|o| o.player) && !self.s.pvp && attacker != Some(t.id) {
                 return false;
             }
+            // A shield faces the projectile, not whoever shot it; Piercing gets through.
+            let piercing = pj::class(m.ty) == Some(Class::Arrow) && pj::proj(m).is_some_and(|p| p.pierce_level > 0);
+            self.eng.damage_from = Some(super::shield::DamageFrom { pos: m.pos, direct_living: None, piercing });
             let hurt = if amount > 0.0 { self.hurt(t.id, amount, kind, attacker, 0.0) } else { self.hurt_player_lightly(t.id, kind, attacker) };
             if hurt {
                 self.knock_player_along(t.id, 0.4, kx, kz, push);
@@ -887,12 +908,20 @@ impl Sim {
     /// A player hit for no damage (snowballs, eggs, ender pearls): the hurt flash and the
     /// knockback, unless just hurt or not in survival (`LivingEntity.hurtServer` with 0).
     fn hurt_player_lightly(&mut self, id: i32, kind: DamageKind, attacker: Option<i32>) -> bool {
+        let from = self.eng.damage_from.take();
         let Some(p) = self.players.get_mut(&id) else { return false };
         if p.dead || !p.survival_like() || p.spawn_protection > 0 || p.invulnerable > 10 {
             return false;
         }
+        let blocked = self.apply_item_blocking(id, 0.0, kind, attacker, from);
+        let Some(p) = self.players.get_mut(&id) else { return false };
         p.last_hurt = 0.0;
         p.invulnerable = 20;
+        if let Some(b) = blocked {
+            // A shield in the way: the block sound, and no push.
+            self.on_blocked(id, b);
+            return false;
+        }
         self.broadcast(Event::Hurt { id, kind, attacker });
         true
     }
@@ -1350,6 +1379,9 @@ impl Sim {
         pj::proj_mut(m).unwrap().dealt_damage = true;
         let hurt = self.projectile_hurt(m, owner, t, DamageKind::Trident, dmg, [0.0; 3]);
         if hurt {
+            // `doPostAttackEffectsWithItemSource`: channeling.
+            let item = pj::proj(m).unwrap().item.clone();
+            self.channeling_attack(&item, owner.filter(|o| o.player).map(|o| o.id), t.pos);
             self.arrow_post_hurt(m, t);
         }
         self.projectile_sound(m.pos, "item.trident.hit", 1.0, 1.0);
@@ -2303,6 +2335,55 @@ impl Sim {
         true
     }
 
+    /// `Player.startAutoSpinAttack`: shoulder parrots jump off, and everyone sees the spin.
+    pub(super) fn start_spin_attack(&mut self, id: i32, ticks: i32, damage: f32, item: ItemStack) {
+        self.drop_shoulder_parrots(id);
+        self.eng.spins.insert(id, Spin { ticks, damage, item });
+        self.broadcast(Event::SpinAttack { id, on: true });
+    }
+
+    /// `LivingEntity.aiStep`'s spin part for each spinning player: the first living thing the
+    /// player's (spinning, 0.6 high) box touches takes a spin attack, which ends the spin.
+    /// The server doesn't move players, so the box is where the player is now
+    /// (`checkAutoSpinAttack` with the same box before and after travel). A horizontal
+    /// collision ends the spin on the client, which isn't told to the server.
+    pub(super) fn tick_spin_attacks(&mut self) {
+        if self.eng.spins.is_empty() {
+            return;
+        }
+        let mut ids: Vec<i32> = self.eng.spins.keys().copied().collect();
+        ids.sort_unstable();
+        for id in ids {
+            let alive = self.players.get(&id).is_some_and(|p| !p.dead);
+            let Some(spin) = self.eng.spins.get_mut(&id) else { continue };
+            spin.ticks -= 1;
+            if alive {
+                let p = &self.players[&id];
+                let area = Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], PLAYER_WIDTH, PLAYER_WIDTH);
+                if let Some(t) = self.targets_in(&area).into_iter().find(|t| t.id != id && self.spin_target(t)) {
+                    let spin = self.eng.spins.get_mut(&id).unwrap();
+                    spin.ticks = 0;
+                    self.eng.spin_attack = Some((spin.damage, spin.item.clone()));
+                    self.attack(id, t.id);
+                    self.eng.spin_attack = None;
+                }
+            }
+            if !alive || self.eng.spins.get(&id).is_none_or(|s| s.ticks <= 0) {
+                self.eng.spins.remove(&id);
+                self.broadcast(Event::SpinAttack { id, on: false });
+            }
+        }
+    }
+
+    /// Living things a spin attack hits: players not spectating, living mobs.
+    fn spin_target(&self, t: &Target) -> bool {
+        if t.player {
+            self.players.get(&t.id).is_some_and(|p| !p.dead && p.gamemode != 3)
+        } else {
+            self.mobs.list.get(&t.id).is_some_and(|m| m.t.has(MobType::LIVING) && m.alive())
+        }
+    }
+
     fn player_in_water_or_rain(&self, id: i32) -> bool {
         let Some(p) = self.players.get(&id) else { return false };
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
@@ -2383,7 +2464,7 @@ impl Sim {
             return;
         }
         let riptide = trident.enchantment("riptide");
-        if riptide > 0 && !self.player_in_water_or_rain(id) {
+        if riptide > 0 && (!self.player_in_water_or_rain(id) || self.vehicle_of(id).is_some()) {
             return;
         }
         if trident.is_damageable() && trident.damage() + 1 >= trident.max_damage() {
@@ -2407,7 +2488,9 @@ impl Sim {
         }
         if riptide > 0 {
             let p = self.players.get_mut(&id).unwrap();
-            p.inv.set(slot, thrown);
+            p.inv.set(slot, thrown.clone());
+            // The client pushes itself; the server runs the spin attack.
+            self.start_spin_attack(id, 20, 8.0, thrown);
             self.broadcast_near(s.pos, 16.0, Event::Sound { java: sound, bedrock: bedrock_sound(sound), pos: s.pos, volume: 1.0, pitch: 1.0 });
             return;
         }
@@ -2560,12 +2643,12 @@ impl Sim {
 
     // ---------- item cooldowns ----------
 
-    fn on_cooldown(&self, id: i32, item: u16) -> bool {
+    pub(super) fn on_cooldown(&self, id: i32, item: u16) -> bool {
         self.item_cooldowns.get(&(id, item)).is_some_and(|&until| until > self.tick)
     }
 
     /// `ItemCooldowns.addCooldown`: the item can't be used for a while; the client greys it.
-    fn start_cooldown(&mut self, id: i32, item: u16, ticks: i32) {
+    pub(super) fn start_cooldown(&mut self, id: i32, item: u16, ticks: i32) {
         self.item_cooldowns.retain(|_, &mut until| until > self.tick);
         self.item_cooldowns.insert((id, item), self.tick + ticks as u64);
         if let Some(p) = self.players.get(&id) {

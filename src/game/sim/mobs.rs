@@ -978,7 +978,7 @@ impl Sim {
     }
 
     /// `LivingEntity.knockback` for a player (the client moves itself, so it gets the push).
-    fn knock_player(&mut self, id: i32, strength: f64, mut x: f64, mut z: f64) {
+    pub(super) fn knock_player(&mut self, id: i32, strength: f64, mut x: f64, mut z: f64) {
         let Some(p) = self.players.get(&id) else { return };
         let strength = strength * (1.0 - p.attr(super::attribute::KNOCKBACK_RESISTANCE).clamp(0.0, 1.0));
         if strength <= 0.0 {
@@ -1009,6 +1009,8 @@ impl Sim {
                 None => return,
             }
         };
+        // A riptide spin attack hits with its own damage and the trident (`Player.attack`).
+        let spin = self.eng.spin_attack.take();
         let Some(a) = self.players.get_mut(&id) else { return };
         if a.dead || a.gamemode == 3 {
             return;
@@ -1021,9 +1023,9 @@ impl Sim {
         let tid = m.ty;
         // The dragon is far bigger than reach: measure to the part's box (or the dragon's).
         let dragon_box = mob::dragon::dragon(m).map(|d| part.map_or_else(|| m.bb(), |i| d.part_box(i)));
-        let weapon = a.inv.held().clone();
+        let weapon = spin.as_ref().map_or_else(|| a.inv.held().clone(), |s| s.1.clone());
         let info = weapon.info();
-        let mut damage = a.attr(super::attribute::ATTACK_DAMAGE) as f32;
+        let mut damage = spin.as_ref().map_or_else(|| a.attr(super::attribute::ATTACK_DAMAGE) as f32, |s| s.0);
         let mut bonus = enchant_bonus(&weapon, tid);
         let speed = (a.attr(super::attribute::ATTACK_SPEED) as f32).max(0.1);
         let scale = ((a.attack_ticker as f32 + 0.5) / (20.0 / speed)).clamp(0.0, 1.0);

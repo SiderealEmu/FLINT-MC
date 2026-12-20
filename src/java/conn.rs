@@ -1442,6 +1442,17 @@ impl Play {
                     });
                 }
             }
+            Event::SpinAttack { id, on } => {
+                if *id == self.id || self.entities.contains_key(id) {
+                    self.c.send(cb::SET_ENTITY_DATA, |b| {
+                        b.var(*id);
+                        b.u8(8); // living entity flags: 4 is the spin attack
+                        b.var(ser::BYTE);
+                        b.u8(if *on { 4 } else { 0 });
+                        b.u8(0xff);
+                    });
+                }
+            }
             Event::ItemBroke { id, slot } => {
                 // Entity events 47..=52: main hand, offhand, head, chest, legs, feet.
                 let ev = [47, 48, 52, 51, 50, 49][(*slot as usize).min(5)];
