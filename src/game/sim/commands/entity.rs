@@ -141,6 +141,8 @@ impl Sim {
         if self.s.difficulty == d {
             return Err(CmdError::tr("commands.difficulty.failure", vec![t(name)]));
         }
+        // Vanilla `setDifficulty`: a hardcore world stays on hard (the reply says otherwise).
+        let d = if self.cmd.admin.settings.hardcore { 3 } else { d };
         self.s.difficulty = d;
         self.broadcast(Event::Cmd(Arc::new(command_out::CmdEvent::Difficulty(d))));
         self.ok(src, Text::tr("commands.difficulty.success", vec![text]), true);

@@ -173,7 +173,8 @@ def main():
     a.move(X - 4.5, y, Z + 4.5); a.pump(0.2)
     a.events.clear(); a.tnt.clear(); a.overlays.clear()
     a.use_on(X, y, Z + 4, 1); a.pump(0.5)
-    expect(not a.tnt and not a.updates_at((X, y, Z + 4)), 'with tnt_explodes off the TNT stays a block')
+    # Vanilla resends the clicked block after every click: an update is fine, air is not.
+    expect(not a.tnt and 0 not in a.updates_at((X, y, Z + 4)), 'with tnt_explodes off the TNT stays a block')
     expect(a.overlays, 'and the "TNT explosions are disabled" notice shows above the hotbar')
     a.run('gamerule tnt_explodes true')
     a.run(f'setblock {X} {y+1} {Z+4} air')

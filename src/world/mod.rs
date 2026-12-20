@@ -248,6 +248,22 @@ pub(crate) fn write_saved_data(dir: &Path, name: &str, data: Compound) -> io::Re
     write_gzip_nbt(&d.join(format!("{name}.dat")), &root)
 }
 
+/// Whether the world is hardcore (level.dat `difficulty_settings.hardcore`); `set` writes it
+/// first (a world made just now takes the server's setting).
+pub fn level_hardcore(dir: &Path, set: Option<bool>) -> bool {
+    if let Some(on) = set {
+        let _ = update_level_dat(dir, |d| {
+            let mut ds = d.compound("difficulty_settings").cloned().unwrap_or_default();
+            ds.insert("hardcore", Tag::Byte(on as i8));
+            if on {
+                ds.insert("difficulty", Tag::String("hard".into()));
+            }
+            d.insert("difficulty_settings", Tag::Compound(ds));
+        });
+    }
+    read_gzip_nbt(&dir.join("level.dat")).ok().and_then(|l| l.compound("Data")?.compound("difficulty_settings")?.get("hardcore")?.as_i64()).is_some_and(|v| v != 0)
+}
+
 /// Change level.dat's `Data` compound in place.
 pub(crate) fn update_level_dat(dir: &Path, f: impl FnOnce(&mut Compound)) -> io::Result<()> {
     let path = dir.join("level.dat");
