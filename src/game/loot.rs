@@ -65,6 +65,19 @@ pub fn block_drops_with(state: u16, tool: Option<&ItemStack>, block_entity: Opti
     roll(table, &Ctx { tool, block_state: Some(state), block_entity, ..Default::default() })
 }
 
+/// Whether a data-pack file exists ("item_modifier", "loot_table"...).
+pub fn exists(kind: &str, name: &str) -> bool {
+    load(kind, name).is_some()
+}
+
+/// Apply an item modifier (one function, a list of them, or an `item_modifier` id) to one
+/// stack, as `/item modify` does. The result may be empty (`discard`).
+pub fn modify_stack(modifier: &Value, ctx: &Ctx, stack: ItemStack) -> ItemStack {
+    let mut out = vec![stack];
+    apply_modifiers(modifier, ctx, &mut out, 0);
+    out.pop().unwrap_or_default()
+}
+
 /// Vanilla `LootTable.fill`: rolled items go to random empty slots, stacks split up to
 /// spread over the free room.
 pub fn fill(slots: &mut [ItemStack], rolled: Vec<ItemStack>) {
@@ -740,7 +753,12 @@ fn registry_set(registry: &str, v: &str) -> Vec<String> {
 
 /// An item predicate's `predicates` part, as far as loot tables use it: which components
 /// the item must have (`{"minecraft:map_id": {}}` asks only that it has one).
-fn item_matches(s: &ItemStack, p: &Value) -> bool {
+pub(crate) fn item_matches(s: &ItemStack, p: &Value) -> bool {
+    if let Some(c) = p.get("count") {
+        if !range_ok(s.count as f64, c) {
+            return false;
+        }
+    }
     if let Some(items_v) = p.get("items") {
         let ok = match items_v {
             Value::String(x) => match x.strip_prefix('#') {

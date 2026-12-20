@@ -196,8 +196,9 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   `/playsound`, `/stopsound`, `/tellraw`, `/msg`, `/say`, `/me`, `/teammsg`, `/random`,
   `/difficulty`, `/defaultgamemode`, `/seed`, `/kick`, `/list`, `/save-all`, `/save-off`,
   `/save-on`, `/stop`, `/transfer`, `/help`, `/worldborder` (saved in `world_border.dat`),
-  `/time`, `/weather`, `/damage`, `/enchant`, `/rotate`, `/spreadplayers`, `/spawnpoint` and
-  `/summon`. Entity commands and selectors (`@e`, `type=`, `nbt=`...) reach mobs too.
+  `/time`, `/weather`, `/damage`, `/enchant`, `/rotate`, `/spreadplayers`, `/spawnpoint`,
+  `/summon`, `/particle`, `/tick`, `/attribute` and `/item` (with 26.x slot sources and item
+  modifiers, also in `execute if items`). Entity commands and selectors (`@e`, `type=`, `nbt=`...) reach mobs too.
   Java gets vanilla's command tree for the player's level; Bedrock gets a matching command
   list. RCON speaks vanilla's protocol.
 - Data packs and functions: packs in the world's `datapacks` folder (folders or zip files,
@@ -207,8 +208,8 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   function`, function tags with `#minecraft:load` and `#minecraft:tick`, `/schedule` (saved
   in `scheduled_events.dat`), `/datapack` and `/reload`, within `max_command_sequence_length`.
   Other data pack contents (recipes, loot tables, advancements, worldgen) still come from
-  the built-in vanilla data. The remaining commands (item, loot, summon, particle,
-  attribute, locate and the rest) are being added.
+  the built-in vanilla data. The remaining commands (loot, recipe, forceload,
+  locate, advancement and the rest) are being added.
 - The default game mode is survival, on easy difficulty, with PvP on.
 
 ## Not in scope yet

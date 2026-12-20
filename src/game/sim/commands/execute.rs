@@ -245,9 +245,9 @@ impl Sim {
                 Ok(super::data::path_get(path, &Tag::Compound(root)).len() as i32)
             }
             "items" | "slots" => {
-                let stacks = self.slot_items(a, &p[1..], src)?;
+                let (stacks, size) = self.exec_slots(a, p.get(1).copied().unwrap_or("entity"), src)?;
                 if p[0] == "slots" {
-                    return Ok(stacks.iter().filter(|s| !s.is_empty()).count() as i32);
+                    return Ok(size);
                 }
                 let Some(Arg::ItemPred(pred)) = a.get("item_predicate") else { return Ok(0) };
                 Ok(stacks.iter().filter(|s| entity::item_matches(pred, s)).map(|s| s.count as i32).sum())
@@ -256,33 +256,6 @@ impl Sim {
             "stopwatch" => Ok(0),
             _ => Err(CmdError::key("command.unknown.argument")),
         }
-    }
-
-    /// Items in the slots an `items`/`slots` condition names.
-    fn slot_items(&self, a: &Args, p: &[&str], src: &Source) -> CResult<Vec<ItemStack>> {
-        let slots = match a.get("slots") {
-            Some(Arg::Slots(s)) => s.clone(),
-            _ => Vec::new(),
-        };
-        let mut out = Vec::new();
-        if p.first() == Some(&"entity") {
-            for id in self.arg_entities_opt(a, "source", src)? {
-                for &s in &slots {
-                    if let Some(item) = self.entity_slot(id, s) {
-                        out.push(item);
-                    }
-                }
-            }
-        } else {
-            let pos = self.arg_loaded_pos(a, "source", src)?;
-            let items = self.block_items(pos).ok_or_else(|| CmdError::tr("commands.item.source.not_a_container", vec![t(pos[0]), t(pos[1]), t(pos[2])]))?;
-            for &s in &slots {
-                if let Some(i) = items.get(s as usize) {
-                    out.push(i.clone());
-                }
-            }
-        }
-        Ok(out)
     }
 
     /// What is in an entity's slot (vanilla `SlotAccess` numbering).
@@ -295,24 +268,32 @@ impl Sim {
                 100..=103 => p.inv.slots.get(crate::game::inventory::from_java((8 - (slot - 100)) as i16)?).cloned(),
                 200..=226 => p.ender.get((slot - 200) as usize).cloned(),
                 499 => Some(p.inv.cursor.clone()),
+                500..=503 => p.inv.slots.get(crate::game::inventory::CRAFT + (slot - 500) as usize).cloned(),
                 _ => None,
             };
+        }
+        if let Some(m) = self.mob(id) {
+            use crate::game::mob::slot as ms;
+            if !m.t.has(crate::game::mob::MobType::LIVING) {
+                return None;
+            }
+            let e = match slot {
+                98 => ms::MAINHAND,
+                99 => ms::OFFHAND,
+                100 => ms::FEET,
+                101 => ms::LEGS,
+                102 => ms::CHEST,
+                103 => ms::HEAD,
+                105 => ms::BODY,
+                106 => ms::SADDLE,
+                _ => return None,
+            };
+            return Some(m.equipment[e].clone());
         }
         match &self.entities.get(&id)?.body {
             Body::Item { stack, .. } if slot == 0 => Some(stack.clone()),
             _ => None,
         }
-    }
-
-    /// The items of a container block, if it is one.
-    pub(in crate::game::sim) fn block_items(&self, pos: [i32; 3]) -> Option<Vec<ItemStack>> {
-        if let Some(c) = self.containers.get(&pos) {
-            return Some(c.items.clone());
-        }
-        let be = self.world.block_entity(pos[0], pos[1], pos[2])?;
-        let size = 54;
-        be.get("Items")?;
-        Some(super::container::read_items(be.list("Items"), size))
     }
 
     /// Where local coordinates and `facing` start: the eyes when anchored there.

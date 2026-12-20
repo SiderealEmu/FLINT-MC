@@ -12,6 +12,7 @@ mod data;
 mod entity;
 mod execute;
 mod functions;
+mod itemcmd;
 mod living;
 mod mobcmd;
 mod mobshim;
@@ -468,6 +469,7 @@ impl Sim {
             "particle" => self.cmd_particle(&a, src),
             "tick" => self.cmd_tick(&a, src),
             "attribute" => self.cmd_attribute(&a, src),
+            "item" => self.cmd_item(&a, src),
             "experience" | "xp" => self.cmd_experience(&a, src),
             "effect" => self.cmd_effect(&a, src),
             "tag" => self.cmd_tag(&a, src),

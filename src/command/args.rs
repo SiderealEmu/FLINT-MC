@@ -185,6 +185,8 @@ pub enum Arg {
     /// `eyes` (true) or `feet`.
     Anchor(bool),
     Slots(Vec<i32>),
+    /// A slot source given as a slot range name (`container.*`): its name and slots.
+    NamedSlots(String, Vec<i32>),
     Enum(&'static str),
     Inline(IdOrInline),
 }
@@ -554,15 +556,20 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
             }
         }
         Parser::SlotSource(_) => {
-            if r.can_read() && r.peek() == '{' {
-                Arg::Inline(IdOrInline::Inline(snbt::parse_tag(r)?))
-            } else {
-                let start = r.pos;
-                let s = r.read_unquoted();
-                match slot_range(&s) {
-                    Some(v) => Arg::Slots(v),
-                    None => {
-                        r.pos = start;
+            // Vanilla `SlotSourceArgument`: a slot range name (read up to the next space),
+            // else a slot source id or an inline one.
+            let start = r.pos;
+            while r.can_read() && r.peek() != ' ' {
+                r.skip();
+            }
+            let s = r.slice(start, r.pos);
+            match slot_range(&s) {
+                Some(v) => Arg::NamedSlots(s, v),
+                None => {
+                    r.pos = start;
+                    if r.can_read() && (r.peek() == '{' || r.peek() == '[') {
+                        Arg::Inline(IdOrInline::Inline(snbt::parse_tag(r)?))
+                    } else {
                         Arg::Inline(IdOrInline::Id(r.read_id()?))
                     }
                 }
