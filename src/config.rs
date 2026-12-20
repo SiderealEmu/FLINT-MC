@@ -44,6 +44,9 @@ pub struct Config {
     pub broadcast_rcon_to_ops: bool,
     /// `/defaultgamemode` also changes the game mode of everyone online.
     pub force_gamemode: bool,
+    /// With nobody online the game keeps running this many seconds, then pauses (vanilla's
+    /// pause-when-empty-seconds); 0 never pauses, so force-loaded chunks keep working.
+    pub pause_when_empty_seconds: u32,
     pub rcon: RconConfig,
     pub plugins: PluginsConfig,
 }
@@ -127,6 +130,7 @@ impl Default for Config {
             broadcast_console_to_ops: true,
             broadcast_rcon_to_ops: true,
             force_gamemode: false,
+            pause_when_empty_seconds: 60,
             rcon: RconConfig::default(),
             plugins: PluginsConfig::default(),
         }
@@ -187,6 +191,9 @@ broadcast_console_to_ops = true
 broadcast_rcon_to_ops = true
 # /defaultgamemode also switches everyone online.
 force_gamemode = false
+# With nobody online the game keeps running this many seconds, then pauses until someone
+# joins. 0 never pauses (force-loaded farms keep working), like vanilla.
+pause_when_empty_seconds = 60
 
 [java]
 enabled = true

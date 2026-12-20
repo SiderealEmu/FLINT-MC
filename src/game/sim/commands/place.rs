@@ -260,7 +260,7 @@ impl Sim {
     }
 
     /// `with_gen_region` over the (2r + 1)² chunks around a chunk.
-    fn with_gen_area<R>(&mut self, cx: i32, cz: i32, r: i32, strict: bool, f: impl FnOnce(&mut Region) -> R) -> Option<R> {
+    pub(super) fn with_gen_area<R>(&mut self, cx: i32, cz: i32, r: i32, strict: bool, f: impl FnOnce(&mut Region) -> R) -> Option<R> {
         let w = 2 * r + 1;
         if !self.world.is_loaded(ChunkPos { x: cx, z: cz }) && !(0..w * w).any(|i| self.world.is_loaded(ChunkPos { x: cx + i % w - r, z: cz + i / w - r })) {
             return None;
