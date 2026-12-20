@@ -1753,12 +1753,14 @@ impl Play {
                 self.update_chunks(true);
                 self.teleport();
             }
-            Event::Explosion { center, radius, blocks, small } => {
-                // Vanilla ServerLevel.explode: ClientboundExplodePacket with the default TNT
-                // particles, the generic explosion sound and Level's block particle list.
+            Event::Explosion { center, radius, blocks, small, blast } => {
+                // Vanilla ServerLevel.explode: ClientboundExplodePacket with the caller's
+                // particles and sound (TNT's, a wind charge's) and Level's block particle list
+                // (none for wind charges).
                 let (center, radius, blocks) = (*center, *radius, *blocks);
+                let (small_p, large_p, sound, block_particles) = blast.look();
                 let particle = |n: &str| crate::game::particle::by_name(n).unwrap_or(0) as i32;
-                let big = particle(if *small { "minecraft:explosion" } else { "minecraft:explosion_emitter" });
+                let big = particle(if *small { small_p } else { large_p });
                 let (poof, smoke) = (particle("minecraft:poof"), particle("minecraft:smoke"));
                 self.c.send(cb::EXPLODE, |b| {
                     b.f64_be(center[0]);
@@ -1770,10 +1772,11 @@ impl Play {
                     b.var(big);
                     b.bool(true);
                     b.var(0); // direct sound event
-                    b.str("minecraft:entity.generic.explode");
+                    b.str(sound);
                     b.bool(false);
-                    b.var(2);
-                    for (p, scaling) in [(poof, 0.5f32), (smoke, 1.0)] {
+                    let list: &[(i32, f32)] = if block_particles { &[(poof, 0.5), (smoke, 1.0)] } else { &[] };
+                    b.var(list.len() as i32);
+                    for &(p, scaling) in list {
                         b.var(p);
                         b.f32_be(scaling);
                         b.f32_be(1.0); // speed

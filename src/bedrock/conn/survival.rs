@@ -1171,10 +1171,17 @@ impl Conn {
 
     /// Vanilla's explosion packet as Geyser translates it: the block explosion level event
     /// (BDS sends it), the explosion particle and the explode sound.
-    pub(super) fn explosion(&mut self, center: [f64; 3], small: bool) {
+    pub(super) fn explosion(&mut self, center: [f64; 3], small: bool, blast: crate::game::Blast) {
+        use crate::game::Blast;
         if !self.loaded.contains(&ChunkPos::of_block(center[0].floor() as i32, center[2].floor() as i32)) {
             return;
         }
+        let (small_p, large_p, _, block_particles) = blast.look();
+        let sound = match blast {
+            Blast::Normal => "explode",
+            Blast::WindCharge => "wind_charge.burst",
+            Blast::BreezeWindCharge => "breeze_wind_charge.burst",
+        };
         let mut tag = crate::nbt::Compound::new();
         tag.insert("originX", crate::nbt::Tag::Float(center[0] as f32));
         tag.insert("originY", crate::nbt::Tag::Float(center[1] as f32));
@@ -1183,11 +1190,13 @@ impl Conn {
         crate::nbt::write_bedrock_network(&tag, &mut nbt);
         // The event data is the compound's tags without the root's type and name.
         let body = nbt[2..].to_vec();
-        self.send(LEVEL_EVENT_GENERIC, |b| {
-            b.zz32(LEVEL_EVENT_PARTICLE_BLOCK_EXPLOSION);
-            b.bytes(&body);
-        });
-        let ty = crate::game::particle::by_name(if small { "minecraft:explosion" } else { "minecraft:explosion_emitter" }).unwrap_or(0);
+        if block_particles {
+            self.send(LEVEL_EVENT_GENERIC, |b| {
+                b.zz32(LEVEL_EVENT_PARTICLE_BLOCK_EXPLOSION);
+                b.bytes(&body);
+            });
+        }
+        let ty = crate::game::particle::by_name(if small { small_p } else { large_p }).unwrap_or(0);
         let particle = crate::game::particle::bedrock_name(ty);
         if !particle.is_empty() {
             self.send(SPAWN_PARTICLE_EFFECT, |b| {
@@ -1199,7 +1208,7 @@ impl Conn {
             });
         }
         self.send(LEVEL_SOUND_EVENT, |b| {
-            b.str("explode");
+            b.str(sound);
             b.vec3(center[0] as f32, center[1] as f32, center[2] as f32);
             b.zz32(-1);
             b.str(":");

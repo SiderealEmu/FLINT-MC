@@ -517,3 +517,127 @@ fn lingering_water_leaves_no_cloud() {
     assert!(flying(&s, ty::LINGERING_POTION).is_empty(), "broke");
     assert!(clouds(&s).is_empty());
 }
+
+// ---------- wind charges ----------
+
+fn at_block(s: &Sim, p: [i32; 3]) -> u16 {
+    s.world.get_block(p[0], p[1], p[2])
+}
+
+fn prop<'a>(s: &Sim, p: [i32; 3], k: &str) -> Option<&'a str> {
+    registry().prop(at_block(s, p), k)
+}
+
+#[test]
+fn wind_charges_fly_straight_and_burst_on_walls() {
+    let mut s = sim("proj_wind_fly");
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    for x in -2..=2 {
+        for y in -60..=-57 {
+            s.command_setblock([x, y, 6], "stone");
+        }
+    }
+    give(&mut s, id, 0, stack("wind_charge", 2));
+    drain(&mut rx);
+    s.use_item(id, 0);
+    let w = flying(&s, ty::WIND_CHARGE);
+    assert_eq!(w.len(), 1, "a wind charge");
+    assert_eq!(count(&s, id, "wind_charge"), 1, "one used");
+    let (y0, v0) = (w[0].1[1], w[0].2);
+    // Spread by an uncertainty of 1, as thrown items are.
+    assert!((v0[2] - 1.5).abs() < 0.05 && v0[1].abs() < 0.05, "1.5 a tick straight ahead: {v0:?}");
+    // A second throw within half a second is blocked.
+    s.use_item(id, 0);
+    assert_eq!(flying(&s, ty::WIND_CHARGE).len(), 1, "cooldown");
+    fly(&mut s, 2);
+    let w = flying(&s, ty::WIND_CHARGE);
+    assert!((w[0].1[1] - (y0 + 2.0 * v0[1])).abs() < 1e-9, "no gravity");
+    assert!(w[0].2 == v0, "no drag or speed-up: {:?}", w[0].2);
+    drain(&mut rx);
+    fly(&mut s, 4);
+    assert!(flying(&s, ty::WIND_CHARGE).is_empty(), "burst on the wall");
+    let evs = drain(&mut rx);
+    assert!(evs.iter().any(|e| matches!(**e, Event::Explosion { blast: Blast::WindCharge, small: true, .. })), "a small wind burst");
+    assert!(!evs.iter().any(|e| matches!(**e, Event::Hurt { .. })), "it hurts no one");
+    for x in -2..=2 {
+        assert_eq!(registry().block_of(at_block(&s, [x, -59, 6])).name, "stone", "the wall stands");
+    }
+}
+
+#[test]
+fn wind_bursts_swing_doors_flip_levers_and_press_buttons() {
+    let mut s = sim("proj_wind_blocks");
+    let (_id, _rx) = join(&mut s, [0.5, -60.0, 8.5]);
+    s.command_setblock([3, -60, 0], "oak_door[half=lower,facing=north]");
+    s.command_setblock([3, -59, 0], "oak_door[half=upper,facing=north]");
+    s.command_setblock([4, -60, 1], "lever[face=floor,facing=north]");
+    s.command_setblock([2, -60, 1], "oak_button[face=floor,facing=north]");
+    s.command_setblock([7, -60, 0], "iron_door[half=lower,facing=north]");
+    s.command_setblock([7, -59, 0], "iron_door[half=upper,facing=north]");
+    s.command_setblock([7, -60, 2], "candle[lit=true]");
+    // A burst just in front of the door, as a charge that hit it leaves.
+    s.explode_as([3.5, -59.5, 1.1], 1.2, false, super::explosion::Interaction::Trigger, None, None, Blast::WindCharge);
+    assert_eq!(prop(&s, [3, -60, 0], "open"), Some("true"), "the door opens");
+    assert_eq!(prop(&s, [3, -59, 0], "open"), Some("true"), "both halves");
+    assert_eq!(prop(&s, [4, -60, 1], "powered"), Some("true"), "the lever flips");
+    assert_eq!(prop(&s, [2, -60, 1], "powered"), Some("true"), "the button is pressed");
+    // Iron doors stay shut; candles go out.
+    s.trigger_block([7, -60, 0]);
+    assert_eq!(prop(&s, [7, -60, 0], "open"), Some("false"));
+    s.trigger_block([7, -60, 2]);
+    assert_eq!(prop(&s, [7, -60, 2], "lit"), Some("false"));
+}
+
+#[test]
+fn a_wind_charge_jump_spares_the_fall_back_down() {
+    let mut s = sim("proj_wind_jump");
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    drain(&mut rx);
+    // A charge thrown at the feet bursts a quarter block above the ground.
+    s.explode_as([0.5, -59.75, 0.5], 1.2, false, super::explosion::Interaction::Trigger, None, None, Blast::WindCharge);
+    let evs = drain(&mut rx);
+    assert!(
+        evs.iter().any(|e| matches!(**e, Event::Impulse(v) if v[1] > 0.5)),
+        "pushed up: {:?}",
+        evs.iter().filter(|e| matches!(***e, Event::Impulse(_))).collect::<Vec<_>>()
+    );
+    let hp = s.players[&id].health;
+    let p0 = s.players[&id].snap.pos;
+    // Up 10 blocks and back down onto the same ground.
+    for k in 1..=10 {
+        s.moved(id, Pos { y: -60.0 + k as f64, on_ground: false, ..p0 });
+    }
+    for k in (0..10).rev() {
+        s.moved(id, Pos { y: -60.0 + k as f64, on_ground: k == 0, ..p0 });
+    }
+    assert_eq!(s.players[&id].health, hp, "no fall damage landing where the burst was");
+    // A plain 10 block fall still hurts.
+    for k in 1..=10 {
+        s.moved(id, Pos { y: -60.0 + k as f64, on_ground: false, ..p0 });
+    }
+    for k in (0..10).rev() {
+        s.moved(id, Pos { y: -60.0 + k as f64, on_ground: k == 0, ..p0 });
+    }
+    assert!(s.players[&id].health < hp, "but the next fall does");
+}
+
+#[test]
+fn wind_charges_hit_mobs_for_one_and_save_their_acceleration() {
+    let mut s = sim("proj_wind_mob");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let cow = s.summon("cow", [0.5, -60.0, 4.5]).unwrap();
+    give(&mut s, id, 0, stack("wind_charge", 1));
+    s.players.get_mut(&id).unwrap().snap.pos.pitch = 20.0;
+    s.use_item(id, 0);
+    fly(&mut s, 6);
+    assert!(flying(&s, ty::WIND_CHARGE).is_empty(), "burst on the cow");
+    let c = &s.mobs.list[&cow];
+    assert_eq!(c.health, 9.0, "1 damage");
+    assert!(c.vel[2] > 0.1, "and pushed away: {:?}", c.vel);
+    let mut m = pj::new(ty::WIND_CHARGE, [0.0; 3]);
+    let mut t = crate::nbt::Compound::new();
+    crate::game::mob::kinds::Behavior::save(&pj::PROJECTILE, &m, &mut t);
+    assert_eq!(t.float("acceleration_power"), Some(0.0));
+    crate::game::mob::kinds::Behavior::load(&pj::PROJECTILE, &mut m, &crate::nbt::Compound::new());
+    assert_eq!(pj::proj(&m).unwrap().acceleration, 0.1, "vanilla's default when the key is missing");
+}

@@ -312,7 +312,8 @@ fn bedrock_sound(java: &str) -> &'static str {
         | "entity.ender_pearl.throw"
         | "entity.experience_bottle.throw"
         | "entity.splash_potion.throw"
-        | "entity.lingering_potion.throw" => "throw",
+        | "entity.lingering_potion.throw"
+        | "entity.wind_charge.throw" => "throw",
         "entity.player.teleport" => "teleport",
         _ => "",
     }
@@ -363,6 +364,7 @@ impl Sim {
             match pj::class(m.ty) {
                 Some(Class::Arrow) => self.arrow_tick(&mut m),
                 Some(Class::Throwable) => self.throwable_tick(&mut m),
+                Some(Class::Hurting) => self.hurting_tick(&mut m),
                 None if m.ty == ty::AREA_EFFECT_CLOUD => self.cloud_tick(&mut m),
                 None => {}
             }
@@ -746,6 +748,7 @@ impl Sim {
                 Hit::Block(b) => self.arrow_hit_block(m, b),
             },
             Some(Class::Throwable) => self.throwable_hit(m, owner, hit),
+            Some(Class::Hurting) => self.hurting_hit(m, owner, hit),
             None => {}
         }
         false
@@ -1099,6 +1102,110 @@ impl Sim {
                 self.hit_target_or_deflect(m, owner, h);
             }
         }
+    }
+
+    // ---------- wind charges (and later fireballs) ----------
+
+    /// `AbstractHurtingProjectile.tick`: speed up along the motion (none for wind charges),
+    /// slow down by the inertia, fly straight, turn towards the motion, hit.
+    fn hurting_tick(&mut self, m: &mut Mob) {
+        let owner = self.owner_of(m);
+        let wind = matches!(m.ty, ty::WIND_CHARGE | ty::BREEZE_WIND_CHARGE);
+        // `applyInertia`: wind charges keep their speed in water too.
+        let p = pj::proj(m).unwrap();
+        let inertia = if wind {
+            1.0
+        } else if p.in_water {
+            0.8_f32 as f64
+        } else {
+            0.95_f32 as f64
+        };
+        let accel = p.acceleration;
+        let len = length(m.vel);
+        let n = if len < 1.0e-5 { [0.0; 3] } else { [m.vel[0] / len, m.vel[1] / len, m.vel[2] / len] };
+        m.vel = [(m.vel[0] + n[0] * accel) * inertia, (m.vel[1] + n[1] * accel) * inertia, (m.vel[2] + n[2] * accel) * inertia];
+        let bp = [m.pos[0].floor() as i32, m.pos[1].floor() as i32, m.pos[2].floor() as i32];
+        if !self.world.is_loaded(ChunkPos { x: bp[0] >> 4, z: bp[2] >> 4 }) {
+            m.removed = true;
+            return;
+        }
+        // `killIfTooHigh`: a wind charge bursts on its way out.
+        if bp[1] > crate::world::MIN_Y + crate::world::HEIGHT - 1 + 30 {
+            if wind {
+                self.wind_burst(m, owner, m.pos);
+            }
+            m.removed = true;
+            return;
+        }
+        let from = m.pos;
+        let mut to = add(from, m.vel);
+        let mut hit = clip_blocks(&self.world, from, to).map(Hit::Block);
+        if let Some(h) = hit {
+            to = h.pos();
+        }
+        if let Some((t, at)) = self.nearest_entity_hit(m, owner, from, to) {
+            hit = Some(Hit::Entity(t, at));
+        }
+        // `ProjectileUtil.rotateTowardsMovement(0.2)`.
+        let v = m.vel;
+        if v != [0.0; 3] {
+            let deg = 180.0 / std::f64::consts::PI;
+            let sd = (v[0] * v[0] + v[2] * v[2]).sqrt();
+            let mut yaw = (v[2].atan2(v[0]) * deg) as f32 + 90.0;
+            let mut pitch = (sd.atan2(v[1]) * deg) as f32 - 90.0;
+            let (mut oy, mut op) = (m.yaw, m.pitch);
+            while pitch - op < -180.0 {
+                op -= 360.0;
+            }
+            while pitch - op >= 180.0 {
+                op += 360.0;
+            }
+            while yaw - oy < -180.0 {
+                oy -= 360.0;
+            }
+            while yaw - oy >= 180.0 {
+                oy += 360.0;
+            }
+            pitch = op + 0.2 * (pitch - op);
+            yaw = oy + 0.2 * (yaw - oy);
+            m.pitch = pitch;
+            m.yaw = yaw;
+            m.head_yaw = yaw;
+        }
+        m.pos = hit.map_or(to, |h| h.pos());
+        self.projectile_tick_tail(m, owner);
+        if let Some(p) = pj::proj_mut(m) {
+            p.no_deflect = (p.no_deflect - 1).max(0);
+        }
+        if let Some(h) = hit {
+            if !m.removed {
+                self.hit_target_or_deflect(m, owner, h);
+            }
+        }
+    }
+
+    /// `AbstractWindCharge.onHitEntity` / `onHitBlock`: 1 damage to an entity and a burst
+    /// where it is, or a burst a quarter block out from the face it hit.
+    fn hurting_hit(&mut self, m: &mut Mob, owner: Option<Owner>, hit: Hit) {
+        match hit {
+            Hit::Entity(t, _) => {
+                self.projectile_hurt(m, owner, t, DamageKind::WindCharge, 1.0, [0.0; 3]);
+                self.wind_burst(m, owner, m.pos);
+            }
+            Hit::Block(b) => {
+                let (dx, dy, dz) = crate::game::place::DIRS[b.face as usize];
+                let at = [b.pos[0] + dx as f64 * 0.25, b.pos[1] + dy as f64 * 0.25, b.pos[2] + dz as f64 * 0.25];
+                self.wind_burst(m, owner, at);
+            }
+        }
+        m.removed = true;
+    }
+
+    /// `WindCharge.explode` / `BreezeWindCharge.explode`: a blast of 1.2 (a breeze's 3) that
+    /// pushes and triggers blocks but hurts nothing.
+    fn wind_burst(&mut self, m: &Mob, owner: Option<Owner>, at: [f64; 3]) {
+        let (power, blast) = if m.ty == ty::WIND_CHARGE { (1.2, Blast::WindCharge) } else { (3.0, Blast::BreezeWindCharge) };
+        self.explode_as(at, power, false, super::explosion::Interaction::Trigger, Some(m.id), owner.map(|o| o.id), blast);
     }
 
     /// `ThrownEnderpearl.tick`: a pearl whose player died vanishes (game rule).
@@ -1602,6 +1709,7 @@ impl Sim {
                 Some(t) => (t, 1.5, 0.0, "entity.snowball.throw"),
                 None => return false,
             },
+            "wind_charge" => return self.throw_wind_charge(id, slot, &stack),
             "bow" => return self.start_drawing_bow(id, hand),
             "crossbow" => return self.use_crossbow(id, hand),
             "trident" => return self.start_aiming_trident(id, hand),
@@ -1628,6 +1736,27 @@ impl Sim {
         if name == "ender_pearl" {
             self.start_cooldown(id, stack.id, 20);
         }
+        self.broadcast(Event::Swing { id });
+        true
+    }
+
+    /// `WindChargeItem.use` with its half-second `use_cooldown`.
+    fn throw_wind_charge(&mut self, id: i32, slot: usize, stack: &ItemStack) -> bool {
+        if self.on_cooldown(id, stack.id) {
+            return true;
+        }
+        let Some(s) = self.shooter(id) else { return true };
+        self.add_mob(pj::wind_charge(&s));
+        let java = "entity.wind_charge.throw";
+        let pitch = 0.4 / (fastrand::f32() * 0.4 + 0.8);
+        self.broadcast_near(s.pos, 16.0, Event::Sound { java, bedrock: bedrock_sound(java), pos: s.pos, volume: 0.5, pitch });
+        let p = self.players.get_mut(&id).unwrap();
+        if p.gamemode != 1 {
+            let mut st = stack.clone();
+            st.shrink(1);
+            p.inv.set(slot, st);
+        }
+        self.start_cooldown(id, stack.id, 10);
         self.broadcast(Event::Swing { id });
         true
     }

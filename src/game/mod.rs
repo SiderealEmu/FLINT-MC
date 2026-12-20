@@ -121,6 +121,42 @@ pub struct EntitySnapshot {
 
 pub use damage::DamageKind;
 
+/// What kind of blast it is (vanilla's damage calculator, particles and sound for each
+/// caller of `Level.explode`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Blast {
+    /// TNT, creepers, beds: `ExplosionDamageCalculator` with the default particles and sound.
+    Normal,
+    /// `WindCharge`: no damage, knockback x1.22, `#blocks_wind_charge_explosions` hold.
+    WindCharge,
+    /// `BreezeWindCharge`: no damage, knockback x1, triggers blocks only with mob griefing.
+    BreezeWindCharge,
+}
+
+impl Blast {
+    pub(crate) fn damages_entities(self) -> bool {
+        self == Blast::Normal
+    }
+    pub(crate) fn knockback(self) -> f32 {
+        match self {
+            Blast::WindCharge => 1.22,
+            _ => 1.0,
+        }
+    }
+    /// Blocks the blast cannot pass or touch (`SimpleExplosionDamageCalculator.immuneBlocks`).
+    pub(crate) fn immune_tag(self) -> Option<&'static str> {
+        (self != Blast::Normal).then_some("blocks_wind_charge_explosions")
+    }
+    /// (small particle, large particle, sound, block particles), as `ServerLevel.explode` sends them.
+    pub fn look(self) -> (&'static str, &'static str, &'static str, bool) {
+        match self {
+            Blast::Normal => ("minecraft:explosion", "minecraft:explosion_emitter", "minecraft:entity.generic.explode", true),
+            Blast::WindCharge => ("minecraft:gust_emitter_small", "minecraft:gust_emitter_large", "minecraft:entity.wind_charge.wind_burst", false),
+            Blast::BreezeWindCharge => ("minecraft:gust_emitter_small", "minecraft:gust_emitter_large", "minecraft:entity.breeze.wind_burst", false),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub enum Event {
     PlayerJoined(PlayerSnapshot),
@@ -179,7 +215,7 @@ pub enum Event {
     /// A sound at a position (Java sound event name, Bedrock level sound name).
     Sound { java: &'static str, bedrock: &'static str, pos: [f64; 3], volume: f32, pitch: f32 },
     /// An explosion's effects: its sound and particles, and how many blocks it hit.
-    Explosion { center: [f64; 3], radius: f32, blocks: i32, small: bool },
+    Explosion { center: [f64; 3], radius: f32, blocks: i32, small: bool, blast: Blast },
     /// A game state change for this player (`ClientboundGameEventPacket`), such as 6, an
     /// arrow of theirs hitting a player.
     GameEvent { event: u8, value: f32 },

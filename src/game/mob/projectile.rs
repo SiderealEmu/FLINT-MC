@@ -36,6 +36,8 @@ pub enum Class {
     Arrow,
     /// `ThrowableItemProjectile`: snowballs, eggs, ender pearls, bottles, potions.
     Throwable,
+    /// `AbstractHurtingProjectile`: wind charges (fireballs and wither skulls later).
+    Hurting,
 }
 
 /// The class a type flies as, for the types Flint flies.
@@ -44,6 +46,7 @@ pub fn class(ty: u16) -> Option<Class> {
         id::ARROW | id::SPECTRAL_ARROW | id::TRIDENT => Some(Class::Arrow),
         id::SNOWBALL | id::EGG | id::ENDER_PEARL | id::EXPERIENCE_BOTTLE | id::SPLASH_POTION | id::LINGERING_POTION => Some(Class::Throwable),
         _ if super::types::get(ty).name == "ice_ball" => Some(Class::Throwable),
+        id::WIND_CHARGE | id::BREEZE_WIND_CHARGE => Some(Class::Hurting),
         _ => None,
     }
 }
@@ -88,11 +91,27 @@ pub struct Proj {
     // ----- ThrownTrident -----
     pub dealt_damage: bool,
     pub return_ticks: i32,
+    // ----- AbstractHurtingProjectile -----
+    /// `accelerationPower`: added along the motion each tick (none for wind charges).
+    pub acceleration: f64,
+    /// `WindCharge.noDeflectTicks`.
+    pub no_deflect: i32,
 }
 
 impl Proj {
     fn new(ty: u16) -> Proj {
-        Proj { first_tick: true, base_damage: ARROW_BASE_DAMAGE, item: default_item(ty), sound: default_sound(ty), duration: 200, ..Default::default() }
+        let wind = matches!(ty, id::WIND_CHARGE | id::BREEZE_WIND_CHARGE);
+        let item = if class(ty) == Some(Class::Hurting) { ItemStack::EMPTY } else { default_item(ty) };
+        Proj {
+            first_tick: true,
+            base_damage: ARROW_BASE_DAMAGE,
+            item,
+            sound: default_sound(ty),
+            duration: 200,
+            acceleration: if wind { 0.0 } else { 0.1 },
+            no_deflect: if ty == id::WIND_CHARGE { 5 } else { 0 },
+            ..Default::default()
+        }
     }
 }
 
@@ -245,7 +264,7 @@ pub fn set_item(m: &mut Mob, item: ItemStack) {
                 p.item = item;
             }
         }
-        None => {}
+        Some(Class::Hurting) | None => {}
     }
 }
 
@@ -282,6 +301,15 @@ pub fn shoot(m: &mut Mob, d: [f64; 3], pow: f32, uncertainty: f32) {
     if let Some(p) = proj_mut(m) {
         p.life = 0;
     }
+}
+
+/// A wind charge thrown by a player (`WindChargeItem.use`): from the player's feet at eye
+/// height, owned by them, at 1.5 blocks a tick the way they look.
+pub fn wind_charge(s: &Shooter) -> Mob {
+    let mut m = new(id::WIND_CHARGE, [s.pos[0], s.pos[1] + s.eye_height, s.pos[2]]);
+    set_owner(&mut m, Some((s.id, s.uuid, s.player)));
+    shoot_from_rotation(&mut m, s, s.pitch, s.yaw, 0.0, 1.5, 1.0);
+    m
 }
 
 /// `Projectile.shootFromRotation`: thrown the way the shooter looks (pitch raised by
@@ -511,6 +539,9 @@ impl Behavior for ProjectileBehavior {
             Some(Class::Throwable) => {
                 c.insert("Item", Tag::Compound(p.item.to_nbt()));
             }
+            Some(Class::Hurting) => {
+                c.insert("acceleration_power", Tag::Double(p.acceleration));
+            }
             None => {}
         }
     }
@@ -551,6 +582,10 @@ impl Behavior for ProjectileBehavior {
             Some(Class::Throwable) => {
                 let item = c.compound("Item").map(ItemStack::from_nbt).unwrap_or_else(|| default_item(ty));
                 set_item(m, item);
+            }
+            Some(Class::Hurting) => {
+                // As vanilla reads it: 0.1 when missing, even for wind charges.
+                proj_mut(m).unwrap().acceleration = c.float("acceleration_power").unwrap_or(0.1);
             }
             None => {}
         }

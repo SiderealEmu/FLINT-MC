@@ -1515,7 +1515,7 @@ impl Conn {
                 self.remove_entities(ids);
             }
             Event::EntitiesMoved(moves) => self.entities_moved(moves),
-            Event::Explosion { center, radius: _, blocks: _, small } => self.explosion(*center, *small),
+            Event::Explosion { center, radius: _, blocks: _, small, blast } => self.explosion(*center, *small, *blast),
             Event::Impulse(v) => self.velocity_event(*v),
             Event::GameEvent { event, value: _ } => self.game_event(*event),
             Event::Cooldown { item, ticks } => {

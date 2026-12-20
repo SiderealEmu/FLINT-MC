@@ -51,6 +51,11 @@ pub struct Player {
     pub exhaustion: f32,
     pub food_timer: u32,
     pub fall_distance: f64,
+    /// `currentImpulseImpactPos` (its height): a wind charge's push spares falls ending above
+    /// it. Cleared by `impulse_grace` running out on a landing.
+    pub impulse_y: Option<f64>,
+    /// `currentImpulseContextResetGraceTime`.
+    pub impulse_grace: u32,
     pub dead: bool,
     pub death_ticks: u32,
     /// Vanilla `invulnerableTime`: hits within 10 ticks of the last only deal the difference.
@@ -246,6 +251,8 @@ impl Player {
             exhaustion: 0.0,
             food_timer: 0,
             fall_distance: 0.0,
+            impulse_y: None,
+            impulse_grace: 0,
             dead: false,
             death_ticks: 0,
             invulnerable: 0,

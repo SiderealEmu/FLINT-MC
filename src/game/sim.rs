@@ -1132,8 +1132,25 @@ impl Sim {
                     "PowderSnowBlock" => 0.0,
                     _ => 1.0,
                 };
+                // `LivingEntity.causeFallDamage`: after a wind charge's push only the drop
+                // below where it hit counts.
+                let fell = match p.impulse_y {
+                    Some(y) => {
+                        let f = fell.min(y - pos.y);
+                        if f <= 0.0 || p.impulse_grace == 0 {
+                            p.impulse_y = None;
+                            p.impulse_grace = 0;
+                        }
+                        f
+                    }
+                    None => fell,
+                };
                 let safe = p.attr(super::attribute::SAFE_FALL_DISTANCE);
                 let dmg = ((fell - safe) * mult).ceil();
+                if dmg > 0.0 {
+                    p.impulse_y = None;
+                    p.impulse_grace = 0;
+                }
                 if dmg > 0.0 && self.s.fall_damage {
                     self.hurt(id, dmg as f32, DamageKind::Fall, None, fell);
                 }
@@ -1393,6 +1410,7 @@ impl Sim {
         }
         p.attack_ticker = p.attack_ticker.saturating_add(1);
         p.invulnerable = p.invulnerable.saturating_sub(1);
+        p.impulse_grace = p.impulse_grace.saturating_sub(1);
         p.spawn_protection = p.spawn_protection.saturating_sub(1);
         p.xp_delay = p.xp_delay.saturating_sub(1);
         let held = (p.inv.selected, p.inv.held().id);
