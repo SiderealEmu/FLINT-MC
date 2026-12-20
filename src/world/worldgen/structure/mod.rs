@@ -7,6 +7,7 @@ pub mod end_city;
 pub mod fortress;
 pub mod igloo;
 pub mod jigsaw;
+pub mod locate;
 pub mod mineshaft;
 pub mod monument;
 pub mod mansion;
@@ -714,6 +715,11 @@ pub type Shared = std::sync::Arc<std::sync::Mutex<Start>>;
 #[derive(Default)]
 pub struct Store {
     map: std::sync::Mutex<std::collections::HashMap<(i32, i32), std::sync::Arc<OnceLock<Vec<Shared>>>>>,
+    /// Explorer map references to starts, by start chunk and structure. Vanilla keeps them in
+    /// the half-generated chunk it saves at STRUCTURE_STARTS; Flint makes no such chunks, so
+    /// the world saves this list and every start made from it gets its count back.
+    map_refs: std::sync::Mutex<std::collections::HashMap<(i32, i32, usize), i32>>,
+    map_refs_dirty: std::sync::atomic::AtomicBool,
 }
 
 impl Store {
@@ -724,12 +730,86 @@ impl Store {
     /// The starts of chunk (cx, cz).
     pub fn starts(&self, g: &Generator, cx: i32, cz: i32) -> Vec<Shared> {
         let cell = self.map.lock().unwrap().entry((cx, cz)).or_default().clone();
-        cell.get_or_init(|| starts(g, g.structure_state(), cx, cz).into_iter().map(|s| std::sync::Arc::new(std::sync::Mutex::new(s))).collect()).clone()
+        cell.get_or_init(|| {
+            let mut list = starts(g, g.structure_state(), cx, cz);
+            let refs = self.map_refs.lock().unwrap();
+            if !refs.is_empty() {
+                for s in &mut list {
+                    if let Some(&n) = refs.get(&(cx, cz, s.structure)) {
+                        s.references = s.references.max(n);
+                    }
+                }
+            }
+            drop(refs);
+            list.into_iter().map(|s| std::sync::Arc::new(std::sync::Mutex::new(s))).collect()
+        })
+        .clone()
+    }
+
+    /// One more explorer map points at the start of `structure` in chunk (cx, cz), whose chunk
+    /// is not generated yet: the start counts it, and the world saves it. The new count.
+    pub fn add_map_reference(&self, g: &Generator, cx: i32, cz: i32, structure: usize) -> Option<i32> {
+        let s = self.start_of(g, cx, cz, structure)?;
+        let n = {
+            let mut s = s.lock().unwrap();
+            s.references += 1;
+            s.references
+        };
+        self.map_refs.lock().unwrap().insert((cx, cz, structure), n);
+        self.map_refs_dirty.store(true, std::sync::atomic::Ordering::Relaxed);
+        Some(n)
+    }
+
+    /// The explorer map references recorded for a start (0 if none).
+    pub fn map_references(&self, cx: i32, cz: i32, structure: usize) -> i32 {
+        self.map_refs.lock().unwrap().get(&(cx, cz, structure)).copied().unwrap_or(0)
+    }
+
+    /// Take the saved list back (`refs_tag`'s format), before any start is made.
+    pub fn load_map_references(&self, c: &Compound) {
+        let reg = registry();
+        let mut refs = self.map_refs.lock().unwrap();
+        for e in c.list("references").into_iter().flatten() {
+            let Tag::Compound(e) = e else { continue };
+            let Some(d) = e.str("structure").and_then(|n| reg.def(n.strip_prefix("minecraft:").unwrap_or(n))) else { continue };
+            let (Some(x), Some(z), Some(n)) = (e.int("x"), e.int("z"), e.int("references")) else { continue };
+            refs.insert((x as i32, z as i32, d), n as i32);
+        }
+    }
+
+    /// The list to save, when it changed since the last call.
+    pub fn take_map_references_tag(&self) -> Option<Compound> {
+        if !self.map_refs_dirty.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            return None;
+        }
+        let reg = registry();
+        let refs = self.map_refs.lock().unwrap();
+        let mut keys: Vec<_> = refs.iter().collect();
+        keys.sort();
+        let list = keys
+            .into_iter()
+            .map(|(&(x, z, d), &n)| {
+                let mut e = Compound::new();
+                e.insert("x", Tag::Int(x));
+                e.insert("z", Tag::Int(z));
+                e.insert("structure", Tag::String(format!("minecraft:{}", reg.defs[d].id)));
+                e.insert("references", Tag::Int(n));
+                Tag::Compound(e)
+            })
+            .collect();
+        let mut c = Compound::new();
+        c.insert("references", Tag::List(10, list));
+        Some(c)
     }
 
     /// The starts whose box reaches chunk (cx, cz) (STRUCTURE_REFERENCES).
     pub fn references(&self, g: &Generator, cx: i32, cz: i32) -> Vec<(usize, Vec<Shared>)> {
         chunk_references(cx, cz, |x, z| self.starts(g, x, z))
+    }
+
+    /// The start of `structure` made in chunk (cx, cz), if there is one.
+    pub fn start_of(&self, g: &Generator, cx: i32, cz: i32, structure: usize) -> Option<Shared> {
+        self.starts(g, cx, cz).into_iter().find(|s| s.lock().unwrap().structure == structure)
     }
 
     /// Chunks whose starts are held.
@@ -738,7 +818,8 @@ impl Store {
     }
 
     /// The chunk's saved "structures" compound (`ChunkSerializer.packStructureData`): its own
-    /// starts and its references. Counts the chunk's references on the starts (once per chunk).
+    /// starts and its references. A start's own "references" count is the maps pointing at
+    /// it (`StructureStart.references`), not the chunks it reaches.
     pub fn chunk_tag(&self, g: &Generator, cx: i32, cz: i32) -> Compound {
         let reg = registry();
         let mut starts_tag = Compound::new();
@@ -750,8 +831,7 @@ impl Store {
         for (structure, list) in self.references(g, cx, cz) {
             let mut keys = Vec::with_capacity(list.len());
             for s in &list {
-                let mut s = s.lock().unwrap();
-                s.references += 1;
+                let s = s.lock().unwrap();
                 keys.push(pack(s.cx, s.cz));
             }
             if !keys.is_empty() {
