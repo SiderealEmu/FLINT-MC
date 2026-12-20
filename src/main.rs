@@ -28,6 +28,7 @@ mod plugin;
 mod rcon;
 mod text;
 mod vanilla;
+mod watchdog;
 mod world;
 
 use std::path::PathBuf;
@@ -106,6 +107,7 @@ async fn run(mut cfg: config::Config) {
     };
     let worlds = world::Worlds::new(world.clone());
     let game = game::spawn(worlds.clone(), settings);
+    watchdog::start(game.control.clone(), cfg.max_tick_time, game.online.clone());
     // Background upkeep: unload chunks no player is near every 10 s, autosave every 5 minutes
     // (unless /save-off).
     {

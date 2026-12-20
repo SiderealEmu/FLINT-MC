@@ -358,7 +358,8 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
         c.wr.enable_encryption(&secret);
         let hash = super::auth::server_hash("", &secret, &key.der);
         let (base, who) = (cfg.java.session_server.clone(), name.clone());
-        match tokio::task::spawn_blocking(move || super::auth::has_joined(&base, &who, &hash)).await.map_err(|_| err("auth task"))? {
+        let ip = cfg.prevent_proxy_connections.then(|| peer.ip());
+        match tokio::task::spawn_blocking(move || super::auth::has_joined(&base, &who, &hash, ip)).await.map_err(|_| err("auth task"))? {
             Ok(Some(profile)) => {
                 uuid = profile.uuid;
                 name = profile.name;

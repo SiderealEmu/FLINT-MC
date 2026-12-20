@@ -257,6 +257,7 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::wor
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     // `/tick rate` changes the period; `/tick sprint` runs ticks back to back.
     let mut period = sim.tick_period();
+    sim.cmd.control.tick_millis.store(period.0.as_millis() as u32, std::sync::atomic::Ordering::Relaxed);
     // Keeps the chunks around players loaded (everything else unloads when idle).
     let mut keep = tokio::time::interval(Duration::from_secs(5));
     let mut stopped = None;
@@ -270,12 +271,14 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::wor
                         break;
                     }
                     Some(msg) => {
+                        sim.cmd.control.begin();
                         sim.handle(msg);
                         sim.flush_chat();
                     }
                 }
             }
             _ = keep.tick(), if !sim.players.nobody() || sim.has_forced_chunks() => {
+                sim.cmd.control.begin();
                 for p in sim.players.all() {
                     let c = ChunkPos::of_block(p.snap.pos.x.floor() as i32, p.snap.pos.z.floor() as i32);
                     if let Some(w) = worlds.opened(p.snap.dim) {
@@ -292,13 +295,20 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::wor
             // With nobody online the game runs for pause_when_empty_seconds, then only plugin
             // timers and profilers keep the loop going.
             _ = tick.tick(), if (!sim.players.nobody() && !period.1) || (sim.players.nobody() && (sim.plugins.timers || sim.cmd.prof.active() || sim.awake_while_empty())) => {
+                sim.cmd.control.begin();
                 if sim.count_empty_tick() { sim.run_tick() } else { sim.idle_tick() }
             }
-            _ = std::future::ready(()), if !sim.players.nobody() && period.1 => sim.run_tick(),
+            _ = std::future::ready(()), if !sim.players.nobody() && period.1 => {
+                sim.cmd.control.begin();
+                sim.run_tick()
+            }
         }
+        // The watchdog (max_tick_time) only counts the time spent inside a step.
+        sim.cmd.control.end();
         let now = sim.tick_period();
         if now != period {
             if now.0 != period.0 {
+                sim.cmd.control.tick_millis.store(now.0.as_millis() as u32, std::sync::atomic::Ordering::Relaxed);
                 tick = tokio::time::interval_at(tokio::time::Instant::now() + now.0, now.0);
                 tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             }
