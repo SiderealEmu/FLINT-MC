@@ -554,6 +554,7 @@ impl World {
         }
         let pl = self.pipeline.as_ref().expect("only generated chunks can be missing");
         let t = Instant::now();
+        pl.expedite(pos);
         loop {
             pl.wait_ready(pos);
             if let Some(l) = self.try_live(pos) {
