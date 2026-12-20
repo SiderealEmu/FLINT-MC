@@ -706,6 +706,13 @@ fn chicken_state(m: &mut Mob) -> (&mut i32, &mut bool) {
     }
 }
 
+/// `Chicken.setChickenJockey` (no-op for other mobs).
+pub fn set_chicken_jockey(m: &mut Mob, on: bool) {
+    if m.ty == crate::game::mob::types_gen::id::CHICKEN {
+        *chicken_state(m).1 = on;
+    }
+}
+
 pub fn chicken_jockey(m: &Mob) -> bool {
     matches!(m.kind, Kind::Chicken { jockey: true, .. })
 }

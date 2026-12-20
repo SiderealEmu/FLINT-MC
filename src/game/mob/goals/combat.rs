@@ -4,7 +4,7 @@ use super::super::goal::{Goal, adjusted, flag, reduced};
 use super::super::path::Path;
 use super::super::scene::Ent;
 use super::super::{Action, Cx, Mob};
-use super::{Targeting, line_of_sight, nav, pos};
+use super::{Targeting, line_of_sight, nav, nav_of, pos};
 use crate::goal_any;
 
 /// `Mob.DEFAULT_ATTACK_REACH`.
@@ -12,7 +12,7 @@ pub const DEFAULT_ATTACK_REACH: f64 = 0.8282842712474619; // sqrt(2.04f) - 0.6f
 
 /// `Mob.isWithinMeleeAttackRange` (no attack_range component on mob weapons yet).
 pub fn within_melee_range(m: &Mob, t: &Ent) -> bool {
-    let b = m.bb();
+    let b = m.attack_box();
     let attack = super::super::super::physics::Aabb { min: [b.min[0] - DEFAULT_ATTACK_REACH, b.min[1], b.min[2] - DEFAULT_ATTACK_REACH], max: [b.max[0] + DEFAULT_ATTACK_REACH, b.max[1], b.max[2] + DEFAULT_ATTACK_REACH] };
     attack.intersects(&t.bb)
 }
@@ -79,7 +79,7 @@ impl Goal for MeleeAttack {
             return false;
         }
         if !self.follow_unseen {
-            return !m.ai.nav.done();
+            return !nav_of(m).done();
         }
         let bp = [t.pos[0].floor() as i32, t.pos[1].floor() as i32, t.pos[2].floor() as i32];
         m.within_home(bp) && !(t.player && (t.has(Ent::SPECTATOR) || t.has(Ent::CREATIVE)))
@@ -101,7 +101,7 @@ impl Goal for MeleeAttack {
             m.target = None;
         }
         m.set_aggressive(false);
-        m.ai.nav.stop();
+        nav_of(m).stop();
     }
     fn every_tick(&self) -> bool {
         true
@@ -262,7 +262,7 @@ impl Goal for AvoidEntity {
         self.path.is_some()
     }
     fn can_continue(&mut self, m: &mut Mob, _cx: &mut Cx) -> bool {
-        self.allowed(m) && !m.ai.nav.done()
+        self.allowed(m) && !nav_of(m).done()
     }
     fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
         if self.clear_target {
@@ -279,7 +279,7 @@ impl Goal for AvoidEntity {
             m.target = None;
         }
         let close = self.avoid.and_then(|id| cx.scene.get(id)).is_some_and(|t| m.dist_sqr(t.pos) < 49.0);
-        m.ai.nav.speed = if close { self.sprint } else { self.walk };
+        nav_of(m).speed = if close { self.sprint } else { self.walk };
     }
     goal_any!();
 }
@@ -316,11 +316,11 @@ impl Goal for OcelotAttack {
         if m.dist_sqr(t.pos) > 225.0 {
             return false;
         }
-        !m.ai.nav.done() || self.can_use(m, cx)
+        !nav_of(m).done() || self.can_use(m, cx)
     }
     fn stop(&mut self, m: &mut Mob, _cx: &mut Cx) {
         self.target = None;
-        m.ai.nav.stop();
+        nav_of(m).stop();
     }
     fn every_tick(&self) -> bool {
         true

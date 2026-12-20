@@ -112,6 +112,7 @@ fn mob_ent(m: &Mob) -> Ent {
     set(Ent::SITTING, m.in_sitting_pose());
     set(Ent::CAT_RELAXED, m.ty == mob::types_gen::id::CAT && (m.data.bool(mob::types_gen::meta::CAT_IS_LYING) || m.data.bool(mob::types_gen::meta::CAT_RELAX_STATE_ONE)));
     set(Ent::SILENT, m.silent);
+    set(Ent::RIDDEN, !m.passengers.is_empty());
     let id = |s: usize| m.equipment[s].id;
     use mob::slot;
     Ent {
@@ -137,6 +138,7 @@ fn mob_ent(m: &Mob) -> Ent {
         team: m.team.clone(),
         hurt_by: m.last_hurt_by_mob.map(|id| (id, m.last_hurt_by_mob_time as u64)),
         hurt_mob: m.last_hurt_mob.map(|id| (id, m.last_hurt_mob_time as u64)),
+        vehicle: m.vehicle,
     }
 }
 
@@ -200,11 +202,12 @@ fn player_ent(p: &Player, now: u64) -> Ent {
         // LivingEntity.baseTick forgets an attacker after 100 ticks.
         hurt_by: p.hurt_by.filter(|&(_, t)| now.saturating_sub(t) <= 100),
         hurt_mob: p.hurt_mob,
+        vehicle: p.vehicle,
     }
 }
 
 impl Sim {
-    fn mob_env(&self) -> Env {
+    pub(super) fn mob_env(&self) -> Env {
         let day_time = self.time.day_time();
         let dim: &'static Dim = match self.dim() {
             crate::world::dim::Dim::Overworld => &Dim::OVERWORLD,
@@ -235,7 +238,7 @@ impl Sim {
         }
     }
 
-    fn mob_scene(&self) -> Scene {
+    pub(super) fn mob_scene(&self) -> Scene {
         let mut ents: Vec<Ent> = Vec::with_capacity(self.players.len() + self.mobs.list.len());
         let now = self.world.game_time();
         ents.extend(self.players.values().map(|p| player_ent(p, now)));
@@ -247,6 +250,12 @@ impl Sim {
 
     /// Put a new mob into the world. Players in range see it at the end of the tick.
     pub(super) fn add_mob(&mut self, mut m: Mob) -> i32 {
+        // A jockey chosen in finalizeSpawn: vanilla adds a new mount before its rider.
+        let mount = match m.jockey.take() {
+            Some(mob::Jockey::Ride(v)) => Some(v),
+            Some(mob::Jockey::RideNew(v)) => Some(self.add_mob(*v)),
+            None => None,
+        };
         if m.id == 0 || self.mobs.list.contains_key(&m.id) {
             m.id = self.alloc_id();
         }
@@ -256,6 +265,13 @@ impl Sim {
         m.team = self.cmd.scores.team_of(&m.uuid.to_string()).map(|t| Arc::from(t.name.as_str()));
         let id = m.id;
         self.mobs.list.insert(id, Box::new(m));
+        if let Some(v) = mount {
+            // `setChickenJockey(true)` then `startRiding(chicken, false, false)`.
+            if let Some(c) = self.mobs.list.get_mut(&v) {
+                mob::kinds::animal::set_chicken_jockey(c, true);
+            }
+            self.start_riding(id, v, false);
+        }
         id
     }
 

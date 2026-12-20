@@ -8,6 +8,7 @@ use super::animal::{
 };
 use super::tame::{self, is_angry};
 use super::{Behavior, Interact, Kind, own_sound};
+use crate::game::mob::goals::nav_of;
 use crate::game::ItemStack;
 use crate::game::mob::blocks::PathType;
 use crate::game::mob::goals::animal::Breed;
@@ -330,7 +331,7 @@ impl Behavior for Wolf {
             if matches!(r, Interact::Pass) && owned {
                 m.sitting = !m.sitting;
                 m.jumping = false;
-                m.ai.nav.stop();
+                nav_of(m).stop();
                 m.target = None;
                 return Interact::Success;
             }
@@ -340,7 +341,7 @@ impl Behavior for Wolf {
             let left = use_item(item, player);
             if m.rng.int(3) == 0 {
                 tame::tame(m, player.uuid);
-                m.ai.nav.stop();
+                nav_of(m).stop();
                 m.target = None;
                 m.sitting = true;
                 tame::taming_event(m, cx, true);
@@ -353,7 +354,7 @@ impl Behavior for Wolf {
     }
     fn ai_step(&self, m: &mut Mob, cx: &mut Cx) {
         let (wet, shaking, _) = wet_state(m);
-        if wet && !shaking && m.ai.nav.done() && m.on_ground {
+        if wet && !shaking && nav_of(m).done() && m.on_ground {
             set_wet_state(m, wet, true, 0.0);
             cx.push(Action::EntityEvent { id: m.id, event: 8 });
         }

@@ -1642,8 +1642,14 @@ fn push_entities(m: &mut Mob, cx: &mut Cx) {
     let bb = m.bb();
     let mut count = 0usize;
     let mut imp = [0.0f64; 3];
+    // Riders and their mounts don't shove each other (`isPassengerOfSameVehicle`).
+    let root = cx.scene.root(m.id, m.vehicle);
+    let stacked = m.vehicle.is_some() || !m.passengers.is_empty();
     for e in cx.scene.near(&bb) {
         if e.id == m.id || !e.pushable() || !e.bb.intersects(&bb) {
+            continue;
+        }
+        if (stacked || e.vehicle.is_some()) && cx.scene.root(e.id, e.vehicle) == root {
             continue;
         }
         count += 1;

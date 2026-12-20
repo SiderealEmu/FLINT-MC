@@ -4,7 +4,7 @@
 //! armour and weapons by local difficulty, and turn into drowned after a minute under water
 //! (husks into zombies) or into frostbites in powder snow.
 //!
-//! Not yet: chicken and camel husk jockeys (mobs do not ride mobs yet), picking up items,
+//! Not yet: camel husk jockeys, picking up items,
 //! MoveThroughVillageGoal (no village points of interest yet), turtle egg trampling,
 //! door breaking, spears and villager infection.
 
@@ -80,6 +80,25 @@ pub fn set_can_break_doors(m: &mut Mob, on: bool) {
 fn zombie_group(m: &mut Mob, group: &mut Group) {
     if !group.started {
         *group = Group { started: true, baby: m.rng.float() < 0.05, flag: true, ..Group::default() };
+    }
+}
+
+/// The chicken jockey part of `Zombie.finalizeSpawn` for a baby: 5% ride the first chicken
+/// nearby that nothing rides, else 5% bring a new chicken along.
+fn chicken_jockey(m: &mut Mob, cx: &mut Cx) {
+    if m.rng.float() < 0.05 {
+        let area = m.bb().inflate(5.0, 3.0, 5.0);
+        let free = |e: &&Ent| e.ty == ty::CHICKEN && e.alive() && !e.has(Ent::RIDDEN) && e.vehicle.is_none();
+        if let Some(c) = cx.scene.touching(&area).find(free) {
+            m.jockey = Some(super::super::Jockey::Ride(c.id));
+        }
+    } else if m.rng.float() < 0.05 {
+        let mut c = Mob::new(ty::CHICKEN, 0, m.pos, SpawnReason::Jockey);
+        (c.yaw, c.head_yaw, c.body_yaw) = (m.yaw, m.yaw, m.yaw);
+        let b = c.b;
+        b.finalize_spawn(&mut c, cx, &mut Group::default());
+        super::animal::set_chicken_jockey(&mut c, true);
+        m.jockey = Some(super::super::Jockey::RideNew(Box::new(c)));
     }
 }
 
@@ -246,6 +265,9 @@ impl Behavior for Zombie {
         zombie_group(m, group);
         if group.baby {
             set_baby(m, true);
+            if group.flag {
+                chicken_jockey(m, cx);
+            }
         }
         let doors = m.rng.float() < special * 0.1;
         set_can_break_doors(m, doors);

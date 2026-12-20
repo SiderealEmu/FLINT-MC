@@ -4,7 +4,7 @@ use super::super::goal::{Goal, adjusted, flag, reduced};
 use super::super::nav::look_at;
 use super::super::scene::Ent;
 use super::super::{Cx, Mob, fluid, view};
-use super::{Targeting, manhattan_find, nav, pos};
+use super::{Targeting, manhattan_find, nav, nav_of, pos};
 use crate::goal_any;
 
 /// `FloatGoal`: jump to stay at the surface of water (and lava).
@@ -111,7 +111,7 @@ impl Goal for Panic {
         }
     }
     fn can_continue(&mut self, m: &mut Mob, _cx: &mut Cx) -> bool {
-        !m.ai.nav.done()
+        !nav_of(m).done()
     }
     fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
         let (t, s) = (self.target, self.speed);
@@ -261,14 +261,14 @@ impl Goal for RandomStroll {
         true
     }
     fn can_continue(&mut self, m: &mut Mob, _cx: &mut Cx) -> bool {
-        !m.ai.nav.done() && !m.has_controlling_passenger()
+        !nav_of(m).done() && !m.has_controlling_passenger()
     }
     fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
         let (w, s) = (self.wanted, self.speed);
         nav(m, |n, m| n.move_to(m, cx, w, s));
     }
     fn stop(&mut self, m: &mut Mob, _cx: &mut Cx) {
-        m.ai.nav.stop();
+        nav_of(m).stop();
     }
     goal_any!();
 }
@@ -469,7 +469,7 @@ impl Goal for FollowMob {
     fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
         let Some(e) = self.following.and_then(|id| cx.scene.get(id)) else { return false };
         let s = self.stop_distance as f64;
-        !m.ai.nav.done() && m.dist_sqr(e.pos) > s * s
+        !nav_of(m).done() && m.dist_sqr(e.pos) > s * s
     }
     fn start(&mut self, m: &mut Mob, _cx: &mut Cx) {
         use super::super::blocks::PathType;
@@ -480,7 +480,7 @@ impl Goal for FollowMob {
     fn stop(&mut self, m: &mut Mob, _cx: &mut Cx) {
         use super::super::blocks::PathType;
         self.following = None;
-        m.ai.nav.stop();
+        nav_of(m).stop();
         m.ai.set_malus(PathType::Water, self.old_water_cost);
     }
     fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
@@ -501,7 +501,7 @@ impl Goal for FollowMob {
             let (p, sp) = (e.pos, self.speed);
             nav(m, |n, m| n.move_to_entity(m, cx, p, sp));
         } else {
-            m.ai.nav.stop();
+            nav_of(m).stop();
             // Vanilla compares with the stop distance itself, not its square: too close,
             // so step back. (Its other case, standing exactly where the other mob looks,
             // never happens.)
