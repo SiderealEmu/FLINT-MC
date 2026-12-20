@@ -33,6 +33,41 @@ fn put_text(b: &mut Vec<u8>, t: &Text) {
     t.write_java(b);
 }
 
+/// `ClientboundUpdateAdvancementsPacket.PositionedAdvancement`: the advancement (id,
+/// parent, display, requirements, telemetry) and its place in the tab.
+fn put_advancement(b: &mut Vec<u8>, tree: &crate::game::advancement::Tree, i: usize) {
+    let a = &tree.list[i];
+    b.str(&a.id);
+    b.bool(a.parent.is_some());
+    if let Some(p) = a.parent {
+        b.str(&tree.list[p].id);
+    }
+    b.bool(a.display.is_some());
+    if let Some(d) = &a.display {
+        put_text(b, &d.title);
+        put_text(b, &d.description);
+        // `ItemStackTemplate`: item, count, then the component patch (the stack's network
+        // form has the count first).
+        d.icon.write_java_template(b);
+        b.var(d.frame as i32);
+        let flags = d.background.is_some() as i32 | (d.show_toast as i32) << 1 | (d.hidden as i32) << 2;
+        b.i32_be(flags);
+        if let Some(bg) = &d.background {
+            b.str(bg);
+        }
+    }
+    b.var(a.requirements.len() as i32);
+    for r in &a.requirements {
+        b.var(r.len() as i32);
+        for n in r {
+            b.str(n);
+        }
+    }
+    b.bool(a.telemetry);
+    b.f32_be(a.x);
+    b.f32_be(a.y);
+}
+
 impl Play {
     pub(super) fn system_chat(&mut self, text: &Text, overlay: bool) {
         self.c.send(cb::SYSTEM_CHAT, |b| {
@@ -156,6 +191,38 @@ impl Play {
             }),
             CmdEvent::TickingStep(n) => self.c.send(cb::TICKING_STEP, |b| b.var(*n)),
             CmdEvent::Camera(id) => self.c.send(cb::SET_CAMERA, |b| b.var(*id)),
+            CmdEvent::Advancements { reset, tree, added, removed, progress, show } => {
+                self.c.send(cb::UPDATE_ADVANCEMENTS, |b| {
+                    b.bool(*reset);
+                    b.var(added.len() as i32);
+                    for &i in added {
+                        put_advancement(b, tree, i);
+                    }
+                    b.var(removed.len() as i32);
+                    for id in removed {
+                        b.str(id);
+                    }
+                    b.var(progress.len() as i32);
+                    for (id, crits) in progress {
+                        b.str(id);
+                        b.var(crits.len() as i32);
+                        for (name, when) in crits {
+                            b.str(name);
+                            b.bool(when.is_some());
+                            if let Some(ms) = when {
+                                b.i64_be(*ms);
+                            }
+                        }
+                    }
+                    b.bool(*show);
+                });
+            }
+            CmdEvent::AdvancementTab(tab) => self.c.send(cb::SELECT_ADVANCEMENTS_TAB, |b| {
+                b.bool(tab.is_some());
+                if let Some(t) = tab {
+                    b.str(t);
+                }
+            }),
             CmdEvent::ChunkBiomes(list) => {
                 // Vanilla `resendBiomesForChunks`: the chunks this player has.
                 let mine: Vec<&(crate::world::ChunkPos, Vec<u8>)> = list.iter().filter(|(p, _)| self.loaded.contains(p)).collect();

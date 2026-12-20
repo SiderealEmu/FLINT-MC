@@ -60,6 +60,10 @@ pub(in crate::game::sim) struct Functions {
     events_dirty: bool,
     /// The last few instantiations of each macro function (vanilla keeps 8).
     macros: HashMap<String, VecDeque<(Vec<String>, Body)>>,
+    /// Advancement files from the enabled packs (id -> JSON bytes), and a counter bumped by
+    /// every reload so the advancements know to rebuild.
+    pub adv_files: BTreeMap<String, Vec<u8>>,
+    pub generation: u64,
 }
 
 impl Functions {
@@ -76,6 +80,8 @@ impl Functions {
             seq: 0,
             events_dirty: false,
             macros: HashMap::new(),
+            adv_files: BTreeMap::new(),
+            generation: 0,
         };
         f.load_events();
         f.reload(None);
@@ -100,6 +106,7 @@ impl Functions {
         // Later packs override earlier ones; tags merge unless they say `replace`.
         let mut sources: BTreeMap<String, String> = BTreeMap::new();
         let mut tag_files: BTreeMap<String, Vec<serde_json::Value>> = BTreeMap::new();
+        self.adv_files.clear();
         for id in &self.selected {
             let Some(pack) = self.packs.iter().find(|p| &p.id == id) else { continue };
             for (path, bytes) in pack.data_files() {
@@ -111,6 +118,8 @@ impl Functions {
                     } else {
                         log::error!("Invalid function name {fid} in data pack {id}");
                     }
+                } else if let Some(name) = rest.strip_prefix("advancement/").and_then(|r| r.strip_suffix(".json")) {
+                    self.adv_files.insert(format!("{ns}:{name}"), bytes);
                 } else if let Some(name) = rest.strip_prefix("tags/function/").and_then(|r| r.strip_suffix(".json")) {
                     match serde_json::from_slice(&bytes) {
                         Ok(v) => tag_files.entry(format!("{ns}:{name}")).or_default().push(v),
@@ -133,6 +142,7 @@ impl Functions {
         self.tags = resolve_tags(&tag_files, &self.fns);
         self.macros.clear();
         self.post_reload = true;
+        self.generation += 1;
         if !self.fns.is_empty() {
             log::info!("Loaded {} functions and {} function tags from {} data packs", self.fns.len(), self.tags.len(), self.selected.len());
         }
@@ -659,11 +669,17 @@ impl Sim {
 
     /// Run a function as the game loop does, in a chain of its own.
     fn run_function_id(&mut self, id: &str) {
+        let src = self.loop_source();
+        self.run_function_as(id, &src);
+    }
+
+    /// Run a function in a chain of its own with the given source (`ServerFunctionManager.
+    /// execute`).
+    pub(in crate::game::sim) fn run_function_as(&mut self, id: &str, src: &Source) {
         let Some(f) = self.cmd.fns.fns.get(id).cloned() else { return };
         let Ok(body) = self.instantiate(&f, None) else { return };
-        let src = self.loop_source();
         self.begin_chain();
-        self.call_function(&body, &src);
+        self.call_function(&body, src);
         self.cmd.ret = None;
     }
 

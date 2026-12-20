@@ -5,7 +5,7 @@
 # The server runs in offline mode on a flat world, with ops.json naming CmdOp at level 4:
 #   python3 tools/command_bot.py ops > <server folder>/ops.json
 #   python3 tools/command_bot.py host port outdir
-import sys, os, json, zlib, struct, hashlib, uuid, time
+import sys, os, re, json, zlib, struct, hashlib, uuid, time
 sys.path.insert(0, os.path.dirname(__file__))
 import javabot
 from javabot import vi, rvi, st, expect
@@ -112,6 +112,13 @@ PACK = {
     'data/flinttest/function/cond.mcfunction': 'return 1\n',
     'data/flinttest/function/retrun.mcfunction': 'return run scoreboard players get #loaded fn\n',
     'data/flinttest/function/sched.mcfunction': 'scoreboard players set #sched fn 7\n',
+    'data/flinttest/function/reward.mcfunction': 'scoreboard players set #reward fn 1\n',
+    'data/flinttest/advancement/custom.json': json.dumps({
+        'display': {'icon': {'id': 'minecraft:stone'}, 'title': 'Flint Test', 'description': 'Two steps',
+                    'frame': 'goal', 'background': 'minecraft:gui/advancements/backgrounds/stone'},
+        'criteria': {'a': {'trigger': 'minecraft:impossible'}, 'b': {'trigger': 'minecraft:impossible'}},
+        'requirements': [['a'], ['b']],
+        'rewards': {'experience': 7, 'function': 'flinttest:reward'}}),
 }
 ZPACK = {
     'pack.mcmeta': json.dumps({'pack': {'description': 'zipped', 'min_format': 129, 'max_format': 129}}),
@@ -467,7 +474,8 @@ def main():
     r = list(op.run('loot give CmdOp kill CmdOp'))
     expect(any('commands.drop.no_loot_table.entity' in x for x in r), f'players have no loot table ({r})')
     r = list(op.run('loot give CmdOp fish minecraft:gameplay/fishing ~ ~ ~'))
-    expect(any(x.startswith('Dropped 1 ') for x in r), f'/loot fish ({r})')
+    # Fishing junk can be 10 ink sacs.
+    expect(any(re.match(r'Dropped (1|10) \[', x) for x in r), f'/loot fish ({r})')
     op.run('kill @e[type=item]')
 
     # /recipe
@@ -589,6 +597,33 @@ def main():
     expect(f'60 biome entry/entries set between 0, {y - 2}, 0 and 5, {y}, 5' in r, f'/fillbiome replace ({r})')
     r = list(op.run('fillbiome 0 -64 0 100 319 100 minecraft:desert'))
     expect(any('Too many blocks in the specified volume (maximum 32768, but specified 3917184)' in x for x in r), f'/fillbiome volume limit ({r})')
+
+    # /advancement
+    r = list(op.run('advancement grant CmdOp only minecraft:story/mine_stone get_stone'))
+    adv = op.got(134)
+    expect("Granted criterion 'get_stone' of advancement [Stone Age] to CmdOp" in r and 'CmdOp has made the advancement [Stone Age]' in r and adv,
+           f'/advancement grant a criterion announces it and sends progress ({r}, {len(adv)})')
+    r = list(op.run('execute if entity @s[advancements={minecraft:story/mine_stone=true}]'))
+    expect('Test passed. Count: 1' in r, f'advancements= selector sees the grant ({r})')
+    r = list(op.run('advancement grant CmdOp only minecraft:story/mine_stone'))
+    expect(any("Couldn't grant advancement [Stone Age] to CmdOp as they already have it" in x for x in r), f'/advancement grant twice fails ({r})')
+    r = list(op.run('advancement grant CmdOp only minecraft:story/root nope'))
+    expect(any("does not contain the criterion 'nope'" in x for x in r), f'/advancement with an unknown criterion ({r})')
+    r = list(op.run('advancement grant CmdOp until minecraft:story/iron_tools'))
+    expect('Granted 5 advancements to CmdOp' in r and "CmdOp has made the advancement [Isn't It Iron Pick?]" in r, f'/advancement grant until grants the parents ({r})')
+    op.run('experience set CmdOp 0 levels'); op.run('experience set CmdOp 0 points')
+    r = list(op.run('advancement grant CmdOp only flinttest:custom a'))
+    r2 = list(op.run('execute if entity @s[advancements={flinttest:custom=false}]'))
+    expect("Granted criterion 'a' of advancement [Flint Test] to CmdOp" in r and 'Test passed. Count: 1' in r2, f'a data pack advancement needs every requirement ({r}, {r2})')
+    r = list(op.run('advancement grant CmdOp only flinttest:custom b'))
+    r2 = list(op.run('scoreboard players get #reward fn'))
+    r3 = list(op.run('experience query CmdOp levels'))
+    expect('CmdOp has reached the goal [Flint Test]' in r and '#reward has 1 [fn]' in r2 and 'CmdOp has 1 experience levels' in r3,
+           f'finishing an advancement gives its rewards ({r}, {r2}, {r3})')
+    r = list(op.run('advancement revoke CmdOp everything'))
+    expect(any(x.startswith('Revoked ') and x.endswith(' advancements from CmdOp') for x in r), f'/advancement revoke everything ({r})')
+    r = list(op.run('execute if entity @s[advancements={minecraft:story/mine_stone=false}]'))
+    expect('Test passed. Count: 1' in r, f'revoke everything cleared the progress ({r})')
 
     r = op.run(f'tp CmdOp 8 {y + 1} 8', 0.8)
     expect(any('Teleported CmdOp' in x for x in r) and op.pos and abs(op.pos[0] - 8.5) < 0.01, f'/tp moves the player ({r}, {op.pos})')

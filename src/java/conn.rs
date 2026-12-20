@@ -1006,6 +1006,13 @@ impl Play {
                 }
                 self.sneaking = sneaking;
             }
+            sb::SEEN_ADVANCEMENTS => {
+                // 0 = opened a tab (its id follows), 1 = closed the screen.
+                if r.var()? == 0 {
+                    let tab = r.str(32767)?.to_string();
+                    self.game.send(ToGame::SeenAdvancements { id: me, tab });
+                }
+            }
             sb::CLIENT_COMMAND => {
                 if r.var()? == 0 {
                     self.game.send(ToGame::Respawn { id: me });

@@ -2,6 +2,7 @@
 //! into its edition's packets.
 
 use crate::nbt::Tag;
+use std::sync::Arc;
 use crate::text::Text;
 use uuid::Uuid;
 
@@ -41,6 +42,18 @@ pub enum CmdEvent {
     ChunkBiomes(Vec<(crate::world::ChunkPos, Vec<u8>)>),
     /// Look through this entity (the player's own id: their own eyes again).
     Camera(i32),
+    /// Advancements to add (tree indices) or remove, progress of visible ones (criterion ->
+    /// time obtained in ms), and whether the client shows toasts (`update_advancements`).
+    Advancements {
+        reset: bool,
+        tree: Arc<crate::game::advancement::Tree>,
+        added: Vec<usize>,
+        removed: Vec<String>,
+        progress: Vec<(String, Vec<(String, Option<i64>)>)>,
+        show: bool,
+    },
+    /// Open this tab of the advancement screen (`select_advancements_tab`).
+    AdvancementTab(Option<String>),
     /// A spectator follows their camera: the server moved them here (no teleport).
     ViewPos(super::Pos),
     /// The server's tick rate and whether the game is frozen (`/tick`).

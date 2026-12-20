@@ -387,7 +387,7 @@ impl Conn {
             }
             CmdEvent::Difficulty(d) => self.send(SET_DIFFICULTY, |b| b.uvar(*d as u32)),
             CmdEvent::NoRespawnBlock => self.message_event(&Text::key("block.minecraft.spawn.not_valid"), false),
-            CmdEvent::TickingState { .. } | CmdEvent::TickingStep(_) | CmdEvent::Camera(_) => {}
+            CmdEvent::TickingState { .. } | CmdEvent::TickingStep(_) | CmdEvent::Camera(_) | CmdEvent::Advancements { .. } | CmdEvent::AdvancementTab(_) => {}
             // Bedrock has no biome-only packet: the chunk is sent again.
             CmdEvent::ChunkBiomes(list) => {
                 let mine: Vec<crate::world::ChunkPos> = list.iter().map(|(p, _)| *p).filter(|p| self.loaded.contains(p)).collect();
