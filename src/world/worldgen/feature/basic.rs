@@ -194,7 +194,7 @@ fn carpet_has_faces(s: u16) -> bool {
 }
 
 /// `MossyCarpetBlock.createTopperWithSideChance`.
-fn carpet_topper(l: &Region, p: P, mut chance: impl FnMut() -> bool) -> u16 {
+pub fn carpet_topper(l: &Region, p: P, mut chance: impl FnMut() -> bool) -> u16 {
     let carpet = pale_carpet();
     let up = p.above();
     let prev = l.get(up);

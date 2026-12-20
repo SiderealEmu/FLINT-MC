@@ -280,7 +280,7 @@ impl Multiface {
     }
 
     /// `getSpreadFromFaceTowardDirection`.
-    fn spread_target(&self, l: &Region, s: u16, p: P, from: Dir, toward: Dir) -> Option<(P, Dir)> {
+    pub fn spread_target(&self, l: &Region, s: u16, p: P, from: Dir, toward: Dir) -> Option<(P, Dir)> {
         if toward.axis() == from.axis() {
             return None;
         }

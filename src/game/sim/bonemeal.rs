@@ -128,8 +128,11 @@ impl Sim {
     }
 
     /// `isValidBonemealTarget`.
-    fn bonemeal_valid(&self, state: u16, p: P) -> bool {
+    fn bonemeal_valid(&mut self, state: u16, p: P) -> bool {
         if let Some(v) = self.growth_bonemeal_valid(state, p) {
+            return v;
+        }
+        if let Some(v) = self.flora_bonemeal_valid(state, p) {
             return v;
         }
         let up = rel(p, UP);
@@ -190,6 +193,9 @@ impl Sim {
     fn perform_bonemeal(&mut self, state: u16, p: P) {
         if super::growth::handles(state) {
             return self.growth_perform_bonemeal(state, p);
+        }
+        if super::flora::handles(state) {
+            return self.flora_perform_bonemeal(state, p);
         }
         match plant(state) {
             Plant::Crop(k) => {

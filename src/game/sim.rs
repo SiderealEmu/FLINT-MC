@@ -20,6 +20,7 @@ use std::time::Duration;
 
 mod beacon;
 mod bonemeal;
+mod flora;
 mod growth;
 mod buckets;
 mod campfire;

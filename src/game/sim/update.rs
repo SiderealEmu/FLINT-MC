@@ -519,6 +519,9 @@ impl Sim {
         if let Some(s) = self.plant_update_shape(state, p, dir, nstate) {
             return s;
         }
+        if let Some(s) = self.flora_update_shape(state, p, dir, nstate) {
+            return s;
+        }
         // Fluids inside the block flow again (waterlogged blocks, liquids).
         let (fk, _, _) = behavior::fluid(state);
         if fk != 0 {

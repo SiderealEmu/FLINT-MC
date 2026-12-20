@@ -217,19 +217,138 @@ fn trees_carry_bee_nests_with_bees() {
 }
 
 
-/// How long one feature placement in the live world takes (region copy, feature, write back).
+
 #[test]
-#[ignore]
-fn feature_growth_cost() {
-    let mut s = sim("growth-cost");
-    let t = std::time::Instant::now();
-    for _ in 0..100 {
-        s.in_region([0, -60, 0], |_, _| false);
+fn pitcher_crops_grow_two_blocks_tall() {
+    fastrand::seed(41);
+    let mut s = sim("pitcher");
+    s.command_setblock([0, -61, 0], "farmland[moisture=7]");
+    s.command_setblock([0, -60, 0], "pitcher_crop");
+    s.run(2);
+    assert_eq!(s.nm([0, -60, 0]), "pitcher_crop", "a young pitcher has no upper half and stays");
+    for age in 1..=4 {
+        assert!(s.grow_crop([0, -60, 0]));
+        assert_eq!(s.prop([0, -60, 0], "age"), age.to_string());
     }
-    eprintln!("region copy: {:.2} ms", t.elapsed().as_secs_f64() * 10.0);
-    let t = std::time::Instant::now();
-    for i in 0..100 {
-        s.grow_crop([(i % 10) * 2, -61, (i / 10) * 2]);
+    assert_eq!(s.nm([0, -59, 0]), "pitcher_crop");
+    assert_eq!(s.prop([0, -59, 0], "half"), "upper");
+    assert!(!s.grow_crop([0, -59, 0]), "a grown pitcher takes no bone meal");
+    // Random ticks grow it too.
+    s.command_setblock([3, -61, 0], "farmland[moisture=7]");
+    s.command_setblock([3, -60, 0], "pitcher_crop");
+    s.tick_at_random([3, -60, 0], 2000);
+    assert_eq!(s.prop([3, -60, 0], "age"), "4");
+}
+
+#[test]
+fn dripleaf_grows_from_bone_meal_and_needs_its_stem() {
+    fastrand::seed(42);
+    let mut s = sim("dripleaf");
+    s.command_setblock([0, -61, 0], "clay");
+    s.command_setblock([0, -60, 0], "small_dripleaf[half=lower,facing=east]");
+    s.command_setblock([0, -59, 0], "small_dripleaf[half=upper,facing=east]");
+    assert!(s.grow_crop([0, -59, 0]));
+    let top = (-60..-54).rev().find(|&y| s.nm([0, y, 0]) == "big_dripleaf").expect("a big dripleaf");
+    assert!(top >= -59, "at least one stem");
+    for y in -60..top {
+        assert_eq!(s.nm([0, y, 0]), "big_dripleaf_stem");
+        assert_eq!(s.prop([0, y, 0], "facing"), "east");
     }
-    eprintln!("grass bone meal: {:.2} ms", t.elapsed().as_secs_f64() * 10.0);
+    // Bone meal on a big dripleaf grows it a block.
+    s.command_setblock([4, -61, 0], "clay");
+    s.command_setblock([4, -60, 0], "big_dripleaf");
+    assert!(s.grow_crop([4, -60, 0]));
+    assert_eq!(s.nm([4, -60, 0]), "big_dripleaf_stem");
+    assert_eq!(s.nm([4, -59, 0]), "big_dripleaf");
+    assert!(s.grow_crop([4, -60, 0]), "and on its stem");
+    assert_eq!(s.nm([4, -58, 0]), "big_dripleaf");
+    // Without the clay the stems break a tick later and the leaf goes with them.
+    s.command_setblock([4, -61, 0], "air");
+    s.run(3);
+    for y in -60..=-58 {
+        assert_eq!(s.nm([4, y, 0]), "air", "y {y}");
+    }
+}
+
+#[test]
+fn lichen_carpet_and_shelf_mushrooms_take_bone_meal() {
+    fastrand::seed(43);
+    let mut s = sim("lichen");
+    for y in -60..=-57 {
+        for z in -2..=2 {
+            s.command_setblock([1, y, z], "stone");
+        }
+    }
+    s.command_setblock([0, -59, 0], "glow_lichen[east=true]");
+    assert!(s.grow_crop([0, -59, 0]));
+    let n = s.count_near([0, -59, 0], 1, (-1, 1), |n| n == "glow_lichen");
+    assert!(n >= 2, "{n} lichen");
+
+    // A carpet against a wall grows a top that hangs on the same wall.
+    s.command_setblock([5, -60, 5], "stone");
+    s.command_setblock([5, -59, 5], "stone");
+    s.command_setblock([4, -60, 5], "pale_moss_carpet[east=low]");
+    assert!(s.grow_crop([4, -60, 5]));
+    assert_eq!(s.nm([4, -59, 5]), "pale_moss_carpet");
+    assert_eq!(s.prop([4, -59, 5], "bottom"), "false");
+    assert_eq!(s.prop([4, -59, 5], "east"), "low");
+
+    s.command_setblock([8, -60, 0], "oak_log");
+    s.command_setblock([8, -60, 1], "shelf_mushroom[facing=south]");
+    assert!(s.grow_crop([8, -60, 1]));
+    assert_eq!(s.prop([8, -60, 1], "age"), "1");
+    assert!(!s.grow_crop([8, -60, 1]));
+}
+
+#[test]
+fn eyeblossoms_open_at_night_and_tell_their_neighbours() {
+    fastrand::seed(44);
+    let mut s = sim("eyeblossom");
+    s.set_clock(0, 6000);
+    s.command_setblock([0, -60, 0], "closed_eyeblossom");
+    s.command_setblock([2, -60, 0], "closed_eyeblossom");
+    s.command_setblock([0, -60, 3], "potted_closed_eyeblossom");
+    s.tick_at_random([0, -60, 0], 1);
+    assert_eq!(s.nm([0, -60, 0]), "closed_eyeblossom", "closed by day");
+    s.set_clock(0, 18000);
+    s.tick_at_random([0, -60, 0], 1);
+    assert_eq!(s.nm([0, -60, 0]), "open_eyeblossom");
+    assert_eq!(s.nm([2, -60, 0]), "closed_eyeblossom");
+    s.run(25);
+    assert_eq!(s.nm([2, -60, 0]), "open_eyeblossom", "the neighbour follows a few ticks later");
+    s.tick_at_random([0, -60, 3], 1);
+    assert_eq!(s.nm([0, -60, 3]), "potted_open_eyeblossom");
+}
+
+#[test]
+fn chorus_flowers_grow_plants_that_need_support() {
+    fastrand::seed(45);
+    let mut s = sim("chorus");
+    s.command_setblock([0, -61, 0], "end_stone");
+    s.command_setblock([0, -60, 0], "chorus_flower");
+    for _ in 0..300 {
+        let mut flowers = Vec::new();
+        for x in -6..=6 {
+            for y in 0..14 {
+                for z in -6..=6 {
+                    if s.nm([x, -60 + y, z]) == "chorus_flower" {
+                        flowers.push([x, -60 + y, z]);
+                    }
+                }
+            }
+        }
+        for p in flowers {
+            let st = s.bs(p);
+            s.random_tick(st, p);
+        }
+        s.send_block_changes();
+    }
+    assert_eq!(s.nm([0, -60, 0]), "chorus_plant");
+    assert_eq!(s.prop([0, -60, 0], "down"), "true");
+    let plants = s.count_near([0, -60, 0], 6, (0, 13), |n| n == "chorus_plant");
+    assert!(plants >= 3, "{plants} plants");
+    // Without the end stone the plant breaks, piece by piece.
+    s.command_setblock([0, -61, 0], "air");
+    s.run(40);
+    assert_eq!(s.count_near([0, -60, 0], 6, (0, 13), |n| n == "chorus_plant"), 0);
 }

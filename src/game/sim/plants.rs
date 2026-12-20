@@ -50,6 +50,11 @@ pub(super) enum Plant {
     Sapling,
     Propagule,
     Mushroom,
+    /// The rarer plants of `flora.rs`.
+    PitcherCrop,
+    Eyeblossom,
+    PottedEyeblossom,
+    ChorusFlower,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -166,6 +171,10 @@ fn names() -> &'static Names {
                     "SaplingBlock" => Plant::Sapling,
                     "MangrovePropaguleBlock" => Plant::Propagule,
                     "MushroomBlock" => Plant::Mushroom,
+                    "PitcherCropBlock" => Plant::PitcherCrop,
+                    "EyeblossomBlock" => Plant::Eyeblossom,
+                    "FlowerPotBlock" if name.contains("eyeblossom") => Plant::PottedEyeblossom,
+                    "ChorusFlowerBlock" => Plant::ChorusFlower,
                     _ => Plant::None,
                 }
             })
@@ -374,6 +383,12 @@ impl Sim {
             Plant::Sapling => self.sapling_random_tick(state, p),
             Plant::Propagule => self.propagule_random_tick(state, p),
             Plant::Mushroom => self.mushroom_random_tick(state, p),
+            Plant::PitcherCrop => self.pitcher_random_tick(state, p),
+            Plant::Eyeblossom => {
+                self.eyeblossom_change(state, p, true);
+            }
+            Plant::PottedEyeblossom => self.potted_eyeblossom_random_tick(state, p),
+            Plant::ChorusFlower => self.chorus_random_tick(state, p),
             _ => {
                 if kind::of(state) == Kind::RedstoneOre && kind::get_bool(state, "lit") {
                     self.set_and_update(p, kind::set_bool(state, "lit", false));
@@ -435,7 +450,7 @@ impl Sim {
 
     /// `CropBlock.getGrowthSpeed`: farmland around (wet counts three times), halved when the
     /// same crop grows in rows on both axes or on a diagonal.
-    fn growth_speed(&self, state: u16, p: P) -> f32 {
+    pub(super) fn growth_speed(&self, state: u16, p: P) -> f32 {
         let block = kind::block(state);
         let mut speed = 1.0f32;
         for dx in -1..=1 {
@@ -1236,7 +1251,7 @@ impl Sim {
                     self.set_and_update(p, s);
                 }
             }
-            _ => return false,
+            _ => return self.flora_tick(state, p),
         }
         true
     }
