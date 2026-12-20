@@ -212,6 +212,12 @@ pub fn bucket_pickup(block: u16) -> bool {
     block_facts(block).is_some_and(|b| b.class & 2 != 0)
 }
 
+/// `BlockBehaviour.Properties.ignitedByLava`: lava nearby can set it on fire.
+#[inline]
+pub fn ignited_by_lava(block: u16) -> bool {
+    block_facts(block).is_some_and(|b| b.class & 16 != 0)
+}
+
 /// Vanilla `hasDynamicShape` (shape depends on more than the state).
 #[inline]
 pub fn dynamic_shape(block: u16) -> bool {

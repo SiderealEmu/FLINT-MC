@@ -459,7 +459,7 @@ impl Sim {
     }
 
     /// A container's items, live or saved.
-    fn items_at(&self, p: P) -> Vec<item::ItemStack> {
+    pub(super) fn items_at(&self, p: P) -> Vec<item::ItemStack> {
         if let Some(c) = self.containers.get(&p) {
             return c.items.clone();
         }

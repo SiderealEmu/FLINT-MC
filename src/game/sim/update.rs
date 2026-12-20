@@ -523,6 +523,9 @@ impl Sim {
         if let Some(s) = self.flora_update_shape(state, p, dir, nstate) {
             return s;
         }
+        if let Some(s) = self.fire_update_shape(state, p, dir, nstate) {
+            return s;
+        }
         // Fluids inside the block flow again (waterlogged blocks, liquids).
         let (fk, _, _) = behavior::fluid(state);
         if fk != 0 {
@@ -546,7 +549,8 @@ impl Sim {
     /// Vanilla `onPlace` (also for state changes of the same block).
     fn on_place(&mut self, state: u16, p: P, old: u16, moved: bool) {
         match kind::of(state) {
-            Kind::Air | Kind::Other => {}
+            Kind::Air => {}
+            Kind::Other => self.fire_on_place(state, p, old),
             Kind::Liquid => self.liquid_on_place(state, p, old),
             k => self.redstone_on_place(k, state, p, old, moved),
         }
@@ -565,7 +569,9 @@ impl Sim {
         match kind::of(state) {
             Kind::Air => {}
             Kind::Other => {
-                self.plant_tick(state, p);
+                if !self.fire_tick(state, p) {
+                    self.plant_tick(state, p);
+                }
             }
             Kind::Liquid => self.liquid_block_tick(state, p),
             Kind::BubbleColumn => self.bubble_column_tick(state, p),
