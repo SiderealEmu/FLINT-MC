@@ -70,6 +70,8 @@ def mine(ty):
     return [e[1] for e in a.events if e[0] == 'add_entity' and e[2] == ty and near(e[1])]
 
 def spawn(egg, dx, dz):
+    # Block clicks only reach about 5 blocks, and interact() may have left the bot anywhere.
+    a.move(x + dx + 0.5, y, z + dz - 2.5); a.pump(0.1)
     a.creative(36, egg, 1); a.pump(0.2)
     before = sum(1 for e in a.events if e[0] == 'add_entity')
     a.use_on(x + dx, y - 1, z + dz, 1); a.pump(0.6)
