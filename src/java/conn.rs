@@ -366,8 +366,10 @@ mod ser {
     pub const FLOAT: i32 = 3;
     pub const ITEM_STACK: i32 = 7;
     pub const BOOLEAN: i32 = 8;
+    pub const OPTIONAL_BLOCK_POS: i32 = 11;
     pub const BLOCK_STATE: i32 = 14;
     pub const PARTICLES: i32 = 17;
+    pub const POSE: i32 = 20;
 }
 
 struct Play {
@@ -1101,6 +1103,7 @@ impl Play {
             sb::PLAYER_COMMAND => {
                 let _id = r.var()?;
                 match r.var()? {
+                    0 => self.game.send(ToGame::LeaveBed { id: me }),
                     1 => self.game.send(ToGame::Sprint { id: me, on: true }),
                     2 => self.game.send(ToGame::Sprint { id: me, on: false }),
                     _ => {}
@@ -1719,6 +1722,32 @@ impl Play {
                     b.text_nbt(message);
                 });
             }
+            Event::Sleeping { id, bed } => {
+                if *id == self.id || self.entities.contains_key(id) {
+                    if bed.is_none() {
+                        self.c.send(cb::ANIMATE, |b| {
+                            b.var(*id);
+                            b.u8(0); // wake up
+                        });
+                    }
+                    // Pose (SLEEPING 2, STANDING 0) and the living entity's sleeping position.
+                    self.c.send(cb::SET_ENTITY_DATA, |b| {
+                        b.var(*id);
+                        b.u8(6);
+                        b.var(ser::POSE);
+                        b.var(if bed.is_some() { 2 } else { 0 });
+                        b.u8(14);
+                        b.var(ser::OPTIONAL_BLOCK_POS);
+                        b.bool(bed.is_some());
+                        if let Some([x, y, z]) = *bed {
+                            b.block_pos(x, y, z);
+                        }
+                        b.u8(0xff);
+                    });
+                }
+            }
+            // Java clients only know the world spawn.
+            Event::SpawnPoint { .. } => {}
             Event::PortalTravel => {
                 // Vanilla `TeleportTransition.playPortalSound`: level event 1032, which the
                 // client plays where the player is.

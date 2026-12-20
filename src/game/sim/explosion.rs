@@ -69,6 +69,17 @@ impl BlockView for Cache<'_> {
     }
 }
 
+/// What sets an explosion apart from a plain one (`explode_ext`).
+#[derive(Clone, Copy, Debug, Default)]
+pub(in crate::game) struct Special {
+    /// The damage type instead of (player) explosion.
+    pub damage: Option<DamageKind>,
+    /// A block that resists like water (a respawn anchor's spot when water is next to it).
+    pub water_at: Option<P>,
+    /// The damage calculator, particles and sound (wind charges').
+    pub blast: Blast,
+}
+
 /// An entity the blast can reach.
 enum Target {
     Player(i32),
@@ -100,12 +111,22 @@ impl Sim {
     /// `Level.explode`: an explosion of `power` at `center`. `source` is the exploding entity
     /// (kept out of the blast), `by` the one who caused it (the damage is theirs).
     pub(in crate::game) fn explode(&mut self, center: [f64; 3], power: f32, fire: bool, interaction: Interaction, source: Option<i32>, by: Option<i32>) {
-        self.explode_as(center, power, fire, interaction, source, by, Blast::Normal);
+        self.explode_ext(center, power, fire, interaction, source, by, Special::default());
     }
 
-    /// `Level.explode` with a damage calculator, particles and sound other than the default.
+    /// `Level.explode` with a damage calculator, particles and sound other than the default
+    /// (wind charges).
     #[allow(clippy::too_many_arguments)]
     pub(in crate::game) fn explode_as(&mut self, center: [f64; 3], power: f32, fire: bool, interaction: Interaction, source: Option<i32>, by: Option<i32>, blast: Blast) {
+        self.explode_ext(center, power, fire, interaction, source, by, Special { blast, ..Special::default() });
+    }
+
+    /// `Level.explode` with a damage source of its own (beds and respawn anchors: "bad
+    /// respawn point") and, for a respawn anchor next to water, water's blast resistance at
+    /// one block (the anchor's `ExplosionDamageCalculator`), or a blast of another kind.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::game) fn explode_ext(&mut self, center: [f64; 3], power: f32, fire: bool, interaction: Interaction, source: Option<i32>, by: Option<i32>, special: Special) {
+        let blast = special.blast;
         let decay = |rule: &str| if self.rules.bool(rule) { Mode::DestroyWithDecay } else { Mode::Destroy };
         let mode = match interaction {
             Interaction::None => Mode::Keep,
@@ -117,8 +138,8 @@ impl Sim {
         };
         let world = self.world.clone();
         let cache = Cache { view: view::Region::new(&world), seen: Default::default() };
-        let blocks = exploded_positions(&cache, center, power, blast.immune_tag());
-        self.explosion_hurt_entities(&cache, center, power, mode, source, by, blast);
+        let blocks = exploded_positions(&cache, center, power, special.water_at, blast.immune_tag());
+        self.explosion_hurt_entities(&cache, center, power, mode, source, by, special.damage, blast);
         drop(cache);
         if mode == Mode::TriggerBlock {
             // `canTriggerBlocks`: a breeze's charges need mob griefing.
@@ -148,7 +169,7 @@ impl Sim {
 
     /// `ServerExplosion.hurtEntities`.
     #[allow(clippy::too_many_arguments)]
-    fn explosion_hurt_entities(&mut self, cache: &Cache, center: [f64; 3], power: f32, mode: Mode, source: Option<i32>, by: Option<i32>, blast: Blast) {
+    fn explosion_hurt_entities(&mut self, cache: &Cache, center: [f64; 3], power: f32, mode: Mode, source: Option<i32>, by: Option<i32>, damage: Option<DamageKind>, blast: Blast) {
         if power < 1e-5 {
             return;
         }
@@ -197,7 +218,7 @@ impl Sim {
         found.sort_by_key(|t| match t.0 {
             Target::Player(i) | Target::Mob(i) | Target::Simple(i) => i,
         });
-        let kind = if by.is_some() { DamageKind::PlayerExplosion } else { DamageKind::Explosion };
+        let kind = damage.unwrap_or(if by.is_some() { DamageKind::PlayerExplosion } else { DamageKind::Explosion });
         let difficulty = self.s.difficulty;
         for (t, pos, bb, from) in found {
             let d = (pos[0] - center[0]).powi(2) + (pos[1] - center[1]).powi(2) + (pos[2] - center[2]).powi(2);
@@ -445,7 +466,7 @@ impl Sim {
 }
 
 /// `ServerExplosion.calculateExplodedPositions`.
-fn exploded_positions(v: &Cache, center: [f64; 3], power: f32, immune: Option<&str>) -> Vec<P> {
+fn exploded_positions(v: &Cache, center: [f64; 3], power: f32, water_at: Option<P>, immune: Option<&str>) -> Vec<P> {
     let immune = immune.and_then(|t| crate::data::items::tags().block(t));
     let mut set: HashSet<P> = HashSet::new();
     let mut out = Vec::new();
@@ -470,7 +491,13 @@ fn exploded_positions(v: &Cache, center: [f64; 3], power: f32, immune: Option<&s
                         break;
                     }
                     let state = v.block(p[0], p[1], p[2]);
-                    let r = if immune.is_some_and(|t| t.contains(registry().block_index(state))) { Some(3_600_000.0) } else { resistance(state) };
+                    let r = if water_at == Some(p) {
+                        Some(100.0)
+                    } else if immune.is_some_and(|t| t.contains(registry().block_index(state))) {
+                        Some(3_600_000.0)
+                    } else {
+                        resistance(state)
+                    };
                     if let Some(r) = r {
                         remaining -= (r + 0.3) * 0.3;
                     }

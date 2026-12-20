@@ -76,6 +76,9 @@ mod update;
 mod work;
 mod levels;
 mod portal;
+mod bed;
+#[cfg(test)]
+mod bed_tests;
 #[cfg(test)]
 mod levels_tests;
 #[cfg(test)]
@@ -730,6 +733,7 @@ impl Sim {
                 self.cmd.ips.remove(&id);
                 self.cameras_forget(id);
                 self.adv_leave(id);
+                self.leave_bed_on_quit(id);
                 // Whatever was on the cursor or in a crafting grid goes back in, like vanilla
                 // on disconnect; what does not fit drops where the player stood.
                 self.close_screen(id, false);
@@ -742,6 +746,7 @@ impl Sim {
                     self.broadcast(Event::PlayerLeft { id, uuid: p.snap.uuid });
                     self.broadcast(Event::Chat(format!("§e{} left the game", p.snap.name).into()));
                 }
+                self.update_sleeping_list();
             }
             ToGame::Move { id, pos } => self.moved(id, pos),
             ToGame::Chat { id, msg } => {
@@ -967,6 +972,7 @@ impl Sim {
             ToGame::PickBlock { id, x, y, z } => self.pick_block(id, x, y, z),
             ToGame::Attack { id, target } => self.attack(id, target),
             ToGame::InteractEntity { id, target, hand } => self.interact_mob(id, target, hand),
+            ToGame::LeaveBed { id } => self.leave_bed(id),
             ToGame::Sprint { id, on } => {
                 if let Some(p) = self.players.get_mut(&id) {
                     if p.sprinting != on {
@@ -1093,6 +1099,14 @@ impl Sim {
         if p.dead || p.snap.pos == pos {
             return;
         }
+        // Asleep, the player stays in bed: vanilla puts them back if they stray a block away.
+        if p.sleep.bed.is_some() {
+            let o = p.snap.pos;
+            if (pos.x - o.x).powi(2) + (pos.y - o.y).powi(2) + (pos.z - o.z).powi(2) > 1.0 {
+                p.send(Event::Teleport(Pos { yaw: pos.yaw, pitch: pos.pitch, ..o }));
+            }
+            return;
+        }
         let old = p.snap.pos;
         if self.plugins.wants(crate::plugin::Ev::Move) && !self.plugin_move(id, old, pos) {
             return;
@@ -1206,6 +1220,8 @@ impl Sim {
 
     /// One tick of the active level and its players (vanilla `ServerLevel.tick`).
     fn tick_one_level(&mut self, runs: bool) {
+        // Enough players asleep: morning (bed.rs).
+        self.sleep_level_tick();
         self.tick_cameras();
         // Scheduled block and fluid ticks, then block events.
         if runs {
@@ -1213,6 +1229,7 @@ impl Sim {
         }
         let ids: Vec<i32> = self.players.keys().copied().collect();
         for id in ids {
+            self.sleep_tick(id);
             self.tick_player(id);
             self.player_environment(id);
             self.tick_maps(id);
@@ -1938,8 +1955,18 @@ impl Sim {
         let slot = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
         let stack = p.inv.slots[slot].clone();
         let both_empty = p.inv.held().is_empty() && p.inv.slots[inventory::OFFHAND].is_empty();
+        // Beds and respawn anchors (bed.rs); `pass`: the block passed, the item is used.
+        let pass = if !sneaking || both_empty {
+            match self.respawn_block_use(id, hand, slot, [x, y, z], clicked) {
+                Some(true) => return,
+                Some(false) => true,
+                None => false,
+            }
+        } else {
+            false
+        };
         // Block interactions first (doors, gates...), unless sneaking with something in hand.
-        if !sneaking || both_empty {
+        if (!sneaking || both_empty) && !pass {
             if self.use_on_fire_block(id, slot, [x, y, z], clicked) {
                 return;
             }
@@ -2315,6 +2342,7 @@ impl Sim {
         if !self.plugin_damage(id, amount, kind, attacker) {
             return false;
         }
+        self.wake_up(id);
         let Some(p) = self.players.get_mut(&id) else { return false };
         // Falling anvils, blocks and stalactites wear the helmet and do a quarter less.
         let mut amount = amount;
@@ -2403,6 +2431,7 @@ impl Sim {
         if self.use_totem(id, kind) {
             return;
         }
+        self.wake_up(id);
         // The open screen closes: cursor and grid go back in first.
         self.close_screen(id, true);
         let Some(p) = self.players.get_mut(&id) else { return };
@@ -2431,6 +2460,7 @@ impl Sim {
             (DamageKind::Stalagmite, _) => format!("{name} was impaled on a stalagmite"),
             (DamageKind::PlayerExplosion, Some(k)) => format!("{name} was blown up by {k}"),
             (DamageKind::Explosion | DamageKind::PlayerExplosion, _) => format!("{name} blew up"),
+            (DamageKind::BadRespawnPoint, _) => format!("{name} was killed by [Intentional Game Design]"),
             _ => format!("{name} died"),
         }
         .into();
@@ -2486,8 +2516,9 @@ impl Sim {
             return;
         }
         let Some(from) = self.players.get(&id).filter(|p| p.dead).map(|p| p.snap.dim) else { return };
-        // A spawn point, if it still works, else the world spawn (portal.rs).
-        let (to, [sx, sy, sz], spawn_yaw, spawn_pitch) = self.respawn_target(id);
+        // A spawn point, if it still works (an anchor loses a charge), else the world spawn
+        // (portal.rs).
+        let (to, [sx, sy, sz], spawn_yaw, spawn_pitch) = self.respawn_target(id, true, true);
         self.clear_effects(id);
         let Some(p) = self.players.get_mut(&id) else { return };
         p.dead = false;
@@ -2514,6 +2545,7 @@ impl Sim {
             // The spawn point is in another dimension.
             self.change_dimension(id, to, pos, true);
             self.enter(from);
+            self.respawn_anchor_sound(id);
             self.plugin_respawn(id);
             return;
         }
@@ -2525,6 +2557,7 @@ impl Sim {
         for o in self.players.values().filter(|o| o.snap.id != id) {
             let _ = o.tx.send(ev.clone());
         }
+        self.respawn_anchor_sound(id);
         self.plugin_respawn(id);
     }
 

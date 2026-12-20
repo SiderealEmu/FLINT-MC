@@ -15,6 +15,8 @@ pub(super) struct Players {
     map: HashMap<i32, Player>,
     /// The active level.
     pub dim: Dim,
+    /// Each level's sleep status (bed.rs).
+    pub sleep: [super::bed::SleepCount; 3],
 }
 
 impl std::ops::Index<&i32> for Players {
@@ -26,7 +28,7 @@ impl std::ops::Index<&i32> for Players {
 
 impl Players {
     pub fn new() -> Self {
-        Players { map: HashMap::new(), dim: Dim::Overworld }
+        Players { map: HashMap::new(), dim: Dim::Overworld, sleep: Default::default() }
     }
 
     // ----- any player, whatever their dimension -----
@@ -325,6 +327,8 @@ impl Sim {
             return false;
         }
         let [yaw, pitch] = rot.unwrap_or([p.snap.pos.yaw, p.snap.pos.pitch]);
+        // `ServerPlayer.teleportTo` gets a sleeper up first.
+        self.wake_up(id);
         let back = self.dim();
         self.change_dimension(id, to, Pos { x: pos[0], y: pos[1], z: pos[2], yaw, pitch, on_ground: false }, false);
         self.enter(back);

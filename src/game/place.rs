@@ -781,6 +781,14 @@ pub fn shape(world: &World, x: i32, y: i32, z: i32, state: u16) -> u16 {
     };
     let mut s = state;
     match cls {
+        // `AbstractBedBlock.updateShape`: the two halves share `occupied`.
+        "BedBlock" | "StrawBedBlock" => {
+            if let Some((ox, oy, oz)) = other_half(x, y, z, state) {
+                if let Some(v) = r.prop(world.get_block(ox, oy, oz), "occupied") {
+                    s = r.with_prop(s, "occupied", v);
+                }
+            }
+        }
         // A hay bale under a campfire makes its smoke rise high (signal fire).
         "CampfireBlock" => s = r.with_prop(s, "signal_fire", if name(nb(DOWN)) == "hay_block" { "true" } else { "false" }),
         "FenceBlock" => {
