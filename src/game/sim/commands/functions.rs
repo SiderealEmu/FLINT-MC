@@ -115,6 +115,7 @@ impl Functions {
         let mut tag_files: BTreeMap<String, Vec<serde_json::Value>> = BTreeMap::new();
         self.adv_files.clear();
         let mut pack_entries: BTreeMap<String, serde_json::Value> = BTreeMap::new();
+        let mut structures: std::collections::HashMap<String, Vec<u8>> = Default::default();
         for id in &self.selected {
             let Some(pack) = self.packs.iter().find(|p| &p.id == id) else { continue };
             for (path, bytes) in pack.data_files() {
@@ -135,6 +136,8 @@ impl Functions {
                     }
                 } else if let Some(name) = rest.strip_prefix("advancement/").and_then(|r| r.strip_suffix(".json")) {
                     self.adv_files.insert(format!("{ns}:{name}"), bytes);
+                } else if let Some(name) = rest.strip_prefix("structure/").and_then(|r| r.strip_suffix(".nbt")) {
+                    structures.insert(format!("{ns}:{name}"), bytes);
                 } else if let Some(name) = rest.strip_prefix("tags/function/").and_then(|r| r.strip_suffix(".json")) {
                     match serde_json::from_slice(&bytes) {
                         Ok(v) => tag_files.entry(format!("{ns}:{name}")).or_default().push(v),
@@ -156,6 +159,7 @@ impl Functions {
         }
         self.tags = resolve_tags(&tag_files, &self.fns);
         crate::game::predicate::set_pack_entries(pack_entries);
+        crate::world::worldgen::structure::template::set_sources(self.dir.join("generated"), structures);
         self.macros.clear();
         self.post_reload = true;
         self.generation += 1;

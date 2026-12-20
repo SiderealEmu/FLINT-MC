@@ -121,11 +121,9 @@ impl Sim {
     fn place_template(&mut self, a: &Args, src: &Source) -> CResult<i32> {
         let id = a.str("template").unwrap_or("");
         let name = full(id);
-        let known = name.starts_with("minecraft:") && template::names().any(|n| n == strip(&name));
-        if !known {
+        let Some(tpl) = template::find(&name) else {
             return Err(CmdError::tr("commands.place.template.invalid", vec![t(&name)]));
-        }
-        let tpl = template::get(&name);
+        };
         let pos = self.place_pos(a, "pos", src)?;
         let size = tpl.size;
         self.check_loaded((pos[0] >> 4, pos[2] >> 4), ((pos[0] + size.x) >> 4, (pos[2] + size.z) >> 4))?;
@@ -160,23 +158,13 @@ impl Sim {
         let bb = tpl.bounding_box_for(&settings, p);
         let (min, max) = ((bb.min_x >> 4, bb.min_z >> 4), (bb.max_x >> 4, bb.max_z >> 4));
         self.check_loaded(min, max)?;
-        // A region holds 3x3 chunks: a bigger template goes in by 3x3 tiles, each placing
-        // the blocks inside its tile with the same random (so every tile agrees).
+        // Vanilla places into the live world; here one region covers the template's chunks
+        // and one more on every side (shape updates read and fix the neighbours).
         let flags = 2 | if strict { 816 } else { 0 };
-        let mut placed = false;
-        let mut tz = min.1;
-        while tz <= max.1 {
-            let mut tx = min.0;
-            while tx <= max.0 {
-                let mut s = settings.clone();
-                s.bb = Some(BoundingBox::new(tx * 16, MIN_Y, tz * 16, tx * 16 + 47, MIN_Y + crate::world::HEIGHT, tz * 16 + 47));
-                let mut r = Random::legacy(seed);
-                let done = self.with_gen_region(tx + 1, tz + 1, strict, |l| tpl.place_in_world(l, p, p, &s, &mut r, flags));
-                placed |= done == Some(true);
-                tx += 3;
-            }
-            tz += 3;
-        }
+        let (cx, cz) = ((min.0 + max.0).div_euclid(2), (min.1 + max.1).div_euclid(2));
+        let r = (cx - min.0).max(max.0 - cx).max(cz - min.1).max(max.1 - cz) + 1;
+        let mut rand = Random::legacy(seed);
+        let placed = self.with_gen_area(cx, cz, r, strict, |l| tpl.place_in_world(l, p, p, &settings, &mut rand, flags)) == Some(true);
         if !placed {
             return Err(CmdError::key("commands.place.template.failed"));
         }
@@ -242,11 +230,12 @@ impl Sim {
         }
     }
 
-    fn gen_area(&self, cx: i32, cz: i32) -> Area {
-        let mut protos = Vec::with_capacity(9);
-        let mut before = Vec::with_capacity(9);
-        for i in 0..9 {
-            let (x, z) = (cx + i % 3 - 1, cz + i / 3 - 1);
+    fn gen_area(&self, cx: i32, cz: i32, r: i32) -> Area {
+        let w = 2 * r + 1;
+        let mut protos = Vec::with_capacity((w * w) as usize);
+        let mut before = Vec::with_capacity((w * w) as usize);
+        for i in 0..w * w {
+            let (x, z) = (cx + i % w - r, cz + i / w - r);
             match self.world.with_loaded_chunk(ChunkPos { x, z }, |c| from_chunk(c, x, z)) {
                 Some(p) => {
                     before.push(Some(p.blocks.clone()));
@@ -267,16 +256,23 @@ impl Sim {
     /// Run generator code on the 3x3 chunks around a chunk and put what it changed into the
     /// world. `strict` keeps neighbours' shapes as they are.
     pub(in crate::game::sim) fn with_gen_region<R>(&mut self, cx: i32, cz: i32, strict: bool, f: impl FnOnce(&mut Region) -> R) -> Option<R> {
-        if !self.world.is_loaded(ChunkPos { x: cx, z: cz }) && !(0..9).any(|i| self.world.is_loaded(ChunkPos { x: cx + i % 3 - 1, z: cz + i / 3 - 1 })) {
+        self.with_gen_area(cx, cz, 1, strict, f)
+    }
+
+    /// `with_gen_region` over the (2r + 1)² chunks around a chunk.
+    fn with_gen_area<R>(&mut self, cx: i32, cz: i32, r: i32, strict: bool, f: impl FnOnce(&mut Region) -> R) -> Option<R> {
+        let w = 2 * r + 1;
+        if !self.world.is_loaded(ChunkPos { x: cx, z: cz }) && !(0..w * w).any(|i| self.world.is_loaded(ChunkPos { x: cx + i % w - r, z: cz + i / w - r })) {
             return None;
         }
-        let mut area = self.gen_area(cx, cz);
+        let mut area = self.gen_area(cx, cz, r);
         let (seed, sea_level, anchors) = self.gen_params();
         let out = {
             let mut region = Region {
                 chunks: area.protos.iter_mut().collect(),
                 cx,
                 cz,
+                r,
                 // The level's own range (the Nether and End are 0..256).
                 min_y: self.world.dim().min_y(),
                 height: self.world.dim().height(),
