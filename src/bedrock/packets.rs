@@ -158,6 +158,7 @@ pub const META_T_I16: u32 = 1;
 pub const META_T_I32: u32 = 2;
 pub const META_T_F32: u32 = 3;
 pub const META_T_STRING: u32 = 4;
+pub const META_T_POS: u32 = 6;
 pub const META_T_I64: u32 = 7;
 pub const META_T_VEC3: u32 = 8;
 pub const FLAG_ON_FIRE: i64 = 0;

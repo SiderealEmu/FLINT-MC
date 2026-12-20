@@ -24,6 +24,8 @@ pub mod nav;
 pub mod path;
 pub mod projectile;
 pub mod cloud;
+pub mod crystal;
+pub mod dragon;
 pub mod save;
 pub mod scene;
 pub mod spawn;
@@ -320,6 +322,26 @@ pub enum Action {
         target: i32,
         ticks: i32,
     },
+    /// `Entity.push`: add to another entity's motion (dragon wings).
+    Push {
+        target: i32,
+        vel: [f64; 3],
+    },
+    /// `Level.removeBlock`: the block becomes its fluid (or air), with updates (dragons
+    /// flying through blocks).
+    RemoveBlock {
+        pos: [i32; 3],
+    },
+    /// `Level.explode` with `ExplosionInteraction.BLOCK` (blocks break whatever mob
+    /// griefing says): `source` blew up, `by` is to blame (end crystals).
+    ExplodeBlocks {
+        pos: [f64; 3],
+        power: f32,
+        source: Option<i32>,
+        by: Option<i32>,
+    },
+    /// Something for the End's dragon fight (`sim::dragon_fight`).
+    Fight(dragon::FightEvent),
 }
 
 /// A mob made during a tick, waiting to join the world.
@@ -373,6 +395,8 @@ pub struct Cx<'a> {
     pub forgive_dead_players: bool,
     /// `ServerLevel.isSpawningMonsters`: the spawn_mobs and spawn_monsters rules.
     pub spawn_monsters: bool,
+    /// The End's dragon fight, when the mob is in the End.
+    pub fight: Option<dragon::FightInfo>,
     pub out: &'a mut Vec<Action>,
 }
 

@@ -86,6 +86,9 @@ mod levels;
 mod portal;
 mod bed;
 mod gateway;
+mod dragon_fight;
+#[cfg(test)]
+mod dragon_fight_tests;
 #[cfg(test)]
 mod gateway_tests;
 #[cfg(test)]
@@ -220,6 +223,8 @@ struct Sim {
     item_cooldowns: HashMap<(i32, u16), u64>,
     /// End gateway block entities in use (gateway.rs).
     gateways: gateway::Gateways,
+    /// The End's dragon fight, loaded the first time the End ticks (dragon_fight.rs).
+    fight: Option<Box<dragon_fight::Fight>>,
 }
 
 pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, settings: Settings, control: Arc<Control>) {
@@ -302,7 +307,7 @@ impl Sim {
         let cmd = commands::CmdState::new(&world.dir, settings.cmd.clone(), Arc::new(super::Control::default()));
         let rules = super::rules::Rules::load(&world.dir);
         let time = super::time::Time::load(&world.dir);
-        let mut sim = Sim { rules, time, world, s: settings, players: Players::new(), worlds, levels: [None, None, None], entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new() };
+        let mut sim = Sim { rules, time, world, s: settings, players: Players::new(), worlds, levels: [None, None, None], entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None };
         sim.apply_rules();
         sim
     }
@@ -1269,6 +1274,7 @@ impl Sim {
             self.tick_one_level(runs);
         }
         self.enter(Dim::Overworld);
+        self.fight_drop_absent();
         if self.tick % 6000 == 0 {
             self.save_maps();
         }
@@ -1307,8 +1313,11 @@ impl Sim {
             self.player_portal_tick(id);
         }
         if runs {
+            // The End's dragon fight (vanilla ticks it between block and entity ticks).
+            self.fight_tick();
             self.tick_entities();
             self.tick_mobs();
+            self.send_dragon_parts();
             self.entities_inside_blocks();
             self.entity_portals();
         } else {
@@ -1341,6 +1350,7 @@ impl Sim {
         if self.tick % SAVE_INTERVAL == 0 {
             self.save_mobs(false);
             self.store_gateways();
+            self.save_fight();
             // Working furnaces' timers too, so the world's copy is never far behind.
             let busy: Vec<[i32; 3]> = self.containers.iter().filter(|(_, c)| c.unsaved()).map(|(p, _)| *p).collect();
             for pos in busy {
@@ -2104,6 +2114,10 @@ impl Sim {
             self.use_spawn_egg(id, slot, [x, y, z], clicked, face);
             return;
         }
+        if info.name == "end_crystal" {
+            self.use_end_crystal(id, slot, [x, y, z], clicked);
+            return;
+        }
         if buckets::bucket_content(info.name).is_some() {
             // Java clients follow up with a use-item packet (the bucket traces the view
             // itself); Bedrock clients send the block they aimed at, fluids included.
@@ -2213,6 +2227,10 @@ impl Sim {
         if self.use_projectile_item(id, hand) {
             return;
         }
+        let bottle = self.players.get(&id).is_some_and(|p| (if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] }).info().name == "glass_bottle");
+        if bottle && self.bottle_dragon_breath(id, hand) {
+            return;
+        }
         let Some(p) = self.players.get_mut(&id) else { return };
         let stack = if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] };
         if stack.is_empty() {
@@ -2223,6 +2241,7 @@ impl Sim {
         if info.name == "map" {
             return self.use_empty_map(id, hand);
         }
+
         if buckets::bucket_content(info.name).is_some() {
             return self.use_bucket(id, hand, None);
         }
@@ -2320,7 +2339,7 @@ impl Sim {
     // ---------- combat ----------
 
     fn attack(&mut self, id: i32, target: i32) {
-        if self.mobs.list.contains_key(&target) {
+        if self.mobs.list.contains_key(&target) || self.dragon_part(target).is_some() {
             return self.attack_mob(id, target);
         }
         if id == target || !self.s.pvp {
@@ -2973,6 +2992,7 @@ impl Sim {
         self.each_level(|s| {
             s.save_mobs(false);
             s.store_gateways();
+            s.save_fight();
             let live: Vec<[i32; 3]> = s.containers.keys().copied().collect();
             for pos in live {
                 s.store_container(pos, false);

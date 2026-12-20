@@ -184,6 +184,13 @@ pub enum Event {
     LevelEvent { x: i32, y: i32, z: i32, java: i32, bedrock: i32, data: i32 },
     /// A Bedrock level event at an exact position with its own data (the dispenser's smoke).
     BedrockLevelEvent { pos: [f32; 3], id: i32, data: i32 },
+    /// A level event that carries far (vanilla `globalLevelEvent`: the dragon's death roar),
+    /// its position already worked out for this player, or (`global` false) an ordinary one
+    /// sent to players nearby. Bedrock clients play the named sound instead.
+    GlobalLevelEvent { pos: [i32; 3], java: i32, data: i32, bedrock: &'static str, global: bool },
+    /// Where a dragon's body parts are, for Bedrock clients (which show them as hit boxes
+    /// of their own), with its wing flap and growl sounds (Java clients play those).
+    DragonParts { id: i32, parts: [[f32; 3]; 8], flap: bool, growl: bool },
     Swing { id: i32 },
     /// Block break particles and sound, for everyone but the breaker.
     BlockBroken { by: i32, x: i32, y: i32, z: i32, state: u16 },

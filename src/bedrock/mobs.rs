@@ -28,6 +28,7 @@ mod key {
     /// Where a rider sits on what it rides (vec3), and whether it keeps its rotation.
     pub const SEAT_OFFSET: u32 = 56;
     pub const SEAT_LOCK_RIDER_ROTATION: u32 = 57;
+    pub const BLOCK_TARGET: u32 = 47;
     pub const CLOUD_RADIUS: u32 = 61;
     pub const CLOUD_PARTICLE: u32 = 63;
     pub const ALWAYS_SHOW_NAME: u32 = 81;
@@ -59,6 +60,7 @@ mod bf {
     pub const GLIDING: u32 = 32;
     pub const BREATHING: u32 = 35;
     pub const SHAKING: u32 = 40;
+    pub const SHOW_BOTTOM: u32 = 38;
     pub const HAS_COLLISION: u32 = 48;
     pub const HAS_GRAVITY: u32 = 49;
     pub const FIRE_IMMUNE: u32 = 50;
@@ -86,6 +88,7 @@ pub mod ev {
     pub const VILLAGER_ANGRY: u8 = 22;
     pub const VILLAGER_HAPPY: u8 = 23;
     pub const WITCH_HAT_MAGIC: u8 = 24;
+    pub const DRAGON_START_DEATH_ANIM: u8 = 37;
     pub const DEATH_SMOKE_CLOUD: u8 = 61;
     pub const TALISMAN_ACTIVATE: u8 = 65;
     pub const WETNESS_STOP: u8 = 79;
@@ -225,6 +228,24 @@ fn metadata(d: &Synced) -> Meta {
         let f = d.get(m::TAMABLE_ANIMAL_FLAGS).as_byte();
         set(bf::SITTING, f & 1 != 0);
         set(bf::TAMED, f & 4 != 0);
+    }
+    if d.ty == ty::ENDER_DRAGON {
+        // Geyser: the perched phases (flaming, scanning, attacking) sit.
+        set(bf::SITTING, matches!(d.get(m::ENDER_DRAGON_PHASE).as_int(), 5..=7));
+    }
+    if d.ty == ty::END_CRYSTAL {
+        // Geyser: fire immune so the fire under it doesn't show on it; no beam is (0, 0, 0).
+        set(bf::FIRE_IMMUNE, true);
+        set(bf::SHOW_BOTTOM, d.get(m::END_CRYSTAL_SHOW_BOTTOM).as_bool());
+        let t = match d.get(m::END_CRYSTAL_BEAM_TARGET) {
+            Value::Pos(Some(p)) => *p,
+            _ => [0; 3],
+        };
+        out.put(key::BLOCK_TARGET, META_T_POS, |b| {
+            b.zz32(t[0]);
+            b.zz32(t[1]);
+            b.zz32(t[2]);
+        });
     }
     if d.ty == ty::WOLF {
         // Geyser shows the collar colour on COLOR; anger ends are game times, and a calm
@@ -506,6 +527,58 @@ pub fn seat_data(id: i32, seat: [f32; 3]) -> Vec<u8> {
     b
 }
 
+/// Geyser's dragon parts: invisible armour stands as big as each part's hit box, so Bedrock
+/// players hit the dragon where Java players do. They take the ids Java clients give the
+/// parts (the dragon's own id plus 1 to 8).
+pub fn dragon_parts(id: i32, pos: [f64; 3]) -> Vec<(u32, Vec<u8>)> {
+    let mut out = Vec::new();
+    for (i, (w, h)) in crate::game::mob::dragon::part::SIZES.iter().enumerate() {
+        let pid = id + 1 + i as i32;
+        let mut b = Vec::with_capacity(96);
+        b.zz64(pid as i64);
+        b.uvar64(pid as u64);
+        b.str("minecraft:armor_stand");
+        b.vec3(pos[0] as f32, pos[1] as f32, pos[2] as f32);
+        b.vec3(0.0, 0.0, 0.0);
+        for _ in 0..4 {
+            b.f32_le(0.0); // pitch, yaw, head yaw, body yaw
+        }
+        b.uvar(0); // attributes
+        let mut meta = Meta(Vec::new());
+        let flags: u64 = 1 << bf::INVISIBLE | 1 << bf::SILENT | 1 << bf::FIRE_IMMUNE | 1 << bf::HAS_COLLISION;
+        meta.put(key::FLAGS, META_T_I64, |b| b.zz64(flags as i64));
+        meta.put(key::NAME, META_T_STRING, |b| b.str(""));
+        meta.put(key::SCALE, META_T_F32, |b| b.f32_le(1.0));
+        meta.put(key::WIDTH, META_T_F32, |b| b.f32_le(*w));
+        meta.put(key::HEIGHT, META_T_F32, |b| b.f32_le(*h));
+        meta.write(&mut b);
+        b.uvar(0); // int properties
+        b.uvar(0); // float properties
+        b.uvar(0); // links
+        b.bool(false); // not riding a block
+        out.push((ADD_ACTOR, b));
+    }
+    out
+}
+
+/// Moves for a dragon's parts (bottom centres of their boxes).
+pub fn dragon_part_moves(id: i32, parts: &[[f32; 3]; 8]) -> Vec<(u32, Vec<u8>)> {
+    parts
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let mut b = Vec::with_capacity(24);
+            b.uvar64((id + 1 + i as i32) as u64);
+            b.u8(0);
+            b.vec3(p[0], p[1], p[2]);
+            b.u8(0);
+            b.u8(0);
+            b.u8(0);
+            (MOVE_ACTOR_ABSOLUTE, b)
+        })
+        .collect()
+}
+
 /// MobEquipment (hands) and MobArmourEquipment for a mob's equipment.
 fn equipment(id: i32, eq: &[ItemStack; slot::COUNT]) -> Vec<(u32, Vec<u8>)> {
     let mut out = Vec::new();
@@ -582,6 +655,10 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
             out.push((SET_ACTOR_DATA, b));
             if types::get(data.ty).has(types::MobType::LIVING) {
                 out.push(health_attr(*id, *health, *max_health));
+            }
+            // Geyser: a dying dragon at no health starts the death animation.
+            if data.ty == ty::ENDER_DRAGON && *health <= 0.0 && data.get(m::ENDER_DRAGON_PHASE).as_int() == 9 {
+                out.push(actor_event_packet(*id, ev::DRAGON_START_DEATH_ANIM));
             }
         }
         MobUpdate::Attributes { .. } => {}
