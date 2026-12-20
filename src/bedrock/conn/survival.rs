@@ -1137,6 +1137,29 @@ impl Conn {
         });
     }
 
+    /// The Java game events Bedrock has no packet for, as Geyser plays them: 6, an arrow
+    /// of this player's hitting another player, is the orb sound at the player, low.
+    pub(super) fn game_event(&mut self, event: u8) {
+        if event != 6 {
+            return;
+        }
+        let pos = [self.pos.x as f32, self.pos.y as f32, self.pos.z as f32];
+        self.send(PLAY_SOUND, |b| {
+            b.str("random.orb");
+            b.zz32((pos[0] * 8.0) as i32);
+            b.zz32((pos[1] * 8.0) as i32);
+            b.zz32((pos[2] * 8.0) as i32);
+            b.f32_le(1.0);
+            b.f32_le(0.5);
+            b.zz32(0); // loop count
+            b.bool(false); // bypass the listener range check
+            b.bool(false); // handle
+            b.bool(false); // playback position
+            b.bool(false); // start delay
+            b.bool(false); // attach options
+        });
+    }
+
     pub(super) fn velocity_event(&mut self, v: [f64; 3]) {
         let id = self.id;
         self.send(SET_ACTOR_MOTION, |b| {
@@ -1329,7 +1352,7 @@ impl Conn {
 
     pub(super) fn take_item(&mut self, collector: i32, item: i32) {
         let visible_collector = collector == self.id || self.others.contains_key(&collector);
-        if self.entities.contains(&item) && visible_collector {
+        if (self.entities.contains(&item) || self.mobs.contains_key(&item)) && visible_collector {
             self.send(TAKE_ITEM_ACTOR, |b| {
                 b.uvar64(item as u64);
                 b.uvar64(collector as u64);

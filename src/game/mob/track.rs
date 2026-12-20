@@ -31,6 +31,8 @@ pub struct MobSpawn {
     pub health: f32,
     pub max_health: f32,
     pub baby: bool,
+    /// The spawn packet's `data` (a projectile's owner id).
+    pub spawn_data: i32,
 }
 
 /// One change to a mob that its viewers need to hear about.
@@ -96,6 +98,14 @@ pub enum MobUpdate {
         id: i32,
         list: Vec<i32>,
     },
+    /// Where a flying projectile is this tick, for clients that don't fly projectiles
+    /// themselves between tracker updates (Bedrock; Java clients ignore it).
+    Flight {
+        id: i32,
+        pos: [f64; 3],
+        yaw: f32,
+        pitch: f32,
+    },
 }
 
 impl MobUpdate {
@@ -110,7 +120,8 @@ impl MobUpdate {
             | MobUpdate::Event { id, .. }
             | MobUpdate::Damage { id, .. }
             | MobUpdate::Swing { id, .. }
-            | MobUpdate::Passengers { id, .. } => *id,
+            | MobUpdate::Passengers { id, .. }
+            | MobUpdate::Flight { id, .. } => *id,
         }
     }
 }
@@ -184,6 +195,7 @@ pub fn spawn(m: &Mob) -> MobSpawn {
         health: m.health,
         max_health: m.max_health(),
         baby: m.is_baby(),
+        spawn_data: m.b.spawn_data(m),
     }
 }
 

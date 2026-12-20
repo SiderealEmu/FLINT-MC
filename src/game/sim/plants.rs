@@ -393,7 +393,7 @@ impl Sim {
             _ => {
                 if kind::of(state) == Kind::RedstoneOre && kind::get_bool(state, "lit") {
                     self.set_and_update(p, kind::set_bool(state, "lit", false));
-                } else if !self.speleothem_random_tick(state, p) && !self.turtle_egg_random_tick(state, p) {
+                } else if !self.speleothem_random_tick(state, p) && !self.turtle_egg_random_tick(state, p) && !self.dried_ghast_random_tick(state, p) {
                     self.portal_random_tick(state, p);
                 }
             }

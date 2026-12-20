@@ -288,6 +288,8 @@ impl Sim {
         p.snap.pos = pos;
         p.moved = false;
         p.fall_distance = 0.0;
+        // Portal cooldowns hold until the client has arrived (vanilla `isChangingDimension`).
+        p.portal.changing = true;
         let snap = p.snap.clone();
         log::info!("{} went to {} at {:.1} {:.1} {:.1}", snap.name, to.key(), pos.x, pos.y, pos.z);
         // Arrive in the new one.

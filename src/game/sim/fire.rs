@@ -11,10 +11,6 @@ use crate::data::behavior;
 use crate::data::blocks::{flag, registry};
 use crate::game::kind::Kind;
 
-/// The dimension's `infiniburn` tag. Flint runs the overworld.
-const INFINIBURN: &str = "infiniburn_overworld";
-/// `BaseFireBlock.inPortalDimension`: the overworld and the Nether light portals.
-const PORTAL_DIMENSION: bool = true;
 
 #[inline]
 fn def(name: &str) -> u16 {
@@ -153,6 +149,20 @@ fn offset(p: P, d: u8, n: i32) -> P {
 }
 
 impl Sim {
+    /// The dimension's `infiniburn` tag (blocks fire burns on forever).
+    fn infiniburn_tag(&self) -> &'static str {
+        match self.dim() {
+            crate::world::dim::Dim::Overworld => "infiniburn_overworld",
+            crate::world::dim::Dim::Nether => "infiniburn_nether",
+            crate::world::dim::Dim::End => "infiniburn_end",
+        }
+    }
+
+    /// `BaseFireBlock.inPortalDimension`: the overworld and the Nether light portals.
+    fn portal_dimension(&self) -> bool {
+        self.dim() != crate::world::dim::Dim::End
+    }
+
     // ---------- states and survival ----------
 
     /// `BaseFireBlock.getState`: soul fire on soul sand and soul soil, else fire, which clings
@@ -204,7 +214,7 @@ impl Sim {
 
     /// `BaseFireBlock.isPortal`: next to a frame block, with an empty frame around.
     fn fire_lights_portal(&self, p: P, forward: u8) -> bool {
-        if !PORTAL_DIMENSION {
+        if !self.portal_dimension() {
             return false;
         }
         if !ALL_DIRS.iter().any(|&d| portal_frame(self.bs(rel(p, d)))) {
@@ -266,7 +276,7 @@ impl Sim {
             return;
         }
         if kind::block(old) != kind::block(state) {
-            let lit = PORTAL_DIMENSION
+            let lit = self.portal_dimension()
                 && match self.find_empty_portal(p, true) {
                     Some(shape) => {
                         self.create_portal_blocks(shape);
@@ -323,7 +333,7 @@ impl Sim {
         if !self.fire_survives(state, p) {
             self.remove_block(p, false);
         }
-        let infiniburn = in_tag(INFINIBURN, self.bs(rel(p, DOWN)));
+        let infiniburn = in_tag(self.infiniburn_tag(), self.bs(rel(p, DOWN)));
         let age = int(state, "age");
         if !infiniburn && self.time.is_raining() && self.is_near_rain(p) && fastrand::f32() < 0.2 + age as f32 * 0.03 {
             self.remove_block(p, false);

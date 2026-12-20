@@ -48,6 +48,8 @@ pub enum Kind {
         shake_anim: f32,
         angry: bool,
     },
+    /// Arrows, tridents and thrown items (`mob::projectile`).
+    Projectile(Box<super::projectile::Proj>),
 }
 
 /// A vanilla entity class's overrides. Every method has vanilla's base behaviour as its
@@ -367,6 +369,10 @@ pub trait Behavior: Sync + Send {
     }
     fn save(&self, m: &Mob, c: &mut Compound) {}
     fn load(&self, m: &mut Mob, c: &Compound) {}
+    /// The `data` field of the entity's spawn packet (a projectile's owner id).
+    fn spawn_data(&self, m: &Mob) -> i32 {
+        0
+    }
 }
 
 /// Types with nothing of their own yet.
@@ -404,6 +410,9 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
     }
     if super::types::get(ty).is_a(super::types_gen::base::ANIMAL) {
         return &BASIC_ANIMAL;
+    }
+    if super::projectile::is_flown(ty) {
+        return &super::projectile::PROJECTILE;
     }
     &GENERIC
 }

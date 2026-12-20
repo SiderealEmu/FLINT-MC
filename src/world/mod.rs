@@ -159,6 +159,10 @@ pub struct World {
     tickers: Mutex<HashMap<ChunkPos, Vec<[i32; 3]>>>,
     /// Bumped whenever `tickers` changes.
     tickers_version: AtomicU32,
+    /// Nether portal blocks in loaded chunks (vanilla keeps them as points of interest).
+    /// Found by looking at section palettes when a chunk loads, so chunks without portals
+    /// cost a few comparisons, and kept up to date as blocks change.
+    portals: Mutex<HashMap<ChunkPos, Vec<[i32; 3]>>>,
     /// Scheduled block and fluid ticks of loaded chunks.
     pub ticks: Mutex<ticks::Ticks>,
     /// The game time in ticks (scheduled tick delays count from it).
@@ -172,6 +176,40 @@ pub struct World {
     gen_threads: usize,
     structures: bool,
     _lock: Option<std::fs::File>,
+}
+
+/// The nether portal block states (one per axis).
+fn portal_states() -> std::ops::Range<u16> {
+    static S: std::sync::OnceLock<std::ops::Range<u16>> = std::sync::OnceLock::new();
+    S.get_or_init(|| registry().block("nether_portal").map_or(0..0, |b| b.base..b.base + b.state_count())).clone()
+}
+
+/// Whether a state is a nether portal block.
+#[inline]
+pub fn is_nether_portal(state: u16) -> bool {
+    portal_states().contains(&state)
+}
+
+/// Nether portal blocks in a chunk: only sections whose palette lists a portal state are
+/// read block by block.
+fn find_portals(pos: ChunkPos, c: &Chunk) -> Vec<[i32; 3]> {
+    let states = portal_states();
+    let mut out = Vec::new();
+    for (s, sec) in c.sections.iter().enumerate() {
+        let any = match &sec.blocks {
+            chunk::Blocks::Single(st) => states.contains(st),
+            chunk::Blocks::Paletted { palette, .. } => palette.iter().any(|st| states.contains(st)),
+        };
+        if !any {
+            continue;
+        }
+        for i in 0..4096usize {
+            if states.contains(&sec.blocks.get(i)) {
+                out.push([pos.x * 16 + (i & 15) as i32, MIN_Y + s as i32 * 16 + (i >> 8) as i32, pos.z * 16 + ((i >> 4) & 15) as i32]);
+            }
+        }
+    }
+    out
 }
 
 /// Ticking block entities in a chunk, by position.
@@ -349,6 +387,7 @@ impl World {
             compression_level,
             started: Instant::now(),
             tickers: Mutex::new(HashMap::new()),
+            portals: Mutex::new(HashMap::new()),
             tickers_version: AtomicU32::new(0),
             ticks: Mutex::new(ticks::Ticks::default()),
             post_pending: Mutex::new(Vec::new()),
@@ -416,6 +455,7 @@ impl World {
             compression_level: overworld.compression_level,
             started: overworld.started,
             tickers: Mutex::new(HashMap::new()),
+            portals: Mutex::new(HashMap::new()),
             tickers_version: AtomicU32::new(0),
             ticks: Mutex::new(ticks::Ticks::default()),
             post_pending: Mutex::new(Vec::new()),
@@ -572,6 +612,7 @@ impl World {
             return l.clone();
         }
         let found = if generated { Vec::new() } else { find_tickers(&chunk) };
+        let portals = if generated { Vec::new() } else { find_portals(pos, &chunk) };
         let live = Arc::new(LiveChunk {
             chunk: RwLock::new(chunk),
             java: RwLock::new(None),
@@ -588,6 +629,9 @@ impl World {
         if !found.is_empty() {
             self.tickers.lock().insert(pos, found);
             self.tickers_version.fetch_add(1, Ordering::Relaxed);
+        }
+        if !portals.is_empty() {
+            self.portals.lock().insert(pos, portals);
         }
         live
     }
@@ -974,6 +1018,54 @@ impl World {
         if was != is {
             self.set_ticker(x, y, z, is);
         }
+        let (was, is) = (is_nether_portal(prev), is_nether_portal(state));
+        if was != is {
+            let mut ports = self.portals.lock();
+            let pos = ChunkPos::of_block(x, z);
+            let list = ports.entry(pos).or_default();
+            if is {
+                list.push([x, y, z]);
+            } else {
+                list.retain(|p| *p != [x, y, z]);
+                if list.is_empty() {
+                    ports.remove(&pos);
+                }
+            }
+        }
+    }
+
+    /// The nether portal blocks of a loaded chunk.
+    pub fn portal_blocks(&self, pos: ChunkPos) -> Vec<[i32; 3]> {
+        self.portals.lock().get(&pos).cloned().unwrap_or_default()
+    }
+
+    /// Make sure the chunks at `positions` that exist (in memory or saved on disk) are
+    /// loaded, reading saved ones on several threads; chunks never made are not generated.
+    /// Vanilla's portal search loads the same chunks (`PoiManager.ensureLoadedAndValid`).
+    pub fn load_existing(&self, positions: &[ChunkPos]) {
+        let missing: Vec<ChunkPos> = positions.iter().copied().filter(|&p| self.loaded(p).is_none() && !self.pending[p.shard()].lock().contains(&p)).collect();
+        if missing.is_empty() {
+            return;
+        }
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8).min(missing.len().div_ceil(8)).max(1);
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|s| {
+            for _ in 0..threads {
+                s.spawn(|| {
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(&p) = missing.get(i) else { break };
+                        // Without a generator every chunk exists (flat worlds use a template).
+                        if self.pipeline.is_none() {
+                            self.try_live(p);
+                        } else if let Some(c) = self.load(p) {
+                            let shard = &self.shards[p.shard()];
+                            self.insert(&mut shard.write(), p, Arc::new(c), false, false);
+                        }
+                    }
+                });
+            }
+        });
     }
 
     /// A block entity's saved data (vanilla form, with id and position), if any.
@@ -1091,6 +1183,7 @@ impl World {
                     if self.tickers.lock().remove(&p).is_some() {
                         self.tickers_version.fetch_add(1, Ordering::Relaxed);
                     }
+                    self.portals.lock().remove(&p);
                 }
             }
         }

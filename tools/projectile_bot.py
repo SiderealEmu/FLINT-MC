@@ -1,0 +1,202 @@
+# Java check of projectiles against a survival-mode Flint: a fully drawn bow shoots a crit
+# arrow (add_entity with the shooter's id as its data, the shoot sound, one arrow used), the
+# arrow sticks in a wall (in_ground entity data, the hit sound), walking up to it picks it up
+# (take_item_entity and the arrow back in the slot), an arrow hurts a cow (damage_event), a
+# snowball flies and breaks, and an ender pearl starts a cooldown, can't be thrown again
+# while it lasts, and takes the thrower to where it lands for 5 damage.
+#
+# The server runs in survival, offline mode, on a flat world, with ops.json naming ProjOp:
+#   python3 tools/projectile_bot.py ops > <server folder>/ops.json
+#   python3 tools/projectile_bot.py host port outdir
+import sys, os, json, struct, hashlib, uuid
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import javabot
+from javabot import rvi, vi, st, expect, pos_long
+
+ADD_ENTITY, SET_ENTITY_DATA, TAKE_ITEM_ENTITY, COOLDOWN, DAMAGE_EVENT = 1, 102, 128, 23, 26
+ARROW, SNOWBALL, ENDER_PEARL, COW = 6, 125, 45, 30
+ITEM_ARROW, ITEM_SNOWBALL, ITEM_PEARL = 1032, 1155, 1289
+
+def offline_uuid(name):
+    h = bytearray(hashlib.md5(b'OfflinePlayer:' + name.encode()).digest())
+    h[6] = (h[6] & 0x0f) | 0x30
+    h[8] = (h[8] & 0x3f) | 0x80
+    return str(uuid.UUID(bytes=bytes(h)))
+
+def skip_lp_vec3(d, j):
+    """Step over a 26.x LpVec3 (one zero byte, or six bytes and maybe a VarInt scale)."""
+    if d[j] == 0:
+        return j + 1
+    big = d[j] & 4
+    j += 6
+    if big:
+        _, j = rvi(d, j)
+    return j
+
+class Bot(javabot.Client):
+    def __init__(self, name, out):
+        super().__init__(name, out)
+        self.spawned = []    # (id, type, x, y, z, data)
+        self.data = {}       # entity id -> {index: value} (bytes, ints, booleans)
+        self.first = {}      # entity id -> {index: first value seen}
+        self.taken = []      # (item entity, collector)
+        self.cooldowns = []  # (group, ticks)
+        self.damaged = []
+
+    def on_packet(self, pid, data):
+        if self.state == 'play':
+            if pid == ADD_ENTITY:
+                eid, j = rvi(data, 0); j += 16; ty, j = rvi(data, j)
+                x, y, z = struct.unpack('>ddd', data[j:j+24]); j += 24
+                j = skip_lp_vec3(data, j); j += 3
+                d, j = rvi(data, j)
+                self.spawned.append((eid, ty, x, y, z, d))
+            elif pid == SET_ENTITY_DATA:
+                eid, j = rvi(data, 0)
+                vals = self.data.setdefault(eid, {})
+                first = self.first.setdefault(eid, {})
+                while data[j] != 0xff:
+                    idx = data[j]; ty, j = rvi(data, j + 1)
+                    if ty in (0, 8):     # byte, boolean
+                        vals[idx] = data[j]; j += 1
+                    elif ty == 1:        # VarInt
+                        vals[idx], j = rvi(data, j)
+                    else:
+                        break
+                    first.setdefault(idx, vals[idx])
+            elif pid == TAKE_ITEM_ENTITY:
+                item, j = rvi(data, 0); collector, j = rvi(data, j)
+                self.taken.append((item, collector))
+            elif pid == COOLDOWN:
+                n, j = rvi(data, 0); group = data[j:j+n].decode(); j += n
+                ticks, _ = rvi(data, j)
+                self.cooldowns.append((group, ticks))
+            elif pid == DAMAGE_EVENT:
+                eid, _ = rvi(data, 0)
+                self.damaged.append(eid)
+        super().on_packet(pid, data)
+
+    def run(self, cmd, secs=0.3):
+        self.send(7, st(cmd))
+        self.pump(secs)
+
+    def release(self):
+        """Let go of the use button (player action RELEASE_USE_ITEM)."""
+        self.send(41, vi(6) + pos_long(0, 0, 0) + bytes([0]) + vi(0))
+
+    def hold(self, slot):
+        self.send(54, struct.pack('>h', slot))
+
+    def walk(self, tx, tz):
+        """Walk in steps of under a block, so the moves look ordinary."""
+        x, y, z = self.pos
+        while abs(tx - x) > 0.01 or abs(tz - z) > 0.01:
+            x += max(-0.8, min(0.8, tx - x)); z += max(-0.8, min(0.8, tz - z))
+            self.move(x, y, z); self.pump(0.05)
+
+    def of(self, ty):
+        return [s for s in self.spawned if s[1] == ty]
+
+    def removed(self):
+        return [i for e in self.events if e[0] == 'remove' for i in e[1]]
+
+    def sounds(self):
+        return [e[1] for e in self.events if e[0] == 'sound']
+
+def main():
+    if sys.argv[1] == 'ops':
+        print(json.dumps([{'uuid': offline_uuid(n), 'name': n, 'level': 4, 'bypassesPlayerLimit': False} for n in ('ProjOp', 'BedProj')], indent=2))
+        return
+    host, port, out = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+    javabot.setup(host, port, out, {})
+    a = Bot('ProjOp', f'{out}/ProjOp')
+    for _ in range(100):
+        a.pump(0.05)
+        if a.pos and a.id: break
+    a.pump(3.2)   # spawn protection
+    x, y, z = int(a.pos[0] // 1), int(a.pos[1]), int(a.pos[2] // 1)
+    a.run('gamerule natural_health_regeneration false')
+    a.run('difficulty normal')
+    a.run(f'fill {x-4} {y} {z-2} {x+4} {y+5} {z+16} air')
+    a.run(f'fill {x-3} {y} {z+12} {x+3} {y+4} {z+12} stone')
+    a.run('clear ProjOp')
+    a.run('give ProjOp bow')
+    a.run('give ProjOp arrow 3', 0.4)
+    a.hold(0)
+    a.move(x + 0.5, y, z + 0.5); a.look(0, 0); a.pump(0.3)
+
+    # ---- a full draw: a crit arrow into the wall ----
+    a.events.clear(); a.spawned.clear()
+    a.use_item(0, 0); a.pump(1.3)
+    a.release(); a.pump(0.4)
+    arrows = [s for s in a.of(ARROW) if s[5] == a.id]
+    expect(len(arrows) == 1, f'the bow shoots one arrow, its data naming the shooter ({a.spawned}, me {a.id})')
+    expect('minecraft:entity.arrow.shoot' in a.sounds(), f'with the shoot sound ({a.sounds()})')
+    expect(a.slot(37, 0) == (ITEM_ARROW, 2), f'one arrow used ({a.slot(37, 0)})')
+    if arrows:
+        aid = arrows[0][0]
+        expect(abs(arrows[0][3] - (y + 1.52)) < 0.01, f'from the eyes, 0.1 lower ({arrows[0]})')
+        expect(a.first.get(aid, {}).get(8, 0) & 1 == 1, f'a full draw is a crit ({a.first.get(aid)})')
+        expect(a.data.get(aid, {}).get(8, 1) & 1 == 0, f'which ends when it hits the wall ({a.data.get(aid)})')
+        a.pump(1.0)
+        expect(a.data.get(aid, {}).get(10) == 1, f'it sticks in the wall (in_ground data, {a.data.get(aid)})')
+        expect('minecraft:entity.arrow.hit' in a.sounds(), f'with the hit sound ({a.sounds()})')
+
+        # ---- walking up picks it up ----
+        a.taken.clear()
+        a.walk(x + 0.5, z + 10.5); a.pump(0.6)
+        expect((aid, a.id) in a.taken, f'take_item_entity for the arrow ({a.taken})')
+        expect(a.slot(37, 0) == (ITEM_ARROW, 3), f'and the arrow is back ({a.slot(37, 0)})')
+        expect(aid in a.removed(), 'then it is removed')
+
+    # ---- an arrow hurts a cow ----
+    a.walk(x + 0.5, z + 0.5); a.pump(0.2)
+    a.spawned.clear()
+    a.run(f'summon cow {x + 0.5} {y} {z + 6.5} {{NoAI:1b}}', 0.5)
+    cows = a.of(COW)
+    expect(len(cows) == 1, f'a cow ({a.spawned})')
+    if cows:
+        yaw, pitch = a.look_at(x + 0.5, y + 0.7, z + 6.5); a.pump(0.2)
+        a.damaged.clear(); a.events.clear()
+        a.use_item(yaw, pitch); a.pump(1.3)
+        a.release(); a.pump(0.8)
+        expect(cows[0][0] in a.damaged, f'the arrow hurts the cow ({a.damaged})')
+        expect({'minecraft:entity.cow.hurt', 'minecraft:entity.cow.death'} & set(a.sounds()), f'it moos in pain, or dies ({a.sounds()})')
+        a.run(f'kill @e[type=cow]')
+
+    # ---- snowballs ----
+    a.run('give ProjOp snowball 4', 0.4)
+    a.hold(2); a.pump(0.2)
+    a.events.clear(); a.spawned.clear()
+    a.use_item(0, -20); a.pump(0.4)
+    balls = [s for s in a.of(SNOWBALL) if s[5] == a.id]
+    expect(len(balls) == 1, f'a snowball is thrown ({a.spawned})')
+    expect('minecraft:entity.snowball.throw' in a.sounds(), f'with the throw sound ({a.sounds()})')
+    expect(a.slot(38, 0) == (ITEM_SNOWBALL, 3), f'one used ({a.slot(38, 0)})')
+    a.pump(2.5)
+    expect(balls and balls[0][0] in a.removed(), 'it breaks')
+
+    # ---- ender pearls ----
+    a.run('give ProjOp ender_pearl 2', 0.4)
+    a.hold(3); a.pump(0.2)
+    a.events.clear(); a.spawned.clear(); a.cooldowns.clear()
+    hp0 = a.health
+    a.use_item(0, 0); a.pump(0.1)
+    a.use_item(0, 0); a.pump(0.1)
+    pearls = [s for s in a.of(ENDER_PEARL) if s[5] == a.id]
+    expect(len(pearls) == 1, f'one pearl, the second blocked by the cooldown ({a.spawned})')
+    expect(('minecraft:ender_pearl', 20) in a.cooldowns, f'a one second cooldown ({a.cooldowns})')
+    expect(a.slot(39, 0) == (ITEM_PEARL, 1), f'one pearl used ({a.slot(39, 0)})')
+    for _ in range(40):
+        a.pump(0.05)
+        if a.pos[2] > z + 9: break
+    expect(a.pos[2] > z + 9 and a.pos[2] < z + 12, f'teleported to the wall ({a.pos})')
+    # Where the pearl was at the start of its last tick can be against the wall: a real
+    # client pushes itself out of the blocks, so step back as it would.
+    a.move(a.pos[0], a.pos[1], min(a.pos[2], z + 11.6)); a.pump(0.6)
+    expect(hp0 - a.health == 5, f'for 5 damage ({hp0} -> {a.health})')
+    expect('minecraft:entity.player.teleport' in a.sounds(), f'with the teleport sound ({a.sounds()})')
+    print('done')
+
+if __name__ == '__main__':
+    main()

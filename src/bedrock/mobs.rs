@@ -17,6 +17,8 @@ mod key {
     pub const COLOR: u32 = 3;
     pub const NAME: u32 = 4;
     pub const AIR: u32 = 7;
+    pub const CUSTOM_DISPLAY: u32 = 18;
+    pub const AUX_VALUE_DATA: u32 = 36;
     pub const SCALE: u32 = 38;
     pub const MAX_AIR: u32 = 42;
     pub const WIDTH: u32 = 53;
@@ -32,6 +34,7 @@ mod bf {
     pub const SPRINTING: u32 = 3;
     pub const INVISIBLE: u32 = 5;
     pub const BABY: u32 = 11;
+    pub const CRITICAL: u32 = 13;
     pub const SHOW_NAME: u32 = 14;
     pub const NO_AI: u32 = 16;
     pub const SILENT: u32 = 17;
@@ -46,7 +49,10 @@ mod bf {
     pub const HAS_COLLISION: u32 = 48;
     pub const HAS_GRAVITY: u32 = 49;
     pub const FIRE_IMMUNE: u32 = 50;
+    pub const LINGERING: u32 = 47;
+    pub const ENCHANTED: u32 = 52;
     pub const SWIMMING: u32 = 57;
+    pub const BRIBED: u32 = 58;
     pub const SLEEPING: u32 = 76;
 }
 
@@ -209,6 +215,42 @@ fn metadata(d: &Synced) -> Meta {
         set(bf::ANGRY, !matches!(d.get(m::WOLF_ANGER_END_TIME), Value::Long(-1) | Value::Long(0)));
         color = Some(d.get(m::WOLF_COLLAR_COLOR).as_int() as u8 & 15);
     }
+    // Projectiles, as Geyser shows them: crit arrows, spectral arrows (BRIBED picks their
+    // texture), tipped arrows by colour, shiny tridents, thrown items at half size, potions
+    // by Bedrock potion id.
+    let mut custom_display = None;
+    let mut aux = None;
+    let mut s = scale(d);
+    let mut box_scale = s;
+    if t.is_a(base::ABSTRACTARROW) {
+        set(bf::CRITICAL, d.get(m::ABSTRACT_ARROW_ID_FLAGS).as_byte() & 1 != 0);
+        set(bf::BRIBED, d.ty == ty::SPECTRAL_ARROW);
+        if d.ty == ty::ARROW {
+            custom_display = Some(tipped_arrow_id(d.get(m::ARROW_ID_EFFECT_COLOR).as_int()));
+        }
+        if d.ty == ty::TRIDENT {
+            set(bf::ENCHANTED, d.get(m::THROWN_TRIDENT_ID_FOIL).as_bool());
+        }
+    }
+    if t.is_a(base::THROWABLEITEMPROJECTILE) {
+        s = 0.5;
+        box_scale = 1.0;
+        if t.is_a(base::ABSTRACTTHROWNPOTION) {
+            if let Value::Item(stack) = d.get(m::THROWABLE_ITEM_PROJECTILE_ITEM_STACK) {
+                let potion = item::potion_of(stack);
+                aux = Some(potion.unwrap_or(0) as i16);
+                // Water, mundane, thick and awkward potions don't shine.
+                set(bf::ENCHANTED, potion.is_some_and(|p| !matches!(p, 0 | 1 | 3 | 4)));
+            }
+            set(bf::LINGERING, d.ty == ty::LINGERING_POTION);
+        }
+    }
+    if let Some(c) = custom_display {
+        out.put(key::CUSTOM_DISPLAY, META_T_BYTE, |b| b.u8(c));
+    }
+    if let Some(a) = aux {
+        out.put(key::AUX_VALUE_DATA, META_T_I16, |b| b.i16_le(a));
+    }
     out.put(key::FLAGS, META_T_I64, |b| b.zz64(flags as u64 as i64));
     let two = (flags >> 64) as u64 as i64;
     if two != 0 {
@@ -221,11 +263,44 @@ fn metadata(d: &Synced) -> Meta {
     out.put(key::ALWAYS_SHOW_NAME, META_T_BYTE, |b| b.u8(visible as u8));
     out.put(key::AIR, META_T_I16, |b| b.i16_le(air.clamp(-32768, 32767) as i16));
     out.put(key::MAX_AIR, META_T_I16, |b| b.i16_le(300));
-    let s = scale(d);
     out.put(key::SCALE, META_T_F32, |b| b.f32_le(s));
-    out.put(key::WIDTH, META_T_F32, |b| b.f32_le(t.width * s));
-    out.put(key::HEIGHT, META_T_F32, |b| b.f32_le(t.height * s));
+    out.put(key::WIDTH, META_T_F32, |b| b.f32_le(t.width * box_scale));
+    out.put(key::HEIGHT, META_T_F32, |b| b.f32_le(t.height * box_scale));
     out
+}
+
+/// Geyser's `Potion.toTippedArrowId`: a Java arrow colour to the Bedrock tipped arrow
+/// (potion id + 1; 0 for a plain arrow or a colour no potion has).
+fn tipped_arrow_id(color: i32) -> u8 {
+    if color == -1 {
+        return 0;
+    }
+    const COLORS: [(i32, u8); 22] = [
+        (3694022, 0), // water, mundane, thick, awkward
+        (12779366, 5),
+        (16185078, 7),
+        (16646020, 9),
+        (16750848, 12),
+        (3402751, 14),
+        (9154528, 17),
+        (9274086, 37),
+        (9274854, 39),
+        (10017472, 19),
+        (16262179, 21),
+        (11101546, 23),
+        (8889187, 25),
+        (13458603, 28),
+        (16762624, 31),
+        (4738376, 34),
+        (5882118, 2),
+        (15978425, 40),
+        (12438015, 43),
+        (7891290, 44),
+        (10092451, 45),
+        (9214860, 46),
+    ];
+    let c = color & 0xFF_FFFF;
+    COLORS.iter().find(|e| e.0 == c).map_or(0, |e| e.1 + 1)
 }
 
 /// AddActor for a mob, followed by what pairing sends (equipment). The caller checks the
@@ -369,6 +444,14 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
             out.push((ANIMATE, b));
         }
         MobUpdate::Passengers { .. } => {}
+        MobUpdate::Flight { id, pos, yaw, pitch } => {
+            shown.pos = *pos;
+            shown.yaw = *yaw;
+            shown.pitch = *pitch;
+            shown.head_yaw = *yaw;
+            shown.on_ground = false;
+            out.push(move_absolute(*id, shown, false));
+        }
     }
 }
 

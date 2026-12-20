@@ -130,6 +130,13 @@ impl Border {
         (x - x0).min(x1 - x).min(z - z0).min(z1 - z)
     }
 
+    /// Vanilla `clampVec3ToBound`: a point moved just inside the border.
+    pub fn clamp(&self, x: f64, z: f64) -> (f64, f64) {
+        let [x0, z0, x1, z1] = self.bounds();
+        let e = 1.0e-5_f32 as f64;
+        (x.clamp(x0, x1 - e), z.clamp(z0, z1 - e))
+    }
+
     pub fn contains(&self, x: f64, z: f64) -> bool {
         let [x0, z0, x1, z1] = self.bounds();
         x >= x0 && x < x1 && z >= z0 && z < z1

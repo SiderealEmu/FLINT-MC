@@ -1059,6 +1059,15 @@ impl Play {
             sb::USE_ITEM => {
                 let hand = r.var()?;
                 let seq = r.var()?;
+                // Vanilla turns the player to the packet's rotation first (handleUseItem).
+                if r.remaining() >= 8 {
+                    let (yaw, pitch) = (r.f32_be()?, r.f32_be()?);
+                    if (yaw, pitch) != (self.pos.yaw, self.pos.pitch) && yaw.is_finite() && pitch.is_finite() && self.awaiting_tp == 0 && !self.dead {
+                        self.pos.yaw = yaw;
+                        self.pos.pitch = pitch.clamp(-90.0, 90.0);
+                        self.game.send(ToGame::Move { id: me, pos: self.pos });
+                    }
+                }
                 if (0..2).contains(&hand) {
                     self.game.send(ToGame::UseItem { id: me, hand: hand as u8, seq });
                 }
@@ -1342,7 +1351,7 @@ impl Play {
                 }
             }
             Event::TakeItem { collector, item, count } => {
-                if self.entities.contains_key(item) {
+                if self.entities.contains_key(item) || self.mobs.contains(item) {
                     self.c.send(cb::TAKE_ITEM_ENTITY, |b| {
                         b.var(*item);
                         b.var(*collector);
@@ -1710,6 +1719,23 @@ impl Play {
                     b.text_nbt(message);
                 });
             }
+            Event::PortalTravel => {
+                // Vanilla `TeleportTransition.playPortalSound`: level event 1032, which the
+                // client plays where the player is.
+                self.c.send(cb::LEVEL_EVENT, |b| {
+                    b.i32_be(1032);
+                    b.block_pos(0, 0, 0);
+                    b.i32_be(0);
+                    b.bool(false);
+                });
+            }
+            Event::ShowCredits => {
+                // `ServerPlayer.showEndCredits`: game event 4 (win game).
+                self.c.send(cb::GAME_EVENT, |b| {
+                    b.u8(4);
+                    b.f32_be(0.0);
+                });
+            }
             Event::YouRespawned { pos } => {
                 self.dead = false;
                 self.pos = *pos;
@@ -1753,6 +1779,20 @@ impl Play {
                         b.f32_be(1.0); // speed
                         b.var(1); // weight
                     }
+                });
+            }
+            Event::GameEvent { event, value } => {
+                let (event, value) = (*event, *value);
+                self.c.send(cb::GAME_EVENT, |b| {
+                    b.u8(event);
+                    b.f32_be(value);
+                });
+            }
+            Event::Cooldown { item, ticks } => {
+                let (name, ticks) = (crate::data::items::item(*item).name, *ticks);
+                self.c.send(cb::COOLDOWN, |b| {
+                    b.str(&format!("minecraft:{name}"));
+                    b.var(ticks);
                 });
             }
             Event::Impulse(v) => {
