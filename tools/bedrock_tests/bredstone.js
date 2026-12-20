@@ -4,7 +4,9 @@
 // (the lamp returns to its first block); a note block tuned with a click plays Bedrock's
 // "note" sound ((instrument << 8) | note) and its particle block event (bedrock-protocol
 // names block event type 1 "change_state": it is the instrument here); a piston pushing
-// stone, its arm drawn from PistonArm block actor data.
+// stone, its arm drawn from PistonArm block actor data; a dispenser firing; tripwire hooks
+// attaching across string; a water bucket poured and picked up again; flint and steel
+// lighting a fire on netherrack and a nether portal in an obsidian frame.
 // usage: node bredstone.js <port>
 const bedrock = require('bedrock-protocol')
 const port = +process.argv[2]
@@ -123,6 +125,107 @@ c.once('spawn', async () => {
   use(PX + 1, by, PZ); await sleep(600)
   states = arm(be).map(v => v.State.value)
   check('and back in (state 3, then 0)', states.includes(3) && states[states.length - 1] === 0, short(arm(be)))
+
+  // A dispenser (facing the player, north) with cobblestone in it fires when its lever is
+  // pulled: the click, the smoke out of its north face and one item flying out.
+  const DX = bx - 5, DZ = bz + 2
+  await place('minecraft:dispenser', DX, by, DZ)
+  await place('minecraft:lever', DX + 1, by, DZ)
+  const cob = await pick('minecraft:cobblestone', 3, 1)
+  let o = count('container_open')
+  use(DX, by, DZ); await sleep(400)
+  const win = since('container_open', o).find(p => p.window_type === 'dispenser')
+  check('the dispenser opened', win, short(since('container_open', o)))
+  const r = await request([{ type_id: 'place', legacy_type_id: 1, count: 3, source: slot('hotbar', 1, cob), destination: slot('container', 0, 0) }])
+  check('cobblestone put into the dispenser', r && r.status === 'ok', short(r))
+  if (win) { c.queue('container_close', { window_id: win.window_id, window_type: win.window_type, server: false }); await sleep(300) }
+  const le = count('level_event'), items = count('add_item_entity')
+  use(DX + 1, by, DZ); await sleep(600)
+  const evs2 = since('level_event', le).filter(p => Math.floor(p.position.x) === DX && Math.floor(p.position.z) <= DZ)
+  check('Bedrock heard the dispenser click', evs2.some(p => p.event === 'sound_click'), short(since('level_event', le)))
+  check('and saw smoke out of its north face', evs2.some(p => p.event === 'particle_shoot' && p.data === 1), short(evs2))
+  const flew = since('add_item_entity', items).filter(p => p.item && p.item.network_id === ids['minecraft:cobblestone'])
+  check('one cobblestone flew out', flew.length === 1, short(since('add_item_entity', items)))
+
+  // Tripwire: two hooks on walls facing each other along x, two blocks north of the
+  // player, string between them; the second hook attaches both (Bedrock's "attach" sound)
+  // and the string changes.
+  const TX = bx - 3, TZ = bz - 4
+  await place('minecraft:stone', TX - 1, by, TZ)
+  await place('minecraft:stone', TX + 5, by, TZ)
+  await place('minecraft:tripwire_hook', TX, by, TZ)
+  for (let i = 1; i <= 3; i++) await place('minecraft:string', TX + i, by, TZ)
+  const tn = count('update_block'), ts = count('level_sound_event')
+  await place('minecraft:tripwire_hook', TX + 4, by, TZ)
+  await sleep(300)
+  const att = since('level_sound_event', ts).filter(p => p.sound_id === 'attach')
+  check('the hooks attach with Bedrock\'s attach sound', att.length >= 1, short(since('level_sound_event', ts)))
+  const strUps = since('update_block', tn).filter(p => p.position.z === TZ && p.position.y === by && p.position.x > TX && p.position.x < TX + 4)
+  check('and the string between them changed (attached)', new Set(strUps.map(p => p.position.x)).size === 3, short(strUps))
+
+  // Buckets: the client clicks the top of the ground to pour water (it spreads), then
+  // clicks the water itself with an empty bucket. Creative players keep their bucket and
+  // get a water bucket in their inventory. Ids are Bedrock's block state hashes.
+  const AIR = -604749536, WATER = 1211861802
+  const QX = bx + 2, QZ = bz + 3
+  const atQ = (x, z, k) => since('update_block', k).filter(p => p.position.x === x && p.position.y === by && p.position.z === z).map(p => p.block_runtime_id)
+  const heldNow = () => {
+    const u = (got.inventory_slot || []).filter(p => (p.window_id === 'inventory' || p.window_id === 0) && p.slot === 0)
+    const it = u.length && u[u.length - 1].item
+    return it && it.stack_id ? it.stack_id : held
+  }
+  if (held) await request([{ type_id: 'destroy', legacy_type_id: 4, count: 1, source: slot('hotbar', 0, heldNow()) }])
+  held = await pick('minecraft:water_bucket', 1, 0)
+  n = count('update_block'); snd = count('level_sound_event')
+  use(QX, by - 1, QZ); await sleep(700)
+  check('pouring a water bucket made a water source', atQ(QX, QZ, n)[0] === WATER, short(atQ(QX, QZ, n)))
+  check('which spread', atQ(QX + 1, QZ, n).length > 0 && atQ(QX - 1, QZ, n).length > 0, short(since('update_block', n).slice(0, 6)))
+  check('with Bedrock\'s bucket.empty.water sound', since('level_sound_event', snd).some(p => p.sound_id === 'bucket.empty.water'), short(since('level_sound_event', snd)))
+  await request([{ type_id: 'destroy', legacy_type_id: 4, count: 1, source: slot('hotbar', 0, heldNow()) }])
+  held = await pick('minecraft:bucket', 1, 0)
+  n = count('update_block'); snd = count('level_sound_event')
+  const inv = (got.inventory_slot || []).length, invc = (got.inventory_content || []).length
+  use(QX, by, QZ); await sleep(500)
+  check('an empty bucket took the source back (air)', atQ(QX, QZ, n)[0] === AIR, short(atQ(QX, QZ, n)))
+  check('with Bedrock\'s bucket.fill.water sound', since('level_sound_event', snd).some(p => p.sound_id === 'bucket.fill.water'), short(since('level_sound_event', snd)))
+  const wb = ids['minecraft:water_bucket']
+  const gotWb = since('inventory_slot', inv).some(p => p.item && p.item.network_id === wb) ||
+    since('inventory_content', invc).some(p => (p.input || []).some(i => i.network_id === wb))
+  check('and a water bucket appeared in the inventory', gotWb, short(since('inventory_slot', inv)))
+
+  // Fire: flint and steel on netherrack lights a fire on top (age 0) with Bedrock's ignite
+  // sound (Bedrock fire also has minecraft:connection_* states, all 0 here); inside an
+  // obsidian frame it lights a nether portal (Bedrock's "portal").
+  const FIRE = -277486115, PORTAL_X = 751032985
+  const FX = bx + 2, FZ = bz - 6
+  const atF = (x, y, z, k) => since('update_block', k).filter(p => p.position.x === x && p.position.y === y && p.position.z === z).map(p => p.block_runtime_id)
+  const hold = async name => {
+    await request([{ type_id: 'destroy', legacy_type_id: 4, count: 1, source: slot('hotbar', 0, heldNow()) }])
+    held = await pick(name, 1, 0)
+  }
+  await hold('minecraft:netherrack')
+  use(FX, by - 1, FZ); await sleep(300)
+  await hold('minecraft:flint_and_steel')
+  n = count('update_block'); snd = count('level_sound_event')
+  use(FX, by, FZ); await sleep(500)
+  check('flint and steel lit a fire on the netherrack', atF(FX, by + 1, FZ, n)[0] === FIRE, short(atF(FX, by + 1, FZ, n)))
+  check('with Bedrock\'s ignite sound', since('level_sound_event', snd).some(p => p.sound_id === 'ignite'), short(since('level_sound_event', snd)))
+  // An obsidian frame along x, 2 wide and 3 tall inside: columns first, then the top
+  // middle blocks against the columns' sides.
+  const OX = bx - 3, OZ = bz - 7
+  await hold('minecraft:obsidian')
+  for (const dx of [0, 1, 2, 3]) { use(OX + dx, by - 1, OZ); await sleep(120) }
+  for (const dx of [0, 3]) for (let dy = 0; dy < 4; dy++) { use(OX + dx, by + dy, OZ); await sleep(120) }
+  const side = (x, y, z, face) => c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use', actions: [],
+    transaction_data: { action_type: 'click_block', trigger_type: 'player_input', block_position: { x, y, z }, face, hotbar_slot: 0, hand: 'main_hand',
+      held_item: { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: { has_nbt: 'false', can_place_on: [], can_destroy: [] } }, player_pos: sg, click_pos: { x: 0.5, y: 0.5, z: 0.5 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
+  side(OX, by + 4, OZ, 5); await sleep(150)
+  side(OX + 3, by + 4, OZ, 4); await sleep(150)
+  await hold('minecraft:flint_and_steel')
+  n = count('update_block')
+  use(OX + 1, by, OZ); await sleep(600)
+  const inside = [[1, 1], [2, 1], [1, 2], [2, 2], [1, 3], [2, 3]].map(([dx, dy]) => atF(OX + dx, by + dy, OZ, n).slice(-1)[0])
+  check('flint and steel inside an obsidian frame lit a nether portal', inside.every(v => v === PORTAL_X), short(inside))
   finish()
 })
 
@@ -132,4 +235,4 @@ function finish() {
   console.log(`${pass}/${results.length} passed`)
   c.disconnect(); setTimeout(() => process.exit(0), 200)
 }
-setTimeout(() => { console.log('TIMEOUT'); finish() }, 30000)
+setTimeout(() => { console.log('TIMEOUT'); finish() }, 50000)

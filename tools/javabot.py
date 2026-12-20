@@ -186,6 +186,21 @@ class Client:
         self.dig_seq += 1
         self.send(66, vi(0) + pos_long(x, y, z) + vi(face) + struct.pack('>fff', 0.5, 1.0, 0.5) + b'\x00\x00' + vi(self.dig_seq))
 
+    def use_item(self, yaw, pitch):
+        """Use the held item in the air (right click), looking at yaw/pitch."""
+        self.dig_seq += 1
+        self.send(67, vi(0) + vi(self.dig_seq) + struct.pack('>ff', yaw, pitch))
+
+    def look_at(self, tx, ty, tz):
+        """Turn to look at a point from the eyes; returns (yaw, pitch)."""
+        import math
+        ex, ey, ez = self.pos[0], self.pos[1] + 1.62, self.pos[2]
+        dx, dy, dz = tx - ex, ty - ey, tz - ez
+        yaw = -math.degrees(math.atan2(dx, dz))
+        pitch = -math.degrees(math.atan2(dy, math.hypot(dx, dz)))
+        self.look(yaw, pitch)
+        return yaw, pitch
+
     def place(self, item, x, y, z):
         """Place a block at (x, y, z) from hotbar slot 0, clicking the top of the block below."""
         self.creative(36, item, 1); self.pump(0.1)

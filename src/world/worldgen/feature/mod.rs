@@ -18,6 +18,7 @@ pub mod shape;
 pub mod shape_blocks;
 pub mod state;
 pub mod survive;
+pub mod templates;
 pub mod tree;
 
 use super::biome::{BiomeId, Source};
@@ -69,6 +70,9 @@ fn parse_type(v: &Value) -> R<Arc<Feature>> {
         return Ok(f);
     }
     if let Some(f) = nether_end::parse(t, v)? {
+        return Ok(f);
+    }
+    if let Some(f) = templates::parse(t, v)? {
         return Ok(f);
     }
     if unported().lock().unwrap().insert(t.to_string()) {
@@ -527,12 +531,32 @@ mod tests {
     }
 
     /// Decorates around each center and compares its 3x3 chunks with the dump.
+    /// Takes vanilla's side of exact climate ties from a dump's "noise" lines (the 7x7 around a
+    /// center; vanilla's pick depends on its thread). Returns the real noise biome differences.
+    fn adopt_tied_biomes(g: &Generator, chunks: &HashMap<(i32, i32), Vec<&str>>, c: (i32, i32)) -> usize {
+        let mut bad = 0;
+        for dz in -3..=3 {
+            for dx in -3..=3 {
+                let k = (c.0 + dx, c.1 + dz);
+                if let Some(line) = chunks.get(&k).and_then(|l| l.iter().find(|l| l.starts_with("noise "))) {
+                    let want: Vec<_> = line.split(' ').skip(3).map(|v| registry().biome(v).unwrap()).collect();
+                    let (ties, real) = g.adopt_tied_noise_biomes(k.0, k.1, &want);
+                    if ties > 0 || real > 0 {
+                        eprintln!("chunk {},{}: {ties} noise biome ties (vanilla's taken), {real} real differences", k.0, k.1);
+                    }
+                    bad += real;
+                }
+            }
+        }
+        bad
+    }
+
     fn compare_centers(g: &Generator, text: &str, centers: &[(i32, i32)], max_kinds: usize) -> usize {
         let (pal, chunks) = index(text);
         let mut bad = 0;
         for &c in centers {
+            let mut here = adopt_tied_biomes(g, &chunks, c);
             let protos = decorate_around(g, c);
-            let mut here = 0;
             for dz in -1..=1 {
                 for dx in -1..=1 {
                     let k = (c.0 + dx, c.1 + dz);
@@ -603,7 +627,13 @@ mod tests {
         let Ok(text) = std::fs::read_to_string(format!("{base}.txt")) else { return };
         let Ok(list) = std::fs::read_to_string(std::env::var("FLINT_CENTERS").unwrap_or(format!("{base}.centers"))) else { return };
         let seed = std::env::var("FLINT_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(12345);
-        let g = Generator::new("overworld", Source::MultiNoise(biome::preset("overworld").unwrap()), seed, -64, 384).unwrap();
+        // FLINT_DIM: overworld (default), nether or end
+        let g = match std::env::var("FLINT_DIM").as_deref() {
+            Ok("nether") => Generator::new("nether", Source::MultiNoise(biome::preset("nether").unwrap()), seed, 0, 256),
+            Ok("end") => Generator::new("end", Source::the_end(), seed, 0, 256),
+            _ => Generator::new("overworld", Source::MultiNoise(biome::preset("overworld").unwrap()), seed, -64, 384),
+        }
+        .unwrap();
         let max_kinds = std::env::var("FLINT_DIFF_KINDS").ok().and_then(|v| v.parse().ok()).unwrap_or(6);
         let (pal, chunks) = index(&text);
         let mut bad = 0;
@@ -613,20 +643,7 @@ mod tests {
                 eprintln!("center {},{}: skipped (terrain shaped by a structure)", c.0, c.1);
                 continue;
             }
-            // vanilla's side of exact climate ties ("noise" lines of the 7x7)
-            for dz in -3..=3 {
-                for dx in -3..=3 {
-                    let k = (c.0 + dx, c.1 + dz);
-                    if let Some(line) = chunks.get(&k).and_then(|l| l.iter().find(|l| l.starts_with("noise "))) {
-                        let want: Vec<_> = line.split(' ').skip(3).map(|v| registry().biome(v).unwrap()).collect();
-                        let (ties, real) = g.adopt_tied_noise_biomes(k.0, k.1, &want);
-                        if ties > 0 || real > 0 {
-                            eprintln!("chunk {},{}: {ties} noise biome ties (vanilla's taken), {real} real differences", k.0, k.1);
-                        }
-                        bad += real;
-                    }
-                }
-            }
+            bad += adopt_tied_biomes(&g, &chunks, c);
             let protos = decorate_around_structures(&g, c);
             let mut here = 0;
             for dz in -1..=1 {
@@ -689,8 +706,7 @@ mod tests {
         errors.dedup();
         assert!(errors.is_empty(), "{errors:#?}");
         let unported = super::unported().lock().unwrap().clone();
-        // templates (desert wells, fossils, sulfur springs) come with structures
-        let unported: Vec<_> = unported.into_iter().filter(|t| t != "template" && t != "fossil").collect();
+        let unported: Vec<_> = unported.into_iter().collect();
         assert!(unported.is_empty(), "{unported:?}");
     }
 

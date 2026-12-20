@@ -10,8 +10,14 @@
 import sys, os, json, struct, time
 sys.path.insert(0, os.path.dirname(__file__))
 import javabot
-from javabot import vi, rvi, st, expect
+from javabot import vi, rvi, st
 from command_bot import Bot, offline_uuid, text
+
+RESULTS = []
+
+def expect(cond, what):
+    RESULTS.append(bool(cond))
+    return javabot.expect(cond, what)
 
 def join(name, out):
     b = Bot(name, f'{out}/{name}')
@@ -164,3 +170,6 @@ def main():
 
 if __name__ == '__main__':
     main()
+    if RESULTS:
+        print(f'{sum(RESULTS)}/{len(RESULTS)} passed')
+        sys.exit(0 if all(RESULTS) else 1)

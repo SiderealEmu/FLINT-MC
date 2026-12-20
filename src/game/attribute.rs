@@ -32,29 +32,83 @@ pub const WAYPOINT_TRANSMIT_RANGE: u8 = 38;
 
 pub const COUNT: usize = 40;
 
-/// The attributes Flint tracks for players: id, registry name, the player's base value,
-/// range, and whether vanilla syncs it to the client.
+/// A player's attributes (vanilla `Player.createAttributes`): registry id, name, the
+/// player's base value, range, and whether vanilla syncs it to the client.
 const TRACKED: &[(u8, &str, f64, f64, f64, bool)] = &[
+    (0, "air_drag_modifier", 1.0, 0.0, 2048.0, true),
     (ARMOR, "armor", 0.0, 0.0, 30.0, true),
     (ARMOR_TOUGHNESS, "armor_toughness", 0.0, 0.0, 20.0, true),
     (ATTACK_DAMAGE, "attack_damage", 1.0, 0.0, 2048.0, false),
+    (4, "attack_knockback", 0.0, 0.0, 5.0, false),
     (ATTACK_SPEED, "attack_speed", 4.0, 0.0, 1024.0, true),
+    (6, "below_name_distance", 10.0, 0.0, 512.0, true),
+    (7, "block_break_speed", 1.0, 0.0, 1024.0, true),
+    (8, "block_interaction_range", 4.5, 0.0, 64.0, true),
+    (9, "bounciness", 0.0, 0.0, 1.0, true),
     (BURNING_TIME, "burning_time", 1.0, 0.0, 1024.0, true),
+    (11, "camera_distance", 4.0, 0.0, 32.0, true),
     (EXPLOSION_KNOCKBACK_RESISTANCE, "explosion_knockback_resistance", 0.0, 0.0, 1.0, true),
+    (13, "entity_interaction_range", 3.0, 0.0, 64.0, true),
+    (14, "fall_damage_multiplier", 1.0, 0.0, 100.0, true),
+    (17, "friction_modifier", 1.0, 0.0, 2048.0, true),
+    (18, "gravity", 0.08, -1.0, 1.0, true),
+    (19, "jump_strength", 0.42f32 as f64, 0.0, 32.0, true),
     (KNOCKBACK_RESISTANCE, "knockback_resistance", 0.0, -2.0, 1.0, false),
     (LUCK, "luck", 0.0, -1024.0, 1024.0, true),
     (MAX_ABSORPTION, "max_absorption", 0.0, 0.0, 2048.0, true),
     (MAX_HEALTH, "max_health", 20.0, 1.0, 1024.0, true),
     (MINING_EFFICIENCY, "mining_efficiency", 0.0, 0.0, 1024.0, true),
+    (25, "movement_efficiency", 0.0, 0.0, 1.0, true),
     (MOVEMENT_SPEED, "movement_speed", 0.1f32 as f64, 0.0, 1024.0, true),
+    (27, "name_tag_distance", 64.0, 0.0, 512.0, true),
     (OXYGEN_BONUS, "oxygen_bonus", 0.0, 0.0, 1024.0, true),
     (SAFE_FALL_DISTANCE, "safe_fall_distance", 3.0, -1024.0, 1024.0, true),
+    (30, "scale", 1.0, 0.0625, 16.0, true),
     (SNEAKING_SPEED, "sneaking_speed", 0.3, 0.0, 1.0, true),
+    (33, "step_height", 0.6, 0.0, 10.0, true),
     (SUBMERGED_MINING_SPEED, "submerged_mining_speed", 0.2, 0.0, 20.0, true),
     (SWEEPING_DAMAGE_RATIO, "sweeping_damage_ratio", 0.0, 0.0, 1.0, true),
     (WATER_MOVEMENT_EFFICIENCY, "water_movement_efficiency", 0.0, 0.0, 1.0, true),
     (WAYPOINT_TRANSMIT_RANGE, "waypoint_transmit_range", 6.0e7, 0.0, 6.0e7, false),
+    (39, "waypoint_receive_range", 6.0e7, 0.0, 6.0e7, false),
 ];
+
+/// Whether players have this attribute at all.
+pub fn player_has(id: u8) -> bool {
+    TRACKED.iter().any(|t| t.0 == id)
+}
+
+/// A player's default base value of an attribute.
+pub fn player_default(id: u8) -> f64 {
+    TRACKED.iter().find(|t| t.0 == id).map_or(0.0, |t| t.2)
+}
+
+/// Vanilla's saved operation names, by our operation number.
+pub const OPERATIONS: [&str; 3] = ["add_value", "add_multiplied_base", "add_multiplied_total"];
+
+/// Base values and permanent modifiers from a player's save (vanilla `attributes`, which
+/// `/attribute` changes): (attribute, base, modifiers).
+pub fn saved(p: &Player) -> Vec<(u8, f64, Vec<Modifier>)> {
+    let Some(list) = p.extra.list("attributes") else { return Vec::new() };
+    let mut out = Vec::new();
+    for t in list {
+        let Some(c) = t.as_compound() else { continue };
+        let Some(id) = c.get("id").and_then(crate::nbt::Tag::as_str).and_then(by_name) else { continue };
+        let base = c.get("base").and_then(crate::nbt::Tag::as_f64).unwrap_or(player_default(id));
+        let mods = c
+            .list("modifiers")
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(|m| {
+                let m = m.as_compound()?;
+                let op = OPERATIONS.iter().position(|o| Some(*o) == m.get("operation").and_then(crate::nbt::Tag::as_str))? as u8;
+                Some(Modifier { id: m.get("id")?.as_str()?.to_string(), amount: m.get("amount")?.as_f64()?, op })
+            })
+            .collect();
+        out.push((id, base, mods));
+    }
+    out
+}
 
 pub fn by_name(n: &str) -> Option<u8> {
     let n = n.strip_prefix("minecraft:").unwrap_or(n);
@@ -213,6 +267,12 @@ fn modifiers(p: &Player, mut out: impl FnMut(u8, String, f64, u8)) {
 /// Every tracked attribute with its modifiers.
 pub fn snapshot(p: &Player) -> Vec<Attr> {
     let mut list: Vec<Attr> = TRACKED.iter().map(|t| Attr { id: t.0, base: t.2, mods: Vec::new() }).collect();
+    for (id, base, mods) in saved(p) {
+        if let Some(a) = list.iter_mut().find(|a| a.id == id) {
+            a.base = base;
+            a.mods = mods;
+        }
+    }
     modifiers(p, |attr, id, amount, op| {
         if let Some(a) = list.iter_mut().find(|a| a.id == attr) {
             // One modifier per id, the last one wins (vanilla replaces by id).

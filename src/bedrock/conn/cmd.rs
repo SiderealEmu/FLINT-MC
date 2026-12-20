@@ -28,6 +28,12 @@ const ARG_RAW_TEXT: u32 = 70;
 const MAX_OVERLOADS: usize = 64;
 
 /// Java boss bar colours (white is 6) to Bedrock's (white is 7, 6 is rebecca purple).
+/// A normal random number (mean 0, deviation 1), like Java's `nextGaussian`.
+fn gaussian() -> f32 {
+    let (u, v) = (fastrand::f32().max(f32::MIN_POSITIVE), fastrand::f32());
+    (-2.0 * u.ln()).sqrt() * (std::f32::consts::TAU * v).cos()
+}
+
 fn boss_color(c: u8) -> u8 {
     if c == 6 { 7 } else { c.min(7) }
 }
@@ -380,6 +386,38 @@ impl Conn {
                 });
             }
             CmdEvent::Difficulty(d) => self.send(SET_DIFFICULTY, |b| b.uvar(*d as u32)),
+            CmdEvent::NoRespawnBlock => self.message_event(&Text::key("block.minecraft.spawn.not_valid"), false),
+            CmdEvent::TickingState { .. } | CmdEvent::TickingStep(_) | CmdEvent::Camera(_) => {}
+            // Bedrock has no spectator camera: the player is moved along instead.
+            CmdEvent::ViewPos(pos) => {
+                self.pos = *pos;
+                self.teleport(*pos);
+                self.update_chunks();
+            }
+            CmdEvent::Particle { particle, pos, delta, count, .. } => {
+                if particle.bedrock.is_empty() {
+                    return;
+                }
+                // Bedrock spawns one effect per packet: spread them here, at most 64.
+                let n = (*count).clamp(1, 64);
+                for _ in 0..n {
+                    let mut p = [pos[0] as f32, pos[1] as f32, pos[2] as f32];
+                    if *count > 0 {
+                        for (a, d) in p.iter_mut().zip(delta) {
+                            *a += gaussian() * d;
+                        }
+                    }
+                    self.send(SPAWN_PARTICLE_EFFECT, |b| {
+                        b.u8(0);
+                        b.zz64(-1);
+                        for v in p {
+                            b.f32_le(v);
+                        }
+                        b.str(particle.bedrock);
+                        b.bool(false);
+                    });
+                }
+            }
             CmdEvent::WorldSpawn { pos, .. } => {
                 self.send(SET_SPAWN_POSITION, |b| {
                     b.zz32(1); // world spawn

@@ -168,8 +168,8 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   seconds. The chosen effects are saved in vanilla's format.
 - Crafters (both editions): placed facing the player, a 3x3 grid that previews the recipe
   result, slots switched off and on by clicking them, hoppers spreading items one per slot
-  around switched-off slots, all saved in vanilla's format. Firing on a redstone pulse
-  comes with redstone.
+  around switched-off slots, all saved in vanilla's format. A redstone pulse crafts: the
+  result goes into the container in front or flies out, with vanilla's sounds.
 - Maps (both editions): using an empty map draws the terrain around you as vanilla does
   (colours, shading by height, water depth), with player markers on and off the map and
   banner markers added by using a map on a banner. The cartography table copies, locks and
@@ -183,8 +183,30 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   order), torches and torch burnout, repeaters (delay, locking), comparators (compare and
   subtract, reading containers, cauldrons, composters and the rest), observers, levers,
   buttons, pressure plates, redstone lamps, note blocks, doors, trapdoors, fence gates,
-  copper bulbs, bells and trapped chests. Pistons, dispensers, droppers, daylight detectors,
-  crafter firing, rails, tripwire and TNT are next, then fluids and crops.
+  copper bulbs, bells and trapped chests. Pistons and sticky pistons push and pull up to 12
+  blocks, with slime and honey blocks dragging their neighbours and moving blocks saved
+  mid-push; moving blocks push items and mobs, slime launches them and honey drags what
+  stands on it. Dispensers and droppers fire from a random slot as vanilla does, using 26.x's
+  data-driven dispense behaviours: dropping items, passing them into containers, equipping
+  players, hatching spawn eggs, placing shulker boxes and carved pumpkins, filling bottles, charging respawn
+  anchors, waxing copper, shearing beehives. Rails join, curve and slope as vanilla's do
+  (a signal switches a junction), and powered and activator rails pass power up to 8 rails
+  along a line. Tripwire hooks attach across up to 40 strings, trip when a player or item
+  touches the string or it is cut, and shears disarm it. Daylight detectors follow the
+  sun, night and rain. Detector rails wait for minecarts; TNT, target blocks, sculk
+  sensors and the dispense behaviours that shoot projectiles, place vehicles or use
+  fire and bone meal are next.
+- Water and lava (both editions), ported from vanilla 26.4.1's flowing fluids: water
+  spreads 7 blocks and lava 3 (with vanilla's random delay for lava climbing back), each
+  heading for the nearest drop, through and around blocks by their real shapes (slabs,
+  stairs, fences), two water sources making a third, waterlogging stairs, slabs and the
+  rest, lava and water hardening into obsidian, cobblestone, stone or basalt with the
+  fizz, water turning to brittle ice beside blue ice, and bubble columns over soul sand
+  and magma blocks. Water and lava placed by world generation start flowing when their
+  chunk first ticks. Buckets pick up and pour water, lava and powder snow for players
+  (with a server-side line of sight check, as vanilla does) and dispensers, putting out
+  campfires and candles. Mobs swimming, being pushed by currents and burning in lava, and
+  crops, fire spread and random ticks are next.
 - Commands (both editions and the console), parsed with vanilla 26.4.1's own command tree
   and Brigadier rules, with vanilla's messages and errors: operators and permission levels
   (`ops.json`), whitelist, bans and IP bans (vanilla's files), `execute` (as, at, positioned,
@@ -195,10 +217,22 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   `/experience`, `/tag`, `/setblock`, `/fill`, `/clone`, `/setworldspawn`, `/title`,
   `/playsound`, `/stopsound`, `/tellraw`, `/msg`, `/say`, `/me`, `/teammsg`, `/random`,
   `/difficulty`, `/defaultgamemode`, `/seed`, `/kick`, `/list`, `/save-all`, `/save-off`,
-  `/save-on`, `/stop`, `/transfer` and `/help`. Java gets vanilla's command tree for the
-  player's level; Bedrock gets a matching command list. RCON speaks vanilla's protocol.
-  The remaining commands (time, weather, worldborder, item, functions and data packs,
-  loot, locate, summon and the rest) are being added.
+  `/save-on`, `/stop`, `/transfer`, `/help`, `/worldborder` (saved in `world_border.dat`),
+  `/time`, `/weather`, `/damage`, `/enchant`, `/rotate`, `/spreadplayers`, `/spawnpoint`,
+  `/summon`, `/particle`, `/tick`, `/attribute`, `/item` (with 26.x slot sources and item
+  modifiers, also in `execute if items`), `/recipe`, `/loot` and `/forceload` (saved in
+  `chunk_tickets.dat`; forced chunks keep loaded and run their block ticks). Entity commands and selectors (`@e`, `type=`, `nbt=`...) reach mobs too.
+  Java gets vanilla's command tree for the player's level; Bedrock gets a matching command
+  list. RCON speaks vanilla's protocol.
+- Data packs and functions: packs in the world's `datapacks` folder (folders or zip files,
+  with `pack.mcmeta` overlays) are enabled like vanilla (level.dat `DataPacks`, new packs
+  switched on). Their `.mcfunction` files run with `/function`, macros (`$` lines with
+  arguments from NBT, storage, blocks or entities), `return`, `return run`, `execute if
+  function`, function tags with `#minecraft:load` and `#minecraft:tick`, `/schedule` (saved
+  in `scheduled_events.dat`), `/datapack` and `/reload`, within `max_command_sequence_length`.
+  Other data pack contents (recipes, loot tables, advancements, worldgen) still come from
+  the built-in vanilla data. The remaining commands (locate, place,
+  advancement and the rest) are being added.
 - The default game mode is survival, on easy difficulty, with PvP on.
 - Plugins: WebAssembly plugins in Flint's own format ([`plugin-sdk/`](plugin-sdk)). Drop a
   `.wasm` file into `plugins/` and it works for Java and Bedrock players alike, with nothing
@@ -369,11 +403,16 @@ timeout_ms = 1000         # longest one event may run before the plugin is stopp
 - **Redstone.** The block update engine was compared with a vanilla 26.4.1 server tick by
   tick: [`tools/parity/`](tools/parity) builds the same contraptions in both (wire lines,
   repeaters, comparators, observers, torch burnout, clocks, powered blocks) and records every
-  block state and scheduled tick each game tick; all seven scenarios matched exactly. Unit
-  tests cover each component, and [`tools/redstone_bot.py`](tools/redstone_bot.py)
-  (16 checks: wire connecting, a lever lighting a lamp through a repeater, the lamp's turn-off
-  delay, the repeater's delay, a note block, breaking the wire) and `bredstone.js` (12 checks,
-  with Bedrock's own sounds and note particles) drive it from real clients' packets.
+  block state, scheduled block and fluid tick and container's items each game tick; all 21
+  scenarios (including pistons, slime blocks, quasi-connectivity, a dropper chain, a
+  crafter, rails, tripwire, water flow, lava channels and falls, waterlogging and bubble
+  columns) matched exactly. Unit tests cover each component, and
+  [`tools/redstone_bot.py`](tools/redstone_bot.py) (50 checks: wire connecting, a lever
+  lighting a lamp through a repeater, the lamp's turn-off delay, the repeater's delay, a note
+  block, breaking the wire, a piston, a dispenser firing, tripwire hooks attaching and the
+  player tripping the string, rails, a spawn egg hatching, pouring and picking up water)
+  and `bredstone.js` (29 checks, with Bedrock's own sounds, note particles, piston arm,
+  dispenser smoke, tripwire and buckets) drive it from real clients' packets.
 - **Plugins.** Unit tests run the example plugins with a stand-in game: events,
   commands, command clashes, timers, saved files, and a plugin that misbehaves on purpose
   ([`misbehave`](plugin-sdk/examples/misbehave/src/lib.rs): an endless loop, a 1 GiB

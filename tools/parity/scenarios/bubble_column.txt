@@ -1,0 +1,36 @@
+# Water over soul sand fills with an up-pushing bubble column, water over magma with a
+# down-dragging one; the column turns back into water when the soul sand goes.
+origin 1344 0 0
+area -1 -61 -1 3 -57 1
+set 0 -61 0 soul_sand
+set 2 -61 0 magma_block
+set -1 -60 0 stone
+set 1 -60 0 stone
+set 3 -60 0 stone
+set 0 -60 -1 stone
+set 0 -60 1 stone
+set 2 -60 -1 stone
+set 2 -60 1 stone
+set -1 -59 0 stone
+set 1 -59 0 stone
+set 3 -59 0 stone
+set 0 -59 -1 stone
+set 0 -59 1 stone
+set 2 -59 -1 stone
+set 2 -59 1 stone
+set -1 -58 0 stone
+set 1 -58 0 stone
+set 3 -58 0 stone
+set 0 -58 -1 stone
+set 0 -58 1 stone
+set 2 -58 -1 stone
+set 2 -58 1 stone
+set 0 -60 0 water
+set 2 -60 0 water
+set 0 -59 0 water
+set 2 -59 0 water
+set 0 -58 0 water
+set 2 -58 0 water
+step 30
+set 0 -61 0 dirt
+step 30

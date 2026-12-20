@@ -136,6 +136,9 @@ pub struct World {
     pub ticks: Mutex<ticks::Ticks>,
     /// The game time in ticks (scheduled tick delays count from it).
     game_time: AtomicU64,
+    /// Loaded chunks with generation `PostProcessing` left to run (vanilla runs it when the
+    /// chunk starts ticking: `LevelChunk.postProcessGeneration`).
+    pub post_pending: Mutex<Vec<ChunkPos>>,
     _lock: Option<std::fs::File>,
 }
 
@@ -313,6 +316,7 @@ impl World {
             tickers: Mutex::new(HashMap::new()),
             tickers_version: AtomicU32::new(0),
             ticks: Mutex::new(ticks::Ticks::default()),
+            post_pending: Mutex::new(Vec::new()),
             game_time: AtomicU64::new(data.int("Time").unwrap_or(0).max(0) as u64),
             _lock: Some(lock),
         };
@@ -480,11 +484,35 @@ impl World {
         });
         w.insert(pos, live.clone());
         self.ticks.lock().load_chunk(pos, &live.chunk.read().extra, self.game_time());
+        if live.chunk.read().extra.list("PostProcessing").is_some_and(|l| l.iter().any(|s| matches!(s, crate::nbt::Tag::List(_, v) if !v.is_empty()))) {
+            self.post_pending.lock().push(pos);
+        }
         if !found.is_empty() {
             self.tickers.lock().insert(pos, found);
             self.tickers_version.fetch_add(1, Ordering::Relaxed);
         }
         live
+    }
+
+    /// Take a loaded chunk's generation `PostProcessing` positions (vanilla order: by section,
+    /// then as listed), removing them from the chunk.
+    pub fn take_post_processing(&self, pos: ChunkPos) -> Vec<[i32; 3]> {
+        use crate::nbt::Tag;
+        let Some(l) = self.shards[pos.shard()].read().get(&pos).cloned() else { return Vec::new() };
+        let Some(Tag::List(_, secs)) = Arc::make_mut(&mut *l.chunk.write()).extra.remove("PostProcessing") else { return Vec::new() };
+        l.dirty.store(true, Ordering::Relaxed);
+        l.generated.store(false, Ordering::Release);
+        let mut out = Vec::new();
+        for (i, sec) in secs.iter().enumerate() {
+            let Tag::List(_, v) = sec else { continue };
+            for t in v {
+                let Tag::Short(packed) = t else { continue };
+                let packed = *packed as i32;
+                let y = (MIN_Y >> 4) * 16 + i as i32 * 16 + ((packed >> 4) & 15);
+                out.push([pos.x * 16 + (packed & 15), y, pos.z * 16 + ((packed >> 8) & 15)]);
+            }
+        }
+        out
     }
 
     /// The chunk at `pos` if it can be had without waiting: loaded, on disk, or (in a
@@ -526,6 +554,7 @@ impl World {
         }
         let pl = self.pipeline.as_ref().expect("only generated chunks can be missing");
         let t = Instant::now();
+        pl.expedite(pos);
         loop {
             pl.wait_ready(pos);
             if let Some(l) = self.try_live(pos) {
@@ -620,6 +649,12 @@ impl World {
         e
     }
 
+    /// Load a chunk (or queue its generation) without waiting, marking it in use; true once
+    /// it is live (force-loaded chunks).
+    pub fn load_if_ready(&self, pos: ChunkPos) -> bool {
+        self.try_live(pos).is_some()
+    }
+
     /// Mark the chunks around a player as in use so they stay loaded.
     pub fn keep_loaded(&self, center: ChunkPos, radius: i32) {
         let now = self.now();
@@ -648,6 +683,11 @@ impl World {
 
     pub fn set_game_time(&self, t: u64) {
         self.game_time.store(t, Ordering::Relaxed);
+    }
+
+    /// The terrain generator (None in superflat worlds).
+    pub fn generator(&self) -> Option<&worldgen::terrain::Generator> {
+        self.pipeline.as_ref().map(|p| &p.generator)
     }
 
     /// Whether the chunk is in memory (never loads or generates it).
@@ -704,6 +744,22 @@ impl World {
         let li = ((y - MIN_Y) >> 4) as usize + 1;
         let i = (((y & 15) << 8) | ((z & 15) << 4) | (x & 15)) as usize;
         self.live(ChunkPos::of_block(x, z)).chunk.read().sky[li].get(i)
+    }
+
+    /// Block light at a block (0 outside the world).
+    pub fn block_light(&self, x: i32, y: i32, z: i32) -> u8 {
+        if !(MIN_Y..MIN_Y + HEIGHT).contains(&y) {
+            return 0;
+        }
+        let li = ((y - MIN_Y) >> 4) as usize + 1;
+        let i = (((y & 15) << 8) | ((z & 15) << 4) | (x & 15)) as usize;
+        self.live(ChunkPos::of_block(x, z)).chunk.read().block_light[li].get(i)
+    }
+
+    /// Vanilla `getRawBrightness(pos, darkening)`: the larger of sky light less `darkening`
+    /// and block light.
+    pub fn raw_brightness(&self, x: i32, y: i32, z: i32, darkening: i32) -> i32 {
+        (self.sky_light(x, y, z) as i32 - darkening).max(self.block_light(x, y, z) as i32)
     }
 
     /// Set a block and update light; returns the previous state, or None if out of
@@ -808,6 +864,11 @@ impl World {
         l.generated.store(false, Ordering::Release);
         *l.java.write() = None;
         *l.bedrock.write() = None;
+    }
+
+    /// The positions of the chunks in memory.
+    pub fn loaded_positions(&self) -> Vec<ChunkPos> {
+        self.shards.iter().flat_map(|s| s.read().keys().copied().collect::<Vec<_>>()).collect()
     }
 
     pub fn loaded_chunks(&self) -> usize {

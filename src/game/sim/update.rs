@@ -126,6 +126,8 @@ pub struct Engine {
     pub tick_all: bool,
     /// Moving piston block entities.
     pub pistons: super::pistons::Pistons,
+    /// Vanilla `Level.randValue`: the random tick position generator.
+    pub rand_value: i32,
 }
 
 impl Sim {
@@ -378,7 +380,6 @@ impl Sim {
     }
 
     /// `Block.updateFromNeighbourShapes`.
-    #[allow(dead_code)]
     pub(super) fn update_from_neighbour_shapes(&mut self, state: u16, p: P) -> u16 {
         let mut s = state;
         for d in SHAPE_ORDER {
@@ -442,10 +443,11 @@ impl Sim {
             return self.world.is_loaded(cp);
         }
         let d = self.s.view_distance;
-        let near = self.players.values().any(|p| {
-            let (px, pz) = ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4);
-            (cp.x - px).abs() <= d && (cp.z - pz).abs() <= d
-        });
+        let near = self.chunk_forced(cp)
+            || self.players.values().any(|p| {
+                let (px, pz) = ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4);
+                (cp.x - px).abs() <= d && (cp.z - pz).abs() <= d
+            });
         near && (-1..=1).all(|dx| (-1..=1).all(|dz| self.world.is_loaded(ChunkPos { x: cp.x + dx, z: cp.z + dz })))
     }
 
@@ -454,12 +456,15 @@ impl Sim {
     pub(super) fn tick_level(&mut self) {
         let now = self.world.game_time() + 1;
         self.world.set_game_time(now);
+        self.post_process_chunks();
         self.eng.pistons.handling_tick = true;
         for k in [ticks::Kind::Block, ticks::Kind::Fluid] {
-            let mut cache: HashMap<ChunkPos, bool> = HashMap::new();
             let due = {
                 let me = &*self;
-                me.world.ticks.lock().collect(k, now, 65536, &mut |cp| *cache.entry(cp).or_insert_with(|| me.chunk_ticks(cp)))
+                // Never ask the world (chunk locks) while holding the ticks lock: see due_chunks.
+                let candidates = me.world.ticks.lock().due_chunks(k, now);
+                let ticking: HashSet<ChunkPos> = candidates.into_iter().filter(|&cp| me.chunk_ticks(cp)).collect();
+                me.world.ticks.lock().collect(k, now, 65536, &mut |cp| ticking.contains(&cp))
             };
             for t in due {
                 self.world.ticks.lock().running(k, &t);
@@ -511,6 +516,16 @@ impl Sim {
 
     /// Vanilla `updateShape`: the block's new state after its neighbour in `dir` changed.
     pub(super) fn update_shape(&mut self, state: u16, p: P, dir: u8, npos: P, nstate: u16) -> u16 {
+        // Plants handle their own fluids (kelp, waterlogged leaves).
+        if let Some(s) = self.plant_update_shape(state, p, dir, nstate) {
+            return s;
+        }
+        if let Some(s) = self.flora_update_shape(state, p, dir, nstate) {
+            return s;
+        }
+        if let Some(s) = self.fire_update_shape(state, p, dir, nstate) {
+            return s;
+        }
         // Fluids inside the block flow again (waterlogged blocks, liquids).
         let (fk, _, _) = behavior::fluid(state);
         if fk != 0 {
@@ -518,7 +533,8 @@ impl Sim {
         }
         match kind::of(state) {
             Kind::Air | Kind::Liquid => state,
-            Kind::Other => place::shape(&self.world, p[0], p[1], p[2], state),
+            Kind::BubbleColumn => self.bubble_column_shape(state, p, dir, nstate),
+            Kind::Other => copper_chest_shape(place::shape(&self.world, p[0], p[1], p[2], state), dir, nstate),
             k => self.redstone_update_shape(k, state, p, dir, npos, nstate),
         }
     }
@@ -533,7 +549,8 @@ impl Sim {
     /// Vanilla `onPlace` (also for state changes of the same block).
     fn on_place(&mut self, state: u16, p: P, old: u16, moved: bool) {
         match kind::of(state) {
-            Kind::Air | Kind::Other => {}
+            Kind::Air => {}
+            Kind::Other => self.fire_on_place(state, p, old),
             Kind::Liquid => self.liquid_on_place(state, p, old),
             k => self.redstone_on_place(k, state, p, old, moved),
         }
@@ -550,7 +567,14 @@ impl Sim {
     /// A scheduled block tick.
     fn tick_block(&mut self, state: u16, p: P) {
         match kind::of(state) {
-            Kind::Air | Kind::Other | Kind::Liquid => {}
+            Kind::Air => {}
+            Kind::Other => {
+                if !self.fire_tick(state, p) {
+                    self.plant_tick(state, p);
+                }
+            }
+            Kind::Liquid => self.liquid_block_tick(state, p),
+            Kind::BubbleColumn => self.bubble_column_tick(state, p),
             k => self.redstone_tick(k, state, p),
         }
     }
@@ -564,9 +588,9 @@ impl Sim {
         }
     }
 
-    /// Random ticks for the chunks around players (vanilla `tickChunk`, randomTickSpeed 3).
+    /// Random ticks for the chunks around players (vanilla `tickChunk`).
     fn random_ticks(&mut self) {
-        // Filled in by the plant/fluid behaviour (milestone 7 later parts).
+        self.tick_random_blocks();
     }
 }
 
@@ -580,4 +604,25 @@ pub fn conductor(state: u16) -> bool {
 #[inline]
 pub fn sturdy(state: u16, face: u8) -> bool {
     behavior::sturdy(state, face, Support::Full)
+}
+
+/// `CopperChestBlock.updateShape`: half of a double copper chest becomes the same copper
+/// chest as its other half (waxing or scraping one half changes both).
+fn copper_chest_shape(state: u16, dir: u8, nstate: u16) -> u16 {
+    let t = crate::data::items::tags().block("copper_chests");
+    let r = registry();
+    let is_copper = |s: u16| t.is_some_and(|t| t.contains(r.block_index(s)));
+    if !is_copper(state) || !is_copper(nstate) || r.prop(nstate, "type").is_none() {
+        return state;
+    }
+    let (Some(ty), Some(facing)) = (r.prop(state, "type"), kind::get_dir(state, "facing")) else { return state };
+    let connected = match ty {
+        "single" => return state,
+        "left" => clockwise(facing),
+        _ => clockwise(clockwise(clockwise(facing))),
+    };
+    if connected != dir || r.block_index(state) == r.block_index(nstate) {
+        return state;
+    }
+    crate::world::worldgen::feature::state::with_properties_of(r.block_of(nstate).default, state)
 }

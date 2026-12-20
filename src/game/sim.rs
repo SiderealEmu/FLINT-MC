@@ -19,8 +19,16 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
 mod beacon;
+mod bonemeal;
+mod fire;
+#[cfg(test)]
+mod fire_tests;
+mod flora;
+mod growth;
+mod buckets;
 mod campfire;
 mod commands;
+mod dispenser;
 mod effects;
 mod fluids;
 mod hopper;
@@ -28,10 +36,17 @@ mod maps;
 mod mobs;
 mod time;
 mod pistons;
+mod plants;
+#[cfg(test)]
+mod plants_tests;
+#[cfg(test)]
+mod growth_tests;
 mod plugins;
+mod rails;
 mod redstone;
 #[cfg(test)]
 mod redstone_tests;
+mod tripwire;
 mod update;
 mod work;
 
@@ -149,6 +164,8 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, world: Arc<World>, onl
     sim.start_plugins(&plugins);
     let mut tick = tokio::time::interval(Duration::from_millis(50));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    // `/tick rate` changes the period; `/tick sprint` runs ticks back to back.
+    let mut period = sim.tick_period();
     // Keeps the chunks around players loaded (everything else unloads when idle).
     let mut keep = tokio::time::interval(Duration::from_secs(5));
     loop {
@@ -157,16 +174,26 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, world: Arc<World>, onl
                 let Some(msg) = msg else { break };
                 sim.handle(msg);
             }
-            _ = keep.tick(), if !sim.players.is_empty() => {
+            _ = keep.tick(), if !sim.players.is_empty() || sim.has_forced_chunks() => {
                 for p in sim.players.values() {
                     let c = ChunkPos::of_block(p.snap.pos.x.floor() as i32, p.snap.pos.z.floor() as i32);
                     world.keep_loaded(c, view + 1);
                 }
+                sim.keep_forced_loaded();
             }
             // Plugin timers keep running while nobody is online (the game itself waits).
-            _ = tick.tick(), if !sim.players.is_empty() || sim.plugins.timers => {
+            _ = tick.tick(), if (!sim.players.is_empty() && !period.1) || (sim.players.is_empty() && sim.plugins.timers) => {
                 if sim.players.is_empty() { sim.plugin_tick() } else { sim.run_tick() }
             }
+            _ = std::future::ready(()), if !sim.players.is_empty() && period.1 => sim.run_tick(),
+        }
+        let now = sim.tick_period();
+        if now != period {
+            if now.0 != period.0 {
+                tick = tokio::time::interval_at(tokio::time::Instant::now() + now.0, now.0);
+                tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            }
+            period = now;
         }
     }
     sim.stop_plugins();
@@ -179,7 +206,7 @@ impl Sim {
         let cmd = commands::CmdState::new(&world.dir, settings.cmd.clone(), Arc::new(super::Control::default()));
         let rules = super::rules::Rules::load(&world.dir);
         let time = super::time::Time::load(&world.dir);
-        let mut sim = Sim { rules, time, world, s: settings, players: HashMap::new(), entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine::default(), cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default() };
+        let mut sim = Sim { rules, time, world, s: settings, players: HashMap::new(), entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default() };
         sim.apply_rules();
         sim
     }
@@ -600,8 +627,10 @@ impl Sim {
                 let _ = reply.send(out);
             }
             ToGame::Suggest { id, transaction, text } => self.suggest(id, transaction, &text),
+            ToGame::Sneak { id, sneaking } => self.player_sneak(id, sneaking),
             ToGame::Leave { id } => {
                 self.cmd.ips.remove(&id);
+                self.cameras_forget(id);
                 // Whatever was on the cursor or in a crafting grid goes back in, like vanilla
                 // on disconnect; what does not fit drops where the player stood.
                 self.close_screen(id, false);
@@ -934,6 +963,7 @@ impl Sim {
         self.scoreboard_sync(id);
         self.bossbar_sync(id);
         self.border_sync(id);
+        self.tick_rate_sync(id);
         self.plugin_join(id);
     }
 
@@ -1009,24 +1039,40 @@ impl Sim {
 
     fn run_tick(&mut self) {
         self.tick += 1;
+        let started = std::time::Instant::now();
+        // `/tick freeze`: only players (and functions) tick while the game is frozen.
+        let runs = self.tick_rate_begin();
         // Vanilla `MinecraftServer.tickChildren`: clocks and the time sync, then the
         // overworld's weather, before the level tick (which moves the game time on).
-        self.tick_time();
+        if runs {
+            self.tick_time();
+        }
+        // Vanilla `ServerFunctionManager.tick`: `#minecraft:load` after a reload, `#minecraft:tick`.
+        self.tick_functions();
+        self.tick_cameras();
         // Vanilla `ServerLevel.tick`: scheduled block and fluid ticks, then block events.
-        self.tick_level();
+        if runs {
+            self.tick_level();
+        }
         let ids: Vec<i32> = self.players.keys().copied().collect();
         for id in ids {
             self.tick_player(id);
             self.tick_maps(id);
             self.campfire_burns(id);
         }
-        self.tick_entities();
-        self.tick_mobs();
-        self.tick_commands();
-        self.entities_inside_blocks();
+        if runs {
+            self.tick_entities();
+            self.tick_mobs();
+            self.tick_commands();
+            self.entities_inside_blocks();
+        } else {
+            self.track_mobs();
+        }
         self.refresh_tickers();
-        self.tick_pistons();
-        self.tick_machines();
+        if runs {
+            self.tick_pistons();
+            self.tick_machines();
+        }
         if self.tick % 6000 == 0 {
             self.save_maps();
         }
@@ -1062,6 +1108,7 @@ impl Sim {
         }
         self.plugin_tick();
         self.flush();
+        self.tick_rate_end(started);
     }
 
     /// Which block entities tick: those in chunks within view distance of a player (vanilla
@@ -1112,6 +1159,10 @@ impl Sim {
                     self.adopt_moving(pos);
                     continue;
                 }
+                if kind::of(state) == Kind::DaylightDetector {
+                    self.tick_daylight_detector(pos);
+                    continue;
+                }
                 if !crate::data::block_entities::of_block(registry().block_of(state).name).is_some_and(super::container::ticks) {
                     continue;
                 }
@@ -1130,6 +1181,10 @@ impl Sim {
                 }
                 super::machine::Machine::Beacon(_) => {
                     self.tick_beacon(pos);
+                    continue;
+                }
+                super::machine::Machine::Crafter(_) => {
+                    self.tick_crafter(pos);
                     continue;
                 }
                 _ => {}
@@ -1526,6 +1581,10 @@ impl Sim {
         if !survival && kind::of(state) == Kind::PistonHead {
             self.head_player_will_destroy(state, [x, y, z]);
         }
+        // Shears disarm string before it breaks (`TripWireBlock.playerWillDestroy`).
+        if kind::of(state) == Kind::Tripwire {
+            self.wire_player_will_destroy([x, y, z], state, tool.info().name == "shears");
+        }
         // The other half of a door, bed or tall plant goes without dropping anything.
         if let Some((ox, oy, oz)) = place::other_half(x, y, z, state) {
             let o = world.get_block(ox, oy, oz);
@@ -1717,6 +1776,10 @@ impl Sim {
             if self.redstone_use([x, y, z], clicked, may_build) {
                 return;
             }
+            if self.plant_use([x, y, z], clicked, &stack) {
+                self.broadcast(Event::Swing { id });
+                return;
+            }
             if let Some(changes) = place::interact(&world, x, y, z, clicked, &c) {
                 // Doors and gates: vanilla flags 10 (no neighbour updates; the other half
                 // follows through its shape update); trapdoors flag 2.
@@ -1751,6 +1814,40 @@ impl Sim {
         }
         if info.name.ends_with("_spawn_egg") {
             self.use_spawn_egg(id, slot, [x, y, z], clicked, face);
+            return;
+        }
+        if buckets::bucket_content(info.name).is_some() {
+            // Java clients follow up with a use-item packet (the bucket traces the view
+            // itself); Bedrock clients send the block they aimed at, fluids included.
+            if self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Bedrock) {
+                self.use_bucket(id, hand, Some(([x, y, z], face)));
+            }
+            return;
+        }
+        if info.name == "bone_meal" {
+            // `BoneMealItem.useOn`: grow the block, else seagrass in the water in front of a
+            // sturdy face. Creative players keep their bone meal.
+            let at = [x, y, z];
+            let front = update::rel(at, face);
+            let used = if self.grow_crop(at) {
+                self.bonemeal_particles(at);
+                true
+            } else if crate::data::behavior::sturdy(clicked, face, crate::data::behavior::Support::Full) && self.grow_water_plant(front, Some(face)) {
+                self.bonemeal_particles(front);
+                true
+            } else {
+                false
+            };
+            if used {
+                if let Some(p) = self.players.get_mut(&id) {
+                    if p.gamemode != 1 {
+                        let mut s = p.inv.slots[slot].clone();
+                        s.shrink(1);
+                        p.inv.set(slot, s);
+                    }
+                }
+                self.broadcast(Event::Swing { id });
+            }
             return;
         }
         let Some(p) = self.players.get_mut(&id) else { return };
@@ -1834,6 +1931,9 @@ impl Sim {
         let item = stack.id;
         if info.name == "map" {
             return self.use_empty_map(id, hand);
+        }
+        if buckets::bucket_content(info.name).is_some() {
+            return self.use_bucket(id, hand, None);
         }
         if info.consume_ticks > 0 {
             if let Some(f) = &info.food {
@@ -2163,6 +2263,17 @@ impl Sim {
         if !self.players.get(&id).is_some_and(|p| p.dead) {
             return;
         }
+        // A /spawnpoint, if it is still free (commands/living.rs).
+        let ([sx, sy, sz], spawn_yaw, spawn_pitch) = match self.respawn_point(id) {
+            Ok(Some(at)) => at,
+            Ok(None) => ([sx, sy, sz], 0.0, 0.0),
+            Err(()) => {
+                if let Some(p) = self.players.get(&id) {
+                    p.send(Event::Cmd(Arc::new(super::command_out::CmdEvent::NoRespawnBlock)));
+                }
+                ([sx, sy, sz], 0.0, 0.0)
+            }
+        };
         self.clear_effects(id);
         let Some(p) = self.players.get_mut(&id) else { return };
         p.dead = false;
@@ -2180,7 +2291,7 @@ impl Sim {
         p.health_dirty = true;
         p.xp_dirty = true;
         p.inv.all_dirty();
-        p.snap.pos = Pos { x: sx, y: sy, z: sz, yaw: 0.0, pitch: 0.0, on_ground: true };
+        p.snap.pos = Pos { x: sx, y: sy, z: sz, yaw: spawn_yaw, pitch: spawn_pitch, on_ground: true };
         p.snap.equipment = Arc::new(p.equipment());
         p.send(Event::YouRespawned { pos: p.snap.pos });
         let snap = p.snap.clone();

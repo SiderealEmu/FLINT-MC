@@ -1,6 +1,6 @@
 //! What commands see of entities, and entity selectors matched against them (vanilla
-//! `EntitySelector`). Players, dropped items and experience orbs exist so far; mobs join
-//! through the same few functions when they land.
+//! `EntitySelector`). Entities are players, dropped items and experience orbs
+//! (`Sim.entities`) and everything in the mob store (`Sim.mobs`).
 
 use super::*;
 use crate::command::selector::{AdvancementCheck, Filter, Order, Target, in_range};
@@ -73,7 +73,34 @@ fn type_in_tag(tag: &str, ty: &str, depth: u8) -> bool {
     })
 }
 
+/// An entity type's namespaced id ("minecraft:pig") from the mob registry.
+pub(in crate::game::sim) fn mob_type_id(ty: u16) -> &'static str {
+    static IDS: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+    let ids = IDS.get_or_init(|| crate::game::mob::types_gen::TYPES.iter().map(|t| &*Box::leak(format!("minecraft:{}", t.name).into_boxed_str())).collect());
+    ids.get(ty as usize).copied().unwrap_or("minecraft:pig")
+}
+
 impl Sim {
+    /// A live mob (not removed) by id.
+    pub(in crate::game::sim) fn mob(&self, id: i32) -> Option<&crate::game::mob::Mob> {
+        self.mobs.list.get(&id).map(|m| &**m).filter(|m| !m.removed)
+    }
+
+    pub(in crate::game::sim) fn mob_mut(&mut self, id: i32) -> Option<&mut crate::game::mob::Mob> {
+        self.mobs.list.get_mut(&id).map(|m| &mut **m).filter(|m| !m.removed)
+    }
+
+    /// An entity id by UUID (players, items, orbs and mobs).
+    pub(in crate::game::sim) fn ent_by_uuid(&self, u: Uuid) -> Option<i32> {
+        if let Some(p) = self.players.values().find(|p| p.snap.uuid == u) {
+            return Some(p.snap.id);
+        }
+        if let Some((id, _)) = self.entities.iter().find(|(_, e)| e.uuid == u) {
+            return Some(*id);
+        }
+        self.mobs.list.values().find(|m| !m.removed && m.uuid == u).map(|m| m.id)
+    }
+
     /// One entity by id.
     pub(in crate::game::sim) fn ent(&self, id: i32) -> Option<Ent> {
         if let Some(p) = self.players.get(&id) {
@@ -90,6 +117,21 @@ impl Sim {
                 alive: !p.dead,
             });
         }
+        // Mobs killed this tick stay visible to the command that killed them (vanilla
+        // keeps the entity object), but selectors no longer list them.
+        if let Some(m) = self.mobs.list.get(&id) {
+            return Some(Ent {
+                id,
+                uuid: m.uuid,
+                ty: mob_type_id(m.ty),
+                pos: m.pos,
+                rot: [m.yaw, m.pitch],
+                width: m.width(),
+                height: m.height(),
+                eye: m.eye_height(),
+                alive: m.alive(),
+            });
+        }
         let e = self.entities.get(&id)?;
         let (ty, size) = match e.body {
             Body::Item { .. } => ("minecraft:item", ITEM_SIZE),
@@ -98,13 +140,14 @@ impl Sim {
         Some(Ent { id, uuid: e.uuid, ty, pos: e.pos, rot: [0.0, 0.0], width: size, height: size, eye: size * 0.85, alive: true })
     }
 
-    /// Every entity: players (in joining order), then the rest.
+    /// Every entity in the order it was added (ids are handed out in order, like
+    /// vanilla's insertion-ordered entity lookup).
     pub(in crate::game::sim) fn all_ents(&self) -> Vec<Ent> {
-        let mut pids: Vec<i32> = self.players.keys().copied().collect();
-        pids.sort_unstable();
-        let mut eids: Vec<i32> = self.entities.keys().copied().collect();
-        eids.sort_unstable();
-        pids.into_iter().chain(eids).filter_map(|id| self.ent(id)).collect()
+        let mut ids: Vec<i32> = self.players.keys().copied().collect();
+        ids.extend(self.entities.keys().copied());
+        ids.extend(self.mobs.list.iter().filter(|(_, m)| !m.removed).map(|(id, _)| *id));
+        ids.sort_unstable();
+        ids.into_iter().filter_map(|id| self.ent(id)).collect()
     }
 
     pub(in crate::game::sim) fn is_player(&self, id: i32) -> bool {
@@ -128,6 +171,12 @@ impl Sim {
     fn ent_name(&self, id: i32) -> Text {
         if let Some(p) = self.players.get(&id) {
             return Text::plain(p.snap.name.to_string());
+        }
+        if let Some(m) = self.mobs.list.get(&id) {
+            return match &m.custom_name {
+                Some(n) => Text((**n).clone()),
+                None => Text::key(&format!("entity.minecraft.{}", m.t.name)),
+            };
         }
         match self.entities.get(&id).map(|e| &e.body) {
             Some(Body::Item { stack, .. }) => item_name(stack),
@@ -160,6 +209,9 @@ impl Sim {
 
     /// Scoreboard tags (`/tag`, `Tags` in saves).
     pub(in crate::game::sim) fn ent_tags(&self, id: i32) -> Vec<String> {
+        if let Some(m) = self.mob(id) {
+            return m.tags.clone();
+        }
         let list = match self.players.get(&id) {
             Some(p) => p.extra.get("Tags"),
             None => None,
@@ -171,6 +223,10 @@ impl Sim {
     }
 
     pub(in crate::game::sim) fn set_ent_tags(&mut self, id: i32, tags: Vec<String>) {
+        if let Some(m) = self.mob_mut(id) {
+            m.tags = tags;
+            return;
+        }
         if let Some(p) = self.players.get_mut(&id) {
             if tags.is_empty() {
                 p.extra.remove("Tags");
@@ -188,6 +244,9 @@ impl Sim {
     pub(in crate::game::sim) fn ent_nbt(&self, id: i32) -> Option<Compound> {
         if let Some(p) = self.players.get(&id) {
             return Some(p.to_nbt());
+        }
+        if self.mob(id).is_some() {
+            return self.mob_nbt(id);
         }
         let e = self.entities.get(&id)?;
         let mut c = Compound::new();

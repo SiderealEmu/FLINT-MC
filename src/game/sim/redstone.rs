@@ -415,8 +415,9 @@ impl Sim {
     // Behaviour dispatch from the update engine
     // ======================================================================
 
-    pub(super) fn redstone_neighbor_changed(&mut self, k: Kind, state: u16, p: P, block: u16, _moved: bool) {
+    pub(super) fn redstone_neighbor_changed(&mut self, k: Kind, state: u16, p: P, block: u16, moved: bool) {
         match k {
+            Kind::Rail | Kind::PoweredRail | Kind::DetectorRail => self.rail_neighbor_changed(state, p, block, moved),
             Kind::Wire => {
                 if self.wire_can_survive(p) {
                     self.wire_update_power(p, state);
@@ -605,6 +606,16 @@ impl Sim {
             }
             Kind::Door => self.door_update_shape(state, p, dir, nstate),
             Kind::PistonHead => self.head_update_shape(state, p, dir),
+            // Rails only reschedule their water (above); they come off in neighborChanged.
+            Kind::Rail | Kind::PoweredRail | Kind::DetectorRail => state,
+            Kind::TripwireHook => self.hook_update_shape(state, dir, nstate),
+            Kind::Tripwire => {
+                if dir >= 2 {
+                    kind::set_bool(state, place::DIR_NAMES[dir as usize], super::tripwire::wire_connects(nstate, dir))
+                } else {
+                    state
+                }
+            }
             Kind::Piston | Kind::MovingPiston => state,
             _ => {
                 let _ = npos;
@@ -613,9 +624,11 @@ impl Sim {
         }
     }
 
-    pub(super) fn redstone_on_place(&mut self, k: Kind, state: u16, p: P, old: u16, _moved: bool) {
+    pub(super) fn redstone_on_place(&mut self, k: Kind, state: u16, p: P, old: u16, moved: bool) {
         let new_block = kind::block(old) != kind::block(state);
         match k {
+            Kind::Rail | Kind::PoweredRail | Kind::DetectorRail => self.rail_on_place(state, p, old, moved),
+            Kind::Tripwire => self.wire_on_place(state, p, old),
             Kind::Wire => {
                 if new_block {
                     self.wire_update_power(p, state);
@@ -661,6 +674,9 @@ impl Sim {
 
     pub(super) fn redstone_after_removal(&mut self, k: Kind, state: u16, p: P, moved: bool) {
         match k {
+            Kind::Rail | Kind::PoweredRail | Kind::DetectorRail => self.rail_after_removal(state, p, moved),
+            Kind::TripwireHook => self.hook_after_removal(state, p, moved),
+            Kind::Tripwire => self.tripwire_after_removal(state, p, moved),
             Kind::Wire => {
                 if !moved {
                     for d in ALL_DIRS {
@@ -750,6 +766,13 @@ impl Sim {
                 }
             }
             Kind::Dispenser | Kind::Dropper | Kind::Crafter => self.dispense_from(k, state, p),
+            Kind::DetectorRail => {
+                if powered(state) {
+                    self.detector_check_pressed(p, state);
+                }
+            }
+            Kind::TripwireHook => self.hook_calculate(p, state, false, true, -1, None),
+            Kind::Tripwire => self.wire_tick(p),
             _ => {}
         }
     }
@@ -1015,7 +1038,8 @@ impl Sim {
                 if self.torch_too_frequent(p, true) {
                     // Burnout: fizz and smoke (level event 1502), back after 160 ticks.
                     self.broadcast_near(pos_f(p), 64.0, Event::LevelEvent { x: p[0], y: p[1], z: p[2], java: 1502, bedrock: 0, data: 0 });
-                    self.play(p, "block.redstone_torch.burnout", "fizz", 0.5, 2.6 + (fastrand::f32() - fastrand::f32()) * 0.8);
+                    // Java clients play the burnout sound for the level event themselves.
+                    self.play(p, "", "fizz", 0.5, 2.6 + (fastrand::f32() - fastrand::f32()) * 0.8);
                     let b = kind::block(self.bs(p));
                     self.schedule_block(p, b, 160, prio::NORMAL);
                 }
@@ -1141,6 +1165,9 @@ impl Sim {
         }
         if kind::of(state) == Kind::Piston {
             self.piston_check_if_extend(state, p);
+        }
+        if kind::of(state) == Kind::TripwireHook {
+            self.hook_calculate(p, state, false, false, -1, None);
         }
     }
 
@@ -1312,6 +1339,11 @@ impl Sim {
         }
     }
 
+    /// Is any entity (not a spectator) in `bb`.
+    pub(super) fn entities_touching_box(&self, bb: &physics::Aabb) -> bool {
+        self.entities_touching(bb, false, 1) > 0
+    }
+
     /// Entities (not spectators) whose box overlaps `bb`, counting up to `limit`.
     fn entities_touching(&self, bb: &physics::Aabb, living_only: bool, limit: usize) -> usize {
         let mut n = 0;
@@ -1397,8 +1429,10 @@ impl Sim {
         }
         for c in cells {
             let Some(state) = self.world.loaded_block(c[0], c[1], c[2]) else { continue };
-            if matches!(kind::of(state), Kind::PressurePlate | Kind::WeightedPlate) && self.plate_signal(state) == 0 {
-                self.plate_check_pressed(state, c, 0);
+            match kind::of(state) {
+                Kind::PressurePlate | Kind::WeightedPlate if self.plate_signal(state) == 0 => self.plate_check_pressed(state, c, 0),
+                Kind::Tripwire => self.wire_entity_inside(c, state),
+                _ => {}
             }
         }
     }
@@ -1572,10 +1606,6 @@ impl Sim {
         self.world.set_block_entity(p[0], p[1], p[2], "crafter", be);
     }
 
-    /// A dispenser, dropper or crafter fires (`dispenseFrom`); filled in with the
-    /// dispensing behaviours.
-    fn dispense_from(&mut self, _k: Kind, _state: u16, _p: P) {}
-
     /// Light a TNT block (`TntBlock.prime`); false while primed TNT is not simulated.
     pub(super) fn prime_tnt(&mut self, _p: P, _by: Option<i32>) -> bool {
         false
@@ -1676,18 +1706,37 @@ impl Sim {
             Kind::Repeater => self.repeater_placement(state, p),
             Kind::Lamp => kind::set_bool(state, "lit", self.has_neighbor_signal(p)),
             Kind::NoteBlock => self.note_placement(state, p),
+            Kind::Tripwire => super::tripwire::wire_connections(state, |d| self.bs(rel(p, d))),
             _ => state,
         }
     }
 
-    /// `DaylightDetectorBlock.updateSignalStrength` (the sun stands at noon: the world has
-    /// no day cycle yet).
+    /// `DaylightDetectorBlock.updateSignalStrength`: the sky light that reaches the
+    /// detector, darkened by night and rain and weakened by a low sun.
     pub(super) fn daylight_update(&mut self, state: u16, p: P) {
-        let sky = self.world.sky_light(p[0], p[1], p[2]) as i32;
-        let target = if kind::get_bool(state, "inverted") { 15 - sky } else { sky };
+        let sky = (self.world.sky_light(p[0], p[1], p[2]) as i32 - self.sky_darken()).max(0);
+        let mut angle = self.sun_angle() * (std::f32::consts::PI / 180.0);
+        let mut target = sky;
+        if kind::get_bool(state, "inverted") {
+            target = 15 - target;
+        } else if target > 0 {
+            let offset = if angle < std::f32::consts::PI { 0.0 } else { std::f32::consts::PI * 2.0 };
+            angle += (offset - angle) * 0.2;
+            target = (target as f32 * crate::world::worldgen::mth::cos(angle as f64) + 0.5).floor() as i32;
+        }
         let target = target.clamp(0, 15);
         if power(state) != target {
             self.set_and_update(p, kind::set_int(state, "power", target));
+        }
+    }
+
+    /// The daylight detector's block entity tick: once a second.
+    pub(super) fn tick_daylight_detector(&mut self, p: P) {
+        if self.game_time() % 20 == 0 {
+            let state = self.bs(p);
+            if kind::of(state) == Kind::DaylightDetector {
+                self.daylight_update(state, p);
+            }
         }
     }
 }

@@ -973,7 +973,11 @@ impl Play {
                 }
             }
             sb::PLAYER_INPUT => {
-                self.sneaking = r.u8()? & 0x20 != 0;
+                let sneaking = r.u8()? & 0x20 != 0;
+                if sneaking != self.sneaking {
+                    self.game.send(ToGame::Sneak { id: me, sneaking });
+                }
+                self.sneaking = sneaking;
             }
             sb::CLIENT_COMMAND => {
                 if r.var()? == 0 {
@@ -1103,7 +1107,7 @@ impl Play {
                 }
             }
             // Bedrock-only sounds and block events.
-            Event::LevelSound { .. } | Event::BedrockBlockEvent { .. } | Event::PistonArm { .. } => {}
+            Event::LevelSound { .. } | Event::BedrockBlockEvent { .. } | Event::BedrockLevelEvent { .. } | Event::PistonArm { .. } => {}
             Event::Sound { java, pos, volume, pitch, .. } => {
                 if !java.is_empty() && self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
                     self.c.send(cb::SOUND, |b| {
@@ -1275,6 +1279,18 @@ impl Play {
                 let r = crate::game::recipe::recipes();
                 let list: Vec<(u16, u8)> = list.iter().map(|&i| (i, 2 | r.get(i).show_notification as u8)).collect();
                 self.recipe_book_add(&list, false);
+            }
+            Event::RecipesRemoved(list) => {
+                let r = crate::game::recipe::recipes();
+                let ids: Vec<u32> = list.iter().flat_map(|i| r.displays_of.get(i).into_iter().flatten().copied()).collect();
+                if !ids.is_empty() {
+                    self.c.send(cb::RECIPE_BOOK_REMOVE, |b| {
+                        b.var(ids.len() as i32);
+                        for &d in &ids {
+                            b.var(d as i32);
+                        }
+                    });
+                }
             }
             Event::GhostRecipe { window, display } => {
                 let r = crate::game::recipe::recipes();

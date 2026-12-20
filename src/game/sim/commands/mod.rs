@@ -3,6 +3,7 @@
 //! themselves (one file per group).
 
 mod admin;
+mod attrcmd;
 mod basic;
 mod border;
 mod bossbar;
@@ -10,10 +11,24 @@ mod clock;
 mod data;
 mod entity;
 mod execute;
+mod forceload;
+mod functions;
+mod itemcmd;
+mod living;
+mod locate;
+mod lootcmd;
+mod mobcmd;
+mod mobshim;
+mod packs;
+mod place;
+mod recipecmd;
 mod rules;
 mod scoreboard;
 mod scores;
 mod select;
+mod spectate;
+mod tick;
+mod visual;
 mod world;
 
 pub(super) use admin::Admin;
@@ -21,7 +36,7 @@ pub(super) use admin::Admin;
 use super::*;
 use crate::command::args::{Arg, Coords, ParseCtx};
 use crate::command::dispatch::{self, Stage};
-use crate::command::reader::{CResult, CmdError, t};
+use crate::command::reader::{CResult, CmdError, jd, jf, t};
 use crate::command::selector::Selector;
 use crate::command::tree::{ROOT, Tree, tree};
 use crate::text::Text;
@@ -53,6 +68,8 @@ pub(super) struct Source {
     pub stores: Vec<execute::Store>,
     /// Ran under `execute` with more than one branch: failures are not reported.
     pub forked: bool,
+    /// Under `return run`: the command's result ends the function.
+    pub returning: bool,
 }
 
 /// Settings the command system reads (vanilla `server.properties` keys).
@@ -111,10 +128,28 @@ pub(super) struct CmdState {
     pub seed: i64,
     pub bars: bossbar::Bars,
     pub border: border::Border,
+    pub tick: tick::TickRate,
+    /// Spectators looking through another entity (`/spectate`): player -> target.
+    pub cameras: HashMap<i32, i32>,
+    /// Force-loaded chunks (`/forceload`).
+    pub forced: forceload::Forced,
+    /// Data packs, functions, function tags and scheduled calls.
+    pub fns: functions::Functions,
+    /// Commands the current call chain may still run (`max_command_sequence_length`).
+    pub quota: i64,
+    /// The chain ran out of commands: stop everything.
+    pub aborted: bool,
+    /// Set by `return`: (success, value) for the innermost function.
+    pub ret: Option<(bool, i32)>,
+    /// The last command had no result (a function without `return`): store nothing.
+    pub no_result: bool,
+    /// The last command failed without a message (`return fail`).
+    pub silent_fail: bool,
 }
 
 impl CmdState {
     pub fn new(dir: &std::path::Path, settings: CmdSettings, control: Arc<Control>) -> Self {
+        let function_level = settings.function_permission_level;
         CmdState {
             admin: Admin::load(dir, settings),
             control,
@@ -127,6 +162,15 @@ impl CmdState {
             seed: read_seed(dir),
             bars: bossbar::Bars::load(dir),
             border: border::Border::load(dir),
+            tick: tick::TickRate::default(),
+            cameras: HashMap::new(),
+            forced: forceload::Forced::load(dir),
+            fns: functions::Functions::load(dir, function_level),
+            quota: 0,
+            aborted: false,
+            ret: None,
+            no_result: false,
+            silent_fail: false,
         }
     }
 
@@ -136,6 +180,8 @@ impl CmdState {
         self.storage.save();
         self.bars.save();
         self.border.save();
+        self.forced.save();
+        self.fns.save();
     }
 }
 
@@ -261,12 +307,13 @@ impl Sim {
             silent: false,
             stores: Vec::new(),
             forked: false,
+            returning: false,
         })
     }
 
     pub(super) fn server_source(&self, origin: Origin) -> Source {
         let (x, y, z) = self.world.spawn();
-        Source { origin, level: 4, entity: None, pos: [x.floor(), y.floor(), z.floor()], rot: [0.0, 0.0], eyes: false, silent: false, stores: Vec::new(), forked: false }
+        Source { origin, level: 4, entity: None, pos: [x.floor(), y.floor(), z.floor()], rot: [0.0, 0.0], eyes: false, silent: false, stores: Vec::new(), forked: false, returning: false }
     }
 
     // ---------- running ----------
@@ -281,7 +328,9 @@ impl Sim {
             return;
         }
         self.cmd.forks = 0;
+        self.begin_chain();
         self.run_command(src, line);
+        self.cmd.ret = None;
     }
 
     /// The console or RCON ran a command: returns the feedback lines.
@@ -292,7 +341,9 @@ impl Sim {
             return std::mem::take(&mut self.cmd.out);
         }
         self.cmd.forks = 0;
+        self.begin_chain();
         self.run_command(src, line);
+        self.cmd.ret = None;
         std::mem::take(&mut self.cmd.out)
     }
 
@@ -314,6 +365,14 @@ impl Sim {
     /// Run a parsed command: the `execute` stages (and aliases) shape the sources, then the
     /// last stage runs once for each.
     fn execute_stages(&mut self, tree: &Tree, stages: &[Stage], src: Source) -> i32 {
+        // Each command counts its own forks.
+        let outer_forks = std::mem::replace(&mut self.cmd.forks, 0);
+        let r = self.execute_stages_inner(tree, stages, src);
+        self.cmd.forks = outer_forks;
+        r
+    }
+
+    fn execute_stages_inner(&mut self, tree: &Tree, stages: &[Stage], src: Source) -> i32 {
         let (last, mods) = stages.split_last().expect("a parse has a stage");
         let mut sources = vec![src];
         for st in mods {
@@ -345,11 +404,13 @@ impl Sim {
         for s in sources {
             self.cmd.forks += 1;
             let max = self.rules.int("max_command_forks").max(1) as usize;
-            if self.cmd.forks > max {
+            if self.cmd.forks > max || self.spend() {
                 break;
             }
+            self.cmd.no_result = false;
+            self.cmd.silent_fail = false;
             let res = self.run_stage(tree, last, &s);
-            let (ok, value) = match res {
+            let (mut ok, mut value) = match res {
                 Ok(v) => (true, v),
                 Err(e) => {
                     if !s.forked {
@@ -358,7 +419,21 @@ impl Sim {
                     (false, 0)
                 }
             };
-            self.apply_stores(&s, ok, value);
+            if std::mem::take(&mut self.cmd.silent_fail) {
+                (ok, value) = (false, 0);
+            }
+            let no_result = std::mem::take(&mut self.cmd.no_result);
+            if s.returning {
+                // `return run`: the first branch's result ends the function.
+                self.cmd.ret = Some(if no_result { (false, 0) } else { (ok, value) });
+                return value;
+            }
+            if !no_result {
+                self.apply_stores(&s, ok, value);
+            }
+            if self.cmd.ret.is_some() || self.cmd.aborted {
+                return value;
+            }
             if ok {
                 // One source: the command's own result; forks: how many succeeded.
                 total = if single { value } else { total + 1 };
@@ -409,6 +484,17 @@ impl Sim {
             "give" => self.cmd_give(&a, src),
             "clear" => self.cmd_clear(&a, src),
             "kill" => self.cmd_kill(&a, src),
+            "summon" => self.cmd_summon(&a, src),
+            "particle" => self.cmd_particle(&a, src),
+            "tick" => self.cmd_tick(&a, src),
+            "attribute" => self.cmd_attribute(&a, src),
+            "item" => self.cmd_item(&a, src),
+            "recipe" => self.cmd_recipe(&a, src),
+            "forceload" => self.cmd_forceload(&a, src),
+            "loot" => self.cmd_loot(&a, src),
+            "spectate" => self.cmd_spectate(&a, src),
+            "place" => self.cmd_place(&a, src),
+            "locate" => self.cmd_locate(&a, src),
             "experience" | "xp" => self.cmd_experience(&a, src),
             "effect" => self.cmd_effect(&a, src),
             "tag" => self.cmd_tag(&a, src),
@@ -419,6 +505,16 @@ impl Sim {
             "worldborder" => self.cmd_worldborder(&a, src),
             "time" => self.cmd_time(&a, src),
             "weather" => self.cmd_weather(&a, src),
+            "damage" => self.cmd_damage(&a, src),
+            "enchant" => self.cmd_enchant(&a, src),
+            "rotate" => self.cmd_rotate(&a, src),
+            "spreadplayers" => self.cmd_spreadplayers(&a, src),
+            "spawnpoint" => self.cmd_spawnpoint(&a, src),
+            "function" => self.cmd_function(&a, src),
+            "return" => self.cmd_return(&a, src),
+            "schedule" => self.cmd_schedule(&a, src),
+            "reload" => self.cmd_reload(&a, src),
+            "datapack" => self.cmd_datapack(&a, src),
             "data" => self.cmd_data(&a, src),
             "scoreboard" => self.cmd_scoreboard(&a, src),
             "team" => self.cmd_team(&a, src),
@@ -572,6 +668,7 @@ impl Sim {
             P::ScoreHolder { .. } | P::Entity { .. } | P::GameProfile => self.players.values().map(|p| p.snap.name.to_string()).collect(),
             P::ResourceLocation if name == "target" || name == "source" => self.cmd.storage.keys(),
             P::ResourceLocation if name == "timemarker" => Self::time_markers(crate::game::time::OVERWORLD),
+            P::Function => self.cmd.fns.suggestions(),
             _ => Vec::new(),
         }
     }
@@ -579,6 +676,8 @@ impl Sim {
     /// Command-side work each tick: the world border.
     pub(in crate::game::sim) fn tick_commands(&mut self) {
         self.tick_border();
+        // Vanilla runs scheduled functions in the level tick, once the game time moved on.
+        self.tick_schedule();
     }
 
     /// Tell a player's connection which commands it may use (join, /op, /deop).

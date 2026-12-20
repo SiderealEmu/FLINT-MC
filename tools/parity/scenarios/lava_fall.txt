@@ -1,0 +1,14 @@
+# Lava falls three blocks onto a water pool and turns it to stone; a lava source dropped
+# next to water at the same height becomes obsidian; lava over soul soil next to blue ice
+# becomes basalt.
+origin 1216 0 0
+area -2 -61 -2 4 -57 2
+set 0 -61 0 water
+set 0 -58 0 lava
+step 100
+set 3 -60 -2 water
+set 4 -60 -2 lava
+set 3 -61 2 soul_soil
+set 3 -60 1 blue_ice
+set 3 -60 2 lava
+step 3

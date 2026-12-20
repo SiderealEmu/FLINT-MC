@@ -58,6 +58,7 @@ pub enum Kind {
     Jukebox,
     // ----- fluids -----
     Liquid,
+    BubbleColumn,
 }
 
 fn classify(name: &str, class: &str) -> Kind {
@@ -104,6 +105,7 @@ fn classify(name: &str, class: &str) -> Kind {
         "SculkSensorBlock" | "CalibratedSculkSensorBlock" => SculkSensor,
         "JukeboxBlock" => Jukebox,
         "LiquidBlock" => Liquid,
+        "BubbleColumnBlock" => BubbleColumn,
         _ => {
             let _ = name;
             Other

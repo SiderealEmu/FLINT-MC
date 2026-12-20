@@ -395,6 +395,9 @@ public class GenDump {
                     ch.setPersistedStatus(net.minecraft.world.level.chunk.status.ChunkStatus.TERRAIN);
                 }
             }
+            // noise biomes of the 7x7 (exact climate ties: vanilla's pick depends on its thread)
+            for (int dz = -3; dz <= 3; dz++) for (int dx = -3; dx <= 3; dx++)
+                if (t.noiseBiomes(cx + dx, cz + dz).getNoiseBiomeChunk() != null) out.println(t.noiseLine(cx + dx, cz + dz));
             for (int dz = -2; dz <= 2; dz++) for (int dx = -2; dx <= 2; dx++) {
                 var ch = t.chunk(cx + dx, cz + dz);
                 if (ch.getPersistedStatus() != net.minecraft.world.level.chunk.status.ChunkStatus.TERRAIN) continue;
@@ -452,7 +455,9 @@ public class GenDump {
             ensureRefs.accept(x, z);
             var level = Region.create(t, dimType, seed, pc);
             var sm = new net.minecraft.world.level.StructureManager(level, options, null);
-            var beard = net.minecraft.world.level.levelgen.Beardifier.forStructuresInChunk(sm, pc.getPos());
+            // GENDUMP_NO_BEARD: terrain without structure adaptation (checks pieces before the beardifier exists)
+            var beard = System.getenv("GENDUMP_NO_BEARD") != null ? net.minecraft.world.level.levelgen.Beardifier.EMPTY
+                : net.minecraft.world.level.levelgen.Beardifier.forStructuresInChunk(sm, pc.getPos());
             if (beard != net.minecraft.world.level.levelgen.Beardifier.EMPTY) beards.add(net.minecraft.world.level.ChunkPos.pack(x, z));
             return net.minecraft.util.context.ContextMap.builder().set(net.minecraft.world.level.levelgen.Beardifier.CONTEXT_KEY, beard).build();
         };

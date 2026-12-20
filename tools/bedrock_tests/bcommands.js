@@ -72,6 +72,10 @@ async function main() {
   const boss = (c.got.boss_event || []).find(b => b.type === 'show_bar')
   check('/bossbar shows a boss bar', boss && boss.title.includes('Bed Bar'), short(boss))
 
+  await run('/particle minecraft:flame ~ ~1 ~ 0.3 0.3 0.3 0 5')
+  const parts = c.got.spawn_particle_effect || []
+  check('/particle shows Bedrock particles', parts.length === 5 && parts[0].particle_name === 'minecraft:basic_flame_particle', short(parts[0]) + ' x' + parts.length)
+
   r = await run('/data get storage flint:none')
   check('/data replies in Bedrock chat', r.some(t => t.includes('Storage flint:none has the following contents')), short(r))
 

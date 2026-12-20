@@ -324,7 +324,7 @@ impl Sim {
         let (yaw, pitch) = (wrap_degrees(rot[0]), rot[1].clamp(-90.0, 90.0));
         self.world.set_spawn(pos, yaw, pitch);
         self.broadcast(Event::Cmd(Arc::new(command_out::CmdEvent::WorldSpawn { pos, yaw, pitch })));
-        self.ok(src, Text::tr("commands.setworldspawn.success", vec![t(pos[0]), t(pos[1]), t(pos[2]), t(yaw), t(pitch), t("minecraft:overworld")]), true);
+        self.ok(src, Text::tr("commands.setworldspawn.success", vec![t(pos[0]), t(pos[1]), t(pos[2]), jf(yaw), jf(pitch), t("minecraft:overworld")]), true);
         Ok(1)
     }
 }
