@@ -2,7 +2,8 @@
 
 This page has the details behind the [README](../README.md): how Flint was measured, why it
 is cheap to run, everything that works so far, every configuration option, how it was
-tested, and how the repository is laid out.
+tested, and how the repository is laid out. What is still missing is on the
+[to-do list](../TODO.md).
 
 | | Version | Protocol |
 |---|---|---|
@@ -247,14 +248,12 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   event, no network, no files outside its folder. A plugin that crashes is disabled and the
   server carries on. `/plugins` lists them and `/plugins reload` reloads them.
 
-## Not in scope yet
+## Not done yet
 
-- Skins across editions: Java players' own skins are not yet shown to Bedrock players, nor
-  Bedrock skins to Java players (Java only accepts skins signed by Mojang).
-- Being finished: mobs and projectiles, redstone, fluids and crops, and the full command set
-  with ops, bans and game rules.
-- Bedrock uses RakNet. Bedrock 1.26.50 and later can also use NetherNet (WebRTC); current
-  clients still speak RakNet. The transport is kept separate so NetherNet can be added later.
+The [to-do list](../TODO.md) has everything that is still missing, by area, with what is
+being worked on now. Bedrock uses RakNet; Bedrock 1.26.50 and later can also use NetherNet
+(WebRTC), but current clients still speak RakNet. The transport is kept separate so NetherNet
+can be added later.
 
 ## Running and configuration
 
