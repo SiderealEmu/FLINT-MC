@@ -521,6 +521,18 @@ environment variables:
 shapes Bedrock games get before StartGame, from dragonfly's
 `server/world/voxel_shapes.nbt` (vanilla's shapes, captured from Bedrock Dedicated Server).
 
+Two Bedrock tables are recorded from Mojang's Bedrock Dedicated Server with
+[`tools/nethernet_bot`](../tools/nethernet_bot) (run the server with `online-mode=false`):
+
+```sh
+DUMP=bds.txt ./nethernet_bot join http://127.0.0.1:19132 3
+./nethernet_bot blocks bds.txt assets/bedrock_block_definitions.bin     # StartGame's block list
+./nethernet_bot payload bds.txt 122 assets/bedrock_biome_definitions.bin  # BiomeDefinitionList
+```
+
+The block list defines vanilla's data-driven blocks (calcite and snow bricks, wool and
+concrete slabs and stairs, and others), which the game only knows from the server.
+
 ## Credits
 
 - Protocol references: [gophertunnel](https://github.com/Sandertv/gophertunnel) (MIT) for

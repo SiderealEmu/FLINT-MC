@@ -33,6 +33,13 @@ const EYE: f64 = 1.62;
 /// StartGame as Bedrock Dedicated Server does. Blocks whose shape is missing lose their
 /// collision in the game. Built by tools/gen_voxel_shapes.py.
 static VOXEL_SHAPES_RAW: &[u8] = include_bytes!("../../assets/bedrock_voxel_shapes.bin");
+/// StartGame's block definitions: vanilla's data-driven blocks (calcite and snow bricks,
+/// wool and concrete slabs and stairs, ...), which the game only knows from the server.
+/// Recorded from Bedrock Dedicated Server 1.26.71.1 with `tools/nethernet_bot blocks`.
+static BLOCK_DEFINITIONS: &[u8] = include_bytes!("../../assets/bedrock_block_definitions.bin");
+/// The body of BiomeDefinitionList: vanilla's 90 biomes by name, recorded from Bedrock
+/// Dedicated Server 1.26.71.1 with `tools/nethernet_bot payload <dump> 122`.
+static BIOME_DEFINITIONS: &[u8] = include_bytes!("../../assets/bedrock_biome_definitions.bin");
 
 /// Data shared by all Bedrock connections, built once.
 pub struct Shared {
@@ -53,22 +60,9 @@ impl Shared {
         item_registry.uvar(ITEM_REGISTRY);
         item_registry.extend_from_slice(data::BEDROCK_ITEM_REGISTRY);
 
-        let mut biomes = Vec::new();
+        let mut biomes = Vec::with_capacity(BIOME_DEFINITIONS.len() + 2);
         biomes.uvar(BIOME_DEFINITION_LIST);
-        biomes.uvar(1);
-        biomes.i16_le(0); // name index -> "plains"
-        biomes.i16_le(1); // biome id
-        biomes.f32_le(0.8); // temperature
-        biomes.f32_le(0.4); // downfall
-        biomes.f32_le(0.0); // foliage snow
-        biomes.f32_le(0.125); // depth
-        biomes.f32_le(0.05); // scale
-        biomes.i32_le(0xff44_aff5_u32 as i32); // map water colour (ARGB)
-        biomes.bool(true); // rain
-        biomes.bool(false); // tags
-        biomes.bool(false); // chunk generation
-        biomes.uvar(1);
-        biomes.str("plains");
+        biomes.extend_from_slice(BIOME_DEFINITIONS);
 
         let mut d = Deflater::new(9);
         let oidc = cfg.online_mode.then(|| Arc::new(super::auth::OidcKeys::new(super::VERSION_NAME)));
@@ -807,7 +801,7 @@ impl Conn {
             for k in ["processors", "template_pools", "jigsaws", "structure_sets"] {
                 b.u8(9);
                 b.str(k);
-                b.u8(10); // list of compounds
+                b.u8(0); // an empty list has no element type (TAG_End), as gophertunnel and Geyser write it
                 b.zz32(0);
             }
             b.u8(0);
@@ -888,7 +882,7 @@ impl Conn {
             b.bool(true); // server authoritative block breaking
             b.i64_le(day_time as i64); // time
             b.zz32(0); // enchantment seed
-            b.uvar(0); // custom blocks
+            b.extend_from_slice(BLOCK_DEFINITIONS);
             b.str(&Uuid::new_v4().to_string());
             b.bool(true); // server authoritative inventory
             b.str(super::VERSION_NAME);
@@ -2012,5 +2006,25 @@ mod voxel_shape_tests {
         let (shapes, names) = read(&mut r).expect("VoxelShapes body");
         assert_eq!((shapes, names), (287, 220));
         assert_eq!(r.remaining(), 0);
+    }
+
+    /// StartGame's block definitions: a count, then names with their NBT properties.
+    #[test]
+    fn block_definitions_start_with_a_named_block() {
+        let mut r = Reader::new(super::BLOCK_DEFINITIONS);
+        assert_eq!(r.uvar().unwrap(), 125);
+        assert_eq!(r.str(256).unwrap(), "minecraft:black_concrete_double_slab");
+        assert_eq!(r.u8().unwrap(), 10); // a compound follows
+    }
+
+    /// The biome list holds vanilla's 90 biomes (each with the "keep the game's id" -1).
+    #[test]
+    fn biome_definitions_are_vanilla() {
+        let mut r = Reader::new(super::BIOME_DEFINITIONS);
+        assert_eq!(r.uvar().unwrap(), 90);
+        r.take(2).unwrap(); // name index
+        assert_eq!(r.u16_le().unwrap(), 0xffff);
+        let names = String::from_utf8_lossy(super::BIOME_DEFINITIONS);
+        assert!(names.contains("minecraft:plains") && names.contains("minecraft:cherry_grove"));
     }
 }
