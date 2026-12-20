@@ -49,6 +49,8 @@ pub enum CmdEvent {
     ShowDialog(Dialog),
     /// `/dialog clear`: close the open dialog.
     ClearDialog,
+    /// The player's post-processing shaders (`post_effects`, sent whole).
+    PostEffects(Vec<String>),
     /// `/swing`: an entity swings an arm (hand 0 main, 1 off; `SwingAnimationType` id;
     /// duration in ticks), shown to the entity itself too.
     SwingArm { id: i32, hand: u8, kind: u8, duration: i32 },

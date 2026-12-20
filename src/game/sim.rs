@@ -243,8 +243,8 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::wor
                 sim.enter(here);
             }
             // Plugin timers keep running while nobody is online (the game itself waits).
-            _ = tick.tick(), if (!sim.players.nobody() && !period.1) || (sim.players.nobody() && sim.plugins.timers) => {
-                if sim.players.nobody() { sim.plugin_tick() } else { sim.run_tick() }
+            _ = tick.tick(), if (!sim.players.nobody() && !period.1) || (sim.players.nobody() && (sim.plugins.timers || sim.cmd.prof.active())) => {
+                if sim.players.nobody() { sim.idle_tick() } else { sim.run_tick() }
             }
             _ = std::future::ready(()), if !sim.players.nobody() && period.1 => sim.run_tick(),
         }
@@ -1075,6 +1075,7 @@ impl Sim {
         self.scoreboard_sync(id);
         self.bossbar_sync(id);
         self.adv_join(id);
+        self.send_post_effects(id);
         self.border_sync(id);
         self.tick_rate_sync(id);
         self.plugin_join(id);
@@ -1181,6 +1182,8 @@ impl Sim {
     // ---------- the tick ----------
 
     fn run_tick(&mut self) {
+        // `/debug` and `/perf` start here; replies from background work are handed over.
+        self.prof_tick_start();
         self.tick += 1;
         let started = std::time::Instant::now();
         // `/tick freeze`: only players (and functions) tick while the game is frozen.
@@ -1218,6 +1221,7 @@ impl Sim {
         self.plugin_tick();
         self.flush();
         self.tick_rate_end(started);
+        self.prof_tick_end(started);
     }
 
     /// One tick of the active level and its players (vanilla `ServerLevel.tick`).
@@ -2558,6 +2562,7 @@ impl Sim {
             // The spawn point is in another dimension.
             self.change_dimension(id, to, pos, true);
             self.enter(from);
+            self.reset_post_effects(id);
             self.respawn_anchor_sound(id);
             self.plugin_respawn(id);
             return;
@@ -2570,6 +2575,7 @@ impl Sim {
         for o in self.players.values().filter(|o| o.snap.id != id) {
             let _ = o.tx.send(ev.clone());
         }
+        self.reset_post_effects(id);
         self.respawn_anchor_sound(id);
         self.plugin_respawn(id);
     }

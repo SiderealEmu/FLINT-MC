@@ -576,20 +576,38 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
                 Arg::Inline(IdOrInline::Id(id))
             }
         }
-        Parser::LootTable(_) | Parser::LootPredicate(_) | Parser::LootModifier(_) | Parser::Feature => {
+        Parser::LootTable(_) | Parser::LootModifier(_) | Parser::Feature => {
             if r.can_read() && (r.peek() == '{' || r.peek() == '[') {
                 Arg::Inline(IdOrInline::Inline(snbt::parse_tag(r)?))
             } else {
                 Arg::Inline(IdOrInline::Id(r.read_id()?))
             }
         }
-        Parser::ContextIntProvider(_) | Parser::ContextFloatProvider(_) => {
-            if r.can_read() && (r.peek() == '-' || r.peek() == '.' || r.peek().is_ascii_digit()) {
-                Arg::Inline(IdOrInline::Inline(snbt::parse_tag(r)?))
-            } else if r.can_read() && r.peek() == '{' {
-                Arg::Inline(IdOrInline::Inline(snbt::parse_tag(r)?))
+        // Vanilla `ResourceOrIdArgument`: an identifier when one can be read (so `5` is
+        // `minecraft:5`), else inline SNBT decoded with the registry's codec.
+        Parser::LootPredicate(_) | Parser::ContextIntProvider(_) | Parser::ContextFloatProvider(_) => {
+            let (dir, reg) = match p {
+                Parser::LootPredicate(_) => ("predicate", "minecraft:predicate"),
+                Parser::ContextIntProvider(_) => ("context_int_provider", "minecraft:context_int_provider"),
+                _ => ("context_float_provider", "minecraft:context_float_provider"),
+            };
+            if r.can_read() && super::reader::is_id_char(r.peek()) {
+                let id = r.read_id()?;
+                if !crate::game::predicate::registry_has(dir, &id) {
+                    return Err(CmdError::tr("argument.resource_or_id.no_such_element", vec![t(&full_id(&id)), t(reg)]).at(r));
+                }
+                Arg::Inline(IdOrInline::Id(id))
             } else {
-                Arg::Inline(IdOrInline::Id(r.read_id()?))
+                let tag = snbt::parse_tag(r)?;
+                let checked = match p {
+                    Parser::LootPredicate(_) => crate::game::predicate::direct_condition(&tag).map(|_| ()),
+                    Parser::ContextIntProvider(_) => crate::game::predicate::direct_int(&tag).map(|_| ()),
+                    _ => crate::game::predicate::direct_float(&tag).map(|_| ()),
+                };
+                if let Err(e) = checked {
+                    return Err(CmdError::tr("argument.resource_or_id.failed_to_parse", vec![t(&e)]).at(r));
+                }
+                Arg::Inline(IdOrInline::Inline(tag))
             }
         }
         Parser::SlotSource(_) => {

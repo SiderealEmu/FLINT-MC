@@ -85,10 +85,15 @@ pub fn has_joined(base: &str, name: &str, hash: &str) -> Result<Option<Profile>,
         s => return Err(format!("session server answered {s}")),
     }
     let body = resp.body_mut().read_to_string().map_err(|e| e.to_string())?;
+    parse_profile(&body)
+}
+
+/// A session server profile (`{"id", "name", "properties"}`); `Ok(None)` for an empty body.
+pub fn parse_profile(body: &str) -> Result<Option<Profile>, String> {
     if body.trim().is_empty() {
         return Ok(None);
     }
-    let v: serde_json::Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+    let v: serde_json::Value = serde_json::from_str(body).map_err(|e| e.to_string())?;
     let uuid = v["id"].as_str().and_then(|s| Uuid::parse_str(s).ok()).ok_or("profile without id")?;
     let name = v["name"].as_str().ok_or("profile without name")?.to_string();
     let properties = v["properties"]

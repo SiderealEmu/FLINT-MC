@@ -74,6 +74,11 @@ def render(c):
                     n = int(fmt[j+1]) - 1; out += args[n] if n < len(args) else ''; j += 4; continue
             out += fmt[j]; j += 1
         s = out
+    elif 'player' in c:
+        # An object component (player head): vanilla's fallback text.
+        p = c['player']
+        name = p.get('name') if isinstance(p, dict) else p
+        s = render(c['fallback']) if 'fallback' in c else (f'[{name} head]' if name else '[unknown player head]')
     return s + ''.join(render(x) for x in c.get('extra', []))
 
 class Bot(javabot.Client):
@@ -472,7 +477,7 @@ def main():
     expect(any('from loot table minecraft:entities/chicken' in x for x in r), f'/loot kill ({r})')
     op.run('kill @e[type=chicken]')
     r = list(op.run('loot give CmdOp kill CmdOp'))
-    expect(any('commands.drop.no_loot_table.entity' in x for x in r), f'players have no loot table ({r})')
+    expect(any('Entity CmdOp has no loot table' in x for x in r), f'players have no loot table ({r})')
     r = list(op.run('loot give CmdOp fish minecraft:gameplay/fishing ~ ~ ~'))
     # Fishing junk can be 10 ink sacs.
     expect(any(re.match(r'Dropped (1|10) \[', x) for x in r), f'/loot fish ({r})')
@@ -657,6 +662,72 @@ def main():
     expect(any("Can't find element 'minecraft:nope' in registry 'minecraft:dialog'" in x for x in r), f'/dialog with an unknown dialog ({r})')
     r = list(op.run('dialog clear CmdOp'))
     expect('Cleared dialog for CmdOp' in r and op.got(143), f'/dialog clear ({r})')
+
+    # /posteffect (Java packet 84 lists the shader ids).
+    r = list(op.run('posteffect list CmdOp'))
+    expect('Player CmdOp does not have any post effects' in r, f'/posteffect list with none ({r})')
+    r = list(op.run('posteffect add CmdOp creeper'))
+    pe = op.got(84)
+    expect('Added post effect minecraft:creeper to CmdOp' in r and pe and pe[-1] == b'\x01\x11minecraft:creeper', f'/posteffect add ({r}, {pe})')
+    r = list(op.run('posteffect add CmdOp minecraft:creeper'))
+    expect(any('Player already has the specified post effect' in x for x in r), f'/posteffect add twice fails ({r})')
+    r = list(op.run('posteffect list CmdOp'))
+    expect('Player CmdOp has 1 post effect(s): minecraft:creeper' in r, f'/posteffect list ({r})')
+    r = list(op.run('posteffect remove CmdOp spider'))
+    expect(any('Player does not have the specified post effect' in x for x in r), f'/posteffect remove a missing effect ({r})')
+    r = list(op.run('posteffect clear CmdOp'))
+    pe = op.got(84)
+    expect('Removed all post effects from CmdOp' in r and pe and pe[-1] == b'\x00', f'/posteffect clear ({r}, {pe})')
+
+    # Predicates (26.x condition codecs) and /compute (number providers).
+    r = list(op.run('compute default integer {type:"minecraft:pow",base:{type:"minecraft:constant",value:2},exponent:{type:"minecraft:constant",value:10}}'))
+    expect('Number provider returned value 1024' in r, f'/compute integer ({r})')
+    r = list(op.run('compute default float {type:"minecraft:constant",value:0.1} 3'))
+    expect('Number provider returned value 0.1 (rounded to 0)' in r, f'/compute float with a scale ({r})')
+    r = list(op.run('compute default integer {type:"minecraft:div",left:1,right:0}'))
+    expect('Number provider returned an invalid value (/ by zero)' in r, f'/compute invalid value ({r})')
+    r = list(op.run('compute default integer minecraft:cooking/time_coal'))
+    expect('minecraft:cooking/time_coal returned value 1600' in r, f'/compute registry entry ({r})')
+    r = list(op.run('compute default float {type:"minecraft:enchantment_level",amount:3}'))
+    expect(any('Argument validation failed' in x for x in r), f'/compute validates the context ({r})')
+    r = list(op.run('execute if predicate {type:"minecraft:random_chance",chance:1}'))
+    expect('Test passed' in r, f'execute if predicate inline ({r})')
+    r = list(op.run('execute if predicate minecraft:nope'))
+    expect(any("Can't find element 'minecraft:nope' in registry 'minecraft:predicate'" in x for x in r), f'execute if predicate unknown id ({r})')
+    r = list(op.run('execute if predicate {type:"minecraft:nope"}'))
+    expect(any('Failed to parse structure: Unknown registry key in ResourceKey[minecraft:root / minecraft:loot_condition_type]: minecraft:nope' in x for x in r), f'execute if predicate bad type ({r})')
+    r = list(op.run('execute as CmdOp if predicate {type:"minecraft:entity_properties",entity:"this",predicate:{"minecraft:entity_type":"minecraft:player"}}'))
+    expect('Test passed' in r, f'entity_properties predicate ({r})')
+    r = list(op.run('execute as CmdOp if predicate {type:"minecraft:entity_properties",entity:"this",predicate:{"minecraft:entity_type":"#minecraft:undead"}}'))
+    expect(r == [], f'a failing forked condition is silent ({r})')
+    r = list(op.run('execute if entity @a[predicate=!minecraft:tool/can_shear]'))
+    expect('Test passed. Count: 1' in r, f'selector predicate (negated) ({r})')
+    r = list(op.run('execute if entity @a[predicate=minecraft:nope]'))
+    expect('Test failed' in r, f'selector with an unknown predicate ({r})')
+
+    # /debug, /perf, /jfr and /fetchprofile.
+    r = list(op.run('debug stop'))
+    expect(any("The tick profiler hasn't started" in x for x in r), f'/debug stop when idle ({r})')
+    r = list(op.run('debug start'))
+    expect('Started tick profiling' in r, f'/debug start ({r})')
+    r = list(op.run('debug start'))
+    expect(any('The tick profiler is already started' in x for x in r), f'/debug start twice ({r})')
+    r = list(op.run('debug stop', 1.0))
+    expect(any(re.fullmatch(r'Stopped tick profiling after \d+\.\d\d second\(s\) and \d+ tick\(s\) \(\d+\.\d\d tick\(s\) per second\)', x) for x in r), f'/debug stop ({r})')
+    r = list(op.run('debug function flinttest:ret'))
+    expect(any(re.fullmatch(r"Traced 2 command\(s\) from function 'flinttest:ret' to output file debug-trace-\d{4}-\d\d-\d\d_\d\d\.\d\d\.\d\d\.txt", x) for x in r), f'/debug function ({r})')
+    r = list(op.run('perf stop'))
+    expect(any("The performance profiler hasn't started" in x for x in r), f'/perf stop when idle ({r})')
+    r = list(op.run('jfr stop'))
+    expect(any('Failed to dump JFR recording: Not currently profiling' in x for x in r), f'/jfr stop when idle ({r})')
+    r = list(op.run('jfr start'))
+    expect('JFR profiling started' in r, f'/jfr start ({r})')
+    r = list(op.run('jfr stop'))
+    expect(any(x.startswith('JFR profiling stopped and dumped to debug/server-') for x in r), f'/jfr stop ({r})')
+    r = list(op.run('fetchprofile entity CmdOp'))
+    expect('Resolved profile for entity CmdOp: [Copy Component] [Give Item] [Summon Mannequin] [Copy [CmdOp head]]' in r, f'/fetchprofile entity ({r})')
+    r = list(op.run('fetchprofile name a b', 1.0))
+    expect('Failed to resolve profile for name a b' in r, f'/fetchprofile with an invalid name ({r})')
 
     r = op.run(f'tp CmdOp 8 {y + 1} 8', 0.8)
     expect(any('Teleported CmdOp' in x for x in r) and op.pos and abs(op.pos[0] - 8.5) < 0.01, f'/tp moves the player ({r}, {op.pos})')
