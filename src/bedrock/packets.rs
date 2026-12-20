@@ -80,6 +80,7 @@ pub const ITEM_REGISTRY: u32 = 162;
 pub const REQUEST_NETWORK_SETTINGS: u32 = 193;
 pub const JIGSAW_STRUCTURE_DATA: u32 = 213;
 pub const VOXEL_SHAPES: u32 = 237;
+pub const OPEN_SIGN: u32 = 303;
 
 pub const PLAY_STATUS_LOGIN_SUCCESS: i32 = 0;
 pub const PLAY_STATUS_FAILED_CLIENT: i32 = 1;

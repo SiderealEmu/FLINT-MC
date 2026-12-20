@@ -315,6 +315,12 @@ pub fn bedrock_block_actor(x: i32, y: i32, z: i32, state: u16, be: Option<&crate
     if name == "campfire" || name == "soul_campfire" {
         return be.map(|be| bedrock_campfire(x, y, z, be));
     }
+    // Signs and the other blocks of the interaction features (game/blockfx.rs).
+    if name.ends_with("sign") {
+        if let Some(a) = crate::data::block_entities::of_block(name).and_then(|ty| crate::game::blockfx::bedrock_actor(ty, x, y, z, be)) {
+            return Some(a);
+        }
+    }
     if let Some(color) = crate::game::banner::banner_color(name) {
         // Bedrock banner blocks have no colour: the block actor carries it and the layers.
         let mut c = crate::nbt::Compound::new();
