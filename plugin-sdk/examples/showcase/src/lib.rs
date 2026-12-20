@@ -1,0 +1,172 @@
+//! A tour of the Flint plugin API. Everything here works the same for Java and Bedrock
+//! players; the plugin never needs to know which edition someone plays.
+//!
+//! - Greets players with a message and a title, and counts joins in `joins.txt` (kept in
+//!   the plugin's data folder, `plugins/showcase/`).
+//! - `/hello [name]` (tab-completes online players), `/spawn`, `/kit`, `/later`,
+//!   `/where`, and `/setblock-here <block>` for operators.
+//! - Chat: "darn" is softened, and messages starting with `!` are kept private.
+//! - Gold blocks cannot be broken and TNT cannot be placed.
+//! - Fall damage is switched off.
+
+use flint_plugin::prelude::*;
+use flint_plugin::{color, info};
+use std::collections::HashMap;
+
+#[derive(Default)]
+struct Showcase {
+    /// Timer task -> the player who asked for it with /later.
+    later: HashMap<u32, i32>,
+    joins: u64,
+}
+
+const JOINS: &str = "/joins.txt";
+
+impl Plugin for Showcase {
+    fn enable() -> Result<Self, String> {
+        Command::new("hello").description("Say hello to someone").usage("/hello [player]").register()?;
+        Command::new("spawn").description("Go back to the world spawn").usage("/spawn").register()?;
+        Command::new("kit").description("Get a starter kit").usage("/kit").register()?;
+        Command::new("later").description("Get a message in half a second").usage("/later").register()?;
+        Command::new("where").description("Show where you are").usage("/where").alias("whereami").register()?;
+        Command::new("setblock-here").description("Set the block under you").usage("/setblock-here <block>").op_level(2).register()?;
+        let joins = std::fs::read_to_string(JOINS).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+        info!("ready; {joins} joins so far");
+        Ok(Showcase { joins, ..Default::default() })
+    }
+
+    fn disable(&mut self) {
+        info!("saving before shutdown");
+        let _ = std::fs::write(JOINS, self.joins.to_string());
+    }
+
+    fn on_join(&mut self, player: Player) -> Outcome {
+        self.joins += 1;
+        let _ = std::fs::write(JOINS, self.joins.to_string());
+        let edition = match player.edition {
+            Edition::Java => "Java",
+            Edition::Bedrock => "Bedrock",
+        };
+        player.send_message(&format!("{}Welcome, {}! {}You joined from {edition} Edition (join #{}).", color::GREEN, player.name, color::GRAY, self.joins));
+        player.send_title(&format!("{}Hi {}", color::GOLD, player.name), "Have fun");
+        Outcome::Allow
+    }
+
+    fn on_quit(&mut self, player: Player) -> Outcome {
+        info!("{} left", player.name);
+        Outcome::Allow
+    }
+
+    fn on_chat(&mut self, player: Player, message: String) -> ChatOutcome {
+        if let Some(secret) = message.strip_prefix('!') {
+            player.send_message(&format!("{}(only you can see this) {secret}", color::GRAY));
+            return ChatOutcome::Cancel;
+        }
+        if message.contains("darn") {
+            return ChatOutcome::Rewrite(message.replace("darn", "d*rn"));
+        }
+        ChatOutcome::Allow
+    }
+
+    fn on_command(&mut self, sender: CommandSender, command: String, args: Vec<String>) -> Outcome {
+        match command.as_str() {
+            "hello" => {
+                let who = args.first().map(String::as_str).unwrap_or(sender.name());
+                server::reply(&format!("{}Hello, {who}!", color::YELLOW));
+            }
+            "spawn" => {
+                let Some(p) = sender.player() else {
+                    server::reply("Only players can do that");
+                    return Outcome::Allow;
+                };
+                p.teleport(server::spawn_location());
+                server::reply("Whoosh!");
+            }
+            "kit" => {
+                let Some(p) = sender.player() else { return Outcome::Allow };
+                if let Err(e) = p.give("minecraft:diamond", 3).and_then(|_| p.give("minecraft:bread", 5)) {
+                    server::reply(&format!("{}{e}", color::RED));
+                }
+                let diamonds: u32 = server::inventory(p.id).iter().flatten().filter(|s| s.id == "minecraft:diamond").map(|s| s.count as u32).sum();
+                server::reply(&format!("You now have {diamonds} diamonds"));
+            }
+            "later" => {
+                let Some(p) = sender.player() else { return Outcome::Allow };
+                let task = server::schedule(10, 0);
+                self.later.insert(task, p.id);
+                server::reply("See you in half a second");
+            }
+            "where" | "whereami" => match sender.player() {
+                Some(p) => {
+                    let b = p.block_pos();
+                    server::reply(&format!(
+                        "You are at {} {} {} in {:?} mode, standing on {}",
+                        b.x,
+                        b.y,
+                        b.z,
+                        p.game_mode,
+                        server::get_block(BlockPos::new(b.x, b.y - 1, b.z))
+                    ));
+                }
+                None => server::reply(&format!("{} player(s) online", server::online_players().len())),
+            },
+            "setblock-here" => {
+                let (Some(p), Some(block)) = (sender.player(), args.first()) else { return Outcome::Cancel };
+                let b = p.block_pos();
+                let below = BlockPos::new(b.x, b.y - 1, b.z);
+                match server::set_block(below, block) {
+                    Ok(()) => server::reply(&format!("Now {}", server::get_block(below))),
+                    Err(e) => server::reply(&format!("{}{e}", color::RED)),
+                }
+            }
+            _ => return Outcome::Cancel,
+        }
+        Outcome::Allow
+    }
+
+    fn on_complete(&mut self, _sender: CommandSender, command: String, args: Vec<String>) -> Option<Vec<String>> {
+        match command.as_str() {
+            "hello" if args.len() == 1 => Some(server::online_players().into_iter().map(|p| p.name).collect()),
+            "setblock-here" if args.len() == 1 => Some(vec!["minecraft:stone".into(), "minecraft:gold_block".into(), "minecraft:glass".into()]),
+            _ => Some(Vec::new()),
+        }
+    }
+
+    fn on_block_break(&mut self, player: Player, _pos: BlockPos, block: String) -> Outcome {
+        if block == "minecraft:gold_block" {
+            player.send_action_bar(&format!("{}Gold blocks are protected", color::RED));
+            return Outcome::Cancel;
+        }
+        Outcome::Allow
+    }
+
+    fn on_block_place(&mut self, player: Player, _pos: BlockPos, block: String) -> Outcome {
+        if block.starts_with("minecraft:tnt") {
+            player.send_message(&format!("{}No TNT here!", color::RED));
+            return Outcome::Cancel;
+        }
+        Outcome::Allow
+    }
+
+    fn on_damage(&mut self, player: Player, amount: f32, cause: String, _attacker: Option<i32>) -> Outcome {
+        if cause == "minecraft:fall" {
+            player.send_action_bar(&format!("{}No fall damage here ({amount} saved)", color::GREEN));
+            return Outcome::Cancel;
+        }
+        Outcome::Allow
+    }
+
+    fn on_death(&mut self, player: Player, message: String) -> Outcome {
+        info!("{} died: {message}", player.name);
+        Outcome::Allow
+    }
+
+    fn on_timer(&mut self, task: u32) -> Outcome {
+        if let Some(id) = self.later.remove(&task) {
+            server::send_message(id, &format!("{}Later!", color::AQUA));
+        }
+        Outcome::Allow
+    }
+}
+
+flint_plugin::export!(Showcase);

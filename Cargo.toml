@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "A from-scratch, performance-first Minecraft server for Java and Bedrock clients"
 license = "MIT OR Apache-2.0"
-rust-version = "1.89"
+rust-version = "1.97"
 repository = "https://github.com/SiderealEmu/FLINT-MC"
 
 [features]
@@ -36,6 +36,9 @@ p384 = { version = "0.13", default-features = false, features = ["std", "ecdh", 
 ctr = "0.9"
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# Plugins: WebAssembly components compiled by Cranelift, with WASI for their data folder.
+wasmtime = { version = "51", default-features = false, features = ["cranelift", "runtime", "component-model", "std", "addr2line"] }
+wasmtime-wasi = { version = "51", default-features = false, features = ["p2"] }
 
 [profile.release]
 opt-level = 3

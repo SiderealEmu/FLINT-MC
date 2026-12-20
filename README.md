@@ -200,6 +200,15 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   The remaining commands (time, weather, worldborder, item, functions and data packs,
   loot, locate, summon and the rest) are being added.
 - The default game mode is survival, on easy difficulty, with PvP on.
+- Plugins: WebAssembly plugins in Flint's own format ([`plugin-sdk/`](plugin-sdk)). Drop a
+  `.wasm` file into `plugins/` and it works for Java and Bedrock players alike, with nothing
+  installed on their side: plugin commands appear in both editions' command lists, and
+  messages, titles, teleports, items and blocks reach each edition as its own packets.
+  Plugins handle join, quit, chat, commands with tab completion, block breaking and placing,
+  interaction, movement, damage, death and respawn (most of them cancellable), schedule
+  timers and keep files in their own folder. Each runs sandboxed: memory cap, time limit per
+  event, no network, no files outside its folder. A plugin that crashes is disabled and the
+  server carries on. `/plugins` lists them and `/plugins reload` reloads them.
 
 ## Not in scope yet
 
@@ -272,6 +281,12 @@ compression_threshold = 256
 enabled = false
 bind = "0.0.0.0:25575"
 password = ""
+
+[plugins]                 # WebAssembly plugins (*.wasm), see plugin-sdk/README.md
+enabled = true
+folder = "plugins"
+max_memory_mb = 64        # per plugin
+timeout_ms = 1000         # longest one event may run before the plugin is stopped
 ```
 
 ## How it was checked
@@ -359,6 +374,18 @@ password = ""
   (16 checks: wire connecting, a lever lighting a lamp through a repeater, the lamp's turn-off
   delay, the repeater's delay, a note block, breaking the wire) and `bredstone.js` (12 checks,
   with Bedrock's own sounds and note particles) drive it from real clients' packets.
+- **Plugins.** Unit tests run the example plugins with a stand-in game: events,
+  commands, command clashes, timers, saved files, and a plugin that misbehaves on purpose
+  ([`misbehave`](plugin-sdk/examples/misbehave/src/lib.rs): an endless loop, a 1 GiB
+  allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
+  network connection). Each one is stopped or refused, and the other plugins keep working.
+  Plugins built for another API version, or files that are not plugins, are refused.
+  [`tools/plugin_bot.py`](tools/plugin_bot.py) (31 checks) and `bplugin.js` (18 checks)
+  play the [`showcase`](plugin-sdk/examples/showcase/src/lib.rs) plugin from a Java and a
+  Bedrock client: welcome message and title, commands in each edition's command list and
+  hidden below their operator level, tab completion, replies, the chat filter, kits,
+  timers, protected gold blocks, no TNT, no fall damage, death events, saved data and
+  `/plugins reload`.
 - **Not yet checked: real game clients.** Testing with the official Java and Bedrock games
   is the next step.
 
@@ -376,6 +403,8 @@ src/
   java/              TCP framing, login/config/play state machine
   bedrock/           RakNet, batches, login/StartGame/play
   data/              generated ids and mappings (from tools/gen_assets.py)
+  plugin/            WebAssembly plugin runtime (wasmtime): loading, sandbox, server calls
+plugin-sdk/          plugin format (wit/flint.wit), Rust SDK and example plugins
 assets/              generated binary data embedded in the executable
 tools/
   bench/             flint-bench: Java bot swarm used for the numbers above

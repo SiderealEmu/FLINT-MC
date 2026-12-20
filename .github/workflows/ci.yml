@@ -29,11 +29,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip2
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
             .
             tools/bench
+            plugin-sdk
           # Branch runs reuse main's cache; only main saves, so branches don't evict it.
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # Vanilla data Flint reads from Mojang's server jar (downloaded on the first test run)
@@ -41,17 +44,24 @@ jobs:
         with:
           path: cache
           key: vanilla-26.4.1-v1
+      # The plugin runtime's tests run these example plugins (hello, showcase, misbehave).
+      - name: Build example plugins
+        run: cargo build --release --locked --target wasm32-wasip2 --workspace
+        working-directory: plugin-sdk
       - name: Test
         run: cargo test --release --locked
+        env:
+          FLINT_REQUIRE_PLUGIN_TESTS: 1
       - name: Build
         run: cargo build --release --locked
       - name: Build bench bot
         run: cargo build --release
         working-directory: tools/bench
-      - name: Smoke test (server starts, 3 bots join and receive chunks)
+      - name: Smoke test (server starts with a plugin, 3 bots join and receive chunks)
         shell: bash
         run: |
-          mkdir smoke && cd smoke
+          mkdir -p smoke/plugins && cp plugin-sdk/target/wasm32-wasip2/release/hello.wasm smoke/plugins/
+          cd smoke
           # Test bots are not Mojang accounts, so the smoke test runs in offline mode.
           printf 'online_mode = false\n' > flint.toml
           ../target/release/${{ matrix.bin }} flint.toml > flint.log 2>&1 &
@@ -61,6 +71,7 @@ jobs:
           # position; a CI runner with one generator thread can need several seconds.
           ../tools/bench/target/release/flint-bench 127.0.0.1:25565 3 20 walk 50 | tee result.json
           grep -q '"joined":3' result.json
+          grep -q "Enabled plugin hello" flint.log
       - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
         with:
