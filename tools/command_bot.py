@@ -568,6 +568,19 @@ def main():
     r = list(op.run('locate structure #minecraft:village'))
     expect(any('Could not find a structure of type "#minecraft:village" nearby' in x for x in r), f'/locate structure in a superflat world ({r})')
 
+    # /fillbiome
+    r = list(op.run(f'fillbiome 0 {y - 2} 0 3 {y} 3 minecraft:desert', 0.8))
+    bio = op.got(14)
+    expect(f'48 biome entry/entries set between 0, {y - 2}, 0 and 3, {y}, 3' in r and bio, f'/fillbiome sets biomes and sends them ({r}, {len(bio)})')
+    r = list(op.run(f'execute if biome 2 {y} 2 minecraft:desert'))
+    expect('Test passed' in r, f'/fillbiome changed the biome ({r})')
+    r = list(op.run(f'fillbiome 0 {y - 2} 0 3 {y} 3 minecraft:desert'))
+    expect(any('No biome entries were changed' in x for x in r), f'/fillbiome with nothing to change ({r})')
+    r = list(op.run(f'fillbiome 0 {y - 2} 0 5 {y} 5 minecraft:snowy_plains replace minecraft:plains'))
+    expect(f'60 biome entry/entries set between 0, {y - 2}, 0 and 5, {y}, 5' in r, f'/fillbiome replace ({r})')
+    r = list(op.run('fillbiome 0 -64 0 100 319 100 minecraft:desert'))
+    expect(any('Too many blocks in the specified volume (maximum 32768, but specified 3917184)' in x for x in r), f'/fillbiome volume limit ({r})')
+
     r = op.run(f'tp CmdOp 8 {y + 1} 8', 0.8)
     expect(any('Teleported CmdOp' in x for x in r) and op.pos and abs(op.pos[0] - 8.5) < 0.01, f'/tp moves the player ({r}, {op.pos})')
 
