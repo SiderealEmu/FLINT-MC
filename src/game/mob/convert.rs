@@ -48,12 +48,18 @@ pub fn single(from: &mut Mob, to_ty: u16, p: Params) -> Mob {
     to.head_yaw = from.head_yaw;
     to.on_ground = from.on_ground;
     to.leash = from.leash.take();
-    // convertCommon
+    common(from, &mut to, p.preserve_loot);
+    to
+}
+
+/// `ConversionType.convertCommon`: what every conversion carries over (effects, names,
+/// flags, persistence, tags, age).
+pub fn common(from: &Mob, to: &mut Mob, preserve_loot: bool) {
     to.absorption = from.absorption;
     to.effects = from.effects.clone();
     to.effects_dirty = !to.effects.is_empty();
     if from.is_baby() {
-        set_baby(&mut to, true);
+        set_baby(to, true);
     }
     if from.t.is_a(base::AGEABLEMOB) && to.t.is_a(base::AGEABLEMOB) {
         to.set_baby_age(from.baby_age);
@@ -61,7 +67,7 @@ pub fn single(from: &mut Mob, to_ty: u16, p: Params) -> Mob {
         to.forced_age_timer = from.forced_age_timer;
     }
     to.angry_at = from.angry_at;
-    if p.preserve_loot {
+    if preserve_loot {
         to.can_pick_up_loot = from.can_pick_up_loot;
     }
     to.set_left_handed(from.left_handed);
@@ -75,9 +81,8 @@ pub fn single(from: &mut Mob, to_ty: u16, p: Params) -> Mob {
     to.tags = from.tags.clone();
     to.set_custom_name(from.custom_name.clone());
     if from.t.is_a(base::ZOMBIE) && to.t.is_a(base::ZOMBIE) && super::kinds::zombie::can_break_doors(from) {
-        super::kinds::zombie::set_can_break_doors(&mut to, true);
+        super::kinds::zombie::set_can_break_doors(to, true);
     }
-    to
 }
 
 /// `addFreshEntity` for the new mob (it joins `from`'s team) and `discard` of the old one.

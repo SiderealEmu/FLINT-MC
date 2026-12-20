@@ -155,6 +155,20 @@ pub struct OnHit {
     pub ignite: i32,
     /// Give the target an effect (husks: hunger).
     pub effect: Option<Effect>,
+    /// Play a sound (a slime's attack).
+    pub sound: Option<HitSound>,
+}
+
+/// A sound a landed hit plays (`OnHit::sound`).
+#[derive(Clone, Copy, Debug)]
+pub struct HitSound {
+    pub java: &'static str,
+    pub bedrock: &'static str,
+    pub pos: [f64; 3],
+    pub volume: f32,
+    pub pitch: f32,
+    pub source: u8,
+    pub mob: Option<(u16, bool)>,
 }
 
 /// Something a mob does to the world or to other entities, applied after the mob ticks.
