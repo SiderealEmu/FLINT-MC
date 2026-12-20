@@ -492,6 +492,7 @@ tools/
   chunk_compare.py   compares two servers' chunk packets for the same world
   extractor/         dumps per-state block properties (light, shapes) from the vanilla jar
   gen_items.py       regenerates the item, loot and Bedrock item tables
+  gen_voxel_shapes.py  regenerates the Bedrock block collision shapes (VoxelShapes)
   survival_bot.py    two scripted Java players for the survival checks
   *_bot.py, javabot.py  scripted Java players for the container, work block and command checks
   gen_commands.py    regenerates the command tree and translations from the vanilla jar
@@ -522,6 +523,22 @@ environment variables:
 - `GEYSER_MAPPINGS`: a GeyserMC/mappings checkout, for Java-to-Bedrock item ids.
 - `DRAGONFLY`: a df-mc/dragonfly checkout, for the layout of Bedrock's creative inventory.
 
+`tools/gen_voxel_shapes.py` regenerates `assets/bedrock_voxel_shapes.bin`, the block collision
+shapes Bedrock games get before StartGame, from dragonfly's
+`server/world/voxel_shapes.nbt` (vanilla's shapes, captured from Bedrock Dedicated Server).
+
+Two Bedrock tables are recorded from Mojang's Bedrock Dedicated Server with
+[`tools/nethernet_bot`](../tools/nethernet_bot) (run the server with `online-mode=false`):
+
+```sh
+DUMP=bds.txt ./nethernet_bot join http://127.0.0.1:19132 3
+./nethernet_bot blocks bds.txt assets/bedrock_block_definitions.bin     # StartGame's block list
+./nethernet_bot payload bds.txt 122 assets/bedrock_biome_definitions.bin  # BiomeDefinitionList
+```
+
+The block list defines vanilla's data-driven blocks (calcite and snow bricks, wool and
+concrete slabs and stairs, and others), which the game only knows from the server.
+
 ## Credits
 
 - Protocol references: [gophertunnel](https://github.com/Sandertv/gophertunnel) (MIT) for
@@ -530,7 +547,7 @@ environment variables:
 - Data: [PrismarineJS/minecraft-data](https://github.com/PrismarineJS/minecraft-data)
   (MIT) for block mappings, [GeyserMC/mappings](https://github.com/GeyserMC/mappings) (MIT)
   for Java-to-Bedrock item ids, and [dragonfly](https://github.com/df-mc/dragonfly) (MIT) for
-  the Bedrock item table and creative inventory layout. Dragonfly was also the reference for
+  the Bedrock item table, creative inventory layout and block collision shapes. Dragonfly was also the reference for
   Bedrock's server-side inventory and death flow. Registry, tag and block data comes from Mojang's own data
   generator.
 - License texts of the third-party data are in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).

@@ -47,6 +47,33 @@ pub struct Config {
     /// With nobody online the game keeps running this many seconds, then pauses (vanilla's
     /// pause-when-empty-seconds); 0 never pauses, so force-loaded chunks keep working.
     pub pause_when_empty_seconds: u32,
+    /// Players who are not operators can't change blocks this many blocks around the world
+    /// spawn (vanilla spawn-protection); off while ops.json is empty, 0 turns it off.
+    pub spawn_protection: i32,
+    /// Kick players who do nothing for this many minutes (vanilla player-idle-timeout); 0 never.
+    pub player_idle_timeout: i32,
+    /// Answer server list pings (vanilla enable-status).
+    pub enable_status: bool,
+    /// Leave player names out of the server list (vanilla hide-online-players).
+    pub hide_online_players: bool,
+    /// Let clients transferred from another server join (vanilla accepts-transfers).
+    pub accepts_transfers: bool,
+    /// Contact shown with the server status (vanilla status-contact-details); empty: none.
+    pub status_contact_details: String,
+    /// The world border can't reach further than this from 0 (vanilla max-world-size).
+    pub max_world_size: i32,
+    /// Show players' IP addresses in the log (vanilla log-ips).
+    pub log_ips: bool,
+    /// Survival players may float in the air without being kicked (vanilla allow-flight).
+    pub allow_flight: bool,
+    /// A new world is hardcore (vanilla hardcore): difficulty stays hard and dead players
+    /// come back as spectators. Existing worlds keep what their level.dat says.
+    pub hardcore: bool,
+    /// Players (not ops) sending chat messages or commands faster than about one every this
+    /// many seconds / 10 are kicked (vanilla chat-spam-threshold-seconds and
+    /// command-spam-threshold-seconds); 0 turns the check off.
+    pub chat_spam_threshold_seconds: i32,
+    pub command_spam_threshold_seconds: i32,
     pub rcon: RconConfig,
     pub plugins: PluginsConfig,
 }
@@ -142,6 +169,18 @@ impl Default for Config {
             broadcast_rcon_to_ops: true,
             force_gamemode: false,
             pause_when_empty_seconds: 60,
+            spawn_protection: 16,
+            player_idle_timeout: 0,
+            enable_status: true,
+            hide_online_players: false,
+            accepts_transfers: false,
+            status_contact_details: String::new(),
+            max_world_size: 29_999_984,
+            log_ips: true,
+            allow_flight: false,
+            hardcore: false,
+            chat_spam_threshold_seconds: 10,
+            command_spam_threshold_seconds: 10,
             rcon: RconConfig::default(),
             plugins: PluginsConfig::default(),
         }
@@ -214,6 +253,32 @@ force_gamemode = false
 # With nobody online the game keeps running this many seconds, then pauses until someone
 # joins. 0 never pauses (force-loaded farms keep working), like vanilla.
 pause_when_empty_seconds = 60
+# Players who are not operators can't break or use blocks this many blocks around the
+# world spawn. Off while ops.json is empty; 0 turns it off.
+spawn_protection = 16
+# Kick players who do nothing for this many minutes (/setidletimeout changes it); 0 never.
+player_idle_timeout = 0
+# Answer server list pings; hide_online_players keeps names out of the list (the count
+# stays). A 64x64 server-icon.png next to this file is shown as the server's icon.
+enable_status = true
+hide_online_players = false
+# Let players sent here from another server (/transfer) join.
+accepts_transfers = false
+# Contact shown with the server status (vanilla status-contact-details).
+status_contact_details = ""
+# The world border can't reach further than this many blocks from 0 (vanilla max-world-size).
+max_world_size = 29999984
+# Show players' IP addresses in the log.
+log_ips = true
+# Let survival players float in the air; otherwise those who do for 4 seconds are kicked.
+allow_flight = false
+# Make a new world hardcore: the difficulty stays on hard and players who die come back as
+# spectators. An existing world keeps the setting it was made with.
+hardcore = false
+# Players (not operators) who send 10 chat messages or commands faster than these many
+# seconds are kicked for spamming. 0 turns the check off.
+chat_spam_threshold_seconds = 10
+command_spam_threshold_seconds = 10
 
 [java]
 enabled = true

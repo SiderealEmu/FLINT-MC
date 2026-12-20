@@ -26,6 +26,10 @@ pub struct Shared {
     config_frames: Vec<u8>,
     /// Online mode: check Java accounts with the 26.4 key exchange and Mojang's session server.
     pub online: bool,
+    /// server-icon.png (or the world's icon.png), base64, for the server list.
+    favicon: Option<String>,
+    /// The status reply and when it was built: vanilla rebuilds it every 5 seconds.
+    status: parking_lot::Mutex<Option<(std::time::Instant, Arc<str>)>>,
 }
 
 impl Shared {
@@ -39,8 +43,41 @@ impl Shared {
             let n = r.uvar().unwrap() as usize;
             w.frame(r.take(n).unwrap());
         }
-        Self { config_frames: w.out, online: cfg.online_mode }
+        Self { config_frames: w.out, online: cfg.online_mode, favicon: load_icon(cfg), status: Default::default() }
     }
+}
+
+/// Vanilla `loadStatusIcon`: server-icon.png next to the server, else the world's icon.png;
+/// it must be a 64x64 PNG.
+fn load_icon(cfg: &Config) -> Option<String> {
+    use base64::Engine;
+    let path = [std::path::PathBuf::from("server-icon.png"), std::path::Path::new(&cfg.world).join("icon.png")].into_iter().find(|p| p.is_file())?;
+    let bytes = std::fs::read(&path).ok()?;
+    // PNG signature, then the IHDR chunk: width and height as big-endian u32s.
+    let dims = (bytes.len() >= 24 && bytes.starts_with(b"\x89PNG\r\n\x1a\n") && &bytes[12..16] == b"IHDR")
+        .then(|| (u32::from_be_bytes(bytes[16..20].try_into().unwrap()), u32::from_be_bytes(bytes[20..24].try_into().unwrap())));
+    match dims {
+        Some((64, 64)) => Some(base64::engine::general_purpose::STANDARD.encode(&bytes)),
+        Some((w, h)) => {
+            log::error!("Couldn't load server icon {}: it is {w}x{h}, but must be 64x64", path.display());
+            None
+        }
+        None => {
+            log::error!("Couldn't load server icon {}: not a PNG", path.display());
+            None
+        }
+    }
+}
+
+/// The rest of ClientInformation after the view distance, up to `allowsListing`: chat
+/// visibility, chat colours, skin parts, main hand, text filtering.
+fn client_allows_listing(r: &mut Reader) -> io::Result<bool> {
+    r.var()?;
+    r.bool()?;
+    r.u8()?;
+    r.var()?;
+    r.bool()?;
+    Ok(r.bool()?)
 }
 
 fn err(msg: &'static str) -> io::Error {
@@ -91,8 +128,11 @@ impl Conn {
     }
 
     async fn disconnect_login(&mut self, reason: &str) -> io::Result<()> {
-        let json = serde_json::json!({ "text": reason }).to_string();
-        self.send(cb::LOGIN_DISCONNECT, |b| b.str(&json));
+        self.disconnect_login_json(serde_json::json!({ "text": reason })).await
+    }
+
+    async fn disconnect_login_json(&mut self, reason: serde_json::Value) -> io::Result<()> {
+        self.send(cb::LOGIN_DISCONNECT, |b| b.str(&reason.to_string()));
         self.flush().await
     }
 }
@@ -111,13 +151,19 @@ pub async fn handle(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, game: G
     let _port = r.u16_be()?;
     let intent = r.var()?;
     match intent {
-        1 => status(&mut c, &cfg, &game).await,
+        // enable-status = false: vanilla closes the connection instead of answering.
+        1 if !cfg.enable_status => Ok(()),
+        1 => status(&mut c, &cfg, &game, &shared).await,
+        3 if !cfg.accepts_transfers => {
+            c.disconnect_login_json(serde_json::json!({ "translate": "multiplayer.disconnect.transfers_disabled" })).await?;
+            Ok(())
+        }
         2 | 3 => {
             if protocol != super::PROTOCOL {
-                let (_, hello) = c.read_packet().await?;
-                let _ = hello;
-                c.disconnect_login(&format!("Flint supports Minecraft {} (protocol {}). You are on protocol {protocol}.", super::VERSION_NAME, super::PROTOCOL))
-                    .await?;
+                // Vanilla `beginLogin`: clients older than 1.16.4 (protocol 754) are told to
+                // update; the rest that the server can't take them.
+                let key = if protocol < 754 { "multiplayer.disconnect.outdated_client" } else { "multiplayer.disconnect.incompatible" };
+                c.disconnect_login_json(serde_json::json!({ "translate": key, "with": [super::VERSION_NAME] })).await?;
                 return Ok(());
             }
             login(c, peer, cfg, game, shared).await
@@ -126,12 +172,24 @@ pub async fn handle(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, game: G
     }
 }
 
-async fn status(c: &mut Conn, cfg: &Config, game: &GameHandle) -> io::Result<()> {
+async fn status(c: &mut Conn, cfg: &Config, game: &GameHandle, shared: &Shared) -> io::Result<()> {
     for _ in 0..2 {
         let (id, data) = tokio::time::timeout(Duration::from_secs(10), c.read_packet()).await.map_err(|_| err("status timeout"))??;
         match id {
             sb::STATUS_REQUEST => {
-                let json = status_json(&cfg.motd, game.online(), cfg.max_players);
+                let json = {
+                    let mut cached = shared.status.lock();
+                    match &*cached {
+                        Some((at, json)) if at.elapsed() < Duration::from_secs(5) => json.clone(),
+                        _ => {
+                            // hide-online-players: the count without names.
+                            let sample = (!cfg.hide_online_players).then(|| game.player_sample());
+                            let json: Arc<str> = status_json(&cfg.motd, game.online(), cfg.max_players, sample.as_deref(), shared.favicon.as_deref(), &cfg.status_contact_details).into();
+                            *cached = Some((std::time::Instant::now(), json.clone()));
+                            json
+                        }
+                    }
+                };
                 c.send(cb::STATUS_RESPONSE, |b| b.str(&json));
             }
             sb::PING_REQUEST => {
@@ -262,6 +320,8 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
     let mut view = cfg.view_distance;
     // Vanilla's `requestedViewDistance` is 2 until the client says otherwise.
     let mut sim_view = 2;
+    // "Allow Server Listings" (vanilla's default before the client says: no).
+    let mut allows_listing = false;
     loop {
         let (id, data) = tokio::time::timeout(timeout, c.read_packet()).await.map_err(|_| err("config timeout"))??;
         match id {
@@ -288,6 +348,7 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
                 let _locale = r.str(16)?;
                 view = (r.u8()? as u32).clamp(2, cfg.view_distance);
                 sim_view = view as i32;
+                allows_listing = client_allows_listing(&mut r).unwrap_or(false);
             }
             sb::CFG_FINISH => break,
             sb::CFG_KEEP_ALIVE => {}
@@ -309,6 +370,7 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
     let id = join.id;
     log::debug!("{name} ({peer}) is entity {id}");
     game.send(ToGame::ViewDistance { id, view: sim_view });
+    game.set_listing(id, allows_listing);
     let mut p = Play {
         c,
         game: game.clone(),
@@ -318,6 +380,7 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
         properties,
         gamemode: join.gamemode,
         difficulty: cfg.difficulty_id(),
+        hardcore: cfg.hardcore,
         pos: join.spawn,
         view,
         max_view: cfg.view_distance,
@@ -388,6 +451,8 @@ struct Play {
     properties: Arc<[super::auth::Property]>,
     gamemode: u8,
     difficulty: u8,
+    /// The world is hardcore (hearts and the death screen show it).
+    hardcore: bool,
     pos: Pos,
     view: u32,
     max_view: u32,
@@ -604,7 +669,7 @@ impl Play {
         self.spawn_info(&mut info);
         self.c.send(cb::LOGIN, |b| {
             b.i32_be(id);
-            b.bool(false); // hardcore
+            b.bool(self.hardcore);
             // Every dimension the server has.
             b.var(Dim::ALL.len() as i32);
             for d in Dim::ALL {
@@ -958,6 +1023,9 @@ impl Play {
             sb::CLIENT_INFORMATION => {
                 let _locale = r.str(16)?;
                 let v = (r.u8()? as u32).clamp(2, self.max_view);
+                if let Ok(allows) = client_allows_listing(&mut r) {
+                    self.game.set_listing(me, allows);
+                }
                 self.game.send(ToGame::ViewDistance { id: me, view: v as i32 });
                 if v != self.view {
                     self.view = v;

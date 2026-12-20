@@ -73,13 +73,17 @@ pub const NETWORK_SETTINGS: u32 = 143;
 pub const PLAYER_AUTH_INPUT: u32 = 144;
 pub const CREATIVE_CONTENT: u32 = 145;
 pub const ITEM_STACK_REQUEST: u32 = 147;
+pub const PACKET_VIOLATION_WARNING: u32 = 156;
 pub const ITEM_STACK_RESPONSE: u32 = 148;
 pub const PLAYER_ENCHANT_OPTIONS: u32 = 146;
 pub const DEATH_INFO: u32 = 189;
+pub const UPDATE_ABILITIES: u32 = 187;
+pub const UPDATE_ADVENTURE_SETTINGS: u32 = 188;
 pub const ITEM_REGISTRY: u32 = 162;
 pub const REQUEST_NETWORK_SETTINGS: u32 = 193;
-pub const JIGSAW_STRUCTURE_DATA: u32 = 213;
-pub const VOXEL_SHAPES: u32 = 237;
+// Bedrock has no packet ids 200-299: the numbering jumps from 199 to 300.
+pub const JIGSAW_STRUCTURE_DATA: u32 = 313;
+pub const VOXEL_SHAPES: u32 = 337;
 
 pub const PLAY_STATUS_LOGIN_SUCCESS: i32 = 0;
 pub const PLAY_STATUS_FAILED_CLIENT: i32 = 1;
@@ -226,6 +230,28 @@ pub trait BedrockPut: Put {
 }
 impl BedrockPut for Vec<u8> {}
 
+/// Ability bits (UpdateAbilities, AddPlayer): build, mine, doors and switches, open
+/// containers, attack players and attack mobs, which every survival player has.
+pub const ABILITY_SURVIVAL: u32 = 0x3f;
+const ABILITY_BUILD_MINE: u32 = 0x03;
+const ABILITY_INVULNERABLE: u32 = 1 << 8;
+const ABILITY_FLYING: u32 = 1 << 9;
+const ABILITY_MAY_FLY: u32 = 1 << 10;
+const ABILITY_INSTABUILD: u32 = 1 << 11;
+const ABILITY_NO_CLIP: u32 = 1 << 17;
+/// Every ability there is (up to vertical fly speed): a base layer sets them all, as BDS's does.
+pub const ABILITY_ALL: u32 = (1 << 20) - 1;
+
+/// The abilities of a Java game mode.
+pub fn ability_values(java: u8) -> u32 {
+    match java {
+        1 => ABILITY_SURVIVAL | ABILITY_INVULNERABLE | ABILITY_MAY_FLY | ABILITY_INSTABUILD,
+        2 => ABILITY_SURVIVAL & !ABILITY_BUILD_MINE,
+        3 => ABILITY_INVULNERABLE | ABILITY_FLYING | ABILITY_MAY_FLY | ABILITY_NO_CLIP,
+        _ => ABILITY_SURVIVAL,
+    }
+}
+
 /// Java game mode id to Bedrock game type.
 pub fn game_type(java: u8) -> i32 {
     match java {
@@ -233,5 +259,44 @@ pub fn game_type(java: u8) -> i32 {
         2 => 2,
         3 => 6,
         _ => 0,
+    }
+}
+
+#[cfg(test)]
+mod ability_tests {
+    use super::*;
+
+    /// What BDS gives a survival player (values 63 in a layer that sets every ability), and
+    /// creative's flight and instant breaking on top.
+    #[test]
+    fn game_mode_abilities() {
+        assert_eq!(ability_values(0), 63);
+        assert_eq!(ABILITY_ALL, 1_048_575);
+        let creative = ability_values(1);
+        assert_eq!(creative & 63, 63);
+        assert!(creative & ABILITY_MAY_FLY != 0 && creative & ABILITY_INSTABUILD != 0);
+        assert_eq!(ability_values(2) & ABILITY_BUILD_MINE, 0, "adventure players neither build nor mine");
+        assert!(ability_values(3) & ABILITY_NO_CLIP != 0);
+    }
+}
+
+#[cfg(test)]
+mod id_tests {
+    /// Bedrock's packet ids skip 200-299 (gophertunnel's table restarts at `iota + 101`): an id
+    /// there is a typo the game treats as some other packet, or ignores.
+    #[test]
+    fn no_packet_id_in_the_gap() {
+        let src = include_str!("packets.rs");
+        let table = &src[..src.find("pub const PLAY_STATUS_LOGIN_SUCCESS").expect("end of the id table")];
+        let mut ids = 0;
+        for line in table.lines() {
+            let Some(rest) = line.strip_prefix("pub const ") else { continue };
+            let Some((name, value)) = rest.split_once(": u32 = ") else { continue };
+            let id: u32 = value.trim_end_matches(';').parse().expect("packet id");
+            assert!(!(200..300).contains(&id), "{name} = {id} is in Bedrock's unused id range 200-299");
+            ids += 1;
+        }
+        assert!(ids > 50, "only {ids} packet ids found");
+        assert_eq!((super::JIGSAW_STRUCTURE_DATA, super::VOXEL_SHAPES), (313, 337));
     }
 }

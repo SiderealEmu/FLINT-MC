@@ -56,6 +56,23 @@ pub fn hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
         }
         return hurt;
     }
+    if let Some(r) = m.b.hurt_server(m, cx, d, amount) {
+        return r;
+    }
+    living_hurt(m, cx, d, amount)
+}
+
+/// A thrown potion's splash hurting a mob (water on water-sensitive mobs, instant damage):
+/// like `hurt`, but the type may look at the bottle first (`Enderman.hurtWithCleanWater`).
+pub fn hurt_by_potion(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32, water: bool) -> bool {
+    if m.removed {
+        return false;
+    }
+    m.b.potion_hurt(m, cx, d, amount, water)
+}
+
+/// `LivingEntity.hurtServer` itself, under any type override.
+pub fn living_hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
     if invulnerable_to(m, cx, d.kind) || m.health <= 0.0 || m.dead {
         return false;
     }
@@ -450,6 +467,8 @@ pub fn tick_death(m: &mut Mob, cx: &mut Cx) {
     m.death_time += 1;
     if m.death_time >= 20 && !m.removed {
         cx.push(Action::EntityEvent { id: m.id, event: 60 });
+        let b = m.b;
+        b.removed_dead(m, cx);
         m.removed = true;
     }
 }

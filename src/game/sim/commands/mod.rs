@@ -26,6 +26,8 @@ mod lootcmd;
 mod mobcmd;
 mod packs;
 mod place;
+mod props;
+pub(super) use props::face_step;
 pub(super) mod predicate;
 pub(super) mod profiling;
 mod recipecmd;
@@ -102,6 +104,13 @@ pub struct CmdSettings {
     pub accepts_transfers: bool,
     /// Vanilla `pause-when-empty-seconds` (0: never pause).
     pub pause_when_empty_seconds: u32,
+    /// Vanilla `max-world-size`: the world border's edges stay this close to 0.
+    pub max_world_size: i32,
+    /// Vanilla `allow-flight`: survival players may float without being kicked.
+    pub allow_flight: bool,
+    /// Vanilla `chat-spam-threshold-seconds` and `command-spam-threshold-seconds`.
+    pub chat_spam_threshold_seconds: i32,
+    pub command_spam_threshold_seconds: i32,
 }
 
 impl Default for CmdSettings {
@@ -121,6 +130,10 @@ impl Default for CmdSettings {
             log_ips: true,
             accepts_transfers: false,
             pause_when_empty_seconds: 60,
+            max_world_size: border::ABSOLUTE_MAX,
+            allow_flight: false,
+            chat_spam_threshold_seconds: 10,
+            command_spam_threshold_seconds: 10,
         }
     }
 }
@@ -179,11 +192,16 @@ pub(super) struct CmdState {
     pub pending_chat: Vec<Text>,
     /// Ticks in a row with nobody online (vanilla `MinecraftServer.emptyTicks`).
     pub empty_ticks: u32,
+    /// Per-connection state vanilla keeps in the packet listener (idle timer, spam
+    /// throttles, floating): props.rs.
+    pub conns: HashMap<i32, props::ConnState>,
 }
 
 impl CmdState {
     pub fn new(dir: &std::path::Path, settings: CmdSettings, control: Arc<Control>) -> Self {
         let function_level = settings.function_permission_level;
+        let mut border = border::Border::load(dir);
+        border.max = settings.max_world_size.clamp(1, border::ABSOLUTE_MAX);
         CmdState {
             admin: Admin::load(dir, settings),
             control,
@@ -195,7 +213,7 @@ impl CmdState {
             entity_tags: HashMap::new(),
             seed: read_seed(dir),
             bars: bossbar::Bars::load(dir),
-            border: border::Border::load(dir),
+            border,
             tick: tick::TickRate::default(),
             cameras: HashMap::new(),
             forced: forceload::Forced::load(dir),
@@ -215,6 +233,7 @@ impl CmdState {
             gametest: gametest::GameTests::load(dir),
             pending_chat: Vec::new(),
             empty_ticks: 0,
+            conns: HashMap::new(),
         }
     }
 

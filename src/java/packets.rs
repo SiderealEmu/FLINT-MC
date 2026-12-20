@@ -237,15 +237,24 @@ pub fn angle(deg: f32) -> u8 {
     ((deg.rem_euclid(360.0)) * 256.0 / 360.0) as i32 as u8
 }
 
-pub fn status_json(motd: &str, online: usize, max: usize) -> String {
-    format!(
-        r#"{{"version":{{"name":"{}","protocol":{}}},"players":{{"max":{},"online":{}}},"description":{{"text":{}}},"enforcesSecureChat":false}}"#,
-        super::VERSION_NAME,
-        super::PROTOCOL,
-        max,
-        online,
-        serde_json::to_string(motd).unwrap()
-    )
+/// The status reply in vanilla's field order (`ServerStatus.CODEC`): fields that are empty or
+/// false are left out, as vanilla does.
+pub fn status_json(motd: &str, online: usize, max: usize, sample: Option<&[(Uuid, std::sync::Arc<str>)]>, favicon: Option<&str>, contact: &str) -> String {
+    let mut players = format!(r#"{{"max":{max},"online":{online}"#);
+    if let Some(sample) = sample.filter(|s| !s.is_empty()) {
+        let list: Vec<String> = sample.iter().map(|(id, name)| format!(r#"{{"id":"{}","name":{}}}"#, id.hyphenated(), serde_json::to_string(&**name).unwrap())).collect();
+        players.push_str(&format!(r#","sample":[{}]"#, list.join(",")));
+    }
+    players.push('}');
+    let mut json = format!(r#"{{"description":{},"players":{players},"version":{{"name":"{}","protocol":{}}}"#, serde_json::to_string(motd).unwrap(), super::VERSION_NAME, super::PROTOCOL);
+    if let Some(icon) = favicon {
+        json.push_str(&format!(r#","favicon":"data:image/png;base64,{icon}""#));
+    }
+    if !contact.is_empty() {
+        json.push_str(&format!(r#","contact":{}"#, serde_json::to_string(contact).unwrap()));
+    }
+    json.push('}');
+    json
 }
 
 pub fn offline_uuid(name: &str) -> Uuid {

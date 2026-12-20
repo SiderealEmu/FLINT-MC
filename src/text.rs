@@ -13,6 +13,17 @@ pub fn lang() -> &'static HashMap<String, String> {
     T.get_or_init(|| serde_json::from_slice(&crate::vanilla::lang_json()).unwrap_or_default())
 }
 
+/// English text for keys Flint sends that only the client's language file has (the server
+/// jar's lacks them): Java clients translate these themselves, Bedrock and the console get this.
+fn client_only(key: &str) -> Option<&'static str> {
+    Some(match key {
+        "build.spawn_protection" => "%s is under spawn protection",
+        "build.tooHigh" => "The height limit for building is %s",
+        "build.tooLow" => "The minimum height for building is %s",
+        _ => return None,
+    })
+}
+
 /// A text component.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Text(pub Tag);
@@ -272,7 +283,7 @@ fn render(t: &Tag, out: &mut String, legacy: bool, stack: &mut Vec<Style>) {
                 out.push_str(s);
             } else if let Some(key) = c.str("translate") {
                 let args: Vec<&Tag> = c.list("with").map(|l| l.iter().collect()).unwrap_or_default();
-                let fmt = lang().get(key).map(String::as_str).or(c.str("fallback")).unwrap_or(key);
+                let fmt = lang().get(key).map(String::as_str).or_else(|| client_only(key)).or(c.str("fallback")).unwrap_or(key);
                 format_into(fmt, &args, out, legacy, stack);
             } else if let Some(k) = c.str("keybind") {
                 out.push_str(k);

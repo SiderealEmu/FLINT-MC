@@ -515,12 +515,45 @@ pub struct GameHandle {
     #[allow(dead_code)]
     pub max_players: usize,
     pub control: Arc<Control>,
+    /// Who is online, for the server list's player sample.
+    pub listing: Arc<parking_lot::Mutex<Vec<Listed>>>,
+}
+
+/// An online player as the server list shows them.
+pub struct Listed {
+    pub id: i32,
+    pub uuid: Uuid,
+    pub name: Arc<str>,
+    /// The player's "Allow Server Listings" option (vanilla `allowsListing`).
+    pub allows: bool,
 }
 
 impl GameHandle {
     #[inline]
     pub fn send(&self, m: ToGame) {
+        if let ToGame::Leave { id } = &m {
+            self.listing.lock().retain(|l| l.id != *id);
+        }
         let _ = self.tx.send(m);
+    }
+    /// A player's "Allow Server Listings" option changed.
+    pub fn set_listing(&self, id: i32, allows: bool) {
+        if let Some(l) = self.listing.lock().iter_mut().find(|l| l.id == id) {
+            l.allows = allows;
+        }
+    }
+    /// Vanilla `MinecraftServer.buildPlayerStatus` sample: up to 12 players from a random
+    /// place in the list, shuffled; players who don't allow listings show as "Anonymous Player".
+    pub fn player_sample(&self) -> Vec<(Uuid, Arc<str>)> {
+        let list = self.listing.lock();
+        let n = list.len().min(12);
+        let offset = fastrand::usize(0..=list.len() - n);
+        let mut sample: Vec<(Uuid, Arc<str>)> = list[offset..offset + n]
+            .iter()
+            .map(|l| if l.allows { (l.uuid, l.name.clone()) } else { (Uuid::nil(), Arc::from("Anonymous Player")) })
+            .collect();
+        fastrand::shuffle(&mut sample);
+        sample
     }
     pub fn online(&self) -> usize {
         self.online.load(Ordering::Relaxed)
@@ -531,8 +564,14 @@ impl GameHandle {
         let path = player::data_path(&self.world.dir, &uuid);
         let saved = tokio::task::spawn_blocking(move || player::read_file(&path)).await.ok().flatten();
         let (reply, rx) = oneshot::channel();
-        self.send(ToGame::Join { uuid, name, edition, properties, bedrock, ip, saved, tx, reply });
-        rx.await.map_err(|_| "server shutting down".to_string())?
+        self.send(ToGame::Join { uuid, name: name.clone(), edition, properties, bedrock, ip, saved, tx, reply });
+        let joined = rx.await.map_err(|_| "server shutting down".to_string())?;
+        if let Ok(info) = &joined {
+            // Java clients tell their listing option during configuration (the front end sets it
+            // after joining); Bedrock has none.
+            self.listing.lock().push(Listed { id: info.id, uuid, name, allows: edition == Edition::Bedrock });
+        }
+        joined
     }
     /// Run a console or RCON command; returns its output.
     pub async fn server_command(&self, line: String, rcon: bool) -> Vec<String> {
@@ -559,7 +598,7 @@ pub fn spawn(worlds: Arc<crate::world::Worlds>, settings: Settings) -> GameHandl
     let (tx, rx) = mpsc::unbounded_channel();
     let online = Arc::new(AtomicUsize::new(0));
     let control = Arc::new(Control::default());
-    let handle = GameHandle { tx, world: world.clone(), worlds: worlds.clone(), online: online.clone(), max_players: settings.max_players, control: control.clone() };
+    let handle = GameHandle { tx, world: world.clone(), worlds: worlds.clone(), online: online.clone(), max_players: settings.max_players, control: control.clone(), listing: Default::default() };
     // The game runs on its own thread rather than as a tokio task: plugins may block on
     // tokio there (WASI does, for files and output), which a runtime worker may not.
     let rt = tokio::runtime::Handle::current();
