@@ -284,6 +284,8 @@ pub struct Chunk {
     pub block_entities: BTreeMap<u32, Compound>,
     /// Vanilla chunk fields Flint does not interpret, written back unchanged.
     pub extra: Compound,
+    /// The dimension the chunk belongs to (its build range inside the storage, sky light).
+    pub dim: super::dim::Dim,
 }
 
 #[inline]
@@ -300,7 +302,18 @@ impl Chunk {
             heightmaps: [[0; 256]; 4],
             block_entities: BTreeMap::new(),
             extra: Compound::new(),
+            dim: super::dim::Dim::Overworld,
         }
+    }
+
+    /// An empty chunk of a dimension (no sky light where the dimension has none).
+    pub fn empty_in(biome: u8, dim: super::dim::Dim) -> Self {
+        let mut c = Self::empty(biome);
+        c.dim = dim;
+        if !dim.has_skylight() {
+            c.sky = std::array::from_fn(|_| Light::Uniform(0));
+        }
+        c
     }
 
     /// `y` is relative to the bottom of the world (0..384).
@@ -391,9 +404,15 @@ impl Chunk {
     // ------------------------------------------------------------ NBT (vanilla format)
 
     pub fn from_nbt(c: &Compound) -> Result<Self, &'static str> {
+        Self::from_nbt_in(c, super::dim::Dim::Overworld)
+    }
+
+    /// A saved chunk of dimension `dim` (sections outside its range are ignored).
+    pub fn from_nbt_in(c: &Compound, dim: super::dim::Dim) -> Result<Self, &'static str> {
         let r = registry();
         let plains = r.biome("plains").unwrap_or(0);
-        let mut ch = Chunk::empty(plains);
+        let mut ch = Chunk::empty_in(plains, dim);
+        let (secs, lights) = (dim.section_range(), dim.light_range());
         let mut sky: [Option<Light>; LIGHT_SECTIONS] = std::array::from_fn(|_| None);
         let mut any_sky = false;
         for st in c.list("sections").unwrap_or(&[]) {
@@ -401,14 +420,14 @@ impl Chunk {
             let y = st.int("Y").unwrap_or(0) as i32;
             let li = (y - MIN_SECTION + 1) as usize;
             if let Some(b) = st.byte_array("BlockLight") {
-                if li < LIGHT_SECTIONS && b.len() == 2048 {
+                if lights.contains(&li) && b.len() == 2048 {
                     let mut l = Light::Array(Box::new(b.try_into().unwrap()));
                     l.normalize();
                     ch.block_light[li] = l;
                 }
             }
             if let Some(b) = st.byte_array("SkyLight") {
-                if li < LIGHT_SECTIONS && b.len() == 2048 {
+                if dim.has_skylight() && lights.contains(&li) && b.len() == 2048 {
                     let mut l = Light::Array(Box::new(b.try_into().unwrap()));
                     l.normalize();
                     sky[li] = Some(l);
@@ -416,7 +435,7 @@ impl Chunk {
                 }
             }
             let si = y - MIN_SECTION;
-            if !(0..SECTIONS as i32).contains(&si) {
+            if si < 0 || !secs.contains(&(si as usize)) {
                 continue;
             }
             let sec = &mut ch.sections[si as usize];
@@ -486,11 +505,12 @@ impl Chunk {
             }
         }
         let mut have = 0;
+        let off = dim.heightmap_offset();
         if let Some(hm) = c.compound("Heightmaps") {
             for (k, name) in HM_NAMES.iter().enumerate() {
                 if let Some(p) = hm.long_array(name).and_then(|d| Packed::from_longs(9, d, 256)) {
                     for i in 0..256 {
-                        ch.heightmaps[k][i] = p.get(i) as u16;
+                        ch.heightmaps[k][i] = p.get(i) as u16 + off;
                     }
                     have += 1;
                 }
@@ -502,7 +522,7 @@ impl Chunk {
         for be in c.list("block_entities").unwrap_or(&[]) {
             if let Some(be) = be.as_compound() {
                 let (x, y, z) = (be.int("x").unwrap_or(0) as i32, be.int("y").unwrap_or(0) as i32, be.int("z").unwrap_or(0) as i32);
-                if (super::MIN_Y..super::MIN_Y + super::HEIGHT).contains(&y) {
+                if dim.contains_y(y) {
                     ch.block_entities.insert(be_key(x, y, z), be.clone());
                 }
             }
@@ -513,7 +533,8 @@ impl Chunk {
         }
         ch.extra = extra;
         // Light written by vanilla (isLightOn) or by Flint itself is trusted.
-        if !any_sky || (c.int("isLightOn").unwrap_or(0) == 0 && c.get("flint:light").is_none()) {
+        let lit = c.int("isLightOn").unwrap_or(0) != 0 || c.get("flint:light").is_some();
+        if !lit || (dim.has_skylight() && !any_sky) {
             super::light::relight_chunk_standalone(&mut ch);
         }
         Ok(ch)
@@ -525,7 +546,8 @@ impl Chunk {
         c.insert("DataVersion", Tag::Int(ids::DATA_VERSION));
         c.insert("xPos", Tag::Int(cx));
         c.insert("zPos", Tag::Int(cz));
-        c.insert("yPos", Tag::Int(MIN_SECTION));
+        let dim = self.dim;
+        c.insert("yPos", Tag::Int(dim.min_y() >> 4));
         if c.get("status").is_none() {
             c.insert("status", Tag::String("minecraft:full".into()));
         }
@@ -535,12 +557,12 @@ impl Chunk {
             }
         }
         let mut sections = Vec::with_capacity(LIGHT_SECTIONS);
-        for li in 0..LIGHT_SECTIONS {
+        for li in dim.light_range() {
             let y = li as i32 - 1 + MIN_SECTION;
             let mut st = Compound::new();
             st.insert("Y", Tag::Byte(y as i8));
             let si = li as i32 - 1;
-            if (0..SECTIONS as i32).contains(&si) {
+            if si >= 0 && dim.section_range().contains(&(si as usize)) {
                 let sec = &self.sections[si as usize];
                 let (pal, idx) = sec.blocks.compact();
                 let mut bs = Compound::new();
@@ -568,7 +590,9 @@ impl Chunk {
             if !matches!(self.block_light[li], Light::Uniform(0)) {
                 st.insert("BlockLight", Tag::ByteArray(self.block_light[li].to_bytes()));
             }
-            st.insert("SkyLight", Tag::ByteArray(self.sky[li].to_bytes()));
+            if dim.has_skylight() {
+                st.insert("SkyLight", Tag::ByteArray(self.sky[li].to_bytes()));
+            }
             sections.push(Tag::Compound(st));
         }
         c.insert("sections", Tag::List(10, sections));
@@ -576,7 +600,7 @@ impl Chunk {
         for (k, name) in HM_NAMES.iter().enumerate() {
             let mut p = Packed::new(9, 256);
             for i in 0..256 {
-                p.set(i, self.heightmaps[k][i] as u32);
+                p.set(i, self.heightmaps[k][i].saturating_sub(dim.heightmap_offset()) as u32);
             }
             hm.insert(*name, Tag::LongArray(p.data.iter().map(|&l| l as i64).collect()));
         }

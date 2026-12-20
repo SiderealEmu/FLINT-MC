@@ -25,6 +25,10 @@ pub trait LightView {
     fn column_top(&self, _x: i32, _z: i32) -> i32 {
         LY_MAX
     }
+    /// Whether the dimension has sky light (the Nether has none: it stays 0).
+    fn has_sky(&self) -> bool {
+        true
+    }
 }
 
 #[inline]
@@ -130,6 +134,9 @@ pub fn on_block_changed<V: LightView + ?Sized>(v: &mut V, x: i32, ly: i32, z: i3
         }
     }
     propagate(v, false, &mut prop);
+    if !v.has_sky() {
+        return;
+    }
 
     // Sky light: cells that lost direct sky, then the changed cell itself.
     for y in old_src..new_src {
@@ -187,16 +194,28 @@ impl LightView for Chunk {
     fn column_top(&self, _x: i32, _z: i32) -> i32 {
         self.highest_non_empty_section().map(|s| (s as i32 + 2) * 16).unwrap_or(16)
     }
+    fn has_sky(&self) -> bool {
+        self.dim.has_skylight()
+    }
 }
 
 /// Compute all light of a chunk from scratch, ignoring its neighbours.
 pub fn relight_chunk_standalone(c: &mut Chunk) {
     let top = c.highest_non_empty_section().map(|s| (s as i32 + 2) * 16).unwrap_or(16);
+    let sky = c.dim.has_skylight();
     for li in 0..LIGHT_SECTIONS {
-        c.sky[li] = Light::Uniform(if li as i32 * 16 >= top { 15 } else { 0 });
+        c.sky[li] = Light::Uniform(if sky && li as i32 * 16 >= top { 15 } else { 0 });
         c.block_light[li] = Light::Uniform(0);
     }
     let v = c;
+    let mut q = VecDeque::new();
+    if sky {
+        sky_light_standalone(v, top, &mut q);
+    }
+    block_light_standalone(v, &mut q);
+}
+
+fn sky_light_standalone(v: &mut Chunk, top: i32, q: &mut VecDeque<(i32, i32, i32)>) {
     let mut src = [0i32; 256];
     for z in 0..16 {
         for x in 0..16 {
@@ -207,7 +226,6 @@ pub fn relight_chunk_standalone(c: &mut Chunk) {
             }
         }
     }
-    let mut q = VecDeque::new();
     for z in 0..16i32 {
         for x in 0..16i32 {
             let s = src[(z * 16 + x) as usize];
@@ -223,8 +241,10 @@ pub fn relight_chunk_standalone(c: &mut Chunk) {
             }
         }
     }
-    propagate(&mut *v, true, &mut q);
+    propagate(&mut *v, true, q);
+}
 
+fn block_light_standalone(v: &mut Chunk, q: &mut VecDeque<(i32, i32, i32)>) {
     let r = registry();
     for si in 0..super::chunk::SECTIONS {
         let (pal, _) = v.sections[si].blocks.compact();
@@ -241,7 +261,7 @@ pub fn relight_chunk_standalone(c: &mut Chunk) {
             }
         }
     }
-    propagate(&mut *v, false, &mut q);
+    propagate(&mut *v, false, q);
     for l in v.sky.iter_mut().chain(v.block_light.iter_mut()) {
         l.normalize();
     }
@@ -254,6 +274,9 @@ pub fn relight_chunk_standalone(c: &mut Chunk) {
 pub fn relight_borders<V: LightView + ?Sized>(v: &mut V, cx: i32, cz: i32) {
     let (x0, z0) = ((cx - 1) * 16, (cz - 1) * 16);
     for sky in [true, false] {
+        if sky && !v.has_sky() {
+            continue;
+        }
         let mut q = VecDeque::new();
         for b in [16, 32] {
             for t in 0..48 {
