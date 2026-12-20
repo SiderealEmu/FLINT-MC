@@ -433,6 +433,22 @@ impl Conn {
         self.batch.extend_from_slice(&p);
     }
 
+    /// PlaySound: a sound by its resource pack name (the position goes in eighths of a block).
+    fn play_sound(&mut self, name: &str, pos: [f32; 3], volume: f32, pitch: f32) {
+        self.send(PLAY_SOUND, |b| {
+            b.str(name);
+            b.block_pos((pos[0] * 8.0) as i32, (pos[1] * 8.0) as i32, (pos[2] * 8.0) as i32);
+            b.f32_le(volume);
+            b.f32_le(pitch);
+            b.zz32(0); // loop count
+            b.bool(false); // bypass the listener range check
+            b.bool(false); // no handle
+            b.bool(false); // no playback position
+            b.bool(false); // no start delay
+            b.bool(false); // not attached to an entity
+        });
+    }
+
     fn flush_batch(&mut self) {
         if self.batch.is_empty() {
             return;
@@ -1034,6 +1050,11 @@ impl Conn {
         for (pid, body) in super::mobs::add_actor(m) {
             self.send(pid, |b| b.extend_from_slice(&body));
         }
+        if m.ty == crate::game::mob::types_gen::id::ENDER_DRAGON {
+            for (pid, body) in super::mobs::dragon_parts(m.id, m.pos) {
+                self.send(pid, |b| b.extend_from_slice(&body));
+            }
+        }
         if !m.passengers.is_empty() {
             self.rides.insert(m.id, (m.passengers.clone(), m.seats.clone()));
             self.sync_links(m.id);
@@ -1101,6 +1122,16 @@ impl Conn {
         let vehicles: Vec<i32> = self.rides.iter().filter(|(_, r)| r.0.contains(&id)).map(|(v, _)| *v).collect();
         for v in vehicles {
             self.sync_links(v);
+        }
+    }
+
+    /// A mob this client shows goes, with a dragon's part hit boxes.
+    fn hide_mob(&mut self, id: i32, ty: u16) {
+        self.send(REMOVE_ACTOR, |b| b.zz64(id as i64));
+        if ty == crate::game::mob::types_gen::id::ENDER_DRAGON {
+            for i in 1..=8 {
+                self.send(REMOVE_ACTOR, |b| b.zz64((id + i) as i64));
+            }
         }
     }
 
@@ -1288,7 +1319,12 @@ impl Conn {
             self.hide_shoulders(p);
         }
         let mut gone: Vec<i64> = self.entities.drain().map(|i| i as i64).collect();
-        gone.extend(self.mobs.drain().map(|(i, _)| i as i64));
+        for (i, m) in std::mem::take(&mut self.mobs) {
+            gone.push(i as i64);
+            if m.ty == crate::game::mob::types_gen::id::ENDER_DRAGON {
+                gone.extend((1..=8).map(|k| (i + k) as i64));
+            }
+        }
         gone.extend(self.others.values().filter(|o| o.dim == self.dim).map(|o| o.id as i64));
         for id in gone {
             self.send(REMOVE_ACTOR, |b| b.zz64(id));
@@ -1570,6 +1606,14 @@ impl Conn {
                     });
                 }
             }
+            Event::GlobalLevelEvent { pos, bedrock, global, .. } => {
+                if !bedrock.is_empty() {
+                    // Geyser's sounds for these: the death roar carries; the summoning roar
+                    // has a random pitch.
+                    let (volume, pitch) = if *global { (4.0, 1.0) } else { (64.0, 0.8 + fastrand::f32() * 0.3) };
+                    self.play_sound(bedrock, [pos[0] as f32 + 0.5, pos[1] as f32 + 0.5, pos[2] as f32 + 0.5], volume, pitch);
+                }
+            }
             Event::BedrockBlockEvent { x, y, z, kind, data } => {
                 if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
                     self.send(BLOCK_EVENT, |b| {
@@ -1743,12 +1787,27 @@ impl Conn {
                 for id in list {
                     self.pending_mobs.remove(id);
                     self.forget_links(*id);
-                    if self.mobs.remove(id).is_some() {
-                        self.send(REMOVE_ACTOR, |b| b.zz64(*id as i64));
+                    if let Some(m) = self.mobs.remove(id) {
+                        self.hide_mob(*id, m.ty);
                     }
                 }
             }
             Event::MobUpdates(list) => self.mob_updates(list),
+            Event::DragonParts { id, parts, flap, growl } => {
+                if let Some(m) = self.mobs.get(id) {
+                    let at = [m.pos[0] as f32, m.pos[1] as f32, m.pos[2] as f32];
+                    for (pid, body) in super::mobs::dragon_part_moves(*id, parts) {
+                        self.send(pid, |b| b.extend_from_slice(&body));
+                    }
+                    // Geyser's dragon sounds (Java clients make these themselves).
+                    if *flap {
+                        self.play_sound("mob.enderdragon.flap", at, 5.0, 0.8 + fastrand::f32() * 0.3);
+                    }
+                    if *growl {
+                        self.play_sound("mob.enderdragon.growl", at, 2.5, 0.8 + fastrand::f32() * 0.3);
+                    }
+                }
+            }
             Event::MobSound { bedrock, pos, entity, baby, block, .. } => {
                 if !bedrock.is_empty() && self.stage == Stage::Playing && self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
                     let extra = if *block != 0 { data::java_to_bedrock()[*block as usize] as i32 } else { -1 };

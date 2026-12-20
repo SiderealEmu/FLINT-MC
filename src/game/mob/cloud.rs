@@ -149,9 +149,14 @@ pub fn lingering(pos: [f64; 3], owner: Option<(Uuid, i32)>, item: &ItemStack) ->
 /// The cloud a dragon fireball leaves (`DragonFireball.onHit`): dragon's breath, radius 3
 /// growing to 7 over 600 ticks, instant damage II at a quarter of its duration.
 pub fn dragon_breath(pos: [f64; 3], owner: Option<(Uuid, i32)>) -> Mob {
+    breath(pos, owner, 3.0, 600, (7.0 - 3.0) / 600.0, 1, 1)
+}
+
+/// A cloud of dragon's breath (`DragonSittingFlamingPhase` at the dragon's head, and
+/// `DragonFireball.onHit`): the `dragon_breath` particle at power 1, instant damage at
+/// `amplifier` for `effect_duration`, a quarter of the effect's duration, owned by the dragon.
+pub fn breath(pos: [f64; 3], owner: Option<(Uuid, i32)>, radius: f32, duration: i32, radius_per_tick: f32, amplifier: u8, effect_duration: i32) -> Mob {
     let mut m = Mob::new(id::AREA_EFFECT_CLOUD, 0, pos, SpawnReason::Triggered);
-    set_radius(&mut m, 3.0);
-    let r = radius(&m);
     let c = cloud_mut(&mut m).unwrap();
     if let Some((u, i)) = owner {
         c.owner = Some(u);
@@ -161,14 +166,15 @@ pub fn dragon_breath(pos: [f64; 3], owner: Option<(Uuid, i32)>) -> Mob {
     particle.insert("type", Tag::String("minecraft:dragon_breath".into()));
     particle.insert("power", Tag::Float(1.0));
     c.custom_particle = Some(Tag::Compound(particle));
-    c.duration = 600;
-    c.radius_per_tick = (7.0 - r) / c.duration as f32;
+    c.duration = duration;
+    c.radius_per_tick = radius_per_tick;
     let mut effect = Compound::new();
     effect.insert("id", Tag::String("minecraft:instant_damage".into()));
-    effect.insert("amplifier", Tag::Byte(1));
-    effect.insert("duration", Tag::Int(1));
+    effect.insert("amplifier", Tag::Byte(amplifier as i8));
+    effect.insert("duration", Tag::Int(effect_duration));
     let mut contents = Compound::new();
     contents.insert("custom_effects", Tag::List(10, vec![Tag::Compound(effect)]));
+    set_radius(&mut m, radius);
     set_potion(&mut m, Some(Tag::Compound(contents)), 0.25);
     m
 }

@@ -68,6 +68,8 @@ pub enum Kind {
     Projectile(Box<super::projectile::Proj>),
     /// Area effect clouds (`mob::cloud`).
     Cloud(Box<super::cloud::Cloud>),
+    /// The ender dragon's phases, body parts and flight history (`mob::dragon`).
+    Dragon(Box<super::dragon::Dragon>),
 }
 
 /// `Entity.playSound` for a mob's own sound: at the mob, in its sound source, played by
@@ -182,6 +184,11 @@ pub trait Behavior: Sync + Send {
     /// `jumpInLiquid` (`lava` when only lava is deep enough).
     fn jump_in_liquid(&self, m: &mut Mob, lava: bool) {
         m.vel[1] += 0.04_f32 as f64;
+    }
+    /// Replace `LivingEntity.aiStep` (and `Mob.aiStep`) entirely: the ender dragon flies by
+    /// its own rules. Return true when handled.
+    fn living_ai_step(&self, m: &mut Mob, cx: &mut Cx) -> bool {
+        false
     }
     /// `isImmobile`.
     fn immobile(&self, m: &Mob) -> bool {
@@ -305,6 +312,24 @@ pub trait Behavior: Sync + Send {
         false
     }
     fn on_death(&self, m: &mut Mob, cx: &mut Cx, d: &Damage) {}
+    /// An `Entity.kill` override (/kill): true when the mob handled it itself (the ender
+    /// dragon is removed at once and the fight told). Others take `genericKill` damage.
+    fn kill(&self, _m: &mut Mob, _cx: &mut Cx) -> bool {
+        false
+    }
+    /// `handleKillingBlow`: a killing blow marks the mob dead (the ender dragon goes on to
+    /// its dying phase instead).
+    fn handle_killing_blow(&self, m: &mut Mob, cx: &mut Cx) {
+        m.dead = true;
+    }
+    /// A `tickDeath` override (the ender dragon rises and drops experience); true when handled.
+    fn tick_death(&self, m: &mut Mob, cx: &mut Cx) -> bool {
+        false
+    }
+    /// Whether `knockback` moves the mob (a perched ender dragon does not budge).
+    fn takes_knockback(&self, m: &Mob) -> bool {
+        true
+    }
     /// `shouldDropLoot`.
     fn drops_loot(&self, m: &Mob) -> bool {
         m.t.is_a(base::MONSTER) || !m.is_baby()
@@ -485,6 +510,8 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::ZOMBIE => return &zombie::ZOMBIE,
         id::HUSK => return &zombie::HUSK,
         id::AREA_EFFECT_CLOUD => return &super::cloud::CLOUD,
+        id::ENDER_DRAGON => return &super::dragon::DRAGON,
+        id::END_CRYSTAL => return &super::crystal::CRYSTAL,
         _ => {}
     }
     if super::types::get(ty).is_a(super::types_gen::base::ANIMAL) {

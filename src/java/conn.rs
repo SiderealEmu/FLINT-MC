@@ -1289,8 +1289,16 @@ impl Play {
                     });
                 }
             }
+            Event::GlobalLevelEvent { pos, java, data, global, .. } => {
+                self.c.send(cb::LEVEL_EVENT, |b| {
+                    b.i32_be(*java);
+                    b.block_pos(pos[0], pos[1], pos[2]);
+                    b.i32_be(*data);
+                    b.bool(*global);
+                });
+            }
             // Bedrock-only sounds and block events.
-            Event::LevelSound { .. } | Event::BedrockBlockEvent { .. } | Event::BedrockLevelEvent { .. } | Event::PistonArm { .. } => {}
+            Event::LevelSound { .. } | Event::BedrockBlockEvent { .. } | Event::BedrockLevelEvent { .. } | Event::PistonArm { .. } | Event::DragonParts { .. } => {}
             Event::Sound { java, pos, volume, pitch, .. } => {
                 if !java.is_empty() && self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
                     self.c.send(cb::SOUND, |b| {

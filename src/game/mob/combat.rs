@@ -44,8 +44,17 @@ fn source_pos(cx: &Cx, d: &Damage) -> Option<[f64; 3]> {
 
 /// Vanilla `LivingEntity.hurtServer`. Returns whether the mob was hurt.
 pub fn hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
+    if d.kind == DamageKind::Kill && !m.removed && m.b.kill(m, cx) {
+        return true;
+    }
     if !m.t.has(MobType::LIVING) {
-        return m.b.hurt_non_living(m, cx, d, amount);
+        let hurt = m.b.hurt_non_living(m, cx, d, amount);
+        if d.kind == DamageKind::Kill && !m.removed {
+            // `Entity.kill`: anything that isn't living is simply removed.
+            m.removed = true;
+            return true;
+        }
+        return hurt;
     }
     if invulnerable_to(m, cx, d.kind) || m.health <= 0.0 || m.dead {
         return false;
@@ -275,6 +284,9 @@ fn break_event(s: usize) -> u8 {
 
 /// `LivingEntity.knockback`.
 pub fn knockback(m: &mut Mob, power: f64, mut xd: f64, mut zd: f64) {
+    if !m.b.takes_knockback(m) {
+        return;
+    }
     let power = power * (1.0 - m.attr(attr::KNOCKBACK_RESISTANCE));
     if power <= 0.0 {
         return;
@@ -315,7 +327,8 @@ pub fn die(m: &mut Mob, cx: &mut Cx, d: Damage) {
     if m.removed || m.dead {
         return;
     }
-    m.dead = true;
+    let b = m.b;
+    b.handle_killing_blow(m, cx);
     m.b.on_death(m, cx, &d);
     let killer = d.attacker.or(m.last_hurt_by_mob);
     drop_all_loot(m, cx, &d);

@@ -60,6 +60,7 @@ pub(super) struct Env {
     spawn_monsters: bool,
     /// The active level's dimension type.
     dim: &'static Dim,
+    fight: Option<mob::dragon::FightInfo>,
 }
 
 impl Env {
@@ -81,6 +82,7 @@ impl Env {
             universal_anger: self.universal_anger,
             forgive_dead_players: self.forgive_dead_players,
             spawn_monsters: self.spawn_monsters,
+            fight: self.fight,
             out,
         }
     }
@@ -235,6 +237,7 @@ impl Sim {
             // ServerLevel.isSpawningMonsters.
             spawn_monsters: self.rules.bool("spawn_mobs") && self.rules.bool("spawn_monsters"),
             dim,
+            fight: self.fight_info(),
         }
     }
 
@@ -258,6 +261,16 @@ impl Sim {
         };
         if m.id == 0 || self.mobs.list.contains_key(&m.id) {
             m.id = self.alloc_id();
+        }
+        if m.ty == mob::types_gen::id::ENDER_DRAGON {
+            // Clients number the dragon's eight body parts after its own id: keep those
+            // ids free (ids only ever count up, so a fresh id has free ones after it).
+            if m.id.wrapping_add(1) != self.next_id {
+                m.id = self.alloc_id();
+            }
+            for _ in 0..mob::dragon::part::COUNT {
+                self.alloc_id();
+            }
         }
         m.tracker = track::Tracker::start(&m);
         // Teams list entities by UUID (vanilla looks them up on the scoreboard), so a mob
@@ -390,8 +403,22 @@ impl Sim {
         let centers: Vec<(i32, i32)> = self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect();
         // Force-loaded chunks (/forceload) keep their entities in the world, as vanilla's
         // forced tickets do.
-        let forced: Vec<(i32, i32)> = self.cmd.forced.chunks.iter().copied().collect();
-        let near = |c: (i32, i32), r: i32| centers.iter().any(|&(x, z)| (c.0 - x).abs() <= r && (c.1 - z).abs() <= r) || forced.contains(&c);
+        let mut forced: Vec<(i32, i32)> = self.cmd.forced.chunks.iter().copied().collect();
+        // The dragon fight's arena keeps its entities loaded like a forced area.
+        let arena = super::dragon_fight::ARENA_RADIUS;
+        if self.arena_active() {
+            for z in -arena..=arena {
+                for x in -arena..=arena {
+                    if !self.mobs.chunks.contains_key(&(x, z)) {
+                        forced.push((x, z));
+                    }
+                }
+            }
+        }
+        let arena_on = self.arena_active();
+        let near = |c: (i32, i32), r: i32| {
+            centers.iter().any(|&(x, z)| (c.0 - x).abs() <= r && (c.1 - z).abs() <= r) || forced.contains(&c) || (arena_on && c.0.abs() <= arena && c.1.abs() <= arena)
+        };
         // Load.
         let mut want = Vec::new();
         for &c in &forced {
@@ -453,6 +480,11 @@ impl Sim {
                 self.mob_store().append(c.0, c.1, list);
             }
         }
+    }
+
+    /// Whether a chunk's saved entities are in the world.
+    pub(super) fn entities_loaded(&self, c: (i32, i32)) -> bool {
+        matches!(self.mobs.chunks.get(&c), Some(Saved::Loaded { .. }))
     }
 
     /// Save mobs and take them out of the world (players stop seeing them).
@@ -642,12 +674,15 @@ impl Sim {
         let forced = &self.cmd.forced.chunks;
         let mut riding_ticking: HashSet<i32> = HashSet::new();
         let mut riders = false;
+        let arena = self.arena_active();
         for m in self.mobs.list.values_mut() {
             let (bx, bz) = (m.pos[0].floor() as i32, m.pos[2].floor() as i32);
             let (cx_, cz_) = (bx >> 4, bz >> 4);
-            // Vanilla ticks entities in chunks within simulation distance of a player, and
-            // in force-loaded chunks.
-            let ticking = near.iter().any(|&(px, pz)| (cx_ - px).abs() <= dist && (cz_ - pz).abs() <= dist) || forced.contains(&(cx_, cz_));
+            // Vanilla ticks entities in chunks within simulation distance of a player, in
+            // force-loaded chunks, and on the End's arena during the dragon fight.
+            let ticking = near.iter().any(|&(px, pz)| (cx_ - px).abs() <= dist && (cz_ - pz).abs() <= dist)
+                || forced.contains(&(cx_, cz_))
+                || (arena && cx_.abs() <= super::dragon_fight::ARENA_RADIUS - 2 && cz_.abs() <= super::dragon_fight::ARENA_RADIUS - 2);
             if !ticking || !region.loaded(bx, bz) {
                 continue;
             }
@@ -833,6 +868,15 @@ impl Sim {
                         self.dripleaf_stood_on(pos, y, ground);
                     }
                 }
+                Action::ExplodeBlocks { pos, power, source, by } => {
+                    self.explode(pos, power, false, super::explosion::Interaction::Block, source, by);
+                }
+                Action::Push { target, vel } => self.push_entity(target, vel),
+                Action::RemoveBlock { pos } => {
+                    self.remove_block(pos, false);
+                    region.invalidate(pos[0], pos[2]);
+                }
+                Action::Fight(ev) => self.fight_event(ev),
                 Action::Pickup { .. }
                 | Action::LowerCauldron { .. }
                 | Action::Portal { .. }
@@ -944,6 +988,15 @@ impl Sim {
         if self.deflect_by_attack(id, target) {
             return;
         }
+        // One of the dragon's body parts: the dragon, hit there.
+        let (target, part) = if self.mobs.list.contains_key(&target) {
+            (target, None)
+        } else {
+            match self.dragon_part(target) {
+                Some((d, i)) => (d, Some(i)),
+                None => return,
+            }
+        };
         let Some(a) = self.players.get_mut(&id) else { return };
         if a.dead || a.gamemode == 3 {
             return;
@@ -954,6 +1007,8 @@ impl Sim {
         }
         let tp = m.pos;
         let tid = m.ty;
+        // The dragon is far bigger than reach: measure to the part's box (or the dragon's).
+        let dragon_box = mob::dragon::dragon(m).map(|d| part.map_or_else(|| m.bb(), |i| d.part_box(i)));
         let weapon = a.inv.held().clone();
         let info = weapon.info();
         let mut damage = a.attr(super::attribute::ATTACK_DAMAGE) as f32;
@@ -969,12 +1024,21 @@ impl Sim {
             damage *= 1.5;
         }
         let (apos, ayaw) = ([a.snap.pos.x, a.snap.pos.y, a.snap.pos.z], a.snap.pos.yaw);
-        let (dx, dy, dz) = (tp[0] - apos[0], tp[1] - apos[1], tp[2] - apos[2]);
+        let (dx, dy, dz) = match &dragon_box {
+            Some(b) => {
+                let c = [0, 1, 2].map(|i| apos[i].clamp(b.min[i], b.max[i]) - apos[i]);
+                (c[0], c[1], c[2])
+            }
+            None => (tp[0] - apos[0], tp[1] - apos[1], tp[2] - apos[2]),
+        };
         if dx * dx + dy * dy + dz * dz > 6.0 * 6.0 {
             return;
         }
-        let knock = weapon.enchantment("knockback") as f32 + sprint_knock as u8 as f32;
-        let fire = weapon.enchantment("fire_aspect");
+        // Parts are not living entities: no knockback or fire from the hit (vanilla
+        // `Player.attack` only does those to living targets).
+        let part_hit = dragon_box.is_some();
+        let knock = if part_hit { 0.0 } else { weapon.enchantment("knockback") as f32 + sprint_knock as u8 as f32 };
+        let fire = if part_hit { 0 } else { weapon.enchantment("fire_aspect") };
         let survival = a.survival_like();
         let env = self.mob_env();
         let scene = self.mob_scene();
@@ -983,6 +1047,9 @@ impl Sim {
         let mut out = Vec::new();
         let hurt = {
             let m = self.mobs.list.get_mut(&target).unwrap();
+            if let (Some(i), Some(d)) = (part, mob::dragon::dragon_mut(m)) {
+                d.hit_part = i;
+            }
             let mut cx = env.cx(&region, &scene, &mut out);
             let ok = combat::hurt(m, &mut cx, mob::Damage::by(DamageKind::PlayerAttack, id), damage + bonus);
             if ok {

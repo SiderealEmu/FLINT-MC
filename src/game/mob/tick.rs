@@ -51,20 +51,22 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
     if m.equipment_dirty {
         combat::refresh_equipment(m);
     }
-    motion::ai_step(m, cx, server_ai_step);
-    // Mob.aiStep
-    if m.b.burns_in_daylight(m) {
-        motion::burn_in_daylight(m, cx);
-    }
-    // AgeableMob.aiStep, Animal.aiStep
-    if m.t.is_a(base::AGEABLEMOB) {
-        animal::ageable_ai_step(m, cx);
-        if m.t.is_a(base::ANIMAL) {
-            animal::animal_ai_step(m);
-        }
-    }
     let b = m.b;
-    b.ai_step(m, cx);
+    if !b.living_ai_step(m, cx) {
+        motion::ai_step(m, cx, server_ai_step);
+        // Mob.aiStep
+        if m.b.burns_in_daylight(m) {
+            motion::burn_in_daylight(m, cx);
+        }
+        // AgeableMob.aiStep, Animal.aiStep
+        if m.t.is_a(base::AGEABLEMOB) {
+            animal::ageable_ai_step(m, cx);
+            if m.t.is_a(base::ANIMAL) {
+                animal::animal_ai_step(m);
+            }
+        }
+        b.ai_step(m, cx);
+    }
     motion::turn(m);
 
     // Mob.tick
@@ -77,7 +79,10 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
 /// The end of `LivingEntity.baseTick`: death, memories of attackers, effects.
 fn living_base_tail(m: &mut Mob, cx: &mut Cx) {
     if m.health <= 0.0 || m.dead {
-        combat::tick_death(m, cx);
+        let b = m.b;
+        if !b.tick_death(m, cx) {
+            combat::tick_death(m, cx);
+        }
     }
     if m.last_hurt_by_player_time > 0 {
         m.last_hurt_by_player_time -= 1;
