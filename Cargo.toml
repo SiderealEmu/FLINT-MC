@@ -34,10 +34,15 @@ rsa = { version = "0.9", default-features = false, features = ["std"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 sha1 = "0.10"
 sha2 = { version = "0.10", features = ["oid"] }
-p384 = { version = "0.13", default-features = false, features = ["std", "ecdh", "ecdsa", "pkcs8"] }
+p384 = { version = "0.13", default-features = false, features = ["std", "ecdh", "ecdsa", "pkcs8", "pem"] }
 ctr = "0.9"
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# NetherNet (Bedrock 1.26.60+): WebRTC data channels (ICE-lite, DTLS, SCTP) driven sans-IO from
+# Flint's own UDP socket, HTTPS signaling, and the HMAC-checked LAN discovery packets.
+str0m = { version = "0.26", default-features = false, features = ["aws-lc-rs"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+hmac = "0.12"
 # Plugins: WebAssembly components compiled by Cranelift, with WASI for their data folder.
 wasmtime = { version = "51", default-features = false, features = ["cranelift", "runtime", "component-model", "std", "addr2line"] }
 wasmtime-wasi = { version = "51", default-features = false, features = ["p2"] }
