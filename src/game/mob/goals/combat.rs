@@ -178,23 +178,30 @@ pub struct AvoidEntity {
     pub sprint: f64,
     /// Drop the mob's target while fleeing (`WolfAvoidEntityGoal`).
     pub clear_target: bool,
-    /// Only while the mob is untamed (`CatAvoidEntityGoal`).
-    pub untamed_only: bool,
+    /// Only while this holds: untamed (`CatAvoidEntityGoal`), not trusting
+    /// (`OcelotAvoidEntityGoal`).
+    pub only_if: Option<fn(&Mob) -> bool>,
     avoid: Option<i32>,
     path: Option<Path>,
 }
 
 impl AvoidEntity {
     pub fn new(kind: fn(&Mob, &Cx, &Ent) -> bool, max_dist: f32, walk: f64, sprint: f64) -> AvoidEntity {
-        AvoidEntity { kind, max_dist, walk, sprint, clear_target: false, untamed_only: false, avoid: None, path: None }
+        AvoidEntity { kind, max_dist, walk, sprint, clear_target: false, only_if: None, avoid: None, path: None }
     }
     pub fn clearing_target(mut self) -> Self {
         self.clear_target = true;
         self
     }
-    pub fn untamed_only(mut self) -> Self {
-        self.untamed_only = true;
+    pub fn untamed_only(self) -> Self {
+        self.only_if(|m| !m.tame())
+    }
+    pub fn only_if(mut self, f: fn(&Mob) -> bool) -> Self {
+        self.only_if = Some(f);
         self
+    }
+    fn allowed(&self, m: &Mob) -> bool {
+        self.only_if.is_none_or(|f| f(m))
     }
     pub fn avoiding(&self) -> Option<i32> {
         self.avoid
@@ -206,7 +213,7 @@ impl Goal for AvoidEntity {
         flag::MOVE
     }
     fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
-        if self.untamed_only && m.tame() {
+        if !self.allowed(m) {
             return false;
         }
         let d = self.max_dist as f64;
@@ -238,7 +245,7 @@ impl Goal for AvoidEntity {
         self.path.is_some()
     }
     fn can_continue(&mut self, m: &mut Mob, _cx: &mut Cx) -> bool {
-        !(self.untamed_only && m.tame()) && !m.ai.nav.done()
+        self.allowed(m) && !m.ai.nav.done()
     }
     fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
         if self.clear_target {

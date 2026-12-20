@@ -15,6 +15,7 @@ use crate::nbt::Compound;
 
 pub mod animal;
 pub mod cat;
+pub mod ocelot;
 pub mod tame;
 pub mod wolf;
 
@@ -412,6 +413,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::SHEEP => return &animal::SHEEP,
         id::WOLF => return &wolf::WOLF,
         id::CAT => return &cat::CAT,
+        id::OCELOT => return &ocelot::OCELOT,
         _ => {}
     }
     if super::types::get(ty).is_a(super::types_gen::base::ANIMAL) {

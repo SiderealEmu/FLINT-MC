@@ -70,6 +70,20 @@ fn relax_state_one(m: &Mob) -> bool {
     m.data.bool(meta::CAT_RELAX_STATE_ONE)
 }
 
+/// Cats' and ocelots' `customServerAiStep`: crouch while stalking (moving at 0.6), sprint
+/// at 1.33, otherwise stand.
+pub fn feline_pose(m: &mut Mob) {
+    let speed = if m.ai.mover.has_wanted() { Some(m.ai.mover.speed) } else { None };
+    let (p, sprint) = match speed {
+        Some(s) if s == TEMPT_SPEED => (pose::CROUCHING, false),
+        Some(s) if s == SPRINT_SPEED => (pose::STANDING, true),
+        _ => (pose::STANDING, false),
+    };
+    m.set_pose(p);
+    m.crouching = p == pose::CROUCHING;
+    m.set_sprinting(sprint);
+}
+
 /// Wild cats hunt rabbits...
 fn rabbit(_m: &Mob, _cx: &Cx, e: &Ent) -> bool {
     !e.player && e.ty == ty::RABBIT
@@ -296,16 +310,7 @@ impl Behavior for Cat {
         super::animal::baby_dims(m, (0.3, 0.35, 0.34375))
     }
     fn custom_ai(&self, m: &mut Mob, _cx: &mut Cx) {
-        // Stalk while tempted (crouch), sprint at 1.33.
-        let speed = if m.ai.mover.has_wanted() { Some(m.ai.mover.speed) } else { None };
-        let (p, sprint) = match speed {
-            Some(s) if s == TEMPT_SPEED => (pose::CROUCHING, false),
-            Some(s) if s == SPRINT_SPEED => (pose::STANDING, true),
-            _ => (pose::STANDING, false),
-        };
-        m.set_pose(p);
-        m.crouching = p == pose::CROUCHING;
-        m.set_sprinting(sprint);
+        feline_pose(m);
     }
     fn ambient_sound(&self, m: &mut Mob) -> (&'static str, &'static str) {
         let s = sounds(m);

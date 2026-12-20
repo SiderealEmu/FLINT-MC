@@ -49,6 +49,7 @@ mod bf {
     pub const HAS_GRAVITY: u32 = 49;
     pub const FIRE_IMMUNE: u32 = 50;
     pub const SWIMMING: u32 = 57;
+    pub const TRUSTING: u32 = 66;
     pub const SLEEPING: u32 = 76;
 }
 
@@ -80,6 +81,9 @@ pub fn actor_event(java: u8) -> Option<u8> {
         4 => ev::START_ATTACKING,
         6 => ev::TAMING_FAILED,
         7 => ev::TAMING_SUCCEEDED,
+        // An ocelot's feeding try (Geyser: smoke and hearts as taming events).
+        40 => ev::TAMING_FAILED,
+        41 => ev::TAMING_SUCCEEDED,
         8 => ev::SHAKE_WETNESS,
         10 => ev::EAT_GRASS,
         11 => ev::START_OFFER_FLOWER,
@@ -210,6 +214,14 @@ fn metadata(d: &Synced) -> Meta {
         set(bf::INTERESTED, d.get(m::WOLF_INTERESTED).as_bool());
         set(bf::ANGRY, !matches!(d.get(m::WOLF_ANGER_END_TIME), Value::Long(-1) | Value::Long(0)));
         color = Some(d.get(m::WOLF_COLLAR_COLOR).as_int() as u8 & 15);
+    }
+    if d.ty == ty::CAT || d.ty == ty::OCELOT {
+        // Stalking cats crouch (a pose, not the shift flag); Bedrock's feline models
+        // animate from the sneaking flag.
+        set(bf::SNEAKING, d.get(m::ENTITY_POSE).as_int() == crate::game::mob::data::pose::CROUCHING);
+    }
+    if d.ty == ty::OCELOT {
+        set(bf::TRUSTING, d.get(m::OCELOT_TRUSTING).as_bool());
     }
     let mut variant = None;
     if d.ty == ty::CAT {
