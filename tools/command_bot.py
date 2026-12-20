@@ -555,6 +555,10 @@ def main():
     expect(any("Can't find element 'minecraft:no_such_structure' of type 'minecraft:worldgen/structure'" in x for x in r), f'/place structure with an unknown structure ({r})')
     r = list(op.run('place feature minecraft:oak 100000 70 100000'))
     expect(any('That position is not loaded' in x for x in r), f'/place in unloaded chunks ({r})')
+    r = list(op.run('place jigsaw minecraft:no_such_pool minecraft:street 3'))
+    expect(any("Can't find element 'minecraft:no_such_pool' of type 'minecraft:worldgen/template_pool'" in x for x in r), f'/place jigsaw with an unknown pool ({r})')
+    r = list(op.run('place jigsaw minecraft:village/plains/town_centers minecraft:no_such_jigsaw 3'))
+    expect('Failed to generate jigsaw' in r, f'/place jigsaw with no such start jigsaw ({r})')
 
     # /locate
     r = list(op.run('locate biome minecraft:plains'))

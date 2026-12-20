@@ -24,6 +24,7 @@ mod java;
 mod logger;
 mod nbt;
 mod net;
+mod plugin;
 mod rcon;
 mod text;
 mod vanilla;
@@ -83,6 +84,7 @@ async fn run(cfg: config::Config) {
             online_mode: cfg.online_mode,
             ..Default::default()
         },
+        plugins: plugin::Settings { enabled: cfg.plugins.enabled, folder: cfg.plugins.folder.clone().into(), max_memory_mb: cfg.plugins.max_memory_mb, timeout_ms: cfg.plugins.timeout_ms },
         ..Default::default()
     };
     let game = game::spawn(world.clone(), settings);

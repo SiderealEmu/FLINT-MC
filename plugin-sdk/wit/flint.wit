@@ -1,0 +1,259 @@
+// The Flint plugin format, version 0.1.
+//
+// A Flint plugin is one WebAssembly component (a `.wasm` file) that targets the `plugin`
+// world below. Put it in the server's `plugins/` folder and it loads at start-up (or with
+// `/plugins reload`). The same file runs on Windows, macOS and Linux.
+//
+// Plugins live only on the server. Everything in this API works the same for Java and
+// Bedrock players: Flint turns what a plugin does into each edition's own packets, so
+// players connect with unmodified clients and nothing to install.
+//
+// Names follow vanilla Java: items and blocks are `minecraft:diamond`,
+// `minecraft:oak_stairs[facing=east]`. Text is a plain string with `§` formatting codes
+// (`§a` green, `§l` bold, `§r` reset), which both editions show the same way.
+//
+// Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
+// API version it does not have, rather than running them wrongly.
+
+package flint:plugin@0.1.0;
+
+/// Shapes the server and plugins share.
+interface types {
+    /// The game a player connects with. Plugins seldom need it: every call works the same
+    /// for both.
+    enum edition { java, bedrock }
+
+    enum game-mode { survival, creative, adventure, spectator }
+
+    enum hand { main-hand, off-hand }
+
+    enum log-level { trace, debug, info, warn, error }
+
+    /// A point in the world and which way it faces (degrees; yaw 0 faces south).
+    record location {
+        x: f64,
+        y: f64,
+        z: f64,
+        yaw: f32,
+        pitch: f32,
+    }
+
+    record block-pos {
+        x: s32,
+        y: s32,
+        z: s32,
+    }
+
+    /// A stack of items: the vanilla item id and how many.
+    record item-stack {
+        id: string,
+        count: u8,
+    }
+
+    /// An online player, as they were when the call was made.
+    record player {
+        /// Names the player while they are online (their entity id). Use `uuid` to
+        /// remember a player between sessions.
+        id: s32,
+        uuid: string,
+        name: string,
+        edition: edition,
+        location: location,
+        game-mode: game-mode,
+        health: f32,
+        max-health: f32,
+        /// Hunger, 0 to 20.
+        food: u8,
+        /// Experience level.
+        level: s32,
+        /// Operator permission level: 0 (none) to 4 (everything).
+        op-level: u8,
+        /// The item in the selected hotbar slot, if any.
+        held-item: option<item-stack>,
+    }
+
+    /// Who ran a command.
+    variant command-sender {
+        player(player),
+        /// The server console or RCON.
+        console,
+    }
+
+    /// A command a plugin adds. It shows up in both editions' command lists and Java's
+    /// tab completion.
+    record command-spec {
+        /// What is typed after the `/`: lowercase letters, digits, `-` and `_`.
+        name: string,
+        /// One line about what it does (Bedrock shows it in the command list).
+        description: string,
+        /// How to use it, such as `/home [name]`, shown when it is used wrongly.
+        usage: string,
+        /// Other names for it.
+        aliases: list<string>,
+        /// The operator level a player needs to use it (0: everyone). The console may
+        /// always use it.
+        op-level: u8,
+    }
+
+    /// A plugin's answer to an event.
+    enum outcome {
+        /// The plugin does not handle this kind of event, so Flint stops sending it.
+        /// The SDK answers this for every event a plugin leaves out.
+        unhandled,
+        /// Let it happen.
+        allow,
+        /// Stop it, for events that can be cancelled (the event says so).
+        cancel,
+    }
+
+    /// A plugin's answer to a chat message.
+    variant chat-outcome {
+        unhandled,
+        allow,
+        cancel,
+        /// Send this text in place of what the player wrote.
+        rewrite(string),
+    }
+
+    /// Who the plugin is.
+    record plugin-info {
+        /// Unique name: lowercase letters, digits, `-` and `_`. Also names the plugin's
+        /// data folder, `plugins/<id>/`.
+        id: string,
+        /// Display name.
+        name: string,
+        version: string,
+        description: string,
+        authors: list<string>,
+    }
+}
+
+/// What a plugin can ask of the server. Calls take effect at once: a block set here reads
+/// back changed, and players see the change in the same tick.
+interface server {
+    use types.{edition, game-mode, log-level, location, block-pos, item-stack, player, command-spec};
+
+    /// Write a line to the server log, labelled with the plugin's id.
+    log: func(level: log-level, message: string);
+
+    // ----- players -----
+
+    /// Everyone online.
+    online-players: func() -> list<player>;
+    /// The online player with this id.
+    get-player: func(id: s32) -> option<player>;
+    /// The online player with this name (any letter case).
+    find-player: func(name: string) -> option<player>;
+
+    // ----- messages -----
+
+    /// A chat line to everyone online (and the log).
+    broadcast: func(message: string);
+    send-message: func(player: s32, message: string);
+    /// Text above the hotbar.
+    send-action-bar: func(player: s32, message: string);
+    /// A title in the middle of the screen; times are in ticks (20 a second).
+    send-title: func(player: s32, title: string, subtitle: string, fade-in: u32, stay: u32, fade-out: u32);
+    /// Answer whoever ran the command being handled: the player's chat, or the console.
+    /// Does nothing outside a command.
+    reply: func(message: string);
+    /// Disconnect a player with this reason.
+    kick: func(player: s32, reason: string);
+
+    // ----- the player's state -----
+
+    teleport: func(player: s32, to: location);
+    set-game-mode: func(player: s32, mode: game-mode);
+    /// Health in half hearts, clamped to 0..max-health (0 kills).
+    set-health: func(player: s32, health: f32);
+    /// Hunger, 0 to 20.
+    set-food: func(player: s32, food: u8);
+    /// Put items in the player's inventory; what does not fit drops at their feet.
+    /// Fails for an unknown item id.
+    give-item: func(player: s32, item: item-stack) -> result<_, string>;
+    /// Every inventory slot: hotbar 0-8, main 9-35, armor feet..head 36-39, offhand 40.
+    inventory: func(player: s32) -> list<option<item-stack>>;
+    /// Replace one slot (numbered as in `inventory`); none empties it.
+    set-slot: func(player: s32, slot: u8, item: option<item-stack>) -> result<_, string>;
+
+    // ----- the world -----
+
+    /// The block state at a position, such as `minecraft:oak_stairs[facing=east,...]`.
+    get-block: func(pos: block-pos) -> string;
+    /// Set a block state (`minecraft:stone`, `oak_stairs[facing=east]`). Fails for an
+    /// unknown block or a position outside the world or not loaded.
+    set-block: func(pos: block-pos, block: string) -> result<_, string>;
+    /// The world's spawn point.
+    spawn-location: func() -> location;
+
+    // ----- commands -----
+
+    /// Add a command. Its uses come to the plugin's `on-command` event.
+    register-command: func(spec: command-spec) -> result<_, string>;
+    /// Run a vanilla (or plugin) command as the console; returns what it printed.
+    run-command: func(line: string) -> list<string>;
+    /// Run a command as a player, with their permissions; its feedback goes to them.
+    run-command-as: func(player: s32, line: string);
+
+    // ----- time -----
+
+    /// Run the plugin's `timer` event after `delay` ticks (20 a second), then every
+    /// `period` ticks (0: only once). Returns the task's number.
+    schedule: func(delay: u32, period: u32) -> u32;
+    cancel-task: func(task: u32);
+    /// Ticks since the server started.
+    current-tick: func() -> u64;
+}
+
+/// Events the server tells a plugin about. Each returns an `outcome`; events that can be
+/// cancelled say so.
+interface events {
+    use types.{hand, location, block-pos, item-stack, player, command-sender, outcome, chat-outcome};
+
+    /// A player finished joining.
+    on-join: func(player: player) -> outcome;
+    /// A player left (they are still in `online-players` during this call).
+    on-quit: func(player: player) -> outcome;
+    /// A player sent a chat message. Can be cancelled or rewritten.
+    on-chat: func(player: player, message: string) -> chat-outcome;
+    /// Someone used one of this plugin's commands. `args` are the words after the name.
+    /// `allow` means it was handled; `cancel` shows the command's usage to the sender.
+    on-command: func(sender: command-sender, command: string, args: list<string>) -> outcome;
+    /// Java tab completion for one of this plugin's commands: candidates for the last
+    /// word of `args`. None means the plugin does not complete commands.
+    on-complete: func(sender: command-sender, command: string, args: list<string>) -> option<list<string>>;
+    /// A player is breaking a block. Can be cancelled (the block stays).
+    on-block-break: func(player: player, pos: block-pos, block: string) -> outcome;
+    /// A player is placing a block. Can be cancelled (the item stays in their hand).
+    on-block-place: func(player: player, pos: block-pos, block: string) -> outcome;
+    /// A player used an item or right-clicked a block (`block` is the block clicked).
+    /// Can be cancelled (nothing happens: no door opens, nothing is placed or used).
+    on-interact: func(player: player, hand: hand, item: option<item-stack>, block: option<block-pos>) -> outcome;
+    /// A player moved. Can be cancelled (they are put back where they were). Sent for
+    /// every movement packet, so keep it quick.
+    on-move: func(player: player, %from: location, to: location) -> outcome;
+    /// A player is about to take damage (`cause` is the vanilla damage type, such as
+    /// `minecraft:fall`; `attacker` is the entity id of who did it). Can be cancelled.
+    on-damage: func(player: player, amount: f32, cause: string, attacker: option<s32>) -> outcome;
+    /// A player died, with the death message shown to everyone.
+    on-death: func(player: player, message: string) -> outcome;
+    /// A player came back to life.
+    on-respawn: func(player: player) -> outcome;
+    /// A task from `schedule` is due.
+    on-timer: func(task: u32) -> outcome;
+}
+
+/// What every Flint plugin is.
+world plugin {
+    use types.{plugin-info};
+    import server;
+    export events;
+
+    /// Who the plugin is. Called once, first.
+    export info: func() -> plugin-info;
+    /// Start up: register commands, schedule tasks, read the config. An error stops the
+    /// plugin from loading and is logged.
+    export enable: func() -> result<_, string>;
+    /// The server is stopping or the plugin is being reloaded: save what needs saving.
+    export disable: func();
+}
