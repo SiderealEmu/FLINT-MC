@@ -66,6 +66,18 @@ pub struct Config {
     pub log_ips: bool,
     /// Survival players may float in the air without being kicked (vanilla allow-flight).
     pub allow_flight: bool,
+    /// A resource pack every Java player is offered (vanilla resource-pack, its SHA-1, id,
+    /// whether it is required and the prompt shown, as a JSON text component).
+    pub resource_pack: String,
+    pub resource_pack_sha1: String,
+    pub resource_pack_id: String,
+    pub require_resource_pack: bool,
+    pub resource_pack_prompt: String,
+    /// A "Report Server Bug" link in the client's pause menu (vanilla bug-report-link).
+    pub bug_report_link: String,
+    /// Show the codeofconduct/<language>.txt text to players when they join, until they
+    /// accept it (vanilla enable-code-of-conduct).
+    pub enable_code_of_conduct: bool,
     /// A new world is hardcore (vanilla hardcore): difficulty stays hard and dead players
     /// come back as spectators. Existing worlds keep what their level.dat says.
     pub hardcore: bool,
@@ -179,6 +191,13 @@ impl Default for Config {
             log_ips: true,
             allow_flight: false,
             hardcore: false,
+            resource_pack: String::new(),
+            resource_pack_sha1: String::new(),
+            resource_pack_id: String::new(),
+            require_resource_pack: false,
+            resource_pack_prompt: String::new(),
+            bug_report_link: String::new(),
+            enable_code_of_conduct: false,
             chat_spam_threshold_seconds: 10,
             command_spam_threshold_seconds: 10,
             rcon: RconConfig::default(),
@@ -275,6 +294,18 @@ allow_flight = false
 # Make a new world hardcore: the difficulty stays on hard and players who die come back as
 # spectators. An existing world keeps the setting it was made with.
 hardcore = false
+# A resource pack Java players are offered when they join: its URL, its SHA-1 (so clients
+# re-download it only when it changes), an optional UUID, whether players who decline are
+# disconnected, and a prompt as a JSON text component, e.g. {"text":"Our textures"}.
+resource_pack = ""
+resource_pack_sha1 = ""
+resource_pack_id = ""
+require_resource_pack = false
+resource_pack_prompt = ""
+# A "Report Server Bug" link in the pause menu.
+bug_report_link = ""
+# Players see codeofconduct/<language>.txt (e.g. en_us.txt) when they join and must accept it.
+enable_code_of_conduct = false
 # Players (not operators) who send 10 chat messages or commands faster than these many
 # seconds are kicked for spamming. 0 turns the check off.
 chat_spam_threshold_seconds = 10

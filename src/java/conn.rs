@@ -30,6 +30,110 @@ pub struct Shared {
     favicon: Option<String>,
     /// The status reply and when it was built: vanilla rebuilds it every 5 seconds.
     status: parking_lot::Mutex<Option<(std::time::Instant, Arc<str>)>>,
+    /// bug-report-link, shown in the client's pause menu (vanilla server links).
+    bug_report_link: Option<String>,
+    /// codeofconduct/<language>.txt texts, when the code of conduct is on.
+    code_of_conduct: HashMap<String, String>,
+    /// The server resource pack every client is offered.
+    resource_pack: Option<ResourcePack>,
+}
+
+/// Vanilla `ServerResourcePackInfo` from the resource-pack settings.
+struct ResourcePack {
+    id: Uuid,
+    url: String,
+    hash: String,
+    required: bool,
+    prompt: Option<crate::text::Text>,
+}
+
+impl ResourcePack {
+    /// Vanilla `getServerPackInfo`.
+    fn from_config(cfg: &Config) -> Option<ResourcePack> {
+        let url = cfg.resource_pack.trim();
+        if url.is_empty() {
+            return None;
+        }
+        let hash = cfg.resource_pack_sha1.trim().to_string();
+        if hash.is_empty() {
+            log::warn!("You specified a resource pack without providing a sha1 hash. Pack will be updated on the client only if you change the name of the pack.");
+        } else if hash.len() != 40 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            log::warn!("Invalid sha1 for resource-pack-sha1");
+        }
+        let prompt = (!cfg.resource_pack_prompt.is_empty())
+            .then(|| match serde_json::from_str::<serde_json::Value>(&cfg.resource_pack_prompt) {
+                Ok(v) => Some(crate::text::Text(crate::world::worldgen::structure::template::json_to_nbt(&v))),
+                Err(e) => {
+                    log::warn!("Failed to parse resource pack prompt '{}': {e}", cfg.resource_pack_prompt);
+                    None
+                }
+            })
+            .flatten();
+        let id = if cfg.resource_pack_id.is_empty() {
+            // `UUID.nameUUIDFromBytes(url)`: MD5, version 3.
+            let mut h = super::packets::md5(url.as_bytes());
+            h[6] = (h[6] & 0x0f) | 0x30;
+            h[8] = (h[8] & 0x3f) | 0x80;
+            let id = Uuid::from_bytes(h);
+            log::warn!("resource-pack-id missing, using default of {id}");
+            id
+        } else {
+            match Uuid::parse_str(&cfg.resource_pack_id) {
+                Ok(id) => id,
+                Err(_) => {
+                    log::warn!("Failed to parse '{}' into UUID", cfg.resource_pack_id);
+                    return None;
+                }
+            }
+        };
+        Some(ResourcePack { id, url: url.to_string(), hash, required: cfg.require_resource_pack, prompt })
+    }
+}
+
+/// Vanilla `readCodeOfConducts`: every codeofconduct/<language>.txt, colour codes removed.
+fn read_codes_of_conduct(cfg: &Config) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    if !cfg.enable_code_of_conduct {
+        return out;
+    }
+    let Ok(dir) = std::fs::read_dir("codeofconduct") else {
+        log::error!("Code of Conduct folder does not exist: codeofconduct");
+        return out;
+    };
+    for entry in dir.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let Some(lang) = name.strip_suffix(".txt") else { continue };
+        match std::fs::read_to_string(entry.path()) {
+            Ok(text) => {
+                let joined = text.lines().collect::<Vec<_>>().join("\n");
+                out.insert(lang.to_lowercase(), strip_color(&joined));
+            }
+            Err(e) => log::error!("Failed to read Code of Conduct file {name}: {e}"),
+        }
+    }
+    out
+}
+
+/// Vanilla `StringUtil.stripColor`: drops `§x` codes.
+fn strip_color(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut it = s.chars();
+    while let Some(ch) = it.next() {
+        if ch == '§' {
+            it.next();
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// What the configuration phase still has to do after the registries (vanilla configuration
+/// tasks), in order.
+#[derive(Clone, Copy, PartialEq)]
+enum CfgTask {
+    CodeOfConduct,
+    ResourcePack,
 }
 
 impl Shared {
@@ -49,7 +153,8 @@ impl Shared {
             log::debug!("RSA key generated in {:.0} ms", t.elapsed().as_secs_f64() * 1000.0);
             k
         });
-        Self { config_frames: w.out, key, favicon: load_icon(cfg), status: Default::default() }
+        let bug_report_link = (!cfg.bug_report_link.trim().is_empty()).then(|| cfg.bug_report_link.trim().to_string());
+        Self { config_frames: w.out, key, favicon: load_icon(cfg), status: Default::default(), bug_report_link, code_of_conduct: read_codes_of_conduct(cfg), resource_pack: ResourcePack::from_config(cfg) }
     }
 }
 
@@ -300,6 +405,15 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
         b.str("minecraft:brand");
         b.str("Flint");
     });
+    if let Some(link) = &shared.bug_report_link {
+        // One known link: Either.left(BUG_REPORT = 0), then the address.
+        c.send(cb::CFG_SERVER_LINKS, |b| {
+            b.var(1);
+            b.bool(true);
+            b.var(0);
+            b.str(link);
+        });
+    }
     c.send(cb::CFG_UPDATE_ENABLED_FEATURES, |b| {
         b.var(1);
         b.str("minecraft:vanilla");
@@ -316,8 +430,34 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
     let mut sim_view = 2;
     // "Allow Server Listings" (vanilla's default before the client says: no).
     let mut allows_listing = false;
+    let mut locale = String::from("en_us");
+    // Vanilla's configuration tasks after the registries: the code of conduct, then the
+    // resource pack; the one running now, and a keep-alive waiting for its answer.
+    let mut tasks: std::collections::VecDeque<CfgTask> = std::collections::VecDeque::new();
+    if !shared.code_of_conduct.is_empty() {
+        tasks.push_back(CfgTask::CodeOfConduct);
+    }
+    if shared.resource_pack.is_some() {
+        tasks.push_back(CfgTask::ResourcePack);
+    }
+    let mut current: Option<CfgTask> = None;
+    let mut keep_alive_sent = false;
     loop {
-        let (id, data) = tokio::time::timeout(timeout, c.read_packet()).await.map_err(|_| err("config timeout"))??;
+        // A player reading the code of conduct or downloading the pack takes as long as it
+        // takes: keep-alives every 15 seconds keep the connection open meanwhile.
+        let wait = if current.is_some() { Duration::from_secs(15) } else { timeout };
+        let (id, data) = match tokio::time::timeout(wait, c.read_packet()).await {
+            Ok(p) => p?,
+            Err(_) if current.is_some() && !keep_alive_sent => {
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+                c.send(cb::CFG_KEEP_ALIVE, |b| b.i64_be(now));
+                c.flush().await?;
+                keep_alive_sent = true;
+                continue;
+            }
+            Err(_) => return Err(err("config timeout")),
+        };
+        let mut next_task = false;
         match id {
             sb::CFG_SELECT_KNOWN_PACKS => {
                 let mut r = Reader::new(&data);
@@ -334,19 +474,61 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
                 }
                 // Registries + tags: identical for every client, framed once at startup.
                 c.wr.out.extend_from_slice(&shared.config_frames);
-                c.send(cb::CFG_FINISH, |_| {});
-                c.flush().await?;
+                next_task = true;
+            }
+            sb::CFG_ACCEPT_CODE_OF_CONDUCT if current == Some(CfgTask::CodeOfConduct) => next_task = true,
+            sb::CFG_RESOURCE_PACK => {
+                let mut r = Reader::new(&data);
+                let pack = Uuid::from_u64_pair(r.i64_be()? as u64, r.i64_be()? as u64);
+                let action = r.var()?;
+                // 1 = declined; 3 accepted and 4 downloaded are steps on the way.
+                if action == 1 && shared.resource_pack.as_ref().is_some_and(|p| p.required) {
+                    log::info!("Disconnecting {name} due to resource pack {pack} rejection");
+                    let reason = crate::text::Text::key("multiplayer.requiredTexturePrompt.disconnect");
+                    log::info!("{name} ({uuid}) lost connection: {}", reason.to_plain());
+                    c.send(cb::CFG_DISCONNECT, |b| reason.write_java(b));
+                    c.flush().await?;
+                    return Ok(());
+                }
+                if current == Some(CfgTask::ResourcePack) && action != 3 && action != 4 {
+                    next_task = true;
+                }
             }
             sb::CFG_CLIENT_INFORMATION => {
                 let mut r = Reader::new(&data);
-                let _locale = r.str(16)?;
+                locale = r.str(16)?.to_lowercase();
                 view = (r.u8()? as u32).clamp(2, cfg.view_distance);
                 sim_view = view as i32;
                 allows_listing = client_allows_listing(&mut r).unwrap_or(false);
             }
             sb::CFG_FINISH => break,
-            sb::CFG_KEEP_ALIVE => {}
+            sb::CFG_KEEP_ALIVE => keep_alive_sent = false,
             _ => {}
+        }
+        if next_task {
+            current = tasks.pop_front();
+            match current {
+                Some(CfgTask::CodeOfConduct) => {
+                    // The player's language, else English, else any.
+                    let text = shared.code_of_conduct.get(&locale).or_else(|| shared.code_of_conduct.get("en_us")).or_else(|| shared.code_of_conduct.values().next()).cloned().unwrap_or_default();
+                    c.send(cb::CFG_CODE_OF_CONDUCT, |b| b.str(&text));
+                }
+                Some(CfgTask::ResourcePack) => {
+                    let p = shared.resource_pack.as_ref().unwrap();
+                    c.send(cb::CFG_RESOURCE_PACK_PUSH, |b| {
+                        b.uuid(&p.id);
+                        b.str(&p.url);
+                        b.str(&p.hash);
+                        b.bool(p.required);
+                        b.bool(p.prompt.is_some());
+                        if let Some(t) = &p.prompt {
+                            t.write_java(b);
+                        }
+                    });
+                }
+                None => c.send(cb::CFG_FINISH, |_| {}),
+            }
+            c.flush().await?;
         }
     }
 
@@ -2049,5 +2231,37 @@ fn put_properties(b: &mut Vec<u8>, props: &[super::auth::Property]) {
         if let Some(sig) = &p.signature {
             b.str(sig);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Values compared with a vanilla 26.4.1 server (tools/config_bot.py).
+    #[test]
+    fn resource_pack_settings_follow_vanilla() {
+        let mut cfg = Config::default();
+        assert!(ResourcePack::from_config(&cfg).is_none());
+        cfg.resource_pack = "https://example.com/pack.zip".into();
+        cfg.resource_pack_prompt = r#"{"text":"Please accept","color":"red"}"#.into();
+        cfg.require_resource_pack = true;
+        let pack = ResourcePack::from_config(&cfg).unwrap();
+        // `UUID.nameUUIDFromBytes(url)` when no id is set.
+        assert_eq!(pack.id.to_string(), "50227fe1-89d1-393b-8884-7d487e29fa5a");
+        assert!(pack.required && pack.prompt.is_some());
+        // A prompt that is not JSON is dropped, a bad id drops the whole pack.
+        cfg.resource_pack_prompt = "Please".into();
+        cfg.resource_pack_id = "11111111-2222-3333-4444-555555555555".into();
+        let pack = ResourcePack::from_config(&cfg).unwrap();
+        assert_eq!(pack.id.to_string(), "11111111-2222-3333-4444-555555555555");
+        assert!(pack.prompt.is_none());
+        cfg.resource_pack_id = "nope".into();
+        assert!(ResourcePack::from_config(&cfg).is_none());
+    }
+
+    #[test]
+    fn code_of_conduct_text_loses_colour_codes() {
+        assert_eq!(strip_color("§cBe nice\nSecond §lline"), "Be nice\nSecond line");
     }
 }
