@@ -248,13 +248,30 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
 
 - Skins across editions: Java players' own skins are not yet shown to Bedrock players, nor
   Bedrock skins to Java players (Java only accepts skins signed by Mojang).
-- Being built, in this order: vanilla terrain generation,
-  mobs and projectiles, redstone, fluids and crops, the Nether and the End, then the full command
-  set with ops, bans and game rules. Chunks that do not exist on disk are generated as
-  superflat for now.
-- The Nether and the End are not loaded yet (only the overworld).
+- Being finished: mobs and projectiles, redstone, fluids and crops, and the full command set
+  with ops, bans and game rules.
 - Bedrock uses RakNet. Bedrock 1.26.50 and later can also use NetherNet (WebRTC); current
   clients still speak RakNet. The transport is kept separate so NetherNet can be added later.
+
+## Future additions
+
+Planned for later. None of these has been started yet.
+
+- **Multi-core ticking.** Regions of the world tick in parallel on every core, with results
+  identical to vanilla.
+- **Zero-downtime updates.** Upgrade Flint and reload plugins while players stay connected.
+- **One world across many machines.** A proxy and sharding let several servers run the same
+  world together. Everyone still sees everyone, and a world can grow past what one machine can
+  hold. This is optional: the same server runs on one small machine, on two, or on as many big
+  machines as you want to add.
+- **Instant snapshots and rollbacks.** Fast backups, and undoing one player's or one area's
+  changes, built in.
+- **Built-in anti-cheat.** Movement and actions are checked against exact vanilla physics, for
+  both editions.
+- **Server-side replays and spectating.** Record play on the server, watch it back later, or
+  spectate live.
+- **Tiny footprint.** A small single download that runs on a Raspberry Pi or a $5 VPS, and
+  scales up to more than 1,000 players.
 
 ## Running
 
