@@ -29,6 +29,21 @@ pub struct Ctx<'a> {
     pub block_entity: Option<&'a Compound>,
     /// The entity the table is about ("this"), for `entity_properties` conditions.
     pub this: Option<&'a This>,
+    /// Makes an explorer map (`exploration_map`): a new map id and the structure it points
+    /// at, or None when nothing was found. Without it explorer maps stay blank.
+    pub explore: Option<&'a dyn Fn(&ExploreMap) -> Option<(i32, [i32; 3])>>,
+}
+
+/// What an `exploration_map` function asks for (vanilla `ExplorationMapFunction`).
+pub struct ExploreMap<'a> {
+    /// A structure tag ("#minecraft:on_treasure_maps") or one structure.
+    pub destination: &'a str,
+    pub zoom: u8,
+    /// In chunks (spread placements: rings of the placement's spacing).
+    pub radius: i32,
+    /// Skip structures a map already points at, and claim the one found.
+    pub skip_known: bool,
+    pub origin: [f64; 3],
 }
 
 /// What `entity_properties` conditions can test about the "this" entity.
@@ -733,9 +748,34 @@ fn modify(ty: &str, f: &Value, ctx: &Ctx, s: &mut ItemStack) -> bool {
             }
         }
         "discard" => return false,
-        // Explorer maps need structures (world generation): until then the search finds
-        // nothing and, as in vanilla, the empty map stays as it is (chest tables then drop it
-        // through `filtered`).
+        // A new map centred on the nearest structure of the destination, with its marker
+        // (`MapItemSavedData.addTargetDecoration`). When nothing is found the item stays as
+        // it is, and chest tables drop it through `filtered`.
+        "exploration_map" => {
+            let (Some(origin), Some(explore)) = (ctx.origin, ctx.explore) else { return true };
+            let req = ExploreMap {
+                destination: f["destination"].as_str().unwrap_or("#minecraft:on_treasure_maps"),
+                zoom: f["zoom"].as_u64().unwrap_or(2).min(4) as u8,
+                radius: f["search_radius"].as_i64().unwrap_or(50) as i32,
+                skip_known: f["skip_existing_chunks"].as_bool().unwrap_or(true),
+                origin,
+            };
+            if let Some((map, at)) = explore(&req) {
+                s.set_component("map_id", Tag::Int(map));
+                let deco = f["decoration"].as_str().unwrap_or("minecraft:mansion");
+                let mut entry = Compound::new();
+                entry.insert("type", Tag::String(format!("minecraft:{}", strip(deco))));
+                entry.insert("x", Tag::Double(at[0] as f64));
+                entry.insert("z", Tag::Double(at[2] as f64));
+                entry.insert("rotation", Tag::Float(180.0));
+                let mut decos = match s.component("map_decorations") {
+                    Some(Tag::Compound(c)) => c.clone(),
+                    _ => Compound::new(),
+                };
+                decos.insert("+", Tag::Compound(entry));
+                s.set_component("map_decorations", Tag::Compound(decos));
+            }
+        }
         _ => {}
     }
     true

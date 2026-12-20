@@ -96,11 +96,14 @@ mod levels;
 mod portal;
 mod bed;
 mod gateway;
+mod explore;
 mod dragon_fight;
 #[cfg(test)]
 mod dragon_fight_tests;
 #[cfg(test)]
 mod gateway_tests;
+#[cfg(test)]
+mod explore_tests;
 #[cfg(test)]
 mod bed_tests;
 #[cfg(test)]
@@ -502,8 +505,13 @@ impl Sim {
         c.rest.remove("LootTable");
         c.rest.remove("LootTableSeed");
         let [x, y, z] = pos;
-        let ctx = super::loot::Ctx { origin: Some([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5]), ..Default::default() };
-        let rolled = super::loot::roll(&table, &ctx);
+        let rolled = {
+            let sim = std::cell::RefCell::new(&mut *self);
+            let explore = |req: &super::loot::ExploreMap| sim.borrow_mut().explore_map(req);
+            let ctx = super::loot::Ctx { origin: Some([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5]), explore: Some(&explore), ..Default::default() };
+            super::loot::roll(&table, &ctx)
+        };
+        let Some(c) = self.containers.get_mut(&pos) else { return };
         super::loot::fill(&mut c.items, rolled);
         c.version = c.version.wrapping_add(1);
         self.contents_changed(pos);
