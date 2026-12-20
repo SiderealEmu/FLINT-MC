@@ -9,7 +9,8 @@
 // mob_spell particles, the client's own timer off) that shrinks as it gives its effect, and
 // a wind charge (minecraft:wind_charge_projectile) bursts on the wall with the wind
 // explosion particles and the wind_charge.burst sound, and an arrow swings a bell (its
-// Bell block actor ringing, as Geyser sends it).
+// Bell block actor ringing, as Geyser sends it), and a powered dispenser shoots an arrow
+// (level event SoundLaunch).
 // The server must read console commands from a file: node bproj.js <port> <console file>
 // appends "op BedProj" to it.
 const bedrock = require('bedrock-protocol')
@@ -232,6 +233,15 @@ async function main() {
   const bells = since(m, 'block_entity_data').filter(p => p.position.x === X && p.position.y === y + 1 && p.position.z === Z + 10)
   check('an arrow swings the bell (a ringing Bell block actor, from the north)', bells.some(p => nbtv(p, 'id') === 'Bell' && nbtv(p, 'Ringing') === 1 && nbtv(p, 'Direction') === 2), short(bells))
   check('with the bell sound', sounds(m).includes('block.bell.hit'), short(sounds(m)))
+
+  // ---- a powered dispenser shoots an arrow ----
+  await run(`setblock ${at(-2, 0, 6)} dispenser[facing=west]{Items:[{Slot:0b,id:"minecraft:arrow",count:2}]}`, 400)
+  m = mark()
+  await run(`setblock ${at(-2, 1, 6)} redstone_block`, 700)
+  const shots = since(m, 'add_entity').filter(p => p.entity_type === 'minecraft:arrow')
+  check('a powered dispenser shoots an arrow', shots.length === 1, short(since(m, 'add_entity').map(p => p.entity_type)))
+  const lev = since(m, 'level_event').map(p => p.event)
+  check('with the launch level event (1002, bedrock-protocol calls it sound_shoot)', lev.some(e => e === 'sound_shoot' || e === 1002), short(lev))
 
   await run('gamerule natural_health_regeneration true')
   await run('difficulty easy')

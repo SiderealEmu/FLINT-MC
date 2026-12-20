@@ -1928,6 +1928,67 @@ impl Sim {
         true
     }
 
+    /// `ShootProjectileDispenseBehavior.execute` and `playSuccessSound`: the item's projectile
+    /// (`ProjectileItem.asProjectile`) leaves `scale` blocks out of the dispenser's face plus
+    /// `offset`, shot along the facing at `power` with `uncertainty`, and the behaviour's sound
+    /// plays (a dispenser launch by default). False for items with no projectile yet.
+    pub(super) fn dispense_projectile(&mut self, p: P, facing: u8, stack: &ItemStack, cfg: &serde_json::Value) -> bool {
+        let name = stack.info().name;
+        let t = match name {
+            "arrow" | "tipped_arrow" => ty::ARROW,
+            "spectral_arrow" => ty::SPECTRAL_ARROW,
+            "snowball" => ty::SNOWBALL,
+            "egg" | "blue_egg" | "brown_egg" => ty::EGG,
+            "experience_bottle" => ty::EXPERIENCE_BOTTLE,
+            "splash_potion" => ty::SPLASH_POTION,
+            "lingering_potion" => ty::LINGERING_POTION,
+            "wind_charge" => ty::WIND_CHARGE,
+            "ice_ball" => match mob::types::by_name("ice_ball") {
+                Some(t) => t,
+                None => return false,
+            },
+            // Fire charges (small fireballs) and firework rockets don't fly yet.
+            _ => return false,
+        };
+        let num = |v: &serde_json::Value, d: f64| v.as_f64().unwrap_or(d);
+        let off = cfg["offset"].as_array().map_or([0.0, 0.1, 0.0], |a| [num(&a[0], 0.0), num(&a[1], 0.0), num(&a[2], 0.0)]);
+        let scale = num(&cfg["scale"], 0.7_f32 as f64);
+        let power = num(&cfg["power"], 1.1) as f32;
+        let uncertainty = num(&cfg["uncertainty"], 6.0) as f32;
+        let (dx, dy, dz) = crate::game::place::DIRS[facing as usize];
+        let d = [dx as f64, dy as f64, dz as f64];
+        let c = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
+        let at = [c[0] + scale * d[0] + off[0], c[1] + scale * d[1] + off[1], c[2] + scale * d[2] + off[2]];
+        let mut m = pj::new(t, at);
+        if t != ty::WIND_CHARGE {
+            pj::set_item(&mut m, stack.with_count(1));
+        }
+        if let Some(pr) = pj::proj_mut(&mut m).filter(|_| pj::class(t) == Some(Class::Arrow)) {
+            pr.pickup = Pickup::Allowed;
+        }
+        pj::shoot(&mut m, d, power, uncertainty);
+        self.add_mob(m);
+        // The sound, half a block out of the face.
+        let sound = &cfg["sound"];
+        let java: &'static str = match sound["sound"].as_str().map(|s| s.trim_start_matches("minecraft:")) {
+            Some("entity.wind_charge.throw") => "entity.wind_charge.throw",
+            Some("entity.blaze.shoot") => "entity.blaze.shoot",
+            Some("entity.firework_rocket.shoot") => "entity.firework_rocket.shoot",
+            _ => "block.dispenser.launch",
+        };
+        let volume = float_provider(&sound["volume"], 1.0);
+        let pitch = float_provider(&sound["pitch"], 1.2);
+        let pos = [c[0] + 0.5 * d[0], c[1] + 0.5 * d[1], c[2] + 0.5 * d[2]];
+        if java == "block.dispenser.launch" {
+            // Bedrock plays a dispenser's launch through level event 1002 (`SoundShoot`).
+            self.broadcast_near(pos, 16.0, Event::Sound { java, bedrock: "", pos, volume, pitch });
+            self.broadcast_near(pos, 64.0, Event::LevelEvent { x: p[0], y: p[1], z: p[2], java: 0, bedrock: 1002, data: 0 });
+        } else {
+            self.broadcast_near(pos, 16.0 * volume.max(1.0) as f64, Event::Sound { java, bedrock: bedrock_sound(java), pos, volume, pitch });
+        }
+        true
+    }
+
     /// `WindChargeItem.use` with its half-second `use_cooldown`.
     fn throw_wind_charge(&mut self, id: i32, slot: usize, stack: &ItemStack) -> bool {
         if self.on_cooldown(id, stack.id) {
@@ -2250,6 +2311,26 @@ impl Sim {
 }
 
 /// What a crossbow holds (`charged_projectiles`).
+/// A sample of a float provider as data gives it: a number, `uniform` or `trapezoid`.
+fn float_provider(v: &serde_json::Value, default: f32) -> f32 {
+    if let Some(n) = v.as_f64() {
+        return n as f32;
+    }
+    let f = |k: &str| v[k].as_f64().unwrap_or(0.0) as f32;
+    match v["type"].as_str().map(|t| t.trim_start_matches("minecraft:")) {
+        Some("constant") => f("value"),
+        Some("uniform") => f("min_inclusive") + fastrand::f32() * (f("max_exclusive") - f("min_inclusive")),
+        // `TrapezoidFloat.sample`.
+        Some("trapezoid") => {
+            let (min, max, plateau) = (f("min"), f("max"), f("plateau"));
+            let range = max - min;
+            let limbs = (range - plateau) / 2.0;
+            min + fastrand::f32() * (range - limbs) + fastrand::f32() * limbs
+        }
+        _ => default,
+    }
+}
+
 pub(super) fn charged(cb: &ItemStack) -> Vec<ItemStack> {
     match cb.component("charged_projectiles") {
         Some(Tag::List(_, l)) => l.iter().filter_map(|t| t.as_compound()).map(ItemStack::from_nbt).filter(|x| !x.is_empty()).collect(),

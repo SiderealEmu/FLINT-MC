@@ -274,3 +274,49 @@ fn mobs_press_stone_plates_and_arrows_flying_over_strings_miss() {
     assert_eq!(s.prop([0, -60, 3], "powered"), "true", "a zombie on a stone plate");
     assert_eq!(s.prop([4, -60, 3], "powered"), "false", "the arrow flew over the string");
 }
+
+#[test]
+fn dispensers_shoot_arrows_thrown_items_potions_and_wind_charges() {
+    use super::redstone_tests::st;
+    let mut s = sim("pjb_dispense");
+    let _p = join(&mut s, [0.5, -60.0, -3.5]);
+    let mut potion = stack("splash_potion", 1);
+    let mut c = crate::nbt::Compound::new();
+    c.insert("potion", crate::nbt::Tag::String("minecraft:healing".into()));
+    potion.set_component("potion_contents", crate::nbt::Tag::Compound(c));
+    let loads = [
+        ("arrow", stack("arrow", 2)),
+        ("snowball", stack("snowball", 3)),
+        ("potion", potion),
+        ("wind", stack("wind_charge", 1)),
+        ("fire", stack("fire_charge", 1)),
+    ];
+    for (i, (_, load)) in loads.iter().enumerate() {
+        let x = i as i32 * 3;
+        s.put_container([x, -60, 0], st("dispenser", &[("facing", "south")]), "dispenser", 9, std::slice::from_ref(load));
+        s.pulse([x, -60, -1]);
+    }
+    let of = |s: &Sim, t: u16| s.mobs.list.values().filter(|m| m.ty == t).map(|m| (m.pos, m.vel, pj::proj(m).unwrap().pickup)).collect::<Vec<_>>();
+    let arrows = of(&s, ty::ARROW);
+    assert_eq!(arrows.len(), 1, "one arrow per pulse");
+    let (pos, vel, pickup) = arrows[0];
+    // 0.7 out of the face and 0.1 up, at 1.1 with a spread of 6.
+    assert!((pos[0] - 0.5).abs() < 1e-9 && (pos[1] - -59.4).abs() < 1e-9 && (pos[2] - 1.2).abs() < 1e-6, "from the face: {pos:?}");
+    assert!(vel[2] > 0.9 && vel[0].abs() < 0.3 && vel[1].abs() < 0.3, "south: {vel:?}");
+    assert_eq!(pickup, pj::Pickup::Allowed, "dispensed arrows can be picked up");
+    assert_eq!(s.count_of([0, -60, 0], "arrow"), 1);
+    assert_eq!(of(&s, ty::SNOWBALL).len(), 1, "a snowball");
+    assert_eq!(s.count_of([3, -60, 0], "snowball"), 2);
+    let pots = of(&s, ty::SPLASH_POTION);
+    assert_eq!(pots.len(), 1, "a splash potion");
+    assert!(pots[0].1[2] > 1.1, "potions go faster (1.375): {:?}", pots[0].1);
+    let winds = of(&s, ty::WIND_CHARGE);
+    assert_eq!(winds.len(), 1, "a wind charge");
+    assert!((winds[0].0[2] - 1.5).abs() < 1e-6, "a block out of the middle (scale 1): {:?}", winds[0].0);
+    assert_eq!(s.count_of([9, -60, 0], "wind_charge"), 0);
+    // No small fireballs yet: the fire charge stays in.
+    assert_eq!(s.count_of([12, -60, 0], "fire_charge"), 1);
+    // They fly: the snowball breaks on the ground, the arrow lands and can be picked up.
+    fly(&mut s, 40);
+    assert!(of(&s, ty::SNOWBALL).is_empty(), "the snowball broke");
+}

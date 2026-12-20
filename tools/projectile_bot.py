@@ -9,7 +9,8 @@
 # thrower a quarter of the potion's effect, and a wind charge (its add_entity, the half
 # second cooldown) bursts on the wall with a gust and the wind burst sound (no block
 # particles) and pushes the thrower with add_entity_motion, and an arrow rings a bell
-# (block_event 1 with the face it struck, the bell sound).
+# (block_event 1 with the face it struck, the bell sound), and a powered dispenser shoots
+# an arrow with the launch sound.
 #
 # The server runs in survival, offline mode, on a flat world, with ops.json naming ProjOp:
 #   python3 tools/projectile_bot.py ops > <server folder>/ops.json
@@ -296,6 +297,14 @@ def main():
     rings = [e for e in a.events if e[0] == 'block_event' and e[1] == bell]
     expect(len(rings) == 1 and rings[0][2:] == (1, 2), f'block_event 1 swings the bell from the north ({rings})')
     expect('minecraft:block.bell.use' in a.sounds(), f'with the bell sound ({a.sounds()})')
+
+    # ---- a powered dispenser shoots an arrow ----
+    a.run(f'setblock {x - 2} {y} {z + 6} dispenser[facing=west]{{Items:[{{Slot:0b,id:"minecraft:arrow",count:2}}]}}', 0.4)
+    a.spawned.clear(); a.events.clear()
+    a.run(f'setblock {x - 2} {y + 1} {z + 6} redstone_block', 0.6)
+    shot = a.of(ARROW)
+    expect(len(shot) == 1 and shot[0][5] == 0, f'one arrow, owned by no one ({a.spawned})')
+    expect('minecraft:block.dispenser.launch' in a.sounds(), f'with the dispenser launch sound ({a.sounds()})')
     print('done')
 
 if __name__ == '__main__':

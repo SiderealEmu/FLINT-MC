@@ -45,7 +45,7 @@ pub(super) enum Behavior {
     GrowPlant,
     BrushArmadillo,
     /// `shoot_projectile`, with its settings as the data gives them.
-    ShootProjectile(#[allow(dead_code)] Value),
+    ShootProjectile(Value),
     SpawnTnt,
     SpawnMob,
     PlaceBoat,
@@ -254,6 +254,8 @@ impl Sim {
                             self.dispense_smoke(src.p, src.facing);
                             self.flint_and_steel_sound(src.front());
                         }
+                        // The projectile's own sound played as it left.
+                        Behavior::ShootProjectile(_) => self.dispense_smoke(src.p, src.facing),
                         Behavior::FillBottle => {
                             self.dispense_smoke(src.p, src.facing);
                             let (dx, dy, dz) = place::DIRS[src.facing as usize];
@@ -421,12 +423,18 @@ impl Sim {
         }
     }
 
-    /// Behaviours that make or touch entities. Spawn eggs hatch their mob; projectiles,
-    /// primed TNT, vehicles and armor stands don't exist yet, so those fail and the next
-    /// behaviour runs.
+    /// Behaviours that make or touch entities: spawn eggs hatch their mob, projectiles fly,
+    /// TNT is primed. Ones whose entities don't exist yet fail and the next behaviour runs.
     fn dispense_entity(&mut self, b: &Behavior, src: &Src, stack: &mut ItemStack) -> Res {
         match b {
             Behavior::SpawnMob => self.dispense_spawn_egg(src, stack),
+            Behavior::ShootProjectile(cfg) => {
+                if !self.dispense_projectile(src.p, src.facing, stack, cfg) {
+                    return Res::Failure;
+                }
+                stack.shrink(1);
+                Res::Success(stack.clone())
+            }
             Behavior::SpawnTnt => {
                 // `SpawnTNTDispenseBehavior`.
                 if !self.rules.bool("tnt_explodes") {
