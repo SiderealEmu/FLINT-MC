@@ -62,10 +62,14 @@ fn end_island(name: &str) -> (TestSim, i32, Rx) {
     t.change_dimension(a, Dim::End, Pos { x: 0.5, y: 61.0, z: 20.5, yaw: 0.0, pitch: 0.0, on_ground: true }, false);
     t.enter(Dim::End);
     let stone = st("end_stone", &[]);
+    // Four blocks thick: the dragon breaks blocks it flies through, and orbs must not fall
+    // through a hole into the void.
     for x in -30..=30 {
         for z in -30..=30 {
             if x * x + z * z <= 30 * 30 {
-                t.set_block_flags([x, 60, z], stone, fl::CLIENTS | fl::KNOWN_SHAPE);
+                for y in 57..=60 {
+                    t.set_block_flags([x, y, z], stone, fl::CLIENTS | fl::KNOWN_SHAPE);
+                }
             }
         }
     }
@@ -80,9 +84,11 @@ fn run(t: &mut Sim, n: usize) {
     }
 }
 
-/// Tick until the arena has loaded and the fight has a dragon.
+/// Tick until the arena has loaded and the fight has a dragon. The arena's chunks generate
+/// on other threads, so this waits by the clock: a busy 2-core machine can take a while.
 fn until_dragon(t: &mut Sim) -> i32 {
-    for _ in 0..2000 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(180);
+    while std::time::Instant::now() < deadline {
         run(t, 1);
         if let Some(u) = t.fight.as_ref().and_then(|f| f.dragon) {
             if let Some(m) = t.mobs.list.values().find(|m| m.uuid == u) {
@@ -170,12 +176,15 @@ fn dragon_parts_take_hits_as_in_vanilla() {
 
 #[test]
 fn killing_the_dragon_lights_the_portal_and_opens_a_gateway() {
-    let (mut t, _a, mut ra) = end_island("dragon-kill");
+    let (mut t, a, mut ra) = end_island("dragon-kill");
     let d = until_dragon(&mut t);
     let next_gateway = *t.fight.as_ref().unwrap().gateways.last().unwrap();
     drain(&mut ra);
     // Dying: a killing blow leaves it at 1 health in the dying phase.
+    // Killed above the podium, so it dies there (not against a pillar, where its orbs
+    // could burn in a crystal's fire).
     t.with_mob(d, |m, cx| {
+        m.pos = [0.5, 80.0, 0.5];
         m.set_health(0.5);
         let b = m.b;
         b.handle_killing_blow(m, cx);
@@ -200,6 +209,8 @@ fn killing_the_dragon_lights_the_portal_and_opens_a_gateway() {
             _ => None,
         })
         .sum();
+    // Orbs that drifted to the player were picked up: they count too.
+    let xp = xp + t.players[&a].xp_total as u32;
     assert_eq!(xp, 12000, "the first dragon is worth 12000 experience");
     let evs = drain(&mut ra);
     assert!(evs.iter().any(|e| matches!(**e, Event::GlobalLevelEvent { java: 1028, global: true, .. })), "the death roar carries");
