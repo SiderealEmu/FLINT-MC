@@ -7,6 +7,11 @@
 
 **A fast, lightweight Minecraft server where Java and Bedrock players play together.**
 
+> [!WARNING]
+> **Flint is in early, heavy development, and there are still lots of issues.** Expect bugs
+> and missing features, and keep a backup of any world you open with it. The
+> [to-do list](TODO.md) shows what's left.
+
 Flint is a Minecraft server built from scratch in Rust. It is made to use as little CPU,
 memory and bandwidth as possible. Java Edition and Bedrock Edition players join the same
 world directly, with no proxy and no plugins needed.
@@ -41,8 +46,8 @@ how they were measured.
 
 ## Where it's at
 
-Flint is in active development. **The goal right now is vanilla parity:** everything vanilla
-Minecraft does, on both editions.
+Flint is in early, heavy development. **The goal right now is vanilla parity:** everything
+vanilla Minecraft does, on both editions.
 
 A lot already works: survival and creative, vanilla world generation, the Nether and the
 End (including the ender dragon fight), crafting, chests and furnaces, enchanting, potions,
