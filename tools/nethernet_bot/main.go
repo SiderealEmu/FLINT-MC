@@ -5,10 +5,18 @@
 //	nethernet_bot join <url> [seconds]   join, count packets, leave
 //	nethernet_bot lan [host:port]        LAN discovery request (default 255.255.255.255:7551)
 //	nethernet_bot lanjoin [host:port] [seconds]   discover, then join over LAN signaling
+//	nethernet_bot blocks <dump> <out.bin> write the StartGame block definitions in a dump
+//	nethernet_bot payload <dump> <id> <out.bin>   write the first payload of a packet id
+//
+// With DUMP=<file>, join and lanjoin record every packet, one per line: milliseconds, sender
+// address, packet id, length and the payload in hex.
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -17,12 +25,15 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/df-mc/go-nethernet"
 	"github.com/df-mc/go-nethernet/discovery"
 	"github.com/df-mc/go-nethernet/endpoint"
 	"github.com/sandertv/gophertunnel/minecraft"
+	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
@@ -45,6 +56,10 @@ func main() {
 		_, err = lan(arg(2, "255.255.255.255:7551"))
 	case "lanjoin":
 		err = lanJoin(arg(2, "255.255.255.255:7551"), secs(3, 8))
+	case "blocks":
+		err = blocks(arg(2, ""), arg(3, ""))
+	case "payload":
+		err = payload(arg(2, ""), arg(3, ""), arg(4, ""))
 	default:
 		err = fmt.Errorf("unknown command %q", os.Args[1])
 	}
@@ -87,10 +102,90 @@ func ping(url string) error {
 }
 
 func dialer() minecraft.Dialer {
-	return minecraft.Dialer{
+	d := minecraft.Dialer{
 		IdentityData: login.IdentityData{DisplayName: "NetherBot"},
 		ErrorLog:     slog.Default(),
 	}
+	if path := os.Getenv("DUMP"); path != "" {
+		f, err := os.Create(path)
+		if err != nil {
+			panic(err)
+		}
+		var mu sync.Mutex
+		start := time.Now()
+		d.PacketFunc = func(h packet.Header, payload []byte, src, dst net.Addr) {
+			mu.Lock()
+			defer mu.Unlock()
+			fmt.Fprintf(f, "%d %s %d %d %s\n", time.Since(start).Milliseconds(), strings.ReplaceAll(src.String(), " ", "_"), h.PacketID, len(payload), hex.EncodeToString(payload))
+		}
+	}
+	return d
+}
+
+// payload writes the first payload of packet id in a DUMP file.
+func payload(dump, id, out string) error {
+	data, err := firstPayload(dump, id)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(out, data, 0o644); err != nil {
+		return err
+	}
+	fmt.Printf("PASS payload: packet %s, %d bytes\n", id, len(data))
+	return nil
+}
+
+func firstPayload(dump, id string) ([]byte, error) {
+	f, err := os.Open(dump)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64<<20), 64<<20)
+	for sc.Scan() {
+		fs := strings.Fields(sc.Text())
+		if len(fs) == 5 && fs[2] == id {
+			return hex.DecodeString(fs[4])
+		}
+	}
+	return nil, fmt.Errorf("no packet %s in %s", id, dump)
+}
+
+// blocks writes the block definitions of the first StartGame in a DUMP file (a varuint
+// count, then each name and its network NBT properties), the list Flint sends in its own
+// StartGame: vanilla's data-driven blocks, which the game only knows from the server.
+func blocks(dump, out string) error {
+	data, err := firstPayload(dump, strconv.Itoa(packet.IDStartGame))
+	if err != nil {
+		return err
+	}
+	var sg packet.StartGame
+	sg.Marshal(protocol.NewReader(bytes.NewReader(data), 0, false))
+	n := len(sg.Blocks)
+	// Cut the server's own bytes out rather than encode the list again, which would reorder
+	// its NBT: StartGame without blocks matches the original before and after the list.
+	sg.Blocks = nil
+	var buf bytes.Buffer
+	sg.Marshal(protocol.NewWriter(&buf, 0))
+	empty := buf.Bytes()
+	pre := 0
+	for pre < len(empty) && pre < len(data) && empty[pre] == data[pre] {
+		pre++
+	}
+	post := 0
+	for post < len(empty)-pre-1 && empty[len(empty)-1-post] == data[len(data)-1-post] {
+		post++
+	}
+	if pre+1+post != len(empty) || empty[pre] != 0 {
+		return fmt.Errorf("could not find the block list in StartGame (%d same before, %d after, %d of %d bytes)", pre, post, len(empty), len(data))
+	}
+	list := data[pre : len(data)-post]
+	if err := os.WriteFile(out, list, 0o644); err != nil {
+		return err
+	}
+	fmt.Printf("PASS blocks: %d definitions, %d bytes\n", n, len(list))
+	return nil
 }
 
 func join(url string, stay time.Duration) error {
