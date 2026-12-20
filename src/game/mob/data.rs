@@ -114,12 +114,14 @@ pub struct Synced {
     pub set: u64,
     /// Riding something (not Java data: Bedrock shows it as an actor flag).
     pub riding: bool,
+    /// Holds the ranged weapon its kind shoots with (Bedrock shows skeletons aiming).
+    pub ranged: bool,
 }
 
 impl Synced {
     pub fn new(ty: u16) -> Synced {
         let layout = LAYOUT[ty as usize];
-        Synced { ty, vals: layout.iter().map(|&s| Value::zero(s)).collect(), set: 0, riding: false }
+        Synced { ty, vals: layout.iter().map(|&s| Value::zero(s)).collect(), set: 0, riding: false, ranged: false }
     }
 
     #[inline]
@@ -144,7 +146,7 @@ pub struct Data {
     /// changes back within a tick (a goal that stops and restarts) is not sent again.
     /// Vanilla sends those; clients see nothing new in them.
     before: Vec<(u8, Value)>,
-    /// `Synced.riding` changed since the last `take_dirty` (only Bedrock needs to hear).
+    /// `Synced.riding` or `ranged` changed since the last `take_dirty` (only Bedrock needs to hear).
     pub riding_dirty: bool,
 }
 
@@ -153,6 +155,13 @@ impl Data {
         Data { cur: Arc::new(Synced::new(ty)), dirty: 0, before: Vec::new(), riding_dirty: false }
     }
 
+    /// Mark the mob as holding its ranged weapon or not (`Synced.ranged`).
+    pub fn set_ranged(&mut self, on: bool) {
+        if self.cur.ranged != on {
+            Arc::make_mut(&mut self.cur).ranged = on;
+            self.riding_dirty = true;
+        }
+    }
     /// Mark the mob as riding or not (`Synced.riding`).
     pub fn set_riding(&mut self, on: bool) {
         if self.cur.riding != on {

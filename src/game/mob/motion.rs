@@ -1036,7 +1036,7 @@ pub fn ignite_for_ticks(m: &mut Mob, ticks: i32) {
 
 /// `Entity.canFreeze` (living: no freeze-immune armour).
 pub fn can_freeze(m: &Mob) -> bool {
-    if m.tagged("immune_to_freezing") || m.on_fire() {
+    if m.tagged("immune_to_freezing") || m.on_fire() || !m.b.freezes(m) {
         return false;
     }
     let tags = crate::data::items::tags();

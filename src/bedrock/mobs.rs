@@ -33,6 +33,7 @@ mod key {
     pub const CLOUD_PARTICLE: u32 = 63;
     pub const ALWAYS_SHOW_NAME: u32 = 81;
     pub const FLAGS_TWO: u32 = 92;
+    pub const TARGET: u32 = 6;
     pub const CLOUD_DURATION: u32 = 95;
     pub const CLOUD_CHANGE_RATE: u32 = 97;
     pub const CLOUD_CHANGE_ON_PICKUP: u32 = 98;
@@ -60,6 +61,8 @@ mod bf {
     pub const GLIDING: u32 = 32;
     pub const BREATHING: u32 = 35;
     pub const SHAKING: u32 = 40;
+    /// `facing_target_to_range_attack` (skeletons draw their bows).
+    pub const FACING_TARGET_TO_RANGE_ATTACK: u32 = 88;
     pub const SHOW_BOTTOM: u32 = 38;
     pub const HAS_COLLISION: u32 = 48;
     pub const HAS_GRAVITY: u32 = 49;
@@ -175,7 +178,7 @@ fn scale(d: &Synced) -> f32 {
 }
 
 /// The whole metadata of a mob, translated from its Java data values.
-fn metadata(d: &Synced) -> Meta {
+fn metadata(d: &Synced, id: i32) -> Meta {
     let t = types::get(d.ty);
     let living = t.has(types::MobType::LIVING);
     let mut flags: u128 = 1 << bf::HAS_COLLISION;
@@ -266,6 +269,19 @@ fn metadata(d: &Synced) -> Meta {
         // Bedrock zombies shake (is_shaking) while they turn into drowned or frostbites.
         let converting = d.get(m::ZOMBIE_DROWNED_CONVERSION).as_bool() || d.get(m::ZOMBIE_FROSTBITE_CONVERSION).as_bool();
         set(bf::SHAKING, converting);
+    }
+    if t.is_a(base::ABSTRACTSKELETON) {
+        // Geyser: an aggressive skeleton targets itself so Bedrock raises its arms, and aims
+        // when it holds its bow.
+        let aggressive = d.get(m::MOB_MOB_FLAGS).as_byte() & mob_flag::AGGRESSIVE != 0;
+        out.put(key::TARGET, META_T_I64, |b| b.zz64(if aggressive { id as i64 } else { 0 }));
+        set(bf::FACING_TARGET_TO_RANGE_ATTACK, aggressive && d.ranged);
+    }
+    if d.ty == ty::SKELETON {
+        set(bf::SHAKING, d.get(m::SKELETON_STRAY_CONVERSION).as_bool());
+    }
+    if d.ty == ty::BOGGED {
+        set(bf::SHEARED, d.get(m::BOGGED_SHEARED).as_bool());
     }
     let mut variant = None;
     if d.ty == ty::PARROT {
@@ -448,7 +464,7 @@ pub fn add_actor(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
     } else {
         b.uvar(0);
     }
-    metadata(&s.data).write(&mut b);
+    metadata(&s.data, s.id).write(&mut b);
     b.uvar(0); // int properties
     b.uvar(0); // float properties
     b.uvar(0); // links: sent on their own (the connection seats passengers it shows)
@@ -467,7 +483,7 @@ pub fn add_actor(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
 pub fn shoulder_parrot(actor: i32, player: i32, variant: u8, left: bool, pos: [f32; 3]) -> (Vec<u8>, Vec<u8>) {
     let mut data = crate::game::mob::data::Data::new(ty::PARROT);
     data.set_int(m::PARROT_VARIANT, variant as i32);
-    let mut meta = metadata(&data.snapshot());
+    let mut meta = metadata(&data.snapshot(), actor);
     let side = if left { 0.4 } else { -0.4 };
     meta.put(key::SEAT_OFFSET, META_T_VEC3, |b| b.vec3(side, -0.22, -0.1));
     meta.put(key::SEAT_LOCK_RIDER_ROTATION, META_T_BYTE, |b| b.u8(1));
@@ -648,7 +664,7 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
         MobUpdate::Data { id, data, health, max_health, .. } => {
             let mut b = Vec::new();
             b.uvar64(*id as u64);
-            metadata(data).write(&mut b);
+            metadata(data, *id).write(&mut b);
             b.uvar(0);
             b.uvar(0);
             b.uvar64(0);
