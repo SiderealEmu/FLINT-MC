@@ -205,6 +205,41 @@ impl Pipeline {
         self.work.notify_all();
     }
 
+    /// Someone is blocked on this requested chunk (the simulation): move it, and every step
+    /// it depends on, ahead of everything else in the queues.
+    pub fn expedite(&self, pos: ChunkPos) {
+        let mut g = self.inner.lock();
+        let Some(&old) = g.wanted.get(&pos) else { return };
+        if old == 0 {
+            return;
+        }
+        g.wanted.insert(pos, 0);
+        if let Some(i) = g.plan_q.iter().position(|e| e.0 == pos) {
+            g.plan_q.remove(i);
+            g.plan_q.push_front((pos, 0));
+        } else {
+            for q in around(pos, 3) {
+                let Some(s) = g.slots.get_mut(&q) else { continue };
+                if s.prio == 0 {
+                    continue;
+                }
+                let was = s.prio;
+                s.prio = 0;
+                if g.terrain_q.remove(&key(was, q)) {
+                    g.terrain_q.insert(key(0, q));
+                }
+                if g.features_q.remove(&key(was, q)) {
+                    g.features_q.insert(key(0, q));
+                }
+            }
+            if g.full_q.remove(&key(old, pos)) {
+                g.full_q.insert(key(0, pos));
+            }
+        }
+        drop(g);
+        self.work.notify_all();
+    }
+
     /// Wait until a requested chunk has been delivered.
     pub fn wait_ready(&self, pos: ChunkPos) {
         let mut g = self.inner.lock();

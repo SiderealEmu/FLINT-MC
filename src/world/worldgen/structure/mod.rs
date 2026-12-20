@@ -2,6 +2,7 @@
 //! structure, the pieces it is made of, and their saved form.
 
 pub mod bb;
+pub mod end_city;
 pub mod igloo;
 pub mod mineshaft;
 pub mod nether_fossil;
@@ -618,6 +619,7 @@ fn builder(ty: &str) -> Option<Builder> {
         "ocean_ruin" => ocean_ruin::generate,
         "ruined_portal" => ruined_portal::generate,
         "nether_fossil" => nether_fossil::generate,
+        "end_city" => end_city::generate,
         _ => return None,
     })
 }
@@ -886,6 +888,16 @@ mod tests {
         let file = std::env::var("FLINT_STARTS").unwrap_or("/tmp/gd/starts_nether.txt".into());
         let Ok(text) = std::fs::read_to_string(file) else { return };
         let g = Generator::new("nether", Source::MultiNoise(biome::preset("nether").unwrap()), 12345, 0, 256).unwrap();
+        check_starts(&g, &text);
+    }
+
+    /// `GenDump starts 12345 /tmp/gd/starts_end.txt end x0 z0 x1 z1` (FLINT_STARTS=file).
+    #[test]
+    #[ignore]
+    fn starts_match_vanilla_end() {
+        let file = std::env::var("FLINT_STARTS").unwrap_or("/tmp/gd/starts_end.txt".into());
+        let Ok(text) = std::fs::read_to_string(file) else { return };
+        let g = Generator::new("end", Source::the_end(), 12345, 0, 256).unwrap();
         check_starts(&g, &text);
     }
 
