@@ -1,0 +1,833 @@
+//! Jigsaw structures (`JigsawStructure`, `JigsawPlacement`, template pools and their
+//! elements): villages, pillager outposts, bastions, ancient cities, trail ruins, trial
+//! chambers and abandoned camps.
+//!
+//! Vanilla tracks the space left for new pieces as a `VoxelShape` (a box minus every placed
+//! piece, rebuilt with each `joinUnoptimized`). All coordinates are whole blocks, so here the
+//! free space is the box plus a list of the boxes taken from it: the same answers, without
+//! rebuilding a shape per piece. Surface heights asked for while placing are cached per column.
+
+use super::bb::BoundingBox;
+use super::piece::{PieceBase, Rotation};
+use super::template::{self, Processor, Settings, json_to_nbt, transform};
+use super::{Gc, Piece};
+use crate::nbt::{Compound, Tag};
+use crate::world::worldgen::feature::level::*;
+use crate::world::worldgen::feature::placement::Placed;
+use crate::world::worldgen::feature::{Features, placed_ref};
+use crate::world::worldgen::providers::HeightP;
+use crate::world::worldgen::rand::{Random, pos_seed};
+use crate::world::worldgen::terrain::Generator;
+use serde_json::Value;
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::{Arc, OnceLock, RwLock};
+
+/// `Identifier.parse` as a string: "minecraft:" added when there is no namespace.
+fn ns(s: &str) -> String {
+    if s.contains(':') { s.to_string() } else { format!("minecraft:{s}") }
+}
+
+const EMPTY: &str = "minecraft:empty";
+
+// ---------------------------------------------------------------- pools
+
+/// `StructureTemplatePool.Projection`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Projection {
+    TerrainMatching,
+    Rigid,
+}
+
+impl Projection {
+    fn parse(v: Option<&Value>) -> Projection {
+        match v.and_then(|p| p.as_str()) {
+            Some("terrain_matching") => Projection::TerrainMatching,
+            _ => Projection::Rigid,
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Projection::TerrainMatching => "terrain_matching",
+            Projection::Rigid => "rigid",
+        }
+    }
+}
+
+/// `StructurePoolElement`.
+pub enum Element {
+    Empty,
+    /// `SinglePoolElement`, or `LegacySinglePoolElement` when `legacy` (air is not placed).
+    Single {
+        location: String,
+        legacy: bool,
+        processors: Vec<Arc<Processor>>,
+        projection: Projection,
+        tag: Tag,
+    },
+    Feature {
+        feature: Arc<Placed>,
+        projection: Projection,
+        tag: Tag,
+    },
+    List {
+        elements: Vec<Arc<Element>>,
+        projection: Projection,
+        tag: Tag,
+    },
+}
+
+/// A jigsaw block of a template (`StructureTemplate.JigsawBlockInfo`).
+#[derive(Clone, Debug)]
+pub struct Jigsaw {
+    pub pos: P,
+    pub front: Dir,
+    pub top: Dir,
+    pub rollable: bool,
+    /// None only for the jigsaw a feature element makes up.
+    pub name: Option<Arc<str>>,
+    pub pool: Arc<str>,
+    pub target: Arc<str>,
+    pub placement_priority: i32,
+    pub selection_priority: i32,
+}
+
+impl Jigsaw {
+    fn rotated(&self, offset: P, r: Rotation) -> Jigsaw {
+        Jigsaw {
+            pos: transform(self.pos, super::piece::Mirror::None, r, P::new(0, 0, 0)).add(offset),
+            front: r.rotate(self.front),
+            top: r.rotate(self.top),
+            ..self.clone()
+        }
+    }
+}
+
+/// `JigsawBlock.canAttach`.
+fn can_attach(s: &Jigsaw, t: &Jigsaw) -> bool {
+    s.front == t.front.opposite() && (s.rollable || s.top == t.top) && t.name.as_ref().is_none_or(|n| *n == s.target)
+}
+
+/// The jigsaw blocks of each palette of a template, in palette order, unrotated.
+fn template_jigsaws(location: &str) -> Arc<Vec<Vec<Jigsaw>>> {
+    static CACHE: OnceLock<RwLock<HashMap<String, Arc<Vec<Vec<Jigsaw>>>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some(j) = cache.read().unwrap().get(location) {
+        return j.clone();
+    }
+    let t = template::get(location);
+    let jigsaw = block_index("jigsaw");
+    let id = |c: Option<&Compound>, k: &str| -> Arc<str> { Arc::from(ns(c.and_then(|c| c.str(k)).unwrap_or(EMPTY)).as_str()) };
+    let palettes: Vec<Vec<Jigsaw>> = t
+        .palettes
+        .iter()
+        .map(|pal| {
+            pal.iter()
+                .filter(|b| block_of(b.state) == jigsaw)
+                .map(|b| {
+                    let o = prop_value(b.state, "orientation").unwrap_or("north_up");
+                    let (f, tp) = o.split_once('_').unwrap_or(("north", "up"));
+                    let (front, top) = (Dir::from_name(f).unwrap_or(Dir::North), Dir::from_name(tp).unwrap_or(Dir::Up));
+                    let nbt = b.nbt.as_deref();
+                    let rollable = match nbt.and_then(|c| c.str("joint")) {
+                        Some(j) => j == "rollable",
+                        None => !front.is_horizontal(),
+                    };
+                    Jigsaw {
+                        pos: b.pos,
+                        front,
+                        top,
+                        rollable,
+                        name: Some(id(nbt, "name")),
+                        pool: id(nbt, "pool"),
+                        target: id(nbt, "target"),
+                        placement_priority: nbt.and_then(|c| c.int("placement_priority")).unwrap_or(0) as i32,
+                        selection_priority: nbt.and_then(|c| c.int("selection_priority")).unwrap_or(0) as i32,
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    let v = Arc::new(palettes);
+    cache.write().unwrap().entry(location.to_string()).or_insert(v).clone()
+}
+
+impl Element {
+    fn parse(v: &Value, forced: Option<Projection>) -> Result<Element, String> {
+        let ty = v.get("element_type").and_then(|t| t.as_str()).ok_or("element_type")?;
+        let projection = forced.unwrap_or_else(|| Projection::parse(v.get("projection")));
+        let mut tag = json_to_nbt(v);
+        if let (Some(p), Tag::Compound(c)) = (forced, &mut tag) {
+            c.insert("projection", Tag::String(p.name().to_string()));
+        }
+        Ok(match ty.strip_prefix("minecraft:").unwrap_or(ty) {
+            "empty_pool_element" => Element::Empty,
+            t @ ("single_pool_element" | "legacy_single_pool_element") => Element::Single {
+                location: ns(v.get("location").and_then(|l| l.as_str()).ok_or("location")?),
+                legacy: t.starts_with("legacy"),
+                processors: template::processor_list(v.get("processors").ok_or("processors")?)?,
+                projection,
+                tag,
+            },
+            "feature_pool_element" => {
+                let f = v.get("feature").ok_or("feature")?;
+                let feature = match f {
+                    Value::String(id) => placed_ref(id)?,
+                    _ => crate::world::worldgen::feature::placed(f)?,
+                };
+                Element::Feature { feature, projection, tag }
+            }
+            "list_pool_element" => {
+                let list = v.get("elements").and_then(|e| e.as_array()).ok_or("elements")?;
+                let elements = list.iter().map(|e| Element::parse(e, Some(projection)).map(Arc::new)).collect::<Result<Vec<_>, _>>()?;
+                if elements.is_empty() {
+                    return Err("Elements are empty".into());
+                }
+                if let Tag::Compound(c) = &mut tag {
+                    let tags: Vec<Tag> = elements.iter().map(|e| e.tag()).collect();
+                    c.insert("elements", Tag::List(10, tags));
+                }
+                Element::List { elements, projection, tag }
+            }
+            other => return Err(format!("unknown pool element {other}")),
+        })
+    }
+
+    pub fn is_empty(&self) -> bool {
+        matches!(self, Element::Empty)
+    }
+
+    pub fn projection(&self) -> Projection {
+        match self {
+            Element::Empty => Projection::TerrainMatching,
+            Element::Single { projection, .. } | Element::Feature { projection, .. } | Element::List { projection, .. } => *projection,
+        }
+    }
+
+    /// The element as `StructurePoolElement.CODEC` saves it.
+    pub fn tag(&self) -> Tag {
+        match self {
+            Element::Empty => {
+                let mut c = Compound::new();
+                c.insert("element_type", Tag::String("minecraft:empty_pool_element".into()));
+                Tag::Compound(c)
+            }
+            Element::Single { tag, .. } | Element::Feature { tag, .. } | Element::List { tag, .. } => tag.clone(),
+        }
+    }
+
+    /// `getGroundLevelDelta`.
+    pub fn ground_level_delta(&self) -> i32 {
+        1
+    }
+
+    /// `getShuffledJigsawBlocks`.
+    pub fn shuffled_jigsaws(&self, pos: P, rot: Rotation, r: &mut Random) -> Vec<Jigsaw> {
+        match self {
+            Element::Empty => Vec::new(),
+            Element::Single { location, .. } => {
+                let all = template_jigsaws(location);
+                if all.is_empty() {
+                    return Vec::new();
+                }
+                // StructurePlaceSettings.getRandomPalette with a random made from the position
+                let pal = if all.len() == 1 { 0 } else { Random::legacy(pos_seed(pos.x, pos.y, pos.z)).next_int_bound(all.len() as i32) as usize };
+                let mut v: Vec<Jigsaw> = all[pal].iter().map(|j| j.rotated(pos, rot)).collect();
+                shuffle(&mut v, r);
+                v.sort_by(|a, b| b.selection_priority.cmp(&a.selection_priority));
+                v
+            }
+            Element::Feature { .. } => {
+                let e: Arc<str> = Arc::from(EMPTY);
+                vec![Jigsaw {
+                    pos,
+                    front: Dir::Down,
+                    top: Dir::South,
+                    rollable: true,
+                    name: None,
+                    pool: e.clone(),
+                    target: e,
+                    placement_priority: 0,
+                    selection_priority: 0,
+                }]
+            }
+            Element::List { elements, .. } => elements[0].shuffled_jigsaws(pos, rot, r),
+        }
+    }
+
+    /// `getBoundingBox`.
+    pub fn bounding_box(&self, pos: P, rot: Rotation) -> BoundingBox {
+        match self {
+            Element::Empty => BoundingBox::at(pos),
+            Element::Single { location, .. } => template::get(location).bounding_box(pos, rot, P::new(0, 0, 0), super::piece::Mirror::None),
+            Element::Feature { .. } => BoundingBox::at(pos),
+            Element::List { elements, .. } => {
+                BoundingBox::encapsulating(elements.iter().filter(|e| !e.is_empty()).map(|e| e.bounding_box(pos, rot))).unwrap_or(BoundingBox::at(pos))
+            }
+        }
+    }
+
+    /// `place`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn place(&self, w: &mut Region, pos: P, reference: P, rot: Rotation, cbb: &BoundingBox, r: &mut Random, waterlogging: bool) -> bool {
+        match self {
+            Element::Empty => true,
+            Element::Single { location, legacy, processors, projection, .. } => {
+                let t = template::get(location);
+                // SinglePoolElement.getSettings (LegacySinglePoolElement ignores air too, last)
+                let mut list: Vec<Arc<Processor>> = Vec::with_capacity(processors.len() + 3);
+                if !*legacy {
+                    list.push(ignore_structure_block());
+                }
+                list.push(jigsaw_replacement());
+                list.extend(processors.iter().cloned());
+                if *projection == Projection::TerrainMatching {
+                    list.push(gravity());
+                }
+                if *legacy {
+                    list.push(ignore_structure_and_air());
+                }
+                let s = Settings {
+                    bb: Some(*cbb),
+                    rotation: rot,
+                    known_shape: true,
+                    ignore_entities: false,
+                    finalize_entities: true,
+                    waterlogging,
+                    processors: list,
+                    ..Default::default()
+                };
+                t.place_in_world(w, pos, reference, &s, r, 18)
+            }
+            Element::Feature { feature, .. } => feature.place(Features::get(), w, r, pos, false),
+            Element::List { elements, .. } => elements.iter().all(|e| e.place(w, pos, reference, rot, cbb, r, waterlogging)),
+        }
+    }
+}
+
+fn ignore_structure_block() -> Arc<Processor> {
+    static P: OnceLock<Arc<Processor>> = OnceLock::new();
+    P.get_or_init(|| Arc::new(Processor::ignore(&["structure_block"]))).clone()
+}
+
+fn ignore_structure_and_air() -> Arc<Processor> {
+    static P: OnceLock<Arc<Processor>> = OnceLock::new();
+    P.get_or_init(|| Arc::new(Processor::ignore(&["structure_block", "air"]))).clone()
+}
+
+fn jigsaw_replacement() -> Arc<Processor> {
+    static P: OnceLock<Arc<Processor>> = OnceLock::new();
+    P.get_or_init(|| Arc::new(Processor::JigsawReplacement)).clone()
+}
+
+/// `Projection.TERRAIN_MATCHING`'s processor.
+fn gravity() -> Arc<Processor> {
+    static P: OnceLock<Arc<Processor>> = OnceLock::new();
+    P.get_or_init(|| Arc::new(Processor::Gravity(Hm::WorldSurfaceWg, -1))).clone()
+}
+
+/// `StructureTemplatePool`.
+pub struct Pool {
+    pub id: String,
+    pub fallback: String,
+    /// Elements repeated by weight.
+    pub templates: Vec<Arc<Element>>,
+    max_size: OnceLock<i32>,
+}
+
+impl Pool {
+    pub fn size(&self) -> usize {
+        self.templates.len()
+    }
+
+    /// `getRandomTemplate`.
+    pub fn random_template(&self, r: &mut Random) -> Arc<Element> {
+        if self.templates.is_empty() {
+            return Arc::new(Element::Empty);
+        }
+        self.templates[r.next_int_bound(self.templates.len() as i32) as usize].clone()
+    }
+
+    /// `getShuffledTemplates`.
+    pub fn shuffled(&self, r: &mut Random) -> Vec<Arc<Element>> {
+        let mut v = self.templates.clone();
+        shuffle(&mut v, r);
+        v
+    }
+
+    /// `getMaxSize`: the tallest element.
+    pub fn max_size(&self) -> i32 {
+        *self.max_size.get_or_init(|| {
+            self.templates.iter().filter(|t| !t.is_empty()).map(|t| t.bounding_box(P::new(0, 0, 0), Rotation::None).y_span()).max().unwrap_or(0)
+        })
+    }
+}
+
+/// A template pool of the data pack (None when there is no such pool).
+pub fn pool(id: &str) -> Option<Arc<Pool>> {
+    static CACHE: OnceLock<RwLock<HashMap<String, Option<Arc<Pool>>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some(p) = cache.read().unwrap().get(id) {
+        return p.clone();
+    }
+    let p = match load_pool(id) {
+        Ok(p) => p.map(Arc::new),
+        Err(e) => {
+            log::warn!("template pool {id}: {e}");
+            None
+        }
+    };
+    cache.write().unwrap().entry(id.to_string()).or_insert(p).clone()
+}
+
+fn load_pool(id: &str) -> Result<Option<Pool>, String> {
+    let path = id.strip_prefix("minecraft:").unwrap_or(id);
+    let Some(j) = crate::data::items::datapack_json(&format!("worldgen/template_pool/{path}")) else { return Ok(None) };
+    let fallback = ns(j.get("fallback").and_then(|f| f.as_str()).unwrap_or(EMPTY));
+    let mut templates = Vec::new();
+    for e in j.get("elements").and_then(|e| e.as_array()).into_iter().flatten() {
+        let el = Arc::new(Element::parse(e.get("element").ok_or("element")?, None)?);
+        let weight = e.get("weight").and_then(|w| w.as_i64()).unwrap_or(1);
+        for _ in 0..weight {
+            templates.push(el.clone());
+        }
+    }
+    Ok(Some(Pool { id: id.to_string(), fallback, templates, max_size: OnceLock::new() }))
+}
+
+// ---------------------------------------------------------------- aliases
+
+/// `PoolAliasLookup.create`: the alias bindings resolved with a random made from the seed
+/// and the start position.
+fn resolve_aliases(list: Option<&Value>, start: P, seed: i64) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    let Some(list) = list.and_then(|l| l.as_array()).filter(|l| !l.is_empty()) else { return out };
+    let mut r = Random::legacy(seed).fork_positional().at(start.x, start.y, start.z);
+    for b in list {
+        resolve_alias(b, &mut r, &mut out);
+    }
+    out
+}
+
+/// `WeightedList.getRandomOrThrow` over `[{data, weight}]`.
+fn pick<'a>(list: &'a [Value], r: &mut Random) -> Option<&'a Value> {
+    let total: i64 = list.iter().map(|e| e.get("weight").and_then(|w| w.as_i64()).unwrap_or(1)).sum();
+    if total <= 0 {
+        return None;
+    }
+    let mut n = r.next_int_bound(total as i32) as i64;
+    for e in list {
+        n -= e.get("weight").and_then(|w| w.as_i64()).unwrap_or(1);
+        if n < 0 {
+            return e.get("data");
+        }
+    }
+    None
+}
+
+fn resolve_alias(b: &Value, r: &mut Random, out: &mut HashMap<String, String>) {
+    let s = |k: &str| ns(b.get(k).and_then(|v| v.as_str()).unwrap_or(""));
+    match b.get("type").and_then(|t| t.as_str()).map(|t| t.strip_prefix("minecraft:").unwrap_or(t)) {
+        Some("direct") => {
+            out.insert(s("alias"), s("target"));
+        }
+        Some("random") => {
+            let targets = b.get("targets").and_then(|t| t.as_array()).map(|v| v.as_slice()).unwrap_or(&[]);
+            if let Some(t) = pick(targets, r).and_then(|t| t.as_str()) {
+                out.insert(s("alias"), ns(t));
+            }
+        }
+        Some("random_group") => {
+            let groups = b.get("groups").and_then(|t| t.as_array()).map(|v| v.as_slice()).unwrap_or(&[]);
+            if let Some(g) = pick(groups, r).and_then(|g| g.as_array()) {
+                for x in g {
+                    resolve_alias(x, r, out);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+// ---------------------------------------------------------------- pieces
+
+/// `JigsawJunction`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Junction {
+    pub source_x: i32,
+    pub source_ground_y: i32,
+    pub source_z: i32,
+    pub delta_y: i32,
+    pub dest: Projection,
+}
+
+impl Junction {
+    fn tag(&self) -> Tag {
+        let mut c = Compound::new();
+        c.insert("source_x", Tag::Int(self.source_x));
+        c.insert("source_ground_y", Tag::Int(self.source_ground_y));
+        c.insert("source_z", Tag::Int(self.source_z));
+        c.insert("delta_y", Tag::Int(self.delta_y));
+        c.insert("dest_proj", Tag::String(self.dest.name().to_string()));
+        Tag::Compound(c)
+    }
+}
+
+/// `PoolElementStructurePiece`.
+pub struct JigsawPiece {
+    b: PieceBase,
+    pub element: Arc<Element>,
+    pub pos: P,
+    pub ground_level_delta: i32,
+    pub rotation: Rotation,
+    pub junctions: Vec<Junction>,
+    /// `LiquidSettings.APPLY_WATERLOGGING` (the default) or `IGNORE_WATERLOGGING`.
+    pub waterlogging: bool,
+}
+
+impl JigsawPiece {
+    fn new(element: Arc<Element>, pos: P, ground_level_delta: i32, rotation: Rotation, bb: BoundingBox, waterlogging: bool) -> Self {
+        JigsawPiece { b: PieceBase::new("jigsaw", 0, bb), element, pos, ground_level_delta, rotation, junctions: Vec::new(), waterlogging }
+    }
+
+    fn move_by(&mut self, dx: i32, dy: i32, dz: i32) {
+        self.b.bb.move_by(dx, dy, dz);
+        self.pos = self.pos.offset(dx, dy, dz);
+    }
+}
+
+impl Piece for JigsawPiece {
+    fn base(&self) -> &PieceBase {
+        &self.b
+    }
+    fn base_mut(&mut self) -> &mut PieceBase {
+        &mut self.b
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn save(&self, t: &mut Compound) {
+        t.insert("PosX", Tag::Int(self.pos.x));
+        t.insert("PosY", Tag::Int(self.pos.y));
+        t.insert("PosZ", Tag::Int(self.pos.z));
+        t.insert("ground_level_delta", Tag::Int(self.ground_level_delta));
+        t.insert("pool_element", self.element.tag());
+        t.insert("rotation", Tag::String(self.rotation.name().to_string()));
+        t.insert("junctions", Tag::List(10, self.junctions.iter().map(|j| j.tag()).collect()));
+        if !self.waterlogging {
+            t.insert("liquid_settings", Tag::String("ignore_waterlogging".into()));
+        }
+    }
+    fn place(&mut self, w: &mut Region, _g: &Generator, r: &mut Random, cbb: &BoundingBox, ref_pos: P) {
+        self.element.place(w, self.pos, ref_pos, self.rotation, cbb, r, self.waterlogging);
+    }
+}
+
+// ---------------------------------------------------------------- placement
+
+/// Space where pieces may still go: a box minus the boxes of pieces placed in it.
+struct Free {
+    outer: BoundingBox,
+    taken: Vec<BoundingBox>,
+}
+
+impl Free {
+    /// `!Shapes.joinIsNotEmpty(free, box.deflate(0.25), ONLY_SECOND)`: every block of `b` free.
+    fn fits(&self, b: &BoundingBox) -> bool {
+        let o = &self.outer;
+        b.min_x >= o.min_x
+            && b.min_y >= o.min_y
+            && b.min_z >= o.min_z
+            && b.max_x <= o.max_x
+            && b.max_y <= o.max_y
+            && b.max_z <= o.max_z
+            && !self.taken.iter().any(|t| t.intersects(b))
+    }
+}
+
+struct Placer<'a, 'b> {
+    gc: &'a mut Gc<'b>,
+    max_depth: i32,
+    expansion_hack: bool,
+    aliases: &'a HashMap<String, String>,
+    waterlogging: bool,
+    pieces: Vec<JigsawPiece>,
+    free: Vec<Free>,
+    /// `SequencedPriorityIterator`: highest priority first, in insertion order within one.
+    queue: BTreeMap<i32, VecDeque<(usize, usize, i32)>>,
+    heights: HashMap<(i32, i32), i32>,
+}
+
+impl Placer<'_, '_> {
+    fn alias<'s>(&'s self, id: &'s str) -> &'s str {
+        self.aliases.get(id).map(|s| s.as_str()).unwrap_or(id)
+    }
+
+    /// `getFirstFreeHeight(x, z, WORLD_SURFACE_WG)`.
+    fn height(&mut self, x: i32, z: i32) -> i32 {
+        let gc = &*self.gc;
+        *self.heights.entry((x, z)).or_insert_with(|| gc.first_free_height(x, z, Hm::WorldSurfaceWg))
+    }
+
+    fn next(&mut self) -> Option<(usize, usize, i32)> {
+        let mut e = self.queue.last_entry()?;
+        let item = e.get_mut().pop_front();
+        if e.get().is_empty() {
+            e.remove();
+        }
+        item
+    }
+
+    /// `Placer.tryPlacingChildren`.
+    fn try_placing_children(&mut self, src: usize, context_free: usize, depth: i32) {
+        let src_el = self.pieces[src].element.clone();
+        let src_pos = self.pieces[src].pos;
+        let src_rot = self.pieces[src].rotation;
+        let src_proj = src_el.projection();
+        let src_rigid = src_proj == Projection::Rigid;
+        let mut source_free: Option<usize> = None;
+        let src_bb = self.pieces[src].b.bb;
+        let src_box_y = src_bb.min_y;
+        let jigsaws = src_el.shuffled_jigsaws(src_pos, src_rot, &mut self.gc.random);
+        'jigsaws: for sj in &jigsaws {
+            let front = sj.front;
+            let sj_pos = sj.pos;
+            let target_pos = sj_pos.rel(front);
+            let sj_local_y = sj_pos.y - src_box_y;
+            let mut base_height = i32::MIN;
+            let pool_name = self.alias(&sj.pool).to_string();
+            let Some(target_pool) = pool(&pool_name) else {
+                log::warn!("Empty or non-existent pool: {pool_name}");
+                continue;
+            };
+            if target_pool.size() == 0 && pool_name != EMPTY {
+                log::warn!("Empty or non-existent pool: {pool_name}");
+                continue;
+            }
+            let Some(fallback) = pool(&target_pool.fallback) else { continue };
+            if fallback.size() == 0 && fallback.id != EMPTY {
+                log::warn!("Empty or non-existent fallback pool: {}", fallback.id);
+                continue;
+            }
+            let children_free = if src_bb.is_inside(target_pos) {
+                *source_free.get_or_insert_with(|| {
+                    self.free.push(Free { outer: src_bb, taken: Vec::new() });
+                    self.free.len() - 1
+                })
+            } else {
+                context_free
+            };
+            let mut targets: Vec<Arc<Element>> = Vec::new();
+            if depth != self.max_depth {
+                targets.extend(target_pool.shuffled(&mut self.gc.random));
+            }
+            targets.extend(fallback.shuffled(&mut self.gc.random));
+            let priority = sj.placement_priority;
+            for te in &targets {
+                if te.is_empty() {
+                    break;
+                }
+                let t_proj = te.projection();
+                let t_rigid = t_proj == Projection::Rigid;
+                for trot in Rotation::shuffled(&mut self.gc.random) {
+                    let tjs = te.shuffled_jigsaws(P::new(0, 0, 0), trot, &mut self.gc.random);
+                    let hack_box = te.bounding_box(P::new(0, 0, 0), trot);
+                    let expand_to = if self.expansion_hack && hack_box.y_span() <= 16 {
+                        tjs.iter()
+                            .map(|tj| {
+                                if !hack_box.is_inside(tj.pos.rel(tj.front)) {
+                                    return 0;
+                                }
+                                match pool(self.alias(&tj.pool)) {
+                                    Some(cp) => cp.max_size().max(pool(&cp.fallback).map_or(0, |f| f.max_size())),
+                                    None => 0,
+                                }
+                            })
+                            .max()
+                            .unwrap_or(0)
+                    } else {
+                        0
+                    };
+                    for tj in &tjs {
+                        if !can_attach(sj, tj) {
+                            continue;
+                        }
+                        let raw_pos = target_pos.sub(tj.pos);
+                        let raw_bb = te.bounding_box(raw_pos, trot);
+                        let tj_local_y = tj.pos.y;
+                        let delta_y = sj_local_y - tj_local_y + front.step().1;
+                        let target_box_y = if src_rigid && t_rigid {
+                            src_box_y + delta_y
+                        } else {
+                            if base_height == i32::MIN {
+                                base_height = self.height(sj_pos.x, sj_pos.z);
+                            }
+                            base_height - tj_local_y
+                        };
+                        let y_off = target_box_y - raw_bb.min_y;
+                        let mut tbb = raw_bb.moved(0, y_off, 0);
+                        let tpos = raw_pos.offset(0, y_off, 0);
+                        if expand_to > 0 {
+                            let size = (expand_to + 1).max(tbb.max_y - tbb.min_y);
+                            tbb.encapsulate_pos(P::new(tbb.min_x, tbb.min_y + size, tbb.min_z));
+                        }
+                        if !self.free[children_free].fits(&tbb) {
+                            continue;
+                        }
+                        let src_gld = self.pieces[src].ground_level_delta;
+                        let t_gld = if t_rigid { src_gld - delta_y } else { te.ground_level_delta() };
+                        self.free[children_free].taken.push(tbb);
+                        let junction_y = if src_rigid {
+                            src_box_y + sj_local_y
+                        } else if t_rigid {
+                            target_box_y + tj_local_y
+                        } else {
+                            if base_height == i32::MIN {
+                                base_height = self.height(sj_pos.x, sj_pos.z);
+                            }
+                            base_height + delta_y / 2
+                        };
+                        self.pieces[src].junctions.push(Junction {
+                            source_x: target_pos.x,
+                            source_ground_y: junction_y - sj_local_y + src_gld,
+                            source_z: target_pos.z,
+                            delta_y,
+                            dest: t_proj,
+                        });
+                        let mut tp = JigsawPiece::new(te.clone(), tpos, t_gld, trot, tbb, self.waterlogging);
+                        tp.junctions.push(Junction {
+                            source_x: sj_pos.x,
+                            source_ground_y: junction_y - tj_local_y + t_gld,
+                            source_z: sj_pos.z,
+                            delta_y: -delta_y,
+                            dest: src_proj,
+                        });
+                        self.pieces.push(tp);
+                        if depth < self.max_depth {
+                            self.queue.entry(priority).or_default().push_back((self.pieces.len() - 1, children_free, depth + 1));
+                        }
+                        continue 'jigsaws;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `JigsawStructure.findGenerationPoint` + `JigsawPlacement.addPieces`.
+pub fn generate(gc: &mut Gc) -> Option<Vec<Box<dyn Piece>>> {
+    let j = &gc.def.json;
+    let height = HeightP::parse(j.get("start_height")?).ok()?;
+    let start_pool = ns(j.get("start_pool")?.as_str()?);
+    let start_jigsaw = j.get("start_jigsaw_name").and_then(|s| s.as_str()).map(ns);
+    let max_depth = j.get("size").and_then(|s| s.as_i64()).unwrap_or(0) as i32;
+    let expansion_hack = j.get("use_expansion_hack").and_then(|b| b.as_bool()).unwrap_or(false);
+    let project = j.get("project_start_to_heightmap").and_then(|h| h.as_str()).and_then(Hm::from_name);
+    let (max_h, max_v) = match j.get("max_distance_from_center") {
+        Some(Value::Number(n)) => (n.as_i64().unwrap_or(80) as i32, n.as_i64().unwrap_or(80) as i32),
+        Some(o) => (o.get("horizontal").and_then(|h| h.as_i64()).unwrap_or(80) as i32, o.get("vertical").and_then(|h| h.as_i64()).unwrap_or(4064) as i32),
+        None => (80, 80),
+    };
+    let (pad_bottom, pad_top) = match j.get("dimension_padding") {
+        Some(Value::Number(n)) => (n.as_i64().unwrap_or(0) as i32, n.as_i64().unwrap_or(0) as i32),
+        Some(o) => (o.get("bottom").and_then(|h| h.as_i64()).unwrap_or(0) as i32, o.get("top").and_then(|h| h.as_i64()).unwrap_or(0) as i32),
+        None => (0, 0),
+    };
+    let waterlogging = j.get("liquid_settings").and_then(|l| l.as_str()) != Some("ignore_waterlogging");
+    let aliases_json = j.get("pool_aliases").cloned();
+
+    let anchors = gc.anchors();
+    let y = height.sample(&mut gc.random, &anchors);
+    let start = P::new(gc.cx * 16, y, gc.cz * 16);
+    let aliases = resolve_aliases(aliases_json.as_ref(), start, gc.seed);
+
+    let rot = Rotation::random(&mut gc.random);
+    let alias = |id: &str| aliases.get(id).cloned().unwrap_or_else(|| id.to_string());
+    let center_pool = pool(&alias(&start_pool)).or_else(|| pool(&start_pool))?;
+    let center = center_pool.random_template(&mut gc.random);
+    if center.is_empty() {
+        return None;
+    }
+    let anchored = match &start_jigsaw {
+        Some(name) => {
+            let found = center.shuffled_jigsaws(start, rot, &mut gc.random).into_iter().find(|j| j.name.as_deref() == Some(name.as_str())).map(|j| j.pos);
+            match found {
+                Some(p) => p,
+                None => {
+                    log::error!("No starting jigsaw {name} found in start pool {start_pool}");
+                    return None;
+                }
+            }
+        }
+        None => start,
+    };
+    let local_anchor = anchored.sub(start);
+    let adjusted = start.sub(local_anchor);
+    let bb = center.bounding_box(adjusted, rot);
+    let mut piece = JigsawPiece::new(center.clone(), adjusted, center.ground_level_delta(), rot, bb, waterlogging);
+    let center_x = (bb.max_x + bb.min_x) / 2;
+    let center_z = (bb.max_z + bb.min_z) / 2;
+    let bottom_y = match project {
+        None => adjusted.y,
+        Some(hm) => {
+            let (lo, hi) = (gc.min_y, gc.max_y());
+            if !gc.could_exist_in_column(center_x, center_z, lo, hi) {
+                return None;
+            }
+            start.y + gc.first_free_height(center_x, center_z, hm)
+        }
+    };
+    let old_ground = bb.min_y + piece.ground_level_delta;
+    piece.move_by(0, bottom_y - old_ground, 0);
+    let bb = piece.b.bb;
+    if (pad_bottom, pad_top) != (0, 0) && (bb.min_y < gc.min_y + pad_bottom || bb.max_y > gc.max_y() - pad_top) {
+        return None;
+    }
+    let center_y = bottom_y + local_anchor.y;
+    if !gc.is_valid_biome(P::new(center_x, center_y, center_z)) {
+        return None;
+    }
+    if max_depth <= 0 {
+        return None;
+    }
+    let outer = BoundingBox::new(
+        center_x - max_h,
+        (center_y - max_v).max(gc.min_y + pad_bottom),
+        center_z - max_h,
+        center_x + max_h,
+        (center_y + max_v + 1).min(gc.max_y() + 1 - pad_top) - 1,
+        center_z + max_h,
+    );
+    let mut placer = Placer {
+        gc,
+        max_depth,
+        expansion_hack,
+        aliases: &aliases,
+        waterlogging,
+        pieces: vec![piece],
+        free: vec![Free { outer, taken: vec![bb] }],
+        queue: BTreeMap::new(),
+        heights: HashMap::new(),
+    };
+    placer.try_placing_children(0, 0, 0);
+    while let Some((p, f, d)) = placer.next() {
+        placer.try_placing_children(p, f, d);
+    }
+    Some(placer.pieces.into_iter().map(|p| Box::new(p) as Box<dyn Piece>).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn template_pools_parse() {
+        let mut n = 0;
+        for p in crate::data::items::datapack_list("worldgen/template_pool/") {
+            let id = format!("minecraft:{}", p.strip_prefix("worldgen/template_pool/").unwrap());
+            let pool = load_pool(&id).unwrap_or_else(|e| panic!("{id}: {e}")).unwrap();
+            assert!(super::pool(&pool.fallback).is_some(), "{id}: fallback {}", pool.fallback);
+            n += 1;
+        }
+        eprintln!("{n} template pools");
+    }
+}

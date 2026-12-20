@@ -262,6 +262,11 @@ fn modifiers(p: &Player, mut out: impl FnMut(u8, String, f64, u8)) {
     if p.sprinting {
         out(MOVEMENT_SPEED, "minecraft:sprinting".into(), 0.3f32 as f64, 2);
     }
+    // `updateFrozenEffectMovementSpeedPenalty`: slower the more frozen.
+    if p.env.frozen > 0 {
+        let percent = p.env.frozen.min(140) as f32 / 140.0;
+        out(MOVEMENT_SPEED, "minecraft:powder_snow".into(), (-0.05f32 * percent) as f64, 0);
+    }
 }
 
 /// Every tracked attribute with its modifiers.

@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 mod cmd;
 mod survival;
-use survival::{PLAYER_FLAGS, TRACKED, meta};
+use survival::{MAX_AIR, TRACKED, meta};
 
 const MAX_DECOMPRESSED: usize = 8 * 1024 * 1024;
 /// Chunks per spliced batch: keeps a batch comfortably under the client's limits.
@@ -180,6 +180,9 @@ struct Conn {
     absorption: f32,
     max_health: f32,
     speed: f32,
+    /// The player's own breath and look (burning, freezing) as the client last heard them.
+    air: i32,
+    look: std::sync::Arc<crate::game::effect::Look>,
     /// What commands showed this client: scoreboards, boss bars, a pending kick.
     view: cmd::CmdView,
 }
@@ -220,6 +223,8 @@ pub async fn run(sock: Arc<UdpSocket>, mut rx: mpsc::Receiver<Vec<u8>>, rak: Ses
         absorption: 0.0,
         max_health: 20.0,
         speed: 0.1,
+        air: MAX_AIR,
+        look: Default::default(),
         inv: vec![(ItemStack::EMPTY, 0); TRACKED + survival::MENU_SLOTS],
         next_stack_id: 0,
         pending_reqs: HashMap::new(),
@@ -985,7 +990,11 @@ impl Conn {
             return Err(DecodeError("bad position"));
         }
         let has = |f: u32| flags & (1u128 << f) != 0;
-        self.sneaking = has(INPUT_SNEAKING);
+        let sneaking = has(INPUT_SNEAKING);
+        if sneaking != self.sneaking && self.stage == Stage::Playing {
+            self.game.send(ToGame::Sneak { id: self.id, sneaking });
+        }
+        self.sneaking = sneaking;
         if self.stage == Stage::Playing {
             if has(INPUT_START_SPRINTING) {
                 self.game.send(ToGame::Sprint { id: self.id, on: true });
@@ -1298,6 +1307,7 @@ impl Conn {
             Event::EffectRemoved { effect } => self.effect_removed(*effect),
             Event::Attributes { speed, .. } => self.speed_event(*speed),
             Event::Look { id, look } => self.look_event(*id, look.clone()),
+            Event::Air { air } => self.air_event(*air),
             Event::Totem { id } => self.totem_event(*id),
             Event::MapData(u) => self.map_event(u),
             Event::Teleported { .. } => {}
@@ -1466,7 +1476,7 @@ fn put_player_metadata(b: &mut Vec<u8>, name: &str, look: &crate::game::effect::
     const KEY_ALWAYS_SHOW_NAME: u32 = 81;
     b.uvar(9);
     meta(b, META_FLAGS, META_T_I64);
-    b.zz64(PLAYER_FLAGS | (look.invisible as i64) << FLAG_INVISIBLE);
+    b.zz64(survival::body_flags(look, false, false, MAX_AIR));
     meta(b, META_VISIBLE_EFFECTS, META_T_I64);
     b.zz64(look.bedrock);
     meta(b, KEY_NAME, META_T_STRING);

@@ -634,7 +634,10 @@ impl Play {
             b.var(id);
             b.u8(0); // Entity.DATA_SHARED_FLAGS_ID
             b.var(ser::BYTE);
-            b.u8((look.invisible as u8) << 5 | (look.glowing as u8) << 6);
+            b.u8(look.on_fire as u8 | (look.invisible as u8) << 5 | (look.glowing as u8) << 6);
+            b.u8(7); // Entity.DATA_TICKS_FROZEN
+            b.var(ser::INT);
+            b.var(look.frozen);
             b.u8(10); // LivingEntity.DATA_EFFECT_PARTICLES
             b.var(ser::PARTICLES);
             b.var(look.particles.len() as i32);
@@ -1422,6 +1425,16 @@ impl Play {
             Event::SelectSlot(s) => {
                 let s = *s;
                 self.c.send(cb::SET_HELD_SLOT, |b| b.var(s as i32));
+            }
+            Event::Air { air } => {
+                let (id, air) = (self.id, *air);
+                self.c.send(cb::SET_ENTITY_DATA, |b| {
+                    b.var(id);
+                    b.u8(1); // Entity.DATA_AIR_SUPPLY_ID
+                    b.var(ser::INT);
+                    b.var(air);
+                    b.u8(0xff);
+                });
             }
             Event::Health { health, food, saturation, absorption, .. } => {
                 let (h, f, s) = (*health, *food, *saturation);

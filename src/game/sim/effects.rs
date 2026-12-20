@@ -126,6 +126,8 @@ impl Sim {
                     }
                     effect::WITHER => hurts.push((1.0, DamageKind::Wither)),
                     effect::HUNGER => p.add_exhaustion(0.005 * (amp as f32 + 1.0)),
+                    // `FreezingMobEffect.applyEffectTick`.
+                    effect::FREEZING => super::environment::freeze_for(p, 1),
                     effect::SATURATION => {
                         if p.survival_like() || p.gamemode == 1 {
                             let n = amp as u32 + 1;

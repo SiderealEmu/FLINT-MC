@@ -37,6 +37,8 @@ pub enum CmdEvent {
     Difficulty(u8),
     /// The player's spawn point was blocked when they respawned (vanilla game event 0).
     NoRespawnBlock,
+    /// Chunks whose biomes changed (`/fillbiome`), with their biomes in Java's encoding.
+    ChunkBiomes(Vec<(crate::world::ChunkPos, Vec<u8>)>),
     /// Look through this entity (the player's own id: their own eyes again).
     Camera(i32),
     /// A spectator follows their camera: the server moved them here (no teleport).
