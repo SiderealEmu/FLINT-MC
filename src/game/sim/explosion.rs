@@ -8,7 +8,6 @@
 
 use super::update::*;
 use super::*;
-use crate::game::mob::MobType;
 use crate::game::mob::view::{self, BlockView};
 use std::collections::HashSet;
 
@@ -78,6 +77,9 @@ pub(in crate::game) struct Special {
     pub water_at: Option<P>,
     /// The damage calculator, particles and sound (wind charges').
     pub blast: Blast,
+    /// A blue wither skull's blast: blocks a wither can break resist at most 0.8
+    /// (`WitherSkull.getBlockExplosionResistance`).
+    pub wither: bool,
 }
 
 /// An entity the blast can reach.
@@ -138,7 +140,7 @@ impl Sim {
         };
         let world = self.world.clone();
         let cache = Cache { view: view::Region::new(&world), seen: Default::default() };
-        let blocks = exploded_positions(&cache, center, power, special.water_at, blast.immune_tag());
+        let blocks = exploded_positions(&cache, center, power, special.water_at, blast.immune_tag(), special.wither);
         self.explosion_hurt_entities(&cache, center, power, mode, source, by, special.damage, blast);
         drop(cache);
         if mode == Mode::TriggerBlock {
@@ -267,8 +269,9 @@ impl Sim {
                     }
                 }
                 Target::Mob(id) => {
-                    let living = self.mobs.list.get(&id).is_some_and(|m| m.t.has(MobType::LIVING));
-                    if living && damages {
+                    // Every entity takes the hit (`hurtServer`); those that aren't living
+                    // decide for themselves (end crystals blow up, projectiles shrug it off).
+                    if damages {
                         self.hurt_mob(id, damage, kind, by);
                     }
                     if let Some(v) = self.entity_velocity(id) {
@@ -466,8 +469,9 @@ impl Sim {
 }
 
 /// `ServerExplosion.calculateExplodedPositions`.
-fn exploded_positions(v: &Cache, center: [f64; 3], power: f32, water_at: Option<P>, immune: Option<&str>) -> Vec<P> {
+fn exploded_positions(v: &Cache, center: [f64; 3], power: f32, water_at: Option<P>, immune: Option<&str>, wither: bool) -> Vec<P> {
     let immune = immune.and_then(|t| crate::data::items::tags().block(t));
+    let wither_immune = crate::data::items::tags().block("wither_immune");
     let mut set: HashSet<P> = HashSet::new();
     let mut out = Vec::new();
     for xx in 0..16 {
@@ -495,6 +499,8 @@ fn exploded_positions(v: &Cache, center: [f64; 3], power: f32, water_at: Option<
                         Some(100.0)
                     } else if immune.is_some_and(|t| t.contains(registry().block_index(state))) {
                         Some(3_600_000.0)
+                    } else if wither && !registry().info(state).has(flag::AIR) && !wither_immune.is_some_and(|t| t.contains(registry().block_index(state))) {
+                        resistance(state).map(|r| r.min(0.8))
                     } else {
                         resistance(state)
                     };

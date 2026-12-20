@@ -157,6 +157,7 @@ pub mod sb {
     pub const MOVE_PLAYER_STATUS_ONLY: i32 = 33;
     pub const PICK_ITEM_FROM_BLOCK: i32 = 36;
     pub const PLACE_RECIPE: i32 = 39;
+    pub const PLAYER_ABILITIES: i32 = 40;
     pub const PLAYER_ACTION: i32 = 41;
     pub const PLAYER_COMMAND: i32 = 42;
     pub const PLAYER_INPUT: i32 = 43;

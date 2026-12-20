@@ -1,513 +1,102 @@
-# Flint
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo/flint-logo-dark.svg">
+    <img alt="Flint" src="docs/logo/flint-logo.svg" height="128">
+  </picture>
+</h1>
 
-Flint is a Minecraft server written from scratch in Rust. Its goal is to use as little
-CPU, memory and bandwidth as possible. **Java Edition** and **Bedrock Edition** clients
-connect to it natively and play in the same world, with no proxy and no plugin.
+**A fast, lightweight Minecraft server where Java and Bedrock players play together.**
 
-| | Version | Protocol |
-|---|---|---|
-| Java Edition | 26.4.1 | 779 |
-| Bedrock Edition | 1.26.70 | 2259 (RakNet) |
+Flint is a Minecraft server built from scratch in Rust. It is made to use as little CPU,
+memory and bandwidth as possible. Java Edition and Bedrock Edition players join the same
+world directly, with no proxy and no plugins needed.
 
-Flint runs natively on Windows, macOS and Linux as a single executable of about 2 MB.
-It has no runtime dependencies and needs no JVM.
+Flint runs on Windows, macOS and Linux as a single small file (about 2 MB). You don't need
+to install Java.
 
-## Performance
+Supports **Java Edition 26.4.1** and **Bedrock Edition 1.26.70**.
 
-The numbers below come from the same machine, the same settings and the same load (see
-[`bench/`](bench/)): 100 bots walking near spawn, then 50 bots moving 10 blocks/s in
-straight lines to force constant chunk streaming. CPU is shown as a percentage of one
-core.
+## Why Flint?
 
-| | Flint (main) | Vanilla 26.4.1 | Paper 26.4.1 |
+- **Light on resources.** An idle Flint server uses about 21 MB of memory, where vanilla
+  uses about 1 GB.
+- **Fast.** It starts in a fraction of a second, and players join in a few milliseconds.
+- **One world for everyone.** Java and Bedrock players see each other, chat and build
+  together.
+- **Your worlds just work.** Flint reads and saves worlds in vanilla's own format, so you
+  can bring an existing world and take it back to vanilla any time.
+- **Plugins for both editions.** Drop a plugin into the `plugins` folder and it works for
+  Java and Bedrock players alike, with nothing to install on their side. Plugins run in a
+  sandbox, so a broken one can't take the server down.
+
+| | Flint | Vanilla | Paper |
 |---|---:|---:|---:|
 | Startup time | **0.02 s** | 7.6 s | 14.3 s |
-| Idle RAM | **21 MB** | 1,021 MB | 1,417 MB |
-| Idle CPU | **0.0 %** | 2.0 % | 3.7 % |
-| 100 players: CPU | **7.4 %** | 180.6 % | 242.3 % |
-| 100 players: RAM | **57 MB** | 1,327 MB | 1,561 MB |
-| 50 players exploring: CPU | **4.7 %** | 150.3 % | 128.9 % |
-| 50 players exploring: RAM | **56 MB** | 1,441 MB | 1,676 MB |
-| Join time (median) | **5 ms** | 195 ms | 756 ms |
+| Memory when idle | **21 MB** | 1,021 MB | 1,417 MB |
+| CPU with 100 players | **7.4 %** | 180.6 % | 242.3 % |
 
-Test setup: a Linux container with 4 vCPUs and 15 GB RAM, with the bots running on the
-same machine as the server. OpenJDK 25 ran vanilla and Paper with `-Xms1G -Xmx2G`. All
-three servers used offline mode, a flat world and view distance 10. The raw results are in
-[`bench/results-2026-12-19.json`](bench/results-2026-12-19.json). Each server was measured
-in a single run, so treat small differences as noise. The gaps of 20 to 30 times are not
-noise.
+These numbers are from December 2026, when Flint did less of the vanilla game than it does
+now, so treat them as an early preview. The [technical details](docs/technical.md) explain
+how they were measured.
 
-All servers in the table ran in offline mode (no encryption), so the comparison is fair.
-With online mode on, Flint used 27 % CPU for the same 100 players: Java's AES-CFB8 cipher has
-to process one byte at a time (about 22 ns per byte here). Vanilla and Paper pay the same
-cost per byte on top of their numbers above.
+## Where it's at
 
-**Real terrain.** On a copy of a normal vanilla-generated world (hills, caves, rivers),
-Flint served 100 walking bots with 9.2 % CPU and 145 MB, and 50 exploring bots with 8.3 %
-CPU and 195 MB peak (chunks load from disk on demand and unload when nobody is near).
-Vanilla on the same world is not directly comparable with these bots: they walk at a fixed
-height, so its movement checks kicked about half of them. With roughly 50 connected it
-used 250 % CPU and 1.37 GB.
+Flint is in active development. **The goal right now is vanilla parity:** everything vanilla
+Minecraft does, on both editions.
 
-**This is not a like-for-like comparison of features.** Vanilla and Paper simulate a whole
-game: mobs, physics, redstone, block ticks, world generation and more. Flint does much
-less so far, as the scope list below shows. The numbers show what that scope costs when it is
-built for efficiency. They do not show Flint running the full vanilla game 25 times faster.
+A lot already works: survival and creative, vanilla world generation, the Nether and the
+End (including the ender dragon fight), crafting, chests and furnaces, enchanting, potions,
+redstone, water and lava, crops, animals and many mobs, and vanilla's commands. Some mobs,
+commands and smaller features are still being finished. The
+[technical details](docs/technical.md#what-works) have the full list.
 
-## Why it is cheap
+## Getting started
 
-- **Chunks are stored like vanilla stores them.** Blocks and biomes are kept as a palette
-  plus packed indices, so a typical section takes about 2 KB instead of 8 KB, and the Java
-  encoding is mostly a copy. Chunks load lazily from the region files and unload once no
-  player is near. Terrain that does not exist on disk is one shared, copy-on-write template.
-- **Chunks are encoded once.** The network form of a chunk is built once per edition, only
-  when a player of that edition needs it, and reused for every player until it changes.
-- **Chunks are compressed once.** Chunk packets differ only in their X/Z header. Flint
-  compresses the shared part a single time, then puts each header in front as an
-  uncompressed deflate block. For Java it computes the zlib checksum by combining the two
-  halves. Sending a chunk to a player costs a memory copy, not a compression pass.
-- **Compression state lives per thread, not per player.** zlib state takes hundreds of KB.
-  Each worker thread keeps one copy that every connection borrows.
-- **The game loop sleeps when nothing happens.** It wakes on events, and runs at 20 Hz only
-  while someone is moving. Movement is batched into one shared message per tick, and each
-  connection sends everything queued in a single system call.
-- **Small binary, small heap.** It uses mimalloc, fat LTO and `panic=abort`, with no
-  garbage collector and no JIT warm-up.
+1. Download Flint for your system from the latest build (the repository's **Actions** tab,
+   then **Artifacts**), or build it yourself with `cargo build --release`.
+2. Run `flint`. The first start creates a `flint.toml` settings file and downloads
+   Minecraft's official server files from Mojang once (about 61 MB).
+3. Join:
+   - **Java:** connect to `your-server-address` (port 25565).
+   - **Bedrock:** add a server with `your-server-address` and port 19132. On your own
+     network, Flint also shows up under LAN games.
 
-## What works
+You can type any vanilla command in the server console, like `op <name>`, `list` or `stop`.
+To change settings, edit `flint.toml`. The [technical details](docs/technical.md#configuration-flinttoml)
+list every option.
 
-- Both editions in one world, seeing each other, each other's block changes and chat.
-- Java: status ping, online and offline login, the configuration phase with vanilla registries and
-  tags, chunk streaming and unloading, movement, other players (tab list, spawning,
-  movement, arm swing), chat, commands with tab completion, block breaking and placing.
-- Bedrock: LAN/server-list ping, RakNet (reliability, ordering, splitting, ACK/NACK,
-  resends), online and offline login, resource-pack handshake, StartGame, item registry, chunk
-  streaming, movement, chat, commands, block breaking (server-authoritative) and placing,
-  other players (player list with skins, spawning, movement, arm swing). A Bedrock player's
-  own skin is shown to other Bedrock players; Java players appear to Bedrock players with a
-  built-in skin, and Bedrock players appear to Java players with the default skin.
-- Block states are translated between editions (37,840 Java states mapped to Bedrock).
-- Real worlds: Flint opens Java worlds saved by vanilla 26.4.1 (Anvil region files, with
-  per-block biomes, light and block entities) and saves changes back in the same format,
-  every 5 minutes and on shutdown. It holds vanilla's `session.lock`, so two servers never
-  write one world. A new world is superflat.
-- Online mode (on by default, like vanilla): Java players are checked with Mojang's session
-  server (real UUIDs and skins) and their connection is encrypted with AES-CFB8. Bedrock
-  players are checked against Xbox Live (the multiplayer token signed by Minecraft's
-  authorization service, or the older Mojang-rooted certificate chain), and their
-  connection is encrypted with AES-256 after a P-384 key exchange, with a checksum on
-  every batch.
-- Lighting: sky light and block light, updated incrementally on every block change,
-  including across chunk borders.
-- Survival (both editions, server-authoritative): the full vanilla item set (1,686 items with
-  their components), the player inventory with offhand, armour and cursor, block drops from
-  vanilla's loot tables (tools, Silk Touch and Fortune), mining speed by tool, enchantment and
-  effects, item entities you can drop and pick up, experience orbs, health, hunger, saturation
-  and exhaustion, natural regeneration and starvation, fall and void damage, melee PvP with
-  attack cooldown, critical hits, knockback and armour, eating, death messages, death drops
-  and respawn. Player data (inventory, health, food, XP, position) is saved in vanilla's
-  `players/data/<uuid>.dat` format, and vanilla 26.4.1 reads Flint's saves.
-- Creative mode: Java creative inventory, and Bedrock's creative inventory with vanilla's
-  1,930 entries in 124 groups (enchanted books, potions, goat horns and so on).
-- Bedrock uses server-authoritative inventory (item stack requests): moves, swaps, drops,
-  creative picks and creative destroy are checked by the server and answered per request.
-- Crafting (both editions): all 1,815 vanilla crafting, cooking, stonecutting and smithing recipes, the 2×2 grid and the crafting table,
-  shift-crafting, the recipe book (unlocks, ghost recipes, filling the grid) and Bedrock's
-  recipe list and auto-craft.
-- Storage (both editions): chests, trapped and copper chests, double chests, barrels, ender
-  chests, shulker boxes, hoppers, dispensers and droppers. Several players can share one
-  screen, lids and sounds play, a block on top keeps a chest shut, locks and loot tables are
-  honoured, contents spill when the block breaks (shulker boxes keep theirs), and everything
-  is saved in vanilla's block entity format. Loot chests get vanilla's item functions:
-  random enchantments (single or by levels), potions, names, stew effects, goat horn
-  instruments and ominous bottle strength. Explorer maps wait for structures; until then,
-  as in vanilla when nothing is found, they are left out.
-- Furnaces, blast furnaces, smokers and brewing stands (both editions): fuel and cooking
-  times come from vanilla's data-driven values (smokers and blast furnaces cook twice as fast
-  and burn fuel twice as fast), progress bars, the lit block, experience and recipe unlocks
-  when the output is taken (or popped when the block breaks), lava buckets leaving their
-  bucket, wet sponges drying, and all 292 brewing recipes. They keep working while their
-  chunk is within view distance of a player, screen open or not, and save in vanilla's format.
-- Hoppers move items like vanilla's: one item every 8 ticks into the block they face and out
-  of the block above (or picked up off their top), with sided rules (a furnace takes input
-  from above, fuel from the sides and gives its output below; a brewing stand takes its
-  reagent from above, bottles and blaze powder from the sides), double chests as one
-  inventory, hopper chains timed tick for tick, loot chests filling when a hopper touches them.
-- Campfires and soul campfires: up to four foods cook on them (shown to both editions) and
-  drop off when done, signal smoke over a hay bale, shovels put them out, flint and steel
-  and fire charges light them (and candles), standing in a lit one burns, and their food
-  spills when broken. Java clients get vanilla's block entity update tags, so chunks no
-  longer carry a chest's or furnace's saved data.
-- Work blocks (both editions): the stonecutter (recipe list, cutting stacks, shift-clicking),
-  the smithing table (netherite upgrades keep enchantments and names, armour trims), the
-  grindstone (strips enchantments but keeps curses, repairs two worn items, pays out
-  experience), the anvil (combining enchantments, books and repairs, renaming, prior-work
-  penalty, vanilla's prices, the "Too Expensive!" cap, anvils wearing to chipped, damaged and
-  broken) and the enchanting table (bookshelves within reach, the three offers, their clues
-  and the per-player seed match vanilla's draws exactly, and Bedrock gets its own offer
-  packet), and the loom (all 43 banner patterns, pattern items, six layers at most). Banners
-  keep their layers when placed and broken, Bedrock players see placed banners' colours and
-  layers, and every screen hands its inputs back when closed.
-- Mob effects (both editions): all 41 vanilla effects with vanilla's merging rules (a
-  stronger effect hides a weaker, longer one until it ends), potions, golden and enchanted
-  golden apples, suspicious stew, milk, honey, chorus fruit teleports, ominous bottles,
-  pufferfish and other food effects, and the totem of undying. Regeneration, poison, wither,
-  hunger, saturation, instant health and damage, absorption hearts, health boost, resistance,
-  fire resistance, strength and weakness, haste, mining fatigue and conduit power, jump boost
-  and slow falling act as in vanilla; effects are saved and come back on join, others see
-  the particles, invisibility and the glowing outline.
-- Attributes: Java clients get vanilla's attribute modifiers from held and worn items, their
-  enchantments (Efficiency, Aqua Affinity, Respiration, Depth Strider, Swift Sneak, Sweeping
-  Edge, Fire and Blast Protection), effects and sprinting, so the armour bar, the attack
-  cooldown indicator and client-side mining speed are right. Bedrock gets movement speed,
-  maximum health and absorption.
-- Beacons (both editions): pyramids of iron, gold, emerald, diamond or netherite blocks up to
-  four levels, the beam blocked by anything opaque, the effect screen with its payment slot
-  and vanilla's rules for which effects each level allows (a second effect, or the same one
-  at level II, from level 4), and the effects reaching every player within range every four
-  seconds. The chosen effects are saved in vanilla's format.
-- Crafters (both editions): placed facing the player, a 3x3 grid that previews the recipe
-  result, slots switched off and on by clicking them, hoppers spreading items one per slot
-  around switched-off slots, all saved in vanilla's format. A redstone pulse crafts: the
-  result goes into the container in front or flies out, with vanilla's sounds.
-- Maps (both editions): using an empty map draws the terrain around you as vanilla does
-  (colours, shading by height, water depth), with player markers on and off the map and
-  banner markers added by using a map on a banner. The cartography table copies, locks and
-  zooms out maps, and so do the crafting recipes (paper around a map, empty maps to copy).
-  Maps are saved in vanilla's format and its map id counter. Bedrock players get the
-  same maps as pixels. Item frames showing maps come with entities, explorer maps with
-  structures.
-- Redstone (both editions), ported from vanilla 26.4.1 with its block update order: block
-  updates and shape updates in vanilla's order, scheduled block ticks with their priorities
-  (saved with each chunk in vanilla's format), redstone wire (including its power update
-  order), torches and torch burnout, repeaters (delay, locking), comparators (compare and
-  subtract, reading containers, cauldrons, composters and the rest), observers, levers,
-  buttons, pressure plates, redstone lamps, note blocks, doors, trapdoors, fence gates,
-  copper bulbs, bells and trapped chests. Pistons and sticky pistons push and pull up to 12
-  blocks, with slime and honey blocks dragging their neighbours and moving blocks saved
-  mid-push; moving blocks push items and mobs, slime launches them and honey drags what
-  stands on it. Dispensers and droppers fire from a random slot as vanilla does, using 26.x's
-  data-driven dispense behaviours: dropping items, passing them into containers, equipping
-  players, hatching spawn eggs, placing shulker boxes and carved pumpkins, filling bottles, charging respawn
-  anchors, waxing copper, shearing beehives. Rails join, curve and slope as vanilla's do
-  (a signal switches a junction), and powered and activator rails pass power up to 8 rails
-  along a line. Tripwire hooks attach across up to 40 strings, trip when a player or item
-  touches the string or it is cut, and shears disarm it. Daylight detectors follow the
-  sun, night and rain. Detector rails wait for minecarts; TNT, target blocks, sculk
-  sensors and the dispense behaviours that shoot projectiles, place vehicles or use
-  fire and bone meal are next.
-- Water and lava (both editions), ported from vanilla 26.4.1's flowing fluids: water
-  spreads 7 blocks and lava 3 (with vanilla's random delay for lava climbing back), each
-  heading for the nearest drop, through and around blocks by their real shapes (slabs,
-  stairs, fences), two water sources making a third, waterlogging stairs, slabs and the
-  rest, lava and water hardening into obsidian, cobblestone, stone or basalt with the
-  fizz, water turning to brittle ice beside blue ice, and bubble columns over soul sand
-  and magma blocks. Water and lava placed by world generation start flowing when their
-  chunk first ticks. Buckets pick up and pour water, lava and powder snow for players
-  (with a server-side line of sight check, as vanilla does) and dispensers, putting out
-  campfires and candles. Mobs swimming, being pushed by currents and burning in lava, and
-  crops, fire spread and random ticks are next.
-- Commands (both editions and the console), parsed with vanilla 26.4.1's own command tree
-  and Brigadier rules, with vanilla's messages and errors: operators and permission levels
-  (`ops.json`), whitelist, bans and IP bans (vanilla's files), `execute` (as, at, positioned,
-  rotated, facing, align, anchored, in, on, if/unless and store), every target selector
-  argument, `/data` with command storage,
-  `/scoreboard`, `/team`, `/trigger`, `/bossbar`, `/gamerule` (all 59 rules, saved in
-  `game_rules.dat`), `/gamemode`, `/teleport`, `/give`, `/clear`, `/kill`, `/effect`,
-  `/experience`, `/tag`, `/setblock`, `/fill`, `/clone`, `/setworldspawn`, `/title`,
-  `/playsound`, `/stopsound`, `/tellraw`, `/msg`, `/say`, `/me`, `/teammsg`, `/random`,
-  `/difficulty`, `/defaultgamemode`, `/seed`, `/kick`, `/list`, `/save-all`, `/save-off`,
-  `/save-on`, `/stop`, `/transfer`, `/help`, `/worldborder` (saved in `world_border.dat`),
-  `/time`, `/weather`, `/damage`, `/enchant`, `/rotate`, `/spreadplayers`, `/spawnpoint`,
-  `/summon`, `/particle`, `/tick`, `/attribute`, `/item` (with 26.x slot sources and item
-  modifiers, also in `execute if items`), `/recipe`, `/loot` and `/forceload` (saved in
-  `chunk_tickets.dat`; forced chunks keep loaded and run their block ticks). Entity commands and selectors (`@e`, `type=`, `nbt=`...) reach mobs too.
-  Java gets vanilla's command tree for the player's level; Bedrock gets a matching command
-  list. RCON speaks vanilla's protocol.
-- Data packs and functions: packs in the world's `datapacks` folder (folders or zip files,
-  with `pack.mcmeta` overlays) are enabled like vanilla (level.dat `DataPacks`, new packs
-  switched on). Their `.mcfunction` files run with `/function`, macros (`$` lines with
-  arguments from NBT, storage, blocks or entities), `return`, `return run`, `execute if
-  function`, function tags with `#minecraft:load` and `#minecraft:tick`, `/schedule` (saved
-  in `scheduled_events.dat`), `/datapack` and `/reload`, within `max_command_sequence_length`.
-  Other data pack contents (recipes, loot tables, advancements, worldgen) still come from
-  the built-in vanilla data. The remaining commands (locate, place,
-  advancement and the rest) are being added.
-- The default game mode is survival, on easy difficulty, with PvP on.
-- Plugins: WebAssembly plugins in Flint's own format ([`plugin-sdk/`](plugin-sdk)). Drop a
-  `.wasm` file into `plugins/` and it works for Java and Bedrock players alike, with nothing
-  installed on their side: plugin commands appear in both editions' command lists, and
-  messages, titles, teleports, items and blocks reach each edition as its own packets.
-  Plugins handle join, quit, chat, commands with tab completion, block breaking and placing,
-  interaction, movement, damage, death and respawn (most of them cancellable), schedule
-  timers and keep files in their own folder. Each runs sandboxed: memory cap, time limit per
-  event, no network, no files outside its folder. A plugin that crashes is disabled and the
-  server carries on. `/plugins` lists them and `/plugins reload` reloads them.
+## Future additions
 
-## Not in scope yet
+These come after vanilla parity, in roughly this order. None of them has been started yet.
 
-- Skins across editions: Java players' own skins are not yet shown to Bedrock players, nor
-  Bedrock skins to Java players (Java only accepts skins signed by Mojang).
-- Being built, in this order: vanilla terrain generation,
-  mobs and projectiles, redstone, fluids and crops, the Nether and the End, then the full command
-  set with ops, bans and game rules. Chunks that do not exist on disk are generated as
-  superflat for now.
-- The Nether and the End are not loaded yet (only the overworld).
-- Bedrock uses RakNet. Bedrock 1.26.50 and later can also use NetherNet (WebRTC); current
-  clients still speak RakNet. The transport is kept separate so NetherNet can be added later.
+- **Multi-core ticking.** Different parts of the world run in parallel on every CPU core,
+  with exactly the same results as vanilla.
+- **Elastic scaling.** One world shared across several machines, built on multi-core
+  ticking. Everyone still sees everyone, and you can add or remove machines as your player
+  count changes. It's optional: Flint runs just as well on one small machine.
+- **Zero-downtime updates.** Update Flint and reload plugins while players stay connected.
+- **Instant backups and rollbacks.** Quick snapshots, and undoing one player's or one area's
+  changes, built in.
+- **Built-in anti-cheat.** Movement and actions are checked against exact vanilla physics,
+  for both editions.
+- **Replays and spectating.** Record games on the server and watch them back, or spectate
+  live.
+- **Tiny footprint.** A small download that runs on a Raspberry Pi or a $5 server, and scales
+  up to more than 1,000 players.
 
-## Running
+## Learn more
 
-Download a build for your platform from the latest CI run (Actions, then Artifacts), or
-build it yourself:
-
-```sh
-cargo build --release
-./target/release/flint            # first run writes flint.toml with defaults
-```
-
-Flint does not ship Mojang's game files. On its first start it downloads Minecraft's official
-26.4.1 server jar from Mojang (61 MB, once, SHA-1 checked) and keeps what it needs from it in
-`cache/vanilla-26.4.1/` (about 6 MB): the structure templates, the vanilla data pack (loot
-tables, recipes, world generation) and the English text. The jar is not kept. To use a jar you
-already have, set `FLINT_SERVER_JAR=/path/to/server.jar`; `FLINT_VANILLA_DIR` moves the cache.
-Tests read the same cache, so the first `cargo test` downloads the jar too.
-
-Players then join the server in one of two ways:
-
-- **Java:** connect to `your-host:25565`.
-- **Bedrock:** add a server with `your-host` and port `19132`. Flint also appears under
-  LAN games.
-
-Type any vanilla command in the console (`op <name>`, `whitelist add <name>`, `list`,
-`stop`, ...). Set `FLINT_LOG=debug` for verbose logs.
-
-### Configuration (`flint.toml`)
-
-```toml
-motd = "A Flint server"
-max_players = 100
-view_distance = 10        # chunks, upper bound for both editions
-gamemode = "survival"     # survival | creative | adventure | spectator
-difficulty = "easy"       # peaceful | easy | normal | hard
-pvp = true
-world = "world"           # world folder in vanilla format; point it at an existing Java world
-online_mode = true        # verify Mojang / Xbox Live accounts and encrypt; false for LAN or a proxy
-compression_level = 4     # 1-9; chunks are precompressed once, so this mainly affects other packets
-worker_threads = 0        # 0 = one per CPU core
-op_permission_level = 4   # level /op gives (1-4)
-white_list = false        # only whitelisted players may join
-enforce_whitelist = false # kick the rest when the whitelist changes
-broadcast_console_to_ops = true
-broadcast_rcon_to_ops = true
-
-[java]
-enabled = true
-bind = "0.0.0.0:25565"
-compression_threshold = 256   # -1 disables compression (good on a LAN)
-
-[bedrock]
-enabled = true
-bind = "0.0.0.0:19132"
-compression_threshold = 256
-
-[rcon]                    # remote console; stays off without a password
-enabled = false
-bind = "0.0.0.0:25575"
-password = ""
-
-[plugins]                 # WebAssembly plugins (*.wasm), see plugin-sdk/README.md
-enabled = true
-folder = "plugins"
-max_memory_mb = 64        # per plugin
-timeout_ms = 1000         # longest one event may run before the plugin is stopped
-```
-
-## How it was checked
-
-- **Byte-exact chunks.** A unit test checks that Flint's Java flat chunk is byte-for-byte
-  identical to the chunk a real vanilla 26.4.1 server sent (`tests/fixtures`).
-- **Decoded by vanilla's own code.** Every packet Flint sent during a Java test session was
-  decoded with the vanilla server's own packet codecs ([`tools/validator`](tools/validator)).
-  All 490 decoded with no bytes left over. The login packet needs the world registries to
-  decode and was compared by hand instead. Vanilla's own login packet is in the same position.
-- **Same chunks as vanilla.** Vanilla and Flint served the same vanilla-generated world and
-  the chunk packets were compared field by field ([`tools/chunk_compare.py`](tools/chunk_compare.py)):
-  0 differences in 4.8 million block states, and none in biomes, heightmaps, block entities,
-  sky light or block light. Vanilla's codecs decoded all 289 of Flint's chunks.
-- **Vanilla can read what Flint writes.** A test edits a vanilla world in Flint, the world
-  is opened and saved by vanilla 26.4.1 (no chunk errors logged), and Flint then finds every
-  edit intact (`cargo test -- --ignored vanilla_roundtrip`).
-- **Online mode.** An encrypting Java bot logged in against a local stand-in for Mojang's
-  session server (100 bots, all chunks decrypted correctly), and the PrismarineJS client
-  completed an encrypted Bedrock login and spawn. Unit tests cover the server hash against
-  known values, AES-CFB8 against OpenSSL, the Bedrock key exchange, and token signatures
-  (valid, wrong audience, unknown key, forged client data). The real Mojang and Xbox Live
-  services could not be reached from the test machine, so a login with real accounts is
-  still to be confirmed.
-- **Independent Bedrock client.** The PrismarineJS `bedrock-protocol` client for 1.26.70
-  logged in, spawned, decoded all 317 chunks and the StartGame packet, and exchanged chat
-  with a Java player. Two of these clients saw each other (player list with their 256×256
-  skins, spawn, leave), and saw 100 walking Java bots, decoding all 37,722 movement packets
-  each; a Java bot saw the Bedrock player spawn.
-- **Survival, Java.** [`tools/survival_bot.py`](tools/survival_bot.py) runs two Java
-  players through mining, pickup, placing, dropping, fall damage, PvP, void death and
-  respawn (11 checks), and records every packet. Vanilla's codecs, loaded with the full
-  data-pack registries, decoded all 421 recorded packets with nothing left over. Vanilla's own
-  item codecs read a Flint player save (enchanted, damaged and stacked items, armour and
-  shield) with no errors, and Flint keeps every unknown key of vanilla player files.
-- **Survival, Bedrock.** The scripted clients in [`tools/bedrock_tests`](tools/bedrock_tests)
-  pass 23 survival checks (mining, drops, pickup, placing, item stack requests, refused
-  creative picks, PvP, void death with the death screen, respawn) and the creative-inventory
-  test. A Bedrock client watching the Java bots saw their items, pickups, block breaks, held
-  items, hurt and death with no decode errors.
-- **Crafting, storage, furnaces, brewing, hoppers and campfires.** [`tools/craft_bot.py`](tools/craft_bot.py)
-  (17 checks), [`tools/storage_bot.py`](tools/storage_bot.py) (32 checks, including two
-  players sharing a chest and contents surviving a restart) and
-  [`tools/furnace_bot.py`](tools/furnace_bot.py) (29 checks, plus 3 after a restart: a blast
-  furnace still burning with its items), [`tools/hopper_bot.py`](tools/hopper_bot.py) (21
-  checks, plus 2 after a restart) and [`tools/campfire_bot.py`](tools/campfire_bot.py) (15,
-  plus 2 on a survival server: standing in a lit campfire hurts) drive Java players;
-  `bcraft.js` (13), `bstore.js` (22), `bfurnace.js` (23), `bhopper.js` (4) and
-  `bcampfire.js` (6) drive Bedrock ones. Vanilla's codecs decoded every
-  recorded packet, and vanilla's codecs read the chests, furnaces, brewing stands and hoppers
-  Flint saved.
-- **Work blocks.** [`tools/work_bot.py`](tools/work_bot.py) (46 checks: stonecutter,
-  smithing table, grindstone, anvil, an enchanting table ringed by fifteen bookshelves, the
-  loom and placed banners) drives a Java player and `bwork.js` (40 checks) a Bedrock one;
-  vanilla's codecs decoded all 462 packets of the Java run and read the saved banner. [`tools/validator/EnchCheck.java`](tools/validator/EnchCheck.java)
-  prints vanilla's own enchanting offers for 120 item, seed and bookshelf combinations, and
-  Flint's (`cargo test --release enchant_dump -- --ignored --nocapture`) are identical.
-- **Mob effects.** [`tools/effect_bot.py`](tools/effect_bot.py) (29 checks: potions, a golden
-  apple, armour and Efficiency attributes, another player seeing the particles and
-  invisibility, milk, an ominous bottle; then, with the save switched to survival, the effect
-  coming back, poison, Harming II and a totem of undying) and `bfx.js` (11 checks, with a
-  second Bedrock player watching). Vanilla's codecs decoded all 571 recorded Java packets and
-  read the saved effects.
-- **Beacons.** [`tools/beacon_bot.py`](tools/beacon_bot.py) (36 checks: a level-1 and a
-  level-4 pyramid, payments by shift-click and by hand, refused choices, effects reaching a
-  second player, the choice surviving a restart, a block over the beam, breaking) and
-  `bbeacon.js` (9 checks through Bedrock's beacon_payment request). Vanilla's codecs decoded
-  all 1,539 recorded Java packets and read the saved beacon.
-- **Crafters.** [`tools/crafter_bot.py`](tools/crafter_bot.py) (32 checks: placement facing,
-  the preview, switching slots, refused items, shift-clicks, a hopper feeding the grid, the
-  grid and switches surviving a restart, breaking) and `bcrafter.js` (9 checks through
-  Bedrock's toggle_crafter_slot_request). Vanilla's codecs decoded all 427 recorded Java
-  packets and read the saved crafters.
-- **Maps.** [`tools/map_bot.py`](tools/map_bot.py) (33 checks: making a map, terrain and
-  player marker, a banner marker, the cartography table's copy, lock and zoom and its refusals,
-  paper around a map and copying in a crafting table, everything surviving a restart) and
-  `bmap.js` (14 checks: map pixels, map_info_request, the cartography table through
-  Bedrock's optional craft). Vanilla's codecs decoded all 454 recorded Java packets and
-  read the saved maps and id counter (`Validate --maps`).
-- **Redstone.** The block update engine was compared with a vanilla 26.4.1 server tick by
-  tick: [`tools/parity/`](tools/parity) builds the same contraptions in both (wire lines,
-  repeaters, comparators, observers, torch burnout, clocks, powered blocks) and records every
-  block state, scheduled block and fluid tick and container's items each game tick; all 21
-  scenarios (including pistons, slime blocks, quasi-connectivity, a dropper chain, a
-  crafter, rails, tripwire, water flow, lava channels and falls, waterlogging and bubble
-  columns) matched exactly. Unit tests cover each component, and
-  [`tools/redstone_bot.py`](tools/redstone_bot.py) (50 checks: wire connecting, a lever
-  lighting a lamp through a repeater, the lamp's turn-off delay, the repeater's delay, a note
-  block, breaking the wire, a piston, a dispenser firing, tripwire hooks attaching and the
-  player tripping the string, rails, a spawn egg hatching, pouring and picking up water)
-  and `bredstone.js` (29 checks, with Bedrock's own sounds, note particles, piston arm,
-  dispenser smoke, tripwire and buckets) drive it from real clients' packets.
-- **Plugins.** Unit tests run the example plugins with a stand-in game: events,
-  commands, command clashes, timers, saved files, and a plugin that misbehaves on purpose
-  ([`misbehave`](plugin-sdk/examples/misbehave/src/lib.rs): an endless loop, a 1 GiB
-  allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
-  network connection). Each one is stopped or refused, and the other plugins keep working.
-  Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](tools/plugin_bot.py) (31 checks) and `bplugin.js` (18 checks)
-  play the [`showcase`](plugin-sdk/examples/showcase/src/lib.rs) plugin from a Java and a
-  Bedrock client: welcome message and title, commands in each edition's command list and
-  hidden below their operator level, tab completion, replies, the chat filter, kits,
-  timers, protected gold blocks, no TNT, no fall damage, death events, saved data and
-  `/plugins reload`.
-- **Not yet checked: real game clients.** Testing with the official Java and Bedrock games
-  is the next step.
-
-## Repository layout
-
-```
-src/
-  main.rs, config.rs, logger.rs, rcon.rs
-  command/           vanilla command tree, Brigadier parser, argument types, selectors, SNBT
-  text.rs            text components and vanilla's English translations
-  nbt.rs             NBT reader/writer (files and network)
-  game.rs            game actor: players, chat, block edits, movement batching
-  world/             chunks (packed palettes), region files, light engine, encoders
-  net/               byte buffers, deflate splicing, thread-local compression
-  java/              TCP framing, login/config/play state machine
-  bedrock/           RakNet, batches, login/StartGame/play
-  data/              generated ids and mappings (from tools/gen_assets.py)
-  plugin/            WebAssembly plugin runtime (wasmtime): loading, sandbox, server calls
-plugin-sdk/          plugin format (wit/flint.wit), Rust SDK and example plugins
-assets/              generated binary data embedded in the executable
-tools/
-  bench/             flint-bench: Java bot swarm used for the numbers above
-  validator/         decodes captured packets with vanilla's own codecs
-  gen_assets.py      regenerates assets/ and src/data/generated.rs
-  java_capture.py    minimal Java client that records a server's packets
-  chunk_compare.py   compares two servers' chunk packets for the same world
-  extractor/         dumps per-state block properties (light, shapes) from the vanilla jar
-  gen_items.py       regenerates the item, loot and Bedrock item tables
-  survival_bot.py    two scripted Java players for the survival checks
-  *_bot.py, javabot.py  scripted Java players for the container, work block and command checks
-  gen_commands.py    regenerates the command tree and translations from the vanilla jar
-  parity/            runs the same redstone scenarios on vanilla and Flint and compares them
-  bedrock_tests/     scripted Bedrock clients (bedrock-protocol) for the same checks
-bench/run_bench.py   benchmark harness (Linux; reads /proc)
-```
-
-### Regenerating data
-
-`tools/gen_assets.py` reads the following inputs. Their paths can be changed with
-environment variables:
-
-- `VANILLA_REPORTS`: vanilla data-generator reports.
-- `JAVA_CAPTURE`: the configuration packets of a vanilla server, recorded with
-  `tools/java_capture.py`.
-- `MINECRAFT_DATA`: a PrismarineJS/minecraft-data checkout, for the Java-to-Bedrock block map.
-- `DRAGONFLY`: a df-mc/dragonfly checkout, for the Bedrock item table.
-
-`tools/gen_items.py` regenerates the item data (`src/data/items_gen.rs`, item tags and
-`assets/bedrock_creative.bin`) from:
-
-- `VANILLA_REPORTS` and `VANILLA_DATA`: the reports and the `data/` folder of the vanilla
-  server jar.
-- `VANILLA_LANG`: the `en_us.json` language file from the vanilla client assets, for item
-  names (the anvil compares a new name against the item's own).
-- `GEYSER_MAPPINGS`: a GeyserMC/mappings checkout, for Java-to-Bedrock item ids.
-- `DRAGONFLY`: a df-mc/dragonfly checkout, for the layout of Bedrock's creative inventory.
-
-## Credits
-
-- Protocol references: [gophertunnel](https://github.com/Sandertv/gophertunnel) (MIT) for
-  Bedrock, and decompiled vanilla 26.4.1 classes for Java. Pumpkin was read as
-  documentation only; no code was copied.
-- Data: [PrismarineJS/minecraft-data](https://github.com/PrismarineJS/minecraft-data)
-  (MIT) for block mappings, [GeyserMC/mappings](https://github.com/GeyserMC/mappings) (MIT)
-  for Java-to-Bedrock item ids, and [dragonfly](https://github.com/df-mc/dragonfly) (MIT) for
-  the Bedrock item table and creative inventory layout. Dragonfly was also the reference for
-  Bedrock's server-side inventory and death flow. Registry, tag and block data comes from Mojang's own data
-  generator.
-- License texts of the third-party data are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-- Minecraft is a trademark of Mojang Studios. Flint is not affiliated with Mojang or
-  Microsoft.
+- [Technical details](docs/technical.md): performance, how Flint works, how it's tested, all
+  settings and the repository layout.
+- [Plugin SDK](plugin-sdk): write your own plugins.
 
 ## License
 
-Flint is dual-licensed under either of
+Flint is free and open source, under your choice of the [MIT](LICENSE-MIT) or
+[Apache 2.0](LICENSE-APACHE) license. Flint doesn't include Mojang's game files: it reads
+what it needs from Mojang's official server download on first start, and data from
+Minecraft stays under Mojang's terms. Contributions are licensed the same way unless you say
+otherwise.
 
-- the Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE)), or
-- the MIT license ([LICENSE-MIT](LICENSE-MIT)),
-
-at your option. This covers Flint's own code. Data derived from Minecraft stays subject to
-Mojang's terms; Mojang's own files are read from the server jar at first start and never
-redistributed.
-
-Unless you explicitly state otherwise, any contribution intentionally submitted for
-inclusion in Flint by you, as defined in the Apache-2.0 license, shall be dual-licensed as
-above, without any additional terms or conditions.
+Minecraft is a trademark of Mojang Studios. Flint is not affiliated with Mojang or
+Microsoft.

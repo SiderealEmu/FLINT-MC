@@ -7,7 +7,8 @@ use super::animal::{
     variant_names,
 };
 use super::tame::{self, is_angry};
-use super::{Behavior, Interact, Kind};
+use super::{Behavior, Interact, Kind, own_sound};
+use crate::game::mob::goals::nav_of;
 use crate::game::ItemStack;
 use crate::game::mob::blocks::PathType;
 use crate::game::mob::goals::animal::Breed;
@@ -138,6 +139,12 @@ fn crackiness(damage: u16, max: u16) -> u8 {
 }
 
 impl Behavior for Wolf {
+    fn step_sound(&self, m: &mut Mob, cx: &mut Cx, _pos: [i32; 3], state: u16) {
+        let s = sounds(m).step;
+        if !s.is_empty() {
+            cx.push(super::steps::step(m, s, 0.15, 1.0, state));
+        }
+    }
     fn create(&self, m: &mut Mob) {
         if let Some(v) = variant_id(VARIANTS, "pale") {
             m.data.set_int(meta::WOLF_VARIANT, v);
@@ -232,14 +239,14 @@ impl Behavior for Wolf {
         let after = before as u32 + dmg.ceil() as u32;
         if after >= max as u32 {
             m.set_item(slot::BODY, ItemStack::EMPTY);
-            cx.push(Action::Sound { java: "item.wolf_armor.break", bedrock: "armor.break_wolf", pos: m.pos, volume: 1.0, pitch: 1.0, source: 5, mob: Some((m.ty, m.is_baby())) });
+            cx.push(own_sound(m, "item.wolf_armor.break", "armor.break_wolf", 1.0, 1.0));
             return true;
         }
         armor.set_damage(after as u16);
         let cracked = crackiness(before, max) != crackiness(after as u16, max);
         m.set_item(slot::BODY, armor);
         if cracked {
-            cx.push(Action::Sound { java: "item.wolf_armor.crack", bedrock: "armor.crack_wolf", pos: m.pos, volume: 1.0, pitch: 1.0, source: 5, mob: Some((m.ty, m.is_baby())) });
+            cx.push(own_sound(m, "item.wolf_armor.crack", "armor.crack_wolf", 1.0, 1.0));
             let at = [m.pos[0], m.pos[1] + 1.0, m.pos[2]];
             // ItemParticleOption(armadillo_scute), 20 of them.
             cx.push(Action::Particle { name: "item", pos: at });
@@ -316,7 +323,7 @@ impl Behavior for Wolf {
                     let unit = (a.max_damage() as f32 * 0.125) as u16;
                     a.set_damage(a.damage().saturating_sub(unit));
                     m.set_item(slot::BODY, a);
-                    cx.push(Action::Sound { java: "item.wolf_armor.repair", bedrock: "armor.repair_wolf", pos: m.pos, volume: 1.0, pitch: 1.0, source: 5, mob: Some((m.ty, m.is_baby())) });
+                    cx.push(own_sound(m, "item.wolf_armor.repair", "armor.repair_wolf", 1.0, 1.0));
                     return Interact::Consume(use_item(item, player));
                 }
             }
@@ -324,7 +331,7 @@ impl Behavior for Wolf {
             if matches!(r, Interact::Pass) && owned {
                 m.sitting = !m.sitting;
                 m.jumping = false;
-                m.ai.nav.stop();
+                nav_of(m).stop();
                 m.target = None;
                 return Interact::Success;
             }
@@ -334,7 +341,7 @@ impl Behavior for Wolf {
             let left = use_item(item, player);
             if m.rng.int(3) == 0 {
                 tame::tame(m, player.uuid);
-                m.ai.nav.stop();
+                nav_of(m).stop();
                 m.target = None;
                 m.sitting = true;
                 tame::taming_event(m, cx, true);
@@ -347,7 +354,7 @@ impl Behavior for Wolf {
     }
     fn ai_step(&self, m: &mut Mob, cx: &mut Cx) {
         let (wet, shaking, _) = wet_state(m);
-        if wet && !shaking && m.ai.nav.done() && m.on_ground {
+        if wet && !shaking && nav_of(m).done() && m.on_ground {
             set_wet_state(m, wet, true, 0.0);
             cx.push(Action::EntityEvent { id: m.id, event: 8 });
         }
@@ -373,7 +380,7 @@ impl Behavior for Wolf {
         } else if shaking {
             if anim == 0.0 {
                 let pitch = (m.rng.float() - m.rng.float()) * 0.2 + 1.0;
-                cx.push(Action::Sound { java: "entity.wolf.shake", bedrock: "shake", pos: m.pos, volume: 0.4, pitch, source: 5, mob: Some((m.ty, m.is_baby())) });
+                cx.push(own_sound(m, "entity.wolf.shake", "shake", 0.4, pitch));
             }
             let old = anim;
             anim += 0.05;

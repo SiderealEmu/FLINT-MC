@@ -128,6 +128,9 @@ pub struct Engine {
     pub pistons: super::pistons::Pistons,
     /// Vanilla `Level.randValue`: the random tick position generator.
     pub rand_value: i32,
+    /// An entity that is out of its list while it moves (a flying projectile): its box, and
+    /// whether it is an arrow. Pressure plates, tripwires and buttons count it too.
+    pub mover: Option<(physics::Aabb, bool)>,
 }
 
 impl Sim {
@@ -212,13 +215,18 @@ impl Sim {
 
     /// Vanilla `destroyBlock`: break particles, drops (no tool), then the fluid or air left.
     pub(super) fn destroy_block_world(&mut self, p: P, drop: bool, limit: i32) -> bool {
+        self.destroy_block_by(p, drop, limit, None)
+    }
+
+    /// `destroyBlock` with the entity that broke the block (the loot's "this").
+    pub(super) fn destroy_block_by(&mut self, p: P, drop: bool, limit: i32, by: Option<&crate::game::loot::This>) -> bool {
         let state = self.bs(p);
         if registry().info(state).has(flag::AIR) {
             return false;
         }
         self.broadcast(Event::BlockBroken { by: 0, x: p[0], y: p[1], z: p[2], state });
         if drop {
-            self.drop_block_resources(state, p);
+            self.drop_block_resources_by(state, p, by);
         }
         let rest = super::super::fluid::legacy_block(state);
         self.set_block_limit(p, rest, fl::ALL, limit)
@@ -226,8 +234,12 @@ impl Sim {
 
     /// Vanilla `Block.dropResources` without a tool: the loot table, plus a container's items.
     pub(super) fn drop_block_resources(&mut self, state: u16, p: P) {
+        self.drop_block_resources_by(state, p, None);
+    }
+
+    fn drop_block_resources_by(&mut self, state: u16, p: P, by: Option<&crate::game::loot::This>) {
         let be = if registry().info(state).has(flag::BLOCK_ENTITY) { self.world.block_entity(p[0], p[1], p[2]) } else { None };
-        for d in super::super::loot::block_drops_with(state, None, be.as_ref()) {
+        for d in super::super::loot::block_drops_by(state, None, be.as_ref(), by) {
             self.pop_resource(p[0], p[1], p[2], d);
         }
     }
@@ -506,7 +518,10 @@ impl Sim {
     fn exec_neighbor_changed(&mut self, state: u16, p: P, block: u16, moved: bool) {
         match kind::of(state) {
             Kind::Air => {}
-            Kind::Other => self.test_block_neighbor_changed(state, p),
+            Kind::Other => {
+                self.flora_neighbor_changed(state, p);
+                self.test_block_neighbor_changed(state, p);
+            }
             Kind::Liquid => self.liquid_neighbor_changed(state, p),
             k => self.redstone_neighbor_changed(k, state, p, block, moved),
         }
@@ -598,6 +613,8 @@ impl Sim {
         match kind::of(state) {
             Kind::Piston => self.piston_trigger_event(state, p, a, b),
             Kind::NoteBlock => self.note_trigger_event(state, p, a, b),
+            // `BellBlockEntity.triggerEvent`: the swing clients show.
+            Kind::Bell => a == 1,
             _ if registry().block_of(state).name == "end_gateway" => self.gateway_trigger_event(p, a),
             _ => false,
         }

@@ -62,6 +62,12 @@ pub(super) fn handles(state: u16) -> bool {
     )
 }
 
+/// A big dripleaf's head (the leaf).
+pub(super) fn is_big_dripleaf(state: u16) -> bool {
+    static LEAF: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
+    kind::block(state) == *LEAF.get_or_init(|| kind::block(def("big_dripleaf")))
+}
+
 /// The overworld's `gameplay/eyeblossom_open` (timeline/day.json: open from 12600 to 23401).
 fn eyeblossoms_open(day_time: i64) -> bool {
     (12600..23401).contains(&day_time.rem_euclid(24000))
@@ -371,9 +377,76 @@ impl Sim {
                     self.destroy_block_world(p, true, UPDATE_LIMIT);
                 }
             }
+            "BigDripleafBlock" => self.dripleaf_tilt_tick(state, p),
             _ => return false,
         }
         true
+    }
+
+    // ---------- big dripleaf tilting ----------
+
+    /// `BigDripleafBlock.setTiltAndScheduleTick`: tilt, maybe with a sound, and come back to
+    /// it later (10 ticks unstable, 10 partial, 100 full).
+    pub(super) fn dripleaf_tilt(&mut self, state: u16, p: P, tilt: &str, sound: bool) {
+        self.set_block_flags(p, kind::set_str(state, "tilt", tilt), fl::CLIENTS);
+        if sound {
+            self.dripleaf_tilt_sound(p, true);
+        }
+        let delay = match tilt {
+            "unstable" | "partial" => 10,
+            "full" => 100,
+            _ => return,
+        };
+        self.schedule_block(p, kind::block(state), delay, 0);
+    }
+
+    fn dripleaf_tilt_sound(&self, p: P, down: bool) {
+        let pitch = 0.8 + fastrand::f32() * 0.4;
+        let (java, bedrock) = if down { ("block.big_dripleaf.tilt_down", "tilt_down.big_dripleaf") } else { ("block.big_dripleaf.tilt_up", "tilt_up.big_dripleaf") };
+        let at = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
+        self.broadcast_near(at, 16.0, Event::Sound { java, bedrock, pos: at, volume: 1.0, pitch });
+    }
+
+    /// `BigDripleafBlock.resetTilt`.
+    fn dripleaf_reset_tilt(&mut self, state: u16, p: P) {
+        self.set_block_flags(p, kind::set_str(state, "tilt", "none"), fl::CLIENTS);
+        if kind::value(state, "tilt") != Some("none") {
+            self.dripleaf_tilt_sound(p, false);
+        }
+    }
+
+    /// `BigDripleafBlock.tick`: unstable, partial, full, then back up (at once when powered).
+    fn dripleaf_tilt_tick(&mut self, state: u16, p: P) {
+        if self.has_neighbor_signal(p) {
+            self.dripleaf_reset_tilt(state, p);
+            return;
+        }
+        match kind::value(state, "tilt") {
+            Some("unstable") => self.dripleaf_tilt(state, p, "partial", true),
+            Some("partial") => self.dripleaf_tilt(state, p, "full", true),
+            Some("full") => self.dripleaf_reset_tilt(state, p),
+            _ => {}
+        }
+    }
+
+    /// `BigDripleafBlock.neighborChanged`: power puts the leaf back up.
+    pub(super) fn flora_neighbor_changed(&mut self, state: u16, p: P) {
+        if is_big_dripleaf(state) && self.has_neighbor_signal(p) {
+            self.dripleaf_reset_tilt(state, p);
+        }
+    }
+
+    /// `BigDripleafBlock.entityInside`: an entity standing on the leaf starts tipping it.
+    pub(super) fn dripleaf_stood_on(&mut self, p: P, entity_y: f64, on_ground: bool) {
+        let state = self.bs(p);
+        if is_big_dripleaf(state)
+            && kind::value(state, "tilt") == Some("none")
+            && on_ground
+            && entity_y > p[1] as f64 + 0.6875_f32 as f64
+            && !self.has_neighbor_signal(p)
+        {
+            self.dripleaf_tilt(state, p, "unstable", false);
+        }
     }
 
     fn big_dripleaf_survives(&self, p: P) -> bool {

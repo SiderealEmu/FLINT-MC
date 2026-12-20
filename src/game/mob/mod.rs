@@ -10,6 +10,9 @@
 pub mod attrs;
 pub mod blocks;
 pub mod combat;
+pub mod convert;
+pub mod difficulty;
+pub mod ride;
 pub mod data;
 pub mod fluid;
 pub mod goal;
@@ -21,10 +24,13 @@ pub mod nav;
 pub mod path;
 pub mod projectile;
 pub mod cloud;
+pub mod crystal;
+pub mod dragon;
 pub mod save;
 pub mod scene;
 pub mod spawn;
 pub mod store;
+pub mod teleport;
 pub mod tick;
 pub mod track;
 pub mod types;
@@ -141,6 +147,15 @@ impl Damage {
     }
 }
 
+/// What a melee hit does once it lands (vanilla runs these only when the hurt succeeds).
+#[derive(Clone, Debug, Default)]
+pub struct OnHit {
+    /// Set the target on fire for this many ticks (fire aspect, burning zombies).
+    pub ignite: i32,
+    /// Give the target an effect (husks: hunger).
+    pub effect: Option<Effect>,
+}
+
 /// Something a mob does to the world or to other entities, applied after the mob ticks.
 #[derive(Debug)]
 pub enum Action {
@@ -152,6 +167,7 @@ pub enum Action {
         damage: Damage,
         knockback: Option<(f64, f64, f64)>,
         event_only: bool,
+        on_hit: OnHit,
     },
     /// Set an effect on another entity.
     AddEffect {
@@ -221,6 +237,8 @@ pub enum Action {
         pitch: f32,
         source: u8,
         mob: Option<(u16, bool)>,
+        /// The block state a step sound is for (Bedrock plays it by block), 0 otherwise.
+        block: u16,
     },
     /// A level event (sounds and particles clients work out).
     LevelEvent {
@@ -238,10 +256,11 @@ pub enum Action {
     },
     /// Remove an entity (it was picked up, merged...).
     Remove(i32),
-    /// Turn into another type (zombie villager cures, pig into zombified piglin...).
-    Convert {
-        id: i32,
-        to: u16,
+    /// A mob turned into another type (convert.rs): add the new one, on the old one's team.
+    Converted {
+        from: i32,
+        team: Option<Arc<str>>,
+        mob: Spawned,
     },
     /// Pick up an item entity.
     Pickup {
@@ -257,6 +276,11 @@ pub enum Action {
         id: i32,
         pos: [i32; 3],
         end: bool,
+    },
+    /// A parrot touching its owner asks to land on a shoulder.
+    SitOnShoulder {
+        parrot: i32,
+        player: i32,
     },
     /// A mob touches a block that reacts (pressure plates, tripwires, redstone ore...).
     Touch {
@@ -298,6 +322,26 @@ pub enum Action {
         target: i32,
         ticks: i32,
     },
+    /// `Entity.push`: add to another entity's motion (dragon wings).
+    Push {
+        target: i32,
+        vel: [f64; 3],
+    },
+    /// `Level.removeBlock`: the block becomes its fluid (or air), with updates (dragons
+    /// flying through blocks).
+    RemoveBlock {
+        pos: [i32; 3],
+    },
+    /// `Level.explode` with `ExplosionInteraction.BLOCK` (blocks break whatever mob
+    /// griefing says): `source` blew up, `by` is to blame (end crystals).
+    ExplodeBlocks {
+        pos: [f64; 3],
+        power: f32,
+        source: Option<i32>,
+        by: Option<i32>,
+    },
+    /// Something for the End's dragon fight (`sim::dragon_fight`).
+    Fight(dragon::FightEvent),
 }
 
 /// A mob made during a tick, waiting to join the world.
@@ -349,6 +393,10 @@ pub struct Cx<'a> {
     pub mob_drops: bool,
     pub universal_anger: bool,
     pub forgive_dead_players: bool,
+    /// `ServerLevel.isSpawningMonsters`: the spawn_mobs and spawn_monsters rules.
+    pub spawn_monsters: bool,
+    /// The End's dragon fight, when the mob is in the End.
+    pub fight: Option<dragon::FightInfo>,
     pub out: &'a mut Vec<Action>,
 }
 
@@ -358,7 +406,7 @@ impl Cx<'_> {
         self.out.push(a);
     }
     pub fn sound(&mut self, java: &'static str, bedrock: &'static str, pos: [f64; 3], volume: f32, pitch: f32) {
-        self.out.push(Action::Sound { java, bedrock, pos, volume, pitch, source: 5, mob: None });
+        self.out.push(Action::Sound { java, bedrock, pos, volume, pitch, source: 5, mob: None, block: 0 });
     }
     /// Vanilla `isBrightOutside`: the dimension has a sky and it is not darkened much.
     pub fn is_day(&self) -> bool {
@@ -534,6 +582,14 @@ pub struct Mob {
     pub water: FluidContact,
     pub lava: FluidContact,
     pub in_powder_snow: bool,
+    /// `moveDist`, `flyDist`, `nextStep`: distance walked and flown, for step sounds and
+    /// wing flaps.
+    pub move_dist: f32,
+    pub fly_dist: f32,
+    pub next_step: f32,
+    /// `crystalSoundIntensity`, `lastCrystalSoundPlayTick`: the amethyst chime of walking mobs.
+    pub crystal_intensity: f32,
+    pub last_crystal_tick: i32,
     pub was_in_powder_snow: bool,
     pub swimming: bool,
     pub sprinting: bool,
@@ -608,6 +664,14 @@ pub struct Mob {
     pub vehicle: Option<i32>,
     /// The controller is a mob (a jockey's rider steers), so goals leave moving to it.
     pub controlled_by_mob: bool,
+    /// `boardingCooldown`: ticks before it may get on something again after getting off.
+    pub boarding_cooldown: i32,
+    /// The vehicle this mob steers, lent to it while it ticks (vanilla `getControlledVehicle`:
+    /// its goals then use the vehicle's navigation and move control). None otherwise.
+    pub controlled: Option<Box<Mob>>,
+    /// A mount picked in `finalizeSpawn` (a baby zombie's chicken), ridden once the mob joins
+    /// the world.
+    pub jockey: Option<Jockey>,
     pub in_boat: bool,
     pub ambient_sound_time: i32,
     pub xp_reward: i32,
@@ -645,6 +709,14 @@ pub struct Mob {
     pub ai: goal::Ai,
     pub kind: kinds::Kind,
     pub b: &'static dyn kinds::Behavior,
+}
+
+/// The mount a new mob takes when it joins the world (see `Mob::jockey`).
+pub enum Jockey {
+    /// A mob already in the world.
+    Ride(i32),
+    /// A new mob, added just before its rider.
+    RideNew(Box<Mob>),
 }
 
 /// Why a mob appeared (vanilla `EntitySpawnReason`).
@@ -706,6 +778,11 @@ impl Mob {
             water: FluidContact::default(),
             lava: FluidContact::default(),
             in_powder_snow: false,
+            move_dist: 0.0,
+            fly_dist: 0.0,
+            next_step: 1.0,
+            crystal_intensity: 0.0,
+            last_crystal_tick: 0,
             was_in_powder_snow: false,
             swimming: false,
             sprinting: false,
@@ -766,6 +843,9 @@ impl Mob {
             controller: None,
             vehicle: None,
             controlled_by_mob: false,
+            boarding_cooldown: 0,
+            controlled: None,
+            jockey: None,
             in_boat: false,
             ambient_sound_time: 0,
             xp_reward: 0,
@@ -917,9 +997,24 @@ impl Mob {
             self.data.set_flag(meta::TAMABLE_ANIMAL_FLAGS, 1, on);
         }
     }
-    /// Ridden by something that steers it (players on saddled mounts).
+    /// Ridden by something that steers it (a jockey's rider, players on saddled mounts).
     pub fn has_controlling_passenger(&self) -> bool {
         self.controller.is_some()
+    }
+    /// `Mob.getAttackBoundingBox`: a rider reaches from its own box stretched over its
+    /// vehicle's (down to the vehicle's feet).
+    pub fn attack_box(&self) -> crate::game::physics::Aabb {
+        let own = self.bb();
+        match self.controlled.as_deref() {
+            Some(v) => {
+                let vb = v.bb();
+                crate::game::physics::Aabb {
+                    min: [own.min[0].min(vb.min[0]), vb.min[1], own.min[2].min(vb.min[2])],
+                    max: [own.max[0].max(vb.max[0]), own.max[1], own.max[2].max(vb.max[2])],
+                }
+            }
+            None => own,
+        }
     }
     pub fn holding(&self, item: u16) -> bool {
         self.equipment[slot::MAINHAND].id == item || self.equipment[slot::OFFHAND].id == item
@@ -939,6 +1034,15 @@ impl Mob {
     }
     pub fn set_pose(&mut self, pose: i32) {
         self.data.set_int(meta::ENTITY_POSE, pose);
+    }
+    /// `LivingEntity.setSprinting`: the shared flag and the +30% speed modifier.
+    pub fn set_sprinting(&mut self, on: bool) {
+        self.sprinting = on;
+        self.set_shared_flag(data::flag::SPRINTING, on);
+        self.attrs.remove_modifier(attr::MOVEMENT_SPEED, "minecraft:sprinting");
+        if on {
+            self.attrs.set_transient(attr::MOVEMENT_SPEED, "minecraft:sprinting", 0.3f32 as f64, 2);
+        }
     }
     pub fn pose(&self) -> i32 {
         self.data.int(meta::ENTITY_POSE)

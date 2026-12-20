@@ -5,7 +5,7 @@ use super::super::goal::{Goal, adjusted, flag};
 use super::super::kinds::tame;
 use super::super::scene::Ent;
 use super::super::{Cx, Mob};
-use super::{Targeting, nav};
+use super::{Targeting, nav, nav_of};
 use crate::goal_any;
 
 /// `SitWhenOrderedToGoal`: sit while told to (and keep a tamed animal sitting if its
@@ -36,7 +36,7 @@ impl Goal for SitWhenOrderedTo {
         m.sitting
     }
     fn start(&mut self, m: &mut Mob, _cx: &mut Cx) {
-        m.ai.nav.stop();
+        nav_of(m).stop();
         m.set_in_sitting_pose(true);
     }
     fn stop(&mut self, m: &mut Mob, _cx: &mut Cx) {
@@ -77,7 +77,7 @@ impl Goal for FollowOwner {
         true
     }
     fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
-        if m.ai.nav.done() || tame::unable_to_move_to_owner(m, cx) {
+        if nav_of(m).done() || tame::unable_to_move_to_owner(m, cx) {
             return false;
         }
         let Some(o) = self.owner.and_then(|id| cx.scene.get(id)) else { return false };
@@ -90,7 +90,7 @@ impl Goal for FollowOwner {
     }
     fn stop(&mut self, m: &mut Mob, _cx: &mut Cx) {
         self.owner = None;
-        m.ai.nav.stop();
+        nav_of(m).stop();
         m.ai.set_malus(PathType::Water, self.old_water);
     }
     fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {

@@ -180,7 +180,8 @@ pub fn load(c: &Compound, id: i32) -> Option<Mob> {
     if !types::get(ty).has(MobType::SAVE) {
         return None;
     }
-    let pos = read_doubles(c, "Pos")?;
+    // Vanilla reads a missing position as the origin (/summon passengers have none).
+    let pos = read_doubles(c, "Pos").unwrap_or([0.0; 3]);
     let mut m = Mob::new(ty, id, pos, SpawnReason::Load);
     m.old_pos = pos;
     if let Some(v) = read_doubles(c, "Motion") {

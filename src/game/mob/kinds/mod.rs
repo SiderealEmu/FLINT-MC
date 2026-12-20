@@ -6,7 +6,7 @@ use super::fluid::Fluid;
 use super::nav::NavKind;
 use super::scene::Ent;
 use super::types_gen::{SOUNDS, base};
-use super::{Cx, Damage, Mob, slot};
+use super::{Action, Cx, Damage, Mob, slot};
 use crate::game::DamageKind;
 use crate::game::ItemStack;
 use crate::game::effect::Effect;
@@ -14,8 +14,13 @@ use crate::game::loot::This;
 use crate::nbt::Compound;
 
 pub mod animal;
+pub mod cat;
+pub mod ocelot;
+pub mod parrot;
+pub mod steps;
 pub mod tame;
 pub mod wolf;
+pub mod zombie;
 
 /// What a player's right click on a mob did (vanilla `InteractionResult`).
 #[derive(Clone, Debug, PartialEq)]
@@ -42,16 +47,35 @@ pub enum Kind {
         egg_time: i32,
         jockey: bool,
     },
+    Parrot {
+        flap_speed: f32,
+        flapping: f32,
+        next_flap: f32,
+        ride_cooldown: i32,
+    },
     Wolf {
         wet: bool,
         shaking: bool,
         shake_anim: f32,
         angry: bool,
     },
+    Zombie {
+        doors: bool,
+        drown: zombie::Affliction,
+        freeze: zombie::Affliction,
+    },
     /// Arrows, tridents and thrown items (`mob::projectile`).
     Projectile(Box<super::projectile::Proj>),
     /// Area effect clouds (`mob::cloud`).
     Cloud(Box<super::cloud::Cloud>),
+    /// The ender dragon's phases, body parts and flight history (`mob::dragon`).
+    Dragon(Box<super::dragon::Dragon>),
+}
+
+/// `Entity.playSound` for a mob's own sound: at the mob, in its sound source, played by
+/// entity on Bedrock.
+pub fn own_sound(m: &Mob, java: &'static str, bedrock: &'static str, volume: f32, pitch: f32) -> Action {
+    Action::Sound { java, bedrock, pos: m.pos, volume, pitch, source: m.b.sound_source(m), mob: Some((m.ty, m.is_baby())), block: 0 }
 }
 
 /// A vanilla entity class's overrides. Every method has vanilla's base behaviour as its
@@ -80,6 +104,30 @@ pub trait Behavior: Sync + Send {
     /// (width, height, eye height) before scaling.
     fn dimensions(&self, m: &Mob) -> (f32, f32, f32) {
         (m.t.width, m.t.height, m.t.eye)
+    }
+
+    // ----- riding -----
+    /// `getPassengerAttachmentPoint`: where passenger `index` sits, relative to the mob and
+    /// turned with it.
+    fn seat(&self, m: &Mob, index: usize) -> [f64; 3] {
+        super::ride::default_seat(m, index)
+    }
+    /// `getVehicleAttachmentPoint`: the point of the mob that sits on a seat.
+    fn vehicle_point(&self, m: &Mob) -> [f64; 3] {
+        super::ride::default_vehicle_point(m)
+    }
+    /// `canAddPassenger` (one passenger by default).
+    fn can_add_passenger(&self, m: &Mob) -> bool {
+        m.passengers.is_empty()
+    }
+    /// `couldAcceptPassenger`.
+    fn could_accept_passenger(&self, m: &Mob) -> bool {
+        true
+    }
+    /// `getDismountLocationForPassenger` looks for a free cell beside the mob (Animal) rather
+    /// than putting the passenger on top.
+    fn dismount_beside(&self, m: &Mob) -> bool {
+        m.t.is_a(base::ANIMAL)
     }
 
     // ----- movement -----
@@ -136,6 +184,11 @@ pub trait Behavior: Sync + Send {
     /// `jumpInLiquid` (`lava` when only lava is deep enough).
     fn jump_in_liquid(&self, m: &mut Mob, lava: bool) {
         m.vel[1] += 0.04_f32 as f64;
+    }
+    /// Replace `LivingEntity.aiStep` (and `Mob.aiStep`) entirely: the ender dragon flies by
+    /// its own rules. Return true when handled.
+    fn living_ai_step(&self, m: &mut Mob, cx: &mut Cx) -> bool {
+        false
     }
     /// `isImmobile`.
     fn immobile(&self, m: &Mob) -> bool {
@@ -207,8 +260,24 @@ pub trait Behavior: Sync + Send {
         )
     }
     /// Ticks between ambient sounds (`getAmbientSoundInterval`).
+    /// Play the ambient sound itself (true) when it needs more than `ambient_sound` gives
+    /// (a parrot's imitations depend on the difficulty and sound like another mob).
+    fn play_ambient(&self, m: &mut Mob, cx: &mut Cx) -> bool {
+        false
+    }
     fn ambient_sound_interval(&self, m: &Mob) -> i32 {
         80
+    }
+    /// `isFlapping`: whether the mob flaps its wings now (`flyDist` past its next flap).
+    fn is_flapping(&self, m: &Mob) -> bool {
+        false
+    }
+    /// `onFlap`: the wing sound of a flapping mob.
+    fn on_flap(&self, m: &mut Mob, cx: &mut Cx) {}
+    /// `playStepSound` for the block stepped on: the block's own step sound, or the type's
+    /// (see `steps::type_step_sound`, which covers the classes without a Behavior yet).
+    fn step_sound(&self, m: &mut Mob, cx: &mut Cx, pos: [i32; 3], state: u16) {
+        steps::type_step_sound(m, cx, pos, state);
     }
     fn splash_sound(&self, m: &Mob) -> (&'static str, &'static str) {
         (if m.t.is_a(base::MONSTER) { "entity.hostile.splash" } else { "entity.generic.splash" }, "splash")
@@ -243,6 +312,24 @@ pub trait Behavior: Sync + Send {
         false
     }
     fn on_death(&self, m: &mut Mob, cx: &mut Cx, d: &Damage) {}
+    /// An `Entity.kill` override (/kill): true when the mob handled it itself (the ender
+    /// dragon is removed at once and the fight told). Others take `genericKill` damage.
+    fn kill(&self, _m: &mut Mob, _cx: &mut Cx) -> bool {
+        false
+    }
+    /// `handleKillingBlow`: a killing blow marks the mob dead (the ender dragon goes on to
+    /// its dying phase instead).
+    fn handle_killing_blow(&self, m: &mut Mob, cx: &mut Cx) {
+        m.dead = true;
+    }
+    /// A `tickDeath` override (the ender dragon rises and drops experience); true when handled.
+    fn tick_death(&self, m: &mut Mob, cx: &mut Cx) -> bool {
+        false
+    }
+    /// Whether `knockback` moves the mob (a perched ender dragon does not budge).
+    fn takes_knockback(&self, m: &Mob) -> bool {
+        true
+    }
     /// `shouldDropLoot`.
     fn drops_loot(&self, m: &Mob) -> bool {
         m.t.is_a(base::MONSTER) || !m.is_baby()
@@ -262,18 +349,7 @@ pub trait Behavior: Sync + Send {
         if m.t.is_a(base::ANIMAL) {
             return 1 + m.rng.int(3);
         }
-        let mut r = m.xp_reward;
-        if r > 0 {
-            for s in 0..slot::COUNT {
-                if s == slot::SADDLE {
-                    continue;
-                }
-                if !m.equipment[s].is_empty() && m.drop_chances[s] <= 1.0 {
-                    r += 1 + m.rng.int(3);
-                }
-            }
-        }
-        r
+        equipment_xp(m)
     }
     fn can_be_affected(&self, m: &Mob, e: &Effect) -> bool {
         true
@@ -353,6 +429,10 @@ pub trait Behavior: Sync + Send {
     /// `TamableAnimal.applyTamingSideEffects` (wolves get 40 health).
     fn apply_taming_side_effects(&self, m: &mut Mob) {}
     /// `TamableAnimal.canFlyToOwner` (parrots may teleport onto leaves).
+    /// `canRandomlyTeleportTo` (endermen refuse some spots).
+    fn can_randomly_teleport_to(&self, m: &Mob, cx: &Cx, to: [f64; 3]) -> bool {
+        true
+    }
     fn can_fly_to_owner(&self, m: &Mob) -> bool {
         false
     }
@@ -396,6 +476,22 @@ impl Behavior for BasicAnimal {
     }
 }
 
+/// `Mob.getBaseExperienceReward`: the mob's xp plus 1..3 for each equipped item that can drop.
+pub fn equipment_xp(m: &mut Mob) -> i32 {
+    let mut r = m.xp_reward;
+    if r > 0 {
+        for s in 0..slot::COUNT {
+            if s == slot::SADDLE {
+                continue;
+            }
+            if !m.equipment[s].is_empty() && m.drop_chances[s] <= 1.0 {
+                r += 1 + m.rng.int(3);
+            }
+        }
+    }
+    r
+}
+
 static GENERIC: Generic = Generic;
 static BASIC_ANIMAL: BasicAnimal = BasicAnimal;
 
@@ -408,7 +504,14 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::CHICKEN => return &animal::CHICKEN,
         id::SHEEP => return &animal::SHEEP,
         id::WOLF => return &wolf::WOLF,
+        id::CAT => return &cat::CAT,
+        id::OCELOT => return &ocelot::OCELOT,
+        id::PARROT => return &parrot::PARROT,
+        id::ZOMBIE => return &zombie::ZOMBIE,
+        id::HUSK => return &zombie::HUSK,
         id::AREA_EFFECT_CLOUD => return &super::cloud::CLOUD,
+        id::ENDER_DRAGON => return &super::dragon::DRAGON,
+        id::END_CRYSTAL => return &super::crystal::CRYSTAL,
         _ => {}
     }
     if super::types::get(ty).is_a(super::types_gen::base::ANIMAL) {

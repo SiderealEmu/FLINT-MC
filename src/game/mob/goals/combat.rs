@@ -4,7 +4,7 @@ use super::super::goal::{Goal, adjusted, flag, reduced};
 use super::super::path::Path;
 use super::super::scene::Ent;
 use super::super::{Action, Cx, Mob};
-use super::{Targeting, line_of_sight, nav, pos};
+use super::{Targeting, line_of_sight, nav, nav_of, pos};
 use crate::goal_any;
 
 /// `Mob.DEFAULT_ATTACK_REACH`.
@@ -12,7 +12,7 @@ pub const DEFAULT_ATTACK_REACH: f64 = 0.8282842712474619; // sqrt(2.04f) - 0.6f
 
 /// `Mob.isWithinMeleeAttackRange` (no attack_range component on mob weapons yet).
 pub fn within_melee_range(m: &Mob, t: &Ent) -> bool {
-    let b = m.bb();
+    let b = m.attack_box();
     let attack = super::super::super::physics::Aabb { min: [b.min[0] - DEFAULT_ATTACK_REACH, b.min[1], b.min[2] - DEFAULT_ATTACK_REACH], max: [b.max[0] + DEFAULT_ATTACK_REACH, b.max[1], b.max[2] + DEFAULT_ATTACK_REACH] };
     attack.intersects(&t.bb)
 }
@@ -28,11 +28,20 @@ pub struct MeleeAttack {
     recalc: i32,
     next_attack: i32,
     last_can_use: u64,
+    /// `ZombieAttackGoal.raiseArmTicks` (zombies raise their arms just before a hit).
+    raise_arms: Option<i32>,
 }
 
 impl MeleeAttack {
     pub fn new(speed: f64, follow_unseen: bool) -> MeleeAttack {
-        MeleeAttack { speed, follow_unseen, interval: 20, path: None, pathed: [0.0; 3], recalc: 0, next_attack: 0, last_can_use: 0 }
+        MeleeAttack { speed, follow_unseen, interval: 20, path: None, pathed: [0.0; 3], recalc: 0, next_attack: 0, last_can_use: 0, raise_arms: None }
+    }
+
+    /// `ZombieAttackGoal`: the mob is aggressive (arms raised) only from 5 ticks after the
+    /// goal started, while the next hit is less than half an interval away.
+    pub fn zombie_arms(mut self) -> MeleeAttack {
+        self.raise_arms = Some(0);
+        self
     }
 
     /// `checkAndPerformAttack`.
@@ -70,7 +79,7 @@ impl Goal for MeleeAttack {
             return false;
         }
         if !self.follow_unseen {
-            return !m.ai.nav.done();
+            return !nav_of(m).done();
         }
         let bp = [t.pos[0].floor() as i32, t.pos[1].floor() as i32, t.pos[2].floor() as i32];
         m.within_home(bp) && !(t.player && (t.has(Ent::SPECTATOR) || t.has(Ent::CREATIVE)))
@@ -81,6 +90,9 @@ impl Goal for MeleeAttack {
         m.set_aggressive(true);
         self.recalc = 0;
         self.next_attack = 0;
+        if self.raise_arms.is_some() {
+            self.raise_arms = Some(0);
+        }
     }
     fn stop(&mut self, m: &mut Mob, cx: &mut Cx) {
         let t = m.target.and_then(|id| cx.scene.get(id));
@@ -89,7 +101,7 @@ impl Goal for MeleeAttack {
             m.target = None;
         }
         m.set_aggressive(false);
-        m.ai.nav.stop();
+        nav_of(m).stop();
     }
     fn every_tick(&self) -> bool {
         true
@@ -122,6 +134,11 @@ impl Goal for MeleeAttack {
         }
         self.next_attack = (self.next_attack - 1).max(0);
         self.attack(m, cx, &t);
+        if let Some(r) = &mut self.raise_arms {
+            *r += 1;
+            let up = *r >= 5 && self.next_attack < adjusted(self, self.interval) / 2;
+            m.set_aggressive(up);
+        }
     }
     goal_any!();
 }
@@ -178,17 +195,30 @@ pub struct AvoidEntity {
     pub sprint: f64,
     /// Drop the mob's target while fleeing (`WolfAvoidEntityGoal`).
     pub clear_target: bool,
+    /// Only while this holds: untamed (`CatAvoidEntityGoal`), not trusting
+    /// (`OcelotAvoidEntityGoal`).
+    pub only_if: Option<fn(&Mob) -> bool>,
     avoid: Option<i32>,
     path: Option<Path>,
 }
 
 impl AvoidEntity {
     pub fn new(kind: fn(&Mob, &Cx, &Ent) -> bool, max_dist: f32, walk: f64, sprint: f64) -> AvoidEntity {
-        AvoidEntity { kind, max_dist, walk, sprint, clear_target: false, avoid: None, path: None }
+        AvoidEntity { kind, max_dist, walk, sprint, clear_target: false, only_if: None, avoid: None, path: None }
     }
     pub fn clearing_target(mut self) -> Self {
         self.clear_target = true;
         self
+    }
+    pub fn untamed_only(self) -> Self {
+        self.only_if(|m| !m.tame())
+    }
+    pub fn only_if(mut self, f: fn(&Mob) -> bool) -> Self {
+        self.only_if = Some(f);
+        self
+    }
+    fn allowed(&self, m: &Mob) -> bool {
+        self.only_if.is_none_or(|f| f(m))
     }
     pub fn avoiding(&self) -> Option<i32> {
         self.avoid
@@ -200,6 +230,9 @@ impl Goal for AvoidEntity {
         flag::MOVE
     }
     fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        if !self.allowed(m) {
+            return false;
+        }
         let d = self.max_dist as f64;
         let area = m.bb().inflate(d, 3.0, d);
         let cond = Targeting::combat().range(d);
@@ -229,7 +262,7 @@ impl Goal for AvoidEntity {
         self.path.is_some()
     }
     fn can_continue(&mut self, m: &mut Mob, _cx: &mut Cx) -> bool {
-        !m.ai.nav.done()
+        self.allowed(m) && !nav_of(m).done()
     }
     fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
         if self.clear_target {
@@ -246,8 +279,72 @@ impl Goal for AvoidEntity {
             m.target = None;
         }
         let close = self.avoid.and_then(|id| cx.scene.get(id)).is_some_and(|t| m.dist_sqr(t.pos) < 49.0);
-        m.ai.nav.speed = if close { self.sprint } else { self.walk };
+        nav_of(m).speed = if close { self.sprint } else { self.walk };
     }
     goal_any!();
 }
 
+
+/// `OcelotAttackGoal`: cats and ocelots stalk their target, sprint in close and bite.
+pub struct OcelotAttack {
+    target: Option<i32>,
+    attack_time: i32,
+}
+
+impl OcelotAttack {
+    pub fn new() -> OcelotAttack {
+        OcelotAttack { target: None, attack_time: 0 }
+    }
+}
+
+impl Goal for OcelotAttack {
+    fn flags(&self) -> u8 {
+        flag::MOVE | flag::LOOK
+    }
+    fn can_use(&mut self, m: &mut Mob, _cx: &mut Cx) -> bool {
+        if m.target.is_none() {
+            return false;
+        }
+        self.target = m.target;
+        true
+    }
+    fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        let Some(t) = self.target.and_then(|id| cx.scene.get(id)) else { return false };
+        if !t.alive() {
+            return false;
+        }
+        if m.dist_sqr(t.pos) > 225.0 {
+            return false;
+        }
+        !nav_of(m).done() || self.can_use(m, cx)
+    }
+    fn stop(&mut self, m: &mut Mob, _cx: &mut Cx) {
+        self.target = None;
+        nav_of(m).stop();
+    }
+    fn every_tick(&self) -> bool {
+        true
+    }
+    fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
+        let Some(t) = self.target.and_then(|id| cx.scene.get(id)).cloned() else { return };
+        m.ai.look.set_with(t.eye(), 30.0, 30.0);
+        let w = m.width() * 2.0;
+        let melee = w * w;
+        let d = m.dist_sqr(t.pos);
+        let speed = if d > melee && d < 16.0 {
+            1.33
+        } else if d < 225.0 {
+            0.6
+        } else {
+            0.8
+        };
+        nav(m, |n, m| n.move_to_entity(m, cx, t.pos, speed));
+        self.attack_time = (self.attack_time - 1).max(0);
+        if d <= melee && self.attack_time <= 0 {
+            self.attack_time = 20;
+            let b = m.b;
+            b.do_hurt_target(m, cx, t.id);
+        }
+    }
+    goal_any!();
+}

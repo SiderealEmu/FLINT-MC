@@ -21,7 +21,8 @@ import net.minecraft.world.entity.ai.attributes.RangedAttribute;
  * Run with the vanilla server jar and its libraries on the classpath (Java 25):
  *   {"serializer":id,"name":field name}
  *   {"attribute":id,"name":..,"default":..,"min":..,"max":..}
- *   {"entity":id,"name":..,"class":..,"category":..,"width":..,"height":..,"eye":..,"fire_immune":..,
+ *   {"entity":id,"name":..,"class":..,"category":..,"width":..,"height":..,"eye":..,"passenger":[[x,y,z]..],
+ *    "vehicle":[[x,y,z]],"fire_immune":..,
  *    "tracking":..,"interval":..,"deltas":..,"summon":..,"save":..,"peaceful":..,"far":..,"loot":..,
  *    "placement":..,"heightmap":..,"attributes":{name:base},"data":[[class,field,id,serializer]..]}
  * A second argument writes assets/mob_blocks.bin: per block state (Java state id order) one byte
@@ -83,6 +84,21 @@ public class MobDump {
             sb.append(",\"category\":\"").append(t.getCategory().getName()).append("\"");
             sb.append(",\"width\":").append(num(t.getWidth())).append(",\"height\":").append(num(t.getHeight()));
             sb.append(",\"eye\":").append(num(t.getDimensions().eyeHeight()));
+            // Riding attachment points (EntityAttachments: PASSENGER seats, VEHICLE offset).
+            Field af = net.minecraft.world.entity.EntityAttachments.class.getDeclaredField("attachments");
+            af.setAccessible(true);
+            @SuppressWarnings("unchecked")
+            Map<net.minecraft.world.entity.EntityAttachment, List<net.minecraft.world.phys.Vec3>> am =
+                (Map<net.minecraft.world.entity.EntityAttachment, List<net.minecraft.world.phys.Vec3>>) af.get(t.getDimensions().attachments());
+            for (var e : new Object[][] {{"passenger", net.minecraft.world.entity.EntityAttachment.PASSENGER}, {"vehicle", net.minecraft.world.entity.EntityAttachment.VEHICLE}}) {
+                sb.append(",\"").append(e[0]).append("\":[");
+                boolean firstPoint = true;
+                for (var v : am.get((net.minecraft.world.entity.EntityAttachment) e[1])) {
+                    sb.append(firstPoint ? "" : ",").append("[").append(num(v.x)).append(",").append(num(v.y)).append(",").append(num(v.z)).append("]");
+                    firstPoint = false;
+                }
+                sb.append("]");
+            }
             sb.append(",\"fire_immune\":").append(t.fireImmune());
             sb.append(",\"tracking\":").append(t.clientTrackingRange());
             sb.append(",\"interval\":").append(t.updateInterval());

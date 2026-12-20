@@ -1290,9 +1290,10 @@ impl Sim {
         true
     }
 
-    /// `checkPressed`: arrows keep wooden buttons pressed (no arrows are simulated yet).
+    /// `checkPressed`: an arrow (or trident) in a wooden button keeps it pressed.
     fn button_check_pressed(&mut self, state: u16, p: P) {
-        let pressed = false;
+        let name = registry().block_of(state).name;
+        let pressed = !Self::stone_set(name) && self.arrow_in(&Self::button_bounds(state, p));
         if pressed != powered(state) {
             self.set_and_update(p, kind::set_bool(state, "powered", pressed));
             self.attached_update(state, p);
@@ -1302,6 +1303,43 @@ impl Sim {
         if pressed {
             self.schedule_block(p, kind::block(state), Self::button_ticks(state), prio::NORMAL);
         }
+    }
+
+    /// The bounds of a button's shape (vanilla `ButtonBlock.makeShapes`: 6 by 4 pixels, 2 deep,
+    /// 1 when pressed, turned to the face it is on).
+    fn button_bounds(state: u16, p: P) -> physics::Aabb {
+        let depth = if powered(state) { 1.0 } else { 2.0 };
+        let along_x = matches!(kind::value(state, "facing"), Some("north" | "south"));
+        let (w0, w1, h0, h1) = (5.0, 11.0, 6.0, 10.0);
+        let (min, max) = match (kind::value(state, "face"), kind::value(state, "facing")) {
+            (Some("floor"), _) => {
+                if along_x {
+                    ([w0, 0.0, h0], [w1, depth, h1])
+                } else {
+                    ([h0, 0.0, w0], [h1, depth, w1])
+                }
+            }
+            (Some("ceiling"), _) => {
+                if along_x {
+                    ([w0, 16.0 - depth, h0], [w1, 16.0, h1])
+                } else {
+                    ([h0, 16.0 - depth, w0], [h1, 16.0, w1])
+                }
+            }
+            (_, Some("south")) => ([w0, h0, 0.0], [w1, h1, depth]),
+            (_, Some("west")) => ([16.0 - depth, h0, w0], [16.0, h1, w1]),
+            (_, Some("east")) => ([0.0, h0, w0], [depth, h1, w1]),
+            _ => ([w0, h0, 16.0 - depth], [w1, h1, 16.0]),
+        };
+        let o = [p[0] as f64, p[1] as f64, p[2] as f64];
+        physics::Aabb { min: [o[0] + min[0] / 16.0, o[1] + min[1] / 16.0, o[2] + min[2] / 16.0], max: [o[0] + max[0] / 16.0, o[1] + max[1] / 16.0, o[2] + max[2] / 16.0] }
+    }
+
+    /// Is an arrow or trident (`AbstractArrow`) in `bb`.
+    fn arrow_in(&self, bb: &physics::Aabb) -> bool {
+        use crate::game::mob::projectile as pj;
+        self.eng.mover.is_some_and(|(b, arrow)| arrow && b.intersects(bb))
+            || self.mobs.list.values().any(|m| !m.removed && pj::class(m.ty) == Some(pj::Class::Arrow) && m.bb().intersects(bb))
     }
 
     /// `getSignalForState`.
@@ -1361,8 +1399,26 @@ impl Sim {
                 }
             }
         }
+        // Mobs, and the other entities of the mob framework (projectiles, clouds...).
+        for m in self.mobs.list.values() {
+            if m.removed || living_only && !(m.t.has(crate::game::mob::MobType::LIVING) && m.alive()) {
+                continue;
+            }
+            if m.bb().intersects(bb) {
+                n += 1;
+                if n >= limit {
+                    return n;
+                }
+            }
+        }
         if living_only {
             return n;
+        }
+        if self.eng.mover.is_some_and(|(b, _)| b.intersects(bb)) {
+            n += 1;
+            if n >= limit {
+                return n;
+            }
         }
         for e in self.entities.values() {
             let b = physics::Aabb::at(e.pos, e.size(), e.size());
@@ -1431,11 +1487,28 @@ impl Sim {
         }
         for c in cells {
             let Some(state) = self.world.loaded_block(c[0], c[1], c[2]) else { continue };
-            match kind::of(state) {
-                Kind::PressurePlate | Kind::WeightedPlate if self.plate_signal(state) == 0 => self.plate_check_pressed(state, c, 0),
-                Kind::Tripwire => self.wire_entity_inside(c, state),
-                _ => {}
-            }
+            self.entity_inside_block(c, state);
+        }
+    }
+
+    /// Vanilla `entityInside` of the redstone blocks: pressure plates check for entities,
+    /// wooden buttons for arrows, tripwires for entities in the string (or take the word of
+    /// a caller that saw the entity pass through it: `entity_inside_wire`).
+    pub(super) fn entity_inside_block(&mut self, c: P, state: u16) {
+        match kind::of(state) {
+            Kind::PressurePlate | Kind::WeightedPlate if self.plate_signal(state) == 0 => self.plate_check_pressed(state, c, 0),
+            Kind::Tripwire => self.wire_entity_inside(c, state, false),
+            Kind::Button if !powered(state) && !Self::stone_set(registry().block_of(state).name) => self.button_check_pressed(state, c),
+            _ => {}
+        }
+    }
+
+    /// Blocks whose `entityInside` does something here (`entity_inside_block`).
+    pub(super) fn reacts_to_entities(state: u16) -> bool {
+        match kind::of(state) {
+            Kind::PressurePlate | Kind::WeightedPlate | Kind::Tripwire => true,
+            Kind::Button => !Self::stone_set(registry().block_of(state).name),
+            _ => false,
         }
     }
 
@@ -1630,9 +1703,57 @@ impl Sim {
 
     /// `BellBlock.attemptToRing` from redstone: rings towards its facing.
     fn ring_bell(&mut self, state: u16, p: P) {
-        let d = facing(state);
+        self.ring_bell_towards(state, p, facing(state));
+    }
+
+    /// `BellBlock.attemptToRing`: the bell swings away from `dir`.
+    fn ring_bell_towards(&mut self, state: u16, p: P, dir: u8) {
         self.play(p, "block.bell.use", "block.bell.hit", 2.0, 1.0);
-        self.block_event(p, kind::block(state), 1, d as i32);
+        self.block_event(p, kind::block(state), 1, dir as i32);
+    }
+
+    /// `BellBlock.onHit` with `requireHitFromCorrectSide`: a player's click or a projectile
+    /// rings the bell when it strikes the bell itself (a side, below 13 pixels, that the
+    /// attachment leaves open). `y` is the height of the hit within the block.
+    pub(super) fn bell_hit(&mut self, state: u16, p: P, face: u8, y: f64) -> bool {
+        if face < 2 || y > 0.8124_f32 as f64 {
+            return false;
+        }
+        let axis_x = |d: u8| d >= 4;
+        let f = facing(state);
+        let proper = match kind::value(state, "attachment") {
+            Some("floor") => axis_x(f) == axis_x(face),
+            Some("single_wall" | "double_wall") => axis_x(f) != axis_x(face),
+            Some("ceiling") => true,
+            _ => false,
+        };
+        if proper {
+            self.ring_bell_towards(state, p, face);
+        }
+        proper
+    }
+
+    /// `BellBlock.useWithoutItem`: a click on the bell itself rings it.
+    pub(super) fn bell_use(&mut self, p: P, state: u16, face: u8, y: f64) -> bool {
+        kind::of(state) == Kind::Bell && self.bell_hit(state, p, face, y)
+    }
+
+    /// `TargetBlock.onProjectileHit`: the closer to the middle of the face, the stronger the
+    /// signal (1 to 15), for 20 ticks after an arrow or trident and 8 after anything else.
+    /// Returns the strength.
+    pub(super) fn target_hit(&mut self, state: u16, p: P, face: u8, at: [f64; 3], arrow: bool) -> i32 {
+        let d = |a: usize| (at[a] - at[a].floor() - 0.5).abs();
+        let dist = match face {
+            0 | 1 => d(0).max(d(2)),
+            2 | 3 => d(0).max(d(1)),
+            _ => d(1).max(d(2)),
+        };
+        let strength = ((15.0 * ((0.5 - dist) / 0.5).clamp(0.0, 1.0)).ceil() as i32).max(1);
+        if !self.has_block_tick(p, kind::block(state)) {
+            self.set_and_update(p, kind::set_int(state, "power", strength));
+            self.schedule_block(p, kind::block(state), if arrow { 20 } else { 8 }, prio::NORMAL);
+        }
+        strength
     }
 
     /// `HopperBlock.checkPoweredState`.

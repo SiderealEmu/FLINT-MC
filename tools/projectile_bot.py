@@ -8,7 +8,12 @@
 # leaves an area effect cloud that waits, shrinks, carries the potion's colour and gives the
 # thrower a quarter of the potion's effect, and a wind charge (its add_entity, the half
 # second cooldown) bursts on the wall with a gust and the wind burst sound (no block
-# particles) and pushes the thrower with add_entity_motion.
+# particles) and pushes the thrower with add_entity_motion, and an arrow rings a bell
+# (block_event 1 with the face it struck, the bell sound), and a powered dispenser shoots
+# an arrow with the launch sound, and a fire charge as a small fireball (the blaze shoot
+# sound) that lights the space in front of the wall it hits, and hitting a fireball sends it
+# back the way the bot looks (set_entity_motion, the no-damage sound) into the wall, where it
+# explodes.
 #
 # The server runs in survival, offline mode, on a flat world, with ops.json naming ProjOp:
 #   python3 tools/projectile_bot.py ops > <server folder>/ops.json
@@ -20,8 +25,9 @@ from javabot import rvi, vi, st, expect, pos_long
 from tnt_bot import parse_explode
 
 ADD_ENTITY, SET_ENTITY_DATA, TAKE_ITEM_ENTITY, COOLDOWN, DAMAGE_EVENT, UPDATE_MOB_EFFECT = 1, 102, 128, 23, 26, 136
-ADD_ENTITY_MOTION, EXPLODE = 2, 37
+ADD_ENTITY_MOTION, EXPLODE, SET_ENTITY_MOTION, BLOCK_UPDATE = 2, 37, 104, 8
 ARROW, SNOWBALL, ENDER_PEARL, COW, AREA_EFFECT_CLOUD, WIND_CHARGE = 6, 125, 45, 30, 3, 149
+FIREBALL, SMALL_FIREBALL = 53, 123
 GUST_EMITTER_SMALL = 35
 ITEM_ARROW, ITEM_SNOWBALL, ITEM_PEARL = 1032, 1155, 1289
 
@@ -54,6 +60,7 @@ class Bot(javabot.Client):
         self.effects = []    # (effect id, amplifier, duration) on this player
         self.explosions = [] # parsed explode packets
         self.motion = []     # add_entity_motion: (id, raw bytes)
+        self.velocities = [] # set_entity_motion: entity ids
 
     def on_packet(self, pid, data):
         if self.state == 'play':
@@ -96,6 +103,9 @@ class Bot(javabot.Client):
             elif pid == ADD_ENTITY_MOTION:
                 eid, j = rvi(data, 0)
                 self.motion.append((eid, data[j:]))
+            elif pid == SET_ENTITY_MOTION:
+                eid, j = rvi(data, 0)
+                self.velocities.append(eid)
             elif pid == UPDATE_MOB_EFFECT:
                 eid, j = rvi(data, 0); eff, j = rvi(data, j); amp, j = rvi(data, j); dur, j = rvi(data, j)
                 if eid == self.id:
@@ -282,6 +292,50 @@ def main():
     a.use_item(0, 90); a.pump(0.5)
     mine = [m for m in a.motion if m[0] == a.id]
     expect(mine, f'a charge at the feet pushes the thrower with add_entity_motion ({a.motion})')
+
+    # ---- an arrow rings a bell, swung from the side it struck ----
+    bell = (x, y + 1, z + 10)
+    a.run(f'setblock {x} {y + 2} {z + 10} stone')
+    a.run(f'setblock {x} {y + 1} {z + 10} bell[attachment=ceiling,facing=north]', 0.4)
+    a.run('give ProjOp arrow 2', 0.4)
+    a.walk(x + 0.5, z + 7.5); a.hold(0); a.look(0, 0); a.pump(0.3)
+    a.events.clear()
+    a.use_item(0, 0); a.pump(1.3)
+    a.release(); a.pump(0.6)
+    rings = [e for e in a.events if e[0] == 'block_event' and e[1] == bell]
+    expect(len(rings) == 1 and rings[0][2:] == (1, 2), f'block_event 1 swings the bell from the north ({rings})')
+    expect('minecraft:block.bell.use' in a.sounds(), f'with the bell sound ({a.sounds()})')
+
+    # ---- a powered dispenser shoots an arrow ----
+    a.run(f'setblock {x - 2} {y} {z + 6} dispenser[facing=west]{{Items:[{{Slot:0b,id:"minecraft:arrow",count:2}}]}}', 0.4)
+    a.spawned.clear(); a.events.clear()
+    a.run(f'setblock {x - 2} {y + 1} {z + 6} redstone_block', 0.6)
+    shot = a.of(ARROW)
+    expect(len(shot) == 1 and shot[0][5] == 0, f'one arrow, owned by no one ({a.spawned})')
+    expect('minecraft:block.dispenser.launch' in a.sounds(), f'with the dispenser launch sound ({a.sounds()})')
+
+    # ---- a fire charge from a dispenser: a small fireball that lights the wall's face ----
+    a.run(f'setblock {x + 2} {y} {z + 8} dispenser[facing=south]{{Items:[{{Slot:0b,id:"minecraft:fire_charge",count:1}}]}}', 0.4)
+    a.spawned.clear(); a.events.clear()
+    a.run(f'setblock {x + 2} {y + 1} {z + 8} redstone_block', 1.5)
+    small = a.of(SMALL_FIREBALL)
+    expect(len(small) == 1 and small[0][5] == 0, f'a small fireball, owned by no one ({a.spawned})')
+    expect('minecraft:entity.blaze.shoot' in a.sounds(), f'with the blaze shoot sound ({a.sounds()})')
+    lit = [e for e in a.events if e[0] == 'block_update' and e[1] == (x + 2, y, z + 11)]
+    expect(lit and lit[-1][2] != 0, f'it lit the space in front of the wall ({lit})')
+
+    # ---- hitting a fireball sends it back the way the bot looks ----
+    a.walk(x - 1.5, z + 5.5); a.look(0, 0); a.pump(0.3)
+    a.spawned.clear(); a.events.clear(); a.velocities.clear(); a.explosions.clear()
+    a.run(f'summon fireball {x - 1.5} {y + 1} {z + 7.5} {{Motion:[0.0d,0.0d,0.0d],acceleration_power:0.0d}}', 0.6)
+    balls = a.of(FIREBALL)
+    expect(len(balls) == 1, f'a fireball ({a.spawned})')
+    if balls:
+        a.send(1, vi(balls[0][0])); a.pump(1.5)
+        expect(balls[0][0] in a.velocities, f'set_entity_motion for the fireball ({a.velocities})')
+        expect('minecraft:entity.player.attack.nodamage' in a.sounds(), f'with the no-damage sound ({a.sounds()})')
+        expect(len(a.explosions) == 1, f'it flew into the wall and exploded ({len(a.explosions)} explosions)')
+        expect(balls[0][0] in a.removed(), 'and is gone')
     print('done')
 
 if __name__ == '__main__':

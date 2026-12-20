@@ -28,6 +28,12 @@ pub struct MobSpawn {
     pub equipment: Box<[ItemStack; slot::COUNT]>,
     pub vehicle: Option<i32>,
     pub passengers: Vec<i32>,
+    /// The passengers' seats (see `MobUpdate::Passengers`), filled in by the simulation.
+    pub seats: Vec<[f32; 3]>,
+    /// When riding: the vehicle's passengers (vanilla pairing of a passenger resends its
+    /// vehicle's SET_PASSENGERS) and their seats.
+    pub vehicle_passengers: Vec<i32>,
+    pub vehicle_seats: Vec<[f32; 3]>,
     pub health: f32,
     pub max_health: f32,
     pub baby: bool,
@@ -94,9 +100,13 @@ pub enum MobUpdate {
         id: i32,
         action: u8,
     },
+    /// Who rides the mob now. `seats`: each passenger's place on it in the mob's own frame
+    /// (seat minus the passenger's attachment point; Bedrock seat offsets), filled in by the
+    /// simulation.
     Passengers {
         id: i32,
         list: Vec<i32>,
+        seats: Vec<[f32; 3]>,
     },
     /// Where a flying projectile is this tick, for clients that don't fly projectiles
     /// themselves between tracker updates (Bedrock; Java clients ignore it).
@@ -192,6 +202,9 @@ pub fn spawn(m: &Mob) -> MobSpawn {
         equipment: Box::new(m.equipment.clone()),
         vehicle: m.vehicle,
         passengers: m.passengers.clone(),
+        seats: Vec::new(),
+        vehicle_passengers: Vec::new(),
+        vehicle_seats: Vec::new(),
         health: m.health,
         max_health: m.max_health(),
         baby: m.is_baby(),
@@ -206,12 +219,12 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
     }
     if m.passengers != m.tracker.passengers {
         m.tracker.passengers = m.passengers.clone();
-        out.push(MobUpdate::Passengers { id: m.id, list: m.passengers.clone() });
+        out.push(MobUpdate::Passengers { id: m.id, list: m.passengers.clone(), seats: Vec::new() });
     }
     let cur = m.pos;
     let interval = m.t.interval;
     let periodic = interval < i32::MAX as u32 && interval > 0 && m.tracker.ticks % interval as i32 == 0;
-    let data_dirty = m.data.dirty != 0 || (m.attrs.changed & super::attrs::SYNCABLE) != 0;
+    let data_dirty = m.data.dirty != 0 || m.data.riding_dirty || (m.attrs.changed & super::attrs::SYNCABLE) != 0;
     if m.tracker.force || periodic || data_dirty {
         let yaw_n = pack_degrees(m.yaw);
         let pitch_n = pack_degrees(m.pitch);
@@ -322,8 +335,9 @@ fn move_packet(m: &mut Mob, cur: [f64; 3], yaw_n: u8, pitch_n: u8, send_pos: boo
 
 /// `sendDirtyEntityData`: changed data values and syncable attributes.
 fn dirty_data(m: &mut Mob, out: &mut Vec<MobUpdate>) {
+    let riding = m.data.riding_dirty;
     let dirty = m.data.take_dirty();
-    if dirty != 0 {
+    if dirty != 0 || riding {
         out.push(MobUpdate::Data { id: m.id, data: m.data.snapshot(), dirty, health: m.health, max_health: m.max_health() });
     }
     let changed = m.attrs.changed & super::attrs::SYNCABLE;

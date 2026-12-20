@@ -114,7 +114,7 @@ fn write_value(b: &mut Vec<u8>, s: u8, v: &Value) {
         Value::State(st) => b.var(*st as i32),
         Value::Particle(p) => {
             b.var(p.ty);
-            if crate::game::effect::particle_has_color(p.ty as u16) {
+            if crate::game::effect::particle_has_color(p.ty as u16) || crate::game::effect::particle_has_power(p.ty as u16) {
                 b.i32_be(p.color);
             }
         }
@@ -286,7 +286,7 @@ pub fn update(u: &MobUpdate) -> Option<(i32, Vec<u8>)> {
             id::SWING_ANIMATION
         }
         MobUpdate::Flight { .. } => return None,
-        MobUpdate::Passengers { id, list } => {
+        MobUpdate::Passengers { id, list, .. } => {
             b.var(*id);
             b.var(list.len() as i32);
             for p in list {
@@ -317,6 +317,17 @@ pub fn pairing(s: &MobSpawn) -> Vec<(i32, Vec<u8>)> {
         b.var(s.id);
         b.var(s.passengers.len() as i32);
         for p in &s.passengers {
+            b.var(*p);
+        }
+        out.push((id::SET_PASSENGERS, std::mem::take(&mut b)));
+    }
+    // A passenger shown after its vehicle: the vehicle's list again, now that this one exists.
+    if let Some(v) = s.vehicle
+        && !s.vehicle_passengers.is_empty()
+    {
+        b.var(v);
+        b.var(s.vehicle_passengers.len() as i32);
+        for p in &s.vehicle_passengers {
             b.var(*p);
         }
         out.push((id::SET_PASSENGERS, b));

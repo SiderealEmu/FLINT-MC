@@ -1,0 +1,581 @@
+//! Riding: players and mobs on mobs (vanilla `Entity.startRiding`/`stopRiding`,
+//! `ServerLevel.tickPassenger`, `positionRider`, `LivingEntity.dismountVehicle`,
+//! `ServerPlayer.startRiding`, `PlayerList` saving a player's mount as `RootVehicle`).
+//!
+//! Mobs keep `vehicle` and `passengers` (the first passenger steers when it can); players
+//! keep `vehicle`. Passengers tick after the mobs they ride and are then put on their seats.
+//! The seat geometry is `mob::ride`. Packets: Java SET_PASSENGERS comes from the vehicle's
+//! tracker; Bedrock links come from the same update.
+
+use super::*;
+use crate::game::mob::view::Region;
+use crate::game::mob::{self, Mob, MobType, ride};
+
+/// `Entity.boardingCooldown` after getting off.
+const BOARDING_COOLDOWN: i32 = 60;
+
+impl Sim {
+    /// What an entity (player or mob) rides.
+    pub(crate) fn vehicle_of(&self, id: i32) -> Option<i32> {
+        if let Some(p) = self.players.get(&id) {
+            return p.vehicle;
+        }
+        self.mobs.list.get(&id).and_then(|m| m.vehicle)
+    }
+
+    /// The passengers of a mob, the steering one first (players have none).
+    pub(crate) fn passengers_of(&self, id: i32) -> Vec<i32> {
+        self.mobs.list.get(&id).map_or_else(Vec::new, |m| m.passengers.clone())
+    }
+
+    /// The bottom of the stack an entity is in (`getRootVehicle`).
+    pub(crate) fn root_vehicle(&self, id: i32) -> i32 {
+        let mut cur = id;
+        let mut hops = 0;
+        while let Some(v) = self.vehicle_of(cur) {
+            cur = v;
+            hops += 1;
+            if hops > 64 {
+                break;
+            }
+        }
+        cur
+    }
+
+    /// Everything riding an entity, directly or not (`getIndirectPassengers`), depth first.
+    pub(crate) fn indirect_passengers(&self, id: i32) -> Vec<i32> {
+        let mut out = Vec::new();
+        let mut stack: Vec<i32> = self.passengers_of(id).into_iter().rev().collect();
+        while let Some(p) = stack.pop() {
+            if out.contains(&p) {
+                continue;
+            }
+            out.push(p);
+            stack.extend(self.passengers_of(p).into_iter().rev());
+        }
+        out
+    }
+
+    /// `Entity.startRiding(vehicle, force, true)`: `passenger` (a player or a mob) gets on the
+    /// mob `vehicle`. Without `force` the passenger must be able to ride (not sneaking, no
+    /// boarding cooldown) and the vehicle must have room. Returns whether it got on.
+    pub(crate) fn start_riding(&mut self, passenger: i32, vehicle: i32, force: bool) -> bool {
+        let is_player = self.players.contains_key(&passenger);
+        if !is_player && !self.mobs.list.get(&passenger).is_some_and(|m| !m.removed) {
+            return false;
+        }
+        let Some(v) = self.mobs.list.get(&vehicle).filter(|m| !m.removed) else { return false };
+        if self.vehicle_of(passenger) == Some(vehicle) || !v.b.could_accept_passenger(v) || !v.t.has(MobType::SAVE) {
+            return false;
+        }
+        // No loops: the vehicle must not be the passenger or anything riding it.
+        let mut cur = Some(vehicle);
+        let mut hops = 0;
+        while let Some(c) = cur {
+            if c == passenger || hops > 64 {
+                return false;
+            }
+            cur = self.vehicle_of(c);
+            hops += 1;
+        }
+        if !force {
+            let can_ride = match self.players.get(&passenger) {
+                Some(p) => !p.env.sneaking && p.boarding_cooldown <= 0,
+                None => self.mobs.list.get(&passenger).is_some_and(|m| m.boarding_cooldown <= 0),
+            };
+            let v = &self.mobs.list[&vehicle];
+            if !can_ride || !v.b.can_add_passenger(v) {
+                return false;
+            }
+        }
+        if self.vehicle_of(passenger).is_some() {
+            self.stop_riding(passenger);
+        }
+        // setPose(STANDING), then addPassenger: a player goes first unless a player already is.
+        let first_is_player = self.mobs.list[&vehicle].passengers.first().is_some_and(|f| self.players.contains_key(f));
+        if let Some(p) = self.players.get_mut(&passenger) {
+            p.vehicle = Some(vehicle);
+        } else if let Some(m) = self.mobs.list.get_mut(&passenger) {
+            m.vehicle = Some(vehicle);
+            m.data.set_riding(true);
+            m.set_pose(mob::data::pose::STANDING);
+            m.ai.nav.stop();
+        }
+        let v = self.mobs.list.get_mut(&vehicle).unwrap();
+        if is_player && !first_is_player {
+            v.passengers.insert(0, passenger);
+        } else {
+            v.passengers.push(passenger);
+        }
+        self.update_controller(vehicle);
+        // ServerPlayer.startRiding: on the seat now, and the client is told where.
+        if is_player {
+            if let Some(pos) = self.seat_position(vehicle, passenger)
+                && let Some(p) = self.players.get_mut(&passenger)
+            {
+                let mut np = p.snap.pos;
+                (np.x, np.y, np.z) = (pos[0], pos[1], pos[2]);
+                p.snap.pos = np;
+                p.fall_distance = 0.0;
+                p.moved = true;
+                p.send(Event::Teleport(np));
+                self.any_moved = true;
+            }
+        } else if let Some(pos) = self.seat_position(vehicle, passenger)
+            && let Some(m) = self.mobs.list.get_mut(&passenger)
+        {
+            m.pos = pos;
+            m.tracker.base = pos; // riders send no moves: a new viewer gets the seat
+            m.old_pos = pos;
+            m.vel = [0.0; 3];
+            m.fall_distance = 0.0;
+            self.reseat_riders_of(passenger);
+        }
+        true
+    }
+
+    /// Put the mobs riding a mob (and those riding them) on their seats now.
+    fn reseat_riders_of(&mut self, id: i32) {
+        let mut stack = vec![id];
+        let mut hops = 0;
+        while let Some(v) = stack.pop() {
+            hops += 1;
+            if hops > 256 {
+                break;
+            }
+            for p in self.passengers_of(v) {
+                if let Some(pos) = self.seat_position(v, p)
+                    && let Some(m) = self.mobs.list.get_mut(&p)
+                {
+                    m.pos = pos;
+                    m.tracker.base = pos; // riders send no moves: a new viewer gets the seat
+                    m.old_pos = pos;
+                    stack.push(p);
+                }
+            }
+        }
+    }
+
+    /// `stopRiding` (with `LivingEntity.dismountVehicle`): get off and step down beside the
+    /// vehicle, or on top of it.
+    pub(crate) fn stop_riding(&mut self, id: i32) {
+        let Some(vehicle) = self.vehicle_of(id) else { return };
+        // removeVehicle / removePassenger.
+        let removed = if let Some(p) = self.players.get_mut(&id) {
+            p.vehicle = None;
+            p.boarding_cooldown = BOARDING_COOLDOWN;
+            false
+        } else if let Some(m) = self.mobs.list.get_mut(&id) {
+            m.vehicle = None;
+            m.data.set_riding(false);
+            m.boarding_cooldown = BOARDING_COOLDOWN;
+            m.removed || m.dead
+        } else {
+            true
+        };
+        if let Some(v) = self.mobs.list.get_mut(&vehicle) {
+            v.passengers.retain(|&p| p != id);
+        }
+        self.update_controller(vehicle);
+        if removed {
+            return;
+        }
+        let to = self.dismount_location(vehicle, id);
+        if let Some((pos, pose)) = to {
+            if self.players.contains_key(&id) {
+                // Entity.dismountTo -> ServerPlayer.teleportTo.
+                self.teleport_ent(id, pos, None);
+            } else if let Some(m) = self.mobs.list.get_mut(&id) {
+                if let Some(pose) = pose {
+                    m.set_pose(pose);
+                }
+                m.pos = pos;
+                m.old_pos = pos;
+                m.tracker.force = true;
+            }
+        }
+    }
+
+    /// `removeVehicle`: off the vehicle where it stands, without stepping down (going to
+    /// another dimension, dying, leaving the game).
+    pub(crate) fn remove_vehicle(&mut self, id: i32) {
+        let Some(vehicle) = self.vehicle_of(id) else { return };
+        if let Some(p) = self.players.get_mut(&id) {
+            p.vehicle = None;
+            p.boarding_cooldown = BOARDING_COOLDOWN;
+        } else if let Some(m) = self.mobs.list.get_mut(&id) {
+            m.vehicle = None;
+            m.data.set_riding(false);
+            m.boarding_cooldown = BOARDING_COOLDOWN;
+        }
+        if let Some(v) = self.mobs.list.get_mut(&vehicle) {
+            v.passengers.retain(|&p| p != id);
+        }
+        self.update_controller(vehicle);
+    }
+
+    /// `ejectPassengers`: everyone gets off (last first).
+    pub(crate) fn eject_passengers(&mut self, vehicle: i32) {
+        for p in self.passengers_of(vehicle).into_iter().rev() {
+            self.stop_riding(p);
+        }
+    }
+
+    /// `getControllingPassenger` for mobs: the first passenger steers when it is a mob with AI
+    /// (players steer only vehicles that let them, which come with those vehicles).
+    fn update_controller(&mut self, vehicle: i32) {
+        let first = self.mobs.list.get(&vehicle).and_then(|v| v.passengers.first().copied());
+        // Mob.getControllingPassenger: the first passenger if it is a mob (with AI or not) and
+        // the vehicle has AI.
+        let mob_rider = first.is_some_and(|f| self.mobs.list.contains_key(&f));
+        if let Some(v) = self.mobs.list.get_mut(&vehicle) {
+            let steers = mob_rider && !v.no_ai;
+            v.controller = if steers { first } else { None };
+            v.controlled_by_mob = steers;
+        }
+    }
+
+    /// Where a passenger sits on its vehicle now (`positionRider`).
+    fn seat_position(&self, vehicle: i32, passenger: i32) -> Option<[f64; 3]> {
+        let v = self.mobs.list.get(&vehicle)?;
+        let index = v.passengers.iter().position(|&p| p == passenger)?;
+        let point = if let Some(p) = self.players.get(&passenger) {
+            ride::rotate(ride::PLAYER_VEHICLE, p.snap.pos.yaw)
+        } else {
+            let m = self.mobs.list.get(&passenger)?;
+            m.b.vehicle_point(m)
+        };
+        Some(ride::riding_position(v, index, point))
+    }
+
+    /// `LivingEntity.dismountVehicle`'s target (and the pose a player gets off in). None when
+    /// the passenger stays where it is.
+    fn dismount_location(&self, vehicle: i32, passenger: i32) -> Option<([f64; 3], Option<i32>)> {
+        let (ppos, pw, ph) = if let Some(p) = self.players.get(&passenger) {
+            ([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], 0.6, 1.8)
+        } else {
+            let m = self.mobs.list.get(&passenger)?;
+            (m.pos, m.width(), m.height())
+        };
+        let Some(v) = self.mobs.list.get(&vehicle).filter(|v| !v.removed) else {
+            return Some((ppos, None));
+        };
+        let world = self.world.clone();
+        let region = Region::new(&world);
+        let [bx, by, bz] = v.block_pos();
+        let portal = crate::data::items::tags().block("portals").is_some_and(|t| t.contains(registry().block_index(world.get_block(bx, by, bz))));
+        if portal || v.dead {
+            return Some(([ppos[0], ppos[1].max(v.pos[1]), ppos[2]], None));
+        }
+        if !v.b.dismount_beside(v) {
+            return Some((ride::dismount_on_top(v), None));
+        }
+        let poses: Vec<(f64, f64, i32)> =
+            if self.players.contains_key(&passenger) { ride::PLAYER_POSES.to_vec() } else { vec![(pw, ph, mob::data::pose::STANDING)] };
+        let (pos, pose) = ride::dismount_beside(&region, v, &poses);
+        // Players keep their own pose (the client picks crouching or swimming to fit).
+        Some((pos, if self.players.contains_key(&passenger) { None } else { pose }))
+    }
+
+    /// The riding part of a mob tick: passengers tick after the mobs they ride (vanilla
+    /// `tickPassenger`, vehicles first) and sit on their seats; players riding something get
+    /// off when sneaking. `ticking` says whether a mob is in a ticking chunk.
+    pub(super) fn tick_riders(
+        &mut self,
+        env: &super::mobs::Env,
+        region: &Region,
+        scene: &mob::Scene,
+        out: &mut Vec<mob::Action>,
+        ticking: &dyn Fn(&Mob) -> bool,
+    ) {
+        for p in self.players.values_mut() {
+            if p.boarding_cooldown > 0 {
+                p.boarding_cooldown -= 1;
+            }
+        }
+        // (vehicle, passenger) pairs, vehicles before their passengers.
+        let mut order = Vec::new();
+        let roots: Vec<i32> = self.mobs.list.values().filter(|m| m.vehicle.is_none() && !m.passengers.is_empty()).map(|m| m.id).collect();
+        for r in roots {
+            let mut stack: Vec<(i32, i32)> = self.passengers_of(r).into_iter().rev().map(|p| (r, p)).collect();
+            while let Some((v, p)) = stack.pop() {
+                order.push((v, p));
+                if order.len() > 4096 {
+                    break;
+                }
+                stack.extend(self.passengers_of(p).into_iter().rev().map(|q| (p, q)));
+            }
+        }
+        // Mobs whose vehicle is gone get off.
+        let orphans: Vec<i32> = self
+            .mobs
+            .list
+            .values()
+            .filter(|m| m.vehicle.is_some_and(|v| !self.mobs.list.get(&v).is_some_and(|v| v.passengers.contains(&m.id))))
+            .map(|m| m.id)
+            .collect();
+        let mut quiet = orphans;
+        let mut off = Vec::new();
+        for p in self.players.values() {
+            if p.vehicle.is_some_and(|v| !self.mobs.list.get(&v).is_some_and(|v| v.passengers.contains(&p.snap.id))) {
+                quiet.push(p.snap.id);
+            }
+        }
+        let here = self.players.dim;
+        for (vehicle, passenger) in order {
+            let vehicle_ok = self.mobs.list.get(&vehicle).is_some_and(|v| !v.removed);
+            let exists = self.players.get(&passenger).is_some_and(|p| p.snap.dim == here) || self.mobs.list.contains_key(&passenger);
+            if !exists || self.vehicle_of(passenger) != Some(vehicle) {
+                // Gone from this level (or riding something else now): drop the stale seat.
+                if let Some(v) = self.mobs.list.get_mut(&vehicle) {
+                    v.passengers.retain(|&p| p != passenger);
+                }
+                self.update_controller(vehicle);
+                continue;
+            }
+            if !vehicle_ok {
+                off.push(passenger);
+                continue;
+            }
+            if let Some(p) = self.players.get(&passenger) {
+                // Player.rideTick: sneaking gets off; dead players stay where they are.
+                if p.dead {
+                    quiet.push(passenger);
+                    continue;
+                }
+                if p.env.sneaking || p.gamemode == 3 {
+                    off.push(passenger);
+                    continue;
+                }
+            } else {
+                let Some(m) = self.mobs.list.get_mut(&passenger) else { continue };
+                if m.removed {
+                    off.push(passenger);
+                    continue;
+                }
+                // Entity.rideTick: no motion of its own, a normal tick, then the seat.
+                if ticking(m) && !mob::projectile::sim_ticked(m.ty) {
+                    // A rider steering its mount gets the mount lent for the tick: its goals
+                    // plan and move with the mount's navigation (jockeys).
+                    let steers = self.mobs.list.get(&vehicle).is_some_and(|v| v.controlled_by_mob && v.controller == Some(passenger));
+                    let lent = if steers { self.mobs.list.remove(&vehicle) } else { None };
+                    let m = self.mobs.list.get_mut(&passenger).unwrap();
+                    m.controlled = lent;
+                    m.vel = [0.0; 3];
+                    let mut cx = env.cx(region, scene, out);
+                    mob::tick::tick(m, &mut cx);
+                    if let Some(v) = m.controlled.take() {
+                        self.mobs.list.insert(vehicle, v);
+                    }
+                }
+            }
+            let Some(pos) = self.seat_position(vehicle, passenger) else { continue };
+            if let Some(p) = self.players.get_mut(&passenger) {
+                if [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z] != pos {
+                    (p.snap.pos.x, p.snap.pos.y, p.snap.pos.z) = (pos[0], pos[1], pos[2]);
+                    p.moved = true;
+                    self.any_moved = true;
+                }
+                p.fall_distance = 0.0;
+            } else if let Some(m) = self.mobs.list.get_mut(&passenger) {
+                m.pos = pos;
+                m.tracker.base = pos; // riders send no moves: a new viewer gets the seat
+                m.fall_distance = 0.0;
+                // Chicken.positionRider: the rider turns its body with the chicken.
+                if let Some(yaw) = self.mobs.list.get(&vehicle).filter(|v| v.ty == mob::types_gen::id::CHICKEN).map(|v| v.body_yaw) {
+                    let m = self.mobs.list.get_mut(&passenger).unwrap();
+                    m.body_yaw = yaw;
+                }
+            }
+        }
+        for id in quiet {
+            self.remove_vehicle(id);
+        }
+        off.sort_unstable();
+        off.dedup();
+        for id in off {
+            if self.vehicle_of(id).is_some() {
+                self.stop_riding(id);
+            }
+        }
+    }
+
+    /// Where each passenger of a mob sits on it, in the mob's own frame (seat minus the
+    /// passenger's attachment point, both unrotated): Bedrock seat offsets.
+    pub(super) fn seat_offsets(&self, vehicle: i32) -> Vec<[f32; 3]> {
+        let Some(v) = self.mobs.list.get(&vehicle) else { return Vec::new() };
+        v.passengers
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let seat = ride::rotate(v.b.seat(v, i), -v.yaw);
+                let point = match self.mobs.list.get(p) {
+                    Some(m) => ride::rotate(m.b.vehicle_point(m), -m.yaw),
+                    None => ride::PLAYER_VEHICLE,
+                };
+                [(seat[0] - point[0]) as f32, (seat[1] - point[1]) as f32, (seat[2] - point[2]) as f32]
+            })
+            .collect()
+    }
+
+    /// Fill in the riding parts of spawns and updates the tracker made (they need the other
+    /// mobs of the stack).
+    pub(super) fn fill_riding(&self, spawn: Option<&mut mob::track::MobSpawn>, update: Option<&mut mob::track::MobUpdate>) {
+        if let Some(s) = spawn {
+            if !s.passengers.is_empty() {
+                s.seats = self.seat_offsets(s.id);
+            }
+            if let Some(v) = s.vehicle {
+                s.vehicle_passengers = self.passengers_of(v);
+                s.vehicle_seats = self.seat_offsets(v);
+            }
+        }
+        if let Some(mob::track::MobUpdate::Passengers { id, seats, .. }) = update {
+            *seats = self.seat_offsets(*id);
+        }
+    }
+
+    // ---------- saving ----------
+
+    /// A mob's saved form with the mobs riding it under `Passengers` (vanilla
+    /// `saveWithoutId`; players are never saved with their mount).
+    pub(crate) fn save_with_passengers(&self, id: i32) -> Option<crate::nbt::Compound> {
+        let m = self.mobs.list.get(&id).filter(|m| !m.removed)?;
+        Some(self.save_tree(m, 0))
+    }
+
+    fn save_tree(&self, m: &Mob, depth: u32) -> crate::nbt::Compound {
+        let mut c = mob::save::save(m);
+        if depth < 64 {
+            // `saveAsPassenger`: passengers that are gone or of a type that is not saved drop out.
+            let list: Vec<crate::nbt::Tag> = m
+                .passengers
+                .iter()
+                .filter_map(|p| self.mobs.list.get(p))
+                .filter(|p| !p.removed && p.t.has(MobType::SAVE))
+                .map(|p| crate::nbt::Tag::Compound(self.save_tree(p, depth + 1)))
+                .collect();
+            if !list.is_empty() {
+                c.insert("Passengers", crate::nbt::Tag::List(10, list));
+            }
+        }
+        c
+    }
+
+    /// Whether a mob is the bottom of its stack as far as saving goes (a mob whose vehicle is
+    /// missing counts as one, so it is never lost).
+    pub(super) fn saves_as_root(&self, m: &Mob) -> bool {
+        m.vehicle.is_none_or(|v| !self.mobs.list.get(&v).is_some_and(|v| !v.removed))
+    }
+
+    /// Take a saved stack out of the world: the mob and everything riding it (not players,
+    /// who get off).
+    pub(crate) fn remove_with_passengers(&mut self, id: i32) {
+        for p in self.indirect_passengers(id) {
+            if let Some(m) = self.mobs.list.get_mut(&p) {
+                m.removed = true;
+            } else if let Some(pl) = self.players.get_mut(&p) {
+                pl.vehicle = None;
+            }
+        }
+        if let Some(m) = self.mobs.list.get_mut(&id) {
+            m.removed = true;
+        }
+    }
+
+    /// Bring a saved mob and the mobs riding it into the world (vanilla
+    /// `EntityType.loadEntityRecursive`). Returns the bottom mob's id.
+    pub(crate) fn load_with_passengers(&mut self, c: &crate::nbt::Compound) -> Option<i32> {
+        self.load_tree(c, 0, &mut |_, _| {})
+    }
+
+    /// `load_with_passengers`, with `f` adjusting each mob (and seeing its saved form) before
+    /// it joins the world (/summon puts every one of them at the summon position).
+    pub(crate) fn load_tree(&mut self, c: &crate::nbt::Compound, depth: u32, f: &mut dyn FnMut(&mut Mob, &crate::nbt::Compound)) -> Option<i32> {
+        let id = self.alloc_id();
+        let mut m = mob::save::load(c, id)?;
+        f(&mut m, c);
+        if self.mobs.list.values().any(|o| o.uuid == m.uuid && !o.removed) {
+            return None; // already in the world (vanilla refuses duplicate UUIDs too)
+        }
+        let id = self.add_mob(m);
+        if depth < 64
+            && let Some(list) = c.list("Passengers")
+        {
+            for t in list.to_vec() {
+                if let Some(pc) = t.as_compound()
+                    && let Some(p) = self.load_tree(pc, depth + 1, f)
+                {
+                    self.start_riding(p, id, true);
+                }
+            }
+        }
+        Some(id)
+    }
+
+    /// `PlayerList.remove`: a player leaving on a mount they ride alone takes the whole stack
+    /// with them (saved as `RootVehicle` with the player). Returns that save.
+    pub(super) fn take_root_vehicle(&mut self, id: i32) -> Option<crate::nbt::Compound> {
+        let attach = self.vehicle_of(id)?;
+        let root = self.root_vehicle(id);
+        let players = self.indirect_passengers(root).into_iter().filter(|p| self.players.contains_key(p)).count();
+        let attach_uuid = self.mobs.list.get(&attach)?.uuid;
+        let mut out = None;
+        if players == 1 {
+            // Saved with the player still on (vanilla saves before removing), passengers
+            // other than the player included.
+            if let Some(entity) = self.save_with_passengers(root) {
+                let mut c = crate::nbt::Compound::new();
+                c.insert("Attach", mob::save::uuid_tag(attach_uuid));
+                c.insert("Entity", crate::nbt::Tag::Compound(entity));
+                out = Some(c);
+            }
+        }
+        // stopRiding without stepping off (the player is going), then the stack goes.
+        if let Some(p) = self.players.get_mut(&id) {
+            p.vehicle = None;
+        }
+        if let Some(v) = self.mobs.list.get_mut(&attach) {
+            v.passengers.retain(|&p| p != id);
+        }
+        self.update_controller(attach);
+        if out.is_some() {
+            self.remove_with_passengers(root);
+        }
+        out
+    }
+
+    /// A player leaving (or the server stopping): off the mount, which goes with them when they
+    /// ride it alone (kept in `Player.root_vehicle` for the save).
+    pub(super) fn leave_vehicle_on_quit(&mut self, id: i32) {
+        if self.vehicle_of(id).is_none() {
+            return;
+        }
+        let mount = self.take_root_vehicle(id);
+        if let Some(p) = self.players.get_mut(&id) {
+            p.root_vehicle = mount;
+        }
+    }
+
+    /// `PlayerList.loadAndSpawnParentVehicle`: a joining player's saved mount comes back and
+    /// the player gets on it again.
+    pub(super) fn restore_root_vehicle(&mut self, id: i32, c: &crate::nbt::Compound) {
+        let Some(entity) = c.compound("Entity") else { return };
+        let Some(root) = self.load_with_passengers(entity) else { return };
+        let attach = c.get("Attach").and_then(mob::save::uuid_of);
+        let mut target = None;
+        for e in std::iter::once(root).chain(self.indirect_passengers(root)) {
+            if self.mobs.list.get(&e).is_some_and(|m| Some(m.uuid) == attach) {
+                target = Some(e);
+                break;
+            }
+        }
+        if let Some(t) = target
+            && self.start_riding(id, t, true)
+        {
+            return;
+        }
+        log::warn!("Couldn't reattach entity to player");
+        self.remove_with_passengers(root);
+    }
+}

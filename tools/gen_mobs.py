@@ -112,10 +112,13 @@ for e in ents:
     cls = e['class'].rsplit('.', 1)[-1]
     sup = [k for k in SUPERS if k in e.get('supers', []) or k == cls]
     sup_rs = ' | '.join(f'base::{ident(k)}' for k in sup) or '0'
+    seats = ', '.join('[' + ', '.join(rs_f32(c) for c in v) + ']' for v in e['passenger'])
+    veh = ', '.join(rs_f32(c) for c in e['vehicle'][0])
     o.append(f'    MobType {{ name: "{e["name"]}", bedrock: "{bed}", class: "{cls}", category: Category::{CAT_RS[e["category"]]}, '
              f'width: {rs_f32(e["width"])}, height: {rs_f32(e["height"])}, eye: {rs_f32(e["eye"])}, flags: {" | ".join(flags) or "0"}, '
              f'tracking: {e["tracking"]}, interval: {e["interval"]}, loot: "{e["loot"]}", placement: Placement::{PLACE[e["placement"]]}, '
-             f'heightmap: Heightmap::{HEIGHT[e["heightmap"]]}, attrs: &[{at}], data_len: {len(e["data"])}, base: {sup_rs} }},')
+             f'heightmap: Heightmap::{HEIGHT[e["heightmap"]]}, attrs: &[{at}], data_len: {len(e["data"])}, base: {sup_rs}, '
+             f'passenger: &[{seats}], vehicle: [{veh}] }},')
 o.append('];\n')
 o[-1] = o[-1]
 o.append('/// Vanilla base classes and interfaces a type has (`MobType.base` bits).')

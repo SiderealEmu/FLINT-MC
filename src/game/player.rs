@@ -51,6 +51,13 @@ pub struct Player {
     pub exhaustion: f32,
     pub food_timer: u32,
     pub fall_distance: f64,
+    /// The mob this player rides (sim/riding.rs).
+    pub vehicle: Option<i32>,
+    /// `boardingCooldown`: ticks before the player may get on something again.
+    pub boarding_cooldown: i32,
+    /// The mount this player took away when leaving (vanilla `RootVehicle`: the mob and its
+    /// passengers, `Attach` naming the one the player rode); loaded back on the next join.
+    pub root_vehicle: Option<Compound>,
     /// `currentImpulseImpactPos` (its height): a wind charge's push spares falls ending above
     /// it. Cleared by `impulse_grace` running out on a landing.
     pub impulse_y: Option<f64>,
@@ -98,6 +105,12 @@ pub struct Player {
     pub view: i32,
     /// Burning, breath and freezing (sim/environment.rs).
     pub env: Env,
+    /// The saved forms of the parrots on the left and right shoulder (empty: none), and the
+    /// game time the last one landed (sim/shoulders.rs).
+    pub shoulder: [Compound; 2],
+    pub shoulder_since: u64,
+    /// Flying, as the client last said (only counts in creative and spectator).
+    pub flying: bool,
     /// Standing in portals (sim/portal.rs).
     pub portal: PortalState,
     /// Sleeping in a bed (sim/bed.rs).
@@ -105,6 +118,9 @@ pub struct Player {
     /// Everything else from the save file, written back unchanged.
     pub extra: Compound,
 }
+
+/// Where the shoulder parrots are saved (vanilla ServerPlayer).
+const SHOULDER_KEYS: [&str; 2] = ["ShoulderEntityLeft", "ShoulderEntityRight"];
 
 /// What the world is doing to a player: vanilla `remainingFireTicks` (below 0: ticks of
 /// standing in fire before catching it), `airSupply`, `ticksFrozen` and the state the
@@ -115,6 +131,8 @@ pub struct Env {
     pub air: i32,
     pub frozen: i32,
     pub in_powder_snow: bool,
+    /// Touching water (`isInWater`), as of the last environment tick.
+    pub in_water: bool,
     /// Holding the sneak key (careful steps don't burn on magma blocks).
     pub sneaking: bool,
     pub extinguish_cooldown: i32,
@@ -168,7 +186,7 @@ pub struct PortalState {
 
 impl Default for Env {
     fn default() -> Env {
-        Env { fire: -20, air: 300, frozen: 0, in_powder_snow: false, sneaking: false, extinguish_cooldown: 0, last_pos: None, air_sent: 300 }
+        Env { fire: -20, air: 300, frozen: 0, in_powder_snow: false, in_water: false, sneaking: false, extinguish_cooldown: 0, last_pos: None, air_sent: 300 }
     }
 }
 
@@ -265,6 +283,9 @@ impl Player {
             exhaustion: 0.0,
             food_timer: 0,
             fall_distance: 0.0,
+            vehicle: None,
+            boarding_cooldown: 0,
+            root_vehicle: None,
             impulse_y: None,
             impulse_grace: 0,
             dead: false,
@@ -288,10 +309,18 @@ impl Player {
             health_dirty: true,
             xp_dirty: true,
             env: Env::default(),
+            shoulder: [Compound::new(), Compound::new()],
+            shoulder_since: 0,
+            flying: false,
             portal: PortalState::default(),
             sleep: Sleep::default(),
             extra: Compound::new(),
         }
+    }
+
+    /// Flying, if the game mode allows it (`getAbilities().flying`).
+    pub fn is_flying(&self) -> bool {
+        self.flying && (self.gamemode == 1 || self.gamemode == 3)
     }
 
     #[inline]
@@ -417,10 +446,17 @@ impl Player {
         self.book.load_nbt(c.compound("recipeBook"));
         self.ender = super::container::read_items(c.list("EnderItems"), 27);
         self.dead = self.health <= 0.0;
+        for (i, k) in SHOULDER_KEYS.iter().enumerate() {
+            self.shoulder[i] = c.compound(k).cloned().unwrap_or_default();
+        }
         // A dimension this server does not have puts the player back in the overworld spawn.
         let dim = c.str("Dimension").map(crate::world::dim::Dim::from_key).or_else(|| c.int("Dimension").map(|i| crate::world::dim::Dim::from_key(&i.to_string())));
         self.snap.dim = dim.flatten().unwrap_or_default();
         self.extra = c;
+        self.root_vehicle = match self.extra.remove("RootVehicle") {
+            Some(Tag::Compound(r)) => Some(r),
+            _ => None,
+        };
         // A player saved asleep wakes up on loading (vanilla `ServerPlayer.readAdditionalSaveData`).
         self.extra.remove("sleeping_pos");
         if dim.is_some_and(|d| d.is_none()) {
@@ -444,6 +480,16 @@ impl Player {
         c.insert("UUID", Tag::IntArray(vec![(u >> 96) as i32, (u >> 64) as i32, (u >> 32) as i32, u as i32]));
         c.insert("Health", Tag::Float(self.health));
         c.insert("AbsorptionAmount", Tag::Float(self.absorption));
+        if let Some(r) = &self.root_vehicle {
+            c.insert("RootVehicle", Tag::Compound(r.clone()));
+        }
+        for (i, k) in SHOULDER_KEYS.iter().enumerate() {
+            if self.shoulder[i].0.is_empty() {
+                c.remove(k);
+            } else {
+                c.insert(*k, Tag::Compound(self.shoulder[i].clone()));
+            }
+        }
         if self.effects.is_empty() {
             c.remove("active_effects");
         } else {
@@ -552,6 +598,7 @@ mod tests {
             bedrock: None,
             equipment: Arc::new(Default::default()),
             look: Default::default(),
+            shoulders: [None; 2],
             dim: Default::default(),
         };
         Player::new(snap, tokio::sync::mpsc::unbounded_channel().0, 0)

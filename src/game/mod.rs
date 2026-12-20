@@ -80,6 +80,16 @@ pub struct PlayerSnapshot {
     pub look: Arc<effect::Look>,
     /// The dimension the player is in (others only see players in their own).
     pub dim: crate::world::dim::Dim,
+    /// Parrots riding on the left and right shoulder.
+    pub shoulders: [Option<Shoulder>; 2],
+}
+
+/// A parrot on a player's shoulder: its variant, and the entity id Bedrock clients draw it
+/// with (Bedrock has no shoulder parrots: they see a parrot actor riding the player).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shoulder {
+    pub variant: u8,
+    pub actor: i32,
 }
 
 /// A Bedrock player's details as other Bedrock clients see them.
@@ -174,6 +184,13 @@ pub enum Event {
     LevelEvent { x: i32, y: i32, z: i32, java: i32, bedrock: i32, data: i32 },
     /// A Bedrock level event at an exact position with its own data (the dispenser's smoke).
     BedrockLevelEvent { pos: [f32; 3], id: i32, data: i32 },
+    /// A level event that carries far (vanilla `globalLevelEvent`: the dragon's death roar),
+    /// its position already worked out for this player, or (`global` false) an ordinary one
+    /// sent to players nearby. Bedrock clients play the named sound instead.
+    GlobalLevelEvent { pos: [i32; 3], java: i32, data: i32, bedrock: &'static str, global: bool },
+    /// Where a dragon's body parts are, for Bedrock clients (which show them as hit boxes
+    /// of their own), with its wing flap and growl sounds (Java clients play those).
+    DragonParts { id: i32, parts: [[f32; 3]; 8], flap: bool, growl: bool },
     Swing { id: i32 },
     /// Block break particles and sound, for everyone but the breaker.
     BlockBroken { by: i32, x: i32, y: i32, z: i32, state: u16 },
@@ -210,6 +227,8 @@ pub enum Event {
     BlockAction { x: i32, y: i32, z: i32, action: u8, param: u8, block: u16 },
     /// How a player's effects look to others changed (invisible, glowing, particles).
     Look { id: i32, look: Arc<effect::Look> },
+    /// The parrots on a player's shoulders changed (sent to everyone, the player too).
+    Shoulders { id: i32, shoulders: [Option<Shoulder>; 2] },
     /// A totem of undying saved `id` (animation and sound).
     Totem { id: i32 },
     /// Teleport particles where `id` arrived (chorus fruit).
@@ -328,7 +347,7 @@ pub enum Event {
     MobUpdates(Vec<mob::track::MobUpdate>),
     /// A mob's own sound: Java plays the event in the mob's sound source, Bedrock plays
     /// the level sound event `bedrock` for the actor identifier `entity`.
-    MobSound { java: &'static str, bedrock: &'static str, pos: [f64; 3], volume: f32, pitch: f32, source: u8, entity: &'static str, baby: bool },
+    MobSound { java: &'static str, bedrock: &'static str, pos: [f64; 3], volume: f32, pitch: f32, source: u8, entity: &'static str, baby: bool, block: u16 },
 
     // ----- for one player only (mobs) -----
     /// Mobs that came into this player's tracking range.
@@ -397,6 +416,8 @@ pub enum ToGame {
     UseItemOn { id: i32, hand: u8, x: i32, y: i32, z: i32, face: u8, cursor: [f32; 3], sneaking: bool, seq: i32 },
     /// The player pressed or let go of sneak (spectators stop spectating).
     Sneak { id: i32, sneaking: bool },
+    /// The player started or stopped flying (creative and spectator only).
+    Flying { id: i32, on: bool },
     /// The client's view distance (Java render distance, clamped to 2..=server's).
     ViewDistance { id: i32, view: i32 },
     /// The client opened a tab of the advancement screen.
@@ -441,8 +462,14 @@ pub enum ToGame {
     Respawn { id: i32 },
     /// The player pressed "Leave Bed".
     LeaveBed { id: i32 },
+    /// Get off what the player rides (Bedrock's "leave vehicle"; Java clients dismount by
+    /// sneaking).
+    Dismount { id: i32 },
     /// Save everyone (shutdown); replies when done.
     Save { reply: oneshot::Sender<()> },
+    /// Shut down: the game loop ends, plugins stop, everything is saved, then the reply
+    /// comes (so the runtime outlives the game thread's timers and plugin calls).
+    Stop { reply: oneshot::Sender<()> },
     /// A player ran a command (the line without its leading `/`).
     Command { id: i32, line: String },
     /// The console or RCON ran a command; the output lines come back.
@@ -455,9 +482,9 @@ impl ToGame {
     /// The player a request comes from (None for joins and server requests).
     pub fn player(&self) -> Option<i32> {
         match self {
-            ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::Swing { id, .. } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } => Some(*id),
-            ToGame::LeaveBed { id } => Some(*id),
-            ToGame::Join { .. } | ToGame::Save { .. } | ToGame::ServerCommand { .. } => None,
+            ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::Swing { id, .. } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } => Some(*id),
+            ToGame::LeaveBed { id } | ToGame::Dismount { id } => Some(*id),
+            ToGame::Join { .. } | ToGame::Save { .. } | ToGame::Stop { .. } | ToGame::ServerCommand { .. } => None,
         }
     }
 }
@@ -507,10 +534,16 @@ impl GameHandle {
         self.send(ToGame::ServerCommand { line, rcon, reply });
         rx.await.unwrap_or_default()
     }
-    /// Save all players' data (on shutdown).
+    /// Save all players' data.
     pub async fn save(&self) {
         let (reply, rx) = oneshot::channel();
         self.send(ToGame::Save { reply });
+        let _ = rx.await;
+    }
+    /// Stop the game thread and save everything (on shutdown).
+    pub async fn stop(&self) {
+        let (reply, rx) = oneshot::channel();
+        self.send(ToGame::Stop { reply });
         let _ = rx.await;
     }
 }

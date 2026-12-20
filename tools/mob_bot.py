@@ -31,13 +31,13 @@ def on_packet(self, pid, data):
             eid, j = javabot.rvi(data, 0); j += 16; _, j = javabot.rvi(data, j)
             where[eid] = list(struct.unpack('>ddd', data[j:j+24]))
         elif pid in (55, 56):
-            eid, j = javabot.rvi(data, 0); _, j = javabot.rvi(data, j)
+            eid, j = javabot.rvi(data, 0)
             if eid in where:
-                for k, d in enumerate(struct.unpack('>hhh', data[j:j+6])):
-                    where[eid][k] += d / 4096
+                for k, d in enumerate(javabot.read_delta(data, j)[0]):
+                    where[eid][k] += d
         elif pid == 36:
-            eid, j = javabot.rvi(data, 0); _, j = javabot.rvi(data, j)
-            where[eid] = list(struct.unpack('>ddd', data[j:j+24]))
+            eid, j = javabot.rvi(data, 0)
+            where[eid] = javabot.read_path(data, j)[0]
         if pid in (55, 56, 58, 86, 104, 102, 135, 26, 36):
             eid, _ = javabot.rvi(data, 0)
             seen.append((time.time(), pid, eid, data))
@@ -92,6 +92,9 @@ ok &= expect(len(moves) >= 3, f'pig walks around: {len(moves)} move packets')
 ok &= expect(len(turns) >= 3, f'pig turns and looks around: {len(turns)} rotation packets')
 sounds = [e for e in a.events if e[0] == 'sound' and 'pig' in e[1]]
 ok &= expect(True, f'pig sounds so far: {[s[1] for s in sounds]}')
+# Pigs play their sound variant's step sound at 0.15 volume, in the neutral sound source (6).
+steps = [x for x in a.sounds if re.fullmatch(r'minecraft:entity\.pig[a-z_]*\.step', x[0])]
+ok &= expect(len(steps) >= 2 and all(x[1] == 6 and x[3] == 0.15 and x[4] == 1.0 for x in steps), f'walking pig steps: {steps[:3]} ({len(steps)})')
 
 # Hit it with a sword until it dies (pigs have 10 health, a diamond sword deals 7).
 a.creative(36, 'diamond_sword', 1); a.pump(1.0)

@@ -114,9 +114,9 @@ fn sendable_particle(t: &Tag) -> Option<Particle> {
     let parsed = crate::game::particle::parse(ty, Some(c)).ok()?;
     let mut head = Vec::new();
     crate::net::buf::Put::var(&mut head, ty as i32);
-    if ty as i32 == ENTITY_EFFECT && parsed.java.len() == head.len() + 4 {
+    if (ty as i32 == ENTITY_EFFECT || crate::game::effect::particle_has_power(ty)) && parsed.java.len() == head.len() + 4 {
         let b = &parsed.java[head.len()..];
-        return Some(Particle { ty: ENTITY_EFFECT, color: i32::from_be_bytes([b[0], b[1], b[2], b[3]]) });
+        return Some(Particle { ty: ty as i32, color: i32::from_be_bytes([b[0], b[1], b[2], b[3]]) });
     }
     (parsed.java.len() == head.len()).then_some(Particle { ty: ty as i32, color: 0 })
 }
@@ -143,6 +143,39 @@ pub fn lingering(pos: [f64; 3], owner: Option<(Uuid, i32)>, item: &ItemStack) ->
         None => 1.0,
     };
     set_potion(&mut m, item.component("potion_contents").cloned(), scale);
+    m
+}
+
+/// The cloud a dragon fireball leaves (`DragonFireball.onHit`): dragon's breath, radius 3
+/// growing to 7 over 600 ticks, instant damage II at a quarter of its duration.
+pub fn dragon_breath(pos: [f64; 3], owner: Option<(Uuid, i32)>) -> Mob {
+    breath(pos, owner, 3.0, 600, (7.0 - 3.0) / 600.0, 1, 1)
+}
+
+/// A cloud of dragon's breath (`DragonSittingFlamingPhase` at the dragon's head, and
+/// `DragonFireball.onHit`): the `dragon_breath` particle at power 1, instant damage at
+/// `amplifier` for `effect_duration`, a quarter of the effect's duration, owned by the dragon.
+pub fn breath(pos: [f64; 3], owner: Option<(Uuid, i32)>, radius: f32, duration: i32, radius_per_tick: f32, amplifier: u8, effect_duration: i32) -> Mob {
+    let mut m = Mob::new(id::AREA_EFFECT_CLOUD, 0, pos, SpawnReason::Triggered);
+    let c = cloud_mut(&mut m).unwrap();
+    if let Some((u, i)) = owner {
+        c.owner = Some(u);
+        c.owner_id = i;
+    }
+    let mut particle = Compound::new();
+    particle.insert("type", Tag::String("minecraft:dragon_breath".into()));
+    particle.insert("power", Tag::Float(1.0));
+    c.custom_particle = Some(Tag::Compound(particle));
+    c.duration = duration;
+    c.radius_per_tick = radius_per_tick;
+    let mut effect = Compound::new();
+    effect.insert("id", Tag::String("minecraft:instant_damage".into()));
+    effect.insert("amplifier", Tag::Byte(amplifier as i8));
+    effect.insert("duration", Tag::Int(effect_duration));
+    let mut contents = Compound::new();
+    contents.insert("custom_effects", Tag::List(10, vec![Tag::Compound(effect)]));
+    set_radius(&mut m, radius);
+    set_potion(&mut m, Some(Tag::Compound(contents)), 0.25);
     m
 }
 
