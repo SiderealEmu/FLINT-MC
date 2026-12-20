@@ -568,7 +568,7 @@ impl Sim {
         (x.clamp(-BORDER_MAX, BORDER_MAX - e), z.clamp(-BORDER_MAX, BORDER_MAX - e))
     }
 
-    fn border_contains(&self, d: Dim, p: P) -> bool {
+    pub(super) fn border_contains(&self, d: Dim, p: P) -> bool {
         let (x, z) = (p[0] as f64, p[2] as f64);
         if d == Dim::Overworld {
             return self.cmd.border.contains(x, z);

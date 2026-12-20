@@ -60,6 +60,8 @@ mod time;
 mod pistons;
 mod projectile;
 #[cfg(test)]
+mod projectile_block_tests;
+#[cfg(test)]
 mod projectile_tests;
 mod plants;
 #[cfg(test)]
@@ -1802,7 +1804,9 @@ impl Sim {
             }
         }
         if survival && harvest {
-            let drops = super::loot::block_drops_with(place::loot_half(state), Some(&tool), be.as_ref());
+            // The player is the loot's "this" entity (chorus flowers and snow check for one).
+            let this = super::loot::This { on_fire: self.players.get(&id).is_some_and(|p| p.env.fire > 0), ..Default::default() };
+            let drops = super::loot::block_drops_by(place::loot_half(state), Some(&tool), be.as_ref(), Some(&this));
             for d in drops {
                 self.pop_resource(x, y, z, d);
             }
@@ -1830,6 +1834,11 @@ impl Sim {
             } else if campfire::is_campfire(name) {
                 // Food on a campfire falls off (vanilla `preRemoveSideEffects`).
                 self.drop_contents([x, y, z], super::container::read_items(be.list("Items"), 4));
+            } else if name == "decorated_pot" {
+                // The item stored in a pot spills (`DecoratedPotBlockEntity`).
+                if let Some(item) = be.compound("item").map(ItemStack::from_nbt).filter(|s| !s.is_empty()) {
+                    self.drop_contents([x, y, z], vec![item]);
+                }
             } else if menu::screen_of(name).is_some_and(|k| k.block_size().is_some()) {
                 // Chests, barrels, dispensers, droppers, hoppers, furnaces and brewing stands
                 // spill their contents.
@@ -1976,6 +1985,10 @@ impl Sim {
             }
             let may_build = self.players.get(&id).is_some_and(|p| p.gamemode != 2);
             if self.redstone_use([x, y, z], clicked, may_build) {
+                return;
+            }
+            if self.bell_use([x, y, z], clicked, face, cursor[1] as f64) {
+                self.broadcast(Event::Swing { id });
                 return;
             }
             if self.plant_use([x, y, z], clicked, &stack) {

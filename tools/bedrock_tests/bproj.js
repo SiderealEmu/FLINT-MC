@@ -8,7 +8,8 @@
 // lingering potion leaves a minecraft:area_effect_cloud (Geyser's metadata: radius, colour,
 // mob_spell particles, the client's own timer off) that shrinks as it gives its effect, and
 // a wind charge (minecraft:wind_charge_projectile) bursts on the wall with the wind
-// explosion particles and the wind_charge.burst sound.
+// explosion particles and the wind_charge.burst sound, and an arrow swings a bell (its
+// Bell block actor ringing, as Geyser sends it).
 // The server must read console commands from a file: node bproj.js <port> <console file>
 // appends "op BedProj" to it.
 const bedrock = require('bedrock-protocol')
@@ -214,6 +215,23 @@ async function main() {
   check('it bursts with the wind_charge.burst sound', sounds(m).includes('wind_charge.burst'), short(sounds(m)))
   const parts = since(m, 'spawn_particle_effect').map(p => p.particle_name)
   check('and the wind explosion particles', parts.includes('minecraft:wind_explosion_emitter'), short(parts))
+
+  // ---- an arrow rings a bell ----
+  await run(`setblock ${at(0, 2, 10)} stone`)
+  await run(`setblock ${at(0, 1, 10)} bell[attachment=ceiling,facing=north]`, 400)
+  await run('give BedProj arrow 2', 400)
+  await walk(X + 0.5, Z + 7.5)
+  rot.yaw = 0; rot.pitch = 0
+  await sleep(300)
+  m = mark()
+  use(0)
+  await sleep(1300)
+  release(0)
+  await sleep(700)
+  const nbtv = (p, k) => { const v = p && p.nbt && p.nbt.value && p.nbt.value[k]; return v && v.value }
+  const bells = since(m, 'block_entity_data').filter(p => p.position.x === X && p.position.y === y + 1 && p.position.z === Z + 10)
+  check('an arrow swings the bell (a ringing Bell block actor, from the north)', bells.some(p => nbtv(p, 'id') === 'Bell' && nbtv(p, 'Ringing') === 1 && nbtv(p, 'Direction') === 2), short(bells))
+  check('with the bell sound', sounds(m).includes('block.bell.hit'), short(sounds(m)))
 
   await run('gamerule natural_health_regeneration true')
   await run('difficulty easy')

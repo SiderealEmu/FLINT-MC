@@ -132,6 +132,30 @@ fn clip_box(min: [f64; 3], max: [f64; 3], from: [f64; 3], to: [f64; 3]) -> Optio
 }
 
 /// `AABB.clip` for an entity's box: the entry point.
+/// Does the segment from `from` to `to` touch the box (ends included)?
+fn segment_touches(b: &Aabb, from: [f64; 3], to: [f64; 3]) -> bool {
+    let (mut t0, mut t1) = (0.0_f64, 1.0_f64);
+    for a in 0..3 {
+        let d = to[a] - from[a];
+        if d.abs() < 1.0e-12 {
+            if from[a] < b.min[a] || from[a] > b.max[a] {
+                return false;
+            }
+            continue;
+        }
+        let (mut ta, mut tb) = ((b.min[a] - from[a]) / d, (b.max[a] - from[a]) / d);
+        if ta > tb {
+            std::mem::swap(&mut ta, &mut tb);
+        }
+        t0 = t0.max(ta);
+        t1 = t1.min(tb);
+        if t0 > t1 {
+            return false;
+        }
+    }
+    true
+}
+
 fn clip_aabb(b: &Aabb, from: [f64; 3], to: [f64; 3]) -> Option<[f64; 3]> {
     clip_box(b.min, b.max, from, to).map(|(t, _)| [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t, from[2] + (to[2] - from[2]) * t])
 }
@@ -644,6 +668,9 @@ impl Sim {
                 }
             }
             pj::proj_mut(m).unwrap().in_ground_time += 1;
+            if !m.removed {
+                self.projectile_inside_blocks(m, m.pos);
+            }
             m.data.set_flag(meta::ENTITY_SHARED_FLAGS, mob::data::flag::ON_FIRE, m.fire_ticks > 0);
             self.arrow_ground_effects(m);
             return;
@@ -667,6 +694,7 @@ impl Sim {
             self.step_move_and_hit(m, owner, block, to);
         } else {
             m.pos = add(origin, movement);
+            self.projectile_inside_blocks(m, origin);
         }
         if m.removed {
             return;
@@ -709,6 +737,10 @@ impl Sim {
             hits.sort_by(|a, b| dist2(start, a.0.pos).partial_cmp(&dist2(start, b.0.pos)).unwrap_or(std::cmp::Ordering::Equal));
             let next = hits.first().map_or(end, |h| h.1);
             m.pos = next;
+            self.projectile_inside_blocks(m, start);
+            if m.removed {
+                break;
+            }
             if hits.is_empty() {
                 if let Some(b) = block {
                     self.hit_target_or_deflect(m, owner, Hit::Block(b));
@@ -738,9 +770,16 @@ impl Sim {
     /// projectile was deflected (nothing deflects it yet).
     fn hit_target_or_deflect(&mut self, m: &mut Mob, owner: Option<Owner>, hit: Hit) -> bool {
         if let Hit::Block(b) = hit {
-            if crate::data::behavior::air(self.world.get_block(b.block[0], b.block[1], b.block[2])) {
+            let state = self.world.get_block(b.block[0], b.block[1], b.block[2]);
+            if crate::data::behavior::air(state) {
                 return false;
             }
+            // `AbstractArrow.onHitBlock` remembers the block before the block reacts.
+            if pj::class(m.ty) == Some(Class::Arrow) {
+                pj::proj_mut(m).unwrap().last_state = Some(state);
+            }
+            // Every kind's `onHitBlock` starts with `Projectile.onHitBlock`.
+            self.projectile_hit_block(m, owner, b);
         }
         match pj::class(m.ty) {
             Some(Class::Arrow) => match hit {
@@ -971,9 +1010,7 @@ impl Sim {
     }
 
     /// `AbstractArrow.onHitBlock`: stick in, back off a hair, and go quiet.
-    fn arrow_hit_block(&mut self, m: &mut Mob, b: BlockHit) {
-        let state = self.world.get_block(b.block[0], b.block[1], b.block[2]);
-        pj::proj_mut(m).unwrap().last_state = Some(state);
+    fn arrow_hit_block(&mut self, m: &mut Mob, _b: BlockHit) {
         let v = m.vel;
         m.pos =
             [m.pos[0] - sign(v[0]) as f64 * 0.05_f32 as f64, m.pos[1] - sign(v[1]) as f64 * 0.05_f32 as f64, m.pos[2] - sign(v[2]) as f64 * 0.05_f32 as f64];
@@ -988,6 +1025,155 @@ impl Sim {
         p.shake = pj::SHAKE_TIME;
         p.sound = "entity.arrow.hit";
         p.pierced = None;
+    }
+
+    // ---------- what projectiles do to blocks ----------
+
+    /// `Projectile.mayInteract`: a player's projectile may where the player may (inside the
+    /// world border), a mob's only with mob griefing on.
+    fn projectile_may_interact(&self, owner: Option<Owner>, p: P) -> bool {
+        match owner {
+            Some(o) if o.player => self.border_contains(self.dim(), p),
+            Some(_) => self.rules.bool("mob_griefing"),
+            None => true,
+        }
+    }
+
+    /// `Projectile.mayBreak`: impact projectiles break blocks while the game rule allows,
+    /// unless an adventure mode player (or, with no owner, an adventure default game mode)
+    /// or a mob without mob griefing threw them.
+    fn projectile_may_break(&self, m: &Mob, owner: Option<Owner>) -> bool {
+        m.tagged("impact_projectiles")
+            && self.rules.bool("projectiles_can_break_blocks")
+            && match owner {
+                Some(o) if o.player => self.players.get(&o.id).is_some_and(|p| p.gamemode != 2),
+                Some(_) => self.rules.bool("mob_griefing"),
+                None => self.s.gamemode != 2,
+            }
+    }
+
+    /// `BlockBehaviour.onProjectileHit` of the blocks that react: target blocks give a signal,
+    /// bells ring, amethyst chimes, big dripleaves tip, burning projectiles prime TNT and light
+    /// campfires and candles, and impact projectiles break chorus flowers, decorated pots and
+    /// (tridents only) pointed dripstone.
+    fn projectile_hit_block(&mut self, m: &Mob, owner: Option<Owner>, b: BlockHit) {
+        let p = b.block;
+        let state = self.world.get_block(p[0], p[1], p[2]);
+        let burning = m.fire_ticks > 0;
+        let at = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
+        // The projectile is the loot's "this" when it breaks a block (`destroyBlock(pos, true, projectile)`).
+        let this = crate::game::loot::This { on_fire: burning, ..Default::default() };
+        match kind::of(state) {
+            Kind::Target => {
+                self.target_hit(state, p, b.face, b.pos, pj::class(m.ty) == Some(Class::Arrow));
+            }
+            Kind::Bell => {
+                self.bell_hit(state, p, b.face, b.pos[1] - p[1] as f64);
+            }
+            Kind::Tnt => {
+                if burning && self.projectile_may_interact(owner, p) && self.prime_tnt(p, owner.map(|o| o.id)) {
+                    self.remove_block(p, false);
+                }
+            }
+            _ => match crate::data::items::block_extra(kind::block(state)).class {
+                "AmethystBlock" | "BuddingAmethystBlock" | "AmethystClusterBlock" => {
+                    let pitch = 0.5 + fastrand::f32() * 1.2;
+                    self.broadcast_near(
+                        at,
+                        16.0,
+                        Event::Sound { java: "block.amethyst_block.chime", bedrock: "chime.amethyst_block", pos: at, volume: 1.0, pitch },
+                    );
+                }
+                "BigDripleafBlock" => self.dripleaf_tilt(state, p, "full", true),
+                "CampfireBlock" | "CandleBlock" | "CandleCakeBlock" => {
+                    // Candles ask nothing more; campfires want someone allowed to.
+                    let campfire = super::campfire::is_campfire(registry().block_of(state).name);
+                    if burning && super::campfire::can_light(state) && (!campfire || self.projectile_may_interact(owner, p)) {
+                        self.set_block_flags(p, kind::set_bool(state, "lit", true), fl::ALL | fl::IMMEDIATE);
+                    }
+                }
+                "ChorusFlowerBlock" if self.projectile_may_interact(owner, p) && self.projectile_may_break(m, owner) => {
+                    self.destroy_block_by(p, true, UPDATE_LIMIT, Some(&this));
+                }
+                "DecoratedPotBlock" if self.projectile_may_interact(owner, p) && self.projectile_may_break(m, owner) => {
+                    self.set_block_flags(p, kind::set_bool(state, "cracked", true), fl::INVISIBLE | fl::SKIP_BE_SIDE_EFFECTS);
+                    let cracked = self.world.get_block(p[0], p[1], p[2]);
+                    let be = self.world.block_entity(p[0], p[1], p[2]);
+                    self.destroy_block_by(p, true, UPDATE_LIMIT, Some(&this));
+                    if let Some(be) = be {
+                        self.spill_block_entity(p, cracked, &be);
+                    }
+                }
+                _ if super::speleothem::kind_of(state).is_some()
+                    && m.ty == ty::TRIDENT
+                    && length(m.vel) > 0.6
+                    && self.projectile_may_interact(owner, p)
+                    && self.projectile_may_break(m, owner) =>
+                {
+                    self.destroy_block_world(p, true, UPDATE_LIMIT);
+                }
+                _ => {}
+            },
+        }
+    }
+
+    /// `Entity.applyEffectsFromBlocks` for a projectile that moved from `from` to where it is:
+    /// pressure plates, tripwires and wooden buttons in its way react (`entityInside`). It is
+    /// out of the mob list while it flies, so they find it through `eng.mover`.
+    fn projectile_inside_blocks(&mut self, m: &Mob, from: [f64; 3]) {
+        let to = m.pos;
+        let bb = m.bb();
+        let (hw, h) = ((bb.max[0] - bb.min[0]) / 2.0, bb.max[1] - bb.min[1]);
+        let e = 1.0e-5_f32 as f64;
+        let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+        // The blocks the (slightly shrunk) box passes through, half a block at a time.
+        let steps = (length(d) / 0.5).ceil().clamp(1.0, 64.0) as usize;
+        let mut cells: Vec<P> = Vec::new();
+        for i in 0..=steps {
+            let t = i as f64 / steps as f64;
+            let c = [from[0] + d[0] * t, from[1] + d[1] * t, from[2] + d[2] * t];
+            let lo = [(c[0] - hw + e).floor() as i32, (c[1] + e).floor() as i32, (c[2] - hw + e).floor() as i32];
+            let hi = [(c[0] + hw - e).floor() as i32, (c[1] + h - e).floor() as i32, (c[2] + hw - e).floor() as i32];
+            for x in lo[0]..=hi[0] {
+                for y in lo[1]..=hi[1] {
+                    for z in lo[2]..=hi[2] {
+                        if !cells.contains(&[x, y, z]) {
+                            cells.push([x, y, z]);
+                        }
+                    }
+                }
+            }
+        }
+        let mut found: Vec<P> = Vec::new();
+        for c in cells {
+            let Some(state) = self.world.loaded_block(c[0], c[1], c[2]) else { continue };
+            if !Self::reacts_to_entities(state) {
+                continue;
+            }
+            // A tripwire's string has its own shape (`getEntityInsideCollisionShape`): the
+            // box has to go through it (`collidedWithShapeMovingFrom`).
+            if kind::of(state) == Kind::Tripwire {
+                let s = Self::wire_shape(c, state);
+                let grown = Aabb { min: [s.min[0] - hw, s.min[1] - h, s.min[2] - hw], max: [s.max[0] + hw, s.max[1], s.max[2] + hw] };
+                if !segment_touches(&grown, from, to) {
+                    continue;
+                }
+            }
+            found.push(c);
+        }
+        if found.is_empty() {
+            return;
+        }
+        self.eng.mover = Some((bb, pj::class(m.ty) == Some(Class::Arrow)));
+        for c in found {
+            let state = self.world.get_block(c[0], c[1], c[2]);
+            if kind::of(state) == Kind::Tripwire {
+                self.wire_entity_inside(c, state, true);
+            } else {
+                self.entity_inside_block(c, state);
+            }
+        }
+        self.eng.mover = None;
     }
 
     // ---------- tridents ----------
@@ -1090,6 +1276,7 @@ impl Sim {
             hit = Some(Hit::Entity(t, at));
         }
         m.pos = hit.map_or(to, |h| h.pos());
+        self.projectile_inside_blocks(m, from);
         // `updateRotation`.
         let v = m.vel;
         let sd = (v[0] * v[0] + v[2] * v[2]).sqrt();
@@ -1173,6 +1360,7 @@ impl Sim {
             m.head_yaw = yaw;
         }
         m.pos = hit.map_or(to, |h| h.pos());
+        self.projectile_inside_blocks(m, from);
         self.projectile_tick_tail(m, owner);
         if let Some(p) = pj::proj_mut(m) {
             p.no_deflect = (p.no_deflect - 1).max(0);

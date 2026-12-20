@@ -213,16 +213,21 @@ impl Sim {
         }
     }
 
-    /// Entities in the string's shape (`checkPressed` looks at its bounds).
-    fn wire_pressed_by_entities(&self, p: P, state: u16) -> bool {
+    /// The string's shape (vanilla `TripWireBlock` shapes: low when attached).
+    pub(super) fn wire_shape(p: P, state: u16) -> physics::Aabb {
         let (y0, y1) = if kind::get_bool(state, "attached") { (1.0 / 16.0, 2.5 / 16.0) } else { (0.0, 0.5) };
-        let bb = physics::Aabb { min: [p[0] as f64, p[1] as f64 + y0, p[2] as f64], max: [p[0] as f64 + 1.0, p[1] as f64 + y1, p[2] as f64 + 1.0] };
-        self.entities_touching_box(&bb)
+        physics::Aabb { min: [p[0] as f64, p[1] as f64 + y0, p[2] as f64], max: [p[0] as f64 + 1.0, p[1] as f64 + y1, p[2] as f64 + 1.0] }
     }
 
-    /// `TripWireBlock.entityInside`.
-    pub(super) fn wire_entity_inside(&mut self, p: P, state: u16) {
-        if !kind::get_bool(state, "powered") && !self.has_block_tick(p, kind::block(state)) && self.wire_pressed_by_entities(p, state) {
+    /// Entities in the string's shape (`checkPressed` looks at its bounds).
+    fn wire_pressed_by_entities(&self, p: P, state: u16) -> bool {
+        self.entities_touching_box(&Self::wire_shape(p, state))
+    }
+
+    /// `TripWireBlock.entityInside`: `inside` when the caller already knows the entity went
+    /// through the string, else the entities in it are looked for.
+    pub(super) fn wire_entity_inside(&mut self, p: P, state: u16, inside: bool) {
+        if !kind::get_bool(state, "powered") && !self.has_block_tick(p, kind::block(state)) && (inside || self.wire_pressed_by_entities(p, state)) {
             self.wire_check_pressed(p, true);
         }
     }

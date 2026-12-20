@@ -259,6 +259,8 @@ impl Sim {
         let mut inside = Inside::default();
         // The first portal block the player is in (sim/portal.rs).
         let mut portal: Option<(crate::game::player::PortalKind, [i32; 3])> = None;
+        // Big dripleaves the player is in (stands on).
+        let mut leaves: Vec<[i32; 3]> = Vec::new();
         let inner = Aabb { min: b.min.map(|v| v + 1.0e-5_f32 as f64), max: b.max.map(|v| v - 1.0e-5_f32 as f64) };
         let (lo, hi) = (inner.min.map(|v| v.floor() as i32), inner.max.map(|v| v.floor() as i32));
         for x in lo[0]..=hi[0] {
@@ -282,6 +284,9 @@ impl Sim {
                         o.intersects(&b)
                     };
                     if in_block {
+                        if super::flora::is_big_dripleaf(s) {
+                            leaves.push([x, y, z]);
+                        }
                         match sp {
                             Special::Fire | Special::SoulFire => {
                                 inside.on[CLEAR_FREEZE] = true;
@@ -334,6 +339,9 @@ impl Sim {
         }
         if let Some((kind, at)) = portal {
             self.player_in_portal(id, kind, at);
+        }
+        for leaf in leaves {
+            self.dripleaf_stood_on(leaf, pos[1], on_ground);
         }
         for (kind, amount) in hurts {
             self.hurt(id, amount, kind, None, 0.0);
