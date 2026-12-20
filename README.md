@@ -458,6 +458,15 @@ environment variables:
 
 ## License
 
-MIT (see [LICENSE](LICENSE)). This covers Flint's own code. Data derived from Minecraft
-stays subject to Mojang's terms; Mojang's own files are read from the server jar at first
-start and never redistributed.
+Flint is dual-licensed under either of
+
+- the Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE)), or
+- the MIT license ([LICENSE-MIT](LICENSE-MIT)),
+
+at your option. This covers Flint's own code. Data derived from Minecraft stays subject to
+Mojang's terms; Mojang's own files are read from the server jar at first start and never
+redistributed.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for
+inclusion in Flint by you, as defined in the Apache-2.0 license, shall be dual-licensed as
+above, without any additional terms or conditions.

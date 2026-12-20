@@ -15,6 +15,7 @@ pub mod placement;
 pub mod predicate;
 pub mod sculk;
 pub mod shape;
+pub mod shape_blocks;
 pub mod state;
 pub mod survive;
 pub mod tree;

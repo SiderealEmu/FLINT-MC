@@ -5,7 +5,7 @@
 use super::piece::{PieceBase, bs, create_chest};
 use super::{BoundingBox, Gc, Piece, Start};
 use crate::nbt::{Compound, Tag};
-use crate::world::worldgen::feature::level::{Dir, Hm, P, Region, block_of, is_air, with_prop};
+use crate::world::worldgen::feature::level::{Dir, Hm, P, Region, is_air, with_prop};
 use crate::world::worldgen::rand::Random;
 use crate::world::worldgen::terrain::Generator;
 

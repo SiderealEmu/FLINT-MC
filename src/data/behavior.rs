@@ -67,18 +67,13 @@ fn table() -> &'static Table {
             .collect();
         let nb = u16::from_le_bytes([RAW[i], RAW[i + 1]]) as usize;
         i += 2;
-        // Vanilla lists blocks in registry order, which is the order of their state ids;
-        // Flint's block indices are alphabetical.
-        let r = crate::data::blocks::registry();
-        let mut order: Vec<usize> = (0..r.blocks.len()).collect();
-        order.sort_by_key(|&b| r.blocks[b].base);
-        let mut blocks = vec![BlockFacts::default(); r.blocks.len()];
-        for k in 0..nb {
-            if let Some(&b) = order.get(k) {
-                blocks[b] = BlockFacts { ignite: RAW[i], burn: RAW[i + 1], class: RAW[i + 2] };
-            }
-            i += 3;
-        }
+        let blocks = (0..nb)
+            .map(|_| {
+                let b = BlockFacts { ignite: RAW[i], burn: RAW[i + 1], class: RAW[i + 2] };
+                i += 3;
+                b
+            })
+            .collect();
         Table { states, blocks }
     })
 }
@@ -176,35 +171,51 @@ pub fn empty_shape(state: u16) -> bool {
     table().states[state as usize].flags & 64 != 0
 }
 
+/// Per-block facts by our block index. The table is in vanilla registry order (the order of
+/// the blocks' state ids), while our block indices are alphabetical.
+fn block_facts(block: u16) -> Option<&'static BlockFacts> {
+    static ORDER: OnceLock<Vec<u16>> = OnceLock::new();
+    let order = ORDER.get_or_init(|| {
+        let r = crate::data::blocks::registry();
+        let mut by_base: Vec<usize> = (0..r.blocks.len()).collect();
+        by_base.sort_by_key(|&i| r.blocks[i].base);
+        let mut order = vec![0u16; r.blocks.len()];
+        for (rank, i) in by_base.into_iter().enumerate() {
+            order[i] = rank as u16;
+        }
+        order
+    });
+    table().blocks.get(*order.get(block as usize)? as usize)
+}
+
 /// Fire: how readily the block catches fire from a neighbour (0: never).
 #[inline]
 pub fn ignite_odds(block: u16) -> u8 {
-    table().blocks.get(block as usize).map_or(0, |b| b.ignite)
+    block_facts(block).map_or(0, |b| b.ignite)
 }
 
 /// Fire: how readily a burning block is consumed.
 #[inline]
 pub fn burn_odds(block: u16) -> u8 {
-    table().blocks.get(block as usize).map_or(0, |b| b.burn)
+    block_facts(block).map_or(0, |b| b.burn)
 }
 
 /// The block holds fluids itself (vanilla `LiquidBlockContainer`: waterloggable blocks, kelp...).
 #[inline]
 pub fn liquid_container(block: u16) -> bool {
-    table().blocks.get(block as usize).is_some_and(|b| b.class & 1 != 0)
+    block_facts(block).is_some_and(|b| b.class & 1 != 0)
 }
 
 /// Vanilla `BucketPickup`.
 #[inline]
 pub fn bucket_pickup(block: u16) -> bool {
-    table().blocks.get(block as usize).is_some_and(|b| b.class & 2 != 0)
+    block_facts(block).is_some_and(|b| b.class & 2 != 0)
 }
 
 /// Vanilla `hasDynamicShape` (shape depends on more than the state).
 #[inline]
-#[allow(dead_code)]
 pub fn dynamic_shape(block: u16) -> bool {
-    table().blocks.get(block as usize).is_some_and(|b| b.class & 4 != 0)
+    block_facts(block).is_some_and(|b| b.class & 4 != 0)
 }
 
 #[cfg(test)]
@@ -233,8 +244,12 @@ mod tests {
         let planks = r.block("oak_planks").unwrap();
         assert_eq!((ignite_odds(r.block_index(planks.default)), burn_odds(r.block_index(planks.default))), (5, 20));
         assert!(liquid_container(r.block_index(wl)));
-        assert!(!liquid_container(r.block_index(ids::WATER)) && bucket_pickup(r.block_index(ids::WATER)));
-        assert!(liquid_container(r.block_index(r.state("spruce_stairs", |_| None).unwrap())));
+        // per-block facts line up with our (alphabetical) block indices
+        let idx = |n: &str| r.block_index(r.block(n).unwrap().default);
+        assert!(liquid_container(idx("spruce_stairs")) && liquid_container(idx("kelp")) && !liquid_container(idx("bamboo")));
+        assert!(bucket_pickup(idx("powder_snow")) && !liquid_container(idx("stone")));
+        assert_eq!((ignite_odds(idx("hay_block")), burn_odds(idx("hay_block"))), (60, 20));
+        assert!(dynamic_shape(idx("moving_piston")) && !dynamic_shape(idx("stone")));
         let slab_bottom = r.state("oak_slab", |_| None).unwrap();
         assert!(sturdy(slab_bottom, DOWN, Support::Full) && !sturdy(slab_bottom, UP, Support::Full));
         // Note block instruments: stone is the bass drum (1), gold blocks bells (6), heads custom.
