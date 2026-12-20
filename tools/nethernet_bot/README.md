@@ -21,6 +21,16 @@ sender, packet id, length, payload in hex). From such a dump of Mojang's server,
 `assets/bedrock_block_definitions.bin` and `assets/bedrock_biome_definitions.bin` come
 from these.
 
+To compare Flint with Mojang's server, record a join to each and read the dumps:
+
+- `./nethernet_bot decode <dump> [id,id...]` prints every server packet (or only those ids)
+  as gophertunnel reads it, flagging bytes left over. `MAX=<n>` cuts long lines (default 2000).
+- `./nethernet_bot roundtrip <dump>` decodes the first three packets of each kind, encodes
+  them again and lists those that come back different or don't decode whole. NBT and actor
+  metadata come back in another key order without being wrong, so StartGame and
+  ItemRegistry always show up; Mojang's own dump shows the same differences in
+  CreativeContent and CraftingData (shields' blocking tick).
+
 Each command prints `PASS ...` or `FAIL: ...` and exits non-zero on failure. Run the server
 with `online_mode = false`: the bot has no Xbox Live account. `NN_SIGLOG=1` prints every
 signal (SDP offer and answer), `NN_DEBUG=1` turns on the libraries' debug logs.

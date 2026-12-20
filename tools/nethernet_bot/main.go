@@ -7,6 +7,9 @@
 //	nethernet_bot lanjoin [host:port] [seconds]   discover, then join over LAN signaling
 //	nethernet_bot blocks <dump> <out.bin> write the StartGame block definitions in a dump
 //	nethernet_bot payload <dump> <id> <out.bin>   write the first payload of a packet id
+//	nethernet_bot decode <dump> [id,id...]       print each server packet as gophertunnel reads it
+//	nethernet_bot roundtrip <dump>               report server packets gophertunnel can't read
+//	                                             whole or writes back differently
 //
 // With DUMP=<file>, join and lanjoin record every packet, one per line: milliseconds, sender
 // address, packet id, length and the payload in hex.
@@ -40,7 +43,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Println("usage: nethernet_bot ping|join|lan|lanjoin ...")
+		fmt.Println("usage: nethernet_bot ping|join|lan|lanjoin|blocks|payload|decode|roundtrip ...")
 		os.Exit(2)
 	}
 	if os.Getenv("NN_DEBUG") != "" {
@@ -60,6 +63,10 @@ func main() {
 		err = blocks(arg(2, ""), arg(3, ""))
 	case "payload":
 		err = payload(arg(2, ""), arg(3, ""), arg(4, ""))
+	case "decode":
+		err = decode(arg(2, ""), arg(3, ""))
+	case "roundtrip":
+		err = roundtrip(arg(2, ""))
 	default:
 		err = fmt.Errorf("unknown command %q", os.Args[1])
 	}
