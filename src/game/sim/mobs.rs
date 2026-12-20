@@ -89,7 +89,7 @@ impl Env {
 }
 
 /// A mob as other entities see it this tick.
-fn mob_ent(m: &Mob) -> Ent {
+pub(super) fn mob_ent(m: &Mob) -> Ent {
     let mut flags = 0;
     let mut set = |f: u32, on: bool| {
         if on {
@@ -147,7 +147,7 @@ fn mob_ent(m: &Mob) -> Ent {
 }
 
 /// A player as mobs see it.
-fn player_ent(p: &Player, now: u64) -> Ent {
+pub(super) fn player_ent(p: &Player, now: u64) -> Ent {
     let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
     let mut flags = Ent::LIVING;
     if !p.dead {
@@ -284,6 +284,9 @@ impl Sim {
         // loaded from disk or from data rejoins its team.
         m.team = self.cmd.scores.team_of(&m.uuid.to_string()).map(|t| Arc::from(t.name.as_str()));
         let id = m.id;
+        if m.b.vibration_user().is_some() {
+            self.register_listening_mob(id);
+        }
         self.mobs.list.insert(id, Box::new(m));
         if let Some(v) = mount {
             // `setChickenJockey(true)` then `startRiding(chicken, false, false)`.
@@ -362,6 +365,7 @@ impl Sim {
         let fall = physics::move_box(&self.world, &bb, [0.0, if invert { -2.0 } else { -1.0 }, 0.0]);
         let y = pos[1] as f64 + 1.0 + fall.delta[1];
         self.spawn_mob(ty, [at[0], y, at[2]], SpawnReason::SpawnItemUse, Some(fastrand::f32() * 360.0));
+        self.game_event_at(GameEvent::EntityPlace, pos, GameCtx::by(id));
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.gamemode != 1 {
             let mut s = p.inv.slots[slot].clone();
@@ -749,7 +753,7 @@ impl Sim {
     }
 
     /// Apply what mobs did. Actions that hurt or change other mobs may lead to more.
-    fn run_mob_actions(&mut self, env: &Env, scene: &Scene, region: &Region, actions: Vec<Action>) {
+    pub(super) fn run_mob_actions(&mut self, env: &Env, scene: &Scene, region: &Region, actions: Vec<Action>) {
         if actions.is_empty() {
             return;
         }
@@ -830,6 +834,13 @@ impl Sim {
                     }
                 }
                 Action::Xp { pos, amount } => self.award_xp(pos, amount),
+                // Game events (gameevent.rs): what sculk and wardens hear.
+                Action::GameEvent { event, pos, by, state } => self.game_event(event, pos, super::gameevent::GameCtx { source: by, state }),
+                Action::StepOn { pos, by } => {
+                    let state = self.world.get_block(pos[0], pos[1], pos[2]);
+                    self.sculk_step_on(pos, state, by);
+                }
+                Action::Died { id, pos, xp, drop } => self.entity_died(id, pos, xp, drop),
                 Action::SetBlock { pos: [x, y, z], state } => {
                     self.set_block(x, y, z, state, true);
                     region.invalidate(x, z);
@@ -992,6 +1003,10 @@ impl Sim {
             mob::interact::interact(m, &mut cx, &pe, hand, &item)
         };
         self.run_mob_actions(&env, &scene, &region, out);
+        // `Mob.interact`: an interaction the mob took is heard.
+        if !matches!(r, Interact::Pass) {
+            self.entity_game_event_by(GameEvent::EntityInteract, target, Some(id));
+        }
         let Some(p) = self.players.get_mut(&id) else { return };
         let mut extra = ItemStack::EMPTY;
         match r {

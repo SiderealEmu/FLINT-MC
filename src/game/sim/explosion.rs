@@ -128,6 +128,8 @@ impl Sim {
     /// one block (the anchor's `ExplosionDamageCalculator`), or a blast of another kind.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::game) fn explode_ext(&mut self, center: [f64; 3], power: f32, fire: bool, interaction: Interaction, source: Option<i32>, by: Option<i32>, special: Special) {
+        // `ServerExplosion.explode`: the blast is heard first.
+        self.game_event(GameEvent::Explode, center, GameCtx::maybe(source));
         let blast = special.blast;
         let decay = |rule: &str| if self.rules.bool(rule) { Mode::DestroyWithDecay } else { Mode::Destroy };
         let mode = match interaction {
@@ -361,6 +363,7 @@ impl Sim {
         let pos = [p[0] as f64 + 0.5, p[1] as f64, p[2] as f64 + 0.5];
         self.spawn_primed_tnt(pos, by, None);
         self.broadcast_near(pos, 16.0, Event::Sound { java: "entity.tnt.primed", bedrock: "fuse", pos, volume: 1.0, pitch: 1.0 });
+        self.game_event_at(GameEvent::PrimeFuse, p, GameCtx::maybe(by));
         true
     }
 

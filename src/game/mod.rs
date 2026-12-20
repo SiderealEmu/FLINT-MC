@@ -17,6 +17,7 @@ pub mod damage;
 pub mod effect;
 pub mod enchant;
 pub mod fluid;
+pub mod gameevent;
 pub mod inventory;
 pub mod item;
 pub mod kind;
@@ -37,6 +38,7 @@ mod sim;
 pub mod command_out;
 pub mod time;
 pub mod transform;
+pub mod vibration;
 
 pub use item::ItemStack;
 pub use sim::{CmdSettings, Settings};
@@ -184,6 +186,10 @@ pub enum Event {
     LevelEvent { x: i32, y: i32, z: i32, java: i32, bedrock: i32, data: i32 },
     /// A Bedrock level event at an exact position with its own data (the dispenser's smoke).
     BedrockLevelEvent { pos: [f32; 3], id: i32, data: i32 },
+    /// A Bedrock `LevelEventGeneric`: a level event whose data is a compound (`body`: its
+    /// tags as network NBT, without the root's type and name). Sculk shrieks, charges and
+    /// vibration signals; Java clients get those as level events and particles.
+    BedrockLevelEventNbt { pos: [f64; 3], id: i32, body: Arc<[u8]> },
     /// A level event that carries far (vanilla `globalLevelEvent`: the dragon's death roar),
     /// its position already worked out for this player, or (`global` false) an ordinary one
     /// sent to players nearby. Bedrock clients play the named sound instead.

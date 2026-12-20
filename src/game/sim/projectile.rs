@@ -655,7 +655,10 @@ impl Sim {
     /// `Projectile.tick`'s own part: the first tick's shoot event, then the owner check.
     fn projectile_tick_tail(&mut self, m: &mut Mob, owner: Option<Owner>) {
         if let Some(p) = pj::proj_mut(m) {
-            p.has_been_shot = true;
+            if !p.has_been_shot {
+                p.has_been_shot = true;
+                self.game_event(GameEvent::ProjectileShoot, m.pos, GameCtx::maybe(owner.map(|o| o.id)));
+            }
         }
         self.check_left_owner(m, owner);
         self.projectile_base_tick(m);
@@ -850,6 +853,19 @@ impl Sim {
                 }
             }
         }
+        // `Projectile.onHit`: after the hit itself, the landing is heard.
+        let landed = match &hit {
+            Hit::Entity(_, at) => (*at, None),
+            Hit::Block(b) => (pos_f(b.block), Some(b.block)),
+        };
+        self.projectile_on_hit(m, owner, hit);
+        let state = landed.1.map(|p| self.bs(p));
+        self.game_event_from(GameEvent::ProjectileLand, landed.0, m, state);
+        false
+    }
+
+    /// Each kind's `onHitEntity` and `onHitBlock`.
+    fn projectile_on_hit(&mut self, m: &mut Mob, owner: Option<Owner>, hit: Hit) {
         match pj::class(m.ty) {
             Some(Class::Arrow) => match hit {
                 Hit::Entity(t, _) => self.arrow_hit_entity(m, owner, t),
@@ -868,7 +884,6 @@ impl Sim {
             Some(Class::Bobber) => self.bobber_hit(m, hit),
             None => {}
         }
-        false
     }
 
     /// Hurt an entity on behalf of a projectile (`hurtOrSimulate` with an arrow, trident or
