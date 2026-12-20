@@ -1,4 +1,9 @@
-# Flint
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo/flint-logo-dark.svg">
+    <img alt="Flint" src="docs/logo/flint-logo.svg" width="360">
+  </picture>
+</h1>
 
 **A fast, lightweight Minecraft server where Java and Bedrock players play together.**
 
