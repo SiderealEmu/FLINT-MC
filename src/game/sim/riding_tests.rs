@@ -3,7 +3,7 @@
 use super::environment_tests::join;
 use super::redstone_tests::sim;
 use super::*;
-use crate::game::mob::ride;
+use crate::game::mob::{Mob, ride};
 
 fn mob_at(s: &mut Sim, name: &str, at: [f64; 3]) -> i32 {
     let id = s.summon(name, at).unwrap();
