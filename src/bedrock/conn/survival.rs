@@ -1490,6 +1490,25 @@ impl Conn {
         });
     }
 
+    /// Another player's riptide spin (Geyser: Java's spin attack flag is DAMAGE_NEARBY_MOBS).
+    /// The spinning player's own client spins by itself.
+    pub(super) fn spin_attack(&mut self, id: i32, on: bool) {
+        if id == self.id || self.stage != Stage::Playing {
+            return;
+        }
+        let Some(o) = self.others.get(&id) else { return };
+        let flags = body_flags(&o.look, false, false, MAX_AIR) | (on as i64) << FLAG_DAMAGE_NEARBY_MOBS;
+        self.send(SET_ACTOR_DATA, |b| {
+            b.uvar64(id as u64);
+            b.uvar(1);
+            meta(b, META_FLAGS, META_T_I64);
+            b.zz64(flags);
+            b.uvar(0);
+            b.uvar(0);
+            b.uvar64(0);
+        });
+    }
+
     pub(super) fn block_broken(&mut self, by: i32, x: i32, y: i32, z: i32, state: u16) {
         if by == self.id || !self.loaded.contains(&ChunkPos::of_block(x, z)) {
             return; // the breaker's own client shows its particles

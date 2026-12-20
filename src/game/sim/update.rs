@@ -134,6 +134,11 @@ pub struct Engine {
     /// Where the next damage to a player comes from, when it isn't the attacker's position
     /// (projectiles, blasts): read and cleared by `Sim::hurt` for shields.
     pub damage_from: Option<super::shield::DamageFrom>,
+    /// Players in a riptide spin attack (`autoSpinAttackTicks`), by id.
+    pub spins: HashMap<i32, super::projectile::Spin>,
+    /// The base damage and weapon of the attack being made, when a spin attack makes it
+    /// (`autoSpinAttackDmg`, `autoSpinAttackItemStack`): read and cleared by the attack.
+    pub spin_attack: Option<(f32, crate::game::ItemStack)>,
 }
 
 impl Sim {

@@ -1830,6 +1830,7 @@ impl Conn {
                 }
             }
             Event::Using { id, hand } => self.using(*id, hand.is_some()),
+            Event::SpinAttack { id, on } => self.spin_attack(*id, *on),
             // Someone else respawned or went to another dimension: gone from here, or
             // arrived here.
             Event::PlayerRespawned(p) | Event::PlayerDimension(p) => {

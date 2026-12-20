@@ -2357,13 +2357,15 @@ impl Sim {
         if id == target || !self.s.pvp {
             return;
         }
+        // A riptide spin attack hits with its own damage and the trident (`Player.attack`).
+        let spin = self.eng.spin_attack.take();
         let Some(a) = self.players.get_mut(&id) else { return };
         if a.dead || a.gamemode == 3 {
             return;
         }
-        let weapon = a.inv.held().clone();
+        let weapon = spin.as_ref().map_or_else(|| a.inv.held().clone(), |s| s.1.clone());
         let info = weapon.info();
-        let mut damage = a.attr(super::attribute::ATTACK_DAMAGE) as f32;
+        let mut damage = spin.as_ref().map_or_else(|| a.attr(super::attribute::ATTACK_DAMAGE) as f32, |s| s.0);
         let sharp = weapon.enchantment("sharpness");
         let mut bonus = if sharp > 0 { 0.5 * sharp as f32 + 0.5 } else { 0.0 };
         let speed = (a.attr(super::attribute::ATTACK_SPEED) as f32).max(0.1);

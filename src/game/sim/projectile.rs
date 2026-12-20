@@ -27,6 +27,15 @@ pub(super) struct BlockHit {
     pub inside: bool,
 }
 
+/// A player's riptide spin attack (`LivingEntity.autoSpinAttackTicks`, `autoSpinAttackDmg`,
+/// `autoSpinAttackItemStack`).
+#[derive(Clone, Debug)]
+pub struct Spin {
+    pub ticks: i32,
+    pub damage: f32,
+    pub item: ItemStack,
+}
+
 /// An entity a projectile can hit.
 #[derive(Clone, Copy, Debug)]
 struct Target {
@@ -357,6 +366,7 @@ impl Sim {
     /// entities; here they go after the mobs, in spawn order), then let players pick up
     /// arrows and tridents.
     pub(super) fn tick_projectiles(&mut self) {
+        self.tick_spin_attacks();
         let dist = self.s.view_distance;
         let near: Vec<(i32, i32)> = self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect();
         if near.is_empty() {
@@ -2325,6 +2335,55 @@ impl Sim {
         true
     }
 
+    /// `Player.startAutoSpinAttack`: shoulder parrots jump off, and everyone sees the spin.
+    pub(super) fn start_spin_attack(&mut self, id: i32, ticks: i32, damage: f32, item: ItemStack) {
+        self.drop_shoulder_parrots(id);
+        self.eng.spins.insert(id, Spin { ticks, damage, item });
+        self.broadcast(Event::SpinAttack { id, on: true });
+    }
+
+    /// `LivingEntity.aiStep`'s spin part for each spinning player: the first living thing the
+    /// player's (spinning, 0.6 high) box touches takes a spin attack, which ends the spin.
+    /// The server doesn't move players, so the box is where the player is now
+    /// (`checkAutoSpinAttack` with the same box before and after travel). A horizontal
+    /// collision ends the spin on the client, which isn't told to the server.
+    pub(super) fn tick_spin_attacks(&mut self) {
+        if self.eng.spins.is_empty() {
+            return;
+        }
+        let mut ids: Vec<i32> = self.eng.spins.keys().copied().collect();
+        ids.sort_unstable();
+        for id in ids {
+            let alive = self.players.get(&id).is_some_and(|p| !p.dead);
+            let Some(spin) = self.eng.spins.get_mut(&id) else { continue };
+            spin.ticks -= 1;
+            if alive {
+                let p = &self.players[&id];
+                let area = Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], PLAYER_WIDTH, PLAYER_WIDTH);
+                if let Some(t) = self.targets_in(&area).into_iter().find(|t| t.id != id && self.spin_target(t)) {
+                    let spin = self.eng.spins.get_mut(&id).unwrap();
+                    spin.ticks = 0;
+                    self.eng.spin_attack = Some((spin.damage, spin.item.clone()));
+                    self.attack(id, t.id);
+                    self.eng.spin_attack = None;
+                }
+            }
+            if !alive || self.eng.spins.get(&id).is_none_or(|s| s.ticks <= 0) {
+                self.eng.spins.remove(&id);
+                self.broadcast(Event::SpinAttack { id, on: false });
+            }
+        }
+    }
+
+    /// Living things a spin attack hits: players not spectating, living mobs.
+    fn spin_target(&self, t: &Target) -> bool {
+        if t.player {
+            self.players.get(&t.id).is_some_and(|p| !p.dead && p.gamemode != 3)
+        } else {
+            self.mobs.list.get(&t.id).is_some_and(|m| m.t.has(MobType::LIVING) && m.alive())
+        }
+    }
+
     fn player_in_water_or_rain(&self, id: i32) -> bool {
         let Some(p) = self.players.get(&id) else { return false };
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
@@ -2405,7 +2464,7 @@ impl Sim {
             return;
         }
         let riptide = trident.enchantment("riptide");
-        if riptide > 0 && !self.player_in_water_or_rain(id) {
+        if riptide > 0 && (!self.player_in_water_or_rain(id) || self.vehicle_of(id).is_some()) {
             return;
         }
         if trident.is_damageable() && trident.damage() + 1 >= trident.max_damage() {
@@ -2429,7 +2488,9 @@ impl Sim {
         }
         if riptide > 0 {
             let p = self.players.get_mut(&id).unwrap();
-            p.inv.set(slot, thrown);
+            p.inv.set(slot, thrown.clone());
+            // The client pushes itself; the server runs the spin attack.
+            self.start_spin_attack(id, 20, 8.0, thrown);
             self.broadcast_near(s.pos, 16.0, Event::Sound { java: sound, bedrock: bedrock_sound(sound), pos: s.pos, volume: 1.0, pitch: 1.0 });
             return;
         }

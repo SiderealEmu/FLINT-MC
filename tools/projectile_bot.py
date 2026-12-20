@@ -15,7 +15,8 @@
 # back the way the bot looks (set_entity_motion, the no-damage sound) into the wall, where it
 # explodes, and a raised shield stops a dispenser's arrow (the shield block sound, no
 # damage_event) while the next arrow, with the shield lowered, hurts, and a summoned lightning
-# bolt (add_entity) lights the block it strikes and goes away.
+# bolt (add_entity) lights the block it strikes and goes away, and a riptide trident used in
+# water sets the thrower's spin attack flag (living entity flags 4) for a second.
 #
 # The server runs in survival, offline mode, on a flat world, with ops.json naming ProjOp:
 #   python3 tools/projectile_bot.py ops > <server folder>/ops.json
@@ -365,6 +366,22 @@ def main():
     fire = [e for e in a.events if e[0] == 'block_update' and e[1] == (x - 3, y, z + 3)]
     expect(fire and fire[0][2] != 0, f'it lit the block it struck ({fire})')
     expect(bolts and bolts[0][0] in a.removed(), 'and is gone')
+
+    # ---- riptide in water: the spin attack flag (living entity flags 4), then off again ----
+    a.run(f'setblock {x} {y} {z + 2} water')
+    a.run(f'setblock {x} {y + 1} {z + 2} water')
+    a.run('clear ProjOp')
+    a.run('give ProjOp trident[enchantments={riptide:1}]', 0.4)
+    a.hold(0); a.pump(0.2)
+    a.hist.get(a.id, {}).pop(8, None); a.events.clear()
+    a.use_item(-90, 0); a.pump(0.7)
+    a.release(); a.pump(0.3)
+    flags = a.hist.get(a.id, {}).get(8, [])
+    expect(4 in flags, f'the spin attack flag for the thrower ({flags})')
+    expect('minecraft:item.trident.riptide_1' in a.sound_names(), f'with the riptide sound ({a.sound_names()})')
+    a.pump(1.2)
+    flags = a.hist.get(a.id, {}).get(8, [])
+    expect(flags and flags[-1] == 0, f'off again after a second ({flags})')
     print('done')
 
 if __name__ == '__main__':

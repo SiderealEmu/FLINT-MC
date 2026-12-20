@@ -213,6 +213,9 @@ pub enum Event {
     Died { id: i32 },
     /// A player started (`Some(hand)`) or stopped using an item (eating animation).
     Using { id: i32, hand: Option<u8> },
+    /// A player started or stopped a riptide spin attack (living entity flag 4; Bedrock
+    /// DAMAGE_NEARBY_MOBS, as Geyser maps it).
+    SpinAttack { id: i32, on: bool },
     /// A held or worn item broke (`slot`: 0 main hand, 1 offhand, 2..=5 feet..head).
     ItemBroke { id: i32, slot: u8 },
     /// A player came back to life somewhere else (others respawn their body).

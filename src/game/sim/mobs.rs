@@ -981,6 +981,8 @@ impl Sim {
                 None => return,
             }
         };
+        // A riptide spin attack hits with its own damage and the trident (`Player.attack`).
+        let spin = self.eng.spin_attack.take();
         let Some(a) = self.players.get_mut(&id) else { return };
         if a.dead || a.gamemode == 3 {
             return;
@@ -993,9 +995,9 @@ impl Sim {
         let tid = m.ty;
         // The dragon is far bigger than reach: measure to the part's box (or the dragon's).
         let dragon_box = mob::dragon::dragon(m).map(|d| part.map_or_else(|| m.bb(), |i| d.part_box(i)));
-        let weapon = a.inv.held().clone();
+        let weapon = spin.as_ref().map_or_else(|| a.inv.held().clone(), |s| s.1.clone());
         let info = weapon.info();
-        let mut damage = a.attr(super::attribute::ATTACK_DAMAGE) as f32;
+        let mut damage = spin.as_ref().map_or_else(|| a.attr(super::attribute::ATTACK_DAMAGE) as f32, |s| s.0);
         let mut bonus = enchant_bonus(&weapon, tid);
         let speed = (a.attr(super::attribute::ATTACK_SPEED) as f32).max(0.1);
         let scale = ((a.attack_ticker as f32 + 0.5) / (20.0 / speed)).clamp(0.0, 1.0);
