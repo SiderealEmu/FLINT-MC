@@ -656,6 +656,11 @@ impl World {
         self.game_time.store(t, Ordering::Relaxed);
     }
 
+    /// The terrain generator (None in superflat worlds).
+    pub fn generator(&self) -> Option<&worldgen::terrain::Generator> {
+        self.pipeline.as_ref().map(|p| &p.generator)
+    }
+
     /// Whether the chunk is in memory (never loads or generates it).
     #[inline]
     pub fn is_loaded(&self, pos: ChunkPos) -> bool {

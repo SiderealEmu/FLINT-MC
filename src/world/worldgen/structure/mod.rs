@@ -661,6 +661,16 @@ pub fn try_generate(g: &Generator, set: usize, cx: i32, cz: i32) -> Option<Start
     None
 }
 
+/// `Structure.generate` as `/place structure` calls it: any biome passes.
+pub fn generate_anywhere(g: &Generator, d: usize, cx: i32, cz: i32) -> Option<Start> {
+    let def = &registry().defs[d];
+    let any = Def { id: def.id.clone(), ty: def.ty.clone(), biomes: BiomeSet([u64::MAX; 4]), step: def.step, adapt: def.adapt, json: def.json.clone() };
+    let build = builder(&def.ty)?;
+    let mut gc = Gc::new(g, &any, cx, cz);
+    let pieces = build(&mut gc)?;
+    (!pieces.is_empty()).then_some(Start { structure: d, cx, cz, references: 0, pieces })
+}
+
 /// The structure starts of a chunk (`createStructures`): at most one per structure (a later
 /// set's start replaces an earlier one of the same structure, as in vanilla's map).
 pub fn starts(g: &Generator, state: &State, cx: i32, cz: i32) -> Vec<Start> {

@@ -19,6 +19,7 @@ mod lootcmd;
 mod mobcmd;
 mod mobshim;
 mod packs;
+mod place;
 mod recipecmd;
 mod rules;
 mod scoreboard;
@@ -485,6 +486,7 @@ impl Sim {
             "forceload" => self.cmd_forceload(&a, src),
             "loot" => self.cmd_loot(&a, src),
             "spectate" => self.cmd_spectate(&a, src),
+            "place" => self.cmd_place(&a, src),
             "experience" | "xp" => self.cmd_experience(&a, src),
             "effect" => self.cmd_effect(&a, src),
             "tag" => self.cmd_tag(&a, src),
