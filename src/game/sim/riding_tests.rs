@@ -3,7 +3,7 @@
 use super::environment_tests::join;
 use super::redstone_tests::sim;
 use super::*;
-use crate::game::mob::ride;
+use crate::game::mob::{Mob, ride};
 
 fn mob_at(s: &mut Sim, name: &str, at: [f64; 3]) -> i32 {
     let id = s.summon(name, at).unwrap();
@@ -212,4 +212,78 @@ fn summoning_entities_that_are_not_mobs() {
             assert!(t.summon(name, [0.5, -60.0, 0.5]).is_some(), "{name}");
         }
     }
+}
+
+#[test]
+fn a_jockey_steers_its_mount() {
+    // A baby zombie on a chicken goes for a survival player: its attack goal plans with the
+    // chicken's navigation, so the chicken walks it over (vanilla Mob.getNavigation).
+    let mut t = sim("riding-jockey");
+    let (a, _ra) = join(&mut t, [10.5, -60.0, 0.5]);
+    let c = crate::command::snbt::parse_str(r#"{Passengers:[{id:"minecraft:zombie",IsBaby:1b,equipment:{head:{id:"minecraft:leather_helmet",count:1}}}]}"#)
+        .ok()
+        .unwrap();
+    let chicken = t.summon_nbt("chicken", [0.5, -60.0, 0.5], c.as_compound().unwrap()).unwrap();
+    let zombie = t.passengers_of(chicken)[0];
+    assert_eq!(t.mobs.list[&chicken].controller, Some(zombie));
+    let start = mpos(&t, chicken);
+    let mut closest = f64::MAX;
+    for _ in 0..200 {
+        let g = t.world.game_time() + 1; // goals look at game time
+        t.world.set_game_time(g);
+        t.tick_mobs();
+        let p = mpos(&t, chicken);
+        closest = closest.min(((p[0] - 10.5).powi(2) + (p[2] - 0.5).powi(2)).sqrt());
+    }
+    assert!(closest < 3.0, "the chicken carried the zombie to the player: from {start:?}, closest {closest}");
+    // The rider stays on its seat and keeps the target.
+    assert_eq!(t.vehicle_of(zombie), Some(chicken));
+    assert_eq!(t.mobs.list[&zombie].target, Some(a));
+    // Its reach covers the chicken's box too: the player got hit.
+    assert!(t.players[&a].health < 20.0, "health {}", t.players[&a].health);
+}
+
+/// Rolls a baby zombie's `finalizeSpawn` at `at` until it picks a mount that passes `want`
+/// (at most `tries` times), returning the zombie still waiting to join.
+fn roll_jockey(t: &Sim, at: [f64; 3], tries: usize, want: impl Fn(&mob::Jockey) -> bool) -> Option<Mob> {
+    use crate::game::mob::spawn::Group;
+    use crate::game::mob::view::Region;
+    let (env, scene, world) = (t.mob_env(), t.mob_scene(), t.world.clone());
+    let region = Region::new(&world);
+    let mut out = Vec::new();
+    let mut cx = env.cx(&region, &scene, &mut out);
+    for _ in 0..tries {
+        let mut m = Mob::new(mob::types_gen::id::ZOMBIE, 0, at, mob::SpawnReason::Natural);
+        let b = m.b;
+        b.finalize_spawn(&mut m, &mut cx, &mut Group { started: true, baby: true, flag: true, ..Group::default() });
+        if m.jockey.as_ref().is_some_and(&want) {
+            return Some(m);
+        }
+    }
+    None
+}
+
+#[test]
+fn baby_zombies_spawn_as_chicken_jockeys() {
+    use crate::game::mob::{Jockey, SpawnReason, kinds::animal::chicken_jockey, types_gen::id as ty};
+    let mut t = sim("riding-jockey-spawn");
+    // Nothing nearby: about 5% of babies bring a chicken of their own.
+    let m = roll_jockey(&t, [0.5, -60.0, 0.5], 2000, |j| matches!(j, Jockey::RideNew(_))).expect("a baby brought a chicken");
+    let zombie = t.add_mob(m);
+    let chicken = t.vehicle_of(zombie).expect("riding its chicken");
+    let c = &t.mobs.list[&chicken];
+    assert_eq!((c.ty, c.spawn_reason), (ty::CHICKEN, SpawnReason::Jockey));
+    assert!(chicken_jockey(c) && chicken < zombie, "a jockey chicken, added first");
+    assert_eq!(t.mobs.list[&chicken].controller, Some(zombie));
+    // A free chicken within 5 blocks: 5% of babies take it.
+    let free = mob_at(&mut t, "chicken", [20.5, -60.0, 0.5]);
+    let m = roll_jockey(&t, [24.0, -60.0, 0.5], 2000, |j| matches!(j, Jockey::Ride(_))).expect("a baby took a chicken");
+    assert!(matches!(m.jockey, Some(Jockey::Ride(c)) if c == free));
+    let zombie = t.add_mob(m);
+    assert_eq!(t.vehicle_of(zombie), Some(free));
+    assert!(chicken_jockey(&t.mobs.list[&free]));
+    // Ridden chickens and chickens out of reach are not picked.
+    mob_at(&mut t, "chicken", [40.5, -60.0, 0.5]);
+    assert!(roll_jockey(&t, [20.5, -60.0, 0.5], 1000, |j| matches!(j, Jockey::Ride(_))).is_none());
+    assert!(roll_jockey(&t, [46.5, -60.0, 0.5], 1000, |j| matches!(j, Jockey::Ride(_))).is_none());
 }

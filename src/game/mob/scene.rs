@@ -38,6 +38,8 @@ pub struct Ent {
     pub hurt_by: Option<(i32, u64)>,
     /// `getLastHurtMob` and its timestamp.
     pub hurt_mob: Option<(i32, u64)>,
+    /// What it rides.
+    pub vehicle: Option<i32>,
 }
 
 impl Ent {
@@ -77,6 +79,8 @@ impl Ent {
     pub const FLYING: u32 = 1 << 23;
     /// In powder snow (`isInPowderSnow`).
     pub const IN_POWDER_SNOW: u32 = 1 << 24;
+    /// Carries passengers (`isVehicle`).
+    pub const RIDDEN: u32 = 1 << 25;
 
     #[inline]
     pub fn has(&self, f: u32) -> bool {
@@ -139,6 +143,18 @@ impl Scene {
 
     pub fn get(&self, id: i32) -> Option<&Ent> {
         self.index.get(&id).map(|&i| &self.ents[i as usize])
+    }
+
+    /// The bottom of the stack an entity rides in (`getRootVehicle`), starting from what it
+    /// rides.
+    pub fn root(&self, id: i32, vehicle: Option<i32>) -> i32 {
+        let (mut cur, mut next) = (id, vehicle);
+        for _ in 0..64 {
+            let Some(v) = next else { break };
+            cur = v;
+            next = self.get(v).and_then(|e| e.vehicle);
+        }
+        cur
     }
 
     pub fn player_by_uuid(&self, u: Uuid) -> Option<&Ent> {

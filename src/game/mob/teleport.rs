@@ -2,6 +2,7 @@
 //! if the mob fits there without touching liquid (endermen, cats' morning gifts...).
 
 use super::kinds::animal::BlockTag;
+use super::goals::nav_of;
 use super::{Action, Cx, Mob, view};
 use crate::data::blocks::{flag, registry};
 
@@ -54,7 +55,7 @@ pub fn random_teleport(m: &mut Mob, cx: &mut Cx, x: f64, y: f64, z: f64, particl
             if particles {
                 cx.push(Action::EntityEvent { id: m.id, event: 46 });
             }
-            m.ai.nav.stop();
+            nav_of(m).stop();
             return true;
         }
         y -= 1.0;

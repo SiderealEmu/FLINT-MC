@@ -5,7 +5,7 @@ use super::super::goal::{Goal, adjusted, flag, reduced};
 use super::super::scene::Ent;
 use super::super::types_gen::attr;
 use super::super::{Action, Cx, Mob};
-use super::{Targeting, nav};
+use super::{Targeting, nav, nav_of};
 use crate::data::blocks::registry;
 use crate::goal_any;
 
@@ -146,7 +146,7 @@ impl Goal for Tempt {
     }
     fn stop(&mut self, m: &mut Mob, _cx: &mut Cx) {
         self.player = None;
-        m.ai.nav.stop();
+        nav_of(m).stop();
         self.calm_down = reduced(100);
         self.running = false;
     }
@@ -155,7 +155,7 @@ impl Goal for Tempt {
         let (y_speed, x_max) = ((m.b.max_head_y_rot(m) + 20) as f32, m.b.max_head_x_rot(m) as f32);
         m.ai.look.set_with(p.eye(), y_speed, x_max);
         if m.dist_sqr(p.pos) < self.stop_distance * self.stop_distance {
-            m.ai.nav.stop();
+            nav_of(m).stop();
         } else {
             let s = self.speed;
             nav(m, |n, m| n.move_to_entity(m, cx, p.pos, s));
@@ -266,7 +266,7 @@ impl Goal for EatBlock {
     fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
         self.tick = adjusted(self, 40);
         cx.push(Action::EntityEvent { id: m.id, event: 10 });
-        m.ai.nav.stop();
+        nav_of(m).stop();
     }
     fn stop(&mut self, _m: &mut Mob, _cx: &mut Cx) {
         self.tick = 0;

@@ -2,6 +2,7 @@
 //! and anger that outlasts the fight.
 
 use super::Interact;
+use crate::game::mob::goals::nav_of;
 use super::animal::use_item;
 use crate::game::ItemStack;
 use crate::game::mob::blocks::PathType;
@@ -57,7 +58,7 @@ fn maybe_teleport(m: &mut Mob, cx: &mut Cx, p: [i32; 3]) -> bool {
     let to = [p[0] as f64 + 0.5, p[1] as f64, p[2] as f64 + 0.5];
     m.pos = to;
     m.old_pos = to;
-    m.ai.nav.stop();
+    nav_of(m).stop();
     true
 }
 

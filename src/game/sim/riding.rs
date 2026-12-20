@@ -225,7 +225,9 @@ impl Sim {
     /// (players steer only vehicles that let them, which come with those vehicles).
     fn update_controller(&mut self, vehicle: i32) {
         let first = self.mobs.list.get(&vehicle).and_then(|v| v.passengers.first().copied());
-        let mob_rider = first.and_then(|f| self.mobs.list.get(&f)).is_some_and(|r| !r.no_ai);
+        // Mob.getControllingPassenger: the first passenger if it is a mob (with AI or not) and
+        // the vehicle has AI.
+        let mob_rider = first.is_some_and(|f| self.mobs.list.contains_key(&f));
         if let Some(v) = self.mobs.list.get_mut(&vehicle) {
             let steers = mob_rider && !v.no_ai;
             v.controller = if steers { first } else { None };
@@ -353,9 +355,18 @@ impl Sim {
                 }
                 // Entity.rideTick: no motion of its own, a normal tick, then the seat.
                 if ticking(m) && !mob::projectile::sim_ticked(m.ty) {
+                    // A rider steering its mount gets the mount lent for the tick: its goals
+                    // plan and move with the mount's navigation (jockeys).
+                    let steers = self.mobs.list.get(&vehicle).is_some_and(|v| v.controlled_by_mob && v.controller == Some(passenger));
+                    let lent = if steers { self.mobs.list.remove(&vehicle) } else { None };
+                    let m = self.mobs.list.get_mut(&passenger).unwrap();
+                    m.controlled = lent;
                     m.vel = [0.0; 3];
                     let mut cx = env.cx(region, scene, out);
                     mob::tick::tick(m, &mut cx);
+                    if let Some(v) = m.controlled.take() {
+                        self.mobs.list.insert(vehicle, v);
+                    }
                 }
             }
             let Some(pos) = self.seat_position(vehicle, passenger) else { continue };

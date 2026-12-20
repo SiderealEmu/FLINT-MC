@@ -17,7 +17,7 @@ use crate::game::mob::goals::animal::{Breed, Tempt};
 use crate::game::mob::goals::basic::{Float, LookAtPlayer, LookTarget, Panic, PanicCause, RandomStroll};
 use crate::game::mob::goals::block::{CatLieOnBlock, CatSitOnBlock, cats_can_lie_on};
 use crate::game::mob::goals::combat::{AvoidEntity, LeapAtTarget, OcelotAttack};
-use crate::game::mob::goals::nav;
+use crate::game::mob::goals::{nav, nav_of};
 use crate::game::mob::goals::tame::{FollowOwner, SitWhenOrderedTo};
 use crate::game::mob::goals::target::NearestAttackableTarget;
 use crate::game::mob::scene::Ent;
@@ -241,7 +241,7 @@ impl Goal for CatRelaxOnOwner {
         }
         self.on_bed_ticks = 0;
         m.data.set_bool(meta::CAT_RELAX_STATE_ONE, false);
-        m.ai.nav.stop();
+        nav_of(m).stop();
     }
     fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
         let (Some(o), Some(g)) = (self.owner.and_then(|id| cx.scene.get(id)).cloned(), self.goal) else { return };

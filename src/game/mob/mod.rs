@@ -667,6 +667,12 @@ pub struct Mob {
     pub controlled_by_mob: bool,
     /// `boardingCooldown`: ticks before it may get on something again after getting off.
     pub boarding_cooldown: i32,
+    /// The vehicle this mob steers, lent to it while it ticks (vanilla `getControlledVehicle`:
+    /// its goals then use the vehicle's navigation and move control). None otherwise.
+    pub controlled: Option<Box<Mob>>,
+    /// A mount picked in `finalizeSpawn` (a baby zombie's chicken), ridden once the mob joins
+    /// the world.
+    pub jockey: Option<Jockey>,
     pub in_boat: bool,
     pub ambient_sound_time: i32,
     pub xp_reward: i32,
@@ -704,6 +710,14 @@ pub struct Mob {
     pub ai: goal::Ai,
     pub kind: kinds::Kind,
     pub b: &'static dyn kinds::Behavior,
+}
+
+/// The mount a new mob takes when it joins the world (see `Mob::jockey`).
+pub enum Jockey {
+    /// A mob already in the world.
+    Ride(i32),
+    /// A new mob, added just before its rider.
+    RideNew(Box<Mob>),
 }
 
 /// Why a mob appeared (vanilla `EntitySpawnReason`).
@@ -831,6 +845,8 @@ impl Mob {
             vehicle: None,
             controlled_by_mob: false,
             boarding_cooldown: 0,
+            controlled: None,
+            jockey: None,
             in_boat: false,
             ambient_sound_time: 0,
             xp_reward: 0,
@@ -982,9 +998,24 @@ impl Mob {
             self.data.set_flag(meta::TAMABLE_ANIMAL_FLAGS, 1, on);
         }
     }
-    /// Ridden by something that steers it (players on saddled mounts).
+    /// Ridden by something that steers it (a jockey's rider, players on saddled mounts).
     pub fn has_controlling_passenger(&self) -> bool {
         self.controller.is_some()
+    }
+    /// `Mob.getAttackBoundingBox`: a rider reaches from its own box stretched over its
+    /// vehicle's (down to the vehicle's feet).
+    pub fn attack_box(&self) -> crate::game::physics::Aabb {
+        let own = self.bb();
+        match self.controlled.as_deref() {
+            Some(v) => {
+                let vb = v.bb();
+                crate::game::physics::Aabb {
+                    min: [own.min[0].min(vb.min[0]), vb.min[1], own.min[2].min(vb.min[2])],
+                    max: [own.max[0].max(vb.max[0]), own.max[1], own.max[2].max(vb.max[2])],
+                }
+            }
+            None => own,
+        }
     }
     pub fn holding(&self, item: u16) -> bool {
         self.equipment[slot::MAINHAND].id == item || self.equipment[slot::OFFHAND].id == item

@@ -14,11 +14,27 @@ use super::scene::Ent;
 use super::{Cx, Difficulty, Mob, view};
 
 /// Run something with the mob's navigation taken out, so it can read the mob.
+/// A rider steering a mob uses the mount's navigation, planned for the mount (vanilla
+/// `Mob.getNavigation` returns the controlled vehicle's).
 pub fn nav<R>(m: &mut Mob, f: impl FnOnce(&mut Navigation, &Mob) -> R) -> R {
+    if let Some(v) = m.controlled.as_deref_mut() {
+        let mut n = std::mem::take(&mut v.ai.nav);
+        let r = f(&mut n, v);
+        v.ai.nav = n;
+        return r;
+    }
     let mut n = std::mem::take(&mut m.ai.nav);
     let r = f(&mut n, m);
     m.ai.nav = n;
     r
+}
+
+/// `Mob.getNavigation`: the mount's when steering one, else the mob's own.
+pub fn nav_of(m: &mut Mob) -> &mut Navigation {
+    match m.controlled.as_deref_mut() {
+        Some(v) => &mut v.ai.nav,
+        None => &mut m.ai.nav,
+    }
 }
 
 /// `Sensing.hasLineOfSight`, cached for the tick.
