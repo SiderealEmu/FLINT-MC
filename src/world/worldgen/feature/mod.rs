@@ -328,8 +328,9 @@ impl Decorator {
         Decorator { steps, possible }
     }
 
-    /// `applyBiomeDecoration` for the region's centre chunk (structures not yet included).
-    pub fn decorate(&self, l: &mut Region) {
+    /// `applyBiomeDecoration` for the region's centre chunk. `structures` (when structures
+    /// are on): the generator and the chunk's references (`structure::chunk_references`).
+    pub fn decorate(&self, l: &mut Region, structures: Option<(&super::terrain::Generator, &[(usize, Vec<super::structure::Shared>)])>) {
         let f = Features::get();
         let (ox, oz) = (l.cx * 16, l.cz * 16);
         let origin = P::new(ox, l.min_y, oz);
@@ -348,7 +349,9 @@ impl Decorator {
         let total = self.steps.len().max(11);
         let mut todo: Vec<i32> = Vec::new();
         for step in 0..total {
-            // TODO(structures): structure starts are placed here, before the features.
+            if let Some((g, refs)) = structures {
+                super::structure::place_step(g, l, refs, step, &mut random, dec);
+            }
             if step >= self.steps.len() {
                 continue;
             }
@@ -370,7 +373,17 @@ impl Decorator {
                 let id = ids[i as usize];
                 random.set_feature_seed(dec, i, step as i32);
                 if let Some(p) = f.placed.get(&id) {
+                    #[cfg(test)]
+                    level::TRACE_WHAT.with(|w| *w.borrow_mut() = placed_name(id));
+                    #[cfg(test)]
+                    if let Ok(v) = std::env::var("FLINT_RNG") {
+                        let parts: Vec<&str> = v.split(',').collect();
+                        let on = parts[0] == placed_name(id) && parts[1].parse() == Ok(l.cx) && parts[2].parse() == Ok(l.cz);
+                        super::rand::TRACE_RNG.with(|t| t.set(on));
+                    }
                     p.place(f, l, &mut random, origin, true);
+                    #[cfg(test)]
+                    super::rand::TRACE_RNG.with(|t| t.set(false));
                 }
             }
         }
@@ -403,7 +416,7 @@ mod tests {
                         taken.push(protos.remove(&(cx + ox, cz + oz)).unwrap());
                     }
                 }
-                g.decorate(taken.iter_mut().collect());
+                g.decorate(taken.iter_mut().collect(), None);
                 for p in taken {
                     protos.insert((p.cx, p.cz), p);
                 }
@@ -465,6 +478,23 @@ mod tests {
                         eprintln!("chunk {cx},{cz}: {n} x got {} want {} (first at {:?})", state_name(*got), state_name(*want), at);
                     }
                 }
+                "biomes" => {
+                    let r = registry();
+                    let mut n = 0;
+                    let mut first = None;
+                    for (i, v) in rest.iter().enumerate() {
+                        let (x, z, y) = ((i % 16) as i32, ((i / 16) % 16) as i32, i as i32 / 256 + p.min_y);
+                        let got = r.biomes[p.biome(x, y, z) as usize].0;
+                        if got.strip_prefix("minecraft:").unwrap_or(got) != *v {
+                            n += 1;
+                            first.get_or_insert((x + cx * 16, y, z + cz * 16, got.to_string(), v.to_string()));
+                        }
+                    }
+                    if n > 0 {
+                        eprintln!("chunk {cx},{cz}: {n} biomes differ, first {first:?}");
+                        bad += n;
+                    }
+                }
                 "post" => {
                     let mut want: Vec<u32> = rest
                         .iter()
@@ -512,6 +542,102 @@ mod tests {
             bad += here;
         }
         bad
+    }
+
+    /// `decorate_around` with structures, as `GenDump structures` does: starts within 10
+    /// chunks, each decorated chunk's references, structure pieces placed in each step.
+    fn decorate_around_structures(g: &Generator, c: (i32, i32)) -> HashMap<(i32, i32), Proto> {
+        use super::super::structure::{self, Shared};
+        use std::sync::{Arc, Mutex};
+        let state = g.structure_state();
+        let t = std::time::Instant::now();
+        let keys: Vec<(i32, i32)> = (-10..=10).flat_map(|dz| (-10..=10).map(move |dx| (c.0 + dx, c.1 + dz))).collect();
+        let starts: HashMap<(i32, i32), Vec<Shared>> = std::thread::scope(|sc| {
+            let handles: Vec<_> = keys
+                .chunks(keys.len().div_ceil(4))
+                .map(|part| {
+                    sc.spawn(move || {
+                        part.iter()
+                            .map(|&k| (k, structure::starts(g, state, k.0, k.1).into_iter().map(|s| Arc::new(Mutex::new(s))).collect::<Vec<Shared>>()))
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            handles.into_iter().flat_map(|h| h.join().unwrap()).collect()
+        });
+        eprintln!("starts for {} chunks in {:?}", starts.len(), t.elapsed());
+        let mut protos = HashMap::new();
+        for dz in -3..=3 {
+            for dx in -3..=3 {
+                protos.insert((c.0 + dx, c.1 + dz), g.generate(c.0 + dx, c.1 + dz));
+            }
+        }
+        for dz in -2..=2 {
+            for dx in -2..=2 {
+                let (cx, cz) = (c.0 + dx, c.1 + dz);
+                let refs = structure::chunk_references(cx, cz, |x, z| starts[&(x, z)].clone());
+                let mut taken: Vec<Proto> = Vec::new();
+                for oz in -1..=1 {
+                    for ox in -1..=1 {
+                        taken.push(protos.remove(&(cx + ox, cz + oz)).unwrap());
+                    }
+                }
+                g.decorate(taken.iter_mut().collect(), Some(&refs));
+                for p in taken {
+                    protos.insert((p.cx, p.cz), p);
+                }
+            }
+        }
+        protos
+    }
+
+    /// `GenDump structures 12345 /tmp/gd/struct1.txt overworld $(cat /tmp/gd/struct1.centers)`:
+    /// placed structure pieces, block for block. Centers whose terrain a structure shaped
+    /// (beardifier) are skipped until terrain shaping is ported. Other dumps: FLINT_STRUCT=base
+    /// (reads base.txt and base.centers) and FLINT_SEED=seed.
+    #[test]
+    #[ignore]
+    fn placed_structures_match_vanilla() {
+        let base = std::env::var("FLINT_STRUCT").unwrap_or("/tmp/gd/struct1".into());
+        let Ok(text) = std::fs::read_to_string(format!("{base}.txt")) else { return };
+        let Ok(list) = std::fs::read_to_string(std::env::var("FLINT_CENTERS").unwrap_or(format!("{base}.centers"))) else { return };
+        let seed = std::env::var("FLINT_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(12345);
+        let g = Generator::new("overworld", Source::MultiNoise(biome::preset("overworld").unwrap()), seed, -64, 384).unwrap();
+        let max_kinds = std::env::var("FLINT_DIFF_KINDS").ok().and_then(|v| v.parse().ok()).unwrap_or(6);
+        let (pal, chunks) = index(&text);
+        let mut bad = 0;
+        for c in centers_of(&list) {
+            let shaped = (-3..=3).any(|dz| (-3..=3).any(|dx| chunks.get(&(c.0 + dx, c.1 + dz)).is_some_and(|l| l.iter().any(|l| l.starts_with("beard")))));
+            if shaped {
+                eprintln!("center {},{}: skipped (terrain shaped by a structure)", c.0, c.1);
+                continue;
+            }
+            // vanilla's side of exact climate ties ("noise" lines of the 7x7)
+            for dz in -3..=3 {
+                for dx in -3..=3 {
+                    let k = (c.0 + dx, c.1 + dz);
+                    if let Some(line) = chunks.get(&k).and_then(|l| l.iter().find(|l| l.starts_with("noise "))) {
+                        let want: Vec<_> = line.split(' ').skip(3).map(|v| registry().biome(v).unwrap()).collect();
+                        let (ties, real) = g.adopt_tied_noise_biomes(k.0, k.1, &want);
+                        if ties > 0 || real > 0 {
+                            eprintln!("chunk {},{}: {ties} noise biome ties (vanilla's taken), {real} real differences", k.0, k.1);
+                        }
+                        bad += real;
+                    }
+                }
+            }
+            let protos = decorate_around_structures(&g, c);
+            let mut here = 0;
+            for dz in -1..=1 {
+                for dx in -1..=1 {
+                    let k = (c.0 + dx, c.1 + dz);
+                    here += compare_chunk(&protos[&k], &chunks[&k], &pal, max_kinds);
+                }
+            }
+            eprintln!("center {},{}: {here} differences", c.0, c.1);
+            bad += here;
+        }
+        assert_eq!(bad, 0);
     }
 
     fn generator(preset: &str) -> Generator {
@@ -580,8 +706,9 @@ mod tests {
     #[test]
     #[ignore]
     fn features_match_vanilla_biomes() {
-        let Ok(text) = std::fs::read_to_string("/tmp/gd/feat_biomes.txt") else { return };
-        let Ok(list) = std::fs::read_to_string("/tmp/gd/feat_biomes.centers") else { return };
+        let file = std::env::var("FLINT_FEAT").unwrap_or("/tmp/gd/feat_biomes".into());
+        let Ok(text) = std::fs::read_to_string(format!("{file}.txt")) else { return };
+        let Ok(list) = std::fs::read_to_string(format!("{file}.centers")) else { return };
         let centers: Vec<(i32, i32)> = list.split_whitespace().map(|c| {
             let (x, z) = c.split_once(',').unwrap();
             (x.parse().unwrap(), z.parse().unwrap())
@@ -640,7 +767,7 @@ mod order_probe {
                     taken.push(protos.remove(&(cx + ox, cz + oz)).unwrap());
                 }
             }
-            g.decorate(taken.iter_mut().collect());
+            g.decorate(taken.iter_mut().collect(), None);
             for p in taken {
                 protos.insert((p.cx, p.cz), p);
             }

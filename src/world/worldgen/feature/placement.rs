@@ -115,6 +115,10 @@ impl Modifier {
             Modifier::HeightRange(h) => out.push(p.at_y(h.sample(r, &l.anchors))),
             Modifier::Biome => {
                 let top = top.expect("biome check on a feature that is not a biome feature");
+                #[cfg(test)]
+                if super::super::rand::TRACE_RNG.with(|t| t.get()) {
+                    eprintln!("BIOME {} {} {} {} {}", p.x, p.y, p.z, crate::data::blocks::registry().biomes[l.biome(p) as usize].0, f.biome_has(l.biome(p), top));
+                }
                 if f.biome_has(l.biome(p), top) {
                     out.push(p);
                 }

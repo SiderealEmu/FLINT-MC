@@ -68,6 +68,7 @@ pub struct Generator {
     picker: FluidPicker,
     noise_biomes: Mutex<HashMap<(i32, i32), Arc<NoiseBiomes>>>,
     decorator: std::sync::OnceLock<super::feature::Decorator>,
+    structures: std::sync::OnceLock<super::structure::State>,
     /// `spawn_target`: climate ranges a good spawn lies in (any one of the lists).
     spawn_target: Vec<Vec<(Arc<crate::world::worldgen::sampler::Sampler>, biome::Param)>>,
 }
@@ -105,7 +106,7 @@ impl Generator {
             }
             spawn_target.push(list);
         }
-        Ok(Generator { seed, min_y, height, settings, rs, source, rules, picker, noise_biomes: Mutex::new(HashMap::new()), decorator: Default::default(), spawn_target })
+        Ok(Generator { seed, min_y, height, settings, rs, source, rules, picker, noise_biomes: Mutex::new(HashMap::new()), decorator: Default::default(), structures: Default::default(), spawn_target })
     }
 
     /// `NoiseSpawnFinder.findSpawnPosition`: the block x/z the spawn search starts from
@@ -169,6 +170,37 @@ impl Generator {
         self.noise_biomes.lock().unwrap().insert((cx, cz), Arc::new(n));
     }
 
+    /// Tests: takes vanilla's noise biomes for a chunk (a GenDump "noise" line's biomes)
+    /// where they differ from Flint's only by an exact climate tie, which vanilla breaks by
+    /// its worker thread's last result. Returns (ties taken, real differences).
+    #[cfg(test)]
+    pub fn adopt_tied_noise_biomes(&self, cx: i32, cz: i32, want: &[BiomeId]) -> (usize, usize) {
+        let nb = self.noise_biomes(cx, cz);
+        let mut fixed = (*nb).clone();
+        let (mut ties, mut bad, mut i) = (0, 0, 0);
+        for qy in (self.min_y >> 2)..((self.min_y + self.height) >> 2) {
+            for qz in 0..4 {
+                for qx in 0..4 {
+                    let got = nb.get(qx, qy, qz);
+                    if got != want[i] {
+                        let q = (qx, qy - (self.min_y >> 2), qz);
+                        if self.source.tied(&self.rs, cx, cz, self.min_y, self.height, q, got, want[i]) {
+                            ties += 1;
+                            fixed.biomes[NoiseBiomes::idx(q.0, q.1, q.2)] = want[i];
+                        } else {
+                            bad += 1;
+                        }
+                    }
+                    i += 1;
+                }
+            }
+        }
+        if ties > 0 {
+            self.set_noise_biomes(cx, cz, fixed);
+        }
+        (ties, bad)
+    }
+
     /// The biome steps and the terrain step for one chunk.
     pub fn generate(&self, cx: i32, cz: i32) -> Proto {
         let mut p = Proto::new(cx, cz, self.min_y, self.height);
@@ -183,8 +215,15 @@ impl Generator {
         p
     }
 
+    /// Which chunks start structures (computed on first use).
+    pub fn structure_state(&self) -> &super::structure::State {
+        self.structures.get_or_init(|| super::structure::State::new(&self.source, self.seed))
+    }
+
     /// The features step for the centre of a 3x3 of terrain chunks (index (dz + 1) * 3 + dx + 1).
-    pub fn decorate(&self, chunks: Vec<&mut Proto>) {
+    /// `structures`: the centre chunk's structure references (`structure::chunk_references`),
+    /// or None when structures are off.
+    pub fn decorate(&self, chunks: Vec<&mut Proto>, structures: Option<&[(usize, Vec<super::structure::Shared>)]>) {
         let (cx, cz) = (chunks[4].cx, chunks[4].cz);
         let mut region = super::feature::level::Region {
             chunks,
@@ -197,7 +236,7 @@ impl Generator {
             anchors: self.settings.anchors(),
             random: self.rs.factory("minecraft:worldgen_region_random").at(cx * 16, 0, cz * 16),
         };
-        self.decorator.get_or_init(|| super::feature::Decorator::new(&self.source)).decorate(&mut region);
+        self.decorator.get_or_init(|| super::feature::Decorator::new(&self.source)).decorate(&mut region, structures.map(|r| (self, r)));
     }
 
     /// `NoiseBasedChunkGenerator.getBaseColumn` at a block column: the noise blocks (`AIR`,
@@ -471,6 +510,14 @@ mod tests {
     #[test]
     fn terrain_matches_vanilla() {
         check(&["/tmp/gd/terrain.txt"], || overworld(12345));
+    }
+
+    /// Any GenDump terrain file of seed 12345: FLINT_TERRAIN=<file>.
+    #[test]
+    #[ignore]
+    fn terrain_matches_vanilla_file() {
+        let Ok(f) = std::env::var("FLINT_TERRAIN") else { return };
+        check(&[&f], || overworld(12345));
     }
 
     /// 40 random chunks within 3000 blocks: `GenDump terrain 987654321 /tmp/gd/terrain_ow2.txt overworld ...`.

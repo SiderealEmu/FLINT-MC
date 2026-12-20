@@ -66,6 +66,12 @@ impl Xoroshiro {
 }
 
 /// A vanilla `RandomSource`: either the legacy LCG or Xoroshiro, with its own gaussian state.
+#[cfg(test)]
+thread_local! {
+    /// Tests: print every bit draw (`next(bits)`) while set.
+    pub static TRACE_RNG: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 #[derive(Clone, Debug)]
 pub struct Random {
     kind: Kind,
@@ -128,13 +134,18 @@ impl Random {
 
     #[inline]
     fn next_bits(&mut self, bits: u32) -> i32 {
-        match &mut self.kind {
+        let v = match &mut self.kind {
             Kind::Legacy(s) => {
                 *s = s.wrapping_mul(0x5DEECE66D).wrapping_add(11) & LCG_MASK;
                 ((*s as i64) >> (48 - bits)) as i32
             }
             Kind::Xoro(x) | Kind::BitXoro(x) => ((x.next_long() as u64) >> (64 - bits)) as i32,
+        };
+        #[cfg(test)]
+        if TRACE_RNG.with(|t| t.get()) {
+            eprintln!("RNG {bits} {v}");
         }
+        v
     }
 
     #[inline]
