@@ -136,6 +136,9 @@ pub struct World {
     pub ticks: Mutex<ticks::Ticks>,
     /// The game time in ticks (scheduled tick delays count from it).
     game_time: AtomicU64,
+    /// Loaded chunks with generation `PostProcessing` left to run (vanilla runs it when the
+    /// chunk starts ticking: `LevelChunk.postProcessGeneration`).
+    pub post_pending: Mutex<Vec<ChunkPos>>,
     _lock: Option<std::fs::File>,
 }
 
@@ -313,6 +316,7 @@ impl World {
             tickers: Mutex::new(HashMap::new()),
             tickers_version: AtomicU32::new(0),
             ticks: Mutex::new(ticks::Ticks::default()),
+            post_pending: Mutex::new(Vec::new()),
             game_time: AtomicU64::new(data.int("Time").unwrap_or(0).max(0) as u64),
             _lock: Some(lock),
         };
@@ -480,11 +484,35 @@ impl World {
         });
         w.insert(pos, live.clone());
         self.ticks.lock().load_chunk(pos, &live.chunk.read().extra, self.game_time());
+        if live.chunk.read().extra.list("PostProcessing").is_some_and(|l| l.iter().any(|s| matches!(s, crate::nbt::Tag::List(_, v) if !v.is_empty()))) {
+            self.post_pending.lock().push(pos);
+        }
         if !found.is_empty() {
             self.tickers.lock().insert(pos, found);
             self.tickers_version.fetch_add(1, Ordering::Relaxed);
         }
         live
+    }
+
+    /// Take a loaded chunk's generation `PostProcessing` positions (vanilla order: by section,
+    /// then as listed), removing them from the chunk.
+    pub fn take_post_processing(&self, pos: ChunkPos) -> Vec<[i32; 3]> {
+        use crate::nbt::Tag;
+        let Some(l) = self.shards[pos.shard()].read().get(&pos).cloned() else { return Vec::new() };
+        let Some(Tag::List(_, secs)) = Arc::make_mut(&mut *l.chunk.write()).extra.remove("PostProcessing") else { return Vec::new() };
+        l.dirty.store(true, Ordering::Relaxed);
+        l.generated.store(false, Ordering::Release);
+        let mut out = Vec::new();
+        for (i, sec) in secs.iter().enumerate() {
+            let Tag::List(_, v) = sec else { continue };
+            for t in v {
+                let Tag::Short(packed) = t else { continue };
+                let packed = *packed as i32;
+                let y = (MIN_Y >> 4) * 16 + i as i32 * 16 + ((packed >> 4) & 15);
+                out.push([pos.x * 16 + (packed & 15), y, pos.z * 16 + ((packed >> 8) & 15)]);
+            }
+        }
+        out
     }
 
     /// The chunk at `pos` if it can be had without waiting: loaded, on disk, or (in a

@@ -378,7 +378,6 @@ impl Sim {
     }
 
     /// `Block.updateFromNeighbourShapes`.
-    #[allow(dead_code)]
     pub(super) fn update_from_neighbour_shapes(&mut self, state: u16, p: P) -> u16 {
         let mut s = state;
         for d in SHAPE_ORDER {
@@ -454,12 +453,15 @@ impl Sim {
     pub(super) fn tick_level(&mut self) {
         let now = self.world.game_time() + 1;
         self.world.set_game_time(now);
+        self.post_process_chunks();
         self.eng.pistons.handling_tick = true;
         for k in [ticks::Kind::Block, ticks::Kind::Fluid] {
-            let mut cache: HashMap<ChunkPos, bool> = HashMap::new();
             let due = {
                 let me = &*self;
-                me.world.ticks.lock().collect(k, now, 65536, &mut |cp| *cache.entry(cp).or_insert_with(|| me.chunk_ticks(cp)))
+                // Never ask the world (chunk locks) while holding the ticks lock: see due_chunks.
+                let candidates = me.world.ticks.lock().due_chunks(k, now);
+                let ticking: HashSet<ChunkPos> = candidates.into_iter().filter(|&cp| me.chunk_ticks(cp)).collect();
+                me.world.ticks.lock().collect(k, now, 65536, &mut |cp| ticking.contains(&cp))
             };
             for t in due {
                 self.world.ticks.lock().running(k, &t);
@@ -518,6 +520,7 @@ impl Sim {
         }
         match kind::of(state) {
             Kind::Air | Kind::Liquid => state,
+            Kind::BubbleColumn => self.bubble_column_shape(state, p, dir, nstate),
             Kind::Other => copper_chest_shape(place::shape(&self.world, p[0], p[1], p[2], state), dir, nstate),
             k => self.redstone_update_shape(k, state, p, dir, npos, nstate),
         }
@@ -550,7 +553,9 @@ impl Sim {
     /// A scheduled block tick.
     fn tick_block(&mut self, state: u16, p: P) {
         match kind::of(state) {
-            Kind::Air | Kind::Other | Kind::Liquid => {}
+            Kind::Air | Kind::Other => {}
+            Kind::Liquid => self.liquid_block_tick(state, p),
+            Kind::BubbleColumn => self.bubble_column_tick(state, p),
             k => self.redstone_tick(k, state, p),
         }
     }

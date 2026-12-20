@@ -909,6 +909,13 @@ fn parity_scenario() {
                         lines.push(format!("{tick} T {tx} {ty} {tz} {} {} {}", t.str("i").unwrap(), t.int("t").unwrap(), t.int("p").unwrap()));
                     }
                 }
+                for t in c.list("fluid_ticks").unwrap_or(&[]) {
+                    let crate::nbt::Tag::Compound(t) = t else { continue };
+                    let (tx, ty, tz) = (t.int("x").unwrap() as i32, t.int("y").unwrap() as i32, t.int("z").unwrap() as i32);
+                    if (ox + x0..=ox + x1).contains(&tx) && (oy + y0..=oy + y1).contains(&ty) && (oz + z0..=oz + z1).contains(&tz) {
+                        lines.push(format!("{tick} F {tx} {ty} {tz} {} {}", t.str("i").unwrap(), t.int("t").unwrap()));
+                    }
+                }
             }
         }
         // Container contents.
@@ -951,4 +958,91 @@ fn parity_scenario() {
         }
     }
     std::fs::write(&out, lines.join("\n") + "\n").unwrap();
+}
+
+// ---------------------------------------------------------------- fluids
+
+#[test]
+fn water_spreads_and_drains() {
+    let mut s = sim("water");
+    let w = |l: &str| st("water", &[("level", l)]);
+    s.command_setblock([0, -60, 0], "water");
+    s.run(40);
+    assert_eq!(s.bs([0, -60, 0]), crate::data::generated::WATER);
+    assert_eq!(s.bs([1, -60, 0]), w("1"));
+    assert_eq!(s.bs([7, -60, 0]), w("7"));
+    assert_eq!(s.bs([3, -60, 4]), w("7"));
+    assert_eq!(s.bs([8, -60, 0]), crate::data::generated::AIR);
+    s.command_setblock([0, -60, 0], "air");
+    s.run(60);
+    assert_eq!(s.bs([1, -60, 0]), crate::data::generated::AIR);
+    assert_eq!(s.bs([6, -60, 0]), crate::data::generated::AIR);
+}
+
+#[test]
+fn water_heads_for_the_nearest_hole() {
+    let mut s = sim("waterhole");
+    s.command_setblock([3, -61, 0], "air");
+    s.command_setblock([0, -60, 0], "water");
+    s.run(5);
+    // Only the side towards the hole gets water at first.
+    assert_eq!(s.prop([1, -60, 0], "level"), "1");
+    assert_eq!(s.bs([-1, -60, 0]), crate::data::generated::AIR);
+    assert_eq!(s.bs([0, -60, 1]), crate::data::generated::AIR);
+    s.run(15);
+    assert_eq!(s.prop([3, -61, 0], "level"), "8", "falling water fills the hole");
+}
+
+#[test]
+fn two_sources_make_a_third_and_waterlog_a_slab() {
+    let mut s = sim("infinite");
+    s.command_setblock([-1, -60, 0], "water");
+    s.command_setblock([1, -60, 0], "water");
+    s.command_setblock([0, -60, 2], "oak_slab[type=bottom]");
+    s.command_setblock([-1, -60, 2], "water");
+    s.command_setblock([1, -60, 2], "water");
+    s.run(20);
+    assert_eq!(s.bs([0, -60, 0]), crate::data::generated::WATER);
+    assert_eq!(s.prop([0, -60, 2], "waterlogged"), "true");
+}
+
+#[test]
+fn lava_and_water_harden() {
+    let mut s = sim("lavawater");
+    let name = |s: &TestSim, p: P| registry().block_of(s.bs(p)).name;
+    // A lava source next to water: obsidian.
+    s.command_setblock([-20, -60, -20], "water");
+    s.command_setblock([-19, -60, -20], "lava");
+    assert_eq!(name(&s, [-19, -60, -20]), "obsidian");
+    // Lava falling onto water: stone.
+    s.command_setblock([20, -61, -20], "water");
+    s.command_setblock([20, -59, -20], "lava");
+    // Flowing lava touching water: cobblestone.
+    s.command_setblock([0, -60, 20], "lava");
+    s.run(31);
+    assert_eq!(s.prop([1, -60, 20], "level"), "2");
+    s.command_setblock([2, -60, 20], "water");
+    assert_eq!(name(&s, [1, -60, 20]), "cobblestone");
+    s.run(40);
+    assert_eq!(name(&s, [20, -61, -20]), "stone");
+}
+
+#[test]
+fn bubble_columns_follow_the_block_below() {
+    let mut s = sim("bubbles");
+    s.command_setblock([0, -61, 0], "soul_sand");
+    s.command_setblock([3, -61, 0], "magma_block");
+    for y in [-60, -59] {
+        for (x, z) in [(-1, 0), (1, 0), (0, -1), (0, 1), (2, 0), (4, 0), (3, -1), (3, 1)] {
+            s.command_setblock([x, y, z], "stone");
+        }
+        s.command_setblock([0, y, 0], "water");
+        s.command_setblock([3, y, 0], "water");
+    }
+    s.run(25);
+    assert_eq!(state_string(s.bs([0, -59, 0])), "minecraft:bubble_column[drag=false]");
+    assert_eq!(state_string(s.bs([3, -59, 0])), "minecraft:bubble_column");
+    s.command_setblock([0, -61, 0], "dirt");
+    s.run(10);
+    assert_eq!(s.bs([0, -59, 0]), crate::data::generated::WATER);
 }

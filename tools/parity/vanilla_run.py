@@ -199,6 +199,12 @@ def main():
                     if delay <= 0:
                         continue  # ran since the chunk was last saved
                     lines.append("%d T %d %d %d %s %d %d" % (tick, t["x"], t["y"], t["z"], t["i"], delay, t["p"]))
+            for t in c.fluid_ticks:
+                if ox + x0 <= t["x"] <= ox + x1 and oy + y0 <= t["y"] <= oy + y1 and oz + z0 <= t["z"] <= oz + z1:
+                    delay = t["t"] + c.saved_at - now
+                    if delay <= 0:
+                        continue
+                    lines.append("%d F %d %d %d %s %d" % (tick, t["x"], t["y"], t["z"], t["i"], delay))
             for b in c.containers:
                 if ox + x0 <= b["x"] <= ox + x1 and oy + y0 <= b["y"] <= oy + y1 and oz + z0 <= b["z"] <= oz + z1:
                     for it in b["Items"]:

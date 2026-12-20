@@ -67,13 +67,18 @@ fn table() -> &'static Table {
             .collect();
         let nb = u16::from_le_bytes([RAW[i], RAW[i + 1]]) as usize;
         i += 2;
-        let blocks = (0..nb)
-            .map(|_| {
-                let b = BlockFacts { ignite: RAW[i], burn: RAW[i + 1], class: RAW[i + 2] };
-                i += 3;
-                b
-            })
-            .collect();
+        // Vanilla lists blocks in registry order, which is the order of their state ids;
+        // Flint's block indices are alphabetical.
+        let r = crate::data::blocks::registry();
+        let mut order: Vec<usize> = (0..r.blocks.len()).collect();
+        order.sort_by_key(|&b| r.blocks[b].base);
+        let mut blocks = vec![BlockFacts::default(); r.blocks.len()];
+        for k in 0..nb {
+            if let Some(&b) = order.get(k) {
+                blocks[b] = BlockFacts { ignite: RAW[i], burn: RAW[i + 1], class: RAW[i + 2] };
+            }
+            i += 3;
+        }
         Table { states, blocks }
     })
 }
@@ -228,6 +233,8 @@ mod tests {
         let planks = r.block("oak_planks").unwrap();
         assert_eq!((ignite_odds(r.block_index(planks.default)), burn_odds(r.block_index(planks.default))), (5, 20));
         assert!(liquid_container(r.block_index(wl)));
+        assert!(!liquid_container(r.block_index(ids::WATER)) && bucket_pickup(r.block_index(ids::WATER)));
+        assert!(liquid_container(r.block_index(r.state("spruce_stairs", |_| None).unwrap())));
         let slab_bottom = r.state("oak_slab", |_| None).unwrap();
         assert!(sturdy(slab_bottom, DOWN, Support::Full) && !sturdy(slab_bottom, UP, Support::Full));
         // Note block instruments: stone is the bass drum (1), gold blocks bells (6), heads custom.
