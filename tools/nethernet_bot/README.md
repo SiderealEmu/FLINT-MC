@@ -23,6 +23,22 @@ sender, packet id, length, payload in hex). From such a dump of Mojang's server,
 `assets/bedrock_block_definitions.bin` and `assets/bedrock_biome_definitions.bin` come
 from these.
 
+With `DIG=<ticks>` the bot also breaks the block under its feet over that many ticks, sending
+the block actions a real client sends with server-authoritative breaking (StartBreak, a
+CrackBreak every tick, PredictDestroyBlock), so a dump shows the cracks, particles and sounds
+the server answers with. `DIG_AT=x,y,z` sets the bot's eye position first (Mojang's server
+moves a new player away from the StartGame position).
+
+To compare Flint with Mojang's server, record a join to each and read the dumps:
+
+- `./nethernet_bot decode <dump> [id,id...]` prints every server packet (or only those ids)
+  as gophertunnel reads it, flagging bytes left over. `MAX=<n>` cuts long lines (default 2000).
+- `./nethernet_bot roundtrip <dump>` decodes the first three packets of each kind, encodes
+  them again and lists those that come back different or don't decode whole. NBT and actor
+  metadata come back in another key order without being wrong, so StartGame and
+  ItemRegistry always show up; Mojang's own dump shows the same differences in
+  CreativeContent and CraftingData (shields' blocking tick).
+
 `split` plays a console in split screen: the first player joins through gophertunnel, the
 other one to three ("sub-clients") are scripted in `split.go`, since no library plays them.
 It checks that each gets a login, StartGame, entity, chunks and spawn of their own, that all

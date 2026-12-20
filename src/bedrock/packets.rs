@@ -203,6 +203,12 @@ pub const ACTION_START_BREAK: i32 = 0;
 pub const ACTION_ABORT_BREAK: i32 = 1;
 pub const ACTION_CRACK_BREAK: i32 = 18;
 pub const ACTION_PREDICT_DESTROY_BLOCK: i32 = 26;
+/// Holding the button on to the next block (sent for the current one too, just before it breaks).
+pub const ACTION_CONTINUE_DESTROY_BLOCK: i32 = 27;
+/// LevelEvent: the particles of a punched block, plus the face (down, up, north, south, west,
+/// east); the data is the whole block hash. (2014 packs the face into the id's top byte, which
+/// only works with small runtime ids, not the hashes Flint uses.)
+pub const LEVEL_EVENT_PARTICLE_PUNCH_BLOCK_DOWN: i32 = 3603;
 /// The player pressed "Leave Bed" (PlayerAction, or a PlayerAuthInput block action).
 pub const ACTION_STOP_SLEEPING: i32 = 6;
 

@@ -99,8 +99,12 @@ fn spiders_hunt_only_in_the_dark() {
     run(&mut t, 200);
     assert_eq!(t.mobs.list[&sp].target, None, "no new targets in daylight");
     night(&mut t);
+    // It strolled about all day: back within sight of the player (16 blocks is its limit).
+    let m = t.mobs.list.get_mut(&sp).unwrap();
+    m.pos = [0.5, -60.0, 0.5];
+    m.vel = [0.0; 3];
     let mut hunted = false;
-    for _ in 0..200 {
+    for _ in 0..400 {
         run(&mut t, 1);
         t.players.get_mut(&p).unwrap().health = 20.0;
         if t.mobs.list[&sp].target == Some(p) {
@@ -108,7 +112,7 @@ fn spiders_hunt_only_in_the_dark() {
             break;
         }
     }
-    assert!(hunted, "hunts the player at night");
+    assert!(hunted, "hunts the player at night (spider at {:?})", t.mobs.list[&sp].pos);
     // In bright light the chase ends one tick in a hundred (and no new target is taken).
     noon(&mut t);
     let mut gave_up = false;

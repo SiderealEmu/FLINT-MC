@@ -608,7 +608,8 @@ pub fn move_tick(m: &mut Mob, cx: &mut Cx) {
     }
 }
 
-fn standard_move(m: &mut Mob, cx: &mut Cx) {
+/// The plain `MoveControl.tick` (custom move controls fall back on it).
+pub fn standard_move(m: &mut Mob, cx: &mut Cx) {
     let mc = &mut m.ai.mover;
     match mc.op {
         Op::Strafe => {
