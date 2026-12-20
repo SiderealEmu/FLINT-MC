@@ -2,6 +2,7 @@
 //! structure, the pieces it is made of, and their saved form.
 
 pub mod bb;
+pub mod beard;
 pub mod end_city;
 pub mod igloo;
 pub mod jigsaw;

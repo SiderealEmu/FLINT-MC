@@ -80,6 +80,36 @@ fn biome_bits() -> u32 {
     bits_for(registry().biomes.len())
 }
 
+/// A section's biomes, one per block: single value, palette (1-8 bits) or direct registry ids.
+fn write_java_biomes(out: &mut Vec<u8>, s: &super::chunk::Section) {
+    let (bpal, bidx) = s.biomes.compact();
+    if bpal.len() == 1 {
+        out.u8(0);
+        out.var(bpal[0] as i32);
+    } else if bpal.len() <= 256 {
+        let bits = bits_for(bpal.len());
+        out.u8(bits as u8);
+        out.var(bpal.len() as i32);
+        for &b in &bpal {
+            out.var(b as i32);
+        }
+        pack_longs(out, bidx.unwrap().iter().map(|&i| i as u64), bits, 4096);
+    } else {
+        let bits = biome_bits();
+        out.u8(bits as u8);
+        pack_longs(out, bidx.unwrap().iter().map(|&i| bpal[i as usize] as u64), bits, 4096);
+    }
+}
+
+/// Every section's biomes, as Java's chunks_biomes packet carries a chunk.
+pub fn java_biomes(c: &Chunk) -> Vec<u8> {
+    let mut out = Vec::with_capacity(512);
+    for s in &c.sections {
+        write_java_biomes(&mut out, s);
+    }
+    out
+}
+
 pub fn java_tail(c: &Chunk) -> Vec<u8> {
     let mut out = Vec::with_capacity(4096);
     // Heightmaps, in vanilla's order: motion_blocking_no_leaves, world_surface, motion_blocking.
@@ -111,24 +141,7 @@ pub fn java_tail(c: &Chunk) -> Vec<u8> {
             sections.u8(bits as u8);
             pack_longs(&mut sections, idx.unwrap().iter().map(|&i| pal[i as usize] as u64), bits, 4096);
         }
-        // Biomes, one per block: single value, palette (1-8 bits) or direct registry ids.
-        let (bpal, bidx) = s.biomes.compact();
-        if bpal.len() == 1 {
-            sections.u8(0);
-            sections.var(bpal[0] as i32);
-        } else if bpal.len() <= 256 {
-            let bits = bits_for(bpal.len());
-            sections.u8(bits as u8);
-            sections.var(bpal.len() as i32);
-            for &b in &bpal {
-                sections.var(b as i32);
-            }
-            pack_longs(&mut sections, bidx.unwrap().iter().map(|&i| i as u64), bits, 4096);
-        } else {
-            let bits = biome_bits();
-            sections.u8(bits as u8);
-            pack_longs(&mut sections, bidx.unwrap().iter().map(|&i| bpal[i as usize] as u64), bits, 4096);
-        }
+        write_java_biomes(&mut sections, s);
     }
     out.var(sections.len() as i32);
     out.bytes(&sections);

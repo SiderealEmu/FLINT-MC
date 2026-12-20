@@ -576,7 +576,8 @@ mod tests {
         use std::sync::{Arc, Mutex};
         let state = g.structure_state();
         let t = std::time::Instant::now();
-        let keys: Vec<(i32, i32)> = (-10..=10).flat_map(|dz| (-10..=10).map(move |dx| (c.0 + dx, c.1 + dz))).collect();
+        // starts up to 11 chunks away: the 7x7 terrain chunks read references 8 chunks away
+        let keys: Vec<(i32, i32)> = (-11..=11).flat_map(|dz| (-11..=11).map(move |dx| (c.0 + dx, c.1 + dz))).collect();
         let starts: HashMap<(i32, i32), Vec<Shared>> = std::thread::scope(|sc| {
             let handles: Vec<_> = keys
                 .chunks(keys.len().div_ceil(4))
@@ -594,7 +595,14 @@ mod tests {
         let mut protos = HashMap::new();
         for dz in -3..=3 {
             for dx in -3..=3 {
-                protos.insert((c.0 + dx, c.1 + dz), g.generate(c.0 + dx, c.1 + dz));
+                let (cx, cz) = (c.0 + dx, c.1 + dz);
+                // FLINT_NO_BEARD: terrain without structure shaping (for GENDUMP_NO_BEARD dumps)
+                let beard = if std::env::var("FLINT_NO_BEARD").is_ok() {
+                    None
+                } else {
+                    structure::beard::Beardifier::for_chunk(&structure::chunk_references(cx, cz, |x, z| starts[&(x, z)].clone()), cx, cz)
+                };
+                protos.insert((cx, cz), g.generate_shaped(cx, cz, beard.as_ref().map(|b| b as &dyn super::super::sampler::FieldSampler)));
             }
         }
         for dz in -2..=2 {
@@ -617,9 +625,9 @@ mod tests {
     }
 
     /// `GenDump structures 12345 /tmp/gd/struct1.txt overworld $(cat /tmp/gd/struct1.centers)`:
-    /// placed structure pieces, block for block. Centers whose terrain a structure shaped
-    /// (beardifier) are skipped until terrain shaping is ported. Other dumps: FLINT_STRUCT=base
-    /// (reads base.txt and base.centers) and FLINT_SEED=seed.
+    /// placed structure pieces and terrain shaped around them, block for block. Other dumps:
+    /// FLINT_STRUCT=/tmp/gd/base (reads base.txt and base.centers), FLINT_SEED=seed,
+    /// FLINT_DIM=nether|end, FLINT_NO_BEARD=1 for dumps made with GENDUMP_NO_BEARD=1.
     #[test]
     #[ignore]
     fn placed_structures_match_vanilla() {
@@ -638,11 +646,6 @@ mod tests {
         let (pal, chunks) = index(&text);
         let mut bad = 0;
         for c in centers_of(&list) {
-            let shaped = (-3..=3).any(|dz| (-3..=3).any(|dx| chunks.get(&(c.0 + dx, c.1 + dz)).is_some_and(|l| l.iter().any(|l| l.starts_with("beard")))));
-            if shaped {
-                eprintln!("center {},{}: skipped (terrain shaped by a structure)", c.0, c.1);
-                continue;
-            }
             bad += adopt_tied_biomes(&g, &chunks, c);
             let protos = decorate_around_structures(&g, c);
             let mut here = 0;
