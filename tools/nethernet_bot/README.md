@@ -21,6 +21,12 @@ sender, packet id, length, payload in hex). From such a dump of Mojang's server,
 `assets/bedrock_block_definitions.bin` and `assets/bedrock_biome_definitions.bin` come
 from these.
 
+With `DIG=<ticks>` the bot also breaks the block under its feet over that many ticks, sending
+the block actions a real client sends with server-authoritative breaking (StartBreak, a
+CrackBreak every tick, PredictDestroyBlock), so a dump shows the cracks, particles and sounds
+the server answers with. `DIG_AT=x,y,z` sets the bot's eye position first (Mojang's server
+moves a new player away from the StartGame position).
+
 To compare Flint with Mojang's server, record a join to each and read the dumps:
 
 - `./nethernet_bot decode <dump> [id,id...]` prints every server packet (or only those ids)

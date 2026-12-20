@@ -77,7 +77,8 @@ list every option.
 These come after vanilla parity, in roughly this order. None of them has been started yet.
 
 - **Multi-core ticking.** Different parts of the world run in parallel on every CPU core,
-  with exactly the same results as vanilla.
+  with exactly the same results as vanilla. The design is in
+  [docs/multicore-ticking.md](docs/multicore-ticking.md).
 - **Elastic scaling.** One world shared across several machines, built on multi-core
   ticking. Everyone still sees everyone, and you can add or remove machines as your player
   count changes. It's optional: Flint runs just as well on one small machine.

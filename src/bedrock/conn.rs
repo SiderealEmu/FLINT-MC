@@ -192,8 +192,11 @@ struct Conn {
     /// Rain and thunder strengths the client was last told about.
     rain: f32,
     thunder: f32,
-    /// Blocks other players are cracking (the client animates them).
+    /// Blocks being cracked, by anyone (the client animates them).
     cracking: HashSet<(i32, i32, i32)>,
+    /// The block this player last started breaking or punched, and how often it was punched.
+    attacked: Option<(i32, i32, i32)>,
+    punches: u32,
     /// Absorption, maximum health and movement speed the client was last told about.
     absorption: f32,
     max_health: f32,
@@ -268,6 +271,8 @@ pub async fn run(sock: Arc<UdpSocket>, mut rx: mpsc::Receiver<Datagram>, link: L
         rain: 0.0,
         thunder: 0.0,
         cracking: HashSet::new(),
+        attacked: None,
+        punches: 0,
         view: cmd::CmdView::default(),
     };
     let r = c.main(&mut rx).await;
@@ -1325,11 +1330,30 @@ impl Conn {
             for _ in 0..n {
                 let action = r.zz32()?;
                 let (bx, by, bz) = (r.zz32()?, r.zz32()?, r.zz32()?);
-                let _face = r.zz32()?;
+                let face = r.zz32()?;
+                let pos = Some((bx, by, bz));
+                // As PocketMine reads them: the client also sends ContinueDestroyBlock for the
+                // block it is already breaking, which must not start it over.
                 let dig = match action {
-                    ACTION_START_BREAK => Some(Dig::Start),
-                    ACTION_ABORT_BREAK => Some(Dig::Abort),
-                    ACTION_PREDICT_DESTROY_BLOCK => Some(Dig::Finish),
+                    ACTION_START_BREAK | ACTION_CONTINUE_DESTROY_BLOCK if self.attacked == pos => None,
+                    ACTION_START_BREAK | ACTION_CONTINUE_DESTROY_BLOCK => {
+                        self.attacked = pos;
+                        self.punches = 0;
+                        Some(Dig::Start)
+                    }
+                    ACTION_ABORT_BREAK => {
+                        self.attacked = None;
+                        Some(Dig::Abort)
+                    }
+                    ACTION_PREDICT_DESTROY_BLOCK => {
+                        self.attacked = None;
+                        Some(Dig::Finish)
+                    }
+                    ACTION_CRACK_BREAK if self.stage == Stage::Playing => {
+                        self.attacked = pos;
+                        self.punch_block(bx, by, bz, face);
+                        None
+                    }
                     ACTION_STOP_SLEEPING if self.stage == Stage::Playing => {
                         self.game.send(ToGame::LeaveBed { id: self.id });
                         None
