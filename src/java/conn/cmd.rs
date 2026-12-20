@@ -200,6 +200,12 @@ impl Play {
                 }
             }),
             CmdEvent::ClearDialog => self.c.send(cb::CLEAR_DIALOG, |_| {}),
+            CmdEvent::PostEffects(list) => self.c.send(cb::POST_EFFECTS, |b| {
+                b.var(list.len() as i32);
+                for id in list {
+                    b.str(id);
+                }
+            }),
             // `ClientboundTrackedWaypointPacket`: operation, then `TrackedWaypoint` (the UUID
             // side of an either, the icon, the type and its contents).
             CmdEvent::Waypoint { op, uuid, body } => self.c.send(cb::WAYPOINT, |b| {

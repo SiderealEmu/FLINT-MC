@@ -1054,6 +1054,7 @@ impl Sim {
         self.scoreboard_sync(id);
         self.bossbar_sync(id);
         self.adv_join(id);
+        self.send_post_effects(id);
         self.border_sync(id);
         self.tick_rate_sync(id);
         self.plugin_join(id);
@@ -2481,6 +2482,7 @@ impl Sim {
         if from != Dim::Overworld {
             // Died in another dimension: back to the overworld.
             self.change_dimension(id, Dim::Overworld, pos, true);
+            self.reset_post_effects(id);
             self.plugin_respawn(id);
             return;
         }
@@ -2492,6 +2494,7 @@ impl Sim {
         for o in self.players.values().filter(|o| o.snap.id != id) {
             let _ = o.tx.send(ev.clone());
         }
+        self.reset_post_effects(id);
         self.plugin_respawn(id);
     }
 

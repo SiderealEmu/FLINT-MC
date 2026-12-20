@@ -658,6 +658,22 @@ def main():
     r = list(op.run('dialog clear CmdOp'))
     expect('Cleared dialog for CmdOp' in r and op.got(143), f'/dialog clear ({r})')
 
+    # /posteffect (Java packet 84 lists the shader ids).
+    r = list(op.run('posteffect list CmdOp'))
+    expect('Player CmdOp does not have any post effects' in r, f'/posteffect list with none ({r})')
+    r = list(op.run('posteffect add CmdOp creeper'))
+    pe = op.got(84)
+    expect('Added post effect minecraft:creeper to CmdOp' in r and pe and pe[-1] == b'\x01\x11minecraft:creeper', f'/posteffect add ({r}, {pe})')
+    r = list(op.run('posteffect add CmdOp minecraft:creeper'))
+    expect(any('Player already has the specified post effect' in x for x in r), f'/posteffect add twice fails ({r})')
+    r = list(op.run('posteffect list CmdOp'))
+    expect('Player CmdOp has 1 post effect(s): minecraft:creeper' in r, f'/posteffect list ({r})')
+    r = list(op.run('posteffect remove CmdOp spider'))
+    expect(any('Player does not have the specified post effect' in x for x in r), f'/posteffect remove a missing effect ({r})')
+    r = list(op.run('posteffect clear CmdOp'))
+    pe = op.got(84)
+    expect('Removed all post effects from CmdOp' in r and pe and pe[-1] == b'\x00', f'/posteffect clear ({r}, {pe})')
+
     r = op.run(f'tp CmdOp 8 {y + 1} 8', 0.8)
     expect(any('Teleported CmdOp' in x for x in r) and op.pos and abs(op.pos[0] - 8.5) < 0.01, f'/tp moves the player ({r}, {op.pos})')
 

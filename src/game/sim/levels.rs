@@ -311,6 +311,9 @@ impl Sim {
             p.send(Event::EffectSet { effect: e.id, amplifier: e.amplifier, duration: e.duration, flags: e.java_flags(false), new: true });
         }
         self.broadcast_all(Event::PlayerDimension(snap));
+        if !respawn {
+            self.send_post_effects(id);
+        }
         self.flush();
     }
 

@@ -519,6 +519,7 @@ impl Sim {
             "stopwatch" => self.cmd_stopwatch(&a, src),
             "swing" => self.cmd_swing(&a, src),
             "dialog" => self.cmd_dialog(&a, src),
+            "posteffect" => self.cmd_posteffect(&a, src),
             "waypoint" => self.cmd_waypoint(&a, src),
             "experience" | "xp" => self.cmd_experience(&a, src),
             "effect" => self.cmd_effect(&a, src),
