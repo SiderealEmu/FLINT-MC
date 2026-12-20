@@ -587,7 +587,8 @@ impl Sim {
         if d == Dim::Overworld {
             return self.cmd.border.contains(x, z);
         }
-        (-BORDER_MAX..BORDER_MAX).contains(&x) && (-BORDER_MAX..BORDER_MAX).contains(&z)
+        let m = BORDER_MAX.min(self.cmd.border.max as f64);
+        (-m..m).contains(&x) && (-m..m).contains(&z)
     }
 
     /// The chunks a portal search around `approx` looks in (16 blocks into the Nether, 128
