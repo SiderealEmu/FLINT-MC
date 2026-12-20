@@ -37,6 +37,9 @@ mod scaffolding;
 #[cfg(test)]
 mod scaffolding_tests;
 mod turtle_egg;
+mod dried_ghast;
+#[cfg(test)]
+mod dried_ghast_tests;
 #[cfg(test)]
 mod turtle_egg_tests;
 mod fire;
