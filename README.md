@@ -245,6 +245,13 @@ cargo build --release
 ./target/release/flint            # first run writes flint.toml with defaults
 ```
 
+Flint does not ship Mojang's game files. On its first start it downloads Minecraft's official
+26.4.1 server jar from Mojang (61 MB, once, SHA-1 checked) and keeps what it needs from it in
+`cache/vanilla-26.4.1/` (about 6 MB): the structure templates, the vanilla data pack (loot
+tables, recipes, world generation) and the English text. The jar is not kept. To use a jar you
+already have, set `FLINT_SERVER_JAR=/path/to/server.jar`; `FLINT_VANILLA_DIR` moves the cache.
+Tests read the same cache, so the first `cargo test` downloads the jar too.
+
 Players then join the server in one of two ways:
 
 - **Java:** connect to `your-host:25565`.
@@ -424,8 +431,8 @@ environment variables:
 - `MINECRAFT_DATA`: a PrismarineJS/minecraft-data checkout, for the Java-to-Bedrock block map.
 - `DRAGONFLY`: a df-mc/dragonfly checkout, for the Bedrock item table.
 
-`tools/gen_items.py` regenerates the item data (`src/data/items_gen.rs`, item tags,
-`assets/datapack.bin` with the loot tables, and `assets/bedrock_creative.bin`) from:
+`tools/gen_items.py` regenerates the item data (`src/data/items_gen.rs`, item tags and
+`assets/bedrock_creative.bin`) from:
 
 - `VANILLA_REPORTS` and `VANILLA_DATA`: the reports and the `data/` folder of the vanilla
   server jar.
@@ -445,10 +452,12 @@ environment variables:
   the Bedrock item table and creative inventory layout. Dragonfly was also the reference for
   Bedrock's server-side inventory and death flow. Registry, tag and block data comes from Mojang's own data
   generator.
+- License texts of the third-party data are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - Minecraft is a trademark of Mojang Studios. Flint is not affiliated with Mojang or
   Microsoft.
 
 ## License
 
 MIT (see [LICENSE](LICENSE)). This covers Flint's own code. Data derived from Minecraft
-stays subject to Mojang's terms.
+stays subject to Mojang's terms; Mojang's own files are read from the server jar at first
+start and never redistributed.

@@ -572,8 +572,10 @@ impl Start {
         let fb = *first.bb();
         let c = fb.center();
         let ref_pos = P::new(c.x, fb.min_y, c.z);
-        for p in self.pieces.iter_mut() {
+        for (_i, p) in self.pieces.iter_mut().enumerate() {
             if p.bb().intersects(cbb) {
+                #[cfg(test)]
+                super::feature::level::TRACE_WHAT.with(|t| *t.borrow_mut() = format!("{} piece {_i} {}", registry().defs[self.structure].id, p.base().ty));
                 p.place(w, g, r, cbb, ref_pos);
             }
         }
@@ -650,17 +652,151 @@ pub fn try_generate(g: &Generator, set: usize, cx: i32, cz: i32) -> Option<Start
     None
 }
 
-/// The structure starts of a chunk (`createStructures`), one per qualifying set.
+/// The structure starts of a chunk (`createStructures`): at most one per structure (a later
+/// set's start replaces an earlier one of the same structure, as in vanilla's map).
 pub fn starts(g: &Generator, state: &State, cx: i32, cz: i32) -> Vec<Start> {
-    let mut out = Vec::new();
+    let mut out: Vec<Start> = Vec::new();
     for &set in &state.possible {
         if state.is_structure_chunk(g, set, cx, cz) {
             if let Some(s) = try_generate(g, set, cx, cz) {
-                out.push(s);
+                match out.iter_mut().find(|o| o.structure == s.structure) {
+                    Some(o) => *o = s,
+                    None => out.push(s),
+                }
             }
         }
     }
     out
+}
+
+/// A start, shared by every chunk it reaches (pieces keep state between chunks, like the
+/// height a swamp hut settled on).
+pub type Shared = std::sync::Arc<std::sync::Mutex<Start>>;
+
+/// `ChunkPos.pack`.
+pub fn pack(cx: i32, cz: i32) -> i64 {
+    (cx as u32 as i64) | ((cz as u32 as i64) << 32)
+}
+
+/// fastutil `HashCommon.mix`.
+fn mix(x: i64) -> i64 {
+    let h = x.wrapping_mul(0x9E37_79B9_7F4A_7C15u64 as i64);
+    let h = h ^ ((h as u64) >> 32) as i64;
+    h ^ ((h as u64) >> 16) as i64
+}
+
+/// The order a fastutil `LongOpenHashSet` (default size) iterates `keys` in, added in that
+/// order: open addressing with linear probing, read from the last slot down, 0 first.
+pub fn long_set_order(keys: impl IntoIterator<Item = i64>) -> Vec<i64> {
+    fn array_size(expected: usize) -> usize {
+        ((expected as f64 / 0.75).ceil() as usize).next_power_of_two().max(2)
+    }
+    fn insert(table: &mut [i64], k: i64) -> bool {
+        let mask = table.len() - 1;
+        let mut pos = (mix(k) as i32 as usize) & mask;
+        while table[pos] != 0 {
+            if table[pos] == k {
+                return false;
+            }
+            pos = (pos + 1) & mask;
+        }
+        table[pos] = k;
+        true
+    }
+    let mut table = vec![0i64; 32];
+    let mut max_fill = 24;
+    let mut has_zero = false;
+    let mut size = 0usize;
+    for k in keys {
+        let added = if k == 0 { !std::mem::replace(&mut has_zero, true) } else { insert(&mut table, k) };
+        if !added {
+            continue;
+        }
+        size += 1;
+        if size - 1 >= max_fill {
+            let n = array_size(size + 1);
+            let mut fresh = vec![0i64; n];
+            for &old in table.iter().rev() {
+                if old != 0 {
+                    insert(&mut fresh, old);
+                }
+            }
+            table = fresh;
+            max_fill = ((n as f64 * 0.75).ceil() as usize).min(n - 1);
+        }
+    }
+    let mut out = Vec::with_capacity(size);
+    if has_zero {
+        out.push(0);
+    }
+    out.extend(table.iter().rev().filter(|&&k| k != 0));
+    out
+}
+
+/// `createReferences` and `startsForStructure` for one chunk: per structure, the starts
+/// within 8 chunks whose box reaches the chunk, in the order vanilla's reference set
+/// iterates them (which is the order they are placed in).
+pub fn chunk_references(cx: i32, cz: i32, mut starts_at: impl FnMut(i32, i32) -> Vec<Shared>) -> Vec<(usize, Vec<Shared>)> {
+    let mut per: Vec<(usize, Vec<(i64, Shared)>)> = Vec::new();
+    for sx in cx - 8..=cx + 8 {
+        for sz in cz - 8..=cz + 8 {
+            for s in starts_at(sx, sz) {
+                let (structure, reaches) = {
+                    let st = s.lock().unwrap();
+                    (st.structure, st.bounding_box().intersects_xz(cx * 16, cz * 16, cx * 16 + 15, cz * 16 + 15))
+                };
+                if !reaches {
+                    continue;
+                }
+                match per.iter_mut().find(|e| e.0 == structure) {
+                    Some(e) => e.1.push((pack(sx, sz), s)),
+                    None => per.push((structure, vec![(pack(sx, sz), s)])),
+                }
+            }
+        }
+    }
+    per.into_iter()
+        .map(|(structure, list)| {
+            let order = long_set_order(list.iter().map(|e| e.0));
+            (structure, order.iter().map(|k| list.iter().find(|e| e.0 == *k).unwrap().1.clone()).collect())
+        })
+        .collect()
+}
+
+/// Per decoration step, the structures placed in it, in registry order (`structuresByStep`).
+pub fn by_step() -> &'static Vec<Vec<usize>> {
+    static BY_STEP: OnceLock<Vec<Vec<usize>>> = OnceLock::new();
+    BY_STEP.get_or_init(|| {
+        let reg = registry();
+        let mut v: Vec<Vec<usize>> = vec![Vec::new(); STEPS.len()];
+        for (i, d) in reg.defs.iter().enumerate() {
+            v[d.step].push(i);
+        }
+        v
+    })
+}
+
+/// The structure part of one decoration step: every structure of the step, in registry
+/// order, with the feature seed of its index, places its starts that reach the chunk.
+pub fn place_step(g: &Generator, w: &mut Region, refs: &[(usize, Vec<Shared>)], step: usize, random: &mut Random, decoration_seed: i64) {
+    let Some(list) = by_step().get(step) else { return };
+    let cbb = BoundingBox::new(w.cx * 16, w.min_y + 1, w.cz * 16, w.cx * 16 + 15, w.min_y + w.height - 1, w.cz * 16 + 15);
+    for (index, &d) in list.iter().enumerate() {
+        random.set_feature_seed(decoration_seed, index as i32, step as i32);
+        if let Some((_, starts)) = refs.iter().find(|e| e.0 == d) {
+            #[cfg(test)]
+            if let Ok(v) = std::env::var("FLINT_RNG") {
+                let parts: Vec<&str> = v.split(',').collect();
+                let on = parts[0] == strip(&registry().defs[d].id) && parts[1].parse() == Ok(w.cx) && parts[2].parse() == Ok(w.cz);
+                super::rand::TRACE_RNG.with(|t| t.set(on));
+            }
+            for s in starts {
+                s.lock().unwrap().place_in_chunk(w, g, random, &cbb);
+            }
+            #[cfg(test)]
+            super::rand::TRACE_RNG.with(|t| t.set(false));
+        }
+    }
 }
 
 #[cfg(test)]

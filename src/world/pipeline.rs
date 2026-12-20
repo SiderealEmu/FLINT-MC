@@ -432,7 +432,7 @@ impl Pipeline {
                             None => Box::new(from_chunk(&chunk.expect("neighbour has terrain").lock(), q.x, q.z)),
                         })
                         .collect();
-                    self.generator.decorate(protos.iter_mut().map(|b| &mut **b).collect());
+                    self.generator.decorate(protos.iter_mut().map(|b| &mut **b).collect(), None);
                     // Chunks whose 3x3 have all had their features can no longer change: they
                     // become world chunks (and stay busy until then).
                     let finals: Vec<(ChunkPos, Box<Proto>)> = {
