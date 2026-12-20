@@ -195,7 +195,18 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   touches the string or it is cut, and shears disarm it. Daylight detectors follow the
   sun, night and rain. Detector rails wait for minecarts; TNT, target blocks, sculk
   sensors and the dispense behaviours that shoot projectiles, place vehicles or use
-  buckets, fire and bone meal are next, then fluids and crops.
+  fire and bone meal are next.
+- Water and lava (both editions), ported from vanilla 26.4.1's flowing fluids: water
+  spreads 7 blocks and lava 3 (with vanilla's random delay for lava climbing back), each
+  heading for the nearest drop, through and around blocks by their real shapes (slabs,
+  stairs, fences), two water sources making a third, waterlogging stairs, slabs and the
+  rest, lava and water hardening into obsidian, cobblestone, stone or basalt with the
+  fizz, water turning to brittle ice beside blue ice, and bubble columns over soul sand
+  and magma blocks. Water and lava placed by world generation start flowing when their
+  chunk first ticks. Buckets pick up and pour water, lava and powder snow for players
+  (with a server-side line of sight check, as vanilla does) and dispensers, putting out
+  campfires and candles. Mobs swimming, being pushed by currents and burning in lava, and
+  crops, fire spread and random ticks are next.
 - Commands (both editions and the console), parsed with vanilla 26.4.1's own command tree
   and Brigadier rules, with vanilla's messages and errors: operators and permission levels
   (`ops.json`), whitelist, bans and IP bans (vanilla's files), `execute` (as, at, positioned,
@@ -358,15 +369,16 @@ password = ""
 - **Redstone.** The block update engine was compared with a vanilla 26.4.1 server tick by
   tick: [`tools/parity/`](tools/parity) builds the same contraptions in both (wire lines,
   repeaters, comparators, observers, torch burnout, clocks, powered blocks) and records every
-  block state, scheduled tick and container's items each game tick; all 16 scenarios
-  (including pistons, slime blocks, quasi-connectivity, a dropper chain, a crafter, rails
-  and tripwire) matched exactly. Unit tests cover each component, and
-  [`tools/redstone_bot.py`](tools/redstone_bot.py) (46 checks: wire connecting, a lever
+  block state, scheduled block and fluid tick and container's items each game tick; all 21
+  scenarios (including pistons, slime blocks, quasi-connectivity, a dropper chain, a
+  crafter, rails, tripwire, water flow, lava channels and falls, waterlogging and bubble
+  columns) matched exactly. Unit tests cover each component, and
+  [`tools/redstone_bot.py`](tools/redstone_bot.py) (50 checks: wire connecting, a lever
   lighting a lamp through a repeater, the lamp's turn-off delay, the repeater's delay, a note
   block, breaking the wire, a piston, a dispenser firing, tripwire hooks attaching and the
-  player tripping the string, rails, a spawn egg hatching) and `bredstone.js` (23 checks, with Bedrock's own
-  sounds, note particles, piston arm, dispenser smoke and tripwire) drive it from real
-  clients' packets.
+  player tripping the string, rails, a spawn egg hatching, pouring and picking up water)
+  and `bredstone.js` (29 checks, with Bedrock's own sounds, note particles, piston arm,
+  dispenser smoke, tripwire and buckets) drive it from real clients' packets.
 - **Not yet checked: real game clients.** Testing with the official Java and Bedrock games
   is the next step.
 

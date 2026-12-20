@@ -5,7 +5,7 @@
 // "note" sound ((instrument << 8) | note) and its particle block event (bedrock-protocol
 // names block event type 1 "change_state": it is the instrument here); a piston pushing
 // stone, its arm drawn from PistonArm block actor data; a dispenser firing; tripwire hooks
-// attaching across string.
+// attaching across string; a water bucket poured and picked up again.
 // usage: node bredstone.js <port>
 const bedrock = require('bedrock-protocol')
 const port = +process.argv[2]
@@ -161,6 +161,36 @@ c.once('spawn', async () => {
   check('the hooks attach with Bedrock\'s attach sound', att.length >= 1, short(since('level_sound_event', ts)))
   const strUps = since('update_block', tn).filter(p => p.position.z === TZ && p.position.y === by && p.position.x > TX && p.position.x < TX + 4)
   check('and the string between them changed (attached)', new Set(strUps.map(p => p.position.x)).size === 3, short(strUps))
+
+  // Buckets: the client clicks the top of the ground to pour water (it spreads), then
+  // clicks the water itself with an empty bucket. Creative players keep their bucket and
+  // get a water bucket in their inventory. Ids are Bedrock's block state hashes.
+  const AIR = -604749536, WATER = 1211861802
+  const QX = bx + 2, QZ = bz + 3
+  const atQ = (x, z, k) => since('update_block', k).filter(p => p.position.x === x && p.position.y === by && p.position.z === z).map(p => p.block_runtime_id)
+  const heldNow = () => {
+    const u = (got.inventory_slot || []).filter(p => (p.window_id === 'inventory' || p.window_id === 0) && p.slot === 0)
+    const it = u.length && u[u.length - 1].item
+    return it && it.stack_id ? it.stack_id : held
+  }
+  if (held) await request([{ type_id: 'destroy', legacy_type_id: 4, count: 1, source: slot('hotbar', 0, heldNow()) }])
+  held = await pick('minecraft:water_bucket', 1, 0)
+  n = count('update_block'); snd = count('level_sound_event')
+  use(QX, by - 1, QZ); await sleep(700)
+  check('pouring a water bucket made a water source', atQ(QX, QZ, n)[0] === WATER, short(atQ(QX, QZ, n)))
+  check('which spread', atQ(QX + 1, QZ, n).length > 0 && atQ(QX - 1, QZ, n).length > 0, short(since('update_block', n).slice(0, 6)))
+  check('with Bedrock\'s bucket.empty.water sound', since('level_sound_event', snd).some(p => p.sound_id === 'bucket.empty.water'), short(since('level_sound_event', snd)))
+  await request([{ type_id: 'destroy', legacy_type_id: 4, count: 1, source: slot('hotbar', 0, heldNow()) }])
+  held = await pick('minecraft:bucket', 1, 0)
+  n = count('update_block'); snd = count('level_sound_event')
+  const inv = (got.inventory_slot || []).length, invc = (got.inventory_content || []).length
+  use(QX, by, QZ); await sleep(500)
+  check('an empty bucket took the source back (air)', atQ(QX, QZ, n)[0] === AIR, short(atQ(QX, QZ, n)))
+  check('with Bedrock\'s bucket.fill.water sound', since('level_sound_event', snd).some(p => p.sound_id === 'bucket.fill.water'), short(since('level_sound_event', snd)))
+  const wb = ids['minecraft:water_bucket']
+  const gotWb = since('inventory_slot', inv).some(p => p.item && p.item.network_id === wb) ||
+    since('inventory_content', invc).some(p => (p.input || []).some(i => i.network_id === wb))
+  check('and a water bucket appeared in the inventory', gotWb, short(since('inventory_slot', inv)))
   finish()
 })
 
@@ -170,4 +200,4 @@ function finish() {
   console.log(`${pass}/${results.length} passed`)
   c.disconnect(); setTimeout(() => process.exit(0), 200)
 }
-setTimeout(() => { console.log('TIMEOUT'); finish() }, 40000)
+setTimeout(() => { console.log('TIMEOUT'); finish() }, 50000)

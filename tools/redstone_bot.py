@@ -4,8 +4,9 @@
 # block playing when tuned, the lamp going out when the wire is broken, a piston
 # pushing stone out and retracting (block events, head, moved block), a dispenser
 # firing an item, tripwire hooks attaching across string and tripped by the player walking
-# into it, rails joining and a powered rail switched by a lever, and a dispenser hatching a
-# spawn egg.
+# into it, rails joining and a powered rail switched by a lever, a dispenser hatching a
+# spawn egg, and buckets: a water bucket poured on the ground spreads, an empty bucket takes
+# the source back.
 #
 #   VANILLA_BLOCKS=/tmp/gen/out/reports/blocks.json python3 tools/redstone_bot.py <host> <port> <out-dir>
 import sys, os, json, time
@@ -235,3 +236,24 @@ a.events.clear()
 a.use_on(EX + 1, y, row6, 1); a.pump(0.6)
 pigs = [e for e in a.events if e[0] == 'add_entity' and e[2] == PIG]
 expect(len(pigs) == 1, f'the spawn egg hatched a pig: {[e for e in a.events if e[0] == "add_entity"]}')
+
+# Buckets: walk somewhere open, pour water (it spreads), then take the source back.
+for k in range(1, 9):
+    a.move(TX + 2.5, y, row4 + 2.5 + k); a.pump(0.05)
+BZ = row6 + 7
+a.creative(36, 'water_bucket', 1); a.pump(0.2)
+a.events.clear()
+yaw, pitch = a.look_at(TX + 2.5, y, BZ + 0.5); a.pump(0.1)
+a.use_item(yaw, pitch); a.pump(0.8)
+src = block_at((TX + 2, y, BZ))
+expect(bool(src) and src[0] == 'water' and src[1]['level'] == '0', f'the water bucket poured a source: {src}')
+side = block_at((TX + 3, y, BZ))
+expect(bool(side) and side[0] == 'water' and side[1]['level'] == '1', f'and the water spread: {side}')
+a.creative(36, 'bucket', 1); a.pump(0.2)
+a.events.clear()
+yaw, pitch = a.look_at(TX + 2.5, y + 0.8, BZ + 0.5); a.pump(0.1)
+a.use_item(yaw, pitch); a.pump(0.4)
+ups = updates_of((TX + 2, y, BZ))
+expect(bool(ups) and ups[0] and ups[0][0] == 'air', f'the empty bucket took the source: {ups[:2]}')
+got = [k for k, v in a.slots.items() if v[0] == ITEM['water_bucket']]
+expect(bool(got), f'and the player got a water bucket: {got}')
