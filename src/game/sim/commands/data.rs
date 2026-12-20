@@ -1014,6 +1014,17 @@ impl Sim {
                     *count = n.clamp(1, u16::MAX as i64) as u16;
                 }
             }
+            Body::Tnt(t) => {
+                if let Some(f) = c.int("fuse") {
+                    t.fuse = f as i32;
+                }
+                if let Some(s) = c.get("block_state").and_then(crate::world::chunk::palette_entry) {
+                    t.state = s;
+                }
+                if let Some(p) = c.float("explosion_power") {
+                    t.power = (p as f32).clamp(0.0, 128.0);
+                }
+            }
             Body::Falling(f) => {
                 if let Some(s) = c.get("BlockState").and_then(crate::world::chunk::palette_entry) {
                     f.state = s;

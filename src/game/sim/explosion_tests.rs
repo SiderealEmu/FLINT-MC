@@ -1,0 +1,206 @@
+//! TNT and explosions on the flat test world (bedrock at y = -64, dirt, grass top at -61).
+
+use super::environment_tests::join;
+use super::explosion::Interaction;
+use super::redstone_tests::{sim, stack};
+use super::update::*;
+use super::*;
+
+fn name_at(s: &Sim, p: P) -> &'static str {
+    registry().block_of(s.bs(p)).name
+}
+
+/// Game ticks as `run_tick` orders them: block ticks, then entities, then block entities.
+fn step(s: &mut Sim, n: u32) {
+    for _ in 0..n {
+        s.tick_level();
+        s.tick_entities();
+        s.tick_pistons();
+    }
+}
+
+/// Primed TNT: (id, fuse, owner).
+fn primed(s: &Sim) -> Vec<(i32, i32, Option<i32>)> {
+    let mut v: Vec<_> = s
+        .entities
+        .iter()
+        .filter_map(|(&id, e)| match &e.body {
+            Body::Tnt(t) => Some((id, t.fuse, t.owner)),
+            _ => None,
+        })
+        .collect();
+    v.sort_unstable();
+    v
+}
+
+fn items(s: &Sim, name: &str) -> u32 {
+    let id = crate::data::items::item_id(name).unwrap();
+    s.entities
+        .values()
+        .filter_map(|e| match &e.body {
+            Body::Item { stack, .. } if stack.id == id => Some(stack.count as u32),
+            _ => None,
+        })
+        .sum()
+}
+
+fn drain(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>) -> Vec<Arc<Event>> {
+    let mut v = Vec::new();
+    while let Ok(e) = rx.try_recv() {
+        v.push(e);
+    }
+    v
+}
+
+#[test]
+fn flint_and_steel_lights_tnt_and_it_blows_up() {
+    let mut s = sim("tnt_light");
+    let p = [0, -60, 0];
+    s.command_setblock(p, "tnt");
+    let (id, mut rx) = join(&mut s, [4.5, -60.0, 0.5]);
+    let sel = s.players[&id].inv.selected;
+    s.players.get_mut(&id).unwrap().inv.set(sel, stack("flint_and_steel", 1));
+    let state = s.bs(p);
+    assert!(s.light_tnt_with_item(id, sel, p, state));
+    assert_eq!(name_at(&s, p), "air", "the block becomes the entity");
+    let t = primed(&s);
+    assert_eq!(t.len(), 1);
+    assert_eq!((t[0].1, t[0].2), (80, Some(id)), "80 ticks of fuse, lit by the player");
+    assert_eq!(s.players[&id].inv.held().component("damage").and_then(|d| d.as_i64()), Some(1), "flint and steel wears");
+    let e = &s.entities[&t[0].0];
+    assert!(e.vel[1] > 0.19, "a small hop up");
+    step(&mut s, 79);
+    assert_eq!(primed(&s).len(), 1, "still fizzing after 79 ticks");
+    drain(&mut rx);
+    step(&mut s, 1);
+    assert!(primed(&s).is_empty(), "gone at 80");
+    assert_eq!(name_at(&s, [0, -61, 0]), "air", "the grass under it blew up");
+    assert_eq!(name_at(&s, [0, -64, 0]), "bedrock");
+    let h = s.players[&id].health;
+    assert!(h < 20.0, "the player 4 blocks away got hurt (health {h})");
+    let evs = drain(&mut rx);
+    assert!(evs.iter().any(|e| matches!(**e, Event::Explosion { radius, small: false, blocks, .. } if radius == 4.0 && blocks > 0)));
+    assert!(evs.iter().any(|e| matches!(**e, Event::Impulse(v) if v[0] > 0.0)), "knocked away from the blast");
+}
+
+#[test]
+fn tnt_stays_put_when_the_rule_says_so() {
+    let mut s = sim("tnt_rule");
+    s.rules.set("tnt_explodes", 0);
+    let p = [0, -60, 0];
+    s.command_setblock(p, "tnt");
+    let (id, mut rx) = join(&mut s, [3.5, -60.0, 0.5]);
+    let sel = s.players[&id].inv.selected;
+    s.players.get_mut(&id).unwrap().inv.set(sel, stack("flint_and_steel", 1));
+    let state = s.bs(p);
+    assert!(!s.light_tnt_with_item(id, sel, p, state), "the use passes on");
+    assert_eq!(name_at(&s, p), "tnt");
+    assert!(primed(&s).is_empty());
+    assert!(drain(&mut rx).iter().any(|e| matches!(&**e, Event::Message { overlay: true, .. })), "the disabled notice");
+    // A redstone signal doesn't light it either.
+    s.command_setblock([1, -60, 0], "redstone_block");
+    step(&mut s, 2);
+    assert_eq!(name_at(&s, p), "tnt");
+}
+
+#[test]
+fn redstone_lights_tnt() {
+    let mut s = sim("tnt_redstone");
+    s.command_setblock([0, -60, 0], "tnt");
+    s.command_setblock([1, -60, 0], "redstone_block");
+    let t = primed(&s);
+    assert_eq!(t.len(), 1);
+    assert_eq!((t[0].1, t[0].2), (80, None));
+    assert_eq!(name_at(&s, [0, -60, 0]), "air");
+}
+
+#[test]
+fn obsidian_and_water_hold_back_the_blast() {
+    let mut s = sim("tnt_resist");
+    s.command_setblock([2, -60, 0], "obsidian");
+    s.command_setblock([0, -60, 2], "stone");
+    s.explode([0.5, -60.0, 0.5], 4.0, false, Interaction::Tnt, None, None);
+    assert_eq!(name_at(&s, [2, -60, 0]), "obsidian");
+    assert_eq!(name_at(&s, [0, -60, 2]), "air", "stone two blocks away breaks");
+    assert_eq!(name_at(&s, [0, -61, 0]), "air");
+    // Inside water nothing breaks (fluids resist like 100).
+    s.command_setblock([10, -60, 10], "water");
+    s.explode([10.5, -59.9, 10.5], 4.0, false, Interaction::Tnt, None, None);
+    assert_eq!(name_at(&s, [10, -61, 10]), "grass_block");
+    assert_eq!(name_at(&s, [11, -60, 10]), "air");
+    // A blast that keeps blocks breaks nothing.
+    s.explode([-10.5, -60.0, -10.5], 4.0, false, Interaction::None, None, None);
+    assert_eq!(name_at(&s, [-11, -61, -11]), "grass_block");
+}
+
+#[test]
+fn tnt_in_the_blast_gets_a_short_fuse() {
+    let mut s = sim("tnt_chain");
+    s.command_setblock([0, -60, 0], "tnt");
+    s.command_setblock([2, -60, 0], "tnt");
+    assert!(s.prime_tnt([0, -60, 0], None));
+    s.set_block_flags([0, -60, 0], ids::AIR, fl::ALL);
+    step(&mut s, 80);
+    let t = primed(&s);
+    assert_eq!(t.len(), 1, "the second TNT lit");
+    assert!((10..=29).contains(&t[0].1), "short fuse {}", t[0].1);
+    assert_eq!(name_at(&s, [2, -60, 0]), "air");
+}
+
+#[test]
+fn blown_up_blocks_drop_unless_they_decay() {
+    for decay in [false, true] {
+        let mut s = sim(if decay { "tnt_decay" } else { "tnt_nodecay" });
+        s.rules.set("tnt_explosion_drop_decay", decay as i32);
+        let before: Vec<(P, u16)> = (-6..=6).flat_map(|x| (-64..=-56).flat_map(move |y| (-6..=6).map(move |z| [x, y, z]))).map(|p| (p, s.bs(p))).collect();
+        s.explode([0.5, -60.0, 0.5], 4.0, false, Interaction::Tnt, None, None);
+        let broken = before.iter().filter(|(p, st)| !registry().info(*st).has(flag::AIR) && registry().info(s.bs(*p)).has(flag::AIR)).count() as u32;
+        assert!(broken > 20, "a crater ({broken} blocks)");
+        let dirt = items(&s, "dirt");
+        if decay {
+            assert!(dirt < broken, "with decay some drops are lost ({dirt} of {broken})");
+            assert!(dirt > 0);
+        } else {
+            assert_eq!(dirt, broken, "every block drops");
+        }
+    }
+}
+
+#[test]
+fn explosions_hurt_by_difficulty() {
+    let mut hurt = Vec::new();
+    for difficulty in 0..=3u8 {
+        let mut s = sim(&format!("tnt_diff{difficulty}"));
+        s.s.difficulty = difficulty;
+        let (id, _rx) = join(&mut s, [3.5, -60.0, 0.5]);
+        s.explode([0.5, -60.0, 0.5], 4.0, false, Interaction::None, None, None);
+        hurt.push(20.0 - s.players[&id].health);
+    }
+    assert_eq!(hurt[0], 0.0, "peaceful");
+    assert!(hurt[1] > 0.0 && hurt[1] < hurt[2], "easy is softer {hurt:?}");
+    assert!((hurt[3] - hurt[2] * 1.5).abs() < 0.6 || hurt[3] >= 19.0, "hard is 1.5x {hurt:?}");
+}
+
+#[test]
+fn explosions_hurt_mobs_and_destroy_items() {
+    let mut s = sim("tnt_entities");
+    let pig = s.summon("pig", [2.5, -60.0, 0.5]).unwrap();
+    let item = s.spawn_entity([1.5, -60.0, 0.5], [0.0; 3], Body::Item { stack: stack("dirt", 1), pickup_delay: 0 });
+    let star = s.spawn_entity([-0.5, -60.0, 0.5], [0.0; 3], Body::Item { stack: stack("nether_star", 1), pickup_delay: 0 });
+    s.explode([0.5, -60.0, 0.5], 4.0, false, Interaction::None, None, None);
+    assert!(!s.entities.contains_key(&item), "the dirt item is destroyed");
+    assert!(s.entities.contains_key(&star), "nether stars resist explosions");
+    assert!(s.entities[&star].vel[0] < 0.0, "but get pushed");
+    let m = &s.mobs.list[&pig];
+    assert!(m.health < 10.0 || !m.alive(), "the pig got hurt ({})", m.health);
+}
+
+#[test]
+fn unstable_tnt_lights_when_broken() {
+    let mut s = sim("tnt_unstable");
+    s.command_setblock([0, -60, 0], "tnt[unstable=true]");
+    let (id, _rx) = join(&mut s, [2.5, -60.0, 0.5]);
+    s.destroy_block(id, 0, -60, 0);
+    assert_eq!(primed(&s).len(), 1);
+    assert_eq!(items(&s, "tnt"), 0, "unstable TNT drops nothing");
+}

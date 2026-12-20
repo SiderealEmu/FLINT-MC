@@ -1,0 +1,492 @@
+//! Explosions and primed TNT, ported from vanilla 26.4.1 `ServerExplosion`,
+//! `ServerLevel.explode`, `ExplosionDamageCalculator`, `PrimedTnt` and `TntBlock`.
+//!
+//! `Sim::explode` is the shared entry point: TNT, creepers (the mob framework's
+//! `Action::Explode`), beds and respawn anchors all go through it. Rays (16×16×16 grid on the
+//! cube's faces) pick the blocks, a block cache keeps the ray walk cheap, entities are hurt
+//! by how much of them the blast can see, and the blocks break with explosion loot.
+
+use super::update::*;
+use super::*;
+use crate::game::mob::MobType;
+use crate::game::mob::view::{self, BlockView};
+use std::collections::HashSet;
+
+/// Primed TNT's width and height.
+pub(super) const TNT_SIZE: f64 = 0.98;
+
+/// What a primed TNT entity carries (vanilla `PrimedTnt`).
+pub(super) struct Tnt {
+    pub fuse: i32,
+    pub power: f32,
+    /// Who lit it (its explosion is theirs).
+    pub owner: Option<i32>,
+    /// The block it shows.
+    pub state: u16,
+}
+
+/// `Level.ExplosionInteraction`: what the explosion may do to blocks.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[allow(dead_code)] // Block: beds and respawn anchors; Trigger: wind charges.
+pub(in crate::game) enum Interaction {
+    None,
+    Block,
+    Mob,
+    Tnt,
+    Trigger,
+}
+
+/// `Explosion.BlockInteraction`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Mode {
+    Keep,
+    Destroy,
+    DestroyWithDecay,
+    TriggerBlock,
+}
+
+/// The world as the blast sees it, read once per block (rays cross the same blocks many
+/// times near the centre).
+struct Cache<'w> {
+    view: view::Region<'w>,
+    seen: std::cell::RefCell<HashMap<P, u16>>,
+}
+
+impl BlockView for Cache<'_> {
+    fn block(&self, x: i32, y: i32, z: i32) -> u16 {
+        *self.seen.borrow_mut().entry([x, y, z]).or_insert_with(|| self.view.block(x, y, z))
+    }
+    fn loaded(&self, x: i32, z: i32) -> bool {
+        self.view.loaded(x, z)
+    }
+    fn light(&self, x: i32, y: i32, z: i32) -> (u8, u8) {
+        self.view.light(x, y, z)
+    }
+    fn height(&self, kind: usize, x: i32, z: i32) -> i32 {
+        self.view.height(kind, x, z)
+    }
+}
+
+/// An entity the blast can reach.
+enum Target {
+    Player(i32),
+    Mob(i32),
+    Simple(i32),
+}
+
+/// `ExplosionDamageCalculator.getBlockExplosionResistance`: none for air without fluid.
+fn resistance(state: u16) -> Option<f32> {
+    let info = registry().info(state);
+    let fl = crate::game::fluid::of(state);
+    if info.has(flag::AIR) && fl.is_empty() {
+        return None;
+    }
+    let block = crate::data::items::block_extra(kind::block(state)).blast_resistance;
+    Some(if fl.is_empty() { block } else { block.max(100.0) })
+}
+
+fn in_world(p: P) -> bool {
+    (MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&p[1]) && p[0].abs() < 30_000_000 && p[2].abs() < 30_000_000
+}
+
+/// `PrimedTnt.getRandomShortFuse`.
+fn short_fuse(fuse: i32) -> i32 {
+    fastrand::i32(0..(fuse / 4).max(1)) + fuse / 8
+}
+
+impl Sim {
+    /// `Level.explode`: an explosion of `power` at `center`. `source` is the exploding entity
+    /// (kept out of the blast), `by` the one who caused it (the damage is theirs).
+    pub(in crate::game) fn explode(&mut self, center: [f64; 3], power: f32, fire: bool, interaction: Interaction, source: Option<i32>, by: Option<i32>) {
+        let decay = |rule: &str| if self.rules.bool(rule) { Mode::DestroyWithDecay } else { Mode::Destroy };
+        let mode = match interaction {
+            Interaction::None => Mode::Keep,
+            Interaction::Block => decay("block_explosion_drop_decay"),
+            Interaction::Mob if self.rules.bool("mob_griefing") => decay("mob_explosion_drop_decay"),
+            Interaction::Mob => Mode::Keep,
+            Interaction::Tnt => decay("tnt_explosion_drop_decay"),
+            Interaction::Trigger => Mode::TriggerBlock,
+        };
+        let world = self.world.clone();
+        let cache = Cache { view: view::Region::new(&world), seen: Default::default() };
+        let blocks = exploded_positions(&cache, center, power);
+        self.explosion_hurt_entities(&cache, center, power, mode, source, by);
+        drop(cache);
+        if mode != Mode::Keep && mode != Mode::TriggerBlock {
+            self.explosion_break_blocks(&blocks, power, mode, by);
+        }
+        if fire {
+            for &p in &blocks {
+                if fastrand::i32(0..3) == 0 && registry().info(self.bs(p)).has(flag::AIR) && place::full_cube(self.bs(rel(p, DOWN))) {
+                    let s = self.fire_state_at(p);
+                    self.set_and_update(p, s);
+                }
+            }
+        }
+        self.send_block_changes();
+        let small = power < 2.0 || mode == Mode::Keep;
+        let ev = Event::Explosion { center, radius: power, blocks: blocks.len() as i32, small };
+        self.broadcast_near(center, 64.0, ev);
+    }
+
+    /// `ServerExplosion.hurtEntities`.
+    fn explosion_hurt_entities(&mut self, cache: &Cache, center: [f64; 3], power: f32, mode: Mode, source: Option<i32>, by: Option<i32>) {
+        if power < 1e-5 {
+            return;
+        }
+        let griefing = self.rules.bool("mob_griefing");
+        // `shouldAffectBlocklikeEntities`: items, orbs... sit out blasts that keep blocks
+        // when mobs may not grief.
+        let blocklike = griefing || matches!(mode, Mode::Destroy | Mode::DestroyWithDecay);
+        // `ItemEntity.hurtServer`: mob-made damage leaves items alone without griefing.
+        let by_mob = by.is_some_and(|b| self.mobs.list.contains_key(&b));
+        let r2 = power as f64 * 2.0;
+        let area = physics::Aabb { min: [(center[0] - r2 - 1.0).floor(), (center[1] - r2 - 1.0).floor(), (center[2] - r2 - 1.0).floor()], max: [(center[0] + r2 + 1.0).floor(), (center[1] + r2 + 1.0).floor(), (center[2] + r2 + 1.0).floor()] };
+        // Who is in reach: (target, feet, box, the point knockback pushes from).
+        let mut found: Vec<(Target, [f64; 3], physics::Aabb, [f64; 3])> = Vec::new();
+        for p in self.players.values() {
+            if p.dead || p.gamemode == 3 {
+                continue;
+            }
+            let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
+            let bb = physics::Aabb::at(pos, PLAYER_WIDTH, PLAYER_HEIGHT);
+            if bb.intersects(&area) {
+                let eye = if p.env.sneaking { 1.27 } else { 1.62 };
+                found.push((Target::Player(p.snap.id), pos, bb, [pos[0], pos[1] + eye, pos[2]]));
+            }
+        }
+        for (&id, m) in &self.mobs.list {
+            if Some(id) == source || m.removed {
+                continue;
+            }
+            let bb = m.bb();
+            if bb.intersects(&area) {
+                found.push((Target::Mob(id), m.pos, bb, [m.pos[0], m.pos[1] + m.eye_height(), m.pos[2]]));
+            }
+        }
+        for (&id, e) in &self.entities {
+            if Some(id) == source || (!blocklike && matches!(e.body, Body::Item { .. })) {
+                continue;
+            }
+            let s = e.size();
+            let bb = physics::Aabb::at(e.pos, s, s);
+            if bb.intersects(&area) {
+                // Primed TNT is pushed from its feet, the rest from their eyes.
+                let from = if matches!(e.body, Body::Tnt(_)) { e.pos } else { [e.pos[0], e.pos[1] + s * 0.85, e.pos[2]] };
+                found.push((Target::Simple(id), e.pos, bb, from));
+            }
+        }
+        found.sort_by_key(|t| match t.0 {
+            Target::Player(i) | Target::Mob(i) | Target::Simple(i) => i,
+        });
+        let kind = if by.is_some() { DamageKind::PlayerExplosion } else { DamageKind::Explosion };
+        let difficulty = self.s.difficulty;
+        for (t, pos, bb, from) in found {
+            let d = (pos[0] - center[0]).powi(2) + (pos[1] - center[1]).powi(2) + (pos[2] - center[2]).powi(2);
+            let dist = d.sqrt() / r2;
+            if dist > 1.0 {
+                continue;
+            }
+            let dir = {
+                let v = [from[0] - center[0], from[1] - center[1], from[2] - center[2]];
+                let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+                if l < 1e-4 { [0.0; 3] } else { [v[0] / l, v[1] / l, v[2] / l] }
+            };
+            let exposure = seen_percent(cache, center, &bb);
+            // `getEntityDamageAmount`.
+            let pw = (1.0 - dist) * exposure as f64;
+            let damage = ((pw * pw + pw) / 2.0 * 7.0 * r2 + 1.0) as f32;
+            let push = (1.0 - dist) * exposure as f64;
+            match t {
+                Target::Player(id) => {
+                    // Explosion damage always scales with difficulty for players.
+                    let scaled = match difficulty {
+                        0 => 0.0,
+                        1 => (damage / 2.0 + 1.0).min(damage),
+                        3 => damage * 1.5,
+                        _ => damage,
+                    };
+                    if scaled > 0.0 {
+                        self.hurt(id, scaled, kind, by, 0.0);
+                    }
+                    let Some(p) = self.players.get(&id) else { continue };
+                    if p.dead {
+                        continue;
+                    }
+                    let resist = p.attr(super::attribute::EXPLOSION_KNOCKBACK_RESISTANCE);
+                    let k = push * (1.0 - resist);
+                    let v = [dir[0] * k, dir[1] * k, dir[2] * k];
+                    p.send(Event::Impulse(v));
+                }
+                Target::Mob(id) => {
+                    let living = self.mobs.list.get(&id).is_some_and(|m| m.t.has(MobType::LIVING));
+                    if living {
+                        self.hurt_mob(id, damage, kind, by);
+                    }
+                    if let Some(v) = self.entity_velocity(id) {
+                        self.set_entity_velocity(id, [v[0] + dir[0] * push, v[1] + dir[1] * push, v[2] + dir[2] * push]);
+                    }
+                }
+                Target::Simple(id) => {
+                    let Some(e) = self.entities.get_mut(&id) else { continue };
+                    // Items and orbs have 5 health, kept as an int (`(int)(5 - damage) <= 0`);
+                    // a nether star shrugs explosions off.
+                    let breaks = match &e.body {
+                        Body::Item { stack, .. } => damage > 4.0 && !(by_mob && !griefing) && stack.info().name != "nether_star" && stack.component("damage_resistant").is_none(),
+                        Body::Xp { .. } => damage > 4.0,
+                        _ => false,
+                    };
+                    if breaks {
+                        self.entities.remove(&id);
+                        self.broadcast(Event::EntitiesRemoved(vec![id]));
+                        continue;
+                    }
+                    e.vel = [e.vel[0] + dir[0] * push, e.vel[1] + dir[1] * push, e.vel[2] + dir[2] * push];
+                    e.sent_vel = [f64::NAN; 3];
+                }
+            }
+        }
+    }
+
+    /// `ServerExplosion.interactWithBlocks`: in random order each block breaks with
+    /// explosion loot (merged into stacks of up to 16 per spot), TNT lights.
+    fn explosion_break_blocks(&mut self, blocks: &[P], power: f32, mode: Mode, by: Option<i32>) {
+        let mut order = blocks.to_vec();
+        fastrand::shuffle(&mut order);
+        let radius = (mode == Mode::DestroyWithDecay).then_some(power);
+        let mut stacks: Vec<(P, ItemStack)> = Vec::new();
+        for p in order {
+            let state = self.bs(p);
+            if registry().info(state).has(flag::AIR) {
+                continue;
+            }
+            let tnt = kind::of(state) == Kind::Tnt;
+            let be = if registry().info(state).has(flag::BLOCK_ENTITY) { self.take_block_entity(p) } else { None };
+            if !tnt {
+                let ctx = super::super::loot::Ctx { block_state: Some(state), explosion_radius: radius, block_entity: be.as_ref(), ..Default::default() };
+                let table = crate::data::items::block_extra(kind::block(state)).loot;
+                if !table.is_empty() {
+                    for mut s in super::super::loot::roll(table, &ctx) {
+                        // `addOrAppendStack`.
+                        for (_, c) in stacks.iter_mut() {
+                            if s.is_empty() {
+                                break;
+                            }
+                            if c.stacks_with(&s) && c.count < 16 {
+                                let n = (16 - c.count).min(s.count);
+                                c.count += n;
+                                s.count -= n;
+                            }
+                        }
+                        if !s.is_empty() {
+                            stacks.push((p, s));
+                        }
+                    }
+                }
+            }
+            if let Some(be) = &be {
+                self.spill_block_entity(p, state, be);
+            }
+            self.set_and_update(p, ids::AIR);
+            // `TntBlock.wasExploded`: a short fuse.
+            if tnt && self.rules.bool("tnt_explodes") {
+                self.spawn_primed_tnt([p[0] as f64 + 0.5, p[1] as f64, p[2] as f64 + 0.5], by, Some(short_fuse(80)));
+            }
+        }
+        for (p, s) in stacks {
+            self.pop_resource(p[0], p[1], p[2], s);
+        }
+    }
+
+    /// `TntBlock.prime`: TNT at `p` lights (the caller removes the block). False when the
+    /// game rule keeps TNT from exploding.
+    pub(super) fn prime_tnt(&mut self, p: P, by: Option<i32>) -> bool {
+        if !self.rules.bool("tnt_explodes") {
+            return false;
+        }
+        let pos = [p[0] as f64 + 0.5, p[1] as f64, p[2] as f64 + 0.5];
+        self.spawn_primed_tnt(pos, by, None);
+        self.broadcast_near(pos, 16.0, Event::Sound { java: "entity.tnt.primed", bedrock: "fuse", pos, volume: 1.0, pitch: 1.0 });
+        true
+    }
+
+    /// A primed TNT entity (vanilla `new PrimedTnt`: a small random hop, 80 ticks of fuse).
+    pub(super) fn spawn_primed_tnt(&mut self, pos: [f64; 3], by: Option<i32>, fuse: Option<i32>) -> i32 {
+        let rot = fastrand::f64() * std::f64::consts::TAU;
+        let vel = [-rot.sin() * 0.02, 0.2f32 as f64, -rot.cos() * 0.02];
+        let t = Tnt { fuse: fuse.unwrap_or(80), power: 4.0, owner: by, state: registry().block("tnt").map_or(0, |b| b.default) };
+        self.spawn_entity(pos, vel, Body::Tnt(Box::new(t)))
+    }
+
+    /// Primed TNT entities tick in the order they were made.
+    pub(super) fn tick_primed_tnt(&mut self) {
+        let mut ids: Vec<i32> = self.entities.iter().filter(|(_, e)| matches!(e.body, Body::Tnt(_))).map(|(&id, _)| id).collect();
+        ids.sort_unstable();
+        for id in ids {
+            self.tick_tnt(id);
+        }
+    }
+
+    /// `PrimedTnt.tick`.
+    fn tick_tnt(&mut self, id: i32) {
+        let world = self.world.clone();
+        let tick = self.tick;
+        let Some(e) = self.entities.get_mut(&id) else { return };
+        let Body::Tnt(t) = &mut e.body else { return };
+        e.vel[1] -= 0.04;
+        let m = physics::move_box(&world, &physics::Aabb::at(e.pos, TNT_SIZE, TNT_SIZE), e.vel);
+        for a in 0..3 {
+            e.pos[a] += m.delta[a];
+            if m.hit[a] {
+                e.vel[a] = 0.0;
+            }
+        }
+        e.on_ground = m.on_ground;
+        for v in &mut e.vel {
+            *v *= 0.98;
+        }
+        if e.on_ground {
+            e.vel = [e.vel[0] * 0.7, e.vel[1] * -0.5, e.vel[2] * 0.7];
+        }
+        t.fuse -= 1;
+        if t.fuse <= 0 {
+            let (pos, power, owner) = (e.pos, t.power, t.owner);
+            self.entities.remove(&id);
+            self.broadcast(Event::EntitiesRemoved(vec![id]));
+            if self.rules.bool("tnt_explodes") {
+                // `getY(0.0625)`: a sixteenth of the way up the box.
+                self.explode([pos[0], pos[1] + TNT_SIZE * 0.0625, pos[2]], power, false, Interaction::Tnt, Some(id), owner);
+            }
+            return;
+        }
+        let corrected = (tick as i64 + id as i64) % 10 == 0 || e.sent_vel[0].is_nan();
+        if corrected {
+            let dp = (0..3).map(|a| (e.pos[a] - e.sent_pos[a]).abs()).fold(0.0, f64::max);
+            let dv = (0..3).map(|a| (e.vel[a] - e.sent_vel[a]).abs()).fold(0.0, f64::max);
+            if dp > 1e-3 || !(dv <= 1e-3) {
+                e.sent_pos = e.pos;
+                e.sent_vel = e.vel;
+                let ev = Event::EntitiesMoved(vec![(id, e.pos, e.vel)]);
+                self.broadcast(ev);
+            }
+        }
+    }
+
+    /// Flint and steel or a fire charge used on TNT (`TntBlock.useItemOn`): it lights and
+    /// the block goes. False when the item isn't one of those.
+    pub(super) fn light_tnt_with_item(&mut self, id: i32, slot: usize, p: P, state: u16) -> bool {
+        let Some(pl) = self.players.get(&id) else { return false };
+        let stack = pl.inv.slots[slot].clone();
+        let class = stack.info().class;
+        if kind::of(state) != Kind::Tnt || !matches!(class, "FlintAndSteelItem" | "FireChargeItem") {
+            return false;
+        }
+        // Adventure players need a can_break item (not modelled yet, so never).
+        if pl.gamemode == 2 {
+            return true;
+        }
+        if !self.prime_tnt(p, Some(id)) {
+            // The use passes on (flint and steel then lights the face) with a notice.
+            if let Some(pl) = self.players.get(&id) {
+                pl.send(Event::Message { text: Arc::new(crate::text::Text::tr("block.minecraft.tnt.disabled", vec![])), overlay: true });
+            }
+            return false;
+        }
+        self.set_block_flags(p, ids::AIR, fl::ALL | fl::IMMEDIATE);
+        let pos = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
+        let (java, bedrock, pitch) = if class == "FlintAndSteelItem" {
+            ("item.flintandsteel.use", "ignite", fastrand::f32() * 0.4 + 0.8)
+        } else {
+            ("item.firecharge.use", "", (fastrand::f32() - fastrand::f32()) * 0.2 + 1.0)
+        };
+        self.broadcast_near(pos, 16.0, Event::Sound { java, bedrock, pos, volume: 1.0, pitch });
+        if let Some(pl) = self.players.get_mut(&id) {
+            if pl.survival_like() {
+                if class == "FlintAndSteelItem" {
+                    super::damage_item(pl, slot, 1);
+                } else {
+                    let mut s = stack;
+                    s.shrink(1);
+                    pl.inv.set(slot, s);
+                }
+            }
+        }
+        self.broadcast(Event::Swing { id });
+        true
+    }
+}
+
+/// `ServerExplosion.calculateExplodedPositions`.
+fn exploded_positions(v: &Cache, center: [f64; 3], power: f32) -> Vec<P> {
+    let mut set: HashSet<P> = HashSet::new();
+    let mut out = Vec::new();
+    for xx in 0..16 {
+        for yy in 0..16 {
+            for zz in 0..16 {
+                if !(xx == 0 || xx == 15 || yy == 0 || yy == 15 || zz == 0 || zz == 15) {
+                    continue;
+                }
+                let mut xd = (xx as f32 / 15.0 * 2.0 - 1.0) as f64;
+                let mut yd = (yy as f32 / 15.0 * 2.0 - 1.0) as f64;
+                let mut zd = (zz as f32 / 15.0 * 2.0 - 1.0) as f64;
+                let d = (xd * xd + yd * yd + zd * zd).sqrt();
+                xd /= d;
+                yd /= d;
+                zd /= d;
+                let mut remaining = power * (0.7 + fastrand::f32() * 0.6);
+                let (mut x, mut y, mut z) = (center[0], center[1], center[2]);
+                while remaining > 0.0 {
+                    let p = [x.floor() as i32, y.floor() as i32, z.floor() as i32];
+                    if !in_world(p) {
+                        break;
+                    }
+                    if let Some(r) = resistance(v.block(p[0], p[1], p[2])) {
+                        remaining -= (r + 0.3) * 0.3;
+                    }
+                    if remaining > 0.0 && set.insert(p) {
+                        out.push(p);
+                    }
+                    x += xd * 0.3f32 as f64;
+                    y += yd * 0.3f32 as f64;
+                    z += zd * 0.3f32 as f64;
+                    remaining -= 0.225_000_01;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// `ServerExplosion.getSeenPercent`: the share of points on the box with a clear line to
+/// the centre.
+fn seen_percent(v: &Cache, center: [f64; 3], bb: &physics::Aabb) -> f32 {
+    let xs = 1.0 / ((bb.max[0] - bb.min[0]) * 2.0 + 1.0);
+    let ys = 1.0 / ((bb.max[1] - bb.min[1]) * 2.0 + 1.0);
+    let zs = 1.0 / ((bb.max[2] - bb.min[2]) * 2.0 + 1.0);
+    let xo = (1.0 - (1.0 / xs).floor() * xs) / 2.0;
+    let zo = (1.0 - (1.0 / zs).floor() * zs) / 2.0;
+    if xs < 0.0 || ys < 0.0 || zs < 0.0 {
+        return 0.0;
+    }
+    let (mut hits, mut count) = (0, 0);
+    let mut xx = 0.0;
+    while xx <= 1.0 {
+        let mut yy = 0.0;
+        while yy <= 1.0 {
+            let mut zz = 0.0;
+            while zz <= 1.0 {
+                let x = bb.min[0] + xx * (bb.max[0] - bb.min[0]);
+                let y = bb.min[1] + yy * (bb.max[1] - bb.min[1]);
+                let z = bb.min[2] + zz * (bb.max[2] - bb.min[2]);
+                if view::clip(v, [x + xo, y, z + zo], center, false).is_none() {
+                    hits += 1;
+                }
+                count += 1;
+                zz += zs;
+            }
+            yy += ys;
+        }
+        xx += xs;
+    }
+    hits as f32 / count as f32
+}

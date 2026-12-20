@@ -347,6 +347,7 @@ mod ser {
     pub const FLOAT: i32 = 3;
     pub const ITEM_STACK: i32 = 7;
     pub const BOOLEAN: i32 = 8;
+    pub const BLOCK_STATE: i32 = 14;
     pub const PARTICLES: i32 = 17;
 }
 
@@ -674,6 +675,7 @@ impl Play {
             EntityKind::Item(_) => data::items::entity_type("item"),
             EntityKind::Xp(_) => data::items::entity_type("experience_orb"),
             EntityKind::FallingBlock(_) => data::items::entity_type("falling_block"),
+            EntityKind::Tnt { .. } => data::items::entity_type("tnt"),
         };
         // A falling block's spawn data is the block state it shows.
         let spawn_data = if let EntityKind::FallingBlock(s) = e.kind { s as i32 } else { 0 };
@@ -710,6 +712,14 @@ impl Play {
                     b.var(*v as i32);
                 }
                 EntityKind::FallingBlock(_) => {}
+                EntityKind::Tnt { fuse, state } => {
+                    // Data 8 is the fuse, 9 the block it shows (`PrimedTnt`).
+                    b.var(ser::INT);
+                    b.var(*fuse);
+                    b.u8(9);
+                    b.var(ser::BLOCK_STATE);
+                    b.var(*state as i32);
+                }
             }
             b.u8(0xff);
         });
@@ -1602,6 +1612,41 @@ impl Play {
                 });
                 self.update_chunks(true);
                 self.teleport();
+            }
+            Event::Explosion { center, radius, blocks, small } => {
+                // Vanilla ServerLevel.explode: ClientboundExplodePacket with the default TNT
+                // particles, the generic explosion sound and Level's block particle list.
+                let (center, radius, blocks) = (*center, *radius, *blocks);
+                let particle = |n: &str| crate::game::particle::by_name(n).unwrap_or(0) as i32;
+                let big = particle(if *small { "minecraft:explosion" } else { "minecraft:explosion_emitter" });
+                let (poof, smoke) = (particle("minecraft:poof"), particle("minecraft:smoke"));
+                self.c.send(cb::EXPLODE, |b| {
+                    b.f64_be(center[0]);
+                    b.f64_be(center[1]);
+                    b.f64_be(center[2]);
+                    b.f32_be(radius);
+                    b.i32_be(blocks);
+                    b.bool(true);
+                    b.var(big);
+                    b.bool(true);
+                    b.var(0); // direct sound event
+                    b.str("minecraft:entity.generic.explode");
+                    b.bool(false);
+                    b.var(2);
+                    for (p, scaling) in [(poof, 0.5f32), (smoke, 1.0)] {
+                        b.var(p);
+                        b.f32_be(scaling);
+                        b.f32_be(1.0); // speed
+                        b.var(1); // weight
+                    }
+                });
+            }
+            Event::Impulse(v) => {
+                let (id, v) = (self.id, *v);
+                self.c.send(cb::ADD_ENTITY_MOTION, |b| {
+                    b.var(id);
+                    b.lp_vec3(v);
+                });
             }
             Event::Velocity(v) => {
                 let (id, v) = (self.id, *v);

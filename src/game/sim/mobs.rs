@@ -692,8 +692,12 @@ impl Sim {
                 }
                 // Not wired yet: explosions, conversions, item pickup, portals, block
                 // reactions to mobs (milestone 6 work in progress).
-                Action::Explode { .. }
-                | Action::Convert { .. }
+                // `by` is the exploding mob: kept out of the blast, and the damage is its.
+                Action::Explode { pos, power, fire, griefing, by } => {
+                    let how = if griefing { super::explosion::Interaction::Mob } else { super::explosion::Interaction::None };
+                    self.explode(pos, power, fire, how, by, by);
+                }
+                Action::Convert { .. }
                 | Action::Pickup { .. }
                 | Action::LowerCauldron { .. }
                 | Action::Portal { .. }

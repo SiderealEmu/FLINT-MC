@@ -21,6 +21,7 @@ use std::time::Duration;
 mod beacon;
 mod bonemeal;
 mod environment;
+pub(in crate::game) mod explosion;
 pub(in crate::game) mod falling;
 mod precipitation;
 pub(in crate::game) mod speleothem;
@@ -30,6 +31,8 @@ mod speleothem_tests;
 mod environment_tests;
 #[cfg(test)]
 mod falling_tests;
+#[cfg(test)]
+mod explosion_tests;
 mod fire;
 #[cfg(test)]
 mod fire_tests;
@@ -99,6 +102,8 @@ enum Body {
     Xp { value: u16, count: u16 },
     /// A block falling as an entity (sand, anvils...).
     Falling(Box<falling::Falling>),
+    /// Lit TNT counting down.
+    Tnt(Box<explosion::Tnt>),
 }
 
 struct Entity {
@@ -118,6 +123,7 @@ impl Entity {
             Body::Item { stack, .. } => EntityKind::Item(stack.clone()),
             Body::Xp { value, .. } => EntityKind::Xp(*value),
             Body::Falling(f) => EntityKind::FallingBlock(f.state),
+            Body::Tnt(t) => EntityKind::Tnt { fuse: t.fuse, state: t.state },
         };
         EntitySnapshot { id, uuid: self.uuid, pos: self.pos, vel: self.vel, kind }
     }
@@ -126,6 +132,7 @@ impl Entity {
             Body::Item { .. } => ITEM_SIZE,
             Body::Xp { .. } => ORB_SIZE,
             Body::Falling(_) => falling::SIZE,
+            Body::Tnt(_) => explosion::TNT_SIZE,
         }
     }
 }
@@ -1586,6 +1593,11 @@ impl Sim {
             return;
         }
         let survival = p.survival_like();
+        // `TntBlock.playerWillDestroy`: unstable TNT lights when broken outside creative.
+        if p.gamemode != 1 && kind::of(state) == Kind::Tnt && reg.prop(state, "unstable") == Some("true") {
+            self.prime_tnt([x, y, z], None);
+        }
+        let Some(p) = self.players.get_mut(&id) else { return };
         let tool = p.inv.held().clone();
         let block = reg.block_index(state);
         let harvest = !reg.info(state).has(flag::REQUIRES_TOOL) || tool.info().tool.is_some_and(|t| t.correct_for_drops(block));
@@ -1644,7 +1656,32 @@ impl Sim {
                         self.spawn_entity(pos, [fastrand::f64() * 0.2 - 0.1, 0.2, fastrand::f64() * 0.2 - 0.1], Body::Item { stack: box_item, pickup_delay: 10 });
                     }
                 }
-            } else if name == "beacon" {
+            } else {
+                self.spill_block_entity([x, y, z], state, be);
+            }
+        }
+        if survival && harvest {
+            let drops = super::loot::block_drops_with(place::loot_half(state), Some(&tool), be.as_ref());
+            for d in drops {
+                self.pop_resource(x, y, z, d);
+            }
+            if tool.enchantment("silk_touch") == 0 {
+                let xp = ore_xp(reg.block_of(state).name);
+                if xp > 0 {
+                    self.award_xp([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5], xp);
+                }
+            }
+        }
+    }
+
+    /// What a removed block's block entity leaves (vanilla `preRemoveSideEffects`): a
+    /// container's items spill, campfire food falls off, a furnace pops its experience, a
+    /// beacon powers down.
+    fn spill_block_entity(&mut self, [x, y, z]: [i32; 3], state: u16, be: &crate::nbt::Compound) {
+        let name = registry().block_of(state).name;
+        // A shulker box keeps its contents in the dropped box (loot table).
+        if !name.ends_with("shulker_box") {
+            if name == "beacon" {
                 // Vanilla `setRemoved`.
                 self.broadcast_near(pos_f([x, y, z]), 16.0, beacon::sound([x, y, z], beacon::DEACTIVATE));
             } else if campfire::is_campfire(name) {
@@ -1663,18 +1700,6 @@ impl Sim {
                             self.award_xp([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5], xp);
                         }
                     }
-                }
-            }
-        }
-        if survival && harvest {
-            let drops = super::loot::block_drops_with(place::loot_half(state), Some(&tool), be.as_ref());
-            for d in drops {
-                self.pop_resource(x, y, z, d);
-            }
-            if tool.enchantment("silk_touch") == 0 {
-                let xp = ore_xp(reg.block_of(state).name);
-                if xp > 0 {
-                    self.award_xp([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5], xp);
                 }
             }
         }
@@ -1833,7 +1858,7 @@ impl Sim {
         if p.gamemode == 2 {
             return; // adventure: only with can_place_on items (not yet)
         }
-        if self.item_on_fire_block(id, slot, [x, y, z], clicked, face) {
+        if self.light_tnt_with_item(id, slot, [x, y, z], clicked) || self.item_on_fire_block(id, slot, [x, y, z], clicked, face) {
             return;
         }
         if info.name.ends_with("_spawn_egg") {
@@ -2216,6 +2241,9 @@ impl Sim {
                 if kind.is_fire() {
                     epf += 2 * s.enchantment("fire_protection") as u32;
                 }
+                if kind.is_explosion() {
+                    epf += 2 * s.enchantment("blast_protection") as u32;
+                }
             }
             dealt *= 1.0 - epf.min(20) as f32 / 25.0;
         }
@@ -2273,6 +2301,8 @@ impl Sim {
             (DamageKind::FallingBlock, _) => format!("{name} was squashed by a falling block"),
             (DamageKind::FallingStalactite, _) => format!("{name} was skewered by a falling stalactite"),
             (DamageKind::Stalagmite, _) => format!("{name} was impaled on a stalagmite"),
+            (DamageKind::PlayerExplosion, Some(k)) => format!("{name} was blown up by {k}"),
+            (DamageKind::Explosion | DamageKind::PlayerExplosion, _) => format!("{name} blew up"),
             _ => format!("{name} died"),
         }
         .into();
@@ -2422,6 +2452,7 @@ impl Sim {
             return;
         }
         self.tick_falling();
+        self.tick_primed_tnt();
         let world = self.world.clone();
         let tick = self.tick;
         let mut removed = Vec::new();
@@ -2429,7 +2460,7 @@ impl Sim {
         // Nearest living player for each orb to fly to.
         let targets: Vec<(i32, [f64; 3])> = self.players.values().filter(|p| !p.dead && p.gamemode != 3).map(|p| (p.snap.id, [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z])).collect();
         for (&id, e) in self.entities.iter_mut() {
-            if matches!(e.body, Body::Falling(_)) {
+            if matches!(e.body, Body::Falling(_) | Body::Tnt(_)) {
                 continue;
             }
             e.age += 1;
@@ -2447,7 +2478,7 @@ impl Sim {
                         e.vel[1] -= 0.04;
                     }
                 }
-                Body::Falling(_) => {}
+                Body::Falling(_) | Body::Tnt(_) => {}
                 Body::Xp { .. } => {
                     if in_water {
                         e.vel = [e.vel[0] * 0.99, (e.vel[1] + 5e-4).min(0.06), e.vel[2] * 0.99];
@@ -2560,7 +2591,7 @@ impl Sim {
                 let count = |e: &Entity| match &e.body {
                     Body::Item { stack, .. } => stack.count as u32,
                     Body::Xp { count, .. } => *count as u32,
-                    Body::Falling(_) => 0,
+                    Body::Falling(_) | Body::Tnt(_) => 0,
                 };
                 let (keep, gone) = if count(ea) >= count(eb) { (a, b) } else { (b, a) };
                 let g = self.entities.remove(&gone).unwrap();
@@ -2626,7 +2657,7 @@ impl Sim {
                             events.push(Event::EntityChanged(e.snapshot(eid)));
                         }
                     }
-                    Body::Falling(_) => {}
+                    Body::Falling(_) | Body::Tnt(_) => {}
                     Body::Xp { value, count } => {
                         if p.xp_delay > 0 {
                             continue;

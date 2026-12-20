@@ -103,6 +103,8 @@ pub enum EntityKind {
     Xp(u16),
     /// A falling block showing this block state.
     FallingBlock(u16),
+    /// Lit TNT: ticks left and the block it shows.
+    Tnt { fuse: i32, state: u16 },
 }
 
 #[derive(Clone, Debug)]
@@ -168,6 +170,10 @@ pub enum Event {
     Teleported { id: i32 },
     /// A sound at a position (Java sound event name, Bedrock level sound name).
     Sound { java: &'static str, bedrock: &'static str, pos: [f64; 3], volume: f32, pitch: f32 },
+    /// An explosion's effects: its sound and particles, and how many blocks it hit.
+    Explosion { center: [f64; 3], radius: f32, blocks: i32, small: bool },
+    /// A push added to the player's own motion (explosion knockback).
+    Impulse([f64; 3]),
     /// A Bedrock level sound event (registry name, such as "power.on") with its extra data.
     /// When `state` is not air its Bedrock block runtime id is sent as the extra data (door
     /// and button sounds pick the block's own sound set). `entity` names the entity type

@@ -162,6 +162,8 @@ struct Conn {
     dead: bool,
     /// Item and experience-orb entities spawned on this client.
     entities: HashSet<i32>,
+    /// Primed TNT shown on this client: Bedrock places it 0.49 higher (Geyser's offset).
+    tnt: HashSet<i32>,
     /// Entities that exist while the client is still loading in.
     pending_entities: HashMap<i32, EntitySnapshot>,
     /// Mobs shown on this client, as it sees them.
@@ -233,6 +235,7 @@ pub async fn run(sock: Arc<UdpSocket>, mut rx: mpsc::Receiver<Vec<u8>>, rak: Ses
         screen_block: [0; 3],
         dead: false,
         entities: HashSet::new(),
+        tnt: HashSet::new(),
         pending_entities: HashMap::new(),
         mobs: HashMap::new(),
         pending_mobs: HashMap::new(),
@@ -1379,6 +1382,8 @@ impl Conn {
                 self.remove_entities(ids);
             }
             Event::EntitiesMoved(moves) => self.entities_moved(moves),
+            Event::Explosion { center, radius: _, blocks: _, small } => self.explosion(*center, *small),
+            Event::Impulse(v) => self.velocity_event(*v),
             Event::MobsShown(list) => {
                 for m in list {
                     if self.stage == Stage::Playing {

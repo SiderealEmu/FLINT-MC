@@ -137,6 +137,7 @@ impl Sim {
             Body::Item { .. } => ("minecraft:item", ITEM_SIZE),
             Body::Xp { .. } => ("minecraft:experience_orb", ORB_SIZE),
             Body::Falling(_) => ("minecraft:falling_block", super::super::falling::SIZE),
+            Body::Tnt(_) => ("minecraft:tnt", super::super::explosion::TNT_SIZE),
         };
         Some(Ent { id, uuid: e.uuid, ty, pos: e.pos, rot: [0.0, 0.0], width: size, height: size, eye: size * 0.85, alive: true })
     }
@@ -183,6 +184,7 @@ impl Sim {
             Some(Body::Item { stack, .. }) => item_name(stack),
             Some(Body::Xp { .. }) => Text::key("entity.minecraft.experience_orb"),
             Some(Body::Falling(_)) => Text::key("entity.minecraft.falling_block"),
+            Some(Body::Tnt(_)) => Text::key("entity.minecraft.tnt"),
             None => Text::empty(),
         }
     }
@@ -276,6 +278,13 @@ impl Sim {
                 c.insert("Health", Tag::Short(5));
                 c.insert("Value", Tag::Short(*value as i16));
                 c.insert("Count", Tag::Int(*count as i32));
+            }
+            Body::Tnt(t) => {
+                c.insert("fuse", Tag::Short(t.fuse as i16));
+                c.insert("block_state", Tag::Compound(crate::world::chunk::state_nbt(t.state)));
+                if t.power != 4.0 {
+                    c.insert("explosion_power", Tag::Float(t.power));
+                }
             }
             Body::Falling(f) => {
                 c.insert("BlockState", Tag::Compound(crate::world::chunk::state_nbt(f.state)));

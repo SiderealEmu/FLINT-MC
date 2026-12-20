@@ -23,6 +23,7 @@ pub mod cb {
     pub const CFG_SELECT_KNOWN_PACKS: i32 = 15;
     // play
     pub const ADD_ENTITY: i32 = 1;
+    pub const ADD_ENTITY_MOTION: i32 = 2;
     pub const ANIMATE: i32 = 3;
     pub const BLOCK_CHANGED_ACK: i32 = 5;
     pub const BLOCK_DESTRUCTION: i32 = 6;
@@ -30,6 +31,7 @@ pub mod cb {
     pub const BLOCK_UPDATE: i32 = 9;
     pub const BLOCK_ENTITY_DATA: i32 = 7;
     pub const SOUND: i32 = 120;
+    pub const EXPLODE: i32 = 37;
     pub const CHANGE_DIFFICULTY: i32 = 11;
     pub const CHUNK_BATCH_FINISHED: i32 = 12;
     pub const CHUNK_BATCH_START: i32 = 13;
