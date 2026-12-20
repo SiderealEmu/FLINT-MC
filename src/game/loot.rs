@@ -50,6 +50,13 @@ pub fn roll(table: &str, ctx: &Ctx) -> Vec<ItemStack> {
     out
 }
 
+/// Roll a loot table given in its data-pack form (an inline table in a command).
+pub fn roll_json(table: &Value, ctx: &Ctx) -> Vec<ItemStack> {
+    let mut out = Vec::new();
+    roll_table(table, ctx, &mut out, 0);
+    out
+}
+
 /// What a block drops when broken (with `tool`, or by hand).
 pub fn block_drops(state: u16, tool: Option<&ItemStack>) -> Vec<ItemStack> {
     block_drops_with(state, tool, None)

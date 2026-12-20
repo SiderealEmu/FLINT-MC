@@ -350,7 +350,7 @@ impl Sim {
 
     /// Make a container block's items live (unpacking its loot table, as vanilla's
     /// `getItem`/`setItem` do), or fail with "not a container".
-    fn item_block_open(&mut self, pos: [i32; 3], source: bool, blocks: &mut Vec<[i32; 3]>) -> CResult<()> {
+    pub(super) fn item_block_open(&mut self, pos: [i32; 3], source: bool, blocks: &mut Vec<[i32; 3]>) -> CResult<()> {
         let [x, y, z] = pos;
         let ty = crate::data::block_entities::of_block(registry().block_of(self.world.get_block(x, y, z)).name);
         if !ty.is_some_and(is_container) {
@@ -365,7 +365,7 @@ impl Sim {
 
     /// Done with container blocks: comparators look again, and copies nobody else uses are
     /// written back and let go.
-    fn item_blocks_done(&mut self, blocks: &[[i32; 3]]) {
+    pub(super) fn item_blocks_done(&mut self, blocks: &[[i32; 3]]) {
         for &pos in blocks {
             let Some(c) = self.containers.get(&pos) else { continue };
             if c.unsaved() {

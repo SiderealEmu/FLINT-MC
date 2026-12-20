@@ -15,6 +15,7 @@ mod forceload;
 mod functions;
 mod itemcmd;
 mod living;
+mod lootcmd;
 mod mobcmd;
 mod mobshim;
 mod packs;
@@ -478,6 +479,7 @@ impl Sim {
             "item" => self.cmd_item(&a, src),
             "recipe" => self.cmd_recipe(&a, src),
             "forceload" => self.cmd_forceload(&a, src),
+            "loot" => self.cmd_loot(&a, src),
             "experience" | "xp" => self.cmd_experience(&a, src),
             "effect" => self.cmd_effect(&a, src),
             "tag" => self.cmd_tag(&a, src),

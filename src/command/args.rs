@@ -873,7 +873,7 @@ fn item_input(r: &mut Reader) -> CResult<ItemInput> {
             } else {
                 r.expect('=')?;
                 r.skip_ws();
-                let v = snbt::parse_tag(r)?;
+                let v = normalize_component(short_id(&key), snbt::parse_tag(r)?);
                 c.insert(stored, v);
             }
             r.skip_ws();
@@ -889,6 +889,22 @@ fn item_input(r: &mut Reader) -> CResult<ItemInput> {
         }
     }
     Ok(ItemInput { id: item, components: comps })
+}
+
+/// A component value as vanilla's codec would store it: enchantment maps keyed by full ids
+/// (`{silk_touch:1}` becomes `{"minecraft:silk_touch":1}`).
+fn normalize_component(name: &str, v: Tag) -> Tag {
+    match (name, v) {
+        ("enchantments" | "stored_enchantments", Tag::Compound(c)) => {
+            let mut out = Compound::new();
+            for (k, val) in c.0 {
+                let k = if k.contains(':') { k } else { format!("minecraft:{k}") };
+                out.insert(k, val);
+            }
+            Tag::Compound(out)
+        }
+        (_, v) => v,
+    }
 }
 
 fn item_predicate(r: &mut Reader) -> CResult<ItemPredicate> {
