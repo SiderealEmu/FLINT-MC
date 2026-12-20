@@ -20,6 +20,7 @@ use std::time::Duration;
 
 mod beacon;
 mod bonemeal;
+mod growth;
 mod buckets;
 mod campfire;
 mod commands;
@@ -34,6 +35,8 @@ mod pistons;
 mod plants;
 #[cfg(test)]
 mod plants_tests;
+#[cfg(test)]
+mod growth_tests;
 mod rails;
 mod redstone;
 #[cfg(test)]

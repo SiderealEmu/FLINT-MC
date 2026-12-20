@@ -46,6 +46,10 @@ pub(super) enum Plant {
     /// Weathering copper that still has a next stage.
     Copper,
     BuddingAmethyst,
+    /// `SaplingBlock` (trees grow from `growth.rs`).
+    Sapling,
+    Propagule,
+    Mushroom,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -159,6 +163,9 @@ fn names() -> &'static Names {
                         }
                     }
                     "BuddingAmethystBlock" => Plant::BuddingAmethyst,
+                    "SaplingBlock" => Plant::Sapling,
+                    "MangrovePropaguleBlock" => Plant::Propagule,
+                    "MushroomBlock" => Plant::Mushroom,
                     _ => Plant::None,
                 }
             })
@@ -364,6 +371,9 @@ impl Sim {
                 }
             }
             Plant::BuddingAmethyst => self.amethyst_random_tick(p),
+            Plant::Sapling => self.sapling_random_tick(state, p),
+            Plant::Propagule => self.propagule_random_tick(state, p),
+            Plant::Mushroom => self.mushroom_random_tick(state, p),
             _ => {
                 if kind::of(state) == Kind::RedstoneOre && kind::get_bool(state, "lit") {
                     self.set_and_update(p, kind::set_bool(state, "lit", false));

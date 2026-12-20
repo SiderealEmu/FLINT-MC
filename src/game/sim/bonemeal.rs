@@ -129,6 +129,9 @@ impl Sim {
 
     /// `isValidBonemealTarget`.
     fn bonemeal_valid(&self, state: u16, p: P) -> bool {
+        if let Some(v) = self.growth_bonemeal_valid(state, p) {
+            return v;
+        }
         let up = rel(p, UP);
         let in_height = |q: P| (MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&q[1]);
         match plant(state) {
@@ -179,12 +182,15 @@ impl Sim {
     }
 
     /// `isBonemealSuccess` (always for the blocks handled here).
-    fn bonemeal_success(&self, _state: u16) -> bool {
-        true
+    fn bonemeal_success(&self, state: u16) -> bool {
+        self.growth_bonemeal_success(state)
     }
 
     /// `performBonemeal`.
     fn perform_bonemeal(&mut self, state: u16, p: P) {
+        if super::growth::handles(state) {
+            return self.growth_perform_bonemeal(state, p);
+        }
         match plant(state) {
             Plant::Crop(k) => {
                 let inc = match k {
