@@ -131,7 +131,7 @@ if sheep:
     interact(sheep[0])
 a.pump(0.6)
 wool = data.get(sheep[0], {}).get(18, 0) if sheep else 0
-ok &= expect(wool & 16 != 0, f'the sheep is sheared (wool byte {wool})')
+ok &= expect(wool & 16 != 0, f'the sheep is sheared (wool byte {wool}, its entity events {[e[1] for e in ent_events if sheep and e[0] == sheep[0]]})')
 ok &= expect(len(mine(ITEM_ENTITY)) > items_before, f'wool drops: {len(mine(ITEM_ENTITY)) - items_before} items')
 ok &= expect(any(e[0] == 'sound' and e[1] == 'minecraft:entity.sheep.shear' for e in a.events), 'shear sound')
 hold('red_dye')

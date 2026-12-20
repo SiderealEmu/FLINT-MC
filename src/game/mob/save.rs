@@ -325,6 +325,43 @@ mod tests {
     }
 
     #[test]
+    fn every_living_type_saves_and_loads() {
+        // Shared accessors must not read data ids another type's layout lacks.
+        for ty in 0..super::super::types_gen::COUNT as u16 {
+            let t = types::get(ty);
+            if !t.has(MobType::LIVING) || !t.has(MobType::SAVE) {
+                continue;
+            }
+            let m = Mob::new(ty, 1, [0.5, 64.0, 0.5], SpawnReason::Command);
+            let _ = m.in_sitting_pose();
+            let mut buf = Vec::new();
+            crate::nbt::write_root(&save(&m), &mut buf);
+            let back = crate::nbt::read_root(&buf).unwrap();
+            let n = load(&back, 2).unwrap_or_else(|| panic!("{} did not load", t.name));
+            assert_eq!(n.ty, ty);
+        }
+    }
+
+    #[test]
+    fn tamed_wolf_round_trip() {
+        let wolf = types::by_name("wolf").unwrap();
+        let mut m = Mob::new(wolf, 7, [1.5, 64.0, -2.25], SpawnReason::Command);
+        let owner = Uuid::from_u128(0x1234_5678_9abc_def0_1122_3344_5566_7788);
+        m.set_owner(Some(owner));
+        m.sitting = true;
+        m.set_in_sitting_pose(true);
+        m.anger_end = 4321;
+        m.angry_at = Some(owner);
+        let mut buf = Vec::new();
+        crate::nbt::write_root(&save(&m), &mut buf);
+        let back = crate::nbt::read_root(&buf).unwrap();
+        let n = load(&back, 9).unwrap();
+        assert_eq!(n.owner, Some(owner));
+        assert!(n.tame() && n.sitting && n.in_sitting_pose());
+        assert_eq!((n.anger_end, n.angry_at), (4321, Some(owner)));
+    }
+
+    #[test]
     fn loads_vanilla_pig() {
         // As a vanilla 26.4.1 server saved a summoned pig.
         let mut c = Compound::new();

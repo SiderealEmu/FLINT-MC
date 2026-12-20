@@ -899,16 +899,21 @@ impl Mob {
     }
     /// `TamableAnimal.setOwner` with `setTame` (without its side effects): the tame flag
     /// and owner data follow.
+    /// The tamable data values exist only on `TamableAnimal` types.
     pub fn set_owner(&mut self, owner: Option<Uuid>) {
         self.owner = owner;
-        self.data.set_flag(meta::TAMABLE_ANIMAL_FLAGS, 4, owner.is_some());
-        self.data.set(meta::TAMABLE_ANIMAL_OWNERUUID, data::Value::Uuid(owner));
+        if self.t.is_a(types_gen::base::TAMABLEANIMAL) {
+            self.data.set_flag(meta::TAMABLE_ANIMAL_FLAGS, 4, owner.is_some());
+            self.data.set(meta::TAMABLE_ANIMAL_OWNERUUID, data::Value::Uuid(owner));
+        }
     }
     pub fn in_sitting_pose(&self) -> bool {
-        self.data.flag(meta::TAMABLE_ANIMAL_FLAGS, 1)
+        self.t.is_a(types_gen::base::TAMABLEANIMAL) && self.data.flag(meta::TAMABLE_ANIMAL_FLAGS, 1)
     }
     pub fn set_in_sitting_pose(&mut self, on: bool) {
-        self.data.set_flag(meta::TAMABLE_ANIMAL_FLAGS, 1, on);
+        if self.t.is_a(types_gen::base::TAMABLEANIMAL) {
+            self.data.set_flag(meta::TAMABLE_ANIMAL_FLAGS, 1, on);
+        }
     }
     /// Ridden by something that steers it (players on saddled mounts).
     pub fn has_controlling_passenger(&self) -> bool {
