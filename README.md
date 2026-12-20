@@ -255,7 +255,8 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
 
 ## Future additions
 
-Planned for later. None of these has been started yet.
+Right now the aim is vanilla parity: everything vanilla Minecraft does, on both editions.
+These come after that. None of them has been started yet.
 
 - **Multi-core ticking.** Regions of the world tick in parallel on every core, with results
   identical to vanilla.
