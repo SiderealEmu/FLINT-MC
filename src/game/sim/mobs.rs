@@ -922,6 +922,10 @@ impl Sim {
 
     /// A player hits a mob (vanilla `Player.attack` against a living entity).
     pub(super) fn attack_mob(&mut self, id: i32, target: i32) {
+        // Fireballs and wind charges are batted back (`Player.deflectProjectile`).
+        if self.deflect_by_attack(id, target) {
+            return;
+        }
         let Some(a) = self.players.get_mut(&id) else { return };
         if a.dead || a.gamemode == 3 {
             return;

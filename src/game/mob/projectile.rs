@@ -36,7 +36,7 @@ pub enum Class {
     Arrow,
     /// `ThrowableItemProjectile`: snowballs, eggs, ender pearls, bottles, potions.
     Throwable,
-    /// `AbstractHurtingProjectile`: wind charges (fireballs and wither skulls later).
+    /// `AbstractHurtingProjectile`: wind charges, fireballs, wither skulls, dragon fireballs.
     Hurting,
 }
 
@@ -46,7 +46,7 @@ pub fn class(ty: u16) -> Option<Class> {
         id::ARROW | id::SPECTRAL_ARROW | id::TRIDENT => Some(Class::Arrow),
         id::SNOWBALL | id::EGG | id::ENDER_PEARL | id::EXPERIENCE_BOTTLE | id::SPLASH_POTION | id::LINGERING_POTION => Some(Class::Throwable),
         _ if super::types::get(ty).name == "ice_ball" => Some(Class::Throwable),
-        id::WIND_CHARGE | id::BREEZE_WIND_CHARGE => Some(Class::Hurting),
+        id::WIND_CHARGE | id::BREEZE_WIND_CHARGE | id::FIREBALL | id::SMALL_FIREBALL | id::WITHER_SKULL | id::DRAGON_FIREBALL => Some(Class::Hurting),
         _ => None,
     }
 }
@@ -96,12 +96,19 @@ pub struct Proj {
     pub acceleration: f64,
     /// `WindCharge.noDeflectTicks`.
     pub no_deflect: i32,
+    /// `LargeFireball.explosionPower`.
+    pub explosion_power: i32,
+}
+
+/// `Fireball`: the large and small fireballs, which carry an item (a fire charge).
+pub fn is_fireball(ty: u16) -> bool {
+    matches!(ty, id::FIREBALL | id::SMALL_FIREBALL)
 }
 
 impl Proj {
     fn new(ty: u16) -> Proj {
         let wind = matches!(ty, id::WIND_CHARGE | id::BREEZE_WIND_CHARGE);
-        let item = if class(ty) == Some(Class::Hurting) { ItemStack::EMPTY } else { default_item(ty) };
+        let item = if class(ty) == Some(Class::Hurting) && !is_fireball(ty) { ItemStack::EMPTY } else { default_item(ty) };
         Proj {
             first_tick: true,
             base_damage: ARROW_BASE_DAMAGE,
@@ -110,6 +117,7 @@ impl Proj {
             duration: 200,
             acceleration: if wind { 0.0 } else { 0.1 },
             no_deflect: if ty == id::WIND_CHARGE { 5 } else { 0 },
+            explosion_power: 1,
             ..Default::default()
         }
     }
@@ -127,6 +135,7 @@ pub fn default_item(ty: u16) -> ItemStack {
         id::EXPERIENCE_BOTTLE => "experience_bottle",
         id::SPLASH_POTION => "splash_potion",
         id::LINGERING_POTION => "lingering_potion",
+        id::FIREBALL | id::SMALL_FIREBALL => "fire_charge",
         _ => super::types::get(ty).name,
     };
     crate::data::items::item_id(name).map_or(ItemStack::EMPTY, |i| ItemStack::new(i, 1))
@@ -264,6 +273,14 @@ pub fn set_item(m: &mut Mob, item: ItemStack) {
                 p.item = item;
             }
         }
+        // `Fireball.setItem`: an empty stack shows the default fire charge.
+        Some(Class::Hurting) if is_fireball(ty) => {
+            let item = if item.is_empty() { default_item(ty) } else { item.with_count(1) };
+            m.data.set(meta::FIREBALL_ITEM_STACK, super::data::Value::Item(item.clone()));
+            if let Some(p) = proj_mut(m) {
+                p.item = item;
+            }
+        }
         Some(Class::Hurting) | None => {}
     }
 }
@@ -310,6 +327,80 @@ pub fn wind_charge(s: &Shooter) -> Mob {
     set_owner(&mut m, Some((s.id, s.uuid, s.player)));
     shoot_from_rotation(&mut m, s, s.pitch, s.yaw, 0.0, 1.5, 1.0);
     m
+}
+
+/// `AbstractHurtingProjectile(type, x, y, z, direction)`: at a position, moving along
+/// `dir` at its acceleration power (0.1 a tick), with no owner (dispensed fire charges).
+pub fn hurting_at(ty: u16, pos: [f64; 3], dir: [f64; 3]) -> Mob {
+    let mut m = new(ty, pos);
+    let speed = proj(&m).map_or(0.1, |p| p.acceleration);
+    let len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
+    m.vel = if len < 1.0e-5 { [0.0; 3] } else { [dir[0] / len * speed, dir[1] / len * speed, dir[2] / len * speed] };
+    m.mark_moved();
+    m
+}
+
+/// `AbstractHurtingProjectile(type, mob, direction)`: at the shooter's feet (a ghast or
+/// blaze moves it to where it should leave from), owned by it and facing as it faces.
+pub fn hurting_from(ty: u16, s: &Shooter, dir: [f64; 3]) -> Mob {
+    let mut m = hurting_at(ty, s.pos, dir);
+    set_owner(&mut m, Some((s.id, s.uuid, s.player)));
+    m.yaw = s.yaw;
+    m.pitch = s.pitch;
+    m.old_yaw = s.yaw;
+    m.head_yaw = s.yaw;
+    m
+}
+
+/// A ghast's fireball (`LargeFireball(level, mob, direction, explosionPower)`).
+pub fn large_fireball(s: &Shooter, dir: [f64; 3], power: i32) -> Mob {
+    let mut m = hurting_from(id::FIREBALL, s, dir);
+    if let Some(p) = proj_mut(&mut m) {
+        p.explosion_power = power;
+    }
+    m
+}
+
+/// A blaze's fireball (`SmallFireball(level, mob, direction)`).
+pub fn small_fireball(s: &Shooter, dir: [f64; 3]) -> Mob {
+    hurting_from(id::SMALL_FIREBALL, s, dir)
+}
+
+/// A wither's skull (`WitherSkull(level, mob, direction)`); blue skulls are dangerous.
+pub fn wither_skull(s: &Shooter, dir: [f64; 3], dangerous: bool) -> Mob {
+    let mut m = hurting_from(id::WITHER_SKULL, s, dir);
+    set_dangerous(&mut m, dangerous);
+    m
+}
+
+/// The ender dragon's fireball (`DragonFireball(level, mob, direction)`).
+pub fn dragon_fireball(s: &Shooter, dir: [f64; 3]) -> Mob {
+    hurting_from(id::DRAGON_FIREBALL, s, dir)
+}
+
+/// `WitherSkull.setDangerous`: a blue skull, slower and better at breaking blocks.
+pub fn set_dangerous(m: &mut Mob, on: bool) {
+    m.data.set_bool(meta::WITHER_SKULL_DANGEROUS, on);
+}
+
+pub fn is_dangerous(m: &Mob) -> bool {
+    m.ty == id::WITHER_SKULL && m.data.bool(meta::WITHER_SKULL_DANGEROUS)
+}
+
+/// Whether `deflect` works on it now (`WindCharge.deflect` refuses for its first 5 ticks).
+pub fn can_deflect(m: &Mob) -> bool {
+    proj(m).is_none_or(|p| p.no_deflect <= 0)
+}
+
+/// `onDeflection`: a hurting projectile batted back speeds up at 0.1 again; one turned
+/// aside otherwise keeps half its acceleration.
+pub fn on_deflection(m: &mut Mob, by_attack: bool) {
+    if class(m.ty) != Some(Class::Hurting) {
+        return;
+    }
+    if let Some(p) = proj_mut(m) {
+        p.acceleration = if by_attack { 0.1 } else { p.acceleration * 0.5 };
+    }
 }
 
 /// `Projectile.shootFromRotation`: thrown the way the shooter looks (pitch raised by
@@ -491,6 +582,9 @@ impl Behavior for ProjectileBehavior {
             let item = default_item(m.ty);
             m.data.set(meta::THROWABLE_ITEM_PROJECTILE_ITEM_STACK, super::data::Value::Item(item));
         }
+        if is_fireball(m.ty) {
+            m.data.set(meta::FIREBALL_ITEM_STACK, super::data::Value::Item(default_item(m.ty)));
+        }
     }
 
     fn hurt_non_living(&self, m: &mut Mob, _cx: &mut Cx, _d: Damage, _amount: f32) -> bool {
@@ -541,6 +635,15 @@ impl Behavior for ProjectileBehavior {
             }
             Some(Class::Hurting) => {
                 c.insert("acceleration_power", Tag::Double(p.acceleration));
+                if is_fireball(m.ty) {
+                    c.insert("Item", Tag::Compound(p.item.to_nbt()));
+                }
+                if m.ty == id::FIREBALL {
+                    c.insert("ExplosionPower", Tag::Byte(p.explosion_power as i8));
+                }
+                if m.ty == id::WITHER_SKULL {
+                    c.insert("dangerous", Tag::Byte(is_dangerous(m) as i8));
+                }
             }
             None => {}
         }
@@ -586,6 +689,16 @@ impl Behavior for ProjectileBehavior {
             Some(Class::Hurting) => {
                 // As vanilla reads it: 0.1 when missing, even for wind charges.
                 proj_mut(m).unwrap().acceleration = c.float("acceleration_power").unwrap_or(0.1);
+                if is_fireball(ty) {
+                    let item = c.compound("Item").map(ItemStack::from_nbt).unwrap_or_else(|| default_item(ty));
+                    set_item(m, item);
+                }
+                if ty == id::FIREBALL {
+                    proj_mut(m).unwrap().explosion_power = c.int("ExplosionPower").map_or(1, |v| v as i8 as i32);
+                }
+                if ty == id::WITHER_SKULL {
+                    set_dangerous(m, flag("dangerous"));
+                }
             }
             None => {}
         }
@@ -649,5 +762,32 @@ mod tests {
         let q = proj(&back).unwrap();
         assert!(q.crit && q.owner == Some(Uuid::from_u128(5)) && q.pickup == Pickup::Allowed);
         assert_eq!(back.data.int(meta::ARROW_ID_EFFECT_COLOR), -1);
+    }
+
+    #[test]
+    fn fireballs_and_skulls_save_their_power_item_and_danger() {
+        let s = Shooter {
+            id: 7,
+            uuid: Uuid::from_u128(5),
+            player: false,
+            pos: [0.0, 64.0, 0.0],
+            eye_height: 2.6,
+            vel: [0.0; 3],
+            on_ground: false,
+            yaw: 30.0,
+            pitch: 10.0,
+        };
+        let mut f = large_fireball(&s, [0.0, 0.0, 2.0], 3);
+        assert!((f.vel[2] - 0.1).abs() < 1e-12 && f.pos == s.pos && f.yaw == 30.0, "from the feet at 0.1, facing as the shooter");
+        let charge = crate::data::items::item_id("fire_charge").unwrap();
+        set_item(&mut f, ItemStack::new(charge, 4));
+        let back = super::super::save::load(&super::super::save::save(&f), 9).unwrap();
+        let p = proj(&back).unwrap();
+        assert_eq!((p.explosion_power, p.item.count, p.owner), (3, 1, Some(Uuid::from_u128(5))));
+        assert!(matches!(back.data.get(meta::FIREBALL_ITEM_STACK), super::super::data::Value::Item(i) if i.id == charge));
+        let skull = wither_skull(&s, [1.0, 0.0, 0.0], true);
+        let back = super::super::save::load(&super::super::save::save(&skull), 10).unwrap();
+        assert!(is_dangerous(&back), "blue skulls stay blue");
+        assert!((proj(&back).unwrap().acceleration - 0.1).abs() < 1e-12);
     }
 }

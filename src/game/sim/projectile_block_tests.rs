@@ -314,8 +314,14 @@ fn dispensers_shoot_arrows_thrown_items_potions_and_wind_charges() {
     assert_eq!(winds.len(), 1, "a wind charge");
     assert!((winds[0].0[2] - 1.5).abs() < 1e-6, "a block out of the middle (scale 1): {:?}", winds[0].0);
     assert_eq!(s.count_of([9, -60, 0], "wind_charge"), 0);
-    // No small fireballs yet: the fire charge stays in.
-    assert_eq!(s.count_of([12, -60, 0], "fire_charge"), 1);
+    // A fire charge leaves as a small fireball a block out of the middle at 0.1 a tick.
+    let fire = of(&s, ty::SMALL_FIREBALL);
+    assert_eq!(fire.len(), 1, "a small fireball");
+    let (pos, vel, _) = fire[0];
+    assert!((pos[2] - 1.5).abs() < 1e-6 && (pos[0] - 12.5).abs() < 1e-9, "a block out of the middle: {pos:?}");
+    let speed = (vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]).sqrt();
+    assert!((speed - 0.1).abs() < 1e-9 && vel[2] > 0.09, "0.1 a tick, about south: {vel:?}");
+    assert_eq!(s.count_of([12, -60, 0], "fire_charge"), 0);
     // They fly: the snowball breaks on the ground, the arrow lands and can be picked up.
     fly(&mut s, 40);
     assert!(of(&s, ty::SNOWBALL).is_empty(), "the snowball broke");

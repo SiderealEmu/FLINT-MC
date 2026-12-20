@@ -365,6 +365,12 @@ pub fn particle_has_color(ty: u16) -> bool {
     ty == PARTICLE_ENTITY_EFFECT
 }
 
+/// Whether a Java particle type carries a power (`dragon_breath` does: `PowerParticleOption`).
+/// Entity data keeps it as the bits of a float in `Particle.color`.
+pub fn particle_has_power(ty: u16) -> bool {
+    crate::game::particle::name(ty) == "dragon_breath"
+}
+
 pub fn look(effects: &[Effect]) -> Look {
     let mut l = Look { ambient: !effects.is_empty(), ..Look::default() };
     for e in effects {

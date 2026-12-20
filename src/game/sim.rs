@@ -60,6 +60,8 @@ mod time;
 mod pistons;
 mod projectile;
 #[cfg(test)]
+mod fireball_tests;
+#[cfg(test)]
 mod projectile_block_tests;
 #[cfg(test)]
 mod projectile_tests;
