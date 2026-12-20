@@ -4,6 +4,7 @@
 pub mod bb;
 pub mod end_city;
 pub mod igloo;
+pub mod jigsaw;
 pub mod mineshaft;
 pub mod nether_fossil;
 pub mod ocean_ruin;
@@ -620,6 +621,7 @@ fn builder(ty: &str) -> Option<Builder> {
         "ruined_portal" => ruined_portal::generate,
         "nether_fossil" => nether_fossil::generate,
         "end_city" => end_city::generate,
+        "jigsaw" => jigsaw::generate,
         _ => return None,
     })
 }
@@ -938,7 +940,10 @@ mod tests {
                 for (&set, (kind, id, nbt)) in got_sets.iter().zip(&w) {
                     let start = try_generate(&g, set, cx, cz);
                     let ported = reg.sets[set].entries.iter().all(|&(d, _)| builder(&reg.defs[d].ty).is_some());
-                    if !ported {
+                    // a start of a ported structure in a set with unported ones (bastions next to
+                    // fortresses) still compares: vanilla's earlier picks failed, as ours do
+                    let start_ported = kind == "start" && reg.def(id.trim_start_matches("minecraft:")).is_some_and(|d| builder(&reg.defs[d].ty).is_some());
+                    if !ported && !start_ported {
                         *missing.entry(reg.sets[set].id.clone()).or_insert(0) += 1;
                         continue;
                     }
