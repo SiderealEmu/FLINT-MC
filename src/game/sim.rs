@@ -33,6 +33,9 @@ mod environment_tests;
 mod falling_tests;
 #[cfg(test)]
 mod explosion_tests;
+mod scaffolding;
+#[cfg(test)]
+mod scaffolding_tests;
 mod fire;
 #[cfg(test)]
 mod fire_tests;

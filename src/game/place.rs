@@ -160,6 +160,78 @@ fn sturdy(state: u16, face: u8) -> bool {
     }
 }
 
+/// `ScaffoldingBlock.getDistance`: 0 on a sturdy top, else the scaffolding below's distance
+/// or one more than the nearest scaffolding beside it, 7 when nothing holds it up.
+pub fn scaffolding_distance(get: &dyn Fn(i32, i32, i32) -> u16, x: i32, y: i32, z: i32) -> u8 {
+    let r = registry();
+    let dist = |s: u16| r.prop(s, "distance").and_then(|v| v.parse::<u8>().ok()).unwrap_or(7);
+    let below = get(x, y - 1, z);
+    let mut d = 7;
+    if name(below) == "scaffolding" {
+        d = dist(below);
+    } else if crate::data::behavior::sturdy(below, UP, crate::data::behavior::Support::Full) {
+        return 0;
+    }
+    for (dx, dz) in [(0, -1), (1, 0), (0, 1), (-1, 0)] {
+        let s = get(x + dx, y, z + dz);
+        if name(s) == "scaffolding" {
+            d = d.min(dist(s) + 1);
+            if d == 1 {
+                break;
+            }
+        }
+    }
+    d
+}
+
+/// `ScaffoldingBlock.getStateForPlacement` at a spot.
+pub fn scaffolding_state(get: &dyn Fn(i32, i32, i32) -> u16, block: u16, x: i32, y: i32, z: i32, water: bool) -> u16 {
+    let r = registry();
+    let d = scaffolding_distance(get, x, y, z);
+    let bottom = d > 0 && name(get(x, y - 1, z)) != "scaffolding";
+    let s = r.with_prop(block, "distance", &d.to_string());
+    let s = r.with_prop(s, "bottom", if bottom { "true" } else { "false" });
+    r.with_prop(s, "waterlogged", if water { "true" } else { "false" })
+}
+
+/// `ScaffoldingBlockItem.updatePlacementContext` + placement: clicking scaffolding builds
+/// up (or outwards from its top, or along the clicked face while sneaking) to the first free
+/// spot, at most 7 blocks sideways; elsewhere it needs something within 7 to hold it.
+fn place_scaffolding(world: &World, c: &Ctx, block: u16) -> Option<Vec<Change>> {
+    let get = |x: i32, y: i32, z: i32| world.get_block(x, y, z);
+    let in_world = |y: i32| (crate::world::MIN_Y..crate::world::MIN_Y + crate::world::HEIGHT).contains(&y);
+    let clicked = get(c.x, c.y, c.z);
+    let (px, py, pz) = if name(clicked) == "scaffolding" {
+        let dir = if c.sneaking { c.face } else if c.face == UP { horizontal(c.yaw) } else { UP };
+        let mut q = step(c.x, c.y, c.z, dir);
+        let mut sideways = 0;
+        loop {
+            if sideways >= 7 || !in_world(q.1) {
+                return None;
+            }
+            let s = get(q.0, q.1, q.2);
+            if name(s) != "scaffolding" {
+                if !replaceable(s) {
+                    return None;
+                }
+                break q;
+            }
+            q = step(q.0, q.1, q.2, dir);
+            if dir > UP {
+                sideways += 1;
+            }
+        }
+    } else {
+        let q = if replaceable(clicked) { (c.x, c.y, c.z) } else { step(c.x, c.y, c.z, c.face) };
+        if !in_world(q.1) || !replaceable(get(q.0, q.1, q.2)) || scaffolding_distance(&get, q.0, q.1, q.2) == 7 {
+            return None;
+        }
+        q
+    };
+    let water = is_water_source(get(px, py, pz));
+    Some(vec![(px, py, pz, scaffolding_state(&get, block, px, py, pz, water))])
+}
+
 /// Exceptions vanilla never connects fences, panes and walls to.
 fn connection_exception(state: u16) -> bool {
     in_tag("leaves", state) || in_tag("shulker_boxes", state) || matches!(name(state), "barrier" | "carved_pumpkin" | "jack_o_lantern" | "melon" | "pumpkin")
@@ -351,6 +423,9 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
     let cls = class(block);
     let bname = name(block);
 
+    if cls == "ScaffoldingBlock" {
+        return place_scaffolding(world, c, block);
+    }
     // Merging into the clicked block: slabs into doubles, more candles, pickles, eggs, petals.
     if let Some(s) = merge_into(clicked, block, c, false) {
         return Some(vec![(c.x, c.y, c.z, s)]);
