@@ -1,0 +1,324 @@
+//! `/place` (vanilla `PlaceCommand`): configured features, structures and templates placed
+//! into the live world with the world generator's own code. The generator writes into proto
+//! copies of the loaded chunks around a chunk (`Region`, a 3x3); what it changed then goes
+//! into the world as block changes, block entities, scheduled ticks and entities.
+
+use super::*;
+use crate::command::args::IdOrInline;
+use crate::game::kind;
+use crate::world::pipeline::from_chunk;
+use crate::world::worldgen::df::Anchors;
+use crate::world::worldgen::feature::{self, level::{P, Region}};
+use crate::world::worldgen::rand::Random;
+use crate::world::worldgen::structure::{self, piece::{Mirror, Rotation}, template, BoundingBox};
+use crate::world::worldgen::terrain::Proto;
+
+/// Proto copies of the 3x3 chunks around a chunk, with their blocks as they were. Chunks
+/// that are not loaded are empty stand-ins whose changes are dropped.
+struct Area {
+    protos: Vec<Proto>,
+    before: Vec<Option<Vec<u16>>>,
+}
+
+fn strip(s: &str) -> &str {
+    s.strip_prefix("minecraft:").unwrap_or(s)
+}
+
+fn full(s: &str) -> String {
+    if s.contains(':') { s.to_string() } else { format!("minecraft:{s}") }
+}
+
+impl Sim {
+    pub(super) fn cmd_place(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+        let path = a.path();
+        match path.get(1).copied().unwrap_or("") {
+            "feature" => self.place_feature(a, src),
+            "structure" => self.place_structure(a, src),
+            "template" => self.place_template(a, src),
+            _ => self.place_jigsaw(a, src),
+        }
+    }
+
+    /// `BlockPos.containing(source position)`, or the loaded `pos` argument.
+    fn place_pos(&self, a: &Args, name: &str, src: &Source) -> CResult<[i32; 3]> {
+        if a.has(name) {
+            self.arg_loaded_pos(a, name, src)
+        } else {
+            Ok([src.pos[0].floor() as i32, src.pos[1].floor() as i32, src.pos[2].floor() as i32])
+        }
+    }
+
+    /// Vanilla `checkLoaded`: every chunk from min to max is loaded.
+    fn check_loaded(&self, min: (i32, i32), max: (i32, i32)) -> CResult<()> {
+        for cz in min.1..=max.1 {
+            for cx in min.0..=max.0 {
+                if !self.world.is_loaded(ChunkPos { x: cx, z: cz }) {
+                    return Err(CmdError::key("argument.pos.unloaded"));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn place_feature(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+        let (feature, name) = match a.get("feature") {
+            Some(Arg::Inline(IdOrInline::Id(id))) => {
+                let f = feature::configured_ref(id).map_err(|_| CmdError::tr("argument.resource_or_id.no_such_element", vec![t(&full(id)), t("minecraft:worldgen/feature")]))?;
+                (f, Some(full(id)))
+            }
+            Some(Arg::Inline(IdOrInline::Inline(tag))) => {
+                let json = super::packs::tag_to_json(tag);
+                let f = feature::configured(&json).map_err(|e| CmdError::tr("argument.resource_or_id.failed_to_parse", vec![t(&e)]))?;
+                (f, None)
+            }
+            _ => return Err(CmdError::key("commands.place.feature.failed")),
+        };
+        let pos = self.place_pos(a, "pos", src)?;
+        let (cx, cz) = (pos[0] >> 4, pos[2] >> 4);
+        self.check_loaded((cx - 1, cz - 1), (cx + 1, cz + 1))?;
+        let mut random = Random::legacy(fastrand::i64(..));
+        let placed = self.with_gen_region(cx, cz, false, |l| feature.place(feature::Features::get(), l, &mut random, P::new(pos[0], pos[1], pos[2])));
+        if placed != Some(true) {
+            return Err(CmdError::key("commands.place.feature.failed"));
+        }
+        let (x, y, z) = (Text::plain(pos[0].to_string()), Text::plain(pos[1].to_string()), Text::plain(pos[2].to_string()));
+        let msg = match name {
+            Some(n) => Text::tr("commands.place.feature.success", vec![t(&n), x, y, z]),
+            None => Text::tr("commands.place.feature.success.inline", vec![x, y, z]),
+        };
+        self.ok(src, msg, true);
+        Ok(1)
+    }
+
+    fn place_structure(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+        let id = a.str("structure").unwrap_or("");
+        let reg = structure::registry();
+        let Some(d) = reg.def(id) else {
+            return Err(CmdError::tr("argument.resource.not_found", vec![t(&full(id)), t("minecraft:worldgen/structure")]));
+        };
+        let pos = self.place_pos(a, "pos", src)?;
+        let world = self.world.clone();
+        let Some(g) = world.generator() else { return Err(CmdError::key("commands.place.structure.failed")) };
+        // Vanilla `Structure.generate` with a biome check that always passes.
+        let Some(mut start) = structure::generate_anywhere(g, d, pos[0] >> 4, pos[2] >> 4) else {
+            return Err(CmdError::key("commands.place.structure.failed"));
+        };
+        let bb = start.bounding_box();
+        let (min, max) = ((bb.min_x >> 4, bb.min_z >> 4), (bb.max_x >> 4, bb.max_z >> 4));
+        self.check_loaded(min, max)?;
+        let mut random = Random::legacy(fastrand::i64(..));
+        for cz in min.1..=max.1 {
+            for cx in min.0..=max.0 {
+                let cbb = BoundingBox::new(cx * 16, MIN_Y, cz * 16, cx * 16 + 15, MIN_Y + crate::world::HEIGHT, cz * 16 + 15);
+                self.with_gen_region(cx, cz, false, |l| start.place_in_chunk(l, g, &mut random, &cbb));
+            }
+        }
+        let (x, y, z) = (Text::plain(pos[0].to_string()), Text::plain(pos[1].to_string()), Text::plain(pos[2].to_string()));
+        self.ok(src, Text::tr("commands.place.structure.success", vec![t(&full(id)), x, y, z]), true);
+        Ok(1)
+    }
+
+    fn place_template(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+        let id = a.str("template").unwrap_or("");
+        let name = full(id);
+        let known = name.starts_with("minecraft:") && template::names().any(|n| n == strip(&name));
+        if !known {
+            return Err(CmdError::tr("commands.place.template.invalid", vec![t(&name)]));
+        }
+        let tpl = template::get(&name);
+        let pos = self.place_pos(a, "pos", src)?;
+        let size = tpl.size;
+        self.check_loaded((pos[0] >> 4, pos[2] >> 4), ((pos[0] + size.x) >> 4, (pos[2] + size.z) >> 4))?;
+        let word = |name: &str| match a.get(name) {
+            Some(Arg::Enum(v)) => *v,
+            _ => "none",
+        };
+        let rotation = match word("rotation") {
+            "clockwise_90" => Rotation::Cw90,
+            "180" => Rotation::Cw180,
+            "counterclockwise_90" => Rotation::Ccw90,
+            _ => Rotation::None,
+        };
+        let mirror = match word("mirror") {
+            "left_right" => Mirror::LeftRight,
+            "front_back" => Mirror::FrontBack,
+            _ => Mirror::None,
+        };
+        let integrity = a.float("integrity").unwrap_or(1.0);
+        let strict = a.path().last() == Some(&"strict");
+        // `StructureBlockEntity.createRandom`: seed 0 means a random one.
+        let seed = match a.int("seed").unwrap_or(0) {
+            0 => fastrand::i64(..),
+            s => s as i64,
+        };
+        let mut settings = template::Settings { mirror, rotation, known_shape: strict, ..Default::default() };
+        if integrity < 1.0 {
+            settings.processors = vec![std::sync::Arc::new(template::Processor::BlockRot(None, integrity))];
+            settings.shared_random = true;
+        }
+        let p = P::new(pos[0], pos[1], pos[2]);
+        let bb = tpl.bounding_box_for(&settings, p);
+        let (min, max) = ((bb.min_x >> 4, bb.min_z >> 4), (bb.max_x >> 4, bb.max_z >> 4));
+        self.check_loaded(min, max)?;
+        // A region holds 3x3 chunks: a bigger template goes in by 3x3 tiles, each placing
+        // the blocks inside its tile with the same random (so every tile agrees).
+        let flags = 2 | if strict { 816 } else { 0 };
+        let mut placed = false;
+        let mut tz = min.1;
+        while tz <= max.1 {
+            let mut tx = min.0;
+            while tx <= max.0 {
+                let mut s = settings.clone();
+                s.bb = Some(BoundingBox::new(tx * 16, MIN_Y, tz * 16, tx * 16 + 47, MIN_Y + crate::world::HEIGHT, tz * 16 + 47));
+                let mut r = Random::legacy(seed);
+                let done = self.with_gen_region(tx + 1, tz + 1, strict, |l| tpl.place_in_world(l, p, p, &s, &mut r, flags));
+                placed |= done == Some(true);
+                tx += 3;
+            }
+            tz += 3;
+        }
+        if !placed {
+            return Err(CmdError::key("commands.place.template.failed"));
+        }
+        let (x, y, z) = (Text::plain(pos[0].to_string()), Text::plain(pos[1].to_string()), Text::plain(pos[2].to_string()));
+        self.ok(src, Text::tr("commands.place.template.success", vec![t(&name), x, y, z]), true);
+        Ok(1)
+    }
+
+    fn place_jigsaw(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+        let pool = a.str("pool").unwrap_or("");
+        if crate::data::items::datapack_json(&format!("worldgen/template_pool/{}", strip(pool))).is_none() {
+            return Err(CmdError::tr("argument.resource.not_found", vec![t(&full(pool)), t("minecraft:worldgen/template_pool")]));
+        }
+        let pos = self.place_pos(a, "position", src)?;
+        self.check_loaded((pos[0] >> 4, pos[2] >> 4), (pos[0] >> 4, pos[2] >> 4))?;
+        // Jigsaw assembly (villages, trail ruins...) is not ported to the generator yet.
+        Err(CmdError::key("commands.place.jigsaw.failed"))
+    }
+
+    // ---------------------------------------------------------------- the region
+
+    /// The generator's seed, sea level and height anchors (superflat: vanilla's flat ones).
+    fn gen_params(&self) -> (i64, i32, Anchors) {
+        match self.world.generator() {
+            Some(g) => (g.seed, g.settings.sea_level, g.settings.anchors()),
+            None => (self.cmd.seed, -63, Anchors { min_y: MIN_Y, height: crate::world::HEIGHT, sea_level: -63 }),
+        }
+    }
+
+    fn gen_area(&self, cx: i32, cz: i32) -> Area {
+        let mut protos = Vec::with_capacity(9);
+        let mut before = Vec::with_capacity(9);
+        for i in 0..9 {
+            let (x, z) = (cx + i % 3 - 1, cz + i / 3 - 1);
+            match self.world.with_loaded_chunk(ChunkPos { x, z }, |c| from_chunk(c, x, z)) {
+                Some(p) => {
+                    before.push(Some(p.blocks.clone()));
+                    protos.push(p);
+                }
+                None => {
+                    let mut p = Proto::new(x, z, MIN_Y, crate::world::HEIGHT);
+                    p.prime();
+                    before.push(None);
+                    protos.push(p);
+                }
+            }
+        }
+        Area { protos, before }
+    }
+
+    /// Run generator code on the 3x3 chunks around a chunk and put what it changed into the
+    /// world. `strict` keeps neighbours' shapes as they are.
+    fn with_gen_region<R>(&mut self, cx: i32, cz: i32, strict: bool, f: impl FnOnce(&mut Region) -> R) -> Option<R> {
+        if !self.world.is_loaded(ChunkPos { x: cx, z: cz }) && !(0..9).any(|i| self.world.is_loaded(ChunkPos { x: cx + i % 3 - 1, z: cz + i / 3 - 1 })) {
+            return None;
+        }
+        let mut area = self.gen_area(cx, cz);
+        let (seed, sea_level, anchors) = self.gen_params();
+        let out = {
+            let mut region = Region {
+                chunks: area.protos.iter_mut().collect(),
+                cx,
+                cz,
+                min_y: MIN_Y,
+                height: crate::world::HEIGHT,
+                sea_level,
+                seed,
+                anchors,
+                random: Random::legacy(fastrand::i64(..)),
+            };
+            f(&mut region)
+        };
+        self.apply_gen(area, strict);
+        Some(out)
+    }
+
+    /// The generator's changes into the world: blocks with their final states (flags 2 |
+    /// 16, then neighbours' shapes unless strict), block entity data, ticks and entities.
+    fn apply_gen(&mut self, area: Area, strict: bool) {
+        use super::update::fl;
+        let flags = fl::CLIENTS | fl::KNOWN_SHAPE | if strict { 816 } else { 0 };
+        let mut changed: Vec<([i32; 3], u16)> = Vec::new();
+        for (p, before) in area.protos.iter().zip(&area.before) {
+            let Some(before) = before else { continue };
+            let (bx, bz) = (p.cx * 16, p.cz * 16);
+            for (i, (&now, &was)) in p.blocks.iter().zip(before.iter()).enumerate() {
+                if now != was {
+                    let pos = [bx + (i & 15) as i32, MIN_Y + (i >> 8) as i32, bz + ((i >> 4) & 15) as i32];
+                    if self.set_block_flags(pos, now, flags) {
+                        changed.push((pos, now));
+                    }
+                }
+            }
+        }
+        if !strict {
+            for &(pos, state) in &changed {
+                self.update_neighbour_shapes(state, pos, fl::CLIENTS, 511);
+            }
+        }
+        let r = registry();
+        for (p, before) in area.protos.iter().zip(&area.before) {
+            if before.is_none() {
+                continue;
+            }
+            let (bx, bz) = (p.cx * 16, p.cz * 16);
+            let at = |i: u32| [bx + (i & 15) as i32, MIN_Y + (i >> 8) as i32, bz + ((i >> 4) & 15) as i32];
+            for (&i, data) in &p.extra.block_entities {
+                let Some(d) = data else { continue };
+                let pos = at(i);
+                let state = self.bs(pos);
+                let Some(ty) = crate::data::block_entities::of_block(r.block_of(state).name) else { continue };
+                let mut c = d.clone();
+                for k in ["id", "x", "y", "z"] {
+                    c.remove(k);
+                }
+                self.containers.remove(&pos);
+                self.world.set_block_entity(pos[0], pos[1], pos[2], ty, c.clone());
+                self.send_block_changes();
+                self.broadcast(Event::BlockEntityData { x: pos[0], y: pos[1], z: pos[2], state, ty, data: Arc::new(c) });
+            }
+            for &(i, s, d) in &p.extra.block_ticks {
+                self.schedule_block(at(i), kind::block(s), d.max(0) as u32, 0);
+            }
+            for &(i, s, d) in &p.extra.fluid_ticks {
+                let k = crate::data::behavior::fluid(s).0;
+                if k != 0 {
+                    self.schedule_fluid(at(i), k, d.max(0) as u32);
+                }
+            }
+            for e in &p.extra.entities {
+                let Some(id) = e.str("id") else { continue };
+                let pos: Vec<f64> = e.list("Pos").map(|l| l.iter().filter_map(|t| t.as_f64()).collect()).unwrap_or_default();
+                if pos.len() != 3 {
+                    continue;
+                }
+                let mut c = e.clone();
+                for k in ["id", "Pos", "UUID"] {
+                    c.remove(k);
+                }
+                let id = id.to_string();
+                self.summon_nbt(&id, [pos[0], pos[1], pos[2]], &c);
+            }
+        }
+    }
+}

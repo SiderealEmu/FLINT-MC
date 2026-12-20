@@ -24,6 +24,7 @@ pub mod machine;
 pub mod map;
 pub mod menu;
 pub mod mob;
+pub mod particle;
 pub mod physics;
 mod place;
 pub mod recipe;
@@ -203,6 +204,8 @@ pub enum Event {
     RecipeBook { settings: [[bool; 2]; 4], recipes: Vec<(u16, bool)> },
     /// Recipes just learned.
     RecipesUnlocked(Vec<u16>),
+    /// Recipes forgotten (`/recipe take`): Java recipe_book_remove.
+    RecipesRemoved(Vec<u16>),
     /// Show a recipe as a ghost in the grid (its items are missing).
     GhostRecipe { window: u8, display: u32 },
     /// The outcome of a Bedrock item stack request and the contents of the slots it changed.
@@ -295,6 +298,8 @@ pub enum ToGame {
     Dig { id: i32, action: Dig, x: i32, y: i32, z: i32, seq: i32 },
     /// Right-click on a block face with `hand` (0 main, 1 off). Cursor is within the block.
     UseItemOn { id: i32, hand: u8, x: i32, y: i32, z: i32, face: u8, cursor: [f32; 3], sneaking: bool, seq: i32 },
+    /// The player pressed or let go of sneak (spectators stop spectating).
+    Sneak { id: i32, sneaking: bool },
     /// Right-click in the air (start eating...).
     UseItem { id: i32, hand: u8, seq: i32 },
     /// Let go of the use button.

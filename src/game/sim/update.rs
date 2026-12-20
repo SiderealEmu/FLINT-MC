@@ -443,10 +443,11 @@ impl Sim {
             return self.world.is_loaded(cp);
         }
         let d = self.s.view_distance;
-        let near = self.players.values().any(|p| {
-            let (px, pz) = ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4);
-            (cp.x - px).abs() <= d && (cp.z - pz).abs() <= d
-        });
+        let near = self.chunk_forced(cp)
+            || self.players.values().any(|p| {
+                let (px, pz) = ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4);
+                (cp.x - px).abs() <= d && (cp.z - pz).abs() <= d
+            });
         near && (-1..=1).all(|dx| (-1..=1).all(|dz| self.world.is_loaded(ChunkPos { x: cp.x + dx, z: cp.z + dz })))
     }
 

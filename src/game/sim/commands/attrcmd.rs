@@ -1,0 +1,186 @@
+//! `/attribute` on players and mobs (vanilla `AttributeCommand`).
+
+use super::*;
+use crate::game::attribute::{self, Modifier, OPERATIONS};
+use crate::game::mob::types_gen::attr::INFO;
+use crate::game::mob::MobType;
+use crate::nbt::{Compound, Tag};
+
+/// What one attribute looks like on an entity: value, base, modifiers.
+struct View {
+    value: f64,
+    base: f64,
+    mods: Vec<Modifier>,
+}
+
+impl Sim {
+    /// The attribute on a living entity: Err(no attribute) or Err(not living).
+    fn attr_view(&self, id: i32, a: u8) -> Result<Option<View>, ()> {
+        if let Some(p) = self.players.get(&id) {
+            if !attribute::player_has(a) {
+                return Ok(None);
+            }
+            let at = p.attrs.iter().find(|x| x.id == a);
+            return Ok(Some(View { value: p.attr(a), base: at.map_or(attribute::player_default(a), |x| x.base), mods: at.map(|x| x.mods.clone()).unwrap_or_default() }));
+        }
+        match self.mob(id) {
+            Some(m) if m.t.has(MobType::LIVING) => {
+                if !m.attrs.has(a) {
+                    return Ok(None);
+                }
+                let mods = m.attrs.modifiers().iter().filter(|x| x.attr == a).map(|x| Modifier { id: x.id.to_string(), amount: x.amount, op: x.op }).collect();
+                Ok(Some(View { value: m.attrs.get(a), base: m.attrs.base(a), mods }))
+            }
+            _ => Err(()),
+        }
+    }
+
+    /// Change a player's saved attribute entry (vanilla keeps base values and permanent
+    /// modifiers in the player's `attributes` list), then work the values out again.
+    fn edit_player_attr(&mut self, id: i32, a: u8, f: impl FnOnce(&mut f64, &mut Vec<Modifier>)) {
+        let Some(p) = self.players.get_mut(&id) else { return };
+        let name = format!("minecraft:{}", INFO[a as usize].0);
+        let saved = attribute::saved(p);
+        let (mut base, mut mods) = saved.iter().find(|s| s.0 == a).map_or((attribute::player_default(a), Vec::new()), |s| (s.1, s.2.clone()));
+        f(&mut base, &mut mods);
+        let mut list: Vec<Tag> = match p.extra.list("attributes") {
+            Some(l) => l.iter().filter(|t| t.as_compound().and_then(|c| c.get("id")).and_then(Tag::as_str).map(|s| s.strip_prefix("minecraft:").unwrap_or(s)) != Some(INFO[a as usize].0)).cloned().collect(),
+            None => Vec::new(),
+        };
+        let mut c = Compound::new();
+        c.insert("id", Tag::String(name));
+        c.insert("base", Tag::Double(base));
+        if !mods.is_empty() {
+            let ml = mods
+                .iter()
+                .map(|m| {
+                    let mut mc = Compound::new();
+                    mc.insert("id", Tag::String(m.id.clone()));
+                    mc.insert("amount", Tag::Double(m.amount));
+                    mc.insert("operation", Tag::String(OPERATIONS[m.op as usize].into()));
+                    Tag::Compound(mc)
+                })
+                .collect();
+            c.insert("modifiers", Tag::List(10, ml));
+        }
+        list.push(Tag::Compound(c));
+        p.extra.insert("attributes", Tag::List(10, list));
+        p.refresh_attrs();
+    }
+
+    fn edit_mob_attr(&mut self, id: i32, a: u8, f: impl FnOnce(&mut crate::game::mob::attrs::Attrs, &'static MobType)) {
+        let Some(m) = self.mob_mut(id) else { return };
+        let t = m.t;
+        f(&mut m.attrs, t);
+        if a == crate::game::mob::types_gen::attr::MAX_HEALTH && m.health > m.max_health() {
+            let h = m.max_health();
+            m.set_health(h);
+        }
+    }
+
+    pub(super) fn cmd_attribute(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+        let target = self.arg_entity(a, "target", src)?;
+        let name = match a.get("attribute") {
+            Some(Arg::Id(id)) => id.clone(),
+            _ => return Err(CmdError::key("argument.id.invalid")),
+        };
+        let short = crate::command::reader::short_id(&name);
+        let Some(at) = INFO.iter().position(|i| i.0 == short).map(|i| i as u8) else {
+            return Err(CmdError::tr("argument.resource.not_found", vec![t(&name), t("minecraft:attribute")]));
+        };
+        let desc = Text::key(&format!("attribute.name.{short}"));
+        let who = self.display_name(target);
+        let view = match self.attr_view(target, at) {
+            Err(()) => return Err(CmdError::tr("commands.attribute.failed.entity", vec![who])),
+            Ok(None) => return Err(CmdError::tr("commands.attribute.failed.no_attribute", vec![who, desc])),
+            Ok(Some(v)) => v,
+        };
+        let player = self.is_player(target);
+        let path = a.path();
+        let scale = a.double("scale").unwrap_or(1.0);
+        let modifier_id = match a.get("id") {
+            Some(Arg::Id(id)) => id.clone(),
+            _ => String::new(),
+        };
+        match (path.get(3).copied(), path.get(4).copied()) {
+            (Some("get"), _) => {
+                self.ok(src, Text::tr("commands.attribute.value.get.success", vec![desc, who, jd(view.value)]), false);
+                Ok((view.value * scale) as i32)
+            }
+            (Some("base"), Some("get")) => {
+                self.ok(src, Text::tr("commands.attribute.base_value.get.success", vec![desc, who, jd(view.base)]), false);
+                Ok((view.base * scale) as i32)
+            }
+            (Some("base"), Some("set")) => {
+                let v = a.double("value").unwrap_or(0.0);
+                if player {
+                    self.edit_player_attr(target, at, |b, _| *b = v);
+                } else {
+                    self.edit_mob_attr(target, at, |m, _| m.set_base(at, v));
+                }
+                self.ok(src, Text::tr("commands.attribute.base_value.set.success", vec![desc, who, jd(v)]), false);
+                Ok(1)
+            }
+            (Some("base"), Some("reset")) => {
+                let v = if player {
+                    let d = attribute::player_default(at);
+                    self.edit_player_attr(target, at, |b, _| *b = d);
+                    d
+                } else {
+                    let d = self.mob(target).map(|m| m.t.attr(at).unwrap_or(INFO[at as usize].1)).unwrap_or(0.0);
+                    self.edit_mob_attr(target, at, |m, _| m.set_base(at, d));
+                    d
+                };
+                self.ok(src, Text::tr("commands.attribute.base_value.reset.success", vec![desc, who, jd(v)]), false);
+                Ok(1)
+            }
+            (Some("modifier"), Some("add")) => {
+                if view.mods.iter().any(|m| m.id == modifier_id) {
+                    return Err(CmdError::tr("commands.attribute.failed.modifier_already_present", vec![t(&modifier_id), desc, who]));
+                }
+                let amount = a.double("value").unwrap_or(0.0);
+                let op = OPERATIONS.iter().position(|o| path.contains(o)).unwrap_or(0) as u8;
+                let mid = modifier_id.clone();
+                if player {
+                    self.edit_player_attr(target, at, |_, mods| mods.push(Modifier { id: mid, amount, op }));
+                } else {
+                    self.edit_mob_attr(target, at, |m, _| m.set_modifier(at, mid, amount, op));
+                }
+                self.ok(src, Text::tr("commands.attribute.modifier.add.success", vec![t(&modifier_id), desc, who]), false);
+                Ok(1)
+            }
+            (Some("modifier"), Some("remove")) => {
+                let removed = if player {
+                    let saved = self.players.get(&target).map(attribute::saved).unwrap_or_default();
+                    let has = saved.iter().any(|s| s.0 == at && s.2.iter().any(|m| m.id == modifier_id));
+                    if has {
+                        let mid = modifier_id.clone();
+                        self.edit_player_attr(target, at, |_, mods| mods.retain(|m| m.id != mid));
+                    }
+                    has
+                } else {
+                    let has = view.mods.iter().any(|m| m.id == modifier_id);
+                    if has {
+                        let mid = modifier_id.clone();
+                        self.edit_mob_attr(target, at, |m, _| m.remove_modifier(at, &mid));
+                    }
+                    has
+                };
+                if !removed {
+                    return Err(CmdError::tr("commands.attribute.failed.no_modifier", vec![desc, who, t(&modifier_id)]));
+                }
+                self.ok(src, Text::tr("commands.attribute.modifier.remove.success", vec![t(&modifier_id), desc, who]), false);
+                Ok(1)
+            }
+            (Some("modifier"), Some("value")) => {
+                let Some(m) = view.mods.iter().find(|m| m.id == modifier_id) else {
+                    return Err(CmdError::tr("commands.attribute.failed.no_modifier", vec![desc, who, t(&modifier_id)]));
+                };
+                let v = m.amount;
+                self.ok(src, Text::tr("commands.attribute.modifier.value.get.success", vec![t(&modifier_id), desc, who, jd(v)]), false);
+                Ok((v * scale) as i32)
+            }
+            _ => Err(CmdError::key("command.unknown.command")),
+        }
+    }
+}

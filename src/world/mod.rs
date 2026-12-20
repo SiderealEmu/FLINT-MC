@@ -648,6 +648,12 @@ impl World {
         e
     }
 
+    /// Load a chunk (or queue its generation) without waiting, marking it in use; true once
+    /// it is live (force-loaded chunks).
+    pub fn load_if_ready(&self, pos: ChunkPos) -> bool {
+        self.try_live(pos).is_some()
+    }
+
     /// Mark the chunks around a player as in use so they stay loaded.
     pub fn keep_loaded(&self, center: ChunkPos, radius: i32) {
         let now = self.now();
@@ -676,6 +682,11 @@ impl World {
 
     pub fn set_game_time(&self, t: u64) {
         self.game_time.store(t, Ordering::Relaxed);
+    }
+
+    /// The terrain generator (None in superflat worlds).
+    pub fn generator(&self) -> Option<&worldgen::terrain::Generator> {
+        self.pipeline.as_ref().map(|p| &p.generator)
     }
 
     /// Whether the chunk is in memory (never loads or generates it).

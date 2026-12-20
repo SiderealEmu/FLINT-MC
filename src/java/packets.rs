@@ -57,6 +57,7 @@ pub mod cb {
     pub const PLAYER_INFO_UPDATE: i32 = 72;
     pub const PLAYER_POSITION: i32 = 74;
     pub const RECIPE_BOOK_ADD: i32 = 76;
+    pub const RECIPE_BOOK_REMOVE: i32 = 77;
     pub const RECIPE_BOOK_SETTINGS: i32 = 78;
     pub const REMOVE_ENTITIES: i32 = 79;
     pub const RESPAWN: i32 = 85;
@@ -98,6 +99,10 @@ pub mod cb {
     pub const SET_BORDER_SIZE: i32 = 93;
     pub const SET_BORDER_WARNING_DELAY: i32 = 94;
     pub const SET_BORDER_WARNING_DISTANCE: i32 = 95;
+    pub const LEVEL_PARTICLES: i32 = 49;
+    pub const SET_CAMERA: i32 = 96;
+    pub const TICKING_STATE: i32 = 131;
+    pub const TICKING_STEP: i32 = 132;
 }
 
 #[allow(dead_code)]

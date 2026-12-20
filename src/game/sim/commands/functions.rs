@@ -1,0 +1,888 @@
+//! Functions: data pack `.mcfunction` files and function tags (vanilla
+//! `ServerFunctionLibrary`/`ServerFunctionManager`), macros, `/function`, `/return`,
+//! `/schedule` (vanilla `TimerQueue`, saved in `data/minecraft/scheduled_events.dat`),
+//! `/reload` and `/datapack`, and the `#minecraft:load` and `#minecraft:tick` tags.
+//!
+//! Vanilla queues function calls; Flint runs them depth-first in place, which gives the
+//! same order. `return` ends the innermost function, `return run` hands a command's result
+//! to it, and `max_command_sequence_length` caps the commands one call chain may run.
+
+use super::packs::{self, Pack};
+use super::*;
+use crate::command::args::NbtPath;
+use crate::nbt::{Compound, Tag};
+use std::collections::{BTreeMap, VecDeque};
+use std::path::{Path, PathBuf};
+
+type Body = Arc<Vec<Vec<Stage>>>;
+
+enum Entry {
+    Cmd(Vec<Stage>),
+    /// A `$` line: text segments around the variables (indices into `params`).
+    Macro { segs: Vec<String>, vars: Vec<usize> },
+}
+
+pub(in crate::game::sim) struct Function {
+    pub id: String,
+    /// A function without macro lines, parsed once.
+    plain: Option<Body>,
+    entries: Vec<Entry>,
+    params: Vec<String>,
+}
+
+impl Function {
+    pub fn is_macro(&self) -> bool {
+        self.plain.is_none()
+    }
+}
+
+#[derive(Clone)]
+struct Event {
+    trigger: i64,
+    /// The function id, or `#` and the tag.
+    id: String,
+    tag: bool,
+    name: String,
+    seq: u64,
+}
+
+pub(in crate::game::sim) struct Functions {
+    dir: PathBuf,
+    level: u8,
+    pub packs: Vec<Pack>,
+    pub selected: Vec<String>,
+    pub fns: HashMap<String, Arc<Function>>,
+    pub tags: HashMap<String, Vec<String>>,
+    /// Run `#minecraft:load` on the next tick.
+    post_reload: bool,
+    events: Vec<Event>,
+    seq: u64,
+    events_dirty: bool,
+    /// The last few instantiations of each macro function (vanilla keeps 8).
+    macros: HashMap<String, VecDeque<(Vec<String>, Body)>>,
+}
+
+impl Functions {
+    pub fn load(dir: &Path, level: u8) -> Functions {
+        let mut f = Functions {
+            dir: dir.to_path_buf(),
+            level,
+            packs: Vec::new(),
+            selected: Vec::new(),
+            fns: HashMap::new(),
+            tags: HashMap::new(),
+            post_reload: true,
+            events: Vec::new(),
+            seq: 0,
+            events_dirty: false,
+            macros: HashMap::new(),
+        };
+        f.load_events();
+        f.reload(None);
+        f
+    }
+
+    /// Find the packs again, choose the enabled ones (`selection` from `/datapack`, else
+    /// level.dat plus any new pack nobody disabled), and load their functions and tags.
+    pub fn reload(&mut self, selection: Option<Vec<String>>) {
+        self.packs = packs::discover(&self.dir);
+        let (enabled, disabled) = packs::read_selection(&self.dir);
+        let sel = match selection {
+            Some(s) => s.into_iter().filter(|id| self.packs.iter().any(|p| &p.id == id)).collect(),
+            None => packs::select(&self.packs, &enabled, &disabled),
+        };
+        let off: Vec<String> = self.packs.iter().filter(|p| !sel.contains(&p.id)).map(|p| p.id.clone()).collect();
+        if sel != enabled || off != disabled {
+            packs::write_selection(&self.dir, &sel, &off);
+        }
+        self.selected = sel;
+
+        // Later packs override earlier ones; tags merge unless they say `replace`.
+        let mut sources: BTreeMap<String, String> = BTreeMap::new();
+        let mut tag_files: BTreeMap<String, Vec<serde_json::Value>> = BTreeMap::new();
+        for id in &self.selected {
+            let Some(pack) = self.packs.iter().find(|p| &p.id == id) else { continue };
+            for (path, bytes) in pack.data_files() {
+                let Some((ns, rest)) = path.split_once('/') else { continue };
+                if let Some(name) = rest.strip_prefix("function/").and_then(|r| r.strip_suffix(".mcfunction")) {
+                    let fid = format!("{ns}:{name}");
+                    if valid_id(&fid) {
+                        sources.insert(fid, String::from_utf8_lossy(&bytes).into_owned());
+                    } else {
+                        log::error!("Invalid function name {fid} in data pack {id}");
+                    }
+                } else if let Some(name) = rest.strip_prefix("tags/function/").and_then(|r| r.strip_suffix(".json")) {
+                    match serde_json::from_slice(&bytes) {
+                        Ok(v) => tag_files.entry(format!("{ns}:{name}")).or_default().push(v),
+                        Err(e) => log::error!("Couldn't read function tag {ns}:{name} from data pack {id}: {e}"),
+                    }
+                }
+            }
+        }
+        let tree = tree();
+        let ctx = ParseCtx { level: self.level };
+        self.fns.clear();
+        for (fid, text) in sources {
+            match parse_function(&fid, &text, tree, &ctx) {
+                Ok(f) => {
+                    self.fns.insert(fid, Arc::new(f));
+                }
+                Err(e) => log::error!("Failed to load function {fid}: {e}"),
+            }
+        }
+        self.tags = resolve_tags(&tag_files, &self.fns);
+        self.macros.clear();
+        self.post_reload = true;
+        if !self.fns.is_empty() {
+            log::info!("Loaded {} functions and {} function tags from {} data packs", self.fns.len(), self.tags.len(), self.selected.len());
+        }
+    }
+
+    fn events_path(&self) -> PathBuf {
+        self.dir.join("data/minecraft/scheduled_events.dat")
+    }
+
+    fn load_events(&mut self) {
+        let Ok(root) = crate::world::read_gzip_nbt(&self.events_path()) else { return };
+        let Some(list) = root.compound("data").and_then(|d| d.list("events")) else { return };
+        for e in list {
+            let Tag::Compound(e) = e else { continue };
+            let (Some(trigger), Some(id), Some(cb)) = (e.int("trigger_time"), e.str("id"), e.compound("callback")) else { continue };
+            let tag = cb.str("type") == Some("minecraft:function_tag");
+            let Some(name) = cb.str("id") else { continue };
+            self.seq += 1;
+            self.events.push(Event { trigger, id: id.to_string(), tag, name: name.to_string(), seq: self.seq });
+        }
+    }
+
+    pub fn save(&mut self) {
+        if !self.events_dirty {
+            return;
+        }
+        let mut list = Vec::new();
+        let mut sorted = self.events.clone();
+        sorted.sort_by_key(|e| (e.trigger, e.seq));
+        for e in sorted {
+            let mut cb = Compound::new();
+            cb.insert("type", Tag::String(if e.tag { "minecraft:function_tag" } else { "minecraft:function" }.into()));
+            cb.insert("id", Tag::String(e.name.clone()));
+            let mut c = Compound::new();
+            c.insert("trigger_time", Tag::Long(e.trigger));
+            c.insert("id", Tag::String(e.id.clone()));
+            c.insert("callback", Tag::Compound(cb));
+            list.push(Tag::Compound(c));
+        }
+        let mut data = Compound::new();
+        data.insert("events", Tag::List(10, list));
+        let mut root = Compound::new();
+        root.insert("data", Tag::Compound(data));
+        root.insert("DataVersion", Tag::Int(crate::data::generated::DATA_VERSION));
+        let path = self.events_path();
+        if let Some(d) = path.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        match crate::world::write_gzip_nbt(&path, &root) {
+            Ok(()) => self.events_dirty = false,
+            Err(e) => log::warn!("could not save {}: {e}", path.display()),
+        }
+    }
+
+    /// Function ids and `#tags`, for tab completion.
+    pub fn suggestions(&self) -> Vec<String> {
+        let mut v: Vec<String> = self.tags.keys().map(|t| format!("#{t}")).collect();
+        v.extend(self.fns.keys().cloned());
+        v.sort();
+        v
+    }
+}
+
+/// Vanilla `Identifier.isValidNamespace`/`isValidPath`.
+fn valid_id(id: &str) -> bool {
+    let Some((ns, path)) = id.split_once(':') else { return false };
+    !ns.is_empty()
+        && !path.is_empty()
+        && ns.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_-.".contains(c))
+        && path.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_-./".contains(c))
+}
+
+/// Vanilla `CommandFunction.fromLines`.
+fn parse_function(id: &str, text: &str, tree: &Tree, ctx: &ParseCtx) -> Result<Function, String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut entries = Vec::new();
+    let mut params: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        let number = i + 1;
+        let mut line = lines[i].trim().to_string();
+        while line.ends_with('\\') {
+            i += 1;
+            if i == lines.len() {
+                return Err("Line continuation at end of file".into());
+            }
+            line.pop();
+            line.push_str(lines[i].trim());
+        }
+        i += 1;
+        if line.len() > 2_000_000 {
+            return Err(format!("Command too long: {} characters", line.len()));
+        }
+        let Some(first) = line.chars().next() else { continue };
+        match first {
+            '#' => {}
+            '/' => {
+                if line[1..].starts_with('/') {
+                    return Err(format!("Unknown or invalid command '{line}' on line {number} (if you intended to make a comment, use '#' not '//')"));
+                }
+                let name: String = line[1..].chars().take_while(|c| crate::command::reader::Reader::is_unquoted(*c)).collect();
+                return Err(format!("Unknown or invalid command '{line}' on line {number} (did you mean '{name}'? Do not use a preceding forwards slash.)"));
+            }
+            '$' => {
+                let (segs, names) = template(&line[1..]).map_err(|e| format!("Can't parse function line {number}: '{}': {e}", &line[1..]))?;
+                let vars = names
+                    .into_iter()
+                    .map(|n| match params.iter().position(|p| *p == n) {
+                        Some(i) => i,
+                        None => {
+                            params.push(n);
+                            params.len() - 1
+                        }
+                    })
+                    .collect();
+                entries.push(Entry::Macro { segs, vars });
+            }
+            _ => {
+                let stages = dispatch::parse(tree, &line, ctx).map_err(|e| format!("Whilst parsing command on line {number}: {}", e.msg.to_plain()))?;
+                entries.push(Entry::Cmd(stages));
+            }
+        }
+    }
+    let plain = if entries.iter().all(|e| matches!(e, Entry::Cmd(_))) {
+        Some(Arc::new(entries.iter().map(|e| if let Entry::Cmd(s) = e { s.clone() } else { unreachable!() }).collect()))
+    } else {
+        None
+    };
+    Ok(Function { id: id.to_string(), plain, entries, params })
+}
+
+/// Vanilla `StringTemplate.fromString`: text segments and `$(name)` variables.
+fn template(s: &str) -> Result<(Vec<String>, Vec<String>), String> {
+    let mut segs = Vec::new();
+    let mut vars = Vec::new();
+    let mut start = 0;
+    let mut i = s.find('$');
+    while let Some(at) = i {
+        if at + 1 < s.len() && s.as_bytes()[at + 1] == b'(' {
+            segs.push(s[start..at].to_string());
+            let end = s[at + 1..].find(')').map(|e| e + at + 1).ok_or("Unterminated macro variable")?;
+            let name = &s[at + 2..end];
+            if !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+                return Err(format!("Invalid macro variable name '{name}'"));
+            }
+            vars.push(name.to_string());
+            start = end + 1;
+            i = s[start..].find('$').map(|x| x + start);
+        } else {
+            i = s[at + 1..].find('$').map(|x| x + at + 1);
+        }
+    }
+    if start == 0 {
+        return Err("No variables in macro".into());
+    }
+    if start != s.len() {
+        segs.push(s[start..].to_string());
+    }
+    Ok((segs, vars))
+}
+
+/// Vanilla `MacroFunction.stringify`.
+fn stringify(tag: &Tag) -> String {
+    fn decimal(v: f64) -> String {
+        // DecimalFormat("#") with at most 15 fraction digits: no exponent, no trailing zeros.
+        let s = format!("{v:.15}");
+        let s = s.trim_end_matches('0').trim_end_matches('.');
+        if s == "-0" { "-0".into() } else { s.to_string() }
+    }
+    match tag {
+        Tag::Float(v) => decimal(*v as f64),
+        Tag::Double(v) => decimal(*v),
+        Tag::Byte(v) => (*v as i32).to_string(),
+        Tag::Short(v) => (*v as i32).to_string(),
+        Tag::Long(v) => v.to_string(),
+        Tag::String(s) => s.clone(),
+        other => crate::command::snbt::to_snbt(other),
+    }
+}
+
+/// Vanilla `TagLoader`: merge each tag's files, then expand `#tag` references. A tag with
+/// a missing required reference is left out.
+fn resolve_tags(files: &BTreeMap<String, Vec<serde_json::Value>>, fns: &HashMap<String, Arc<Function>>) -> HashMap<String, Vec<String>> {
+    let mut raw: BTreeMap<String, Vec<(String, bool)>> = BTreeMap::new();
+    for (id, list) in files {
+        let mut entries: Vec<(String, bool)> = Vec::new();
+        for v in list {
+            if v.get("replace").and_then(|r| r.as_bool()).unwrap_or(false) {
+                entries.clear();
+            }
+            for e in v.get("values").and_then(|x| x.as_array()).into_iter().flatten() {
+                let (s, required) = match e {
+                    serde_json::Value::String(s) => (s.clone(), true),
+                    serde_json::Value::Object(o) => (o.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string(), o.get("required").and_then(|x| x.as_bool()).unwrap_or(true)),
+                    _ => continue,
+                };
+                let s = match s.strip_prefix('#') {
+                    Some(t) => format!("#{}", norm(t)),
+                    None => norm(&s),
+                };
+                entries.push((s, required));
+            }
+        }
+        raw.insert(id.clone(), entries);
+    }
+    fn expand(id: &str, raw: &BTreeMap<String, Vec<(String, bool)>>, fns: &HashMap<String, Arc<Function>>, stack: &mut Vec<String>, done: &mut HashMap<String, Option<Vec<String>>>) -> Option<Vec<String>> {
+        if let Some(r) = done.get(id) {
+            return r.clone();
+        }
+        if stack.iter().any(|s| s == id) {
+            return None;
+        }
+        stack.push(id.to_string());
+        let mut out: Vec<String> = Vec::new();
+        let mut missing = Vec::new();
+        for (e, required) in raw.get(id).into_iter().flatten() {
+            if let Some(t) = e.strip_prefix('#') {
+                match raw.contains_key(t).then(|| expand(t, raw, fns, stack, done)).flatten() {
+                    Some(list) => {
+                        for f in list {
+                            if !out.contains(&f) {
+                                out.push(f);
+                            }
+                        }
+                    }
+                    None if *required => missing.push(e.clone()),
+                    None => {}
+                }
+            } else if fns.contains_key(e) {
+                if !out.contains(e) {
+                    out.push(e.clone());
+                }
+            } else if *required {
+                missing.push(e.clone());
+            }
+        }
+        stack.pop();
+        let r = if missing.is_empty() {
+            Some(out)
+        } else {
+            log::error!("Couldn't load tag {id} as it is missing following references: {}", missing.join(", "));
+            None
+        };
+        done.insert(id.to_string(), r.clone());
+        r
+    }
+    let mut done = HashMap::new();
+    let mut out = HashMap::new();
+    for id in raw.keys() {
+        if let Some(list) = expand(id, &raw, fns, &mut Vec::new(), &mut done) {
+            out.insert(id.clone(), list);
+        }
+    }
+    out
+}
+
+fn norm(id: &str) -> String {
+    if id.contains(':') { id.to_string() } else { format!("minecraft:{id}") }
+}
+
+/// An NBT tag type's name (vanilla `TagType.getName`).
+fn type_name(t: &Tag) -> &'static str {
+    match t {
+        Tag::Byte(_) => "BYTE",
+        Tag::Short(_) => "SHORT",
+        Tag::Int(_) => "INT",
+        Tag::Long(_) => "LONG",
+        Tag::Float(_) => "FLOAT",
+        Tag::Double(_) => "DOUBLE",
+        Tag::ByteArray(_) => "BYTE[]",
+        Tag::String(_) => "STRING",
+        Tag::List(..) => "LIST",
+        Tag::Compound(_) => "COMPOUND",
+        Tag::IntArray(_) => "INT[]",
+        Tag::LongArray(_) => "LONG[]",
+    }
+}
+
+impl Sim {
+    // ---------- running ----------
+
+    /// Start a new call chain (a command typed by someone, a tick function, a scheduled
+    /// call): vanilla gives each its own `max_command_sequence_length` commands.
+    pub(in crate::game::sim) fn begin_chain(&mut self) {
+        self.cmd.quota = self.rules.int("max_command_sequence_length").max(1) as i64;
+        self.cmd.aborted = false;
+        self.cmd.ret = None;
+    }
+
+    /// Count one command against the chain's quota. True when the chain must stop.
+    pub(in crate::game::sim) fn spend(&mut self) -> bool {
+        if self.cmd.aborted {
+            return true;
+        }
+        self.cmd.quota -= 1;
+        if self.cmd.quota < 0 {
+            log::info!("Command execution stopped due to limit (executed {} commands)", self.rules.int("max_command_sequence_length"));
+            self.cmd.aborted = true;
+        }
+        self.cmd.aborted
+    }
+
+    /// Vanilla `FunctionCommand.modifySenderForExecution`: quiet, at least level 2.
+    fn function_source(src: &Source) -> Source {
+        Source { silent: true, level: src.level.max(2), stores: Vec::new(), forked: false, returning: false, ..src.clone() }
+    }
+
+    /// The source tick, load and scheduled functions run as (vanilla `getGameLoopSender`).
+    fn loop_source(&self) -> Source {
+        let mut s = self.server_source(Origin::Quiet);
+        s.level = self.cmd.admin.settings.function_permission_level;
+        s.silent = true;
+        s
+    }
+
+    /// Run a function's commands. `Some((success, value))` when it used `return`.
+    fn call_function(&mut self, body: &Body, src: &Source) -> Option<(bool, i32)> {
+        if self.spend() {
+            return None;
+        }
+        stacker::maybe_grow(128 * 1024, 4 * 1024 * 1024, || {
+            let tree = tree();
+            for stages in body.iter() {
+                if self.cmd.aborted {
+                    return None;
+                }
+                self.execute_stages(tree, stages, src.clone());
+                if let Some(r) = self.cmd.ret.take() {
+                    return Some(r);
+                }
+            }
+            None
+        })
+    }
+
+    /// A function's commands for these macro arguments (vanilla `instantiate`).
+    fn instantiate(&mut self, f: &Arc<Function>, args: Option<&Compound>) -> Result<Body, Text> {
+        if let Some(b) = &f.plain {
+            return Ok(b.clone());
+        }
+        let Some(args) = args else { return Err(Text::tr("commands.function.error.missing_arguments", vec![t(&f.id)])) };
+        let mut values = Vec::with_capacity(f.params.len());
+        for p in &f.params {
+            let Some(v) = args.get(p) else { return Err(Text::tr("commands.function.error.missing_argument", vec![t(&f.id), t(p)])) };
+            values.push(stringify(v));
+        }
+        if let Some(cache) = self.cmd.fns.macros.get_mut(&f.id) {
+            if let Some(i) = cache.iter().position(|(k, _)| *k == values) {
+                let hit = cache.remove(i).expect("cached");
+                let body = hit.1.clone();
+                cache.push_back(hit);
+                return Ok(body);
+            }
+        }
+        let tree = tree();
+        let ctx = ParseCtx { level: self.cmd.admin.settings.function_permission_level };
+        let mut out = Vec::with_capacity(f.entries.len());
+        for e in &f.entries {
+            match e {
+                Entry::Cmd(s) => out.push(s.clone()),
+                Entry::Macro { segs, vars } => {
+                    let mut line = String::new();
+                    for (i, &v) in vars.iter().enumerate() {
+                        line.push_str(&segs[i]);
+                        line.push_str(&values[v]);
+                    }
+                    if segs.len() > vars.len() {
+                        line.push_str(&segs[segs.len() - 1]);
+                    }
+                    match dispatch::parse(tree, &line, &ctx) {
+                        Ok(s) => out.push(s),
+                        Err(err) => return Err(Text::tr("commands.function.error.parse", vec![t(&f.id), t(&line), t(err.msg.to_plain())])),
+                    }
+                }
+            }
+        }
+        let body: Body = Arc::new(out);
+        let cache = self.cmd.fns.macros.entry(f.id.clone()).or_default();
+        if cache.len() >= 8 {
+            cache.pop_front();
+        }
+        cache.push_back((values, body.clone()));
+        Ok(body)
+    }
+
+    /// The functions a `function` argument names: (name, functions).
+    fn function_arg(&self, a: &Args, name: &str) -> CResult<(String, Vec<Arc<Function>>)> {
+        match a.get(name) {
+            Some(Arg::TagId(tag)) => {
+                let list = self.cmd.fns.tags.get(tag).ok_or_else(|| CmdError::tr("arguments.function.tag.unknown", vec![t(tag)]))?;
+                Ok((tag.clone(), list.iter().filter_map(|id| self.cmd.fns.fns.get(id).cloned()).collect()))
+            }
+            Some(Arg::Id(id)) => {
+                let f = self.cmd.fns.fns.get(id).ok_or_else(|| CmdError::tr("arguments.function.unknown", vec![t(id)]))?;
+                Ok((id.clone(), vec![f.clone()]))
+            }
+            _ => Err(CmdError::key("arguments.function.unknown")),
+        }
+    }
+
+    /// `/function`'s macro arguments: a compound, or `with <block|entity|storage> ... [path]`.
+    fn function_args(&mut self, a: &Args, src: &Source) -> CResult<Option<Compound>> {
+        if let Some(Arg::Compound(c)) = a.get("arguments") {
+            return Ok(Some(c.clone()));
+        }
+        let p = a.path();
+        let Some(i) = p.iter().position(|x| *x == "with") else { return Ok(None) };
+        let kind = p.get(i + 1).copied().unwrap_or("storage");
+        let target = self.data_target(a, kind, "source", src)?;
+        let root = self.data_get_root(&target)?;
+        let Some(Arg::Path(path)) = a.get("path") else { return Ok(Some(root)) };
+        Ok(Some(single_compound(path, root)?))
+    }
+
+    pub(super) fn cmd_function(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+        let (name, list) = self.function_arg(a, "name")?;
+        if list.is_empty() {
+            return Err(CmdError::tr("commands.function.scheduled.no_functions", vec![t(&name)]));
+        }
+        let args = self.function_args(a, src)?;
+        let mut bodies = Vec::with_capacity(list.len());
+        for f in &list {
+            let body = self.instantiate(f, args.as_ref()).map_err(|e| CmdError::tr("commands.function.instantiationFailure", vec![t(&f.id), e]))?;
+            bodies.push((f.id.clone(), body));
+        }
+        if list.len() == 1 {
+            self.ok(src, Text::tr("commands.function.scheduled.single", vec![t(&list[0].id)]), true);
+        } else {
+            let names = Text::join(list.iter().map(|f| t(&f.id)).collect(), ", ");
+            self.ok(src, Text::tr("commands.function.scheduled.multiple", vec![names]), true);
+        }
+        let fsrc = Self::function_source(src);
+        let returned = |s: &mut Sim, id: &str, v: i32| {
+            if !src.silent {
+                s.ok(src, Text::tr("commands.function.result", vec![t(id), t(v)]), true);
+            }
+        };
+        if src.returning {
+            // `return run function`: the first function that returns ends the caller too;
+            // if none does, the caller fails.
+            for (id, body) in &bodies {
+                if let Some((ok, v)) = self.call_function(body, &fsrc) {
+                    returned(self, id, v);
+                    if !ok {
+                        self.cmd.silent_fail = true;
+                    }
+                    return Ok(v);
+                }
+                if self.cmd.aborted {
+                    break;
+                }
+            }
+            self.cmd.silent_fail = true;
+            return Ok(0);
+        }
+        let mut any = None;
+        for (id, body) in &bodies {
+            if let Some((_, v)) = self.call_function(body, &fsrc) {
+                returned(self, id, v);
+                any = Some(any.unwrap_or(0i32).wrapping_add(v));
+            }
+            if self.cmd.aborted {
+                break;
+            }
+        }
+        match any {
+            Some(v) => Ok(v),
+            None => {
+                // Without `return` a function has no result: `execute store` stores nothing.
+                self.cmd.no_result = true;
+                Ok(0)
+            }
+        }
+    }
+
+    /// `execute if|unless function`: the first function that returns decides; none = 0.
+    pub(in crate::game::sim) fn function_condition(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+        let (_, list) = self.function_arg(a, "name")?;
+        let mut bodies = Vec::with_capacity(list.len());
+        for f in &list {
+            bodies.push(self.instantiate(f, None).map_err(|e| CmdError::tr("commands.execute.function.instantiationFailure", vec![t(&f.id), e]))?);
+        }
+        let fsrc = Self::function_source(src);
+        let saved = self.cmd.ret.take();
+        let mut result = 0;
+        for body in &bodies {
+            if let Some((_, v)) = self.call_function(body, &fsrc) {
+                result = v;
+                break;
+            }
+        }
+        self.cmd.ret = saved;
+        Ok(result)
+    }
+
+    pub(super) fn cmd_return(&mut self, a: &Args, _src: &Source) -> CResult<i32> {
+        if a.path().get(1) == Some(&"fail") {
+            self.cmd.ret = Some((false, 0));
+            self.cmd.silent_fail = true;
+            return Ok(0);
+        }
+        let v = a.int("value").unwrap_or(0);
+        self.cmd.ret = Some((true, v));
+        Ok(v)
+    }
+
+    // ---------- ticking ----------
+
+    /// Vanilla `ServerFunctionManager.tick`: `#minecraft:load` once after loading or a
+    /// reload, then `#minecraft:tick`.
+    pub(in crate::game::sim) fn tick_functions(&mut self) {
+        if std::mem::take(&mut self.cmd.fns.post_reload) {
+            self.run_tag("minecraft:load");
+        }
+        self.run_tag("minecraft:tick");
+    }
+
+    fn run_tag(&mut self, tag: &str) {
+        let Some(list) = self.cmd.fns.tags.get(tag).cloned() else { return };
+        for id in list {
+            self.run_function_id(&id);
+        }
+    }
+
+    /// Run a function as the game loop does, in a chain of its own.
+    fn run_function_id(&mut self, id: &str) {
+        let Some(f) = self.cmd.fns.fns.get(id).cloned() else { return };
+        let Ok(body) = self.instantiate(&f, None) else { return };
+        let src = self.loop_source();
+        self.begin_chain();
+        self.call_function(&body, &src);
+        self.cmd.ret = None;
+    }
+
+    /// Vanilla `TimerQueue.tick`: run every scheduled call that is due.
+    pub(in crate::game::sim) fn tick_schedule(&mut self) {
+        let now = self.game_time() as i64;
+        loop {
+            let due = self.cmd.fns.events.iter().enumerate().filter(|(_, e)| e.trigger <= now).min_by_key(|(_, e)| (e.trigger, e.seq)).map(|(i, _)| i);
+            let Some(i) = due else { break };
+            let e = self.cmd.fns.events.remove(i);
+            self.cmd.fns.events_dirty = true;
+            if e.tag {
+                let list = self.cmd.fns.tags.get(&e.name).cloned().unwrap_or_default();
+                for id in list {
+                    self.run_function_id(&id);
+                }
+            } else {
+                self.run_function_id(&e.name);
+            }
+        }
+    }
+
+    // ---------- /schedule, /reload, /datapack ----------
+
+    pub(super) fn cmd_schedule(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+        if a.path().get(1) == Some(&"clear") {
+            let id = a.str("function").unwrap_or("").to_string();
+            let before = self.cmd.fns.events.len();
+            self.cmd.fns.events.retain(|e| e.id != id);
+            let n = before - self.cmd.fns.events.len();
+            if n == 0 {
+                return Err(CmdError::tr("commands.schedule.cleared.failure", vec![t(&id)]));
+            }
+            self.cmd.fns.events_dirty = true;
+            self.ok(src, Text::tr("commands.schedule.cleared.success", vec![t(n), t(&id)]), true);
+            return Ok(n as i32);
+        }
+        let time = a.int("time").unwrap_or(0);
+        if time == 0 {
+            return Err(CmdError::key("commands.schedule.same_tick"));
+        }
+        let (name, tag) = match a.get("function") {
+            Some(Arg::TagId(tag)) => {
+                if !self.cmd.fns.tags.contains_key(tag) {
+                    return Err(CmdError::tr("arguments.function.tag.unknown", vec![t(tag)]));
+                }
+                (tag.clone(), true)
+            }
+            Some(Arg::Id(id)) => {
+                let f = self.cmd.fns.fns.get(id).ok_or_else(|| CmdError::tr("arguments.function.unknown", vec![t(id)]))?;
+                if f.is_macro() {
+                    return Err(CmdError::key("commands.schedule.macro"));
+                }
+                (id.clone(), false)
+            }
+            _ => return Err(CmdError::key("arguments.function.unknown")),
+        };
+        let trigger = self.game_time() as i64 + time as i64;
+        let key = if tag { format!("#{name}") } else { name.clone() };
+        // No mode, or `replace`, drops earlier calls with the same id.
+        if !a.has("append") {
+            self.cmd.fns.events.retain(|e| e.id != key);
+        }
+        self.cmd.fns.seq += 1;
+        let seq = self.cmd.fns.seq;
+        self.cmd.fns.events.push(Event { trigger, id: key, tag, name: name.clone(), seq });
+        self.cmd.fns.events_dirty = true;
+        let msg = if tag { "commands.schedule.created.tag" } else { "commands.schedule.created.function" };
+        self.ok(src, Text::tr(msg, vec![t(&name), t(time), t(trigger)]), true);
+        Ok(trigger.rem_euclid(i32::MAX as i64) as i32)
+    }
+
+    pub(super) fn cmd_reload(&mut self, _a: &Args, src: &Source) -> CResult<i32> {
+        self.ok(src, Text::key("commands.reload.success"), true);
+        self.cmd.fns.reload(None);
+        Ok(0)
+    }
+
+    pub(super) fn cmd_datapack(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+        let p = a.path();
+        match p.get(1).copied() {
+            Some("list") => {
+                let fresh = packs::discover(&self.cmd.fns.dir);
+                let enabled: Vec<&Pack> = self.cmd.fns.selected.iter().filter_map(|id| fresh.iter().find(|p| &p.id == id)).collect();
+                let available: Vec<&Pack> = fresh.iter().filter(|p| !self.cmd.fns.selected.contains(&p.id)).collect();
+                let mut n = 0;
+                if p.get(2) != Some(&"available") {
+                    if enabled.is_empty() {
+                        self.ok(src, Text::key("commands.datapack.list.enabled.none"), false);
+                    } else {
+                        let links = Text::join(enabled.iter().map(|p| p.chat_link(true)).collect(), ", ");
+                        self.ok(src, Text::tr("commands.datapack.list.enabled.success", vec![t(enabled.len()), links]), false);
+                    }
+                    n += enabled.len();
+                }
+                if p.get(2) != Some(&"enabled") {
+                    if available.is_empty() {
+                        self.ok(src, Text::key("commands.datapack.list.available.none"), false);
+                    } else {
+                        let links = Text::join(available.iter().map(|p| p.chat_link(false)).collect(), ", ");
+                        self.ok(src, Text::tr("commands.datapack.list.available.success", vec![t(available.len()), links]), false);
+                    }
+                    n += available.len();
+                }
+                Ok(n as i32)
+            }
+            Some(op @ ("enable" | "disable")) => {
+                let id = a.str("name").unwrap_or("").to_string();
+                let fresh = packs::discover(&self.cmd.fns.dir);
+                let Some(pack) = fresh.iter().find(|p| p.id == id) else { return Err(CmdError::tr("commands.datapack.unknown", vec![t(&id)])) };
+                let mut sel = self.cmd.fns.selected.clone();
+                let on = sel.contains(&id);
+                if op == "enable" {
+                    if on {
+                        return Err(CmdError::tr("commands.datapack.enable.failed", vec![t(&id)]));
+                    }
+                    match p.get(3).copied() {
+                        Some("first") => sel.insert(0, id.clone()),
+                        Some(pos @ ("before" | "after")) => {
+                            let other = a.str("existing").unwrap_or("");
+                            let Some(i) = sel.iter().position(|s| s == other) else {
+                                return Err(CmdError::tr("commands.datapack.unknown", vec![t(other)]));
+                            };
+                            sel.insert(if pos == "before" { i } else { i + 1 }, id.clone());
+                        }
+                        _ => sel.push(id.clone()),
+                    }
+                    self.ok(src, Text::tr("commands.datapack.modify.enable", vec![pack.chat_link(true)]), true);
+                } else {
+                    if !on {
+                        return Err(CmdError::tr("commands.datapack.disable.failed", vec![t(&id)]));
+                    }
+                    sel.retain(|s| *s != id);
+                    self.ok(src, Text::tr("commands.datapack.modify.disable", vec![pack.chat_link(false)]), true);
+                }
+                let n = sel.len() as i32;
+                self.ok(src, Text::key("commands.reload.success"), true);
+                self.cmd.fns.reload(Some(sel));
+                Ok(n)
+            }
+            Some("create") => {
+                let id = a.str("id").unwrap_or("").to_string();
+                if id.is_empty() || id == "." || id == ".." || id.chars().any(|c| "/\\:*?\"<>|".contains(c) || c.is_control()) {
+                    return Err(CmdError::tr("commands.datapack.create.invalid_name", vec![t(&id)]));
+                }
+                let stem = id.split('.').next().unwrap_or("").to_ascii_uppercase();
+                let reserved = ["CON", "PRN", "AUX", "NUL"].contains(&stem.as_str())
+                    || ((stem.starts_with("COM") || stem.starts_with("LPT")) && stem.len() == 4 && stem.as_bytes()[3].is_ascii_digit());
+                if reserved || id.ends_with('.') || id.ends_with(' ') {
+                    return Err(CmdError::tr("commands.datapack.create.invalid_full_name", vec![t(&id)]));
+                }
+                let dir = self.cmd.fns.dir.join("datapacks").join(&id);
+                if dir.exists() {
+                    return Err(CmdError::tr("commands.datapack.create.already_exists", vec![t(&id)]));
+                }
+                let description = a.text("description").map(|d| packs::tag_to_json(&d.0)).unwrap_or(serde_json::Value::String(String::new()));
+                let meta = serde_json::json!({ "pack": { "description": description, "max_format": packs::DATA_FORMAT, "min_format": packs::DATA_FORMAT } });
+                let made = std::fs::create_dir_all(dir.join("data")).and_then(|_| std::fs::write(dir.join("pack.mcmeta"), serde_json::to_string_pretty(&meta).unwrap_or_default()));
+                if let Err(e) = made {
+                    log::warn!("Failed to create pack at {}: {e}", dir.display());
+                    return Err(CmdError::tr("commands.datapack.create.io_failure", vec![t(&id)]));
+                }
+                self.ok(src, Text::tr("commands.datapack.create.success", vec![t(&id)]), true);
+                Ok(1)
+            }
+            _ => Err(CmdError::key("command.unknown.command")),
+        }
+    }
+}
+
+/// The one compound a path finds (vanilla `DataCommands.getSingleTag` for function
+/// arguments).
+fn single_compound(path: &NbtPath, root: Compound) -> CResult<Compound> {
+    let found = super::data::path_get_checked(path, &Tag::Compound(root))?;
+    if found.len() > 1 {
+        return Err(CmdError::key("commands.data.get.multiple"));
+    }
+    match found.into_iter().next() {
+        Some(Tag::Compound(c)) => Ok(c),
+        Some(other) => Err(CmdError::tr("commands.function.error.argument_not_compound", vec![t(type_name(&other))])),
+        None => Err(CmdError::key("commands.data.get.multiple")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn templates_like_vanilla() {
+        let (s, v) = template("say $(a) and $(b)!").unwrap();
+        assert_eq!(s, vec!["say ", " and ", "!"]);
+        assert_eq!(v, vec!["a", "b"]);
+        assert!(template("say hi").is_err());
+        assert!(template("say $(a").is_err());
+        assert!(template("say $(a-b)").is_err());
+    }
+
+    #[test]
+    fn macro_values_like_vanilla() {
+        assert_eq!(stringify(&Tag::Double(2.0)), "2");
+        assert_eq!(stringify(&Tag::Double(1.5)), "1.5");
+        assert_eq!(stringify(&Tag::Float(0.1)), "0.100000001490116");
+        assert_eq!(stringify(&Tag::Byte(3)), "3");
+        assert_eq!(stringify(&Tag::Int(7)), "7");
+        assert_eq!(stringify(&Tag::Long(9)), "9");
+        assert_eq!(stringify(&Tag::String("a b".into())), "a b");
+    }
+
+    #[test]
+    fn parses_functions() {
+        let tree = tree();
+        let ctx = ParseCtx { level: 2 };
+        let f = parse_function("t:a", "# comment\n\nsay hi\nscoreboard players \\\n  set x y 1\n$say $(v)\n", tree, &ctx).unwrap();
+        assert!(f.is_macro());
+        assert_eq!(f.params, vec!["v"]);
+        assert_eq!(f.entries.len(), 3);
+        assert!(parse_function("t:b", "/say hi", tree, &ctx).err().unwrap().contains("preceding forwards slash"));
+        assert!(parse_function("t:c", "notacommand", tree, &ctx).err().unwrap().contains("line 1"));
+        assert!(parse_function("t:d", "say hi", tree, &ctx).unwrap().plain.is_some());
+    }
+}
