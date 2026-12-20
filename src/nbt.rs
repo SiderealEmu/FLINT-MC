@@ -300,6 +300,31 @@ pub fn write_root(c: &Compound, out: &mut Vec<u8>) {
     put_compound_body(out, c);
 }
 
+/// Reorder every compound's keys the way a Java `HashMap` iterates them (vanilla's
+/// `CompoundTag`), so a tag vanilla would build from a codec is written byte for byte alike.
+pub fn java_map_order(t: &mut Tag) {
+    match t {
+        Tag::Compound(c) => {
+            for (_, v) in c.0.iter_mut() {
+                java_map_order(v);
+            }
+            // Table size: 16, doubled while the entries pass three quarters of it.
+            let mut cap = 16usize;
+            while c.0.len() > cap * 3 / 4 {
+                cap *= 2;
+            }
+            let bucket = |k: &str| {
+                let h = k.encode_utf16().fold(0i32, |h, u| h.wrapping_mul(31).wrapping_add(u as i32));
+                ((h ^ ((h as u32) >> 16) as i32) as u32 as usize) & (cap - 1)
+            };
+            // Stable: keys sharing a bucket keep their insertion order.
+            c.0.sort_by_key(|(k, _)| bucket(k));
+        }
+        Tag::List(_, l) => l.iter_mut().for_each(java_map_order),
+        _ => {}
+    }
+}
+
 /// Write a nameless root tag (network).
 pub fn write_network(t: &Tag, out: &mut Vec<u8>) {
     out.push(t.id());

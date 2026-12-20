@@ -370,3 +370,36 @@ pub(in crate::game::sim) fn enchant_name(e: &enchant::Ench, level: i32) -> Text 
     }
     Text::empty().append(name).color(color)
 }
+
+impl Sim {
+    /// `/swing` (vanilla `SwingCommand`): living targets swing an arm, seen by everyone
+    /// tracking them and by themselves.
+    pub(super) fn cmd_swing(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+        let targets = if a.has("targets") { self.arg_entities(a, "targets", src)? } else { vec![self.source_entity(src)?] };
+        let hand = u8::from(a.path().get(2) == Some(&"offhand"));
+        // `SwingAnimationType` ids; the default animation is WHACK for 6 ticks.
+        let kind = match a.get("animation") {
+            Some(Arg::Enum("none")) => 0,
+            Some(Arg::Enum("stab")) => 2,
+            _ => 1,
+        };
+        let duration = a.int("duration").unwrap_or(6);
+        let mut tr = Tracker::new();
+        for id in targets {
+            let living = self.players.contains_key(&id) || self.mob(id).is_some_and(|m| m.t.has(crate::game::mob::MobType::LIVING));
+            if living {
+                self.broadcast(Event::Cmd(Arc::new(command_out::CmdEvent::SwingArm { id, hand, kind, duration })));
+                tr.track(id, 1);
+            }
+        }
+        self.respond(
+            src,
+            &tr,
+            false,
+            true,
+            Some(CmdError::key("commands.swing.failed.notliving")),
+            |name, _| Text::tr("commands.swing.success.single", vec![name]),
+            |n, _| Text::tr("commands.swing.success.multiple", vec![t(n.to_string())]),
+        )
+    }
+}

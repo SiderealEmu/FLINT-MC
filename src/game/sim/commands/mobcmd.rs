@@ -53,6 +53,12 @@ impl Sim {
             }
             _ => {
                 let data = nbt.clone().unwrap_or_default();
+                // `tryAddFreshEntityWithPassengers` refuses a UUID already in the level.
+                if let Some(Tag::IntArray(u)) = data.get("UUID") {
+                    if super::select::ints_uuid(u).is_some_and(|u| self.ent_by_uuid(u).is_some()) {
+                        return Err(CmdError::key("commands.summon.failed.uuid"));
+                    }
+                }
                 match self.summon_nbt(&short, pos, &data) {
                     Some(id) => id,
                     None => return Err(CmdError::key("commands.summon.failed")),

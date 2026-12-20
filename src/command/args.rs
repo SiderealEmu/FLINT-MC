@@ -522,7 +522,14 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
         Parser::Heightmap => enum_arg(r, &["world_surface", "motion_blocking", "motion_blocking_no_leaves", "ocean_floor"])?,
         Parser::TemplateMirror => enum_arg(r, &["none", "left_right", "front_back"])?,
         Parser::TemplateRotation => enum_arg(r, &["none", "clockwise_90", "180", "counterclockwise_90"])?,
-        Parser::SwingAnimation => enum_arg(r, &["whack", "stab"])?,
+        // `SwingAnimationArgument`: the error points after the word.
+        Parser::SwingAnimation => {
+            let s = r.read_unquoted();
+            match ["none", "whack", "stab"].into_iter().find(|v| *v == s) {
+                Some(v) => Arg::Enum(v),
+                None => return Err(CmdError::tr("argument.swing_animation.invalid", vec![t(&s)]).at(r)),
+            }
+        }
         Parser::Resource(reg) => {
             let id = r.read_id()?;
             check_resource(r, reg, &id)?;
@@ -547,7 +554,29 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
             }
             Arg::Str(r.slice(start, r.pos))
         }
-        Parser::LootTable(_) | Parser::LootPredicate(_) | Parser::LootModifier(_) | Parser::Dialog | Parser::Feature => {
+        // `ResourceOrIdArgument` for dialogs: an inline definition (SNBT, decoded while
+        // parsing) or the id of a registered dialog.
+        Parser::Dialog => {
+            if r.can_read() && matches!(r.peek(), '{' | '[' | '"' | '\'') {
+                let tag = snbt::parse_tag(r)?;
+                if let Err(e) = check_dialog(&tag) {
+                    return Err(CmdError::tr("argument.resource_or_id.failed_to_parse", vec![t(&e)]).at(r));
+                }
+                Arg::Inline(IdOrInline::Inline(tag))
+            } else {
+                if !(r.can_read() && super::reader::is_id_char(r.peek())) {
+                    return Err(CmdError::key("snbt.parser.expected_unquoted_string").at(r));
+                }
+                let id = r.read_id()?;
+                let full = full_id(&id);
+                let short = full.strip_prefix("minecraft:").unwrap_or(&full);
+                if !crate::data::java_registry("minecraft:dialog").contains(&short) {
+                    return Err(CmdError::tr("argument.resource_or_id.no_such_element", vec![t(&full), t("minecraft:dialog")]).at(r));
+                }
+                Arg::Inline(IdOrInline::Id(id))
+            }
+        }
+        Parser::LootTable(_) | Parser::LootPredicate(_) | Parser::LootModifier(_) | Parser::Feature => {
             if r.can_read() && (r.peek() == '{' || r.peek() == '[') {
                 Arg::Inline(IdOrInline::Inline(snbt::parse_tag(r)?))
             } else {
@@ -584,6 +613,24 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
             }
         }
     })
+}
+
+/// The first checks vanilla's `Dialog.DIRECT_CODEC` makes on an inline dialog, with its
+/// error text (the client decodes the rest itself).
+fn check_dialog(tag: &crate::nbt::Tag) -> Result<(), String> {
+    use crate::nbt::Tag;
+    let Tag::Compound(c) = tag else { return Err(format!("Not a map: {}", snbt::to_snbt(tag))) };
+    let map = || format!("MapLike[{}]", snbt::to_snbt(tag));
+    let Some(ty) = c.get("type") else { return Err(format!("No key type in {}", map())) };
+    let ty = ty.as_str().map(full_id).unwrap_or_default();
+    const TYPES: [&str; 5] = ["minecraft:notice", "minecraft:confirmation", "minecraft:multi_action", "minecraft:server_links", "minecraft:dialog_list"];
+    if !TYPES.contains(&ty.as_str()) {
+        return Err(format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:dialog_type]: {ty}"));
+    }
+    if c.get("title").is_none() {
+        return Err(format!("No key title in {}", map()));
+    }
+    Ok(())
 }
 
 /// Whether a registry holds an id, for the registries checked while parsing (vanilla's

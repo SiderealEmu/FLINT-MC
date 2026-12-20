@@ -42,6 +42,16 @@ pub enum CmdEvent {
     ChunkBiomes(Vec<(crate::world::ChunkPos, Vec<u8>)>),
     /// Look through this entity (the player's own id: their own eyes again).
     Camera(i32),
+    /// A locator bar change (`waypoint`): op 0 track, 1 untrack, 2 update; the icon and
+    /// where it is (None when untracking).
+    Waypoint { op: u8, uuid: uuid::Uuid, body: Option<(WaypointIcon, WaypointKind)> },
+    /// `/dialog show`: a dialog to open (`show_dialog`).
+    ShowDialog(Dialog),
+    /// `/dialog clear`: close the open dialog.
+    ClearDialog,
+    /// `/swing`: an entity swings an arm (hand 0 main, 1 off; `SwingAnimationType` id;
+    /// duration in ticks), shown to the entity itself too.
+    SwingArm { id: i32, hand: u8, kind: u8, duration: i32 },
     /// Advancements to add (tree indices) or remove, progress of visible ones (criterion ->
     /// time obtained in ms), and whether the client shows toasts (`update_advancements`).
     Advancements {
@@ -119,4 +129,27 @@ pub enum BorderOp {
     Lerp { old: f64, new: f64, ticks: i64 },
     WarningTime(i32),
     WarningBlocks(i32),
+}
+
+/// A dialog to show: a registered one (index in the `minecraft:dialog` registry the client
+/// received) or an inline definition.
+#[derive(Debug, Clone)]
+pub enum Dialog {
+    Registered(i32),
+    Inline(crate::nbt::Tag),
+}
+
+/// `Waypoint.Icon` as sent: a style id and an optional RGB colour.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WaypointIcon {
+    pub style: String,
+    pub color: Option<i32>,
+}
+
+/// Where a tracked waypoint is: an exact block, a chunk, or a direction (radians).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum WaypointKind {
+    Block([i32; 3]),
+    Chunk(i32, i32),
+    Azimuth(f32),
 }

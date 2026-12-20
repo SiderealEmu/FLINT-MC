@@ -625,6 +625,39 @@ def main():
     r = list(op.run('execute if entity @s[advancements={minecraft:story/mine_stone=false}]'))
     expect('Test passed. Count: 1' in r, f'revoke everything cleared the progress ({r})')
 
+    # /stopwatch
+    r = list(op.run('stopwatch create lap'))
+    r2 = list(op.run('stopwatch create lap'))
+    expect("Created stopwatch 'minecraft:lap'" in r and any("Stopwatch 'minecraft:lap' already exists" in x for x in r2), f'/stopwatch create ({r}, {r2})')
+    r = list(op.run('stopwatch query lap'))
+    expect(any(re.fullmatch(r"Stopwatch 'minecraft:lap' has run for \d+\.\d+(E-\d+)?s", x) for x in r), f'/stopwatch query ({r})')
+    r = list(op.run('execute if stopwatch lap 0..'))
+    r2 = list(op.run('execute if stopwatch nope 0..'))
+    expect('Test passed' in r and any("Stopwatch 'minecraft:nope' does not exist" in x for x in r2), f'execute if stopwatch ({r}, {r2})')
+    r = list(op.run('stopwatch restart lap'))
+    r2 = list(op.run('stopwatch remove lap'))
+    r3 = list(op.run('stopwatch remove lap'))
+    expect("Restarted stopwatch 'minecraft:lap'" in r and "Removed stopwatch 'minecraft:lap'" in r2 and any('does not exist' in x for x in r3), f'/stopwatch restart and remove ({r}, {r2}, {r3})')
+
+    # /swing and /dialog
+    r = list(op.run('swing CmdOp mainhand stab 20'))
+    sw = op.got(124)
+    expect('Made CmdOp swing an arm' in r and sw and sw[-1].endswith(bytes([0, 2, 20])), f'/swing sends the animation to the player too ({r}, {sw})')
+    r = list(op.run('swing @e[type=item]'))
+    expect(any('No living entities were found to swing' in x for x in r) or any('No entity was found' in x for x in r), f'/swing without living targets ({r})')
+    r = list(op.run('dialog show CmdOp minecraft:server_links'))
+    dl = op.got(144)
+    expect('Displayed dialog to CmdOp' in r and dl and dl[-1] == bytes([3]), f'/dialog show a registered dialog ({r}, {dl})')
+    r = list(op.run('dialog show CmdOp {type:"minecraft:notice",title:"Hi"}'))
+    dl = op.got(144)
+    expect('Displayed dialog to CmdOp' in r and dl and dl[-1][0] == 0, f'/dialog show an inline dialog ({r}, {dl})')
+    r = list(op.run('dialog show CmdOp {type:"minecraft:notice"}'))
+    expect(any('Failed to parse structure: No key title in MapLike[{type:"minecraft:notice"}]' in x for x in r), f'/dialog checks inline dialogs ({r})')
+    r = list(op.run('dialog show CmdOp minecraft:nope'))
+    expect(any("Can't find element 'minecraft:nope' in registry 'minecraft:dialog'" in x for x in r), f'/dialog with an unknown dialog ({r})')
+    r = list(op.run('dialog clear CmdOp'))
+    expect('Cleared dialog for CmdOp' in r and op.got(143), f'/dialog clear ({r})')
+
     r = op.run(f'tp CmdOp 8 {y + 1} 8', 0.8)
     expect(any('Teleported CmdOp' in x for x in r) and op.pos and abs(op.pos[0] - 8.5) < 0.01, f'/tp moves the player ({r}, {op.pos})')
 
@@ -639,10 +672,29 @@ def main():
     r = user.run('trigger nothing')
     expect(any('Unknown scoreboard objective' in x for x in r), f'/trigger is open to everyone ({r})')
 
+    # The locator bar and /waypoint: CmdUser shows on CmdOp's bar.
+    op.run('tp CmdUser ~5 ~ ~', 0.8)
+    wp = op.got(142)
+    user.pump(0.3)  # accept the teleport
+    expect(wp and wp[-1][0] in (0, 2) and b'minecraft:default' in wp[-1], f'a nearby player shows on the locator bar ({wp})')
+    r = list(op.run('waypoint list'))
+    expect(any(x.startswith('2 waypoint(s) in minecraft:overworld: ') and 'CmdUser' in x for x in r), f'/waypoint list ({r})')
+    r = list(op.run('waypoint modify CmdUser color red', 0.8))
+    wp = op.got(142)
+    expect('Waypoint color is now red' in r and len(wp) >= 2 and wp[0][0] == 1 and wp[-1][0] == 0 and b'\x01\xff\x55\x55' in wp[-1],
+           f'/waypoint modify color untracks, then tracks with the colour ({r}, {wp})')
+    r = list(op.run('waypoint modify CmdUser style set minecraft:bowtie', 0.8))
+    expect('Waypoint style changed' in r and any(b'minecraft:bowtie' in d for d in op.got(142)), f'/waypoint modify style ({r})')
+    r = list(op.run('waypoint modify @e[type=item,limit=1] color reset'))
+    expect(any('No entity was found' in x or 'Selected entity is not a waypoint' in x for x in r), f'/waypoint needs a living target ({r})')
+    op.run('gamerule locator_bar false', 0.8)
+    expect(any(d[0] == 1 for d in op.got(142)), 'turning the locator bar off untracks everyone')
+    op.run('gamerule locator_bar true')
+
     op.run('kick CmdUser Bye')
     try:
         user.pump(0.6)
-    except EOFError:
+    except (EOFError, OSError):
         pass
     expect(user.kicked is not None and 'Bye' in user.kicked, f'/kick disconnects with the reason ({user.kicked})')
 
