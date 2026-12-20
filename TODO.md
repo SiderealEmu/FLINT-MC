@@ -110,7 +110,8 @@ jockeys.
   clients.
 - [ ] Log in with real Mojang and Xbox Live accounts. So far online mode was tested against
   stand-ins for those services.
-- [ ] NetherNet (WebRTC) for Bedrock. Current Bedrock clients still use RakNet, which works.
+- [x] NetherNet (WebRTC), the only way Bedrock 1.26.60 and newer join: by address and from
+  the LAN games list. Tested with a scripted client; the official game still to be tried.
 
 ## Performance
 

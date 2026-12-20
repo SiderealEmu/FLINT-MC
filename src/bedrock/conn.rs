@@ -1,7 +1,8 @@
 //! One Bedrock connection: network settings → login → resource packs → start game → play.
 
 use super::packets::*;
-use super::raknet::{ID_GAME, Session};
+use super::link::{Datagram, Link};
+use super::raknet::ID_GAME;
 use crate::config::Config;
 use crate::data;
 use crate::game::{BedrockProfile, Dig, Edition, EntitySnapshot, Event, GameHandle, ItemStack, PlayerSnapshot, Pos, ToGame};
@@ -117,7 +118,7 @@ enum Stage {
 
 struct Conn {
     sock: Arc<UdpSocket>,
-    rak: Session,
+    link: Link,
     cfg: Arc<Config>,
     game: GameHandle,
     shared: Arc<Shared>,
@@ -205,7 +206,7 @@ struct Conn {
     view: cmd::CmdView,
 }
 
-pub async fn run(sock: Arc<UdpSocket>, mut rx: mpsc::Receiver<Vec<u8>>, rak: Session, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>) -> io::Result<()> {
+pub async fn run(sock: Arc<UdpSocket>, mut rx: mpsc::Receiver<Datagram>, link: Link, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>) -> io::Result<()> {
     let level = cfg.compression_level;
     let gamemode = cfg.gamemode_id();
     let radius = cfg.view_distance as i32;
@@ -213,7 +214,7 @@ pub async fn run(sock: Arc<UdpSocket>, mut rx: mpsc::Receiver<Vec<u8>>, rak: Ses
     let world = game.world.clone();
     let mut c = Conn {
         sock,
-        rak,
+        link,
         cfg,
         game,
         shared,
@@ -274,32 +275,32 @@ pub async fn run(sock: Arc<UdpSocket>, mut rx: mpsc::Receiver<Vec<u8>>, rak: Ses
     if c.joined {
         c.game.send(ToGame::Leave { id: c.id });
     }
-    if !c.rak.closed {
-        c.rak.disconnect();
+    if !c.link.closed() {
+        c.link.disconnect();
         let _ = c.flush_net().await;
     }
     r
 }
 
 impl Conn {
-    async fn main(&mut self, rx: &mut mpsc::Receiver<Vec<u8>>) -> io::Result<()> {
+    async fn main(&mut self, rx: &mut mpsc::Receiver<Datagram>) -> io::Result<()> {
         let mut msgs = Vec::new();
         let mut idle = tokio::time::interval(Duration::from_secs(5));
         idle.tick().await;
         loop {
-            let deadline = self.rak.next_deadline();
+            let deadline = self.link.next_deadline();
             tokio::select! {
                 d = rx.recv() => {
                     let Some(d) = d else { return Ok(()) };
-                    self.rak.receive(&d, &mut msgs).map_err(derr)?;
+                    self.link.receive(&d, &mut msgs)?;
                     while let Ok(d) = rx.try_recv() {
-                        self.rak.receive(&d, &mut msgs).map_err(derr)?;
+                        self.link.receive(&d, &mut msgs)?;
                     }
                     for m in std::mem::take(&mut msgs) {
                         self.game_batch(m)?;
                         if let Some(req) = self.pending_login.take() {
                             if let Err(reason) = self.login(req).await {
-                                log::info!("Bedrock login from {} refused: {reason}", self.rak.peer);
+                                log::info!("Bedrock login from {} refused: {reason}", self.link.peer());
                                 self.flush_batch();
                                 self.flush_net().await?;
                                 return Ok(());
@@ -308,7 +309,7 @@ impl Conn {
                         if self.want_join {
                             self.want_join = false;
                             let (tx, rx) = mpsc::unbounded_channel();
-                            let res = self.game.join(self.uuid, self.name.clone(), Edition::Bedrock, Vec::new().into(), self.profile.clone(), Some(self.rak.peer.ip()), tx).await;
+                            let res = self.game.join(self.uuid, self.name.clone(), Edition::Bedrock, Vec::new().into(), self.profile.clone(), Some(self.link.peer().ip()), tx).await;
                             if let Err(reason) = self.start_game(res, rx) {
                                 self.flush_batch();
                                 self.flush_net().await?;
@@ -354,12 +355,12 @@ impl Conn {
                     }
                 }
                 _ = idle.tick() => {
-                    if self.rak.last_recv.elapsed() > Duration::from_secs(20) {
+                    if self.link.last_recv().elapsed() > Duration::from_secs(20) {
                         return Err(err("timed out"));
                     }
                 }
             }
-            if self.rak.closed {
+            if self.link.closed() {
                 return Ok(());
             }
             self.flush_batch();
@@ -371,9 +372,9 @@ impl Conn {
     }
 
     async fn flush_net(&mut self) -> io::Result<()> {
-        if self.rak.has_output() || self.rak.next_deadline().is_some_and(|d| d <= Instant::now()) {
-            for d in self.rak.flush() {
-                self.sock.send_to(&d, self.rak.peer).await?;
+        if self.link.has_output() || self.link.next_deadline().is_some_and(|d| d <= Instant::now()) {
+            for (to, d) in self.link.flush() {
+                self.sock.send_to(&d, to).await?;
             }
         }
         Ok(())
@@ -476,12 +477,12 @@ impl Conn {
         self.send_sealed(b);
     }
 
-    /// Hand a finished 0xFE batch to RakNet, encrypting it first in online mode.
+    /// Hand a finished 0xFE batch to the transport, encrypting it first in online mode.
     fn send_sealed(&mut self, mut b: Vec<u8>) {
         if let Some(c) = &mut self.seal {
             c.seal(&mut b);
         }
-        self.rak.send(b);
+        self.link.send(b);
     }
 
     fn disconnect_msg(&mut self, msg: &str) {
@@ -538,7 +539,14 @@ impl Conn {
             platform: id.platform,
             device_id: id.device_id.clone(),
         }));
-        if self.shared.oidc.is_some() || self.shared.encrypt_offline {
+        // NetherNet: the login must come from the client that set up this connection (DTLS
+        // encrypts it, so there is no Minecraft encryption to stop a replayed login).
+        // (Signaling already refused HTTP offers without an identity in online mode.)
+        if self.link.bound_key().is_some_and(|k| *k != id.key) {
+            self.disconnect_msg("disconnectionScreen.notAuthenticated");
+            return Err("login key differs from the NetherNet identity".into());
+        }
+        if (self.shared.oidc.is_some() || self.shared.encrypt_offline) && self.link.encrypts() {
             let (jwt, key) = super::auth::server_handshake(&id.key);
             self.send(SERVER_TO_CLIENT_HANDSHAKE, |b| b.str(&jwt));
             self.flush_batch();
@@ -560,7 +568,7 @@ impl Conn {
             b.bool(false); // force disable vibrant visuals
             b.bytes(&[0; 16]); // world template uuid
             b.str(""); // world template version
-            b.u16_le(0); // texture packs
+            b.uvar(0); // texture packs (VarUInt32 count since the Cereal format)
         });
         self.stage = Stage::Packs;
     }
@@ -716,7 +724,7 @@ impl Conn {
                 }
             }
             // The client says it is leaving (some clients send this instead of RakNet's own notice).
-            (_, DISCONNECT) => self.rak.closed = true,
+            (_, DISCONNECT) => self.link.set_closed(),
             (Stage::Playing, PLAYER_ACTION) => {
                 let _ = r.uvar64().map_err(derr)?;
                 if r.zz32().map_err(derr)? == ACTION_STOP_SLEEPING {

@@ -103,6 +103,17 @@ pub struct BedrockConfig {
     pub bind: String,
     /// Batches at least this large are compressed.
     pub compression_threshold: u16,
+    /// Accept NetherNet (WebRTC) connections, the only kind Bedrock 1.26.60+ makes: HTTP
+    /// signaling on the same port over TCP, game traffic on the UDP socket RakNet uses.
+    pub nethernet: bool,
+    /// Answer LAN discovery (UDP 7551) so the server shows in LAN games lists.
+    pub lan_visibility: bool,
+    /// Public IP address(es) to give NetherNet clients, comma-separated, for servers behind
+    /// NAT or a proxy. Empty: the address the client reached and the local address.
+    pub public_address: String,
+    /// PEM certificate chain and private key for HTTPS signaling (no trust prompt).
+    pub tls_cert: String,
+    pub tls_key: String,
 }
 
 impl Default for Config {
@@ -145,7 +156,16 @@ impl Default for JavaConfig {
 
 impl Default for BedrockConfig {
     fn default() -> Self {
-        Self { enabled: true, bind: "0.0.0.0:19132".into(), compression_threshold: 256 }
+        Self {
+            enabled: true,
+            bind: "0.0.0.0:19132".into(),
+            compression_threshold: 256,
+            nethernet: true,
+            lan_visibility: true,
+            public_address: String::new(),
+            tls_cert: String::new(),
+            tls_key: String::new(),
+        }
     }
 }
 
@@ -203,8 +223,22 @@ compression_threshold = 256
 
 [bedrock]
 enabled = true
+# Forward this port for both UDP and TCP: Bedrock 1.26.60+ connects over NetherNet (WebRTC),
+# which first contacts the server over TCP (HTTP) on the same port, then plays over UDP.
 bind = "0.0.0.0:19132"
 compression_threshold = 256
+# NetherNet, the only way Bedrock 1.26.60 and newer join servers. Older clients use RakNet,
+# which always stays on.
+nethernet = true
+# Show the server in the LAN games list of Bedrock players on the same network (UDP 7551).
+lan_visibility = true
+# Behind NAT, clients are told to use the address they connected to. Set the public IP
+# here (comma-separated for several) if they reach the server some other way, like a proxy.
+public_address = ""
+# Optional HTTPS for signaling, so players are not asked to trust the server the first time:
+# a certificate for the domain players type (PEM, full chain) and its private key.
+tls_cert = ""
+tls_key = ""
 
 # Remote console (the Source RCON protocol vanilla uses). Stays off without a password.
 [rcon]
