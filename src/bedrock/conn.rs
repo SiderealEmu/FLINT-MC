@@ -684,6 +684,12 @@ impl Conn {
             }
             // The client says it is leaving (some clients send this instead of RakNet's own notice).
             (_, DISCONNECT) => self.rak.closed = true,
+            (Stage::Playing, PLAYER_ACTION) => {
+                let _ = r.uvar64().map_err(derr)?;
+                if r.zz32().map_err(derr)? == ACTION_STOP_SLEEPING {
+                    self.game.send(ToGame::LeaveBed { id: self.id });
+                }
+            }
             (Stage::Spawning | Stage::Playing, ANIMATE) => {
                 if r.u8().map_err(derr)? == 1 {
                     self.game.send(ToGame::Swing { id: self.id });
@@ -1087,6 +1093,10 @@ impl Conn {
                     ACTION_START_BREAK => Some(Dig::Start),
                     ACTION_ABORT_BREAK => Some(Dig::Abort),
                     ACTION_PREDICT_DESTROY_BLOCK => Some(Dig::Finish),
+                    ACTION_STOP_SLEEPING if self.stage == Stage::Playing => {
+                        self.game.send(ToGame::LeaveBed { id: self.id });
+                        None
+                    }
                     _ => None,
                 };
                 if let Some(action) = dig {
@@ -1435,6 +1445,8 @@ impl Conn {
             Event::Experience { progress, level, .. } => self.experience_event(*progress, *level),
             Event::YouDied { message } => self.died_event(message),
             Event::YouRespawned { pos } => self.respawned_event(*pos),
+            Event::Sleeping { id, bed } => self.sleeping(*id, *bed),
+            Event::SpawnPoint { dim, pos } => self.spawn_point(*dim, *pos),
             Event::PortalTravel => {
                 let p = self.pos;
                 self.send(LEVEL_SOUND_EVENT, |b| {
