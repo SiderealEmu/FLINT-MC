@@ -734,6 +734,22 @@ impl World {
         self.live(ChunkPos::of_block(x, z)).chunk.read().sky[li].get(i)
     }
 
+    /// Block light at a block (0 outside the world).
+    pub fn block_light(&self, x: i32, y: i32, z: i32) -> u8 {
+        if !(MIN_Y..MIN_Y + HEIGHT).contains(&y) {
+            return 0;
+        }
+        let li = ((y - MIN_Y) >> 4) as usize + 1;
+        let i = (((y & 15) << 8) | ((z & 15) << 4) | (x & 15)) as usize;
+        self.live(ChunkPos::of_block(x, z)).chunk.read().block_light[li].get(i)
+    }
+
+    /// Vanilla `getRawBrightness(pos, darkening)`: the larger of sky light less `darkening`
+    /// and block light.
+    pub fn raw_brightness(&self, x: i32, y: i32, z: i32, darkening: i32) -> i32 {
+        (self.sky_light(x, y, z) as i32 - darkening).max(self.block_light(x, y, z) as i32)
+    }
+
     /// Set a block and update light; returns the previous state, or None if out of
     /// range or unchanged.
     pub fn set_block(&self, x: i32, y: i32, z: i32, state: u16) -> Option<u16> {
@@ -836,6 +852,11 @@ impl World {
         l.generated.store(false, Ordering::Release);
         *l.java.write() = None;
         *l.bedrock.write() = None;
+    }
+
+    /// The positions of the chunks in memory.
+    pub fn loaded_positions(&self) -> Vec<ChunkPos> {
+        self.shards.iter().flat_map(|s| s.read().keys().copied().collect::<Vec<_>>()).collect()
     }
 
     pub fn loaded_chunks(&self) -> usize {

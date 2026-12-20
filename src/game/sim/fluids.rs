@@ -161,6 +161,27 @@ fn merged_face_occludes(src: u16, tgt: u16, dir: u8) -> bool {
     covers_unit_square(&rects)
 }
 
+/// Whether a state's collision boxes cover the whole of one face (vanilla
+/// `Block.isFaceFull(getCollisionShape(), face)`).
+pub(super) fn face_full(state: u16, face: u8) -> bool {
+    const EPS: f32 = 1e-5;
+    let r = registry();
+    let boxes = &r.shapes[r.info(state).shape as usize];
+    let a = match face {
+        DOWN | UP => 1,
+        NORTH | SOUTH => 2,
+        _ => 0,
+    };
+    let (u, v) = ((a + 1) % 3, (a + 2) % 3);
+    let positive = matches!(face, UP | SOUTH | EAST);
+    let rects: Vec<[f32; 4]> = boxes
+        .iter()
+        .filter(|b| if positive { (b[a + 3] - 1.0).abs() < EPS } else { b[a].abs() < EPS })
+        .map(|b| [b[u], b[v], b[u + 3], b[v + 3]])
+        .collect();
+    covers_unit_square(&rects)
+}
+
 /// Whether rectangles `[u0, v0, u1, v1]` cover the unit square.
 fn covers_unit_square(rects: &[[f32; 4]]) -> bool {
     if rects.is_empty() {

@@ -385,7 +385,17 @@ impl Sim {
                 }
                 self.consume_with_remainder(src, stack, item("bucket"))
             }
-            Behavior::Ignite | Behavior::GrowPlant => Res::Failure,
+            Behavior::GrowPlant => {
+                // `GrowPlantDispenseBehavior`: bone meal on the block in front.
+                let f = src.front();
+                if !self.grow_crop(f) && !self.grow_water_plant(f, None) {
+                    return Res::Failure;
+                }
+                self.bonemeal_particles(f);
+                stack.shrink(1);
+                Res::Success(stack.clone())
+            }
+            Behavior::Ignite => Res::Failure,
             Behavior::Unknown => Res::Failure,
             _ => self.dispense_entity(b, src, stack),
         }
@@ -511,7 +521,7 @@ impl Sim {
     }
 
     /// A sound at a point for both editions (Bedrock: a LevelSoundEvent name).
-    fn sound_at(&self, at: [f64; 3], java: &'static str, bedrock: &'static str, volume: f32, pitch: f32) {
+    pub(super) fn sound_at(&self, at: [f64; 3], java: &'static str, bedrock: &'static str, volume: f32, pitch: f32) {
         let range = 16.0 * volume.max(1.0) as f64;
         if !java.is_empty() {
             self.broadcast_near(at, range, Event::Sound { java, bedrock: "", pos: at, volume, pitch });

@@ -126,6 +126,8 @@ pub struct Engine {
     pub tick_all: bool,
     /// Moving piston block entities.
     pub pistons: super::pistons::Pistons,
+    /// Vanilla `Level.randValue`: the random tick position generator.
+    pub rand_value: i32,
 }
 
 impl Sim {
@@ -513,6 +515,10 @@ impl Sim {
 
     /// Vanilla `updateShape`: the block's new state after its neighbour in `dir` changed.
     pub(super) fn update_shape(&mut self, state: u16, p: P, dir: u8, npos: P, nstate: u16) -> u16 {
+        // Plants handle their own fluids (kelp, waterlogged leaves).
+        if let Some(s) = self.plant_update_shape(state, p, dir, nstate) {
+            return s;
+        }
         // Fluids inside the block flow again (waterlogged blocks, liquids).
         let (fk, _, _) = behavior::fluid(state);
         if fk != 0 {
@@ -553,7 +559,10 @@ impl Sim {
     /// A scheduled block tick.
     fn tick_block(&mut self, state: u16, p: P) {
         match kind::of(state) {
-            Kind::Air | Kind::Other => {}
+            Kind::Air => {}
+            Kind::Other => {
+                self.plant_tick(state, p);
+            }
             Kind::Liquid => self.liquid_block_tick(state, p),
             Kind::BubbleColumn => self.bubble_column_tick(state, p),
             k => self.redstone_tick(k, state, p),
@@ -569,9 +578,9 @@ impl Sim {
         }
     }
 
-    /// Random ticks for the chunks around players (vanilla `tickChunk`, randomTickSpeed 3).
+    /// Random ticks for the chunks around players (vanilla `tickChunk`).
     fn random_ticks(&mut self) {
-        // Filled in by the plant/fluid behaviour (milestone 7 later parts).
+        self.tick_random_blocks();
     }
 }
 

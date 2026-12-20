@@ -19,6 +19,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
 mod beacon;
+mod bonemeal;
 mod buckets;
 mod campfire;
 mod commands;
@@ -30,6 +31,9 @@ mod maps;
 mod mobs;
 mod time;
 mod pistons;
+mod plants;
+#[cfg(test)]
+mod plants_tests;
 mod rails;
 mod redstone;
 #[cfg(test)]
@@ -171,7 +175,7 @@ impl Sim {
         let cmd = commands::CmdState::new(&world.dir, settings.cmd.clone(), Arc::new(super::Control::default()));
         let rules = super::rules::Rules::load(&world.dir);
         let time = super::time::Time::load(&world.dir);
-        let mut sim = Sim { rules, time, world, s: settings, players: HashMap::new(), entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine::default(), cmd, mobs: mobs::Mobs::default() };
+        let mut sim = Sim { rules, time, world, s: settings, players: HashMap::new(), entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default() };
         sim.apply_rules();
         sim
     }
@@ -1705,6 +1709,10 @@ impl Sim {
             if self.redstone_use([x, y, z], clicked, may_build) {
                 return;
             }
+            if self.plant_use([x, y, z], clicked, &stack) {
+                self.broadcast(Event::Swing { id });
+                return;
+            }
             if let Some(changes) = place::interact(&world, x, y, z, clicked, &c) {
                 // Doors and gates: vanilla flags 10 (no neighbour updates; the other half
                 // follows through its shape update); trapdoors flag 2.
@@ -1746,6 +1754,32 @@ impl Sim {
             // itself); Bedrock clients send the block they aimed at, fluids included.
             if self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Bedrock) {
                 self.use_bucket(id, hand, Some(([x, y, z], face)));
+            }
+            return;
+        }
+        if info.name == "bone_meal" {
+            // `BoneMealItem.useOn`: grow the block, else seagrass in the water in front of a
+            // sturdy face. Creative players keep their bone meal.
+            let at = [x, y, z];
+            let front = update::rel(at, face);
+            let used = if self.grow_crop(at) {
+                self.bonemeal_particles(at);
+                true
+            } else if crate::data::behavior::sturdy(clicked, face, crate::data::behavior::Support::Full) && self.grow_water_plant(front, Some(face)) {
+                self.bonemeal_particles(front);
+                true
+            } else {
+                false
+            };
+            if used {
+                if let Some(p) = self.players.get_mut(&id) {
+                    if p.gamemode != 1 {
+                        let mut s = p.inv.slots[slot].clone();
+                        s.shrink(1);
+                        p.inv.set(slot, s);
+                    }
+                }
+                self.broadcast(Event::Swing { id });
             }
             return;
         }

@@ -4,7 +4,7 @@ use super::update::*;
 use super::*;
 use crate::game::kind;
 
-struct TestSim {
+pub(super) struct TestSim {
     sim: Sim,
     dir: std::path::PathBuf,
 }
@@ -28,12 +28,14 @@ impl std::ops::DerefMut for TestSim {
     }
 }
 
-fn sim(name: &str) -> TestSim {
+pub(super) fn sim(name: &str) -> TestSim {
     let dir = std::env::temp_dir().join(format!("flint-redstone-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let world = World::open(&dir, 1, 256).unwrap();
     let mut sim = Sim::new(world, Arc::new(AtomicUsize::new(0)), Settings::default());
     sim.eng.tick_all = true;
+    // Random ticks only where a test asks for them.
+    sim.rules.set("random_tick_speed", 0);
     for cx in -2..=2 {
         for cz in -2..=2 {
             sim.world.get_block(cx * 16, 0, cz * 16);
@@ -42,7 +44,7 @@ fn sim(name: &str) -> TestSim {
     TestSim { sim, dir }
 }
 
-fn st(name: &str, props: &[(&str, &str)]) -> u16 {
+pub(super) fn st(name: &str, props: &[(&str, &str)]) -> u16 {
     registry().state(name, |k| props.iter().find(|(a, _)| *a == k).map(|(_, v)| *v)).unwrap_or_else(|| panic!("no state {name} {props:?}"))
 }
 
@@ -54,14 +56,14 @@ impl Sim {
         self.diode_placed(p);
     }
 
-    fn run(&mut self, n: u32) {
+    pub(super) fn run(&mut self, n: u32) {
         for _ in 0..n {
             self.tick_level();
             self.tick_pistons();
         }
     }
 
-    fn prop(&self, p: P, k: &str) -> &'static str {
+    pub(super) fn prop(&self, p: P, k: &str) -> &'static str {
         registry().prop(self.bs(p), k).unwrap_or("-")
     }
 
@@ -439,13 +441,13 @@ fn scheduled_ticks_survive_a_reload() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-fn stack(name: &str, n: u8) -> item::ItemStack {
+pub(super) fn stack(name: &str, n: u8) -> item::ItemStack {
     item::ItemStack::new(crate::data::items::item_id(name).unwrap_or_else(|| panic!("no item {name}")), n)
 }
 
 impl Sim {
     /// Put a container block down holding these items in its first slots.
-    fn put_container(&mut self, p: P, state: u16, ty: &str, size: usize, items: &[item::ItemStack]) {
+    pub(super) fn put_container(&mut self, p: P, state: u16, ty: &str, size: usize, items: &[item::ItemStack]) {
         self.put(p, state);
         let mut all = vec![item::ItemStack::default(); size];
         for (slot, s) in all.iter_mut().zip(items) {
@@ -465,13 +467,13 @@ impl Sim {
         super::super::container::read_items(be.list("Items"), 27)
     }
 
-    fn count_of(&self, p: P, name: &str) -> u32 {
+    pub(super) fn count_of(&self, p: P, name: &str) -> u32 {
         let id = crate::data::items::item_id(name).unwrap();
         self.items_at(p).iter().filter(|s| s.id == id && !s.is_empty()).map(|s| s.count as u32).sum()
     }
 
     /// Power a block from the side for a moment: it fires once.
-    fn pulse(&mut self, at: P) {
+    pub(super) fn pulse(&mut self, at: P) {
         self.put(at, st("redstone_block", &[]));
         self.run(5);
         self.put(at, ids::AIR);
@@ -773,7 +775,7 @@ fn parse_state(spec: &str) -> (u16, Vec<String>) {
 
 impl Sim {
     /// Vanilla `/setblock x y z <state>` (replace mode, not strict).
-    fn command_setblock(&mut self, p: P, spec: &str) {
+    pub(super) fn command_setblock(&mut self, p: P, spec: &str) {
         let (spec, tag) = match spec.find('{') {
             Some(i) => (&spec[..i], Some(&spec[i..])),
             None => (spec, None),

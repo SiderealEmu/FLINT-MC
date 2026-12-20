@@ -1,0 +1,350 @@
+//! Plants on the flat test world (grass top at y = -61): random ticks are run directly at a
+//! block, so a test does not wait for the random position generator.
+
+use super::redstone_tests::{TestSim, sim, st};
+use super::update::*;
+use super::*;
+use crate::data::generated as ids;
+
+impl TestSim {
+    /// Random-tick one block `n` times.
+    fn tick_at(&mut self, p: P, n: u32) {
+        for _ in 0..n {
+            let s = self.bs(p);
+            if registry().info(s).has(flag::RANDOM_TICKS) {
+                self.random_tick(s, p);
+            }
+            self.send_block_changes();
+        }
+    }
+
+    fn name(&self, p: P) -> &'static str {
+        registry().block_of(self.bs(p)).name
+    }
+}
+
+#[test]
+fn wheat_grows_on_farmland_and_needs_light() {
+    fastrand::seed(1);
+    let mut s = sim("wheat");
+    s.command_setblock([0, -61, 0], "farmland[moisture=7]");
+    s.command_setblock([0, -60, 0], "wheat");
+    s.tick_at([0, -60, 0], 3000);
+    assert_eq!(s.prop([0, -60, 0], "age"), "7");
+    // A crop with no farmland under it pops off (shape update).
+    s.command_setblock([2, -60, 0], "wheat");
+    assert_eq!(s.name([2, -60, 0]), "wheat", "setblock forces it");
+    s.command_setblock([2, -59, 0], "stone");
+    s.command_setblock([2, -59, 0], "air");
+    assert_eq!(s.bs([2, -60, 0]), ids::AIR);
+    // In the dark a crop does not grow.
+    for (x, z) in [(5, 4), (5, 5), (5, 6), (4, 5), (6, 5)] {
+        s.command_setblock([x, -59, z], "stone");
+    }
+    s.command_setblock([4, -60, 5], "stone");
+    s.command_setblock([6, -60, 5], "stone");
+    s.command_setblock([5, -60, 4], "stone");
+    s.command_setblock([5, -60, 6], "stone");
+    s.command_setblock([5, -61, 5], "farmland[moisture=7]");
+    s.command_setblock([5, -60, 5], "wheat");
+    s.command_setblock([5, -59, 5], "stone");
+    s.tick_at([5, -60, 5], 3000);
+    assert_eq!(s.prop([5, -60, 5], "age"), "0");
+}
+
+#[test]
+fn farmland_dries_out_unless_water_is_near() {
+    fastrand::seed(2);
+    let mut s = sim("farmland");
+    s.command_setblock([0, -61, 0], "farmland[moisture=1]");
+    s.tick_at([0, -61, 0], 1);
+    assert_eq!(s.prop([0, -61, 0], "moisture"), "0");
+    s.tick_at([0, -61, 0], 1);
+    assert_eq!(s.bs([0, -61, 0]), ids::DIRT, "dry bare farmland turns to dirt");
+    // A crop on it keeps it.
+    s.command_setblock([2, -61, 0], "farmland");
+    s.command_setblock([2, -60, 0], "carrots");
+    s.tick_at([2, -61, 0], 5);
+    assert_eq!(s.name([2, -61, 0]), "farmland");
+    // Water four blocks away wets it.
+    s.command_setblock([8, -61, 0], "farmland");
+    s.command_setblock([12, -61, 0], "water");
+    s.tick_at([8, -61, 0], 1);
+    assert_eq!(s.prop([8, -61, 0], "moisture"), "7");
+    // A solid block on top turns it to dirt a tick later.
+    s.command_setblock([8, -60, 0], "stone");
+    assert_eq!(s.name([8, -61, 0]), "farmland");
+    s.run(1);
+    assert_eq!(s.bs([8, -61, 0]), ids::DIRT);
+}
+
+#[test]
+fn sugar_cane_grows_three_high_and_breaks_without_water() {
+    fastrand::seed(3);
+    let mut s = sim("cane");
+    s.command_setblock([0, -61, 0], "sand");
+    s.command_setblock([1, -61, 0], "water");
+    s.command_setblock([0, -60, 0], "sugar_cane");
+    for _ in 0..200 {
+        s.tick_at([0, -60, 0], 16);
+        s.tick_at([0, -59, 0], 16);
+    }
+    assert_eq!(s.name([0, -59, 0]), "sugar_cane");
+    assert_eq!(s.name([0, -58, 0]), "sugar_cane");
+    assert_eq!(s.bs([0, -57, 0]), ids::AIR, "three at most");
+    // On a block that cannot hold it the cane breaks one tick later, then the rest.
+    s.command_setblock([0, -61, 0], "stone");
+    assert_eq!(s.name([0, -60, 0]), "sugar_cane");
+    s.run(1);
+    assert_eq!(s.bs([0, -60, 0]), ids::AIR);
+    s.run(2);
+    assert_eq!(s.bs([0, -59, 0]), ids::AIR);
+    assert_eq!(s.bs([0, -58, 0]), ids::AIR);
+}
+
+#[test]
+fn cactus_grows_and_breaks_next_to_a_block() {
+    fastrand::seed(4);
+    let mut s = sim("cactus");
+    s.command_setblock([0, -61, 0], "sand");
+    s.command_setblock([0, -60, 0], "cactus");
+    for _ in 0..40 {
+        s.tick_at([0, -60, 0], 16);
+        s.tick_at([0, -59, 0], 16);
+    }
+    assert_eq!(s.name([0, -59, 0]), "cactus");
+    let top = s.name([0, -58, 0]);
+    assert!(top == "cactus" || top == "cactus_flower", "{top}");
+    s.command_setblock([1, -59, 0], "stone");
+    s.run(1);
+    assert_eq!(s.bs([0, -59, 0]), ids::AIR, "a solid block beside breaks it");
+}
+
+#[test]
+fn stem_grows_a_pumpkin_and_lets_go_when_it_is_taken() {
+    fastrand::seed(5);
+    let mut s = sim("stem");
+    s.command_setblock([0, -61, 0], "farmland[moisture=7]");
+    s.command_setblock([0, -60, 0], "pumpkin_stem[age=7]");
+    for x in -1..=1 {
+        for z in -1..=1 {
+            if (x, z) != (0, 0) && (x == 0 || z == 0) {
+                s.command_setblock([x, -61, z], "dirt");
+            }
+        }
+    }
+    s.tick_at([0, -60, 0], 400);
+    assert_eq!(s.name([0, -60, 0]), "attached_pumpkin_stem");
+    let d = kind::get_dir(s.bs([0, -60, 0]), "facing").unwrap();
+    let f = rel([0, -60, 0], d);
+    assert_eq!(s.name(f), "pumpkin");
+    s.command_setblock(f, "air");
+    assert_eq!(s.name([0, -60, 0]), "pumpkin_stem");
+    assert_eq!(s.prop([0, -60, 0], "age"), "7");
+}
+
+#[test]
+fn leaves_decay_once_their_log_is_gone() {
+    fastrand::seed(6);
+    let mut s = sim("leaves");
+    s.command_setblock([0, -60, 0], "oak_log");
+    for x in 1..=3 {
+        s.command_setblock([x, -60, 0], "oak_leaves[persistent=false]");
+    }
+    s.run(3);
+    assert_eq!(s.prop([1, -60, 0], "distance"), "1");
+    assert_eq!(s.prop([3, -60, 0], "distance"), "3");
+    s.command_setblock([0, -60, 0], "air");
+    s.run(10);
+    assert_eq!(s.prop([1, -60, 0], "distance"), "7");
+    assert_eq!(s.prop([3, -60, 0], "distance"), "7");
+    s.tick_at([2, -60, 0], 1);
+    assert_eq!(s.bs([2, -60, 0]), ids::AIR, "decayed");
+    // Persistent leaves stay.
+    s.command_setblock([5, -60, 0], "oak_leaves[persistent=true]");
+    s.tick_at([5, -60, 0], 5);
+    assert_eq!(s.name([5, -60, 0]), "oak_leaves");
+}
+
+#[test]
+fn kelp_grows_up_through_water_and_its_body_follows() {
+    fastrand::seed(7);
+    let mut s = sim("kelp");
+    for y in -60..=-55 {
+        for (x, z) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            s.command_setblock([x, y, z], "glass");
+        }
+        s.command_setblock([0, y, 0], "water");
+    }
+    s.command_setblock([0, -60, 0], "kelp[age=0]");
+    for _ in 0..200 {
+        for y in -60..=-55 {
+            s.tick_at([0, y, 0], 1);
+        }
+    }
+    assert_eq!(s.name([0, -60, 0]), "kelp_plant");
+    assert_eq!(s.name([0, -55, 0]), "kelp", "grew to the top of the water");
+    assert_eq!(s.name([0, -54, 0]), "air");
+    // Cutting the middle pops what is above (a tick later each).
+    s.command_setblock([0, -58, 0], "water");
+    assert_eq!(s.name([0, -59, 0]), "kelp", "the cut end becomes a head");
+    s.run(10);
+    assert_eq!(s.name([0, -57, 0]), "water");
+    assert_eq!(s.name([0, -55, 0]), "water");
+}
+
+#[test]
+fn vines_grow_down_and_need_a_wall() {
+    fastrand::seed(8);
+    let mut s = sim("vines");
+    for y in -60..=-55 {
+        s.command_setblock([0, y, 1], "stone");
+    }
+    s.command_setblock([0, -55, 0], "vine[south=true]");
+    for _ in 0..400 {
+        for y in -60..=-55 {
+            s.tick_at([0, y, 0], 1);
+        }
+    }
+    assert_eq!(s.name([0, -56, 0]), "vine");
+    // Without the wall (and no vine above it holding it), a vine falls off.
+    s.command_setblock([3, -58, 1], "stone");
+    s.command_setblock([3, -58, 0], "vine[south=true]");
+    s.command_setblock([3, -58, 1], "air");
+    assert_eq!(s.bs([3, -58, 0]), ids::AIR);
+}
+
+#[test]
+fn grass_spreads_to_lit_dirt_and_dies_under_stone() {
+    fastrand::seed(9);
+    let mut s = sim("grass");
+    s.command_setblock([1, -61, 0], "dirt");
+    for _ in 0..500 {
+        s.tick_at([0, -61, 0], 1);
+    }
+    assert_eq!(s.name([1, -61, 0]), "grass_block");
+    s.command_setblock([0, -60, 0], "stone");
+    s.tick_at([0, -61, 0], 1);
+    assert_eq!(s.bs([0, -61, 0]), ids::DIRT);
+    // A bottom slab closes the top face too; a top slab does not.
+    s.command_setblock([3, -60, 0], "oak_slab[type=bottom]");
+    s.tick_at([3, -61, 0], 1);
+    assert_eq!(s.name([3, -61, 0]), "dirt");
+    s.command_setblock([5, -60, 0], "oak_slab[type=top]");
+    s.tick_at([5, -61, 0], 1);
+    assert_eq!(s.name([5, -61, 0]), "grass_block");
+}
+
+#[test]
+fn ice_melts_by_a_light_and_copper_weathers() {
+    fastrand::seed(10);
+    let mut s = sim("ice");
+    s.command_setblock([0, -60, 0], "ice");
+    s.tick_at([0, -60, 0], 1);
+    assert_eq!(s.name([0, -60, 0]), "ice", "sunlight does not melt ice");
+    s.command_setblock([1, -60, 0], "glowstone");
+    s.tick_at([0, -60, 0], 1);
+    assert_eq!(s.bs([0, -60, 0]), ids::WATER);
+    s.command_setblock([4, -60, 0], "cut_copper_stairs[facing=east]");
+    for _ in 0..1000 {
+        s.tick_at([4, -60, 0], 1);
+        if s.name([4, -60, 0]) != "cut_copper_stairs" {
+            break;
+        }
+    }
+    assert_eq!(s.name([4, -60, 0]), "exposed_cut_copper_stairs");
+    assert_eq!(s.prop([4, -60, 0], "facing"), "east");
+    // Less weathered copper nearby holds it back.
+    s.command_setblock([6, -60, 0], "copper_block");
+    s.tick_at([4, -60, 0], 400);
+    assert_eq!(s.name([4, -60, 0]), "exposed_cut_copper_stairs");
+}
+
+#[test]
+fn budding_amethyst_grows_a_cluster() {
+    fastrand::seed(11);
+    let mut s = sim("amethyst");
+    s.command_setblock([0, -58, 0], "budding_amethyst");
+    s.tick_at([0, -58, 0], 2000);
+    let up = [0, -57, 0];
+    assert_eq!(s.name(up), "amethyst_cluster");
+    assert_eq!(s.prop(up, "facing"), "up");
+}
+
+#[test]
+fn random_ticks_reach_every_section_with_ticking_blocks() {
+    let mut s = sim("randomtick");
+    for x in 0..16 {
+        for z in 0..16 {
+            s.command_setblock([x, -61, z], "farmland[moisture=7]");
+            s.command_setblock([x, -60, z], "wheat");
+        }
+    }
+    s.rules.set("random_tick_speed", 200);
+    let t = std::time::Instant::now();
+    s.run(200);
+    let grown = (0..16).flat_map(|x| (0..16).map(move |z| (x, z))).filter(|&(x, z)| s.prop([x, -60, z], "age") != "0").count();
+    eprintln!("{grown} of 256 grew in {:?}", t.elapsed());
+    assert!(grown > 160, "{grown} of 256 grew");
+    let _ = st("wheat", &[]);
+}
+
+#[test]
+fn bone_meal_grows_crops_grass_and_berries() {
+    fastrand::seed(12);
+    let mut s = sim("bonemeal");
+    s.command_setblock([0, -61, 0], "farmland[moisture=7]");
+    s.command_setblock([0, -60, 0], "wheat");
+    assert!(s.grow_crop([0, -60, 0]));
+    let age: i32 = s.prop([0, -60, 0], "age").parse().unwrap();
+    assert!((2..=5).contains(&age), "age {age}");
+    for _ in 0..4 {
+        s.grow_crop([0, -60, 0]);
+    }
+    assert_eq!(s.prop([0, -60, 0], "age"), "7");
+    assert!(!s.grow_crop([0, -60, 0]), "a grown crop takes no bone meal");
+    // Short grass doubles.
+    s.command_setblock([2, -60, 0], "short_grass");
+    assert!(s.grow_crop([2, -60, 0]));
+    assert_eq!(s.name([2, -60, 0]), "tall_grass");
+    assert_eq!(s.prop([2, -59, 0], "half"), "upper");
+    // A berry bush grows a stage; a ripe one is picked by hand.
+    s.command_setblock([4, -60, 0], "sweet_berry_bush[age=1]");
+    assert!(s.grow_crop([4, -60, 0]));
+    assert_eq!(s.prop([4, -60, 0], "age"), "2");
+    let bush = s.bs([4, -60, 0]);
+    assert!(s.plant_use([4, -60, 0], bush, &item::ItemStack::default()));
+    assert_eq!(s.prop([4, -60, 0], "age"), "1");
+    // Kelp grows one block; a body passes it to its head.
+    for y in -60..=-57 {
+        for (x, z) in [(7, 0), (5, 0), (6, 1), (6, -1)] {
+            s.command_setblock([x, y, z], "glass");
+        }
+        s.command_setblock([6, y, 0], "water");
+    }
+    s.command_setblock([6, -60, 0], "kelp_plant");
+    s.command_setblock([6, -59, 0], "kelp[age=3]");
+    assert!(s.grow_crop([6, -60, 0]));
+    assert_eq!(s.name([6, -59, 0]), "kelp_plant");
+    assert_eq!(s.name([6, -58, 0]), "kelp");
+    assert_eq!(s.prop([6, -58, 0], "age"), "4");
+    // Stone takes none.
+    assert!(!s.grow_crop([0, -61, 3]));
+}
+
+#[test]
+fn dispensers_use_bone_meal() {
+    use super::redstone_tests::stack;
+    fastrand::seed(13);
+    let mut s = sim("dispbonemeal");
+    s.command_setblock([1, -61, 0], "farmland[moisture=7]");
+    s.command_setblock([1, -60, 0], "carrots");
+    s.put_container([0, -60, 0], st("dispenser", &[("facing", "east")]), "dispenser", 9, &[stack("bone_meal", 3)]);
+    s.pulse([0, -60, 1]);
+    assert_ne!(s.prop([1, -60, 0], "age"), "0");
+    assert_eq!(s.count_of([0, -60, 0], "bone_meal"), 2);
+    // Nothing to grow: the bone meal stays (and the dispenser clicks as it fails).
+    s.command_setblock([1, -60, 0], "stone");
+    s.pulse([0, -60, 1]);
+    assert_eq!(s.count_of([0, -60, 0], "bone_meal"), 2);
+}
