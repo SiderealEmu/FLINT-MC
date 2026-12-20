@@ -62,8 +62,8 @@ natural spawning, riding and jockeys.
 - [ ] Item frames and glow item frames (including maps on walls), paintings, armour stands
 - [ ] Leads and leash knots
 - [ ] Display entities (text, block, item), interaction entities and mannequins
-- [ ] Fishing: rods, the bobber, bites and fishing loot (in progress)
-- [ ] Llama spit, shulker bullets, eyes of ender
+- [x] Fishing: rods, the bobber, bites and fishing loot
+- [ ] Llama spit, shulker bullets, eyes of ender (in progress)
 
 ## Blocks and items
 

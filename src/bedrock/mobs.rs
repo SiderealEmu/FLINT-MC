@@ -17,6 +17,8 @@ mod key {
     pub const VARIANT: u32 = 2;
     pub const COLOR: u32 = 3;
     pub const NAME: u32 = 4;
+    /// A fishing bobber's owner (the client draws the line to them).
+    pub const OWNER: u32 = 5;
     pub const AIR: u32 = 7;
     pub const EFFECT_COLOR: u32 = 8;
     /// A firework rocket's `Fireworks` (shared with the display block state key).
@@ -239,6 +241,12 @@ fn metadata(d: &Synced, id: i32) -> Meta {
         let f = d.get(m::TAMABLE_ANIMAL_FLAGS).as_byte();
         set(bf::SITTING, f & 1 != 0);
         set(bf::TAMED, f & 4 != 0);
+    }
+    if d.ty == ty::FISHING_BOBBER {
+        let hooked = d.get(m::FISHING_HOOK_HOOKED_ENTITY).as_int();
+        if hooked > 0 {
+            out.put(key::TARGET, META_T_I64, |b| b.zz64(hooked as i64 - 1));
+        }
     }
     if d.ty == ty::ENDER_DRAGON {
         // Geyser: the perched phases (flaming, scanning, attacking) sit.
@@ -488,7 +496,11 @@ pub fn add_actor(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
     } else {
         b.uvar(0);
     }
-    metadata(&s.data, s.id).write(&mut b);
+    let mut meta = metadata(&s.data, s.id);
+    if s.ty == ty::FISHING_BOBBER {
+        meta.put(key::OWNER, META_T_I64, |b| b.zz64(s.spawn_data as i64));
+    }
+    meta.write(&mut b);
     b.uvar(0); // int properties
     b.uvar(0); // float properties
     b.uvar(0); // links: sent on their own (the connection seats passengers it shows)
