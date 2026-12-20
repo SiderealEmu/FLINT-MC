@@ -101,6 +101,7 @@ async fn run(mut cfg: config::Config) {
             allow_flight: cfg.allow_flight,
             chat_spam_threshold_seconds: cfg.chat_spam_threshold_seconds,
             command_spam_threshold_seconds: cfg.command_spam_threshold_seconds,
+            initial_packs: fresh.then(|| (config::pack_list(&cfg.initial_enabled_packs), config::pack_list(&cfg.initial_disabled_packs))),
             ..Default::default()
         },
         plugins: plugin::Settings { enabled: cfg.plugins.enabled, folder: cfg.plugins.folder.clone().into(), max_memory_mb: cfg.plugins.max_memory_mb, timeout_ms: cfg.plugins.timeout_ms },

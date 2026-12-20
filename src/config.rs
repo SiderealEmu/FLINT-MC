@@ -60,6 +60,10 @@ pub struct Config {
     pub accepts_transfers: bool,
     /// Contact shown with the server status (vanilla status-contact-details); empty: none.
     pub status_contact_details: String,
+    /// Comma-separated data pack ids a new world starts with enabled and disabled (vanilla
+    /// initial-enabled-packs, initial-disabled-packs). World folder packs are `file/<name>`.
+    pub initial_enabled_packs: String,
+    pub initial_disabled_packs: String,
     /// Answer GameSpy4 queries on UDP `query_port` (vanilla enable-query, query.port).
     pub enable_query: bool,
     pub query_port: i64,
@@ -201,6 +205,8 @@ impl Default for Config {
             prevent_proxy_connections: false,
             max_tick_time: 60000,
             rate_limit: 0,
+            initial_enabled_packs: "vanilla".into(),
+            initial_disabled_packs: String::new(),
             enable_query: false,
             query_port: 25565,
             status_contact_details: String::new(),
@@ -302,6 +308,10 @@ hide_online_players = false
 accepts_transfers = false
 # Contact shown with the server status (vanilla status-contact-details).
 status_contact_details = ""
+# The data packs a new world starts with, as comma-separated ids ("file/<name>" for a pack
+# in the world's datapacks folder). Packs not listed as disabled are enabled when found.
+initial_enabled_packs = "vanilla"
+initial_disabled_packs = ""
 # Answer status queries (the GameSpy4 protocol server lists and monitoring tools use) on
 # this UDP port, at the Java listener's address.
 enable_query = false
@@ -383,6 +393,11 @@ max_memory_mb = 64
 timeout_ms = 1000
 "#;
 
+/// A comma-separated list of ids (vanilla's trimming splitter); empty entries are dropped.
+pub fn pack_list(s: &str) -> Vec<String> {
+    s.split(',').map(str::trim).filter(|p| !p.is_empty()).map(String::from).collect()
+}
+
 impl Config {
     pub fn gamemode_id(&self) -> u8 {
         match self.gamemode.to_ascii_lowercase().as_str() {
@@ -411,5 +426,28 @@ impl Config {
             }
             Err(e) => Err(format!("{}: {e}", path.display())),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pack_lists_are_split_and_trimmed() {
+        assert_eq!(pack_list("vanilla, file/extra ,,file/b.zip"), ["vanilla", "file/extra", "file/b.zip"]);
+        assert!(pack_list("").is_empty());
+    }
+
+    /// The commented settings file written on first run must parse to the defaults.
+    #[test]
+    fn default_file_matches_the_defaults() {
+        let parsed: Config = toml::from_str(DEFAULT_FILE).expect("DEFAULT_FILE parses");
+        let d = Config::default();
+        assert_eq!(parsed.initial_enabled_packs, d.initial_enabled_packs);
+        assert_eq!(parsed.max_tick_time, d.max_tick_time);
+        assert_eq!(parsed.query_port, d.query_port);
+        assert_eq!(parsed.rate_limit, d.rate_limit);
+        assert_eq!(parsed.spawn_protection, d.spawn_protection);
     }
 }
