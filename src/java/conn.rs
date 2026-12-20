@@ -374,6 +374,7 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
         properties,
         gamemode: join.gamemode,
         difficulty: cfg.difficulty_id(),
+        hardcore: cfg.hardcore,
         pos: join.spawn,
         view,
         max_view: cfg.view_distance,
@@ -444,6 +445,8 @@ struct Play {
     properties: Arc<[super::auth::Property]>,
     gamemode: u8,
     difficulty: u8,
+    /// The world is hardcore (hearts and the death screen show it).
+    hardcore: bool,
     pos: Pos,
     view: u32,
     max_view: u32,
@@ -660,7 +663,7 @@ impl Play {
         self.spawn_info(&mut info);
         self.c.send(cb::LOGIN, |b| {
             b.i32_be(id);
-            b.bool(false); // hardcore
+            b.bool(self.hardcore);
             // Every dimension the server has.
             b.var(Dim::ALL.len() as i32);
             for d in Dim::ALL {

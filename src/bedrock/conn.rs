@@ -784,6 +784,7 @@ impl Conn {
         });
         let flat = self.dim == Dim::Overworld && self.world.is_flat();
         let dim = self.dim.bedrock_id();
+        let hardcore = self.cfg.hardcore;
         self.send(START_GAME, |b| {
             b.zz64(id as i64);
             b.uvar64(id as u64);
@@ -797,7 +798,7 @@ impl Conn {
             b.zz32(dim);
             b.zz32(if flat { 2 } else { 1 }); // generator: flat or infinite
             b.zz32(gm);
-            b.bool(false); // hardcore
+            b.bool(hardcore);
             b.zz32(1); // difficulty easy
             b.block_pos(p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32);
             b.bool(true); // achievements disabled

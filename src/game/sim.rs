@@ -1073,7 +1073,15 @@ impl Sim {
                 }
             }
             ToGame::Glide { id, on } => self.player_glide(id, on),
-            ToGame::Respawn { id } => self.respawn(id),
+            ToGame::Respawn { id } => {
+                let died = self.players.get(&id).is_some_and(|p| p.dead && !p.portal.won_game);
+                self.respawn(id);
+                // Vanilla `handleClientCommand`: in hardcore the dead come back as spectators.
+                if died && self.cmd.admin.settings.hardcore {
+                    self.enter_player(id);
+                    self.set_gamemode(id, 3);
+                }
+            }
             ToGame::Stop { .. } => {} // handled by the game loop
             ToGame::Save { reply } => {
                 self.each_level(|s| s.save_mobs(true));

@@ -66,6 +66,9 @@ pub struct Config {
     pub log_ips: bool,
     /// Survival players may float in the air without being kicked (vanilla allow-flight).
     pub allow_flight: bool,
+    /// A new world is hardcore (vanilla hardcore): difficulty stays hard and dead players
+    /// come back as spectators. Existing worlds keep what their level.dat says.
+    pub hardcore: bool,
     /// Players (not ops) sending chat messages or commands faster than about one every this
     /// many seconds / 10 are kicked (vanilla chat-spam-threshold-seconds and
     /// command-spam-threshold-seconds); 0 turns the check off.
@@ -164,6 +167,7 @@ impl Default for Config {
             max_world_size: 29_999_984,
             log_ips: true,
             allow_flight: false,
+            hardcore: false,
             chat_spam_threshold_seconds: 10,
             command_spam_threshold_seconds: 10,
             rcon: RconConfig::default(),
@@ -248,6 +252,9 @@ max_world_size = 29999984
 log_ips = true
 # Let survival players float in the air; otherwise those who do for 4 seconds are kicked.
 allow_flight = false
+# Make a new world hardcore: the difficulty stays on hard and players who die come back as
+# spectators. An existing world keeps the setting it was made with.
+hardcore = false
 # Players (not operators) who send 10 chat messages or commands faster than these many
 # seconds are kicked for spamming. 0 turns the check off.
 chat_spam_threshold_seconds = 10

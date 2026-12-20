@@ -59,8 +59,10 @@ fn main() {
     rt.shutdown_background();
 }
 
-async fn run(cfg: config::Config) {
+async fn run(mut cfg: config::Config) {
     let started = std::time::Instant::now();
+    // A world made now takes server.properties' hardcore; an existing one keeps its own.
+    let fresh = !std::path::Path::new(&cfg.world).join("level.dat").exists();
     let gen_opts = world::GenOptions { level_type: cfg.level_type.clone(), seed: cfg.seed.clone(), threads: cfg.generation_threads };
     let world = match world::World::open_with(std::path::Path::new(&cfg.world), cfg.compression_level, cfg.java.compression_threshold, &gen_opts) {
         Ok(w) => w,
@@ -69,6 +71,10 @@ async fn run(cfg: config::Config) {
             return;
         }
     };
+    cfg.hardcore = world::level_hardcore(std::path::Path::new(&cfg.world), fresh.then_some(cfg.hardcore));
+    if cfg.hardcore {
+        cfg.difficulty = "hard".into();
+    }
     let settings = game::Settings {
         max_players: cfg.max_players,
         view_distance: cfg.view_distance as i32,
@@ -88,6 +94,7 @@ async fn run(cfg: config::Config) {
             spawn_protection: cfg.spawn_protection,
             player_idle_timeout: cfg.player_idle_timeout,
             max_world_size: cfg.max_world_size,
+            hardcore: cfg.hardcore,
             log_ips: cfg.log_ips,
             allow_flight: cfg.allow_flight,
             chat_spam_threshold_seconds: cfg.chat_spam_threshold_seconds,
