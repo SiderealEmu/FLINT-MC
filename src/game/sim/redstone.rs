@@ -668,6 +668,7 @@ impl Sim {
                 }
             }
             Kind::Piston => self.piston_on_place(state, p, old),
+            Kind::LightningRod => self.lightning_rod_on_place(state, p, old),
             _ => {}
         }
     }
@@ -712,6 +713,7 @@ impl Sim {
                 }
             }
             Kind::PistonHead => self.head_after_removal(state, p),
+            Kind::LightningRod => self.lightning_rod_after_removal(state, p),
             _ => {}
         }
     }
@@ -773,6 +775,7 @@ impl Sim {
             }
             Kind::TripwireHook => self.hook_calculate(p, state, false, true, -1, None),
             Kind::Tripwire => self.wire_tick(p),
+            Kind::LightningRod => self.lightning_rod_tick(state, p),
             _ => {}
         }
     }

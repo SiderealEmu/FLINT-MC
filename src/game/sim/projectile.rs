@@ -390,6 +390,7 @@ impl Sim {
                 Some(Class::Throwable) => self.throwable_tick(&mut m),
                 Some(Class::Hurting) => self.hurting_tick(&mut m),
                 None if m.ty == ty::AREA_EFFECT_CLOUD => self.cloud_tick(&mut m),
+                None if m.ty == ty::LIGHTNING_BOLT => self.lightning_tick(&mut m),
                 None => {}
             }
             if !m.removed && m.pos != m.old_pos && !pj::proj(&m).is_some_and(|p| p.in_ground) {
@@ -817,7 +818,14 @@ impl Sim {
         match pj::class(m.ty) {
             Some(Class::Arrow) => match hit {
                 Hit::Entity(t, _) => self.arrow_hit_entity(m, owner, t),
-                Hit::Block(b) => self.arrow_hit_block(m, b),
+                Hit::Block(b) => {
+                    // `hitBlockEnchantmentEffects` with the trident itself as the weapon.
+                    if m.ty == ty::TRIDENT {
+                        let item = pj::proj(m).unwrap().item.clone();
+                        self.channeling_hit_block(&item, owner.filter(|o| o.player).map(|o| o.id), b.block, b.pos);
+                    }
+                    self.arrow_hit_block(m, b)
+                }
             },
             Some(Class::Throwable) => self.throwable_hit(m, owner, hit),
             Some(Class::Hurting) => self.hurting_hit(m, owner, hit),
@@ -1333,6 +1341,9 @@ impl Sim {
         pj::proj_mut(m).unwrap().dealt_damage = true;
         let hurt = self.projectile_hurt(m, owner, t, DamageKind::Trident, dmg, [0.0; 3]);
         if hurt {
+            // `doPostAttackEffectsWithItemSource`: channeling.
+            let item = pj::proj(m).unwrap().item.clone();
+            self.channeling_attack(&item, owner.filter(|o| o.player).map(|o| o.id), t.pos);
             self.arrow_post_hurt(m, t);
         }
         self.projectile_sound(m.pos, "item.trident.hit", 1.0, 1.0);

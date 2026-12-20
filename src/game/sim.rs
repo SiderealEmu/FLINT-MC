@@ -59,6 +59,9 @@ mod mobs;
 mod time;
 mod pistons;
 mod projectile;
+mod lightning;
+#[cfg(test)]
+mod lightning_tests;
 mod shield;
 #[cfg(test)]
 mod shield_tests;

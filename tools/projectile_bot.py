@@ -14,7 +14,8 @@
 # sound) that lights the space in front of the wall it hits, and hitting a fireball sends it
 # back the way the bot looks (set_entity_motion, the no-damage sound) into the wall, where it
 # explodes, and a raised shield stops a dispenser's arrow (the shield block sound, no
-# damage_event) while the next arrow, with the shield lowered, hurts.
+# damage_event) while the next arrow, with the shield lowered, hurts, and a summoned lightning
+# bolt (add_entity) lights the block it strikes and goes away.
 #
 # The server runs in survival, offline mode, on a flat world, with ops.json naming ProjOp:
 #   python3 tools/projectile_bot.py ops > <server folder>/ops.json
@@ -28,7 +29,7 @@ from tnt_bot import parse_explode
 ADD_ENTITY, SET_ENTITY_DATA, TAKE_ITEM_ENTITY, COOLDOWN, DAMAGE_EVENT, UPDATE_MOB_EFFECT = 1, 102, 128, 23, 26, 136
 ADD_ENTITY_MOTION, EXPLODE, SET_ENTITY_MOTION, BLOCK_UPDATE = 2, 37, 104, 8
 ARROW, SNOWBALL, ENDER_PEARL, COW, AREA_EFFECT_CLOUD, WIND_CHARGE = 6, 125, 45, 30, 3, 149
-FIREBALL, SMALL_FIREBALL = 53, 123
+FIREBALL, SMALL_FIREBALL, LIGHTNING_BOLT = 53, 123, 80
 GUST_EMITTER_SMALL = 35
 ITEM_ARROW, ITEM_SNOWBALL, ITEM_PEARL = 1032, 1155, 1289
 
@@ -355,6 +356,15 @@ def main():
     a.run(f'setblock {x + 3} {y + 1} {z + 2} redstone_block', 0.8)
     expect(a.id in a.damaged, f'lowered, the second arrow hurts ({a.damaged})')
     expect('minecraft:item.shield.block' not in a.sounds(), f'without the block sound ({a.sounds()})')
+
+    # ---- a summoned lightning bolt sets the grass alight and is gone after its flashes ----
+    a.spawned.clear(); a.events.clear()
+    a.run(f'summon lightning_bolt {x - 3} {y} {z + 3}', 1.5)
+    bolts = a.of(LIGHTNING_BOLT)
+    expect(len(bolts) == 1, f'add_entity for the bolt ({a.spawned})')
+    fire = [e for e in a.events if e[0] == 'block_update' and e[1] == (x - 3, y, z + 3)]
+    expect(fire and fire[0][2] != 0, f'it lit the block it struck ({fire})')
+    expect(bolts and bolts[0][0] in a.removed(), 'and is gone')
     print('done')
 
 if __name__ == '__main__':

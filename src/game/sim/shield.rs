@@ -170,6 +170,13 @@ fn in_set(set: &[String], kind: DamageKind) -> bool {
     })
 }
 
+/// `ItemStack.canBeHurtBy`: whether the stack's `damage_resistant` component lists the kind
+/// (netherite resists `#is_fire`).
+pub(super) fn resists(stack: &ItemStack, kind: DamageKind) -> bool {
+    let Some(Tag::Compound(c)) = stack.component("damage_resistant") else { return false };
+    c.get("types").is_some_and(|t| in_set(&holder_set(t), kind))
+}
+
 /// `Weapon.disableBlockingForSeconds` of a weapon: axes 5, others 0, unless it says.
 fn disable_seconds(weapon: &ItemStack) -> f32 {
     if let Some(Tag::Compound(w)) = weapon.component("weapon") {

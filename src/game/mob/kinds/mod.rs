@@ -52,6 +52,8 @@ pub enum Kind {
     Projectile(Box<super::projectile::Proj>),
     /// Area effect clouds (`mob::cloud`).
     Cloud(Box<super::cloud::Cloud>),
+    /// Lightning bolts (`mob::lightning`).
+    Lightning(Box<super::lightning::Bolt>),
 }
 
 /// A vanilla entity class's overrides. Every method has vanilla's base behaviour as its
@@ -409,6 +411,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::SHEEP => return &animal::SHEEP,
         id::WOLF => return &wolf::WOLF,
         id::AREA_EFFECT_CLOUD => return &super::cloud::CLOUD,
+        id::LIGHTNING_BOLT => return &super::lightning::LIGHTNING,
         _ => {}
     }
     if super::types::get(ty).is_a(super::types_gen::base::ANIMAL) {

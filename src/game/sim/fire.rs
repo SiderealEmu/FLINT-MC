@@ -195,7 +195,7 @@ impl Sim {
     }
 
     /// `canSurvive` of fire and soul fire.
-    fn fire_survives(&self, state: u16, p: P) -> bool {
+    pub(super) fn fire_survives(&self, state: u16, p: P) -> bool {
         let below = self.bs(rel(p, DOWN));
         if class_of(state) == "SoulFireBlock" {
             return in_tag("soul_fire_base_blocks", below);

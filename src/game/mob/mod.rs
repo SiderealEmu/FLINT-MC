@@ -21,6 +21,7 @@ pub mod nav;
 pub mod path;
 pub mod projectile;
 pub mod cloud;
+pub mod lightning;
 pub mod save;
 pub mod scene;
 pub mod spawn;

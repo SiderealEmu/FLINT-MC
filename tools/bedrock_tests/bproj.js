@@ -14,7 +14,9 @@
 // that lights the wall it hits, and hitting a fireball sends it back the way the player
 // looks (SetActorMotion), into the wall where it explodes, and sneaking with a shield
 // raises it (as Geyser does), so a dispenser's arrow only makes the item.shield.block sound,
-// while standing up lowers it and the next arrow hurts.
+// while standing up lowers it and the next arrow hurts, and a summoned lightning bolt is a
+// minecraft:lightning_bolt actor with its thunder and impact sounds that lights the block it
+// strikes and goes away.
 // The server must read console commands from a file: node bproj.js <port> <console file>
 // appends "op BedProj" to it.
 const bedrock = require('bedrock-protocol')
@@ -300,6 +302,19 @@ async function main() {
   await run(`setblock ${at(3, 1, 2)} redstone_block`, 800)
   const hp2 = healths(m)
   check('standing up lowers it: the next arrow hurts', hp2.length > 0 && !sounds(m).includes('item.shield.block'), short([hp2, sounds(m)]))
+
+  // ---- a summoned lightning bolt: the actor, its thunder and impact, fire where it struck ----
+  m = mark()
+  await run(`summon lightning_bolt ${at(-3, 0, 3)}`, 1500)
+  const strikes = since(m, 'add_entity').filter(p => p.entity_type === 'minecraft:lightning_bolt')
+  check('a summoned bolt is a minecraft:lightning_bolt actor', strikes.length === 1, short(since(m, 'add_entity').map(p => p.entity_type)))
+  check('with the thunder and impact sounds (thunder, explode)', sounds(m).includes('thunder') && sounds(m).includes('explode'), short(sounds(m)))
+  const fireAt = since(m, 'update_block').filter(p => p.position.x === X - 3 && p.position.y === y && p.position.z === Z + 3)
+  check('it lit the block it struck', fireAt.length > 0, short(fireAt))
+  if (strikes.length) {
+    const gone = since(m, 'remove_entity').map(p => String(p.entity_id_self))
+    check('and is gone after its flashes', gone.includes(String(strikes[0].unique_id)) || gone.includes(String(strikes[0].runtime_id)), short(gone))
+  }
 
   await run('gamerule natural_health_regeneration true')
   await run('difficulty easy')
