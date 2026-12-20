@@ -762,6 +762,16 @@ impl<'a> Region<'a> {
         }
     }
 
+    /// `getBlockTicks().hasScheduledTick(pos, block)`.
+    pub fn has_block_tick(&self, p: P, block: u16) -> bool {
+        let ch = self.chunk(p.x, p.z);
+        if p.y < ch.min_y || p.y >= ch.min_y + ch.height {
+            return false;
+        }
+        let i = ch.idx(p.x & 15, p.y, p.z & 15) as u32;
+        ch.extra.block_ticks.iter().any(|&(at, s, _)| at == i && block_of(s) == block)
+    }
+
     /// `addFreshEntity`: the entity goes into the chunk its position is in.
     pub fn add_entity(&mut self, e: crate::nbt::Compound) {
         let pos: Vec<f64> = e.list("Pos").map(|l| l.iter().filter_map(|t| t.as_f64()).collect()).unwrap_or_default();
