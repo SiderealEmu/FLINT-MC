@@ -1,22 +1,31 @@
 name: CI
 
+# Actions minutes are paid on a private repo (macOS bills at 10x, Windows at 2x), so:
+# - pushes to any branch other than main build and test on Linux x86_64 only;
+# - pushes to main and manual runs build the full matrix (Linux x86/ARM, Windows, macOS);
+# - a newer push to the same branch cancels the run still going;
+# - changes that only touch docs skip CI.
 on:
   push:
-  pull_request:
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'LICENSE*'
   workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: linux-x86_64,   os: ubuntu-latest,  bin: flint }
-          - { name: linux-arm64,    os: ubuntu-24.04-arm, bin: flint }
-          - { name: windows-x86_64, os: windows-latest, bin: flint.exe }
-          - { name: macos-arm64,    os: macos-latest,   bin: flint }
+        include: ${{ fromJSON((github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && '[{"name":"linux-x86_64","os":"ubuntu-latest","bin":"flint"},{"name":"linux-arm64","os":"ubuntu-24.04-arm","bin":"flint"},{"name":"windows-x86_64","os":"windows-latest","bin":"flint.exe"},{"name":"macos-arm64","os":"macos-latest","bin":"flint"}]' || '[{"name":"linux-x86_64","os":"ubuntu-latest","bin":"flint"}]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -25,6 +34,8 @@ jobs:
           workspaces: |
             .
             tools/bench
+          # Branch runs reuse main's cache; only main saves, so branches don't evict it.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Test
         run: cargo test --release --locked
       - name: Build
@@ -46,6 +57,7 @@ jobs:
           ../tools/bench/target/release/flint-bench 127.0.0.1:25565 3 20 walk 50 | tee result.json
           grep -q '"joined":3' result.json
       - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
         with:
           name: flint-${{ matrix.name }}
           path: target/release/${{ matrix.bin }}
