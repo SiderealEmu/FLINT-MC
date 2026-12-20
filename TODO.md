@@ -120,6 +120,10 @@ dragon, natural spawning, riding and jockeys.
   stand-ins for those services.
 - [x] NetherNet (WebRTC), the only way Bedrock 1.26.60 and newer join: by address and from
   the LAN games list. Tested with a scripted client; the official game still to be tried.
+- [x] Bedrock split screen: a console's extra players (up to three more) join on the same
+  connection, each as a full player. Tested with a scripted client against Flint and
+  Mojang's server; a real console and Xbox Live sign-in of the extra players still to be
+  tried.
 
 ## Performance
 
