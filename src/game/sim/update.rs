@@ -526,6 +526,12 @@ impl Sim {
         if let Some(s) = self.fire_update_shape(state, p, dir, nstate) {
             return s;
         }
+        if let Some(s) = self.speleothem_update_shape(state, p, dir, nstate) {
+            return s;
+        }
+        if let Some(s) = self.falling_update_shape(state, p) {
+            return s;
+        }
         // Fluids inside the block flow again (waterlogged blocks, liquids).
         let (fk, _, _) = behavior::fluid(state);
         if fk != 0 {
@@ -550,7 +556,10 @@ impl Sim {
     fn on_place(&mut self, state: u16, p: P, old: u16, moved: bool) {
         match kind::of(state) {
             Kind::Air => {}
-            Kind::Other => self.fire_on_place(state, p, old),
+            Kind::Other => {
+                self.fire_on_place(state, p, old);
+                self.falling_on_place(state, p);
+            }
             Kind::Liquid => self.liquid_on_place(state, p, old),
             k => self.redstone_on_place(k, state, p, old, moved),
         }
@@ -569,7 +578,7 @@ impl Sim {
         match kind::of(state) {
             Kind::Air => {}
             Kind::Other => {
-                if !self.fire_tick(state, p) {
+                if !self.fire_tick(state, p) && !self.speleothem_tick(state, p) && !self.cauldron_tick(state, p) && !self.falling_tick(state, p) {
                     self.plant_tick(state, p);
                 }
             }

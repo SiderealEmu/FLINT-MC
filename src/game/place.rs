@@ -528,6 +528,10 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
                 s = set(s, "facing", if d == DOWN || d == UP { "down" } else { DIR_NAMES[d as usize] });
             }
             "AnvilBlock" => s = set(s, "facing", DIR_NAMES[clockwise(h) as usize]),
+            "ConcretePowderBlock" => s = super::sim::falling::concrete_placement(&|q| world.get_block(q[0], q[1], q[2]), [px, py, pz], s),
+            "PointedDripstoneBlock" | "IcicleBlock" | "SulfurSpikeBlock" => {
+                s = super::sim::speleothem::placement(&|q| world.get_block(q[0], q[1], q[2]), [px, py, pz], s, c.pitch >= 0.0, c.sneaking)?;
+            }
             "RailBlock" | "PoweredRailBlock" | "DetectorRailBlock" => s = set(s, "shape", if h == 4 || h == 5 { "east_west" } else { "north_south" }),
             "StandingSignBlock" | "BannerBlock" | "SkullBlock" | "PlayerHeadBlock" | "WitherSkullBlock" | "PiglinHeadBlock" | "CeilingHangingSignBlock" => {
                 s = set(s, "rotation", &rotation16(c.yaw).to_string());

@@ -1195,6 +1195,29 @@ impl Conn {
                     b.bool(false); // not riding a block
                 });
             }
+            EntityKind::FallingBlock(state) => {
+                let block = crate::data::java_to_bedrock()[*state as usize];
+                self.send(ADD_ACTOR, |b| {
+                    b.zz64(e.id as i64);
+                    b.uvar64(e.id as u64);
+                    b.str("minecraft:falling_block");
+                    b.vec3(p[0] as f32, p[1] as f32, p[2] as f32);
+                    b.vec3(v[0] as f32, v[1] as f32, v[2] as f32);
+                    for _ in 0..4 {
+                        b.f32_le(0.0); // pitch, yaw, head yaw, body yaw
+                    }
+                    b.uvar(0); // attributes
+                    b.uvar(2);
+                    meta(b, META_FLAGS, META_T_I64);
+                    b.zz64(1 << FLAG_HAS_GRAVITY);
+                    meta(b, META_VARIANT, META_T_I32);
+                    b.zz32(block as i32);
+                    b.uvar(0); // int properties
+                    b.uvar(0); // float properties
+                    b.uvar(0); // links
+                    b.bool(false); // not riding a block
+                });
+            }
         }
     }
 

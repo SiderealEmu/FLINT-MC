@@ -1,0 +1,16 @@
+# Sand and gravel fall and stack, sand breaks on a torch, concrete powder sets in water,
+# a dragon egg waits five ticks.
+origin 1472 0 0
+area -1 -62 -1 6 -50 2
+set 0 -55 0 stone
+set 0 -54 0 sand
+set 0 -53 0 gravel
+set 0 -52 0 sand
+set 3 -60 0 torch
+set 3 -55 0 sand
+set 5 -61 0 water
+set 5 -54 0 red_concrete_powder
+set 2 -56 1 dragon_egg
+step 3
+set 0 -55 0 air
+step 40

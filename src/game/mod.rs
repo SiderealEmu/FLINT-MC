@@ -101,6 +101,8 @@ pub enum EntityKind {
     Item(ItemStack),
     /// An experience orb worth this many points.
     Xp(u16),
+    /// A falling block showing this block state.
+    FallingBlock(u16),
 }
 
 #[derive(Clone, Debug)]

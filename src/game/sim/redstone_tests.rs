@@ -951,6 +951,7 @@ fn parity_scenario() {
                 record(&mut s, tick, &mut lines);
                 for _ in 0..n {
                     s.tick_level();
+                    s.tick_entities();
                     s.tick_pistons();
                     s.tick_block_entities();
                     tick += 1;

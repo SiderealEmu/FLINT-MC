@@ -21,8 +21,15 @@ use std::time::Duration;
 mod beacon;
 mod bonemeal;
 mod environment;
+pub(in crate::game) mod falling;
+mod precipitation;
+pub(in crate::game) mod speleothem;
+#[cfg(test)]
+mod speleothem_tests;
 #[cfg(test)]
 mod environment_tests;
+#[cfg(test)]
+mod falling_tests;
 mod fire;
 #[cfg(test)]
 mod fire_tests;
@@ -87,6 +94,8 @@ const SAVE_INTERVAL: u64 = 6000;
 enum Body {
     Item { stack: ItemStack, pickup_delay: u16 },
     Xp { value: u16, count: u16 },
+    /// A block falling as an entity (sand, anvils...).
+    Falling(Box<falling::Falling>),
 }
 
 struct Entity {
@@ -105,6 +114,7 @@ impl Entity {
         let kind = match &self.body {
             Body::Item { stack, .. } => EntityKind::Item(stack.clone()),
             Body::Xp { value, .. } => EntityKind::Xp(*value),
+            Body::Falling(f) => EntityKind::FallingBlock(f.state),
         };
         EntitySnapshot { id, uuid: self.uuid, pos: self.pos, vel: self.vel, kind }
     }
@@ -112,6 +122,7 @@ impl Entity {
         match self.body {
             Body::Item { .. } => ITEM_SIZE,
             Body::Xp { .. } => ORB_SIZE,
+            Body::Falling(_) => falling::SIZE,
         }
     }
 }
@@ -2113,6 +2124,12 @@ impl Sim {
         if kind.burns_from_stepping() && p.inv.slots[inventory::FEET].enchantment("frost_walker") > 0 {
             return false;
         }
+        // Falling anvils, blocks and stalactites wear the helmet and do a quarter less.
+        let mut amount = amount;
+        if kind.damages_helmet() && !p.inv.slots[inventory::HEAD].is_empty() {
+            damage_item(p, inventory::HEAD, ((amount / 4.0) as u16).max(1));
+            amount *= 0.75;
+        }
         let mut dealt;
         if p.invulnerable > 10 && kind != DamageKind::Kill {
             if amount <= p.last_hurt {
@@ -2213,6 +2230,10 @@ impl Sim {
             (DamageKind::InWall, _) => format!("{name} suffocated in a wall"),
             (DamageKind::Magic, _) => format!("{name} was killed by magic"),
             (DamageKind::Wither, _) => format!("{name} withered away"),
+            (DamageKind::FallingAnvil, _) => format!("{name} was squashed by a falling anvil"),
+            (DamageKind::FallingBlock, _) => format!("{name} was squashed by a falling block"),
+            (DamageKind::FallingStalactite, _) => format!("{name} was skewered by a falling stalactite"),
+            (DamageKind::Stalagmite, _) => format!("{name} was impaled on a stalagmite"),
             _ => format!("{name} died"),
         }
         .into();
@@ -2308,11 +2329,12 @@ impl Sim {
 
     // ---------- entities ----------
 
-    fn spawn_entity(&mut self, pos: [f64; 3], vel: [f64; 3], body: Body) {
+    fn spawn_entity(&mut self, pos: [f64; 3], vel: [f64; 3], body: Body) -> i32 {
         let id = self.alloc_id();
         let e = Entity { uuid: Uuid::from_u128(fastrand::u128(..)), pos, vel, on_ground: false, age: 0, body, sent_pos: pos, sent_vel: vel };
         self.broadcast(Event::EntitySpawned(e.snapshot(id)));
         self.entities.insert(id, e);
+        id
     }
 
     /// Vanilla `Block.popResource`: an item at a random spot in the block, hopping up.
@@ -2358,6 +2380,7 @@ impl Sim {
         if self.entities.is_empty() {
             return;
         }
+        self.tick_falling();
         let world = self.world.clone();
         let tick = self.tick;
         let mut removed = Vec::new();
@@ -2365,6 +2388,9 @@ impl Sim {
         // Nearest living player for each orb to fly to.
         let targets: Vec<(i32, [f64; 3])> = self.players.values().filter(|p| !p.dead && p.gamemode != 3).map(|p| (p.snap.id, [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z])).collect();
         for (&id, e) in self.entities.iter_mut() {
+            if matches!(e.body, Body::Falling(_)) {
+                continue;
+            }
             e.age += 1;
             if e.age >= DESPAWN_AGE {
                 removed.push(id);
@@ -2380,6 +2406,7 @@ impl Sim {
                         e.vel[1] -= 0.04;
                     }
                 }
+                Body::Falling(_) => {}
                 Body::Xp { .. } => {
                     if in_water {
                         e.vel = [e.vel[0] * 0.99, (e.vel[1] + 5e-4).min(0.06), e.vel[2] * 0.99];
@@ -2492,6 +2519,7 @@ impl Sim {
                 let count = |e: &Entity| match &e.body {
                     Body::Item { stack, .. } => stack.count as u32,
                     Body::Xp { count, .. } => *count as u32,
+                    Body::Falling(_) => 0,
                 };
                 let (keep, gone) = if count(ea) >= count(eb) { (a, b) } else { (b, a) };
                 let g = self.entities.remove(&gone).unwrap();
@@ -2557,6 +2585,7 @@ impl Sim {
                             events.push(Event::EntityChanged(e.snapshot(eid)));
                         }
                     }
+                    Body::Falling(_) => {}
                     Body::Xp { value, count } => {
                         if p.xp_delay > 0 {
                             continue;
