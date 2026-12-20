@@ -78,8 +78,8 @@ impl Play {
 
     /// The command tree this player may use, and their permission level (entity event
     /// 24 + level, which the client uses for F3 shortcuts and the game mode switcher).
-    pub(super) fn send_commands(&mut self, level: u8) {
-        let packet = crate::command::tree::tree().java_packet(level);
+    pub(super) fn send_commands(&mut self, level: u8, tree: Option<&crate::command::tree::Tree>) {
+        let packet = tree.unwrap_or_else(|| crate::command::tree::tree()).java_packet(level);
         self.c.send(cb::COMMANDS, |b| b.bytes(&packet));
         self.entity_event(self.id, 24 + level.min(4));
     }

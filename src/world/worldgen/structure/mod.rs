@@ -4,6 +4,7 @@
 pub mod bb;
 pub mod beard;
 pub mod end_city;
+pub mod fortress;
 pub mod igloo;
 pub mod jigsaw;
 pub mod mineshaft;
@@ -13,6 +14,7 @@ pub mod piece;
 pub mod ruined_portal;
 pub mod scattered;
 pub mod shipwreck;
+pub mod stronghold;
 pub mod template;
 
 pub use bb::BoundingBox;
@@ -623,6 +625,8 @@ fn builder(ty: &str) -> Option<Builder> {
         "nether_fossil" => nether_fossil::generate,
         "end_city" => end_city::generate,
         "jigsaw" => jigsaw::generate,
+        "stronghold" => stronghold::generate,
+        "fortress" => fortress::generate,
         _ => return None,
     })
 }

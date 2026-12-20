@@ -6,7 +6,7 @@
 //! subcommands (for completion) and then one raw-text parameter that accepts anything.
 
 use super::*;
-use crate::command::tree::{Kind, ROOT, tree};
+use crate::command::tree::{Kind, ROOT, Tree, tree};
 use crate::game::command_out::{BossOp, CmdEvent, TitleKind};
 use crate::text::Text;
 
@@ -66,8 +66,7 @@ struct Bar {
 type Overload = Vec<(String, u32, bool)>;
 
 /// The AvailableCommands packet body for a player of this permission level.
-pub(super) fn available_commands(level: u8) -> Vec<u8> {
-    let t = tree();
+pub(super) fn available_commands(t: &Tree, level: u8) -> Vec<u8> {
     let mut values: Vec<String> = Vec::new();
     let mut value_index: HashMap<String, u32> = HashMap::new();
     let mut enums: Vec<(String, Vec<u32>)> = Vec::new();
@@ -104,7 +103,7 @@ pub(super) fn available_commands(level: u8) -> Vec<u8> {
         }
     }
 
-    let mut commands: Vec<(String, u32, Vec<Overload>)> = Vec::new();
+    let mut commands: Vec<(String, String, u32, Vec<Overload>)> = Vec::new();
     for &c in &root.children {
         let n = t.node(c);
         if n.level > level || (n.redirect.is_some() && n.children.is_empty() && root.children.contains(&n.redirect.unwrap())) {
@@ -159,7 +158,7 @@ pub(super) fn available_commands(level: u8) -> Vec<u8> {
             }
             None => u32::MAX,
         };
-        commands.push((n.name.to_string(), alias, overloads));
+        commands.push((n.name.to_string(), n.description.as_deref().unwrap_or("").to_string(), alias, overloads));
     }
 
     let mut b = Vec::new();
@@ -179,9 +178,9 @@ pub(super) fn available_commands(level: u8) -> Vec<u8> {
     }
     b.uvar(0); // chained subcommands
     b.uvar(commands.len() as u32);
-    for (name, alias, overloads) in &commands {
+    for (name, description, alias, overloads) in &commands {
         b.str(name);
-        b.str(""); // description
+        b.str(description);
         b.u16_le(0); // flags
         b.str("any"); // permission: Flint only lists what the player may use
         b.u32_le(*alias);
@@ -220,8 +219,8 @@ impl Conn {
         });
     }
 
-    pub(super) fn commands_event(&mut self, level: u8) {
-        let body = available_commands(level);
+    pub(super) fn commands_event(&mut self, level: u8, t: Option<&Tree>) {
+        let body = available_commands(t.unwrap_or_else(|| tree()), level);
         self.send(AVAILABLE_COMMANDS, |b| b.bytes(&body));
     }
 
@@ -538,8 +537,8 @@ mod tests {
 
     #[test]
     fn lists_commands_by_level() {
-        let p0 = available_commands(0);
-        let p4 = available_commands(4);
+        let p0 = available_commands(tree(), 0);
+        let p4 = available_commands(tree(), 4);
         assert!(p4.len() > p0.len());
         let has = |p: &[u8], s: &str| p.windows(s.len()).any(|w| w == s.as_bytes());
         assert!(has(&p0, "trigger") && !has(&p0, "gamerule"));

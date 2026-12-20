@@ -1087,7 +1087,7 @@ impl Play {
                 });
             }
             Event::Message { text, overlay } => self.system_chat(text, *overlay),
-            Event::Commands { level } => self.send_commands(*level),
+            Event::Commands { level, tree } => self.send_commands(*level, tree.as_deref()),
             Event::Suggestions { transaction, start, len, list } => self.send_suggestions(*transaction, *start, *len, list),
             Event::Kick(reason) => {
                 self.c.send(cb::DISCONNECT, |b| reason.write_java(b));
