@@ -7,9 +7,14 @@
 //	nethernet_bot lanjoin [host:port] [seconds]   discover, then join over LAN signaling
 //	nethernet_bot blocks <dump> <out.bin> write the StartGame block definitions in a dump
 //	nethernet_bot payload <dump> <id> <out.bin>   write the first payload of a packet id
+//	nethernet_bot decode <dump> [id,id...]       print each server packet as gophertunnel reads it
+//	nethernet_bot roundtrip <dump>               report server packets gophertunnel can't read
+//	                                             whole or writes back differently
 //
 // With DUMP=<file>, join and lanjoin record every packet, one per line: milliseconds, sender
-// address, packet id, length and the payload in hex.
+// address, packet id, length and the payload in hex. With DIG=<ticks>, the bot breaks the
+// block under its feet over that many ticks, as a client with server-authoritative breaking
+// (DIG_AT=x,y,z sets its eye position first).
 package main
 
 import (
@@ -21,6 +26,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -40,7 +46,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Println("usage: nethernet_bot ping|join|lan|lanjoin ...")
+		fmt.Println("usage: nethernet_bot ping|join|lan|lanjoin|blocks|payload|decode|roundtrip ...")
 		os.Exit(2)
 	}
 	if os.Getenv("NN_DEBUG") != "" {
@@ -60,6 +66,10 @@ func main() {
 		err = blocks(arg(2, ""), arg(3, ""))
 	case "payload":
 		err = payload(arg(2, ""), arg(3, ""), arg(4, ""))
+	case "decode":
+		err = decode(arg(2, ""), arg(3, ""))
+	case "roundtrip":
+		err = roundtrip(arg(2, ""))
 	default:
 		err = fmt.Errorf("unknown command %q", os.Args[1])
 	}
@@ -209,6 +219,9 @@ func play(conn *minecraft.Conn, start time.Time, stay time.Duration) error {
 	}
 	fmt.Printf("spawned in %v\n", time.Since(start).Round(time.Millisecond))
 	_ = conn.WritePacket(&packet.Text{TextType: packet.TextTypeChat, SourceName: gd.WorldName, Message: "hello over NetherNet", XUID: ""})
+	if n, err := strconv.Atoi(os.Getenv("DIG")); err == nil {
+		go digBelow(conn, n)
+	}
 	counts := map[string]int{}
 	deadline := time.Now().Add(stay)
 	_ = conn.SetReadDeadline(deadline)
@@ -285,4 +298,59 @@ func udpAddr(s string) *net.UDPAddr {
 		panic(err)
 	}
 	return a
+}
+
+// digBelow breaks the block under the bot's feet the way the game does with server-authoritative
+// block breaking: StartBreak, a CrackBreak every tick, then PredictDestroyBlock after `ticks`,
+// with a PlayerAuthInput every tick (the server expects one per tick) for a second more.
+func digBelow(conn *minecraft.Conn, ticks int) {
+	time.Sleep(time.Second) // let the chunks arrive
+	pos := conn.GameData().PlayerPosition
+	// BDS's StartGame position is a placeholder until it has found the spawn; DIG_AT=x,y,z
+	// gives the eye position the server moved the player to.
+	if at := strings.Split(os.Getenv("DIG_AT"), ","); len(at) == 3 {
+		for i, v := range at {
+			f, _ := strconv.ParseFloat(v, 32)
+			pos[i] = float32(f)
+		}
+	}
+	feet := pos.Y() - 1.62
+	below := protocol.BlockPos{int32(math.Floor(float64(pos.X()))), int32(math.Floor(float64(feet))) - 1, int32(math.Floor(float64(pos.Z())))}
+	fmt.Printf("digging %v for %d ticks\n", below, ticks)
+	t := time.NewTicker(50 * time.Millisecond)
+	defer t.Stop()
+	first := uint64(conn.GameData().Time) // the server's tick at StartGame
+	if v, err := strconv.ParseUint(os.Getenv("DIG_TICK"), 10, 64); err == nil {
+		first = v
+	}
+	for tick := 0; tick <= ticks+20; tick++ {
+		<-t.C
+		pk := &packet.PlayerAuthInput{
+			Pitch:            90,
+			Position:         pos,
+			InputData:        protocol.NewInputFlags(packet.InputFlagCount),
+			InputMode:        packet.InputModeMouse,
+			PlayMode:         packet.PlayModeNormal,
+			InteractionModel: packet.InteractionModelCrosshair,
+			InteractPitch:    90,
+			Tick:             first + uint64(tick),
+		}
+		pk.InputData.Set(packet.InputFlagVerticalCollision)
+		var acts []protocol.PlayerBlockAction
+		switch {
+		case tick == 0:
+			acts = append(acts, protocol.PlayerBlockAction{Action: protocol.PlayerActionStartBreak, BlockPos: below, Face: 1})
+		case tick < ticks:
+			acts = append(acts, protocol.PlayerBlockAction{Action: protocol.PlayerActionCrackBreak, BlockPos: below, Face: 1})
+		case tick == ticks:
+			acts = append(acts, protocol.PlayerBlockAction{Action: protocol.PlayerActionPredictDestroyBlock, BlockPos: below, Face: 1})
+		}
+		if len(acts) > 0 {
+			pk.InputData.Set(packet.InputFlagPerformBlockActions)
+			pk.BlockActions = protocol.Option(acts)
+		}
+		if conn.WritePacket(pk) != nil {
+			return
+		}
+	}
 }
