@@ -1075,6 +1075,49 @@ impl Conn {
         if self.stage != Stage::Playing {
             return;
         }
+        self.own_data();
+    }
+
+    /// What the client needs before it moves its own player, as BDS sends it after StartGame:
+    /// abilities, adventure settings, the player's actor data and its movement attributes.
+    /// Without the gravity and collision flags the player floats: it cannot jump or fall, and
+    /// it mines five times slower, as anyone off the ground does.
+    pub(super) fn own_setup(&mut self) {
+        self.send_abilities();
+        self.send(UPDATE_ADVENTURE_SETTINGS, |b| {
+            b.bool(false); // no PvM
+            b.bool(false); // no MvP
+            b.bool(false); // immutable world
+            b.bool(true); // show name tags
+            b.bool(true); // auto jump
+        });
+        self.own_data();
+        let speed = self.speed;
+        self.attributes(&[
+            ("minecraft:movement", speed, f32::MAX, 0.1),
+            ("minecraft:underwater_movement", 0.02, f32::MAX, 0.02),
+            ("minecraft:lava_movement", 0.02, f32::MAX, 0.02),
+        ]);
+    }
+
+    /// The player's own abilities, from its game mode: one base layer that sets every ability.
+    pub(super) fn send_abilities(&mut self) {
+        let (id, values) = (self.id, ability_values(self.gamemode));
+        self.send(UPDATE_ABILITIES, |b| {
+            b.i64_le(id as i64);
+            b.u8(1); // player permissions: member
+            b.u8(0); // command permissions: normal
+            b.uvar(1);
+            b.u16_le(1); // base layer
+            b.u32_le(ABILITY_ALL);
+            b.u32_le(values);
+            b.f32_le(0.05); // fly speed
+            b.f32_le(1.0); // vertical fly speed
+            b.f32_le(0.1); // walk speed
+        });
+    }
+
+    pub(super) fn own_data(&mut self) {
         let flags = body_flags(&self.look, false, self.sneaking, self.air);
         let (id, air) = (self.id, self.air.clamp(i16::MIN as i32, MAX_AIR) as i16);
         let freezing = (self.look.frozen as f32 / 140.0).clamp(0.0, 1.0);
@@ -1129,6 +1172,7 @@ impl Conn {
             b.u8(1); // ready to spawn
             b.uvar64(id as u64);
         });
+        self.own_data();
         self.teleport(pos);
         self.center = None;
         self.update_chunks();
@@ -1235,6 +1279,7 @@ impl Conn {
     pub(super) fn game_mode_event(&mut self, gm: u8) {
         self.gamemode = gm;
         self.send(SET_PLAYER_GAME_TYPE, |b| b.zz32(game_type(gm)));
+        self.send_abilities();
     }
 
     // ---------- entities ----------
