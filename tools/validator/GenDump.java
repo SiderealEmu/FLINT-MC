@@ -710,6 +710,10 @@ public class GenDump {
             var wd = java.lang.reflect.Proxy.newProxyInstance(GenDump.class.getClassLoader(), new Class<?>[]{net.minecraft.world.level.storage.WorldData.class},
                 (p, m, a) -> m.getName().equals("enabledFeatures") ? (noEntities ? net.minecraft.world.flag.FeatureFlagSet.of() : net.minecraft.world.flag.FeatureFlags.REGISTRY.allFlags()) : null);
             f = net.minecraft.server.MinecraftServer.class.getDeclaredField("worldData"); f.setAccessible(true); f.set(server, wd);
+            // ServerLevel.getSeed() reads the server's world gen settings (capped processors)
+            u.putObject(server, u.objectFieldOffset(net.minecraft.server.MinecraftServer.class.getDeclaredField("worldGenSettings")),
+                new net.minecraft.world.level.levelgen.WorldGenSettings(new net.minecraft.world.level.levelgen.WorldOptions(seed, true, false),
+                    null));
             f = net.minecraft.server.level.ServerLevel.class.getDeclaredField("server"); f.setAccessible(true); f.set(sl, server);
             // what entity constructors read from their level (structure mobs, minecarts)
             u.putObject(sl, u.objectFieldOffset(net.minecraft.world.level.Level.class.getDeclaredField("registryAccess")), t.ra);
