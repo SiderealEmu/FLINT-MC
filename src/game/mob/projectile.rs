@@ -42,6 +42,10 @@ pub enum Class {
     Firework,
     /// `FishingHook`: the bobber a fishing rod casts.
     Bobber,
+    /// `LlamaSpit`.
+    Spit,
+    /// `ShulkerBullet`: homes in on its target along the block grid.
+    Bullet,
 }
 
 /// The class a type flies as, for the types Flint flies.
@@ -53,6 +57,8 @@ pub fn class(ty: u16) -> Option<Class> {
         id::WIND_CHARGE | id::BREEZE_WIND_CHARGE | id::FIREBALL | id::SMALL_FIREBALL | id::WITHER_SKULL | id::DRAGON_FIREBALL => Some(Class::Hurting),
         id::FIREWORK_ROCKET => Some(Class::Firework),
         id::FISHING_BOBBER => Some(Class::Bobber),
+        id::LLAMA_SPIT => Some(Class::Spit),
+        id::SHULKER_BULLET => Some(Class::Bullet),
         _ => None,
     }
 }
@@ -111,6 +117,27 @@ pub struct Proj {
     pub attached: Option<i32>,
     // ----- FishingHook -----
     pub hook: Hook,
+    // ----- ShulkerBullet -----
+    pub bullet: Bullet,
+}
+
+/// A shulker bullet's own state (the fields of `ShulkerBullet`).
+#[derive(Clone, Debug, Default)]
+pub struct Bullet {
+    /// What it homes in on (`finalTarget`), and its id when known (0 when not, as after
+    /// loading).
+    pub target: Option<Uuid>,
+    pub target_id: i32,
+    /// The grid direction it is heading (`currentMoveDirection`, as a 3D data value:
+    /// down, up, north, south, west, east), if any.
+    pub dir: Option<u8>,
+    /// Ticks until it picks a new direction (`flightSteps`).
+    pub steps: i32,
+    /// The motion it steers towards (`targetDeltaX/Y/Z`).
+    pub delta: [f64; 3],
+    /// Set by `shulker_bullet`: the first direction is picked on its first tick (it needs
+    /// the world), keeping off this axis (0 x, 1 y, 2 z).
+    pub first_pick: Option<u8>,
 }
 
 /// What a fishing bobber is doing (`FishingHook.FishHookState`).
@@ -330,7 +357,7 @@ pub fn set_item(m: &mut Mob, item: ItemStack) {
                 p.item = item;
             }
         }
-        Some(Class::Hurting) | Some(Class::Bobber) | None => {}
+        Some(Class::Hurting) | Some(Class::Bobber) | Some(Class::Spit) | Some(Class::Bullet) | None => {}
     }
 }
 
@@ -444,6 +471,51 @@ pub fn set_biting(m: &mut Mob, biting: bool) {
 /// The hook a bobber is: its state, when it is one.
 pub fn hook(m: &Mob) -> Option<&Hook> {
     (m.ty == id::FISHING_BOBBER).then(|| proj(m).map(|p| &p.hook)).flatten()
+}
+
+/// A llama's spit (`new LlamaSpit(level, llama)`): in front of its mouth, half its width
+/// plus half a block ahead the way its body faces, just under its eyes, owned by it. Aim it
+/// with `spit_at`, then spawn it (`Action::Spawn`).
+pub fn llama_spit(s: &Shooter, body_yaw: f32, width: f32) -> Mob {
+    let r = (body_yaw * (std::f32::consts::PI / 180.0)) as f32;
+    let reach = (width + 1.0) as f64 * 0.5;
+    let pos = [s.pos[0] - reach * r.sin() as f64, s.pos[1] + s.eye_height - 0.1_f32 as f64, s.pos[2] + reach * r.cos() as f64];
+    let mut m = new(id::LLAMA_SPIT, pos);
+    set_owner(&mut m, Some((s.id, s.uuid, s.player)));
+    m
+}
+
+/// `Llama.spit`'s aim: towards a third of the way up the target, lobbed a fifth of the
+/// horizontal distance, at 1.5 blocks a tick. `from` is the llama's position (the aim is
+/// measured from it sideways and from the spit upwards); `uncertainty` is the llama's
+/// `rangedAttackUncertainty`.
+pub fn spit_at(m: &mut Mob, from: [f64; 3], target: [f64; 3], target_height: f64, uncertainty: f32) {
+    let xd = target[0] - from[0];
+    let yd = target[1] + target_height * 0.3333333333333333 - m.pos[1];
+    let zd = target[2] - from[2];
+    let yo = (xd * xd + zd * zd).sqrt() * 0.2_f32 as f64;
+    shoot(m, [xd, yd + yo, zd], 1.5, uncertainty);
+}
+
+/// A shulker bullet (`new ShulkerBullet(level, shulker, target, attachFace.getAxis())`):
+/// from the middle of the owner's box, homing in on `target` (id and UUID) along the block
+/// grid. `avoid_axis` (0 x, 1 y, 2 z: the axis of the face the shulker sits on) is kept
+/// off for its first step. Spawn it with `Action::Spawn`; the shulker plays its own shoot
+/// sound.
+pub fn shulker_bullet(owner: &Mob, target: (i32, Uuid), avoid_axis: u8) -> Mob {
+    let bb = owner.bb();
+    let pos = [(bb.min[0] + bb.max[0]) * 0.5, (bb.min[1] + bb.max[1]) * 0.5, (bb.min[2] + bb.max[2]) * 0.5];
+    let mut m = new(id::SHULKER_BULLET, pos);
+    set_owner(&mut m, Some((owner.id, owner.uuid, false)));
+    if let Some(p) = proj_mut(&mut m) {
+        p.bullet = Bullet { target: Some(target.1), target_id: target.0, dir: Some(1), first_pick: Some(avoid_axis.min(2)), ..Default::default() };
+    }
+    m
+}
+
+/// A shulker bullet's homing state.
+pub fn bullet(m: &Mob) -> Option<&Bullet> {
+    proj(m).filter(|_| m.ty == id::SHULKER_BULLET).map(|p| &p.bullet)
 }
 
 /// `PotionContents.getColor` for a tipped arrow (None for an arrow without potion contents).
@@ -749,6 +821,10 @@ impl Behavior for ProjectileBehavior {
         if m.ty == id::FIREWORK_ROCKET {
             m.data.set(meta::FIREWORK_ROCKET_ENTITY_ID_FIREWORKS_ITEM, super::data::Value::Item(default_item(m.ty)));
         }
+        // Shulker bullets fly through blocks (they still hit them).
+        if m.ty == id::SHULKER_BULLET {
+            m.no_physics = true;
+        }
     }
 
     fn hurt_non_living(&self, m: &mut Mob, _cx: &mut Cx, _d: Damage, _amount: f32) -> bool {
@@ -815,7 +891,20 @@ impl Behavior for ProjectileBehavior {
                 c.insert("FireworksItem", Tag::Compound(p.item.to_nbt()));
                 c.insert("ShotAtAngle", Tag::Byte(shot_at_angle(m) as i8));
             }
-            Some(Class::Bobber) | None => {}
+            Some(Class::Bullet) => {
+                let b = &p.bullet;
+                if let Some(t) = b.target {
+                    c.insert("Target", super::save::uuid_tag(t));
+                }
+                if let Some(d) = b.dir {
+                    c.insert("Dir", Tag::Byte(d as i8));
+                }
+                c.insert("Steps", Tag::Int(b.steps));
+                c.insert("TXD", Tag::Double(b.delta[0]));
+                c.insert("TYD", Tag::Double(b.delta[1]));
+                c.insert("TZD", Tag::Double(b.delta[2]));
+            }
+            Some(Class::Bobber) | Some(Class::Spit) | None => {}
         }
     }
 
@@ -878,7 +967,18 @@ impl Behavior for ProjectileBehavior {
                 p.life = c.int("Life").unwrap_or(0) as i32;
                 p.lifetime = c.int("LifeTime").unwrap_or(0) as i32;
             }
-            Some(Class::Bobber) | None => {}
+            Some(Class::Bullet) => {
+                let p = proj_mut(m).unwrap();
+                p.bullet = Bullet {
+                    target: c.get("Target").and_then(super::save::uuid_of),
+                    target_id: 0,
+                    dir: c.int("Dir").filter(|d| (0..6).contains(d)).map(|d| d as u8),
+                    steps: c.int("Steps").unwrap_or(0) as i32,
+                    delta: [c.float("TXD").unwrap_or(0.0), c.float("TYD").unwrap_or(0.0), c.float("TZD").unwrap_or(0.0)],
+                    first_pick: None,
+                };
+            }
+            Some(Class::Bobber) | Some(Class::Spit) | None => {}
         }
         if let Some(p) = proj_mut(m) {
             p.owner = owner;

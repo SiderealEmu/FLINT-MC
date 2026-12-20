@@ -41,6 +41,7 @@ ARROW, SNOWBALL, ENDER_PEARL, COW, AREA_EFFECT_CLOUD, WIND_CHARGE = 6, 125, 45, 
 FIREBALL, SMALL_FIREBALL, LIGHTNING_BOLT, FIREWORK_ROCKET = 53, 123, 80, 54
 ENTITY_EVENT, PLAYER_COMMAND = 35, 42
 FISHING_BOBBER, ITEM, EXPERIENCE_ORB = 162, 74, 50
+LLAMA_SPIT, SHULKER_BULLET = 82, 118
 GUST_EMITTER_SMALL = 35
 ITEM_ARROW, ITEM_SNOWBALL, ITEM_PEARL = 1032, 1155, 1289
 
@@ -489,6 +490,22 @@ def main():
         expect(a.data.get(bid, {}).get(8) == cid + 1, f'it caught on the cow (hooked entity data, {a.data.get(bid)}, cow {cid})')
         a.use_item(180, 10); a.pump(0.4)
         expect((bid, 31) in a.entity_events, f'entity event 31 pulls the cow in ({a.entity_events})')
+
+    # ---- llama spit flies and is gone where it lands; a shulker bullet breaks when hit ----
+    a.spawned.clear(); a.events.clear()
+    a.run(f'summon llama_spit {x + 3.5} {y + 3} {z + 0.5} {{Motion:[0.5d,0.0d,0.0d]}}', 1.5)
+    spit = a.of(LLAMA_SPIT)
+    expect(len(spit) == 1, f'add_entity for llama spit ({a.spawned})')
+    if spit:
+        expect(spit[0][0] in a.removed(), 'the spit is gone once it lands')
+    a.spawned.clear(); a.events.clear()
+    a.run(f'summon shulker_bullet {x + 0.5} {y + 1} {z + 2.5} {{NoGravity:1b}}', 0.4)
+    bullets = a.of(SHULKER_BULLET)
+    expect(len(bullets) == 1, f'add_entity for a shulker bullet ({a.spawned})')
+    if bullets:
+        a.send(1, vi(bullets[0][0])); a.pump(0.4)
+        expect(bullets[0][0] in a.removed(), 'hitting a shulker bullet breaks it')
+        expect('minecraft:entity.shulker_bullet.hurt' in a.sound_names(), f'with its hurt sound ({a.sound_names()})')
     print('done')
 
 if __name__ == '__main__':

@@ -419,6 +419,30 @@ async function main() {
     await sleep(300)
   }
 
+  // ---- llama spit flies and is gone where it lands; a shulker bullet breaks when hit ----
+  m = mark()
+  await run(`summon llama_spit ${X + 3.5} ${y + 3} ${Z + 0.5} {Motion:[0.5d,0.0d,0.0d]}`, 1500)
+  const spits = since(m, 'add_entity').filter(p => p.entity_type === 'minecraft:llama_spit')
+  check('llama spit flies as a minecraft:llama_spit actor', spits.length === 1, short(since(m, 'add_entity').map(p => p.entity_type)))
+  if (spits.length) {
+    const gone = since(m, 'remove_entity').map(p => String(p.entity_id_self))
+    check('the spit is gone once it lands', gone.includes(String(spits[0].runtime_id)) || gone.includes(String(spits[0].unique_id)), short(gone))
+  }
+  m = mark()
+  await run(`summon shulker_bullet ${X + 0.5} ${y + 1} ${Z + 2.5} {NoGravity:1b}`, 500)
+  const bullets = since(m, 'add_entity').filter(p => p.entity_type === 'minecraft:shulker_bullet')
+  check('a minecraft:shulker_bullet actor', bullets.length === 1, short(since(m, 'add_entity').map(p => p.entity_type)))
+  if (bullets.length) {
+    const rid = BigInt(bullets[0].runtime_id)
+    c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use_on_entity', actions: [],
+      transaction_data: { entity_runtime_id: rid, action_type: 'attack', hotbar_slot: 0, hand: 'main_hand',
+        held_item: { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: undefined }, player_pos: eye, click_pos: { x: 0, y: 0, z: 0 } } } })
+    await sleep(500)
+    const gone = since(m, 'remove_entity').map(p => String(p.entity_id_self))
+    check('hitting a shulker bullet breaks it', gone.includes(String(rid)) || gone.includes(String(bullets[0].unique_id)), short(gone))
+    check('with the bullet hit sound', sounds(m).includes('bullet.hit'), short(sounds(m)))
+  }
+
   await run('gamerule natural_health_regeneration true')
   await run('difficulty easy')
   clearInterval(timer)

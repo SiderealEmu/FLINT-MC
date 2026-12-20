@@ -64,6 +64,8 @@ mod elytra;
 mod firework_tests;
 #[cfg(test)]
 mod fishing_tests;
+#[cfg(test)]
+mod mob_shot_tests;
 mod lightning;
 #[cfg(test)]
 mod lightning_tests;
