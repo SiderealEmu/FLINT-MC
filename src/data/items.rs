@@ -290,41 +290,15 @@ pub fn block_extra(block: u16) -> &'static BlockExtra {
 
 // ---------- data pack ----------
 
-static DATAPACK: &[u8] = include_bytes!("../../assets/datapack.bin");
-
-fn datapack_index() -> &'static HashMap<&'static str, (u32, u32, u32)> {
-    static I: OnceLock<HashMap<&'static str, (u32, u32, u32)>> = OnceLock::new();
-    I.get_or_init(|| {
-        let u32_at = |i: usize| u32::from_le_bytes(DATAPACK[i..i + 4].try_into().unwrap());
-        let n = u32_at(4) as usize;
-        let mut m = HashMap::with_capacity(n);
-        let mut i = 8;
-        for _ in 0..n {
-            let len = u16::from_le_bytes([DATAPACK[i], DATAPACK[i + 1]]) as usize;
-            let name = std::str::from_utf8(&DATAPACK[i + 2..i + 2 + len]).unwrap();
-            i += 2 + len;
-            m.insert(name, (u32_at(i), u32_at(i + 4), u32_at(i + 8)));
-            i += 12;
-        }
-        m
-    })
-}
-
 /// A vanilla data-pack file by path without extension, e.g. "loot_table/blocks/stone".
+/// The data pack comes from Mojang's server jar on first start (see `crate::vanilla`).
 pub fn datapack_json(path: &str) -> Option<serde_json::Value> {
-    let &(off, len, raw) = datapack_index().get(path)?;
-    let body = 4 + u32::from_le_bytes(DATAPACK[..4].try_into().unwrap()) as usize;
-    let start = body + off as usize;
-    let mut out = Vec::with_capacity(raw as usize);
-    if !crate::net::deflate::inflate(false, &DATAPACK[start..start + len as usize], &mut out, raw as usize + 1) {
-        return None;
-    }
-    serde_json::from_slice(&out).ok()
+    serde_json::from_slice(&crate::vanilla::datapack().get(path)?).ok()
 }
 
 /// Paths of data-pack files under a folder, e.g. "recipe/".
 pub fn datapack_list(prefix: &str) -> impl Iterator<Item = &'static str> + '_ {
-    datapack_index().keys().copied().filter(move |k| k.starts_with(prefix))
+    crate::vanilla::datapack().names().filter(move |k| k.starts_with(prefix))
 }
 
 #[cfg(test)]

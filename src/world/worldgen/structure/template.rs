@@ -1,0 +1,987 @@
+//! Structure templates: vanilla's `StructureTemplate` (loading, transforms, `placeInWorld`),
+//! `StructurePlaceSettings`, the structure processors and `TemplateStructurePiece`.
+//! Templates are vanilla's own structure/*.nbt files, read from Mojang's server jar at first
+//! start (`crate::vanilla::structures`).
+
+use super::bb::BoundingBox;
+use super::piece::{Mirror, PieceBase, Rotation, mirror_state, parse_state, rotate_state};
+use crate::data::blocks::registry;
+use crate::nbt::{Compound, Tag};
+use crate::world::worldgen::feature::level::*;
+use crate::world::worldgen::feature::predicate::{BlockSet, RuleTest};
+use crate::world::worldgen::feature::shape::{Voxels, update_shape, update_shape_at_edge};
+use crate::world::worldgen::providers::IntP;
+use crate::world::worldgen::rand::{Random, pos_seed};
+use serde_json::Value;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, OnceLock, RwLock};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlockInfo {
+    pub pos: P,
+    pub state: u16,
+    pub nbt: Option<Arc<Compound>>,
+}
+
+pub struct EntityInfo {
+    pub pos: [f64; 3],
+    pub block_pos: P,
+    pub nbt: Compound,
+}
+
+/// `StructureTemplate`: palettes hold the blocks in vanilla's order (full blocks, then other
+/// blocks, then blocks with block entities, each sorted by y, x, z).
+#[derive(Default)]
+pub struct Template {
+    pub size: P,
+    pub palettes: Vec<Vec<BlockInfo>>,
+    pub entities: Vec<EntityInfo>,
+}
+
+fn strip(s: &str) -> &str {
+    s.strip_prefix("minecraft:").unwrap_or(s)
+}
+
+/// Names of every vanilla template (without namespace).
+pub fn names() -> impl Iterator<Item = &'static str> {
+    crate::vanilla::structures().names()
+}
+
+/// `StructureTemplateManager.getOrEmpty`.
+pub fn get(name: &str) -> Arc<Template> {
+    static CACHE: OnceLock<RwLock<HashMap<String, Arc<Template>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    let key = strip(name);
+    if let Some(t) = cache.read().unwrap().get(key) {
+        return t.clone();
+    }
+    let t = Arc::new(load(key).unwrap_or_default());
+    cache.write().unwrap().entry(key.to_string()).or_insert(t).clone()
+}
+
+fn ints(t: Option<&[Tag]>) -> P {
+    let v: Vec<i32> = t.unwrap_or(&[]).iter().map(|x| x.as_i64().unwrap_or(0) as i32).collect();
+    P::new(v.first().copied().unwrap_or(0), v.get(1).copied().unwrap_or(0), v.get(2).copied().unwrap_or(0))
+}
+
+/// `NbtUtils.readBlockState` (26.x "id" + "properties"; unknown blocks read as air).
+pub fn read_state(c: &Compound) -> u16 {
+    let r = registry();
+    let name = strip(c.str("id").or_else(|| c.str("Name")).unwrap_or("air"));
+    let props = c.compound("properties").or_else(|| c.compound("Properties"));
+    r.state(name, |k| props.and_then(|p| p.str(k))).unwrap_or(blocks().s_air)
+}
+
+fn load(name: &str) -> Option<Template> {
+    let out = crate::vanilla::structures().get(name)?;
+    let tag = crate::nbt::read_root(&out).ok()?;
+    Some(Template::from_nbt(&tag))
+}
+
+impl Template {
+    /// `StructureTemplate.load`.
+    pub fn from_nbt(tag: &Compound) -> Template {
+        let size = ints(tag.list("size"));
+        let blocks = tag.list("blocks").unwrap_or(&[]);
+        let mut palettes = Vec::new();
+        if let Some(list) = tag.list("palettes") {
+            for p in list {
+                palettes.push(load_palette(p.as_list().unwrap_or(&[]), blocks));
+            }
+        } else {
+            palettes.push(load_palette(tag.list("palette").unwrap_or(&[]), blocks));
+        }
+        let mut entities = Vec::new();
+        for e in tag.list("entities").unwrap_or(&[]) {
+            let Some(e) = e.as_compound() else { continue };
+            let pos: Vec<f64> = e.list("pos").unwrap_or(&[]).iter().map(|x| x.as_f64().unwrap_or(0.0)).collect();
+            let pos = [pos.first().copied().unwrap_or(0.0), pos.get(1).copied().unwrap_or(0.0), pos.get(2).copied().unwrap_or(0.0)];
+            if let Some(nbt) = e.compound("nbt") {
+                entities.push(EntityInfo { pos, block_pos: ints(e.list("blockPos")), nbt: nbt.clone() });
+            }
+        }
+        Template { size, palettes, entities }
+    }
+
+    /// `getSize(rotation)`.
+    pub fn size_rotated(&self, r: Rotation) -> P {
+        match r {
+            Rotation::Cw90 | Rotation::Ccw90 => P::new(self.size.z, self.size.y, self.size.x),
+            _ => self.size,
+        }
+    }
+
+    /// `getBoundingBox(position, rotation, pivot, mirror)`.
+    pub fn bounding_box(&self, pos: P, r: Rotation, pivot: P, m: Mirror) -> BoundingBox {
+        let a = transform(P::new(0, 0, 0), m, r, pivot);
+        let b = transform(P::new(self.size.x - 1, self.size.y - 1, self.size.z - 1), m, r, pivot);
+        BoundingBox::from_corners(a, b).moved(pos.x, pos.y, pos.z)
+    }
+
+    pub fn bounding_box_for(&self, s: &Settings, pos: P) -> BoundingBox {
+        self.bounding_box(pos, s.rotation, s.pivot, s.mirror)
+    }
+
+    /// `getZeroPositionWithTransform`.
+    pub fn zero_position_with_transform(&self, zero: P, m: Mirror, r: Rotation) -> P {
+        zero_position_with_transform(zero, m, r, self.size.x, self.size.z)
+    }
+
+    /// `StructurePlaceSettings.getRandomPalette`.
+    fn random_palette(&self, s: &Settings, pos: P, r: &mut Random) -> usize {
+        let n = self.palettes.len() as i32;
+        s.with_random(r, pos, |r| r.next_int_bound(n)) as usize
+    }
+
+    /// `filterBlocks(position, settings, block)`: the blocks of one kind in the chosen palette,
+    /// at world positions inside the settings' box, rotated.
+    pub fn filter_blocks(&self, pos: P, s: &Settings, block: u16, r: &mut Random) -> Vec<BlockInfo> {
+        if self.palettes.is_empty() {
+            return Vec::new();
+        }
+        let pal = self.random_palette(s, pos, r);
+        let mut out = Vec::new();
+        for b in &self.palettes[pal] {
+            if block_of(b.state) != block {
+                continue;
+            }
+            let p = transform(b.pos, s.mirror, s.rotation, s.pivot).add(pos);
+            if s.bb.is_none_or(|bb| bb.is_inside(p)) {
+                out.push(BlockInfo { pos: p, state: rotate_state(b.state, s.rotation), nbt: b.nbt.clone() });
+            }
+        }
+        out
+    }
+
+    /// `placeInWorld`.
+    pub fn place_in_world(&self, l: &mut Region, pos: P, reference: P, s: &Settings, r: &mut Random, flags: u32) -> bool {
+        if self.palettes.is_empty() {
+            return false;
+        }
+        let pal = self.random_palette(s, pos, r);
+        let list = &self.palettes[pal];
+        if (list.is_empty() && (s.ignore_entities || self.entities.is_empty())) || self.size.x < 1 || self.size.y < 1 || self.size.z < 1 {
+            return false;
+        }
+        let barrier = default_state("barrier");
+        let mut to_fill: Vec<P> = Vec::new();
+        let mut locked: HashSet<P> = HashSet::new();
+        let mut placed: Vec<P> = Vec::with_capacity(list.len());
+        let (mut min, mut max) = (P::new(i32::MAX, i32::MAX, i32::MAX), P::new(i32::MIN, i32::MIN, i32::MIN));
+        let processed = process_block_infos(l, pos, reference, s, list, r);
+        for info in processed {
+            let p = info.pos;
+            if !s.bb.is_none_or(|bb| bb.is_inside(p)) {
+                continue;
+            }
+            let prev = s.waterlogging.then(|| l.fluid(p));
+            let state = rotate_state(mirror_state(info.state, s.mirror), s.rotation);
+            if info.nbt.is_some() {
+                l.set(p, barrier, 820);
+            }
+            if !l.set(p, state, flags) {
+                continue;
+            }
+            min = P::new(min.x.min(p.x), min.y.min(p.y), min.z.min(p.z));
+            max = P::new(max.x.max(p.x), max.y.max(p.y), max.z.max(p.z));
+            placed.push(p);
+            if let Some(nbt) = &info.nbt {
+                if l.has_block_entity_at(p) {
+                    if let Some(ty) = crate::data::block_entities::of_block(block_name(state)) {
+                        let mut data = (**nbt).clone();
+                        if randomizable(ty) {
+                            data.insert("LootTableSeed", Tag::Long(r.next_long()));
+                        }
+                        data.insert("id", Tag::String(format!("minecraft:{ty}")));
+                        l.set_block_entity(p, data);
+                    }
+                }
+            }
+            if let Some(prev) = prev {
+                let f = facts().fluid(state);
+                if f.source && !f.is_empty() {
+                    locked.insert(p);
+                } else if crate::data::behavior::liquid_container(block_of(state)) {
+                    place_liquid(l, p, state, prev);
+                    if !prev.source {
+                        to_fill.push(p);
+                    }
+                }
+            }
+        }
+        let mut filled = true;
+        while filled && !to_fill.is_empty() {
+            filled = false;
+            let mut i = 0;
+            while i < to_fill.len() {
+                let p = to_fill[i];
+                let mut to_place = l.fluid(p);
+                for d in [Dir::Up, Dir::North, Dir::East, Dir::South, Dir::West] {
+                    if to_place.source {
+                        break;
+                    }
+                    let np = p.rel(d);
+                    let nf = l.fluid(np);
+                    if nf.source && !locked.contains(&np) {
+                        to_place = nf;
+                    }
+                }
+                if to_place.source {
+                    let st = l.get(p);
+                    if crate::data::behavior::liquid_container(block_of(st)) {
+                        place_liquid(l, p, st, to_place);
+                        filled = true;
+                        to_fill.remove(i);
+                        continue;
+                    }
+                }
+                i += 1;
+            }
+        }
+        if min.x <= max.x {
+            if !s.known_shape {
+                let mut vox = Voxels::new(min, max);
+                for p in &placed {
+                    vox.fill_at(*p);
+                }
+                update_shape_at_edge(l, &vox, flags);
+                for p in &placed {
+                    let st = l.get(*p);
+                    let ns = update_from_neighbour_shapes(l, st, *p);
+                    if ns != st {
+                        l.set(*p, ns, (flags & !1) | 16);
+                    }
+                }
+            }
+        }
+        if !s.ignore_entities {
+            self.place_entities(l, pos, s);
+        }
+        true
+    }
+
+    fn place_entities(&self, l: &mut Region, pos: P, s: &Settings) {
+        for e in &self.entities {
+            let bp = transform(e.block_pos, s.mirror, s.rotation, s.pivot).add(pos);
+            if !s.bb.is_none_or(|bb| bb.is_inside(bp)) {
+                continue;
+            }
+            let mut tag = e.nbt.clone();
+            let rel = transform_vec(e.pos, s.mirror, s.rotation, s.pivot);
+            let v = [rel[0] + pos.x as f64, rel[1] + pos.y as f64, rel[2] + pos.z as f64];
+            tag.insert("Pos", Tag::List(6, v.iter().map(|d| Tag::Double(*d)).collect()));
+            tag.remove("UUID");
+            if tag.get("block_pos").is_some() {
+                tag.insert("block_pos", Tag::IntArray(vec![bp.x, bp.y, bp.z]));
+            }
+            // Entity.rotate / mirror on the saved yaw.
+            let rot: Vec<f32> = tag.list("Rotation").unwrap_or(&[]).iter().map(|t| t.as_f64().unwrap_or(0.0) as f32).collect();
+            let (yaw, pitch) = (rot.first().copied().unwrap_or(0.0), rot.get(1).copied().unwrap_or(0.0));
+            let a = wrap_degrees(yaw);
+            let rotated = a + [0.0, 90.0, 180.0, 270.0][s.rotation as usize];
+            let mirrored = match s.mirror {
+                Mirror::FrontBack => -a,
+                Mirror::LeftRight => 180.0 - a,
+                Mirror::None => a,
+            };
+            let y = (rotated + mirrored - yaw) % 360.0;
+            tag.insert("Rotation", Tag::List(5, vec![Tag::Float(y), Tag::Float(pitch)]));
+            l.add_entity(tag);
+        }
+    }
+}
+
+fn wrap_degrees(a: f32) -> f32 {
+    let mut w = a % 360.0;
+    if w >= 180.0 {
+        w -= 360.0;
+    }
+    if w < -180.0 {
+        w += 360.0;
+    }
+    w
+}
+
+fn load_palette(palette: &[Tag], list: &[Tag]) -> Vec<BlockInfo> {
+    let states: Vec<u16> = palette.iter().map(|p| p.as_compound().map_or(blocks().s_air, read_state)).collect();
+    let (mut full, mut entities, mut other) = (Vec::new(), Vec::new(), Vec::new());
+    for b in list {
+        let Some(b) = b.as_compound() else { continue };
+        let pos = ints(b.list("pos"));
+        let state = states.get(b.int("state").unwrap_or(0) as usize).copied().unwrap_or(blocks().s_air);
+        let nbt = b.compound("nbt").map(|c| Arc::new(c.clone()));
+        let info = BlockInfo { pos, state, nbt };
+        if info.nbt.is_some() {
+            entities.push(info);
+        } else if !crate::data::behavior::dynamic_shape(block_of(state)) && crate::data::behavior::full_block_shape(state) {
+            full.push(info);
+        } else {
+            other.push(info);
+        }
+    }
+    let key = |b: &BlockInfo| (b.pos.y, b.pos.x, b.pos.z);
+    full.sort_by_key(key);
+    other.sort_by_key(key);
+    entities.sort_by_key(key);
+    full.extend(other);
+    full.extend(entities);
+    full
+}
+
+/// Block entity types that are `RandomizableContainer`s (they get a loot seed when placed).
+fn randomizable(ty: &str) -> bool {
+    matches!(ty, "chest" | "trapped_chest" | "barrel" | "dispenser" | "dropper" | "hopper" | "shulker_box" | "decorated_pot" | "crafter")
+}
+
+/// `SimpleWaterloggedBlock.placeLiquid` (the other liquid containers take nothing).
+fn place_liquid(l: &mut Region, p: P, state: u16, f: Fluid) -> bool {
+    if has_prop(state, "waterlogged") && !prop_bool(state, "waterlogged") && f.is_water() && f.source {
+        l.set(p, with_prop(state, "waterlogged", "true"), 3);
+        l.schedule_fluid_tick(p, blocks().s_water, 5);
+        return true;
+    }
+    false
+}
+
+/// `Block.updateFromNeighbourShapes`.
+pub fn update_from_neighbour_shapes(l: &mut Region, state: u16, p: P) -> u16 {
+    let mut s = state;
+    for d in [Dir::West, Dir::East, Dir::North, Dir::South, Dir::Down, Dir::Up] {
+        let np = p.rel(d);
+        let ns = l.get(np);
+        s = update_shape(l, s, p, d, ns);
+    }
+    s
+}
+
+/// `StructureTemplate.transform` (block positions).
+pub fn transform(p: P, m: Mirror, r: Rotation, pivot: P) -> P {
+    let (mut x, y, mut z) = (p.x, p.y, p.z);
+    match m {
+        Mirror::LeftRight => z = -z,
+        Mirror::FrontBack => x = -x,
+        Mirror::None => {}
+    }
+    let (px, pz) = (pivot.x, pivot.z);
+    match r {
+        Rotation::Ccw90 => P::new(px - pz + z, y, px + pz - x),
+        Rotation::Cw90 => P::new(px + pz - z, y, pz - px + x),
+        Rotation::Cw180 => P::new(px + px - x, y, pz + pz - z),
+        Rotation::None => P::new(x, y, z),
+    }
+}
+
+/// `StructureTemplate.transform` (entity positions).
+pub fn transform_vec(v: [f64; 3], m: Mirror, r: Rotation, pivot: P) -> [f64; 3] {
+    let (mut x, y, mut z) = (v[0], v[1], v[2]);
+    match m {
+        Mirror::LeftRight => z = 1.0 - z,
+        Mirror::FrontBack => x = 1.0 - x,
+        Mirror::None => {}
+    }
+    let (px, pz) = (pivot.x as f64, pivot.z as f64);
+    match r {
+        Rotation::Ccw90 => [px - pz + z, y, px + pz + 1.0 - x],
+        Rotation::Cw90 => [px + pz + 1.0 - z, y, pz - px + x],
+        Rotation::Cw180 => [px + px + 1.0 - x, y, pz + pz + 1.0 - z],
+        Rotation::None => [x, y, z],
+    }
+}
+
+/// `StructureTemplate.calculateRelativePosition`.
+pub fn relative_position(s: &Settings, p: P) -> P {
+    transform(p, s.mirror, s.rotation, s.pivot)
+}
+
+/// `getZeroPositionWithTransform(zeroPos, mirror, rotation, sizeX, sizeZ)`.
+pub fn zero_position_with_transform(zero: P, m: Mirror, r: Rotation, size_x: i32, size_z: i32) -> P {
+    let (sx, sz) = (size_x - 1, size_z - 1);
+    let mx = if m == Mirror::FrontBack { sx } else { 0 };
+    let mz = if m == Mirror::LeftRight { sz } else { 0 };
+    match r {
+        Rotation::Ccw90 => zero.offset(mz, 0, sx - mx),
+        Rotation::Cw90 => zero.offset(sz - mz, 0, mx),
+        Rotation::Cw180 => zero.offset(sx - mx, 0, sz - mz),
+        Rotation::None => zero.offset(mx, 0, mz),
+    }
+}
+
+// ---------------------------------------------------------------- settings
+
+/// `StructurePlaceSettings`.
+#[derive(Clone)]
+pub struct Settings {
+    pub mirror: Mirror,
+    pub rotation: Rotation,
+    pub pivot: P,
+    pub ignore_entities: bool,
+    pub bb: Option<BoundingBox>,
+    /// `LiquidSettings.APPLY_WATERLOGGING`.
+    pub waterlogging: bool,
+    /// `setRandom(random)` with the random later passed to `placeInWorld` (fossils, template
+    /// features); otherwise each use makes a random from the position.
+    pub shared_random: bool,
+    pub processors: Vec<Arc<Processor>>,
+    pub known_shape: bool,
+    pub finalize_entities: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            mirror: Mirror::None,
+            rotation: Rotation::None,
+            pivot: P::new(0, 0, 0),
+            ignore_entities: false,
+            bb: None,
+            waterlogging: true,
+            shared_random: false,
+            processors: Vec::new(),
+            known_shape: false,
+            finalize_entities: false,
+        }
+    }
+}
+
+impl Settings {
+    pub fn rotated(r: Rotation) -> Self {
+        Settings { rotation: r, ..Default::default() }
+    }
+
+    /// `getRandom(pos)`.
+    pub fn with_random<T>(&self, shared: &mut Random, p: P, f: impl FnOnce(&mut Random) -> T) -> T {
+        if self.shared_random {
+            f(shared)
+        } else {
+            let mut r = Random::legacy(pos_seed(p.x, p.y, p.z));
+            f(&mut r)
+        }
+    }
+}
+
+/// `processBlockInfos`.
+pub fn process_block_infos(l: &Region, pos: P, reference: P, s: &Settings, list: &[BlockInfo], r: &mut Random) -> Vec<BlockInfo> {
+    let mut original: Vec<&BlockInfo> = Vec::new();
+    let mut processed: Vec<BlockInfo> = Vec::new();
+    let only_in_chunk = !s.processors.iter().any(|p| p.evaluates_entire_piece());
+    for b in list {
+        let p = relative_position(s, b.pos).add(pos);
+        if only_in_chunk && !s.bb.is_none_or(|bb| bb.is_inside(p)) {
+            continue;
+        }
+        let mut info = Some(BlockInfo { pos: p, state: b.state, nbt: b.nbt.clone() });
+        for proc in &s.processors {
+            let Some(i) = info else { break };
+            info = proc.process_block(l, pos, reference, b.pos, i, s, r);
+        }
+        if let Some(i) = info {
+            processed.push(i);
+            original.push(b);
+        }
+    }
+    for proc in &s.processors {
+        proc.finalize(l, pos, reference, &original, &mut processed, s, r);
+    }
+    processed
+}
+
+// ---------------------------------------------------------------- processors
+
+pub enum PosTest {
+    Always,
+    Linear { min_chance: f32, max_chance: f32, min_dist: i32, max_dist: i32 },
+    AxisLinear { min_chance: f32, max_chance: f32, min_dist: i32, max_dist: i32, axis: u8 },
+}
+
+fn clamped_lerp_inverse(dist: i32, min_dist: i32, max_dist: i32, min_chance: f32, max_chance: f32) -> f32 {
+    // Mth.clampedLerp(Mth.inverseLerp(dist, minDist, maxDist), minChance, maxChance)
+    let t = (dist as f32 - min_dist as f32) / (max_dist as f32 - min_dist as f32);
+    if t < 0.0 {
+        min_chance
+    } else if t > 1.0 {
+        max_chance
+    } else {
+        min_chance + t * (max_chance - min_chance)
+    }
+}
+
+impl PosTest {
+    fn parse(v: Option<&Value>) -> Result<PosTest, String> {
+        let Some(v) = v else { return Ok(PosTest::Always) };
+        let f = |k: &str, d: f32| v.get(k).and_then(|x| x.as_f64()).map_or(d, |x| x as f32);
+        let i = |k: &str, d: i32| v.get(k).and_then(|x| x.as_i64()).map_or(d, |x| x as i32);
+        Ok(match strip(v.get("predicate_type").and_then(|t| t.as_str()).unwrap_or("")) {
+            "always_true" => PosTest::Always,
+            "linear_pos" => {
+                PosTest::Linear { min_chance: f("min_chance", 0.0), max_chance: f("max_chance", 0.0), min_dist: i("min_dist", 0), max_dist: i("max_dist", 0) }
+            }
+            "axis_aligned_linear_pos" => PosTest::AxisLinear {
+                min_chance: f("min_chance", 0.0),
+                max_chance: f("max_chance", 0.0),
+                min_dist: i("min_dist", 0),
+                max_dist: i("max_dist", 0),
+                axis: match v.get("axis").and_then(|a| a.as_str()).unwrap_or("y") {
+                    "x" => 0,
+                    "z" => 2,
+                    _ => 1,
+                },
+            },
+            t => return Err(format!("unknown pos rule test {t}")),
+        })
+    }
+
+    fn test(&self, world: P, reference: P, r: &mut Random) -> bool {
+        match *self {
+            PosTest::Always => true,
+            PosTest::Linear { min_chance, max_chance, min_dist, max_dist } => {
+                let dist = world.manhattan(reference);
+                r.next_float() <= clamped_lerp_inverse(dist, min_dist, max_dist, min_chance, max_chance)
+            }
+            PosTest::AxisLinear { min_chance, max_chance, min_dist, max_dist, axis } => {
+                let d = [(world.x - reference.x).abs(), (world.y - reference.y).abs(), (world.z - reference.z).abs()];
+                let dist = d[axis as usize];
+                r.next_float() <= clamped_lerp_inverse(dist, min_dist, max_dist, min_chance, max_chance)
+            }
+        }
+    }
+}
+
+/// `RuleBlockEntityModifier`.
+pub enum Modifier {
+    Passthrough,
+    Clear,
+    AppendStatic(Compound),
+    AppendLoot(String),
+}
+
+impl Modifier {
+    fn apply(&self, r: &mut Random, existing: Option<Arc<Compound>>) -> Option<Arc<Compound>> {
+        match self {
+            Modifier::Passthrough => existing,
+            Modifier::Clear => Some(Arc::new(Compound::new())),
+            Modifier::AppendStatic(t) => Some(Arc::new(match existing {
+                None => t.clone(),
+                Some(e) => {
+                    let mut c = (*e).clone();
+                    merge(&mut c, t);
+                    c
+                }
+            })),
+            Modifier::AppendLoot(loot) => {
+                let mut c = existing.map(|e| (*e).clone()).unwrap_or_default();
+                c.insert("LootTable", Tag::String(loot.clone()));
+                c.insert("LootTableSeed", Tag::Long(r.next_long()));
+                Some(Arc::new(c))
+            }
+        }
+    }
+}
+
+/// `CompoundTag.merge`.
+fn merge(into: &mut Compound, from: &Compound) {
+    for (k, v) in &from.0 {
+        match (v, into.get_mut(k)) {
+            (Tag::Compound(src), Some(Tag::Compound(dst))) => merge(dst, src),
+            _ => into.insert(k.clone(), v.clone()),
+        }
+    }
+}
+
+pub struct Rule {
+    input: RuleTest,
+    location: RuleTest,
+    position: PosTest,
+    output: u16,
+    modifier: Modifier,
+}
+
+/// Structure processors (`StructureProcessor` implementations).
+pub enum Processor {
+    Rule(Vec<Rule>),
+    BlockRot(Option<BlockSet>, f32),
+    BlockAge(f32),
+    Gravity(Hm, i32),
+    JigsawReplacement,
+    Protected(BlockSet),
+    Capped(Box<Processor>, IntP),
+    LavaSubmerged,
+    BlackstoneReplace,
+    BlockIgnore(Vec<u16>),
+    Nop,
+}
+
+/// JSON (or SNBT-like JSON objects) to NBT, as `JsonOps` reads a `CompoundTag`.
+fn json_to_nbt(v: &Value) -> Tag {
+    match v {
+        Value::Bool(b) => Tag::Byte(*b as i8),
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                if i32::try_from(i).is_ok() { Tag::Int(i as i32) } else { Tag::Long(i) }
+            } else {
+                Tag::Double(n.as_f64().unwrap_or(0.0))
+            }
+        }
+        Value::String(s) => Tag::String(s.clone()),
+        Value::Array(a) => {
+            let items: Vec<Tag> = a.iter().map(json_to_nbt).collect();
+            let id = items.first().map_or(0, |t| t.id());
+            Tag::List(id, items)
+        }
+        Value::Object(o) => {
+            let mut c = Compound::new();
+            for (k, v) in o {
+                c.insert(k.clone(), json_to_nbt(v));
+            }
+            Tag::Compound(c)
+        }
+        Value::Null => Tag::Byte(0),
+    }
+}
+
+fn state_of(v: &Value) -> Result<u16, String> {
+    crate::world::worldgen::feature::predicate::parse_state(v)
+}
+
+impl Processor {
+    pub fn parse(v: &Value) -> Result<Processor, String> {
+        let ty = strip(v.get("processor_type").and_then(|t| t.as_str()).unwrap_or(""));
+        Ok(match ty {
+            "rule" => {
+                let mut rules = Vec::new();
+                for r in v.get("rules").and_then(|r| r.as_array()).ok_or("rules")? {
+                    let modifier = match r.get("block_entity_modifier") {
+                        None => Modifier::Passthrough,
+                        Some(m) => match strip(m.get("type").and_then(|t| t.as_str()).unwrap_or("")) {
+                            "passthrough" => Modifier::Passthrough,
+                            "clear" => Modifier::Clear,
+                            "append_loot" => Modifier::AppendLoot(m.get("loot_table").and_then(|t| t.as_str()).ok_or("loot_table")?.to_string()),
+                            "append_static" => match json_to_nbt(m.get("data").ok_or("data")?) {
+                                Tag::Compound(c) => Modifier::AppendStatic(c),
+                                _ => return Err("append_static data".into()),
+                            },
+                            t => return Err(format!("unknown block entity modifier {t}")),
+                        },
+                    };
+                    rules.push(Rule {
+                        input: RuleTest::parse(r.get("input_predicate").ok_or("input_predicate")?)?,
+                        location: RuleTest::parse(r.get("location_predicate").ok_or("location_predicate")?)?,
+                        position: PosTest::parse(r.get("position_predicate"))?,
+                        output: state_of(r.get("output_state").ok_or("output_state")?)?,
+                        modifier,
+                    });
+                }
+                Processor::Rule(rules)
+            }
+            "block_rot" => Processor::BlockRot(
+                v.get("rottable_blocks").map(BlockSet::parse).transpose()?,
+                v.get("integrity").and_then(|x| x.as_f64()).ok_or("integrity")? as f32,
+            ),
+            "block_age" => Processor::BlockAge(v.get("mossiness").and_then(|x| x.as_f64()).ok_or("mossiness")? as f32),
+            "gravity" => Processor::Gravity(
+                Hm::from_name(v.get("heightmap").and_then(|x| x.as_str()).unwrap_or("WORLD_SURFACE_WG")).ok_or("heightmap")?,
+                v.get("offset").and_then(|x| x.as_i64()).unwrap_or(0) as i32,
+            ),
+            "jigsaw_replacement" => Processor::JigsawReplacement,
+            "protected_blocks" => Processor::Protected(BlockSet::parse(v.get("value").ok_or("value")?)?),
+            "capped" => Processor::Capped(Box::new(Processor::parse(v.get("delegate").ok_or("delegate")?)?), IntP::parse(v.get("limit").ok_or("limit")?)?),
+            "lava_submerged_block" => Processor::LavaSubmerged,
+            "blackstone_replace" => Processor::BlackstoneReplace,
+            "block_ignore" => Processor::BlockIgnore(
+                v.get("blocks").and_then(|b| b.as_array()).ok_or("blocks")?.iter().map(|b| state_of(b).map(block_of)).collect::<Result<_, _>>()?,
+            ),
+            "nop" => Processor::Nop,
+            t => return Err(format!("unknown processor {t}")),
+        })
+    }
+
+    /// `BlockIgnoreProcessor` with blocks by name.
+    pub fn ignore(names: &[&str]) -> Processor {
+        Processor::BlockIgnore(names.iter().map(|n| block_index(n)).collect())
+    }
+
+    fn evaluates_entire_piece(&self) -> bool {
+        matches!(self, Processor::Capped(..))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn process_block(&self, l: &Region, _target: P, reference: P, rel: P, info: BlockInfo, s: &Settings, r: &mut Random) -> Option<BlockInfo> {
+        match self {
+            Processor::Rule(rules) => {
+                let mut rr = Random::legacy(pos_seed(info.pos.x, info.pos.y, info.pos.z));
+                for rule in rules {
+                    if rule.input.test(info.state, info.pos, &mut rr)
+                        && (matches!(rule.location, RuleTest::Always) || rule.location.test(l.get(info.pos), info.pos, &mut rr))
+                        && rule.position.test(info.pos, reference, &mut rr)
+                    {
+                        let _ = rel;
+                        let nbt = rule.modifier.apply(&mut rr, info.nbt.clone());
+                        return Some(BlockInfo { pos: info.pos, state: rule.output, nbt });
+                    }
+                }
+                Some(info)
+            }
+            Processor::BlockRot(set, integrity) => {
+                let rot = set.as_ref().is_none_or(|b| b.contains(info.state));
+                if !rot {
+                    return Some(info);
+                }
+                let keep = s.with_random(r, info.pos, |r| r.next_float() <= *integrity);
+                keep.then_some(info)
+            }
+            Processor::BlockAge(mossiness) => {
+                let m = *mossiness;
+                let new = s.with_random(r, info.pos, |r| block_age(info.state, m, r));
+                Some(match new {
+                    Some(st) => BlockInfo { state: st, ..info },
+                    None => info,
+                })
+            }
+            Processor::Gravity(hm, offset) => {
+                let h = l.height_at(*hm, info.pos.x, info.pos.z) + offset;
+                Some(BlockInfo { pos: P::new(info.pos.x, h + rel.y, info.pos.z), ..info })
+            }
+            Processor::JigsawReplacement => {
+                if block_of(info.state) != block_index("jigsaw") {
+                    return Some(info);
+                }
+                let Some(nbt) = &info.nbt else { return Some(info) };
+                let st = parse_state(nbt.str("final_state").unwrap_or("minecraft:air"));
+                if block_of(st) == block_index("structure_void") { None } else { Some(BlockInfo { pos: info.pos, state: st, nbt: None }) }
+            }
+            Processor::Protected(set) => (!set.contains(l.get(info.pos))).then_some(info),
+            Processor::Capped(..) => Some(info),
+            Processor::LavaSubmerged => {
+                let was_lava = block_of(l.get(info.pos)) == blocks().lava;
+                if was_lava && !crate::data::behavior::full_block_shape(info.state) { Some(BlockInfo { state: blocks().s_lava, ..info }) } else { Some(info) }
+            }
+            Processor::BlackstoneReplace => Some(match blackstone(info.state) {
+                Some(st) => BlockInfo { state: st, ..info },
+                None => info,
+            }),
+            Processor::BlockIgnore(list) => (!list.contains(&block_of(info.state))).then_some(info),
+            Processor::Nop => Some(info),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finalize(&self, l: &Region, pos: P, reference: P, original: &[&BlockInfo], processed: &mut [BlockInfo], s: &Settings, r: &mut Random) {
+        let Processor::Capped(delegate, limit) = self else { return };
+        if limit.max_inclusive() == 0 || processed.is_empty() || original.len() != processed.len() {
+            return;
+        }
+        let mut rr = Random::legacy(l.seed).fork_positional().at(pos.x, pos.y, pos.z);
+        let max = limit.sample(&mut rr).min(processed.len() as i32);
+        if max < 1 {
+            return;
+        }
+        let mut indices: Vec<usize> = (0..processed.len()).collect();
+        shuffle(&mut indices, &mut rr);
+        let mut replaced = 0;
+        for i in indices {
+            if replaced >= max {
+                break;
+            }
+            let cur = processed[i].clone();
+            if let Some(altered) = delegate.process_block(l, pos, reference, original[i].pos, cur.clone(), s, r) {
+                if altered != cur {
+                    replaced += 1;
+                    processed[i] = altered;
+                }
+            }
+        }
+    }
+}
+
+/// `BlockAgeProcessor.processBlock` replacement, if any.
+fn block_age(s: u16, mossiness: f32, r: &mut Random) -> Option<u16> {
+    let name = block_name(s);
+    let pick = |r: &mut Random, non_mossy: [u16; 2], mossy: [u16; 2]| -> u16 {
+        if r.next_float() < mossiness { mossy[r.next_int_bound(2) as usize] } else { non_mossy[r.next_int_bound(2) as usize] }
+    };
+    let random_stairs = |r: &mut Random, block: &str| -> u16 {
+        let d = Dir::random_horizontal(r);
+        let half = if r.next_int_bound(2) == 0 { "top" } else { "bottom" };
+        with_prop(with_prop(default_state(block), "facing", d.name()), "half", half)
+    };
+    if matches!(name, "stone_bricks" | "stone" | "chiseled_stone_bricks") {
+        if r.next_float() >= 0.5 {
+            return None;
+        }
+        let non_mossy = [default_state("cracked_stone_bricks"), random_stairs(r, "stone_brick_stairs")];
+        let mossy = [default_state("mossy_stone_bricks"), random_stairs(r, "mossy_stone_brick_stairs")];
+        return Some(pick(r, non_mossy, mossy));
+    }
+    if in_tag(s, tag("stairs")) {
+        if r.next_float() >= 0.5 {
+            return None;
+        }
+        let non_mossy = [default_state("stone_slab"), default_state("stone_brick_slab")];
+        let mossy = [with_properties_of(default_state("mossy_stone_brick_stairs"), s), default_state("mossy_stone_brick_slab")];
+        return Some(pick(r, non_mossy, mossy));
+    }
+    if in_tag(s, tag("slabs")) {
+        return (r.next_float() < mossiness).then(|| with_properties_of(default_state("mossy_stone_brick_slab"), s));
+    }
+    if in_tag(s, tag("walls")) {
+        return (r.next_float() < mossiness).then(|| with_properties_of(default_state("mossy_stone_brick_wall"), s));
+    }
+    if name == "obsidian" {
+        return (r.next_float() < 0.15).then(|| default_state("crying_obsidian"));
+    }
+    None
+}
+
+/// `BlockState.withPropertiesOf`: copies the properties both blocks have.
+pub fn with_properties_of(target: u16, from: u16) -> u16 {
+    let r = registry();
+    let mut s = target;
+    for (k, v) in r.props(from) {
+        if has_prop(s, k) {
+            s = with_prop(s, k, v);
+        }
+    }
+    s
+}
+
+fn blackstone(s: u16) -> Option<u16> {
+    let to = match block_name(s) {
+        "cobblestone" | "mossy_cobblestone" => "blackstone",
+        "stone" => "polished_blackstone",
+        "stone_bricks" | "mossy_stone_bricks" => "polished_blackstone_bricks",
+        "cobblestone_stairs" | "mossy_cobblestone_stairs" => "blackstone_stairs",
+        "stone_stairs" => "polished_blackstone_stairs",
+        "stone_brick_stairs" | "mossy_stone_brick_stairs" => "polished_blackstone_brick_stairs",
+        "cobblestone_slab" | "mossy_cobblestone_slab" => "blackstone_slab",
+        "smooth_stone_slab" | "stone_slab" => "polished_blackstone_slab",
+        "stone_brick_slab" | "mossy_stone_brick_slab" => "polished_blackstone_brick_slab",
+        "stone_brick_wall" | "mossy_stone_brick_wall" => "polished_blackstone_brick_wall",
+        "cobblestone_wall" | "mossy_cobblestone_wall" => "blackstone_wall",
+        "chiseled_stone_bricks" => "chiseled_polished_blackstone",
+        "cracked_stone_bricks" => "cracked_polished_blackstone_bricks",
+        "iron_bars" => "iron_chain",
+        _ => return None,
+    };
+    let mut n = default_state(to);
+    for k in ["facing", "half", "type"] {
+        if has_prop(s, k) && has_prop(n, k) {
+            n = with_prop(n, k, prop_value(s, k).unwrap());
+        }
+    }
+    Some(n)
+}
+
+/// A processor list: a `worldgen/processor_list` id, or an inline list.
+pub fn processor_list(v: &Value) -> Result<Vec<Arc<Processor>>, String> {
+    static CACHE: OnceLock<RwLock<HashMap<String, Vec<Arc<Processor>>>>> = OnceLock::new();
+    match v {
+        Value::String(id) => {
+            let cache = CACHE.get_or_init(Default::default);
+            if let Some(l) = cache.read().unwrap().get(id.as_str()) {
+                return Ok(l.clone());
+            }
+            let j =
+                crate::data::items::datapack_json(&format!("worldgen/processor_list/{}", strip(id))).ok_or_else(|| format!("unknown processor list {id}"))?;
+            let l = processor_list(&j)?;
+            cache.write().unwrap().insert(id.clone(), l.clone());
+            Ok(l)
+        }
+        Value::Object(o) => match o.get("processors") {
+            Some(p) => processor_list(p),
+            None => Ok(vec![Arc::new(Processor::parse(v)?)]),
+        },
+        Value::Array(a) => a.iter().map(|p| Processor::parse(p).map(Arc::new)).collect(),
+        _ => Err("bad processor list".into()),
+    }
+}
+
+// ---------------------------------------------------------------- pieces
+
+/// `TemplateStructurePiece`.
+pub struct TemplatePiece {
+    pub b: PieceBase,
+    pub name: String,
+    pub template: Arc<Template>,
+    pub settings: Settings,
+    pub pos: P,
+}
+
+impl TemplatePiece {
+    pub fn new(ty: &'static str, gen_depth: i32, location: &str, name: String, settings: Settings, pos: P) -> Self {
+        let template = get(location);
+        let bb = template.bounding_box_for(&settings, pos);
+        let mut b = PieceBase::new(ty, gen_depth, bb);
+        b.set_orientation(Some(Dir::North));
+        TemplatePiece { b, name, template, settings, pos }
+    }
+
+    pub fn save(&self, t: &mut Compound) {
+        t.insert("TPX", Tag::Int(self.pos.x));
+        t.insert("TPY", Tag::Int(self.pos.y));
+        t.insert("TPZ", Tag::Int(self.pos.z));
+        t.insert("Template", Tag::String(self.name.clone()));
+    }
+
+    /// `postProcess`; `marker` is `handleDataMarker`.
+    pub fn place(
+        &mut self,
+        w: &mut Region,
+        r: &mut Random,
+        cbb: &BoundingBox,
+        ref_pos: P,
+        mut marker: impl FnMut(&str, P, &mut Region, &mut Random, &BoundingBox),
+    ) {
+        self.settings.bb = Some(*cbb);
+        self.b.bb = self.template.bounding_box_for(&self.settings, self.pos);
+        if !self.template.place_in_world(w, self.pos, ref_pos, &self.settings, r, 2) {
+            return;
+        }
+        for m in self.template.filter_blocks(self.pos, &self.settings, block_index("structure_block"), r) {
+            let Some(nbt) = &m.nbt else { continue };
+            if nbt.str("mode").is_some_and(|s| s.eq_ignore_ascii_case("data")) {
+                marker(nbt.str("metadata").unwrap_or(""), m.pos, w, r, cbb);
+            }
+        }
+        for j in self.template.filter_blocks(self.pos, &self.settings, block_index("jigsaw"), r) {
+            let Some(nbt) = &j.nbt else { continue };
+            let st = parse_state(nbt.str("final_state").unwrap_or("minecraft:air"));
+            w.set(j.pos, st, 3);
+        }
+    }
+
+    pub fn move_by(&mut self, dx: i32, dy: i32, dz: i32) {
+        self.b.bb.move_by(dx, dy, dz);
+        self.pos = self.pos.offset(dx, dy, dz);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn templates_load_in_vanilla_order() {
+        let t = get("minecraft:igloo/top");
+        assert_eq!((t.size.x, t.size.y, t.size.z), (7, 5, 8));
+        assert_eq!(t.palettes.len(), 1);
+        let pal = &t.palettes[0];
+        // full blocks first, then the rest, then block entities; each by y, x, z
+        let first_other = pal.iter().position(|b| !crate::data::behavior::full_block_shape(b.state) || b.nbt.is_some()).unwrap();
+        assert!(pal[..first_other].windows(2).all(|w| (w[0].pos.y, w[0].pos.x, w[0].pos.z) <= (w[1].pos.y, w[1].pos.x, w[1].pos.z)));
+        assert!(pal.last().unwrap().nbt.is_some());
+        let mut n = 0;
+        for name in names() {
+            let t = get(name);
+            assert!(!t.palettes.is_empty(), "{name}");
+            n += 1;
+        }
+        assert!(n > 1000);
+    }
+
+    #[test]
+    fn processor_lists_parse() {
+        for p in crate::data::items::datapack_list("worldgen/processor_list/") {
+            let id = p.strip_prefix("worldgen/processor_list/").unwrap();
+            processor_list(&Value::String(format!("minecraft:{id}"))).unwrap_or_else(|e| panic!("{id}: {e}"));
+        }
+    }
+}

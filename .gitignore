@@ -1,4 +1,5 @@
 /target
+/cache
 *.log
 /tools/bench/target
 /tools/validator/*.class

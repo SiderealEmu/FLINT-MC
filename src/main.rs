@@ -26,6 +26,7 @@ mod nbt;
 mod net;
 mod rcon;
 mod text;
+mod vanilla;
 mod world;
 
 use std::path::PathBuf;
@@ -41,6 +42,11 @@ fn main() {
             std::process::exit(1);
         }
     };
+    // vanilla data Flint does not ship (structure templates, data pack, English text)
+    if let Err(e) = vanilla::ensure() {
+        log::error!("{e}");
+        std::process::exit(1);
+    }
     let mut rt = tokio::runtime::Builder::new_multi_thread();
     if cfg.worker_threads > 0 {
         rt.worker_threads(cfg.worker_threads);
