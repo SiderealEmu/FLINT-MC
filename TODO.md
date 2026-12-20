@@ -62,7 +62,8 @@ dragon, natural spawning, riding and jockeys.
 - [ ] Leads and leash knots
 - [ ] Display entities (text, block, item), interaction entities and mannequins
 - [x] Fishing: rods, the bobber, bites and fishing loot
-- [ ] Llama spit, shulker bullets, eyes of ender (in progress)
+- [x] Llama spit and shulker bullets (ready for llamas and shulkers to fire)
+- [x] Eyes of ender: throwing them towards strongholds, filling end portal frames, opening the portal
 
 ## Blocks and items
 

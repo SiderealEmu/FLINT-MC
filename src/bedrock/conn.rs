@@ -30,6 +30,17 @@ const CHUNKS_PER_BATCH: usize = 32;
 const SKIN_BYTES_PER_BATCH: usize = 512 * 1024;
 /// Eye height: Bedrock positions players by their eyes.
 const EYE: f64 = 1.62;
+/// The body of the VoxelShapes packet: vanilla's block collision shapes, sent before
+/// StartGame as Bedrock Dedicated Server does. Blocks whose shape is missing lose their
+/// collision in the game. Built by tools/gen_voxel_shapes.py.
+static VOXEL_SHAPES_RAW: &[u8] = include_bytes!("../../assets/bedrock_voxel_shapes.bin");
+/// StartGame's block definitions: vanilla's data-driven blocks (calcite and snow bricks,
+/// wool and concrete slabs and stairs, ...), which the game only knows from the server.
+/// Recorded from Bedrock Dedicated Server 1.26.71.1 with `tools/nethernet_bot blocks`.
+static BLOCK_DEFINITIONS: &[u8] = include_bytes!("../../assets/bedrock_block_definitions.bin");
+/// The body of BiomeDefinitionList: vanilla's 90 biomes by name, recorded from Bedrock
+/// Dedicated Server 1.26.71.1 with `tools/nethernet_bot payload <dump> 122`.
+static BIOME_DEFINITIONS: &[u8] = include_bytes!("../../assets/bedrock_biome_definitions.bin");
 
 /// Data shared by all Bedrock connections, built once.
 pub struct Shared {
@@ -50,22 +61,9 @@ impl Shared {
         item_registry.uvar(ITEM_REGISTRY);
         item_registry.extend_from_slice(data::BEDROCK_ITEM_REGISTRY);
 
-        let mut biomes = Vec::new();
+        let mut biomes = Vec::with_capacity(BIOME_DEFINITIONS.len() + 2);
         biomes.uvar(BIOME_DEFINITION_LIST);
-        biomes.uvar(1);
-        biomes.i16_le(0); // name index -> "plains"
-        biomes.i16_le(1); // biome id
-        biomes.f32_le(0.8); // temperature
-        biomes.f32_le(0.4); // downfall
-        biomes.f32_le(0.0); // foliage snow
-        biomes.f32_le(0.125); // depth
-        biomes.f32_le(0.05); // scale
-        biomes.i32_le(0xff44_aff5_u32 as i32); // map water colour (ARGB)
-        biomes.bool(true); // rain
-        biomes.bool(false); // tags
-        biomes.bool(false); // chunk generation
-        biomes.uvar(1);
-        biomes.str("plains");
+        biomes.extend_from_slice(BIOME_DEFINITIONS);
 
         let mut d = Deflater::new(9);
         let oidc = cfg.online_mode.then(|| Arc::new(super::auth::OidcKeys::new(super::VERSION_NAME)));
@@ -417,6 +415,9 @@ impl Conn {
             let pk = r.take(len).map_err(derr)?;
             let mut pr = Reader::new(pk);
             let header = pr.uvar().map_err(derr)?;
+            if self.stage != Stage::Playing {
+                log::debug!("bedrock {}: received packet {} ({} bytes)", self.link.peer(), header & 0x3ff, pk.len());
+            }
             self.packet(header & 0x3ff, &mut pr)?;
             count += 1;
             if count > 1024 {
@@ -431,6 +432,9 @@ impl Conn {
         let mut p = Vec::with_capacity(64);
         p.uvar(id);
         f(&mut p);
+        if self.stage != Stage::Playing {
+            log::debug!("bedrock {}: sent packet {id} ({} bytes)", self.link.peer(), p.len());
+        }
         self.batch.uvar(p.len() as u32);
         self.batch.extend_from_slice(&p);
     }
@@ -474,6 +478,9 @@ impl Conn {
     }
 
     fn send_raw_batch(&mut self, b: Vec<u8>) {
+        if self.stage != Stage::Playing {
+            log::debug!("bedrock {}: sent a prebuilt batch ({} bytes)", self.link.peer(), b.len());
+        }
         self.flush_batch();
         self.send_sealed(b);
     }
@@ -725,7 +732,21 @@ impl Conn {
                 }
             }
             // The client says it is leaving (some clients send this instead of RakNet's own notice).
-            (_, DISCONNECT) => self.link.set_closed(),
+            (_, DISCONNECT) => {
+                let reason = r.zz32().unwrap_or(-1);
+                let hidden = r.bool().unwrap_or(true);
+                let msg = if hidden { "" } else { r.str(4096).unwrap_or("") };
+                log::info!("Bedrock client {} ({}) disconnected: reason {reason} {msg:?}", self.name, self.link.peer());
+                self.link.set_closed();
+            }
+            // The client could not read a packet we sent (it usually leaves right after).
+            (_, PACKET_VIOLATION_WARNING) => {
+                let kind = r.zz32().unwrap_or(-1);
+                let severity = r.zz32().unwrap_or(-1);
+                let packet = r.zz32().unwrap_or(-1);
+                let context = r.str(4096).unwrap_or("");
+                log::warn!("Bedrock client {} ({}) could not read packet {packet}: type {kind}, severity {severity}, {context:?}", self.name, self.link.peer());
+            }
             (Stage::Playing, PLAYER_ACTION) => {
                 let _ = r.uvar64().map_err(derr)?;
                 if r.zz32().map_err(derr)? == ACTION_STOP_SLEEPING {
@@ -786,16 +807,12 @@ impl Conn {
             for k in ["processors", "template_pools", "jigsaws", "structure_sets"] {
                 b.u8(9);
                 b.str(k);
-                b.u8(10); // list of compounds
+                b.u8(0); // an empty list has no element type (TAG_End), as gophertunnel and Geyser write it
                 b.zz32(0);
             }
             b.u8(0);
         });
-        self.send(VOXEL_SHAPES, |b| {
-            b.uvar(0);
-            b.uvar(0);
-            b.u16_le(0);
-        });
+        self.send(VOXEL_SHAPES, |b| b.extend_from_slice(VOXEL_SHAPES_RAW));
         let flat = self.dim == Dim::Overworld && self.world.is_flat();
         let dim = self.dim.bedrock_id();
         let hardcore = self.cfg.hardcore;
@@ -871,7 +888,7 @@ impl Conn {
             b.bool(true); // server authoritative block breaking
             b.i64_le(day_time as i64); // time
             b.zz32(0); // enchantment seed
-            b.uvar(0); // custom blocks
+            b.extend_from_slice(BLOCK_DEFINITIONS);
             b.str(&Uuid::new_v4().to_string());
             b.bool(true); // server authoritative inventory
             b.str(super::VERSION_NAME);
@@ -897,6 +914,7 @@ impl Conn {
         self.send_raw_batch(reg);
         let bio = self.shared.biomes.clone();
         self.send_raw_batch(bio);
+        self.own_setup();
 
         // Player list: this player first, then everyone already online.
         let me = PlayerSnapshot {
@@ -987,8 +1005,8 @@ impl Conn {
             b.u8(0); // command permissions: normal
             b.uvar(1);
             b.u16_le(1); // base layer
-            b.u32_le((1 << 19) - 1); // every ability is set by this layer
-            b.u32_le(0x3f); // build, mine, doors, containers, attack players, attack mobs
+            b.u32_le(ABILITY_ALL); // every ability is set by this layer
+            b.u32_le(ABILITY_SURVIVAL);
             b.f32_le(0.05);
             b.f32_le(1.0);
             b.f32_le(0.1);
@@ -1405,6 +1423,7 @@ impl Conn {
                 b.uvar64(id as u64);
             });
         }
+        self.own_data();
         self.teleport(p);
         self.update_chunks();
         if self.stage == Stage::Playing {
@@ -1964,4 +1983,57 @@ fn angle_byte(deg: f32) -> u8 {
     (deg.rem_euclid(360.0) / (360.0 / 256.0)) as u8
 }
 
+#[cfg(test)]
+mod voxel_shape_tests {
+    use super::VOXEL_SHAPES_RAW;
+    use crate::net::buf::{DResult, Reader};
 
+    /// The VoxelShapes body reads back whole, the way the game parses it.
+    #[test]
+    fn voxel_shapes_body_is_complete() {
+        fn read(r: &mut Reader) -> DResult<(usize, usize)> {
+            let shapes = r.uvar()? as usize;
+            for _ in 0..shapes {
+                let size = [r.u8()?, r.u8()?, r.u8()?];
+                let cells = r.uvar()? as usize;
+                assert_eq!(cells, size.iter().map(|&n| n as usize).product::<usize>().div_ceil(8)); // one bit a cell
+                r.take(cells)?;
+                for _ in 0..3 {
+                    let n = r.uvar()? as usize;
+                    r.take(n * 4)?;
+                }
+            }
+            let names = r.uvar()? as usize;
+            for _ in 0..names {
+                assert!(r.str(256)?.starts_with("minecraft:"));
+                r.take(2)?;
+            }
+            r.take(2)?;
+            Ok((shapes, names))
+        }
+        let mut r = Reader::new(VOXEL_SHAPES_RAW);
+        let (shapes, names) = read(&mut r).expect("VoxelShapes body");
+        assert_eq!((shapes, names), (287, 220));
+        assert_eq!(r.remaining(), 0);
+    }
+
+    /// StartGame's block definitions: a count, then names with their NBT properties.
+    #[test]
+    fn block_definitions_start_with_a_named_block() {
+        let mut r = Reader::new(super::BLOCK_DEFINITIONS);
+        assert_eq!(r.uvar().unwrap(), 125);
+        assert_eq!(r.str(256).unwrap(), "minecraft:black_concrete_double_slab");
+        assert_eq!(r.u8().unwrap(), 10); // a compound follows
+    }
+
+    /// The biome list holds vanilla's 90 biomes (each with the "keep the game's id" -1).
+    #[test]
+    fn biome_definitions_are_vanilla() {
+        let mut r = Reader::new(super::BIOME_DEFINITIONS);
+        assert_eq!(r.uvar().unwrap(), 90);
+        r.take(2).unwrap(); // name index
+        assert_eq!(r.u16_le().unwrap(), 0xffff);
+        let names = String::from_utf8_lossy(super::BIOME_DEFINITIONS);
+        assert!(names.contains("minecraft:plains") && names.contains("minecraft:cherry_grove"));
+    }
+}
