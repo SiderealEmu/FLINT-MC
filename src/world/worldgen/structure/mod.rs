@@ -2,9 +2,14 @@
 //! structure, the pieces it is made of, and their saved form.
 
 pub mod bb;
+pub mod igloo;
 pub mod mineshaft;
+pub mod ocean_ruin;
 pub mod piece;
+pub mod ruined_portal;
 pub mod scattered;
+pub mod shipwreck;
+pub mod template;
 
 pub use bb::BoundingBox;
 pub use piece::PieceBase;
@@ -607,6 +612,10 @@ fn builder(ty: &str) -> Option<Builder> {
         "swamp_hut" => scattered::swamp_hut,
         "buried_treasure" => scattered::buried_treasure,
         "mineshaft" => mineshaft::generate,
+        "igloo" => igloo::generate,
+        "shipwreck" => shipwreck::generate,
+        "ocean_ruin" => ocean_ruin::generate,
+        "ruined_portal" => ruined_portal::generate,
         _ => return None,
     })
 }

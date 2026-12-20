@@ -262,7 +262,7 @@ pub fn update_shape(l: &mut Region, s: u16, p: P, d: Dir, ns: u16) -> u16 {
         c if is_vegetation(c) => {
             if !can_survive(l, p, s) { air } else { s }
         }
-        _ => s,
+        _ => super::shape_blocks::update(l, s, p, d, ns).unwrap_or(s),
     }
 }
 
