@@ -64,7 +64,8 @@ async fn client(mut sock: TcpStream, password: &str, game: &GameHandle) -> io::R
                 send(&mut sock, if authed { id } else { -1 }, AUTH_RESPONSE, "").await?;
             }
             COMMAND if authed => {
-                let out = game.server_command(text, true).await.join("\n");
+                // Vanilla's RCON source appends each message to one buffer, with nothing between.
+                let out = game.server_command(text, true).await.concat();
                 if out.is_empty() {
                     send(&mut sock, id, RESPONSE, "").await?;
                 }
