@@ -6,7 +6,9 @@
 # it lasts, and takes the thrower to where it lands for 5 damage, and a crossbow loads (its
 # three sounds, one arrow) and fires a crit arrow when used again, and a lingering potion
 # leaves an area effect cloud that waits, shrinks, carries the potion's colour and gives the
-# thrower a quarter of the potion's effect.
+# thrower a quarter of the potion's effect, and a wind charge (its add_entity, the half
+# second cooldown) bursts on the wall with a gust and the wind burst sound (no block
+# particles) and pushes the thrower with add_entity_motion.
 #
 # The server runs in survival, offline mode, on a flat world, with ops.json naming ProjOp:
 #   python3 tools/projectile_bot.py ops > <server folder>/ops.json
@@ -15,9 +17,12 @@ import sys, os, json, struct, hashlib, uuid
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import javabot
 from javabot import rvi, vi, st, expect, pos_long
+from tnt_bot import parse_explode
 
 ADD_ENTITY, SET_ENTITY_DATA, TAKE_ITEM_ENTITY, COOLDOWN, DAMAGE_EVENT, UPDATE_MOB_EFFECT = 1, 102, 128, 23, 26, 136
-ARROW, SNOWBALL, ENDER_PEARL, COW, AREA_EFFECT_CLOUD = 6, 125, 45, 30, 3
+ADD_ENTITY_MOTION, EXPLODE = 2, 37
+ARROW, SNOWBALL, ENDER_PEARL, COW, AREA_EFFECT_CLOUD, WIND_CHARGE = 6, 125, 45, 30, 3, 149
+GUST_EMITTER_SMALL = 35
 ITEM_ARROW, ITEM_SNOWBALL, ITEM_PEARL = 1032, 1155, 1289
 
 def offline_uuid(name):
@@ -47,6 +52,8 @@ class Bot(javabot.Client):
         self.damaged = []
         self.hist = {}       # entity id -> {index: [values in order]}
         self.effects = []    # (effect id, amplifier, duration) on this player
+        self.explosions = [] # parsed explode packets
+        self.motion = []     # add_entity_motion: (id, raw bytes)
 
     def on_packet(self, pid, data):
         if self.state == 'play':
@@ -84,6 +91,11 @@ class Bot(javabot.Client):
                 n, j = rvi(data, 0); group = data[j:j+n].decode(); j += n
                 ticks, _ = rvi(data, j)
                 self.cooldowns.append((group, ticks))
+            elif pid == EXPLODE:
+                self.explosions.append(parse_explode(data))
+            elif pid == ADD_ENTITY_MOTION:
+                eid, j = rvi(data, 0)
+                self.motion.append((eid, data[j:]))
             elif pid == UPDATE_MOB_EFFECT:
                 eid, j = rvi(data, 0); eff, j = rvi(data, j); amp, j = rvi(data, j); dur, j = rvi(data, j)
                 if eid == self.id:
@@ -248,6 +260,28 @@ def main():
         expect(r and abs(max(r) - 3.0) < 0.01 and r[-1] < 2.5, f'radius 3, shrinking (half a block for the thrower) ({r[:3]}..{r[-1:]})')
         expect(h.get(10, [None])[-1] == (28, 0xFFCD5CAB - (1 << 32)), f'regeneration-coloured particles ({h.get(10)})')
     expect((9, 0, 225) in a.effects, f'a quarter of regeneration for the thrower ({a.effects})')
+
+    # ---- wind charges: thrown at the wall in front, a gust that pushes the thrower ----
+    a.run('give ProjOp wind_charge 2', 0.4)   # into the slot the potion left
+    a.walk(a.pos[0], z + 7.5); a.hold(5); a.pump(0.3)
+    a.events.clear(); a.spawned.clear(); a.cooldowns.clear(); a.explosions.clear(); a.motion.clear()
+    a.use_item(0, 0); a.pump(0.1)
+    a.use_item(0, 0); a.pump(0.6)
+    charges = [s for s in a.of(WIND_CHARGE) if s[5] == a.id]
+    expect(len(charges) == 1, f'one wind charge, the second blocked by the cooldown ({a.spawned})')
+    expect(('minecraft:wind_charge', 10) in a.cooldowns, f'a half second cooldown ({a.cooldowns})')
+    ex = [e for e in a.explosions if e]
+    expect(len(a.explosions) == 1 and ex, f'one explode packet, every byte read ({a.explosions})')
+    if ex:
+        e = ex[0]
+        expect(e['particle'] == GUST_EMITTER_SMALL and e['sound'] == 'minecraft:entity.wind_charge.wind_burst' and e['parts'] == [],
+               f'a small gust, the wind burst sound, no block particles ({e})')
+        expect(abs(e['radius'] - 1.2) < 1e-6, f'radius 1.2 ({e["radius"]})')
+    # The second charge, at the bot's own feet once the cooldown is over: a wind jump.
+    a.pump(0.3); a.motion.clear()
+    a.use_item(0, 90); a.pump(0.5)
+    mine = [m for m in a.motion if m[0] == a.id]
+    expect(mine, f'a charge at the feet pushes the thrower with add_entity_motion ({a.motion})')
     print('done')
 
 if __name__ == '__main__':

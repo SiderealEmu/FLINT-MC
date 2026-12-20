@@ -6,7 +6,9 @@
 // client's cooldown and takes the thrower to the wall for 5 damage, and a crossbow loads
 // (its sounds, chargedItem in its NBT) and fires a critical arrow when used again, and a
 // lingering potion leaves a minecraft:area_effect_cloud (Geyser's metadata: radius, colour,
-// mob_spell particles, the client's own timer off) that shrinks as it gives its effect.
+// mob_spell particles, the client's own timer off) that shrinks as it gives its effect, and
+// a wind charge (minecraft:wind_charge_projectile) bursts on the wall with the wind
+// explosion particles and the wind_charge.burst sound.
 // The server must read console commands from a file: node bproj.js <port> <console file>
 // appends "op BedProj" to it.
 const bedrock = require('bedrock-protocol')
@@ -197,6 +199,21 @@ async function main() {
   }
   const eff = since(m, 'mob_effect').filter(p => String(p.runtime_entity_id) === String(me))
   check('regeneration for the thrower', eff.some(p => p.duration === 225), short(eff))
+
+  // ---- wind charges ----
+  await run('give BedProj wind_charge 2', 400)   // into the slot the potion left
+  rot.yaw = 0
+  await walk(eye.x, Z + 7.5)
+  await sleep(300)
+  m = mark()
+  use(5)
+  await sleep(800)
+  const winds = since(m, 'add_entity').filter(p => p.entity_type === 'minecraft:wind_charge_projectile')
+  check('a wind charge is thrown', winds.length === 1, short(since(m, 'add_entity').map(p => p.entity_type)))
+  check('with its cooldown', since(m, 'client_start_item_cooldown').some(p => p.category === 'wind_charge' && p.duration === 10), short(since(m, 'client_start_item_cooldown')))
+  check('it bursts with the wind_charge.burst sound', sounds(m).includes('wind_charge.burst'), short(sounds(m)))
+  const parts = since(m, 'spawn_particle_effect').map(p => p.particle_name)
+  check('and the wind explosion particles', parts.includes('minecraft:wind_explosion_emitter'), short(parts))
 
   await run('gamerule natural_health_regeneration true')
   await run('difficulty easy')

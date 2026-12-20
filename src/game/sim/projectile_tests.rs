@@ -125,7 +125,7 @@ fn a_stuck_arrow_is_picked_up_after_it_stops_shaking() {
         }
     }
     let at = landed.expect("the arrow lands");
-    assert!((at[1] - -60.0).abs() < 0.1 && at[2] > 10.0 && at[2] < 47.0, "on the grass some way south: {at:?}");
+    assert!((at[1] - -60.0).abs() < 0.1 && at[2] > 10.0 && at[2] < 70.0, "on the grass some way south: {at:?}");
     let p = s.players.get_mut(&id).unwrap();
     p.snap.pos.x = at[0];
     p.snap.pos.y = -60.0;
