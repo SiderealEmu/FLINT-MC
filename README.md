@@ -31,8 +31,9 @@ Supports **Java Edition 26.4.1** and **Bedrock Edition 1.26.71**.
 - **Your worlds just work.** Flint reads and saves worlds in vanilla's own format, so you
   can bring an existing world and take it back to vanilla any time.
 - **Plugins for both editions.** Drop a plugin into the `plugins` folder and it works for
-  Java and Bedrock players alike, with nothing to install on their side. Plugins run in a
-  sandbox, so a broken one can't take the server down.
+  Java and Bedrock players alike, with nothing to install on their side. Plugins can react
+  to and change players, mobs, blocks, items and the world, and they run in a sandbox, so a
+  broken one can't take the server down.
 
 | | Flint | Vanilla | Paper |
 |---|---:|---:|---:|

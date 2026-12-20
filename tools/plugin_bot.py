@@ -2,6 +2,9 @@
 # (plugin-sdk/examples/showcase) and check that what it does reaches them: welcome message
 # and title, its commands in the command tree, replies, tab completion, the chat filter,
 # protected gold blocks, no TNT, timers, saved data, /plugins and reload.
+# With the warden plugin (plugin-sdk/examples/warden) in plugins/ as well, it also checks
+# the world side of the API: refused logins, mobs, rich items, containers, explosions,
+# water that will not flow over gold, the plugin's store and messages between plugins.
 #
 # The server runs in offline mode on a flat creative world with the plugin in plugins/ and
 # ops.json naming PlugOp at level 4:
@@ -40,6 +43,169 @@ def suggestions(bot, line, tr=9):
         if d[j]: _, j = text(d, j + 1)
         else: j += 1
     return start, names
+
+def bars(bot):
+    """Action bar lines since the last clear."""
+    return [text(d, 0)[0] for p, d in bot.pk if p == 125 and d[-1] == 1]
+
+def wait(bot, what, secs=3.0):
+    """Pump until a chat line holding `what` arrives (a bot that was not listening for a
+    while has a backlog to read first)."""
+    end = time.time() + secs
+    while time.time() < end and not any(what in c for c in bot.chat):
+        bot.pump(0.1)
+    return any(what in c for c in bot.chat)
+
+def passed(bot, test):
+    r = bot.run('execute ' + test)
+    return any('Test passed' in x for x in r)
+
+def warden(op, user, out, folder):
+    """The warden plugin (plugin-sdk/examples/warden): entities, blocks changing by
+    themselves, explosions, rich items, containers, effects, storage, plugin messages."""
+    op.run('kill @e[type=!player]')
+    op.run('tp PlugOp 40.5 ~ 40.5', 0.5)
+    x, fy, z = 40, int(round(op.pos[1])), 40   # feet level; the ground block is fy - 1
+    gy = fy - 1
+
+    # Logins a plugin refuses, with its reason.
+    griefer = Bot('Griefer7', f'{out}/Griefer7')
+    try:
+        for _ in range(40):
+            griefer.pump(0.05)
+            if griefer.kicked: break
+    except (EOFError, OSError):
+        pass
+    expect(griefer.kicked and 'does not let griefers in' in griefer.kicked and griefer.id is None, f'a plugin refuses a login with its reason ({griefer.kicked})')
+    try: griefer.sock.close()
+    except OSError: pass
+
+    # Any command a player types can be stopped, vanilla ones too.
+    user.pump(0.5); user.chat.clear()
+    r = list(op.run('me sells spam'))
+    user.pump(0.3)
+    expect(any('frowns at spam' in c for c in r) and not any('sells spam' in c for c in user.chat), f'a plugin stops a vanilla command (op {r}, user {user.chat})')
+    user.chat.clear()
+    op.run('me waves')
+    expect(wait(user, 'PlugOp waves'), f'other commands still run ({user.chat})')
+
+    # Storage: a home, kept in the plugin's own store.
+    r = op.run('sethome')
+    expect(any('Home set' in c for c in r), f'/sethome saves to the plugin store ({r})')
+    op.run(f'tp PlugOp 60.5 {fy + 8} 60.5', 0.4)
+    r = op.run('home', 0.8)
+    expect(any('Welcome home' in c for c in r) and abs(op.pos[0] - 40.5) < 1 and abs(op.pos[2] - 40.5) < 1, f'/home teleports back ({r}, {op.pos})')
+    expect(any(n == 'minecraft:entity.enderman.teleport' for n, *_ in op.sounds), f'the plugin plays a sound ({[n for n, *_ in op.sounds][-3:]})')
+
+    # Entities: spawn one with data, find it, protect it, remove it.
+    r = list(op.run('pet minecraft:cow', 0.8))
+    expect(any('Spawned minecraft:cow #' in c for c in r) and any(e[0] == 'add_entity' for e in op.events), f'/pet spawns a mob ({r})')
+    expect(passed(op, 'if entity @e[type=cow,name="PlugOp\'s pet"]'), 'the mob carries the name the plugin gave it')
+    r = list(op.run('nearby'))
+    expect(any('minecraft:cow' in c for c in r), f'the plugin lists nearby entities ({r})')
+    op.run('damage @e[type=cow,name="PlugOp\'s pet",limit=1] 6 minecraft:player_attack by PlugOp', 0.6)
+    hurt_bar = bars(op)
+    r = list(op.run('data get entity @e[type=cow,name="PlugOp\'s pet",limit=1] Health'))
+    expect(any('10.0f' in c for c in r) and any('Pets cannot be hurt' in b for b in hurt_bar), f'a plugin cancels damage to a mob ({r}, {hurt_bar})')
+    r = list(op.run('summon minecraft:creeper'))
+    expect(passed(op, 'unless entity @e[type=creeper]'), f'a plugin stops a mob from spawning ({r})')
+    op.run(f'summon minecraft:zombie {x + 3} {fy} {z} {{NoAI:1b,CustomName:"Target"}}', 0.4)
+    op.run('damage @e[type=zombie,name=Target,limit=1] 100 minecraft:player_attack by PlugOp', 1.0)
+    bounty = [c for c in op.chat if 'Bounty for the zombie' in c]
+    expect(bounty and passed(op, 'if entity @e[type=item,nbt={Item:{id:"minecraft:emerald"}}]'), f'a mob death reaches the plugin, which drops an item ({op.chat})')
+    r = list(op.run('unpet', 0.6))
+    expect(any('Sent 1 pet(s) away' in c for c in r) and passed(op, 'unless entity @e[type=cow,name="PlugOp\'s pet"]'), f'the plugin removes an entity ({r})')
+    op.run('kill @e[type=!player]')
+
+    # Items with a name, lore, enchantments and the plugin's own data.
+    op.run('clear')
+    r = list(op.run('excalibur', 0.8))
+    expect(any('Excalibur: sharpness 5, 1 line(s) of lore' in c and 'warden:1b' in c for c in r), f'a rich item goes in and reads back ({r})')
+    r = list(op.run('data get entity PlugOp Inventory[0].components'))
+    line = ''.join(r)
+    expect('Excalibur' in line and 'minecraft:sharpness' in line and 'Forged by a plugin' in line and 'warden' in line, f'the game holds the item as vanilla data ({r})')
+
+    # Health, food, effects and experience.
+    r = list(op.run('heal', 0.8))
+    expect(any('Healed to 20 with 1 effect(s), level 1' in c for c in r), f'/heal sets health, effects and experience ({r})')
+    r = list(op.run('effect clear PlugOp minecraft:regeneration'))
+    expect(any('Removed effect' in c for c in r), f'the effect is a real one ({r})')
+    op.run('xp set PlugOp 0 levels'); op.run('xp set PlugOp 0 points')
+
+    # Containers.
+    op.run(f'setblock {x} {gy} {z} minecraft:chest')
+    r = list(op.run('fill-chest', 0.8))
+    expect(any('holds 6 item(s)' in c for c in r), f'the plugin fills a container ({r})')
+    r = list(op.run(f'data get block {x} {gy} {z} Items'))
+    expect(''.join(r).count('minecraft:emerald') == 3, f'the chest holds the items ({r})')
+    op.run(f'setblock {x} {gy} {z} minecraft:grass_block')
+
+    # World facts and plugin-to-plugin messages.
+    r = list(op.run('report'))
+    line = ''.join(r)
+    expect('for Java 26.4.1 and Bedrock' in line and 'biome minecraft:' in line and f'top y={gy}' in line and 'plugins: showcase,warden' in line and 'keep_inventory=false' in line, f'/report reads the server and the world ({r})')
+    user.chat.clear()
+    r = list(op.run('ping-plugins', 0.8))
+    expect(wait(user, 'Pong from showcase to warden (PlugOp)'), f'plugins send each other messages ({r}, {user.chat})')
+
+    # Sounds, particles and lightning the plugin makes.
+    op.events.clear()
+    r = list(op.run('zap', 0.8))
+    expect(any('Zap!' in c for c in r) and any(e[0] == 'add_entity' for e in op.events), f'/zap strikes lightning ({r})')
+
+    # Explosions: the plugin's own breaks nothing; TNT explodes but keeps the blocks.
+    op.run('boom', 0.8)
+    expect(passed(op, f'if block {x} {gy} {z + 4} minecraft:grass_block'), 'an explosion made by the plugin leaves blocks alone')
+    op.run(f'summon minecraft:tnt {x + 8}.5 {fy} {z}.5 {{fuse:8}}', 1.6)
+    expect(passed(op, f'if block {x + 8} {gy} {z} minecraft:grass_block') and passed(op, 'unless entity @e[type=tnt]'), 'TNT goes off without breaking blocks')
+
+    # Blocks changing by themselves: water does not flow over gold.
+    wx = x + 28
+    op.run(f'fill {wx - 1} {gy} {z} {wx - 1} {gy} {z} minecraft:gold_block')
+    op.run(f'setblock {wx} {fy} {z} minecraft:water', 2.5)
+    expect(passed(op, f'if block {wx - 1} {fy} {z} minecraft:air') and passed(op, f'if block {wx + 1} {fy} {z} minecraft:water'), 'water flows, but not over the gold block')
+    op.run(f'fill {wx - 8} {fy} {z - 8} {wx + 8} {fy} {z + 8} minecraft:air')
+    op.run(f'setblock {wx - 1} {gy} {z} minecraft:grass_block')
+    r = list(op.run('counters'))
+    expect(any('fluid=' in c and 'spawns=' in c for c in r), f'the plugin heard about block changes ({r})')
+
+    # What players do: dropping, picking up, sneaking, swapping hands.
+    op.run('kill @e[type=item]')
+    op.run('clear')
+    op.run('item replace entity PlugOp hotbar.0 with minecraft:bedrock', 0.3)
+    op.send(54, struct.pack('>h', 0)); op.pump(0.2)
+    op.pk.clear()
+    op.drop_one(); op.pump(0.5)
+    drop_bar = bars(op)
+    expect(any('Bedrock stays with you' in b for b in drop_bar), f'a plugin stops an item being dropped ({drop_bar})')
+    expect(passed(op, 'if items entity PlugOp hotbar.0 minecraft:bedrock') and passed(op, 'unless entity @e[type=item]'), 'the item stays in the inventory')
+    op.run('item replace entity PlugOp hotbar.0 with minecraft:dirt', 0.3)
+    op.drop_one(); op.pump(0.5)
+    expect(passed(op, 'if entity @e[type=item,nbt={Item:{id:"minecraft:dirt"}}]'), 'other items still drop')
+    op.run('kill @e[type=item]')
+    op.run('clear')
+    op.run(f'summon minecraft:item {x}.5 {fy} {z}.5 {{Item:{{id:"minecraft:barrier",count:1}},PickupDelay:0}}', 1.5)
+    expect(passed(op, 'if entity @e[type=item]'), 'a plugin stops an item being picked up')
+    op.run('kill @e[type=item]')
+    op.pk.clear()
+    op.sneak(True); op.pump(0.4)
+    sneak_bar = bars(op)
+    op.sneak(False); op.pump(0.2)
+    expect(any('Sneaking' in b for b in sneak_bar), f'the plugin hears about sneaking ({sneak_bar})')
+    op.run('item replace entity PlugOp hotbar.0 with minecraft:stick', 0.3)
+    op.chat.clear()
+    op.send(41, vi(8) + javabot.pos_long(0, 0, 0) + bytes([0]) + vi(0)); op.pump(0.5)
+    menu = [c for c in op.chat if 'Warden menu' in c]
+    expect(menu and passed(op, 'if items entity PlugOp hotbar.0 minecraft:stick') and passed(op, 'unless items entity PlugOp weapon.offhand *'), f'swapping hands opens the plugin menu instead ({menu})')
+
+    # Game modes: only operators may spectate.
+    user.pump(0.5); user.chat.clear()
+    op.run('gamemode spectator PlugUser', 0.5)
+    expect(wait(user, 'Only operators may spectate') and passed(op, 'unless entity @a[name=PlugUser,gamemode=spectator]'), f'a plugin refuses a game mode change ({user.chat})')
+    op.run('gamemode spectator PlugOp', 0.4)
+    expect(passed(op, 'if entity @a[name=PlugOp,gamemode=spectator]'), 'an operator may spectate')
+    op.run('gamemode creative PlugOp', 0.4)
+    op.run('home', 0.6)
 
 def main():
     if sys.argv[1] == 'ops':
@@ -134,10 +300,15 @@ def main():
 
     r = op.run('plugins')
     expect(any('showcase 0.1.0' in x for x in r), f'/plugins lists the plugin ({r})')
+    has_warden = any('warden' in x for x in r)
+    count = 2 if has_warden else 1
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
     expect(any('Whoosh!' in x for x in r) and op.pos and abs(op.pos[0] - 20) > 5, f'/spawn teleports ({r}, {op.pos})')
+
+    if has_warden:
+        warden(op, user, out, folder)
 
     # Fall damage is cancelled (after spawn protection runs out): fall ten blocks.
     op.run('gamemode survival')
@@ -160,11 +331,19 @@ def main():
     expect(joins_now == joins_before + 2, f'the plugin saves data in its folder ({joins_before} -> {joins_now})')
 
     r = op.run('plugins reload', 1.0)
-    expect(any('Reloaded 1 plugin(s)' in x for x in r), f'/plugins reload ({r})')
+    expect(any(f'Reloaded {count} plugin(s)' in x for x in r), f'/plugins reload ({r})')
     r = op.run('hello')
     expect('Hello, PlugOp!' in ''.join(r), f'commands work after a reload ({r})')
     r = user.run('plugins reload')
     expect(not any('Reloaded' in x for x in r), f'a regular player cannot reload ({r})')
+    if has_warden:
+        # The plugin's store was saved when it was switched off and read back.
+        op.run('tp PlugOp 0 200 0', 0.4)
+        r = op.run('home', 0.8)
+        expect(any('Welcome home' in x for x in r) and op.pos and abs(op.pos[0] - 40.5) < 1 and op.pos[1] < 100, f'the saved home survives a reload ({r}, {op.pos})')
+        r = op.run('report')
+        starts = [int(x.rsplit('#', 1)[1]) for x in r if 'start #' in x]
+        expect(starts and starts[0] >= 2, f'the plugin counts its starts in its store ({r})')
 
     op.sock.close(); user.sock.close()
 
