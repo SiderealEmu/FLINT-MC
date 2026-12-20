@@ -675,7 +675,7 @@ impl Sim {
     /// with count 1): how many players got it.
     fn send_vibration_particle(&self, dest: VibrationDest, arrival: i32, origin: [f64; 3], dest_pos: [f64; 3]) -> usize {
         let mut java: Option<Arc<CmdEvent>> = None;
-        let mut bedrock: Option<Arc<Event>> = None;
+        let mut bedrock: Option<Arc<[u8]>> = None;
         let mut n = 0;
         for p in self.players.values() {
             let (dx, dy, dz) = (p.snap.pos.x - origin[0], p.snap.pos.y - origin[1], p.snap.pos.z - origin[2]);
@@ -692,7 +692,7 @@ impl Sim {
             } else {
                 // Bedrock's vibration signal: from, to, and how long it flies (Geyser's
                 // mapping of the Java particle).
-                let ev = bedrock.get_or_insert_with(|| {
+                let body = bedrock.get_or_insert_with(|| {
                     let vec3 = |v: [f64; 3]| {
                         let mut c = Compound::new();
                         c.insert("type", Tag::String("vec3".into()));
@@ -706,9 +706,9 @@ impl Sim {
                     tag.insert("target", vec3(dest_pos));
                     tag.insert("speed", Tag::Float(20.0));
                     tag.insert("timeToLive", Tag::Float(arrival as f32 / 20.0));
-                    Arc::new(bedrock_level_event_nbt(origin, BEDROCK_VIBRATION_SIGNAL, &tag))
+                    bedrock_nbt_body(&tag)
                 });
-                let _ = p.tx.send(ev.clone());
+                p.send(Event::BedrockLevelEventNbt { pos: origin, id: BEDROCK_VIBRATION_SIGNAL, body: body.clone() });
             }
         }
         n
@@ -716,13 +716,13 @@ impl Sim {
 
     /// A Bedrock `LevelEventGeneric` for the Bedrock players within `range` of `at`.
     pub(super) fn bedrock_event_nbt(&self, at: [f64; 3], range: f64, id: i32, tag: impl FnOnce() -> Compound) {
-        let mut ev: Option<Arc<Event>> = None;
+        let mut body: Option<Arc<[u8]>> = None;
         let mut tag = Some(tag);
         for p in self.players.values() {
             let (dx, dy, dz) = (p.snap.pos.x - at[0], p.snap.pos.y - at[1], p.snap.pos.z - at[2]);
             if p.snap.edition == Edition::Bedrock && dx * dx + dy * dy + dz * dz <= range * range {
-                let ev = ev.get_or_insert_with(|| Arc::new(bedrock_level_event_nbt(at, id, &(tag.take().unwrap())())));
-                let _ = p.tx.send(ev.clone());
+                let body = body.get_or_insert_with(|| bedrock_nbt_body(&(tag.take().unwrap())()));
+                p.send(Event::BedrockLevelEventNbt { pos: at, id, body: body.clone() });
             }
         }
     }
@@ -915,7 +915,11 @@ impl Sim {
             let idle = l.idle();
             let ls = &mut self.eng.listeners;
             ls.blocks.insert(p, l);
-            ls.by_chunk.entry((p[0] >> 4, p[2] >> 4)).or_default().push(p);
+            // Kept in position order, so who hears an event first never depends on the
+            // order the chunks were loaded in.
+            let list = ls.by_chunk.entry((p[0] >> 4, p[2] >> 4)).or_default();
+            let at = list.partition_point(|q| *q < p);
+            list.insert(at, p);
             if !idle {
                 ls.queue(p);
             }
@@ -928,7 +932,9 @@ impl Sim {
         if self.eng.listeners.blocks.is_empty() {
             return Vec::new();
         }
-        self.eng.listeners.blocks.keys().filter(|p| !active.contains(*p)).copied().collect()
+        let mut out: Vec<P> = self.eng.listeners.blocks.keys().filter(|p| !active.contains(*p)).copied().collect();
+        out.sort_unstable();
+        out
     }
 
     /// A block entity stopped ticking (out of every player's range, or its block is gone):
@@ -991,7 +997,8 @@ impl Sim {
 
     /// Write every changed listener of the active level into its chunk (autosave, shutdown).
     pub(super) fn store_listeners(&mut self) {
-        let dirty: Vec<P> = self.eng.listeners.blocks.iter().filter(|(_, l)| l.dirty).map(|(p, _)| *p).collect();
+        let mut dirty: Vec<P> = self.eng.listeners.blocks.iter().filter(|(_, l)| l.dirty).map(|(p, _)| *p).collect();
+        dirty.sort_unstable();
         for p in dirty {
             self.store_listener(p);
         }
@@ -1048,10 +1055,10 @@ fn tall_collider(state: u16) -> bool {
 /// Bedrock level event 2027: a vibration signal flying to its listener.
 const BEDROCK_VIBRATION_SIGNAL: i32 = 2027;
 
-/// A Bedrock `LevelEventGeneric` event: the data is the compound's tags without the root's
-/// type and name.
-fn bedrock_level_event_nbt(pos: [f64; 3], id: i32, tag: &Compound) -> Event {
+/// The data of a Bedrock `LevelEventGeneric`: the compound's tags without the root's type
+/// and name.
+fn bedrock_nbt_body(tag: &Compound) -> Arc<[u8]> {
     let mut nbt = Vec::new();
     crate::nbt::write_bedrock_network(tag, &mut nbt);
-    Event::BedrockLevelEventNbt { pos, id, body: nbt[2..].into() }
+    nbt[2..].into()
 }

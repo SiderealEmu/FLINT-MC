@@ -113,11 +113,6 @@ fn dir_of(d: Dir) -> u8 {
     d as u8
 }
 
-fn shuffled<T: Copy, const N: usize>(mut v: [T; N]) -> [T; N] {
-    fastrand::shuffle(&mut v);
-    v
-}
-
 // ====================================================================== sensors
 
 /// `SculkSensorBlock.RESONANCE_PITCH_BEND`: the note an amethyst block answers with, by
@@ -799,7 +794,7 @@ impl Sim {
             v.try_into().unwrap()
         });
         let mut target = p;
-        for o in shuffled(offsets) {
+        for o in Self::shuffled(offsets) {
             let n = [p[0] + o[0], p[1] + o[1], p[2] + o[2]];
             let st = self.bs(n);
             if matches!(role(st), Role::Sculk | Role::Vein) && self.cursor_unobstructed(p, o) {
@@ -828,6 +823,12 @@ impl Sim {
         } else {
             open(dx) || open(dy)
         }
+    }
+
+    /// A shuffled copy (vanilla `Util.shuffledCopy`, `Direction.allShuffled`).
+    fn shuffled<T: Copy, const N: usize>(mut v: [T; N]) -> [T; N] {
+        fastrand::shuffle(&mut v);
+        v
     }
 
     // ================================================================== sculk veins
@@ -952,7 +953,7 @@ impl Sim {
     fn vein_place_sculk(&mut self, p: P) -> bool {
         let st = self.bs(p);
         let x = ids();
-        for support in shuffled(Dir::ALL) {
+        for support in Self::shuffled(Dir::ALL) {
             if !has_face(st, support) {
                 continue;
             }
