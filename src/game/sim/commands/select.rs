@@ -92,7 +92,7 @@ impl Sim {
 
     /// An entity id by UUID (players, items, orbs and mobs).
     pub(in crate::game::sim) fn ent_by_uuid(&self, u: Uuid) -> Option<i32> {
-        if let Some(p) = self.players.values().find(|p| p.snap.uuid == u) {
+        if let Some(p) = self.players.all().find(|p| p.snap.uuid == u) {
             return Some(p.snap.id);
         }
         if let Some((id, _)) = self.entities.iter().find(|(_, e)| e.uuid == u) {
@@ -136,14 +136,17 @@ impl Sim {
         let (ty, size) = match e.body {
             Body::Item { .. } => ("minecraft:item", ITEM_SIZE),
             Body::Xp { .. } => ("minecraft:experience_orb", ORB_SIZE),
+            Body::Falling(_) => ("minecraft:falling_block", super::super::falling::SIZE),
+            Body::Tnt(_) => ("minecraft:tnt", super::super::explosion::TNT_SIZE),
         };
         Some(Ent { id, uuid: e.uuid, ty, pos: e.pos, rot: [0.0, 0.0], width: size, height: size, eye: size * 0.85, alive: true })
     }
 
     /// Every entity in the order it was added (ids are handed out in order, like
-    /// vanilla's insertion-ordered entity lookup).
-    pub(in crate::game::sim) fn all_ents(&self) -> Vec<Ent> {
-        let mut ids: Vec<i32> = self.players.keys().copied().collect();
+    /// vanilla's insertion-ordered entity lookup). `every_dim`: players of every dimension,
+    /// not just the active one (selectors without a position, like vanilla's).
+    pub(in crate::game::sim) fn all_ents(&self, every_dim: bool) -> Vec<Ent> {
+        let mut ids: Vec<i32> = if every_dim { self.players.all_ids().copied().collect() } else { self.players.keys().copied().collect() };
         ids.extend(self.entities.keys().copied());
         ids.extend(self.mobs.list.iter().filter(|(_, m)| !m.removed).map(|(id, _)| *id));
         ids.sort_unstable();
@@ -156,7 +159,7 @@ impl Sim {
 
     /// The player with this name (any case), if online.
     pub(in crate::game::sim) fn player_by_name(&self, name: &str) -> Option<i32> {
-        self.players.values().find(|p| p.snap.name.eq_ignore_ascii_case(name)).map(|p| p.snap.id)
+        self.players.all().find(|p| p.snap.name.eq_ignore_ascii_case(name)).map(|p| p.snap.id)
     }
 
     /// An entity's plain name (vanilla `getName().getString()`).
@@ -181,6 +184,8 @@ impl Sim {
         match self.entities.get(&id).map(|e| &e.body) {
             Some(Body::Item { stack, .. }) => item_name(stack),
             Some(Body::Xp { .. }) => Text::key("entity.minecraft.experience_orb"),
+            Some(Body::Falling(_)) => Text::key("entity.minecraft.falling_block"),
+            Some(Body::Tnt(_)) => Text::key("entity.minecraft.tnt"),
             None => Text::empty(),
         }
     }
@@ -275,6 +280,22 @@ impl Sim {
                 c.insert("Value", Tag::Short(*value as i16));
                 c.insert("Count", Tag::Int(*count as i32));
             }
+            Body::Tnt(t) => {
+                c.insert("fuse", Tag::Short(t.fuse as i16));
+                c.insert("block_state", Tag::Compound(crate::world::chunk::state_nbt(t.state)));
+                if t.power != 4.0 {
+                    c.insert("explosion_power", Tag::Float(t.power));
+                }
+            }
+            Body::Falling(f) => {
+                c.insert("BlockState", Tag::Compound(crate::world::chunk::state_nbt(f.state)));
+                c.insert("Time", Tag::Int(f.time));
+                c.insert("DropItem", Tag::Byte(f.drop_item as i8));
+                c.insert("HurtEntities", Tag::Byte(f.hurt.is_some() as i8));
+                c.insert("FallHurtAmount", Tag::Float(f.hurt.map_or(0.0, |h| h.0)));
+                c.insert("FallHurtMax", Tag::Int(f.hurt.map_or(40, |h| h.1)));
+                c.insert("CancelDrop", Tag::Byte(f.cancel_drop as i8));
+            }
         }
         let tags = self.ent_tags(id);
         if !tags.is_empty() {
@@ -289,7 +310,7 @@ impl Sim {
         match &sel.target {
             Target::Name(name) => return Ok(self.player_by_name(name).into_iter().collect()),
             Target::Uuid(u) => {
-                let hit = self.all_ents().into_iter().find(|e| e.uuid == *u).filter(|e| sel.include_entities || e.ty == "minecraft:player");
+                let hit = self.all_ents(true).into_iter().find(|e| e.uuid == *u).filter(|e| sel.include_entities || e.ty == "minecraft:player");
                 return Ok(hit.map(|e| e.id).into_iter().collect());
             }
             Target::Selector(_) => {}
@@ -320,7 +341,10 @@ impl Sim {
             }
             return Ok(if self.sel_matches(sel, &e, pos, aabb) { vec![id] } else { Vec::new() });
         }
-        let mut hits: Vec<Ent> = self.all_ents().into_iter().filter(|e| (sel.include_entities || e.ty == "minecraft:player") && self.sel_matches(sel, e, pos, aabb)).collect();
+        // Vanilla `isWorldLimited`: a position, box or distance keeps the selector to the
+        // source's dimension; otherwise players come from every dimension.
+        let limited = sel.pos.iter().any(|v| v.is_some()) || sel.delta.iter().any(|d| d.is_some()) || sel.distance.is_some();
+        let mut hits: Vec<Ent> = self.all_ents(!limited).into_iter().filter(|e| (sel.include_entities || e.ty == "minecraft:player") && self.sel_matches(sel, e, pos, aabb)).collect();
         match sel.order {
             Order::Arbitrary => {}
             Order::Nearest => hits.sort_by(|a, b| a.dist_sqr(pos).total_cmp(&b.dist_sqr(pos))),
@@ -411,9 +435,14 @@ impl Sim {
                 }
                 Filter::Advancements(list) => {
                     player.is_some()
-                        && list.iter().all(|(_, check)| match check {
-                            AdvancementCheck::Done(d) => !*d,
-                            AdvancementCheck::Criteria(c) => c.iter().all(|(_, d)| !*d),
+                        && list.iter().all(|(id, check)| {
+                            let adv = &self.cmd.adv;
+                            let full = if id.contains(':') { id.clone() } else { format!("minecraft:{id}") };
+                            let Some(i) = adv.tree.get(&full) else { return false };
+                            match check {
+                                AdvancementCheck::Done(d) => adv.is_done(e.id, i) == *d,
+                                AdvancementCheck::Criteria(c) => c.iter().all(|(name, d)| adv.crit_state(e.id, i, name) == Some(*d)),
+                            }
                         })
                 }
                 Filter::Predicate(_, inv) => *inv,

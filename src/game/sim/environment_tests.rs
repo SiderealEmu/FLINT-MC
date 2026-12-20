@@ -6,7 +6,7 @@ use super::*;
 use crate::game::player::Player;
 
 /// A survival player standing at `at` (feet), with the receiver for its events.
-fn join(s: &mut Sim, at: [f64; 3]) -> (i32, tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>) {
+pub(super) fn join(s: &mut Sim, at: [f64; 3]) -> (i32, tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>) {
     let id = 1000 + s.players.len() as i32;
     let snap = PlayerSnapshot {
         id,
@@ -18,6 +18,7 @@ fn join(s: &mut Sim, at: [f64; 3]) -> (i32, tokio::sync::mpsc::UnboundedReceiver
         bedrock: None,
         equipment: Arc::new(Default::default()),
         look: Default::default(),
+        dim: Default::default(),
         shoulders: [None; 2],
     };
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();

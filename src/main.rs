@@ -66,7 +66,6 @@ async fn run(cfg: config::Config) {
             return;
         }
     };
-    let world_for_save = world.clone();
     let settings = game::Settings {
         max_players: cfg.max_players,
         view_distance: cfg.view_distance as i32,
@@ -87,11 +86,12 @@ async fn run(cfg: config::Config) {
         plugins: plugin::Settings { enabled: cfg.plugins.enabled, folder: cfg.plugins.folder.clone().into(), max_memory_mb: cfg.plugins.max_memory_mb, timeout_ms: cfg.plugins.timeout_ms },
         ..Default::default()
     };
-    let game = game::spawn(world.clone(), settings);
+    let worlds = world::Worlds::new(world.clone());
+    let game = game::spawn(worlds.clone(), settings);
     // Background upkeep: unload chunks no player is near every 10 s, autosave every 5 minutes
     // (unless /save-off).
     {
-        let world = world.clone();
+        let worlds = worlds.clone();
         let control = game.control.clone();
         tokio::spawn(async move {
             let mut t = tokio::time::interval(std::time::Duration::from_secs(10));
@@ -100,16 +100,18 @@ async fn run(cfg: config::Config) {
             loop {
                 t.tick().await;
                 n += 1;
-                let w = world.clone();
+                let open = worlds.open();
                 let autosave = n % 30 == 0 && !control.no_autosave.load(std::sync::atomic::Ordering::Relaxed);
                 let _ = tokio::task::spawn_blocking(move || {
-                    if autosave {
-                        let saved = w.save_all();
-                        if saved > 0 {
-                            log::info!("Autosaved {saved} chunk(s)");
+                    for w in open {
+                        if autosave {
+                            let saved = w.save_all();
+                            if saved > 0 {
+                                log::info!("Autosaved {saved} chunk(s) of {}", w.dim().key());
+                            }
                         }
+                        w.unload_idle(20);
                     }
-                    w.unload_idle(20);
                 })
                 .await;
             }
@@ -162,9 +164,11 @@ async fn run(cfg: config::Config) {
         _ = game.control.stop.notified() => {}
     }
     log::info!("Shutting down");
-    world_for_save.stop_generation();
+    for w in worlds.open() {
+        w.stop_generation();
+    }
     game.stop().await;
-    let w = world_for_save.clone();
-    let saved = tokio::task::spawn_blocking(move || w.save_all()).await.unwrap_or(0);
+    let open = worlds.open();
+    let saved = tokio::task::spawn_blocking(move || open.iter().map(|w| w.save_all()).sum::<usize>()).await.unwrap_or(0);
     log::info!("Saved {saved} chunk(s)");
 }

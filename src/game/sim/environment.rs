@@ -260,6 +260,10 @@ impl Sim {
         if on_ground && mblocks::special(under) == Special::Magma && !sneaking && !frost_walker {
             hurts.push((DamageKind::HotFloor, 1.0));
         }
+        // `TurtleEggBlock.stepOn` (vanilla steps happen as the player moves).
+        if on_ground && !sneaking && (moved[0] != 0.0 || moved[2] != 0.0) {
+            self.turtle_egg_trample([pos[0].floor() as i32, (pos[1] - 0.2).floor() as i32, pos[2].floor() as i32], 100);
+        }
         let mut inside = Inside::default();
         let inner = Aabb { min: b.min.map(|v| v + 1.0e-5_f32 as f64), max: b.max.map(|v| v - 1.0e-5_f32 as f64) };
         let (lo, hi) = (inner.min.map(|v| v.floor() as i32), inner.max.map(|v| v.floor() as i32));

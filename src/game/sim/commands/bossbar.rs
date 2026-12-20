@@ -132,7 +132,7 @@ impl Bars {
 impl Sim {
     /// Online players a bar shows to.
     fn bar_viewers(&self, bar: &Bar) -> Vec<i32> {
-        self.players.values().filter(|p| bar.players.contains(&p.snap.uuid)).map(|p| p.snap.id).collect()
+        self.players.all().filter(|p| bar.players.contains(&p.snap.uuid)).map(|p| p.snap.id).collect()
     }
 
     fn bar_send(&self, bar: &Bar, op: BossOp) {
@@ -318,7 +318,7 @@ impl Sim {
                 }
                 if bar.visible {
                     let ev = |op| Arc::new(Event::Cmd(Arc::new(CmdEvent::BossBar { uuid: bar.uuid, op })));
-                    for p in self.players.values() {
+                    for p in self.players.all() {
                         if removed.contains(&p.snap.uuid) {
                             let _ = p.tx.send(ev(BossOp::Remove));
                         } else if added.contains(&p.snap.uuid) {

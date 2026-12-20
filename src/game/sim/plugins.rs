@@ -86,7 +86,7 @@ impl Sim {
         let r = f(&mut rt, self);
         self.plugins.end(rt);
         if std::mem::take(&mut self.plugins.commands_changed) {
-            for id in self.players.keys().copied().collect::<Vec<_>>() {
+            for id in self.players.all_ids().copied().collect::<Vec<_>>() {
                 self.send_commands(id);
             }
         }
@@ -353,7 +353,7 @@ impl Sim {
                 self.plugins.replace(rt);
                 self.with_plugins(|rt, h| rt.enable_all(h));
                 if std::mem::take(&mut self.plugins.commands_changed) {
-                    for id in self.players.keys().copied().collect::<Vec<_>>() {
+                    for id in self.players.all_ids().copied().collect::<Vec<_>>() {
                         self.send_commands(id);
                     }
                 }
@@ -393,7 +393,7 @@ impl Sim {
 /// What plugins may do, done the way the game's own commands do it.
 impl pl::Host for Sim {
     fn players(&self) -> Vec<pl::Player> {
-        let mut v: Vec<pl::Player> = self.players.values().map(|p| self.to_api(p)).collect();
+        let mut v: Vec<pl::Player> = self.players.all().map(|p| self.to_api(p)).collect();
         v.sort_by_key(|p| p.id);
         v
     }
@@ -403,7 +403,7 @@ impl pl::Host for Sim {
     }
 
     fn find_player(&self, name: &str) -> Option<pl::Player> {
-        self.players.values().find(|p| p.snap.name.eq_ignore_ascii_case(name)).map(|p| self.to_api(p))
+        self.players.all().find(|p| p.snap.name.eq_ignore_ascii_case(name)).map(|p| self.to_api(p))
     }
 
     fn broadcast(&mut self, msg: &str) {

@@ -9,6 +9,7 @@
 //! `Event`s back into their own protocol. Movement is batched: each tick produces a single
 //! shared `Arc<Event::Moves>` that every connection receives once.
 
+pub mod advancement;
 pub mod banner;
 pub mod attribute;
 pub mod container;
@@ -76,6 +77,8 @@ pub struct PlayerSnapshot {
     pub equipment: Arc<[ItemStack; 6]>,
     /// What others see of the player's effects (invisible, glowing, particles).
     pub look: Arc<effect::Look>,
+    /// The dimension the player is in (others only see players in their own).
+    pub dim: crate::world::dim::Dim,
     /// Parrots riding on the left and right shoulder.
     pub shoulders: [Option<Shoulder>; 2],
 }
@@ -111,6 +114,10 @@ pub enum EntityKind {
     Item(ItemStack),
     /// An experience orb worth this many points.
     Xp(u16),
+    /// A falling block showing this block state.
+    FallingBlock(u16),
+    /// Lit TNT: ticks left and the block it shows.
+    Tnt { fuse: i32, state: u16 },
 }
 
 #[derive(Clone, Debug)]
@@ -165,6 +172,11 @@ pub enum Event {
     ItemBroke { id: i32, slot: u8 },
     /// A player came back to life somewhere else (others respawn their body).
     PlayerRespawned(PlayerSnapshot),
+    /// Another player went to another dimension: connections in the old one remove them,
+    /// those in the new one show them. Everyone gets it.
+    PlayerDimension(PlayerSnapshot),
+    /// This player goes to another dimension (portal, command or respawn).
+    ChangeDimension(Box<DimChange>),
     /// Vanilla `blockEvent`: a chest or shulker lid (action 1, param = viewers), a note...
     /// `block` is the block's registry index.
     BlockAction { x: i32, y: i32, z: i32, action: u8, param: u8, block: u16 },
@@ -178,6 +190,10 @@ pub enum Event {
     Teleported { id: i32 },
     /// A sound at a position (Java sound event name, Bedrock level sound name).
     Sound { java: &'static str, bedrock: &'static str, pos: [f64; 3], volume: f32, pitch: f32 },
+    /// An explosion's effects: its sound and particles, and how many blocks it hit.
+    Explosion { center: [f64; 3], radius: f32, blocks: i32, small: bool },
+    /// A push added to the player's own motion (explosion knockback).
+    Impulse([f64; 3]),
     /// A Bedrock level sound event (registry name, such as "power.on") with its extra data.
     /// When `state` is not air its Bedrock block runtime id is sent as the extra data (door
     /// and button sounds pick the block's own sound set). `entity` names the entity type
@@ -286,6 +302,9 @@ pub type EventRx = mpsc::UnboundedReceiver<Arc<Event>>;
 pub struct JoinInfo {
     pub id: i32,
     pub spawn: Pos,
+    /// The dimension the player is in, and its world (chunks come from it).
+    pub dim: crate::world::dim::Dim,
+    pub world: Arc<crate::world::World>,
     pub gamemode: u8,
     pub others: Vec<PlayerSnapshot>,
     pub entities: Vec<EntitySnapshot>,
@@ -293,6 +312,28 @@ pub struct JoinInfo {
     pub time: time::TimeSync,
     /// Rain and thunder strengths (0 to 1) when it is raining, else None.
     pub weather: Option<(f32, f32)>,
+}
+
+/// What a connection needs to move its player to another dimension.
+pub struct DimChange {
+    pub dim: crate::world::dim::Dim,
+    /// The new dimension's world (chunks come from it from now on).
+    pub world: Arc<crate::world::World>,
+    pub pos: Pos,
+    pub gamemode: u8,
+    /// The player died and respawns here (the client starts over instead of keeping data).
+    pub respawn: bool,
+    /// Players and entities already in the new dimension.
+    pub others: Vec<PlayerSnapshot>,
+    pub entities: Vec<EntitySnapshot>,
+    pub time: time::TimeSync,
+    pub weather: Option<(f32, f32)>,
+}
+
+impl std::fmt::Debug for DimChange {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DimChange").field("dim", &self.dim).field("pos", &self.pos).field("respawn", &self.respawn).finish_non_exhaustive()
+    }
 }
 
 /// Mining actions.
@@ -317,6 +358,8 @@ pub enum ToGame {
     Sneak { id: i32, sneaking: bool },
     /// The player started or stopped flying (creative and spectator only).
     Flying { id: i32, on: bool },
+    /// The client opened a tab of the advancement screen.
+    SeenAdvancements { id: i32, tab: String },
     /// Right-click in the air (start eating...).
     UseItem { id: i32, hand: u8, seq: i32 },
     /// Let go of the use button.
@@ -368,6 +411,16 @@ pub enum ToGame {
     Suggest { id: i32, transaction: i32, text: String },
 }
 
+impl ToGame {
+    /// The player a request comes from (None for joins and server requests).
+    pub fn player(&self) -> Option<i32> {
+        match self {
+            ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::Swing { id, .. } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } => Some(*id),
+            ToGame::Join { .. } | ToGame::Save { .. } | ToGame::Stop { .. } | ToGame::ServerCommand { .. } => None,
+        }
+    }
+}
+
 /// Server-wide switches the game controls but other tasks act on.
 #[derive(Default)]
 pub struct Control {
@@ -380,7 +433,10 @@ pub struct Control {
 #[derive(Clone)]
 pub struct GameHandle {
     tx: mpsc::UnboundedSender<ToGame>,
+    /// The overworld.
     pub world: Arc<crate::world::World>,
+    /// Every dimension (the Nether and End open when first needed).
+    pub worlds: Arc<crate::world::Worlds>,
     pub online: Arc<AtomicUsize>,
     #[allow(dead_code)]
     pub max_players: usize,
@@ -424,11 +480,12 @@ impl GameHandle {
     }
 }
 
-pub fn spawn(world: Arc<crate::world::World>, settings: Settings) -> GameHandle {
+pub fn spawn(worlds: Arc<crate::world::Worlds>, settings: Settings) -> GameHandle {
+    let world = worlds.overworld.clone();
     let (tx, rx) = mpsc::unbounded_channel();
     let online = Arc::new(AtomicUsize::new(0));
     let control = Arc::new(Control::default());
-    let handle = GameHandle { tx, world: world.clone(), online: online.clone(), max_players: settings.max_players, control: control.clone() };
+    let handle = GameHandle { tx, world: world.clone(), worlds: worlds.clone(), online: online.clone(), max_players: settings.max_players, control: control.clone() };
     // The game runs on its own thread rather than as a tokio task: plugins may block on
     // tokio there (WASI does, for files and output), which a runtime worker may not.
     let rt = tokio::runtime::Handle::current();
@@ -436,7 +493,7 @@ pub fn spawn(world: Arc<crate::world::World>, settings: Settings) -> GameHandle 
         .name("flint-game".into())
         .spawn(move || {
             let _ctx = rt.enter();
-            block_on(sim::run(rx, world, online, settings, control));
+            block_on(sim::run(rx, worlds, online, settings, control));
         })
         .expect("cannot start the game thread");
     handle

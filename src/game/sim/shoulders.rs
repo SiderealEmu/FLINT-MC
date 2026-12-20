@@ -135,8 +135,17 @@ impl Sim {
     }
 
     /// `ServerPlayer.removeEntitiesOnShoulder`: more than a second after the last landing,
-    /// the parrots come back into the world just above the player, owned by them.
+    /// the parrots come back into the world just above the player, owned by them (in the
+    /// player's dimension, whichever level is active).
     pub(super) fn drop_shoulder_parrots(&mut self, id: i32) {
+        let Some(dim) = self.players.get(&id).filter(|p| p.shoulder.iter().any(|c| !c.0.is_empty())).map(|p| p.snap.dim) else { return };
+        let back = self.dim();
+        self.enter(dim);
+        self.drop_shoulder_parrots_here(id);
+        self.enter(back);
+    }
+
+    fn drop_shoulder_parrots_here(&mut self, id: i32) {
         let now = self.world.game_time();
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.shoulder.iter().all(|c| c.0.is_empty()) || p.shoulder_since + 20 >= now {

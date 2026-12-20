@@ -36,6 +36,8 @@ pub const PLAYER_ACTION: u32 = 36;
 pub const SET_ACTOR_DATA: u32 = 39;
 pub const SET_ACTOR_MOTION: u32 = 40;
 pub const RESPAWN: u32 = 45;
+pub const CHANGE_DIMENSION: u32 = 61;
+pub const STOP_SOUND: u32 = 87;
 pub const CONTAINER_OPEN: u32 = 46;
 pub const CONTAINER_CLOSE: u32 = 47;
 pub const CRAFTING_DATA: u32 = 52;
@@ -46,6 +48,7 @@ pub const BLOCK_EVENT: u32 = 26;
 pub const BLOCK_ACTOR_DATA: u32 = 56;
 pub const PLAYER_TOGGLE_CRAFTER_SLOT_REQUEST: u32 = 306;
 pub const LEVEL_SOUND_EVENT: u32 = 123;
+pub const LEVEL_EVENT_GENERIC: u32 = 124;
 pub const PLAYER_HOT_BAR: u32 = 48;
 pub const INVENTORY_CONTENT: u32 = 49;
 pub const CONTAINER_SET_DATA: u32 = 51;
@@ -142,6 +145,10 @@ pub const META_FLAGS: u32 = 0;
 /// Other players' visible effects (packed ids).
 pub const META_VISIBLE_EFFECTS: u32 = 131;
 pub const META_VALUE: u32 = 15;
+/// A falling block's block (runtime id), a mob's variant.
+pub const META_VARIANT: u32 = 2;
+/// Primed TNT's remaining fuse.
+pub const META_FUSE_TIME: u32 = 55;
 pub const META_T_BYTE: u32 = 0;
 pub const META_T_I16: u32 = 1;
 pub const META_T_I32: u32 = 2;
@@ -154,6 +161,7 @@ pub const FLAG_SNEAKING: i64 = 1;
 pub const FLAG_SPRINTING: i64 = 3;
 pub const FLAG_USING_ITEM: i64 = 4;
 pub const FLAG_INVISIBLE: i64 = 5;
+pub const FLAG_IGNITED: i64 = 10;
 pub const FLAG_SHOW_NAME: i64 = 14;
 pub const FLAG_CLIMB: i64 = 19;
 pub const FLAG_BREATHING: i64 = 35;
@@ -172,6 +180,7 @@ pub const LEVEL_EVENT_STOP_RAINING: i32 = 3003;
 pub const LEVEL_EVENT_STOP_THUNDERSTORM: i32 = 3004;
 pub const LEVEL_EVENT_SOUND_TOTEM: i32 = 1052;
 pub const LEVEL_EVENT_START_CRACK: i32 = 3600;
+pub const LEVEL_EVENT_PARTICLE_BLOCK_EXPLOSION: i32 = 2026;
 pub const LEVEL_EVENT_STOP_CRACK: i32 = 3601;
 
 pub const ACTION_START_BREAK: i32 = 0;

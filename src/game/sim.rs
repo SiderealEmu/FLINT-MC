@@ -21,8 +21,24 @@ use std::time::Duration;
 mod beacon;
 mod bonemeal;
 mod environment;
+pub(in crate::game) mod explosion;
+pub(in crate::game) mod falling;
+mod precipitation;
+pub(in crate::game) mod speleothem;
+#[cfg(test)]
+mod speleothem_tests;
 #[cfg(test)]
 mod environment_tests;
+#[cfg(test)]
+mod falling_tests;
+#[cfg(test)]
+mod explosion_tests;
+mod scaffolding;
+#[cfg(test)]
+mod scaffolding_tests;
+mod turtle_egg;
+#[cfg(test)]
+mod turtle_egg_tests;
 mod fire;
 #[cfg(test)]
 mod fire_tests;
@@ -53,6 +69,11 @@ mod redstone_tests;
 mod tripwire;
 mod update;
 mod work;
+mod levels;
+#[cfg(test)]
+mod levels_tests;
+use crate::world::dim::Dim;
+use levels::Players;
 
 /// Server rules that affect gameplay.
 #[derive(Clone, Debug)]
@@ -91,6 +112,10 @@ const SAVE_INTERVAL: u64 = 6000;
 enum Body {
     Item { stack: ItemStack, pickup_delay: u16 },
     Xp { value: u16, count: u16 },
+    /// A block falling as an entity (sand, anvils...).
+    Falling(Box<falling::Falling>),
+    /// Lit TNT counting down.
+    Tnt(Box<explosion::Tnt>),
 }
 
 struct Entity {
@@ -109,6 +134,8 @@ impl Entity {
         let kind = match &self.body {
             Body::Item { stack, .. } => EntityKind::Item(stack.clone()),
             Body::Xp { value, .. } => EntityKind::Xp(*value),
+            Body::Falling(f) => EntityKind::FallingBlock(f.state),
+            Body::Tnt(t) => EntityKind::Tnt { fuse: t.fuse, state: t.state },
         };
         EntitySnapshot { id, uuid: self.uuid, pos: self.pos, vel: self.vel, kind }
     }
@@ -116,14 +143,21 @@ impl Entity {
         match self.body {
             Body::Item { .. } => ITEM_SIZE,
             Body::Xp { .. } => ORB_SIZE,
+            Body::Falling(_) => falling::SIZE,
+            Body::Tnt(_) => explosion::TNT_SIZE,
         }
     }
 }
 
 struct Sim {
+    /// The active level's world (see levels.rs).
     world: Arc<World>,
     s: Settings,
-    players: HashMap<i32, Player>,
+    /// Everyone online; iterating yields the active level's players (levels.rs).
+    players: Players,
+    /// Every dimension's world, and the levels that are not active.
+    worlds: Arc<crate::world::Worlds>,
+    levels: [Option<Box<levels::Level>>; 3],
     entities: HashMap<i32, Entity>,
     next_id: i32,
     tick: u64,
@@ -160,10 +194,10 @@ struct Sim {
     plugin_settings: crate::plugin::Settings,
 }
 
-pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, world: Arc<World>, online: Arc<AtomicUsize>, settings: Settings, control: Arc<Control>) {
+pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, settings: Settings, control: Arc<Control>) {
     let view = settings.view_distance;
     let plugins = settings.plugins.clone();
-    let mut sim = Sim::new(world.clone(), online, settings);
+    let mut sim = Sim::with_worlds(worlds.clone(), online, settings);
     sim.cmd.control = control;
     sim.start_plugins(&plugins);
     let mut tick = tokio::time::interval(Duration::from_millis(50));
@@ -185,18 +219,24 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, world: Arc<World>, onl
                     Some(msg) => sim.handle(msg),
                 }
             }
-            _ = keep.tick(), if !sim.players.is_empty() || sim.has_forced_chunks() => {
-                for p in sim.players.values() {
+            _ = keep.tick(), if !sim.players.nobody() || sim.has_forced_chunks() => {
+                for p in sim.players.all() {
                     let c = ChunkPos::of_block(p.snap.pos.x.floor() as i32, p.snap.pos.z.floor() as i32);
-                    world.keep_loaded(c, view + 1);
+                    if let Some(w) = worlds.opened(p.snap.dim) {
+                        w.keep_loaded(c, view + 1);
+                    }
                 }
+                // Force-loaded chunks are the overworld's.
+                let here = sim.dim();
+                sim.enter(Dim::Overworld);
                 sim.keep_forced_loaded();
+                sim.enter(here);
             }
             // Plugin timers keep running while nobody is online (the game itself waits).
-            _ = tick.tick(), if (!sim.players.is_empty() && !period.1) || (sim.players.is_empty() && sim.plugins.timers) => {
-                if sim.players.is_empty() { sim.plugin_tick() } else { sim.run_tick() }
+            _ = tick.tick(), if (!sim.players.nobody() && !period.1) || (sim.players.nobody() && sim.plugins.timers) => {
+                if sim.players.nobody() { sim.plugin_tick() } else { sim.run_tick() }
             }
-            _ = std::future::ready(()), if !sim.players.is_empty() && period.1 => sim.run_tick(),
+            _ = std::future::ready(()), if !sim.players.nobody() && period.1 => sim.run_tick(),
         }
         let now = sim.tick_period();
         if now != period {
@@ -208,7 +248,7 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, world: Arc<World>, onl
         }
     }
     sim.stop_plugins();
-    sim.save_mobs(true);
+    sim.each_level(|s| s.save_mobs(true));
     sim.save_all_blocking();
     sim.cmd.save();
     if let Some(reply) = stopped {
@@ -218,20 +258,44 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, world: Arc<World>, onl
 
 impl Sim {
     fn new(world: Arc<World>, online: Arc<AtomicUsize>, settings: Settings) -> Sim {
+        Sim::with_worlds(crate::world::Worlds::new(world), online, settings)
+    }
+
+    fn with_worlds(worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, settings: Settings) -> Sim {
+        let world = worlds.overworld.clone();
         let maps = super::map::Maps::new(&world.dir);
         let cmd = commands::CmdState::new(&world.dir, settings.cmd.clone(), Arc::new(super::Control::default()));
         let rules = super::rules::Rules::load(&world.dir);
         let time = super::time::Time::load(&world.dir);
-        let mut sim = Sim { rules, time, world, s: settings, players: HashMap::new(), entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default() };
+        let mut sim = Sim { rules, time, world, s: settings, players: Players::new(), worlds, levels: [None, None, None], entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default() };
         sim.apply_rules();
         sim
     }
 }
 
-fn broadcast_to(players: &HashMap<i32, Player>, ev: Event) {
+/// Send an event to the active level's players, or to everyone for events that are not
+/// about a place (chat, the tab list, the clocks).
+fn broadcast_to(players: &Players, ev: Event) {
     let ev = Arc::new(ev);
-    for p in players.values() {
-        let _ = p.tx.send(ev.clone());
+    if is_global(&ev) {
+        for p in players.all() {
+            let _ = p.tx.send(ev.clone());
+        }
+    } else {
+        for p in players.values() {
+            let _ = p.tx.send(ev.clone());
+        }
+    }
+}
+
+/// Events every player gets whatever their dimension. Connections themselves only show
+/// players of their own dimension (`PlayerSnapshot::dim`).
+fn is_global(ev: &Event) -> bool {
+    use super::command_out::CmdEvent as C;
+    match ev {
+        Event::Chat(_) | Event::Message { .. } | Event::PlayerJoined(_) | Event::PlayerLeft { .. } | Event::PlayerRespawned(_) | Event::PlayerDimension(_) | Event::Time(_) | Event::Weather(_) => true,
+        Event::Cmd(c) => !matches!(**c, C::Sound { .. } | C::StopSound { .. } | C::Particle { .. } | C::ChunkBiomes { .. } | C::Camera { .. } | C::ViewPos { .. }),
+        _ => false,
     }
 }
 
@@ -635,6 +699,12 @@ impl Sim {
     }
 
     fn handle(&mut self, msg: ToGame) {
+        // Everything a player does happens in their own dimension; the console and RCON
+        // run in the overworld.
+        match msg.player() {
+            Some(id) => self.enter_player(id),
+            None => self.enter(Dim::Overworld),
+        }
         match msg {
             ToGame::Join { uuid, name, edition, properties, bedrock, ip, saved, tx, reply } => self.join(uuid, name, edition, properties, bedrock, ip, saved, tx, reply),
             ToGame::Command { id, line } => self.player_command(id, &line),
@@ -655,16 +725,18 @@ impl Sim {
                 }
                 self.player_sneak(id, sneaking)
             }
+            ToGame::SeenAdvancements { id, tab } => self.adv_seen_tab(id, &tab),
             ToGame::Leave { id } => {
                 self.cmd.ips.remove(&id);
                 self.cameras_forget(id);
+                self.adv_leave(id);
                 // Whatever was on the cursor or in a crafting grid goes back in, like vanilla
                 // on disconnect; what does not fit drops where the player stood.
                 self.close_screen(id, false);
                 self.plugin_quit(id);
                 if let Some(p) = self.players.remove(&id) {
-                    self.online.store(self.players.len(), Ordering::Relaxed);
-                    log::info!("{} left; {} online", p.snap.name, self.players.len());
+                    self.online.store(self.players.total(), Ordering::Relaxed);
+                    log::info!("{} left; {} online", p.snap.name, self.players.total());
                     self.save_player(&p);
                     self.maps_forget(id);
                     self.broadcast(Event::PlayerLeft { id, uuid: p.snap.uuid });
@@ -906,7 +978,7 @@ impl Sim {
             ToGame::Respawn { id } => self.respawn(id),
             ToGame::Stop { .. } => {} // handled by the game loop
             ToGame::Save { reply } => {
-                self.save_mobs(true);
+                self.each_level(|s| s.save_mobs(true));
                 self.save_all_blocking();
                 self.cmd.save();
                 let _ = reply.send(());
@@ -920,7 +992,7 @@ impl Sim {
     #[allow(clippy::too_many_arguments)]
     fn join(&mut self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, String>>) {
         // Bans, the whitelist and the player limit (vanilla `PlayerList.canPlayerLogin`).
-        let full = self.players.len() >= self.s.max_players && !self.players.values().any(|p| p.snap.uuid == uuid);
+        let full = self.players.total() >= self.s.max_players && !self.players.all().any(|p| p.snap.uuid == uuid);
         if let Some(reason) = self.cmd.admin.login_refusal(uuid, &name, ip, full) {
             log::info!("{name} was refused: {}", reason.to_plain());
             let _ = reply.send(Err(reason.to_plain()));
@@ -930,8 +1002,9 @@ impl Sim {
         // Same account again (reconnect after a crash): the new login wins, like vanilla, and
         // keeps the old session's unsaved state.
         let mut saved = saved;
-        let stale: Vec<i32> = self.players.values().filter(|p| p.snap.uuid == uuid || *p.snap.name == *name).map(|p| p.snap.id).collect();
+        let stale: Vec<i32> = self.players.all().filter(|p| p.snap.uuid == uuid || *p.snap.name == *name).map(|p| p.snap.id).collect();
         for old in stale {
+            self.enter_player(old);
             if let Some(p) = self.players.remove(&old) {
                 log::info!("{} logged in again; dropping the old connection", p.snap.name);
                 if p.snap.uuid == uuid {
@@ -944,13 +1017,15 @@ impl Sim {
         let id = self.alloc_id();
         let (sx, sy, sz) = self.world.spawn();
         let spawn = Pos { x: sx, y: sy, z: sz, yaw: 0.0, pitch: 0.0, on_ground: true };
-        let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, properties, bedrock, equipment: Arc::new(Default::default()), look: Default::default(), shoulders: [None; 2] };
+        let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, properties, bedrock, equipment: Arc::new(Default::default()), look: Default::default(), dim: Dim::Overworld, shoulders: [None; 2] };
         let mut p = Player::new(snap, tx, self.s.gamemode);
         if let Some(c) = saved {
             if let Some(pos) = p.load_nbt(c) {
                 p.snap.pos = pos;
             }
         }
+        // The player comes back in the dimension they left from.
+        self.enter(p.snap.dim);
         p.last_held = (p.inv.selected, p.inv.held().id);
         p.snap.equipment = Arc::new(p.equipment());
         p.refresh_attrs();
@@ -958,12 +1033,12 @@ impl Sim {
         let tags = p.shoulder.clone();
         p.snap.shoulders = self.shoulder_state(&tags, [None; 2]);
         p.effects_dirty = false;
-        let others = self.players.values().map(|o| o.snap.clone()).collect();
+        let others = self.players.all().map(|o| o.snap.clone()).collect();
         let entities = self.entities.iter().map(|(&eid, e)| e.snapshot(eid)).collect();
-        let info = JoinInfo { id, spawn: p.snap.pos, gamemode: p.gamemode, others, entities, time: self.full_time_sync(), weather: self.join_weather() };
+        let info = JoinInfo { id, spawn: p.snap.pos, dim: p.snap.dim, world: self.world.clone(), gamemode: p.gamemode, others, entities, time: self.full_time_sync(), weather: self.join_weather() };
         self.broadcast(Event::PlayerJoined(p.snap.clone()));
         self.broadcast(Event::Chat(format!("§e{name} joined the game").into()));
-        log::info!("{name} joined ({edition:?}, entity {id}); {} online", self.players.len() + 1);
+        log::info!("{name} joined ({edition:?}, entity {id}, {}); {} online", p.snap.dim.key(), self.players.total() + 1);
         if reply.send(Ok(info)).is_err() {
             return;
         }
@@ -994,9 +1069,10 @@ impl Sim {
         if let Some(ip) = ip {
             self.cmd.ips.insert(id, ip);
         }
-        self.online.store(self.players.len(), Ordering::Relaxed);
+        self.online.store(self.players.total(), Ordering::Relaxed);
         self.scoreboard_sync(id);
         self.bossbar_sync(id);
+        self.adv_join(id);
         self.border_sync(id);
         self.tick_rate_sync(id);
         self.plugin_join(id);
@@ -1064,6 +1140,8 @@ impl Sim {
                 if dmg > 0.0 && self.s.fall_damage {
                     self.hurt(id, dmg as f32, DamageKind::Fall, None, fell);
                 }
+                // `TurtleEggBlock.fallOn`.
+                self.turtle_egg_trample([pos.x.floor() as i32, (pos.y - 0.2).floor() as i32, pos.z.floor() as i32], 3);
             }
         } else if dy < 0.0 {
             p.fall_distance -= dy;
@@ -1078,14 +1156,44 @@ impl Sim {
         // `/tick freeze`: only players (and functions) tick while the game is frozen.
         let runs = self.tick_rate_begin();
         // Vanilla `MinecraftServer.tickChildren`: clocks and the time sync, then the
-        // overworld's weather, before the level tick (which moves the game time on).
+        // overworld's weather, before the level ticks (the overworld's moves the game time on).
+        self.enter(Dim::Overworld);
         if runs {
             self.tick_time();
         }
         // Vanilla `ServerFunctionManager.tick`: `#minecraft:load` after a reload, `#minecraft:tick`.
         self.tick_functions();
+        self.tick_advancements();
+        if runs {
+            // The world border and scheduled functions (the overworld's level tick).
+            self.tick_commands();
+        }
+        // Each level in vanilla's order: the overworld, then the Nether, then the End.
+        for d in self.ticking_levels() {
+            self.enter(d);
+            self.tick_one_level(runs);
+        }
+        self.enter(Dim::Overworld);
+        if self.tick % 6000 == 0 {
+            self.save_maps();
+        }
+        if self.tick % SAVE_INTERVAL == 0 {
+            for p in self.players.all() {
+                self.save_player(p);
+            }
+            self.cmd.save();
+            self.rules.save();
+            self.save_time();
+        }
+        self.plugin_tick();
+        self.flush();
+        self.tick_rate_end(started);
+    }
+
+    /// One tick of the active level and its players (vanilla `ServerLevel.tick`).
+    fn tick_one_level(&mut self, runs: bool) {
         self.tick_cameras();
-        // Vanilla `ServerLevel.tick`: scheduled block and fluid ticks, then block events.
+        // Scheduled block and fluid ticks, then block events.
         if runs {
             self.tick_level();
         }
@@ -1100,7 +1208,6 @@ impl Sim {
         if runs {
             self.tick_entities();
             self.tick_mobs();
-            self.tick_commands();
             self.entities_inside_blocks();
         } else {
             self.track_mobs();
@@ -1109,9 +1216,6 @@ impl Sim {
         if runs {
             self.tick_pistons();
             self.tick_machines();
-        }
-        if self.tick % 6000 == 0 {
-            self.save_maps();
         }
         self.release_idle_containers();
         if self.tick % 5 == 0 {
@@ -1131,12 +1235,6 @@ impl Sim {
             }
         }
         if self.tick % SAVE_INTERVAL == 0 {
-            for p in self.players.values() {
-                self.save_player(p);
-            }
-            self.cmd.save();
-            self.rules.save();
-            self.save_time();
             self.save_mobs(false);
             // Working furnaces' timers too, so the world's copy is never far behind.
             let busy: Vec<[i32; 3]> = self.containers.iter().filter(|(_, c)| c.unsaved()).map(|(p, _)| *p).collect();
@@ -1144,9 +1242,7 @@ impl Sim {
                 self.store_container(pos, false);
             }
         }
-        self.plugin_tick();
         self.flush();
-        self.tick_rate_end(started);
     }
 
     /// Which block entities tick: those in chunks within view distance of a player (vanilla
@@ -1600,6 +1696,11 @@ impl Sim {
             return;
         }
         let survival = p.survival_like();
+        // `TntBlock.playerWillDestroy`: unstable TNT lights when broken outside creative.
+        if p.gamemode != 1 && kind::of(state) == Kind::Tnt && reg.prop(state, "unstable") == Some("true") {
+            self.prime_tnt([x, y, z], None);
+        }
+        let Some(p) = self.players.get_mut(&id) else { return };
         let tool = p.inv.held().clone();
         let block = reg.block_index(state);
         let harvest = !reg.info(state).has(flag::REQUIRES_TOOL) || tool.info().tool.is_some_and(|t| t.correct_for_drops(block));
@@ -1658,7 +1759,34 @@ impl Sim {
                         self.spawn_entity(pos, [fastrand::f64() * 0.2 - 0.1, 0.2, fastrand::f64() * 0.2 - 0.1], Body::Item { stack: box_item, pickup_delay: 10 });
                     }
                 }
-            } else if name == "beacon" {
+            } else {
+                self.spill_block_entity([x, y, z], state, be);
+            }
+        }
+        if survival && harvest {
+            let drops = super::loot::block_drops_with(place::loot_half(state), Some(&tool), be.as_ref());
+            for d in drops {
+                self.pop_resource(x, y, z, d);
+            }
+            if tool.enchantment("silk_touch") == 0 {
+                let xp = ore_xp(reg.block_of(state).name);
+                if xp > 0 {
+                    self.award_xp([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5], xp);
+                }
+            }
+            // `Block.playerDestroy` overrides.
+            self.turtle_egg_player_destroyed([x, y, z], state);
+        }
+    }
+
+    /// What a removed block's block entity leaves (vanilla `preRemoveSideEffects`): a
+    /// container's items spill, campfire food falls off, a furnace pops its experience, a
+    /// beacon powers down.
+    fn spill_block_entity(&mut self, [x, y, z]: [i32; 3], state: u16, be: &crate::nbt::Compound) {
+        let name = registry().block_of(state).name;
+        // A shulker box keeps its contents in the dropped box (loot table).
+        if !name.ends_with("shulker_box") {
+            if name == "beacon" {
                 // Vanilla `setRemoved`.
                 self.broadcast_near(pos_f([x, y, z]), 16.0, beacon::sound([x, y, z], beacon::DEACTIVATE));
             } else if campfire::is_campfire(name) {
@@ -1677,18 +1805,6 @@ impl Sim {
                             self.award_xp([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5], xp);
                         }
                     }
-                }
-            }
-        }
-        if survival && harvest {
-            let drops = super::loot::block_drops_with(place::loot_half(state), Some(&tool), be.as_ref());
-            for d in drops {
-                self.pop_resource(x, y, z, d);
-            }
-            if tool.enchantment("silk_touch") == 0 {
-                let xp = ore_xp(reg.block_of(state).name);
-                if xp > 0 {
-                    self.award_xp([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5], xp);
                 }
             }
         }
@@ -1847,7 +1963,7 @@ impl Sim {
         if p.gamemode == 2 {
             return; // adventure: only with can_place_on items (not yet)
         }
-        if self.item_on_fire_block(id, slot, [x, y, z], clicked, face) {
+        if self.light_tnt_with_item(id, slot, [x, y, z], clicked) || self.item_on_fire_block(id, slot, [x, y, z], clicked, face) {
             return;
         }
         if info.name.ends_with("_spawn_egg") {
@@ -2179,6 +2295,12 @@ impl Sim {
         // `Player.hurtServer`: any hurt shakes the parrots off the shoulders.
         self.drop_shoulder_parrots(id);
         let Some(p) = self.players.get_mut(&id) else { return false };
+        // Falling anvils, blocks and stalactites wear the helmet and do a quarter less.
+        let mut amount = amount;
+        if kind.damages_helmet() && !p.inv.slots[inventory::HEAD].is_empty() {
+            damage_item(p, inventory::HEAD, ((amount / 4.0) as u16).max(1));
+            amount *= 0.75;
+        }
         let mut dealt;
         if p.invulnerable > 10 && kind != DamageKind::Kill {
             if amount <= p.last_hurt {
@@ -2225,6 +2347,9 @@ impl Sim {
                 }
                 if kind.is_fire() {
                     epf += 2 * s.enchantment("fire_protection") as u32;
+                }
+                if kind.is_explosion() {
+                    epf += 2 * s.enchantment("blast_protection") as u32;
                 }
             }
             dealt *= 1.0 - epf.min(20) as f32 / 25.0;
@@ -2280,6 +2405,12 @@ impl Sim {
             (DamageKind::InWall, _) => format!("{name} suffocated in a wall"),
             (DamageKind::Magic, _) => format!("{name} was killed by magic"),
             (DamageKind::Wither, _) => format!("{name} withered away"),
+            (DamageKind::FallingAnvil, _) => format!("{name} was squashed by a falling anvil"),
+            (DamageKind::FallingBlock, _) => format!("{name} was squashed by a falling block"),
+            (DamageKind::FallingStalactite, _) => format!("{name} was skewered by a falling stalactite"),
+            (DamageKind::Stalagmite, _) => format!("{name} was impaled on a stalagmite"),
+            (DamageKind::PlayerExplosion, Some(k)) => format!("{name} was blown up by {k}"),
+            (DamageKind::Explosion | DamageKind::PlayerExplosion, _) => format!("{name} blew up"),
             _ => format!("{name} died"),
         }
         .into();
@@ -2329,12 +2460,14 @@ impl Sim {
     }
 
     fn respawn(&mut self, id: i32) {
+        let Some(from) = self.players.get(&id).filter(|p| p.dead).map(|p| p.snap.dim) else { return };
+        // The world spawn and respawn points are in the overworld.
+        self.enter(Dim::Overworld);
         let (sx, sy, sz) = self.world.spawn();
-        if !self.players.get(&id).is_some_and(|p| p.dead) {
-            return;
-        }
         // A /spawnpoint, if it is still free (commands/living.rs).
-        let ([sx, sy, sz], spawn_yaw, spawn_pitch) = match self.respawn_point(id) {
+        let respawn_point = self.respawn_point(id);
+        self.enter(from);
+        let ([sx, sy, sz], spawn_yaw, spawn_pitch) = match respawn_point {
             Ok(Some(at)) => at,
             Ok(None) => ([sx, sy, sz], 0.0, 0.0),
             Err(()) => {
@@ -2364,8 +2497,16 @@ impl Sim {
         p.health_dirty = true;
         p.xp_dirty = true;
         p.inv.all_dirty();
-        p.snap.pos = Pos { x: sx, y: sy, z: sz, yaw: spawn_yaw, pitch: spawn_pitch, on_ground: true };
         p.snap.equipment = Arc::new(p.equipment());
+        let pos = Pos { x: sx, y: sy, z: sz, yaw: spawn_yaw, pitch: spawn_pitch, on_ground: true };
+        if from != Dim::Overworld {
+            // Died in another dimension: back to the overworld.
+            self.change_dimension(id, Dim::Overworld, pos, true);
+            self.plugin_respawn(id);
+            return;
+        }
+        let Some(p) = self.players.get_mut(&id) else { return };
+        p.snap.pos = pos;
         p.send(Event::YouRespawned { pos: p.snap.pos });
         let snap = p.snap.clone();
         let ev = Arc::new(Event::PlayerRespawned(snap));
@@ -2377,11 +2518,12 @@ impl Sim {
 
     // ---------- entities ----------
 
-    fn spawn_entity(&mut self, pos: [f64; 3], vel: [f64; 3], body: Body) {
+    fn spawn_entity(&mut self, pos: [f64; 3], vel: [f64; 3], body: Body) -> i32 {
         let id = self.alloc_id();
         let e = Entity { uuid: Uuid::from_u128(fastrand::u128(..)), pos, vel, on_ground: false, age: 0, body, sent_pos: pos, sent_vel: vel };
         self.broadcast(Event::EntitySpawned(e.snapshot(id)));
         self.entities.insert(id, e);
+        id
     }
 
     /// Vanilla `Block.popResource`: an item at a random spot in the block, hopping up.
@@ -2427,6 +2569,8 @@ impl Sim {
         if self.entities.is_empty() {
             return;
         }
+        self.tick_falling();
+        self.tick_primed_tnt();
         let world = self.world.clone();
         let tick = self.tick;
         let mut removed = Vec::new();
@@ -2434,6 +2578,9 @@ impl Sim {
         // Nearest living player for each orb to fly to.
         let targets: Vec<(i32, [f64; 3])> = self.players.values().filter(|p| !p.dead && p.gamemode != 3).map(|p| (p.snap.id, [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z])).collect();
         for (&id, e) in self.entities.iter_mut() {
+            if matches!(e.body, Body::Falling(_) | Body::Tnt(_)) {
+                continue;
+            }
             e.age += 1;
             if e.age >= DESPAWN_AGE {
                 removed.push(id);
@@ -2449,6 +2596,7 @@ impl Sim {
                         e.vel[1] -= 0.04;
                     }
                 }
+                Body::Falling(_) | Body::Tnt(_) => {}
                 Body::Xp { .. } => {
                     if in_water {
                         e.vel = [e.vel[0] * 0.99, (e.vel[1] + 5e-4).min(0.06), e.vel[2] * 0.99];
@@ -2561,6 +2709,7 @@ impl Sim {
                 let count = |e: &Entity| match &e.body {
                     Body::Item { stack, .. } => stack.count as u32,
                     Body::Xp { count, .. } => *count as u32,
+                    Body::Falling(_) | Body::Tnt(_) => 0,
                 };
                 let (keep, gone) = if count(ea) >= count(eb) { (a, b) } else { (b, a) };
                 let g = self.entities.remove(&gone).unwrap();
@@ -2626,6 +2775,7 @@ impl Sim {
                             events.push(Event::EntityChanged(e.snapshot(eid)));
                         }
                     }
+                    Body::Falling(_) | Body::Tnt(_) => {}
                     Body::Xp { value, count } => {
                         if p.xp_delay > 0 {
                             continue;
@@ -2679,15 +2829,18 @@ impl Sim {
     }
 
     fn save_all_blocking(&mut self) {
-        self.save_mobs(false);
+        self.adv_save_all();
         self.save_maps();
         self.rules.save();
         self.save_time();
-        let live: Vec<[i32; 3]> = self.containers.keys().copied().collect();
-        for pos in live {
-            self.store_container(pos, false);
-        }
-        for p in self.players.values() {
+        self.each_level(|s| {
+            s.save_mobs(false);
+            let live: Vec<[i32; 3]> = s.containers.keys().copied().collect();
+            for pos in live {
+                s.store_container(pos, false);
+            }
+        });
+        for p in self.players.all() {
             let path = player::data_path(&self.world.dir, &p.snap.uuid);
             if let Err(e) = player::write_file(&path, &p.to_nbt()) {
                 log::warn!("could not save {}: {e}", path.display());

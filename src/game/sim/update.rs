@@ -454,7 +454,8 @@ impl Sim {
     /// One game tick of scheduled block ticks, fluid ticks and block events (vanilla
     /// `ServerLevel.tick`, the parts before entities).
     pub(super) fn tick_level(&mut self) {
-        let now = self.world.game_time() + 1;
+        // The game time is the overworld's: it moves on there, the other levels follow.
+        let now = if self.dim() == crate::world::dim::Dim::Overworld { self.world.game_time() + 1 } else { self.worlds.overworld.game_time() };
         self.world.set_game_time(now);
         self.post_process_chunks();
         self.eng.pistons.handling_tick = true;
@@ -526,6 +527,13 @@ impl Sim {
         if let Some(s) = self.fire_update_shape(state, p, dir, nstate) {
             return s;
         }
+        if let Some(s) = self.speleothem_update_shape(state, p, dir, nstate) {
+            return s;
+        }
+        if let Some(s) = self.falling_update_shape(state, p) {
+            return s;
+        }
+        self.scaffolding_update_shape(state, p);
         // Fluids inside the block flow again (waterlogged blocks, liquids).
         let (fk, _, _) = behavior::fluid(state);
         if fk != 0 {
@@ -550,7 +558,12 @@ impl Sim {
     fn on_place(&mut self, state: u16, p: P, old: u16, moved: bool) {
         match kind::of(state) {
             Kind::Air => {}
-            Kind::Other => self.fire_on_place(state, p, old),
+            Kind::Other => {
+                self.fire_on_place(state, p, old);
+                self.falling_on_place(state, p);
+                self.scaffolding_on_place(state, p);
+                self.turtle_egg_on_place(state, p, old);
+            }
             Kind::Liquid => self.liquid_on_place(state, p, old),
             k => self.redstone_on_place(k, state, p, old, moved),
         }
@@ -569,7 +582,7 @@ impl Sim {
         match kind::of(state) {
             Kind::Air => {}
             Kind::Other => {
-                if !self.fire_tick(state, p) {
+                if !self.fire_tick(state, p) && !self.speleothem_tick(state, p) && !self.cauldron_tick(state, p) && !self.falling_tick(state, p) && !self.scaffolding_tick(state, p) {
                     self.plant_tick(state, p);
                 }
             }

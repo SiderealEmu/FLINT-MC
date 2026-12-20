@@ -117,7 +117,7 @@ impl Sim {
         self.s.gamemode = g;
         let mut n = 0;
         if self.cmd.admin.settings.force_gamemode {
-            let ids: Vec<i32> = self.players.keys().copied().collect();
+            let ids: Vec<i32> = self.players.all_ids().copied().collect();
             for id in ids {
                 if self.set_gamemode(id, g) {
                     n += 1;
@@ -182,8 +182,11 @@ impl Sim {
         if a.has("destination") {
             let dest = self.arg_entity(a, "destination", src)?;
             let d = self.ent(dest).ok_or_else(|| CmdError::key("argument.entity.notfound.entity"))?;
+            let to = self.players.get(&dest).map_or(src.dim, |p| p.snap.dim);
             for &id in &targets {
-                self.teleport_ent(id, d.pos, Some(d.rot));
+                if !self.teleport_across(id, to, d.pos, Some(d.rot)) {
+                    self.teleport_ent(id, d.pos, Some(d.rot));
+                }
             }
             let dname = self.display_name(dest);
             if targets.len() == 1 {
@@ -219,7 +222,10 @@ impl Sim {
             } else {
                 None
             };
-            self.teleport_ent(id, pos, rot);
+            // The source's dimension (`execute in`): a player elsewhere travels there.
+            if !self.teleport_across(id, src.dim, pos, rot) {
+                self.teleport_ent(id, pos, rot);
+            }
             last = pos;
             n += 1;
         }

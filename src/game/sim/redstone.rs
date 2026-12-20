@@ -1606,11 +1606,6 @@ impl Sim {
         self.world.set_block_entity(p[0], p[1], p[2], "crafter", be);
     }
 
-    /// Light a TNT block (`TntBlock.prime`); false while primed TNT is not simulated.
-    pub(super) fn prime_tnt(&mut self, _p: P, _by: Option<i32>) -> bool {
-        false
-    }
-
     /// Trapped chests tell their neighbours when the number of viewers changes
     /// (`TrappedChestBlockEntity.signalOpenCount`).
     pub(super) fn trapped_chest_opened(&mut self, p: P, state: u16) {
