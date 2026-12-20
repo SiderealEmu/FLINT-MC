@@ -47,7 +47,7 @@ use attrs::Attrs;
 use data::Data;
 use std::sync::Arc;
 pub use types::MobType;
-use types_gen::{attr, meta};
+use types_gen::{attr, base, meta};
 use uuid::Uuid;
 
 pub use scene::Scene;
@@ -339,6 +339,20 @@ pub enum Action {
     /// flying through blocks).
     RemoveBlock {
         pos: [i32; 3],
+    },
+    /// An enderman picks up a block (`EndermanTakeBlockGoal`): if it is still `state`, it
+    /// goes (as `Level.removeBlock`) and the enderman carries its default state.
+    TakeBlock {
+        by: i32,
+        pos: [i32; 3],
+        state: u16,
+    },
+    /// An enderman puts its block down (`EndermanLeaveBlockGoal`): the block takes its shape
+    /// from its neighbours, and goes down if it can stay there and no entity is in the way.
+    PlaceCarried {
+        by: i32,
+        pos: [i32; 3],
+        state: u16,
     },
     /// `Level.explode` with `ExplosionInteraction.BLOCK` (blocks break whatever mob
     /// griefing says): `source` blew up, `by` is to blame (end crystals).
@@ -877,7 +891,8 @@ impl Mob {
             using: None,
             in_boat: false,
             ambient_sound_time: 0,
-            xp_reward: 0,
+            // `Monster` sets 5; other types set their own in `create`.
+            xp_reward: if t.is_a(base::MONSTER) { 5 } else { 0 },
             spawn_reason: reason,
             baby_age: 0,
             forced_age: 0,

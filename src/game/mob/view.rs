@@ -164,6 +164,18 @@ pub fn has_collision<V: BlockView + ?Sized>(v: &V, area: &Aabb) -> bool {
 /// surface with `fluids`): the hit point and the block (vanilla `Level.clip` with
 /// `ClipContext.Block.COLLIDER`).
 pub fn clip<V: BlockView + ?Sized>(v: &V, from: [f64; 3], to: [f64; 3], fluids: bool) -> Option<([f64; 3], [i32; 3])> {
+    clip_shapes(v, from, to, fluids, false)
+}
+
+/// `Level.clip` with `ClipContext.Block.OUTLINE` and no fluids: block outlines are their
+/// collision boxes, and blocks with none (plants, torches) count as full blocks, as the
+/// player's own view clip does.
+pub fn clip_outline<V: BlockView + ?Sized>(v: &V, from: [f64; 3], to: [f64; 3]) -> Option<([f64; 3], [i32; 3])> {
+    clip_shapes(v, from, to, false, true)
+}
+
+fn clip_shapes<V: BlockView + ?Sized>(v: &V, from: [f64; 3], to: [f64; 3], fluids: bool, outline: bool) -> Option<([f64; 3], [i32; 3])> {
+    use crate::game::kind::{self, Kind};
     if from == to {
         return None;
     }
@@ -183,8 +195,12 @@ pub fn clip<V: BlockView + ?Sized>(v: &V, from: [f64; 3], to: [f64; 3], fluids: 
                 }
             }
         };
-        for b in &reg.shapes[reg.info(s).shape as usize] {
+        let boxes = &reg.shapes[reg.info(s).shape as usize];
+        for b in boxes {
             try_box([b[0] as f64, b[1] as f64, b[2] as f64, b[3] as f64, b[4] as f64, b[5] as f64]);
+        }
+        if outline && boxes.is_empty() && !crate::data::behavior::air(s) && !matches!(kind::of(s), Kind::Liquid | Kind::BubbleColumn) {
+            try_box([0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
         }
         if fluids {
             let f = super::fluid::of(s);

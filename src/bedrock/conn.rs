@@ -1046,7 +1046,7 @@ impl Conn {
         if crate::game::mob::types::get(m.ty).bedrock.is_empty() || self.mobs.contains_key(&m.id) {
             return;
         }
-        self.mobs.insert(m.id, super::mobs::Shown { ty: m.ty, pos: m.pos, yaw: m.yaw, pitch: m.pitch, head_yaw: m.head_yaw, on_ground: m.on_ground });
+        self.mobs.insert(m.id, super::mobs::Shown::of(m));
         for (pid, body) in super::mobs::add_actor(m) {
             self.send(pid, |b| b.extend_from_slice(&body));
         }
@@ -1171,6 +1171,13 @@ impl Conn {
                     MobUpdate::Passengers { list, seats, .. } => {
                         p.passengers = list.clone();
                         p.seats = seats.clone();
+                    }
+                    MobUpdate::Equipment { slots, .. } => {
+                        for (i, stack) in slots {
+                            if let Some(e) = p.equipment.get_mut(*i as usize) {
+                                *e = stack.clone();
+                            }
+                        }
                     }
                     _ => {}
                 }

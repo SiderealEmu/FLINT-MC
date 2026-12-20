@@ -1026,8 +1026,9 @@ impl Sim {
             if pierce == 0 {
                 m.removed = true;
             }
-        } else {
-            // Bounced off: the target keeps its fire, the arrow flies back slowly.
+        } else if self.projectile_side_effects(t, false) {
+            // Bounced off: the target keeps its fire, the arrow flies back slowly (endermen
+            // let it fly on).
             self.set_fire_ticks_of(t, fire_before);
             self.deflect_reverse(m, 0.2);
             if length(m.vel).powi(2) < 1.0e-7 {
@@ -1394,6 +1395,9 @@ impl Sim {
             self.channeling_attack(&item, owner.filter(|o| o.player).map(|o| o.id), t.pos);
             self.arrow_post_hurt(m, t);
         }
+        if !self.projectile_side_effects(t, hurt) {
+            return;
+        }
         self.projectile_sound(m.pos, "item.trident.hit", 1.0, 1.0);
         // `deflect(REVERSE, ..., (0.02, 0.2, 0.02))`.
         let turn = 170.0 + m.rng.float() * 20.0;
@@ -1401,6 +1405,14 @@ impl Sim {
         m.yaw += turn;
         m.old_yaw += turn;
         m.mark_moved();
+    }
+
+    /// `Entity.projectileReceivesSideEffectsOnHit` for what an arrow or trident hit.
+    fn projectile_side_effects(&self, t: Target, hurt: bool) -> bool {
+        if t.player {
+            return true;
+        }
+        self.mobs.list.get(&t.id).is_none_or(|tm| tm.b.projectile_side_effects(tm, hurt))
     }
 
     // ---------- thrown items ----------
@@ -1795,7 +1807,7 @@ impl Sim {
                 }
                 if !t.player && self.mobs.list.get(&t.id).is_some_and(|tm| matches!(tm.t.name, "enderman" | "blaze" | "snow_golem" | "strider")) {
                     let d = Damage { kind: DamageKind::IndirectMagic, attacker, direct: Some(m.id), pos: Some(m.pos) };
-                    self.with_mob(t.id, |mm, cx| combat::hurt(mm, cx, d, 1.0));
+                    self.with_mob(t.id, |mm, cx| combat::hurt_by_potion(mm, cx, d, 1.0, true));
                 }
                 let fire = self.fire_ticks_of(t);
                 if fire > 0 {
@@ -1978,7 +1990,7 @@ impl Sim {
                     self.hurt(t.id, harm, DamageKind::IndirectMagic, attacker, 0.0);
                 } else {
                     let d = Damage { kind: DamageKind::IndirectMagic, attacker, direct: Some(direct), pos: None };
-                    self.with_mob(t.id, |mm, cx| combat::hurt(mm, cx, d, harm));
+                    self.with_mob(t.id, |mm, cx| combat::hurt_by_potion(mm, cx, d, harm, false));
                 }
             }
             (SATURATION, _) if t.player => self.apply_now_or_add(t.id, crate::game::effect::Effect::new(SATURATION, 1, amp)),

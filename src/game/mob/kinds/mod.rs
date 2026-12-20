@@ -18,6 +18,7 @@ pub mod cat;
 pub mod ocelot;
 pub mod parrot;
 pub mod creeper;
+pub mod enderman;
 pub mod skeleton;
 pub mod spider;
 pub mod steps;
@@ -76,6 +77,18 @@ pub enum Kind {
         radius: i32,
         /// A charged creeper drops one head per life (`droppedSkulls`).
         dropped_skulls: bool,
+    },
+    Enderman {
+        /// `lastStareSound` (age), for the stare sound Bedrock gets from the server.
+        last_stare: i32,
+        /// `targetChangeTime` (age).
+        target_change: i32,
+        /// The target last seen, to run `setTarget`'s side effects when it changes.
+        last_target: Option<i32>,
+    },
+    Endermite {
+        /// "Lifetime": ticks lived; at 2400 it is gone.
+        life: i32,
     },
     Skeleton {
         /// The stray conversion (skeletons in powder snow).
@@ -329,6 +342,21 @@ pub trait Behavior: Sync + Send {
         Some(amount)
     }
     fn after_hurt(&self, m: &mut Mob, cx: &mut Cx, d: &Damage, amount: f32) {}
+    /// A `hurtServer` override wrapped around the living one (`combat::living_hurt`):
+    /// `Some(hurt)` when the type handled it (endermen dodge projectiles and teleport).
+    fn hurt_server(&self, m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> Option<bool> {
+        None
+    }
+    /// Hurt by a thrown potion's splash (`water`: a water bottle's); endermen check what is
+    /// in the bottle.
+    fn potion_hurt(&self, m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32, water: bool) -> bool {
+        super::combat::hurt(m, cx, d, amount)
+    }
+    /// `projectileReceivesSideEffectsOnHit`: whether an arrow or trident that hit (or failed
+    /// to hurt) this mob bounces off and keeps its fire.
+    fn projectile_side_effects(&self, m: &Mob, hurt: bool) -> bool {
+        true
+    }
     /// An `actuallyHurt` override that takes the damage some other way (wolf armor);
     /// true when it did.
     fn absorb_hurt(&self, m: &mut Mob, cx: &mut Cx, d: &Damage, amount: f32) -> bool {
@@ -571,6 +599,8 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::PARCHED => return &skeleton::PARCHED,
         id::WITHER_SKELETON => return &skeleton::WITHER_SKELETON,
         id::CREEPER => return &creeper::CREEPER,
+        id::ENDERMAN => return &enderman::ENDERMAN,
+        id::ENDERMITE => return &enderman::ENDERMITE,
         id::SPIDER => return &spider::SPIDER,
         id::CAVE_SPIDER => return &spider::CAVE_SPIDER,
         id::AREA_EFFECT_CLOUD => return &super::cloud::CLOUD,
