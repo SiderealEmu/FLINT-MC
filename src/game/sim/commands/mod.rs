@@ -26,6 +26,7 @@ mod mobcmd;
 mod packs;
 mod place;
 pub(super) mod predicate;
+pub(super) mod profiling;
 mod recipecmd;
 mod rules;
 mod scoreboard;
@@ -54,6 +55,8 @@ pub(super) enum Origin {
     Rcon,
     /// A function or the server itself: feedback is dropped.
     Quiet,
+    /// `/debug function`: feedback goes to the trace file.
+    Trace,
 }
 
 /// Vanilla `CommandSourceStack`: who runs the command, where and as what.
@@ -158,6 +161,13 @@ pub(super) struct CmdState {
     pub no_result: bool,
     /// The last command failed without a message (`return fail`).
     pub silent_fail: bool,
+    /// `/debug`, `/perf`, `/jfr` and background replies (`/fetchprofile`).
+    pub prof: profiling::Profiling,
+    /// `/debug function` is tracing: the trace, how deep in functions we are, and the
+    /// function line being run.
+    pub trace: Option<profiling::Tracer>,
+    pub depth: i32,
+    pub trace_line: Option<Arc<str>>,
 }
 
 impl CmdState {
@@ -187,6 +197,10 @@ impl CmdState {
             ret: None,
             no_result: false,
             silent_fail: false,
+            prof: profiling::Profiling::default(),
+            trace: None,
+            depth: 0,
+            trace_line: None,
         }
     }
 
@@ -402,6 +416,7 @@ impl Sim {
                 match self.modify(tree, st, s.clone()) {
                     Ok(list) => next.extend(list),
                     Err(e) => {
+                        self.trace_error(&e.msg);
                         if !forked {
                             self.fail(&s, e.msg);
                             return 0;
@@ -431,8 +446,18 @@ impl Sim {
             self.cmd.silent_fail = false;
             let res = self.run_stage(tree, last, &s);
             let (mut ok, mut value) = match res {
-                Ok(v) => (true, v),
+                Ok(v) => {
+                    // Vanilla traces the result of ordinary commands (not `function` or
+                    // `return`, which run as custom executors).
+                    if self.cmd.trace.is_some() && !matches!(last.command(tree), "function" | "return") {
+                        if let (Some(line), Some(tr)) = (self.cmd.trace_line.clone(), self.cmd.trace.as_mut()) {
+                            tr.on_return(self.cmd.depth, &line, v);
+                        }
+                    }
+                    (true, v)
+                }
                 Err(e) => {
+                    self.trace_error(&e.msg);
                     if !s.forked {
                         self.fail(&s, e.msg);
                     }
@@ -524,6 +549,10 @@ impl Sim {
             "dialog" => self.cmd_dialog(&a, src),
             "posteffect" => self.cmd_posteffect(&a, src),
             "compute" => self.cmd_compute(&a, src),
+            "debug" => self.cmd_debug(&a, src),
+            "perf" => self.cmd_perf(&a, src),
+            "jfr" => self.cmd_jfr(&a, src),
+            "fetchprofile" => self.cmd_fetchprofile(&a, src),
             "waypoint" => self.cmd_waypoint(&a, src),
             "experience" | "xp" => self.cmd_experience(&a, src),
             "effect" => self.cmd_effect(&a, src),
@@ -566,6 +595,11 @@ impl Sim {
             }
             Origin::Console | Origin::Rcon => self.cmd.out.push(msg.to_plain()),
             Origin::Quiet => {}
+            Origin::Trace => {
+                if let Some(tr) = self.cmd.trace.as_mut() {
+                    tr.message(&msg.to_plain());
+                }
+            }
         }
     }
 
@@ -585,14 +619,14 @@ impl Sim {
         let feedback = self.rules.bool("send_command_feedback");
         let accepts = match src.origin {
             Origin::Player(_) => feedback,
-            Origin::Console | Origin::Rcon => true,
+            Origin::Console | Origin::Rcon | Origin::Trace => true,
             Origin::Quiet => false,
         };
         let inform = match src.origin {
             Origin::Player(_) => true,
             Origin::Console => self.cmd.admin.settings.broadcast_console_to_ops,
             Origin::Rcon => self.cmd.admin.settings.broadcast_rcon_to_ops,
-            Origin::Quiet => false,
+            Origin::Quiet | Origin::Trace => false,
         };
         if broadcast && inform {
             let name = self.source_name(src);

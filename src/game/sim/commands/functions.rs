@@ -14,10 +14,17 @@ use crate::nbt::{Compound, Tag};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 
-type Body = Arc<Vec<Vec<Stage>>>;
+type Body = Arc<Vec<Line>>;
+
+/// One command of a function: its text (for `/debug function`) and its parse.
+#[derive(Clone)]
+pub(in crate::game::sim) struct Line {
+    pub text: Arc<str>,
+    pub stages: Vec<Stage>,
+}
 
 enum Entry {
-    Cmd(Vec<Stage>),
+    Cmd(Line),
     /// A `$` line: text segments around the variables (indices into `params`).
     Macro { segs: Vec<String>, vars: Vec<usize> },
 }
@@ -271,7 +278,7 @@ fn parse_function(id: &str, text: &str, tree: &Tree, ctx: &ParseCtx) -> Result<F
             }
             _ => {
                 let stages = dispatch::parse(tree, &line, ctx).map_err(|e| format!("Whilst parsing command on line {number}: {}", e.msg.to_plain()))?;
-                entries.push(Entry::Cmd(stages));
+                entries.push(Entry::Cmd(Line { text: line.as_str().into(), stages }));
             }
         }
     }
@@ -455,8 +462,10 @@ impl Sim {
     }
 
     /// Vanilla `FunctionCommand.modifySenderForExecution`: quiet, at least level 2.
+    /// A trace (`/debug function`) always accepts output, so it stays loud.
     fn function_source(src: &Source) -> Source {
-        Source { silent: true, level: src.level.max(2), stores: Vec::new(), forked: false, returning: false, ..src.clone() }
+        let silent = src.silent || src.origin != Origin::Trace;
+        Source { silent, level: src.level.max(2), stores: Vec::new(), forked: false, returning: false, ..src.clone() }
     }
 
     /// The source tick, load and scheduled functions run as (vanilla `getGameLoopSender`).
@@ -468,27 +477,39 @@ impl Sim {
     }
 
     /// Run a function's commands. `Some((success, value))` when it used `return`.
-    fn call_function(&mut self, body: &Body, src: &Source) -> Option<(bool, i32)> {
+    pub(super) fn call_function(&mut self, id: &str, body: &Body, src: &Source) -> Option<(bool, i32)> {
         if self.spend() {
             return None;
         }
-        stacker::maybe_grow(128 * 1024, 4 * 1024 * 1024, || {
+        if let Some(tr) = self.cmd.trace.as_mut() {
+            tr.on_call(self.cmd.depth, id, body.len());
+        }
+        self.cmd.depth += 1;
+        let saved_line = self.cmd.trace_line.take();
+        let r = stacker::maybe_grow(128 * 1024, 4 * 1024 * 1024, || {
             let tree = tree();
-            for stages in body.iter() {
+            for line in body.iter() {
                 if self.cmd.aborted {
                     return None;
                 }
-                self.execute_stages(tree, stages, src.clone());
+                if let Some(tr) = self.cmd.trace.as_mut() {
+                    tr.on_command(self.cmd.depth, &line.text);
+                    self.cmd.trace_line = Some(line.text.clone());
+                }
+                self.execute_stages(tree, &line.stages, src.clone());
                 if let Some(r) = self.cmd.ret.take() {
                     return Some(r);
                 }
             }
             None
-        })
+        });
+        self.cmd.trace_line = saved_line;
+        self.cmd.depth -= 1;
+        r
     }
 
     /// A function's commands for these macro arguments (vanilla `instantiate`).
-    fn instantiate(&mut self, f: &Arc<Function>, args: Option<&Compound>) -> Result<Body, Text> {
+    pub(super) fn instantiate(&mut self, f: &Arc<Function>, args: Option<&Compound>) -> Result<Body, Text> {
         if let Some(b) = &f.plain {
             return Ok(b.clone());
         }
@@ -511,7 +532,7 @@ impl Sim {
         let mut out = Vec::with_capacity(f.entries.len());
         for e in &f.entries {
             match e {
-                Entry::Cmd(s) => out.push(s.clone()),
+                Entry::Cmd(l) => out.push(l.clone()),
                 Entry::Macro { segs, vars } => {
                     let mut line = String::new();
                     for (i, &v) in vars.iter().enumerate() {
@@ -522,7 +543,7 @@ impl Sim {
                         line.push_str(&segs[segs.len() - 1]);
                     }
                     match dispatch::parse(tree, &line, &ctx) {
-                        Ok(s) => out.push(s),
+                        Ok(s) => out.push(Line { text: line.as_str().into(), stages: s }),
                         Err(err) => return Err(Text::tr("commands.function.error.parse", vec![t(&f.id), t(&line), t(err.msg.to_plain())])),
                     }
                 }
@@ -538,7 +559,7 @@ impl Sim {
     }
 
     /// The functions a `function` argument names: (name, functions).
-    fn function_arg(&self, a: &Args, name: &str) -> CResult<(String, Vec<Arc<Function>>)> {
+    pub(super) fn function_arg(&self, a: &Args, name: &str) -> CResult<(String, Vec<Arc<Function>>)> {
         match a.get(name) {
             Some(Arg::TagId(tag)) => {
                 let list = self.cmd.fns.tags.get(tag).ok_or_else(|| CmdError::tr("arguments.function.tag.unknown", vec![t(tag)]))?;
@@ -593,7 +614,7 @@ impl Sim {
             // `return run function`: the first function that returns ends the caller too;
             // if none does, the caller fails.
             for (id, body) in &bodies {
-                if let Some((ok, v)) = self.call_function(body, &fsrc) {
+                if let Some((ok, v)) = self.call_function(id, body, &fsrc) {
                     returned(self, id, v);
                     if !ok {
                         self.cmd.silent_fail = true;
@@ -609,7 +630,7 @@ impl Sim {
         }
         let mut any = None;
         for (id, body) in &bodies {
-            if let Some((_, v)) = self.call_function(body, &fsrc) {
+            if let Some((_, v)) = self.call_function(id, body, &fsrc) {
                 returned(self, id, v);
                 any = Some(any.unwrap_or(0i32).wrapping_add(v));
             }
@@ -632,13 +653,13 @@ impl Sim {
         let (_, list) = self.function_arg(a, "name")?;
         let mut bodies = Vec::with_capacity(list.len());
         for f in &list {
-            bodies.push(self.instantiate(f, None).map_err(|e| CmdError::tr("commands.execute.function.instantiationFailure", vec![t(&f.id), e]))?);
+            bodies.push((f.id.clone(), self.instantiate(f, None).map_err(|e| CmdError::tr("commands.execute.function.instantiationFailure", vec![t(&f.id), e]))?));
         }
         let fsrc = Self::function_source(src);
         let saved = self.cmd.ret.take();
         let mut result = 0;
-        for body in &bodies {
-            if let Some((_, v)) = self.call_function(body, &fsrc) {
+        for (id, body) in &bodies {
+            if let Some((_, v)) = self.call_function(id, body, &fsrc) {
                 result = v;
                 break;
             }
@@ -688,7 +709,7 @@ impl Sim {
         let Some(f) = self.cmd.fns.fns.get(id).cloned() else { return };
         let Ok(body) = self.instantiate(&f, None) else { return };
         self.begin_chain();
-        self.call_function(&body, src);
+        self.call_function(id, &body, src);
         self.cmd.ret = None;
     }
 

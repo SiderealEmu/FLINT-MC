@@ -238,8 +238,8 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::wor
                 sim.enter(here);
             }
             // Plugin timers keep running while nobody is online (the game itself waits).
-            _ = tick.tick(), if (!sim.players.nobody() && !period.1) || (sim.players.nobody() && sim.plugins.timers) => {
-                if sim.players.nobody() { sim.plugin_tick() } else { sim.run_tick() }
+            _ = tick.tick(), if (!sim.players.nobody() && !period.1) || (sim.players.nobody() && (sim.plugins.timers || sim.cmd.prof.active())) => {
+                if sim.players.nobody() { sim.idle_tick() } else { sim.run_tick() }
             }
             _ = std::future::ready(()), if !sim.players.nobody() && period.1 => sim.run_tick(),
         }
@@ -1149,6 +1149,8 @@ impl Sim {
     // ---------- the tick ----------
 
     fn run_tick(&mut self) {
+        // `/debug` and `/perf` start here; replies from background work are handed over.
+        self.prof_tick_start();
         self.tick += 1;
         let started = std::time::Instant::now();
         // `/tick freeze`: only players (and functions) tick while the game is frozen.
@@ -1186,6 +1188,7 @@ impl Sim {
         self.plugin_tick();
         self.flush();
         self.tick_rate_end(started);
+        self.prof_tick_end(started);
     }
 
     /// One tick of the active level and its players (vanilla `ServerLevel.tick`).
