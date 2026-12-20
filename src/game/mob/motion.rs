@@ -1456,8 +1456,15 @@ fn cause_fall_damage(m: &mut Mob, cx: &mut Cx, fd: f64, modifier: f32) {
     cause_fall_damage_kind(m, cx, fd, modifier, DamageKind::Fall);
 }
 
-/// `LivingEntity.causeFallDamage` (`calculateFallDamage`).
+/// `causeFallDamage`, with the type's own part after it.
 fn cause_fall_damage_kind(m: &mut Mob, cx: &mut Cx, fd: f64, modifier: f32, kind: DamageKind) {
+    living_fall_damage(m, cx, fd, modifier, kind);
+    let b = m.b;
+    b.fell(m, fd);
+}
+
+/// `LivingEntity.causeFallDamage` (`calculateFallDamage`).
+fn living_fall_damage(m: &mut Mob, cx: &mut Cx, fd: f64, modifier: f32, kind: DamageKind) {
     if !m.b.causes_fall_damage(m) {
         return;
     }

@@ -1,0 +1,258 @@
+//! NetherNet HTTP signaling on the Bedrock port's TCP side, as vanilla dedicated servers
+//! serve it: `GET /v1/join` (server details, also used for the server list) and
+//! `POST /v1/join/{networkId}` (SDP offer in, SDP answer out).
+//!
+//! Plain HTTP works everywhere; players get a one-time "trust this server" prompt that pins
+//! the server's key. With `bedrock.tls_cert`/`tls_key` set, the same port also speaks HTTPS
+//! (told apart by the first byte), which skips the prompt.
+
+use super::Refused;
+use crate::bedrock::Hub;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Semaphore;
+
+const MAX_HEAD: usize = 16 * 1024;
+const MAX_BODY: usize = 64 * 1024;
+/// Requests handled at once; more connections wait in the kernel's backlog.
+const MAX_CONCURRENT: usize = 64;
+const TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Load the HTTPS certificate chain and key (PEM), if configured.
+pub fn tls_acceptor(cert: &str, key: &str) -> Result<Option<tokio_rustls::TlsAcceptor>, String> {
+    use rustls::pki_types::pem::PemObject;
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+    if cert.is_empty() && key.is_empty() {
+        return Ok(None);
+    }
+    let certs: Vec<CertificateDer> = CertificateDer::pem_file_iter(cert).map_err(|e| format!("{cert}: {e}"))?.collect::<Result<_, _>>().map_err(|e| format!("{cert}: {e}"))?;
+    let key = PrivateKeyDer::from_pem_file(key).map_err(|e| format!("{key}: {e}"))?;
+    #[allow(deprecated)]
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| e.to_string())?
+        .with_no_client_auth()
+        .with_single_cert(certs, key)
+        .map_err(|e| e.to_string())?;
+    Ok(Some(tokio_rustls::TlsAcceptor::from(Arc::new(config))))
+}
+
+pub async fn serve(hub: Arc<Hub>, listener: TcpListener, tls: Option<tokio_rustls::TlsAcceptor>) {
+    let limit = Arc::new(Semaphore::new(MAX_CONCURRENT));
+    loop {
+        let Ok(permit) = limit.clone().acquire_owned().await else { return };
+        let (stream, peer) = match listener.accept().await {
+            Ok(v) => v,
+            Err(e) => {
+                log::trace!("signaling accept: {e}");
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                continue;
+            }
+        };
+        let (hub, tls) = (hub.clone(), tls.clone());
+        tokio::spawn(async move {
+            let _permit = permit;
+            let _ = stream.set_nodelay(true);
+            if tokio::time::timeout(TIMEOUT, connection(hub, stream, peer, tls)).await.is_err() {
+                log::debug!("signaling {peer}: timed out");
+            }
+        });
+    }
+}
+
+async fn connection(hub: Arc<Hub>, stream: TcpStream, peer: SocketAddr, tls: Option<tokio_rustls::TlsAcceptor>) {
+    let local = stream.local_addr().ok();
+    let mut first = [0u8; 1];
+    if stream.peek(&mut first).await.unwrap_or(0) == 0 {
+        return;
+    }
+    if first[0] == 0x16 {
+        // A TLS ClientHello.
+        match tls {
+            Some(acceptor) => match acceptor.accept(stream).await {
+                Ok(s) => request(hub, s, peer, local).await,
+                Err(e) => log::debug!("signaling {peer}: TLS: {e}"),
+            },
+            None => {
+                // No certificate configured: refuse the handshake quickly (fatal
+                // handshake_failure alert), as vanilla servers do, so clients fall back.
+                let mut stream = stream;
+                let _ = stream.write_all(&[0x15, 0x03, 0x01, 0x00, 0x02, 0x02, 0x28]).await;
+            }
+        }
+    } else {
+        request(hub, stream, peer, local).await;
+    }
+}
+
+struct Request {
+    method: String,
+    path: String,
+    host: Option<String>,
+    body: Vec<u8>,
+}
+
+async fn read_request<S: AsyncRead + Unpin>(s: &mut S) -> Option<Request> {
+    let mut buf = Vec::with_capacity(2048);
+    let head_end = loop {
+        if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            break i + 4;
+        }
+        if buf.len() > MAX_HEAD {
+            return None;
+        }
+        let mut chunk = [0u8; 4096];
+        let n = s.read(&mut chunk).await.ok()?;
+        if n == 0 {
+            return None;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+    };
+    let head = std::str::from_utf8(&buf[..head_end]).ok()?;
+    let mut lines = head.split("\r\n");
+    let mut start = lines.next()?.split(' ');
+    let (method, path) = (start.next()?.to_string(), start.next()?.to_string());
+    let (mut len, mut host) = (0usize, None);
+    for l in lines {
+        let Some((k, v)) = l.split_once(':') else { continue };
+        let v = v.trim();
+        if k.eq_ignore_ascii_case("content-length") {
+            len = v.parse().ok()?;
+        } else if k.eq_ignore_ascii_case("host") {
+            host = Some(v.to_string());
+        } else if k.eq_ignore_ascii_case("transfer-encoding") && !v.eq_ignore_ascii_case("identity") {
+            return None; // chunked bodies are not used by clients
+        }
+    }
+    if len > MAX_BODY {
+        return None;
+    }
+    let mut body = buf[head_end..].to_vec();
+    while body.len() < len {
+        let mut chunk = vec![0u8; len - body.len()];
+        let n = s.read(&mut chunk).await.ok()?;
+        if n == 0 {
+            return None;
+        }
+        body.extend_from_slice(&chunk[..n]);
+    }
+    body.truncate(len);
+    Some(Request { method, path, host, body })
+}
+
+async fn respond<S: AsyncWrite + Unpin>(s: &mut S, status: u16, ty: &str, body: &[u8]) {
+    let reason = match status {
+        200 => "OK",
+        400 => "Bad Request",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        503 => "Service Unavailable",
+        _ => "Error",
+    };
+    let head = format!("HTTP/1.1 {status} {reason}\r\nContent-Type: {ty}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+    let mut out = Vec::with_capacity(head.len() + body.len());
+    out.extend_from_slice(head.as_bytes());
+    out.extend_from_slice(body);
+    let _ = s.write_all(&out).await;
+    let _ = s.flush().await;
+    let _ = s.shutdown().await;
+}
+
+async fn request<S: AsyncRead + AsyncWrite + Unpin>(hub: Arc<Hub>, mut s: S, peer: SocketAddr, local: Option<SocketAddr>) {
+    let Some(req) = read_request(&mut s).await else {
+        respond(&mut s, 400, "text/plain", b"Bad request").await;
+        return;
+    };
+    let path = req.path.split('?').next().unwrap_or("");
+    match (req.method.as_str(), path.strip_prefix("/v1/join")) {
+        ("GET", Some("" | "/")) => {
+            let body = hub.status_json();
+            respond(&mut s, 200, "application/json", body.as_bytes()).await;
+        }
+        ("POST", Some(rest)) if rest.len() > 1 && rest.starts_with('/') && !rest[1..].contains('/') => {
+            let network_id = &rest[1..];
+            let Ok(offer) = String::from_utf8(req.body) else {
+                respond(&mut s, 400, "text/plain", b"SDP offer is not UTF-8").await;
+                return;
+            };
+            if offer.is_empty() {
+                respond(&mut s, 400, "text/plain", b"Missing SDP offer").await;
+                return;
+            }
+            let addrs = candidate_addrs(&hub, req.host.as_deref(), local, peer).await;
+            match hub.accept_offer(&offer, &addrs, true, peer) {
+                Ok(answer) => {
+                    log::debug!("NetherNet offer from {peer} (network ID {network_id}) answered with {addrs:?}");
+                    respond(&mut s, 200, "application/sdp", answer.as_bytes()).await;
+                }
+                Err(Refused::Identity(e)) => {
+                    log::info!("NetherNet connection from {peer} refused: {e}");
+                    respond(&mut s, 403, "text/plain", e.as_bytes()).await;
+                }
+                Err(Refused::Offer(e)) => {
+                    log::debug!("NetherNet offer from {peer} not usable: {e}");
+                    respond(&mut s, 400, "text/plain", e.as_bytes()).await;
+                }
+            }
+        }
+        (_, Some(_)) => respond(&mut s, 405, "text/plain", b"Method not allowed").await,
+        _ => respond(&mut s, 404, "text/plain", b"Not found").await,
+    }
+}
+
+/// Where the client can reach our UDP port: configured public addresses, the address it
+/// dialed (Host header, resolved if a name), and the address its TCP connection came in on.
+/// Port forwarding usually maps TCP and UDP of the same port, so the dialed address is the
+/// right one for clients on the internet and the local one for clients on the LAN.
+async fn candidate_addrs(hub: &Hub, host: Option<&str>, local: Option<SocketAddr>, peer: SocketAddr) -> Vec<SocketAddr> {
+    let port = hub.addr.port();
+    let bound = hub.addr.ip();
+    let mut out = Vec::new();
+    let mut add = |ip: IpAddr, public: bool| {
+        let ip = match ip {
+            IpAddr::V6(v6) => v6.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(IpAddr::V6(v6)),
+            v4 => v4,
+        };
+        // A socket bound to one address only answers there (a configured public address is
+        // forwarded to it); 0.0.0.0 only reaches IPv4.
+        let family = bound.is_ipv6() || ip.is_ipv4();
+        let usable = !ip.is_unspecified() && family && (public || bound.is_unspecified() || ip == bound);
+        let a = SocketAddr::new(ip, port);
+        if usable && !out.contains(&a) {
+            out.push(a);
+        }
+    };
+    for ip in hub.nn.as_ref().map(|n| n.public.clone()).unwrap_or_default() {
+        add(ip, true);
+    }
+    if let Some(h) = host {
+        let name = match h.strip_prefix('[') {
+            Some(v6) => v6.split(']').next().unwrap_or(""),
+            None => h.rsplit_once(':').map(|(n, p)| if p.chars().all(|c| c.is_ascii_digit()) { n } else { h }).unwrap_or(h),
+        };
+        if let Ok(ip) = name.parse::<IpAddr>() {
+            add(ip, false);
+        } else if !name.is_empty() {
+            if let Ok(Ok(found)) = tokio::time::timeout(Duration::from_secs(2), tokio::net::lookup_host((name, port))).await {
+                for a in found.take(4) {
+                    add(a.ip(), false);
+                }
+            }
+        }
+    }
+    if let Some(l) = local {
+        add(l.ip(), false);
+    }
+    for ip in super::lan::reply_ips(peer.ip()) {
+        add(ip, false);
+    }
+    if out.is_empty() && !bound.is_unspecified() {
+        out.push(hub.addr);
+    }
+    out
+}

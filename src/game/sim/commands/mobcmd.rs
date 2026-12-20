@@ -45,6 +45,26 @@ impl Sim {
                 self.spawn_entity(pos, [0.0; 3], Body::Item { stack, pickup_delay: 0 });
                 self.last_entity_id()
             }
+            // Lit TNT and falling blocks are world entities too (`new PrimedTnt(type, level)`:
+            // 80 ticks of fuse and no hop; a falling block is sand unless told otherwise).
+            "tnt" | "falling_block" => {
+                let block = |n: &str| registry().block(n).map_or(0, |b| b.default);
+                let body = if short == "tnt" {
+                    Body::Tnt(Box::new(super::super::explosion::Tnt { fuse: 80, power: 4.0, owner: None, state: block("tnt") }))
+                } else {
+                    let f = super::super::falling::Falling { state: block("sand"), time: 0, drop_item: true, cancel_drop: false, hurt: None, fall_distance: 0.0, stuck: None };
+                    Body::Falling(Box::new(f))
+                };
+                self.spawn_entity(pos, [0.0; 3], body);
+                let id = self.last_entity_id();
+                if let Some(c) = &nbt {
+                    self.load_entity_nbt(id, c);
+                    if let Some(e) = self.entities.get_mut(&id) {
+                        e.pos = pos;
+                    }
+                }
+                id
+            }
             "experience_orb" => {
                 let value = nbt.as_ref().and_then(|c| c.int("Value")).unwrap_or(0).clamp(0, u16::MAX as i64) as u16;
                 let count = nbt.as_ref().and_then(|c| c.int("Count")).unwrap_or(1).clamp(1, u16::MAX as i64) as u16;

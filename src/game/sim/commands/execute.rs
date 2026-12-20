@@ -134,9 +134,11 @@ impl Sim {
                 Ok(vec![Source { dim, ..src }])
             }
             "on" => {
-                // Entity relations (vehicle, passengers, owner, leasher, target, attacker,
-                // origin, controller): players and items have none yet.
-                Ok(Vec::new())
+                // `createRelationOperations`: the source entity becomes each related entity
+                // that is still there (position and rotation stay).
+                let Some(me) = src.entity else { return Ok(Vec::new()) };
+                let ids = self.relation(me, p.get(1).copied().unwrap_or(""));
+                Ok(ids.into_iter().filter(|&id| self.present(id)).map(|id| Source { entity: Some(id), ..src.clone() }).collect())
             }
             "summon" => Err(CmdError::key("commands.summon.failed")),
             "if" | "unless" => {
@@ -151,6 +153,57 @@ impl Sim {
                 Ok(vec![s])
             }
             other => Err(CmdError::new(Text::plain(format!("execute {other} is not available on Flint yet")))),
+        }
+    }
+
+    /// Not removed (`!isRemoved()`).
+    fn present(&self, id: i32) -> bool {
+        self.players.get(&id).is_some() || self.mobs.list.get(&id).is_some_and(|m| !m.removed) || self.entities.contains_key(&id)
+    }
+
+    fn tnt_owner(&self, id: i32) -> Option<i32> {
+        match self.entities.get(&id).map(|e| &e.body) {
+            Some(crate::game::sim::Body::Tnt(t)) => t.owner,
+            _ => None,
+        }
+    }
+
+    /// An entity's relation for `execute on`.
+    fn relation(&self, me: i32, rel: &str) -> Vec<i32> {
+        use crate::game::mob::{Leash, kinds::Kind};
+        let mob = self.mobs.list.get(&me);
+        let one = |v: Option<i32>| v.into_iter().collect::<Vec<i32>>();
+        match rel {
+            "vehicle" => one(self.vehicle_of(me)),
+            "passengers" => self.passengers_of(me),
+            // `getControllingPassenger`.
+            "controller" => one(mob.and_then(|m| m.controller)),
+            // `Targeting.getTarget` (mobs).
+            "target" => one(mob.and_then(|m| m.target)),
+            // `OwnableEntity.getOwner` (tamed animals, horses).
+            "owner" => one(mob.and_then(|m| m.owner).and_then(|u| self.ent_by_uuid(u))),
+            // `Leashable.getLeashHolder` (an entity; knots are not entities in Flint yet).
+            "leasher" => one(match mob.and_then(|m| m.leash.as_ref()) {
+                Some(Leash::Entity(id)) => Some(*id),
+                Some(Leash::Uuid(u)) => self.ent_by_uuid(*u),
+                _ => None,
+            }),
+            // `Attackable.getLastAttacker` = `getLastHurtByMob` (kept 100 ticks).
+            "attacker" => {
+                if let Some(p) = self.players.get(&me) {
+                    let now = self.world.game_time();
+                    one(p.hurt_by.filter(|&(_, t)| now.saturating_sub(t) <= 100).map(|(id, _)| id))
+                } else {
+                    one(mob.and_then(|m| m.last_hurt_by_mob))
+                }
+            }
+            // `TraceableEntity.getOwner`: projectiles, area effect clouds, lit TNT.
+            "origin" => one(match mob.map(|m| &m.kind) {
+                Some(Kind::Projectile(pr)) => pr.owner.and_then(|u| self.ent_by_uuid(u)),
+                Some(Kind::Cloud(c)) => c.owner.and_then(|u| self.ent_by_uuid(u)),
+                _ => self.tnt_owner(me),
+            }),
+            _ => Vec::new(),
         }
     }
 

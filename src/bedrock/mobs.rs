@@ -17,8 +17,12 @@ mod key {
     pub const VARIANT: u32 = 2;
     pub const COLOR: u32 = 3;
     pub const NAME: u32 = 4;
+    /// A fishing bobber's owner (the client draws the line to them).
+    pub const OWNER: u32 = 5;
     pub const AIR: u32 = 7;
     pub const EFFECT_COLOR: u32 = 8;
+    /// A firework rocket's `Fireworks` (shared with the display block state key).
+    pub const DISPLAY_FIREWORK: u32 = 16;
     pub const CUSTOM_DISPLAY: u32 = 18;
     pub const AUX_VALUE_DATA: u32 = 36;
     pub const SCALE: u32 = 38;
@@ -47,6 +51,8 @@ mod bf {
     pub const SPRINTING: u32 = 3;
     pub const INVISIBLE: u32 = 5;
     pub const BABY: u32 = 11;
+    pub const POWERED: u32 = 9;
+    pub const IGNITED: u32 = 10;
     pub const CRITICAL: u32 = 13;
     pub const SHOW_NAME: u32 = 14;
     pub const NO_AI: u32 = 16;
@@ -92,6 +98,7 @@ pub mod ev {
     pub const VILLAGER_ANGRY: u8 = 22;
     pub const VILLAGER_HAPPY: u8 = 23;
     pub const WITCH_HAT_MAGIC: u8 = 24;
+    pub const FIREWORKS_EXPLODE: u8 = 25;
     pub const DRAGON_START_DEATH_ANIM: u8 = 37;
     pub const DEATH_SMOKE_CLOUD: u8 = 61;
     pub const TALISMAN_ACTIVATE: u8 = 65;
@@ -116,6 +123,8 @@ pub fn actor_event(java: u8) -> Option<u8> {
         14 => ev::VILLAGER_HAPPY,
         15 => ev::WITCH_HAT_MAGIC,
         16 => ev::ZOMBIE_CONVERTING,
+        // A firework rocket bursts (only rockets send 17).
+        17 => ev::FIREWORKS_EXPLODE,
         34 => ev::STOP_OFFER_FLOWER,
         35 => ev::TALISMAN_ACTIVATE,
         56 => ev::WETNESS_STOP,
@@ -233,6 +242,12 @@ fn metadata(d: &Synced, id: i32) -> Meta {
         set(bf::SITTING, f & 1 != 0);
         set(bf::TAMED, f & 4 != 0);
     }
+    if d.ty == ty::FISHING_BOBBER {
+        let hooked = d.get(m::FISHING_HOOK_HOOKED_ENTITY).as_int();
+        if hooked > 0 {
+            out.put(key::TARGET, META_T_I64, |b| b.zz64(hooked as i64 - 1));
+        }
+    }
     if d.ty == ty::ENDER_DRAGON {
         // Geyser: the perched phases (flaming, scanning, attacking) sit.
         set(bf::SITTING, matches!(d.get(m::ENDER_DRAGON_PHASE).as_int(), 5..=7));
@@ -283,6 +298,12 @@ fn metadata(d: &Synced, id: i32) -> Meta {
     }
     if d.ty == ty::BOGGED {
         set(bf::SHEARED, d.get(m::BOGGED_SHEARED).as_bool());
+    }
+    if d.ty == ty::CREEPER {
+        // Geyser: swelling or lit shows as ignited (the client swells it), charged as powered.
+        let lit = d.get(m::CREEPER_IS_IGNITED).as_bool();
+        set(bf::IGNITED, d.get(m::CREEPER_SWELL_DIR).as_int() == 1 || lit);
+        set(bf::POWERED, d.get(m::CREEPER_IS_POWERED).as_bool());
     }
     if t.is_a(base::SPIDER) {
         // Geyser: the climbing bit of the spider flags.
@@ -367,6 +388,12 @@ fn metadata(d: &Synced, id: i32) -> Meta {
     }
     if let Some(c) = custom_display {
         out.put(key::CUSTOM_DISPLAY, META_T_BYTE, |b| b.u8(c));
+    }
+    if d.ty == ty::FIREWORK_ROCKET {
+        if let Value::Item(rocket) = d.get(m::FIREWORK_ROCKET_ENTITY_ID_FIREWORKS_ITEM) {
+            let nbt = item::firework_display(rocket);
+            out.put(key::DISPLAY_FIREWORK, META_T_NBT, |b| crate::nbt::write_bedrock_network(&nbt, b));
+        }
     }
     if let Some(a) = aux {
         out.put(key::AUX_VALUE_DATA, META_T_I16, |b| b.i16_le(a));
@@ -469,7 +496,11 @@ pub fn add_actor(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
     } else {
         b.uvar(0);
     }
-    metadata(&s.data, s.id).write(&mut b);
+    let mut meta = metadata(&s.data, s.id);
+    if s.ty == ty::FISHING_BOBBER {
+        meta.put(key::OWNER, META_T_I64, |b| b.zz64(s.spawn_data as i64));
+    }
+    meta.write(&mut b);
     b.uvar(0); // int properties
     b.uvar(0); // float properties
     b.uvar(0); // links: sent on their own (the connection seats passengers it shows)

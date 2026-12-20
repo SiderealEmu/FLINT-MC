@@ -353,6 +353,8 @@ pub struct Look {
     /// player's environment rather than its effects.
     pub on_fire: bool,
     pub frozen: i32,
+    /// Gliding with an elytra (shared flag 7), also from the player rather than effects.
+    pub gliding: bool,
 }
 
 const PARTICLE_ENTITY_EFFECT: u16 = 28;

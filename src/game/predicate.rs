@@ -23,14 +23,24 @@ fn packs() -> &'static RwLock<BTreeMap<String, Tag>> {
 }
 
 /// The registries whose data-pack entries are kept here.
-pub const PACK_DIRS: [&str; 3] = ["predicate", "context_float_provider", "context_int_provider"];
+pub const PACK_DIRS: [&str; 5] = ["predicate", "context_float_provider", "context_int_provider", "test_instance", "test_environment"];
+
+/// Registries vanilla loads with the world (`RegistryDataLoader`): `/reload` keeps the
+/// entries the server started with.
+fn world_registry(key: &str) -> bool {
+    key.starts_with("test_instance/") || key.starts_with("test_environment/")
+}
 
 /// Replace the data-pack entries (on `/reload` and at startup): "predicate/ns:name" -> JSON.
 pub fn set_pack_entries(files: BTreeMap<String, serde_json::Value>) {
+    static LOADED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let first = !LOADED.swap(true, std::sync::atomic::Ordering::Relaxed);
     let mut p = packs().write();
-    p.clear();
+    p.retain(|k, _| !first && world_registry(k));
     for (k, v) in files {
-        p.insert(k, json_tag(&v));
+        if first || !world_registry(&k) {
+            p.insert(k, json_tag(&v));
+        }
     }
 }
 
@@ -42,6 +52,12 @@ pub fn registry_entry(dir: &str, id: &str) -> Option<Tag> {
     }
     let short = full.strip_prefix("minecraft:")?;
     crate::data::items::datapack_json(&format!("{dir}/{short}")).map(|v| json_tag(&v))
+}
+
+/// The ids the data packs add to a registry, sorted.
+pub fn pack_ids(dir: &str) -> Vec<String> {
+    let prefix = format!("{dir}/");
+    packs().read().keys().filter_map(|k| k.strip_prefix(&prefix).map(str::to_string)).collect()
 }
 
 pub fn registry_has(dir: &str, id: &str) -> bool {

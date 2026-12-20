@@ -17,6 +17,9 @@ use crate::game::mob::types_gen::{id as ty, meta};
 use crate::game::mob::{self, Damage, Mob, MobType, combat};
 use crate::nbt::Tag;
 
+mod firework;
+mod fishing;
+
 /// A block a ray reached (vanilla `BlockHitResult`): the point, the block, the face it went
 /// in through, and whether the ray started inside the block's shape.
 #[derive(Clone, Copy, Debug)]
@@ -348,6 +351,9 @@ fn bedrock_sound(java: &str) -> &'static str {
         | "entity.lingering_potion.throw"
         | "entity.wind_charge.throw" => "throw",
         "entity.player.teleport" => "teleport",
+        "entity.firework_rocket.launch" | "entity.firework_rocket.shoot" => "launch",
+        "entity.fishing_bobber.throw" => "throw",
+        "entity.fishing_bobber.splash" => "splash",
         _ => "",
     }
 }
@@ -399,6 +405,8 @@ impl Sim {
                 Some(Class::Arrow) => self.arrow_tick(&mut m),
                 Some(Class::Throwable) => self.throwable_tick(&mut m),
                 Some(Class::Hurting) => self.hurting_tick(&mut m),
+                Some(Class::Firework) => self.firework_tick(&mut m),
+                Some(Class::Bobber) => self.bobber_tick(&mut m),
                 None if m.ty == ty::AREA_EFFECT_CLOUD => self.cloud_tick(&mut m),
                 None if m.ty == ty::LIGHTNING_BOLT => self.lightning_tick(&mut m),
                 None => {}
@@ -856,6 +864,8 @@ impl Sim {
             },
             Some(Class::Throwable) => self.throwable_hit(m, owner, hit),
             Some(Class::Hurting) => self.hurting_hit(m, owner, hit),
+            Some(Class::Firework) => self.firework_hit(m, owner, hit),
+            Some(Class::Bobber) => self.bobber_hit(m, hit),
             None => {}
         }
         false
@@ -2179,6 +2189,8 @@ impl Sim {
             "bow" => return self.start_drawing_bow(id, hand),
             "crossbow" => return self.use_crossbow(id, hand),
             "trident" => return self.start_aiming_trident(id, hand),
+            "firework_rocket" => return self.boost_with_firework(id, hand),
+            "fishing_rod" => return self.use_fishing_rod(id, hand),
             _ => return false,
         };
         if self.on_cooldown(id, stack.id) {
@@ -2226,7 +2238,7 @@ impl Sim {
                 Some(t) => t,
                 None => return false,
             },
-            // Firework rockets don't fly yet.
+            "firework_rocket" => ty::FIREWORK_ROCKET,
             _ => return false,
         };
         let num = |v: &serde_json::Value, d: f64| v.as_f64().unwrap_or(d);
@@ -2238,14 +2250,17 @@ impl Sim {
         let d = [dx as f64, dy as f64, dz as f64];
         let c = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
         let at = [c[0] + scale * d[0] + off[0], c[1] + scale * d[1] + off[1], c[2] + scale * d[2] + off[2]];
-        let m = if t == ty::SMALL_FIREBALL {
+        let m = if t == ty::FIREWORK_ROCKET {
+            self.firework_from_dispenser(at, d, stack, power, uncertainty);
+            None
+        } else if t == ty::SMALL_FIREBALL {
             // `FireChargeItem.asProjectile`: a fireball at 0.1 a tick about the facing, spread
             // by 0.11485 on each axis; its `shoot` does nothing.
             let mut rng = mob::Rng::new();
             let dir = [rng.triangle(d[0], 0.11485), rng.triangle(d[1], 0.11485), rng.triangle(d[2], 0.11485)];
             let mut m = pj::hurting_at(t, at, dir);
             pj::set_item(&mut m, stack.with_count(1));
-            m
+            Some(m)
         } else {
             let mut m = pj::new(t, at);
             if t != ty::WIND_CHARGE {
@@ -2255,9 +2270,11 @@ impl Sim {
                 pr.pickup = Pickup::Allowed;
             }
             pj::shoot(&mut m, d, power, uncertainty);
-            m
+            Some(m)
         };
-        self.add_mob(m);
+        if let Some(m) = m {
+            self.add_mob(m);
+        }
         // The sound, half a block out of the face.
         let sound = &cfg["sound"];
         let java: &'static str = match sound["sound"].as_str().map(|s| s.trim_start_matches("minecraft:")) {
@@ -2310,7 +2327,7 @@ impl Sim {
     fn start_drawing_bow(&mut self, id: i32, hand: u8) -> bool {
         let Some(p) = self.players.get_mut(&id) else { return true };
         let item = if hand == 0 { p.inv.held().id } else { p.inv.slots[inventory::OFFHAND].id };
-        if p.gamemode != 1 && find_ammo(p).is_none() {
+        if p.gamemode != 1 && find_ammo(p, false).is_none() {
             return true;
         }
         p.using = Some(Using { hand, start: self.tick, item });
@@ -2414,7 +2431,7 @@ impl Sim {
     fn release_bow(&mut self, id: i32, slot: usize, bow: ItemStack, held: i32) {
         let p = self.players.get(&id).unwrap();
         let creative = p.gamemode == 1;
-        let ammo_slot = find_ammo(p);
+        let ammo_slot = find_ammo(p, false);
         let ammo = match ammo_slot {
             Some(i) => p.inv.slots[i].clone(),
             None if creative => ItemStack::new(items::item_id("arrow").unwrap_or(0), 1),
@@ -2528,7 +2545,7 @@ impl Sim {
             self.broadcast(Event::Swing { id });
             return true;
         }
-        if p.gamemode != 1 && find_ammo(p).is_none() {
+        if p.gamemode != 1 && find_ammo(p, true).is_none() {
             return true;
         }
         p.using = Some(Using { hand, start: self.tick, item: cb.id });
@@ -2576,7 +2593,7 @@ impl Sim {
     fn load_crossbow(&mut self, id: i32, slot: usize, mut cb: ItemStack) -> bool {
         let Some(p) = self.players.get_mut(&id) else { return false };
         let creative = p.gamemode == 1;
-        let ammo_slot = find_ammo(p);
+        let ammo_slot = find_ammo(p, true);
         let ammo = match ammo_slot {
             Some(i) => p.inv.slots[i].clone(),
             None if creative => ItemStack::new(items::item_id("arrow").unwrap_or(0), 1),
@@ -2618,7 +2635,12 @@ impl Sim {
         for (i, (stack, angle)) in loaded.into_iter().zip(angles).enumerate() {
             let name = stack.info().name;
             if name == "firework_rocket" {
-                // No firework rocket entity yet: the rocket is spent.
+                // `CrossbowItem.createProjectile`: a rocket shot at an angle from just below
+                // the eyes.
+                let at = [s.pos[0], s.pos[1] + s.eye_height - 0.15_f32 as f64, s.pos[2]];
+                let mut m = pj::firework_shot(stack, at, Some((s.id, s.uuid, s.player)));
+                pj::shoot(&mut m, pj::crossbow_direction(s.pitch, s.yaw, angle), power, 1.0);
+                self.add_mob(m);
             } else {
                 let t = if name == "spectral_arrow" { ty::SPECTRAL_ARROW } else { ty::ARROW };
                 let mut m = pj::from_shooter(t, &s, stack, Some(cb.clone()));
@@ -2697,14 +2719,15 @@ pub(super) fn bow_power(held: i32) -> f32 {
     ((p * p + p * 2.0) / 3.0).min(1.0)
 }
 
-/// `Player.getProjectile` for a bow: arrows in the off hand, then the main hand, then the
-/// inventory in slot order.
-fn find_ammo(p: &Player) -> Option<usize> {
+/// `Player.getProjectile`: arrows (or for a crossbow, firework rockets too) in the off hand,
+/// then the main hand, then arrows in the inventory in slot order.
+fn find_ammo(p: &Player, crossbow: bool) -> Option<usize> {
     let is_arrow = |s: &ItemStack| !s.is_empty() && matches!(s.info().name, "arrow" | "tipped_arrow" | "spectral_arrow");
-    if is_arrow(&p.inv.slots[inventory::OFFHAND]) {
+    let held = |s: &ItemStack| is_arrow(s) || crossbow && !s.is_empty() && s.info().name == "firework_rocket";
+    if held(&p.inv.slots[inventory::OFFHAND]) {
         return Some(inventory::OFFHAND);
     }
-    if is_arrow(p.inv.held()) {
+    if held(p.inv.held()) {
         return Some(p.inv.selected);
     }
     (0..inventory::OFFHAND).find(|&i| is_arrow(&p.inv.slots[i]))

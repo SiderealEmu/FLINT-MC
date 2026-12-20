@@ -19,7 +19,7 @@ world directly, with no proxy and no plugins needed.
 Flint runs on Windows, macOS and Linux as a single small file (about 2 MB). You don't need
 to install Java.
 
-Supports **Java Edition 26.4.1** and **Bedrock Edition 1.26.70**.
+Supports **Java Edition 26.4.1** and **Bedrock Edition 1.26.71**.
 
 ## Why Flint?
 
@@ -65,7 +65,8 @@ commands and smaller features are still being finished. The
 3. Join:
    - **Java:** connect to `your-server-address` (port 25565).
    - **Bedrock:** add a server with `your-server-address` and port 19132. On your own
-     network, Flint also shows up under LAN games.
+     network, Flint also shows up under LAN games. To let players join from the internet,
+     forward port 19132 for both UDP and TCP (Bedrock 1.26.60 and newer use both).
 
 You can type any vanilla command in the server console, like `op <name>`, `list` or `stop`.
 To change settings, edit `flint.toml`. The [technical details](docs/technical.md#configuration-flinttoml)

@@ -135,7 +135,7 @@ impl Sim {
     }
 
     /// Put the mobs riding a mob (and those riding them) on their seats now.
-    fn reseat_riders_of(&mut self, id: i32) {
+    pub(crate) fn reseat_riders_of(&mut self, id: i32) {
         let mut stack = vec![id];
         let mut hops = 0;
         while let Some(v) = stack.pop() {
