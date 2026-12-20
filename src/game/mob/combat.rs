@@ -16,8 +16,14 @@ pub fn mob_sound(m: &Mob, cx: &mut Cx, java: &'static str, bedrock: &'static str
     cx.push(Action::Sound { java, bedrock, pos: m.pos, volume, pitch, source: m.b.sound_source(m), mob: Some((m.ty, m.is_baby())), block: 0 });
 }
 
-/// Vanilla `getVoicePitch`.
+/// Vanilla `getVoicePitch` (types may override it).
 pub fn voice_pitch(m: &mut Mob) -> f32 {
+    let b = m.b;
+    b.voice_pitch(m)
+}
+
+/// The `LivingEntity.getVoicePitch` most types use.
+pub fn default_voice_pitch(m: &mut Mob) -> f32 {
     let base = if m.is_baby() { 1.5 } else { 1.0 };
     (m.rng.float() - m.rng.float()) * 0.2 + base
 }
@@ -349,6 +355,10 @@ pub fn die(m: &mut Mob, cx: &mut Cx, d: Damage) {
     b.handle_killing_blow(m, cx);
     m.b.on_death(m, cx, &d);
     let killer = d.attacker.or(m.last_hurt_by_mob);
+    // Zombie.killedEntity: a villager a zombie kills may turn instead of dying.
+    if super::kinds::zombie_villager::infect(m, cx, &d) {
+        return;
+    }
     drop_all_loot(m, cx, &d);
     // Creeper.killedEntity: a charged creeper's kill drops the victim's head (once per
     // creeper: the first victim whose table gives something).

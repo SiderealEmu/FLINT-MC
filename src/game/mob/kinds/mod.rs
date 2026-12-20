@@ -25,7 +25,11 @@ pub mod spider;
 pub mod steps;
 pub mod tame;
 pub mod wolf;
+pub mod villager;
+pub mod drowned;
 pub mod zombie;
+pub mod zombie_villager;
+pub mod zombified_piglin;
 
 /// What a player's right click on a mob did (vanilla `InteractionResult`).
 #[derive(Clone, Debug, PartialEq)]
@@ -68,6 +72,12 @@ pub enum Kind {
         doors: bool,
         drown: zombie::Affliction,
         freeze: zombie::Affliction,
+        /// The subclass's own state (zombie villagers, zombified piglins, drowned).
+        x: zombie::Extra,
+    },
+    /// Villagers: the parts of their save nothing reads yet (trades, gossip...).
+    Villager {
+        kept: Box<crate::nbt::Compound>,
     },
     Creeper {
         swell: i32,
@@ -197,6 +207,10 @@ pub trait Behavior: Sync + Send {
     fn pushed_by_fluid(&self, m: &Mob) -> bool {
         true
     }
+    /// An `updateSwimming` override; true when the type set the swimming state itself.
+    fn update_swimming(&self, m: &mut Mob, cx: &Cx) -> bool {
+        false
+    }
     fn pushable(&self, m: &Mob) -> bool {
         true
     }
@@ -282,6 +296,10 @@ pub trait Behavior: Sync + Send {
     }
     fn sound_volume(&self, m: &Mob) -> f32 {
         1.0
+    }
+    /// `getVoicePitch`: the pitch of the mob's own sounds.
+    fn voice_pitch(&self, m: &mut Mob) -> f32 {
+        super::combat::default_voice_pitch(m)
     }
     /// (Java sound event, Bedrock level sound event).
     fn ambient_sound(&self, m: &mut Mob) -> (&'static str, &'static str) {
@@ -635,6 +653,10 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::PARROT => return &parrot::PARROT,
         id::ZOMBIE => return &zombie::ZOMBIE,
         id::HUSK => return &zombie::HUSK,
+        id::DROWNED => return &zombie::DROWNED,
+        id::ZOMBIE_VILLAGER => return &zombie::ZOMBIE_VILLAGER,
+        id::ZOMBIFIED_PIGLIN => return &zombie::ZOMBIFIED_PIGLIN,
+        id::VILLAGER => return &villager::VILLAGER,
         id::SKELETON => return &skeleton::SKELETON,
         id::STRAY => return &skeleton::STRAY,
         id::BOGGED => return &skeleton::BOGGED,
