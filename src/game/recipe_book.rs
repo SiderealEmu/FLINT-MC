@@ -110,13 +110,13 @@ pub struct RecipeBook {
 }
 
 impl RecipeBook {
-    /// Learn recipes (vanilla `addRecipes`; recipes without book entries are skipped like
-    /// vanilla's special recipes). Returns the new ones, which start highlighted.
+    /// Learn recipes (vanilla `addRecipes`; special recipes are never learned). Returns the
+    /// new ones, which start highlighted.
     pub fn add(&mut self, list: &[u16]) -> Vec<u16> {
         let r = recipes();
         let mut new = Vec::new();
         for &i in list {
-            if r.displays_of.contains_key(&i) && self.known.insert(i) {
+            if !r.get(i).kind.is_special() && self.known.insert(i) {
                 self.highlight.insert(i);
                 new.push(i);
             }
@@ -124,9 +124,21 @@ impl RecipeBook {
         new
     }
 
+    /// Forget recipes (vanilla `removeRecipes`). Returns the ones that were known.
+    pub fn remove(&mut self, list: &[u16]) -> Vec<u16> {
+        let mut gone = Vec::new();
+        for &i in list {
+            if self.known.remove(&i) {
+                self.highlight.remove(&i);
+                gone.push(i);
+            }
+        }
+        gone
+    }
+
     fn done(&self, u: &Unlock) -> bool {
         let r = recipes();
-        u.recipes.iter().all(|i| self.known.contains(i) || !r.displays_of.contains_key(i))
+        u.recipes.iter().all(|&i| self.known.contains(&i) || r.get(i).kind.is_special())
     }
 
     fn run(&mut self, cands: &[u32], hit: impl Fn(&Crit) -> bool) -> Vec<u16> {

@@ -4,6 +4,7 @@
 pub mod bb;
 pub mod igloo;
 pub mod mineshaft;
+pub mod nether_fossil;
 pub mod ocean_ruin;
 pub mod piece;
 pub mod ruined_portal;
@@ -616,6 +617,7 @@ fn builder(ty: &str) -> Option<Builder> {
         "shipwreck" => shipwreck::generate,
         "ocean_ruin" => ocean_ruin::generate,
         "ruined_portal" => ruined_portal::generate,
+        "nether_fossil" => nether_fossil::generate,
         _ => return None,
     })
 }
@@ -659,6 +661,16 @@ pub fn try_generate(g: &Generator, set: usize, cx: i32, cz: i32) -> Option<Start
         total -= w;
     }
     None
+}
+
+/// `Structure.generate` as `/place structure` calls it: any biome passes.
+pub fn generate_anywhere(g: &Generator, d: usize, cx: i32, cz: i32) -> Option<Start> {
+    let def = &registry().defs[d];
+    let any = Def { id: def.id.clone(), ty: def.ty.clone(), biomes: BiomeSet([u64::MAX; 4]), step: def.step, adapt: def.adapt, json: def.json.clone() };
+    let build = builder(&def.ty)?;
+    let mut gc = Gc::new(g, &any, cx, cz);
+    let pieces = build(&mut gc)?;
+    (!pieces.is_empty()).then_some(Start { structure: d, cx, cz, references: 0, pieces })
 }
 
 /// The structure starts of a chunk (`createStructures`): at most one per structure (a later
@@ -864,7 +876,20 @@ mod tests {
     #[test]
     fn starts_match_vanilla() {
         let Ok(text) = std::fs::read_to_string("/tmp/gd/starts2.txt").or_else(|_| std::fs::read_to_string("/tmp/gd/starts1.txt")) else { return };
-        let g = overworld(12345);
+        check_starts(&overworld(12345), &text);
+    }
+
+    /// `GenDump starts 12345 /tmp/gd/starts_nether.txt nether x0 z0 x1 z1` (FLINT_STARTS=file).
+    #[test]
+    #[ignore]
+    fn starts_match_vanilla_nether() {
+        let file = std::env::var("FLINT_STARTS").unwrap_or("/tmp/gd/starts_nether.txt".into());
+        let Ok(text) = std::fs::read_to_string(file) else { return };
+        let g = Generator::new("nether", Source::MultiNoise(biome::preset("nether").unwrap()), 12345, 0, 256).unwrap();
+        check_starts(&g, &text);
+    }
+
+    fn check_starts(g: &Generator, text: &str) {
         let state = State::new(&g.source, 12345);
         let reg = registry();
         let sets: Vec<&str> = text.lines().filter_map(|l| l.strip_prefix("set minecraft:")).collect();

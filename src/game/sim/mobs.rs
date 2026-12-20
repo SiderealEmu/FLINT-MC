@@ -874,7 +874,7 @@ impl Sim {
 
     /// Show and hide mobs as they and the players move, drop removed mobs, and send what
     /// changed (vanilla `ChunkMap.tick`: `updatePlayers`, then `sendChanges`).
-    fn track_mobs(&mut self) {
+    pub(super) fn track_mobs(&mut self) {
         let view = self.s.view_distance;
         let players: Vec<(i32, [f64; 3], (i32, i32))> = self
             .players

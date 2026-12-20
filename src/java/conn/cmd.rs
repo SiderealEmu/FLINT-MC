@@ -146,6 +146,36 @@ impl Play {
                     b.bool(false);
                 });
             }
+            CmdEvent::NoRespawnBlock => self.c.send(cb::GAME_EVENT, |b| {
+                b.u8(0);
+                b.f32_be(0.0);
+            }),
+            CmdEvent::TickingState { rate, frozen } => self.c.send(cb::TICKING_STATE, |b| {
+                b.f32_be(*rate);
+                b.bool(*frozen);
+            }),
+            CmdEvent::TickingStep(n) => self.c.send(cb::TICKING_STEP, |b| b.var(*n)),
+            CmdEvent::Camera(id) => self.c.send(cb::SET_CAMERA, |b| b.var(*id)),
+            CmdEvent::ViewPos(pos) => {
+                self.pos = *pos;
+                self.update_chunks(false);
+            }
+            CmdEvent::Particle { particle, force, pos, delta, speed, count } => self.c.send(cb::LEVEL_PARTICLES, |b| {
+                b.bytes(&particle.java);
+                b.bool(*force);
+                b.bool(false);
+                for v in pos {
+                    b.f64_be(*v);
+                }
+                for v in delta {
+                    b.f32_be(*v);
+                }
+                for _ in 0..3 {
+                    b.f32_be(*speed);
+                }
+                b.var(*count);
+                b.var(0);
+            }),
             CmdEvent::WorldSpawn { pos, yaw, pitch } => {
                 self.c.send(cb::SET_DEFAULT_SPAWN_POSITION, |b| {
                     b.str("minecraft:overworld");

@@ -951,6 +951,10 @@ impl Sim {
                 if self.players.contains_key(id) {
                     return Err(CmdError::key("commands.data.entity.invalid"));
                 }
+                if self.mob(*id).is_some() {
+                    self.load_mob_nbt(*id, &c);
+                    return Ok(());
+                }
                 self.load_entity_nbt(*id, &c);
                 Ok(())
             }
