@@ -256,16 +256,17 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
 ## Future additions
 
 Right now the aim is vanilla parity: everything vanilla Minecraft does, on both editions.
-These come after that, starting with elastic scaling across machines. None of them has been
-started yet.
+These come after that: multi-core ticking first, then elastic scaling across machines, which
+builds on it. None of them has been started yet.
 
-- **Elastic scaling: one world across many machines (next, after vanilla parity).** A proxy
-  and sharding let several servers run the same world together. Everyone still sees everyone,
-  and a world can grow past what one machine can hold, adding or dropping machines as the load
-  changes. This is optional: the same server runs on one small machine, on two, or on as many
-  big machines as you want to add.
-- **Multi-core ticking.** Regions of the world tick in parallel on every core, with results
-  identical to vanilla.
+- **Multi-core ticking (first, after vanilla parity).** Regions of the world tick in parallel
+  on every core, with results identical to vanilla.
+- **Elastic scaling: one world across many machines (next, building on multi-core ticking).**
+  A proxy and sharding let several servers run the same world together, by moving some of
+  those regions to other machines. Everyone still sees everyone, and a world can grow past
+  what one machine can hold, adding or dropping machines as the load changes. This is
+  optional: the same server runs on one small machine, on two, or on as many big machines as
+  you want to add.
 - **Zero-downtime updates.** Upgrade Flint and reload plugins while players stay connected.
 - **Instant snapshots and rollbacks.** Fast backups, and undoing one player's or one area's
   changes, built in.
