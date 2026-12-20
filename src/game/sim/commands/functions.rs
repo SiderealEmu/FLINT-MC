@@ -107,6 +107,7 @@ impl Functions {
         let mut sources: BTreeMap<String, String> = BTreeMap::new();
         let mut tag_files: BTreeMap<String, Vec<serde_json::Value>> = BTreeMap::new();
         self.adv_files.clear();
+        let mut pack_entries: BTreeMap<String, serde_json::Value> = BTreeMap::new();
         for id in &self.selected {
             let Some(pack) = self.packs.iter().find(|p| &p.id == id) else { continue };
             for (path, bytes) in pack.data_files() {
@@ -117,6 +118,13 @@ impl Functions {
                         sources.insert(fid, String::from_utf8_lossy(&bytes).into_owned());
                     } else {
                         log::error!("Invalid function name {fid} in data pack {id}");
+                    }
+                } else if let Some((dir, name)) = crate::game::predicate::PACK_DIRS.iter().find_map(|d| rest.strip_prefix(d).and_then(|r| r.strip_prefix('/')).and_then(|r| r.strip_suffix(".json")).map(|n| (*d, n))) {
+                    match serde_json::from_slice(&bytes) {
+                        Ok(v) => {
+                            pack_entries.insert(format!("{dir}/{ns}:{name}"), v);
+                        }
+                        Err(e) => log::error!("Couldn't read {dir} {ns}:{name} from data pack {id}: {e}"),
                     }
                 } else if let Some(name) = rest.strip_prefix("advancement/").and_then(|r| r.strip_suffix(".json")) {
                     self.adv_files.insert(format!("{ns}:{name}"), bytes);
@@ -140,6 +148,7 @@ impl Functions {
             }
         }
         self.tags = resolve_tags(&tag_files, &self.fns);
+        crate::game::predicate::set_pack_entries(pack_entries);
         self.macros.clear();
         self.post_reload = true;
         self.generation += 1;

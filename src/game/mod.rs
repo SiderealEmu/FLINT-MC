@@ -21,6 +21,7 @@ pub mod inventory;
 pub mod item;
 pub mod kind;
 pub mod loot;
+pub mod predicate;
 pub mod machine;
 pub mod map;
 pub mod menu;

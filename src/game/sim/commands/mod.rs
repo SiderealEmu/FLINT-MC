@@ -11,6 +11,7 @@ mod basic;
 mod border;
 mod bossbar;
 mod clock;
+mod compute;
 mod data;
 mod entity;
 mod execute;
@@ -24,6 +25,7 @@ mod lootcmd;
 mod mobcmd;
 mod packs;
 mod place;
+pub(super) mod predicate;
 mod recipecmd;
 mod rules;
 mod scoreboard;
@@ -394,7 +396,8 @@ impl Sim {
         let mut sources = vec![src];
         for st in mods {
             let mut next = Vec::new();
-            let forked = sources.len() > 1 || sources.iter().any(|s| s.forked);
+            let fork = execute::is_fork(tree, st);
+            let forked = fork || sources.len() > 1 || sources.iter().any(|s| s.forked);
             for s in sources {
                 match self.modify(tree, st, s.clone()) {
                     Ok(list) => next.extend(list),
@@ -407,7 +410,7 @@ impl Sim {
                 }
             }
             sources = next;
-            if sources.len() > 1 {
+            if fork || sources.len() > 1 {
                 for s in &mut sources {
                     s.forked = true;
                 }
@@ -520,6 +523,7 @@ impl Sim {
             "swing" => self.cmd_swing(&a, src),
             "dialog" => self.cmd_dialog(&a, src),
             "posteffect" => self.cmd_posteffect(&a, src),
+            "compute" => self.cmd_compute(&a, src),
             "waypoint" => self.cmd_waypoint(&a, src),
             "experience" | "xp" => self.cmd_experience(&a, src),
             "effect" => self.cmd_effect(&a, src),
@@ -759,7 +763,8 @@ impl Sim {
     pub(super) fn arg_block_pos(&self, a: &Args, name: &str, src: &Source) -> CResult<[i32; 3]> {
         let p = self.arg_pos(a, name, src)?;
         let b = [p[0].floor() as i32, p[1].floor() as i32, p[2].floor() as i32];
-        if !(MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&b[1]) || b[0].abs() > 30_000_000 || b[2].abs() > 30_000_000 {
+        let horizontal = |v: i32| (-30_000_000..30_000_000).contains(&v);
+        if !(MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&b[1]) || !horizontal(b[0]) || !horizontal(b[2]) {
             return Err(CmdError::key("argument.pos.outofworld"));
         }
         Ok(b)
@@ -767,9 +772,16 @@ impl Sim {
 
     /// A block position argument that must be loaded (setblock, fill...).
     pub(super) fn arg_loaded_pos(&self, a: &Args, name: &str, src: &Source) -> CResult<[i32; 3]> {
-        let b = self.arg_block_pos(a, name, src)?;
+        // Vanilla `getLoadedBlockPos`: `hasChunkAt` (the chunk column only) first, then
+        // `isInWorldBounds` (build height, and -30M <= x, z < 30M).
+        let p = self.arg_pos(a, name, src)?;
+        let b = [p[0].floor() as i32, p[1].floor() as i32, p[2].floor() as i32];
         if !self.world.is_loaded(ChunkPos::of_block(b[0], b[2])) {
             return Err(CmdError::key("argument.pos.unloaded"));
+        }
+        let horizontal = |v: i32| (-30_000_000..30_000_000).contains(&v);
+        if !(MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&b[1]) || !horizontal(b[0]) || !horizontal(b[2]) {
+            return Err(CmdError::key("argument.pos.outofworld"));
         }
         Ok(b)
     }
