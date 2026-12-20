@@ -380,3 +380,140 @@ fn multishot_loads_three_for_one_arrow_and_quick_charge_is_faster() {
     assert_eq!(pickups.iter().filter(|&&p| p == pj::Pickup::CreativeOnly).count(), 2, "{pickups:?}");
     assert_eq!(s.players[&id].inv.slots[0].damage(), 3, "a point of durability an arrow");
 }
+
+fn potion(name: &str, potion: &str) -> ItemStack {
+    let mut st = stack(name, 1);
+    st.set_component("potion_contents", crate::nbt::Tag::String(format!("minecraft:{potion}").into()));
+    st
+}
+
+/// Throw the held potion straight down (pitch 90) so it breaks at the thrower's feet.
+fn throw_down(s: &mut Sim, id: i32) {
+    s.players.get_mut(&id).unwrap().snap.pos.pitch = 90.0;
+    s.use_item(id, 0);
+    fly(s, 10);
+}
+
+#[test]
+fn splash_healing_heals_players_and_hurts_the_undead() {
+    let mut s = sim("proj_splash_heal");
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.players.get_mut(&id).unwrap().health = 10.0;
+    let zombie = s.summon("zombie", [2.5, -60.0, 0.5]).unwrap();
+    give(&mut s, id, 0, potion("splash_potion", "healing"));
+    drain(&mut rx);
+    throw_down(&mut s, id);
+    assert!(flying(&s, ty::SPLASH_POTION).is_empty(), "broke");
+    let h = s.players[&id].health;
+    assert!(h > 12.0, "healed by up to 4: {h}");
+    let z = s.mobs.list[&zombie].health;
+    assert!(z < 20.0, "the zombie 2 blocks away is hurt by healing: {z}");
+    let evs = drain(&mut rx);
+    assert!(evs.iter().any(|e| matches!(**e, Event::LevelEvent { java: 2007, .. })), "instant potion particles");
+    assert!(evs.iter().any(|e| matches!(**e, Event::LevelEvent { java: 1054, .. })), "and its break sound");
+}
+
+#[test]
+fn splash_poison_lasts_less_further_away() {
+    let mut s = sim("proj_splash_poison");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let near = s.summon("cow", [0.5, -60.0, 1.5]).unwrap();
+    let far = s.summon("cow", [3.5, -60.0, 0.5]).unwrap();
+    give(&mut s, id, 0, potion("splash_potion", "poison"));
+    throw_down(&mut s, id);
+    let poison = |s: &Sim, m: i32| s.mobs.list[&m].effects.iter().find(|e| e.id == crate::game::effect::POISON).map(|e| e.duration);
+    let (a, b) = (poison(&s, near), poison(&s, far));
+    assert!(a.is_some() && b.is_some(), "both poisoned: {a:?} {b:?}");
+    assert!(a.unwrap() > b.unwrap() && a.unwrap() <= 900, "the near cow longer, at most 45 s: {a:?} {b:?}");
+    assert!(s.players[&id].effects.iter().any(|e| e.id == crate::game::effect::POISON), "the thrower too");
+}
+
+#[test]
+fn splash_water_puts_out_fire_and_burning_players() {
+    let mut s = sim("proj_splash_water");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.players.get_mut(&id).unwrap().env.fire = 100;
+    s.command_setblock([0, -60, 2], "fire");
+    s.command_setblock([0, -61, 2], "netherrack");
+    give(&mut s, id, 0, potion("splash_potion", "water"));
+    s.players.get_mut(&id).unwrap().snap.pos.pitch = 60.0;
+    s.use_item(id, 0);
+    fly(&mut s, 10);
+    assert!(flying(&s, ty::SPLASH_POTION).is_empty(), "broke");
+    assert!(s.players[&id].env.fire <= 0, "no longer burning: {}", s.players[&id].env.fire);
+    let fires: Vec<_> = (-2..=2).flat_map(|z| (-1..=1).map(move |x| [x, -60, z])).filter(|&p| registry().block_of(s.bs(p)).name == "fire").collect();
+    assert!(fires.is_empty(), "the fire is out: {fires:?}");
+}
+
+/// The area effect clouds: (id, radius, waiting).
+fn clouds(s: &Sim) -> Vec<(i32, f32, bool)> {
+    use crate::game::mob::cloud;
+    s.mobs.list.values().filter(|m| m.ty == ty::AREA_EFFECT_CLOUD && !m.removed).map(|m| (m.id, cloud::radius(m), cloud::waiting(m))).collect()
+}
+
+#[test]
+fn lingering_poison_leaves_a_shrinking_cloud() {
+    let mut s = sim("proj_linger_poison");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let near = s.summon("cow", [1.5, -60.0, 0.5]).unwrap();
+    let far = s.summon("cow", [5.5, -60.0, 0.5]).unwrap();
+    give(&mut s, id, 0, potion("lingering_potion", "poison"));
+    s.players.get_mut(&id).unwrap().snap.pos.pitch = 90.0;
+    s.use_item(id, 0);
+    let mut ticks = 0;
+    while clouds(&s).is_empty() && ticks < 20 {
+        fly(&mut s, 1);
+        ticks += 1;
+    }
+    let c = clouds(&s);
+    assert_eq!(c.len(), 1, "one cloud: {c:?}");
+    assert!(flying(&s, ty::LINGERING_POTION).is_empty(), "the bottle broke");
+    let poison = |s: &Sim, m: i32| s.mobs.list[&m].effects.iter().find(|e| e.id == crate::game::effect::POISON).map(|e| e.duration);
+    // The cloud waits 10 ticks before it does anything.
+    fly(&mut s, 9);
+    assert!(clouds(&s)[0].2, "still waiting");
+    assert_eq!(poison(&s, near), None);
+    fly(&mut s, 1);
+    let c = clouds(&s);
+    assert!(!c[0].2, "no longer waiting");
+    // A quarter of poison's 45 s, for everyone within the radius.
+    assert_eq!(poison(&s, near), Some(225));
+    assert_eq!(poison(&s, far), None, "outside the radius");
+    let p = s.players[&id].effects.iter().find(|e| e.id == crate::game::effect::POISON).map(|e| e.duration);
+    assert_eq!(p, Some(225), "the thrower too");
+    // Half a block less for each of the two, and 3/600 a tick.
+    let r = c[0].1;
+    assert!((r - (3.0 - 1.0 - 3.0 / 600.0)).abs() < 1e-4, "radius {r}");
+    // They are affected again only after 20 ticks.
+    fly(&mut s, 19);
+    assert!((clouds(&s)[0].1 - (r - 19.0 * 3.0 / 600.0)).abs() < 1e-4, "no one affected meanwhile");
+    fly(&mut s, 1);
+    assert!(clouds(&s)[0].1 < r - 1.0, "both again: {:?}", clouds(&s));
+    fly(&mut s, 60);
+    assert!(clouds(&s).is_empty(), "gone below half a block");
+}
+
+#[test]
+fn lingering_healing_hurts_a_zombie_at_half_strength() {
+    let mut s = sim("proj_linger_heal");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.players.get_mut(&id).unwrap().health = 10.0;
+    let zombie = s.summon("zombie", [2.0, -60.0, 0.5]).unwrap();
+    give(&mut s, id, 0, potion("lingering_potion", "healing"));
+    s.players.get_mut(&id).unwrap().snap.pos.pitch = 90.0;
+    s.use_item(id, 0);
+    fly(&mut s, 30);
+    assert!(!clouds(&s).is_empty(), "a cloud");
+    assert_eq!(s.players[&id].health, 12.0, "healed by 2");
+    assert_eq!(s.mobs.list[&zombie].health, 17.0, "harmed by 3");
+}
+
+#[test]
+fn lingering_water_leaves_no_cloud() {
+    let mut s = sim("proj_linger_water");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    give(&mut s, id, 0, potion("lingering_potion", "water"));
+    throw_down(&mut s, id);
+    assert!(flying(&s, ty::LINGERING_POTION).is_empty(), "broke");
+    assert!(clouds(&s).is_empty());
+}

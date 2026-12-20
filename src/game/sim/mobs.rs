@@ -594,8 +594,9 @@ impl Sim {
             if !ticking || !region.loaded(bx, bz) {
                 continue;
             }
-            // Projectiles fly in `tick_projectiles` (their hits need the whole world).
-            if mob::projectile::is_flown(m.ty) {
+            // Projectiles fly and clouds linger in `tick_projectiles` (their hits need the
+            // whole world).
+            if mob::projectile::sim_ticked(m.ty) {
                 continue;
             }
             let mut cx = env.cx(&region, &scene, &mut out);

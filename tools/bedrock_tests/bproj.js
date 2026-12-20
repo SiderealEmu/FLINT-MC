@@ -4,7 +4,9 @@
 // wall with the hit sound and stops being critical, walking up picks it up (TakeItemActor),
 // a snowball is drawn at half size with the throw sound, and an ender pearl starts the
 // client's cooldown and takes the thrower to the wall for 5 damage, and a crossbow loads
-// (its sounds, chargedItem in its NBT) and fires a critical arrow when used again.
+// (its sounds, chargedItem in its NBT) and fires a critical arrow when used again, and a
+// lingering potion leaves a minecraft:area_effect_cloud (Geyser's metadata: radius, colour,
+// mob_spell particles, the client's own timer off) that shrinks as it gives its effect.
 // The server must read console commands from a file: node bproj.js <port> <console file>
 // appends "op BedProj" to it.
 const bedrock = require('bedrock-protocol')
@@ -171,6 +173,30 @@ async function main() {
   const bolts = since(m, 'add_entity').filter(p => p.entity_type === 'minecraft:arrow')
   check('using it again fires a critical arrow', bolts.length === 1 && flag(bolts[0], 'critical'), short(bolts.map(p => p.metadata)))
   check('with the crossbow sound', sounds(m).includes('crossbow.shoot'), short(sounds(m)))
+
+  // ---- lingering potions ----
+  await run('give BedProj lingering_potion[potion_contents={potion:"minecraft:regeneration"}]', 400)
+  // Back on the ground: the pearl left the bot where it hit the wall (a client would fall).
+  eye = { x: eye.x, y: spawn.y, z: eye.z }
+  rot.pitch = 90
+  await sleep(300)
+  m = mark()
+  use(5)
+  await sleep(2000)
+  rot.pitch = 0
+  const clouds = since(m, 'add_entity').filter(p => p.entity_type === 'minecraft:area_effect_cloud')
+  check('a lingering potion leaves an area effect cloud', clouds.length === 1, short(since(m, 'add_entity').map(p => p.entity_type)))
+  const md = (p, k) => { const e = p && p.metadata && p.metadata.find(x => x.key === k); return e && e.value }
+  if (clouds.length) {
+    const cl = clouds[0]
+    check('radius 3, 6 wide, mob_spell particles in the potion colour', md(cl, 'area_effect_cloud_radius') === 3 && md(cl, 'boundingbox_width') === 6 &&
+      md(cl, 'area_effect_cloud_particle_id') === 32 && md(cl, 'potion_color') === (0xFFCD5CAB | 0), short(cl.metadata))
+    check('the client timer is off', md(cl, 'area_effect_cloud_duration') === 2147483647, short(cl.metadata))
+    const upd = since(m, 'set_entity_data').filter(p => String(p.runtime_entity_id) === String(cl.runtime_id)).map(p => md(p, 'area_effect_cloud_radius'))
+    check('it shrinks as it gives its effect', upd.length && upd[upd.length - 1] < 2.5, short(upd.slice(-3)))
+  }
+  const eff = since(m, 'mob_effect').filter(p => String(p.runtime_entity_id) === String(me))
+  check('regeneration for the thrower', eff.some(p => p.duration === 225), short(eff))
 
   await run('gamerule natural_health_regeneration true')
   await run('difficulty easy')

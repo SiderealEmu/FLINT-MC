@@ -10,6 +10,7 @@
 
 use super::update::*;
 use super::*;
+use crate::game::mob::cloud as cl;
 use crate::game::mob::projectile::{self as pj, Class, Pickup, Shooter};
 use crate::game::mob::track::MobUpdate;
 use crate::game::mob::types_gen::{id as ty, meta};
@@ -69,6 +70,21 @@ fn grow(b: &Aabb, v: f64) -> Aabb {
 }
 
 /// `AABB.contains`.
+fn grow3(b: &Aabb, x: f64, y: f64, z: f64) -> Aabb {
+    Aabb { min: [b.min[0] - x, b.min[1] - y, b.min[2] - z], max: [b.max[0] + x, b.max[1] + y, b.max[2] + z] }
+}
+
+fn in_block_tag(tag: &str, state: u16) -> bool {
+    crate::data::items::tags().block(tag).is_some_and(|t| t.contains(registry().block_index(state)))
+}
+
+/// `AABB.distanceToSqr(AABB)`: the squared gap between two boxes (0 when they touch).
+fn box_dist2(a: &Aabb, b: &Aabb) -> f64 {
+    let d = |i: usize| (a.min[i] - b.max[i]).max(b.min[i] - a.max[i]).max(0.0);
+    let (x, y, z) = (d(0), d(1), d(2));
+    x * x + y * y + z * z
+}
+
 fn contains(b: &Aabb, p: [f64; 3]) -> bool {
     (0..3).all(|a| p[a] >= b.min[a] && p[a] < b.max[a])
 }
@@ -326,7 +342,7 @@ impl Sim {
             .mobs
             .list
             .iter()
-            .filter(|(_, m)| !m.removed && pj::is_flown(m.ty))
+            .filter(|(_, m)| !m.removed && pj::sim_ticked(m.ty))
             .filter(|(_, m)| {
                 let (cx, cz) = ((m.pos[0].floor() as i32) >> 4, (m.pos[2].floor() as i32) >> 4);
                 near.iter().any(|&(px, pz)| (cx - px).abs() <= dist && (cz - pz).abs() <= dist) && world.is_loaded(ChunkPos { x: cx, z: cz })
@@ -347,6 +363,7 @@ impl Sim {
             match pj::class(m.ty) {
                 Some(Class::Arrow) => self.arrow_tick(&mut m),
                 Some(Class::Throwable) => self.throwable_tick(&mut m),
+                None if m.ty == ty::AREA_EFFECT_CLOUD => self.cloud_tick(&mut m),
                 None => {}
             }
             if !m.removed && m.pos != m.old_pos && !pj::proj(&m).is_some_and(|p| p.in_ground) {
@@ -1130,12 +1147,16 @@ impl Sim {
                 self.pearl_teleport(m, owner);
                 m.removed = true;
             }
+            ty::SPLASH_POTION | ty::LINGERING_POTION => {
+                self.potion_hit(m, owner, hit);
+                m.removed = true;
+            }
             ty::EXPERIENCE_BOTTLE => {
                 let bp = [m.pos[0].floor() as i32, m.pos[1].floor() as i32, m.pos[2].floor() as i32];
                 self.broadcast(Event::LevelEvent { x: bp[0], y: bp[1], z: bp[2], java: 2002, bedrock: 2002, data: -13083194 });
                 if !m.silent {
                     self.broadcast(Event::LevelEvent { x: bp[0], y: bp[1], z: bp[2], java: 1053, bedrock: 0, data: 0 });
-                    self.projectile_sound(m.pos, "entity.splash_potion.break", 1.0, 1.0);
+                    self.broadcast(Event::LevelSound { pos: m.pos, name: "glass", extra: -1, state: 0, entity: "" });
                 }
                 let amount = 3 + m.rng.int(5) + m.rng.int(5);
                 let dir = match hit {
@@ -1153,6 +1174,251 @@ impl Sim {
                 }
                 m.removed = true;
             }
+        }
+    }
+
+    /// `AbstractThrownPotion.onHit`: water douses fire and burning or water-hating
+    /// entities; a splash potion's effects reach those within 4 blocks, weaker further away;
+    /// then the splash (instant potions have their own particles).
+    fn potion_hit(&mut self, m: &Mob, owner: Option<Owner>, hit: Hit) {
+        let item = pj::proj(m).unwrap().item.clone();
+        let contents = item.component("potion_contents");
+        let potion = match contents {
+            Some(Tag::String(p)) => Some(p.as_str()),
+            Some(Tag::Compound(c)) => c.str("potion"),
+            _ => None,
+        }
+        .map(|p| p.strip_prefix("minecraft:").unwrap_or(p));
+        let water = potion == Some("water");
+        // `onHitBlock`: #douses_fire (water) puts out fire, candles and campfires around.
+        if let (Hit::Block(b), true) = (hit, water) {
+            let (dx, dy, dz) = crate::game::place::DIRS[b.face as usize];
+            let at = [b.block[0] + dx, b.block[1] + dy, b.block[2] + dz];
+            self.douse_fire(at);
+            self.douse_fire([at[0] - dx, at[1] - dy, at[2] - dz]);
+            for (hx, hz) in [(0, -1), (0, 1), (-1, 0), (1, 0)] {
+                self.douse_fire([at[0] + hx, at[1], at[2] + hz]);
+            }
+        }
+        let attacker = owner.map(|o| o.id);
+        let bb = m.bb();
+        let around = grow3(&bb, 4.0, 2.0, 4.0);
+        // `affectEntitiesAround`: water hurts endermen, blazes, snow golems and striders and
+        // puts out anything burning.
+        if water {
+            for t in self.targets_in(&around) {
+                if dist2(m.pos, t.pos) >= 16.0 {
+                    continue;
+                }
+                if !t.player && self.mobs.list.get(&t.id).is_some_and(|tm| matches!(tm.t.name, "enderman" | "blaze" | "snow_golem" | "strider")) {
+                    let d = Damage { kind: DamageKind::IndirectMagic, attacker, direct: Some(m.id), pos: Some(m.pos) };
+                    self.with_mob(t.id, |mm, cx| combat::hurt(mm, cx, d, 1.0));
+                }
+                let fire = self.fire_ticks_of(t);
+                if fire > 0 {
+                    self.set_fire_ticks_of(t, 0);
+                }
+            }
+        }
+        let effects = crate::game::effect::potion_effects(contents, 1.0);
+        if m.ty == ty::SPLASH_POTION && !effects.is_empty() {
+            let at = hit.pos();
+            let moved = Aabb {
+                min: add(bb.min, [at[0] - m.pos[0], at[1] - m.pos[1], at[2] - m.pos[2]]),
+                max: add(bb.max, [at[0] - m.pos[0], at[1] - m.pos[1], at[2] - m.pos[2]]),
+            };
+            let duration_scale = item.component("potion_duration_scale").and_then(|t| t.as_f64()).unwrap_or(1.0);
+            let margin = Self::margin(m);
+            for t in self.targets_in(&grow3(&moved, 4.0, 2.0, 4.0)) {
+                if !t.player && self.mobs.list.get(&t.id).is_some_and(|tm| tm.t.name == "armor_stand") {
+                    continue;
+                }
+                let d = box_dist2(&moved, &grow(&t.bb, margin));
+                if d >= 16.0 {
+                    continue;
+                }
+                let scale = 1.0 - d.sqrt() / 4.0;
+                for e in &effects {
+                    if crate::game::effect::is_instant(e.id) {
+                        self.splash_instant(t, e.id, e.amplifier, scale, m.id, attacker);
+                    } else {
+                        let mut e = e.clone();
+                        e.duration = (scale * e.duration as f64 * duration_scale + 0.5) as i32;
+                        e.hidden = None;
+                        if e.duration > 20 || e.duration == -1 {
+                            self.give_effect(t, e, Some(m.id));
+                        }
+                    }
+                }
+            }
+        }
+        // `ThrownLingeringPotion.onHitAsPotion`: a cloud where the entity hit stands, or here.
+        if m.ty == ty::LINGERING_POTION && !effects.is_empty() {
+            let at = match hit {
+                Hit::Entity(t, _) => t.pos,
+                Hit::Block(_) => m.pos,
+            };
+            let by = owner.and_then(|o| pj::proj(m).and_then(|p| p.owner).map(|u| (u, o.id)));
+            self.add_mob(cl::lingering(at, by, &item));
+        }
+        let bp = [m.pos[0].floor() as i32, m.pos[1].floor() as i32, m.pos[2].floor() as i32];
+        let color = pj::potion_color(contents).unwrap_or(-13083194);
+        let instant = !effects.is_empty() && potion.is_some() && effects.iter().any(|e| crate::game::effect::is_instant(e.id));
+        let (particles, sound) = if instant { (2007, 1054) } else { (2002, 1053) };
+        self.broadcast(Event::LevelEvent { x: bp[0], y: bp[1], z: bp[2], java: particles, bedrock: 2002, data: color });
+        if !m.silent {
+            self.broadcast(Event::LevelEvent { x: bp[0], y: bp[1], z: bp[2], java: sound, bedrock: 0, data: 0 });
+            self.broadcast(Event::LevelSound { pos: m.pos, name: "glass", extra: -1, state: 0, entity: "" });
+        }
+    }
+
+    /// `AreaEffectCloud.serverTick`: wait, shrink, and every 5 ticks give the potion to the
+    /// living entities inside the radius that it has not affected lately (instant effects at
+    /// half strength), shrinking or shortening with each one.
+    fn cloud_tick(&mut self, m: &mut Mob) {
+        let tick = m.age as i32;
+        let Some(c) = cl::cloud(m) else { return };
+        if c.duration != -1 && tick - c.wait_time >= c.duration {
+            m.removed = true;
+            return;
+        }
+        let should_wait = tick < c.wait_time;
+        let per_tick = c.radius_per_tick;
+        if cl::waiting(m) != should_wait {
+            cl::set_waiting(m, should_wait);
+        }
+        if should_wait {
+            return;
+        }
+        let mut radius = cl::radius(m);
+        if per_tick != 0.0 {
+            radius += per_tick;
+            if radius < 0.5 {
+                m.removed = true;
+                return;
+            }
+            cl::set_radius(m, radius);
+        }
+        if tick % 5 != 0 {
+            return;
+        }
+        let c = cl::cloud_mut(m).unwrap();
+        c.victims.retain(|&(_, until)| tick < until);
+        let effects = crate::game::effect::potion_effects(c.potion.as_ref(), c.duration_scale);
+        if effects.is_empty() {
+            c.victims.clear();
+            return;
+        }
+        let owner = self.cloud_owner(m);
+        for t in self.targets_in(&m.bb()) {
+            if !t.player && self.mobs.list.get(&t.id).is_none_or(|tm| tm.t.name == "armor_stand" || !effects.iter().any(|e| combat::can_be_affected(tm, e))) {
+                continue;
+            }
+            let (xd, zd) = (t.pos[0] - m.pos[0], t.pos[2] - m.pos[2]);
+            let c = cl::cloud_mut(m).unwrap();
+            if c.victims.iter().any(|v| v.0 == t.id) {
+                continue;
+            }
+            if xd * xd + zd * zd > (radius * radius) as f64 {
+                continue;
+            }
+            c.victims.push((t.id, tick + c.reapplication_delay));
+            let (on_use, duration_on_use) = (c.radius_on_use, c.duration_on_use);
+            for e in &effects {
+                if crate::game::effect::is_instant(e.id) {
+                    self.splash_instant(t, e.id, e.amplifier, 0.5, m.id, owner);
+                } else {
+                    self.give_effect(t, e.clone(), Some(m.id));
+                }
+            }
+            if on_use != 0.0 {
+                radius += on_use;
+                if radius < 0.5 {
+                    m.removed = true;
+                    return;
+                }
+                cl::set_radius(m, radius);
+            }
+            let c = cl::cloud_mut(m).unwrap();
+            if duration_on_use != 0 && c.duration != -1 {
+                c.duration += duration_on_use;
+                if c.duration <= 0 {
+                    m.removed = true;
+                    return;
+                }
+            }
+        }
+    }
+
+    /// A cloud's owner if it is around in this dimension (`getOwner`), as an entity id.
+    fn cloud_owner(&mut self, m: &mut Mob) -> Option<i32> {
+        let c = cl::cloud(m)?;
+        let uuid = c.owner?;
+        let cached = c.owner_id;
+        let here =
+            |s: &Self, id: i32| s.players.get(&id).is_some_and(|p| p.snap.uuid == uuid) || s.mobs.list.get(&id).is_some_and(|o| o.uuid == uuid && !o.removed);
+        if cached != 0 && here(self, cached) {
+            return Some(cached);
+        }
+        let found = self
+            .players
+            .values()
+            .find(|p| p.snap.uuid == uuid)
+            .map(|p| p.snap.id)
+            .or_else(|| self.mobs.list.values().find(|o| o.uuid == uuid && !o.removed).map(|o| o.id));
+        cl::cloud_mut(m).unwrap().owner_id = found.unwrap_or(0);
+        found
+    }
+
+    /// `HealOrHarmMobEffect.applyInstantenousEffect` scaled by distance (and saturation,
+    /// which is not).
+    fn splash_instant(&mut self, t: Target, id: u8, amp: u8, scale: f64, direct: i32, attacker: Option<i32>) {
+        use crate::game::effect::{INSTANT_DAMAGE, INSTANT_HEALTH, SATURATION};
+        let undead = !t.player && self.mobs.list.get(&t.id).is_some_and(|tm| tm.tagged("inverted_healing_and_harm"));
+        let heal = (scale * (4u32 << amp.min(29)) as f64 + 0.5) as i32 as f32;
+        let harm = (scale * (6u32 << amp.min(28)) as f64 + 0.5) as i32 as f32;
+        match (id, undead) {
+            (INSTANT_HEALTH, false) | (INSTANT_DAMAGE, true) => {
+                if t.player {
+                    if let Some(p) = self.players.get_mut(&t.id) {
+                        if !p.dead && p.health > 0.0 {
+                            p.health = (p.health + heal).min(p.max_health());
+                            p.health_dirty = true;
+                        }
+                    }
+                } else {
+                    self.with_mob(t.id, |mm, _| combat::heal(mm, heal));
+                }
+            }
+            (INSTANT_HEALTH, true) | (INSTANT_DAMAGE, false) => {
+                if t.player {
+                    self.hurt(t.id, harm, DamageKind::IndirectMagic, attacker, 0.0);
+                } else {
+                    let d = Damage { kind: DamageKind::IndirectMagic, attacker, direct: Some(direct), pos: None };
+                    self.with_mob(t.id, |mm, cx| combat::hurt(mm, cx, d, harm));
+                }
+            }
+            (SATURATION, _) if t.player => self.apply_now_or_add(t.id, crate::game::effect::Effect::new(SATURATION, 1, amp)),
+            _ => {}
+        }
+    }
+
+    /// `AbstractThrownPotion.douseFire`.
+    fn douse_fire(&mut self, p: [i32; 3]) {
+        let [x, y, z] = p;
+        let state = self.world.get_block(x, y, z);
+        let r = registry();
+        let posf = [x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5];
+        if in_block_tag("fire", state) {
+            self.set_block(x, y, z, 0, true);
+            self.broadcast(Event::BlockBroken { by: 0, x, y, z, state });
+        } else if (in_block_tag("candles", state) || in_block_tag("candle_cakes", state)) && r.prop(state, "lit") == Some("true") {
+            self.set_block(x, y, z, r.with_prop(state, "lit", "false"), true);
+            self.broadcast_near(posf, 16.0, Event::Sound { java: "block.candle.extinguish", bedrock: "extinguish.candle", pos: posf, volume: 1.0, pitch: 1.0 });
+        } else if in_block_tag("campfires", state) && r.prop(state, "lit") == Some("true") {
+            self.broadcast(Event::LevelEvent { x, y, z, java: 1009, bedrock: 0, data: 0 });
+            self.broadcast_near(posf, 16.0, Event::Sound { java: "", bedrock: "extinguish.fire", pos: posf, volume: 0.5, pitch: 2.6 });
+            self.set_block(x, y, z, r.with_prop(state, "lit", "false"), true);
         }
     }
 

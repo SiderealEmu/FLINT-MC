@@ -568,6 +568,12 @@ pub fn is_flown(ty: u16) -> bool {
     class(ty).is_some() && super::types::get(ty).is_a(base::PROJECTILE)
 }
 
+/// Whether the sim ticks a type itself (`Sim::tick_projectiles`) instead of `tick_mobs`:
+/// projectiles and area effect clouds.
+pub fn sim_ticked(ty: u16) -> bool {
+    ty == id::AREA_EFFECT_CLOUD || is_flown(ty)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

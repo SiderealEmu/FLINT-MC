@@ -4,7 +4,9 @@
 # (take_item_entity and the arrow back in the slot), an arrow hurts a cow (damage_event), a
 # snowball flies and breaks, an ender pearl starts a cooldown, can't be thrown again while
 # it lasts, and takes the thrower to where it lands for 5 damage, and a crossbow loads (its
-# three sounds, one arrow) and fires a crit arrow when used again.
+# three sounds, one arrow) and fires a crit arrow when used again, and a lingering potion
+# leaves an area effect cloud that waits, shrinks, carries the potion's colour and gives the
+# thrower a quarter of the potion's effect.
 #
 # The server runs in survival, offline mode, on a flat world, with ops.json naming ProjOp:
 #   python3 tools/projectile_bot.py ops > <server folder>/ops.json
@@ -14,8 +16,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import javabot
 from javabot import rvi, vi, st, expect, pos_long
 
-ADD_ENTITY, SET_ENTITY_DATA, TAKE_ITEM_ENTITY, COOLDOWN, DAMAGE_EVENT = 1, 102, 128, 23, 26
-ARROW, SNOWBALL, ENDER_PEARL, COW = 6, 125, 45, 30
+ADD_ENTITY, SET_ENTITY_DATA, TAKE_ITEM_ENTITY, COOLDOWN, DAMAGE_EVENT, UPDATE_MOB_EFFECT = 1, 102, 128, 23, 26, 136
+ARROW, SNOWBALL, ENDER_PEARL, COW, AREA_EFFECT_CLOUD = 6, 125, 45, 30, 3
 ITEM_ARROW, ITEM_SNOWBALL, ITEM_PEARL = 1032, 1155, 1289
 
 def offline_uuid(name):
@@ -43,6 +45,8 @@ class Bot(javabot.Client):
         self.taken = []      # (item entity, collector)
         self.cooldowns = []  # (group, ticks)
         self.damaged = []
+        self.hist = {}       # entity id -> {index: [values in order]}
+        self.effects = []    # (effect id, amplifier, duration) on this player
 
     def on_packet(self, pid, data):
         if self.state == 'play':
@@ -62,9 +66,17 @@ class Bot(javabot.Client):
                         vals[idx] = data[j]; j += 1
                     elif ty == 1:        # VarInt
                         vals[idx], j = rvi(data, j)
+                    elif ty == 3:        # float
+                        vals[idx] = struct.unpack('>f', data[j:j+4])[0]; j += 4
+                    elif ty == 16:       # particle: type, and entity_effect's colour
+                        pt, j = rvi(data, j); col = None
+                        if pt == 28:
+                            col = struct.unpack('>i', data[j:j+4])[0]; j += 4
+                        vals[idx] = (pt, col)
                     else:
                         break
                     first.setdefault(idx, vals[idx])
+                    self.hist.setdefault(eid, {}).setdefault(idx, []).append(vals[idx])
             elif pid == TAKE_ITEM_ENTITY:
                 item, j = rvi(data, 0); collector, j = rvi(data, j)
                 self.taken.append((item, collector))
@@ -72,6 +84,10 @@ class Bot(javabot.Client):
                 n, j = rvi(data, 0); group = data[j:j+n].decode(); j += n
                 ticks, _ = rvi(data, j)
                 self.cooldowns.append((group, ticks))
+            elif pid == UPDATE_MOB_EFFECT:
+                eid, j = rvi(data, 0); eff, j = rvi(data, j); amp, j = rvi(data, j); dur, j = rvi(data, j)
+                if eid == self.id:
+                    self.effects.append((eff, amp, dur))
             elif pid == DAMAGE_EVENT:
                 eid, _ = rvi(data, 0)
                 self.damaged.append(eid)
@@ -216,6 +232,22 @@ def main():
     expect('minecraft:item.crossbow.shoot' in a.sounds(), f'with the crossbow sound ({a.sounds()})')
     if shot:
         expect(a.first.get(shot[0][0], {}).get(8, 0) & 1 == 1, f'a crit ({a.first.get(shot[0][0])})')
+
+    # ---- lingering potions: a cloud that waits, shrinks and gives its effect ----
+    a.run('give ProjOp lingering_potion[potion_contents={potion:"minecraft:regeneration"}]', 0.4)
+    # Back on the ground: the pearl left the bot where it hit the wall (a client would fall).
+    a.move(a.pos[0], y, a.pos[2]); a.hold(5); a.pump(0.3)
+    a.events.clear(); a.spawned.clear(); a.effects.clear()
+    a.use_item(0, 90); a.pump(2.0)
+    clouds = a.of(AREA_EFFECT_CLOUD)
+    expect(len(clouds) == 1, f'a lingering potion leaves a cloud ({a.spawned})')
+    if clouds:
+        h = a.hist.get(clouds[0][0], {})
+        expect(1 in h.get(9, []) and h[9][-1] == 0, f'it waits, then stops waiting ({h.get(9)})')
+        r = h.get(8, [])
+        expect(r and abs(max(r) - 3.0) < 0.01 and r[-1] < 2.5, f'radius 3, shrinking (half a block for the thrower) ({r[:3]}..{r[-1:]})')
+        expect(h.get(10, [None])[-1] == (28, 0xFFCD5CAB - (1 << 32)), f'regeneration-coloured particles ({h.get(10)})')
+    expect((9, 0, 225) in a.effects, f'a quarter of regeneration for the thrower ({a.effects})')
     print('done')
 
 if __name__ == '__main__':

@@ -17,14 +17,20 @@ mod key {
     pub const COLOR: u32 = 3;
     pub const NAME: u32 = 4;
     pub const AIR: u32 = 7;
+    pub const EFFECT_COLOR: u32 = 8;
     pub const CUSTOM_DISPLAY: u32 = 18;
     pub const AUX_VALUE_DATA: u32 = 36;
     pub const SCALE: u32 = 38;
     pub const MAX_AIR: u32 = 42;
     pub const WIDTH: u32 = 53;
     pub const HEIGHT: u32 = 54;
+    pub const CLOUD_RADIUS: u32 = 61;
+    pub const CLOUD_PARTICLE: u32 = 63;
     pub const ALWAYS_SHOW_NAME: u32 = 81;
     pub const FLAGS_TWO: u32 = 92;
+    pub const CLOUD_DURATION: u32 = 95;
+    pub const CLOUD_CHANGE_RATE: u32 = 97;
+    pub const CLOUD_CHANGE_ON_PICKUP: u32 = 98;
 }
 
 /// Bedrock actor flags (bit numbers; 64 and up go in `FLAGS_TWO`).
@@ -245,6 +251,26 @@ fn metadata(d: &Synced) -> Meta {
             set(bf::LINGERING, d.ty == ty::LINGERING_POTION);
         }
     }
+    // Area effect clouds, as Geyser shows them: the client's own timer and shrinking are
+    // turned off (Java's Float.MIN_VALUE), so the radius and colour come from the Java data.
+    let mut width = t.width * box_scale;
+    if d.ty == ty::AREA_EFFECT_CLOUD {
+        let r = d.get(m::AREA_EFFECT_CLOUD_RADIUS).as_float().clamp(0.5, 32.0);
+        width = 2.0 * r;
+        out.put(key::CLOUD_DURATION, META_T_I32, |b| b.zz32(i32::MAX));
+        out.put(key::CLOUD_RADIUS, META_T_F32, |b| b.f32_le(r));
+        out.put(key::CLOUD_CHANGE_RATE, META_T_F32, |b| b.f32_le(f32::from_bits(1)));
+        out.put(key::CLOUD_CHANGE_ON_PICKUP, META_T_F32, |b| b.f32_le(f32::from_bits(1)));
+        if let Value::Particle(p) = d.get(m::AREA_EFFECT_CLOUD_PARTICLE) {
+            if let Some(bp) = cloud_particle(p.ty) {
+                out.put(key::CLOUD_PARTICLE, META_T_I32, |b| b.zz32(bp));
+            }
+            if crate::game::effect::particle_has_color(p.ty as u16) {
+                let c = p.color;
+                out.put(key::EFFECT_COLOR, META_T_I32, |b| b.zz32(c));
+            }
+        }
+    }
     if let Some(c) = custom_display {
         out.put(key::CUSTOM_DISPLAY, META_T_BYTE, |b| b.u8(c));
     }
@@ -264,9 +290,29 @@ fn metadata(d: &Synced) -> Meta {
     out.put(key::AIR, META_T_I16, |b| b.i16_le(air.clamp(-32768, 32767) as i16));
     out.put(key::MAX_AIR, META_T_I16, |b| b.i16_le(300));
     out.put(key::SCALE, META_T_F32, |b| b.f32_le(s));
-    out.put(key::WIDTH, META_T_F32, |b| b.f32_le(t.width * box_scale));
+    out.put(key::WIDTH, META_T_F32, |b| b.f32_le(width));
     out.put(key::HEIGHT, META_T_F32, |b| b.f32_le(t.height * box_scale));
     out
+}
+
+/// The Bedrock particle type a cloud shows for a Java particle (Geyser's particle mappings;
+/// gophertunnel `ParticleType` numbers).
+fn cloud_particle(java: i32) -> Option<i32> {
+    Some(match crate::game::particle::name(java as u16) {
+        "entity_effect" | "effect" => 32, // mob_spell
+        "instant_effect" => 34,           // mob_spell_instantaneous
+        "witch" => 43,                    // witch_spell
+        "dragon_breath" => 47,
+        "smoke" => 5,
+        "large_smoke" => 10,
+        "flame" => 8,
+        "heart" => 18,
+        "portal" => 21,
+        "note" => 42,
+        "end_rod" => 46,
+        "totem_of_undying" => 49,
+        _ => return None,
+    })
 }
 
 /// Geyser's `Potion.toTippedArrowId`: a Java arrow colour to the Bedrock tipped arrow
