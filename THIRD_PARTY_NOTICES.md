@@ -37,8 +37,9 @@ THE SOFTWARE.```
 
 ## df-mc/dragonfly
 
-The Bedrock item table (`assets/bedrock_item_registry.bin`) and the Bedrock creative
-inventory layout (`assets/bedrock_creative.bin`), https://github.com/df-mc/dragonfly
+The Bedrock item table (`assets/bedrock_item_registry.bin`), the Bedrock creative
+inventory layout (`assets/bedrock_creative.bin`) and the Bedrock block collision shapes
+(`assets/bedrock_voxel_shapes.bin`), https://github.com/df-mc/dragonfly
 
 ```
 MIT License

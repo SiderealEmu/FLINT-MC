@@ -28,6 +28,8 @@ mod key {
     pub const BUBBLE_TIME: u32 = 87;
     pub const IS_BUOYANT: u32 = 119;
     pub const BUOYANCY_DATA: u32 = 121;
+    pub const MARK_VARIANT: u32 = 43;
+    pub const TRADE_TIER: u32 = 101;
     pub const COLOR: u32 = 3;
     pub const NAME: u32 = 4;
     /// A fishing bobber's owner (the client draws the line to them).
@@ -81,6 +83,7 @@ mod bf {
     pub const GLIDING: u32 = 32;
     pub const BREATHING: u32 = 35;
     pub const SHAKING: u32 = 40;
+    pub const TRANSFORMING: u32 = 55;
     /// `facing_target_to_range_attack` (skeletons draw their bows).
     pub const FACING_TARGET_TO_RANGE_ATTACK: u32 = 88;
     pub const SHOW_BOTTOM: u32 = 38;
@@ -105,7 +108,6 @@ pub mod ev {
     pub const TAMING_SUCCEEDED: u8 = 7;
     pub const SHAKE_WETNESS: u8 = 8;
     pub const EAT_GRASS: u8 = 10;
-    pub const ZOMBIE_CONVERTING: u8 = 16;
     pub const START_OFFER_FLOWER: u8 = 19;
     pub const STOP_OFFER_FLOWER: u8 = 20;
     pub const LOVE_HEARTS: u8 = 21;
@@ -136,7 +138,8 @@ pub fn actor_event(java: u8) -> Option<u8> {
         13 => ev::VILLAGER_ANGRY,
         14 => ev::VILLAGER_HAPPY,
         15 => ev::WITCH_HAT_MAGIC,
-        16 => ev::ZOMBIE_CONVERTING,
+        // 16 (a zombie villager bites the golden apple) is the remedy sound on Bedrock,
+        // which the server sends itself (Geyser).
         // A firework rocket bursts (only rockets send 17).
         17 => ev::FIREWORKS_EXPLODE,
         34 => ev::STOP_OFFER_FLOWER,
@@ -389,6 +392,27 @@ fn metadata(d: &Synced, id: i32) -> Meta {
     if d.ty == ty::SKELETON {
         set(bf::SHAKING, d.get(m::SKELETON_STRAY_CONVERSION).as_bool());
     }
+    if d.ty == ty::ZOMBIE_VILLAGER {
+        // Geyser: a zombie villager being cured is transforming and shakes.
+        let curing = d.get(m::ZOMBIE_VILLAGER_CONVERTING).as_bool();
+        set(bf::TRANSFORMING, curing);
+        if curing {
+            set(bf::SHAKING, true);
+        }
+    }
+    let villager_data = match d.ty {
+        ty::VILLAGER => Some(d.get(m::VILLAGER_VILLAGER_DATA)),
+        ty::ZOMBIE_VILLAGER => Some(d.get(m::ZOMBIE_VILLAGER_VILLAGER_DATA)),
+        _ => None,
+    };
+    let mut trade = None;
+    if let Some(Value::Villager { ty: region, profession, level }) = villager_data {
+        // Geyser: Bedrock numbers professions and biome types its own way; trade tiers count
+        // from 0.
+        const PROFESSIONS: [i32; 15] = [0, 8, 11, 6, 7, 1, 2, 4, 12, 5, 13, 14, 3, 10, 9];
+        const REGIONS: [i32; 7] = [1, 2, 0, 3, 4, 5, 6];
+        trade = Some((PROFESSIONS.get(*profession as usize).copied().unwrap_or(0), REGIONS.get(*region as usize).copied().unwrap_or(0), level - 1));
+    }
     if d.ty == ty::BOGGED {
         set(bf::SHEARED, d.get(m::BOGGED_SHEARED).as_bool());
     }
@@ -435,6 +459,11 @@ fn metadata(d: &Synced, id: i32) -> Meta {
             out.put(key::CONTAINER_TYPE, META_T_BYTE, |b| b.u8(CONTAINER_CHEST_BOAT));
             out.put(key::CONTAINER_SIZE, META_T_I32, |b| b.zz32(27));
         }
+    }
+    if let Some((profession, region, tier)) = trade {
+        variant = Some(profession);
+        out.put(key::MARK_VARIANT, META_T_I32, |b| b.zz32(region));
+        out.put(key::TRADE_TIER, META_T_I32, |b| b.zz32(tier));
     }
     if d.ty == ty::PARROT {
         variant = Some(d.get(m::PARROT_VARIANT).as_int());
