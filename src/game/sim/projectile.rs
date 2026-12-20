@@ -451,7 +451,28 @@ impl Sim {
         Some(Target { id, player: false, bb: m.bb(), pos: m.pos })
     }
 
-    /// The entities projectiles can hit whose boxes touch an area.
+    /// What a flying projectile can hit in an area: the living entities, and the projectiles
+    /// that can be batted back (`Projectile.isPickable`: `#redirectable_projectile`), which
+    /// a hurting projectile only hits while they have physics.
+    fn hit_targets_in(&self, m: &Mob, area: &Aabb) -> Vec<Target> {
+        let mut out = self.targets_in(area);
+        for (&id, o) in &self.mobs.list {
+            if o.removed || !pj::is_flown(o.ty) || !o.tagged("redirectable_projectile") || !o.bb().intersects(area) {
+                continue;
+            }
+            if o.no_physics && pj::class(m.ty) == Some(Class::Hurting) {
+                continue;
+            }
+            out.push(Target { id, player: false, bb: o.bb(), pos: o.pos });
+        }
+        out
+    }
+
+    fn is_projectile(&self, t: Target) -> bool {
+        !t.player && self.mobs.list.get(&t.id).is_some_and(|o| pj::is_flown(o.ty))
+    }
+
+    /// The living entities projectiles can hit whose boxes touch an area.
     fn targets_in(&self, area: &Aabb) -> Vec<Target> {
         let mut out = Vec::new();
         for p in self.players.values() {
@@ -528,7 +549,7 @@ impl Sim {
         let area = grow(&expand_towards(&m.bb(), m.vel), 1.0);
         let margin = Self::margin(m);
         let mut out = Vec::new();
-        for t in self.targets_in(&area) {
+        for t in self.hit_targets_in(m, &area) {
             if !self.can_hit(m, owner, &t) {
                 continue;
             }
@@ -555,7 +576,7 @@ impl Sim {
         let area = grow(&expand_towards(&m.bb(), m.vel), 1.0);
         let margin = Self::margin(m);
         let mut best: Option<(f64, Target, [f64; 3])> = None;
-        for t in self.targets_in(&area) {
+        for t in self.hit_targets_in(m, &area) {
             if !self.can_hit(m, owner, &t) {
                 continue;
             }
@@ -781,6 +802,18 @@ impl Sim {
             // Every kind's `onHitBlock` starts with `Projectile.onHitBlock`.
             self.projectile_hit_block(m, owner, b);
         }
+        // `Projectile.onHit`: a projectile that hits a fireball or wind charge sends it the way
+        // its own owner looks, and makes it theirs.
+        if let Hit::Entity(t, _) = hit {
+            if self.is_projectile(t) {
+                let look = owner.and_then(|o| self.look_of(o));
+                let p = pj::proj(m).unwrap();
+                let new_owner = p.owner.map(|u| (p.owner_id, u, p.owner_player));
+                if let Some(o) = self.mobs.list.get_mut(&t.id) {
+                    Self::deflect_aim(o, look, new_owner, true);
+                }
+            }
+        }
         match pj::class(m.ty) {
             Some(Class::Arrow) => match hit {
                 Hit::Entity(t, _) => self.arrow_hit_entity(m, owner, t),
@@ -950,6 +983,54 @@ impl Sim {
         m.mark_moved();
     }
 
+    /// `Projectile.deflect` with `ProjectileDeflection.AIM_DEFLECT` at power 1: along `look`
+    /// (unchanged without one), owned by `owner`. False when it refuses (a young wind charge).
+    fn deflect_aim(o: &mut Mob, look: Option<[f64; 3]>, owner: Option<(i32, uuid::Uuid, bool)>, by_attack: bool) -> bool {
+        if !pj::can_deflect(o) {
+            return false;
+        }
+        if let Some(v) = look {
+            o.vel = v;
+            o.tracker.sync_velocity = true;
+            o.mark_moved();
+        }
+        pj::set_owner(o, owner);
+        pj::on_deflection(o, by_attack);
+        true
+    }
+
+    /// `Entity.getLookAngle` of a player or mob.
+    fn look_of(&self, o: Owner) -> Option<[f64; 3]> {
+        let (pitch, yaw) = if o.player {
+            let p = self.players.get(&o.id)?;
+            (p.snap.pos.pitch, p.snap.pos.yaw)
+        } else {
+            let m = self.mobs.list.get(&o.id)?;
+            (m.pitch, m.yaw)
+        };
+        Some(mob::motion::view_vector(pitch, yaw))
+    }
+
+    /// `Player.deflectProjectile`: a player hitting a fireball or wind charge bats it the way
+    /// they look and makes it theirs. True when it was batted (the attack ends there).
+    pub(super) fn deflect_by_attack(&mut self, id: i32, target: i32) -> bool {
+        let Some(p) = self.players.get(&id).filter(|p| !p.dead && p.gamemode != 3) else { return false };
+        let (pitch, yaw, uuid, pos) = (p.snap.pos.pitch, p.snap.pos.yaw, p.snap.uuid, [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z]);
+        let Some(o) = self.mobs.list.get_mut(&target) else { return false };
+        if o.removed || !pj::is_flown(o.ty) || !o.tagged("redirectable_projectile") {
+            return false;
+        }
+        if !Self::deflect_aim(o, Some(mob::motion::view_vector(pitch, yaw)), Some((id, uuid, true)), true) {
+            return false;
+        }
+        if let Some(p) = self.players.get_mut(&id) {
+            p.attack_ticker = 0;
+        }
+        let java = "entity.player.attack.nodamage";
+        self.broadcast_near(pos, 16.0, Event::Sound { java, bedrock: "", pos, volume: 1.0, pitch: 1.0 });
+        true
+    }
+
     /// `doPostHurtEffects`: a tipped arrow's potion (an eighth as long), a spectral arrow's glow.
     fn arrow_post_hurt(&mut self, m: &Mob, t: Target) {
         let p = pj::proj(m).unwrap();
@@ -1059,7 +1140,8 @@ impl Sim {
     fn projectile_hit_block(&mut self, m: &Mob, owner: Option<Owner>, b: BlockHit) {
         let p = b.block;
         let state = self.world.get_block(p[0], p[1], p[2]);
-        let burning = m.fire_ticks > 0;
+        // `isOnFire` (wither skulls never are).
+        let burning = m.fire_ticks > 0 && !m.t.has(MobType::FIRE_IMMUNE) && m.ty != ty::WITHER_SKULL;
         let at = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
         // The projectile is the loot's "this" when it breaks a block (`destroyBlock(pos, true, projectile)`).
         let this = crate::game::loot::This { on_fire: burning, ..Default::default() };
@@ -1291,19 +1373,22 @@ impl Sim {
         }
     }
 
-    // ---------- wind charges (and later fireballs) ----------
+    // ---------- wind charges, fireballs, wither skulls, dragon fireballs ----------
 
     /// `AbstractHurtingProjectile.tick`: speed up along the motion (none for wind charges),
     /// slow down by the inertia, fly straight, turn towards the motion, hit.
     fn hurting_tick(&mut self, m: &mut Mob) {
         let owner = self.owner_of(m);
         let wind = matches!(m.ty, ty::WIND_CHARGE | ty::BREEZE_WIND_CHARGE);
-        // `applyInertia`: wind charges keep their speed in water too.
+        // `applyInertia`: wind charges keep their speed in water too; blue wither skulls
+        // slow down quickly.
         let p = pj::proj(m).unwrap();
         let inertia = if wind {
             1.0
         } else if p.in_water {
             0.8_f32 as f64
+        } else if pj::is_dangerous(m) {
+            0.73_f32 as f64
         } else {
             0.95_f32 as f64
         };
@@ -1316,10 +1401,14 @@ impl Sim {
             m.removed = true;
             return;
         }
-        // `killIfTooHigh`: a wind charge bursts on its way out.
+        // `killIfTooHigh`: wind charges burst, large fireballs and wither skulls explode on
+        // their way out.
         if bp[1] > crate::world::MIN_Y + crate::world::HEIGHT - 1 + 30 {
-            if wind {
-                self.wind_burst(m, owner, m.pos);
+            match m.ty {
+                _ if wind => self.wind_burst(m, owner, m.pos),
+                ty::FIREBALL => self.fireball_explode(m, owner),
+                ty::WITHER_SKULL => self.skull_explode(m, owner),
+                _ => {}
             }
             m.removed = true;
             return;
@@ -1365,6 +1454,10 @@ impl Sim {
         if let Some(p) = pj::proj_mut(m) {
             p.no_deflect = (p.no_deflect - 1).max(0);
         }
+        // `shouldBurn`: fireballs burn as they fly (`igniteForSeconds(1)`).
+        if pj::is_fireball(m.ty) && m.fire_ticks < 20 {
+            m.fire_ticks = 20;
+        }
         if let Some(h) = hit {
             if !m.removed {
                 self.hit_target_or_deflect(m, owner, h);
@@ -1372,9 +1465,35 @@ impl Sim {
         }
     }
 
+    /// What a hurting projectile does when it hits (`onHitEntity`, `onHitBlock`, `onHit`),
+    /// after which it is gone.
+    fn hurting_hit(&mut self, m: &mut Mob, owner: Option<Owner>, hit: Hit) {
+        match m.ty {
+            ty::WIND_CHARGE | ty::BREEZE_WIND_CHARGE => self.wind_hit(m, owner, hit),
+            ty::FIREBALL => {
+                // `LargeFireball`: 6 damage to what it hit, then the blast (fiery with mob griefing).
+                if let Hit::Entity(t, _) = hit {
+                    let kind = if owner.is_some() { DamageKind::Fireball } else { DamageKind::UnattributedFireball };
+                    self.projectile_hurt(m, owner, t, kind, 6.0, [0.0; 3]);
+                }
+                self.fireball_explode(m, owner);
+            }
+            ty::SMALL_FIREBALL => self.small_fireball_hit(m, owner, hit),
+            ty::WITHER_SKULL => {
+                if let Hit::Entity(t, _) = hit {
+                    self.skull_hit_entity(m, owner, t);
+                }
+                self.skull_explode(m, owner);
+            }
+            ty::DRAGON_FIREBALL => self.dragon_breath(m, owner),
+            _ => {}
+        }
+        m.removed = true;
+    }
+
     /// `AbstractWindCharge.onHitEntity` / `onHitBlock`: 1 damage to an entity and a burst
     /// where it is, or a burst a quarter block out from the face it hit.
-    fn hurting_hit(&mut self, m: &mut Mob, owner: Option<Owner>, hit: Hit) {
+    fn wind_hit(&mut self, m: &mut Mob, owner: Option<Owner>, hit: Hit) {
         match hit {
             Hit::Entity(t, _) => {
                 self.projectile_hurt(m, owner, t, DamageKind::WindCharge, 1.0, [0.0; 3]);
@@ -1386,7 +1505,104 @@ impl Sim {
                 self.wind_burst(m, owner, at);
             }
         }
-        m.removed = true;
+    }
+
+    /// `LargeFireball.explode`: a blast of its explosion power that sets fires and breaks
+    /// blocks only with mob griefing (whoever shot it).
+    fn fireball_explode(&mut self, m: &Mob, owner: Option<Owner>) {
+        let power = pj::proj(m).map_or(1, |p| p.explosion_power) as f32;
+        let grief = self.rules.bool("mob_griefing");
+        self.explode(m.pos, power, grief, super::explosion::Interaction::Mob, Some(m.id), owner.map(|o| o.id));
+    }
+
+    /// `SmallFireball.onHitEntity` / `onHitBlock`: sets what it hit on fire for 5 seconds
+    /// with 5 damage (no fire if that did not hurt), or lights the space in front of the face
+    /// it hit (a mob's only with mob griefing).
+    fn small_fireball_hit(&mut self, m: &Mob, owner: Option<Owner>, hit: Hit) {
+        match hit {
+            Hit::Entity(t, _) => {
+                let before = self.fire_ticks_of(t);
+                self.ignite_target(t, 100);
+                let kind = if owner.is_some() { DamageKind::Fireball } else { DamageKind::UnattributedFireball };
+                if !self.projectile_hurt(m, owner, t, kind, 5.0, [0.0; 3]) {
+                    self.set_fire_ticks_of(t, before);
+                }
+            }
+            Hit::Block(b) => {
+                if owner.is_some_and(|o| !o.player) && !self.rules.bool("mob_griefing") {
+                    return;
+                }
+                let (dx, dy, dz) = crate::game::place::DIRS[b.face as usize];
+                let at = [b.block[0] + dx, b.block[1] + dy, b.block[2] + dz];
+                if crate::data::behavior::air(self.world.get_block(at[0], at[1], at[2])) {
+                    let fire = self.fire_state_at(at);
+                    self.set_block_flags(at, fire, 3);
+                }
+            }
+        }
+    }
+
+    /// `WitherSkull.onHitEntity`: 8 damage from a living owner (who heals 5 on a kill), else
+    /// 5 magic damage; then Wither II for 10 seconds on normal, 40 on hard.
+    fn skull_hit_entity(&mut self, m: &Mob, owner: Option<Owner>, t: Target) {
+        let hurt = match owner {
+            Some(o) => {
+                let hurt = self.projectile_hurt(m, owner, t, DamageKind::WitherSkull, 8.0, [0.0; 3]);
+                let alive = if t.player { self.players.get(&t.id).is_some_and(|p| !p.dead) } else { self.mobs.list.get(&t.id).is_some_and(|tm| tm.alive()) };
+                if hurt && !alive {
+                    if o.player {
+                        if let Some(p) = self.players.get_mut(&o.id).filter(|p| !p.dead) {
+                            p.health = (p.health + 5.0).min(p.max_health());
+                            p.health_dirty = true;
+                        }
+                    } else if let Some(om) = self.mobs.list.get_mut(&o.id) {
+                        combat::heal(om, 5.0);
+                    }
+                }
+                hurt
+            }
+            None => self.projectile_hurt(m, None, t, DamageKind::Magic, 5.0, [0.0; 3]),
+        };
+        let living = t.player || self.mobs.list.get(&t.id).is_some_and(|tm| tm.t.has(MobType::LIVING));
+        let seconds = match self.s.difficulty {
+            2 => 10,
+            3 => 40,
+            _ => 0,
+        };
+        if hurt && living && seconds > 0 {
+            self.give_effect(t, crate::game::effect::Effect::new(crate::game::effect::WITHER, 20 * seconds, 1), Some(m.id));
+        }
+    }
+
+    /// `WitherSkull.explode`: a blast of 1 without fire (a blue skull's breaks more).
+    fn skull_explode(&mut self, m: &Mob, owner: Option<Owner>) {
+        let special = super::explosion::Special { wither: pj::is_dangerous(m), ..Default::default() };
+        self.explode_ext(m.pos, 1.0, false, super::explosion::Interaction::Mob, Some(m.id), owner.map(|o| o.id), special);
+    }
+
+    /// `DragonFireball.onHit`: a cloud of dragon's breath (instant damage II), on the first
+    /// living entity within 4 blocks if there is one.
+    fn dragon_breath(&mut self, m: &Mob, owner: Option<Owner>) {
+        let mut at = m.pos;
+        for t in self.targets_in(&grow3(&m.bb(), 4.0, 2.0, 4.0)) {
+            if dist2(m.pos, t.pos) < 16.0 {
+                at = t.pos;
+                break;
+            }
+        }
+        let p = pj::proj(m).unwrap();
+        // `cloud.setOwner` only takes a living owner.
+        let owner = owner.and_then(|o| p.owner.map(|u| (u, o.id)));
+        let cloud = cl::dragon_breath(at, owner);
+        let bp = [m.pos[0].floor() as i32, m.pos[1].floor() as i32, m.pos[2].floor() as i32];
+        // Level event 2006 (the splash and its sound; Bedrock shows ender eye particles and
+        // plays an explosion, as Geyser does).
+        let data = if m.silent { -1 } else { 1 };
+        self.broadcast_near(m.pos, 64.0, Event::LevelEvent { x: bp[0], y: bp[1], z: bp[2], java: 2006, bedrock: 2003, data });
+        if !m.silent {
+            self.broadcast_near(m.pos, 16.0, Event::Sound { java: "", bedrock: "explode", pos: m.pos, volume: 1.0, pitch: 1.0 });
+        }
+        self.add_mob(cloud);
     }
 
     /// `WindCharge.explode` / `BreezeWindCharge.explode`: a blast of 1.2 (a breeze's 3) that
@@ -1943,11 +2159,12 @@ impl Sim {
             "splash_potion" => ty::SPLASH_POTION,
             "lingering_potion" => ty::LINGERING_POTION,
             "wind_charge" => ty::WIND_CHARGE,
+            "fire_charge" => ty::SMALL_FIREBALL,
             "ice_ball" => match mob::types::by_name("ice_ball") {
                 Some(t) => t,
                 None => return false,
             },
-            // Fire charges (small fireballs) and firework rockets don't fly yet.
+            // Firework rockets don't fly yet.
             _ => return false,
         };
         let num = |v: &serde_json::Value, d: f64| v.as_f64().unwrap_or(d);
@@ -1959,14 +2176,25 @@ impl Sim {
         let d = [dx as f64, dy as f64, dz as f64];
         let c = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
         let at = [c[0] + scale * d[0] + off[0], c[1] + scale * d[1] + off[1], c[2] + scale * d[2] + off[2]];
-        let mut m = pj::new(t, at);
-        if t != ty::WIND_CHARGE {
+        let m = if t == ty::SMALL_FIREBALL {
+            // `FireChargeItem.asProjectile`: a fireball at 0.1 a tick about the facing, spread
+            // by 0.11485 on each axis; its `shoot` does nothing.
+            let mut rng = mob::Rng::new();
+            let dir = [rng.triangle(d[0], 0.11485), rng.triangle(d[1], 0.11485), rng.triangle(d[2], 0.11485)];
+            let mut m = pj::hurting_at(t, at, dir);
             pj::set_item(&mut m, stack.with_count(1));
-        }
-        if let Some(pr) = pj::proj_mut(&mut m).filter(|_| pj::class(t) == Some(Class::Arrow)) {
-            pr.pickup = Pickup::Allowed;
-        }
-        pj::shoot(&mut m, d, power, uncertainty);
+            m
+        } else {
+            let mut m = pj::new(t, at);
+            if t != ty::WIND_CHARGE {
+                pj::set_item(&mut m, stack.with_count(1));
+            }
+            if let Some(pr) = pj::proj_mut(&mut m).filter(|_| pj::class(t) == Some(Class::Arrow)) {
+                pr.pickup = Pickup::Allowed;
+            }
+            pj::shoot(&mut m, d, power, uncertainty);
+            m
+        };
         self.add_mob(m);
         // The sound, half a block out of the face.
         let sound = &cfg["sound"];
@@ -1979,10 +2207,16 @@ impl Sim {
         let volume = float_provider(&sound["volume"], 1.0);
         let pitch = float_provider(&sound["pitch"], 1.2);
         let pos = [c[0] + 0.5 * d[0], c[1] + 0.5 * d[1], c[2] + 0.5 * d[2]];
-        if java == "block.dispenser.launch" {
-            // Bedrock plays a dispenser's launch through level event 1002 (`SoundShoot`).
-            self.broadcast_near(pos, 16.0, Event::Sound { java, bedrock: "", pos, volume, pitch });
-            self.broadcast_near(pos, 64.0, Event::LevelEvent { x: p[0], y: p[1], z: p[2], java: 0, bedrock: 1002, data: 0 });
+        // Bedrock plays a dispenser's launch through level event 1002 (`SoundShoot`) and a
+        // fire charge's through 1009 (`SoundBlazeFireball`).
+        let bedrock_event = match java {
+            "block.dispenser.launch" => 1002,
+            "entity.blaze.shoot" => 1009,
+            _ => 0,
+        };
+        if bedrock_event != 0 {
+            self.broadcast_near(pos, 16.0 * volume.max(1.0) as f64, Event::Sound { java, bedrock: "", pos, volume, pitch });
+            self.broadcast_near(pos, 64.0, Event::LevelEvent { x: p[0], y: p[1], z: p[2], java: 0, bedrock: bedrock_event, data: 0 });
         } else {
             self.broadcast_near(pos, 16.0 * volume.max(1.0) as f64, Event::Sound { java, bedrock: bedrock_sound(java), pos, volume, pitch });
         }

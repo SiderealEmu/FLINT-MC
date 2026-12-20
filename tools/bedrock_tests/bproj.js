@@ -10,7 +10,9 @@
 // a wind charge (minecraft:wind_charge_projectile) bursts on the wall with the wind
 // explosion particles and the wind_charge.burst sound, and an arrow swings a bell (its
 // Bell block actor ringing, as Geyser sends it), and a powered dispenser shoots an arrow
-// (level event SoundLaunch).
+// (level event SoundLaunch) and a fire charge as a small fireball (SoundBlazeFireball)
+// that lights the wall it hits, and hitting a fireball sends it back the way the player
+// looks (SetActorMotion), into the wall where it explodes.
 // The server must read console commands from a file: node bproj.js <port> <console file>
 // appends "op BedProj" to it.
 const bedrock = require('bedrock-protocol')
@@ -242,6 +244,38 @@ async function main() {
   check('a powered dispenser shoots an arrow', shots.length === 1, short(since(m, 'add_entity').map(p => p.entity_type)))
   const lev = since(m, 'level_event').map(p => p.event)
   check('with the launch level event (1002, bedrock-protocol calls it sound_shoot)', lev.some(e => e === 'sound_shoot' || e === 1002), short(lev))
+
+  // ---- a fire charge from a dispenser: a small fireball that lights the wall's face ----
+  await run(`setblock ${at(2, 0, 8)} dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:fire_charge",count:1}]}`, 400)
+  m = mark()
+  await run(`setblock ${at(2, 1, 8)} redstone_block`, 1500)
+  const smalls = since(m, 'add_entity').filter(p => p.entity_type === 'minecraft:small_fireball')
+  check('a dispensed fire charge flies as a minecraft:small_fireball actor', smalls.length === 1, short(since(m, 'add_entity').map(p => p.entity_type)))
+  const lev2 = since(m, 'level_event').map(p => p.event)
+  check('with the blaze fireball level event (1009)', lev2.some(e => e === 1009 || String(e).toLowerCase().includes('blaze')), short(lev2))
+  const lit = since(m, 'update_block').filter(p => p.position.x === X + 2 && p.position.y === y && p.position.z === Z + 11)
+  check('it lit the space in front of the wall', lit.length > 0, short(lit))
+
+  // ---- hitting a fireball sends it back the way the player looks ----
+  await walk(X - 1.5, Z + 5.5)
+  rot.yaw = 0; rot.pitch = 0
+  await sleep(300)
+  m = mark()
+  await run(`summon fireball ${X - 1.5} ${y + 1} ${Z + 7.5} {Motion:[0.0d,0.0d,0.0d],acceleration_power:0.0d}`, 600)
+  const fbs = since(m, 'add_entity').filter(p => p.entity_type === 'minecraft:fireball')
+  check('a minecraft:fireball actor', fbs.length === 1, short(since(m, 'add_entity').map(p => p.entity_type)))
+  if (fbs.length) {
+    const rid = BigInt(fbs[0].runtime_id)
+    c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use_on_entity', actions: [],
+      transaction_data: { entity_runtime_id: rid, action_type: 'attack', hotbar_slot: 0, hand: 'main_hand',
+        held_item: { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: undefined }, player_pos: eye, click_pos: { x: 0, y: 0, z: 0 } } } })
+    await sleep(1500)
+    const motion = since(m, 'set_entity_motion').filter(p => String(p.runtime_entity_id) === String(rid))
+    check('hitting it sends it back the way the player looks (set_entity_motion south)', motion.some(p => p.velocity.z > 0.9), short(motion))
+    check('it explodes on the wall', sounds(m).includes('explode'), short(sounds(m)))
+    const gone = since(m, 'remove_entity').map(p => String(p.entity_id_self))
+    check('and is gone', gone.includes(String(rid)), short(gone))
+  }
 
   await run('gamerule natural_health_regeneration true')
   await run('difficulty easy')
