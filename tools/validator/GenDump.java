@@ -395,6 +395,9 @@ public class GenDump {
                     ch.setPersistedStatus(net.minecraft.world.level.chunk.status.ChunkStatus.TERRAIN);
                 }
             }
+            // noise biomes of the 7x7 (exact climate ties: vanilla's pick depends on its thread)
+            for (int dz = -3; dz <= 3; dz++) for (int dx = -3; dx <= 3; dx++)
+                if (t.noiseBiomes(cx + dx, cz + dz).getNoiseBiomeChunk() != null) out.println(t.noiseLine(cx + dx, cz + dz));
             for (int dz = -2; dz <= 2; dz++) for (int dx = -2; dx <= 2; dx++) {
                 var ch = t.chunk(cx + dx, cz + dz);
                 if (ch.getPersistedStatus() != net.minecraft.world.level.chunk.status.ChunkStatus.TERRAIN) continue;
