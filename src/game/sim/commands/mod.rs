@@ -18,6 +18,7 @@ mod execute;
 mod fillbiome;
 mod forceload;
 mod functions;
+pub(in crate::game::sim) mod gametest;
 mod itemcmd;
 mod living;
 mod locate;
@@ -168,6 +169,10 @@ pub(super) struct CmdState {
     pub trace: Option<profiling::Tracer>,
     pub depth: i32,
     pub trace_line: Option<Arc<str>>,
+    /// `/test`: the GameTest runner, its ticking tests and the test blocks.
+    pub gametest: gametest::GameTests,
+    /// `/say` and `/me` messages waiting for the end of the command or tick.
+    pub pending_chat: Vec<Text>,
 }
 
 impl CmdState {
@@ -201,6 +206,8 @@ impl CmdState {
             trace: None,
             depth: 0,
             trace_line: None,
+            gametest: gametest::GameTests::load(dir),
+            pending_chat: Vec::new(),
         }
     }
 
@@ -213,6 +220,7 @@ impl CmdState {
         self.forced.save();
         self.fns.save();
         self.stopwatches.save();
+        self.gametest.save();
     }
 }
 
@@ -541,6 +549,7 @@ impl Sim {
             "loot" => self.cmd_loot(&a, src),
             "spectate" => self.cmd_spectate(&a, src),
             "place" => self.cmd_place(&a, src),
+            "test" => self.cmd_test(&a, src),
             "locate" => self.cmd_locate(&a, src),
             "fillbiome" => self.cmd_fillbiome(&a, src),
             "advancement" => self.cmd_advancement(&a, src),
@@ -645,7 +654,8 @@ impl Sim {
                 }
             }
             if src.origin != Origin::Console && self.rules.bool("log_admin_commands") {
-                log::info!("{}", line.to_plain());
+                // `MinecraftServer.sendSystemMessage`.
+                log::info!("System chat: {}", line.to_plain());
             }
         }
         if accepts {
@@ -672,9 +682,25 @@ impl Sim {
     }
 
     /// A message to every player and the log (vanilla `broadcastSystemMessage`).
+    /// A system message to everyone (`broadcastSystemMessage`), logged as vanilla does.
     pub(super) fn broadcast_message(&mut self, msg: Text) {
-        log::info!("{}", msg.to_plain());
+        log::info!("System chat: {}", msg.to_plain());
         self.broadcast(Event::Message { text: Arc::new(msg), overlay: false });
+    }
+
+    /// A chat message from a command (`/say`, `/me`). Vanilla resolves it on a future and
+    /// sends it from the next server task, after the command (or tick) that ran it; the log
+    /// marks it the way vanilla marks unsigned chat (Flint signs none).
+    pub(super) fn broadcast_chat(&mut self, msg: Text) {
+        self.cmd.pending_chat.push(msg);
+    }
+
+    /// Send the chat messages commands queued.
+    pub(in crate::game::sim) fn flush_chat(&mut self) {
+        for msg in std::mem::take(&mut self.cmd.pending_chat) {
+            log::info!("[Not Secure] {}", msg.to_plain());
+            self.broadcast(Event::Message { text: Arc::new(msg), overlay: false });
+        }
     }
 
     /// A player's client asks how to complete a command (Java tab completion).

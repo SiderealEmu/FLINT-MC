@@ -71,6 +71,16 @@ impl Text {
         Text(Tag::Compound(c))
     }
     /// `tr` with no arguments.
+    /// A translated message with arguments as vanilla stores them: plain texts as strings,
+    /// numbers as numbers (`with` may then mix types).
+    pub fn tr_raw(key: &str, args: Vec<Tag>) -> Text {
+        let mut c = Compound::new();
+        c.insert("translate", Tag::String(key.to_string()));
+        if !args.is_empty() {
+            c.insert("with", Tag::List(10, args));
+        }
+        Text(Tag::Compound(c))
+    }
     pub fn key(key: &str) -> Text {
         Text::tr(key, Vec::new())
     }

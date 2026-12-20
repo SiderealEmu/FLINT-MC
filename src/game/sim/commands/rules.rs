@@ -42,7 +42,7 @@ impl Sim {
     }
 
     /// Tell clients about rules they act on.
-    fn rule_changed(&mut self, rule: &str, v: i32) {
+    pub(super) fn rule_changed(&mut self, rule: &str, v: i32) {
         if rule == "advance_time" {
             self.advance_time_changed();
         }

@@ -169,6 +169,28 @@ impl LevelTicks {
     pub fn count(&self) -> usize {
         self.chunks.values().map(|c| c.queue.len()).sum()
     }
+
+    /// Drop the pending ticks inside a box, both corners included (vanilla `clearArea`).
+    pub fn clear_area(&mut self, min: [i32; 3], max: [i32; 3]) {
+        let inside = |p: &[i32; 3]| (0..3).all(|i| p[i] >= min[i] && p[i] <= max[i]);
+        for cz in min[2] >> 4..=max[2] >> 4 {
+            for cx in min[0] >> 4..=max[0] >> 4 {
+                let cp = ChunkPos { x: cx, z: cz };
+                let Some(c) = self.chunks.get_mut(&cp) else { continue };
+                c.queue.retain(|t| !inside(&t.pos));
+                c.keys.retain(|(p, _)| !inside(p));
+                match c.peek() {
+                    Some(t) => {
+                        self.next.insert(cp, t.trigger);
+                    }
+                    None => {
+                        self.next.remove(&cp);
+                    }
+                }
+            }
+        }
+        self.this_tick.retain(|(p, _)| !inside(p));
+    }
 }
 
 /// Block and fluid ticks plus the shared sub-tick counter (vanilla `nextSubTickCount`).

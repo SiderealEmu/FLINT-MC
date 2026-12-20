@@ -181,7 +181,12 @@ impl<'a> Rd<'a> {
                 }
                 let mut v = Vec::with_capacity(n.min(4096));
                 for _ in 0..n {
-                    v.push(self.payload(et)?);
+                    let e = self.payload(et)?;
+                    // Unwrap {"": element} (a list of mixed types).
+                    v.push(match e {
+                        Tag::Compound(mut c) if et == 10 && is_wrapper(&c) => c.0.pop().unwrap().1,
+                        e => e,
+                    });
                 }
                 self.depth -= 1;
                 Tag::List(if n == 0 { 0 } else { et }, v)
@@ -262,10 +267,29 @@ fn put_payload(out: &mut Vec<u8>, t: &Tag) {
         }
         Tag::String(s) => put_str(out, s),
         Tag::List(et, v) => {
-            out.push(if v.is_empty() { 0 } else { *et });
-            out.extend_from_slice(&(v.len() as i32).to_be_bytes());
-            for e in v {
-                put_payload(out, e);
+            // Lists of mixed types (vanilla allows them since 1.21.5) go out as compounds,
+            // the elements that are not compounds wrapped in {"": element}.
+            let first = v.first().map_or(0, Tag::id);
+            if v.iter().all(|e| e.id() == first) {
+                out.push(if v.is_empty() { 0 } else if first == 0 { *et } else { first });
+                out.extend_from_slice(&(v.len() as i32).to_be_bytes());
+                for e in v {
+                    put_payload(out, e);
+                }
+            } else {
+                out.push(10);
+                out.extend_from_slice(&(v.len() as i32).to_be_bytes());
+                for e in v {
+                    match e {
+                        Tag::Compound(c) if !is_wrapper(c) => put_compound_body(out, c),
+                        _ => {
+                            out.push(e.id());
+                            put_str(out, "");
+                            put_payload(out, e);
+                            out.push(0);
+                        }
+                    }
+                }
             }
         }
         Tag::Compound(c) => put_compound_body(out, c),
@@ -282,6 +306,11 @@ fn put_payload(out: &mut Vec<u8>, t: &Tag) {
             }
         }
     }
+}
+
+/// A compound standing for a list element that is not one (`ListTag.isWrapper`).
+fn is_wrapper(c: &Compound) -> bool {
+    c.0.len() == 1 && c.0[0].0.is_empty()
 }
 
 fn put_compound_body(out: &mut Vec<u8>, c: &Compound) {
@@ -459,5 +488,18 @@ mod tests {
         let mut out = Vec::new();
         write_network(&Tag::Compound(c.clone()), &mut out);
         assert_eq!(read_network(&out).unwrap().0, Tag::Compound(c));
+    }
+
+    #[test]
+    fn mixed_lists_round_trip() {
+        let mut inner = Compound::new();
+        inner.insert("translate", Tag::String("k".into()));
+        let mut wrapper_like = Compound::new();
+        wrapper_like.insert("", Tag::Byte(3));
+        let mut c = Compound::new();
+        c.insert("with", Tag::List(10, vec![Tag::Compound(inner), Tag::Int(7), Tag::String("s".into()), Tag::Compound(wrapper_like)]));
+        let mut out = Vec::new();
+        write_root(&c, &mut out);
+        assert_eq!(read_root(&out).unwrap(), c);
     }
 }

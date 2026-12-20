@@ -231,6 +231,7 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::wor
             msg = rx.recv() => {
                 let Some(msg) = msg else { break };
                 sim.handle(msg);
+                sim.flush_chat();
             }
             _ = keep.tick(), if !sim.players.nobody() || sim.has_forced_chunks() => {
                 for p in sim.players.all() {
@@ -246,8 +247,8 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::wor
                 sim.enter(here);
             }
             // Plugin timers keep running while nobody is online (the game itself waits).
-            _ = tick.tick(), if (!sim.players.nobody() && !period.1) || (sim.players.nobody() && (sim.plugins.timers || sim.cmd.prof.active())) => {
-                if sim.players.nobody() { sim.idle_tick() } else { sim.run_tick() }
+            _ = tick.tick(), if (!sim.players.nobody() && !period.1) || (sim.players.nobody() && (sim.plugins.timers || sim.cmd.prof.active() || sim.cmd.gametest.active())) => {
+                if sim.players.nobody() && !sim.cmd.gametest.active() { sim.idle_tick() } else { sim.run_tick() }
             }
             _ = std::future::ready(()), if !sim.players.nobody() && period.1 => sim.run_tick(),
         }
@@ -1210,6 +1211,10 @@ impl Sim {
             self.tick_one_level(runs);
         }
         self.enter(Dim::Overworld);
+        // Vanilla `GameTestTicker`: tests tick after the levels.
+        if runs {
+            self.gametest_tick();
+        }
         if self.tick % 6000 == 0 {
             self.save_maps();
         }
@@ -1222,6 +1227,7 @@ impl Sim {
             self.save_time();
         }
         self.plugin_tick();
+        self.flush_chat();
         self.flush();
         self.tick_rate_end(started);
         self.prof_tick_end(started);

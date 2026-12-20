@@ -191,6 +191,10 @@ impl Play {
             }),
             CmdEvent::TickingStep(n) => self.c.send(cb::TICKING_STEP, |b| b.var(*n)),
             CmdEvent::Camera(id) => self.c.send(cb::SET_CAMERA, |b| b.var(*id)),
+            CmdEvent::TestHighlight { abs, rel } => self.c.send(cb::GAME_TEST_HIGHLIGHT_POS, |b| {
+                b.block_pos(abs[0], abs[1], abs[2]);
+                b.block_pos(rel[0], rel[1], rel[2]);
+            }),
             // `Dialog.STREAM_CODEC`: registry id + 1, or 0 and the definition as NBT.
             CmdEvent::ShowDialog(d) => self.c.send(cb::SHOW_DIALOG, |b| match d {
                 crate::game::command_out::Dialog::Registered(i) => b.var(i + 1),

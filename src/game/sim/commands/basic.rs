@@ -56,14 +56,14 @@ impl Sim {
     pub(super) fn cmd_say(&mut self, a: &Args, src: &Source) -> CResult<i32> {
         let msg = self.arg_message(a, "message", src)?;
         let name = self.source_name(src);
-        self.broadcast_message(Text::tr("chat.type.announcement", vec![name, msg]));
+        self.broadcast_chat(Text::tr("chat.type.announcement", vec![name, msg]));
         Ok(1)
     }
 
     pub(super) fn cmd_me(&mut self, a: &Args, src: &Source) -> CResult<i32> {
         let msg = self.arg_message(a, "action", src)?;
         let name = self.source_name(src);
-        self.broadcast_message(Text::tr("chat.type.emote", vec![name, msg]));
+        self.broadcast_chat(Text::tr("chat.type.emote", vec![name, msg]));
         Ok(1)
     }
 

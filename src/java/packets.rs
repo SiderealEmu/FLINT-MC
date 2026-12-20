@@ -104,6 +104,7 @@ pub mod cb {
     pub const SET_BORDER_WARNING_DISTANCE: i32 = 95;
     pub const LEVEL_PARTICLES: i32 = 49;
     pub const SET_CAMERA: i32 = 96;
+    pub const GAME_TEST_HIGHLIGHT_POS: i32 = 42;
     pub const CHUNKS_BIOMES: i32 = 14;
     pub const UPDATE_ADVANCEMENTS: i32 = 134;
     pub const SELECT_ADVANCEMENTS_TAB: i32 = 88;

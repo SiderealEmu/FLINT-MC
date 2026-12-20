@@ -163,6 +163,7 @@ impl Sim {
                 }
             }
             Kind::TrappedChest => self.openers.get(&p).map_or(0, |&n| (n as i32).clamp(0, 15)),
+            Kind::Other => self.test_block_signal(state, p),
             _ => 0,
         }
     }
@@ -206,7 +207,8 @@ impl Sim {
                     0
                 }
             }
-            Kind::Air | Kind::Other => 0,
+            Kind::Air => 0,
+            Kind::Other => self.test_block_signal(state, p),
             _ => self.own_signal(state, p),
         }
     }

@@ -906,11 +906,70 @@ impl Sim {
     }
 
     /// A block entity's full data (with id and position), flushing an open container first.
+    /// A block entity's data as vanilla's `saveWithFullMetadata` gives it: with its
+    /// (possibly empty) components, keys in Java `HashMap` order.
     fn block_entity_data(&mut self, pos: [i32; 3]) -> Option<Compound> {
         if self.containers.contains_key(&pos) {
             self.store_container(pos, false);
         }
-        self.world.block_entity(pos[0], pos[1], pos[2])
+        let mut c = self.world.block_entity(pos[0], pos[1], pos[2])?;
+        // Containers whose `saveAdditional` always writes the list (`saveAllItems` with
+        // `alwaysPutTag`), unless a loot table is still waiting.
+        const ALWAYS_ITEMS: [&str; 13] = ["chest", "trapped_chest", "barrel", "dispenser", "dropper", "hopper", "furnace", "blast_furnace", "smoker", "brewing_stand", "crafter", "chiseled_bookshelf", "campfire"];
+        let id = c.str("id").map(|i| i.strip_prefix("minecraft:").unwrap_or(i).to_string()).unwrap_or_default();
+        if c.get("Items").is_none() && c.get("LootTable").is_none() && ALWAYS_ITEMS.contains(&id.as_str()) {
+            c.insert("Items", Tag::List(0, Vec::new()));
+        }
+        // Fields vanilla always writes, at their defaults when Flint has not stored them.
+        let defaults: &[(&str, fn() -> Tag)] = match id.as_str() {
+            "hopper" => &[("TransferCooldown", || Tag::Int(-1))],
+            "furnace" | "blast_furnace" | "smoker" => &[
+                ("cooking_time_spent", || Tag::Int(0)),
+                ("cooking_total_time", || Tag::Int(0)),
+                ("lit_time_remaining", || Tag::Int(0)),
+                ("lit_total_time", || Tag::Int(0)),
+                ("speed_multiplier", || Tag::Float(1.0)),
+                ("RecipesUsed", || Tag::Compound(Compound::new())),
+            ],
+            "brewing_stand" => &[
+                ("BrewTime", || Tag::Int(0)),
+                ("total_brew_time", || Tag::Int(0)),
+                ("Fuel", || Tag::Int(0)),
+                ("total_fuel", || Tag::Int(0)),
+                ("speed_multiplier", || Tag::Float(1.0)),
+            ],
+            "crafter" => &[("crafting_ticks_remaining", || Tag::Int(0)), ("triggered", || Tag::Int(0)), ("disabled_slots", || Tag::IntArray(Vec::new()))],
+            "chiseled_bookshelf" => &[("last_interacted_slot", || Tag::Int(-1))],
+            "campfire" => &[("CookingTimes", || Tag::IntArray(vec![0; 4])), ("CookingTotalTimes", || Tag::IntArray(vec![0; 4]))],
+            _ => &[],
+        };
+        for (k, v) in defaults {
+            if c.get(k).is_none() {
+                c.insert(*k, v());
+            }
+        }
+        // Vanilla's insertion order (it decides the order of keys sharing a hash bucket):
+        // the block entity's own fields, its components, then id and position.
+        let mut ordered = Compound::new();
+        for (k, v) in &c.0 {
+            if !matches!(k.as_str(), "Items" | "components" | "id" | "x" | "y" | "z") {
+                ordered.insert(k.clone(), v.clone());
+            }
+        }
+        // Furnaces write their timers before the items.
+        if let Some(items) = c.get("Items") {
+            ordered.insert("Items", items.clone());
+        }
+        ordered.insert("components", c.get("components").cloned().unwrap_or_else(|| Tag::Compound(Compound::new())));
+        for k in ["id", "x", "y", "z"] {
+            if let Some(v) = c.get(k) {
+                ordered.insert(k, v.clone());
+            }
+        }
+        let mut t = Tag::Compound(ordered);
+        crate::nbt::java_map_order(&mut t);
+        let Tag::Compound(c) = t else { return None };
+        Some(c)
     }
 
     pub(in crate::game::sim) fn data_get_root(&mut self, target: &DataTarget) -> CResult<Compound> {
