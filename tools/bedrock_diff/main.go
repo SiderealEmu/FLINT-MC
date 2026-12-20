@@ -7,6 +7,7 @@ package main
 
 import (
 	"bufio"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -32,13 +33,64 @@ func main() {
 		}
 	case "run":
 		os.Exit(run(os.Args[2:]))
+	case "report":
+		os.Exit(report(os.Args[2:]))
 	default:
 		usage()
 	}
 }
 
+// report reads the differences a run saved and reports them again, for working on the list
+// of expected differences without playing everything again.
+func report(args []string) int {
+	fs := flag.NewFlagSet("report", flag.ExitOnError)
+	out := fs.String("out", "bedrock_diff_out", "directory of an earlier run")
+	expected := fs.String("expected", "", "file of expected differences")
+	_ = fs.Parse(args)
+	raw, err := os.ReadFile(filepath.Join(*out, "diffs.json"))
+	if err != nil {
+		fmt.Println("FAIL:", err)
+		return 2
+	}
+	var all []Diff
+	if err := json.Unmarshal(raw, &all); err != nil {
+		fmt.Println("FAIL:", err)
+		return 2
+	}
+	exp, err := LoadExpected(defaultExpected(*expected))
+	if err != nil {
+		fmt.Println("FAIL:", err)
+		return 2
+	}
+	w := bufio.NewWriter(os.Stdout)
+	defer w.Flush()
+	return finish(w, all, exp)
+}
+
+func defaultExpected(path string) string {
+	if path == "" {
+		if _, err := os.Stat("expected_diffs.txt"); err == nil {
+			return "expected_diffs.txt"
+		}
+	}
+	return path
+}
+
+func finish(w *bufio.Writer, all []Diff, exp *Expected) int {
+	bad := Report(w, all, exp, false)
+	for _, u := range exp.Unused() {
+		fmt.Fprintf(w, "note: expected difference no longer seen: %s\n", u)
+	}
+	if bad > 0 {
+		fmt.Fprintln(w, "FAIL")
+		return 1
+	}
+	fmt.Fprintln(w, "PASS")
+	return 0
+}
+
 func usage() {
-	fmt.Println("usage: bedrock_diff run -flint <binary> [-bds <dir>] [-only names] [-out dir] [-expected file]\n       bedrock_diff list")
+	fmt.Println("usage: bedrock_diff run -flint <binary> [-bds <dir>] [-only names] [-out dir] [-expected file]\n       bedrock_diff report [-out dir] [-expected file]\n       bedrock_diff list")
 	os.Exit(2)
 }
 
@@ -70,12 +122,7 @@ func run(args []string) int {
 	if *verbose {
 		log = slog.Default()
 	}
-	if *expected == "" {
-		if _, err := os.Stat("expected_diffs.txt"); err == nil {
-			*expected = "expected_diffs.txt"
-		}
-	}
-	exp, err := LoadExpected(*expected)
+	exp, err := LoadExpected(defaultExpected(*expected))
 	if err != nil {
 		fmt.Println("FAIL:", err)
 		return 2
@@ -215,22 +262,16 @@ func run(args []string) int {
 	for _, wn := range warnings {
 		fmt.Fprintln(w, "WARNING", wn)
 	}
-	bad := Report(w, all, exp, *verbose)
-	for _, u := range exp.Unused() {
-		fmt.Fprintf(w, "note: expected difference no longer seen: %s\n", u)
-	}
 	if rf, err := os.Create(filepath.Join(*out, "report.txt")); err == nil {
 		rw := bufio.NewWriter(rf)
 		Report(rw, all, &Expected{}, true)
 		rw.Flush()
 		rf.Close()
 	}
-	if bad > 0 {
-		fmt.Fprintln(w, "FAIL")
-		return 1
+	if raw, err := json.Marshal(all); err == nil {
+		_ = os.WriteFile(filepath.Join(*out, "diffs.json"), raw, 0o644)
 	}
-	fmt.Fprintln(w, "PASS")
-	return 0
+	return finish(w, all, exp)
 }
 
 // dump writes what each client saw as one JSON object per packet, for looking into a
@@ -259,6 +300,10 @@ func dump(dir, scn string, res *Result) {
 			}
 			if x.Pk != nil {
 				line["data"] = toTree(reflect.ValueOf(x.Pk), r, "")
+			}
+			if x.Reencoded != nil {
+				// Not the bytes a standard encoder writes: both, to see where they part.
+				line["sent_hex"], line["standard_hex"] = hex.EncodeToString(x.Payload), hex.EncodeToString(x.Reencoded)
 			}
 			_ = enc.Encode(line)
 		}

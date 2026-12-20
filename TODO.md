@@ -120,6 +120,13 @@ dragon, natural spawning, riding and jockeys.
   stand-ins for those services.
 - [ ] Port `flint-bench`'s online mode to the 26.4 key exchange (X25519 + HKDF-SHA256); it
   still sends the old RSA login.
+- [x] Bedrock compared with Mojang's own server: `tools/bedrock_diff` plays the same scripted
+  sessions against the Bedrock Dedicated Server and Flint and compares every packet (in CI).
+- [ ] Close the Bedrock gaps that comparison lists (`grep TODO tools/bedrock_diff/expected_diffs.txt`):
+  armour trim data, entity properties, camera presets, the locator bar for players,
+  other players' sprint flags and landing sounds, server-played sounds for one's own actions.
+- [ ] More `bedrock_diff` scripts: chests and furnaces, crafting, combat, commands typed by
+  the player, the Nether and the End, vehicles.
 - [x] NetherNet (WebRTC), the only way Bedrock 1.26.60 and newer join: by address and from
   the LAN games list. Tested with a scripted client; the official game still to be tried.
 

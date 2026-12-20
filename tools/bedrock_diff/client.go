@@ -35,6 +35,9 @@ type Rec struct {
 	Err string
 	// Canonical says that encoding the decoded packet again gives the same bytes.
 	Canonical bool
+	// Reencoded holds those other bytes for a small packet that is not canonical, so the
+	// dump can show where the two part.
+	Reencoded []byte
 	Phase     string
 }
 
@@ -67,14 +70,15 @@ type Client struct {
 	conn   *minecraft.Conn
 	log    *slog.Logger
 
-	mu     sync.Mutex
-	recs   []Rec
-	phase  string
-	start  time.Time
-	local  string
-	shield int32
-	pool   packet.Pool
-	cpool  packet.Pool
+	mu      sync.Mutex
+	recs    []Rec
+	phase   string
+	start   time.Time
+	local   string
+	shield  int32
+	stopped bool
+	pool    packet.Pool
+	cpool   packet.Pool
 
 	// What the server said about this player.
 	RuntimeID   uint64
@@ -178,6 +182,14 @@ func Dial(ctx context.Context, server, url, name string, log *slog.Logger) (*Cli
 }
 
 // Close leaves the server.
+// StopRecording ends the recording: what arrives while the script's clients leave one after
+// the other is not part of the script.
+func (c *Client) StopRecording() {
+	c.mu.Lock()
+	c.stopped = true
+	c.mu.Unlock()
+}
+
 func (c *Client) Close() {
 	select {
 	case <-c.closed:
@@ -231,6 +243,9 @@ func (c *Client) onPacket(h packet.Header, payload []byte, src, dst net.Addr) {
 	if c.local == "" {
 		c.local = src.String() // the first packet is ours (RequestNetworkSettings)
 	}
+	if c.stopped {
+		return
+	}
 	r := Rec{
 		Seq: len(c.recs), Ms: time.Since(c.start).Milliseconds(), FromServer: src.String() != c.local,
 		ID: h.PacketID, Payload: bytes.Clone(payload), Phase: c.phase,
@@ -239,7 +254,7 @@ func (c *Client) onPacket(h packet.Header, payload []byte, src, dst net.Addr) {
 		r.Phase = "join" // everything up to the spawn is the join, whatever the script is at
 	}
 	if r.FromServer {
-		r.Pk, r.Err, r.Canonical = strictDecode(c.pool, h, payload, c.shield)
+		r.Pk, r.Err, r.Canonical, r.Reencoded = strictDecode(c.pool, h, payload, c.shield)
 		if r.Pk != nil {
 			c.handle(r.Pk)
 		}
@@ -258,10 +273,10 @@ func (c *Client) onPacket(h packet.Header, payload []byte, src, dst net.Addr) {
 // strictDecode decodes a clientbound packet the way a client that tolerates nothing would:
 // the id must be a packet this version sends to clients, decoding must not fail, and no bytes
 // may be left over.
-func strictDecode(pool packet.Pool, h packet.Header, payload []byte, shield int32) (pk packet.Packet, problem string, canonical bool) {
+func strictDecode(pool packet.Pool, h packet.Header, payload []byte, shield int32) (pk packet.Packet, problem string, canonical bool, reencoded []byte) {
 	f, ok := pool[h.PacketID]
 	if !ok {
-		return nil, fmt.Sprintf("packet id %d is not a packet servers send in protocol %d", h.PacketID, protocol.CurrentProtocol), false
+		return nil, fmt.Sprintf("packet id %d is not a packet servers send in protocol %d", h.PacketID, protocol.CurrentProtocol), false, nil
 	}
 	pk = f()
 	buf := bytes.NewBuffer(payload)
@@ -274,21 +289,27 @@ func strictDecode(pool packet.Pool, h packet.Header, payload []byte, shield int3
 		pk.Marshal(protocol.NewReader(buf, shield, false))
 	}()
 	if problem != "" {
-		return pk, problem, false
+		return pk, problem, false, nil
 	}
 	if buf.Len() != 0 {
 		n := buf.Len()
 		if n > 16 {
 			n = 16
 		}
-		return pk, fmt.Sprintf("%d bytes left over after decoding (starting %x)", buf.Len(), buf.Bytes()[:n]), false
+		return pk, fmt.Sprintf("%d bytes left over after decoding (starting %x)", buf.Len(), buf.Bytes()[:n]), false, nil
 	}
 	out := bytes.NewBuffer(nil)
 	func() {
 		defer func() { _ = recover() }()
 		pk.Marshal(protocol.NewWriter(out, shield))
 	}()
-	return pk, "", bytes.Equal(out.Bytes(), payload)
+	if bytes.Equal(out.Bytes(), payload) {
+		return pk, "", true, nil
+	}
+	if len(payload) <= 8192 {
+		reencoded = out.Bytes()
+	}
+	return pk, "", false, reencoded
 }
 
 // handle keeps the client's picture of the game up to date. Called with c.mu held.

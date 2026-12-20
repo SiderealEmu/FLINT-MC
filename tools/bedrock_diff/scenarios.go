@@ -132,6 +132,11 @@ func runScenario(s *Scenario, srv *Server, log *slog.Logger) (res *Result) {
 		}()
 		s.Run(e)
 	}()
+	for _, c := range e.clients {
+		if c != nil {
+			c.StopRecording()
+		}
+	}
 	for _, name := range e.order {
 		c := e.clients[name]
 		c.Close()

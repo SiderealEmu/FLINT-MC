@@ -147,6 +147,8 @@ func instanceKey(name string, t map[string]any) string {
 		return get(t, "Position") + " layer " + get(t, "Layer")
 	case "BlockActorData":
 		return get(t, "Position")
+	case "SyncWorldClocks":
+		return "type " + get(t, "PayloadType")
 	case "PlayStatus":
 		return "status " + get(t, "Status")
 	case "Respawn":
@@ -408,6 +410,7 @@ func Report(w *bufio.Writer, diffs []Diff, exp *Expected, verbose bool) int {
 	type group struct {
 		name     string
 		examples []Diff
+		all      []Diff
 		n        int
 	}
 	groups := map[string]*group{}
@@ -425,6 +428,7 @@ func Report(w *bufio.Writer, diffs []Diff, exp *Expected, verbose bool) int {
 			order = append(order, d.Group())
 		}
 		g.n++
+		g.all = append(g.all, d)
 		if len(g.examples) < 3 {
 			g.examples = append(g.examples, d)
 		}
@@ -436,6 +440,15 @@ func Report(w *bufio.Writer, diffs []Diff, exp *Expected, verbose bool) int {
 			fmt.Fprintf(w, "  x%d", g.n)
 		}
 		fmt.Fprintln(w)
+		if strings.Contains(g.name, "<keys not sent>") {
+			var keys []string
+			for _, d := range g.all {
+				keys = append(keys, d.Path[strings.LastIndex(d.Path, ".")+1:]+"="+d.BDS)
+			}
+			sort.Strings(keys)
+			fmt.Fprintf(w, "     mojang sends: %s\n", strings.Join(uniq(keys), ", "))
+			continue
+		}
 		for _, d := range g.examples {
 			where := ""
 			if d.ID() != g.name {
@@ -446,4 +459,14 @@ func Report(w *bufio.Writer, diffs []Diff, exp *Expected, verbose bool) int {
 	}
 	fmt.Fprintf(w, "%d unexpected difference(s) in %d group(s); %d expected difference(s) accepted\n", len(diffs)-expected, len(order), expected)
 	return len(order)
+}
+
+func uniq(sorted []string) []string {
+	var out []string
+	for i, s := range sorted {
+		if i == 0 || s != sorted[i-1] {
+			out = append(out, s)
+		}
+	}
+	return out
 }

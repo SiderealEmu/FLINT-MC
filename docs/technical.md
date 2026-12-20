@@ -464,8 +464,20 @@ timeout_ms = 1000         # longest one event may run before the plugin is stopp
   hidden below their operator level, tab completion, replies, the chat filter, kits,
   timers, protected gold blocks, no TNT, no fall damage, death events, saved data and
   `/plugins reload`.
-- **Not yet checked: real game clients.** Testing with the official Java and Bedrock games
-  is the next step.
+- **Bedrock, against Mojang's own server.** [`tools/bedrock_diff`](../tools/bedrock_diff)
+  plays eleven scripted sessions (join, movement with a second player watching, digging and
+  placing, fall damage, inventory moves, game modes, death and respawn, time and weather, 36
+  items, 12 mobs) against Mojang's Bedrock Dedicated Server 1.26.71 and against Flint, with
+  a client that predicts movement from what the server told it, as the game does. Every
+  packet must decode strictly, the same behaviour checks must pass on both servers, and
+  every field of every packet is compared; differences are either fixed or listed with their
+  reason in [`expected_diffs.txt`](../tools/bedrock_diff/expected_diffs.txt), where the lines
+  marked TODO are the known Bedrock gaps. It runs in CI on Linux. Mojang's server is
+  downloaded at test time and never committed.
+- **Real game clients.** The official Java game (26.4.1) and Bedrock on an iPhone (1.26.71)
+  have joined and played. Java showed no problems. The first Bedrock sessions found packet
+  ids, player physics flags and block shapes the earlier bots had let through, which is why
+  `bedrock_diff` exists: run against that build it reports each of them.
 
 ## Repository layout
 
@@ -499,6 +511,7 @@ tools/
   parity/            runs the same redstone scenarios on vanilla and Flint and compares them
   bedrock_tests/     scripted Bedrock clients (bedrock-protocol) for the same checks
   nethernet_bot/     Go client (gophertunnel) that joins over NetherNet by address or LAN
+  bedrock_diff/      compares Flint with Mojang's Bedrock server, packet by packet (see its README)
 bench/run_bench.py   benchmark harness (Linux; reads /proc)
 ```
 

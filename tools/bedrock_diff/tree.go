@@ -330,6 +330,13 @@ var keySeg = regexp.MustCompile(`@[^./]+(\.[0-9]+)*`)
 func (d Diff) Group() string {
 	p := indexSeg.ReplaceAllString(d.Path, "[*]")
 	p = keySeg.ReplaceAllString(p, "@*")
+	if d.Kind == "missing" {
+		// Mojang's server sends every entity its whole data table; the keys Flint leaves
+		// out read as one difference per packet.
+		if i := strings.Index(p, "EntityMetadata."); i >= 0 && !strings.HasPrefix(p[i:], "EntityMetadata.Flag.") {
+			p = p[:i] + "EntityMetadata.<keys not sent>"
+		}
+	}
 	phase := d.Phase
 	if i := strings.Index(phase, " "); i > 0 {
 		phase = phase[:i] + " *" // "give stone", "give bow", ... read as one

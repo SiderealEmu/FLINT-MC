@@ -31,13 +31,20 @@ func init() {
 				c := e.Join("Faller")
 				x, z := float64(e.Scn.Spot[0])+0.5, float64(e.Scn.Spot[1])+0.5
 				e.Place(c, x, z)
+				// Flint follows Java, where a player who has just joined cannot be hurt for
+				// three seconds: wait that out so both servers are asked the same thing.
+				c.Ticks(70)
 				e.Phase("fall")
 				e.Console("tp %s %.1f -45 %.1f", c.Name, x, z)
 				c.WaitFor(40, func() bool { return c.Pos[1] > -46 })
 				landed := c.WaitFor(100, func() bool { return c.OnGround })
-				c.Ticks(20)
-				var health float32
-				c.State(func() { health = c.Health })
+				// The lowest health in the second after landing: a full stomach heals a
+				// point back within half a second.
+				health := float32(20)
+				for i := 0; i < 20; i++ {
+					c.Ticks(1)
+					c.State(func() { health = min(health, c.Health) })
+				}
 				e.Check("the player lands", landed, "landed %v", landed)
 				e.Check("a fifteen block fall hurts", health < 20 && health > 0, "health %.1f", health)
 				e.Measure("health after a fifteen block fall", float64(health), 1.5)
