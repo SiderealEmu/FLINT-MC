@@ -245,6 +245,10 @@ pub enum Event {
     YouDied { message: Arc<str> },
     /// The player respawned at `pos`.
     YouRespawned { pos: Pos },
+    /// The player went through a portal: the travel sound.
+    PortalTravel,
+    /// Roll the end credits; the client asks to respawn when they are over.
+    ShowCredits,
     /// Push the player (knockback).
     Velocity([f64; 3]),
     GameMode(u8),
