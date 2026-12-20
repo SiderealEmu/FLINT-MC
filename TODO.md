@@ -55,9 +55,12 @@ teleporting, carried blocks) and endermites, slimes and magma cubes (splitting),
 
 ## Other entities
 
-- [ ] Boats, chest boats and rafts
+- [x] Boats, chest boats and rafts, with dispensers launching them
 - [ ] Minecarts of every kind (chest, furnace, hopper, TNT, command block, spawner), detector
-  rails noticing them, dispensers placing boats and minecarts
+  rails noticing them, dispensers placing minecarts, hoppers reaching into chest boats and
+  chest minecarts
+- [ ] Boats: piglins angered by opening or breaking a chest boat, and the exact order of
+  shoves between two boats that touch
 - [ ] Item frames and glow item frames (including maps on walls), paintings, armour stands
 - [ ] Leads and leash knots
 - [ ] Display entities (text, block, item), interaction entities and mannequins
