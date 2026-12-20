@@ -14,6 +14,8 @@ use super::chunk::{BIOME_MIN_BITS, BLOCK_MIN_BITS, Blocks, Chunk, SECTIONS};
 use super::light::{self, LightView};
 use super::worldgen::biome::BiomeId;
 use super::worldgen::feature::level::facts;
+use super::worldgen::sampler::FieldSampler;
+use super::worldgen::structure::beard::Beardifier;
 use super::worldgen::terrain::{Generator, Proto};
 use super::{ChunkPos, MIN_Y};
 use crate::data::blocks::{flag, registry};
@@ -135,6 +137,8 @@ pub trait Host: Send + Sync {
 
 pub struct Pipeline {
     pub generator: Generator,
+    /// Structure starts, when the world generates structures (`generate_structures`).
+    pub structures: Option<super::worldgen::structure::Store>,
     host: std::sync::OnceLock<std::sync::Weak<dyn Host>>,
     inner: Mutex<Inner>,
     work: Condvar,
@@ -155,8 +159,14 @@ fn around(p: ChunkPos, r: i32) -> impl Iterator<Item = ChunkPos> {
 
 impl Pipeline {
     pub fn new(generator: Generator, threads: usize) -> Arc<Self> {
+        Self::with_structures(generator, threads, true)
+    }
+
+    /// `structures`: whether new chunks get structures (villages, temples, ...).
+    pub fn with_structures(generator: Generator, threads: usize, structures: bool) -> Arc<Self> {
         let (ready, _) = tokio::sync::broadcast::channel(1024);
-        let p = Arc::new(Pipeline { generator, host: std::sync::OnceLock::new(), inner: Mutex::new(Inner::default()), work: Condvar::new(), done: Condvar::new(), seq: AtomicU64::new(0), ready });
+        let structures = structures.then(super::worldgen::structure::Store::new);
+        let p = Arc::new(Pipeline { generator, structures, host: std::sync::OnceLock::new(), inner: Mutex::new(Inner::default()), work: Condvar::new(), done: Condvar::new(), seq: AtomicU64::new(0), ready });
         for i in 0..threads.max(1) {
             let p = p.clone();
             std::thread::Builder::new().name(format!("worldgen-{i}")).spawn(move || p.worker()).expect("spawn worldgen thread");
@@ -436,7 +446,9 @@ impl Pipeline {
                     }
                 }
                 Job::Terrain(p) => {
-                    let proto = Box::new(self.generator.generate(p.x, p.z));
+                    // terrain shaped around the structures that reach this chunk
+                    let beard = self.structures.as_ref().and_then(|st| Beardifier::for_chunk(&st.references(&self.generator, p.x, p.z), p.x, p.z));
+                    let proto = Box::new(self.generator.generate_shaped(p.x, p.z, beard.as_ref().map(|b| b as &dyn FieldSampler)));
                     let mut g = self.inner.lock();
                     let s = g.slots.get_mut(&p).unwrap();
                     s.proto = Some(Held::Open(proto));
@@ -467,7 +479,8 @@ impl Pipeline {
                             None => Box::new(from_chunk(&chunk.expect("neighbour has terrain").lock(), q.x, q.z)),
                         })
                         .collect();
-                    self.generator.decorate(protos.iter_mut().map(|b| &mut **b).collect(), None);
+                    let refs = self.structures.as_ref().map(|st| st.references(&self.generator, p.x, p.z));
+                    self.generator.decorate(protos.iter_mut().map(|b| &mut **b).collect(), refs.as_deref());
                     // Chunks whose 3x3 have all had their features can no longer change: they
                     // become world chunks (and stay busy until then).
                     let finals: Vec<(ChunkPos, Box<Proto>)> = {
@@ -490,7 +503,16 @@ impl Pipeline {
                         }
                         finals
                     };
-                    let chunks: Vec<(ChunkPos, Chunk)> = finals.into_iter().map(|(q, proto)| (q, to_chunk(&proto))).collect();
+                    let chunks: Vec<(ChunkPos, Chunk)> = finals
+                        .into_iter()
+                        .map(|(q, proto)| {
+                            let mut c = to_chunk(&proto);
+                            if let Some(st) = &self.structures {
+                                c.extra.insert("structures", Tag::Compound(st.chunk_tag(&self.generator, q.x, q.z)));
+                            }
+                            (q, c)
+                        })
+                        .collect();
                     // (`open` may still name them: `Job::Pack` skips slots without a proto.)
                     let mut g = self.inner.lock();
                     for (q, chunk) in chunks {
@@ -779,13 +801,17 @@ mod tests {
         let g = Generator::new("overworld", Source::MultiNoise(biome::preset("overworld").unwrap()), 12345, -64, 384).unwrap();
         let before = rss_kb();
         eprintln!("generator: +{} MB", (before - start) / 1024);
-        let p = Pipeline::new(g, 3);
+        let mut p_gen = Some(g);
+        // FLINT_PIPE_AT=cx,cz picks the view's center; FLINT_NO_STRUCTURES=1 leaves them out
+        let at: Vec<i32> = std::env::var("FLINT_PIPE_AT").unwrap_or("6,-2".into()).split(',').map(|v| v.parse().unwrap()).collect();
+        let (ax, az) = (at[0], at[1]);
+        let p = Pipeline::with_structures(p_gen.take().unwrap(), 3, std::env::var("FLINT_NO_STRUCTURES").is_err());
         let sink_any = Arc::new(Sink(Mutex::new(HashMap::new())));
         let sink: Arc<dyn Host> = sink_any.clone();
         p.set_host(Arc::downgrade(&sink));
         let t = std::time::Instant::now();
-        let mut order: Vec<ChunkPos> = around(ChunkPos { x: 6, z: -2 }, 10).collect();
-        order.sort_by_key(|c| (c.x - 6).abs().max((c.z + 2).abs()));
+        let mut order: Vec<ChunkPos> = around(ChunkPos { x: ax, z: az }, 10).collect();
+        order.sort_by_key(|c| (c.x - ax).abs().max((c.z - az).abs()));
         for &c in &order {
             p.request(c);
         }
@@ -844,7 +870,46 @@ mod tests {
             })
             .sum();
         eprintln!("heap estimate: delivered {} MB, kept chunks {} MB, packed protos {} MB", delivered >> 20, kept >> 20, packed >> 20);
+        if let Some(st) = &p.structures {
+            let with_refs = sink_any.0.lock().values().filter(|c| c.extra.compound("structures").and_then(|s| s.compound("References")).is_some_and(|r| !r.0.is_empty())).count();
+            eprintln!("structures: starts held for {} chunks; {with_refs} delivered chunks reference a structure", st.len());
+        }
         drop(g);
+        p.stop();
+    }
+
+    /// Structures show up in generated chunks: the plains village at chunk -134,36 (seed
+    /// 12345) is saved with its start and references, and its paths are there.
+    #[test]
+    #[ignore]
+    fn pipeline_structures() {
+        let g = Generator::new("overworld", Source::MultiNoise(biome::preset("overworld").unwrap()), 12345, -64, 384).unwrap();
+        let p = Pipeline::with_structures(g, 3, true);
+        let sink_any = Arc::new(Sink(Mutex::new(HashMap::new())));
+        let sink: Arc<dyn Host> = sink_any.clone();
+        p.set_host(Arc::downgrade(&sink));
+        let center = ChunkPos { x: -134, z: 36 };
+        let order: Vec<ChunkPos> = around(center, 2).collect();
+        for &c in &order {
+            p.request(c);
+        }
+        let t = std::time::Instant::now();
+        while order.iter().any(|&c| p.is_wanted(c)) && t.elapsed().as_secs() < 120 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        eprintln!("{} chunks in {:?}", order.len(), t.elapsed());
+        let chunks = sink_any.0.lock();
+        let start = chunks[&center].extra.compound("structures").and_then(|s| s.compound("starts")).and_then(|s| s.compound("minecraft:village_plains")).cloned();
+        assert!(start.is_some(), "village start saved in its chunk");
+        let refs = order.iter().filter(|c| chunks[c].extra.compound("structures").and_then(|s| s.compound("References")).is_some_and(|r| r.get("minecraft:village_plains").is_some())).count();
+        let path = crate::world::worldgen::feature::level::block_index("dirt_path");
+        let paths: usize = order
+            .iter()
+            .map(|c| chunks[c].sections.iter().map(|s| (0..4096).filter(|&i| registry().block_index(s.blocks.get(i)) == path).count()).sum::<usize>())
+            .sum();
+        eprintln!("{refs} of {} chunks reference the village; {paths} dirt paths", order.len());
+        assert!(refs >= 9 && paths >= 20);
+        drop(chunks);
         p.stop();
     }
 }

@@ -262,7 +262,11 @@ impl World {
                     Ok(g) => {
                         let threads = if opts.threads > 0 { opts.threads } else { std::thread::available_parallelism().map(|n| n.get().saturating_sub(1)).unwrap_or(1).max(1) };
                         log::info!("Terrain: vanilla \"{preset}\", seed {seed}, {threads} generator thread(s)");
-                        Some(pipeline::Pipeline::new(g, threads))
+                        let structures = gen_settings.as_ref().and_then(|s| s.compound("data").or(Some(s))?.get("generate_structures").cloned()).is_none_or(|t| !matches!(t, Tag::Byte(0)));
+                        if !structures {
+                            log::info!("Structures are off (generate_structures)");
+                        }
+                        Some(pipeline::Pipeline::with_structures(g, threads, structures))
                     }
                     Err(e) => {
                         log::warn!("cannot generate \"{preset}\" terrain ({e}); new chunks will be superflat");
