@@ -1,0 +1,24 @@
+# A crafter makes crafting tables into a chest on each pulse; a comparator reads its grid.
+# When the planks run out it fails, and the last pulse finds no chest (the item flies out).
+origin 832 0 0
+area -2 -60 -1 1 -60 1
+set 0 -60 0 crafter[orientation=east_up]{Items:[{Slot:0b,id:"minecraft:oak_planks",count:2},{Slot:1b,id:"minecraft:oak_planks",count:2},{Slot:3b,id:"minecraft:oak_planks",count:3},{Slot:4b,id:"minecraft:oak_planks",count:3}]}
+set 1 -60 0 chest[facing=north]
+set -1 -60 0 comparator[facing=east]
+set -2 -60 0 redstone_wire
+step 2
+set 0 -60 1 redstone_block
+step 3
+set 0 -60 1 air
+step 6
+set 0 -60 1 redstone_block
+step 12
+set 0 -60 1 air
+step 2
+set 0 -60 1 redstone_block
+step 10
+set 0 -60 1 air
+set 1 -60 0 air
+step 2
+set 0 -60 1 redstone_block
+step 10

@@ -1,0 +1,27 @@
+# Lava flows down a stone channel (two blocks per step, every 30 ticks) towards a water
+# source: flowing lava that touches water turns into cobblestone, the water washes over
+# lava it can replace, and a lava source next to water becomes obsidian.
+origin 1152 0 0
+area -1 -61 -2 8 -60 2
+set -1 -60 0 stone
+set 0 -60 -1 stone
+set 1 -60 -1 stone
+set 2 -60 -1 stone
+set 3 -60 -1 stone
+set 4 -60 -1 stone
+set 5 -60 -1 stone
+set 6 -60 -1 stone
+set 7 -60 -1 stone
+set 0 -60 1 stone
+set 1 -60 1 stone
+set 2 -60 1 stone
+set 3 -60 1 stone
+set 4 -60 1 stone
+set 5 -60 1 stone
+set 6 -60 1 stone
+set 7 -60 1 stone
+set 8 -60 0 stone
+set 0 -60 0 lava
+step 75
+set 7 -60 0 water
+step 60

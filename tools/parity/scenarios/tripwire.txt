@@ -1,0 +1,28 @@
+# Tripwire: two hooks facing each other attach when the last string goes in; cutting the
+# string trips them for 10 ticks (lighting a lamp behind the wall), then they detach;
+# string put back reattaches them; disarmed string breaks quietly; removing a hook
+# detaches the other.
+origin 1024 0 0
+area -3 -60 -1 6 -59 1
+set -1 -60 0 stone
+set -2 -60 0 redstone_lamp
+set 5 -60 0 stone
+set 0 -60 0 tripwire_hook[facing=east]
+set 4 -60 0 tripwire_hook[facing=west]
+step 1
+set 1 -60 0 tripwire
+set 2 -60 0 tripwire
+set 3 -60 0 tripwire
+step 12
+set 2 -60 0 air
+step 14
+set 2 -60 0 tripwire
+step 12
+set 2 -60 0 tripwire[disarmed=true]
+step 2
+set 2 -60 0 air
+step 12
+set 2 -60 0 tripwire
+step 12
+set 0 -60 0 air
+step 12
