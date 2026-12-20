@@ -771,6 +771,7 @@ impl Sim {
             Some(id) => self.enter_player(id),
             None => self.enter(Dim::Overworld),
         }
+        self.note_activity(&msg);
         match msg {
             ToGame::Join { uuid, name, edition, properties, bedrock, ip, saved, tx, reply } => self.join(uuid, name, edition, properties, bedrock, ip, saved, tx, reply),
             ToGame::Command { id, line } => self.player_command(id, &line),
@@ -1156,6 +1157,7 @@ impl Sim {
         if let Some(ip) = ip {
             self.cmd.ips.insert(id, ip);
         }
+        self.cmd.last_action.insert(id, std::time::Instant::now());
         self.online.store(self.players.total(), Ordering::Relaxed);
         self.scoreboard_sync(id);
         self.bossbar_sync(id);
@@ -1266,8 +1268,11 @@ impl Sim {
                 if dmg > 0.0 && self.s.fall_damage {
                     self.hurt(id, dmg as f32, DamageKind::Fall, None, fell);
                 }
-                // `TurtleEggBlock.fallOn`.
-                self.turtle_egg_trample([pos.x.floor() as i32, (pos.y - 0.2).floor() as i32, pos.z.floor() as i32], 3);
+                // `TurtleEggBlock.fallOn` (not under spawn protection).
+                let under = [pos.x.floor() as i32, (pos.y - 0.2).floor() as i32, pos.z.floor() as i32];
+                if !self.under_spawn_protection(id, under) {
+                    self.turtle_egg_trample(under, 3);
+                }
             }
         } else if dy < 0.0 {
             p.fall_distance -= dy;
@@ -1292,6 +1297,8 @@ impl Sim {
         // Vanilla `ServerFunctionManager.tick`: `#minecraft:load` after a reload, `#minecraft:tick`.
         self.tick_functions();
         self.tick_advancements();
+        // `player-idle-timeout` (vanilla checks it in each connection's tick).
+        self.kick_idle();
         if runs {
             // The world border and scheduled functions (the overworld's level tick).
             self.tick_commands();
@@ -1784,6 +1791,17 @@ impl Sim {
             return;
         }
         let state = world.get_block(x, y, z);
+        // Spawn protection and the world border (vanilla `handleBlockBreakAction`); a refused
+        // finish (Bedrock predicts the break) gets the block back.
+        if action != Dig::Abort && !self.may_interact(id, [x, y, z]) {
+            if action == Dig::Start && self.under_spawn_protection(id, [x, y, z]) {
+                self.spawn_protection_message(id, [x, y, z]);
+            } else {
+                self.resend_block(id, [x, y, z]);
+            }
+            return;
+        }
+        let Some(p) = self.players.get_mut(&id) else { return };
         match action {
             Dig::Start => {
                 if registry().info(state).has(flag::AIR) {
@@ -2063,6 +2081,18 @@ impl Sim {
         let world = self.world.clone();
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.dead || !in_reach(p, x, y, z) || face > 5 {
+            return;
+        }
+        // Spawn protection and the world border (vanilla `handleUseItemOn`: outside the
+        // border it shows the build height message); the client gets both blocks back.
+        if !self.may_interact(id, [x, y, z]) {
+            if self.under_spawn_protection(id, [x, y, z]) {
+                self.spawn_protection_message(id, [x, y, z]);
+            } else {
+                self.build_limit_message(id, true);
+            }
+            self.resend_block(id, [x, y, z]);
+            self.resend_block(id, commands::face_step([x, y, z], face));
             return;
         }
         if !self.plugin_interact(id, hand, Some([x, y, z])) {

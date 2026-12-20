@@ -260,9 +260,11 @@ impl Sim {
         if on_ground && mblocks::special(under) == Special::Magma && !sneaking && !frost_walker {
             hurts.push((DamageKind::HotFloor, 1.0));
         }
-        // `TurtleEggBlock.stepOn` (vanilla steps happen as the player moves).
-        if on_ground && !sneaking && (moved[0] != 0.0 || moved[2] != 0.0) {
-            self.turtle_egg_trample([pos[0].floor() as i32, (pos[1] - 0.2).floor() as i32, pos[2].floor() as i32], 100);
+        // `TurtleEggBlock.stepOn` (vanilla steps happen as the player moves; not under spawn
+        // protection).
+        let step = [pos[0].floor() as i32, (pos[1] - 0.2).floor() as i32, pos[2].floor() as i32];
+        if on_ground && !sneaking && (moved[0] != 0.0 || moved[2] != 0.0) && !self.under_spawn_protection(id, step) {
+            self.turtle_egg_trample(step, 100);
         }
         let mut inside = Inside::default();
         // The first portal block the player is in (sim/portal.rs).

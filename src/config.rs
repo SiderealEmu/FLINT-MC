@@ -47,6 +47,11 @@ pub struct Config {
     /// With nobody online the game keeps running this many seconds, then pauses (vanilla's
     /// pause-when-empty-seconds); 0 never pauses, so force-loaded chunks keep working.
     pub pause_when_empty_seconds: u32,
+    /// Players who are not operators can't change blocks this many blocks around the world
+    /// spawn (vanilla spawn-protection); off while ops.json is empty, 0 turns it off.
+    pub spawn_protection: i32,
+    /// Kick players who do nothing for this many minutes (vanilla player-idle-timeout); 0 never.
+    pub player_idle_timeout: i32,
     pub rcon: RconConfig,
     pub plugins: PluginsConfig,
 }
@@ -131,6 +136,8 @@ impl Default for Config {
             broadcast_rcon_to_ops: true,
             force_gamemode: false,
             pause_when_empty_seconds: 60,
+            spawn_protection: 16,
+            player_idle_timeout: 0,
             rcon: RconConfig::default(),
             plugins: PluginsConfig::default(),
         }
@@ -194,6 +201,11 @@ force_gamemode = false
 # With nobody online the game keeps running this many seconds, then pauses until someone
 # joins. 0 never pauses (force-loaded farms keep working), like vanilla.
 pause_when_empty_seconds = 60
+# Players who are not operators can't break or use blocks this many blocks around the
+# world spawn. Off while ops.json is empty; 0 turns it off.
+spawn_protection = 16
+# Kick players who do nothing for this many minutes (/setidletimeout changes it); 0 never.
+player_idle_timeout = 0
 
 [java]
 enabled = true

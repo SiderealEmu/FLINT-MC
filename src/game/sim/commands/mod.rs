@@ -26,6 +26,8 @@ mod lootcmd;
 mod mobcmd;
 mod packs;
 mod place;
+mod props;
+pub(super) use props::face_step;
 pub(super) mod predicate;
 pub(super) mod profiling;
 mod recipecmd;
@@ -179,6 +181,8 @@ pub(super) struct CmdState {
     pub pending_chat: Vec<Text>,
     /// Ticks in a row with nobody online (vanilla `MinecraftServer.emptyTicks`).
     pub empty_ticks: u32,
+    /// When each online player last did something (`player-idle-timeout`).
+    pub last_action: HashMap<i32, std::time::Instant>,
 }
 
 impl CmdState {
@@ -215,6 +219,7 @@ impl CmdState {
             gametest: gametest::GameTests::load(dir),
             pending_chat: Vec::new(),
             empty_ticks: 0,
+            last_action: HashMap::new(),
         }
     }
 
