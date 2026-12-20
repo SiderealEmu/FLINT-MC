@@ -728,12 +728,15 @@ pub fn use_duration(_item: &ItemStack) -> i32 {
     72000
 }
 
-/// The mount a new mob takes when it joins the world (see `Mob::jockey`).
+/// The mount a new mob takes when it joins the world, or the rider it brings (see
+/// `Mob::jockey`).
 pub enum Jockey {
     /// A mob already in the world.
     Ride(i32),
     /// A new mob, added just before its rider.
     RideNew(Box<Mob>),
+    /// A new rider, added just after the mob (a spider's skeleton).
+    Carry(Box<Mob>),
 }
 
 /// Why a mob appeared (vanilla `EntitySpawnReason`).
@@ -1096,6 +1099,10 @@ impl Mob {
         } else {
             self.stop_using_item();
         }
+    }
+    /// `Entity.getLightLevelDependentMagicValue`: the brightness at the mob's eyes.
+    pub fn light_value(&self, cx: &Cx) -> f32 {
+        cx.brightness([self.pos[0].floor() as i32, self.eye()[1].floor() as i32, self.pos[2].floor() as i32])
     }
     /// `Mob.lookAt(entity, yMax, xMax)`: turn the body (yaw and pitch) towards an entity at
     /// most so far a tick.

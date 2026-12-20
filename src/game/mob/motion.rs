@@ -507,6 +507,9 @@ pub fn move_relative(m: &mut Mob, speed: f32, input: [f64; 3]) {
 /// `LivingEntity.onClimbable` (no `lastClimbablePos` bookkeeping: it only feeds death
 /// messages).
 pub fn on_climbable(m: &Mob, v: &dyn BlockView) -> bool {
+    if let Some(c) = m.b.climbing(m) {
+        return c;
+    }
     let p = m.block_pos();
     let s = state_at(v, p);
     match blocks::special(s) {
@@ -1253,6 +1256,8 @@ fn fall_distance_multiplier(m: &Mob) -> f64 {
 /// Vanilla `Block.entityInside` for the blocks that do something.
 fn entity_inside(m: &mut Mob, cx: &mut Cx, inside: &mut Inside, p: [i32; 3], s: u16, sp: Special, precise: bool) {
     match sp {
+        // Spider.makeStuckInBlock: spiders walk through cobwebs.
+        Special::Cobweb if m.t.is_a(super::types_gen::base::SPIDER) => {}
         Special::Cobweb => {
             let mult = if m.has_effect(effect::WEAVING) { [0.5, 0.25, 0.5] } else { [0.25, 0.05_f32 as f64, 0.25] };
             stuck_in(m, mult);

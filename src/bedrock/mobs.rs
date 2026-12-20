@@ -51,6 +51,7 @@ mod bf {
     pub const SHOW_NAME: u32 = 14;
     pub const NO_AI: u32 = 16;
     pub const SILENT: u32 = 17;
+    pub const WALL_CLIMBING: u32 = 18;
     pub const CLIMB: u32 = 19;
     pub const RESTING: u32 = 23;
     pub const SITTING: u32 = 24;
@@ -282,6 +283,10 @@ fn metadata(d: &Synced, id: i32) -> Meta {
     }
     if d.ty == ty::BOGGED {
         set(bf::SHEARED, d.get(m::BOGGED_SHEARED).as_bool());
+    }
+    if t.is_a(base::SPIDER) {
+        // Geyser: the climbing bit of the spider flags.
+        set(bf::WALL_CLIMBING, d.get(m::SPIDER_FLAGS).as_byte() & 1 != 0);
     }
     let mut variant = None;
     if d.ty == ty::PARROT {

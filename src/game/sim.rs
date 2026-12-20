@@ -78,6 +78,8 @@ mod riding;
 mod riding_tests;
 #[cfg(test)]
 mod skeleton_tests;
+#[cfg(test)]
+mod spider_tests;
 mod redstone;
 #[cfg(test)]
 mod redstone_tests;

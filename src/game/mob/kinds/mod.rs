@@ -18,6 +18,7 @@ pub mod cat;
 pub mod ocelot;
 pub mod parrot;
 pub mod skeleton;
+pub mod spider;
 pub mod steps;
 pub mod tame;
 pub mod wolf;
@@ -119,8 +120,9 @@ pub trait Behavior: Sync + Send {
     fn seat(&self, m: &Mob, index: usize) -> [f64; 3] {
         super::ride::default_seat(m, index)
     }
-    /// `getVehicleAttachmentPoint`: the point of the mob that sits on a seat.
-    fn vehicle_point(&self, m: &Mob) -> [f64; 3] {
+    /// `getVehicleAttachmentPoint`: the point of the mob that sits on a seat of a vehicle
+    /// this wide.
+    fn vehicle_point(&self, m: &Mob, vehicle_width: f64) -> [f64; 3] {
         super::ride::default_vehicle_point(m)
     }
     /// `canAddPassenger` (one passenger by default).
@@ -140,6 +142,11 @@ pub trait Behavior: Sync + Send {
     // ----- movement -----
     fn nav_kind(&self, m: &Mob) -> NavKind {
         NavKind::Ground
+    }
+    /// An `onClimbable` override: spiders climb while they bump into walls, and nothing
+    /// else (ladders and vines included).
+    fn climbing(&self, m: &Mob) -> Option<bool> {
+        None
     }
     fn stands_on_lava(&self, m: &Mob) -> bool {
         false
@@ -530,6 +537,8 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::BOGGED => return &skeleton::BOGGED,
         id::PARCHED => return &skeleton::PARCHED,
         id::WITHER_SKELETON => return &skeleton::WITHER_SKELETON,
+        id::SPIDER => return &spider::SPIDER,
+        id::CAVE_SPIDER => return &spider::CAVE_SPIDER,
         id::AREA_EFFECT_CLOUD => return &super::cloud::CLOUD,
         id::ENDER_DRAGON => return &super::dragon::DRAGON,
         id::END_CRYSTAL => return &super::crystal::CRYSTAL,

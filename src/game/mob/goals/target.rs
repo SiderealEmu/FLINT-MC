@@ -123,6 +123,8 @@ pub struct NearestAttackableTarget {
     target: Option<i32>,
     /// `NonTameRandomTargetGoal`: only while untamed, and kept on the selector alone.
     pub non_tame: bool,
+    /// `SpiderTargetGoal`: only looks for targets in the dark.
+    pub dark_only: bool,
 }
 
 impl NearestAttackableTarget {
@@ -133,7 +135,7 @@ impl NearestAttackableTarget {
         NearestAttackableTarget::new(false, kind, must_see)
     }
     fn new(players: bool, kind: Selector, must_see: bool) -> NearestAttackableTarget {
-        NearestAttackableTarget { base: TargetBase::new(must_see, false), players, kind, selector: None, interval: reduced(10), target: None, non_tame: false }
+        NearestAttackableTarget { base: TargetBase::new(must_see, false), players, kind, selector: None, interval: reduced(10), target: None, non_tame: false, dark_only: false }
     }
     pub fn interval(mut self, ticks: i32) -> Self {
         self.interval = reduced(ticks);
@@ -150,6 +152,11 @@ impl NearestAttackableTarget {
     /// `NonTameRandomTargetGoal`.
     pub fn non_tame(mut self) -> Self {
         self.non_tame = true;
+        self
+    }
+    /// `SpiderTargetGoal`: no new targets where the light at the mob's eyes is 0.5 or more.
+    pub fn dark_only(mut self) -> Self {
+        self.dark_only = true;
         self
     }
 
@@ -192,6 +199,9 @@ impl Goal for NearestAttackableTarget {
     }
     fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
         if self.non_tame && m.tame() {
+            return false;
+        }
+        if self.dark_only && m.light_value(cx) >= 0.5 {
             return false;
         }
         if self.interval > 0 && m.rng.int(self.interval) != 0 {
