@@ -102,7 +102,7 @@ class Bot(javabot.Client):
     def removed(self):
         return [i for e in self.events if e[0] == 'remove' for i in e[1]]
 
-    def sounds(self):
+    def sound_names(self):
         return [e[1] for e in self.events if e[0] == 'sound']
 
 def main():
@@ -131,7 +131,7 @@ def main():
     expect(a.updates_at((X, y, Z))[-1:] == [0], f'flint and steel turns the TNT block into air ({a.updates_at((X, y, Z))})')
     t = [e for e in a.tnt if abs(e[1] - (X + 0.5)) < 0.01 and abs(e[2] - y) < 0.01]
     expect(t and a.fuses.get(t[0][0]) == 80, f'a primed tnt entity spawns with an 80 tick fuse ({a.tnt}, fuses {a.fuses})')
-    expect('minecraft:entity.tnt.primed' in a.sounds(), f'with the primed sound ({a.sounds()})')
+    expect('minecraft:entity.tnt.primed' in a.sound_names(), f'with the primed sound ({a.sound_names()})')
     hp0 = a.health
     a.pump(4.3)
     ex = [e for e in a.explosions if e]
