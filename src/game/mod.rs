@@ -213,6 +213,8 @@ pub enum Event {
     SelectSlot(u8),
     /// Health (its maximum too), hunger, and absorption hearts.
     Health { health: f32, max: f32, food: u8, saturation: f32, absorption: f32 },
+    /// The player's own breath (0..=300 ticks; below 0 while drowning).
+    Air { air: i32 },
     /// One of the player's own effects started (`new`) or changed; `flags` as Java's
     /// `update_mob_effect` has them (ambient 1, particles 2, icon 4).
     EffectSet { effect: u8, amplifier: u8, duration: i32, flags: u8, new: bool },

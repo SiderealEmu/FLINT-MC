@@ -264,7 +264,11 @@ impl World {
                     Ok(g) => {
                         let threads = if opts.threads > 0 { opts.threads } else { std::thread::available_parallelism().map(|n| n.get().saturating_sub(1)).unwrap_or(1).max(1) };
                         log::info!("Terrain: vanilla \"{preset}\", seed {seed}, {threads} generator thread(s)");
-                        Some(pipeline::Pipeline::new(g, threads))
+                        let structures = gen_settings.as_ref().and_then(|s| s.compound("data").or(Some(s))?.get("generate_structures").cloned()).is_none_or(|t| !matches!(t, Tag::Byte(0)));
+                        if !structures {
+                            log::info!("Structures are off (generate_structures)");
+                        }
+                        Some(pipeline::Pipeline::with_structures(g, threads, structures))
                     }
                     Err(e) => {
                         log::warn!("cannot generate \"{preset}\" terrain ({e}); new chunks will be superflat");
@@ -686,6 +690,41 @@ impl World {
 
     pub fn set_game_time(&self, t: u64) {
         self.game_time.store(t, Ordering::Relaxed);
+    }
+
+    /// Change a loaded chunk's biomes block by block (`/fillbiome`): `f(x, y, z, biome)`
+    /// gives each block's new biome. How many blocks changed, or None if not loaded.
+    pub fn fill_biomes(&self, pos: ChunkPos, mut f: impl FnMut(i32, i32, i32, u8) -> u8) -> Option<usize> {
+        let l = self.loaded(pos)?;
+        let mut n = 0;
+        {
+            let mut g = l.chunk.write();
+            let c = Arc::make_mut(&mut *g);
+            for (s, sec) in c.sections.iter_mut().enumerate() {
+                for i in 0..4096usize {
+                    let cur = sec.biomes.get(i) as u8;
+                    let new = f(pos.x * 16 + (i & 15) as i32, MIN_Y + s as i32 * 16 + (i >> 8) as i32, pos.z * 16 + ((i >> 4) & 15) as i32, cur);
+                    if new != cur {
+                        sec.biomes.set(i, new as u16, chunk::BIOME_MIN_BITS);
+                        n += 1;
+                    }
+                }
+            }
+        }
+        if n > 0 {
+            l.dirty.store(true, Ordering::Relaxed);
+            l.generated.store(false, Ordering::Release);
+            *l.java.write() = None;
+            *l.bedrock.write() = None;
+        }
+        Some(n)
+    }
+
+    /// A loaded chunk's biomes as Java's chunks_biomes packet carries them.
+    pub fn java_biomes(&self, pos: ChunkPos) -> Option<Vec<u8>> {
+        let l = self.loaded(pos)?;
+        let c = l.chunk.read();
+        Some(encode::java_biomes(&c))
     }
 
     /// The terrain generator (None in superflat worlds).

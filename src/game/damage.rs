@@ -176,6 +176,11 @@ impl DamageKind {
         }
     }
 
+    /// The `burn_from_stepping` tag: frost walker boots make players immune.
+    pub fn burns_from_stepping(self) -> bool {
+        matches!(self, DamageKind::Campfire | DamageKind::HotFloor | DamageKind::SulfurCubeHot)
+    }
+
     pub fn bypasses_armor(self) -> bool {
         use DamageKind::*;
         matches!(

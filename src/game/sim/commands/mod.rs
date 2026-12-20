@@ -11,6 +11,7 @@ mod clock;
 mod data;
 mod entity;
 mod execute;
+mod fillbiome;
 mod forceload;
 mod functions;
 mod itemcmd;
@@ -488,6 +489,7 @@ impl Sim {
             "spectate" => self.cmd_spectate(&a, src),
             "place" => self.cmd_place(&a, src),
             "locate" => self.cmd_locate(&a, src),
+            "fillbiome" => self.cmd_fillbiome(&a, src),
             "experience" | "xp" => self.cmd_experience(&a, src),
             "effect" => self.cmd_effect(&a, src),
             "tag" => self.cmd_tag(&a, src),

@@ -1,0 +1,265 @@
+//! Tests for what the world does to players (environment.rs).
+
+use super::redstone_tests::{TestSim, sim, st};
+use crate::data::generated as ids;
+use super::*;
+use crate::game::player::Player;
+
+/// A survival player standing at `at` (feet), with the receiver for its events.
+fn join(s: &mut Sim, at: [f64; 3]) -> (i32, tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>) {
+    let id = 1000 + s.players.len() as i32;
+    let snap = PlayerSnapshot {
+        id,
+        uuid: uuid::Uuid::from_u128(id as u128),
+        name: format!("p{id}").into(),
+        edition: Edition::Java,
+        pos: Pos { x: at[0], y: at[1], z: at[2], yaw: 0.0, pitch: 0.0, on_ground: true },
+        properties: Arc::new([]),
+        bedrock: None,
+        equipment: Arc::new(Default::default()),
+        look: Default::default(),
+    };
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut p = Player::new(snap, tx, 0);
+    p.refresh_attrs();
+    p.spawn_protection = 0;
+    s.players.insert(id, p);
+    // Full hunger would heal the damage back.
+    s.s.natural_regeneration = false;
+    (id, rx)
+}
+
+fn tick(s: &mut Sim, id: i32, n: u32) {
+    for _ in 0..n {
+        s.tick_player(id);
+        s.player_environment(id);
+        s.flush();
+    }
+}
+
+fn health(s: &Sim, id: i32) -> f32 {
+    s.players[&id].health
+}
+
+fn floor(t: &mut TestSim, y: i32) {
+    for x in -3..=3 {
+        for z in -3..=3 {
+            t.set_block_flags([x, y, z], st("stone", &[]), 2);
+        }
+    }
+}
+
+#[test]
+fn lava_burns_and_sets_players_alight() {
+    let mut t = sim("env-lava");
+    floor(&mut t, 0);
+    t.set_block_flags([0, 1, 0], st("lava", &[("level", "0")]), 2);
+    let (id, _rx) = join(&mut t, [0.5, 1.0, 0.5]);
+    tick(&mut t, id, 1);
+    assert_eq!(health(&t, id), 16.0, "lava does 4 damage");
+    assert!(t.players[&id].env.fire >= 299, "lava sets the player alight for 15 s");
+    assert!(t.players[&id].snap.look.on_fire, "others see the player burn");
+    // Out of the lava, the player keeps burning: a point of damage a second.
+    t.set_block_flags([0, 1, 0], ids::AIR, 2);
+    let before = health(&t, id);
+    // (The second right after the lava hit falls in the hurt cooldown.)
+    tick(&mut t, id, 60);
+    let lost = before - health(&t, id);
+    assert_eq!(lost, 2.0, "burning hurts once a second");
+}
+
+#[test]
+fn water_puts_burning_players_out() {
+    let mut t = sim("env-water");
+    floor(&mut t, 0);
+    let (id, _rx) = join(&mut t, [0.5, 1.0, 0.5]);
+    t.players.get_mut(&id).unwrap().env.fire = 100;
+    t.set_block_flags([0, 1, 0], st("water", &[("level", "0")]), 2);
+    tick(&mut t, id, 1);
+    assert_eq!(t.players[&id].env.fire, -20, "water puts the fire out");
+}
+
+#[test]
+fn fire_blocks_ignite_after_a_second() {
+    let mut t = sim("env-fire");
+    floor(&mut t, 0);
+    t.set_block_flags([0, 1, 0], st("fire", &[]), 2);
+    let (id, _rx) = join(&mut t, [0.5, 1.0, 0.5]);
+    tick(&mut t, id, 1);
+    assert_eq!(health(&t, id), 19.0, "fire does 1 damage");
+    assert!(t.players[&id].env.fire < 0, "not burning yet");
+    tick(&mut t, id, 20);
+    assert!(t.players[&id].env.fire > 100, "standing in fire sets the player alight");
+}
+
+#[test]
+fn creative_players_do_not_burn() {
+    let mut t = sim("env-creative");
+    floor(&mut t, 0);
+    t.set_block_flags([0, 1, 0], st("lava", &[("level", "0")]), 2);
+    let (id, _rx) = join(&mut t, [0.5, 1.0, 0.5]);
+    t.players.get_mut(&id).unwrap().gamemode = 1;
+    tick(&mut t, id, 5);
+    assert_eq!(health(&t, id), 20.0);
+    assert!(t.players[&id].env.fire <= 1, "invulnerable players burn for a tick at most");
+}
+
+#[test]
+fn players_drown_after_their_breath_runs_out() {
+    let mut t = sim("env-drown");
+    floor(&mut t, 0);
+    for y in 1..=3 {
+        t.set_block_flags([0, y, 0], st("water", &[("level", "0")]), 2);
+    }
+    let (id, mut rx) = join(&mut t, [0.5, 1.0, 0.5]);
+    tick(&mut t, id, 300);
+    assert_eq!(t.players[&id].env.air, 0);
+    assert_eq!(health(&t, id), 20.0, "no damage while there is breath left");
+    tick(&mut t, id, 20);
+    assert_eq!(health(&t, id), 18.0, "drowning does 2 damage");
+    let mut airs = Vec::new();
+    while let Ok(e) = rx.try_recv() {
+        if let Event::Air { air } = *e {
+            airs.push(air);
+        }
+    }
+    assert!(airs.contains(&150) && airs.contains(&-19), "the client hears its breath");
+    // Back in the air, breath comes back 4 a tick.
+    for y in 1..=3 {
+        t.set_block_flags([0, y, 0], ids::AIR, 2);
+    }
+    tick(&mut t, id, 10);
+    assert_eq!(t.players[&id].env.air, 40);
+}
+
+#[test]
+fn water_breathing_keeps_the_breath() {
+    let mut t = sim("env-breath");
+    floor(&mut t, 0);
+    for y in 1..=3 {
+        t.set_block_flags([0, y, 0], st("water", &[("level", "0")]), 2);
+    }
+    let (id, _rx) = join(&mut t, [0.5, 1.0, 0.5]);
+    t.add_effect(id, effect::Effect::new(effect::WATER_BREATHING, 1000, 0));
+    tick(&mut t, id, 100);
+    assert_eq!(t.players[&id].env.air, 300);
+}
+
+#[test]
+fn heads_inside_blocks_suffocate() {
+    let mut t = sim("env-wall");
+    floor(&mut t, 0);
+    t.set_block_flags([0, 2, 0], st("stone", &[]), 2);
+    let (id, _rx) = join(&mut t, [0.5, 1.0, 0.5]);
+    tick(&mut t, id, 1);
+    assert_eq!(health(&t, id), 19.0);
+    // Glass is not a suffocating block.
+    t.set_block_flags([0, 2, 0], st("glass", &[]), 2);
+    t.players.get_mut(&id).unwrap().invulnerable = 0;
+    tick(&mut t, id, 1);
+    assert_eq!(health(&t, id), 19.0);
+}
+
+#[test]
+fn cactus_berries_and_magma_hurt() {
+    let mut t = sim("env-hurt");
+    floor(&mut t, 0);
+    t.set_block_flags([0, 1, 0], st("cactus", &[]), 2);
+    let (id, _rx) = join(&mut t, [0.5, 1.0, 0.5]);
+    tick(&mut t, id, 1);
+    assert_eq!(health(&t, id), 19.0, "cactus pricks");
+
+    // A berry bush only hurts players moving through it.
+    t.set_block_flags([0, 1, 0], st("sweet_berry_bush", &[("age", "2")]), 2);
+    let p = t.players.get_mut(&id).unwrap();
+    p.health = 20.0;
+    p.invulnerable = 0;
+    tick(&mut t, id, 5);
+    assert_eq!(health(&t, id), 20.0, "standing still in a bush is safe");
+    t.players.get_mut(&id).unwrap().snap.pos.x = 0.6;
+    tick(&mut t, id, 1);
+    assert_eq!(health(&t, id), 19.0, "walking through a bush pokes");
+
+    // Magma burns unless the player sneaks.
+    t.set_block_flags([0, 1, 0], ids::AIR, 2);
+    t.set_block_flags([0, 0, 0], st("magma_block", &[]), 2);
+    let p = t.players.get_mut(&id).unwrap();
+    p.health = 20.0;
+    p.invulnerable = 0;
+    p.env.sneaking = true;
+    tick(&mut t, id, 15);
+    assert_eq!(health(&t, id), 20.0, "careful steps don't burn");
+    t.players.get_mut(&id).unwrap().env.sneaking = false;
+    tick(&mut t, id, 1);
+    assert_eq!(health(&t, id), 19.0, "magma burns");
+}
+
+#[test]
+fn powder_snow_freezes_and_slows() {
+    let mut t = sim("env-freeze");
+    floor(&mut t, 0);
+    t.set_block_flags([0, 1, 0], st("powder_snow", &[]), 2);
+    t.set_block_flags([0, 2, 0], st("powder_snow", &[]), 2);
+    let (id, _rx) = join(&mut t, [0.5, 1.0, 0.5]);
+    let speed = t.players[&id].attr(crate::game::attribute::MOVEMENT_SPEED);
+    tick(&mut t, id, 70);
+    let p = &t.players[&id];
+    assert_eq!(p.env.frozen, 70);
+    assert!(p.attr(crate::game::attribute::MOVEMENT_SPEED) < speed, "freezing slows the player");
+    assert_eq!(p.snap.look.frozen, 70, "others see the player shiver");
+    // Fully frozen after 140 ticks, then 1 damage every 2 seconds.
+    tick(&mut t, id, 120);
+    assert_eq!(t.players[&id].env.frozen, 140);
+    assert_eq!(health(&t, id), 19.0, "frozen players take damage every 2 seconds");
+    // Leather boots keep the cold out; out of the snow the player thaws 2 a tick.
+    t.set_block_flags([0, 1, 0], ids::AIR, 2);
+    t.set_block_flags([0, 2, 0], ids::AIR, 2);
+    tick(&mut t, id, 10);
+    assert_eq!(t.players[&id].env.frozen, 120);
+}
+
+#[test]
+fn burning_players_melt_powder_snow() {
+    let mut t = sim("env-melt");
+    floor(&mut t, 0);
+    t.set_block_flags([0, 1, 0], st("powder_snow", &[]), 2);
+    let (id, _rx) = join(&mut t, [0.5, 1.0, 0.5]);
+    t.players.get_mut(&id).unwrap().env.fire = 100;
+    tick(&mut t, id, 1);
+    assert_eq!(t.bs([0, 1, 0]), ids::AIR, "the snow melts");
+    assert_eq!(t.players[&id].env.fire, -20, "and puts the fire out");
+}
+
+#[test]
+fn fire_damage_game_rule_and_fire_resistance() {
+    let mut t = sim("env-rules");
+    floor(&mut t, 0);
+    t.set_block_flags([0, 1, 0], st("lava", &[("level", "0")]), 2);
+    let (id, _rx) = join(&mut t, [0.5, 1.0, 0.5]);
+    t.rules.set("fire_damage", 0);
+    tick(&mut t, id, 1);
+    assert_eq!(health(&t, id), 20.0, "fire_damage false");
+    t.rules.set("fire_damage", 1);
+    t.add_effect(id, effect::Effect::new(effect::FIRE_RESISTANCE, 1000, 0));
+    tick(&mut t, id, 5);
+    assert_eq!(health(&t, id), 20.0, "fire resistance");
+}
+
+#[test]
+fn burning_to_death_says_so() {
+    let mut t = sim("env-death");
+    floor(&mut t, 0);
+    let (id, mut rx) = join(&mut t, [0.5, 1.0, 0.5]);
+    let p = t.players.get_mut(&id).unwrap();
+    p.health = 1.0;
+    p.env.fire = 40;
+    tick(&mut t, id, 1);
+    assert!(t.players[&id].dead);
+    let mut msg = None;
+    while let Ok(e) = rx.try_recv() {
+        if let Event::YouDied { message } = &*e {
+            msg = Some(message.to_string());
+        }
+    }
+    assert_eq!(msg.as_deref(), Some("p1000 burned to death"));
+}

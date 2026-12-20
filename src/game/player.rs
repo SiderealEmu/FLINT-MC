@@ -88,8 +88,34 @@ pub struct Player {
     pub attrs_changed: bool,
     /// Ticks since the player joined or respawned (endless effects tick by it).
     pub age: u32,
+    /// Burning, breath and freezing (sim/environment.rs).
+    pub env: Env,
     /// Everything else from the save file, written back unchanged.
     pub extra: Compound,
+}
+
+/// What the world is doing to a player: vanilla `remainingFireTicks` (below 0: ticks of
+/// standing in fire before catching it), `airSupply`, `ticksFrozen` and the state the
+/// environment tick keeps between ticks.
+#[derive(Clone, Debug)]
+pub struct Env {
+    pub fire: i32,
+    pub air: i32,
+    pub frozen: i32,
+    pub in_powder_snow: bool,
+    /// Holding the sneak key (careful steps don't burn on magma blocks).
+    pub sneaking: bool,
+    pub extinguish_cooldown: i32,
+    /// Where the player was at the last environment tick (berry bushes hurt the moving).
+    pub last_pos: Option<[f64; 3]>,
+    /// The air supply the client was last told.
+    pub air_sent: i32,
+}
+
+impl Default for Env {
+    fn default() -> Env {
+        Env { fire: -20, air: 300, frozen: 0, in_powder_snow: false, sneaking: false, extinguish_cooldown: 0, last_pos: None, air_sent: 300 }
+    }
 }
 
 impl Player {
@@ -204,6 +230,7 @@ impl Player {
             xp_delay: 0,
             health_dirty: true,
             xp_dirty: true,
+            env: Env::default(),
             extra: Compound::new(),
         }
     }
@@ -217,6 +244,14 @@ impl Player {
     #[inline]
     pub fn survival_like(&self) -> bool {
         self.gamemode == 0 || self.gamemode == 2
+    }
+
+    /// What others see of the player: its effects, and whether it burns or shivers.
+    pub fn look(&self) -> super::effect::Look {
+        let mut l = super::effect::look(&self.effects);
+        l.on_fire = self.env.fire > 0;
+        l.frozen = self.env.frozen;
+        l
     }
 
     pub fn eye(&self) -> [f64; 3] {
@@ -304,6 +339,9 @@ impl Player {
         self.exhaustion = c.float("foodExhaustionLevel").unwrap_or(0.0).clamp(0.0, 40.0) as f32;
         self.food_timer = c.int("foodTickTimer").unwrap_or(0).max(0) as u32;
         self.fall_distance = c.float("fall_distance").unwrap_or(0.0).max(0.0);
+        self.env.fire = c.int("Fire").unwrap_or(-20) as i32;
+        self.env.air = c.int("Air").unwrap_or(300).clamp(-20, 300) as i32;
+        self.env.frozen = c.int("TicksFrozen").unwrap_or(0).clamp(0, 140) as i32;
         self.xp_level = c.int("XpLevel").unwrap_or(0).max(0) as i32;
         self.xp_progress = c.float("XpP").unwrap_or(0.0).clamp(0.0, 1.0) as f32;
         self.xp_total = c.int("XpTotal").unwrap_or(0).max(0) as i32;
@@ -347,6 +385,13 @@ impl Player {
         c.insert("foodExhaustionLevel", Tag::Float(self.exhaustion));
         c.insert("foodTickTimer", Tag::Int(self.food_timer as i32));
         c.insert("fall_distance", Tag::Double(self.fall_distance));
+        c.insert("Fire", Tag::Short(self.env.fire.clamp(-32768, 32767) as i16));
+        c.insert("Air", Tag::Short(self.env.air as i16));
+        if self.env.frozen > 0 {
+            c.insert("TicksFrozen", Tag::Int(self.env.frozen));
+        } else {
+            c.remove("TicksFrozen");
+        }
         c.insert("XpLevel", Tag::Int(self.xp_level));
         c.insert("XpP", Tag::Float(self.xp_progress));
         c.insert("XpTotal", Tag::Int(self.xp_total));

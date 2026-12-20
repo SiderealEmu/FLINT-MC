@@ -349,6 +349,10 @@ pub struct Look {
     pub particles: Vec<(u16, u32)>,
     /// Bedrock's visible effects, packed 7 bits each (id << 1 | ambient).
     pub bedrock: i64,
+    /// Burning (shared flag 0) and ticks frozen (the shivering in powder snow), from the
+    /// player's environment rather than its effects.
+    pub on_fire: bool,
+    pub frozen: i32,
 }
 
 const PARTICLE_ENTITY_EFFECT: u16 = 28;

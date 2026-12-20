@@ -76,6 +76,8 @@ def on_packet(self, pid, data):
                 if e == self.id and idx == 17: self.events.append(('absorption', v))
             elif ser in (0, 8):
                 look[idx] = data[j]; j += 1
+            elif ser == 1:
+                look[idx], j = rvi(data, j)
             elif ser == 17:
                 n, j = rvi(data, j); parts = []
                 for _ in range(n):

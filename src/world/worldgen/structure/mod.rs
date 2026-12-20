@@ -2,6 +2,7 @@
 //! structure, the pieces it is made of, and their saved form.
 
 pub mod bb;
+pub mod beard;
 pub mod end_city;
 pub mod igloo;
 pub mod jigsaw;
@@ -697,6 +698,63 @@ pub fn starts(g: &Generator, state: &State, cx: i32, cz: i32) -> Vec<Start> {
 /// A start, shared by every chunk it reaches (pieces keep state between chunks, like the
 /// height a swamp hut settled on).
 pub type Shared = std::sync::Arc<std::sync::Mutex<Start>>;
+
+/// The structure starts of a world's chunks, made once per chunk on first use (vanilla's
+/// STRUCTURE_STARTS step) and shared by every chunk they reach. Any thread may ask; a chunk
+/// asked for by two threads at once is made by one while the other waits.
+#[derive(Default)]
+pub struct Store {
+    map: std::sync::Mutex<std::collections::HashMap<(i32, i32), std::sync::Arc<OnceLock<Vec<Shared>>>>>,
+}
+
+impl Store {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The starts of chunk (cx, cz).
+    pub fn starts(&self, g: &Generator, cx: i32, cz: i32) -> Vec<Shared> {
+        let cell = self.map.lock().unwrap().entry((cx, cz)).or_default().clone();
+        cell.get_or_init(|| starts(g, g.structure_state(), cx, cz).into_iter().map(|s| std::sync::Arc::new(std::sync::Mutex::new(s))).collect()).clone()
+    }
+
+    /// The starts whose box reaches chunk (cx, cz) (STRUCTURE_REFERENCES).
+    pub fn references(&self, g: &Generator, cx: i32, cz: i32) -> Vec<(usize, Vec<Shared>)> {
+        chunk_references(cx, cz, |x, z| self.starts(g, x, z))
+    }
+
+    /// Chunks whose starts are held.
+    pub fn len(&self) -> usize {
+        self.map.lock().unwrap().len()
+    }
+
+    /// The chunk's saved "structures" compound (`ChunkSerializer.packStructureData`): its own
+    /// starts and its references. Counts the chunk's references on the starts (once per chunk).
+    pub fn chunk_tag(&self, g: &Generator, cx: i32, cz: i32) -> Compound {
+        let reg = registry();
+        let mut starts_tag = Compound::new();
+        for s in self.starts(g, cx, cz) {
+            let s = s.lock().unwrap();
+            starts_tag.insert(format!("minecraft:{}", reg.defs[s.structure].id), Tag::Compound(s.tag()));
+        }
+        let mut refs_tag = Compound::new();
+        for (structure, list) in self.references(g, cx, cz) {
+            let mut keys = Vec::with_capacity(list.len());
+            for s in &list {
+                let mut s = s.lock().unwrap();
+                s.references += 1;
+                keys.push(pack(s.cx, s.cz));
+            }
+            if !keys.is_empty() {
+                refs_tag.insert(format!("minecraft:{}", reg.defs[structure].id), Tag::LongArray(keys));
+            }
+        }
+        let mut c = Compound::new();
+        c.insert("starts", Tag::Compound(starts_tag));
+        c.insert("References", Tag::Compound(refs_tag));
+        c
+    }
+}
 
 /// `ChunkPos.pack`.
 pub fn pack(cx: i32, cz: i32) -> i64 {

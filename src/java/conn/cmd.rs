@@ -156,6 +156,20 @@ impl Play {
             }),
             CmdEvent::TickingStep(n) => self.c.send(cb::TICKING_STEP, |b| b.var(*n)),
             CmdEvent::Camera(id) => self.c.send(cb::SET_CAMERA, |b| b.var(*id)),
+            CmdEvent::ChunkBiomes(list) => {
+                // Vanilla `resendBiomesForChunks`: the chunks this player has.
+                let mine: Vec<&(crate::world::ChunkPos, Vec<u8>)> = list.iter().filter(|(p, _)| self.loaded.contains(p)).collect();
+                if !mine.is_empty() {
+                    self.c.send(cb::CHUNKS_BIOMES, |b| {
+                        b.var(mine.len() as i32);
+                        for (p, data) in &mine {
+                            b.i64_be((p.x as u32 as i64) | ((p.z as u32 as i64) << 32));
+                            b.var(data.len() as i32);
+                            b.bytes(data);
+                        }
+                    });
+                }
+            }
             CmdEvent::ViewPos(pos) => {
                 self.pos = *pos;
                 self.update_chunks(false);
