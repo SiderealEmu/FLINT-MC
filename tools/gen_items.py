@@ -1,11 +1,10 @@
-# Generates Flint's item, tag and data-pack assets.
+# Generates Flint's item and tag assets. (The vanilla data pack itself is not shipped: Flint
+# reads it from Mojang's server jar at first start, see src/vanilla.rs.)
 #
 # Outputs:
 #   src/data/items_gen.rs   static item table (stack size, durability, food, tools, armor, Bedrock ids)
 #   assets/tags.bin         block and item tags, fully resolved
 #   assets/block_extra.bin  per-block friction, speed/jump factors, blast resistance, class
-#   assets/datapack.bin     vanilla data-pack JSON (loot tables, predicates, recipes, enchantments...),
-#                           minified and deflated file by file so each is inflated only when used
 #   assets/bedrock_creative.bin  Bedrock creative inventory: groups and entries in vanilla's order
 #
 # Inputs (environment variables, see README "Regenerating data"):
@@ -90,26 +89,6 @@ for n in blocks_json:
     ext += struct.pack('<ffff', f['friction'], f['speed'], f['jump'], f['resistance']) + s8(f['class']) + s8(f['loot'])
 open(f'{OUT}/block_extra.bin', 'wb').write(ext)
 print('block_extra.bin', len(ext), 'bytes')
-
-# ---------- Data pack ----------
-# Everything except structure templates and tags (block and item tags are resolved above;
-# enchantment, banner pattern, instrument, worldgen and block tags are kept as files; block
-# tags as files too, for the few places that need a tag's order).
-SKIP = ('structure/', 'tags/', 'datapacks/')
-files = []
-for f in sorted(glob.glob(DATA + '/**/*.json', recursive=True)):
-    rel = f[len(DATA) + 1:-5]
-    if rel.startswith(SKIP) and not rel.startswith(('tags/enchantment/', 'tags/banner_pattern/', 'tags/instrument/', 'tags/worldgen/', 'tags/block/')): continue
-    files.append((rel, json.dumps(json.load(open(f)), separators=(',', ':')).encode()))
-index = bytearray(struct.pack('<I', len(files)))
-body = bytearray()
-for rel, js in files:
-    c = zlib.compressobj(9, zlib.DEFLATED, -15)
-    z = c.compress(js) + c.flush()
-    index += s16(rel) + struct.pack('<III', len(body), len(z), len(js))
-    body += z
-open(f'{OUT}/datapack.bin', 'wb').write(struct.pack('<I', len(index)) + index + body)
-print('datapack.bin', len(files), 'files,', sum(len(j) for _, j in files), 'bytes JSON ->', len(index) + len(body), 'bytes')
 
 # ---------- Bedrock item runtime ids (from the ItemRegistry packet Flint sends) ----------
 class R:
