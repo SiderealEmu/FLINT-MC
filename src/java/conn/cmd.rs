@@ -191,6 +191,25 @@ impl Play {
             }),
             CmdEvent::TickingStep(n) => self.c.send(cb::TICKING_STEP, |b| b.var(*n)),
             CmdEvent::Camera(id) => self.c.send(cb::SET_CAMERA, |b| b.var(*id)),
+            // `Dialog.STREAM_CODEC`: registry id + 1, or 0 and the definition as NBT.
+            CmdEvent::ShowDialog(d) => self.c.send(cb::SHOW_DIALOG, |b| match d {
+                crate::game::command_out::Dialog::Registered(i) => b.var(i + 1),
+                crate::game::command_out::Dialog::Inline(tag) => {
+                    b.var(0);
+                    crate::nbt::write_network(tag, b);
+                }
+            }),
+            CmdEvent::ClearDialog => self.c.send(cb::CLEAR_DIALOG, |_| {}),
+            CmdEvent::SwingArm { id, hand, kind, duration } => {
+                if *id == self.id || self.entities.contains_key(id) {
+                    self.c.send(cb::SWING_ANIMATION, |b| {
+                        b.var(*id);
+                        b.var(*hand as i32);
+                        b.var(*kind as i32);
+                        b.var(*duration);
+                    });
+                }
+            }
             CmdEvent::Advancements { reset, tree, added, removed, progress, show } => {
                 self.c.send(cb::UPDATE_ADVANCEMENTS, |b| {
                     b.bool(*reset);

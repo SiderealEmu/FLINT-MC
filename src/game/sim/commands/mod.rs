@@ -4,6 +4,7 @@
 
 mod admin;
 mod advcmd;
+mod stopwatch;
 mod attrcmd;
 mod basic;
 mod border;
@@ -138,6 +139,8 @@ pub(super) struct CmdState {
     pub fns: functions::Functions,
     /// Advancements and online players' progress.
     pub adv: advcmd::Advancements,
+    /// `/stopwatch` timers.
+    pub stopwatches: stopwatch::Stopwatches,
     /// Commands the current call chain may still run (`max_command_sequence_length`).
     pub quota: i64,
     /// The chain ran out of commands: stop everything.
@@ -170,6 +173,7 @@ impl CmdState {
             forced: forceload::Forced::load(dir),
             fns: functions::Functions::load(dir, function_level),
             adv: advcmd::Advancements::new(),
+            stopwatches: stopwatch::Stopwatches::load(dir),
             quota: 0,
             aborted: false,
             ret: None,
@@ -186,6 +190,7 @@ impl CmdState {
         self.border.save();
         self.forced.save();
         self.fns.save();
+        self.stopwatches.save();
     }
 }
 
@@ -501,6 +506,9 @@ impl Sim {
             "locate" => self.cmd_locate(&a, src),
             "fillbiome" => self.cmd_fillbiome(&a, src),
             "advancement" => self.cmd_advancement(&a, src),
+            "stopwatch" => self.cmd_stopwatch(&a, src),
+            "swing" => self.cmd_swing(&a, src),
+            "dialog" => self.cmd_dialog(&a, src),
             "experience" | "xp" => self.cmd_experience(&a, src),
             "effect" => self.cmd_effect(&a, src),
             "tag" => self.cmd_tag(&a, src),
