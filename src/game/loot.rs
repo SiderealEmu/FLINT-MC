@@ -27,6 +27,35 @@ pub struct Ctx<'a> {
     pub origin: Option<[f64; 3]>,
     /// The broken block's block entity (vanilla form), for `copy_components`.
     pub block_entity: Option<&'a Compound>,
+    /// The entity the table is about ("this"), for `entity_properties` conditions.
+    pub this: Option<&'a This>,
+}
+
+/// What `entity_properties` conditions can test about the "this" entity.
+#[derive(Default, Debug)]
+pub struct This {
+    /// Data components it exposes, without `minecraft:` (`sheep/color` -> `white`,
+    /// `chicken/variant` -> `warm`).
+    pub components: Vec<(String, String)>,
+    /// `type_specific/sheep`: sheared.
+    pub sheared: Option<bool>,
+    pub on_fire: bool,
+}
+
+/// An entity predicate against the "this" entity. Parts it cannot test fail.
+fn this_matches(t: &This, p: &Value) -> bool {
+    let Value::Object(m) = p else { return true };
+    m.iter().all(|(k, v)| match strip(k) {
+        "components" => v.as_object().is_some_and(|o| {
+            o.iter().all(|(ck, cv)| {
+                let ck = strip(ck);
+                cv.as_str().is_some_and(|want| t.components.iter().any(|(n, val)| n == ck && strip(val) == strip(want)))
+            })
+        }),
+        "type_specific/sheep" => v["sheared"].as_bool().is_none_or(|s| t.sheared == Some(s)),
+        "flags" => v.as_object().is_some_and(|o| o.iter().all(|(f, want)| f == "is_on_fire" && want.as_bool() == Some(t.on_fire))),
+        _ => false,
+    })
 }
 
 fn cache() -> &'static Mutex<HashMap<String, Option<Arc<Value>>>> {
@@ -296,6 +325,7 @@ fn condition(c: &Value, ctx: &Ctx) -> bool {
             fastrand::f32() < p
         }
         "killed_by_player" => ctx.killed_by_player,
+        "entity_properties" => strip(c["entity"].as_str().unwrap_or("")) == "this" && ctx.this.is_some_and(|t| this_matches(t, &c["predicate"])),
         "value_check" => {
             let v = number(&c["value"], ctx);
             range_ok(v as f64, &c["range"])

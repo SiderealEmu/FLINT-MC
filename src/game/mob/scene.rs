@@ -56,6 +56,10 @@ impl Ent {
     pub const GLIDING: u32 = 32768;
     /// A mob that cannot be targeted (no AI marker, invulnerable armour stands...).
     pub const NOT_TARGETABLE: u32 = 65536;
+    /// An animal in love (`Animal.isInLove`).
+    pub const IN_LOVE: u32 = 1 << 17;
+    /// Running from danger (`PathfinderMob.isPanicking`).
+    pub const PANICKING: u32 = 1 << 18;
 
     #[inline]
     pub fn has(&self, f: u32) -> bool {

@@ -10,7 +10,10 @@ use super::{Cx, Damage, Mob, slot};
 use crate::game::DamageKind;
 use crate::game::ItemStack;
 use crate::game::effect::Effect;
+use crate::game::loot::This;
 use crate::nbt::Compound;
+
+pub mod animal;
 
 /// What a player's right click on a mob did (vanilla `InteractionResult`).
 #[derive(Clone, Debug, PartialEq)]
@@ -19,8 +22,13 @@ pub enum Interact {
     Pass,
     /// Handled; swing the arm.
     Success,
-    /// Handled, and the held item changes (used up, filled...).
+    /// Handled, and the held item changes (used up...).
     Consume(ItemStack),
+    /// Handled: one of the held item turns into this (`ItemUtils.createFilledResult`:
+    /// buckets of milk, bowls of stew).
+    Fill(ItemStack),
+    /// Handled: the held tool takes this much damage (shears).
+    Damage(u16),
 }
 
 /// Per-type state.
@@ -28,6 +36,10 @@ pub enum Interact {
 pub enum Kind {
     #[default]
     None,
+    Chicken {
+        egg_time: i32,
+        jockey: bool,
+    },
 }
 
 /// A vanilla entity class's overrides. Every method has vanilla's base behaviour as its
@@ -291,6 +303,31 @@ pub trait Behavior: Sync + Send {
         Interact::Pass
     }
 
+    // ----- animals -----
+    /// `Animal.isFood`: what feeding, breeding and tempting use.
+    fn is_food(&self, m: &Mob, item: &ItemStack) -> bool {
+        false
+    }
+    /// `Animal.canFallInLove`.
+    fn can_fall_in_love(&self, m: &Mob) -> bool {
+        m.in_love <= 0
+    }
+    /// `Animal.canMate`: another animal of the same kind, both in love.
+    fn can_mate(&self, m: &Mob, partner: &Ent) -> bool {
+        partner.id != m.id && partner.ty == m.ty && m.in_love > 0 && partner.has(Ent::IN_LOVE)
+    }
+    /// `getBreedOffspring`: the baby of `a` and `b` (before it is made a baby and placed).
+    /// `b` is None for a spawn egg used on `a` (vanilla passes the mob as its own partner).
+    fn offspring(&self, a: &mut Mob, b: Option<&Mob>, cx: &mut Cx) -> Option<Mob> {
+        Some(Mob::new(a.ty, 0, a.pos, super::SpawnReason::Breeding))
+    }
+    /// `Animal.playEatingSound`.
+    fn eating_sound(&self, m: &mut Mob, cx: &mut Cx) {}
+    /// `Mob.ate`: the mob ate grass (`EatBlockGoal`).
+    fn ate(&self, m: &mut Mob, cx: &mut Cx) {}
+    /// What loot tables can test about the mob as "this" (variant and colour components).
+    fn loot_this(&self, m: &Mob, t: &mut This) {}
+
     // ----- saving -----
     /// Whether the mob is written to disk (vanilla `shouldBeSaved`: not dead, a type that
     /// saves, and not a passenger saved with its vehicle).
@@ -325,6 +362,14 @@ static BASIC_ANIMAL: BasicAnimal = BasicAnimal;
 
 /// The behaviour of a type.
 pub fn behavior(ty: u16) -> &'static dyn Behavior {
+    use super::types_gen::id;
+    match ty {
+        id::COW => return &animal::COW,
+        id::PIG => return &animal::PIG,
+        id::CHICKEN => return &animal::CHICKEN,
+        id::SHEEP => return &animal::SHEEP,
+        _ => {}
+    }
     if super::types::get(ty).is_a(super::types_gen::base::ANIMAL) {
         return &BASIC_ANIMAL;
     }

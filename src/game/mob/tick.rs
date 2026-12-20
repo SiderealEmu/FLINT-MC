@@ -3,6 +3,8 @@
 //! (`aiStep` with `Mob.serverAiStep`), `Mob.aiStep` (burning in daylight) and `Mob.tick`.
 
 use super::goal::flag;
+use super::kinds::animal;
+use super::types_gen::base;
 use super::nav::{look_tick, move_tick};
 use super::types::Category;
 use super::{Cx, Difficulty, Mob, MobType, combat, motion};
@@ -53,6 +55,13 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
     // Mob.aiStep
     if m.b.burns_in_daylight(m) {
         motion::burn_in_daylight(m, cx);
+    }
+    // AgeableMob.aiStep, Animal.aiStep
+    if m.t.is_a(base::AGEABLEMOB) {
+        animal::ageable_ai_step(m, cx);
+        if m.t.is_a(base::ANIMAL) {
+            animal::animal_ai_step(m);
+        }
     }
     let b = m.b;
     b.ai_step(m, cx);
@@ -125,6 +134,9 @@ pub fn server_ai_step(m: &mut Mob, cx: &mut Cx) {
     nav.tick(m, cx);
     m.ai.nav = nav;
 
+    if m.t.is_a(base::ANIMAL) {
+        animal::animal_custom_ai(m);
+    }
     let b = m.b;
     b.custom_ai(m, cx);
     move_tick(m, cx);

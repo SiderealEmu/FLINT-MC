@@ -662,6 +662,9 @@ impl Conn {
                 if action == 1 && target != self.id {
                     self.game.send(ToGame::Attack { id: self.id, target });
                 }
+                if action == 0 && target != self.id {
+                    self.game.send(ToGame::InteractEntity { id: self.id, target, hand: 0 });
+                }
                 Ok(())
             }
             4 => {

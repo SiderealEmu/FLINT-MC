@@ -5,6 +5,7 @@
 mod spawner;
 
 use super::*;
+use crate::game::mob::kinds::Interact;
 use crate::game::mob::scene::Ent;
 use crate::game::mob::track::{self, MobSpawn, MobUpdate};
 use crate::game::mob::view::Region;
@@ -98,6 +99,8 @@ fn mob_ent(m: &Mob) -> Ent {
     set(Ent::SPRINTING, m.sprinting);
     set(Ent::CROUCHING, m.crouching);
     set(Ent::NOT_TARGETABLE, m.invulnerable);
+    set(Ent::IN_LOVE, m.in_love > 0);
+    set(Ent::PANICKING, m.ai.goals.running::<mob::goals::basic::Panic>());
     let id = |s: usize| m.equipment[s].id;
     use mob::slot;
     Ent {
@@ -622,6 +625,30 @@ impl Sim {
                     }
                 }
                 Action::EntityEvent { id, event } => updates.push(MobUpdate::Event { id, event }),
+                Action::SetBlockClients { pos: [x, y, z], state } => {
+                    self.set_block(x, y, z, state, false);
+                    region.invalidate(x, z);
+                }
+                Action::BreakEffect { pos: [x, y, z], state } => self.broadcast(Event::BlockBroken { by: 0, x, y, z, state }),
+                Action::Breed { id, partner } => {
+                    if let Some(mut a) = self.mobs.list.remove(&id) {
+                        if let Some(b) = self.mobs.list.get_mut(&partner) {
+                            let mut cx = env.cx(region, scene, &mut more);
+                            mob::kinds::animal::spawn_child_from_breeding(&mut a, b, &mut cx);
+                        }
+                        self.mobs.list.insert(id, a);
+                    }
+                }
+                Action::SoundExcept { except, java, bedrock, pos, volume, pitch } => {
+                    let java_player = self.players.get(&except).is_some_and(|p| p.snap.edition == crate::game::Edition::Java);
+                    for (pid, p) in &self.players {
+                        if *pid != except || !java_player {
+                            p.send(Event::Sound { java, bedrock, pos, volume, pitch });
+                        }
+                    }
+                }
+                // Particle packets come with the commands branch's particle support.
+                Action::Particle { .. } => {}
                 Action::Ignite { target, ticks } => {
                     if let Some(m) = self.mobs.list.get_mut(&target) {
                         if m.fire_ticks < ticks {
@@ -645,6 +672,81 @@ impl Sim {
         if !updates.is_empty() {
             self.broadcast(Event::MobUpdates(updates));
         }
+    }
+
+    /// A player's right click on a mob (vanilla `ServerGamePacketListenerImpl.handleInteract`
+    /// and `Player.interactOn`).
+    pub(super) fn interact_mob(&mut self, id: i32, target: i32, hand: u8) {
+        let Some(p) = self.players.get(&id) else { return };
+        if p.dead || p.gamemode == 3 {
+            return;
+        }
+        let Some(m) = self.mobs.list.get(&target) else { return };
+        if m.removed {
+            return;
+        }
+        // isWithinEntityInteractionRange(box, 3.0): the interaction range (3) plus 3 blocks
+        // from the eyes to the nearest point of the mob's box.
+        let eye = [p.snap.pos.x, p.snap.pos.y + 1.62, p.snap.pos.z];
+        let bb = m.bb();
+        let d2: f64 = (0..3).map(|a| (bb.min[a] - eye[a]).max(eye[a] - bb.max[a]).max(0.0).powi(2)).sum();
+        if d2 >= 6.0 * 6.0 {
+            return;
+        }
+        let slot = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
+        let item = p.inv.slots[slot].clone();
+        let creative = p.gamemode == 1;
+        let pe = player_ent(p);
+        let env = self.mob_env();
+        let scene = self.mob_scene();
+        let world = self.world.clone();
+        let region = Region::new(&world);
+        let mut out = Vec::new();
+        let r = {
+            let m = self.mobs.list.get_mut(&target).unwrap();
+            let mut cx = env.cx(&region, &scene, &mut out);
+            mob::interact::interact(m, &mut cx, &pe, hand, &item)
+        };
+        self.run_mob_actions(&env, &scene, &region, out);
+        let Some(p) = self.players.get_mut(&id) else { return };
+        let mut extra = ItemStack::EMPTY;
+        match r {
+            Interact::Pass => return,
+            Interact::Success => {}
+            Interact::Consume(left) => {
+                // Creative players keep what they used (`interactOn` puts the count back).
+                if !creative {
+                    p.inv.set(slot, left);
+                }
+            }
+            Interact::Fill(result) => {
+                // ItemUtils.createFilledResult
+                if creative {
+                    let has = (0..p.inv.slots.len()).any(|i| p.inv.slots[i].id == result.id && p.inv.slots[i].components == result.components);
+                    if !has {
+                        let _ = p.inv.add(result);
+                    }
+                } else {
+                    let mut held = item.clone();
+                    held.shrink(1);
+                    if held.is_empty() {
+                        p.inv.set(slot, result);
+                    } else {
+                        p.inv.set(slot, held);
+                        extra = p.inv.add(result);
+                    }
+                }
+            }
+            Interact::Damage(n) => {
+                if !creative {
+                    super::damage_item(p, slot, n);
+                }
+            }
+        }
+        if !extra.is_empty() {
+            self.throw_from(id, extra, false);
+        }
+        self.broadcast(Event::Swing { id });
     }
 
     /// `LivingEntity.knockback` for a player (the client moves itself, so it gets the push).

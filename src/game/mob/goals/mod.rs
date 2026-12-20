@@ -1,6 +1,7 @@
 //! AI goals shared by many mobs (vanilla `net.minecraft.world.entity.ai.goal`) and the
 //! helpers they use: random walk targets, targeting conditions and line of sight.
 
+pub mod animal;
 pub mod basic;
 pub mod pos;
 

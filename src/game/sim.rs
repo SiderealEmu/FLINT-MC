@@ -824,6 +824,7 @@ impl Sim {
             }
             ToGame::PickBlock { id, x, y, z } => self.pick_block(id, x, y, z),
             ToGame::Attack { id, target } => self.attack(id, target),
+            ToGame::InteractEntity { id, target, hand } => self.interact_mob(id, target, hand),
             ToGame::Sprint { id, on } => {
                 if let Some(p) = self.players.get_mut(&id) {
                     if p.sprinting != on {

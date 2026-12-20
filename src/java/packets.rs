@@ -119,6 +119,7 @@ pub mod sb {
     // play
     pub const ACCEPT_TELEPORTATION: i32 = 0;
     pub const ATTACK: i32 = 1;
+    pub const INTERACT: i32 = 26;
     pub const CHAT_COMMAND: i32 = 7;
     pub const CHAT_COMMAND_SIGNED: i32 = 8;
     pub const COMMAND_SUGGESTION: i32 = 15;

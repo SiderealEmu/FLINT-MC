@@ -1,7 +1,7 @@
 //! Health for mobs: damage (vanilla `LivingEntity.hurtServer` and `actuallyHurt`), armor
 //! and protection, knockback, death and drops, healing, and effects.
 
-use super::types_gen::{attr, meta};
+use super::types_gen::{attr, base, meta};
 use super::{Action, Cx, Damage, Mob, MobType, slot};
 use crate::game::DamageKind;
 use crate::game::ItemStack;
@@ -142,6 +142,10 @@ pub fn hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
 
 /// `actuallyHurt`: armor, resistance, protection, absorption, then health.
 fn actually_hurt(m: &mut Mob, cx: &mut Cx, d: &Damage, mut dmg: f32) {
+    // Animal.actuallyHurt
+    if m.t.is_a(base::ANIMAL) {
+        m.in_love = 0;
+    }
     if invulnerable_to(m, cx, d.kind) {
         return;
     }
@@ -327,15 +331,9 @@ fn drop_all_loot(m: &mut Mob, cx: &mut Cx, d: &Damage) {
     let looting = d.attacker.and_then(|a| cx.scene.get(a)).map_or(0, |e| e.looting);
     if m.b.drops_loot(m) && cx.mob_drops {
         if !m.t.loot.is_empty() {
-            let ctx = crate::game::loot::Ctx {
-                tool: None,
-                block_state: None,
-                explosion_radius: None,
-                killed_by_player: by_player,
-                looting,
-                origin: Some(m.pos),
-                block_entity: None,
-            };
+            let mut this = crate::game::loot::This { on_fire: m.on_fire(), ..Default::default() };
+            m.b.loot_this(m, &mut this);
+            let ctx = crate::game::loot::Ctx { killed_by_player: by_player, looting, origin: Some(m.pos), this: Some(&this), ..Default::default() };
             let table = m.b.loot_table(m).unwrap_or(m.t.loot);
             let mut drops = crate::game::loot::roll(table, &ctx);
             if m.on_fire() {

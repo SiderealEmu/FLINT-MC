@@ -204,7 +204,7 @@ pub fn biome_settings(biome: u8) -> &'static Settings {
     all.get(biome as usize).unwrap_or_else(|| NONE.get_or_init(|| Settings { creature_probability: 0.1, ..Default::default() }))
 }
 
-fn biome_in(biome: u8, tag: &str) -> bool {
+pub(crate) fn biome_in(biome: u8, tag: &str) -> bool {
     static T: OnceLock<std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>> = OnceLock::new();
     let mut m = T.get_or_init(Default::default).lock().unwrap();
     m.entry(tag.to_string())

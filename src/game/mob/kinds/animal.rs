@@ -1,0 +1,915 @@
+//! `AgeableMob` and `Animal` (growing up, falling in love, feeding, breeding) and the farm
+//! animals: cows, pigs, chickens and sheep, with their 26.x variants and sound variants.
+
+use super::{Behavior, Interact, Kind};
+use crate::data::blocks::registry;
+use crate::data::items::{self, Bits};
+use crate::game::ItemStack;
+use crate::game::loot::This;
+use crate::game::mob::goals::animal::{Breed, EatBlock, FollowParent, Tempt};
+use crate::game::mob::goals::basic::{Float, LookAtPlayer, LookTarget, Panic, RandomLookAround, RandomStroll};
+use crate::game::mob::scene::Ent;
+use crate::game::mob::spawn::{Group, biome_in, finalize_base};
+use crate::game::mob::types_gen::meta;
+use crate::game::mob::{Action, Cx, Damage, Mob, SpawnReason, Spawned, combat};
+use crate::nbt::{Compound, Tag};
+use parking_lot::Mutex;
+use std::collections::HashMap;
+use std::sync::OnceLock;
+use uuid::Uuid;
+
+// ----- tags -----
+
+/// An item tag, looked up once.
+pub struct ItemTag {
+    name: &'static str,
+    bits: OnceLock<Option<&'static Bits>>,
+}
+
+impl ItemTag {
+    pub const fn new(name: &'static str) -> ItemTag {
+        ItemTag { name, bits: OnceLock::new() }
+    }
+    pub fn has(&self, item: u16) -> bool {
+        self.bits.get_or_init(|| items::tags().item(self.name)).is_some_and(|b| b.contains(item))
+    }
+}
+
+/// A block tag (by block index), looked up once.
+pub struct BlockTag {
+    name: &'static str,
+    bits: OnceLock<Option<&'static Bits>>,
+}
+
+impl BlockTag {
+    pub const fn new(name: &'static str) -> BlockTag {
+        BlockTag { name, bits: OnceLock::new() }
+    }
+    pub fn has(&self, block: u16) -> bool {
+        self.bits.get_or_init(|| items::tags().block(self.name)).is_some_and(|b| b.contains(block))
+    }
+}
+
+/// An item id by name, looked up once.
+pub struct ItemRef {
+    name: &'static str,
+    id: OnceLock<u16>,
+}
+
+impl ItemRef {
+    pub const fn new(name: &'static str) -> ItemRef {
+        ItemRef { name, id: OnceLock::new() }
+    }
+    pub fn id(&self) -> u16 {
+        *self.id.get_or_init(|| items::item_id(self.name).unwrap_or(u16::MAX))
+    }
+    pub fn is(&self, item: u16) -> bool {
+        item == self.id()
+    }
+}
+
+/// Whether an entity type is in an entity type tag.
+pub fn entity_in(t: u16, tag: &str) -> bool {
+    static C: OnceLock<Mutex<HashMap<String, Vec<String>>>> = OnceLock::new();
+    let mut c = C.get_or_init(|| Mutex::new(HashMap::new())).lock();
+    let list = c.entry(tag.to_string()).or_insert_with(|| {
+        let mut out = Vec::new();
+        expand_entity_tag(tag, &mut out, 0);
+        out
+    });
+    let name = crate::game::mob::types::get(t).name;
+    list.iter().any(|n| n == name)
+}
+
+fn expand_entity_tag(tag: &str, out: &mut Vec<String>, depth: u32) {
+    if depth > 8 {
+        return;
+    }
+    let Some(j) = items::datapack_json(&format!("tags/entity_type/{tag}")) else { return };
+    for v in j["values"].as_array().into_iter().flatten() {
+        let s = v.as_str().or(v["id"].as_str()).unwrap_or("");
+        match s.strip_prefix('#') {
+            Some(t) => expand_entity_tag(t.strip_prefix("minecraft:").unwrap_or(t), out, depth + 1),
+            None => out.push(s.strip_prefix("minecraft:").unwrap_or(s).to_string()),
+        }
+    }
+}
+
+static GOLDEN_DANDELION: ItemRef = ItemRef::new("golden_dandelion");
+static BUCKET: ItemRef = ItemRef::new("bucket");
+static MILK_BUCKET: ItemRef = ItemRef::new("milk_bucket");
+static SHEARS: ItemRef = ItemRef::new("shears");
+static CARROT_ON_A_STICK: ItemRef = ItemRef::new("carrot_on_a_stick");
+static COW_FOOD: ItemTag = ItemTag::new("cow_food");
+static PIG_FOOD: ItemTag = ItemTag::new("pig_food");
+static CHICKEN_FOOD: ItemTag = ItemTag::new("chicken_food");
+static SHEEP_FOOD: ItemTag = ItemTag::new("sheep_food");
+static SHEEP_WOOL_DYES: ItemTag = ItemTag::new("sheep_wool_dyes");
+
+fn cow_food(i: u16) -> bool {
+    COW_FOOD.has(i)
+}
+fn pig_food(i: u16) -> bool {
+    PIG_FOOD.has(i)
+}
+fn chicken_food(i: u16) -> bool {
+    CHICKEN_FOOD.has(i)
+}
+fn sheep_food(i: u16) -> bool {
+    SHEEP_FOOD.has(i)
+}
+fn carrot_on_a_stick(i: u16) -> bool {
+    CARROT_ON_A_STICK.is(i)
+}
+
+// ----- AgeableMob -----
+
+/// `AgeableMob.BABY_START_AGE`.
+pub const BABY_START_AGE: i32 = -24000;
+/// `Animal.PARENT_AGE_AFTER_BREEDING`.
+pub const PARENT_AGE_AFTER_BREEDING: i32 = 6000;
+
+/// `AgeableMob.getSpeedUpSecondsWhenFeeding`.
+pub fn speed_up_seconds(ticks_until_adult: i32) -> i32 {
+    ((ticks_until_adult / 20) as f32 * 0.1) as i32
+}
+
+pub fn age_locked(m: &Mob) -> bool {
+    m.data.bool(meta::AGEABLE_MOB_AGE_LOCKED)
+}
+
+/// `AgeableMob.canAgeUp`.
+pub fn can_age_up(m: &Mob) -> bool {
+    m.is_baby() && !age_locked(m)
+}
+
+/// `AgeableMob.ageUp`: grow up by `seconds` (feeding remembers it as forced age).
+pub fn age_up(m: &mut Mob, seconds: i32, forced: bool) {
+    let old = m.baby_age;
+    let age = (old + seconds * 20).min(0);
+    let delta = age - old;
+    m.set_baby_age(age);
+    if forced {
+        m.forced_age += delta;
+        if m.forced_age_timer == 0 {
+            m.forced_age_timer = 40;
+        }
+    }
+    if m.baby_age == 0 {
+        let f = m.forced_age;
+        m.set_baby_age(f);
+    }
+}
+
+/// The `AgeableMob.aiStep` work after `Mob.aiStep`: babies grow up, parents count down
+/// until they can breed again.
+pub fn ageable_ai_step(m: &mut Mob, cx: &mut Cx) {
+    if m.forced_age_timer > 0 {
+        if m.forced_age_timer % 4 == 0 {
+            let p = random_point(m, 1.0, 0.5);
+            cx.push(Action::Particle { name: "happy_villager", pos: p });
+        }
+        m.forced_age_timer -= 1;
+    }
+    if m.alive() {
+        let age = m.baby_age;
+        if can_age_up(m) {
+            m.set_baby_age(age + 1);
+        } else if age > 0 {
+            m.set_baby_age(age - 1);
+        }
+    }
+    if m.age_lock_timer > 0 {
+        if m.age_lock_timer % 2 == 0 {
+            let locked = age_locked(m);
+            let mut p = random_point(m, 1.0, 0.0);
+            p[1] = m.pos[1] + m.height() * (2.0 * m.rng.double() - 1.0) * 0.2 + m.height() + if locked { 0.2 } else { 0.0 };
+            cx.push(Action::Particle { name: if locked { "pause_mob_growth" } else { "reset_mob_growth" }, pos: p });
+        }
+        m.age_lock_timer -= 1;
+    }
+}
+
+/// `getRandomX(1.0)`, `getRandomY() + dy`, `getRandomZ(1.0)`.
+fn random_point(m: &mut Mob, spread: f64, dy: f64) -> [f64; 3] {
+    let (w, h) = (m.width(), m.height());
+    let x = m.pos[0] + w * (2.0 * m.rng.double() - 1.0) * spread;
+    let y = m.pos[1] + h * m.rng.double() + dy;
+    let z = m.pos[2] + w * (2.0 * m.rng.double() - 1.0) * spread;
+    [x, y, z]
+}
+
+/// `AgeableMob.mobInteract`: a golden dandelion stops (or restarts) a baby growing up.
+pub fn ageable_interact(m: &mut Mob, cx: &mut Cx, player: &Ent, item: &ItemStack) -> Interact {
+    if GOLDEN_DANDELION.is(item.id) && m.is_baby() && m.age_lock_timer == 0 && !entity_in(m.ty, "cannot_be_age_locked") {
+        let locked = !age_locked(m);
+        m.data.set_bool(meta::AGEABLE_MOB_AGE_LOCKED, locked);
+        m.set_baby_age(BABY_START_AGE);
+        m.age_lock_timer = 40;
+        if locked {
+            m.persistent = true;
+        }
+        if !m.silent {
+            let p = m.block_pos();
+            let at = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
+            let java = if locked { "item.golden_dandelion.use" } else { "item.golden_dandelion.unuse" };
+            cx.push(Action::Sound { java, bedrock: "", pos: at, volume: 1.0, pitch: 1.0, source: 7, mob: None });
+        }
+        return Interact::Consume(use_item(item, player));
+    }
+    Interact::Pass
+}
+
+/// `Mob.usePlayerItem` / `ItemStack.consume(1, player)`: the held stack after using one.
+/// Creative players keep theirs (the sim puts the count back, as vanilla's `interactOn` does).
+pub fn use_item(item: &ItemStack, _player: &Ent) -> ItemStack {
+    let mut s = item.clone();
+    s.shrink(1);
+    s
+}
+
+// ----- Animal -----
+
+/// The `Animal.aiStep` work: love wears off (and never lasts outside adulthood).
+pub fn animal_ai_step(m: &mut Mob) {
+    if m.baby_age != 0 {
+        m.in_love = 0;
+    }
+    if m.in_love > 0 {
+        m.in_love -= 1;
+    }
+}
+
+/// `Animal.customServerAiStep`.
+pub fn animal_custom_ai(m: &mut Mob) {
+    if m.baby_age != 0 {
+        m.in_love = 0;
+    }
+}
+
+/// `Animal.setInLove`: ten hearts' worth of love (30 seconds), shown with hearts.
+pub fn set_in_love(m: &mut Mob, cx: &mut Cx, cause: Option<Uuid>) {
+    m.in_love = 600;
+    if cause.is_some() {
+        m.love_cause = cause;
+    }
+    cx.push(Action::EntityEvent { id: m.id, event: 18 });
+}
+
+/// `Animal.mobInteract`: food makes an adult fall in love and a baby grow up faster.
+pub fn animal_interact(m: &mut Mob, cx: &mut Cx, player: &Ent, item: &ItemStack) -> Interact {
+    let b = m.b;
+    if !item.is_empty() && b.is_food(m, item) {
+        let age = m.baby_age;
+        if player.player && age == 0 && b.can_fall_in_love(m) {
+            let left = use_item(item, player);
+            set_in_love(m, cx, Some(player.uuid));
+            b.eating_sound(m, cx);
+            return Interact::Consume(left);
+        }
+        if can_age_up(m) {
+            let left = use_item(item, player);
+            age_up(m, speed_up_seconds(-age), true);
+            b.eating_sound(m, cx);
+            return Interact::Consume(left);
+        }
+    }
+    ageable_interact(m, cx, player, item)
+}
+
+/// `Animal.spawnChildFromBreeding` and `finalizeSpawnChildFromBreeding`: `a` found `b`.
+/// Nothing happens if either already bred this tick (love is used up).
+pub fn spawn_child_from_breeding(a: &mut Mob, b: &mut Mob, cx: &mut Cx) {
+    if a.in_love <= 0 || b.in_love <= 0 || !a.alive() || !b.alive() {
+        return;
+    }
+    let beh = a.b;
+    let Some(mut child) = beh.offspring(a, Some(b), cx) else { return };
+    child.set_baby_age(BABY_START_AGE);
+    child.pos = a.pos;
+    child.old_pos = a.pos;
+    child.yaw = 0.0;
+    child.pitch = 0.0;
+    child.old_yaw = 0.0;
+    a.set_baby_age(PARENT_AGE_AFTER_BREEDING);
+    b.set_baby_age(PARENT_AGE_AFTER_BREEDING);
+    a.in_love = 0;
+    b.in_love = 0;
+    cx.push(Action::EntityEvent { id: a.id, event: 18 });
+    if cx.mob_drops {
+        let xp = a.rng.int(7) + 1;
+        cx.push(Action::Xp { pos: a.pos, amount: xp });
+    }
+    cx.push(Action::Spawn(Spawned(Box::new(child))));
+}
+
+/// The goals of cows, chickens and other plain farm animals (`AbstractCow.registerGoals`).
+fn farm_goals(m: &mut Mob, panic: f64, tempt: f64, food: fn(u16) -> bool, follow: f64) {
+    let float = Float::new(m);
+    m.ai.goals.add(0, float);
+    m.ai.goals.add(1, Panic::new(panic));
+    m.ai.goals.add(2, Breed::new(1.0));
+    m.ai.goals.add(3, Tempt::new(tempt, food, false));
+    m.ai.goals.add(4, FollowParent::new(follow));
+    m.ai.goals.add(5, RandomStroll::avoiding_water(1.0));
+    m.ai.goals.add(6, LookAtPlayer::new(LookTarget::Player, 6.0));
+    m.ai.goals.add(7, RandomLookAround::new());
+}
+
+// ----- variants -----
+
+/// A variant registry's entries in network order (the order clients number them).
+fn variant_names(registry: &str) -> &'static [&'static str] {
+    crate::data::java_registry(registry)
+}
+
+pub fn variant_id(registry: &str, name: &str) -> Option<i32> {
+    let n = name.strip_prefix("minecraft:").unwrap_or(name);
+    variant_names(registry).iter().position(|e| *e == n).map(|i| i as i32)
+}
+
+pub fn variant_name(registry: &str, id: i32) -> Option<&'static str> {
+    variant_names(registry).get(id as usize).copied()
+}
+
+/// Each entry's spawn selectors: (priority, condition or null).
+fn variant_selectors(registry: &'static str) -> &'static [Vec<(i32, serde_json::Value)>] {
+    static C: OnceLock<Mutex<HashMap<&'static str, &'static [Vec<(i32, serde_json::Value)>]>>> = OnceLock::new();
+    let mut c = C.get_or_init(|| Mutex::new(HashMap::new())).lock();
+    c.entry(registry).or_insert_with(|| {
+        let v: Vec<Vec<(i32, serde_json::Value)>> = variant_names(registry)
+            .iter()
+            .map(|n| {
+                let j = items::datapack_json(&format!("{registry}/{n}")).unwrap_or_default();
+                j["spawn_conditions"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|s| (s["priority"].as_i64().unwrap_or(0) as i32, s["condition"].clone()))
+                    .collect()
+            })
+            .collect();
+        Box::leak(v.into_boxed_slice())
+    })
+}
+
+/// A spawn condition of a variant (`SpawnCondition`) at a position.
+fn spawn_condition(c: &serde_json::Value, cx: &Cx, p: [i32; 3]) -> bool {
+    use serde_json::Value;
+    if c.is_null() {
+        return true;
+    }
+    let t = c["type"].as_str().unwrap_or("");
+    match t.strip_prefix("minecraft:").unwrap_or(t) {
+        "biome" => {
+            let b = cx.view.biome(p[0], p[1], p[2]);
+            let name = registry().biomes.get(b as usize).map_or("", |e| e.0);
+            let name = name.strip_prefix("minecraft:").unwrap_or(name);
+            let one = |s: &str| match s.strip_prefix('#') {
+                Some(tag) => biome_in(b, tag.strip_prefix("minecraft:").unwrap_or(tag)),
+                None => s.strip_prefix("minecraft:").unwrap_or(s) == name,
+            };
+            match &c["biomes"] {
+                Value::String(s) => one(s),
+                Value::Array(l) => l.iter().filter_map(|v| v.as_str()).any(one),
+                _ => false,
+            }
+        }
+        "moon_brightness" => {
+            const BRIGHTNESS: [f64; 8] = [1.0, 0.75, 0.5, 0.25, 0.0, 0.25, 0.5, 0.75];
+            let b = BRIGHTNESS[cx.day_time.div_euclid(24000).rem_euclid(8) as usize];
+            let r = &c["range"];
+            match r {
+                Value::Number(n) => n.as_f64() == Some(b),
+                _ => r["min"].as_f64().is_none_or(|v| b >= v) && r["max"].as_f64().is_none_or(|v| b <= v),
+            }
+        }
+        // Structures are not stored with chunks yet.
+        _ => false,
+    }
+}
+
+/// `VariantUtils.selectVariantToSpawn`: the entries whose best matching spawn condition has
+/// the highest priority, one of them at random.
+pub fn select_variant(registry: &'static str, m: &mut Mob, cx: &Cx) -> Option<i32> {
+    let sel = variant_selectors(registry);
+    let mut all: Vec<(i32, usize, &serde_json::Value)> = Vec::new();
+    for (i, s) in sel.iter().enumerate() {
+        for (prio, c) in s {
+            all.push((*prio, i, c));
+        }
+    }
+    all.sort_by(|a, b| b.0.cmp(&a.0));
+    let p = m.block_pos();
+    let mut highest = i32::MIN;
+    let mut kept = Vec::new();
+    for (prio, i, c) in all {
+        if prio < highest {
+            continue;
+        }
+        if spawn_condition(c, cx, p) {
+            highest = prio;
+            kept.push(i);
+        }
+    }
+    if kept.is_empty() {
+        return None;
+    }
+    Some(kept[m.rng.int(kept.len() as i32) as usize] as i32)
+}
+
+/// One set of a sound variant's sounds (adult or baby).
+#[derive(Clone, Copy, Default)]
+struct SoundSet {
+    ambient: &'static str,
+    hurt: &'static str,
+    death: &'static str,
+    eat: &'static str,
+}
+
+/// A sound variant registry's entries: (adult sounds, baby sounds).
+fn sound_sets(registry: &'static str) -> &'static [(SoundSet, SoundSet)] {
+    static C: OnceLock<Mutex<HashMap<&'static str, &'static [(SoundSet, SoundSet)]>>> = OnceLock::new();
+    let mut c = C.get_or_init(|| Mutex::new(HashMap::new())).lock();
+    c.entry(registry).or_insert_with(|| {
+        let leak = |v: &serde_json::Value| -> &'static str {
+            let s = v.as_str().unwrap_or("");
+            let s = s.strip_prefix("minecraft:").unwrap_or(s);
+            if s.is_empty() { "" } else { Box::leak(s.to_string().into_boxed_str()) }
+        };
+        let set = |j: &serde_json::Value| SoundSet {
+            ambient: leak(&j["ambient_sound"]),
+            hurt: leak(&j["hurt_sound"]),
+            death: leak(&j["death_sound"]),
+            eat: leak(&j["eat_sound"]),
+        };
+        let v: Vec<(SoundSet, SoundSet)> = variant_names(registry)
+            .iter()
+            .map(|n| {
+                let j = items::datapack_json(&format!("{registry}/{n}")).unwrap_or_default();
+                if j.get("adult_sounds").is_some() { (set(&j["adult_sounds"]), set(&j["baby_sounds"])) } else { (set(&j), set(&j)) }
+            })
+            .collect();
+        Box::leak(v.into_boxed_slice())
+    })
+}
+
+/// A farm animal with a variant and a sound variant (cow, pig, chicken).
+pub struct Farm {
+    variant: (&'static str, u8),
+    sound: (&'static str, u8),
+}
+
+impl Farm {
+    fn sounds(&self, m: &Mob) -> SoundSet {
+        let sets = sound_sets(self.sound.0);
+        let i = m.data.int(self.sound.1) as usize;
+        sets.get(i).map_or_else(SoundSet::default, |s| if m.is_baby() { s.1 } else { s.0 })
+    }
+    fn init(&self, m: &mut Mob) {
+        if let Some(v) = variant_id(self.variant.0, "temperate") {
+            m.data.set_int(self.variant.1, v);
+        }
+        if let Some(v) = variant_id(self.sound.0, "classic") {
+            m.data.set_int(self.sound.1, v);
+        }
+    }
+    fn finalize(&self, m: &mut Mob, cx: &mut Cx) {
+        if let Some(v) = select_variant(self.variant.0, m, cx) {
+            m.data.set_int(self.variant.1, v);
+        }
+        let n = variant_names(self.sound.0).len() as i32;
+        if n > 0 {
+            let v = m.rng.int(n);
+            m.data.set_int(self.sound.1, v);
+        }
+    }
+    /// A baby of `a` and `b` takes the variant of one of them.
+    fn offspring(&self, a: &mut Mob, b: Option<&Mob>) -> Mob {
+        let mut c = Mob::new(a.ty, 0, a.pos, SpawnReason::Breeding);
+        let mine = a.data.int(self.variant.1);
+        let v = if a.rng.bool() { mine } else { b.map_or(mine, |b| b.data.int(self.variant.1)) };
+        c.data.set_int(self.variant.1, v);
+        c
+    }
+    fn save(&self, m: &Mob, c: &mut Compound) {
+        if let Some(n) = variant_name(self.variant.0, m.data.int(self.variant.1)) {
+            c.insert("variant", Tag::String(format!("minecraft:{n}").into()));
+        }
+        if let Some(n) = variant_name(self.sound.0, m.data.int(self.sound.1)) {
+            c.insert("sound_variant", Tag::String(format!("minecraft:{n}").into()));
+        }
+    }
+    fn load(&self, m: &mut Mob, c: &Compound) {
+        if let Some(v) = c.str("variant").and_then(|n| variant_id(self.variant.0, n)) {
+            m.data.set_int(self.variant.1, v);
+        }
+        if let Some(v) = c.str("sound_variant").and_then(|n| variant_id(self.sound.0, n)) {
+            m.data.set_int(self.sound.1, v);
+        }
+    }
+    fn loot_this(&self, m: &Mob, t: &mut This) {
+        let reg = self.variant.0.trim_end_matches("_variant");
+        if let Some(n) = variant_name(self.variant.0, m.data.int(self.variant.1)) {
+            t.components.push((format!("{reg}/variant"), n.to_string()));
+        }
+    }
+}
+
+fn hurt_or_default(s: &'static str) -> &'static str {
+    if s.is_empty() { "entity.generic.hurt" } else { s }
+}
+fn death_or_default(s: &'static str) -> &'static str {
+    if s.is_empty() { "entity.generic.death" } else { s }
+}
+
+// ----- cows -----
+
+/// `Cow`: milk with a bucket.
+pub struct Cow(Farm);
+pub static COW: Cow = Cow(Farm { variant: ("cow_variant", meta::COW_VARIANT), sound: ("cow_sound_variant", meta::COW_SOUND_VARIANT) });
+
+impl Behavior for Cow {
+    fn create(&self, m: &mut Mob) {
+        self.0.init(m);
+    }
+    fn goals(&self, m: &mut Mob) {
+        farm_goals(m, 2.0, 1.25, cow_food, 1.25);
+    }
+    fn finalize_spawn(&self, m: &mut Mob, cx: &mut Cx, group: &mut Group) {
+        self.0.finalize(m, cx);
+        finalize_base(m, cx, group);
+    }
+    fn is_food(&self, _m: &Mob, item: &ItemStack) -> bool {
+        cow_food(item.id)
+    }
+    fn offspring(&self, a: &mut Mob, b: Option<&Mob>, _cx: &mut Cx) -> Option<Mob> {
+        Some(self.0.offspring(a, b))
+    }
+    fn sound_volume(&self, _m: &Mob) -> f32 {
+        0.4
+    }
+    fn ambient_sound(&self, m: &Mob) -> (&'static str, &'static str) {
+        (self.0.sounds(m).ambient, "ambient")
+    }
+    fn hurt_sound(&self, m: &Mob, _d: &Damage) -> (&'static str, &'static str) {
+        (hurt_or_default(self.0.sounds(m).hurt), "hurt")
+    }
+    fn death_sound(&self, m: &Mob) -> (&'static str, &'static str) {
+        (death_or_default(self.0.sounds(m).death), "death")
+    }
+    fn ambient_sound_interval(&self, _m: &Mob) -> i32 {
+        120
+    }
+    fn interact(&self, m: &mut Mob, cx: &mut Cx, player: &Ent, _hand: u8, item: &ItemStack) -> Interact {
+        if BUCKET.is(item.id) && !m.is_baby() {
+            cx.push(Action::SoundExcept { except: player.id, java: "entity.cow.milk", bedrock: "milk", pos: player.pos, volume: 1.0, pitch: 1.0 });
+            return Interact::Fill(ItemStack::new(MILK_BUCKET.id(), 1));
+        }
+        animal_interact(m, cx, player, item)
+    }
+    fn save(&self, m: &Mob, c: &mut Compound) {
+        self.0.save(m, c);
+    }
+    fn load(&self, m: &mut Mob, c: &Compound) {
+        self.0.load(m, c);
+    }
+    fn loot_this(&self, m: &Mob, t: &mut This) {
+        self.0.loot_this(m, t);
+    }
+}
+
+// ----- pigs -----
+
+/// `Pig` (riding with a saddle comes with player vehicles).
+pub struct Pig(Farm);
+pub static PIG: Pig = Pig(Farm { variant: ("pig_variant", meta::PIG_VARIANT), sound: ("pig_sound_variant", meta::PIG_SOUND_VARIANT) });
+
+impl Behavior for Pig {
+    fn create(&self, m: &mut Mob) {
+        self.0.init(m);
+    }
+    fn goals(&self, m: &mut Mob) {
+        let float = Float::new(m);
+        m.ai.goals.add(0, float);
+        m.ai.goals.add(1, Panic::new(1.25));
+        m.ai.goals.add(3, Breed::new(1.0));
+        m.ai.goals.add(4, Tempt::new(1.2, carrot_on_a_stick, false));
+        m.ai.goals.add(4, Tempt::new(1.2, pig_food, false));
+        m.ai.goals.add(5, FollowParent::new(1.1));
+        m.ai.goals.add(6, RandomStroll::avoiding_water(1.0));
+        m.ai.goals.add(7, LookAtPlayer::new(LookTarget::Player, 6.0));
+        m.ai.goals.add(8, RandomLookAround::new());
+    }
+    fn finalize_spawn(&self, m: &mut Mob, cx: &mut Cx, group: &mut Group) {
+        self.0.finalize(m, cx);
+        finalize_base(m, cx, group);
+    }
+    fn is_food(&self, _m: &Mob, item: &ItemStack) -> bool {
+        pig_food(item.id)
+    }
+    fn offspring(&self, a: &mut Mob, b: Option<&Mob>, _cx: &mut Cx) -> Option<Mob> {
+        Some(self.0.offspring(a, b))
+    }
+    fn eating_sound(&self, m: &mut Mob, cx: &mut Cx) {
+        let s = self.0.sounds(m).eat;
+        let (v, p) = (self.sound_volume(m), combat::voice_pitch(m));
+        combat::mob_sound(m, cx, s, "eat", v, p);
+    }
+    fn ambient_sound(&self, m: &Mob) -> (&'static str, &'static str) {
+        (self.0.sounds(m).ambient, "ambient")
+    }
+    fn hurt_sound(&self, m: &Mob, _d: &Damage) -> (&'static str, &'static str) {
+        (hurt_or_default(self.0.sounds(m).hurt), "hurt")
+    }
+    fn death_sound(&self, m: &Mob) -> (&'static str, &'static str) {
+        (death_or_default(self.0.sounds(m).death), "death")
+    }
+    fn ambient_sound_interval(&self, _m: &Mob) -> i32 {
+        120
+    }
+    fn interact(&self, m: &mut Mob, cx: &mut Cx, player: &Ent, _hand: u8, item: &ItemStack) -> Interact {
+        animal_interact(m, cx, player, item)
+    }
+    fn save(&self, m: &Mob, c: &mut Compound) {
+        self.0.save(m, c);
+    }
+    fn load(&self, m: &mut Mob, c: &Compound) {
+        self.0.load(m, c);
+    }
+    fn loot_this(&self, m: &Mob, t: &mut This) {
+        self.0.loot_this(m, t);
+    }
+}
+
+// ----- chickens -----
+
+/// `Chicken`: lays eggs, flutters down slowly, takes no fall damage.
+pub struct Chicken(Farm);
+pub static CHICKEN: Chicken =
+    Chicken(Farm { variant: ("chicken_variant", meta::CHICKEN_VARIANT), sound: ("chicken_sound_variant", meta::CHICKEN_SOUND_VARIANT) });
+
+fn chicken_state(m: &mut Mob) -> (&mut i32, &mut bool) {
+    if !matches!(m.kind, Kind::Chicken { .. }) {
+        m.kind = Kind::Chicken { egg_time: 6000, jockey: false };
+    }
+    match &mut m.kind {
+        Kind::Chicken { egg_time, jockey } => (egg_time, jockey),
+        _ => unreachable!(),
+    }
+}
+
+pub fn chicken_jockey(m: &Mob) -> bool {
+    matches!(m.kind, Kind::Chicken { jockey: true, .. })
+}
+
+impl Behavior for Chicken {
+    fn create(&self, m: &mut Mob) {
+        self.0.init(m);
+        let t = m.rng.int(6000) + 6000;
+        m.kind = Kind::Chicken { egg_time: t, jockey: false };
+    }
+    fn goals(&self, m: &mut Mob) {
+        farm_goals(m, 1.4, 1.0, chicken_food, 1.1);
+    }
+    fn finalize_spawn(&self, m: &mut Mob, cx: &mut Cx, group: &mut Group) {
+        self.0.finalize(m, cx);
+        finalize_base(m, cx, group);
+    }
+    fn is_food(&self, _m: &Mob, item: &ItemStack) -> bool {
+        chicken_food(item.id)
+    }
+    fn offspring(&self, a: &mut Mob, b: Option<&Mob>, _cx: &mut Cx) -> Option<Mob> {
+        Some(self.0.offspring(a, b))
+    }
+    fn causes_fall_damage(&self, _m: &Mob) -> bool {
+        false
+    }
+    fn ambient_sound(&self, m: &Mob) -> (&'static str, &'static str) {
+        (self.0.sounds(m).ambient, "ambient")
+    }
+    fn hurt_sound(&self, m: &Mob, _d: &Damage) -> (&'static str, &'static str) {
+        (hurt_or_default(self.0.sounds(m).hurt), "hurt")
+    }
+    fn death_sound(&self, m: &Mob) -> (&'static str, &'static str) {
+        (death_or_default(self.0.sounds(m).death), "death")
+    }
+    fn ambient_sound_interval(&self, _m: &Mob) -> i32 {
+        120
+    }
+    fn xp_reward(&self, m: &mut Mob, _cx: &mut Cx) -> i32 {
+        if chicken_jockey(m) { 10 } else { 1 + m.rng.int(3) }
+    }
+    fn remove_when_far_away(&self, m: &Mob, _d: f64) -> bool {
+        chicken_jockey(m)
+    }
+    /// `Chicken.aiStep`: slow falling, and an egg every five to ten minutes.
+    fn ai_step(&self, m: &mut Mob, cx: &mut Cx) {
+        if !m.on_ground && m.vel[1] < 0.0 {
+            m.vel[1] *= 0.6;
+        }
+        if !m.alive() || m.is_baby() || chicken_jockey(m) {
+            return;
+        }
+        let (egg, _) = chicken_state(m);
+        *egg -= 1;
+        if *egg > 0 {
+            return;
+        }
+        let mut this = This::default();
+        self.loot_this(m, &mut this);
+        let ctx = crate::game::loot::Ctx { origin: Some(m.pos), this: Some(&this), ..Default::default() };
+        let drops = crate::game::loot::roll("gameplay/chicken_lay", &ctx);
+        if !drops.is_empty() {
+            for s in drops {
+                combat::drop_item(m, cx, s);
+            }
+            let pitch = (m.rng.float() - m.rng.float()) * 0.2 + 1.0;
+            combat::mob_sound(m, cx, "entity.chicken.egg", "plop", 1.0, pitch);
+        }
+        let t = m.rng.int(6000) + 6000;
+        *chicken_state(m).0 = t;
+    }
+    fn interact(&self, m: &mut Mob, cx: &mut Cx, player: &Ent, _hand: u8, item: &ItemStack) -> Interact {
+        animal_interact(m, cx, player, item)
+    }
+    fn save(&self, m: &Mob, c: &mut Compound) {
+        self.0.save(m, c);
+        if let Kind::Chicken { egg_time, jockey } = m.kind {
+            c.insert("IsChickenJockey", Tag::Byte(jockey as i8));
+            c.insert("EggLayTime", Tag::Int(egg_time));
+        }
+    }
+    fn load(&self, m: &mut Mob, c: &Compound) {
+        self.0.load(m, c);
+        let jockey = c.get("IsChickenJockey").and_then(|t| t.as_i64()).unwrap_or(0) != 0;
+        let (egg, j) = chicken_state(m);
+        *j = jockey;
+        if let Some(t) = c.int("EggLayTime") {
+            *egg = t as i32;
+        }
+    }
+    fn loot_this(&self, m: &Mob, t: &mut This) {
+        self.0.loot_this(m, t);
+    }
+}
+
+// ----- sheep -----
+
+/// Dye colour names in id order (`DyeColor`).
+pub const COLORS: [&str; 16] =
+    ["white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black"];
+const WHITE: u8 = 0;
+const PINK: u8 = 6;
+const GRAY: u8 = 7;
+const LIGHT_GRAY: u8 = 8;
+const BROWN: u8 = 12;
+const BLACK: u8 = 15;
+
+/// `Sheep`: wool in a colour, shearing, dyeing, and eating grass to grow it back.
+pub struct Sheep;
+pub static SHEEP: Sheep = Sheep;
+
+pub fn sheep_color(m: &Mob) -> u8 {
+    m.data.byte(meta::SHEEP_WOOL) & 15
+}
+pub fn sheep_sheared(m: &Mob) -> bool {
+    m.data.byte(meta::SHEEP_WOOL) & 16 != 0
+}
+pub fn set_sheep_color(m: &mut Mob, c: u8) {
+    let cur = m.data.byte(meta::SHEEP_WOOL);
+    m.data.set_byte(meta::SHEEP_WOOL, (cur & 0xF0) | (c & 15));
+}
+pub fn set_sheep_sheared(m: &mut Mob, on: bool) {
+    let cur = m.data.byte(meta::SHEEP_WOOL);
+    m.data.set_byte(meta::SHEEP_WOOL, if on { cur | 16 } else { cur & !16 });
+}
+
+/// `SheepColorSpawnRules.getSheepColor`: mostly the biome's common colour.
+fn spawn_color(m: &mut Mob, cx: &Cx) -> u8 {
+    let p = m.block_pos();
+    let b = cx.view.biome(p[0], p[1], p[2]);
+    let (rare, common): ([(u8, i32); 4], u8) = if biome_in(b, "spawns_warm_variant_farm_animals") {
+        ([(GRAY, 5), (LIGHT_GRAY, 5), (WHITE, 5), (BLACK, 3)], BROWN)
+    } else if biome_in(b, "spawns_cold_variant_farm_animals") {
+        ([(LIGHT_GRAY, 5), (GRAY, 5), (WHITE, 5), (BROWN, 3)], BLACK)
+    } else {
+        ([(BLACK, 5), (GRAY, 5), (LIGHT_GRAY, 5), (BROWN, 3)], WHITE)
+    };
+    // WeightedList.getRandom: one draw over the total weight (18 + 82).
+    let mut r = m.rng.int(100);
+    for (c, w) in rare {
+        if r < w {
+            return c;
+        }
+        r -= w;
+    }
+    if m.rng.int(500) < 499 { common } else { PINK }
+}
+
+/// `DyeColor.getMixedColor`: what crafting the two parents' dyes together makes, else
+/// one of the two.
+pub fn mixed_color(a: u8, b: u8, rng: &mut crate::game::mob::Rng) -> u8 {
+    let dye = |c: u8| items::item_id(&format!("{}_dye", COLORS[c as usize & 15]));
+    if let (Some(x), Some(y)) = (dye(a), dye(b)) {
+        let grid = [ItemStack::new(x, 1), ItemStack::new(y, 1)];
+        if let Some((_, out)) = crate::game::recipe::recipes().craft(&grid, 2) {
+            if let Some(c) = crate::game::recipe::dye_color(&out) {
+                return c;
+            }
+        }
+    }
+    if rng.bool() { a } else { b }
+}
+
+impl Behavior for Sheep {
+    fn goals(&self, m: &mut Mob) {
+        let float = Float::new(m);
+        m.ai.goals.add(0, float);
+        m.ai.goals.add(1, Panic::new(1.25));
+        m.ai.goals.add(2, Breed::new(1.0));
+        m.ai.goals.add(3, Tempt::new(1.1, sheep_food, false));
+        m.ai.goals.add(4, FollowParent::new(1.1));
+        m.ai.goals.add(5, EatBlock::new());
+        m.ai.goals.add(6, RandomStroll::avoiding_water(1.0));
+        m.ai.goals.add(7, LookAtPlayer::new(LookTarget::Player, 6.0));
+        m.ai.goals.add(8, RandomLookAround::new());
+    }
+    fn finalize_spawn(&self, m: &mut Mob, cx: &mut Cx, group: &mut Group) {
+        let c = spawn_color(m, cx);
+        set_sheep_color(m, c);
+        finalize_base(m, cx, group);
+    }
+    fn is_food(&self, _m: &Mob, item: &ItemStack) -> bool {
+        sheep_food(item.id)
+    }
+    fn offspring(&self, a: &mut Mob, b: Option<&Mob>, _cx: &mut Cx) -> Option<Mob> {
+        let mut c = Mob::new(a.ty, 0, a.pos, SpawnReason::Breeding);
+        let mine = sheep_color(a);
+        let color = mixed_color(mine, b.map_or(mine, sheep_color), &mut a.rng);
+        set_sheep_color(&mut c, color);
+        Some(c)
+    }
+    fn ambient_sound_interval(&self, _m: &Mob) -> i32 {
+        120
+    }
+    /// `Sheep.ate`: the wool grows back, and a baby grows up a minute sooner.
+    fn ate(&self, m: &mut Mob, _cx: &mut Cx) {
+        set_sheep_sheared(m, false);
+        if can_age_up(m) {
+            age_up(m, 60, false);
+        }
+    }
+    fn interact(&self, m: &mut Mob, cx: &mut Cx, player: &Ent, _hand: u8, item: &ItemStack) -> Interact {
+        if SHEARS.is(item.id) {
+            if !sheep_sheared(m) && !m.is_baby() {
+                shear_sheep(m, cx, 7);
+                return Interact::Damage(1);
+            }
+            return Interact::Pass;
+        }
+        if SHEEP_WOOL_DYES.has(item.id) && m.alive() && !sheep_sheared(m) {
+            let Some(c) = crate::game::recipe::dye_color(item) else { return Interact::Pass };
+            if c != sheep_color(m) {
+                cx.push(Action::SoundExcept { except: player.id, java: "item.dye.use", bedrock: "", pos: m.pos, volume: 1.0, pitch: 1.0 });
+                set_sheep_color(m, c);
+                return Interact::Consume(use_item(item, player));
+            }
+            return Interact::Pass;
+        }
+        animal_interact(m, cx, player, item)
+    }
+    fn save(&self, m: &Mob, c: &mut Compound) {
+        c.insert("Sheared", Tag::Byte(sheep_sheared(m) as i8));
+        c.insert("Color", Tag::Byte(sheep_color(m) as i8));
+    }
+    fn load(&self, m: &mut Mob, c: &Compound) {
+        let sheared = c.get("Sheared").and_then(|t| t.as_i64()).unwrap_or(0) != 0;
+        set_sheep_sheared(m, sheared);
+        let color = c.get("Color").and_then(|t| t.as_i64()).unwrap_or(0);
+        set_sheep_color(m, color.clamp(0, 15) as u8);
+    }
+    fn loot_this(&self, m: &Mob, t: &mut This) {
+        t.components.push(("sheep/color".to_string(), COLORS[sheep_color(m) as usize].to_string()));
+        t.sheared = Some(sheep_sheared(m));
+    }
+}
+
+/// `Sheep.shear`: wool from the shearing loot table pops off, and the sheep is bare.
+/// `source` is the sound source (players 7, blocks 4 for dispensers).
+pub fn shear_sheep(m: &mut Mob, cx: &mut Cx, source: u8) {
+    cx.push(Action::Sound { java: "entity.sheep.shear", bedrock: "shear", pos: m.pos, volume: 1.0, pitch: 1.0, source, mob: None });
+    let mut this = This::default();
+    SHEEP.loot_this(m, &mut this);
+    let ctx = crate::game::loot::Ctx { origin: Some(m.pos), this: Some(&this), ..Default::default() };
+    for drop in crate::game::loot::roll("shearing/sheep", &ctx) {
+        for _ in 0..drop.count {
+            let mut vel = [m.rng.double() * 0.2 - 0.1, 0.2, m.rng.double() * 0.2 - 0.1];
+            vel[0] += ((m.rng.float() - m.rng.float()) * 0.1) as f64;
+            vel[1] += (m.rng.float() * 0.05) as f64;
+            vel[2] += ((m.rng.float() - m.rng.float()) * 0.1) as f64;
+            cx.push(Action::DropItem { pos: [m.pos[0], m.pos[1] + 1.0, m.pos[2]], stack: drop.with_count(1), vel: Some(vel) });
+        }
+    }
+    set_sheep_sheared(m, true);
+}

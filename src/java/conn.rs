@@ -963,6 +963,23 @@ impl Play {
                 let target = r.var()?;
                 self.game.send(ToGame::Attack { id: me, target });
             }
+            sb::INTERACT => {
+                let target = r.var()?;
+                let hand = r.var()?;
+                // The point clicked (LpVec3) only matters for armor stands.
+                let low = r.u8()?;
+                if low != 0 {
+                    r.u8()?;
+                    r.i32_be()?;
+                    if low & 4 != 0 {
+                        r.var()?;
+                    }
+                }
+                let _sneaking = r.bool()?;
+                if (0..2).contains(&hand) {
+                    self.game.send(ToGame::InteractEntity { id: me, target, hand: hand as u8 });
+                }
+            }
             sb::PUNCH => self.game.send(ToGame::Swing { id: me }),
             sb::PLAYER_COMMAND => {
                 let _id = r.var()?;

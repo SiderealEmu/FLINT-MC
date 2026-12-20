@@ -14,6 +14,7 @@ pub mod data;
 pub mod fluid;
 pub mod goal;
 pub mod goals;
+pub mod interact;
 pub mod kinds;
 pub mod motion;
 pub mod nav;
@@ -170,6 +171,37 @@ pub enum Action {
     SetBlock {
         pos: [i32; 3],
         state: u16,
+    },
+    /// Set a block without updating neighbours (vanilla flag `UPDATE_CLIENTS`).
+    SetBlockClients {
+        pos: [i32; 3],
+        state: u16,
+    },
+    /// One particle seen by players nearby (`ServerLevel.sendParticles`, count 1, no spread).
+    Particle {
+        name: &'static str,
+        pos: [f64; 3],
+    },
+    /// Block break particles and sound (vanilla level event 2001) without breaking it.
+    BreakEffect {
+        pos: [i32; 3],
+        state: u16,
+    },
+    /// Two animals in love made a baby (`Animal.spawnChildFromBreeding`); the sim does it
+    /// with both at hand, once.
+    Breed {
+        id: i32,
+        partner: i32,
+    },
+    /// A sound for everyone but the player who caused it, who played it already (vanilla
+    /// `Player.playSound` on the server; Java clients predict these, Bedrock ones do not).
+    SoundExcept {
+        except: i32,
+        java: &'static str,
+        bedrock: &'static str,
+        pos: [f64; 3],
+        volume: f32,
+        pitch: f32,
     },
     /// Break a block as a mob would (dropping it if `drop`).
     DestroyBlock {
@@ -567,6 +599,10 @@ pub struct Mob {
     /// Negative while a baby (vanilla `age`).
     pub baby_age: i32,
     pub forced_age: i32,
+    /// Ticks of happy villager particles after a baby is fed (`forcedAgeTimer`).
+    pub forced_age_timer: i32,
+    /// Ticks of growth particles after a golden dandelion, and its cooldown.
+    pub age_lock_timer: i32,
     pub in_love: i32,
     pub love_cause: Option<Uuid>,
     pub owner: Option<Uuid>,
@@ -712,6 +748,8 @@ impl Mob {
             spawn_reason: reason,
             baby_age: 0,
             forced_age: 0,
+            forced_age_timer: 0,
+            age_lock_timer: 0,
             in_love: 0,
             love_cause: None,
             owner: None,
