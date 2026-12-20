@@ -1,7 +1,8 @@
 //! Structure templates: vanilla's `StructureTemplate` (loading, transforms, `placeInWorld`),
 //! `StructurePlaceSettings`, the structure processors and `TemplateStructurePiece`.
-//! Templates are vanilla's own structure/*.nbt files, read from Mojang's server jar at first
-//! start (`crate::vanilla::structures`).
+//! Templates come from the world's `generated/` folder, the enabled data packs, then vanilla's
+//! own structure/*.nbt files, read from Mojang's server jar at first start
+//! (`crate::vanilla::structures`).
 
 use super::bb::BoundingBox;
 use super::piece::{Mirror, PieceBase, Rotation, mirror_state, parse_state, rotate_state};
@@ -42,21 +43,138 @@ fn strip(s: &str) -> &str {
     s.strip_prefix("minecraft:").unwrap_or(s)
 }
 
-/// Names of every vanilla template (without namespace).
-pub fn names() -> impl Iterator<Item = &'static str> {
-    crate::vanilla::structures().names()
+/// Where templates come from besides the vanilla jar: the world's `generated/` folder and the
+/// enabled data packs (`data/<ns>/structure/<path>.nbt`), set at every /reload.
+#[derive(Default)]
+struct Sources {
+    generated: Option<std::path::PathBuf>,
+    packs: HashMap<String, Arc<Vec<u8>>>,
+}
+
+fn sources() -> &'static RwLock<Sources> {
+    static S: OnceLock<RwLock<Sources>> = OnceLock::new();
+    S.get_or_init(Default::default)
+}
+
+/// `StructureTemplateManager.structureRepository` (full ids; `None` = known to be missing).
+fn cache() -> &'static RwLock<HashMap<String, Option<Arc<Template>>>> {
+    static CACHE: OnceLock<RwLock<HashMap<String, Option<Arc<Template>>>>> = OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+fn full_id(name: &str) -> String {
+    if name.contains(':') { name.to_string() } else { format!("minecraft:{name}") }
+}
+
+/// `onResourceManagerReload`: new data pack templates (ids "ns:path"), cache cleared.
+pub fn set_sources(generated: std::path::PathBuf, packs: HashMap<String, Vec<u8>>) {
+    let mut s = sources().write().unwrap();
+    s.generated = Some(generated);
+    s.packs = packs.into_iter().map(|(k, v)| (k, Arc::new(v))).collect();
+    drop(s);
+    cache().write().unwrap().clear();
+}
+
+/// `TemplatePathFactory.createAndValidatePathToStructure`: `<dir>/<ns>/structure/<path>.nbt`,
+/// refusing paths that are not portable.
+pub fn generated_path(id: &str) -> Option<std::path::PathBuf> {
+    let dir = sources().read().unwrap().generated.clone()?;
+    let id = full_id(id);
+    let (ns, path) = id.split_once(':')?;
+    let parts: Vec<&str> = path.split('/').collect();
+    let portable = |p: &str| !p.is_empty() && p != "." && p != ".." && p.chars().all(|c| matches!(c, 'a'..='z' | '0'..='9' | '_' | '-' | '.'));
+    if !portable(ns) || !parts.iter().all(|p| portable(p)) {
+        return None;
+    }
+    let mut out = dir.join(ns).join("structure");
+    for (i, p) in parts.iter().enumerate() {
+        out = if i + 1 == parts.len() { out.join(format!("{p}.nbt")) } else { out.join(p) };
+    }
+    Some(out)
+}
+
+/// Every template id: saved ones, data pack ones, then vanilla's (`listTemplates`).
+pub fn ids() -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut seen = HashSet::new();
+    let s = sources().read().unwrap();
+    if let Some(dir) = &s.generated {
+        if let Ok(nss) = std::fs::read_dir(dir) {
+            for ns in nss.flatten() {
+                let ns_name = ns.file_name().to_string_lossy().into_owned();
+                let base = ns.path().join("structure");
+                let mut stack = vec![base.clone()];
+                while let Some(d) = stack.pop() {
+                    let Ok(rd) = std::fs::read_dir(&d) else { continue };
+                    for e in rd.flatten() {
+                        let p = e.path();
+                        if p.is_dir() {
+                            stack.push(p);
+                        } else if let Some(rel) = p.strip_prefix(&base).ok().and_then(|r| r.to_str()).and_then(|r| r.strip_suffix(".nbt")) {
+                            let id = format!("{ns_name}:{}", rel.replace('\\', "/"));
+                            if seen.insert(id.clone()) {
+                                out.push(id);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut packs: Vec<&String> = s.packs.keys().collect();
+    packs.sort();
+    for id in packs {
+        if seen.insert(id.clone()) {
+            out.push(id.clone());
+        }
+    }
+    for n in crate::vanilla::structures().names() {
+        let id = format!("minecraft:{n}");
+        if seen.insert(id.clone()) {
+            out.push(id);
+        }
+    }
+    out
 }
 
 /// `StructureTemplateManager.getOrEmpty`.
 pub fn get(name: &str) -> Arc<Template> {
-    static CACHE: OnceLock<RwLock<HashMap<String, Arc<Template>>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(Default::default);
-    let key = strip(name);
-    if let Some(t) = cache.read().unwrap().get(key) {
+    static EMPTY: OnceLock<Arc<Template>> = OnceLock::new();
+    find(name).unwrap_or_else(|| EMPTY.get_or_init(Default::default).clone())
+}
+
+/// `StructureTemplateManager.get`: the world's saved templates first, then data packs, then
+/// the vanilla jar.
+pub fn find(name: &str) -> Option<Arc<Template>> {
+    let key = full_id(name);
+    if let Some(t) = cache().read().unwrap().get(&key) {
         return t.clone();
     }
-    let t = Arc::new(load(key).unwrap_or_default());
-    cache.write().unwrap().entry(key.to_string()).or_insert(t).clone()
+    let t = load(&key).map(Arc::new);
+    cache().write().unwrap().entry(key).or_insert(t).clone()
+}
+
+/// `StructureTemplateManager.store`: keep a template made in game under `id`.
+pub fn store(id: &str, t: Template) -> Arc<Template> {
+    let t = Arc::new(t);
+    cache().write().unwrap().insert(full_id(id), Some(t.clone()));
+    t
+}
+
+/// `StructureTemplateManager.remove`.
+pub fn forget(id: &str) {
+    cache().write().unwrap().remove(&full_id(id));
+}
+
+/// `StructureTemplateManager.save`: write a stored template to `generated/<ns>/structure/`.
+pub fn save(id: &str) -> bool {
+    let Some(Some(t)) = cache().read().unwrap().get(&full_id(id)).cloned() else { return false };
+    let Some(path) = generated_path(id) else { return false };
+    let Some(parent) = path.parent() else { return false };
+    if std::fs::create_dir_all(parent).is_err() {
+        return false;
+    }
+    crate::world::write_gzip_nbt(&path, &t.save()).is_ok()
 }
 
 fn ints(t: Option<&[Tag]>) -> P {
@@ -72,9 +190,42 @@ pub fn read_state(c: &Compound) -> u16 {
     r.state(name, |k| props.and_then(|p| p.str(k))).unwrap_or(blocks().s_air)
 }
 
-fn load(name: &str) -> Option<Template> {
-    let out = crate::vanilla::structures().get(name)?;
-    let tag = crate::nbt::read_root(&out).ok()?;
+/// `NbtUtils.writeBlockState`: "id" and, for blocks with properties, all of them.
+pub fn write_state(state: u16) -> Compound {
+    let r = registry();
+    let b = r.block_of(state);
+    let mut c = Compound::new();
+    c.insert("id", Tag::String(format!("minecraft:{}", b.name)));
+    if !b.props.is_empty() {
+        let mut p = Compound::new();
+        for (k, v) in r.props(state) {
+            p.insert(k, Tag::String(v.to_string()));
+        }
+        c.insert("properties", Tag::Compound(p));
+    }
+    c
+}
+
+fn load(id: &str) -> Option<Template> {
+    let bytes = (|| {
+        if let Some(path) = generated_path(id) {
+            if let Ok(b) = std::fs::read(&path) {
+                return Some(b);
+            }
+        }
+        if let Some(b) = sources().read().unwrap().packs.get(id) {
+            return Some(b.to_vec());
+        }
+        crate::vanilla::structures().get(id.strip_prefix("minecraft:")?)
+    })()?;
+    let tag = if bytes.starts_with(&[0x1f, 0x8b]) {
+        use std::io::Read as _;
+        let mut raw = Vec::new();
+        flate2::read::GzDecoder::new(&bytes[..]).read_to_end(&mut raw).ok()?;
+        crate::nbt::read_root(&raw).ok()?
+    } else {
+        crate::nbt::read_root(&bytes).ok()?
+    };
     Some(Template::from_nbt(&tag))
 }
 
@@ -104,6 +255,66 @@ impl Template {
     }
 
     /// `getSize(rotation)`.
+    /// `StructureTemplate.save`.
+    pub fn save(&self) -> Compound {
+        let ints = |p: P| Tag::List(3, vec![Tag::Int(p.x), Tag::Int(p.y), Tag::Int(p.z)]);
+        let mut tag = Compound::new();
+        if self.palettes.is_empty() {
+            tag.insert("blocks", Tag::List(0, Vec::new()));
+            tag.insert("palette", Tag::List(0, Vec::new()));
+        } else {
+            // `SimplePalette`: ids in first-use order; other palettes map their state to the
+            // main palette's id at the same index.
+            let mut maps: Vec<(Vec<u16>, HashMap<u16, i32>)> = vec![Default::default(); self.palettes.len()];
+            let mut list = Vec::new();
+            for (i, b) in self.palettes[0].iter().enumerate() {
+                let id = {
+                    let (states, ids) = &mut maps[0];
+                    *ids.entry(b.state).or_insert_with(|| {
+                        states.push(b.state);
+                        states.len() as i32 - 1
+                    })
+                };
+                let mut c = Compound::new();
+                c.insert("pos", ints(b.pos));
+                c.insert("state", Tag::Int(id));
+                if let Some(n) = &b.nbt {
+                    c.insert("nbt", Tag::Compound((**n).clone()));
+                }
+                list.push(Tag::Compound(c));
+                for (p, (states, ids)) in maps.iter_mut().enumerate().skip(1) {
+                    if let Some(other) = self.palettes[p].get(i) {
+                        // `addMapping`: the state takes the main id.
+                        if (id as usize) >= states.len() {
+                            states.resize(id as usize + 1, blocks().s_air);
+                        }
+                        states[id as usize] = other.state;
+                        ids.insert(other.state, id);
+                    }
+                }
+            }
+            tag.insert("blocks", Tag::List(if list.is_empty() { 0 } else { 10 }, list));
+            let palette = |states: &[u16]| Tag::List(if states.is_empty() { 0 } else { 10 }, states.iter().map(|&s| Tag::Compound(write_state(s))).collect());
+            if maps.len() == 1 {
+                tag.insert("palette", palette(&maps[0].0));
+            } else {
+                tag.insert("palettes", Tag::List(9, maps.iter().map(|(s, _)| palette(s)).collect()));
+            }
+        }
+        let mut ents = Vec::new();
+        for e in &self.entities {
+            let mut c = Compound::new();
+            c.insert("pos", Tag::List(6, e.pos.iter().map(|&v| Tag::Double(v)).collect()));
+            c.insert("blockPos", ints(e.block_pos));
+            c.insert("nbt", Tag::Compound(e.nbt.clone()));
+            ents.push(Tag::Compound(c));
+        }
+        tag.insert("entities", Tag::List(if ents.is_empty() { 0 } else { 10 }, ents));
+        tag.insert("size", ints(self.size));
+        tag.insert("DataVersion", Tag::Int(crate::data::generated::DATA_VERSION));
+        tag
+    }
+
     pub fn size_rotated(&self, r: Rotation) -> P {
         match r {
             Rotation::Cw90 | Rotation::Ccw90 => P::new(self.size.z, self.size.y, self.size.x),
@@ -969,12 +1180,23 @@ mod tests {
         assert!(pal[..first_other].windows(2).all(|w| (w[0].pos.y, w[0].pos.x, w[0].pos.z) <= (w[1].pos.y, w[1].pos.x, w[1].pos.z)));
         assert!(pal.last().unwrap().nbt.is_some());
         let mut n = 0;
-        for name in names() {
-            let t = get(name);
+        for name in ids() {
+            let t = get(&name);
             assert!(!t.palettes.is_empty(), "{name}");
             n += 1;
         }
         assert!(n > 1000);
+    }
+
+    #[test]
+    fn save_reads_back() {
+        for id in ["minecraft:igloo/top", "minecraft:end_city/ship", "minecraft:shipwreck/rightsideup_full"] {
+            let t = get(id);
+            let back = Template::from_nbt(&t.save());
+            assert_eq!(back.size, t.size, "{id}");
+            assert_eq!(back.palettes, t.palettes, "{id}");
+            assert_eq!(back.entities.len(), t.entities.len(), "{id}");
+        }
     }
 
     #[test]
