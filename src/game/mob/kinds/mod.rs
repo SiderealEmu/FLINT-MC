@@ -20,6 +20,7 @@ pub mod parrot;
 pub mod steps;
 pub mod tame;
 pub mod wolf;
+pub mod zombie;
 
 /// What a player's right click on a mob did (vanilla `InteractionResult`).
 #[derive(Clone, Debug, PartialEq)]
@@ -57,6 +58,11 @@ pub enum Kind {
         shaking: bool,
         shake_anim: f32,
         angry: bool,
+    },
+    Zombie {
+        doors: bool,
+        drown: zombie::Affliction,
+        freeze: zombie::Affliction,
     },
 }
 
@@ -290,18 +296,7 @@ pub trait Behavior: Sync + Send {
         if m.t.is_a(base::ANIMAL) {
             return 1 + m.rng.int(3);
         }
-        let mut r = m.xp_reward;
-        if r > 0 {
-            for s in 0..slot::COUNT {
-                if s == slot::SADDLE {
-                    continue;
-                }
-                if !m.equipment[s].is_empty() && m.drop_chances[s] <= 1.0 {
-                    r += 1 + m.rng.int(3);
-                }
-            }
-        }
-        r
+        equipment_xp(m)
     }
     fn can_be_affected(&self, m: &Mob, e: &Effect) -> bool {
         true
@@ -424,6 +419,22 @@ impl Behavior for BasicAnimal {
     }
 }
 
+/// `Mob.getBaseExperienceReward`: the mob's xp plus 1..3 for each equipped item that can drop.
+pub fn equipment_xp(m: &mut Mob) -> i32 {
+    let mut r = m.xp_reward;
+    if r > 0 {
+        for s in 0..slot::COUNT {
+            if s == slot::SADDLE {
+                continue;
+            }
+            if !m.equipment[s].is_empty() && m.drop_chances[s] <= 1.0 {
+                r += 1 + m.rng.int(3);
+            }
+        }
+    }
+    r
+}
+
 static GENERIC: Generic = Generic;
 static BASIC_ANIMAL: BasicAnimal = BasicAnimal;
 
@@ -439,6 +450,8 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::CAT => return &cat::CAT,
         id::OCELOT => return &ocelot::OCELOT,
         id::PARROT => return &parrot::PARROT,
+        id::ZOMBIE => return &zombie::ZOMBIE,
+        id::HUSK => return &zombie::HUSK,
         _ => {}
     }
     if super::types::get(ty).is_a(super::types_gen::base::ANIMAL) {

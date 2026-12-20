@@ -28,11 +28,20 @@ pub struct MeleeAttack {
     recalc: i32,
     next_attack: i32,
     last_can_use: u64,
+    /// `ZombieAttackGoal.raiseArmTicks` (zombies raise their arms just before a hit).
+    raise_arms: Option<i32>,
 }
 
 impl MeleeAttack {
     pub fn new(speed: f64, follow_unseen: bool) -> MeleeAttack {
-        MeleeAttack { speed, follow_unseen, interval: 20, path: None, pathed: [0.0; 3], recalc: 0, next_attack: 0, last_can_use: 0 }
+        MeleeAttack { speed, follow_unseen, interval: 20, path: None, pathed: [0.0; 3], recalc: 0, next_attack: 0, last_can_use: 0, raise_arms: None }
+    }
+
+    /// `ZombieAttackGoal`: the mob is aggressive (arms raised) only from 5 ticks after the
+    /// goal started, while the next hit is less than half an interval away.
+    pub fn zombie_arms(mut self) -> MeleeAttack {
+        self.raise_arms = Some(0);
+        self
     }
 
     /// `checkAndPerformAttack`.
@@ -81,6 +90,9 @@ impl Goal for MeleeAttack {
         m.set_aggressive(true);
         self.recalc = 0;
         self.next_attack = 0;
+        if self.raise_arms.is_some() {
+            self.raise_arms = Some(0);
+        }
     }
     fn stop(&mut self, m: &mut Mob, cx: &mut Cx) {
         let t = m.target.and_then(|id| cx.scene.get(id));
@@ -122,6 +134,11 @@ impl Goal for MeleeAttack {
         }
         self.next_attack = (self.next_attack - 1).max(0);
         self.attack(m, cx, &t);
+        if let Some(r) = &mut self.raise_arms {
+            *r += 1;
+            let up = *r >= 5 && self.next_attack < adjusted(self, self.interval) / 2;
+            m.set_aggressive(up);
+        }
     }
     goal_any!();
 }

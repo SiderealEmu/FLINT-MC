@@ -10,6 +10,8 @@
 pub mod attrs;
 pub mod blocks;
 pub mod combat;
+pub mod convert;
+pub mod difficulty;
 pub mod data;
 pub mod fluid;
 pub mod goal;
@@ -140,6 +142,15 @@ impl Damage {
     }
 }
 
+/// What a melee hit does once it lands (vanilla runs these only when the hurt succeeds).
+#[derive(Clone, Debug, Default)]
+pub struct OnHit {
+    /// Set the target on fire for this many ticks (fire aspect, burning zombies).
+    pub ignite: i32,
+    /// Give the target an effect (husks: hunger).
+    pub effect: Option<Effect>,
+}
+
 /// Something a mob does to the world or to other entities, applied after the mob ticks.
 #[derive(Debug)]
 pub enum Action {
@@ -151,6 +162,7 @@ pub enum Action {
         damage: Damage,
         knockback: Option<(f64, f64, f64)>,
         event_only: bool,
+        on_hit: OnHit,
     },
     /// Set an effect on another entity.
     AddEffect {
@@ -239,10 +251,11 @@ pub enum Action {
     },
     /// Remove an entity (it was picked up, merged...).
     Remove(i32),
-    /// Turn into another type (zombie villager cures, pig into zombified piglin...).
-    Convert {
-        id: i32,
-        to: u16,
+    /// A mob turned into another type (convert.rs): add the new one, on the old one's team.
+    Converted {
+        from: i32,
+        team: Option<Arc<str>>,
+        mob: Spawned,
     },
     /// Pick up an item entity.
     Pickup {
@@ -355,6 +368,8 @@ pub struct Cx<'a> {
     pub mob_drops: bool,
     pub universal_anger: bool,
     pub forgive_dead_players: bool,
+    /// `ServerLevel.isSpawningMonsters`: the spawn_mobs and spawn_monsters rules.
+    pub spawn_monsters: bool,
     pub out: &'a mut Vec<Action>,
 }
 

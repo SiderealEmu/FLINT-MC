@@ -48,6 +48,7 @@ mod bf {
     pub const SHEARED: u32 = 31;
     pub const GLIDING: u32 = 32;
     pub const BREATHING: u32 = 35;
+    pub const SHAKING: u32 = 40;
     pub const HAS_COLLISION: u32 = 48;
     pub const HAS_GRAVITY: u32 = 49;
     pub const FIRE_IMMUNE: u32 = 50;
@@ -225,6 +226,11 @@ fn metadata(d: &Synced) -> Meta {
     }
     if d.ty == ty::OCELOT {
         set(bf::TRUSTING, d.get(m::OCELOT_TRUSTING).as_bool());
+    }
+    if matches!(d.ty, ty::ZOMBIE | ty::HUSK | ty::DROWNED | ty::ZOMBIE_VILLAGER) {
+        // Bedrock zombies shake (is_shaking) while they turn into drowned or frostbites.
+        let converting = d.get(m::ZOMBIE_DROWNED_CONVERSION).as_bool() || d.get(m::ZOMBIE_FROSTBITE_CONVERSION).as_bool();
+        set(bf::SHAKING, converting);
     }
     let mut variant = None;
     if d.ty == ty::PARROT {

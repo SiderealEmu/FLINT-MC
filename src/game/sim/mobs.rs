@@ -57,6 +57,9 @@ pub(super) struct Env {
     mob_drops: bool,
     universal_anger: bool,
     forgive_dead_players: bool,
+    spawn_monsters: bool,
+    /// The active level's dimension type.
+    dim: &'static Dim,
 }
 
 impl Env {
@@ -70,13 +73,14 @@ impl Env {
             mob_griefing: self.mob_griefing,
             raining: self.raining,
             thundering: self.thundering,
-            dim: &Dim::OVERWORLD,
+            dim: self.dim,
             sky_darken: self.sky_darken,
             monsters_burn: self.monsters_burn,
             max_cramming: self.max_cramming,
             mob_drops: self.mob_drops,
             universal_anger: self.universal_anger,
             forgive_dead_players: self.forgive_dead_players,
+            spawn_monsters: self.spawn_monsters,
             out,
         }
     }
@@ -202,6 +206,11 @@ fn player_ent(p: &Player, now: u64) -> Ent {
 impl Sim {
     fn mob_env(&self) -> Env {
         let day_time = self.time.day_time();
+        let dim: &'static Dim = match self.dim() {
+            crate::world::dim::Dim::Overworld => &Dim::OVERWORLD,
+            crate::world::dim::Dim::Nether => &Dim::NETHER,
+            crate::world::dim::Dim::End => &Dim::END,
+        };
         Env {
             tick: self.world.game_time(),
             day_time,
@@ -215,11 +224,14 @@ impl Sim {
             raining: self.time.is_raining(),
             thundering: self.time.is_thundering(),
             sky_darken: self.time.sky_darken(),
-            monsters_burn: mob::monsters_burn(&Dim::OVERWORLD, day_time),
+            monsters_burn: mob::monsters_burn(dim, day_time),
             max_cramming: self.rules.int("max_entity_cramming"),
             mob_drops: self.rules.bool("mob_drops"),
             universal_anger: self.rules.bool("universal_anger"),
             forgive_dead_players: self.rules.bool("forgive_dead_players"),
+            // ServerLevel.isSpawningMonsters.
+            spawn_monsters: self.rules.bool("spawn_mobs") && self.rules.bool("spawn_monsters"),
+            dim,
         }
     }
 
@@ -610,21 +622,34 @@ impl Sim {
             }
             let mut more = Vec::new();
             match a {
-                Action::Hurt { target, amount, damage, knockback, event_only } => {
+                Action::Hurt { target, amount, damage, knockback, event_only, on_hit } => {
+                    let source = damage.attacker;
+                    let mut hit = false;
                     if event_only {
                         updates.push(MobUpdate::Damage { id: target, kind: damage.kind, attacker: damage.attacker, direct: damage.direct, pos: damage.pos });
                     } else if let Some(m) = self.mobs.list.get_mut(&target) {
                         let mut cx = env.cx(region, scene, &mut more);
                         if combat::hurt(m, &mut cx, damage, amount) {
+                            hit = true;
                             if let Some((s, x, z)) = knockback {
                                 combat::knockback(m, s, x, z);
                             }
                         }
                     } else if self.players.contains_key(&target) {
                         if self.hurt(target, amount, damage.kind, damage.attacker, 0.0) {
+                            hit = true;
                             if let Some((s, x, z)) = knockback {
                                 self.knock_player(target, s, x, z);
                             }
+                        }
+                    }
+                    // Post-attack effects of a landed hit (fire aspect, burning zombies, husks).
+                    if hit {
+                        if on_hit.ignite > 0 {
+                            more.push(Action::Ignite { target, ticks: on_hit.ignite });
+                        }
+                        if let Some(effect) = on_hit.effect {
+                            more.push(Action::AddEffect { target, effect, source });
                         }
                     }
                 }
@@ -713,6 +738,8 @@ impl Sim {
                         if m.fire_ticks < ticks {
                             m.fire_ticks = ticks;
                         }
+                    } else if let Some(p) = self.players.get_mut(&target) {
+                        super::environment::ignite_for(p, ticks);
                     }
                 }
                 // Not wired yet: explosions, conversions, item pickup, portals, block
@@ -722,8 +749,14 @@ impl Sim {
                     let how = if griefing { super::explosion::Interaction::Mob } else { super::explosion::Interaction::None };
                     self.explode(pos, power, fire, how, by, by);
                 }
-                Action::Convert { .. }
-                | Action::Pickup { .. }
+                Action::Converted { from, team, mob } => {
+                    let _ = from;
+                    if let Some(t) = team {
+                        self.join_team(&mob.0.uuid.to_string(), &t);
+                    }
+                    self.add_mob(*mob.0);
+                }
+                Action::Pickup { .. }
                 | Action::LowerCauldron { .. }
                 | Action::Portal { .. }
                 | Action::Touch { .. }

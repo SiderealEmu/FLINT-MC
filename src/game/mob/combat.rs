@@ -2,7 +2,7 @@
 //! and protection, knockback, death and drops, healing, and effects.
 
 use super::types_gen::{attr, base};
-use super::{Action, Cx, Damage, Mob, MobType, slot};
+use super::{Action, Cx, Damage, Mob, MobType, OnHit, slot};
 use crate::game::DamageKind;
 use crate::game::ItemStack;
 use crate::game::effect::{self, Effect};
@@ -106,7 +106,7 @@ pub fn hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
         }
     }
     if full {
-        cx.push(Action::Hurt { target: m.id, amount: 0.0, damage: d, knockback: None, event_only: true });
+        cx.push(Action::Hurt { target: m.id, amount: 0.0, damage: d, knockback: None, event_only: true, on_hit: OnHit::default() });
         if !d.kind.no_impact() {
             m.mark_moved();
         }
@@ -620,6 +620,12 @@ pub fn attack_damage(m: &Mob, target_ty: u16) -> f32 {
 /// `Mob.doHurtTarget`: hit the target with the mob's attack damage, knockback and fire
 /// aspect. The hit lands when actions are applied.
 pub fn do_hurt_target(m: &mut Mob, cx: &mut Cx, target: i32) {
+    do_hurt_target_then(m, cx, target, OnHit::default());
+}
+
+/// `Mob.doHurtTarget` with a type's extra effects of a landed hit (zombies set targets on
+/// fire, husks give hunger).
+pub fn do_hurt_target_then(m: &mut Mob, cx: &mut Cx, target: i32, mut on_hit: OnHit) {
     let Some(t) = cx.scene.get(target) else {
         return;
     };
@@ -631,17 +637,18 @@ pub fn do_hurt_target(m: &mut Mob, cx: &mut Cx, target: i32) {
     kb += w.enchantment("knockback") as f32;
     let kind = if m.b.aggro_attack(m) { DamageKind::MobAttack } else { DamageKind::MobAttackNoAggro };
     let knockback = if kb > 0.0 { Some((kb as f64 * 0.5, sin(m.yaw * super::DEG) as f64, -cos(m.yaw * super::DEG) as f64)) } else { None };
+    let fire = w.enchantment("fire_aspect");
+    if fire > 0 {
+        on_hit.ignite = on_hit.ignite.max(80 * fire as i32);
+    }
     cx.push(Action::Hurt {
         target,
         amount: dmg,
         damage: Damage { kind, attacker: Some(m.id), direct: Some(m.id), pos: Some(m.pos) },
         knockback,
         event_only: false,
+        on_hit,
     });
-    let fire = w.enchantment("fire_aspect");
-    if fire > 0 {
-        cx.push(Action::Ignite { target, ticks: 80 * fire as i32 });
-    }
     if kb > 0.0 {
         m.vel[0] *= 0.6;
         m.vel[2] *= 0.6;

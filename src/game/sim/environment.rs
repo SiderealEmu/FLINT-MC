@@ -52,7 +52,7 @@ fn set_fire(p: &mut Player, ticks: i32) {
 }
 
 /// `Entity.igniteForTicks`.
-fn ignite_for(p: &mut Player, ticks: i32) {
+pub(super) fn ignite_for(p: &mut Player, ticks: i32) {
     if p.env.fire < ticks {
         set_fire(p, ticks);
     }
