@@ -1,6 +1,7 @@
 # Third-party notices
 
-Flint's own code is under the MIT license in [LICENSE](LICENSE). Some generated data files
+Flint's own code is dual-licensed under MIT ([LICENSE-MIT](LICENSE-MIT)) or Apache-2.0
+([LICENSE-APACHE](LICENSE-APACHE)), at your option. Some generated data files
 are derived from the projects below, which are also under the MIT license.
 
 Mojang's own game files (structure templates, the vanilla data pack, language files) are not
