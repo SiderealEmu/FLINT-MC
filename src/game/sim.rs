@@ -166,7 +166,7 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, world: Arc<World>, onl
                 let Some(msg) = msg else { break };
                 sim.handle(msg);
             }
-            _ = keep.tick(), if !sim.players.is_empty() => {
+            _ = keep.tick(), if !sim.players.is_empty() || sim.has_forced_chunks() => {
                 for p in sim.players.values() {
                     let c = ChunkPos::of_block(p.snap.pos.x.floor() as i32, p.snap.pos.z.floor() as i32);
                     world.keep_loaded(c, view + 1);

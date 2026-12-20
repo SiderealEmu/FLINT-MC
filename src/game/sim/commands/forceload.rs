@@ -90,6 +90,11 @@ impl Sim {
     }
 
     /// Keep force-loaded chunks loaded (generating them if needed, without waiting).
+    /// Whether any chunk is force loaded (they stay loaded with nobody online).
+    pub(in crate::game::sim) fn has_forced_chunks(&self) -> bool {
+        !self.cmd.forced.chunks.is_empty()
+    }
+
     pub(in crate::game::sim) fn keep_forced_loaded(&self) {
         for &(x, z) in &self.cmd.forced.chunks {
             self.world.load_if_ready(ChunkPos { x, z });
