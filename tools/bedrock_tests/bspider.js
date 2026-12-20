@@ -1,5 +1,5 @@
 // Spiders on a Bedrock client: run it while tools/spider_bot.py (Java) lets a spider climb
-// out of a pit, a cave spider bite and a spider jockey shoot. Checks the actor types, the
+// a pillar, a cave spider bite and a spider jockey shoot. Checks the actor types, the
 // wallclimbing flag Geyser shows for the spider's climbing bit, the skeleton seated on the
 // spider (SetActorLink type 1, riding flag), its arrows, and decoding.
 // usage: node bspider.js <port>   (start it about 5 seconds before spider_bot.py; it stops

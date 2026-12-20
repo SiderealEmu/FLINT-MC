@@ -131,9 +131,9 @@ pub trait Behavior: Sync + Send {
     fn can_add_passenger(&self, m: &Mob) -> bool {
         m.passengers.is_empty()
     }
-    /// `couldAcceptPassenger`.
+    /// `couldAcceptPassenger` (markers and ominous item spawners carry nobody).
     fn could_accept_passenger(&self, m: &Mob) -> bool {
-        true
+        !matches!(m.ty, super::types_gen::id::MARKER | super::types_gen::id::OMINOUS_ITEM_SPAWNER)
     }
     /// `getDismountLocationForPassenger` looks for a free cell beside the mob (Animal) rather
     /// than putting the passenger on top.

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Scripted Java 26.4.1 test of spiders against a creative-mode Flint on a flat world: at
-# night a spider in a walled pit climbs out (the climbing bit of its data 16) and bites a
-# survival player; a cave spider's bite poisons for 7 seconds on normal difficulty; a
+# night a spider climbs a pillar (the climbing bit of its data 16) and bites the survival
+# player standing on it; a cave spider's bite poisons for 7 seconds on normal difficulty; a
 # spider jockey (a spider with a skeleton passenger) seats the skeleton with its legs down
 # the spider's sides (SET_PASSENGERS, 0.065 up) and the skeleton shoots the player.
 #
@@ -113,9 +113,10 @@ run('kill @e[type=!player]')
 run('difficulty normal')
 run('time set midnight')
 
-# A spider in a pit with walls four blocks high climbs out to the player and bites.
-run(f'fill {x + 3} {y} {z - 2} {x + 7} {y + 3} {z + 2} stone')
-run(f'fill {x + 4} {y} {z - 1} {x + 6} {y + 3} {z + 1} air')
+# The player stands on a pillar four blocks high, in sight of a spider (targets need line
+# of sight): it climbs the pillar and bites.
+run(f'fill {x - 1} {y} {z - 1} {x + 1} {y + 3} {z + 1} stone')
+run(f'tp @s {x + 0.5} {y + 4} {z + 0.5}')
 sp = summon('spider', SPIDER, x + 5.5, y, z + 0.5)
 run('gamemode survival')
 climbed = wait(lambda: flag_seen(sp, 16, 1), 20)
@@ -126,7 +127,8 @@ flags = [v for i, v in history.get(sp, []) if i == 16]
 ok &= expect(1 in flags and 0 in flags[flags.index(1):], f'and stops climbing on flat ground: {flags}')
 run('gamemode creative')
 run('kill @e[type=!player]')
-run(f'fill {x + 3} {y} {z - 2} {x + 7} {y + 3} {z + 2} air')
+run(f'fill {x - 1} {y} {z - 1} {x + 1} {y + 3} {z + 1} air')
+run(f'tp @s {x + 0.5} {y} {z + 0.5}')
 run('effect clear @s')
 
 # A cave spider's bite poisons for 7 seconds on normal difficulty.
