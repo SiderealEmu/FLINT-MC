@@ -64,7 +64,7 @@ natural spawning, riding and jockeys.
 - [ ] Display entities (text, block, item), interaction entities and mannequins
 - [x] Fishing: rods, the bobber, bites and fishing loot
 - [x] Llama spit and shulker bullets (ready for llamas and shulkers to fire)
-- [ ] Eyes of ender: throwing them, filling end portal frames, opening the portal (in progress)
+- [x] Eyes of ender: throwing them towards strongholds, filling end portal frames, opening the portal
 
 ## Blocks and items
 

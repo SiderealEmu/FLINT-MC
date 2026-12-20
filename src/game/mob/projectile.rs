@@ -46,6 +46,9 @@ pub enum Class {
     Spit,
     /// `ShulkerBullet`: homes in on its target along the block grid.
     Bullet,
+    /// `EyeOfEnder`: not a vanilla projectile (no owner, hits nothing), but it flies here
+    /// the same way.
+    Eye,
 }
 
 /// The class a type flies as, for the types Flint flies.
@@ -59,6 +62,7 @@ pub fn class(ty: u16) -> Option<Class> {
         id::FISHING_BOBBER => Some(Class::Bobber),
         id::LLAMA_SPIT => Some(Class::Spit),
         id::SHULKER_BULLET => Some(Class::Bullet),
+        id::EYE_OF_ENDER => Some(Class::Eye),
         _ => None,
     }
 }
@@ -119,6 +123,11 @@ pub struct Proj {
     pub hook: Hook,
     // ----- ShulkerBullet -----
     pub bullet: Bullet,
+    // ----- EyeOfEnder -----
+    /// Where it flies (`target`), and whether it drops as an item at the end (else it
+    /// shatters).
+    pub signal: Option<[f64; 3]>,
+    pub survive: bool,
 }
 
 /// A shulker bullet's own state (the fields of `ShulkerBullet`).
@@ -204,6 +213,7 @@ pub fn default_item(ty: u16) -> ItemStack {
         id::SPLASH_POTION => "splash_potion",
         id::LINGERING_POTION => "lingering_potion",
         id::FIREBALL | id::SMALL_FIREBALL => "fire_charge",
+        id::EYE_OF_ENDER => "ender_eye",
         _ => super::types::get(ty).name,
     };
     crate::data::items::item_id(name).map_or(ItemStack::EMPTY, |i| ItemStack::new(i, 1))
@@ -345,6 +355,14 @@ pub fn set_item(m: &mut Mob, item: ItemStack) {
         Some(Class::Hurting) if is_fireball(ty) => {
             let item = if item.is_empty() { default_item(ty) } else { item.with_count(1) };
             m.data.set(meta::FIREBALL_ITEM_STACK, super::data::Value::Item(item.clone()));
+            if let Some(p) = proj_mut(m) {
+                p.item = item;
+            }
+        }
+        // `EyeOfEnder.setItem`: one of the stack, or the default eye.
+        Some(Class::Eye) => {
+            let item = if item.is_empty() { default_item(ty) } else { item.with_count(1) };
+            m.data.set(meta::EYE_OF_ENDER_ITEM_STACK, super::data::Value::Item(item.clone()));
             if let Some(p) = proj_mut(m) {
                 p.item = item;
             }
@@ -516,6 +534,28 @@ pub fn shulker_bullet(owner: &Mob, target: (i32, Uuid), avoid_axis: u8) -> Mob {
 /// A shulker bullet's homing state.
 pub fn bullet(m: &Mob) -> Option<&Bullet> {
     proj(m).filter(|_| m.ty == id::SHULKER_BULLET).map(|p| &p.bullet)
+}
+
+/// An eye of ender at a position, showing one of `item` (`new EyeOfEnder(level, x, y, z)`
+/// and `setItem`). Send it off with `signal_to`.
+pub fn eye_of_ender(pos: [f64; 3], item: ItemStack) -> Mob {
+    let mut m = new(id::EYE_OF_ENDER, pos);
+    set_item(&mut m, item);
+    m
+}
+
+/// `EyeOfEnder.signalTo`: towards `target`, or, when that is over 12 blocks away sideways,
+/// to a point 12 blocks its way and 8 up. Four times in five it drops back as an item.
+pub fn signal_to(m: &mut Mob, target: [f64; 3]) {
+    let d = [target[0] - m.pos[0], target[2] - m.pos[2]];
+    let h = (d[0] * d[0] + d[1] * d[1]).sqrt();
+    let to = if h > 12.0 { [m.pos[0] + d[0] / h * 12.0, m.pos[1] + 8.0, m.pos[2] + d[1] / h * 12.0] } else { target };
+    let survive = m.rng.int(5) > 0;
+    if let Some(p) = proj_mut(m) {
+        p.signal = Some(to);
+        p.life = 0;
+        p.survive = survive;
+    }
 }
 
 /// `PotionContents.getColor` for a tipped arrow (None for an arrow without potion contents).
@@ -821,6 +861,9 @@ impl Behavior for ProjectileBehavior {
         if m.ty == id::FIREWORK_ROCKET {
             m.data.set(meta::FIREWORK_ROCKET_ENTITY_ID_FIREWORKS_ITEM, super::data::Value::Item(default_item(m.ty)));
         }
+        if m.ty == id::EYE_OF_ENDER {
+            m.data.set(meta::EYE_OF_ENDER_ITEM_STACK, super::data::Value::Item(default_item(m.ty)));
+        }
         // Shulker bullets fly through blocks (they still hit them).
         if m.ty == id::SHULKER_BULLET {
             m.no_physics = true;
@@ -839,6 +882,11 @@ impl Behavior for ProjectileBehavior {
 
     fn save(&self, m: &Mob, c: &mut Compound) {
         let Some(p) = proj(m) else { return };
+        // An eye of ender is no `Projectile`: only its item is saved.
+        if m.ty == id::EYE_OF_ENDER {
+            c.insert("Item", Tag::Compound(p.item.to_nbt()));
+            return;
+        }
         if let Some(o) = p.owner {
             c.insert("Owner", super::save::uuid_tag(o));
         }
@@ -904,7 +952,7 @@ impl Behavior for ProjectileBehavior {
                 c.insert("TYD", Tag::Double(b.delta[1]));
                 c.insert("TZD", Tag::Double(b.delta[2]));
             }
-            Some(Class::Bobber) | Some(Class::Spit) | None => {}
+            Some(Class::Bobber) | Some(Class::Spit) | Some(Class::Eye) | None => {}
         }
     }
 
@@ -978,6 +1026,10 @@ impl Behavior for ProjectileBehavior {
                     first_pick: None,
                 };
             }
+            Some(Class::Eye) => {
+                let item = c.compound("Item").map(ItemStack::from_nbt).unwrap_or_else(|| default_item(ty));
+                set_item(m, item);
+            }
             Some(Class::Bobber) | Some(Class::Spit) | None => {}
         }
         if let Some(p) = proj_mut(m) {
@@ -989,9 +1041,10 @@ impl Behavior for ProjectileBehavior {
     }
 }
 
-/// Whether a type is one Flint flies (and so carries `Kind::Projectile`).
+/// Whether a type is one Flint flies (and so carries `Kind::Projectile`): the projectiles,
+/// and eyes of ender.
 pub fn is_flown(ty: u16) -> bool {
-    class(ty).is_some() && super::types::get(ty).is_a(base::PROJECTILE)
+    class(ty).is_some() && (super::types::get(ty).is_a(base::PROJECTILE) || ty == id::EYE_OF_ENDER)
 }
 
 /// Whether the sim ticks a type itself (`Sim::tick_projectiles`) instead of `tick_mobs`:

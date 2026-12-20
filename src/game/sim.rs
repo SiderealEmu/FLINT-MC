@@ -66,6 +66,8 @@ mod firework_tests;
 mod fishing_tests;
 #[cfg(test)]
 mod mob_shot_tests;
+#[cfg(test)]
+mod eye_tests;
 mod lightning;
 #[cfg(test)]
 mod lightning_tests;
@@ -2160,6 +2162,9 @@ impl Sim {
         }
         if info.name == "firework_rocket" {
             self.use_firework_on(id, hand, [x, y, z], face, cursor);
+            return;
+        }
+        if info.name == "ender_eye" && self.use_ender_eye_on(id, slot, [x, y, z]) {
             return;
         }
         if buckets::bucket_content(info.name).is_some() {

@@ -443,6 +443,30 @@ async function main() {
     check('with the bullet hit sound', sounds(m).includes('bullet.hit'), short(sounds(m)))
   }
 
+  // ---- the twelfth eye of ender in a ring of end portal frames opens the portal ----
+  {
+    const ring = []
+    for (let i = 0; i < 3; i++) ring.push([4 + i, -5, 'south'], [4 + i, -1, 'north'], [3, -4 + i, 'east'], [7, -4 + i, 'west'])
+    for (const [dx, dz, facing] of ring) await run(`setblock ${at(dx, 0, dz)} end_portal_frame[facing=${facing},eye=${!(dx === 5 && dz === -1)}]`, 100)
+    await run('clear BedProj')   // the fishing catch took slot 1
+    await run('give BedProj ender_eye 2', 400)
+    await walk(X + 5.5, Z + 1.5)
+    m = mark()
+    c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use', actions: [],
+      transaction_data: { action_type: 'click_block', trigger_type: 'player_input', block_position: { x: X + 5, y, z: Z - 1 }, face: 1, hotbar_slot: 0, hand: 'main_hand',
+        held_item: { network_id: 0 }, player_pos: eye, click_pos: { x: 0.5, y: 1, z: 0.5 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
+    await sleep(700)
+    const ups = since(m, 'update_block')
+    const upAt = (dx, dz) => ups.filter(p => p.position.x === X + dx && p.position.y === y && p.position.z === Z + dz).map(p => p.block_runtime_id)
+    check('an eye of ender goes into the frame (update_block)', upAt(5, -1).length > 0, short(ups.map(p => p.position)))
+    check('with the fill sound (block.end_portal_frame.fill)', sounds(m).includes('block.end_portal_frame.fill'), short(sounds(m)))
+    const inner = []
+    for (let i = 0; i < 3; i++) for (let k = 0; k < 3; k++) inner.push(upAt(4 + i, -4 + k).pop())
+    check('end portal blocks fill the middle', inner.every(v => v !== undefined && v === inner[0]), short(inner))
+    const ps = since(m, 'play_sound').map(p => p.name)
+    check('with the portal sound (block.end_portal.spawn)', ps.includes('block.end_portal.spawn'), short(ps))
+  }
+
   await run('gamerule natural_health_regeneration true')
   await run('difficulty easy')
   clearInterval(timer)

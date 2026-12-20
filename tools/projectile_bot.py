@@ -506,6 +506,27 @@ def main():
         a.send(1, vi(bullets[0][0])); a.pump(0.4)
         expect(bullets[0][0] in a.removed(), 'hitting a shulker bullet breaks it')
         expect('minecraft:entity.shulker_bullet.hurt' in a.sound_names(), f'with its hurt sound ({a.sound_names()})')
+
+    # ---- the twelfth eye of ender in a ring of end portal frames opens the portal ----
+    x0, z0 = x + 4, z - 4
+    ring = [((x0 + i, z0 - 1), 'south') for i in range(3)] + [((x0 + i, z0 + 3), 'north') for i in range(3)] \
+        + [((x0 - 1, z0 + i), 'east') for i in range(3)] + [((x0 + 3, z0 + i), 'west') for i in range(3)]
+    last = (x0 + 1, z0 + 3)
+    for (fx, fz), facing in ring:
+        a.run(f'setblock {fx} {y} {fz} end_portal_frame[facing={facing},eye={str((fx, fz) != last).lower()}]', 0.1)
+    a.run('clear ProjOp')   # the fishing catch took slot 1
+    a.run('give ProjOp ender_eye 2', 0.4)
+    a.hold(0)
+    a.walk(x0 + 1.5, z0 + 5.5); a.pump(0.3)
+    a.events.clear()
+    a.use_on(last[0], y, last[1]); a.pump(0.6)
+    ups = {e[1]: e[2] for e in a.events if e[0] == 'block_update'}
+    lev = [(e[1], e[2]) for e in a.events if e[0] == 'level_event']
+    expect((last[0], y, last[1]) in ups, f'the frame takes the eye ({sorted(ups)})')
+    expect((1503, (last[0], y, last[1])) in lev, f'level event 1503 at the frame ({lev})')
+    inner = [ups.get((x0 + i, y, z0 + k)) for i in range(3) for k in range(3)]
+    expect(all(v is not None and v == inner[0] and v != 0 for v in inner), f'end portal blocks fill the middle ({inner})')
+    expect(any(e == 1038 for e, _ in lev), f'with the portal sound (level event 1038, {lev})')
     print('done')
 
 if __name__ == '__main__':

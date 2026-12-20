@@ -18,6 +18,7 @@ use crate::game::mob::{self, Damage, Mob, MobType, combat};
 use crate::nbt::Tag;
 
 mod bullet;
+mod eye;
 mod firework;
 mod fishing;
 mod spit;
@@ -396,6 +397,7 @@ fn bedrock_sound(java: &str) -> &'static str {
         "entity.fishing_bobber.throw" => "throw",
         "entity.fishing_bobber.splash" => "splash",
         "entity.shulker_bullet.hit" | "entity.shulker_bullet.hurt" => "bullet.hit",
+        "entity.ender_eye.launch" => "throw",
         _ => "",
     }
 }
@@ -451,6 +453,7 @@ impl Sim {
                 Some(Class::Bobber) => self.bobber_tick(&mut m),
                 Some(Class::Spit) => self.spit_tick(&mut m),
                 Some(Class::Bullet) => self.bullet_tick(&mut m),
+                Some(Class::Eye) => self.eye_tick(&mut m),
                 None if m.ty == ty::AREA_EFFECT_CLOUD => self.cloud_tick(&mut m),
                 None if m.ty == ty::LIGHTNING_BOLT => self.lightning_tick(&mut m),
                 None => {}
@@ -945,7 +948,7 @@ impl Sim {
             Some(Class::Bobber) => self.bobber_hit(m, hit),
             Some(Class::Spit) => self.spit_hit(m, owner, hit),
             Some(Class::Bullet) => self.bullet_hit(m, owner, hit),
-            None => {}
+            Some(Class::Eye) | None => {}
         }
         false
     }
@@ -2256,6 +2259,7 @@ impl Sim {
             "trident" => return self.start_aiming_trident(id, hand),
             "firework_rocket" => return self.boost_with_firework(id, hand),
             "fishing_rod" => return self.use_fishing_rod(id, hand),
+            "ender_eye" => return self.throw_ender_eye(id, hand),
             _ => return false,
         };
         if self.on_cooldown(id, stack.id) {
