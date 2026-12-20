@@ -458,6 +458,39 @@ fn fiddle(r: i64) -> f64 {
     (uniform - 0.5) * 0.9
 }
 
+/// `BiomeManager.getBiome`: the biome at one block, picked among the 8 nearest noise
+/// biomes (`noise(qx, qy, qz)`) by fiddled distance. `zseed` is `zoom_seed(seed)`.
+pub fn block_biome(zseed: i64, x: i32, y: i32, z: i32, noise: &mut dyn FnMut(i32, i32, i32) -> BiomeId) -> BiomeId {
+    let (ax, ay, az) = (x - 2, y - 2, z - 2);
+    let (px, py, pz) = (ax >> 2, ay >> 2, az >> 2);
+    let (fx, fy, fz) = ((ax & 3) as f64 / 4.0, (ay & 3) as f64 / 4.0, (az & 3) as f64 / 4.0);
+    let mut min_i = 0;
+    let mut min_d = f64::INFINITY;
+    for i in 0..8 {
+        let (xe, ye, ze) = (i & 4 == 0, i & 2 == 0, i & 1 == 0);
+        let (cx, cy, cz) = (if xe { px } else { px + 1 }, if ye { py } else { py + 1 }, if ze { pz } else { pz + 1 });
+        let mut f = zseed;
+        for s in [cx, cy, cz, cx, cy, cz] {
+            f = lcg(f, s as i64);
+        }
+        let fid_x = fiddle(f);
+        f = lcg(f, zseed);
+        let fid_y = fiddle(f);
+        f = lcg(f, zseed);
+        let fid_z = fiddle(f);
+        let dx = if xe { fx } else { fx - 1.0 } + fid_x;
+        let dy = if ye { fy } else { fy - 1.0 } + fid_y;
+        let dz = if ze { fz } else { fz - 1.0 } + fid_z;
+        // Vanilla's order: z, then y, then x.
+        let d = dz * dz + dy * dy + dx * dx;
+        if min_d > d {
+            min_i = i;
+            min_d = d;
+        }
+    }
+    noise(if min_i & 4 == 0 { px } else { px + 1 }, if min_i & 2 == 0 { py } else { py + 1 }, if min_i & 1 == 0 { pz } else { pz + 1 })
+}
+
 /// Per-block biomes of one chunk from the noise biomes of it and its 8 neighbours
 /// (`CachedChunkBiomeResolver`). `nb(dx, dz)` gives the neighbour at chunk offset dx, dz.
 pub fn fill_block_biomes(cx: i32, cz: i32, min_y: i32, height: i32, seed: i64, nb: &dyn Fn(i32, i32) -> Arc<NoiseBiomes>, out: &mut [BiomeId]) {
