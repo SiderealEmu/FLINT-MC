@@ -32,6 +32,11 @@ pub struct Ctx<'a> {
     /// Makes an explorer map (`exploration_map`): a new map id and the structure it points
     /// at, or None when nothing was found. Without it explorer maps stay blank.
     pub explore: Option<&'a dyn Fn(&ExploreMap) -> Option<(i32, [i32; 3])>>,
+    /// The roll's luck (`LootParams.luck`; fishing: luck of the sea plus the player's luck).
+    /// Entries weigh `weight + quality * luck`.
+    pub luck: f32,
+    /// The biome at the origin (`location_check` tests only biomes).
+    pub biome: Option<&'a str>,
 }
 
 /// What an `exploration_map` function asks for (vanilla `ExplorationMapFunction`).
@@ -55,6 +60,8 @@ pub struct This {
     /// `type_specific/sheep`: sheared.
     pub sheared: Option<bool>,
     pub on_fire: bool,
+    /// `type_specific/fishing_hook`: whether the bobber fishes in open water.
+    pub open_water: Option<bool>,
 }
 
 /// An entity predicate against the "this" entity. Parts it cannot test fail.
@@ -68,6 +75,7 @@ fn this_matches(t: &This, p: &Value) -> bool {
             })
         }),
         "type_specific/sheep" => v["sheared"].as_bool().is_none_or(|s| t.sheared == Some(s)),
+        "type_specific/fishing_hook" => v["in_open_water"].as_bool().is_none_or(|w| t.open_water == Some(w)),
         "flags" => v.as_object().is_some_and(|o| o.iter().all(|(f, want)| f == "is_on_fire" && want.as_bool() == Some(t.on_fire))),
         _ => false,
     })
@@ -216,17 +224,19 @@ fn roll_pool(pool: &Value, ctx: &Ctx, out: &mut Vec<ItemStack>, depth: u8) {
     for e in arr(&pool["entries"]) {
         expand(e, ctx, &mut cands);
     }
+    // `LootPoolSingletonContainer.getWeight`: floor(weight + quality * luck); entries that
+    // weigh nothing drop out.
+    let weight = |e: &Value| (e["weight"].as_f64().unwrap_or(1.0) as i32 as f32 + e["quality"].as_f64().unwrap_or(0.0) as i32 as f32 * ctx.luck).floor().max(0.0) as u32;
+    let w: Vec<u32> = cands.iter().map(|e| weight(e)).collect();
+    let cands: Vec<&Value> = cands.into_iter().zip(&w).filter(|&(_, &wi)| wi > 0).map(|(e, _)| e).collect();
+    let w: Vec<u32> = w.into_iter().filter(|&wi| wi > 0).collect();
     if cands.is_empty() {
         return;
     }
     let pick = if cands.len() == 1 {
         cands[0]
     } else {
-        let w: Vec<u32> = cands.iter().map(|e| e["weight"].as_u64().unwrap_or(1).max(0) as u32).collect();
         let total: u32 = w.iter().sum();
-        if total == 0 {
-            return;
-        }
         let mut r = fastrand::u32(0..total);
         let mut chosen = cands[0];
         for (e, &wi) in cands.iter().zip(&w) {
@@ -380,6 +390,19 @@ fn condition(c: &Value, ctx: &Ctx) -> bool {
             fastrand::f32() < p
         }
         "killed_by_player" => ctx.killed_by_player,
+        // Only a biome test is known here (fishing's bamboo in jungles); other parts fail.
+        "location_check" => {
+            let p = &c["predicate"];
+            let biome = ctx.biome.map(strip);
+            biome.is_some_and(|b| {
+                p.as_object().is_some_and(|o| o.keys().all(|k| k == "biomes"))
+                    && match &p["biomes"] {
+                        Value::String(s) => registry_set("worldgen/biome", s).iter().any(|n| n == b),
+                        Value::Array(l) => l.iter().filter_map(|v| v.as_str()).any(|s| strip(s) == b),
+                        _ => false,
+                    }
+            })
+        }
         "entity_properties" => strip(c["entity"].as_str().unwrap_or("")) == "this" && ctx.this.is_some_and(|t| this_matches(t, &c["predicate"])),
         "value_check" => {
             let v = number(&c["value"], ctx);
@@ -501,7 +524,7 @@ fn int_range(v: &Value, ctx: &Ctx) -> i32 {
 }
 
 /// Enchantment level-based value: `{"type":"linear","base":..,"per_level_above_first":..}`.
-fn level_based(v: &Value, lvl: f32) -> f32 {
+pub(crate) fn level_based(v: &Value, lvl: f32) -> f32 {
     match v {
         Value::Number(n) => n.as_f64().unwrap_or(0.0) as f32,
         Value::Object(m) => match m.get("type").and_then(|t| t.as_str()).map(strip) {
