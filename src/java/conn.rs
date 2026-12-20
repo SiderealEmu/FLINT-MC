@@ -1737,6 +1737,23 @@ impl Play {
                     b.text_nbt(message);
                 });
             }
+            Event::PortalTravel => {
+                // Vanilla `TeleportTransition.playPortalSound`: level event 1032, which the
+                // client plays where the player is.
+                self.c.send(cb::LEVEL_EVENT, |b| {
+                    b.i32_be(1032);
+                    b.block_pos(0, 0, 0);
+                    b.i32_be(0);
+                    b.bool(false);
+                });
+            }
+            Event::ShowCredits => {
+                // `ServerPlayer.showEndCredits`: game event 4 (win game).
+                self.c.send(cb::GAME_EVENT, |b| {
+                    b.u8(4);
+                    b.f32_be(0.0);
+                });
+            }
             Event::YouRespawned { pos } => {
                 self.dead = false;
                 self.pos = *pos;

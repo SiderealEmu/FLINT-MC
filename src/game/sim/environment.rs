@@ -265,6 +265,8 @@ impl Sim {
             self.turtle_egg_trample([pos[0].floor() as i32, (pos[1] - 0.2).floor() as i32, pos[2].floor() as i32], 100);
         }
         let mut inside = Inside::default();
+        // The first portal block the player is in (sim/portal.rs).
+        let mut portal: Option<(crate::game::player::PortalKind, [i32; 3])> = None;
         let inner = Aabb { min: b.min.map(|v| v + 1.0e-5_f32 as f64), max: b.max.map(|v| v - 1.0e-5_f32 as f64) };
         let (lo, hi) = (inner.min.map(|v| v.floor() as i32), inner.max.map(|v| v.floor() as i32));
         for x in lo[0]..=hi[0] {
@@ -315,6 +317,14 @@ impl Sim {
                                 inside.before.push((EXTINGUISH, After::LowerCauldron([x, y, z])));
                                 inside.on[EXTINGUISH] = true;
                             }
+                            Special::NetherPortal if portal.is_none() => portal = Some((crate::game::player::PortalKind::Nether, [x, y, z])),
+                            Special::EndPortal if portal.is_none() => {
+                                // `EndPortalBlock.SHAPE`: only the middle of the block counts.
+                                let o = Aabb { min: [x as f64, y as f64 + 6.0 / 16.0, z as f64], max: [x as f64 + 1.0, y as f64 + 12.0 / 16.0, z as f64 + 1.0] };
+                                if o.intersects(&b) {
+                                    portal = Some((crate::game::player::PortalKind::End, [x, y, z]));
+                                }
+                            }
                             _ => {}
                         }
                     }
@@ -329,6 +339,9 @@ impl Sim {
                     }
                 }
             }
+        }
+        if let Some((kind, at)) = portal {
+            self.player_in_portal(id, kind, at);
         }
         for (kind, amount) in hurts {
             self.hurt(id, amount, kind, None, 0.0);

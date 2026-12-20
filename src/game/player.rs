@@ -99,6 +99,8 @@ pub struct Player {
     pub shoulder_since: u64,
     /// Flying, as the client last said (only counts in creative and spectator).
     pub flying: bool,
+    /// Standing in portals (sim/portal.rs).
+    pub portal: PortalState,
     /// Everything else from the save file, written back unchanged.
     pub extra: Compound,
 }
@@ -124,6 +126,36 @@ pub struct Env {
     pub last_pos: Option<[f64; 3]>,
     /// The air supply the client was last told.
     pub air_sent: i32,
+}
+
+/// Which kind of portal a player stands in.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PortalKind {
+    Nether,
+    End,
+}
+
+/// Time spent in a portal (vanilla `PortalProcessor`).
+#[derive(Clone, Copy, Debug)]
+pub struct PortalTimer {
+    pub kind: PortalKind,
+    /// The portal block the player went in by (the exit lines up with it).
+    pub entry: [i32; 3],
+    pub time: i32,
+    pub inside: bool,
+}
+
+/// A player's portal state: vanilla `portalProcess`, `portalCooldown` and
+/// `isChangingDimension`, and the end credits (`wonGame`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PortalState {
+    pub timer: Option<PortalTimer>,
+    /// Ticks before portals work again after a trip; standing in a portal keeps it up.
+    pub cooldown: i32,
+    /// Between a trip and the client's first movement in the new dimension.
+    pub changing: bool,
+    /// Watching the end credits: leaving them respawns the player.
+    pub won_game: bool,
 }
 
 impl Default for Env {
@@ -249,6 +281,7 @@ impl Player {
             shoulder: [Compound::new(), Compound::new()],
             shoulder_since: 0,
             flying: false,
+            portal: PortalState::default(),
             extra: Compound::new(),
         }
     }
@@ -365,6 +398,7 @@ impl Player {
         self.env.fire = c.int("Fire").unwrap_or(-20) as i32;
         self.env.air = c.int("Air").unwrap_or(300).clamp(-20, 300) as i32;
         self.env.frozen = c.int("TicksFrozen").unwrap_or(0).clamp(0, 140) as i32;
+        self.portal.cooldown = c.int("PortalCooldown").unwrap_or(0).max(0) as i32;
         self.xp_level = c.int("XpLevel").unwrap_or(0).max(0) as i32;
         self.xp_progress = c.float("XpP").unwrap_or(0.0).clamp(0.0, 1.0) as f32;
         self.xp_total = c.int("XpTotal").unwrap_or(0).max(0) as i32;
@@ -431,6 +465,7 @@ impl Player {
         } else {
             c.remove("TicksFrozen");
         }
+        c.insert("PortalCooldown", Tag::Int(self.portal.cooldown));
         c.insert("XpLevel", Tag::Int(self.xp_level));
         c.insert("XpP", Tag::Float(self.xp_progress));
         c.insert("XpTotal", Tag::Int(self.xp_total));

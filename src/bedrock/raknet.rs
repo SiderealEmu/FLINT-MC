@@ -4,9 +4,14 @@
 //! handshake, reliable-ordered frames on channel 0, split packets, ACK/NACK and
 //! retransmission. Everything is a plain state machine driven by the session task, so
 //! no extra threads, locks or timers per connection.
+//!
+//! Sending is paced by a congestion window (slow start, halved on loss, as in RakNet's
+//! own sliding window): a burst such as a dimension change's chunks goes out as fast as
+//! the client acknowledges it instead of all at once, which overflowed slow clients'
+//! receive buffers and turned into retransmission storms.
 
 use crate::net::buf::{DResult, DecodeError, Put, Reader};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, Instant};
 
@@ -42,6 +47,12 @@ const FRAME_HEADER: usize = 1 + 2 + 3 + 3 + 1 + 4 + 2 + 4;
 const MAX_SPLIT_PARTS: u32 = 8192;
 const MAX_SPLITS_IN_FLIGHT: usize = 16;
 const ORDER_WINDOW: u32 = 4096;
+/// Congestion window, in datagrams in flight.
+const START_CWND: f64 = 64.0;
+const MIN_CWND: f64 = 8.0;
+const MAX_CWND: f64 = 8192.0;
+const MIN_RTO: Duration = Duration::from_millis(100);
+const MAX_RTO: Duration = Duration::from_secs(3);
 
 pub fn write_addr(out: &mut Vec<u8>, a: &SocketAddr) {
     match a.ip() {
@@ -168,12 +179,19 @@ pub struct Session {
     reliable_index: u32,
     order_index: u32,
     split_id: u16,
-    /// Frames waiting to be packed into datagrams.
-    queue: Vec<Vec<u8>>,
-    queued_bytes: usize,
+    /// Frames waiting to be packed into datagrams (and for room in the window).
+    queue: VecDeque<Vec<u8>>,
     unacked: BTreeMap<u32, Sent>,
     pending_out: Vec<Vec<u8>>,
     rto: Duration,
+    /// Smoothed round trip and its variation (RFC 6298), once measured.
+    srtt: Option<Duration>,
+    rttvar: Duration,
+    cwnd: f64,
+    ssthresh: f64,
+    /// Losses of datagrams sent before this sequence number belong to a loss already
+    /// answered (the window shrinks once per round trip, not once per lost datagram).
+    recovery_seq: u32,
     pub connected: bool,
     pub closed: bool,
     pub last_recv: Instant,
@@ -196,11 +214,15 @@ impl Session {
             reliable_index: 0,
             order_index: 0,
             split_id: 0,
-            queue: Vec::new(),
-            queued_bytes: 0,
+            queue: VecDeque::new(),
             unacked: BTreeMap::new(),
             pending_out: Vec::new(),
             rto: Duration::from_millis(300),
+            srtt: None,
+            rttvar: Duration::ZERO,
+            cwnd: START_CWND,
+            ssthresh: MAX_CWND,
+            recovery_seq: 0,
             connected: false,
             closed: false,
             last_recv: Instant::now(),
@@ -218,9 +240,10 @@ impl Session {
         if flags & FLAG_ACK != 0 {
             for seq in read_ranges(&mut r)? {
                 if let Some(s) = self.unacked.remove(&seq) {
-                    // Simple RTT-based timeout: 1.5 × the latest sample, within bounds.
-                    let rtt = s.at.elapsed();
-                    self.rto = (rtt * 3 / 2).clamp(Duration::from_millis(80), Duration::from_millis(1000));
+                    self.rtt_sample(s.at.elapsed());
+                    // Slow start, then one more datagram per window's worth of ACKs.
+                    let grow = if self.cwnd < self.ssthresh { 1.0 } else { 1.0 / self.cwnd };
+                    self.cwnd = (self.cwnd + grow).min(MAX_CWND);
                 }
             }
             return Ok(());
@@ -228,6 +251,7 @@ impl Session {
         if flags & FLAG_NACK != 0 {
             for seq in read_ranges(&mut r)? {
                 if let Some(s) = self.unacked.remove(&seq) {
+                    self.lost(seq);
                     self.resend(s.data);
                 }
             }
@@ -427,8 +451,39 @@ impl Session {
     }
 
     fn push_frame(&mut self, f: Vec<u8>) {
-        self.queued_bytes += f.len();
-        self.queue.push(f);
+        self.queue.push_back(f);
+    }
+
+    fn rtt_sample(&mut self, rtt: Duration) {
+        match self.srtt {
+            None => {
+                self.srtt = Some(rtt);
+                self.rttvar = rtt / 2;
+            }
+            Some(srtt) => {
+                let diff = if srtt > rtt { srtt - rtt } else { rtt - srtt };
+                self.rttvar = (self.rttvar * 3 + diff) / 4;
+                self.srtt = Some((srtt * 7 + rtt) / 8);
+            }
+        }
+        let srtt = self.srtt.unwrap_or(rtt);
+        self.rto = (srtt + (self.rttvar * 4).max(Duration::from_millis(10))).clamp(MIN_RTO, MAX_RTO);
+    }
+
+    /// A datagram was lost: halve the window, once per round trip.
+    fn lost(&mut self, seq: u32) {
+        if seq_before(seq, self.recovery_seq) {
+            return;
+        }
+        self.ssthresh = (self.cwnd / 2.0).max(MIN_CWND);
+        self.cwnd = self.ssthresh;
+        self.recovery_seq = self.send_seq;
+    }
+
+    /// Lets everything queued go out at the next flush, window or not (a kick message
+    /// must not wait behind chunks when the connection closes right after).
+    pub fn unthrottle(&mut self) {
+        self.cwnd = MAX_CWND;
     }
 
     fn resend(&mut self, mut datagram: Vec<u8>) {
@@ -460,35 +515,43 @@ impl Session {
             self.nacks.clear();
             dgrams.push(d);
         }
-        if !self.queue.is_empty() {
-            let limit = self.mtu - UDP_OVERHEAD;
-            let now = Instant::now();
-            let mut cur: Vec<u8> = Vec::new();
-            for f in std::mem::take(&mut self.queue) {
-                if !cur.is_empty() && cur.len() + f.len() > limit {
-                    let d = std::mem::take(&mut cur);
-                    self.seal(d, now, &mut dgrams);
-                }
-                if cur.is_empty() {
-                    cur.reserve(limit);
-                    cur.extend_from_slice(&[FLAG_VALID | 0x04, 0, 0, 0]);
-                }
-                cur.extend_from_slice(&f);
-            }
-            if !cur.is_empty() {
-                self.seal(cur, now, &mut dgrams);
-            }
-            self.queued_bytes = 0;
-        }
-        // Retransmit anything not acknowledged in time.
+        // Retransmit anything not acknowledged in time, first. A timeout also backs the
+        // timer off, so a client that is only slow is not flooded with copies.
         let now = Instant::now();
         let late: Vec<u32> = self.unacked.iter().filter(|(_, s)| now.duration_since(s.at) >= self.rto).map(|(k, _)| *k).collect();
-        for k in late {
-            if let Some(s) = self.unacked.remove(&k) {
-                self.resend(s.data);
+        if !late.is_empty() {
+            self.rto = (self.rto * 2).min(MAX_RTO);
+            for k in late {
+                if let Some(s) = self.unacked.remove(&k) {
+                    self.lost(k);
+                    self.resend(s.data);
+                }
             }
         }
         dgrams.append(&mut self.pending_out);
+        // New datagrams, while the window has room.
+        let mut room = (self.cwnd as usize).saturating_sub(self.unacked.len());
+        let limit = self.mtu - UDP_OVERHEAD;
+        let mut cur: Vec<u8> = Vec::new();
+        while let Some(f) = self.queue.front() {
+            if !cur.is_empty() && cur.len() + f.len() > limit {
+                let d = std::mem::take(&mut cur);
+                self.seal(d, now, &mut dgrams);
+            }
+            if cur.is_empty() {
+                if room == 0 {
+                    break;
+                }
+                room -= 1;
+                cur.reserve(limit);
+                cur.extend_from_slice(&[FLAG_VALID | 0x04, 0, 0, 0]);
+            }
+            let Some(f) = self.queue.pop_front() else { break };
+            cur.extend_from_slice(&f);
+        }
+        if !cur.is_empty() {
+            self.seal(cur, now, &mut dgrams);
+        }
         dgrams
     }
 
@@ -556,6 +619,102 @@ fn write_ranges(out: &mut Vec<u8>, sorted: &[u32]) {
     out[pos..pos + 2].copy_from_slice(&n.to_be_bytes());
 }
 
+/// `a` comes before `b` in 24-bit datagram sequence order.
+fn seq_before(a: u32, b: u32) -> bool {
+    a != b && (b.wrapping_sub(a) & 0xff_ffff) < 0x80_0000
+}
+
 fn now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn session() -> Session {
+        Session::new("127.0.0.1:19132".parse().unwrap(), 1400)
+    }
+
+    /// Sequence numbers of the game datagrams in a flush (not ACKs or NACKs).
+    fn seqs(dgrams: &[Vec<u8>]) -> Vec<u32> {
+        dgrams.iter().filter(|d| d[0] & (FLAG_ACK | FLAG_NACK) == 0).map(|d| u32::from_le_bytes([d[1], d[2], d[3], 0])).collect()
+    }
+
+    fn reply(s: &mut Session, flag: u8, seqs: &[u32]) {
+        let mut d = vec![FLAG_VALID | flag];
+        write_ranges(&mut d, seqs);
+        s.receive(&d, &mut Vec::new()).unwrap();
+    }
+
+    #[test]
+    fn a_burst_goes_out_as_fast_as_it_is_acknowledged() {
+        let mut s = session();
+        for _ in 0..2000 {
+            s.send(vec![0xfe; 600]);
+        }
+        let first = seqs(&s.flush());
+        assert_eq!(first.len(), START_CWND as usize, "only a window's worth at once");
+        assert!(s.has_output(), "the rest waits");
+        assert!(seqs(&s.flush()).is_empty(), "nothing more until ACKs come");
+        reply(&mut s, FLAG_ACK, &first);
+        let second = seqs(&s.flush());
+        assert_eq!(second.len(), 2 * START_CWND as usize, "slow start doubles per round trip");
+        let mut sent = first.len() + second.len();
+        let mut last = second;
+        while s.has_output() {
+            reply(&mut s, FLAG_ACK, &last);
+            last = seqs(&s.flush());
+            sent += last.len();
+        }
+        assert_eq!(sent, 1000, "two 600-byte frames per datagram");
+    }
+
+    #[test]
+    fn losses_halve_the_window_once_per_round_trip() {
+        let mut s = session();
+        for _ in 0..400 {
+            s.send(vec![0xfe; 600]);
+        }
+        let first = seqs(&s.flush());
+        reply(&mut s, FLAG_NACK, &first[..10]);
+        assert_eq!(s.cwnd, START_CWND / 2.0, "ten losses in one window shrink it once");
+        let out = s.flush();
+        assert_eq!(seqs(&out).len(), 10, "the lost datagrams again, nothing new: 64 still in flight");
+        // A loss of a datagram sent after the first reduction counts again.
+        let resent = seqs(&out);
+        reply(&mut s, FLAG_NACK, &resent[..1]);
+        assert_eq!(s.cwnd, START_CWND / 4.0);
+    }
+
+    #[test]
+    fn timeouts_back_off() {
+        let mut s = session();
+        s.send(vec![0xfe; 100]);
+        let first = seqs(&s.flush());
+        assert_eq!(first.len(), 1);
+        let rto = s.rto;
+        for v in s.unacked.values_mut() {
+            v.at -= rto;
+        }
+        let again = seqs(&s.flush());
+        assert_eq!(again.len(), 1, "retransmitted");
+        assert_ne!(again, first, "under a new sequence number");
+        assert_eq!(s.rto, rto * 2);
+        reply(&mut s, FLAG_ACK, &again);
+        assert!(s.unacked.is_empty());
+        assert!(s.rto >= MIN_RTO && s.rto <= MAX_RTO);
+    }
+
+    #[test]
+    fn kicks_skip_the_window() {
+        let mut s = session();
+        for _ in 0..400 {
+            s.send(vec![0xfe; 600]);
+        }
+        s.flush();
+        s.unthrottle();
+        s.flush();
+        assert!(!s.has_output(), "everything queued went out");
+    }
 }

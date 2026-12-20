@@ -677,6 +677,22 @@ impl Conn {
             }
             (Stage::Spawning | Stage::Playing, MOB_EQUIPMENT) => self.mob_equipment(r).map_err(derr)?,
             (Stage::Spawning | Stage::Playing, RESPAWN) => self.respawn_packet(r).map_err(derr)?,
+            // The end credits are over (status 1): back to the respawn point.
+            (Stage::Spawning | Stage::Playing, SHOW_CREDITS) => {
+                let _ = r.uvar64().map_err(derr)?;
+                if r.zz32().map_err(derr)? == 1 {
+                    self.game.send(ToGame::Respawn { id: self.id });
+                }
+            }
+            // The loading screen of the last dimension change is gone (type 2, end): the client is
+            // in the new dimension (vanilla Java's `hasChangedDimension`), even if it stands still.
+            (Stage::Playing, SERVERBOUND_LOADING_SCREEN) => {
+                let kind = r.zz32().map_err(derr)?;
+                let screen = if r.bool().map_err(derr)? { Some(r.u32_le().map_err(derr)?) } else { None };
+                if kind == 2 && screen == Some(self.loading_screen) {
+                    self.game.send(ToGame::Move { id: self.id, pos: self.pos });
+                }
+            }
             // The client says it is leaving (some clients send this instead of RakNet's own notice).
             (_, DISCONNECT) => self.rak.closed = true,
             (Stage::Spawning | Stage::Playing, ANIMATE) => {
@@ -1495,6 +1511,26 @@ impl Conn {
             Event::Experience { progress, level, .. } => self.experience_event(*progress, *level),
             Event::YouDied { message } => self.died_event(message),
             Event::YouRespawned { pos } => self.respawned_event(*pos),
+            Event::PortalTravel => {
+                let p = self.pos;
+                self.send(LEVEL_SOUND_EVENT, |b| {
+                    b.str("portal.travel");
+                    b.vec3(p.x as f32, (p.y + EYE) as f32, p.z as f32);
+                    b.zz32(-1);
+                    b.str(":");
+                    b.bool(false); // baby
+                    b.bool(true); // global
+                    b.i64_le(-1);
+                    b.bool(false); // no separate firing position
+                });
+            }
+            Event::ShowCredits => {
+                let id = self.id;
+                self.send(SHOW_CREDITS, |b| {
+                    b.uvar64(id as u64);
+                    b.zz32(0); // start
+                });
+            }
             Event::Velocity(v) => self.velocity_event(*v),
             Event::GameMode(gm) => self.game_mode_event(*gm),
             Event::Time(t) => {
