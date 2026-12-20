@@ -47,6 +47,8 @@ mod bf {
     pub const SPRINTING: u32 = 3;
     pub const INVISIBLE: u32 = 5;
     pub const BABY: u32 = 11;
+    pub const POWERED: u32 = 9;
+    pub const IGNITED: u32 = 10;
     pub const CRITICAL: u32 = 13;
     pub const SHOW_NAME: u32 = 14;
     pub const NO_AI: u32 = 16;
@@ -283,6 +285,12 @@ fn metadata(d: &Synced, id: i32) -> Meta {
     }
     if d.ty == ty::BOGGED {
         set(bf::SHEARED, d.get(m::BOGGED_SHEARED).as_bool());
+    }
+    if d.ty == ty::CREEPER {
+        // Geyser: swelling or lit shows as ignited (the client swells it), charged as powered.
+        let lit = d.get(m::CREEPER_IS_IGNITED).as_bool();
+        set(bf::IGNITED, d.get(m::CREEPER_SWELL_DIR).as_int() == 1 || lit);
+        set(bf::POWERED, d.get(m::CREEPER_IS_POWERED).as_bool());
     }
     if t.is_a(base::SPIDER) {
         // Geyser: the climbing bit of the spider flags.

@@ -257,6 +257,13 @@ pub enum Action {
     },
     /// Remove an entity (it was picked up, merged...).
     Remove(i32),
+    /// A charged creeper killed something: drop its head at `pos` unless the creeper already
+    /// dropped one (`Creeper.killedEntity`).
+    ChargedKill {
+        creeper: i32,
+        pos: [f64; 3],
+        items: Vec<ItemStack>,
+    },
     /// A mob turned into another type (convert.rs): add the new one, on the old one's team.
     Converted {
         from: i32,

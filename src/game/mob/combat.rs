@@ -332,6 +332,18 @@ pub fn die(m: &mut Mob, cx: &mut Cx, d: Damage) {
     m.b.on_death(m, cx, &d);
     let killer = d.attacker.or(m.last_hurt_by_mob);
     drop_all_loot(m, cx, &d);
+    // Creeper.killedEntity: a charged creeper's kill drops the victim's head (once per
+    // creeper: the first victim whose table gives something).
+    if let Some(k) = killer.and_then(|k| cx.scene.get(k)).filter(|k| k.has(super::scene::Ent::CHARGED)) {
+        if cx.mob_drops {
+            let this = crate::game::loot::This { on_fire: m.on_fire(), entity_type: Some(m.ty), ..Default::default() };
+            let ctx = crate::game::loot::Ctx { origin: Some(m.pos), this: Some(&this), ..Default::default() };
+            let items = crate::game::loot::roll("charged_creeper/root", &ctx);
+            if !items.is_empty() {
+                cx.push(Action::ChargedKill { creeper: k.id, pos: m.pos, items });
+            }
+        }
+    }
     // A wither kill grows a wither rose (`createWitherRose`).
     if let Some(k) = killer.and_then(|k| cx.scene.get(k)) {
         if k.ty == super::types_gen::id::WITHER {
@@ -348,9 +360,17 @@ fn drop_all_loot(m: &mut Mob, cx: &mut Cx, d: &Damage) {
     let looting = d.attacker.and_then(|a| cx.scene.get(a)).map_or(0, |e| e.looting);
     if m.b.drops_loot(m) && cx.mob_drops {
         if !m.t.loot.is_empty() {
-            let mut this = crate::game::loot::This { on_fire: m.on_fire(), ..Default::default() };
+            let mut this = crate::game::loot::This { on_fire: m.on_fire(), entity_type: Some(m.ty), ..Default::default() };
             m.b.loot_this(m, &mut this);
-            let ctx = crate::game::loot::Ctx { killed_by_player: by_player, looting, origin: Some(m.pos), this: Some(&this), ..Default::default() };
+            let attacker = d.attacker.and_then(|a| cx.scene.get(a)).map(|e| crate::game::loot::This { on_fire: e.has(super::scene::Ent::ON_FIRE), entity_type: Some(e.ty), ..Default::default() });
+            let ctx = crate::game::loot::Ctx {
+                killed_by_player: by_player,
+                looting,
+                origin: Some(m.pos),
+                this: Some(&this),
+                attacker: attacker.as_ref(),
+                ..Default::default()
+            };
             let table = m.b.loot_table(m).unwrap_or(m.t.loot);
             let mut drops = crate::game::loot::roll(table, &ctx);
             if m.on_fire() {

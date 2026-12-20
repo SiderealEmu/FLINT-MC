@@ -17,6 +17,7 @@ pub mod animal;
 pub mod cat;
 pub mod ocelot;
 pub mod parrot;
+pub mod creeper;
 pub mod skeleton;
 pub mod spider;
 pub mod steps;
@@ -65,6 +66,16 @@ pub enum Kind {
         doors: bool,
         drown: zombie::Affliction,
         freeze: zombie::Affliction,
+    },
+    Creeper {
+        swell: i32,
+        old_swell: i32,
+        /// `maxSwell` ("Fuse"): ticks from the first hiss to the blast.
+        max_swell: i32,
+        /// "ExplosionRadius" (doubled when charged).
+        radius: i32,
+        /// A charged creeper drops one head per life (`droppedSkulls`).
+        dropped_skulls: bool,
     },
     Skeleton {
         /// The stray conversion (skeletons in powder snow).
@@ -413,7 +424,27 @@ pub trait Behavior: Sync + Send {
             0.0
         }
     }
+    /// The part of a type's `tick` override that runs before `super.tick()` (creepers
+    /// swell and explode here, before they move).
+    fn pre_tick(&self, m: &mut Mob, cx: &mut Cx) {}
     fn tick(&self, m: &mut Mob, cx: &mut Cx) {}
+    /// `thunderHit` overrides. Return true when the type handled the strike itself (no fire,
+    /// no lightning damage); creepers get charged and still burn (false).
+    fn thunder_hit(&self, m: &mut Mob, cx: &mut Cx, bolt: i32) -> bool {
+        false
+    }
+    /// `getMaxFallDistance`: how far a path may drop the mob.
+    fn max_fall_distance(&self, m: &Mob, difficulty: super::Difficulty) -> i32 {
+        if m.target.is_none() {
+            3
+        } else {
+            let mut s = (m.health - m.max_health() * 0.33) as i32;
+            s -= (3 - difficulty as i32) * 4;
+            s.max(0) + 3
+        }
+    }
+    /// After `causeFallDamage` (creepers swell from a fall).
+    fn fell(&self, m: &mut Mob, fall_distance: f64) {}
     /// `customServerAiStep`: AI that is not goals.
     fn custom_ai(&self, m: &mut Mob, cx: &mut Cx) {}
     /// `aiStep` additions (eggs laid, items picked up...).
@@ -539,6 +570,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::BOGGED => return &skeleton::BOGGED,
         id::PARCHED => return &skeleton::PARCHED,
         id::WITHER_SKELETON => return &skeleton::WITHER_SKELETON,
+        id::CREEPER => return &creeper::CREEPER,
         id::SPIDER => return &spider::SPIDER,
         id::CAVE_SPIDER => return &spider::CAVE_SPIDER,
         id::AREA_EFFECT_CLOUD => return &super::cloud::CLOUD,

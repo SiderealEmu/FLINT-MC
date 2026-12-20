@@ -220,9 +220,14 @@ impl Sim {
     /// What a mob does when lightning strikes it instead of burning and getting hurt
     /// (`thunderHit` overrides: creepers charge, pigs and villagers convert, mooshrooms change
     /// colour, turtles drop a bowl, copper golems). True when the mob handled the strike.
-    /// The mobs thread fills these in.
-    fn mob_thunder_hit(&mut self, _id: i32, _bolt: &Mob) -> bool {
-        false
+    /// The types' `Behavior::thunder_hit`.
+    fn mob_thunder_hit(&mut self, id: i32, bolt: &Mob) -> bool {
+        let bolt = bolt.id;
+        self.with_mob(id, |m, cx| {
+            let b = m.b;
+            b.thunder_hit(m, cx, bolt)
+        })
+        .unwrap_or(false)
     }
 
     /// `LightningBolt.spawnFire`: fire where the bolt stands and at `extra` random blocks

@@ -115,6 +115,7 @@ fn mob_ent(m: &Mob) -> Ent {
     set(Ent::CAT_RELAXED, m.ty == mob::types_gen::id::CAT && (m.data.bool(mob::types_gen::meta::CAT_IS_LYING) || m.data.bool(mob::types_gen::meta::CAT_RELAX_STATE_ONE)));
     set(Ent::SILENT, m.silent);
     set(Ent::RIDDEN, !m.passengers.is_empty());
+    set(Ent::CHARGED, m.ty == mob::types_gen::id::CREEPER && m.data.bool(mob::types_gen::meta::CREEPER_IS_POWERED));
     set(Ent::SCARED, m.ty == mob::types_gen::id::ARMADILLO && m.data.int(mob::types_gen::meta::ARMADILLO_ARMADILLO_STATE) != 0);
     let id = |s: usize| m.equipment[s].id;
     use mob::slot;
@@ -777,6 +778,21 @@ impl Sim {
                 }
                 Action::Spawn(s) => {
                     self.add_mob(*s.0);
+                }
+                Action::ChargedKill { creeper, pos, items } => {
+                    let fresh = self.mobs.list.get_mut(&creeper).and_then(|c| match &mut c.kind {
+                        mob::kinds::Kind::Creeper { dropped_skulls, .. } if !*dropped_skulls => {
+                            *dropped_skulls = true;
+                            Some(())
+                        }
+                        _ => None,
+                    });
+                    if fresh.is_some() {
+                        for stack in items {
+                            let vel = [fastrand::f64() * 0.2 - 0.1, 0.2, fastrand::f64() * 0.2 - 0.1];
+                            self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: 10 });
+                        }
+                    }
                 }
                 Action::DropItem { pos, stack, vel } => {
                     if !stack.is_empty() {
