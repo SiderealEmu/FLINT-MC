@@ -2,8 +2,9 @@
 # Scripted Java 26.4.1 test of parrots against a creative-mode Flint on a flat world: a
 # parrot spawns with a variant; it flies up towards the top of a small tree (ParrotWanderGoal),
 # flapping its wings (entity.parrot.fly); seeds tame it (entity event 7 after some smoke,
-# 6, with eating sounds); a click sits it down while it is not flying; a cookie kills a
-# second parrot outright.
+# 6, with eating sounds); a click sits it down while it is not flying, another stands it up;
+# touching its owner it lands on their shoulder (player data 19) and leaves the world until
+# the player turns spectator; a cookie kills a second parrot outright.
 #
 #   python3 tools/parrot_bot.py ops > <server folder>/ops.json
 #   python3 tools/parrot_bot.py <host> <port> <out-dir>
@@ -48,7 +49,7 @@ def parse_data(d):
             v = d[j]; j += 1
         elif ty == 3:
             v = struct.unpack('>f', d[j:j+4])[0]; j += 4
-        elif ty == 1 or ty >= 20:
+        elif ty in (1, 19) or ty >= 20:  # varints (19: optional unsigned int, 0 = none)
             v, j = javabot.rvi(d, j)
         else:
             break  # a type this test does not read: stop here
@@ -176,11 +177,51 @@ for _ in range(40):
         break
 ok &= expect(sat, f'a click sits it down: flags {data.get(p, {}).get(18)}')
 
+# Stood up again, it lands on the owner's shoulder when they touch (LandOnOwnersShoulderGoal):
+# the parrot leaves the world and the player's left shoulder data (19) shows its variant.
+for _ in range(10):
+    interact(p)
+    a.pump(0.3)
+    if not data.get(p, {}).get(18, 0) & 1:
+        break
+ok &= expect(not data.get(p, {}).get(18, 0) & 1, f'a second click stands it up: flags {data.get(p, {}).get(18)}')
+gone = lambda e: any(ev[0] == 'remove' and e in ev[1] for ev in a.events)
+for _ in range(150):
+    q = where.get(p)
+    if gone(p) or data.get(a.id, {}).get(19):
+        break
+    if q and q[1] - y < 1.0:
+        a.move(q[0], y, q[2])
+    a.pump(0.2)
+left = data.get(a.id, {}).get(19)
+ok &= expect(left == v + 1, f'it lands on the left shoulder (player data 19 = variant + 1): {left}, variant {v}')
+ok &= expect(gone(p), 'the parrot leaves the world while it rides')
+
+# It is saved with the player: still on the shoulder after logging out and back in.
+a.sock.close()
+a = None
+import time
+time.sleep(1.5)
+a = join(NAME)
+a.pump(1.0)
+ok &= expect(data.get(a.id, {}).get(19) == v + 1, f'still on the shoulder after logging back in: {data.get(a.id, {}).get(19)}')
+
+# Turning spectator (a second after landing) puts it back, owned by the player.
+a.pump(1.5)
+before = set(mine(PARROT))
+run('gamemode spectator')
+a.pump(1.0)
+back = [e for e in mine(PARROT) if e not in before]
+ok &= expect(len(back) == 1 and data.get(a.id, {}).get(19) == 0, f'spectator mode puts it back: new parrot {back}, shoulder {data.get(a.id, {}).get(19)}')
+ok &= expect(bool(back) and data.get(back[0], {}).get(18, 0) & 4 != 0, f'still tamed: flags {data.get(back[0], {}).get(18) if back else None}')
+run('gamemode creative')
+a.pump(0.5)
+
 # A cookie kills a second parrot.
 for step in range(1, 4):
     go(x - 4 * step, z + 8); a.pump(0.2)
 spawn('parrot_spawn_egg', -12, 12)
-other = [e for e in mine(PARROT) if e != p]
+other = [e for e in mine(PARROT) if e != p and e not in back]
 ok &= expect(len(other) == 1, f'a second parrot: {other}')
 o = other[0] if other else -2
 a.creative(36, 'cookie', 1); a.pump(0.3)

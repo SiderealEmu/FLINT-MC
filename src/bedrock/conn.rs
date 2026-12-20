@@ -168,6 +168,12 @@ struct Conn {
     mobs: HashMap<i32, super::mobs::Shown>,
     /// Mobs shown while the client is still loading in (kept up to date until then).
     pending_mobs: HashMap<i32, crate::game::mob::track::MobSpawn>,
+    /// Shoulder parrots shown for each player (this one too), and this player's own (shown
+    /// once the client is ready).
+    shoulders: HashMap<i32, [Option<crate::game::Shoulder>; 2]>,
+    my_shoulders: [Option<crate::game::Shoulder>; 2],
+    /// Seat links held back a moment (due time, rider actor, SetActorLink body).
+    delayed_links: Vec<(Instant, i32, Vec<u8>)>,
     /// Whether the client runs the day cycle itself (gamerule dodaylightcycle): only while the
     /// overworld clock runs at rate 1.
     day_cycle: bool,
@@ -236,6 +242,9 @@ pub async fn run(sock: Arc<UdpSocket>, mut rx: mpsc::Receiver<Vec<u8>>, rak: Ses
         pending_entities: HashMap::new(),
         mobs: HashMap::new(),
         pending_mobs: HashMap::new(),
+        shoulders: HashMap::new(),
+        my_shoulders: [None; 2],
+        delayed_links: Vec::new(),
         day_cycle: false,
         rain: 0.0,
         thunder: 0.0,
@@ -593,6 +602,8 @@ impl Conn {
                 for p in &others {
                     self.add_player(p);
                 }
+                let (me, mine, pos) = (self.id, self.my_shoulders, self.pos);
+                self.show_shoulders(me, mine, pos, true);
                 let mut pending: Vec<EntitySnapshot> = std::mem::take(&mut self.pending_entities).into_values().collect();
                 pending.sort_by_key(|e| e.id);
                 for e in &pending {
@@ -822,6 +833,7 @@ impl Conn {
             bedrock: self.profile.clone(),
             equipment: Arc::new(Default::default()),
             look: Default::default(),
+            shoulders: [None; 2],
         };
         let others: Vec<PlayerSnapshot> = self.others.values().cloned().collect();
         self.player_list_add(std::iter::once(&me).chain(others.iter()));
@@ -906,6 +918,61 @@ impl Conn {
         });
         let eq = p.equipment.clone();
         self.equipment(p.id, &eq);
+        if p.shoulders.iter().any(Option::is_some) {
+            self.show_shoulders(p.id, p.shoulders, p.pos, true);
+        }
+    }
+
+    /// Show what is on a player's shoulders now: a parrot actor seated on the player for each
+    /// (`delay`: the player is new to this client, which needs a moment before the seat link).
+    fn show_shoulders(&mut self, player: i32, new: [Option<crate::game::Shoulder>; 2], pos: Pos, delay: bool) {
+        let old = self.shoulders.get(&player).copied().unwrap_or([None; 2]);
+        for i in 0..2 {
+            if old[i] == new[i] {
+                continue;
+            }
+            if let Some(o) = old[i] {
+                self.delayed_links.retain(|d| d.1 != o.actor);
+                self.send(REMOVE_ACTOR, |b| b.zz64(o.actor as i64));
+            }
+            if let Some(n) = new[i] {
+                let (add, link) = super::mobs::shoulder_parrot(n.actor, player, n.variant, i == 0, [pos.x as f32, pos.y as f32, pos.z as f32]);
+                self.send(ADD_ACTOR, |b| b.extend_from_slice(&add));
+                if delay {
+                    self.delayed_links.push((Instant::now() + Duration::from_millis(500), n.actor, link));
+                } else {
+                    self.send(SET_ACTOR_LINK, |b| b.extend_from_slice(&link));
+                }
+            }
+        }
+        if new.iter().any(Option::is_some) {
+            self.shoulders.insert(player, new);
+        } else {
+            self.shoulders.remove(&player);
+        }
+    }
+
+    /// Take a player's shoulder parrots off this client (the player leaves or is redrawn).
+    fn hide_shoulders(&mut self, player: i32) {
+        if let Some(old) = self.shoulders.remove(&player) {
+            for o in old.into_iter().flatten() {
+                self.delayed_links.retain(|d| d.1 != o.actor);
+                self.send(REMOVE_ACTOR, |b| b.zz64(o.actor as i64));
+            }
+        }
+    }
+
+    /// Send the seat links whose moment has come.
+    fn flush_delayed_links(&mut self) {
+        if self.delayed_links.is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        let (due, wait): (Vec<_>, Vec<_>) = std::mem::take(&mut self.delayed_links).into_iter().partition(|d| d.0 <= now);
+        self.delayed_links = wait;
+        for (_, _, link) in due {
+            self.send(SET_ACTOR_LINK, |b| b.extend_from_slice(&link));
+        }
     }
 
     /// Spawn a mob on this client (types Bedrock cannot show are skipped).
@@ -970,6 +1037,7 @@ impl Conn {
     }
 
     fn auth_input(&mut self, r: &mut Reader) -> DResult<()> {
+        self.flush_delayed_links();
         let pitch = r.f32_le()?;
         let yaw = r.f32_le()?;
         let (x, y, z) = (r.f32_le()?, r.f32_le()?, r.f32_le()?);
@@ -1001,6 +1069,12 @@ impl Conn {
             }
             if has(INPUT_STOP_SPRINTING) {
                 self.game.send(ToGame::Sprint { id: self.id, on: false });
+            }
+            if has(INPUT_START_FLYING) {
+                self.game.send(ToGame::Flying { id: self.id, on: true });
+            }
+            if has(INPUT_STOP_FLYING) {
+                self.game.send(ToGame::Flying { id: self.id, on: false });
             }
             if has(INPUT_MISSED_SWING) {
                 self.game.send(ToGame::Swing { id: self.id });
@@ -1275,6 +1349,7 @@ impl Conn {
             }
             Event::PlayerLeft { id, uuid } => {
                 if self.others.remove(id).is_some() && self.stage == Stage::Playing {
+                    self.hide_shoulders(*id);
                     self.send(REMOVE_ACTOR, |b| b.zz64(*id as i64));
                 }
                 self.player_list_remove(uuid);
@@ -1422,8 +1497,25 @@ impl Conn {
                 if p.id != self.id && self.others.contains_key(&p.id) {
                     self.others.insert(p.id, p.clone());
                     if self.stage == Stage::Playing {
+                        self.hide_shoulders(p.id);
                         self.send(REMOVE_ACTOR, |b| b.zz64(p.id as i64));
                         self.add_player(p);
+                    }
+                }
+            }
+            Event::Shoulders { id, shoulders } => {
+                let playing = self.stage == Stage::Playing;
+                if *id == self.id {
+                    self.my_shoulders = *shoulders;
+                    if playing {
+                        let pos = self.pos;
+                        self.show_shoulders(*id, *shoulders, pos, false);
+                    }
+                } else if let Some(o) = self.others.get_mut(id) {
+                    o.shoulders = *shoulders;
+                    let pos = o.pos;
+                    if playing {
+                        self.show_shoulders(*id, *shoulders, pos, false);
                     }
                 }
             }

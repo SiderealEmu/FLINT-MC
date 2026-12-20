@@ -46,6 +46,7 @@ mod plants_tests;
 mod growth_tests;
 mod plugins;
 mod rails;
+mod shoulders;
 mod redstone;
 #[cfg(test)]
 mod redstone_tests;
@@ -642,6 +643,12 @@ impl Sim {
                 let _ = reply.send(out);
             }
             ToGame::Suggest { id, transaction, text } => self.suggest(id, transaction, &text),
+            ToGame::Flying { id, on } => {
+                if let Some(p) = self.players.get_mut(&id) {
+                    // `handlePlayerAbilities`: only when the abilities allow flying.
+                    p.flying = on && (p.gamemode == 1 || p.gamemode == 3);
+                }
+            }
             ToGame::Sneak { id, sneaking } => {
                 if let Some(p) = self.players.get_mut(&id) {
                     p.env.sneaking = sneaking;
@@ -937,7 +944,7 @@ impl Sim {
         let id = self.alloc_id();
         let (sx, sy, sz) = self.world.spawn();
         let spawn = Pos { x: sx, y: sy, z: sz, yaw: 0.0, pitch: 0.0, on_ground: true };
-        let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, properties, bedrock, equipment: Arc::new(Default::default()), look: Default::default() };
+        let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, properties, bedrock, equipment: Arc::new(Default::default()), look: Default::default(), shoulders: [None; 2] };
         let mut p = Player::new(snap, tx, self.s.gamemode);
         if let Some(c) = saved {
             if let Some(pos) = p.load_nbt(c) {
@@ -948,6 +955,8 @@ impl Sim {
         p.snap.equipment = Arc::new(p.equipment());
         p.refresh_attrs();
         p.snap.look = Arc::new(p.look());
+        let tags = p.shoulder.clone();
+        p.snap.shoulders = self.shoulder_state(&tags, [None; 2]);
         p.effects_dirty = false;
         let others = self.players.values().map(|o| o.snap.clone()).collect();
         let entities = self.entities.iter().map(|(&eid, e)| e.snapshot(eid)).collect();
@@ -978,6 +987,9 @@ impl Sim {
             p.send(Event::YouDied { message: format!("{name} died").into() });
         }
         p.send(Event::Commands { level: self.cmd.admin.level(uuid, &name), tree: self.plugins.tree() });
+        if p.snap.shoulders.iter().any(Option::is_some) {
+            p.send(Event::Shoulders { id, shoulders: p.snap.shoulders });
+        }
         self.players.insert(id, p);
         if let Some(ip) = ip {
             self.cmd.ips.insert(id, ip);
@@ -1081,6 +1093,7 @@ impl Sim {
         for id in ids {
             self.tick_player(id);
             self.player_environment(id);
+            self.player_shoulders(id);
             self.tick_maps(id);
             self.campfire_burns(id);
         }
@@ -2163,6 +2176,8 @@ impl Sim {
         if !self.plugin_damage(id, amount, kind, attacker) {
             return false;
         }
+        // `Player.hurtServer`: any hurt shakes the parrots off the shoulders.
+        self.drop_shoulder_parrots(id);
         let Some(p) = self.players.get_mut(&id) else { return false };
         let mut dealt;
         if p.invulnerable > 10 && kind != DamageKind::Kill {
@@ -2242,6 +2257,7 @@ impl Sim {
         if self.use_totem(id, kind) {
             return;
         }
+        self.drop_shoulder_parrots(id);
         // The open screen closes: cursor and grid go back in first.
         self.close_screen(id, true);
         let Some(p) = self.players.get_mut(&id) else { return };

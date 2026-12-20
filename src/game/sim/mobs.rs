@@ -155,6 +155,15 @@ fn player_ent(p: &Player, now: u64) -> Ent {
     if p.sprinting {
         flags |= Ent::SPRINTING;
     }
+    if p.is_flying() {
+        flags |= Ent::FLYING;
+    }
+    if p.env.in_water {
+        flags |= Ent::IN_WATER;
+    }
+    if p.env.in_powder_snow {
+        flags |= Ent::IN_POWDER_SNOW;
+    }
     if p.effect(crate::game::effect::INVISIBILITY).is_some() {
         flags |= Ent::INVISIBLE;
     }
@@ -687,6 +696,7 @@ impl Sim {
                 }
                 // Particle packets come with the commands branch's particle support.
                 Action::Particle { .. } => {}
+                Action::SitOnShoulder { parrot, player } => self.land_on_shoulder(player, parrot),
                 Action::Ignite { target, ticks } => {
                     if let Some(m) = self.mobs.list.get_mut(&target) {
                         if m.fire_ticks < ticks {

@@ -73,6 +73,10 @@ impl Ent {
     pub const CAT_RELAXED: u32 = 1 << 21;
     /// `isSilent` (parrots don't imitate silent mobs).
     pub const SILENT: u32 = 1 << 22;
+    /// A flying player (`getAbilities().flying`).
+    pub const FLYING: u32 = 1 << 23;
+    /// In powder snow (`isInPowderSnow`).
+    pub const IN_POWDER_SNOW: u32 = 1 << 24;
 
     #[inline]
     pub fn has(&self, f: u32) -> bool {

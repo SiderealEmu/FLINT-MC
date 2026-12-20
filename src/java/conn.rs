@@ -348,6 +348,7 @@ mod ser {
     pub const ITEM_STACK: i32 = 7;
     pub const BOOLEAN: i32 = 8;
     pub const PARTICLES: i32 = 17;
+    pub const OPTIONAL_UNSIGNED_INT: i32 = 19;
 }
 
 struct Play {
@@ -535,7 +536,7 @@ impl Play {
         let r = crate::game::recipe::recipes();
         self.c.send(cb::UPDATE_RECIPES, |b| b.bytes(&r.update_recipes));
         // Tab list: ourselves and everyone already online.
-        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, properties: self.properties.clone(), bedrock: None, equipment: Arc::new(Default::default()), look: Default::default() };
+        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, properties: self.properties.clone(), bedrock: None, equipment: Arc::new(Default::default()), look: Default::default(), shoulders: [None; 2] };
         self.player_info_add(std::iter::once(&me).chain(others.iter()));
         for o in others {
             self.spawn_player(o);
@@ -625,6 +626,23 @@ impl Play {
         if *p.look != Default::default() {
             self.look(p.id, &p.look);
         }
+        if p.shoulders.iter().any(Option::is_some) {
+            self.shoulders(p.id, &p.shoulders);
+        }
+    }
+
+    /// The parrots on a player's shoulders (`Player.DATA_SHOULDER_PARROT_LEFT/RIGHT`: the
+    /// variant, or nothing).
+    fn shoulders(&mut self, id: i32, s: &[Option<crate::game::Shoulder>; 2]) {
+        self.c.send(cb::SET_ENTITY_DATA, |b| {
+            b.var(id);
+            for (i, side) in s.iter().enumerate() {
+                b.u8(19 + i as u8);
+                b.var(ser::OPTIONAL_UNSIGNED_INT);
+                b.var(side.map_or(0, |s| s.variant as i32 + 1));
+            }
+            b.u8(0xff);
+        });
     }
 
     /// What a player's effects look like: invisibility and glowing (shared flags), the
@@ -984,6 +1002,10 @@ impl Play {
                 }
             }
             sb::PUNCH => self.game.send(ToGame::Swing { id: me }),
+            sb::PLAYER_ABILITIES => {
+                let on = r.u8()? & 0x02 != 0;
+                self.game.send(ToGame::Flying { id: me, on });
+            }
             sb::PLAYER_COMMAND => {
                 let _id = r.var()?;
                 match r.var()? {
@@ -1511,6 +1533,11 @@ impl Play {
             Event::Look { id, look } => {
                 if *id == self.id || self.entities.contains_key(id) {
                     self.look(*id, look);
+                }
+            }
+            Event::Shoulders { id, shoulders } => {
+                if *id == self.id || self.entities.contains_key(id) {
+                    self.shoulders(*id, shoulders);
                 }
             }
             Event::MapData(u) => {

@@ -1,5 +1,6 @@
 //! `Parrot`: a flying jungle bird. Seeds tame it (1 in 10), a cookie kills it; tamed it
-//! sits on command (when on the ground), follows its owner and rides on their shoulder.
+//! sits on command (when on the ground), follows its owner and rides on their shoulder
+//! (sim/shoulders.rs keeps it while it rides).
 //! It perches on leaves and logs, flocks around other mobs, and imitates the hostile mobs
 //! around it.
 
@@ -10,6 +11,7 @@ use crate::game::DamageKind;
 use crate::game::ItemStack;
 use crate::game::effect::{self, Effect};
 use crate::game::mob::blocks::PathType;
+use crate::game::mob::goal::Goal;
 use crate::game::mob::goals::basic::{Float, FollowMob, LookAtPlayer, LookTarget, Panic, PanicCause, RandomStroll};
 use crate::game::mob::goals::tame::{FollowOwner, SitWhenOrderedTo};
 use crate::game::mob::nav::{MoveKind, NavKind};
@@ -75,7 +77,8 @@ const IMITATE: &[(u16, &str, &str)] = &[
 pub struct Parrot;
 pub static PARROT: Parrot = Parrot;
 
-fn imitation(ty: u16) -> Option<(&'static str, &'static str)> {
+/// How a parrot imitates a mob type (Java sound, Bedrock parrot sound event), if it does.
+pub fn imitation(ty: u16) -> Option<(&'static str, &'static str)> {
     IMITATE.iter().find(|(t, _, _)| *t == ty).map(|(_, j, b)| (*j, *b))
 }
 
@@ -89,22 +92,25 @@ fn flying(m: &Mob) -> bool {
 }
 
 /// `Parrot.imitateNearbyMobs`: half the time, sound like one of the mobs within 20 blocks
-/// that a parrot can imitate.
+/// that a parrot can imitate (if the one picked is silent, the parrot stays quiet).
 pub fn imitate_nearby(m: &mut Mob, cx: &mut Cx, at: [f64; 3]) -> bool {
     if !m.alive() || m.silent || m.rng.int(2) != 0 {
         return false;
     }
     let area = m.bb().inflate(20.0, 20.0, 20.0);
-    let near: Vec<u16> = cx
+    let near: Vec<(u16, bool)> = cx
         .scene
         .near(&area)
-        .filter(|e| !e.player && e.id != m.id && e.bb.intersects(&area) && !e.has(Ent::SILENT) && imitation(e.ty).is_some())
-        .map(|e| e.ty)
+        .filter(|e| !e.player && e.id != m.id && e.bb.intersects(&area) && imitation(e.ty).is_some())
+        .map(|e| (e.ty, e.has(Ent::SILENT)))
         .collect();
     if near.is_empty() {
         return false;
     }
-    let t = near[m.rng.int(near.len() as i32) as usize];
+    let (t, silent) = near[m.rng.int(near.len() as i32) as usize];
+    if silent {
+        return false;
+    }
     let p = pitch(m);
     let (j, b) = imitation(t).unwrap_or(("", ""));
     cx.push(Action::Sound { java: j, bedrock: b, pos: at, volume: 0.7, pitch: p, source: m.b.sound_source(m), mob: Some((ty::PARROT, false)) });
@@ -136,6 +142,7 @@ impl Behavior for Parrot {
         m.ai.goals.add(2, SitWhenOrderedTo);
         m.ai.goals.add(2, FollowOwner::new(1.0, 5.0, 1.0));
         m.ai.goals.add(2, RandomStroll::parrot(1.0));
+        m.ai.goals.add(3, LandOnOwnersShoulder);
         m.ai.goals.add(3, FollowMob::new(1.0, 3.0, 7.0));
     }
     fn finalize_spawn(&self, m: &mut Mob, cx: &mut Cx, group: &mut Group) {
@@ -266,13 +273,48 @@ impl Behavior for Parrot {
     }
 }
 
-/// `Parrot.getAmbient`: on any difficulty but peaceful, one call in a thousand sounds like
-/// a random imitated mob instead.
+/// `Parrot.getAmbient` for a parrot.
 pub fn ambient(m: &mut Mob, difficulty: Difficulty) -> (&'static str, &'static str) {
-    if difficulty != Difficulty::Peaceful && m.rng.int(1000) == 0 {
-        let (_, j, b) = IMITATE[m.rng.int(IMITATE.len() as i32) as usize];
+    ambient_sound(difficulty == Difficulty::Peaceful, |n| m.rng.int(n))
+}
+
+/// `Parrot.getAmbient`: on any difficulty but peaceful, one call in a thousand sounds like
+/// a random imitated mob instead (`rng(n)` picks in 0..n).
+pub fn ambient_sound(peaceful: bool, mut rng: impl FnMut(i32) -> i32) -> (&'static str, &'static str) {
+    if !peaceful && rng(1000) == 0 {
+        let (_, j, b) = IMITATE[rng(IMITATE.len() as i32) as usize];
         (j, b)
     } else {
         ("entity.parrot.ambient", "ambient")
     }
+}
+
+/// `ShoulderRidingEntity.canSitOnShoulder`: more than 100 ticks since it was made (or got
+/// off a shoulder).
+fn can_sit_on_shoulder(m: &Mob) -> bool {
+    matches!(m.kind, Kind::Parrot { ride_cooldown, .. } if ride_cooldown > 100)
+}
+
+/// `LandOnOwnersShoulderGoal` (no flags: it runs beside the other goals). The landing
+/// itself is up to the player (on the ground, a free shoulder...), so it asks every time
+/// it touches its owner; on success the parrot leaves the world.
+pub struct LandOnOwnersShoulder;
+
+impl Goal for LandOnOwnersShoulder {
+    fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        let Some(o) = tame::owner(m, cx) else { return false };
+        let can_be_sat_on = o.player && !o.has(Ent::SPECTATOR) && !o.has(Ent::FLYING) && !o.has(Ent::IN_WATER) && !o.has(Ent::IN_POWDER_SNOW);
+        !m.sitting && can_be_sat_on && can_sit_on_shoulder(m)
+    }
+    fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
+        if m.in_sitting_pose() || m.leash.is_some() {
+            return;
+        }
+        let Some(o) = tame::owner(m, cx) else { return };
+        if o.player && m.bb().intersects(&o.bb) {
+            let player = o.id;
+            cx.push(Action::SitOnShoulder { parrot: m.id, player });
+        }
+    }
+    crate::goal_any!();
 }

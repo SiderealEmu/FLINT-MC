@@ -76,6 +76,16 @@ pub struct PlayerSnapshot {
     pub equipment: Arc<[ItemStack; 6]>,
     /// What others see of the player's effects (invisible, glowing, particles).
     pub look: Arc<effect::Look>,
+    /// Parrots riding on the left and right shoulder.
+    pub shoulders: [Option<Shoulder>; 2],
+}
+
+/// A parrot on a player's shoulder: its variant, and the entity id Bedrock clients draw it
+/// with (Bedrock has no shoulder parrots: they see a parrot actor riding the player).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shoulder {
+    pub variant: u8,
+    pub actor: i32,
 }
 
 /// A Bedrock player's details as other Bedrock clients see them.
@@ -160,6 +170,8 @@ pub enum Event {
     BlockAction { x: i32, y: i32, z: i32, action: u8, param: u8, block: u16 },
     /// How a player's effects look to others changed (invisible, glowing, particles).
     Look { id: i32, look: Arc<effect::Look> },
+    /// The parrots on a player's shoulders changed (sent to everyone, the player too).
+    Shoulders { id: i32, shoulders: [Option<Shoulder>; 2] },
     /// A totem of undying saved `id` (animation and sound).
     Totem { id: i32 },
     /// Teleport particles where `id` arrived (chorus fruit).
@@ -303,6 +315,8 @@ pub enum ToGame {
     UseItemOn { id: i32, hand: u8, x: i32, y: i32, z: i32, face: u8, cursor: [f32; 3], sneaking: bool, seq: i32 },
     /// The player pressed or let go of sneak (spectators stop spectating).
     Sneak { id: i32, sneaking: bool },
+    /// The player started or stopped flying (creative and spectator only).
+    Flying { id: i32, on: bool },
     /// Right-click in the air (start eating...).
     UseItem { id: i32, hand: u8, seq: i32 },
     /// Let go of the use button.

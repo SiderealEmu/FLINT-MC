@@ -90,9 +90,18 @@ pub struct Player {
     pub age: u32,
     /// Burning, breath and freezing (sim/environment.rs).
     pub env: Env,
+    /// The saved forms of the parrots on the left and right shoulder (empty: none), and the
+    /// game time the last one landed (sim/shoulders.rs).
+    pub shoulder: [Compound; 2],
+    pub shoulder_since: u64,
+    /// Flying, as the client last said (only counts in creative and spectator).
+    pub flying: bool,
     /// Everything else from the save file, written back unchanged.
     pub extra: Compound,
 }
+
+/// Where the shoulder parrots are saved (vanilla ServerPlayer).
+const SHOULDER_KEYS: [&str; 2] = ["ShoulderEntityLeft", "ShoulderEntityRight"];
 
 /// What the world is doing to a player: vanilla `remainingFireTicks` (below 0: ticks of
 /// standing in fire before catching it), `airSupply`, `ticksFrozen` and the state the
@@ -103,6 +112,8 @@ pub struct Env {
     pub air: i32,
     pub frozen: i32,
     pub in_powder_snow: bool,
+    /// Touching water (`isInWater`), as of the last environment tick.
+    pub in_water: bool,
     /// Holding the sneak key (careful steps don't burn on magma blocks).
     pub sneaking: bool,
     pub extinguish_cooldown: i32,
@@ -114,7 +125,7 @@ pub struct Env {
 
 impl Default for Env {
     fn default() -> Env {
-        Env { fire: -20, air: 300, frozen: 0, in_powder_snow: false, sneaking: false, extinguish_cooldown: 0, last_pos: None, air_sent: 300 }
+        Env { fire: -20, air: 300, frozen: 0, in_powder_snow: false, in_water: false, sneaking: false, extinguish_cooldown: 0, last_pos: None, air_sent: 300 }
     }
 }
 
@@ -231,8 +242,16 @@ impl Player {
             health_dirty: true,
             xp_dirty: true,
             env: Env::default(),
+            shoulder: [Compound::new(), Compound::new()],
+            shoulder_since: 0,
+            flying: false,
             extra: Compound::new(),
         }
+    }
+
+    /// Flying, if the game mode allows it (`getAbilities().flying`).
+    pub fn is_flying(&self) -> bool {
+        self.flying && (self.gamemode == 1 || self.gamemode == 3)
     }
 
     #[inline]
@@ -356,6 +375,9 @@ impl Player {
         self.book.load_nbt(c.compound("recipeBook"));
         self.ender = super::container::read_items(c.list("EnderItems"), 27);
         self.dead = self.health <= 0.0;
+        for (i, k) in SHOULDER_KEYS.iter().enumerate() {
+            self.shoulder[i] = c.compound(k).cloned().unwrap_or_default();
+        }
         self.extra = c;
         pos
     }
@@ -375,6 +397,13 @@ impl Player {
         c.insert("UUID", Tag::IntArray(vec![(u >> 96) as i32, (u >> 64) as i32, (u >> 32) as i32, u as i32]));
         c.insert("Health", Tag::Float(self.health));
         c.insert("AbsorptionAmount", Tag::Float(self.absorption));
+        for (i, k) in SHOULDER_KEYS.iter().enumerate() {
+            if self.shoulder[i].0.is_empty() {
+                c.remove(k);
+            } else {
+                c.insert(*k, Tag::Compound(self.shoulder[i].clone()));
+            }
+        }
         if self.effects.is_empty() {
             c.remove("active_effects");
         } else {
@@ -475,6 +504,7 @@ mod tests {
             bedrock: None,
             equipment: Arc::new(Default::default()),
             look: Default::default(),
+            shoulders: [None; 2],
         };
         Player::new(snap, tokio::sync::mpsc::unbounded_channel().0, 0)
     }

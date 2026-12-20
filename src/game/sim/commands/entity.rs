@@ -56,10 +56,17 @@ impl Sim {
         let was_spectator = p.gamemode == 3;
         p.gamemode = g;
         p.fall_distance = 0.0;
+        // `GameType.updatePlayerAbilities`: survival and adventure stop flying, spectators fly.
+        p.flying = match g {
+            0 | 2 => false,
+            3 => true,
+            _ => p.flying,
+        };
         p.dig = None;
         let uuid = p.snap.uuid;
         p.send(Event::GameMode(g));
         if g == 3 {
+            self.drop_shoulder_parrots(id);
             self.close_screen(id, true);
         } else if was_spectator {
             // Vanilla `setGameMode`: leaving spectator mode lets go of the camera.

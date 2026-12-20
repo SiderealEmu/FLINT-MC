@@ -22,6 +22,9 @@ mod key {
     pub const MAX_AIR: u32 = 42;
     pub const WIDTH: u32 = 53;
     pub const HEIGHT: u32 = 54;
+    /// Where a rider sits on what it rides (vec3), and whether it keeps its rotation.
+    pub const SEAT_OFFSET: u32 = 56;
+    pub const SEAT_LOCK_RIDER_ROTATION: u32 = 57;
     pub const ALWAYS_SHOW_NAME: u32 = 81;
     pub const FLAGS_TWO: u32 = 92;
 }
@@ -313,6 +316,46 @@ pub fn add_actor(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
         out.extend(equipment(s.id, &s.equipment));
     }
     out
+}
+
+/// A parrot on a player's shoulder as Bedrock draws it (Bedrock has no shoulder parrots;
+/// Geyser does the same): a parrot actor sitting left or right on the player. Returns the
+/// AddActor and the SetEntityLink that seats it; clients need a moment between the two when
+/// the player is new to them.
+pub fn shoulder_parrot(actor: i32, player: i32, variant: u8, left: bool, pos: [f32; 3]) -> (Vec<u8>, Vec<u8>) {
+    let mut data = crate::game::mob::data::Data::new(ty::PARROT);
+    data.set_int(m::PARROT_VARIANT, variant as i32);
+    let mut meta = metadata(&data.snapshot());
+    let side = if left { 0.4 } else { -0.4 };
+    meta.put(key::SEAT_OFFSET, META_T_VEC3, |b| b.vec3(side, -0.22, -0.1));
+    meta.put(key::SEAT_LOCK_RIDER_ROTATION, META_T_BYTE, |b| b.u8(1));
+    let mut b = Vec::with_capacity(160);
+    b.zz64(actor as i64);
+    b.uvar64(actor as u64);
+    b.str(types::get(ty::PARROT).bedrock);
+    b.vec3(pos[0], pos[1], pos[2]);
+    b.vec3(0.0, 0.0, 0.0);
+    for _ in 0..4 {
+        b.f32_le(0.0); // pitch, yaw, head yaw, body yaw
+    }
+    b.uvar(1);
+    b.str("minecraft:health");
+    b.f32_le(0.0);
+    b.f32_le(6.0);
+    b.f32_le(6.0);
+    meta.write(&mut b);
+    b.uvar(0); // int properties
+    b.uvar(0); // float properties
+    b.uvar(0); // links (sent on their own)
+    b.bool(false); // not riding a block
+    let mut link = Vec::with_capacity(24);
+    link.zz64(player as i64);
+    link.zz64(actor as i64);
+    link.u8(if left { 1 } else { 2 }); // rider / passenger
+    link.bool(false); // immediate
+    link.bool(false); // rider initiated
+    link.f32_le(0.0); // vehicle angular velocity
+    (b, link)
 }
 
 /// MobEquipment (hands) and MobArmourEquipment for a mob's equipment.

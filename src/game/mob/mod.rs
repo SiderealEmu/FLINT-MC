@@ -257,6 +257,11 @@ pub enum Action {
         pos: [i32; 3],
         end: bool,
     },
+    /// A parrot touching its owner asks to land on a shoulder.
+    SitOnShoulder {
+        parrot: i32,
+        player: i32,
+    },
     /// A mob touches a block that reacts (pressure plates, tripwires, redstone ore...).
     Touch {
         pos: [i32; 3],
