@@ -115,6 +115,7 @@ fn mob_ent(m: &Mob) -> Ent {
     set(Ent::CAT_RELAXED, m.ty == mob::types_gen::id::CAT && (m.data.bool(mob::types_gen::meta::CAT_IS_LYING) || m.data.bool(mob::types_gen::meta::CAT_RELAX_STATE_ONE)));
     set(Ent::SILENT, m.silent);
     set(Ent::RIDDEN, !m.passengers.is_empty());
+    set(Ent::SCARED, m.ty == mob::types_gen::id::ARMADILLO && m.data.int(mob::types_gen::meta::ARMADILLO_ARMADILLO_STATE) != 0);
     let id = |s: usize| m.equipment[s].id;
     use mob::slot;
     Ent {
@@ -254,9 +255,14 @@ impl Sim {
     /// Put a new mob into the world. Players in range see it at the end of the tick.
     pub(super) fn add_mob(&mut self, mut m: Mob) -> i32 {
         // A jockey chosen in finalizeSpawn: vanilla adds a new mount before its rider.
+        let mut rider = None;
         let mount = match m.jockey.take() {
             Some(mob::Jockey::Ride(v)) => Some(v),
             Some(mob::Jockey::RideNew(v)) => Some(self.add_mob(*v)),
+            Some(mob::Jockey::Carry(r)) => {
+                rider = Some(r);
+                None
+            }
             None => None,
         };
         if m.id == 0 || self.mobs.list.contains_key(&m.id) {
@@ -284,6 +290,12 @@ impl Sim {
                 mob::kinds::animal::set_chicken_jockey(c, true);
             }
             self.start_riding(id, v, false);
+        }
+        if let Some(r) = rider {
+            // A rider chosen in finalizeSpawn (spider jockeys): `addFreshEntityWithPassengers`
+            // adds it after its mount.
+            let r = self.add_mob(*r);
+            self.start_riding(r, id, false);
         }
         id
     }

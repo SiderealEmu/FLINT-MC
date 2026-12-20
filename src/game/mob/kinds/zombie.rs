@@ -234,7 +234,7 @@ impl Zombie {
 }
 
 /// `isWearingFreezeImmuneWearables`: any armour piece in `#freeze_immune_wearables`.
-fn wears_freeze_immune(m: &Mob) -> bool {
+pub(super) fn wears_freeze_immune(m: &Mob) -> bool {
     let Some(tag) = crate::data::items::tags().item("freeze_immune_wearables") else { return false };
     [slot::HEAD, slot::CHEST, slot::LEGS, slot::FEET, slot::BODY].iter().any(|&s| !m.equipment[s].is_empty() && tag.contains(m.equipment[s].id))
 }
@@ -292,7 +292,7 @@ impl Behavior for Zombie {
         // BABY_DIMENSIONS: 0.49 x 0.98 with the default seat on top.
         if m.is_baby() { super::super::ride::rotate([0.0, 0.98 * m.scale(), 0.0], m.yaw) } else { super::super::ride::default_seat(m, index) }
     }
-    fn vehicle_point(&self, m: &Mob) -> [f64; 3] {
+    fn vehicle_point(&self, m: &Mob, _vehicle_width: f64) -> [f64; 3] {
         if m.is_baby() { super::super::ride::rotate([0.0, 0.1875 * m.scale(), 0.0], m.yaw) } else { super::super::ride::default_vehicle_point(m) }
     }
     fn after_hurt(&self, m: &mut Mob, cx: &mut Cx, d: &Damage, _amount: f32) {
@@ -369,7 +369,7 @@ fn populate_equipment(m: &mut Mob, cx: &Cx, local: &Local) {
 }
 
 /// `SpecialDates.isHalloween`: October 20 to November 3.
-fn halloween() -> bool {
+pub(super) fn halloween() -> bool {
     let days = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 86400) as i64;
     let (_, month, day) = civil_from_days(days);
     (month == 10 && day >= 20) || (month == 11 && day <= 3)

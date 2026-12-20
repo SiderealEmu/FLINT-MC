@@ -48,10 +48,13 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
     }
 
     // LivingEntity.tick
-    if m.equipment_dirty {
-        combat::refresh_equipment(m);
-    }
+    m.update_using_item();
     let b = m.b;
+    if m.equipment_dirty {
+        m.equipment_dirty = false;
+        combat::refresh_equipment(m);
+        b.equipment_changed(m, cx);
+    }
     if !b.living_ai_step(m, cx) {
         motion::ai_step(m, cx, server_ai_step);
         // Mob.aiStep

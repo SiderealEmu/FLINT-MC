@@ -81,6 +81,8 @@ impl Ent {
     pub const IN_POWDER_SNOW: u32 = 1 << 24;
     /// Carries passengers (`isVehicle`).
     pub const RIDDEN: u32 = 1 << 25;
+    /// An armadillo curled up or about to (`Armadillo.isScared`: not idle).
+    pub const SCARED: u32 = 1 << 26;
 
     #[inline]
     pub fn has(&self, f: u32) -> bool {

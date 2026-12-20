@@ -30,11 +30,20 @@ pub struct MeleeAttack {
     last_can_use: u64,
     /// `ZombieAttackGoal.raiseArmTicks` (zombies raise their arms just before a hit).
     raise_arms: Option<i32>,
+    /// `SpiderAttackGoal`: not while carrying a rider, and bright light may end the chase.
+    spider: bool,
 }
 
 impl MeleeAttack {
     pub fn new(speed: f64, follow_unseen: bool) -> MeleeAttack {
-        MeleeAttack { speed, follow_unseen, interval: 20, path: None, pathed: [0.0; 3], recalc: 0, next_attack: 0, last_can_use: 0, raise_arms: None }
+        MeleeAttack { speed, follow_unseen, interval: 20, path: None, pathed: [0.0; 3], recalc: 0, next_attack: 0, last_can_use: 0, raise_arms: None, spider: false }
+    }
+
+    /// `SpiderAttackGoal`: a spider with a rider leaves the fighting to it, and in bright
+    /// light gives up the chase one tick in a hundred.
+    pub fn spider(mut self) -> MeleeAttack {
+        self.spider = true;
+        self
     }
 
     /// `ZombieAttackGoal`: the mob is aggressive (arms raised) only from 5 ticks after the
@@ -71,9 +80,13 @@ impl Goal for MeleeAttack {
         }
         let tp = t.pos;
         self.path = nav(m, |n, m| n.create_path_to_entity(m, cx, tp, 0));
-        self.path.is_some() || within_melee_range(m, &t)
+        (self.path.is_some() || within_melee_range(m, &t)) && !(self.spider && !m.passengers.is_empty())
     }
     fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        if self.spider && m.light_value(cx) >= 0.5 && m.rng.int(100) == 0 {
+            m.target = None;
+            return false;
+        }
         let Some(t) = m.target.and_then(|id| cx.scene.get(id)) else { return false };
         if !t.alive() {
             return false;

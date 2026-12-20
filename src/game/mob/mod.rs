@@ -673,6 +673,8 @@ pub struct Mob {
     /// A mount picked in `finalizeSpawn` (a baby zombie's chicken), ridden once the mob joins
     /// the world.
     pub jockey: Option<Jockey>,
+    /// The item being used (`useItem`: a skeleton drawing its bow), if any.
+    pub using: Option<Using>,
     pub in_boat: bool,
     pub ambient_sound_time: i32,
     pub xp_reward: i32,
@@ -712,12 +714,30 @@ pub struct Mob {
     pub b: &'static dyn kinds::Behavior,
 }
 
-/// The mount a new mob takes when it joins the world (see `Mob::jockey`).
+/// An item in use (`LivingEntity.useItem`, `useItemRemaining`).
+#[derive(Clone, Copy, Debug)]
+pub struct Using {
+    /// The equipment slot of the hand (`slot::MAINHAND` or `slot::OFFHAND`).
+    pub slot: usize,
+    pub item: u16,
+    pub duration: i32,
+    pub remaining: i32,
+}
+
+/// `ItemStack.getUseDuration` for the items mobs use (bows and other held weapons: 72000).
+pub fn use_duration(_item: &ItemStack) -> i32 {
+    72000
+}
+
+/// The mount a new mob takes when it joins the world, or the rider it brings (see
+/// `Mob::jockey`).
 pub enum Jockey {
     /// A mob already in the world.
     Ride(i32),
     /// A new mob, added just before its rider.
     RideNew(Box<Mob>),
+    /// A new rider, added just after the mob (a spider's skeleton).
+    Carry(Box<Mob>),
 }
 
 /// Why a mob appeared (vanilla `EntitySpawnReason`).
@@ -847,6 +867,7 @@ impl Mob {
             boarding_cooldown: 0,
             controlled: None,
             jockey: None,
+            using: None,
             in_boat: false,
             ambient_sound_time: 0,
             xp_reward: 0,
@@ -1047,6 +1068,54 @@ impl Mob {
     }
     pub fn pose(&self) -> i32 {
         self.data.int(meta::ENTITY_POSE)
+    }
+    /// `LivingEntity.startUsingItem` with the item in a hand slot.
+    pub fn start_using_item(&mut self, slot: usize) {
+        let item = &self.equipment[slot];
+        if item.is_empty() || self.using.is_some() {
+            return;
+        }
+        let duration = use_duration(item);
+        self.using = Some(Using { slot, item: item.id, duration, remaining: duration });
+        self.data.set_flag(meta::LIVING_ENTITY_LIVING_ENTITY_FLAGS, 1, true);
+        self.data.set_flag(meta::LIVING_ENTITY_LIVING_ENTITY_FLAGS, 2, slot == slot::OFFHAND);
+    }
+    /// `LivingEntity.stopUsingItem`.
+    pub fn stop_using_item(&mut self) {
+        self.data.set_flag(meta::LIVING_ENTITY_LIVING_ENTITY_FLAGS, 1, false);
+        self.using = None;
+    }
+    pub fn is_using_item(&self) -> bool {
+        self.using.is_some()
+    }
+    /// `getTicksUsingItem`.
+    pub fn ticks_using_item(&self) -> i32 {
+        self.using.map_or(0, |u| u.duration - u.remaining)
+    }
+    /// `LivingEntity.updatingUsingItem`: count down while the same item stays in the hand.
+    pub fn update_using_item(&mut self) {
+        let Some(u) = &mut self.using else { return };
+        if self.equipment[u.slot].id == u.item && !self.equipment[u.slot].is_empty() {
+            u.remaining -= 1;
+        } else {
+            self.stop_using_item();
+        }
+    }
+    /// `Entity.getLightLevelDependentMagicValue`: the brightness at the mob's eyes.
+    pub fn light_value(&self, cx: &Cx) -> f32 {
+        cx.brightness([self.pos[0].floor() as i32, self.eye()[1].floor() as i32, self.pos[2].floor() as i32])
+    }
+    /// `Mob.lookAt(entity, yMax, xMax)`: turn the body (yaw and pitch) towards an entity at
+    /// most so far a tick.
+    pub fn look_at_entity(&mut self, t: &scene::Ent, y_max: f32, x_max: f32) {
+        let (xd, zd) = (t.pos[0] - self.pos[0], t.pos[2] - self.pos[2]);
+        let yd = if t.living() { t.eye()[1] - self.eye()[1] } else { (t.bb.min[1] + t.bb.max[1]) / 2.0 - self.eye()[1] };
+        let sd = (xd * xd + zd * zd).sqrt();
+        let y_rot = (zd.atan2(xd) * 180.0 / std::f64::consts::PI) as f32 - 90.0;
+        let x_rot = -(yd.atan2(sd) * 180.0 / std::f64::consts::PI) as f32;
+        let lerp = |a: f32, b: f32, max: f32| a + wrap_degrees(b - a).clamp(-max, max);
+        self.pitch = lerp(self.pitch, x_rot, x_max);
+        self.yaw = lerp(self.yaw, y_rot, y_max);
     }
     pub fn set_aggressive(&mut self, on: bool) {
         self.data.set_flag(meta::MOB_MOB_FLAGS, data::mob_flag::AGGRESSIVE, on);

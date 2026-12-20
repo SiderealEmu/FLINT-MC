@@ -99,6 +99,10 @@ static GOLDEN_DANDELION: ItemRef = ItemRef::new("golden_dandelion");
 static BUCKET: ItemRef = ItemRef::new("bucket");
 static MILK_BUCKET: ItemRef = ItemRef::new("milk_bucket");
 static SHEARS: ItemRef = ItemRef::new("shears");
+
+pub fn is_shears(item: u16) -> bool {
+    SHEARS.is(item)
+}
 static CARROT_ON_A_STICK: ItemRef = ItemRef::new("carrot_on_a_stick");
 static COW_FOOD: ItemTag = ItemTag::new("cow_food");
 static PIG_FOOD: ItemTag = ItemTag::new("pig_food");

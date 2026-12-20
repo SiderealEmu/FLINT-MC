@@ -17,6 +17,8 @@ pub mod animal;
 pub mod cat;
 pub mod ocelot;
 pub mod parrot;
+pub mod skeleton;
+pub mod spider;
 pub mod steps;
 pub mod tame;
 pub mod wolf;
@@ -63,6 +65,12 @@ pub enum Kind {
         doors: bool,
         drown: zombie::Affliction,
         freeze: zombie::Affliction,
+    },
+    Skeleton {
+        /// The stray conversion (skeletons in powder snow).
+        freeze: zombie::Affliction,
+        /// The weapon goal set up: bow (true) or melee (false); None until assessed.
+        bow: Option<bool>,
     },
     /// Arrows, tridents and thrown items (`mob::projectile`).
     Projectile(Box<super::projectile::Proj>),
@@ -114,17 +122,18 @@ pub trait Behavior: Sync + Send {
     fn seat(&self, m: &Mob, index: usize) -> [f64; 3] {
         super::ride::default_seat(m, index)
     }
-    /// `getVehicleAttachmentPoint`: the point of the mob that sits on a seat.
-    fn vehicle_point(&self, m: &Mob) -> [f64; 3] {
+    /// `getVehicleAttachmentPoint`: the point of the mob that sits on a seat of a vehicle
+    /// this wide.
+    fn vehicle_point(&self, m: &Mob, vehicle_width: f64) -> [f64; 3] {
         super::ride::default_vehicle_point(m)
     }
     /// `canAddPassenger` (one passenger by default).
     fn can_add_passenger(&self, m: &Mob) -> bool {
         m.passengers.is_empty()
     }
-    /// `couldAcceptPassenger`.
+    /// `couldAcceptPassenger` (markers and ominous item spawners carry nobody).
     fn could_accept_passenger(&self, m: &Mob) -> bool {
-        true
+        !matches!(m.ty, super::types_gen::id::MARKER | super::types_gen::id::OMINOUS_ITEM_SPAWNER)
     }
     /// `getDismountLocationForPassenger` looks for a free cell beside the mob (Animal) rather
     /// than putting the passenger on top.
@@ -135,6 +144,11 @@ pub trait Behavior: Sync + Send {
     // ----- movement -----
     fn nav_kind(&self, m: &Mob) -> NavKind {
         NavKind::Ground
+    }
+    /// An `onClimbable` override: spiders climb while they bump into walls, and nothing
+    /// else (ladders and vines included).
+    fn climbing(&self, m: &Mob) -> Option<bool> {
+        None
     }
     fn stands_on_lava(&self, m: &Mob) -> bool {
         false
@@ -364,6 +378,15 @@ pub trait Behavior: Sync + Send {
     fn aggro_attack(&self, m: &Mob) -> bool {
         true
     }
+    /// `onEquipItem`: something in an equipment slot changed (skeletons pick their weapon goal).
+    fn equipment_changed(&self, m: &mut Mob, cx: &mut Cx) {}
+    /// `RangedAttackMob.performRangedAttack`: shoot at the target (bow power 0 to 1).
+    fn perform_ranged_attack(&self, m: &mut Mob, cx: &mut Cx, target: i32, power: f32) {}
+    /// Whether the type can freeze at all (`canFreeze` overrides; armour and fire are
+    /// checked as well).
+    fn freezes(&self, m: &Mob) -> bool {
+        true
+    }
     /// `Mob.doHurtTarget` (melee goals call it once in reach).
     fn do_hurt_target(&self, m: &mut Mob, cx: &mut Cx, target: i32) {
         super::combat::do_hurt_target(m, cx, target);
@@ -511,6 +534,13 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::PARROT => return &parrot::PARROT,
         id::ZOMBIE => return &zombie::ZOMBIE,
         id::HUSK => return &zombie::HUSK,
+        id::SKELETON => return &skeleton::SKELETON,
+        id::STRAY => return &skeleton::STRAY,
+        id::BOGGED => return &skeleton::BOGGED,
+        id::PARCHED => return &skeleton::PARCHED,
+        id::WITHER_SKELETON => return &skeleton::WITHER_SKELETON,
+        id::SPIDER => return &spider::SPIDER,
+        id::CAVE_SPIDER => return &spider::CAVE_SPIDER,
         id::AREA_EFFECT_CLOUD => return &super::cloud::CLOUD,
         id::LIGHTNING_BOLT => return &super::lightning::LIGHTNING,
         id::ENDER_DRAGON => return &super::dragon::DRAGON,

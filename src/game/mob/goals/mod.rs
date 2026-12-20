@@ -5,6 +5,7 @@ pub mod animal;
 pub mod basic;
 pub mod block;
 pub mod combat;
+pub mod monster;
 pub mod pos;
 pub mod tame;
 pub mod target;
