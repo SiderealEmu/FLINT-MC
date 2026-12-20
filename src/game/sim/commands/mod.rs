@@ -115,7 +115,7 @@ pub(super) struct CmdState {
     pub admin: Admin,
     pub control: Arc<Control>,
     /// Feedback for the console or RCON command being run.
-    out: Vec<String>,
+    pub out: Vec<String>,
     /// Commands run so far in this tick (vanilla's `max_command_sequence_length`).
     pub forks: usize,
     pub scores: scoreboard::Scoreboard,
@@ -324,6 +324,9 @@ impl Sim {
         if let Some(p) = self.players.get(&id) {
             log::info!("{} issued server command: /{line}", p.snap.name);
         }
+        if self.try_plugin_command(Some(id), line) {
+            return;
+        }
         self.cmd.forks = 0;
         self.begin_chain();
         self.run_command(src, line);
@@ -334,6 +337,9 @@ impl Sim {
     pub(super) fn console_command(&mut self, line: &str, rcon: bool) -> Vec<String> {
         let src = self.server_source(if rcon { Origin::Rcon } else { Origin::Console });
         self.cmd.out.clear();
+        if self.try_plugin_command(None, line) {
+            return std::mem::take(&mut self.cmd.out);
+        }
         self.cmd.forks = 0;
         self.begin_chain();
         self.run_command(src, line);
@@ -613,7 +619,10 @@ impl Sim {
         let level = self.level_of(id);
         let line = text.strip_prefix('/').unwrap_or(text);
         let offset = (text.len() - line.len()) as u32;
-        let (start, list) = self.suggestions(line, level);
+        let (start, list) = match self.plugin_suggestions(id, line) {
+            Some(r) => r,
+            None => self.suggestions(line, level),
+        };
         if let Some(p) = self.players.get(&id) {
             let len = line.chars().count() as u32 - start;
             p.send(Event::Suggestions { transaction, start: start + offset, len, list });
@@ -675,7 +684,7 @@ impl Sim {
     /// Tell a player's connection which commands it may use (join, /op, /deop).
     pub(super) fn send_commands(&self, id: i32) {
         if let Some(p) = self.players.get(&id) {
-            p.send(Event::Commands { level: self.cmd.admin.level(p.snap.uuid, &p.snap.name) });
+            p.send(Event::Commands { level: self.cmd.admin.level(p.snap.uuid, &p.snap.name), tree: self.plugins.tree() });
         }
     }
 

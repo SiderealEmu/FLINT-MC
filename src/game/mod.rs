@@ -244,7 +244,8 @@ pub enum Event {
     /// A system message: command feedback, /say, /tellraw (`overlay`: above the hotbar).
     Message { text: Arc<crate::text::Text>, overlay: bool },
     /// The commands this player may use: send the command tree for this permission level.
-    Commands { level: u8 },
+    /// `tree` is vanilla's with plugin commands added (None: vanilla's).
+    Commands { level: u8, tree: Option<Arc<crate::command::tree::Tree>> },
     /// Java tab completion: replace `len` characters at `start` with one of `list`.
     Suggestions { transaction: i32, start: u32, len: u32, list: Vec<(String, Option<crate::text::Text>)> },
     /// Disconnect the player with this reason (/kick, /ban, whitelist).
@@ -407,6 +408,38 @@ pub fn spawn(world: Arc<crate::world::World>, settings: Settings) -> GameHandle 
     let online = Arc::new(AtomicUsize::new(0));
     let control = Arc::new(Control::default());
     let handle = GameHandle { tx, world: world.clone(), online: online.clone(), max_players: settings.max_players, control: control.clone() };
-    tokio::spawn(sim::run(rx, world, online, settings, control));
+    // The game runs on its own thread rather than as a tokio task: plugins may block on
+    // tokio there (WASI does, for files and output), which a runtime worker may not.
+    let rt = tokio::runtime::Handle::current();
+    std::thread::Builder::new()
+        .name("flint-game".into())
+        .spawn(move || {
+            let _ctx = rt.enter();
+            block_on(sim::run(rx, world, online, settings, control));
+        })
+        .expect("cannot start the game thread");
     handle
+}
+
+/// Run a future to completion on the calling thread, parking it while the future waits
+/// (tokio's timers and channels wake it).
+fn block_on<F: std::future::Future>(f: F) -> F::Output {
+    struct Unpark(std::thread::Thread);
+    impl std::task::Wake for Unpark {
+        fn wake(self: Arc<Self>) {
+            self.0.unpark();
+        }
+        fn wake_by_ref(self: &Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+    let waker = std::task::Waker::from(Arc::new(Unpark(std::thread::current())));
+    let mut cx = std::task::Context::from_waker(&waker);
+    let mut f = std::pin::pin!(f);
+    loop {
+        if let std::task::Poll::Ready(v) = f.as_mut().poll(&mut cx) {
+            return v;
+        }
+        std::thread::park();
+    }
 }

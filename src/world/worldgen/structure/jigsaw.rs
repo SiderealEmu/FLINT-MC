@@ -815,6 +815,55 @@ pub fn generate(gc: &mut Gc) -> Option<Vec<Box<dyn Piece>>> {
     Some(placer.pieces.into_iter().map(|p| Box::new(p) as Box<dyn Piece>).collect())
 }
 
+/// `JigsawPlacement.generateJigsaw` (the `/place jigsaw` command): `addPieces` from a pool,
+/// anchored on the start jigsaw named `target` at `pos`, with no heightmap projection, no
+/// aliases, no padding and a 128 block reach. `gc` is a context for `pos`'s chunk (its
+/// structure definition is not used). None when vanilla returns false.
+pub fn generate_from_pool(gc: &mut Gc, start_pool: &str, target: &str, max_depth: i32, pos: P) -> Option<Vec<Box<dyn Piece>>> {
+    let rot = Rotation::random(&mut gc.random);
+    let center = pool(start_pool)?.random_template(&mut gc.random);
+    if center.is_empty() {
+        return None;
+    }
+    let anchored = center.shuffled_jigsaws(pos, rot, &mut gc.random).into_iter().find(|j| j.name.as_deref() == Some(target)).map(|j| j.pos);
+    let Some(anchored) = anchored else {
+        log::error!("No starting jigsaw {target} found in start pool {start_pool}");
+        return None;
+    };
+    let local_anchor = anchored.sub(pos);
+    let adjusted = pos.sub(local_anchor);
+    let bb = center.bounding_box(adjusted, rot);
+    let mut piece = JigsawPiece::new(center.clone(), adjusted, center.ground_level_delta(), rot, bb, true);
+    let center_x = (bb.max_x + bb.min_x) / 2;
+    let center_z = (bb.max_z + bb.min_z) / 2;
+    let bottom_y = adjusted.y;
+    piece.move_by(0, bottom_y - (bb.min_y + piece.ground_level_delta), 0);
+    let bb = piece.b.bb;
+    let center_y = bottom_y + local_anchor.y;
+    let aliases = HashMap::new();
+    let mut placer = Placer {
+        gc,
+        max_depth,
+        expansion_hack: false,
+        aliases: &aliases,
+        waterlogging: true,
+        pieces: vec![piece],
+        free: Vec::new(),
+        queue: BTreeMap::new(),
+        heights: HashMap::new(),
+    };
+    if max_depth > 0 {
+        let (min_y, max_y) = (placer.gc.min_y, placer.gc.max_y());
+        let outer = BoundingBox::new(center_x - 128, (center_y - 128).max(min_y), center_z - 128, center_x + 128, (center_y + 128 + 1).min(max_y + 1) - 1, center_z + 128);
+        placer.free.push(Free { outer, taken: vec![bb] });
+        placer.try_placing_children(0, 0, 0);
+        while let Some((p, f, d)) = placer.next() {
+            placer.try_placing_children(p, f, d);
+        }
+    }
+    Some(placer.pieces.into_iter().map(|p| Box::new(p) as Box<dyn Piece>).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

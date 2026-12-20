@@ -190,10 +190,46 @@ impl Sim {
         if crate::data::items::datapack_json(&format!("worldgen/template_pool/{}", strip(pool))).is_none() {
             return Err(CmdError::tr("argument.resource.not_found", vec![t(&full(pool)), t("minecraft:worldgen/template_pool")]));
         }
+        let target = full(a.str("target").unwrap_or(""));
+        let max_depth = a.int("max_depth").unwrap_or(0);
         let pos = self.place_pos(a, "position", src)?;
-        self.check_loaded((pos[0] >> 4, pos[2] >> 4), (pos[0] >> 4, pos[2] >> 4))?;
-        // Jigsaw assembly (villages, trail ruins...) is not ported to the generator yet.
-        Err(CmdError::key("commands.place.jigsaw.failed"))
+        let (cx, cz) = (pos[0] >> 4, pos[2] >> 4);
+        self.check_loaded((cx, cz), (cx, cz))?;
+        let failed = || CmdError::key("commands.place.jigsaw.failed");
+        let world = self.world.clone();
+        // Superflat worlds have no noise generator for the context (terrain-matching pieces
+        // read its heights): not supported there yet.
+        let g = world.generator().ok_or_else(failed)?;
+        let reg = structure::registry();
+        let def = reg.defs.first().ok_or_else(failed)?;
+        let mut gc = structure::Gc::new(g, def, cx, cz);
+        let p = P::new(pos[0], pos[1], pos[2]);
+        let mut pieces = structure::jigsaw::generate_from_pool(&mut gc, &full(pool), &target, max_depth, p).ok_or_else(failed)?;
+        // Vanilla places every piece with an infinite box, loading the chunks it writes to.
+        let bb = BoundingBox::encapsulating(pieces.iter().map(|p| *p.bb())).ok_or_else(failed)?;
+        let (min, max) = ((bb.min_x >> 4, bb.min_z >> 4), (bb.max_x >> 4, bb.max_z >> 4));
+        for z in min.1..=max.1 {
+            for x in min.0..=max.0 {
+                world.read_chunk(ChunkPos { x, z }, |_| ());
+            }
+        }
+        let mut random = Random::legacy(fastrand::i64(..));
+        for z in min.1..=max.1 {
+            for x in min.0..=max.0 {
+                let cbb = BoundingBox::new(x * 16, MIN_Y, z * 16, x * 16 + 15, MIN_Y + crate::world::HEIGHT, z * 16 + 15);
+                if !pieces.iter().any(|p| p.bb().intersects(&cbb)) {
+                    continue;
+                }
+                self.with_gen_region(x, z, false, |l| {
+                    for piece in pieces.iter_mut().filter(|p| p.bb().intersects(&cbb)) {
+                        piece.place(l, g, &mut random, &cbb, p);
+                    }
+                });
+            }
+        }
+        let (x, y, z) = (Text::plain(pos[0].to_string()), Text::plain(pos[1].to_string()), Text::plain(pos[2].to_string()));
+        self.ok(src, Text::tr("commands.place.jigsaw.success", vec![x, y, z]), true);
+        Ok(1)
     }
 
     // ---------------------------------------------------------------- the region

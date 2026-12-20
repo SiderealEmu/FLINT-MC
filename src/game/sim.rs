@@ -51,6 +51,7 @@ mod plants;
 mod plants_tests;
 #[cfg(test)]
 mod growth_tests;
+mod plugins;
 mod rails;
 mod redstone;
 #[cfg(test)]
@@ -74,13 +75,15 @@ pub struct Settings {
     pub show_death_messages: bool,
     /// Operators, whitelist and other command settings.
     pub cmd: CmdSettings,
+    /// WebAssembly plugins.
+    pub plugins: crate::plugin::Settings,
 }
 
 pub use commands::CmdSettings;
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { max_players: 100, view_distance: 10, gamemode: 0, difficulty: 1, pvp: true, keep_inventory: false, natural_regeneration: true, fall_damage: true, show_death_messages: true, cmd: CmdSettings::default() }
+        Settings { max_players: 100, view_distance: 10, gamemode: 0, difficulty: 1, pvp: true, keep_inventory: false, natural_regeneration: true, fall_damage: true, show_death_messages: true, cmd: CmdSettings::default(), plugins: crate::plugin::Settings::default() }
     }
 }
 
@@ -162,12 +165,17 @@ struct Sim {
     time: super::time::Time,
     /// Every mob and which players see it.
     mobs: mobs::Mobs,
+    /// WebAssembly plugins, and their settings (for `/plugins reload`).
+    plugins: crate::plugin::Plugins,
+    plugin_settings: crate::plugin::Settings,
 }
 
 pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, world: Arc<World>, online: Arc<AtomicUsize>, settings: Settings, control: Arc<Control>) {
     let view = settings.view_distance;
+    let plugins = settings.plugins.clone();
     let mut sim = Sim::new(world.clone(), online, settings);
     sim.cmd.control = control;
+    sim.start_plugins(&plugins);
     let mut tick = tokio::time::interval(Duration::from_millis(50));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     // `/tick rate` changes the period; `/tick sprint` runs ticks back to back.
@@ -187,7 +195,10 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, world: Arc<World>, onl
                 }
                 sim.keep_forced_loaded();
             }
-            _ = tick.tick(), if !sim.players.is_empty() && !period.1 => sim.run_tick(),
+            // Plugin timers keep running while nobody is online (the game itself waits).
+            _ = tick.tick(), if (!sim.players.is_empty() && !period.1) || (sim.players.is_empty() && sim.plugins.timers) => {
+                if sim.players.is_empty() { sim.plugin_tick() } else { sim.run_tick() }
+            }
             _ = std::future::ready(()), if !sim.players.is_empty() && period.1 => sim.run_tick(),
         }
         let now = sim.tick_period();
@@ -199,6 +210,7 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, world: Arc<World>, onl
             period = now;
         }
     }
+    sim.stop_plugins();
     sim.save_mobs(true);
     sim.save_all_blocking();
 }
@@ -209,7 +221,7 @@ impl Sim {
         let cmd = commands::CmdState::new(&world.dir, settings.cmd.clone(), Arc::new(super::Control::default()));
         let rules = super::rules::Rules::load(&world.dir);
         let time = super::time::Time::load(&world.dir);
-        let mut sim = Sim { rules, time, world, s: settings, players: HashMap::new(), entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default() };
+        let mut sim = Sim { rules, time, world, s: settings, players: HashMap::new(), entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default() };
         sim.apply_rules();
         sim
     }
@@ -642,6 +654,7 @@ impl Sim {
                 // Whatever was on the cursor or in a crafting grid goes back in, like vanilla
                 // on disconnect; what does not fit drops where the player stood.
                 self.close_screen(id, false);
+                self.plugin_quit(id);
                 if let Some(p) = self.players.remove(&id) {
                     self.online.store(self.players.len(), Ordering::Relaxed);
                     log::info!("{} left; {} online", p.snap.name, self.players.len());
@@ -653,7 +666,9 @@ impl Sim {
             }
             ToGame::Move { id, pos } => self.moved(id, pos),
             ToGame::Chat { id, msg } => {
-                if let Some(p) = self.players.get(&id) {
+                if let Some(msg) = self.plugin_chat(id, msg)
+                    && let Some(p) = self.players.get(&id)
+                {
                     let line: Arc<str> = format!("<{}> {}", p.snap.name, msg).into();
                     log::info!("{line}");
                     self.broadcast(Event::Chat(line));
@@ -961,7 +976,7 @@ impl Sim {
         if p.dead {
             p.send(Event::YouDied { message: format!("{name} died").into() });
         }
-        p.send(Event::Commands { level: self.cmd.admin.level(uuid, &name) });
+        p.send(Event::Commands { level: self.cmd.admin.level(uuid, &name), tree: self.plugins.tree() });
         self.players.insert(id, p);
         if let Some(ip) = ip {
             self.cmd.ips.insert(id, ip);
@@ -971,6 +986,7 @@ impl Sim {
         self.bossbar_sync(id);
         self.border_sync(id);
         self.tick_rate_sync(id);
+        self.plugin_join(id);
     }
 
     fn ack(&mut self, id: i32, seq: i32) {
@@ -992,6 +1008,10 @@ impl Sim {
             return;
         }
         let old = p.snap.pos;
+        if self.plugins.wants(crate::plugin::Ev::Move) && !self.plugin_move(id, old, pos) {
+            return;
+        }
+        let Some(p) = self.players.get_mut(&id) else { return };
         p.snap.pos = pos;
         p.moved = true;
         self.any_moved = true;
@@ -1110,6 +1130,7 @@ impl Sim {
                 self.store_container(pos, false);
             }
         }
+        self.plugin_tick();
         self.flush();
         self.tick_rate_end(started);
     }
@@ -1551,6 +1572,9 @@ impl Sim {
         let world = self.world.clone();
         let reg = registry();
         let state = world.get_block(x, y, z);
+        if !self.plugin_block_break(id, [x, y, z], state) {
+            return;
+        }
         let Some(p) = self.players.get_mut(&id) else { return };
         if let Some(d) = p.dig.take() {
             if (d.x, d.y, d.z) != (x, y, z) || d.stage >= 0 {
@@ -1747,6 +1771,10 @@ impl Sim {
         if p.dead || !in_reach(p, x, y, z) || face > 5 {
             return;
         }
+        if !self.plugin_interact(id, hand, Some([x, y, z])) {
+            return;
+        }
+        let Some(p) = self.players.get_mut(&id) else { return };
         if p.gamemode == 3 {
             // Spectators can look into containers, nothing else.
             if let Some(kind) = menu::screen_of(registry().block_of(world.get_block(x, y, z)).name) {
@@ -1892,6 +1920,9 @@ impl Sim {
             }
         }
         let main = changes[0];
+        if !self.plugin_block_place(id, [main.0, main.1, main.2], main.3, slot) {
+            return;
+        }
         for (cx, cy, cz, s) in changes {
             self.set_block(cx, cy, cz, s, true);
         }
@@ -1912,6 +1943,10 @@ impl Sim {
         if p.dead || p.gamemode == 3 {
             return;
         }
+        if !self.plugin_interact(id, hand, None) {
+            return;
+        }
+        let Some(p) = self.players.get_mut(&id) else { return };
         let stack = if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] };
         if stack.is_empty() {
             return;
@@ -2124,6 +2159,10 @@ impl Sim {
         if kind.burns_from_stepping() && p.inv.slots[inventory::FEET].enchantment("frost_walker") > 0 {
             return false;
         }
+        if !self.plugin_damage(id, amount, kind, attacker) {
+            return false;
+        }
+        let Some(p) = self.players.get_mut(&id) else { return false };
         // Falling anvils, blocks and stalactites wear the helmet and do a quarter less.
         let mut amount = amount;
         if kind.damages_helmet() && !p.inv.slots[inventory::HEAD].is_empty() {
@@ -2267,7 +2306,7 @@ impl Sim {
         }
         log::info!("{message}");
         if self.s.show_death_messages {
-            self.broadcast(Event::Chat(message));
+            self.broadcast(Event::Chat(message.clone()));
         }
         let ev = Arc::new(Event::Died { id });
         for o in self.players.values().filter(|o| o.snap.id != id) {
@@ -2279,6 +2318,7 @@ impl Sim {
         if xp > 0 {
             self.award_xp(pos, xp);
         }
+        self.plugin_death(id, &message);
     }
 
     fn respawn(&mut self, id: i32) {
@@ -2325,6 +2365,7 @@ impl Sim {
         for o in self.players.values().filter(|o| o.snap.id != id) {
             let _ = o.tx.send(ev.clone());
         }
+        self.plugin_respawn(id);
     }
 
     // ---------- entities ----------
