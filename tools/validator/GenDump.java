@@ -455,7 +455,9 @@ public class GenDump {
             ensureRefs.accept(x, z);
             var level = Region.create(t, dimType, seed, pc);
             var sm = new net.minecraft.world.level.StructureManager(level, options, null);
-            var beard = net.minecraft.world.level.levelgen.Beardifier.forStructuresInChunk(sm, pc.getPos());
+            // GENDUMP_NO_BEARD: terrain without structure adaptation (checks pieces before the beardifier exists)
+            var beard = System.getenv("GENDUMP_NO_BEARD") != null ? net.minecraft.world.level.levelgen.Beardifier.EMPTY
+                : net.minecraft.world.level.levelgen.Beardifier.forStructuresInChunk(sm, pc.getPos());
             if (beard != net.minecraft.world.level.levelgen.Beardifier.EMPTY) beards.add(net.minecraft.world.level.ChunkPos.pack(x, z));
             return net.minecraft.util.context.ContextMap.builder().set(net.minecraft.world.level.levelgen.Beardifier.CONTEXT_KEY, beard).build();
         };

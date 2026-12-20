@@ -627,7 +627,13 @@ mod tests {
         let Ok(text) = std::fs::read_to_string(format!("{base}.txt")) else { return };
         let Ok(list) = std::fs::read_to_string(std::env::var("FLINT_CENTERS").unwrap_or(format!("{base}.centers"))) else { return };
         let seed = std::env::var("FLINT_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(12345);
-        let g = Generator::new("overworld", Source::MultiNoise(biome::preset("overworld").unwrap()), seed, -64, 384).unwrap();
+        // FLINT_DIM: overworld (default), nether or end
+        let g = match std::env::var("FLINT_DIM").as_deref() {
+            Ok("nether") => Generator::new("nether", Source::MultiNoise(biome::preset("nether").unwrap()), seed, 0, 256),
+            Ok("end") => Generator::new("end", Source::the_end(), seed, 0, 256),
+            _ => Generator::new("overworld", Source::MultiNoise(biome::preset("overworld").unwrap()), seed, -64, 384),
+        }
+        .unwrap();
         let max_kinds = std::env::var("FLINT_DIFF_KINDS").ok().and_then(|v| v.parse().ok()).unwrap_or(6);
         let (pal, chunks) = index(&text);
         let mut bad = 0;
