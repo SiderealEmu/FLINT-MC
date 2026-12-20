@@ -106,6 +106,7 @@ fn mob_ent(m: &Mob) -> Ent {
     set(Ent::IN_LOVE, m.in_love > 0);
     set(Ent::PANICKING, m.ai.goals.running::<mob::goals::basic::Panic>());
     set(Ent::SITTING, m.in_sitting_pose());
+    set(Ent::CAT_RELAXED, m.ty == mob::types_gen::id::CAT && (m.data.bool(mob::types_gen::meta::CAT_IS_LYING) || m.data.bool(mob::types_gen::meta::CAT_RELAX_STATE_ONE)));
     let id = |s: usize| m.equipment[s].id;
     use mob::slot;
     Ent {
@@ -217,7 +218,9 @@ impl Sim {
         let now = self.world.game_time();
         ents.extend(self.players.values().map(|p| player_ent(p, now)));
         ents.extend(self.mobs.list.values().filter(|m| !m.removed).map(|m| mob_ent(m)));
-        Scene::new(ents)
+        let mut s = Scene::new(ents);
+        s.open = self.openers.keys().copied().collect();
+        s
     }
 
     /// Put a new mob into the world. Players in range see it at the end of the tick.

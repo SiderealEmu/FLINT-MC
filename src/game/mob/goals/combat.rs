@@ -178,16 +178,22 @@ pub struct AvoidEntity {
     pub sprint: f64,
     /// Drop the mob's target while fleeing (`WolfAvoidEntityGoal`).
     pub clear_target: bool,
+    /// Only while the mob is untamed (`CatAvoidEntityGoal`).
+    pub untamed_only: bool,
     avoid: Option<i32>,
     path: Option<Path>,
 }
 
 impl AvoidEntity {
     pub fn new(kind: fn(&Mob, &Cx, &Ent) -> bool, max_dist: f32, walk: f64, sprint: f64) -> AvoidEntity {
-        AvoidEntity { kind, max_dist, walk, sprint, clear_target: false, avoid: None, path: None }
+        AvoidEntity { kind, max_dist, walk, sprint, clear_target: false, untamed_only: false, avoid: None, path: None }
     }
     pub fn clearing_target(mut self) -> Self {
         self.clear_target = true;
+        self
+    }
+    pub fn untamed_only(mut self) -> Self {
+        self.untamed_only = true;
         self
     }
     pub fn avoiding(&self) -> Option<i32> {
@@ -200,6 +206,9 @@ impl Goal for AvoidEntity {
         flag::MOVE
     }
     fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        if self.untamed_only && m.tame() {
+            return false;
+        }
         let d = self.max_dist as f64;
         let area = m.bb().inflate(d, 3.0, d);
         let cond = Targeting::combat().range(d);
@@ -229,7 +238,7 @@ impl Goal for AvoidEntity {
         self.path.is_some()
     }
     fn can_continue(&mut self, m: &mut Mob, _cx: &mut Cx) -> bool {
-        !m.ai.nav.done()
+        !(self.untamed_only && m.tame()) && !m.ai.nav.done()
     }
     fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
         if self.clear_target {
@@ -251,3 +260,67 @@ impl Goal for AvoidEntity {
     goal_any!();
 }
 
+
+/// `OcelotAttackGoal`: cats and ocelots stalk their target, sprint in close and bite.
+pub struct OcelotAttack {
+    target: Option<i32>,
+    attack_time: i32,
+}
+
+impl OcelotAttack {
+    pub fn new() -> OcelotAttack {
+        OcelotAttack { target: None, attack_time: 0 }
+    }
+}
+
+impl Goal for OcelotAttack {
+    fn flags(&self) -> u8 {
+        flag::MOVE | flag::LOOK
+    }
+    fn can_use(&mut self, m: &mut Mob, _cx: &mut Cx) -> bool {
+        if m.target.is_none() {
+            return false;
+        }
+        self.target = m.target;
+        true
+    }
+    fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        let Some(t) = self.target.and_then(|id| cx.scene.get(id)) else { return false };
+        if !t.alive() {
+            return false;
+        }
+        if m.dist_sqr(t.pos) > 225.0 {
+            return false;
+        }
+        !m.ai.nav.done() || self.can_use(m, cx)
+    }
+    fn stop(&mut self, m: &mut Mob, _cx: &mut Cx) {
+        self.target = None;
+        m.ai.nav.stop();
+    }
+    fn every_tick(&self) -> bool {
+        true
+    }
+    fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
+        let Some(t) = self.target.and_then(|id| cx.scene.get(id)).cloned() else { return };
+        m.ai.look.set_with(t.eye(), 30.0, 30.0);
+        let w = m.width() * 2.0;
+        let melee = w * w;
+        let d = m.dist_sqr(t.pos);
+        let speed = if d > melee && d < 16.0 {
+            1.33
+        } else if d < 225.0 {
+            0.6
+        } else {
+            0.8
+        };
+        nav(m, |n, m| n.move_to_entity(m, cx, t.pos, speed));
+        self.attack_time = (self.attack_time - 1).max(0);
+        if d <= melee && self.attack_time <= 0 {
+            self.attack_time = 20;
+            let b = m.b;
+            b.do_hurt_target(m, cx, t.id);
+        }
+    }
+    goal_any!();
+}

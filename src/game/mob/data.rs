@@ -138,11 +138,15 @@ pub struct Data {
     cur: Arc<Synced>,
     /// Ids changed since the last `take_dirty`.
     pub dirty: u64,
+    /// The value each dirty id had at the last `take_dirty`, so a value that changes and
+    /// changes back within a tick (a goal that stops and restarts) is not sent again.
+    /// Vanilla sends those; clients see nothing new in them.
+    before: Vec<(u8, Value)>,
 }
 
 impl Data {
     pub fn new(ty: u16) -> Data {
-        Data { cur: Arc::new(Synced::new(ty)), dirty: 0 }
+        Data { cur: Arc::new(Synced::new(ty)), dirty: 0, before: Vec::new() }
     }
 
     #[inline]
@@ -167,6 +171,9 @@ impl Data {
     pub fn set(&mut self, id: u8, v: Value) {
         if id as usize >= self.cur.vals.len() || self.cur.vals[id as usize] == v {
             return;
+        }
+        if self.dirty & 1 << id == 0 {
+            self.before.push((id, self.cur.vals[id as usize].clone()));
         }
         let s = Arc::make_mut(&mut self.cur);
         s.vals[id as usize] = v;
@@ -199,7 +206,13 @@ impl Data {
         self.cur.clone()
     }
     pub fn take_dirty(&mut self) -> u64 {
-        std::mem::take(&mut self.dirty)
+        let mut dirty = std::mem::take(&mut self.dirty);
+        for (id, v) in self.before.drain(..) {
+            if self.cur.vals[id as usize] == v {
+                dirty &= !(1 << id);
+            }
+        }
+        dirty
     }
     pub fn ty(&self) -> u16 {
         self.cur.ty
@@ -257,6 +270,10 @@ mod tests {
         assert_eq!(d.byte(meta::SHEEP_WOOL), 0);
         d.set_byte(meta::SHEEP_WOOL, 0x10 | 3);
         assert_eq!(d.take_dirty(), 1 << meta::SHEEP_WOOL);
+        d.set_byte(meta::SHEEP_WOOL, 0x10 | 3);
+        assert_eq!(d.take_dirty(), 0);
+        // Changed and changed back before the next sync: nothing to send.
+        d.set_byte(meta::SHEEP_WOOL, 0);
         d.set_byte(meta::SHEEP_WOOL, 0x10 | 3);
         assert_eq!(d.take_dirty(), 0);
         let snap = d.snapshot();

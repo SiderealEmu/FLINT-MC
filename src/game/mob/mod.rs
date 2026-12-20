@@ -23,6 +23,7 @@ pub mod save;
 pub mod scene;
 pub mod spawn;
 pub mod store;
+pub mod teleport;
 pub mod tick;
 pub mod track;
 pub mod types;
@@ -937,6 +938,15 @@ impl Mob {
     }
     pub fn set_pose(&mut self, pose: i32) {
         self.data.set_int(meta::ENTITY_POSE, pose);
+    }
+    /// `LivingEntity.setSprinting`: the shared flag and the +30% speed modifier.
+    pub fn set_sprinting(&mut self, on: bool) {
+        self.sprinting = on;
+        self.set_shared_flag(data::flag::SPRINTING, on);
+        self.attrs.remove_modifier(attr::MOVEMENT_SPEED, "minecraft:sprinting");
+        if on {
+            self.attrs.set_transient(attr::MOVEMENT_SPEED, "minecraft:sprinting", 0.3f32 as f64, 2);
+        }
     }
     pub fn pose(&self) -> i32 {
         self.data.int(meta::ENTITY_POSE)

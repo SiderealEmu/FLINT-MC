@@ -434,6 +434,11 @@ pub struct SoundSet {
     pub growl: &'static str,
     pub pant: &'static str,
     pub whine: &'static str,
+    pub stray_ambient: &'static str,
+    pub hiss: &'static str,
+    pub beg: &'static str,
+    pub purr: &'static str,
+    pub purreow: &'static str,
 }
 
 /// A sound variant registry's entries: (adult sounds, baby sounds).
@@ -455,6 +460,11 @@ pub fn sound_sets(registry: &'static str) -> &'static [(SoundSet, SoundSet)] {
             growl: leak(&j["growl_sound"]),
             pant: leak(&j["pant_sound"]),
             whine: leak(&j["whine_sound"]),
+            stray_ambient: leak(&j["stray_ambient_sound"]),
+            hiss: leak(&j["hiss_sound"]),
+            beg: leak(&j["beg_for_food_sound"]),
+            purr: leak(&j["purr_sound"]),
+            purreow: leak(&j["purreow_sound"]),
         };
         let v: Vec<(SoundSet, SoundSet)> = variant_names(registry)
             .iter()

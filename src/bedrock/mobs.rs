@@ -14,6 +14,7 @@ use crate::net::buf::Put;
 /// Bedrock metadata keys used here.
 mod key {
     pub const FLAGS: u32 = 0;
+    pub const VARIANT: u32 = 2;
     pub const COLOR: u32 = 3;
     pub const NAME: u32 = 4;
     pub const AIR: u32 = 7;
@@ -36,6 +37,7 @@ mod bf {
     pub const NO_AI: u32 = 16;
     pub const SILENT: u32 = 17;
     pub const CLIMB: u32 = 19;
+    pub const RESTING: u32 = 23;
     pub const SITTING: u32 = 24;
     pub const ANGRY: u32 = 25;
     pub const INTERESTED: u32 = 26;
@@ -209,10 +211,37 @@ fn metadata(d: &Synced) -> Meta {
         set(bf::ANGRY, !matches!(d.get(m::WOLF_ANGER_END_TIME), Value::Long(-1) | Value::Long(0)));
         color = Some(d.get(m::WOLF_COLLAR_COLOR).as_int() as u8 & 15);
     }
+    let mut variant = None;
+    if d.ty == ty::CAT {
+        // Geyser: lying is RESTING; Bedrock numbers cat variants its own way; wild cats
+        // get no collar colour (or they show a red one).
+        set(bf::RESTING, d.get(m::CAT_IS_LYING).as_bool());
+        let name = crate::game::mob::kinds::animal::variant_name("cat_variant", d.get(m::CAT_VARIANT).as_int()).unwrap_or("black");
+        variant = Some(match name {
+            "white" => 0,
+            "black" => 1,
+            "red" => 2,
+            "siamese" => 3,
+            "british_shorthair" => 4,
+            "calico" => 5,
+            "persian" => 6,
+            "ragdoll" => 7,
+            "tabby" => 8,
+            "all_black" => 9,
+            "jellie" => 10,
+            _ => 1,
+        });
+        if d.get(m::TAMABLE_ANIMAL_FLAGS).as_byte() & 4 != 0 {
+            color = Some(d.get(m::CAT_COLLAR_COLOR).as_int() as u8 & 15);
+        }
+    }
     out.put(key::FLAGS, META_T_I64, |b| b.zz64(flags as u64 as i64));
     let two = (flags >> 64) as u64 as i64;
     if two != 0 {
         out.put(key::FLAGS_TWO, META_T_I64, |b| b.zz64(two));
+    }
+    if let Some(v) = variant {
+        out.put(key::VARIANT, META_T_I32, |b| b.zz32(v));
     }
     if let Some(c) = color {
         out.put(key::COLOR, META_T_BYTE, |b| b.u8(c));

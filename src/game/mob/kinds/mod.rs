@@ -6,7 +6,7 @@ use super::fluid::Fluid;
 use super::nav::NavKind;
 use super::scene::Ent;
 use super::types_gen::{SOUNDS, base};
-use super::{Cx, Damage, Mob, slot};
+use super::{Action, Cx, Damage, Mob, slot};
 use crate::game::DamageKind;
 use crate::game::ItemStack;
 use crate::game::effect::Effect;
@@ -14,6 +14,7 @@ use crate::game::loot::This;
 use crate::nbt::Compound;
 
 pub mod animal;
+pub mod cat;
 pub mod tame;
 pub mod wolf;
 
@@ -48,6 +49,12 @@ pub enum Kind {
         shake_anim: f32,
         angry: bool,
     },
+}
+
+/// `Entity.playSound` for a mob's own sound: at the mob, in its sound source, played by
+/// entity on Bedrock.
+pub fn own_sound(m: &Mob, java: &'static str, bedrock: &'static str, volume: f32, pitch: f32) -> Action {
+    Action::Sound { java, bedrock, pos: m.pos, volume, pitch, source: m.b.sound_source(m), mob: Some((m.ty, m.is_baby())) }
 }
 
 /// A vanilla entity class's overrides. Every method has vanilla's base behaviour as its
@@ -349,6 +356,10 @@ pub trait Behavior: Sync + Send {
     /// `TamableAnimal.applyTamingSideEffects` (wolves get 40 health).
     fn apply_taming_side_effects(&self, m: &mut Mob) {}
     /// `TamableAnimal.canFlyToOwner` (parrots may teleport onto leaves).
+    /// `canRandomlyTeleportTo` (endermen refuse some spots).
+    fn can_randomly_teleport_to(&self, m: &Mob, cx: &Cx, to: [f64; 3]) -> bool {
+        true
+    }
     fn can_fly_to_owner(&self, m: &Mob) -> bool {
         false
     }
@@ -400,6 +411,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::CHICKEN => return &animal::CHICKEN,
         id::SHEEP => return &animal::SHEEP,
         id::WOLF => return &wolf::WOLF,
+        id::CAT => return &cat::CAT,
         _ => {}
     }
     if super::types::get(ty).is_a(super::types_gen::base::ANIMAL) {
