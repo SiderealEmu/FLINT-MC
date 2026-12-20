@@ -13,6 +13,8 @@ use crate::game::mob::{Jockey, Mob, SpawnReason};
 
 fn night(s: &mut Sim) {
     s.set_clock(crate::game::time::OVERWORLD, 18000);
+    // No natural spawns: a creeper wandering in could blow the test's mobs up.
+    s.rules.set("spawn_mobs", 0);
 }
 
 fn noon(s: &mut Sim) {
