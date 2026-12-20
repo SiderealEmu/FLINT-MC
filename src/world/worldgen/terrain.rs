@@ -8,7 +8,7 @@ use super::df::Loader;
 use super::material::{Rules, State};
 use super::rand::Random;
 use super::router::{self, NoiseSettings, RandomState};
-use super::sampler::Ctx;
+use super::sampler::{self, Ctx};
 use super::volume::Volume;
 use crate::data::blocks::registry;
 use std::collections::HashMap;
@@ -203,10 +203,16 @@ impl Generator {
 
     /// The biome steps and the terrain step for one chunk.
     pub fn generate(&self, cx: i32, cz: i32) -> Proto {
+        self.generate_shaped(cx, cz, None)
+    }
+
+    /// `generate` with the density structures add around themselves (`Beardifier`, see
+    /// structure::beard), when any shape this chunk.
+    pub fn generate_shaped(&self, cx: i32, cz: i32, beardifier: Option<&dyn sampler::FieldSampler>) -> Proto {
         let mut p = Proto::new(cx, cz, self.min_y, self.height);
         biome::fill_block_biomes(cx, cz, self.min_y, self.height, self.seed, &|dx, dz| self.noise_biomes(cx + dx, cz + dz), &mut p.biomes);
         if self.settings.height > 0 {
-            self.build_terrain(&mut p);
+            self.build_terrain(&mut p, beardifier);
         }
         p.prime();
         let nb = self.noise_biomes(cx, cz);
@@ -279,12 +285,13 @@ impl Generator {
         }
     }
 
-    fn build_terrain(&self, p: &mut Proto) {
+    fn build_terrain(&self, p: &mut Proto, beardifier: Option<&dyn sampler::FieldSampler>) {
         let s = &self.settings;
         let rs = &self.rs;
         let (cx, cz) = (p.cx, p.cz);
         let vol = Volume::blocks(16, s.height, 16, cx << 4, s.min_y, cz << 4);
         let mut ctx = Ctx::cached();
+        ctx.beardifier = beardifier;
         // NoiseChunk: aquifer first, then the density volume and each column's top.
         let mut aquifer = Aquifer::new(rs, &mut ctx, &vol, self.picker);
         let mut density = vec![0f32; vol.size()];
