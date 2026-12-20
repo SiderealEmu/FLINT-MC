@@ -232,6 +232,7 @@ impl Conn {
             b.str(&msg);
             b.str("");
         });
+        self.rak.unthrottle();
         self.view.kicked = true;
     }
 
@@ -388,6 +389,23 @@ impl Conn {
             CmdEvent::Difficulty(d) => self.send(SET_DIFFICULTY, |b| b.uvar(*d as u32)),
             CmdEvent::NoRespawnBlock => self.message_event(&Text::key("block.minecraft.spawn.not_valid"), false),
             CmdEvent::TickingState { .. } | CmdEvent::TickingStep(_) | CmdEvent::Camera(_) | CmdEvent::Advancements { .. } | CmdEvent::AdvancementTab(_) => {}
+            // Java dialogs have no Bedrock screen yet.
+            CmdEvent::ShowDialog(_) | CmdEvent::ClearDialog => {}
+            // Bedrock has its own locator bar, driven by the client.
+            CmdEvent::Waypoint { .. } => {}
+            // Bedrock's Animate only has the plain arm swing.
+            CmdEvent::SwingArm { id, hand, .. } => {
+                if *id == self.id || self.others.contains_key(id) || self.mobs.contains_key(id) {
+                    let (id, hand) = (*id, *hand);
+                    self.send(ANIMATE, |b| {
+                        b.u8(1); // swing arm
+                        b.uvar64(id as u64);
+                        b.f32_le(0.0);
+                        b.bool(false); // no swing source
+                        b.u8(hand);
+                    });
+                }
+            }
             // Bedrock has no biome-only packet: the chunk is sent again.
             CmdEvent::ChunkBiomes(list) => {
                 let mine: Vec<crate::world::ChunkPos> = list.iter().map(|(p, _)| *p).filter(|p| self.loaded.contains(p)).collect();

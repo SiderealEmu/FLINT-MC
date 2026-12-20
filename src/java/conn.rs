@@ -254,6 +254,8 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
     });
     c.flush().await?;
     let mut view = cfg.view_distance;
+    // Vanilla's `requestedViewDistance` is 2 until the client says otherwise.
+    let mut sim_view = 2;
     loop {
         let (id, data) = tokio::time::timeout(timeout, c.read_packet()).await.map_err(|_| err("config timeout"))??;
         match id {
@@ -279,6 +281,7 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
                 let mut r = Reader::new(&data);
                 let _locale = r.str(16)?;
                 view = (r.u8()? as u32).clamp(2, cfg.view_distance);
+                sim_view = view as i32;
             }
             sb::CFG_FINISH => break,
             sb::CFG_KEEP_ALIVE => {}
@@ -299,6 +302,7 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
     };
     let id = join.id;
     log::debug!("{name} ({peer}) is entity {id}");
+    game.send(ToGame::ViewDistance { id, view: sim_view });
     let mut p = Play {
         c,
         game: game.clone(),
@@ -928,6 +932,7 @@ impl Play {
             sb::CLIENT_INFORMATION => {
                 let _locale = r.str(16)?;
                 let v = (r.u8()? as u32).clamp(2, self.max_view);
+                self.game.send(ToGame::ViewDistance { id: me, view: v as i32 });
                 if v != self.view {
                     self.view = v;
                     self.update_chunks(true);
@@ -1712,6 +1717,23 @@ impl Play {
                 self.c.send(cb::PLAYER_COMBAT_KILL, |b| {
                     b.var(id);
                     b.text_nbt(message);
+                });
+            }
+            Event::PortalTravel => {
+                // Vanilla `TeleportTransition.playPortalSound`: level event 1032, which the
+                // client plays where the player is.
+                self.c.send(cb::LEVEL_EVENT, |b| {
+                    b.i32_be(1032);
+                    b.block_pos(0, 0, 0);
+                    b.i32_be(0);
+                    b.bool(false);
+                });
+            }
+            Event::ShowCredits => {
+                // `ServerPlayer.showEndCredits`: game event 4 (win game).
+                self.c.send(cb::GAME_EVENT, |b| {
+                    b.u8(4);
+                    b.f32_be(0.0);
                 });
             }
             Event::YouRespawned { pos } => {

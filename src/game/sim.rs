@@ -75,8 +75,11 @@ mod tripwire;
 mod update;
 mod work;
 mod levels;
+mod portal;
 #[cfg(test)]
 mod levels_tests;
+#[cfg(test)]
+mod portal_tests;
 use crate::world::dim::Dim;
 use levels::Players;
 
@@ -132,6 +135,8 @@ struct Entity {
     body: Body,
     sent_pos: [f64; 3],
     sent_vel: [f64; 3],
+    /// Ticks before it can go through a portal again.
+    portal_cooldown: u16,
 }
 
 impl Entity {
@@ -290,7 +295,7 @@ fn is_global(ev: &Event) -> bool {
     use super::command_out::CmdEvent as C;
     match ev {
         Event::Chat(_) | Event::Message { .. } | Event::PlayerJoined(_) | Event::PlayerLeft { .. } | Event::PlayerRespawned(_) | Event::PlayerDimension(_) | Event::Time(_) | Event::Weather(_) => true,
-        Event::Cmd(c) => !matches!(**c, C::Sound { .. } | C::StopSound { .. } | C::Particle { .. } | C::ChunkBiomes { .. } | C::Camera { .. } | C::ViewPos { .. }),
+        Event::Cmd(c) => !matches!(**c, C::Sound { .. } | C::StopSound { .. } | C::Particle { .. } | C::ChunkBiomes { .. } | C::Camera { .. } | C::ViewPos { .. } | C::SwingArm { .. }),
         _ => false,
     }
 }
@@ -715,6 +720,11 @@ impl Sim {
                 }
                 self.player_sneak(id, sneaking)
             }
+            ToGame::ViewDistance { id, view } => {
+                if let Some(p) = self.players.get_mut(&id) {
+                    p.view = view;
+                }
+            }
             ToGame::SeenAdvancements { id, tab } => self.adv_seen_tab(id, &tab),
             ToGame::Leave { id } => {
                 self.cmd.ips.remove(&id);
@@ -1077,6 +1087,9 @@ impl Sim {
     fn moved(&mut self, id: i32, pos: Pos) {
         let world = self.world.clone();
         let Some(p) = self.players.get_mut(&id) else { return };
+        // The client is in the new dimension once it moves there (vanilla
+        // `hasChangedDimension` on the teleport confirmation that comes first).
+        p.portal.changing = false;
         if p.dead || p.snap.pos == pos {
             return;
         }
@@ -1187,14 +1200,19 @@ impl Sim {
             self.player_environment(id);
             self.tick_maps(id);
             self.campfire_burns(id);
+            // Last: a portal may take the player to another level.
+            self.player_portal_tick(id);
         }
         if runs {
             self.tick_entities();
             self.tick_mobs();
             self.entities_inside_blocks();
+            self.entity_portals();
         } else {
             self.track_mobs();
         }
+        // The level's locator bar connections (vanilla updates them as entities move).
+        self.tick_waypoints();
         self.refresh_tickers();
         if runs {
             self.tick_pistons();
@@ -1486,7 +1504,7 @@ impl Sim {
                 }
             }
         }
-        let below_world = p.snap.pos.y < (MIN_Y - 64) as f64;
+        let below_world = p.snap.pos.y < (p.snap.dim.min_y() - 64) as f64;
         if hurt_by_hunger {
             self.hurt(id, 1.0, DamageKind::Starve, None, 0.0);
         }
@@ -2442,23 +2460,14 @@ impl Sim {
     }
 
     fn respawn(&mut self, id: i32) {
+        // Leaving the end credits (portal.rs).
+        if self.players.get(&id).is_some_and(|p| p.portal.won_game) {
+            self.credits_respawn(id);
+            return;
+        }
         let Some(from) = self.players.get(&id).filter(|p| p.dead).map(|p| p.snap.dim) else { return };
-        // The world spawn and respawn points are in the overworld.
-        self.enter(Dim::Overworld);
-        let (sx, sy, sz) = self.world.spawn();
-        // A /spawnpoint, if it is still free (commands/living.rs).
-        let respawn_point = self.respawn_point(id);
-        self.enter(from);
-        let ([sx, sy, sz], spawn_yaw, spawn_pitch) = match respawn_point {
-            Ok(Some(at)) => at,
-            Ok(None) => ([sx, sy, sz], 0.0, 0.0),
-            Err(()) => {
-                if let Some(p) = self.players.get(&id) {
-                    p.send(Event::Cmd(Arc::new(super::command_out::CmdEvent::NoRespawnBlock)));
-                }
-                ([sx, sy, sz], 0.0, 0.0)
-            }
-        };
+        // A spawn point, if it still works, else the world spawn (portal.rs).
+        let (to, [sx, sy, sz], spawn_yaw, spawn_pitch) = self.respawn_target(id);
         self.clear_effects(id);
         let Some(p) = self.players.get_mut(&id) else { return };
         p.dead = false;
@@ -2481,9 +2490,10 @@ impl Sim {
         p.inv.all_dirty();
         p.snap.equipment = Arc::new(p.equipment());
         let pos = Pos { x: sx, y: sy, z: sz, yaw: spawn_yaw, pitch: spawn_pitch, on_ground: true };
-        if from != Dim::Overworld {
-            // Died in another dimension: back to the overworld.
-            self.change_dimension(id, Dim::Overworld, pos, true);
+        if from != to {
+            // The spawn point is in another dimension.
+            self.change_dimension(id, to, pos, true);
+            self.enter(from);
             self.plugin_respawn(id);
             return;
         }
@@ -2502,7 +2512,7 @@ impl Sim {
 
     fn spawn_entity(&mut self, pos: [f64; 3], vel: [f64; 3], body: Body) -> i32 {
         let id = self.alloc_id();
-        let e = Entity { uuid: Uuid::from_u128(fastrand::u128(..)), pos, vel, on_ground: false, age: 0, body, sent_pos: pos, sent_vel: vel };
+        let e = Entity { uuid: Uuid::from_u128(fastrand::u128(..)), pos, vel, on_ground: false, age: 0, body, sent_pos: pos, sent_vel: vel, portal_cooldown: 0 };
         self.broadcast(Event::EntitySpawned(e.snapshot(id)));
         self.entities.insert(id, e);
         id
@@ -2559,6 +2569,7 @@ impl Sim {
         let mut moved = Vec::new();
         // Nearest living player for each orb to fly to.
         let targets: Vec<(i32, [f64; 3])> = self.players.values().filter(|p| !p.dead && p.gamemode != 3).map(|p| (p.snap.id, [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z])).collect();
+        let void_y = self.dim().min_y();
         for (&id, e) in self.entities.iter_mut() {
             if matches!(e.body, Body::Falling(_) | Body::Tnt(_)) {
                 continue;
@@ -2629,7 +2640,7 @@ impl Sim {
                     e.vel[1] *= -0.5;
                 }
             }
-            if e.pos[1] < (MIN_Y - 64) as f64 {
+            if e.pos[1] < (void_y - 64) as f64 {
                 removed.push(id);
                 continue;
             }

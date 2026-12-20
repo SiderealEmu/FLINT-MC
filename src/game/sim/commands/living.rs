@@ -302,7 +302,7 @@ impl Sim {
         let rot = if a.has("rotation") { self.arg_rot(a, "rotation", src).unwrap_or([0.0; 2]) } else { [0.0; 2] };
         let (yaw, pitch) = (wrap_degrees(rot[0]), rot[1].clamp(-90.0, 90.0));
         let mut cfg = Compound::new();
-        cfg.insert("dimension", Tag::String("minecraft:overworld".into()));
+        cfg.insert("dimension", Tag::String(src.dim.key().into()));
         cfg.insert("pos", Tag::IntArray(pos.to_vec()));
         cfg.insert("yaw", Tag::Float(yaw));
         cfg.insert("pitch", Tag::Float(pitch));
@@ -316,7 +316,8 @@ impl Sim {
         }
         // Vanilla's message still uses the old key, which has one slot fewer than its
         // arguments: the yaw lands in the brackets and the pitch where the dimension goes.
-        let args = move || vec![t(pos[0]), t(pos[1]), t(pos[2]), jf(yaw), jf(pitch), Text::key("minecraft:overworld")];
+        let dim_key = src.dim.key();
+        let args = move || vec![t(pos[0]), t(pos[1]), t(pos[2]), jf(yaw), jf(pitch), Text::key(dim_key)];
         let args2 = args.clone();
         self.respond(
             src,
@@ -340,15 +341,16 @@ impl Sim {
     /// Where a player respawns: `Ok(None)` for the world spawn, `Ok(Some(..))` for their
     /// spawn point (position, yaw, pitch), `Err(())` when the spawn point is blocked (vanilla
     /// tells the player and uses the world spawn).
-    pub(in crate::game::sim) fn respawn_point(&self, id: i32) -> Result<Option<([f64; 3], f32, f32)>, ()> {
+    pub(in crate::game::sim) fn respawn_point(&self, id: i32) -> Result<Option<(crate::world::dim::Dim, [f64; 3], f32, f32)>, ()> {
         let Some(p) = self.players.get(&id) else { return Ok(None) };
         let Some(cfg) = p.extra.compound("respawn") else { return Ok(None) };
         let Some(Tag::IntArray(v)) = cfg.get("pos") else { return Ok(None) };
-        if v.len() != 3 || cfg.str("dimension").is_some_and(|d| d != "minecraft:overworld") {
-            return Ok(None);
-        }
+        // A dimension this server doesn't have means the world spawn (vanilla: no level).
+        let dim = cfg.str("dimension").map_or(Some(crate::world::dim::Dim::Overworld), crate::world::dim::Dim::from_key);
+        let Some(dim) = dim.filter(|_| v.len() == 3) else { return Ok(None) };
+        let world = self.worlds.get(dim);
         let free = |y: i32| {
-            let s = self.world.get_block(v[0], y, v[2]);
+            let s = world.get_block(v[0], y, v[2]);
             !crate::data::behavior::solid(s) && !crate::data::behavior::liquid(s)
         };
         // Beds and respawn anchors are not in Flint yet, so only forced spawn points count.
@@ -357,7 +359,7 @@ impl Sim {
         }
         let yaw = cfg.float("yaw").unwrap_or(0.0) as f32;
         let pitch = cfg.float("pitch").unwrap_or(0.0) as f32;
-        Ok(Some(([v[0] as f64 + 0.5, v[1] as f64 + 0.1, v[2] as f64 + 0.5], yaw, pitch)))
+        Ok(Some((dim, [v[0] as f64 + 0.5, v[1] as f64 + 0.1, v[2] as f64 + 0.5], yaw, pitch)))
     }
 }
 
@@ -369,4 +371,37 @@ pub(in crate::game::sim) fn enchant_name(e: &enchant::Ench, level: i32) -> Text 
         name = name.append(Text::plain(" ")).append(Text::key(&format!("enchantment.level.{level}")));
     }
     Text::empty().append(name).color(color)
+}
+
+impl Sim {
+    /// `/swing` (vanilla `SwingCommand`): living targets swing an arm, seen by everyone
+    /// tracking them and by themselves.
+    pub(super) fn cmd_swing(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+        let targets = if a.has("targets") { self.arg_entities(a, "targets", src)? } else { vec![self.source_entity(src)?] };
+        let hand = u8::from(a.path().get(2) == Some(&"offhand"));
+        // `SwingAnimationType` ids; the default animation is WHACK for 6 ticks.
+        let kind = match a.get("animation") {
+            Some(Arg::Enum("none")) => 0,
+            Some(Arg::Enum("stab")) => 2,
+            _ => 1,
+        };
+        let duration = a.int("duration").unwrap_or(6);
+        let mut tr = Tracker::new();
+        for id in targets {
+            let living = self.players.contains_key(&id) || self.mob(id).is_some_and(|m| m.t.has(crate::game::mob::MobType::LIVING));
+            if living {
+                self.broadcast(Event::Cmd(Arc::new(command_out::CmdEvent::SwingArm { id, hand, kind, duration })));
+                tr.track(id, 1);
+            }
+        }
+        self.respond(
+            src,
+            &tr,
+            false,
+            true,
+            Some(CmdError::key("commands.swing.failed.notliving")),
+            |name, _| Text::tr("commands.swing.success.single", vec![name]),
+            |n, _| Text::tr("commands.swing.success.multiple", vec![t(n.to_string())]),
+        )
+    }
 }
