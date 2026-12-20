@@ -134,7 +134,7 @@ pub fn actor_event(java: u8) -> Option<u8> {
 }
 
 /// What a Bedrock client knows about a mob it shows: enough to rebuild a full move.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Shown {
     pub ty: u16,
     pub pos: [f64; 3],
@@ -142,6 +142,35 @@ pub struct Shown {
     pub pitch: f32,
     pub head_yaw: f32,
     pub on_ground: bool,
+    /// Its equipment as the client last got it.
+    pub eq: Box<[ItemStack; slot::COUNT]>,
+    /// The block an enderman carries (shown in its hand), 0 for none.
+    pub carry: u16,
+}
+
+impl Shown {
+    pub fn of(s: &MobSpawn) -> Shown {
+        Shown { ty: s.ty, pos: s.pos, yaw: s.yaw, pitch: s.pitch, head_yaw: s.head_yaw, on_ground: s.on_ground, eq: s.equipment.clone(), carry: carried(&s.data) }
+    }
+}
+
+/// The block an enderman carries. Bedrock endermen hold it as their main-hand item (as
+/// Geyser shows it).
+fn carried(d: &Synced) -> u16 {
+    // Other types' layouts are shorter: look at the type first.
+    if d.ty != ty::ENDERMAN {
+        return 0;
+    }
+    match d.get(m::ENDERMAN_CARRY_STATE) {
+        Value::State(s) => *s,
+        _ => 0,
+    }
+}
+
+/// The item of a carried block.
+fn block_item(state: u16) -> ItemStack {
+    let block = crate::data::blocks::registry().block_index(state);
+    crate::data::items::item_for_block(block).map_or(ItemStack::EMPTY, |id| ItemStack::new(id, 1))
 }
 
 /// One entity-metadata key and its type (with the legacy type byte).
@@ -304,6 +333,10 @@ fn metadata(d: &Synced, id: i32) -> Meta {
         let lit = d.get(m::CREEPER_IS_IGNITED).as_bool();
         set(bf::IGNITED, d.get(m::CREEPER_SWELL_DIR).as_int() == 1 || lit);
         set(bf::POWERED, d.get(m::CREEPER_IS_POWERED).as_bool());
+    }
+    if d.ty == ty::ENDERMAN {
+        // The open-mouthed look Java shows while it has a target (`isCreepy`).
+        set(bf::ANGRY, d.get(m::ENDERMAN_CREEPY).as_bool());
     }
     if t.is_a(base::SPIDER) {
         // Geyser: the climbing bit of the spider flags.
@@ -506,8 +539,9 @@ pub fn add_actor(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
     b.uvar(0); // links: sent on their own (the connection seats passengers it shows)
     b.bool(false); // not riding a block
     let mut out = vec![(ADD_ACTOR, b)];
-    if s.equipment.iter().any(|i| !i.is_empty()) {
-        out.extend(equipment(s.id, &s.equipment));
+    let carry = carried(&s.data);
+    if carry != 0 || s.equipment.iter().any(|i| !i.is_empty()) {
+        out.extend(equipment(s.id, &s.equipment, carry));
     }
     out
 }
@@ -631,25 +665,34 @@ pub fn dragon_part_moves(id: i32, parts: &[[f32; 3]; 8]) -> Vec<(u32, Vec<u8>)> 
         .collect()
 }
 
-/// MobEquipment (hands) and MobArmourEquipment for a mob's equipment.
-fn equipment(id: i32, eq: &[ItemStack; slot::COUNT]) -> Vec<(u32, Vec<u8>)> {
-    let mut out = Vec::new();
-    for (hand, window) in [(slot::MAINHAND, 0u8), (slot::OFFHAND, 119u8)] {
-        let mut b = Vec::new();
-        b.uvar64(id as u64);
-        item::write_instance(&mut b, &eq[hand], 0);
-        b.u8(0);
-        b.u8(0);
-        b.u8(window);
-        out.push((MOB_EQUIPMENT, b));
-    }
+/// MobEquipment (hands) and MobArmourEquipment for a mob's equipment (`carry`: an
+/// enderman's block, held in the main hand).
+fn equipment(id: i32, eq: &[ItemStack; slot::COUNT], carry: u16) -> Vec<(u32, Vec<u8>)> {
+    let mut out = vec![hand(id, eq, carry, slot::MAINHAND), hand(id, eq, carry, slot::OFFHAND)];
+    out.push(armour(id, eq));
+    out
+}
+
+/// MobEquipment for one hand.
+fn hand(id: i32, eq: &[ItemStack; slot::COUNT], carry: u16, which: usize) -> (u32, Vec<u8>) {
+    let held = if which == slot::MAINHAND && carry != 0 { block_item(carry) } else { eq[which].clone() };
+    let mut b = Vec::new();
+    b.uvar64(id as u64);
+    item::write_instance(&mut b, &held, 0);
+    b.u8(0);
+    b.u8(0);
+    b.u8(if which == slot::MAINHAND { 0 } else { 119 });
+    (MOB_EQUIPMENT, b)
+}
+
+/// MobArmourEquipment: head, chest, legs, feet and body.
+fn armour(id: i32, eq: &[ItemStack; slot::COUNT]) -> (u32, Vec<u8>) {
     let mut b = Vec::new();
     b.uvar64(id as u64);
     for s in [slot::HEAD, slot::CHEST, slot::LEGS, slot::FEET, slot::BODY] {
         item::write_instance(&mut b, &eq[s], 0);
     }
-    out.push((MOB_ARMOUR_EQUIPMENT, b));
-    out
+    (MOB_ARMOUR_EQUIPMENT, b)
 }
 
 /// A full move (MoveActorAbsolute) to where the client should now show the mob.
@@ -705,6 +748,11 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
             b.uvar(0);
             b.uvar64(0);
             out.push((SET_ACTOR_DATA, b));
+            let carry = carried(data);
+            if carry != shown.carry {
+                shown.carry = carry;
+                out.push(hand(*id, &shown.eq, carry, slot::MAINHAND));
+            }
             if types::get(data.ty).has(types::MobType::LIVING) {
                 out.push(health_attr(*id, *health, *max_health));
             }
@@ -715,7 +763,27 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
         }
         MobUpdate::Attributes { .. } => {}
         MobUpdate::Equipment { id, slots } => {
-            let _ = (id, slots); // pairing sends the full set; changes come with mob types that hold items
+            let (mut hands, mut armor) = ([false; 2], false);
+            for (i, stack) in slots {
+                let i = *i as usize;
+                if i >= slot::COUNT {
+                    continue;
+                }
+                shown.eq[i] = stack.clone();
+                match i {
+                    slot::MAINHAND | slot::OFFHAND => hands[i] = true,
+                    slot::SADDLE => {}
+                    _ => armor = true,
+                }
+            }
+            for (which, changed) in hands.into_iter().enumerate() {
+                if changed && !(which == slot::MAINHAND && shown.carry != 0) {
+                    out.push(hand(*id, &shown.eq, shown.carry, which));
+                }
+            }
+            if armor {
+                out.push(armour(*id, &shown.eq));
+            }
         }
         MobUpdate::Event { id, event } => {
             if let Some(e) = actor_event(*event) {

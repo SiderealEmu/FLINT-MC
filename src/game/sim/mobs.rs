@@ -904,6 +904,17 @@ impl Sim {
                     self.remove_block(pos, false);
                     region.invalidate(pos[0], pos[2]);
                 }
+                Action::TakeBlock { by, pos, state } => {
+                    if self.world.get_block(pos[0], pos[1], pos[2]) == state && self.mobs.list.get(&by).is_some_and(|m| m.alive()) {
+                        self.remove_block(pos, false);
+                        region.invalidate(pos[0], pos[2]);
+                        let held = crate::data::blocks::registry().block_of(state).default;
+                        if let Some(m) = self.mobs.list.get_mut(&by) {
+                            mob::kinds::enderman::set_carried(m, held);
+                        }
+                    }
+                }
+                Action::PlaceCarried { by, pos, state } => self.place_carried(by, pos, state, &region),
                 Action::Fight(ev) => self.fight_event(ev),
                 Action::Pickup { .. }
                 | Action::LowerCauldron { .. }
@@ -1187,6 +1198,34 @@ impl Sim {
 /// Moving entities for pistons, slime and honey blocks (called by `pistons`). Players are not
 /// included: clients move their own player when a piston pushes it, as vanilla clients do.
 impl Sim {
+    /// `EndermanLeaveBlockGoal`'s placing: the carried block, shaped by its neighbours, if it
+    /// can stay there and no entity but the enderman is in the block.
+    fn place_carried(&mut self, by: i32, pos: [i32; 3], state: u16, region: &Region) {
+        let [x, y, z] = pos;
+        if !self.mobs.list.get(&by).is_some_and(|m| m.alive()) || !crate::data::blocks::registry().info(self.world.get_block(x, y, z)).has(crate::data::blocks::flag::AIR) {
+            return;
+        }
+        let state = self.update_from_neighbour_shapes(state, pos);
+        if !crate::game::place::can_survive(&self.world, x, y, z, state) {
+            return;
+        }
+        let cell = Aabb { min: [x as f64, y as f64, z as f64], max: [x as f64 + 1.0, y as f64 + 1.0, z as f64 + 1.0] };
+        if self.entities_in_box(&cell).iter().any(|&(id, _)| id != by) {
+            return;
+        }
+        let player_in = self.players.values().any(|p| {
+            p.gamemode != 3 && !p.dead && Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT).intersects(&cell)
+        });
+        if player_in {
+            return;
+        }
+        self.set_block(x, y, z, state, true);
+        region.invalidate(x, z);
+        if let Some(m) = self.mobs.list.get_mut(&by) {
+            mob::kinds::enderman::set_carried(m, 0);
+        }
+    }
+
     /// Ids and boxes of the items, experience orbs and mobs whose box touches `area`.
     #[allow(dead_code)] // the redstone thread's pistons call it
     pub(super) fn entities_in_box(&self, area: &Aabb) -> Vec<(i32, Aabb)> {

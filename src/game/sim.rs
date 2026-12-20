@@ -97,6 +97,8 @@ mod skeleton_tests;
 mod spider_tests;
 #[cfg(test)]
 mod creeper_tests;
+#[cfg(test)]
+mod enderman_tests;
 mod redstone;
 #[cfg(test)]
 mod redstone_tests;
