@@ -1,7 +1,8 @@
 # Java check of the remaining block mechanics against a survival-mode Flint. Scaffolding:
 # placed on the ground it stands at distance 0, clicking its side builds on top, clicking
 # its top builds outwards with growing distance, and breaking the base brings the whole
-# structure down as items.
+# structure down as items. Turtle eggs: mining a block of three leaves two, with the egg
+# break sound and no drop.
 #
 # The server runs in survival, offline mode, on a flat world, with ops.json naming BlockOp:
 #   python3 tools/blocks_bot.py ops > <server folder>/ops.json
@@ -70,6 +71,21 @@ def main():
     gone = [a.last_at((X, y + i, Z)) for i in range(3)] + [a.last_at((X + i, y + 2, Z)) for i in (1, 2, 3)]
     items = [e for e in a.events if e[0] == 'add_entity']
     expect(all(g == 0 for g in gone) and len(items) >= 5, f'breaking the base brings it all down as items ({gone}, {len(items)} items)')
+
+    # ---- turtle eggs ----
+    eggs = states('turtle_egg')
+    E = (X, y, Z + 2)
+    a.run(f'setblock {E[0]} {E[1]} {E[2]} turtle_egg[eggs=3]')
+    a.move(X - 1.5, y, Z + 2.5); a.pump(0.3)
+    a.events.clear()
+    a.dig(*E); a.pump(0.9)
+    a.dig_seq += 1
+    a.send(41, javabot.vi(3) + javabot.pos_long(*E) + bytes([1]) + javabot.vi(a.dig_seq)); a.pump(0.5)
+    left = eggs.get(a.last_at(E), {})
+    sounds = [e[1] for e in a.events if e[0] == 'sound']
+    items = [e for e in a.events if e[0] == 'add_entity']
+    expect(left.get('eggs') == '2', f'mining three turtle eggs leaves two ({left})')
+    expect('minecraft:block.turtle_egg.break' in sounds and not items, f'with the egg break sound and no drop ({sounds}, {len(items)} items)')
     print('done')
 
 if __name__ == '__main__':

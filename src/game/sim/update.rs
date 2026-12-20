@@ -561,6 +561,7 @@ impl Sim {
                 self.fire_on_place(state, p, old);
                 self.falling_on_place(state, p);
                 self.scaffolding_on_place(state, p);
+                self.turtle_egg_on_place(state, p, old);
             }
             Kind::Liquid => self.liquid_on_place(state, p, old),
             k => self.redstone_on_place(k, state, p, old, moved),

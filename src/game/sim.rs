@@ -36,6 +36,9 @@ mod explosion_tests;
 mod scaffolding;
 #[cfg(test)]
 mod scaffolding_tests;
+mod turtle_egg;
+#[cfg(test)]
+mod turtle_egg_tests;
 mod fire;
 #[cfg(test)]
 mod fire_tests;
@@ -1064,6 +1067,8 @@ impl Sim {
                 if dmg > 0.0 && self.s.fall_damage {
                     self.hurt(id, dmg as f32, DamageKind::Fall, None, fell);
                 }
+                // `TurtleEggBlock.fallOn`.
+                self.turtle_egg_trample([pos.x.floor() as i32, (pos.y - 0.2).floor() as i32, pos.z.floor() as i32], 3);
             }
         } else if dy < 0.0 {
             p.fall_distance -= dy;
@@ -1678,6 +1683,8 @@ impl Sim {
                     self.award_xp([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5], xp);
                 }
             }
+            // `Block.playerDestroy` overrides.
+            self.turtle_egg_player_destroyed([x, y, z], state);
         }
     }
 
