@@ -20,7 +20,11 @@
 // carrying its Fireworks (metadata 16) that launches and bursts (actor event
 // firework_particles, the large.blast and twinkle sounds), and with an elytra on,
 // start_gliding in the air sets the player's gliding flag, a rocket used while gliding
-// pushes the player (set_entity_motion), and landing clears the flag.
+// pushes the player (set_entity_motion), and landing clears the flag, and a fishing rod
+// casts a minecraft:fishing_hook actor naming its owner (owner_eid, for the line) with the
+// throw sound into a pond, where a fish bites (the splash sound, the wake particles) and
+// reeling in takes the hook away and lands the catch (an item actor and an orb), and a hook
+// cast at a cow catches on it (target_eid).
 // The server must read console commands from a file: node bproj.js <port> <console file>
 // appends "op BedProj" to it.
 const bedrock = require('bedrock-protocol')
@@ -367,6 +371,53 @@ async function main() {
   await sleep(500)
   const after = own(m)
   check('landing ends the glide', after.length && !flag(after[after.length - 1], 'gliding'), short(after.map(p => flag(p, 'gliding'))))
+
+  // ---- fishing: a hook bobs in a pond, a fish bites, reeling in lands the catch ----
+  await run('clear BedProj')
+  await run(`fill ${at(-3, -3, 3)} ${at(3, -1, 9)} water`, 400)
+  await run('give BedProj fishing_rod[enchantments={lure:5}]', 400)
+  await walk(X + 0.5, Z + 0.5)
+  rot.yaw = 0; rot.pitch = 0
+  await sleep(300)
+  m = mark()
+  use(0)
+  await sleep(600)
+  const hooks = since(m, 'add_entity').filter(p => p.entity_type === 'minecraft:fishing_hook')
+  check('a fishing rod casts a minecraft:fishing_hook actor', hooks.length === 1, short(since(m, 'add_entity').map(p => p.entity_type)))
+  check('naming its owner (owner_eid), for the line', hooks.length && String(md(hooks[0], 'owner_eid')) === String(me), short(hooks[0] && hooks[0].metadata))
+  check('with the throw sound', sounds(m).includes('throw'), short(sounds(m)))
+  if (hooks.length) {
+    const hid = String(hooks[0].runtime_id)
+    for (let i = 0; i < 150 && !sounds(m).includes('splash'); i++) await sleep(100)
+    check('a fish bites with a splash', sounds(m).includes('splash'), short(sounds(m)))
+    const parts = since(m, 'spawn_particle_effect').map(p => p.particle_name)
+    check('after its wake (water_wake_particle)', parts.includes('minecraft:water_wake_particle'), short(parts.slice(0, 10)))
+    const m2 = mark()
+    use(0)
+    await sleep(600)
+    const gone = since(m2, 'remove_entity').map(p => String(p.entity_id_self))
+    check('reeling in takes the hook away', gone.includes(hid) || gone.includes(String(hooks[0].unique_id)), short(gone))
+    check('and lands the catch (an item actor)', since(m2, 'add_item_entity').length >= 1, short(since(m2, 'add_item_entity').length))
+    check('with an orb', since(m2, 'add_entity').some(p => p.entity_type === 'minecraft:xp_orb'), short(since(m2, 'add_entity').map(p => p.entity_type)))
+  }
+
+  // ---- a hook cast at a cow catches on it ----
+  m = mark()
+  await run(`summon cow ${at(0, 0, -4)} {NoAI:1b}`, 500)
+  const cows = since(m, 'add_entity').filter(p => p.entity_type === 'minecraft:cow')
+  rot.yaw = 180; rot.pitch = 10
+  await sleep(300)
+  use(0)
+  await sleep(900)
+  const hooks2 = since(m, 'add_entity').filter(p => p.entity_type === 'minecraft:fishing_hook')
+  check('a cow and a hook', cows.length === 1 && hooks2.length === 1, short(since(m, 'add_entity').map(p => p.entity_type)))
+  if (cows.length && hooks2.length) {
+    const hid = String(hooks2[0].runtime_id)
+    const targets = since(m, 'set_entity_data').filter(p => String(p.runtime_entity_id) === hid).map(p => md(p, 'target_eid')).filter(v => v !== undefined)
+    check('it catches on the cow (target_eid)', targets.some(v => String(v) === String(cows[0].runtime_id)), short(targets))
+    use(0)
+    await sleep(300)
+  }
 
   await run('gamerule natural_health_regeneration true')
   await run('difficulty easy')

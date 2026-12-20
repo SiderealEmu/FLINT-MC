@@ -40,6 +40,8 @@ pub enum Class {
     Hurting,
     /// `FireworkRocketEntity`.
     Firework,
+    /// `FishingHook`: the bobber a fishing rod casts.
+    Bobber,
 }
 
 /// The class a type flies as, for the types Flint flies.
@@ -50,6 +52,7 @@ pub fn class(ty: u16) -> Option<Class> {
         _ if super::types::get(ty).name == "ice_ball" => Some(Class::Throwable),
         id::WIND_CHARGE | id::BREEZE_WIND_CHARGE | id::FIREBALL | id::SMALL_FIREBALL | id::WITHER_SKULL | id::DRAGON_FIREBALL => Some(Class::Hurting),
         id::FIREWORK_ROCKET => Some(Class::Firework),
+        id::FISHING_BOBBER => Some(Class::Bobber),
         _ => None,
     }
 }
@@ -106,6 +109,36 @@ pub struct Proj {
     pub lifetime: i32,
     /// The entity it is fastened to (`attachedToEntity`): a gliding player it pushes along.
     pub attached: Option<i32>,
+    // ----- FishingHook -----
+    pub hook: Hook,
+}
+
+/// What a fishing bobber is doing (`FishingHook.FishHookState`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HookState {
+    #[default]
+    Flying,
+    HookedInEntity,
+    Bobbing,
+}
+
+/// A fishing bobber's own state (the fields of `FishingHook`). Bobbers are never saved.
+#[derive(Clone, Debug, Default)]
+pub struct Hook {
+    pub state: HookState,
+    /// The entity it is caught on (`hookedIn`): a living entity, a projectile or an item.
+    pub hooked: Option<i32>,
+    pub biting: bool,
+    pub out_of_water: i32,
+    /// Ticks left to reel in a fish that bit (`nibble`).
+    pub nibble: i32,
+    pub until_lured: i32,
+    pub until_hooked: i32,
+    pub fish_angle: f32,
+    pub open_water: bool,
+    /// From the rod: luck of the sea's bonus, and lure's head start in ticks.
+    pub luck: i32,
+    pub lure_speed: i32,
 }
 
 /// `Fireball`: the large and small fireballs, which carry an item (a fire charge).
@@ -297,7 +330,7 @@ pub fn set_item(m: &mut Mob, item: ItemStack) {
                 p.item = item;
             }
         }
-        Some(Class::Hurting) | None => {}
+        Some(Class::Hurting) | Some(Class::Bobber) | None => {}
     }
 }
 
@@ -356,6 +389,61 @@ pub fn firework_shot(item: ItemStack, pos: [f64; 3], owner: Option<(i32, Uuid, b
 /// `isShotAtAngle`.
 pub fn shot_at_angle(m: &Mob) -> bool {
     m.data.get(meta::FIREWORK_ROCKET_ENTITY_SHOT_AT_ANGLE).as_bool()
+}
+
+/// A bobber cast by a player (`new FishingHook(player, level, luck, lureSpeed)`): from
+/// 0.3 blocks behind the eyes, flung the way they look at about 0.6 a tick. `luck` is luck
+/// of the sea's bonus, `lure_speed` lure's head start in ticks.
+pub fn fishing_hook(s: &Shooter, luck: i32, lure_speed: i32) -> Mob {
+    let (yaw, pitch) = (s.yaw, s.pitch);
+    let deg = std::f32::consts::PI / 180.0;
+    let y_cos = (-yaw * deg - std::f32::consts::PI).cos();
+    let y_sin = (-yaw * deg - std::f32::consts::PI).sin();
+    let x_cos = -(-pitch * deg).cos();
+    let x_sin = (-pitch * deg).sin();
+    let pos = [s.pos[0] - y_sin as f64 * 0.3, s.pos[1] + s.eye_height, s.pos[2] - y_cos as f64 * 0.3];
+    let mut m = new(id::FISHING_BOBBER, pos);
+    let v = [-y_sin as f64, (-(x_sin / x_cos)).clamp(-5.0, 5.0) as f64, -y_cos as f64];
+    let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    let mut k = || 0.6 / len + m.rng.triangle(0.5, 0.0103365);
+    let (kx, ky, kz) = (k(), k(), k());
+    m.vel = [v[0] * kx, v[1] * ky, v[2] * kz];
+    let sd = (m.vel[0] * m.vel[0] + m.vel[2] * m.vel[2]).sqrt();
+    m.yaw = (m.vel[0].atan2(m.vel[2]) as f32).to_degrees();
+    m.pitch = (m.vel[1].atan2(sd) as f32).to_degrees();
+    m.head_yaw = m.yaw;
+    m.old_yaw = m.yaw;
+    set_owner(&mut m, Some((s.id, s.uuid, s.player)));
+    if let Some(p) = proj_mut(&mut m) {
+        p.hook = Hook { open_water: true, luck: luck.max(0), lure_speed: lure_speed.max(0), ..Hook::default() };
+    }
+    m
+}
+
+/// `FishingHook.setHookedEntity`: clients find it from its id + 1 (0 for none).
+pub fn set_hooked(m: &mut Mob, hooked: Option<i32>) {
+    m.data.set_int(meta::FISHING_HOOK_HOOKED_ENTITY, hooked.map_or(0, |id| id + 1));
+    if let Some(p) = proj_mut(m) {
+        p.hook.hooked = hooked;
+    }
+}
+
+/// `DATA_BITING`: a fish took the bait. The bobber dips (on both sides, from
+/// `onSyncedDataUpdated`).
+pub fn set_biting(m: &mut Mob, biting: bool) {
+    m.data.set_bool(meta::FISHING_HOOK_BITING, biting);
+    if let Some(p) = proj_mut(m) {
+        p.hook.biting = biting;
+    }
+    if biting {
+        let k = m.rng.float() * 0.4 + 0.6;
+        m.vel[1] = (-0.4_f32 * k) as f64;
+    }
+}
+
+/// The hook a bobber is: its state, when it is one.
+pub fn hook(m: &Mob) -> Option<&Hook> {
+    (m.ty == id::FISHING_BOBBER).then(|| proj(m).map(|p| &p.hook)).flatten()
 }
 
 /// `PotionContents.getColor` for a tipped arrow (None for an arrow without potion contents).
@@ -727,7 +815,7 @@ impl Behavior for ProjectileBehavior {
                 c.insert("FireworksItem", Tag::Compound(p.item.to_nbt()));
                 c.insert("ShotAtAngle", Tag::Byte(shot_at_angle(m) as i8));
             }
-            None => {}
+            Some(Class::Bobber) | None => {}
         }
     }
 
@@ -790,7 +878,7 @@ impl Behavior for ProjectileBehavior {
                 p.life = c.int("Life").unwrap_or(0) as i32;
                 p.lifetime = c.int("LifeTime").unwrap_or(0) as i32;
             }
-            None => {}
+            Some(Class::Bobber) | None => {}
         }
         if let Some(p) = proj_mut(m) {
             p.owner = owner;

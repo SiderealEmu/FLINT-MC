@@ -22,6 +22,11 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
     m.old_pos = m.pos;
     m.old_yaw = m.yaw;
     m.age = m.age.wrapping_add(1);
+    let b = m.b;
+    b.pre_tick(m, cx);
+    if m.removed {
+        return;
+    }
 
     // Entity.baseTick / LivingEntity.baseTick
     motion::base_tick(m, cx);

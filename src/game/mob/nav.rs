@@ -110,13 +110,7 @@ impl Navigation {
             malus[PathType::Walkable as usize] = 6.0;
             malus[PathType::WaterBorder as usize] = 4.0;
         }
-        let max_fall = if m.target.is_none() {
-            3
-        } else {
-            let mut s = (m.health - m.max_health() * 0.33) as i32;
-            s -= (3 - cx.difficulty as i32) * 4;
-            s.max(0) + 3
-        };
+        let max_fall = m.b.max_fall_distance(m, cx.difficulty);
         PathMob {
             pos: m.pos,
             width: m.width() as f32,
