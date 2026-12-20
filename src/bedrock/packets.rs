@@ -145,6 +145,7 @@ pub const META_T_I32: u32 = 2;
 pub const META_T_F32: u32 = 3;
 pub const META_T_STRING: u32 = 4;
 pub const META_T_I64: u32 = 7;
+pub const FLAG_ON_FIRE: i64 = 0;
 pub const FLAG_SNEAKING: i64 = 1;
 pub const FLAG_SPRINTING: i64 = 3;
 pub const FLAG_USING_ITEM: i64 = 4;

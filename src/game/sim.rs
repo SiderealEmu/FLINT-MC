@@ -20,6 +20,9 @@ use std::time::Duration;
 
 mod beacon;
 mod bonemeal;
+mod environment;
+#[cfg(test)]
+mod environment_tests;
 mod fire;
 #[cfg(test)]
 mod fire_tests;
@@ -615,7 +618,12 @@ impl Sim {
                 let _ = reply.send(out);
             }
             ToGame::Suggest { id, transaction, text } => self.suggest(id, transaction, &text),
-            ToGame::Sneak { id, sneaking } => self.player_sneak(id, sneaking),
+            ToGame::Sneak { id, sneaking } => {
+                if let Some(p) = self.players.get_mut(&id) {
+                    p.env.sneaking = sneaking;
+                }
+                self.player_sneak(id, sneaking)
+            }
             ToGame::Leave { id } => {
                 self.cmd.ips.remove(&id);
                 self.cameras_forget(id);
@@ -909,7 +917,7 @@ impl Sim {
         p.last_held = (p.inv.selected, p.inv.held().id);
         p.snap.equipment = Arc::new(p.equipment());
         p.refresh_attrs();
-        p.snap.look = Arc::new(super::effect::look(&p.effects));
+        p.snap.look = Arc::new(p.look());
         p.effects_dirty = false;
         let others = self.players.values().map(|o| o.snap.clone()).collect();
         let entities = self.entities.iter().map(|(&eid, e)| e.snapshot(eid)).collect();
@@ -1037,6 +1045,7 @@ impl Sim {
         let ids: Vec<i32> = self.players.keys().copied().collect();
         for id in ids {
             self.tick_player(id);
+            self.player_environment(id);
             self.tick_maps(id);
             self.campfire_burns(id);
         }
@@ -1442,7 +1451,7 @@ impl Sim {
                 p.attrs_sent = p.attrs.clone();
             }
             if std::mem::take(&mut p.effects_dirty) {
-                let look = super::effect::look(&p.effects);
+                let look = p.look();
                 if *p.snap.look != look {
                     p.snap.look = Arc::new(look);
                     looks.push((p.snap.id, p.snap.look.clone()));
@@ -2082,8 +2091,23 @@ impl Sim {
         if !bypass && (!p.survival_like() || p.spawn_protection > 0) {
             return false;
         }
-        if kind == DamageKind::Campfire && p.effect(super::effect::FIRE_RESISTANCE).is_some() {
-            return false; // is_fire damage
+        // `Player.isInvulnerableTo`: the damage game rules.
+        let rule = match kind {
+            DamageKind::Drown => Some("drowning_damage"),
+            DamageKind::Freeze => Some("freeze_damage"),
+            k if k.is_fire() => Some("fire_damage"),
+            _ => None,
+        };
+        if rule.is_some_and(|r| !self.rules.bool(r)) {
+            return false;
+        }
+        let Some(p) = self.players.get_mut(&id) else { return false };
+        if kind.is_fire() && p.effect(super::effect::FIRE_RESISTANCE).is_some() {
+            return false;
+        }
+        // Frost walker (enchantment effect damage_immunity for burn_from_stepping).
+        if kind.burns_from_stepping() && p.inv.slots[inventory::FEET].enchantment("frost_walker") > 0 {
+            return false;
         }
         let mut dealt;
         if p.invulnerable > 10 && kind != DamageKind::Kill {
@@ -2129,7 +2153,7 @@ impl Sim {
                 if kind == DamageKind::Fall {
                     epf += 3 * s.enchantment("feather_falling") as u32;
                 }
-                if kind == DamageKind::Campfire {
+                if kind.is_fire() {
                     epf += 2 * s.enchantment("fire_protection") as u32;
                 }
             }
@@ -2168,7 +2192,15 @@ impl Sim {
             (DamageKind::Starve, _) => format!("{name} starved to death"),
             (DamageKind::PlayerAttack, Some(k)) => format!("{name} was slain by {k}"),
             (DamageKind::Kill, _) => format!("{name} was killed"),
-            (DamageKind::Campfire, _) => format!("{name} went up in flames"),
+            (DamageKind::Campfire | DamageKind::InFire, _) => format!("{name} went up in flames"),
+            (DamageKind::OnFire, _) => format!("{name} burned to death"),
+            (DamageKind::Lava, _) => format!("{name} tried to swim in lava"),
+            (DamageKind::HotFloor, _) => format!("{name} discovered the floor was lava"),
+            (DamageKind::Cactus, _) => format!("{name} was pricked to death"),
+            (DamageKind::SweetBerryBush, _) => format!("{name} was poked to death by a sweet berry bush"),
+            (DamageKind::Freeze, _) => format!("{name} froze to death"),
+            (DamageKind::Drown, _) => format!("{name} drowned"),
+            (DamageKind::InWall, _) => format!("{name} suffocated in a wall"),
             (DamageKind::Magic, _) => format!("{name} was killed by magic"),
             (DamageKind::Wither, _) => format!("{name} withered away"),
             _ => format!("{name} died"),
@@ -2238,6 +2270,9 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return };
         p.dead = false;
         p.age = 0;
+        // Breath, burning and freezing start over (crouching stays as the client has it).
+        p.env = super::player::Env { sneaking: p.env.sneaking, air_sent: p.env.air_sent, ..Default::default() };
+        p.effects_dirty = true;
         p.refresh_attrs();
         p.health = p.max_health();
         p.absorption = 0.0;

@@ -138,6 +138,28 @@ const ENCHANT_WORDS: [&str; 8] = [
 pub(super) const PLAYER_FLAGS: i64 =
     (1 << FLAG_SHOW_NAME) | (1 << FLAG_CLIMB) | (1 << FLAG_BREATHING) | (1 << FLAG_HAS_COLLISION) | (1 << FLAG_HAS_GRAVITY);
 
+/// A player's full breath, in ticks.
+pub(super) const MAX_AIR: i32 = 300;
+/// Actor data key: how strongly the powder snow overlay shows (0..1).
+const KEY_FREEZING_EFFECT_STRENGTH: u32 = 120;
+const KEY_AIR: u32 = 7;
+
+/// The flags of a player body: visible effects, burning, using an item, and whether it holds
+/// its breath (the client shows the bubble bar while the flag is off).
+pub(super) fn body_flags(look: &crate::game::effect::Look, using: bool, sneaking: bool, air: i32) -> i64 {
+    let mut f = PLAYER_FLAGS | (look.invisible as i64) << FLAG_INVISIBLE | (look.on_fire as i64) << FLAG_ON_FIRE;
+    if using {
+        f |= 1 << FLAG_USING_ITEM;
+    }
+    if sneaking {
+        f |= 1 << FLAG_SNEAKING;
+    }
+    if air < MAX_AIR {
+        f &= !(1 << FLAG_BREATHING);
+    }
+    f
+}
+
 /// What a stack request slot means: the slot itself, and the container the client named.
 #[derive(Clone, Copy)]
 pub(super) struct Named {
@@ -1000,12 +1022,17 @@ impl Conn {
 
     /// Another player's effects: invisibility and the particles around them.
     pub(super) fn look_event(&mut self, id: i32, look: std::sync::Arc<crate::game::effect::Look>) {
+        if id == self.id {
+            self.look = look;
+            self.send_own_data();
+            return;
+        }
         let Some(o) = self.others.get_mut(&id) else { return };
         o.look = look.clone();
         if self.stage != Stage::Playing {
             return;
         }
-        let flags = PLAYER_FLAGS | (look.invisible as i64) << FLAG_INVISIBLE;
+        let flags = body_flags(&look, false, false, MAX_AIR);
         self.send(SET_ACTOR_DATA, |b| {
             b.uvar64(id as u64);
             b.uvar(2);
@@ -1013,6 +1040,35 @@ impl Conn {
             b.zz64(flags);
             meta(b, META_VISIBLE_EFFECTS, META_T_I64);
             b.zz64(look.bedrock);
+            b.uvar(0);
+            b.uvar(0);
+            b.uvar64(0);
+        });
+    }
+
+    /// The player's own breath changed.
+    pub(super) fn air_event(&mut self, air: i32) {
+        self.air = air;
+        self.send_own_data();
+    }
+
+    /// The player's own flags (burning, breath), breath and powder snow overlay.
+    fn send_own_data(&mut self) {
+        if self.stage != Stage::Playing {
+            return;
+        }
+        let flags = body_flags(&self.look, false, self.sneaking, self.air);
+        let (id, air) = (self.id, self.air.clamp(i16::MIN as i32, MAX_AIR) as i16);
+        let freezing = (self.look.frozen as f32 / 140.0).clamp(0.0, 1.0);
+        self.send(SET_ACTOR_DATA, |b| {
+            b.uvar64(id as u64);
+            b.uvar(3);
+            meta(b, META_FLAGS, META_T_I64);
+            b.zz64(flags);
+            meta(b, KEY_AIR, META_T_I16);
+            b.i16_le(air);
+            meta(b, KEY_FREEZING_EFFECT_STRENGTH, META_T_F32);
+            b.f32_le(freezing);
             b.uvar(0);
             b.uvar(0);
             b.uvar64(0);
@@ -1238,8 +1294,8 @@ impl Conn {
         if id == self.id || self.stage != Stage::Playing || !self.others.contains_key(&id) {
             return;
         }
-        let invisible = self.others.get(&id).is_some_and(|o| o.look.invisible);
-        let flags = PLAYER_FLAGS | if using { 1 << FLAG_USING_ITEM } else { 0 } | (invisible as i64) << FLAG_INVISIBLE;
+        let Some(o) = self.others.get(&id) else { return };
+        let flags = body_flags(&o.look, using, false, MAX_AIR);
         self.send(SET_ACTOR_DATA, |b| {
             b.uvar64(id as u64);
             b.uvar(1);
