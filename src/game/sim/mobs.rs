@@ -55,6 +55,8 @@ pub(super) struct Env {
     monsters_burn: bool,
     max_cramming: i32,
     mob_drops: bool,
+    universal_anger: bool,
+    forgive_dead_players: bool,
 }
 
 impl Env {
@@ -73,6 +75,8 @@ impl Env {
             monsters_burn: self.monsters_burn,
             max_cramming: self.max_cramming,
             mob_drops: self.mob_drops,
+            universal_anger: self.universal_anger,
+            forgive_dead_players: self.forgive_dead_players,
             out,
         }
     }
@@ -101,6 +105,7 @@ fn mob_ent(m: &Mob) -> Ent {
     set(Ent::NOT_TARGETABLE, m.invulnerable);
     set(Ent::IN_LOVE, m.in_love > 0);
     set(Ent::PANICKING, m.ai.goals.running::<mob::goals::basic::Panic>());
+    set(Ent::SITTING, m.in_sitting_pose());
     let id = |s: usize| m.equipment[s].id;
     use mob::slot;
     Ent {
@@ -124,11 +129,13 @@ fn mob_ent(m: &Mob) -> Ent {
         target: m.target,
         looting: m.equipment[slot::MAINHAND].enchantment("looting") as u8,
         team: m.team.clone(),
+        hurt_by: m.last_hurt_by_mob.map(|id| (id, m.last_hurt_by_mob_time as u64)),
+        hurt_mob: m.last_hurt_mob.map(|id| (id, m.last_hurt_mob_time as u64)),
     }
 }
 
 /// A player as mobs see it.
-fn player_ent(p: &Player) -> Ent {
+fn player_ent(p: &Player, now: u64) -> Ent {
     let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
     let mut flags = Ent::LIVING;
     if !p.dead {
@@ -148,6 +155,10 @@ fn player_ent(p: &Player) -> Ent {
     }
     if p.effect(crate::game::effect::INVISIBILITY).is_some() {
         flags |= Ent::INVISIBLE;
+    }
+    // getLastDamageSource(100), unless the damage is no_wolf_retaliation.
+    if p.last_damage.is_some_and(|(k, t)| now.saturating_sub(t) <= 100 && !k.no_wolf_retaliation()) {
+        flags |= Ent::RETALIATES;
     }
     let held = p.inv.held();
     Ent {
@@ -171,6 +182,9 @@ fn player_ent(p: &Player) -> Ent {
         target: None,
         looting: held.enchantment("looting") as u8,
         team: None,
+        // LivingEntity.baseTick forgets an attacker after 100 ticks.
+        hurt_by: p.hurt_by.filter(|&(_, t)| now.saturating_sub(t) <= 100),
+        hurt_mob: p.hurt_mob,
     }
 }
 
@@ -193,12 +207,15 @@ impl Sim {
             monsters_burn: mob::monsters_burn(&Dim::OVERWORLD, day_time),
             max_cramming: self.rules.int("max_entity_cramming"),
             mob_drops: self.rules.bool("mob_drops"),
+            universal_anger: self.rules.bool("universal_anger"),
+            forgive_dead_players: self.rules.bool("forgive_dead_players"),
         }
     }
 
     fn mob_scene(&self) -> Scene {
         let mut ents: Vec<Ent> = Vec::with_capacity(self.players.len() + self.mobs.list.len());
-        ents.extend(self.players.values().map(player_ent));
+        let now = self.world.game_time();
+        ents.extend(self.players.values().map(|p| player_ent(p, now)));
         ents.extend(self.mobs.list.values().filter(|m| !m.removed).map(|m| mob_ent(m)));
         Scene::new(ents)
     }
@@ -625,6 +642,20 @@ impl Sim {
                     }
                 }
                 Action::EntityEvent { id, event } => updates.push(MobUpdate::Event { id, event }),
+                Action::Swing { id, offhand } => updates.push(MobUpdate::Swing { id, action: if offhand { 3 } else { 0 } }),
+                Action::SetTarget { id, target } => {
+                    if let Some(m) = self.mobs.list.get_mut(&id) {
+                        m.target = target;
+                    }
+                }
+                Action::RefreshUniversalAnger { id } => {
+                    if let Some(m) = self.mobs.list.get_mut(&id) {
+                        if m.t.is_a(mob::types_gen::base::NEUTRALMOB) {
+                            let mut cx = env.cx(region, scene, &mut more);
+                            mob::kinds::tame::forget_target_and_refresh_anger(m, &mut cx);
+                        }
+                    }
+                }
                 Action::SetBlockClients { pos: [x, y, z], state } => {
                     self.set_block(x, y, z, state, false);
                     region.invalidate(x, z);
@@ -696,7 +727,7 @@ impl Sim {
         let slot = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
         let item = p.inv.slots[slot].clone();
         let creative = p.gamemode == 1;
-        let pe = player_ent(p);
+        let pe = player_ent(p, self.world.game_time());
         let env = self.mob_env();
         let scene = self.mob_scene();
         let world = self.world.clone();
@@ -827,7 +858,9 @@ impl Sim {
         if crit {
             self.broadcast(Event::Crit { id: target });
         }
+        let now = self.world.game_time();
         let a = self.players.get_mut(&id).unwrap();
+        a.hurt_mob = Some((target, now));
         if sprint_knock {
             a.sprinting = false;
             a.refresh_attrs();

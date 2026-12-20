@@ -316,10 +316,15 @@ fn farm_goals(m: &mut Mob, panic: f64, tempt: f64, food: fn(u16) -> bool, follow
     m.ai.goals.add(7, RandomLookAround::new());
 }
 
+/// 26.x babies have their own sizes (`BABY_DIMENSIONS`) instead of half the adult's.
+pub fn baby_dims(m: &Mob, baby: (f32, f32, f32)) -> (f32, f32, f32) {
+    if m.is_baby() { baby } else { (m.t.width, m.t.height, m.t.eye) }
+}
+
 // ----- variants -----
 
 /// A variant registry's entries in network order (the order clients number them).
-fn variant_names(registry: &str) -> &'static [&'static str] {
+pub fn variant_names(registry: &str) -> &'static [&'static str] {
     crate::data::java_registry(registry)
 }
 
@@ -418,17 +423,21 @@ pub fn select_variant(registry: &'static str, m: &mut Mob, cx: &Cx) -> Option<i3
     Some(kept[m.rng.int(kept.len() as i32) as usize] as i32)
 }
 
-/// One set of a sound variant's sounds (adult or baby).
+/// One set of a sound variant's sounds (adult or baby); empty when the variant has none.
 #[derive(Clone, Copy, Default)]
-struct SoundSet {
-    ambient: &'static str,
-    hurt: &'static str,
-    death: &'static str,
-    eat: &'static str,
+pub struct SoundSet {
+    pub ambient: &'static str,
+    pub hurt: &'static str,
+    pub death: &'static str,
+    pub eat: &'static str,
+    pub step: &'static str,
+    pub growl: &'static str,
+    pub pant: &'static str,
+    pub whine: &'static str,
 }
 
 /// A sound variant registry's entries: (adult sounds, baby sounds).
-fn sound_sets(registry: &'static str) -> &'static [(SoundSet, SoundSet)] {
+pub fn sound_sets(registry: &'static str) -> &'static [(SoundSet, SoundSet)] {
     static C: OnceLock<Mutex<HashMap<&'static str, &'static [(SoundSet, SoundSet)]>>> = OnceLock::new();
     let mut c = C.get_or_init(|| Mutex::new(HashMap::new())).lock();
     c.entry(registry).or_insert_with(|| {
@@ -442,6 +451,10 @@ fn sound_sets(registry: &'static str) -> &'static [(SoundSet, SoundSet)] {
             hurt: leak(&j["hurt_sound"]),
             death: leak(&j["death_sound"]),
             eat: leak(&j["eat_sound"]),
+            step: leak(&j["step_sound"]),
+            growl: leak(&j["growl_sound"]),
+            pant: leak(&j["pant_sound"]),
+            whine: leak(&j["whine_sound"]),
         };
         let v: Vec<(SoundSet, SoundSet)> = variant_names(registry)
             .iter()
@@ -516,10 +529,10 @@ impl Farm {
     }
 }
 
-fn hurt_or_default(s: &'static str) -> &'static str {
+pub fn hurt_or_default(s: &'static str) -> &'static str {
     if s.is_empty() { "entity.generic.hurt" } else { s }
 }
-fn death_or_default(s: &'static str) -> &'static str {
+pub fn death_or_default(s: &'static str) -> &'static str {
     if s.is_empty() { "entity.generic.death" } else { s }
 }
 
@@ -530,6 +543,12 @@ pub struct Cow(Farm);
 pub static COW: Cow = Cow(Farm { variant: ("cow_variant", meta::COW_VARIANT), sound: ("cow_sound_variant", meta::COW_SOUND_VARIANT) });
 
 impl Behavior for Cow {
+    fn age_scale(&self, _m: &Mob) -> f64 {
+        1.0
+    }
+    fn dimensions(&self, m: &Mob) -> (f32, f32, f32) {
+        baby_dims(m, (0.45, 0.7, 0.69))
+    }
     fn create(&self, m: &mut Mob) {
         self.0.init(m);
     }
@@ -549,7 +568,7 @@ impl Behavior for Cow {
     fn sound_volume(&self, _m: &Mob) -> f32 {
         0.4
     }
-    fn ambient_sound(&self, m: &Mob) -> (&'static str, &'static str) {
+    fn ambient_sound(&self, m: &mut Mob) -> (&'static str, &'static str) {
         (self.0.sounds(m).ambient, "ambient")
     }
     fn hurt_sound(&self, m: &Mob, _d: &Damage) -> (&'static str, &'static str) {
@@ -586,6 +605,12 @@ pub struct Pig(Farm);
 pub static PIG: Pig = Pig(Farm { variant: ("pig_variant", meta::PIG_VARIANT), sound: ("pig_sound_variant", meta::PIG_SOUND_VARIANT) });
 
 impl Behavior for Pig {
+    fn age_scale(&self, _m: &Mob) -> f64 {
+        1.0
+    }
+    fn dimensions(&self, m: &Mob) -> (f32, f32, f32) {
+        baby_dims(m, (0.45, 0.45, 0.40625))
+    }
     fn create(&self, m: &mut Mob) {
         self.0.init(m);
     }
@@ -616,7 +641,7 @@ impl Behavior for Pig {
         let (v, p) = (self.sound_volume(m), combat::voice_pitch(m));
         combat::mob_sound(m, cx, s, "eat", v, p);
     }
-    fn ambient_sound(&self, m: &Mob) -> (&'static str, &'static str) {
+    fn ambient_sound(&self, m: &mut Mob) -> (&'static str, &'static str) {
         (self.0.sounds(m).ambient, "ambient")
     }
     fn hurt_sound(&self, m: &Mob, _d: &Damage) -> (&'static str, &'static str) {
@@ -664,6 +689,12 @@ pub fn chicken_jockey(m: &Mob) -> bool {
 }
 
 impl Behavior for Chicken {
+    fn age_scale(&self, _m: &Mob) -> f64 {
+        1.0
+    }
+    fn dimensions(&self, m: &Mob) -> (f32, f32, f32) {
+        baby_dims(m, (0.3, 0.4, 0.28125))
+    }
     fn create(&self, m: &mut Mob) {
         self.0.init(m);
         let t = m.rng.int(6000) + 6000;
@@ -685,7 +716,7 @@ impl Behavior for Chicken {
     fn causes_fall_damage(&self, _m: &Mob) -> bool {
         false
     }
-    fn ambient_sound(&self, m: &Mob) -> (&'static str, &'static str) {
+    fn ambient_sound(&self, m: &mut Mob) -> (&'static str, &'static str) {
         (self.0.sounds(m).ambient, "ambient")
     }
     fn hurt_sound(&self, m: &Mob, _d: &Damage) -> (&'static str, &'static str) {
@@ -823,6 +854,12 @@ pub fn mixed_color(a: u8, b: u8, rng: &mut crate::game::mob::Rng) -> u8 {
 }
 
 impl Behavior for Sheep {
+    fn age_scale(&self, _m: &Mob) -> f64 {
+        1.0
+    }
+    fn dimensions(&self, m: &Mob) -> (f32, f32, f32) {
+        baby_dims(m, (0.45, 0.65, 0.65625))
+    }
     fn goals(&self, m: &mut Mob) {
         let float = Float::new(m);
         m.ai.goals.add(0, float);

@@ -267,6 +267,20 @@ pub enum Action {
         by: i32,
         fall: f32,
     },
+    /// Make another mob target something (`HurtByTargetGoal.alertOthers`).
+    SetTarget {
+        id: i32,
+        target: Option<i32>,
+    },
+    /// `forgetCurrentTargetAndRefreshUniversalAnger` on another mob.
+    RefreshUniversalAnger {
+        id: i32,
+    },
+    /// Swing an arm (melee attacks).
+    Swing {
+        id: i32,
+        offhand: bool,
+    },
     /// An entity event (Java `ENTITY_EVENT` id; Bedrock translates).
     EntityEvent {
         id: i32,
@@ -331,6 +345,8 @@ pub struct Cx<'a> {
     /// Game rules mobs read.
     pub max_cramming: i32,
     pub mob_drops: bool,
+    pub universal_anger: bool,
+    pub forgive_dead_players: bool,
     pub out: &'a mut Vec<Action>,
 }
 
@@ -606,7 +622,13 @@ pub struct Mob {
     pub in_love: i32,
     pub love_cause: Option<Uuid>,
     pub owner: Option<Uuid>,
+    /// `orderedToSit` (the sitting pose is a data flag).
     pub sitting: bool,
+
+    // ----- NeutralMob -----
+    /// Game time the anger ends (`-1`: not angry); wolves sync it as data.
+    pub anger_end: i64,
+    pub angry_at: Option<Uuid>,
 
     // ----- client state -----
     pub data: Data,
@@ -754,6 +776,8 @@ impl Mob {
             love_cause: None,
             owner: None,
             sitting: false,
+            anger_end: -1,
+            angry_at: None,
             data: Data::new(ty),
             tracker: track::Tracker::default(),
             viewers: Vec::new(),
@@ -872,6 +896,19 @@ impl Mob {
     /// Tamed (has an owner).
     pub fn tame(&self) -> bool {
         self.owner.is_some()
+    }
+    /// `TamableAnimal.setOwner` with `setTame` (without its side effects): the tame flag
+    /// and owner data follow.
+    pub fn set_owner(&mut self, owner: Option<Uuid>) {
+        self.owner = owner;
+        self.data.set_flag(meta::TAMABLE_ANIMAL_FLAGS, 4, owner.is_some());
+        self.data.set(meta::TAMABLE_ANIMAL_OWNERUUID, data::Value::Uuid(owner));
+    }
+    pub fn in_sitting_pose(&self) -> bool {
+        self.data.flag(meta::TAMABLE_ANIMAL_FLAGS, 1)
+    }
+    pub fn set_in_sitting_pose(&mut self, on: bool) {
+        self.data.set_flag(meta::TAMABLE_ANIMAL_FLAGS, 1, on);
     }
     /// Ridden by something that steers it (players on saddled mounts).
     pub fn has_controlling_passenger(&self) -> bool {

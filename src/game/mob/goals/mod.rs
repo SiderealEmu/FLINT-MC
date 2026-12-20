@@ -3,7 +3,10 @@
 
 pub mod animal;
 pub mod basic;
+pub mod combat;
 pub mod pos;
+pub mod tame;
+pub mod target;
 
 use super::nav::Navigation;
 use super::scene::Ent;

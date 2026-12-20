@@ -51,11 +51,17 @@ pub struct Panic {
     pub cause: PanicCause,
     target: [f64; 3],
     pub running: bool,
+    /// `TamableAnimalPanicGoal`: teleport to a far owner while panicking.
+    pub tamable: bool,
 }
 
 impl Panic {
     pub fn new(speed: f64) -> Panic {
-        Panic { speed, cause: PanicCause::Any, target: [0.0; 3], running: false }
+        Panic { speed, cause: PanicCause::Any, target: [0.0; 3], running: false, tamable: false }
+    }
+    /// `TamableAnimal.TamableAnimalPanicGoal`.
+    pub fn tamable(speed: f64, cause: PanicCause) -> Panic {
+        Panic { tamable: true, ..Panic::with_cause(speed, cause) }
     }
     pub fn with_cause(speed: f64, cause: PanicCause) -> Panic {
         Panic { cause, ..Panic::new(speed) }
@@ -114,6 +120,12 @@ impl Goal for Panic {
     }
     fn stop(&mut self, _m: &mut Mob, _cx: &mut Cx) {
         self.running = false;
+    }
+    fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
+        use super::super::kinds::tame;
+        if self.tamable && !tame::unable_to_move_to_owner(m, cx) && tame::should_try_teleport(m, cx) {
+            tame::try_teleport_to_owner(m, cx);
+        }
     }
     goal_any!();
 }

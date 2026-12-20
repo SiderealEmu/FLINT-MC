@@ -56,6 +56,11 @@ pub struct Player {
     /// Vanilla `invulnerableTime`: hits within 10 ticks of the last only deal the difference.
     pub invulnerable: u32,
     pub last_hurt: f32,
+    /// Mob memories (game time): the last damage, who last hurt the player and whom the
+    /// player last hurt (tamed animals avenge and help their owner with these).
+    pub last_damage: Option<(super::damage::DamageKind, u64)>,
+    pub hurt_by: Option<(i32, u64)>,
+    pub hurt_mob: Option<(i32, u64)>,
     /// Ticks after joining or respawning during which nothing but the void can hurt.
     pub spawn_protection: u32,
     pub sprinting: bool,
@@ -183,6 +188,9 @@ impl Player {
             death_ticks: 0,
             invulnerable: 0,
             last_hurt: 0.0,
+            last_damage: None,
+            hurt_by: None,
+            hurt_mob: None,
             spawn_protection: 60,
             sprinting: false,
             dig: None,

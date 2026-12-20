@@ -34,6 +34,10 @@ pub struct Ent {
     pub looting: u8,
     /// The team name (scoreboard teams), for friend checks.
     pub team: Option<std::sync::Arc<str>>,
+    /// `getLastHurtByMob` and its timestamp (game time for players, age for mobs).
+    pub hurt_by: Option<(i32, u64)>,
+    /// `getLastHurtMob` and its timestamp.
+    pub hurt_mob: Option<(i32, u64)>,
 }
 
 impl Ent {
@@ -60,6 +64,11 @@ impl Ent {
     pub const IN_LOVE: u32 = 1 << 17;
     /// Running from danger (`PathfinderMob.isPanicking`).
     pub const PANICKING: u32 = 1 << 18;
+    /// A tamed animal in its sitting pose.
+    pub const SITTING: u32 = 1 << 19;
+    /// Hurt in the last 100 ticks by damage tamed animals avenge (`getLastDamageSource(100)`
+    /// is set and not `no_wolf_retaliation`).
+    pub const RETALIATES: u32 = 1 << 20;
 
     #[inline]
     pub fn has(&self, f: u32) -> bool {

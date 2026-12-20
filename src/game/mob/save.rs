@@ -155,6 +155,12 @@ fn save_living(m: &Mob, c: &mut Compound) {
         }
         c.insert("Sitting", byte(m.sitting));
     }
+    if m.t.is_a(base::NEUTRALMOB) {
+        c.insert("anger_end_time", Tag::Long(m.anger_end));
+        if let Some(u) = m.angry_at {
+            c.insert("angry_at", uuid_tag(u));
+        }
+    }
 }
 
 /// Mob equipment drop chance unless a type sets its own (`Mob.DEFAULT_EQUIPMENT_DROP_CHANCE`;
@@ -276,8 +282,15 @@ fn load_living(m: &mut Mob, c: &Compound) {
         m.love_cause = c.get("LoveCause").and_then(uuid_of);
     }
     if m.t.is_a(base::TAMABLEANIMAL) {
-        m.owner = c.get("Owner").and_then(uuid_of);
+        m.set_owner(c.get("Owner").and_then(uuid_of));
         m.sitting = flag(c, "Sitting");
+        m.set_in_sitting_pose(m.sitting);
+    }
+    if m.t.is_a(base::NEUTRALMOB) {
+        // NeutralMob.readPersistentAngerSaveData (pre-26 AngerTime saves start calm).
+        m.anger_end = c.int("anger_end_time").unwrap_or(-1);
+        m.angry_at = c.get("angry_at").and_then(uuid_of);
+        // The target is set from angry_at once the mob is in the world.
     }
 }
 

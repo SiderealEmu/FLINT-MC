@@ -327,6 +327,16 @@ impl DamageKind {
         use DamageKind::*;
         matches!(self, Cactus | Freeze | HotFloor | SulfurCubeHot | InFire | Lava | LightningBolt | OnFire)
     }
+    /// `no_wolf_retaliation`.
+    pub fn no_wolf_retaliation(self) -> bool {
+        self == DamageKind::SulfurCubeHot
+    }
+    /// `bypasses_wolf_armor`.
+    pub fn bypasses_wolf_armor(self) -> bool {
+        use DamageKind::*;
+        self.bypasses_invulnerability()
+            || matches!(self, Cramming | Drown | DryOut | Freeze | InWall | IndirectMagic | Magic | OutsideBorder | Starve | Thorns | Wither)
+    }
     pub fn no_anger(self) -> bool {
         self == DamageKind::MobAttackNoAggro
     }

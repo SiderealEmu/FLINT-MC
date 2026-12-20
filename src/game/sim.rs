@@ -2048,6 +2048,12 @@ impl Sim {
             p.add_exhaustion(0.1);
         }
         let dead = p.health <= 0.0;
+        // LivingEntity.hurtServer: the memories tamed animals and neutral mobs read.
+        let now = self.world.game_time();
+        p.last_damage = Some((kind, now));
+        if let Some(a) = attacker.filter(|_| !kind.no_anger()) {
+            p.hurt_by = Some((a, now));
+        }
         self.broadcast(Event::Hurt { id, kind, attacker });
         if dead {
             self.die(id, kind, attacker, fell);

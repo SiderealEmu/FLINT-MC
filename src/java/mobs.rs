@@ -21,6 +21,7 @@ pub mod id {
     pub const SET_ENTITY_MOTION: i32 = 104;
     pub const SET_EQUIPMENT: i32 = 105;
     pub const SET_PASSENGERS: i32 = 110;
+    pub const SWING_ANIMATION: i32 = 124;
     pub const UPDATE_ATTRIBUTES: i32 = 135;
 }
 
@@ -276,9 +277,13 @@ pub fn update(u: &MobUpdate) -> Option<(i32, Vec<u8>)> {
             id::DAMAGE_EVENT
         }
         MobUpdate::Swing { id, action } => {
+            // 26.x: ANIMATE no longer swings arms; SWING_ANIMATION carries the hand, the
+            // animation type (WHACK) and its duration (SwingAnimation.DEFAULT).
             b.var(*id);
-            b.u8(*action);
-            id::ANIMATE
+            b.var(if *action == 3 { 1 } else { 0 });
+            b.var(1);
+            b.var(6);
+            id::SWING_ANIMATION
         }
         MobUpdate::Passengers { id, list } => {
             b.var(*id);

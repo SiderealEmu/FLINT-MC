@@ -142,6 +142,10 @@ pub fn hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
 
 /// `actuallyHurt`: armor, resistance, protection, absorption, then health.
 fn actually_hurt(m: &mut Mob, cx: &mut Cx, d: &Damage, mut dmg: f32) {
+    let b = m.b;
+    if b.absorb_hurt(m, cx, d, dmg) {
+        return;
+    }
     // Animal.actuallyHurt
     if m.t.is_a(base::ANIMAL) {
         m.in_love = 0;

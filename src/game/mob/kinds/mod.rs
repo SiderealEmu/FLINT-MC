@@ -14,6 +14,8 @@ use crate::game::loot::This;
 use crate::nbt::Compound;
 
 pub mod animal;
+pub mod tame;
+pub mod wolf;
 
 /// What a player's right click on a mob did (vanilla `InteractionResult`).
 #[derive(Clone, Debug, PartialEq)]
@@ -39,6 +41,12 @@ pub enum Kind {
     Chicken {
         egg_time: i32,
         jockey: bool,
+    },
+    Wolf {
+        wet: bool,
+        shaking: bool,
+        shake_anim: f32,
+        angry: bool,
     },
 }
 
@@ -165,7 +173,7 @@ pub trait Behavior: Sync + Send {
         1.0
     }
     /// (Java sound event, Bedrock level sound event).
-    fn ambient_sound(&self, m: &Mob) -> (&'static str, &'static str) {
+    fn ambient_sound(&self, m: &mut Mob) -> (&'static str, &'static str) {
         (SOUNDS[m.ty as usize][0], "ambient")
     }
     fn hurt_sound(&self, m: &Mob, d: &Damage) -> (&'static str, &'static str) {
@@ -221,6 +229,11 @@ pub trait Behavior: Sync + Send {
         Some(amount)
     }
     fn after_hurt(&self, m: &mut Mob, cx: &mut Cx, d: &Damage, amount: f32) {}
+    /// An `actuallyHurt` override that takes the damage some other way (wolf armor);
+    /// true when it did.
+    fn absorb_hurt(&self, m: &mut Mob, cx: &mut Cx, d: &Damage, amount: f32) -> bool {
+        false
+    }
     /// Damage to entities that are not living (boats, minecarts, end crystals).
     fn hurt_non_living(&self, m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
         false
@@ -268,6 +281,18 @@ pub trait Behavior: Sync + Send {
     }
     fn aggro_attack(&self, m: &Mob) -> bool {
         true
+    }
+    /// `Mob.doHurtTarget` (melee goals call it once in reach).
+    fn do_hurt_target(&self, m: &mut Mob, cx: &mut Cx, target: i32) {
+        super::combat::do_hurt_target(m, cx, target);
+    }
+    /// `TamableAnimal.wantsToAttack`: whether to go for something the owner fought.
+    fn wants_to_attack(&self, m: &Mob, target: &Ent, owner: &Ent) -> bool {
+        true
+    }
+    /// `NeutralMob` anger time in ticks, inclusive range (`PERSISTENT_ANGER_TIME`).
+    fn anger_time(&self, m: &Mob) -> (i32, i32) {
+        (400, 780)
     }
 
     // ----- ticking -----
@@ -321,6 +346,12 @@ pub trait Behavior: Sync + Send {
     fn offspring(&self, a: &mut Mob, b: Option<&Mob>, cx: &mut Cx) -> Option<Mob> {
         Some(Mob::new(a.ty, 0, a.pos, super::SpawnReason::Breeding))
     }
+    /// `TamableAnimal.applyTamingSideEffects` (wolves get 40 health).
+    fn apply_taming_side_effects(&self, m: &mut Mob) {}
+    /// `TamableAnimal.canFlyToOwner` (parrots may teleport onto leaves).
+    fn can_fly_to_owner(&self, m: &Mob) -> bool {
+        false
+    }
     /// `Animal.playEatingSound`.
     fn eating_sound(&self, m: &mut Mob, cx: &mut Cx) {}
     /// `Mob.ate`: the mob ate grass (`EatBlockGoal`).
@@ -368,6 +399,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::PIG => return &animal::PIG,
         id::CHICKEN => return &animal::CHICKEN,
         id::SHEEP => return &animal::SHEEP,
+        id::WOLF => return &wolf::WOLF,
         _ => {}
     }
     if super::types::get(ty).is_a(super::types_gen::base::ANIMAL) {

@@ -36,6 +36,10 @@ mod bf {
     pub const NO_AI: u32 = 16;
     pub const SILENT: u32 = 17;
     pub const CLIMB: u32 = 19;
+    pub const SITTING: u32 = 24;
+    pub const ANGRY: u32 = 25;
+    pub const INTERESTED: u32 = 26;
+    pub const TAMED: u32 = 28;
     pub const SHEARED: u32 = 31;
     pub const GLIDING: u32 = 32;
     pub const BREATHING: u32 = 35;
@@ -192,6 +196,18 @@ fn metadata(d: &Synced) -> Meta {
         let wool = d.get(m::SHEEP_WOOL).as_byte();
         color = Some(wool & 15);
         set(bf::SHEARED, wool & 16 != 0);
+    }
+    if t.is_a(base::TAMABLEANIMAL) {
+        let f = d.get(m::TAMABLE_ANIMAL_FLAGS).as_byte();
+        set(bf::SITTING, f & 1 != 0);
+        set(bf::TAMED, f & 4 != 0);
+    }
+    if d.ty == ty::WOLF {
+        // Geyser shows the collar colour on COLOR; anger ends are game times, and a calm
+        // wolf has -1 (stopBeingAngry), so any other value is shown as angry.
+        set(bf::INTERESTED, d.get(m::WOLF_INTERESTED).as_bool());
+        set(bf::ANGRY, !matches!(d.get(m::WOLF_ANGER_END_TIME), Value::Long(-1) | Value::Long(0)));
+        color = Some(d.get(m::WOLF_COLLAR_COLOR).as_int() as u8 & 15);
     }
     out.put(key::FLAGS, META_T_I64, |b| b.zz64(flags as u64 as i64));
     let two = (flags >> 64) as u64 as i64;
