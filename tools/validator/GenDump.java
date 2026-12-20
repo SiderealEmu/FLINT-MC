@@ -357,9 +357,13 @@ public class GenDump {
         var climate = t.rs.createClimateSampler(net.minecraft.world.level.levelgen.densityfunction.SamplerContext.builder().enableCaches().build());
         var structures = ra.lookupOrThrow(Registries.STRUCTURE);
         for (var set : state.possibleStructureSets()) out.println("set " + set.unwrapKey().get().identifier());
+        // GENDUMP_SET=minecraft:x: only that structure set (for scanning large areas)
+        String only = System.getenv("GENDUMP_SET");
+        if (only != null) out.println("only " + only);
         for (int cx = cx0; cx <= cx1; cx++) for (int cz = cz0; cz <= cz1; cz++) {
             var pos = new net.minecraft.world.level.ChunkPos(cx, cz);
             for (var set : state.possibleStructureSets()) {
+                if (only != null && !set.unwrapKey().get().identifier().toString().equals(only)) continue;
                 if (!set.value().placement().isStructureChunk(state, cx, cz)) continue;
                 var start = set.value().tryGenerateStartInChunk(t.gen, ra, state, pos, t.height, templates, dim, climate);
                 String setId = set.unwrapKey().get().identifier().toString();
@@ -632,6 +636,8 @@ public class GenDump {
                 case "getNearestPlayer": if (c == 5) return null; break;
                 case "getSkyDarken": return 0;
                 case "getBrightness": return 0; // light is not computed before the features step
+                // the sky engine has no data for a column before its light step: sky 15, block 0
+                case "getRawBrightness", "getMaxLocalRawBrightness": return 15;
                 case "getGameTime": return 0L;
                 case "getUncachedBiome": throw new UnsupportedOperationException("uncached biome");
                 case "destroyBlock": if (c == 4) {

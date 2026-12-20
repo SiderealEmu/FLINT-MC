@@ -136,6 +136,7 @@ impl Sim {
         let (ty, size) = match e.body {
             Body::Item { .. } => ("minecraft:item", ITEM_SIZE),
             Body::Xp { .. } => ("minecraft:experience_orb", ORB_SIZE),
+            Body::Falling(_) => ("minecraft:falling_block", super::super::falling::SIZE),
         };
         Some(Ent { id, uuid: e.uuid, ty, pos: e.pos, rot: [0.0, 0.0], width: size, height: size, eye: size * 0.85, alive: true })
     }
@@ -181,6 +182,7 @@ impl Sim {
         match self.entities.get(&id).map(|e| &e.body) {
             Some(Body::Item { stack, .. }) => item_name(stack),
             Some(Body::Xp { .. }) => Text::key("entity.minecraft.experience_orb"),
+            Some(Body::Falling(_)) => Text::key("entity.minecraft.falling_block"),
             None => Text::empty(),
         }
     }
@@ -274,6 +276,15 @@ impl Sim {
                 c.insert("Health", Tag::Short(5));
                 c.insert("Value", Tag::Short(*value as i16));
                 c.insert("Count", Tag::Int(*count as i32));
+            }
+            Body::Falling(f) => {
+                c.insert("BlockState", Tag::Compound(crate::world::chunk::state_nbt(f.state)));
+                c.insert("Time", Tag::Int(f.time));
+                c.insert("DropItem", Tag::Byte(f.drop_item as i8));
+                c.insert("HurtEntities", Tag::Byte(f.hurt.is_some() as i8));
+                c.insert("FallHurtAmount", Tag::Float(f.hurt.map_or(0.0, |h| h.0)));
+                c.insert("FallHurtMax", Tag::Int(f.hurt.map_or(40, |h| h.1)));
+                c.insert("CancelDrop", Tag::Byte(f.cancel_drop as i8));
             }
         }
         let tags = self.ent_tags(id);

@@ -159,6 +159,9 @@ pub fn can_survive(l: &Region, p: P, s: u16) -> bool {
             false
         }
         "TorchBlock" => support_center(l, p.below(), Dir::Up),
+        // CropBlock: hasSufficientLight (raw brightness >= 8; sky light is 15 before a chunk's
+        // light step, so always true here) and mayPlaceOn #supports_crops.
+        "CropBlock" | "CarrotBlock" | "PotatoBlock" | "BeetrootBlock" | "TorchflowerCropBlock" => in_tag(l.get(p.below()), tag("supports_crops")),
         "SporeBlossomBlock" => support_center(l, p.above(), Dir::Down) && !l.fluid(p).is_water(),
         "HangingRootsBlock" => l.sturdy(p.above(), Dir::Down),
         "LeafLitterBlock" => l.sturdy(p.below(), Dir::Up),

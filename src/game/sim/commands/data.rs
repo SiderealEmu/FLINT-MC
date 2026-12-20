@@ -1014,6 +1014,30 @@ impl Sim {
                     *count = n.clamp(1, u16::MAX as i64) as u16;
                 }
             }
+            Body::Falling(f) => {
+                if let Some(s) = c.get("BlockState").and_then(crate::world::chunk::palette_entry) {
+                    f.state = s;
+                }
+                if let Some(t) = c.int("Time") {
+                    f.time = t as i32;
+                }
+                if let Some(d) = c.int("DropItem") {
+                    f.drop_item = d != 0;
+                }
+                if let Some(d) = c.int("CancelDrop") {
+                    f.cancel_drop = d != 0;
+                }
+                if let Some(h) = c.int("HurtEntities") {
+                    let (per, max) = f.hurt.unwrap_or((0.0, 40));
+                    f.hurt = (h != 0).then_some((per, max));
+                }
+                if let (Some(a), Some(h)) = (c.float("FallHurtAmount"), f.hurt.as_mut()) {
+                    h.0 = a as f32;
+                }
+                if let (Some(m), Some(h)) = (c.int("FallHurtMax"), f.hurt.as_mut()) {
+                    h.1 = m as i32;
+                }
+            }
         }
         let empty = matches!(&e.body, Body::Item { stack, .. } if stack.is_empty());
         let (pos, vel) = (e.pos, e.vel);

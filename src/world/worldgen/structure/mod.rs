@@ -8,6 +8,8 @@ pub mod fortress;
 pub mod igloo;
 pub mod jigsaw;
 pub mod mineshaft;
+pub mod monument;
+pub mod mansion;
 pub mod nether_fossil;
 pub mod ocean_ruin;
 pub mod piece;
@@ -592,6 +594,7 @@ impl Start {
         }
         match registry().defs[self.structure].ty.as_str() {
             "desert_pyramid" => scattered::desert_pyramid_after_place(self, w, cbb),
+            "woodland_mansion" => mansion::after_place(self, w, cbb),
             _ => {}
         }
     }
@@ -627,6 +630,8 @@ fn builder(ty: &str) -> Option<Builder> {
         "jigsaw" => jigsaw::generate,
         "stronghold" => stronghold::generate,
         "fortress" => fortress::generate,
+        "ocean_monument" => monument::generate,
+        "woodland_mansion" => mansion::generate,
         _ => return None,
     })
 }
@@ -941,7 +946,8 @@ mod tests {
     /// starts of ported structure types, against GenDump starts.
     #[test]
     fn starts_match_vanilla() {
-        let Ok(text) = std::fs::read_to_string("/tmp/gd/starts2.txt").or_else(|_| std::fs::read_to_string("/tmp/gd/starts1.txt")) else { return };
+        let file = std::env::var("FLINT_STARTS").unwrap_or("/tmp/gd/starts2.txt".into());
+        let Ok(text) = std::fs::read_to_string(file).or_else(|_| std::fs::read_to_string("/tmp/gd/starts1.txt")) else { return };
         check_starts(&overworld(12345), &text);
     }
 
@@ -971,6 +977,8 @@ mod tests {
         let sets: Vec<&str> = text.lines().filter_map(|l| l.strip_prefix("set minecraft:")).collect();
         let ours: Vec<&str> = state.possible.iter().map(|&i| reg.sets[i].id.as_str()).collect();
         assert_eq!(ours, sets);
+        // "only minecraft:x" (GENDUMP_SET): the dump covers that set alone
+        let only: Vec<&str> = text.lines().filter_map(|l| l.strip_prefix("only minecraft:")).collect();
         let mut want = std::collections::BTreeMap::new();
         let (mut x0, mut z0, mut x1, mut z1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
         for l in text.lines() {
@@ -990,6 +998,9 @@ mod tests {
                 let w = want.get(&(cx, cz)).cloned().unwrap_or_default();
                 let mut got_sets = Vec::new();
                 for &set in &state.possible {
+                    if !only.is_empty() && !only.contains(&reg.sets[set].id.as_str()) {
+                        continue;
+                    }
                     if state.is_structure_chunk(&g, set, cx, cz) {
                         got_sets.push(set);
                     }

@@ -673,7 +673,10 @@ impl Play {
         let ty = match e.kind {
             EntityKind::Item(_) => data::items::entity_type("item"),
             EntityKind::Xp(_) => data::items::entity_type("experience_orb"),
+            EntityKind::FallingBlock(_) => data::items::entity_type("falling_block"),
         };
+        // A falling block's spawn data is the block state it shows.
+        let spawn_data = if let EntityKind::FallingBlock(s) = e.kind { s as i32 } else { 0 };
         self.c.send(cb::ADD_ENTITY, |b| {
             b.var(e.id);
             b.uuid(&e.uuid);
@@ -685,12 +688,15 @@ impl Play {
             b.u8(0);
             b.u8(0);
             b.u8(0);
-            b.var(0);
+            b.var(spawn_data);
         });
         self.entity_data(e);
     }
 
     fn entity_data(&mut self, e: &EntitySnapshot) {
+        if matches!(e.kind, EntityKind::FallingBlock(_)) {
+            return;
+        }
         self.c.send(cb::SET_ENTITY_DATA, |b| {
             b.var(e.id);
             b.u8(8);
@@ -703,6 +709,7 @@ impl Play {
                     b.var(ser::INT);
                     b.var(*v as i32);
                 }
+                EntityKind::FallingBlock(_) => {}
             }
             b.u8(0xff);
         });

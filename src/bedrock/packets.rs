@@ -139,6 +139,8 @@ pub const META_FLAGS: u32 = 0;
 /// Other players' visible effects (packed ids).
 pub const META_VISIBLE_EFFECTS: u32 = 131;
 pub const META_VALUE: u32 = 15;
+/// A falling block's block (runtime id), a mob's variant.
+pub const META_VARIANT: u32 = 2;
 pub const META_T_BYTE: u32 = 0;
 pub const META_T_I16: u32 = 1;
 pub const META_T_I32: u32 = 2;

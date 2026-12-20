@@ -1,0 +1,180 @@
+//! Falling blocks on the flat test world (grass top at y = -61, so blocks land at -60).
+
+use super::environment_tests::join;
+use super::redstone_tests::sim;
+use super::update::*;
+use super::*;
+
+fn name_at(s: &Sim, p: P) -> &'static str {
+    registry().block_of(s.bs(p)).name
+}
+
+/// Game ticks as `run_tick` orders them: block ticks, then entities, then block entities.
+fn step(s: &mut Sim, n: u32) {
+    for _ in 0..n {
+        s.tick_level();
+        s.tick_entities();
+        s.tick_pistons();
+    }
+}
+
+fn falling_count(s: &Sim) -> usize {
+    s.entities.values().filter(|e| matches!(e.body, Body::Falling(_))).count()
+}
+
+fn items(s: &Sim, name: &str) -> u32 {
+    let id = crate::data::items::item_id(name).unwrap();
+    s.entities
+        .values()
+        .filter_map(|e| match &e.body {
+            Body::Item { stack, .. } if stack.id == id => Some(stack.count as u32),
+            _ => None,
+        })
+        .sum()
+}
+
+#[test]
+fn sand_falls_and_stacks() {
+    let mut s = sim("fall_stack");
+    s.command_setblock([0, -50, 0], "stone");
+    for y in -49..=-47 {
+        s.command_setblock([0, y, 0], if y == -48 { "gravel" } else { "sand" });
+    }
+    step(&mut s, 5);
+    assert_eq!(falling_count(&s), 0, "held up by the stone");
+    s.command_setblock([0, -50, 0], "air");
+    step(&mut s, 2);
+    assert_eq!(name_at(&s, [0, -49, 0]), "air", "the bottom block left its place");
+    assert!(falling_count(&s) >= 1);
+    step(&mut s, 60);
+    assert_eq!(falling_count(&s), 0, "all landed");
+    let col: Vec<_> = (-60..=-58).map(|y| name_at(&s, [0, y, 0])).collect();
+    assert_eq!(col, ["sand", "gravel", "sand"], "the column lands in the same order");
+    assert_eq!(name_at(&s, [0, -57, 0]), "air");
+}
+
+#[test]
+fn sand_breaks_on_a_torch_and_drops() {
+    let mut s = sim("fall_torch");
+    s.command_setblock([0, -60, 0], "torch");
+    s.command_setblock([0, -56, 0], "sand");
+    step(&mut s, 40);
+    assert_eq!(falling_count(&s), 0);
+    assert_eq!(name_at(&s, [0, -60, 0]), "torch", "torches are not replaced");
+    assert_eq!(items(&s, "sand"), 1, "the sand dropped as an item");
+    // A short grass plant is replaced instead.
+    s.command_setblock([3, -60, 0], "short_grass");
+    s.command_setblock([3, -56, 0], "sand");
+    step(&mut s, 40);
+    assert_eq!(name_at(&s, [3, -60, 0]), "sand");
+}
+
+#[test]
+fn concrete_powder_sets_in_water() {
+    let mut s = sim("fall_concrete");
+    for d in [NORTH, SOUTH, WEST, EAST] {
+        s.command_setblock(rel([0, -60, 0], d), "stone");
+    }
+    s.command_setblock([0, -60, 0], "water");
+    s.command_setblock([0, -54, 0], "red_concrete_powder");
+    step(&mut s, 40);
+    assert_eq!(name_at(&s, [0, -60, 0]), "red_concrete", "landed in the water and set");
+    // Placed next to water it sets at once.
+    let c = place::Ctx { x: 1, y: -61, z: 0, face: UP, cursor: [0.5; 3], yaw: 0.0, pitch: 60.0, sneaking: false };
+    let powder = registry().block("blue_concrete_powder").unwrap().default;
+    let changes = place::place(&s.world, &c, powder, crate::data::items::NONE, "blue_concrete_powder");
+    assert!(changes.is_none(), "stone is in the way at [1,-60,0]");
+    s.command_setblock([0, -59, 2], "stone");
+    s.command_setblock([0, -60, 2], "water");
+    let c = place::Ctx { x: 1, y: -61, z: 2, face: UP, cursor: [0.5; 3], yaw: 0.0, pitch: 60.0, sneaking: false };
+    let changes = place::place(&s.world, &c, powder, crate::data::items::NONE, "blue_concrete_powder").unwrap();
+    assert_eq!(registry().block_of(changes[0].3).name, "blue_concrete");
+    // Powder that gets water beside it later sets too.
+    s.command_setblock([5, -60, 0], "white_concrete_powder");
+    s.command_setblock([6, -60, 0], "water");
+    assert_eq!(name_at(&s, [5, -60, 0]), "white_concrete");
+}
+
+#[test]
+fn anvils_hurt_what_they_land_on() {
+    let mut s = sim("fall_anvil");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.players.get_mut(&id).unwrap().gamemode = 0;
+    s.command_setblock([0, -55, 0], "anvil");
+    step(&mut s, 30);
+    assert_eq!(falling_count(&s), 0);
+    assert!(name_at(&s, [0, -60, 0]).ends_with("anvil"), "landed: {}", name_at(&s, [0, -60, 0]));
+    // Five blocks: ceil(5 - 1) = 4 (or 5 with rounding) times 2 damage.
+    let h = s.players[&id].health;
+    assert!(h == 12.0 || h == 10.0, "health {h}");
+    // A helmet takes a quarter off and wears down.
+    s.command_setblock([0, -60, 0], "air");
+    let (id2, _rx2) = join(&mut s, [3.5, -60.0, 0.5]);
+    s.players.get_mut(&id2).unwrap().gamemode = 0;
+    let helmet = crate::data::items::item_id("leather_helmet").unwrap();
+    s.players.get_mut(&id2).unwrap().inv.set(inventory::HEAD, ItemStack::new(helmet, 1));
+    s.command_setblock([3, -55, 0], "anvil");
+    step(&mut s, 30);
+    let p = &s.players[&id2];
+    assert!(p.inv.slots[inventory::HEAD].damage() > 0, "the helmet wore down");
+    assert!(p.health > 12.0 && p.health < 20.0, "less damage with a helmet: {}", p.health);
+    // Creative players are not hurt.
+    let (id3, _rx3) = join(&mut s, [6.5, -60.0, 0.5]);
+    s.players.get_mut(&id3).unwrap().gamemode = 1;
+    s.command_setblock([6, -55, 0], "anvil");
+    step(&mut s, 30);
+    assert_eq!(s.players[&id3].health, 20.0);
+}
+
+#[test]
+fn anvils_chip_and_break() {
+    assert_eq!(falling::Fb::Anvil, falling::fallable(registry().block("damaged_anvil").unwrap().default).unwrap());
+    let mut s = sim("fall_chip");
+    fastrand::seed(3);
+    // A long fall chips an anvil most of the time: 0.05 + 19 * 0.05 = 100%.
+    s.command_setblock([0, -40, 0], "anvil[facing=east]");
+    step(&mut s, 60);
+    assert_eq!(name_at(&s, [0, -60, 0]), "chipped_anvil");
+    assert_eq!(s.prop([0, -60, 0], "facing"), "east", "keeps its facing");
+    s.command_setblock([2, -40, 0], "damaged_anvil");
+    step(&mut s, 60);
+    assert_eq!(name_at(&s, [2, -60, 0]), "air", "a damaged anvil breaks");
+    assert_eq!(items(&s, "damaged_anvil"), 0, "and drops nothing");
+}
+
+#[test]
+fn falling_stalactites_shatter() {
+    let mut s = sim("fall_stalactite");
+    s.command_setblock([0, -50, 0], "stone");
+    s.command_setblock([0, -51, 0], "pointed_dripstone[vertical_direction=down,thickness=frustum]");
+    s.command_setblock([0, -52, 0], "pointed_dripstone[vertical_direction=down,thickness=tip]");
+    s.command_setblock([0, -50, 0], "air");
+    step(&mut s, 4);
+    assert!(falling_count(&s) >= 1, "it falls");
+    step(&mut s, 40);
+    assert_eq!(falling_count(&s), 0);
+    assert!((-60..=-50).all(|y| name_at(&s, [0, y, 0]) == "air"), "a stalactite can't stand on the floor");
+    assert_eq!(items(&s, "pointed_dripstone"), 2, "both pieces drop");
+}
+
+#[test]
+fn suspicious_sand_crumbles() {
+    let mut s = sim("fall_sus");
+    s.command_setblock([0, -55, 0], "suspicious_sand");
+    step(&mut s, 30);
+    assert_eq!(falling_count(&s), 0);
+    assert_eq!(name_at(&s, [0, -60, 0]), "air");
+    assert_eq!(items(&s, "suspicious_sand"), 0);
+}
+
+#[test]
+fn dragon_eggs_wait_five_ticks() {
+    let mut s = sim("fall_egg");
+    s.command_setblock([0, -55, 0], "dragon_egg");
+    step(&mut s, 4);
+    assert_eq!(name_at(&s, [0, -55, 0]), "dragon_egg");
+    step(&mut s, 1);
+    assert_eq!(name_at(&s, [0, -55, 0]), "air");
+    step(&mut s, 30);
+    assert_eq!(name_at(&s, [0, -60, 0]), "dragon_egg");
+}
