@@ -79,8 +79,9 @@ pub const PLAYER_ENCHANT_OPTIONS: u32 = 146;
 pub const DEATH_INFO: u32 = 189;
 pub const ITEM_REGISTRY: u32 = 162;
 pub const REQUEST_NETWORK_SETTINGS: u32 = 193;
-pub const JIGSAW_STRUCTURE_DATA: u32 = 213;
-pub const VOXEL_SHAPES: u32 = 237;
+// Bedrock has no packet ids 200-299: the numbering jumps from 199 to 300.
+pub const JIGSAW_STRUCTURE_DATA: u32 = 313;
+pub const VOXEL_SHAPES: u32 = 337;
 
 pub const PLAY_STATUS_LOGIN_SUCCESS: i32 = 0;
 pub const PLAY_STATUS_FAILED_CLIENT: i32 = 1;
@@ -234,5 +235,26 @@ pub fn game_type(java: u8) -> i32 {
         2 => 2,
         3 => 6,
         _ => 0,
+    }
+}
+
+#[cfg(test)]
+mod id_tests {
+    /// Bedrock's packet ids skip 200-299 (gophertunnel's table restarts at `iota + 101`): an id
+    /// there is a typo the game treats as some other packet, or ignores.
+    #[test]
+    fn no_packet_id_in_the_gap() {
+        let src = include_str!("packets.rs");
+        let table = &src[..src.find("pub const PLAY_STATUS_LOGIN_SUCCESS").expect("end of the id table")];
+        let mut ids = 0;
+        for line in table.lines() {
+            let Some(rest) = line.strip_prefix("pub const ") else { continue };
+            let Some((name, value)) = rest.split_once(": u32 = ") else { continue };
+            let id: u32 = value.trim_end_matches(';').parse().expect("packet id");
+            assert!(!(200..300).contains(&id), "{name} = {id} is in Bedrock's unused id range 200-299");
+            ids += 1;
+        }
+        assert!(ids > 50, "only {ids} packet ids found");
+        assert_eq!((super::JIGSAW_STRUCTURE_DATA, super::VOXEL_SHAPES), (313, 337));
     }
 }
