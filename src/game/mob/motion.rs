@@ -10,7 +10,6 @@ use super::types_gen::attr;
 use super::view::{self, BlockView};
 use super::{Cx, DEG, Damage, FluidContact, Mob, combat, cos, sin};
 use crate::data::blocks::{flag as bflag, registry};
-use crate::data::generated as ids;
 use crate::data::items::block_extra;
 use crate::game::DamageKind;
 use crate::game::effect;

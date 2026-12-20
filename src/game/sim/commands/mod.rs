@@ -17,7 +17,6 @@ mod itemcmd;
 mod living;
 mod lootcmd;
 mod mobcmd;
-mod mobshim;
 mod packs;
 mod place;
 mod recipecmd;

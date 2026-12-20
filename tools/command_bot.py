@@ -147,6 +147,11 @@ def main():
     expect(levels and levels[-1][4] == 28, 'op is told permission level 4 (entity event 28)')
     op.pump(0.5)
 
+    # Flat worlds spawn animals naturally (as vanilla does); the mob checks count summoned ones.
+    op.run('gamerule spawn_mobs false')
+    op.run('kill @e[type=!player]')
+    op.pump(0.3)
+
     r = op.run('say hello there')
     expect('[CmdOp] hello there' in r, f'/say broadcasts ({r})')
 

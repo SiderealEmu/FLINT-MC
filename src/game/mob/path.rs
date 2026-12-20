@@ -862,7 +862,7 @@ impl<'a> Finder<'a> {
 
     fn fly_neighbors(&mut self, out: &mut Vec<u32>, cur: u32) {
         let (x, y, z) = (self.nodes[cur as usize].x, self.nodes[cur as usize].y, self.nodes[cur as usize].z);
-        let mut a = |f: &mut Self, dx: i32, dy: i32, dz: i32| f.fly_accepted(x + dx, y + dy, z + dz);
+        let a = |f: &mut Self, dx: i32, dy: i32, dz: i32| f.fly_accepted(x + dx, y + dy, z + dz);
         let open = |f: &Self, n: Option<u32>| n.is_some_and(|n| !f.nodes[n as usize].closed);
         let ok = |f: &Self, n: Option<u32>| n.is_some_and(|n| f.nodes[n as usize].cost_malus >= 0.0);
         let south = a(self, 0, 0, 1);

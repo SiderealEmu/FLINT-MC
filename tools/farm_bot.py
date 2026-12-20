@@ -71,7 +71,13 @@ def mine(ty):
 
 def spawn(egg, dx, dz):
     a.creative(36, egg, 1); a.pump(0.2)
+    before = sum(1 for e in a.events if e[0] == 'add_entity')
     a.use_on(x + dx, y - 1, z + dz, 1); a.pump(0.6)
+    # A busy machine can be slow to answer: wait up to 3 more seconds for the new mob.
+    for _ in range(15):
+        if sum(1 for e in a.events if e[0] == 'add_entity') > before:
+            break
+        a.pump(0.2)
 
 def hold(item):
     a.creative(36, item, 1); a.pump(0.3)

@@ -226,6 +226,9 @@ impl Sim {
             m.id = self.alloc_id();
         }
         m.tracker = track::Tracker::start(&m);
+        // Teams list entities by UUID (vanilla looks them up on the scoreboard), so a mob
+        // loaded from disk or from data rejoins its team.
+        m.team = self.cmd.scores.team_of(&m.uuid.to_string()).map(|t| Arc::from(t.name.as_str()));
         let id = m.id;
         self.mobs.list.insert(id, Box::new(m));
         id
