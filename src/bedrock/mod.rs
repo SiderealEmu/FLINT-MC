@@ -243,3 +243,24 @@ pub async fn listen(cfg: Arc<Config>, game: GameHandle) -> std::io::Result<Socke
     });
     Ok(addr)
 }
+
+// ---------- live updates (temporary stubs) ----------
+
+pub struct Parked;
+
+impl Parked {
+    pub fn entity_id(&self) -> i32 {
+        0
+    }
+    pub fn record(&self) -> serde_json::Value {
+        serde_json::Value::Null
+    }
+    pub fn pump(self, _mux: Arc<crate::upgrade::relay::Mux>, _sid: u32, _rx: mpsc::UnboundedReceiver<Vec<u8>>, _udp: Option<Arc<std::net::UdpSocket>>) {}
+    pub fn resume_here(self, _resume: crate::game::Resume, _game: GameHandle) {}
+}
+
+pub fn resume_relayed(_mux: Arc<crate::upgrade::relay::Mux>, _sid: u32, _rx: mpsc::UnboundedReceiver<Vec<u8>>, _record: serde_json::Value, _resume: crate::game::Resume, _game: GameHandle) {}
+
+pub fn route_addrs() -> Vec<SocketAddr> {
+    Vec::new()
+}

@@ -1,0 +1,862 @@
+//! Live updates: a new Flint binary takes over a running server and nobody is disconnected.
+//!
+//! The running ("old") process saves the world, takes every player out of its game without
+//! a word to their clients, and starts the new binary as a child. The child inherits the
+//! listening sockets, loads the world, and gets every connection back as a *session*: the
+//! old process keeps the socket (or the RakNet / NetherNet transport, whose state cannot
+//! move between processes) and relays what the client and the new game say to each other
+//! over one loopback connection (`relay`). The new process resyncs each client in place:
+//! no login, no loading screen, the same entity id.
+//!
+//! The old process stays only as long as it relays someone (or, without a service manager
+//! that can be told about the new main process, as a parent waiting for the child). If the
+//! new binary fails before it commits, the old game thaws and carries on.
+
+pub mod relay;
+mod sockets;
+
+use crate::config::Config;
+use crate::game::{Edition, GameHandle, Resume};
+use parking_lot::Mutex;
+use relay::Mux;
+use std::collections::{HashMap, HashSet};
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
+use tokio::net::{TcpListener, TcpStream, UdpSocket};
+use tokio::sync::{mpsc, oneshot, watch};
+
+/// Version of the handoff (the environment, the relay frames, the session records' frame).
+/// Records themselves are tolerant JSON: unknown fields are ignored, missing ones default.
+pub const HANDOFF: u32 = 1;
+/// The oldest handoff version this binary can take over from.
+pub const HANDOFF_MIN: u32 = 1;
+pub const ENV: &str = "FLINT_UPGRADE";
+pub const CHECK_ARG: &str = "--upgrade-check";
+
+/// A play connection taken out of its task: the network end and what the client knows.
+pub enum Parked {
+    Java(Box<crate::java::Parked>),
+    Bedrock(Box<crate::bedrock::Parked>),
+}
+
+/// What a live update asks of a connection in play.
+pub enum ParkReq {
+    /// Stop, and hand the connection over.
+    Park(oneshot::Sender<Parked>),
+    /// The next version does not speak this client's protocol: say why and close.
+    Kick(Arc<str>),
+}
+
+/// Whether listeners take new connections.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Gate {
+    Open,
+    /// An update is being prepared: connections wait in the backlog; UDP is still read for
+    /// the sessions that exist.
+    Paused,
+    /// The listeners belong to the next process.
+    Closed,
+    /// This process has not taken over yet: nothing may be read from the shared sockets.
+    Waiting,
+}
+
+/// What the update needs from the running server.
+#[derive(Clone)]
+pub struct Ctx {
+    pub game: GameHandle,
+    pub cfg: Arc<Config>,
+    /// Held by the background saver while it writes; an update holds it for good.
+    pub io: Arc<tokio::sync::Mutex<()>>,
+    /// The arguments this process was started with (the next one gets the same).
+    pub args: Vec<std::ffi::OsString>,
+    /// The path this process was started from: the default place to find the new binary.
+    pub exe: PathBuf,
+}
+
+type UdpFeed = Arc<dyn Fn(SocketAddr, &[u8]) + Send + Sync>;
+
+struct Global {
+    conns: Mutex<HashMap<u64, (Edition, mpsc::UnboundedSender<ParkReq>)>>,
+    next_conn: AtomicU64,
+    logins: AtomicUsize,
+    gate: watch::Sender<Gate>,
+    /// Duplicates of the listening sockets, kept to hand to the next process.
+    kept: Mutex<Vec<(String, socket2::Socket)>>,
+    /// Sockets inherited from the previous process, until a listener claims them.
+    inherited: Mutex<HashMap<String, sockets::Raw>>,
+    busy: AtomicBool,
+    ctx: Mutex<Option<Ctx>>,
+    /// The older process this one took over from: it relays the sessions it still holds.
+    upstream: Mutex<Option<Arc<Mux>>>,
+    /// UDP addresses whose datagrams belong to an older process's sessions.
+    legacy: Mutex<HashSet<SocketAddr>>,
+    /// The newer process that took over from this one.
+    downstream: Mutex<Option<Arc<Mux>>>,
+    /// Takes datagrams the newer process forwards for this one's Bedrock sessions.
+    udp_feed: Mutex<Option<UdpFeed>>,
+    handed: watch::Sender<bool>,
+    child: Mutex<Option<std::process::Child>>,
+    /// systemd knows the child as the main process: this one may exit once it relays nobody.
+    may_leave: AtomicBool,
+}
+
+fn g() -> &'static Global {
+    static G: OnceLock<Global> = OnceLock::new();
+    G.get_or_init(|| Global {
+        conns: Default::default(),
+        next_conn: AtomicU64::new(1),
+        logins: AtomicUsize::new(0),
+        gate: watch::channel(Gate::Open).0,
+        kept: Default::default(),
+        inherited: Default::default(),
+        busy: AtomicBool::new(false),
+        ctx: Default::default(),
+        upstream: Default::default(),
+        legacy: Default::default(),
+        downstream: Default::default(),
+        udp_feed: Default::default(),
+        handed: watch::channel(false).0,
+        child: Default::default(),
+        may_leave: AtomicBool::new(false),
+    })
+}
+
+pub fn init(ctx: Ctx) {
+    *g().ctx.lock() = Some(ctx);
+}
+
+/// `flint --upgrade-check`: a running server asks the binary it is about to hand over to
+/// what it is. Prints one line of JSON.
+pub fn check_reply() -> String {
+    serde_json::json!({
+        "flint_upgrade": true,
+        "version": env!("CARGO_PKG_VERSION"),
+        "handoff_min": HANDOFF_MIN,
+        "handoff_max": HANDOFF,
+        "java": crate::java::PROTOCOL,
+        "bedrock": crate::bedrock::PROTOCOL,
+    })
+    .to_string()
+}
+
+// ---------- connections ----------
+
+/// A play connection's registration: park requests arrive on `rx`.
+pub struct Registration {
+    id: u64,
+    pub rx: mpsc::UnboundedReceiver<ParkReq>,
+}
+
+impl Drop for Registration {
+    fn drop(&mut self) {
+        g().conns.lock().remove(&self.id);
+    }
+}
+
+/// Register a connection that reached play (and can be handed over from now on).
+pub fn register(edition: Edition) -> Registration {
+    let (tx, rx) = mpsc::unbounded_channel();
+    let id = g().next_conn.fetch_add(1, Ordering::Relaxed);
+    g().conns.lock().insert(id, (edition, tx));
+    Registration { id, rx }
+}
+
+/// Held by a connection while it logs in: an update waits for these to reach play.
+pub struct LoginGuard(());
+
+impl Drop for LoginGuard {
+    fn drop(&mut self) {
+        g().logins.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+pub fn login() -> LoginGuard {
+    g().logins.fetch_add(1, Ordering::AcqRel);
+    LoginGuard(())
+}
+
+// ---------- listeners ----------
+
+pub fn gate() -> watch::Receiver<Gate> {
+    g().gate.subscribe()
+}
+
+fn set_gate(v: Gate) {
+    g().gate.send_replace(v);
+}
+
+/// Wait until new connections may be taken; false once the listeners belong to the next
+/// process (the accept loop ends).
+pub async fn accepting(rx: &mut watch::Receiver<Gate>) -> bool {
+    loop {
+        match *rx.borrow_and_update() {
+            Gate::Open => return true,
+            Gate::Closed => return false,
+            Gate::Paused | Gate::Waiting => {}
+        }
+        if rx.changed().await.is_err() {
+            return false;
+        }
+    }
+}
+
+/// Wait until the shared UDP socket may be read (`Some(new sessions allowed)`), or `None`
+/// once it belongs to the next process.
+pub async fn reading(rx: &mut watch::Receiver<Gate>) -> Option<bool> {
+    loop {
+        match *rx.borrow_and_update() {
+            Gate::Open => return Some(true),
+            Gate::Paused => return Some(false),
+            Gate::Closed => return None,
+            Gate::Waiting => {}
+        }
+        if rx.changed().await.is_err() {
+            return None;
+        }
+    }
+}
+
+fn keep(name: &str, sock: socket2::SockRef<'_>) {
+    match sock.try_clone() {
+        Ok(dup) => {
+            let mut kept = g().kept.lock();
+            kept.retain(|(n, _)| n != name);
+            kept.push((name.to_string(), dup));
+        }
+        Err(e) => log::warn!("{name} listener cannot be handed to a later update: {e}"),
+    }
+}
+
+fn claim(name: &str, want: &SocketAddr) -> Option<socket2::Socket> {
+    let raw = g().inherited.lock().remove(name)?;
+    // SAFETY: the previous process left this socket open for us; the name was claimed once.
+    let sock = unsafe { sockets::from_raw(raw) };
+    let _ = sockets::set_inherit(&sock, false);
+    match sock.local_addr().ok().and_then(|a| a.as_socket()) {
+        Some(a) if a == *want => Some(sock),
+        other => {
+            log::info!("{name} listener moved from {other:?} to {want}: binding anew");
+            None
+        }
+    }
+}
+
+async fn resolve(bind: &str) -> std::io::Result<SocketAddr> {
+    tokio::net::lookup_host(bind).await?.next().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "no address"))
+}
+
+/// A listening TCP socket on `bind`: the previous process's (after a live update) or a new
+/// one. It is remembered under `name` for the next update.
+pub async fn tcp_listener(name: &str, bind: &str) -> std::io::Result<TcpListener> {
+    let addr = resolve(bind).await?;
+    let listener = match claim(name, &addr) {
+        Some(sock) => {
+            let std: std::net::TcpListener = sock.into();
+            std.set_nonblocking(true)?;
+            TcpListener::from_std(std)?
+        }
+        None => TcpListener::bind(addr).await?,
+    };
+    keep(name, socket2::SockRef::from(&listener));
+    Ok(listener)
+}
+
+pub async fn udp_socket(name: &str, bind: &str) -> std::io::Result<UdpSocket> {
+    let addr = resolve(bind).await?;
+    let sock = match claim(name, &addr) {
+        Some(sock) => {
+            let std: std::net::UdpSocket = sock.into();
+            std.set_nonblocking(true)?;
+            UdpSocket::from_std(std)?
+        }
+        None => UdpSocket::bind(addr).await?,
+    };
+    keep(name, socket2::SockRef::from(&sock));
+    Ok(sock)
+}
+
+/// A send-only duplicate of a kept UDP socket, for the sessions an old process relays (it
+/// is not polled, so traffic for the new process does not wake this one).
+pub fn udp_sender(name: &str) -> Option<std::net::UdpSocket> {
+    let kept = g().kept.lock();
+    let (_, s) = kept.iter().find(|(n, _)| n == name)?;
+    let dup: std::net::UdpSocket = s.try_clone().ok()?.into();
+    dup.set_nonblocking(true).ok()?;
+    Some(dup)
+}
+
+/// Close inherited sockets no listener claimed (a listener was switched off).
+pub fn close_unclaimed() {
+    for (name, raw) in g().inherited.lock().drain() {
+        log::info!("Closing the previous process's {name} listener (not used any more)");
+        // SAFETY: inherited and never claimed.
+        drop(unsafe { sockets::from_raw(raw) });
+    }
+}
+
+// ---------- UDP shared between processes ----------
+
+/// Whether datagrams from `addr` belong to an older process's session.
+pub fn is_legacy(addr: &SocketAddr) -> bool {
+    let g = g();
+    !g.legacy.lock().is_empty() && g.legacy.lock().contains(addr)
+}
+
+/// Pass a datagram to the older process (false: there is none).
+pub fn to_upstream(addr: &SocketAddr, data: &[u8]) -> bool {
+    let Some(up) = g().upstream.lock().clone() else { return false };
+    if up.is_down() {
+        return false;
+    }
+    let mut b = Vec::with_capacity(data.len() + 48);
+    relay::put_addr(&mut b, addr);
+    b.extend_from_slice(data);
+    up.send(relay::UDP, 0, &b);
+    true
+}
+
+/// The Bedrock listener's way in for datagrams a newer process forwards.
+pub fn set_udp_feed(f: impl Fn(SocketAddr, &[u8]) + Send + Sync + 'static) {
+    *g().udp_feed.lock() = Some(Arc::new(f));
+}
+
+/// A session of this process started or stopped using `addr`: the newer process (if any)
+/// forwards or stops forwarding its datagrams.
+pub fn route(addr: &SocketAddr, add: bool) {
+    if let Some(down) = g().downstream.lock().clone() {
+        let mut b = Vec::new();
+        relay::put_addr(&mut b, addr);
+        down.send(if add { relay::ROUTE_ADD } else { relay::ROUTE_DEL }, 0, &b);
+    }
+}
+
+// ---------- the new process ----------
+
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+#[serde(default)]
+struct Env {
+    handoff: u32,
+    relay: String,
+    token: String,
+    sockets: HashMap<String, sockets::Raw>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+#[serde(default)]
+struct Handoff {
+    handoff: u32,
+    next_entity_id: i32,
+    /// UDP addresses of Bedrock sessions the old process (or one before it) holds.
+    routes: Vec<String>,
+    sessions: Vec<Session>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+#[serde(default)]
+struct Session {
+    sid: u32,
+    /// "java" or "bedrock".
+    edition: String,
+    sprinting: bool,
+    sneaking: bool,
+    /// The edition's own record (see `java::Record`, `bedrock::Record`).
+    record: serde_json::Value,
+}
+
+/// A server being taken over: connected to the old process, not yet committed.
+pub struct Takeover {
+    stream: TcpStream,
+    handoff: Handoff,
+}
+
+/// If this process was started by a running server to replace it, connect to that server
+/// and learn what is being handed over. Listeners wait until `commit`.
+pub async fn takeover() -> Option<Result<Takeover, String>> {
+    let env = std::env::var(ENV).ok()?;
+    Some(takeover_from(&env).await)
+}
+
+async fn takeover_from(env: &str) -> Result<Takeover, String> {
+    let env: Env = serde_json::from_str(env).map_err(|e| format!("bad {ENV}: {e}"))?;
+    if !(HANDOFF_MIN..=HANDOFF).contains(&env.handoff) {
+        return Err(format!("the running server hands over in format {}, this binary understands {HANDOFF_MIN} to {HANDOFF}", env.handoff));
+    }
+    set_gate(Gate::Waiting);
+    *g().inherited.lock() = env.sockets;
+    let mut stream = TcpStream::connect(&env.relay).await.map_err(|e| format!("cannot reach the running server at {}: {e}", env.relay))?;
+    let _ = stream.set_nodelay(true);
+    let hello = serde_json::json!({ "token": env.token, "version": env!("CARGO_PKG_VERSION"), "pid": std::process::id() }).to_string();
+    relay::write_frame(&mut stream, relay::HELLO, 0, hello.as_bytes()).await.map_err(|e| e.to_string())?;
+    let (ty, _, payload) = tokio::time::timeout(Duration::from_secs(30), relay::read_frame(&mut stream)).await.map_err(|_| "the running server did not answer".to_string())?.map_err(|e| e.to_string())?;
+    if ty != relay::SESSIONS {
+        return Err("unexpected answer from the running server".into());
+    }
+    let handoff: Handoff = serde_json::from_slice(&payload).map_err(|e| format!("bad session list: {e}"))?;
+    log::info!("Taking over from the running server: {} player(s) stay connected", handoff.sessions.len());
+    Ok(Takeover { stream, handoff })
+}
+
+impl Takeover {
+    /// Entity ids start here, above everything the old process handed out.
+    pub fn first_entity_id(&self) -> i32 {
+        self.handoff.next_entity_id.max(1)
+    }
+
+    /// The world is loaded and the game runs: take the server. From here the old process
+    /// only relays. Then every session carries on in this process's game.
+    pub async fn commit(self, cfg: Arc<Config>, game: GameHandle) -> Result<(), String> {
+        let Takeover { mut stream, handoff } = self;
+        let mux = Mux::new();
+        // Every session's receiving end exists before any of its data can arrive.
+        enum Carry {
+            Java(relay::Stream),
+            Bedrock(mpsc::UnboundedReceiver<Vec<u8>>),
+        }
+        let mut carried = Vec::new();
+        for s in handoff.sessions {
+            let link = match s.edition.as_str() {
+                "java" => Carry::Java(relay::Stream::new(mux.clone(), s.sid)),
+                _ => Carry::Bedrock(mux.open(s.sid)),
+            };
+            carried.push((s, link));
+        }
+        relay::write_frame(&mut stream, relay::COMMIT, 0, &[]).await.map_err(|e| e.to_string())?;
+        let (ty, ..) = tokio::time::timeout(Duration::from_secs(30), relay::read_frame(&mut stream)).await.map_err(|_| "the running server did not confirm".to_string())?.map_err(|e| format!("the running server went back to running by itself ({e})"))?;
+        if ty != relay::COMMIT_OK {
+            return Err("the running server did not confirm".into());
+        }
+        let (ctl_tx, mut ctl) = mpsc::unbounded_channel();
+        mux.start(stream, ctl_tx);
+        let g = g();
+        *g.legacy.lock() = handoff.routes.iter().filter_map(|a| a.parse().ok()).collect();
+        *g.upstream.lock() = Some(mux.clone());
+        // What the old process still tells us: routes, console lines it read, a stop signal.
+        let control_game = game.clone();
+        tokio::spawn(async move {
+            while let Some(c) = ctl.recv().await {
+                match c.ty {
+                    relay::ROUTE_ADD | relay::ROUTE_DEL => {
+                        if let Some((addr, _)) = relay::take_addr(&c.payload) {
+                            if c.ty == relay::ROUTE_ADD {
+                                g.legacy.lock().insert(addr);
+                            } else {
+                                g.legacy.lock().remove(&addr);
+                            }
+                            // A process that took over from this one forwards by the same list.
+                            route(&addr, c.ty == relay::ROUTE_ADD);
+                        }
+                    }
+                    relay::CONSOLE => {
+                        let line = String::from_utf8_lossy(&c.payload).into_owned();
+                        if !console_line(&line) {
+                            let game = control_game.clone();
+                            tokio::spawn(async move {
+                                for out in run_console(&game, line).await {
+                                    log::info!("{out}");
+                                }
+                            });
+                        }
+                    }
+                    relay::SHUTDOWN => control_game.control.stop.notify_one(),
+                    _ => {}
+                }
+            }
+        });
+        let up = mux.clone();
+        tokio::spawn(async move {
+            up.wait_down().await;
+            let g = self::g();
+            g.legacy.lock().clear();
+            *g.upstream.lock() = None;
+            log::info!("The previous server process is gone");
+        });
+        set_gate(Gate::Open);
+        for (s, link) in carried {
+            let resume = Resume { id: 0, sprinting: s.sprinting, sneaking: s.sneaking };
+            match link {
+                Carry::Java(stream) => crate::java::resume_relayed(stream, s.record, resume, cfg.clone(), game.clone()),
+                Carry::Bedrock(rx) => crate::bedrock::resume_relayed(mux.clone(), s.sid, rx, s.record, resume, game.clone()),
+            }
+        }
+        Ok(())
+    }
+}
+
+// ---------- the old process ----------
+
+/// A console or RCON line: `upgrade` (optionally with the new binary's path) is Flint's own.
+pub fn is_command(line: &str) -> Option<Option<PathBuf>> {
+    let line = line.trim().trim_start_matches('/');
+    let mut words = line.splitn(2, char::is_whitespace);
+    if !matches!(words.next(), Some("upgrade")) {
+        return None;
+    }
+    Some(words.next().map(str::trim).filter(|s| !s.is_empty()).map(PathBuf::from))
+}
+
+/// Run a console line: Flint's own `upgrade`, or a game command.
+pub async fn run_console(game: &GameHandle, line: String) -> Vec<String> {
+    match is_command(&line) {
+        Some(exe) => match run(exe).await {
+            Ok(msg) => vec![msg],
+            Err(e) => vec![format!("Update failed, still running the old version: {e}")],
+        },
+        None => game.server_command(line, false).await,
+    }
+}
+
+/// Hand the server to a new binary (`exe`, or the path this process was started from).
+pub async fn run(exe: Option<PathBuf>) -> Result<String, String> {
+    let g = g();
+    let ctx = g.ctx.lock().clone().ok_or("the server is still starting")?;
+    if *g.handed.borrow() {
+        return Err("this process already handed the server over".into());
+    }
+    if g.busy.swap(true, Ordering::AcqRel) {
+        return Err("an update is already running".into());
+    }
+    let r = run_inner(&ctx, exe.unwrap_or_else(|| ctx.exe.clone())).await;
+    g.busy.store(false, Ordering::Release);
+    if let Err(e) = &r {
+        log::error!("Update failed, still running the old version: {e}");
+    }
+    r
+}
+
+struct Check {
+    version: String,
+    java: bool,
+    bedrock: bool,
+}
+
+/// Ask the new binary what it is, before anything changes.
+async fn preflight(exe: &std::path::Path) -> Result<Check, String> {
+    if !exe.is_file() {
+        return Err(format!("{} is not a file", exe.display()));
+    }
+    let path = exe.to_path_buf();
+    let out = tokio::time::timeout(Duration::from_secs(20), tokio::task::spawn_blocking(move || std::process::Command::new(&path).arg(CHECK_ARG).stdin(std::process::Stdio::null()).output()))
+        .await
+        .map_err(|_| format!("{} did not answer {CHECK_ARG}", exe.display()))?
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("cannot run {}: {e}", exe.display()))?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let v: serde_json::Value = text.lines().rev().find_map(|l| serde_json::from_str(l.trim()).ok()).unwrap_or_default();
+    if v["flint_upgrade"] != true {
+        return Err(format!("{} cannot take over a running server (it is older than live updates, or not Flint); restart the server to switch to it", exe.display()));
+    }
+    let (min, max) = (v["handoff_min"].as_u64().unwrap_or(0) as u32, v["handoff_max"].as_u64().unwrap_or(0) as u32);
+    if !(min..=max).contains(&HANDOFF) {
+        return Err(format!("{} takes over from handoff formats {min} to {max}, this server hands over in format {HANDOFF}; restart the server to switch to it", exe.display()));
+    }
+    Ok(Check { version: v["version"].as_str().unwrap_or("?").to_string(), java: v["java"] == crate::java::PROTOCOL, bedrock: v["bedrock"] == crate::bedrock::PROTOCOL })
+}
+
+async fn run_inner(ctx: &Ctx, exe: PathBuf) -> Result<String, String> {
+    let g = g();
+    let started = Instant::now();
+    let check = preflight(&exe).await?;
+    log::info!("Updating to {} (version {}) without disconnecting anyone", exe.display(), check.version);
+
+    // No new connections from here (they wait in the backlog); the ones logging in get to finish.
+    set_gate(Gate::Paused);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while g.logins.load(Ordering::Acquire) > 0 && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let paused = Instant::now();
+
+    // Every connection in play stops where it is and gives up its network end.
+    let conns: Vec<(Edition, mpsc::UnboundedSender<ParkReq>)> = g.conns.lock().values().cloned().collect();
+    let mut waiting = Vec::new();
+    for (edition, tx) in conns {
+        let speaks = match edition {
+            Edition::Java => check.java,
+            Edition::Bedrock => check.bedrock,
+        };
+        if speaks {
+            let (reply, rx) = oneshot::channel();
+            if tx.send(ParkReq::Park(reply)).is_ok() {
+                waiting.push(rx);
+            }
+        } else {
+            let _ = tx.send(ParkReq::Kick("The server was updated to a newer Minecraft version. Update your game, then join again.".into()));
+        }
+    }
+    let mut parked = Vec::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    for rx in waiting {
+        if let Ok(Ok(p)) = tokio::time::timeout_at(deadline, rx).await {
+            parked.push(p);
+        }
+    }
+
+    // The game saves everything and stands still; the background saver is locked out.
+    let Some(frozen) = ctx.game.freeze().await else {
+        set_gate(Gate::Open);
+        return Err("the game is shutting down".into());
+    };
+    let io = ctx.io.clone().lock_owned().await;
+    let open = ctx.game.worlds.open();
+    let saved = tokio::task::spawn_blocking(move || open.iter().map(|w| w.save_all()).sum::<usize>()).await.unwrap_or(0);
+    log::info!("Saved {saved} chunk(s) for the update");
+    // The child opens the world next: it needs the session lock.
+    ctx.game.world.set_session_lock(false);
+
+    let transient: HashMap<i32, (bool, bool)> = frozen.players.iter().map(|&(id, sprint, sneak)| (id, (sprint, sneak))).collect();
+    let mut sessions = Vec::new();
+    for (sid, p) in parked.iter().enumerate() {
+        let (edition, id, record) = match p {
+            Parked::Java(p) => ("java", p.entity_id(), p.record()),
+            Parked::Bedrock(p) => ("bedrock", p.entity_id(), p.record()),
+        };
+        let (sprinting, sneaking) = transient.get(&id).copied().unwrap_or_default();
+        sessions.push(Session { sid: sid as u32, edition: edition.into(), sprinting, sneaking, record });
+    }
+    let mut routes: Vec<String> = crate::bedrock::route_addrs().iter().map(|a| a.to_string()).collect();
+    routes.extend(g.legacy.lock().iter().map(|a| a.to_string()));
+    let handoff = Handoff { handoff: HANDOFF, next_entity_id: frozen.next_entity_id, routes, sessions };
+
+    let taken = match start_child(ctx, &exe, &handoff).await {
+        Ok(v) => v,
+        Err((e, child)) => {
+            // Called off: this process carries on as if nothing happened.
+            if let Some(mut child) = child {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            if !ctx.game.world.set_session_lock(true) {
+                log::warn!("could not take the world's session lock back");
+            }
+            ctx.game.thaw();
+            drop(io);
+            for (p, s) in parked.into_iter().zip(handoff.sessions) {
+                let resume = Resume { id: 0, sprinting: s.sprinting, sneaking: s.sneaking };
+                match p {
+                    Parked::Java(p) => p.resume_here(resume, ctx.cfg.clone(), ctx.game.clone()),
+                    Parked::Bedrock(p) => p.resume_here(resume, ctx.game.clone()),
+                }
+            }
+            set_gate(Gate::Open);
+            return Err(e);
+        }
+    };
+    let (mut stream, child) = taken;
+
+    // Committed: the world and the listeners are the child's. This process relays.
+    g.handed.send_replace(true);
+    set_gate(Gate::Closed);
+    let udp = udp_sender("bedrock").map(Arc::new);
+    g.kept.lock().clear();
+    // The saver never runs again here.
+    std::mem::forget(io);
+    let mux = Mux::new();
+    let n = parked.len();
+    for (sid, p) in parked.into_iter().enumerate() {
+        let rx = mux.open(sid as u32);
+        match p {
+            Parked::Java(p) => p.pump(mux.clone(), sid as u32, rx),
+            Parked::Bedrock(p) => p.pump(mux.clone(), sid as u32, rx, udp.clone()),
+        }
+    }
+    let _ = relay::write_frame(&mut stream, relay::COMMIT_OK, 0, &[]).await;
+    let (ctl_tx, mut ctl) = mpsc::unbounded_channel();
+    mux.start(stream, ctl_tx);
+    *g.downstream.lock() = Some(mux.clone());
+    tokio::spawn(async move {
+        while let Some(c) = ctl.recv().await {
+            if c.ty == relay::UDP {
+                if let Some((addr, data)) = relay::take_addr(&c.payload) {
+                    let feed = self::g().udp_feed.lock().clone();
+                    if let Some(feed) = feed {
+                        feed(addr, data);
+                    }
+                }
+            }
+        }
+    });
+    let pid = child.id();
+    *g.child.lock() = Some(child);
+    if sockets::notify_main_pid(pid) {
+        g.may_leave.store(true, Ordering::Release);
+    }
+    ctx.game.discard().await;
+    let msg = format!("Updated to version {} (process {pid}); {n} player(s) stayed connected, paused {:.0} ms", check.version, paused.elapsed().as_secs_f64() * 1000.0);
+    log::info!("{msg} ({:.0} ms in all). This process now only relays their connections.", started.elapsed().as_secs_f64() * 1000.0);
+    Ok(msg)
+}
+
+type Failed = (String, Option<std::process::Child>);
+
+/// Start the new binary and wait until it commits to taking over.
+async fn start_child(ctx: &Ctx, exe: &std::path::Path, handoff: &Handoff) -> Result<(TcpStream, std::process::Child), Failed> {
+    let g = g();
+    let listener = TcpListener::bind("127.0.0.1:0").await.map_err(|e| (format!("cannot open the handoff socket: {e}"), None))?;
+    let addr = listener.local_addr().map_err(|e| (e.to_string(), None))?;
+    let mut token = [0u8; 32];
+    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut token).map_err(|_| ("no random numbers".to_string(), None))?;
+    let token: String = token.iter().map(|b| format!("{b:02x}")).collect();
+
+    // The child inherits the listening sockets (only for the moment it is started).
+    let mut env = Env { handoff: HANDOFF, relay: addr.to_string(), token: token.clone(), sockets: HashMap::new() };
+    let child = {
+        let kept = g.kept.lock();
+        for (name, sock) in kept.iter() {
+            if sockets::set_inherit(sock, true).is_ok() {
+                env.sockets.insert(name.clone(), sockets::raw(sock));
+            }
+        }
+        let child = sockets::spawn(exe, &ctx.args, &serde_json::to_string(&env).unwrap_or_default());
+        for (_, sock) in kept.iter() {
+            let _ = sockets::set_inherit(sock, false);
+        }
+        child
+    };
+    let mut child = child.map_err(|e| (format!("cannot start {}: {e}", exe.display()), None))?;
+
+    // Whatever the child is slow at, the players are waiting: give up after a minute.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    let mut poll = tokio::time::interval(Duration::from_millis(25));
+    let mut stream = loop {
+        tokio::select! {
+            r = listener.accept() => {
+                let Ok((mut s, _)) = r else { continue };
+                match tokio::time::timeout(Duration::from_secs(5), relay::read_frame(&mut s)).await {
+                    Ok(Ok((relay::HELLO, _, payload))) => {
+                        let v: serde_json::Value = serde_json::from_slice(&payload).unwrap_or_default();
+                        if v["token"].as_str() == Some(token.as_str()) {
+                            break s;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            _ = poll.tick() => {
+                if let Ok(Some(status)) = child.try_wait() {
+                    return Err((format!("the new version stopped while starting ({status})"), None));
+                }
+            }
+            _ = tokio::time::sleep_until(deadline) => return Err(("the new version did not start in time".into(), Some(child))),
+        }
+    };
+    let _ = stream.set_nodelay(true);
+    let list = serde_json::to_vec(handoff).unwrap_or_default();
+    if let Err(e) = relay::write_frame(&mut stream, relay::SESSIONS, 0, &list).await {
+        return Err((format!("the new version hung up: {e}"), Some(child)));
+    }
+    loop {
+        tokio::select! {
+            r = relay::read_frame(&mut stream) => {
+                return match r {
+                    Ok((relay::COMMIT, ..)) => Ok((stream, child)),
+                    Ok(_) => Err(("the new version answered out of turn".into(), Some(child))),
+                    Err(_) => {
+                        let status = tokio::time::timeout(Duration::from_secs(2), async {
+                            loop {
+                                if let Ok(Some(s)) = child.try_wait() { break s.to_string(); }
+                                tokio::time::sleep(Duration::from_millis(25)).await;
+                            }
+                        }).await.unwrap_or_else(|_| "still running".into());
+                        Err((format!("the new version gave up while starting ({status})"), Some(child)))
+                    }
+                };
+            }
+            _ = tokio::time::sleep_until(deadline) => return Err(("the new version did not get ready in time".into(), Some(child))),
+        }
+    }
+}
+
+/// `[upgrade] watch`: update by itself when the binary on disk changes.
+pub async fn watch_binary() {
+    let Some(exe) = g().ctx.lock().as_ref().map(|c| c.exe.clone()) else { return };
+    let look = |p: &std::path::Path| std::fs::metadata(p).ok().filter(|m| m.is_file()).map(|m| (m.len(), m.modified().ok()));
+    // What this process runs (or last tried), and what the file looked like a moment ago.
+    let mut current = look(&exe);
+    let mut seen = current;
+    loop {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        if is_handed_over() {
+            return;
+        }
+        let now = look(&exe);
+        if now.is_none() || now == current {
+            seen = now;
+            continue;
+        }
+        // Still being written? Wait until two looks agree.
+        if now != seen {
+            seen = now;
+            continue;
+        }
+        log::info!("{} changed on disk: updating", exe.display());
+        match run(None).await {
+            Ok(_) => return,
+            // Not again until the file changes once more.
+            Err(_) => current = now,
+        }
+    }
+}
+
+/// Resolves once this process handed the server over (it only relays from then on).
+pub async fn handed_over() {
+    let mut rx = g().handed.subscribe();
+    while !*rx.borrow_and_update() {
+        if rx.changed().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
+pub fn is_handed_over() -> bool {
+    *g().handed.borrow()
+}
+
+/// After a handoff the terminal is shared with the new process: a line this one read goes
+/// there. False: not handed over, the line is this process's own.
+pub fn console_line(line: &str) -> bool {
+    if !is_handed_over() {
+        return false;
+    }
+    if let Some(down) = g().downstream.lock().clone() {
+        down.send(relay::CONSOLE, 0, line.as_bytes());
+    }
+    true
+}
+
+/// Life after the handoff: relay until nobody is left, pass stop signals on, and leave when
+/// the new process does (or earlier, when systemd follows the new process and this one has
+/// nobody left to relay). Returns the exit code.
+pub async fn relay_until_done(mut stop: mpsc::UnboundedReceiver<()>) -> i32 {
+    let g = g();
+    let Some(down) = g.downstream.lock().clone() else { return 0 };
+    let mut check = tokio::time::interval(Duration::from_secs(2));
+    loop {
+        tokio::select! {
+            _ = down.wait_down() => break,
+            Some(()) = stop.recv() => down.send(relay::SHUTDOWN, 0, &[]),
+            _ = check.tick() => {
+                if down.sessions() == 0 && g.may_leave.load(Ordering::Acquire) {
+                    log::info!("Nobody is left on the old process's connections: it exits");
+                    return 0;
+                }
+            }
+        }
+    }
+    // The new process ended (or broke): this one follows with its exit code.
+    let child = g.child.lock().take();
+    let Some(mut child) = child else { return 0 };
+    let waited = tokio::task::spawn_blocking(move || {
+        let end = Instant::now() + Duration::from_secs(30);
+        loop {
+            match child.try_wait() {
+                Ok(Some(s)) => return s.code().unwrap_or(1),
+                Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(50)),
+                _ => return 0,
+            }
+        }
+    });
+    waited.await.unwrap_or(0)
+}
