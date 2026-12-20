@@ -1046,3 +1046,30 @@ fn bubble_columns_follow_the_block_below() {
     s.run(10);
     assert_eq!(s.bs([0, -59, 0]), crate::data::generated::WATER);
 }
+
+#[test]
+fn dispensers_fill_and_empty_buckets() {
+    let mut s = sim("dispbucket");
+    // A water bucket pours a source; an empty bucket takes it back.
+    s.put_container([0, -60, 0], st("dispenser", &[("facing", "east")]), "dispenser", 9, &[stack("water_bucket", 1)]);
+    s.pulse([0, -60, 1]);
+    assert_eq!(s.bs([1, -60, 0]), crate::data::generated::WATER);
+    assert_eq!(s.count_of([0, -60, 0], "bucket"), 1);
+    s.pulse([0, -60, 1]);
+    assert_eq!(s.bs([1, -60, 0]), crate::data::generated::AIR);
+    assert_eq!(s.count_of([0, -60, 0], "water_bucket"), 1);
+    // Waterlogging: a water bucket into a slab, then back out.
+    s.command_setblock([6, -60, 0], "oak_slab[type=bottom]");
+    s.put_container([5, -60, 0], st("dispenser", &[("facing", "east")]), "dispenser", 9, &[stack("water_bucket", 1)]);
+    s.pulse([5, -60, 1]);
+    assert_eq!(s.prop([6, -60, 0], "waterlogged"), "true");
+    s.pulse([5, -60, 1]);
+    assert_eq!(s.prop([6, -60, 0], "waterlogged"), "false");
+    // Several empty buckets: the filled one goes into a free slot.
+    s.command_setblock([11, -60, 0], "lava");
+    s.put_container([10, -60, 0], st("dispenser", &[("facing", "east")]), "dispenser", 9, &[stack("bucket", 3)]);
+    s.pulse([10, -60, 1]);
+    assert_eq!(s.bs([11, -60, 0]), crate::data::generated::AIR);
+    assert_eq!(s.count_of([10, -60, 0], "bucket"), 2);
+    assert_eq!(s.count_of([10, -60, 0], "lava_bucket"), 1);
+}

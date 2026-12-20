@@ -19,6 +19,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
 mod beacon;
+mod buckets;
 mod campfire;
 mod commands;
 mod dispenser;
@@ -1740,6 +1741,14 @@ impl Sim {
             self.use_spawn_egg(id, slot, [x, y, z], clicked, face);
             return;
         }
+        if buckets::bucket_content(info.name).is_some() {
+            // Java clients follow up with a use-item packet (the bucket traces the view
+            // itself); Bedrock clients send the block they aimed at, fluids included.
+            if self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Bedrock) {
+                self.use_bucket(id, hand, Some(([x, y, z], face)));
+            }
+            return;
+        }
         let Some(p) = self.players.get_mut(&id) else { return };
         if let Some((changes, roots)) = place::tool_action(&world, x, y, z, clicked, face, info.class) {
             let survival = p.survival_like();
@@ -1814,6 +1823,9 @@ impl Sim {
         let item = stack.id;
         if info.name == "map" {
             return self.use_empty_map(id, hand);
+        }
+        if buckets::bucket_content(info.name).is_some() {
+            return self.use_bucket(id, hand, None);
         }
         if info.consume_ticks > 0 {
             if let Some(f) = &info.food {

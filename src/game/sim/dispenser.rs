@@ -366,7 +366,26 @@ impl Sim {
                 }
             }
             // With flowing fluids, fire and crops.
-            Behavior::FillBucket | Behavior::EmptyBucket | Behavior::Ignite | Behavior::GrowPlant => Res::Failure,
+            Behavior::FillBucket => {
+                // `FillBucketDispenseBehavior`.
+                let f = src.front();
+                let st = self.bs(f);
+                if !crate::data::behavior::bucket_pickup(kind::block(st)) {
+                    return Res::Failure;
+                }
+                let Some((filled, java, bedrock)) = self.pickup_block(f, st) else { return Res::Failure };
+                self.sound_at(center(f), java, bedrock, 1.0, 1.0);
+                self.consume_with_remainder(src, stack, item(filled))
+            }
+            Behavior::EmptyBucket => {
+                // `EmptyBucketDispenseBehavior`.
+                let Some(content) = super::buckets::bucket_content(stack.info().name).filter(|&c| c != 0) else { return Res::Failure };
+                if !self.empty_contents(None, content, src.front(), None) {
+                    return Res::Failure;
+                }
+                self.consume_with_remainder(src, stack, item("bucket"))
+            }
+            Behavior::Ignite | Behavior::GrowPlant => Res::Failure,
             Behavior::Unknown => Res::Failure,
             _ => self.dispense_entity(b, src, stack),
         }
