@@ -81,6 +81,24 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// Vanilla `Recipe.isSpecial`: custom crafting recipes and brewing, which players never
+    /// learn.
+    pub fn is_special(&self) -> bool {
+        matches!(
+            self,
+            Kind::BannerDuplicate { .. }
+                | Kind::BookCloning { .. }
+                | Kind::DecoratedPot { .. }
+                | Kind::FireworkRocket { .. }
+                | Kind::FireworkStar { .. }
+                | Kind::FireworkStarFade { .. }
+                | Kind::MapExtending { .. }
+                | Kind::RepairItem
+                | Kind::ShieldDecoration { .. }
+                | Kind::Brewing { .. }
+        )
+    }
+
     pub fn is_crafting(&self) -> bool {
         !matches!(self, Kind::Cooking { .. } | Kind::Stonecutting { .. } | Kind::SmithingTransform { .. } | Kind::SmithingTrim { .. } | Kind::Brewing { .. })
     }

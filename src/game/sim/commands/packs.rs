@@ -1,0 +1,342 @@
+//! Data packs: the built-in `vanilla` pack and the world's `datapacks` folder (folders and
+//! zip files, vanilla `FolderRepositorySource`), which of them are enabled (level.dat
+//! `DataPacks`), and reading their files (with `pack.mcmeta` overlays).
+
+use crate::nbt::{Compound, Tag};
+use crate::text::Text;
+use std::collections::BTreeMap;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+/// The data pack format of 26.4.1 (version.json `pack_version.data_major`).
+pub const DATA_FORMAT: i64 = 129;
+
+pub(in crate::game::sim) struct Pack {
+    /// `vanilla` or `file/<name>`.
+    pub id: String,
+    pub title: Text,
+    pub description: Text,
+    pub built_in: bool,
+    src: Src,
+    /// Overlay directories that apply to this version, lowest priority first.
+    overlays: Vec<String>,
+}
+
+enum Src {
+    BuiltIn,
+    Folder(PathBuf),
+    Zip(PathBuf),
+}
+
+impl Pack {
+    /// Vanilla `Pack.getChatLink`: `[id (world)]` in green (enabled) or red, with the title
+    /// and description on hover.
+    pub fn chat_link(&self, enabled: bool) -> Text {
+        let source = if self.built_in { "pack.source.builtin" } else { "pack.source.world" };
+        let name = Text::tr("pack.nameAndSource", vec![Text::plain(self.id.clone()), Text::key(source)]).color("gray");
+        let hover = Text::empty().append(self.title.clone()).append(Text::plain("\n")).append(self.description.clone());
+        let mut c = Text::tr("chat.square_brackets", vec![name]).color(if enabled { "green" } else { "red" }).insertion(&quote_if_needed(&self.id)).hover(hover);
+        // The colour goes on the whole link, the brackets included.
+        c = Text::empty().append(c);
+        c
+    }
+
+    /// Every file under `data/` as (path below `data/`, bytes); overlays replace base files.
+    pub fn data_files(&self) -> BTreeMap<String, Vec<u8>> {
+        let mut out = BTreeMap::new();
+        let roots: Vec<String> = std::iter::once(String::new()).chain(self.overlays.iter().map(|o| format!("{o}/"))).collect();
+        match &self.src {
+            Src::BuiltIn => {}
+            Src::Folder(dir) => {
+                for root in &roots {
+                    let base = dir.join(root).join("data");
+                    walk(&base, &base, &mut out);
+                }
+            }
+            Src::Zip(path) => {
+                let Ok(z) = Zip::open(path) else { return out };
+                for root in &roots {
+                    let prefix = format!("{root}data/");
+                    for name in z.names() {
+                        if let Some(rest) = name.strip_prefix(&prefix) {
+                            if !rest.is_empty() && !rest.ends_with('/') {
+                                if let Some(bytes) = z.read(name) {
+                                    out.insert(rest.to_string(), bytes);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
+fn walk(base: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            walk(base, &p, out);
+        } else if let Ok(rel) = p.strip_prefix(base) {
+            let rel = rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
+            if let Ok(bytes) = std::fs::read(&p) {
+                out.insert(rel, bytes);
+            }
+        }
+    }
+}
+
+/// Brigadier `StringArgumentType.escapeIfRequired`.
+pub fn quote_if_needed(s: &str) -> String {
+    if s.chars().all(|c| c.is_ascii_alphanumeric() || "_-.+".contains(c)) {
+        s.to_string()
+    } else {
+        format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+    }
+}
+
+/// The built-in pack and the world's packs, sorted by id like vanilla's repository.
+pub(in crate::game::sim) fn discover(world: &Path) -> Vec<Pack> {
+    let mut packs = vec![Pack {
+        id: "vanilla".into(),
+        title: Text::key("dataPack.vanilla.name"),
+        description: Text::key("dataPack.vanilla.description"),
+        built_in: true,
+        src: Src::BuiltIn,
+        overlays: Vec::new(),
+    }];
+    let mut found = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(world.join("datapacks")) {
+        for e in rd.flatten() {
+            let p = e.path();
+            let name = e.file_name().to_string_lossy().to_string();
+            let meta = if p.is_dir() {
+                std::fs::read(p.join("pack.mcmeta")).ok().map(|b| (b, Src::Folder(p.clone())))
+            } else if name.ends_with(".zip") {
+                Zip::open(&p).ok().and_then(|z| z.read("pack.mcmeta")).map(|b| (b, Src::Zip(p.clone())))
+            } else {
+                None
+            };
+            let Some((bytes, src)) = meta else { continue };
+            let Ok(json) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+                log::warn!("data pack {name}: pack.mcmeta is not valid JSON");
+                continue;
+            };
+            let Some(pack) = json.get("pack") else {
+                log::warn!("data pack {name}: pack.mcmeta has no \"pack\" section");
+                continue;
+            };
+            let description = pack.get("description").map(json_text).unwrap_or_else(Text::empty);
+            let overlays = overlays(&json);
+            found.push(Pack { id: format!("file/{name}"), title: Text::plain(name), description, built_in: false, src, overlays });
+        }
+    }
+    found.sort_by(|a, b| a.id.cmp(&b.id));
+    packs.extend(found);
+    packs
+}
+
+/// Overlay directories whose format range covers this version.
+fn overlays(json: &serde_json::Value) -> Vec<String> {
+    let Some(list) = json.pointer("/overlays/entries").and_then(|v| v.as_array()) else { return Vec::new() };
+    let major = |v: &serde_json::Value| v.as_i64().or_else(|| v.as_array().and_then(|a| a.first()?.as_i64()));
+    list.iter()
+        .filter(|e| {
+            let (lo, hi) = if let (Some(lo), Some(hi)) = (e.get("min_format").and_then(major), e.get("max_format").and_then(major)) {
+                (lo, hi)
+            } else {
+                match e.get("formats") {
+                    Some(f) if f.is_i64() => (f.as_i64().unwrap_or(0), f.as_i64().unwrap_or(0)),
+                    Some(serde_json::Value::Array(a)) if a.len() == 2 => (a[0].as_i64().unwrap_or(0), a[1].as_i64().unwrap_or(0)),
+                    Some(o) if o.is_object() => (o.get("min_inclusive").and_then(|v| v.as_i64()).unwrap_or(0), o.get("max_inclusive").and_then(|v| v.as_i64()).unwrap_or(0)),
+                    _ => (i64::MAX, i64::MIN),
+                }
+            };
+            (lo..=hi).contains(&DATA_FORMAT)
+        })
+        .filter_map(|e| e.get("directory")?.as_str().map(str::to_string))
+        .collect()
+}
+
+/// A JSON text component as a Text.
+pub fn json_text(v: &serde_json::Value) -> Text {
+    Text(json_to_tag(v))
+}
+
+fn json_to_tag(v: &serde_json::Value) -> Tag {
+    use serde_json::Value as V;
+    match v {
+        V::String(s) => Tag::String(s.clone()),
+        V::Bool(b) => Tag::Byte(*b as i8),
+        V::Number(n) => match n.as_i64() {
+            Some(i) if i32::try_from(i).is_ok() => Tag::Int(i as i32),
+            Some(i) => Tag::Long(i),
+            None => Tag::Double(n.as_f64().unwrap_or(0.0)),
+        },
+        V::Array(a) => {
+            let items: Vec<Tag> = a.iter().map(json_to_tag).collect();
+            let ty = items.first().map_or(0, |t| t.id());
+            if items.iter().all(|t| t.id() == ty) {
+                Tag::List(ty, items)
+            } else {
+                // Mixed lists wrap each element, like 26.x saves them.
+                let wrapped = items
+                    .into_iter()
+                    .map(|t| {
+                        let mut c = Compound::new();
+                        c.insert("", t);
+                        Tag::Compound(c)
+                    })
+                    .collect();
+                Tag::List(10, wrapped)
+            }
+        }
+        V::Object(o) => {
+            let mut c = Compound::new();
+            for (k, v) in o {
+                c.insert(k, json_to_tag(v));
+            }
+            Tag::Compound(c)
+        }
+        V::Null => Tag::String(String::new()),
+    }
+}
+
+/// A text component as JSON (for `pack.mcmeta`).
+pub fn tag_to_json(t: &Tag) -> serde_json::Value {
+    use serde_json::Value as V;
+    match t {
+        Tag::String(s) => V::String(s.clone()),
+        Tag::Byte(b) => V::Bool(*b != 0),
+        Tag::Short(v) => V::from(*v),
+        Tag::Int(v) => V::from(*v),
+        Tag::Long(v) => V::from(*v),
+        Tag::Float(v) => V::from(*v),
+        Tag::Double(v) => V::from(*v),
+        Tag::List(_, l) => V::Array(l.iter().map(tag_to_json).collect()),
+        Tag::Compound(c) => V::Object(c.0.iter().map(|(k, v)| (k.to_string(), tag_to_json(v))).collect()),
+        other => V::String(format!("{other:?}")),
+    }
+}
+
+/// level.dat `DataPacks`: (enabled, disabled).
+pub(in crate::game::sim) fn read_selection(world: &Path) -> (Vec<String>, Vec<String>) {
+    let Ok(root) = crate::world::read_gzip_nbt(&world.join("level.dat")) else { return (vec!["vanilla".into()], Vec::new()) };
+    let Some(dp) = root.compound("Data").and_then(|d| d.compound("DataPacks")) else { return (vec!["vanilla".into()], Vec::new()) };
+    let strings = |k: &str| dp.list(k).map(|l| l.iter().filter_map(|t| if let Tag::String(s) = t { Some(s.clone()) } else { None }).collect()).unwrap_or_default();
+    (strings("Enabled"), strings("Disabled"))
+}
+
+pub(in crate::game::sim) fn write_selection(world: &Path, enabled: &[String], disabled: &[String]) {
+    let list = |v: &[String]| Tag::List(8, v.iter().map(|s| Tag::String(s.clone())).collect());
+    let r = crate::world::update_level_dat(world, |data| {
+        let mut dp = data.compound("DataPacks").cloned().unwrap_or_default();
+        dp.insert("Enabled", list(enabled));
+        dp.insert("Disabled", list(disabled));
+        data.insert("DataPacks", Tag::Compound(dp));
+    });
+    if let Err(e) = r {
+        log::warn!("could not save the data pack list in level.dat: {e}");
+    }
+}
+
+/// Vanilla `MinecraftServer.configurePackRepository` / `ReloadCommand.discoverNewPacks`:
+/// the enabled packs that still exist, then every new pack nobody disabled.
+pub(in crate::game::sim) fn select(packs: &[Pack], enabled: &[String], disabled: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = enabled.iter().filter(|id| packs.iter().any(|p| &p.id == *id)).cloned().collect();
+    if !out.iter().any(|id| id == "vanilla") {
+        out.insert(0, "vanilla".into());
+    }
+    for p in packs {
+        if !out.contains(&p.id) && !disabled.contains(&p.id) {
+            out.push(p.id.clone());
+        }
+    }
+    out
+}
+
+// ---------- zip files ----------
+
+/// Just enough of the zip format to read data packs: the central directory, stored and
+/// deflated entries.
+struct Zip {
+    data: Vec<u8>,
+    entries: Vec<(String, u16, usize, usize, usize)>,
+}
+
+impl Zip {
+    fn open(path: &Path) -> std::io::Result<Zip> {
+        let data = std::fs::read(path)?;
+        let bad = || std::io::Error::new(std::io::ErrorKind::InvalidData, "not a zip file");
+        let u16_at = |d: &[u8], i: usize| d.get(i..i + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize);
+        let u32_at = |d: &[u8], i: usize| d.get(i..i + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
+        // The end of central directory record sits in the last 64 KiB + 22 bytes.
+        let min = data.len().saturating_sub(65_557);
+        let eocd = (min..data.len().saturating_sub(21)).rev().find(|&i| data[i..i + 4] == [0x50, 0x4b, 0x05, 0x06]).ok_or_else(bad)?;
+        let count = u16_at(&data, eocd + 10).ok_or_else(bad)?;
+        let mut at = u32_at(&data, eocd + 16).ok_or_else(bad)?;
+        let mut entries = Vec::with_capacity(count);
+        for _ in 0..count {
+            if data.get(at..at + 4) != Some(&[0x50, 0x4b, 0x01, 0x02]) {
+                return Err(bad());
+            }
+            let method = u16_at(&data, at + 10).ok_or_else(bad)? as u16;
+            let csize = u32_at(&data, at + 20).ok_or_else(bad)?;
+            let usize_ = u32_at(&data, at + 24).ok_or_else(bad)?;
+            let nlen = u16_at(&data, at + 28).ok_or_else(bad)?;
+            let xlen = u16_at(&data, at + 30).ok_or_else(bad)?;
+            let clen = u16_at(&data, at + 32).ok_or_else(bad)?;
+            let local = u32_at(&data, at + 42).ok_or_else(bad)?;
+            let name = String::from_utf8_lossy(data.get(at + 46..at + 46 + nlen).ok_or_else(bad)?).replace('\\', "/");
+            entries.push((name, method, local, csize, usize_));
+            at += 46 + nlen + xlen + clen;
+        }
+        Ok(Zip { data, entries })
+    }
+
+    fn names(&self) -> impl Iterator<Item = &str> {
+        self.entries.iter().map(|e| e.0.as_str())
+    }
+
+    fn read(&self, name: &str) -> Option<Vec<u8>> {
+        let &(_, method, local, csize, usize_) = self.entries.iter().find(|e| e.0 == name)?;
+        let d = &self.data;
+        if d.get(local..local + 4)? != [0x50, 0x4b, 0x03, 0x04] {
+            return None;
+        }
+        let nlen = u16::from_le_bytes([d[local + 26], d[local + 27]]) as usize;
+        let xlen = u16::from_le_bytes([d[local + 28], d[local + 29]]) as usize;
+        let start = local + 30 + nlen + xlen;
+        let raw = d.get(start..start + csize)?;
+        match method {
+            0 => Some(raw.to_vec()),
+            8 => {
+                let mut out = Vec::with_capacity(usize_);
+                flate2::read::DeflateDecoder::new(raw).read_to_end(&mut out).ok()?;
+                Some(out)
+            }
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quoting_like_brigadier() {
+        assert_eq!(quote_if_needed("file/my pack"), "\"file/my pack\"");
+        assert_eq!(quote_if_needed("vanilla"), "vanilla");
+    }
+
+    #[test]
+    fn new_packs_are_enabled_unless_disabled() {
+        let mk = |id: &str| Pack { id: id.into(), title: Text::empty(), description: Text::empty(), built_in: false, src: Src::BuiltIn, overlays: Vec::new() };
+        let packs = vec![mk("vanilla"), mk("file/a"), mk("file/b"), mk("file/c")];
+        let sel = select(&packs, &["vanilla".into(), "file/gone".into(), "file/b".into()], &["file/c".into()]);
+        assert_eq!(sel, vec!["vanilla", "file/b", "file/a"]);
+    }
+}

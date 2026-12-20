@@ -98,10 +98,10 @@ impl Sim {
             (Some("rate"), _) => {
                 let rate = a.float("rate").unwrap_or(1.0);
                 if self.time.clocks[clock].rate == rate {
-                    return Err(CmdError::tr("commands.time.rate.already_same", vec![t(name), t(rate)]));
+                    return Err(CmdError::tr("commands.time.rate.already_same", vec![t(name), jf(rate)]));
                 }
                 self.set_clock_rate(clock, rate);
-                self.ok(src, Text::tr("commands.time.rate", vec![t(name), t(rate)]), true);
+                self.ok(src, Text::tr("commands.time.rate", vec![t(name), jf(rate)]), true);
                 Ok(1)
             }
             _ => Err(CmdError::key("command.unknown.command")),

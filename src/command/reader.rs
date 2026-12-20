@@ -40,6 +40,16 @@ pub fn t(s: impl ToString) -> Text {
     Text::plain(s.to_string())
 }
 
+/// A float argument as Java prints it (`2.0`, `5.999997E7`).
+pub fn jf(v: f32) -> Text {
+    Text::plain(crate::command::snbt::java_float(v as f64, true))
+}
+
+/// A double argument as Java prints it.
+pub fn jd(v: f64) -> Text {
+    Text::plain(crate::command::snbt::java_float(v, false))
+}
+
 #[derive(Clone, Debug)]
 pub struct Reader {
     pub s: Vec<char>,

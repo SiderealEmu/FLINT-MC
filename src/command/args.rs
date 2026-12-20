@@ -185,6 +185,8 @@ pub enum Arg {
     /// `eyes` (true) or `feet`.
     Anchor(bool),
     Slots(Vec<i32>),
+    /// A slot source given as a slot range name (`container.*`): its name and slots.
+    NamedSlots(String, Vec<i32>),
     Enum(&'static str),
     Inline(IdOrInline),
 }
@@ -505,8 +507,16 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
         Parser::IntRange => Arg::IntRange(selector::read_range_i64(r)?),
         Parser::FloatRange => Arg::FloatRange(selector::read_range_f64(r)?),
         Parser::Particle => {
+            let start = r.pos;
             let id = r.read_id()?;
+            let Some(ty) = crate::game::particle::by_name(&id) else {
+                r.pos = start;
+                return Err(CmdError::tr("particle.notFound", vec![t(&id)]).at(r));
+            };
             let opts = if r.can_read() && r.peek() == '{' { Some(snbt::parse_compound(r)?) } else { None };
+            if let Err(e) = crate::game::particle::parse(ty, opts.as_ref()) {
+                return Err(CmdError::tr("particle.invalidOptions", vec![t(&e)]).at(r));
+            }
             Arg::Particle(id, opts)
         }
         Parser::Heightmap => enum_arg(r, &["world_surface", "motion_blocking", "motion_blocking_no_leaves", "ocean_floor"])?,
@@ -546,15 +556,20 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
             }
         }
         Parser::SlotSource(_) => {
-            if r.can_read() && r.peek() == '{' {
-                Arg::Inline(IdOrInline::Inline(snbt::parse_tag(r)?))
-            } else {
-                let start = r.pos;
-                let s = r.read_unquoted();
-                match slot_range(&s) {
-                    Some(v) => Arg::Slots(v),
-                    None => {
-                        r.pos = start;
+            // Vanilla `SlotSourceArgument`: a slot range name (read up to the next space),
+            // else a slot source id or an inline one.
+            let start = r.pos;
+            while r.can_read() && r.peek() != ' ' {
+                r.skip();
+            }
+            let s = r.slice(start, r.pos);
+            match slot_range(&s) {
+                Some(v) => Arg::NamedSlots(s, v),
+                None => {
+                    r.pos = start;
+                    if r.can_read() && (r.peek() == '{' || r.peek() == '[') {
+                        Arg::Inline(IdOrInline::Inline(snbt::parse_tag(r)?))
+                    } else {
                         Arg::Inline(IdOrInline::Id(r.read_id()?))
                     }
                 }
@@ -858,7 +873,7 @@ fn item_input(r: &mut Reader) -> CResult<ItemInput> {
             } else {
                 r.expect('=')?;
                 r.skip_ws();
-                let v = snbt::parse_tag(r)?;
+                let v = normalize_component(short_id(&key), snbt::parse_tag(r)?);
                 c.insert(stored, v);
             }
             r.skip_ws();
@@ -874,6 +889,22 @@ fn item_input(r: &mut Reader) -> CResult<ItemInput> {
         }
     }
     Ok(ItemInput { id: item, components: comps })
+}
+
+/// A component value as vanilla's codec would store it: enchantment maps keyed by full ids
+/// (`{silk_touch:1}` becomes `{"minecraft:silk_touch":1}`).
+fn normalize_component(name: &str, v: Tag) -> Tag {
+    match (name, v) {
+        ("enchantments" | "stored_enchantments", Tag::Compound(c)) => {
+            let mut out = Compound::new();
+            for (k, val) in c.0 {
+                let k = if k.contains(':') { k } else { format!("minecraft:{k}") };
+                out.insert(k, val);
+            }
+            Tag::Compound(out)
+        }
+        (_, v) => v,
+    }
 }
 
 fn item_predicate(r: &mut Reader) -> CResult<ItemPredicate> {

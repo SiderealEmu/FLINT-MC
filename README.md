@@ -195,10 +195,22 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   `/experience`, `/tag`, `/setblock`, `/fill`, `/clone`, `/setworldspawn`, `/title`,
   `/playsound`, `/stopsound`, `/tellraw`, `/msg`, `/say`, `/me`, `/teammsg`, `/random`,
   `/difficulty`, `/defaultgamemode`, `/seed`, `/kick`, `/list`, `/save-all`, `/save-off`,
-  `/save-on`, `/stop`, `/transfer` and `/help`. Java gets vanilla's command tree for the
-  player's level; Bedrock gets a matching command list. RCON speaks vanilla's protocol.
-  The remaining commands (time, weather, worldborder, item, functions and data packs,
-  loot, locate, summon and the rest) are being added.
+  `/save-on`, `/stop`, `/transfer`, `/help`, `/worldborder` (saved in `world_border.dat`),
+  `/time`, `/weather`, `/damage`, `/enchant`, `/rotate`, `/spreadplayers`, `/spawnpoint`,
+  `/summon`, `/particle`, `/tick`, `/attribute`, `/item` (with 26.x slot sources and item
+  modifiers, also in `execute if items`), `/recipe`, `/loot` and `/forceload` (saved in
+  `chunk_tickets.dat`; forced chunks keep loaded and run their block ticks). Entity commands and selectors (`@e`, `type=`, `nbt=`...) reach mobs too.
+  Java gets vanilla's command tree for the player's level; Bedrock gets a matching command
+  list. RCON speaks vanilla's protocol.
+- Data packs and functions: packs in the world's `datapacks` folder (folders or zip files,
+  with `pack.mcmeta` overlays) are enabled like vanilla (level.dat `DataPacks`, new packs
+  switched on). Their `.mcfunction` files run with `/function`, macros (`$` lines with
+  arguments from NBT, storage, blocks or entities), `return`, `return run`, `execute if
+  function`, function tags with `#minecraft:load` and `#minecraft:tick`, `/schedule` (saved
+  in `scheduled_events.dat`), `/datapack` and `/reload`, within `max_command_sequence_length`.
+  Other data pack contents (recipes, loot tables, advancements, worldgen) still come from
+  the built-in vanilla data. The remaining commands (locate, place,
+  advancement and the rest) are being added.
 - The default game mode is survival, on easy difficulty, with PvP on.
 
 ## Not in scope yet
