@@ -1554,16 +1554,21 @@ impl Conn {
         });
     }
 
-    pub(super) fn block_broken(&mut self, by: i32, x: i32, y: i32, z: i32, state: u16) {
-        if by == self.id || !self.loaded.contains(&ChunkPos::of_block(x, z)) {
-            return; // the breaker's own client shows its particles
+    /// A block broke: its particles and sound, for the breaker too (with server-authoritative
+    /// breaking its client waits for them, as Dragonfly and PocketMine send them).
+    pub(super) fn block_broken(&mut self, _by: i32, x: i32, y: i32, z: i32, state: u16) {
+        if !self.loaded.contains(&ChunkPos::of_block(x, z)) {
+            return;
         }
         let hash = data::java_to_bedrock().get(state as usize).copied().unwrap_or(0);
         self.level_event(LEVEL_EVENT_DESTROY_BLOCK, x, y, z, hash as i32);
     }
 
-    pub(super) fn break_progress(&mut self, by: i32, x: i32, y: i32, z: i32, stage: i8, ticks: u16) {
-        if by == self.id || !self.loaded.contains(&ChunkPos::of_block(x, z)) {
+    /// Someone's mining progress: the crack overlay, which the client animates from the speed
+    /// it gets at the start. The breaker's own client needs it too: with server-authoritative
+    /// breaking it shows no cracks of its own.
+    pub(super) fn break_progress(&mut self, _by: i32, x: i32, y: i32, z: i32, stage: i8, ticks: u16) {
+        if !self.loaded.contains(&ChunkPos::of_block(x, z)) {
             return;
         }
         if stage < 0 {
@@ -1579,6 +1584,34 @@ impl Conn {
 
     pub(super) fn block_changed_crack(&mut self, x: i32, y: i32, z: i32) {
         self.cracking.remove(&(x, y, z));
+    }
+
+    /// The client punched the block it is breaking (every tick): the particles on that face
+    /// and, every fifth punch, the hit sound, as Dragonfly sends them.
+    pub(super) fn punch_block(&mut self, x: i32, y: i32, z: i32, face: i32) {
+        if !(0..6).contains(&face) || !self.loaded.contains(&ChunkPos::of_block(x, z)) {
+            return;
+        }
+        let state = self.world.get_block(x, y, z);
+        let hash = data::java_to_bedrock().get(state as usize).copied().unwrap_or(0) as i32;
+        self.send(LEVEL_EVENT, |b| {
+            b.zz32(LEVEL_EVENT_PARTICLE_PUNCH_BLOCK_DOWN + face);
+            b.vec3(x as f32, y as f32, z as f32);
+            b.zz32(hash);
+        });
+        self.punches += 1;
+        if self.punches % 5 == 0 {
+            self.send(LEVEL_SOUND_EVENT, |b| {
+                b.str("hit");
+                b.vec3(x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5);
+                b.zz32(hash);
+                b.str(":");
+                b.bool(false); // baby
+                b.bool(false); // relative volume
+                b.i64_le(-1);
+                b.bool(false); // no separate firing position
+            });
+        }
     }
 
     fn level_event(&mut self, ev: i32, x: i32, y: i32, z: i32, data: i32) {
