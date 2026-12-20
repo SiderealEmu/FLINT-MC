@@ -9,6 +9,7 @@
 //! `Event`s back into their own protocol. Movement is batched: each tick produces a single
 //! shared `Arc<Event::Moves>` that every connection receives once.
 
+pub mod advancement;
 pub mod banner;
 pub mod attribute;
 pub mod container;
@@ -302,6 +303,8 @@ pub enum ToGame {
     UseItemOn { id: i32, hand: u8, x: i32, y: i32, z: i32, face: u8, cursor: [f32; 3], sneaking: bool, seq: i32 },
     /// The player pressed or let go of sneak (spectators stop spectating).
     Sneak { id: i32, sneaking: bool },
+    /// The client opened a tab of the advancement screen.
+    SeenAdvancements { id: i32, tab: String },
     /// Right-click in the air (start eating...).
     UseItem { id: i32, hand: u8, seq: i32 },
     /// Let go of the use button.

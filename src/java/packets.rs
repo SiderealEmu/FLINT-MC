@@ -102,6 +102,8 @@ pub mod cb {
     pub const LEVEL_PARTICLES: i32 = 49;
     pub const SET_CAMERA: i32 = 96;
     pub const CHUNKS_BIOMES: i32 = 14;
+    pub const UPDATE_ADVANCEMENTS: i32 = 134;
+    pub const SELECT_ADVANCEMENTS_TAB: i32 = 88;
     pub const TICKING_STATE: i32 = 131;
     pub const TICKING_STEP: i32 = 132;
 }
@@ -136,6 +138,7 @@ pub mod sb {
     pub const CONTAINER_BUTTON_CLICK: i32 = 17;
     pub const CONTAINER_CLICK: i32 = 18;
     pub const RENAME_ITEM: i32 = 49;
+    pub const SEEN_ADVANCEMENTS: i32 = 51;
     pub const SET_BEACON: i32 = 53;
     pub const CONTAINER_SLOT_STATE_CHANGED: i32 = 20;
     pub const CONTAINER_CLOSE: i32 = 19;

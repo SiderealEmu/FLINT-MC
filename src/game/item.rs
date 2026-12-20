@@ -160,6 +160,19 @@ impl ItemStack {
         }
         b.var(self.count as i32);
         b.var(self.id as i32);
+        self.write_java_patch(b);
+    }
+
+    /// `ItemStackTemplate.STREAM_CODEC` (advancement icons, pot sherds): the item first,
+    /// then the count and the component patch.
+    pub fn write_java_template(&self, b: &mut Vec<u8>) {
+        b.var(self.id as i32);
+        b.var(self.count.max(1) as i32);
+        self.write_java_patch(b);
+    }
+
+    /// `DataComponentPatch.STREAM_CODEC`: added components, then removed ones.
+    fn write_java_patch(&self, b: &mut Vec<u8>) {
         let Some(comp) = &self.components else {
             b.var(0);
             b.var(0);
@@ -210,6 +223,11 @@ impl ItemStack {
             return Ok(Self::EMPTY);
         }
         let id = r.var()?;
+        Self::read_java_rest(r, delimited, id, count)
+    }
+
+    /// The rest of a stack once its item and count are read: the component patch.
+    fn read_java_rest(r: &mut Reader, delimited: bool, id: i32, count: i32) -> DResult<ItemStack> {
         if id <= 0 || id as usize >= items::ITEMS.len() {
             return Err(DecodeError("bad item id"));
         }
@@ -484,6 +502,46 @@ fn encode_component(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
             b.var(r as i32);
             true
         }
+        "tooltip_display" => {
+            let Tag::Compound(c) = v else { return false };
+            let flag = |k: &str, default: bool| c.get(k).and_then(|t| t.as_i64()).map_or(default, |x| x != 0);
+            b.bool(flag("split_lines", true));
+            b.bool(flag("hide_tooltip", false));
+            let hidden: Vec<i32> = match c.get("hidden_components") {
+                Some(Tag::List(_, l)) => l
+                    .iter()
+                    .filter_map(|t| t.as_str())
+                    .filter_map(|n| component_id(n.strip_prefix("minecraft:").unwrap_or(n)))
+                    .map(|i| i as i32)
+                    .collect(),
+                _ => Vec::new(),
+            };
+            b.var(hidden.len() as i32);
+            for id in hidden {
+                b.var(id);
+            }
+            true
+        }
+        // Four optional item templates: back, left, right, front.
+        "pot_decorations" => {
+            let Tag::Compound(c) = v else { return false };
+            for side in ["back", "left", "right", "front"] {
+                let stack = match c.get(side) {
+                    Some(Tag::Compound(t)) => ItemStack::from_nbt(t),
+                    Some(Tag::String(id)) => {
+                        let mut t = Compound::new();
+                        t.insert("id", Tag::String(id.clone()));
+                        ItemStack::from_nbt(&t)
+                    }
+                    _ => ItemStack::EMPTY,
+                };
+                b.bool(!stack.is_empty());
+                if !stack.is_empty() {
+                    stack.write_java_template(b);
+                }
+            }
+            true
+        }
         "potion_contents" => write_potion_contents(b, v),
         "trim" => {
             // Two registry holders (id + 1; 0 would mean an inline definition).
@@ -556,6 +614,46 @@ fn encode_component(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
 
 fn decode_component(name: &str, r: &mut Reader) -> DResult<Tag> {
     Ok(match name {
+        "tooltip_display" => {
+            let mut c = Compound::new();
+            let split = r.bool()?;
+            let hide = r.bool()?;
+            let n = r.var()?;
+            if !(0..=256).contains(&n) {
+                return Err(DecodeError("too many hidden components"));
+            }
+            let mut hidden = Vec::new();
+            for _ in 0..n {
+                let name = component_name(r.var()?).ok_or(DecodeError("bad component type"))?;
+                hidden.push(Tag::String(format!("minecraft:{name}")));
+            }
+            if !split {
+                c.insert("split_lines", Tag::Byte(0));
+            }
+            if hide {
+                c.insert("hide_tooltip", Tag::Byte(1));
+            }
+            if !hidden.is_empty() {
+                c.insert("hidden_components", Tag::List(8, hidden));
+            }
+            Tag::Compound(c)
+        }
+        "pot_decorations" => {
+            let mut c = Compound::new();
+            for side in ["back", "left", "right", "front"] {
+                if r.bool()? {
+                    let id = r.var()?;
+                    let count = r.var()?;
+                    let stack = ItemStack::read_java_rest(r, false, id, count)?;
+                    let mut t = stack.to_nbt();
+                    if stack.count == 1 {
+                        t.remove("count");
+                    }
+                    c.insert(side, Tag::Compound(t));
+                }
+            }
+            Tag::Compound(c)
+        }
         "damage" | "max_damage" | "max_stack_size" | "repair_cost" | "map_id" => Tag::Int(r.var()?),
         "map_post_processing" => Tag::Int(r.var()?.clamp(0, 1)),
         "unbreakable" | "glider" | "creative_slot_lock" | "intangible_projectile" => Tag::Compound(Compound::new()),

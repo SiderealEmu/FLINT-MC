@@ -3,6 +3,7 @@
 //! themselves (one file per group).
 
 mod admin;
+mod advcmd;
 mod attrcmd;
 mod basic;
 mod border;
@@ -135,6 +136,8 @@ pub(super) struct CmdState {
     pub forced: forceload::Forced,
     /// Data packs, functions, function tags and scheduled calls.
     pub fns: functions::Functions,
+    /// Advancements and online players' progress.
+    pub adv: advcmd::Advancements,
     /// Commands the current call chain may still run (`max_command_sequence_length`).
     pub quota: i64,
     /// The chain ran out of commands: stop everything.
@@ -166,6 +169,7 @@ impl CmdState {
             cameras: HashMap::new(),
             forced: forceload::Forced::load(dir),
             fns: functions::Functions::load(dir, function_level),
+            adv: advcmd::Advancements::new(),
             quota: 0,
             aborted: false,
             ret: None,
@@ -490,6 +494,7 @@ impl Sim {
             "place" => self.cmd_place(&a, src),
             "locate" => self.cmd_locate(&a, src),
             "fillbiome" => self.cmd_fillbiome(&a, src),
+            "advancement" => self.cmd_advancement(&a, src),
             "experience" | "xp" => self.cmd_experience(&a, src),
             "effect" => self.cmd_effect(&a, src),
             "tag" => self.cmd_tag(&a, src),

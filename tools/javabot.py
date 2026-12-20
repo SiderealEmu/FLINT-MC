@@ -112,8 +112,10 @@ class Client:
             elif pid == 51: self.id = struct.unpack('>i', data[:4])[0]
             elif pid == 74:
                 tid, j = rvi(data, 0); x, y, z = struct.unpack('>ddd', data[j:j+24])
+                yaw, pitch = struct.unpack('>ff', data[j+48:j+56])
                 self.pos = [x, y, z]
-                self.send(0, vi(tid)); self.send(44)
+                # 26.x accept_teleportation carries the position and rotation too.
+                self.send(0, vi(tid) + struct.pack('>dddff', x, y, z, yaw, pitch)); self.send(44)
             elif pid == 12: self.send(11, struct.pack('>f', 9.0))
             elif pid == 1:
                 eid, j = rvi(data, 0); j += 16; ty, j = rvi(data, j)

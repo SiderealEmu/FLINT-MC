@@ -551,9 +551,18 @@ impl Recipes {
                 if !(back.test(b) && left.test(l) && right.test(r) && front.test(f)) {
                     return None;
                 }
-                let name = |s: &ItemStack| Tag::String(format!("minecraft:{}", s.info().name));
+                // `PotDecorations`: one item template per side (`fromNonEmptyStack(s, 1)`).
+                let mut sides = crate::nbt::Compound::new();
+                for (k, s) in [("back", b), ("left", l), ("right", r), ("front", f)] {
+                    let mut t = crate::nbt::Compound::new();
+                    t.insert("id", Tag::String(format!("minecraft:{}", s.info().name)));
+                    if let Some(c) = &s.components {
+                        t.insert("components", Tag::Compound((**c).clone()));
+                    }
+                    sides.insert(k, Tag::Compound(t));
+                }
                 let mut out = result.clone();
-                out.set_component("pot_decorations", Tag::List(8, vec![name(b), name(l), name(r), name(f)]));
+                out.set_component("pot_decorations", Tag::Compound(sides));
                 Some(out)
             }
             Kind::BookCloning { source, material, generations, result } => {

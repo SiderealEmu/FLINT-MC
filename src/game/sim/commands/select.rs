@@ -411,9 +411,14 @@ impl Sim {
                 }
                 Filter::Advancements(list) => {
                     player.is_some()
-                        && list.iter().all(|(_, check)| match check {
-                            AdvancementCheck::Done(d) => !*d,
-                            AdvancementCheck::Criteria(c) => c.iter().all(|(_, d)| !*d),
+                        && list.iter().all(|(id, check)| {
+                            let adv = &self.cmd.adv;
+                            let full = if id.contains(':') { id.clone() } else { format!("minecraft:{id}") };
+                            let Some(i) = adv.tree.get(&full) else { return false };
+                            match check {
+                                AdvancementCheck::Done(d) => adv.is_done(e.id, i) == *d,
+                                AdvancementCheck::Criteria(c) => c.iter().all(|(name, d)| adv.crit_state(e.id, i, name) == Some(*d)),
+                            }
                         })
                 }
                 Filter::Predicate(_, inv) => *inv,

@@ -625,9 +625,11 @@ impl Sim {
                 }
                 self.player_sneak(id, sneaking)
             }
+            ToGame::SeenAdvancements { id, tab } => self.adv_seen_tab(id, &tab),
             ToGame::Leave { id } => {
                 self.cmd.ips.remove(&id);
                 self.cameras_forget(id);
+                self.adv_leave(id);
                 // Whatever was on the cursor or in a crafting grid goes back in, like vanilla
                 // on disconnect; what does not fit drops where the player stood.
                 self.close_screen(id, false);
@@ -958,6 +960,7 @@ impl Sim {
         self.online.store(self.players.len(), Ordering::Relaxed);
         self.scoreboard_sync(id);
         self.bossbar_sync(id);
+        self.adv_join(id);
         self.border_sync(id);
         self.tick_rate_sync(id);
     }
@@ -1041,6 +1044,7 @@ impl Sim {
         // Vanilla `ServerFunctionManager.tick`: `#minecraft:load` after a reload, `#minecraft:tick`.
         self.tick_functions();
         self.tick_cameras();
+        self.tick_advancements();
         // Vanilla `ServerLevel.tick`: scheduled block and fluid ticks, then block events.
         if runs {
             self.tick_level();
@@ -2610,6 +2614,7 @@ impl Sim {
     }
 
     fn save_all_blocking(&mut self) {
+        self.adv_save_all();
         self.save_mobs(false);
         self.save_maps();
         self.rules.save();
