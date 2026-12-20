@@ -390,6 +390,8 @@ impl Conn {
             CmdEvent::TickingState { .. } | CmdEvent::TickingStep(_) | CmdEvent::Camera(_) | CmdEvent::Advancements { .. } | CmdEvent::AdvancementTab(_) => {}
             // Java dialogs have no Bedrock screen yet.
             CmdEvent::ShowDialog(_) | CmdEvent::ClearDialog => {}
+            // Bedrock has its own locator bar, driven by the client.
+            CmdEvent::Waypoint { .. } => {}
             // Bedrock's Animate only has the plain arm swing.
             CmdEvent::SwingArm { id, hand, .. } => {
                 if *id == self.id || self.others.contains_key(id) || self.mobs.contains_key(id) {

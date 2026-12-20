@@ -648,6 +648,11 @@ impl Sim {
                 }
                 self.player_sneak(id, sneaking)
             }
+            ToGame::ViewDistance { id, view } => {
+                if let Some(p) = self.players.get_mut(&id) {
+                    p.view = view;
+                }
+            }
             ToGame::SeenAdvancements { id, tab } => self.adv_seen_tab(id, &tab),
             ToGame::Leave { id } => {
                 self.cmd.ips.remove(&id);
@@ -1076,6 +1081,7 @@ impl Sim {
         self.tick_functions();
         self.tick_cameras();
         self.tick_advancements();
+        self.tick_waypoints();
         // Vanilla `ServerLevel.tick`: scheduled block and fluid ticks, then block events.
         if runs {
             self.tick_level();

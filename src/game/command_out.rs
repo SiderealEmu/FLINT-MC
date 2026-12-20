@@ -42,6 +42,9 @@ pub enum CmdEvent {
     ChunkBiomes(Vec<(crate::world::ChunkPos, Vec<u8>)>),
     /// Look through this entity (the player's own id: their own eyes again).
     Camera(i32),
+    /// A locator bar change (`waypoint`): op 0 track, 1 untrack, 2 update; the icon and
+    /// where it is (None when untracking).
+    Waypoint { op: u8, uuid: uuid::Uuid, body: Option<(WaypointIcon, WaypointKind)> },
     /// `/dialog show`: a dialog to open (`show_dialog`).
     ShowDialog(Dialog),
     /// `/dialog clear`: close the open dialog.
@@ -134,4 +137,19 @@ pub enum BorderOp {
 pub enum Dialog {
     Registered(i32),
     Inline(crate::nbt::Tag),
+}
+
+/// `Waypoint.Icon` as sent: a style id and an optional RGB colour.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WaypointIcon {
+    pub style: String,
+    pub color: Option<i32>,
+}
+
+/// Where a tracked waypoint is: an exact block, a chunk, or a direction (radians).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum WaypointKind {
+    Block([i32; 3]),
+    Chunk(i32, i32),
+    Azimuth(f32),
 }

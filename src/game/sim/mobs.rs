@@ -350,9 +350,17 @@ impl Sim {
         }
         let view = self.s.view_distance;
         let centers: Vec<(i32, i32)> = self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect();
-        let near = |c: (i32, i32), r: i32| centers.iter().any(|&(x, z)| (c.0 - x).abs() <= r && (c.1 - z).abs() <= r);
+        // Force-loaded chunks (/forceload) keep their entities in the world, as vanilla's
+        // forced tickets do.
+        let forced: Vec<(i32, i32)> = self.cmd.forced.chunks.iter().copied().collect();
+        let near = |c: (i32, i32), r: i32| centers.iter().any(|&(x, z)| (c.0 - x).abs() <= r && (c.1 - z).abs() <= r) || forced.contains(&c);
         // Load.
         let mut want = Vec::new();
+        for &c in &forced {
+            if !self.mobs.chunks.contains_key(&c) && self.world.is_loaded(ChunkPos { x: c.0, z: c.1 }) {
+                want.push(c);
+            }
+        }
         for &(px, pz) in &centers {
             for dz in -(view + 1)..=view + 1 {
                 for dx in -(view + 1)..=view + 1 {
@@ -556,11 +564,14 @@ impl Sim {
         let dist = self.s.view_distance;
         let near: Vec<(i32, i32)> = self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect();
         let mut out = Vec::new();
+        let forced = &self.cmd.forced.chunks;
         for m in self.mobs.list.values_mut() {
             let (bx, bz) = (m.pos[0].floor() as i32, m.pos[2].floor() as i32);
             let (cx_, cz_) = (bx >> 4, bz >> 4);
-            // Vanilla ticks entities in chunks within simulation distance of a player.
-            if !near.iter().any(|&(px, pz)| (cx_ - px).abs() <= dist && (cz_ - pz).abs() <= dist) || !region.loaded(bx, bz) {
+            // Vanilla ticks entities in chunks within simulation distance of a player, and
+            // in force-loaded chunks.
+            let ticking = near.iter().any(|&(px, pz)| (cx_ - px).abs() <= dist && (cz_ - pz).abs() <= dist) || forced.contains(&(cx_, cz_));
+            if !ticking || !region.loaded(bx, bz) {
                 continue;
             }
             let mut cx = env.cx(&region, &scene, &mut out);

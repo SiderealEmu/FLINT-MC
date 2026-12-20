@@ -306,6 +306,8 @@ pub enum ToGame {
     UseItemOn { id: i32, hand: u8, x: i32, y: i32, z: i32, face: u8, cursor: [f32; 3], sneaking: bool, seq: i32 },
     /// The player pressed or let go of sneak (spectators stop spectating).
     Sneak { id: i32, sneaking: bool },
+    /// The client's view distance (Java render distance, clamped to 2..=server's).
+    ViewDistance { id: i32, view: i32 },
     /// The client opened a tab of the advancement screen.
     SeenAdvancements { id: i32, tab: String },
     /// Right-click in the air (start eating...).
