@@ -21,7 +21,10 @@
 # a powered dispenser shoots one (the firework shoot sound), a crossbow loads one from the off
 # hand and fires it, and with an elytra on, start_fall_flying in the air sets the gliding
 # flag (shared flags 0x80), a rocket used while gliding goes off at the bot, and landing
-# clears the flag.
+# clears the flag, and a fishing rod casts a bobber (add_entity naming the angler, the throw
+# sound) into a pond, where a fish bites (biting entity data, the splash sound) and reeling
+# in lands the catch (an item and an orb fly out, the retrieve sound), and a bobber cast at
+# a cow catches on it (hooked entity data) and reeling in pulls it (entity event 31).
 #
 # The server runs in survival, offline mode, on a flat world, with ops.json naming ProjOp:
 #   python3 tools/projectile_bot.py ops > <server folder>/ops.json
@@ -37,6 +40,7 @@ ADD_ENTITY_MOTION, EXPLODE, SET_ENTITY_MOTION, BLOCK_UPDATE = 2, 37, 104, 8
 ARROW, SNOWBALL, ENDER_PEARL, COW, AREA_EFFECT_CLOUD, WIND_CHARGE = 6, 125, 45, 30, 3, 149
 FIREBALL, SMALL_FIREBALL, LIGHTNING_BOLT, FIREWORK_ROCKET = 53, 123, 80, 54
 ENTITY_EVENT, PLAYER_COMMAND = 35, 42
+FISHING_BOBBER, ITEM, EXPERIENCE_ORB = 162, 74, 50
 GUST_EMITTER_SMALL = 35
 ITEM_ARROW, ITEM_SNOWBALL, ITEM_PEARL = 1032, 1155, 1289
 
@@ -444,6 +448,47 @@ def main():
     a.move(gx, y, gz, ground=True); a.pump(0.4)
     flags = a.hist.get(a.id, {}).get(0, [])
     expect(flags and not flags[-1] & 0x80, f'landing ends the glide ({flags})')
+
+    # ---- fishing: a bobber bobs in a pond, a fish bites, reeling in lands the catch ----
+    # (lure 5 takes up to 25 s off the wait; above 5 no fish would ever come, as in vanilla)
+    a.run('clear ProjOp')
+    a.run(f'fill {x-8} {y} {z-6} {x+8} {y+2} {z+11} air')   # the riptide test's water has spread
+    a.run(f'fill {x-3} {y-3} {z+3} {x+3} {y-1} {z+9} water', 0.4)
+    a.run('give ProjOp fishing_rod[enchantments={lure:5}]', 0.4)
+    a.hold(0)
+    a.walk(x + 0.5, z + 0.5); a.look(0, 0); a.pump(0.3)
+    a.spawned.clear(); a.events.clear()
+    a.use_item(0, 0); a.pump(0.5)
+    bobbers = a.of(FISHING_BOBBER)
+    expect(len(bobbers) == 1 and bobbers[0][5] == a.id, f'add_entity for the bobber, its data naming the angler ({bobbers}, me {a.id})')
+    expect('minecraft:entity.fishing_bobber.throw' in a.sound_names(), f'the throw sound ({a.sound_names()})')
+    if bobbers:
+        bid = bobbers[0][0]
+        for _ in range(150):
+            a.pump(0.1)
+            if a.data.get(bid, {}).get(9) == 1:
+                break
+        expect(a.data.get(bid, {}).get(9) == 1, f'a fish bites (biting entity data, {a.data.get(bid)})')
+        expect('minecraft:entity.fishing_bobber.splash' in a.sound_names(), f'with a splash ({a.sound_names()})')
+        a.spawned.clear(); a.events.clear()
+        a.use_item(0, 0); a.pump(0.5)
+        expect(bid in a.removed(), 'reeling in takes the bobber away')
+        expect(len(a.of(ITEM)) >= 1, f'the catch flies out ({a.spawned})')
+        expect(len(a.of(EXPERIENCE_ORB)) >= 1, f'with experience ({a.spawned})')
+        expect('minecraft:entity.fishing_bobber.retrieve' in a.sound_names(), f'the retrieve sound ({a.sound_names()})')
+
+    # ---- a bobber catches on a cow, and reeling in pulls it (entity event 31) ----
+    a.spawned.clear(); a.events.clear(); a.entity_events.clear()
+    a.run(f'summon cow {x + 0.5} {y} {z - 3.5} {{NoAI:1b}}', 0.4)
+    cows = a.of(COW)
+    a.use_item(180, 10); a.pump(0.8)
+    bobbers = a.of(FISHING_BOBBER)
+    expect(len(cows) == 1 and len(bobbers) == 1, f'a cow and a bobber ({a.spawned})')
+    if cows and bobbers:
+        bid, cid = bobbers[0][0], cows[0][0]
+        expect(a.data.get(bid, {}).get(8) == cid + 1, f'it caught on the cow (hooked entity data, {a.data.get(bid)}, cow {cid})')
+        a.use_item(180, 10); a.pump(0.4)
+        expect((bid, 31) in a.entity_events, f'entity event 31 pulls the cow in ({a.entity_events})')
     print('done')
 
 if __name__ == '__main__':

@@ -62,6 +62,8 @@ mod projectile;
 mod elytra;
 #[cfg(test)]
 mod firework_tests;
+#[cfg(test)]
+mod fishing_tests;
 mod lightning;
 #[cfg(test)]
 mod lightning_tests;
@@ -89,6 +91,8 @@ mod riding_tests;
 mod skeleton_tests;
 #[cfg(test)]
 mod spider_tests;
+#[cfg(test)]
+mod creeper_tests;
 mod redstone;
 #[cfg(test)]
 mod redstone_tests;

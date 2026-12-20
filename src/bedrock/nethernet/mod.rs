@@ -1,0 +1,422 @@
+//! NetherNet: the WebRTC transport Bedrock clients use since 1.26.60 (they no longer speak
+//! RakNet to servers).
+//!
+//! A client first asks for the server's details (`GET /v1/join`) and sends its SDP offer
+//! (`POST /v1/join/{networkId}`) over HTTP(S) on the server's TCP port ([`signaling`]), or
+//! over the LAN discovery channel on UDP 7551 ([`lan`]). The answer names Flint's own Bedrock
+//! UDP socket as the only ICE candidate address, so game traffic shares the RakNet port: STUN,
+//! DTLS and RakNet datagrams are told apart by their first byte (RFC 7983 ranges vs RakNet's
+//! IDs). Flint is an ICE-lite peer: it only answers the client's connectivity checks.
+//!
+//! Each connection is a sans-IO [`str0m::Rtc`] owned by the connection's task, fed the
+//! datagrams the receive loop routes to it, just like a RakNet [`super::raknet::Session`]: no
+//! extra sockets, threads or locks per player. Game batches travel without RakNet's 0xFE byte
+//! and without Minecraft encryption (DTLS encrypts), each prefixed by a one-byte count of the
+//! fragments still to come. Batches are fragmented and reassembled in place.
+
+pub mod identity;
+pub mod lan;
+pub mod signaling;
+
+use super::Datagram;
+use p384::PublicKey;
+use parking_lot::Mutex;
+use std::collections::{HashMap, VecDeque};
+use std::net::{IpAddr, SocketAddr};
+use std::time::Instant;
+use str0m::channel::ChannelId;
+use str0m::change::SdpOffer;
+use str0m::net::{Protocol, Receive};
+use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
+use tokio::sync::mpsc;
+
+/// Largest fragment payload: vanilla's `a=max-message-size` (256 KiB) minus the header byte.
+const MAX_SEGMENT: usize = 262_143;
+/// A reassembled batch may not grow past this (the game decompresses at most 8 MiB anyway).
+const MAX_MESSAGE: usize = 16 * 1024 * 1024;
+/// Data the SCTP association may hold unacknowledged: room for a burst of chunks.
+const MAX_BUFFERED: usize = 2 * 1024 * 1024;
+/// Remote addresses one connection may be reached from (its ICE candidates).
+const MAX_ADDRS: usize = 8;
+const RELIABLE: &str = "ReliableDataChannel";
+const UNRELIABLE: &str = "UnreliableDataChannel";
+
+/// State shared by every NetherNet connection.
+pub struct NetherNet {
+    /// One DTLS certificate for the whole run: the identity assertion over its fingerprint
+    /// is then signed once, not per connection.
+    cert: str0m::config::DtlsCert,
+    pub key: identity::ServerKey,
+    /// Connections by our ICE username fragment, so the first STUN request from a new
+    /// address finds its connection.
+    pending: Mutex<HashMap<String, (mpsc::Sender<Datagram>, usize)>>,
+    /// Addresses to advertise besides the ones a client reached us at (bedrock.public_address).
+    pub public: Vec<IpAddr>,
+    /// Our network ID on the LAN discovery channel.
+    pub network_id: u64,
+}
+
+/// Why an offer was turned down.
+pub enum Refused {
+    /// The client's identity is missing or does not verify (HTTP 403).
+    Identity(String),
+    /// The offer is malformed (HTTP 400).
+    Offer(String),
+}
+
+impl NetherNet {
+    pub fn new(key: identity::ServerKey, public: Vec<IpAddr>) -> Self {
+        str0m::crypto::from_feature_flags().install_process_default();
+        let provider = str0m::crypto::from_feature_flags();
+        let cert = provider.dtls_provider.generate_certificate().expect("DTLS certificate");
+        Self { cert, key, pending: Mutex::new(HashMap::new()), public, network_id: fastrand::u64(1..) }
+    }
+
+    /// Answer an SDP offer. `addrs` are the addresses to advertise as our ICE candidates
+    /// (their port is Flint's Bedrock UDP port); `assert` adds our identity (HTTP signaling
+    /// requires it; vanilla LAN answers have none); `require_identity` refuses offers without
+    /// a verifiable client identity. Returns the answer and the connection, not yet routed.
+    pub fn answer(&self, offer: &str, addrs: &[SocketAddr], assert: bool, require_identity: bool, client: SocketAddr) -> Result<(String, Session), Refused> {
+        // The identity line is NetherNet's, not WebRTC's: take it out before parsing.
+        let mut identity = None;
+        let mut cleaned = String::with_capacity(offer.len());
+        let mut max_message = 65_536usize;
+        for line in offer.lines() {
+            let line = line.trim_end_matches('\r');
+            if let Some(v) = line.strip_prefix("a=identity:") {
+                identity = Some(v.to_string());
+                continue;
+            }
+            if let Some(v) = line.strip_prefix("a=max-message-size:") {
+                max_message = v.trim().parse::<usize>().ok().filter(|&n| n > 1).unwrap_or(usize::MAX);
+            }
+            cleaned.push_str(line);
+            cleaned.push_str("\r\n");
+        }
+        let key = match identity {
+            Some(id) => match identity::verify_client(&id, &identity::fingerprints_json(offer)) {
+                Ok(k) => Some(k),
+                Err(e) if require_identity => return Err(Refused::Identity(e)),
+                Err(e) => {
+                    log::debug!("NetherNet offer from {client}: identity ignored ({e})");
+                    None
+                }
+            },
+            None if require_identity => return Err(Refused::Identity("offer without an identity".into())),
+            None => None,
+        };
+        let sdp = SdpOffer::from_sdp_string(&cleaned).map_err(|e| Refused::Offer(e.to_string()))?;
+        let now = Instant::now();
+        let mut rtc = Rtc::builder()
+            .set_ice_lite(true)
+            .set_dtls_cert(self.cert.clone())
+            .set_sctp_max_buffered_amount(MAX_BUFFERED)
+            .set_stats_interval(None)
+            .build(now);
+        let mut local = Vec::new();
+        for a in addrs {
+            if local.contains(a) {
+                continue;
+            }
+            match Candidate::host(*a, "udp") {
+                Ok(c) => {
+                    if rtc.add_local_candidate(c).is_some() {
+                        local.push(*a);
+                    }
+                }
+                Err(e) => log::debug!("NetherNet: no candidate for {a}: {e}"),
+            }
+        }
+        if local.is_empty() {
+            return Err(Refused::Offer("no address to offer the client".into()));
+        }
+        let answer = rtc.sdp_api().accept_offer(sdp).map_err(|e| Refused::Offer(e.to_string()))?;
+        let mut answer = answer.to_sdp_string();
+        if assert {
+            let line = format!("a=identity:{}\r\n", self.key.assertion(&identity::fingerprints_json(&answer)));
+            match answer.find("\r\nm=") {
+                Some(i) => answer.insert_str(i + 2, &line),
+                None => answer.push_str(&line),
+            }
+        }
+        let ufrag = answer.lines().find_map(|l| l.trim_end().strip_prefix("a=ice-ufrag:")).unwrap_or("").to_string();
+        let session = Session {
+            rtc,
+            local,
+            ufrag,
+            segment: max_message.saturating_sub(1).clamp(1, MAX_SEGMENT),
+            reliable: None,
+            unreliable: None,
+            partial: Vec::new(),
+            left: 0,
+            queue: VecDeque::new(),
+            sent: 0,
+            out: Vec::new(),
+            dirty: true,
+            timeout: None,
+            connected: false,
+            peer: client,
+            closed: false,
+            last_recv: now,
+            key,
+        };
+        Ok((answer, session))
+    }
+
+    /// Make a connection reachable: its first STUN request (from any address) finds it.
+    pub fn register(&self, s: &Session, tx: mpsc::Sender<Datagram>) {
+        self.pending.lock().insert(s.ufrag.clone(), (tx, 0));
+    }
+
+    pub fn unregister(&self, ufrag: &str) {
+        self.pending.lock().remove(ufrag);
+    }
+
+    /// The connection a STUN binding request from an unknown address is for, from its
+    /// USERNAME ("ours:theirs"). The connection itself checks the message's integrity.
+    pub fn route_stun(&self, data: &[u8]) -> Option<mpsc::Sender<Datagram>> {
+        let user = stun_username(data)?;
+        let ours = user.split(':').next()?;
+        let mut pending = self.pending.lock();
+        let (tx, addrs) = pending.get_mut(ours)?;
+        if *addrs >= MAX_ADDRS {
+            return None;
+        }
+        *addrs += 1;
+        Some(tx.clone())
+    }
+}
+
+/// True for a STUN message (RFC 5389: first two bits zero and the magic cookie).
+pub fn is_stun(d: &[u8]) -> bool {
+    d.len() >= 20 && d[0] < 2 && d[4..8] == [0x21, 0x12, 0xa4, 0x42]
+}
+
+fn stun_username(d: &[u8]) -> Option<&str> {
+    if !is_stun(d) || d[0..2] != [0x00, 0x01] {
+        return None; // not a binding request
+    }
+    let len = u16::from_be_bytes([d[2], d[3]]) as usize;
+    let body = d.get(20..20 + len)?;
+    let mut i = 0;
+    while i + 4 <= body.len() {
+        let ty = u16::from_be_bytes([body[i], body[i + 1]]);
+        let n = u16::from_be_bytes([body[i + 2], body[i + 3]]) as usize;
+        let v = body.get(i + 4..i + 4 + n)?;
+        if ty == 0x0006 {
+            return std::str::from_utf8(v).ok();
+        }
+        i += 4 + n.div_ceil(4) * 4;
+    }
+    None
+}
+
+/// One NetherNet connection: the WebRTC state plus NetherNet's message framing.
+pub struct Session {
+    rtc: Rtc,
+    /// Our candidate addresses. Datagrams reach Flint's wildcard socket without their
+    /// destination address, so each is credited to the first candidate of its family.
+    local: Vec<SocketAddr>,
+    pub ufrag: String,
+    segment: usize,
+    reliable: Option<ChannelId>,
+    unreliable: Option<ChannelId>,
+    /// A batch being reassembled (0xFE first, as RakNet batches are) and the fragments left.
+    partial: Vec<u8>,
+    left: u8,
+    /// Batches waiting for room in the SCTP send buffer, and how much of the front one went.
+    queue: VecDeque<Vec<u8>>,
+    sent: usize,
+    out: Vec<(SocketAddr, Vec<u8>)>,
+    /// Something may be waiting in `rtc` to be polled.
+    dirty: bool,
+    timeout: Option<Instant>,
+    connected: bool,
+    /// The client: its signaling address until ICE picks the address it talks from.
+    pub peer: SocketAddr,
+    pub closed: bool,
+    pub last_recv: Instant,
+    /// The key the client's identity assertion was signed with; its login must name it.
+    pub key: Option<PublicKey>,
+}
+
+impl Session {
+    /// Feed one datagram; whole game batches (starting with 0xFE) are appended to `out`.
+    pub fn receive(&mut self, d: &Datagram, out: &mut Vec<Vec<u8>>) {
+        let now = Instant::now();
+        let Some(dest) = self.local.iter().find(|a| a.is_ipv4() == d.from.is_ipv4()).or(self.local.first()).copied() else { return };
+        let Ok(recv) = Receive::new(Protocol::Udp, d.from, dest, &d.data) else { return };
+        self.last_recv = now;
+        if let Err(e) = self.rtc.handle_input(Input::Receive(now, recv)) {
+            log::debug!("NetherNet {}: {e}", self.peer);
+            self.closed = true;
+            return;
+        }
+        self.dirty = true;
+        self.poll(out);
+    }
+
+    /// Queue a finished batch (its first byte is RakNet's 0xFE, which becomes the first
+    /// fragment header).
+    pub fn send(&mut self, batch: Vec<u8>) {
+        if batch.len() > 1 {
+            self.queue.push_back(batch);
+            self.pump();
+        }
+    }
+
+    /// Hand queued batches to SCTP while its buffer has room. Fragments are written in place:
+    /// the byte before each fragment (0xFE, or the last byte of the fragment already sent)
+    /// becomes its header, so nothing is copied.
+    fn pump(&mut self) {
+        let Some(id) = self.reliable else { return };
+        let seg = self.segment;
+        while let Some(b) = self.queue.front_mut() {
+            let Some(mut ch) = self.rtc.channel(id) else { return };
+            let n = b.len() - 1;
+            let total = n.div_ceil(seg);
+            while self.sent < n {
+                let o = self.sent;
+                let len = seg.min(n - o);
+                b[o] = (total - 1 - o / seg) as u8;
+                match ch.write(true, &b[o..o + 1 + len]) {
+                    Ok(true) => self.sent += len,
+                    Ok(false) => {
+                        // Full: try again when the buffered amount drops.
+                        ch.set_buffered_amount_low_threshold(MAX_BUFFERED / 2);
+                        self.dirty = true;
+                        return;
+                    }
+                    Err(e) => {
+                        log::debug!("NetherNet {}: write: {e}", self.peer);
+                        self.closed = true;
+                        return;
+                    }
+                }
+            }
+            self.queue.pop_front();
+            self.sent = 0;
+            self.dirty = true;
+        }
+    }
+
+    fn poll(&mut self, msgs: &mut Vec<Vec<u8>>) {
+        loop {
+            match self.rtc.poll_output() {
+                Ok(Output::Timeout(t)) => {
+                    self.timeout = Some(t);
+                    break;
+                }
+                Ok(Output::Transmit(t)) => {
+                    if self.connected {
+                        // DTLS and SCTP only go to the address ICE picked.
+                        self.peer = t.destination;
+                    }
+                    self.out.push((t.destination, t.contents.into()))
+                }
+                Ok(Output::Event(ev)) => self.event(ev, msgs),
+                Err(e) => {
+                    log::debug!("NetherNet {}: {e}", self.peer);
+                    self.closed = true;
+                    break;
+                }
+            }
+        }
+        self.dirty = false;
+        if !self.rtc.is_alive() {
+            self.closed = true;
+        }
+    }
+
+    fn event(&mut self, ev: Event, msgs: &mut Vec<Vec<u8>>) {
+        match ev {
+            Event::Connected => {
+                self.connected = true;
+                log::debug!("NetherNet {}: DTLS connected", self.peer);
+            }
+            Event::IceConnectionStateChange(s) => {
+                log::trace!("NetherNet {}: ICE {s:?}", self.peer);
+                if s == IceConnectionState::Disconnected {
+                    self.closed = true;
+                }
+            }
+            Event::ChannelOpen(id, label) => match label.as_str() {
+                RELIABLE => {
+                    self.reliable = Some(id);
+                    self.pump();
+                }
+                UNRELIABLE => self.unreliable = Some(id),
+                _ => log::debug!("NetherNet {}: unexpected data channel {label:?}", self.peer),
+            },
+            Event::ChannelData(cd) => {
+                let mut data = cd.data;
+                let Some(&left) = data.first() else { return };
+                if Some(cd.id) == self.reliable {
+                    if self.partial.is_empty() {
+                        data[0] = 0xfe;
+                        if left == 0 {
+                            msgs.push(data);
+                        } else {
+                            self.partial = data;
+                            self.left = left;
+                        }
+                    } else if left + 1 == self.left && self.partial.len() + data.len() <= MAX_MESSAGE {
+                        self.partial.extend_from_slice(&data[1..]);
+                        self.left = left;
+                        if left == 0 {
+                            msgs.push(std::mem::take(&mut self.partial));
+                        }
+                    } else {
+                        log::debug!("NetherNet {}: bad fragment sequence", self.peer);
+                        self.closed = true;
+                    }
+                } else if Some(cd.id) == self.unreliable && left == 0 {
+                    data[0] = 0xfe;
+                    msgs.push(data);
+                }
+            }
+            Event::ChannelBufferedAmountLow(_) => self.pump(),
+            Event::ChannelClose(id) => {
+                if Some(id) == self.reliable {
+                    self.closed = true;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Datagrams to send now (after running due timers).
+    pub fn flush(&mut self) -> Vec<(SocketAddr, Vec<u8>)> {
+        let now = Instant::now();
+        if self.timeout.is_some_and(|t| t <= now) {
+            if let Err(e) = self.rtc.handle_input(Input::Timeout(now)) {
+                log::debug!("NetherNet {}: {e}", self.peer);
+                self.closed = true;
+            }
+            self.dirty = true;
+        }
+        if self.dirty {
+            let mut msgs = Vec::new();
+            self.poll(&mut msgs);
+            self.pump();
+            if self.dirty {
+                self.poll(&mut msgs);
+            }
+        }
+        std::mem::take(&mut self.out)
+    }
+
+    pub fn next_deadline(&self) -> Option<Instant> {
+        self.timeout
+    }
+
+    pub fn has_output(&self) -> bool {
+        self.dirty || !self.out.is_empty()
+    }
+
+    /// Close politely: SCTP shutdown and DTLS close_notify go out with the next flush.
+    pub fn disconnect(&mut self) {
+        let _ = self.rtc.close();
+        self.dirty = true;
+    }
+}

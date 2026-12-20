@@ -18,6 +18,7 @@ use crate::game::mob::{self, Damage, Mob, MobType, combat};
 use crate::nbt::Tag;
 
 mod firework;
+mod fishing;
 
 /// A block a ray reached (vanilla `BlockHitResult`): the point, the block, the face it went
 /// in through, and whether the ray started inside the block's shape.
@@ -351,6 +352,8 @@ fn bedrock_sound(java: &str) -> &'static str {
         | "entity.wind_charge.throw" => "throw",
         "entity.player.teleport" => "teleport",
         "entity.firework_rocket.launch" | "entity.firework_rocket.shoot" => "launch",
+        "entity.fishing_bobber.throw" => "throw",
+        "entity.fishing_bobber.splash" => "splash",
         _ => "",
     }
 }
@@ -403,6 +406,7 @@ impl Sim {
                 Some(Class::Throwable) => self.throwable_tick(&mut m),
                 Some(Class::Hurting) => self.hurting_tick(&mut m),
                 Some(Class::Firework) => self.firework_tick(&mut m),
+                Some(Class::Bobber) => self.bobber_tick(&mut m),
                 None if m.ty == ty::AREA_EFFECT_CLOUD => self.cloud_tick(&mut m),
                 None if m.ty == ty::LIGHTNING_BOLT => self.lightning_tick(&mut m),
                 None => {}
@@ -861,6 +865,7 @@ impl Sim {
             Some(Class::Throwable) => self.throwable_hit(m, owner, hit),
             Some(Class::Hurting) => self.hurting_hit(m, owner, hit),
             Some(Class::Firework) => self.firework_hit(m, owner, hit),
+            Some(Class::Bobber) => self.bobber_hit(m, hit),
             None => {}
         }
         false
@@ -2185,6 +2190,7 @@ impl Sim {
             "crossbow" => return self.use_crossbow(id, hand),
             "trident" => return self.start_aiming_trident(id, hand),
             "firework_rocket" => return self.boost_with_firework(id, hand),
+            "fishing_rod" => return self.use_fishing_rod(id, hand),
             _ => return false,
         };
         if self.on_cooldown(id, stack.id) {

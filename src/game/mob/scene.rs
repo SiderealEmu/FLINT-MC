@@ -83,6 +83,8 @@ impl Ent {
     pub const RIDDEN: u32 = 1 << 25;
     /// An armadillo curled up or about to (`Armadillo.isScared`: not idle).
     pub const SCARED: u32 = 1 << 26;
+    /// A charged creeper (`Creeper.isPowered`).
+    pub const CHARGED: u32 = 1 << 27;
 
     #[inline]
     pub fn has(&self, f: u32) -> bool {

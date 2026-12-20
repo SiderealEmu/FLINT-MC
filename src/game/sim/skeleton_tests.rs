@@ -10,6 +10,8 @@ use crate::game::mob::types_gen::{id as ty, meta};
 
 fn night(s: &mut Sim) {
     s.set_clock(crate::game::time::OVERWORLD, 18000);
+    // No natural spawns: a creeper wandering in could blow the test's mobs up.
+    s.rules.set("spawn_mobs", 0);
 }
 
 /// Mob ticks with the projectile ticks after them, game time moving on (goals read it).

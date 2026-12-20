@@ -8,7 +8,7 @@ tested, and how the repository is laid out. What is still missing is on the
 | | Version | Protocol |
 |---|---|---|
 | Java Edition | 26.4.1 | 779 |
-| Bedrock Edition | 1.26.70 | 2259 (RakNet) |
+| Bedrock Edition | 1.26.71 | 2259 (NetherNet and RakNet) |
 
 ## Performance
 
@@ -69,6 +69,13 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
 - **The game loop sleeps when nothing happens.** It wakes on events, and runs at 20 Hz only
   while someone is moving. Movement is batched into one shared message per tick, and each
   connection sends everything queued in a single system call.
+- **NetherNet shares RakNet's socket and threads.** Bedrock's WebRTC transport runs on the
+  same UDP socket as RakNet: ICE checks are routed to their connection by ICE username, then
+  by address, and each connection's WebRTC state (str0m, sans-IO) lives in the task that
+  already runs that player, so there are no extra threads or sockets per player. Flint is an
+  ICE-lite peer with one DTLS certificate per run. Game traffic is encrypted only by DTLS
+  (AES-GCM, hardware accelerated), not also by Minecraft's byte-at-a-time AES-CFB8, so online
+  mode costs Bedrock players far less on NetherNet than on RakNet.
 - **Small binary, small heap.** It uses mimalloc, fat LTO and `panic=abort`, with no
   garbage collector and no JIT warm-up.
 
@@ -78,8 +85,11 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
 - Java: status ping, online and offline login, the configuration phase with vanilla registries and
   tags, chunk streaming and unloading, movement, other players (tab list, spawning,
   movement, arm swing), chat, commands with tab completion, block breaking and placing.
-- Bedrock: LAN/server-list ping, RakNet (reliability, ordering, splitting, ACK/NACK,
-  resends), online and offline login, resource-pack handshake, StartGame, item registry, chunk
+- Bedrock: both transports. NetherNet (WebRTC), the only one Bedrock 1.26.60 and newer use:
+  the HTTP join endpoint on the game port, LAN discovery on UDP 7551 with LAN signaling,
+  identity assertions in both directions, and NetherNet's message framing. RakNet for
+  older clients (server-list ping, reliability, ordering, splitting, ACK/NACK, resends).
+  Then online and offline login, resource-pack handshake, StartGame, item registry, chunk
   streaming, movement, chat, commands, block breaking (server-authoritative) and placing,
   other players (player list with skins, spawning, movement, arm swing). A Bedrock player's
   own skin is shown to other Bedrock players; Java players appear to Bedrock players with a
@@ -251,9 +261,7 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
 ## Not done yet
 
 The [to-do list](../TODO.md) has everything that is still missing, by area, with what is
-being worked on now. Bedrock uses RakNet; Bedrock 1.26.50 and later can also use NetherNet
-(WebRTC), but current clients still speak RakNet. The transport is kept separate so NetherNet
-can be added later.
+being worked on now.
 
 ## Running and configuration
 
@@ -276,7 +284,16 @@ Players then join the server in one of two ways:
 
 - **Java:** connect to `your-host:25565`.
 - **Bedrock:** add a server with `your-host` and port `19132`. Flint also appears under
-  LAN games.
+  LAN games (it answers LAN discovery on UDP 7551; another Bedrock server or game on the
+  same machine can hold that port, and Flint then logs that it is not LAN-visible).
+
+For players outside your network, forward port 19132 for **both UDP and TCP**. Bedrock
+1.26.60 and newer connect over NetherNet: the game first asks the server for a connection
+over HTTP on TCP 19132, then plays over UDP 19132. On its first start Flint creates
+`nethernet-key.pem`, the key Bedrock games remember the server by: they ask the player once
+whether to trust a new server, and again only if the key changes, so keep the file when you
+move the server. To skip that question, serve the join endpoint over HTTPS by setting
+`tls_cert` and `tls_key` to a certificate for the domain players type.
 
 Type any vanilla command in the console (`op <name>`, `whitelist add <name>`, `list`,
 `stop`, ...). Set `FLINT_LOG=debug` for verbose logs.
@@ -310,8 +327,14 @@ compression_threshold = 256   # -1 disables compression (good on a LAN)
 
 [bedrock]
 enabled = true
-bind = "0.0.0.0:19132"
+bind = "0.0.0.0:19132"        # forward UDP and TCP: NetherNet signals over TCP, plays over UDP
 compression_threshold = 256
+nethernet = true              # NetherNet (WebRTC), how Bedrock 1.26.60+ joins; RakNet stays on
+lan_visibility = true         # answer LAN discovery (UDP 7551) to appear under LAN games
+public_address = ""           # IPs to offer NetherNet clients (comma-separated); empty = the
+                              # address the client reached plus the local address
+tls_cert = ""                 # PEM certificate chain for HTTPS signaling (no trust prompt)
+tls_key = ""                  # its private key
 
 [rcon]                    # remote console; stays off without a password
 enabled = false
@@ -352,6 +375,14 @@ timeout_ms = 1000         # longest one event may run before the plugin is stopp
   with a Java player. Two of these clients saw each other (player list with their 256×256
   skins, spawn, leave), and saw 100 walking Java bots, decoding all 37,722 movement packets
   each; a Java bot saw the Bedrock player spawn.
+- **NetherNet.** [`tools/nethernet_bot`](../tools/nethernet_bot), a gophertunnel and
+  go-nethernet client whose decoders reject packets with bytes left over, joined Flint by
+  address (HTTP signaling, also from the same machine) and from the LAN games list (UDP 7551
+  discovery and LAN signaling), spawned in about 0.24 s and decoded all 113 chunks and every
+  other packet. Mojang's Bedrock Dedicated Server 1.26.71 served as the reference for the
+  signaling, SDP answers and LAN packets. The RakNet survival checks still pass. Unit tests
+  cover the identity assertions (Flint's verifies the way a client checks it) and the LAN
+  packet encryption. Not yet tried with the official game.
 - **Survival, Java.** [`tools/survival_bot.py`](../tools/survival_bot.py) runs two Java
   players through mining, pickup, placing, dropping, fall damage, PvP, void death and
   respawn (11 checks), and records every packet. Vanilla's codecs, loaded with the full
@@ -442,7 +473,7 @@ src/
   world/             chunks (packed palettes), region files, light engine, encoders
   net/               byte buffers, deflate splicing, thread-local compression
   java/              TCP framing, login/config/play state machine
-  bedrock/           RakNet, batches, login/StartGame/play
+  bedrock/           RakNet, NetherNet (WebRTC, signaling, LAN discovery), login/StartGame/play
   data/              generated ids and mappings (from tools/gen_assets.py)
   plugin/            WebAssembly plugin runtime (wasmtime): loading, sandbox, server calls
 plugin-sdk/          plugin format (wit/flint.wit), Rust SDK and example plugins
@@ -460,6 +491,7 @@ tools/
   gen_commands.py    regenerates the command tree and translations from the vanilla jar
   parity/            runs the same redstone scenarios on vanilla and Flint and compares them
   bedrock_tests/     scripted Bedrock clients (bedrock-protocol) for the same checks
+  nethernet_bot/     Go client (gophertunnel) that joins over NetherNet by address or LAN
 bench/run_bench.py   benchmark harness (Linux; reads /proc)
 ```
 

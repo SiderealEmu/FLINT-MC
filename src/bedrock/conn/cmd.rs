@@ -232,7 +232,7 @@ impl Conn {
             b.str(&msg);
             b.str("");
         });
-        self.rak.unthrottle();
+        self.link.unthrottle();
         self.view.kicked = true;
     }
 
