@@ -103,6 +103,17 @@ pub struct Node {
     /// Permission level needed to use the node (0: everyone).
     pub level: u8,
     pub suggest: Option<Suggest>,
+    /// What the command does (plugin commands; Bedrock shows it in its command list).
+    pub description: Option<Box<str>>,
+}
+
+/// A top-level command added to vanilla's (a plugin command).
+#[derive(Clone, Debug)]
+pub struct Extra {
+    pub name: String,
+    /// Permission level needed.
+    pub level: u8,
+    pub description: String,
 }
 
 pub struct Tree {
@@ -111,6 +122,12 @@ pub struct Tree {
     literal_index: Vec<HashMap<Box<str>, u32>>,
     /// Argument children of each node.
     arg_children: Vec<Vec<u32>>,
+}
+
+impl std::fmt::Debug for Tree {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Tree({} nodes)", self.nodes.len())
+    }
 }
 
 pub const ROOT: u32 = 0;
@@ -356,6 +373,7 @@ impl Tree {
                 executable: v.get("executable").and_then(Value::as_bool).unwrap_or(false),
                 level: level_of(v.get("permissions")),
                 suggest,
+                description: None,
             });
             if let Some(r) = v.get("redirect").and_then(Value::as_array) {
                 redirects.push((id, r.iter().filter_map(|x| x.as_str().map(String::from)).collect()));
@@ -380,21 +398,48 @@ impl Tree {
             }
             tree.nodes[id as usize].redirect = Some(at);
         }
-        for n in &tree.nodes {
+        tree.index();
+        tree
+    }
+
+    /// Fill in the literal and argument lookup tables from the nodes.
+    fn index(&mut self) {
+        self.literal_index.clear();
+        self.arg_children.clear();
+        for n in &self.nodes {
             let mut lit = HashMap::new();
             let mut args = Vec::new();
             for &c in &n.children {
-                match tree.nodes[c as usize].kind {
+                match self.nodes[c as usize].kind {
                     Kind::Literal => {
-                        lit.insert(tree.nodes[c as usize].name.clone(), c);
+                        lit.insert(self.nodes[c as usize].name.clone(), c);
                     }
                     _ => args.push(c),
                 }
             }
-            tree.literal_index.push(lit);
-            tree.arg_children.push(args);
+            self.literal_index.push(lit);
+            self.arg_children.push(args);
         }
-        tree
+    }
+
+    /// This tree with more top-level commands (plugin commands): each takes any text after
+    /// its name, which Java clients ask the server to complete. A vanilla command of the
+    /// same name is replaced.
+    pub fn with_extra(&self, extra: &[Extra]) -> Tree {
+        let mut nodes = self.nodes.clone();
+        let mut root = nodes[ROOT as usize].children.clone();
+        for e in extra {
+            root.retain(|&c| *nodes[c as usize].name != *e.name);
+            let arg = nodes.len() as u32;
+            nodes.push(Node { name: "args".into(), kind: Kind::Argument(Parser::Greedy), children: Vec::new(), redirect: None, executable: true, level: e.level, suggest: Some(Suggest::AskServer), description: None });
+            let lit = nodes.len() as u32;
+            nodes.push(Node { name: e.name.as_str().into(), kind: Kind::Literal, children: vec![arg], redirect: None, executable: true, level: e.level, suggest: None, description: Some(e.description.as_str().into()) });
+            root.push(lit);
+        }
+        nodes[ROOT as usize].children = root;
+        let mut t = Tree { nodes, literal_index: Vec::new(), arg_children: Vec::new() };
+        t.index();
+        t
     }
 
     pub fn node(&self, id: u32) -> &Node {

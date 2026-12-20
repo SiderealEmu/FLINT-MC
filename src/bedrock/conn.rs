@@ -1159,7 +1159,7 @@ impl Conn {
         }
         match ev {
             Event::Message { text, overlay } => self.message_event(text, *overlay),
-            Event::Commands { level } => self.commands_event(*level),
+            Event::Commands { level, tree } => self.commands_event(*level, tree.as_deref()),
             Event::Kick(reason) => self.kick_event(reason),
             Event::Cmd(ev) => self.cmd_event(ev),
             Event::Chat(line) => {

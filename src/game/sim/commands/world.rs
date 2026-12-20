@@ -46,7 +46,7 @@ impl Sim {
 
     /// Place a block from a `block_state` argument: vanilla `BlockInput.place` with the
     /// command flags `2 | (strict ? 816 : 256)`. False if nothing changed.
-    fn place_input(&mut self, b: &BlockInput, pos: [i32; 3], strict: bool) -> bool {
+    pub(in crate::game::sim) fn place_input(&mut self, b: &BlockInput, pos: [i32; 3], strict: bool) -> bool {
         use super::update::fl;
         let flags = fl::CLIENTS | if strict { 816 } else { fl::SKIP_BE_SIDE_EFFECTS };
         let mut state = if strict { b.state } else { self.update_from_neighbour_shapes(b.state, pos) };
@@ -84,7 +84,7 @@ impl Sim {
     }
 
     /// Vanilla `Level.updateNeighboursOnBlockSet`, run after a non-strict command placement.
-    fn update_neighbours_on_block_set(&mut self, pos: [i32; 3], old: u16) {
+    pub(in crate::game::sim) fn update_neighbours_on_block_set(&mut self, pos: [i32; 3], old: u16) {
         use crate::game::kind;
         let now = self.bs(pos);
         if kind::block(old) != kind::block(now) {

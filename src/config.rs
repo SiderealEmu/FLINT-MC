@@ -45,6 +45,26 @@ pub struct Config {
     /// `/defaultgamemode` also changes the game mode of everyone online.
     pub force_gamemode: bool,
     pub rcon: RconConfig,
+    pub plugins: PluginsConfig,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct PluginsConfig {
+    /// Load WebAssembly plugins (`*.wasm`) from `folder`.
+    pub enabled: bool,
+    /// Holds the plugins and, inside it, each plugin's data folder.
+    pub folder: String,
+    /// Memory each plugin may use (MB).
+    pub max_memory_mb: u32,
+    /// A plugin call running longer than this (ms) is stopped and the plugin disabled.
+    pub timeout_ms: u32,
+}
+
+impl Default for PluginsConfig {
+    fn default() -> Self {
+        Self { enabled: true, folder: "plugins".into(), max_memory_mb: 64, timeout_ms: 1000 }
+    }
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -108,6 +128,7 @@ impl Default for Config {
             broadcast_rcon_to_ops: true,
             force_gamemode: false,
             rcon: RconConfig::default(),
+            plugins: PluginsConfig::default(),
         }
     }
 }
@@ -183,6 +204,17 @@ compression_threshold = 256
 enabled = false
 bind = "0.0.0.0:25575"
 password = ""
+
+# Plugins: drop Flint plugins (*.wasm) into the folder and they load at start-up, or with
+# /plugins reload. They run on the server only and work for Java and Bedrock players alike.
+[plugins]
+enabled = true
+folder = "plugins"
+# Memory each plugin may use, in MB.
+max_memory_mb = 64
+# A plugin call that runs longer than this many milliseconds is stopped and the plugin
+# switched off.
+timeout_ms = 1000
 "#;
 
 impl Config {

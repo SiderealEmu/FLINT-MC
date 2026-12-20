@@ -7,3 +7,4 @@ flint.toml
 /world
 /tools/*/logs
 __pycache__/
+/plugin-sdk/target
