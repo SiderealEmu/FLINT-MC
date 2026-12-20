@@ -60,6 +60,12 @@ pub struct Config {
     pub accepts_transfers: bool,
     /// Contact shown with the server status (vanilla status-contact-details); empty: none.
     pub status_contact_details: String,
+    /// Answer GameSpy4 queries on UDP `query_port` (vanilla enable-query, query.port).
+    pub enable_query: bool,
+    pub query_port: i64,
+    /// Kick Java players who send more packets a second than this on average (vanilla
+    /// rate-limit); 0: no limit.
+    pub rate_limit: i32,
     /// Milliseconds one game tick may take before the server counts as crashed and shuts
     /// down (vanilla max-tick-time); 0 or less: never.
     pub max_tick_time: i64,
@@ -194,6 +200,9 @@ impl Default for Config {
             accepts_transfers: false,
             prevent_proxy_connections: false,
             max_tick_time: 60000,
+            rate_limit: 0,
+            enable_query: false,
+            query_port: 25565,
             status_contact_details: String::new(),
             max_world_size: 29_999_984,
             log_ips: true,
@@ -293,6 +302,12 @@ hide_online_players = false
 accepts_transfers = false
 # Contact shown with the server status (vanilla status-contact-details).
 status_contact_details = ""
+# Answer status queries (the GameSpy4 protocol server lists and monitoring tools use) on
+# this UDP port, at the Java listener's address.
+enable_query = false
+query_port = 25565
+# Kick Java players who send more than this many packets a second on average; 0: no limit.
+rate_limit = 0
 # If one game tick takes longer than this many milliseconds the server counts itself as
 # crashed: it writes a report to crash-reports/ and exits. 0 turns that off.
 max_tick_time = 60000

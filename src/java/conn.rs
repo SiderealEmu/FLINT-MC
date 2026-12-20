@@ -576,6 +576,7 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
         awaiting_tp: 0,
         keepalive_pending: None,
         kicked: false,
+        rate_limit: cfg.rate_limit,
     };
     let result = p.run(rx, join.others, join.entities, join.time, join.weather).await;
     game.send(ToGame::Leave { id });
@@ -656,6 +657,8 @@ struct Play {
     keepalive_pending: Option<i64>,
     /// Kicked: the disconnect packet is queued; close once it is written.
     kicked: bool,
+    /// Packets a second the client may send on average (vanilla rate-limit); 0: no limit.
+    rate_limit: i32,
 }
 
 impl Play {
@@ -665,6 +668,11 @@ impl Play {
 
         let mut keepalive = tokio::time::interval(Duration::from_secs(15));
         keepalive.tick().await;
+        // Vanilla's `Connection.tickSecond`: a smoothed count of the packets received each
+        // second, which rate-limit kicks on.
+        let mut second = tokio::time::interval(Duration::from_secs(1));
+        second.tick().await;
+        let (mut received, mut average) = (0u32, 0f32);
         loop {
             tokio::select! {
                 n = self.c.sock.read_buf(&mut self.c.rd.buf) => {
@@ -673,10 +681,21 @@ impl Play {
                     let start = self.c.rd.buf.len() - n;
                     self.c.rd.decrypt_from(start);
                     while let Some(p) = self.c.rd.next()? {
+                        received += 1;
                         let mut r = Reader::new(p.as_slice());
                         let id = r.var()?;
                         let body = r.rest().to_vec();
                         self.handle(id, &body)?;
+                    }
+                }
+                _ = second.tick(), if self.rate_limit > 0 => {
+                    average = packet_average(received, average);
+                    received = 0;
+                    if average > self.rate_limit as f32 {
+                        log::warn!("Player exceeded rate-limit (sent {average:?} packets per second)");
+                        self.c.send(cb::DISCONNECT, |b| crate::text::Text::key("disconnect.exceeded_packet_rate").write_java(b));
+                        self.c.flush().await?;
+                        return Ok(());
                     }
                 }
                 ev = rx.recv() => {
@@ -710,7 +729,7 @@ impl Play {
                 }
                 _ = keepalive.tick() => {
                     if self.keepalive_pending.is_some() {
-                        self.c.send(cb::DISCONNECT, |b| b.text_nbt("Timed out"));
+                        self.c.send(cb::DISCONNECT, |b| crate::text::Text::key("disconnect.timeout").write_java(b));
                         self.c.flush().await?;
                         return Ok(());
                     }
@@ -2223,6 +2242,11 @@ impl Play {
     }
 }
 
+/// `Mth.lerp(0.75, received, average)`: the new smoothed packets-per-second figure.
+fn packet_average(received: u32, average: f32) -> f32 {
+    received as f32 + 0.75 * (average - received as f32)
+}
+
 fn put_properties(b: &mut Vec<u8>, props: &[super::auth::Property]) {
     b.var(props.len() as i32);
     for p in props {
@@ -2259,6 +2283,20 @@ mod tests {
         assert!(pack.prompt.is_none());
         cfg.resource_pack_id = "nope".into();
         assert!(ResourcePack::from_config(&cfg).is_none());
+    }
+
+    #[test]
+    fn rate_limit_average_is_smoothed_like_vanilla() {
+        // A burst of 400 packets in one second reads as 100, then decays by a quarter.
+        let a = packet_average(400, 0.0);
+        assert_eq!(a, 100.0);
+        assert_eq!(packet_average(0, a), 75.0);
+        // A steady 20 a second creeps up towards 20 and never passes it.
+        let mut avg = 0.0;
+        for _ in 0..100 {
+            avg = packet_average(20, avg);
+        }
+        assert!(avg > 19.99 && avg <= 20.0);
     }
 
     #[test]

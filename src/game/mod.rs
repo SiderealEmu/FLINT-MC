@@ -576,6 +576,10 @@ impl GameHandle {
         fastrand::shuffle(&mut sample);
         sample
     }
+    /// Everyone online, in join order (the query protocol's player list).
+    pub fn player_names(&self) -> Vec<String> {
+        self.listing.lock().iter().map(|l| l.name.to_string()).collect()
+    }
     pub fn online(&self) -> usize {
         self.online.load(Ordering::Relaxed)
     }

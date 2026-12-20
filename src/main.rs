@@ -25,6 +25,7 @@ mod logger;
 mod nbt;
 mod net;
 mod plugin;
+mod query;
 mod rcon;
 mod text;
 mod vanilla;
@@ -160,6 +161,11 @@ async fn run(mut cfg: config::Config) {
                 Err(e) => log::error!("RCON listener failed: {e}"),
             }
         }
+    }
+    if cfg.enable_query {
+        let port = cfg.java.bind.parse::<std::net::SocketAddr>().map(|a| a.port()).unwrap_or(25565);
+        let info = query::Info { motd: cfg.motd.clone(), world: cfg.world.clone(), max_players: cfg.max_players, port, host_ip: String::new() };
+        let _ = query::listen(&cfg.java.bind, cfg.query_port, info, game.clone()).await;
     }
     log::info!("Flint ready in {:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
     // The console runs every vanilla command as the server (level 4); /stop or Ctrl+C stops.
