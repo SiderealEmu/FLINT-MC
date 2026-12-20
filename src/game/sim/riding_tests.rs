@@ -202,3 +202,14 @@ fn dead_passengers_and_vehicles() {
     t.tick_mobs();
     assert!(t.passengers_of(cow2).is_empty());
 }
+
+#[test]
+fn summoning_entities_that_are_not_mobs() {
+    // Vanilla runs finalizeSpawn only for mobs: a marker has no mob flags to set.
+    let mut t = sim("summon-marker");
+    for name in ["marker", "armor_stand", "item_display", "interaction"] {
+        if crate::game::mob::types::by_name(name).is_some_and(|ty| crate::game::mob::types::get(ty).has(crate::game::mob::MobType::SUMMON)) {
+            assert!(t.summon(name, [0.5, -60.0, 0.5]).is_some(), "{name}");
+        }
+    }
+}

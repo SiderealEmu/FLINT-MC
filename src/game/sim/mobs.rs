@@ -274,7 +274,9 @@ impl Sim {
         let world = self.world.clone();
         let region = Region::new(&world);
         let mut out = Vec::new();
-        {
+        // EntityType.spawn: only a Mob gets finalizeSpawn (markers, display entities and the
+        // like have no mob data to set up).
+        if m.t.is_a(mob::types_gen::base::MOB) {
             let mut cx = env.cx(&region, &scene, &mut out);
             let b = m.b;
             b.finalize_spawn(&mut m, &mut cx, &mut mob::spawn::Group::default());
