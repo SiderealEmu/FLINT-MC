@@ -38,6 +38,8 @@ pub enum Class {
     Throwable,
     /// `AbstractHurtingProjectile`: wind charges, fireballs, wither skulls, dragon fireballs.
     Hurting,
+    /// `FireworkRocketEntity`.
+    Firework,
 }
 
 /// The class a type flies as, for the types Flint flies.
@@ -47,6 +49,7 @@ pub fn class(ty: u16) -> Option<Class> {
         id::SNOWBALL | id::EGG | id::ENDER_PEARL | id::EXPERIENCE_BOTTLE | id::SPLASH_POTION | id::LINGERING_POTION => Some(Class::Throwable),
         _ if super::types::get(ty).name == "ice_ball" => Some(Class::Throwable),
         id::WIND_CHARGE | id::BREEZE_WIND_CHARGE | id::FIREBALL | id::SMALL_FIREBALL | id::WITHER_SKULL | id::DRAGON_FIREBALL => Some(Class::Hurting),
+        id::FIREWORK_ROCKET => Some(Class::Firework),
         _ => None,
     }
 }
@@ -98,6 +101,11 @@ pub struct Proj {
     pub no_deflect: i32,
     /// `LargeFireball.explosionPower`.
     pub explosion_power: i32,
+    // ----- FireworkRocketEntity -----
+    /// The age it bursts at (`lifetime`; `life` counts up to it).
+    pub lifetime: i32,
+    /// The entity it is fastened to (`attachedToEntity`): a gliding player it pushes along.
+    pub attached: Option<i32>,
 }
 
 /// `Fireball`: the large and small fireballs, which carry an item (a fire charge).
@@ -281,8 +289,73 @@ pub fn set_item(m: &mut Mob, item: ItemStack) {
                 p.item = item;
             }
         }
+        // `DATA_ID_FIREWORKS_ITEM`: the rocket, whose explosions the client draws.
+        Some(Class::Firework) => {
+            let item = if item.is_empty() { default_item(ty) } else { item };
+            m.data.set(meta::FIREWORK_ROCKET_ENTITY_ID_FIREWORKS_ITEM, super::data::Value::Item(item.clone()));
+            if let Some(p) = proj_mut(m) {
+                p.item = item;
+            }
+        }
         Some(Class::Hurting) | None => {}
     }
+}
+
+/// `Fireworks.flightDuration` of a rocket item (0 without the component).
+pub fn flight_duration(item: &ItemStack) -> i32 {
+    match item.component("fireworks") {
+        Some(Tag::Compound(c)) => c.int("flight_duration").unwrap_or(0) as i32,
+        _ => 0,
+    }
+}
+
+/// `Fireworks.explosions` of a rocket item.
+pub fn explosions(item: &ItemStack) -> Vec<&Compound> {
+    match item.component("fireworks") {
+        Some(Tag::Compound(c)) => c.list("explosions").unwrap_or(&[]).iter().filter_map(|t| t.as_compound()).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// `FireworkRocketEntity(level, x, y, z, stack)`: a rocket rising from a point, a little off
+/// the vertical, that bursts after ten ticks a flight duration level (one more for the
+/// rocket itself) and 0 to 11 more.
+pub fn firework(pos: [f64; 3], item: ItemStack) -> Mob {
+    let mut m = new(id::FIREWORK_ROCKET, pos);
+    let flights = 1 + flight_duration(&item);
+    set_item(&mut m, item);
+    m.vel = [m.rng.triangle(0.0, 0.002297), 0.05, m.rng.triangle(0.0, 0.002297)];
+    let lifetime = 10 * flights + m.rng.int(6) + m.rng.int(7);
+    if let Some(p) = proj_mut(&mut m) {
+        p.lifetime = lifetime;
+    }
+    m
+}
+
+/// A rocket a gliding entity set off (`FireworkRocketEntity(level, stack, stuckTo)`): it
+/// rides along with them, pushing them the way they look.
+pub fn firework_attached(item: ItemStack, s: &Shooter) -> Mob {
+    let mut m = firework(s.pos, item);
+    set_owner(&mut m, Some((s.id, s.uuid, s.player)));
+    m.data.set(meta::FIREWORK_ROCKET_ENTITY_ATTACHED_TO_TARGET, super::data::Value::OptUint(Some(s.id as u32)));
+    if let Some(p) = proj_mut(&mut m) {
+        p.attached = Some(s.id);
+    }
+    m
+}
+
+/// A rocket shot like an arrow (crossbows, dispensers): it keeps the speed it was shot at
+/// instead of speeding up (`shotAtAngle`). Aim it with `shoot`.
+pub fn firework_shot(item: ItemStack, pos: [f64; 3], owner: Option<(i32, Uuid, bool)>) -> Mob {
+    let mut m = firework(pos, item);
+    set_owner(&mut m, owner);
+    m.data.set_bool(meta::FIREWORK_ROCKET_ENTITY_SHOT_AT_ANGLE, true);
+    m
+}
+
+/// `isShotAtAngle`.
+pub fn shot_at_angle(m: &Mob) -> bool {
+    m.data.get(meta::FIREWORK_ROCKET_ENTITY_SHOT_AT_ANGLE).as_bool()
 }
 
 /// `PotionContents.getColor` for a tipped arrow (None for an arrow without potion contents).
@@ -585,6 +658,9 @@ impl Behavior for ProjectileBehavior {
         if is_fireball(m.ty) {
             m.data.set(meta::FIREBALL_ITEM_STACK, super::data::Value::Item(default_item(m.ty)));
         }
+        if m.ty == id::FIREWORK_ROCKET {
+            m.data.set(meta::FIREWORK_ROCKET_ENTITY_ID_FIREWORKS_ITEM, super::data::Value::Item(default_item(m.ty)));
+        }
     }
 
     fn hurt_non_living(&self, m: &mut Mob, _cx: &mut Cx, _d: Damage, _amount: f32) -> bool {
@@ -645,6 +721,12 @@ impl Behavior for ProjectileBehavior {
                     c.insert("dangerous", Tag::Byte(is_dangerous(m) as i8));
                 }
             }
+            Some(Class::Firework) => {
+                c.insert("Life", Tag::Int(p.life));
+                c.insert("LifeTime", Tag::Int(p.lifetime));
+                c.insert("FireworksItem", Tag::Compound(p.item.to_nbt()));
+                c.insert("ShotAtAngle", Tag::Byte(shot_at_angle(m) as i8));
+            }
             None => {}
         }
     }
@@ -699,6 +781,14 @@ impl Behavior for ProjectileBehavior {
                 if ty == id::WITHER_SKULL {
                     set_dangerous(m, flag("dangerous"));
                 }
+            }
+            Some(Class::Firework) => {
+                let item = c.compound("FireworksItem").map(ItemStack::from_nbt).unwrap_or_else(|| default_item(ty));
+                set_item(m, item);
+                m.data.set_bool(meta::FIREWORK_ROCKET_ENTITY_SHOT_AT_ANGLE, flag("ShotAtAngle"));
+                let p = proj_mut(m).unwrap();
+                p.life = c.int("Life").unwrap_or(0) as i32;
+                p.lifetime = c.int("LifeTime").unwrap_or(0) as i32;
             }
             None => {}
         }

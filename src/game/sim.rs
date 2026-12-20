@@ -59,6 +59,9 @@ mod mobs;
 mod time;
 mod pistons;
 mod projectile;
+mod elytra;
+#[cfg(test)]
+mod firework_tests;
 mod lightning;
 #[cfg(test)]
 mod lightning_tests;
@@ -1036,6 +1039,7 @@ impl Sim {
                     }
                 }
             }
+            ToGame::Glide { id, on } => self.player_glide(id, on),
             ToGame::Respawn { id } => self.respawn(id),
             ToGame::Stop { .. } => {} // handled by the game loop
             ToGame::Save { reply } => {
@@ -1312,6 +1316,7 @@ impl Sim {
         for id in ids {
             self.sleep_tick(id);
             self.tick_player(id);
+            self.player_fall_flying(id);
             self.player_environment(id);
             self.player_shoulders(id);
             self.tick_maps(id);
@@ -2123,6 +2128,10 @@ impl Sim {
         }
         if info.name == "end_crystal" {
             self.use_end_crystal(id, slot, [x, y, z], clicked);
+            return;
+        }
+        if info.name == "firework_rocket" {
+            self.use_firework_on(id, hand, [x, y, z], face, cursor);
             return;
         }
         if buckets::bucket_content(info.name).is_some() {

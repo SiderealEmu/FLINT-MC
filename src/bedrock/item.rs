@@ -210,7 +210,82 @@ fn user_nbt(s: &ItemStack) -> Option<Compound> {
             c.insert("Base", Tag::Int(15 - d as i32));
         }
     }
+    // Firework rockets and stars (Geyser's FireworkRocketItem and FireworkStarItem).
+    if let Some(Tag::Compound(fw)) = s.component("fireworks") {
+        c.insert("Fireworks", Tag::Compound(bedrock_fireworks(fw)));
+    }
+    if let Some(Tag::Compound(e)) = s.component("firework_explosion") {
+        c.insert("FireworksItem", Tag::Compound(bedrock_explosion(e)));
+        let colors = e.get("colors").map_or(&[][..], int_array);
+        if !colors.is_empty() {
+            let n = colors.len() as u32;
+            let avg = |shift: u32| colors.iter().map(|&c| (c as u32 >> shift) & 255).sum::<u32>() / n;
+            let rgb = avg(16) << 16 | avg(8) << 8 | avg(0);
+            c.insert("customColor", Tag::Int((0xff00_0000u32 | rgb) as i32));
+        }
+    }
     if c.0.is_empty() { None } else { Some(c) }
+}
+
+fn int_array(t: &Tag) -> &[i32] {
+    match t {
+        Tag::IntArray(v) => v,
+        _ => &[],
+    }
+}
+
+/// The Bedrock dye id of a Java firework colour (Geyser's `FireworkColor.fromJavaRGB`): the
+/// dye whose firework colour it is, else the nearest.
+fn firework_color(rgb: i32) -> u8 {
+    let tints = crate::game::recipe::FIREWORK_TINT;
+    let d2 = |t: u32| {
+        let (a, b) = (rgb as u32, t);
+        let c = |s: u32| ((a >> s) & 255) as i32 - ((b >> s) & 255) as i32;
+        c(16) * c(16) + c(8) * c(8) + c(0) * c(0)
+    };
+    let java = (0..16).min_by_key(|&i| d2(tints[i])).unwrap_or(0);
+    15 - java as u8
+}
+
+/// A Java `firework_explosion` as Bedrock writes a firework star (`FireworkType`,
+/// `FireworkColor`, `FireworkFade`, `FireworkTrail`, `FireworkFlicker`).
+fn bedrock_explosion(e: &Compound) -> Compound {
+    let shape = match e.str("shape").map(strip) {
+        Some("large_ball") => 1,
+        Some("star") => 2,
+        Some("creeper") => 3,
+        Some("burst") => 4,
+        _ => 0,
+    };
+    let colors = |k: &str| Tag::ByteArray(e.get(k).map_or(&[][..], int_array).iter().map(|&c| firework_color(c)).collect());
+    let mut b = Compound::new();
+    b.insert("FireworkType", Tag::Byte(shape));
+    b.insert("FireworkColor", colors("colors"));
+    b.insert("FireworkFade", colors("fade_colors"));
+    b.insert("FireworkTrail", Tag::Byte(e.int("has_trail").is_some_and(|v| v != 0) as i8));
+    b.insert("FireworkFlicker", Tag::Byte(e.int("has_twinkle").is_some_and(|v| v != 0) as i8));
+    b
+}
+
+/// A Java `fireworks` component as Bedrock's `Fireworks` (`Flight`, `Explosions`).
+fn bedrock_fireworks(fw: &Compound) -> Compound {
+    let explosions: Vec<Tag> = fw.list("explosions").unwrap_or(&[]).iter().filter_map(Tag::as_compound).map(|e| Tag::Compound(bedrock_explosion(e))).collect();
+    let mut b = Compound::new();
+    b.insert("Flight", Tag::Byte(fw.int("flight_duration").unwrap_or(0) as i8));
+    b.insert("Explosions", Tag::List(10, explosions));
+    b
+}
+
+/// What a firework rocket entity shows Bedrock clients (`DISPLAY_FIREWORK`): its item's
+/// `Fireworks`, which the client draws the burst from.
+pub fn firework_display(s: &ItemStack) -> Compound {
+    let mut c = Compound::new();
+    let fw = match s.component("fireworks") {
+        Some(Tag::Compound(fw)) => bedrock_fireworks(fw),
+        _ => bedrock_fireworks(&Compound::new()),
+    };
+    c.insert("Fireworks", Tag::Compound(fw));
+    c
 }
 
 fn write_user_data(b: &mut Vec<u8>, s: &ItemStack, net_id: i16) {

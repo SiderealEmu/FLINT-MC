@@ -742,7 +742,7 @@ impl Play {
             b.var(id);
             b.u8(0); // Entity.DATA_SHARED_FLAGS_ID
             b.var(ser::BYTE);
-            b.u8(look.on_fire as u8 | (look.invisible as u8) << 5 | (look.glowing as u8) << 6);
+            b.u8(look.on_fire as u8 | (look.invisible as u8) << 5 | (look.glowing as u8) << 6 | (look.gliding as u8) << 7);
             b.u8(7); // Entity.DATA_TICKS_FROZEN
             b.var(ser::INT);
             b.var(look.frozen);
@@ -1128,6 +1128,7 @@ impl Play {
                     0 => self.game.send(ToGame::LeaveBed { id: me }),
                     1 => self.game.send(ToGame::Sprint { id: me, on: true }),
                     2 => self.game.send(ToGame::Sprint { id: me, on: false }),
+                    6 => self.game.send(ToGame::Glide { id: me, on: true }),
                     _ => {}
                 }
             }

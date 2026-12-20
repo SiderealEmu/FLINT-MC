@@ -1239,6 +1239,12 @@ impl Conn {
             if has(INPUT_START_FLYING) {
                 self.game.send(ToGame::Flying { id: self.id, on: true });
             }
+            if has(INPUT_START_GLIDING) {
+                self.game.send(ToGame::Glide { id: self.id, on: true });
+            }
+            if has(INPUT_STOP_GLIDING) {
+                self.game.send(ToGame::Glide { id: self.id, on: false });
+            }
             if has(INPUT_STOP_FLYING) {
                 self.game.send(ToGame::Flying { id: self.id, on: false });
             }

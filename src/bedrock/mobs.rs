@@ -19,6 +19,8 @@ mod key {
     pub const NAME: u32 = 4;
     pub const AIR: u32 = 7;
     pub const EFFECT_COLOR: u32 = 8;
+    /// A firework rocket's `Fireworks` (shared with the display block state key).
+    pub const DISPLAY_FIREWORK: u32 = 16;
     pub const CUSTOM_DISPLAY: u32 = 18;
     pub const AUX_VALUE_DATA: u32 = 36;
     pub const SCALE: u32 = 38;
@@ -88,6 +90,7 @@ pub mod ev {
     pub const VILLAGER_ANGRY: u8 = 22;
     pub const VILLAGER_HAPPY: u8 = 23;
     pub const WITCH_HAT_MAGIC: u8 = 24;
+    pub const FIREWORKS_EXPLODE: u8 = 25;
     pub const DRAGON_START_DEATH_ANIM: u8 = 37;
     pub const DEATH_SMOKE_CLOUD: u8 = 61;
     pub const TALISMAN_ACTIVATE: u8 = 65;
@@ -112,6 +115,8 @@ pub fn actor_event(java: u8) -> Option<u8> {
         14 => ev::VILLAGER_HAPPY,
         15 => ev::WITCH_HAT_MAGIC,
         16 => ev::ZOMBIE_CONVERTING,
+        // A firework rocket bursts (only rockets send 17).
+        17 => ev::FIREWORKS_EXPLODE,
         34 => ev::STOP_OFFER_FLOWER,
         35 => ev::TALISMAN_ACTIVATE,
         56 => ev::WETNESS_STOP,
@@ -346,6 +351,12 @@ fn metadata(d: &Synced) -> Meta {
     }
     if let Some(c) = custom_display {
         out.put(key::CUSTOM_DISPLAY, META_T_BYTE, |b| b.u8(c));
+    }
+    if d.ty == ty::FIREWORK_ROCKET {
+        if let Value::Item(rocket) = d.get(m::FIREWORK_ROCKET_ENTITY_ID_FIREWORKS_ITEM) {
+            let nbt = item::firework_display(rocket);
+            out.put(key::DISPLAY_FIREWORK, META_T_NBT, |b| crate::nbt::write_bedrock_network(&nbt, b));
+        }
     }
     if let Some(a) = aux {
         out.put(key::AUX_VALUE_DATA, META_T_I16, |b| b.i16_le(a));

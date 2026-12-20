@@ -76,6 +76,9 @@ pub struct Player {
     /// Ticks after joining or respawning during which nothing but the void can hurt.
     pub spawn_protection: u32,
     pub sprinting: bool,
+    /// Gliding with an elytra (`isFallFlying`, shared flag 7) and for how many ticks.
+    pub fall_flying: bool,
+    pub fall_fly_ticks: i32,
     pub dig: Option<Dig>,
     pub using: Option<Using>,
     /// Ticks since the last attack or held-item change (attack cooldown).
@@ -297,6 +300,8 @@ impl Player {
             hurt_mob: None,
             spawn_protection: 60,
             sprinting: false,
+            fall_flying: false,
+            fall_fly_ticks: 0,
             dig: None,
             using: None,
             attack_ticker: 0,
@@ -339,6 +344,7 @@ impl Player {
         let mut l = super::effect::look(&self.effects);
         l.on_fire = self.env.fire > 0;
         l.frozen = self.env.frozen;
+        l.gliding = self.fall_flying;
         l
     }
 
@@ -429,6 +435,7 @@ impl Player {
         self.fall_distance = c.float("fall_distance").unwrap_or(0.0).max(0.0);
         self.env.fire = c.int("Fire").unwrap_or(-20) as i32;
         self.env.air = c.int("Air").unwrap_or(300).clamp(-20, 300) as i32;
+        self.fall_flying = c.int("FallFlying").is_some_and(|v| v != 0);
         self.env.frozen = c.int("TicksFrozen").unwrap_or(0).clamp(0, 140) as i32;
         self.portal.cooldown = c.int("PortalCooldown").unwrap_or(0).max(0) as i32;
         self.sleep.counter = c.int("SleepTimer").unwrap_or(0).clamp(0, 110) as i32;
@@ -502,6 +509,7 @@ impl Player {
         c.insert("fall_distance", Tag::Double(self.fall_distance));
         c.insert("Fire", Tag::Short(self.env.fire.clamp(-32768, 32767) as i16));
         c.insert("Air", Tag::Short(self.env.air as i16));
+        c.insert("FallFlying", Tag::Byte(self.fall_flying as i8));
         if self.env.frozen > 0 {
             c.insert("TicksFrozen", Tag::Int(self.env.frozen));
         } else {
