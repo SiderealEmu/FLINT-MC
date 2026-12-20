@@ -110,6 +110,8 @@ jockeys.
   clients.
 - [ ] Log in with real Mojang and Xbox Live accounts. So far online mode was tested against
   stand-ins for those services.
+- [ ] Port `flint-bench`'s online mode to the 26.4 key exchange (X25519 + HKDF-SHA256); it
+  still sends the old RSA login.
 - [ ] NetherNet (WebRTC) for Bedrock. Current Bedrock clients still use RakNet, which works.
 
 ## Performance

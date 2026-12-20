@@ -28,8 +28,12 @@ fastrand = "2"
 # Deep function recursion (data packs) grows the stack instead of overflowing it.
 stacker = "0.1"
 log = { version = "0.4", features = ["std"] }
-# Online mode: Java (RSA + AES-CFB8, Mojang session server) and Bedrock (ECDH P-384, AES-256)
+# Online mode: Java (X25519 + HKDF-SHA256, AES-CFB8, Mojang session server) and Bedrock
+# (ECDH P-384, AES-256). Java's X25519 comes from ring, which rustls already builds.
 aes = "0.8"
+hkdf = "0.12"
+hmac = "0.12"
+ring = "0.17"
 rsa = { version = "0.9", default-features = false, features = ["std"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 sha1 = "0.10"

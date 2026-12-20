@@ -24,8 +24,8 @@ mod cmd;
 pub struct Shared {
     /// Pre-framed (and, if enabled, pre-compressed) registry + tag packets.
     config_frames: Vec<u8>,
-    /// RSA key for online mode (None in offline mode).
-    pub key: Option<super::auth::ServerKey>,
+    /// Online mode: check Java accounts with the 26.4 key exchange and Mojang's session server.
+    pub online: bool,
 }
 
 impl Shared {
@@ -39,13 +39,7 @@ impl Shared {
             let n = r.uvar().unwrap() as usize;
             w.frame(r.take(n).unwrap());
         }
-        let key = cfg.online_mode.then(|| {
-            let t = std::time::Instant::now();
-            let k = super::auth::ServerKey::generate();
-            log::debug!("RSA key generated in {:.0} ms", t.elapsed().as_secs_f64() * 1000.0);
-            k
-        });
-        Self { config_frames: w.out, key }
+        Self { config_frames: w.out, online: cfg.online_mode }
     }
 }
 
@@ -167,33 +161,36 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
     // Offline mode: vanilla's offline UUID. Online mode: the account's, from Mojang.
     let mut uuid = offline_uuid(&name);
     let mut properties: Vec<super::auth::Property> = Vec::new();
-    if let Some(key) = &shared.key {
-        let challenge: [u8; 4] = fastrand::u32(..).to_be_bytes();
-        c.send(cb::ENCRYPTION_REQUEST, |b| {
-            b.str(""); // server id
-            b.var(key.der.len() as i32);
-            b.bytes(&key.der);
-            b.var(4);
-            b.bytes(&challenge);
+    if shared.online {
+        // 26.4 key exchange: we send an X25519 key and a salt, the client answers with its own
+        // key and an HMAC over the whole exchange, and both sides derive the same keys. The
+        // session server check comes next; encryption only starts once the client has
+        // acknowledged apply_options.
+        let exchange = super::auth::ServerExchange::new().ok_or_else(|| err("key generation failed"))?;
+        c.send(cb::KEY, |b| {
+            b.i64_be(exchange.salt);
+            b.str(super::auth::SERVER_NAME);
+            b.var(exchange.public.len() as i32);
+            b.bytes(&exchange.public);
             b.bool(true); // should authenticate
         });
         c.flush().await?;
         let (id, data) = tokio::time::timeout(timeout, c.read_packet()).await.map_err(|_| err("login timeout"))??;
-        if id != sb::ENCRYPTION_RESPONSE {
-            return Err(err("expected encryption response"));
+        if id != sb::KEY {
+            return Err(err("expected key"));
         }
         let mut r = Reader::new(&data);
         let n = r.var()? as usize;
-        let secret_enc = r.take(n.min(512))?.to_vec();
-        let n = r.var()? as usize;
-        let challenge_enc = r.take(n.min(512))?.to_vec();
-        let secret: [u8; 16] = match key.decrypt(&secret_enc).and_then(|s| s.try_into().ok()) {
-            Some(s) if key.decrypt(&challenge_enc).as_deref() == Some(&challenge[..]) => s,
-            _ => return Err(err("bad encryption response")),
+        if n > 512 {
+            return Err(err("client key too long"));
+        }
+        let client_public = r.take(n)?.to_vec();
+        let signature = r.take(super::auth::SIGNATURE_LEN)?.to_vec();
+        let keys = match exchange.finish(&name, &client_public, super::PROTOCOL, true) {
+            Some(k) if k.verify(&signature) => k,
+            _ => return Err(err("bad key exchange")),
         };
-        c.rd.enable_encryption(&secret);
-        c.wr.enable_encryption(&secret);
-        let hash = super::auth::server_hash("", &secret, &key.der);
+        let hash = keys.server_id.clone();
         let (base, who) = (cfg.java.session_server.clone(), name.clone());
         match tokio::task::spawn_blocking(move || super::auth::has_joined(&base, &who, &hash)).await.map_err(|_| err("auth task"))? {
             Ok(Some(profile)) => {
@@ -212,6 +209,15 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
                 return Ok(());
             }
         }
+        // Switch encryption on: apply_options is the last plain packet each way.
+        c.send(cb::APPLY_OPTIONS, |b| b.u8(1)); // ConnectionOptionsPacket.FLAG_ENCRYPTION
+        c.flush().await?;
+        let (id, _) = tokio::time::timeout(timeout, c.read_packet()).await.map_err(|_| err("login timeout"))??;
+        if id != sb::OPTIONS_APPLIED {
+            return Err(err("expected options_applied"));
+        }
+        c.rd.enable_encryption(&keys.client_to_server_key, &keys.client_to_server_iv);
+        c.wr.enable_encryption(&keys.server_to_client_key, &keys.server_to_client_iv);
     }
 
     // 26.4 flow: setup_compression, then login_finished with the compression flag; both
