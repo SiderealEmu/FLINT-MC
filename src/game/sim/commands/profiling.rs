@@ -276,6 +276,7 @@ impl Sim {
         if self.plugins.timers {
             self.plugin_tick();
         }
+        self.flush_chat();
         self.prof_tick_end(started);
     }
 

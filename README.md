@@ -7,6 +7,11 @@
 
 **A fast, lightweight Minecraft server where Java and Bedrock players play together.**
 
+> [!WARNING]
+> **Flint is in early, heavy development, and there are still lots of issues.** Expect bugs
+> and missing features, and keep a backup of any world you open with it. The
+> [to-do list](TODO.md) shows what's left.
+
 Flint is a Minecraft server built from scratch in Rust. It is made to use as little CPU,
 memory and bandwidth as possible. Java Edition and Bedrock Edition players join the same
 world directly, with no proxy and no plugins needed.
@@ -41,14 +46,15 @@ how they were measured.
 
 ## Where it's at
 
-Flint is in active development. **The goal right now is vanilla parity:** everything vanilla
-Minecraft does, on both editions.
+Flint is in early, heavy development. **The goal right now is vanilla parity:** everything
+vanilla Minecraft does, on both editions.
 
 A lot already works: survival and creative, vanilla world generation, the Nether and the
 End (including the ender dragon fight), crafting, chests and furnaces, enchanting, potions,
 redstone, water and lava, crops, animals and many mobs, and vanilla's commands. Some mobs,
 commands and smaller features are still being finished. The
-[technical details](docs/technical.md#what-works) have the full list.
+[technical details](docs/technical.md#what-works) have the full list, and the
+[to-do list](TODO.md) shows what's left.
 
 ## Getting started
 
@@ -88,6 +94,7 @@ These come after vanilla parity, in roughly this order. None of them has been st
 
 - [Technical details](docs/technical.md): performance, how Flint works, how it's tested, all
   settings and the repository layout.
+- [To-do list](TODO.md): what's left before vanilla parity, and what comes after.
 - [Plugin SDK](plugin-sdk): write your own plugins.
 
 ## License

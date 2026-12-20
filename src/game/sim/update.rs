@@ -526,7 +526,10 @@ impl Sim {
     fn exec_neighbor_changed(&mut self, state: u16, p: P, block: u16, moved: bool) {
         match kind::of(state) {
             Kind::Air => {}
-            Kind::Other => self.flora_neighbor_changed(state, p),
+            Kind::Other => {
+                self.flora_neighbor_changed(state, p);
+                self.test_block_neighbor_changed(state, p);
+            }
             Kind::Liquid => self.liquid_neighbor_changed(state, p),
             k => self.redstone_neighbor_changed(k, state, p, block, moved),
         }

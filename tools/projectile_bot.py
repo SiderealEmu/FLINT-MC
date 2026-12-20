@@ -16,7 +16,12 @@
 # explodes, and a raised shield stops a dispenser's arrow (the shield block sound, no
 # damage_event) while the next arrow, with the shield lowered, hurts, and a summoned lightning
 # bolt (add_entity) lights the block it strikes and goes away, and a riptide trident used in
-# water sets the thrower's spin attack flag (living entity flags 4) for a second.
+# water sets the thrower's spin attack flag (living entity flags 4) for a second, and a
+# firework rocket set off from the ground launches (its sound) and bursts (entity event 17),
+# a powered dispenser shoots one (the firework shoot sound), a crossbow loads one from the off
+# hand and fires it, and with an elytra on, start_fall_flying in the air sets the gliding
+# flag (shared flags 0x80), a rocket used while gliding goes off at the bot, and landing
+# clears the flag.
 #
 # The server runs in survival, offline mode, on a flat world, with ops.json naming ProjOp:
 #   python3 tools/projectile_bot.py ops > <server folder>/ops.json
@@ -30,7 +35,8 @@ from tnt_bot import parse_explode
 ADD_ENTITY, SET_ENTITY_DATA, TAKE_ITEM_ENTITY, COOLDOWN, DAMAGE_EVENT, UPDATE_MOB_EFFECT = 1, 102, 128, 23, 26, 136
 ADD_ENTITY_MOTION, EXPLODE, SET_ENTITY_MOTION, BLOCK_UPDATE = 2, 37, 104, 8
 ARROW, SNOWBALL, ENDER_PEARL, COW, AREA_EFFECT_CLOUD, WIND_CHARGE = 6, 125, 45, 30, 3, 149
-FIREBALL, SMALL_FIREBALL, LIGHTNING_BOLT = 53, 123, 80
+FIREBALL, SMALL_FIREBALL, LIGHTNING_BOLT, FIREWORK_ROCKET = 53, 123, 80, 54
+ENTITY_EVENT, PLAYER_COMMAND = 35, 42
 GUST_EMITTER_SMALL = 35
 ITEM_ARROW, ITEM_SNOWBALL, ITEM_PEARL = 1032, 1155, 1289
 
@@ -64,6 +70,7 @@ class Bot(javabot.Client):
         self.explosions = [] # parsed explode packets
         self.motion = []     # add_entity_motion: (id, raw bytes)
         self.velocities = [] # set_entity_motion: entity ids
+        self.entity_events = []  # (entity id, event)
 
     def on_packet(self, pid, data):
         if self.state == 'play':
@@ -116,6 +123,9 @@ class Bot(javabot.Client):
             elif pid == DAMAGE_EVENT:
                 eid, _ = rvi(data, 0)
                 self.damaged.append(eid)
+            elif pid == ENTITY_EVENT:
+                eid = struct.unpack('>i', data[:4])[0]
+                self.entity_events.append((eid, data[4]))
         super().on_packet(pid, data)
 
     def run(self, cmd, secs=0.3):
@@ -382,6 +392,58 @@ def main():
     a.pump(1.2)
     flags = a.hist.get(a.id, {}).get(8, [])
     expect(flags and flags[-1] == 0, f'off again after a second ({flags})')
+
+    # ---- a rocket set off from the ground: launched, burst (entity event 17), gone ----
+    a.run('clear ProjOp')
+    a.run('give ProjOp firework_rocket[fireworks={flight_duration:1}] 3', 0.4)
+    a.hold(0); a.pump(0.2)
+    a.spawned.clear(); a.events.clear(); a.entity_events.clear()
+    a.use_on(x + 2, y - 1, z - 2, 1); a.pump(2.2)
+    rockets = a.of(FIREWORK_ROCKET)
+    expect(len(rockets) == 1, f'add_entity for the rocket ({a.spawned})')
+    expect(rockets and abs(rockets[0][3] - (y + 0.15)) < 1e-6, f'0.15 above the clicked face ({rockets})')
+    expect('minecraft:entity.firework_rocket.launch' in a.sound_names(), f'the launch sound ({a.sound_names()})')
+    expect(rockets and (rockets[0][0], 17) in a.entity_events, f'it bursts: entity event 17 ({a.entity_events})')
+    expect(rockets and rockets[0][0] in a.removed(), 'and is gone')
+
+    # ---- a powered dispenser shoots one ----
+    a.spawned.clear(); a.events.clear()
+    a.run(f'setblock {x - 2} {y} {z - 2} dispenser[facing=up]{{Items:[{{Slot:0b,id:"minecraft:firework_rocket",count:1}}]}}', 0.4)
+    a.run(f'setblock {x - 3} {y} {z - 2} redstone_block', 0.8)
+    expect(len(a.of(FIREWORK_ROCKET)) == 1, f'the dispenser shot a rocket ({a.spawned})')
+    expect('minecraft:entity.firework_rocket.shoot' in a.sound_names(), f'with the firework shoot sound ({a.sound_names()})')
+
+    # ---- a crossbow loads a rocket from the off hand and fires it ----
+    a.run('clear ProjOp')
+    a.run('give ProjOp crossbow', 0.3)
+    a.run('item replace entity ProjOp weapon.offhand with firework_rocket', 0.4)
+    a.hold(0); a.pump(0.2)
+    a.use_item(180, 0); a.pump(1.5)
+    a.release(); a.pump(0.3)
+    a.spawned.clear(); a.events.clear()
+    a.use_item(180, 0); a.pump(0.4)
+    expect(len(a.of(FIREWORK_ROCKET)) == 1, f'the crossbow fired a rocket ({a.spawned})')
+    expect('minecraft:item.crossbow.shoot' in a.sound_names(), f'with the crossbow sound ({a.sound_names()})')
+
+    # ---- gliding: start_fall_flying in the air, a rocket boost, landing ----
+    a.run('clear ProjOp')
+    a.run('item replace entity ProjOp armor.chest with elytra', 0.3)
+    a.run('give ProjOp firework_rocket 2', 0.4)
+    a.hold(0)
+    gx, gz = x + 0.5, z - 3.5
+    a.walk(gx, gz)
+    a.move(gx, y + 6, gz, ground=False); a.pump(0.3)
+    a.hist.get(a.id, {}).pop(0, None)
+    a.send(PLAYER_COMMAND, vi(a.id) + vi(6) + vi(0)); a.pump(0.4)
+    flags = a.hist.get(a.id, {}).get(0, [])
+    expect(any(f & 0x80 for f in flags), f'the gliding flag for the glider ({flags})')
+    a.spawned.clear()
+    a.use_item(0, 0); a.pump(0.4)
+    boost = a.of(FIREWORK_ROCKET)
+    expect(len(boost) == 1 and abs(boost[0][3] - (y + 6)) < 0.01, f'a rocket goes off at the glider ({boost})')
+    a.move(gx, y, gz, ground=True); a.pump(0.4)
+    flags = a.hist.get(a.id, {}).get(0, [])
+    expect(flags and not flags[-1] & 0x80, f'landing ends the glide ({flags})')
     print('done')
 
 if __name__ == '__main__':

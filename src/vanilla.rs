@@ -19,7 +19,7 @@ pub const VERSION: &str = "26.4.1";
 const JAR_URL: &str = "https://piston-data.mojang.com/v1/objects/20079a472e74225dc17f924ae69eb7710b372f58/server.jar";
 const JAR_SHA1: &str = "20079a472e74225dc17f924ae69eb7710b372f58";
 /// Bump when what goes into the packs changes, so older caches are rebuilt.
-const FORMAT: u32 = 3;
+const FORMAT: u32 = 4;
 
 const DATAPACK: &str = "datapack.pack";
 const STRUCTURES: &str = "structures.pack";
@@ -139,9 +139,17 @@ fn build(jar: &[u8], d: &Path) -> Result<(), String> {
         for k in dep["removed"].as_array().into_iter().flatten().filter_map(|v| v.as_str()) {
             all.remove(k);
         }
+        // `DeprecatedTranslationsInfo.applyToMap`: the old key's text replaces the new
+        // key's; a rename whose old key is missing removes the new key.
         for (old, new) in dep["renamed"].as_object().into_iter().flatten() {
-            if let (Some(v), Some(new)) = (all.remove(old), new.as_str()) {
-                all.entry(new.to_string()).or_insert(v);
+            let Some(new) = new.as_str() else { continue };
+            match all.remove(old) {
+                Some(v) => {
+                    all.insert(new.to_string(), v);
+                }
+                None => {
+                    all.remove(new);
+                }
             }
         }
     }

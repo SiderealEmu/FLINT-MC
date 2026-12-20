@@ -59,6 +59,9 @@ mod mobs;
 mod time;
 mod pistons;
 mod projectile;
+mod elytra;
+#[cfg(test)]
+mod firework_tests;
 mod lightning;
 #[cfg(test)]
 mod lightning_tests;
@@ -264,7 +267,10 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::wor
                         stopped = Some(reply);
                         break;
                     }
-                    Some(msg) => sim.handle(msg),
+                    Some(msg) => {
+                        sim.handle(msg);
+                        sim.flush_chat();
+                    }
                 }
             }
             _ = keep.tick(), if !sim.players.nobody() || sim.has_forced_chunks() => {
@@ -281,8 +287,10 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::wor
                 sim.enter(here);
             }
             // Plugin timers keep running while nobody is online (the game itself waits).
-            _ = tick.tick(), if (!sim.players.nobody() && !period.1) || (sim.players.nobody() && (sim.plugins.timers || sim.cmd.prof.active())) => {
-                if sim.players.nobody() { sim.idle_tick() } else { sim.run_tick() }
+            // With nobody online the game runs for pause_when_empty_seconds, then only plugin
+            // timers and profilers keep the loop going.
+            _ = tick.tick(), if (!sim.players.nobody() && !period.1) || (sim.players.nobody() && (sim.plugins.timers || sim.cmd.prof.active() || sim.awake_while_empty())) => {
+                if sim.count_empty_tick() { sim.run_tick() } else { sim.idle_tick() }
             }
             _ = std::future::ready(()), if !sim.players.nobody() && period.1 => sim.run_tick(),
         }
@@ -1050,6 +1058,7 @@ impl Sim {
                     }
                 }
             }
+            ToGame::Glide { id, on } => self.player_glide(id, on),
             ToGame::Respawn { id } => self.respawn(id),
             ToGame::Stop { .. } => {} // handled by the game loop
             ToGame::Save { reply } => {
@@ -1296,6 +1305,10 @@ impl Sim {
         }
         self.enter(Dim::Overworld);
         self.fight_drop_absent();
+        // Vanilla `GameTestTicker`: tests tick after the levels.
+        if runs {
+            self.gametest_tick();
+        }
         if self.tick % 6000 == 0 {
             self.save_maps();
         }
@@ -1308,6 +1321,7 @@ impl Sim {
             self.save_time();
         }
         self.plugin_tick();
+        self.flush_chat();
         self.flush();
         self.tick_rate_end(started);
         self.prof_tick_end(started);
@@ -1326,6 +1340,7 @@ impl Sim {
         for id in ids {
             self.sleep_tick(id);
             self.tick_player(id);
+            self.player_fall_flying(id);
             self.player_environment(id);
             self.player_shoulders(id);
             self.tick_maps(id);
@@ -2137,6 +2152,10 @@ impl Sim {
         }
         if info.name == "end_crystal" {
             self.use_end_crystal(id, slot, [x, y, z], clicked);
+            return;
+        }
+        if info.name == "firework_rocket" {
+            self.use_firework_on(id, hand, [x, y, z], face, cursor);
             return;
         }
         if buckets::bucket_content(info.name).is_some() {

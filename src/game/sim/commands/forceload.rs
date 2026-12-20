@@ -64,7 +64,7 @@ impl Forced {
     }
 
     /// Vanilla `setChunkForced`: true if it changed.
-    fn set(&mut self, x: i32, z: i32, on: bool) -> bool {
+    pub(in crate::game::sim) fn set(&mut self, x: i32, z: i32, on: bool) -> bool {
         let changed = if on { self.chunks.insert((x, z)) } else { self.chunks.remove(&(x, z)) };
         self.dirty |= changed;
         changed

@@ -176,6 +176,8 @@ impl Sim {
             self.broadcast(Event::EntitiesMoved(vec![(id, pos, [0.0; 3])]));
         } else {
             self.teleport_mob(id, pos, rot);
+            // `teleportSameDimension`: the passengers come along to their seats.
+            self.reseat_riders_of(id);
         }
     }
 
@@ -186,6 +188,8 @@ impl Sim {
             let d = self.ent(dest).ok_or_else(|| CmdError::key("argument.entity.notfound.entity"))?;
             let to = self.players.get(&dest).map_or(src.dim, |p| p.snap.dim);
             for &id in &targets {
+                // `Entity.teleport`: a passenger gets off first (its passengers come along).
+                self.stop_riding(id);
                 if !self.teleport_across(id, to, d.pos, Some(d.rot)) {
                     self.teleport_ent(id, d.pos, Some(d.rot));
                 }
@@ -224,6 +228,7 @@ impl Sim {
             } else {
                 None
             };
+            self.stop_riding(id);
             // The source's dimension (`execute in`): a player elsewhere travels there.
             if !self.teleport_across(id, src.dim, pos, rot) {
                 self.teleport_ent(id, pos, rot);
@@ -349,6 +354,8 @@ impl Sim {
         let targets = if a.has("targets") { self.arg_entities(a, "targets", src)? } else { vec![self.source_entity(src)?] };
         let mut tr = Tracker::new();
         let mut gone = Vec::new();
+        // Vanilla names the (now removed) entity object: keep the name before it goes.
+        let first = (targets.len() == 1).then(|| self.display_name(targets[0]));
         for &id in &targets {
             if self.is_player(id) {
                 self.hurt(id, f32::MAX, DamageKind::Kill, None, 0.0);
@@ -362,6 +369,10 @@ impl Sim {
         }
         if !gone.is_empty() {
             self.broadcast(Event::EntitiesRemoved(gone));
+        }
+        if let Some(name) = first {
+            self.ok(src, Text::tr("commands.kill.success.single", vec![name]), true);
+            return Ok(1);
         }
         self.respond(src, &tr, false, true, None, |n, _| Text::tr("commands.kill.success.single", vec![n]), |c, _| Text::tr("commands.kill.success.multiple", vec![t(c)]))
     }

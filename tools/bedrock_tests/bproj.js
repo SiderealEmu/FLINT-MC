@@ -16,7 +16,11 @@
 // raises it (as Geyser does), so a dispenser's arrow only makes the item.shield.block sound,
 // while standing up lowers it and the next arrow hurts, and a summoned lightning bolt is a
 // minecraft:lightning_bolt actor with its thunder and impact sounds that lights the block it
-// strikes and goes away.
+// strikes and goes away, and a powered dispenser shoots a minecraft:fireworks_rocket actor
+// carrying its Fireworks (metadata 16) that launches and bursts (actor event
+// firework_particles, the large.blast and twinkle sounds), and with an elytra on,
+// start_gliding in the air sets the player's gliding flag, a rocket used while gliding
+// pushes the player (set_entity_motion), and landing clears the flag.
 // The server must read console commands from a file: node bproj.js <port> <console file>
 // appends "op BedProj" to it.
 const bedrock = require('bedrock-protocol')
@@ -29,11 +33,17 @@ function short(v) { return String(JSON.stringify(v, (k, x) => typeof x === 'bigi
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 
 let tick = 0n
-let sneak = false
+let sneak = false, air = false, glide = false
+function inputFlags() {
+  const f = air ? [] : ['vertical_collision']
+  if (sneak) f.push('sneaking')
+  if (glide) { f.push('start_gliding'); glide = false }
+  return f
+}
 function input(c, eye, rot) {
   c.queue('player_auth_input', {
     pitch: rot.pitch, yaw: rot.yaw, position: eye, move_vector: { x: 0, z: 0 }, head_yaw: rot.yaw,
-    input_data: sneak ? ['vertical_collision', 'sneaking'] : ['vertical_collision'], input_mode: 'mouse', play_mode: 'normal', interaction_model: 'crosshair',
+    input_data: inputFlags(), input_mode: 'mouse', play_mode: 'normal', interaction_model: 'crosshair',
     interact_rotation: { x: rot.pitch, z: rot.yaw }, tick: tick++, delta: { x: 0, y: 0, z: 0 },
     transaction: undefined, item_stack_request: undefined, block_action: undefined,
     vehicle_rotation: undefined, predicted_vehicle: undefined,
@@ -315,6 +325,48 @@ async function main() {
     const gone = since(m, 'remove_entity').map(p => String(p.entity_id_self))
     check('and is gone after its flashes', gone.includes(String(strikes[0].unique_id)) || gone.includes(String(strikes[0].runtime_id)), short(gone))
   }
+
+  // ---- a dispenser's firework rocket: the actor and its Fireworks, the launch, the burst ----
+  const fw = '{Slot:0b,id:"minecraft:firework_rocket",count:1,components:{"minecraft:fireworks":{flight_duration:0b,explosions:[{shape:"large_ball",colors:[I;11743532],has_twinkle:1b}]}}}'
+  await run(`setblock ${at(-3, 0, 9)} dispenser[facing=up]{Items:[${fw}]}`, 400)
+  m = mark()
+  await run(`setblock ${at(-4, 0, 9)} redstone_block`, 2200)
+  const fws = since(m, 'add_entity').filter(p => p.entity_type === 'minecraft:fireworks_rocket')
+  check('a dispenser shoots a minecraft:fireworks_rocket actor', fws.length === 1, short(since(m, 'add_entity').map(p => p.entity_type)))
+  const shown = fws.length && fws[0].metadata.find(x => x.key === 'minecart_display_block' || x.key === 16)
+  check('carrying its Fireworks (metadata 16)', shown && JSON.stringify(shown.value).includes('Explosions'), short(shown))
+  check('with the launch sound', sounds(m).includes('launch'), short(sounds(m)))
+  if (fws.length) {
+    const rid = String(fws[0].runtime_id)
+    const ev = since(m, 'entity_event').filter(p => String(p.runtime_entity_id) === rid).map(p => p.event_id)
+    check('it bursts (actor event firework_particles)', ev.includes('firework_particles'), short(ev))
+    check('with the large blast and twinkle sounds', sounds(m).includes('large.blast') && sounds(m).includes('twinkle'), short(sounds(m)))
+  }
+
+  // ---- gliding: start_gliding in the air, a rocket's push, landing ----
+  await run('clear BedProj')
+  await run('item replace entity BedProj armor.chest with elytra')
+  await run('give BedProj firework_rocket 2', 400)
+  const own = mm => since(mm, 'set_entity_data').filter(p => String(p.runtime_entity_id) === String(me))
+  air = true
+  eye = { x: eye.x, y: y + 6 + 1.62, z: eye.z }
+  await sleep(400)
+  m = mark()
+  glide = true
+  await sleep(500)
+  check('start_gliding with an elytra sets the gliding flag', own(m).some(p => flag(p, 'gliding')), short(own(m).map(p => flag(p, 'gliding'))))
+  m = mark()
+  use(0)
+  await sleep(500)
+  check('a rocket used while gliding goes off', since(m, 'add_entity').some(p => p.entity_type === 'minecraft:fireworks_rocket'), short(since(m, 'add_entity').map(p => p.entity_type)))
+  const push = since(m, 'set_entity_motion').filter(p => String(p.runtime_entity_id) === String(me))
+  check('and pushes the glider (set_entity_motion)', push.length > 0, short(push))
+  m = mark()
+  air = false
+  eye = { x: eye.x, y: y + 1.62, z: eye.z }
+  await sleep(500)
+  const after = own(m)
+  check('landing ends the glide', after.length && !flag(after[after.length - 1], 'gliding'), short(after.map(p => flag(p, 'gliding'))))
 
   await run('gamerule natural_health_regeneration true')
   await run('difficulty easy')

@@ -1,0 +1,133 @@
+# Flint to-do list
+
+What is left before Flint does everything vanilla Minecraft does on both editions, and what
+comes after that. A ticked box means the work is done and on `main`. Items get ticked as work
+lands, so this page always shows where Flint stands.
+
+Last updated: 20 December 2026.
+
+## Milestones
+
+- [x] **1. Worlds:** open and save vanilla 26.4.1 worlds, lighting, block updates
+- [x] **2. Online mode:** Mojang and Xbox Live accounts, encryption on both editions
+- [x] **3. Survival:** inventory, items, mining, health, hunger, combat, death and respawn
+- [x] **4. Crafting and containers:** crafting, chests, furnaces, brewing, hoppers, work
+  blocks, enchanting, effects, beacons, crafters, maps
+- [x] **5. World generation:** vanilla terrain, biomes, caves and every structure, from the seed
+- [ ] **6. Mobs** (in progress, see [Mobs](#mobs))
+- [ ] **7. Redstone, fluids, crops and block mechanics** (in progress, see
+  [Blocks and items](#blocks-and-items))
+- [x] **8. The Nether and the End:** portals, end gateways, beds, respawn anchors, the
+  ender dragon fight
+- [ ] **9. Commands:** every vanilla command exists; the gaps under
+  [Commands and data packs](#commands-and-data-packs) remain
+- [x] **10. Both editions together:** Java and Bedrock players see each other, build and chat
+
+## Mobs
+
+Done: cows, pigs, chickens and sheep (breeding, shearing, milking), wolves, cats, ocelots,
+parrots, zombies and husks, all five skeletons (skeletons, strays, bogged, parched, wither
+skeletons), spiders and cave spiders, the ender dragon, natural spawning, riding and
+jockeys.
+
+- [ ] Creepers (in progress)
+- [ ] Endermen and endermites
+- [ ] Slimes and magma cubes
+- [ ] Drowned, zombie villagers (and curing them), zombified piglins
+- [ ] Witches, phantoms, silverfish
+- [ ] Nether mobs: blazes, ghasts, piglins and bartering, piglin brutes, hoglins, zoglins,
+  striders
+- [ ] Illagers and raids: pillagers, vindicators, evokers (fangs and vexes), illusioners,
+  ravagers, patrols, Bad Omen and village raids
+- [ ] Water mobs: guardians, elder guardians, dolphins, squid, glow squid, cod, salmon,
+  pufferfish, tropical fish, axolotls, turtles, nautiluses and zombie nautiluses
+- [ ] Villagers: professions and job blocks, trading, restocking, gossip, breeding, sleeping
+  in beds; wandering traders and trader llamas
+- [ ] Golems: iron golems (and villages spawning them), snow golems, copper golems
+- [ ] Each animal's own behaviour. These animals spawn, wander, breed and follow food today,
+  but nothing more: horses, donkeys, mules, skeleton and zombie horses, llamas, camels and
+  camel husks, foxes, rabbits, goats, bees (hives and pollination), frogs and tadpoles,
+  armadillos, pandas, polar bears, sniffers, mooshrooms, happy ghasts
+- [ ] Bats and allays
+- [ ] The wither, the warden, shulkers, breezes, creakings
+- [ ] Frostbites and sulfur cubes
+- [ ] Steering what you ride: saddles, horses, pigs with a carrot on a stick, striders,
+  camels, happy ghasts with a harness
+- [ ] Strider and camel husk jockeys
+
+## Other entities
+
+- [ ] Boats, chest boats and rafts
+- [ ] Minecarts of every kind (chest, furnace, hopper, TNT, command block, spawner), detector
+  rails noticing them, dispensers placing boats and minecarts
+- [ ] Item frames and glow item frames (including maps on walls), paintings, armour stands
+- [ ] Leads and leash knots
+- [ ] Display entities (text, block, item), interaction entities and mannequins
+- [ ] Fishing: rods, the bobber, bites and fishing loot (in progress)
+- [ ] Llama spit, shulker bullets, eyes of ender
+
+## Blocks and items
+
+- [ ] Signs and hanging signs: writing on them, dyes, glow ink, wax
+- [ ] Books: writing in a book and quill, signing it, lecterns
+- [ ] Jukeboxes and music discs
+- [ ] Decorated pots, chiseled bookshelves and shelves as storage
+- [ ] Eating cake and candle cake, composters, flower pots
+- [ ] Bundles
+- [ ] Sculk sensors, calibrated sculk sensors, sculk shriekers and sculk catalysts
+- [ ] Monster spawners, trial spawners, vaults and ominous trials
+- [ ] Brushing suspicious sand and gravel
+- [ ] Conduits
+- [ ] Beehives: collecting honey and honeycomb
+- [ ] Mace smash attacks and spear attacks
+- [ ] Mobs trampling turtle eggs; mobs standing on scaffolding
+- [ ] Bedrock: show piston-moved blocks during the push (they appear at the end today)
+- [ ] Go through every vanilla block and item and list anything still missing here
+
+## Players
+
+- [ ] Other players see you sneak, sprint and swim (only sleeping is shown today)
+- [ ] Statistics (the Statistics screen; phantoms also need "time since last rest")
+- [ ] Advancement progress for every criterion. Only criteria that fire every tick work
+  today; inventory changes, recipes, locations, kills and the other triggers still need
+  hooking up.
+- [ ] Skins across editions: Java skins shown to Bedrock players, and Bedrock skins to Java
+  players (Java only accepts skins signed by Mojang)
+
+## Commands and data packs
+
+- [ ] Data packs: custom recipes, loot tables, tags and world generation. Functions,
+  advancements and structure templates already load from packs.
+- [ ] Structure blocks (saving and loading structures)
+- [ ] `/item` with chiseled bookshelves, decorated pots, jukeboxes and shelves (comes with
+  those blocks)
+- [ ] Selectors finding mobs in other dimensions
+- [ ] `/place structure` and `/place jigsaw` in superflat worlds
+
+## Networking and testing
+
+- [ ] Test with the official Java and Bedrock games. So far every test used scripted
+  clients.
+- [ ] Log in with real Mojang and Xbox Live accounts. So far online mode was tested against
+  stand-ins for those services.
+- [ ] NetherNet (WebRTC) for Bedrock. Current Bedrock clients still use RakNet, which works.
+
+## Performance
+
+Ideas planned but not built yet (see [technical details](docs/technical.md#why-it-is-cheap)
+for what Flint already does):
+
+- [ ] Encode each mob's movement once for all players watching it, as chunks already are
+- [ ] Skip repeated work: per-section counts of ticking blocks, cached pathfinding grids,
+  incremental heightmaps and light
+- [ ] SIMD noise for world generation
+- [ ] Faster encryption: hardware AES and pipelined decryption
+- [ ] Compressed storage for idle chunks and zero-copy region file reads
+- [ ] A game loop that never waits on chunk generation
+
+## After vanilla parity
+
+- [ ] Benchmark again against vanilla, Paper, Folia and Pumpkin, with the whole game running
+- [ ] The [future additions](README.md#future-additions) in the README, in that order:
+  multi-core ticking, elastic scaling, zero-downtime updates, backups and rollbacks,
+  anti-cheat, replays and spectating, and a tiny footprint

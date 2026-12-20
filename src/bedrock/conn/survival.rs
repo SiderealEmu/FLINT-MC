@@ -156,7 +156,7 @@ const TNT_OFFSET: f64 = 0.49;
 /// The flags of a player body: visible effects, burning, using an item, and whether it holds
 /// its breath (the client shows the bubble bar while the flag is off).
 pub(super) fn body_flags(look: &crate::game::effect::Look, using: bool, sneaking: bool, air: i32) -> i64 {
-    let mut f = PLAYER_FLAGS | (look.invisible as i64) << FLAG_INVISIBLE | (look.on_fire as i64) << FLAG_ON_FIRE;
+    let mut f = PLAYER_FLAGS | (look.invisible as i64) << FLAG_INVISIBLE | (look.on_fire as i64) << FLAG_ON_FIRE | (look.gliding as i64) << FLAG_GLIDING;
     if using {
         f |= 1 << FLAG_USING_ITEM;
     }
