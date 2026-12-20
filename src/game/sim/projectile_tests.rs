@@ -265,7 +265,9 @@ fn mobs_can_shoot_arrows_through_the_api() {
     // Entities only tick near players.
     let _p = join(&mut s, [8.5, -60.0, 0.5]);
     let sk = s.summon("skeleton", [0.5, -60.0, 0.5]).unwrap();
-    let zombie = s.summon("zombie", [0.5, -60.0, 8.5]).unwrap();
+    // An adult (a summoned zombie is a baby 5% of the time, too short for this aim).
+    let adult = crate::command::snbt::parse_str("{IsBaby:0b}").ok().unwrap().as_compound().unwrap().clone();
+    let zombie = s.summon_nbt("zombie", [0.5, -60.0, 8.5], &adult).unwrap();
     let shooter = pj::Shooter::of_mob(&s.mobs.list[&sk]);
     let target = s.mobs.list[&zombie].pos;
     let mut a = pj::mob_arrow(&shooter, &stack("arrow", 1), 1.0, None, crate::game::mob::Difficulty::Normal);
