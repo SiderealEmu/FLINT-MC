@@ -467,6 +467,8 @@ pub fn tick_death(m: &mut Mob, cx: &mut Cx) {
     m.death_time += 1;
     if m.death_time >= 20 && !m.removed {
         cx.push(Action::EntityEvent { id: m.id, event: 60 });
+        let b = m.b;
+        b.removed_dead(m, cx);
         m.removed = true;
     }
 }

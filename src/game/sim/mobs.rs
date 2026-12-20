@@ -684,6 +684,7 @@ impl Sim {
         let dist = self.s.view_distance;
         let near: Vec<(i32, i32)> = self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect();
         let mut out = Vec::new();
+        self.players_touch_mobs(&env, &region, &scene, &mut out);
         let forced = &self.cmd.forced.chunks;
         let mut riding_ticking: HashSet<i32> = HashSet::new();
         let mut riders = false;
@@ -720,6 +721,31 @@ impl Sim {
         drop(region);
         self.tick_projectiles();
         self.track_mobs();
+    }
+
+    /// `Player.aiStep`'s touch: each living, non-spectator player touches the mobs its box
+    /// (grown by 1, 0.5 and 1 blocks) overlaps, for the types that care (slimes hurt them).
+    /// Players tick before the level's entities, so this comes first.
+    fn players_touch_mobs(&mut self, env: &Env, region: &Region, scene: &Scene, out: &mut Vec<Action>) {
+        for p in self.players.values() {
+            if p.dead || p.gamemode == 3 {
+                continue;
+            }
+            let Some(pe) = scene.get(p.snap.id) else { continue };
+            let area = pe.bb.inflate(1.0, 0.5, 1.0);
+            for e in scene.near(&area) {
+                if e.player || !e.bb.intersects(&area) {
+                    continue;
+                }
+                let Some(m) = self.mobs.list.get_mut(&e.id) else { continue };
+                if m.removed || !m.b.touched_by_players() {
+                    continue;
+                }
+                let mut cx = env.cx(region, scene, out);
+                let b = m.b;
+                b.player_touch(m, &mut cx, pe);
+            }
+        }
     }
 
     /// Apply what mobs did. Actions that hurt or change other mobs may lead to more.
@@ -765,6 +791,9 @@ impl Sim {
                         }
                         if let Some(effect) = on_hit.effect {
                             more.push(Action::AddEffect { target, effect, source });
+                        }
+                        if let Some(h) = on_hit.sound {
+                            more.push(Action::Sound { java: h.java, bedrock: h.bedrock, pos: h.pos, volume: h.volume, pitch: h.pitch, source: h.source, mob: h.mob, block: 0 });
                         }
                     }
                 }

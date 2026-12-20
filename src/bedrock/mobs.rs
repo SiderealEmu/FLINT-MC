@@ -213,7 +213,16 @@ fn is_baby(d: &Synced) -> bool {
 
 /// The scale Bedrock draws a mob at (Geyser: babies at 0.55 of their size).
 fn scale(d: &Synced) -> f32 {
+    if types::get(d.ty).is_a(base::ABSTRACTCUBEMOB) {
+        // Geyser: a cube's scale is its size plus a tenth.
+        return 0.1 + cube_size(d) as f32;
+    }
     if is_baby(d) { 0.55 } else { 1.0 }
+}
+
+/// A slime's or magma cube's size (Java `ID_SIZE`).
+fn cube_size(d: &Synced) -> i32 {
+    d.get(m::ABSTRACT_CUBE_MOB_ID_SIZE).as_int().max(1)
 }
 
 /// The whole metadata of a mob, translated from its Java data values.
@@ -375,7 +384,8 @@ fn metadata(d: &Synced, id: i32) -> Meta {
     let mut custom_display = None;
     let mut aux = None;
     let mut s = scale(d);
-    let mut box_scale = s;
+    // The box is the Java one (a cube's grows with its size alone).
+    let mut box_scale = if t.is_a(base::ABSTRACTCUBEMOB) { cube_size(d) as f32 } else { s };
     if t.is_a(base::ABSTRACTARROW) {
         set(bf::CRITICAL, d.get(m::ABSTRACT_ARROW_ID_FLAGS).as_byte() & 1 != 0);
         set(bf::BRIBED, d.ty == ty::SPECTRAL_ARROW);

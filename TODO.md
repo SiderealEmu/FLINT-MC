@@ -28,10 +28,9 @@ Last updated: 20 December 2026.
 Done: cows, pigs, chickens and sheep (breeding, shearing, milking), wolves, cats, ocelots,
 parrots, zombies and husks, all five skeletons (skeletons, strays, bogged, parched, wither
 skeletons), spiders and cave spiders, creepers (charged by lightning), endermen (stares,
-teleporting, carried blocks) and endermites, the ender dragon, natural spawning, riding and
-jockeys.
+teleporting, carried blocks) and endermites, slimes and magma cubes (splitting), the ender
+dragon, natural spawning, riding and jockeys.
 
-- [ ] Slimes and magma cubes
 - [ ] Drowned, zombie villagers (and curing them), zombified piglins
 - [ ] Witches, phantoms, silverfish
 - [ ] Nether mobs: blazes, ghasts, piglins and bartering, piglin brutes, hoglins, zoglins,

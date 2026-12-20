@@ -18,6 +18,7 @@ pub mod cat;
 pub mod ocelot;
 pub mod parrot;
 pub mod creeper;
+pub mod cube;
 pub mod enderman;
 pub mod skeleton;
 pub mod spider;
@@ -89,6 +90,15 @@ pub enum Kind {
     Endermite {
         /// "Lifetime": ticks lived; at 2400 it is gone.
         life: i32,
+    },
+    /// Slimes and magma cubes: `CubeMobMoveControl` and the landing squish.
+    Cube {
+        /// The heading the cube turns to (`CubeMobMoveControl.yRot`).
+        yrot: f32,
+        jump_delay: i32,
+        /// Hops three times as often (`isAggressive`: it can hurt its target).
+        hasty: bool,
+        was_on_ground: bool,
     },
     Skeleton {
         /// The stray conversion (skeletons in powder snow).
@@ -220,6 +230,10 @@ pub trait Behavior: Sync + Send {
     }
     fn max_head_y_rot(&self, m: &Mob) -> i32 {
         75
+    }
+    /// A `jumpFromGround` override (slimes and magma cubes); true when handled.
+    fn jump_from_ground(&self, m: &mut Mob, cx: &Cx) -> bool {
+        false
     }
     /// `jumpInLiquid` (`lava` when only lava is deep enough).
     fn jump_in_liquid(&self, m: &mut Mob, lava: bool) {
@@ -377,6 +391,14 @@ pub trait Behavior: Sync + Send {
     fn handle_killing_blow(&self, m: &mut Mob, cx: &mut Cx) {
         m.dead = true;
     }
+    /// What `remove` does for a mob that died, as its body vanishes (slimes split).
+    fn removed_dead(&self, m: &mut Mob, cx: &mut Cx) {}
+    /// Whether `player_touch` matters for the type (players touch only these).
+    fn touched_by_players(&self) -> bool {
+        false
+    }
+    /// `playerTouch`: a player's box, grown by 1, 0.5 and 1 blocks, overlaps the mob.
+    fn player_touch(&self, m: &mut Mob, cx: &mut Cx, player: &Ent) {}
     /// A `tickDeath` override (the ender dragon rises and drops experience); true when handled.
     fn tick_death(&self, m: &mut Mob, cx: &mut Cx) -> bool {
         false
@@ -601,6 +623,8 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::CREEPER => return &creeper::CREEPER,
         id::ENDERMAN => return &enderman::ENDERMAN,
         id::ENDERMITE => return &enderman::ENDERMITE,
+        id::SLIME => return &cube::SLIME,
+        id::MAGMA_CUBE => return &cube::MAGMA_CUBE,
         id::SPIDER => return &spider::SPIDER,
         id::CAVE_SPIDER => return &spider::CAVE_SPIDER,
         id::AREA_EFFECT_CLOUD => return &super::cloud::CLOUD,
