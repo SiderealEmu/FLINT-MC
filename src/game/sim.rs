@@ -20,6 +20,9 @@ use std::time::Duration;
 
 mod beacon;
 mod bonemeal;
+mod fire;
+#[cfg(test)]
+mod fire_tests;
 mod flora;
 mod growth;
 mod buckets;

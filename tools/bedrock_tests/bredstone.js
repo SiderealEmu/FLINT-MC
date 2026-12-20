@@ -5,7 +5,8 @@
 // "note" sound ((instrument << 8) | note) and its particle block event (bedrock-protocol
 // names block event type 1 "change_state": it is the instrument here); a piston pushing
 // stone, its arm drawn from PistonArm block actor data; a dispenser firing; tripwire hooks
-// attaching across string; a water bucket poured and picked up again.
+// attaching across string; a water bucket poured and picked up again; flint and steel
+// lighting a fire on netherrack and a nether portal in an obsidian frame.
 // usage: node bredstone.js <port>
 const bedrock = require('bedrock-protocol')
 const port = +process.argv[2]
@@ -191,6 +192,40 @@ c.once('spawn', async () => {
   const gotWb = since('inventory_slot', inv).some(p => p.item && p.item.network_id === wb) ||
     since('inventory_content', invc).some(p => (p.input || []).some(i => i.network_id === wb))
   check('and a water bucket appeared in the inventory', gotWb, short(since('inventory_slot', inv)))
+
+  // Fire: flint and steel on netherrack lights a fire on top (age 0) with Bedrock's ignite
+  // sound (Bedrock fire also has minecraft:connection_* states, all 0 here); inside an
+  // obsidian frame it lights a nether portal (Bedrock's "portal").
+  const FIRE = -277486115, PORTAL_X = 751032985
+  const FX = bx + 2, FZ = bz - 6
+  const atF = (x, y, z, k) => since('update_block', k).filter(p => p.position.x === x && p.position.y === y && p.position.z === z).map(p => p.block_runtime_id)
+  const hold = async name => {
+    await request([{ type_id: 'destroy', legacy_type_id: 4, count: 1, source: slot('hotbar', 0, heldNow()) }])
+    held = await pick(name, 1, 0)
+  }
+  await hold('minecraft:netherrack')
+  use(FX, by - 1, FZ); await sleep(300)
+  await hold('minecraft:flint_and_steel')
+  n = count('update_block'); snd = count('level_sound_event')
+  use(FX, by, FZ); await sleep(500)
+  check('flint and steel lit a fire on the netherrack', atF(FX, by + 1, FZ, n)[0] === FIRE, short(atF(FX, by + 1, FZ, n)))
+  check('with Bedrock\'s ignite sound', since('level_sound_event', snd).some(p => p.sound_id === 'ignite'), short(since('level_sound_event', snd)))
+  // An obsidian frame along x, 2 wide and 3 tall inside: columns first, then the top
+  // middle blocks against the columns' sides.
+  const OX = bx - 3, OZ = bz - 7
+  await hold('minecraft:obsidian')
+  for (const dx of [0, 1, 2, 3]) { use(OX + dx, by - 1, OZ); await sleep(120) }
+  for (const dx of [0, 3]) for (let dy = 0; dy < 4; dy++) { use(OX + dx, by + dy, OZ); await sleep(120) }
+  const side = (x, y, z, face) => c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use', actions: [],
+    transaction_data: { action_type: 'click_block', trigger_type: 'player_input', block_position: { x, y, z }, face, hotbar_slot: 0, hand: 'main_hand',
+      held_item: { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: { has_nbt: 'false', can_place_on: [], can_destroy: [] } }, player_pos: sg, click_pos: { x: 0.5, y: 0.5, z: 0.5 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
+  side(OX, by + 4, OZ, 5); await sleep(150)
+  side(OX + 3, by + 4, OZ, 4); await sleep(150)
+  await hold('minecraft:flint_and_steel')
+  n = count('update_block')
+  use(OX + 1, by, OZ); await sleep(600)
+  const inside = [[1, 1], [2, 1], [1, 2], [2, 2], [1, 3], [2, 3]].map(([dx, dy]) => atF(OX + dx, by + dy, OZ, n).slice(-1)[0])
+  check('flint and steel inside an obsidian frame lit a nether portal', inside.every(v => v === PORTAL_X), short(inside))
   finish()
 })
 

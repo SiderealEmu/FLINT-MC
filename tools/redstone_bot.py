@@ -5,8 +5,9 @@
 # pushing stone out and retracting (block events, head, moved block), a dispenser
 # firing an item, tripwire hooks attaching across string and tripped by the player walking
 # into it, rails joining and a powered rail switched by a lever, a dispenser hatching a
-# spawn egg, and buckets: a water bucket poured on the ground spreads, an empty bucket takes
-# the source back.
+# spawn egg, buckets: a water bucket poured on the ground spreads, an empty bucket takes
+# the source back, and fire: flint and steel lights netherrack and a nether portal in an
+# obsidian frame.
 #
 #   VANILLA_BLOCKS=/tmp/gen/out/reports/blocks.json python3 tools/redstone_bot.py <host> <port> <out-dir>
 import sys, os, json, time
@@ -257,3 +258,28 @@ ups = updates_of((TX + 2, y, BZ))
 expect(bool(ups) and ups[0] and ups[0][0] == 'air', f'the empty bucket took the source: {ups[:2]}')
 got = [k for k, v in a.slots.items() if v[0] == ITEM['water_bucket']]
 expect(bool(got), f'and the player got a water bucket: {got}')
+
+# Fire, away from the water: flint and steel on netherrack lights a fire on top; inside an
+# obsidian frame (2 wide, 3 tall inside) it lights a nether portal along x.
+a.pump(2.5)
+FX, FZ = x - 1, row4 + 8
+a.place('netherrack', FX, y, FZ)
+a.creative(36, 'flint_and_steel', 1); a.pump(0.2)
+a.events.clear()
+a.use_on(FX, y, FZ, 1); a.pump(0.4)
+f = block_at((FX, y + 1, FZ))
+expect(bool(f) and f[0] == 'fire' and f[1]['age'] == '0', f'flint and steel lit a fire on the netherrack: {f}')
+OX, OZ = x - 1, row4 + 6
+for dx in range(4):
+    a.place('obsidian', OX + dx, y, OZ)
+for dx in (0, 3):
+    for dy in range(1, 5):
+        a.place('obsidian', OX + dx, y + dy, OZ)
+a.creative(36, 'obsidian', 1); a.pump(0.1)
+a.use_on(OX, y + 4, OZ, 5); a.pump(0.2)
+a.use_on(OX + 3, y + 4, OZ, 4); a.pump(0.2)
+a.creative(36, 'flint_and_steel', 1); a.pump(0.2)
+a.events.clear()
+a.use_on(OX + 1, y, OZ, 1); a.pump(0.5)
+inside = [block_at((OX + dx, y + dy, OZ)) for dx in (1, 2) for dy in (1, 2, 3)]
+expect(all(b and b[0] == 'nether_portal' and b[1]['axis'] == 'x' for b in inside), f'flint and steel in the frame lit a nether portal: {inside}')

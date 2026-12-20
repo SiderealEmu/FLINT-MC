@@ -29,7 +29,7 @@ import net.minecraft.world.level.material.PushReaction;
  *              u8 flags2 (0 isSolid, 1 isAir, 2 canBeReplaced, 3 isSolidRender, 4 liquid)
  *   u16 block_count
  *   per block: u8 ignite odds, u8 burn odds, u8 class flags (0 LiquidBlockContainer, 1 BucketPickup,
- *              2 dynamic shape, 3 has fluid-replaceable states)
+ *              2 dynamic shape, 4 ignited by lava)
  */
 public class BehaviorDump {
     public static void main(String[] args) throws Exception {
@@ -85,6 +85,7 @@ public class BehaviorDump {
             if (b instanceof LiquidBlockContainer) cf |= 1;
             if (b instanceof BucketPickup) cf |= 2;
             if (b.hasDynamicShape()) cf |= 4;
+            if (b.defaultBlockState().ignitedByLava()) cf |= 16;
             out.write(cf);
         }
         Files.write(Path.of(args[0]), out.toByteArray());
