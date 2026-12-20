@@ -963,6 +963,11 @@ impl Conn {
                         }
                     }
                     MobUpdate::Head { head_yaw, .. } => p.head_yaw = *head_yaw,
+                    MobUpdate::Flight { pos, yaw, pitch, .. } => {
+                        p.pos = *pos;
+                        p.yaw = *yaw;
+                        p.pitch = *pitch;
+                    }
                     MobUpdate::Data { data, health, max_health, .. } => {
                         p.data = data.clone();
                         p.health = *health;
@@ -1476,6 +1481,14 @@ impl Conn {
             Event::EntitiesMoved(moves) => self.entities_moved(moves),
             Event::Explosion { center, radius: _, blocks: _, small } => self.explosion(*center, *small),
             Event::Impulse(v) => self.velocity_event(*v),
+            Event::GameEvent { event, value: _ } => self.game_event(*event),
+            Event::Cooldown { item, ticks } => {
+                let (name, ticks) = (crate::data::items::item(*item).name, *ticks);
+                self.send(CLIENT_START_ITEM_COOLDOWN, |b| {
+                    b.str(name);
+                    b.zz32(ticks);
+                });
+            }
             Event::MobsShown(list) => {
                 for m in list {
                     if self.stage == Stage::Playing {

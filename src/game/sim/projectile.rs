@@ -1,0 +1,1553 @@
+//! Flying projectiles and the items that fire them, ported from vanilla 26.4.1 `Projectile`,
+//! `AbstractArrow`, `ThrowableProjectile`, `ProjectileUtil`, `Arrow`, `SpectralArrow`,
+//! `ThrownTrident`, `Snowball`, `ThrownEgg`, `ThrownEnderpearl`, `ThrownExperienceBottle`,
+//! `BowItem`, `ProjectileWeaponItem` and the throwable items.
+//!
+//! Projectiles are entities of the mob framework (`mob::projectile` holds their state and
+//! saving). They fly here, after the mobs tick, with the world, players and mobs at hand, so
+//! a hit applies at once as in vanilla: an arrow learns whether it hurt what it hit (and
+//! bounces off if not), sticks into blocks, and is picked up again.
+
+use super::update::*;
+use super::*;
+use crate::game::mob::projectile::{self as pj, Class, Pickup, Shooter};
+use crate::game::mob::track::MobUpdate;
+use crate::game::mob::types_gen::{id as ty, meta};
+use crate::game::mob::{self, Damage, Mob, MobType, combat};
+
+/// A block a ray reached (vanilla `BlockHitResult`): the point, the block, the face it went
+/// in through, and whether the ray started inside the block's shape.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct BlockHit {
+    pub pos: [f64; 3],
+    pub block: P,
+    pub face: u8,
+    pub inside: bool,
+}
+
+/// An entity a projectile can hit.
+#[derive(Clone, Copy, Debug)]
+struct Target {
+    id: i32,
+    player: bool,
+    bb: Aabb,
+    pos: [f64; 3],
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Hit {
+    Block(BlockHit),
+    Entity(Target, [f64; 3]),
+}
+
+impl Hit {
+    fn pos(&self) -> [f64; 3] {
+        match self {
+            Hit::Block(b) => b.pos,
+            Hit::Entity(_, p) => *p,
+        }
+    }
+}
+
+// ---------- geometry ----------
+
+fn expand_towards(b: &Aabb, d: [f64; 3]) -> Aabb {
+    let mut r = *b;
+    for a in 0..3 {
+        if d[a] < 0.0 {
+            r.min[a] += d[a];
+        } else {
+            r.max[a] += d[a];
+        }
+    }
+    r
+}
+
+fn grow(b: &Aabb, v: f64) -> Aabb {
+    Aabb { min: [b.min[0] - v, b.min[1] - v, b.min[2] - v], max: [b.max[0] + v, b.max[1] + v, b.max[2] + v] }
+}
+
+/// `AABB.contains`.
+fn contains(b: &Aabb, p: [f64; 3]) -> bool {
+    (0..3).all(|a| p[a] >= b.min[a] && p[a] < b.max[a])
+}
+
+fn center(b: &Aabb) -> [f64; 3] {
+    [(b.min[0] + b.max[0]) / 2.0, (b.min[1] + b.max[1]) / 2.0, (b.min[2] + b.max[2]) / 2.0]
+}
+
+fn dist2(a: [f64; 3], b: [f64; 3]) -> f64 {
+    (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)
+}
+
+fn add(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+
+fn length(v: [f64; 3]) -> f64 {
+    (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+}
+
+/// Vanilla `AABB.clip`/`getDirection`: where a segment from `from` to `to` enters a box
+/// through a face it is heading into (strictly after `from`), as a fraction and the face.
+fn clip_box(min: [f64; 3], max: [f64; 3], from: [f64; 3], to: [f64; 3]) -> Option<(f64, u8)> {
+    let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+    let mut best = 1.0f64;
+    let mut face = None;
+    // (axis, the other two axes, face when moving +, face when moving -)
+    for (a, b, c, pos_face, neg_face) in [(0, 1, 2, WEST, EAST), (1, 2, 0, DOWN, UP), (2, 0, 1, NORTH, SOUTH)] {
+        let (plane, f) = if d[a] > 1.0e-7 {
+            (min[a], pos_face)
+        } else if d[a] < -1.0e-7 {
+            (max[a], neg_face)
+        } else {
+            continue;
+        };
+        let s = (plane - from[a]) / d[a];
+        let pb = from[b] + s * d[b];
+        let pc = from[c] + s * d[c];
+        if 0.0 < s && s < best && min[b] - 1.0e-7 < pb && pb < max[b] + 1.0e-7 && min[c] - 1.0e-7 < pc && pc < max[c] + 1.0e-7 {
+            best = s;
+            face = Some(f);
+        }
+    }
+    face.map(|f| (best, f))
+}
+
+/// `AABB.clip` for an entity's box: the entry point.
+fn clip_aabb(b: &Aabb, from: [f64; 3], to: [f64; 3]) -> Option<[f64; 3]> {
+    clip_box(b.min, b.max, from, to).map(|(t, _)| [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t, from[2] + (to[2] - from[2]) * t])
+}
+
+/// `Direction.getApproximateNearest(d).getOpposite()`.
+fn facing_back(d: [f64; 3]) -> u8 {
+    let dirs: [(u8, [f64; 3]); 6] = [
+        (DOWN, [0.0, -1.0, 0.0]),
+        (UP, [0.0, 1.0, 0.0]),
+        (NORTH, [0.0, 0.0, -1.0]),
+        (SOUTH, [0.0, 0.0, 1.0]),
+        (WEST, [-1.0, 0.0, 0.0]),
+        (EAST, [1.0, 0.0, 0.0]),
+    ];
+    let mut best = (NORTH, f64::MIN);
+    for (f, v) in dirs {
+        let dot = d[0] * v[0] + d[1] * v[1] + d[2] * v[2];
+        if dot > best.1 {
+            best = (f, dot);
+        }
+    }
+    match best.0 {
+        DOWN => UP,
+        UP => DOWN,
+        NORTH => SOUTH,
+        SOUTH => NORTH,
+        WEST => EAST,
+        _ => WEST,
+    }
+}
+
+/// Vanilla `Level.clip` with `ClipContext.Block.COLLIDER` and no fluids: the first block
+/// collision shape a segment meets (`BlockGetter.traverseBlocks` with `VoxelShape.clip`).
+pub(super) fn clip_blocks(world: &World, from: [f64; 3], to: [f64; 3]) -> Option<BlockHit> {
+    if from == to {
+        return None;
+    }
+    let reg = registry();
+    let diff = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+    let test = |p: P| -> Option<BlockHit> {
+        let s = world.get_block(p[0], p[1], p[2]);
+        let boxes = &reg.shapes[reg.info(s).shape as usize];
+        if boxes.is_empty() || diff[0] * diff[0] + diff[1] * diff[1] + diff[2] * diff[2] < 1.0e-7 {
+            return None;
+        }
+        let o = [p[0] as f64, p[1] as f64, p[2] as f64];
+        let tp = [from[0] + diff[0] * 0.001, from[1] + diff[1] * 0.001, from[2] + diff[2] * 0.001];
+        let inside = boxes.iter().any(|b| (0..3).all(|a| tp[a] - o[a] >= b[a] as f64 && tp[a] - o[a] < b[a + 3] as f64));
+        if inside {
+            return Some(BlockHit { pos: tp, block: p, face: facing_back(diff), inside: true });
+        }
+        let mut best: Option<(f64, u8)> = None;
+        for b in boxes {
+            let min = [o[0] + b[0] as f64, o[1] + b[1] as f64, o[2] + b[2] as f64];
+            let max = [o[0] + b[3] as f64, o[1] + b[4] as f64, o[2] + b[5] as f64];
+            if let Some((t, f)) = clip_box(min, max, from, to) {
+                if best.is_none_or(|(bt, _)| t < bt) {
+                    best = Some((t, f));
+                }
+            }
+        }
+        best.map(|(t, f)| BlockHit { pos: [from[0] + diff[0] * t, from[1] + diff[1] * t, from[2] + diff[2] * t], block: p, face: f, inside: false })
+    };
+    let lerp = |t: f64, a: f64, b: f64| a + t * (b - a);
+    let (tx, ty_, tz) = (lerp(-1.0e-7, to[0], from[0]), lerp(-1.0e-7, to[1], from[1]), lerp(-1.0e-7, to[2], from[2]));
+    let (fx, fy, fz) = (lerp(-1.0e-7, from[0], to[0]), lerp(-1.0e-7, from[1], to[1]), lerp(-1.0e-7, from[2], to[2]));
+    let (mut x, mut y, mut z) = (fx.floor() as i32, fy.floor() as i32, fz.floor() as i32);
+    if let Some(h) = test([x, y, z]) {
+        return Some(h);
+    }
+    let (dx, dy, dz) = (tx - fx, ty_ - fy, tz - fz);
+    let (sx, sy, sz) = (sign(dx), sign(dy), sign(dz));
+    let ddx = if sx == 0 { f64::MAX } else { sx as f64 / dx };
+    let ddy = if sy == 0 { f64::MAX } else { sy as f64 / dy };
+    let ddz = if sz == 0 { f64::MAX } else { sz as f64 / dz };
+    let frac = |v: f64| v - v.floor();
+    let mut tmx = ddx * if sx > 0 { 1.0 - frac(fx) } else { frac(fx) };
+    let mut tmy = ddy * if sy > 0 { 1.0 - frac(fy) } else { frac(fy) };
+    let mut tmz = ddz * if sz > 0 { 1.0 - frac(fz) } else { frac(fz) };
+    let mut steps = 0;
+    while tmx <= 1.0 || tmy <= 1.0 || tmz <= 1.0 {
+        steps += 1;
+        if steps > 4096 {
+            break;
+        }
+        if tmx < tmy {
+            if tmx < tmz {
+                x += sx;
+                tmx += ddx;
+            } else {
+                z += sz;
+                tmz += ddz;
+            }
+        } else if tmy < tmz {
+            y += sy;
+            tmy += ddy;
+        } else {
+            z += sz;
+            tmz += ddz;
+        }
+        if let Some(h) = test([x, y, z]) {
+            return Some(h);
+        }
+    }
+    None
+}
+
+/// `Mth.sign`.
+fn sign(v: f64) -> i32 {
+    if v == 0.0 {
+        0
+    } else if v > 0.0 {
+        1
+    } else {
+        -1
+    }
+}
+
+/// Whether a box touches water (`updateInWaterStateAndDoFluidPushing`, box shrunk by 0.001).
+fn touching_fluid(world: &World, bb: &Aabb, water: bool) -> bool {
+    let b = grow(bb, -0.001);
+    let (x0, x1) = (b.min[0].floor() as i32, b.max[0].ceil() as i32);
+    let (y0, y1) = (b.min[1].floor() as i32, b.max[1].ceil() as i32);
+    let (z0, z1) = (b.min[2].floor() as i32, b.max[2].ceil() as i32);
+    for x in x0..x1 {
+        for y in y0..y1 {
+            for z in z0..z1 {
+                let f = mob::fluid::of(world.get_block(x, y, z));
+                if f.is_empty() || f.is_water() != water {
+                    continue;
+                }
+                let h = if mob::fluid::of(world.get_block(x, y + 1, z)).kind == f.kind { 1.0 } else { f.own_height() as f64 };
+                if y as f64 + h >= b.min[1] {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// `Projectile.lerpRotation`.
+fn lerp_rotation(mut old: f32, new: f32) -> f32 {
+    while new - old < -180.0 {
+        old -= 360.0;
+    }
+    while new - old >= 180.0 {
+        old += 360.0;
+    }
+    old + 0.2 * (new - old)
+}
+
+/// Gravity per tick for a type (`getDefaultGravity`).
+fn gravity(t: u16) -> f64 {
+    match t {
+        ty::ARROW | ty::SPECTRAL_ARROW | ty::TRIDENT | ty::SPLASH_POTION | ty::LINGERING_POTION => 0.05,
+        ty::EXPERIENCE_BOTTLE => 0.07,
+        _ => 0.03,
+    }
+}
+
+/// Java sound to Bedrock level sound event, for the sounds projectiles make.
+fn bedrock_sound(java: &str) -> &'static str {
+    match java {
+        "entity.arrow.hit" | "item.crossbow.hit" => "bow.hit",
+        "entity.arrow.shoot" => "bow",
+        "item.trident.hit" => "item.trident.hit",
+        "item.trident.hit_ground" => "item.trident.hit_ground",
+        "item.trident.return" => "item.trident.return",
+        "item.trident.throw" => "item.trident.throw",
+        "entity.snowball.throw"
+        | "entity.egg.throw"
+        | "entity.ender_pearl.throw"
+        | "entity.experience_bottle.throw"
+        | "entity.splash_potion.throw"
+        | "entity.lingering_potion.throw" => "throw",
+        "entity.player.teleport" => "teleport",
+        _ => "",
+    }
+}
+
+/// The owner of a projectile as found this tick: its id and whether it is a player.
+#[derive(Clone, Copy, Debug)]
+struct Owner {
+    id: i32,
+    player: bool,
+}
+
+impl Sim {
+    // ---------- the tick ----------
+
+    /// Fly every projectile near a player one tick (vanilla ticks them with the other
+    /// entities; here they go after the mobs, in spawn order), then let players pick up
+    /// arrows and tridents.
+    pub(super) fn tick_projectiles(&mut self) {
+        let dist = self.s.view_distance;
+        let near: Vec<(i32, i32)> = self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect();
+        if near.is_empty() {
+            return;
+        }
+        let world = self.world.clone();
+        let mut ids: Vec<i32> = self
+            .mobs
+            .list
+            .iter()
+            .filter(|(_, m)| !m.removed && pj::is_flown(m.ty))
+            .filter(|(_, m)| {
+                let (cx, cz) = ((m.pos[0].floor() as i32) >> 4, (m.pos[2].floor() as i32) >> 4);
+                near.iter().any(|&(px, pz)| (cx - px).abs() <= dist && (cz - pz).abs() <= dist) && world.is_loaded(ChunkPos { x: cx, z: cz })
+            })
+            .map(|(&id, _)| id)
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        ids.sort_unstable();
+        let mut flights = Vec::new();
+        for id in ids {
+            // Out of the list while it flies, so it never finds itself.
+            let Some(mut m) = self.mobs.list.remove(&id) else { continue };
+            m.old_pos = m.pos;
+            m.old_yaw = m.yaw;
+            m.age = m.age.wrapping_add(1);
+            match pj::class(m.ty) {
+                Some(Class::Arrow) => self.arrow_tick(&mut m),
+                Some(Class::Throwable) => self.throwable_tick(&mut m),
+                None => {}
+            }
+            if !m.removed && m.pos != m.old_pos && !pj::proj(&m).is_some_and(|p| p.in_ground) {
+                flights.push(MobUpdate::Flight { id, pos: m.pos, yaw: m.yaw, pitch: m.pitch });
+            }
+            self.mobs.list.insert(id, m);
+        }
+        if !flights.is_empty() {
+            // Only Bedrock clients need these; Java clients fly projectiles themselves.
+            let ev = Arc::new(Event::MobUpdates(flights));
+            for p in self.players.values().filter(|p| matches!(p.snap.edition, Edition::Bedrock)) {
+                let _ = p.tx.send(ev.clone());
+            }
+        }
+        self.projectile_pickups();
+    }
+
+    /// The owner if it is still around in this dimension (`Projectile.getOwner`).
+    fn owner_of(&mut self, m: &mut Mob) -> Option<Owner> {
+        let p = pj::proj(m)?;
+        let uuid = p.owner?;
+        let cached = p.owner_id;
+        if cached != 0 {
+            if let Some(pl) = self.players.get(&cached) {
+                if pl.snap.uuid == uuid && pl.snap.dim == self.players.dim {
+                    return Some(Owner { id: cached, player: true });
+                }
+            } else if self.mobs.list.get(&cached).is_some_and(|o| o.uuid == uuid && !o.removed) {
+                return Some(Owner { id: cached, player: false });
+            }
+        }
+        let found = if let Some(pl) = self.players.values().find(|pl| pl.snap.uuid == uuid) {
+            Some(Owner { id: pl.snap.id, player: true })
+        } else {
+            self.mobs.list.values().find(|o| o.uuid == uuid && !o.removed).map(|o| Owner { id: o.id, player: false })
+        };
+        let p = pj::proj_mut(m).unwrap();
+        p.owner_id = found.map_or(0, |o| o.id);
+        if let Some(o) = found {
+            p.owner_player = o.player;
+        }
+        found
+    }
+
+    /// An entity's box, if it is one projectiles can hit (`canBeHitByProjectile`).
+    fn target_of(&self, id: i32) -> Option<Target> {
+        if let Some(p) = self.players.get(&id) {
+            if p.dead || p.gamemode == 3 || p.snap.dim != self.players.dim {
+                return None;
+            }
+            let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
+            let h = if p.env.sneaking { 1.5 } else { PLAYER_HEIGHT };
+            return Some(Target { id, player: true, bb: Aabb::at(pos, PLAYER_WIDTH, h), pos });
+        }
+        let m = self.mobs.list.get(&id)?;
+        if m.removed || !m.t.has(MobType::LIVING) || !m.alive() || m.t.name == "armor_stand" && m.no_physics {
+            return None;
+        }
+        Some(Target { id, player: false, bb: m.bb(), pos: m.pos })
+    }
+
+    /// The entities projectiles can hit whose boxes touch an area.
+    fn targets_in(&self, area: &Aabb) -> Vec<Target> {
+        let mut out = Vec::new();
+        for p in self.players.values() {
+            if let Some(t) = self.target_of(p.snap.id) {
+                if t.bb.intersects(area) {
+                    out.push(t);
+                }
+            }
+        }
+        for (&id, m) in &self.mobs.list {
+            if !m.bb().intersects(area) {
+                continue;
+            }
+            if let Some(t) = self.target_of(id) {
+                out.push(t);
+            }
+        }
+        out
+    }
+
+    /// `Projectile.checkLeftOwner`: once the owner is clear of the projectile's path it can
+    /// be hit by it.
+    fn check_left_owner(&mut self, m: &mut Mob, owner: Option<Owner>) {
+        let p = pj::proj(m).unwrap();
+        if p.left_owner || p.left_owner_checked {
+            return;
+        }
+        let area = grow(&expand_towards(&m.bb(), m.vel), 1.0);
+        let left = match owner.and_then(|o| self.target_of(o.id).map(|t| t.bb).or_else(|| self.mobs.list.get(&o.id).map(|om| om.bb()))) {
+            Some(bb) => !bb.intersects(&area),
+            None => true,
+        };
+        let p = pj::proj_mut(m).unwrap();
+        p.left_owner = left;
+        p.left_owner_checked = true;
+    }
+
+    /// `Projectile.canHitEntity` with `AbstractArrow`'s and `ThrownTrident`'s additions.
+    fn can_hit(&self, m: &Mob, owner: Option<Owner>, t: &Target) -> bool {
+        let p = pj::proj(m).unwrap();
+        if let Some(o) = owner {
+            if o.id == t.id && !p.left_owner {
+                return false;
+            }
+            // `Player.canHarmPlayer`: teammates without friendly fire are safe.
+            if pj::class(m.ty) == Some(Class::Arrow) && o.player && t.player && o.id != t.id && !self.players_may_harm(o.id, t.id) {
+                return false;
+            }
+        }
+        if p.pierced.as_ref().is_some_and(|l| l.contains(&t.id)) {
+            return false;
+        }
+        true
+    }
+
+    /// `Player.canHarmPlayer`: false for teammates on a team without friendly fire.
+    fn players_may_harm(&self, a: i32, b: i32) -> bool {
+        let (Some(pa), Some(pb)) = (self.players.get(&a), self.players.get(&b)) else { return true };
+        let (ta, tb) = (self.cmd.scores.team_of(&pa.snap.name), self.cmd.scores.team_of(&pb.snap.name));
+        match (ta, tb) {
+            (Some(x), Some(y)) if x.name == y.name => x.friendly_fire,
+            _ => true,
+        }
+    }
+
+    /// `ProjectileUtil.computeMargin`: how much entity boxes grow for a projectile of this age.
+    fn margin(m: &Mob) -> f64 {
+        ((m.age as f64 - 2.0) / 20.0).clamp(0.0, 0.3) as f32 as f64
+    }
+
+    /// `ProjectileUtil.getManyEntityHitResult` (arrows: no hits from inside, the hit point
+    /// on the grown box).
+    fn many_entity_hits(&self, m: &Mob, owner: Option<Owner>, from: [f64; 3], to: [f64; 3]) -> Vec<(Target, [f64; 3])> {
+        let area = grow(&expand_towards(&m.bb(), m.vel), 1.0);
+        let margin = Self::margin(m);
+        let mut out = Vec::new();
+        for t in self.targets_in(&area) {
+            if !self.can_hit(m, owner, &t) {
+                continue;
+            }
+            if let Some(p) = clip_aabb(&t.bb, from, to) {
+                out.push((t, p));
+            } else if margin > 0.0 {
+                if let Some(outside) = clip_aabb(&grow(&t.bb, margin), from, to) {
+                    let mut towards = center(&t.bb);
+                    if let Some(h) = clip_blocks(&self.world, outside, towards) {
+                        towards = h.pos;
+                    }
+                    if clip_aabb(&t.bb, outside, towards).is_some() {
+                        out.push((t, outside));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// `ProjectileUtil.getEntityHitResult`: the nearest entity along a segment, boxes grown
+    /// by the margin.
+    fn nearest_entity_hit(&self, m: &Mob, owner: Option<Owner>, from: [f64; 3], to: [f64; 3]) -> Option<(Target, [f64; 3])> {
+        let area = grow(&expand_towards(&m.bb(), m.vel), 1.0);
+        let margin = Self::margin(m);
+        let mut best: Option<(f64, Target, [f64; 3])> = None;
+        for t in self.targets_in(&area) {
+            if !self.can_hit(m, owner, &t) {
+                continue;
+            }
+            if let Some(p) = clip_aabb(&grow(&t.bb, margin), from, to) {
+                let d = dist2(from, p);
+                if best.is_none_or(|(bd, _, _)| d < bd) {
+                    best = Some((d, t, p));
+                }
+            }
+        }
+        best.map(|(_, t, p)| (t, p))
+    }
+
+    /// `Entity.baseTick` for a projectile in flight: burning down, catching fire in lava,
+    /// the water flag.
+    fn projectile_base_tick(&mut self, m: &mut Mob) {
+        let bb = m.bb();
+        let in_lava = touching_fluid(&self.world, &bb, false);
+        if in_lava {
+            m.fire_ticks = m.fire_ticks.max(300);
+        } else if m.fire_ticks > 0 {
+            m.fire_ticks -= 1;
+        }
+        let in_water = touching_fluid(&self.world, &bb, true);
+        if in_water {
+            m.fire_ticks = 0;
+        }
+        if let Some(p) = pj::proj_mut(m) {
+            p.in_water = in_water;
+        }
+        m.data.set_flag(meta::ENTITY_SHARED_FLAGS, mob::data::flag::ON_FIRE, m.fire_ticks > 0);
+        if let Some(p) = pj::proj_mut(m) {
+            p.first_tick = false;
+        }
+        if m.pos[1] < (MIN_Y - 64) as f64 {
+            m.removed = true;
+        }
+    }
+
+    /// `Projectile.tick`'s own part: the first tick's shoot event, then the owner check.
+    fn projectile_tick_tail(&mut self, m: &mut Mob, owner: Option<Owner>) {
+        if let Some(p) = pj::proj_mut(m) {
+            p.has_been_shot = true;
+        }
+        self.check_left_owner(m, owner);
+        self.projectile_base_tick(m);
+        if let Some(p) = pj::proj_mut(m) {
+            p.left_owner_checked = false;
+        }
+    }
+
+    fn in_water_or_rain(&self, m: &Mob) -> bool {
+        pj::proj(m).is_some_and(|p| p.in_water) || self.is_raining_at([m.pos[0].floor() as i32, m.pos[1].floor() as i32, m.pos[2].floor() as i32])
+    }
+
+    /// A sound at a projectile, heard by those near.
+    fn projectile_sound(&self, pos: [f64; 3], java: &'static str, volume: f32, pitch: f32) {
+        self.broadcast_near(pos, 16.0 * volume.max(1.0) as f64, Event::Sound { java, bedrock: bedrock_sound(java), pos, volume, pitch });
+    }
+
+    // ---------- arrows ----------
+
+    /// `AbstractArrow.tick` (with `ThrownTrident.tick` in front for tridents).
+    fn arrow_tick(&mut self, m: &mut Mob) {
+        let owner = self.owner_of(m);
+        if m.ty == ty::TRIDENT && !self.trident_return(m, owner) {
+            return;
+        }
+        let physics = !pj::proj(m).unwrap().no_physics;
+        let movement = m.vel;
+        let bp = [m.pos[0].floor() as i32, m.pos[1].floor() as i32, m.pos[2].floor() as i32];
+        let state = self.world.get_block(bp[0], bp[1], bp[2]);
+        if !crate::data::behavior::air(state) && physics {
+            let reg = registry();
+            let o = [bp[0] as f64, bp[1] as f64, bp[2] as f64];
+            let inside =
+                reg.shapes[reg.info(state).shape as usize].iter().any(|b| (0..3).all(|a| m.pos[a] >= o[a] + b[a] as f64 && m.pos[a] < o[a] + b[a + 3] as f64));
+            if inside {
+                m.vel = [0.0; 3];
+                pj::set_in_ground(m, true);
+            }
+        }
+        {
+            let p = pj::proj_mut(m).unwrap();
+            if p.shake > 0 {
+                p.shake -= 1;
+            }
+        }
+        if self.in_water_or_rain(m) {
+            m.fire_ticks = 0;
+        }
+        let in_ground = pj::proj(m).unwrap().in_ground;
+        if in_ground && physics {
+            let last = pj::proj(m).unwrap().last_state;
+            if last != Some(state) && self.arrow_should_fall(m) {
+                // `startFalling`.
+                pj::set_in_ground(m, false);
+                let (a, b, c) = (m.rng.float() * 0.2, m.rng.float() * 0.2, m.rng.float() * 0.2);
+                m.vel = [m.vel[0] * a as f64, m.vel[1] * b as f64, m.vel[2] * c as f64];
+                pj::proj_mut(m).unwrap().life = 0;
+            } else {
+                // `tickDespawn` (a returning trident someone may pick up never despawns).
+                let loyal = m.ty == ty::TRIDENT && m.data.byte(meta::THROWN_TRIDENT_ID_LOYALTY) > 0;
+                let p = pj::proj_mut(m).unwrap();
+                if !(loyal && p.pickup == Pickup::Allowed) {
+                    p.life += 1;
+                    if p.life >= 1200 {
+                        m.removed = true;
+                    }
+                }
+            }
+            pj::proj_mut(m).unwrap().in_ground_time += 1;
+            m.data.set_flag(meta::ENTITY_SHARED_FLAGS, mob::data::flag::ON_FIRE, m.fire_ticks > 0);
+            self.arrow_ground_effects(m);
+            return;
+        }
+        pj::proj_mut(m).unwrap().in_ground_time = 0;
+        let origin = m.pos;
+        if pj::proj(m).is_some_and(|p| p.in_water) {
+            let k = if m.ty == ty::TRIDENT { 0.99 } else { 0.6_f32 as f64 };
+            m.vel = [m.vel[0] * k, m.vel[1] * k, m.vel[2] * k];
+        }
+        let yaw = if physics { movement[0].atan2(movement[2]) } else { (-movement[0]).atan2(-movement[2]) };
+        let yaw = (yaw * (180.0 / std::f64::consts::PI)) as f32;
+        let pitch = (movement[1].atan2((movement[0] * movement[0] + movement[2] * movement[2]).sqrt()) * (180.0 / std::f64::consts::PI)) as f32;
+        m.pitch = lerp_rotation(m.pitch, pitch);
+        m.yaw = lerp_rotation(m.yaw, yaw);
+        m.head_yaw = m.yaw;
+        self.check_left_owner(m, owner);
+        if physics {
+            let to = add(origin, movement);
+            let block = clip_blocks(&self.world, origin, to);
+            self.step_move_and_hit(m, owner, block, to);
+        } else {
+            m.pos = add(origin, movement);
+        }
+        if m.removed {
+            return;
+        }
+        if !pj::proj(m).is_some_and(|p| p.in_water) {
+            m.vel = [m.vel[0] * 0.99_f32 as f64, m.vel[1] * 0.99_f32 as f64, m.vel[2] * 0.99_f32 as f64];
+        }
+        if physics && !pj::proj(m).unwrap().in_ground && !m.no_gravity {
+            m.vel[1] -= gravity(m.ty);
+        }
+        self.projectile_tick_tail(m, owner);
+    }
+
+    /// `AbstractArrow.shouldFall`: the block it was in is gone.
+    fn arrow_should_fall(&self, m: &Mob) -> bool {
+        let b = Aabb { min: [m.pos[0] - 0.06, m.pos[1] - 0.06, m.pos[2] - 0.06], max: [m.pos[0] + 0.06, m.pos[1] + 0.06, m.pos[2] + 0.06] };
+        !physics::block_boxes(&self.world, &b).iter().any(|x| x.intersects(&b))
+    }
+
+    /// What a stuck arrow keeps doing: tipped arrows lose their potion after 30 seconds
+    /// (`Arrow.tick`: entity event 0 and a plain arrow to pick up).
+    fn arrow_ground_effects(&mut self, m: &mut Mob) {
+        if m.ty != ty::ARROW {
+            return;
+        }
+        let p = pj::proj(m).unwrap();
+        if p.in_ground_time >= 600 && p.item.component("potion_contents").is_some() {
+            self.broadcast(Event::MobUpdates(vec![MobUpdate::Event { id: m.id, event: 0 }]));
+            pj::set_item(m, pj::default_item(ty::ARROW));
+        }
+    }
+
+    /// `AbstractArrow.stepMoveAndHit`: move to the first entity hit (or the block), hit it,
+    /// and with piercing go on through.
+    fn step_move_and_hit(&mut self, m: &mut Mob, owner: Option<Owner>, block: Option<BlockHit>, to: [f64; 3]) {
+        let end = block.map_or(to, |b| b.pos);
+        while !m.removed {
+            let start = m.pos;
+            let mut hits = self.many_entity_hits(m, owner, start, end);
+            hits.sort_by(|a, b| dist2(start, a.0.pos).partial_cmp(&dist2(start, b.0.pos)).unwrap_or(std::cmp::Ordering::Equal));
+            let next = hits.first().map_or(end, |h| h.1);
+            m.pos = next;
+            if hits.is_empty() {
+                if let Some(b) = block {
+                    self.hit_target_or_deflect(m, owner, Hit::Block(b));
+                    m.mark_moved();
+                }
+                break;
+            }
+            if pj::proj(m).unwrap().no_physics {
+                break;
+            }
+            let mut deflected = false;
+            for (t, at) in hits {
+                deflected = self.hit_target_or_deflect(m, owner, Hit::Entity(t, at));
+                if m.removed || deflected {
+                    break;
+                }
+            }
+            m.mark_moved();
+            if pj::proj(m).is_some_and(|p| p.pierce_level > 0) && !deflected {
+                continue;
+            }
+            break;
+        }
+    }
+
+    /// `Projectile.hitTargetOrDeflectSelf`: hit, unless it is air. Returns whether the
+    /// projectile was deflected (nothing deflects it yet).
+    fn hit_target_or_deflect(&mut self, m: &mut Mob, owner: Option<Owner>, hit: Hit) -> bool {
+        if let Hit::Block(b) = hit {
+            if crate::data::behavior::air(self.world.get_block(b.block[0], b.block[1], b.block[2])) {
+                return false;
+            }
+        }
+        match pj::class(m.ty) {
+            Some(Class::Arrow) => match hit {
+                Hit::Entity(t, _) => self.arrow_hit_entity(m, owner, t),
+                Hit::Block(b) => self.arrow_hit_block(m, b),
+            },
+            Some(Class::Throwable) => self.throwable_hit(m, owner, hit),
+            None => {}
+        }
+        false
+    }
+
+    /// Hurt an entity on behalf of a projectile (`hurtOrSimulate` with an arrow, trident or
+    /// thrown damage source). Knockback goes the way the projectile flew. Returns whether
+    /// it was hurt.
+    fn projectile_hurt(&mut self, m: &Mob, owner: Option<Owner>, t: Target, kind: DamageKind, amount: f32, push: [f64; 3]) -> bool {
+        let attacker = owner.map(|o| o.id);
+        // Knockback from a projectile follows its motion (`calculateHorizontalHurtKnockbackDirection`).
+        let (kx, kz) = (m.vel[0], m.vel[2]);
+        if t.player {
+            if owner.is_some_and(|o| o.player) && !self.s.pvp && attacker != Some(t.id) {
+                return false;
+            }
+            let hurt = if amount > 0.0 { self.hurt(t.id, amount, kind, attacker, 0.0) } else { self.hurt_player_lightly(t.id, kind, attacker) };
+            if hurt {
+                self.knock_player_along(t.id, 0.4, kx, kz, push);
+            }
+            hurt
+        } else {
+            let d = Damage { kind, attacker, direct: Some(m.id), pos: Some([t.pos[0] - kx, t.pos[1], t.pos[2] - kz]) };
+            self.with_mob(t.id, |mm, cx| {
+                let hurt = combat::hurt(mm, cx, d, amount);
+                if hurt && push != [0.0; 3] {
+                    mm.vel = add(mm.vel, push);
+                    mm.tracker.sync_velocity = true;
+                }
+                hurt
+            })
+            .unwrap_or(false)
+        }
+    }
+
+    /// A player hit for no damage (snowballs, eggs, ender pearls): the hurt flash and the
+    /// knockback, unless just hurt or not in survival (`LivingEntity.hurtServer` with 0).
+    fn hurt_player_lightly(&mut self, id: i32, kind: DamageKind, attacker: Option<i32>) -> bool {
+        let Some(p) = self.players.get_mut(&id) else { return false };
+        if p.dead || !p.survival_like() || p.spawn_protection > 0 || p.invulnerable > 10 {
+            return false;
+        }
+        p.last_hurt = 0.0;
+        p.invulnerable = 20;
+        self.broadcast(Event::Hurt { id, kind, attacker });
+        true
+    }
+
+    /// `LivingEntity.knockback` for a player pushed along `(x, z)`, plus an extra push
+    /// (Punch); the client moves itself, so it gets the velocity.
+    fn knock_player_along(&mut self, id: i32, strength: f64, x: f64, z: f64, push: [f64; 3]) {
+        let Some(p) = self.players.get(&id) else { return };
+        let strength = strength * (1.0 - p.attr(super::attribute::KNOCKBACK_RESISTANCE).clamp(0.0, 1.0));
+        let mut v = [0.0; 3];
+        if strength > 0.0 {
+            let (mut x, mut z) = (x, z);
+            while x * x + z * z < 1.0e-5 {
+                x = (fastrand::f64() - fastrand::f64()) * 0.01;
+                z = (fastrand::f64() - fastrand::f64()) * 0.01;
+            }
+            let len = (x * x + z * z).sqrt();
+            v = [x / len * strength, if p.snap.pos.on_ground { strength.min(0.4) } else { 0.0 }, z / len * strength];
+        }
+        let v = add(v, push);
+        if v != [0.0; 3] {
+            p.send(Event::Velocity(v));
+        }
+    }
+
+    /// `AbstractArrow.onHitEntity` (and `ThrownTrident.onHitEntity`).
+    fn arrow_hit_entity(&mut self, m: &mut Mob, owner: Option<Owner>, t: Target) {
+        if m.ty == ty::TRIDENT {
+            return self.trident_hit_entity(m, owner, t);
+        }
+        let pow = length(m.vel);
+        let p = pj::proj(m).unwrap();
+        let mut dmg = p.base_damage;
+        // Power (enchantment damage effect for arrows): +1, +0.5 a level after the first.
+        if let Some(w) = &p.weapon {
+            let power = w.enchantment("power");
+            if power > 0 {
+                dmg += 1.0 + 0.5 * (power as f64 - 1.0);
+            }
+        }
+        let mut damage = (pow * dmg).clamp(0.0, i32::MAX as f64).ceil() as i64;
+        let pierce = p.pierce_level;
+        if pierce > 0 {
+            let p = pj::proj_mut(m).unwrap();
+            let list = p.pierced.get_or_insert_with(Vec::new);
+            if list.len() >= pierce as usize + 1 {
+                m.removed = true;
+                return;
+            }
+            list.push(t.id);
+        }
+        if pj::proj(m).unwrap().crit {
+            let extra = m.rng.int((damage / 2 + 2) as i32) as i64;
+            damage = (damage + extra).min(i32::MAX as i64);
+        }
+        let on_fire = m.fire_ticks > 0;
+        let fire_before = self.fire_ticks_of(t);
+        if on_fire {
+            self.ignite_target(t, 100);
+        }
+        // Punch: knockback 1 + 1 a level after the first, times 0.6.
+        let punch = pj::proj(m).unwrap().weapon.as_ref().map_or(0, |w| w.enchantment("punch"));
+        let mut push = [0.0; 3];
+        if punch > 0 {
+            let resist = self.knockback_resistance(t);
+            let k = (1.0 + (punch as f64 - 1.0)) * 0.6 * (1.0 - resist).max(0.0);
+            let h = (m.vel[0] * m.vel[0] + m.vel[2] * m.vel[2]).sqrt();
+            if h > 1.0e-4 && k > 0.0 {
+                push = [m.vel[0] / h * k, 0.1, m.vel[2] / h * k];
+            }
+        }
+        let hurt = self.projectile_hurt(m, owner, t, DamageKind::Arrow, damage as f32, push);
+        if hurt {
+            if !t.player && pierce == 0 {
+                if let Some(mm) = self.mobs.list.get_mut(&t.id) {
+                    let n = mm.data.int(meta::LIVING_ENTITY_ARROW_COUNT);
+                    mm.data.set_int(meta::LIVING_ENTITY_ARROW_COUNT, n + 1);
+                }
+            }
+            self.arrow_post_hurt(m, t);
+            // The shooter hears the "ding" when it hits another player.
+            if t.player && !m.silent {
+                if let Some(o) = owner.filter(|o| o.player && o.id != t.id) {
+                    if let Some(op) = self.players.get(&o.id) {
+                        op.send(Event::GameEvent { event: 6, value: 0.0 });
+                    }
+                }
+            }
+            let sound = pj::proj(m).unwrap().sound;
+            let pitch = 1.2 / (m.rng.float() * 0.2 + 0.9);
+            self.projectile_sound(m.pos, sound, 1.0, pitch);
+            if pierce == 0 {
+                m.removed = true;
+            }
+        } else {
+            // Bounced off: the target keeps its fire, the arrow flies back slowly.
+            self.set_fire_ticks_of(t, fire_before);
+            self.deflect_reverse(m, 0.2);
+            if length(m.vel).powi(2) < 1.0e-7 {
+                if pj::proj(m).unwrap().pickup == Pickup::Allowed {
+                    let stack = pj::proj(m).unwrap().item.clone();
+                    let pos = [m.pos[0], m.pos[1] + 0.1, m.pos[2]];
+                    self.spawn_entity(pos, [fastrand::f64() * 0.2 - 0.1, 0.2, fastrand::f64() * 0.2 - 0.1], Body::Item { stack, pickup_delay: 10 });
+                }
+                m.removed = true;
+            }
+        }
+    }
+
+    /// `ProjectileDeflection.REVERSE`: back the other way, slower, turned around.
+    fn deflect_reverse(&mut self, m: &mut Mob, power: f64) {
+        let turn = 170.0 + m.rng.float() * 20.0;
+        m.vel = [-m.vel[0] * power, -m.vel[1] * power, -m.vel[2] * power];
+        m.yaw += turn;
+        m.old_yaw += turn;
+        m.mark_moved();
+    }
+
+    /// `doPostHurtEffects`: a tipped arrow's potion (an eighth as long), a spectral arrow's glow.
+    fn arrow_post_hurt(&mut self, m: &Mob, t: Target) {
+        let p = pj::proj(m).unwrap();
+        let effects: Vec<crate::game::effect::Effect> = match m.ty {
+            ty::SPECTRAL_ARROW => vec![crate::game::effect::Effect::new(crate::game::effect::GLOWING, p.duration, 0)],
+            ty::ARROW => {
+                let scale = match p.item.component("potion_duration_scale").and_then(|t| t.as_f64()) {
+                    Some(s) => s as f32,
+                    None if p.item.info().name == "tipped_arrow" => 0.125,
+                    None => 1.0,
+                };
+                crate::game::effect::potion_effects(p.item.component("potion_contents"), scale)
+            }
+            _ => Vec::new(),
+        };
+        for e in effects {
+            self.give_effect(t, e, Some(m.id));
+        }
+    }
+
+    /// An effect on a player or a mob.
+    fn give_effect(&mut self, t: Target, e: crate::game::effect::Effect, source: Option<i32>) {
+        if t.player {
+            self.apply_now_or_add(t.id, e);
+        } else {
+            self.with_mob(t.id, |mm, cx| combat::add_effect(mm, cx, e, source));
+        }
+    }
+
+    fn fire_ticks_of(&self, t: Target) -> i32 {
+        if t.player { self.players.get(&t.id).map_or(0, |p| p.env.fire) } else { self.mobs.list.get(&t.id).map_or(0, |m| m.fire_ticks) }
+    }
+
+    fn set_fire_ticks_of(&mut self, t: Target, v: i32) {
+        if t.player {
+            if let Some(p) = self.players.get_mut(&t.id) {
+                p.env.fire = v;
+            }
+        } else if let Some(m) = self.mobs.list.get_mut(&t.id) {
+            m.fire_ticks = v;
+        }
+    }
+
+    /// `igniteForTicks`.
+    fn ignite_target(&mut self, t: Target, ticks: i32) {
+        let cur = self.fire_ticks_of(t);
+        if cur < ticks {
+            self.set_fire_ticks_of(t, ticks);
+        }
+    }
+
+    fn knockback_resistance(&self, t: Target) -> f64 {
+        if t.player {
+            self.players.get(&t.id).map_or(0.0, |p| p.attr(super::attribute::KNOCKBACK_RESISTANCE))
+        } else {
+            self.mobs.list.get(&t.id).map_or(0.0, |m| m.attr(mob::types_gen::attr::KNOCKBACK_RESISTANCE))
+        }
+    }
+
+    /// `AbstractArrow.onHitBlock`: stick in, back off a hair, and go quiet.
+    fn arrow_hit_block(&mut self, m: &mut Mob, b: BlockHit) {
+        let state = self.world.get_block(b.block[0], b.block[1], b.block[2]);
+        pj::proj_mut(m).unwrap().last_state = Some(state);
+        let v = m.vel;
+        m.pos =
+            [m.pos[0] - sign(v[0]) as f64 * 0.05_f32 as f64, m.pos[1] - sign(v[1]) as f64 * 0.05_f32 as f64, m.pos[2] - sign(v[2]) as f64 * 0.05_f32 as f64];
+        m.vel = [0.0; 3];
+        let sound = pj::proj(m).unwrap().sound;
+        let pitch = 1.2 / (m.rng.float() * 0.2 + 0.9);
+        self.projectile_sound(m.pos, sound, 1.0, pitch);
+        pj::set_in_ground(m, true);
+        pj::set_crit(m, false);
+        pj::set_pierce_level(m, 0);
+        let p = pj::proj_mut(m).unwrap();
+        p.shake = pj::SHAKE_TIME;
+        p.sound = "entity.arrow.hit";
+        p.pierced = None;
+    }
+
+    // ---------- tridents ----------
+
+    /// `ThrownTrident.tick`'s loyalty part. False when the trident is gone.
+    fn trident_return(&mut self, m: &mut Mob, owner: Option<Owner>) -> bool {
+        let p = pj::proj(m).unwrap();
+        if p.in_ground_time > 4 {
+            pj::proj_mut(m).unwrap().dealt_damage = true;
+        }
+        let loyalty = m.data.byte(meta::THROWN_TRIDENT_ID_LOYALTY) as f64;
+        let p = pj::proj(m).unwrap();
+        if loyalty <= 0.0 || !(p.dealt_damage || p.no_physics) {
+            return true;
+        }
+        let Some(o) = owner else { return true };
+        let alive = if o.player {
+            self.players.get(&o.id).is_some_and(|pl| !pl.dead && pl.gamemode != 3)
+        } else {
+            self.mobs.list.get(&o.id).is_some_and(|om| om.alive())
+        };
+        if !alive {
+            if p.pickup == Pickup::Allowed {
+                let stack = p.item.clone();
+                let pos = [m.pos[0], m.pos[1] + 0.1, m.pos[2]];
+                self.spawn_entity(pos, [fastrand::f64() * 0.2 - 0.1, 0.2, fastrand::f64() * 0.2 - 0.1], Body::Item { stack, pickup_delay: 10 });
+            }
+            m.removed = true;
+            return false;
+        }
+        let (eye, width) = if o.player {
+            let pl = &self.players[&o.id];
+            ([pl.snap.pos.x, pl.snap.pos.y + 1.62, pl.snap.pos.z], PLAYER_WIDTH)
+        } else {
+            let om = &self.mobs.list[&o.id];
+            ([om.pos[0], om.pos[1] + om.eye_height(), om.pos[2]], om.bb().max[0] - om.bb().min[0])
+        };
+        let to = [eye[0] - m.pos[0], eye[1] - m.pos[1], eye[2] - m.pos[2]];
+        if !o.player && length(to) < width + 1.0 {
+            m.removed = true;
+            return false;
+        }
+        pj::set_no_physics(m, true);
+        m.pos[1] += to[1] * 0.015 * loyalty;
+        let accel = 0.05 * loyalty;
+        let l = length(to).max(1.0e-4);
+        m.vel = [m.vel[0] * 0.95 + to[0] / l * accel, m.vel[1] * 0.95 + to[1] / l * accel, m.vel[2] * 0.95 + to[2] / l * accel];
+        if pj::proj(m).unwrap().return_ticks == 0 {
+            self.projectile_sound(m.pos, "item.trident.return", 10.0, 1.0);
+        }
+        pj::proj_mut(m).unwrap().return_ticks += 1;
+        true
+    }
+
+    /// `ThrownTrident.onHitEntity`: 8 damage (Impaling more against water mobs), then it
+    /// bounces back up.
+    fn trident_hit_entity(&mut self, m: &mut Mob, owner: Option<Owner>, t: Target) {
+        let p = pj::proj(m).unwrap();
+        let mut dmg = 8.0f32;
+        let impaling = p.item.enchantment("impaling");
+        if impaling > 0 && !t.player && self.mobs.list.get(&t.id).is_some_and(|tm| tm.tagged("sensitive_to_impaling")) {
+            dmg += 2.5 * impaling as f32;
+        }
+        pj::proj_mut(m).unwrap().dealt_damage = true;
+        let hurt = self.projectile_hurt(m, owner, t, DamageKind::Trident, dmg, [0.0; 3]);
+        if hurt {
+            self.arrow_post_hurt(m, t);
+        }
+        self.projectile_sound(m.pos, "item.trident.hit", 1.0, 1.0);
+        // `deflect(REVERSE, ..., (0.02, 0.2, 0.02))`.
+        let turn = 170.0 + m.rng.float() * 20.0;
+        m.vel = [-m.vel[0] * 0.02, -m.vel[1] * 0.2, -m.vel[2] * 0.02];
+        m.yaw += turn;
+        m.old_yaw += turn;
+        m.mark_moved();
+    }
+
+    // ---------- thrown items ----------
+
+    /// `ThrowableProjectile.tick`: gravity and drag first, then the move and its hit.
+    fn throwable_tick(&mut self, m: &mut Mob) {
+        let owner = self.owner_of(m);
+        if m.ty == ty::ENDER_PEARL && !self.pearl_owner_alive(m) {
+            m.removed = true;
+            return;
+        }
+        if !m.no_gravity {
+            m.vel[1] -= gravity(m.ty);
+        }
+        let k = if pj::proj(m).is_some_and(|p| p.in_water) { 0.8_f32 as f64 } else { 0.99_f32 as f64 };
+        m.vel = [m.vel[0] * k, m.vel[1] * k, m.vel[2] * k];
+        // `ProjectileUtil.getHitResultOnMoveVector`.
+        let from = m.pos;
+        let mut to = add(from, m.vel);
+        let mut hit = clip_blocks(&self.world, from, to).map(Hit::Block);
+        if let Some(h) = hit {
+            to = h.pos();
+        }
+        if let Some((t, at)) = self.nearest_entity_hit(m, owner, from, to) {
+            hit = Some(Hit::Entity(t, at));
+        }
+        m.pos = hit.map_or(to, |h| h.pos());
+        // `updateRotation`.
+        let v = m.vel;
+        let sd = (v[0] * v[0] + v[2] * v[2]).sqrt();
+        m.pitch = lerp_rotation(m.pitch, (v[1].atan2(sd) * (180.0 / std::f64::consts::PI)) as f32);
+        m.yaw = lerp_rotation(m.yaw, (v[0].atan2(v[2]) * (180.0 / std::f64::consts::PI)) as f32);
+        m.head_yaw = m.yaw;
+        self.projectile_tick_tail(m, owner);
+        if let Some(h) = hit {
+            if !m.removed {
+                self.hit_target_or_deflect(m, owner, h);
+            }
+        }
+    }
+
+    /// `ThrownEnderpearl.tick`: a pearl whose player died vanishes (game rule).
+    fn pearl_owner_alive(&self, m: &Mob) -> bool {
+        let Some(p) = pj::proj(m) else { return true };
+        let Some(uuid) = p.owner else { return true };
+        match self.players.all().find(|pl| pl.snap.uuid == uuid) {
+            Some(pl) if pl.dead => !self.rules.bool("ender_pearls_vanish_on_death"),
+            _ => true,
+        }
+    }
+
+    /// What a thrown item does when it hits (`onHitEntity`, `onHitBlock`, `onHit`).
+    fn throwable_hit(&mut self, m: &mut Mob, owner: Option<Owner>, hit: Hit) {
+        if let Hit::Entity(t, _) = hit {
+            let dmg = match m.ty {
+                // Snowballs only hurt blazes.
+                ty::SNOWBALL => {
+                    if !t.player && self.mobs.list.get(&t.id).is_some_and(|tm| tm.t.name == "blaze") {
+                        3.0
+                    } else {
+                        0.0
+                    }
+                }
+                _ if m.t.name == "ice_ball" => (length(m.vel) as f32 * 1.3).clamp(0.0, 2.1474836E9).ceil(),
+                _ => 0.0,
+            };
+            if matches!(m.ty, ty::SNOWBALL | ty::EGG | ty::ENDER_PEARL) || m.t.name == "ice_ball" {
+                self.projectile_hurt(m, owner, t, DamageKind::Thrown, dmg, [0.0; 3]);
+            }
+        }
+        let pos = hit.pos();
+        match m.ty {
+            ty::SNOWBALL | ty::EGG => {
+                if m.ty == ty::EGG && m.rng.int(8) == 0 {
+                    let n = if m.rng.int(32) == 0 { 4 } else { 1 };
+                    let item = pj::proj(m).unwrap().item.info().name;
+                    for _ in 0..n {
+                        self.hatch_chick(m.pos, m.yaw, item);
+                    }
+                }
+                self.broadcast(Event::MobUpdates(vec![MobUpdate::Event { id: m.id, event: 3 }]));
+                m.removed = true;
+            }
+            ty::ENDER_PEARL => {
+                self.pearl_teleport(m, owner);
+                m.removed = true;
+            }
+            ty::EXPERIENCE_BOTTLE => {
+                let bp = [m.pos[0].floor() as i32, m.pos[1].floor() as i32, m.pos[2].floor() as i32];
+                self.broadcast(Event::LevelEvent { x: bp[0], y: bp[1], z: bp[2], java: 2002, bedrock: 2002, data: -13083194 });
+                if !m.silent {
+                    self.broadcast(Event::LevelEvent { x: bp[0], y: bp[1], z: bp[2], java: 1053, bedrock: 0, data: 0 });
+                    self.projectile_sound(m.pos, "entity.splash_potion.break", 1.0, 1.0);
+                }
+                let amount = 3 + m.rng.int(5) + m.rng.int(5);
+                let dir = match hit {
+                    Hit::Block(b) => crate::game::place::DIRS.get(b.face as usize).map_or([0.0; 3], |d| [d.0 as f64, d.1 as f64, d.2 as f64]),
+                    Hit::Entity(..) => [-m.vel[0], -m.vel[1], -m.vel[2]],
+                };
+                self.award_xp_towards(pos, dir, amount);
+                m.removed = true;
+            }
+            _ => {
+                if m.t.name == "ice_ball" {
+                    self.broadcast(Event::MobUpdates(vec![MobUpdate::Event { id: m.id, event: 3 }]));
+                    let pitch = 0.4 / (fastrand::f32() * 0.4 + 0.8);
+                    self.broadcast_near(pos, 16.0, Event::Sound { java: "entity.ice_ball.break", bedrock: "", pos, volume: 0.5, pitch });
+                }
+                m.removed = true;
+            }
+        }
+    }
+
+    /// `ThrownEgg.onHit`: a baby chicken (of the egg's temperature) where the egg broke.
+    fn hatch_chick(&mut self, pos: [f64; 3], yaw: f32, egg: &str) {
+        let Some(chicken) = mob::types::by_name("chicken") else { return };
+        let id = self.alloc_id();
+        let mut c = Mob::new(chicken, id, pos, mob::SpawnReason::Triggered);
+        c.set_baby_age(-24000);
+        c.yaw = yaw;
+        c.head_yaw = yaw;
+        c.body_yaw = yaw;
+        let variant = match egg {
+            "blue_egg" => Some("cold"),
+            "brown_egg" => Some("warm"),
+            _ => None,
+        };
+        if let Some(v) = variant {
+            if let Some(i) = mob::kinds::animal::variant_id("chicken_variant", v) {
+                c.data.set_int(meta::CHICKEN_VARIANT, i);
+            }
+        }
+        self.add_mob(c);
+    }
+
+    /// `ThrownEnderpearl.onHit`: the thrower lands where the pearl was at the start of the
+    /// tick, takes 5 damage, and may bring an endermite.
+    fn pearl_teleport(&mut self, m: &mut Mob, owner: Option<Owner>) {
+        let Some(o) = owner else { return };
+        let to = m.old_pos;
+        if o.player {
+            let Some(p) = self.players.get(&o.id) else { return };
+            if p.dead {
+                return;
+            }
+            if fastrand::f32() < 0.05 && self.s.difficulty > 0 && self.rules.bool("spawn_monsters") {
+                if let Some(mite) = mob::types::by_name("endermite") {
+                    let at = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
+                    self.spawn_mob(mite, at, mob::SpawnReason::Triggered, Some(p.snap.pos.yaw));
+                }
+            }
+            let p = self.players.get_mut(&o.id).unwrap();
+            let mut np = p.snap.pos;
+            np.x = to[0];
+            np.y = to[1];
+            np.z = to[2];
+            p.snap.pos = np;
+            p.fall_distance = 0.0;
+            p.moved = true;
+            p.send(Event::Teleport(np));
+            self.any_moved = true;
+            self.broadcast(Event::Teleported { id: o.id });
+            self.hurt(o.id, 5.0, DamageKind::EnderPearl, None, 0.0);
+        } else {
+            let Some(om) = self.mobs.list.get_mut(&o.id) else { return };
+            om.pos = to;
+            om.fall_distance = 0.0;
+            om.mark_moved();
+        }
+        self.broadcast_near(to, 16.0, Event::Sound { java: "entity.player.teleport", bedrock: "teleport", pos: to, volume: 1.0, pitch: 1.0 });
+    }
+
+    /// `ExperienceOrb.awardWithDirection`: orbs sent off roughly away from what was hit.
+    fn award_xp_towards(&mut self, pos: [f64; 3], dir: [f64; 3], mut amount: i32) {
+        const SIZES: [i32; 11] = [2477, 1237, 617, 307, 149, 73, 37, 17, 7, 3, 1];
+        let l = length(dir);
+        while amount > 0 {
+            let v = *SIZES.iter().find(|&&s| amount >= s).unwrap_or(&1);
+            amount -= v;
+            let mut vel = [(fastrand::f64() * 0.2 - 0.1) * 2.0, fastrand::f64() * 0.2 * 2.0, (fastrand::f64() * 0.2 - 0.1) * 2.0];
+            if l > 0.0 && dir[0] * vel[0] + dir[1] * vel[1] + dir[2] * vel[2] < 0.0 {
+                vel = [-vel[0], -vel[1], -vel[2]];
+            }
+            let off = if l > 0.0 { [dir[0] / l * 0.25, dir[1] / l * 0.25, dir[2] / l * 0.25] } else { [0.0; 3] };
+            self.spawn_entity(add(pos, off), vel, Body::Xp { value: v as u16, count: 1 });
+        }
+    }
+
+    // ---------- pickup ----------
+
+    /// `AbstractArrow.playerTouch` for every player: stuck arrows and tridents within reach
+    /// go into their inventory.
+    fn projectile_pickups(&mut self) {
+        let players: Vec<(i32, Aabb, bool, uuid::Uuid)> = self
+            .players
+            .values()
+            .filter(|p| !p.dead && p.gamemode != 3)
+            .map(|p| {
+                (
+                    p.snap.id,
+                    Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT).inflate(1.0, 0.5, 1.0),
+                    p.gamemode == 1,
+                    p.snap.uuid,
+                )
+            })
+            .collect();
+        if players.is_empty() {
+            return;
+        }
+        let mut taken = Vec::new();
+        for (&id, m) in &self.mobs.list {
+            if m.removed || pj::class(m.ty) != Some(Class::Arrow) {
+                continue;
+            }
+            let p = pj::proj(m).unwrap();
+            if !(p.in_ground || p.no_physics) || p.shake > 0 {
+                continue;
+            }
+            let bb = m.bb();
+            for &(pid, reach, creative, uuid) in &players {
+                if !bb.intersects(&reach) {
+                    continue;
+                }
+                // Tridents come back only to their owner (or anyone, without one).
+                if m.ty == ty::TRIDENT && p.owner.is_some_and(|o| o != uuid) {
+                    continue;
+                }
+                taken.push((id, pid, creative));
+                break;
+            }
+        }
+        for (id, pid, creative) in taken {
+            let Some(m) = self.mobs.list.get(&id) else { continue };
+            let p = pj::proj(m).unwrap();
+            let (pickup, item, owned) = (p.pickup, p.item.clone(), p.owner == self.players.get(&pid).map(|pl| pl.snap.uuid));
+            let (no_physics, is_trident) = (p.no_physics, m.ty == ty::TRIDENT);
+            let ok = match pickup {
+                Pickup::Disallowed => false,
+                Pickup::Allowed => self.give_whole(pid, item.clone()),
+                Pickup::CreativeOnly => creative,
+            } || (is_trident && no_physics && owned && pickup != Pickup::Allowed && self.give_whole(pid, item));
+            if ok {
+                self.broadcast(Event::TakeItem { collector: pid, item: id, count: 1 });
+                if let Some(m) = self.mobs.list.get_mut(&id) {
+                    m.removed = true;
+                }
+            }
+        }
+    }
+
+    /// `Inventory.add`: true only when all of it fit (a partial fit stays in the inventory,
+    /// as vanilla does).
+    fn give_whole(&mut self, pid: i32, stack: ItemStack) -> bool {
+        let Some(p) = self.players.get_mut(&pid) else { return false };
+        p.inv.add(stack).is_empty()
+    }
+
+    // ---------- items that fire projectiles ----------
+
+    /// A player as a shooter.
+    fn shooter(&self, id: i32) -> Option<Shooter> {
+        let p = self.players.get(&id)?;
+        Some(Shooter {
+            id,
+            uuid: p.snap.uuid,
+            player: true,
+            pos: [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z],
+            eye_height: if p.env.sneaking { 1.27 } else { 1.62 },
+            vel: p.env.last_pos.map_or([0.0; 3], |l| [p.snap.pos.x - l[0], p.snap.pos.y - l[1], p.snap.pos.z - l[2]]),
+            on_ground: p.snap.pos.on_ground,
+            yaw: p.snap.pos.yaw,
+            pitch: p.snap.pos.pitch,
+        })
+    }
+
+    /// Right click with an item that throws or draws (`use` of the throwable items, bows and
+    /// tridents). True when the item was one of them.
+    pub(super) fn use_projectile_item(&mut self, id: i32, hand: u8) -> bool {
+        let Some(p) = self.players.get(&id) else { return false };
+        let slot = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
+        let stack = p.inv.slots[slot].clone();
+        let name = stack.info().name;
+        let (t, pow, y_off, java) = match name {
+            "snowball" => (ty::SNOWBALL, 1.5, 0.0, "entity.snowball.throw"),
+            "egg" | "blue_egg" | "brown_egg" => (ty::EGG, 1.5, 0.0, "entity.egg.throw"),
+            "ender_pearl" => (ty::ENDER_PEARL, 1.5, 0.0, "entity.ender_pearl.throw"),
+            "experience_bottle" => (ty::EXPERIENCE_BOTTLE, 0.7, -20.0, "entity.experience_bottle.throw"),
+            "splash_potion" => (ty::SPLASH_POTION, 0.5, -20.0, "entity.splash_potion.throw"),
+            "lingering_potion" => (ty::LINGERING_POTION, 0.5, -20.0, "entity.lingering_potion.throw"),
+            "ice_ball" => match mob::types::by_name("ice_ball") {
+                Some(t) => (t, 1.5, 0.0, "entity.snowball.throw"),
+                None => return false,
+            },
+            "bow" => return self.start_drawing_bow(id, hand),
+            "trident" => return self.start_aiming_trident(id, hand),
+            _ => return false,
+        };
+        if self.on_cooldown(id, stack.id) {
+            return true;
+        }
+        let Some(s) = self.shooter(id) else { return true };
+        let pitch =
+            if matches!(t, ty::SPLASH_POTION | ty::LINGERING_POTION) { 1.0 / (fastrand::f32() * 0.4 + 0.8) } else { 0.4 / (fastrand::f32() * 0.4 + 0.8) };
+        let at = s.pos;
+        self.broadcast_near(at, 16.0, Event::Sound { java, bedrock: bedrock_sound(java), pos: at, volume: 0.5, pitch });
+        let mut m = pj::from_shooter(t, &s, stack.clone(), None);
+        pj::shoot_from_rotation(&mut m, &s, s.pitch, s.yaw, y_off, pow, 1.0);
+        self.add_mob(m);
+        let p = self.players.get_mut(&id).unwrap();
+        if p.gamemode != 1 {
+            let mut st = stack.clone();
+            st.shrink(1);
+            p.inv.set(slot, st);
+        }
+        // `use_cooldown`: ender pearls 1 s, wind charges 0.5 s.
+        if name == "ender_pearl" {
+            self.start_cooldown(id, stack.id, 20);
+        }
+        self.broadcast(Event::Swing { id });
+        true
+    }
+
+    /// `BowItem.use`: draw only with arrows to shoot (or in creative).
+    fn start_drawing_bow(&mut self, id: i32, hand: u8) -> bool {
+        let Some(p) = self.players.get_mut(&id) else { return true };
+        let item = if hand == 0 { p.inv.held().id } else { p.inv.slots[inventory::OFFHAND].id };
+        if p.gamemode != 1 && find_ammo(p).is_none() {
+            return true;
+        }
+        p.using = Some(Using { hand, start: self.tick, item });
+        self.broadcast(Event::Using { id, hand: Some(hand) });
+        true
+    }
+
+    /// `TridentItem.use`: aim unless the next throw would break it (Riptide only in water or
+    /// rain).
+    fn start_aiming_trident(&mut self, id: i32, hand: u8) -> bool {
+        let Some(p) = self.players.get(&id) else { return true };
+        let stack = if hand == 0 { p.inv.held().clone() } else { p.inv.slots[inventory::OFFHAND].clone() };
+        if stack.is_damageable() && stack.damage() + 1 >= stack.max_damage() {
+            return true;
+        }
+        if stack.enchantment("riptide") > 0 && !self.player_in_water_or_rain(id) {
+            return true;
+        }
+        let p = self.players.get_mut(&id).unwrap();
+        p.using = Some(Using { hand, start: self.tick, item: stack.id });
+        self.broadcast(Event::Using { id, hand: Some(hand) });
+        true
+    }
+
+    fn player_in_water_or_rain(&self, id: i32) -> bool {
+        let Some(p) = self.players.get(&id) else { return false };
+        let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
+        touching_fluid(&self.world, &Aabb::at(pos, PLAYER_WIDTH, PLAYER_HEIGHT), true)
+            || self.is_raining_at([pos[0].floor() as i32, pos[1].floor() as i32, pos[2].floor() as i32])
+            || self.is_raining_at([pos[0].floor() as i32, (pos[1] + PLAYER_HEIGHT).floor() as i32, pos[2].floor() as i32])
+    }
+
+    /// Letting go of the use button (`releaseUsing` of bows and tridents). True when the
+    /// item in use was one of them.
+    pub(super) fn release_projectile_item(&mut self, id: i32, using: Using) -> bool {
+        let Some(p) = self.players.get(&id) else { return false };
+        let slot = if using.hand == 0 { p.inv.selected } else { inventory::OFFHAND };
+        let stack = p.inv.slots[slot].clone();
+        if stack.id != using.item {
+            return false;
+        }
+        let held = self.tick.saturating_sub(using.start) as i32;
+        match stack.info().name {
+            "bow" => self.release_bow(id, slot, stack, held),
+            "trident" => self.release_trident(id, slot, stack, held),
+            _ => return false,
+        }
+        true
+    }
+
+    /// `BowItem.releaseUsing`: power from how long it was drawn, then the arrow.
+    fn release_bow(&mut self, id: i32, slot: usize, bow: ItemStack, held: i32) {
+        let p = self.players.get(&id).unwrap();
+        let creative = p.gamemode == 1;
+        let ammo_slot = find_ammo(p);
+        let ammo = match ammo_slot {
+            Some(i) => p.inv.slots[i].clone(),
+            None if creative => ItemStack::new(items::item_id("arrow").unwrap_or(0), 1),
+            None => return,
+        };
+        let pow = bow_power(held);
+        if pow < 0.1 {
+            return;
+        }
+        // `useAmmo`: none in creative or with Infinity on plain arrows; that one is
+        // intangible (creative-only pickup).
+        let infinite = creative || (bow.enchantment("infinity") > 0 && ammo.info().name == "arrow");
+        let mut drawn = ammo.with_count(1);
+        if infinite {
+            drawn.set_component("intangible_projectile", crate::nbt::Tag::Compound(crate::nbt::Compound::new()));
+        } else if let Some(i) = ammo_slot {
+            let p = self.players.get_mut(&id).unwrap();
+            let mut s = p.inv.slots[i].clone();
+            s.shrink(1);
+            p.inv.set(i, s);
+        }
+        let Some(s) = self.shooter(id) else { return };
+        let t = if drawn.info().name == "spectral_arrow" { ty::SPECTRAL_ARROW } else { ty::ARROW };
+        let mut m = pj::from_shooter(t, &s, drawn, Some(bow.clone()));
+        pj::shoot_from_rotation(&mut m, &s, s.pitch, s.yaw, 0.0, pow * 3.0, 1.0);
+        if pow == 1.0 {
+            pj::set_crit(&mut m, true);
+        }
+        // Flame: projectile_spawned ignite for 100 ticks.
+        if bow.enchantment("flame") > 0 {
+            m.fire_ticks = m.fire_ticks.max(100);
+            m.data.set_flag(meta::ENTITY_SHARED_FLAGS, mob::data::flag::ON_FIRE, true);
+        }
+        self.add_mob(m);
+        if !creative {
+            let p = self.players.get_mut(&id).unwrap();
+            damage_item(p, slot, 1);
+        }
+        let pitch = 1.0 / (fastrand::f32() * 0.4 + 1.2) + pow * 0.5;
+        self.broadcast_near(s.pos, 16.0, Event::Sound { java: "entity.arrow.shoot", bedrock: "bow", pos: s.pos, volume: 1.0, pitch });
+    }
+
+    /// `TridentItem.releaseUsing`: thrown after half a second of aiming (Riptide launches
+    /// the player instead; the client moves itself).
+    fn release_trident(&mut self, id: i32, slot: usize, trident: ItemStack, held: i32) {
+        if held < 10 {
+            return;
+        }
+        let riptide = trident.enchantment("riptide");
+        if riptide > 0 && !self.player_in_water_or_rain(id) {
+            return;
+        }
+        if trident.is_damageable() && trident.damage() + 1 >= trident.max_damage() {
+            return;
+        }
+        let creative = self.players.get(&id).is_some_and(|p| p.gamemode == 1);
+        let Some(s) = self.shooter(id) else { return };
+        let sound: &'static str = match riptide {
+            0 => "item.trident.throw",
+            1 => "item.trident.riptide_1",
+            2 => "item.trident.riptide_2",
+            _ => "item.trident.riptide_3",
+        };
+        // `hurtWithoutBreaking(1)`.
+        let mut thrown = trident.clone();
+        if !creative && thrown.is_damageable() && thrown.component("unbreakable").is_none() {
+            let u = thrown.enchantment("unbreaking") as f64;
+            if !(u > 0.0 && fastrand::f64() < u / (u + 1.0)) {
+                thrown.set_damage((thrown.damage() + 1).min(thrown.max_damage() - 1));
+            }
+        }
+        if riptide > 0 {
+            let p = self.players.get_mut(&id).unwrap();
+            p.inv.set(slot, thrown);
+            self.broadcast_near(s.pos, 16.0, Event::Sound { java: sound, bedrock: bedrock_sound(sound), pos: s.pos, volume: 1.0, pitch: 1.0 });
+            return;
+        }
+        let mut m = pj::from_shooter(ty::TRIDENT, &s, thrown.clone(), None);
+        // A thrown trident is its own weapon (`getWeaponItem`).
+        if let Some(p) = pj::proj_mut(&mut m) {
+            p.weapon = Some(thrown.clone());
+        }
+        let loyalty = thrown.enchantment("loyalty").min(127);
+        m.data.set_byte(meta::THROWN_TRIDENT_ID_LOYALTY, loyalty);
+        m.data.set_bool(meta::THROWN_TRIDENT_ID_FOIL, thrown.component("enchantments").is_some());
+        pj::shoot_from_rotation(&mut m, &s, s.pitch, s.yaw, 0.0, 2.5, 1.0);
+        if creative {
+            pj::proj_mut(&mut m).unwrap().pickup = Pickup::CreativeOnly;
+        }
+        let at = m.pos;
+        self.add_mob(m);
+        if !creative {
+            let p = self.players.get_mut(&id).unwrap();
+            p.inv.set(slot, ItemStack::EMPTY);
+        }
+        self.broadcast_near(at, 16.0, Event::Sound { java: sound, bedrock: bedrock_sound(sound), pos: at, volume: 1.0, pitch: 1.0 });
+    }
+
+    // ---------- item cooldowns ----------
+
+    fn on_cooldown(&self, id: i32, item: u16) -> bool {
+        self.item_cooldowns.get(&(id, item)).is_some_and(|&until| until > self.tick)
+    }
+
+    /// `ItemCooldowns.addCooldown`: the item can't be used for a while; the client greys it.
+    fn start_cooldown(&mut self, id: i32, item: u16, ticks: i32) {
+        self.item_cooldowns.retain(|_, &mut until| until > self.tick);
+        self.item_cooldowns.insert((id, item), self.tick + ticks as u64);
+        if let Some(p) = self.players.get(&id) {
+            p.send(Event::Cooldown { item, ticks });
+        }
+    }
+}
+
+/// `BowItem.getPowerForTime`.
+pub(super) fn bow_power(held: i32) -> f32 {
+    let p = held as f32 / 20.0;
+    ((p * p + p * 2.0) / 3.0).min(1.0)
+}
+
+/// `Player.getProjectile` for a bow: arrows in the off hand, then the main hand, then the
+/// inventory in slot order.
+fn find_ammo(p: &Player) -> Option<usize> {
+    let is_arrow = |s: &ItemStack| !s.is_empty() && matches!(s.info().name, "arrow" | "tipped_arrow" | "spectral_arrow");
+    if is_arrow(&p.inv.slots[inventory::OFFHAND]) {
+        return Some(inventory::OFFHAND);
+    }
+    if is_arrow(p.inv.held()) {
+        return Some(p.inv.selected);
+    }
+    (0..inventory::OFFHAND).find(|&i| is_arrow(&p.inv.slots[i]))
+}

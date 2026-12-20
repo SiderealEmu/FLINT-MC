@@ -542,6 +542,26 @@ impl Sim {
         Some(self.add_mob(m))
     }
 
+    /// Run something against one mob with a mob context, then apply what it did (the
+    /// projectile code hurts and nudges mobs this way). None if the mob is gone.
+    pub(super) fn with_mob<R>(&mut self, id: i32, f: impl FnOnce(&mut Mob, &mut Cx) -> R) -> Option<R> {
+        if !self.mobs.list.get(&id).is_some_and(|m| !m.removed) {
+            return None;
+        }
+        let env = self.mob_env();
+        let scene = self.mob_scene();
+        let world = self.world.clone();
+        let region = Region::new(&world);
+        let mut out = Vec::new();
+        let r = {
+            let m = self.mobs.list.get_mut(&id).unwrap();
+            let mut cx = env.cx(&region, &scene, &mut out);
+            f(m, &mut cx)
+        };
+        self.run_mob_actions(&env, &scene, &region, out);
+        Some(r)
+    }
+
     /// One tick of every mob near a player, then what they did, then what players see.
     pub(super) fn tick_mobs(&mut self) {
         let env = self.mob_env();
@@ -563,11 +583,16 @@ impl Sim {
             if !near.iter().any(|&(px, pz)| (cx_ - px).abs() <= dist && (cz_ - pz).abs() <= dist) || !region.loaded(bx, bz) {
                 continue;
             }
+            // Projectiles fly in `tick_projectiles` (their hits need the whole world).
+            if mob::projectile::is_flown(m.ty) {
+                continue;
+            }
             let mut cx = env.cx(&region, &scene, &mut out);
             mob::tick::tick(m, &mut cx);
         }
         self.run_mob_actions(&env, &scene, &region, out);
         drop(region);
+        self.tick_projectiles();
         self.track_mobs();
     }
 

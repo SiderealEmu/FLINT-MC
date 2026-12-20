@@ -180,6 +180,11 @@ pub enum Event {
     Sound { java: &'static str, bedrock: &'static str, pos: [f64; 3], volume: f32, pitch: f32 },
     /// An explosion's effects: its sound and particles, and how many blocks it hit.
     Explosion { center: [f64; 3], radius: f32, blocks: i32, small: bool },
+    /// A game state change for this player (`ClientboundGameEventPacket`), such as 6, an
+    /// arrow of theirs hitting a player.
+    GameEvent { event: u8, value: f32 },
+    /// An item this player can't use for `ticks` (ender pearls, wind charges).
+    Cooldown { item: u16, ticks: i32 },
     /// A push added to the player's own motion (explosion knockback).
     Impulse([f64; 3]),
     /// A Bedrock level sound event (registry name, such as "power.on") with its extra data.

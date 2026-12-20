@@ -58,6 +58,9 @@ mod maps;
 mod mobs;
 mod time;
 mod pistons;
+mod projectile;
+#[cfg(test)]
+mod projectile_tests;
 mod plants;
 #[cfg(test)]
 mod plants_tests;
@@ -194,6 +197,8 @@ struct Sim {
     /// WebAssembly plugins, and their settings (for `/plugins reload`).
     plugins: crate::plugin::Plugins,
     plugin_settings: crate::plugin::Settings,
+    /// Items each player can't use yet (`ItemCooldowns`): (player, item) to the tick it ends.
+    item_cooldowns: HashMap<(i32, u16), u64>,
 }
 
 pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, settings: Settings, control: Arc<Control>) {
@@ -258,7 +263,7 @@ impl Sim {
         let cmd = commands::CmdState::new(&world.dir, settings.cmd.clone(), Arc::new(super::Control::default()));
         let rules = super::rules::Rules::load(&world.dir);
         let time = super::time::Time::load(&world.dir);
-        let mut sim = Sim { rules, time, world, s: settings, players: Players::new(), worlds, levels: [None, None, None], entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default() };
+        let mut sim = Sim { rules, time, world, s: settings, players: Players::new(), worlds, levels: [None, None, None], entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new() };
         sim.apply_rules();
         sim
     }
@@ -2054,6 +2059,9 @@ impl Sim {
         if !self.plugin_interact(id, hand, None) {
             return;
         }
+        if self.use_projectile_item(id, hand) {
+            return;
+        }
         let Some(p) = self.players.get_mut(&id) else { return };
         let stack = if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] };
         if stack.is_empty() {
@@ -2082,11 +2090,10 @@ impl Sim {
     }
 
     fn stop_using(&mut self, id: i32) {
-        if let Some(p) = self.players.get_mut(&id) {
-            if p.using.take().is_some() {
-                self.broadcast(Event::Using { id, hand: None });
-            }
-        }
+        let Some(p) = self.players.get_mut(&id) else { return };
+        let Some(u) = p.using.take() else { return };
+        self.release_projectile_item(id, u);
+        self.broadcast(Event::Using { id, hand: None });
     }
 
     fn finish_using(&mut self, id: i32) {

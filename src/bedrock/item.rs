@@ -44,7 +44,7 @@ fn strip(s: &str) -> &str {
     s.strip_prefix("minecraft:").unwrap_or(s)
 }
 
-fn potion_of(s: &ItemStack) -> Option<u16> {
+pub fn potion_of(s: &ItemStack) -> Option<u16> {
     let p = match s.component("potion_contents")? {
         Tag::String(p) => p.as_str(),
         Tag::Compound(c) => c.str("potion")?,
