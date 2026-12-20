@@ -12,6 +12,7 @@ pub mod blocks;
 pub mod combat;
 pub mod convert;
 pub mod difficulty;
+pub mod ride;
 pub mod data;
 pub mod fluid;
 pub mod goal;
@@ -639,6 +640,8 @@ pub struct Mob {
     pub vehicle: Option<i32>,
     /// The controller is a mob (a jockey's rider steers), so goals leave moving to it.
     pub controlled_by_mob: bool,
+    /// `boardingCooldown`: ticks before it may get on something again after getting off.
+    pub boarding_cooldown: i32,
     pub in_boat: bool,
     pub ambient_sound_time: i32,
     pub xp_reward: i32,
@@ -802,6 +805,7 @@ impl Mob {
             controller: None,
             vehicle: None,
             controlled_by_mob: false,
+            boarding_cooldown: 0,
             in_boat: false,
             ambient_sound_time: 0,
             xp_reward: 0,

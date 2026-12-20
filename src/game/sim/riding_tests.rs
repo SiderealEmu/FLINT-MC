@@ -1,0 +1,204 @@
+//! Riding (riding.rs, mob/ride.rs).
+
+use super::environment_tests::join;
+use super::redstone_tests::sim;
+use super::*;
+use crate::game::mob::ride;
+
+fn mob_at(s: &mut Sim, name: &str, at: [f64; 3]) -> i32 {
+    let id = s.summon(name, at).unwrap();
+    let m = s.mobs.list.get_mut(&id).unwrap();
+    (m.yaw, m.body_yaw, m.head_yaw) = (0.0, 0.0, 0.0);
+    id
+}
+
+fn mpos(s: &Sim, id: i32) -> [f64; 3] {
+    s.mobs.list[&id].pos
+}
+
+fn ppos(s: &Sim, id: i32) -> [f64; 3] {
+    let p = s.players[&id].snap.pos;
+    [p.x, p.y, p.z]
+}
+
+fn near(a: [f64; 3], b: [f64; 3]) -> bool {
+    (0..3).all(|i| (a[i] - b[i]).abs() < 1e-4)
+}
+
+#[test]
+fn mobs_ride_mobs_on_their_seats() {
+    let mut t = sim("riding-mobs");
+    let cow = mob_at(&mut t, "cow", [0.5, -60.0, 0.5]);
+    let pig = mob_at(&mut t, "pig", [3.5, -60.0, 0.5]);
+    assert!(t.start_riding(pig, cow, false));
+    assert_eq!(t.vehicle_of(pig), Some(cow));
+    assert_eq!(t.passengers_of(cow), vec![pig]);
+    // positionRider: the cow's seat less the pig's attachment point.
+    let (ct, pt) = (t.mobs.list[&cow].t, t.mobs.list[&pig].t);
+    let y = -60.0 + ct.passenger[0][1] as f64 - pt.vehicle[1] as f64;
+    assert!(near(mpos(&t, pig), [0.5, y, 0.5]), "{:?} vs {y}", mpos(&t, pig));
+    // Seat offsets for Bedrock are in the cow's frame.
+    let seats = t.seat_offsets(cow);
+    assert!((seats[0][1] as f64 - (y + 60.0)).abs() < 1e-4);
+    // No loops, no riding the same vehicle twice, the cow has room for one.
+    assert!(!t.start_riding(cow, pig, true));
+    assert!(!t.start_riding(pig, cow, true));
+    let sheep = mob_at(&mut t, "sheep", [6.5, -60.0, 0.5]);
+    assert!(!t.start_riding(sheep, cow, false));
+    // Forced, a second passenger gets on.
+    assert!(t.start_riding(sheep, cow, true));
+    assert_eq!(t.passengers_of(cow), vec![pig, sheep]);
+    // The first passenger is a mob with AI, so it steers.
+    assert_eq!(t.mobs.list[&cow].controller, Some(pig));
+    // Getting off: a boarding cooldown, and the pig is no longer up there.
+    t.stop_riding(pig);
+    assert_eq!(t.vehicle_of(pig), None);
+    assert_eq!(t.passengers_of(cow), vec![sheep]);
+    assert_eq!(t.mobs.list[&pig].boarding_cooldown, 60);
+    assert!(!t.start_riding(pig, cow, false));
+    assert!(mpos(&t, pig)[1] < y);
+}
+
+#[test]
+fn turning_the_vehicle_turns_the_seat() {
+    let mut t = sim("riding-turn");
+    let chicken = mob_at(&mut t, "chicken", [0.5, -60.0, 0.5]);
+    let pig = mob_at(&mut t, "pig", [3.5, -60.0, 0.5]);
+    assert!(t.start_riding(pig, chicken, true));
+    // The chicken's seat is 0.1 behind its middle: facing south (yaw 0) that is north.
+    let seat = t.mobs.list[&chicken].t.passenger[0];
+    assert!(seat[2] < 0.0);
+    let p = mpos(&t, pig);
+    assert!((p[2] - (0.5 + seat[2] as f64)).abs() < 1e-4, "{p:?}");
+    // Facing west (yaw 90) the seat is east of the middle.
+    t.mobs.list.get_mut(&chicken).unwrap().yaw = 90.0;
+    let at = ride::riding_position(&t.mobs.list[&chicken], 0, [0.0; 3]);
+    assert!((at[0] - (0.5 - seat[2] as f64)).abs() < 1e-4, "{at:?}");
+}
+
+#[test]
+fn players_ride_and_step_off_beside() {
+    let mut t = sim("riding-players");
+    let cow = mob_at(&mut t, "cow", [0.5, -60.0, 0.5]);
+    let (a, _ra) = join(&mut t, [4.5, -60.0, 0.5]);
+    assert!(t.start_riding(a, cow, false));
+    assert_eq!(t.players[&a].vehicle, Some(cow));
+    let ct = t.mobs.list[&cow].t;
+    let y = -60.0 + ct.passenger[0][1] as f64 - ride::PLAYER_VEHICLE[1];
+    assert!(near(ppos(&t, a), [0.5, y, 0.5]), "{:?}", ppos(&t, a));
+    // A player goes first, so the cow is not steered by a mob.
+    assert_eq!(t.mobs.list[&cow].controller, None);
+    // Moves from the client only turn the player while riding.
+    let mut to = t.players[&a].snap.pos;
+    (to.x, to.yaw) = (9.0, 45.0);
+    t.moved(a, to);
+    assert_eq!(t.players[&a].snap.pos.x, 0.5);
+    assert_eq!(t.players[&a].snap.pos.yaw, 45.0);
+    // Sneaking gets the player off, next to the cow on the ground (Animal dismount search).
+    t.players.get_mut(&a).unwrap().env.sneaking = true;
+    t.tick_mobs();
+    assert_eq!(t.players[&a].vehicle, None);
+    assert!(t.passengers_of(cow).is_empty());
+    let p = ppos(&t, a);
+    assert_eq!(p[1], -60.0, "{p:?}");
+    let d = ((p[0] - 0.5).powi(2) + (p[2] - 0.5).powi(2)).sqrt();
+    assert!((0.9..1.5).contains(&d), "{p:?}");
+    // Player.rideTick: getting off is that tick's whole ride (no countdown yet).
+    assert_eq!(t.players[&a].boarding_cooldown, 60);
+    // Sneaking players can't get on.
+    t.players.get_mut(&a).unwrap().boarding_cooldown = 0;
+    assert!(!t.start_riding(a, cow, false));
+}
+
+#[test]
+fn passengers_are_saved_with_their_vehicle() {
+    let mut t = sim("riding-save");
+    let cow = mob_at(&mut t, "cow", [0.5, -60.0, 0.5]);
+    let pig = mob_at(&mut t, "pig", [3.5, -60.0, 0.5]);
+    assert!(t.start_riding(pig, cow, true));
+    let (cow_uuid, pig_uuid) = (t.mobs.list[&cow].uuid, t.mobs.list[&pig].uuid);
+    let saved = t.save_with_passengers(cow).unwrap();
+    let list = saved.list("Passengers").unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].as_compound().unwrap().str("id"), Some("minecraft:pig"));
+    // The passenger itself is not written on its own.
+    assert!(!t.mobs.list[&pig].b.saved(&t.mobs.list[&pig]));
+    t.remove_with_passengers(cow);
+    assert!(t.mobs.list[&pig].removed);
+    t.track_mobs();
+    let back = t.load_with_passengers(&saved).unwrap();
+    assert_eq!(t.mobs.list[&back].uuid, cow_uuid);
+    let rider = t.passengers_of(back);
+    assert_eq!(rider.len(), 1);
+    assert_eq!(t.mobs.list[&rider[0]].uuid, pig_uuid);
+    assert_eq!(t.vehicle_of(rider[0]), Some(back));
+}
+
+#[test]
+fn summon_with_passengers() {
+    let mut t = sim("riding-summon");
+    let c = crate::command::snbt::parse_str(r#"{Passengers:[{id:"minecraft:pig",Passengers:[{id:"minecraft:chicken"}]}]}"#).ok().unwrap();
+    let c = c.as_compound().unwrap().clone();
+    let cow = t.summon_nbt("cow", [0.5, -60.0, 0.5], &c).unwrap();
+    let pig = t.passengers_of(cow)[0];
+    let chicken = t.passengers_of(pig)[0];
+    assert_eq!(t.mobs.list[&pig].t.name, "pig");
+    assert_eq!(t.mobs.list[&chicken].t.name, "chicken");
+    assert_eq!(t.root_vehicle(chicken), cow);
+    assert_eq!(t.indirect_passengers(cow), vec![pig, chicken]);
+    assert!(mpos(&t, chicken)[1] > mpos(&t, pig)[1]);
+}
+
+#[test]
+fn a_player_takes_their_mount_when_leaving() {
+    let mut t = sim("riding-leave");
+    let cow = mob_at(&mut t, "cow", [0.5, -60.0, 0.5]);
+    let pig = mob_at(&mut t, "pig", [3.5, -60.0, 0.5]);
+    let (a, _ra) = join(&mut t, [4.5, -60.0, 0.5]);
+    assert!(t.start_riding(pig, cow, true));
+    assert!(t.start_riding(a, cow, true));
+    let cow_uuid = t.mobs.list[&cow].uuid;
+    t.leave_vehicle_on_quit(a);
+    let rv = t.players[&a].root_vehicle.clone().unwrap();
+    assert_eq!(rv.get("Attach").and_then(crate::game::mob::save::uuid_of), Some(cow_uuid));
+    let entity = rv.compound("Entity").unwrap();
+    assert_eq!(entity.list("Passengers").unwrap().len(), 1); // the pig, not the player
+    assert!(t.mobs.list[&cow].removed && t.mobs.list[&pig].removed);
+    assert_eq!(t.players[&a].vehicle, None);
+    // Saved with the player and back on the next join.
+    let nbt = t.players[&a].to_nbt();
+    assert!(nbt.compound("RootVehicle").is_some());
+    t.track_mobs();
+    let (b, _rb) = join(&mut t, [20.5, -60.0, 0.5]);
+    let rv = {
+        let p = t.players.get_mut(&b).unwrap();
+        p.load_nbt(nbt);
+        p.root_vehicle.take().unwrap()
+    };
+    t.restore_root_vehicle(b, &rv);
+    let v = t.players[&b].vehicle.unwrap();
+    assert_eq!(t.mobs.list[&v].uuid, cow_uuid);
+    // The player got on first, ahead of the pig.
+    assert_eq!(t.passengers_of(v)[0], b);
+    assert_eq!(t.passengers_of(v).len(), 2);
+}
+
+#[test]
+fn dead_passengers_and_vehicles() {
+    let mut t = sim("riding-dead");
+    let (_a, _ra) = join(&mut t, [8.5, -60.0, 0.5]);
+    let cow = mob_at(&mut t, "cow", [0.5, -60.0, 0.5]);
+    let pig = mob_at(&mut t, "pig", [3.5, -60.0, 0.5]);
+    assert!(t.start_riding(pig, cow, true));
+    // The cow goes: the pig gets off.
+    t.mobs.list.get_mut(&cow).unwrap().removed = true;
+    t.tick_mobs();
+    assert_eq!(t.vehicle_of(pig), None);
+    // A passenger that went away leaves no stale seat.
+    let cow2 = mob_at(&mut t, "cow", [0.5, -60.0, 4.5]);
+    assert!(t.start_riding(pig, cow2, true));
+    t.mobs.list.get_mut(&pig).unwrap().removed = true;
+    t.tick_mobs();
+    t.tick_mobs();
+    assert!(t.passengers_of(cow2).is_empty());
+}

@@ -182,6 +182,10 @@ struct Conn {
     my_shoulders: [Option<crate::game::Shoulder>; 2],
     /// Seat links held back a moment (due time, rider actor, SetActorLink body).
     delayed_links: Vec<(Instant, i32, Vec<u8>)>,
+    /// Who rides each shown mob according to the server: (passengers, seat offsets).
+    rides: HashMap<i32, (Vec<i32>, Vec<[f32; 3]>)>,
+    /// The riders this client has seated on each mob (SetActorLink sent).
+    linked: HashMap<i32, Vec<i32>>,
     /// Whether the client runs the day cycle itself (gamerule dodaylightcycle): only while the
     /// overworld clock runs at rate 1.
     day_cycle: bool,
@@ -258,6 +262,8 @@ pub async fn run(sock: Arc<UdpSocket>, mut rx: mpsc::Receiver<Vec<u8>>, rak: Ses
         shoulders: HashMap::new(),
         my_shoulders: [None; 2],
         delayed_links: Vec::new(),
+        rides: HashMap::new(),
+        linked: HashMap::new(),
         day_cycle: false,
         rain: 0.0,
         thunder: 0.0,
@@ -1028,11 +1034,80 @@ impl Conn {
         for (pid, body) in super::mobs::add_actor(m) {
             self.send(pid, |b| b.extend_from_slice(&body));
         }
+        if !m.passengers.is_empty() {
+            self.rides.insert(m.id, (m.passengers.clone(), m.seats.clone()));
+            self.sync_links(m.id);
+        }
+        if let Some(v) = m.vehicle
+            && self.mobs.contains_key(&v)
+        {
+            self.rides.insert(v, (m.vehicle_passengers.clone(), m.vehicle_seats.clone()));
+            self.sync_links(v);
+        }
+    }
+
+    /// Whether this client has an actor for an entity id (a shown mob, a player here, itself).
+    fn shows(&self, id: i32) -> bool {
+        id == self.id || self.mobs.contains_key(&id) || self.others.get(&id).is_some_and(|o| o.dim == self.dim)
+    }
+
+    /// Seat (or unseat) the riders of a shown mob so the client matches the server: links for
+    /// riders it shows, with their seat offsets (players stand at eye height on Bedrock).
+    fn sync_links(&mut self, vehicle: i32) {
+        let (want, seats) = self.rides.get(&vehicle).cloned().unwrap_or_default();
+        let have = self.linked.remove(&vehicle).unwrap_or_default();
+        let shown_vehicle = self.mobs.contains_key(&vehicle);
+        for &p in &have {
+            if (!want.contains(&p) || !shown_vehicle) && self.shows(p) {
+                self.send(SET_ACTOR_LINK, |b| b.extend_from_slice(&super::mobs::link(vehicle, p, 0)));
+            }
+        }
+        if !shown_vehicle {
+            return;
+        }
+        let mut now = Vec::new();
+        for (i, &p) in want.iter().enumerate() {
+            if !self.shows(p) {
+                continue;
+            }
+            let mut seat = seats.get(i).copied().unwrap_or_default();
+            if p == self.id || self.others.contains_key(&p) {
+                seat[1] += EYE as f32;
+            }
+            self.send(SET_ACTOR_DATA, |b| b.extend_from_slice(&super::mobs::seat_data(p, seat)));
+            let kind = if i == 0 { 1 } else { 2 };
+            let was = have.iter().position(|&h| h == p).map(|j| if j == 0 { 1 } else { 2 });
+            if was != Some(kind) {
+                self.send(SET_ACTOR_LINK, |b| b.extend_from_slice(&super::mobs::link(vehicle, p, kind)));
+            }
+            now.push(p);
+        }
+        if !now.is_empty() {
+            self.linked.insert(vehicle, now);
+        }
+    }
+
+    /// An actor went away: forget the seats it had or took.
+    fn forget_links(&mut self, id: i32) {
+        self.rides.remove(&id);
+        self.linked.remove(&id);
+        for l in self.linked.values_mut() {
+            l.retain(|&p| p != id);
+        }
+    }
+
+    /// A player became visible: seat them if they ride something shown.
+    fn seat_player(&mut self, id: i32) {
+        let vehicles: Vec<i32> = self.rides.iter().filter(|(_, r)| r.0.contains(&id)).map(|(v, _)| *v).collect();
+        for v in vehicles {
+            self.sync_links(v);
+        }
     }
 
     fn mob_updates(&mut self, list: &[crate::game::mob::track::MobUpdate]) {
         use crate::game::mob::track::MobUpdate;
         let mut out = Vec::new();
+        let mut reseat = Vec::new();
         for u in list {
             let id = u.id();
             if let Some(p) = self.pending_mobs.get_mut(&id) {
@@ -1062,15 +1137,26 @@ impl Conn {
                         p.health = *health;
                         p.max_health = *max_health;
                     }
+                    MobUpdate::Passengers { list, seats, .. } => {
+                        p.passengers = list.clone();
+                        p.seats = seats.clone();
+                    }
                     _ => {}
                 }
                 continue;
             }
             let Some(shown) = self.mobs.get_mut(&id) else { continue };
             super::mobs::update(u, shown, &mut out);
+            if let MobUpdate::Passengers { list, seats, .. } = u {
+                self.rides.insert(id, (list.clone(), seats.clone()));
+                reseat.push(id);
+            }
         }
         for (pid, body) in out {
             self.send(pid, |b| b.extend_from_slice(&body));
+        }
+        for v in reseat {
+            self.sync_links(v);
         }
     }
 
@@ -1478,8 +1564,10 @@ impl Conn {
                     self.add_player(p);
                 }
                 self.others.insert(p.id, p.clone());
+                self.seat_player(p.id);
             }
             Event::PlayerLeft { id, uuid } => {
+                self.forget_links(*id);
                 if self.others.remove(id).is_some() && self.stage == Stage::Playing {
                     self.hide_shoulders(*id);
                     self.send(REMOVE_ACTOR, |b| b.zz64(*id as i64));
@@ -1630,6 +1718,7 @@ impl Conn {
             Event::MobsHidden(list) => {
                 for id in list {
                     self.pending_mobs.remove(id);
+                    self.forget_links(*id);
                     if self.mobs.remove(id).is_some() {
                         self.send(REMOVE_ACTOR, |b| b.zz64(*id as i64));
                     }

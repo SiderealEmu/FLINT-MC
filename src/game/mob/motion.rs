@@ -1472,6 +1472,9 @@ fn cause_fall_damage_kind(m: &mut Mob, cx: &mut Cx, fd: f64, modifier: f32, kind
 /// `combat` ticks).
 pub fn base_tick(m: &mut Mob, cx: &mut Cx) {
     let first = m.age <= 1;
+    if m.boarding_cooldown > 0 {
+        m.boarding_cooldown -= 1;
+    }
     if m.swing_time > 0 {
         m.swing_time -= 1;
     }

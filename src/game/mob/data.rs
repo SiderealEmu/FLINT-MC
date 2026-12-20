@@ -112,12 +112,14 @@ pub struct Synced {
     pub ty: u16,
     pub vals: Vec<Value>,
     pub set: u64,
+    /// Riding something (not Java data: Bedrock shows it as an actor flag).
+    pub riding: bool,
 }
 
 impl Synced {
     pub fn new(ty: u16) -> Synced {
         let layout = LAYOUT[ty as usize];
-        Synced { ty, vals: layout.iter().map(|&s| Value::zero(s)).collect(), set: 0 }
+        Synced { ty, vals: layout.iter().map(|&s| Value::zero(s)).collect(), set: 0, riding: false }
     }
 
     #[inline]
@@ -142,11 +144,21 @@ pub struct Data {
     /// changes back within a tick (a goal that stops and restarts) is not sent again.
     /// Vanilla sends those; clients see nothing new in them.
     before: Vec<(u8, Value)>,
+    /// `Synced.riding` changed since the last `take_dirty` (only Bedrock needs to hear).
+    pub riding_dirty: bool,
 }
 
 impl Data {
     pub fn new(ty: u16) -> Data {
-        Data { cur: Arc::new(Synced::new(ty)), dirty: 0, before: Vec::new() }
+        Data { cur: Arc::new(Synced::new(ty)), dirty: 0, before: Vec::new(), riding_dirty: false }
+    }
+
+    /// Mark the mob as riding or not (`Synced.riding`).
+    pub fn set_riding(&mut self, on: bool) {
+        if self.cur.riding != on {
+            Arc::make_mut(&mut self.cur).riding = on;
+            self.riding_dirty = true;
+        }
     }
 
     #[inline]
@@ -206,6 +218,7 @@ impl Data {
         self.cur.clone()
     }
     pub fn take_dirty(&mut self) -> u64 {
+        self.riding_dirty = false;
         let mut dirty = std::mem::take(&mut self.dirty);
         for (id, v) in self.before.drain(..) {
             if self.cur.vals[id as usize] == v {

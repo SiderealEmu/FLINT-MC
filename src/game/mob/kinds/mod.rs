@@ -104,6 +104,30 @@ pub trait Behavior: Sync + Send {
         (m.t.width, m.t.height, m.t.eye)
     }
 
+    // ----- riding -----
+    /// `getPassengerAttachmentPoint`: where passenger `index` sits, relative to the mob and
+    /// turned with it.
+    fn seat(&self, m: &Mob, index: usize) -> [f64; 3] {
+        super::ride::default_seat(m, index)
+    }
+    /// `getVehicleAttachmentPoint`: the point of the mob that sits on a seat.
+    fn vehicle_point(&self, m: &Mob) -> [f64; 3] {
+        super::ride::default_vehicle_point(m)
+    }
+    /// `canAddPassenger` (one passenger by default).
+    fn can_add_passenger(&self, m: &Mob) -> bool {
+        m.passengers.is_empty()
+    }
+    /// `couldAcceptPassenger`.
+    fn could_accept_passenger(&self, m: &Mob) -> bool {
+        true
+    }
+    /// `getDismountLocationForPassenger` looks for a free cell beside the mob (Animal) rather
+    /// than putting the passenger on top.
+    fn dismount_beside(&self, m: &Mob) -> bool {
+        m.t.is_a(base::ANIMAL)
+    }
+
     // ----- movement -----
     fn nav_kind(&self, m: &Mob) -> NavKind {
         NavKind::Ground

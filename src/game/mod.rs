@@ -455,6 +455,9 @@ pub enum ToGame {
     Respawn { id: i32 },
     /// The player pressed "Leave Bed".
     LeaveBed { id: i32 },
+    /// Get off what the player rides (Bedrock's "leave vehicle"; Java clients dismount by
+    /// sneaking).
+    Dismount { id: i32 },
     /// Save everyone (shutdown); replies when done.
     Save { reply: oneshot::Sender<()> },
     /// Shut down: the game loop ends, plugins stop, everything is saved, then the reply
@@ -473,7 +476,7 @@ impl ToGame {
     pub fn player(&self) -> Option<i32> {
         match self {
             ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::Swing { id, .. } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } => Some(*id),
-            ToGame::LeaveBed { id } => Some(*id),
+            ToGame::LeaveBed { id } | ToGame::Dismount { id } => Some(*id),
             ToGame::Join { .. } | ToGame::Save { .. } | ToGame::Stop { .. } | ToGame::ServerCommand { .. } => None,
         }
     }

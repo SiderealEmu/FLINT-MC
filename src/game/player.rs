@@ -51,6 +51,13 @@ pub struct Player {
     pub exhaustion: f32,
     pub food_timer: u32,
     pub fall_distance: f64,
+    /// The mob this player rides (sim/riding.rs).
+    pub vehicle: Option<i32>,
+    /// `boardingCooldown`: ticks before the player may get on something again.
+    pub boarding_cooldown: i32,
+    /// The mount this player took away when leaving (vanilla `RootVehicle`: the mob and its
+    /// passengers, `Attach` naming the one the player rode); loaded back on the next join.
+    pub root_vehicle: Option<Compound>,
     /// `currentImpulseImpactPos` (its height): a wind charge's push spares falls ending above
     /// it. Cleared by `impulse_grace` running out on a landing.
     pub impulse_y: Option<f64>,
@@ -276,6 +283,9 @@ impl Player {
             exhaustion: 0.0,
             food_timer: 0,
             fall_distance: 0.0,
+            vehicle: None,
+            boarding_cooldown: 0,
+            root_vehicle: None,
             impulse_y: None,
             impulse_grace: 0,
             dead: false,
@@ -443,6 +453,10 @@ impl Player {
         let dim = c.str("Dimension").map(crate::world::dim::Dim::from_key).or_else(|| c.int("Dimension").map(|i| crate::world::dim::Dim::from_key(&i.to_string())));
         self.snap.dim = dim.flatten().unwrap_or_default();
         self.extra = c;
+        self.root_vehicle = match self.extra.remove("RootVehicle") {
+            Some(Tag::Compound(r)) => Some(r),
+            _ => None,
+        };
         // A player saved asleep wakes up on loading (vanilla `ServerPlayer.readAdditionalSaveData`).
         self.extra.remove("sleeping_pos");
         if dim.is_some_and(|d| d.is_none()) {
@@ -466,6 +480,9 @@ impl Player {
         c.insert("UUID", Tag::IntArray(vec![(u >> 96) as i32, (u >> 64) as i32, (u >> 32) as i32, u as i32]));
         c.insert("Health", Tag::Float(self.health));
         c.insert("AbsorptionAmount", Tag::Float(self.absorption));
+        if let Some(r) = &self.root_vehicle {
+            c.insert("RootVehicle", Tag::Compound(r.clone()));
+        }
         for (i, k) in SHOULDER_KEYS.iter().enumerate() {
             if self.shoulder[i].0.is_empty() {
                 c.remove(k);

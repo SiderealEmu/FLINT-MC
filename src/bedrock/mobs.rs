@@ -41,6 +41,7 @@ mod key {
 mod bf {
     pub const ON_FIRE: u32 = 0;
     pub const SNEAKING: u32 = 1;
+    pub const RIDING: u32 = 2;
     pub const SPRINTING: u32 = 3;
     pub const INVISIBLE: u32 = 5;
     pub const BABY: u32 = 11;
@@ -188,6 +189,7 @@ fn metadata(d: &Synced) -> Meta {
     set(bf::INVISIBLE, shared & flag::INVISIBLE != 0);
     set(bf::GLIDING, shared & flag::FALL_FLYING != 0);
     set(bf::HAS_GRAVITY, !d.get(m::ENTITY_NO_GRAVITY).as_bool());
+    set(bf::RIDING, d.riding);
     // The server sends every mob sound, so the client must not play its own.
     set(bf::SILENT, true);
     set(bf::FIRE_IMMUNE, t.has(types::MobType::FIRE_IMMUNE));
@@ -428,15 +430,7 @@ pub fn add_actor(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
     metadata(&s.data).write(&mut b);
     b.uvar(0); // int properties
     b.uvar(0); // float properties
-    b.uvar(s.passengers.len() as u32);
-    for (i, p) in s.passengers.iter().enumerate() {
-        b.zz64(s.id as i64);
-        b.zz64(*p as i64);
-        b.u8(if i == 0 { 1 } else { 2 }); // rider / passenger
-        b.bool(false); // immediate
-        b.bool(i == 0); // rider initiated
-        b.f32_le(0.0); // vehicle angular velocity
-    }
+    b.uvar(0); // links: sent on their own (the connection seats passengers it shows)
     b.bool(false); // not riding a block
     let mut out = vec![(ADD_ACTOR, b)];
     if s.equipment.iter().any(|i| !i.is_empty()) {
@@ -483,6 +477,33 @@ pub fn shoulder_parrot(actor: i32, player: i32, variant: u8, left: bool, pos: [f
     link.bool(false); // rider initiated
     link.f32_le(0.0); // vehicle angular velocity
     (b, link)
+}
+
+/// SetActorLink: `rider` gets on `vehicle` (`kind` 1 as the one in control, 2 as a passenger)
+/// or off (`kind` 0).
+pub fn link(vehicle: i32, rider: i32, kind: u8) -> Vec<u8> {
+    let mut b = Vec::with_capacity(24);
+    b.zz64(vehicle as i64);
+    b.zz64(rider as i64);
+    b.u8(kind);
+    b.bool(false); // immediate
+    b.bool(kind == 1); // rider initiated
+    b.f32_le(0.0); // vehicle angular velocity
+    b
+}
+
+/// SetActorData with only the seat offset of a rider (where on its vehicle it sits, in the
+/// vehicle's frame); other metadata keys keep their values.
+pub fn seat_data(id: i32, seat: [f32; 3]) -> Vec<u8> {
+    let mut meta = Meta(Vec::new());
+    meta.put(key::SEAT_OFFSET, META_T_VEC3, |b| b.vec3(seat[0], seat[1], seat[2]));
+    let mut b = Vec::with_capacity(32);
+    b.uvar64(id as u64);
+    meta.write(&mut b);
+    b.uvar(0);
+    b.uvar(0);
+    b.uvar64(0);
+    b
 }
 
 /// MobEquipment (hands) and MobArmourEquipment for a mob's equipment.

@@ -63,7 +63,7 @@ pub(super) struct Env {
 }
 
 impl Env {
-    fn cx<'a>(&self, view: &'a dyn BlockView, scene: &'a Scene, out: &'a mut Vec<Action>) -> Cx<'a> {
+    pub(super) fn cx<'a>(&self, view: &'a dyn BlockView, scene: &'a Scene, out: &'a mut Vec<Action>) -> Cx<'a> {
         Cx {
             view,
             scene,
@@ -357,17 +357,12 @@ impl Sim {
                 self.spawn_for_chunk_generation(env, l.cx, l.cz);
             }
             for c in list {
-                let id = self.alloc_id();
-                let Some(m) = mob::save::load(&c, id) else {
-                    if let Some(n) = c.str("id") {
-                        log::debug!("not loading entity {n} in chunk {} {}", l.cx, l.cz);
-                    }
-                    continue;
-                };
-                if self.mobs.list.values().any(|o| o.uuid == m.uuid && !o.removed) {
-                    continue; // already in the world (vanilla refuses duplicate UUIDs too)
+                // With whatever rides it (`Passengers`).
+                if self.load_with_passengers(&c).is_none()
+                    && let Some(n) = c.str("id")
+                {
+                    log::debug!("not loading entity {n} in chunk {} {}", l.cx, l.cz);
                 }
-                self.add_mob(m);
             }
         }
         if self.tick % 5 != 0 {
@@ -443,15 +438,21 @@ impl Sim {
     }
 
     /// Save mobs and take them out of the world (players stop seeing them).
+    /// A mob goes with its passengers (saved under it); a passenger goes with its vehicle, so
+    /// it stays while the vehicle does.
     fn put_away(&mut self, ids: &[i32]) -> Vec<crate::nbt::Compound> {
         let mut out = Vec::new();
         for id in ids {
-            if let Some(m) = self.mobs.list.get_mut(id) {
-                if m.b.saved(m) {
-                    out.push(mob::save::save(m));
-                }
-                m.removed = true;
+            let Some(m) = self.mobs.list.get(id) else { continue };
+            if m.removed || !self.saves_as_root(m) {
+                continue;
             }
+            if !m.dead && m.t.has(mob::MobType::SAVE)
+                && let Some(c) = self.save_with_passengers(*id)
+            {
+                out.push(c);
+            }
+            self.remove_with_passengers(*id);
         }
         out
     }
@@ -465,12 +466,17 @@ impl Sim {
             return;
         }
         let mut by_chunk: HashMap<(i32, i32), Vec<crate::nbt::Compound>> = HashMap::new();
+        let mut roots: HashMap<(i32, i32), Vec<i32>> = HashMap::new();
         for m in self.mobs.list.values() {
-            if m.removed || !m.b.saved(m) {
+            // Stacks are saved from the bottom mob, with their passengers.
+            if m.removed || m.dead || !m.t.has(mob::MobType::SAVE) || !self.saves_as_root(m) {
                 continue;
             }
             let c = ((m.pos[0].floor() as i32) >> 4, (m.pos[2].floor() as i32) >> 4);
-            by_chunk.entry(c).or_default().push(mob::save::save(m));
+            if let Some(tag) = self.save_with_passengers(m.id) {
+                by_chunk.entry(c).or_default().push(tag);
+                roots.entry(c).or_default().push(m.id);
+            }
         }
         let chunks: Vec<((i32, i32), Saved)> = self.mobs.chunks.iter().map(|(c, s)| (*c, *s)).collect();
         for (c, state) in chunks {
@@ -483,10 +489,9 @@ impl Sim {
             }
         }
         if shutdown && !by_chunk.is_empty() {
-            for m in self.mobs.list.values_mut() {
-                let c = ((m.pos[0].floor() as i32) >> 4, (m.pos[2].floor() as i32) >> 4);
-                if by_chunk.contains_key(&c) {
-                    m.removed = true;
+            for c in by_chunk.keys() {
+                for id in roots.remove(c).unwrap_or_default() {
+                    self.remove_with_passengers(id);
                 }
             }
             for (c, list) in by_chunk {
@@ -526,7 +531,7 @@ impl Sim {
     /// A mob's full saved form (/data get entity, `nbt=` selectors).
     #[allow(dead_code)]
     pub(crate) fn mob_nbt(&self, id: i32) -> Option<crate::nbt::Compound> {
-        self.mobs.list.get(&id).filter(|m| !m.removed).map(|m| mob::save::save(m))
+        self.save_with_passengers(id)
     }
 
     /// Replace a mob's state with a saved form (/data merge entity: the caller merges into
@@ -538,8 +543,12 @@ impl Sim {
         let uuid = old.uuid;
         let mut c = c.clone();
         c.insert("id", crate::nbt::Tag::String(format!("minecraft:{}", old.t.name)));
+        // `Entity.load` ignores Passengers: who rides what stays as it is.
+        c.remove("Passengers");
         let Some(mut m) = mob::save::load(&c, id) else { return false };
         m.uuid = uuid;
+        (m.vehicle, m.passengers, m.controller, m.controlled_by_mob, m.boarding_cooldown) =
+            (old.vehicle, old.passengers.clone(), old.controller, old.controlled_by_mob, old.boarding_cooldown);
         m.tracker = track::Tracker::start(&m);
         self.mobs.list.insert(id, Box::new(m));
         for (pid, seen) in self.mobs.seen.iter_mut() {
@@ -566,13 +575,16 @@ impl Sim {
         let mut c = nbt.clone();
         c.insert("id", crate::nbt::Tag::String(format!("minecraft:{}", mob::types::get(ty).name)));
         c.insert("Pos", crate::nbt::Tag::List(6, pos.iter().map(|&v| crate::nbt::Tag::Double(v)).collect()));
-        let id = self.alloc_id();
-        let mut m = mob::save::load(&c, id)?;
-        if c.get("UUID").is_none() {
-            m.uuid = Uuid::new_v4();
-        }
-        m.spawn_reason = SpawnReason::Command;
-        Some(self.add_mob(m))
+        // `loadEntityRecursive`: every mob of the stack starts at the summon position, and the
+        // passengers are then put on their seats.
+        self.load_tree(&c, 0, &mut |m, saved| {
+            m.pos = pos;
+            m.old_pos = pos;
+            if saved.get("UUID").is_none() {
+                m.uuid = Uuid::new_v4();
+            }
+            m.spawn_reason = SpawnReason::Command;
+        })
     }
 
     /// Run something against one mob with a mob context, then apply what it did (the
@@ -610,6 +622,8 @@ impl Sim {
         let near: Vec<(i32, i32)> = self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect();
         let mut out = Vec::new();
         let forced = &self.cmd.forced.chunks;
+        let mut riding_ticking: HashSet<i32> = HashSet::new();
+        let mut riders = false;
         for m in self.mobs.list.values_mut() {
             let (bx, bz) = (m.pos[0].floor() as i32, m.pos[2].floor() as i32);
             let (cx_, cz_) = (bx >> 4, bz >> 4);
@@ -624,8 +638,17 @@ impl Sim {
             if mob::projectile::sim_ticked(m.ty) {
                 continue;
             }
+            // Passengers tick after the mobs they ride (`tick_riders`).
+            if m.vehicle.is_some() {
+                riding_ticking.insert(m.id);
+                continue;
+            }
+            riders |= !m.passengers.is_empty();
             let mut cx = env.cx(&region, &scene, &mut out);
             mob::tick::tick(m, &mut cx);
+        }
+        if riders || !riding_ticking.is_empty() || self.players.values().any(|p| p.vehicle.is_some() || p.boarding_cooldown > 0) {
+            self.tick_riders(&env, &region, &scene, &mut out, &|m: &Mob| riding_ticking.contains(&m.id));
         }
         self.run_mob_actions(&env, &scene, &region, out);
         drop(region);
@@ -1008,7 +1031,12 @@ impl Sim {
                 p.send(Event::MobsHidden(list));
             }
         }
-        for (pid, list) in shown {
+        for (pid, mut list) in shown {
+            for s in &mut list {
+                if s.vehicle.is_some() || !s.passengers.is_empty() {
+                    self.fill_riding(Some(s), None);
+                }
+            }
             if let Some(p) = self.players.get(&pid) {
                 p.send(Event::MobsShown(list));
             }
@@ -1016,6 +1044,11 @@ impl Sim {
         let mut updates = Vec::new();
         for m in self.mobs.list.values_mut() {
             track::changes(m, &mut updates);
+        }
+        for u in &mut updates {
+            if matches!(u, MobUpdate::Passengers { .. }) {
+                self.fill_riding(None, Some(u));
+            }
         }
         if !updates.is_empty() {
             self.broadcast(Event::MobUpdates(updates));

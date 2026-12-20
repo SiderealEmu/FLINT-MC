@@ -111,6 +111,10 @@ pub struct MobType {
     pub data_len: u8,
     /// Vanilla base classes and interfaces (`types_gen::base` bits).
     pub base: u64,
+    /// `EntityAttachment.PASSENGER` points (seats) at full size, unrotated.
+    pub passenger: &'static [[f32; 3]],
+    /// `EntityAttachment.VEHICLE`: where this type sits on what it rides.
+    pub vehicle: [f32; 3],
 }
 
 impl MobType {

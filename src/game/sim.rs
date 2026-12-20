@@ -69,6 +69,9 @@ mod growth_tests;
 mod plugins;
 mod rails;
 mod shoulders;
+mod riding;
+#[cfg(test)]
+mod riding_tests;
 mod redstone;
 #[cfg(test)]
 mod redstone_tests;
@@ -269,6 +272,13 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::wor
         }
     }
     sim.stop_plugins();
+    // Like vanilla's PlayerList.removeAll on shutdown: riders take their mounts with them.
+    sim.each_level(|s| {
+        let riders: Vec<i32> = s.players.values().filter(|p| p.vehicle.is_some()).map(|p| p.snap.id).collect();
+        for id in riders {
+            s.leave_vehicle_on_quit(id);
+        }
+    });
     sim.each_level(|s| s.save_mobs(true));
     sim.save_all_blocking();
     sim.cmd.save();
@@ -761,6 +771,7 @@ impl Sim {
                 // on disconnect; what does not fit drops where the player stood.
                 self.close_screen(id, false);
                 self.plugin_quit(id);
+                self.leave_vehicle_on_quit(id);
                 if let Some(p) = self.players.remove(&id) {
                     self.online.store(self.players.total(), Ordering::Relaxed);
                     log::info!("{} left; {} online", p.snap.name, self.players.total());
@@ -996,6 +1007,11 @@ impl Sim {
             ToGame::Attack { id, target } => self.attack(id, target),
             ToGame::InteractEntity { id, target, hand } => self.interact_mob(id, target, hand),
             ToGame::LeaveBed { id } => self.leave_bed(id),
+            ToGame::Dismount { id } => {
+                if self.players.get(&id).is_some_and(|p| p.vehicle.is_some()) {
+                    self.stop_riding(id);
+                }
+            }
             ToGame::Sprint { id, on } => {
                 if let Some(p) = self.players.get_mut(&id) {
                     if p.sprinting != on {
@@ -1034,6 +1050,7 @@ impl Sim {
         let stale: Vec<i32> = self.players.all().filter(|p| p.snap.uuid == uuid || *p.snap.name == *name).map(|p| p.snap.id).collect();
         for old in stale {
             self.enter_player(old);
+            self.leave_vehicle_on_quit(old);
             if let Some(p) = self.players.remove(&old) {
                 log::info!("{} logged in again; dropping the old connection", p.snap.name);
                 if p.snap.uuid == uuid {
@@ -1094,7 +1111,11 @@ impl Sim {
         if p.snap.shoulders.iter().any(Option::is_some) {
             p.send(Event::Shoulders { id, shoulders: p.snap.shoulders });
         }
+        let mount = p.root_vehicle.take();
         self.players.insert(id, p);
+        if let Some(mount) = mount {
+            self.restore_root_vehicle(id, &mount);
+        }
         if let Some(ip) = ip {
             self.cmd.ips.insert(id, ip);
         }
@@ -1134,6 +1155,16 @@ impl Sim {
             let o = p.snap.pos;
             if (pos.x - o.x).powi(2) + (pos.y - o.y).powi(2) + (pos.z - o.z).powi(2) > 1.0 {
                 p.send(Event::Teleport(Pos { yaw: pos.yaw, pitch: pos.pitch, ..o }));
+            }
+            return;
+        }
+        // A passenger's position comes from its seat (vanilla handleMovePlayer only takes
+        // the rotation while riding).
+        if p.vehicle.is_some() {
+            if (p.snap.pos.yaw, p.snap.pos.pitch) != (pos.yaw, pos.pitch) {
+                (p.snap.pos.yaw, p.snap.pos.pitch) = (pos.yaw, pos.pitch);
+                p.moved = true;
+                self.any_moved = true;
             }
             return;
         }
