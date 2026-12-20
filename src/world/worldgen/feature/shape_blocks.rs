@@ -75,6 +75,36 @@ fn wall_torch_survives(l: &Region, p: P, f: Dir) -> bool {
     facts().sturdy(l.get(p.rel(f.opposite())), f)
 }
 
+fn tip_dir(s: u16) -> Dir {
+    if prop_value(s, "vertical_direction") == Some("down") { Dir::Down } else { Dir::Up }
+}
+
+/// `SpeleothemBlock.isSpeleothemWithDirection`.
+fn speleothem_with(s: u16, tip: Dir) -> bool {
+    in_tag(s, tag("speleothems")) && matches!(class(s), "PointedDripstoneBlock" | "SulfurSpikeBlock") && tip_dir(s) == tip
+}
+
+/// `SpeleothemBlock.isValidSpeleothemPlacement`.
+fn speleothem_survives(l: &Region, p: P, s: u16, tip: Dir) -> bool {
+    let behind = l.get(p.rel(tip.opposite()));
+    facts().sturdy(behind, tip) || speleothem_with(behind, tip) && block_of(behind) == block_of(s)
+}
+
+/// `SpeleothemBlock.calculateSpeleothemThickness`.
+fn speleothem_thickness(l: &Region, p: P, s: u16, tip: Dir, merge: bool) -> &'static str {
+    let base = tip.opposite();
+    let front = l.get(p.rel(tip));
+    if speleothem_with(front, base) && block_of(front) == block_of(s) {
+        if !merge && prop_value(front, "thickness") != Some("tip_merge") { "tip" } else { "tip_merge" }
+    } else if !speleothem_with(front, tip) {
+        "tip"
+    } else if !matches!(prop_value(front, "thickness"), Some("tip" | "tip_merge")) {
+        if speleothem_with(l.get(p.rel(base)), tip) { "middle" } else { "base" }
+    } else {
+        "frustum"
+    }
+}
+
 /// `StairBlock.getStairsShape`.
 fn stairs_shape(l: &Region, s: u16, p: P) -> &'static str {
     let f = facing(s);
@@ -630,8 +660,22 @@ pub fn update(l: &mut Region, s: u16, p: P, d: Dir, n: u16) -> Option<u16> {
             with_prop(s, "tip", b(block_of(below) != block_of(s)))
         }
         "PointedDripstoneBlock" | "SulfurSpikeBlock" => {
+            // SpeleothemBlock.updateShape
             water_tick(l, p, s);
-            s
+            if !matches!(d, Dir::Up | Dir::Down) {
+                return Some(s);
+            }
+            let tip = tip_dir(s);
+            if tip == Dir::Down && l.has_block_tick(p, block_of(s)) {
+                return Some(s);
+            }
+            if d == tip.opposite() && !speleothem_survives(l, p, s, tip) {
+                l.schedule_block_tick(p, s, if tip == Dir::Down { 2 } else { 1 });
+                s
+            } else {
+                let merge = prop_value(s, "thickness") == Some("tip_merge");
+                with_prop(s, "thickness", speleothem_thickness(l, p, s, tip, merge))
+            }
         }
         _ => return None,
     })
