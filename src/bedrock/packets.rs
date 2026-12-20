@@ -73,6 +73,7 @@ pub const NETWORK_SETTINGS: u32 = 143;
 pub const PLAYER_AUTH_INPUT: u32 = 144;
 pub const CREATIVE_CONTENT: u32 = 145;
 pub const ITEM_STACK_REQUEST: u32 = 147;
+pub const PACKET_VIOLATION_WARNING: u32 = 156;
 pub const ITEM_STACK_RESPONSE: u32 = 148;
 pub const PLAYER_ENCHANT_OPTIONS: u32 = 146;
 pub const DEATH_INFO: u32 = 189;

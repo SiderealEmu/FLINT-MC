@@ -416,6 +416,9 @@ impl Conn {
             let pk = r.take(len).map_err(derr)?;
             let mut pr = Reader::new(pk);
             let header = pr.uvar().map_err(derr)?;
+            if self.stage != Stage::Playing {
+                log::debug!("bedrock {}: received packet {} ({} bytes)", self.link.peer(), header & 0x3ff, pk.len());
+            }
             self.packet(header & 0x3ff, &mut pr)?;
             count += 1;
             if count > 1024 {
@@ -430,6 +433,9 @@ impl Conn {
         let mut p = Vec::with_capacity(64);
         p.uvar(id);
         f(&mut p);
+        if self.stage != Stage::Playing {
+            log::debug!("bedrock {}: sent packet {id} ({} bytes)", self.link.peer(), p.len());
+        }
         self.batch.uvar(p.len() as u32);
         self.batch.extend_from_slice(&p);
     }
@@ -473,6 +479,9 @@ impl Conn {
     }
 
     fn send_raw_batch(&mut self, b: Vec<u8>) {
+        if self.stage != Stage::Playing {
+            log::debug!("bedrock {}: sent a prebuilt batch ({} bytes)", self.link.peer(), b.len());
+        }
         self.flush_batch();
         self.send_sealed(b);
     }
@@ -724,7 +733,21 @@ impl Conn {
                 }
             }
             // The client says it is leaving (some clients send this instead of RakNet's own notice).
-            (_, DISCONNECT) => self.link.set_closed(),
+            (_, DISCONNECT) => {
+                let reason = r.zz32().unwrap_or(-1);
+                let hidden = r.bool().unwrap_or(true);
+                let msg = if hidden { "" } else { r.str(4096).unwrap_or("") };
+                log::info!("Bedrock client {} ({}) disconnected: reason {reason} {msg:?}", self.name, self.link.peer());
+                self.link.set_closed();
+            }
+            // The client could not read a packet we sent (it usually leaves right after).
+            (_, PACKET_VIOLATION_WARNING) => {
+                let kind = r.zz32().unwrap_or(-1);
+                let severity = r.zz32().unwrap_or(-1);
+                let packet = r.zz32().unwrap_or(-1);
+                let context = r.str(4096).unwrap_or("");
+                log::warn!("Bedrock client {} ({}) could not read packet {packet}: type {kind}, severity {severity}, {context:?}", self.name, self.link.peer());
+            }
             (Stage::Playing, PLAYER_ACTION) => {
                 let _ = r.uvar64().map_err(derr)?;
                 if r.zz32().map_err(derr)? == ACTION_STOP_SLEEPING {
