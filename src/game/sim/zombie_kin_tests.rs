@@ -59,7 +59,8 @@ fn hurting_a_zombified_piglin_angers_the_ones_around_it() {
     assert_eq!(m.target, Some(p), "hits back");
     assert_eq!(m.angry_at, Some(uuid));
     assert!(m.anger_end > t.world.game_time() as i64 + 300, "angry for 20 to 39 seconds");
-    assert!(m.attrs.modifier(attr::MOVEMENT_SPEED, "minecraft:attacking").is_some(), "angry ones walk faster");
+    // Babies are fast as they are (`SPEED_MODIFIER_ATTACKING` is for adults).
+    assert!(m.is_baby() || m.attrs.modifier(attr::MOVEMENT_SPEED, "minecraft:attacking").is_some(), "angry adults walk faster");
     assert_eq!(t.mobs.list[&b].target, Some(p), "the one nearby was alerted");
     assert_eq!(t.mobs.list[&far].target, None, "out of the follow range");
     run(&mut t, 4);
