@@ -100,6 +100,7 @@ pub mod cb {
     pub const SET_BORDER_WARNING_DELAY: i32 = 94;
     pub const SET_BORDER_WARNING_DISTANCE: i32 = 95;
     pub const LEVEL_PARTICLES: i32 = 49;
+    pub const SET_CAMERA: i32 = 96;
     pub const TICKING_STATE: i32 = 131;
     pub const TICKING_STEP: i32 = 132;
 }

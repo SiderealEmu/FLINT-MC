@@ -53,6 +53,7 @@ impl Sim {
         if p.gamemode == g {
             return false;
         }
+        let was_spectator = p.gamemode == 3;
         p.gamemode = g;
         p.fall_distance = 0.0;
         p.dig = None;
@@ -60,6 +61,9 @@ impl Sim {
         p.send(Event::GameMode(g));
         if g == 3 {
             self.close_screen(id, true);
+        } else if was_spectator {
+            // Vanilla `setGameMode`: leaving spectator mode lets go of the camera.
+            self.set_camera(id, None);
         }
         self.broadcast(Event::Cmd(Arc::new(command_out::CmdEvent::PlayerGameMode { id, uuid, gamemode: g })));
         true

@@ -155,6 +155,11 @@ impl Play {
                 b.bool(*frozen);
             }),
             CmdEvent::TickingStep(n) => self.c.send(cb::TICKING_STEP, |b| b.var(*n)),
+            CmdEvent::Camera(id) => self.c.send(cb::SET_CAMERA, |b| b.var(*id)),
+            CmdEvent::ViewPos(pos) => {
+                self.pos = *pos;
+                self.update_chunks(false);
+            }
             CmdEvent::Particle { particle, force, pos, delta, speed, count } => self.c.send(cb::LEVEL_PARTICLES, |b| {
                 b.bytes(&particle.java);
                 b.bool(*force);

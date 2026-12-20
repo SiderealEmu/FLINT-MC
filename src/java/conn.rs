@@ -973,7 +973,11 @@ impl Play {
                 }
             }
             sb::PLAYER_INPUT => {
-                self.sneaking = r.u8()? & 0x20 != 0;
+                let sneaking = r.u8()? & 0x20 != 0;
+                if sneaking != self.sneaking {
+                    self.game.send(ToGame::Sneak { id: me, sneaking });
+                }
+                self.sneaking = sneaking;
             }
             sb::CLIENT_COMMAND => {
                 if r.var()? == 0 {

@@ -24,6 +24,7 @@ mod rules;
 mod scoreboard;
 mod scores;
 mod select;
+mod spectate;
 mod tick;
 mod visual;
 mod world;
@@ -126,6 +127,8 @@ pub(super) struct CmdState {
     pub bars: bossbar::Bars,
     pub border: border::Border,
     pub tick: tick::TickRate,
+    /// Spectators looking through another entity (`/spectate`): player -> target.
+    pub cameras: HashMap<i32, i32>,
     /// Force-loaded chunks (`/forceload`).
     pub forced: forceload::Forced,
     /// Data packs, functions, function tags and scheduled calls.
@@ -158,6 +161,7 @@ impl CmdState {
             bars: bossbar::Bars::load(dir),
             border: border::Border::load(dir),
             tick: tick::TickRate::default(),
+            cameras: HashMap::new(),
             forced: forceload::Forced::load(dir),
             fns: functions::Functions::load(dir, function_level),
             quota: 0,
@@ -480,6 +484,7 @@ impl Sim {
             "recipe" => self.cmd_recipe(&a, src),
             "forceload" => self.cmd_forceload(&a, src),
             "loot" => self.cmd_loot(&a, src),
+            "spectate" => self.cmd_spectate(&a, src),
             "experience" | "xp" => self.cmd_experience(&a, src),
             "effect" => self.cmd_effect(&a, src),
             "tag" => self.cmd_tag(&a, src),

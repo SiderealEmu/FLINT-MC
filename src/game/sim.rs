@@ -600,8 +600,10 @@ impl Sim {
                 let _ = reply.send(out);
             }
             ToGame::Suggest { id, transaction, text } => self.suggest(id, transaction, &text),
+            ToGame::Sneak { id, sneaking } => self.player_sneak(id, sneaking),
             ToGame::Leave { id } => {
                 self.cmd.ips.remove(&id);
+                self.cameras_forget(id);
                 // Whatever was on the cursor or in a crafting grid goes back in, like vanilla
                 // on disconnect; what does not fit drops where the player stood.
                 self.close_screen(id, false);
@@ -1012,6 +1014,7 @@ impl Sim {
         }
         // Vanilla `ServerFunctionManager.tick`: `#minecraft:load` after a reload, `#minecraft:tick`.
         self.tick_functions();
+        self.tick_cameras();
         // Vanilla `ServerLevel.tick`: scheduled block and fluid ticks, then block events.
         if runs {
             self.tick_level();

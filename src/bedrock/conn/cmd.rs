@@ -388,7 +388,13 @@ impl Conn {
             }
             CmdEvent::Difficulty(d) => self.send(SET_DIFFICULTY, |b| b.uvar(*d as u32)),
             CmdEvent::NoRespawnBlock => self.message_event(&Text::key("block.minecraft.spawn.not_valid"), false),
-            CmdEvent::TickingState { .. } | CmdEvent::TickingStep(_) => {}
+            CmdEvent::TickingState { .. } | CmdEvent::TickingStep(_) | CmdEvent::Camera(_) => {}
+            // Bedrock has no spectator camera: the player is moved along instead.
+            CmdEvent::ViewPos(pos) => {
+                self.pos = *pos;
+                self.teleport(*pos);
+                self.update_chunks();
+            }
             CmdEvent::Particle { particle, pos, delta, count, .. } => {
                 if particle.bedrock.is_empty() {
                     return;
