@@ -3,7 +3,8 @@
 // every tick on the way (Bedrock clients don't fly projectiles themselves), sticks in a
 // wall with the hit sound and stops being critical, walking up picks it up (TakeItemActor),
 // a snowball is drawn at half size with the throw sound, and an ender pearl starts the
-// client's cooldown and takes the thrower to the wall for 5 damage.
+// client's cooldown and takes the thrower to the wall for 5 damage, and a crossbow loads
+// (its sounds, chargedItem in its NBT) and fires a critical arrow when used again.
 // The server must read console commands from a file: node bproj.js <port> <console file>
 // appends "op BedProj" to it.
 const bedrock = require('bedrock-protocol')
@@ -150,6 +151,26 @@ async function main() {
   await sleep(500)
   const hp = healths(m)
   check('for 5 damage', hp.length && Math.min(...hp) === hp0 - 5, short(hp))
+
+  // ---- crossbows: load for 1.25 s, then fire ----
+  await run('give BedProj crossbow', 400)
+  rot.yaw = 180
+  await sleep(200)
+  m = mark()
+  use(4)
+  await sleep(1600)
+  release(4)
+  await sleep(300)
+  check('the crossbow loading sounds', ['crossbow.loading.start', 'crossbow.loading.middle', 'crossbow.loading.end'].every(n => sounds(m).includes(n)), short(sounds(m)))
+  const slots = since(m, 'inventory_slot').concat(since(m, 'inventory_content'))
+  check('the loaded crossbow carries chargedItem', /chargedItem/.test(short(slots).concat(JSON.stringify(slots, (k, x) => typeof x === 'bigint' ? x.toString() : x))), short(slots).slice(0, 200))
+  check('nothing fired while loading', !since(m, 'add_entity').some(p => p.entity_type === 'minecraft:arrow'), short(since(m, 'add_entity').map(p => p.entity_type)))
+  m = mark()
+  use(4)
+  await sleep(500)
+  const bolts = since(m, 'add_entity').filter(p => p.entity_type === 'minecraft:arrow')
+  check('using it again fires a critical arrow', bolts.length === 1 && flag(bolts[0], 'critical'), short(bolts.map(p => p.metadata)))
+  check('with the crossbow sound', sounds(m).includes('crossbow.shoot'), short(sounds(m)))
 
   await run('gamerule natural_health_regeneration true')
   await run('difficulty easy')

@@ -144,6 +144,8 @@ impl Sim {
 
     /// Move an entity (players are told; others' clients see the move).
     pub(in crate::game::sim) fn teleport_ent(&mut self, id: i32, pos: [f64; 3], rot: Option<[f32; 2]>) {
+        // `ServerPlayer.teleportTo` gets a sleeper up first (bed.rs).
+        self.wake_up(id);
         if let Some(p) = self.players.get_mut(&id) {
             let mut np = p.snap.pos;
             np.x = pos[0];

@@ -143,6 +143,13 @@ pub(super) const MAX_AIR: i32 = 300;
 /// Actor data key: how strongly the powder snow overlay shows (0..1).
 const KEY_FREEZING_EFFECT_STRENGTH: u32 = 120;
 const KEY_AIR: u32 = 7;
+/// Actor data keys for players: their flags (bit 1: asleep) and the bed they sleep in.
+const KEY_PLAYER_FLAGS: u32 = 26;
+const KEY_BED_POSITION: u32 = 28;
+const PLAYER_FLAG_SLEEP: u8 = 2;
+/// Actor data type of block positions.
+const META_T_POS: u32 = 6;
+const SET_SPAWN_POSITION_ID: u32 = 43;
 /// Geyser's TNT offset: Bedrock draws primed TNT from 0.49 above its position.
 const TNT_OFFSET: f64 = 0.49;
 
@@ -1405,6 +1412,49 @@ impl Conn {
             b.f32_le(55.0);
             b.bool(false);
             b.u8(0);
+        });
+    }
+
+    /// A player lay down in a bed (`Some`) or got up: the sleeping player flag and the bed
+    /// position, and the wake-up animation.
+    pub(super) fn sleeping(&mut self, id: i32, bed: Option<[i32; 3]>) {
+        if self.stage != Stage::Playing || (id != self.id && !self.others.contains_key(&id)) {
+            return;
+        }
+        if bed.is_none() {
+            self.send(ANIMATE, |b| {
+                b.u8(3); // wake up
+                b.uvar64(id as u64);
+                b.f32_le(0.0);
+                b.bool(false);
+                b.u8(0);
+            });
+        }
+        let [x, y, z] = bed.unwrap_or_default();
+        self.send(SET_ACTOR_DATA, |b| {
+            b.uvar64(id as u64);
+            b.uvar(2);
+            meta(b, KEY_PLAYER_FLAGS, META_T_BYTE);
+            b.u8(if bed.is_some() { PLAYER_FLAG_SLEEP } else { 0 });
+            meta(b, KEY_BED_POSITION, META_T_POS);
+            b.block_pos(x, y, z);
+            b.uvar(0);
+            b.uvar(0);
+            b.uvar64(0);
+        });
+    }
+
+    /// The player's own spawn point moved to a bed or anchor (SetSpawnPosition, player
+    /// spawn): the client then doesn't announce the bed as a new spawn point itself.
+    pub(super) fn spawn_point(&mut self, dim: Dim, pos: [i32; 3]) {
+        if self.stage != Stage::Playing {
+            return;
+        }
+        self.send(SET_SPAWN_POSITION_ID, |b| {
+            b.zz32(0); // player spawn
+            b.block_pos(pos[0], pos[1], pos[2]);
+            b.zz32(dim.bedrock_id());
+            b.block_pos(pos[0], pos[1], pos[2]);
         });
     }
 

@@ -187,6 +187,8 @@ pub const ACTION_START_BREAK: i32 = 0;
 pub const ACTION_ABORT_BREAK: i32 = 1;
 pub const ACTION_CRACK_BREAK: i32 = 18;
 pub const ACTION_PREDICT_DESTROY_BLOCK: i32 = 26;
+/// The player pressed "Leave Bed" (PlayerAction, or a PlayerAuthInput block action).
+pub const ACTION_STOP_SLEEPING: i32 = 6;
 
 pub trait BedrockPut: Put {
     fn b_uuid(&mut self, u: &Uuid) {

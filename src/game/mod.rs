@@ -198,6 +198,9 @@ pub enum Event {
     /// say how far out the arm is now and was a tick ago. Java clients move pistons
     /// themselves from the block event.
     PistonArm { x: i32, y: i32, z: i32, sticky: bool, state: u8, progress: f32, last: f32 },
+    /// A player lay down in the bed at `bed`, or got up (`None`): the sleeping pose, and the
+    /// wake-up animation.
+    Sleeping { id: i32, bed: Option<[i32; 3]> },
     /// A Bedrock-only block event (BlockEventPacket), such as a note block's particle
     /// (`kind` = Bedrock instrument, `data` = note).
     BedrockBlockEvent { x: i32, y: i32, z: i32, kind: i32, data: i32 },
@@ -255,6 +258,9 @@ pub enum Event {
     PortalTravel,
     /// Roll the end credits; the client asks to respawn when they are over.
     ShowCredits,
+    /// The player's spawn point is now this bed or respawn anchor (Bedrock SetSpawnPosition;
+    /// Java clients are not told).
+    SpawnPoint { dim: crate::world::dim::Dim, pos: [i32; 3] },
     /// Push the player (knockback).
     Velocity([f64; 3]),
     GameMode(u8),
@@ -396,6 +402,8 @@ pub enum ToGame {
     InteractEntity { id: i32, target: i32, hand: u8 },
     Sprint { id: i32, on: bool },
     Respawn { id: i32 },
+    /// The player pressed "Leave Bed".
+    LeaveBed { id: i32 },
     /// Save everyone (shutdown); replies when done.
     Save { reply: oneshot::Sender<()> },
     /// A player ran a command (the line without its leading `/`).
@@ -411,6 +419,7 @@ impl ToGame {
     pub fn player(&self) -> Option<i32> {
         match self {
             ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::Swing { id, .. } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } => Some(*id),
+            ToGame::LeaveBed { id } => Some(*id),
             ToGame::Join { .. } | ToGame::Save { .. } | ToGame::ServerCommand { .. } => None,
         }
     }

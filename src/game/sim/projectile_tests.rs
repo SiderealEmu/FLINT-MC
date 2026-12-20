@@ -291,3 +291,92 @@ fn tipped_arrows_carry_the_potion_colour_bedrock_knows() {
     // Geyser's colour for poison, which Bedrock shows as tipped arrow 26.
     assert_eq!(a.data.int(meta::ARROW_ID_EFFECT_COLOR) & 0xFF_FFFF, 8889187);
 }
+
+/// Hold the use button on a crossbow for `ticks` player ticks (`onUseTick` each tick).
+fn charge_crossbow(s: &mut Sim, id: i32, ticks: u32) {
+    s.use_item(id, 0);
+    for _ in 0..ticks {
+        s.crossbow_tick(id);
+        s.tick += 1;
+    }
+    s.stop_using(id);
+}
+
+fn sound_names(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>) -> Vec<&'static str> {
+    drain(rx)
+        .iter()
+        .filter_map(|e| match **e {
+            Event::Sound { java, .. } => Some(java),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn multishot_spreads_ten_degrees_each_way() {
+    assert_eq!(pj::spread_angles(1, 0.0), vec![0.0]);
+    assert_eq!(pj::spread_angles(3, 10.0), vec![0.0, -10.0, 10.0]);
+    let d = pj::crossbow_direction(0.0, 0.0, 0.0);
+    assert!((d[2] - 1.0).abs() < 1e-6 && d[0].abs() < 1e-6, "straight ahead: {d:?}");
+    let l = pj::crossbow_direction(0.0, 0.0, 10.0);
+    let r = pj::crossbow_direction(0.0, 0.0, -10.0);
+    assert!((l[0].atan2(l[2]).to_degrees().abs() - 10.0).abs() < 0.01 && (l[0] + r[0]).abs() < 1e-6, "{l:?} {r:?}");
+}
+
+#[test]
+fn a_crossbow_loads_in_25_ticks_and_fires_a_crit_arrow() {
+    let mut s = sim("proj_crossbow");
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    give(&mut s, id, 0, stack("crossbow", 1));
+    give(&mut s, id, 1, stack("arrow", 3));
+    drain(&mut rx);
+    charge_crossbow(&mut s, id, 25);
+    assert!(super::projectile::charged(&s.players[&id].inv.slots[0]).is_empty(), "not loaded after 24 ticks of drawing");
+    assert_eq!(count(&s, id, "arrow"), 3);
+    let heard = sound_names(&mut rx);
+    assert!(heard.contains(&"item.crossbow.loading_start") && heard.contains(&"item.crossbow.loading_middle"), "{heard:?}");
+    charge_crossbow(&mut s, id, 26);
+    let loaded = super::projectile::charged(&s.players[&id].inv.slots[0]);
+    assert_eq!(loaded.len(), 1, "loaded on the 25th tick");
+    assert_eq!(count(&s, id, "arrow"), 2, "one arrow went in");
+    assert!(sound_names(&mut rx).contains(&"item.crossbow.loading_end"));
+    // Using it again fires.
+    s.use_item(id, 0);
+    assert!(s.players[&id].using.is_none(), "a loaded crossbow fires instead of drawing");
+    assert!(super::projectile::charged(&s.players[&id].inv.slots[0]).is_empty(), "empty again");
+    let a = flying(&s, ty::ARROW);
+    assert_eq!(a.len(), 1);
+    let speed = (a[0].2[0].powi(2) + a[0].2[1].powi(2) + a[0].2[2].powi(2)).sqrt();
+    assert!((speed - 3.15).abs() < 0.1, "3.15 blocks a tick: {speed}");
+    let m = &s.mobs.list[&a[0].0];
+    assert!(pj::proj(m).unwrap().crit, "a player's crossbow arrows are crits");
+    assert_eq!(pj::proj(m).unwrap().sound, "item.crossbow.hit");
+    assert!(sound_names(&mut rx).contains(&"item.crossbow.shoot"));
+    assert_eq!(s.players[&id].inv.slots[0].damage(), 1, "a point of durability");
+}
+
+#[test]
+fn multishot_loads_three_for_one_arrow_and_quick_charge_is_faster() {
+    let mut s = sim("proj_multishot");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let mut cb = enchanted("crossbow", "multishot", 1);
+    let qc = crate::game::enchant::by_key("quick_charge").unwrap().id;
+    let ms = crate::game::enchant::by_key("multishot").unwrap().id;
+    crate::game::enchant::write(&mut cb, "enchantments", &[(ms, 1), (qc, 3)]);
+    give(&mut s, id, 0, cb);
+    give(&mut s, id, 1, stack("arrow", 3));
+    charge_crossbow(&mut s, id, 11);
+    let loaded = super::projectile::charged(&s.players[&id].inv.slots[0]);
+    assert_eq!(loaded.len(), 3, "Quick Charge III loads in 10 ticks, Multishot three arrows");
+    assert_eq!(count(&s, id, "arrow"), 2, "for one arrow");
+    assert_eq!(loaded.iter().filter(|x| x.component("intangible_projectile").is_some()).count(), 2, "the copies can't be picked up");
+    s.use_item(id, 0);
+    let a = flying(&s, ty::ARROW);
+    assert_eq!(a.len(), 3, "three arrows");
+    let mut yaws: Vec<f64> = a.iter().map(|x| x.2[0].atan2(x.2[2]).to_degrees()).collect();
+    yaws.sort_by(|x, y| x.partial_cmp(y).unwrap());
+    assert!(yaws[0] < -8.0 && yaws[1].abs() < 2.0 && yaws[2] > 8.0, "spread 10 degrees each way: {yaws:?}");
+    let pickups: Vec<_> = a.iter().map(|x| pj::proj(&s.mobs.list[&x.0]).unwrap().pickup).collect();
+    assert_eq!(pickups.iter().filter(|&&p| p == pj::Pickup::CreativeOnly).count(), 2, "{pickups:?}");
+    assert_eq!(s.players[&id].inv.slots[0].damage(), 3, "a point of durability an arrow");
+}

@@ -143,6 +143,19 @@ fn user_nbt(s: &ItemStack) -> Option<Compound> {
     if !ench.is_empty() {
         c.insert("ench", Tag::List(10, ench));
     }
+    // A loaded crossbow shows its first projectile (Geyser's CrossbowItem).
+    if let Some(Tag::List(_, l)) = s.component("charged_projectiles") {
+        if let Some(first) = l.iter().filter_map(|t| t.as_compound()).map(ItemStack::from_nbt).find(|x| !x.is_empty()) {
+            let (net, meta, _) = ids(&first);
+            if let Some(name) = super::recipes::bedrock_name(net) {
+                let mut p = Compound::new();
+                p.insert("Count", Tag::Byte(first.count as i8));
+                p.insert("Name", Tag::String(name.into()));
+                p.insert("Damage", Tag::Short(meta as i16));
+                c.insert("chargedItem", Tag::Compound(p));
+            }
+        }
+    }
     let mut display = Compound::new();
     if let Some(name) = s.component("custom_name") {
         let mut text = String::new();

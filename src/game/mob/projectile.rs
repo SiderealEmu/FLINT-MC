@@ -357,6 +357,95 @@ pub fn aim_at(from: [f64; 3], target: [f64; 3], lob: f64) -> [f64; 3] {
     [dx, dy + dist * lob, dz]
 }
 
+// ---------- crossbows ----------
+
+/// JOML `Vector3f.rotateAxis`: turn `v` by `angle` radians about `a` (not normalised, so a
+/// longer axis also scales, as in vanilla).
+fn rotate_axis(v: [f32; 3], angle: f32, a: [f32; 3]) -> [f32; 3] {
+    let h = angle * 0.5;
+    let s = (h as f64).sin() as f32;
+    let (qx, qy, qz, qw) = (a[0] * s, a[1] * s, a[2] * s, (h as f64).cos() as f32);
+    let (w2, x2, y2, z2) = (qw * qw, qx * qx, qy * qy, qz * qz);
+    let (zw, xy, xz, yw, yz, xw) = (qz * qw, qx * qy, qx * qz, qy * qw, qy * qz, qx * qw);
+    let [x, y, z] = v;
+    [
+        (w2 + x2 - z2 - y2) * x + (-zw + xy - zw + xy) * y + (yw + xz + xz + yw) * z,
+        (xy + zw + zw + xy) * x + (y2 - z2 + w2 - x2) * y + (yz + yz - xw - xw) * z,
+        (xz - yw + xz - yw) * x + (yz + yz + xw + xw) * y + (z2 - y2 - x2 + w2) * z,
+    ]
+}
+
+/// JOML `Quaternionf.setAngleAxis` then `transform`: a rotation about `a` (normalised by the
+/// quaternion's length).
+fn rotate_quat(v: [f32; 3], angle: f32, a: [f32; 3]) -> [f32; 3] {
+    let h = angle * 0.5;
+    let s = (h as f64).sin() as f32;
+    let (x, y, z, w) = (a[0] * s, a[1] * s, a[2] * s, (h as f64).cos() as f32);
+    let (xx, yy, zz, ww) = (x * x, y * y, z * z, w * w);
+    let (xy, xz, yz, xw, zw, yw) = (x * y, x * z, y * z, x * w, z * w, y * w);
+    let k = 1.0 / (xx + yy + zz + ww);
+    let [vx, vy, vz] = v;
+    [
+        ((xx - yy - zz + ww) * k).mul_add(vx, (2.0 * (xy - zw) * k).mul_add(vy, (2.0 * (xz + yw) * k) * vz)),
+        (2.0 * (xy + zw) * k).mul_add(vx, ((yy - xx - zz + ww) * k).mul_add(vy, (2.0 * (yz - xw) * k) * vz)),
+        (2.0 * (xz - yw) * k).mul_add(vx, (2.0 * (yz + xw) * k).mul_add(vy, ((zz - xx - yy + ww) * k) * vz)),
+    ]
+}
+
+fn to_f32(v: [f64; 3]) -> [f32; 3] {
+    [v[0] as f32, v[1] as f32, v[2] as f32]
+}
+
+/// `CrossbowItem.shootProjectile` with no target: the shooter's view turned `angle` degrees
+/// about its up vector (Multishot's side arrows).
+pub fn crossbow_direction(pitch: f32, yaw: f32, angle: f32) -> [f64; 3] {
+    let view = to_f32(super::motion::view_vector(pitch, yaw));
+    let up = to_f32(super::motion::view_vector(pitch - 90.0, yaw));
+    let v = rotate_quat(view, angle * (std::f64::consts::PI / 180.0) as f32, up);
+    [v[0] as f64, v[1] as f64, v[2] as f64]
+}
+
+/// `CrossbowItem.getProjectileShotVector`: a mob's shot towards `dir` (target offset, lobbed
+/// by a fifth of the distance) turned `angle` degrees about the axis above it.
+pub fn crossbow_aim(dir: [f64; 3], up: [f64; 3], angle: f32) -> [f64; 3] {
+    let d = to_f32(dir);
+    let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    let view = if len > 0.0 { [d[0] / len, d[1] / len, d[2] / len] } else { d };
+    // view x (0, 1, 0)
+    let mut right = [-view[2], 0.0, view[0]];
+    if right[0] * right[0] + right[1] * right[1] + right[2] * right[2] <= 1.0e-7 {
+        let u = to_f32(up);
+        right = [view[1] * u[2] - view[2] * u[1], view[2] * u[0] - view[0] * u[2], view[0] * u[1] - view[1] * u[0]];
+    }
+    let axis = rotate_axis(view, std::f32::consts::FRAC_PI_2, right);
+    let v = rotate_axis(view, angle * (std::f64::consts::PI / 180.0) as f32, axis);
+    [v[0] as f64, v[1] as f64, v[2] as f64]
+}
+
+/// `ProjectileWeaponItem.shoot`'s angles for `n` projectiles spread over `max` degrees
+/// (Multishot: 0, then one side, then the other).
+pub fn spread_angles(n: usize, max: f32) -> Vec<f32> {
+    let step = if n == 1 { 0.0 } else { 2.0 * max / (n - 1) as f32 };
+    let offset = ((n as i32 - 1) % 2) as f32 * step / 2.0;
+    let mut dir = 1.0;
+    (0..n)
+        .map(|i| {
+            let a = offset + dir * ((i + 1) / 2) as f32 * step;
+            dir = -dir;
+            a
+        })
+        .collect()
+}
+
+/// `CrossbowItem.getShotPitch`.
+pub fn crossbow_shot_pitch(index: usize) -> f32 {
+    if index == 0 {
+        return 1.0;
+    }
+    let range = if index & 1 == 1 { 0.63 } else { 0.43 };
+    1.0 / (fastrand::f32() * 0.5 + 1.8) + range
+}
+
 // ---------- behaviour: setup and saving ----------
 
 /// The projectile types' entity behaviour: their state, saving, and `hurtServer` (they are

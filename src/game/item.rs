@@ -543,6 +543,16 @@ fn encode_component(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
             true
         }
         "potion_contents" => write_potion_contents(b, v),
+        // A list of item templates (`ChargedProjectiles`).
+        "charged_projectiles" => {
+            let Tag::List(_, l) = v else { return false };
+            let stacks: Vec<ItemStack> = l.iter().filter_map(|t| t.as_compound()).map(ItemStack::from_nbt).filter(|s| !s.is_empty()).collect();
+            b.var(stacks.len() as i32);
+            for s in &stacks {
+                s.write_java_template(b);
+            }
+            true
+        }
         "trim" => {
             // Two registry holders (id + 1; 0 would mean an inline definition).
             let Tag::Compound(c) = v else { return false };
