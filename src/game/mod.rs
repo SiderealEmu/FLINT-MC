@@ -343,6 +343,9 @@ pub enum ToGame {
     Respawn { id: i32 },
     /// Save everyone (shutdown); replies when done.
     Save { reply: oneshot::Sender<()> },
+    /// Shut down: the game loop ends, plugins stop, everything is saved, then the reply
+    /// comes (so the runtime outlives the game thread's timers and plugin calls).
+    Stop { reply: oneshot::Sender<()> },
     /// A player ran a command (the line without its leading `/`).
     Command { id: i32, line: String },
     /// The console or RCON ran a command; the output lines come back.
@@ -393,10 +396,16 @@ impl GameHandle {
         self.send(ToGame::ServerCommand { line, rcon, reply });
         rx.await.unwrap_or_default()
     }
-    /// Save all players' data (on shutdown).
+    /// Save all players' data.
     pub async fn save(&self) {
         let (reply, rx) = oneshot::channel();
         self.send(ToGame::Save { reply });
+        let _ = rx.await;
+    }
+    /// Stop the game thread and save everything (on shutdown).
+    pub async fn stop(&self) {
+        let (reply, rx) = oneshot::channel();
+        self.send(ToGame::Stop { reply });
         let _ = rx.await;
     }
 }

@@ -171,11 +171,18 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, world: Arc<World>, onl
     let mut period = sim.tick_period();
     // Keeps the chunks around players loaded (everything else unloads when idle).
     let mut keep = tokio::time::interval(Duration::from_secs(5));
+    let mut stopped = None;
     loop {
         tokio::select! {
             msg = rx.recv() => {
-                let Some(msg) = msg else { break };
-                sim.handle(msg);
+                match msg {
+                    None => break,
+                    Some(ToGame::Stop { reply }) => {
+                        stopped = Some(reply);
+                        break;
+                    }
+                    Some(msg) => sim.handle(msg),
+                }
             }
             _ = keep.tick(), if !sim.players.is_empty() || sim.has_forced_chunks() => {
                 for p in sim.players.values() {
@@ -202,6 +209,10 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, world: Arc<World>, onl
     sim.stop_plugins();
     sim.save_mobs(true);
     sim.save_all_blocking();
+    sim.cmd.save();
+    if let Some(reply) = stopped {
+        let _ = reply.send(());
+    }
 }
 
 impl Sim {
@@ -886,6 +897,7 @@ impl Sim {
                 }
             }
             ToGame::Respawn { id } => self.respawn(id),
+            ToGame::Stop { .. } => {} // handled by the game loop
             ToGame::Save { reply } => {
                 self.save_mobs(true);
                 self.save_all_blocking();

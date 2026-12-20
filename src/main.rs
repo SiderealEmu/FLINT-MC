@@ -163,7 +163,7 @@ async fn run(cfg: config::Config) {
     }
     log::info!("Shutting down");
     world_for_save.stop_generation();
-    game.save().await;
+    game.stop().await;
     let w = world_for_save.clone();
     let saved = tokio::task::spawn_blocking(move || w.save_all()).await.unwrap_or(0);
     log::info!("Saved {saved} chunk(s)");

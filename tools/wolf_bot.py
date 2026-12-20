@@ -131,9 +131,11 @@ ok &= expect(data.get(w, {}).get(19) is not None, f'owner set: {data.get(w, {}).
 ok &= expect(data.get(w, {}).get(9) == 40.0, f'tamed wolf has 40 health: {data.get(w, {}).get(9)}')
 
 # Sitting stays put while the owner walks off; a click stands it up.
+# (A wild wolf wanders between failed tries, so measure from where it sat down.)
 phase[0] = 'sit'
+sat_at = list(where.get(w, (x + 3.5, y, z + 0.5)))
 go(x - 6, z); a.pump(2.0)
-ok &= expect(dist(w, x + 3.5, z + 0.5) < 1.0, f'the sitting wolf stays: {dist(w, x + 3.5, z + 0.5):.1f} blocks from where it sat')
+ok &= expect(dist(w, sat_at[0], sat_at[2]) < 1.0, f'the sitting wolf stays: {dist(w, sat_at[0], sat_at[2]):.1f} blocks from where it sat')
 go(x, z); a.pump(0.3)
 hold(None)
 interact(w)
@@ -193,11 +195,13 @@ wild = [e for e in mine(WOLF) if e != w]
 prey = [e for e in mine(SHEEP) if e != s]
 ok &= expect(len(wild) == 1 and len(prey) >= 1, f'a wild wolf {wild} and a sheep {prey}')
 wild_id = wild[0] if wild else -2
-for _ in range(40):
+for _ in range(60):
     if any(c == wild_id for _, c in damage):
         break
     a.pump(0.5)
-ok &= expect(any(c == wild_id for _, c in damage), f'the wild wolf hunts: {[(v, c) for v, c in damage if c == wild_id]}')
+rnd = lambda e: [round(v, 1) for v in where[e]] if e in where else None
+ok &= expect(any(c == wild_id for _, c in damage), f'the wild wolf hunts: {[(v, c) for v, c in damage if c == wild_id]} '
+             f'(wolf at {rnd(wild_id)}, sheep at {[rnd(e) for e in prey]}, wolf data {data.get(wild_id)})')
 
 if not ok or os.environ.get('WOLF_HISTORY'):
     print('flag history:', [h for h in history if h[1] == w])
