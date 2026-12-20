@@ -913,3 +913,19 @@ pub fn shear_sheep(m: &mut Mob, cx: &mut Cx, source: u8) {
     }
     set_sheep_sheared(m, true);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn food_tags() {
+        let id = |n: &str| items::item_id(n).unwrap();
+        assert!(cow_food(id("wheat")));
+        assert!(pig_food(id("carrot")));
+        assert!(chicken_food(id("wheat_seeds")));
+        assert!(sheep_food(id("wheat")));
+        assert!(carrot_on_a_stick(id("carrot_on_a_stick")));
+    }
+}
+

@@ -1,7 +1,7 @@
 //! Health for mobs: damage (vanilla `LivingEntity.hurtServer` and `actuallyHurt`), armor
 //! and protection, knockback, death and drops, healing, and effects.
 
-use super::types_gen::{attr, base, meta};
+use super::types_gen::{attr, base};
 use super::{Action, Cx, Damage, Mob, MobType, slot};
 use crate::game::DamageKind;
 use crate::game::ItemStack;

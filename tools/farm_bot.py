@@ -148,11 +148,13 @@ pigs = mine(PIG)
 ok &= expect(len(pigs) == 1, f'a pig: {pigs}')
 if pigs:
     p = pigs[0]
-    a.move(x + 0.5, y, z + 0.5); hold('carrot')
-    a.pump(0.5)
-    d0 = ((where[p][0] - x) ** 2 + (where[p][2] - z) ** 2) ** 0.5
+    a.move(x + 0.5, y, z + 0.5); a.pump(0.3)
+    dist = lambda: ((where[p][0] - x - 0.5) ** 2 + (where[p][2] - z - 0.5) ** 2) ** 0.5
+    d0 = dist()
+    hold('carrot')
     a.pump(6)
-    d1 = ((where[p][0] - x) ** 2 + (where[p][2] - z) ** 2) ** 0.5
-    ok &= expect(d1 < d0 - 2 and d1 < 4.5, f'the pig follows the carrot: {d0:.1f} -> {d1:.1f} blocks')
+    d1 = dist()
+    # TemptGoal stops 2.5 blocks from the player.
+    ok &= expect(d1 < d0 - 2 and d1 < 3.5, f'the pig follows the carrot: {d0:.1f} -> {d1:.1f} blocks')
 print('ALL PASS' if ok else 'SOME FAILED')
 sys.exit(0 if ok else 1)

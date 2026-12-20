@@ -778,6 +778,12 @@ impl Mob {
         m
     }
 
+    /// `Mob.setSpeed`: also sets the forward input (`zza`), which is what makes the mob walk.
+    pub fn set_speed(&mut self, speed: f32) {
+        self.speed = speed;
+        self.zza = speed;
+    }
+
     // ----- geometry -----
 
     /// Scale from the `scale` attribute and babies (vanilla `getScale` × age scale).

@@ -9,6 +9,7 @@
 # files).
 #
 #   python3 tools/mob_bot.py <host> <port> <out-dir> [kill|save|load]
+import re
 import os, struct, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import javabot
@@ -104,8 +105,10 @@ for _ in range(6):
         break
 dmg = [s for s in seen if s[2] == pig and s[1] == 26]
 ok &= expect(len(dmg) >= 1, f'pig takes damage (DAMAGE_EVENT): {len(dmg)} after {hits} hits')
-hurt = [e for e in a.events if e[0] == 'sound' and e[1] == 'minecraft:entity.pig.hurt']
-death = [e for e in a.events if e[0] == 'sound' and e[1] == 'minecraft:entity.pig.death']
+# Pigs pick a random sound variant (classic, big or mini), so any pig sound counts.
+pig_sound = lambda e, what: e[0] == 'sound' and re.fullmatch(r'minecraft:entity\.pig[a-z_]*\.' + what, e[1])
+hurt = [e for e in a.events if pig_sound(e, 'hurt')]
+death = [e for e in a.events if pig_sound(e, 'death')]
 ok &= expect(len(death) == 1, f'death sound (hurt sounds only for hits that do not kill): {len(hurt)} hurt, {len(death)} death')
 ok &= expect(any(p == 35 and e == pig and d[4] == 3 for _, p, e, d in seen), 'pig dies (entity event 3)')
 a.pump(2.0)

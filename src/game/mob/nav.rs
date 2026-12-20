@@ -640,7 +640,7 @@ fn standard_move(m: &mut Mob, cx: &mut Cx) {
             }
             let (f, r) = (mc.strafe_fwd, mc.strafe_right);
             mc.op = Op::Wait;
-            m.speed = sm;
+            m.set_speed(sm);
             m.zza = f;
             m.xxa = r;
         }
@@ -654,7 +654,7 @@ fn standard_move(m: &mut Mob, cx: &mut Cx) {
             }
             let target = (zd.atan2(xd) * 180.0 / std::f64::consts::PI) as f32 - 90.0;
             m.yaw = rotlerp(m.yaw, target, 90.0);
-            m.speed = (m.ai.mover.speed * m.attrs.get(attr::MOVEMENT_SPEED)) as f32;
+            m.set_speed((m.ai.mover.speed * m.attrs.get(attr::MOVEMENT_SPEED)) as f32);
             let bp = m.block_pos();
             let s = cx.view.block(bp[0], bp[1], bp[2]);
             let shape = view::has_shape(s);
@@ -668,7 +668,8 @@ fn standard_move(m: &mut Mob, cx: &mut Cx) {
             }
         }
         Op::Jumping => {
-            m.speed = (mc.speed * m.attrs.get(attr::MOVEMENT_SPEED)) as f32;
+            let s = (mc.speed * m.attrs.get(attr::MOVEMENT_SPEED)) as f32;
+            m.set_speed(s);
             if m.on_ground || (m.in_liquid() && m.b.affected_by_fluids(m)) {
                 m.ai.mover.op = Op::Wait;
             }
@@ -691,7 +692,7 @@ fn flying_move(m: &mut Mob, max_turn: i32, hovers: bool) {
         let target = (zd.atan2(xd) * 180.0 / std::f64::consts::PI) as f32 - 90.0;
         m.yaw = rotlerp(m.yaw, target, 90.0);
         let speed = if m.on_ground { m.ai.mover.speed * m.attrs.get(attr::MOVEMENT_SPEED) } else { m.ai.mover.speed * m.attrs.get(attr::FLYING_SPEED) } as f32;
-        m.speed = speed;
+        m.set_speed(speed);
         let sd = (xd * xd + zd * zd).sqrt();
         if yd.abs() > 1e-5 || sd.abs() > 1e-5 {
             let xr = -(yd.atan2(sd) * 180.0 / std::f64::consts::PI) as f32;
@@ -724,7 +725,7 @@ fn smooth_swim_move(m: &mut Mob, max_x: i32, max_y: i32, in_water: f32, outside:
         m.head_yaw = m.yaw;
         let speed = (m.ai.mover.speed * m.attrs.get(attr::MOVEMENT_SPEED)) as f32;
         if m.in_water() {
-            m.speed = speed * in_water;
+            m.set_speed(speed * in_water);
             let sq = (xd * xd + zd * zd).sqrt();
             if yd.abs() > 1e-5 || sq.abs() > 1e-5 {
                 let xr = -(yd.atan2(sq) * 180.0 / std::f64::consts::PI) as f32;
@@ -737,10 +738,10 @@ fn smooth_swim_move(m: &mut Mob, max_x: i32, max_y: i32, in_water: f32, outside:
         } else {
             let left = wrap_degrees(m.yaw - target).abs();
             let f = 1.0 - ((left - 10.0) / 50.0).clamp(0.0, 1.0);
-            m.speed = speed * outside * f;
+            m.set_speed(speed * outside * f);
         }
     } else {
-        m.speed = 0.0;
+        m.set_speed(0.0);
         m.xxa = 0.0;
         m.yya = 0.0;
         m.zza = 0.0;
