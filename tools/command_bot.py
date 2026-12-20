@@ -432,6 +432,42 @@ def main():
     expect('Replaced 1 slot(s) on Pig with [Carved Pumpkin]' in r and any(x.startswith('Test passed') for x in r2), f'/item on a mob ({r}, {r2})')
     op.run('kill @e[type=pig]')
 
+    # /recipe
+    op.run('recipe take CmdOp *')
+    r = list(op.run('recipe give CmdOp minecraft:oak_planks'))
+    expect('Unlocked 1 recipe(s) for CmdOp' in r and op.got(76), f'/recipe give ({r})')
+    r = list(op.run('recipe give CmdOp minecraft:oak_planks'))
+    expect(any('No new recipes were learned' in x for x in r), f'/recipe give of a known recipe ({r})')
+    r = list(op.run('recipe take CmdOp minecraft:oak_planks'))
+    expect('Took 1 recipe(s) from CmdOp' in r and op.got(77), f'/recipe take sends recipe_book_remove ({r})')
+    r = list(op.run('recipe give CmdOp minecraft:repair_item'))
+    expect(any("Can't find element 'minecraft:repair_item' of type 'minecraft:recipe'" in x for x in r), f'special recipes cannot be learned ({r})')
+    r = list(op.run('recipe give CmdOp *', 1.0))
+    expect('Unlocked 1791 recipe(s) for CmdOp' in r, f'/recipe give * learns every vanilla learnable recipe ({r})')
+
+    # /forceload
+    ow = 'minecraft:overworld'
+    r = list(op.run('forceload add 0 0'))
+    expect(f'Marked chunk [0, 0] in {ow} to be force loaded' in r, f'/forceload add ({r})')
+    r = list(op.run('forceload add 0 0 40 20'))
+    expect(f'Marked 5 chunks in {ow} from [0, 0] to [2, 1] to be force loaded' in r, f'/forceload add an area ({r})')
+    r = list(op.run('forceload add 0 0'))
+    expect(any('No chunks were marked for force loading' in x for x in r), f'/forceload add twice ({r})')
+    r = list(op.run('forceload query 5 5'))
+    expect(f'Chunk at [0, 0] in {ow} is marked for force loading' in r, f'/forceload query a chunk ({r})')
+    r = list(op.run('forceload query 100 100'))
+    expect(any(f'Chunk at [6, 6] in {ow} is not marked for force loading' in x for x in r), f'/forceload query an unmarked chunk ({r})')
+    r = list(op.run('forceload query'))
+    expect(f'6 force loaded chunks were found in {ow} at: [0, 0], [1, 0], [2, 0], [0, 1], [1, 1], [2, 1]' in r, f'/forceload query lists chunks in vanilla order ({r})')
+    r = list(op.run('forceload add 0 0 1000 1000'))
+    expect(any('Too many chunks in the specified area (maximum 256, but specified 3969)' in x for x in r), f'/forceload limit ({r})')
+    r = list(op.run('forceload remove 16 0'))
+    expect(f'Unmarked chunk [1, 0] in {ow} for force loading' in r, f'/forceload remove ({r})')
+    op.run('save-all')
+    r = list(op.run('forceload remove all'))
+    r2 = list(op.run('forceload query'))
+    expect(f'Unmarked all force loaded chunks in {ow}' in r and any(f'No force loaded chunks were found in {ow}' in x for x in r2), f'/forceload remove all ({r}, {r2})')
+
     r = op.run(f'tp CmdOp 8 {y + 1} 8', 0.8)
     expect(any('Teleported CmdOp' in x for x in r) and op.pos and abs(op.pos[0] - 8.5) < 0.01, f'/tp moves the player ({r}, {op.pos})')
 

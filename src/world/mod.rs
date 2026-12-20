@@ -620,6 +620,12 @@ impl World {
         e
     }
 
+    /// Load a chunk (or queue its generation) without waiting, marking it in use; true once
+    /// it is live (force-loaded chunks).
+    pub fn load_if_ready(&self, pos: ChunkPos) -> bool {
+        self.try_live(pos).is_some()
+    }
+
     /// Mark the chunks around a player as in use so they stay loaded.
     pub fn keep_loaded(&self, center: ChunkPos, radius: i32) {
         let now = self.now();

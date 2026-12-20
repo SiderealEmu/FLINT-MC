@@ -57,6 +57,7 @@ pub mod cb {
     pub const PLAYER_INFO_UPDATE: i32 = 72;
     pub const PLAYER_POSITION: i32 = 74;
     pub const RECIPE_BOOK_ADD: i32 = 76;
+    pub const RECIPE_BOOK_REMOVE: i32 = 77;
     pub const RECIPE_BOOK_SETTINGS: i32 = 78;
     pub const REMOVE_ENTITIES: i32 = 79;
     pub const RESPAWN: i32 = 85;

@@ -201,6 +201,8 @@ pub enum Event {
     RecipeBook { settings: [[bool; 2]; 4], recipes: Vec<(u16, bool)> },
     /// Recipes just learned.
     RecipesUnlocked(Vec<u16>),
+    /// Recipes forgotten (`/recipe take`): Java recipe_book_remove.
+    RecipesRemoved(Vec<u16>),
     /// Show a recipe as a ghost in the grid (its items are missing).
     GhostRecipe { window: u8, display: u32 },
     /// The outcome of a Bedrock item stack request and the contents of the slots it changed.

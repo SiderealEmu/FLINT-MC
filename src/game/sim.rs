@@ -156,6 +156,7 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, world: Arc<World>, onl
                     let c = ChunkPos::of_block(p.snap.pos.x.floor() as i32, p.snap.pos.z.floor() as i32);
                     world.keep_loaded(c, view + 1);
                 }
+                sim.keep_forced_loaded();
             }
             _ = tick.tick(), if !sim.players.is_empty() && !period.1 => sim.run_tick(),
             _ = std::future::ready(()), if !sim.players.is_empty() && period.1 => sim.run_tick(),

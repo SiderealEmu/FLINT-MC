@@ -11,12 +11,14 @@ mod clock;
 mod data;
 mod entity;
 mod execute;
+mod forceload;
 mod functions;
 mod itemcmd;
 mod living;
 mod mobcmd;
 mod mobshim;
 mod packs;
+mod recipecmd;
 mod rules;
 mod scoreboard;
 mod scores;
@@ -123,6 +125,8 @@ pub(super) struct CmdState {
     pub bars: bossbar::Bars,
     pub border: border::Border,
     pub tick: tick::TickRate,
+    /// Force-loaded chunks (`/forceload`).
+    pub forced: forceload::Forced,
     /// Data packs, functions, function tags and scheduled calls.
     pub fns: functions::Functions,
     /// Commands the current call chain may still run (`max_command_sequence_length`).
@@ -153,6 +157,7 @@ impl CmdState {
             bars: bossbar::Bars::load(dir),
             border: border::Border::load(dir),
             tick: tick::TickRate::default(),
+            forced: forceload::Forced::load(dir),
             fns: functions::Functions::load(dir, function_level),
             quota: 0,
             aborted: false,
@@ -168,6 +173,7 @@ impl CmdState {
         self.storage.save();
         self.bars.save();
         self.border.save();
+        self.forced.save();
         self.fns.save();
     }
 }
@@ -470,6 +476,8 @@ impl Sim {
             "tick" => self.cmd_tick(&a, src),
             "attribute" => self.cmd_attribute(&a, src),
             "item" => self.cmd_item(&a, src),
+            "recipe" => self.cmd_recipe(&a, src),
+            "forceload" => self.cmd_forceload(&a, src),
             "experience" | "xp" => self.cmd_experience(&a, src),
             "effect" => self.cmd_effect(&a, src),
             "tag" => self.cmd_tag(&a, src),

@@ -1276,6 +1276,18 @@ impl Play {
                 let list: Vec<(u16, u8)> = list.iter().map(|&i| (i, 2 | r.get(i).show_notification as u8)).collect();
                 self.recipe_book_add(&list, false);
             }
+            Event::RecipesRemoved(list) => {
+                let r = crate::game::recipe::recipes();
+                let ids: Vec<u32> = list.iter().flat_map(|i| r.displays_of.get(i).into_iter().flatten().copied()).collect();
+                if !ids.is_empty() {
+                    self.c.send(cb::RECIPE_BOOK_REMOVE, |b| {
+                        b.var(ids.len() as i32);
+                        for &d in &ids {
+                            b.var(d as i32);
+                        }
+                    });
+                }
+            }
             Event::GhostRecipe { window, display } => {
                 let r = crate::game::recipe::recipes();
                 if let Some(d) = r.displays.get(*display as usize) {
