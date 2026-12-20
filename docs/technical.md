@@ -209,9 +209,19 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   (a signal switches a junction), and powered and activator rails pass power up to 8 rails
   along a line. Tripwire hooks attach across up to 40 strings, trip when a player or item
   touches the string or it is cut, and shears disarm it. Daylight detectors follow the
-  sun, night and rain. Detector rails wait for minecarts; TNT, target blocks, sculk
-  sensors and the dispense behaviours that shoot projectiles, place vehicles or use
-  fire and bone meal are next.
+  sun, night and rain. Detector rails wait for minecarts.
+- Sculk (both editions), ported from vanilla 26.4.1's game events and vibration system:
+  steps, landings, splashes, blocks placed and broken, doors, levers, buttons, note
+  blocks, chests, buckets, eating, armour, projectiles, explosions, damage and deaths are
+  heard by sculk sensors (signal by distance, comparator output by frequency, the
+  vibration particle, wool blocking it, sneaking and wool-carpeted steps silent) and
+  calibrated sensors (one frequency chosen by the signal behind them, amethyst
+  resonance). Sculk shriekers warn the players around them with darkness, and the fourth
+  warning brings a warden out of the ground. Sculk catalysts bloom when a mob dies
+  nearby, keep its experience and spread sculk and veins with vanilla's charge cursors,
+  growing sensors and shriekers on the way. Sculk veins and glow lichen are placed face
+  by face and let go of faces that lose their block. A level with no listeners pays one
+  check per event.
 - Water and lava (both editions), ported from vanilla 26.4.1's flowing fluids: water
   spreads 7 blocks and lava 3 (with vanilla's random delay for lava climbing back), each
   heading for the nearest drop, through and around blocks by their real shapes (slabs,
@@ -452,6 +462,13 @@ timeout_ms = 1000         # longest one event may run before the plugin is stopp
   player tripping the string, rails, a spawn egg hatching, pouring and picking up water)
   and `bredstone.js` (29 checks, with Bedrock's own sounds, note particles, piston arm,
   dispenser smoke, tripwire and buckets) drive it from real clients' packets.
+- **Sculk.** Unit tests cover the vibration rules, each sculk block and every noise source.
+  [`tools/sculk_bot.py`](../tools/sculk_bot.py) (25 checks: a sensor hearing steps with the
+  right signal for the distance, its particle and sounds, sneaking and wool unheard, a
+  calibrated sensor's filter, four shrieks with darkness bringing a warden, a catalyst
+  blooming, taking the experience and growing sculk) runs with `bsculk.js` (15 checks)
+  watching the same scene from a Bedrock client, which then walks past a sensor itself.
+  Vanilla's codecs decoded all 26,380 packets of the run.
 - **Plugins.** Unit tests run the example plugins with a stand-in game: events,
   commands, command clashes, timers, saved files, and a plugin that misbehaves on purpose
   ([`misbehave`](../plugin-sdk/examples/misbehave/src/lib.rs): an endless loop, a 1 GiB
