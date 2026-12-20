@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
 // Check is something a scenario verified about how the game went for its player.
@@ -59,6 +61,12 @@ var noisy = map[string]bool{
 	"MovementEffect": true, "ServerStats": true, "LevelSoundEvent": true, "MovePlayer": true,
 }
 
+// background packets stream in whenever the player's surroundings load, in any phase: they
+// are compared in the join scenario only.
+var background = map[string]bool{
+	"LevelChunk": true, "SubChunk": true, "NetworkChunkPublisherUpdate": true, "CurrentStructureFeature": true,
+}
+
 func packetName(r Rec) string {
 	if r.Pk == nil {
 		return fmt.Sprintf("UnknownPacket%d", r.ID)
@@ -66,29 +74,38 @@ func packetName(r Rec) string {
 	return strings.TrimPrefix(fmt.Sprintf("%T", r.Pk), "*packet.")
 }
 
-var numbered = regexp.MustCompile(`#\d+$`)
+var numbered = regexp.MustCompile(`#\d+(@.*)?$`)
 
 // prepare turns a recording into comparable instances. mobs lists the entity types the
 // scenario itself brings in: other mobs (animals that were simply there) are left out.
 func prepare(rec *Recording, mobs []string) []inst {
+	// Who is who is learned first: some packets name an entity before the one introducing it.
 	r := newRoles()
+	for _, x := range rec.Recs {
+		if x.FromServer && x.Pk != nil && x.Err == "" {
+			r.learn(x.Pk, x.Phase)
+		}
+	}
+	seenEnt := map[string]bool{}
 	wild := map[string]bool{}
 	var out []inst
 	for _, x := range rec.Recs {
 		if !x.FromServer || x.Pk == nil || x.Err != "" {
 			continue
 		}
-		before := len(r.names)
-		r.learn(x.Pk)
 		name := packetName(x)
 		tree, _ := toTree(reflect.ValueOf(x.Pk), r, "").(map[string]any)
 		key := instanceKey(name, tree)
-		if len(r.names) > before && numbered.MatchString(key) && !strings.HasPrefix(key, "item#") {
+		_, isAdd := x.Pk.(*packet.AddActor)
+		if isAdd && !seenEnt[key] && numbered.MatchString(key) {
+			seenEnt[key] = true
 			kind := numbered.ReplaceAllString(key, "")
-			expected := false
+			expected := x.Phase != "join"
+			named := false
 			for _, m := range mobs {
-				expected = expected || strings.TrimPrefix(m, "minecraft:") == kind
+				named = named || strings.TrimPrefix(m, "minecraft:") == kind
 			}
+			expected = expected && named
 			if !expected {
 				wild[key] = true // animals and such that were simply there
 			}
@@ -137,6 +154,9 @@ func instanceKey(name string, t map[string]any) string {
 	case "LevelEvent":
 		return "event " + get(t, "EventType")
 	case "LevelSoundEvent":
+		if e := get(t, "EntityUniqueID"); e != "" && e != "none" {
+			return e + " " + get(t, "SoundType")
+		}
 		return get(t, "SoundType")
 	case "ActorEvent":
 		return ent + " event " + get(t, "EventType")
@@ -266,7 +286,7 @@ func Compare(s *Scenario, bds, flint *Result) (diffs []Diff, warnings []string) 
 		var order []string
 		put := func(list []inst, isRef bool) {
 			for _, in := range list {
-				if in.wild || in.phase == "join" && scn != "join" {
+				if in.wild || (in.phase == "join" || background[in.name]) && scn != "join" {
 					continue // the join itself is compared once, in the join scenario
 				}
 				k := in.phase + "\x00" + in.name + "\x00" + in.key

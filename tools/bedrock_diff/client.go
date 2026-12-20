@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math"
 	"net"
+	"strings"
 	"sync"
 	"time"
 
@@ -110,6 +111,10 @@ type Client struct {
 	Ents      map[uint64]*Ent
 	Inventory map[uint32][]protocol.ItemInstance
 	HeldSlot  int
+	Texts     []string
+	Responses []protocol.ItemStackResponse
+	Opened    []*packet.ContainerOpen
+	Respawns  int
 
 	closed chan struct{}
 	done   sync.WaitGroup
@@ -319,6 +324,9 @@ func (c *Client) handle(p packet.Packet) {
 				c.Attributes[a.Name] = a
 				if a.Name == "minecraft:health" {
 					c.Health = a.Value
+					if a.Value <= 0 {
+						c.Dead = true
+					}
 				}
 			}
 		} else if e := c.Ents[pk.EntityRuntimeID]; e != nil {
@@ -333,6 +341,11 @@ func (c *Client) handle(p packet.Packet) {
 		}
 	case *packet.SetPlayerGameType:
 		c.GameMode = pk.GameType
+	case *packet.UpdatePlayerGameType:
+		// Mojang's server announces a game mode change this way, to everyone.
+		if pk.PlayerUniqueID == c.UniqueID {
+			c.GameMode = pk.GameType
+		}
 	case *packet.SetHealth:
 		c.Health = float32(pk.Health)
 	case *packet.MovePlayer:
@@ -362,6 +375,7 @@ func (c *Client) handle(p packet.Packet) {
 			// Where the server puts the player: at join (StartGame's height is a placeholder on
 			// Mojang's server) and after a death.
 			c.Dead = false
+			c.Respawns++
 			c.Pos = [3]float64{float64(pk.Position[0]), float64(pk.Position[1]) - eyeHeight, float64(pk.Position[2])}
 			c.Vel = [3]float64{}
 		}
@@ -449,6 +463,12 @@ func (c *Client) handle(p packet.Packet) {
 		if pk.NeedsResponse {
 			go c.write(&packet.NetworkStackLatency{Timestamp: pk.Timestamp})
 		}
+	case *packet.Text:
+		c.Texts = append(c.Texts, pk.Message+" "+strings.Join(pk.Parameters, " "))
+	case *packet.ItemStackResponse:
+		c.Responses = append(c.Responses, pk.Responses...)
+	case *packet.ContainerOpen:
+		c.Opened = append(c.Opened, pk)
 	case *packet.Disconnect:
 		c.Disconnect = "server: " + pk.Message
 	}

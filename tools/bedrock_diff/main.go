@@ -102,6 +102,9 @@ func run(args []string) int {
 		started = append(started, bds)
 		defer bds.Stop()
 	}
+	if bds != nil && *flintBin == "" {
+		quietBDS(bds)
+	}
 	if *flintBin == "" {
 		// The reference server alone: checks that the scenarios themselves are right.
 		ok := true
@@ -135,13 +138,13 @@ func run(args []string) int {
 	}
 	started = append(started, flint)
 	defer flint.Stop()
-	for _, s := range []*Server{flint, bds} {
-		if s != nil {
-			s.Console("gamerule domobspawning false")
-			s.Console("gamerule dodaylightcycle false")
-			s.Console("gamerule doweathercycle false")
-			s.Console("time set 1000")
-		}
+	// A quiet, unchanging world on both: no natural spawns, fixed time and weather. Flint
+	// uses Java's rule names, Mojang's server Bedrock's.
+	for _, c := range []string{"gamerule spawn_mobs false", "gamerule advance_time false", "gamerule advance_weather false", "time set 1000"} {
+		flint.Console(c)
+	}
+	if bds != nil {
+		quietBDS(bds)
 	}
 
 	var all []Diff
@@ -240,6 +243,11 @@ func dump(dir, scn string, res *Result) {
 		}
 		w := bufio.NewWriter(f)
 		r := newRoles()
+		for _, x := range rec.Recs {
+			if x.FromServer && x.Pk != nil {
+				r.learn(x.Pk, x.Phase)
+			}
+		}
 		enc := json.NewEncoder(w)
 		for _, x := range rec.Recs {
 			line := map[string]any{"ms": x.Ms, "phase": x.Phase, "id": x.ID, "packet": packetName(x), "bytes": len(x.Payload)}
@@ -250,9 +258,6 @@ func dump(dir, scn string, res *Result) {
 				line["strict"] = x.Err
 			}
 			if x.Pk != nil {
-				if x.FromServer {
-					r.learn(x.Pk)
-				}
 				line["data"] = toTree(reflect.ValueOf(x.Pk), r, "")
 			}
 			_ = enc.Encode(line)
@@ -266,4 +271,10 @@ func dump(dir, scn string, res *Result) {
 func mustJSON(v any) string {
 	b, _ := json.Marshal(v)
 	return string(b)
+}
+
+func quietBDS(bds *Server) {
+	for _, c := range []string{"gamerule domobspawning false", "gamerule dodaylightcycle false", "gamerule doweathercycle false", "time set 1000"} {
+		bds.Console(c)
+	}
 }

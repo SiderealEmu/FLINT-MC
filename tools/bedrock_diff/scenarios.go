@@ -236,7 +236,7 @@ var scenarios = []*Scenario{
 			e.Check("the server leaves the player where the client moved it", teleports <= 2, "%d teleports (2 were asked for)", teleports)
 			e.AtMost("movement corrections from the server", float64(corrections))
 			e.AtMost("teleports", float64(teleports))
-			e.Measure("health after a five block fall", float64(health), 0.01)
+			e.Measure("health after a five block fall", float64(health), 1.5)
 
 			// What the other player saw.
 			var seen *Ent

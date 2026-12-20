@@ -22,33 +22,43 @@ type roles struct {
 	names  map[uint64]string // by runtime id
 	unique map[int64]string  // by unique id
 	count  map[string]int
+	items  map[int32]string // item names by network id
 }
 
 func newRoles() *roles {
-	return &roles{names: map[uint64]string{}, unique: map[int64]string{}, count: map[string]int{}}
+	return &roles{names: map[uint64]string{}, unique: map[int64]string{}, count: map[string]int{}, items: map[int32]string{}}
 }
 
-func (r *roles) add(runtime uint64, unique int64, kind string, numbered bool) {
+// Numbered entities are counted per phase of the script ("cow#1@summon cow" is the first cow
+// shown during that phase), so that animals that were around earlier do not shift the numbers.
+func (r *roles) add(runtime uint64, unique int64, kind string, numbered bool, phase string) {
 	name := kind
 	if numbered {
-		r.count[kind]++
-		name = fmt.Sprintf("%s#%d", strings.TrimPrefix(kind, "minecraft:"), r.count[kind])
+		r.count[kind+"@"+phase]++
+		name = fmt.Sprintf("%s#%d", strings.TrimPrefix(kind, "minecraft:"), r.count[kind+"@"+phase])
+		if phase != "join" {
+			name += "@" + phase
+		}
 	}
 	r.names[runtime] = name
 	r.unique[unique] = name
 }
 
 // learn notes the entities a packet introduces.
-func (r *roles) learn(p packet.Packet) {
+func (r *roles) learn(p packet.Packet, phase string) {
 	switch pk := p.(type) {
 	case *packet.StartGame:
-		r.add(pk.EntityRuntimeID, pk.EntityUniqueID, "self", false)
+		r.add(pk.EntityRuntimeID, pk.EntityUniqueID, "self", false, phase)
+	case *packet.ItemRegistry:
+		for _, it := range pk.Items {
+			r.items[int32(it.RuntimeID)] = it.Name
+		}
 	case *packet.AddPlayer:
-		r.add(pk.EntityRuntimeID, pk.AbilityData.EntityUniqueID, "player:"+pk.Username, false)
+		r.add(pk.EntityRuntimeID, pk.AbilityData.EntityUniqueID, "player:"+pk.Username, false, phase)
 	case *packet.AddActor:
-		r.add(pk.EntityRuntimeID, pk.EntityUniqueID, pk.EntityType, true)
+		r.add(pk.EntityRuntimeID, pk.EntityUniqueID, pk.EntityType, true, phase)
 	case *packet.AddItemActor:
-		r.add(pk.EntityRuntimeID, pk.EntityUniqueID, "item", true)
+		r.add(pk.EntityRuntimeID, pk.EntityUniqueID, "item", true, phase)
 	}
 }
 
@@ -159,6 +169,16 @@ func toTree(v reflect.Value, r *roles, field string) any {
 		if exported == 0 && t.NumField() > 0 {
 			return fmt.Sprint(v.Interface())
 		}
+		if t.Name() == "ItemType" || t.Name() == "ItemStack" {
+			// Items are compared by name: the numeric ids are each server's own.
+			if id, ok := out["NetworkID"].(int64); ok {
+				if name, known := r.items[int32(id)]; known {
+					out["NetworkID"] = name
+				} else if id != 0 {
+					out["NetworkID"] = fmt.Sprintf("unknown item %d", id)
+				}
+			}
+		}
 		return out
 	}
 	return fmt.Sprint(v.Interface())
@@ -180,7 +200,28 @@ func keyed(list []any) any {
 	if len(list) == 0 {
 		return list
 	}
-	for _, key := range []string{"Name", "Identifier", "Username", "RecipeNetworkID", "Type"} {
+	// Creative inventory entries: by item, in the order the same item repeats.
+	if first, ok := list[0].(map[string]any); ok {
+		if _, creative := first["CreativeItemNetworkID"]; creative {
+			out := map[string]any{}
+			for _, e := range list {
+				m, _ := e.(map[string]any)
+				it, _ := m["Item"].(map[string]any)
+				base := fmt.Sprintf("@%v/%v", it["NetworkID"], it["MetadataValue"])
+				k := base
+				for n := 2; ; n++ {
+					if _, dup := out[k]; !dup {
+						break
+					}
+					k = fmt.Sprintf("%s~%d", base, n)
+				}
+				delete(m, "CreativeItemNetworkID")
+				out[k] = m
+			}
+			return out
+		}
+	}
+	for _, key := range []string{"Name", "Identifier", "Username", "RecipeID", "Type"} {
 		out := map[string]any{}
 		ok := true
 		for _, e := range list {
@@ -278,6 +319,9 @@ func (d Diff) ID() string {
 	return s + " (" + d.Kind + ")"
 }
 
+// In group names every summoned mob is "mob" and every inventory slot "slot *".
+var mobKey = regexp.MustCompile(`[a-z_0-9]+#\d+(@[^ \]]*( [a-z_0-9]+)?)?( #\d+)?`)
+var slotKey = regexp.MustCompile(`slot \d+`)
 var indexSeg = regexp.MustCompile(`\[\d+\]`)
 var keySeg = regexp.MustCompile(`@[^./]+(\.[0-9]+)*`)
 
@@ -286,9 +330,13 @@ var keySeg = regexp.MustCompile(`@[^./]+(\.[0-9]+)*`)
 func (d Diff) Group() string {
 	p := indexSeg.ReplaceAllString(d.Path, "[*]")
 	p = keySeg.ReplaceAllString(p, "@*")
-	s := d.Scenario + "/" + d.Phase + "/" + d.Packet
+	phase := d.Phase
+	if i := strings.Index(phase, " "); i > 0 {
+		phase = phase[:i] + " *" // "give stone", "give bow", ... read as one
+	}
+	s := d.Scenario + "/" + phase + "/" + d.Packet
 	if d.Key != "" {
-		s += "[" + d.Key + "]"
+		s += "[" + mobKey.ReplaceAllString(slotKey.ReplaceAllString(d.Key, "slot *"), "mob$2") + "]"
 	}
 	if p != "" {
 		s += ":" + p
