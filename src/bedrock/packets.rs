@@ -172,6 +172,8 @@ pub const FLAG_CLIMB: i64 = 19;
 pub const FLAG_BREATHING: i64 = 35;
 pub const FLAG_HAS_COLLISION: i64 = 48;
 pub const FLAG_HAS_GRAVITY: i64 = 49;
+/// A riptide spin (`DAMAGE_NEARBY_MOBS`).
+pub const FLAG_DAMAGE_NEARBY_MOBS: i64 = 56;
 
 pub const ACTOR_EVENT_HURT: u8 = 2;
 pub const ACTOR_EVENT_DEATH: u8 = 3;

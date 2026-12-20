@@ -47,7 +47,7 @@ fn invulnerable(p: &Player) -> bool {
 }
 
 /// `Player.setRemainingFireTicks`: invulnerable players burn for a tick at most.
-fn set_fire(p: &mut Player, ticks: i32) {
+pub(super) fn set_fire(p: &mut Player, ticks: i32) {
     p.env.fire = if invulnerable(p) { ticks.min(1) } else { ticks };
 }
 

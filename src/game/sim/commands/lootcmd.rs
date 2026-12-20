@@ -127,7 +127,10 @@ impl Sim {
         } else {
             src.pos
         };
-        let ctx = loot::Ctx { tool: tool.as_ref(), origin: Some(origin), ..Default::default() };
+        // Explorer maps (`exploration_map`) search for structures and make map data.
+        let sim = std::cell::RefCell::new(&mut *self);
+        let explore = |req: &loot::ExploreMap| sim.borrow_mut().explore_map(req);
+        let ctx = loot::Ctx { tool: tool.as_ref(), origin: Some(origin), explore: Some(&explore), ..Default::default() };
         match a.get("loot_table") {
             Some(Arg::Inline(IdOrInline::Inline(tag))) => Ok(loot::roll_json(&super::packs::tag_to_json(tag), &ctx)),
             Some(Arg::Inline(IdOrInline::Id(id))) if loot::exists("loot_table", id) => Ok(loot::roll(id, &ctx)),

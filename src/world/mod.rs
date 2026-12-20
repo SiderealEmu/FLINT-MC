@@ -397,6 +397,7 @@ impl World {
             structures,
             _lock: Some(lock),
         };
+        world.load_map_references();
         let world = Arc::new(world);
         if let Some(p) = &world.pipeline {
             let host: Arc<dyn pipeline::Host> = world.clone();
@@ -465,6 +466,7 @@ impl World {
             structures: overworld.structures,
             _lock: None,
         };
+        world.load_map_references();
         let world = Arc::new(world);
         if let Some(p) = &world.pipeline {
             let host: Arc<dyn pipeline::Host> = world.clone();
@@ -867,6 +869,99 @@ impl World {
         self.pipeline.as_ref().map(|p| &p.generator)
     }
 
+    /// The structure starts of this world's chunks (None in superflat worlds).
+    pub fn structure_store(&self) -> Option<&worldgen::structure::Store> {
+        self.pipeline.as_ref().and_then(|p| p.structures.as_ref())
+    }
+
+    /// A chunk that already exists, in memory or on disk (never generates one).
+    fn existing(&self, pos: ChunkPos) -> Option<Arc<LiveChunk>> {
+        let shard = &self.shards[pos.shard()];
+        if let Some(l) = shard.read().get(&pos) {
+            return Some(l.clone());
+        }
+        if self.pending[pos.shard()].lock().contains(&pos) {
+            return None;
+        }
+        let c = self.load(pos)?;
+        Some(self.insert(&mut shard.write(), pos, Arc::new(c), false, false))
+    }
+
+    /// How many maps point at the start of `structure` in chunk `pos` (vanilla
+    /// `StructureStart.references`), from the saved chunk if it exists, else from the start
+    /// held for generation. None when there is no such start.
+    pub fn start_references(&self, pos: ChunkPos, structure: usize) -> Option<i32> {
+        let key = format!("minecraft:{}", worldgen::structure::registry().defs[structure].id);
+        if let Some(l) = self.existing(pos) {
+            let c = l.chunk.read();
+            let start = c.extra.compound("structures").and_then(|s| s.compound("starts")).and_then(|s| s.compound(&key))?;
+            let saved = start.int("references").unwrap_or(0) as i32;
+            // A map made while the chunk was being generated counted on the start only.
+            return Some(saved.max(self.structure_store().map_or(0, |st| st.map_references(pos.x, pos.z, structure))));
+        }
+        let (g, st) = (self.generator()?, self.structure_store()?);
+        st.start_of(g, pos.x, pos.z, structure).map(|s| s.lock().unwrap().references)
+    }
+
+    /// One more map points at the start of `structure` in chunk `pos`
+    /// (`StructureManager.addReference`): saved with the chunk, or with the start once its
+    /// chunk is generated.
+    pub fn add_start_reference(&self, pos: ChunkPos, structure: usize) {
+        use crate::nbt::Tag;
+        let key = format!("minecraft:{}", worldgen::structure::registry().defs[structure].id);
+        if let Some(l) = self.existing(pos) {
+            let mut w = l.chunk.write();
+            let has = w.extra.compound("structures").and_then(|s| s.compound("starts")).is_some_and(|s| s.compound(&key).is_some());
+            if !has {
+                return;
+            }
+            let chunk = Arc::make_mut(&mut *w);
+            if let Some(Tag::Compound(st)) = chunk.extra.get_mut("structures")
+                && let Some(Tag::Compound(starts)) = st.get_mut("starts")
+                && let Some(Tag::Compound(start)) = starts.get_mut(&key)
+            {
+                let n = start.int("references").unwrap_or(0) as i32;
+                start.insert("references", Tag::Int(n + 1));
+            }
+            drop(w);
+            l.dirty.store(true, Ordering::Relaxed);
+            return;
+        }
+        if let (Some(g), Some(st)) = (self.generator(), self.structure_store()) {
+            st.add_map_reference(g, pos.x, pos.z, structure);
+        }
+    }
+
+    /// Where the explorer map references to starts in ungenerated chunks are saved.
+    fn map_refs_path(&self) -> PathBuf {
+        self.dim.folder(&self.dir).join("data/flint/structure_references.dat")
+    }
+
+    /// Read the saved explorer map references (before any chunk generates).
+    fn load_map_references(&self) {
+        let Some(st) = self.structure_store() else { return };
+        let path = self.map_refs_path();
+        if !path.exists() {
+            return;
+        }
+        match read_gzip_nbt(&path) {
+            Ok(root) => st.load_map_references(root.compound("data").unwrap_or(&root)),
+            Err(e) => log::warn!("{}: {e}", path.display()),
+        }
+    }
+
+    /// Save the explorer map references if they changed.
+    fn save_map_references(&self) {
+        let Some(c) = self.structure_store().and_then(|st| st.take_map_references_tag()) else { return };
+        let path = self.map_refs_path();
+        let mut root = Compound::new();
+        root.insert("data", Tag::Compound(c));
+        root.insert("DataVersion", Tag::Int(crate::data::generated::DATA_VERSION));
+        if let Err(e) = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| write_gzip_nbt(&path, &root)) {
+            log::error!("saving {} failed: {e}", path.display());
+        }
+    }
+
     /// Whether the chunk is in memory (never loads or generates it).
     #[inline]
     pub fn is_loaded(&self, pos: ChunkPos) -> bool {
@@ -1158,6 +1253,7 @@ impl World {
         if let Err(e) = self.store.lock().flush() {
             log::error!("flushing region files failed: {e}");
         }
+        self.save_map_references();
         n
     }
 

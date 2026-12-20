@@ -54,6 +54,9 @@ fn main() {
     }
     let rt = rt.enable_all().thread_name("flint-worker").build().expect("tokio runtime");
     rt.block_on(run(cfg));
+    // The console reads stdin on a blocking thread that only returns with the next line.
+    // Don't wait for it, or the process stays up after /stop until someone presses Enter.
+    rt.shutdown_background();
 }
 
 async fn run(cfg: config::Config) {

@@ -287,3 +287,14 @@ fn baby_zombies_spawn_as_chicken_jockeys() {
     assert!(roll_jockey(&t, [20.5, -60.0, 0.5], 1000, |j| matches!(j, Jockey::Ride(_))).is_none());
     assert!(roll_jockey(&t, [46.5, -60.0, 0.5], 1000, |j| matches!(j, Jockey::Ride(_))).is_none());
 }
+
+#[test]
+fn markers_carry_nobody_but_can_ride() {
+    let mut t = sim("riding-marker");
+    let marker = t.summon("marker", [0.5, -60.0, 0.5]).unwrap();
+    let cow = t.summon("cow", [2.5, -60.0, 0.5]).unwrap();
+    assert!(!t.start_riding(cow, marker, true), "Marker.couldAcceptPassenger is false");
+    assert!(t.start_riding(marker, cow, true), "a marker can ride a cow");
+    assert_eq!(t.vehicle_of(marker), Some(cow));
+}
+

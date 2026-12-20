@@ -265,6 +265,13 @@ impl Sim {
 
     /// Vanilla `ServerLevel.tickChunk` (the block part) for every block-ticking chunk.
     pub(super) fn tick_random_blocks(&mut self) {
+        if self.time.is_thundering() {
+            let mut chunks = self.world.loaded_positions();
+            chunks.retain(|&cp| self.chunk_ticks(cp) && self.thunder_reaches(cp));
+            for cp in chunks {
+                self.tick_thunder_chunk(cp);
+            }
+        }
         let speed = self.rules.int("random_tick_speed");
         if speed <= 0 {
             return;

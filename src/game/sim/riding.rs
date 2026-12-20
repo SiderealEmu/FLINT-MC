@@ -243,7 +243,7 @@ impl Sim {
             ride::rotate(ride::PLAYER_VEHICLE, p.snap.pos.yaw)
         } else {
             let m = self.mobs.list.get(&passenger)?;
-            m.b.vehicle_point(m)
+            m.b.vehicle_point(m, v.width())
         };
         Some(ride::riding_position(v, index, point))
     }
@@ -381,8 +381,14 @@ impl Sim {
                 m.pos = pos;
                 m.tracker.base = pos; // riders send no moves: a new viewer gets the seat
                 m.fall_distance = 0.0;
-                // Chicken.positionRider: the rider turns its body with the chicken.
-                if let Some(yaw) = self.mobs.list.get(&vehicle).filter(|v| v.ty == mob::types_gen::id::CHICKEN).map(|v| v.body_yaw) {
+                // Chicken.positionRider: the rider turns its body with the chicken; then
+                // AbstractSkeleton.rideTick: a skeleton steering its mount turns with it.
+                let skeleton = m.t.is_a(mob::types_gen::base::ABSTRACTSKELETON);
+                let turn = self.mobs.list.get(&vehicle).filter(|v| {
+                    v.ty == mob::types_gen::id::CHICKEN
+                        || (skeleton && v.t.is_a(mob::types_gen::base::PATHFINDERMOB) && v.controlled_by_mob && v.controller == Some(passenger))
+                });
+                if let Some(yaw) = turn.map(|v| v.body_yaw) {
                     let m = self.mobs.list.get_mut(&passenger).unwrap();
                     m.body_yaw = yaw;
                 }
@@ -410,7 +416,7 @@ impl Sim {
             .map(|(i, p)| {
                 let seat = ride::rotate(v.b.seat(v, i), -v.yaw);
                 let point = match self.mobs.list.get(p) {
-                    Some(m) => ride::rotate(m.b.vehicle_point(m), -m.yaw),
+                    Some(m) => ride::rotate(m.b.vehicle_point(m, v.width()), -m.yaw),
                     None => ride::PLAYER_VEHICLE,
                 };
                 [(seat[0] - point[0]) as f32, (seat[1] - point[1]) as f32, (seat[2] - point[2]) as f32]

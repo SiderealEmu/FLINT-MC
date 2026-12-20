@@ -115,6 +115,7 @@ fn mob_ent(m: &Mob) -> Ent {
     set(Ent::CAT_RELAXED, m.ty == mob::types_gen::id::CAT && (m.data.bool(mob::types_gen::meta::CAT_IS_LYING) || m.data.bool(mob::types_gen::meta::CAT_RELAX_STATE_ONE)));
     set(Ent::SILENT, m.silent);
     set(Ent::RIDDEN, !m.passengers.is_empty());
+    set(Ent::SCARED, m.ty == mob::types_gen::id::ARMADILLO && m.data.int(mob::types_gen::meta::ARMADILLO_ARMADILLO_STATE) != 0);
     let id = |s: usize| m.equipment[s].id;
     use mob::slot;
     Ent {
@@ -254,9 +255,14 @@ impl Sim {
     /// Put a new mob into the world. Players in range see it at the end of the tick.
     pub(super) fn add_mob(&mut self, mut m: Mob) -> i32 {
         // A jockey chosen in finalizeSpawn: vanilla adds a new mount before its rider.
+        let mut rider = None;
         let mount = match m.jockey.take() {
             Some(mob::Jockey::Ride(v)) => Some(v),
             Some(mob::Jockey::RideNew(v)) => Some(self.add_mob(*v)),
+            Some(mob::Jockey::Carry(r)) => {
+                rider = Some(r);
+                None
+            }
             None => None,
         };
         if m.id == 0 || self.mobs.list.contains_key(&m.id) {
@@ -284,6 +290,12 @@ impl Sim {
                 mob::kinds::animal::set_chicken_jockey(c, true);
             }
             self.start_riding(id, v, false);
+        }
+        if let Some(r) = rider {
+            // A rider chosen in finalizeSpawn (spider jockeys): `addFreshEntityWithPassengers`
+            // adds it after its mount.
+            let r = self.add_mob(*r);
+            self.start_riding(r, id, false);
         }
         id
     }
@@ -966,7 +978,7 @@ impl Sim {
     }
 
     /// `LivingEntity.knockback` for a player (the client moves itself, so it gets the push).
-    fn knock_player(&mut self, id: i32, strength: f64, mut x: f64, mut z: f64) {
+    pub(super) fn knock_player(&mut self, id: i32, strength: f64, mut x: f64, mut z: f64) {
         let Some(p) = self.players.get(&id) else { return };
         let strength = strength * (1.0 - p.attr(super::attribute::KNOCKBACK_RESISTANCE).clamp(0.0, 1.0));
         if strength <= 0.0 {
@@ -997,6 +1009,8 @@ impl Sim {
                 None => return,
             }
         };
+        // A riptide spin attack hits with its own damage and the trident (`Player.attack`).
+        let spin = self.eng.spin_attack.take();
         let Some(a) = self.players.get_mut(&id) else { return };
         if a.dead || a.gamemode == 3 {
             return;
@@ -1009,9 +1023,9 @@ impl Sim {
         let tid = m.ty;
         // The dragon is far bigger than reach: measure to the part's box (or the dragon's).
         let dragon_box = mob::dragon::dragon(m).map(|d| part.map_or_else(|| m.bb(), |i| d.part_box(i)));
-        let weapon = a.inv.held().clone();
+        let weapon = spin.as_ref().map_or_else(|| a.inv.held().clone(), |s| s.1.clone());
         let info = weapon.info();
-        let mut damage = a.attr(super::attribute::ATTACK_DAMAGE) as f32;
+        let mut damage = spin.as_ref().map_or_else(|| a.attr(super::attribute::ATTACK_DAMAGE) as f32, |s| s.0);
         let mut bonus = enchant_bonus(&weapon, tid);
         let speed = (a.attr(super::attribute::ATTACK_SPEED) as f32).max(0.1);
         let scale = ((a.attack_ticker as f32 + 0.5) / (20.0 / speed)).clamp(0.0, 1.0);

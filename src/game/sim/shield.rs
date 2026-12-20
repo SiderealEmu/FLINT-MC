@@ -1,0 +1,344 @@
+//! Shields and anything else that blocks attacks, ported from vanilla 26.4.1
+//! `BlocksAttacks`, `LivingEntity.applyItemBlocking` / `getItemBlockingWith` and
+//! `Player.blockUsingItem`.
+//!
+//! A player blocks with an item that has `blocks_attacks` once it has been in use for the
+//! item's block delay (a quarter second for a shield). Damage from in front is reduced (a
+//! shield takes it all), the item wears, the block sound plays instead of the hurt, and a
+//! melee attacker with an axe puts the shield on cooldown. Bedrock players raise a shield by
+//! sneaking with it in hand, as Geyser maps it.
+
+use super::*;
+use crate::nbt::Tag;
+
+/// Where damage comes from, for the angle a shield must face (`DamageSource.getSourcePosition`).
+/// Without one, the attacker's position is used.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct DamageFrom {
+    pub pos: [f64; 3],
+    /// The entity dealing it is a living one (a melee hit, not a projectile or blast).
+    pub direct_living: Option<i32>,
+    /// An arrow with Piercing: shields don't stop those.
+    pub piercing: bool,
+}
+
+/// What a block took off a hit, and the sound it makes.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Blocked {
+    pub amount: f32,
+    pub sound: Option<&'static str>,
+}
+
+/// The sounds Flint can name for a blocking item.
+fn static_sound(s: &str) -> Option<&'static str> {
+    match s {
+        "item.shield.block" => Some("item.shield.block"),
+        "item.shield.break" => Some("item.shield.break"),
+        _ => None,
+    }
+}
+
+/// One line of `damage_reductions`.
+#[derive(Clone, Debug)]
+struct Reduction {
+    angle: f32,
+    types: Option<Vec<String>>,
+    base: f32,
+    factor: f32,
+}
+
+/// The `blocks_attacks` component.
+#[derive(Clone, Debug)]
+struct BlocksAttacks {
+    delay_seconds: f32,
+    disable_scale: f32,
+    reductions: Vec<Reduction>,
+    item_damage: (f32, f32, f32),
+    bypassed_by: Option<Vec<String>>,
+    block_sound: Option<String>,
+    disabled_sound: Option<String>,
+}
+
+impl BlocksAttacks {
+    /// The shield's (`Items.SHIELD`).
+    fn shield() -> BlocksAttacks {
+        BlocksAttacks {
+            delay_seconds: 0.25,
+            disable_scale: 1.0,
+            reductions: vec![Reduction { angle: 90.0, types: None, base: 0.0, factor: 1.0 }],
+            item_damage: (3.0, 1.0, 1.0),
+            bypassed_by: Some(vec!["#minecraft:bypasses_shield".into()]),
+            block_sound: Some("item.shield.block".into()),
+            disabled_sound: Some("item.shield.break".into()),
+        }
+    }
+
+    /// The component a stack carries, else the item's default (shields only).
+    fn of(stack: &ItemStack) -> Option<BlocksAttacks> {
+        match stack.component("blocks_attacks") {
+            Some(Tag::Compound(c)) => Some(Self::parse(c)),
+            Some(_) => None,
+            None => stack.info().blocks_attacks.then(Self::shield),
+        }
+    }
+
+    fn parse(c: &crate::nbt::Compound) -> BlocksAttacks {
+        let f = |c: &crate::nbt::Compound, k: &str, d: f32| c.float(k).map_or(d, |v| v as f32);
+        let reductions = match c.get("damage_reductions") {
+            Some(Tag::List(_, l)) => l
+                .iter()
+                .filter_map(|t| t.as_compound())
+                .map(|r| Reduction {
+                    angle: f(r, "horizontal_blocking_angle", 90.0),
+                    types: r.get("type").map(holder_set),
+                    base: f(r, "base", 0.0),
+                    factor: f(r, "factor", 0.0),
+                })
+                .collect(),
+            _ => vec![Reduction { angle: 90.0, types: None, base: 0.0, factor: 1.0 }],
+        };
+        let item_damage = match c.compound("item_damage") {
+            Some(d) => (f(d, "threshold", 0.0), f(d, "base", 0.0), f(d, "factor", 0.0)),
+            None => (1.0, 0.0, 1.0),
+        };
+        let sound = |k: &str| match c.get(k) {
+            Some(Tag::String(s)) => Some(s.trim_start_matches("minecraft:").to_string()),
+            Some(Tag::Compound(s)) => s.str("sound_id").map(|s| s.trim_start_matches("minecraft:").to_string()),
+            _ => None,
+        };
+        BlocksAttacks {
+            delay_seconds: f(c, "block_delay_seconds", 0.0),
+            disable_scale: f(c, "disable_cooldown_scale", 1.0),
+            reductions,
+            item_damage,
+            bypassed_by: c.get("bypassed_by").map(holder_set),
+            block_sound: sound("block_sound"),
+            disabled_sound: sound("disabled_sound"),
+        }
+    }
+
+    fn delay_ticks(&self) -> u64 {
+        (self.delay_seconds * 20.0).round().max(0.0) as u64
+    }
+
+    /// `resolveBlockedDamage`: the sum over the reductions that face the source, at most
+    /// the damage; None when nothing is blocked.
+    fn resolve(&self, kind: DamageKind, dealt: f32, angle: f64) -> Option<f32> {
+        let mut blocked = 0.0f32;
+        for r in &self.reductions {
+            if angle > ((std::f64::consts::PI / 180.0) as f32 * r.angle) as f64 {
+                continue;
+            }
+            if r.types.as_ref().is_some_and(|t| !in_set(t, kind)) {
+                continue;
+            }
+            blocked += (r.base + r.factor * dealt).clamp(0.0, dealt);
+        }
+        (blocked > 0.0).then(|| blocked.min(dealt))
+    }
+
+    /// `ItemDamageFunction.apply`.
+    fn item_damage(&self, dealt: f32) -> i32 {
+        let (threshold, base, factor) = self.item_damage;
+        if dealt < threshold { 0 } else { (base + factor * dealt).floor() as i32 }
+    }
+}
+
+/// A holder set of damage types as saved: `#tag`, one id, or a list of ids.
+fn holder_set(t: &Tag) -> Vec<String> {
+    match t {
+        Tag::String(s) => vec![s.clone()],
+        Tag::List(_, l) => l.iter().filter_map(|x| if let Tag::String(s) = x { Some(s.clone()) } else { None }).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Whether a damage kind is in a holder set (the damage type tags Flint knows by kind).
+fn in_set(set: &[String], kind: DamageKind) -> bool {
+    set.iter().any(|e| {
+        let e = e.trim_start_matches('#');
+        let name = e.strip_prefix("minecraft:").unwrap_or(e);
+        match name {
+            "bypasses_shield" => kind.bypasses_shield(),
+            "bypasses_armor" => kind.bypasses_armor(),
+            "is_projectile" => kind.is_projectile(),
+            "is_explosion" => kind.is_explosion(),
+            "is_fire" => kind.is_fire(),
+            "is_fall" => kind.is_fall(),
+            n => n == kind.name(),
+        }
+    })
+}
+
+/// `ItemStack.canBeHurtBy`: whether the stack's `damage_resistant` component lists the kind
+/// (netherite resists `#is_fire`).
+pub(super) fn resists(stack: &ItemStack, kind: DamageKind) -> bool {
+    let Some(Tag::Compound(c)) = stack.component("damage_resistant") else { return false };
+    c.get("types").is_some_and(|t| in_set(&holder_set(t), kind))
+}
+
+/// `Weapon.disableBlockingForSeconds` of a weapon: axes 5, others 0, unless it says.
+fn disable_seconds(weapon: &ItemStack) -> f32 {
+    if let Some(Tag::Compound(w)) = weapon.component("weapon") {
+        return w.float("disable_blocking_for_seconds").unwrap_or(0.0) as f32;
+    }
+    let name = weapon.info().name;
+    if name.ends_with("_axe") && !name.ends_with("pickaxe") { 5.0 } else { 0.0 }
+}
+
+impl Sim {
+    /// `getItemBlockingWith`: the hand and stack a player blocks with, once in use for the
+    /// block delay.
+    fn blocking_with(&self, id: i32) -> Option<(u8, ItemStack, BlocksAttacks)> {
+        let p = self.players.get(&id)?;
+        let u = p.using.as_ref()?;
+        let stack = if u.hand == 0 { p.inv.held().clone() } else { p.inv.slots[inventory::OFFHAND].clone() };
+        if stack.id != u.item {
+            return None;
+        }
+        let ba = BlocksAttacks::of(&stack)?;
+        (self.tick.saturating_sub(u.start) >= ba.delay_ticks()).then_some((u.hand, stack, ba))
+    }
+
+    /// Whether a player is blocking now (`isBlocking`).
+    pub(super) fn is_blocking(&self, id: i32) -> bool {
+        self.blocking_with(id).is_some()
+    }
+
+    /// `LivingEntity.applyItemBlocking` for a player about to take `amount`: how much the
+    /// item in use blocks (None: nothing), wearing it and, for a melee hit, letting the
+    /// attacker's axe disable it.
+    pub(super) fn apply_item_blocking(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>, from: Option<DamageFrom>) -> Option<Blocked> {
+        let (hand, stack, ba) = self.blocking_with(id)?;
+        if ba.bypassed_by.as_ref().is_some_and(|b| in_set(b, kind)) {
+            return None;
+        }
+        if from.is_some_and(|f| f.piercing) {
+            return None;
+        }
+        let from = from.or_else(|| {
+            let a = attacker?;
+            let pos = self.entity_pos(a)?;
+            Some(DamageFrom { pos, direct_living: Some(a), piercing: false })
+        });
+        let p = self.players.get(&id)?;
+        let me = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
+        let angle = match from {
+            Some(f) => {
+                let view = crate::game::mob::motion::view_vector(0.0, p.snap.pos.yaw);
+                let (dx, dz) = (f.pos[0] - me[0], f.pos[2] - me[2]);
+                let len = (dx * dx + dz * dz).sqrt();
+                let (nx, nz) = if len < 1.0e-4 { (0.0, 0.0) } else { (dx / len, dz / len) };
+                (nx * view[0] + nz * view[2]).acos()
+            }
+            None => std::f32::consts::PI as f64,
+        };
+        let sound = ba.block_sound.as_deref().and_then(static_sound);
+        // No damage (a snowball or egg, whose weapons knock players back even so): blocked
+        // if the shield faces it, at no cost.
+        if amount <= 0.0 {
+            return ba.resolve(kind, 1.0, angle).map(|_| Blocked { amount: 0.0, sound });
+        }
+        let blocked = ba.resolve(kind, amount, angle);
+        // `hurtBlockingItem`.
+        let wear = ba.item_damage(blocked.unwrap_or(0.0));
+        if wear > 0 {
+            let slot = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
+            if let Some(p) = self.players.get_mut(&id) {
+                damage_item(p, slot, wear.min(u16::MAX as i32) as u16);
+            }
+        }
+        if let (Some(b), Some(attacker)) = (blocked, from.and_then(|f| f.direct_living)) {
+            if !kind.is_projectile() {
+                self.block_using_item(id, attacker, &stack, &ba, b >= amount);
+            }
+        }
+        blocked.map(|amount| Blocked { amount, sound })
+    }
+
+    /// `Player.blockUsingItem`: a hit that got through pushes the defender (as vanilla's
+    /// `blockedByItem` does), and an axe puts the shield on cooldown and lowers it.
+    fn block_using_item(&mut self, id: i32, attacker: i32, stack: &ItemStack, ba: &BlocksAttacks, fully: bool) {
+        let Some(apos) = self.entity_pos(attacker) else { return };
+        let Some(p) = self.players.get(&id) else { return };
+        let me = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
+        if !fully {
+            self.knock_player(id, 0.5, me[0] - apos[0], me[2] - apos[2]);
+        }
+        let weapon = if let Some(a) = self.players.get(&attacker) {
+            a.inv.held().clone()
+        } else if let Some(m) = self.mobs.list.get(&attacker) {
+            m.equipment[crate::game::mob::slot::MAINHAND].clone()
+        } else {
+            ItemStack::EMPTY
+        };
+        let seconds = disable_seconds(&weapon) * ba.disable_scale;
+        let ticks = if seconds > 0.0 { (seconds * 20.0).round() as i32 } else { 0 };
+        if ticks <= 0 {
+            return;
+        }
+        self.start_cooldown(id, stack.id, ticks);
+        self.stop_using(id);
+        if let Some(s) = ba.disabled_sound.as_deref() {
+            self.shield_sound(me, s, 0.8);
+        }
+    }
+
+    /// `BlocksAttacks.onBlocked`: the block sound in place of the hurt.
+    pub(super) fn on_blocked(&mut self, id: i32, b: Blocked) {
+        let Some(p) = self.players.get(&id) else { return };
+        let me = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
+        if let Some(s) = b.sound {
+            self.shield_sound(me, s, 1.0);
+        }
+    }
+
+    fn shield_sound(&self, pos: [f64; 3], java: &str, volume: f32) {
+        let Some(java) = static_sound(java) else { return };
+        // Bedrock: LevelSoundEvent "item.shield.block"; a disabled shield breaks as "break".
+        let bedrock = if java == "item.shield.block" { "item.shield.block" } else { "break" };
+        let pitch = 0.8 + fastrand::f32() * 0.4;
+        self.broadcast_near(pos, 16.0, Event::Sound { java, bedrock, pos, volume, pitch });
+    }
+
+    /// Where a player or mob stands.
+    fn entity_pos(&self, id: i32) -> Option<[f64; 3]> {
+        if let Some(p) = self.players.get(&id) {
+            return Some([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z]);
+        }
+        self.mobs.list.get(&id).map(|m| m.pos)
+    }
+
+    /// Bedrock players raise a shield by sneaking with it in either hand (main hand first)
+    /// and lower it when they stand up, as Geyser turns it into Java's use and release.
+    pub(super) fn bedrock_shield_sneak(&mut self, id: i32, sneaking: bool) {
+        let Some(p) = self.players.get(&id) else { return };
+        if !matches!(p.snap.edition, Edition::Bedrock) || p.dead || p.gamemode == 3 {
+            return;
+        }
+        if sneaking {
+            if p.using.is_some() {
+                return;
+            }
+            let main = p.inv.held();
+            let off = &p.inv.slots[inventory::OFFHAND];
+            let hand = if BlocksAttacks::of(main).is_some() && !self.on_cooldown(id, main.id) {
+                0
+            } else if BlocksAttacks::of(off).is_some() && !self.on_cooldown(id, off.id) {
+                1
+            } else {
+                return;
+            };
+            let item = if hand == 0 { main.id } else { off.id };
+            let tick = self.tick;
+            let p = self.players.get_mut(&id).unwrap();
+            p.using = Some(Using { hand, start: tick, item });
+            self.broadcast(Event::Using { id, hand: Some(hand) });
+        } else if self.players.get(&id).and_then(|p| p.using.as_ref()).is_some_and(|u| {
+            let s = if u.hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] };
+            s.id == u.item && BlocksAttacks::of(s).is_some()
+        }) {
+            self.stop_using(id);
+        }
+    }
+}
