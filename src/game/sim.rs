@@ -59,6 +59,9 @@ mod mobs;
 mod time;
 mod pistons;
 mod projectile;
+mod shield;
+#[cfg(test)]
+mod shield_tests;
 #[cfg(test)]
 mod fireball_tests;
 #[cfg(test)]
@@ -730,6 +733,7 @@ impl Sim {
                 if let Some(p) = self.players.get_mut(&id) {
                     p.env.sneaking = sneaking;
                 }
+                self.bedrock_shield_sneak(id, sneaking);
                 self.player_sneak(id, sneaking)
             }
             ToGame::ViewDistance { id, view } => {
@@ -2178,7 +2182,12 @@ impl Sim {
             }
             p.using = Some(Using { hand, start: self.tick, item });
             self.broadcast(Event::Using { id, hand: Some(hand) });
-        } else if info.blocks_attacks {
+        } else if info.blocks_attacks || stack.component("blocks_attacks").is_some() {
+            // `ItemCooldowns`: a shield an axe disabled stays down.
+            if self.on_cooldown(id, item) {
+                return;
+            }
+            let Some(p) = self.players.get_mut(&id) else { return };
             p.using = Some(Using { hand, start: self.tick, item });
             self.broadcast(Event::Using { id, hand: Some(hand) });
         }
@@ -2343,6 +2352,7 @@ impl Sim {
 
     /// Damage a player. Returns whether it took effect.
     fn hurt(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>, fell: f64) -> bool {
+        let from = self.eng.damage_from.take();
         let Some(p) = self.players.get_mut(&id) else { return false };
         if p.dead || amount <= 0.0 {
             return false;
@@ -2373,24 +2383,37 @@ impl Sim {
             return false;
         }
         self.wake_up(id);
+        // A raised shield takes what it can (`applyItemBlocking`).
+        let blocked = self.apply_item_blocking(id, amount, kind, attacker, from);
+        let mut amount = amount - blocked.map_or(0.0, |b| b.amount);
         let Some(p) = self.players.get_mut(&id) else { return false };
         // Falling anvils, blocks and stalactites wear the helmet and do a quarter less.
-        let mut amount = amount;
         if kind.damages_helmet() && !p.inv.slots[inventory::HEAD].is_empty() {
             damage_item(p, inventory::HEAD, ((amount / 4.0) as u16).max(1));
             amount *= 0.75;
         }
         let mut dealt;
+        let full;
         if p.invulnerable > 10 && kind != DamageKind::Kill {
             if amount <= p.last_hurt {
                 return false;
             }
             dealt = amount - p.last_hurt;
             p.last_hurt = amount;
+            full = false;
         } else {
             p.last_hurt = amount;
             p.invulnerable = 20;
             dealt = amount;
+            full = true;
+        }
+        // Fully blocked: no harm, the block sound instead of the hurt, and the attacker's
+        // hit "failed" (no knockback, an arrow bounces off).
+        if let Some(b) = blocked.filter(|_| amount <= 0.0) {
+            if full {
+                self.on_blocked(id, b);
+            }
+            return false;
         }
         // Damage types outside the bypasses_armor tag.
         let armor_applies = !kind.bypasses_armor();
@@ -2448,7 +2471,10 @@ impl Sim {
         if let Some(a) = attacker.filter(|_| !kind.no_anger()) {
             p.hurt_by = Some((a, now));
         }
-        self.broadcast(Event::Hurt { id, kind, attacker });
+        match blocked {
+            Some(b) if full => self.on_blocked(id, b),
+            _ => self.broadcast(Event::Hurt { id, kind, attacker }),
+        }
         if dead {
             self.die(id, kind, attacker, fell);
         }

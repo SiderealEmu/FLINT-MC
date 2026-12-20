@@ -837,6 +837,9 @@ impl Sim {
             if owner.is_some_and(|o| o.player) && !self.s.pvp && attacker != Some(t.id) {
                 return false;
             }
+            // A shield faces the projectile, not whoever shot it; Piercing gets through.
+            let piercing = pj::class(m.ty) == Some(Class::Arrow) && pj::proj(m).is_some_and(|p| p.pierce_level > 0);
+            self.eng.damage_from = Some(super::shield::DamageFrom { pos: m.pos, direct_living: None, piercing });
             let hurt = if amount > 0.0 { self.hurt(t.id, amount, kind, attacker, 0.0) } else { self.hurt_player_lightly(t.id, kind, attacker) };
             if hurt {
                 self.knock_player_along(t.id, 0.4, kx, kz, push);
@@ -859,12 +862,20 @@ impl Sim {
     /// A player hit for no damage (snowballs, eggs, ender pearls): the hurt flash and the
     /// knockback, unless just hurt or not in survival (`LivingEntity.hurtServer` with 0).
     fn hurt_player_lightly(&mut self, id: i32, kind: DamageKind, attacker: Option<i32>) -> bool {
+        let from = self.eng.damage_from.take();
         let Some(p) = self.players.get_mut(&id) else { return false };
         if p.dead || !p.survival_like() || p.spawn_protection > 0 || p.invulnerable > 10 {
             return false;
         }
+        let blocked = self.apply_item_blocking(id, 0.0, kind, attacker, from);
+        let Some(p) = self.players.get_mut(&id) else { return false };
         p.last_hurt = 0.0;
         p.invulnerable = 20;
+        if let Some(b) = blocked {
+            // A shield in the way: the block sound, and no push.
+            self.on_blocked(id, b);
+            return false;
+        }
         self.broadcast(Event::Hurt { id, kind, attacker });
         true
     }
@@ -2530,12 +2541,12 @@ impl Sim {
 
     // ---------- item cooldowns ----------
 
-    fn on_cooldown(&self, id: i32, item: u16) -> bool {
+    pub(super) fn on_cooldown(&self, id: i32, item: u16) -> bool {
         self.item_cooldowns.get(&(id, item)).is_some_and(|&until| until > self.tick)
     }
 
     /// `ItemCooldowns.addCooldown`: the item can't be used for a while; the client greys it.
-    fn start_cooldown(&mut self, id: i32, item: u16, ticks: i32) {
+    pub(super) fn start_cooldown(&mut self, id: i32, item: u16, ticks: i32) {
         self.item_cooldowns.retain(|_, &mut until| until > self.tick);
         self.item_cooldowns.insert((id, item), self.tick + ticks as u64);
         if let Some(p) = self.players.get(&id) {

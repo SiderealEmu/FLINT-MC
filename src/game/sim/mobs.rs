@@ -834,7 +834,7 @@ impl Sim {
     }
 
     /// `LivingEntity.knockback` for a player (the client moves itself, so it gets the push).
-    fn knock_player(&mut self, id: i32, strength: f64, mut x: f64, mut z: f64) {
+    pub(super) fn knock_player(&mut self, id: i32, strength: f64, mut x: f64, mut z: f64) {
         let Some(p) = self.players.get(&id) else { return };
         let strength = strength * (1.0 - p.attr(super::attribute::KNOCKBACK_RESISTANCE).clamp(0.0, 1.0));
         if strength <= 0.0 {

@@ -131,6 +131,9 @@ pub struct Engine {
     /// An entity that is out of its list while it moves (a flying projectile): its box, and
     /// whether it is an arrow. Pressure plates, tripwires and buttons count it too.
     pub mover: Option<(physics::Aabb, bool)>,
+    /// Where the next damage to a player comes from, when it isn't the attacker's position
+    /// (projectiles, blasts): read and cleared by `Sim::hurt` for shields.
+    pub damage_from: Option<super::shield::DamageFrom>,
 }
 
 impl Sim {

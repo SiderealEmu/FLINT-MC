@@ -12,7 +12,9 @@
 // Bell block actor ringing, as Geyser sends it), and a powered dispenser shoots an arrow
 // (level event SoundLaunch) and a fire charge as a small fireball (SoundBlazeFireball)
 // that lights the wall it hits, and hitting a fireball sends it back the way the player
-// looks (SetActorMotion), into the wall where it explodes.
+// looks (SetActorMotion), into the wall where it explodes, and sneaking with a shield
+// raises it (as Geyser does), so a dispenser's arrow only makes the item.shield.block sound,
+// while standing up lowers it and the next arrow hurts.
 // The server must read console commands from a file: node bproj.js <port> <console file>
 // appends "op BedProj" to it.
 const bedrock = require('bedrock-protocol')
@@ -25,10 +27,11 @@ function short(v) { return String(JSON.stringify(v, (k, x) => typeof x === 'bigi
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 
 let tick = 0n
+let sneak = false
 function input(c, eye, rot) {
   c.queue('player_auth_input', {
     pitch: rot.pitch, yaw: rot.yaw, position: eye, move_vector: { x: 0, z: 0 }, head_yaw: rot.yaw,
-    input_data: ['vertical_collision'], input_mode: 'mouse', play_mode: 'normal', interaction_model: 'crosshair',
+    input_data: sneak ? ['vertical_collision', 'sneaking'] : ['vertical_collision'], input_mode: 'mouse', play_mode: 'normal', interaction_model: 'crosshair',
     interact_rotation: { x: rot.pitch, z: rot.yaw }, tick: tick++, delta: { x: 0, y: 0, z: 0 },
     transaction: undefined, item_stack_request: undefined, block_action: undefined,
     vehicle_rotation: undefined, predicted_vehicle: undefined,
@@ -276,6 +279,27 @@ async function main() {
     const gone = since(m, 'remove_entity').map(p => String(p.entity_id_self))
     check('and is gone', gone.includes(String(rid)), short(gone))
   }
+
+  // ---- sneaking raises a shield: a dispenser's arrow is blocked; standing, the next one hurts ----
+  await run('clear BedProj')
+  await run('give BedProj shield', 400)
+  await run(`setblock ${at(3, 0, 2)} dispenser[facing=west]{Items:[{Slot:0b,id:"minecraft:arrow",count:2}]}`, 400)
+  await walk(X + 0.5, Z + 2.5)
+  rot.yaw = -90; rot.pitch = 0
+  await sleep(300)
+  sneak = true
+  await sleep(600)   // past the shield's quarter second delay
+  m = mark()
+  await run(`setblock ${at(3, 1, 2)} redstone_block`, 800)
+  check('a shield raised by sneaking blocks the arrow (item.shield.block)', sounds(m).includes('item.shield.block'), short(sounds(m)))
+  check('and the player takes no damage', healths(m).length === 0, short(healths(m)))
+  sneak = false
+  await sleep(1300)  // lowered, and past the blocked hit's invulnerability
+  await run(`setblock ${at(3, 1, 2)} air`, 300)
+  m = mark()
+  await run(`setblock ${at(3, 1, 2)} redstone_block`, 800)
+  const hp2 = healths(m)
+  check('standing up lowers it: the next arrow hurts', hp2.length > 0 && !sounds(m).includes('item.shield.block'), short([hp2, sounds(m)]))
 
   await run('gamerule natural_health_regeneration true')
   await run('difficulty easy')

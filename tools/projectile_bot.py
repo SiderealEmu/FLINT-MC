@@ -13,7 +13,8 @@
 # an arrow with the launch sound, and a fire charge as a small fireball (the blaze shoot
 # sound) that lights the space in front of the wall it hits, and hitting a fireball sends it
 # back the way the bot looks (set_entity_motion, the no-damage sound) into the wall, where it
-# explodes.
+# explodes, and a raised shield stops a dispenser's arrow (the shield block sound, no
+# damage_event) while the next arrow, with the shield lowered, hurts.
 #
 # The server runs in survival, offline mode, on a flat world, with ops.json naming ProjOp:
 #   python3 tools/projectile_bot.py ops > <server folder>/ops.json
@@ -336,6 +337,24 @@ def main():
         expect('minecraft:entity.player.attack.nodamage' in a.sounds(), f'with the no-damage sound ({a.sounds()})')
         expect(len(a.explosions) == 1, f'it flew into the wall and exploded ({len(a.explosions)} explosions)')
         expect(balls[0][0] in a.removed(), 'and is gone')
+
+    # ---- a raised shield stops a dispenser's arrow; lowered, the next one hurts ----
+    a.run('clear ProjOp')
+    a.run('give ProjOp shield', 0.4)
+    a.hold(0)
+    a.run(f'setblock {x + 3} {y} {z + 2} dispenser[facing=west]{{Items:[{{Slot:0b,id:"minecraft:arrow",count:2}}]}}', 0.4)
+    a.walk(x + 0.5, z + 2.5); a.look(-90, 0); a.pump(0.3)
+    a.use_item(-90, 0); a.pump(0.5)   # past the shield's quarter second delay
+    a.damaged.clear(); a.events.clear()
+    a.run(f'setblock {x + 3} {y + 1} {z + 2} redstone_block', 0.8)
+    expect('minecraft:item.shield.block' in a.sounds(), f'the shield block sound ({a.sounds()})')
+    expect(a.id not in a.damaged, f'and no damage ({a.damaged})')
+    a.release(); a.pump(1.2)          # lowered, and past the blocked hit's invulnerability
+    a.run(f'setblock {x + 3} {y + 1} {z + 2} air', 0.3)
+    a.damaged.clear(); a.events.clear()
+    a.run(f'setblock {x + 3} {y + 1} {z + 2} redstone_block', 0.8)
+    expect(a.id in a.damaged, f'lowered, the second arrow hurts ({a.damaged})')
+    expect('minecraft:item.shield.block' not in a.sounds(), f'without the block sound ({a.sounds()})')
     print('done')
 
 if __name__ == '__main__':
