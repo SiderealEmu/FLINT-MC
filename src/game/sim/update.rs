@@ -612,6 +612,7 @@ impl Sim {
             Kind::NoteBlock => self.note_trigger_event(state, p, a, b),
             // `BellBlockEntity.triggerEvent`: the swing clients show.
             Kind::Bell => a == 1,
+            _ if registry().block_of(state).name == "end_gateway" => self.gateway_trigger_event(p, a),
             _ => false,
         }
     }

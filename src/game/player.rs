@@ -139,6 +139,8 @@ pub struct Sleep {
 pub enum PortalKind {
     Nether,
     End,
+    /// End gateways (they lead somewhere in the same dimension).
+    Gateway,
 }
 
 /// Time spent in a portal (vanilla `PortalProcessor`).

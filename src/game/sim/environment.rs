@@ -315,6 +315,7 @@ impl Sim {
                                 inside.on[EXTINGUISH] = true;
                             }
                             Special::NetherPortal if portal.is_none() => portal = Some((crate::game::player::PortalKind::Nether, [x, y, z])),
+                            Special::EndGateway if portal.is_none() => portal = Some((crate::game::player::PortalKind::Gateway, [x, y, z])),
                             Special::EndPortal if portal.is_none() => {
                                 // `EndPortalBlock.SHAPE`: only the middle of the block counts.
                                 let o = Aabb { min: [x as f64, y as f64 + 6.0 / 16.0, z as f64], max: [x as f64 + 1.0, y as f64 + 12.0 / 16.0, z as f64 + 1.0] };
