@@ -1,35 +1,40 @@
 # Flint logo
 
-The Flint mark is a faceted flint stone split by a lightning-bolt spark: the stone for the
-name, the spark for speed.
+The Flint mark is a chip of flint drawn as 16 × 16 pixel art, in the style of a Minecraft
+item. It is an original drawing, not Mojang's flint texture.
 
 | File | Use it for |
 |---|---|
 | [`flint-logo.svg`](flint-logo.svg) / [`.png`](flint-logo.png) | Mark and wordmark, for light backgrounds |
 | [`flint-logo-dark.svg`](flint-logo-dark.svg) / [`.png`](flint-logo-dark.png) | Mark and wordmark, for dark backgrounds |
-| [`flint-mark.svg`](flint-mark.svg) / [`flint-mark-512.png`](flint-mark-512.png) | The stone alone, transparent background |
-| [`flint-icon.svg`](flint-icon.svg) / [`flint-icon-512.png`](flint-icon-512.png) | The stone on a dark rounded tile: avatars, app and favicon use |
+| [`flint-mark.svg`](flint-mark.svg) / [`flint-mark-512.png`](flint-mark-512.png) | The flint alone on its 16 × 16 grid, for light backgrounds |
+| [`flint-mark-dark.svg`](flint-mark-dark.svg) | The flint alone with a one-pixel halo, for dark backgrounds |
+| [`flint-icon.svg`](flint-icon.svg) / [`flint-icon-512.png`](flint-icon-512.png) | The flint on a light rounded tile: avatars, app and favicon use |
 | [`server-icon.png`](server-icon.png) | 64 × 64 icon, the size the Java Edition server list uses |
 | [`social-preview.png`](social-preview.png) | 1280 × 640 card for the GitHub repository's social preview |
 
-The SVG files are the source. The PNG files are exported from them.
+The SVG files are the source. The PNG files are exported from them, and the 16 × 16 art
+is scaled up by whole numbers (4 × for the server icon, 32 × for the 512 px mark) so every
+pixel stays sharp.
 
 ## Colours
 
 | | Hex |
 |---|---|
-| Stone, light to dark | `#ABB5C0` `#919CA9` `#5F6A78` `#323943` |
-| Spark gradient | `#FFD95A` → `#FFA21F` → `#FF5A1F` |
+| Flint, light to dark | `#B3B8BE` `#80858C` `#575B61` `#3F4247` `#303237` `#25262A` `#1A1B1D` |
+| Outline | `#0C0D0E` |
+| Halo on dark backgrounds | `#3A3F47` |
 | Wordmark on light backgrounds | `#1C2128` |
 | Wordmark on dark backgrounds | `#F1F3F6` |
 
 ## Wordmark
 
 "flint" is set in Inter Display ExtraBold (SIL Open Font License 1.1) and converted to
-outlines, so the SVG files need no font. The dot on the i is an orange spark chip.
+outlines, so the SVG files need no font.
 
 ## Using the logo
 
-- Keep the stone and spark colours as they are. On a busy background, use `flint-icon`.
-- Leave clear space around the logo of at least a quarter of the stone's height.
-- Don't stretch, rotate or add effects to it.
+- Scale the pixel art by whole numbers where you can (2 ×, 4 ×, 8 ×) so the pixels stay even.
+- Use the dark versions on dark backgrounds: the flint itself is nearly black.
+- Leave clear space around the logo of at least a quarter of the flint's height.
+- Don't stretch, rotate or smooth it.

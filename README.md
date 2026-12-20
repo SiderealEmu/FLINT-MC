@@ -1,7 +1,7 @@
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/logo/flint-logo-dark.svg">
-    <img alt="Flint" src="docs/logo/flint-logo.svg" width="360">
+    <img alt="Flint" src="docs/logo/flint-logo.svg" height="128">
   </picture>
 </h1>
 
