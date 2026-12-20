@@ -611,7 +611,7 @@ pub enum Processor {
 }
 
 /// JSON (or SNBT-like JSON objects) to NBT, as `JsonOps` reads a `CompoundTag`.
-fn json_to_nbt(v: &Value) -> Tag {
+pub(crate) fn json_to_nbt(v: &Value) -> Tag {
     match v {
         Value::Bool(b) => Tag::Byte(*b as i8),
         Value::Number(n) => {

@@ -551,6 +551,23 @@ def main():
     r = list(op.run('place feature minecraft:oak 100000 70 100000'))
     expect(any('That position is not loaded' in x for x in r), f'/place in unloaded chunks ({r})')
 
+    # /locate
+    r = list(op.run('locate biome minecraft:plains'))
+    expect(any(x.startswith('The nearest minecraft:plains is at [') and x.endswith('(0 blocks away)') for x in r), f'/locate biome in a superflat world ({r})')
+    r = list(op.run('locate biome #minecraft:is_ocean'))
+    expect(any('Could not find a biome of type "#minecraft:is_ocean" within a reasonable distance' in x for x in r), f'/locate biome not found ({r})')
+    r = list(op.run('locate biome minecraft:nope'))
+    expect(any("Can't find element 'minecraft:nope' of type 'minecraft:worldgen/biome'" in x for x in r) and any(x.endswith('craft:nope<--[HERE]') for x in r), f'/locate biome with an unknown biome fails while parsing ({r})')
+    op.run(f'setblock 30 {cy} 9 minecraft:bell')
+    r = list(op.run('execute positioned 30 70 1 run locate poi minecraft:meeting'))
+    expect(f'The nearest minecraft:meeting is at [30, ~, 9] (8 blocks away)' in r, f'/locate poi ({r})')
+    r = list(op.run('execute positioned 30 70 1 run locate poi #minecraft:village'))
+    expect(f'The nearest #minecraft:village (minecraft:meeting) is at [30, ~, 9] (8 blocks away)' in r, f'/locate poi with a tag ({r})')
+    r = list(op.run('locate poi minecraft:lodestone'))
+    expect(any('Could not find a point of interest of type "minecraft:lodestone" within a reasonable distance' in x for x in r), f'/locate poi not found ({r})')
+    r = list(op.run('locate structure #minecraft:village'))
+    expect(any('Could not find a structure of type "#minecraft:village" nearby' in x for x in r), f'/locate structure in a superflat world ({r})')
+
     r = op.run(f'tp CmdOp 8 {y + 1} 8', 0.8)
     expect(any('Teleported CmdOp' in x for x in r) and op.pos and abs(op.pos[0] - 8.5) < 0.01, f'/tp moves the player ({r}, {op.pos})')
 

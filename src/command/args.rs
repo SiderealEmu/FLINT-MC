@@ -523,13 +523,21 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
         Parser::TemplateMirror => enum_arg(r, &["none", "left_right", "front_back"])?,
         Parser::TemplateRotation => enum_arg(r, &["none", "clockwise_90", "180", "counterclockwise_90"])?,
         Parser::SwingAnimation => enum_arg(r, &["whack", "stab"])?,
-        Parser::Resource(_) => Arg::Id(r.read_id()?),
-        Parser::ResourceOrTag(_) => {
+        Parser::Resource(reg) => {
+            let id = r.read_id()?;
+            check_resource(r, reg, &id)?;
+            Arg::Id(id)
+        }
+        Parser::ResourceOrTag(reg) => {
             if r.can_read() && r.peek() == '#' {
                 r.skip();
-                Arg::TagId(r.read_id()?)
+                let id = r.read_id()?;
+                check_tag(r, reg, &id)?;
+                Arg::TagId(id)
             } else {
-                Arg::Id(r.read_id()?)
+                let id = r.read_id()?;
+                check_resource(r, reg, &id)?;
+                Arg::Id(id)
             }
         }
         Parser::ResourceSelector(_) => {
@@ -576,6 +584,67 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
             }
         }
     })
+}
+
+/// Whether a registry holds an id, for the registries checked while parsing (vanilla's
+/// `ResourceArgument` and `ResourceOrTagArgument` resolve the id then). None: not checked
+/// here (the command checks it when it runs).
+fn registry_has(reg: &str, id: &str) -> Option<bool> {
+    let reg = reg.strip_prefix("minecraft:").unwrap_or(reg);
+    let Some(short) = id.strip_prefix("minecraft:") else { return Some(false) };
+    let data = |dir: &str| crate::data::items::datapack_json(&format!("{dir}/{short}")).is_some();
+    Some(match reg {
+        "attribute" => crate::game::mob::types_gen::attr::INFO.iter().any(|i| i.0 == short),
+        "entity_type" => crate::game::mob::types::by_name(short).is_some(),
+        "mob_effect" => crate::game::effect::by_name(short).is_some(),
+        "point_of_interest_type" => POI_TYPES.contains(&short),
+        "worldgen/biome" => crate::data::blocks::registry().biome(short).is_some(),
+        "advancement" | "damage_type" | "enchantment" | "timeline" | "world_clock" | "worldgen/structure" | "worldgen/template_pool" => data(reg),
+        _ => return None,
+    })
+}
+
+/// Vanilla's point of interest types.
+pub const POI_TYPES: [&str; 21] = [
+    "armorer", "butcher", "cartographer", "cleric", "farmer", "fisherman", "fletcher", "leatherworker", "librarian", "mason", "shepherd", "toolsmith",
+    "weaponsmith", "home", "meeting", "beehive", "bee_nest", "nether_portal", "lodestone", "test_instance", "lightning_rod",
+];
+
+/// `ERROR_UNKNOWN_RESOURCE` with the reader's context.
+fn check_resource(r: &Reader, reg: &str, id: &str) -> CResult<()> {
+    match registry_has(reg, id) {
+        Some(false) => Err(CmdError::tr("argument.resource.not_found", vec![t(id), t(&full_id(reg))]).at(r)),
+        _ => Ok(()),
+    }
+}
+
+/// `ERROR_UNKNOWN_TAG` with the reader's context.
+fn check_tag(r: &Reader, reg: &str, id: &str) -> CResult<()> {
+    let short_reg = reg.strip_prefix("minecraft:").unwrap_or(reg);
+    if registry_has(reg, "minecraft:").is_none() {
+        return Ok(());
+    }
+    let exists = builtin_tag(short_reg, id).is_some() || id.strip_prefix("minecraft:").is_some_and(|s| crate::data::items::datapack_json(&format!("tags/{short_reg}/{s}")).is_some());
+    if exists { Ok(()) } else { Err(CmdError::tr("argument.resource_tag.not_found", vec![t(id), t(&full_id(reg))]).at(r)) }
+}
+
+/// Vanilla tags the data pack cache leaves out (point of interest types).
+pub fn builtin_tag(kind: &str, tag: &str) -> Option<&'static [&'static str]> {
+    const VILLAGE: [&str; 15] = [
+        "minecraft:armorer", "minecraft:butcher", "minecraft:cartographer", "minecraft:cleric", "minecraft:farmer", "minecraft:fisherman", "minecraft:fletcher",
+        "minecraft:leatherworker", "minecraft:librarian", "minecraft:mason", "minecraft:shepherd", "minecraft:toolsmith", "minecraft:weaponsmith",
+        "minecraft:home", "minecraft:meeting",
+    ];
+    match (kind, tag.strip_prefix("minecraft:").unwrap_or(tag)) {
+        ("point_of_interest_type", "acquirable_job_site") => Some(&VILLAGE[..13]),
+        ("point_of_interest_type", "bee_home") => Some(&["minecraft:beehive", "minecraft:bee_nest"]),
+        ("point_of_interest_type", "village") => Some(&VILLAGE),
+        _ => None,
+    }
+}
+
+fn full_id(s: &str) -> String {
+    if s.contains(':') { s.to_string() } else { format!("minecraft:{s}") }
 }
 
 fn enum_arg(r: &mut Reader, values: &[&'static str]) -> CResult<Arg> {
