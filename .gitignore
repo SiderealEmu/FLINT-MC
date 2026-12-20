@@ -8,3 +8,5 @@ flint.toml
 /tools/*/logs
 __pycache__/
 /plugin-sdk/target
+/tools/nethernet_bot/nethernet_bot
+nethernet-key.pem

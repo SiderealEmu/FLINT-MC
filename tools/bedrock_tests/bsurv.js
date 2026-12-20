@@ -53,6 +53,8 @@ async function main() {
   await new Promise(r => miner.once('spawn', r))
   await sleep(1500)
   const rid = BigInt(start.runtime_entity_id)
+  // Mobs send health attributes too: keep only the miner's own.
+  const own = p => BigInt(p.runtime_entity_id) === rid
   const eye = start.player_position
   const feet = { x: eye.x, y: Math.round((eye.y - 1.62) * 1000) / 1000, z: eye.z }
   console.log('Miner spawned at', short(eye), 'rid', rid)
@@ -139,7 +141,7 @@ async function main() {
     transaction_data: { entity_runtime_id: rid, action_type: 'attack', hotbar_slot: 0, hand: 'main_hand',
       held_item: { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: undefined }, player_pos: eye, click_pos: { x: 0, y: 0, z: 0 } } } })
   await sleep(400)
-  const hp = (miner.got.update_attributes || []).slice(hpBefore).flatMap(p => p.attributes.filter(a => a.name === 'minecraft:health').map(a => a.current))
+  const hp = (miner.got.update_attributes || []).slice(hpBefore).filter(own).flatMap(p => p.attributes.filter(a => a.name === 'minecraft:health').map(a => a.current))
   check('punch from a Bedrock player hurts', hp.includes(19), hp.join(','))
 
   // Fall into the void.
@@ -152,7 +154,7 @@ async function main() {
   await sleep(300)
   const death = (miner.got.death_info || [])[0]
   check('death screen info sent', death, short(death))
-  const healths = (miner.got.update_attributes || []).flatMap(p => p.attributes.filter(a => a.name === 'minecraft:health').map(a => a.current))
+  const healths = (miner.got.update_attributes || []).filter(own).flatMap(p => p.attributes.filter(a => a.name === 'minecraft:health').map(a => a.current))
   check('health reached 0', healths.includes(0), healths.join(','))
   check('Watcher sees the hurt', (watcher.got.entity_event || []).some(p => BigInt(p.runtime_entity_id) === rid && (p.event_id === 'hurt_animation' || p.event_id === 2)),
     short((watcher.got.entity_event || []).map(p => p.event_id)))
@@ -163,7 +165,7 @@ async function main() {
   await sleep(600)
   const rs = (miner.got.respawn || []).find(p => p.state === 1)
   check('respawn position sent', rs, short(rs))
-  const after = (miner.got.update_attributes || []).flatMap(p => p.attributes.filter(a => a.name === 'minecraft:health').map(a => a.current))
+  const after = (miner.got.update_attributes || []).filter(own).flatMap(p => p.attributes.filter(a => a.name === 'minecraft:health').map(a => a.current))
   check('health restored', after[after.length - 1] === 20, after.slice(-3).join(','))
   check('no decode errors', !miner.log.length && !watcher.log.length, miner.log.concat(watcher.log).join('; '))
 
