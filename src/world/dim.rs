@@ -35,6 +35,9 @@ impl Dim {
         }
     }
 
+    /// Every dimension, in vanilla's tick order.
+    pub const ALL: [Dim; 3] = ALL;
+
     pub fn index(self) -> usize {
         self as usize
     }

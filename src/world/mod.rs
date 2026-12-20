@@ -433,6 +433,12 @@ impl World {
         world
     }
 
+    /// Which dimension this world is.
+    #[inline]
+    pub fn dim(&self) -> dim::Dim {
+        self.dim
+    }
+
     /// The world spawn point (block centre).
     pub fn spawn(&self) -> (f64, f64, f64) {
         *self.spawn.lock()
@@ -1184,6 +1190,46 @@ impl LightView for Area<'_> {
     }
     fn has_sky(&self) -> bool {
         self.slots[4].as_deref().is_none_or(|c| c.dim.has_skylight())
+    }
+}
+
+/// Every dimension of a world. The overworld is always open; the Nether and the End open the
+/// first time something needs them, so a dimension nobody visits costs no threads, memory or
+/// files.
+pub struct Worlds {
+    pub overworld: Arc<World>,
+    others: [OnceLock<Arc<World>>; 2],
+}
+
+impl Worlds {
+    pub fn new(overworld: Arc<World>) -> Arc<Self> {
+        Arc::new(Worlds { overworld, others: [OnceLock::new(), OnceLock::new()] })
+    }
+
+    /// The world of a dimension, opening it if it is not open yet.
+    pub fn get(&self, d: dim::Dim) -> Arc<World> {
+        match d {
+            dim::Dim::Overworld => self.overworld.clone(),
+            _ => self.others[d.index() - 1]
+                .get_or_init(|| {
+                    log::info!("Opening {}", d.key());
+                    World::open_dimension(&self.overworld, d)
+                })
+                .clone(),
+        }
+    }
+
+    /// The world of a dimension if it is open.
+    pub fn opened(&self, d: dim::Dim) -> Option<Arc<World>> {
+        match d {
+            dim::Dim::Overworld => Some(self.overworld.clone()),
+            _ => self.others[d.index() - 1].get().cloned(),
+        }
+    }
+
+    /// Every open world, the overworld first.
+    pub fn open(&self) -> Vec<Arc<World>> {
+        dim::Dim::ALL.iter().filter_map(|&d| self.opened(d)).collect()
     }
 }
 
