@@ -591,6 +591,12 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
 /// here (the command checks it when it runs).
 fn registry_has(reg: &str, id: &str) -> Option<bool> {
     let reg = reg.strip_prefix("minecraft:").unwrap_or(reg);
+    // Advancements come from data packs too: ask the loaded set once there is one.
+    if reg == "advancement" {
+        if let Some(found) = crate::game::advancement::exists(id) {
+            return Some(found);
+        }
+    }
     let Some(short) = id.strip_prefix("minecraft:") else { return Some(false) };
     let data = |dir: &str| crate::data::items::datapack_json(&format!("{dir}/{short}")).is_some();
     Some(match reg {
