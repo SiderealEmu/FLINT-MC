@@ -270,7 +270,8 @@ pub enum Event {
     Inventory { slots: Vec<(u8, ItemStack)>, cursor: Option<ItemStack>, state_id: i32 },
     /// A container screen opened (the inventory screen is never opened by the server).
     /// `title` is a custom name (text component) when the block has one.
-    OpenScreen { window: u8, kind: menu::MenuKind, block: Option<[i32; 3]>, title: Option<crate::nbt::Tag> },
+    OpenScreen { window: u8, kind: menu::MenuKind, block: Option<[i32; 3]>, title: Option<crate::nbt::Tag>, /// The vehicle whose chest this is (chest boats).
+        entity: Option<i32> },
     /// Every slot of the open screen (Java slot order) and the cursor, for a full resend.
     ScreenContent { window: u8, state_id: i32, slots: Vec<ItemStack>, cursor: ItemStack },
     /// Changed slots of the open screen that are not player inventory slots.
@@ -322,6 +323,9 @@ pub enum Event {
     SpawnPoint { dim: crate::world::dim::Dim, pos: [i32; 3] },
     /// Push the player (knockback).
     Velocity([f64; 3]),
+    /// Where the server has the vehicle the player steers (its client moved it somewhere
+    /// it cannot be): Java `MOVE_VEHICLE`.
+    VehicleMove { id: i32, pos: [f64; 3], yaw: f32, pitch: f32 },
     GameMode(u8),
     Experience { progress: f32, level: i32, total: i32 },
     /// Eating or drinking finished.
@@ -471,6 +475,17 @@ pub enum ToGame {
     /// Get off what the player rides (Bedrock's "leave vehicle"; Java clients dismount by
     /// sneaking).
     Dismount { id: i32 },
+    /// The player steering a vehicle moved it (Java `MOVE_VEHICLE`; Bedrock's
+    /// `PlayerAuthInput` while its client predicts the vehicle).
+    MoveVehicle { id: i32, pos: [f64; 3], yaw: f32, pitch: f32, on_ground: Option<bool> },
+    /// The keys held by a player whose client leaves the boat it steers to the server
+    /// (`mob::vehicle::boat::key` bits; Bedrock clients that do not predict their vehicle).
+    SteerBoat { id: i32, keys: u8 },
+    /// Which paddles of the boat the player steers are moving (Java `PADDLE_BOAT`, Bedrock
+    /// paddling input flags).
+    Paddle { id: i32, left: bool, right: bool },
+    /// The inventory key while riding something with a screen of its own (chest boats).
+    VehicleInventory { id: i32 },
     /// Save everyone (shutdown); replies when done.
     Save { reply: oneshot::Sender<()> },
     /// Shut down: the game loop ends, plugins stop, everything is saved, then the reply
@@ -489,7 +504,8 @@ impl ToGame {
     pub fn player(&self) -> Option<i32> {
         match self {
             ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::Swing { id, .. } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } => Some(*id),
-            ToGame::LeaveBed { id } | ToGame::Dismount { id } => Some(*id),
+            ToGame::LeaveBed { id } | ToGame::Dismount { id } | ToGame::VehicleInventory { id } => Some(*id),
+            ToGame::MoveVehicle { id, .. } | ToGame::Paddle { id, .. } | ToGame::SteerBoat { id, .. } => Some(*id),
             ToGame::Join { .. } | ToGame::Save { .. } | ToGame::Stop { .. } | ToGame::ServerCommand { .. } => None,
         }
     }

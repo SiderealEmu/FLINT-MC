@@ -55,6 +55,7 @@ pub(super) struct Env {
     monsters_burn: bool,
     max_cramming: i32,
     mob_drops: bool,
+    entity_drops: bool,
     universal_anger: bool,
     forgive_dead_players: bool,
     spawn_monsters: bool,
@@ -79,6 +80,7 @@ impl Env {
             monsters_burn: self.monsters_burn,
             max_cramming: self.max_cramming,
             mob_drops: self.mob_drops,
+            entity_drops: self.entity_drops,
             universal_anger: self.universal_anger,
             forgive_dead_players: self.forgive_dead_players,
             spawn_monsters: self.spawn_monsters,
@@ -115,6 +117,7 @@ fn mob_ent(m: &Mob) -> Ent {
     set(Ent::CAT_RELAXED, m.ty == mob::types_gen::id::CAT && (m.data.bool(mob::types_gen::meta::CAT_IS_LYING) || m.data.bool(mob::types_gen::meta::CAT_RELAX_STATE_ONE)));
     set(Ent::SILENT, m.silent);
     set(Ent::RIDDEN, !m.passengers.is_empty());
+    set(Ent::SOLID, m.solid);
     set(Ent::CHARGED, m.ty == mob::types_gen::id::CREEPER && m.data.bool(mob::types_gen::meta::CREEPER_IS_POWERED));
     set(Ent::SCARED, m.ty == mob::types_gen::id::ARMADILLO && m.data.int(mob::types_gen::meta::ARMADILLO_ARMADILLO_STATE) != 0);
     let id = |s: usize| m.equipment[s].id;
@@ -164,6 +167,9 @@ fn player_ent(p: &Player, now: u64) -> Ent {
     }
     if p.sprinting {
         flags |= Ent::SPRINTING;
+    }
+    if p.env.sneaking {
+        flags |= Ent::CROUCHING;
     }
     if p.is_flying() {
         flags |= Ent::FLYING;
@@ -234,6 +240,7 @@ impl Sim {
             monsters_burn: mob::monsters_burn(dim, day_time),
             max_cramming: self.rules.int("max_entity_cramming"),
             mob_drops: self.rules.bool("mob_drops"),
+            entity_drops: self.rules.bool("entity_drops"),
             universal_anger: self.rules.bool("universal_anger"),
             forgive_dead_players: self.rules.bool("forgive_dead_players"),
             // ServerLevel.isSpawningMonsters.
@@ -945,6 +952,26 @@ impl Sim {
                 }
                 Action::PlaceCarried { by, pos, state } => self.place_carried(by, pos, state, &region),
                 Action::Fight(ev) => self.fight_event(ev),
+                Action::Mount { passenger, vehicle, force } => {
+                    self.start_riding(passenger, vehicle, force);
+                }
+                Action::Eject { vehicle } => self.eject_passengers(vehicle),
+                Action::Spill { pos, mut items, loot } => {
+                    if let Some(table) = loot {
+                        let rolled = {
+                            let sim = std::cell::RefCell::new(&mut *self);
+                            let explore = |req: &crate::game::loot::ExploreMap| sim.borrow_mut().explore_map(req);
+                            let ctx = crate::game::loot::Ctx { origin: Some([pos[0] as f64 + 0.5, pos[1] as f64 + 0.5, pos[2] as f64 + 0.5]), explore: Some(&explore), ..Default::default() };
+                            crate::game::loot::roll(&table, &ctx)
+                        };
+                        let mut slots = vec![ItemStack::EMPTY; 27];
+                        crate::game::loot::fill(&mut slots, rolled);
+                        items.extend(slots.into_iter().filter(|s| !s.is_empty()));
+                    }
+                    self.drop_contents(pos, items)
+                }
+                Action::OpenVehicle { player, vehicle } => self.open_vehicle(player, vehicle),
+                Action::VehiclePos { player, vehicle } => self.send_vehicle_pos(player, vehicle),
                 Action::Pickup { .. }
                 | Action::LowerCauldron { .. }
                 | Action::Portal { .. }

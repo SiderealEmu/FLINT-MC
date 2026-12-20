@@ -37,6 +37,7 @@ pub mod track;
 pub mod types;
 #[rustfmt::skip]
 pub mod types_gen;
+pub mod vehicle;
 pub mod view;
 
 use crate::game::ItemStack;
@@ -378,6 +379,35 @@ pub enum Action {
     },
     /// Something for the End's dragon fight (`sim::dragon_fight`).
     Fight(dragon::FightEvent),
+    /// `passenger.startRiding(vehicle, force)`: a mob pulled into a boat or a minecart, a
+    /// player getting in.
+    Mount {
+        passenger: i32,
+        vehicle: i32,
+        force: bool,
+    },
+    /// `ejectPassengers`: everyone gets off a vehicle.
+    Eject {
+        vehicle: i32,
+    },
+    /// `Containers.dropContents`: a container's items scatter around a block.
+    Spill {
+        pos: [i32; 3],
+        items: Vec<ItemStack>,
+        /// A loot table that was never opened: its roll scatters with the items.
+        loot: Option<String>,
+    },
+    /// A player opens the chest of a vehicle (chest boats, chest and hopper minecarts).
+    OpenVehicle {
+        player: i32,
+        vehicle: i32,
+    },
+    /// Tell the player steering a vehicle where the server has it (Java `MOVE_VEHICLE`):
+    /// its client moved it somewhere it cannot be.
+    VehiclePos {
+        player: i32,
+        vehicle: i32,
+    },
 }
 
 /// A mob made during a tick, waiting to join the world.
@@ -427,6 +457,8 @@ pub struct Cx<'a> {
     /// Game rules mobs read.
     pub max_cramming: i32,
     pub mob_drops: bool,
+    /// The `entity_drops` rule: broken boats, minecarts and the like drop their items.
+    pub entity_drops: bool,
     pub universal_anger: bool,
     pub forgive_dead_players: bool,
     /// `ServerLevel.isSpawningMonsters`: the spawn_mobs and spawn_monsters rules.
