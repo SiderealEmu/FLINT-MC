@@ -209,13 +209,21 @@ impl Sim {
         matches!(ty, "sign" | "hanging_sign").then(|| (ty, self.world.block_entity(pos[0], pos[1], pos[2]).unwrap_or_default()))
     }
 
-    /// Save a sign and tell everyone who sees it (vanilla `markUpdated`).
+    /// Save a sign and tell everyone who sees it (vanilla `markUpdated`: the block is sent
+    /// again, and its block entity follows it).
     fn sign_store(&mut self, pos: P, ty: &'static str, be: Compound) {
-        self.world.set_block_entity(pos[0], pos[1], pos[2], ty, be.clone());
-        let state = self.bs(pos);
-        // Block changes go out first, as vanilla sends them before block entity data.
+        self.world.set_block_entity(pos[0], pos[1], pos[2], ty, be);
+        self.mark_changed(pos);
         self.send_block_changes();
-        self.broadcast(Event::BlockEntityData { x: pos[0], y: pos[1], z: pos[2], state, ty, data: Arc::new(be) });
+    }
+
+    /// Vanilla sends a changed block's block entity right after the block
+    /// (`ChunkHolder.broadcastBlockEntityIfNeeded`). Signs do the same, so their text follows
+    /// every change of the block (a sign going under water keeps its text on Bedrock, whose
+    /// clients take a block update as a blank sign).
+    pub(super) fn sign_block_event(&self, pos: P, state: u16) -> Option<Event> {
+        let (ty, be) = self.sign_entity(pos)?;
+        Some(Event::BlockEntityData { x: pos[0], y: pos[1], z: pos[2], state, ty, data: Arc::new(be) })
     }
 
     /// Whether someone else holds the sign's editor (`otherPlayerIsEditingSign`). An editor
@@ -245,15 +253,20 @@ impl Sim {
         self.bx.sign_editors.insert((self.players.dim, pos), (id, front));
         // The client needs the sign itself before the editor opens on it.
         self.send_block_changes();
-        self.resend_block(id, pos);
+        let state = self.bs(pos);
         if let Some(p) = self.players.get(&id) {
-            p.send(Event::Fx(Fx::OpenSign { pos, front }));
+            p.send(Event::Fx(Fx::OpenSign { pos, front, state }));
         }
     }
 
     /// `SignBlock.setPlacedBy`: a sign just placed opens its editor on the front.
     pub(super) fn sign_placed(&mut self, id: i32, pos: P) {
-        let Some((_, be)) = self.sign_entity(pos) else { return };
+        let Some((ty, mut be)) = self.sign_entity(pos) else { return };
+        // Vanilla sends a changed block's block entity after the block: text the item carried
+        // (a sign picked with its data in creative) shows at once. A new sign has both sides
+        // and the wax flag from the start, as vanilla saves them.
+        sign_fields(&mut be, None, false);
+        self.sign_store(pos, ty, be.clone());
         if be.int("is_waxed").unwrap_or(0) == 0 && SignText::read(&be, true).editable() {
             self.sign_open(id, pos, true);
         }

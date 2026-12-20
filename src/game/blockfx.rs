@@ -5,8 +5,13 @@
 /// What the game tells connections.
 #[derive(Debug)]
 pub enum Fx {
-    /// Open the sign editor on the sign at `pos` (`front`: which side).
-    OpenSign { pos: [i32; 3], front: bool },
+    /// Open the sign editor on the sign at `pos` (`front`: which side). Java is sent the
+    /// sign's block (`state`) again first, as vanilla's `openTextEdit` does.
+    OpenSign { pos: [i32; 3], front: bool, state: u16 },
+    /// A block entity sent again after its block was re-sent to one player (the answer to a
+    /// click). Bedrock takes a block update as a fresh block and would show a blank sign;
+    /// Java keeps the block entity it has, and vanilla sends it nothing here.
+    BlockActor { pos: [i32; 3], state: u16, data: std::sync::Arc<crate::nbt::Compound> },
     /// An arm swing the server decided on (vanilla `SUCCESS_SERVER`): the player's own
     /// client did not predict it, so it is told too.
     Swing { id: i32, offhand: bool },
@@ -18,7 +23,7 @@ pub enum Fx {
 impl Fx {
     /// Events one connection gets whatever its distance (they are sent to one player).
     pub fn for_one(&self) -> bool {
-        matches!(self, Fx::OpenSign { .. })
+        matches!(self, Fx::OpenSign { .. } | Fx::BlockActor { .. })
     }
 }
 

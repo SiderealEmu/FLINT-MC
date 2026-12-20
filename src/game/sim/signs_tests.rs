@@ -53,7 +53,7 @@ fn click(s: &mut Sim, id: i32, p: P) {
 
 fn opened(evs: &[Arc<Event>]) -> Option<(P, bool)> {
     evs.iter().find_map(|e| match &**e {
-        Event::Fx(Fx::OpenSign { pos, front }) => Some((*pos, *front)),
+        Event::Fx(Fx::OpenSign { pos, front, .. }) => Some((*pos, *front)),
         _ => None,
     })
 }
@@ -320,13 +320,76 @@ fn a_hanging_sign_held_under_another_hangs_below_it() {
     give(&mut s, id, "oak_hanging_sign", 2);
     // The underside: the held sign is placed, the editor of the upper one stays shut.
     s.use_item_on(id, 0, 0, -58, 0, 0, [0.5, 0.0, 0.5], false);
-    assert!(registry().block_of(s.bs([0, -59, 0])).name.ends_with("hanging_sign"), "chained below");
+    let r = registry();
+    let below = s.bs([0, -59, 0]);
+    assert_eq!(r.block_of(below).name, "oak_hanging_sign", "chained below, not on a wall bracket");
+    // In line with the sign above (both on the z axis) it hangs squared, on two chains.
+    assert_eq!((r.prop(below, "attached"), r.prop(below, "rotation")), (Some("false"), Some("8")));
     assert_eq!(opened(&drain(&mut rx)).map(|o| o.0), Some([0, -59, 0]), "the new sign's editor opens");
     s.sign_update(id, [0, -59, 0], true, four("low", "", "", ""));
     assert_eq!(be(&s, [0, -59, 0]).str("id"), Some("minecraft:hanging_sign"));
     // A side face edits the sign clicked.
     s.use_item_on(id, 0, 0, -58, 0, 3, [0.5, 0.5, 1.0], false);
     assert_eq!(opened(&drain(&mut rx)).map(|o| o.0), Some([0, -58, 0]));
+}
+
+#[test]
+fn hanging_signs_hang_the_way_vanilla_hangs_them() {
+    let mut s = sim("sign_hang");
+    let r = registry();
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 1.5]);
+    s.players.get_mut(&id).unwrap().snap.pos.yaw = 45.0;
+    give(&mut s, id, "oak_hanging_sign", 16);
+    // Under a full block: squared to the player (south-west rounds to west, the sign faces east).
+    s.command_setblock([0, -57, 0], "stone");
+    s.use_item_on(id, 0, 0, -57, 0, 0, [0.5, 0.0, 0.5], false);
+    let st = s.bs([0, -58, 0]);
+    assert_eq!((r.block_of(st).name, r.prop(st, "attached"), r.prop(st, "rotation")), ("oak_hanging_sign", Some("false"), Some("12")));
+    // Sneaking: from the middle, at the player's own angle.
+    s.command_setblock([2, -57, 0], "stone");
+    s.use_item_on(id, 0, 2, -57, 0, 0, [0.5, 0.0, 0.5], true);
+    let st = s.bs([2, -58, 0]);
+    assert_eq!((r.prop(st, "attached"), r.prop(st, "rotation")), (Some("true"), Some("10")));
+    // Against the side of a block: a wall bracket across the face clicked, held by that block.
+    s.command_setblock([-2, -59, 0], "stone");
+    s.use_item_on(id, 0, -2, -59, 0, 5, [1.0, 0.5, 0.5], false);
+    let st = s.bs([-1, -59, 0]);
+    assert_eq!(r.block_of(st).name, "oak_wall_hanging_sign");
+    assert!(matches!(r.prop(st, "facing"), Some("north" | "south")), "across the x axis: {:?}", r.prop(st, "facing"));
+    // A second bracket in line with the first holds on to it.
+    s.use_item_on(id, 0, -1, -59, 0, 5, [1.0, 0.5, 0.5], false);
+    assert_eq!(r.block_of(s.bs([0, -59, 0])).name, "oak_wall_hanging_sign");
+    // With nothing above and nothing beside, there is nowhere to hang.
+    s.use_item_on(id, 0, 6, -61, 6, 1, [0.5, 1.0, 0.5], false);
+    assert_eq!(r.block_of(s.bs([6, -60, 6])).name, "air");
+}
+
+#[test]
+fn only_operators_place_signs_that_carry_text() {
+    use crate::nbt::Tag;
+    let data = |text: &str| {
+        let mut front = Compound::default();
+        front.insert("messages", Tag::List(8, vec![Tag::String(text.into()), Tag::String("".into()), Tag::String("".into()), Tag::String("".into())]));
+        let mut c = Compound::default();
+        c.insert("id", Tag::String("minecraft:sign".into()));
+        c.insert("front_text", Tag::Compound(front));
+        c.insert("allow_op_features", Tag::Byte(1));
+        Tag::Compound(c)
+    };
+    let mut s = sim("sign_item_data");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 1.5]);
+    s.players.get_mut(&id).unwrap().gamemode = 1;
+    give(&mut s, id, "oak_sign", 2);
+    let slot = s.players[&id].inv.selected;
+    s.players.get_mut(&id).unwrap().inv.slots[slot].set_component("block_entity_data", data("free commands"));
+    s.use_item_on(id, 0, 0, -61, 0, 1, [0.5, 1.0, 0.5], false);
+    assert_eq!(lines(&s, [0, -60, 0], true), ["", "", "", ""], "a creative player who is no operator places a blank sign");
+    assert_eq!(be(&s, [0, -60, 0]).int("allow_op_features"), None);
+    let name = s.players[&id].snap.name.to_string();
+    s.console_command(&format!("op {name}"), false);
+    assert!(s.level_of(id) >= 2);
+    s.use_item_on(id, 0, 3, -61, 0, 1, [0.5, 1.0, 0.5], false);
+    assert_eq!(lines(&s, [3, -60, 0], true)[0], "free commands", "an operator in creative keeps the item's text");
 }
 
 #[test]

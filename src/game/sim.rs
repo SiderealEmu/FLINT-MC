@@ -2329,6 +2329,7 @@ impl Sim {
         for (cx, cy, cz, s) in changes {
             self.set_block(cx, cy, cz, s, true);
         }
+        let stack = self.placed_item_data(id, [main.0, main.1, main.2], stack);
         self.apply_item_to_block(main.0, main.1, main.2, &stack);
         // Vanilla `setPlacedBy`.
         self.diode_placed([main.0, main.1, main.2]);

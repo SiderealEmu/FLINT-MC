@@ -6,7 +6,11 @@ use crate::game::blockfx::{Act, Fx};
 impl Play {
     pub(super) fn fx_event(&mut self, fx: &Fx) {
         match fx {
-            Fx::OpenSign { pos, front } => {
+            Fx::OpenSign { pos, front, state } => {
+                self.c.send(cb::BLOCK_UPDATE, |b| {
+                    b.block_pos(pos[0], pos[1], pos[2]);
+                    b.var(*state as i32);
+                });
                 self.c.send(cb::OPEN_SIGN_EDITOR, |b| {
                     b.block_pos(pos[0], pos[1], pos[2]);
                     // `SignTextSlot`: back 0, front 1.
@@ -23,7 +27,7 @@ impl Play {
                     });
                 }
             }
-            Fx::BedrockSound { .. } => {}
+            Fx::BedrockSound { .. } | Fx::BlockActor { .. } => {}
         }
     }
 

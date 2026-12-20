@@ -85,6 +85,45 @@ impl Sim {
         }
     }
 
+    /// Vanilla `BlockItem.updateCustomBlockEntityTag`: block entity data on the item of a
+    /// command block, lectern, sign or spawner only counts for operators in creative
+    /// (`canUseGameMasterBlocks`), so nobody else can place a sign that runs commands.
+    pub(super) fn placed_item_data(&self, id: i32, pos: P, mut stack: ItemStack) -> ItemStack {
+        if stack.component("block_entity_data").is_some() {
+            let name = registry().block_of(self.bs(pos)).name;
+            let op_only = matches!(crate::data::block_entities::of_block(name), Some("command_block" | "lectern" | "sign" | "hanging_sign" | "mob_spawner" | "trial_spawner"));
+            let game_master = self.players.get(&id).is_some_and(|p| p.gamemode == 1) && self.level_of(id) >= 2;
+            if op_only && !game_master {
+                stack.remove_component("block_entity_data");
+            }
+        }
+        stack
+    }
+
+    /// A block is being sent to clients: the block entity that goes out after it, for the
+    /// blocks of this area (an array read for every other block).
+    #[inline]
+    pub(super) fn block_entity_event(&self, pos: P, state: u16) -> Option<Event> {
+        if ib(state) != Ib::None { self.sign_block_event(pos, state) } else { None }
+    }
+
+    /// A block is being sent again to one player: what Bedrock needs after it.
+    #[inline]
+    pub(super) fn block_resent_event(&self, pos: P, state: u16) -> Option<Event> {
+        match self.block_entity_event(pos, state)? {
+            Event::BlockEntityData { data, .. } => Some(Event::Fx(Fx::BlockActor { pos, state, data })),
+            _ => None,
+        }
+    }
+
+    /// A block change just went out to everyone.
+    #[inline]
+    pub(super) fn block_sent(&mut self, pos: P, state: u16) {
+        if let Some(ev) = self.block_entity_event(pos, state) {
+            self.broadcast(ev);
+        }
+    }
+
     /// A player left: nothing of theirs stays behind.
     pub(super) fn block_player_left(&mut self, id: i32) {
         if !self.bx.sign_editors.is_empty() {

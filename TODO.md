@@ -67,7 +67,7 @@ dragon, natural spawning, riding and jockeys.
 
 ## Blocks and items
 
-- [ ] Signs and hanging signs: writing on them, dyes, glow ink, wax
+- [x] Signs and hanging signs: writing on them, dyes, glow ink, wax
 - [ ] Books: writing in a book and quill, signing it, lecterns
 - [ ] Jukeboxes and music discs
 - [ ] Decorated pots, chiseled bookshelves and shelves as storage

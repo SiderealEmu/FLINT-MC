@@ -99,7 +99,7 @@ pub(super) fn read_bedrock_nbt(r: &mut Reader) -> DResult<Compound> {
 impl Conn {
     pub(super) fn fx_event(&mut self, fx: &Fx) {
         match fx {
-            Fx::OpenSign { pos, front } => {
+            Fx::OpenSign { pos, front, .. } => {
                 self.send(OPEN_SIGN, |b| {
                     b.block_pos(pos[0], pos[1], pos[2]);
                     b.bool(*front);
@@ -115,6 +115,16 @@ impl Conn {
                         b.bool(false); // no swing source
                         b.u8(*offhand as u8);
                     });
+                }
+            }
+            Fx::BlockActor { pos, state, data } => {
+                if self.loaded.contains(&ChunkPos::of_block(pos[0], pos[2])) {
+                    if let Some(a) = crate::world::encode::bedrock_block_actor(pos[0], pos[1], pos[2], *state, Some(data)) {
+                        self.send(BLOCK_ACTOR_DATA, |b| {
+                            b.block_pos(pos[0], pos[1], pos[2]);
+                            crate::nbt::write_bedrock_network(&a, b);
+                        });
+                    }
                 }
             }
             Fx::BedrockSound { name, pos, volume, pitch } => {
