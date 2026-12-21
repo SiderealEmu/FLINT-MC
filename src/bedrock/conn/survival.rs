@@ -38,6 +38,7 @@ pub(super) fn container_type(kind: MenuKind) -> u8 {
         MenuKind::Crafter => 36,
         // Opened as the chest it is (`open_screen_event`).
         MenuKind::Playlist => 0,
+        MenuKind::Merchant => 15, // trade
     }
 }
 

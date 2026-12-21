@@ -175,6 +175,8 @@ mod poi_tests;
 #[cfg(test)]
 mod villager_tests;
 #[cfg(test)]
+mod trade_tests;
+#[cfg(test)]
 mod pickup_tests;
 #[cfg(test)]
 mod nether_tests;
@@ -188,6 +190,7 @@ mod levels;
 mod portal;
 mod bed;
 mod villagers;
+mod trading;
 mod gateway;
 mod gameevent;
 mod spawners;
@@ -954,12 +957,16 @@ impl Sim {
     fn close_screen(&mut self, id: i32, tell: bool) {
         self.plugin_menu_closing(id);
         self.lectern_closed(id);
+        let merchant = self.trading_with(id);
         let Some(p) = self.players.get_mut(&id) else { return };
         let sources = std::mem::take(&mut p.menu.sources);
         let (kind, block, spectator) = (p.menu.kind, p.menu.block, p.gamemode == 3);
         let (drops, closed) = p.close_menu();
         if let (true, Some(window)) = (tell, closed) {
             p.send(Event::ScreenClosed { window });
+        }
+        if let (Some(v), Some(_)) = (merchant, closed) {
+            self.trading_screen_closed(id, v);
         }
         for d in drops {
             self.throw_from(id, d, false);
@@ -1024,6 +1031,12 @@ impl Sim {
         let world = self.world.clone();
         let mut close = Vec::new();
         for p in self.players.values() {
+            if p.menu.kind == MenuKind::Merchant {
+                if !self.merchant_still_valid(p.snap.id) {
+                    close.push(p.snap.id);
+                }
+                continue;
+            }
             if let Some(Store::Entity(v)) = p.menu.sources.first() {
                 // ContainerEntity.isChestVehicleStillValid: the vehicle is there and within
                 // the player's entity reach plus four blocks.
@@ -1308,6 +1321,7 @@ impl Sim {
                     self.resync(id);
                 }
             }
+            ToGame::SelectTrade { id, item } => self.select_trade(id, item),
             ToGame::Rename { id, name } => {
                 let Some(p) = self.players.get(&id) else { return };
                 if p.dead || p.gamemode == 3 {

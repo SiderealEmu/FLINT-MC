@@ -11,7 +11,7 @@ use crate::data::items::slot;
 
 pub mod bundle;
 mod work;
-pub use work::{Check, Fx, Work, WorkReq};
+pub use work::{Check, Fx, Trade, Work, WorkReq};
 
 /// Where a slot's item is stored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,6 +93,8 @@ pub enum MenuKind {
     /// A single chest standing on a jukebox (vanilla `JukeboxMenu`): the chest's three rows,
     /// with the jukebox's playlist slot as data.
     Playlist,
+    /// Trading with a villager (vanilla `MerchantMenu`): two payment slots and the result.
+    Merchant,
 }
 
 /// Where a container screen's items are kept.
@@ -161,6 +163,7 @@ impl MenuKind {
             MenuKind::Beacon => 10,
             MenuKind::Crafter => 7,
             MenuKind::Playlist => 8,
+            MenuKind::Merchant => 20,
         })
     }
 
@@ -175,7 +178,7 @@ impl MenuKind {
             MenuKind::Hopper | MenuKind::BrewingStand => 5,
             MenuKind::Furnace | MenuKind::BlastFurnace | MenuKind::Smoker => 3,
             MenuKind::Stonecutter | MenuKind::Enchanting => 2,
-            MenuKind::Grindstone | MenuKind::Anvil | MenuKind::Cartography => 3,
+            MenuKind::Grindstone | MenuKind::Anvil | MenuKind::Cartography | MenuKind::Merchant => 3,
             MenuKind::Smithing | MenuKind::Loom => 4,
             MenuKind::Beacon => 1,
         }
@@ -183,7 +186,18 @@ impl MenuKind {
 
     /// Work blocks: screens whose slots belong to the screen, not to a block inventory.
     pub fn is_work(self) -> bool {
-        matches!(self, MenuKind::Stonecutter | MenuKind::Smithing | MenuKind::Grindstone | MenuKind::Anvil | MenuKind::Enchanting | MenuKind::Loom | MenuKind::Cartography | MenuKind::Beacon)
+        matches!(
+            self,
+            MenuKind::Stonecutter
+                | MenuKind::Smithing
+                | MenuKind::Grindstone
+                | MenuKind::Anvil
+                | MenuKind::Enchanting
+                | MenuKind::Loom
+                | MenuKind::Cartography
+                | MenuKind::Beacon
+                | MenuKind::Merchant
+        )
     }
 
     /// How many data slots the Java client's menu has: a value past them would crash it, so
@@ -262,6 +276,7 @@ impl MenuKind {
             MenuKind::Cartography => "container.cartography_table",
             MenuKind::Beacon => "container.beacon",
             MenuKind::Crafter => "container.crafter",
+            MenuKind::Merchant => "merchant.trades",
         }
     }
 }
@@ -392,6 +407,7 @@ impl Menu {
             (MenuKind::Cartography, 0) => Rule::In(Check::Map),
             (MenuKind::Cartography, _) => Rule::In(Check::MapExtra),
             (MenuKind::Beacon, _) => Rule::In(Check::Payment),
+            // A merchant's payment slots take anything (plain `Slot`s).
             _ => Rule::Any,
         };
         let mut v: Vec<Slot> = (0..n).map(|i| Slot { at: At::Own(i), rule: rule(i) }).collect();
@@ -692,6 +708,13 @@ impl View<'_> {
         // Taking the result must not recompute it before `on_take` uses the grid up.
         let at = self.menu.slots[i].at;
         self.put(at, s);
+        // A work screen's input taken out changes its result (`slotsChanged`; a merchant's
+        // `MerchantContainer.removeItem` looks for the trade again).
+        if let At::Own(o) = at {
+            if self.menu.kind.is_work() && !matches!(self.rule(i), Rule::Out) && work::result_slot(self.menu.kind) != Some(o) && !out.is_empty() {
+                self.work_changed();
+            }
+        }
         out
     }
 
@@ -907,6 +930,18 @@ impl View<'_> {
                     _ if into_inputs && i >= inv && i < end => vec![(0, r, false)],
                     _ if i >= inv && i < use_row => vec![(use_row, end, false)],
                     _ if i >= use_row && i < end => vec![(inv, use_row, false)],
+                    _ => vec![],
+                };
+                (v, None)
+            }
+            // MerchantMenu.quickMoveStack: payments and the result go to the inventory, the
+            // inventory moves between its main part and the hotbar.
+            MenuKind::Merchant => {
+                let v = match i {
+                    2 => vec![(3, 39, true)],
+                    0 | 1 => vec![(3, 39, false)],
+                    3..=29 => vec![(30, 39, false)],
+                    30..=38 => vec![(3, 30, false)],
                     _ => vec![],
                 };
                 (v, None)

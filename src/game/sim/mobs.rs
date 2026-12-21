@@ -1287,6 +1287,10 @@ impl Sim {
                     self.villager_compost(id, pos);
                     region.invalidate(pos[0], pos[2]);
                 }
+                Action::StartTrading { villager, player, main_hand } => self.villager_trade_click(villager, player, main_hand),
+                Action::StopTrading { villager } => self.stop_trading(villager),
+                Action::TradesChanged { id } => self.trades_changed(id),
+                Action::DrawOffers { id } => self.ensure_offers(id),
                 Action::Pickup { .. }
                 | Action::LowerCauldron { .. }
                 | Action::Portal { .. }
