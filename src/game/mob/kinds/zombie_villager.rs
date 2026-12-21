@@ -185,7 +185,7 @@ fn finish_conversion(m: &mut Mob, cx: &mut Cx) {
             vs.kept.insert("Gossips", g.clone());
         }
         if let Some(o) = &s.offers {
-            vs.kept.insert("Offers", o.clone());
+            villager::set_offers_tag(vs, o);
         }
         vs.xp = s.xp;
     }
@@ -255,7 +255,7 @@ pub fn infect(victim: &mut Mob, cx: &mut Cx, d: &Damage) -> bool {
     b.finalize_spawn(&mut z, cx, &mut Group { started: true, baby: false, flag: true, ..Group::default() });
     villager::set(&mut z, villager::get(victim));
     let (gossips, offers, xp) = match &victim.kind {
-        Kind::Villager(v) => (v.kept.get("Gossips").cloned(), v.kept.get("Offers").cloned(), v.xp),
+        Kind::Villager(v) => (v.kept.get("Gossips").cloned(), villager::offers_tag(victim), v.xp),
         _ => (None, None, 0),
     };
     let s = st(&mut z);

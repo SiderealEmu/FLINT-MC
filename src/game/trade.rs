@@ -1,0 +1,466 @@
+//! Merchant offers: vanilla `MerchantOffer`, `ItemCost` and `MerchantOffers`, and the
+//! data-driven trades that make them (26.x data pack folders `trade_set` and
+//! `villager_trade`: `TradeSet`, `VillagerTrade`, `TradeCost`). Villagers keep a list of
+//! these; the trading screen (menu/work.rs) works on a copy of it.
+
+use super::item::ItemStack;
+use super::{enchant, loot};
+use crate::data::items;
+use crate::nbt::{Compound, Tag};
+use crate::net::buf::Put;
+use serde_json::Value;
+
+/// `ItemCost`: an item, how many, and the components a paid item must have exactly.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cost {
+    pub item: u16,
+    pub count: i32,
+    /// `DataComponentExactPredicate`, in save form ("minecraft:name" -> value).
+    pub components: Option<Box<Compound>>,
+}
+
+/// Two values of one component are the same (a potion's contents may be saved as just the
+/// potion's id or as a compound holding only that id).
+fn same_component(a: &Tag, b: &Tag) -> bool {
+    let short = |t: &Tag| match t {
+        Tag::Compound(c) if c.0.len() == 1 => c.get("potion").cloned(),
+        _ => None,
+    };
+    a == b || short(a).as_ref() == Some(b) || short(b).as_ref() == Some(a)
+}
+
+impl Cost {
+    pub fn new(item: u16, count: i32) -> Cost {
+        Cost { item, count, components: None }
+    }
+
+    /// `ItemCost.itemStack`: the cost as a stack (with its components).
+    pub fn stack(&self) -> ItemStack {
+        let mut s = ItemStack::new(self.item, self.count.clamp(1, 99) as u8);
+        s.components = self.components.clone();
+        s
+    }
+
+    /// `ItemCost.test`: the right item, with every component the cost asks for.
+    pub fn test(&self, s: &ItemStack) -> bool {
+        if s.is_empty() || s.id != self.item {
+            return false;
+        }
+        self.components
+            .as_ref()
+            .is_none_or(|c| c.0.iter().all(|(k, v)| s.components.as_ref().and_then(|have| have.get(k)).is_some_and(|h| same_component(h, v))))
+    }
+
+    fn to_nbt(&self) -> Compound {
+        let mut c = Compound::new();
+        c.insert("id", Tag::String(format!("minecraft:{}", items::item(self.item).name)));
+        c.insert("count", Tag::Int(self.count));
+        if let Some(comp) = &self.components {
+            c.insert("components", Tag::Compound((**comp).clone()));
+        }
+        c
+    }
+
+    fn from_nbt(c: &Compound) -> Option<Cost> {
+        let item = c.str("id").and_then(items::item_id)?;
+        let count = c.int("count").unwrap_or(1).clamp(1, 99) as i32;
+        let components = c.compound("components").filter(|c| !c.0.is_empty()).map(|c| Box::new(c.clone()));
+        Some(Cost { item, count, components })
+    }
+
+    /// `ItemCost.STREAM_CODEC`.
+    fn write_java(&self, b: &mut Vec<u8>) {
+        b.var(self.item as i32);
+        b.var(self.count);
+        super::item::write_java_exact(self.components.as_deref(), b);
+    }
+}
+
+/// `MerchantOffer`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Offer {
+    /// What the merchant wants (`baseCostA`), and the second item some trades want.
+    pub buy: Cost,
+    pub buy_b: Option<Cost>,
+    pub sell: ItemStack,
+    pub uses: i32,
+    pub max_uses: i32,
+    pub reward_exp: bool,
+    /// `specialPriceDiff`: reputation and Hero of the Village take this off the price.
+    pub special_price: i32,
+    pub demand: i32,
+    pub price_multiplier: f32,
+    pub xp: i32,
+}
+
+impl Offer {
+    pub fn new(buy: Cost, buy_b: Option<Cost>, sell: ItemStack, max_uses: i32, xp: i32, price_multiplier: f32) -> Offer {
+        Offer { buy, buy_b, sell, uses: 0, max_uses, reward_exp: true, special_price: 0, demand: 0, price_multiplier, xp }
+    }
+
+    /// `getModifiedCostCount`: the price after demand and special prices, at least one and
+    /// at most a stack.
+    fn modified_cost(&self) -> i32 {
+        let base = self.buy.count;
+        let demand = ((base * self.demand) as f32 * self.price_multiplier).floor().max(0.0) as i64;
+        let max = self.buy.stack().max_stack() as i64;
+        (base as i64 + demand + self.special_price as i64).clamp(1, max) as i32
+    }
+
+    /// `getBaseCostA`.
+    pub fn base_cost_a(&self) -> ItemStack {
+        self.buy.stack()
+    }
+
+    /// `getCostA`: the first item at today's price.
+    pub fn cost_a(&self) -> ItemStack {
+        self.buy.stack().with_count(self.modified_cost() as u8)
+    }
+
+    /// `getCostB`.
+    pub fn cost_b(&self) -> ItemStack {
+        self.buy_b.as_ref().map_or(ItemStack::EMPTY, Cost::stack)
+    }
+
+    /// `updateDemand`: more trades than are left raise the price, fewer lower it.
+    pub fn update_demand(&mut self) {
+        self.demand += self.uses - (self.max_uses - self.uses);
+    }
+
+    pub fn out_of_stock(&self) -> bool {
+        self.uses >= self.max_uses
+    }
+
+    pub fn needs_restock(&self) -> bool {
+        self.uses > 0
+    }
+
+    /// `satisfiedBy`: the two payment stacks pay for this offer.
+    pub fn satisfied_by(&self, a: &ItemStack, b: &ItemStack) -> bool {
+        if !self.buy.test(a) || (a.count as i32) < self.modified_cost() {
+            return false;
+        }
+        match &self.buy_b {
+            None => b.is_empty(),
+            Some(c) => c.test(b) && b.count as i32 >= c.count,
+        }
+    }
+
+    /// `take`: pay for the offer out of the two stacks.
+    pub fn take(&self, a: &mut ItemStack, b: &mut ItemStack) -> bool {
+        if !self.satisfied_by(a, b) {
+            return false;
+        }
+        a.shrink(self.cost_a().count);
+        let cb = self.cost_b();
+        if !cb.is_empty() {
+            b.shrink(cb.count);
+        }
+        true
+    }
+
+    /// `MerchantOffer.CODEC`.
+    pub fn to_nbt(&self) -> Compound {
+        let mut c = Compound::new();
+        c.insert("buy", Tag::Compound(self.buy.to_nbt()));
+        if let Some(b) = &self.buy_b {
+            c.insert("buyB", Tag::Compound(b.to_nbt()));
+        }
+        c.insert("sell", Tag::Compound(self.sell.to_nbt()));
+        c.insert("uses", Tag::Int(self.uses));
+        c.insert("maxUses", Tag::Int(self.max_uses));
+        c.insert("rewardExp", Tag::Byte(self.reward_exp as i8));
+        c.insert("specialPrice", Tag::Int(self.special_price));
+        c.insert("demand", Tag::Int(self.demand));
+        c.insert("priceMultiplier", Tag::Float(self.price_multiplier));
+        c.insert("xp", Tag::Int(self.xp));
+        c
+    }
+
+    pub fn from_nbt(c: &Compound) -> Option<Offer> {
+        let buy = Cost::from_nbt(c.compound("buy")?)?;
+        let sell = ItemStack::from_nbt(c.compound("sell")?);
+        if sell.is_empty() {
+            return None;
+        }
+        Some(Offer {
+            buy,
+            buy_b: c.compound("buyB").and_then(Cost::from_nbt),
+            sell,
+            uses: c.int("uses").unwrap_or(0) as i32,
+            max_uses: c.int("maxUses").unwrap_or(4) as i32,
+            reward_exp: c.get("rewardExp").and_then(Tag::as_i64).is_none_or(|v| v != 0),
+            special_price: c.int("specialPrice").unwrap_or(0) as i32,
+            demand: c.int("demand").unwrap_or(0) as i32,
+            price_multiplier: match c.get("priceMultiplier") {
+                Some(Tag::Float(f)) => *f,
+                Some(Tag::Double(d)) => *d as f32,
+                _ => 0.0,
+            },
+            xp: c.int("xp").unwrap_or(1) as i32,
+        })
+    }
+
+    /// `MerchantOffer.writeToStream`.
+    fn write_java(&self, b: &mut Vec<u8>) {
+        self.buy.write_java(b);
+        self.sell.write_java(b);
+        match &self.buy_b {
+            Some(c) => {
+                b.push(1);
+                c.write_java(b);
+            }
+            None => b.push(0),
+        }
+        b.push(self.out_of_stock() as u8);
+        for v in [self.uses, self.max_uses, self.xp, self.special_price] {
+            b.extend_from_slice(&v.to_be_bytes());
+        }
+        b.extend_from_slice(&self.price_multiplier.to_be_bytes());
+        b.extend_from_slice(&self.demand.to_be_bytes());
+    }
+}
+
+/// `MerchantOffers.getRecipeFor`: the offer the two stacks pay for (the selected one only,
+/// when a trade is selected).
+pub fn recipe_for(offers: &[Offer], a: &ItemStack, b: &ItemStack, hint: i32) -> Option<usize> {
+    if hint > 0 && (hint as usize) < offers.len() {
+        let i = hint as usize;
+        return offers[i].satisfied_by(a, b).then_some(i);
+    }
+    offers.iter().position(|o| o.satisfied_by(a, b))
+}
+
+/// `MerchantOffers.CODEC`: {Recipes: [...]}.
+pub fn offers_to_nbt(offers: &[Offer]) -> Compound {
+    let mut c = Compound::new();
+    c.insert("Recipes", Tag::List(10, offers.iter().map(|o| Tag::Compound(o.to_nbt())).collect()));
+    c
+}
+
+/// Offers in save form; broken ones are left out.
+pub fn offers_from_nbt(c: &Compound) -> Vec<Offer> {
+    match c.get("Recipes") {
+        Some(Tag::List(_, l)) => l.iter().filter_map(|t| if let Tag::Compound(c) = t { Offer::from_nbt(c) } else { None }).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// `ClientboundMerchantOffersPacket`'s body after the container id.
+pub fn write_java_offers(offers: &[Offer], level: i32, xp: i32, show_progress: bool, can_restock: bool, b: &mut Vec<u8>) {
+    b.var(offers.len() as i32);
+    for o in offers {
+        o.write_java(b);
+    }
+    b.var(level);
+    b.var(xp);
+    b.push(show_progress as u8);
+    b.push(can_restock as u8);
+}
+
+// ---------------------------------------------------------------- the data pack's trades
+
+/// `ItemStackTemplate`: {id, count, components} in JSON.
+fn template(v: &Value) -> ItemStack {
+    match loot::json_to_tag(v) {
+        Tag::Compound(c) => ItemStack::from_nbt(&c),
+        _ => ItemStack::EMPTY,
+    }
+}
+
+/// `TradeCost.toItemCost`: the count drawn, plus what the given item adds, kept within a
+/// stack (zero makes no offer).
+fn trade_cost(v: &Value, ctx: &loot::Ctx, additional: i32) -> Option<Cost> {
+    let item = v["id"].as_str().and_then(items::item_id)?;
+    let count = if v["count"].is_null() { 1 } else { loot::int_value(&v["count"], ctx) };
+    let max = items::item(item).max_stack as i64;
+    let count = (count as i64 + additional as i64).clamp(0, max) as i32;
+    let components = match &v["components"] {
+        Value::Object(_) => match loot::json_to_tag(&v["components"]) {
+            Tag::Compound(c) if !c.0.is_empty() => Some(Box::new(c)),
+            _ => None,
+        },
+        _ => None,
+    };
+    Some(Cost { item, count, components })
+}
+
+/// `VillagerTrade.getOffer`: one trade's offer, or None when the merchant does not qualify
+/// or the item modifiers or prices rule it out.
+pub fn roll_trade(t: &Value, ctx: &loot::Ctx) -> Option<Offer> {
+    if !t["merchant_predicate"].is_null() && !loot::test_condition(&t["merchant_predicate"], ctx) {
+        return None;
+    }
+    let mut result = template(&t["gives"]);
+    if result.is_empty() {
+        return None;
+    }
+    if !t["given_item_modifier"].is_null() {
+        result = loot::modify_stack(&t["given_item_modifier"], ctx, result);
+        if result.is_empty() {
+            return None;
+        }
+    }
+    let mut additional = 0;
+    if let Some(v) = result.component("additional_trade_cost").and_then(Tag::as_i64) {
+        additional += v as i32;
+        result.remove_component("additional_trade_cost");
+    }
+    if let Some(set) = t["double_trade_price_enchantments"].as_str() {
+        let doubled = loot::registry_ids("enchantment", set);
+        let stored = enchant::read(&result, "stored_enchantments");
+        let all = enchant::all();
+        if stored.iter().any(|(id, _)| doubled.iter().any(|d| d == all[*id as usize].key)) {
+            additional *= 2;
+        }
+    }
+    let buy = trade_cost(&t["wants"], ctx, additional).filter(|c| c.count >= 1)?;
+    let buy_b = match &t["additional_wants"] {
+        Value::Null => None,
+        v => Some(trade_cost(v, ctx, 0).filter(|c| c.count >= 1)?),
+    };
+    let int = |k: &str, default: i32| if t[k].is_null() { default } else { loot::int_value(&t[k], ctx) };
+    let max_uses = int("max_uses", 4).max(1);
+    let xp = int("xp", 1).max(0);
+    let discount = if t["reputation_discount"].is_null() { 0.0 } else { loot::float_value(&t["reputation_discount"], ctx) }.max(0.0);
+    Some(Offer::new(buy, buy_b, result, max_uses, xp, discount))
+}
+
+/// `AbstractVillager.addOffersFromTradeSet`: draw a trade set's offers ("farmer/level_1")
+/// onto the list. Without duplicates (the vanilla sets) a trade is drawn at most once.
+/// `rng` picks the trades (the loot functions roll their own).
+pub fn roll_set(set: &str, ctx: &loot::Ctx, rng: &mut fastrand::Rng, offers: &mut Vec<Offer>) {
+    let Some(ts) = loot::json("trade_set", set) else { return };
+    let n = loot::int_value(&ts["amount"], ctx);
+    let mut pool: Vec<String> = match &ts["trades"] {
+        Value::String(s) => loot::registry_ids("villager_trade", s),
+        Value::Array(l) => l.iter().filter_map(|v| v.as_str()).map(|s| s.strip_prefix("minecraft:").unwrap_or(s).to_string()).collect(),
+        _ => Vec::new(),
+    };
+    let duplicates = ts["allow_duplicates"].as_bool() == Some(true);
+    let mut found = 0;
+    while found < n && !pool.is_empty() {
+        let roll = rng.usize(..pool.len());
+        let offer = loot::json("villager_trade", &pool[roll]).and_then(|t| roll_trade(&t, ctx));
+        match offer {
+            Some(o) => {
+                offers.push(o);
+                found += 1;
+                if !duplicates {
+                    pool.remove(roll);
+                }
+            }
+            None => {
+                pool.remove(roll);
+            }
+        }
+    }
+}
+
+/// `VillagerProfession.getTrades`: the trade set of a profession's level, if it has one.
+pub fn profession_set(profession: &str, level: i32) -> Option<String> {
+    let set = format!("{profession}/level_{level}");
+    loot::exists("trade_set", &set).then_some(set)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(name: &str) -> u16 {
+        items::item_id(name).unwrap()
+    }
+
+    #[test]
+    fn prices_follow_demand_and_special_prices() {
+        let mut o = Offer::new(Cost::new(item("wheat"), 20), None, ItemStack::new(item("emerald"), 1), 16, 2, 0.05);
+        assert_eq!(o.cost_a().count, 20);
+        // 16 trades of 16 on a day raise the demand by 16, the price by floor(20 * 16 * 0.05).
+        o.uses = 16;
+        o.update_demand();
+        assert_eq!(o.demand, 16);
+        assert_eq!(o.cost_a().count, 36);
+        o.special_price = -40;
+        assert_eq!(o.cost_a().count, 1);
+        // Never more than a stack.
+        o.special_price = 100;
+        assert_eq!(o.cost_a().count, 64);
+        // Demand never lowers the price below the base.
+        o.special_price = 0;
+        o.demand = -50;
+        assert_eq!(o.cost_a().count, 20);
+    }
+
+    #[test]
+    fn offers_take_their_price_and_keep_through_a_save() {
+        let o = Offer::new(Cost::new(item("emerald"), 3), Some(Cost::new(item("book"), 1)), ItemStack::new(item("bookshelf"), 1), 12, 5, 0.2);
+        let (mut a, mut b) = (ItemStack::new(item("emerald"), 5), ItemStack::new(item("book"), 2));
+        assert!(!o.satisfied_by(&a, &ItemStack::EMPTY));
+        assert!(o.take(&mut a, &mut b));
+        assert_eq!((a.count, b.count), (2, 1));
+        assert!(!o.take(&mut a, &mut b));
+        let back = offers_from_nbt(&offers_to_nbt(std::slice::from_ref(&o)));
+        assert_eq!(back, vec![o]);
+    }
+
+    #[test]
+    fn trade_sets_come_from_the_data_pack() {
+        let ctx = loot::Ctx { additional_cost: true, ..Default::default() };
+        for p in [
+            "armorer",
+            "butcher",
+            "cartographer",
+            "cleric",
+            "farmer",
+            "fisherman",
+            "fletcher",
+            "leatherworker",
+            "librarian",
+            "mason",
+            "shepherd",
+            "toolsmith",
+            "weaponsmith",
+        ] {
+            for level in 1..=5 {
+                let set = profession_set(p, level).unwrap_or_else(|| panic!("{p} level {level}"));
+                let mut offers = Vec::new();
+                roll_set(&set, &ctx, &mut fastrand::Rng::new(), &mut offers);
+                // Cartographers' explorer maps need a world to search (none here), and some
+                // trades are only for some villager types.
+                assert!(offers.len() <= 2, "{set}: {offers:?}");
+                if p != "cartographer" {
+                    assert!(!offers.is_empty(), "{set}");
+                }
+                for o in &offers {
+                    assert!(o.buy.count >= 1 && o.max_uses >= 1, "{set}: {o:?}");
+                    assert!(o.sell.component("additional_trade_cost").is_none());
+                }
+            }
+        }
+        assert!(profession_set("nitwit", 1).is_none());
+        // Farmers start with two of: wheat, potatoes, carrots, beetroots for an emerald, or bread.
+        let mut offers = Vec::new();
+        roll_set("farmer/level_1", &ctx, &mut fastrand::Rng::new(), &mut offers);
+        assert_eq!(offers.len(), 2);
+        assert_ne!(offers[0], offers[1]);
+    }
+
+    #[test]
+    fn enchanted_books_cost_more_for_better_enchantments() {
+        let t = loot::json("villager_trade", "librarian/2/emerald_and_book_enchanted_book").unwrap();
+        let ctx = loot::Ctx { additional_cost: true, ..Default::default() };
+        for _ in 0..50 {
+            let o = roll_trade(&t, &ctx).unwrap();
+            assert_eq!(items::item(o.sell.id).name, "enchanted_book");
+            let (id, level) = enchant::read(&o.sell, "stored_enchantments")[0];
+            let key = enchant::all()[id as usize].key;
+            // 2 + [0, 5 + 10 * level) + 3 * level, doubled for treasure-like ones (mending...).
+            let lo = 2 + 3 * level;
+            let hi = lo + 4 + 10 * level;
+            let doubled = loot::registry_ids("enchantment", "#minecraft:double_trade_price").iter().any(|d| d == key);
+            let (lo, hi) = if doubled { (lo * 2, hi * 2) } else { (lo, hi) };
+            assert!((lo.min(64)..=hi.min(64)).contains(&o.buy.count), "{key} {level}: {}", o.buy.count);
+            assert_eq!(o.cost_b().id, item("book"));
+        }
+    }
+}

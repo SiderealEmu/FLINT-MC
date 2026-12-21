@@ -720,11 +720,158 @@ impl Run for WorkAtPoi {
         if self.composter {
             use_composter(m, cx);
         }
-        // Restocking comes with trading.
+        if villager::should_restock(m, cx) {
+            villager::restock(m, cx);
+        }
     }
     fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
         at_job_site(m, cx)
     }
+}
+
+// ----- trading -----
+
+/// The player trading with the villager, if they are in this world.
+fn trading_player<'a>(m: &Mob, cx: &'a Cx) -> Option<&'a Ent> {
+    villager::trading(m).and_then(|id| cx.scene.get(id))
+}
+
+/// `LookAndFollowTradingPlayerSink`: while someone trades with it (within four blocks, and
+/// it is not in water or just hurt), a villager looks at them and walks to two blocks off.
+struct FollowTradingPlayer {
+    speed: f32,
+}
+
+impl FollowTradingPlayer {
+    fn ok(m: &Mob, cx: &Cx) -> bool {
+        m.alive() && !m.in_water() && m.hurt_time == 0 && trading_player(m, cx).is_some_and(|p| m.dist_sqr(p.pos) <= 16.0)
+    }
+    fn follow(&self, m: &mut Mob, cx: &Cx) {
+        let Some(p) = trading_player(m, cx) else { return };
+        m.ai.mind.set(Mem::WalkTarget, Val::Walk(WalkTarget::new(Tracker::entity(p, false), self.speed, 2)));
+        m.ai.mind.set(Mem::LookTarget, Val::Look(Tracker::entity(p, true)));
+    }
+}
+
+impl Run for FollowTradingPlayer {
+    fn conds(&self) -> &[(Mem, Status)] {
+        &[(Mem::WalkTarget, Registered), (Mem::LookTarget, Registered)]
+    }
+    fn duration(&self) -> (i32, i32) {
+        (i32::MAX, i32::MAX)
+    }
+    fn can_start(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        Self::ok(m, cx)
+    }
+    fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        Self::ok(m, cx)
+    }
+    fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
+        self.follow(m, cx);
+    }
+    fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
+        self.follow(m, cx);
+    }
+    fn stop(&mut self, m: &mut Mob, _cx: &mut Cx) {
+        m.ai.mind.erase(Mem::WalkTarget);
+        m.ai.mind.erase(Mem::LookTarget);
+    }
+    fn times_out(&self) -> bool {
+        false
+    }
+}
+
+/// `ShowTradesToPlayer(400, 1600)`: a grown villager looks at the player it is interested
+/// in and, when that player holds something one of its offers asks for, holds up what
+/// those offers sell, a new one every two seconds (looking for up to 45 seconds; without
+/// anything to show, two at most).
+struct ShowTrades {
+    /// The item the player held when last looked at (`isSameItem` compares items only).
+    player_item: Option<u16>,
+    display: Vec<ItemStack>,
+    cycle: i32,
+    index: usize,
+    look_time: i32,
+}
+
+impl ShowTrades {
+    fn target<'a>(m: &Mob, cx: &'a Cx) -> Option<&'a Ent> {
+        m.ai.mind.entity(Mem::InteractionTarget).and_then(|id| cx.scene.get(id))
+    }
+    fn ok(m: &Mob, cx: &Cx) -> bool {
+        Self::target(m, cx).is_some_and(|t| t.player && m.alive() && t.alive() && !m.is_baby() && m.dist_sqr(t.pos) <= 17.0)
+    }
+    /// `lookAtTarget`.
+    fn look(m: &mut Mob, cx: &Cx) -> Option<u16> {
+        let t = Self::target(m, cx)?;
+        tasks::look_at_entity(m, t);
+        Some(t.hands[0])
+    }
+    fn hold(m: &mut Mob, item: ItemStack, drop_chance: f32) {
+        m.set_item(crate::game::mob::slot::MAINHAND, item);
+        m.drop_chances[crate::game::mob::slot::MAINHAND] = drop_chance;
+    }
+}
+
+impl Run for ShowTrades {
+    fn conds(&self) -> &[(Mem, Status)] {
+        &[(Mem::InteractionTarget, Present)]
+    }
+    fn duration(&self) -> (i32, i32) {
+        (400, 1600)
+    }
+    fn can_start(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        Self::ok(m, cx)
+    }
+    fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        Self::ok(m, cx) && self.look_time > 0
+    }
+    fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
+        Self::look(m, cx);
+        self.cycle = 0;
+        self.index = 0;
+        self.look_time = 40;
+    }
+    fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
+        let held = Self::look(m, cx).unwrap_or(0);
+        // `findItemsToDisplay`: the player took something else in hand.
+        if self.player_item != Some(held) {
+            self.player_item = Some(held);
+            self.display.clear();
+            if held != 0 {
+                for o in villager::offers(m) {
+                    if !o.out_of_stock() && (o.cost_a().id == held || o.cost_b().id == held) {
+                        self.display.push(o.sell.clone());
+                    }
+                }
+                if let Some(first) = self.display.first().cloned() {
+                    self.look_time = 900;
+                    Self::hold(m, first, 0.0);
+                }
+            }
+        }
+        if self.display.is_empty() {
+            Self::hold(m, ItemStack::EMPTY, 0.085);
+            self.look_time = self.look_time.min(40);
+        } else if self.display.len() >= 2 {
+            self.cycle += 1;
+            if self.cycle >= 40 {
+                self.index = (self.index + 1) % self.display.len();
+                self.cycle = 0;
+                Self::hold(m, self.display[self.index].clone(), 0.0);
+            }
+        }
+        self.look_time -= 1;
+    }
+    fn stop(&mut self, m: &mut Mob, _cx: &mut Cx) {
+        m.ai.mind.erase(Mem::InteractionTarget);
+        Self::hold(m, ItemStack::EMPTY, 0.085);
+        self.player_item = None;
+    }
+}
+
+fn show_trades() -> Box<dyn Task> {
+    timed(ShowTrades { player_item: None, display: Vec::new(), cycle: 0, index: 0, look_time: 0 })
 }
 
 // ----- farming -----
@@ -1343,6 +1490,7 @@ pub fn core_package(speed: f32) -> Prio {
         (0, validate_nearby_poi(job_site_test, Mem::PotentialJobSite)),
         (1, tasks::move_to_target_sink()),
         (2, poi_competitor_scan()),
+        (3, timed(FollowTradingPlayer { speed })),
         (5, tasks::go_to_wanted_item(|_| true, speed, false, 4)),
         (6, acquire_poi(job_site_test, Some(Mem::JobSite), Mem::PotentialJobSite, true, None, any_place)),
         (7, timed(GoToPotentialJobSite { speed })),
@@ -1354,7 +1502,7 @@ pub fn core_package(speed: f32) -> Prio {
     ]
 }
 
-/// `getWorkPackage`. Not yet: showing trades and gifts to a hero.
+/// `getWorkPackage`. Not yet: gifts to a hero.
 pub fn work_package(farmer: bool, speed: f32) -> Prio {
     vec![
         minimal_look(),
@@ -1369,6 +1517,7 @@ pub fn work_package(farmer: bool, speed: f32) -> Prio {
                 (timed(UseBonemeal { next_cycle: 0, last_session: 0, worked: 0, crop: None }), if farmer { 4 } else { 7 }),
             ]),
         ),
+        (10, show_trades()),
         (10, tasks::set_look_and_interact(is_player, 4)),
         (2, walk_to_block_memory(Mem::JobSite, speed, 9, 100, 1200)),
         (99, follow_schedule()),
@@ -1417,11 +1566,11 @@ pub fn rest_package(speed: f32) -> Prio {
     ]
 }
 
-/// `getMeetPackage`. Not yet: showing trades, gifts to a hero and trading food with other
-/// villagers.
+/// `getMeetPackage`. Not yet: gifts to a hero and trading food with other villagers.
 pub fn meet_package(speed: f32) -> Prio {
     vec![
         (2, gate(&[], &[], true, true, vec![(tasks::stroll_around_poi(Mem::MeetingPoint, 0.4, 40), 2), (socialize_at_bell(), 2)])),
+        (10, show_trades()),
         (10, tasks::set_look_and_interact(is_player, 4)),
         (2, walk_to_block_memory(Mem::MeetingPoint, speed, 6, 100, 200)),
         (3, validate_nearby_poi(|k, _| k == Kind::Meeting, Mem::MeetingPoint)),
@@ -1430,7 +1579,7 @@ pub fn meet_package(speed: f32) -> Prio {
     ]
 }
 
-/// `getIdlePackage`. Not yet: breeding, gifts to a hero, showing trades and trading food.
+/// `getIdlePackage`. Not yet: breeding, gifts to a hero and trading food.
 pub fn idle_package(speed: f32) -> Prio {
     vec![
         (
@@ -1445,6 +1594,7 @@ pub fn idle_package(speed: f32) -> Prio {
             ]),
         ),
         (3, tasks::set_look_and_interact(is_player, 4)),
+        (3, show_trades()),
         full_look(),
         (99, follow_schedule()),
     ]

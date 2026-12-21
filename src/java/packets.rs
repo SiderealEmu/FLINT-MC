@@ -60,6 +60,7 @@ pub mod cb {
     pub const LOGIN: i32 = 51;
     pub const MAP_ITEM_DATA: i32 = 53;
     pub const MOVE_VEHICLE: i32 = 59;
+    pub const MERCHANT_OFFERS: i32 = 54;
     pub const OPEN_SCREEN: i32 = 61;
     pub const PLACE_GHOST_RECIPE: i32 = 65;
     pub const PLAYER_ABILITIES: i32 = 66;
@@ -166,6 +167,7 @@ pub mod sb {
     pub const CONTAINER_BUTTON_CLICK: i32 = 17;
     pub const CONTAINER_CLICK: i32 = 18;
     pub const RENAME_ITEM: i32 = 49;
+    pub const SELECT_TRADE: i32 = 52;
     pub const SEEN_ADVANCEMENTS: i32 = 51;
     pub const SET_BEACON: i32 = 53;
     pub const CONTAINER_SLOT_STATE_CHANGED: i32 = 20;

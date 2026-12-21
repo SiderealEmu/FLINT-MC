@@ -131,7 +131,7 @@ fn water_puts_out_a_burning_item() {
     assert_eq!(s.entities[&item].fire, 160);
     let e = s.entities.get_mut(&item).unwrap();
     e.pos = [1.5, -60.0, 0.5];
-    e.last_move = None;
+    e.moves.clear();
     e.on_ground = false;
     s.tick_entities();
     let e = &s.entities[&item];

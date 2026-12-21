@@ -1961,6 +1961,10 @@ impl Play {
                     self.game.send(ToGame::Button { id: me, window: window as u8, button });
                 }
             }
+            sb::SELECT_TRADE => {
+                let item = r.var()?;
+                self.game.send(ToGame::SelectTrade { id: me, item });
+            }
             sb::RENAME_ITEM => {
                 let name = r.str(32767)?.to_string();
                 self.game.send(ToGame::Rename { id: me, name });
@@ -2568,6 +2572,12 @@ impl Play {
                     }
                 });
                 self.screen = Some((w, kind.own_count(), kind.java_data()));
+            }
+            Event::MerchantOffers { window, offers, level, xp, show_progress, can_restock, .. } => {
+                self.c.send(cb::MERCHANT_OFFERS, |b| {
+                    b.var(*window as i32);
+                    crate::game::trade::write_java_offers(offers, *level, *xp, *show_progress, *can_restock, b);
+                });
             }
             Event::ScreenContent { window, state_id, slots, cursor } => {
                 let (w, sid) = (*window, *state_id);

@@ -110,8 +110,3 @@ pub fn move_box(world: &World, b: &Aabb, d: [f64; 3]) -> Moved {
     Moved { delta: out, on_ground: hit[1] && d[1] < 0.0, hit }
 }
 
-/// Friction of the block under a position (vanilla `getBlockPosBelowThatAffectsMyMovement`).
-pub fn friction_below(world: &World, pos: [f64; 3]) -> f32 {
-    let s = world.get_block(pos[0].floor() as i32, (pos[1] - 0.5000001).floor() as i32, pos[2].floor() as i32);
-    crate::data::items::block_extra(blocks::registry().block_index(s)).friction
-}

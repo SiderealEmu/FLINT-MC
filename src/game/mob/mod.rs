@@ -471,6 +471,27 @@ pub enum Action {
         id: i32,
         pos: [i32; 3],
     },
+    /// `Villager.mobInteract` past the villager's own checks: `player` clicked `villager`
+    /// (with the main hand or not); open its trades, drawing them first if it has none yet.
+    StartTrading {
+        villager: i32,
+        player: i32,
+        main_hand: bool,
+    },
+    /// `stopTrading`: the villager has nothing left to sell (its trading screen closes).
+    StopTrading {
+        villager: i32,
+    },
+    /// The villager's offers changed (restocked, a new day): the trading player gets new
+    /// prices (`updateSpecialPrices`).
+    TradesChanged {
+        id: i32,
+    },
+    /// The villager's offers are wanted before anyone looked at them (`getOffers()` on a
+    /// restock check): draw them from its trade set.
+    DrawOffers {
+        id: i32,
+    },
     /// A wither killed something: plant a wither rose (or drop one) where it died.
     WitherRose {
         pos: [f64; 3],

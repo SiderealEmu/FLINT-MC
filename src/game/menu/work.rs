@@ -52,6 +52,28 @@ pub enum Fx {
     Stat(crate::game::stats::Stat, i32),
     /// A bundle took an item, refused one or gave one up (`bundle::INSERT`...).
     Bundle(u8),
+    /// A trade was made with this offer of the merchant's (`MerchantResultSlot.onTake`:
+    /// `notifyTrade` and the statistic).
+    Trade(usize),
+    /// The trade the payment makes changed (`notifyTradeUpdated`): the villager says yes
+    /// when there is one, no when there is none.
+    TradeUpdated(bool),
+}
+
+/// A trading screen's side of the merchant (`MerchantContainer` and `MerchantMenu`): a copy
+/// of the offers, which the game loop keeps in step with the villager's, and the trade the
+/// player picked.
+#[derive(Clone, Debug, Default)]
+pub struct Trade {
+    pub merchant: i32,
+    pub offers: Vec<crate::game::trade::Offer>,
+    /// `selectionHint`: the trade picked in the list (0 also when none is).
+    pub hint: i32,
+    /// `activeOffer`: the offer the payment slots matched.
+    pub active: Option<usize>,
+    /// The merchant's level and experience, for the screen's bar.
+    pub level: i32,
+    pub xp: i32,
 }
 
 /// A work block screen's state beyond its slots.
@@ -84,6 +106,8 @@ pub struct Work {
     pub beacon: [i32; 3],
     /// Crafter: its data slots (1 for each switched-off slot, then powered), from the block.
     pub crafter: [i32; 10],
+    /// Merchant: the offers and the picked trade.
+    pub trade: Option<Box<Trade>>,
 }
 
 impl Default for Work {
@@ -104,6 +128,7 @@ impl Default for Work {
             patterns: Vec::new(),
             beacon: [0; 3],
             crafter: [0; 10],
+            trade: None,
         }
     }
 }
@@ -115,7 +140,7 @@ pub fn result_slot(kind: MenuKind) -> Option<usize> {
         MenuKind::Smithing => Some(3),
         MenuKind::Grindstone | MenuKind::Anvil => Some(2),
         MenuKind::Loom => Some(3),
-        MenuKind::Cartography => Some(2),
+        MenuKind::Cartography | MenuKind::Merchant => Some(2),
         _ => None,
     }
 }
@@ -543,7 +568,103 @@ impl View<'_> {
             }
             MenuKind::Loom => self.loom_changed(),
             MenuKind::Cartography => self.cartography_changed(),
+            MenuKind::Merchant => self.update_sell_item(),
             _ => {}
+        }
+    }
+
+    /// `MerchantContainer.updateSellItem`: the result for the payment (either way round),
+    /// the picked trade first.
+    pub fn update_sell_item(&mut self) {
+        let Some(t) = self.menu.work.trade.as_deref() else { return };
+        let (p0, p1) = (self.own(0), self.own(1));
+        let (a, b) = if p0.is_empty() { (p1, ItemStack::EMPTY) } else { (p0, p1) };
+        if a.is_empty() {
+            self.menu.work.trade.as_mut().unwrap().active = None;
+            self.set_own(2, ItemStack::EMPTY);
+            return;
+        }
+        let mut active = None;
+        let mut result = None;
+        if !t.offers.is_empty() {
+            use crate::game::trade::recipe_for;
+            let mut offer = recipe_for(&t.offers, &a, &b, t.hint);
+            if offer.is_none_or(|i| t.offers[i].out_of_stock()) {
+                active = offer;
+                offer = recipe_for(&t.offers, &b, &a, t.hint);
+            }
+            result = Some(match offer.filter(|&i| !t.offers[i].out_of_stock()) {
+                Some(i) => {
+                    active = Some(i);
+                    t.offers[i].sell.clone()
+                }
+                None => ItemStack::EMPTY,
+            });
+        }
+        self.menu.work.trade.as_mut().unwrap().active = active;
+        if let Some(r) = result {
+            self.set_own(2, r);
+        }
+        let valid = !self.own(2).is_empty();
+        self.fx.push(Fx::TradeUpdated(valid));
+    }
+
+    /// `ServerGamePacketListenerImpl.handleSelectTrade`: the player picked a trade in the
+    /// list (`setSelectionHint`, then `tryMoveItems`).
+    pub fn select_trade(&mut self, index: i32) {
+        let Some(t) = self.menu.work.trade.as_mut() else { return };
+        t.hint = index;
+        self.update_sell_item();
+        self.try_move_items(index);
+    }
+
+    /// `MerchantMenu.tryMoveItems`: what lies in the payment slots goes back to the
+    /// inventory, then the trade's price comes out of it.
+    fn try_move_items(&mut self, index: i32) {
+        let Some(t) = self.menu.work.trade.as_deref() else { return };
+        let Some(offer) = usize::try_from(index).ok().and_then(|i| t.offers.get(i)).cloned() else { return };
+        for slot in 0..2 {
+            let mut old = self.own(slot);
+            if old.is_empty() {
+                continue;
+            }
+            if !self.move_to(&mut old, 3, 39, true) {
+                return;
+            }
+            self.set_own(slot, old);
+            self.update_sell_item();
+        }
+        if self.own(0).is_empty() && self.own(1).is_empty() {
+            self.move_to_payment(0, &offer.buy);
+            if let Some(b) = &offer.buy_b {
+                self.move_to_payment(1, b);
+            }
+        }
+    }
+
+    /// `moveFromInventoryToPaymentSlot`: stacks of what the cost asks for, from the
+    /// inventory into a payment slot until it is full.
+    fn move_to_payment(&mut self, slot: usize, cost: &crate::game::trade::Cost) {
+        for i in 3..39 {
+            let mut item = self.get(i);
+            if item.is_empty() || !cost.test(&item) {
+                continue;
+            }
+            let cur = self.own(slot);
+            if !cur.is_empty() && !item.stacks_with(&cur) {
+                continue;
+            }
+            let max = item.max_stack();
+            let n = (max - cur.count.min(max)).min(item.count);
+            let paid = item.with_count(cur.count + n);
+            item.shrink(n);
+            self.set(i, item);
+            let full = paid.count >= max;
+            self.set_own(slot, paid);
+            self.update_sell_item();
+            if full {
+                break;
+            }
         }
     }
 
@@ -661,6 +782,13 @@ impl View<'_> {
     pub(super) fn work_may_take(&self) -> bool {
         match self.menu.kind {
             MenuKind::Anvil => (self.creative || self.menu.work.xp_level >= self.menu.work.cost) && self.menu.work.cost > 0,
+            // `MerchantResultSlot.mayPickup`: the payment still pays for the offer.
+            MenuKind::Merchant => {
+                let Some(t) = self.menu.work.trade.as_deref() else { return false };
+                let Some(o) = t.active.and_then(|i| t.offers.get(i)) else { return false };
+                let (a, b) = (self.own(0), self.own(1));
+                o.satisfied_by(&a, &b) || o.satisfied_by(&b, &a)
+            }
             _ => true,
         }
     }
@@ -735,6 +863,21 @@ impl View<'_> {
                 }
                 self.work_changed();
                 self.fx.push(Fx::Sound("ui.loom.take_result", "block.loom.use"));
+            }
+            // `MerchantResultSlot.onTake`: pay, count the trade, look for the next one.
+            MenuKind::Merchant => {
+                let (mut a, mut b) = (self.own(0), self.own(1));
+                let Some(t) = self.menu.work.trade.as_mut() else { return };
+                let Some(i) = t.active.filter(|&i| i < t.offers.len()) else { return };
+                let o = &t.offers[i];
+                if o.take(&mut a, &mut b) || o.take(&mut b, &mut a) {
+                    t.offers[i].uses += 1;
+                    self.fx.push(Fx::Trade(i));
+                    self.set_own(0, a);
+                    self.update_sell_item();
+                    self.set_own(1, b);
+                    self.update_sell_item();
+                }
             }
             MenuKind::Cartography => {
                 for i in 0..2 {

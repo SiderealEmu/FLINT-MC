@@ -522,10 +522,24 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   item in fire is gone on the third tick and one in lava on the second, with lava's fizz.
   Water, a water cauldron (which loses a level for it) and rain put a burning item out;
   netherite (the `damage_resistant` component) never burns and floats up in lava. A
-  burning bundle or shulker box leaves what it held. Items moving fast feel every block
-  they pass through in the tick; items at rest feel their last move again. Players on
-  both editions see a burning item or orb in flames, from the tick after it caught fire
+  burning bundle or shulker box leaves what it held, and a burning item melts powder snow
+  (with mob griefing on) as it goes out, with vanilla's hiss. Items moving fast feel every
+  block they pass through in the tick; items at rest feel their last move again. Players
+  on both editions see a burning item or orb in flames, from the tick after it caught fire
   until the tick after it went out, as vanilla sends it.
+- Dropped items and experience orbs move as in vanilla 26.4.1, tick for tick and to the
+  last bit of the double: each runs its whole tick before the next, in id order. Water and
+  lava currents carry them (lava faster in the Nether); items float up in water and orbs
+  rise while their eyes are under it; up bubble columns lift them and down ones pull them
+  under, harder at the surface. Soul sand and honey slow them, ice keeps them sliding (an
+  item takes the friction of the block almost a whole block below it), slime blocks and
+  beds bounce them back up (80% of a living thing's bounce), cobwebs and powder snow hold
+  them, and they slide slowly down the sides of honey. An item stuck inside blocks works
+  its way out to the nearest open side. An item splashes into water with vanilla's sound
+  and the `splash` game event. Stacks lying still try to merge every 40 ticks and moving
+  ones every 2, never past a full stack and never for an item that cannot be picked up;
+  orbs merge with orbs of the same value whose ids are a multiple of 40 apart, and new
+  experience joins such an orb where it appears, as vanilla's does.
 - Commands (both editions and the console), parsed with vanilla 26.4.1's own command tree
   and Brigadier rules, with vanilla's messages and errors: operators and permission levels
   (`ops.json`), whitelist, bans and IP bans (vanilla's files), `execute` (as, at, positioned,
@@ -1284,6 +1298,12 @@ identity, so a login naming a player who is already on the console is taken as a
   netherite in fire and deep lava, an orb in fire, an item falling into fire, burning items
   in a water cauldron and on bare ground; about 2,500 values, tick by tick) match vanilla
   on every value.
+- **Items moving.** Unit tests in `sim/item_motion_tests.rs` (8, with vanilla's numbers)
+  and one scenario (`item_motion.txt`: a water channel, up and down bubble columns, one
+  open at the top, soul sand, blue ice into a wall, a slime block, a bed, cobwebs, a deep
+  pool, powder snow, honey's top and side, netherite in flowing lava, two orbs, stacks that
+  merge and stacks that cannot; about 4,400 values, tick by tick) match vanilla on every
+  value.
 - **Sculk.** Unit tests cover the vibration rules, each sculk block and every noise source.
   [`tools/sculk_bot.py`](../tools/sculk_bot.py) (25 checks: a sensor hearing steps with the
   right signal for the distance, its particle and sounds, sneaking and wool unheard, a

@@ -265,7 +265,7 @@ fn yaw_toward(from: [f64; 3], at: P) -> f32 {
 }
 
 /// Blocks of one world, loading chunks if need be (a spawn point can be far from anyone).
-struct Live<'a>(&'a World);
+pub(super) struct Live<'a>(pub(super) &'a World);
 
 impl BlockView for Live<'_> {
     fn block(&self, x: i32, y: i32, z: i32) -> u16 {

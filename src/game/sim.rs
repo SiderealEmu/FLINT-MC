@@ -135,6 +135,9 @@ mod display;
 mod entity_fire;
 #[cfg(test)]
 mod entity_fire_tests;
+mod item_motion;
+#[cfg(test)]
+mod item_motion_tests;
 mod leash;
 #[cfg(test)]
 mod boat_tests;
@@ -175,6 +178,8 @@ mod poi_tests;
 #[cfg(test)]
 mod villager_tests;
 #[cfg(test)]
+mod trade_tests;
+#[cfg(test)]
 mod pickup_tests;
 #[cfg(test)]
 mod nether_tests;
@@ -188,6 +193,7 @@ mod levels;
 mod portal;
 mod bed;
 mod villagers;
+mod trading;
 mod gateway;
 mod gameevent;
 mod spawners;
@@ -296,9 +302,24 @@ struct Entity {
     fire: i32,
     /// The burning flag as clients have it (vanilla shared flag 0).
     on_fire: bool,
-    /// The last move (from, to): a resting item feels the blocks of its last move again
-    /// (`applyEffectsFromBlocksForLastMovements`).
-    last_move: Option<([f64; 3], [f64; 3])>,
+    /// The moves its block effects followed last (`finalMovementsThisTick`): a resting item
+    /// feels them again (`applyEffectsFromBlocksForLastMovements`).
+    moves: Vec<item_motion::Move>,
+    /// Vanilla `tickCount`: ticks since it was made or loaded.
+    ticks: u32,
+    /// The water and lava it is in (`EntityFluidInteraction`).
+    wet: item_motion::Wet,
+    /// `mainSupportingBlockPos` and `onGroundNoBlocks`.
+    support: Option<[i32; 3]>,
+    no_blocks: bool,
+    /// `stuckSpeedMultiplier` (cobwebs, powder snow).
+    stuck: [f64; 3],
+    /// `noPhysics`: an item stuck inside blocks moves out without colliding.
+    no_physics: bool,
+    /// The player an orb flies to (`followingPlayer`).
+    following: Option<i32>,
+    /// `extinguishSoundCooldown`.
+    extinguish_cooldown: i32,
 }
 
 impl Entity {
@@ -955,12 +976,16 @@ impl Sim {
     fn close_screen(&mut self, id: i32, tell: bool) {
         self.plugin_menu_closing(id);
         self.lectern_closed(id);
+        let merchant = self.trading_with(id);
         let Some(p) = self.players.get_mut(&id) else { return };
         let sources = std::mem::take(&mut p.menu.sources);
         let (kind, block, spectator) = (p.menu.kind, p.menu.block, p.gamemode == 3);
         let (drops, closed) = p.close_menu();
         if let (true, Some(window)) = (tell, closed) {
             p.send(Event::ScreenClosed { window });
+        }
+        if let (Some(v), Some(_)) = (merchant, closed) {
+            self.trading_screen_closed(id, v);
         }
         for d in drops {
             self.throw_from(id, d, false);
@@ -1025,6 +1050,12 @@ impl Sim {
         let world = self.world.clone();
         let mut close = Vec::new();
         for p in self.players.values() {
+            if p.menu.kind == MenuKind::Merchant {
+                if !self.merchant_still_valid(p.snap.id) {
+                    close.push(p.snap.id);
+                }
+                continue;
+            }
             if let Some(Store::Entity(v)) = p.menu.sources.first() {
                 // ContainerEntity.isChestVehicleStillValid: the vehicle is there and within
                 // the player's entity reach plus four blocks.
@@ -1311,6 +1342,7 @@ impl Sim {
                     self.resync(id);
                 }
             }
+            ToGame::SelectTrade { id, item } => self.select_trade(id, item),
             ToGame::Rename { id, name } => {
                 let Some(p) = self.players.get(&id) else { return };
                 if p.dead || p.gamemode == 3 {
@@ -3426,7 +3458,30 @@ impl Sim {
 
     fn spawn_entity(&mut self, pos: [f64; 3], vel: [f64; 3], body: Body) -> i32 {
         let id = self.alloc_id();
-        let e = Entity { uuid: Uuid::from_u128(fastrand::u128(..)), pos, vel, on_ground: false, age: 0, body, sent_pos: pos, sent_vel: vel, portal_cooldown: 0, no_gravity: false, health: 5, fire: 0, on_fire: false, last_move: None };
+        let e = Entity {
+            uuid: Uuid::from_u128(fastrand::u128(..)),
+            pos,
+            vel,
+            on_ground: false,
+            age: 0,
+            body,
+            sent_pos: pos,
+            sent_vel: vel,
+            portal_cooldown: 0,
+            no_gravity: false,
+            health: 5,
+            fire: 0,
+            on_fire: false,
+            moves: Vec::new(),
+            ticks: 0,
+            wet: Default::default(),
+            support: None,
+            no_blocks: false,
+            stuck: [0.0; 3],
+            no_physics: false,
+            following: None,
+            extinguish_cooldown: 0,
+        };
         self.entities.insert(id, e);
         // Plugins see it in the world before anyone is shown it, and may take it out again.
         if self.plugins.wants(crate::plugin::Ev::EntitySpawn) && !self.plugin_entity_spawn(id) {
@@ -3526,6 +3581,9 @@ impl Sim {
         while amount > 0 {
             let v = *SIZES.iter().find(|&&s| amount >= s).unwrap_or(&1);
             amount -= v;
+            if self.xp_merge_to_existing(pos, v as u16) {
+                continue;
+            }
             let vel = [(fastrand::f64() * 0.2 - 0.1) * 2.0, fastrand::f64() * 0.2 * 2.0, (fastrand::f64() * 0.2 - 0.1) * 2.0];
             self.spawn_entity(pos, vel, Body::Xp { value: v as u16, count: 1 });
         }
@@ -3537,94 +3595,13 @@ impl Sim {
         }
         self.tick_falling();
         self.tick_primed_tnt();
-        let world = self.world.clone();
         let tick = self.tick;
+        // Items and orbs move, burn and merge (sim/item_motion.rs).
         let mut removed = Vec::new();
+        self.tick_items(&mut removed);
         let mut moved = Vec::new();
-        // Items and orbs that ticked, with where they started (sim/entity_fire.rs).
-        let mut ticked = Vec::new();
-        // Nearest living player for each orb to fly to.
-        let targets: Vec<(i32, [f64; 3])> = self.players.values().filter(|p| !p.dead && p.gamemode != 3).map(|p| (p.snap.id, [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z])).collect();
-        let void_y = self.dim().min_y();
         for (&id, e) in self.entities.iter_mut() {
             if matches!(e.body, Body::Falling(_) | Body::Tnt(_)) {
-                continue;
-            }
-            e.age += 1;
-            if e.age >= DESPAWN_AGE {
-                removed.push(id);
-                continue;
-            }
-            ticked.push((id, e.pos));
-            let wet = world.get_block(e.pos[0].floor() as i32, (e.pos[1] + 0.1).floor() as i32, e.pos[2].floor() as i32);
-            let in_water = is_water(wet);
-            match &mut e.body {
-                Body::Item { pickup_delay, .. } => {
-                    *pickup_delay = pickup_delay.saturating_sub(1);
-                    if in_water {
-                        e.vel = [e.vel[0] * 0.99, e.vel[1] + if e.vel[1] < 0.06 { 5e-4 } else { 0.0 }, e.vel[2] * 0.99];
-                    } else if crate::game::fluid::of(wet).kind == crate::data::behavior::LAVA {
-                        // `setUnderLavaMovement`: what lava does not burn (netherite) floats up.
-                        e.vel = [e.vel[0] * 0.95, e.vel[1] + if e.vel[1] < 0.06 { 5e-4 } else { 0.0 }, e.vel[2] * 0.95];
-                    } else if !e.no_gravity {
-                        e.vel[1] -= 0.04;
-                    }
-                }
-                Body::Falling(_) | Body::Tnt(_) => {}
-                Body::Xp { .. } => {
-                    if in_water {
-                        e.vel = [e.vel[0] * 0.99, (e.vel[1] + 5e-4).min(0.06), e.vel[2] * 0.99];
-                    } else if !e.no_gravity {
-                        e.vel[1] -= 0.03;
-                    }
-                    let mut best: Option<(f64, [f64; 3])> = None;
-                    for (_, tp) in &targets {
-                        let v = [tp[0] - e.pos[0], tp[1] + 0.81 - e.pos[1], tp[2] - e.pos[2]];
-                        let d2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
-                        if d2 < 64.0 && best.is_none_or(|(b, _)| d2 < b) {
-                            best = Some((d2, v));
-                        }
-                    }
-                    if let Some((d2, v)) = best {
-                        let d = d2.sqrt().max(1e-4);
-                        let k = 1.0 - d / 8.0;
-                        for a in 0..3 {
-                            e.vel[a] += v[a] / d * k * k * 0.1;
-                        }
-                    }
-                }
-            }
-            let speed2 = e.vel[0] * e.vel[0] + e.vel[2] * e.vel[2];
-            if !e.on_ground || speed2 > 1e-5 || (tick as i64 + id as i64) % 4 == 0 || matches!(e.body, Body::Xp { .. }) {
-                let size = e.size();
-                let b = Aabb::at(e.pos, size, size);
-                let m = physics::move_box(&world, &b, e.vel);
-                let from = e.pos;
-                for a in 0..3 {
-                    e.pos[a] += m.delta[a];
-                }
-                e.last_move = Some((from, e.pos));
-                e.on_ground = m.on_ground;
-                let mut f = 0.98;
-                if e.on_ground {
-                    f = physics::friction_below(&world, e.pos) as f64 * 0.98;
-                }
-                if m.hit[0] {
-                    e.vel[0] = 0.0;
-                }
-                if m.hit[2] {
-                    e.vel[2] = 0.0;
-                }
-                if m.hit[1] {
-                    e.vel[1] = 0.0;
-                }
-                e.vel = [e.vel[0] * f, e.vel[1] * 0.98, e.vel[2] * f];
-                if e.on_ground && e.vel[1] < 0.0 {
-                    e.vel[1] *= -0.5;
-                }
-            }
-            if e.pos[1] < (void_y - 64) as f64 {
-                removed.push(id);
                 continue;
             }
             // Clients simulate entity motion themselves; send corrections once a second
@@ -3639,85 +3616,14 @@ impl Sim {
                 }
             }
         }
-        for id in &removed {
-            self.entities.remove(id);
-        }
         if !removed.is_empty() {
             self.broadcast(Event::EntitiesRemoved(removed));
         }
         if !moved.is_empty() {
+            moved.sort_unstable_by_key(|m| m.0);
             self.broadcast(Event::EntitiesMoved(moved));
         }
-        // In id order, so what burns first (and what a spilled bundle gives) never hangs on
-        // map order.
-        ticked.sort_unstable_by_key(|t| t.0);
-        self.entity_fire(ticked);
-        self.merge_items();
         self.pickups();
-    }
-
-    /// Nearby identical stacks combine, and so do orbs (vanilla `mergeWithNeighbours`).
-    fn merge_items(&mut self) {
-        if self.tick % 2 != 0 || self.entities.len() < 2 {
-            return;
-        }
-        let ids: Vec<i32> = self.entities.keys().copied().collect();
-        let mut changed = Vec::new();
-        let mut removed = Vec::new();
-        for (i, &a) in ids.iter().enumerate() {
-            if removed.contains(&a) {
-                continue;
-            }
-            for &b in &ids[i + 1..] {
-                if removed.contains(&b) {
-                    continue;
-                }
-                let (Some(ea), Some(eb)) = (self.entities.get(&a), self.entities.get(&b)) else { continue };
-                let close = (ea.pos[0] - eb.pos[0]).abs() <= 0.5 + ea.size() && (ea.pos[2] - eb.pos[2]).abs() <= 0.5 + ea.size() && (ea.pos[1] - eb.pos[1]).abs() <= ea.size();
-                if !close {
-                    continue;
-                }
-                let merge = match (&ea.body, &eb.body) {
-                    (Body::Item { stack: sa, .. }, Body::Item { stack: sb, .. }) => sa.stacks_with(sb) && sa.count as u32 + sb.count as u32 <= sa.max_stack() as u32,
-                    (Body::Xp { value: va, .. }, Body::Xp { value: vb, .. }) => va == vb,
-                    _ => false,
-                };
-                if !merge {
-                    continue;
-                }
-                // The bigger stack absorbs the smaller.
-                let count = |e: &Entity| match &e.body {
-                    Body::Item { stack, .. } => stack.count as u32,
-                    Body::Xp { count, .. } => *count as u32,
-                    Body::Falling(_) | Body::Tnt(_) => 0,
-                };
-                let (keep, gone) = if count(ea) >= count(eb) { (a, b) } else { (b, a) };
-                let g = self.entities.remove(&gone).unwrap();
-                let k = self.entities.get_mut(&keep).unwrap();
-                k.age = k.age.min(g.age);
-                match (&mut k.body, g.body) {
-                    (Body::Item { stack, pickup_delay }, Body::Item { stack: s2, pickup_delay: d2 }) => {
-                        stack.count += s2.count;
-                        *pickup_delay = (*pickup_delay).max(d2);
-                    }
-                    (Body::Xp { count, .. }, Body::Xp { count: c2, .. }) => *count = count.saturating_add(c2),
-                    _ => {}
-                }
-                changed.push(keep);
-                removed.push(gone);
-                if gone == a {
-                    break;
-                }
-            }
-        }
-        if !removed.is_empty() {
-            for id in changed {
-                if let Some(e) = self.entities.get(&id) {
-                    self.broadcast(Event::EntityChanged(e.snapshot(id)));
-                }
-            }
-            self.broadcast(Event::EntitiesRemoved(removed));
-        }
     }
 
     fn pickups(&mut self) {
