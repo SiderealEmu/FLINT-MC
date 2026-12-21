@@ -619,6 +619,7 @@ impl Sim {
                 self.falling_on_place(state, p);
                 self.scaffolding_on_place(state, p);
                 self.turtle_egg_on_place(state, p, old);
+                self.block_on_place(state, p);
             }
             Kind::Liquid => self.liquid_on_place(state, p, old),
             Kind::SculkSensor => self.sensor_on_place(state, p, old),
@@ -640,7 +641,7 @@ impl Sim {
         match kind::of(state) {
             Kind::Air => {}
             Kind::Other => {
-                if !self.fire_tick(state, p) && !self.speleothem_tick(state, p) && !self.cauldron_tick(state, p) && !self.falling_tick(state, p) && !self.scaffolding_tick(state, p) && !self.dried_ghast_tick(state, p) && !self.sculk_tick(state, p) {
+                if !self.fire_tick(state, p) && !self.speleothem_tick(state, p) && !self.cauldron_tick(state, p) && !self.falling_tick(state, p) && !self.scaffolding_tick(state, p) && !self.dried_ghast_tick(state, p) && !self.sculk_tick(state, p) && !self.block_tick(state, p) {
                     self.plant_tick(state, p);
                 }
             }

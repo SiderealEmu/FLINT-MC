@@ -268,6 +268,7 @@ fn support_dir(state: u16) -> Option<u8> {
         },
         "LanternBlock" | "WeatheringLanternBlock" => Some(if r.prop(state, "hanging") == Some("true") { UP } else { DOWN }),
         "CeilingHangingSignBlock" => Some(UP),
+        "CakeBlock" | "CandleCakeBlock" => Some(DOWN),
         _ => plant_support_tag(cls, name(state)).map(|_| DOWN).filter(|_| !(matches!(cls, "DoublePlantBlock" | "TallFlowerBlock" | "PitcherCropBlock") && r.prop(state, "half") == Some("upper"))),
     }
 }
@@ -291,6 +292,8 @@ pub fn can_survive(world: &World, x: i32, y: i32, z: i32, state: u16) -> bool {
                 && (sturdy(below, opposite(d)) || class(below).contains("Chain") || class(below).contains("Fence") || class(below).contains("Wall") || class(below).contains("Bars") || class(below).contains("Pane") || class(below).contains("HangingSign"))
         }
         "CocoaBlock" => in_tag("supports_cocoa", below),
+        // Cake stands on anything solid (vanilla `isSolid`).
+        "CakeBlock" | "CandleCakeBlock" => registry().info(below).has(flag::SOLID),
         _ => sturdy(below, opposite(d)),
     }
 }
@@ -373,7 +376,7 @@ pub fn interact(world: &World, x: i32, y: i32, z: i32, state: u16, c: &Ctx) -> O
         c if c.ends_with("ChestBlock")
             || matches!(
                 c,
-                "FurnaceBlock" | "SmokerBlock" | "BlastFurnaceBlock" | "CraftingTableBlock" | "AnvilBlock" | "EnchantingTableBlock" | "BarrelBlock" | "ShulkerBoxBlock" | "HopperBlock" | "DispenserBlock" | "DropperBlock" | "BrewingStandBlock" | "GrindstoneBlock" | "StonecutterBlock" | "LoomBlock" | "CartographyTableBlock" | "SmithingTableBlock" | "BeaconBlock" | "LecternBlock" | "CrafterBlock" | "BedBlock" | "StrawBedBlock" | "NoteBlock" | "RepeaterBlock" | "ComparatorBlock" | "DaylightDetectorBlock" | "ButtonBlock" | "CakeBlock" | "CandleCakeBlock" | "EnderChestBlock" | "JukeboxBlock" | "RespawnAnchorBlock" | "CommandBlock" | "StructureBlock" | "JigsawBlock" | "ChiseledBookShelfBlock" | "DecoratedPotBlock" | "ShelfBlock" | "VaultBlock" | "BellBlock" | "ComposterBlock"
+                "FurnaceBlock" | "SmokerBlock" | "BlastFurnaceBlock" | "CraftingTableBlock" | "AnvilBlock" | "EnchantingTableBlock" | "BarrelBlock" | "ShulkerBoxBlock" | "HopperBlock" | "DispenserBlock" | "DropperBlock" | "BrewingStandBlock" | "GrindstoneBlock" | "StonecutterBlock" | "LoomBlock" | "CartographyTableBlock" | "SmithingTableBlock" | "BeaconBlock" | "LecternBlock" | "CrafterBlock" | "BedBlock" | "StrawBedBlock" | "NoteBlock" | "RepeaterBlock" | "ComparatorBlock" | "DaylightDetectorBlock" | "ButtonBlock" | "EnderChestBlock" | "JukeboxBlock" | "RespawnAnchorBlock" | "CommandBlock" | "StructureBlock" | "JigsawBlock" | "ChiseledBookShelfBlock" | "DecoratedPotBlock" | "ShelfBlock" | "VaultBlock" | "BellBlock"
             ) =>
         {
             Some(Vec::new())
