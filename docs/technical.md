@@ -1231,8 +1231,10 @@ identity, so a login naming a player who is already on the console is taken as a
   a time and reading every entity's position and velocity
   ([`entities/`](../tools/parity/entities)): boats falling into water and settling, sliding
   on grass and ice, sunk rafts, streams, bubble columns, waterfalls, mobs boarding and
-  boats being broken all match vanilla tick for tick, digit for digit (two boats shoving
-  each other come to rest 0.14 blocks apart from vanilla's spot, a known difference).
+  boats being broken and two boats shoving each other apart all match vanilla tick for
+  tick, digit for digit. (A boat's shove reaches the other boat at once, as in vanilla:
+  the mob pass hands it over before that boat's own tick, and later boats see where the
+  earlier ones went.)
   [`tools/boat_bot.py`](../tools/boat_bot.py) (29 checks: placing, steering, refused moves,
   paddles, seats, breaking, the chest, a dispenser) passes against Flint and against the
   vanilla server alike, and `bboat.js` (30 checks) covers what Bedrock is shown and both

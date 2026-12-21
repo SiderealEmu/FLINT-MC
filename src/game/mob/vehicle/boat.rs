@@ -491,19 +491,35 @@ fn touch_entities(m: &mut Mob, cx: &mut Cx) {
             continue;
         }
         // Entity.push(entity): nothing between a mount and its riders, and a boat with
-        // someone aboard is not shoved. The other side moves itself by the same rule, and
-        // both do it once in their own tick, hence twice.
-        if !pushes(m, e) || !m.passengers.is_empty() || cx.scene.root(e.id, e.vehicle) == root {
+        // someone aboard is not shoved.
+        if !pushes(m, e) || cx.scene.root(e.id, e.vehicle) == root {
             continue;
         }
         let (xa, za) = (e.pos[0] - m.pos[0], e.pos[2] - m.pos[2]);
         let mut dd = xa.abs().max(za.abs());
-        if dd >= 0.01_f32 as f64 {
-            dd = dd.sqrt();
-            let pow = (1.0 / dd).min(1.0);
-            let k = pow / dd * 0.05_f32 as f64;
-            push[0] -= xa * k * 2.0;
-            push[1] -= za * k * 2.0;
+        if dd < 0.01_f32 as f64 {
+            continue;
+        }
+        dd = dd.sqrt();
+        let pow = (1.0 / dd).min(1.0);
+        let k = pow / dd * 0.05_f32 as f64;
+        let (xa, za) = (xa * k, za * k);
+        if is_boat(e.ty) {
+            // Both boats move at once, as in vanilla: the other one carries the shove into
+            // its own move if it ticks later (`Sim::tick_mobs` hands it over before that),
+            // and shoves back by the same rule in its own tick.
+            if m.passengers.is_empty() {
+                push[0] -= xa;
+                push[1] -= za;
+            }
+            if !e.has(Ent::RIDDEN) && e.pushable() {
+                cx.push(Action::Push { target: e.id, vel: [xa, 0.0, za] });
+            }
+        } else if m.passengers.is_empty() {
+            // A mob moves itself by the same rule in its own tick and shoves the boat back
+            // then (`push_entities`), so both halves of the boat's share land here.
+            push[0] -= xa * 2.0;
+            push[1] -= za * 2.0;
         }
     }
     m.vel = [m.vel[0] + push[0], m.vel[1], m.vel[2] + push[1]];

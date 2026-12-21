@@ -869,7 +869,12 @@ impl Sim {
         let mut riding_ticking: HashSet<i32> = HashSet::new();
         let mut riders = false;
         let arena = self.arena_active();
+        // Shoves between boats (`boat::touch_entities`), by the boat shoved.
+        let mut shoves: BTreeMap<i32, [f64; 3]> = BTreeMap::new();
         for m in self.mobs.list.values_mut() {
+            if let Some(v) = shoves.remove(&m.id) {
+                m.vel = [m.vel[0] + v[0], m.vel[1] + v[1], m.vel[2] + v[2]];
+            }
             let (bx, bz) = (m.pos[0].floor() as i32, m.pos[2].floor() as i32);
             let (cx_, cz_) = (bx >> 4, bz >> 4);
             // Vanilla ticks entities in chunks within simulation distance of a player, in
@@ -891,9 +896,27 @@ impl Sim {
                 continue;
             }
             riders |= !m.passengers.is_empty();
+            let start = out.len();
             let mut cx = env.cx(&region, &scene, &mut out);
             cx.poi = &self.mobs.poi;
             mob::tick::tick(m, &mut cx);
+            // A boat shoves the boats it touches at the end of its tick, and vanilla ticks
+            // one entity after another: a boat later in the pass moves with the shove and
+            // sees this one where it went.
+            if mob::vehicle::boat::is_boat(m.ty) {
+                if out.len() > start {
+                    for a in out.drain(start..).collect::<Vec<_>>() {
+                        match a {
+                            Action::Push { target, vel } => {
+                                let s = shoves.entry(target).or_insert([0.0; 3]);
+                                *s = [s[0] + vel[0], s[1] + vel[1], s[2] + vel[2]];
+                            }
+                            a => out.push(a),
+                        }
+                    }
+                }
+                scene.update(mob_ent(m));
+            }
             // What hangs on this mob's lead ticks later and is pulled toward where the
             // mob is now.
             if !scene.lead_holders.is_empty() && scene.lead_holders.binary_search(&m.id).is_ok() {
@@ -902,6 +925,13 @@ impl Sim {
                 if m.ty == mob::types_gen::id::WANDERING_TRADER {
                     scene.set_trader_despawn_delay(m.id, mob::kinds::wandering_trader::despawn_delay(m));
                 }
+            }
+        }
+        // Boats that ticked before the one that shoved them keep the shove for their next
+        // tick.
+        for (id, v) in shoves {
+            if let Some(m) = self.mobs.list.get_mut(&id) {
+                m.vel = [m.vel[0] + v[0], m.vel[1] + v[1], m.vel[2] + v[2]];
             }
         }
         if riders || !riding_ticking.is_empty() || self.players.values().any(|p| p.vehicle.is_some() || p.boarding_cooldown > 0) {
