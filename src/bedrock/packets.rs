@@ -61,6 +61,8 @@ pub const INVENTORY_SLOT: u32 = 50;
 pub const ANIMATE: u32 = 44;
 pub const LEVEL_CHUNK: u32 = 58;
 pub const SET_DIFFICULTY: u32 = 60;
+pub const SET_COMMANDS_ENABLED: u32 = 59;
+pub const SYNC_WORLD_CLOCKS: u32 = 344;
 pub const SET_PLAYER_GAME_TYPE: u32 = 62;
 pub const PLAYER_LIST: u32 = 63;
 pub const REQUEST_CHUNK_RADIUS: u32 = 69;
@@ -85,6 +87,7 @@ pub const REQUEST_NETWORK_SETTINGS: u32 = 193;
 // Bedrock has no packet ids 200-299: the numbering jumps from 199 to 300.
 pub const JIGSAW_STRUCTURE_DATA: u32 = 313;
 pub const VOXEL_SHAPES: u32 = 337;
+pub const OPEN_SIGN: u32 = 303;
 
 pub const PLAY_STATUS_LOGIN_SUCCESS: i32 = 0;
 pub const PLAY_STATUS_FAILED_CLIENT: i32 = 1;

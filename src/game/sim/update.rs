@@ -145,6 +145,8 @@ pub struct Engine {
     /// Game event listeners: sculk sensors, shriekers, catalysts and listening mobs
     /// (gameevent.rs).
     pub listeners: super::gameevent::Listeners,
+    /// Working mob spawners, trial spawners and vaults (spawners.rs).
+    pub spawners: super::spawners::Spawners,
     /// The entity whose death is being heard, and the experience a sculk catalyst may take
     /// from it.
     pub dying: Option<(i32, i32)>,
@@ -189,6 +191,9 @@ impl Sim {
             self.eng.comparators.remove(&p);
             if !self.eng.listeners.blocks.is_empty() {
                 self.listener_replaced(p, prev, flags);
+            }
+            if !self.eng.spawners.is_empty() {
+                self.spawner_replaced(p);
             }
         }
         if block_changed && kind::of(prev) == Kind::MovingPiston {
@@ -275,6 +280,8 @@ impl Sim {
         for d in super::super::loot::block_drops_by(state, None, be.as_ref(), by) {
             self.pop_resource(p[0], p[1], p[2], d);
         }
+        // `spawnAfterBreak`.
+        self.infested_broken(p, state, None);
     }
 
     /// Queue a block for sending to clients (once, at its state when sent).
@@ -294,6 +301,7 @@ impl Sim {
         for [x, y, z] in list {
             let state = self.world.get_block(x, y, z);
             self.broadcast(Event::BlockChanged { x, y, z, state });
+            self.block_sent([x, y, z], state);
         }
     }
 
@@ -619,6 +627,7 @@ impl Sim {
                 self.falling_on_place(state, p);
                 self.scaffolding_on_place(state, p);
                 self.turtle_egg_on_place(state, p, old);
+                self.block_on_place(state, p);
             }
             Kind::Liquid => self.liquid_on_place(state, p, old),
             Kind::SculkSensor => self.sensor_on_place(state, p, old),
@@ -640,7 +649,7 @@ impl Sim {
         match kind::of(state) {
             Kind::Air => {}
             Kind::Other => {
-                if !self.fire_tick(state, p) && !self.speleothem_tick(state, p) && !self.cauldron_tick(state, p) && !self.falling_tick(state, p) && !self.scaffolding_tick(state, p) && !self.dried_ghast_tick(state, p) && !self.sculk_tick(state, p) {
+                if !self.fire_tick(state, p) && !self.speleothem_tick(state, p) && !self.cauldron_tick(state, p) && !self.falling_tick(state, p) && !self.scaffolding_tick(state, p) && !self.dried_ghast_tick(state, p) && !self.sculk_tick(state, p) && !self.block_tick(state, p) {
                     self.plant_tick(state, p);
                 }
             }
@@ -659,6 +668,8 @@ impl Sim {
             // `BellBlockEntity.triggerEvent`: the swing clients show.
             Kind::Bell => a == 1,
             _ if registry().block_of(state).name == "end_gateway" => self.gateway_trigger_event(p, a),
+            // `BaseSpawner.onEventTriggered`: clients restart their countdown.
+            _ if registry().block_of(state).name == "spawner" => a == 1,
             _ => false,
         }
     }

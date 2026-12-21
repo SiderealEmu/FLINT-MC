@@ -115,7 +115,10 @@ pub(super) fn melee_tick(p: &mut Player, rules: &Rules) {
     let speed = p.attr(attr::ATTACK_SPEED);
     let scale = combat::charge(rules, p.attack_ticker, speed);
     let kind = if rules.indicator == Indicator::Title { TitleKind::Subtitle } else { TitleKind::ActionBar };
-    if on && scale < 1.0 {
+    if scale >= 1.0 {
+        p.melee.meter_armed = false;
+    }
+    if on && p.melee.meter_armed {
         let step = combat::meter_step(scale);
         if !p.melee.meter_shown || step != p.melee.meter_step {
             if kind == TitleKind::Subtitle {
@@ -178,6 +181,7 @@ impl Sim {
         };
         let scale = combat::charge(&rules, a.attack_ticker, a.attr(attr::ATTACK_SPEED));
         a.attack_ticker = 0; // `onAttack`
+        a.melee.meter_armed = true;
         let pos = a.snap.pos;
         let feet = world.get_block(pos.x.floor() as i32, pos.y.floor() as i32, pos.z.floor() as i32);
         let known = if tick.saturating_sub(a.melee.known_tick) <= 1 { a.melee.known } else { [0.0; 3] };

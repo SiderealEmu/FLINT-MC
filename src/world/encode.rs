@@ -315,6 +315,13 @@ pub fn bedrock_block_actor(x: i32, y: i32, z: i32, state: u16, be: Option<&crate
     if name == "campfire" || name == "soul_campfire" {
         return be.map(|be| bedrock_campfire(x, y, z, be));
     }
+    if name == "spawner" {
+        return Some(crate::game::spawner::bedrock_mob_spawner(x, y, z, be));
+    }
+    // Signs, flower pots and the other blocks of the interaction features (game/blockfx.rs).
+    if let Some(a) = crate::game::blockfx::bedrock_block_actor(state, x, y, z, be) {
+        return Some(a);
+    }
     if let Some(color) = crate::game::banner::banner_color(name) {
         // Bedrock banner blocks have no colour: the block actor carries it and the layers.
         let mut c = crate::nbt::Compound::new();
@@ -461,7 +468,7 @@ pub fn bedrock_tail(c: &Chunk, pos: super::ChunkPos) -> (u32, Vec<u8>) {
             continue;
         }
         if let Some(a) = bedrock_block_actor(x, y, z, state, Some(be)) {
-            if a.get("pairx").is_some() || matches!(a.str("id"), Some("Banner" | "Beacon" | "Crafter")) || a.get("Item1").is_some() || a.get("Item2").is_some() || a.get("Item3").is_some() || a.get("Item4").is_some() {
+            if a.get("pairx").is_some() || matches!(a.str("id"), Some("Banner" | "Beacon" | "Crafter")) || crate::game::blockfx::in_bedrock_chunk(&a) || a.get("Item1").is_some() || a.get("Item2").is_some() || a.get("Item3").is_some() || a.get("Item4").is_some() {
                 crate::nbt::write_bedrock_network(&a, &mut out);
             }
         }
@@ -487,6 +494,8 @@ pub fn bedrock_tail(c: &Chunk, pos: super::ChunkPos) -> (u32, Vec<u8>) {
             }
         }
     }
+    // Potted plants and the like: block actors of blocks Java has no block entity for.
+    crate::game::blockfx::bedrock_chunk_actors(c, pos, first..first + bedrock_sections, &mut out);
     out.u8(0); // client_biome_update (trailing packet field)
     (count, out)
 }

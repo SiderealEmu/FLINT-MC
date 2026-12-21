@@ -30,9 +30,9 @@ parrots, zombies and husks, all five skeletons (skeletons, strays, bogged, parch
 skeletons), spiders and cave spiders, creepers (charged by lightning), endermen (stares,
 teleporting, carried blocks) and endermites, slimes and magma cubes (splitting), drowned
 (swimming, tridents), zombie villagers (curing, infecting villagers), zombified piglins
-(group anger), the ender dragon, natural spawning, riding and jockeys.
+(group anger), witches (potions), phantoms and silverfish (infested blocks), the ender
+dragon, natural spawning, riding and jockeys.
 
-- [ ] Witches, phantoms, silverfish
 - [ ] Nether mobs: blazes, ghasts, piglins and bartering, piglin brutes, hoglins, zoglins,
   striders
 - [ ] Illagers and raids: pillagers, vindicators, evokers (fangs and vexes), illusioners,
@@ -70,15 +70,16 @@ teleporting, carried blocks) and endermites, slimes and magma cubes (splitting),
 
 ## Blocks and items
 
-- [ ] Signs and hanging signs: writing on them, dyes, glow ink, wax
+- [x] Signs and hanging signs: writing on them, dyes, glow ink, wax
 - [ ] Books: writing in a book and quill, signing it, lecterns
 - [ ] Jukeboxes and music discs
 - [ ] Decorated pots, chiseled bookshelves and shelves as storage
-- [ ] Eating cake and candle cake, composters, flower pots
+- [x] Eating cake and candle cake, composters, flower pots
 - [ ] Bundles
 - [x] Sculk sensors, calibrated sculk sensors, sculk shriekers and sculk catalysts (game events
   and vibrations; the warden itself is under Mobs)
-- [ ] Monster spawners, trial spawners, vaults and ominous trials
+- [x] Monster spawners (spawn eggs set their mob)
+- [ ] Trial spawners, vaults and ominous trials
 - [ ] Brushing suspicious sand and gravel
 - [ ] Conduits
 - [ ] Beehives: collecting honey and honeycomb
@@ -112,15 +113,14 @@ teleporting, carried blocks) and endermites, slimes and magma cubes (splitting),
   those blocks)
 - [ ] Selectors finding mobs in other dimensions
 - [ ] `/place structure` and `/place jigsaw` in superflat worlds
-- [ ] server.properties settings Flint still lacks: resource packs, bug-report-link and the
-  code of conduct (in progress), prevent-proxy-connections, max-tick-time, rate-limit,
-  enable-query, the management server, initial-enabled-packs and initial-disabled-packs,
+- [ ] server.properties settings Flint still lacks: the management server,
   simulation-distance, entity-broadcast-range-percentage, generate-structures and
   generator-settings, enforce-secure-profile, region-file-compression, sync-chunk-writes,
   max-chained-neighbor-updates. Done: spawn protection, idle kick, server list settings
   (hide-online-players, enable-status, status contact, server icon), accepts-transfers,
   max-world-size, log-ips, allow-flight and the floating kick, chat and command spam kicks,
-  hardcore.
+  hardcore, resource packs, bug-report-link, the code of conduct, prevent-proxy-connections,
+  max-tick-time, rate-limit, enable-query, initial-enabled-packs and initial-disabled-packs.
 
 ## Networking and testing
 
@@ -130,6 +130,13 @@ teleporting, carried blocks) and endermites, slimes and magma cubes (splitting),
   stand-ins for those services.
 - [ ] Port `flint-bench`'s online mode to the 26.4 key exchange (X25519 + HKDF-SHA256); it
   still sends the old RSA login.
+- [x] Bedrock compared with Mojang's own server: `tools/bedrock_diff` plays the same scripted
+  sessions against the Bedrock Dedicated Server and Flint and compares every packet (in CI).
+- [ ] Close the Bedrock gaps that comparison lists (`grep TODO tools/bedrock_diff/expected_diffs.txt`):
+  armour trim data, entity properties, camera presets, the locator bar for players,
+  other players' sprint flags and landing sounds, server-played sounds for one's own actions.
+- [ ] More `bedrock_diff` scripts: chests and furnaces, crafting, combat, commands typed by
+  the player, the Nether and the End, vehicles.
 - [x] NetherNet (WebRTC), the only way Bedrock 1.26.60 and newer join: by address and from
   the LAN games list. Tested with a scripted client; the official game still to be tried.
 - [x] Bedrock split screen: a console's extra players (up to three more) join on the same
@@ -184,6 +191,8 @@ for what Flint already does):
 ## After vanilla parity
 
 - [ ] Benchmark again against vanilla, Paper, Folia and Pumpkin, with the whole game running
+- [x] Live updates: a new Flint version takes over a running server while Java and Bedrock
+  players stay connected ([how it works](docs/live-updates.md))
 - [ ] The [future additions](README.md#future-additions) in the README, in that order:
-  multi-core ticking, elastic scaling, zero-downtime updates, backups and rollbacks,
-  anti-cheat, replays and spectating, and a tiny footprint
+  multi-core ticking, elastic scaling, backups and rollbacks, anti-cheat, replays and
+  spectating, and a tiny footprint

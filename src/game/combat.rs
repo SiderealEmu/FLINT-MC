@@ -89,6 +89,9 @@ pub struct MeleeState {
     /// How the client last moved in one tick (vanilla `getKnownMovement`) and when.
     pub known: [f64; 3],
     pub known_tick: u64,
+    /// The player swung at something or at nothing and the weapon has not recharged yet:
+    /// the time a Bedrock player's cooldown meter is drawn (not after just changing items).
+    pub meter_armed: bool,
     /// The cooldown meter is on a Bedrock player's screen.
     pub meter_shown: bool,
     /// The meter's last drawing (steps filled), so that it is only sent when it changes.

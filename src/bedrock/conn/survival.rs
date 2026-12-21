@@ -15,7 +15,7 @@ pub(super) const TRACKED: usize = inventory::SIZE + 1;
 pub(super) const MENU_SLOTS: usize = 96;
 
 /// Bedrock `ContainerType` of a screen.
-fn container_type(kind: MenuKind) -> u8 {
+pub(super) fn container_type(kind: MenuKind) -> u8 {
     match kind {
         MenuKind::Inventory => 0xff,
         MenuKind::Crafting => 1, // workbench
@@ -1000,7 +1000,7 @@ impl Conn {
         self.attributes(&[
             ("minecraft:health", health.max(0.0), max, 20.0),
             ("minecraft:player.hunger", food as f32, 20.0, 20.0),
-            ("minecraft:player.saturation", saturation, 20.0, 20.0),
+            ("minecraft:player.saturation", saturation, 20.0, 5.0),
         ]);
         if absorption != self.absorption {
             self.absorption = absorption;
@@ -1588,12 +1588,12 @@ impl Conn {
         }
         if stage < 0 {
             if self.cracking.remove(&(x, y, z)) {
-                self.level_event(LEVEL_EVENT_STOP_CRACK, x, y, z, 0);
+                self.crack_event(LEVEL_EVENT_STOP_CRACK, x, y, z, 0);
             }
         } else if self.cracking.insert((x, y, z)) {
             // The client animates the crack itself, advancing 65535/ticks per tick.
             let left = (ticks as i32 * (10 - stage as i32) / 10).max(1);
-            self.level_event(LEVEL_EVENT_START_CRACK, x, y, z, 65535 / left);
+            self.crack_event(LEVEL_EVENT_START_CRACK, x, y, z, 65535 / left);
         }
     }
 
@@ -1611,7 +1611,8 @@ impl Conn {
         let hash = data::java_to_bedrock().get(state as usize).copied().unwrap_or(0) as i32;
         self.send(LEVEL_EVENT, |b| {
             b.zz32(LEVEL_EVENT_PARTICLE_PUNCH_BLOCK_DOWN + face);
-            b.vec3(x as f32, y as f32, z as f32);
+            // At the block's centre, where Mojang's server puts it.
+            b.vec3(x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5);
             b.zz32(hash);
         });
         self.punches += 1;
@@ -1627,6 +1628,15 @@ impl Conn {
                 b.bool(false); // no separate firing position
             });
         }
+    }
+
+    /// A crack overlay event: at the block's own coordinates, as Mojang's server sends it.
+    fn crack_event(&mut self, ev: i32, x: i32, y: i32, z: i32, data: i32) {
+        self.send(LEVEL_EVENT, |b| {
+            b.zz32(ev);
+            b.vec3(x as f32, y as f32, z as f32);
+            b.zz32(data);
+        });
     }
 
     fn level_event(&mut self, ev: i32, x: i32, y: i32, z: i32, data: i32) {

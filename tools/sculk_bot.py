@@ -38,8 +38,10 @@ for name, b in json.load(open(os.path.join(REPORTS, 'blocks.json'))).items():
     for s in b['states']:
         STATE[s['id']] = (name.split(':')[1], s.get('properties', {}))
 PARTICLES, EFFECT = PACKETS['minecraft:level_particles']['protocol_id'], PACKETS['minecraft:update_mob_effect']['protocol_id']
+SECTION_BLOCKS = PACKETS['minecraft:section_blocks_update']['protocol_id']
 VIBRATION, WARDEN, DARKNESS = ident('particle_type', 'vibration'), ident('entity_type', 'warden'), ident('mob_effect', 'darkness')
 javabot.setup(HOST, PORT, OUT, ITEM)
+javabot.SOUNDS.update({v['protocol_id']: k for k, v in REG['minecraft:sound_event']['entries'].items()})
 
 class Bot(javabot.Client):
     def on_packet(self, pid, data):
@@ -55,6 +57,19 @@ class Bot(javabot.Client):
         elif self.state == 'play' and pid == EFFECT:
             eid, j = rvi(data, 0); eff, j = rvi(data, j)
             self.events.append(('effect', eid, eff))
+        elif self.state == 'play' and pid == SECTION_BLOCKS:
+            # Vanilla packs two or more changes in one chunk section in a tick into this.
+            sec = struct.unpack('>q', data[:8])[0]
+            signed = lambda v, bits: (v & (1 << bits) - 1) - ((v >> bits - 1 & 1) << bits)
+            sx, sz, sy = signed(sec >> 42, 22), signed(sec >> 20, 22), signed(sec, 20)
+            n, j = rvi(data, 8)
+            for _ in range(n):
+                v, shift = 0, 0
+                while True:
+                    b = data[j]; j += 1
+                    v |= (b & 0x7f) << shift; shift += 7
+                    if not b & 0x80: break
+                self.events.append(('block_update', (sx * 16 + (v >> 8 & 15), sy * 16 + (v & 15), sz * 16 + (v >> 4 & 15)), v >> 12))
         super().on_packet(pid, data)
 
     def run(self, cmd, secs=0.3):

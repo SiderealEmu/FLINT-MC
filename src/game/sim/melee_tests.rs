@@ -402,6 +402,16 @@ fn bedrock_players_get_a_cooldown_meter_and_java_players_do_not() {
             }
         }
     }
+    // Changing the held item restarts the recharge but draws no meter.
+    let mut d = duel("melee_meter_switch", Rules::java(), Edition::Bedrock, stack("iron_sword", 1));
+    let (tx, mut rxa) = tokio::sync::mpsc::unbounded_channel();
+    let a = d.a;
+    d.t.players.get_mut(&a).unwrap().tx = tx;
+    d.attacker().inv.set(0, stack("diamond_sword", 1));
+    for _ in 0..20 {
+        d.t.tick_player(a);
+    }
+    assert!(meter(&drain(&mut rxa), TitleKind::ActionBar).is_empty());
     // Switched off, or with no cooldown, nothing is drawn.
     for rules in [Rules { indicator: Indicator::Off, ..Rules::java() }, Rules::bedrock()] {
         let mut d = duel("melee_meter_off", rules, Edition::Bedrock, stack("iron_sword", 1));
