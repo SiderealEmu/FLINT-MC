@@ -1903,18 +1903,11 @@ impl Play {
             sb::INTERACT => {
                 let target = r.var()?;
                 let hand = r.var()?;
-                // The point clicked (LpVec3) only matters for armor stands.
-                let low = r.u8()?;
-                if low != 0 {
-                    r.u8()?;
-                    r.i32_be()?;
-                    if low & 4 != 0 {
-                        r.var()?;
-                    }
-                }
+                // The point clicked, relative to the entity.
+                let at = read_lp_vec3(&mut r)?.map(|v| v as f32);
                 let _sneaking = r.bool()?;
                 if (0..2).contains(&hand) {
-                    self.game.send(ToGame::InteractEntity { id: me, target, hand: hand as u8 });
+                    self.game.send(ToGame::InteractEntity { id: me, target, hand: hand as u8, at });
                 }
             }
             sb::PUNCH => self.game.send(ToGame::Swing { id: me, reset: true }),
@@ -2907,9 +2900,44 @@ fn put_properties(b: &mut Vec<u8>, props: &[super::auth::Property]) {
     }
 }
 
+/// Vanilla's `LpVec3`: a small vector as three 15-bit fractions of a whole-number scale (one
+/// zero byte for nothing at all).
+fn read_lp_vec3(r: &mut Reader) -> crate::net::buf::DResult<[f64; 3]> {
+    let low = r.u8()? as u64;
+    if low == 0 {
+        return Ok([0.0; 3]);
+    }
+    let middle = r.u8()? as u64;
+    let high = r.i32_be()? as u32 as u64;
+    let bits = high << 16 | middle << 8 | low;
+    let mut scale = low & 3;
+    if low & 4 != 0 {
+        scale |= (r.var()? as u32 as u64) << 2;
+    }
+    let part = |shift: u32| ((bits >> shift & 32767).min(32766) as f64 * 2.0 / 32766.0 - 1.0) * scale as f64;
+    Ok([part(3), part(18), part(33)])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Click points as a 26.4.1 client packs them (`LpVec3.write`): 1.7 up a stand, a point
+    /// far enough out to need the long scale, and nothing.
+    #[test]
+    fn click_points_unpack() {
+        let read = |bytes: &[u8]| {
+            let mut r = Reader::new(bytes);
+            let v = read_lp_vec3(&mut r).ok().unwrap();
+            assert!(r.u8().is_err(), "every byte is used");
+            v
+        };
+        let close = |a: [f64; 3], b: [f64; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 2e-4);
+        assert_eq!(read(&[0]), [0.0; 3]);
+        assert!(close(read(&[250, 255, 127, 255, 217, 149]), [0.0, 1.7, 0.0]));
+        assert!(close(read(&[97, 102, 140, 203, 252, 197]), [-0.3, 0.9875, 0.1]));
+        assert!(close(read(&[149, 25, 255, 252, 230, 102, 1]), [0.25, -0.5, 5.0]));
+    }
 
     /// Values compared with a vanilla 26.4.1 server (tools/config_bot.py).
     #[test]

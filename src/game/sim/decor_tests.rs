@@ -16,7 +16,7 @@ fn world(name: &str) -> TestSim {
     t
 }
 
-fn step(s: &mut Sim, n: u32) {
+pub(super) fn step(s: &mut Sim, n: u32) {
     for _ in 0..n {
         s.tick += 1;
         s.tick_level();
@@ -29,7 +29,7 @@ fn step(s: &mut Sim, n: u32) {
     }
 }
 
-fn nbt(text: &str) -> crate::nbt::Compound {
+pub(super) fn nbt(text: &str) -> crate::nbt::Compound {
     crate::command::snbt::parse_str(text).ok().unwrap().as_compound().unwrap().clone()
 }
 
@@ -37,11 +37,11 @@ fn hang(s: &mut Sim, kind: &str, at: [i32; 3], data: &str) -> i32 {
     s.summon_nbt(kind, [at[0] as f64, at[1] as f64, at[2] as f64], &nbt(data)).unwrap()
 }
 
-fn there(s: &Sim, id: i32) -> bool {
+pub(super) fn there(s: &Sim, id: i32) -> bool {
     s.mobs.list.get(&id).is_some_and(|m| !m.removed)
 }
 
-fn items(s: &Sim, name: &str) -> u32 {
+pub(super) fn items(s: &Sim, name: &str) -> u32 {
     s.entities.values().map(|e| if let Body::Item { stack, .. } = &e.body { if stack.info().name == name { stack.count as u32 } else { 0 } } else { 0 }).sum()
 }
 

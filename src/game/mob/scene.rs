@@ -89,6 +89,8 @@ impl Ent {
     pub const CHARGED: u32 = 1 << 27;
     /// Others collide with its box (`canBeCollidedWith`: boats, shulkers).
     pub const SOLID: u32 = 1 << 28;
+    /// A player who may not build (adventure mode: `!abilities.mayBuild`).
+    pub const NO_BUILD: u32 = 1 << 29;
 
     #[inline]
     pub fn has(&self, f: u32) -> bool {

@@ -977,7 +977,7 @@ impl Sim {
     pub(in crate::game::sim) fn data_get_root(&mut self, target: &DataTarget) -> CResult<Compound> {
         match target {
             DataTarget::Block(pos) => self.block_entity_data(*pos).ok_or_else(|| CmdError::key("commands.data.block.invalid")),
-            DataTarget::Entity(id) => self.ent_nbt(*id).ok_or_else(|| CmdError::key("argument.entity.notfound.entity")),
+            DataTarget::Entity(id) => self.ent_compare_nbt(*id).ok_or_else(|| CmdError::key("argument.entity.notfound.entity")),
             DataTarget::Storage(id) => Ok(self.cmd.storage.get(id)),
         }
     }

@@ -113,6 +113,8 @@ mod boat_tests;
 #[cfg(test)]
 mod decor_tests;
 #[cfg(test)]
+mod stand_tests;
+#[cfg(test)]
 mod minecart_tests;
 #[cfg(test)]
 mod riding_tests;
@@ -1252,9 +1254,9 @@ impl Sim {
             }
             ToGame::PickBlock { id, x, y, z } => self.pick_block(id, x, y, z),
             ToGame::Attack { id, target } => self.attack(id, target),
-            ToGame::InteractEntity { id, target, hand } => {
+            ToGame::InteractEntity { id, target, hand, at } => {
                 if self.plugin_interact_entity(id, target, hand) {
-                    self.interact_mob(id, target, hand)
+                    self.interact_mob_at(id, target, hand, at)
                 }
             }
             ToGame::LeaveBed { id } => self.leave_bed(id),
@@ -2553,6 +2555,11 @@ impl Sim {
         if Self::hanging_of_item(info.name).is_some() {
             // `HangingEntityItem.useOn`: item frames and paintings go on the clicked face.
             self.use_hanging_item(id, hand, [x, y, z], face);
+            return;
+        }
+        if info.name == "armor_stand" {
+            // `ArmorStandItem.useOn`.
+            self.use_armor_stand_item(id, hand, [x, y, z], face);
             return;
         }
         if mob::vehicle::minecart::of_item(info.name).is_some() {

@@ -63,7 +63,10 @@ ghasts (fireballs you can bat back), the ender dragon, natural spawning, riding 
 - [ ] Boats and minecarts: piglins angered by opening or breaking a chest boat or chest
   minecart, and the exact order of shoves between two boats that touch
 - [x] Item frames and glow item frames (including maps on walls) and paintings
-- [ ] Armour stands
+- [x] Armour stands (placing, dressing and stripping by where you click, poses, small, invisible and
+  marker stands, breaking, dispensers placing and dressing them)
+- [ ] Armour stands on Bedrock: Java's free poses (Bedrock only has its 13 fixed ones), and the
+  name of a hidden stand that also wears something
 - [ ] Leads and leash knots
 - [ ] Display entities (text, block, item), interaction entities and mannequins
 - [x] Fishing: rods, the bobber, bites and fishing loot

@@ -159,6 +159,8 @@ pub fn actor_event(java: u8) -> Option<u8> {
         60 => ev::DEATH_SMOKE_CLOUD,
         // A TNT minecart's fuse is lit (26.x moved it from 10 to 70).
         70 => ev::PRIME_TNT_MINECART,
+        // An armor stand's wobble when hit (only stands send 32): Bedrock shakes a hurt one.
+        32 => ev::HURT,
         _ => return None,
     })
 }
@@ -180,11 +182,45 @@ pub struct Shown {
     /// rowing animation runs on a time the server counts up).
     pub paddles: [bool; 2],
     pub row_time: [f32; 2],
+    /// How far above its place the actor is shown (a hidden, named armor stand).
+    pub lift: f64,
 }
 
 impl Shown {
     pub fn of(s: &MobSpawn) -> Shown {
-        Shown { ty: s.ty, pos: s.pos, yaw: s.yaw, pitch: s.pitch, head_yaw: s.head_yaw, on_ground: s.on_ground, eq: s.equipment.clone(), carry: carried(&s.data), paddles: paddles(&s.data), row_time: [0.0; 2] }
+        Shown { ty: s.ty, pos: s.pos, yaw: s.yaw, pitch: s.pitch, head_yaw: s.head_yaw, on_ground: s.on_ground, eq: s.equipment.clone(), carry: carried(&s.data), paddles: paddles(&s.data), row_time: [0.0; 2], lift: stand_lift(&s.data) }
+    }
+}
+
+/// How Bedrock shows an armor stand (Geyser's mapping). Java draws a stand's name only when
+/// it is set to show always, and still draws the name and the armor of a hidden stand;
+/// Bedrock hides the name of an invisible actor. So a hidden stand that is named and bare is
+/// shown at no size instead of invisible (floating text), lifted by its height so the name
+/// is where Java has it; one that wears something is invisible and shows its armor.
+struct StandLook {
+    small: bool,
+    marker: bool,
+    /// The name is shown at all.
+    named: bool,
+    /// Hidden, named and bare: drawn at no size, not invisible.
+    text_only: bool,
+}
+
+fn stand_look(d: &Synced) -> Option<StandLook> {
+    if d.ty != ty::ARMOR_STAND {
+        return None;
+    }
+    let f = d.get(m::ARMOR_STAND_CLIENT_FLAGS).as_byte();
+    let named = matches!(d.get(m::ENTITY_CUSTOM_NAME), Value::Text(Some(_))) && d.get(m::ENTITY_CUSTOM_NAME_VISIBLE).as_bool();
+    let hidden = d.get(m::ENTITY_SHARED_FLAGS).as_byte() & flag::INVISIBLE != 0;
+    Some(StandLook { small: f & 1 != 0, marker: f & 16 != 0, named, text_only: hidden && named && !d.dressed })
+}
+
+/// How far above its Java place a stand's actor goes (`Shown.lift`).
+fn stand_lift(d: &Synced) -> f64 {
+    match stand_look(d) {
+        Some(l) if l.text_only && !l.marker => types::get(d.ty).height as f64 * if l.small { 0.5 } else { 1.0 },
+        _ => 0.0,
     }
 }
 
@@ -340,7 +376,8 @@ fn metadata(d: &Synced, id: i32) -> Meta {
     set(bf::SNEAKING, shared & flag::CROUCHING != 0);
     set(bf::SPRINTING, shared & flag::SPRINTING != 0);
     set(bf::SWIMMING, shared & flag::SWIMMING != 0);
-    set(bf::INVISIBLE, shared & flag::INVISIBLE != 0);
+    let stand = stand_look(d);
+    set(bf::INVISIBLE, shared & flag::INVISIBLE != 0 && !stand.as_ref().is_some_and(|l| l.text_only));
     set(bf::GLIDING, shared & flag::FALL_FLYING != 0);
     set(bf::HAS_GRAVITY, !d.get(m::ENTITY_NO_GRAVITY).as_bool());
     set(bf::RIDING, d.riding);
@@ -368,6 +405,8 @@ fn metadata(d: &Synced, id: i32) -> Meta {
         _ => None,
     };
     let visible = d.get(m::ENTITY_CUSTOM_NAME_VISIBLE).as_bool();
+    // A stand's name shows always or never.
+    let name = if stand.as_ref().is_some_and(|l| !l.named) { None } else { name };
     set(bf::SHOW_NAME, name.is_some());
     let mut out = Meta(Vec::new());
     // Per type.
@@ -677,9 +716,15 @@ fn metadata(d: &Synced, id: i32) -> Meta {
     out.put(key::ALWAYS_SHOW_NAME, META_T_BYTE, |b| b.u8(visible as u8));
     out.put(key::AIR, META_T_I16, |b| b.i16_le(air.clamp(-32768, 32767) as i16));
     out.put(key::MAX_AIR, META_T_I16, |b| b.i16_le(300));
+    let mut height = t.height * box_scale;
+    if let Some(l) = &stand {
+        let size = if l.small { 0.5 } else { 1.0 };
+        s = if l.text_only { 0.0 } else { size };
+        (width, height) = if l.marker { (0.0, 0.0) } else { (t.width * size, t.height * size) };
+    }
     out.put(key::SCALE, META_T_F32, |b| b.f32_le(s));
     out.put(key::WIDTH, META_T_F32, |b| b.f32_le(width));
-    out.put(key::HEIGHT, META_T_F32, |b| b.f32_le(t.height * box_scale));
+    out.put(key::HEIGHT, META_T_F32, |b| b.f32_le(height));
     out
 }
 
@@ -746,11 +791,13 @@ pub fn add_actor(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
     b.uvar64(s.id as u64);
     b.str(t.bedrock);
     let turn = yaw_offset(s.ty);
-    b.vec3(s.pos[0] as f32, (s.pos[1] + y_offset(s.ty)) as f32, s.pos[2] as f32);
+    b.vec3(s.pos[0] as f32, (s.pos[1] + y_offset(s.ty) + stand_lift(&s.data)) as f32, s.pos[2] as f32);
     b.vec3(s.vel[0] as f32, s.vel[1] as f32, s.vel[2] as f32);
-    b.f32_le(s.pitch);
+    // Geyser: a Bedrock armor stand turns by all three angles, and Java has only the one.
+    let (pitch, head) = if s.ty == ty::ARMOR_STAND { (s.yaw, s.yaw) } else { (s.pitch, s.head_yaw) };
+    b.f32_le(pitch);
     b.f32_le(s.yaw + turn);
-    b.f32_le(s.head_yaw + turn);
+    b.f32_le(head + turn);
     b.f32_le(s.yaw + turn); // body yaw
     if t.has(types::MobType::LIVING) {
         b.uvar(1);
@@ -940,10 +987,11 @@ fn move_absolute(id: i32, s: &Shown, teleport: bool) -> (u32, Vec<u8>) {
     b.uvar64(id as u64);
     b.u8(s.on_ground as u8 | if teleport { 2 } else { 0 });
     let turn = yaw_offset(s.ty);
-    b.vec3(s.pos[0] as f32, (s.pos[1] + y_offset(s.ty)) as f32, s.pos[2] as f32);
-    b.u8(byte_angle(s.pitch));
+    b.vec3(s.pos[0] as f32, (s.pos[1] + y_offset(s.ty) + s.lift) as f32, s.pos[2] as f32);
+    let (pitch, head) = if s.ty == ty::ARMOR_STAND { (s.yaw, s.yaw) } else { (s.pitch, s.head_yaw) };
+    b.u8(byte_angle(pitch));
     b.u8(byte_angle(s.yaw + turn));
-    b.u8(byte_angle(s.head_yaw + turn));
+    b.u8(byte_angle(head + turn));
     (MOVE_ACTOR_ABSOLUTE, b)
 }
 
@@ -1027,6 +1075,11 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
                 shown.carry = carry;
                 out.push(hand(*id, &shown.eq, carry, slot::MAINHAND));
             }
+            let lift = stand_lift(data);
+            if lift != shown.lift {
+                shown.lift = lift;
+                out.push(move_absolute(*id, shown, true));
+            }
             if types::get(data.ty).has(types::MobType::LIVING) {
                 out.push(health_attr(*id, *health, *max_health));
             }
@@ -1062,6 +1115,10 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
         MobUpdate::Event { id, event } => {
             if let Some(e) = actor_event(*event) {
                 out.push(actor_event_packet(*id, e));
+            }
+            // Java clients play a hit stand's sound themselves on its wobble.
+            if *event == 32 && shown.ty == ty::ARMOR_STAND {
+                out.push(sound("hit", shown.pos, -1, types::get(shown.ty).bedrock, false));
             }
         }
         MobUpdate::Damage { id, .. } => out.push(actor_event_packet(*id, ev::HURT)),

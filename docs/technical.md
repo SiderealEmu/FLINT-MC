@@ -355,6 +355,23 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   entities near it. Bedrock has no frame entities, so its players get each frame as the
   frame block Bedrock itself uses, with the item and its turn in the block's data, and
   their taps and punches on that block are passed on to the frame.
+- Armor stands (both editions), ported from vanilla 26.4.1: the item stands one up on the
+  clicked block, turned to the nearest eighth of a circle facing the player; a held item
+  goes onto the part it is made for, and an empty hand takes what the clicked height wears
+  (boots, leggings, chestplate, helmet, or what the hands hold on a stand with arms). Small
+  stands, arms, the base plate, invisible stands, markers, locked slots (`DisabledSlots`)
+  and all six poses are kept in vanilla's save format, and `/summon` and `/data` work on
+  them. A player's hit only makes a stand wobble and a second one within five ticks breaks
+  it into its item (keeping its name) and what it wore; arrows break it at once, blasts
+  break it without its item, fire wears it down, a creative player removes it with nothing
+  dropped and an adventure player cannot touch it. Stands fall, float and are pushed by
+  pistons and water like anything living, while markers and stands without gravity stay
+  put; a stand shoves away a minecart standing within half a block of it. Dispensers stand them up and
+  put armor on them. As in vanilla a stand is living but never thinks: it runs the
+  physics only, with no AI, despawn check or idle sounds. Bedrock players get Bedrock's
+  own armor stand: small ones at half size, markers without a box, and a hidden stand
+  with a shown name as floating text (how servers make holograms). Java's free poses have
+  no Bedrock equivalent, so Bedrock shows the default pose.
 - Commands (both editions and the console), parsed with vanilla 26.4.1's own command tree
   and Brigadier rules, with vanilla's messages and errors: operators and permission levels
   (`ops.json`), whitelist, bans and IP bans (vanilla's files), `execute` (as, at, positioned,
@@ -814,6 +831,20 @@ identity, so a login naming a player who is already on the console is taken as a
   `bframe.js` (19 checks) covers the Bedrock side: the frame block for each facing, its
   item and turn, taps and punches, glow frames, a map's face, paintings by name and
   position, and frames in chunks that load later.
+- **Armor stands.** One scenario (`stands.txt`: 28 stands, 84 probes, 230 ticks, about
+  16,000 recorded values) covers falling, every saved setting, markers, stands without
+  gravity, pools and flowing water, fire and campfires, one and two player hits, arrows,
+  snowballs, blasts beside visible and invisible stands, `/kill`, pistons, pressure plates,
+  `/data merge` and a stand shoving a minecart. Flint matches vanilla on every tick to the
+  last digit (which took storing a mob's gravity as vanilla's double: a mob at rest falls
+  at -0.0784000015258789 a tick, not the float's value). 12 unit tests hold the rules.
+  [`tools/stand_bot.py`](../tools/stand_bot.py) (39 checks: placing from the item with its
+  facing and sound, the data packets, dressing and stripping by click height, stacks,
+  hands and arms, small stands, locked slots, markers, the wobble, breaking and the drops
+  in each game mode, an arrow, and a dispenser placing and dressing a stand) passes against
+  Flint and against the vanilla server alike, and `bstand.js` (24 checks) covers the
+  Bedrock side: sizes, floating-text stands, armor shown, taps by height, the shake and
+  sounds of a hit, breaking, and placing from the item.
 - **Sculk.** Unit tests cover the vibration rules, each sculk block and every noise source.
   [`tools/sculk_bot.py`](../tools/sculk_bot.py) (25 checks: a sensor hearing steps with the
   right signal for the distance, its particle and sounds, sneaking and wool unheard, a

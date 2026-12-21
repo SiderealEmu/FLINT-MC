@@ -689,6 +689,18 @@ impl Conn {
                 let slot = r.zz32()?;
                 r.u8()?; // hand
                 item::read_instance(r)?;
+                // The player's position, then the point clicked in world coordinates
+                // (armor stands tell their parts apart by its height above their feet).
+                let mut at = [0.0f32; 3];
+                if let Ok(clicked) = (|| -> crate::net::buf::DResult<[f32; 3]> {
+                    for _ in 0..3 {
+                        r.f32_le()?;
+                    }
+                    Ok([r.f32_le()?, r.f32_le()?, r.f32_le()?])
+                })() && let Some(m) = self.mobs.get(&target)
+                {
+                    at = [clicked[0] - m.pos[0] as f32, clicked[1] - m.pos[1] as f32, clicked[2] - m.pos[2] as f32];
+                }
                 if (0..9).contains(&slot) {
                     self.game.send(ToGame::SelectSlot { id: self.id, slot: slot as u8 });
                 }
@@ -696,7 +708,7 @@ impl Conn {
                     self.game.send(ToGame::Attack { id: self.id, target });
                 }
                 if action == 0 && target != self.id {
-                    self.game.send(ToGame::InteractEntity { id: self.id, target, hand: 0 });
+                    self.game.send(ToGame::InteractEntity { id: self.id, target, hand: 0, at });
                 }
                 Ok(())
             }

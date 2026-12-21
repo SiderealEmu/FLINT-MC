@@ -494,8 +494,9 @@ pub enum ToGame {
     StackRequest { id: i32, req: i32, actions: Vec<inventory::StackAction> },
     PickBlock { id: i32, x: i32, y: i32, z: i32 },
     Attack { id: i32, target: i32 },
-    /// Right-click on an entity with `hand` (0 main, 1 off).
-    InteractEntity { id: i32, target: i32, hand: u8 },
+    /// Right-click on an entity with `hand` (0 main, 1 off). `at` is the point clicked,
+    /// relative to the entity's position (armor stands tell their parts apart by it).
+    InteractEntity { id: i32, target: i32, hand: u8, at: [f32; 3] },
     Sprint { id: i32, on: bool },
     /// The player started gliding with an elytra (Java `START_FALL_FLYING`, Bedrock
     /// `StartGliding`), or a Bedrock player stopped (`StopGliding`).

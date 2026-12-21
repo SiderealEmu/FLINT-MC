@@ -14,9 +14,14 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
     if m.removed {
         return;
     }
-    check_despawn(m, cx);
-    if m.removed {
-        return;
+    // Living entities that are no `Mob` (armor stands) never despawn, make no ambient
+    // sound and have no AI.
+    let is_mob = !m.t.has(MobType::LIVING) || m.t.is_a(base::MOB);
+    if is_mob {
+        check_despawn(m, cx);
+        if m.removed {
+            return;
+        }
     }
     // setOldPosAndRot, tickCount++
     m.old_pos = m.pos;
@@ -39,11 +44,13 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
     if m.t.has(MobType::LIVING) {
         living_base_tail(m, cx);
         // Mob.baseTick
-        let t = m.ambient_sound_time;
-        m.ambient_sound_time += 1;
-        if m.alive() && m.rng.int(1000) < t {
-            m.ambient_sound_time = -m.b.ambient_sound_interval(m);
-            play_ambient_sound(m, cx);
+        if is_mob {
+            let t = m.ambient_sound_time;
+            m.ambient_sound_time += 1;
+            if m.alive() && m.rng.int(1000) < t {
+                m.ambient_sound_time = -m.b.ambient_sound_interval(m);
+                play_ambient_sound(m, cx);
+            }
         }
     }
     if m.removed {
@@ -73,7 +80,11 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
             b.update_no_action_time(m, cx);
         }
         b.pre_ai_step(m, cx);
-        motion::ai_step(m, cx, server_ai_step);
+        if is_mob {
+            motion::ai_step(m, cx, server_ai_step);
+        } else {
+            motion::ai_step(m, cx, |_, _| {});
+        }
         // Mob.aiStep
         if m.b.burns_in_daylight(m) {
             motion::burn_in_daylight(m, cx);
@@ -90,7 +101,7 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
     motion::turn(m);
 
     // Mob.tick
-    if m.age % 5 == 0 {
+    if is_mob && m.age % 5 == 0 {
         update_control_flags(m);
     }
     b.tick(m, cx);

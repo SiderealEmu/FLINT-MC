@@ -174,6 +174,9 @@ pub(super) fn player_ent(p: &Player, now: u64) -> Ent {
     if p.gamemode == 3 {
         flags |= Ent::SPECTATOR;
     }
+    if p.gamemode == 2 || p.gamemode == 3 {
+        flags |= Ent::NO_BUILD;
+    }
     if p.snap.pos.on_ground {
         flags |= Ent::ON_GROUND;
     }
@@ -1074,6 +1077,12 @@ impl Sim {
     /// A player's right click on a mob (vanilla `ServerGamePacketListenerImpl.handleInteract`
     /// and `Player.interactOn`).
     pub(super) fn interact_mob(&mut self, id: i32, target: i32, hand: u8) {
+        self.interact_mob_at(id, target, hand, [0.0; 3])
+    }
+
+    /// A player's right click on a mob, `at` a point relative to the mob's feet (vanilla
+    /// `ServerGamePacketListenerImpl.handleInteract`).
+    pub(super) fn interact_mob_at(&mut self, id: i32, target: i32, hand: u8, at: [f32; 3]) {
         let Some(p) = self.players.get(&id) else { return };
         if p.dead || p.gamemode == 3 {
             return;
@@ -1106,7 +1115,7 @@ impl Sim {
         let r = {
             let m = self.mobs.list.get_mut(&target).unwrap();
             let mut cx = env.cx(&region, &scene, &mut out);
-            mob::interact::interact(m, &mut cx, &pe, hand, &item)
+            mob::interact::interact(m, &mut cx, &pe, hand, &item, at)
         };
         self.run_mob_actions(&env, &scene, &region, out);
         // `Mob.interact`: an interaction the mob took is heard (mobs only: not boats, carts
@@ -1148,6 +1157,7 @@ impl Sim {
                     super::damage_item(p, slot, n);
                 }
             }
+            Interact::Swap(now) => p.inv.set(slot, now),
         }
         if !extra.is_empty() {
             self.throw_from(id, extra, false);
