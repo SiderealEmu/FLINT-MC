@@ -14,6 +14,7 @@ go build -o nethernet_bot .
 ./nethernet_bot lanjoin [HOST:7551] 5           # discover, then join over LAN signaling
 ./nethernet_bot split http://HOST:19132 3 5     # split screen: 3 players on one connection
 ./nethernet_bot split raknet:HOST:19132 4       # the same over RakNet, 4 players
+./nethernet_bot tune http://HOST:19132 12       # device-aware tuning; 12 = the server's view_distance
 ```
 
 With `DUMP=<file>`, `join` and `lanjoin` also record every packet (one line each: time,
@@ -53,6 +54,14 @@ are `<SPLIT_NAME>1..4`), `samename` (the second player logs in under the first o
 on that path does the bot hide the ones meant for a sub-client from it. Against Mojang's
 server everything passes except "player 1 sees every sub-client walk" (it does not move
 players on the bot's input).
+
+`tune` (`tune.go`) joins eight times, each time claiming another device in its login (an
+Xbox with and without a memory tier, an old Android phone, a mid-range and a new iPhone, a
+PC whose `MaxViewDistance` is 8, a Switch with and without a memory tier) and asking for a
+view distance of 16. It checks the view distance Flint answers with for each device, that
+the chunks of exactly that view arrive, that a later request for less is granted and one
+for more is still capped, and that the latency probe (NetworkStackLatency) is sent and
+answered. Run it against an offline, flat Flint and pass that server's `view_distance`.
 
 Each command prints `PASS ...` or `FAIL: ...` and exits non-zero on failure. Run the server
 with `online_mode = false`: the bot has no Xbox Live account. `NN_SIGLOG=1` prints every

@@ -76,6 +76,10 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   ICE-lite peer with one DTLS certificate per run. Game traffic is encrypted only by DTLS
   (AES-GCM, hardware accelerated), not also by Minecraft's byte-at-a-time AES-CFB8, so online
   mode costs Bedrock players far less on NetherNet than on RakNet.
+- **Each player gets what their device and connection can take.** See
+  [device-aware tuning](#device-aware-tuning): chunks go out only as fast as a client takes
+  them in, so nothing piles up in memory or on the wire for a slow one, and weak or lagging
+  clients get a shorter view and fewer far-away movement packets instead of a backlog.
 - **Small binary, small heap.** It uses mimalloc, fat LTO and `panic=abort`, with no
   garbage collector and no JIT warm-up.
 
@@ -334,7 +338,7 @@ Type any vanilla command in the console (`op <name>`, `whitelist add <name>`, `l
 ```toml
 motd = "A Flint server"
 max_players = 100
-view_distance = 10        # chunks, upper bound for both editions
+view_distance = 10        # chunks: the most any player gets; [tuning] gives weaker devices less
 gamemode = "survival"     # survival | creative | adventure | spectator
 difficulty = "easy"       # peaceful | easy | normal | hard
 pvp = true
@@ -378,7 +382,83 @@ enabled = true
 folder = "plugins"
 max_memory_mb = 64        # per plugin
 timeout_ms = 1000         # longest one event may run before the plugin is stopped
+
+[tuning]                  # device-aware tuning, see below
+enabled = true
+adaptive = true           # keep adjusting while a player plays (latency, chunk speed)
+low_view_distance = 6     # weak devices (under 2 GB of memory)
+mid_view_distance = 10    # mid-range devices (most phones and tablets)
+min_view_distance = 4     # live adjustment never goes below this
 ```
+
+### Device-aware tuning
+
+Every player gets a view distance, a chunk pace, a movement update rate for far-away mobs, a
+particle share and a compression level of their own (`src/net/tune.rs`, with the glue in
+`src/bedrock/conn/tune.rs` and `src/java/conn/tune.rs`). Two things decide them.
+
+**What the device is.** A Bedrock client says in its login what it runs on: the platform
+(`DeviceOS`), the model, a memory tier, and the largest view distance the device supports.
+Flint sorts devices into three classes:
+
+| Class | Who | View distance |
+|---|---|---|
+| low | memory tier 1 (under 2 GB), Fire tablets, Gear VR, Windows Phone | `low_view_distance` |
+| mid | memory tier 2 (under 4 GB); phones, tablets and the Switch when no tier is sent | `mid_view_distance` |
+| high | memory tier 3 and up; Xbox, PlayStation, Windows, macOS, Linux; every Java client | `view_distance` |
+
+So to give an Xbox Series X or a PC a longer view than a phone, raise `view_distance`: the
+phones stay at the lower settings. Java clients say nothing about their device and count as
+high. The player's name, device and class are logged when they join, for example
+`Alex plays on Xbox "Xbox Series X", game 1.26.71, memory tier 4, ... (high device): view distance 16, asked for 16`.
+The device details are not signed, so they are only ever used to send a client less.
+
+**How the client copes.** For every player, on both editions, Flint measures the latency
+(Java: keep-alive round trips; Bedrock: RakNet's own measure and a NetworkStackLatency probe
+every 5 seconds) and how fast chunks are taken in (Java: the client confirms every batch;
+Bedrock: how fast the transport drains). Every 2 seconds it looks at both. Chunks arriving
+slower than a new row of the view per second while more are waiting, or latency well above
+the connection's own best (twice the best plus 150 ms), count as trouble. Four seconds of
+trouble take detail down a step; 30 quiet seconds bring a step back, and the wait doubles
+each time a returned step does not hold.
+
+| Step | View distance | Far-away mobs | Particles |
+|---|---|---|---|
+| 0 | full | every update | all |
+| 1 | 80 % | beyond 32 blocks: every 6 ticks | 50 % |
+| 2 | 60 % | beyond 24 blocks: every 9 ticks | 25 % |
+| 3 | 45 % | beyond 16 blocks: every 12 ticks | 10 % |
+
+A low-class device starts one step down for mobs and particles. Held-back movement is merged,
+not dropped: the mob ends up exactly where it would have, in fewer packets. A changed view
+distance is announced to the client (Java: Set Chunk Cache Radius and Set Simulation
+Distance; Bedrock: ChunkRadiusUpdated), and the game is told, so mobs outside a player's own
+view are not sent to them either.
+
+What does not change with the device:
+
+- **The client's own wishes are the ceiling.** A player never gets a longer view than their
+  game asked for (Java's render distance, Bedrock's RequestChunkRadius and its maximum) or
+  than the device says it supports. Java's particle setting is respected: a client set to
+  "minimal" is not sent the ordinary particles it would not draw. Particles a command
+  forces (`/particle ... force`) are always sent in full, and so is every movement of the
+  mobs near the player.
+- **The game itself.** Tuning only decides what one player is sent. The world ticks the same
+  whoever is watching.
+
+Chunk pacing: a Java client may have half a second's worth of chunks on their way (measured
+from its confirmations, at least 64 chunks); a client that never confirms gets everything
+after 10 seconds, as before. A Bedrock connection stops queueing chunks while the transport
+holds back more than 256 KB, so a movement or a hit is never stuck behind megabytes of
+terrain. Players on the same machine or network get compression level 1 (bandwidth is free
+there, CPU is not); a struggling connection gets two levels more than `compression_level`.
+Split-screen players share the first player's device class and connection measurements.
+
+`enabled = false` turns all of it off: everyone gets `view_distance` capped by their own
+request, as before. `adaptive = false` keeps the device classes and the pacing but never
+changes anything while a player plays.
+
+Not built: resource pack variants per device (Flint serves no resource packs yet).
 
 ### Split screen
 
@@ -566,6 +646,19 @@ name and data. A guest without an Xbox Live account plays as the first player's 
   cannot spawn, bounties for kills, named and enchanted items, containers, lightning and
   particles, TNT that breaks nothing, water that will not flow over gold, items that
   cannot be dropped or picked up, and messages between plugins.
+- **Device-aware tuning.** Unit tests cover the rules (device classes, the client's request
+  as the ceiling, stepping down under trouble and back up, the merged movement of far-away
+  mobs ending in the same place). [`tools/tune_bot.py`](../tools/tune_bot.py) plays Java
+  clients: view distance capped by the request and the server, a settings change answered
+  with the new radius and exactly the missing chunks, forced particles against a client set
+  to minimal, a client that never confirms chunks still getting all of them, a slow client
+  never more than one window of chunks ahead with its view distance shrinking, and a
+  tuned-down client getting a far mob's movement in 5 packets instead of 11 with the same
+  final position. `nethernet_bot tune` claims eight different Bedrock devices and checks
+  the view distance and chunks each gets. With tuning on, 50 Java players walking cost the
+  server the same CPU as before, and a Bedrock join takes as long as before (within 1 %).
+  The memory tier and model strings real phones and consoles send have not been seen yet:
+  the join log line shows them, so they can be checked on real devices.
 - **Not yet checked: real game clients.** Testing with the official Java and Bedrock games
   is the next step.
 
@@ -579,7 +672,7 @@ src/
   nbt.rs             NBT reader/writer (files and network)
   game.rs            game actor: players, chat, block edits, movement batching
   world/             chunks (packed palettes), region files, light engine, encoders
-  net/               byte buffers, deflate splicing, thread-local compression
+  net/               byte buffers, deflate splicing, thread-local compression, per-player tuning
   java/              TCP framing, login/config/play state machine
   bedrock/           RakNet, NetherNet (WebRTC, signaling, LAN discovery), login/StartGame/play
   data/              generated ids and mappings (from tools/gen_assets.py)
@@ -601,6 +694,7 @@ tools/
   parity/            runs the same redstone and entity scenarios on vanilla and Flint and compares them
   bedrock_tests/     scripted Bedrock clients (bedrock-protocol) for the same checks
   nethernet_bot/     Go client (gophertunnel) that joins over NetherNet by address or LAN
+  tune_bot.py        scripted Java players for the device-aware tuning checks
 bench/run_bench.py   benchmark harness (Linux; reads /proc)
 ```
 
