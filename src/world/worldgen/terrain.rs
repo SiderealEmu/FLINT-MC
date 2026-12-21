@@ -430,8 +430,11 @@ impl Generator {
         let mut carved_top = false;
         let dirt = crate::data::generated::DIRT;
         let (pmin, ph) = (p.min_y, p.height);
-        let col_biomes: Vec<BiomeId> = (0..ph).map(|yy| p.biomes[((yy * 16 + z) * 16 + x) as usize]).collect();
-        let biomes = |_bx: i32, by: i32, _bz: i32| col_biomes[(by.clamp(pmin, pmin + ph - 1) - pmin) as usize];
+        // The column's biomes are read straight from the proto while its blocks are written.
+        let Proto { blocks, biomes: all_biomes, post, .. } = p;
+        let all_biomes: &[BiomeId] = all_biomes;
+        let idx = |x: i32, y: i32, z: i32| (((y - pmin) * 16 + z) * 16 + x) as usize;
+        let biomes = |_bx: i32, by: i32, _bz: i32| all_biomes[idx(x, by.clamp(pmin, pmin + ph - 1), z)];
         let mut y = top_index;
         while y >= 0 {
             let by = min_y + y;
@@ -445,10 +448,10 @@ impl Generator {
                 if fluid_height == i32::MIN {
                     fluid_height = by + 1;
                 }
-                let i = p.idx(x, by, z);
-                p.blocks[i] = noise;
+                let i = idx(x, by, z);
+                blocks[i] = noise;
                 if fluid_updates[y as usize] {
-                    p.post.push(i as u32);
+                    post.push(i as u32);
                 }
                 carved_top &= carved;
             } else {
@@ -477,10 +480,10 @@ impl Generator {
                     }
                     if a != SOLID {
                         carved_top |= solid_above == 1;
-                        let i = p.idx(x, by, z);
-                        p.blocks[i] = a;
+                        let i = idx(x, by, z);
+                        blocks[i] = a;
                         if aquifer.should_schedule_fluid_update() {
-                            p.post.push(i as u32);
+                            post.push(i as u32);
                         }
                         y -= 1;
                         continue;
@@ -494,10 +497,10 @@ impl Generator {
                     carved_top = false;
                 }
                 if let Some(b) = block {
-                    let i = p.idx(x, by, z);
-                    p.blocks[i] = b;
+                    let i = idx(x, by, z);
+                    blocks[i] = b;
                     if registry().info(b).has(crate::data::blocks::flag::HAS_FLUID) {
-                        p.post.push(i as u32);
+                        post.push(i as u32);
                     }
                 }
             }
