@@ -1,6 +1,7 @@
 //! Right-clicks a block answers itself (vanilla `BlockBehaviour.useItemOn` and
 //! `useWithoutItem`) for the blocks of this area: signs and hanging signs (signs.rs), cake
-//! and candle cake (cake.rs), composters (composter.rs) and flower pots (flower_pot.rs).
+//! and candle cake (cake.rs), composters (composter.rs), flower pots (flower_pot.rs) and
+//! jukeboxes (jukebox.rs).
 //! One table lookup by block tells whether a block has such a behaviour, so the common
 //! click (placing a block against stone) costs an array read here.
 
@@ -30,6 +31,7 @@ pub(super) enum Ib {
     CandleCake,
     Composter,
     FlowerPot,
+    Jukebox,
 }
 
 impl Ib {
@@ -53,6 +55,7 @@ fn table() -> &'static [Ib] {
                 "CandleCakeBlock" => Ib::CandleCake,
                 "ComposterBlock" => Ib::Composter,
                 "FlowerPotBlock" => Ib::FlowerPot,
+                "JukeboxBlock" => Ib::Jukebox,
                 _ => Ib::None,
             })
             .collect()
@@ -85,6 +88,7 @@ impl Sim {
             Ib::CandleCake => self.candle_cake_use(id, hand, slot, pos, state, cursor),
             Ib::Composter => self.composter_use(id, hand, slot, pos, state),
             Ib::FlowerPot => self.flower_pot_use(id, hand, slot, pos, state),
+            Ib::Jukebox => self.jukebox_use(id, hand, slot, pos, state),
         }
     }
 
@@ -119,8 +123,10 @@ impl Sim {
     /// A block was placed by a player (vanilla `setPlacedBy`).
     pub(super) fn block_placed_by(&mut self, id: i32, pos: P, stack: &ItemStack) {
         let state = self.bs(pos);
-        if ib(state).is_sign() {
-            self.sign_placed(id, pos, stack);
+        match ib(state) {
+            Ib::Jukebox => self.jukebox_placed(pos, stack),
+            k if k.is_sign() => self.sign_placed(id, pos, stack),
+            _ => {}
         }
     }
 

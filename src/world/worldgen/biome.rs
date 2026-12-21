@@ -523,6 +523,17 @@ pub fn fill_block_biomes(cx: i32, cz: i32, min_y: i32, height: i32, seed: i64, n
             }
         }
     }
+    // Where the 8 noise biomes around a block are all the same, the nearest of them is that
+    // biome whatever the distances are, so most blocks need no distance maths at all.
+    let mut uniform = vec![false; n];
+    for x in 0..5 {
+        for z in 0..5 {
+            for y in 0..ysize - 1 {
+                let b = cells[index(x, y, z)];
+                uniform[index(x, y, z)] = (1..8).all(|i| cells[index(x + (i >> 2), y + ((i >> 1) & 1), z + (i & 1))] == b);
+            }
+        }
+    }
     let (bx0, bz0) = (cx << 4, cz << 4);
     for y in 0..height {
         let by = min_y + y;
@@ -530,6 +541,11 @@ pub fn fill_block_biomes(cx: i32, cz: i32, min_y: i32, height: i32, seed: i64, n
             for x in 0..16 {
                 let (ax, ay, az) = (bx0 + x - 2, by - 2, bz0 + z - 2);
                 let (px, py, pz) = ((ax >> 2) - min_qx, (ay >> 2) - min_qy, (az >> 2) - min_qz);
+                let k0 = index(px, py, pz);
+                if uniform[k0] {
+                    out[((y * 16 + z) * 16 + x) as usize] = cells[k0];
+                    continue;
+                }
                 let (fx, fy, fz) = ((ax & 3) as f64 / 4.0, (ay & 3) as f64 / 4.0, (az & 3) as f64 / 4.0);
                 let mut min_i = 0;
                 let mut min_d = f64::INFINITY;

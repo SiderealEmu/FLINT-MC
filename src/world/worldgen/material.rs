@@ -331,6 +331,11 @@ pub struct State<'r> {
     vol2d: Volume,
     prelim_buf: Option<Vec<f32>>,
     getters: Vec<(Option<Vec<f32>>, i64, f32)>,
+    /// Prefilled getters with no value above zero anywhere in the chunk's volume: an ore
+    /// vein reading one of these can never start inside the volume.
+    never_positive: Vec<bool>,
+    /// The current column is one of the prefilled volume's columns (set by `update_xz`).
+    xz_in_volume: bool,
     noise2d: Vec<(i64, f64)>,
     noise3d: Vec<(i64, f64)>,
     update_xz: i64,
@@ -356,11 +361,13 @@ impl<'r> State<'r> {
         let vol2d = Volume::stepped(vol.size_x, 1, vol.size_z, vol.min_x, 0, vol.min_z, vol.step_x, 1, vol.step_z);
         let start = -9223372036854775807i64;
         let mut getters: Vec<(Option<Vec<f32>>, i64, f32)> = rules.getters.iter().map(|_| (None, start, 0.0)).collect();
+        let mut never_positive = vec![false; rules.getters.len()];
         for &g in &rules.prefill {
             let gv = &rules.getters[g];
             let pv = if gv.is2d { &vol2d } else { &vol };
             let mut buf = vec![0f32; pv.size()];
             gv.sampler.sample_volume(ctx, &mut buf, pv);
+            never_positive[g] = buf.iter().all(|&v| v <= 0.0);
             getters[g].0 = Some(buf);
         }
         let prelim = rs.router[super::router::SURFACE_LEVEL].clone();
@@ -371,6 +378,8 @@ impl<'r> State<'r> {
             vol2d,
             prelim_buf: None,
             getters,
+            never_positive,
+            xz_in_volume: false,
             noise2d: vec![(start - 1, 0.0); rules.noises.len()],
             noise3d: vec![(start - 1, 0.0); rules.noises.len()],
             update_xz: start,
@@ -398,6 +407,12 @@ impl<'r> State<'r> {
         self.grad_x = grad_x;
         self.grad_z = grad_z;
         self.surface_depth = self.rules.surface_depth(x, z);
+        let v = &self.vol;
+        self.xz_in_volume = v.step_x == 1
+            && v.step_y == 1
+            && v.step_z == 1
+            && (x - v.min_x) as u32 <= (v.size_x - 1) as u32
+            && (z - v.min_z) as u32 <= (v.size_z - 1) as u32;
     }
 
     pub fn update_y(&mut self, stone_above: i32, stone_below: i32, water_height: i32, y: i32) {
@@ -524,41 +539,74 @@ impl<'r> State<'r> {
         self.eval(ctx, &rules.root, biomes)
     }
 
-    fn eval(&mut self, ctx: &mut Ctx, r: &Rule, biomes: &dyn Fn(i32, i32, i32) -> BiomeId) -> Option<u16> {
-        match r {
-            Rule::Block(b) => Some(*b),
-            Rule::Bandlands => Some(self.rules.band(self.block_x, self.block_y, self.block_z)),
-            Rule::Sequence(rs) => {
-                for r in rs {
-                    if let Some(b) = self.eval(ctx, r, biomes) {
-                        return Some(b);
+    fn eval(&mut self, ctx: &mut Ctx, mut r: &Rule, biomes: &dyn Fn(i32, i32, i32) -> BiomeId) -> Option<u16> {
+        loop {
+            match r {
+                Rule::Block(b) => return Some(*b),
+                Rule::Bandlands => return Some(self.rules.band(self.block_x, self.block_y, self.block_z)),
+                Rule::Sequence(rs) => {
+                    for child in rs {
+                        // Children that give nothing (a false condition, a dead ore vein)
+                        // are by far the common case: reject them here without a call.
+                        let mut c = child;
+                        let found = loop {
+                            match c {
+                                Rule::If(cond, inner) => {
+                                    if !self.test(ctx, cond, biomes) {
+                                        break None;
+                                    }
+                                    c = inner;
+                                }
+                                Rule::OreVein { density, .. } if self.never_positive[*density] && self.in_volume() => break None,
+                                _ => break self.eval(ctx, c, biomes),
+                            }
+                        };
+                        if found.is_some() {
+                            return found;
+                        }
                     }
-                }
-                None
-            }
-            Rule::If(c, r) => {
-                if self.test(ctx, c, biomes) {
-                    self.eval(ctx, r, biomes)
-                } else {
-                    None
-                }
-            }
-            Rule::OreVein { ore, raw, filler, chance, density, richness, gap, random } => {
-                let d = self.get_density(ctx, *density);
-                if d <= 0.0 {
                     return None;
                 }
-                let mut rnd = random.at(self.block_x, self.block_y, self.block_z);
-                if rnd.next_float() > d {
-                    return None;
+                Rule::If(c, inner) => {
+                    if !self.test(ctx, c, biomes) {
+                        return None;
+                    }
+                    r = inner;
                 }
-                let rich = self.get_density(ctx, *richness);
-                if rnd.next_float() < rich && self.get_density(ctx, *gap) < 0.0 {
-                    Some(if rnd.next_float() < *chance { *raw } else { *ore })
-                } else {
-                    Some(*filler)
+                Rule::OreVein { density, .. } => {
+                    // No vein density above zero anywhere in the prefilled volume: `d <= 0.0`
+                    // below holds for every block in it, so the rule gives nothing.
+                    if self.never_positive[*density] && self.in_volume() {
+                        return None;
+                    }
+                    return self.ore_vein(ctx, r);
                 }
             }
+        }
+    }
+
+    /// The current block is inside the volume the getters were prefilled over.
+    #[inline]
+    fn in_volume(&self) -> bool {
+        self.xz_in_volume && (self.block_y - self.vol.min_y) as u32 <= (self.vol.size_y - 1) as u32
+    }
+
+    #[inline(never)]
+    fn ore_vein(&mut self, ctx: &mut Ctx, r: &Rule) -> Option<u16> {
+        let Rule::OreVein { ore, raw, filler, chance, density, richness, gap, random } = r else { return None };
+        let d = self.get_density(ctx, *density);
+        if d <= 0.0 {
+            return None;
+        }
+        let mut rnd = random.at(self.block_x, self.block_y, self.block_z);
+        if rnd.next_float() > d {
+            return None;
+        }
+        let rich = self.get_density(ctx, *richness);
+        if rnd.next_float() < rich && self.get_density(ctx, *gap) < 0.0 {
+            Some(if rnd.next_float() < *chance { *raw } else { *ore })
+        } else {
+            Some(*filler)
         }
     }
 }

@@ -109,7 +109,7 @@ struct SlotArg {
 
 /// Block entity types that are vanilla `Container`s and keep their items here.
 fn is_container(ty: &str) -> bool {
-    matches!(ty, "chest" | "trapped_chest" | "barrel" | "shulker_box" | "dispenser" | "dropper" | "crafter" | "hopper" | "furnace" | "blast_furnace" | "smoker" | "brewing_stand")
+    matches!(ty, "chest" | "trapped_chest" | "barrel" | "shulker_box" | "dispenser" | "dropper" | "crafter" | "hopper" | "furnace" | "blast_furnace" | "smoker" | "brewing_stand" | "jukebox")
 }
 
 /// The equipment slot an item goes to (vanilla `getEquipmentSlotForItem`), as
@@ -420,6 +420,11 @@ impl Sim {
         let n = a.1;
         match a.0 {
             Holder::Block(pos) => {
+                if n == 0 && self.containers.get(&pos).is_some_and(|c| c.ty == "jukebox") {
+                    // A jukebox's `setItem`: a disc put in starts playing.
+                    self.jukebox_set(pos, stack);
+                    return true;
+                }
                 let Some(c) = self.containers.get_mut(&pos) else { return false };
                 let Some(slot) = c.items.get_mut(n as usize) else { return false };
                 *slot = limit_size(stack);

@@ -220,6 +220,18 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   a hopper below, and hoppers and droppers above feed it. Plants go into flower pots and
   come out with any other click. On Bedrock a potted plant is the pot's block actor, also
   inside chunks, with the block sent again after it so the game draws the plant.
+- Jukeboxes and music discs (both editions), ported from vanilla's jukebox. A disc clicked
+  in plays its song and a click pops it out; anything carrying 26.4's `jukebox_playable`
+  item component plays too. The song's length and comparator strength come from the data
+  pack's `jukebox_song` files. While it plays the jukebox powers redstone, a comparator
+  reads the song's own strength, note particles rise every second, and a hopper below waits
+  for the song to end before it takes the disc; hoppers above feed it and `/item` reaches
+  its slot. A chest on top turns the jukebox into a playlist player (26.4): it takes one
+  disc after the other out of the chest, puts the finished one back in its place, and the
+  chest opens as vanilla's playlist screen showing the slot being played. The song's
+  position is saved, so a song goes on where it was after a restart. Java hears it through
+  vanilla's level events; Bedrock gets its record sounds and the "Now playing" line over
+  the hotbar.
 - Redstone (both editions), ported from vanilla 26.4.1 with its block update order: block
   updates and shape updates in vanilla's order, scheduled block ticks with their priorities
   (saved with each chunk in vanilla's format), redstone wire (including its power update
@@ -259,6 +271,18 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   the mob, `/data` and `/setblock` changes are picked up, mined spawners drop 15 to 43
   experience and the `spawner_blocks_work` game rule switches them off. Spawners with no
   player near cost one distance check per player each tick.
+- Trial spawners and vaults (both editions), ported from vanilla 26.4.1's `TrialSpawner`
+  and `VaultBlockEntity`. A trial spawner looks for survival players in range and in
+  sight once a second, makes the mobs of its normal or ominous configuration (inline or
+  from the data pack, more for each extra player), and with all of them dead opens,
+  ejects one reward per player and cools down. A player with Bad Omen turns it ominous
+  and gets Trial Omen; an ominous trial sends ominous item spawners that drop potions,
+  arrows and charges on players and mobs, and is calm again after its cooldown. Spawn
+  eggs set the mob. A vault wakes for players within four blocks, shows what it may
+  hold, takes its key item once per player, ejects its loot one stack a second, and
+  turns away wrong items and players it already paid. Clients get vanilla's level events
+  and update tags on Java and the matching particles, animations, sounds and block
+  actors on Bedrock. `/data get block` reads the live state of all three spawner blocks.
 - Water and lava (both editions), ported from vanilla 26.4.1's flowing fluids: water
   spreads 7 blocks and lava 3 (with vanilla's random delay for lava climbing back), each
   heading for the nearest drop, through and around blocks by their real shapes (slabs,
@@ -695,6 +719,18 @@ identity, so a login naming a player who is already on the console is taken as a
   `bcake.js` (25 checks) does the same from Bedrock with its block states, sounds and
   particles, the flower pot's block actor before a second block update, and a client that
   joins afterwards finding the potted plant in its chunks.
+- **Jukeboxes.** [`tools/jukebox_bot.py`](../tools/jukebox_bot.py) (54 checks with two Java
+  players) runs unchanged against Flint and against a real vanilla 26.4.1 server and passes
+  on both: a disc going in and popping out with the song's start and stop events, the lamp
+  next to the jukebox and the comparator reading each song's strength, a creative player
+  keeping the disc, a stick made playable, `/item` and `/data`, breaking, a hopper that only
+  takes the disc when the song has ended, and a chest on top: the first disc taken out of
+  it, the playlist screen with the slot being played, the next disc when a song ends (the
+  finished one put back in its place), and a jukebox placed below a chest. With
+  `BOT_TRACE=2` the bot prints every block update and level event of each step, and the two
+  servers were compared that way. `bjukebox.js` (13 checks) does it from Bedrock: record
+  sounds, the "Now playing" popup, the disc popping out, and a disc put into a chest on the
+  jukebox being taken and played.
 - **Redstone.** The block update engine was compared with a vanilla 26.4.1 server tick by
   tick: [`tools/parity/`](../tools/parity) builds the same contraptions in both (wire lines,
   repeaters, comparators, observers, torch burnout, clocks, powered blocks) and records every
@@ -747,6 +783,17 @@ identity, so a login naming a player who is already on the console is taken as a
   mob) runs with `bspawner.js` (9 checks) watching the same spawner from a Bedrock client,
   and passes all 13 checks against a real vanilla 26.4.1 server too.
   Vanilla's codecs decoded all 26,380 packets of the run.
+- **Trial spawners and vaults.** Unit tests run a trial from the first player to the end
+  of the cooldown, creative players and players out of sight, Bad Omen, the ominous
+  cooldown, spawn eggs, rewritten block data, and a vault waking, paying out for a key and
+  turning a rewarded player away. [`tools/trial_bot.py`](../tools/trial_bot.py) (47 checks
+  with two players: detection, two mobs and no more, flames, the reward two seconds after
+  the last mob died, the cooldown, Bad Omen and Trial Omen, an ominous item spawner
+  eight seconds on and its drop, the calm spawner after the cooldown, a spawn egg, then
+  the vault's states, update tag, wrong item, key, loot a second apart, second key and
+  sleep) runs with `btrial.js` (19 checks) watching from a Bedrock client, and passes all
+  47 checks against a real vanilla 26.4.1 server too. Vanilla's codecs decoded all 45,903
+  packets of the two Java players.
 - **Plugins.** Unit tests run the example plugins with a stand-in game: events,
   commands, command clashes, timers, saved files, and a plugin that misbehaves on purpose
   ([`misbehave`](../plugin-sdk/examples/misbehave/src/lib.rs): an endless loop, a 1 GiB
@@ -838,7 +885,7 @@ tools/
   survival_bot.py    two scripted Java players for the survival checks
   *_bot.py, javabot.py  scripted Java players for the container, work block and command checks
   interactbot.py     javabot with block entity NBT, chat and sounds by id, so a bot runs on vanilla too
-  gen_interact.py    regenerates the composter and flower pot tables (src/data/interact_gen.rs)
+  gen_interact.py    regenerates the composter, flower pot and music disc tables (src/data/interact_gen.rs)
   gen_commands.py    regenerates the command tree and translations from the vanilla jar
   parity/            runs the same redstone and entity scenarios on vanilla and Flint and compares them
   bedrock_tests/     scripted Bedrock clients (bedrock-protocol) for the same checks
@@ -870,8 +917,8 @@ environment variables:
 - `DRAGONFLY`: a df-mc/dragonfly checkout, for the layout of Bedrock's creative inventory.
 
 `tools/gen_interact.py` regenerates `src/data/interact_gen.rs` (what a composter takes and
-with which chance, and each potted plant as a Bedrock block state) from `VANILLA_REPORTS`,
-`VANILLA_DATA` and `MINECRAFT_DATA`.
+with which chance, each potted plant as a Bedrock block state, and the song each music disc
+plays) from `VANILLA_REPORTS`, `VANILLA_DATA` and `MINECRAFT_DATA`.
 
 `tools/gen_voxel_shapes.py` regenerates `assets/bedrock_voxel_shapes.bin`, the block collision
 shapes Bedrock games get before StartGame, from dragonfly's

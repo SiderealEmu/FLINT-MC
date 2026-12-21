@@ -24,9 +24,12 @@ mod bonemeal;
 mod cake;
 mod composter;
 mod flower_pot;
+mod jukebox;
 mod interact;
 #[cfg(test)]
 mod interact_tests;
+#[cfg(test)]
+mod jukebox_tests;
 mod signs;
 #[cfg(test)]
 mod signs_tests;
@@ -124,6 +127,8 @@ mod cube_tests;
 mod zombie_kin_tests;
 #[cfg(test)]
 mod witch_tests;
+#[cfg(test)]
+mod nether_tests;
 mod redstone;
 #[cfg(test)]
 mod redstone_tests;
@@ -136,8 +141,12 @@ mod bed;
 mod gateway;
 mod gameevent;
 mod spawners;
+mod trial;
+mod vault;
 #[cfg(test)]
 mod spawners_tests;
+#[cfg(test)]
+mod trial_tests;
 mod sculk;
 #[cfg(test)]
 mod gameevent_tests;
@@ -527,6 +536,11 @@ impl Sim {
                         }
                         kind = MenuKind::Chest(6);
                     }
+                }
+                // A single chest on a jukebox shows the jukebox's playlist
+                // (`ChestBlockEntity.createMenu`).
+                if kind == MenuKind::Chest(3) && kind::of(world.get_block(x, y - 1, z)) == Kind::Jukebox {
+                    kind = MenuKind::Playlist;
                 }
             }
             MenuKind::ShulkerBox => {
@@ -1766,6 +1780,10 @@ impl Sim {
                     self.tick_crafter(pos);
                     continue;
                 }
+                super::machine::Machine::Jukebox(_) => {
+                    self.tick_jukebox(pos);
+                    continue;
+                }
                 _ => {}
             }
             let before = m.data();
@@ -1997,6 +2015,12 @@ impl Sim {
                 let data = if p.menu.kind.has_data() {
                     match p.menu.sources.first() {
                         Some(Store::Block(pos)) => self.containers.get(pos).and_then(|c| c.machine.as_ref()).map(|m| (m.data(), if p.menu.kind == MenuKind::Crafter { 10 } else { 4 })),
+                        _ => None,
+                    }
+                } else if p.menu.kind == MenuKind::Playlist {
+                    // The jukebox under the chest says which slot its disc came from.
+                    match p.menu.sources.first() {
+                        Some(Store::Block([x, y, z])) => Some((jukebox::playlist_data(&self.containers, [*x, *y - 1, *z]), 1)),
                         _ => None,
                     }
                 } else {
@@ -2266,6 +2290,9 @@ impl Sim {
             } else if campfire::is_campfire(name) {
                 // Food on a campfire falls off (vanilla `preRemoveSideEffects`).
                 self.drop_contents([x, y, z], super::container::read_items(be.list("Items"), 4));
+            } else if name == "jukebox" {
+                // The disc pops out (`JukeboxBlockEntity.preRemoveSideEffects`).
+                self.jukebox_spill([x, y, z], state, be);
             } else if name == "decorated_pot" {
                 // The item stored in a pot spills (`DecoratedPotBlockEntity`).
                 if let Some(item) = be.compound("item").map(ItemStack::from_nbt).filter(|s| !s.is_empty()) {
@@ -2431,6 +2458,10 @@ impl Sim {
             }
             let may_build = self.players.get(&id).is_some_and(|p| p.gamemode != 2);
             if self.redstone_use([x, y, z], clicked, may_build) {
+                return;
+            }
+            if self.vault_use(id, slot, [x, y, z], clicked) {
+                self.broadcast(Event::Swing { id });
                 return;
             }
             if self.bell_use([x, y, z], clicked, face, cursor[1] as f64) {

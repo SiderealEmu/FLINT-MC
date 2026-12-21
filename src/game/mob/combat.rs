@@ -43,6 +43,11 @@ pub fn invulnerable_to(m: &Mob, _cx: &Cx, kind: DamageKind) -> bool {
         || m.b.immune_to(m, kind)
 }
 
+/// `isInvulnerableTo` for a whole damage source: the type's own answer when it has one.
+pub fn invulnerable_to_source(m: &Mob, cx: &Cx, d: &Damage) -> bool {
+    m.b.invulnerable_to(m, cx, d).unwrap_or_else(|| invulnerable_to(m, cx, d.kind))
+}
+
 /// Where the damage came from, for knockback (`DamageSource.getSourcePosition`).
 fn source_pos(cx: &Cx, d: &Damage) -> Option<[f64; 3]> {
     d.pos.or_else(|| d.direct.and_then(|id| cx.scene.get(id)).map(|e| e.pos))
@@ -79,7 +84,7 @@ pub fn hurt_by_potion(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32, water: b
 
 /// `LivingEntity.hurtServer` itself, under any type override.
 pub fn living_hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
-    if invulnerable_to(m, cx, d.kind) || m.health <= 0.0 || m.dead {
+    if invulnerable_to_source(m, cx, &d) || m.health <= 0.0 || m.dead {
         return false;
     }
     if d.kind.is_fire() && m.has_effect(effect::FIRE_RESISTANCE) {
@@ -182,7 +187,7 @@ fn actually_hurt(m: &mut Mob, cx: &mut Cx, d: &Damage, mut dmg: f32) {
     if m.t.is_a(base::ANIMAL) {
         m.in_love = 0;
     }
-    if invulnerable_to(m, cx, d.kind) {
+    if invulnerable_to_source(m, cx, d) {
         return;
     }
     if !d.kind.bypasses_armor() {

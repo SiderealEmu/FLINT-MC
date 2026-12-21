@@ -36,6 +36,8 @@ pub(super) fn container_type(kind: MenuKind) -> u8 {
         MenuKind::Cartography => 30,
         MenuKind::Beacon => 13,
         MenuKind::Crafter => 36,
+        // Opened as the chest it is (`open_screen_event`).
+        MenuKind::Playlist => 0,
     }
 }
 
@@ -802,6 +804,8 @@ impl Conn {
     // ---------- container screens ----------
 
     pub(super) fn open_screen_event(&mut self, window: u8, kind: MenuKind, block: Option<[i32; 3]>, entity: Option<i32>) {
+        // Bedrock has no playlist screen: a chest on a jukebox opens as a chest.
+        let kind = if kind == MenuKind::Playlist { MenuKind::Chest(3) } else { kind };
         for t in &mut self.inv[TRACKED..] {
             *t = (ItemStack::EMPTY, 0);
         }
