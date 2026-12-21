@@ -745,7 +745,7 @@ pub fn to_chunk(p: &Proto, dim: super::dim::Dim) -> Chunk {
         }
         (!out.is_empty()).then(|| Tag::List(10, out))
     };
-    if let Some(t) = ticks(&p.extra.block_ticks, &|s| format!("minecraft:{}", r.block_of(s).name)) {
+    if let Some(t) = ticks(&p.extra.block_ticks, &|s| r.block_of(s).id().into_owned()) {
         c.extra.insert("block_ticks", t);
     }
     let fluid_id = |s: u16| {

@@ -1262,7 +1262,7 @@ impl Conn {
             b.bool(true); // server authoritative block breaking
             b.i64_le(day_time as i64); // time
             b.zz32(0); // enchantment seed
-            b.extend_from_slice(BLOCK_DEFINITIONS);
+            super::custom_blocks::write_definitions(b, BLOCK_DEFINITIONS);
             b.str(&Uuid::new_v4().to_string());
             b.bool(true); // server authoritative inventory
             b.str(super::VERSION_NAME);

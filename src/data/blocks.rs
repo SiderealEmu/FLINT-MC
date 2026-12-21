@@ -88,9 +88,9 @@ fn custom_list() -> &'static [Custom] {
                 tool: Some("pickaxe"),
                 tier: 2,
                 requires_tool: true,
-                loot: "blocks/diamond_block",
+                loot: "flint_test:blocks/glow_stone",
             },
-            Custom { name: TEST_PLANKS, template: "oak_planks", hardness: None, blast_resistance: None, emission: None, tool: Some("axe"), tier: 0, requires_tool: false, loot: "" },
+            Custom { name: TEST_PLANKS, template: "oak_planks", hardness: None, blast_resistance: None, emission: None, tool: Some("axe"), tier: 0, requires_tool: false, loot: "flint_test:blocks/planks" },
         ];
         &TEST
     }

@@ -120,7 +120,10 @@ pub fn java_tail(c: &Chunk) -> Vec<u8> {
         let off = c.dim.heightmap_offset();
         pack_longs(&mut out, c.heightmaps[k].iter().map(|&h| h.saturating_sub(off) as u64), 9, 256);
     }
-    // Sections (the dimension's range).
+    // Sections (the dimension's range). A Java client is sent the states it knows: a
+    // plugin's block goes as the vanilla state that carries its look (`java_blocks`).
+    let shown = data::java_blocks::shown_table();
+    let show = |state: u16| shown.map_or(state, |t| t[state as usize]);
     let mut sections = Vec::with_capacity(2048);
     for s in &c.sections[c.dim.section_range()] {
         sections.i16_be(s.non_air as i16);
@@ -128,19 +131,19 @@ pub fn java_tail(c: &Chunk) -> Vec<u8> {
         let (pal, idx) = s.blocks.compact();
         if pal.len() == 1 {
             sections.u8(0);
-            sections.var(pal[0] as i32);
+            sections.var(show(pal[0]) as i32);
         } else if pal.len() <= 256 {
             let bits = bits_for(pal.len()).max(4);
             sections.u8(bits as u8);
             sections.var(pal.len() as i32);
             for &p in &pal {
-                sections.var(p as i32);
+                sections.var(show(p) as i32);
             }
             pack_longs(&mut sections, idx.unwrap().iter().map(|&i| i as u64), bits, 4096);
         } else {
             let bits = bits_for(ids::JAVA_STATE_COUNT);
             sections.u8(bits as u8);
-            pack_longs(&mut sections, idx.unwrap().iter().map(|&i| pal[i as usize] as u64), bits, 4096);
+            pack_longs(&mut sections, idx.unwrap().iter().map(|&i| show(pal[i as usize]) as u64), bits, 4096);
         }
         write_java_biomes(&mut sections, s);
     }
