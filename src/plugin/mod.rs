@@ -27,6 +27,8 @@ pub mod recipes;
 mod runtime;
 mod zip;
 pub use runtime::Runtime;
+#[cfg(test)]
+pub(crate) use runtime::tests as runtime_tests;
 
 use crate::command::tree::{Extra, Tree};
 use std::collections::HashMap;
@@ -187,14 +189,25 @@ pub enum Ev {
     ChunkLoad,
     ChunkUnload,
     Redstone,
+    Fish,
+    FishWait,
 }
 
-pub const ALL_EVENTS: u64 = (1 << 36) - 1;
+pub const ALL_EVENTS: u64 = (1 << 38) - 1;
 
 impl Ev {
     pub fn bit(self) -> u64 {
         1 << self as u32
     }
+}
+
+/// What plugins made of something a player fished up.
+#[derive(Clone, Debug)]
+pub enum Catch {
+    Keep,
+    /// An empty hook.
+    Nothing,
+    Other(ItemStack),
 }
 
 /// What a plugin said about an explosion.

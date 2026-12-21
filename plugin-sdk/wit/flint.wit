@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.16.0;
+package flint:plugin@0.20.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -882,6 +882,36 @@ interface types {
         deny(string),
     }
 
+    /// A plugin's answer to a player or mob about to be hurt.
+    variant damage-outcome {
+        unhandled,
+        allow,
+        /// It is not hurt at all.
+        cancel,
+        /// It is hurt this much instead, before armor, shields and effects count, as the
+        /// amount in the event is. Plugins asked after this one see the new amount. Zero
+        /// or less is the same as `cancel`.
+        change(f32),
+    }
+
+    /// A plugin's answer to something a player fished up.
+    variant fish-outcome {
+        unhandled,
+        allow,
+        /// Nothing is on the hook, and there is no experience for it.
+        cancel,
+        /// This is on the hook instead.
+        replace(item-stack),
+    }
+
+    /// A plugin's answer to how long a fish takes to notice a bobber.
+    variant fish-wait-outcome {
+        unhandled,
+        allow,
+        /// It takes this many ticks instead (at least 1).
+        change(u32),
+    }
+
     /// A plugin's answer to an explosion.
     enum explode-outcome {
         unhandled,
@@ -1288,7 +1318,7 @@ interface server {
 /// Events the server tells a plugin about. Each returns an `outcome`; events that can be
 /// cancelled say so.
 interface events {
-    use types.{hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, form-response, menu-click, http-response};
+    use types.{hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, form-response, menu-click, http-response};
 
     // ----- players coming and going -----
 
@@ -1350,11 +1380,21 @@ interface events {
     /// it was).
     on-book-sign: func(player: player, title: string, pages: list<string>) -> outcome;
 
+    /// A player reels in a catch; `at` is where the bobber floats. Sent for each stack the
+    /// catch holds (one, with vanilla's loot tables), before it appears. Can be cancelled
+    /// or replaced.
+    on-fish: func(player: player, at: location, item: item-stack) -> fish-outcome;
+    /// A player's bobber starts to wait for a fish; `ticks` is how long until one comes
+    /// near (it then takes 1 to 4 seconds to reach the hook). Lure is already counted,
+    /// and rain and a roof over the water still change the pace. Can be changed.
+    on-fish-wait: func(player: player, at: location, ticks: u32) -> fish-wait-outcome;
+
     // ----- life and death -----
 
     /// A player is about to take damage (`cause` is the vanilla damage type, such as
-    /// `minecraft:fall`; `attacker` is the entity id of who did it). Can be cancelled.
-    on-damage: func(player: player, amount: f32, cause: string, attacker: option<s32>) -> outcome;
+    /// `minecraft:fall`; `attacker` is the entity id of who did it). `amount` is before
+    /// armor, shields and effects. Can be cancelled or changed.
+    on-damage: func(player: player, amount: f32, cause: string, attacker: option<s32>) -> damage-outcome;
     /// A player died, with the death message shown to everyone.
     on-death: func(player: player, message: string) -> outcome;
     /// A player came back to life.
@@ -1368,8 +1408,8 @@ interface events {
     on-entity-spawn: func(entity: entity) -> outcome;
     /// A mob is about to take damage, from anything: a player, another mob, an
     /// explosion, a fall, fire, lava, drowning (players have `on-damage`). Can be
-    /// cancelled.
-    on-entity-damage: func(entity: entity, amount: f32, cause: string, attacker: option<s32>) -> outcome;
+    /// cancelled or changed.
+    on-entity-damage: func(entity: entity, amount: f32, cause: string, attacker: option<s32>) -> damage-outcome;
     /// A mob died (players have `on-death`).
     on-entity-death: func(entity: entity, killer: option<s32>) -> outcome;
     /// A projectile (an arrow, trident, snowball, egg, potion, fireball, wind charge...)

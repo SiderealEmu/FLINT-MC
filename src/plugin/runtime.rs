@@ -2,6 +2,7 @@
 //! their events.
 
 use super::*;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -22,7 +23,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.16.0";
+pub const API_VERSION: &str = "0.20.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -620,10 +621,87 @@ impl Runtime {
         ok
     }
 
-    pub fn on_damage(&mut self, host: &mut (dyn Host + 'static), player: &Player, amount: f32, cause: &str, attacker: Option<i32>) -> bool {
-        let mut ok = true;
-        self.each(host, Ev::Damage, |b, s| b.flint_plugin_events().call_on_damage(s, player, amount, cause, attacker), |o| cancel(*o, &mut ok));
-        ok
+    /// How much a player is hurt (None: a plugin cancelled).
+    pub fn on_damage(&mut self, host: &mut (dyn Host + 'static), player: &Player, amount: f32, cause: &str, attacker: Option<i32>) -> Option<f32> {
+        self.damage(host, Ev::Damage, amount, |b, s, amount| b.flint_plugin_events().call_on_damage(s, player, amount, cause, attacker))
+    }
+
+    /// The damage left after every plugin had its say (None: cancelled). Each plugin sees
+    /// the amount the one before it left.
+    fn damage(
+        &mut self,
+        host: &mut (dyn Host + 'static),
+        ev: Ev,
+        amount: f32,
+        mut f: impl FnMut(&Bindings, &mut Store<State>, f32) -> wasmtime::Result<DamageOutcome>,
+    ) -> Option<f32> {
+        let now = Cell::new(Some(amount));
+        self.each(
+            host,
+            ev,
+            |b, s| f(b, s, now.get().unwrap_or(0.0)),
+            |o| match *o {
+                DamageOutcome::Unhandled => Answer::Unhandled,
+                DamageOutcome::Change(to) if to > 0.0 => {
+                    now.set(Some(to.min(f32::MAX)));
+                    Answer::Go
+                }
+                // Not a number: as if it had not answered.
+                DamageOutcome::Change(to) if to.is_nan() => Answer::Go,
+                DamageOutcome::Allow => Answer::Go,
+                DamageOutcome::Cancel | DamageOutcome::Change(_) => {
+                    now.set(None);
+                    Answer::Stop
+                }
+            },
+        );
+        now.get()
+    }
+
+    /// What is on a player's hook. Each plugin sees what the one before it left there.
+    pub fn on_fish(&mut self, host: &mut (dyn Host + 'static), player: &Player, at: Location, item: &ItemStack) -> Catch {
+        let now = RefCell::new(Catch::Keep);
+        self.each(
+            host,
+            Ev::Fish,
+            |b, s| {
+                let item = if let Catch::Other(i) = &*now.borrow() { i.clone() } else { item.clone() };
+                b.flint_plugin_events().call_on_fish(s, player, at, &item)
+            },
+            |o| match o {
+                FishOutcome::Unhandled => Answer::Unhandled,
+                FishOutcome::Allow => Answer::Go,
+                FishOutcome::Replace(item) if item.count > 0 => {
+                    now.replace(Catch::Other(item.clone()));
+                    Answer::Go
+                }
+                FishOutcome::Cancel | FishOutcome::Replace(_) => {
+                    now.replace(Catch::Nothing);
+                    Answer::Stop
+                }
+            },
+        );
+        now.into_inner()
+    }
+
+    /// How many ticks until a fish comes near a bobber. Each plugin sees what the one
+    /// before it made of it.
+    pub fn on_fish_wait(&mut self, host: &mut (dyn Host + 'static), player: &Player, at: Location, ticks: u32) -> u32 {
+        let now = Cell::new(ticks);
+        self.each(
+            host,
+            Ev::FishWait,
+            |b, s| b.flint_plugin_events().call_on_fish_wait(s, player, at, now.get()),
+            |o| match *o {
+                FishWaitOutcome::Unhandled => Answer::Unhandled,
+                FishWaitOutcome::Allow => Answer::Go,
+                FishWaitOutcome::Change(to) => {
+                    now.set(to.max(1));
+                    Answer::Go
+                }
+            },
+        );
+        now.get()
     }
 
     pub fn on_death(&mut self, host: &mut (dyn Host + 'static), player: &Player, message: &str) {
@@ -757,8 +835,9 @@ impl Runtime {
         self.ask(host, Ev::EntitySpawn, |b, s| b.flint_plugin_events().call_on_entity_spawn(s, entity))
     }
 
-    pub fn on_entity_damage(&mut self, host: &mut (dyn Host + 'static), entity: &Entity, amount: f32, cause: &str, attacker: Option<i32>) -> bool {
-        self.ask(host, Ev::EntityDamage, |b, s| b.flint_plugin_events().call_on_entity_damage(s, entity, amount, cause, attacker))
+    /// How much a mob is hurt (None: a plugin cancelled).
+    pub fn on_entity_damage(&mut self, host: &mut (dyn Host + 'static), entity: &Entity, amount: f32, cause: &str, attacker: Option<i32>) -> Option<f32> {
+        self.damage(host, Ev::EntityDamage, amount, |b, s, amount| b.flint_plugin_events().call_on_entity_damage(s, entity, amount, cause, attacker))
     }
 
     pub fn on_entity_death(&mut self, host: &mut (dyn Host + 'static), entity: &Entity, killer: Option<i32>) {
@@ -1533,4 +1612,4 @@ impl bindings::flint::plugin::types::Host for State {}
 
 #[cfg(test)]
 #[path = "tests.rs"]
-mod tests;
+pub(crate) mod tests;

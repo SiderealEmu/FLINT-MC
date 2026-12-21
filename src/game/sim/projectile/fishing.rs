@@ -320,6 +320,9 @@ impl Sim {
             }
         } else {
             h.until_lured = m.rng.range(100, 600) - h.lure_speed;
+            if let Some(o) = self.owner_of(m).filter(|o| o.player) {
+                h.until_lured = self.plugin_fish_wait(o.id, m.pos, h.until_lured);
+            }
         }
         pj::proj_mut(m).unwrap().hook = h;
         if let Some(b) = bite {
@@ -474,6 +477,7 @@ impl Sim {
             let luck = h.luck as f32 + p.attr(crate::game::attribute::LUCK) as f32;
             let ctx = loot::Ctx { tool: Some(rod), origin: Some(m.pos), this: Some(&this), luck, biome, ..Default::default() };
             let caught = loot::roll("gameplay/fishing", &ctx);
+            let caught: Vec<ItemStack> = caught.into_iter().filter_map(|stack| self.plugin_fish(owner, m.pos, stack)).collect();
             *catch = Some(caught.clone());
             let mut fish = 0;
             for stack in caught {

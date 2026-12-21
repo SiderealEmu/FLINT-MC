@@ -36,6 +36,13 @@ fn settings(folder: &Path) -> Settings {
     Settings { enabled: true, folder: folder.to_path_buf(), max_memory_mb: 32, timeout_ms: 300, ..Default::default() }
 }
 
+/// The named example plugins, loaded but not yet enabled, for tests of the real game (None:
+/// they are not built).
+pub(crate) fn load(test: &str, plugins: &[&str]) -> Option<Box<Runtime>> {
+    let rt = Runtime::load(&settings(&folder(test, plugins)?)).expect("plugins load");
+    Some(Box::new(rt))
+}
+
 fn start(folder: &Path, host: &mut Mock) -> Runtime {
     let mut rt = Runtime::load(&settings(folder)).expect("plugins load");
     rt.enable_all(host);
@@ -375,9 +382,20 @@ fn plugins_handle_events_and_commands() {
     assert!(rt.on_block_break(&mut g, &steve, p, "minecraft:stone"));
     assert!(!rt.on_block_place(&mut g, &steve, p, "minecraft:tnt[unstable=false]"));
     assert!(rt.on_block_place(&mut g, &steve, p, "minecraft:stone"));
-    assert!(!rt.on_damage(&mut g, &steve, 3.0, "minecraft:fall", None));
-    assert!(rt.on_damage(&mut g, &steve, 3.0, "minecraft:player_attack", Some(2)));
+    assert_eq!(rt.on_damage(&mut g, &steve, 3.0, "minecraft:fall", None), None);
+    assert_eq!(rt.on_damage(&mut g, &steve, 3.0, "minecraft:player_attack", Some(2)), Some(3.0));
     g.take();
+
+    // Damage and catches a plugin changes.
+    assert_eq!(rt.on_damage(&mut g, &steve, 3.0, "minecraft:cactus", None), Some(1.5));
+    let bobber = at(4.0, -60.5, 0.5);
+    let Catch::Other(caught) = rt.on_fish(&mut g, &steve, bobber, &stack("minecraft:cod", 1)) else { panic!() };
+    assert_eq!((caught.id.as_str(), caught.count), ("minecraft:cooked_cod", 2));
+    assert!(matches!(rt.on_fish(&mut g, &steve, bobber, &stack("minecraft:pufferfish", 1)), Catch::Nothing));
+    assert_eq!(g.take(), ["bar 1 §eThe pufferfish got away"]);
+    assert!(matches!(rt.on_fish(&mut g, &steve, bobber, &stack("minecraft:salmon", 1)), Catch::Keep));
+    assert_eq!(rt.on_fish_wait(&mut g, &steve, bobber, 300), 150);
+    assert_eq!(rt.on_fish_wait(&mut g, &steve, bobber, 1), 1, "never less than a tick");
 
     // Events no plugin handles stop being sent.
     assert_ne!(rt.wanted() & Ev::Move.bit(), 0);
@@ -451,9 +469,14 @@ fn plugins_rule_on_entities_blocks_and_items() {
     assert!(!rt.on_entity_spawn(&mut g, &entity(10, "minecraft:creeper", None)));
     assert!(rt.on_entity_spawn(&mut g, &entity(11, "minecraft:zombie", None)));
     let pet = entity(12, "minecraft:wolf", Some("Steve's pet"));
-    assert!(!rt.on_entity_damage(&mut g, &pet, 4.0, "minecraft:player_attack", Some(2)));
+    assert_eq!(rt.on_entity_damage(&mut g, &pet, 4.0, "minecraft:player_attack", Some(2)), None);
     assert_eq!(g.take(), ["bar 2 §cPets cannot be hurt"]);
-    assert!(rt.on_entity_damage(&mut g, &entity(11, "minecraft:zombie", None), 4.0, "minecraft:player_attack", Some(2)));
+    assert_eq!(rt.on_entity_damage(&mut g, &entity(11, "minecraft:zombie", None), 4.0, "minecraft:player_attack", Some(2)), Some(4.0));
+    assert_eq!(rt.on_entity_damage(&mut g, &entity(11, "minecraft:iron_golem", None), 4.0, "minecraft:player_attack", Some(2)), Some(1.0));
+    // The showcase halves what a cactus does, and the warden, asked after it, sees the half.
+    assert_eq!(rt.on_damage(&mut g, &steve, 4.0, "minecraft:cactus", None), Some(2.0));
+    assert_eq!(rt.on_damage(&mut g, &steve, 1.0, "minecraft:cactus", None), None);
+    assert_eq!(rt.on_damage(&mut g, &steve, 1.0, "minecraft:generic", None), Some(1.0));
     assert!(rt.on_interact_entity(&mut g, &steve, &pet, Hand::MainHand));
     assert_eq!(g.take(), ["bar 1 §aSteve's pet is happy to see you"]);
     rt.on_entity_death(&mut g, &entity(11, "minecraft:zombie", None), Some(2));
@@ -1047,7 +1070,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.16.0", b"flint:plugin/server@0.16.9");
+    let (from, to) = (b"flint:plugin/server@0.20.0", b"flint:plugin/server@0.20.9");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -1063,7 +1086,7 @@ fn bad_plugin_files_are_refused() {
     let load = |name: &str| load_one(&engine, &linker, &dir, &dir.join(name), 10, &settings(&dir)).map(|p| p.info.id);
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.16.9, but this server has 0.16.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.20.9, but this server has 0.20.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only the first hello loads, and the rest is skipped.

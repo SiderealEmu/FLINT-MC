@@ -737,7 +737,11 @@ impl Sim {
     /// death, drops and sounds. Returns whether it took the damage.
     #[allow(dead_code)] // the commands thread calls it
     pub(super) fn hurt_mob(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>) -> bool {
-        if !self.mobs.list.get(&id).is_some_and(|m| !m.removed) || !self.plugin_entity_damage(id, amount, kind, attacker) || self.breaking_denied_at(id, attacker) {
+        if !self.mobs.list.get(&id).is_some_and(|m| !m.removed) {
+            return false;
+        }
+        let Some(amount) = self.plugin_entity_damage(id, amount, kind, attacker) else { return false };
+        if self.breaking_denied_at(id, attacker) {
             return false;
         }
         let env = self.mob_env();
@@ -1075,16 +1079,18 @@ impl Sim {
                 Action::Hurt { target, amount, damage, knockback, event_only, on_hit } => {
                     let source = damage.attacker;
                     let mut hit = false;
+                    // What plugins make of a mob's damage (None: cancelled); a player's is
+                    // asked about in `hurt`.
+                    let is_mob = !event_only && self.mobs.list.contains_key(&target);
+                    let asked = if is_mob { self.plugin_entity_damage(target, amount, damage.kind, damage.attacker) } else { Some(amount) };
                     if event_only {
                         updates.push(MobUpdate::Damage { id: target, kind: damage.kind, attacker: damage.attacker, direct: damage.direct, pos: damage.pos });
-                    } else if self.mobs.list.contains_key(&target) && !self.plugin_entity_damage(target, amount, damage.kind, damage.attacker) {
-                        // A plugin cancelled the damage.
                     } else if self.breaking_denied_at(target, damage.attacker) {
                         // A cushion its attacker may not break here.
                     } else if let Some(m) = self.mobs.list.get_mut(&target) {
                         let mut cx = env.cx(region, scene, &mut more);
                         cx.ask_damage = false; // asked above
-                        if combat::hurt(m, &mut cx, damage, amount) {
+                        if asked.is_some_and(|amount| combat::hurt(m, &mut cx, damage, amount)) {
                             hit = true;
                             if let Some((s, x, z)) = knockback {
                                 combat::knockback(m, s, x, z);
@@ -1663,9 +1669,7 @@ impl Sim {
         // The swing by the server's combat rules (sim/melee.rs), shared with player targets.
         let Some(h) = self.melee_begin(id, &bb, Some(tid), living) else { return };
         let fire = if part_hit { 0 } else { h.fire };
-        if !self.plugin_entity_damage(target, h.sw.total, DamageKind::PlayerAttack, Some(id)) {
-            return;
-        }
+        let Some(total) = self.plugin_entity_damage(target, h.sw.total, DamageKind::PlayerAttack, Some(id)) else { return };
         let denied = self.breaking_denied_at(target, Some(id));
         let env = self.mob_env();
         let scene = self.mob_scene();
@@ -1681,7 +1685,7 @@ impl Sim {
             let mut cx = env.cx(&region, &scene, &mut out);
             cx.ask_damage = false; // asked above
             let before = m.health;
-            let ok = !denied && combat::hurt(m, &mut cx, mob::Damage::by(DamageKind::PlayerAttack, id), h.sw.total);
+            let ok = !denied && combat::hurt(m, &mut cx, mob::Damage::by(DamageKind::PlayerAttack, id), total);
             dealt = before - m.health.max(0.0);
             if ok {
                 if !part_hit {
@@ -1699,7 +1703,7 @@ impl Sim {
             return;
         }
         self.dealt_stats(id, dealt);
-        self.adv_mob_hurt(target, &mob::Damage::by(DamageKind::PlayerAttack, id), h.sw.total);
+        self.adv_mob_hurt(target, &mob::Damage::by(DamageKind::PlayerAttack, id), total);
         let now = self.world.game_time();
         if let Some(a) = self.players.get_mut(&id) {
             a.hurt_mob = Some((target, now));

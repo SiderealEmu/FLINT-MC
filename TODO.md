@@ -338,6 +338,8 @@ side ([guide](plugin-sdk/README.md)).
 - [x] More events: pistons, dispensers, projectiles hitting, signs and books being
   written, portals, world damage to mobs (falls, fire, drowning), chunks coming into play.
   Tested with scripted clients.
+- [x] Plugins change how much a hit hurts (not only cancel it), what comes up on a fishing
+  rod, and how long a fish takes to bite.
 - [ ] Moving mobs and other entities between dimensions
 - [ ] SDKs and tested examples for languages other than Rust
 

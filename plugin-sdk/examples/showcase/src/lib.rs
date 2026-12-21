@@ -151,12 +151,33 @@ impl Plugin for Showcase {
         Outcome::Allow
     }
 
-    fn on_damage(&mut self, player: Player, amount: f32, cause: String, _attacker: Option<i32>) -> Outcome {
-        if cause == "minecraft:fall" {
-            player.send_action_bar(&format!("{}No fall damage here ({amount} saved)", color::GREEN));
-            return Outcome::Cancel;
+    fn on_damage(&mut self, player: Player, amount: f32, cause: String, _attacker: Option<i32>) -> DamageOutcome {
+        match cause.as_str() {
+            "minecraft:fall" => {
+                player.send_action_bar(&format!("{}No fall damage here ({amount} saved)", color::GREEN));
+                DamageOutcome::Cancel
+            }
+            // Blunt cactuses.
+            "minecraft:cactus" => DamageOutcome::Change(amount / 2.0),
+            _ => DamageOutcome::Allow,
         }
-        Outcome::Allow
+    }
+
+    /// Cod comes out of the water cooked, and twice; pufferfish get away.
+    fn on_fish(&mut self, player: Player, _at: Location, item: ItemStack) -> FishOutcome {
+        match item.id.as_str() {
+            "minecraft:cod" => FishOutcome::Replace(ItemStack::new("minecraft:cooked_cod", 2)),
+            "minecraft:pufferfish" => {
+                player.send_action_bar(&format!("{}The pufferfish got away", color::YELLOW));
+                FishOutcome::Cancel
+            }
+            _ => FishOutcome::Allow,
+        }
+    }
+
+    /// Fish bite twice as fast.
+    fn on_fish_wait(&mut self, _player: Player, _at: Location, ticks: u32) -> FishWaitOutcome {
+        FishWaitOutcome::Change(ticks / 2)
     }
 
     fn on_death(&mut self, player: Player, message: String) -> Outcome {
