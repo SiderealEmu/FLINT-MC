@@ -170,6 +170,38 @@ fn hits_knock_things_off() {
     assert_eq!((items(&t, "stick"), items(&t, "item_frame")), (0, 1));
 }
 
+/// An arrow finds a frame as it finds a mob: the hit knocks the item out and the arrow is
+/// used up; the next one takes the frame down.
+#[test]
+fn arrows_hit_frames() {
+    use crate::game::mob::projectile as pj;
+    let mut t = world("decor_arrows");
+    let s = &mut *t;
+    s.set_block(0, GROUND + 1, 9, st("stone", &[]), true);
+    let frame = hang(s, "item_frame", [0, GROUND + 1, 8], "{Facing:2b,Item:{id:\"minecraft:diamond\",count:1}}");
+    let skeleton = s.summon("skeleton", [0.5, GROUND as f64, 5.5]).unwrap();
+    for round in 0..2 {
+        let shooter = pj::Shooter::of_mob(&s.mobs.list[&skeleton]);
+        let target = s.mobs.list[&frame].pos;
+        let mut a = pj::mob_arrow(&shooter, &super::redstone_tests::stack("arrow", 1), 1.0, None, crate::game::mob::Difficulty::Normal);
+        let dir = pj::aim_at(a.pos, target, 0.0);
+        pj::shoot(&mut a, dir, 3.0, 0.0);
+        let arrow = s.add_mob(a);
+        for _ in 0..12 {
+            s.tick += 1;
+            s.tick_projectiles();
+        }
+        assert!(!there(s, arrow), "the arrow is used up on the frame: {:?}", s.mobs.list.get(&arrow).map(|m| (m.pos, pj::proj(m).unwrap().in_ground)));
+        if round == 0 {
+            assert!(there(s, frame) && decor::item(&s.mobs.list[&frame]).is_empty(), "the first arrow knocks the item out");
+            assert_eq!((items(s, "diamond"), items(s, "item_frame")), (1, 0));
+        } else {
+            assert!(!there(s, frame), "the second arrow takes the frame down");
+            assert_eq!(items(s, "item_frame"), 1);
+        }
+    }
+}
+
 /// A comparator reads a frame through the block the frame hangs on: nothing for an empty
 /// frame, the item's turn plus one for a full one, and nothing when two frames share the
 /// spot and the way they face.
