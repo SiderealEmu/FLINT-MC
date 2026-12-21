@@ -462,10 +462,39 @@ interface types {
         emits-redstone: bool,
         /// Whether one can see through it.
         look: block-look,
+        /// The name of one of this plugin's models (`content.models`) to draw it with, in
+        /// place of a cube with its pictures. The model stands as made, its north to the
+        /// front and its top up, and turns with the block. It must fit in 30 sixteenths of
+        /// a block each way and be partly inside the block's own cube. The block's pictures
+        /// are then only for the bits that fly when it breaks. Light goes through a block
+        /// drawn with a model: a `solid` one is taken as `see-through`.
+        model: option<string>,
+        /// What players walk against and point at.
+        shape: block-shape,
+    }
+
+    /// What a block of a plugin's own takes up in the world: what players and mobs walk
+    /// against, what one points at and hits, on both editions. It says nothing about how
+    /// the block is drawn (see `model`), but light goes through a block that is not a full
+    /// cube, so a `solid` one is taken as `see-through`.
+    ///
+    /// Java players see plugin blocks on spare states of vanilla blocks of the same shape,
+    /// and there are few of those for the smaller shapes (30 for slabs, 16 each way for
+    /// rods, on one server). Past that a block is a full `cube` for everyone, with a
+    /// warning in the server's log.
+    enum block-shape {
+        /// A full cube.
+        cube,
+        /// The lower half of a cube, as a slab. Things stand on it half a block up.
+        slab,
+        /// A thin rod through the middle of the cube, a quarter of a block thick. It runs
+        /// the way the block stands: along its `axis` or `facing`, upright for a block
+        /// that does not turn.
+        rod,
     }
 
     /// How a block of a plugin's own is drawn, and with that whether light goes through
-    /// it. Whichever it is, players walk against it and point at it as a full cube.
+    /// it.
     enum block-look {
         /// A cube nothing shows through. It is dark inside: a model whose middle is in it
         /// is drawn black on Java.
@@ -513,9 +542,10 @@ interface types {
         texture: list<u8>,
     }
 
-    /// A model of the plugin's own: a shape put into the world on its own, not as a block,
-    /// that can stand any way and spin (a shaft, a cog, a wheel, a fan). Players walk
-    /// through it. `server.spawn-model` puts one where the plugin wants it.
+    /// A model of the plugin's own. A block can be drawn with it (`custom-block.model`),
+    /// and it can be put into the world on its own, not as a block, where it can stand any
+    /// way and spin (a shaft, a cog, a wheel, a fan); players walk through it then.
+    /// `server.spawn-model` puts one where the plugin wants it.
     record custom-model {
         /// Its name within the plugin: lowercase letters, digits and `_`. The plugin
         /// `gems` with a model named `cog` makes `gems:cog`.

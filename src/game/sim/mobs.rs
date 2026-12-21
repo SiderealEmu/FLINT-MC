@@ -1486,14 +1486,20 @@ impl Sim {
                     self.villager_compost(id, pos);
                     region.invalidate(pos[0], pos[2]);
                 }
+                Action::Trample { pos, by } => {
+                    self.mob_tramples(pos, by);
+                    region.invalidate(pos[0], pos[2]);
+                }
+                Action::LowerCauldron { pos } => {
+                    self.doused_in_cauldron(pos);
+                    region.invalidate(pos[0], pos[2]);
+                }
                 Action::StartTrading { villager, player, main_hand } => self.villager_trade_click(villager, player, main_hand),
                 Action::StopTrading { villager } => self.stop_trading(villager),
                 Action::TradesChanged { id } => self.trades_changed(id),
                 Action::DrawOffers { id } => self.ensure_offers(id),
                 Action::Pickup { .. }
-                | Action::LowerCauldron { .. }
                 | Action::Portal { .. }
-                | Action::Trample { .. }
                 | Action::WitherRose { .. } => {}
             }
             queue.extend(more);
@@ -1959,7 +1965,7 @@ impl Sim {
         mv[axis] = step;
         if let Some(e) = self.entities.get_mut(&id) {
             let s = e.size();
-            let m = physics::move_box(&self.world, &Aabb::at(e.pos, s, s), mv);
+            let m = physics::move_box_for(&self.world, &crate::game::collide::Who::thing(e.pos[1]), &Aabb::at(e.pos, s, s), mv);
             for a in 0..3 {
                 e.pos[a] += m.delta[a];
             }

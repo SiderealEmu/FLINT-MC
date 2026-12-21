@@ -1,5 +1,6 @@
 //! Models of a plugin's own (plugin API 0.16): shapes put into the world on their own, not
-//! as blocks, that stand any way and spin (shafts, cogs, wheels, fans).
+//! as blocks, that stand any way and spin (shafts, cogs, wheels, fans), and shapes the
+//! plugin's blocks are drawn with (0.18; `block_geometry` and `plugin::content`).
 //!
 //! A plugin gives a model as a Java block model's JSON (what Blockbench exports): boxes with
 //! a picture on each face. Flint shows it to each edition with nothing installed:
@@ -25,7 +26,8 @@
 //! is a Bedrock "south" face, east is "west"). A bone turned by (x, y, z) degrees turns in
 //! the world by x round east, -y round up and -z round south, right-handed. Those come
 //! from Mojang's sample geometry and Blockbench's Bedrock export; no real Bedrock client
-//! has drawn a model yet.
+//! has drawn a model yet. A *block's* geometry is the same turned half round the vertical:
+//! x mirrored, z as the world's, and faces called what Java calls them.
 
 use super::CustomModel;
 use super::zip::Zip;
@@ -42,7 +44,7 @@ pub const AXIS: &str = "flint:axis";
 pub const SPIN: &str = "flint:spin";
 
 /// Limits on what a plugin may add.
-pub const MAX_MODELS: usize = 256;
+pub const MAX_MODELS: usize = 512;
 const MAX_ELEMENTS: usize = 256;
 const MAX_KEYS: usize = 16;
 const MAX_JSON: usize = 256 * 1024;
@@ -237,6 +239,61 @@ pub fn check(m: &CustomModel) -> Result<Vec<Element>, String> {
     parse(&m.model, &keys)
 }
 
+/// How far a block's drawing may reach on Bedrock, in sixteenths of a block: this wide each
+/// way, and no farther from the middle of the block's underside.
+const BLOCK_REACH: f32 = 30.0;
+
+/// Why a block cannot be drawn with these boxes, if it cannot: Bedrock leaves out block
+/// geometry that is too large or not in the block's own cube.
+pub fn block_problem(elements: &[Element]) -> Option<String> {
+    let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+    for e in elements {
+        for corner in 0..8 {
+            let mut p: [f32; 3] = std::array::from_fn(|i| if corner >> i & 1 == 0 { e.from[i] } else { e.to[i] });
+            if let Some((axis, angle, o)) = e.rotation {
+                let (sin, cos) = angle.to_radians().sin_cos();
+                let (a, b) = ((axis + 1) % 3, (axis + 2) % 3);
+                let (x, y) = (p[a] - o[a], p[b] - o[b]);
+                (p[a], p[b]) = (o[a] + x * cos - y * sin, o[b] + x * sin + y * cos);
+            }
+            for i in 0..3 {
+                (lo[i], hi[i]) = (lo[i].min(p[i]), hi[i].max(p[i]));
+            }
+        }
+    }
+    // A hair of room for what turning a box rounds.
+    let room = BLOCK_REACH + 0.01;
+    let middle = [8.0, 0.0, 8.0];
+    if (0..3).any(|i| hi[i] - lo[i] > room || lo[i] < middle[i] - room || hi[i] > middle[i] + room) {
+        Some(format!("it is larger than {BLOCK_REACH} sixteenths of a block one way, or reaches farther than that from the middle of the block's underside"))
+    } else if (0..3).any(|i| hi[i] < 1.0 || lo[i] > 15.0) {
+        Some("it lies outside the block's own cube".into())
+    } else {
+        None
+    }
+}
+
+/// The picture keys of `box_elements`: a block's own pictures.
+pub const BOX_KEYS: [&str; 4] = ["side", "top", "bottom", "front"];
+
+/// The box a block smaller than a cube is drawn as when it has no model: its own pictures
+/// on the faces they have on a cube, of each the part over the face.
+pub fn box_elements(from: [f32; 3], to: [f32; 3]) -> Vec<Element> {
+    let faces = FACES
+        .iter()
+        .map(|&(_, face)| {
+            let key = match face {
+                Face::Up => 1,
+                Face::Down => 2,
+                Face::North => 3,
+                _ => 0,
+            };
+            (face, FaceTex { key, uv: face.default_uv(from, to), rotation: 0 })
+        })
+        .collect();
+    vec![Element { from, to, rotation: None, faces }]
+}
+
 impl Model {
     pub fn new(id: String, m: &CustomModel, elements: Vec<Element>, k: usize) -> Model {
         Model {
@@ -336,6 +393,26 @@ pub fn glide_ticks(spin: f32) -> u32 {
 
 const AXES: [&str; 3] = ["x", "y", "z"];
 
+/// Boxes as a Java model's `elements`.
+pub fn java_elements(elements: &[Element], keys: &[impl AsRef<str>]) -> Json {
+    let one = |e: &Element| {
+        let mut faces = serde_json::Map::new();
+        for (face, t) in &e.faces {
+            let mut f = json!({ "texture": format!("#{}", keys[t.key].as_ref()), "uv": t.uv });
+            if t.rotation != 0 {
+                f["rotation"] = json!(t.rotation);
+            }
+            faces.insert(face.java().into(), f);
+        }
+        let mut out = json!({ "from": e.from, "to": e.to, "faces": faces });
+        if let Some((axis, angle, origin)) = e.rotation {
+            out["rotation"] = json!({ "origin": origin, "axis": AXES[axis], "angle": angle });
+        }
+        out
+    };
+    elements.iter().map(one).collect()
+}
+
 /// The model's files in the Java resource pack: its item definition (what `item_model`
 /// names), the block model and the pictures.
 pub fn java_files(m: &Model, zip: &mut Zip) {
@@ -348,27 +425,10 @@ pub fn java_files(m: &Model, zip: &mut Zip) {
     for key in &m.keys {
         textures.insert(key.clone(), json!(format!("{pictures}/{key}")));
     }
-    textures.insert("particle".into(), json!(format!("{pictures}/{}", m.keys[0])));
-    let elements: Vec<Json> = m
-        .elements
-        .iter()
-        .map(|e| {
-            let mut faces = serde_json::Map::new();
-            for (face, t) in &e.faces {
-                let mut f = json!({ "texture": format!("#{}", m.keys[t.key]), "uv": t.uv });
-                if t.rotation != 0 {
-                    f["rotation"] = json!(t.rotation);
-                }
-                faces.insert(face.java().into(), f);
-            }
-            let mut out = json!({ "from": e.from, "to": e.to, "faces": faces });
-            if let Some((axis, angle, origin)) = e.rotation {
-                out["rotation"] = json!({ "origin": origin, "axis": AXES[axis], "angle": angle });
-            }
-            out
-        })
-        .collect();
-    zip.file(&format!("assets/{ns}/models/model/{name}.json"), &to_bytes(&json!({ "textures": textures, "elements": elements })));
+    textures.entry("particle").or_insert_with(|| json!(format!("{pictures}/{}", m.keys[0])));
+    // (`block/block` holds how a block's item lies in the hand and in a slot.)
+    let model = json!({ "parent": "minecraft:block/block", "textures": textures, "elements": java_elements(&m.elements, &m.keys) });
+    zip.file(&format!("assets/{ns}/models/model/{name}.json"), &to_bytes(&model));
     for (key, png) in m.keys.iter().zip(&m.textures) {
         zip.file(&format!("assets/{ns}/textures/block/model/{name}/{key}.png"), png);
     }
@@ -394,7 +454,14 @@ fn atlas(m: &Model) -> (Vec<u8>, u32) {
     (sheet.encode_png(), side)
 }
 
-/// One box as a Bedrock cube.
+/// Where a face's picture starts on Bedrock, and how far it goes. Up and down faces lie the
+/// other way round in Bedrock's frame; a picture turned by half a turn is drawn so too.
+/// Quarter turns are not drawn on Bedrock.
+fn lay(at: [f32; 2], size: [f32; 2], face: Face, rotation: u16) -> ([f32; 2], [f32; 2]) {
+    if matches!(face, Face::Up | Face::Down) != (rotation == 180) { ([at[0] + size[0], at[1] + size[1]], [-size[0], -size[1]]) } else { (at, size) }
+}
+
+/// One box as a Bedrock cube of an entity.
 fn cube(e: &Element, side: u32) -> Json {
     let s = side as f32 / 16.0;
     let [f, t] = [e.from, e.to];
@@ -412,18 +479,55 @@ fn cube(e: &Element, side: u32) -> Json {
     for (face, tex) in &e.faces {
         let [u1, v1, u2, v2] = tex.uv;
         let top = (tex.key as u32 * side) as f32;
-        let (mut at, mut size) = ([u1 * s, top + v1 * s], [(u2 - u1) * s, (v2 - v1) * s]);
-        // Up and down faces lie the other way round in Bedrock's frame; a picture turned
-        // by half a turn is drawn so too. Quarter turns are not drawn on Bedrock.
-        let half = matches!(face, Face::Up | Face::Down) != (tex.rotation == 180);
-        if half {
-            at = [at[0] + size[0], at[1] + size[1]];
-            size = [-size[0], -size[1]];
-        }
+        let (at, size) = lay([u1 * s, top + v1 * s], [(u2 - u1) * s, (v2 - v1) * s], *face, tex.rotation);
         uv.insert(face.bedrock().into(), json!({ "uv": at, "uv_size": size }));
     }
     c["uv"] = Json::Object(uv);
     c
+}
+
+/// Boxes as the geometry of a block (see the module documentation for its frame), under
+/// `identifier`. Faces are drawn with the material instance `material` names for a picture,
+/// or, when it names none, with the one the block has for the side they are on.
+pub fn block_geometry(identifier: &str, elements: &[Element], material: impl Fn(usize) -> Option<String>) -> Json {
+    let cube = |e: &Element| {
+        let [f, t] = [e.from, e.to];
+        let mut c = json!({
+            "origin": [8.0 - t[0], f[1], f[2] - 8.0],
+            "size": [t[0] - f[0], t[1] - f[1], t[2] - f[2]],
+        });
+        if let Some((axis, angle, o)) = e.rotation {
+            let mut r = [0.0f32; 3];
+            r[axis] = if axis == 2 { angle } else { -angle };
+            c["pivot"] = json!([8.0 - o[0], o[1], o[2] - 8.0]);
+            c["rotation"] = json!(r);
+        }
+        let mut uv = serde_json::Map::new();
+        for (face, tex) in &e.faces {
+            let (at, size) = lay([tex.uv[0], tex.uv[1]], [tex.uv[2] - tex.uv[0], tex.uv[3] - tex.uv[1]], *face, tex.rotation);
+            let mut out = json!({ "uv": at, "uv_size": size });
+            if let Some(m) = material(tex.key) {
+                out["material_instance"] = json!(m);
+            }
+            uv.insert(face.java().into(), out);
+        }
+        c["uv"] = Json::Object(uv);
+        c
+    };
+    json!({
+        "format_version": "1.12.0",
+        "minecraft:geometry": [{
+            "description": {
+                "identifier": identifier,
+                "texture_width": 16,
+                "texture_height": 16,
+                "visible_bounds_width": 4,
+                "visible_bounds_height": 4,
+                "visible_bounds_offset": [0, 0.5, 0],
+            },
+            "bones": [{ "name": "block", "pivot": [0, 0, 0], "cubes": elements.iter().map(cube).collect::<Vec<Json>>() }],
+        }],
+    })
 }
 
 /// The animation every model shares: the pose bones turn by the pose properties, the spin
@@ -625,6 +729,44 @@ mod tests {
         assert_eq!(apply(left_rotation([0.0, 0.0], 1, 90.0), [1.0, 0.0, 0.0]), [0.0, 0.0, -1.0]);
         assert_eq!(glide_ticks(0.0), 0);
         assert_eq!((glide_ticks(1.0), glide_ticks(9.0), glide_ticks(-45.0), glide_ticks(200.0)), (20, 10, 2, 1));
+    }
+
+    #[test]
+    fn a_block_drawn_with_a_model_has_geometry_the_world_way_round() {
+        let e = parse(COG, &keys()).unwrap();
+        let geo = block_geometry("geometry.x", &e, |k| Some(keys()[k].clone()));
+        let geo = &geo["minecraft:geometry"][0];
+        assert_eq!(geo["description"]["identifier"], "geometry.x");
+        let cubes = &geo["bones"][0]["cubes"];
+        assert_eq!((cubes[0]["origin"].clone(), cubes[0]["size"].clone()), (json!([-6.0, 7.0, -6.0]), json!([12.0, 2.0, 12.0])));
+        assert_eq!(cubes[0]["uv"]["north"], json!({ "uv": [0.0, 0.0], "uv_size": [12.0, 2.0], "material_instance": "teeth" }));
+        assert_eq!(cubes[0]["uv"]["up"], json!({ "uv": [14.0, 14.0], "uv_size": [-12.0, -12.0], "material_instance": "face" }));
+        assert_eq!((cubes[1]["pivot"].clone(), cubes[1]["rotation"].clone()), (json!([0.0, 8.0, 0.0]), json!([0.0, -22.5, 0.0])));
+        // What is in the west of the block on Java is at a positive x, and north stays north.
+        let corner = Element { from: [0.0, 0.0, 0.0], to: [2.0, 3.0, 4.0], rotation: Some((2, 45.0, [1.0, 2.0, 3.0])), faces: Vec::new() };
+        let c = &block_geometry("geometry.x", &[corner], |_| None)["minecraft:geometry"][0]["bones"][0]["cubes"][0];
+        assert_eq!(
+            (c["origin"].clone(), c["pivot"].clone(), c["rotation"].clone()),
+            (json!([6.0, 0.0, -8.0]), json!([7.0, 2.0, -5.0]), json!([0.0, 0.0, 45.0]))
+        );
+        // A box with a block's own pictures: the faces go by the side they are on.
+        let slab = box_elements([0.0; 3], [16.0, 8.0, 16.0]);
+        let c = &block_geometry("geometry.x", &slab, |_| None)["minecraft:geometry"][0]["bones"][0]["cubes"][0];
+        assert_eq!(c["uv"]["east"], json!({ "uv": [0.0, 8.0], "uv_size": [16.0, 8.0] }));
+        assert_eq!(java_elements(&slab, &BOX_KEYS)[0]["faces"]["north"], json!({ "texture": "#front", "uv": [0.0, 8.0, 16.0, 16.0] }));
+    }
+
+    #[test]
+    fn a_block_cannot_be_drawn_larger_than_bedrock_allows() {
+        let one = |from, to, rotation| block_problem(&[Element { from, to, rotation, faces: Vec::new() }]);
+        assert_eq!(block_problem(&parse(COG, &keys()).unwrap()), None);
+        assert_eq!(one([-7.0; 3], [23.0; 3], None), None, "30 each way");
+        assert!(one([-8.0; 3], [23.0; 3], None).unwrap().contains("larger than 30"));
+        assert!(one([-7.0, 0.0, -7.0], [23.0, 16.0, 23.0], Some((1, 45.0, [8.0; 3]))).unwrap().contains("larger than 30"), "turned it is wider");
+        assert!(one([0.0, 14.0, 0.0], [16.0, 32.0, 16.0], None).unwrap().contains("farther"));
+        assert!(one([17.0, 0.0, 0.0], [20.0, 16.0, 16.0], None).unwrap().contains("outside"));
+        // A box turned back into the cube counts where it ends up.
+        assert_eq!(one([15.5, 0.0, 0.0], [16.0, 8.0, 16.0], Some((2, 45.0, [16.0, 0.0, 8.0]))), None);
     }
 
     #[test]

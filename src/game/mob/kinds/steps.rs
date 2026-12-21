@@ -9,7 +9,13 @@ use crate::data::sounds::block_sounds;
 /// A step sound. Java plays `java`; Bedrock plays the entity's own "step" event, which falls
 /// back to the stepped-on block's step sound for entities without one.
 pub fn step(m: &Mob, java: &'static str, volume: f32, pitch: f32, state: u16) -> Action {
-    Action::Sound { java, bedrock: "step", pos: m.pos, volume, pitch, source: m.b.sound_source(m), mob: Some((m.ty, m.is_baby())), block: state }
+    let bedrock = match java {
+        "entity.strider.step_lava" => "step_lava",
+        "entity.camel.step_sand" | "entity.camel_husk.step_sand" => "step_sand",
+        "entity.turtle.shamble_baby" => "step.baby",
+        _ => "step",
+    };
+    Action::Sound { java, bedrock, pos: m.pos, volume, pitch, source: m.b.sound_source(m), mob: Some((m.ty, m.is_baby())), block: state }
 }
 
 fn tag_has(tag: &str, state: u16) -> bool {

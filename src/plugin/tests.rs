@@ -569,14 +569,20 @@ fn plugins_bring_their_own_items() {
             ("ruby_pillar", "Ruby Pillar", BlockMaterial::Stone, 1.5, 0, ToolLevel::Hand),
             ("gem_cutter", "Gem Cutter", BlockMaterial::Metal, 5.0, 0, ToolLevel::Hand),
             ("ruby_grate", "Ruby Grate", BlockMaterial::Metal, 5.0, 0, ToolLevel::Hand),
-            ("drive_shaft", "Drive Shaft", BlockMaterial::Metal, 2.0, 0, ToolLevel::Hand)
+            ("drive_shaft", "Drive Shaft", BlockMaterial::Metal, 2.0, 0, ToolLevel::Hand),
+            ("ruby_rod", "Ruby Rod", BlockMaterial::Metal, 0.5, 14, ToolLevel::Hand),
+            ("pedestal", "Pedestal", BlockMaterial::Stone, 1.5, 0, ToolLevel::Hand)
         ]
     );
     // the pillar lies along an axis as a log does; the cutter faces the player, with a front
     assert_eq!((declared.blocks[2].1.turns, declared.blocks[3].1.turns), (BlockTurn::Axis, BlockTurn::Facing));
     assert_eq!(
         declared.blocks.iter().map(|(_, b)| b.look).collect::<Vec<_>>(),
-        [BlockLook::Solid, BlockLook::Solid, BlockLook::Solid, BlockLook::Solid, BlockLook::SeeThrough, BlockLook::Unseen]
+        [BlockLook::Solid, BlockLook::Solid, BlockLook::Solid, BlockLook::Solid, BlockLook::SeeThrough, BlockLook::Unseen, BlockLook::Solid, BlockLook::Solid]
+    );
+    assert_eq!(
+        declared.blocks[4..].iter().map(|(_, b)| (b.shape, b.model.as_deref())).collect::<Vec<_>>(),
+        [(BlockShape::Cube, None), (BlockShape::Rod, Some("shaft")), (BlockShape::Rod, None), (BlockShape::Slab, Some("pedestal"))]
     );
     assert!(declared.blocks[3].1.front.is_some() && declared.blocks[2].1.front.is_none());
     assert!(matches!(&declared.blocks[0].1.drops, BlockDrops::Items(d) if (d.item.as_str(), d.min, d.max) == ("gems:ruby", 1, 2)));
@@ -604,9 +610,15 @@ fn plugins_bring_their_own_items() {
     assert!(sweet.on_consume.contains("minecraft:speed"));
     assert_eq!(
         reg.blocks.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(),
-        ["gems:drive_shaft", "gems:gem_cutter", "gems:ruby_block", "gems:ruby_grate", "gems:ruby_ore", "gems:ruby_pillar"]
+        ["gems:drive_shaft", "gems:gem_cutter", "gems:pedestal", "gems:ruby_block", "gems:ruby_grate", "gems:ruby_ore", "gems:ruby_pillar", "gems:ruby_rod"]
     );
-    assert_eq!(content::plugin_states(&reg.blocks).len(), 3 + 6 + 1 + 1 + 1 + 3, "a state for each way a block turns");
+    assert_eq!(content::plugin_states(&reg.blocks).len(), 3 + 6 + 4 + 1 + 1 + 1 + 3 + 3, "a state for each way a block turns");
+    // The rod and the pedestal are smaller than a cube, so light goes through them.
+    let of = |id: &str| reg.block(id).map(|b| (b.look, b.shape, b.geometry.as_str(), b.render)).unwrap();
+    use crate::data::blocks::{Look, Shape};
+    assert_eq!(of("gems:ruby_rod"), (Look::SeeThrough, Shape::Rod, "geometry.flint_rod", "opaque"));
+    assert_eq!(of("gems:pedestal"), (Look::SeeThrough, Shape::Slab, "geometry.flint_gems_pedestal", "opaque"));
+    assert_eq!(of("gems:drive_shaft"), (Look::Unseen, Shape::Rod, "geometry.flint_gems_shaft", "opaque"));
     // The grate's picture has holes; the drive shaft's (on its item) has none.
     assert_eq!((reg.block("gems:ruby_grate").unwrap().render, reg.block("gems:drive_shaft").unwrap().render), ("alpha_test_single_sided", "opaque"));
     assert!(reg.item("gems:ruby_ore").unwrap().block.is_some(), "a block comes with its item");
@@ -628,7 +640,7 @@ fn plugins_bring_their_own_items() {
     // Its model: the cog's shape and pictures for Java, an entity of its own for Bedrock.
     assert_eq!(
         reg.models.iter().map(|m| (m.id.as_str(), m.keys.join(","))).collect::<Vec<_>>(),
-        [("gems:cog", "ruby,axle".to_string()), ("gems:shaft", "iron,ruby".to_string())]
+        [("gems:cog", "ruby,axle".to_string()), ("gems:pedestal", "stone,ruby".to_string()), ("gems:shaft", "iron,ruby".to_string())]
     );
     assert!(java.iter().any(|(n, _)| n == "assets/gems/models/model/cog.json"));
     assert_eq!(picture(&java, "assets/gems/textures/block/model/cog/axle.png"), Some(true));

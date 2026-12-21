@@ -212,6 +212,9 @@ themselves with "apply_effect.*" by the player; villagers celebrate with rockets
 blasts the client plays (actor event 25, no sound). Flint does all of that; its villagers
 ring the bell more often (Java's odds).
 
+`hurtcause` (also `-only`, both servers): `/damage` with every cause Bedrock and Java share;
+the number in the hurt event must be the same.
+
 ## What the client does like the real game
 
 Learned from Mojang's server, which is strict about them:
