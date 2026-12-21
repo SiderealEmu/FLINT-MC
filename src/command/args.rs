@@ -1043,6 +1043,30 @@ fn normalize_component(name: &str, v: Tag) -> Tag {
             }
             Tag::Compound(out)
         }
+        // Book text is "filterable": a bare page or title is stored as `{raw: ...}`.
+        ("writable_book_content" | "written_book_content", Tag::Compound(mut c)) => {
+            let wrap = |v: Tag| match v {
+                Tag::Compound(x) if x.get("raw").is_some() => Tag::Compound(x),
+                v => {
+                    // In a list of mixed kinds the parser wraps a bare value as `{"": value}`.
+                    let v = match v {
+                        Tag::Compound(mut x) if x.0.len() == 1 && x.0[0].0.is_empty() => x.0.remove(0).1,
+                        v => v,
+                    };
+                    let mut o = Compound::new();
+                    o.insert("raw", v);
+                    Tag::Compound(o)
+                }
+            };
+            for (k, val) in c.0.iter_mut() {
+                match (k.as_str(), std::mem::replace(val, Tag::Byte(0))) {
+                    ("pages", Tag::List(_, l)) if !l.is_empty() => *val = Tag::List(10, l.into_iter().map(wrap).collect()),
+                    ("title", v) => *val = wrap(v),
+                    (_, v) => *val = v,
+                }
+            }
+            Tag::Compound(c)
+        }
         (_, v) => v,
     }
 }

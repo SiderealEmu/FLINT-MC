@@ -247,6 +247,21 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   `/data`, saving and loot tables in pots work through the same code, and what they hold
   spills when the block goes, however it goes. Bedrock gets the pot's and the shelf's block
   actors (sides, item, the wobble animation; the three stacks) and its own sounds.
+- Books and lecterns (both editions), ported from vanilla's book items, lectern block and
+  lectern screen. A book and quill keeps the pages its editor sends (up to 100 pages of
+  1024 characters on Java, 50 pages on Bedrock, which sends each change on its own: a page
+  replaced, added, deleted, two swapped); signing turns it into a written book with its
+  title, the signer as the author and the pages as text. A written book is opened by the
+  server, and the first time it is opened or put on a lectern the selectors, scores and
+  data in its pages are filled in once, for good. A lectern takes a book with a click and
+  keeps the book and its page in vanilla's save format; a click then opens the book for
+  reading, for any number of readers at once, who all see a page being turned; each turn
+  gives a two-tick redstone pulse that also powers through the block below, and a comparator
+  reads how far the book is open. The screen's button takes the book off (not in adventure
+  mode), the screen closes for a reader who walks away, and a lectern that breaks drops its
+  book in front of it. Bedrock has no lectern screen: its clients read the book and the
+  page from the Lectern block actor, turn pages with their own packet and take the book
+  with a punch. A book typed in a command is stored the way vanilla's codec saves it.
 - Redstone (both editions), ported from vanilla 26.4.1 with its block update order: block
   updates and shape updates in vanilla's order, scheduled block ticks with their priorities
   (saved with each chunk in vanilla's format), redstone wire (including its power update
@@ -311,7 +326,7 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   `minecraft.mined:minecraft.stone`) follow the counters. Other code reads a counter
   with `Sim::stat_value` (phantoms need the time since the last rest) and adds to one
   with `Sim::award_stat`, or `Player::stat_later` where only the player is at hand.
-  Not counted yet: cauldrons, villagers, raids, lecterns and campfires, the
+  Not counted yet: cauldrons, villagers, raids and campfires, the
   cleaning of armour, banners and shulker boxes, damage a mob absorbed or resisted, and
   the "used" count of bows, flint and steel, spawn eggs and a few other items.
 - Water and lava (both editions), ported from vanilla 26.4.1's flowing fluids: water
@@ -795,6 +810,22 @@ identity, so a login naming a player who is already on the console is taken as a
   sounds and their pitch, the bookshelf's block states and sounds, and the shelf's block
   actor and sounds as stacks are put down, swapped and taken. Not checked against a real
   Bedrock server yet: the names of the shelf's take and power sounds.
+- **Books and lecterns.** [`tools/book_bot.py`](../tools/book_bot.py) (49 checks with two
+  Java players) runs unchanged against Flint and against a real vanilla 26.4.1 server and
+  passes on both: a book and quill written twice, slots the editor may not write to, the
+  signing (title, author, plain-text pages, generation), a written book opening with its
+  selectors filled in as the reader exactly once, the books that open nothing, a book
+  going on a lectern with its sound, the saved book and page, two readers on one lectern
+  seeing each other's page turns, the sound and the redstone pulse of a turn (a lamp under
+  the block below lights up), the comparator at the first, middle and last page, the page
+  buttons at both ends and the jump, an adventure player refused the book, the take
+  button closing both screens, a reader walking away, a broken lectern dropping its book,
+  a lectern replaced by a command dropping nothing, and a lectern item that carries a book.
+  `bbook.js` (21 checks) does it from Bedrock: page edits one by one coming back in the
+  item's pages, edits that must be ignored, the Lectern block actor (book, page, page
+  count), a page turn with its pulse, the signing, and a survival punch popping the book
+  off. Not checked against a real Bedrock server yet: that a creative punch breaks the
+  lectern instead of taking the book. Not done: chat filtering of book text.
 - **Redstone.** The block update engine was compared with a vanilla 26.4.1 server tick by
   tick: [`tools/parity/`](../tools/parity) builds the same contraptions in both (wire lines,
   repeaters, comparators, observers, torch burnout, clocks, powered blocks) and records every

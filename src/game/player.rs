@@ -559,6 +559,12 @@ impl Player {
         c.insert("Score", Tag::Int(self.score));
         c.insert("playerGameType", Tag::Int(self.gamemode as i32));
         c.insert("SelectedItemSlot", Tag::Int(self.inv.selected as i32));
+        // The held stack, for commands to read (vanilla writes it and never reads it back).
+        if self.inv.held().is_empty() {
+            c.remove("SelectedItem");
+        } else {
+            c.insert("SelectedItem", Tag::Compound(self.inv.held().to_nbt()));
+        }
         let (inv, eq) = self.inv.to_nbt();
         c.insert("Inventory", inv);
         c.insert("equipment", Tag::Compound(eq));
