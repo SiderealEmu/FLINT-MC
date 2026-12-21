@@ -93,6 +93,7 @@ struct Mock {
     inv: HashMap<i32, Vec<Option<ItemStack>>>,
     /// The forms shown, in order (a form's number is its place here, from 1).
     forms: Vec<(String, i32, Form)>,
+    menus: Vec<(String, i32, ItemMenu)>,
 }
 
 impl Mock {
@@ -216,6 +217,16 @@ impl Host for Mock {
     }
     fn close_form(&mut self, plugin: &str, id: i32) {
         self.log.push(format!("close form {plugin} {id}"));
+    }
+    fn show_menu(&mut self, plugin: &str, id: i32, menu: ItemMenu) -> Result<u32, String> {
+        self.menus.push((plugin.to_string(), id, menu));
+        Ok(100 + self.menus.len() as u32)
+    }
+    fn set_menu_item(&mut self, plugin: &str, id: i32, slot: u32, item: Option<ItemStack>) {
+        self.log.push(format!("menu item {plugin} {id} {slot}: {}", item.map_or("nothing".into(), |i| format!("{} {}", i.id, i.name.unwrap_or_default()))));
+    }
+    fn close_menu(&mut self, plugin: &str, id: i32) {
+        self.log.push(format!("close menu {plugin} {id}"));
     }
     fn set_boss_bar(&mut self, plugin: &str, id: i32, bar: &str, look: &BossBar) {
         self.log.push(format!("boss bar {plugin} {id} {bar}: {} {} {:?} {:?}", look.title, look.progress, look.color, look.style));
@@ -576,6 +587,35 @@ fn plugins_put_forms_and_bars_on_screens() {
     );
     run(&mut rt, &mut g, "hud", &["off"]);
     assert_eq!(g.take(), ["no boss bar menus 1 charge", "no sidebar menus 1", "tab list 1  / ", "msg 1 HUD off"]);
+
+    // An item menu: a chest-like screen whose items are buttons.
+    run(&mut rt, &mut g, "shop", &[]);
+    let (plugin, to, menu) = g.menus.last().unwrap();
+    assert_eq!((plugin.as_str(), *to, menu.title.as_str(), menu.rows, menu.items.len()), ("menus", 1, "§8Shop", 3, 27));
+    let at =
+        |slot: u32| menu.items.iter().find(|i| i.slot == slot).map(|i| (i.item.id.as_str(), i.item.name.as_deref().unwrap_or(""), i.item.lore.len())).unwrap();
+    assert_eq!(at(11), ("minecraft:bread", "§eFree bread", 2));
+    assert_eq!(at(13), ("minecraft:torch", "§eFree torches", 2));
+    assert_eq!(at(15), ("minecraft:clock", "§bClicks: 0", 0));
+    assert_eq!(at(26), ("minecraft:barrier", "§cClose", 0));
+    assert_eq!(at(0), ("minecraft:gray_stained_glass_pane", " ", 0));
+    // Clicks reach the plugin that showed the menu with the slot and the kind of click.
+    rt.on_menu_click(&mut g, "menus", &steve, 101, 11, MenuClick::Primary);
+    assert_eq!(g.take(), ["give 1 minecraft:bread 1", "msg 1 §aYou took 1 bread", "menu item menus 1 15: minecraft:clock §bClicks: 1"]);
+    rt.on_menu_click(&mut g, "menus", &steve, 101, 13, MenuClick::Shift);
+    assert_eq!(g.take(), ["give 1 minecraft:torch 16", "msg 1 §aYou took 16 torches", "menu item menus 1 15: minecraft:clock §bClicks: 2"]);
+    rt.on_menu_click(&mut g, "menus", &steve, 101, 0, MenuClick::Secondary);
+    assert_eq!(g.take(), ["menu item menus 1 15: minecraft:clock §bClicks: 3"]);
+    // A menu the plugin does not know, and a plugin that showed none.
+    rt.on_menu_click(&mut g, "menus", &steve, 7, 11, MenuClick::Primary);
+    rt.on_menu_click(&mut g, "hello", &steve, 101, 11, MenuClick::Primary);
+    assert!(g.take().is_empty());
+    rt.on_menu_click(&mut g, "menus", &steve, 101, 26, MenuClick::Primary);
+    assert_eq!(g.take(), ["menu item menus 1 15: minecraft:clock §bClicks: 4", "close menu menus 1"]);
+    rt.on_menu_close(&mut g, "menus", &steve, 101);
+    assert_eq!(g.take(), ["msg 1 §7Come again (4 clicks)"]);
+    rt.on_menu_close(&mut g, "menus", &steve, 101);
+    assert!(g.take().is_empty());
 }
 
 #[test]
@@ -694,7 +734,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.5.0", b"flint:plugin/server@0.9.0");
+    let (from, to) = (b"flint:plugin/server@0.6.0", b"flint:plugin/server@0.9.0");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -710,7 +750,7 @@ fn bad_plugin_files_are_refused() {
     let load = |name: &str| load_one(&engine, &linker, &dir, &dir.join(name), 10, 32 << 20).map(|p| p.info.id);
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.9.0, but this server has 0.5.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.9.0, but this server has 0.6.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only the first hello loads, and the rest is skipped.

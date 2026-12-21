@@ -27,7 +27,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.5.0;
+package flint:plugin@0.6.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -410,6 +410,40 @@ interface types {
         values(list<form-value>),
     }
 
+    // ----- item menus -----
+
+    /// One slot of an item menu and the item it shows.
+    record menu-item {
+        /// The slot, counted from 0 at the top left, row by row (nine to a row).
+        slot: u32,
+        item: item-stack,
+    }
+
+    /// A screen like a chest's that shows items to click: `rows` rows of nine slots
+    /// above the player's own inventory. Nobody can take its items or put any in.
+    record item-menu {
+        title: string,
+        /// 1 to 6. A Bedrock chest has 3 or 6 rows, so a Bedrock player sees a menu of
+        /// up to 3 rows as 3 and a bigger one as 6, with the extra slots empty.
+        rows: u8,
+        /// The slots that hold something; the others are empty.
+        items: list<menu-item>,
+    }
+
+    /// How a player clicked a slot of an item menu.
+    enum menu-click {
+        /// A plain click, or a tap.
+        primary,
+        /// A right click. (Bedrock tells it from a plain click only on a stack of two
+        /// or more, where it picks up half.)
+        secondary,
+        /// A shift-click (Bedrock: a click or tap that sends the item straight to the
+        /// inventory).
+        shift,
+        /// Anything else: a number key, the middle button, the drop key.
+        other,
+    }
+
     // ----- the screen -----
 
     enum bar-color { pink, blue, red, green, yellow, purple, white }
@@ -481,7 +515,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{edition, game-mode, log-level, dimension, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, plugin-info, form, boss-bar};
+    use types.{edition, game-mode, log-level, dimension, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, plugin-info, form, boss-bar, item-menu};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -526,6 +560,16 @@ interface server {
     show-form: func(player: s32, form: form) -> result<u32, string>;
     /// Close the form this plugin is showing the player (answered `closed`).
     close-form: func(player: s32);
+    /// Show a player an item menu. A click on one of its slots arrives as
+    /// `on-menu-click` with the number this returns, and `on-menu-close` when it is gone
+    /// from the screen. A player has one screen open at a time: a menu closes the chest
+    /// or menu that was open. An error says what is wrong with the menu.
+    show-menu: func(player: s32, menu: item-menu) -> result<u32, string>;
+    /// Change what one slot of the menu this plugin is showing the player holds (none:
+    /// nothing). The menu stays open.
+    set-menu-item: func(player: s32, slot: u32, item: option<item-stack>);
+    /// Close the menu this plugin is showing the player.
+    close-menu: func(player: s32);
     /// Show a player a boss bar, or change one that is shown. `id` is the plugin's own
     /// name for the bar; a plugin can show a player several.
     set-boss-bar: func(player: s32, id: string, bar: boss-bar);
@@ -700,7 +744,7 @@ interface server {
 /// Events the server tells a plugin about. Each returns an `outcome`; events that can be
 /// cancelled say so.
 interface events {
-    use types.{hand, game-mode, edition, dimension, location, block-pos, item-stack, player, entity, command-sender, block-cause, outcome, chat-outcome, login-outcome, explode-outcome, form-response};
+    use types.{hand, game-mode, edition, dimension, location, block-pos, item-stack, player, entity, command-sender, block-cause, outcome, chat-outcome, login-outcome, explode-outcome, form-response, menu-click};
 
     // ----- players coming and going -----
 
@@ -793,6 +837,14 @@ interface events {
     /// A player answered a form this plugin showed them (`form` is the number
     /// `show-form` returned). Only the plugin that showed the form hears of it.
     on-form-response: func(player: player, form: u32, response: form-response) -> outcome;
+    /// A player clicked a slot of an item menu this plugin showed them (`menu` is the
+    /// number `show-menu` returned; `slot` counts from 0 at the top left). Nothing moves:
+    /// what the click does is up to the plugin.
+    on-menu-click: func(player: player, menu: u32, slot: u32, click: menu-click) -> outcome;
+    /// An item menu this plugin showed is gone from the player's screen: they closed
+    /// it, another screen took its place, the plugin closed it, or they left the server
+    /// (then this comes before `on-quit`).
+    on-menu-close: func(player: player, menu: u32) -> outcome;
 
     // ----- plugins -----
 
