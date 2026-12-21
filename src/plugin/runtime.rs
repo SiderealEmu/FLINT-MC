@@ -22,7 +22,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.13.0";
+pub const API_VERSION: &str = "0.15.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -724,6 +724,10 @@ impl Runtime {
         self.tell(host, Ev::ChunkUnload, |b, s| b.flint_plugin_events().call_on_chunk_unload(s, chunk));
     }
 
+    pub fn on_redstone(&mut self, host: &mut (dyn Host + 'static), pos: BlockPos, block: &str, power: u8, was: u8) {
+        self.tell(host, Ev::Redstone, |b, s| b.flint_plugin_events().call_on_redstone(s, pos, block, power, was));
+    }
+
     pub fn on_swap_hands(&mut self, host: &mut (dyn Host + 'static), player: &Player) -> bool {
         self.ask(host, Ev::SwapHands, |b, s| b.flint_plugin_events().call_on_swap_hands(s, player))
     }
@@ -1148,6 +1152,10 @@ impl server::Host for State {
         }
     }
 
+    fn set_item_entity(&mut self, id: i32, item: ItemStack) -> Result<(), String> {
+        self.host().set_item_entity(id, &item)
+    }
+
     fn get_block(&mut self, pos: BlockPos) -> String {
         self.host().get_block(pos)
     }
@@ -1172,12 +1180,32 @@ impl server::Host for State {
         self.host().highest_block(dimension, x, z)
     }
 
+    fn redstone_power(&mut self, pos: BlockPos) -> u8 {
+        self.host().redstone_power(pos).min(15)
+    }
+
+    fn set_redstone_output(&mut self, pos: BlockPos, power: u8) -> Result<(), String> {
+        if power > 15 {
+            return Err(format!("redstone power is 0 to 15, not {power}"));
+        }
+        // Only a block of the plugin's own: another plugin's machine is that plugin's to run.
+        let block = self.host().get_block(pos);
+        if !block.split('[').next().is_some_and(|id| id.split_once(':').is_some_and(|(ns, _)| ns == self.id)) {
+            return Err(format!("{block} is not a block of this plugin's own"));
+        }
+        self.host().set_redstone_output(pos, power)
+    }
+
     fn biome(&mut self, pos: BlockPos) -> String {
         self.host().biome(pos)
     }
 
     fn is_loaded(&mut self, pos: BlockPos) -> bool {
         self.host().is_loaded(pos)
+    }
+
+    fn block_hardness(&mut self, block: String) -> Option<f32> {
+        self.host().block_hardness(&block)
     }
 
     fn spawn_location(&mut self) -> Location {

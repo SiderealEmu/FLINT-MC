@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.13.0;
+package flint:plugin@0.15.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -155,6 +155,9 @@ interface types {
         max-health: f32,
         /// Its custom name, or a player's name.
         name: option<string>,
+        /// The stack a dropped item (`minecraft:item`) holds, with a plugin item's own id
+        /// (`gems:ruby`); none for every other entity.
+        item: option<item-stack>,
     }
 
     /// What the server is.
@@ -439,6 +442,9 @@ interface types {
         top: option<list<u8>>,
         /// Another picture for its underside.
         bottom: option<list<u8>>,
+        /// Another picture for its front: the side that faces the player who placed a
+        /// block that turns (`horizontal` or `facing`).
+        front: option<list<u8>>,
         material: block-material,
         /// How long it takes to dig: 0.5 is dirt, 1.5 stone, 3 an ore, 50 obsidian.
         /// 0 breaks at a touch; below 0 nothing but a creative player breaks it.
@@ -450,6 +456,28 @@ interface types {
         /// The least tool that gets its drops.
         needs: tool-level,
         drops: block-drops,
+        /// Whether it turns to face a way when it is placed.
+        turns: block-turn,
+        /// It can give off redstone (`set-redstone-output`), and redstone dust leads to it.
+        emits-redstone: bool,
+    }
+
+    /// How a block of a plugin's own stands. A block that turns has a state for each
+    /// way, under the property vanilla's blocks of that kind have, so its id can say
+    /// which: `gems:crusher[facing=up]`, `gems:shaft[axis=x]` (in `set-block`, in
+    /// commands, and in what `get-block` and the block events give).
+    enum block-turn {
+        /// It always stands the same way.
+        fixed,
+        /// Like a log: it lies along the line through the face it was placed against
+        /// (`axis` x, y or z, y by default), its top and bottom pictures on its ends.
+        axis,
+        /// Like a furnace: its front faces the player who placed it, one of four ways
+        /// (`facing` north, south, west or east, north by default).
+        horizontal,
+        /// Like a dispenser: its front faces the player who placed it, up and down too
+        /// (`facing` north, east, south, west, up or down, north by default).
+        facing,
     }
 
     /// A small picture of the plugin's own to put in text: chat, titles, boss bars, the
@@ -1044,6 +1072,9 @@ interface server {
     /// Blocks per tick.
     velocity: func(id: s32) -> option<vec3>;
     set-velocity: func(id: s32, velocity: vec3);
+    /// Change the stack a dropped item (`minecraft:item`) holds, in place: it keeps its
+    /// position, motion and age. A count of 0 removes it. Fails for other entities.
+    set-item-entity: func(id: s32, item: item-stack) -> result<_, string>;
 
     // ----- blocks -----
 
@@ -1063,10 +1094,23 @@ interface server {
     merge-block-data: func(pos: block-pos, data: string) -> result<_, string>;
     /// The y of the highest block that is not air in a column; none where not loaded.
     highest-block: func(dimension: dimension, x: s32, z: s32) -> option<s32>;
+    /// The redstone power reaching a position from the blocks around it, 0 to 15:
+    /// vanilla's `getBestNeighborSignal`, what a lamp, door or piston there would get
+    /// (power passed through solid blocks included). 0 where nothing is loaded.
+    redstone-power: func(pos: block-pos) -> u8;
+    /// Make a block of this plugin's own that gives off redstone (`emits-redstone`) give
+    /// `power`, 0 to 15, to the blocks around it, as a block of redstone gives 15. It
+    /// keeps giving it until told otherwise or until the block goes. Fails for any other
+    /// block.
+    set-redstone-output: func(pos: block-pos, power: u8) -> result<_, string>;
     /// The biome at a position, `minecraft:plains`.
     biome: func(pos: block-pos) -> string;
     /// Whether the chunk holding a position is loaded.
     is-loaded: func(pos: block-pos) -> bool;
+    /// A block's hardness, as vanilla digs it (`minecraft:stone` 1.5, `minecraft:obsidian`
+    /// 50, -1 for blocks that cannot be dug), a plugin's own blocks included. Takes a
+    /// block id or state; none for a block nobody knows.
+    block-hardness: func(block: string) -> option<f32>;
 
     // ----- the world -----
 
@@ -1314,6 +1358,12 @@ interface events {
     /// A chunk left play because no player is near it any more: its entities were put
     /// away.
     on-chunk-unload: func(chunk: chunk-pos) -> outcome;
+    /// The redstone signal a block of a plugin's own receives changed: it now gets
+    /// `power` (0 to 15) and got `was`. A lever or a button next to it, dust leading to
+    /// it, or a powered block beside it changed. It is heard when something next to the
+    /// block changes, as vanilla's blocks hear it, so a block placed where there is power
+    /// already hears nothing until then: ask `redstone-power` in `on-block-place`.
+    on-redstone: func(pos: block-pos, block: string, power: u8, was: u8) -> outcome;
 
     // ----- forms -----
 

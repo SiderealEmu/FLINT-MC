@@ -260,8 +260,14 @@ side ([guide](plugin-sdk/README.md)).
   textures, hardness, tool, light and drops): real blocks on Bedrock, and on Java a
   resource pack that shows them on spare note block states, with the server doing the
   digging. Tested with scripted clients; the official games still to be tried.
-- [ ] Plugin blocks that are not plain cubes: other shapes, see-through blocks, blocks
-  that turn or have states, blocks that hold data
+- [x] Plugin blocks that turn when placed (like a log, a furnace or a dispenser), with a
+  front picture, on both editions. Tested with scripted clients.
+- [x] Redstone for plugin blocks: they hear the power they get and can give off a signal
+  of their own (dust leads to them, lamps light), on both editions; plugins also read the
+  power anywhere, the hardness of any block, and a dropped item's stack (which they can
+  change). Tested with scripted clients.
+- [ ] Plugin blocks that are not plain cubes: other shapes, see-through blocks, states
+  other than the way they turn, blocks that hold data
 - [x] Plugin items that are food, tools and weapons, or armour: they work like the
   vanilla item they are modelled on, with the plugin's own numbers, on both editions.
   Tested with scripted clients.
