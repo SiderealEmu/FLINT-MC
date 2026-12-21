@@ -65,7 +65,7 @@ pub struct Generator {
     pub rs: RandomState,
     pub source: Source,
     pub rules: Rules,
-    picker: FluidPicker,
+    pub(super) picker: FluidPicker,
     noise_biomes: Mutex<HashMap<(i32, i32), Arc<NoiseBiomes>>>,
     decorator: std::sync::OnceLock<super::feature::Decorator>,
     structures: std::sync::OnceLock<super::structure::State>,
@@ -230,6 +230,12 @@ impl Generator {
     /// `structures`: the centre chunk's structure references (`structure::chunk_references`),
     /// or None when structures are off.
     pub fn decorate(&self, chunks: Vec<&mut Proto>, structures: Option<&[(usize, Vec<super::structure::Shared>)]>) {
+        self.decorate_steps(chunks, structures, u32::MAX)
+    }
+
+    /// `decorate` for the generation steps whose bit is set in `steps` (see
+    /// `Decorator::decorate_steps`).
+    pub fn decorate_steps(&self, chunks: Vec<&mut Proto>, structures: Option<&[(usize, Vec<super::structure::Shared>)]>, steps: u32) {
         let (cx, cz) = (chunks[4].cx, chunks[4].cz);
         let mut region = super::feature::level::Region {
             chunks,
@@ -243,7 +249,7 @@ impl Generator {
             anchors: self.settings.anchors(),
             random: self.rs.factory("minecraft:worldgen_region_random").at(cx * 16, 0, cz * 16),
         };
-        self.decorator.get_or_init(|| super::feature::Decorator::new(&self.source)).decorate(&mut region, structures.map(|r| (self, r)));
+        self.decorator.get_or_init(|| super::feature::Decorator::new(&self.source)).decorate_steps(&mut region, structures.map(|r| (self, r)), steps);
     }
 
     /// `NoiseBasedChunkGenerator.getBaseColumn` at a block column: the noise blocks (`AIR`,
@@ -355,7 +361,7 @@ impl Generator {
                 if Some(surface_biome) == eroded {
                     self.rules.ext.eroded_badlands(&mut column, &mut top_index, s.min_y, bx, bz);
                 }
-                self.fill_column(p, &mut st, &mut ctx, &mut aquifer, &column, &fluid_updates, top_index, x, z, grad_x, grad_z, mask.as_ref(), uncarvable);
+                self.fill_column(p, &mut st, &mut ctx, &mut aquifer, &column, &fluid_updates, top_index, x, z, grad_x, grad_z, mask.as_ref(), uncarvable, 0);
                 if Some(surface_biome) == frozen || Some(surface_biome) == deep_frozen {
                     let min_surface = st.min_surface_level(&mut ctx);
                     let carved = |y: i32| mask.as_ref().is_some_and(|m| m.is_carved(x, y, z));
@@ -404,8 +410,9 @@ impl Generator {
         if mask.is_empty() { None } else { Some(mask) }
     }
 
+    /// `bottom`: the lowest column index the material rules run for (0 = the whole column).
     #[allow(clippy::too_many_arguments)]
-    fn fill_column(
+    pub(super) fn fill_column(
         &self,
         p: &mut Proto,
         st: &mut State,
@@ -420,6 +427,7 @@ impl Generator {
         grad_z: i32,
         mask: Option<&Mask>,
         uncarvable: Option<&crate::data::items::Bits>,
+        bottom: i32,
     ) {
         let min_y = self.settings.min_y;
         let (bx, bz) = ((p.cx << 4) + x, (p.cz << 4) + z);
@@ -436,7 +444,7 @@ impl Generator {
         let idx = |x: i32, y: i32, z: i32| (((y - pmin) * 16 + z) * 16 + x) as usize;
         let biomes = |_bx: i32, by: i32, _bz: i32| all_biomes[idx(x, by.clamp(pmin, pmin + ph - 1), z)];
         let mut y = top_index;
-        while y >= 0 {
+        while y >= bottom {
             let by = min_y + y;
             let carved = mask.is_some_and(|m| m.is_carved(x, by, z));
             let noise = column[y as usize];

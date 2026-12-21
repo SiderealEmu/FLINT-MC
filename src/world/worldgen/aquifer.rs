@@ -68,6 +68,8 @@ pub struct NoiseAquifer {
     locations: Vec<i64>,
     picker: FluidPicker,
     skip_above: i32,
+    /// The highest preliminary surface level around the chunk: no local fluid level is above it.
+    max_surface: i32,
     min_gx: i32,
     min_gy: i32,
     min_gz: i32,
@@ -133,6 +135,7 @@ impl Aquifer {
             locations: vec![i64::MAX; total],
             picker,
             skip_above: 0,
+            max_surface: 0,
             min_gx,
             min_gy,
             min_gz,
@@ -141,7 +144,8 @@ impl Aquifer {
             surface_cache: HashMap::new(),
             schedule_fluid_update: false,
         };
-        let max_surface = aq.max_surface_level(ctx, min_gx << 4, min_gz << 4, (max_gx << 4) + 9, (max_gz << 4) + 9) + 8;
+        aq.max_surface = aq.max_surface_level(ctx, min_gx << 4, min_gz << 4, (max_gx << 4) + 9, (max_gz << 4) + 9);
+        let max_surface = aq.max_surface + 8;
         let skip_gy = grid_y(max_surface + 12) + 1;
         aq.skip_above = skip_gy * 12 + 11 - 1;
         Aquifer::Noise(Box::new(aq))
@@ -158,6 +162,21 @@ impl Aquifer {
                 }
             }
             Aquifer::Noise(a) => a.compute(ctx, x, y, z, density),
+        }
+    }
+
+    /// The height from which every block with a density of 0 or less is air (`compute`
+    /// returns AIR without looking).
+    ///
+    /// Every fluid level is the sea level or at most the lowest preliminary surface around
+    /// its aquifer centre, so none is above `top` = the higher of the sea level and the
+    /// highest preliminary surface. From `top` up there is no fluid, and from 5 blocks
+    /// above it the pressure between two aquifers is negative whatever the barrier noise
+    /// says (`pressure`: gradient = (top - y - 0.5) / 2.5 < -2), so nothing turns solid.
+    pub fn air_from(&self) -> i32 {
+        match self {
+            Aquifer::Disabled(p) => p.sea_level,
+            Aquifer::Noise(a) => a.picker.sea_level.max(a.max_surface) + 5,
         }
     }
 

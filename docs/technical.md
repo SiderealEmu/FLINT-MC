@@ -550,6 +550,11 @@ low_view_distance = 6     # weak devices (under 2 GB of memory)
 mid_view_distance = 10    # mid-range devices (most phones and tablets)
 min_view_distance = 4     # live adjustment never goes below this
 
+[far_terrain]             # far terrain, see below (off by default)
+enabled = false
+real_distance = 8         # chunks around each player that are real: loaded, ticking, top to bottom
+view_distance = 32        # the most a player sees, surface chunks included (replaces view_distance when on)
+
 [upgrade]                 # live updates, see docs/live-updates.md
 watch = false             # update by itself when the binary on disk changes
 binary = ""               # the binary an update starts; empty = the one that is running
@@ -639,6 +644,29 @@ changes anything while a player plays.
 Not built: resource pack variants per device. Flint can offer Java players one resource
 pack (`resource_pack`), but Java clients say nothing about their device, and Flint does not
 serve Bedrock packs yet, which is where a lighter pack for weak devices would matter.
+
+### Far terrain
+
+With `[far_terrain]` on, a player's view reaches past the chunks the server keeps real.
+Within `real_distance` of a player chunks are the real ones, top to bottom, loaded and
+ticking. From there to the far `view_distance` Flint sends **surface chunks**: the ground
+and everything above it as the seed gives it (real heights, biomes, seas and rivers, trees
+and plants), with plain stone below and no caves or ores. They are ordinary chunk packets,
+so Java and Bedrock clients show them with no mod. When a player comes within
+`real_distance` of one, the real chunk is sent in its place.
+
+A surface chunk takes about a quarter of the time of a real one to make (2.5 ms against
+10 ms on one core), is about half the size on the wire for Java and a fifth for Bedrock, is
+never saved and never ticks. Measured with a Java client on 4 cores in a new world: a view
+of 32 chunks (real distance 8) is complete in 8 s and 14 MB instead of 24 s and 39 MB. The
+client is told the real distance as its simulation distance.
+
+Limits: the ground is the same height as the real chunk's in over 99 % of columns; what
+differs is cave mouths and ravines (they appear when the real chunk arrives). Trees are the
+same kinds in the same biomes, but in some chunks they stand elsewhere than in the real
+chunk. Villages and other structures do not show from afar yet. Places someone visited
+before are shown as they were left. Only the overworld has surface chunks: in the Nether,
+the End and flat worlds the view stays at `view_distance`.
 
 ### Split screen
 
@@ -986,6 +1014,13 @@ identity, so a login naming a player who is already on the console is taken as a
   server the same CPU as before, and a Bedrock join takes as long as before (within 1 %).
   The memory tier and model strings real phones and consoles send have not been seen yet:
   the join log line shows them, so they can be checked on real devices.
+- **Far terrain.** A unit test makes a view of surface chunks, checks nothing was loaded or
+  saved, drops them, makes them again identical, and that a real or saved chunk is shown
+  instead of a surface chunk. [`tools/far_bot.py`](../tools/far_bot.py) (Java) and
+  `nethernet_bot far` (Bedrock) join a server with a real distance of 4 and a view of 16:
+  the whole view arrives, each chunk once, chunks past the real distance are surface
+  chunks, and after a teleport of five chunks exactly the 45 chunks that came within the
+  real distance are sent again as real chunks.
 - **Live updates:** Java, Bedrock (RakNet, also encrypted) and NetherNet bots, and a
   split-screen console with three players, stay connected
   through two updates in a row and through one that is called off; the checks are listed in
@@ -1045,6 +1080,7 @@ tools/
   bedrock_tests/     scripted Bedrock clients (bedrock-protocol) for the same checks
   nethernet_bot/     Go client (gophertunnel) that joins over NetherNet by address or LAN
   tune_bot.py        scripted Java players for the device-aware tuning checks
+  far_bot.py         scripted Java player for the far terrain checks
   bedrock_diff/      compares Flint with Mojang's Bedrock server, packet by packet (see its README)
 bench/run_bench.py   benchmark harness (Linux; reads /proc)
 ```
