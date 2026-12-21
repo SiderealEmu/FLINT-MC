@@ -3,6 +3,7 @@
 //! (vanilla `ChunkMap.TrackedEntity` and `ServerEntity`).
 
 mod spawner;
+pub(super) use spawner::spawn_box;
 
 use super::*;
 use crate::game::mob::kinds::Interact;
@@ -352,6 +353,9 @@ impl Sim {
         let stack = p.inv.slots[slot].clone();
         let name = stack.info().name;
         let Some(ty) = name.strip_suffix("_spawn_egg").and_then(mob::types::by_name) else { return };
+        if self.egg_on_spawner(id, slot, clicked, state) {
+            return;
+        }
         let reg = registry();
         let empty = reg.shapes[reg.info(state).shape as usize].is_empty();
         const OFF: [[i32; 3]; 6] = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]];

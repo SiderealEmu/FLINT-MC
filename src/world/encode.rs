@@ -315,6 +315,9 @@ pub fn bedrock_block_actor(x: i32, y: i32, z: i32, state: u16, be: Option<&crate
     if name == "campfire" || name == "soul_campfire" {
         return be.map(|be| bedrock_campfire(x, y, z, be));
     }
+    if name == "spawner" {
+        return Some(crate::game::spawner::bedrock_mob_spawner(x, y, z, be));
+    }
     if let Some(color) = crate::game::banner::banner_color(name) {
         // Bedrock banner blocks have no colour: the block actor carries it and the layers.
         let mut c = crate::nbt::Compound::new();

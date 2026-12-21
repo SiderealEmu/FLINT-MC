@@ -142,6 +142,8 @@ pub struct Engine {
     /// Game event listeners: sculk sensors, shriekers, catalysts and listening mobs
     /// (gameevent.rs).
     pub listeners: super::gameevent::Listeners,
+    /// Working mob spawners, trial spawners and vaults (spawners.rs).
+    pub spawners: super::spawners::Spawners,
     /// The entity whose death is being heard, and the experience a sculk catalyst may take
     /// from it.
     pub dying: Option<(i32, i32)>,
@@ -183,6 +185,9 @@ impl Sim {
             self.eng.comparators.remove(&p);
             if !self.eng.listeners.blocks.is_empty() {
                 self.listener_replaced(p, prev, flags);
+            }
+            if !self.eng.spawners.is_empty() {
+                self.spawner_replaced(p);
             }
         }
         if block_changed && kind::of(prev) == Kind::MovingPiston {
@@ -645,6 +650,8 @@ impl Sim {
             // `BellBlockEntity.triggerEvent`: the swing clients show.
             Kind::Bell => a == 1,
             _ if registry().block_of(state).name == "end_gateway" => self.gateway_trigger_event(p, a),
+            // `BaseSpawner.onEventTriggered`: clients restart their countdown.
+            _ if registry().block_of(state).name == "spawner" => a == 1,
             _ => false,
         }
     }

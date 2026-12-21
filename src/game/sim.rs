@@ -115,6 +115,9 @@ mod portal;
 mod bed;
 mod gateway;
 mod gameevent;
+mod spawners;
+#[cfg(test)]
+mod spawners_tests;
 mod sculk;
 #[cfg(test)]
 mod gameevent_tests;
@@ -1456,6 +1459,7 @@ impl Sim {
             self.save_mobs(false);
             self.store_gateways();
             self.store_listeners();
+            self.store_spawners();
             self.save_fight();
             // Working furnaces' timers too, so the world's copy is never far behind.
             let busy: Vec<[i32; 3]> = self.containers.iter().filter(|(_, c)| c.unsaved()).map(|(p, _)| *p).collect();
@@ -1504,6 +1508,7 @@ impl Sim {
         }
         for pos in gone {
             self.store_gateway(pos, true);
+            self.spawner_left(pos);
             // Out of everyone's range: write it back and let it go unless a screen is open.
             let viewed = self.players.values().any(|p| p.menu.sources.contains(&Store::Block(pos)));
             self.store_container(pos, !viewed);
@@ -1512,6 +1517,7 @@ impl Sim {
 
     /// One tick of every working block entity.
     fn tick_machines(&mut self) {
+        self.spawners_tick_start();
         for i in 0..self.tickers.len() {
             let pos = self.tickers[i];
             let [x, y, z] = pos;
@@ -1528,6 +1534,9 @@ impl Sim {
                 }
                 if registry().block_of(state).name == "end_gateway" {
                     self.tick_gateway(pos);
+                    continue;
+                }
+                if self.tick_spawner_block(pos, state) {
                     continue;
                 }
                 if !crate::data::block_entities::of_block(registry().block_of(state).name).is_some_and(super::container::ticks) {
@@ -3174,6 +3183,7 @@ impl Sim {
             s.save_mobs(false);
             s.store_gateways();
             s.store_listeners();
+            s.store_spawners();
             s.save_fight();
             let live: Vec<[i32; 3]> = s.containers.keys().copied().collect();
             for pos in live {
@@ -3417,7 +3427,8 @@ fn ore_xp(name: &str) -> i32 {
         "nether_gold_ore" => (0, 1),
         "sculk" => (1, 1),
         "sculk_catalyst" | "sculk_shrieker" | "sculk_sensor" | "calibrated_sculk_sensor" => (5, 5),
-        "spawner" => (15, 43),
+        // `SpawnerBlock.spawnAfterBreak`.
+        "spawner" => return 15 + fastrand::i32(0..15) + fastrand::i32(0..15),
         _ => return 0,
     };
     fastrand::i32(lo..=hi)
