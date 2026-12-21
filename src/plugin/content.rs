@@ -31,7 +31,7 @@
 //! join and cannot be told again.
 
 use super::zip::Zip;
-use super::{BlockDrops, BlockMaterial, CustomBlock, CustomIcon, CustomItem, ToolLevel};
+use super::{BlockDrops, BlockMaterial, CustomBlock, CustomIcon, CustomItem, CustomRecipe, ToolLevel};
 use crate::data::blocks::{self, Custom};
 use crate::data::{items, java_blocks};
 use crate::game::ItemStack;
@@ -171,6 +171,17 @@ pub fn get() -> Option<&'static Registry> {
     REGISTRY.get()
 }
 
+/// The plugin item a stack is, by id (`gems:ruby`); None for anything else.
+#[inline]
+pub fn item_id_of(s: &ItemStack) -> Option<&'static str> {
+    get()?.of(s).map(|it| it.id.as_str())
+}
+
+/// The vanilla item every plugin item is made of.
+pub fn carrier() -> Option<u16> {
+    items::item_id(CARRIER)
+}
+
 /// Make this the server's content (once, before the world opens). False when content
 /// is already there.
 pub fn install(r: Registry) -> bool {
@@ -252,6 +263,8 @@ pub struct Declared {
     pub items: Vec<(String, CustomItem)>,
     pub blocks: Vec<(String, CustomBlock)>,
     pub icons: Vec<(String, CustomIcon)>,
+    /// Checked on their own (`plugin::recipes`), once the items are known.
+    pub recipes: Vec<(String, CustomRecipe)>,
 }
 
 /// What the plugins declared with everything wrong left out, in the order the server
@@ -350,6 +363,11 @@ fn loot_name(id: &str) -> String {
 impl Checked {
     pub fn is_empty(&self) -> bool {
         self.items.is_empty() && self.blocks.is_empty() && self.icons.is_empty()
+    }
+
+    /// Every plugin item (the blocks' items too) and how many fit in a slot.
+    pub fn item_stacks(&self) -> Vec<(String, u8)> {
+        self.items.iter().map(|(id, it)| (id.clone(), it.max_stack.clamp(1, 64))).chain(self.blocks.iter().map(|(id, _)| (id.clone(), 64))).collect()
     }
 
     /// The blocks as the block registry takes them (`data::blocks::install_custom`), in
@@ -920,7 +938,7 @@ pub mod tests {
 
     /// Content of items only.
     fn build(items: Vec<(String, CustomItem)>, first_bedrock_id: i16) -> Option<Registry> {
-        Registry::build(check(Declared { items, blocks: Vec::new(), icons: Vec::new() }), first_bedrock_id)
+        Registry::build(check(Declared { items, ..Default::default() }), first_bedrock_id)
     }
 
     fn block(name: &str, shown: &str) -> CustomBlock {
@@ -969,6 +987,7 @@ pub mod tests {
                 items: vec![("flint_test".into(), shard)],
                 blocks: vec![("flint_test".into(), planks), ("flint_test".into(), stone)],
                 icons: Vec::new(),
+                recipes: Vec::new(),
             };
             Registry::build(check(declared), 900).expect("test content")
         })
@@ -1114,6 +1133,7 @@ pub mod tests {
             items: vec![("gems".into(), item("ruby", "Ruby"))],
             blocks: vec![("gems".into(), ruby), ("gems".into(), ore), ("alpha".into(), block("crate", "Crate"))],
             icons: Vec::new(),
+            recipes: Vec::new(),
         };
         let reg = Registry::build(check(declared), 900).expect("content");
         // blocks by id; every block has an item of the same id among the items
@@ -1219,6 +1239,7 @@ pub mod tests {
                 ("gems".into(), block("Bad Name", "x")),
             ],
             icons: Vec::new(),
+            recipes: Vec::new(),
         };
         let checked = check(declared);
         let customs = checked.customs();
@@ -1251,7 +1272,7 @@ pub mod tests {
         // how a block behaves is part of what a reload compares
         let again = |hardness| {
             Registry::build(
-                check(Declared { items: Vec::new(), blocks: vec![("gems".into(), CustomBlock { hardness, ..block("ore", "Ruby Ore") })], icons: Vec::new() }),
+                check(Declared { items: Vec::new(), blocks: vec![("gems".into(), CustomBlock { hardness, ..block("ore", "Ruby Ore") })], icons: Vec::new(), recipes: Vec::new() }),
                 900,
             )
             .unwrap()

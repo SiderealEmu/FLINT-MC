@@ -48,6 +48,9 @@ pub enum Value {
     GlobalPos(Option<(Arc<str>, [i32; 3])>),
     Vec3([f32; 3]),
     Quat([f32; 4]),
+    /// RESOLVABLE_PROFILE: a player profile in its saved form (`ResolvableProfile.CODEC`;
+    /// `mob::decor::mannequin::read_profile` makes it).
+    Profile(Arc<Tag>),
 }
 
 impl Value {
@@ -75,6 +78,7 @@ impl Value {
             ser::OPTIONAL_GLOBAL_POS => Value::GlobalPos(None),
             ser::VECTOR3 => Value::Vec3([0.0; 3]),
             ser::QUATERNION => Value::Quat([0.0, 0.0, 0.0, 1.0]),
+            ser::RESOLVABLE_PROFILE => Value::Profile(Arc::new(Tag::Compound(crate::nbt::Compound::new()))),
             _ => Value::Int(0),
         }
     }
@@ -124,6 +128,9 @@ pub struct Synced {
     /// Shakes because it is turning into something where it stands (a hoglin or piglin
     /// outside the Nether: Java clients work it out themselves; Bedrock has an actor flag).
     pub shaking: bool,
+    /// The entity holding its lead, 0 for none (Java has a packet for it; Bedrock draws
+    /// the lead from actor data).
+    pub leash: i32,
     /// Holds a loaded crossbow in its main hand (Bedrock shows piglins holding it up).
     pub charged: bool,
     /// Holds something it admires in its off hand (a piglin with gold: Bedrock's pose).
@@ -133,7 +140,7 @@ pub struct Synced {
 impl Synced {
     pub fn new(ty: u16) -> Synced {
         let layout = LAYOUT[ty as usize];
-        Synced { ty, vals: layout.iter().map(|&s| Value::zero(s)).collect(), set: 0, riding: false, ranged: false, dressed: false, saddled: false, shaking: false, charged: false, admiring: false }
+        Synced { ty, vals: layout.iter().map(|&s| Value::zero(s)).collect(), set: 0, riding: false, ranged: false, dressed: false, saddled: false, shaking: false, charged: false, admiring: false, leash: 0 }
     }
 
     #[inline]
@@ -158,9 +165,8 @@ pub struct Data {
     /// changes back within a tick (a goal that stops and restarts) is not sent again.
     /// Vanilla sends those; clients see nothing new in them.
     before: Vec<(u8, Value)>,
-    /// `Synced.riding`, `ranged`, `dressed`, `saddled`, `shaking`, `charged` or `admiring`
-    /// changed since the last
-    /// `take_dirty` (only Bedrock needs to hear).
+    /// `Synced.riding`, `ranged`, `dressed`, `saddled`, `shaking`, `charged`, `admiring` or
+    /// `leash` changed since the last `take_dirty` (only Bedrock needs to hear).
     pub riding_dirty: bool,
 }
 
@@ -187,6 +193,14 @@ impl Data {
     pub fn set_saddled(&mut self, on: bool) {
         if self.cur.saddled != on {
             Arc::make_mut(&mut self.cur).saddled = on;
+            self.riding_dirty = true;
+        }
+    }
+    /// Who holds the mob's lead, if anyone (`Synced.leash`).
+    pub fn set_leash(&mut self, holder: Option<i32>) {
+        let h = holder.unwrap_or(0);
+        if self.cur.leash != h {
+            Arc::make_mut(&mut self.cur).leash = h;
             self.riding_dirty = true;
         }
     }
@@ -236,6 +250,19 @@ impl Data {
         self.get(id).as_bool()
     }
 
+    /// The value a type starts with where that is not the serializer's zero (`defineSynchedData`:
+    /// a display's scale of one). It is what clients assume too, so nobody is sent it until
+    /// it changes.
+    pub fn define(&mut self, id: u8, v: Value) {
+        let s = Arc::make_mut(&mut self.cur);
+        if let Some(slot) = s.vals.get_mut(id as usize) {
+            *slot = v;
+            s.set &= !(1 << id);
+            self.dirty &= !(1 << id);
+            self.before.retain(|(b, _)| *b != id);
+        }
+    }
+
     /// Set a value; a no-op when it is unchanged. Ids past the layout are ignored (a type
     /// without that field).
     pub fn set(&mut self, id: u8, v: Value) {
@@ -248,6 +275,22 @@ impl Data {
         let s = Arc::make_mut(&mut self.cur);
         s.vals[id as usize] = v;
         s.set |= 1 << id;
+        self.dirty |= 1 << id;
+    }
+    /// Set a value and send it even when it is what it was (`entityData.set(.., true)`:
+    /// a display's interpolation start is such a signal).
+    pub fn force(&mut self, id: u8, v: Value) {
+        if id as usize >= self.cur.vals.len() {
+            return;
+        }
+        self.before.retain(|(b, _)| *b != id);
+        let s = Arc::make_mut(&mut self.cur);
+        // A new viewer still gets it only when it is not the type's default (vanilla
+        // `getNonDefaultValues`).
+        if v != Value::zero(s.serializer(id)) {
+            s.set |= 1 << id;
+        }
+        s.vals[id as usize] = v;
         self.dirty |= 1 << id;
     }
     pub fn set_byte(&mut self, id: u8, v: u8) {

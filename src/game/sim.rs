@@ -131,12 +131,21 @@ mod riding;
 mod vehicles;
 mod minecarts;
 mod decor;
+mod display;
+mod entity_fire;
+#[cfg(test)]
+mod entity_fire_tests;
+mod leash;
 #[cfg(test)]
 mod boat_tests;
 #[cfg(test)]
 mod decor_tests;
 #[cfg(test)]
 mod stand_tests;
+#[cfg(test)]
+mod leash_tests;
+#[cfg(test)]
+mod display_tests;
 #[cfg(test)]
 mod minecart_tests;
 #[cfg(test)]
@@ -275,9 +284,31 @@ struct Entity {
     portal_cooldown: u16,
     /// Vanilla `Entity.isNoGravity` (NoGravity): `applyGravity` adds nothing.
     no_gravity: bool,
+    /// Health of an item or orb (vanilla 5): fire, lava and cactus take it (sim/entity_fire.rs).
+    health: i16,
+    /// Vanilla `remainingFireTicks`.
+    fire: i32,
+    /// The burning flag as clients have it (vanilla shared flag 0).
+    on_fire: bool,
+    /// The last move (from, to): a resting item feels the blocks of its last move again
+    /// (`applyEffectsFromBlocksForLastMovements`).
+    last_move: Option<([f64; 3], [f64; 3])>,
 }
 
 impl Entity {
+    /// How far players are sent it, in chunks: its type's vanilla `clientTrackingRange`
+    /// (items and orbs 6, falling blocks and lit TNT 10).
+    fn tracking(&self) -> i32 {
+        use mob::types_gen::id;
+        let ty = match self.body {
+            Body::Item { .. } => id::ITEM,
+            Body::Xp { .. } => id::EXPERIENCE_ORB,
+            Body::Falling(_) => id::FALLING_BLOCK,
+            Body::Tnt(_) => id::TNT,
+        };
+        mob::types::get(ty).tracking as i32
+    }
+
     fn snapshot(&self, id: i32) -> EntitySnapshot {
         let kind = match &self.body {
             Body::Item { stack, .. } => EntityKind::Item(stack.clone()),
@@ -285,7 +316,7 @@ impl Entity {
             Body::Falling(f) => EntityKind::FallingBlock(f.state),
             Body::Tnt(t) => EntityKind::Tnt { fuse: t.fuse, state: t.state },
         };
-        EntitySnapshot { id, uuid: self.uuid, pos: self.pos, vel: self.vel, no_gravity: self.no_gravity, kind }
+        EntitySnapshot { id, uuid: self.uuid, pos: self.pos, vel: self.vel, no_gravity: self.no_gravity, on_fire: self.on_fire, kind }
     }
     fn size(&self) -> f64 {
         match self.body {
@@ -1503,8 +1534,7 @@ impl Sim {
         p.snap.shoulders = self.shoulder_state(&tags, [None; 2]);
         p.effects_dirty = false;
         let others = self.players.all().map(|o| o.snap.clone()).collect();
-        let entities = self.entities.iter().map(|(&eid, e)| e.snapshot(eid)).collect();
-        let info = JoinInfo { id, spawn: p.snap.pos, dim: p.snap.dim, world: self.world.clone(), gamemode: p.gamemode, others, entities, time: self.full_time_sync(), weather: self.join_weather() };
+        let info = JoinInfo { id, spawn: p.snap.pos, dim: p.snap.dim, world: self.world.clone(), gamemode: p.gamemode, others, time: self.full_time_sync(), weather: self.join_weather() };
         if let Some(r) = resume {
             p.sprinting = r.sprinting;
             p.env.sneaking = r.sneaking;
@@ -1793,6 +1823,7 @@ impl Sim {
         } else {
             self.track_mobs();
         }
+        self.track_entities();
         // The level's locator bar connections (vanilla updates them as entities move).
         self.tick_waypoints();
         self.refresh_tickers();
@@ -2643,6 +2674,12 @@ impl Sim {
             if self.use_on_fire_block(id, slot, [x, y, z], clicked) {
                 return;
             }
+            // `FenceBlock.useWithoutItem`: a click on a fence ties what the player holds on
+            // leads to it.
+            if hand == 0 && mob::decor::knot::is_fence(clicked) && self.bind_player_mobs(id, [x, y, z]) {
+                self.broadcast(Event::Swing { id });
+                return;
+            }
             // Signs and the other blocks of interact.rs answer the click themselves.
             if self.block_use(id, hand, slot, [x, y, z], clicked, face, cursor) == interact::Use::Done {
                 return;
@@ -2734,9 +2771,21 @@ impl Sim {
             self.use_hanging_item(id, hand, [x, y, z], face);
             return;
         }
+        if info.name == "lead" && mob::decor::knot::is_fence(clicked) {
+            // `LeadItem.useOn` (the fence itself passed: sneaking, or the off hand).
+            if self.bind_player_mobs(id, [x, y, z]) {
+                self.broadcast(Event::Swing { id });
+            }
+            return;
+        }
         if info.name == "armor_stand" {
             // `ArmorStandItem.useOn`.
             self.use_armor_stand_item(id, hand, [x, y, z], face);
+            return;
+        }
+        if info.name.ends_with("_cushion") {
+            // `CushionItem.useOn`.
+            self.use_cushion_item(id, hand, [x, y, z], face, cursor);
             return;
         }
         if mob::vehicle::minecart::of_item(info.name).is_some() {
@@ -3363,17 +3412,67 @@ impl Sim {
 
     fn spawn_entity(&mut self, pos: [f64; 3], vel: [f64; 3], body: Body) -> i32 {
         let id = self.alloc_id();
-        let e = Entity { uuid: Uuid::from_u128(fastrand::u128(..)), pos, vel, on_ground: false, age: 0, body, sent_pos: pos, sent_vel: vel, portal_cooldown: 0, no_gravity: false };
+        let e = Entity { uuid: Uuid::from_u128(fastrand::u128(..)), pos, vel, on_ground: false, age: 0, body, sent_pos: pos, sent_vel: vel, portal_cooldown: 0, no_gravity: false, health: 5, fire: 0, on_fire: false, last_move: None };
         self.entities.insert(id, e);
         // Plugins see it in the world before anyone is shown it, and may take it out again.
         if self.plugins.wants(crate::plugin::Ev::EntitySpawn) && !self.plugin_entity_spawn(id) {
             self.entities.remove(&id);
             return id;
         }
-        if let Some(snapshot) = self.entities.get(&id).map(|e| e.snapshot(id)) {
-            self.broadcast(Event::EntitySpawned(snapshot));
-        }
+        self.show_entity(id);
         id
+    }
+
+    /// Show a new item, orb, falling block or TNT to the players who see it now, rather than
+    /// at the end of the tick (`track_entities`).
+    pub(super) fn show_entity(&mut self, id: i32) {
+        let Some(e) = self.entities.get(&id) else { return };
+        let (tracking, pos, snap) = (e.tracking(), e.pos, e.snapshot(id));
+        for w in self.watchers() {
+            if w.sees(tracking, pos) && self.mobs.seen_entities.entry(w.id).or_default().insert(id) {
+                if let Some(p) = self.players.get(&w.id) {
+                    p.send(Event::EntitySpawned(snap.clone()));
+                }
+            }
+        }
+    }
+
+    /// Show and hide items, orbs, falling blocks and lit TNT as they and the players move, by
+    /// the rule mobs follow (`track_mobs`), each with its type's tracking range: a player is
+    /// sent only what is near enough, as vanilla does. Their movement, changes and removal go
+    /// out to everyone, and each connection passes on only what it was shown.
+    fn track_entities(&mut self) {
+        if self.entities.is_empty() && self.mobs.seen_entities.values().all(|s| s.is_empty()) {
+            return;
+        }
+        let watchers = self.watchers();
+        let mut all = std::mem::take(&mut self.mobs.seen_entities);
+        all.retain(|id, _| watchers.iter().any(|w| w.id == *id));
+        for w in &watchers {
+            let seen = all.entry(w.id).or_default();
+            // Removed ones: everyone was told (`EntitiesRemoved`).
+            seen.retain(|id| self.entities.contains_key(id));
+            let (mut shown, mut hidden) = (Vec::new(), Vec::new());
+            for (&id, e) in &self.entities {
+                let inside = w.sees(e.tracking(), e.pos);
+                if inside && seen.insert(id) {
+                    shown.push(e.snapshot(id));
+                } else if !inside && seen.remove(&id) {
+                    hidden.push(id);
+                }
+            }
+            let Some(p) = self.players.get(&w.id) else { continue };
+            // In id order (the order they were made), whatever order the map holds them in.
+            shown.sort_by_key(|s| s.id);
+            for snap in shown {
+                p.send(Event::EntitySpawned(snap));
+            }
+            if !hidden.is_empty() {
+                hidden.sort_unstable();
+                p.send(Event::EntitiesRemoved(hidden));
+            }
+        }
+        self.mobs.seen_entities = all;
     }
 
     /// Vanilla `Block.popResource`: an item at a random spot in the block, hopping up.
@@ -3428,6 +3527,8 @@ impl Sim {
         let tick = self.tick;
         let mut removed = Vec::new();
         let mut moved = Vec::new();
+        // Items and orbs that ticked, with where they started (sim/entity_fire.rs).
+        let mut ticked = Vec::new();
         // Nearest living player for each orb to fly to.
         let targets: Vec<(i32, [f64; 3])> = self.players.values().filter(|p| !p.dead && p.gamemode != 3).map(|p| (p.snap.id, [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z])).collect();
         let void_y = self.dim().min_y();
@@ -3440,12 +3541,17 @@ impl Sim {
                 removed.push(id);
                 continue;
             }
-            let in_water = is_water(world.get_block(e.pos[0].floor() as i32, (e.pos[1] + 0.1).floor() as i32, e.pos[2].floor() as i32));
+            ticked.push((id, e.pos));
+            let wet = world.get_block(e.pos[0].floor() as i32, (e.pos[1] + 0.1).floor() as i32, e.pos[2].floor() as i32);
+            let in_water = is_water(wet);
             match &mut e.body {
                 Body::Item { pickup_delay, .. } => {
                     *pickup_delay = pickup_delay.saturating_sub(1);
                     if in_water {
                         e.vel = [e.vel[0] * 0.99, e.vel[1] + if e.vel[1] < 0.06 { 5e-4 } else { 0.0 }, e.vel[2] * 0.99];
+                    } else if crate::game::fluid::of(wet).kind == crate::data::behavior::LAVA {
+                        // `setUnderLavaMovement`: what lava does not burn (netherite) floats up.
+                        e.vel = [e.vel[0] * 0.95, e.vel[1] + if e.vel[1] < 0.06 { 5e-4 } else { 0.0 }, e.vel[2] * 0.95];
                     } else if !e.no_gravity {
                         e.vel[1] -= 0.04;
                     }
@@ -3479,9 +3585,11 @@ impl Sim {
                 let size = e.size();
                 let b = Aabb::at(e.pos, size, size);
                 let m = physics::move_box(&world, &b, e.vel);
+                let from = e.pos;
                 for a in 0..3 {
                     e.pos[a] += m.delta[a];
                 }
+                e.last_move = Some((from, e.pos));
                 e.on_ground = m.on_ground;
                 let mut f = 0.98;
                 if e.on_ground {
@@ -3526,6 +3634,10 @@ impl Sim {
         if !moved.is_empty() {
             self.broadcast(Event::EntitiesMoved(moved));
         }
+        // In id order, so what burns first (and what a spilled bundle gives) never hangs on
+        // map order.
+        ticked.sort_unstable_by_key(|t| t.0);
+        self.entity_fire(ticked);
         self.merge_items();
         self.pickups();
     }

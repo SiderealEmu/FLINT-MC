@@ -729,7 +729,7 @@ async fn login(
 /// Run a connection in play until it ends, or until a live update takes it out of this task.
 async fn play(mut p: Play, peer: SocketAddr, rx: EventRx, join: crate::game::JoinInfo, resumed: Option<Record>) -> io::Result<()> {
     let (id, game) = (p.id, p.game.clone());
-    let result = p.run(rx, join.others, join.entities, join.time, join.weather, resumed).await;
+    let result = p.run(rx, join.others, join.time, join.weather, resumed).await;
     if let Some(reply) = p.parked.take() {
         // The game takes the player out itself (quietly) when it freezes for the update.
         let rec = p.record(peer);
@@ -1120,14 +1120,14 @@ impl Play {
         }
     }
 
-    async fn run(&mut self, mut rx: EventRx, others: Vec<PlayerSnapshot>, entities: Vec<EntitySnapshot>, time: crate::game::time::TimeSync, weather: Option<(f32, f32)>, resumed: Option<Record>) -> io::Result<()> {
+    async fn run(&mut self, mut rx: EventRx, others: Vec<PlayerSnapshot>, time: crate::game::time::TimeSync, weather: Option<(f32, f32)>, resumed: Option<Record>) -> io::Result<()> {
         match &resumed {
             Some(rec) => {
-                self.resume_sequence(rec, &others, &entities, &time, weather);
+                self.resume_sequence(rec, &others, &time, weather);
                 // The client still has the view distance the last process gave it.
                 self.apply_view();
             }
-            None => self.join_sequence(&others, &entities, &time, weather),
+            None => self.join_sequence(&others, &time, weather),
         }
         self.c.flush().await?;
         // What the previous process had read but not handled.
@@ -1313,9 +1313,6 @@ impl Play {
         for o in &c.others {
             self.spawn_player(o);
         }
-        for e in &c.entities {
-            self.spawn_entity(e);
-        }
     }
 
     fn game_event(&mut self, event: u8, value: f32) {
@@ -1359,7 +1356,7 @@ impl Play {
         });
     }
 
-    fn join_sequence(&mut self, others: &[PlayerSnapshot], entities: &[EntitySnapshot], time: &crate::game::time::TimeSync, weather: Option<(f32, f32)>) {
+    fn join_sequence(&mut self, others: &[PlayerSnapshot], time: &crate::game::time::TimeSync, weather: Option<(f32, f32)>) {
         let id = self.id;
         let view = self.view;
         let real = self.real_radius();
@@ -1400,9 +1397,6 @@ impl Play {
                 self.spawn_player(o);
             }
         }
-        for e in entities {
-            self.spawn_entity(e);
-        }
         // Vanilla PlayerList.sendLevelInfo: the clocks, then the weather if it is raining.
         self.send_time(time);
         if let Some((rain, thunder)) = weather {
@@ -1426,7 +1420,7 @@ impl Play {
     /// play, holding what the previous process showed it. Have it forget that, then tell it
     /// what a joining client is told, minus the login itself: no loading screen, no
     /// teleport (the client kept moving meanwhile and says where it is).
-    fn resume_sequence(&mut self, rec: &Record, others: &[PlayerSnapshot], entities: &[EntitySnapshot], time: &crate::game::time::TimeSync, weather: Option<(f32, f32)>) {
+    fn resume_sequence(&mut self, rec: &Record, others: &[PlayerSnapshot], time: &crate::game::time::TimeSync, weather: Option<(f32, f32)>) {
         if let Some(window) = rec.screen {
             // Its contents went back into the inventory when the old game let go.
             self.c.send(cb::CONTAINER_CLOSE, |b| b.var(window as i32));
@@ -1501,9 +1495,6 @@ impl Play {
             if o.dim == self.dim {
                 self.spawn_player(o);
             }
-        }
-        for e in entities {
-            self.spawn_entity(e);
         }
         self.send_time(time);
         match weather {
@@ -1699,6 +1690,12 @@ impl Play {
         }
         self.c.send(cb::SET_ENTITY_DATA, |b| {
             b.var(e.id);
+            if !changed && e.on_fire {
+                // Entity data 0: the shared flags (bit 0, burning).
+                b.u8(0);
+                b.var(ser::BYTE);
+                b.u8(1);
+            }
             if gravity_value {
                 // Entity data 5: NoGravity.
                 b.u8(5);
@@ -2410,6 +2407,17 @@ impl Play {
                     self.entity_data(e, true);
                 }
             }
+            Event::EntityFlags(e) => {
+                if self.entities.contains_key(&e.id) {
+                    self.c.send(cb::SET_ENTITY_DATA, |b| {
+                        b.var(e.id);
+                        b.u8(0);
+                        b.var(ser::BYTE);
+                        b.u8(e.on_fire as u8);
+                        b.u8(0xff);
+                    });
+                }
+            }
             Event::EntitiesRemoved(list) => {
                 let gone: Vec<i32> = list.iter().copied().filter(|id| *id != self.id && self.entities.remove(id).is_some()).collect();
                 if !gone.is_empty() {
@@ -3034,7 +3042,7 @@ impl Play {
             }
             Event::UseFinished { .. } => self.entity_event(self.id, 9),
             // Bedrock's crumbs and crunch; Java clients get the eating sound as `Sound`.
-            Event::Bite { .. } | Event::PlayerSound { .. } => {}
+            Event::Bite { .. } | Event::PlayerSound { .. } | Event::ActorSound { .. } => {}
             Event::StackResponse { .. } => {} // Bedrock only
         }
     }

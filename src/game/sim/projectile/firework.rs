@@ -258,7 +258,10 @@ impl Sim {
         let stack = p.inv.slots[slot].clone();
         let bedrock = p.snap.edition == Edition::Bedrock;
         let Some(s) = self.shooter(id) else { return false };
-        // Leads come off (`dropAllLeashConnections`): Flint has no leads yet.
+        // Whatever the glider holds on leads is let go (`dropAllLeashConnections`).
+        if self.drop_all_leash_connections(id, None) {
+            self.broadcast(Event::MobSound { java: "item.lead.break", bedrock: "lead.break", pos: s.pos, volume: 1.0, pitch: 1.0, source: 6, entity: "", baby: false, block: 0 });
+        }
         let m = pj::firework_attached(stack.clone(), &s);
         self.add_mob(m);
         self.used_stat(id, slot);

@@ -487,6 +487,15 @@ impl Sim {
         }
         if let Some(m) = self.mob_mut(id) {
             if !m.t.has(MobType::LIVING) {
+                // What an item display or an item frame shows (`getSlot(0)`).
+                if n == 0 && m.ty == crate::game::mob::types_gen::id::ITEM_DISPLAY {
+                    crate::game::mob::decor::display::set_item(m, stack);
+                    return true;
+                }
+                if n == 0 && crate::game::mob::decor::is_frame(m.ty) {
+                    self.with_mob(id, |m, cx| crate::game::mob::decor::set_item(m, Some(cx), stack, true));
+                    return true;
+                }
                 return false;
             }
             let Some(e) = mob_equipment(n) else { return false };

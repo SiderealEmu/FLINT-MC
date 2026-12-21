@@ -81,9 +81,16 @@ pub fn save(m: &Mob) -> Compound {
         crate::nbt::java_set_order(&mut tags);
         c.insert("Tags", Tag::List(8, tags.into_iter().map(Tag::String).collect()));
     }
-    c.insert("current_impulse_context_reset_grace_time", Tag::Int(0));
+    if let Some(d) = &m.custom_data {
+        c.insert("data", Tag::Compound((**d).clone()));
+    }
     if m.t.has(MobType::LIVING) {
+        // `LivingEntity` only; other entities have no such field.
+        c.insert("current_impulse_context_reset_grace_time", Tag::Int(0));
         save_living(m, &mut c);
+    } else if m.t.is_a(base::LEASHABLE) {
+        // Boats keep their lead too (`AbstractBoat.addAdditionalSaveData`).
+        save_leash(m, &mut c);
     }
     m.b.save(m, &mut c);
     // `LivingEntity.addAdditionalSaveData`: the memories a brain keeps (`Brain.pack`).
@@ -91,6 +98,29 @@ pub fn save(m: &Mob) -> Compound {
         c.insert("Brain", Tag::Compound(m.ai.mind.save()));
     }
     c
+}
+
+/// `writeLeashData` (`LeashData.CODEC`): a knot is saved as its fence block, any other
+/// holder by UUID.
+fn save_leash(m: &Mob, c: &mut Compound) {
+    match &m.leash {
+        Some(Leash::Knot(p) | Leash::Tied(_, p)) => c.insert("leash", Tag::IntArray(p.to_vec())),
+        Some(Leash::Uuid(u) | Leash::Entity(_, u)) => {
+            let mut l = Compound::new();
+            l.insert("UUID", uuid_tag(*u));
+            c.insert("leash", Tag::Compound(l));
+        }
+        None => {}
+    }
+}
+
+/// `readLeashData`: a lead in the data waits for its holder (`leash::tick` finds it).
+fn load_leash(m: &mut Mob, c: &Compound) {
+    m.leash = match c.get("leash") {
+        Some(Tag::IntArray(p)) if p.len() == 3 => Some(Leash::Knot([p[0], p[1], p[2]])),
+        Some(Tag::Compound(l)) => l.get("UUID").and_then(uuid_of).map(Leash::Uuid),
+        _ => None,
+    };
 }
 
 fn save_living(m: &Mob, c: &mut Compound) {
@@ -132,15 +162,7 @@ fn save_living(m: &Mob, c: &mut Compound) {
     if !dc.0.is_empty() {
         c.insert("drop_chances", Tag::Compound(dc));
     }
-    match &m.leash {
-        Some(Leash::Knot(p)) => c.insert("leash", Tag::IntArray(p.to_vec())),
-        Some(Leash::Uuid(u)) => {
-            let mut l = Compound::new();
-            l.insert("UUID", uuid_tag(*u));
-            c.insert("leash", Tag::Compound(l));
-        }
-        Some(Leash::Entity(_)) | None => {}
-    }
+    save_leash(m, c);
     if let Some((p, r)) = m.home {
         c.insert("home_pos", Tag::IntArray(p.to_vec()));
         c.insert("home_radius", Tag::Int(r));
@@ -226,8 +248,11 @@ pub fn load(c: &Compound, id: i32) -> Option<Mob> {
     if let Some(t) = c.list("Tags") {
         m.tags = t.iter().filter_map(|t| t.as_str().map(str::to_string)).collect();
     }
+    m.custom_data = c.compound("data").filter(|d| !d.0.is_empty()).map(|d| Box::new(d.clone()));
     if m.t.has(MobType::LIVING) {
         load_living(&mut m, c);
+    } else if m.t.is_a(base::LEASHABLE) {
+        load_leash(&mut m, c);
     }
     let b = m.b;
     b.load(&mut m, c);
@@ -273,11 +298,7 @@ fn load_living(m: &mut Mob, c: &Compound) {
             }
         }
     }
-    m.leash = match c.get("leash") {
-        Some(Tag::IntArray(p)) if p.len() == 3 => Some(Leash::Knot([p[0], p[1], p[2]])),
-        Some(Tag::Compound(l)) => l.get("UUID").and_then(uuid_of).map(Leash::Uuid),
-        _ => None,
-    };
+    load_leash(m, c);
     if let (Some(Tag::IntArray(p)), Some(r)) = (c.get("home_pos"), c.int("home_radius")) {
         if p.len() == 3 {
             m.home = Some(([p[0], p[1], p[2]], r as i32));
