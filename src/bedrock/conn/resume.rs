@@ -80,6 +80,11 @@ pub struct Record {
     subs: Vec<Record>,
     /// A sub-client was sprinting (the first player's comes with the session).
     sprinting: bool,
+    /// Device-aware tuning: what the client said it runs on (None: a record from before
+    /// tuning), the view distance it asked for and the most it can take.
+    device: Option<crate::net::tune::Device>,
+    view_asked: i32,
+    view_max: i32,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
@@ -303,6 +308,17 @@ impl Conn {
         (self.day_cycle, self.rain, self.thunder) = (rec.day_cycle, rec.rain, rec.thunder);
         self.split.sub = rec.sub;
         self.split.playfab_id = rec.playfab_id.clone();
+        // What the device is and what it asked for come along; how it copes is measured
+        // afresh.
+        if let Some(d) = &rec.device {
+            self.tune.tuner.set_device(d.clone());
+            if rec.view_asked > 0 {
+                self.tune.tuner.request(rec.view_asked, rec.view_max);
+                self.tune.resumed = true;
+            }
+            self.tune.logged = true;
+            self.level = self.tune.tuner.profile().compression;
+        }
     }
 
     /// Split screen: put one of the console's other players back into the game. It is a
@@ -385,6 +401,9 @@ impl Conn {
             // The players in the game; one still logging in or on the way out is not.
             subs: self.split.subs.iter().flatten().filter(|s| s.joined && !s.link.closed() && !s.view.kicked).map(|s| s.record()).collect(),
             sprinting: false,
+            device: Some(self.tune.tuner.device.clone()),
+            view_asked: self.tune.tuner.asked().0,
+            view_max: self.tune.tuner.asked().1,
         }
     }
 

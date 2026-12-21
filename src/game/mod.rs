@@ -39,6 +39,8 @@ mod sim;
 pub mod command_out;
 pub mod time;
 pub mod transform;
+pub mod spawner;
+pub mod trial;
 pub mod vibration;
 
 pub use item::ItemStack;
@@ -282,6 +284,9 @@ pub enum Event {
     /// `title` is a custom name (text component) when the block has one.
     OpenScreen { window: u8, kind: menu::MenuKind, block: Option<[i32; 3]>, title: Option<crate::nbt::Tag>, /// The vehicle whose chest this is (chest boats).
         entity: Option<i32> },
+    /// The player tapped a command block minecart it may edit. A Java client opens the
+    /// editing screen itself; a Bedrock client has to be told to.
+    CommandCartScreen { entity: i32 },
     /// Every slot of the open screen (Java slot order) and the cursor, for a full resend.
     ScreenContent { window: u8, state_id: i32, slots: Vec<ItemStack>, cursor: ItemStack },
     /// Changed slots of the open screen that are not player inventory slots.
@@ -441,6 +446,9 @@ pub enum ToGame {
     Flying { id: i32, on: bool },
     /// The client's view distance (Java render distance, clamped to 2..=server's).
     ViewDistance { id: i32, view: i32 },
+    /// The chunk radius the connection keeps sent to the client now (its tuned view
+    /// distance): mobs are shown within it and its chunks stay loaded.
+    ChunkRadius { id: i32, radius: i32 },
     /// The client opened a tab of the advancement screen.
     SeenAdvancements { id: i32, tab: String },
     /// Right-click in the air (start eating...).
@@ -495,9 +503,14 @@ pub enum ToGame {
     /// The keys held by a player whose client leaves the boat it steers to the server
     /// (`mob::vehicle::boat::key` bits; Bedrock clients that do not predict their vehicle).
     SteerBoat { id: i32, keys: u8 },
+    /// The walking keys a player holds changed (Java `PLAYER_INPUT`, Bedrock's move vector
+    /// while riding): `mob::vehicle::boat::key` bits.
+    Input { id: i32, keys: u8 },
     /// Which paddles of the boat the player steers are moving (Java `PADDLE_BOAT`, Bedrock
     /// paddling input flags).
     Paddle { id: i32, left: bool, right: bool },
+    /// A command block minecart's screen was confirmed (Java `SET_COMMAND_MINECART`).
+    CartCommand { id: i32, entity: i32, command: String, track_output: bool },
     /// The inventory key while riding something with a screen of its own (chest boats).
     VehicleInventory { id: i32 },
     /// Save everyone (shutdown); replies when done.
@@ -527,9 +540,9 @@ impl ToGame {
     /// The player a request comes from (None for joins and server requests).
     pub fn player(&self) -> Option<i32> {
         match self {
-            ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::Swing { id, .. } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } => Some(*id),
+            ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::Swing { id, .. } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } => Some(*id),
             ToGame::LeaveBed { id } | ToGame::Dismount { id } | ToGame::VehicleInventory { id } | ToGame::Act { id, .. } => Some(*id),
-            ToGame::MoveVehicle { id, .. } | ToGame::Paddle { id, .. } | ToGame::SteerBoat { id, .. } => Some(*id),
+            ToGame::MoveVehicle { id, .. } | ToGame::Paddle { id, .. } | ToGame::SteerBoat { id, .. } | ToGame::Input { id, .. } | ToGame::CartCommand { id, .. } => Some(*id),
             ToGame::Join { .. } | ToGame::Save { .. } | ToGame::Stop { .. } | ToGame::ServerCommand { .. } | ToGame::Freeze { .. } | ToGame::Thaw | ToGame::Discard { .. } => None,
         }
     }

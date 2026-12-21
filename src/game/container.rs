@@ -26,7 +26,7 @@ pub fn size_of(ty: &str) -> usize {
 
 /// Block entity types that work every tick while their chunk is near a player.
 pub fn ticks(ty: &str) -> bool {
-    matches!(ty, "furnace" | "blast_furnace" | "smoker" | "brewing_stand" | "hopper" | "campfire" | "beacon" | "piston" | "crafter" | "daylight_detector" | "end_gateway" | "sculk_sensor" | "calibrated_sculk_sensor" | "sculk_shrieker" | "sculk_catalyst")
+    matches!(ty, "furnace" | "blast_furnace" | "smoker" | "brewing_stand" | "hopper" | "campfire" | "beacon" | "piston" | "crafter" | "daylight_detector" | "end_gateway" | "sculk_sensor" | "calibrated_sculk_sensor" | "sculk_shrieker" | "sculk_catalyst" | "mob_spawner" | "trial_spawner" | "vault")
 }
 
 pub struct BlockInv {

@@ -371,6 +371,10 @@ change cause and the two other transient fields on `Plugins` (`cause`, `approved
 `exploding`) belong to the item being run and move with it when items run in parallel.
 With no subscriber, nothing is claimed and nothing slows down.
 
+The items plugins add (API 0.3) are read once at start-up, before the world opens, into a
+table that never changes afterwards (`plugin::content::get`): any thread may read it, and
+`/plugins reload` leaves it alone.
+
 ### 14. Small servers pay nothing
 
 Planning has a cost per item, so a phase with few items (a set threshold, to be measured)
@@ -560,6 +564,11 @@ Features that touch things far from where they start. Add a line when you add on
 | Game events (vibrations) | Listeners up to 16 blocks away (searched up to 32); a vibration lands up to 16 ticks later | sim/gameevent.rs `game_event`, `tick_listeners` |
 | Sculk shriekers | Players within 16 blocks (warnings), 40 blocks (darkness); a warden up to 5 blocks away | sim/sculk.rs `shrieker_respond`, `darkness_around` |
 | Sculk catalysts | Sculk charges walking up to 32 blocks from where a mob died | sim/sculk.rs `catalyst_tick` |
+| Minecarts | Each other and the mobs they touch: a serial pass in id order before the mobs think, each cart seeing the carts before it where they now are (trains and crashes need vanilla's order). A cart reaches at most its own box plus 0.2 blocks, the block under it (rails), and for hopper carts the block above; TNT carts explode and command block carts run commands through those features' own doors | sim/minecarts.rs `tick_minecarts`, `cart_blasts`, `cart_command`, `hopper_cart_suck` |
+| Hoppers, droppers, crafters and vehicle chests | A chest cart, hopper cart or chest boat standing in the block the hopper faces or the one above it | sim/hopper.rs `vehicle_inv` |
+| Monster spawners | Players within 16 blocks (wake up), mobs counted within 4 blocks and made up to 4 blocks away | sim/spawners.rs `tick_mob_spawner`, `spawner_spawn` |
+| Trial spawners | Players within the required range (14 blocks by default) and in sight, their effects; mobs made up to 4 blocks away and followed up to 47; item spawners above a player or mob | sim/trial.rs `trial_detect`, `trial_spawn_mob`, `trial_item_spawner` |
+| Vaults | Players within 4.5 blocks | sim/vault.rs `vault_connect`, `vault_update_connected` |
 
 ## Vanilla facts this design relies on
 

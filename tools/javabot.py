@@ -9,6 +9,8 @@ HOST, PORT, OUT = '127.0.0.1', 25565, '/tmp/cap'
 PROTO = 779
 ITEM = {}
 
+SOUNDS = {}  # sound registry id -> name; a bot fills it from registries.json to read vanilla's sounds
+
 def setup(host, port, out, items):
     global HOST, PORT, OUT
     HOST, PORT, OUT = host, port, out
@@ -149,6 +151,9 @@ class Client:
                     n, j = rvi(data, j); name = data[j:j+n].decode(); j += n
                     if data[j]: j += 5  # fixed range
                     else: j += 1
+                else:
+                    name = SOUNDS.get(h - 1, '')  # by registry id, as vanilla sends them
+                if name:
                     src, j = rvi(data, j)
                     x, y, z, vol, pitch = struct.unpack('>iiiff', data[j:j+20])
                     self.sounds.append((name, src, (x / 8, y / 8, z / 8), round(vol, 4), round(pitch, 4)))

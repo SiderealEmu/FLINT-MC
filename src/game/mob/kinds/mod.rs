@@ -14,6 +14,7 @@ use crate::game::loot::This;
 use crate::nbt::Compound;
 
 pub mod animal;
+pub mod blaze;
 pub mod cat;
 pub mod ocelot;
 pub mod parrot;
@@ -21,6 +22,7 @@ pub mod phantom;
 pub mod creeper;
 pub mod cube;
 pub mod enderman;
+pub mod ghast;
 pub mod silverfish;
 pub mod skeleton;
 pub mod spider;
@@ -113,6 +115,8 @@ pub enum Kind {
         using_time: i32,
     },
     Phantom(phantom::State),
+    Blaze(blaze::State),
+    Ghast(ghast::State),
     /// Slimes and magma cubes: `CubeMobMoveControl` and the landing squish.
     Cube {
         /// The heading the cube turns to (`CubeMobMoveControl.yRot`).
@@ -132,12 +136,17 @@ pub enum Kind {
     Projectile(Box<super::projectile::Proj>),
     /// Area effect clouds (`mob::cloud`).
     Cloud(Box<super::cloud::Cloud>),
+    /// Ominous item spawners (`mob::ominous`): the tick of their life at which the item goes.
+    ItemSpawner {
+        after: i64,
+    },
     /// Lightning bolts (`mob::lightning`).
     Lightning(Box<super::lightning::Bolt>),
     /// The ender dragon's phases, body parts and flight history (`mob::dragon`).
     Dragon(Box<super::dragon::Dragon>),
     /// Boats, chest boats and rafts (`mob::vehicle::boat`).
     Boat(Box<super::vehicle::boat::Boat>),
+    Minecart(Box<super::vehicle::minecart::Cart>),
 }
 
 /// `Entity.playSound` for a mob's own sound: at the mob, in its sound source, played by
@@ -402,6 +411,12 @@ pub trait Behavior: Sync + Send {
     // ----- damage and death -----
     fn immune_to(&self, m: &Mob, kind: DamageKind) -> bool {
         false
+    }
+    /// An `isInvulnerableTo` override that needs the whole damage source: `Some(answer)`
+    /// replaces the usual checks (a ghast's own fireball, batted back, gets past its fire
+    /// immunity).
+    fn invulnerable_to(&self, m: &Mob, cx: &Cx, d: &Damage) -> Option<bool> {
+        None
     }
     /// Before damage applies: change the amount, or cancel with `None` (endermen dodge
     /// arrows, shields...).
@@ -726,6 +741,8 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::SILVERFISH => return &silverfish::SILVERFISH,
         id::WITCH => return &witch::WITCH,
         id::PHANTOM => return &phantom::PHANTOM,
+        id::BLAZE => return &blaze::BLAZE,
+        id::GHAST => return &ghast::GHAST,
         id::SLIME => return &cube::SLIME,
         id::MAGMA_CUBE => return &cube::MAGMA_CUBE,
         id::SPIDER => return &spider::SPIDER,
@@ -734,6 +751,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::LIGHTNING_BOLT => return &super::lightning::LIGHTNING,
         id::ENDER_DRAGON => return &super::dragon::DRAGON,
         id::END_CRYSTAL => return &super::crystal::CRYSTAL,
+        id::OMINOUS_ITEM_SPAWNER => return &super::ominous::ITEM_SPAWNER,
         _ => {}
     }
     if super::types::get(ty).is_a(super::types_gen::base::ANIMAL) {
@@ -744,6 +762,9 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
     }
     if super::types::get(ty).is_a(super::types_gen::base::ABSTRACTBOAT) {
         return &super::vehicle::boat::BOAT;
+    }
+    if super::types::get(ty).is_a(super::types_gen::base::ABSTRACTMINECART) {
+        return &super::vehicle::minecart::BEHAVIOR;
     }
     &GENERIC
 }

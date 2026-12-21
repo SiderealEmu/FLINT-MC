@@ -1,0 +1,393 @@
+//! Cake, composters and flower pots on the flat test world (grass top at y = -61).
+
+use super::environment_tests::join;
+use super::redstone_tests::sim;
+use super::update::*;
+use super::*;
+
+type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
+
+fn drain(rx: &mut Rx) -> Vec<Arc<Event>> {
+    let mut v = Vec::new();
+    while let Ok(e) = rx.try_recv() {
+        v.push(e);
+    }
+    v
+}
+
+fn give(s: &mut Sim, id: i32, item: &str, n: u8) {
+    let p = s.players.get_mut(&id).unwrap();
+    let slot = p.inv.selected;
+    let stack = if n == 0 { ItemStack::EMPTY } else { ItemStack::new(items::item_id(item).unwrap(), n) };
+    p.inv.set(slot, stack);
+}
+
+fn held(s: &Sim, id: i32) -> (&'static str, u8) {
+    let st = s.players[&id].inv.held();
+    (st.info().name, st.count)
+}
+
+fn survival(s: &mut Sim, id: i32) {
+    s.players.get_mut(&id).unwrap().gamemode = 0;
+}
+
+fn block(s: &Sim, p: P) -> String {
+    let r = registry();
+    let st = s.bs(p);
+    let props: Vec<String> = r.props(st).map(|(k, v)| format!("{k}={v}")).collect();
+    if props.is_empty() { r.block_of(st).name.to_string() } else { format!("{}[{}]", r.block_of(st).name, props.join(",")) }
+}
+
+/// Right-click the block at `p` with the main hand, on its top face at height `cy`.
+fn click_at(s: &mut Sim, id: i32, p: P, cy: f32) {
+    s.use_item_on(id, 0, p[0], p[1], p[2], 1, [0.5, cy, 0.5], false);
+}
+
+fn click(s: &mut Sim, id: i32, p: P) {
+    click_at(s, id, p, 0.4);
+}
+
+fn sounds(evs: &[Arc<Event>]) -> Vec<&'static str> {
+    evs.iter()
+        .filter_map(|e| match &**e {
+            Event::Sound { java, .. } if !java.is_empty() => Some(*java),
+            _ => None,
+        })
+        .collect()
+}
+
+fn level_events(evs: &[Arc<Event>]) -> Vec<(i32, i32)> {
+    evs.iter()
+        .filter_map(|e| match &**e {
+            Event::LevelEvent { java, data, .. } if *java != 0 => Some((*java, *data)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn items_on_ground(s: &Sim) -> Vec<(&'static str, u8)> {
+    let mut v: Vec<_> = s
+        .entities
+        .values()
+        .filter_map(|e| match &e.body {
+            Body::Item { stack, .. } => Some((stack.info().name, stack.count)),
+            _ => None,
+        })
+        .collect();
+    v.sort_unstable();
+    v
+}
+
+/// Every block entity ticks (the test world has no players for hoppers to be near).
+fn tick_block_entities(s: &mut Sim) {
+    for (_, list) in s.world.tickers() {
+        for p in list {
+            if s.ticking.insert(p) {
+                s.tickers.push(p);
+            }
+        }
+    }
+    s.tick_machines();
+}
+
+const B: P = [0, -60, 0];
+
+fn with_player(name: &str, block: &str) -> (super::redstone_tests::TestSim, i32, Rx) {
+    let mut s = sim(name);
+    s.command_setblock(B, block);
+    let (id, rx) = join(&mut s, [0.5, -60.0, 2.5]);
+    survival(&mut s, id);
+    (s, id, rx)
+}
+
+// ---------- cake ----------
+
+#[test]
+fn a_hungry_player_eats_cake_slice_by_slice() {
+    let (mut s, id, _rx) = with_player("cake_eat", "cake");
+    // Full: the click passes (and with an empty hand nothing else happens).
+    click(&mut s, id, B);
+    assert_eq!(block(&s, B), "cake[bites=0]");
+    {
+        let p = s.players.get_mut(&id).unwrap();
+        p.food = 3;
+        p.saturation = 0.0;
+    }
+    click(&mut s, id, B);
+    assert_eq!(block(&s, B), "cake[bites=1]");
+    assert_eq!((s.players[&id].food, s.players[&id].saturation), (5, 0.4));
+    // Whatever the main hand holds, the cake is eaten.
+    give(&mut s, id, "stone", 5);
+    for bites in 2..=6 {
+        click(&mut s, id, B);
+        assert_eq!(block(&s, B), format!("cake[bites={bites}]"));
+    }
+    click(&mut s, id, B);
+    assert_eq!(block(&s, B), "air");
+    assert_eq!(s.players[&id].food, 17);
+    assert_eq!(held(&s, id), ("stone", 5));
+}
+
+#[test]
+fn a_full_player_places_blocks_against_cake() {
+    let (mut s, id, _rx) = with_player("cake_full", "cake");
+    give(&mut s, id, "stone", 1);
+    s.use_item_on(id, 0, B[0], B[1], B[2], 4, [0.0, 0.3, 0.5], false);
+    assert_eq!(block(&s, B), "cake[bites=0]");
+    assert_eq!(block(&s, [B[0] - 1, B[1], B[2]]), "stone");
+}
+
+#[test]
+fn creative_players_eat_cake_when_full() {
+    let (mut s, id, _rx) = with_player("cake_creative", "cake");
+    s.players.get_mut(&id).unwrap().gamemode = 1;
+    click(&mut s, id, B);
+    assert_eq!(block(&s, B), "cake[bites=1]");
+}
+
+#[test]
+fn the_offhand_does_not_eat() {
+    let (mut s, id, _rx) = with_player("cake_offhand", "cake");
+    s.players.get_mut(&id).unwrap().food = 3;
+    s.use_item_on(id, 1, B[0], B[1], B[2], 1, [0.5, 0.4, 0.5], false);
+    assert_eq!(block(&s, B), "cake[bites=0]");
+}
+
+#[test]
+fn a_candle_goes_on_an_uneaten_cake() {
+    let (mut s, id, mut rx) = with_player("cake_candle", "cake");
+    give(&mut s, id, "red_candle", 2);
+    drain(&mut rx);
+    click(&mut s, id, B);
+    assert_eq!(block(&s, B), "red_candle_cake[lit=false]");
+    assert_eq!(held(&s, id), ("red_candle", 1));
+    assert!(sounds(&drain(&mut rx)).contains(&"block.cake.add_candle"));
+    // On a cake with a bite out of it the candle does nothing: the player eats instead.
+    let c: P = [2, -60, 0];
+    s.command_setblock(c, "cake[bites=1]");
+    s.players.get_mut(&id).unwrap().food = 3;
+    click(&mut s, id, c);
+    assert_eq!(block(&s, c), "cake[bites=2]");
+    assert_eq!(held(&s, id), ("red_candle", 1));
+}
+
+#[test]
+fn a_candle_cake_is_pinched_out_from_above_and_eaten_as_a_whole_cake() {
+    let (mut s, id, mut rx) = with_player("candle_cake", "candle_cake[lit=true]");
+    s.players.get_mut(&id).unwrap().food = 3;
+    give(&mut s, id, "", 0);
+    drain(&mut rx);
+    // Above half height with an empty hand: the flame goes out.
+    click_at(&mut s, id, B, 0.9);
+    assert_eq!(block(&s, B), "candle_cake[lit=false]");
+    assert!(sounds(&drain(&mut rx)).contains(&"block.candle.extinguish"));
+    assert_eq!(s.players[&id].food, 3);
+    // Unlit, the same click eats: a cake with one bite is left and the candle drops.
+    click_at(&mut s, id, B, 0.9);
+    assert_eq!(block(&s, B), "cake[bites=1]");
+    assert_eq!(s.players[&id].food, 5);
+    assert_eq!(items_on_ground(&s), [("candle", 1)]);
+}
+
+#[test]
+fn flint_and_steel_lights_a_candle_cake() {
+    let (mut s, id, _rx) = with_player("candle_cake_light", "candle_cake");
+    s.players.get_mut(&id).unwrap().food = 3;
+    give(&mut s, id, "flint_and_steel", 1);
+    click(&mut s, id, B);
+    assert_eq!(block(&s, B), "candle_cake[lit=true]");
+    assert_eq!(s.players[&id].food, 3, "the cake was not eaten");
+}
+
+#[test]
+fn cake_needs_something_solid_below() {
+    let mut s = sim("cake_support");
+    s.command_setblock([0, -60, 0], "stone");
+    s.command_setblock([0, -59, 0], "cake");
+    s.command_setblock([2, -60, 0], "stone");
+    s.command_setblock([2, -59, 0], "candle_cake");
+    s.set_block(0, -60, 0, 0, true);
+    s.set_block(2, -60, 0, 0, true);
+    s.run_tick();
+    assert_eq!(block(&s, [0, -59, 0]), "air");
+    assert_eq!(block(&s, [2, -59, 0]), "air");
+    // Breaking off drops what the block drops: the candle, nothing for the cake.
+    assert_eq!(items_on_ground(&s), [("candle", 1)]);
+}
+
+// ---------- composter ----------
+
+#[test]
+fn compostable_items_fill_a_composter() {
+    let (mut s, id, mut rx) = with_player("composter_fill", "composter");
+    give(&mut s, id, "pumpkin_pie", 20);
+    drain(&mut rx);
+    // An empty composter always takes its first layer; a pie always adds one.
+    for level in 1..=7 {
+        click(&mut s, id, B);
+        assert_eq!(block(&s, B), format!("composter[level={level}]"));
+    }
+    assert_eq!(held(&s, id), ("pumpkin_pie", 13));
+    assert_eq!(level_events(&drain(&mut rx)), vec![(1500, 1); 7]);
+    // Full: the click is taken, nothing is used.
+    click(&mut s, id, B);
+    assert_eq!(held(&s, id), ("pumpkin_pie", 13));
+    // A second later it is ripe.
+    for _ in 0..19 {
+        s.run_tick();
+    }
+    assert_eq!(block(&s, B), "composter[level=7]");
+    s.run_tick();
+    s.run_tick();
+    assert_eq!(block(&s, B), "composter[level=8]");
+    assert!(sounds(&drain(&mut rx)).contains(&"block.composter.ready"));
+    // Ripe, a click with anything in the main hand takes the bone meal.
+    click(&mut s, id, B);
+    assert_eq!(block(&s, B), "composter[level=0]");
+    assert_eq!(held(&s, id), ("pumpkin_pie", 13));
+    assert_eq!(items_on_ground(&s), [("bone_meal", 1)]);
+    assert!(sounds(&drain(&mut rx)).contains(&"block.composter.empty"));
+}
+
+#[test]
+fn seeds_fill_a_composter_about_three_times_in_ten() {
+    let (mut s, id, mut rx) = with_player("composter_chance", "composter[level=1]");
+    s.players.get_mut(&id).unwrap().gamemode = 1;
+    give(&mut s, id, "wheat_seeds", 1);
+    drain(&mut rx);
+    let mut added = 0;
+    for _ in 0..2000 {
+        s.command_setblock(B, "composter[level=1]");
+        click(&mut s, id, B);
+        added += (block(&s, B) == "composter[level=2]") as u32;
+    }
+    assert!((480..=720).contains(&added), "{added} of 2000");
+    // A miss still uses the item up and tells clients (level event 1500 with 0).
+    let evs = level_events(&drain(&mut rx));
+    assert_eq!(evs.len(), 2000);
+    assert_eq!(evs.iter().filter(|e| **e == (1500, 1)).count() as u32, added);
+    // Creative keeps the item.
+    assert_eq!(held(&s, id), ("wheat_seeds", 1));
+}
+
+#[test]
+fn other_items_do_nothing_to_a_composter() {
+    let (mut s, id, _rx) = with_player("composter_other", "composter[level=3]");
+    give(&mut s, id, "stick", 1);
+    click(&mut s, id, B);
+    assert_eq!(block(&s, B), "composter[level=3]");
+    assert_eq!(held(&s, id), ("stick", 1));
+}
+
+#[test]
+fn a_composter_placed_full_ripens() {
+    let mut s = sim("composter_placed");
+    s.command_setblock(B, "composter[level=7]");
+    for _ in 0..22 {
+        s.run_tick();
+    }
+    assert_eq!(block(&s, B), "composter[level=8]");
+}
+
+#[test]
+fn hoppers_feed_and_empty_a_composter() {
+    let mut s = sim("composter_hopper");
+    // A hopper pointing down into a composter, and a hopper below the composter.
+    s.command_setblock([0, -58, 0], "hopper[facing=down]");
+    s.command_setblock([0, -59, 0], "composter");
+    s.command_setblock([0, -60, 0], "hopper[facing=north]");
+    let top = s.hopper_inv([0, -58, 0]).unwrap();
+    // A stick never goes in; pies behind it do, one at a time.
+    s.inv_put(&top, 0, ItemStack::new(items::item_id("stick").unwrap(), 1));
+    s.inv_put(&top, 1, ItemStack::new(items::item_id("pumpkin_pie").unwrap(), 10));
+    let mut levels = Vec::new();
+    for _ in 0..200 {
+        // The world's scheduled ticks, then the hoppers: both are looked at.
+        s.run_tick();
+        levels.push(block(&s, [0, -59, 0]));
+        tick_block_entities(&mut s);
+        levels.push(block(&s, [0, -59, 0]));
+    }
+    levels.dedup();
+    // It fills, ripens and is emptied from below in the tick it ripens (block ticks come
+    // before hoppers), then takes the 3 pies left.
+    let want: Vec<String> = [0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3].iter().map(|l| format!("composter[level={l}]")).collect();
+    assert_eq!(levels, want);
+    let top = s.hopper_inv([0, -58, 0]).unwrap();
+    assert_eq!(s.inv_get(&top, 0).info().name, "stick");
+    assert!(s.inv_get(&top, 1).is_empty());
+    let bottom = s.hopper_inv([0, -60, 0]).unwrap();
+    let got = s.inv_get(&bottom, 0);
+    assert_eq!((got.info().name, got.count), ("bone_meal", 1));
+}
+
+// ---------- flower pots ----------
+
+#[test]
+fn plants_go_into_a_pot_and_come_out_again() {
+    let (mut s, id, _rx) = with_player("pot", "flower_pot");
+    give(&mut s, id, "poppy", 3);
+    click(&mut s, id, B);
+    assert_eq!(block(&s, B), "potted_poppy");
+    assert_eq!(held(&s, id), ("poppy", 2));
+    // A full pot takes the click of another plant and nothing happens.
+    give(&mut s, id, "dandelion", 1);
+    click(&mut s, id, B);
+    assert_eq!(block(&s, B), "potted_poppy");
+    assert_eq!(held(&s, id), ("dandelion", 1));
+    // Anything else in the main hand takes the plant out.
+    give(&mut s, id, "stick", 1);
+    click(&mut s, id, B);
+    assert_eq!(block(&s, B), "flower_pot");
+    let inv = &s.players[&id].inv;
+    assert!(inv.slots.iter().any(|st| !st.is_empty() && st.info().name == "poppy" && st.count == 1), "the poppy is back in the inventory");
+    // An empty pot takes the click: the stick's own use (nothing) does not run either.
+    click(&mut s, id, B);
+    assert_eq!(block(&s, B), "flower_pot");
+}
+
+#[test]
+fn every_pottable_plant_has_its_potted_block() {
+    let (mut s, id, _rx) = with_player("pot_all", "flower_pot");
+    s.players.get_mut(&id).unwrap().gamemode = 1;
+    for (item, potted) in [("azalea", "potted_azalea_bush"), ("oak_sapling", "potted_oak_sapling"), ("cactus", "potted_cactus"), ("bamboo", "potted_bamboo"), ("crimson_roots", "potted_crimson_roots"), ("torchflower", "potted_torchflower")] {
+        s.command_setblock(B, "flower_pot");
+        give(&mut s, id, item, 1);
+        click(&mut s, id, B);
+        assert_eq!(block(&s, B), potted);
+    }
+}
+
+#[test]
+fn bedrock_gets_the_plant_in_the_pot_block_actor() {
+    let r = registry();
+    let poppy = r.block("potted_poppy").unwrap().default;
+    let a = crate::world::encode::bedrock_block_actor(1, 2, 3, poppy, None).unwrap();
+    assert_eq!(a.str("id"), Some("FlowerPot"));
+    assert_eq!(a.compound("PlantBlock").and_then(|p| p.str("name")), Some("minecraft:poppy"));
+    assert!(crate::game::blockfx::bedrock_update_twice(poppy));
+    let empty = crate::world::encode::bedrock_block_actor(1, 2, 3, r.block("flower_pot").unwrap().default, None).unwrap();
+    assert_eq!(empty.str("id"), Some("FlowerPot"));
+    assert!(empty.get("PlantBlock").is_none());
+    // And a chunk carries it for players who arrive later.
+    let mut s = sim("pot_chunk");
+    s.command_setblock(B, "potted_oak_sapling");
+    let pos = crate::world::ChunkPos { x: 0, z: 0 };
+    let chunk = s.world.chunk_if_loaded(pos).unwrap();
+    let (_, tail) = crate::world::encode::bedrock_tail(&chunk, pos);
+    let has = |needle: &[u8]| tail.windows(needle.len()).any(|w| w == needle);
+    assert!(has(b"FlowerPot") && has(b"minecraft:oak_sapling"));
+}
+
+/// `/clear <player> <item> 0` only counts (the bots read inventories with it).
+#[test]
+fn clear_with_a_count_of_zero_counts() {
+    let (mut s, id, _rx) = with_player("clear_count", "stone");
+    give(&mut s, id, "poppy", 5);
+    let name = s.players[&id].snap.name.to_string();
+    let out = s.console_command(&format!("clear {name} poppy 0"), false);
+    assert!(out.iter().any(|l| l.contains('5')), "{out:?}");
+    assert_eq!(held(&s, id), ("poppy", 5));
+    let out = s.console_command(&format!("clear {name} stick 0"), false);
+    assert!(out.iter().all(|l| !l.contains("Found")), "{out:?}");
+}

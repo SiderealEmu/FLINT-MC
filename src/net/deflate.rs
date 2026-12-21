@@ -95,19 +95,31 @@ impl Deflater {
 // one per connection would dominate per-player memory, so each worker thread owns one
 // set and connections borrow it for the duration of a single (synchronous) call.
 thread_local! {
-    static DEFLATER: RefCell<Option<(u32, Deflater)>> = const { RefCell::new(None) };
+    static DEFLATER: RefCell<Vec<(u32, Deflater)>> = const { RefCell::new(Vec::new()) };
     static INFLATE_ZLIB: RefCell<Option<Decompress>> = const { RefCell::new(None) };
     static INFLATE_RAW: RefCell<Option<Decompress>> = const { RefCell::new(None) };
 }
 
+/// Levels kept per thread. Players are tuned to a handful of levels (the configured one, a
+/// faster one for local players, a stronger one for struggling connections); keeping each
+/// avoids rebuilding a compressor whenever two players on one thread differ.
+const KEPT_LEVELS: usize = 3;
+
 /// Run `f` with this thread's compressor for `level`.
 pub fn with_deflater<R>(level: u32, f: impl FnOnce(&mut Deflater) -> R) -> R {
     DEFLATER.with(|cell| {
-        let mut slot = cell.borrow_mut();
-        if slot.as_ref().is_none_or(|(l, _)| *l != level) {
-            *slot = Some((level, Deflater::new(level)));
-        }
-        f(&mut slot.as_mut().unwrap().1)
+        let mut list = cell.borrow_mut();
+        let i = match list.iter().position(|(l, _)| *l == level) {
+            Some(i) => i,
+            None => {
+                if list.len() >= KEPT_LEVELS {
+                    list.remove(0);
+                }
+                list.push((level, Deflater::new(level)));
+                list.len() - 1
+            }
+        };
+        f(&mut list[i].1)
     })
 }
 

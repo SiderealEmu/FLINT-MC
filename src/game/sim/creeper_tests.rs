@@ -40,18 +40,24 @@ fn creepers_swell_and_blow_up_next_to_players() {
     let c = t.summon("creeper", [0.5, -60.0, 0.5]).unwrap();
     assert_eq!(swell_dir(&t.mobs.list[&c]), -1, "idle creepers shrink (data default -1)");
     let mut swelled: Option<u32> = None;
+    // (Where it stood last: it may stroll off before it has seen the player.)
+    let mut stood = [0, -61, 0];
     for i in 0..200 {
         run(&mut t, 1);
         match t.mobs.list.get_mut(&c) {
-            Some(m) if swelled.is_none() && swell_dir(m) == 1 => swelled = Some(i),
-            Some(_) => {}
+            Some(m) => {
+                stood = [m.pos[0].floor() as i32, -61, m.pos[2].floor() as i32];
+                if swelled.is_none() && swell_dir(m) == 1 {
+                    swelled = Some(i);
+                }
+            }
             None => break,
         }
     }
     swelled.expect("it started to swell");
     assert!(!t.mobs.list.contains_key(&c), "it blew up");
     assert!(t.players[&p].health < 20.0, "and hurt the player: {}", t.players[&p].health);
-    assert_ne!(t.world.get_block(0, -61, 0), t.world.get_block(10, -61, 10), "and left a crater");
+    assert_ne!(t.world.get_block(stood[0], stood[1], stood[2]), t.world.get_block(10, -61, 10), "and left a crater under it: {stood:?}");
 }
 
 #[test]

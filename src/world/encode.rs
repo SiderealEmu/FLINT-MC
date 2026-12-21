@@ -275,8 +275,10 @@ pub fn java_update_tag(ty: &str, be: &crate::nbt::Compound) -> crate::nbt::Compo
                 out.insert("item", v.clone());
             }
         }
-        "banner" | "beacon" | "conduit" | "creaking_heart" | "decorated_pot" | "sign" | "hanging_sign" | "skull" | "end_gateway" | "mob_spawner" | "trial_spawner"
-        | "vault" | "structure_block" | "jigsaw" | "test_block" | "test_instance_block" | "command_block" => {
+        "trial_spawner" => out = crate::game::trial::trial_update_tag(be),
+        "vault" => out = crate::game::trial::vault_update_tag(be),
+        "banner" | "beacon" | "conduit" | "creaking_heart" | "decorated_pot" | "sign" | "hanging_sign" | "skull" | "end_gateway" | "mob_spawner" | "structure_block" | "jigsaw"
+        | "test_block" | "test_instance_block" | "command_block" => {
             out = be.clone();
             for k in ["id", "x", "y", "z", "keepPacked", "SpawnPotentials"] {
                 out.remove(k);
@@ -315,11 +317,18 @@ pub fn bedrock_block_actor(x: i32, y: i32, z: i32, state: u16, be: Option<&crate
     if name == "campfire" || name == "soul_campfire" {
         return be.map(|be| bedrock_campfire(x, y, z, be));
     }
-    // Signs and the other blocks of the interaction features (game/blockfx.rs).
-    if name.ends_with("sign") {
-        if let Some(a) = crate::data::block_entities::of_block(name).and_then(|ty| crate::game::blockfx::bedrock_actor(ty, x, y, z, be)) {
-            return Some(a);
-        }
+    if name == "spawner" {
+        return Some(crate::game::spawner::bedrock_mob_spawner(x, y, z, be));
+    }
+    if name == "trial_spawner" {
+        return Some(crate::game::trial::bedrock_trial_spawner(x, y, z, be));
+    }
+    if name == "vault" {
+        return Some(crate::game::trial::bedrock_vault(be, &|s| crate::bedrock::item_disk_nbt(s).unwrap_or_default()));
+    }
+    // Signs, flower pots and the other blocks of the interaction features (game/blockfx.rs).
+    if let Some(a) = crate::game::blockfx::bedrock_block_actor(state, x, y, z, be) {
+        return Some(a);
     }
     if let Some(color) = crate::game::banner::banner_color(name) {
         // Bedrock banner blocks have no colour: the block actor carries it and the layers.
@@ -493,6 +502,8 @@ pub fn bedrock_tail(c: &Chunk, pos: super::ChunkPos) -> (u32, Vec<u8>) {
             }
         }
     }
+    // Potted plants and the like: block actors of blocks Java has no block entity for.
+    crate::game::blockfx::bedrock_chunk_actors(c, pos, first..first + bedrock_sections, &mut out);
     out.u8(0); // client_biome_update (trailing packet field)
     (count, out)
 }

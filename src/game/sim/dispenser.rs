@@ -111,6 +111,15 @@ fn item_behaviors(s: &ItemStack) -> &'static [Behavior] {
     behaviors(by_item.get(&s.id).copied().unwrap_or("default"))
 }
 
+/// The settings of an item's `shoot_projectile` behaviour, if it has one (an ominous item
+/// spawner shoots with them too).
+pub(super) fn shoot_config(s: &ItemStack) -> Option<&'static Value> {
+    item_behaviors(s).iter().find_map(|b| match b {
+        Behavior::ShootProjectile(cfg) => Some(cfg),
+        _ => None,
+    })
+}
+
 /// What a behaviour did (vanilla `DispenseResult`).
 enum Res {
     /// Done: the slot now holds this.
@@ -284,7 +293,7 @@ impl Sim {
                 Res::Success(stack.clone())
             }
             Behavior::InsertIntoContainer => {
-                let Some(into) = self.hopper_inv(src.front()) else { return Res::Failure };
+                let Some(into) = self.container_at(src.front()) else { return Res::Failure };
                 let rest = self.inv_add(Some(&src.inv), &into, stack.with_count(1), Some(entry_face(src.facing)));
                 if rest.is_empty() {
                     let mut left = stack.clone();
@@ -437,6 +446,13 @@ impl Sim {
             }
             Behavior::PlaceBoat => {
                 if !self.dispense_boat(src.p, src.facing, stack) {
+                    return Res::Failure;
+                }
+                stack.shrink(1);
+                Res::Success(stack.clone())
+            }
+            Behavior::PlaceMinecart => {
+                if !self.dispense_minecart(src.p, src.facing, stack) {
                     return Res::Failure;
                 }
                 stack.shrink(1);
@@ -731,7 +747,7 @@ impl Sim {
     /// `CrafterBlock.dispenseItem`.
     fn crafter_eject(&mut self, p: P, dir: u8, me: &Inv, results: ItemStack) {
         let mut left = results;
-        if let Some(into) = self.hopper_inv(rel(p, dir)) {
+        if let Some(into) = self.container_at(rel(p, dir)) {
             let face = Some(entry_face(dir));
             if into.ty == "crafter" || left.count > left.max_stack().min(99) {
                 while !left.is_empty() {
