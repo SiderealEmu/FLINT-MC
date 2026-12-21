@@ -26,7 +26,84 @@ impl BlockDef {
     pub fn state_count(&self) -> u16 {
         self.props.iter().map(|p| p.values.len() as u16).product()
     }
+
+    /// The block's full id: `minecraft:stone`, or a plugin block's own `gems:ruby_block`.
+    pub fn id(&self) -> std::borrow::Cow<'static, str> {
+        if self.name.contains(':') { self.name.into() } else { format!("minecraft:{}", self.name).into() }
+    }
 }
+
+/// A block a plugin adds (`plugin::content`). It is a block of its own in every table:
+/// its rows start as copies of a vanilla block's, its template, and then take the facts
+/// given here. It comes after every vanilla block and has one state, after every vanilla
+/// state.
+#[derive(Clone, Debug)]
+pub struct Custom {
+    /// The full id with its namespace: `gems:ruby_block`.
+    pub name: &'static str,
+    /// The vanilla block it starts as a copy of: one without properties, such as `stone`.
+    pub template: &'static str,
+    /// Its own hardness (the template's when None).
+    pub hardness: Option<f32>,
+    /// How well it stands up to explosions (the template's when None).
+    pub blast_resistance: Option<f32>,
+    /// The light it gives off, 0 to 15 (the template's when None).
+    pub emission: Option<u8>,
+    /// The tool that mines it fast: `pickaxe`, `axe`, `shovel` or `hoe` (None: no tool
+    /// helps). It is in that tool's `mineable/` tag and in none of its template's tags.
+    pub tool: Option<&'static str>,
+    /// The least tool material that mines it: 0 any, 1 stone, 2 iron, 3 diamond.
+    pub tier: u8,
+    /// It drops nothing unless mined with a fitting tool.
+    pub requires_tool: bool,
+    /// Its loot table, a data-pack path like vanilla's `blocks/stone` ("" drops nothing).
+    pub loot: &'static str,
+}
+
+/// The most blocks plugins can add (state ids are 16 bits and vanilla uses 37,840).
+pub const MAX_CUSTOM: usize = 4096;
+
+static CUSTOM: OnceLock<Vec<Custom>> = OnceLock::new();
+static BUILT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Say which blocks plugins add. This has to happen before the registry is first used,
+/// because every table is built once from it: false when that is too late, or when it
+/// was said before.
+pub fn install_custom(list: Vec<Custom>) -> bool {
+    !BUILT.load(std::sync::atomic::Ordering::SeqCst) && CUSTOM.set(list).is_ok()
+}
+
+/// The blocks plugins add. Tests always run with two of them, so that every table and
+/// every test meets states beyond vanilla's.
+fn custom_list() -> &'static [Custom] {
+    #[cfg(test)]
+    {
+        static TEST: [Custom; 2] = [
+            Custom {
+                name: TEST_STONE,
+                template: "stone",
+                hardness: Some(3.0),
+                blast_resistance: Some(9.0),
+                emission: Some(7),
+                tool: Some("pickaxe"),
+                tier: 2,
+                requires_tool: true,
+                loot: "flint_test:blocks/glow_stone",
+            },
+            Custom { name: TEST_PLANKS, template: "oak_planks", hardness: None, blast_resistance: None, emission: None, tool: Some("axe"), tier: 0, requires_tool: false, loot: "flint_test:blocks/planks" },
+        ];
+        &TEST
+    }
+    #[cfg(not(test))]
+    CUSTOM.get().map_or(&[], |v| v.as_slice())
+}
+
+/// The two plugin blocks every test build has: a stone-like one that glows, and a copy
+/// of oak planks.
+#[cfg(test)]
+pub const TEST_STONE: &str = "flint_test:glow_stone";
+#[cfg(test)]
+pub const TEST_PLANKS: &str = "flint_test:planks";
 
 pub mod flag {
     pub const AIR: u16 = 1;
@@ -62,7 +139,13 @@ impl StateInfo {
 }
 
 pub struct Registry {
+    /// Vanilla's blocks, then the ones plugins add.
     pub blocks: Vec<BlockDef>,
+    /// How many of `blocks` are vanilla's, and how many states those have.
+    pub vanilla_blocks: usize,
+    pub vanilla_states: usize,
+    /// For each plugin block, in order: its template's state and block index.
+    templates: Vec<(u16, u16)>,
     by_name: HashMap<&'static str, u16>,
     state_block: Vec<u16>,
     pub info: Vec<StateInfo>,
@@ -137,6 +220,32 @@ pub fn registry() -> &'static Registry {
                 state_block[s as usize] = bi as u16;
             }
         }
+        // The blocks plugins add: one state each after vanilla's, starting as a copy of
+        // their template.
+        BUILT.store(true, std::sync::atomic::Ordering::SeqCst);
+        let (vanilla_blocks, vanilla_states) = (blocks.len(), ns);
+        let mut templates = Vec::new();
+        for c in custom_list() {
+            let template = by_name.get(c.template).map(|&i| &blocks[i as usize]).filter(|b| (b.base as usize) < vanilla_states && b.props.is_empty());
+            let Some(template) = template else {
+                log::error!("Block {} is left out: its template {} is not a vanilla block with one state", c.name, c.template);
+                continue;
+            };
+            if by_name.contains_key(c.name) || !c.name.contains(':') || templates.len() >= MAX_CUSTOM {
+                log::error!("Block {} is left out: its name is taken or has no namespace, or there are too many blocks", c.name);
+                continue;
+            }
+            let (state, t_state, t_block) = (info.len() as u16, template.base, by_name[c.template]);
+            let mut facts = info[t_state as usize];
+            facts.hardness = c.hardness.unwrap_or(facts.hardness);
+            facts.emission = c.emission.unwrap_or(facts.emission).min(15);
+            facts.flags = if c.requires_tool { facts.flags | flag::REQUIRES_TOOL } else { facts.flags & !flag::REQUIRES_TOOL };
+            info.push(facts);
+            by_name.insert(c.name, blocks.len() as u16);
+            state_block.push(blocks.len() as u16);
+            blocks.push(BlockDef { name: c.name, base: state, default: state, props: Vec::new() });
+            templates.push((t_state, t_block));
+        }
         let mut r = Rd { b: BIOMES_BIN, i: 0 };
         let nb = r.u16() as usize;
         let mut biomes = Vec::with_capacity(nb);
@@ -147,7 +256,7 @@ pub fn registry() -> &'static Registry {
             biomes.push((name, bid));
             biome_by_name.insert(name, i as u8);
         }
-        Registry { blocks, by_name, state_block, info, shapes, biomes, biome_by_name }
+        Registry { blocks, vanilla_blocks, vanilla_states, templates, by_name, state_block, info, shapes, biomes, biome_by_name }
     })
 }
 
@@ -176,6 +285,52 @@ impl Registry {
     #[inline]
     pub fn info(&self, state: u16) -> &StateInfo {
         &self.info[state as usize]
+    }
+
+    /// Every state there is: vanilla's and one for each block plugins add.
+    #[inline]
+    pub fn state_count(&self) -> usize {
+        self.info.len()
+    }
+
+    /// Whether a state belongs to a block a plugin added.
+    #[inline]
+    pub fn is_custom(&self, state: u16) -> bool {
+        state as usize >= self.vanilla_states
+    }
+
+    /// The blocks plugins added, in order (block index `vanilla_blocks + i`, state
+    /// `vanilla_states + i`), each with its template's state and block index.
+    pub fn custom(&self) -> impl Iterator<Item = (&'static Custom, u16, u16)> + '_ {
+        // Left-out entries keep the two lists apart, so pair them by name.
+        self.blocks[self.vanilla_blocks..].iter().zip(&self.templates).map(|(b, &(s, t))| (custom_list().iter().find(|c| c.name == b.name).expect("a plugin block"), s, t))
+    }
+
+    /// The vanilla state a plugin block's state was copied from (None for vanilla states).
+    #[inline]
+    pub fn template_of(&self, state: u16) -> Option<u16> {
+        self.templates.get((state as usize).checked_sub(self.vanilla_states)?).map(|t| t.0)
+    }
+
+    /// Give a table with one row per vanilla state a row for each plugin block too: a
+    /// copy of its template's. Every such table needs this once, where it is built.
+    pub fn extend_states<T: Clone>(&self, rows: &mut Vec<T>) {
+        debug_assert_eq!(rows.len(), self.vanilla_states, "a per-state table of another size");
+        rows.truncate(self.vanilla_states);
+        for &(state, _) in &self.templates {
+            let row = rows[state as usize].clone();
+            rows.push(row);
+        }
+    }
+
+    /// The same for a table with one row per vanilla block.
+    pub fn extend_blocks<T: Clone>(&self, rows: &mut Vec<T>) {
+        debug_assert_eq!(rows.len(), self.vanilla_blocks, "a per-block table of another size");
+        rows.truncate(self.vanilla_blocks);
+        for &(_, block) in &self.templates {
+            let row = rows[block as usize].clone();
+            rows.push(row);
+        }
     }
 
     /// Index of the block a state belongs to (registry order of `blocks.bin`).
@@ -259,5 +414,33 @@ mod tests {
         let torch = r.state("torch", |_| None).unwrap();
         assert_eq!(r.info(torch).emission, 14);
         assert_eq!(r.biomes[r.biome("plains").unwrap() as usize].1, 1);
+    }
+
+    #[test]
+    fn plugin_blocks_come_after_vanilla_as_copies_of_their_template() {
+        let r = registry();
+        assert_eq!((r.vanilla_states, r.state_count()), (ids::JAVA_STATE_COUNT, ids::JAVA_STATE_COUNT + 2));
+        let glow = r.state(TEST_STONE, |_| None).unwrap();
+        let planks = r.state(TEST_PLANKS, |_| None).unwrap();
+        assert_eq!((glow as usize, planks as usize), (ids::JAVA_STATE_COUNT, ids::JAVA_STATE_COUNT + 1));
+        assert!(r.is_custom(glow) && !r.is_custom(ids::STONE));
+        assert_eq!(r.template_of(glow), Some(ids::STONE));
+        assert_eq!(r.template_of(ids::STONE), None);
+        // Its own name, hardness and light; the rest is the template's.
+        let (b, stone) = (r.block_of(glow), r.info(ids::STONE));
+        assert_eq!((b.name, b.id().as_ref(), b.state_count()), (TEST_STONE, TEST_STONE, 1));
+        assert_eq!(r.block_of(ids::STONE).id(), "minecraft:stone");
+        assert_eq!((r.info(glow).hardness, r.info(glow).emission), (3.0, 7));
+        assert_eq!((r.info(glow).flags, r.info(glow).shape, r.info(glow).dampening), (stone.flags | flag::REQUIRES_TOOL, stone.shape, stone.dampening));
+        assert!(!r.info(planks).has(flag::REQUIRES_TOOL));
+        assert_eq!(r.custom().map(|(c, s, _)| (c.name, s)).collect::<Vec<_>>(), [(TEST_STONE, ids::STONE), (TEST_PLANKS, r.block("oak_planks").unwrap().default)]);
+        assert_eq!(r.props(glow).count(), 0);
+        assert_eq!(r.block_index(planks) as usize, r.vanilla_blocks + 1);
+        // Tables grow by a copy of the template's row.
+        let mut rows: Vec<u32> = (0..r.vanilla_states as u32).collect();
+        r.extend_states(&mut rows);
+        assert_eq!(rows[glow as usize], ids::STONE as u32);
+        // Too late to add blocks once the registry is built.
+        assert!(!install_custom(Vec::new()));
     }
 }

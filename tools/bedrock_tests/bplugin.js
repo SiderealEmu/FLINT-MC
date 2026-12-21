@@ -10,7 +10,10 @@
 // messages between plugins.
 // With the gems plugin (plugin-sdk/examples/gems) too, it checks items of a plugin's own:
 // the pack Flint builds comes over the game connection piece by piece, the items are in
-// the item list and the creative inventory, and arrive under their own ids.
+// the item list and the creative inventory, and arrive under their own ids. Its blocks
+// (ruby ore, block of ruby) are real Bedrock blocks: they are in the block list of
+// StartGame with their look and hardness, their textures are in the pack, they are placed
+// with their items and dug in survival at their own speed.
 const bedrock = require('bedrock-protocol')
 const fs = require('fs')
 const zlib = require('zlib')
@@ -64,7 +67,17 @@ function unzip(buf) {
 
 // The gems plugin's items, as a Bedrock player gets them: real items of their own, with
 // the pack that draws them sent over the game connection.
-async function gems(c, run, pack, eye) {
+// The network id of a block without states: FNV-1a over its little-endian NBT
+// {name: <id>, states: {}}, as the game works it out for every block.
+function blockHash(name) {
+  const n = Buffer.from(name)
+  const b = Buffer.concat([Buffer.from([10, 0, 0, 8, 4, 0]), Buffer.from('name'), Buffer.from([n.length & 255, n.length >> 8]), n, Buffer.from([10, 6, 0]), Buffer.from('states'), Buffer.from([0, 0])])
+  let h = 0x811c9dc5
+  for (const x of b) h = Math.imul(h ^ x, 0x01000193) >>> 0
+  return h
+}
+
+async function gems(c, run, pack, eye, start) {
   const tips = () => (c.got.text || []).filter(t => t.type === 'tip' || t.type === 'jukebox_popup' || t.type === 'popup').map(t => t.message)
   const listed = ((pack.info && pack.info.texture_packs) || [])[0]
   check('the server lists its pack while a Bedrock player joins', listed && /^[0-9a-f-]{36}$/.test(listed.uuid) && listed.version === '1.0.0' && pack.info.must_accept === false && listed.cdn_url === '', short(pack.info))
@@ -82,9 +95,16 @@ async function gems(c, run, pack, eye) {
     manifest.modules.length === 1 && manifest.modules[0].type === 'resources', short(manifest))
   const png = n => files[n] && files[n].subarray(0, 8).toString('hex') === '89504e470d0a1a0a'
   const lang = String(files['texts/en_US.lang'] || '')
-  check('each item has its picture and name in the pack', atlas.texture_name === 'atlas.items' && atlas.texture_data && ['ruby', 'wand'].every(n => atlas.texture_data[`gems:${n}`] &&
-    atlas.texture_data[`gems:${n}`].textures === `textures/items/gems/${n}` && png(`textures/items/gems/${n}.png`)) && lang.includes('item.gems:ruby.name=Ruby') && lang.includes('item.gems:wand.name=Magic Wand'),
+  check('each item has its picture and name in the pack', atlas.texture_name === 'atlas.items' && atlas.texture_data && ['ruby', 'wand'].every(n => atlas.texture_data[`flint_gems_${n}`] &&
+    atlas.texture_data[`flint_gems_${n}`].textures === `textures/items/gems/${n}` && png(`textures/items/gems/${n}.png`)) && lang.includes('item.gems:ruby.name=Ruby') && lang.includes('item.gems:wand.name=Magic Wand'),
     short(Object.keys(files)) + ' ' + short(atlas) + ' ' + short(lang))
+  let terrain = {}, sounds = {}
+  try { terrain = JSON.parse(files['textures/terrain_texture.json']); sounds = JSON.parse(files['blocks.json']) } catch (e) { console.log('ERR pack blocks', e.message) }
+  const tex = terrain.texture_data || {}
+  check('each block has its textures, sound and name in the pack', terrain.texture_name === 'atlas.terrain' &&
+    ['ruby_ore', 'ruby_block', 'ruby_block_top'].every(n => tex[`flint_gems_${n}`] && tex[`flint_gems_${n}`].textures === `textures/blocks/gems/${n}` && png(`textures/blocks/gems/${n}.png`)) &&
+    sounds['gems:ruby_ore'] && sounds['gems:ruby_ore'].sound === 'stone' && sounds['gems:ruby_block'] && sounds['gems:ruby_block'].sound === 'metal' &&
+    lang.includes('tile.gems:ruby_ore.name=Ruby Ore') && lang.includes('tile.gems:ruby_block.name=Block of Ruby'), short(terrain) + ' ' + short(sounds) + ' ' + short(lang))
   const stacked = (pack.stack && pack.stack.resource_packs) || []
   check('the pack goes on the stack of packs to use', stacked.length === 1 && stacked[0].uuid === id && stacked[0].version === listed.version && pack.stack.must_accept === false, short(pack.stack))
 
@@ -97,11 +117,31 @@ async function gems(c, run, pack, eye) {
   if (!ruby || !wand) return
   const full = v => JSON.stringify(v, (k, x) => typeof x === 'bigint' ? x.toString() : x)
   const rc = full(ruby.nbt), wc = full(wand.nbt)
-  check('they carry their picture, name, stack size and look', rc.includes('"minecraft:icon"') && rc.includes('"gems:ruby"') && rc.includes('"Ruby"') && wc.includes('"gems:wand"') && wc.includes('"Magic Wand"') &&
+  check('they carry their picture, name, stack size and look', rc.includes('"minecraft:icon"') && rc.includes('"flint_gems_ruby"') && rc.includes('"Ruby"') && wc.includes('"flint_gems_wand"') && wc.includes('"Magic Wand"') &&
     wc.includes('"minecraft:hand_equipped"') && wc.includes('"minecraft:glint"') && wc.includes('"minecraft:max_stack_size"') && !rc.includes('"minecraft:glint"'), wc.slice(0, 900))
   const creative = ((c.got.creative_content || [])[0] || {}).items || []
   const offered = id => creative.some(e => e.item && e.item.network_id === id)
   check('they are in the creative inventory', offered(ruby.runtime_id) && offered(wand.runtime_id), creative.length + ' creative items')
+
+  // Blocks: StartGame lists them after the game's own data-driven blocks, each with what
+  // the client needs to draw and dig it; their items are block items like vanilla's.
+  const defs = start.block_properties || []
+  const def = n => { const i = defs.findIndex(b => b.name === n); return i < 0 ? null : { at: i, nbt: full(defs[i].state) } }
+  const oreDef = def('gems:ruby_ore'), blockDef = def('gems:ruby_block')
+  const has = (d, ...parts) => d && parts.every(p => d.nbt.includes(p))
+  check('the plugin blocks are in the block list of StartGame', oreDef && blockDef && defs.length >= 127 && Math.min(oreDef.at, blockDef.at) === defs.length - 2 &&
+    defs.filter(b => b.name.startsWith('minecraft:')).length === defs.length - 2, defs.length + ' blocks, ore at ' + (oreDef && oreDef.at) + ', block at ' + (blockDef && blockDef.at))
+  check('they carry their look, hardness, tool and light', has(oreDef, '"minecraft:material_instances"', '"flint_gems_ruby_ore"', '"minecraft:destructible_by_mining"', '"minecraft:geometry.full_block"',
+    '"minecraft:is_pickaxe_item_destructible"', '"minecraft:iron_tier_destructible"', '"requires_correct_tool_for_drops"') && !has(oreDef, '"minecraft:light_emission"') &&
+    has(blockDef, '"flint_gems_ruby_block"', '"flint_gems_ruby_block_top"', '"minecraft:light_emission"', '"minecraft:stone_tier_destructible"') && /"value":\{"type":"float","value":3\}/.test(oreDef.nbt) &&
+    /"value":\{"type":"float","value":5\}/.test(blockDef.nbt), short(oreDef && oreDef.nbt.slice(0, 1500)))
+  const oreItem = reg.find(i => i.name === 'gems:ruby_ore'), blockItem = reg.find(i => i.name === 'gems:ruby_block')
+  const oreHash = blockHash('gems:ruby_ore'), rubyBlockHash = blockHash('gems:ruby_block')
+  const offeredBlock = (id, hash) => creative.some(e => e.item && e.item.network_id === id && (e.item.block_runtime_id >>> 0) === hash)
+  check('their items are block items in the item list and the creative inventory', oreItem && blockItem && !oreItem.component_based && !blockItem.component_based &&
+    offeredBlock(oreItem.runtime_id, oreHash) && offeredBlock(blockItem.runtime_id, rubyBlockHash),
+    short(oreItem && { id: oreItem.runtime_id, c: oreItem.component_based, v: oreItem.version }) + ' ' + short(creative.filter(e => e.item && oreItem && e.item.network_id === oreItem.runtime_id)))
+  if (!oreItem || !blockItem) return
 
   // /gems hands them out under those ids.
   await run('/clear')
@@ -109,8 +149,11 @@ async function gems(c, run, pack, eye) {
   let r = await run('/gems', 900)
   const got = (c.got.inventory_slot || []).filter(p => p.item && p.item.network_id !== 0)
   const wandSlot = got.filter(p => p.item.network_id === wand.runtime_id).pop(), rubySlot = got.filter(p => p.item.network_id === ruby.runtime_id).pop()
-  check("/gems gives the plugin's items under their own ids", r.some(t => t.includes('A magic wand and 8 rubies')) && wandSlot && wandSlot.item.count === 1 && rubySlot && rubySlot.item.count === 8,
+  check("/gems gives the plugin's items under their own ids", r.some(t => t.includes('A magic wand, 8 rubies')) && wandSlot && wandSlot.item.count === 1 && rubySlot && rubySlot.item.count === 8,
     short(r) + ' ' + short(got.map(p => [p.slot, p.item.network_id, p.item.count])))
+  const oreSlot = got.filter(p => p.item.network_id === oreItem.runtime_id).pop(), blockSlot = got.filter(p => p.item.network_id === blockItem.runtime_id).pop()
+  check('the blocks arrive as block items', oreSlot && oreSlot.item.count === 4 && (oreSlot.item.block_runtime_id >>> 0) === oreHash && blockSlot && blockSlot.item.count === 4 &&
+    (blockSlot.item.block_runtime_id >>> 0) === rubyBlockHash, short(got.map(p => [p.slot, p.item.network_id, p.item.count, p.item.block_runtime_id])) + ' hashes ' + oreHash + ' ' + rubyBlockHash)
   r = await run('/gems count')
   check('the plugin finds its items in an inventory by id', r.some(t => t.includes('You hold 8 rubies')), short(r))
   r = await run('/execute if items entity BedPlug container.* minecraft:recovery_compass[minecraft:custom_data~{"flint:item":"gems:ruby"}]')
@@ -133,6 +176,7 @@ async function gems(c, run, pack, eye) {
   r = await run('/gems count')
   check('another item does not act as the wand', !tips().some(t => t.includes('Rubies left')) && r.some(t => t.includes('You hold 7 rubies')), short(tips()) + ' ' + short(r))
   await run('/effect clear BedPlug')
+  if (oreSlot && blockSlot) await gemBlocks(c, run, eye, { ore: oreSlot, block: blockSlot, oreHash, rubyBlockHash, ruby: ruby.runtime_id, blockItem: blockItem.runtime_id, rid: BigInt(start.runtime_entity_id) })
   await run('/clear')
 
   // A player whose game does not fetch the pack plays all the same.
@@ -144,6 +188,78 @@ async function gems(c, run, pack, eye) {
   check('a player who skips the pack still joins', spawned, '')
   try { g.close() } catch (e) {}
   await sleep(300)
+}
+
+// The gems plugin's blocks in the world, as a Bedrock player meets them. To the game
+// they are blocks like any other: it draws them from the pack, knows how hard they are,
+// and digs them itself; the server checks the digging against the same numbers.
+async function gemBlocks(c, run, eye, g) {
+  const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z)
+  const ore = { x: fx, y: fy, z: fz - 2 }, block = { x: fx - 1, y: fy, z: fz - 2 }
+  const at = (p, q) => p.position.x === q.x && p.position.y === q.y && p.position.z === q.z
+  const updates = q => (c.got.update_block || []).filter(p => at(p, q) && p.layer === 0).map(p => p.block_runtime_id >>> 0)
+  const air = blockHash('minecraft:air')
+  await run(`/fill ${fx - 2} ${fy} ${fz - 3} ${fx + 1} ${fy + 2} ${fz - 1} minecraft:air`)
+  await run(`/fill ${fx - 2} ${fy - 1} ${fz - 3} ${fx + 1} ${fy - 1} ${fz - 1} minecraft:grass_block`)
+  await run(`/tp BedPlug ${eye.x} ${fy} ${eye.z}`)
+  for (let i = 0; i < 4; i++) { input(c, eye); await sleep(50) }
+
+  // Placing: a click on the top of the ground with the block's item in the hand.
+  const place = (slot, on) => c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use', actions: [],
+    transaction_data: { action_type: 'click_block', trigger_type: 'player_input', block_position: on, face: 1, hotbar_slot: slot.slot, hand: 'main_hand',
+      held_item: slot.item, player_pos: eye, click_pos: { x: 0.5, y: 1, z: 0.5 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
+  c.got.update_block = []; c.got.text = []
+  place(g.ore, { x: ore.x, y: ore.y - 1, z: ore.z })
+  await sleep(400)
+  place(g.block, { x: block.x, y: block.y - 1, z: block.z })
+  await sleep(400)
+  const placedOre = updates(ore), placedBlock = updates(block)
+  let r = await run(`/execute if block ${ore.x} ${ore.y} ${ore.z} gems:ruby_ore`)
+  check('a plugin block is placed with its item and sent under its own id', placedOre.length >= 1 && placedOre.every(h => h === g.oreHash) && placedBlock.length >= 1 && placedBlock.every(h => h === g.rubyBlockHash) &&
+    r.some(t => t.includes('Test passed')), short(placedOre) + ' ' + short(placedBlock) + ' want ' + g.oreHash + ' ' + g.rubyBlockHash + ' ' + short(r))
+  // A second block of ruby on the first: the plugin hears of it by the block's name.
+  c.got.text = []
+  place(g.block, block)
+  await sleep(500)
+  const tip = (c.got.text || []).filter(t => t.type === 'tip' || t.type === 'jukebox_popup' || t.type === 'popup').map(t => t.message)
+  check('the plugin hears its block being placed by name', tip.some(t => t.includes('A ruby pillar!')), short(c.got.text))
+  await run(`/setblock ${block.x} ${block.y + 1} ${block.z} minecraft:air`)
+
+  // Digging in survival with an iron pickaxe. The game digs by itself and says when it
+  // is through; the server counts with the block's own hardness. Ruby ore (hardness 3)
+  // takes 15 ticks: a break claimed after 5 happens when the 15 are over, and drops rubies.
+  await run('/kill @e[type=item]')
+  await run('/effect give BedPlug minecraft:resistance 60 4 true') // flat worlds are full of slimes
+  await run('/gamemode survival')
+  await run('/item replace entity BedPlug hotbar.0 with minecraft:iron_pickaxe')
+  const none = { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: { has_nbt: 'false', can_place_on: [], can_destroy: [] } }
+  c.queue('mob_equipment', { runtime_entity_id: g.rid, item: none, slot: 0, selected_slot: 0, window_id: 'inventory' })
+  await sleep(300)
+  // Dig at `pos`, claim the break after `claim` ticks; the time until the server broke it.
+  const dig = async (pos, claim) => {
+    c.got.update_block = []; c.got.add_item_entity = []
+    const act = a => ({ block_action: [{ action: a, position: pos, face: 1 }] })
+    const t0 = Date.now()
+    let took = null
+    input(c, eye, act('start_break'))
+    for (let i = 1; i < 80 && took === null; i++) {
+      await sleep(50)
+      input(c, eye, i < claim ? act('crack_break') : i === claim ? act('predict_break') : {})
+      if (updates(pos).includes(air)) took = Date.now() - t0
+    }
+    await sleep(400)
+    return took
+  }
+  let took = await dig(ore, 5)
+  let drops = (c.got.add_item_entity || []).map(p => p.item.network_id)
+  check('ruby ore is dug at its own speed and drops rubies', took !== null && took > 550 && took < 1300 && drops.length >= 1 && drops.every(id => id === g.ruby), took + ' ms, drops ' + short(drops) + ' ruby ' + g.ruby)
+  // The block of ruby (hardness 5, 25 ticks) drops itself.
+  took = await dig(block, 24)
+  drops = (c.got.add_item_entity || []).map(p => p.item.network_id)
+  check('the block of ruby takes longer and drops itself', took !== null && took > 1100 && took < 1900 && drops.length === 1 && drops[0] === g.blockItem, took + ' ms, drops ' + short(drops) + ' block item ' + g.blockItem)
+  await run('/gamemode creative')
+  await run('/kill @e[type=item]')
+  await run('/effect clear BedPlug')
 }
 
 // The warden plugin's side of the API, as a Bedrock player gets it.
@@ -366,7 +482,7 @@ async function main() {
   check('/spawn teleports', r.some(t => t.includes('Whoosh!')) && mv && Math.abs(mv.position.x - (bx + 15)) > 5, short(r) + ' ' + short(mv && mv.position))
 
   if ((await run('/plugins')).some(t => t.includes('warden'))) await warden(c, run, texts, bx, Math.round(eye.y - 1.62), bz)
-  if ((await run('/plugins')).some(t => t.includes('gems'))) await gems(c, run, pack, eye)
+  if ((await run('/plugins')).some(t => t.includes('gems'))) await gems(c, run, pack, eye, start)
 
   let pass = 0
   for (const [n, ok, d] of results) { console.log((ok ? 'PASS ' : 'FAIL ') + n + (ok ? '' : ' -- ' + d)); if (ok) pass++ }

@@ -63,10 +63,18 @@ pub fn preload(s: &Settings) {
         return;
     }
     let Some(mut rt) = Runtime::load(s) else { return };
-    if let Some(reg) = content::Registry::build(rt.content(), crate::bedrock::first_custom_item_id()) {
+    let checked = content::check(rt.content());
+    // Blocks first: every block table is built from the block registry, and the registry
+    // is built the first time anything asks for it, which building the packs does.
+    let customs = checked.customs();
+    if !customs.is_empty() && !crate::data::blocks::install_custom(customs) {
+        log::error!("the plugins' blocks came too late for the block tables: they are missing in this run");
+    }
+    if let Some(reg) = content::Registry::build(checked, crate::bedrock::first_custom_item_id()) {
         log::info!(
-            "Plugins add {} item(s); resource packs: Java {} KiB, Bedrock {} KiB",
-            reg.items.len(),
+            "Plugins add {} item(s) and {} block(s); resource packs: Java {} KiB, Bedrock {} KiB",
+            reg.items.len() - reg.blocks.len(),
+            reg.blocks.len(),
             reg.java.zip.len().div_ceil(1024),
             reg.bedrock.zip.len().div_ceil(1024)
         );
@@ -85,7 +93,7 @@ pub fn preload(s: &Settings) {
 /// Whether freshly loaded plugins (a reload) declare other content than the server
 /// started with, which stays as it is until a restart.
 pub fn content_differs(rt: &mut Runtime) -> bool {
-    let fresh = content::Registry::build(rt.content(), crate::bedrock::first_custom_item_id());
+    let fresh = content::Registry::build(content::check(rt.content()), crate::bedrock::first_custom_item_id());
     match (content::get(), fresh) {
         (None, None) => false,
         (Some(have), Some(new)) => !have.same_as(&new),

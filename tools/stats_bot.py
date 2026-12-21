@@ -3,8 +3,9 @@
 # 1, answered by award_stats with whatever changed) and plays in survival in between: time
 # passes, it sneaks, walks, sprints, jumps, falls five blocks, mines a stone with a pickaxe,
 # picks the drop up, throws the pickaxe away, places a block, crafts planks, opens a chest,
-# kills a pig and dies. Two scoreboard objectives with statistic criteria follow along. At
-# the end it leaves and joins again: everything is sent once more, with one more leave_game.
+# throws a snowball, uses a spawn egg, flint and steel and a bucket, kills a pig and dies.
+# Two scoreboard objectives with statistic criteria follow along. At the end it leaves and
+# joins again: everything is sent once more, with one more leave_game.
 #
 # The server runs in offline mode on a flat world, with ops.json naming the bot:
 #   python3 tools/stats_bot.py ops > <server folder>/ops.json
@@ -212,6 +213,23 @@ a.use_on(BX + 1, y, BZ + 1, 1); a.pump(0.5)
 shown = len(a.opened()) > n
 a.close(); a.pump(0.2); a.request()
 ok &= expect(shown and changed('custom', 'open_chest') == 1, f'a chest opened: screen {shown}, open_chest {changed("custom", "open_chest")}')
+
+# Items put to use in other ways: thrown, clicked onto a block, poured out and filled.
+def hold(item, n=1):
+    run(f'item replace entity {NAME} weapon.mainhand with {item} {n}', 0.1)
+    wait(lambda: a.slot(36, 0)[0] == ITEM[item], 2.0)
+mark()
+hold('snowball', 4); a.use_item(0.0, 0.0); a.pump(0.4)
+hold('pig_spawn_egg'); a.use_on(BX - 2, y - 1, BZ + 2, 1); a.pump(0.4)
+hold('flint_and_steel'); a.use_on(BX - 3, y - 1, BZ - 3, 1); a.pump(0.4)
+hold('water_bucket')
+yaw, pitch = a.look_at(BX + 2.5, y, BZ - 1.5); a.pump(0.1)
+a.use_item(yaw, pitch); wait(lambda: a.slot(36, 0)[0] == ITEM['bucket'], 2.0)
+a.use_item(yaw, pitch); wait(lambda: a.slot(36, 0)[0] == ITEM['water_bucket'], 2.0)
+a.request()
+used = tuple(changed('used', n) for n in ('snowball', 'pig_spawn_egg', 'flint_and_steel', 'water_bucket', 'bucket'))
+ok &= expect(used == (1, 1, 1, 1, 1), f'a snowball thrown, a spawn egg and flint and steel used on blocks, water poured out and scooped up: {used}')
+run('kill @e[type=pig,distance=..20]', 0.5)
 
 # A kill: the kind of mob, the mob kills and the damage dealt (half a heart was all it had).
 mark()

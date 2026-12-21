@@ -201,6 +201,10 @@ impl Host for Mock {
     fn play_sound(&mut self, sound: &str, _at: Location, _volume: f32, _pitch: f32, only: Option<i32>) {
         self.log.push(format!("sound {sound} {only:?}"));
     }
+    fn spawn_particle(&mut self, particle: &str, _at: Location, count: u32, _spread: Vec3, _speed: f32, _only: Option<i32>) -> Result<(), String> {
+        self.log.push(format!("particle {particle} x{count}"));
+        Ok(())
+    }
     fn game_rule(&self, name: &str) -> Option<String> {
         (name == "keep_inventory").then(|| "false".into())
     }
@@ -396,12 +400,20 @@ fn plugins_bring_their_own_items() {
 
     // What the plugins add is asked before they are enabled, with no server there yet.
     let declared = rt.content();
-    let names: Vec<(&str, &str, &str)> = declared.iter().map(|(plugin, it)| (plugin.as_str(), it.name.as_str(), it.display_name.as_str())).collect();
+    let names: Vec<(&str, &str, &str)> = declared.items.iter().map(|(plugin, it)| (plugin.as_str(), it.name.as_str(), it.display_name.as_str())).collect();
     assert_eq!(names, [("gems", "ruby", "Ruby"), ("gems", "wand", "Magic Wand")]);
-    let reg = content::Registry::build(declared, 900).expect("the items are good");
+    // and its blocks: an ore that drops rubies to an iron pickaxe, a block that glows
+    let blocks: Vec<(&str, &str, BlockMaterial, f32, u8, ToolLevel)> = declared.blocks.iter().map(|(_, b)| (b.name.as_str(), b.display_name.as_str(), b.material, b.hardness, b.light, b.needs)).collect();
+    assert_eq!(blocks, [("ruby_ore", "Ruby Ore", BlockMaterial::Stone, 3.0, 0, ToolLevel::Iron), ("ruby_block", "Block of Ruby", BlockMaterial::Metal, 5.0, 6, ToolLevel::Stone)]);
+    assert!(matches!(&declared.blocks[0].1.drops, BlockDrops::Items(d) if (d.item.as_str(), d.min, d.max) == ("gems:ruby", 1, 2)));
+    assert!(matches!(declared.blocks[1].1.drops, BlockDrops::Itself));
+    assert!(declared.blocks[1].1.top.is_some() && declared.blocks[1].1.bottom.is_none());
+    let reg = content::Registry::build(content::check(declared), 900).expect("the items and blocks are good");
     let (ruby, wand) = (reg.item("gems:ruby").unwrap(), reg.item("gems:wand").unwrap());
     assert_eq!((ruby.max_stack, ruby.handheld, ruby.glint), (64, false, false));
     assert_eq!((wand.max_stack, wand.handheld, wand.glint), (1, true, true));
+    assert_eq!(reg.blocks.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(), ["gems:ruby_block", "gems:ruby_ore"]);
+    assert!(reg.item("gems:ruby_ore").unwrap().block.is_some(), "a block comes with its item");
     // The pictures the plugin carries end up in each edition's pack.
     let java = zip::read(&reg.java.zip);
     let bedrock = zip::read(&reg.bedrock.zip);
@@ -410,6 +422,10 @@ fn plugins_bring_their_own_items() {
     assert_eq!(picture(&java, "assets/gems/textures/item/wand.png"), Some(true));
     assert_eq!(picture(&bedrock, "textures/items/gems/ruby.png"), Some(true));
     assert_eq!(picture(&bedrock, "textures/items/gems/wand.png"), Some(true));
+    assert_eq!(picture(&java, "assets/gems/textures/block/ruby_ore.png"), Some(true));
+    assert_eq!(picture(&java, "assets/gems/textures/block/ruby_block_top.png"), Some(true));
+    assert_eq!(picture(&bedrock, "textures/blocks/gems/ruby_ore.png"), Some(true));
+    assert_eq!(picture(&bedrock, "textures/blocks/gems/ruby_block_top.png"), Some(true));
 
     // From then on the plugin uses its items by id like any other.
     let mut g = Mock::new();
@@ -421,6 +437,7 @@ fn plugins_bring_their_own_items() {
     assert!(rt.on_command(&mut g, command(&cmds, "gems"), CommandSender::Player(steve.clone()), &[]));
     let log = g.take();
     assert!(log.contains(&"give 1 gems:wand 1".to_string()) && log.contains(&"give 1 gems:ruby 8".to_string()), "{log:?}");
+    assert!(log.contains(&"give 1 gems:ruby_ore 4".to_string()) && log.contains(&"give 1 gems:ruby_block 4".to_string()), "{log:?}");
     // Someone who is not an operator mines for them instead.
     let alex = g.get(2).unwrap();
     assert!(rt.on_command(&mut g, command(&cmds, "gems"), CommandSender::Player(alex.clone()), &[]));
@@ -441,6 +458,18 @@ fn plugins_bring_their_own_items() {
     // Without rubies the wand does nothing.
     assert!(!rt.on_interact(&mut g, &alex, Hand::MainHand, Some(&held), None));
     assert_eq!(g.take(), ["bar 2 §cThe wand needs a ruby"]);
+
+    // A plugin's block is named in events and calls like any other: a block of ruby
+    // stood on another one sparkles.
+    assert!(rt.on_block_place(&mut g, &steve, block(5, -60, 5), "gems:ruby_block"));
+    assert!(g.take().is_empty(), "one block alone is just a block");
+    g.blocks.insert((5, -60, 5), "gems:ruby_block".into());
+    assert!(rt.on_block_place(&mut g, &steve, block(5, -59, 5), "gems:ruby_block"));
+    let log = g.take();
+    assert!(log.iter().any(|l| l.starts_with("particle minecraft:firework")), "{log:?}");
+    assert!(log.contains(&"bar 1 §dA ruby pillar!".to_string()), "{log:?}");
+    assert!(rt.on_block_place(&mut g, &steve, block(5, -58, 5), "gems:ruby_ore"));
+    assert!(g.take().is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -560,7 +589,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.3.0", b"flint:plugin/server@0.9.0");
+    let (from, to) = (b"flint:plugin/server@0.4.0", b"flint:plugin/server@0.9.0");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -576,7 +605,7 @@ fn bad_plugin_files_are_refused() {
     let load = |name: &str| load_one(&engine, &linker, &dir, &dir.join(name), 10, 32 << 20).map(|p| p.info.id);
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.9.0, but this server has 0.3.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.9.0, but this server has 0.4.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only the first hello loads, and the rest is skipped.

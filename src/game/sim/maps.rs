@@ -129,6 +129,7 @@ impl Sim {
         let Some(filled) = items::item_id("filled_map") else { return };
         let mut map = ItemStack::new(filled, 1);
         map.set_component("map_id", Tag::Int(mid));
+        self.used_stat(id, slot);
         let Some(p) = self.players.get_mut(&id) else { return };
         let mut stack = p.inv.slots[slot].clone();
         if !creative {

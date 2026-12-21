@@ -103,3 +103,39 @@ fn sleeping_resets_the_time_since_rest() {
     s.player_stats_tick(id);
     assert_eq!((value(&s, id, custom::TIME_SINCE_REST), value(&s, id, custom::PLAY_TIME)), (0, 31));
 }
+
+#[test]
+fn items_put_to_use_are_counted() {
+    let mut s = sim("stats-used");
+    s.console_command("gamerule spawn_mobs false", false);
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.players.get_mut(&id).unwrap().gamemode = 0;
+    // A spawn egg on the ground, a bucket of water poured out, the empty bucket filled again.
+    give(&mut s, id, "pig_spawn_egg", 1);
+    click(&mut s, id, [2, -61, 0]);
+    assert_eq!(stat(&s, id, "used:pig_spawn_egg"), 1);
+    give(&mut s, id, "water_bucket", 1);
+    s.use_bucket(id, 0, Some(([2, -61, 2], 1)));
+    assert_eq!((stat(&s, id, "used:water_bucket"), s.players[&id].inv.held().info().name), (1, "bucket"));
+    s.use_bucket(id, 0, Some(([2, -60, 2], 1)));
+    assert_eq!((stat(&s, id, "used:bucket"), s.players[&id].inv.held().info().name), (1, "water_bucket"));
+    // An empty hand uses nothing.
+    give(&mut s, id, "", 0);
+    click(&mut s, id, [2, -61, 0]);
+    assert_eq!(s.players[&id].stats.all().iter().filter(|(st, _)| st.ty == stats::USED).count(), 3);
+}
+
+#[test]
+fn what_a_mob_absorbs_is_counted_for_the_attacker() {
+    let mut s = sim("stats-absorbed");
+    s.console_command("gamerule spawn_mobs false", false);
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let p = s.players.get_mut(&id).unwrap();
+    (p.gamemode, p.attack_ticker) = (0, 100);
+    let pig = s.summon_nbt("pig", [1.5, -60.0, 0.5], &Default::default()).unwrap();
+    s.mobs.list.get_mut(&pig).unwrap().absorption = 4.0;
+    s.attack_mob(id, pig);
+    // A punch is one point: the absorption took it all, the pig lost no health.
+    assert_eq!((value(&s, id, custom::DAMAGE_DEALT_ABSORBED), value(&s, id, custom::DAMAGE_DEALT)), (10, 0));
+    assert_eq!(s.mobs.list[&pig].health, 10.0);
+}

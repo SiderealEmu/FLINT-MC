@@ -55,6 +55,7 @@ pub mod cb {
     pub const KEEP_ALIVE: i32 = 46;
     pub const LEVEL_CHUNK_WITH_LIGHT: i32 = 47;
     pub const LEVEL_EVENT: i32 = 48;
+    pub const LIGHT_UPDATE: i32 = 50;
     pub const LOGIN: i32 = 51;
     pub const MAP_ITEM_DATA: i32 = 53;
     pub const MOVE_VEHICLE: i32 = 59;
@@ -180,6 +181,7 @@ pub mod sb {
     pub const RECIPE_BOOK_CHANGE_SETTINGS: i32 = 47;
     pub const RECIPE_BOOK_SEEN_RECIPE: i32 = 48;
     pub const SET_CARRIED_ITEM: i32 = 54;
+    pub const SET_COMMAND_BLOCK: i32 = 55;
     pub const SET_COMMAND_MINECART: i32 = 56;
     pub const SET_CREATIVE_MODE_SLOT: i32 = 57;
     pub const USE_ITEM_ON: i32 = 66;
