@@ -471,7 +471,14 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   it reaches for). A Bedrock game opens a chest screen only on a chest it can see, so
   that one client is shown a chest above the player's head (two for six rows), the
   screen opens once the client has answered a latency probe sent after it, and the
-  world's own block is shown again when the screen closes.
+  world's own block is shown again when the screen closes. A toast is a packet of its
+  own on Bedrock; the Java game shows toasts only for its own events, so there it is an
+  advancement that is added, completed and removed again in two packets (the toast
+  keeps what it shows). A book is a written book the Java player's hand is shown for
+  the length of the open-book packet, and its pages in a window on Bedrock, which opens
+  books only from the player's own hand. An icon is a private-use character (from
+  U+E300, the same on both editions) that the packs give a picture: a font provider on
+  Java, a glyph sheet on Bedrock, so text with icons is the same text for everyone.
   An event no plugin handles costs one bit test. Each runs sandboxed: memory cap, time limit per
   event, no network, no files outside its folder. A plugin that crashes is disabled and the
   server carries on. `/plugins` lists them and `/plugins reload` reloads them.
@@ -1019,7 +1026,7 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (130 checks) and `bplugin.js` (82 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (137 checks) and `bplugin.js` (86 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs) and
@@ -1057,9 +1064,14 @@ identity, so a login naming a player who is already on the console is taken as a
   title and items (on Bedrock on a chest only that player is shown, after the client's
   answer or a second without one), clicks and shift-clicks reach the plugin and move
   nothing, the plugin changes a slot and closes the menu, a second menu takes the
-  place of the first, and closing shows the real block again. Vanilla's codecs decoded
-  all 154,529 packets of the Java run, the dialogs and menu screens among them. None
-  of this has been seen in the official games yet.
+  place of the first, and closing shows the real block again; a toast arrives as
+  Bedrock's toast packet and as Java's advancement made and removed, a book as a
+  written book in the hand that is opened and taken back (the player keeps what they
+  held and gets no book) and as a window of pages on Bedrock, and the gems plugin's
+  icon is in the Java pack's fonts, in the Bedrock pack's glyph sheet and in the chat
+  line the plugin sends. Vanilla's codecs decoded all 178,060 packets of the Java run,
+  the dialogs, menu screens, toasts and books among them. None of this has been seen
+  in the official games yet.
 - **Device-aware tuning.** Unit tests cover the rules (device classes, the client's request
   as the ceiling, stepping down under trouble and back up, the merged movement of far-away
   mobs ending in the same place). [`tools/tune_bot.py`](../tools/tune_bot.py) plays Java

@@ -21,7 +21,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.6.0";
+pub const API_VERSION: &str = "0.7.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -283,7 +283,7 @@ impl Runtime {
         Some(Runtime { plugins, deadline, commands_dirty: true })
     }
 
-    /// Ask every plugin what it adds to the game: its items and blocks, each with the
+    /// Ask every plugin what it adds to the game: its items, blocks and icons, each with the
     /// plugin's id. The server is not there yet during this call (see `NoServer`).
     pub fn content(&mut self) -> content::Declared {
         let deadline = self.deadline;
@@ -292,6 +292,7 @@ impl Runtime {
             if let Some(c) = call(p, &mut NoServer, deadline, None, |b, s| b.call_content(s)) {
                 out.items.extend(c.items.into_iter().map(|it| (p.info.id.clone(), it)));
                 out.blocks.extend(c.blocks.into_iter().map(|b| (p.info.id.clone(), b)));
+                out.icons.extend(c.icons.into_iter().map(|ic| (p.info.id.clone(), ic)));
             }
         }
         out
@@ -1161,6 +1162,19 @@ impl server::Host for State {
 
     fn set_tab_list(&mut self, player: i32, header: String, footer: String) {
         self.host().set_tab_list(player, &header, &footer)
+    }
+
+    fn show_toast(&mut self, player: i32, toast: Toast) -> Result<(), String> {
+        self.host().show_toast(player, &toast)
+    }
+
+    fn show_book(&mut self, player: i32, book: Book) -> Result<(), String> {
+        self.host().show_book(player, &book)
+    }
+
+    fn icon(&mut self, id: String) -> Option<String> {
+        // Content is the same for the whole run, so this needs nothing of the game.
+        content::get().and_then(|c| c.icon(&id)).map(String::from)
     }
 
     fn schedule(&mut self, delay: u32, period: u32) -> u32 {

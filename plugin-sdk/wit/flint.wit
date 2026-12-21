@@ -27,7 +27,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.6.0;
+package flint:plugin@0.7.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -303,10 +303,23 @@ interface types {
         drops: block-drops,
     }
 
+    /// A small picture of the plugin's own to put in text: chat, titles, boss bars, the
+    /// sidebar, forms, item menus, item names. `server.icon` gives the text that shows
+    /// it. Players of both editions see it through the pack the server sends them.
+    record custom-icon {
+        /// Its name within the plugin: lowercase letters, digits and `_`. The plugin
+        /// `gems` with an icon named `coin` makes `gems:coin`.
+        name: string,
+        /// The picture: the bytes of a PNG file, at most 64x64 and no wider than it is
+        /// tall. It is shown as tall as a line of text.
+        texture: list<u8>,
+    }
+
     /// What a plugin adds to the game itself.
     record content {
         items: list<custom-item>,
         blocks: list<custom-block>,
+        icons: list<custom-icon>,
     }
 
     // ----- forms -----
@@ -444,6 +457,28 @@ interface types {
         other,
     }
 
+    // ----- toasts and books -----
+
+    /// A short notice that slides in at the top of the screen and leaves by itself.
+    record toast {
+        title: string,
+        /// A second line. May be empty.
+        message: string,
+        /// The item pictured beside the text, by id (`minecraft:emerald`, or an item of
+        /// a plugin's own). None: a bell. Java shows the picture; a Bedrock toast is
+        /// text only.
+        icon: option<string>,
+    }
+
+    /// Pages of text to read.
+    record book {
+        title: string,
+        author: string,
+        /// 1 to 100 pages of at most 1024 characters each. A page of a Java book holds
+        /// about 14 short lines; what does not fit is cut off there.
+        pages: list<string>,
+    }
+
     // ----- the screen -----
 
     enum bar-color { pink, blue, red, green, yellow, purple, white }
@@ -515,7 +550,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{edition, game-mode, log-level, dimension, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, plugin-info, form, boss-bar, item-menu};
+    use types.{edition, game-mode, log-level, dimension, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, plugin-info, form, boss-bar, item-menu, toast, book};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -582,6 +617,20 @@ interface server {
     /// Text above and below the player list (the Tab key). Java only: Bedrock has no
     /// such place, and the call does nothing for its players. Empty text removes it.
     set-tab-list: func(player: s32, header: string, footer: string);
+    /// Show a player a toast. Java shows it the way it shows an advancement, so there
+    /// the first line reads "Advancement Made!" for a moment before a longer text.
+    /// An error says what is wrong with the toast.
+    show-toast: func(player: s32, toast: toast) -> result<_, string>;
+    /// Open a book for a player to read. They are given nothing: the book is on their
+    /// screen only. Java opens it as a written book; Bedrock, which cannot open a book
+    /// from the server, shows the pages one below the other in a window to scroll. A
+    /// form the player had open is closed (and answered `closed`). An error says what is
+    /// wrong with the book.
+    show-book: func(player: s32, book: book) -> result<_, string>;
+    /// The text that shows an icon (`gems:coin`) wherever text goes: put it into any
+    /// text the plugin sends. None when no plugin declared that icon (and always in
+    /// `content`, which runs before there are any).
+    icon: func(id: string) -> option<string>;
 
     // ----- the player's state -----
 

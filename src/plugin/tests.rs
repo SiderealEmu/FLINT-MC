@@ -243,6 +243,17 @@ impl Host for Mock {
     fn set_tab_list(&mut self, id: i32, header: &str, footer: &str) {
         self.log.push(format!("tab list {id} {header} / {footer}"));
     }
+    fn show_toast(&mut self, id: i32, toast: &Toast) -> Result<(), String> {
+        if toast.icon.as_deref() == Some("minecraft:nothing") {
+            return Err("unknown item minecraft:nothing".into());
+        }
+        self.log.push(format!("toast {id} {} | {} | {}", toast.title, toast.message, toast.icon.as_deref().unwrap_or("-")));
+        Ok(())
+    }
+    fn show_book(&mut self, id: i32, book: &Book) -> Result<(), String> {
+        self.log.push(format!("book {id} {} by {}: {}", book.title, book.author, book.pages.join(" // ").replace('\n', "/")));
+        Ok(())
+    }
     fn run_command(&mut self, line: &str) -> Vec<String> {
         self.log.push(format!("run {line}"));
         Vec::new()
@@ -468,8 +479,14 @@ fn plugins_bring_their_own_items() {
     assert_eq!(picture(&java, "assets/gems/textures/block/ruby_block_top.png"), Some(true));
     assert_eq!(picture(&bedrock, "textures/blocks/gems/ruby_ore.png"), Some(true));
     assert_eq!(picture(&bedrock, "textures/blocks/gems/ruby_block_top.png"), Some(true));
+    // An icon is a character with a picture: a font file for Java, a glyph sheet for Bedrock.
+    assert_eq!(reg.icons.iter().map(|i| (i.id.as_str(), i.ch)).collect::<Vec<_>>(), [("gems:gem", '\u{E300}')]);
+    assert_eq!(picture(&java, "assets/gems/textures/font/gem.png"), Some(true));
+    assert!(java.iter().any(|(n, _)| n == "assets/minecraft/font/default.json"));
+    assert_eq!(picture(&bedrock, "font/glyph_E3.png"), Some(true));
 
     // From then on the plugin uses its items by id like any other.
+    let _content = content::tests::with_content(reg);
     let mut g = Mock::new();
     g.players[0].op_level = 2;
     rt.enable_all(&mut g);
@@ -480,6 +497,10 @@ fn plugins_bring_their_own_items() {
     let log = g.take();
     assert!(log.contains(&"give 1 gems:wand 1".to_string()) && log.contains(&"give 1 gems:ruby 8".to_string()), "{log:?}");
     assert!(log.contains(&"give 1 gems:ruby_ore 4".to_string()) && log.contains(&"give 1 gems:ruby_block 4".to_string()), "{log:?}");
+    // The plugin asks for the text of its icon and puts it into a chat line.
+    assert!(rt.on_command(&mut g, command(&cmds, "gems"), CommandSender::Player(steve.clone()), &args(&["count"])));
+    let log = g.take();
+    assert!(log.iter().any(|l| l.starts_with("msg 1 §dYou hold ") && l.ends_with(" rubies §f\u{E300}")), "{log:?}");
     // Someone who is not an operator mines for them instead.
     let alex = g.get(2).unwrap();
     assert!(rt.on_command(&mut g, command(&cmds, "gems"), CommandSender::Player(alex.clone()), &[]));
@@ -616,6 +637,20 @@ fn plugins_put_forms_and_bars_on_screens() {
     assert_eq!(g.take(), ["msg 1 §7Come again (4 clicks)"]);
     rt.on_menu_close(&mut g, "menus", &steve, 101);
     assert!(g.take().is_empty());
+
+    // A toast, with the item the plugin wants pictured; what the server says is wrong
+    // with one reaches the player.
+    run(&mut rt, &mut g, "toast", &[]);
+    assert_eq!(g.take(), ["toast 1 §6Kit ready | Type /kits to pick it | minecraft:chest"]);
+    run(&mut rt, &mut g, "toast", &["minecraft:nothing"]);
+    assert_eq!(g.take(), ["msg 1 §cunknown item minecraft:nothing"]);
+    // A book to read: its pages, nothing given.
+    run(&mut rt, &mut g, "rules", &[]);
+    assert_eq!(
+        g.take(),
+        ["book 1 Server rules by Flint: §lRules§r//1. Be kind./2. No griefing./3. Have fun. // Kits//\
+          /kits hands out a starter kit.//leave-kit gives it back. // That is all.//§2Close the book to play."]
+    );
 }
 
 #[test]
@@ -734,7 +769,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.6.0", b"flint:plugin/server@0.9.0");
+    let (from, to) = (b"flint:plugin/server@0.7.0", b"flint:plugin/server@0.9.0");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -750,7 +785,7 @@ fn bad_plugin_files_are_refused() {
     let load = |name: &str| load_one(&engine, &linker, &dir, &dir.join(name), 10, 32 << 20).map(|p| p.info.id);
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.9.0, but this server has 0.6.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.9.0, but this server has 0.7.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only the first hello loads, and the rest is skipped.

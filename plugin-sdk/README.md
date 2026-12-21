@@ -12,7 +12,7 @@ The same `.wasm` file runs on Windows, macOS and Linux, on x86 and ARM. Each plu
 its own sandbox, so a broken or hostile plugin cannot crash the server, read its files or
 reach the network (see [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.6.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.7.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Writing a plugin in Rust
@@ -158,7 +158,8 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
   with `§` color codes (`flint_plugin::color` has them), which both editions show.
 - **The screen:** `show_form` and `close_form`, `show_menu`, `set_menu_item` and
   `close_menu`, `set_boss_bar` and `remove_boss_bar`, `set_sidebar` and `clear_sidebar`,
-  `set_tab_list`: see "Menus and the screen" below.
+  `set_tab_list`, `show_toast`, `show_book`: see "Menus and the screen" below. `icon`
+  gives the text that shows a picture of the plugin's own: see "Icons in text".
 - **Items:** `give_item`, `take_item`, `inventory` and `set_slot` (hotbar 0-8, main 9-35,
   armor 36-39, offhand 40), `ender_chest` and `set_ender_slot`, `drop_item` (an item lying
   in the world). An `ItemStack` carries a custom name, lore, enchantments and damage, and
@@ -365,6 +366,39 @@ Good to know:
   been seen in a real game yet, and the Bedrock block definitions follow the form the
   official server uses for its own blocks, not a custom block seen working in a game.
 
+### Icons in text
+
+An icon is a small picture that goes wherever text goes: a chat line, a title, a boss
+bar, the sidebar, a form, an item's name, an item menu's title. The plugin declares it in
+`content` like an item, and `icon` gives the text that shows it.
+
+```rust
+fn content() -> Content {
+    Content::new().icon(CustomIcon::new("coin", include_bytes!("../assets/coin.png")))
+}
+
+// Anywhere later. The plugin `gems` with an icon named `coin` makes `gems:coin`.
+let coin = flint_plugin::icon("gems:coin");
+player.send_message(&format!("You have 12 §f{coin}"));
+player.set_sidebar("§6Bank", &[&format!("§f{coin} §e12")]);
+```
+
+- The picture is a PNG of at most 64x64, no wider than it is tall. It is shown as tall
+  as a line of text, so 8x8 or 16x16 pixel art looks at home.
+- Behind the scenes an icon is a character of its own (from a range no language uses),
+  the same one for both editions, and each edition's pack gives it the picture: a font
+  entry for Java, a glyph sheet for Bedrock. So the text a plugin builds is the same
+  for everyone, and the icon also works in text a plugin keeps or passes on.
+- An icon takes the colour of the text around it. Put `§f` (white) in front of it to
+  show it as drawn.
+- `icon` gives an empty text for an icon nobody declared, so a plugin may use another
+  plugin's icons when that plugin is there. In `content` itself there are no icons yet.
+- A player who turned the server's pack down sees an empty box instead. `require_pack`
+  (see "Items of your own") keeps such players out.
+- Up to 1,024 icons on a server. Like items, they are fixed until the server restarts.
+- Checked so far by reading both packs back (the font entry and file for Java, the
+  glyph sheet for Bedrock). They have not been seen in a real game yet.
+
 ### Menus and the screen
 
 A plugin says what it wants on a player's screen, never how. Flint shows it with what
@@ -460,6 +494,35 @@ fn on_menu_close(&mut self, player: Player, menu: u32) -> Outcome { Outcome::All
   For a plain list of choices a form (`Form::menu`) is the more comfortable screen on
   a phone.
 
+A toast is a short notice that slides in at the top of the screen and leaves by
+itself; a book is pages of text to read:
+
+```rust
+player.show_toast(&Toast::new("§6Kit ready").message("Type /kits to pick it").icon("minecraft:chest"))?;
+
+let book = Book::new("Server rules", "The staff")
+    .page("§lRules§r\n\n1. Be kind.\n2. No griefing.")
+    .page("Have fun.");
+player.show_book(&book)?;
+```
+
+- A toast has a title, an optional second line and an item pictured beside it (any
+  item by id, a plugin's own too; a bell when none is named). Bedrock shows the two
+  lines and no picture. Java has no toast of its own for servers, so Flint shows it the
+  way the game shows an advancement: the picture, and the text under the heading
+  "Advancement Made!"; with a second line that heading shows first and the text takes
+  its place. Nothing is added to the player's advancements.
+- A book opens on the player's screen and gives them nothing. Java opens a real
+  written book: for the moment the game needs, the player's hand is shown the book,
+  then again what it holds. Bedrock can open a book only from the player's own hand,
+  so there the pages come one below the other in a window to scroll, under the book's
+  title.
+- A book has 1 to 100 pages of at most 1024 characters, and a title of at most 32. A
+  page of a Java book holds about 14 short lines; `\n` starts a new line. Opening a
+  book closes the form, chest or menu the player had open.
+- `show_toast` and `show_book` return an error that says what is wrong (an unknown
+  item, too many pages, a player who is not online).
+
 A boss bar, a sidebar and the player list:
 
 ```rust
@@ -483,13 +546,14 @@ player.set_tab_list("§6My server", "§7Have fun");   // "" and "" takes it away
 - The text around the player list is Java's alone: Bedrock has no such place, and the
   call does nothing for its players.
 - What a plugin put on a screen goes away when the plugin stops or is reloaded.
-- Checked so far with scripted clients of both editions, and Java's dialogs and menu
-  screens were read with the game's own code. They have not been seen in a real game
-  yet. Some details rest on how the games are known to behave, not on a test: how a
-  Java game writes a switch and a slider into its answer (Flint reads the plausible
-  forms), whether a Bedrock game leaves labels out of its answer (Flint reads both),
-  and the chest a Bedrock item menu opens on (the method Geyser uses for Java's chest
-  menus).
+- Checked so far with scripted clients of both editions, and Java's dialogs, menu
+  screens, toasts and books were read with the game's own code. They have not been
+  seen in a real game yet. Some details rest on how the games are known to behave, not
+  on a test: how a Java game writes a switch and a slider into its answer (Flint reads
+  the plausible forms), whether a Bedrock game leaves labels out of its answer (Flint
+  reads both), the chest a Bedrock item menu opens on (the method Geyser uses for
+  Java's chest menus), and that a Java game shows a toast for an advancement that is
+  taken away again in the next packet (the method plugins for other servers use).
 
 ### Examples
 
@@ -502,12 +566,12 @@ The [`examples/`](examples) folder shows all of this.
   pets, named and enchanted items, containers, refused logins, mobs that may not spawn,
   TNT that breaks nothing, fire that does not spread, and messages to other plugins.
 - [`gems`](examples/gems/src/lib.rs) adds items and blocks of its own: a ruby, a magic
-  wand that spends a ruby for speed and high jumps, ruby ore that drops rubies, and a
-  glowing block of ruby.
+  wand that spends a ruby for speed and high jumps, ruby ore that drops rubies, a
+  glowing block of ruby, and an icon that `/gems count` puts into its answer.
 - [`menus`](examples/menus/src/lib.rs) puts things on the screen: a menu of kits, a
   yes-or-no question, a profile form that remembers what was filled in, a shop made of
-  items to click, and a boss bar, a sidebar and player list text that a timer keeps
-  moving.
+  items to click, a toast, a book of rules, and a boss bar, a sidebar and player list
+  text that a timer keeps moving.
 - [`misbehave`](examples/misbehave/src/lib.rs) breaks the rules on purpose and is used by
   Flint's tests.
 
@@ -522,7 +586,7 @@ cargo build --release --target wasm32-wasip2 --workspace
 
 Items with built-in behaviour (food, tools, armour: today a plugin item is inert and
 gets its use from events), blocks that are not plain cubes, item menus players can put
-items into, toasts, books to read, pictures of a plugin's own in text and on the HUD, the
+items into, pictures placed freely on the HUD (an icon goes where text goes), the
 names in the player list and scoreboard teams (plugins can use the vanilla commands
 for these through `run_command`), custom crafting recipes, and permissions beyond
 operator levels. Entity damage from the

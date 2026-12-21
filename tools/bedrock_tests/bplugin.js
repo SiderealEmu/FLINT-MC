@@ -164,6 +164,9 @@ async function gems(c, run, pack, eye, start) {
     (blockSlot.item.block_runtime_id >>> 0) === rubyBlockHash, short(got.map(p => [p.slot, p.item.network_id, p.item.count, p.item.block_runtime_id])) + ' hashes ' + oreHash + ' ' + rubyBlockHash)
   r = await run('/gems count')
   check('the plugin finds its items in an inventory by id', r.some(t => t.includes('You hold 8 rubies')), short(r))
+  // An icon: a private-use character that the pack's glyph sheet gives a picture.
+  check('the plugin\'s icon is a character with a picture in the pack\'s glyph sheet', png('font/glyph_E3.png') && r.some(t => t === '§dYou hold 8 rubies §f\ue300'),
+    short(Object.keys(files)) + ' ' + short(r))
   r = await run('/execute if items entity BedPlug container.* minecraft:recovery_compass[minecraft:custom_data~{"flint:item":"gems:ruby"}]')
   check('the game holds them the same way for both editions', r.some(t => t.includes('Test passed. Count: 8')), short(r))
   if (!wandSlot || !rubySlot) return
@@ -370,6 +373,42 @@ async function menus(c, run) {
 }
 
 // The menus plugin's item menu: a chest-like screen whose items are buttons.
+// The menus plugin's toast and book: a toast is a packet of its own on Bedrock; a book,
+// which the game opens only from the player's own hand, comes as its pages in a window.
+async function notices(c, run) {
+  const order = []
+  c.on('packet', des => { if (['modal_form_request', 'clientbound_close_form'].includes(des.data.name)) order.push(des.data.name) })
+  c.got.toast_request = []
+  await run('/toast', 500)
+  const toasts = (c.got.toast_request || []).map(t => [t.title, t.message])
+  const r = await run('/toast minecraft:nothing', 500)
+  check('/toast shows a Bedrock player a toast with both lines', short(toasts) === short([['§6Kit ready', 'Type /kits to pick it']]) && (c.got.toast_request || []).length === 1
+    && r.includes('§cunknown item minecraft:nothing'), short(toasts) + ' ' + short(r))
+
+  c.got.modal_form_request = []; c.got.inventory_slot = []; c.got.inventory_content = []
+  await run('/rules', 600)
+  const f = (c.got.modal_form_request || []).pop()
+  let form = {}
+  try { form = f ? JSON.parse(f.data) : {} } catch (e) { form = { broken: f.data } }
+  const pages = ['§lRules§r\n\n1. Be kind.\n2. No griefing.\n3. Have fun.', 'Kits\n\n/kits hands out a starter kit.\n/leave-kit gives it back.', 'That is all.\n\n§2Close the book to play.']
+  // Closing whatever screen was open may send empty slots again; no item may come.
+  const given = (c.got.inventory_slot || []).filter(p => p.item && p.item.network_id !== 0).concat((c.got.inventory_content || []).filter(p => (p.input || []).some(i => i.network_id !== 0)))
+  check('/rules shows the pages one below the other, and gives nothing', f && f.form_id === 0 && form.type === 'form' && form.title === 'Server rules' && form.content === pages.join('\n\n')
+    && (form.buttons || []).length === 1 && !given.length, short(f) + ' ' + short(given))
+  // Closing it or pressing its button is nobody's answer.
+  c.got.text = []
+  c.queue('modal_form_response', { form_id: 0, has_response_data: true, data: '0', has_cancel_reason: false })
+  c.queue('modal_form_response', { form_id: 0, has_response_data: false, has_cancel_reason: true, cancel_reason: 'closed' })
+  await sleep(400)
+  const said = (c.got.text || []).map(t => t.message)
+  // A form that is open goes when the book comes, and its plugin hears that it closed.
+  await run('/kits', 500)
+  order.length = 0
+  const second = await run('/rules', 600)
+  check('answering the book is nobody\'s answer, and a book closes the form that was open', !said.length && short(order) === short(['clientbound_close_form', 'modal_form_request'])
+    && second.includes('§7Never mind then'), short(said) + ' ' + short(order) + ' ' + short(second))
+}
+
 async function shop(c, run) {
   const reg = ((c.got.item_registry || [])[0] || {}).itemstates || []
   const idOf = name => (reg.find(i => i.name === name) || {}).runtime_id
@@ -693,7 +732,7 @@ async function main() {
 
   if ((await run('/plugins')).some(t => t.includes('warden'))) await warden(c, run, texts, bx, Math.round(eye.y - 1.62), bz)
   if ((await run('/plugins')).some(t => t.includes('gems'))) await gems(c, run, pack, eye, start)
-  if ((await run('/plugins')).some(t => t.includes('menus'))) { await menus(c, run); await shop(c, run) }
+  if ((await run('/plugins')).some(t => t.includes('menus'))) { await menus(c, run); await shop(c, run); await notices(c, run) }
 
   let pass = 0
   for (const [n, ok, d] of results) { console.log((ok ? 'PASS ' : 'FAIL ') + n + (ok ? '' : ' -- ' + d)); if (ok) pass++ }

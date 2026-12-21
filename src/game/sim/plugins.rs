@@ -8,6 +8,8 @@ use crate::command::args::{Arg, ParseCtx};
 use crate::command::reader::Reader;
 use crate::command::snbt::{parse_compound, to_snbt};
 use crate::command::tree::Parser;
+use crate::game::blockfx::Fx;
+use crate::game::blockfx::components::filterable_tag;
 use crate::game::command_out::{BossOp, CmdEvent};
 use crate::game::effect;
 use crate::game::form;
@@ -189,6 +191,22 @@ fn api_stack(s: &ItemStack) -> Option<pl::ItemStack> {
         }
     }
     Some(out)
+}
+
+/// Limits on what a plugin may put on a screen: a toast's lines, and a book as Java's
+/// written book holds it (`WrittenBookContent`: 100 pages, a title of 32 characters).
+const TOAST_LINE: usize = 256;
+const BOOK_PAGES: usize = 100;
+const BOOK_PAGE: usize = 1024;
+const BOOK_TITLE: usize = 32;
+
+/// One of the item an id names: a plugin's own (`gems:ruby`), or a vanilla one.
+fn item_of(id: &str) -> Result<ItemStack, String> {
+    if let Some((c, it)) = content::get().and_then(|c| Some((c, c.item(id)?))) {
+        return Ok(c.stack(it, 1));
+    }
+    let name = id.strip_prefix("minecraft:").unwrap_or(id);
+    items::item_id(name).filter(|&i| i != 0).map(|i| ItemStack::new(i, 1)).ok_or_else(|| format!("unknown item {id}"))
 }
 
 fn game_stack(s: &pl::ItemStack) -> Result<ItemStack, String> {
@@ -2132,6 +2150,69 @@ impl pl::Host for Sim {
         if let Some(p) = self.players.get(&id) {
             p.send(Event::TabList { header: Text::plain(header), footer: Text::plain(footer) });
         }
+    }
+
+    fn show_toast(&mut self, id: i32, toast: &pl::Toast) -> Result<(), String> {
+        if toast.title.trim().is_empty() {
+            return Err("a toast needs a title".into());
+        }
+        for (what, text) in [("title", &toast.title), ("message", &toast.message)] {
+            if text.chars().count() > TOAST_LINE || text.chars().any(char::is_control) {
+                return Err(format!("a toast's {what} is one line of at most {TOAST_LINE} characters"));
+            }
+        }
+        let icon = match &toast.icon {
+            Some(item) => item_of(item)?,
+            None => ItemStack::new(items::item_id("bell").unwrap_or(1), 1),
+        };
+        let Some(p) = self.players.get(&id) else { return Err("that player is not online".into()) };
+        p.send(Event::Toast { title: toast.title.clone(), message: toast.message.clone(), icon });
+        Ok(())
+    }
+
+    fn show_book(&mut self, id: i32, book: &pl::Book) -> Result<(), String> {
+        if book.pages.is_empty() || book.pages.len() > BOOK_PAGES {
+            return Err(format!("a book has 1 to {BOOK_PAGES} pages, not {}", book.pages.len()));
+        }
+        if let Some(i) = book.pages.iter().position(|p| p.chars().count() > BOOK_PAGE) {
+            return Err(format!("page {} is longer than {BOOK_PAGE} characters", i + 1));
+        }
+        if book.title.chars().count() > BOOK_TITLE || book.title.chars().any(char::is_control) {
+            return Err(format!("a book's title is one line of at most {BOOK_TITLE} characters"));
+        }
+        if book.author.chars().count() > BOOK_TITLE || book.author.chars().any(char::is_control) {
+            return Err(format!("a book's author is one line of at most {BOOK_TITLE} characters"));
+        }
+        let Some(p) = self.players.get(&id) else { return Err("that player is not online".into()) };
+        if p.dead {
+            return Err("that player is dead".into());
+        }
+        // One screen at a time: a chest or menu closes, a form is answered `closed`.
+        self.close_screen(id, true);
+        self.plugin_form_close(id, None);
+        let Some(p) = self.players.get(&id) else { return Err("that player is not online".into()) };
+        if p.snap.edition == crate::game::Edition::Bedrock {
+            // Bedrock opens a book only from the player's own hand: it gets the pages to
+            // show in a window of its own.
+            p.send(Event::Book { title: book.title.clone(), pages: book.pages.clone() });
+            return Ok(());
+        }
+        // Java opens the written book a hand holds. The hand is shown this book for as
+        // long as the packet needs it, and then again what it really holds: the player
+        // is given nothing.
+        let mut written = ItemStack::new(items::item_id("written_book").unwrap_or(1), 1);
+        let mut c = Compound::new();
+        c.insert("title", filterable_tag(Tag::String(book.title.clone()), None));
+        c.insert("author", Tag::String(book.author.clone()));
+        c.insert("pages", Tag::List(10, book.pages.iter().map(|p| filterable_tag(Tag::String(p.clone()), None)).collect()));
+        c.insert("resolved", Tag::Byte(1));
+        written.set_component("written_book_content", Tag::Compound(c));
+        let (slot, state_id) = (p.inv.selected, p.inv.state_id);
+        let held = p.inv.slots[slot].clone();
+        p.send(Event::Inventory { slots: vec![(slot as u8, written)], cursor: None, state_id });
+        p.send(Event::Fx(Fx::OpenBook { offhand: false }));
+        p.send(Event::Inventory { slots: vec![(slot as u8, held)], cursor: None, state_id });
+        Ok(())
     }
 
     // ---------- commands ----------

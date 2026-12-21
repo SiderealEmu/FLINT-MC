@@ -196,8 +196,11 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Boss bars, a sidebar and the text around the player list, per player
 - [x] Item menus: a chest-like screen whose items are buttons, with click and close
   events (on Bedrock a chest only that player sees). Tested with scripted clients.
-- [ ] Toasts, books to read, pictures of a plugin's own in text and on the HUD, item
-  menus players can put items into
+- [x] Toasts, books to read, and icons: pictures of a plugin's own that go wherever
+  text goes (chat, titles, boss bars, the sidebar, forms, item names). Tested with
+  scripted clients; the official games still to be tried.
+- [ ] Pictures placed freely on the HUD, item menus players can put items into, a true
+  book screen on Bedrock (today its pages come in a window)
 - [ ] Names in the player list, scoreboard teams and the server list entry through the
   API (today plugins use the vanilla commands)
 - [ ] Custom crafting recipes and loot

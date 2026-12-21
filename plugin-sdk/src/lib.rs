@@ -50,10 +50,10 @@ pub mod bindings {
 }
 
 pub use bindings::flint::plugin::types::{
-    BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockMaterial, BlockPos, BossBar, ButtonForm, ChatOutcome, CommandSender, CommandSpec, ConfirmForm,
-    Content, CustomBlock, CustomItem, Dimension, DropdownField, Edition, Effect, Enchantment, Entity, ExplodeOutcome, Form, FormField, FormResponse, FormValue,
-    GameMode, Hand, InputForm, ItemMenu, ItemStack, Location, LogLevel, LoginOutcome, MenuClick, MenuItem, Outcome, Player, PluginInfo, ServerInfo,
-    SliderField, TextField, ToggleField, ToolLevel, Vec3, Weather,
+    BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockMaterial, BlockPos, Book, BossBar, ButtonForm, ChatOutcome, CommandSender, CommandSpec,
+    ConfirmForm, Content, CustomBlock, CustomIcon, CustomItem, Dimension, DropdownField, Edition, Effect, Enchantment, Entity, ExplodeOutcome, Form, FormField,
+    FormResponse, FormValue, GameMode, Hand, InputForm, ItemMenu, ItemStack, Location, LogLevel, LoginOutcome, MenuClick, MenuItem, Outcome, Player,
+    PluginInfo, ServerInfo, SliderField, TextField, Toast, ToggleField, ToolLevel, Vec3, Weather,
 };
 
 /// What a plugin can ask of the server.
@@ -65,9 +65,9 @@ pub mod server {
 pub mod prelude {
     pub use crate::server;
     pub use crate::{
-        BarColor, BarStyle, BlockCause, BlockDrops, BlockMaterial, BlockPos, BossBar, ChatOutcome, Command, CommandSender, Content, CustomBlock, CustomItem,
-        Dimension, Edition, Effect, Enchantment, Entity, ExplodeOutcome, Form, FormResponse, FormValue, GameMode, Hand, ItemMenu, ItemStack, Location,
-        LoginOutcome, MenuClick, Outcome, Player, Plugin, ToolLevel, Vec3, Weather,
+        BarColor, BarStyle, BlockCause, BlockDrops, BlockMaterial, BlockPos, Book, BossBar, ChatOutcome, Command, CommandSender, Content, CustomBlock,
+        CustomIcon, CustomItem, Dimension, Edition, Effect, Enchantment, Entity, ExplodeOutcome, Form, FormResponse, FormValue, GameMode, Hand, ItemMenu,
+        ItemStack, Location, LoginOutcome, MenuClick, Outcome, Player, Plugin, Toast, ToolLevel, Vec3, Weather,
     };
 }
 
@@ -376,6 +376,38 @@ impl ItemMenu {
     }
 }
 
+impl Toast {
+    /// A notice that slides in at the top of the screen and leaves by itself. Show it
+    /// with [`Player::show_toast`].
+    pub fn new(title: &str) -> Toast {
+        Toast { title: title.to_string(), message: String::new(), icon: None }
+    }
+    /// A second line.
+    pub fn message(mut self, message: &str) -> Toast {
+        self.message = message.to_string();
+        self
+    }
+    /// The item pictured beside the text, by id: `minecraft:emerald`, or an item of a
+    /// plugin's own. Java shows it; a Bedrock toast is text only.
+    pub fn icon(mut self, item: &str) -> Toast {
+        self.icon = Some(item.to_string());
+        self
+    }
+}
+
+impl Book {
+    /// A book to read. Add pages with [`Book::page`] and open it for a player with
+    /// [`Player::show_book`].
+    pub fn new(title: &str, author: &str) -> Book {
+        Book { title: title.to_string(), author: author.to_string(), pages: Vec::new() }
+    }
+    /// Add a page (up to 100, of at most 1024 characters each; `\n` starts a new line).
+    pub fn page(mut self, text: &str) -> Book {
+        self.pages.push(text.to_string());
+        self
+    }
+}
+
 impl BossBar {
     /// A purple bar, `progress` full (0 to 1).
     pub fn new(title: &str, progress: f32) -> BossBar {
@@ -414,6 +446,15 @@ impl Player {
     /// Close the menu this plugin is showing the player.
     pub fn close_menu(&self) {
         server::close_menu(self.id)
+    }
+    /// Show the player a toast: a notice at the top of the screen that leaves by itself.
+    pub fn show_toast(&self, toast: &Toast) -> Result<(), String> {
+        server::show_toast(self.id, toast)
+    }
+    /// Open a book on the player's screen. They are given nothing. Java shows a written
+    /// book; Bedrock shows the pages in a window to scroll.
+    pub fn show_book(&self, book: &Book) -> Result<(), String> {
+        server::show_book(self.id, book)
     }
     /// Show a boss bar, or change the one shown under this `id` (the plugin's own name
     /// for the bar).
@@ -496,9 +537,13 @@ impl Entity {
 }
 
 impl Content {
-    /// Nothing yet: add to it with `item` and `block`.
+    /// Nothing yet: add to it with `item`, `block` and `icon`.
     pub fn new() -> Content {
-        Content { items: Vec::new(), blocks: Vec::new() }
+        Content { items: Vec::new(), blocks: Vec::new(), icons: Vec::new() }
+    }
+    pub fn icon(mut self, icon: CustomIcon) -> Content {
+        self.icons.push(icon);
+        self
     }
     pub fn item(mut self, item: CustomItem) -> Content {
         self.items.push(item);
@@ -507,6 +552,15 @@ impl Content {
     pub fn block(mut self, block: CustomBlock) -> Content {
         self.blocks.push(block);
         self
+    }
+}
+
+impl CustomIcon {
+    /// A small picture to put in text. `texture` is a PNG file (`include_bytes!`), at
+    /// most 64x64 and no wider than it is tall; it is shown as tall as a line of text.
+    /// [`icon`] gives the text that shows it.
+    pub fn new(name: &str, texture: &[u8]) -> CustomIcon {
+        CustomIcon { name: name.to_string(), texture: texture.to_vec() }
     }
 }
 
@@ -777,6 +831,13 @@ pub fn config_text(default: &str) -> String {
             default.to_string()
         }
     }
+}
+
+/// The text that shows an icon (`gems:coin`, see [`CustomIcon`]): put it into any text
+/// the plugin sends, a chat line, a title, a boss bar, an item's name. Empty when no
+/// plugin declared that icon, and in `content`, which runs before there are any.
+pub fn icon(id: &str) -> String {
+    server::icon(id).unwrap_or_default()
 }
 
 /// Write to the server log, labelled with the plugin's id.

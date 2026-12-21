@@ -299,6 +299,14 @@ pub trait Host {
     fn set_sidebar(&mut self, plugin: &str, id: i32, title: &str, lines: &[String]) {}
     fn clear_sidebar(&mut self, plugin: &str, id: i32) {}
     fn set_tab_list(&mut self, id: i32, header: &str, footer: &str) {}
+    /// Show player `id` a toast, or say what is wrong with it.
+    fn show_toast(&mut self, id: i32, toast: &Toast) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    /// Open a book on player `id`'s screen, or say what is wrong with it.
+    fn show_book(&mut self, id: i32, book: &Book) -> Result<(), String> {
+        Err("not supported".into())
+    }
 }
 
 /// An event that happened while plugins were busy, delivered once they return.
