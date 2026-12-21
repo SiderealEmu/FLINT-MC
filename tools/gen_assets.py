@@ -1,6 +1,7 @@
 # Generates Flint's embedded data assets from official/extracted game data.
 # Inputs: vanilla 26.4.1 reports + captured config packets, minecraft-data bedrock tables, dragonfly item table.
 import json, struct, os, sys, glob
+import bedrock_states
 import os
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, 'assets')
@@ -81,10 +82,25 @@ def parse_state(s):
 def java_key(name, props):
     return name + '[' + ','.join(f'{k}={v}' for k, v in props.items()) + ']'
 fallback = bedrock_hash('minecraft:info_update', {})
+def with_states(states, over):
+    """The palette entry `states` with some values changed."""
+    out = {k: dict(v) for k, v in states.items()}
+    for k, v in over.items():
+        out[k]['value'] = int(v) if out[k]['type'] == 'byte' else v
+    return out
 mapped = 0; table = []
 cache = {}
 for sid, (name, props) in enumerate(java_states):
     target = j2b.get(java_key(name, props))
+    if not target and (like := bedrock_states.sibling(name.split(':')[1], props)):
+        other, a, b = like
+        target = j2b.get(java_key('minecraft:' + other, props))
+        if target:
+            bname, rest = target.split('[', 1)
+            target = bname.replace(a, b) + '[' + rest
+    renamed, over = bedrock_states.states(name.split(':')[1], props)
+    if renamed:
+        target = renamed + '[]'
     h = None
     if target:
         bname, bprops = parse_state(target)
@@ -98,7 +114,7 @@ for sid, (name, props) in enumerate(java_states):
             ok = all(bval_ok(st[k], v) for k, v in bprops.items() if k in st)
             if ok: best = st; break
         if best is not None:
-            h = bedrock_hash(bname, best); mapped += 1
+            h = bedrock_hash(bname, with_states(best, over)); mapped += 1
     if h is None:
         cands = by_name.get(name)
         h = bedrock_hash(name, cands[0]) if cands else fallback

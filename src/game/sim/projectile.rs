@@ -15,7 +15,9 @@ use crate::game::mob::cloud as cl;
 use crate::game::mob::projectile::{self as pj, Class, Pickup, Shooter};
 use crate::game::mob::track::MobUpdate;
 use crate::game::mob::types_gen::{id as ty, meta};
+use crate::game::mob::vehicle::minecart::angle_of;
 use crate::game::mob::{self, Damage, Mob, MobType, combat};
+use crate::game::player::PortalKind;
 use crate::nbt::Tag;
 
 mod bullet;
@@ -333,8 +335,8 @@ fn lerp_rotation(mut old: f32, new: f32) -> f32 {
 fn update_rotation(m: &mut Mob) {
     let v = m.vel;
     let sd = (v[0] * v[0] + v[2] * v[2]).sqrt();
-    m.pitch = lerp_rotation(m.pitch, (v[1].atan2(sd) * (180.0 / std::f64::consts::PI)) as f32);
-    m.yaw = lerp_rotation(m.yaw, (v[0].atan2(v[2]) * (180.0 / std::f64::consts::PI)) as f32);
+    m.pitch = lerp_rotation(m.pitch, angle_of(v[1], sd));
+    m.yaw = lerp_rotation(m.yaw, angle_of(v[0], v[2]));
     m.head_yaw = m.yaw;
 }
 
@@ -344,10 +346,9 @@ fn rotate_towards_movement(m: &mut Mob, speed: f32) {
     if v == [0.0; 3] {
         return;
     }
-    let deg = 180.0 / std::f64::consts::PI;
     let sd = (v[0] * v[0] + v[2] * v[2]).sqrt();
-    let mut yaw = (v[2].atan2(v[0]) * deg) as f32 + 90.0;
-    let mut pitch = (sd.atan2(v[1]) * deg) as f32 - 90.0;
+    let mut yaw = angle_of(v[2], v[0]) + 90.0;
+    let mut pitch = angle_of(sd, v[1]) - 90.0;
     let (mut oy, mut op) = (m.yaw, m.pitch);
     while pitch - op < -180.0 {
         op -= 360.0;
@@ -425,9 +426,9 @@ impl Sim {
         self.tick_spin_attacks();
         let dist = self.s.simulation_distance;
         let near: Vec<(i32, i32)> = self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect();
-        // Chunks kept loaded by /forceload tick their entities with nobody near, as the
-        // other mobs' pass has it.
-        let forced = &self.cmd.forced.chunks;
+        // Chunks tickets keep going (/forceload, portals, ender pearls) tick their entities
+        // with nobody near, as the other mobs' pass has it.
+        let forced = &*self.cmd.forced;
         if near.is_empty() && forced.is_empty() {
             return;
         }
@@ -439,7 +440,7 @@ impl Sim {
             .filter(|(_, m)| !m.removed && pj::sim_ticked(m.ty))
             .filter(|(_, m)| {
                 let (cx, cz) = ((m.pos[0].floor() as i32) >> 4, (m.pos[2].floor() as i32) >> 4);
-                (near.iter().any(|&(px, pz)| (cx - px).abs() <= dist && (cz - pz).abs() <= dist) || forced.contains(&(cx, cz))) && world.is_loaded(ChunkPos { x: cx, z: cz })
+                (near.iter().any(|&(px, pz)| (cx - px).abs() <= dist && (cz - pz).abs() <= dist) || forced.entities_tick((cx, cz))) && world.is_loaded(ChunkPos { x: cx, z: cz })
             })
             .map(|(&id, _)| id)
             .collect();
@@ -719,9 +720,12 @@ impl Sim {
         best.map(|(_, t, p)| (t, p))
     }
 
-    /// `Entity.baseTick` for a projectile in flight: burning down, catching fire in lava,
+    /// `Entity.baseTick` for a projectile in flight: portals, burning down, catching fire in lava,
     /// the water flag.
     fn projectile_base_tick(&mut self, m: &mut Mob) {
+        if self.projectile_portal(m) {
+            return;
+        }
         let bb = m.bb();
         let in_lava = touching_fluid(&self.world, &bb, false);
         if in_lava {
@@ -822,7 +826,8 @@ impl Sim {
             }
             pj::proj_mut(m).unwrap().in_ground_time += 1;
             if !m.removed {
-                self.projectile_inside_blocks(m, m.pos);
+                let at = m.pos;
+                self.projectile_inside_blocks(m, at);
             }
             m.data.set_flag(meta::ENTITY_SHARED_FLAGS, mob::data::flag::ON_FIRE, m.fire_ticks > 0);
             self.arrow_ground_effects(m);
@@ -834,9 +839,8 @@ impl Sim {
             let k = if m.ty == ty::TRIDENT { 0.99 } else { 0.6_f32 as f64 };
             m.vel = [m.vel[0] * k, m.vel[1] * k, m.vel[2] * k];
         }
-        let yaw = if physics { movement[0].atan2(movement[2]) } else { (-movement[0]).atan2(-movement[2]) };
-        let yaw = (yaw * (180.0 / std::f64::consts::PI)) as f32;
-        let pitch = (movement[1].atan2((movement[0] * movement[0] + movement[2] * movement[2]).sqrt()) * (180.0 / std::f64::consts::PI)) as f32;
+        let yaw = if physics { angle_of(movement[0], movement[2]) } else { angle_of(-movement[0], -movement[2]) };
+        let pitch = angle_of(movement[1], (movement[0] * movement[0] + movement[2] * movement[2]).sqrt());
         m.pitch = lerp_rotation(m.pitch, pitch);
         m.yaw = lerp_rotation(m.yaw, yaw);
         m.head_yaw = m.yaw;
@@ -891,6 +895,9 @@ impl Sim {
             let next = hits.first().map_or(end, |h| h.1);
             m.pos = next;
             self.projectile_inside_blocks(m, start);
+            if m.portal.inside.is_some() {
+                self.projectile_portal(m);
+            }
             if m.removed {
                 break;
             }
@@ -1416,7 +1423,7 @@ impl Sim {
     /// `Entity.applyEffectsFromBlocks` for a projectile that moved from `from` to where it is:
     /// pressure plates, tripwires and wooden buttons in its way react (`entityInside`). It is
     /// out of the mob list while it flies, so they find it through `eng.mover`.
-    fn projectile_inside_blocks(&mut self, m: &Mob, from: [f64; 3]) {
+    fn projectile_inside_blocks(&mut self, m: &mut Mob, from: [f64; 3]) {
         let to = m.pos;
         let bb = m.bb();
         let (hw, h) = ((bb.max[0] - bb.min[0]) / 2.0, bb.max[1] - bb.min[1]);
@@ -1443,6 +1450,18 @@ impl Sim {
         let mut found: Vec<P> = Vec::new();
         for c in cells {
             let Some(state) = self.world.loaded_block(c[0], c[1], c[2]) else { continue };
+            if let Some(kind) = mob::portal::kind_of(mob::blocks::special(state)) {
+                // An end portal only fills the middle of its block.
+                let lid = Aabb { min: [c[0] as f64 - hw, c[1] as f64 + 0.375 - h, c[2] as f64 - hw], max: [c[0] as f64 + 1.0 + hw, c[1] as f64 + 0.75, c[2] as f64 + 1.0 + hw] };
+                let inside = kind != PortalKind::End || segment_touches(&lid, from, to);
+                if inside && mob::portal::can_use(m, false) && (kind != PortalKind::Gateway || self.gateway_admits(c, m.bb(), [0, 1, 2].map(|i| to[i] - from[i]))) {
+                    mob::portal::enter(m, kind, c, false);
+                }
+                if inside && kind == PortalKind::Gateway && m.ty == ty::ENDER_PEARL {
+                    self.pearl_in_gateway(m, state);
+                }
+                continue;
+            }
             if !Self::reacts_to_entities(state) {
                 continue;
             }
@@ -1590,14 +1609,17 @@ impl Sim {
         // `updateRotation`.
         let v = m.vel;
         let sd = (v[0] * v[0] + v[2] * v[2]).sqrt();
-        m.pitch = lerp_rotation(m.pitch, (v[1].atan2(sd) * (180.0 / std::f64::consts::PI)) as f32);
-        m.yaw = lerp_rotation(m.yaw, (v[0].atan2(v[2]) * (180.0 / std::f64::consts::PI)) as f32);
+        m.pitch = lerp_rotation(m.pitch, angle_of(v[1], sd));
+        m.yaw = lerp_rotation(m.yaw, angle_of(v[0], v[2]));
         m.head_yaw = m.yaw;
         self.projectile_tick_tail(m, owner);
         if let Some(h) = hit {
             if !m.removed {
                 self.hit_target_or_deflect(m, owner, h);
             }
+        }
+        if m.ty == ty::ENDER_PEARL {
+            self.pearl_ticket(m, from);
         }
     }
 
@@ -1817,16 +1839,6 @@ impl Sim {
         self.explode_as(at, power, false, super::explosion::Interaction::Trigger, Some(m.id), owner.map(|o| o.id), blast);
     }
 
-    /// `ThrownEnderpearl.tick`: a pearl whose player died vanishes (game rule).
-    fn pearl_owner_alive(&self, m: &Mob) -> bool {
-        let Some(p) = pj::proj(m) else { return true };
-        let Some(uuid) = p.owner else { return true };
-        match self.players.all().find(|pl| pl.snap.uuid == uuid) {
-            Some(pl) if pl.dead => !self.rules.bool("ender_pearls_vanish_on_death"),
-            _ => true,
-        }
-    }
-
     /// What a thrown item does when it hits (`onHitEntity`, `onHitBlock`, `onHit`).
     fn throwable_hit(&mut self, m: &mut Mob, owner: Option<Owner>, hit: Hit) {
         if let Hit::Entity(t, _) = hit {
@@ -1860,7 +1872,7 @@ impl Sim {
                 m.removed = true;
             }
             ty::ENDER_PEARL => {
-                self.pearl_teleport(m, owner);
+                self.pearl_teleport(m);
                 m.removed = true;
             }
             ty::SPLASH_POTION | ty::LINGERING_POTION => {
@@ -2160,43 +2172,6 @@ impl Sim {
         self.add_mob(c);
     }
 
-    /// `ThrownEnderpearl.onHit`: the thrower lands where the pearl was at the start of the
-    /// tick, takes 5 damage, and may bring an endermite.
-    fn pearl_teleport(&mut self, m: &mut Mob, owner: Option<Owner>) {
-        let Some(o) = owner else { return };
-        let to = m.old_pos;
-        if o.player {
-            let Some(p) = self.players.get(&o.id) else { return };
-            if p.dead {
-                return;
-            }
-            if fastrand::f32() < 0.05 && self.s.difficulty > 0 && self.rules.bool("spawn_monsters") {
-                if let Some(mite) = mob::types::by_name("endermite") {
-                    let at = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
-                    self.spawn_mob(mite, at, mob::SpawnReason::Triggered, Some(p.snap.pos.yaw));
-                }
-            }
-            let p = self.players.get_mut(&o.id).unwrap();
-            let mut np = p.snap.pos;
-            np.x = to[0];
-            np.y = to[1];
-            np.z = to[2];
-            p.snap.pos = np;
-            p.fall_distance = 0.0;
-            p.moved = true;
-            p.send(Event::Teleport(np));
-            self.any_moved = true;
-            self.broadcast(Event::Teleported { id: o.id });
-            self.hurt(o.id, 5.0, DamageKind::EnderPearl, None, 0.0);
-        } else {
-            let Some(om) = self.mobs.list.get_mut(&o.id) else { return };
-            om.pos = to;
-            om.fall_distance = 0.0;
-            om.mark_moved();
-        }
-        self.broadcast_near(to, 16.0, Event::Sound { java: "entity.player.teleport", bedrock: "teleport", pos: to, volume: 1.0, pitch: 1.0 });
-    }
-
     /// `ExperienceOrb.awardWithDirection`: orbs sent off roughly away from what was hit.
     fn award_xp_towards(&mut self, pos: [f64; 3], dir: [f64; 3], mut amount: i32) {
         const SIZES: [i32; 11] = [2477, 1237, 617, 307, 149, 73, 37, 17, 7, 3, 1];
@@ -2328,6 +2303,7 @@ impl Sim {
             "firework_rocket" => return self.boost_with_firework(id, hand),
             "fishing_rod" => return self.use_fishing_rod(id, hand),
             "ender_eye" => return self.throw_ender_eye(id, hand),
+            "carrot_on_a_stick" | "warped_fungus_on_a_stick" => return self.use_food_on_a_stick(id, hand),
             _ => return false,
         };
         if self.on_cooldown(id, stack.id) {
