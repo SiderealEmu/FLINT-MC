@@ -315,7 +315,7 @@ pub async fn handle(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, game: G
         if n == 0 {
             return Ok(());
         }
-        if let Some(reply) = legacy_status(&c.rd.buf, &live.motd(), game.online(), live.max_players().max(0) as usize) {
+        if let Some(reply) = legacy_status(&c.rd.buf, &live.motd(), game.online(), live.max_players().max(0) as usize, &cfg.allowed_connection_ids) {
             c.sock.write_all(&reply).await?;
             c.sock.flush().await?;
             return Ok(());
@@ -328,8 +328,16 @@ pub async fn handle(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, game: G
     let mut r = Reader::new(&data);
     let protocol = r.var()?;
     // The address the client dialled: where it can reach this server (the pack download).
-    let dialled = Dialled { host: r.str(1024)?.to_string(), port: r.u16_be()?, local };
+    // Anything after a `?` are properties a proxy or launcher added, not the address.
+    let (host, query) = split_dialled(r.str(1024)?);
+    let allowed = connection_allowed(&cfg.allowed_connection_ids, query);
+    let dialled = Dialled { host: host.to_string(), port: r.u16_be()?, local };
     let intent = r.var()?;
+    // `ServerHandshakePacketListenerImpl.handleIntention`: allowed-connection-ids closes
+    // any other connection before it gets an answer.
+    if !allowed {
+        return Ok(());
+    }
     match intent {
         // enable-status = false: vanilla closes the connection instead of answering.
         1 if !status_on => Ok(()),
@@ -383,6 +391,60 @@ async fn status(c: &mut Conn, cfg: &Config, game: &GameHandle, shared: &Shared) 
         c.flush().await?;
     }
     Ok(())
+}
+
+/// `ServerConnectionDetails.fromIntentPacket`: the address in a handshake, and the query
+/// properties after a `?` in it (`host?_id=lobby`).
+fn split_dialled(host: &str) -> (&str, Option<&str>) {
+    match host.split_once('?') {
+        Some((host, query)) => (host, Some(query)),
+        None => (host, None),
+    }
+}
+
+/// `DedicatedServer.acceptsConnection`: with allowed-connection-ids set, only a connection
+/// whose dialled address has one of the ids as its `_id` property.
+fn connection_allowed(allowed: &str, query: Option<&str>) -> bool {
+    if allowed.is_empty() {
+        return true;
+    }
+    let Some(id) = query.and_then(query_id) else { return false };
+    // Guava's `Splitter.on(',').trimResults().omitEmptyStrings()`.
+    allowed.split(',').map(|s| s.trim_matches(|c: char| c <= ' ')).filter(|s| !s.is_empty()).any(|s| s == id)
+}
+
+/// `QueryProperties.get("_id")`: `&`-separated `key=value` properties, URL-decoded, the
+/// last of a repeated key winning. None without one, or when a property doesn't decode
+/// (vanilla's `URLDecoder` throws and the connection closes).
+fn query_id(query: &str) -> Option<String> {
+    let mut id = None;
+    for prop in query.split('&') {
+        let (k, v) = prop.split_once('=').unwrap_or((prop, ""));
+        let (k, v) = (url_decode(k)?, url_decode(v)?);
+        if k == "_id" {
+            id = Some(v);
+        }
+    }
+    id
+}
+
+/// `URLDecoder.decode(s, UTF_8)`: `+` is a space and `%xx` a byte.
+fn url_decode(s: &str) -> Option<String> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'+' => out.push(b' '),
+            b'%' => {
+                out.push(u8::from_str_radix(s.get(i + 1..i + 3)?, 16).ok()?);
+                i += 2;
+            }
+            c => out.push(c),
+        }
+        i += 1;
+    }
+    Some(String::from_utf8_lossy(&out).into_owned())
 }
 
 /// The address a client dialled to reach this server (from its handshake), and the one
@@ -3066,7 +3128,9 @@ impl Play {
 /// first bytes of a connection) is one. 0xFE alone is the oldest form (MOTD§online§max);
 /// 0xFE 0x01 is 1.4 to 1.5, and 1.6 adds an `MC|PingHost` payload that must be well formed.
 /// Anything else is a normal connection.
-fn legacy_status(first: &[u8], motd: &str, online: usize, max: usize) -> Option<Vec<u8>> {
+/// An empty reply means close without one (allowed-connection-ids is set and the ping
+/// names none of them; pings before 1.6 name no address at all).
+fn legacy_status(first: &[u8], motd: &str, online: usize, max: usize, allowed_ids: &str) -> Option<Vec<u8>> {
     fn legacy_string(b: &[u8], at: &mut usize) -> Option<String> {
         let chars = i16::from_be_bytes([*b.get(*at)?, *b.get(*at + 1)?]);
         let bytes = usize::try_from(chars).ok()? * 2;
@@ -3080,11 +3144,15 @@ fn legacy_status(first: &[u8], motd: &str, online: usize, max: usize) -> Option<
         return None;
     }
     let body = if rest.is_empty() {
+        if !connection_allowed(allowed_ids, None) {
+            return Some(Vec::new());
+        }
         format!("{motd}\u{a7}{online}\u{a7}{max}")
     } else {
         if rest[0] != 1 {
             return None;
         }
+        let mut query = None;
         if rest.len() > 1 {
             let mut at = 2;
             if rest[1] != 0xfa || legacy_string(rest, &mut at)? != "MC|PingHost" {
@@ -3096,11 +3164,15 @@ fn legacy_status(first: &[u8], motd: &str, online: usize, max: usize) -> Option<
                 return None;
             }
             at += 1;
-            let _host = legacy_string(rest, &mut at)?;
+            let host = legacy_string(rest, &mut at)?;
             let port = i32::from_be_bytes(rest.get(at..at + 4)?.try_into().ok()?);
             if port > 65535 {
                 return None;
             }
+            query = split_dialled(&host).1.map(str::to_string);
+        }
+        if !connection_allowed(allowed_ids, query.as_deref()) {
+            return Some(Vec::new());
         }
         format!("\u{a7}1\0{}\0{}\0{motd}\0{online}\0{max}", 127, super::VERSION_NAME)
     };
@@ -3200,7 +3272,7 @@ mod tests {
             assert_eq!(u16::from_be_bytes([reply[1], reply[2]]) as usize, units.len());
             String::from_utf16(&units).unwrap()
         }
-        let ask = |b: &[u8]| legacy_status(b, "A Minecraft Server", 2, 20);
+        let ask = |b: &[u8]| legacy_status(b, "A Minecraft Server", 2, 20, "");
         assert_eq!(text(&ask(&[0xfe]).unwrap()), "A Minecraft Server\u{a7}2\u{a7}20");
         assert_eq!(text(&ask(&[0xfe, 1]).unwrap()), "\u{a7}1\x00127\x0026.4.1\x00A Minecraft Server\x002\x0020");
         // The 1.6 form: 0xFA, "MC|PingHost", the payload size, protocol 74, host, port.
@@ -3219,6 +3291,37 @@ mod tests {
         assert!(ask(&[0x10, 0x00, 0x8b, 0x06]).is_none());
         assert!(ask(&[0xfe, 0x01, 0x00, 0x8b, 0x06]).is_none());
         assert!(ask(&[0xfe, 0x02]).is_none());
+    }
+
+    #[test]
+    fn allowed_connection_ids_need_an_id_in_the_address() {
+        assert_eq!(split_dialled("play.example.com?_id=lobby&x=1"), ("play.example.com", Some("_id=lobby&x=1")));
+        assert_eq!(split_dialled("localhost"), ("localhost", None));
+        assert!(connection_allowed("", None));
+        assert!(connection_allowed("lobby, survival", Some("_id=survival")));
+        assert!(connection_allowed("a b", Some("_id=a+b")), "plus is a space");
+        assert!(connection_allowed("a/b", Some("x=1&_id=a%2Fb")));
+        assert!(connection_allowed("b", Some("_id=a&_id=b")), "the last one counts");
+        assert!(!connection_allowed("lobby", None));
+        assert!(!connection_allowed("lobby", Some("id=lobby")));
+        assert!(!connection_allowed("lobby", Some("_id=lobby&bad=%G1")), "a property that doesn't decode");
+        assert!(!connection_allowed(" ", Some("_id=")), "a blank list allows no one");
+        // Legacy pings: before 1.6 they name no address, so they are closed unanswered.
+        assert_eq!(legacy_status(&[0xfe, 1], "m", 0, 20, "lobby"), Some(Vec::new()));
+        assert_eq!(legacy_status(&[0xfe], "m", 0, 20, "lobby"), Some(Vec::new()));
+        let utf16 = |s: &str| s.encode_utf16().flat_map(|u| u.to_be_bytes()).collect::<Vec<u8>>();
+        let ping = |host: &str| {
+            let mut ping = vec![0xfe, 1, 0xfa, 0, 11];
+            ping.extend(utf16("MC|PingHost"));
+            let mut payload = vec![74, 0, host.len() as u8];
+            payload.extend(utf16(host));
+            payload.extend(25565i32.to_be_bytes());
+            ping.extend((payload.len() as u16).to_be_bytes());
+            ping.extend(&payload);
+            ping
+        };
+        assert_eq!(legacy_status(&ping("localhost"), "m", 0, 20, "lobby"), Some(Vec::new()));
+        assert!(legacy_status(&ping("localhost?_id=lobby"), "m", 0, 20, "lobby").is_some_and(|r| !r.is_empty()));
     }
 
     #[test]

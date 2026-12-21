@@ -69,6 +69,10 @@ pub struct Config {
     pub hide_online_players: bool,
     /// Let clients transferred from another server join (vanilla accepts-transfers).
     pub accepts_transfers: bool,
+    /// Comma-separated ids (vanilla allowed-connection-ids): when set, Java clients and
+    /// server list pings are only answered if the address they dialled ends in `?_id=<id>`
+    /// with one of them (a proxy or launcher adds it); empty: everyone.
+    pub allowed_connection_ids: String,
     /// Contact shown with the server status (vanilla status-contact-details); empty: none.
     pub status_contact_details: String,
     /// Comma-separated data pack ids a new world starts with enabled and disabled (vanilla
@@ -459,6 +463,7 @@ impl Default for Config {
             hide_online_players: false,
             enable_legacy_status: true,
             accepts_transfers: false,
+            allowed_connection_ids: String::new(),
             prevent_proxy_connections: false,
             max_tick_time: 60000,
             rate_limit: 0,
@@ -597,6 +602,9 @@ hide_online_players = false
 enable_legacy_status = true
 # Let players sent here from another server (/transfer) join.
 accepts_transfers = false
+# Only answer Java clients and server list pings whose server address ends in "?_id=<id>"
+# with one of these comma-separated ids (a proxy or launcher adds it). Empty: everyone.
+allowed_connection_ids = ""
 # Contact shown with the server status (vanilla status-contact-details).
 status_contact_details = ""
 # The data packs a new world starts with, as comma-separated ids ("file/<name>" for a pack
@@ -940,6 +948,7 @@ mod tests {
         let parsed: Config = toml::from_str(DEFAULT_FILE).expect("DEFAULT_FILE parses");
         let d = Config::default();
         assert_eq!(parsed.initial_enabled_packs, d.initial_enabled_packs);
+        assert_eq!(parsed.allowed_connection_ids, d.allowed_connection_ids);
         assert_eq!(parsed.max_tick_time, d.max_tick_time);
         assert_eq!(parsed.query_port, d.query_port);
         assert_eq!(parsed.rate_limit, d.rate_limit);
