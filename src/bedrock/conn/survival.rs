@@ -889,6 +889,7 @@ impl Conn {
         self.inv_open = false;
         self.screen = None;
         self.bundle_screen_gone();
+        self.fake_chest_restore();
         self.game.send(ToGame::CloseScreen { id: self.id });
         self.send(CONTAINER_CLOSE, |b| {
             b.u8(window);
@@ -900,7 +901,7 @@ impl Conn {
 
     // ---------- container screens ----------
 
-    pub(super) fn open_screen_event(&mut self, window: u8, kind: MenuKind, block: Option<[i32; 3]>, entity: Option<i32>) {
+    pub(super) fn open_screen_event(&mut self, window: u8, kind: MenuKind, block: Option<[i32; 3]>, entity: Option<i32>, title: Option<&crate::nbt::Tag>) {
         // Bedrock has no playlist screen: a chest on a jukebox opens as a chest.
         let kind = if kind == MenuKind::Playlist { MenuKind::Chest(3) } else { kind };
         for t in &mut self.inv[TRACKED..] {
@@ -909,6 +910,12 @@ impl Conn {
         self.bundle_screen_gone();
         self.inv_open = false;
         self.screen = Some((window, kind));
+        // A chest screen with nothing behind it (a plugin's item menu) gets a chest of
+        // its own to open on.
+        if block.is_none() && entity.is_none() && matches!(kind, MenuKind::Chest(_)) {
+            return self.fake_chest_open(window, kind, title);
+        }
+        self.fake_chest_restore();
         let [x, y, z] = block.unwrap_or([self.pos.x as i32, self.pos.y as i32, self.pos.z as i32]);
         self.screen_block = [x, y, z];
         if let Some(e) = entity {
@@ -937,7 +944,7 @@ impl Conn {
 
     pub(super) fn screen_slots_event(&mut self, window: u8, slots: &[(i16, ItemStack)]) {
         let Some((w, kind)) = self.screen else { return };
-        if w != window {
+        if w != window || self.fake_chest_keeps_slots(window, slots) {
             return;
         }
         for (i, s) in slots {
@@ -967,7 +974,7 @@ impl Conn {
     /// by slot.
     pub(super) fn screen_content_event(&mut self, window: u8, slots: &[ItemStack]) {
         let Some((w, kind)) = self.screen else { return };
-        if w != window {
+        if w != window || self.fake_chest_keeps(window, slots) {
             return;
         }
         if block_screen(kind) {
@@ -1078,6 +1085,7 @@ impl Conn {
             b.u8(container_type(kind));
             b.bool(true); // server initiated
         });
+        self.fake_chest_restore();
     }
 
     pub(super) fn respawn_packet(&mut self, r: &mut Reader) -> DResult<()> {

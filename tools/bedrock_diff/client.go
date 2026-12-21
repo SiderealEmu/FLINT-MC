@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math"
 	"net"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -299,27 +300,31 @@ func strictDecode(pool packet.Pool, h packet.Header, payload []byte, shield int3
 		}
 		return pk, fmt.Sprintf("%d bytes left over after decoding (starting %x)", buf.Len(), buf.Bytes()[:n]), false, nil
 	}
-	// NBT compounds decode into Go maps, which are written back in a different order every
-	// time: a small packet that does not come out the same is encoded again a few times
-	// before it counts as not canonical (the keys of a small map come back rotated, so one
-	// of a handful of tries has them in the order they were sent).
-	tries := 1
-	if len(payload) <= 8192 {
-		tries = 32
-	}
 	out := bytes.NewBuffer(nil)
-	for try := 0; try < tries; try++ {
-		out.Reset()
+	func() {
+		defer func() { _ = recover() }()
+		pk.Marshal(protocol.NewWriter(out, shield))
+	}()
+	if bytes.Equal(out.Bytes(), payload) {
+		return pk, "", true, nil
+	}
+	// The entries of an NBT compound have no order: the encoder writes them in whatever
+	// order Go's map gives that time. Bytes of the same length that decode to the same
+	// packet differ in such an order only, and are as standard as the encoder's own.
+	if out.Len() == len(payload) {
+		again := f()
+		same := false
 		func() {
 			defer func() { _ = recover() }()
-			pk.Marshal(protocol.NewWriter(out, shield))
+			again.Marshal(protocol.NewReader(bytes.NewBuffer(out.Bytes()), shield, false))
+			same = reflect.DeepEqual(pk, again)
 		}()
-		if bytes.Equal(out.Bytes(), payload) {
+		if same {
 			return pk, "", true, nil
 		}
 	}
 	if len(payload) <= 8192 {
-		reencoded = append([]byte(nil), out.Bytes()...)
+		reencoded = out.Bytes()
 	}
 	return pk, "", false, reencoded
 }
@@ -491,10 +496,15 @@ func (c *Client) handle(p packet.Packet) {
 	case *packet.UpdateBlock:
 		if pk.Layer == 0 {
 			c.World.Set(int(pk.Position[0]), int(pk.Position[1]), int(pk.Position[2]), pk.NewBlockRuntimeID)
+		} else if pk.Layer == 1 {
+			c.World.SetExtra(int(pk.Position[0]), int(pk.Position[1]), int(pk.Position[2]), pk.NewBlockRuntimeID)
 		}
 	case *packet.UpdateSubChunkBlocks:
-		for _, b := range pk.Blocks {
-			c.World.Set(int(b.BlockPos[0]), int(b.BlockPos[1]), int(b.BlockPos[2]), b.BlockRuntimeID)
+		for _, ch := range pk.Blocks {
+			c.World.Set(int(ch.BlockPos[0]), int(ch.BlockPos[1]), int(ch.BlockPos[2]), ch.BlockRuntimeID)
+		}
+		for _, ch := range pk.Extra {
+			c.World.SetExtra(int(ch.BlockPos[0]), int(ch.BlockPos[1]), int(ch.BlockPos[2]), ch.BlockRuntimeID)
 		}
 	case *packet.NetworkStackLatency:
 		if pk.NeedsResponse {

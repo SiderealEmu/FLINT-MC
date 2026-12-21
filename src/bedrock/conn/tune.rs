@@ -37,6 +37,11 @@ pub(super) struct Tune {
 }
 
 impl Tune {
+    /// Whether a latency probe is out that the client has not answered yet.
+    pub fn probe_out(&self) -> bool {
+        self.probe.is_some()
+    }
+
     pub fn new(cfg: &Config, peer: std::net::IpAddr) -> Self {
         let tuner = Tuner::new(crate::net::tune::Limits::of(cfg), crate::net::tune::Device::unknown(), crate::net::tune::is_local(peer));
         Self { tuner, throttle: Throttle::default(), blocked: false, saturated: None, sent: 0, probe: None, next_probe: Instant::now() + PROBE_EVERY, unanswered: 0, logged: false, resumed: false }

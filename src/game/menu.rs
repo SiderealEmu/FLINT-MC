@@ -351,6 +351,21 @@ impl Menu {
         m
     }
 
+    /// A screen of items to look at and click but not to take (a plugin's item menu):
+    /// `rows` rows of nine slots that belong to the screen, then the player's. It looks
+    /// like a chest and has no block behind it.
+    pub fn display(rows: u8, window: u8, items: Vec<ItemStack>) -> Menu {
+        let kind = MenuKind::Chest(rows.clamp(1, 6));
+        let n = kind.own_count();
+        let mut v: Vec<Slot> = (0..n).map(|i| Slot { at: At::Own(i), rule: Rule::Preview }).collect();
+        player_slots(&mut v);
+        let mut m = Menu::new(kind, window, v, n);
+        for (slot, item) in m.own.iter_mut().zip(items) {
+            *slot = item;
+        }
+        m
+    }
+
     /// A storage screen over a vehicle's chest: no block behind it.
     pub fn entity_storage(kind: MenuKind, window: u8, vehicle: i32) -> Menu {
         let mut m = Menu::storage(kind, window, [0; 3], vec![Store::Entity(vehicle)]);
