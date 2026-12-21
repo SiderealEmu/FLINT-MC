@@ -123,6 +123,8 @@ pub struct Block {
     pub look: blocks::Look,
     /// What one walks against and points at.
     pub shape: blocks::Shape,
+    /// The slots it has for items.
+    pub holds: Option<blocks::Holds>,
     /// The model it is drawn with in place of its pictures (an index into
     /// `Registry::models`).
     pub model: Option<usize>,
@@ -719,6 +721,7 @@ impl Registry {
                     emits_redstone: b.emits_redstone,
                     look: look_of(b.look),
                     shape,
+                    holds: b.holds.as_ref().map(holds_of),
                     model,
                     pictures,
                     render: render_method(b, model.map(|m| &models[m])),
@@ -764,7 +767,7 @@ impl Registry {
 
     /// Whether any plugin block holds items.
     pub fn any_holds(&self) -> bool {
-        self.blocks.iter().any(|b| blocks::holds(&b.id).is_some())
+        self.blocks.iter().any(|b| b.holds.is_some())
     }
 
     /// A plugin block by its id (`gems:ruby_block`).
@@ -908,14 +911,37 @@ impl Registry {
     }
 
     /// What is not in the packs: how blocks and items behave.
-    fn facts(&self) -> (Vec<(&str, BlockMaterial, [u32; 3], ToolLevel, &Drops, blocks::Look, blocks::Shape)>, Vec<&str>) {
-        let blocks = self
-            .blocks
-            .iter()
-            .map(|b| (b.id.as_str(), b.material, [b.hardness.to_bits(), b.blast_resistance.to_bits(), b.light as u32], b.needs, &b.drops, b.look, b.shape))
-            .collect();
-        (blocks, self.items.iter().map(|it| it.behaviour.as_str()).collect())
+    fn facts(&self) -> (Vec<BlockFacts<'_>>, Vec<&str>) {
+        let blocks = self.blocks.iter().map(|b| BlockFacts {
+            id: &b.id,
+            material: b.material,
+            numbers: [b.hardness.to_bits(), b.blast_resistance.to_bits(), b.light as u32],
+            needs: b.needs,
+            drops: &b.drops,
+            turn: b.turn,
+            emits_redstone: b.emits_redstone,
+            look: b.look,
+            shape: b.shape,
+            holds: b.holds,
+        });
+        (blocks.collect(), self.items.iter().map(|it| it.behaviour.as_str()).collect())
     }
+}
+
+/// How a block behaves, for `Registry::same_as`: a new setting of a block goes here too, or
+/// a reload does not tell the owner that it needs a restart.
+#[derive(PartialEq)]
+struct BlockFacts<'a> {
+    id: &'a str,
+    material: BlockMaterial,
+    numbers: [u32; 3],
+    needs: ToolLevel,
+    drops: &'a Drops,
+    turn: blocks::Turn,
+    emits_redstone: bool,
+    look: blocks::Look,
+    shape: blocks::Shape,
+    holds: Option<blocks::Holds>,
 }
 
 /// A data-pack file only plugins have: the loot table of a plugin block (`kind` is the
@@ -1981,20 +2007,8 @@ pub mod tests {
         assert!(reg.loot_table("blocks/ore").is_none());
 
         // how a block behaves is part of what a reload compares
-        let again = |hardness| {
-            Registry::build(
-                check(Declared {
-                    items: Vec::new(),
-                    blocks: vec![("gems".into(), CustomBlock { hardness, ..block("ore", "Ruby Ore") })],
-                    icons: Vec::new(),
-                    recipes: Vec::new(),
-                    loot: Vec::new(),
-                    models: Vec::new(),
-                }),
-                900,
-            )
-            .unwrap()
-        };
+        let again = |b: CustomBlock| Registry::build(check(Declared { blocks: vec![("gems".into(), b)], ..Default::default() }), 900).unwrap();
+        let ore = || block("ore", "Ruby Ore");
         let open =
             |n: usize, look| (0..n).map(|i| ("m".to_string(), CustomBlock { look, turns: BlockTurn::Axis, ..block(&format!("b{i:03}"), "B") })).collect();
         // Java has a place for 182 states that light goes through: 60 blocks along an axis,
@@ -2002,8 +2016,12 @@ pub mod tests {
         for (look, most) in [(BlockLook::SeeThrough, 60), (BlockLook::Unseen, 182)] {
             assert_eq!(check(Declared { blocks: open(200, look), ..Default::default() }).customs().len(), most, "{look:?}");
         }
-        assert!(again(1.5).same_as(&again(1.5)));
-        assert!(!again(1.5).same_as(&again(2.5)));
+        let holds = |slots| Some(BlockHolds { slots, opens: true, takes: None, gives: None });
+        assert!(again(ore()).same_as(&again(ore())));
+        assert!(!again(ore()).same_as(&again(CustomBlock { hardness: 2.5, ..ore() })));
+        assert!(!again(ore()).same_as(&again(CustomBlock { emits_redstone: true, ..ore() })));
+        assert!(!again(ore()).same_as(&again(CustomBlock { holds: holds(9), ..ore() })));
+        assert!(!again(CustomBlock { holds: holds(18), ..ore() }).same_as(&again(CustomBlock { holds: holds(9), ..ore() })));
     }
 
     #[test]

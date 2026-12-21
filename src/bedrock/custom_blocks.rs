@@ -323,6 +323,7 @@ mod tests {
             emits_redstone: false,
             look: Look::Solid,
             shape: Shape::Cube,
+            holds: None,
             model: None,
             geometry: FULL_CUBE.into(),
             pictures: vec![("*".into(), "snow_bricks".into())],
