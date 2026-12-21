@@ -41,6 +41,7 @@ pub mod command_out;
 pub mod time;
 pub mod transform;
 pub mod spawner;
+pub mod stats;
 pub mod trial;
 pub mod vibration;
 
@@ -327,6 +328,9 @@ pub enum Event {
     Teleport(Pos),
     /// Block interactions up to this sequence number are processed (Java).
     BlockAck(i32),
+    /// Statistics that changed since the player's last request: (stat type, value id,
+    /// count) in vanilla's registry ids (Java's statistics screen; Bedrock has none).
+    Stats(Vec<(u8, u32, i32)>),
     /// The player's own death: show the death screen.
     YouDied { message: Arc<str> },
     /// The player respawned at `pos`.
@@ -539,6 +543,8 @@ pub enum ToGame {
     Suggest { id: i32, transaction: i32, text: String },
     /// A request of the block-interaction features (sign text, a book's pages...), see `blockfx`.
     Act { id: i32, act: blockfx::Act },
+    /// The Java statistics screen was opened (sim/stats.rs).
+    RequestStats { id: i32 },
 }
 
 impl ToGame {
@@ -546,7 +552,7 @@ impl ToGame {
     pub fn player(&self) -> Option<i32> {
         match self {
             ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::Swing { id, .. } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } => Some(*id),
-            ToGame::LeaveBed { id } | ToGame::Dismount { id } | ToGame::VehicleInventory { id } | ToGame::Act { id, .. } => Some(*id),
+            ToGame::LeaveBed { id } | ToGame::Dismount { id } | ToGame::VehicleInventory { id } | ToGame::Act { id, .. } | ToGame::RequestStats { id } => Some(*id),
             ToGame::MoveVehicle { id, .. } | ToGame::Paddle { id, .. } | ToGame::SteerBoat { id, .. } | ToGame::Input { id, .. } | ToGame::CartCommand { id, .. } => Some(*id),
             ToGame::Join { .. } | ToGame::Save { .. } | ToGame::Stop { .. } | ToGame::ServerCommand { .. } | ToGame::Freeze { .. } | ToGame::Thaw | ToGame::Discard { .. } => None,
         }

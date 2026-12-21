@@ -141,6 +141,9 @@ mod bed;
 mod gateway;
 mod gameevent;
 mod spawners;
+mod stats;
+#[cfg(test)]
+mod stats_tests;
 mod trial;
 mod vault;
 #[cfg(test)]
@@ -557,6 +560,7 @@ impl Sim {
                 self.load_container(pos);
             }
         }
+        self.open_stats(id, kind, state);
         // A lock (vanilla `LockCode`) needs a matching item in the main hand.
         let held = self.players.get(&id).map(|p| p.inv.held().clone()).unwrap_or_default();
         let mut locked = sources.iter().any(|s| matches!(s, Store::Block(pos) if self.containers.get(pos).is_some_and(|c| !lock_opens(c.rest.get("lock"), &held))));
@@ -977,10 +981,12 @@ impl Sim {
                 }
             }
             ToGame::SeenAdvancements { id, tab } => self.adv_seen_tab(id, &tab),
+            ToGame::RequestStats { id } => self.stats_request(id),
             ToGame::Leave { id } => {
                 self.cmd.ips.remove(&id);
                 self.cameras_forget(id);
                 self.adv_leave(id);
+                self.stats_leave(id);
                 self.leave_bed_on_quit(id);
                 self.block_player_left(id);
                 // Whatever was on the cursor or in a crafting grid goes back in, like vanilla
@@ -1071,6 +1077,7 @@ impl Sim {
                     let n = if all { 64 } else { 1 };
                     let s = p.inv.remove(sel, n);
                     if !s.is_empty() {
+                        self.drop_stats(id, &s);
                         self.throw_from(id, s, false);
                     }
                 }
@@ -1092,6 +1099,7 @@ impl Sim {
                     self.resync(id);
                 }
                 for d in drops {
+                    self.drop_stats(id, &d);
                     self.throw_from(id, d, false);
                 }
             }
@@ -1135,6 +1143,7 @@ impl Sim {
                     Ok((slots, drops)) => {
                         p.send(Event::StackResponse { req, ok: true, slots });
                         for d in drops {
+                            self.drop_stats(id, &d);
                             self.throw_from(id, d, false);
                         }
                     }
@@ -1231,6 +1240,7 @@ impl Sim {
                         Some(_) => {}
                         None => {
                             if !item.is_empty() {
+                                self.drop_stats(id, &item);
                                 self.throw_from(id, item, false);
                             }
                         }
@@ -1422,6 +1432,7 @@ impl Sim {
         self.scoreboard_sync(id);
         self.bossbar_sync(id);
         self.adv_join(id);
+        self.stats_join(id);
         self.send_post_effects(id);
         self.border_sync(id);
         self.tick_rate_sync(id);
@@ -1478,6 +1489,7 @@ impl Sim {
         melee::note_move(p, old, pos, self.tick);
         // Steps, swimming, splashes and landings are heard (`Entity.move`).
         self.player_move_events(id, old, pos);
+        self.movement_stats(id, old, pos);
         let Some(p) = self.players.get_mut(&id) else { return };
         if !p.survival_like() {
             p.fall_distance = 0.0;
@@ -1522,6 +1534,10 @@ impl Sim {
                 };
                 // `LivingEntity.causeFallDamage`: after a wind charge's push only the drop
                 // below where it hit counts.
+                // `Player.causeFallDamage`: falls of two blocks and more are counted.
+                if fell >= 2.0 {
+                    p.stat_later(super::stats::Stat::custom(super::stats::custom::FALL_ONE_CM), (fell * 100.0).round() as i32);
+                }
                 let fell = match p.impulse_y {
                     Some(y) => {
                         let f = fell.min(y - pos.y);
@@ -1599,6 +1615,7 @@ impl Sim {
             self.cmd.save();
             self.rules.save();
             self.save_time();
+            self.stats_save_all();
         }
         self.plugin_tick();
         self.flush_chat();
@@ -1621,6 +1638,7 @@ impl Sim {
             self.sleep_tick(id);
             self.tick_player(id);
             self.player_event_tick(id);
+            self.player_stats_tick(id);
             self.player_fall_flying(id);
             self.player_environment(id);
             self.player_shoulders(id);
@@ -2138,6 +2156,7 @@ impl Sim {
                 if registry().block_of(state).name == "note_block" {
                     // Vanilla `attack`: a left-click plays the note.
                     self.note_attack(state, [x, y, z]);
+                    self.award_custom(id, super::stats::custom::PLAY_NOTEBLOCK, 1);
                 }
                 let Some(p) = self.players.get_mut(&id) else { return };
                 let per_tick = destroy_progress(&world, p, state);
@@ -2207,6 +2226,10 @@ impl Sim {
                     }
                 }
             }
+        }
+        if survival {
+            // Statistics: the tool used and, if it could harvest the block, the block mined.
+            self.mined_stats(id, block, harvest, tool.info().tool.is_some().then_some(tool.id));
         }
         // A creative player breaking a piston head takes the piston too (no drops).
         if !survival && kind::of(state) == Kind::PistonHead {
@@ -2560,6 +2583,7 @@ impl Sim {
                 false
             };
             if used {
+                self.award_item_stat(id, super::stats::USED, stack.id, 1);
                 if let Some(p) = self.players.get_mut(&id) {
                     if p.gamemode != 1 {
                         let mut s = p.inv.slots[slot].clone();
@@ -2587,6 +2611,7 @@ impl Sim {
                     self.pop_resource(x, y, z, ItemStack::new(id, 1));
                 }
             }
+            self.award_item_stat(id, super::stats::USED, stack.id, 1);
             self.broadcast(Event::Swing { id });
             return;
         }
@@ -2631,6 +2656,8 @@ impl Sim {
         self.diode_placed([main.0, main.1, main.2]);
         self.block_placed_by(id, [main.0, main.1, main.2], &stack);
         self.game_event_at(GameEvent::BlockPlace, [main.0, main.1, main.2], GameCtx::by_block(Some(id), main.3));
+        // `ItemStack.useOn`: an item that did something to a block counts as used.
+        self.award_item_stat(id, super::stats::USED, stack.id, 1);
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.gamemode != 1 {
             let mut s = p.inv.slots[slot].clone();
@@ -2715,6 +2742,8 @@ impl Sim {
             p.health_dirty = true;
         }
         p.send(Event::UseFinished);
+        // `Consumable.onConsume`: food and drink count as used.
+        self.award_item_stat(id, super::stats::USED, stack.id, 1);
         self.consume_effects(id, &stack);
         // `Consumable.onConsume`: eating and drinking are heard.
         if info.consume_ticks > 0 {
@@ -2823,6 +2852,9 @@ impl Sim {
         self.wake_up(id);
         // A raised shield takes what it can (`applyItemBlocking`).
         let blocked = self.apply_item_blocking(id, amount, kind, attacker, from);
+        if let Some(b) = blocked.filter(|b| b.amount > 0.0 && b.amount < 3.4e37) {
+            self.award_custom(id, super::stats::custom::DAMAGE_BLOCKED_BY_SHIELD, (b.amount * 10.0).round() as i32);
+        }
         let mut amount = amount - blocked.map_or(0.0, |b| b.amount);
         let Some(p) = self.players.get_mut(&id) else { return false };
         // Falling anvils, blocks and stalactites wear the helmet and do a quarter less.
@@ -2870,10 +2902,13 @@ impl Sim {
             }
         }
         // Resistance: 20% less per level (not for starving, the void or /kill).
+        let mut resisted = 0.0;
         if !matches!(kind, DamageKind::Void | DamageKind::Kill | DamageKind::Starve) {
             let lvl = p.effect_level(super::effect::RESISTANCE) as f32;
             if lvl > 0.0 {
+                resisted = dealt;
                 dealt = (dealt * (25.0 - 5.0 * lvl) / 25.0).max(0.0);
+                resisted -= dealt;
             }
         }
         // Protection enchantments (vanilla "enchantment protection factor", capped at 20).
@@ -2909,6 +2944,7 @@ impl Sim {
         if let Some(a) = attacker.filter(|_| !kind.no_anger()) {
             p.hurt_by = Some((a, now));
         }
+        self.damage_stats(id, resisted, absorbed, dealt);
         match blocked {
             Some(b) if full => self.on_blocked(id, b),
             _ => self.broadcast(Event::Hurt { id, kind, attacker }),
@@ -2932,6 +2968,12 @@ impl Sim {
         self.wake_up(id);
         // The open screen closes: cursor and grid go back in first.
         self.close_screen(id, true);
+        // Statistics (sim/stats.rs): what killed the player, the death, and the killer's kill.
+        let killer_type = attacker.and_then(|a| if self.players.contains_key(&a) { Some(items::entity_type("player")) } else { self.mobs.list.get(&a).map(|m| m.ty as i32) });
+        self.death_stats(id, killer_type);
+        if let Some(a) = attacker.filter(|a| *a != id) {
+            self.kill_stats(a, items::entity_type("player"));
+        }
         let Some(p) = self.players.get_mut(&id) else { return };
         let name = p.snap.name.clone();
         let message: Arc<str> = match (kind, killer) {
@@ -3323,6 +3365,7 @@ impl Sim {
                         if taken == 0 {
                             continue;
                         }
+                        p.stat_later(super::stats::Stat::item(super::stats::PICKED_UP, stack.id), taken as i32);
                         events.push(Event::TakeItem { collector: p.snap.id, item: eid, count: taken });
                         if rest.is_empty() {
                             removed.push(eid);
@@ -3386,6 +3429,7 @@ impl Sim {
 
     fn save_all_blocking(&mut self) {
         self.adv_save_all();
+        self.stats_save_all();
         self.save_maps();
         self.rules.save();
         self.save_time();
@@ -3627,6 +3671,7 @@ fn damage_item(p: &mut Player, slot: usize, amount: u16) {
     let d = s.damage() + n;
     if d >= s.max_damage() {
         p.inv.set(slot, ItemStack::EMPTY);
+        p.stat_later(super::stats::Stat::item(super::stats::BROKEN, s.id), 1);
         let which = match slot {
             inventory::OFFHAND => 1,
             inventory::FEET => 2,

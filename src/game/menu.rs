@@ -689,6 +689,10 @@ impl View<'_> {
         if matches!(self.rule(i), Rule::CraftResult | Rule::Out) {
             self.crafted(&mut out);
         }
+        // `ItemStack.onCraftedBy`: what comes out of a result slot counts as crafted.
+        if matches!(self.rule(i), Rule::CraftResult | Rule::Out | Rule::FurnaceResult) && !out.is_empty() {
+            self.fx.push(Fx::Stat(super::stats::Stat::item(super::stats::CRAFTED, out.id), out.count as i32));
+        }
         if out.is_empty() { None } else { Some(out) }
     }
 

@@ -101,7 +101,7 @@ riding and jockeys.
 - [ ] The mace's smash attack (bonus damage by fall height, the shockwave)
 - [ ] Bedrock players see other players' raised shields
 - [ ] Other players see you sneak, sprint and swim (only sleeping is shown today)
-- [ ] Statistics (the Statistics screen; phantoms also need "time since last rest")
+- [x] Statistics (the Statistics screen, the saved file, scoreboard criteria; "time since last rest" is there for phantoms)
 - [ ] Advancement progress for every criterion. Only criteria that fire every tick work
   today; inventory changes, recipes, locations, kills and the other triggers still need
   hooking up.
