@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
@@ -340,7 +341,25 @@ func Compare(s *Scenario, bds, flint *Result) (diffs []Diff, warnings []string) 
 			}
 		}
 	}
-	return diffs, warnings
+	return sameClock(diffs), warnings
+}
+
+// sameClock drops clock readings that differ by less than a second. The two servers are
+// never on the same tick when a client reads the time, so a tick or two of difference says
+// nothing about either of them; a wrong time of day is off by far more.
+func sameClock(diffs []Diff) []Diff {
+	out := diffs[:0]
+	for _, d := range diffs {
+		if d.Kind == "value" && d.Packet == "SyncWorldClocks" && strings.HasSuffix(d.Path, ".Time") {
+			a, errA := strconv.ParseInt(d.BDS, 10, 64)
+			b, errB := strconv.ParseInt(d.Flint, 10, 64)
+			if errA == nil && errB == nil && a-b < 20 && b-a < 20 {
+				continue
+			}
+		}
+		out = append(out, d)
+	}
+	return out
 }
 
 // Expected is the list of differences that are understood and accepted, each with the

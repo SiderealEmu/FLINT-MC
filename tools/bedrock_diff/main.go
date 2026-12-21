@@ -64,7 +64,7 @@ func report(args []string) int {
 	}
 	w := bufio.NewWriter(os.Stdout)
 	defer w.Flush()
-	return finish(w, all, exp, true)
+	return finish(w, sameClock(all), exp, true)
 }
 
 func defaultExpected(path string) string {
