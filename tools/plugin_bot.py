@@ -26,9 +26,34 @@ EXTRA_JOINS = 0
 class Bot(CommandBot):
     """A bot that answers the resource pack a server with plugin items offers during
     configuration, as the vanilla client does: accepted then loaded, or declined."""
+    # Every bot that is connected, so a bot that has nothing to do for a while still
+    # answers the server's keep-alives (it is dropped after a minute without an answer).
+    online = []
+
     def __init__(self, name, out, decline=False):
-        self.pack = None; self.decline = decline
+        self.pack = None; self.decline = decline; self.pumped = time.time()
         super().__init__(name, out)
+        Bot.online.append(self)
+
+    def pump(self, secs):
+        self.pumped = time.time()
+        super().pump(secs)
+
+    def catch_up(self, limit=3.0):
+        """Read what the server has sent so far (a busy world sends an idle player
+        thousands of packets), which also answers its keep-alives."""
+        end = time.time() + limit
+        while time.time() < end:
+            before = self.seq
+            self.pump(0.05)
+            if self.seq - before < 50: break
+
+    def run(self, cmd, secs=0.5):
+        for other in list(Bot.online):
+            if other is not self and time.time() - other.pumped > 10:
+                try: other.catch_up()
+                except (EOFError, OSError): Bot.online.remove(other)
+        return super().run(cmd, secs)
 
     def on_packet(self, pid, data):
         if self.state == 'config' and pid == 9:
@@ -374,7 +399,8 @@ def gems(op, user, out, host, port):
     expect(any('You hold 19 rubies' in x for x in r), f'a stack a creative client sends back is still the plugin\'s item ({r})')
 
     # Players without the operator level get the plugin's answer, not its items.
-    r = list(user.run('gems'))
+    user.catch_up()  # with what happened while the operator played
+    r = list(user.run('gems', 1.0))
     expect(any('Only operators hand out gems' in x for x in r), f'the plugin decides who gets items ({r})')
     op.run('clear')
     op.run('effect clear PlugOp')
