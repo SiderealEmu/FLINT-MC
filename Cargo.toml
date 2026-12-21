@@ -53,6 +53,8 @@ socket2 = { version = "0.6", features = ["all"] }
 # Plugins: WebAssembly components compiled by Cranelift, with WASI for their data folder.
 wasmtime = { version = "51", default-features = false, features = ["cranelift", "runtime", "component-model", "std", "addr2line"] }
 wasmtime-wasi = { version = "51", default-features = false, features = ["p2"] }
+# Plugins: each may keep a database of its own (SQLite, built in so nothing is installed).
+rusqlite = { version = "0.44", default-features = false, features = ["bundled", "cache", "hooks", "limits"] }
 
 [target.'cfg(unix)'.dependencies]
 # Live updates: an old process with nobody left to carry shrinks to a waiter (waitpid, kill).

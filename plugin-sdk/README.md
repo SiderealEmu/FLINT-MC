@@ -9,10 +9,11 @@ list, items and blocks (including [items](#items-of-your-own) and
 this way.
 
 The same `.wasm` file runs on Windows, macOS and Linux, on x86 and ARM. Each plugin runs in
-its own sandbox, so a broken or hostile plugin cannot crash the server, read its files or
-reach the network (see [Limits](#limits-and-the-sandbox)).
+its own sandbox, so a broken or hostile plugin cannot crash the server or read its files,
+and reaches the network only where the server's owner allows it (see
+[Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.6.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.8.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Writing a plugin in Rust
@@ -158,7 +159,8 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
   with `§` color codes (`flint_plugin::color` has them), which both editions show.
 - **The screen:** `show_form` and `close_form`, `show_menu`, `set_menu_item` and
   `close_menu`, `set_boss_bar` and `remove_boss_bar`, `set_sidebar` and `clear_sidebar`,
-  `set_tab_list`: see "Menus and the screen" below.
+  `set_tab_list`, `show_toast`, `show_book`: see "Menus and the screen" below. `icon`
+  gives the text that shows a picture of the plugin's own: see "Icons in text".
 - **Items:** `give_item`, `take_item`, `inventory` and `set_slot` (hotbar 0-8, main 9-35,
   armor 36-39, offhand 40), `ender_chest` and `set_ender_slot`, `drop_item` (an item lying
   in the world). An `ItemStack` carries a custom name, lore, enchantments and damage, and
@@ -199,7 +201,10 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
   Flint keeps it in `plugins/<id>/storage.json`. For anything bigger, `std::fs` works
   inside the plugin's own data folder, `plugins/<id>/`, which the plugin sees as `/`.
   `flint_plugin::config_text(default)` reads `config.toml` there, or writes the default
-  the first time.
+  the first time. Data with more shape goes into the plugin's own SQL database: see
+  "A database" below.
+- **The network:** web requests to the hosts the server's owner allowed the plugin: see
+  "Web requests" below.
 - **Other plugins:** `publish(topic, payload)` sends a message to every other plugin's
   `on_message`, so plugins can offer each other services without sharing code.
 - **Logging:** `info!`, `warn!`, `error!` write to the server log, labelled with the
@@ -365,6 +370,39 @@ Good to know:
   been seen in a real game yet, and the Bedrock block definitions follow the form the
   official server uses for its own blocks, not a custom block seen working in a game.
 
+### Icons in text
+
+An icon is a small picture that goes wherever text goes: a chat line, a title, a boss
+bar, the sidebar, a form, an item's name, an item menu's title. The plugin declares it in
+`content` like an item, and `icon` gives the text that shows it.
+
+```rust
+fn content() -> Content {
+    Content::new().icon(CustomIcon::new("coin", include_bytes!("../assets/coin.png")))
+}
+
+// Anywhere later. The plugin `gems` with an icon named `coin` makes `gems:coin`.
+let coin = flint_plugin::icon("gems:coin");
+player.send_message(&format!("You have 12 §f{coin}"));
+player.set_sidebar("§6Bank", &[&format!("§f{coin} §e12")]);
+```
+
+- The picture is a PNG of at most 64x64, no wider than it is tall. It is shown as tall
+  as a line of text, so 8x8 or 16x16 pixel art looks at home.
+- Behind the scenes an icon is a character of its own (from a range no language uses),
+  the same one for both editions, and each edition's pack gives it the picture: a font
+  entry for Java, a glyph sheet for Bedrock. So the text a plugin builds is the same
+  for everyone, and the icon also works in text a plugin keeps or passes on.
+- An icon takes the colour of the text around it. Put `§f` (white) in front of it to
+  show it as drawn.
+- `icon` gives an empty text for an icon nobody declared, so a plugin may use another
+  plugin's icons when that plugin is there. In `content` itself there are no icons yet.
+- A player who turned the server's pack down sees an empty box instead. `require_pack`
+  (see "Items of your own") keeps such players out.
+- Up to 1,024 icons on a server. Like items, they are fixed until the server restarts.
+- Checked so far by reading both packs back (the font entry and file for Java, the
+  glyph sheet for Bedrock). They have not been seen in a real game yet.
+
 ### Menus and the screen
 
 A plugin says what it wants on a player's screen, never how. Flint shows it with what
@@ -460,6 +498,35 @@ fn on_menu_close(&mut self, player: Player, menu: u32) -> Outcome { Outcome::All
   For a plain list of choices a form (`Form::menu`) is the more comfortable screen on
   a phone.
 
+A toast is a short notice that slides in at the top of the screen and leaves by
+itself; a book is pages of text to read:
+
+```rust
+player.show_toast(&Toast::new("§6Kit ready").message("Type /kits to pick it").icon("minecraft:chest"))?;
+
+let book = Book::new("Server rules", "The staff")
+    .page("§lRules§r\n\n1. Be kind.\n2. No griefing.")
+    .page("Have fun.");
+player.show_book(&book)?;
+```
+
+- A toast has a title, an optional second line and an item pictured beside it (any
+  item by id, a plugin's own too; a bell when none is named). Bedrock shows the two
+  lines and no picture. Java has no toast of its own for servers, so Flint shows it the
+  way the game shows an advancement: the picture, and the text under the heading
+  "Advancement Made!"; with a second line that heading shows first and the text takes
+  its place. Nothing is added to the player's advancements.
+- A book opens on the player's screen and gives them nothing. Java opens a real
+  written book: for the moment the game needs, the player's hand is shown the book,
+  then again what it holds. Bedrock can open a book only from the player's own hand,
+  so there the pages come one below the other in a window to scroll, under the book's
+  title.
+- A book has 1 to 100 pages of at most 1024 characters, and a title of at most 32. A
+  page of a Java book holds about 14 short lines; `\n` starts a new line. Opening a
+  book closes the form, chest or menu the player had open.
+- `show_toast` and `show_book` return an error that says what is wrong (an unknown
+  item, too many pages, a player who is not online).
+
 A boss bar, a sidebar and the player list:
 
 ```rust
@@ -483,13 +550,107 @@ player.set_tab_list("§6My server", "§7Have fun");   // "" and "" takes it away
 - The text around the player list is Java's alone: Bedrock has no such place, and the
   call does nothing for its players.
 - What a plugin put on a screen goes away when the plugin stops or is reloaded.
-- Checked so far with scripted clients of both editions, and Java's dialogs and menu
-  screens were read with the game's own code. They have not been seen in a real game
-  yet. Some details rest on how the games are known to behave, not on a test: how a
-  Java game writes a switch and a slider into its answer (Flint reads the plausible
-  forms), whether a Bedrock game leaves labels out of its answer (Flint reads both),
-  and the chest a Bedrock item menu opens on (the method Geyser uses for Java's chest
-  menus).
+- Checked so far with scripted clients of both editions, and Java's dialogs, menu
+  screens, toasts and books were read with the game's own code. They have not been
+  seen in a real game yet. Some details rest on how the games are known to behave, not
+  on a test: how a Java game writes a switch and a slider into its answer (Flint reads
+  the plausible forms), whether a Bedrock game leaves labels out of its answer (Flint
+  reads both), the chest a Bedrock item menu opens on (the method Geyser uses for
+  Java's chest menus), and that a Java game shows a toast for an advancement that is
+  taken away again in the next packet (the method plugins for other servers use).
+
+### A database
+
+Every plugin has a SQL database of its own (SQLite), made the first time it is used:
+tables, indexes, joins, transactions, full-text search (`fts5`) and JSON functions, for
+data that is too big or too connected for the key-value store, such as an economy, land
+claims or a log of who did what. Nothing is installed: SQLite is built into Flint.
+
+```rust
+use flint_plugin::prelude::*;
+
+db::batch("CREATE TABLE IF NOT EXISTS homes (player TEXT PRIMARY KEY, x REAL, y REAL, z REAL)")?;
+db::execute("INSERT OR REPLACE INTO homes VALUES (?, ?, ?, ?)", &[p.uuid.as_str().into(), x.into(), y.into(), z.into()])?;
+let rows = db::query("SELECT x, y, z FROM homes WHERE player = ?", &[p.uuid.as_str().into()])?;
+if let Some(row) = rows.rows.first() {
+    let x = row[0].as_f64();
+}
+// Both changes or neither: an `Err` from the closure undoes them.
+db::transaction(|| {
+    db::execute("UPDATE accounts SET coins = coins - 10 WHERE uuid = ?", &[payer.into()])?;
+    db::execute("UPDATE accounts SET coins = coins + 10 WHERE uuid = ?", &[payee.into()])?;
+    Ok(())
+})?;
+```
+
+- `db::execute` runs one statement that changes something and says how many rows it
+  changed; `db::query` returns `DbRows` (`columns`, and `rows` of `DbValue`s:
+  `Null`, `Integer`, `Real`, `Text`, `Blob`); `db::query_value` gives just the first
+  value; `db::batch` runs several statements without values (a schema, a migration);
+  `db::last_insert_id` gives the row id of the last insert. Values for `?` come from
+  most Rust values with `.into()` (numbers, `&str`, `String`, `bool`, bytes, `Option`).
+- Statements always take values through `?`: never paste player text into SQL.
+- Statements run at once on the game thread, so keep them small and indexed. One that
+  runs out of the plugin's `timeout_ms` is stopped with an error, a little before the
+  plugin itself would be.
+- A write is safe from a server crash as soon as the call returns; after a power cut the
+  last few may be missing, but never half of one. A transaction the plugin leaves open
+  when its event returns is rolled back.
+- The database may grow to `database_max_mb` (256 MB unless the owner changes it). A query
+  that returns more than 4 MiB of rows fails: ask for fewer with `LIMIT`.
+- Flint keeps the file in `plugins/sqlite.databases/<id>.sqlite`, outside the plugin's
+  own folder, and no other plugin can open it. `ATTACH`, `VACUUM`, temporary tables,
+  loading extensions and the `PRAGMA`s that change how the file is kept are refused;
+  `user_version`, `foreign_keys`, `table_info` and the other everyday `PRAGMA`s work.
+
+### Web requests
+
+A plugin has no sockets. It can ask Flint to make a web request (HTTP or HTTPS), and
+only to hosts the server's owner listed for that plugin in `flint.toml`:
+
+```toml
+[plugins.network]
+bank = ["discord.com"]                  # this plugin id may reach discord.com (port 443/80)
+stats = ["api.example.org:8443", "*.example.net"]
+"*" = ["status.example.com"]            # every plugin
+```
+
+Without a line for it, every request a plugin makes is refused before it leaves, so a
+plugin that needs the network should say in its description which hosts to allow. A
+plain host allows the scheme's usual port only; `host:8080`, `host:*` and
+`*.example.org` (the hosts under that name, not the name itself) work too. A pattern with
+`*` never reaches the server's own machine or its local network, even through a name
+that points there: to allow one of those, write the host out in full.
+
+```rust
+let number = HttpRequest::post("https://discord.com/api/webhooks/…")
+    .json(r#"{"content": "The server is up"}"#)
+    .timeout_ms(5000)
+    .send()?;
+
+fn on_http_response(&mut self, request: u32, response: Result<HttpResponse, String>) -> Outcome {
+    match response {
+        Ok(r) if r.ok() => info!("posted: {}", r.text()),
+        Ok(r) => warn!("refused: {} {}", r.status, r.text()),
+        Err(e) => warn!("no answer: {e}"),
+    }
+    Outcome::Allow
+}
+```
+
+- A request travels in the background while the game goes on; its answer comes to
+  `on_http_response` with the number `send` returned, also while nobody is online.
+  An error status (404, 500) is still an answer; `Err` means there is none (the host
+  could not be reached, it took too long, the answer was too big).
+- `GET`, `POST`, `PUT`, `PATCH`, `DELETE` and `HEAD`, any headers but the few Flint
+  sets itself (`Host`, `Content-Length` and the like), a body of up to 1 MiB, a timeout
+  of up to 60 seconds (10 unless set), at most 8 requests under way per plugin, answers
+  of up to 4 MiB. Redirects are not followed: a redirect comes back as the answer it is,
+  with its `location` header, and following it is a new request that is checked again.
+- `http::allowed(url)` says whether the owner allowed an address, so a plugin can warn
+  about a missing line when it starts instead of when it first needs the network.
+- Requests leave with the user agent `Flint-plugin/<id>`, and through the proxy the
+  server's environment names (`HTTPS_PROXY`), if any.
 
 ### Examples
 
@@ -502,12 +663,15 @@ The [`examples/`](examples) folder shows all of this.
   pets, named and enchanted items, containers, refused logins, mobs that may not spawn,
   TNT that breaks nothing, fire that does not spread, and messages to other plugins.
 - [`gems`](examples/gems/src/lib.rs) adds items and blocks of its own: a ruby, a magic
-  wand that spends a ruby for speed and high jumps, ruby ore that drops rubies, and a
-  glowing block of ruby.
+  wand that spends a ruby for speed and high jumps, ruby ore that drops rubies, a
+  glowing block of ruby, and an icon that `/gems count` puts into its answer.
 - [`menus`](examples/menus/src/lib.rs) puts things on the screen: a menu of kits, a
   yes-or-no question, a profile form that remembers what was filled in, a shop made of
-  items to click, and a boss bar, a sidebar and player list text that a timer keeps
-  moving.
+  items to click, a toast, a book of rules, and a boss bar, a sidebar and player list
+  text that a timer keeps moving.
+- [`bank`](examples/bank/src/lib.rs) keeps coins in its database (accounts, payments
+  in a transaction, the richest players, each player's history) and posts every payment
+  to a web address, such as a Discord webhook, once the owner allows its host.
 - [`misbehave`](examples/misbehave/src/lib.rs) breaks the rules on purpose and is used by
   Flint's tests.
 
@@ -522,10 +686,11 @@ cargo build --release --target wasm32-wasip2 --workspace
 
 Items with built-in behaviour (food, tools, armour: today a plugin item is inert and
 gets its use from events), blocks that are not plain cubes, item menus players can put
-items into, toasts, books to read, pictures of a plugin's own in text and on the HUD, the
+items into, pictures placed freely on the HUD (an icon goes where text goes), the
 names in the player list and scoreboard teams (plugins can use the vanilla commands
-for these through `run_command`), custom crafting recipes, and permissions beyond
-operator levels. Entity damage from the
+for these through `run_command`), custom crafting recipes, permissions beyond
+operator levels, and network connections other than web requests (WebSockets, raw TCP).
+Entity damage from the
 world itself (falls, fire, drowning) does not reach `on_entity_damage` yet, and entities
 other than players cannot be teleported between dimensions.
 
@@ -541,13 +706,18 @@ max_memory_mb = 64     # memory cap per plugin
 timeout_ms = 1000      # longest a single event may run
 require_pack = false   # see "Items of your own" and "Blocks of your own"
 java_pack_url = ""
+database_max_mb = 256  # how big each plugin's database may grow
+
+[plugins.network]      # the hosts each plugin may send web requests to (none by default)
+# bank = ["discord.com"]
 ```
 
 - A plugin that panics, runs out of memory or runs longer than `timeout_ms` in one event is
   stopped and disabled. Its commands disappear, the error is logged, and the server and
   other plugins carry on. `/plugins reload` starts it again.
-- Plugins see only their own data folder. They have no network access, no environment
-  variables and no other files.
+- Plugins see only their own data folder and their own database. They have no network
+  access beyond the web requests the owner allows them, no environment variables and no
+  other files.
 - Plugins run on the game thread between ticks and must not wait. `std::thread::sleep`
   returns at once. Use `server::schedule` to do something later.
 - A plugin built for a different API version is refused with a message saying which

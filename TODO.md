@@ -103,7 +103,7 @@ into zombified piglins), the ender dragon, natural spawning, riding and jockeys.
   and vibrations; the warden itself is under Mobs)
 - [x] Monster spawners (spawn eggs set their mob)
 - [x] Trial spawners, vaults and ominous trials
-- [ ] Brushing suspicious sand and gravel
+- [x] Brushing suspicious sand and gravel
 - [ ] Conduits
 - [ ] Beehives: collecting honey and honeycomb
 - [ ] Mace smash attacks and spear attacks
@@ -218,8 +218,14 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Boss bars, a sidebar and the text around the player list, per player
 - [x] Item menus: a chest-like screen whose items are buttons, with click and close
   events (on Bedrock a chest only that player sees). Tested with scripted clients.
-- [ ] Toasts, books to read, pictures of a plugin's own in text and on the HUD, item
-  menus players can put items into
+- [x] Toasts, books to read, and icons: pictures of a plugin's own that go wherever
+  text goes (chat, titles, boss bars, the sidebar, forms, item names). Tested with
+  scripted clients; the official games still to be tried.
+- [ ] Pictures placed freely on the HUD, item menus players can put items into, a true
+  book screen on Bedrock (today its pages come in a window)
+- [x] A SQL database of each plugin's own (SQLite built in, with size and time limits) and
+  web requests, only to the hosts the server's owner lists per plugin in flint.toml
+- [ ] Network connections for plugins other than web requests (WebSockets, raw TCP)
 - [ ] Names in the player list, scoreboard teams and the server list entry through the
   API (today plugins use the vanilla commands)
 - [ ] Custom crafting recipes and loot

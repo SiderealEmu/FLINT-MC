@@ -16,6 +16,8 @@
 # player's screen: forms arrive as dialogs whose buttons answer with a custom click (the
 # bot presses them as the game does), a form that is closed or replaced is answered so,
 # and the boss bar, the sidebar and the text around the player list arrive and change.
+# Toasts arrive as an advancement made and removed, a book as a written book the hand is
+# shown for a moment, and the gems plugin's icon as a character the pack's fonts picture.
 #
 # The server runs in offline mode on a flat creative world with the plugin in plugins/ and
 # ops.json naming PlugOp at level 4:
@@ -387,6 +389,15 @@ def gems(op, user, out, host, port):
            f'the blocks arrive as items with their model and name ({ore}, {op_}, {block}, {bp})')
     r = list(op.run('gems count'))
     expect(any('You hold 8 rubies' in x for x in r), f'the plugin finds its items in an inventory by id ({r})')
+    # An icon: a private-use character the pack's fonts give a picture, in a chat line.
+    try:
+        fonts = [json.loads(z.read(f'assets/minecraft/font/{f}.json')).get('providers') for f in ('default', 'uniform')]
+        glyph = z.read('assets/gems/textures/font/gem.png')
+    except Exception as e:
+        fonts, glyph = [repr(e)], b''
+    want = [{'type': 'bitmap', 'file': 'gems:font/gem.png', 'ascent': 7, 'height': 8, 'chars': ['\ue300']}]
+    expect(fonts == [want, want] and glyph == png, f'the pack\'s fonts show the plugin\'s icon for a character of its own ({fonts}, {len(glyph)} bytes)')
+    expect(any(x == 'You hold 8 rubies \ue300' or x == '§dYou hold 8 rubies §f\ue300' for x in r), f'the plugin puts its icon into a chat line ({r})')
     expect(passed(op, 'if items entity @s hotbar.1 minecraft:recovery_compass[minecraft:custom_data~{"flint:item":"gems:ruby"}]'), 'vanilla commands see the item with its mark')
 
     # Stack sizes: a second wand takes its own slot, more rubies join the stack.
@@ -810,6 +821,24 @@ def stack_at(d, j):
                 line, j = text(d, j); out['lore'].append(line)
         elif t == 1: out['max_stack_size'], j = rvi(d, j)
         elif t == 0: out['custom_data'], j = nbt(d, j + 1, d[j])
+        elif t == 58:
+            # A written book: title, author, generation, pages (text), resolved.
+            def filterable(read, j):
+                v, j = read(d, j)
+                if d[j]: _, j = read(d, j + 1)
+                else: j += 1
+                return v, j
+            def string(d, j):
+                n, j = rvi(d, j); return d[j:j+n].decode(), j + n
+            book = {}
+            book['title'], j = filterable(string, j)
+            book['author'], j = string(d, j)
+            book['generation'], j = rvi(d, j)
+            n, j = rvi(d, j); book['pages'] = []
+            for _ in range(n):
+                page, j = filterable(text, j); book['pages'].append(page)
+            book['resolved'] = bool(d[j]); j += 1
+            out['book'] = book
         else: raise ValueError(f'a component this bot does not read: {t}')
     for _ in range(rem):
         _, j = rvi(d, j)
@@ -891,6 +920,145 @@ def shop(op):
     op.close(); op.pump(0.4)
     expect('§can item menu has 1 to 6 rows, not 9' in r and '§cslot 11 is outside a menu of 1 rows (slots 0 to 8)' in r2 and op.chat == ['§7Come again (0 clicks)'],
            f'a menu with a mistake is refused with the reason, and the open one stays ({r}, {r2}, {op.chat})')
+
+def advancements(d):
+    """An update_advancements packet as far as a toast uses it: (reset, the advancements
+    added, the ids removed, the progress, whether toasts show). An added advancement is
+    (id, parent, (title, description, (item, count), frame, flags), requirements,
+    telemetry, x, y)."""
+    def string(j):
+        n, j = rvi(d, j); return d[j:j+n].decode(), j + n
+    reset, j = bool(d[0]), 1
+    n, j = rvi(d, j); added = []
+    for _ in range(n):
+        name, j = string(j)
+        parent = None
+        if d[j]: parent, j = string(j + 1)
+        else: j += 1
+        display = None
+        if d[j]:
+            title, j = text(d, j + 1); about, j = text(d, j)
+            item, j = rvi(d, j); count, j = rvi(d, j); add, j = rvi(d, j); rem, j = rvi(d, j)
+            if add or rem: raise ValueError('an icon with components')
+            frame, j = rvi(d, j); flags = struct.unpack('>i', d[j:j+4])[0]; j += 4
+            if flags & 1: _, j = string(j)
+            display = (title, about, (item, count), frame, flags)
+        else: j += 1
+        m, j = rvi(d, j); needs = []
+        for _ in range(m):
+            k, j = rvi(d, j); names = []
+            for _ in range(k):
+                c, j = string(j); names.append(c)
+            needs.append(names)
+        telemetry = bool(d[j]); j += 1
+        x, y = struct.unpack('>ff', d[j:j+8]); j += 8
+        added.append((name, parent, display, needs, telemetry, x, y))
+    n, j = rvi(d, j); removed = []
+    for _ in range(n):
+        name, j = string(j); removed.append(name)
+    n, j = rvi(d, j); progress = {}
+    for _ in range(n):
+        name, j = string(j); m, j = rvi(d, j); done = {}
+        for _ in range(m):
+            c, j = string(j)
+            if d[j]: done[c] = struct.unpack('>q', d[j+1:j+9])[0]; j += 9
+            else: done[c] = None; j += 1
+        progress[name] = done
+    show = bool(d[j]); j += 1
+    if j != len(d): raise ValueError(f'{len(d) - j} bytes left over')
+    return reset, added, removed, progress, show
+
+def notices(op):
+    """The menus plugin's toast and book. Java has no packet for a toast, so it comes as
+    an advancement that is made and at once removed again; a book is opened from the
+    hand, which is shown a written book for the moment and then what it really holds."""
+    chest, cake, book_id, stick = (item_id(n) for n in ('chest', 'cake', 'written_book', 'stick'))
+    op.run('gamemode creative'); op.run('clear')
+    op.run('toast', 0.6)
+    try: got = [advancements(d) for d in op.got(134)]
+    except Exception as e: got = [repr(e)]
+    made = (False, [('flint:toast', None, ('§6Kit ready\nType /kits to pick it', '', (chest, 1), 0, 2), [['shown']], False, 0.0, 0.0)], [], {'flint:toast': {'shown': 0}}, True)
+    gone = (False, [], ['flint:toast'], {}, False)
+    expect(got == [made, gone], f'/toast reaches a Java player as an advancement that is made, with the text and the item, and removed at once ({got})')
+    op.run('toast minecraft:cake', 0.6)
+    try: got = [advancements(d) for d in op.got(134)]
+    except Exception as e: got = [repr(e)]
+    r = list(op.run('toast minecraft:nothing', 0.6))
+    expect(len(got) == 2 and got[0][1] and got[0][1][0][2][2] == (cake, 1) and r == ['§cunknown item minecraft:nothing'] and not op.got(134),
+           f'the plugin picks the item a toast pictures, and a toast with a mistake is refused ({got}, {r})')
+
+    # A book: the hand is the first hotbar slot (window 0, slot 36), holding sticks.
+    op.run('give PlugOp minecraft:stick 3', 0.5)
+    op.run('rules', 0.6)
+    # (Slots of the crafting grid may follow: whatever screen was open is closed first.)
+    order = [p for p, _ in op.pk if p in (21, 60)]
+    hands = [(slot, st_) for slot, st_ in slot_updates(op, 0) if slot == 36]
+    opened = [rvi(d, 0)[0] for d in op.got(60)]
+    book = hands[0][1][2].get('book', {}) if hands else {}
+    expect(order[:3] == [21, 60, 21] and opened == [0] and len(hands) == 2 and hands[0][1][:2] == (book_id, 1) and hands[1][1][:2] == (stick, 3)
+           and book.get('title') == 'Server rules' and book.get('author') == 'Flint' and book.get('resolved') is True and len(book.get('pages', [])) == 3
+           and book['pages'][0] == '§lRules§r\n\n1. Be kind.\n2. No griefing.\n3. Have fun.' and book['pages'][2] == 'That is all.\n\n§2Close the book to play.',
+           f'/rules shows the hand a written book with the pages, opens it and shows the hand its sticks again ({order}, {opened}, {hands})')
+    have = list(op.run('clear PlugOp minecraft:written_book 0'))
+    sticks = list(op.run('clear PlugOp minecraft:stick 0'))
+    expect(any('No items were found' in x for x in have) and any('Found 3 matching' in x for x in sticks), f'the player was given no book and kept what they held ({have}, {sticks})')
+    # A book takes the screen from a form: the form is answered as closed.
+    op.run('kits', 0.5)
+    op.chat.clear(); op.pk.clear()
+    op.run('rules', 0.6)
+    cleared = len(op.got(143))
+    expect(cleared == 1 and len(op.got(60)) == 1, f'a book closes the form that was open ({cleared} cleared, {len(op.got(60))} opened)')
+    op.run('clear')
+
+HOOK_PORT = 25611
+
+def bank(op, user, folder):
+    """The bank plugin: coins in its own database, and every payment posted to a web
+    address, which only works because the server's flint.toml lists that host for it
+    ([plugins.network] bank = ["127.0.0.1:25611"]). A small web server here takes the post."""
+    import http.server, threading
+    posts = []
+    class Hook(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers.get('Content-Length', 0)))
+            posts.append((self.path, self.headers.get('Content-Type'), self.headers.get('User-Agent'), body.decode()))
+            self.send_response(204); self.end_headers()
+        def log_message(self, *a): pass
+    srv = http.server.HTTPServer(('127.0.0.1', HOOK_PORT), Hook)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        # The plugin reads its config when it starts: point it at the web server, reload.
+        with open(os.path.join(folder, 'plugins', 'bank', 'config.toml'), 'w') as f:
+            f.write(f'start = 100\nwebhook = "http://127.0.0.1:{HOOK_PORT}/payments"\n')
+        op.run('plugins reload', 1.5)
+        r = list(user.run('bank'))
+        expect(r == ['§6You have 100 coins'], f'/bank opens an account with the starting coins ({r})')
+        user.chat.clear()
+        r = list(op.run('bank pay PlugUser 25', 0.6))
+        got = wait(user, 'paid you')
+        expect(r and r[0] == '§aYou paid PlugUser 25 coins (payment #1)' and got and '§aPlugOp paid you 25 coins' in user.chat,
+               f'/bank pay moves coins and tells both players ({r}, {user.chat})')
+        posted = wait(op, 'The payment was posted')
+        expect(posted and posts == [('/payments', 'application/json', 'Flint-plugin/bank', '{"content": "PlugOp paid PlugUser 25 coins"}')],
+               f'the payment is posted to the web address the owner allowed, and the answer comes back to the plugin ({posts}, {op.chat[-3:]})')
+        r = list(op.run('bank pay PlugUser 1000'))
+        r2 = list(user.run('bank'))
+        expect(r == ['§cYou do not have 1000 coins'] and r2 == ['§6You have 125 coins'], f'a payment that cannot happen changes nothing ({r}, {r2})')
+        r = list(op.run('bank top'))
+        expect(r == ['§61. §ePlugUser §f125', '§62. §ePlugOp §f75'], f'/bank top reads the database in order ({r})')
+        # Another address on the same machine is not on the list: refused before it leaves.
+        with open(os.path.join(folder, 'plugins', 'bank', 'config.toml'), 'w') as f:
+            f.write(f'start = 100\nwebhook = "http://127.0.0.1:{HOOK_PORT + 1}/payments"\n')
+        op.run('plugins reload', 1.5)
+        op.chat.clear()
+        r = list(op.run('bank pay PlugUser 5', 0.6))
+        op.pump(1.0)
+        log = open(os.path.join(folder, 'flint.log')).read() if os.path.exists(os.path.join(folder, 'flint.log')) else ''
+        expect(r == ['§aYou paid PlugUser 5 coins (payment #2)'] and len(posts) == 1 and not any('posted' in c for c in op.chat),
+               f'a host the owner did not list is never reached ({r}, {posts}, {op.chat})')
+        expect('has not allowed plugin bank to reach 127.0.0.1:25612' in log, 'the plugin learns why, and says so in the log')
+    finally:
+        srv.shutdown()
 
 def main():
     if sys.argv[1] == 'ops':
@@ -991,7 +1159,8 @@ def main():
     has_warden = any('warden' in x for x in r)
     has_gems = any('gems' in x for x in r)
     has_menus = any('menus' in x for x in r)
-    count = 1 + has_warden + has_gems + has_menus
+    has_bank = any('bank' in x for x in r)
+    count = 1 + has_warden + has_gems + has_menus + has_bank
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -1004,6 +1173,9 @@ def main():
     if has_menus:
         menus(op)
         shop(op)
+        notices(op)
+    if has_bank:
+        bank(op, user, folder)
 
     # Fall damage is cancelled (after spawn protection runs out): fall ten blocks.
     op.run('gamemode survival')

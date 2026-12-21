@@ -151,6 +151,35 @@ impl Conn {
                     self.play_sound(name, [pos[0] as f32, pos[1] as f32, pos[2] as f32], *volume, *pitch);
                 }
             }
+            // As Mojang's server: the block's breaking particles without their sound (level
+            // event 2021 at the block's corner), then the sound of the last stroke.
+            Fx::Brushed { pos, state } => {
+                if self.loaded.contains(&ChunkPos::of_block(pos[0], pos[2])) {
+                    let block = data::java_to_bedrock()[*state as usize] as i32;
+                    self.send(LEVEL_EVENT, |b| {
+                        b.zz32(2021);
+                        b.vec3(pos[0] as f32, pos[1] as f32, pos[2] as f32);
+                        b.zz32(block);
+                    });
+                    self.send(LEVEL_SOUND_EVENT, |b| {
+                        b.str("brush_completed");
+                        b.vec3(pos[0] as f32 + 0.5, pos[1] as f32 + 0.5, pos[2] as f32 + 0.5);
+                        b.zz32(block);
+                        b.str("");
+                        b.bool(false); // baby
+                        b.bool(false); // relative volume
+                        b.i64_le(-1);
+                        b.bool(false); // no separate firing position
+                    });
+                }
+            }
+            Fx::UseRanOut { stack } => {
+                let (item, ..) = crate::bedrock::item::ids(stack);
+                self.send(COMPLETED_USING_ITEM, |b| {
+                    b.i16_le(item);
+                    b.i32_le(-1);
+                });
+            }
             // Bedrock clients open books on their own, and read a lectern's book and page
             // from its block actor.
             Fx::OpenBook { .. } | Fx::OpenLectern { .. } | Fx::LecternPage { .. } => {}

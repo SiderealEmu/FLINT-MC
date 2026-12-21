@@ -205,6 +205,12 @@ pub enum Event {
     CloseForm,
     /// Text above and below the player list (Java's Tab key screen).
     TabList { header: crate::text::Text, footer: crate::text::Text },
+    /// A notice at the top of the screen that leaves by itself: two lines of text and
+    /// the item pictured beside them (Java shows the picture, Bedrock only the text).
+    Toast { title: String, message: String, icon: ItemStack },
+    /// Pages to read for a client that cannot be made to open a book (Bedrock; a Java
+    /// player is shown a written book through the slot they hold instead).
+    Book { title: String, pages: Vec<String> },
     /// A block entity the clients draw changed (food on a campfire): its type and saved data.
     BlockEntityData { x: i32, y: i32, z: i32, state: u16, ty: &'static str, data: Arc<crate::nbt::Compound> },
     /// A Java level event (sounds and particles the client works out; 0: none) and its
