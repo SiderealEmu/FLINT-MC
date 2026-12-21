@@ -20,6 +20,7 @@ pub const ADD_ACTOR: u32 = 13;
 pub const ADD_ITEM_ACTOR: u32 = 15;
 pub const TAKE_ITEM_ACTOR: u32 = 17;
 pub const PLAY_SOUND: u32 = 86;
+pub const SUB_CLIENT_LOGIN: u32 = 94;
 pub const CLIENT_START_ITEM_COOLDOWN: u32 = 176;
 pub const REMOVE_ACTOR: u32 = 14;
 pub const SET_ACTOR_LINK: u32 = 41;

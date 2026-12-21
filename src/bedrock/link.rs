@@ -22,6 +22,9 @@ pub enum Link {
     /// After a live update: the previous server process still holds the transport and
     /// passes whole batches back and forth.
     Relay(Relay),
+    /// A split-screen sub-client: it has no transport of its own, its packets travel in the
+    /// batches of the connection's primary player (see `conn/split.rs`).
+    Sub(SubLink),
 }
 
 pub struct Relay {
@@ -31,6 +34,20 @@ pub struct Relay {
     pub closed: bool,
     /// What the real transport is (it decides whether Minecraft's own encryption is on).
     pub nethernet: bool,
+}
+
+/// What a sub-client keeps in place of a transport.
+pub struct SubLink {
+    pub peer: SocketAddr,
+    /// The player left or was removed; the primary's connection drops it.
+    pub closed: bool,
+    pub last_recv: Instant,
+}
+
+impl SubLink {
+    pub fn new(peer: SocketAddr) -> Self {
+        Self { peer, closed: false, last_recv: Instant::now() }
+    }
 }
 
 impl Link {
@@ -46,6 +63,7 @@ impl Link {
                 out.push(d.data);
                 Ok(())
             }
+            Link::Sub(_) => Ok(()),
         }
     }
 
@@ -55,6 +73,8 @@ impl Link {
             Link::RakNet(s) => s.send(batch),
             Link::NetherNet(s) => s.send(batch),
             Link::Relay(r) => r.mux.data(r.sid, &batch),
+            // The connection never hands a sub-client's link a batch (it queues them).
+            Link::Sub(_) => {}
         }
     }
 
@@ -67,6 +87,7 @@ impl Link {
             }
             Link::NetherNet(s) => s.flush(),
             Link::Relay(_) => Vec::new(),
+            Link::Sub(_) => Vec::new(),
         }
     }
 
@@ -75,6 +96,7 @@ impl Link {
             Link::RakNet(s) => s.next_deadline(),
             Link::NetherNet(s) => s.next_deadline(),
             Link::Relay(_) => None,
+            Link::Sub(_) => None,
         }
     }
 
@@ -83,6 +105,7 @@ impl Link {
             Link::RakNet(s) => s.has_output(),
             Link::NetherNet(s) => s.has_output(),
             Link::Relay(_) => false,
+            Link::Sub(_) => false,
         }
     }
 
@@ -91,6 +114,7 @@ impl Link {
             Link::RakNet(s) => s.peer,
             Link::NetherNet(s) => s.peer,
             Link::Relay(r) => r.peer,
+            Link::Sub(s) => s.peer,
         }
     }
 
@@ -100,6 +124,7 @@ impl Link {
             Link::NetherNet(s) => s.last_recv,
             // The process that holds the transport watches for silence.
             Link::Relay(_) => Instant::now(),
+            Link::Sub(s) => s.last_recv,
         }
     }
 
@@ -108,6 +133,7 @@ impl Link {
             Link::RakNet(s) => s.closed,
             Link::NetherNet(s) => s.closed,
             Link::Relay(r) => r.closed,
+            Link::Sub(s) => s.closed,
         }
     }
 
@@ -116,6 +142,7 @@ impl Link {
             Link::RakNet(s) => s.closed = true,
             Link::NetherNet(s) => s.closed = true,
             Link::Relay(r) => r.closed = true,
+            Link::Sub(s) => s.closed = true,
         }
     }
 
@@ -128,6 +155,7 @@ impl Link {
                 r.mux.close(r.sid);
                 r.closed = true;
             }
+            Link::Sub(s) => s.closed = true,
         }
     }
 
@@ -140,7 +168,11 @@ impl Link {
 
     /// Minecraft's own encryption: only over RakNet (DTLS already encrypts NetherNet).
     pub fn encrypts(&self) -> bool {
-        !self.is_nethernet()
+        match self {
+            Link::RakNet(_) => true,
+            Link::NetherNet(_) | Link::Sub(_) => false,
+            Link::Relay(r) => !r.nethernet,
+        }
     }
 
     pub fn is_nethernet(&self) -> bool {
@@ -148,13 +180,14 @@ impl Link {
             Link::RakNet(_) => false,
             Link::NetherNet(_) => true,
             Link::Relay(r) => r.nethernet,
+            Link::Sub(_) => false,
         }
     }
 
     /// The key a NetherNet client proved it holds when connecting; its login must name it.
     pub fn bound_key(&self) -> Option<&PublicKey> {
         match self {
-            Link::RakNet(_) | Link::Relay(_) => None,
+            Link::RakNet(_) | Link::Relay(_) | Link::Sub(_) => None,
             Link::NetherNet(s) => s.key.as_ref(),
         }
     }

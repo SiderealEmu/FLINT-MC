@@ -614,10 +614,13 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf) -> Result<String, String> {
 
     let transient: HashMap<i32, (bool, bool)> = frozen.players.iter().map(|&(id, sprint, sneak)| (id, (sprint, sneak))).collect();
     let mut sessions = Vec::new();
-    for (sid, p) in parked.iter().enumerate() {
+    for (sid, p) in parked.iter_mut().enumerate() {
         let (edition, id, record) = match p {
             Parked::Java(p) => ("java", p.entity_id(), p.record()),
-            Parked::Bedrock(p) => ("bedrock", p.entity_id(), p.record()),
+            Parked::Bedrock(p) => {
+                p.note_transient(&transient);
+                ("bedrock", p.entity_id(), p.record())
+            }
         };
         let (sprinting, sneaking) = transient.get(&id).copied().unwrap_or_default();
         sessions.push(Session { sid: sid as u32, edition: edition.into(), sprinting, sneaking, record });
@@ -663,7 +666,11 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf) -> Result<String, String> {
     g.kept.lock().clear();
     // The saver never runs again here.
     std::mem::forget(io);
-    let n = parked.len();
+    // Players, not connections: a split-screen console carries several on one.
+    let n: usize = parked.iter().map(|p| match p {
+        Parked::Java(_) => 1,
+        Parked::Bedrock(p) => p.players(),
+    }).sum();
     for (sid, p) in parked.into_iter().enumerate() {
         let rx = mux.open(sid as u32);
         match p {

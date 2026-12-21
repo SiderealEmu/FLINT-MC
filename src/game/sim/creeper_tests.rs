@@ -176,3 +176,26 @@ fn creepers_save_their_fuse() {
     assert_eq!(saved.int("powered"), Some(0));
     assert_eq!(saved.int("ignited"), Some(0));
 }
+
+#[test]
+fn a_blast_on_the_ground_reaches_everything_in_sight() {
+    // A creeper explodes at its feet, right on top of the ground: sight lines that end
+    // there are clear (vanilla's clip does not count a touch at the far end), so the blast
+    // does its full harm. Two blocks away that is 24, enough for a healthy zombie.
+    let mut t = sim("creeper-reach");
+    night(&mut t);
+    t.rules.set("mob_griefing", 0);
+    let (p, _rp) = join(&mut t, [12.5, -60.0, 0.5]);
+    t.players.get_mut(&p).unwrap().gamemode = 1;
+    let c = t.summon_nbt("creeper", [0.5, -60.0, 0.5], &nbt("{ignited:1b}")).unwrap();
+    let z = t.summon_nbt("zombie", [2.5, -60.0, 0.5], &nbt("{NoAI:1b}")).unwrap();
+    // A rider sits above the ground, so every line to it comes down to the blast.
+    let chicken = t.summon_nbt("chicken", [-1.5, -60.0, 0.5], &nbt("{NoAI:1b}")).unwrap();
+    let rider = t.summon_nbt("zombie", [-1.5, -60.0, 0.5], &nbt("{NoAI:1b,IsBaby:1b}")).unwrap();
+    assert!(t.start_riding(rider, chicken, true));
+    run(&mut t, 32);
+    assert!(!t.mobs.list.contains_key(&c), "it blew up");
+    for (id, what) in [(z, "the zombie"), (rider, "the rider"), (chicken, "the chicken")] {
+        assert!(t.mobs.list.get(&id).is_none_or(|m| m.dead), "{what} died: {:?}", t.mobs.list.get(&id).map(|m| m.health));
+    }
+}

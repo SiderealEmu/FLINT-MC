@@ -74,6 +74,8 @@ processes then shrink to tiny waiters that stay until the server stops.
   current path or target) starts over.
 - Plugins stop and start again, as on `/plugins reload`; they see a join for every player
   who was carried over.
+- Split screen: every player on a console is carried over, the extra players with the
+  console's first one, since they share its connection.
 - A player who is still logging in when the update starts gets up to 15 seconds to finish
   first. New connections during the pause wait and are answered by the new version.
 - If the new version speaks another Minecraft version than a player's game, that player is
@@ -164,6 +166,10 @@ the process, systemd). The connection side is in `src/java/conn.rs` (`Record`, `
   happens, and finishes loading in the new version.
 - A failed update with a NetherNet client and an encrypted RakNet client online: both carry
   on in the old process.
+- `tools/nethernet_bot split <url> 3 25` with `SPLIT_SCENARIO=update`: a split-screen
+  console with three players (over NetherNet and over RakNet) through an update and through
+  a failed one. Every player keeps its entity and position with no new StartGame, sees the
+  others again, walks and chats; afterwards one leaves and joins again in the same slot.
 - [`tools/upgrade_watch.py`](../tools/upgrade_watch.py): a Java bot that watches while the
   Bedrock check runs, for a run with both editions online.
 - CI does a real update on every platform it builds for: the server watches for a new

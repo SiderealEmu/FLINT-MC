@@ -3,6 +3,7 @@
 //
 //	nethernet_bot ping <url>             GET /v1/join and print it
 //	nethernet_bot join <url> [seconds]   join, count packets, leave
+//	nethernet_bot split <url> [players] [seconds]   split screen: 2-4 players on one connection (split.go)
 //	nethernet_bot lan [host:port]        LAN discovery request (default 255.255.255.255:7551)
 //	nethernet_bot lanjoin [host:port] [seconds]   discover, then join over LAN signaling
 //	nethernet_bot blocks <dump> <out.bin> write the StartGame block definitions in a dump
@@ -46,7 +47,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Println("usage: nethernet_bot ping|join|lan|lanjoin|blocks|payload|decode|roundtrip ...")
+		fmt.Println("usage: nethernet_bot ping|join|split|lan|lanjoin|blocks|payload|decode|roundtrip ...")
 		os.Exit(2)
 	}
 	if os.Getenv("NN_DEBUG") != "" {
@@ -62,6 +63,12 @@ func main() {
 		_, err = lan(arg(2, "255.255.255.255:7551"))
 	case "lanjoin":
 		err = lanJoin(arg(2, "255.255.255.255:7551"), secs(3, 8))
+	case "split":
+		n := 2
+		if v, e := strconv.Atoi(arg(3, "2")); e == nil {
+			n = v
+		}
+		err = split(arg(2, ""), n, secs(4, 3))
 	case "blocks":
 		err = blocks(arg(2, ""), arg(3, ""))
 	case "payload":

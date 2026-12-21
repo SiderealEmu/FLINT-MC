@@ -24,6 +24,8 @@ use uuid::Uuid;
 const MOJANG_KEY: &str = "MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAECRXueJeTDqNRRgJi/vlRufByu/2G0i2Ebt6YMar5QX/R0DIIyrJMcUpruK4QveTfJSTp3Shlq4Gk34cD/4GUWwkv0DVuzeuB+tXija7HBxii03NHDbPAD0AKnLr2wdAp";
 const AUDIENCE: &str = "api://auth-minecraft-services/multiplayer";
 const AUTH_FALLBACK: &str = "https://authorization.franchise.minecraft-services.net";
+/// The claim that ties a split-screen sub-client's login to its primary player.
+const PRIMARY_PLAYFAB_ID: &str = "PrimaryPlayFabId";
 const DISCOVERY: &str = "https://client.discovery.minecraft-services.net/api/v1.0/discovery/MinecraftPE/builds";
 
 #[derive(Debug)]
@@ -40,6 +42,25 @@ pub struct Identity {
     /// DeviceOS from the client data (BuildPlatform on the wire), -1 when unknown.
     pub platform: i32,
     pub device_id: String,
+    /// True when the identity is signed by Minecraft's services (a multiplayer token that
+    /// verified, or a chain rooted in Mojang's key), with or without an Xbox Live account.
+    pub verified: bool,
+    /// The account's PlayFab id (the token's `mid` claim), empty when the login has none.
+    pub playfab_id: String,
+    /// Split screen: the PlayFab id of the primary player a sub-client says it plays under
+    /// (the `PrimaryPlayFabId` claim of its login request, signed like the rest of it).
+    pub primary_playfab_id: Option<String>,
+}
+
+impl Identity {
+    /// Split screen, online mode: is this sub-client's login signed and made out to the
+    /// connection's primary player? Since 1.26.60 a sub-client's request names its primary;
+    /// without that check a login recorded elsewhere could be replayed on someone else's
+    /// connection, because sub-clients do no key exchange of their own. Mojang's server
+    /// refuses the others with `SubClientLoginNotBound`.
+    pub fn bound_to(&self, primary_playfab_id: &str) -> bool {
+        self.verified && !primary_playfab_id.is_empty() && self.primary_playfab_id.as_deref() == Some(primary_playfab_id)
+    }
 }
 
 struct Jwt<'a> {
@@ -238,11 +259,24 @@ pub fn verify_login(req: &[u8], keys: Option<&OidcKeys>) -> Result<Identity, Str
             k.verify(&j)?;
             authenticated = j.claims["xid"].as_str().is_some_and(|x| !x.is_empty());
         }
+        let verified = keys.is_some();
         let c = &j.claims;
         let key = c["cpk"].as_str().and_then(parse_key).ok_or("token without a client key")?;
         let xuid = c["xid"].as_str().unwrap_or("").to_string();
         let uuid = c["leguuid"].as_str().and_then(|u| Uuid::parse_str(u).ok()).unwrap_or_else(|| if xuid.is_empty() { Uuid::new_v4() } else { uuid_from_xuid(&xuid) });
-        Identity { name: c["xname"].as_str().unwrap_or("").to_string(), uuid, xuid, key, authenticated, skin: None, platform: -1, device_id: String::new() }
+        Identity {
+            name: c["xname"].as_str().unwrap_or("").to_string(),
+            uuid,
+            xuid,
+            key,
+            authenticated,
+            skin: None,
+            platform: -1,
+            device_id: String::new(),
+            verified,
+            playfab_id: c["mid"].as_str().unwrap_or("").to_string(),
+            primary_playfab_id: c[PRIMARY_PLAYFAB_ID].as_str().map(str::to_string),
+        }
     } else {
         legacy_chain(&chain)?
     };
@@ -254,6 +288,11 @@ pub fn verify_login(req: &[u8], keys: Option<&OidcKeys>) -> Result<Identity, Str
     }
     if id.name.is_empty() {
         id.name = cd.claims["ThirdPartyName"].as_str().unwrap_or("").to_string();
+    }
+    // The client data is signed by the identity's key (checked above), so a claim in it is
+    // as good as one in the token.
+    if id.primary_playfab_id.is_none() {
+        id.primary_playfab_id = cd.claims[PRIMARY_PLAYFAB_ID].as_str().map(str::to_string);
     }
     id.skin = super::skin::from_client_data(&cd.claims);
     id.platform = cd.claims["DeviceOS"].as_i64().filter(|v| (-1..=64).contains(v)).unwrap_or(-1) as i32;
@@ -285,7 +324,19 @@ fn legacy_chain(chain: &[String]) -> Result<Identity, String> {
     let x = &c["extraData"];
     let xuid = x["XUID"].as_str().unwrap_or("").to_string();
     let uuid = x["identity"].as_str().and_then(|u| Uuid::parse_str(u).ok()).unwrap_or_else(Uuid::new_v4);
-    Ok(Identity { name: x["displayName"].as_str().unwrap_or("").to_string(), uuid, authenticated: rooted && !xuid.is_empty(), xuid, key, skin: None, platform: -1, device_id: String::new() })
+    Ok(Identity {
+        name: x["displayName"].as_str().unwrap_or("").to_string(),
+        uuid,
+        authenticated: rooted && !xuid.is_empty(),
+        xuid,
+        key,
+        skin: None,
+        platform: -1,
+        device_id: String::new(),
+        verified: rooted,
+        playfab_id: String::new(),
+        primary_playfab_id: None,
+    })
 }
 
 // ---------------------------------------------------------------- encryption
@@ -492,7 +543,7 @@ mod tests {
         let token = |aud: &str, kid: &str| {
             let h = serde_json::json!({ "alg": "RS256", "kid": kid, "typ": "JWT" });
             let c = serde_json::json!({ "iss": issuer, "aud": aud, "exp": now() + 3600, "nbf": now() - 10,
-                "xid": "2535428000000000", "xname": "Alex", "cpk": cpk, "ipt": "PlayFab" });
+                "xid": "2535428000000000", "xname": "Alex", "cpk": cpk, "ipt": "PlayFab", "mid": "AAAA1111" });
             let s = format!("{}.{}", URL_SAFE_NO_PAD.encode(h.to_string()), URL_SAFE_NO_PAD.encode(c.to_string()));
             let sig = RsaSk::<Sha256>::new(rsa_key.clone()).sign(s.as_bytes());
             format!("{s}.{}", URL_SAFE_NO_PAD.encode(sig.to_bytes()))
@@ -504,8 +555,12 @@ mod tests {
             format!("{s}.{}", URL_SAFE_NO_PAD.encode(sig.to_bytes()))
         };
         let id = verify_login(&request(&token(AUDIENCE, "k1"), &cd), Some(&keys)).unwrap();
-        assert!(id.authenticated);
+        assert!(id.authenticated && id.verified);
         assert_eq!((id.name.as_str(), id.xuid.as_str()), ("Alex", "2535428000000000"));
+        // A primary login names no primary of its own: replayed as a sub-client login on
+        // someone else's connection it is not bound to that connection.
+        assert_eq!((id.playfab_id.as_str(), id.primary_playfab_id.as_deref()), ("AAAA1111", None));
+        assert!(!id.bound_to("AAAA1111") && !id.bound_to(""));
         assert_eq!(id.uuid, uuid_from_xuid("2535428000000000"));
         assert!(verify_login(&request(&token("api://other", "k1"), &cd), Some(&keys)).is_err());
         assert!(verify_login(&request(&token(AUDIENCE, "k2"), &cd), Some(&keys)).is_err());
@@ -517,5 +572,48 @@ mod tests {
             format!("{s}.{}", URL_SAFE_NO_PAD.encode(sig.to_bytes()))
         };
         assert!(verify_login(&request(&token(AUDIENCE, "k1"), &forged), Some(&keys)).is_err());
+    }
+
+    /// Split screen in online mode: a sub-client's login must be signed and name the
+    /// connection's primary player, in the token or in the signed client data.
+    #[test]
+    fn sub_client_binding() {
+        use rsa::pkcs1v15::SigningKey as RsaSk;
+        use rsa::signature::{SignatureEncoding, Signer as _};
+        let issuer = "https://authorization.example/";
+        let rsa_key = rsa::RsaPrivateKey::new(&mut rand_core::OsRng, 2048).unwrap();
+        let keys = OidcKeys::new("1.26.70");
+        *keys.state.write() = Some((issuer.into(), HashMap::from([("k1".to_string(), rsa_key.to_public_key())]), Instant::now()));
+        let player = SecretKey::random(&mut rand_core::OsRng);
+        let cpk = STANDARD.encode(player.public_key().to_public_key_der().unwrap().as_bytes());
+        let token = |extra: serde_json::Value| {
+            let h = serde_json::json!({ "alg": "RS256", "kid": "k1", "typ": "JWT" });
+            let mut c = serde_json::json!({ "iss": issuer, "aud": AUDIENCE, "exp": now() + 3600, "nbf": now() - 10, "cpk": cpk, "ipt": "PlayFab", "mid": "GUEST2222" });
+            c.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            let s = format!("{}.{}", URL_SAFE_NO_PAD.encode(h.to_string()), URL_SAFE_NO_PAD.encode(c.to_string()));
+            let sig = RsaSk::<Sha256>::new(rsa_key.clone()).sign(s.as_bytes());
+            format!("{s}.{}", URL_SAFE_NO_PAD.encode(sig.to_bytes()))
+        };
+        let client_data = |claims: serde_json::Value, signer: &SecretKey| {
+            let h = serde_json::json!({ "alg": "ES384", "x5u": cpk });
+            let s = format!("{}.{}", URL_SAFE_NO_PAD.encode(h.to_string()), URL_SAFE_NO_PAD.encode(claims.to_string()));
+            let sig: Signature = SigningKey::from(signer).sign(s.as_bytes());
+            format!("{s}.{}", URL_SAFE_NO_PAD.encode(sig.to_bytes()))
+        };
+        // A guest on the second controller: no Xbox Live account, the claim in the token.
+        let guest = verify_login(&request(&token(serde_json::json!({ "PrimaryPlayFabId": "HOST1111" })), &client_data(serde_json::json!({ "ThirdPartyName": "Guest" }), &player)), Some(&keys)).unwrap();
+        assert!(guest.verified && !guest.authenticated && guest.xuid.is_empty());
+        assert!(guest.bound_to("HOST1111"));
+        assert!(!guest.bound_to("OTHER3333"), "a login made out to another primary is refused");
+        assert!(!guest.bound_to(""), "a primary without a PlayFab id binds nobody");
+        // The claim in the signed client data counts as well.
+        let in_data = verify_login(&request(&token(serde_json::json!({ "xid": "2535428000000001", "xname": "Kid" })), &client_data(serde_json::json!({ "PrimaryPlayFabId": "HOST1111" }), &player)), Some(&keys)).unwrap();
+        assert!(in_data.authenticated && in_data.bound_to("HOST1111"));
+        // Client data signed by another key does not verify at all.
+        let other = SecretKey::random(&mut rand_core::OsRng);
+        assert!(verify_login(&request(&token(serde_json::json!({})), &client_data(serde_json::json!({ "PrimaryPlayFabId": "HOST1111" }), &other)), Some(&keys)).is_err());
+        // Offline mode checks no signatures: the claim is read but binds nothing.
+        let offline = verify_login(&request(&token(serde_json::json!({ "PrimaryPlayFabId": "HOST1111", "xname": "Kid" })), &client_data(serde_json::json!({}), &player)), None).unwrap();
+        assert!(!offline.verified && !offline.bound_to("HOST1111"));
     }
 }

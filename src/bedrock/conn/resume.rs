@@ -72,6 +72,14 @@ pub struct Record {
     nethernet: bool,
     seal: Option<Cipher>,
     open: Option<Cipher>,
+    /// Split screen: which player of the connection this is (0: the one who connected),
+    /// the PlayFab id its sub-clients' logins must name, and the console's other players,
+    /// who share the connection and are carried on with it.
+    sub: u8,
+    playfab_id: String,
+    subs: Vec<Record>,
+    /// A sub-client was sprinting (the first player's comes with the session).
+    sprinting: bool,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
@@ -81,6 +89,7 @@ struct Profile {
     skin: String,
     platform: i32,
     device_id: String,
+    sub: u8,
 }
 
 /// A Bedrock connection taken out of its task for a live update.
@@ -106,6 +115,21 @@ impl Parked {
 
     pub fn record(&self) -> serde_json::Value {
         serde_json::to_value(&self.rec).unwrap_or_default()
+    }
+
+    /// How many players the connection carries (split screen: several on one console).
+    pub fn players(&self) -> usize {
+        1 + self.rec.subs.len()
+    }
+
+    /// What the frozen game knew of its players that connections do not: by entity id,
+    /// (sprinting, sneaking). The first player's goes with the session; the others' here.
+    pub fn note_transient(&mut self, transient: &std::collections::HashMap<i32, (bool, bool)>) {
+        for sub in &mut self.rec.subs {
+            if let Some(&(sprinting, sneaking)) = transient.get(&sub.entity_id) {
+                (sub.sprinting, sub.sneaking) = (sprinting, sneaking);
+            }
+        }
     }
 
     /// The next process took over: this one keeps the transport and passes batches along.
@@ -228,18 +252,7 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: Resume, rx: mpsc::Rec
         return;
     };
     (c.seal, c.open) = (seal, open);
-    c.uuid = uuid;
-    c.name = rec.name.as_str().into();
-    c.profile = rec.profile.as_ref().map(|p| {
-        Arc::new(BedrockProfile { xuid: p.xuid.clone(), skin: STANDARD_NO_PAD.decode(&p.skin).unwrap_or_default().into(), platform: p.platform, device_id: p.device_id.clone() })
-    });
-    c.id = rec.entity_id;
-    c.radius = rec.radius.clamp(2, (c.cfg.view_distance as i32).max(2));
-    c.gamemode = rec.gamemode;
-    c.sneaking = rec.sneaking;
-    c.loading_screen = rec.loading_screen;
-    c.next_stack_id = rec.next_stack_id;
-    (c.day_cycle, c.rain, c.thunder) = (rec.day_cycle, rec.rain, rec.thunder);
+    c.restore(&rec, uuid);
     resume_game.id = rec.entity_id;
     let (tx, events) = mpsc::unbounded_channel();
     let join = c.game.join_as(c.uuid, c.name.clone(), Edition::Bedrock, Vec::new().into(), c.profile.clone(), Some(peer.ip()), Some(resume_game), tx).await;
@@ -250,11 +263,19 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: Resume, rx: mpsc::Rec
             false
         }
     };
+    if ok {
+        // Split screen: the console's other players come back the same way.
+        for sub in &rec.subs {
+            c.resume_sub(sub).await;
+        }
+        c.split_drain();
+    }
     c.flush_batch();
     if c.flush_net().await.is_err() || !ok {
         if c.joined {
             c.game.send(ToGame::Leave { id: c.id });
         }
+        c.split_close();
         c.link.unthrottle();
         c.link.disconnect();
         let _ = c.flush_net().await;
@@ -266,6 +287,54 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: Resume, rx: mpsc::Rec
 }
 
 impl Conn {
+    /// Who the player is and what the client was last told, from the record.
+    fn restore(&mut self, rec: &Record, uuid: Uuid) {
+        self.uuid = uuid;
+        self.name = rec.name.as_str().into();
+        self.profile = rec.profile.as_ref().map(|p| {
+            Arc::new(BedrockProfile { xuid: p.xuid.clone(), skin: STANDARD_NO_PAD.decode(&p.skin).unwrap_or_default().into(), platform: p.platform, device_id: p.device_id.clone(), sub: p.sub })
+        });
+        self.id = rec.entity_id;
+        self.radius = rec.radius.clamp(2, (self.cfg.view_distance as i32).max(2));
+        self.gamemode = rec.gamemode;
+        self.sneaking = rec.sneaking;
+        self.loading_screen = rec.loading_screen;
+        self.next_stack_id = rec.next_stack_id;
+        (self.day_cycle, self.rain, self.thunder) = (rec.day_cycle, rec.rain, rec.thunder);
+        self.split.sub = rec.sub;
+        self.split.playfab_id = rec.playfab_id.clone();
+    }
+
+    /// Split screen: put one of the console's other players back into the game. It is a
+    /// player of its own on this connection, as before the update; one who cannot carry
+    /// on is told why and leaves, and the connection goes on.
+    async fn resume_sub(&mut self, rec: &Record) {
+        let n = rec.sub as usize;
+        let Ok(uuid) = Uuid::parse_str(&rec.uuid) else { return };
+        if !(1..=split::MAX_SUBS).contains(&n) || self.split.subs[n - 1].is_some() {
+            return;
+        }
+        let mut sub = Box::new(new_conn(self.sock.clone(), Link::Sub(crate::bedrock::link::SubLink::new(self.link.peer())), self.cfg.clone(), self.game.clone(), self.shared.clone()));
+        sub.compression = true;
+        sub.stage = Stage::Spawning;
+        sub.restore(rec, uuid);
+        let resume_game = Resume { id: rec.entity_id, sprinting: rec.sprinting, sneaking: rec.sneaking };
+        let (tx, events) = mpsc::unbounded_channel();
+        let join = sub.game.join_as(sub.uuid, sub.name.clone(), Edition::Bedrock, Vec::new().into(), sub.profile.clone(), Some(sub.link.peer().ip()), Some(resume_game), tx).await;
+        let ok = match join {
+            Ok(join) => sub.resume_game(join, events, rec),
+            Err(reason) => {
+                sub.disconnect_msg(&reason);
+                false
+            }
+        };
+        if !ok {
+            // What it was told still goes out; then the connection drops the player.
+            sub.link.set_closed();
+        }
+        self.split.subs[n - 1] = Some(sub);
+    }
+
     /// Where this connection stands, for the process that carries it on.
     fn record(&self) -> Record {
         let playing = self.stage == Stage::Playing;
@@ -289,7 +358,7 @@ impl Conn {
             peer: self.link.peer().to_string(),
             uuid: self.uuid.to_string(),
             name: self.name.to_string(),
-            profile: self.profile.as_ref().map(|p| Profile { xuid: p.xuid.clone(), skin: STANDARD_NO_PAD.encode(&p.skin), platform: p.platform, device_id: p.device_id.clone() }),
+            profile: self.profile.as_ref().map(|p| Profile { xuid: p.xuid.clone(), skin: STANDARD_NO_PAD.encode(&p.skin), platform: p.platform, device_id: p.device_id.clone(), sub: p.sub }),
             entity_id: self.id,
             playing,
             spawn_sent: self.spawn_sent,
@@ -311,6 +380,11 @@ impl Conn {
             nethernet: self.link.is_nethernet(),
             seal: Cipher::of(&self.seal),
             open: Cipher::of(&self.open),
+            sub: self.split.sub,
+            playfab_id: self.split.playfab_id.clone(),
+            // The players in the game; one still logging in or on the way out is not.
+            subs: self.split.subs.iter().flatten().filter(|s| s.joined && !s.link.closed() && !s.view.kicked).map(|s| s.record()).collect(),
+            sprinting: false,
         }
     }
 
@@ -319,7 +393,9 @@ impl Conn {
     /// with no loading screen and no teleport. False: the client cannot carry on.
     fn resume_game(&mut self, join: crate::game::JoinInfo, events: mpsc::UnboundedReceiver<Arc<Event>>, rec: &Record) -> bool {
         self.joined = true;
-        self.reg = Some(crate::upgrade::register(Edition::Bedrock));
+        if self.split.sub == 0 {
+            self.reg = Some(crate::upgrade::register(Edition::Bedrock));
+        }
         self.login = None;
         self.id = join.id;
         self.pos = join.spawn;

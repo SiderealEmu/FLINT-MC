@@ -1,4 +1,4 @@
-// The Flint plugin format, version 0.1.
+// The Flint plugin format, version 0.2.
 //
 // A Flint plugin is one WebAssembly component (a `.wasm` file) that targets the `plugin`
 // world below. Put it in the server's `plugins/` folder and it loads at start-up (or with
@@ -8,14 +8,17 @@
 // Bedrock players: Flint turns what a plugin does into each edition's own packets, so
 // players connect with unmodified clients and nothing to install.
 //
-// Names follow vanilla Java: items and blocks are `minecraft:diamond`,
-// `minecraft:oak_stairs[facing=east]`. Text is a plain string with `§` formatting codes
-// (`§a` green, `§l` bold, `§r` reset), which both editions show the same way.
+// Names follow vanilla Java: items, blocks, entities, sounds, particles, effects and
+// enchantments are `minecraft:diamond`, `minecraft:oak_stairs[facing=east]`,
+// `minecraft:zombie`, `minecraft:entity.player.levelup`. Flint translates them for Bedrock
+// players. Text is a plain string with `§` formatting codes (`§a` green, `§l` bold, `§r`
+// reset), which both editions show the same way. Data (entity data, block entity data,
+// item components) is SNBT text, the form vanilla's `/data` command prints and takes.
 //
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.1.0;
+package flint:plugin@0.2.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -29,8 +32,13 @@ interface types {
 
     enum log-level { trace, debug, info, warn, error }
 
-    /// A point in the world and which way it faces (degrees; yaw 0 faces south).
+    enum dimension { overworld, nether, the-end }
+
+    enum weather { clear, rain, thunder }
+
+    /// A point in a dimension and which way it faces (degrees; yaw 0 faces south).
     record location {
+        dimension: dimension,
         x: f64,
         y: f64,
         z: f64,
@@ -39,15 +47,53 @@ interface types {
     }
 
     record block-pos {
+        dimension: dimension,
         x: s32,
         y: s32,
         z: s32,
     }
 
-    /// A stack of items: the vanilla item id and how many.
+    record vec3 {
+        x: f64,
+        y: f64,
+        z: f64,
+    }
+
+    record enchantment {
+        /// `minecraft:sharpness`.
+        id: string,
+        level: u8,
+    }
+
+    /// A stack of items. Only `id` and `count` are needed (the SDK's `ItemStack::new`
+    /// fills in the rest).
     record item-stack {
+        /// The vanilla item id, `minecraft:diamond_sword`.
         id: string,
         count: u8,
+        /// A custom name, with `§` codes.
+        name: option<string>,
+        /// Lines under the name.
+        lore: list<string>,
+        enchantments: list<enchantment>,
+        /// Durability used up (0: undamaged).
+        damage: u32,
+        /// Every other data component as SNBT, such as
+        /// `{"minecraft:unbreakable":{},"minecraft:custom_data":{quest:3}}`. Flint hands
+        /// it back unchanged, so a plugin can keep its own data on an item in
+        /// `minecraft:custom_data`.
+        components: option<string>,
+    }
+
+    /// A status effect on a player or mob.
+    record effect {
+        /// `minecraft:speed`.
+        id: string,
+        /// 0 is level I.
+        amplifier: u8,
+        /// Ticks left; -1 never runs out.
+        duration: s32,
+        particles: bool,
     }
 
     /// An online player, as they were when the call was made.
@@ -70,6 +116,57 @@ interface types {
         op-level: u8,
         /// The item in the selected hotbar slot, if any.
         held-item: option<item-stack>,
+        sneaking: bool,
+    }
+
+    /// Anything in the world that is not a block: a mob, a dropped item, an arrow, a
+    /// player, as it was when the call was made.
+    record entity {
+        /// Names the entity while it is loaded. Players' ids are their `player.id`.
+        id: s32,
+        uuid: string,
+        /// The vanilla entity type: `minecraft:zombie`, `minecraft:item`,
+        /// `minecraft:player`.
+        kind: string,
+        location: location,
+        /// Health in half hearts (0 for things that have none, such as items).
+        health: f32,
+        max-health: f32,
+        /// Its custom name, or a player's name.
+        name: option<string>,
+    }
+
+    /// What the server is.
+    record server-info {
+        /// Flint's version.
+        version: string,
+        /// The Java and Bedrock game versions players connect with.
+        java-version: string,
+        bedrock-version: string,
+        max-players: u32,
+        seed: s64,
+        view-distance: u32,
+        online-mode: bool,
+    }
+
+    /// Why a block changed by itself.
+    enum block-cause {
+        /// Growth, decay, spreading, melting: what random ticks do.
+        random-tick,
+        /// A scheduled block tick: redstone parts, fire burning out, falling blocks.
+        block-tick,
+        /// Water or lava flowing.
+        fluid,
+        /// A piston moving blocks (cannot be cancelled here).
+        piston,
+        /// A mob or another entity: endermen, falling blocks landing, sheep eating grass.
+        entity,
+        /// An explosion breaking the block.
+        explosion,
+        /// Anything else, mostly a player's action and what follows from it at once,
+        /// such as redstone dust next to a lever (cannot be cancelled here: cancel the
+        /// player's own event).
+        other,
     }
 
     /// Who ran a command.
@@ -115,6 +212,24 @@ interface types {
         rewrite(string),
     }
 
+    /// A plugin's answer to someone logging in.
+    variant login-outcome {
+        unhandled,
+        allow,
+        /// Refuse them, with this reason on their screen.
+        deny(string),
+    }
+
+    /// A plugin's answer to an explosion.
+    enum explode-outcome {
+        unhandled,
+        allow,
+        /// No explosion at all.
+        cancel,
+        /// It hurts and pushes, but breaks no blocks.
+        keep-blocks,
+    }
+
     /// Who the plugin is.
     record plugin-info {
         /// Unique name: lowercase letters, digits, `-` and `_`. Also names the plugin's
@@ -129,12 +244,19 @@ interface types {
 }
 
 /// What a plugin can ask of the server. Calls take effect at once: a block set here reads
-/// back changed, and players see the change in the same tick.
+/// back changed, and players see the change in the same tick. Calls that name something
+/// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{edition, game-mode, log-level, location, block-pos, item-stack, player, command-spec};
+    use types.{edition, game-mode, log-level, dimension, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, plugin-info};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
+
+    // ----- the server -----
+
+    get-server-info: func() -> server-info;
+    /// The plugins that are running, this one included.
+    plugins: func() -> list<plugin-info>;
 
     // ----- players -----
 
@@ -144,6 +266,8 @@ interface server {
     get-player: func(id: s32) -> option<player>;
     /// The online player with this name (any letter case).
     find-player: func(name: string) -> option<player>;
+    /// The online player with this UUID.
+    player-by-uuid: func(uuid: string) -> option<player>;
 
     // ----- messages -----
 
@@ -162,29 +286,123 @@ interface server {
 
     // ----- the player's state -----
 
-    teleport: func(player: s32, to: location);
+    /// Move a player or any other entity, to another dimension too (players only).
+    teleport: func(entity: s32, to: location);
     set-game-mode: func(player: s32, mode: game-mode);
-    /// Health in half hearts, clamped to 0..max-health (0 kills).
-    set-health: func(player: s32, health: f32);
+    /// Health in half hearts of a player or mob, clamped to 0..max-health (0 kills).
+    set-health: func(entity: s32, health: f32);
     /// Hunger, 0 to 20.
     set-food: func(player: s32, food: u8);
+    /// Set the experience level and how far along the bar is (0 to 1).
+    set-experience: func(player: s32, level: s32, progress: f32);
+    /// Add experience points (negative takes them away).
+    give-experience: func(player: s32, points: s32);
+
+    // ----- status effects (players and mobs) -----
+
+    /// Add an effect, or lengthen or strengthen the one already there. False when
+    /// nothing changed or the effect id is unknown.
+    add-effect: func(entity: s32, effect: effect) -> bool;
+    remove-effect: func(entity: s32, id: string) -> bool;
+    clear-effects: func(entity: s32);
+    effects: func(entity: s32) -> list<effect>;
+
+    // ----- items and inventories -----
+
     /// Put items in the player's inventory; what does not fit drops at their feet.
     /// Fails for an unknown item id.
     give-item: func(player: s32, item: item-stack) -> result<_, string>;
+    /// Take up to `count` items with this id out of the player's inventory; returns how
+    /// many were taken.
+    take-item: func(player: s32, id: string, count: u32) -> u32;
     /// Every inventory slot: hotbar 0-8, main 9-35, armor feet..head 36-39, offhand 40.
     inventory: func(player: s32) -> list<option<item-stack>>;
     /// Replace one slot (numbered as in `inventory`); none empties it.
     set-slot: func(player: s32, slot: u8, item: option<item-stack>) -> result<_, string>;
+    /// The 27 slots of the player's ender chest.
+    ender-chest: func(player: s32) -> list<option<item-stack>>;
+    set-ender-slot: func(player: s32, slot: u8, item: option<item-stack>) -> result<_, string>;
+    /// The slots of a chest, barrel, hopper, furnace or other block that holds items
+    /// (one half of a double chest). None when the block holds none.
+    container: func(pos: block-pos) -> option<list<option<item-stack>>>;
+    set-container-slot: func(pos: block-pos, slot: u32, item: option<item-stack>) -> result<_, string>;
 
-    // ----- the world -----
+    // ----- entities -----
 
-    /// The block state at a position, such as `minecraft:oak_stairs[facing=east,...]`.
+    /// A loaded entity (a player too) by its id.
+    get-entity: func(id: s32) -> option<entity>;
+    /// Every loaded entity in a dimension, players included.
+    entities: func(dimension: dimension) -> list<entity>;
+    /// The entities within `radius` blocks of a point.
+    entities-near: func(center: location, radius: f64) -> list<entity>;
+    /// Spawn an entity (`minecraft:zombie`), with vanilla entity data as SNBT if wanted
+    /// (`{NoAI:1b,CustomName:"Bob"}`). Returns its id.
+    spawn-entity: func(kind: string, at: location, data: option<string>) -> result<s32, string>;
+    /// Drop an item stack into the world. Returns the item entity's id.
+    drop-item: func(item: item-stack, at: location) -> result<s32, string>;
+    /// Remove an entity without drops or a death. False for players and unknown ids.
+    remove-entity: func(id: s32) -> bool;
+    /// Hurt a player or mob as a generic attack, by `attacker` if given. False when it
+    /// took no damage.
+    damage: func(entity: s32, amount: f32, attacker: option<s32>) -> bool;
+    /// An entity's saved data as SNBT (what `/data get entity` shows).
+    entity-data: func(id: s32) -> option<string>;
+    /// Merge SNBT into an entity's data (what `/data merge entity` does). Not for players.
+    merge-entity-data: func(id: s32, data: string) -> result<_, string>;
+    /// Give an entity a name shown above it, or take it away.
+    set-entity-name: func(id: s32, name: option<string>);
+    /// Blocks per tick.
+    velocity: func(id: s32) -> option<vec3>;
+    set-velocity: func(id: s32, velocity: vec3);
+
+    // ----- blocks -----
+
+    /// The block state at a position, such as `minecraft:oak_stairs[facing=east,...]`
+    /// (`minecraft:air` where nothing is loaded).
     get-block: func(pos: block-pos) -> string;
     /// Set a block state (`minecraft:stone`, `oak_stairs[facing=east]`). Fails for an
     /// unknown block or a position outside the world or not loaded.
     set-block: func(pos: block-pos, block: string) -> result<_, string>;
+    /// Break a block as the world does (particles and sound), with its drops or not.
+    /// False when there was nothing to break.
+    break-block: func(pos: block-pos, drops: bool) -> bool;
+    /// A block entity's data as SNBT (a sign's text, a chest's items); none when the
+    /// block has no data.
+    block-data: func(pos: block-pos) -> option<string>;
+    /// Merge SNBT into a block entity's data (what `/data merge block` does).
+    merge-block-data: func(pos: block-pos, data: string) -> result<_, string>;
+    /// The y of the highest block that is not air in a column; none where not loaded.
+    highest-block: func(dimension: dimension, x: s32, z: s32) -> option<s32>;
+    /// The biome at a position, `minecraft:plains`.
+    biome: func(pos: block-pos) -> string;
+    /// Whether the chunk holding a position is loaded.
+    is-loaded: func(pos: block-pos) -> bool;
+
+    // ----- the world -----
+
     /// The world's spawn point.
     spawn-location: func() -> location;
+    /// The time of day in ticks: 0 sunrise, 6000 noon, 12000 sunset, 18000 midnight.
+    time-of-day: func() -> u32;
+    set-time-of-day: func(ticks: u32);
+    /// Ticks the world has been running.
+    game-time: func() -> u64;
+    get-weather: func() -> weather;
+    /// Change the weather for `duration` ticks (none: for as long as vanilla would pick).
+    set-weather: func(weather: weather, duration: option<u32>);
+    /// A game rule's value as text (`true`, `3`): `keep_inventory`, `mob_griefing`.
+    game-rule: func(name: string) -> option<string>;
+    set-game-rule: func(name: string, value: string) -> result<_, string>;
+    /// An explosion (4 is TNT), with fire and block damage or not.
+    explode: func(at: location, power: f32, fire: bool, break-blocks: bool);
+    /// A lightning bolt; `effect-only` bolts start no fire and hurt nothing.
+    strike-lightning: func(at: location, effect-only: bool);
+    /// Play a sound (`minecraft:entity.experience_orb.pickup`) at a point for everyone
+    /// near, or for `only` this player.
+    play-sound: func(sound: string, at: location, volume: f32, pitch: f32, only: option<s32>);
+    /// Show `count` particles (`minecraft:flame`, `minecraft:heart`) around a point,
+    /// spread out by `spread` blocks, for everyone near or for `only` this player.
+    spawn-particle: func(particle: string, at: location, count: u32, spread: vec3, speed: f32, only: option<s32>) -> result<_, string>;
 
     // ----- commands -----
 
@@ -203,17 +421,43 @@ interface server {
     cancel-task: func(task: u32);
     /// Ticks since the server started.
     current-tick: func() -> u64;
+
+    // ----- data that stays -----
+    //
+    // A small key-value store of the plugin's own, kept in its data folder
+    // (`plugins/<id>/storage.json`) and saved by the server. For anything bigger, a
+    // plugin reads and writes files in its data folder itself.
+
+    storage-get: func(key: string) -> option<string>;
+    /// Fails when the store is full (8 MiB of keys and values).
+    storage-set: func(key: string, value: string) -> result<_, string>;
+    storage-delete: func(key: string);
+    /// The keys that start with `prefix` (empty: all), sorted.
+    storage-keys: func(prefix: string) -> list<string>;
+
+    // ----- other plugins -----
+
+    /// Send a message to every other plugin's `on-message` event, once this call into
+    /// the plugin returns. `topic` says what it is about (`economy:paid`).
+    publish: func(topic: string, payload: string);
 }
 
 /// Events the server tells a plugin about. Each returns an `outcome`; events that can be
 /// cancelled say so.
 interface events {
-    use types.{hand, location, block-pos, item-stack, player, command-sender, outcome, chat-outcome};
+    use types.{hand, game-mode, edition, dimension, location, block-pos, item-stack, player, entity, command-sender, block-cause, outcome, chat-outcome, login-outcome, explode-outcome};
 
+    // ----- players coming and going -----
+
+    /// Someone is logging in (they are not in the world yet). Can be denied.
+    on-login: func(name: string, uuid: string, edition: edition, address: option<string>) -> login-outcome;
     /// A player finished joining.
     on-join: func(player: player) -> outcome;
     /// A player left (they are still in `online-players` during this call).
     on-quit: func(player: player) -> outcome;
+
+    // ----- chat and commands -----
+
     /// A player sent a chat message. Can be cancelled or rewritten.
     on-chat: func(player: player, message: string) -> chat-outcome;
     /// Someone used one of this plugin's commands. `args` are the words after the name.
@@ -222,6 +466,12 @@ interface events {
     /// Java tab completion for one of this plugin's commands: candidates for the last
     /// word of `args`. None means the plugin does not complete commands.
     on-complete: func(sender: command-sender, command: string, args: list<string>) -> option<list<string>>;
+    /// A player is running any command (`line` has no `/`), before it runs. Can be
+    /// cancelled.
+    on-player-command: func(player: player, line: string) -> outcome;
+
+    // ----- what players do -----
+
     /// A player is breaking a block. Can be cancelled (the block stays).
     on-block-break: func(player: player, pos: block-pos, block: string) -> outcome;
     /// A player is placing a block. Can be cancelled (the item stays in their hand).
@@ -229,9 +479,30 @@ interface events {
     /// A player used an item or right-clicked a block (`block` is the block clicked).
     /// Can be cancelled (nothing happens: no door opens, nothing is placed or used).
     on-interact: func(player: player, hand: hand, item: option<item-stack>, block: option<block-pos>) -> outcome;
+    /// A player right-clicked an entity. Can be cancelled.
+    on-interact-entity: func(player: player, entity: entity, hand: hand) -> outcome;
     /// A player moved. Can be cancelled (they are put back where they were). Sent for
     /// every movement packet, so keep it quick.
     on-move: func(player: player, %from: location, to: location) -> outcome;
+    /// A player started or stopped sneaking.
+    on-toggle-sneak: func(player: player, sneaking: bool) -> outcome;
+    /// A player pressed the swap-hands key. Can be cancelled (a handy menu key).
+    on-swap-hands: func(player: player) -> outcome;
+    /// A player is dropping an item from their inventory. Can be cancelled (they keep it).
+    on-drop-item: func(player: player, item: item-stack) -> outcome;
+    /// A player is picking up a dropped item (`entity` is the item on the ground). Can
+    /// be cancelled (it stays there).
+    on-pickup-item: func(player: player, item: item-stack, entity: s32) -> outcome;
+    /// A player finished eating or drinking something. Can be cancelled (no effect, and
+    /// they keep it).
+    on-consume: func(player: player, item: item-stack) -> outcome;
+    /// A player's game mode is changing. Can be cancelled.
+    on-game-mode-change: func(player: player, mode: game-mode) -> outcome;
+    /// A player arrived in another dimension.
+    on-change-dimension: func(player: player, %from: dimension) -> outcome;
+
+    // ----- life and death -----
+
     /// A player is about to take damage (`cause` is the vanilla damage type, such as
     /// `minecraft:fall`; `attacker` is the entity id of who did it). Can be cancelled.
     on-damage: func(player: player, amount: f32, cause: string, attacker: option<s32>) -> outcome;
@@ -239,8 +510,35 @@ interface events {
     on-death: func(player: player, message: string) -> outcome;
     /// A player came back to life.
     on-respawn: func(player: player) -> outcome;
+
+    // ----- entities -----
+
+    /// A mob or other entity is entering the world: spawned naturally, by an egg, a
+    /// spawner, a command, or an item being dropped. Not for players. Can be cancelled
+    /// (it never appears).
+    on-entity-spawn: func(entity: entity) -> outcome;
+    /// A mob is about to take damage (players have `on-damage`). Can be cancelled.
+    on-entity-damage: func(entity: entity, amount: f32, cause: string, attacker: option<s32>) -> outcome;
+    /// A mob died (players have `on-death`).
+    on-entity-death: func(entity: entity, killer: option<s32>) -> outcome;
+
+    // ----- the world -----
+
+    /// Something is about to explode: TNT, a creeper (`source` is the entity), a bed in
+    /// the Nether. Can be cancelled, or kept from breaking blocks.
+    on-explode: func(at: location, power: f32, source: option<entity>) -> explode-outcome;
+    /// A block is about to change without a player placing or breaking it: crops
+    /// growing, fire spreading, water flowing, redstone switching, leaves decaying, an
+    /// enderman taking a block. `cause` says why, and whether it can be cancelled (the
+    /// block then stays as it was). Busy worlds send many of these, so keep it quick.
+    on-block-change: func(pos: block-pos, old: string, new: string, cause: block-cause) -> outcome;
+
+    // ----- plugins -----
+
     /// A task from `schedule` is due.
     on-timer: func(task: u32) -> outcome;
+    /// Another plugin published a message (`from` is that plugin's id).
+    on-message: func(%from: string, topic: string, payload: string) -> outcome;
 }
 
 /// What every Flint plugin is.

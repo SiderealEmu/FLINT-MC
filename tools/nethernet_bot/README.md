@@ -12,6 +12,8 @@ go build -o nethernet_bot .
 ./nethernet_bot join http://HOST:19132 5        # join by address, stay 5 s, count packets
 ./nethernet_bot lan [HOST:7551]                 # LAN discovery request (default: broadcast)
 ./nethernet_bot lanjoin [HOST:7551] 5           # discover, then join over LAN signaling
+./nethernet_bot split http://HOST:19132 3 5     # split screen: 3 players on one connection
+./nethernet_bot split raknet:HOST:19132 4       # the same over RakNet, 4 players
 ```
 
 With `DUMP=<file>`, `join` and `lanjoin` also record every packet (one line each: time,
@@ -41,6 +43,24 @@ To compare Flint with Mojang's server, record a join to each and read the dumps:
   metadata come back in another key order without being wrong, so StartGame and
   ItemRegistry always show up; Mojang's own dump shows the same differences in
   CreativeContent and CraftingData (shields' blocking tick).
+
+`split` plays a console in split screen: the first player joins through gophertunnel, the
+other one to three ("sub-clients") are scripted in `split.go`, since no library plays them.
+It checks that each gets a login, StartGame, entity, chunks and spawn of their own, that all
+players list and see each other, that walking and chat of each one reach the others, that
+one of them can leave without the others noticing and join again, and that the packet
+headers are tagged as Mojang's server tags them. `SPLIT_SCENARIO` picks another script:
+`refused` (server with `split_screen = false`: the extra logins are refused, player 1 plays
+on), `kick` (run `kick <name>` for the last player on the server's console meanwhile; names
+are `<SPLIT_NAME>1..4`), `samename` (the second player logs in under the first one's name),
+`update` (send the server SIGHUP or run `upgrade` on its console meanwhile: every player of
+the console must carry on through the live update as the same entity, without a new
+StartGame, and the rest of the script must still pass).
+`SPLIT_TRACE=<file>` writes one line per packet with the player it was for. `refused` and
+`kick` need NetherNet: gophertunnel closes a connection on any Disconnect packet, and only
+on that path does the bot hide the ones meant for a sub-client from it. Against Mojang's
+server everything passes except "player 1 sees every sub-client walk" (it does not move
+players on the bot's input).
 
 Each command prints `PASS ...` or `FAIL: ...` and exits non-zero on failure. Run the server
 with `online_mode = false`: the bot has no Xbox Live account. `NN_SIGLOG=1` prints every

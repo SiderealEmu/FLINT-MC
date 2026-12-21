@@ -107,6 +107,8 @@ mod enderman_tests;
 mod cube_tests;
 #[cfg(test)]
 mod zombie_kin_tests;
+#[cfg(test)]
+mod witch_tests;
 mod redstone;
 #[cfg(test)]
 mod redstone_tests;
@@ -899,6 +901,7 @@ impl Sim {
                 }
             }
             ToGame::Sneak { id, sneaking } => {
+                self.plugin_sneak(id, sneaking);
                 if let Some(p) = self.players.get_mut(&id) {
                     p.env.sneaking = sneaking;
                 }
@@ -980,6 +983,9 @@ impl Sim {
                 }
             }
             ToGame::SwapHands { id } => {
+                if !self.plugin_swap_hands(id) {
+                    return;
+                }
                 if let Some(p) = self.players.get_mut(&id) {
                     if p.dead || p.gamemode == 3 {
                         return;
@@ -1168,7 +1174,11 @@ impl Sim {
             }
             ToGame::PickBlock { id, x, y, z } => self.pick_block(id, x, y, z),
             ToGame::Attack { id, target } => self.attack(id, target),
-            ToGame::InteractEntity { id, target, hand } => self.interact_mob(id, target, hand),
+            ToGame::InteractEntity { id, target, hand } => {
+                if self.plugin_interact_entity(id, target, hand) {
+                    self.interact_mob(id, target, hand)
+                }
+            }
             ToGame::LeaveBed { id } => self.leave_bed(id),
             ToGame::Dismount { id } => {
                 if self.players.get(&id).is_some_and(|p| p.vehicle.is_some()) {
@@ -1225,6 +1235,11 @@ impl Sim {
         if let Some(reason) = self.cmd.admin.login_refusal(uuid, &name, ip, full).filter(|_| resume.is_none()) {
             log::info!("{name} was refused: {}", reason.to_plain());
             let _ = reply.send(Err(reason.to_plain()));
+            return;
+        }
+        if let Some(reason) = self.plugin_login(&name, uuid, edition, ip) {
+            log::info!("{name} was refused by a plugin: {reason}");
+            let _ = reply.send(Err(reason));
             return;
         }
         self.cmd.admin.remember(uuid, &name);
@@ -1533,11 +1548,14 @@ impl Sim {
         if runs {
             // The End's dragon fight (vanilla ticks it between block and entity ticks).
             self.fight_tick();
+            // What entities do to blocks (plugins' `on-block-change` cause).
+            self.plugins.cause = Some(crate::plugin::BlockCause::Entity);
             self.tick_entities();
             self.tick_mobs();
             self.send_dragon_parts();
             self.entities_inside_blocks();
             self.entity_portals();
+            self.plugins.cause = None;
         } else {
             self.track_mobs();
         }
@@ -1545,9 +1563,12 @@ impl Sim {
         self.tick_waypoints();
         self.refresh_tickers();
         if runs {
+            self.plugins.cause = Some(crate::plugin::BlockCause::Piston);
             self.tick_pistons();
+            self.plugins.cause = Some(crate::plugin::BlockCause::BlockTick);
             self.tick_machines();
             self.tick_listeners();
+            self.plugins.cause = None;
         }
         self.release_idle_containers();
         if self.tick % 5 == 0 {
@@ -2140,6 +2161,8 @@ impl Sim {
                     self.award_xp([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5], xp);
                 }
             }
+            // `spawnAfterBreak` (silverfish leave infested blocks).
+            self.infested_broken([x, y, z], state, Some(&tool));
             // `Block.playerDestroy` overrides.
             self.turtle_egg_player_destroyed([x, y, z], state);
         }
@@ -2551,6 +2574,9 @@ impl Sim {
     }
 
     fn finish_using(&mut self, id: i32) {
+        if !self.plugin_consume(id) {
+            return;
+        }
         let Some(p) = self.players.get_mut(&id) else { return };
         let Some(u) = p.using.take() else { return };
         let slot = if u.hand == 0 { p.inv.selected } else { inventory::OFFHAND };
@@ -2985,8 +3011,15 @@ impl Sim {
     fn spawn_entity(&mut self, pos: [f64; 3], vel: [f64; 3], body: Body) -> i32 {
         let id = self.alloc_id();
         let e = Entity { uuid: Uuid::from_u128(fastrand::u128(..)), pos, vel, on_ground: false, age: 0, body, sent_pos: pos, sent_vel: vel, portal_cooldown: 0 };
-        self.broadcast(Event::EntitySpawned(e.snapshot(id)));
         self.entities.insert(id, e);
+        // Plugins see it in the world before anyone is shown it, and may take it out again.
+        if self.plugins.wants(crate::plugin::Ev::EntitySpawn) && !self.plugin_entity_spawn(id) {
+            self.entities.remove(&id);
+            return id;
+        }
+        if let Some(snapshot) = self.entities.get(&id).map(|e| e.snapshot(id)) {
+            self.broadcast(Event::EntitySpawned(snapshot));
+        }
         id
     }
 
@@ -3002,6 +3035,8 @@ impl Sim {
 
     /// A player throws a stack (Q, dragging out of the inventory, or scattering on death).
     fn throw_from(&mut self, id: i32, stack: ItemStack, scatter: bool) {
+        // Plugins may make a player keep what they drop (not what a death scatters).
+        let Some(stack) = self.plugin_drop_item(id, stack, scatter) else { return };
         let Some(p) = self.players.get(&id) else { return };
         let pp = p.snap.pos;
         let pos = [pp.x, pp.y + 1.62 - 0.3, pp.z];
@@ -3206,6 +3241,8 @@ impl Sim {
     }
 
     fn pickups(&mut self) {
+        // (player, item) pairs a plugin said no to this tick.
+        let denied = self.plugin_pickups();
         let mut removed = Vec::new();
         let mut events = Vec::new();
         for p in self.players.values_mut() {
@@ -3223,7 +3260,7 @@ impl Sim {
                 }
                 match &mut e.body {
                     Body::Item { stack, pickup_delay } => {
-                        if *pickup_delay > 0 {
+                        if *pickup_delay > 0 || denied.contains(&(p.snap.id, eid)) {
                             continue;
                         }
                         let before = stack.count;

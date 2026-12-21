@@ -2,6 +2,7 @@
 //! their events.
 
 use super::*;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Instant;
@@ -20,7 +21,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.1.0";
+pub const API_VERSION: &str = "0.2.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -45,7 +46,26 @@ pub struct State {
     commands_dirty: bool,
     timers: Vec<Timer>,
     next_task: u32,
+    /// The plugin's key-value store (`storage.json` in its data folder).
+    storage: BTreeMap<String, String>,
+    storage_bytes: usize,
+    storage_file: Option<PathBuf>,
+    /// The store changed since it was saved, and when it was last saved.
+    storage_dirty: bool,
+    storage_saved: Instant,
+    /// Messages for the other plugins, sent once this call returns.
+    outbox: Vec<(String, String)>,
+    /// Every loaded plugin.
+    peers: Arc<Vec<PluginInfo>>,
 }
+
+/// A plugin's store may hold this much (keys and values).
+const STORAGE_MAX: usize = 8 << 20;
+/// A changed store is written at most this often while the server runs (and when it stops).
+const STORAGE_SAVE_SECS: u64 = 30;
+/// Messages a plugin may have waiting, and how big one may be.
+const OUTBOX_MAX: usize = 256;
+const MESSAGE_MAX: usize = 64 << 10;
 
 struct Timer {
     id: u32,
@@ -66,6 +86,45 @@ impl State {
             commands_dirty: false,
             timers: Vec::new(),
             next_task: 1,
+            storage: BTreeMap::new(),
+            storage_bytes: 0,
+            storage_file: None,
+            storage_dirty: false,
+            storage_saved: Instant::now(),
+            outbox: Vec::new(),
+            peers: Arc::default(),
+        }
+    }
+
+    /// Read the plugin's store from its data folder.
+    fn load_storage(&mut self, file: PathBuf) {
+        if let Ok(text) = std::fs::read_to_string(&file) {
+            match serde_json::from_str::<BTreeMap<String, String>>(&text) {
+                Ok(map) => {
+                    self.storage_bytes = map.iter().map(|(k, v)| k.len() + v.len()).sum();
+                    self.storage = map;
+                }
+                Err(e) => log::warn!("plugin {}: cannot read {}: {e}", self.id, file.display()),
+            }
+        }
+        self.storage_file = Some(file);
+    }
+
+    /// Write the store if it changed (`force`: now; otherwise only every so often).
+    fn save_storage(&mut self, force: bool) {
+        if !self.storage_dirty || (!force && self.storage_saved.elapsed().as_secs() < STORAGE_SAVE_SECS) {
+            return;
+        }
+        self.storage_dirty = false;
+        self.storage_saved = Instant::now();
+        let Some(file) = &self.storage_file else { return };
+        // Written beside the file and moved over it, so a crash never leaves half a store.
+        let tmp = file.with_extension("json.tmp");
+        let r = serde_json::to_string(&self.storage)
+            .map_err(|e| e.to_string())
+            .and_then(|t| std::fs::write(&tmp, t).and_then(|_| std::fs::rename(&tmp, file)).map_err(|e| e.to_string()));
+        if let Err(e) = r {
+            log::warn!("plugin {}: cannot save {}: {e}", self.id, file.display());
         }
     }
 }
@@ -81,7 +140,7 @@ struct Loaded {
     store: Store<State>,
     bindings: Bindings,
     /// Events this plugin handles (bits of `Ev`); cleared as it answers `unhandled`.
-    wanted: u32,
+    wanted: u64,
     enabled: bool,
     /// It trapped and is not called again.
     failed: bool,
@@ -216,6 +275,10 @@ impl Runtime {
         if plugins.is_empty() {
             return None;
         }
+        let peers = Arc::new(plugins.iter().map(|p| p.info.clone()).collect::<Vec<_>>());
+        for p in &mut plugins {
+            p.store.data_mut().peers = peers.clone();
+        }
         log::info!("Loaded {} plugin(s) in {:.0} ms", plugins.len(), started.elapsed().as_secs_f64() * 1000.0);
         Some(Runtime { plugins, deadline, commands_dirty: true })
     }
@@ -249,15 +312,55 @@ impl Runtime {
                 call(p, host, deadline, None, |b, s| b.call_disable(s));
                 p.enabled = false;
             }
+            p.store.data_mut().save_storage(true);
         }
     }
 
-    pub fn wanted(&self) -> u32 {
+    pub fn wanted(&self) -> u64 {
         self.plugins.iter().filter(|p| p.enabled && !p.failed).fold(0, |m, p| m | p.wanted)
     }
 
+    /// Some plugin has a task waiting (or a store to save): `tick` has work to do.
     pub fn has_timers(&self) -> bool {
-        self.plugins.iter().any(|p| p.enabled && !p.failed && !p.store.data().timers.is_empty())
+        self.plugins.iter().any(|p| p.enabled && !p.failed && (!p.store.data().timers.is_empty() || p.store.data().storage_dirty))
+    }
+
+    /// Some plugin has messages for the others.
+    pub fn has_mail(&self) -> bool {
+        self.plugins.iter().any(|p| !p.store.data().outbox.is_empty())
+    }
+
+    /// Hand the messages plugins published to the other plugins. Answers published while
+    /// this runs go out too, for a few rounds: plugins that never stop answering each
+    /// other lose the rest.
+    pub fn deliver(&mut self, host: &mut (dyn Host + 'static)) {
+        let deadline = self.deadline;
+        for round in 0.. {
+            let mail: Vec<(usize, String, String)> = self
+                .plugins
+                .iter_mut()
+                .enumerate()
+                .flat_map(|(i, p)| std::mem::take(&mut p.store.data_mut().outbox).into_iter().map(move |(t, m)| (i, t, m)))
+                .collect();
+            if mail.is_empty() {
+                break;
+            }
+            if round == 8 {
+                log::warn!("plugins keep answering each other's messages: {} dropped", mail.len());
+                break;
+            }
+            for (from, topic, payload) in mail {
+                let sender = self.plugins[from].info.id.clone();
+                for (i, p) in self.plugins.iter_mut().enumerate() {
+                    if i == from || !p.enabled || p.failed || p.wanted & Ev::Message.bit() == 0 {
+                        continue;
+                    }
+                    if call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_message(s, &sender, &topic, &payload)) == Some(Outcome::Unhandled) {
+                        p.wanted &= !Ev::Message.bit();
+                    }
+                }
+            }
+        }
     }
 
     /// The commands of running plugins, if they changed since last asked.
@@ -418,6 +521,113 @@ impl Runtime {
         self.each(host, Ev::Respawn, |b, s| b.flint_plugin_events().call_on_respawn(s, player), |o| answer(*o));
     }
 
+    /// A cancellable event: false when a plugin cancelled.
+    fn ask(&mut self, host: &mut (dyn Host + 'static), ev: Ev, f: impl FnMut(&Bindings, &mut Store<State>) -> wasmtime::Result<Outcome>) -> bool {
+        let mut ok = true;
+        self.each(host, ev, f, |o| cancel(*o, &mut ok));
+        ok
+    }
+
+    /// An event plugins only hear about.
+    fn tell(&mut self, host: &mut (dyn Host + 'static), ev: Ev, f: impl FnMut(&Bindings, &mut Store<State>) -> wasmtime::Result<Outcome>) {
+        self.each(host, ev, f, |o| answer(*o));
+    }
+
+    /// The reason a plugin refused this login (None: they may come in).
+    pub fn on_login(&mut self, host: &mut (dyn Host + 'static), name: &str, uuid: &str, edition: Edition, address: Option<&str>) -> Option<String> {
+        let mut deny = None;
+        self.each(
+            host,
+            Ev::Login,
+            |b, s| b.flint_plugin_events().call_on_login(s, name, uuid, edition, address),
+            |o| match o {
+                LoginOutcome::Unhandled => Answer::Unhandled,
+                LoginOutcome::Allow => Answer::Go,
+                LoginOutcome::Deny(why) => {
+                    deny = Some(why.clone());
+                    Answer::Stop
+                }
+            },
+        );
+        deny
+    }
+
+    pub fn on_player_command(&mut self, host: &mut (dyn Host + 'static), player: &Player, line: &str) -> bool {
+        self.ask(host, Ev::PlayerCommand, |b, s| b.flint_plugin_events().call_on_player_command(s, player, line))
+    }
+
+    pub fn on_interact_entity(&mut self, host: &mut (dyn Host + 'static), player: &Player, entity: &Entity, hand: Hand) -> bool {
+        self.ask(host, Ev::InteractEntity, |b, s| b.flint_plugin_events().call_on_interact_entity(s, player, entity, hand))
+    }
+
+    pub fn on_toggle_sneak(&mut self, host: &mut (dyn Host + 'static), player: &Player, sneaking: bool) {
+        self.tell(host, Ev::ToggleSneak, |b, s| b.flint_plugin_events().call_on_toggle_sneak(s, player, sneaking));
+    }
+
+    pub fn on_swap_hands(&mut self, host: &mut (dyn Host + 'static), player: &Player) -> bool {
+        self.ask(host, Ev::SwapHands, |b, s| b.flint_plugin_events().call_on_swap_hands(s, player))
+    }
+
+    pub fn on_drop_item(&mut self, host: &mut (dyn Host + 'static), player: &Player, item: &ItemStack) -> bool {
+        self.ask(host, Ev::DropItem, |b, s| b.flint_plugin_events().call_on_drop_item(s, player, item))
+    }
+
+    pub fn on_pickup_item(&mut self, host: &mut (dyn Host + 'static), player: &Player, item: &ItemStack, entity: i32) -> bool {
+        self.ask(host, Ev::PickupItem, |b, s| b.flint_plugin_events().call_on_pickup_item(s, player, item, entity))
+    }
+
+    pub fn on_consume(&mut self, host: &mut (dyn Host + 'static), player: &Player, item: &ItemStack) -> bool {
+        self.ask(host, Ev::Consume, |b, s| b.flint_plugin_events().call_on_consume(s, player, item))
+    }
+
+    pub fn on_game_mode_change(&mut self, host: &mut (dyn Host + 'static), player: &Player, mode: GameMode) -> bool {
+        self.ask(host, Ev::GameModeChange, |b, s| b.flint_plugin_events().call_on_game_mode_change(s, player, mode))
+    }
+
+    pub fn on_change_dimension(&mut self, host: &mut (dyn Host + 'static), player: &Player, from: Dimension) {
+        self.tell(host, Ev::ChangeDimension, |b, s| b.flint_plugin_events().call_on_change_dimension(s, player, from));
+    }
+
+    pub fn on_entity_spawn(&mut self, host: &mut (dyn Host + 'static), entity: &Entity) -> bool {
+        self.ask(host, Ev::EntitySpawn, |b, s| b.flint_plugin_events().call_on_entity_spawn(s, entity))
+    }
+
+    pub fn on_entity_damage(&mut self, host: &mut (dyn Host + 'static), entity: &Entity, amount: f32, cause: &str, attacker: Option<i32>) -> bool {
+        self.ask(host, Ev::EntityDamage, |b, s| b.flint_plugin_events().call_on_entity_damage(s, entity, amount, cause, attacker))
+    }
+
+    pub fn on_entity_death(&mut self, host: &mut (dyn Host + 'static), entity: &Entity, killer: Option<i32>) {
+        self.tell(host, Ev::EntityDeath, |b, s| b.flint_plugin_events().call_on_entity_death(s, entity, killer));
+    }
+
+    /// What plugins say about an explosion: the first to cancel wins, else blocks stay
+    /// if any plugin wants them kept.
+    pub fn on_explode(&mut self, host: &mut (dyn Host + 'static), at: Location, power: f32, source: Option<&Entity>) -> Blast {
+        let mut blast = Blast::Allow;
+        self.each(
+            host,
+            Ev::Explode,
+            |b, s| b.flint_plugin_events().call_on_explode(s, at, power, source),
+            |o| match o {
+                ExplodeOutcome::Unhandled => Answer::Unhandled,
+                ExplodeOutcome::Allow => Answer::Go,
+                ExplodeOutcome::KeepBlocks => {
+                    blast = Blast::KeepBlocks;
+                    Answer::Go
+                }
+                ExplodeOutcome::Cancel => {
+                    blast = Blast::Cancel;
+                    Answer::Stop
+                }
+            },
+        );
+        blast
+    }
+
+    pub fn on_block_change(&mut self, host: &mut (dyn Host + 'static), pos: BlockPos, old: &str, new: &str, cause: BlockCause) -> bool {
+        self.ask(host, Ev::BlockChange, |b, s| b.flint_plugin_events().call_on_block_change(s, pos, old, new, cause))
+    }
+
     /// Run the timers that are due.
     pub fn tick(&mut self, host: &mut (dyn Host + 'static)) {
         let now = now_tick();
@@ -444,6 +654,7 @@ impl Runtime {
                     break;
                 }
             }
+            p.store.data_mut().save_storage(false);
         }
     }
 }
@@ -529,7 +740,9 @@ fn load_one(engine: &Engine, linker: &Linker<State>, folder: &Path, path: &Path,
     let mut wasi = WasiCtx::builder();
     wasi.inherit_stdout().inherit_stderr().allow_blocking_current_thread(true);
     wasi.preopened_dir(&data, "/", FsPerms::ReadWrite).map_err(|e| format!("cannot open its folder {}: {e}", data.display()))?;
-    let mut store = Store::new(engine, State::new(&info.id, wasi.build(), max_memory));
+    let mut state = State::new(&info.id, wasi.build(), max_memory);
+    state.load_storage(data.join("storage.json"));
+    let mut store = Store::new(engine, state);
     store.limiter(|s| &mut s.limits);
     store.set_epoch_deadline(deadline);
     let bindings = pre.instantiate(&mut store).map_err(|e| format!("failed to start: {e}"))?;
@@ -595,9 +808,21 @@ impl server::Host for State {
         self.host().kick(player, &reason)
     }
 
-    fn teleport(&mut self, player: i32, to: Location) {
-        if [to.x, to.y, to.z].iter().all(|v| v.is_finite() && v.abs() < 30_000_000.0) {
-            self.host().teleport(player, to)
+    fn get_server_info(&mut self) -> ServerInfo {
+        self.host().server_info()
+    }
+
+    fn plugins(&mut self) -> Vec<PluginInfo> {
+        self.peers.as_ref().clone()
+    }
+
+    fn player_by_uuid(&mut self, uuid: String) -> Option<Player> {
+        self.host().player_by_uuid(&uuid)
+    }
+
+    fn teleport(&mut self, entity: i32, to: Location) {
+        if sane(to) {
+            self.host().teleport(entity, to)
         }
     }
 
@@ -605,9 +830,9 @@ impl server::Host for State {
         self.host().set_game_mode(player, mode)
     }
 
-    fn set_health(&mut self, player: i32, health: f32) {
+    fn set_health(&mut self, entity: i32, health: f32) {
         if health.is_finite() {
-            self.host().set_health(player, health)
+            self.host().set_health(entity, health)
         }
     }
 
@@ -615,8 +840,38 @@ impl server::Host for State {
         self.host().set_food(player, food.min(20))
     }
 
+    fn set_experience(&mut self, player: i32, level: i32, progress: f32) {
+        if progress.is_finite() {
+            self.host().set_experience(player, level.max(0), progress.clamp(0.0, 1.0))
+        }
+    }
+
+    fn give_experience(&mut self, player: i32, points: i32) {
+        self.host().give_experience(player, points)
+    }
+
+    fn add_effect(&mut self, entity: i32, effect: Effect) -> bool {
+        self.host().add_effect(entity, &effect)
+    }
+
+    fn remove_effect(&mut self, entity: i32, id: String) -> bool {
+        self.host().remove_effect(entity, &id)
+    }
+
+    fn clear_effects(&mut self, entity: i32) {
+        self.host().clear_effects(entity)
+    }
+
+    fn effects(&mut self, entity: i32) -> Vec<Effect> {
+        self.host().effects(entity)
+    }
+
     fn give_item(&mut self, player: i32, item: ItemStack) -> Result<(), String> {
         self.host().give_item(player, &item)
+    }
+
+    fn take_item(&mut self, player: i32, id: String, count: u32) -> u32 {
+        self.host().take_item(player, &id, count)
     }
 
     fn inventory(&mut self, player: i32) -> Vec<Option<ItemStack>> {
@@ -627,6 +882,80 @@ impl server::Host for State {
         self.host().set_slot(player, slot, item.as_ref())
     }
 
+    fn ender_chest(&mut self, player: i32) -> Vec<Option<ItemStack>> {
+        self.host().ender_chest(player)
+    }
+
+    fn set_ender_slot(&mut self, player: i32, slot: u8, item: Option<ItemStack>) -> Result<(), String> {
+        self.host().set_ender_slot(player, slot, item.as_ref())
+    }
+
+    fn container(&mut self, pos: BlockPos) -> Option<Vec<Option<ItemStack>>> {
+        self.host().container(pos)
+    }
+
+    fn set_container_slot(&mut self, pos: BlockPos, slot: u32, item: Option<ItemStack>) -> Result<(), String> {
+        self.host().set_container_slot(pos, slot, item.as_ref())
+    }
+
+    fn get_entity(&mut self, id: i32) -> Option<Entity> {
+        self.host().entity(id)
+    }
+
+    fn entities(&mut self, dimension: Dimension) -> Vec<Entity> {
+        self.host().entities(dimension)
+    }
+
+    fn entities_near(&mut self, center: Location, radius: f64) -> Vec<Entity> {
+        if sane(center) && radius.is_finite() { self.host().entities_near(center, radius.clamp(0.0, 512.0)) } else { Vec::new() }
+    }
+
+    fn spawn_entity(&mut self, kind: String, at: Location, data: Option<String>) -> Result<i32, String> {
+        if !sane(at) {
+            return Err("that position is outside the world".into());
+        }
+        self.host().spawn_entity(&kind, at, data.as_deref())
+    }
+
+    fn drop_item(&mut self, item: ItemStack, at: Location) -> Result<i32, String> {
+        if !sane(at) {
+            return Err("that position is outside the world".into());
+        }
+        self.host().drop_item(&item, at)
+    }
+
+    fn remove_entity(&mut self, id: i32) -> bool {
+        self.host().remove_entity(id)
+    }
+
+    fn damage(&mut self, entity: i32, amount: f32, attacker: Option<i32>) -> bool {
+        amount.is_finite() && amount > 0.0 && self.host().damage(entity, amount, attacker)
+    }
+
+    fn entity_data(&mut self, id: i32) -> Option<String> {
+        self.host().entity_data(id)
+    }
+
+    fn merge_entity_data(&mut self, id: i32, data: String) -> Result<(), String> {
+        self.host().merge_entity_data(id, &data)
+    }
+
+    fn set_entity_name(&mut self, id: i32, name: Option<String>) {
+        self.host().set_entity_name(id, name.as_deref())
+    }
+
+    fn velocity(&mut self, id: i32) -> Option<Vec3> {
+        self.host().velocity(id)
+    }
+
+    fn set_velocity(&mut self, id: i32, v: Vec3) {
+        if [v.x, v.y, v.z].iter().all(|c| c.is_finite()) {
+            // Faster than this and clients (and vanilla) stop believing it.
+            let c = |c: f64| c.clamp(-10.0, 10.0);
+            self.host().set_velocity(id, Vec3 { x: c(v.x), y: c(v.y), z: c(v.z) })
+        }
+    }
+
     fn get_block(&mut self, pos: BlockPos) -> String {
         self.host().get_block(pos)
     }
@@ -635,8 +964,86 @@ impl server::Host for State {
         self.host().set_block(pos, &block)
     }
 
+    fn break_block(&mut self, pos: BlockPos, drops: bool) -> bool {
+        self.host().break_block(pos, drops)
+    }
+
+    fn block_data(&mut self, pos: BlockPos) -> Option<String> {
+        self.host().block_data(pos)
+    }
+
+    fn merge_block_data(&mut self, pos: BlockPos, data: String) -> Result<(), String> {
+        self.host().merge_block_data(pos, &data)
+    }
+
+    fn highest_block(&mut self, dimension: Dimension, x: i32, z: i32) -> Option<i32> {
+        self.host().highest_block(dimension, x, z)
+    }
+
+    fn biome(&mut self, pos: BlockPos) -> String {
+        self.host().biome(pos)
+    }
+
+    fn is_loaded(&mut self, pos: BlockPos) -> bool {
+        self.host().is_loaded(pos)
+    }
+
     fn spawn_location(&mut self) -> Location {
         self.host().spawn_location()
+    }
+
+    fn time_of_day(&mut self) -> u32 {
+        self.host().time_of_day()
+    }
+
+    fn set_time_of_day(&mut self, ticks: u32) {
+        self.host().set_time_of_day(ticks % 24000)
+    }
+
+    fn game_time(&mut self) -> u64 {
+        self.host().game_time()
+    }
+
+    fn get_weather(&mut self) -> Weather {
+        self.host().weather()
+    }
+
+    fn set_weather(&mut self, weather: Weather, duration: Option<u32>) {
+        self.host().set_weather(weather, duration.map(|d| d.clamp(1, 1_000_000)))
+    }
+
+    fn game_rule(&mut self, name: String) -> Option<String> {
+        self.host().game_rule(&name)
+    }
+
+    fn set_game_rule(&mut self, name: String, value: String) -> Result<(), String> {
+        self.host().set_game_rule(&name, &value)
+    }
+
+    fn explode(&mut self, at: Location, power: f32, fire: bool, break_blocks: bool) {
+        if sane(at) && power.is_finite() && power > 0.0 {
+            // Vanilla's biggest (the wither's birth) is 7; much more only stalls the tick.
+            self.host().explode(at, power.min(32.0), fire, break_blocks)
+        }
+    }
+
+    fn strike_lightning(&mut self, at: Location, effect_only: bool) {
+        if sane(at) {
+            self.host().strike_lightning(at, effect_only)
+        }
+    }
+
+    fn play_sound(&mut self, sound: String, at: Location, volume: f32, pitch: f32, only: Option<i32>) {
+        if sane(at) && volume.is_finite() && pitch.is_finite() {
+            self.host().play_sound(&sound, at, volume.clamp(0.0, 64.0), pitch.clamp(0.0, 2.0), only)
+        }
+    }
+
+    fn spawn_particle(&mut self, particle: String, at: Location, count: u32, spread: Vec3, speed: f32, only: Option<i32>) -> Result<(), String> {
+        if !sane(at) || ![spread.x, spread.y, spread.z].iter().all(|c| c.is_finite()) || !speed.is_finite() {
+            return Err("that position is outside the world".into());
+        }
+        self.host().spawn_particle(&particle, at, count.min(10_000), spread, speed, only)
     }
 
     fn register_command(&mut self, spec: CommandSpec) -> Result<(), String> {
@@ -677,6 +1084,46 @@ impl server::Host for State {
     fn current_tick(&mut self) -> u64 {
         now_tick()
     }
+
+    fn storage_get(&mut self, key: String) -> Option<String> {
+        self.storage.get(&key).cloned()
+    }
+
+    fn storage_set(&mut self, key: String, value: String) -> Result<(), String> {
+        let old = self.storage.get(&key).map_or(0, |v| key.len() + v.len());
+        let new = key.len() + value.len();
+        if self.storage_bytes - old + new > STORAGE_MAX {
+            return Err(format!("the store is full ({} MiB)", STORAGE_MAX >> 20));
+        }
+        self.storage_bytes = self.storage_bytes - old + new;
+        self.storage.insert(key, value);
+        self.storage_dirty = true;
+        Ok(())
+    }
+
+    fn storage_delete(&mut self, key: String) {
+        if let Some(v) = self.storage.remove(&key) {
+            self.storage_bytes -= key.len() + v.len();
+            self.storage_dirty = true;
+        }
+    }
+
+    fn storage_keys(&mut self, prefix: String) -> Vec<String> {
+        self.storage.range(prefix.clone()..).take_while(|(k, _)| k.starts_with(&prefix)).map(|(k, _)| k.clone()).collect()
+    }
+
+    fn publish(&mut self, topic: String, payload: String) {
+        if self.outbox.len() >= OUTBOX_MAX || topic.len() + payload.len() > MESSAGE_MAX {
+            log::warn!("plugin {}: message \"{topic}\" dropped (too many waiting, or too big)", self.id);
+            return;
+        }
+        self.outbox.push((topic, payload));
+    }
+}
+
+/// A place a plugin may name: finite and inside the world.
+fn sane(l: Location) -> bool {
+    [l.x, l.y, l.z].iter().all(|v| v.is_finite() && v.abs() < 30_000_000.0) && l.yaw.is_finite() && l.pitch.is_finite()
 }
 
 impl bindings::flint::plugin::types::Host for State {}
