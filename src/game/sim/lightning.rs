@@ -121,6 +121,7 @@ impl Sim {
         if b.life < 0 {
             if b.flashes == 0 {
                 m.removed = true;
+                self.adv_lightning_later(m);
             } else if b.life < -fastrand::i32(0..10) {
                 b.flashes -= 1;
                 b.life = 1;
@@ -135,12 +136,62 @@ impl Sim {
                 self.thunder_hit(s, m);
             }
             let b = lt::bolt_mut(m).unwrap();
+            let mut ids = Vec::with_capacity(struck.len());
             for s in struck {
                 let (Struck::Player(i) | Struck::Mob(i) | Struck::Simple(i)) = s;
+                ids.push(i);
                 if !b.hit.contains(&i) {
                     b.hit.push(i);
                 }
             }
+            if let Some(cause) = b.cause {
+                self.adv_channeled(cause, &ids);
+            }
+        }
+    }
+
+    /// `LightningStrikeTrigger` as the bolt goes: for each player within 256 blocks, with
+    /// the living entities near the bolt it did not strike. Fired once the bolt is back in
+    /// the mob list (its entity condition tests the bolt).
+    fn adv_lightning_later(&mut self, m: &Mob) {
+        let at = m.pos;
+        let mut players: Vec<i32> = self
+            .players
+            .values()
+            .filter(|p| {
+                let d = [p.snap.pos.x - at[0], p.snap.pos.y - at[1], p.snap.pos.z - at[2]];
+                ((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() as f32) < 256.0
+            })
+            .map(|p| p.snap.id)
+            .collect();
+        players.retain(|&id| self.adv_wants(id, crate::game::sim::commands::triggers::kind::LIGHTNING_STRIKE));
+        if players.is_empty() {
+            return;
+        }
+        let hit = &lt::bolt(m).unwrap().hit;
+        let area = Aabb { min: [at[0] - 15.0, at[1] - 15.0, at[2] - 15.0], max: [at[0] + 15.0, at[1] + 6.0 + 15.0, at[2] + 15.0] };
+        let mut viewers = Vec::new();
+        for p in self.players.values() {
+            if !p.dead && Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], 0.6, 1.8).intersects(&area) {
+                viewers.push(p.snap.id);
+            }
+        }
+        for (&id, o) in &self.mobs.list {
+            if id != m.id && o.alive() && o.bb().intersects(&area) {
+                viewers.push(id);
+            }
+        }
+        for (&id, e) in &self.entities {
+            let s = e.size();
+            if Aabb::at(e.pos, s, s).intersects(&area) {
+                viewers.push(id);
+            }
+        }
+        viewers.retain(|i| !hit.contains(i));
+        viewers.sort_unstable();
+        players.sort_unstable();
+        for id in players {
+            self.adv_lightning_queue(id, m.id, viewers.clone());
         }
     }
 

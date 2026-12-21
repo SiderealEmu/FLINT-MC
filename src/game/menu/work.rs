@@ -58,6 +58,11 @@ pub enum Fx {
     /// The trade the payment makes changed (`notifyTradeUpdated`): the villager says yes
     /// when there is one, no when there is none.
     TradeUpdated(bool),
+    /// A potion (this potion id, if any) was taken out of a brewing stand.
+    Brewed(Option<String>),
+    /// The result of this recipe was taken, made from these stacks
+    /// (`RecipeCraftingHolder.awardUsedRecipes`: the recipe_crafted trigger).
+    Crafted(u16, Vec<ItemStack>),
 }
 
 /// A trading screen's side of the merchant (`MerchantContainer` and `MerchantMenu`): a copy
@@ -797,6 +802,10 @@ impl View<'_> {
     pub(super) fn work_take(&mut self) {
         match self.menu.kind {
             MenuKind::Stonecutter => {
+                let w = &self.menu.work;
+                if let Some(&r) = usize::try_from(w.selected).ok().and_then(|i| w.recipes.get(i)) {
+                    self.fx.push(Fx::Crafted(r, vec![self.own(0)]));
+                }
                 let mut input = self.own(0);
                 input.shrink(1);
                 self.set_own(0, input.clone());
@@ -807,6 +816,10 @@ impl View<'_> {
                 self.fx.push(Fx::Sound("ui.stonecutter.take_result", "block.stonecutter.use"));
             }
             MenuKind::Smithing => {
+                let used = vec![self.own(0), self.own(1), self.own(2)];
+                if let Some((r, _)) = smithing(&used[0], &used[1], &used[2]) {
+                    self.fx.push(Fx::Crafted(r, used));
+                }
                 for i in 0..3 {
                     let mut s = self.own(i);
                     s.shrink(1);

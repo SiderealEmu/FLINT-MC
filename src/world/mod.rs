@@ -1199,6 +1199,14 @@ impl World {
         Some(f(&c))
     }
 
+    /// Like `with_loaded_chunk`, reading the chunk from disk when it is not in memory
+    /// (never generates one): vanilla's structure lookups load the chunks holding starts.
+    pub fn with_existing_chunk<R>(&self, pos: ChunkPos, f: impl FnOnce(&Chunk) -> R) -> Option<R> {
+        let l = self.existing(pos)?;
+        let c = l.chunk.read();
+        Some(f(&c))
+    }
+
     pub fn get_block(&self, x: i32, y: i32, z: i32) -> u16 {
         if !self.dim.contains_y(y) {
             return ids::AIR;

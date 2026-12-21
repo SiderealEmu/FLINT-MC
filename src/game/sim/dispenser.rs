@@ -736,10 +736,12 @@ impl Sim {
         }
         self.set_block_flags(p, kind::set_bool(state, "crafting", true), fl::CLIENTS);
         let front = crafter_front(state);
-        self.crafter_eject(p, front, &inv, result);
+        if self.crafter_eject(p, front, &inv, result) {
+            self.adv_crafter_crafted(p, ri, &grid);
+        }
         for rest in recipe::recipes().remaining(ri, &grid) {
-            if !rest.is_empty() {
-                self.crafter_eject(p, front, &inv, rest);
+            if !rest.is_empty() && self.crafter_eject(p, front, &inv, rest) {
+                self.adv_crafter_crafted(p, ri, &grid);
             }
         }
         for i in 0..9 {
@@ -755,8 +757,8 @@ impl Sim {
         self.contents_changed(p);
     }
 
-    /// `CrafterBlock.dispenseItem`.
-    fn crafter_eject(&mut self, p: P, dir: u8, me: &Inv, results: ItemStack) {
+    /// `CrafterBlock.dispenseItem`: true when something was thrown out into the world.
+    fn crafter_eject(&mut self, p: P, dir: u8, me: &Inv, results: ItemStack) -> bool {
         let mut left = results;
         if let Some(into) = self.container_at(rel(p, dir)) {
             let face = Some(entry_face(dir));
@@ -782,6 +784,28 @@ impl Sim {
             self.broadcast_near(center(p), 64.0, Event::LevelEvent { x: p[0], y: p[1], z: p[2], java: 1049, bedrock: 0, data: 0 });
             self.sound_at(center(p), "", "crafter.craft", 1.0, 1.0);
             self.broadcast_near(center(p), 64.0, Event::LevelEvent { x: p[0], y: p[1], z: p[2], java: 2010, bedrock: 0, data: dir as i32 });
+            return true;
+        }
+        false
+    }
+
+    /// `CrafterRecipeCraftedTrigger` for the players (not spectators) within 8.5 blocks of
+    /// the crafter's centre on each axis, when it threw an item out.
+    fn adv_crafter_crafted(&mut self, p: P, recipe: u16, grid: &[ItemStack]) {
+        let c = center(p);
+        let mut near: Vec<i32> = self
+            .players
+            .values()
+            .filter(|q| {
+                let (x, y, z) = (q.snap.pos.x, q.snap.pos.y, q.snap.pos.z);
+                q.gamemode != 3 && x + 0.3 > c[0] - 8.5 && x - 0.3 < c[0] + 8.5 && y + 1.8 > c[1] - 8.5 && y < c[1] + 8.5 && z + 0.3 > c[2] - 8.5 && z - 0.3 < c[2] + 8.5
+            })
+            .map(|q| q.snap.id)
+            .collect();
+        near.sort_unstable();
+        let key = &recipe::recipes().get(recipe).key;
+        for id in near {
+            self.adv_recipe_crafted(id, crate::game::sim::commands::triggers::kind::CRAFTER_RECIPE_CRAFTED, key, grid);
         }
     }
 

@@ -14,6 +14,10 @@ pub(in crate::game::sim) struct LootCtx {
     /// The block state and where it is (its block entity is read from there).
     pub block: Option<(u16, [i32; 3])>,
     pub target: Option<i32>,
+    /// The item used (`match_tool`): advancement locations, block drops.
+    pub tool: Option<ItemStack>,
+    /// What did the damage (`damage_source_properties`).
+    pub damage: Option<crate::game::mob::Damage>,
 }
 
 /// Nested predicates and providers deeper than this are cut off (a registry entry that
@@ -100,7 +104,12 @@ impl Sim {
                 let v = self.get_int(p, ctx, d);
                 self.int_range_test(range, v, ctx, d)
             }
-            Cond::KilledByPlayer | Cond::MatchTool(_) | Cond::DamageSource | Cond::EnchantmentActive(_) | Cond::EnvAttribute(_) => false,
+            Cond::MatchTool(p) => ctx.tool.as_ref().is_some_and(|t| p.as_ref().is_none_or(|p| self.item_pred_matches(p, t))),
+            Cond::DamageSource(p) => match (&ctx.damage, ctx.origin) {
+                (Some(dmg), Some(o)) => p.as_ref().is_none_or(|p| self.damage_source_matches(p, o, dmg, d)),
+                _ => false,
+            },
+            Cond::KilledByPlayer | Cond::EnchantmentActive(_) | Cond::EnvAttribute(_) => false,
             Cond::SurvivesExplosion => true,
             Cond::Location { pred, offset } => {
                 let Some(o) = ctx.origin else { return false };
@@ -467,7 +476,12 @@ impl Sim {
             EPart::Raider { has_raid, captain } => {
                 matches!(e.ty, "minecraft:pillager" | "minecraft:vindicator" | "minecraft:evoker" | "minecraft:illusioner" | "minecraft:ravager" | "minecraft:witch") && !has_raid && !captain
             }
-            EPart::Lightning | EPart::FishingHook(_) => false,
+            EPart::Lightning { fire, struck } => match mob.and_then(|m| crate::game::mob::lightning::bolt(m)) {
+                // `getHitEntities` lists the struck entities still alive.
+                Some(b) => fire.matches(b.blocks_set_on_fire as f64) && struck.as_ref().is_none_or(|sp| b.hit.iter().any(|&h| self.ent(h).is_some_and(|x| x.alive) && self.entity_matches(sp, origin, h, d + 1))),
+                None => false,
+            },
+            EPart::FishingHook(open) => mob.and_then(|m| crate::game::mob::projectile::hook(m)).is_some_and(|h| open.is_none_or(|o| o == h.open_water)),
         }
     }
 
@@ -590,11 +604,10 @@ impl Sim {
                 return false;
             }
         }
-        if l.structures.is_some() && !loaded {
-            return false;
-        }
-        if l.structures.is_some() {
-            return false;
+        if let Some(h) = &l.structures {
+            if !loaded || !self.structure_piece_at(b, h) {
+                return false;
+            }
         }
         if let Some(smokey) = l.smokey {
             if !loaded || smokey != self.smokey_pos(b) {
@@ -626,6 +639,56 @@ impl Sim {
             }
         }
         true
+    }
+
+    /// `StructureManager.getStructureWithPieceAt(pos, structures).isValid()`: a piece of
+    /// one of these structures holds the block (the chunk's references lead to the starts).
+    fn structure_piece_at(&self, b: [i32; 3], h: &Holders) -> bool {
+        let cp = crate::world::ChunkPos::of_block(b[0], b[2]);
+        let refs: Vec<(String, Vec<i64>)> = self
+            .world
+            .with_loaded_chunk(cp, |c| {
+                let Some(r) = c.extra.compound("structures").and_then(|s| s.compound("References")) else { return Vec::new() };
+                r.0.iter()
+                    .filter(|(k, _)| h.has(k))
+                    .filter_map(|(k, v)| match v {
+                        Tag::LongArray(l) => Some((k.clone(), l.clone())),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        for (key, chunks) in refs {
+            for packed in chunks {
+                let at = crate::world::ChunkPos { x: packed as i32, z: (packed >> 32) as i32 };
+                let hit = self.world.with_existing_chunk(at, |c| {
+                    let Some(start) = c.extra.compound("structures").and_then(|s| s.compound("starts")).and_then(|s| s.compound(&key)) else { return false };
+                    let Some(Tag::List(_, pieces)) = start.get("Children") else { return false };
+                    pieces.iter().any(|piece| match piece {
+                        Tag::Compound(p) => match p.get("BB") {
+                            Some(Tag::IntArray(bb)) => bb.len() == 6 && (bb[0]..=bb[3]).contains(&b[0]) && (bb[1]..=bb[4]).contains(&b[1]) && (bb[2]..=bb[5]).contains(&b[2]),
+                            _ => false,
+                        },
+                        _ => false,
+                    })
+                });
+                if hit == Some(true) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// `DamageSourcePredicate.matches`: the damage type's tags, then the direct entity
+    /// (the arrow), the source entity (who shot it) and whether they are the same.
+    pub(in crate::game::sim) fn damage_source_matches(&self, p: &DmgSrcPred, origin: [f64; 3], dmg: &crate::game::mob::Damage, d: u8) -> bool {
+        let ty = format!("minecraft:{}", dmg.kind.name());
+        if !p.tags.iter().all(|(h, expected)| h.has(&ty) == *expected) {
+            return false;
+        }
+        let ent = |pred: &Option<EntityPred>, id: Option<i32>| pred.as_ref().is_none_or(|pr| id.is_some_and(|i| self.entity_matches(pr, Some(origin), i, d + 1)));
+        ent(&p.direct, dmg.direct) && ent(&p.source, dmg.attacker) && p.is_direct.is_none_or(|x| x == (dmg.attacker == dmg.direct))
     }
 
     /// `CampfireBlock.isSmokeyPos`: a lit campfire up to 5 blocks below, with nothing
@@ -822,7 +885,7 @@ fn state_value_matches(r: &crate::data::blocks::Registry, state: u16, prop: &str
     }
 }
 
-fn distance_matches(d: &Distance, o: [f64; 3], p: [f64; 3]) -> bool {
+pub(super) fn distance_matches(d: &Distance, o: [f64; 3], p: [f64; 3]) -> bool {
     let (xd, yd, zd) = ((o[0] - p[0]) as f32, (o[1] - p[1]) as f32, (o[2] - p[2]) as f32);
     d.x.matches(xd.abs() as f64)
         && d.y.matches(yd.abs() as f64)

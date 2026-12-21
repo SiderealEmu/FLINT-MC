@@ -85,6 +85,7 @@ impl Sim {
         let mut m = pj::eye_of_ender([s.pos[0], s.pos[1] + height * 0.5, s.pos[2]], stack.clone());
         pj::signal_to(&mut m, target.map(|v| v as f64));
         self.add_mob(m);
+        self.adv_ender_eye(id, target.map(|v| v as f64));
         self.award_item_stat(id, crate::game::stats::USED, stack.id, 1);
         let pitch = 0.33 + fastrand::f32() * (0.5 - 0.33);
         self.projectile_sound(s.pos, "entity.ender_eye.launch", 1.0, pitch);

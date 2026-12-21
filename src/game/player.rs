@@ -132,6 +132,9 @@ pub struct Player {
     /// holds the player queues with `stat_later`.
     pub stats: Box<super::stats::Stats>,
     pub stats_later: Vec<(super::stats::Stat, i32)>,
+    /// Items worn down since the last tick: the stack before and its new damage (for the
+    /// item_durability_changed advancement trigger; sim/commands/triggers.rs).
+    pub wear_later: Vec<(super::item::ItemStack, u16)>,
     /// Step, fall and gear state behind the player's game events (sim/gameevent.rs).
     pub emit: super::vibration::Emit,
     /// Everything else from the save file, written back unchanged.
@@ -341,6 +344,7 @@ impl Player {
             warden: Default::default(),
             stats: Default::default(),
             stats_later: Vec::new(),
+            wear_later: Vec::new(),
             emit: Default::default(),
             extra: Compound::new(),
         }

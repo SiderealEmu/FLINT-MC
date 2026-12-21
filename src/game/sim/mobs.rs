@@ -711,6 +711,9 @@ impl Sim {
             combat::hurt(m, &mut cx, d, amount)
         };
         self.run_mob_actions(&env, &scene, &region, out);
+        if hurt {
+            self.adv_mob_hurt(id, &d, amount);
+        }
         hurt
     }
 
@@ -1173,6 +1176,11 @@ impl Sim {
                         self.mobs.list.insert(id, a);
                         if let Some(by) = cause.and_then(|u| self.players.values().find(|q| q.snap.uuid == u)).map(|q| q.snap.id) {
                             self.award_custom(by, crate::game::stats::custom::ANIMALS_BRED, 1);
+                            let child = match more.last() {
+                                Some(Action::Spawn(s)) => Some(s.0.id),
+                                _ => None,
+                            };
+                            self.adv_bred_later(by, id, partner, child);
                         }
                     }
                 }
@@ -1204,11 +1212,14 @@ impl Sim {
                     self.explode(pos, power, fire, how, by, by);
                 }
                 Action::Converted { from, team, mob } => {
-                    let _ = from;
+                    let curer = self.adv_curer(from, &mob.0);
                     if let Some(t) = team {
                         self.join_team(&mob.0.uuid.to_string(), &t);
                     }
-                    self.add_mob(*mob.0);
+                    let id = self.add_mob(*mob.0);
+                    if let Some(player) = curer {
+                        self.adv_cured(player, from, id);
+                    }
                 }
                 // `entityInside` of pressure plates, tripwires and big dripleaves.
                 Action::VehicleBlast(id) => self.cart_blasts(id),
@@ -1337,6 +1348,7 @@ impl Sim {
         }
         let Some(p) = self.players.get(&id) else { return };
         let pe = player_ent(p, self.world.game_time());
+        let owner_before = self.mobs.list.get(&target).and_then(|m| m.owner);
         let env = self.mob_env();
         let scene = self.mob_scene();
         let world = self.world.clone();
@@ -1372,6 +1384,10 @@ impl Sim {
         // or item frames).
         if !by_lead && !matches!(r, Interact::Pass) && self.mobs.list.get(&target).is_some_and(|m| m.t.is_a(mob::types_gen::base::MOB)) {
             self.entity_game_event_by(GameEvent::EntityInteract, target, Some(id));
+        }
+        // Advancements (commands/triggers.rs): a mob the click tamed, then the interaction.
+        if !matches!(r, Interact::Pass) {
+            self.adv_interacted(id, target, owner_before, pe.uuid, &item);
         }
         let Some(p) = self.players.get_mut(&id) else { return };
         let mut extra = ItemStack::EMPTY;
@@ -1518,6 +1534,7 @@ impl Sim {
             return;
         }
         self.dealt_stats(id, dealt);
+        self.adv_mob_hurt(target, &mob::Damage::by(DamageKind::PlayerAttack, id), h.sw.total);
         let now = self.world.game_time();
         if let Some(a) = self.players.get_mut(&id) {
             a.hurt_mob = Some((target, now));
