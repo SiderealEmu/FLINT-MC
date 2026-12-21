@@ -80,7 +80,7 @@ impl Text {
         let mut c = Compound::new();
         c.insert("translate", Tag::String(key.to_string()));
         if !args.is_empty() {
-            c.insert("with", Tag::List(10, args.into_iter().map(|a| Tag::Compound(a.into_compound())).collect()));
+            c.insert("with", parts(args.into_iter().map(|a| natural(a.0)).collect()));
         }
         Text(Tag::Compound(c))
     }
@@ -114,14 +114,14 @@ impl Text {
                 // A list is its first element with the rest as siblings.
                 let mut it = items.into_iter();
                 let mut c = it.next().map(|t| Text(t).into_compound()).unwrap_or_else(|| Text::empty().into_compound());
-                let rest: Vec<Tag> = it.map(|t| Tag::Compound(Text(t).into_compound())).collect();
+                let rest: Vec<Tag> = it.map(natural).collect();
                 if !rest.is_empty() {
                     let mut extra = match c.remove("extra") {
-                        Some(Tag::List(_, v)) => v.into_iter().map(|t| Tag::Compound(Text(t).into_compound())).collect(),
+                        Some(Tag::List(_, v)) => v.into_iter().map(natural).collect(),
                         _ => Vec::new(),
                     };
                     extra.extend(rest);
-                    c.insert("extra", Tag::List(10, extra));
+                    c.insert("extra", parts(extra));
                 }
                 c
             }
@@ -170,6 +170,13 @@ impl Text {
         h.insert("command", Tag::String(cmd.to_string()));
         self.with("click_event", Tag::Compound(h))
     }
+    /// Open a web page when clicked.
+    pub fn open_url(self, url: &str) -> Text {
+        let mut h = Compound::new();
+        h.insert("action", Tag::String("open_url".into()));
+        h.insert("url", Tag::String(url.to_string()));
+        self.with("click_event", Tag::Compound(h))
+    }
     pub fn copy_on_click(self, value: &str) -> Text {
         let mut h = Compound::new();
         h.insert("action", Tag::String("copy_to_clipboard".into()));
@@ -183,24 +190,43 @@ impl Text {
     pub fn append(self, t: impl Into<Text>) -> Text {
         let t = t.into();
         let mut c = self.into_compound();
-        let mut extra = match c.remove("extra") {
-            Some(Tag::List(_, v)) => v.into_iter().map(|t| Tag::Compound(Text(t).into_compound())).collect(),
+        let mut extra: Vec<Tag> = match c.remove("extra") {
+            Some(Tag::List(_, v)) => v.into_iter().map(natural).collect(),
             _ => Vec::new(),
         };
-        extra.push(Tag::Compound(t.into_compound()));
-        c.insert("extra", Tag::List(10, extra));
+        extra.push(natural(t.0));
+        c.insert("extra", parts(extra));
         Text(Tag::Compound(c))
     }
-    /// Texts joined by `sep` (vanilla `ComponentUtils.formatList` with ", ").
-    pub fn join(items: Vec<Text>, sep: &str) -> Text {
+    /// Texts joined by `sep` (vanilla `ComponentUtils.formatList`): no texts are an empty
+    /// text and one text is itself.
+    pub fn join_with(items: Vec<Text>, sep: Text) -> Text {
+        if items.len() == 1 {
+            return items.into_iter().next().unwrap_or_else(Text::empty);
+        }
         let mut out = Text::empty();
         for (i, t) in items.into_iter().enumerate() {
             if i > 0 {
-                out = out.append(Text::plain(sep));
+                out = out.append(sep.clone());
             }
             out = out.append(t);
         }
         out
+    }
+    /// `join_with` an unstyled separator.
+    pub fn join(items: Vec<Text>, sep: &str) -> Text {
+        Text::join_with(items, Text::plain(sep))
+    }
+    /// A list the way commands show one (`ComponentUtils.formatList` with its default
+    /// separator, a gray ", ").
+    pub fn list(items: Vec<Text>) -> Text {
+        Text::join_with(items, Text::plain(", ").color("gray"))
+    }
+    /// Names listed sorted and green (`ComponentUtils.formatList(Collection<String>)`:
+    /// tags, team members). Java sorts strings by UTF-16 code units.
+    pub fn name_list(mut names: Vec<String>) -> Text {
+        names.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+        Text::list(names.into_iter().map(|n| Text::plain(n).color("green")).collect())
     }
 
     /// Java network form (anonymous NBT).
@@ -222,6 +248,28 @@ impl Text {
     }
 }
 
+/// A component the way vanilla's codec writes it: a literal with no style and no siblings
+/// is a plain string; a list is its first part with the rest as siblings.
+fn natural(t: Tag) -> Tag {
+    match t {
+        Tag::Compound(mut c) => {
+            if c.0.len() == 1 && matches!(c.0.first(), Some((k, Tag::String(_))) if k == "text") {
+                return c.0.pop().map_or(Tag::String(String::new()), |(_, v)| v);
+            }
+            Tag::Compound(c)
+        }
+        l @ Tag::List(..) => natural(Tag::Compound(Text(l).into_compound())),
+        other => other,
+    }
+}
+
+/// Components as one list (`extra`, `with`): strings and compounds may share it, the way
+/// vanilla's codec lists them (the NBT writer wraps the strings of a mixed list).
+fn parts(items: Vec<Tag>) -> Tag {
+    let ty = if !items.is_empty() && items.iter().all(|t| matches!(t, Tag::String(_))) { 8 } else { 10 };
+    Tag::List(ty, items)
+}
+
 fn tag_plain(t: &Tag) -> String {
     match t {
         Tag::String(s) => s.clone(),
@@ -229,8 +277,8 @@ fn tag_plain(t: &Tag) -> String {
         Tag::Short(v) => v.to_string(),
         Tag::Int(v) => v.to_string(),
         Tag::Long(v) => v.to_string(),
-        Tag::Float(v) => v.to_string(),
-        Tag::Double(v) => v.to_string(),
+        Tag::Float(v) => crate::command::snbt::java_float(*v as f64, true),
+        Tag::Double(v) => crate::command::snbt::java_float(*v, false),
         _ => String::new(),
     }
 }

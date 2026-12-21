@@ -15,6 +15,7 @@ pub mod blockfx;
 pub mod chat;
 pub mod attribute;
 pub mod combat;
+pub mod combat_log;
 pub mod container;
 pub mod damage;
 pub mod effect;
@@ -400,8 +401,13 @@ pub enum Event {
     /// Statistics that changed since the player's last request: (stat type, value id,
     /// count) in vanilla's registry ids (Java's statistics screen; Bedrock has none).
     Stats(Vec<(u8, u32, i32)>),
-    /// The player's own death: show the death screen.
-    YouDied { message: Arc<str> },
+    /// The player's own death: show the death screen with the death message (empty when
+    /// the show_death_messages rule is off).
+    YouDied { message: Arc<crate::text::Text> },
+    /// The player started fighting something living (Java `player_combat_enter`).
+    CombatEnter,
+    /// The fight ended after `duration` ticks (Java `player_combat_end`).
+    CombatEnd { duration: u32 },
     /// The player respawned at `pos`.
     YouRespawned { pos: Pos },
     /// The player went through a portal: the travel sound.
@@ -537,6 +543,9 @@ pub enum ToGame {
     ChunkRadius { id: i32, radius: i32 },
     /// The client opened a tab of the advancement screen.
     SeenAdvancements { id: i32, tab: String },
+    /// A Java client has loaded the world after joining or respawning (`player_loaded`):
+    /// it can be hurt from now on, not only after the 60 tick timeout.
+    Loaded { id: i32 },
     /// Right-click in the air (start eating...).
     UseItem { id: i32, hand: u8, seq: i32 },
     /// Let go of the use button.
@@ -654,7 +663,7 @@ impl ToGame {
     pub fn player(&self) -> Option<i32> {
         match self {
             ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::Swing { id, .. } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::SelectTrade { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } | ToGame::FormAnswer { id, .. } => Some(*id),
-            ToGame::LeaveBed { id } | ToGame::Dismount { id } | ToGame::VehicleInventory { id } | ToGame::Act { id, .. } | ToGame::RequestStats { id } | ToGame::SetCommandBlock { id, .. } => Some(*id),
+            ToGame::Loaded { id } | ToGame::LeaveBed { id } | ToGame::Dismount { id } | ToGame::VehicleInventory { id } | ToGame::Act { id, .. } | ToGame::RequestStats { id } | ToGame::SetCommandBlock { id, .. } => Some(*id),
             ToGame::SetStructureBlock { id, .. } | ToGame::SetJigsawBlock { id, .. } | ToGame::JigsawGenerate { id, .. } | ToGame::SetTestBlock { id, .. } | ToGame::TestInstanceAction { id, .. } => Some(*id),
             ToGame::MoveVehicle { id, .. } | ToGame::Paddle { id, .. } | ToGame::SteerBoat { id, .. } | ToGame::Input { id, .. } | ToGame::CartCommand { id, .. } | ToGame::LookAt { id, .. } => Some(*id),
             ToGame::Join { .. } | ToGame::SetSkin { .. } | ToGame::Save { .. } | ToGame::Stop { .. } | ToGame::ServerCommand { .. } | ToGame::Freeze { .. } | ToGame::Thaw | ToGame::Discard { .. } | ToGame::Management { .. } => None,

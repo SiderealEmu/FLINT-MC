@@ -2709,7 +2709,7 @@ impl Conn {
                 self.update_chunks();
             }
             Event::Experience { progress, level, .. } => self.experience_event(*progress, *level),
-            Event::YouDied { message } => self.died_event(message),
+            Event::YouDied { message } => self.died_event(&message.to_plain()),
             Event::YouRespawned { pos } => self.respawned_event(*pos),
             Event::Sleeping { id, bed } => self.sleeping(*id, *bed),
             Event::SpawnPoint { dim, pos } => self.spawn_point(*dim, *pos),
