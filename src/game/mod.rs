@@ -145,6 +145,8 @@ pub struct EntitySnapshot {
     pub vel: [f64; 3],
     /// Vanilla's NoGravity flag (Java entity data 5, Bedrock's HasGravity flag cleared).
     pub no_gravity: bool,
+    /// Shown burning (vanilla's shared flag 0, set from `remainingFireTicks` each tick).
+    pub on_fire: bool,
     pub kind: EntityKind,
 }
 
@@ -243,6 +245,8 @@ pub enum Event {
     EntitiesMoved(Vec<(i32, [f64; 3], [f64; 3])>),
     /// An entity's contents changed (stacks merged).
     EntityChanged(EntitySnapshot),
+    /// An entity started or stopped being shown burning (`EntitySnapshot::on_fire`).
+    EntityFlags(EntitySnapshot),
     EntitiesRemoved(Vec<i32>),
     /// `collector` picked up `count` from entity `item` (the pickup animation).
     TakeItem { collector: i32, item: i32, count: u8 },

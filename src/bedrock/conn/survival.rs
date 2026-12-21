@@ -1454,8 +1454,7 @@ impl Conn {
         }
         self.entities.insert(e.id);
         let (p, v) = (e.pos, e.vel);
-        // NoGravity clears the HasGravity flag (the client then holds the actor still).
-        let gravity: i64 = if e.no_gravity { 0 } else { 1 << FLAG_HAS_GRAVITY };
+        let gravity = entity_flags(e);
         match &e.kind {
             EntityKind::Item(s) => {
                 let s = s.clone();
@@ -1573,6 +1572,23 @@ impl Conn {
                 b.uvar64(0);
             });
         }
+    }
+
+    /// An item or orb started or stopped burning: its flags again.
+    pub(super) fn entity_flags_changed(&mut self, e: &EntitySnapshot) {
+        if !self.entities.contains(&e.id) {
+            return;
+        }
+        let flags = entity_flags(e);
+        self.send(SET_ACTOR_DATA, |b| {
+            b.uvar64(e.id as u64);
+            b.uvar(1);
+            meta(b, META_FLAGS, META_T_I64);
+            b.zz64(flags);
+            b.uvar(0); // int properties
+            b.uvar(0); // float properties
+            b.uvar64(0); // tick
+        });
     }
 
     pub(super) fn entity_changed(&mut self, e: &EntitySnapshot) {
@@ -1941,4 +1957,11 @@ fn bedrock_decoration(ty: u8) -> Option<(u8, u32)> {
         b if b.starts_with("banner_") => (13, BANNER_TINT[(ty - crate::game::map::BANNER) as usize & 15]),
         _ => return None,
     })
+}
+
+/// An item's, orb's, block's or TNT's actor flags: NoGravity clears HasGravity (the client
+/// then holds the actor still), and a burning one shows flames.
+fn entity_flags(e: &EntitySnapshot) -> i64 {
+    let gravity: i64 = if e.no_gravity { 0 } else { 1 << FLAG_HAS_GRAVITY };
+    gravity | (e.on_fire as i64) << FLAG_ON_FIRE
 }

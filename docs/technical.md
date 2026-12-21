@@ -523,7 +523,9 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   Water, a water cauldron (which loses a level for it) and rain put a burning item out;
   netherite (the `damage_resistant` component) never burns and floats up in lava. A
   burning bundle or shulker box leaves what it held. Items moving fast feel every block
-  they pass through in the tick; items at rest feel their last move again.
+  they pass through in the tick; items at rest feel their last move again. Players on
+  both editions see a burning item or orb in flames, from the tick after it caught fire
+  until the tick after it went out, as vanilla sends it.
 - Commands (both editions and the console), parsed with vanilla 26.4.1's own command tree
   and Brigadier rules, with vanilla's messages and errors: operators and permission levels
   (`ops.json`), whitelist, bans and IP bans (vanilla's files), `execute` (as, at, positioned,
@@ -1252,7 +1254,7 @@ identity, so a login naming a player who is already on the console is taken as a
   the list, the custom name, the poses and sizes after `/data merge`, the skin sent again
   for a new profile and not for other changes, a name that cannot be looked up, equipment,
   a fall moved with a player's origin, a hit, a death and its removal) passes against Flint.
-- **Items in fire.** Unit tests in `sim/entity_fire_tests.rs` (8) and one scenario
+- **Items in fire.** Unit tests in `sim/entity_fire_tests.rs` (9, one for when the flames show) and one scenario
   (`item_fire.txt`: items in fire, soul fire, a lava pit, a lava cauldron and on a cactus,
   netherite in fire and deep lava, an orb in fire, an item falling into fire, burning items
   in a water cauldron and on bare ground; about 2,500 values, tick by tick) match vanilla

@@ -2763,6 +2763,13 @@ impl Conn {
                     self.pending_entities.insert(e.id, e.clone());
                 }
             }
+            Event::EntityFlags(e) => {
+                if self.stage == Stage::Playing {
+                    self.entity_flags_changed(e);
+                } else if self.pending_entities.contains_key(&e.id) {
+                    self.pending_entities.insert(e.id, e.clone());
+                }
+            }
             Event::EntitiesRemoved(ids) => {
                 for id in ids {
                     self.pending_entities.remove(id);

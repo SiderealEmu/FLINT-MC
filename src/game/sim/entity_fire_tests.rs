@@ -36,6 +36,34 @@ fn an_item_in_fire_burns_in_three_ticks() {
     assert_eq!(ticks_to_go(&mut s, item, 10), Some(2), "gone on the third tick, as on vanilla");
 }
 
+/// Vanilla sets the burning flag at the end of `baseTick`: an item set alight on its first
+/// tick shows flames from the second, and stops when it is put out.
+#[test]
+fn a_burning_item_is_shown_in_flames_from_the_next_tick() {
+    let mut s = sim("efire_flag");
+    let (p, mut rx) = super::environment_tests::join(&mut s, [8.5, -60.0, 8.5]);
+    s.players.get_mut(&p).unwrap().gamemode = 1;
+    let item = drop_item(&mut s, [0.5, -60.0, 0.5], "oak_planks");
+    s.entities.get_mut(&item).unwrap().fire = 2;
+    let mut flags = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>| {
+        let mut seen = Vec::new();
+        while let Ok(e) = rx.try_recv() {
+            if let Event::EntityFlags(e) = &*e {
+                seen.push((e.id, e.on_fire));
+            }
+        }
+        seen
+    };
+    flags(&mut rx);
+    s.tick_entities();
+    assert_eq!(flags(&mut rx), vec![(item, true)], "2 fire ticks left 1: alight");
+    s.tick_entities();
+    assert_eq!(flags(&mut rx), vec![(item, false)], "none left: out");
+    s.tick_entities();
+    assert_eq!(flags(&mut rx), vec![], "nothing more while it stays out");
+    assert!(s.entities[&item].snapshot(item).on_fire == false);
+}
+
 #[test]
 fn soul_fire_burns_faster() {
     let mut s = sim("efire_soul");

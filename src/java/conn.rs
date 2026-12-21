@@ -1699,6 +1699,12 @@ impl Play {
         }
         self.c.send(cb::SET_ENTITY_DATA, |b| {
             b.var(e.id);
+            if !changed && e.on_fire {
+                // Entity data 0: the shared flags (bit 0, burning).
+                b.u8(0);
+                b.var(ser::BYTE);
+                b.u8(1);
+            }
             if gravity_value {
                 // Entity data 5: NoGravity.
                 b.u8(5);
@@ -2408,6 +2414,17 @@ impl Play {
             Event::EntityChanged(e) => {
                 if self.entities.contains_key(&e.id) {
                     self.entity_data(e, true);
+                }
+            }
+            Event::EntityFlags(e) => {
+                if self.entities.contains_key(&e.id) {
+                    self.c.send(cb::SET_ENTITY_DATA, |b| {
+                        b.var(e.id);
+                        b.u8(0);
+                        b.var(ser::BYTE);
+                        b.u8(e.on_fire as u8);
+                        b.u8(0xff);
+                    });
                 }
             }
             Event::EntitiesRemoved(list) => {
