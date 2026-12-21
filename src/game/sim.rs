@@ -322,6 +322,13 @@ struct Entity {
     following: Option<i32>,
     /// `extinguishSoundCooldown`.
     extinguish_cooldown: i32,
+    /// `Invulnerable` (`permanentlyInvulnerable`): nothing but what bypasses invulnerability
+    /// hurts it.
+    invulnerable: bool,
+    /// `invulnerable_time`: ticks it cannot be hurt for (an item a struck cushion dropped).
+    invulnerable_time: i32,
+    /// `HasVisualFire`: shown burning whether or not it burns.
+    visual_fire: bool,
 }
 
 impl Entity {
@@ -3554,6 +3561,9 @@ impl Sim {
             no_physics: false,
             following: None,
             extinguish_cooldown: 0,
+            invulnerable: false,
+            invulnerable_time: 0,
+            visual_fire: false,
         };
         self.entities.insert(id, e);
         // Plugins see it in the world before anyone is shown it, and may take it out again.

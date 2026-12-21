@@ -152,3 +152,57 @@ fn a_burning_bundle_spills() {
     let ingot = crate::data::items::item_id("netherite_ingot").unwrap();
     assert!(s.entities.values().any(|e| matches!(&e.body, Body::Item { stack, .. } if stack.id == ingot)), "what it held is left");
 }
+
+/// `Invulnerable` items and orbs are never hurt by fire (they still burn), an item with
+/// `invulnerable_time` only once it has run out, and `HasVisualFire` shows flames on one
+/// that does not burn; all three are kept in its data (vanilla `Entity.saveWithoutId`).
+#[test]
+fn invulnerable_items_and_visual_fire() {
+    let mut s = sim("efire_invulnerable");
+    put(&mut s, [0, -60, 0], "fire");
+    put(&mut s, [2, -60, 0], "fire");
+    let mut summon = |s: &mut Sim, x: f64, data: &str| {
+        let before: Vec<i32> = s.entities.keys().copied().collect();
+        s.console_command(&format!("summon item {x} -60 0.5 {{Item:{{id:\"minecraft:oak_planks\",count:1}},{data}}}"), false);
+        *s.entities.keys().find(|k| !before.contains(k)).expect("summoned")
+    };
+    let kept = summon(&mut s, 0.5, "Invulnerable:1b");
+    let timed = summon(&mut s, 2.5, "invulnerable_time:20");
+    let shown = summon(&mut s, 4.5, "HasVisualFire:1b");
+    let nbt = s.ent_nbt(timed).unwrap();
+    assert_eq!(nbt.int("invulnerable_time"), Some(20));
+    assert_eq!(s.ent_nbt(kept).unwrap().int("Invulnerable"), Some(1));
+    assert_eq!(s.ent_nbt(shown).unwrap().int("HasVisualFire"), Some(1));
+    assert_eq!(ticks_to_go(&mut s, timed, 19), None, "safe while the time lasts");
+    assert_eq!(s.entities[&timed].health, 5);
+    assert_eq!(s.ent_nbt(timed).unwrap().int("invulnerable_time"), Some(1));
+    assert_eq!(ticks_to_go(&mut s, timed, 10), Some(3), "then gone in three ticks of fire");
+    assert_eq!(s.entities[&kept].health, 5);
+    assert_eq!(s.entities[&kept].fire, 160, "it burns all the same");
+    assert!(s.entities[&kept].snapshot(kept).on_fire);
+    assert!(s.entities[&shown].snapshot(shown).on_fire && s.entities[&shown].fire == 0);
+}
+
+/// `Cushion.thunderHit`: a cushion lightning breaks drops its item with 20 ticks of
+/// `invulnerable_time`, so the same bolt, which strikes again on its later flashes, does not
+/// burn it up.
+#[test]
+fn a_cushion_struck_by_lightning_drops_an_item_that_cannot_burn_at_first() {
+    let mut s = sim("efire_cushion_bolt");
+    let _p = super::environment_tests::join(&mut s, [8.5, -60.0, 8.5]);
+    s.summon("cushion", [0.5, -60.0, 0.5]).unwrap();
+    s.strike_lightning([0.5, -60.0, 0.5], None, false);
+    let cushion_item = |s: &Sim| s.entities.iter().find(|(_, e)| matches!(&e.body, Body::Item { stack, .. } if stack.info().name.ends_with("cushion"))).map(|(&id, _)| id);
+    let mut item = None;
+    for _ in 0..12 {
+        s.tick += 1;
+        s.tick_projectiles();
+        s.mobs.list.retain(|_, m| !m.removed);
+        item = item.or_else(|| cushion_item(&s));
+        s.tick_entities();
+    }
+    let item = item.expect("the cushion dropped its item");
+    let e = s.entities.get(&item).expect("and the bolt did not burn it up");
+    assert_eq!(e.health, 5);
+    assert!(e.invulnerable_time > 0 && e.invulnerable_time < 20);
+}

@@ -249,6 +249,13 @@ impl Sim {
                 }
             }
             Note::Pop { pos, stack } => self.pop_resource(pos[0], pos[1], pos[2], stack),
+            Note::Drop { pos, stack, invulnerable_time } => {
+                let vel = [fastrand::f64() * 0.2 - 0.1, 0.2, fastrand::f64() * 0.2 - 0.1];
+                let id = self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: 10 });
+                if let Some(e) = self.entities.get_mut(&id) {
+                    e.invulnerable_time = invulnerable_time;
+                }
+            }
             Note::CartShove { cart, stand } => {
                 // `AbstractMinecart.push(stand)`: the cart rolls away, the stand gets a
                 // quarter of the push back.

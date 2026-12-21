@@ -317,8 +317,14 @@ impl Sim {
         c.insert("Air", Tag::Short(300));
         c.insert("Fire", Tag::Short(e.fire as i16));
         c.insert("fall_distance", Tag::Double(0.0));
-        c.insert("Invulnerable", Tag::Byte(0));
+        c.insert("Invulnerable", Tag::Byte(e.invulnerable as i8));
         c.insert("PortalCooldown", Tag::Int(0));
+        if e.invulnerable_time > 0 {
+            c.insert("invulnerable_time", Tag::Int(e.invulnerable_time));
+        }
+        if e.visual_fire {
+            c.insert("HasVisualFire", Tag::Byte(1));
+        }
         if e.no_gravity {
             c.insert("NoGravity", Tag::Byte(1));
         }

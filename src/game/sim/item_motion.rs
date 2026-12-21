@@ -500,6 +500,9 @@ impl Sim {
         let fast_lava = self.dim() == crate::world::dim::Dim::Nether;
         let min_y = self.dim().min_y();
         let Some(e) = self.entities.get_mut(&id) else { return false };
+        if e.invulnerable_time > 0 {
+            e.invulnerable_time -= 1;
+        }
         e.ticks = e.ticks.wrapping_add(1);
         e.extinguish_cooldown -= 1;
         let first = e.ticks == 1;
