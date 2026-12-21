@@ -190,6 +190,7 @@ async function gems(c, run, pack, eye, start) {
   r = await run('/gems count')
   check('another item does not act as the wand', !tips().some(t => t.includes('Rubies left')) && r.some(t => t.includes('You hold 7 rubies')), short(tips()) + ' ' + short(r))
   await run('/effect clear BedPlug')
+  if (blockSlot) await gemRecipes(c, run, { ruby: ruby.runtime_id, wand: wand.runtime_id, block: blockItem.runtime_id, blockSlot })
   if (oreSlot && blockSlot) await gemBlocks(c, run, eye, { ore: oreSlot, block: blockSlot, oreHash, rubyBlockHash, ruby: ruby.runtime_id, blockItem: blockItem.runtime_id, rid: BigInt(start.runtime_entity_id) })
   await run('/clear')
 
@@ -420,6 +421,46 @@ async function notices(c, run) {
   const second = await run('/rules', 600)
   check('answering the book is nobody\'s answer, and a book closes the form that was open', !said.length && short(order) === short(['clientbound_close_form', 'modal_form_request'])
     && second.includes('§7Never mind then'), short(said) + ' ' + short(order) + ' ' + short(second))
+}
+
+// The gems plugin's recipes: in the crafting data under the plugin items' own ids, and
+// crafted at the inventory's grid like any other recipe.
+async function gemRecipes(c, run, ids) {
+  const cd = (c.got.crafting_data || [])[0]
+  const shapeless = (cd && cd.shapeless_recipes) || [], shaped = (cd && cd.shaped_recipes) || []
+  const outIs = (r, id, n) => r.output && r.output[0] && r.output[0].network_id === id && r.output[0].count === n
+  const fromBlock = shapeless.find(r => outIs(r, ids.ruby, 9) && r.input.length === 1 && r.input[0].name === 'gems:ruby_block')
+  const toBlock = shaped.find(r => outIs(r, ids.block, 1) && r.width === 3 && r.height === 3 && r.input.every(i => i.name === 'gems:ruby'))
+  const wand = shaped.find(r => outIs(r, ids.wand, 1) && r.width === 2 && r.height === 2 && r.input.some(i => i.name === 'minecraft:stick'))
+  const cut = shapeless.find(r => outIs(r, ids.ruby, 2) && r.block === 'stonecutter' && r.input.length === 1 && r.input[0].name === 'minecraft:redstone_block')
+  check('the plugin\'s recipes are in the crafting data with its items under their own ids', fromBlock && toBlock && wand && cut,
+    short([fromBlock && fromBlock.network_id, toBlock && toBlock.network_id, wand && wand.input, cut && cut.block]))
+  if (!fromBlock) return
+  let nextReq = -301
+  const request = async actions => {
+    const id = nextReq; nextReq -= 2
+    c.got.item_stack_response = []
+    c.queue('item_stack_request', { requests: [{ request_id: id, actions, custom_names: [], cause: 'chat_public' }] })
+    await sleep(500)
+    return (c.got.item_stack_response || []).flatMap(p => p.responses).find(x => x.request_id === id)
+  }
+  const slotOf = (r, container, index) => {
+    const g = r && r.containers && r.containers.find(g => g.slot_type.container_id === container)
+    return g && g.slots.find(s => s.slot === index)
+  }
+  const bs = ids.blockSlot
+  let r = await request([{ type_id: 'place', legacy_type_id: 1, count: 1, source: slot('hotbar', bs.slot, bs.item.stack_id), destination: slot('crafting_input', 28, 0) }])
+  const grid = slotOf(r, 'crafting_input', 28)
+  r = await request([{ type_id: 'craft_recipe', legacy_type_id: 10, recipe_network_id: fromBlock.network_id, times_crafted: 1 },
+    { type_id: 'consume', legacy_type_id: 5, count: 1, source: slot('crafting_input', 28, grid ? grid.item_stack_id : 0) },
+    { type_id: 'take', legacy_type_id: 0, count: 9, source: slot('creative_output', 50, 0), destination: slot('hotbar', 8, 0) }])
+  const made = slotOf(r, 'hotbar', 8)
+  const said = await run('/gems count')
+  check('a block of ruby crafts into nine rubies in the inventory grid', grid && r && r.status === 'ok' && made && made.count === 9 && said.some(t => t.includes('You hold 16 rubies')),
+    short(r) + ' ' + short(said))
+  const bad = await request([{ type_id: 'craft_recipe', legacy_type_id: 10, recipe_network_id: fromBlock.network_id, times_crafted: 1 },
+    { type_id: 'take', legacy_type_id: 0, count: 9, source: slot('creative_output', 50, 0), destination: slot('hotbar', 7, 0) }])
+  check('and not from an empty grid', bad && bad.status !== 'ok', short(bad))
 }
 
 async function shop(c, run) {

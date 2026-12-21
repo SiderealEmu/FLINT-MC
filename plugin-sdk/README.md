@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.9.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.10.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Writing a plugin in Rust
@@ -429,6 +429,48 @@ Good to know:
   been seen in a real game yet, the mod has not run in a real game yet, and the Bedrock block definitions follow the form the
   official server uses for its own blocks, not a custom block seen working in a game.
 
+### Recipes
+
+Recipes go into `content` too, and work at the game's own crafting table (and the
+inventory's small grid, for a recipe that fits it), furnaces, campfires and stonecutter,
+for players of both editions:
+
+```rust
+Content::new()
+    // Nine rubies make a block of ruby, and the block makes nine rubies again.
+    .recipe(CustomRecipe::shaped("ruby_block", &["###", "###", "###"]).key('#', "gems:ruby").makes("gems:ruby_block", 1))
+    .recipe(CustomRecipe::shapeless("ruby", &["gems:ruby_block"]).makes("gems:ruby", 9))
+    // Ruby ore smelts into a ruby, in a furnace (100 ticks) and a blast furnace (50).
+    .recipe(
+        CustomRecipe::cooking("ruby_from_ore", "gems:ruby_ore")
+            .stations(&[CookingStation::Furnace, CookingStation::BlastFurnace])
+            .cook_ticks(100)
+            .experience(1.0)
+            .makes("gems:ruby", 1),
+    )
+    // A ruby on a stick; planks of any wood would be "#minecraft:planks".
+    .recipe(CustomRecipe::shaped("wand", &[" #", "/ "]).key('#', "gems:ruby").key('/', "minecraft:stick").makes("gems:wand", 1))
+    .recipe(CustomRecipe::stonecutting("ruby_from_redstone", "minecraft:redstone_block").makes("gems:ruby", 2))
+```
+
+- An ingredient is a vanilla item (`minecraft:stick`), a vanilla item tag
+  (`#minecraft:planks`, any item in it) or a plugin item (`gems:ruby`, this plugin's or
+  another's). What a recipe makes is a vanilla item or a plugin item, up to its stack size.
+- A shaped recipe is drawn in one to three rows of one to three characters, all as wide,
+  with a space for an empty cell. It works anywhere in the grid, and mirrored too.
+  A shapeless one takes one to nine ingredients.
+- A cooking recipe names where it cooks: the furnace time is `cook_ticks` (200, ten
+  seconds, is the game's usual), a blast furnace or a smoker takes half as long, a
+  campfire three times.
+- The stonecutter takes vanilla items and tags only: a Java game lists the stonecutter's
+  choices itself and tells items apart only by their vanilla item, which all plugin items
+  share. Crafting and cooking take plugin items: the server works those out.
+- A recipe the game already has for the same items keeps the game's result. Plugin
+  recipes are not in Java's recipe book (Bedrock's lists them). A recipe that breaks a
+  rule is left out with an error in the log.
+- Checked with scripted clients of both editions (crafting in the inventory grid on both,
+  a blast furnace, the stonecutter's list and cut on Java); not yet in a real game.
+
 ### Icons in text
 
 An icon is a small picture that goes wherever text goes: a chat line, a title, a boss
@@ -724,7 +766,8 @@ The [`examples/`](examples) folder shows all of this.
 - [`gems`](examples/gems/src/lib.rs) adds items and blocks of its own: a ruby, a magic
   wand that spends a ruby for speed and high jumps, ruby ore that drops rubies, a
   glowing block of ruby, and an icon that `/gems count` puts into its answer. Who may
-  hand out gems is a permission of its own.
+  hand out gems is a permission of its own, and its recipes turn rubies into blocks and
+  back, smelt ruby ore, make the wand and cut rubies from redstone.
 - [`menus`](examples/menus/src/lib.rs) puts things on the screen: a menu of kits, a
   yes-or-no question, a profile form that remembers what was filled in, a shop made of
   items to click, a toast, a book of rules, and a boss bar, a sidebar and player list
@@ -748,7 +791,9 @@ Items with built-in behaviour (food, tools, armour: today a plugin item is inert
 gets its use from events), blocks that are not plain cubes, item menus players can put
 items into, pictures placed freely on the HUD (an icon goes where text goes), the
 names in the player list and scoreboard teams (plugins can use the vanilla commands
-for these through `run_command`), custom crafting recipes, permission nodes for vanilla commands, and network connections other than web requests (WebSockets, raw TCP).
+for these through `run_command`), smithing and brewing recipes, changes to vanilla's
+loot, permission nodes for vanilla commands, and network connections other than web
+requests (WebSockets, raw TCP).
 Entity damage from the
 world itself (falls, fire, drowning) does not reach `on_entity_damage` yet, and entities
 other than players cannot be teleported between dimensions.
