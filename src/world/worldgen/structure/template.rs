@@ -54,30 +54,40 @@ struct Sources {
     packs: HashMap<String, Arc<Vec<u8>>>,
 }
 
+#[cfg(not(test))]
 fn sources() -> &'static RwLock<Sources> {
     static S: OnceLock<RwLock<Sources>> = OnceLock::new();
     S.get_or_init(Default::default)
 }
 
+/// Tests run side by side, each test world reloading its own packs: there every thread
+/// keeps its own sources and cache, so one world's reload never changes another's
+/// templates (other threads see vanilla's).
+#[cfg(test)]
+fn sources() -> &'static RwLock<Sources> {
+    thread_local!(static S: &'static RwLock<Sources> = Box::leak(Box::default()));
+    S.with(|s| *s)
+}
+
 /// `StructureTemplateManager.structureRepository` (full ids; `None` = known to be missing).
+#[cfg(not(test))]
 fn cache() -> &'static RwLock<HashMap<String, Option<Arc<Template>>>> {
     static CACHE: OnceLock<RwLock<HashMap<String, Option<Arc<Template>>>>> = OnceLock::new();
     CACHE.get_or_init(Default::default)
+}
+
+#[cfg(test)]
+fn cache() -> &'static RwLock<HashMap<String, Option<Arc<Template>>>> {
+    thread_local!(static CACHE: &'static RwLock<HashMap<String, Option<Arc<Template>>>> = Box::leak(Box::default()));
+    CACHE.with(|c| *c)
 }
 
 fn full_id(name: &str) -> String {
     if name.contains(':') { name.to_string() } else { format!("minecraft:{name}") }
 }
 
-/// Tests share these globals with every other test world, and each new world reloads its
-/// packs: a test that keeps a template between steps holds this guard, and reloads wait.
-#[cfg(test)]
-pub static TEST_GUARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 /// `onResourceManagerReload`: new data pack templates (ids "ns:path"), cache cleared.
 pub fn set_sources(generated: std::path::PathBuf, packs: HashMap<String, Vec<u8>>) {
-    #[cfg(test)]
-    let _guard = TEST_GUARD.lock().unwrap_or_else(|e| e.into_inner());
     let mut s = sources().write().unwrap();
     s.generated = Some(generated);
     s.packs = packs.into_iter().map(|(k, v)| (k, Arc::new(v))).collect();
