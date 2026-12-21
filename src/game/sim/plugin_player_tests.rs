@@ -340,13 +340,13 @@ fn fire_frost_ping_and_names() {
     let mut s = sim("pp_small");
     let (a, _ra) = join(&mut s, [0.5, -60.0, 0.5]);
     let (_b, mut rb) = join(&mut s, [2.5, -60.0, 0.5]);
-    s.set_fire_ticks(a, 100);
+    s.set_on_fire(a, 100);
     s.set_frozen_ticks(a, 500);
     assert_eq!((s.players[&a].env.fire, s.players[&a].env.frozen), (100, 500));
-    s.set_fire_ticks(a, 0);
+    s.set_on_fire(a, 0);
     assert_eq!(s.players[&a].env.fire, 0);
     let cow = s.spawn_mob(crate::game::mob::types_gen::id::COW, [4.5, -60.0, 0.5], crate::game::mob::SpawnReason::Command, None);
-    s.set_fire_ticks(cow, 80);
+    s.set_on_fire(cow, 80);
     s.set_frozen_ticks(cow, 200);
     assert_eq!((s.mobs.list[&cow].fire_ticks, s.mobs.list[&cow].frozen_ticks), (80, 200));
     assert_eq!(s.ping(a), None);

@@ -211,6 +211,11 @@ pub struct Env {
     pub last_pos: Option<[f64; 3]>,
     /// The air supply the client was last told.
     pub air_sent: i32,
+    /// Arrows and bee stingers stuck in the player, and what counts down to the next one
+    /// falling out.
+    pub arrows: i32,
+    pub stingers: i32,
+    pub stuck: [super::effect::Stuck; 2],
 }
 
 /// Sleeping in a bed: vanilla `sleepingPos` and `Player.sleepCounter`.
@@ -257,7 +262,7 @@ pub struct PortalState {
 
 impl Default for Env {
     fn default() -> Env {
-        Env { fire: -20, air: 300, frozen: 0, in_powder_snow: false, in_water: false, sneaking: false, extinguish_cooldown: 0, last_pos: None, air_sent: 300 }
+        Env { fire: -20, air: 300, frozen: 0, in_powder_snow: false, in_water: false, sneaking: false, extinguish_cooldown: 0, last_pos: None, air_sent: 300, arrows: 0, stingers: 0, stuck: Default::default() }
     }
 }
 
@@ -445,6 +450,7 @@ impl Player {
         let mut l = super::effect::look(&self.effects);
         l.on_fire = self.env.fire > 0;
         l.frozen = self.env.frozen;
+        (l.arrows, l.stingers) = (self.env.arrows, self.env.stingers);
         l.gliding = self.fall_flying;
         l.stance = self.stance_shown;
         l.health = self.health.max(0.0);

@@ -349,7 +349,7 @@ struct Conn {
     rain: f32,
     thunder: f32,
     /// Blocks being cracked, by anyone (the client animates them).
-    cracking: HashSet<(i32, i32, i32)>,
+    cracking: HashMap<(i32, i32, i32), i32>,
     /// The block this player last started breaking or punched, and how often it was punched.
     attacked: Option<(i32, i32, i32)>,
     punches: u32,
@@ -503,7 +503,7 @@ impl Conn {
             day_cycle: false,
             rain: 0.0,
             thunder: 0.0,
-            cracking: HashSet::new(),
+            cracking: HashMap::new(),
             attacked: None,
             tp_wait: None,
             punches: 0,
@@ -1392,8 +1392,11 @@ impl Conn {
             b.str("");
             b.str("");
         });
-        // Plugin models' properties (their pose and spin), as Mojang's server sends its
-        // entities' after StartGame.
+        // What entities have besides their metadata, then the same for plugin models (their
+        // pose and spin).
+        for d in super::properties::definitions() {
+            self.send(SYNC_ACTOR_PROPERTY, |b| crate::nbt::write_bedrock_network(&d, b));
+        }
         let models = crate::plugin::content::get().map_or(&[][..], |r| &r.models[..]);
         for m in models {
             self.send(SYNC_ACTOR_PROPERTY, |b| crate::nbt::write_bedrock_network(&crate::plugin::models::property_definitions(m), b));

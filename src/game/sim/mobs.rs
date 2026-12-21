@@ -174,6 +174,11 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
     set(Ent::NOT_HUNTABLE, m.ty == mob::types_gen::id::HOGLIN && !mob::kinds::hoglin::can_be_hunted(m));
     set(Ent::HURT_RECENTLY, m.ai.mind.has(mob::brain::Mem::HurtBy));
     set(Ent::HUNTED_RECENTLY, m.ai.mind.has(mob::brain::Mem::HuntedRecently));
+    if let mob::kinds::Kind::Fish(f) = &m.kind {
+        set(Ent::FOLLOWS_SCHOOL, f.leader.is_some());
+        set(Ent::LEADS_SCHOOL, mob::kinds::fish::can_be_followed(m.ty, f));
+    }
+    flags |= m.b.scene_flags(m);
     let id = |s: usize| m.equipment[s].id;
     use mob::slot;
     Ent {
@@ -235,6 +240,9 @@ pub(super) fn player_ent(p: &Player, now: u64) -> Ent {
     }
     if p.is_flying() {
         flags |= Ent::FLYING;
+    }
+    if p.stance.swimming {
+        flags |= Ent::SWIMMING;
     }
     if p.env.in_water {
         flags |= Ent::IN_WATER;
@@ -340,6 +348,7 @@ impl Sim {
         lead_holders.dedup();
         s.lead_holders = lead_holders;
         s.open = self.openers.keys().copied().collect();
+        s.full_hives = self.eng.spawners.hive.iter().filter(|(_, h)| h.full()).map(|(p, _)| *p).collect();
         // The list is by id, so the villagers come sorted.
         let now = self.world.game_time() as i64;
         s.villagers = self.mobs.list.values().filter(|m| !m.removed && m.ty == mob::types_gen::id::VILLAGER).map(|m| mob::kinds::villager::scene_ent(m, now)).collect();
@@ -1142,6 +1151,15 @@ impl Sim {
                         if let Some(h) = on_hit.sound {
                             more.push(Action::Sound { java: h.java, bedrock: h.bedrock, pos: h.pos, volume: h.volume, pitch: h.pitch, source: h.source, mob: h.mob, block: 0 });
                         }
+                        if let Some((event, value)) = on_hit.tell {
+                            more.push(Action::ToPlayer { player: target, event, value });
+                        }
+                        if on_hit.stinger {
+                            self.add_stinger(target);
+                        }
+                        if let (Some(f), Some(id)) = (on_hit.attacker, source) {
+                            more.push(Action::Tell { id, about: target, f });
+                        }
                         if let Some(t) = on_hit.throw {
                             self.throw_target(target, t);
                         }
@@ -1186,6 +1204,13 @@ impl Sim {
                         let vel = vel.unwrap_or_else(|| [fastrand::f64() * 0.2 - 0.1, 0.2, fastrand::f64() * 0.2 - 0.1]);
                         self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: 10 });
                     }
+                }
+                Action::PopResource { pos: [x, y, z], stack } => self.pop_resource(x, y, z, stack),
+                Action::EnterHive { bee, pos } => self.bee_enters_hive(bee, pos),
+                Action::BeeGrow { bee, pos } => self.bee_grows(bee, pos),
+                Action::PickBerries { pos, by } => self.pick_glow_berries(pos, by),
+                Action::TossItem { pos, stack, vel, delay } => {
+                    self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: delay as u16 });
                 }
                 Action::Struck { id, kind, attacker } => self.struck(id, kind, Some(attacker)),
                 Action::Xp { pos, amount } => self.award_xp(pos, amount),
@@ -1373,20 +1398,18 @@ impl Sim {
                 }
                 // Particle packets come with the commands branch's particle support.
                 Action::Particle { .. } => {}
-                Action::Particles { name, item, pos, spread, speed, count } => {
-                    let mut options = crate::nbt::Compound::new();
-                    if !item.is_empty() {
-                        options.insert("item", crate::nbt::Tag::String(format!("minecraft:{item}")));
-                    }
-                    if let Some(particle) = crate::game::particle::by_name(name).and_then(|ty| crate::game::particle::parse(ty, Some(&options)).ok()) {
-                        let ev = crate::game::command_out::CmdEvent::Particle { particle, force: false, pos, delta: spread, speed, count };
-                        self.broadcast_near(pos, 32.0, Event::Cmd(Arc::new(ev)));
-                    }
-                }
+                Action::Particles { name, item, pos, spread, speed, count } => self.mob_particles(name, item, pos, spread, speed, count),
                 Action::CrackBlock { by, pos: [x, y, z], stage, ticks } => {
                     let at = [x as f64, y as f64, z as f64];
                     self.broadcast_near(at, 32.0, Event::BreakProgress { by, x, y, z, stage, ticks });
                 }
+                Action::ToPlayer { player, event, value } => {
+                    if let Some(p) = self.players.get(&player) {
+                        p.send(Event::GameEvent { event, value });
+                    }
+                }
+                Action::ElderCurse { pos, silent } => self.elder_curse(pos, silent),
+                Action::FindTreasure { id } => self.dolphin_treasure(id),
                 Action::SitOnShoulder { parrot, player } => self.land_on_shoulder(player, parrot),
                 Action::Ignite { target, ticks } => {
                     if let Some(m) = self.mobs.list.get_mut(&target) {
@@ -1625,8 +1648,12 @@ impl Sim {
         if !matches!(r, Interact::Pass) {
             self.adv_interacted(id, target, owner_before, pe.uuid, &item);
         }
+        if let Interact::Catch(bucket) = &r {
+            self.adv_item(id, super::commands::triggers::kind::FILLED_BUCKET, bucket);
+        }
         let Some(p) = self.players.get_mut(&id) else { return };
         let mut extra = ItemStack::EMPTY;
+        let caught = matches!(r, Interact::Catch(_));
         match r {
             Interact::Pass => return,
             Interact::Silent => {
@@ -1640,10 +1667,10 @@ impl Sim {
                     p.inv.set(slot, left);
                 }
             }
-            Interact::Fill(result) => {
+            Interact::Fill(result) | Interact::Catch(result) => {
                 // ItemUtils.createFilledResult
                 if creative {
-                    let has = (0..p.inv.slots.len()).any(|i| p.inv.slots[i].id == result.id && p.inv.slots[i].components == result.components);
+                    let has = !caught && (0..p.inv.slots.len()).any(|i| p.inv.slots[i].id == result.id && p.inv.slots[i].components == result.components);
                     if !has {
                         let _ = p.inv.add(result);
                     }

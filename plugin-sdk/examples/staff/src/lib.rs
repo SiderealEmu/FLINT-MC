@@ -98,7 +98,7 @@ impl Staff {
                 format!("Your sky: {what}.")
             }
             ("burn", [name, seconds]) => {
-                server::set_fire_ticks(other(name)?.id, number(seconds)?.saturating_mul(20));
+                server::set_on_fire(other(name)?.id, number(seconds)?.saturating_mul(20));
                 format!("{name} burns.")
             }
             ("chill", [name, seconds]) => {

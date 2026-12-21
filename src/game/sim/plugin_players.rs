@@ -165,16 +165,7 @@ impl Sim {
         p.send(Event::Weather(WeatherUpdate { started: Some(rain > 0.0), rain: Some(rain), thunder: Some(thunder) }));
     }
 
-    // ---------- fire and frost ----------
-
-    pub(super) fn plug_fire(&mut self, id: i32, ticks: u32) {
-        let ticks = ticks.min(i32::MAX as u32) as i32;
-        if let Some(p) = self.players.get_mut(&id) {
-            environment::set_fire(p, ticks);
-        } else if let Some(m) = self.mobs.list.get_mut(&id) {
-            m.fire_ticks = ticks;
-        }
-    }
+    // ---------- frost ----------
 
     pub(super) fn plug_freeze(&mut self, id: i32, ticks: u32) {
         if let Some(p) = self.players.get_mut(&id) {

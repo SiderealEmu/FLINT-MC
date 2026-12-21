@@ -253,7 +253,6 @@ pub trait Host {
     }
     fn set_player_time(&mut self, id: i32, time: Option<PlayerTime>) {}
     fn set_player_weather(&mut self, id: i32, weather: Option<Weather>) {}
-    fn set_fire_ticks(&mut self, id: i32, ticks: u32) {}
     fn set_frozen_ticks(&mut self, id: i32, ticks: u32) {}
     fn set_list_name(&mut self, id: i32, name: Option<&str>) {}
     fn open_workstation(&mut self, id: i32, station: Workstation) -> Result<(), String> {
@@ -270,6 +269,7 @@ pub trait Host {
     fn load_chunk(&mut self, chunk: ChunkPos) -> bool {
         true
     }
+    fn add_exhaustion(&mut self, id: i32, amount: f32) {}
     fn set_experience(&mut self, id: i32, level: i32, progress: f32) {}
     fn give_experience(&mut self, id: i32, points: i32) {}
     fn add_effect(&mut self, id: i32, effect: &Effect) -> bool {
@@ -379,6 +379,31 @@ pub trait Host {
         true
     }
     fn block_hardness(&mut self, block: &str) -> Option<f32> {
+        None
+    }
+    fn block_info(&mut self, block: &str) -> Option<BlockInfo> {
+        None
+    }
+    fn show_cracks(&mut self, pos: BlockPos, progress: Option<f32>) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn insert_item(&mut self, pos: BlockPos, item: &ItemStack, side: Option<Direction>) -> Result<Option<ItemStack>, String> {
+        Err("not supported".into())
+    }
+    fn extract_item(&mut self, pos: BlockPos, id: Option<&str>, count: u8, side: Option<Direction>) -> Result<Option<ItemStack>, String> {
+        Err("not supported".into())
+    }
+    fn set_on_fire(&mut self, id: i32, ticks: u32) -> bool {
+        false
+    }
+    fn fire_ticks(&mut self, id: i32) -> u32 {
+        0
+    }
+    fn eye_location(&mut self, id: i32) -> Option<Location> {
+        None
+    }
+    /// Follow a line (the runtime checked that its numbers are numbers).
+    fn raycast(&mut self, start: Location, direction: Vec3, distance: f64, stops: RayStops, ignore: Option<i32>) -> Option<RayHit> {
         None
     }
     fn spawn_location(&self) -> Location;
@@ -553,6 +578,37 @@ pub struct Plugins {
     pub redstone: Redstone,
     /// Models that spin, by entity id (ticked in id order).
     pub spinning: std::collections::BTreeMap<i32, Spin>,
+    /// Cracks plugins show on blocks their machines dig, the oldest first.
+    pub cracks: Vec<Cracks>,
+    /// Counts cracks, for their numbers.
+    pub next_crack: i32,
+}
+
+/// Breakers numbered this or below are plugins' machines (`show-cracks`), not entities.
+pub const MACHINE: i32 = -1_000_000_000;
+
+/// The cracks a plugin shows on a block.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cracks {
+    pub dim: crate::world::dim::Dim,
+    pub pos: [i32; 3],
+    /// Who breaks it, as clients are told: `MACHINE` or below.
+    pub by: i32,
+    /// The block that is dug: when another takes its place the cracks go.
+    pub state: u16,
+    pub stage: i8,
+    /// How far the plugin said it is, and at which tick the stage before this one began.
+    pub progress: f32,
+    pub since: u64,
+    /// The tick of the plugin's last call, and of the last word to clients.
+    pub called: u64,
+    pub sent: u64,
+    /// How far a Bedrock client is, which moves its cracks on by itself: as of `sent`, and
+    /// what it adds each tick.
+    pub shown: f32,
+    pub pace: f32,
+    /// How far they are meant to be when the next step is due.
+    pub aim: f32,
 }
 
 /// A spinning model: how far round it is (degrees, 0 to 360) and when its Java viewers

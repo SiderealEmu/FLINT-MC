@@ -143,7 +143,7 @@ impl Plugin for Showcase {
         Outcome::Allow
     }
 
-    fn on_block_place(&mut self, player: Player, _pos: BlockPos, block: String) -> Outcome {
+    fn on_block_place(&mut self, player: Player, _pos: BlockPos, block: String, _face: Direction) -> Outcome {
         if block.starts_with("minecraft:tnt") {
             player.send_message(&format!("{}No TNT here!", color::RED));
             return Outcome::Cancel;

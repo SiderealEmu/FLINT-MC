@@ -215,6 +215,7 @@ async function gems(c, run, pack, eye, start) {
   await gemTurns(c, run, eye, defs, reg, BigInt(start.runtime_entity_id))
   await gemOpen(c, run, eye, defs, reg, files, BigInt(start.runtime_entity_id))
   await gemShapes(c, run, eye, defs, files)
+  await gemMachine(c, run, eye)
   await gemCog(c, run, files, eye)
   await run('/clear')
 
@@ -551,6 +552,38 @@ async function gemSmithBrewLoot(c, run) {
 // Plugin models (API 0.16): the gems cog is an entity type of its own, which the pack
 // draws, added to the game's list of entity types, with four properties (its pose and
 // spin) whose definitions the server sends after StartGame.
+// A plugin's machine (API 0.19): a powered gem cutter digs the block in front of it. The
+// cracks start once, then their pace is told anew at each step (the client moves them on by
+// itself), and stop with the block; what it drops goes into the chest behind it.
+async function gemMachine(c, run, eye) {
+  const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z)
+  const spot = { x: fx + 2, y: fy, z: fz + 2 }, front = { x: spot.x + 1, y: fy, z: spot.z }
+  await run(`/fill ${fx + 1} ${fy} ${fz + 1} ${fx + 3} ${fy + 1} ${fz + 3} minecraft:air`)
+  await run(`/setblock ${spot.x} ${fy} ${spot.z} gems:gem_cutter[facing=east]`)
+  await run(`/setblock ${spot.x - 1} ${fy} ${spot.z} minecraft:chest`)
+  await run(`/setblock ${front.x} ${fy} ${front.z} minecraft:iron_block`)
+  await run('/kill @e[type=item]')
+  c.got.level_event = []; c.got.update_block = []
+  await run(`/setblock ${spot.x} ${fy + 1} ${spot.z} minecraft:redstone_block`, 2200)
+  const here = p => Math.floor(p.x) === front.x && Math.floor(p.y) === front.y && Math.floor(p.z) === front.z
+  const cracks = (c.got.level_event || []).filter(e => here(e.position) && String(e.event).startsWith('block_')).map(e => [e.event, e.data])
+  const names = cracks.map(e => e[0]), paces = cracks.slice(0, -1).map(e => e[1])
+  // A bite every four ticks, 65535 being a whole block: together they come to one block.
+  const whole = paces.reduce((a, p) => a + p, 0) * 4 / 65535
+  check('a machine that digs shows a Bedrock player cracks at its own pace, then none', names[0] === 'block_start_break' && names.slice(-1)[0] === 'block_stop_break' &&
+    names.length >= 5 && names.slice(1, -1).every(n => n === 'block_break_speed') && paces.every(p => p > 0) && Math.abs(whole - 1) < 0.15, short(cracks) + ' ' + whole)
+  const gone = (c.got.update_block || []).filter(p => here(p.position) && p.layer === 0).map(p => p.block_runtime_id >>> 0)
+  const r = await run(`/execute if items block ${spot.x - 1} ${fy} ${spot.z} container.* minecraft:iron_block`)
+  check('it breaks the block and puts it into the chest behind it', gone.length >= 1 && gone.slice(-1)[0] === blockHash('minecraft:air') >>> 0 && r.some(t => t.includes('Test passed')), short(gone) + ' ' + short(r))
+  await run(`/fill ${fx + 1} ${fy} ${fz + 1} ${fx + 3} ${fy + 1} ${fz + 3} minecraft:air`)
+  await run('/kill @e[type=item]')
+  // What the player points at: straight down, the ground 1.62 blocks under the eyes.
+  for (let i = 0; i < 4; i++) { input(c, eye, { pitch: 90 }); await sleep(50) }
+  const look = await run('/gems look')
+  check('the plugin sees what a Bedrock player points at', look.some(t => /minecraft:\S+ 1\.6 blocks away, its up side/.test(t)), short(look))
+  for (let i = 0; i < 3; i++) { input(c, eye); await sleep(50) }
+}
+
 async function gemCog(c, run, files, eye) {
   const list = (((((c.got.available_entity_identifiers || [])[0] || {}).nbt || {}).value || {}).idlist || {}).value || {}
   const ids = (list.value || []).map(e => e.id && e.id.value)

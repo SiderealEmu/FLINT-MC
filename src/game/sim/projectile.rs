@@ -103,7 +103,7 @@ fn box_dist2(a: &Aabb, b: &Aabb) -> f64 {
     x * x + y * y + z * z
 }
 
-fn contains(b: &Aabb, p: [f64; 3]) -> bool {
+pub(super) fn contains(b: &Aabb, p: [f64; 3]) -> bool {
     (0..3).all(|a| p[a] >= b.min[a] && p[a] < b.max[a])
 }
 
@@ -179,7 +179,7 @@ pub(super) fn clip_aabb(b: &Aabb, from: [f64; 3], to: [f64; 3]) -> Option<[f64; 
 }
 
 /// `Direction.getApproximateNearest(d).getOpposite()`.
-fn facing_back(d: [f64; 3]) -> u8 {
+pub(super) fn facing_back(d: [f64; 3]) -> u8 {
     let dirs: [(u8, [f64; 3]); 6] = [
         (DOWN, [0.0, -1.0, 0.0]),
         (UP, [0.0, 1.0, 0.0]),
@@ -1150,7 +1150,11 @@ impl Sim {
         let hurt = self.projectile_hurt(m, owner, t, DamageKind::Arrow, damage as f32, push);
         if hurt {
             self.adv_arrow_hit(m, owner.filter(|o| o.player).map(|o| o.id), t.id, pierce > 0);
-            if !t.player && pierce == 0 {
+            if t.player && pierce == 0 {
+                if let Some(p) = self.players.get_mut(&t.id) {
+                    p.env.arrows += 1;
+                }
+            } else if pierce == 0 {
                 if let Some(mm) = self.mobs.list.get_mut(&t.id).filter(|mm| mm.t.has(MobType::LIVING)) {
                     let n = mm.data.int(meta::LIVING_ENTITY_ARROW_COUNT);
                     mm.data.set_int(meta::LIVING_ENTITY_ARROW_COUNT, n + 1);
