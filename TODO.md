@@ -153,7 +153,9 @@ ender dragon, natural spawning, riding and jockeys.
   and the jigsaw block editor with its Generate button, on Java and Bedrock
 - [ ] Structure blocks on Bedrock: exporting a structure to a file and the Detect button
 - [x] `/item` with chiseled bookshelves, decorated pots, shelves and jukeboxes
-- [ ] Selectors finding mobs in other dimensions
+- [x] Selectors finding mobs in other dimensions, and `/forceload` for each dimension
+- [ ] Mobs and items moving to another dimension (`/tp` of a mob to another dimension does
+  nothing yet; players already travel)
 - [x] `/place structure` and `/place jigsaw` in superflat worlds
 - [ ] `/place` in a live world: fences, bars and wall torches of code-built structures
   (swamp hut, stronghold) keep the connections vanilla leaves them with

@@ -171,7 +171,7 @@ pub(super) struct CmdState {
     /// Spectators looking through another entity (`/spectate`): player -> target.
     pub cameras: HashMap<i32, i32>,
     /// Force-loaded chunks (`/forceload`).
-    pub forced: forceload::Forced,
+    pub forced: forceload::ForcedLevels,
     /// Data packs, functions, function tags and scheduled calls.
     pub fns: functions::Functions,
     /// Advancements and online players' progress.
@@ -235,7 +235,7 @@ impl CmdState {
             border,
             tick: tick::TickRate::default(),
             cameras: HashMap::new(),
-            forced: forceload::Forced::load(dir),
+            forced: forceload::ForcedLevels::load(dir),
             fns: functions::Functions::load(dir, function_level),
             adv: advcmd::Advancements::new(),
             stopwatches: stopwatch::Stopwatches::load(dir),
@@ -926,7 +926,7 @@ impl Sim {
 
     /// A message argument: its text, with selectors replaced by entity names (players with
     /// level 2 only).
-    pub(super) fn arg_message(&self, a: &Args, name: &str, src: &Source) -> CResult<Text> {
+    pub(super) fn arg_message(&mut self, a: &Args, name: &str, src: &Source) -> CResult<Text> {
         let Some(Arg::Message(parts)) = a.get(name) else { return Ok(Text::empty()) };
         let mut out = Text::empty();
         for p in parts {
@@ -934,7 +934,7 @@ impl Sim {
                 crate::command::args::MessagePart::Text(s) => out = out.append(Text::plain(s.clone())),
                 crate::command::args::MessagePart::Selector(sel) => {
                     let ids = self.select(sel, src)?;
-                    let names: Vec<Text> = ids.iter().map(|&id| self.display_name(id)).collect();
+                    let names: Vec<Text> = ids.iter().map(|&id| self.in_ent_level(id, |s| s.display_name(id))).collect();
                     out = out.append(Text::join(names, ", "));
                 }
             }

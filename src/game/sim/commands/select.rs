@@ -142,6 +142,42 @@ impl Sim {
         Some(Ent { id, uuid: e.uuid, ty, pos: e.pos, rot: [0.0, 0.0], width: size, height: size, eye: size * 0.85, alive: true })
     }
 
+    /// `ent` for an entity in any level (selectors may name entities in other levels).
+    pub(in crate::game::sim) fn ent_anywhere(&mut self, id: i32) -> Option<Ent> {
+        self.in_ent_level(id, |s| s.ent(id))
+    }
+
+    /// `ent_by_uuid` in every open level, the active one first.
+    pub(in crate::game::sim) fn ent_by_uuid_anywhere(&mut self, u: Uuid) -> Option<i32> {
+        if let Some(id) = self.ent_by_uuid(u) {
+            return Some(id);
+        }
+        let back = self.dim();
+        let mut hit = None;
+        for d in self.open_levels() {
+            self.enter(d);
+            hit = self.ent_by_uuid(u);
+            if hit.is_some() {
+                break;
+            }
+        }
+        self.enter(back);
+        hit
+    }
+
+    /// `display_name` for an entity in any level.
+    pub(in crate::game::sim) fn name_anywhere(&mut self, id: i32) -> Text {
+        self.in_ent_level(id, |s| s.display_name(id))
+    }
+
+    /// Make entity `id`'s level the active one (commands acting on targets one by one call
+    /// this before each, and go back to the source's level after).
+    pub(in crate::game::sim) fn enter_ent(&mut self, id: i32) {
+        if let Some(d) = self.ent_level(id) {
+            self.enter(d);
+        }
+    }
+
     /// Every entity in the order it was added (ids are handed out in order, like
     /// vanilla's insertion-ordered entity lookup). `every_dim`: players of every dimension,
     /// not just the active one (selectors without a position, like vanilla's).
@@ -245,6 +281,8 @@ impl Sim {
             if tags.is_empty() {
                 p.extra.remove("Tags");
             } else {
+                let mut tags = tags;
+                crate::nbt::java_set_order(&mut tags);
                 p.extra.insert("Tags", Tag::List(8, tags.into_iter().map(Tag::String).collect()));
             }
         } else if tags.is_empty() {
@@ -311,41 +349,61 @@ impl Sim {
         }
         let tags = self.ent_tags(id);
         if !tags.is_empty() {
+            let mut tags = tags;
+            crate::nbt::java_set_order(&mut tags);
             c.insert("Tags", Tag::List(8, tags.into_iter().map(Tag::String).collect()));
         }
         Some(c)
     }
 
     /// Entities a selector matches for this source (vanilla `findEntities`), sorted and
-    /// limited. Never fails for finding nothing.
-    pub(in crate::game::sim) fn select(&self, sel: &Selector, src: &Source) -> CResult<Vec<i32>> {
+    /// limited. Never fails for finding nothing. Entity selectors without a position, box or
+    /// distance (and UUIDs) look in every level, as vanilla's do: the ids may then name
+    /// entities in other levels (`ent_level`, `in_ent_level`).
+    pub(in crate::game::sim) fn select(&mut self, sel: &Selector, src: &Source) -> CResult<Vec<i32>> {
+        // `@s`: the source entity, looked at in its own level.
+        if sel.current && matches!(sel.target, Target::Selector(_)) {
+            return match src.entity {
+                Some(id) => self.in_ent_level(id, |s| s.select_here(sel, src)),
+                None => Ok(Vec::new()),
+            };
+        }
+        let every_level = match &sel.target {
+            Target::Name(_) => false,
+            Target::Uuid(_) => sel.include_entities,
+            Target::Selector(_) => sel.include_entities && !sel.current && !world_limited(sel),
+        };
+        if !every_level || self.open_levels().len() < 2 {
+            return self.select_here(sel, src);
+        }
+        // Each level's entities in turn, overworld first (vanilla `getAllLevels`).
+        let back = self.dim();
+        let mut found: Vec<Ent> = Vec::new();
+        for d in self.open_levels() {
+            self.enter(d);
+            found.extend(self.matching_here(sel, src, false));
+            if matches!(sel.target, Target::Uuid(_)) && !found.is_empty() {
+                break;
+            }
+        }
+        self.enter(back);
+        if matches!(sel.target, Target::Uuid(_)) {
+            return Ok(found.first().map(|e| e.id).into_iter().collect());
+        }
+        Ok(self.sort_and_limit(sel, sel_pos(sel, src), found))
+    }
+
+    /// `select` in the active level only (players come from every dimension unless the
+    /// selector is limited to the source's world).
+    pub(in crate::game::sim) fn select_here(&self, sel: &Selector, src: &Source) -> CResult<Vec<i32>> {
         match &sel.target {
             Target::Name(name) => return Ok(self.player_by_name(name).into_iter().collect()),
-            Target::Uuid(u) => {
-                let hit = self.all_ents(true).into_iter().find(|e| e.uuid == *u).filter(|e| sel.include_entities || e.ty == "minecraft:player");
-                return Ok(hit.map(|e| e.id).into_iter().collect());
-            }
+            Target::Uuid(_) => return Ok(self.matching_here(sel, src, true).into_iter().map(|e| e.id).collect()),
             Target::Selector(_) => {}
         }
-        let mut pos = src.pos;
-        for i in 0..3 {
-            if let Some(v) = sel.pos[i] {
-                pos[i] = v;
-            }
-        }
-        let aabb = if sel.delta.iter().any(|d| d.is_some()) {
-            let mut lo = [0.0; 3];
-            let mut hi = [0.0; 3];
-            for i in 0..3 {
-                let d = sel.delta[i].unwrap_or(0.0);
-                lo[i] = pos[i] + d.min(0.0);
-                hi[i] = pos[i] + d.max(0.0) + 1.0;
-            }
-            Some((lo, hi))
-        } else {
-            None
-        };
+        let pos = sel_pos(sel, src);
         if sel.current {
+            let aabb = sel_aabb(sel, pos);
             let Some(id) = src.entity else { return Ok(Vec::new()) };
             let Some(e) = self.ent(id) else { return Ok(Vec::new()) };
             if !sel.include_entities && e.ty != "minecraft:player" {
@@ -355,8 +413,23 @@ impl Sim {
         }
         // Vanilla `isWorldLimited`: a position, box or distance keeps the selector to the
         // source's dimension; otherwise players come from every dimension.
-        let limited = sel.pos.iter().any(|v| v.is_some()) || sel.delta.iter().any(|d| d.is_some()) || sel.distance.is_some();
-        let mut hits: Vec<Ent> = self.all_ents(!limited).into_iter().filter(|e| (sel.include_entities || e.ty == "minecraft:player") && self.sel_matches(sel, e, pos, aabb)).collect();
+        let hits = self.matching_here(sel, src, !world_limited(sel));
+        Ok(self.sort_and_limit(sel, pos, hits))
+    }
+
+    /// The active level's entities this selector accepts (`every_dim`: players of every
+    /// dimension too), in id order.
+    fn matching_here(&self, sel: &Selector, src: &Source, every_dim: bool) -> Vec<Ent> {
+        let kind_ok = |e: &Ent| sel.include_entities || e.ty == "minecraft:player";
+        if let Target::Uuid(u) = &sel.target {
+            return self.all_ents(every_dim).into_iter().filter(|e| e.uuid == *u && kind_ok(e)).take(1).collect();
+        }
+        let pos = sel_pos(sel, src);
+        let aabb = sel_aabb(sel, pos);
+        self.all_ents(every_dim).into_iter().filter(|e| kind_ok(e) && self.sel_matches(sel, e, pos, aabb)).collect()
+    }
+
+    fn sort_and_limit(&self, sel: &Selector, pos: [f64; 3], mut hits: Vec<Ent>) -> Vec<i32> {
         match sel.order {
             Order::Arbitrary => {}
             Order::Nearest => hits.sort_by(|a, b| a.dist_sqr(pos).total_cmp(&b.dist_sqr(pos))),
@@ -369,7 +442,7 @@ impl Sim {
             }
         }
         hits.truncate(sel.max);
-        Ok(hits.into_iter().map(|e| e.id).collect())
+        hits.into_iter().map(|e| e.id).collect()
     }
 
     fn sel_matches(&self, sel: &Selector, e: &Ent, pos: [f64; 3], aabb: Option<([f64; 3], [f64; 3])>) -> bool {
@@ -481,7 +554,7 @@ impl Sim {
     // ---------- argument helpers (vanilla EntityArgument getters) ----------
 
     /// `getEntities`: at least one entity.
-    pub(in crate::game::sim) fn arg_entities(&self, a: &Args, name: &str, src: &Source) -> CResult<Vec<i32>> {
+    pub(in crate::game::sim) fn arg_entities(&mut self, a: &Args, name: &str, src: &Source) -> CResult<Vec<i32>> {
         let sel = a.sel(name).ok_or_else(|| CmdError::key("argument.entity.notfound.entity"))?;
         let list = self.select(sel, src)?;
         if list.is_empty() {
@@ -491,13 +564,13 @@ impl Sim {
     }
 
     /// `getOptionalEntities`: maybe none.
-    pub(in crate::game::sim) fn arg_entities_opt(&self, a: &Args, name: &str, src: &Source) -> CResult<Vec<i32>> {
+    pub(in crate::game::sim) fn arg_entities_opt(&mut self, a: &Args, name: &str, src: &Source) -> CResult<Vec<i32>> {
         let sel = a.sel(name).ok_or_else(|| CmdError::key("argument.entity.notfound.entity"))?;
         self.select(sel, src)
     }
 
     /// `getEntity`: exactly one.
-    pub(in crate::game::sim) fn arg_entity(&self, a: &Args, name: &str, src: &Source) -> CResult<i32> {
+    pub(in crate::game::sim) fn arg_entity(&mut self, a: &Args, name: &str, src: &Source) -> CResult<i32> {
         let list = self.arg_entities(a, name, src)?;
         if list.len() > 1 {
             return Err(CmdError::key("argument.entity.toomany"));
@@ -507,12 +580,12 @@ impl Sim {
 
     /// `getPlayers`: at least one player.
     /// `getOptionalPlayers`: the players a selector matches, possibly none.
-    pub(in crate::game::sim) fn arg_players_opt(&self, a: &Args, name: &str, src: &Source) -> CResult<Vec<i32>> {
+    pub(in crate::game::sim) fn arg_players_opt(&mut self, a: &Args, name: &str, src: &Source) -> CResult<Vec<i32>> {
         let sel = a.sel(name).ok_or_else(|| CmdError::key("argument.entity.notfound.player"))?;
         Ok(self.select(sel, src)?.into_iter().filter(|id| self.is_player(*id)).collect())
     }
 
-    pub(in crate::game::sim) fn arg_players(&self, a: &Args, name: &str, src: &Source) -> CResult<Vec<i32>> {
+    pub(in crate::game::sim) fn arg_players(&mut self, a: &Args, name: &str, src: &Source) -> CResult<Vec<i32>> {
         let sel = a.sel(name).ok_or_else(|| CmdError::key("argument.entity.notfound.player"))?;
         let list: Vec<i32> = self.select(sel, src)?.into_iter().filter(|id| self.is_player(*id)).collect();
         if list.is_empty() {
@@ -522,7 +595,7 @@ impl Sim {
     }
 
     /// `getPlayer`: exactly one player.
-    pub(in crate::game::sim) fn arg_player(&self, a: &Args, name: &str, src: &Source) -> CResult<i32> {
+    pub(in crate::game::sim) fn arg_player(&mut self, a: &Args, name: &str, src: &Source) -> CResult<i32> {
         let list = self.arg_players(a, name, src)?;
         if list.len() > 1 {
             return Err(CmdError::key("argument.player.toomany"));
@@ -532,7 +605,7 @@ impl Sim {
 
     /// Game profiles (`GameProfileArgument`): online players by selector or name, else the
     /// name from the user cache (or its offline UUID in offline mode).
-    pub(in crate::game::sim) fn arg_profiles(&self, a: &Args, name: &str, src: &Source) -> CResult<Vec<(Uuid, String)>> {
+    pub(in crate::game::sim) fn arg_profiles(&mut self, a: &Args, name: &str, src: &Source) -> CResult<Vec<(Uuid, String)>> {
         let sel = a.sel(name).ok_or_else(|| CmdError::key("argument.player.unknown"))?;
         if let Target::Name(n) = &sel.target {
             if let Some(id) = self.player_by_name(n) {
@@ -598,4 +671,36 @@ fn state_codec_tag(state: u16) -> Tag {
     let r = crate::data::blocks::registry();
     let b = r.block_of(state);
     if state == b.default { Tag::String(b.id().into_owned()) } else { Tag::Compound(crate::world::chunk::state_nbt(state)) }
+}
+
+/// The selector's base position: the source's, with x, y and z replaced where given.
+fn sel_pos(sel: &Selector, src: &Source) -> [f64; 3] {
+    let mut pos = src.pos;
+    for i in 0..3 {
+        if let Some(v) = sel.pos[i] {
+            pos[i] = v;
+        }
+    }
+    pos
+}
+
+/// The dx/dy/dz box, if any.
+fn sel_aabb(sel: &Selector, pos: [f64; 3]) -> Option<([f64; 3], [f64; 3])> {
+    if !sel.delta.iter().any(|d| d.is_some()) {
+        return None;
+    }
+    let mut lo = [0.0; 3];
+    let mut hi = [0.0; 3];
+    for i in 0..3 {
+        let d = sel.delta[i].unwrap_or(0.0);
+        lo[i] = pos[i] + d.min(0.0);
+        hi[i] = pos[i] + d.max(0.0) + 1.0;
+    }
+    Some((lo, hi))
+}
+
+/// Vanilla `isWorldLimited`: a position, box or distance keeps a selector to the source's
+/// level.
+fn world_limited(sel: &Selector) -> bool {
+    sel.pos.iter().any(|v| v.is_some()) || sel.delta.iter().any(|d| d.is_some()) || sel.distance.is_some()
 }
