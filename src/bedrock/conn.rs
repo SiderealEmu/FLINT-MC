@@ -35,11 +35,12 @@ const PACK_CHUNK: usize = 128 * 1024;
 const CHUNKS_PER_BATCH: usize = 32;
 /// PlayerList data (skins) per batch before it is flushed.
 const SKIN_BYTES_PER_BATCH: usize = 512 * 1024;
-/// Eye height: Bedrock positions players by their eyes.
 /// How far below a Bedrock boat's origin its Java seats are (Geyser's seat numbers for
 /// players in boats and on rafts come out between 0.28 and 0.32).
 const BOAT_SEAT_DROP: f32 = 0.3;
-const EYE: f64 = 1.62;
+/// Eye height: Bedrock positions players by their eyes. Mojang's server adds 1.62001, not
+/// 1.62: with 1.62 a teleported player lands a hair inside the ground.
+const EYE: f64 = 1.62001;
 
 /// World clock ids, as Mojang's server 1.26.71 sends them (hashes of the names).
 const OVERWORLD_CLOCK: u64 = 7194480507151251734;
@@ -1102,8 +1103,11 @@ impl Conn {
                 }
             }
             (Stage::Spawning | Stage::Playing, ANIMATE) => {
+                // The client swings first and sends the attack after it, so the swing itself
+                // must not restart the attack cooldown: the attack does, or a swing that hit
+                // nothing (the missed-swing input flag).
                 if r.u8().map_err(derr)? == 1 {
-                    self.game.send(ToGame::Swing { id: self.id });
+                    self.game.send(ToGame::Swing { id: self.id, reset: false });
                 }
             }
             (Stage::Playing, BLOCK_ACTOR_DATA) => {
@@ -1186,7 +1190,7 @@ impl Conn {
             b.zz64(id as i64);
             b.uvar64(id as u64);
             b.zz32(gm);
-            b.vec3(p.x as f32, (p.y + 1.62) as f32, p.z as f32);
+            b.vec3(p.x as f32, (p.y + EYE) as f32, p.z as f32);
             b.f32_le(p.pitch);
             b.f32_le(p.yaw);
             b.i64_le(0); // seed
@@ -1857,13 +1861,13 @@ impl Conn {
                 self.game.send(ToGame::Flying { id: self.id, on: false });
             }
             if has(INPUT_MISSED_SWING) {
-                self.game.send(ToGame::Swing { id: self.id });
+                self.game.send(ToGame::Swing { id: self.id, reset: true });
             }
             if has(INPUT_SWAP_OFFHAND) {
                 self.game.send(ToGame::SwapHands { id: self.id });
             }
         }
-        let fy = y as f64 - 1.62;
+        let fy = y as f64 - EYE;
         // Standing on something: a vertical collision while not moving up.
         let on_ground = has(INPUT_VERTICAL_COLLISION) && fy <= self.pos.y + 1e-4;
         let pos = Pos { x: x as f64, y: fy, z: z as f64, yaw, pitch, on_ground };
@@ -2514,7 +2518,7 @@ impl Conn {
                 self.equipment(*id, equipment);
             }
             Event::Hurt { id, .. } => self.actor_event(*id, ACTOR_EVENT_HURT, 0),
-            Event::Crit { id } => self.crit(*id),
+            Event::Crit { id, magic } => self.crit(*id, *magic),
             Event::Died { id } => {
                 if *id != self.id {
                     self.actor_event(*id, ACTOR_EVENT_DEATH, 0);

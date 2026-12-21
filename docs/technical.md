@@ -127,9 +127,11 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   vanilla's loot tables (tools, Silk Touch and Fortune), mining speed by tool, enchantment and
   effects, item entities you can drop and pick up, experience orbs, health, hunger, saturation
   and exhaustion, natural regeneration and starvation, fall and void damage, melee PvP with
-  attack cooldown, critical hits, knockback and armour, eating, death messages, death drops
-  and respawn. Player data (inventory, health, food, XP, position) is saved in vanilla's
-  `players/data/<uuid>.dat` format, and vanilla 26.4.1 reads Flint's saves.
+  attack cooldown, critical hits, sweeping, knockback and armour, eating, death messages,
+  death drops and respawn. Java and Bedrock players fight by one set of rules, Java's by
+  default or Bedrock's ([Combat and reach](combat.md)). Player data (inventory, health,
+  food, XP, position) is saved in vanilla's `players/data/<uuid>.dat` format, and vanilla
+  26.4.1 reads Flint's saves.
 - Creative mode: Java creative inventory, and Bedrock's creative inventory with vanilla's
   1,930 entries in 124 groups (enchanted books, potions, goat horns and so on).
 - Bedrock uses server-authoritative inventory (item stack requests): moves, swaps, drops,
@@ -444,6 +446,13 @@ public_address = ""           # IPs to offer NetherNet clients (comma-separated)
                               # address the client reached plus the local address
 tls_cert = ""                 # PEM certificate chain for HTTPS signaling (no trust prompt)
 tls_key = ""                  # its private key
+
+[combat]                  # one set of fighting rules for both editions, see docs/combat.md
+rules = "java"            # java | bedrock; single rules (attack_cooldown, sweep_attacks,
+                          # weapon_damage, critical_hits, knockback) can be set on their own
+entity_reach_buffer = 3.0 # blocks past a player's own reach a hit still counts (lag)
+block_reach_buffer = 1.0  # the same for breaking, placing and using blocks
+bedrock_cooldown_indicator = "actionbar"   # Bedrock's cooldown meter: actionbar | title | off
 
 [rcon]                    # remote console; stays off without a password
 enabled = false
@@ -837,6 +846,10 @@ identity, so a login naming a player who is already on the console is taken as a
   reason in [`expected_diffs.txt`](../tools/bedrock_diff/expected_diffs.txt), where the lines
   marked TODO are the known Bedrock gaps. It runs in CI on Linux. Mojang's server is
   downloaded at test time and never committed.
+- **Combat, the same for both editions.** Two Java clients (`tools/combat_bot.py`) and two
+  Bedrock clients play the same six fights and get the same damage and knockback, which
+  are vanilla Java's numbers. With `rules = "bedrock"`, Flint was compared hit by hit with
+  Mojang's Bedrock server over 120 measured hits ([Combat and reach](combat.md)).
 - **Real game clients.** The official Java game (26.4.1) and Bedrock on an iPhone (1.26.71)
   have joined and played. Java showed no problems. The first Bedrock sessions found packet
   ids, player physics flags and block shapes the earlier bots had let through, which is why
