@@ -15,7 +15,7 @@ pub(super) const TRACKED: usize = inventory::SIZE + 1;
 pub(super) const MENU_SLOTS: usize = 96;
 
 /// Bedrock `ContainerType` of a screen.
-fn container_type(kind: MenuKind) -> u8 {
+pub(super) fn container_type(kind: MenuKind) -> u8 {
     match kind {
         MenuKind::Inventory => 0xff,
         MenuKind::Crafting => 1, // workbench

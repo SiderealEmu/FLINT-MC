@@ -301,8 +301,7 @@ pub fn close_unclaimed() {
 
 /// Whether datagrams from `addr` belong to an older process's session.
 pub fn is_legacy(addr: &SocketAddr) -> bool {
-    let g = g();
-    !g.legacy.lock().is_empty() && g.legacy.lock().contains(addr)
+    g().legacy.lock().contains(addr)
 }
 
 /// Pass a datagram to the older process (false: there is none).
@@ -478,7 +477,7 @@ impl Takeover {
             let resume = Resume { id: 0, sprinting: s.sprinting, sneaking: s.sneaking };
             match link {
                 Carry::Java(stream) => crate::java::resume_relayed(stream, s.record, resume, cfg.clone(), game.clone()),
-                Carry::Bedrock(rx) => crate::bedrock::resume_relayed(mux.clone(), s.sid, rx, s.record, resume, game.clone()),
+                Carry::Bedrock(rx) => crate::bedrock::resume_relayed(mux.clone(), s.sid, rx, s.record, resume, cfg.clone(), game.clone()),
             }
         }
         Ok(())
@@ -570,9 +569,11 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf) -> Result<String, String> {
     let paused = Instant::now();
 
     // Every connection in play stops where it is and gives up its network end.
-    let conns: Vec<(Edition, mpsc::UnboundedSender<ParkReq>)> = g.conns.lock().values().cloned().collect();
+    // (In the order they joined: the next process lets them back in in that order.)
+    let mut conns: Vec<(u64, Edition, mpsc::UnboundedSender<ParkReq>)> = g.conns.lock().iter().map(|(id, (e, tx))| (*id, *e, tx.clone())).collect();
+    conns.sort_unstable_by_key(|c| c.0);
     let mut waiting = Vec::new();
-    for (edition, tx) in conns {
+    for (_, edition, tx) in conns {
         let speaks = match edition {
             Edition::Java => check.java,
             Edition::Bedrock => check.bedrock,
@@ -618,6 +619,7 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf) -> Result<String, String> {
     }
     let mut routes: Vec<String> = crate::bedrock::route_addrs().iter().map(|a| a.to_string()).collect();
     routes.extend(g.legacy.lock().iter().map(|a| a.to_string()));
+    routes.sort();
     let handoff = Handoff { handoff: HANDOFF, next_entity_id: frozen.next_entity_id, routes, sessions };
 
     let taken = match start_child(ctx, &exe, &handoff).await {
@@ -647,13 +649,15 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf) -> Result<String, String> {
     let (mut stream, child) = taken;
 
     // Committed: the world and the listeners are the child's. This process relays.
+    // (The relay exists before anything can see that the server was handed over.)
+    let mux = Mux::new();
+    *g.downstream.lock() = Some(mux.clone());
     g.handed.send_replace(true);
     set_gate(Gate::Closed);
     let udp = udp_sender("bedrock").map(Arc::new);
     g.kept.lock().clear();
     // The saver never runs again here.
     std::mem::forget(io);
-    let mux = Mux::new();
     let n = parked.len();
     for (sid, p) in parked.into_iter().enumerate() {
         let rx = mux.open(sid as u32);
@@ -665,7 +669,6 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf) -> Result<String, String> {
     let _ = relay::write_frame(&mut stream, relay::COMMIT_OK, 0, &[]).await;
     let (ctl_tx, mut ctl) = mpsc::unbounded_channel();
     mux.start(stream, ctl_tx);
-    *g.downstream.lock() = Some(mux.clone());
     tokio::spawn(async move {
         while let Some(c) = ctl.recv().await {
             if c.ty == relay::UDP {

@@ -464,6 +464,14 @@ pub struct Record {
     write_cipher: Option<(String, String)>,
 }
 
+/// A set's members in a fixed order (what the client is told to forget must not depend on
+/// hash order).
+fn sorted<T: Ord>(it: impl Iterator<Item = T>) -> Vec<T> {
+    let mut v: Vec<T> = it.collect();
+    v.sort_unstable();
+    v
+}
+
 fn hex(b: &[u8]) -> String {
     use std::fmt::Write;
     b.iter().fold(String::with_capacity(b.len() * 2), |mut s, b| {
@@ -718,11 +726,11 @@ impl Play {
             sneaking: self.sneaking,
             teleport_id: self.teleport_id,
             entities,
-            chunks: self.loaded.iter().map(|p| [p.x, p.z]).collect(),
-            tab: self.tab.iter().map(|u| u.to_string()).collect(),
-            bossbars: self.bossbars.iter().map(|u| u.to_string()).collect(),
-            objectives: self.objectives.iter().cloned().collect(),
-            teams: self.teams.iter().cloned().collect(),
+            chunks: sorted(self.loaded.iter().map(|p| [p.x, p.z])),
+            tab: sorted(self.tab.iter().map(|u| u.to_string())),
+            bossbars: sorted(self.bossbars.iter().map(|u| u.to_string())),
+            objectives: sorted(self.objectives.iter().cloned()),
+            teams: sorted(self.teams.iter().cloned()),
             screen: self.screen.map(|s| s.0),
             compression: self.c.rd.compression(),
             buffered: hex(&self.c.rd.buf),

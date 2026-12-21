@@ -419,7 +419,8 @@ impl Sim {
     /// A live update starts (`ToGame::Freeze`): take everyone out as if they had left, but
     /// quietly, and save everything.
     fn freeze(&mut self) -> super::Frozen {
-        let players: Vec<(i32, bool, bool)> = self.players.all().map(|p| (p.snap.id, p.sprinting, p.env.sneaking)).collect();
+        let mut players: Vec<(i32, bool, bool)> = self.players.all().map(|p| (p.snap.id, p.sprinting, p.env.sneaking)).collect();
+        players.sort_unstable_by_key(|p| p.0);
         self.parking = true;
         for (id, ..) in &players {
             self.handle(ToGame::Leave { id: *id });

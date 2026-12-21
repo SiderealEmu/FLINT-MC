@@ -1,0 +1,391 @@
+//! Live updates: a Bedrock connection leaves its task as it stands, and carries on in the
+//! next server process (or in this one, if the update is called off) without a new login.
+//!
+//! The transport (RakNet, or NetherNet's WebRTC state) cannot move between processes, so
+//! the process that accepted a connection keeps it and passes whole game batches to and
+//! from the process that runs the game now. Everything above the transport does move: the
+//! encryption state, who the player is, and what the client was shown and must forget.
+
+use super::*;
+use crate::game::Resume;
+use crate::upgrade::relay::Mux;
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD_NO_PAD;
+use std::net::SocketAddr;
+
+/// One direction of Minecraft's encryption (see `BatchCipher::state`).
+#[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
+#[serde(default)]
+struct Cipher {
+    key: String,
+    pos: u64,
+    counter: u64,
+}
+
+impl Cipher {
+    fn of(c: &Option<crate::bedrock::auth::BatchCipher>) -> Option<Cipher> {
+        let (key, pos, counter) = c.as_ref()?.state();
+        Some(Cipher { key: STANDARD_NO_PAD.encode(key), pos, counter })
+    }
+
+    fn restore(c: &Option<Cipher>) -> Result<Option<crate::bedrock::auth::BatchCipher>, ()> {
+        let Some(c) = c else { return Ok(None) };
+        let key: [u8; 32] = STANDARD_NO_PAD.decode(&c.key).map_err(|_| ())?.try_into().map_err(|_| ())?;
+        Ok(Some(crate::bedrock::auth::BatchCipher::resume(&key, c.pos, c.counter)))
+    }
+}
+
+/// What the next server process needs to carry a Bedrock connection on.
+#[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
+#[serde(default)]
+pub struct Record {
+    peer: String,
+    uuid: String,
+    name: String,
+    /// The player's Bedrock profile (the skin in base64), if it has one.
+    profile: Option<Profile>,
+    entity_id: i32,
+    /// The client finished loading in (SetLocalPlayerAsInitialised); else it is spawning.
+    playing: bool,
+    spawn_sent: bool,
+    /// The client asked for chunks (it has a view radius).
+    chunks_asked: bool,
+    radius: i32,
+    dim: String,
+    gamemode: u8,
+    sneaking: bool,
+    loading_screen: u32,
+    next_stack_id: i32,
+    /// Every actor the client was shown.
+    actors: Vec<i64>,
+    /// Player list entries besides its own.
+    list: Vec<String>,
+    /// Objectives on display, and whether a boss bar shows.
+    objectives: Vec<String>,
+    boss: bool,
+    /// The open container screen: window id and container type.
+    screen: Option<(u8, u8)>,
+    day_cycle: bool,
+    rain: f32,
+    thunder: f32,
+    /// The transport is NetherNet (else RakNet).
+    nethernet: bool,
+    seal: Option<Cipher>,
+    open: Option<Cipher>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
+#[serde(default)]
+struct Profile {
+    xuid: String,
+    skin: String,
+    platform: i32,
+    device_id: String,
+}
+
+/// A Bedrock connection taken out of its task for a live update.
+pub struct Parked {
+    conn: Conn,
+    rx: mpsc::Receiver<Datagram>,
+    rec: Record,
+}
+
+impl Parked {
+    pub(super) fn new(conn: Conn, rx: mpsc::Receiver<Datagram>) -> Parked {
+        let rec = conn.record();
+        Parked { conn, rx, rec }
+    }
+
+    pub(super) fn into_conn(self) -> Conn {
+        self.conn
+    }
+
+    pub fn entity_id(&self) -> i32 {
+        self.rec.entity_id
+    }
+
+    pub fn record(&self) -> serde_json::Value {
+        serde_json::to_value(&self.rec).unwrap_or_default()
+    }
+
+    /// The next process took over: this one keeps the transport and passes batches along.
+    /// `udp` sends for transports that own datagrams (a send-only copy of the socket the
+    /// next process reads now).
+    pub fn pump(self, mux: Arc<Mux>, sid: u32, mut from_new: mpsc::UnboundedReceiver<Vec<u8>>, udp: Option<Arc<std::net::UdpSocket>>) {
+        let Parked { conn, mut rx, .. } = self;
+        let Conn { mut link, sock, cleanup, .. } = conn;
+        tokio::spawn(async move {
+            let _cleanup = cleanup;
+            let put = |link: &mut Link| {
+                if link.has_output() || link.next_deadline().is_some_and(|d| d <= Instant::now()) {
+                    for (to, d) in link.flush() {
+                        // A full send buffer drops the datagram; the transports resend.
+                        match (&udp, &sock) {
+                            (Some(u), _) => drop(u.send_to(&d, to)),
+                            (None, Some(s)) => drop(s.try_send_to(&d, to)),
+                            (None, None) => {}
+                        }
+                    }
+                }
+            };
+            let mut msgs = Vec::new();
+            let mut idle = tokio::time::interval(Duration::from_secs(5));
+            idle.tick().await;
+            loop {
+                let deadline = link.next_deadline();
+                tokio::select! {
+                    d = rx.recv() => {
+                        let Some(d) = d else { break };
+                        let mut ok = link.receive(d, &mut msgs).is_ok();
+                        while ok {
+                            let Ok(d) = rx.try_recv() else { break };
+                            ok = link.receive(d, &mut msgs).is_ok();
+                        }
+                        for m in msgs.drain(..) {
+                            mux.data(sid, &m);
+                        }
+                        if !ok {
+                            break;
+                        }
+                    }
+                    b = from_new.recv() => {
+                        match b {
+                            Some(b) => {
+                                link.send(b);
+                                while let Ok(b) = from_new.try_recv() {
+                                    link.send(b);
+                                }
+                            }
+                            // The game closed the connection (or its process is gone).
+                            None => {
+                                link.unthrottle();
+                                link.disconnect();
+                                put(&mut link);
+                                break;
+                            }
+                        }
+                    }
+                    _ = async { match deadline { Some(d) => tokio::time::sleep_until(d.into()).await, None => std::future::pending().await } } => {}
+                    _ = idle.tick() => {
+                        if link.last_recv().elapsed() > Duration::from_secs(20) {
+                            break;
+                        }
+                    }
+                }
+                if link.closed() {
+                    break;
+                }
+                put(&mut link);
+            }
+            mux.close(sid);
+        });
+    }
+
+    /// The update was called off: carry on in this process, on the same transport.
+    pub fn resume_here(self, resume_game: Resume, game: GameHandle) {
+        let Parked { conn, rx, rec } = self;
+        let Conn { link, sock, cfg, shared, cleanup, .. } = conn;
+        let c = Conn::new(sock, link, cfg, game, shared, cleanup);
+        tokio::spawn(resume(c, rec, resume_game, rx));
+    }
+}
+
+/// Carry on a connection whose transport the previous server process holds: `rx` brings
+/// the client's batches, and ours go back through `mux`.
+pub fn resume_relayed(mux: Arc<Mux>, sid: u32, mut rx: mpsc::UnboundedReceiver<Vec<u8>>, record: serde_json::Value, resume_game: Resume, cfg: Arc<Config>, game: GameHandle) {
+    let Ok(rec) = serde_json::from_value::<Record>(record) else {
+        log::warn!("A Bedrock connection's handoff record could not be read: it is dropped");
+        mux.close(sid);
+        return;
+    };
+    let peer: SocketAddr = rec.peer.parse().unwrap_or_else(|_| SocketAddr::from(([0, 0, 0, 0], 0)));
+    let link = Link::Relay(crate::bedrock::link::Relay { mux, sid, peer, closed: false, nethernet: rec.nethernet });
+    let shared = crate::bedrock::shared(&cfg);
+    let c = Conn::new(None, link, cfg, game, shared, Cleanup::new(|| {}));
+    // The connection's task takes its input as it does from a socket; batches are never
+    // dropped on the way (the stream is ordered and may be encrypted).
+    let (tx, batches) = mpsc::channel(1024);
+    tokio::spawn(async move {
+        while let Some(data) = rx.recv().await {
+            if tx.send(Datagram { from: peer, data }).await.is_err() {
+                break;
+            }
+        }
+    });
+    tokio::spawn(resume(c, rec, resume_game, batches));
+}
+
+/// Put a connection that was in the game back into it without a new login.
+async fn resume(mut c: Conn, rec: Record, mut resume_game: Resume, rx: mpsc::Receiver<Datagram>) {
+    let peer = c.link.peer();
+    c.compression = true;
+    c.stage = Stage::Spawning;
+    let (Ok(uuid), Ok(seal), Ok(open)) = (Uuid::parse_str(&rec.uuid), Cipher::restore(&rec.seal), Cipher::restore(&rec.open)) else {
+        // Without the stream's state nothing readable can be sent.
+        log::warn!("bedrock {peer}: unusable handoff record, the connection is dropped");
+        c.link.disconnect();
+        let _ = c.flush_net().await;
+        return;
+    };
+    (c.seal, c.open) = (seal, open);
+    c.uuid = uuid;
+    c.name = rec.name.as_str().into();
+    c.profile = rec.profile.as_ref().map(|p| {
+        Arc::new(BedrockProfile { xuid: p.xuid.clone(), skin: STANDARD_NO_PAD.decode(&p.skin).unwrap_or_default().into(), platform: p.platform, device_id: p.device_id.clone() })
+    });
+    c.id = rec.entity_id;
+    c.radius = rec.radius.clamp(2, (c.cfg.view_distance as i32).max(2));
+    c.gamemode = rec.gamemode;
+    c.sneaking = rec.sneaking;
+    c.loading_screen = rec.loading_screen;
+    c.next_stack_id = rec.next_stack_id;
+    (c.day_cycle, c.rain, c.thunder) = (rec.day_cycle, rec.rain, rec.thunder);
+    resume_game.id = rec.entity_id;
+    let (tx, events) = mpsc::unbounded_channel();
+    let join = c.game.join_as(c.uuid, c.name.clone(), Edition::Bedrock, Vec::new().into(), c.profile.clone(), Some(peer.ip()), Some(resume_game), tx).await;
+    let ok = match join {
+        Ok(join) => c.resume_game(join, events, &rec),
+        Err(reason) => {
+            c.disconnect_msg(&reason);
+            false
+        }
+    };
+    c.flush_batch();
+    if c.flush_net().await.is_err() || !ok {
+        if c.joined {
+            c.game.send(ToGame::Leave { id: c.id });
+        }
+        c.link.unthrottle();
+        c.link.disconnect();
+        let _ = c.flush_net().await;
+        return;
+    }
+    if let Err(e) = drive(c, rx).await {
+        log::debug!("bedrock {peer}: {e}");
+    }
+}
+
+impl Conn {
+    /// Where this connection stands, for the process that carries it on.
+    fn record(&self) -> Record {
+        let playing = self.stage == Stage::Playing;
+        let mut actors: Vec<i64> = self.entities.iter().chain(self.tnt.iter()).map(|&i| i as i64).collect();
+        for (&i, m) in &self.mobs {
+            actors.push(i as i64);
+            if m.ty == crate::game::mob::types_gen::id::ENDER_DRAGON {
+                actors.extend((1..=8).map(|k| (i + k) as i64));
+            }
+        }
+        if playing {
+            actors.extend(self.others.values().filter(|o| o.dim == self.dim).map(|o| o.id as i64));
+        }
+        actors.extend(self.shoulders.values().flatten().flatten().map(|s| s.actor as i64));
+        actors.sort_unstable();
+        actors.dedup();
+        let mut list: Vec<String> = self.others.values().map(|o| o.uuid.to_string()).collect();
+        list.sort();
+        let (objectives, boss) = self.shown_by_commands();
+        Record {
+            peer: self.link.peer().to_string(),
+            uuid: self.uuid.to_string(),
+            name: self.name.to_string(),
+            profile: self.profile.as_ref().map(|p| Profile { xuid: p.xuid.clone(), skin: STANDARD_NO_PAD.encode(&p.skin), platform: p.platform, device_id: p.device_id.clone() }),
+            entity_id: self.id,
+            playing,
+            spawn_sent: self.spawn_sent,
+            chunks_asked: self.center.is_some(),
+            radius: self.radius,
+            dim: self.dim.key().to_string(),
+            gamemode: self.gamemode,
+            sneaking: self.sneaking,
+            loading_screen: self.loading_screen,
+            next_stack_id: self.next_stack_id,
+            actors,
+            list,
+            objectives,
+            boss,
+            screen: self.screen.map(|(w, kind)| (w, survival::container_type(kind))),
+            day_cycle: self.day_cycle,
+            rain: self.rain,
+            thunder: self.thunder,
+            nethernet: self.link.is_nethernet(),
+            seal: Cipher::of(&self.seal),
+            open: Cipher::of(&self.open),
+        }
+    }
+
+    /// The player is back in a game (this process's, or the same one after a failed
+    /// update): make the client forget what the old game showed it and show it this one,
+    /// with no loading screen and no teleport. False: the client cannot carry on.
+    fn resume_game(&mut self, join: crate::game::JoinInfo, events: mpsc::UnboundedReceiver<Arc<Event>>, rec: &Record) -> bool {
+        self.joined = true;
+        self.reg = Some(crate::upgrade::register(Edition::Bedrock));
+        self.login = None;
+        self.id = join.id;
+        self.pos = join.spawn;
+        self.dim = join.dim;
+        self.chunks_rx = join.world.chunks_ready();
+        self.world = join.world.clone();
+        self.events = Some(events);
+        if rec.dim != join.dim.key() {
+            // The save puts the player somewhere the client is not: only a fresh join
+            // can show that.
+            self.disconnect_msg("The server was updated. Please join again.");
+            return false;
+        }
+
+        // Out with everything the old game showed.
+        if let Some((window, ty)) = rec.screen {
+            self.send(CONTAINER_CLOSE, |b| {
+                b.u8(window);
+                b.u8(ty);
+                b.bool(true); // server initiated
+            });
+        }
+        for &id in &rec.actors {
+            self.send(REMOVE_ACTOR, |b| b.zz64(id));
+        }
+        for uuid in rec.list.iter().filter_map(|u| Uuid::parse_str(u).ok()) {
+            self.player_list_remove(&uuid);
+        }
+        self.forget_commands(&rec.objectives, rec.boss);
+
+        // The player's own state, as after a join.
+        self.others = join.others.into_iter().map(|p| (p.id, p)).collect();
+        self.game_mode_event(join.gamemode);
+        self.own_setup();
+        self.event(&Event::Time(join.time.clone()));
+        let (rain, thunder) = join.weather.unwrap_or((0.0, 0.0));
+        if (rain, thunder) != (self.rain, self.thunder) {
+            self.event(&Event::Weather(crate::game::time::WeatherUpdate { started: None, rain: Some(rain), thunder: Some(thunder) }));
+        }
+        let mut others: Vec<PlayerSnapshot> = self.others.values().cloned().collect();
+        others.sort_by_key(|p| p.id);
+        self.player_list_add(others.iter());
+
+        // The world again (the same blocks, from this game's chunks).
+        self.loaded.clear();
+        self.center = None;
+        if rec.chunks_asked {
+            self.update_chunks();
+        }
+        let mut entities = join.entities;
+        entities.sort_by_key(|e| e.id);
+        if rec.playing {
+            self.stage = Stage::Playing;
+            self.spawn_sent = true;
+            for p in &others {
+                self.add_player(p);
+            }
+            for e in &entities {
+                self.spawn_entity(e);
+            }
+        } else {
+            // Still loading in: the client's own requests bring the rest, as on a join.
+            self.stage = Stage::Spawning;
+            self.spawn_sent = rec.spawn_sent;
+            self.pending_entities = entities.into_iter().map(|e| (e.id, e)).collect();
+        }
+        true
+    }
+}

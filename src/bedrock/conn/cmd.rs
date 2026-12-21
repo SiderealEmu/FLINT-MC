@@ -236,6 +236,26 @@ impl Conn {
         self.view.kicked = true;
     }
 
+    /// What a live update must take off the client again: the objectives on display and
+    /// whether a boss bar shows.
+    pub(super) fn shown_by_commands(&self) -> (Vec<String>, bool) {
+        let mut objectives: Vec<String> = self.view.slots.values().cloned().collect();
+        objectives.sort();
+        objectives.dedup();
+        (objectives, self.view.shown_bar.is_some())
+    }
+
+    /// Take those off a client that carried on from another server process.
+    pub(super) fn forget_commands(&mut self, objectives: &[String], boss: bool) {
+        for name in objectives {
+            self.send(REMOVE_OBJECTIVE, |b| b.str(name));
+        }
+        if boss {
+            self.view.shown_bar = Some(Uuid::nil());
+            self.show_bar();
+        }
+    }
+
     fn title(&mut self, action: i32, text: &str, times: [i32; 3]) {
         self.send(SET_TITLE, |b| {
             b.zz32(action);

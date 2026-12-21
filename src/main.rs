@@ -253,7 +253,9 @@ async fn run(mut cfg: config::Config) -> i32 {
         if let Ok(mut hup) = signal(SignalKind::hangup()) {
             tokio::spawn(async move {
                 while hup.recv().await.is_some() {
-                    if upgrade::is_handed_over() {
+                    // After an update the request goes to the process that runs the
+                    // server now (a service manager may still signal this one).
+                    if upgrade::console_line("upgrade") {
                         continue;
                     }
                     log::info!("Reload requested (SIGHUP): updating to the binary on disk");
