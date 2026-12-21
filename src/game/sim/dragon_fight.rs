@@ -1015,6 +1015,7 @@ impl Sim {
             return false;
         }
         self.add_mob(crate::game::mob::crystal::placed([x + 0.5, y, z + 0.5]));
+        self.used_stat(id, slot);
         self.try_respawn();
         if let Some(p) = self.players.get_mut(&id) {
             if p.gamemode != 1 {

@@ -12,6 +12,8 @@ pub(in crate::game::sim) enum StoreTarget {
     Score { holders: Vec<String>, objective: String },
     Bossbar { id: String, max: bool },
     Nbt { target: super::data::DataTarget, path: crate::command::args::NbtPath, ty: &'static str, scale: f64 },
+    /// The running command block counts its successes (`BaseCommandBlock.performCommand`).
+    CommandBlock,
 }
 
 #[derive(Clone, Debug)]
@@ -217,12 +219,16 @@ impl Sim {
         };
         let n = self.condition(a, &p[1..], src)?;
         let pass = (n > 0) == want;
+        // Counting conditions report the count: `if` when it passes, `unless` when it fails.
+        let counts = matches!(p.get(1).copied(), Some("entity") | Some("blocks") | Some("data") | Some("items"));
         if !pass {
-            return Err(CmdError::key("commands.execute.conditional.fail"));
+            return Err(if counts && !want {
+                CmdError::tr("commands.execute.conditional.fail_count", vec![t(n)])
+            } else {
+                CmdError::key("commands.execute.conditional.fail")
+            });
         }
-        // Counting conditions report the count when testing `if`.
-        let counts = want && matches!(p.get(1).copied(), Some("entity") | Some("blocks") | Some("data") | Some("items"));
-        if counts {
+        if counts && want {
             self.ok(src, Text::tr("commands.execute.conditional.pass_count", vec![t(n)]), false);
             Ok(n)
         } else {
@@ -482,6 +488,11 @@ impl Sim {
                     }
                 }
                 StoreTarget::Bossbar { id, max } => self.store_bossbar(id, *max, v),
+                StoreTarget::CommandBlock => {
+                    if ok {
+                        self.cb_success();
+                    }
+                }
                 StoreTarget::Nbt { target, path, ty, scale } => {
                     let x = v as f64 * scale;
                     let tag = match *ty {

@@ -311,9 +311,10 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   `minecraft.mined:minecraft.stone`) follow the counters. Other code reads a counter
   with `Sim::stat_value` (phantoms need the time since the last rest) and adds to one
   with `Sim::award_stat`, or `Player::stat_later` where only the player is at hand.
-  Not counted yet: cauldrons, villagers, raids, lecterns and campfires, the
-  cleaning of armour, banners and shulker boxes, damage a mob absorbed or resisted, and
-  the "used" count of bows, flint and steel, spawn eggs and a few other items.
+  Not counted yet, because the features themselves are still to come: cauldron use (and
+  the cleaning of armour, banners and shulker boxes in one), villagers, raids and
+  lecterns. A few "item used" counts are open too: spyglasses, books, goat horns,
+  bundles, armour put on with a right-click and a raised shield.
 - Water and lava (both editions), ported from vanilla 26.4.1's flowing fluids: water
   spreads 7 blocks and lava 3 (with vanilla's random delay for lava climbing back), each
   heading for the nearest drop, through and around blocks by their real shapes (slabs,
@@ -888,14 +889,15 @@ identity, so a login naming a player who is already on the console is taken as a
   what a death resets, each way of moving, scores following a statistic, the answer to a
   request, and clicks, kills and sleep counted by the game itself.
   [`tools/stats_bot.py`](../tools/stats_bot.py) plays in survival and asks for its
-  statistics after each step (17 checks: the clocks, sneaking, 400 cm walked and 400
+  statistics after each step (18 checks: the clocks, sneaking, 400 cm walked and 400
   sprinted, a jump, a five block fall and its damage, a stone mined with a pickaxe and
-  picked up, a drop, a placed block, crafted planks, an opened chest, a killed pig, a
-  death, two scoreboard objectives, and everything read back after joining again). It
-  passes all 17 against a real vanilla 26.4.1 server too, and the statistics files the two
+  picked up, a drop, a placed block, crafted planks, an opened chest, a snowball, a spawn
+  egg, flint and steel and a bucket put to use, a killed pig, a death, two scoreboard
+  objectives, and everything read back after joining again). It passes all 18 against a
+  real vanilla 26.4.1 server too, and the statistics files the two
   servers saved for the run hold the same entries with the same values, apart from the
   clocks. [`bstats.js`](../tools/bedrock_tests/bstats.js) does the like from a Bedrock
-  client and reads the saved file (16 checks). Vanilla's codecs decoded all 3,511 packets
+  client and reads the saved file (16 checks). Vanilla's codecs decoded all 2,759 packets
   of the Java run.
 - **Plugins.** Unit tests run the example plugins with a stand-in game: events,
   commands, command clashes, timers, saved files, and a plugin that misbehaves on purpose
