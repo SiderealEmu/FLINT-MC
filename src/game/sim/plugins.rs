@@ -2191,23 +2191,22 @@ impl pl::Host for Sim {
     // ---------- whole chunks ----------
 
     fn read_chunk(&mut self, at: pl::ChunkPos) -> Option<pl::ChunkBlocks> {
-        let world = self.worlds.opened(game_dim(at.dimension))?;
+        let world = self.worlds.saved(game_dim(at.dimension))?;
         let c = world.peek_chunk(ChunkPos { x: at.x, z: at.z })?;
         Some(chunk_blocks(&c))
     }
 
     fn saved_regions(&mut self, dimension: pl::Dimension) -> Vec<(i32, i32)> {
-        self.worlds.opened(game_dim(dimension)).map_or_else(Vec::new, |w| w.saved_regions())
+        self.worlds.saved(game_dim(dimension)).map_or_else(Vec::new, |w| w.saved_regions())
     }
 
     fn saved_chunks(&mut self, dimension: pl::Dimension, rx: i32, rz: i32) -> Vec<pl::ChunkPos> {
-        let Some(w) = self.worlds.opened(game_dim(dimension)) else { return Vec::new() };
+        let Some(w) = self.worlds.saved(game_dim(dimension)) else { return Vec::new() };
         w.saved_chunks(rx, rz).into_iter().map(|p| pl::ChunkPos { dimension, x: p.x, z: p.z }).collect()
     }
 
     fn changed_chunks(&mut self, dimension: pl::Dimension, since: u64) -> pl::ChunkChanges {
-        let Some(w) = self.worlds.opened(game_dim(dimension)) else { return pl::ChunkChanges { upto: 0, chunks: Vec::new() } };
-        let (upto, list) = w.changed_chunks(since);
+        let (upto, list) = self.worlds.changed_chunks(game_dim(dimension), since);
         pl::ChunkChanges { upto, chunks: list.into_iter().map(|p| pl::ChunkPos { dimension, x: p.x, z: p.z }).collect() }
     }
 

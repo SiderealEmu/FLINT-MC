@@ -129,6 +129,23 @@ fn models_stand_and_spin() {
     assert!(s.plugins.spinning.is_empty());
 }
 
+/// A dimension nobody was in has nothing to read and stays shut; its first chunks count as
+/// changes, although it opened after the question.
+#[test]
+fn chunks_of_a_dimension_that_opens_later() {
+    let mut s = sim("plugin_chunks_later");
+    let nether = pl::Dimension::Nether;
+    assert_eq!(s.changed_chunks(nether, 0).upto, 0);
+    assert!(s.saved_regions(nether).is_empty());
+    assert!(s.read_chunk(pl::ChunkPos { dimension: nether, x: 0, z: 0 }).is_none());
+    assert!(s.worlds.opened(crate::world::dim::Dim::Nether).is_none(), "asking does not open it");
+    let w = s.worlds.get(crate::world::dim::Dim::Nether);
+    w.set_block(3, 60, 3, st("stone", &[]));
+    let news = s.changed_chunks(nether, 0);
+    assert!(news.chunks.iter().any(|c| (c.x, c.z) == (0, 0)), "{:?}", news.chunks);
+    assert!(s.read_chunk(pl::ChunkPos { dimension: nether, x: 0, z: 0 }).is_some());
+}
+
 /// A whole chunk says the same as asking block by block, with light, tops and biomes; and
 /// the chunks that changed are listed from one call to the next.
 #[test]

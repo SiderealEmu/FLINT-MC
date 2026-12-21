@@ -679,7 +679,8 @@ impl World {
             seed: overworld.seed,
             gen_threads: overworld.gen_threads,
             structures: overworld.structures,
-            changes: Changes::default(),
+            // A plugin that keeps up with the world hears of the first chunks here too.
+            changes: Changes { on: AtomicBool::new(overworld.changes.on.load(Ordering::Relaxed)), ..Changes::default() },
             _lock: None,
         };
         world.load_map_references();
@@ -984,7 +985,7 @@ impl World {
 
     /// The chunks that changed or were made after change number `since`, by position, and
     /// the number of the last change. Counting starts with the first call.
-    pub fn changed_chunks(&self, since: u64) -> (u64, Vec<ChunkPos>) {
+    fn changed_chunks(&self, since: u64) -> (u64, Vec<ChunkPos>) {
         self.changes.on.store(true, Ordering::Relaxed);
         let g = self.changes.seen.lock();
         let mut list: Vec<ChunkPos> = g.1.iter().filter(|(_, n)| **n > since).map(|(p, _)| *p).collect();
@@ -1823,6 +1824,25 @@ impl Worlds {
             dim::Dim::Overworld => Some(self.overworld.clone()),
             _ => self.others[d.index() - 1].get().cloned(),
         }
+    }
+
+    /// The world of a dimension to read what is saved of it: opened now if nobody was there
+    /// since the server started but there are files of it; None if it was never made.
+    pub fn saved(&self, d: dim::Dim) -> Option<Arc<World>> {
+        self.opened(d).or_else(|| {
+            let mut files = std::fs::read_dir(d.folder(&self.overworld.dir).join("region")).ok()?;
+            files.any(|f| f.is_ok_and(|f| f.path().extension().is_some_and(|e| e == "mca"))).then(|| self.get(d))
+        })
+    }
+
+    /// The changes of a dimension's chunks after number `since` (`World::changed_chunks`).
+    /// From the first question on they are counted in every dimension, those that open later
+    /// from their first chunk.
+    pub fn changed_chunks(&self, d: dim::Dim, since: u64) -> (u64, Vec<ChunkPos>) {
+        for w in self.open() {
+            w.changes.on.store(true, Ordering::Relaxed);
+        }
+        self.opened(d).map_or((0, Vec::new()), |w| w.changed_chunks(since))
     }
 
     /// Every open world, the overworld first.
