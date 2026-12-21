@@ -213,6 +213,7 @@ fn actually_hurt(m: &mut Mob, cx: &mut Cx, d: &Damage, mut dmg: f32) {
     if dmg != 0.0 {
         m.set_health(m.health - dmg);
         set_absorption(m, m.absorption - dmg);
+        cx.push(Action::GameEvent { event: crate::game::gameevent::GameEvent::EntityDamage, pos: m.pos, by: Some(m.id), state: None });
     }
 }
 
@@ -414,12 +415,10 @@ fn drop_all_loot(m: &mut Mob, cx: &mut Cx, d: &Damage) {
         m.b.drop_custom_loot(m, cx, d, by_player, looting);
         drop_equipment(m, cx, by_player, looting);
     }
-    if by_player && cx.mob_drops && m.b.drops_experience(m) {
-        let xp = m.b.xp_reward(m, cx);
-        if xp > 0 {
-            cx.push(Action::Xp { pos: m.pos, amount: xp });
-        }
-    }
+    // The death is heard (`GameEvent.ENTITY_DIE`): a sculk catalyst nearby takes the
+    // experience, whoever did the killing; else it drops when a player had a hand in it.
+    let xp = if m.b.drops_experience(m) { m.b.xp_reward(m, cx) } else { 0 };
+    cx.push(Action::Died { id: m.id, pos: m.pos, xp, drop: by_player && cx.mob_drops });
 }
 
 /// Meat dropped by a burning mob comes out cooked (`furnace_smelt` on `is_on_fire`).

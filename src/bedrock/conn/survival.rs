@@ -767,6 +767,11 @@ impl Conn {
             self.game.send(ToGame::Dismount { id: self.id });
             return Ok(());
         }
+        // The inventory key in a chest boat opens the boat's chest (Geyser does the same).
+        if action == OPEN_INVENTORY && self.stage == Stage::Playing && self.screen.is_none() && self.rides_chest_boat() {
+            self.game.send(ToGame::VehicleInventory { id: self.id });
+            return Ok(());
+        }
         if action == OPEN_INVENTORY && !self.inv_open {
             self.inv_open = true;
             let p = self.pos;
@@ -796,7 +801,7 @@ impl Conn {
 
     // ---------- container screens ----------
 
-    pub(super) fn open_screen_event(&mut self, window: u8, kind: MenuKind, block: Option<[i32; 3]>) {
+    pub(super) fn open_screen_event(&mut self, window: u8, kind: MenuKind, block: Option<[i32; 3]>, entity: Option<i32>) {
         for t in &mut self.inv[TRACKED..] {
             *t = (ItemStack::EMPTY, 0);
         }
@@ -804,6 +809,16 @@ impl Conn {
         self.screen = Some((window, kind));
         let [x, y, z] = block.unwrap_or([self.pos.x as i32, self.pos.y as i32, self.pos.z as i32]);
         self.screen_block = [x, y, z];
+        if let Some(e) = entity {
+            // A vehicle's chest (a chest boat): the container is the actor's.
+            self.send(CONTAINER_OPEN, |b| {
+                b.u8(window);
+                b.u8(CONTAINER_CHEST_BOAT);
+                b.block_pos(0, 0, 0);
+                b.zz64(e as i64);
+            });
+            return;
+        }
         self.send(CONTAINER_OPEN, |b| {
             b.u8(window);
             b.u8(container_type(kind));

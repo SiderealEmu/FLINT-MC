@@ -557,6 +557,9 @@ Features that touch things far from where they start. Add a line when you add on
 | Mob caps | Level-wide counts | sim/mobs/spawner.rs, mob/spawn.rs |
 | Leads, riding | The other entity | sim/riding.rs |
 | Plugins | Anything, in any loaded level. Raised by player packets, and by block changes, mob spawns, damage, deaths and explosions when a plugin subscribed | sim/plugins.rs (`with_plugins`, the one door for every plugin call) |
+| Game events (vibrations) | Listeners up to 16 blocks away (searched up to 32); a vibration lands up to 16 ticks later | sim/gameevent.rs `game_event`, `tick_listeners` |
+| Sculk shriekers | Players within 16 blocks (warnings), 40 blocks (darkness); a warden up to 5 blocks away | sim/sculk.rs `shrieker_respond`, `darkness_around` |
+| Sculk catalysts | Sculk charges walking up to 32 blocks from where a mob died | sim/sculk.rs `catalyst_tick` |
 
 ## Vanilla facts this design relies on
 

@@ -435,6 +435,13 @@ impl Sim {
                 stack.shrink(1);
                 Res::Success(stack.clone())
             }
+            Behavior::PlaceBoat => {
+                if !self.dispense_boat(src.p, src.facing, stack) {
+                    return Res::Failure;
+                }
+                stack.shrink(1);
+                Res::Success(stack.clone())
+            }
             Behavior::SpawnTnt => {
                 // `SpawnTNTDispenseBehavior`.
                 if !self.rules.bool("tnt_explodes") {
