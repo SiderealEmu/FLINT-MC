@@ -86,6 +86,10 @@ pub fn save(m: &Mob) -> Compound {
         save_leash(m, &mut c);
     }
     m.b.save(m, &mut c);
+    // `LivingEntity.addAdditionalSaveData`: the memories a brain keeps (`Brain.pack`).
+    if m.ai.mind.any() {
+        c.insert("Brain", Tag::Compound(m.ai.mind.save()));
+    }
     c
 }
 
@@ -244,6 +248,9 @@ pub fn load(c: &Compound, id: i32) -> Option<Mob> {
     }
     let b = m.b;
     b.load(&mut m, c);
+    if let Some(Tag::Compound(brain)) = c.get("Brain") {
+        m.ai.mind.load(brain);
+    }
     Some(m)
 }
 

@@ -19,6 +19,8 @@ pub mod cat;
 pub mod ocelot;
 pub mod parrot;
 pub mod phantom;
+pub mod piglin_base;
+pub mod piglin_brute;
 pub mod creeper;
 pub mod cube;
 pub mod enderman;
@@ -123,6 +125,7 @@ pub enum Kind {
     },
     Phantom(phantom::State),
     Hoglin(hoglin::State),
+    PiglinBrute(piglin_base::Base),
     Blaze(blaze::State),
     Ghast(ghast::State),
     /// Slimes and magma cubes: `CubeMobMoveControl` and the landing squish.
@@ -535,6 +538,36 @@ pub trait Behavior: Sync + Send {
     }
     /// `onEquipItem`: something in an equipment slot changed (skeletons pick their weapon goal).
     fn equipment_changed(&self, m: &mut Mob, cx: &mut Cx) {}
+    /// `Mob.getPickupReach`: how far around its box a mob picks dropped items up.
+    fn pickup_reach(&self, m: &Mob) -> [f64; 3] {
+        [1.0, 0.0, 1.0]
+    }
+    /// `Mob.wantsToPickUp`: whether the mob takes this dropped item (it must also be able
+    /// to pick up loot, and mobs must be allowed to change the world).
+    fn wants_to_pick_up(&self, m: &Mob, cx: &Cx, item: &ItemStack) -> bool {
+        self.can_hold_item(m, item)
+    }
+    /// `Mob.canHoldItem`.
+    fn can_hold_item(&self, m: &Mob, item: &ItemStack) -> bool {
+        true
+    }
+    /// `Mob.pickUpItem`: take from a dropped item's stack (the stack shrinks by what the
+    /// mob took). Called by the sim for an `Action::PickUp`.
+    fn pick_up_item(&self, m: &mut Mob, cx: &mut Cx, stack: &mut ItemStack) {
+        super::pickup::pick_up_item(m, cx, stack);
+    }
+    /// `Mob.canReplaceCurrentItem`: whether a new item is better than the one in a slot.
+    fn can_replace_current_item(&self, m: &Mob, new: &ItemStack, current: &ItemStack, s: usize) -> bool {
+        super::pickup::can_replace_current_item(m, new, current, s)
+    }
+    /// `Mob.getPreferredWeaponType`: the item tag of the weapons this mob likes best.
+    fn preferred_weapon_type(&self, m: &Mob) -> Option<&'static animal::ItemTag> {
+        None
+    }
+    /// `LivingEntity.canUseSlot`.
+    fn can_use_slot(&self, m: &Mob, s: usize) -> bool {
+        true
+    }
     /// `RangedAttackMob.performRangedAttack`: shoot at the target (bow power 0 to 1).
     fn perform_ranged_attack(&self, m: &mut Mob, cx: &mut Cx, target: i32, power: f32) {}
     /// Whether the type can freeze at all (`canFreeze` overrides; armour and fire are
@@ -777,6 +810,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::STRIDER => return &strider::STRIDER,
         id::ZOGLIN => return &zoglin::ZOGLIN,
         id::HOGLIN => return &hoglin::HOGLIN,
+        id::PIGLIN_BRUTE => return &piglin_brute::PIGLIN_BRUTE,
         id::SLIME => return &cube::SLIME,
         id::MAGMA_CUBE => return &cube::MAGMA_CUBE,
         id::SPIDER => return &spider::SPIDER,

@@ -170,7 +170,7 @@ fn swap(m: &mut Mob, cx: &mut Cx, player: &Ent, s: usize, held: &ItemStack) -> O
 }
 
 /// The slot an item is made for (its `equippable` component, or the item's own).
-fn made_for(stack: &ItemStack) -> Option<usize> {
+pub(in crate::game::mob) fn made_for(stack: &ItemStack) -> Option<usize> {
     match stack.component("equippable") {
         Some(Tag::Compound(c)) => c.str("slot").and_then(|s| slot::NAMES.iter().position(|n| *n == s.strip_prefix("minecraft:").unwrap_or(s))),
         Some(_) => None,
@@ -183,7 +183,7 @@ fn made_for(stack: &ItemStack) -> Option<usize> {
 
 /// The sound of putting an item on (`Equippable.equipSound`): by the armor's material,
 /// (Java sound, Bedrock sound).
-fn equip_sound(stack: &ItemStack) -> (&'static str, &'static str) {
+pub(in crate::game::mob) fn equip_sound(stack: &ItemStack) -> (&'static str, &'static str) {
     let name = stack.info().name;
     let of = |prefix: &str| name.starts_with(prefix);
     if of("leather_") {

@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::game::command_out::{BorderOp, BossOp, CmdEvent, TitleKind};
+use crate::game::{JigsawRequest, SbRequest};
 use crate::nbt::Tag;
 use crate::text::Text;
 
@@ -111,6 +112,41 @@ impl Play {
             let mode = r.var()?.clamp(0, 2) as u8;
             let flags = r.u8()?;
             self.game.send(ToGame::SetCommandBlock { id: self.id, pos: [x, y, z], command, mode, track_output: flags & 1 != 0, conditional: flags & 2 != 0, automatic: flags & 4 != 0 });
+        } else if id == sb::SET_STRUCTURE_BLOCK {
+            // `ServerboundSetStructureBlockPacket`.
+            let (x, y, z) = unpack_block_pos(r.i64_be()?);
+            let update = r.var()?.clamp(0, 3) as u8;
+            let mode = r.var()?.clamp(0, 3) as u8;
+            let name = r.str(32767)?.to_string();
+            let mut triple = |lo: i32, hi: i32| -> io::Result<[i32; 3]> { Ok([(r.u8()? as i8 as i32).clamp(lo, hi), (r.u8()? as i8 as i32).clamp(lo, hi), (r.u8()? as i8 as i32).clamp(lo, hi)]) };
+            let offset = triple(-48, 48)?;
+            let size = triple(0, 48)?;
+            let mirror = r.var()?.clamp(0, 2) as u8;
+            let rotation = r.var()?.clamp(0, 3) as u8;
+            let data = r.str(128)?.to_string();
+            let integrity = r.f32_be()?;
+            let seed = r.uvar64()? as i64;
+            let flags = r.u8()?;
+            let request = SbRequest { update, mode, name, offset, size, mirror, rotation, data, ignore_entities: flags & 1 != 0, show_air: flags & 2 != 0, show_bb: flags & 4 != 0, strict: flags & 8 != 0, integrity, seed };
+            self.game.send(ToGame::SetStructureBlock { id: self.id, pos: [x, y, z], request: Box::new(request) });
+        } else if id == sb::SET_JIGSAW_BLOCK {
+            // `ServerboundSetJigsawBlockPacket`.
+            let (x, y, z) = unpack_block_pos(r.i64_be()?);
+            let name = r.str(32767)?.to_string();
+            let target = r.str(32767)?.to_string();
+            let pool = r.str(32767)?.to_string();
+            let final_state = r.str(32767)?.to_string();
+            let joint = r.str(32767)?.to_string();
+            let selection_priority = r.var()?;
+            let placement_priority = r.var()?;
+            let request = JigsawRequest { name, target, pool, final_state, joint, selection_priority, placement_priority };
+            self.game.send(ToGame::SetJigsawBlock { id: self.id, pos: [x, y, z], request: Box::new(request) });
+        } else if id == sb::JIGSAW_GENERATE {
+            // `ServerboundJigsawGeneratePacket`.
+            let (x, y, z) = unpack_block_pos(r.i64_be()?);
+            let levels = r.var()?;
+            let keep_jigsaws = r.bool()?;
+            self.game.send(ToGame::JigsawGenerate { id: self.id, pos: [x, y, z], levels, keep_jigsaws });
         }
         Ok(())
     }
@@ -446,6 +482,8 @@ impl Play {
                 BorderOp::WarningTime(v) => self.c.send(cb::SET_BORDER_WARNING_DELAY, |b| b.var(*v)),
                 BorderOp::WarningBlocks(v) => self.c.send(cb::SET_BORDER_WARNING_DISTANCE, |b| b.var(*v)),
             },
+            // The Java client opens these editors itself, from its own copy of the data.
+            CmdEvent::StructureEditor { .. } => {}
             CmdEvent::CommandBlock { pos, data, .. } => {
                 // `ClientboundBlockEntityDataPacket` with everything the block saves: the
                 // editor the client opened on its own click fills itself from it.

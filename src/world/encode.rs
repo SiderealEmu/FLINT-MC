@@ -363,6 +363,9 @@ pub fn bedrock_block_actor(x: i32, y: i32, z: i32, state: u16, be: Option<&crate
     if name == "vault" {
         return Some(crate::game::trial::bedrock_vault(be, &|s| crate::bedrock::item_disk_nbt(s).unwrap_or_default()));
     }
+    if name == "structure_block" || name == "jigsaw" {
+        return crate::game::bedrock_structure_actor(x, y, z, state, be);
+    }
     // Signs, flower pots and the other blocks of the interaction features (game/blockfx.rs).
     if let Some(a) = crate::game::blockfx::bedrock_block_actor(state, x, y, z, be) {
         return Some(a);

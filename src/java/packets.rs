@@ -187,6 +187,9 @@ pub mod sb {
     pub const SET_COMMAND_BLOCK: i32 = 55;
     pub const SET_COMMAND_MINECART: i32 = 56;
     pub const SET_CREATIVE_MODE_SLOT: i32 = 57;
+    pub const SET_JIGSAW_BLOCK: i32 = 59;
+    pub const SET_STRUCTURE_BLOCK: i32 = 60;
+    pub const JIGSAW_GENERATE: i32 = 27;
     pub const USE_ITEM_ON: i32 = 66;
     pub const USE_ITEM: i32 = 67;
     pub const SIGN_UPDATE: i32 = 62;

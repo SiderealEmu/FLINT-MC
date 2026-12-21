@@ -24,6 +24,7 @@ pub mod leash;
 pub mod motion;
 pub mod nav;
 pub mod path;
+pub mod pickup;
 pub mod projectile;
 pub mod cloud;
 pub mod lightning;
@@ -388,6 +389,22 @@ pub enum Action {
         id: i32,
         about: i32,
         f: fn(&mut Mob, &mut Cx, i32),
+    },
+    /// Open or shut a door the mob walks through (vanilla `InteractWithDoor`). With
+    /// `unless_used` a door stays open while another mob of the same type is on its way
+    /// through it.
+    Door {
+        id: i32,
+        pos: [i32; 3],
+        open: bool,
+        unless_used: bool,
+    },
+    /// Take a dropped item the mob wants (vanilla `Mob.pickUpItem`). The sim asks the mob
+    /// again once every mob has ticked, so an item another mob took first is not taken
+    /// twice.
+    PickUp {
+        id: i32,
+        item: i32,
     },
     /// Swing an arm (melee attacks).
     Swing {

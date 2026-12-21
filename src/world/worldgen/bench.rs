@@ -231,7 +231,7 @@ fn far_bench() {
                     }
                 }
                 if far {
-                    g.decorate_far(taken.iter_mut().collect());
+                    g.decorate_far(taken.iter_mut().collect(), None);
                 } else {
                     g.decorate(taken.iter_mut().collect(), None);
                 }
