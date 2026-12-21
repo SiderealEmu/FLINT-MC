@@ -955,6 +955,70 @@ mod tests {
         }
     }
 
+    /// Light parity with vanilla: relights chunks a vanilla server saved and compares every
+    /// stored light section. FLINT_VANILLA_REGION = the world's region folder (e.g.
+    /// world/dimensions/minecraft/overworld/region), FLINT_VANILLA_AREA = x0,z0,x1,z1 chunks
+    /// whose 3x3 neighbourhoods are all full (forceloaded) chunks.
+    #[test]
+    #[ignore]
+    fn light_matches_vanilla() {
+        use crate::world::chunk::{LIGHT_SECTIONS, MIN_SECTION};
+        use crate::world::region::RegionFile;
+        let Ok(dir) = std::env::var("FLINT_VANILLA_REGION") else { return };
+        let area: Vec<i32> = std::env::var("FLINT_VANILLA_AREA").unwrap_or("-2,-2,3,3".into()).split(',').map(|v| v.parse().unwrap()).collect();
+        let mut regions: HashMap<(i32, i32), RegionFile> = HashMap::new();
+        let mut load = |cx: i32, cz: i32| -> Compound {
+            let f = regions.entry((cx >> 5, cz >> 5)).or_insert_with(|| RegionFile::open(&std::path::Path::new(&dir).join(format!("r.{}.{}.mca", cx >> 5, cz >> 5)), false).unwrap());
+            crate::nbt::read_root(&f.read(cx, cz).unwrap().expect("chunk saved")).unwrap()
+        };
+        let (mut cells, mut wrong, mut shaped) = (0u64, 0u64, 0u64);
+        for cz in area[1]..=area[3] {
+            for cx in area[0]..=area[2] {
+                let saved: Vec<Compound> = (-1..=1).flat_map(|dz| (-1..=1).map(move |dx| (cx + dx, cz + dz))).map(|(x, z)| load(x, z)).collect();
+                let mut chunks: Vec<Chunk> = saved.iter().map(|c| Chunk::from_nbt(c).unwrap()).collect();
+                for c in chunks.iter_mut() {
+                    light::relight_chunk_standalone(c);
+                }
+                let mut a = Area { cx, cz, chunks: chunks.iter_mut().collect() };
+                light::relight_borders(&mut a, cx, cz);
+                let ours = &chunks[4];
+                let r = crate::data::blocks::registry();
+                for si in 0..crate::world::chunk::SECTIONS {
+                    let b = &ours.sections[si].blocks;
+                    shaped += (0..4096).filter(|&i| r.info(b.get(i)).has(flag::SHAPE_OCCLUSION) && r.info(b.get(i)).has(flag::CAN_OCCLUDE)).count() as u64;
+                }
+                let mut shown = 0;
+                for st in saved[4].list("sections").unwrap_or(&[]) {
+                    let Some(st) = st.as_compound() else { continue };
+                    let li = (st.int("Y").unwrap_or(0) as i32 - MIN_SECTION + 1) as usize;
+                    if li >= LIGHT_SECTIONS {
+                        continue;
+                    }
+                    for (sky, key) in [(true, "SkyLight"), (false, "BlockLight")] {
+                        let Some(b) = st.byte_array(key) else { continue };
+                        let mine = if sky { &ours.sky[li] } else { &ours.block_light[li] };
+                        for i in 0..4096 {
+                            let v = (b[i >> 1] as u8 >> ((i & 1) * 4)) & 15;
+                            cells += 1;
+                            if mine.get(i) != v {
+                                wrong += 1;
+                                if shown < 5 {
+                                    shown += 1;
+                                    let (x, y, z) = (cx * 16 + (i & 15) as i32, (li as i32 - 1 + MIN_SECTION) * 16 + (i >> 8) as i32, cz * 16 + ((i >> 4) & 15) as i32);
+                                    let at = |dy: i32| { let yy = (y + 64 + dy).clamp(0, 383); let s = ours.get(x & 15, yy, z & 15); format!("{}#{s}", r.block_of(s).name) };
+                                    eprintln!("{key} at {x} {y} {z}: vanilla {v}, Flint {} (block {}, above {}, below {})", mine.get(i), at(0), at(1), at(-1));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!("light cells compared: {cells}, different: {wrong}; blocks whose shape stops light: {shaped}");
+        assert!(cells > 0);
+        assert_eq!(wrong, 0);
+    }
+
     fn rss_kb() -> u64 {
         std::fs::read_to_string("/proc/self/status").ok().and_then(|s| s.lines().find(|l| l.starts_with("VmRSS")).and_then(|l| l.split_whitespace().nth(1)?.parse().ok())).unwrap_or(0)
     }

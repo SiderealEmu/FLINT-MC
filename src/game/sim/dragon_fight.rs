@@ -843,7 +843,13 @@ impl Sim {
         if stage == Stage::End {
             f.stage = None;
             f.killed = false;
-            self.create_new_dragon();
+            let dragon = self.create_new_dragon();
+            // Everyone on the fight's boss bar summoned it (advancements).
+            let mut players = self.fight.as_ref().map_or_else(Vec::new, |f| f.bar_players.iter().copied().collect::<Vec<_>>());
+            players.sort_unstable();
+            for p in players {
+                self.adv_entity(p, super::commands::triggers::kind::SUMMONED_ENTITY, dragon);
+            }
         } else {
             f.stage = Some(stage);
         }

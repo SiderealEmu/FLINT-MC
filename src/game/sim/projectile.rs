@@ -466,6 +466,10 @@ impl Sim {
                 flights.push(MobUpdate::Flight { id, pos: m.pos, yaw: m.yaw, pitch: m.pitch });
             }
             self.mobs.list.insert(id, m);
+            // Advancements that test the projectile wait until it is back in the list.
+            if !self.cmd.adv.later.is_empty() {
+                self.adv_fire_later();
+            }
         }
         if !flights.is_empty() {
             // Only Bedrock clients need these; Java clients fly projectiles themselves.
@@ -1018,21 +1022,26 @@ impl Sim {
                 combat::hurt(mm, cx, d, amount)
             })
             .unwrap_or(false)
-        } else if !self.plugin_entity_damage(t.id, amount, kind, attacker) {
-            // A plugin cancelled the damage.
+        } else if !self.plugin_entity_damage(t.id, amount, kind, attacker) || self.breaking_denied_at(t.id, attacker) {
+            // A plugin cancelled the damage, or it is a cushion the shooter may not break.
             false
         } else {
             let d = Damage { kind, attacker, direct: Some(m.id), pos: Some([t.pos[0] - kx, t.pos[1], t.pos[2] - kz]) };
-            self.with_mob(t.id, |mm, cx| {
-                cx.ask_damage = false; // asked above
-                let hurt = combat::hurt(mm, cx, d, amount);
-                if hurt && push != [0.0; 3] {
-                    mm.vel = add(mm.vel, push);
-                    mm.tracker.sync_velocity = true;
-                }
-                hurt
-            })
-            .unwrap_or(false)
+            let hurt = self
+                .with_mob(t.id, |mm, cx| {
+                    cx.ask_damage = false; // asked above
+                    let hurt = combat::hurt(mm, cx, d, amount);
+                    if hurt && push != [0.0; 3] {
+                        mm.vel = add(mm.vel, push);
+                        mm.tracker.sync_velocity = true;
+                    }
+                    hurt
+                })
+                .unwrap_or(false);
+            if hurt {
+                self.adv_mob_hurt(t.id, &d, amount);
+            }
+            hurt
         }
     }
 
@@ -1126,6 +1135,7 @@ impl Sim {
         }
         let hurt = self.projectile_hurt(m, owner, t, DamageKind::Arrow, damage as f32, push);
         if hurt {
+            self.adv_arrow_hit(m, owner.filter(|o| o.player).map(|o| o.id), t.id, pierce > 0);
             if !t.player && pierce == 0 {
                 if let Some(mm) = self.mobs.list.get_mut(&t.id).filter(|mm| mm.t.has(MobType::LIVING)) {
                     let n = mm.data.int(meta::LIVING_ENTITY_ARROW_COUNT);
@@ -1302,6 +1312,7 @@ impl Sim {
         p.shake = pj::SHAKE_TIME;
         p.sound = "entity.arrow.hit";
         p.pierced = None;
+        p.pierced_killed = None;
     }
 
     // ---------- what projectiles do to blocks ----------
@@ -1343,9 +1354,10 @@ impl Sim {
         let this = crate::game::loot::This { on_fire: burning, ..Default::default() };
         match kind::of(state) {
             Kind::Target => {
-                self.target_hit(state, p, b.face, b.pos, pj::class(m.ty) == Some(Class::Arrow));
+                let signal = self.target_hit(state, p, b.face, b.pos, pj::class(m.ty) == Some(Class::Arrow));
                 if let Some(o) = owner.filter(|o| o.player) {
                     self.award_custom(o.id, crate::game::stats::custom::TARGET_HIT, 1);
+                    self.adv_target_hit_later(o.id, m.id, signal);
                 }
             }
             Kind::Bell => {
@@ -2796,6 +2808,9 @@ impl Sim {
                 }
             }
         }
+        // `ShotCrossbowTrigger` with the crossbow as the shots left it.
+        let now = self.players.get(&id).map(|p| p.inv.slots[slot].clone()).unwrap_or_default();
+        self.adv_item(id, crate::game::sim::commands::triggers::kind::SHOT_CROSSBOW, &now);
     }
 
     // ---------- item cooldowns ----------

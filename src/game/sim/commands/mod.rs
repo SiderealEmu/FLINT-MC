@@ -44,6 +44,7 @@ mod scores;
 mod select;
 mod spectate;
 mod tick;
+pub(in crate::game::sim) mod triggers;
 mod visual;
 mod world;
 

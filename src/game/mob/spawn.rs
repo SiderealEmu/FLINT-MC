@@ -304,6 +304,24 @@ pub fn valid_empty(t: &MobType, state: u16, no_fluid: bool) -> bool {
         && !dangerous(t, state)
 }
 
+/// `SpawnUtil.Strategy.LEGACY_IRON_GOLEM`: a block villagers can call an iron golem onto
+/// (`state`), with air or a liquid on top of it (`above`): solid or powder snow, but not
+/// glass, leaves, ice, cobwebs, cactus and a few more.
+pub fn golem_can_spawn_on(state: u16, above: u16) -> bool {
+    let n = name(state);
+    let banned = matches!(
+        n,
+        "cobweb" | "cactus" | "glass_pane" | "conduit" | "ice" | "tnt" | "glowstone" | "beacon" | "sea_lantern" | "frosted_ice" | "tinted_glass" | "glass"
+    ) || n.ends_with("_stained_glass_pane")
+        || n.ends_with("_stained_glass")
+        || is(block_tags().leaves, state);
+    if banned {
+        return false;
+    }
+    let (r, a) = (registry().info(state), registry().info(above));
+    (a.has(flag::AIR) || a.has(flag::LIQUID)) && (r.has(flag::SOLID) || n == "powder_snow")
+}
+
 /// `SpawnPlacements.isSpawnPositionOk` (inside the world border).
 pub fn placement_ok(t: &MobType, v: &dyn BlockView, p: [i32; 3]) -> bool {
     let [x, y, z] = p;

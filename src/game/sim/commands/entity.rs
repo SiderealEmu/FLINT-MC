@@ -139,7 +139,7 @@ impl Sim {
         let d = NAMES.iter().position(|n| *n == name).unwrap_or(1) as u8;
         let text = Text::key(&format!("options.difficulty.{name}"));
         if self.s.difficulty == d {
-            return Err(CmdError::tr("commands.difficulty.failure", vec![t(name)]));
+            return Err(CmdError::tr("commands.difficulty.failure", vec![text]));
         }
         // Vanilla `setDifficulty`: a hardcore world stays on hard (the reply says otherwise).
         let d = if self.cmd.admin.settings.hardcore { 3 } else { d };

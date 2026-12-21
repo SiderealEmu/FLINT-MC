@@ -74,6 +74,23 @@ pub struct Generator {
     /// A superflat world's column (`AIR`, `SOLID` or a fluid from the world's bottom up),
     /// which replaces the noise in `base_column`. See `Generator::flat`.
     flat: Option<Vec<u16>>,
+    /// A superflat world's terrain: its layers from the world's bottom up, those that do not
+    /// block motion left as air (`FlatLevelSource.fillFromNoise` after
+    /// `adjustGenerationSettings`; the fill-layer features put them back).
+    flat_blocks: Option<Vec<u16>>,
+    /// A superflat world's structure sets (its structure overrides; None: every set).
+    flat_sets: Option<Vec<usize>>,
+}
+
+/// What a superflat world is made of, for `Generator::flat`.
+pub struct FlatSpec<'a> {
+    /// Every layer block from the world's bottom up (`getLayers`).
+    pub layers: &'a [u16],
+    pub biome: BiomeId,
+    /// Structure set ids, a tag as "#namespace:path" (None: every structure set).
+    pub structure_overrides: Option<&'a [String]>,
+    pub lakes: bool,
+    pub features: bool,
 }
 
 impl Generator {
@@ -109,19 +126,21 @@ impl Generator {
             }
             spawn_target.push(list);
         }
-        Ok(Generator { seed, min_y, height, settings, rs, source, rules, picker, noise_biomes: Mutex::new(HashMap::new()), decorator: Default::default(), structures: Default::default(), spawn_target, flat: None })
+        Ok(Generator { seed, min_y, height, settings, rs, source, rules, picker, noise_biomes: Mutex::new(HashMap::new()), decorator: Default::default(), structures: Default::default(), spawn_target, flat: None, flat_blocks: None, flat_sets: None })
     }
 
-    /// A superflat world's generator as structures see it (vanilla `FlatLevelSource`, for
-    /// `/place` and the jigsaw block): `layers` (block states from the world's bottom up) is
-    /// the column everywhere, there is one biome, the sea level is -63 and heights count
-    /// from y 0 (`getMinY`, `getGenDepth`, `getSeaLevel`). It is not for making terrain.
-    pub fn flat(layers: &[u16], biome: BiomeId, seed: i64, min_y: i32, height: i32) -> Result<Self, String> {
-        let mut g = Generator::new("overworld", Source::Fixed(biome), seed, min_y, height)?;
+    /// A superflat world's generator (vanilla `FlatLevelSource`): its layers are the terrain
+    /// everywhere, there is one biome, the sea level is -63 and structure heights count from
+    /// y 0 (`getMinY`, `getGenDepth`, `getSeaLevel`). Structures come from the world's
+    /// overrides, features from `Features::for_flat`.
+    pub fn flat(spec: &FlatSpec, seed: i64, min_y: i32, height: i32) -> Result<Self, String> {
+        let source = Source::Fixed(spec.biome);
+        let mut g = Generator::new("overworld", source, seed, min_y, height)?;
         g.settings.min_y = min_y.max(0);
         g.settings.height = height.min(384);
         g.settings.sea_level = -63;
-        let top = layers.iter().rposition(|&s| !super::feature::level::is_air(s)).map_or(0, |i| i + 1);
+        let column: Vec<u16> = spec.layers.iter().take(height.max(0) as usize).map(|&s| if crate::world::chunk::motion_blocking(s) { s } else { AIR }).collect();
+        let top = column.iter().rposition(|&s| !super::feature::level::is_air(s)).map_or(0, |i| i + 1);
         let cell = |&s: &u16| {
             if super::feature::level::is_air(s) {
                 AIR
@@ -131,8 +150,21 @@ impl Generator {
                 SOLID
             }
         };
-        g.flat = Some(layers[..top].iter().map(cell).collect());
+        g.flat = Some(column[..top].iter().map(cell).collect());
+        // `FlatLevelGeneratorSettings.adjustGenerationSettings`.
+        let void = spec.layers.iter().all(|&s| s == AIR);
+        let decoration = spec.features && (!void || registry().biomes.get(spec.biome as usize).is_some_and(|b| b.0.trim_start_matches("minecraft:") == "the_void"));
+        let fills: Vec<(i32, u16)> = spec.layers.iter().enumerate().filter(|&(i, &s)| i < height.max(0) as usize && !crate::world::chunk::motion_blocking(s)).map(|(i, &s)| (i as i32, s)).collect();
+        let features = super::feature::Features::for_flat(spec.biome, spec.lakes, decoration, &fills);
+        let _ = g.decorator.set(super::feature::Decorator::with_features(&g.source, Some(features)));
+        g.flat_blocks = Some(column);
+        g.flat_sets = spec.structure_overrides.map(super::structure::sets_named);
         Ok(g)
+    }
+
+    /// Whether this is a superflat world's generator.
+    pub fn is_flat(&self) -> bool {
+        self.flat.is_some()
     }
 
     /// `NoiseSpawnFinder.findSpawnPosition`: the block x/z the spawn search starts from
@@ -271,6 +303,19 @@ impl Generator {
     /// structure::beard), when any shape this chunk.
     pub fn generate_shaped(&self, cx: i32, cz: i32, beardifier: Option<&dyn sampler::FieldSampler>) -> Proto {
         let mut p = Proto::new(cx, cz, self.min_y, self.height);
+        if let (Some(column), Source::Fixed(biome)) = (&self.flat_blocks, &self.source) {
+            // `FlatLevelSource`: the layers (no density, so no beardifier), one biome.
+            p.biomes.fill(*biome);
+            for (y, &s) in column.iter().enumerate() {
+                if s != AIR {
+                    p.blocks[y * 256..(y + 1) * 256].fill(s);
+                }
+            }
+            p.prime();
+            let b = *biome;
+            p.collect_palette(|_| b);
+            return p;
+        }
         biome::fill_block_biomes(cx, cz, self.min_y, self.height, self.seed, &|dx, dz| self.noise_biomes(cx + dx, cz + dz), &mut p.biomes);
         if self.settings.height > 0 {
             self.build_terrain(&mut p, beardifier);
@@ -284,7 +329,10 @@ impl Generator {
 
     /// Which chunks start structures (computed on first use).
     pub fn structure_state(&self) -> &super::structure::State {
-        self.structures.get_or_init(|| super::structure::State::new(&self.source, self.seed))
+        self.structures.get_or_init(|| match self.flat {
+            Some(_) => super::structure::State::for_flat(&self.source, self.seed, self.flat_sets.as_deref()),
+            None => super::structure::State::new(&self.source, self.seed),
+        })
     }
 
     /// The features step for the centre of a 3x3 of terrain chunks (index (dz + 1) * 3 + dx + 1).

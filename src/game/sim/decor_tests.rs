@@ -347,3 +347,28 @@ fn framed_maps_are_marked() {
     assert!(!data.has_decoration(&format!("frame-{frame}")));
     assert_eq!(data.save().compound("data").and_then(|d| d.list("frames")).map(|f| f.len()), Some(0));
 }
+
+/// `Cushion.hurtServer`: a player under spawn protection (not an operator, with operators
+/// on the server) cannot break a cushion there, by hand or with a shot; an operator can, and
+/// so can anyone outside the protected square.
+#[test]
+fn spawn_protection_keeps_players_from_breaking_cushions() {
+    let mut s = world("cushion_spawn_protect");
+    let (guest, _rx) = join(&mut s, [2.5, -60.0, 0.5]);
+    let (op, _rx2) = join(&mut s, [2.5, -60.0, 2.5]);
+    let op_name = s.players[&op].snap.name.to_string();
+    s.console_command(&format!("op {op_name}"), false);
+    s.cmd.admin.settings.spawn_protection = 4;
+    let (sx, _, sz) = s.worlds.overworld.spawn();
+    let at = |dx: f64| [sx.floor() + 0.5 + dx, -60.0, sz.floor() + 0.5];
+    let near = s.summon("cushion", at(0.0)).unwrap();
+    let far = s.summon("cushion", at(10.0)).unwrap();
+    let alive = |s: &Sim, id: i32| s.mobs.list.get(&id).is_some_and(|m| !m.removed);
+    assert!(!s.hurt_mob(near, 1.0, DamageKind::PlayerAttack, Some(guest)));
+    assert!(!s.hurt_mob(near, 1.0, DamageKind::Arrow, Some(guest)));
+    assert!(alive(&s, near), "spawn protection holds the guest back");
+    assert!(s.hurt_mob(far, 1.0, DamageKind::PlayerAttack, Some(guest)));
+    assert!(!alive(&s, far), "outside it the guest breaks one");
+    assert!(s.hurt_mob(near, 1.0, DamageKind::PlayerAttack, Some(op)));
+    assert!(!alive(&s, near), "an operator breaks one anywhere");
+}

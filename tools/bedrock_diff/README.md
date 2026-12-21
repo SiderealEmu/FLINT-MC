@@ -157,6 +157,12 @@ drinking sounds (its client plays them; Flint's mobs are silent on Bedrock, so F
 them), an actor event when the drink ends (drink potion 29, drink milk 78), and only the
 first tier in `TierExpRequirements`.
 
+`golem` (also `-only`): an iron golem hurt past its first crack ("irongolem.crack"), mended
+with an iron ingot ("irongolem.repair"), then fighting a zombie (actor event 4 and "throw"
+for each swing; Mojang's server also plays the generic "attack" on every mob's hit, which
+Flint sends for no mob yet). Flint's console takes Java's command syntax, so the probes
+send Java's `effect give` and `damage ... limit=1` there.
+
 ## What the client does like the real game
 
 Learned from Mojang's server, which is strict about them:

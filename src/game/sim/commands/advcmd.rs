@@ -11,17 +11,7 @@ use crate::nbt::{Compound, Tag};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use uuid::Uuid;
 
-/// Trigger types of 26.4.1 (registry `minecraft:trigger_type`).
-const TRIGGERS: [&str; 58] = [
-    "allay_drop_item_on_block", "any_block_use", "avoid_vibration", "bee_nest_destroyed", "bred_animals", "brewed_potion", "changed_dimension", "channeled_lightning",
-    "construct_beacon", "consume_item", "crafter_recipe_crafted", "cured_zombie_villager", "default_block_use", "effects_changed", "enchanted_item", "enter_block",
-    "entity_hurt_player", "entity_killed_player", "fall_after_explosion", "fall_from_height", "filled_bucket", "fishing_rod_hooked", "hero_of_the_village", "impossible",
-    "inventory_changed", "item_durability_changed", "item_used_on_block", "kill_mob_near_sculk_catalyst", "killed_by_arrow", "levitation", "lightning_strike", "location",
-    "nether_travel", "placed_block", "player_generates_container_loot", "player_hurt_entity", "player_interacted_with_entity", "player_killed_entity", "player_sheared_equipment",
-    "recipe_crafted", "recipe_unlocked", "ride_entity_in_lava", "shot_crossbow", "slept_in_bed", "slide_down_block", "spear_mobs", "started_riding", "summoned_entity",
-    "tame_animal", "target_hit", "thrown_item_picked_up_by_entity", "thrown_item_picked_up_by_player", "tick", "used_ender_eye", "used_totem", "using_item", "villager_trade",
-    "voluntary_exile",
-];
+use super::triggers::{self, TRIGGERS, Triggers};
 
 fn ns(id: &str) -> String {
     if id.contains(':') { id.to_string() } else { format!("minecraft:{id}") }
@@ -180,21 +170,6 @@ fn load_tree(pack_files: &BTreeMap<String, Vec<u8>>) -> Tree {
     tree
 }
 
-/// The criteria the tick trigger awards: `minecraft:tick` with no `player` condition
-/// (player predicates aren't evaluated yet, so those never fire).
-fn tick_criteria(tree: &Tree) -> Vec<(usize, String)> {
-    let mut out = Vec::new();
-    for (i, a) in tree.list.iter().enumerate() {
-        for (name, c) in &a.criteria {
-            let trigger = c.get("trigger").and_then(|t| t.as_str()).map(ns).unwrap_or_default();
-            if trigger == "minecraft:tick" && c.get("conditions").and_then(|c| c.get("player")).is_none() {
-                out.push((i, name.clone()));
-            }
-        }
-    }
-    out
-}
-
 // ---------------------------------------------------------------- progress
 
 /// `AdvancementProgress`: each criterion's time of completion (ms since 1970).
@@ -281,6 +256,8 @@ pub(in crate::game::sim) struct PlayerAdv {
     roots: BTreeSet<usize>,
     first: bool,
     tab: Option<usize>,
+    /// What the triggers that watch the player from tick to tick saw last.
+    track: triggers::Track,
 }
 
 /// The loaded advancements and every online player's progress.
@@ -288,14 +265,33 @@ pub(in crate::game::sim) struct Advancements {
     pub tree: Arc<Tree>,
     players: HashMap<i32, PlayerAdv>,
     generation: u64,
-    /// Criteria with the `minecraft:tick` trigger and no player conditions, earned on
-    /// every player tick while unfinished (vanilla's recipes/decorations/crafting_table).
-    tick: Vec<(usize, String)>,
+    /// Every criterion's conditions, by trigger (triggers.rs).
+    pub trig: Arc<Triggers>,
+    /// Triggers that fire at the end of the tick.
+    pub later: Vec<triggers::Later>,
 }
 
 impl Advancements {
     pub fn new() -> Self {
-        Advancements { tree: Arc::new(Tree::default()), players: HashMap::new(), generation: u64::MAX, tick: Vec::new() }
+        Advancements { tree: Arc::new(Tree::default()), players: HashMap::new(), generation: u64::MAX, trig: Arc::new(Triggers::default()), later: Vec::new() }
+    }
+
+    pub fn has_player(&self, id: i32) -> bool {
+        self.players.contains_key(&id)
+    }
+
+    /// Whether criterion `name` of advancement `i` listens for player `id`: neither it nor
+    /// its advancement is done (`PlayerAdvancements.registerListeners`).
+    pub fn listening(&self, id: i32, tree: &Tree, i: usize, name: &str) -> bool {
+        let Some(pa) = self.players.get(&id) else { return false };
+        match pa.progress.get(&i) {
+            Some(p) => !p.crit_done(name) && !p.is_done(&tree.list[i]),
+            None => true,
+        }
+    }
+
+    pub fn track(&mut self, id: i32) -> Option<&mut triggers::Track> {
+        self.players.get_mut(&id).map(|p| &mut p.track)
     }
 
     /// Whether `player` has finished advancement `i` (selectors' `advancements=`).
@@ -318,7 +314,7 @@ fn path(dir: &std::path::Path, uuid: &Uuid) -> std::path::PathBuf {
 
 impl PlayerAdv {
     fn new(uuid: Uuid) -> Self {
-        PlayerAdv { uuid, progress: HashMap::new(), visible: HashSet::new(), changed: BTreeSet::new(), roots: BTreeSet::new(), first: true, tab: None }
+        PlayerAdv { uuid, progress: HashMap::new(), visible: HashSet::new(), changed: BTreeSet::new(), roots: BTreeSet::new(), first: true, tab: None, track: triggers::Track::default() }
     }
 
     fn start(&mut self, tree: &Tree, i: usize) -> &mut Progress {
@@ -393,6 +389,7 @@ impl Sim {
         let tree = self.cmd.adv.tree.clone();
         let mut pa = PlayerAdv::new(uuid);
         pa.load(&tree, &path(&self.world.dir, &uuid));
+        pa.track.recipes = self.players.get(&id).map(|p| p.book.known.clone()).unwrap_or_default();
         self.cmd.adv.players.insert(id, pa);
         self.adv_automatic(id);
     }
@@ -437,12 +434,13 @@ impl Sim {
         self.cmd.adv.generation = self.cmd.fns.generation;
         let tree = Arc::new(load_tree(&self.cmd.fns.adv_files));
         self.cmd.adv.tree = tree.clone();
-        self.cmd.adv.tick = tick_criteria(&tree);
+        self.cmd.adv.trig = Arc::new(triggers::build(&tree));
         if had_tree {
             let ids: Vec<i32> = self.cmd.adv.players.keys().copied().collect();
             for id in ids {
-                let Some(uuid) = self.cmd.adv.players.get(&id).map(|p| p.uuid) else { continue };
+                let Some((uuid, track)) = self.cmd.adv.players.get_mut(&id).map(|p| (p.uuid, std::mem::take(&mut p.track))) else { continue };
                 let mut pa = PlayerAdv::new(uuid);
+                pa.track = track;
                 pa.load(&tree, &path(&self.world.dir, &uuid));
                 self.cmd.adv.players.insert(id, pa);
                 self.adv_automatic(id);
@@ -450,37 +448,16 @@ impl Sim {
         }
     }
 
-    /// Every tick: send each player what changed (`flushDirty(player, true)`).
+    /// Every tick: each player's tick-time triggers (triggers.rs), then what changed
+    /// (`flushDirty(player, true)`).
     pub(in crate::game::sim) fn tick_advancements(&mut self) {
         self.adv_refresh();
-        let ids: Vec<i32> = self.cmd.adv.players.keys().copied().collect();
+        self.adv_fire_later();
+        let mut ids: Vec<i32> = self.cmd.adv.players.keys().copied().collect();
+        ids.sort_unstable();
         for id in ids {
-            self.adv_tick_trigger(id);
+            self.adv_player_tick(id);
             self.adv_flush(id, true);
-        }
-    }
-
-    /// `CriteriaTriggers.TICK.trigger(player)`: a criterion listens while neither it nor
-    /// its advancement is done.
-    fn adv_tick_trigger(&mut self, id: i32) {
-        if self.cmd.adv.tick.is_empty() {
-            return;
-        }
-        let tree = self.cmd.adv.tree.clone();
-        let mut due = Vec::new();
-        if let Some(pa) = self.cmd.adv.players.get(&id) {
-            for (i, name) in &self.cmd.adv.tick {
-                let open = match pa.progress.get(i) {
-                    Some(p) => !p.is_done(&tree.list[*i]) && !p.crit_done(name),
-                    None => true,
-                };
-                if open {
-                    due.push((*i, name.clone()));
-                }
-            }
-        }
-        for (i, name) in due {
-            self.award(id, i, &name);
         }
     }
 
@@ -806,6 +783,12 @@ fn write_file(path: &std::path::Path, text: &str) {
     if let Err(e) = std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, path)) {
         log::error!("Couldn't save player advancements to {}: {e}", path.display());
     }
+}
+
+/// The vanilla advancements, for other modules' tests.
+#[cfg(test)]
+pub(super) fn load_tree_for_tests() -> Tree {
+    load_tree(&BTreeMap::new())
 }
 
 #[cfg(test)]

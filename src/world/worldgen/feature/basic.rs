@@ -636,6 +636,12 @@ struct FillLayer {
     state: u16,
 }
 
+/// `FillLayerFeature`: `state` across the chunk `height` blocks above the world's bottom,
+/// where there is air (a superflat world's layers that do not block motion).
+pub fn fill_layer(height: i32, state: u16) -> Arc<Feature> {
+    Arc::new(FillLayer { height, state })
+}
+
 impl Place for FillLayer {
     fn place(&self, _: &Features, l: &mut Region, _: &mut Random, o: P) -> bool {
         for dx in 0..16 {

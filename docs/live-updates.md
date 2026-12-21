@@ -69,8 +69,8 @@ KillMode=control-group
 
 `systemctl reload flint` then updates to the binary on disk. `NotifyAccess=all` lets Flint
 tell systemd which process is the server after an update, so old processes can exit once
-they have nobody left to carry (see below). Without it everything still works; the old
-processes then shrink to tiny waiters that stay until the server stops.
+they have nobody left to carry (see below). Without it everything still works: on Linux
+one tiny waiter stays for the server, however many updates follow.
 
 ### Inside tmux or screen
 
@@ -85,8 +85,10 @@ ExecReload=/usr/bin/tmux send-keys -t flint "upgrade" Enter
 ```
 
 or run that `tmux send-keys` line by hand, or set `watch = true`. Leave `NotifyAccess` out.
-The old process then stays in the pane as the tiny waiter, so the pane and the console stay
-open; what you type there reaches the server that runs now.
+The first process then stays in the pane as a tiny waiter, so the pane and the console stay
+open; what you type there reaches the server that runs now. On Linux there are never more
+than two Flint processes after updates (the waiter and the server), plus one for each
+earlier update while players who were online during it are still connected.
 
 ## What players notice
 
@@ -156,9 +158,16 @@ A connection's network end stays with the process that accepted it:
   stop signals, reload signals and console lines to the process that runs the game.
 - When the last player it carries has left, an old process is only needed as the process
   your terminal or service manager started. If systemd was told about the new main process
-  (see above) it exits. Otherwise, on Linux and macOS, it replaces itself with
-  `flint --upgrade-wait <pid>`: a tiny process with the same process id that passes stop
-  and reload signals on and ends with the server's exit code. On Windows it stays as it is.
+  (see above) it exits. On Linux every Flint process is a "child subreaper": it takes in the
+  processes its descendants leave behind. So an old process that an update started simply
+  exits, and the server it started becomes the child of the oldest Flint process. That one
+  replaces itself with `flint --upgrade-wait <pid>`: a tiny process with the same process id
+  that follows the server from process to process, passes stop and reload signals on to it
+  and ends with its exit code. (Its command line keeps the first server's process id.)
+  On macOS every old process becomes such a waiter for the next one, so one waiter is added
+  per update; on Windows the old process stays as it is. A server that was started by a
+  version from before this change keeps the waiters it made until it is restarted, but stops
+  adding new ones.
 - Updates can follow each other: a third process takes over from the second while the
   first still relays, and so on.
 

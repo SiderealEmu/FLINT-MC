@@ -137,6 +137,20 @@ impl Sim {
         if self.mobs.list.get(&passenger).is_some_and(|m| m.t.is_a(mob::types_gen::base::MOB) && m.leash.is_some_and(|l| l.holder().is_some())) {
             self.leash_drop(passenger, true);
         }
+        // Every player riding the vehicle, at any depth, started riding (advancements).
+        let mut riders = Vec::new();
+        let mut stack = vec![vehicle];
+        while let Some(v) = stack.pop() {
+            for &r in self.mobs.list.get(&v).map_or(&[][..], |m| &m.passengers[..]).iter().rev() {
+                riders.push(r);
+                stack.push(r);
+            }
+        }
+        for r in riders {
+            if self.players.contains_key(&r) {
+                self.adv_player(r, super::commands::triggers::kind::STARTED_RIDING);
+            }
+        }
         true
     }
 

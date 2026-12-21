@@ -1876,6 +1876,8 @@ fn push_entities(m: &mut Mob, cx: &mut Cx) {
             continue;
         }
         count += 1;
+        let b = m.b;
+        b.do_push(m, e);
         // AbstractBoat.push: a boat and a mob shove each other only when the mob is no
         // higher than the boat's bottom.
         if bb.min[1] > e.bb.min[1] && super::vehicle::boat::is_boat(e.ty) {

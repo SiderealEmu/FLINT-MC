@@ -748,12 +748,23 @@ impl View<'_> {
         }
     }
 
-    /// `Slot.onTake`: a crafting result uses up the grid.
-    fn on_take(&mut self, i: usize, drops: &mut Drops) {
+    /// `Slot.onTake` with what was taken: a crafting result uses up the grid; a potion
+    /// taken out of a brewing stand counts for advancements (`PotionSlot.onTake`).
+    fn on_take(&mut self, i: usize, taken: &ItemStack, drops: &mut Drops) {
         match self.rule(i) {
             Rule::CraftResult => self.consume_grid(drops),
             Rule::FurnaceResult => self.fx.push(Fx::FurnaceOutput),
             Rule::Out => self.work_take(),
+            Rule::Potion => {
+                if let Some(pc) = taken.component("potion_contents") {
+                    let potion = match pc {
+                        crate::nbt::Tag::String(p) => Some(p.clone()),
+                        crate::nbt::Tag::Compound(c) => c.str("potion").map(str::to_string),
+                        _ => None,
+                    };
+                    self.fx.push(Fx::Brewed(potion));
+                }
+            }
             _ => {}
         }
     }
@@ -761,7 +772,7 @@ impl View<'_> {
     fn safe_take(&mut self, i: usize, amount: u8, max: u8, drops: &mut Drops) -> ItemStack {
         match self.try_remove(i, amount, max) {
             Some(s) => {
-                self.on_take(i, drops);
+                self.on_take(i, &s, drops);
                 s
             }
             None => ItemStack::EMPTY,
@@ -794,7 +805,10 @@ impl View<'_> {
         let Some((grid, w, res)) = self.menu.grid() else { return };
         let items: Vec<ItemStack> = grid.iter().map(|&a| self.at(a).clone()).collect();
         let rem = match recipes().craft(&items, w) {
-            Some((r, _)) => recipes().remaining(r, &items),
+            Some((r, _)) => {
+                self.fx.push(Fx::Crafted(r, items.clone()));
+                recipes().remaining(r, &items)
+            }
             None => items.clone(),
         };
         for (k, &a) in grid.iter().enumerate() {
@@ -1094,7 +1108,7 @@ impl View<'_> {
         if stack.count == clicked.count {
             return ItemStack::EMPTY;
         }
-        self.on_take(i, drops);
+        self.on_take(i, &clicked, drops);
         // What did not fit: thrown for the crafting grid and the stonecutter, lost for the
         // other work blocks (their result is recomputed over it).
         if is_result && !stack.is_empty() && (self.rule(i) == Rule::CraftResult || self.menu.kind == MenuKind::Stonecutter) {
@@ -1158,8 +1172,8 @@ impl View<'_> {
                     if carried.is_empty() {
                         let amount = if button == 0 { clicked.count } else { clicked.count.div_ceil(2) };
                         if let Some(taken) = self.try_remove(i, amount, u8::MAX) {
-                            self.set_carried(taken);
-                            self.on_take(i, &mut drops);
+                            self.set_carried(taken.clone());
+                            self.on_take(i, &taken, &mut drops);
                         }
                     } else if self.may_place(i, &carried) {
                         if clicked.stacks_with(&carried) {
@@ -1175,7 +1189,7 @@ impl View<'_> {
                         if let Some(taken) = self.try_remove(i, clicked.count, room) {
                             carried.count += taken.count;
                             self.set_carried(carried);
-                            self.on_take(i, &mut drops);
+                            self.on_take(i, &taken, &mut drops);
                         }
                     }
                 }
@@ -1194,10 +1208,10 @@ impl View<'_> {
                         if matches!(self.rule(i), Rule::CraftResult | Rule::Out) {
                             self.crafted(&mut target);
                         }
-                        self.inv.set(src_slot, target);
+                        self.inv.set(src_slot, target.clone());
                         let t = self.remove(i, 99);
                         let _ = t;
-                        self.on_take(i, &mut drops);
+                        self.on_take(i, &target, &mut drops);
                     }
                 } else if target.is_empty() {
                     if self.may_place(i, &source) {
@@ -1217,15 +1231,15 @@ impl View<'_> {
                         let put = source.split(max);
                         self.inv.set(src_slot, source);
                         self.set(i, put);
-                        self.on_take(i, &mut drops);
+                        self.on_take(i, &target, &mut drops);
                         let left = self.inv.add(target);
                         if !left.is_empty() {
                             drops.push(left);
                         }
                     } else {
-                        self.inv.set(src_slot, target);
+                        self.inv.set(src_slot, target.clone());
                         self.set(i, source);
-                        self.on_take(i, &mut drops);
+                        self.on_take(i, &target, &mut drops);
                     }
                 }
             }
@@ -1688,6 +1702,12 @@ impl View<'_> {
                                 if v.rule(i) == Rule::FurnaceResult {
                                     v.fx.push(Fx::FurnaceOutput);
                                 }
+                                // A potion taken out of a brewing stand (`PotionSlot.onTake`).
+                                if v.rule(i) == Rule::Potion && !matches!(to, ReqSlot::Menu(t) if v.rule(t as usize) == Rule::Potion) {
+                                    let taken = src.with_count(count);
+                                    let mut d = Drops::new();
+                                    v.on_take(i, &taken, &mut d);
+                                }
                             }
                         }
                         let max = v.req_max(to, &src);
@@ -1882,6 +1902,7 @@ impl View<'_> {
             if !recipe::covers(&need, &pool) {
                 return Err("consumed items do not make the recipe");
             }
+            self.fx.push(Fx::Crafted(c.recipe, c.consumed.iter().map(|(_, s)| s.clone()).collect()));
             // Remainders (milk buckets for a cake) go to the inventory.
             for (_, s) in &c.consumed {
                 if let Some(rem) = r.remainders.get(&s.id) {
@@ -1903,6 +1924,7 @@ impl View<'_> {
                 return Err("consumed items do not match the grid");
             }
         }
+        self.fx.push(Fx::Crafted(c.recipe, c.items.clone()));
         let rem = r.remaining(c.recipe, &c.items);
         for (k, &a) in c.grid.iter().enumerate() {
             let rm = &rem[k];

@@ -464,6 +464,7 @@ impl Sim {
         if let Some((ty, Some((killer, _)))) = self.mobs.list.get(&id).map(|m| (m.ty, m.last_hurt_by_player)) {
             self.kill_stats(killer, ty as i32);
             self.kill_scores(killer, id);
+            self.adv_mob_died(id);
         }
         if !self.eng.listeners.is_empty() {
             self.eng.dying = Some((id, xp));
@@ -483,6 +484,9 @@ impl Sim {
         match self.eng.dying {
             Some((dying, xp)) if dying == id => {
                 self.eng.dying = None;
+                if xp > 0 {
+                    self.adv_catalyst_kill(id);
+                }
                 Some(xp)
             }
             _ => None,
@@ -589,8 +593,7 @@ impl Sim {
                 return false;
             }
             if info.careful && ev.is(EvTag::IgnoreVibrationsSneaking) {
-                // (The `avoid_vibration` advancement trigger fires here once criteria other
-                // than the tick ones are wired; see `user.triggers_avoid_vibration()`.)
+                // The `avoid_vibration` advancement trigger: see `avoided_vibration`.
                 return false;
             }
             if info.dampens {
@@ -620,11 +623,25 @@ impl Sim {
         true
     }
 
+    /// The sneaking player `isValidVibration` turned away, when the listener counts for the
+    /// `avoid_vibration` advancement trigger (`canTriggerAvoidVibration`).
+    fn avoided_vibration(&self, user: User, ev: GameEvent, ctx: GameCtx) -> Option<i32> {
+        let id = ctx.source.filter(|id| self.players.contains_key(id))?;
+        let info = self.source_info(id)?;
+        (user.triggers_avoid_vibration() && ev.is(user.listens()) && !info.spectator && info.careful && ev.is(EvTag::IgnoreVibrationsSneaking)).then_some(id)
+    }
+
     fn block_hears(&mut self, p: P, ev: GameEvent, ctx: GameCtx, pos: [f64; 3]) {
         let Some(l) = self.eng.listeners.blocks.get(&p) else { return };
         let Some(user) = l.kind.user() else { return };
         let kind = l.kind;
-        if l.data.current.is_some() || !self.valid_vibration(user, ev, ctx) {
+        if l.data.current.is_some() {
+            return;
+        }
+        if !self.valid_vibration(user, ev, ctx) {
+            if let Some(id) = self.avoided_vibration(user, ev, ctx) {
+                self.adv_player(id, super::commands::triggers::kind::AVOID_VIBRATION);
+            }
             return;
         }
         let dest = center(p);
@@ -651,7 +668,13 @@ impl Sim {
     fn mob_hears(&mut self, id: i32, ev: GameEvent, ctx: GameCtx, pos: [f64; 3]) {
         let Some(m) = self.mobs.list.get(&id) else { return };
         let Some(user) = m.b.vibration_user() else { return };
-        if m.vibration.as_ref().is_some_and(|d| d.current.is_some()) || !self.valid_vibration(user, ev, ctx) {
+        if m.vibration.as_ref().is_some_and(|d| d.current.is_some()) {
+            return;
+        }
+        if !self.valid_vibration(user, ev, ctx) {
+            if let Some(id) = self.avoided_vibration(user, ev, ctx) {
+                self.adv_player(id, super::commands::triggers::kind::AVOID_VIBRATION);
+            }
             return;
         }
         let dest = [m.pos[0], m.pos[1] + m.eye_height(), m.pos[2]];

@@ -79,6 +79,8 @@ fn run_until(t: &mut Sim, ticks: u32, mut test: impl FnMut(&Sim) -> bool) -> boo
 #[test]
 fn a_villager_without_a_job_becomes_a_librarian_at_a_lectern() {
     let mut t = setup("villager-job", 1000);
+    // Walled in: a villager free to stroll off sometimes went beyond reach under load.
+    pen(&mut t, [-4, -4], [8, 5]);
     let lectern = [5, -60, 1];
     place(&mut t, lectern, st("lectern", &[]));
     let v = villager_at(&mut t, [0.5, -60.0, 0.5]);
