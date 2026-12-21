@@ -260,7 +260,8 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: Resume, rx: mpsc::Rec
     c.restore(&rec, uuid);
     resume_game.id = rec.entity_id;
     let (tx, events) = mpsc::unbounded_channel();
-    let join = c.game.join_as(c.uuid, c.name.clone(), Edition::Bedrock, Vec::new().into(), c.profile.clone(), Some(peer.ip()), Some(resume_game), tx).await;
+    let skin = c.java_skin();
+    let join = c.game.join_as(c.uuid, c.name.clone(), Edition::Bedrock, skin, c.profile.clone(), None, Some(peer.ip()), Some(resume_game), tx).await;
     let ok = match join {
         Ok(join) => c.resume_game(join, events, &rec),
         Err(reason) => {
@@ -336,7 +337,8 @@ impl Conn {
         sub.restore(rec, uuid);
         let resume_game = Resume { id: rec.entity_id, sprinting: rec.sprinting, sneaking: rec.sneaking };
         let (tx, events) = mpsc::unbounded_channel();
-        let join = sub.game.join_as(sub.uuid, sub.name.clone(), Edition::Bedrock, Vec::new().into(), sub.profile.clone(), Some(sub.link.peer().ip()), Some(resume_game), tx).await;
+        let skin = sub.java_skin();
+        let join = sub.game.join_as(sub.uuid, sub.name.clone(), Edition::Bedrock, skin, sub.profile.clone(), None, Some(sub.link.peer().ip()), Some(resume_game), tx).await;
         let ok = match join {
             Ok(join) => sub.resume_game(join, events, rec),
             Err(reason) => {
@@ -418,6 +420,7 @@ impl Conn {
         }
         self.login = None;
         self.id = join.id;
+        self.sign_skin();
         self.pos = join.spawn;
         self.dim = join.dim;
         self.chunks_rx = join.world.chunks_ready();

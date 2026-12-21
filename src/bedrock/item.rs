@@ -56,9 +56,10 @@ pub fn potion_of(s: &ItemStack) -> Option<u16> {
 
 /// Bedrock network id, meta and block runtime id of a Java stack.
 pub fn ids(s: &ItemStack) -> (i16, u16, u32) {
-    // A plugin's own item is a real item of its own on Bedrock.
-    if let Some(it) = content::get().and_then(|c| c.of(s)) {
-        return (it.bedrock_id, 0, 0);
+    // A plugin's own item is a real item of its own on Bedrock, and a plugin block's
+    // item says which block it is like any block item: by the block's network id.
+    if let Some((c, it)) = content::get().and_then(|c| Some((c, c.of(s)?))) {
+        return (it.bedrock_id, 0, it.block.map_or(0, |k| data::bedrock_block_hash(&c.blocks[k].id)));
     }
     let info = s.info();
     let meta = match info.name {
@@ -433,8 +434,18 @@ pub fn registry_body() -> Vec<u8> {
 }
 
 /// One plugin item's registry entry: a component-based item laid out as the server's own
-/// data-driven items are (compare `minecraft:breeze_rod` in the vanilla registry).
+/// data-driven items are (compare `minecraft:breeze_rod` in the vanilla registry). A
+/// plugin block's item is listed as vanilla's block items are (`minecraft:stone`): by
+/// name and id only, since the game makes it from the block.
 fn registry_entry(b: &mut Vec<u8>, it: &content::Item) {
+    if it.block.is_some() {
+        b.str(&it.id);
+        b.i16_le(it.bedrock_id);
+        b.bool(false); // not made of components
+        b.zz32(2); // entry version: none
+        crate::nbt::write_bedrock_network(&Compound::new(), b);
+        return;
+    }
     let flag = |v: bool| Tag::Byte(v as i8);
     let value = |v: Tag| {
         let mut c = Compound::new();
@@ -442,7 +453,7 @@ fn registry_entry(b: &mut Vec<u8>, it: &content::Item) {
         Tag::Compound(c)
     };
     let mut textures = Compound::new();
-    textures.insert("default", Tag::String(it.id.clone()));
+    textures.insert("default", Tag::String(it.icon.clone()));
     let mut icon = Compound::new();
     icon.insert("textures", Tag::Compound(textures));
     let mut props = Compound::new();
@@ -493,6 +504,7 @@ fn registry_entry(b: &mut Vec<u8>, it: &content::Item) {
 
 /// The creative inventory's Items tab (the others: 1 construction, 2 nature, 3 equipment).
 const CREATIVE_ITEMS_TAB: u8 = 4;
+const CREATIVE_CONSTRUCTION_TAB: u8 = 1;
 
 static CREATIVE_RAW: &[u8] = include_bytes!("../../assets/bedrock_creative.bin");
 
@@ -552,12 +564,17 @@ pub fn creative() -> &'static Creative {
             }
             list.push((s, group));
         }
-        // Plugin items, in an unnamed group of the Items tab, so creative players can
-        // take them.
+        // Plugin items, in an unnamed group of the Items tab, and plugin blocks, in one
+        // of the Construction tab, so creative players can take them.
         if let Some(c) = content::get() {
-            let group = groups.len() as u16;
-            groups.push((CREATIVE_ITEMS_TAB, String::new(), ItemStack::EMPTY));
-            list.extend(c.items.iter().map(|it| (c.stack(it, 1), group)));
+            for (tab, blocks) in [(CREATIVE_ITEMS_TAB, false), (CREATIVE_CONSTRUCTION_TAB, true)] {
+                let mut of_tab = c.items.iter().filter(|it| it.block.is_some() == blocks).peekable();
+                if of_tab.peek().is_some() {
+                    let group = groups.len() as u16;
+                    groups.push((tab, String::new(), ItemStack::EMPTY));
+                    list.extend(of_tab.map(|it| (c.stack(it, 1), group)));
+                }
+            }
         }
         Creative { groups, items: list }
     })
@@ -779,7 +796,7 @@ mod tests {
 
     #[test]
     fn a_plugin_item_is_a_component_item_in_the_registry() {
-        let wand = content::Item { id: "gems:wand".into(), display: "Magic Wand".into(), max_stack: 1, handheld: true, glint: true, bedrock_id: 890 };
+        let wand = content::Item { id: "gems:wand".into(), display: "Magic Wand".into(), max_stack: 1, handheld: true, glint: true, bedrock_id: 890, icon: "flint_gems_wand".into(), block: None };
         let mut b = Vec::new();
         registry_entry(&mut b, &wand);
         let mut r = Reader::new(&b);
@@ -792,7 +809,7 @@ mod tests {
         walk(&mut r, 10, "", &mut got);
         assert_eq!(r.remaining(), 0, "nothing after the entry");
         for want in [
-            "/components/item_properties/minecraft:icon/textures/default=gems:wand",
+            "/components/item_properties/minecraft:icon/textures/default=flint_gems_wand",
             "/components/item_properties/max_stack_size=1",
             "/components/item_properties/hand_equipped=1",
             "/components/item_properties/foil=1",
@@ -806,7 +823,7 @@ mod tests {
         }
 
         // A plain item says nothing about the hand, the glint or its stack size.
-        let ruby = content::Item { id: "gems:ruby".into(), display: "Ruby".into(), max_stack: 64, handheld: false, glint: false, bedrock_id: 889 };
+        let ruby = content::Item { id: "gems:ruby".into(), display: "Ruby".into(), max_stack: 64, handheld: false, glint: false, bedrock_id: 889, icon: "flint_gems_ruby".into(), block: None };
         let (mut b, mut got) = (Vec::new(), Vec::new());
         registry_entry(&mut b, &ruby);
         let mut r = Reader::new(&b);

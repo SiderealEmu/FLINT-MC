@@ -237,6 +237,7 @@ impl Sim {
         let Some(s) = self.shooter(id) else { return };
         pj::set_owner(&mut m, Some((s.id, s.uuid, s.player)));
         self.add_mob(m);
+        self.used_stat(id, slot);
         let p = self.players.get_mut(&id).unwrap();
         if p.gamemode != 1 {
             let mut st = stack;
@@ -260,6 +261,7 @@ impl Sim {
         // Leads come off (`dropAllLeashConnections`): Flint has no leads yet.
         let m = pj::firework_attached(stack.clone(), &s);
         self.add_mob(m);
+        self.used_stat(id, slot);
         if bedrock {
             // Geyser's push for a Bedrock glider: two blocks a tick the way they look, on
             // top of how they move.

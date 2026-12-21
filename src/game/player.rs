@@ -640,6 +640,7 @@ mod tests {
             pos: Pos { x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, pitch: 0.0, on_ground: true },
             properties: Arc::new([]),
             bedrock: None,
+            skin: None,
             equipment: Arc::new(Default::default()),
             look: Default::default(),
             shoulders: [None; 2],

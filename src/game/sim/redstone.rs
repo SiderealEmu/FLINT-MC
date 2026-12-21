@@ -396,6 +396,9 @@ impl Sim {
                 }
                 return lerp_discrete(sum / size as f32);
             }
+            if ty == "command_block" {
+                return self.command_block_signal(p);
+            }
             if ty == "chiseled_bookshelf" {
                 return self.bookshelf_comparator(p);
             }

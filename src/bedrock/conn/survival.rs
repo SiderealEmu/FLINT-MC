@@ -1182,9 +1182,31 @@ impl Conn {
         self.attributes(&[("minecraft:player.level", level as f32, 24791.0, 0.0), ("minecraft:player.experience", progress.clamp(0.0, 1.0), 1.0, 0.0)]);
     }
 
+    /// The size of the player's own body, which the client collides with. A client shrinks
+    /// its player when it dies and does not grow it back by itself: Mojang's server sends
+    /// 0.2 x 0.2 at the death and 0.6 x 1.8 after the respawn. Without the second one the
+    /// player walks part of the way into blocks from then on (and suffocates in them).
+    pub(super) fn own_size(&mut self, width: f32, height: f32) {
+        const KEY_WIDTH: u32 = 53;
+        const KEY_HEIGHT: u32 = 54;
+        let id = self.id;
+        self.send(SET_ACTOR_DATA, |b| {
+            b.uvar64(id as u64);
+            b.uvar(2);
+            meta(b, KEY_WIDTH, META_T_F32);
+            b.f32_le(width);
+            meta(b, KEY_HEIGHT, META_T_F32);
+            b.f32_le(height);
+            b.uvar(0);
+            b.uvar(0);
+            b.uvar64(0);
+        });
+    }
+
     pub(super) fn died_event(&mut self, message: &str) {
         self.dead = true;
         self.attributes(&[("minecraft:health", 0.0, 20.0, 20.0)]);
+        self.own_size(0.2, 0.2);
         let msg = message.to_string();
         self.send(DEATH_INFO, |b| {
             b.str(&msg);
@@ -1202,6 +1224,7 @@ impl Conn {
             b.uvar64(id as u64);
         });
         self.own_data();
+        self.own_size(0.6, 1.8);
         self.teleport(pos);
         self.center = None;
         self.update_chunks();

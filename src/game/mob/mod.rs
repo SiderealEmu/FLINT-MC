@@ -405,6 +405,13 @@ pub enum Action {
         xp: i32,
         drop: bool,
     },
+    /// A statistic for a player (`ServerPlayer.awardStat`), counted by mob code: the damage
+    /// a mob resisted or absorbed, say.
+    Stat {
+        player: i32,
+        stat: crate::game::stats::Stat,
+        n: i32,
+    },
     /// Something for the End's dragon fight (`sim::dragon_fight`).
     Fight(dragon::FightEvent),
     /// `passenger.startRiding(vehicle, force)`: a mob pulled into a boat or a minecart, a

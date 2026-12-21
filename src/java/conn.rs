@@ -3,6 +3,7 @@
 use super::codec::{FrameReader, FrameWriter};
 use super::packets::{JavaPut, angle, cb, offline_uuid, sb, status_json, unpack_block_pos};
 use crate::config::Config;
+use crate::data::java_blocks::shown;
 use crate::data::{self, generated as ids};
 use crate::game::{DamageKind, Dig, Edition, EntityKind, EntitySnapshot, Event, EventRx, GameHandle, PlayerSnapshot, Pos, ToGame, inventory};
 use crate::net::buf::{Put, Reader};
@@ -21,6 +22,7 @@ use uuid::Uuid;
 
 mod blockfx;
 mod cmd;
+mod plugin_blocks;
 mod tune;
 
 /// Data shared by all Java connections, built once at startup.
@@ -464,6 +466,14 @@ async fn login(
         c.wr.enable_encryption(&keys.server_to_client_key, &keys.server_to_client_iv);
     }
 
+    // Offline mode with skins.offline_lookup: the skin of the Mojang account by this name.
+    if !shared.online {
+        if let Some(skins) = crate::skin::service().filter(|s| s.offline_lookup()) {
+            let who = name.clone();
+            properties = tokio::task::spawn_blocking(move || skins.offline_properties(&who)).await.map(|p| p.to_vec()).unwrap_or_default();
+        }
+    }
+
     // 26.4 flow: setup_compression, then login_finished with the compression flag; both
     // sides switch on compression right after login_acknowledged.
     let compress = cfg.java.compression_threshold >= 0;
@@ -654,7 +664,8 @@ async fn login(
     // ---- play ----
     let (tx, rx) = mpsc::unbounded_channel();
     let properties: Arc<[super::auth::Property]> = properties.into();
-    let join = match game.join(uuid, name.clone().into(), Edition::Java, properties.clone(), None, Some(peer.ip()), tx).await {
+    let skin = skin_for_bedrock(&properties);
+    let join = match game.join_as(uuid, name.clone().into(), Edition::Java, properties.clone(), None, skin.clone().flatten(), Some(peer.ip()), None, tx).await {
         Ok(j) => j,
         Err(reason) => {
             c.send(cb::DISCONNECT, |b| b.text_nbt(&reason));
@@ -663,6 +674,10 @@ async fn login(
         }
     };
     let id = join.id;
+    if skin.is_none() {
+        fetch_skin_for_bedrock(&game, id, properties.clone());
+    }
+    let _seen_by_java = crate::skin::service().map(|s| s.java_player());
     log::debug!("{name} ({peer}) is entity {id}");
     game.send(ToGame::ViewDistance { id, view: sim_view });
     game.set_listing(id, allows_listing);
@@ -823,13 +838,18 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: crate::game::Resume, 
     let properties: Arc<[super::auth::Property]> = rec.properties.iter().map(|(n, v, s)| super::auth::Property { name: n.clone(), value: v.clone(), signature: s.clone() }).collect();
     resume_game.id = rec.entity_id;
     let (tx, rx) = mpsc::unbounded_channel();
-    let join = match game.join_as(uuid, name.clone(), Edition::Java, properties.clone(), None, Some(peer.ip()), Some(resume_game), tx).await {
+    let skin = skin_for_bedrock(&properties);
+    let join = match game.join_as(uuid, name.clone(), Edition::Java, properties.clone(), None, skin.clone().flatten(), Some(peer.ip()), Some(resume_game), tx).await {
         Ok(j) => j,
         Err(reason) => {
             c.send(cb::DISCONNECT, |b| b.text_nbt(&reason));
             return c.flush().await;
         }
     };
+    if skin.is_none() {
+        fetch_skin_for_bedrock(&game, join.id, properties.clone());
+    }
+    let _seen_by_java = crate::skin::service().map(|s| s.java_player());
     let view = rec.view.clamp(2, cfg.view_distance.max(2));
     game.send(ToGame::ViewDistance { id: join.id, view: rec.sim_view.clamp(2, cfg.view_distance.max(2) as i32) });
     game.set_listing(join.id, rec.allows_listing);
@@ -839,6 +859,24 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: crate::game::Resume, 
     p.sneaking = rec.sneaking;
     p.teleport_id = rec.teleport_id.max(1);
     play(p, peer, rx, join, Some(rec)).await
+}
+
+/// A Java player's skin as Bedrock viewers get it, if it is at hand: `Some(None)` when the
+/// player has none to show, `None` when it has to be fetched first.
+fn skin_for_bedrock(properties: &[super::auth::Property]) -> Option<Option<Arc<[u8]>>> {
+    crate::skin::service().map_or(Some(None), |s| s.bedrock_skin_cached(properties))
+}
+
+/// Download and convert a Java player's skin off this task, and hand it to the game when
+/// it is ready (`ToGame::SetSkin`): Bedrock viewers see the built-in skin until then.
+fn fetch_skin_for_bedrock(game: &GameHandle, id: i32, properties: Arc<[super::auth::Property]>) {
+    let Some(skins) = crate::skin::service() else { return };
+    let game = game.clone();
+    tokio::spawn(async move {
+        if let Ok(Some(skin)) = tokio::task::spawn_blocking(move || skins.bedrock_skin(&properties)).await {
+            game.send(ToGame::SetSkin { id, bedrock: Some(skin), java: None });
+        }
+    });
 }
 
 /// A dimension's `minecraft:dimension_type` registry id (the order the client received in
@@ -906,6 +944,12 @@ struct Play {
     /// Mobs this client was shown.
     mobs: HashSet<i32>,
     sneaking: bool,
+    /// The plugin block the server is digging for this player (`plugin_blocks`), the one
+    /// it just broke that way, and the player's real block breaking speed (base and
+    /// modifiers), which the client is not told meanwhile.
+    slow_dig: Option<[i32; 3]>,
+    slow_broke: Option<[i32; 3]>,
+    break_speed: Option<(f64, Vec<(String, f64, u8)>)>,
     /// The walking keys last passed on (`ToGame::Input`).
     ride_keys: u8,
     dead: bool,
@@ -965,6 +1009,9 @@ impl Play {
             entities: HashMap::new(),
             mobs: HashSet::new(),
             sneaking: false,
+            slow_dig: None,
+            slow_broke: None,
+            break_speed: None,
             ride_keys: 0,
             dead: false,
             absorption: 0.0,
@@ -1161,6 +1208,7 @@ impl Play {
     /// Go to another dimension (vanilla `ServerPlayer.teleport` to another level): the
     /// client drops its chunks and entities and loads the new dimension.
     fn change_dimension(&mut self, c: &crate::game::DimChange) {
+        self.end_slow_dig();
         self.dim = c.dim;
         self.world = c.world.clone();
         self.chunks_rx = c.world.chunks_ready();
@@ -1287,7 +1335,7 @@ impl Play {
         let r = crate::game::recipe::recipes();
         self.c.send(cb::UPDATE_RECIPES, |b| b.bytes(&r.update_recipes));
         // Tab list: ourselves and everyone already online.
-        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, properties: self.properties.clone(), bedrock: None, equipment: Arc::new(Default::default()), look: Default::default(), dim: self.dim, shoulders: [None; 2] };
+        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, properties: self.properties.clone(), bedrock: None, skin: None, equipment: Arc::new(Default::default()), look: Default::default(), dim: self.dim, shoulders: [None; 2] };
         self.player_info_add(std::iter::once(&me).chain(others.iter()));
         for o in others {
             if o.dim == self.dim {
@@ -1388,7 +1436,7 @@ impl Play {
         self.abilities();
         let r = crate::game::recipe::recipes();
         self.c.send(cb::UPDATE_RECIPES, |b| b.bytes(&r.update_recipes));
-        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, properties: self.properties.clone(), bedrock: None, equipment: Arc::new(Default::default()), look: Default::default(), dim: self.dim, shoulders: [None; 2] };
+        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, properties: self.properties.clone(), bedrock: None, skin: None, equipment: Arc::new(Default::default()), look: Default::default(), dim: self.dim, shoulders: [None; 2] };
         self.player_info_add(std::iter::once(&me).chain(others.iter()));
         for o in others {
             if o.dim == self.dim {
@@ -1565,7 +1613,7 @@ impl Play {
             EntityKind::Tnt { .. } => data::items::entity_type("tnt"),
         };
         // A falling block's spawn data is the block state it shows.
-        let spawn_data = if let EntityKind::FallingBlock(s) = e.kind { s as i32 } else { 0 };
+        let spawn_data = if let EntityKind::FallingBlock(s) = e.kind { shown(s) as i32 } else { 0 };
         self.c.send(cb::ADD_ENTITY, |b| {
             b.var(e.id);
             b.uuid(&e.uuid);
@@ -1605,7 +1653,7 @@ impl Play {
                     b.var(*fuse);
                     b.u8(9);
                     b.var(ser::BLOCK_STATE);
-                    b.var(*state as i32);
+                    b.var(shown(*state) as i32);
                 }
             }
             b.u8(0xff);
@@ -1850,8 +1898,18 @@ impl Play {
                 let seq = r.var()?;
                 let dig = |a| ToGame::Dig { id: me, action: a, x, y, z, seq };
                 match action {
-                    0 => self.game.send(dig(Dig::Start)),
-                    2 => self.game.send(dig(Dig::Abort)),
+                    0 => {
+                        self.game.send(dig(Dig::Start));
+                        // A plugin's block is dug by the server (`plugin_blocks`): the
+                        // dig is to finish by itself, the client never says it has.
+                        if self.begin_slow_dig([x, y, z]) {
+                            self.game.send(ToGame::Dig { id: me, action: Dig::Finish, x, y, z, seq: 0 });
+                        }
+                    }
+                    2 => {
+                        self.end_slow_dig();
+                        self.game.send(dig(Dig::Abort));
+                    }
                     3 => self.game.send(dig(Dig::Finish)),
                     4 => self.game.send(ToGame::DropHeld { id: me, all: true }),
                     5 => self.game.send(ToGame::DropHeld { id: me, all: false }),
@@ -1997,6 +2055,7 @@ impl Play {
             sb::CHUNK_BATCH_RECEIVED => self.batch_received(),
             sb::PLAYER_LOADED => {}
             sb::SIGN_UPDATE | sb::EDIT_BOOK => self.fx_packet(id, &mut r)?,
+            sb::SET_COMMAND_BLOCK => self.cmd_packet(id, &mut r)?,
             _ => {}
         }
         Ok(())
@@ -2029,6 +2088,29 @@ impl Play {
                 self.player_info_add(std::iter::once(p));
                 if p.dim == self.dim {
                     self.spawn_player(p);
+                }
+            }
+            // Another player's profile changed (a Bedrock player's skin came back signed): a
+            // client only reads a profile when the player is added, so they are taken off the
+            // tab list and put back, and their body with them.
+            Event::PlayerSkin { player: p, java, .. } => {
+                if *java && p.id != self.id {
+                    if self.tab.remove(&p.uuid) {
+                        self.c.send(cb::PLAYER_INFO_REMOVE, |b| {
+                            b.var(1);
+                            b.uuid(&p.uuid);
+                        });
+                        self.player_info_add(std::iter::once(p));
+                    }
+                    if self.entities.remove(&p.id).is_some() {
+                        self.c.send(cb::REMOVE_ENTITIES, |b| {
+                            b.var(1);
+                            b.var(p.id);
+                        });
+                        if p.dim == self.dim {
+                            self.spawn_player(p);
+                        }
+                    }
                 }
             }
             // Someone else went to another dimension: gone from here, or arrived here.
@@ -2097,10 +2179,12 @@ impl Play {
                 if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
                     self.c.send(cb::BLOCK_UPDATE, |b| {
                         b.block_pos(*x, *y, *z);
-                        b.var(*state as i32);
+                        b.var(shown(*state) as i32);
                     });
                 }
+                self.slow_dig_block_changed([*x, *y, *z]);
             }
+            Event::BlockLight(list) => self.plugin_block_light(list),
             Event::BlockAction { x, y, z, action, param, block } => {
                 if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
                     self.c.send(cb::BLOCK_EVENT, |b| {
@@ -2169,7 +2253,10 @@ impl Play {
                 }
             }
             Event::BlockBroken { by, x, y, z, state } => {
-                if *by != self.id && self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
+                // The one who broke it has seen it break, unless the server did the
+                // digging for them (a plugin's block).
+                let own = *by == self.id && !self.shows_own_break([*x, *y, *z]);
+                if !own && self.loaded.contains(&ChunkPos::of_block(*x, *z)) && !self.plugin_break_effect([*x, *y, *z], *state) {
                     self.c.send(cb::LEVEL_EVENT, |b| {
                         b.i32_be(2001); // particles and sound of a block breaking
                         b.block_pos(*x, *y, *z);
@@ -2185,6 +2272,8 @@ impl Play {
                         b.block_pos(*x, *y, *z);
                         b.u8(*stage as u8);
                     });
+                } else {
+                    self.own_break_progress([*x, *y, *z], *stage);
                 }
             }
             Event::EntitySpawned(e) => self.spawn_entity(e),
@@ -2535,6 +2624,7 @@ impl Play {
                             }
                         }
                     });
+                    self.after_attributes(list);
                 }
             }
             Event::Look { id, look } => {
