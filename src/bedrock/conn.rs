@@ -2695,6 +2695,24 @@ impl Conn {
                     });
                 }
             }
+            Event::BedrockItemBreak { pos, item } => {
+                if self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
+                    // BDS 1.26.71: six puffs of the item's own particle; an egg's are crumbs of
+                    // the item (particle 14, with its id above).
+                    let data = match item.info().name {
+                        "snowball" => 15,
+                        "ice_ball" => 105,
+                        _ => 14 | (super::item::ids(item).0 as i32) << 16,
+                    };
+                    for _ in 0..6 {
+                        self.send(LEVEL_EVENT, |b| {
+                            b.zz32(2009);
+                            b.vec3(pos[0] as f32, pos[1] as f32, pos[2] as f32);
+                            b.zz32(data);
+                        });
+                    }
+                }
+            }
             Event::BedrockLevelEventNbt { pos, id, body } => {
                 if self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
                     self.send(LEVEL_EVENT_GENERIC, |b| {

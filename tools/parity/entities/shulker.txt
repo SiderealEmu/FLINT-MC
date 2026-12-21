@@ -1,0 +1,118 @@
+# Shulker shells: opening (they are summoned without AI but wanting to be open) moves what is
+# in the way, up, down and sideways; what falls on them lands on the shell (vanilla
+# Shulker.onPeekAmountChange, makeBoundingBox).
+area 6400 0 6447 31
+cmd fill 6400 -60 0 6447 -52 31 air
+# on the floor, with something on top of the closed shell
+cmd summon shulker 6402.5 -60 2.5 {Tags:["s0"],NoAI:1b,PersistenceRequired:1b,DeathLootTable:"minecraft:empty",Peek:100b}
+cmd summon armor_stand 6402.5 -59 2.5 {Tags:["o0"]}
+cmd summon shulker 6406.5 -60 2.5 {Tags:["s1"],NoAI:1b,PersistenceRequired:1b,DeathLootTable:"minecraft:empty",Peek:30b}
+cmd summon pig 6406.7 -59 2.6 {Tags:["o1"],NoAI:1b,PersistenceRequired:1b,DeathLootTable:"minecraft:empty"}
+cmd summon shulker 6410.5 -60 2.5 {Tags:["s2"],NoAI:1b,PersistenceRequired:1b,DeathLootTable:"minecraft:empty"}
+cmd summon armor_stand 6410.5 -57 2.5 {Tags:["o2"]}
+# a grown shell, and one off the middle of its block
+cmd summon shulker 6414.9 -60.3 2.1 {Tags:["s3"],NoAI:1b,PersistenceRequired:1b,DeathLootTable:"minecraft:empty",Peek:100b,attributes:[{id:"minecraft:scale",base:2.0d}]}
+cmd summon armor_stand 6414.5 -58 2.5 {Tags:["o3"]}
+# on walls: each way, with something in front
+cmd setblock 6420 -58 8 stone
+cmd summon shulker 6421.5 -58 8.5 {Tags:["s4"],NoAI:1b,PersistenceRequired:1b,DeathLootTable:"minecraft:empty",Peek:100b,AttachFace:4b}
+cmd summon armor_stand 6422.4 -58 8.5 {Tags:["o4"],NoGravity:1b}
+cmd setblock 6428 -58 8 stone
+cmd summon shulker 6427.5 -58 8.5 {Tags:["s5"],NoAI:1b,PersistenceRequired:1b,DeathLootTable:"minecraft:empty",Peek:100b,AttachFace:5b}
+cmd summon armor_stand 6426.6 -58 8.5 {Tags:["o5"],NoGravity:1b}
+cmd setblock 6432 -58 8 stone
+cmd summon shulker 6432.5 -58 9.5 {Tags:["s6"],NoAI:1b,PersistenceRequired:1b,DeathLootTable:"minecraft:empty",Peek:100b,AttachFace:2b}
+cmd summon pig 6432.5 -58 10.4 {Tags:["o6"],NoAI:1b,PersistenceRequired:1b,DeathLootTable:"minecraft:empty",NoGravity:1b}
+cmd setblock 6436 -58 12 stone
+cmd summon shulker 6436.5 -58 11.5 {Tags:["s7"],NoAI:1b,PersistenceRequired:1b,DeathLootTable:"minecraft:empty",Peek:100b,AttachFace:3b}
+cmd summon pig 6436.5 -58 10.6 {Tags:["o7"],NoAI:1b,PersistenceRequired:1b,DeathLootTable:"minecraft:empty",NoGravity:1b}
+# under a ceiling
+cmd setblock 6440 -56 8 stone
+cmd summon shulker 6440.5 -57 8.5 {Tags:["s8"],NoAI:1b,PersistenceRequired:1b,DeathLootTable:"minecraft:empty",Peek:100b,AttachFace:1b}
+cmd summon armor_stand 6440.5 -59.1 8.5 {Tags:["o8"],NoGravity:1b}
+# holding on to nothing on that side: it turns to the face there is
+cmd summon shulker 6404.5 -60 16.5 {Tags:["s9"],NoAI:1b,PersistenceRequired:1b,DeathLootTable:"minecraft:empty",Peek:100b,AttachFace:4b}
+# a minecart and an item on a shell
+cmd summon shulker 6408.5 -60 16.5 {Tags:["s10"],NoAI:1b,PersistenceRequired:1b,DeathLootTable:"minecraft:empty",Peek:100b}
+cmd summon minecart 6408.5 -59 16.5 {Tags:["o10"]}
+cmd summon shulker 6412.5 -60 16.5 {Tags:["s11"],NoAI:1b,PersistenceRequired:1b,DeathLootTable:"minecraft:empty",Peek:100b}
+cmd summon item 6412.6 -59 16.5 {Tags:["o11"],Item:{id:"minecraft:stone",count:1},PickupDelay:32767s}
+# someone inside the block when it opens sideways, against a wall
+cmd setblock 6420 -60 16 stone
+cmd setblock 6423 -60 16 stone
+cmd summon shulker 6421.5 -60 16.5 {Tags:["s12"],NoAI:1b,PersistenceRequired:1b,DeathLootTable:"minecraft:empty",Peek:100b,AttachFace:4b}
+cmd summon armor_stand 6422.3 -60 16.5 {Tags:["o12"]}
+probe s0p data get entity @e[tag=s0,limit=1] Pos
+probe s0f data get entity @e[tag=s0,limit=1] AttachFace
+probe s0k data get entity @e[tag=s0,limit=1] Peek
+probe s1p data get entity @e[tag=s1,limit=1] Pos
+probe s1f data get entity @e[tag=s1,limit=1] AttachFace
+probe s1k data get entity @e[tag=s1,limit=1] Peek
+probe s2p data get entity @e[tag=s2,limit=1] Pos
+probe s2f data get entity @e[tag=s2,limit=1] AttachFace
+probe s2k data get entity @e[tag=s2,limit=1] Peek
+probe s3p data get entity @e[tag=s3,limit=1] Pos
+probe s3f data get entity @e[tag=s3,limit=1] AttachFace
+probe s3k data get entity @e[tag=s3,limit=1] Peek
+probe s4p data get entity @e[tag=s4,limit=1] Pos
+probe s4f data get entity @e[tag=s4,limit=1] AttachFace
+probe s4k data get entity @e[tag=s4,limit=1] Peek
+probe s5p data get entity @e[tag=s5,limit=1] Pos
+probe s5f data get entity @e[tag=s5,limit=1] AttachFace
+probe s5k data get entity @e[tag=s5,limit=1] Peek
+probe s6p data get entity @e[tag=s6,limit=1] Pos
+probe s6f data get entity @e[tag=s6,limit=1] AttachFace
+probe s6k data get entity @e[tag=s6,limit=1] Peek
+probe s7p data get entity @e[tag=s7,limit=1] Pos
+probe s7f data get entity @e[tag=s7,limit=1] AttachFace
+probe s7k data get entity @e[tag=s7,limit=1] Peek
+probe s8p data get entity @e[tag=s8,limit=1] Pos
+probe s8f data get entity @e[tag=s8,limit=1] AttachFace
+probe s8k data get entity @e[tag=s8,limit=1] Peek
+probe s9p data get entity @e[tag=s9,limit=1] Pos
+probe s9f data get entity @e[tag=s9,limit=1] AttachFace
+probe s9k data get entity @e[tag=s9,limit=1] Peek
+probe s10p data get entity @e[tag=s10,limit=1] Pos
+probe s10f data get entity @e[tag=s10,limit=1] AttachFace
+probe s10k data get entity @e[tag=s10,limit=1] Peek
+probe s11p data get entity @e[tag=s11,limit=1] Pos
+probe s11f data get entity @e[tag=s11,limit=1] AttachFace
+probe s11k data get entity @e[tag=s11,limit=1] Peek
+probe s12p data get entity @e[tag=s12,limit=1] Pos
+probe s12f data get entity @e[tag=s12,limit=1] AttachFace
+probe s12k data get entity @e[tag=s12,limit=1] Peek
+probe o0 data get entity @e[tag=o0,limit=1] Pos
+probe o1 data get entity @e[tag=o1,limit=1] Pos
+probe o2 data get entity @e[tag=o2,limit=1] Pos
+probe o3 data get entity @e[tag=o3,limit=1] Pos
+probe o4 data get entity @e[tag=o4,limit=1] Pos
+probe o5 data get entity @e[tag=o5,limit=1] Pos
+probe o6 data get entity @e[tag=o6,limit=1] Pos
+probe o7 data get entity @e[tag=o7,limit=1] Pos
+probe o8 data get entity @e[tag=o8,limit=1] Pos
+probe o10 data get entity @e[tag=o10,limit=1] Pos
+probe o11 data get entity @e[tag=o11,limit=1] Pos
+probe o12 data get entity @e[tag=o12,limit=1] Pos
+step 30
+# (What stands on a closing shell follows it a tick later in Flint, whose mobs all see the
+# others as they were when the tick began: so nothing stands on these.)
+cmd kill @e[type=armor_stand]
+cmd kill @e[type=pig]
+cmd kill @e[type=minecart]
+cmd kill @e[type=item]
+step 1
+cmd execute as @e[type=shulker] run data merge entity @s {Peek:0b}
+step 25
+cmd execute as @e[type=shulker] run data merge entity @s {Peek:60b}
+step 5
+cmd execute as @e[type=shulker] run data merge entity @s {Peek:10b}
+step 20
+# taken somewhere else they close
+cmd execute as @e[type=shulker,tag=s0] run tp @s 6400.2 -60 24.9
+cmd execute as @e[type=shulker,tag=s4] run tp @s 6404.2 -59.6 24.9
+step 5
+cmd kill @e[type=shulker]
+step 25
+cmd kill @e[type=item]
+cmd fill 6400 -60 0 6447 -52 31 air
+step 1

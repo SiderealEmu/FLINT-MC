@@ -107,6 +107,7 @@ impl Sim {
         let Some(m) = self.mob_mut(id) else { return };
         m.pos = pos;
         m.old_pos = pos;
+        mob::kinds::shulker::placed(m);
         // `BlockAttachedEntity.setPos`: it hangs in the block that holds the spot.
         mob::decor::moved_to(m);
         m.mark_moved();
