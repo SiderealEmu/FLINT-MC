@@ -577,6 +577,7 @@ Features that touch things far from where they start. Add a line when you add on
 | Armor stands | A stand shoves a minecart to ride within half a block of it, and is shoved back: asked for while the stand ticks, done after the mob pass (the cart is another entity). Dispensers stand one up in the block they face, or put armor on a stand standing there | sim/decor.rs `decor_note` (`Note::CartShove`), `dispense_armor_stand`, `dispense_onto_stand` |
 | Trial spawners | Players within the required range (14 blocks by default) and in sight, their effects; mobs made up to 4 blocks away and followed up to 47; item spawners above a player or mob | sim/trial.rs `trial_detect`, `trial_spawn_mob`, `trial_item_spawner` |
 | Vaults | Players within 4.5 blocks | sim/vault.rs `vault_connect`, `vault_update_connected` |
+| Structure blocks and the jigsaw block's Generate button | Triggered by a redstone signal or an operator's editor packet. Saving reads a box of up to 48 blocks a side that starts up to 48 blocks away, with the entities in it; Detect reads the block entities of loaded chunks within 80 blocks; loading writes such a box (blocks, block entities, entities) through the generation region; Generate grows pieces up to 128 blocks from the jigsaw. The template store is global | sim/commands/structblock.rs `template_from_world`, `sb_detect_size`; sim/commands/place.rs `place_template_at`, `jigsaw_generate_at` |
 
 ## Vanilla facts this design relies on
 

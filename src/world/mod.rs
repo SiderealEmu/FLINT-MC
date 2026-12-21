@@ -67,7 +67,13 @@ pub struct LiveChunk {
     generated: AtomicBool,
     dirty: AtomicBool,
     last_used: AtomicU32,
+    /// The worldgen heightmaps (WORLD_SURFACE_WG, OCEAN_FLOOR_WG) as vanilla's live chunk
+    /// has them: made when first asked for and never updated, gone when the chunk unloads.
+    wg_heights: Mutex<WgHeights>,
 }
+
+/// A chunk's two worldgen heightmaps (first free y per column), each None until asked for.
+pub type WgHeights = [Option<Box<[i32; 256]>>; 2];
 
 /// How new terrain is made.
 #[derive(Clone, Debug)]
@@ -146,6 +152,8 @@ pub struct World {
     template: Arc<Chunk>,
     /// Terrain generation for worlds with vanilla terrain (None: superflat template).
     pipeline: Option<Arc<pipeline::Pipeline>>,
+    /// What `structure_generator` answers with in a superflat world (made on first use).
+    flat_generator: OnceLock<Option<worldgen::terrain::Generator>>,
     /// Surface chunks for players' far view (the overworld of a world with vanilla terrain).
     far: Option<far::Far>,
     template_java: OnceLock<Arc<JavaChunk>>,
@@ -344,8 +352,19 @@ impl World {
                     }
                 }
                 write_gzip_nbt(&dir.join("data/minecraft/world_gen_settings.dat"), &ws)?;
-            } else {
+            } else if opts.seed.trim().is_empty() {
                 std::fs::write(dir.join("data/minecraft/world_gen_settings.dat"), NEW_WORLD_GEN)?;
+            } else {
+                // A superflat world has a seed too (slime chunks, where structures go).
+                let mut ws = {
+                    let mut out = Vec::new();
+                    flate2::read::GzDecoder::new(NEW_WORLD_GEN).read_to_end(&mut out)?;
+                    nbt::read_root(&out).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?
+                };
+                if let Some(Tag::Compound(data)) = ws.get_mut("data") {
+                    data.insert("seed", Tag::Long(parse_seed(&opts.seed)));
+                }
+                write_gzip_nbt(&dir.join("data/minecraft/world_gen_settings.dat"), &ws)?;
             }
             created = true;
         }
@@ -468,6 +487,7 @@ impl World {
             dim: dim::Dim::Overworld,
             template,
             pipeline,
+            flat_generator: OnceLock::new(),
             far,
             template_java: OnceLock::new(),
             template_bedrock: OnceLock::new(),
@@ -539,6 +559,7 @@ impl World {
             dim: d,
             template: Arc::new(template),
             pipeline,
+            flat_generator: OnceLock::new(),
             far: None,
             template_java: OnceLock::new(),
             template_bedrock: OnceLock::new(),
@@ -720,6 +741,7 @@ impl World {
             generated: AtomicBool::new(generated),
             dirty: AtomicBool::new(dirty),
             last_used: AtomicU32::new(self.now()),
+            wg_heights: Mutex::new([None, None]),
         });
         w.insert(pos, live.clone());
         self.ticks.lock().load_chunk(pos, &live.chunk.read().extra, self.game_time());
@@ -968,6 +990,44 @@ impl World {
     /// The terrain generator (None in superflat worlds).
     pub fn generator(&self) -> Option<&worldgen::terrain::Generator> {
         self.pipeline.as_ref().map(|p| &p.generator)
+    }
+
+    /// The generator structures are placed with (`/place`, the jigsaw block): the terrain
+    /// generator, or in a superflat overworld one that answers like vanilla's
+    /// `FlatLevelSource` with the template's column. `generator()` stays None there.
+    pub fn structure_generator(&self) -> Option<&worldgen::terrain::Generator> {
+        if let Some(p) = &self.pipeline {
+            return Some(&p.generator);
+        }
+        if self.dim != dim::Dim::Overworld {
+            return None;
+        }
+        let flat = self.flat_generator.get_or_init(|| {
+            let t = &self.template;
+            let layers: Vec<u16> = (0..HEIGHT).map(|y| t.get(0, y, 0)).collect();
+            let biome = registry().biome("plains")?;
+            worldgen::terrain::Generator::flat(&layers, biome, self.seed, MIN_Y, HEIGHT).map_err(|e| log::warn!("no structure generator for the flat world: {e}")).ok()
+        });
+        flat.as_ref()
+    }
+
+    /// A loaded chunk's worldgen heightmaps as far as they were asked for (see `LiveChunk`).
+    pub fn wg_heights(&self, pos: ChunkPos) -> Option<WgHeights> {
+        let l = self.loaded(pos)?;
+        let maps = l.wg_heights.lock().clone();
+        maps.iter().any(|m| m.is_some()).then_some(maps)
+    }
+
+    /// Keep a loaded chunk's worldgen heightmaps (those it has none of yet).
+    pub fn set_wg_heights(&self, pos: ChunkPos, maps: WgHeights) {
+        if let Some(l) = self.loaded(pos) {
+            let mut have = l.wg_heights.lock();
+            for (h, m) in have.iter_mut().zip(maps) {
+                if h.is_none() {
+                    *h = m;
+                }
+            }
+        }
     }
 
     /// The structure starts of this world's chunks (None in superflat worlds).
@@ -1488,6 +1548,11 @@ fn fix_block_entity(c: &mut Chunk, x: i32, y: i32, z: i32, prev: u16, state: u16
             if name == "chain_command_block" {
                 // Vanilla's `newBlockEntity`: a new chain command block is always active.
                 be.insert("auto", Tag::Byte(1));
+            }
+            if name == "structure_block" {
+                // `new StructureBlockEntity`: its mode is the block's (clients read a
+                // missing mode as DATA).
+                be.insert("mode", Tag::String(r.prop(state, "mode").unwrap_or("load").to_ascii_uppercase()));
             }
             c.block_entities.insert(key, be);
         }

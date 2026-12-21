@@ -619,6 +619,7 @@ impl Sim {
                 self.flora_neighbor_changed(state, p);
                 self.test_block_neighbor_changed(state, p);
                 self.command_block_neighbor_changed(state, p);
+                self.structure_block_neighbor_changed(state, p);
             }
             Kind::Liquid => self.liquid_neighbor_changed(state, p),
             k => self.redstone_neighbor_changed(k, state, p, block, moved),

@@ -629,7 +629,16 @@ pub struct Region<'a> {
     pub anchors: super::super::df::Anchors,
     /// `getRandom()`: the "worldgen_region_random" positional random at the chunk's corner.
     pub random: Random,
+    /// Live worlds only (None while chunks generate): the worldgen heightmaps as a full
+    /// chunk has them in vanilla. `LevelChunk` keeps only the four final heightmaps
+    /// current; a `_WG` one is made on its first read (`ChunkAccess.getHeightmap`) and
+    /// never updated after, so a structure put into a live world keeps reading the ground
+    /// as it was when it first asked. Chunks by position; a read adds the missing entry.
+    pub frozen_wg: Option<std::cell::RefCell<FrozenWg>>,
 }
+
+/// Per chunk: the frozen WORLD_SURFACE_WG and OCEAN_FLOOR_WG maps (first free y per column).
+pub type FrozenWg = std::collections::HashMap<(i32, i32), [Option<Box<[i32; 256]>>; 2]>;
 
 impl<'a> Region<'a> {
     #[inline]
@@ -677,6 +686,17 @@ impl<'a> Region<'a> {
     /// `getHeight(type, x, z)`: the first free y.
     #[inline]
     pub fn height_at(&self, hm: Hm, x: i32, z: i32) -> i32 {
+        if let Some(frozen) = &self.frozen_wg {
+            let (which, now) = match hm {
+                Hm::WorldSurfaceWg => (0, Hm::WorldSurface),
+                Hm::OceanFloorWg => (1, Hm::OceanFloor),
+                _ => return self.chunk(x, z).first_free(hm, x & 15, z & 15),
+            };
+            let mut frozen = frozen.borrow_mut();
+            let maps = frozen.entry((x >> 4, z >> 4)).or_default();
+            let map = maps[which].get_or_insert_with(|| Box::new(self.chunk(x, z).extra.heights[now as usize]));
+            return map[((x & 15) + (z & 15) * 16) as usize];
+        }
         self.chunk(x, z).first_free(hm, x & 15, z & 15)
     }
     pub fn heightmap_pos(&self, hm: Hm, p: P) -> P {
@@ -698,8 +718,14 @@ impl<'a> Region<'a> {
         }
         #[cfg(test)]
         trace_set(self.cx, self.cz, p, s, flags);
+        let live = self.frozen_wg.is_some();
         let ch = self.chunk_mut(p.x, p.z);
         let (lx, lz) = (p.x & 15, p.z & 15);
+        // `LevelChunk.setBlockState` turns down every kind of air in a section that holds
+        // only air (a chunk being generated turns down plain air alone, as `set_block` does).
+        if live && is_air(s) && p.y >= ch.min_y && p.y < ch.min_y + ch.height && ch.extra.non_air[((p.y - ch.min_y) >> 4) as usize] == 0 {
+            return false;
+        }
         let old = ch.set_block(lx, p.y, lz, s);
         if p.y >= ch.min_y && p.y < ch.min_y + ch.height {
             let i = ch.idx(lx, p.y, lz) as u32;
