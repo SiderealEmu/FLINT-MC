@@ -500,6 +500,15 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   sent moving, so a room of cushions costs almost nothing. Bedrock players see Bedrock's own
   cushion actor with what Mojang's server sends: the colour, the box, the flags, the seat,
   and the place, sit and break sounds tied to the cushion.
+- Mannequins, the player figures new in 26.x, as in vanilla 26.4.1: a mannequin is a
+  living entity the size of a player that keeps a profile (a name, a whole profile with
+  id and skin properties, or a skin texture and model of its own), which skin layers are
+  hidden, its main hand, its pose (standing, crouching, swimming, gliding, sleeping), an
+  immovable switch that holds it in the air and a description line under its name (or
+  none). All of it is saved in vanilla's format and sent to Java clients in their own
+  formats; like vanilla the server never looks a profile up, the client does. It can be
+  hurt, killed and dressed like any living entity, and a `/data merge` changes it in place
+  and sends only the values that changed, so map makers can pose one without it flickering.
 - Dropped items and experience orbs in fire, lava and cactus, as in vanilla 26.4.1: both
   have 5 health; fire sets them alight for 8 seconds and lava for 15, burning takes a
   point every second, fire a point a tick (soul fire two), lava four, cactus one, so an
@@ -1224,6 +1233,14 @@ identity, so a login naming a player who is already on the console is taken as a
   Bedrock server and Flint and compares every packet about the cushion (its actor and data,
   the seat, the links, the sounds and the break burst): they match except for the reasoned
   lines in its `expected_diffs.txt`.
+- **Mannequins.** One scenario (`mannequins.txt`: 17 mannequins with every saved setting,
+  each kind of profile, poses and their sizes, falling, held still in the air, floating,
+  hurt, killed and changed with `/data merge`, about 2,000 recorded values) matches vanilla
+  on every value. [`tools/mannequin_bot.py`](../tools/mannequin_bot.py) (16 checks: the
+  spawn packet and its data with only the values that differ from the client's defaults,
+  each profile form as the client reads it, hand, layers, pose, description and a hidden
+  one, the update after `/data merge`, equipment, a hit and a death) passes against Flint
+  and against the vanilla server alike.
 - **Items in fire.** Unit tests in `sim/entity_fire_tests.rs` (8) and one scenario
   (`item_fire.txt`: items in fire, soul fire, a lava pit, a lava cauldron and on a cactus,
   netherite in fire and deep lava, an orb in fire, an item falling into fire, burning items

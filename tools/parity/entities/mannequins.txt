@@ -1,0 +1,70 @@
+# Mannequins (26.x, vanilla Mannequin/Avatar): what they keep (profile, hidden layers, main
+# hand, pose, immovable, description), falling or held still, hurt and killed.
+area 5024 0 5055 63
+# m12: water to float in
+cmd fill 5025 -63 48 5025 -61 48 water
+step 20
+cmd summon mannequin 5025.5 -60 4.5 {Tags:["m1"]}
+cmd summon mannequin 5025.5 -57 8.5 {Tags:["m2"]}
+cmd summon mannequin 5025.5 -57 12.5 {Tags:["m3"],immovable:1b,Motion:[0.0,0.5,0.0]}
+cmd summon mannequin 5025.5 -60 16.5 {Tags:["m4"],profile:"Notch"}
+cmd summon mannequin 5027.5 -60 16.5 {Tags:["m4b"],profile:{name:"Steve",id:[I;1,2,3,4],properties:[{name:"textures",value:"e30="}]}}
+cmd summon mannequin 5029.5 -60 16.5 {Tags:["m4c"],profile:"not a name"}
+cmd summon mannequin 5031.5 -60 16.5 {Tags:["m4d"],profile:{id:[I;5,6,7,8],texture:"entity/player/wide/alex",model:"slim"}}
+cmd summon mannequin 5025.5 -60 20.5 {Tags:["m5"],pose:"crouching"}
+cmd summon mannequin 5025.5 -60 24.5 {Tags:["m6"],hidden_layers:["hat","cape"],main_hand:"left"}
+cmd summon mannequin 5025.5 -60 28.5 {Tags:["m7"],description:"Hello"}
+cmd summon mannequin 5027.5 -60 28.5 {Tags:["m7b"],hide_description:1b,description:"Gone"}
+cmd summon mannequin 5029.5 -60 28.5 {Tags:["m7c"],description:{text:"Hi",color:"red"}}
+cmd summon mannequin 5025.5 -60 32.5 {Tags:["m8"]}
+cmd summon mannequin 5025.5 -60 36.5 {Tags:["m9"],pose:"dying"}
+cmd summon mannequin 5025.5 -60 40.5 {Tags:["m10"]}
+cmd summon mannequin 5025.5 -60 44.5 {Tags:["m11"],immovable:1b}
+cmd summon mannequin 5025.5 -61 48.5 {Tags:["m12"]}
+probe m1.health data get entity @e[tag=m1,limit=1] Health
+probe m1.pose data get entity @e[tag=m1,limit=1] pose
+probe m1.immovable data get entity @e[tag=m1,limit=1] immovable
+probe m1.hand data get entity @e[tag=m1,limit=1] main_hand
+probe m1.layers data get entity @e[tag=m1,limit=1] hidden_layers
+probe m1.profile data get entity @e[tag=m1,limit=1] profile
+probe m1.desc data get entity @e[tag=m1,limit=1] description
+probe m1.hide data get entity @e[tag=m1,limit=1] hide_description
+probe m1.ground data get entity @e[tag=m1,limit=1] OnGround
+probe m2.pos data get entity @e[tag=m2,limit=1] Pos
+probe m2.motion data get entity @e[tag=m2,limit=1] Motion
+probe m3.pos data get entity @e[tag=m3,limit=1] Pos
+probe m3.motion data get entity @e[tag=m3,limit=1] Motion
+probe m4.name data get entity @e[tag=m4,limit=1] profile.name
+probe m4.id data get entity @e[tag=m4,limit=1] profile.id
+probe m4b.name data get entity @e[tag=m4b,limit=1] profile.name
+probe m4b.id data get entity @e[tag=m4b,limit=1] profile.id
+probe m4b.props data get entity @e[tag=m4b,limit=1] profile.properties[0].value
+probe m4c.profile data get entity @e[tag=m4c,limit=1] profile
+probe m4d.id data get entity @e[tag=m4d,limit=1] profile.id
+probe m4d.texture data get entity @e[tag=m4d,limit=1] profile.texture
+probe m4d.model data get entity @e[tag=m4d,limit=1] profile.model
+probe m5.pose data get entity @e[tag=m5,limit=1] pose
+probe m6.layers data get entity @e[tag=m6,limit=1] hidden_layers
+probe m6.hand data get entity @e[tag=m6,limit=1] main_hand
+probe m7.desc data get entity @e[tag=m7,limit=1] description
+probe m7b.desc data get entity @e[tag=m7b,limit=1] description
+probe m7b.hide data get entity @e[tag=m7b,limit=1] hide_description
+probe m7c.desc data get entity @e[tag=m7c,limit=1] description.text
+probe m7c.color data get entity @e[tag=m7c,limit=1] description.color
+probe m8.there execute if entity @e[tag=m8]
+probe m8.health data get entity @e[tag=m8,limit=1] Health
+probe m8.death data get entity @e[tag=m8,limit=1] DeathTime
+probe m8.hurt data get entity @e[tag=m8,limit=1] HurtTime
+probe m9.pose data get entity @e[tag=m9,limit=1] pose
+probe m10.pose data get entity @e[tag=m10,limit=1] pose
+probe m10.immovable data get entity @e[tag=m10,limit=1] immovable
+probe m11.pos data get entity @e[tag=m11,limit=1] Pos
+probe m11.health data get entity @e[tag=m11,limit=1] Health
+probe m12.pos data get entity @e[tag=m12,limit=1] Pos
+step 5
+cmd damage @e[tag=m8,limit=1] 5
+cmd data merge entity @e[tag=m10,limit=1] {pose:"sleeping",immovable:1b}
+cmd damage @e[tag=m11,limit=1] 3
+step 15
+cmd damage @e[tag=m8,limit=1] 30
+step 30

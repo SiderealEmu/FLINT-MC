@@ -82,7 +82,9 @@ ender dragon, natural spawning, riding and jockeys.
 - [ ] Display entities on Bedrock: item displays (not shown yet), names on displays and
   interactions, the exact line gap of text, displays that are turned or stretched (a
   resource pack could draw them); none of it has been seen on a real Bedrock client yet
-- [ ] Mannequins
+- [x] Mannequins (26.x player figures: profile, hidden skin layers, main hand, pose,
+  immovable, description; posed with `/data merge`)
+  - [ ] Mannequin gaps: not shown to Bedrock players yet
 - [x] Cushions (new in 26.x: placing them on top of blocks, sitting on them, breaking them)
   - [ ] Cushion gaps: spawn protection is not checked before a hit breaks one; a cushion
     dropped by lightning is not kept from burning for its first 20 ticks; above fences and

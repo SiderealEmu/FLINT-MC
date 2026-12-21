@@ -1331,7 +1331,8 @@ pub fn display_gone(id: i32, ty: u16) -> Option<(u32, Vec<u8>)> {
 
 /// Whether Bedrock gets no actor for a type (item displays, markers).
 pub fn not_shown(t: u16) -> bool {
-    super::display::hidden(t)
+    // Mannequins are players to Bedrock (an actor of type player is not drawn): not shown yet.
+    super::display::hidden(t) || t == crate::game::mob::types_gen::id::MANNEQUIN
 }
 
 fn actor_event_packet(id: i32, event: u8) -> (u32, Vec<u8>) {
