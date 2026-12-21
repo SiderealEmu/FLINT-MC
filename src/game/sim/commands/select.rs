@@ -262,6 +262,19 @@ impl Sim {
         t
     }
 
+    /// A player's display name from the profile alone (joining and leaving players are not
+    /// in the player list): the same as `display_name` gives a player.
+    pub(in crate::game::sim) fn profile_display_name(&self, uuid: Uuid, name: &str) -> Text {
+        let mut hover = Compound::new();
+        hover.insert("action", Tag::String("show_entity".into()));
+        hover.insert("id", Tag::String("minecraft:player".into()));
+        hover.insert("uuid", Tag::IntArray(uuid_ints(uuid)));
+        hover.insert("name", Text::plain(name).0);
+        let mut c = self.team_decorate_holder(name, Text::plain(name)).into_compound();
+        c.insert("hover_event", Tag::Compound(hover));
+        Text(Tag::Compound(c)).suggest(&format!("/tell {name} ")).insertion(name)
+    }
+
     /// Scoreboard tags (`/tag`, `Tags` in saves).
     pub(in crate::game::sim) fn ent_tags(&self, id: i32) -> Vec<String> {
         if let Some(m) = self.mob(id) {

@@ -514,8 +514,9 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   sneaking, not when someone already sits there), with vanilla's sit and get-up sounds; any
   entity can be put on one with `/ride`. A hit breaks it into its item (keeping a custom
   name; nothing for a creative player, nothing when `entity_drops` is off, and not at all
-  for an adventure player), with wool particles of its colour; it also breaks when what
-  held it goes, in fire, in lava or by lightning. It is saved in vanilla's format (its
+  for an adventure player or for anyone held back by spawn protection), with wool
+  particles of its colour; it also breaks when what held it goes, in fire, in lava or by
+  lightning (whose item cannot burn for its first second). It is saved in vanilla's format (its
   block and colour). Like vanilla it checks its support only every 101st tick and is never
   sent moving, so a room of cushions costs almost nothing. Bedrock players see Bedrock's own
   cushion actor with what Mojang's server sends: the colour, the box, the flags, the seat,

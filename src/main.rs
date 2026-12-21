@@ -50,6 +50,10 @@ fn main() {
         std::process::exit(upgrade::sockets::wait_for(pid));
     }
     logger::init();
+    // Take in the processes that later live updates leave behind, so that an old process
+    // can end instead of waiting in a chain (the oldest one that does this stays as the
+    // waiter for the server).
+    upgrade::sockets::adopt_orphans();
     let path = std::env::args().nth(1).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("flint.toml"));
     let cfg = match config::Config::load(&path) {
         Ok(c) => c,

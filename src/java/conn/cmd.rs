@@ -70,11 +70,71 @@ fn put_advancement(b: &mut Vec<u8>, tree: &crate::game::advancement::Tree, i: us
 }
 
 impl Play {
+    /// A system message: not for a client that hides chat in its settings, unless it goes
+    /// above the hotbar (vanilla `acceptsSystemMessages`).
     pub(super) fn system_chat(&mut self, text: &Text, overlay: bool) {
+        if self.chat_mode != 2 || overlay {
+            self.raw_system_chat(text, overlay);
+        }
+    }
+
+    pub(super) fn raw_system_chat(&mut self, text: &Text, overlay: bool) {
         self.c.send(cb::SYSTEM_CHAT, |b| {
             put_text(b, text);
             b.bool(overlay);
         });
+    }
+
+    /// A chat message (`ServerPlayer.sendChatMessage`), only for a client that shows chat:
+    /// a player's own message as an unsigned player chat packet, what commands say as a
+    /// disguised one. The client decorates both from the chat type.
+    pub(super) fn chat_line(&mut self, line: &crate::game::chat::Line) {
+        if self.chat_mode != 0 {
+            return;
+        }
+        let Some(ty) = line.kind.java_id() else {
+            return self.raw_system_chat(&line.text(), false);
+        };
+        let ty = ty + 1; // a registry entry, not an inline chat type
+        match &line.player {
+            Some(p) => {
+                let index = self.chat_index;
+                self.chat_index += 1;
+                self.c.send(cb::PLAYER_CHAT, |b| {
+                    b.var(index);
+                    b.uuid(&p.sender);
+                    b.var(0); // the sender's message index: 0 without a chat session
+                    b.bool(false); // no signature
+                    b.str(&p.body);
+                    b.i64_be(p.timestamp);
+                    b.i64_be(p.salt);
+                    b.var(0); // last seen messages
+                    b.bool(false); // no unsigned content
+                    b.var(0); // filter mask: pass through
+                    b.var(ty);
+                    put_text(b, &line.name);
+                    b.bool(line.target.is_some());
+                    if let Some(t) = &line.target {
+                        put_text(b, t);
+                    }
+                });
+            }
+            None => self.c.send(cb::DISGUISED_CHAT, |b| {
+                put_text(b, &line.content);
+                b.var(ty);
+                put_text(b, &line.name);
+                b.bool(line.target.is_some());
+                if let Some(t) = &line.target {
+                    put_text(b, t);
+                }
+            }),
+        }
+    }
+
+    /// Disconnect at once with `reason` (the connection closes once it is written).
+    pub(super) fn kick_now(&mut self, reason: &Text) {
+        self.c.send(cb::DISCONNECT, |b| reason.write_java(b));
+        self.kicked = true;
     }
 
     /// The command tree this player may use, and their permission level (entity event

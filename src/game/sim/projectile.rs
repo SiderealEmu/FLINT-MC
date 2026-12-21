@@ -1022,8 +1022,8 @@ impl Sim {
                 combat::hurt(mm, cx, d, amount)
             })
             .unwrap_or(false)
-        } else if !self.plugin_entity_damage(t.id, amount, kind, attacker) {
-            // A plugin cancelled the damage.
+        } else if !self.plugin_entity_damage(t.id, amount, kind, attacker) || self.breaking_denied_at(t.id, attacker) {
+            // A plugin cancelled the damage, or it is a cushion the shooter may not break.
             false
         } else {
             let d = Damage { kind, attacker, direct: Some(m.id), pos: Some([t.pos[0] - kx, t.pos[1], t.pos[2] - kz]) };

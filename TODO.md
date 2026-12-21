@@ -103,9 +103,8 @@ the ender dragon, natural spawning, riding and jockeys.
     a left main hand, and Java's built-in skins set by `texture` or `model` (the default skin
     is shown); not yet seen on a real Bedrock client
 - [x] Cushions (new in 26.x: placing them on top of blocks, sitting on them, breaking them)
-  - [ ] Cushion gaps: spawn protection is not checked before a hit breaks one; above fences
-    and walls the support test uses their collision box, not their outline; Bedrock's "Sit"
-    button on touch screens (no interactive tags in Flint yet)
+  - [ ] Cushion gaps: above fences and walls the support test uses their collision box, not
+    their outline; Bedrock's "Sit" button on touch screens (no interactive tags in Flint yet)
 - [x] Dropped items and experience orbs burning in fire, lava and cactus (vanilla timing),
   with `Invulnerable`, `invulnerable_time` and `HasVisualFire` kept and obeyed
 - [x] Dropped items and experience orbs moving as in vanilla: water and lava currents,
@@ -154,7 +153,7 @@ the ender dragon, natural spawning, riding and jockeys.
   fishing, beacons, lightning, arrows and the rest)
 - [ ] Advancement triggers whose feature is still missing: items picked up that someone threw,
   shearing equipment off mobs, spear charges, building the wither, raids (Hero
-  of the Village, Voluntary Exile), falls after wind charges, honey block slides, allays
+  of the Village, Voluntary Exile), allays
 - [x] Skins across editions: Java skins and capes shown to Bedrock players, and Bedrock skins
   to Java players (Java only accepts skins signed by Mojang, so they are signed once through
   MineSkin; see [docs/skins.md](docs/skins.md))
@@ -200,7 +199,8 @@ the ender dragon, natural spawning, riding and jockeys.
   max-world-size, log-ips, allow-flight and the floating kick, chat and command spam kicks,
   hardcore, resource packs, bug-report-link, the code of conduct, prevent-proxy-connections,
   max-tick-time, rate-limit, enable-query, initial-enabled-packs and initial-disabled-packs,
-  enable-legacy-status (pings from clients older than 1.7), simulation-distance.
+  enable-legacy-status (pings from clients older than 1.7), simulation-distance,
+  allowed-connection-ids (only clients whose address carries one of the ids get an answer).
 
 ## Networking and testing
 
