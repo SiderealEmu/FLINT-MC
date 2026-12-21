@@ -92,7 +92,7 @@ gets closer to the reference.
 
 ## The scripts
 
-`bedrock_diff list` prints them; they live in `scenarios.go`, `scenarios2.go`, `scenarios_sound.go` and `scenarios_bundle.go`.
+`bedrock_diff list` prints them; they live in `scenarios.go`, `scenarios2.go`, `scenarios_sound.go`, `scenarios_bundle.go` and `scenarios_brush.go`.
 
 | Script | What it plays |
 | --- | --- |
@@ -110,6 +110,8 @@ gets closer to the reference.
 | `sounds` | doors, a trapdoor, a gate, a button, a lever, a chest, placing, tilling, lighting, throwing, a hit, eating, a bucket: what the player and a bystander hear |
 | `bundle` | a bundle is filled in the inventory screen (two stacks, too much, exactly what fits), stacks and part of a stack come back out, the rest is thrown out by using it |
 | `bundlechest` | a bundle goes into a chest, is filled there, is found with its contents when the chest is opened again, and comes back out |
+| `brush` | a brush on suspicious sand, one tap per stroke: the stages the block shows, the block crumbling, plain stone, gravel covering itself up again, what a bystander hears |
+| `brushfast` | a brush held down on suspicious sand (a tap every tick): the block takes a stroke every ten ticks (checks only) |
 | `water` | kelp, seagrass, bubble columns and waterlogged blocks keep their water, as chunks and as block changes |
 
 A script is a function that gets an `Env`: `Join` a client, `Console` a command on the

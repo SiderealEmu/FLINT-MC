@@ -308,8 +308,12 @@ pub fn java_update_tag(ty: &str, be: &crate::nbt::Compound) -> crate::nbt::Compo
             }
         }
         "brushable_block" => {
-            if let Some(v) = be.get("item") {
-                out.insert("item", v.clone());
+            // The find and the face it is brushed from (the game adds that one while the
+            // block is being brushed: it is never saved).
+            for k in ["item", "hit_direction"] {
+                if let Some(v) = be.get(k) {
+                    out.insert(k, v.clone());
+                }
             }
         }
         "trial_spawner" => out = crate::game::trial::trial_update_tag(be),

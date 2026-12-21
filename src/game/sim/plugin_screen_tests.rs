@@ -313,3 +313,127 @@ fn an_item_menu_shows_items_that_nobody_can_take() {
     assert_eq!(screens(&drain(&mut rx), 54), ["closed"]);
     assert!(s.plugins.screens.menus.is_empty() && s.players[&id].menu.kind == MenuKind::Inventory);
 }
+
+/// A toast is the same event for everyone; a book reaches a Java player as a written
+/// book their hand is shown for a moment, and a Bedrock player as pages for a window.
+#[test]
+fn toasts_and_books_reach_each_edition_its_own_way() {
+    use crate::game::blockfx::Fx;
+    use crate::nbt::Tag;
+    let _content = crate::plugin::content::tests::with_test_blocks();
+    let mut s = sim("plugin_toasts_books");
+    let (java, mut jrx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let (bedrock, mut brx) = join(&mut s, [2.5, -60.0, 0.5]);
+    s.players.get_mut(&bedrock).unwrap().snap.edition = crate::game::Edition::Bedrock;
+    s.run_tick();
+    drain(&mut jrx);
+    drain(&mut brx);
+
+    let toast = |title: &str, message: &str, icon: Option<&str>| pl::Toast { title: title.into(), message: message.into(), icon: icon.map(String::from) };
+    let toasts = |rx: &mut Rx| -> Vec<String> {
+        drain(rx)
+            .iter()
+            .filter_map(|e| match &**e {
+                Event::Toast { title, message, icon } => {
+                    let own = crate::plugin::content::get().and_then(|c| c.of(icon)).map(|i| i.id.clone());
+                    Some(format!("{title} | {message} | {}", own.unwrap_or_else(|| icon.info().name.to_string())))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    // The text, and the item to picture: a vanilla one, a plugin's own, or a bell.
+    assert_eq!(s.show_toast(java, &toast("§6Kit ready", "Type /kits", Some("minecraft:chest"))), Ok(()));
+    assert_eq!(s.show_toast(java, &toast("Shard found", "", Some("flint_test:shard"))), Ok(()));
+    assert_eq!(s.show_toast(bedrock, &toast("Hello", "", None)), Ok(()));
+    assert_eq!(toasts(&mut jrx), ["§6Kit ready | Type /kits | chest", "Shard found |  | flint_test:shard"]);
+    assert_eq!(toasts(&mut brx), ["Hello |  | bell"]);
+    // What is wrong with a toast is said, and nothing is shown.
+    assert_eq!(s.show_toast(java, &toast(" ", "", None)), Err("a toast needs a title".into()));
+    assert_eq!(s.show_toast(java, &toast("a\nb", "", None)), Err("a toast's title is one line of at most 256 characters".into()));
+    assert_eq!(s.show_toast(java, &toast("a", &"x".repeat(257), None)), Err("a toast's message is one line of at most 256 characters".into()));
+    assert_eq!(s.show_toast(java, &toast("a", "", Some("minecraft:nothing"))), Err("unknown item minecraft:nothing".into()));
+    assert_eq!(s.show_toast(java + 50, &toast("a", "", None)), Err("that player is not online".into()));
+    assert!(toasts(&mut jrx).is_empty());
+
+    // A book for a Java player: the hand shows a written book with the pages, the
+    // client is told to open it, and the hand shows again what it holds. The inventory
+    // itself never changes.
+    let stone = ItemStack::new(crate::data::items::item_id("stone").unwrap(), 3);
+    let selected = s.players[&java].inv.selected;
+    s.players.get_mut(&java).unwrap().inv.set(selected, stone.clone());
+    s.run_tick();
+    drain(&mut jrx);
+    let book = |pages: &[&str]| pl::Book { title: "Rules".into(), author: "Flint".into(), pages: pages.iter().map(|p| p.to_string()).collect() };
+    assert_eq!(s.show_book(java, &book(&["One", "§lTwo§r\nlines"])), Ok(()));
+    let shown: Vec<String> = drain(&mut jrx)
+        .iter()
+        .filter_map(|e| match &**e {
+            Event::Inventory { slots, cursor: None, .. } if slots.len() == 1 && slots[0].0 as usize == selected => {
+                let s = &slots[0].1;
+                Some(match s.component("written_book_content") {
+                    Some(Tag::Compound(c)) => {
+                        let pages: Vec<String> = match c.get("pages") {
+                            Some(Tag::List(_, l)) => l.iter().map(|p| crate::command::snbt::to_snbt(p)).collect(),
+                            _ => Vec::new(),
+                        };
+                        format!(
+                            "hand {}x{} {} by {} resolved {} pages {}",
+                            s.info().name,
+                            s.count,
+                            crate::command::snbt::to_snbt(c.get("title").unwrap()),
+                            c.str("author").unwrap_or(""),
+                            c.int("resolved").unwrap_or(0),
+                            pages.join(" ")
+                        )
+                    }
+                    _ => format!("hand {}x{}", s.info().name, s.count),
+                })
+            }
+            Event::Fx(Fx::OpenBook { offhand }) => Some(format!("open book offhand {offhand}")),
+            Event::Book { .. } => Some("pages".into()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        ["hand written_bookx1 {raw:\"Rules\"} by Flint resolved 1 pages {raw:\"One\"} {raw:\"§lTwo§r\nlines\"}", "open book offhand false", "hand stonex3"]
+    );
+    assert!(s.players[&java].inv.slots[selected].stacks_with(&stone) && s.players[&java].inv.slots[selected].count == 3);
+
+    // A Bedrock player gets the pages themselves and no item at all.
+    assert_eq!(s.show_book(bedrock, &book(&["One", "Two"])), Ok(()));
+    let got: Vec<String> = drain(&mut brx)
+        .iter()
+        .filter_map(|e| match &**e {
+            Event::Book { title, pages } => Some(format!("{title}: {}", pages.join(" / "))),
+            Event::Inventory { .. } => Some("inventory".into()),
+            Event::Fx(Fx::OpenBook { .. }) => Some("open book".into()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(got, ["Rules: One / Two"]);
+
+    // A book takes the screen: a form that was open is closed and answered so, and a
+    // menu closes.
+    assert_eq!(s.show_form("menus", java, menu("Open")), Ok(1));
+    assert_eq!(s.show_book(java, &book(&["One"])), Ok(()));
+    assert!(s.plugins.screens.forms.is_empty());
+    assert_eq!(forms(&drain(&mut jrx)), ["form 1 Open", "close"]);
+    let shop = pl::ItemMenu { title: "Shop".into(), rows: 1, items: vec![pl::MenuItem { slot: 0, item: stack("minecraft:bread") }] };
+    assert_eq!(s.show_menu("menus", bedrock, shop), Ok(2));
+    assert!(s.plugin_menu(bedrock).is_some());
+    assert_eq!(s.show_book(bedrock, &book(&["One"])), Ok(()));
+    assert!(s.plugin_menu(bedrock).is_none());
+    assert!(drain(&mut brx).iter().any(|e| matches!(&**e, Event::ScreenClosed { .. })));
+
+    // What is wrong with a book is said.
+    assert_eq!(s.show_book(java, &book(&[])), Err("a book has 1 to 100 pages, not 0".into()));
+    assert_eq!(s.show_book(java, &book(&["x"; 101])), Err("a book has 1 to 100 pages, not 101".into()));
+    assert_eq!(s.show_book(java, &book(&["ok", &"x".repeat(1025)])), Err("page 2 is longer than 1024 characters".into()));
+    let long = pl::Book { title: "t".repeat(33), ..book(&["x"]) };
+    assert_eq!(s.show_book(java, &long), Err("a book's title is one line of at most 32 characters".into()));
+    assert_eq!(s.show_book(java + 50, &book(&["x"])), Err("that player is not online".into()));
+    s.players.get_mut(&java).unwrap().dead = true;
+    assert_eq!(s.show_book(java, &book(&["x"])), Err("that player is dead".into()));
+}

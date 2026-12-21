@@ -15,7 +15,11 @@ impl log::Log for Logger {
         }
         let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let (h, m, s) = ((secs / 3600) % 24, (secs / 60) % 60, secs % 60);
-        let _ = writeln!(std::io::stderr().lock(), "[{h:02}:{m:02}:{s:02} {}] {}", r.level(), r.args());
+        // One write per line: stderr is unbuffered, and during a live update the old and
+        // the new process share the terminal, so a line written in pieces would mix with
+        // the other process's lines.
+        let line = format!("[{h:02}:{m:02}:{s:02} {}] {}\n", r.level(), r.args());
+        let _ = std::io::stderr().lock().write_all(line.as_bytes());
     }
     fn flush(&self) {}
 }

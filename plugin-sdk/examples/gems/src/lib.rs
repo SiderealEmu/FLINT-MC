@@ -17,6 +17,9 @@
 //!   particles (`on_block_place` names the block like any other);
 //! - `/gems` hands out a wand, rubies and the two blocks (operators), `/gems count`
 //!   counts rubies.
+//!
+//! The plugin also declares an icon: a small picture that goes into text. `icon` gives
+//! the text that shows it, and `/gems count` ends its answer with it.
 
 use flint_plugin::prelude::*;
 use std::collections::HashMap;
@@ -25,6 +28,7 @@ const RUBY: &str = "gems:ruby";
 const WAND: &str = "gems:wand";
 const RUBY_ORE: &str = "gems:ruby_ore";
 const RUBY_BLOCK: &str = "gems:ruby_block";
+const GEM_ICON: &str = "gems:gem";
 
 #[derive(Default)]
 struct Gems {
@@ -59,6 +63,8 @@ impl Plugin for Gems {
                     .light(6)
                     .needs(ToolLevel::Stone),
             )
+            // A picture for text: the ruby again, as tall as a line.
+            .icon(CustomIcon::new("gem", include_bytes!("../assets/ruby.png")))
     }
 
     fn enable() -> Result<Self, String> {
@@ -72,7 +78,8 @@ impl Plugin for Gems {
             return Outcome::Allow;
         };
         match args.first().map(String::as_str) {
-            Some("count") => server::reply(&format!("§dYou hold {} rubies", rubies(p.id))),
+            // An icon takes the colour of the text around it: white shows it as drawn.
+            Some("count") => server::reply(&format!("§dYou hold {} rubies §f{}", rubies(p.id), flint_plugin::icon(GEM_ICON))),
             None if p.is_op(2) => {
                 let given = p.give(WAND, 1).and_then(|_| p.give(RUBY, 8)).and_then(|_| p.give(RUBY_ORE, 4)).and_then(|_| p.give(RUBY_BLOCK, 4));
                 match given {

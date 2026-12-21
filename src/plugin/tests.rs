@@ -9,7 +9,7 @@ use std::time::Duration;
 
 fn wasm_dir() -> Option<PathBuf> {
     let d = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("plugin-sdk/target/wasm32-wasip2/release");
-    if ["hello", "showcase", "misbehave", "warden", "gems", "menus"].iter().all(|n| d.join(format!("{n}.wasm")).is_file()) {
+    if ["hello", "showcase", "misbehave", "warden", "gems", "menus", "bank"].iter().all(|n| d.join(format!("{n}.wasm")).is_file()) {
         return Some(d);
     }
     let how = "build the example plugins: cd plugin-sdk && cargo build --release --target wasm32-wasip2 --workspace";
@@ -243,6 +243,17 @@ impl Host for Mock {
     fn set_tab_list(&mut self, id: i32, header: &str, footer: &str) {
         self.log.push(format!("tab list {id} {header} / {footer}"));
     }
+    fn show_toast(&mut self, id: i32, toast: &Toast) -> Result<(), String> {
+        if toast.icon.as_deref() == Some("minecraft:nothing") {
+            return Err("unknown item minecraft:nothing".into());
+        }
+        self.log.push(format!("toast {id} {} | {} | {}", toast.title, toast.message, toast.icon.as_deref().unwrap_or("-")));
+        Ok(())
+    }
+    fn show_book(&mut self, id: i32, book: &Book) -> Result<(), String> {
+        self.log.push(format!("book {id} {} by {}: {}", book.title, book.author, book.pages.join(" // ").replace('\n', "/")));
+        Ok(())
+    }
     fn run_command(&mut self, line: &str) -> Vec<String> {
         self.log.push(format!("run {line}"));
         Vec::new()
@@ -468,8 +479,14 @@ fn plugins_bring_their_own_items() {
     assert_eq!(picture(&java, "assets/gems/textures/block/ruby_block_top.png"), Some(true));
     assert_eq!(picture(&bedrock, "textures/blocks/gems/ruby_ore.png"), Some(true));
     assert_eq!(picture(&bedrock, "textures/blocks/gems/ruby_block_top.png"), Some(true));
+    // An icon is a character with a picture: a font file for Java, a glyph sheet for Bedrock.
+    assert_eq!(reg.icons.iter().map(|i| (i.id.as_str(), i.ch)).collect::<Vec<_>>(), [("gems:gem", '\u{E300}')]);
+    assert_eq!(picture(&java, "assets/gems/textures/font/gem.png"), Some(true));
+    assert!(java.iter().any(|(n, _)| n == "assets/minecraft/font/default.json"));
+    assert_eq!(picture(&bedrock, "font/glyph_E3.png"), Some(true));
 
     // From then on the plugin uses its items by id like any other.
+    let _content = content::tests::with_content(reg);
     let mut g = Mock::new();
     g.players[0].op_level = 2;
     rt.enable_all(&mut g);
@@ -480,6 +497,10 @@ fn plugins_bring_their_own_items() {
     let log = g.take();
     assert!(log.contains(&"give 1 gems:wand 1".to_string()) && log.contains(&"give 1 gems:ruby 8".to_string()), "{log:?}");
     assert!(log.contains(&"give 1 gems:ruby_ore 4".to_string()) && log.contains(&"give 1 gems:ruby_block 4".to_string()), "{log:?}");
+    // The plugin asks for the text of its icon and puts it into a chat line.
+    assert!(rt.on_command(&mut g, command(&cmds, "gems"), CommandSender::Player(steve.clone()), &args(&["count"])));
+    let log = g.take();
+    assert!(log.iter().any(|l| l.starts_with("msg 1 §dYou hold ") && l.ends_with(" rubies §f\u{E300}")), "{log:?}");
     // Someone who is not an operator mines for them instead.
     let alex = g.get(2).unwrap();
     assert!(rt.on_command(&mut g, command(&cmds, "gems"), CommandSender::Player(alex.clone()), &[]));
@@ -616,6 +637,20 @@ fn plugins_put_forms_and_bars_on_screens() {
     assert_eq!(g.take(), ["msg 1 §7Come again (4 clicks)"]);
     rt.on_menu_close(&mut g, "menus", &steve, 101);
     assert!(g.take().is_empty());
+
+    // A toast, with the item the plugin wants pictured; what the server says is wrong
+    // with one reaches the player.
+    run(&mut rt, &mut g, "toast", &[]);
+    assert_eq!(g.take(), ["toast 1 §6Kit ready | Type /kits to pick it | minecraft:chest"]);
+    run(&mut rt, &mut g, "toast", &["minecraft:nothing"]);
+    assert_eq!(g.take(), ["msg 1 §cunknown item minecraft:nothing"]);
+    // A book to read: its pages, nothing given.
+    run(&mut rt, &mut g, "rules", &[]);
+    assert_eq!(
+        g.take(),
+        ["book 1 Server rules by Flint: §lRules§r//1. Be kind./2. No griefing./3. Have fun. // Kits//\
+          /kits hands out a starter kit.//leave-kit gives it back. // That is all.//§2Close the book to play."]
+    );
 }
 
 #[test]
@@ -666,6 +701,111 @@ fn storage_survives_restarts_and_plugins_talk() {
             "msg 1 Flint 9.9.9 for Java 26.4.1 and Bedrock 1.26.70; time 0 weather Weather::Clear keep_inventory=false; biome minecraft:plains top y=?; plugins: showcase,warden; start #2"
         ]
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A web server for one request: answers 204 and hands back what it was sent.
+fn hook_server() -> (u16, std::thread::JoinHandle<String>) {
+    use std::io::{Read, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    let h = std::thread::spawn(move || {
+        let (mut s, _) = l.accept().unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let mut got = Vec::new();
+        let mut buf = [0u8; 4096];
+        loop {
+            let n = s.read(&mut buf).unwrap_or(0);
+            got.extend_from_slice(&buf[..n]);
+            let text = String::from_utf8_lossy(&got).to_ascii_lowercase();
+            if let Some(end) = text.find("\r\n\r\n") {
+                let want: usize = text.split("content-length: ").nth(1).and_then(|t| t.split("\r\n").next()).and_then(|t| t.trim().parse().ok()).unwrap_or(0);
+                if got.len() >= end + 4 + want {
+                    break;
+                }
+            }
+            if n == 0 {
+                break;
+            }
+        }
+        s.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n").unwrap();
+        String::from_utf8_lossy(&got).into_owned()
+    });
+    (port, h)
+}
+
+#[test]
+fn plugins_keep_a_database_and_reach_only_the_hosts_they_are_allowed() {
+    let Some(dir) = folder("bank", &["bank"]) else { return };
+    let (port, hook) = hook_server();
+    std::fs::create_dir_all(dir.join("bank")).unwrap();
+    std::fs::write(dir.join("bank/config.toml"), format!("start = 100\nwebhook = \"http://127.0.0.1:{port}/hook\"\n")).unwrap();
+    let allowed: std::collections::BTreeMap<String, Vec<String>> = [("bank".to_string(), vec![format!("127.0.0.1:{port}")])].into();
+    let with_network = Settings { network: Arc::new(net::Policy::parse(&allowed)), ..settings(&dir) };
+    let mut g = Mock::new();
+    let mut rt = Runtime::load(&with_network).expect("plugins load");
+    rt.enable_all(&mut g);
+    assert_eq!(rt.list(), vec![("bank".into(), "0.1.0".into(), true)]);
+    let cmds = rt.take_commands().expect("commands");
+    let (steve, alex) = (g.get(1).unwrap(), g.get(2).unwrap());
+    let run = |rt: &mut Runtime, g: &mut Mock, who: Option<&Player>, a: &[&str]| {
+        g.take();
+        let sender = who.map_or(CommandSender::Console, |p| CommandSender::Player(p.clone()));
+        assert!(rt.on_command(g, command(&cmds, "bank"), sender, &args(a)));
+        g.take()
+    };
+
+    // Accounts open with the starting coins; a payment moves coins on both sides at once.
+    assert_eq!(run(&mut rt, &mut g, Some(&steve), &[]), ["msg 1 §6You have 100 coins"]);
+    assert!(!rt.has_timers());
+    let paid = run(&mut rt, &mut g, Some(&steve), &["pay", "alex", "30"]);
+    assert_eq!(paid, ["msg 2 §aSteve paid you 30 coins", "msg 1 §aYou paid Alex 30 coins (payment #1)"]);
+    assert!(rt.has_timers(), "a request under way keeps the plugin clock running");
+    assert_eq!(run(&mut rt, &mut g, Some(&alex), &[]), ["msg 2 §6You have 130 coins"]);
+    // A payment that cannot happen changes nothing: the transaction is undone.
+    assert_eq!(run(&mut rt, &mut g, Some(&steve), &["pay", "Alex", "1000"]), ["msg 1 §cYou do not have 1000 coins"]);
+    assert_eq!(run(&mut rt, &mut g, Some(&steve), &[]), ["msg 1 §6You have 70 coins"]);
+    assert_eq!(run(&mut rt, &mut g, Some(&steve), &["pay", "Nobody", "1"]), ["msg 1 §cNobody is not online"]);
+    assert_eq!(run(&mut rt, &mut g, None, &["top"]), ["console §61. §eAlex §f130", "console §62. §eSteve §f70"]);
+    assert_eq!(run(&mut rt, &mut g, Some(&steve), &["history"]), ["msg 1 §c-30 §7to Alex"]);
+    assert_eq!(run(&mut rt, &mut g, Some(&alex), &["history"]), ["msg 2 §a+30 §7from Steve"]);
+
+    // The payment was posted to the web address while the game went on; the answer comes
+    // back through the plugin clock.
+    let started = std::time::Instant::now();
+    let mut log = Vec::new();
+    while !log.iter().any(|l: &String| l.contains("posted")) && started.elapsed() < Duration::from_secs(15) {
+        std::thread::sleep(Duration::from_millis(20));
+        rt.tick(&mut g);
+        log.extend(g.take());
+    }
+    assert_eq!(log, ["msg 1 §7(The payment was posted: 204)"]);
+    assert!(!rt.has_timers());
+    let sent = hook.join().unwrap();
+    assert!(sent.starts_with("POST /hook HTTP/1.1\r\n"), "{sent}");
+    assert!(sent.to_ascii_lowercase().contains("content-type: application/json"), "{sent}");
+    assert!(sent.ends_with("{\"content\": \"Steve paid Alex 30 coins\"}"), "{sent}");
+
+    // The database outlives the plugin, in a folder of its own outside the plugin's.
+    rt.disable_all(&mut g);
+    drop(rt);
+    assert!(dir.join("sqlite.databases/bank.sqlite").is_file());
+    assert!(!dir.join("bank/bank.sqlite").exists());
+
+    // Without [plugins.network] the same plugin reaches nothing: the payment works, the
+    // post is refused before it leaves, and the plugin says why in the log.
+    let mut rt = Runtime::load(&settings(&dir)).expect("plugins load");
+    rt.enable_all(&mut g);
+    let cmds = rt.take_commands().expect("commands");
+    let run = |rt: &mut Runtime, g: &mut Mock, who: &Player, a: &[&str]| {
+        g.take();
+        assert!(rt.on_command(g, command(&cmds, "bank"), CommandSender::Player(who.clone()), &args(a)));
+        g.take()
+    };
+    assert_eq!(run(&mut rt, &mut g, &steve, &[]), ["msg 1 §6You have 70 coins"]);
+    assert_eq!(run(&mut rt, &mut g, &steve, &["pay", "Alex", "5"]), ["msg 2 §aSteve paid you 5 coins", "msg 1 §aYou paid Alex 5 coins (payment #2)"]);
+    assert!(!rt.has_timers(), "nothing went out");
+    rt.disable_all(&mut g);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -734,7 +874,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.6.0", b"flint:plugin/server@0.9.0");
+    let (from, to) = (b"flint:plugin/server@0.8.0", b"flint:plugin/server@0.9.0");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -747,10 +887,10 @@ fn bad_plugin_files_are_refused() {
 
     let engine = engine().unwrap();
     let linker = linker(&engine).unwrap();
-    let load = |name: &str| load_one(&engine, &linker, &dir, &dir.join(name), 10, 32 << 20).map(|p| p.info.id);
+    let load = |name: &str| load_one(&engine, &linker, &dir, &dir.join(name), 10, &settings(&dir)).map(|p| p.info.id);
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.9.0, but this server has 0.6.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.9.0, but this server has 0.8.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only the first hello loads, and the rest is skipped.
