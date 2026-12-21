@@ -5,7 +5,8 @@
   </picture>
 </h1>
 
-**A fast, lightweight Minecraft server where Java and Bedrock players play together.**
+**A fast, lightweight Minecraft server where Java and Bedrock players play together, with
+true-to-vanilla gameplay, console split screen and plugins that work on both editions.**
 
 > [!WARNING]
 > **Flint is in early, heavy development, and there are still lots of issues.** Expect bugs
@@ -28,11 +29,14 @@ Supports **Java Edition 26.4.1** and **Bedrock Edition 1.26.71**.
 - **Fast.** It starts in a fraction of a second, and players join in a few milliseconds.
 - **One world for everyone.** Java and Bedrock players see each other, chat and build
   together.
+- **Split screen on consoles.** Up to four players sharing one console can join together,
+  each as a full player.
 - **Your worlds just work.** Flint reads and saves worlds in vanilla's own format, so you
   can bring an existing world and take it back to vanilla any time.
 - **Plugins for both editions.** Drop a plugin into the `plugins` folder and it works for
-  Java and Bedrock players alike, with nothing to install on their side. Plugins run in a
-  sandbox, so a broken one can't take the server down.
+  Java and Bedrock players alike, with nothing to install on their side. Plugins can react
+  to and change players, mobs, blocks, items and the world, and they run in a sandbox, so a
+  broken one can't take the server down.
 
 | | Flint | Vanilla | Paper |
 |---|---:|---:|---:|

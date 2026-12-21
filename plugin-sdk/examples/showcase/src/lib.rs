@@ -8,6 +8,7 @@
 //! - Chat: "darn" is softened, and messages starting with `!` are kept private.
 //! - Gold blocks cannot be broken and TNT cannot be placed.
 //! - Fall damage is switched off.
+//! - Answers another plugin's `showcase:ping` message with a pong.
 
 use flint_plugin::prelude::*;
 use flint_plugin::{color, info};
@@ -105,15 +106,14 @@ impl Plugin for Showcase {
                         b.y,
                         b.z,
                         p.game_mode,
-                        server::get_block(BlockPos::new(b.x, b.y - 1, b.z))
+                        server::get_block(b.offset(0, -1, 0))
                     ));
                 }
                 None => server::reply(&format!("{} player(s) online", server::online_players().len())),
             },
             "setblock-here" => {
                 let (Some(p), Some(block)) = (sender.player(), args.first()) else { return Outcome::Cancel };
-                let b = p.block_pos();
-                let below = BlockPos::new(b.x, b.y - 1, b.z);
+                let below = p.block_pos().offset(0, -1, 0);
                 match server::set_block(below, block) {
                     Ok(()) => server::reply(&format!("Now {}", server::get_block(below))),
                     Err(e) => server::reply(&format!("{}{e}", color::RED)),
@@ -164,6 +164,14 @@ impl Plugin for Showcase {
     fn on_timer(&mut self, task: u32) -> Outcome {
         if let Some(id) = self.later.remove(&task) {
             server::send_message(id, &format!("{}Later!", color::AQUA));
+        }
+        Outcome::Allow
+    }
+    /// Other plugins can ask whether this one is there: a `showcase:ping` gets a pong.
+    fn on_message(&mut self, from: String, topic: String, payload: String) -> Outcome {
+        if topic == "showcase:ping" {
+            server::broadcast(&format!("{}Pong from showcase to {from} ({payload})", color::GRAY));
+            server::publish("showcase:pong", &payload);
         }
         Outcome::Allow
     }

@@ -11,6 +11,7 @@
 
 pub mod advancement;
 pub mod banner;
+pub mod blockfx;
 pub mod attribute;
 pub mod container;
 pub mod damage;
@@ -103,6 +104,9 @@ pub struct BedrockProfile {
     /// BuildPlatform (DeviceOS), -1 when unknown.
     pub platform: i32,
     pub device_id: String,
+    /// Split screen: 0 for a console's first player, 1-3 for the others playing on the same
+    /// connection (sub-clients).
+    pub sub: u8,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -367,6 +371,10 @@ pub enum Event {
     MobsShown(Vec<mob::track::MobSpawn>),
     /// Mobs that left this player's range or the world.
     MobsHidden(Vec<i32>),
+
+    // ----- signs, books and other block interactions -----
+    /// Something only those features cause (the sign editor, a book screen...), see `blockfx`.
+    Fx(blockfx::Fx),
 }
 
 pub type EventTx = mpsc::UnboundedSender<Arc<Event>>;
@@ -503,6 +511,8 @@ pub enum ToGame {
     ServerCommand { line: String, rcon: bool, reply: oneshot::Sender<Vec<String>> },
     /// Java tab completion for `text` (the chat box contents, with the `/`).
     Suggest { id: i32, transaction: i32, text: String },
+    /// A request of the block-interaction features (sign text, a book's pages...), see `blockfx`.
+    Act { id: i32, act: blockfx::Act },
 }
 
 impl ToGame {
@@ -510,7 +520,7 @@ impl ToGame {
     pub fn player(&self) -> Option<i32> {
         match self {
             ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::Swing { id, .. } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } => Some(*id),
-            ToGame::LeaveBed { id } | ToGame::Dismount { id } | ToGame::VehicleInventory { id } => Some(*id),
+            ToGame::LeaveBed { id } | ToGame::Dismount { id } | ToGame::VehicleInventory { id } | ToGame::Act { id, .. } => Some(*id),
             ToGame::MoveVehicle { id, .. } | ToGame::Paddle { id, .. } | ToGame::SteerBoat { id, .. } => Some(*id),
             ToGame::Join { .. } | ToGame::Save { .. } | ToGame::Stop { .. } | ToGame::ServerCommand { .. } => None,
         }

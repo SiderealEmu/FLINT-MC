@@ -20,6 +20,7 @@ pub const ADD_ACTOR: u32 = 13;
 pub const ADD_ITEM_ACTOR: u32 = 15;
 pub const TAKE_ITEM_ACTOR: u32 = 17;
 pub const PLAY_SOUND: u32 = 86;
+pub const SUB_CLIENT_LOGIN: u32 = 94;
 pub const CLIENT_START_ITEM_COOLDOWN: u32 = 176;
 pub const REMOVE_ACTOR: u32 = 14;
 pub const SET_ACTOR_LINK: u32 = 41;
@@ -86,6 +87,7 @@ pub const REQUEST_NETWORK_SETTINGS: u32 = 193;
 // Bedrock has no packet ids 200-299: the numbering jumps from 199 to 300.
 pub const JIGSAW_STRUCTURE_DATA: u32 = 313;
 pub const VOXEL_SHAPES: u32 = 337;
+pub const OPEN_SIGN: u32 = 303;
 
 pub const PLAY_STATUS_LOGIN_SUCCESS: i32 = 0;
 pub const PLAY_STATUS_FAILED_CLIENT: i32 = 1;

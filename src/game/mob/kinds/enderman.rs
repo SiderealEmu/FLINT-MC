@@ -392,7 +392,7 @@ impl Goal for LeaveBlock {
 }
 
 /// `ClimbOnTopOfPowderSnowGoal`: jump up out of powder snow (for mobs that walk on it).
-struct ClimbOnTopOfPowderSnow;
+pub(super) struct ClimbOnTopOfPowderSnow;
 
 impl Goal for ClimbOnTopOfPowderSnow {
     fn flags(&self) -> u8 {
