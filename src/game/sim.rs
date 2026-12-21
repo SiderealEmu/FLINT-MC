@@ -24,6 +24,10 @@ mod bonemeal;
 mod books;
 mod brush;
 mod conduit;
+mod coral;
+#[cfg(test)]
+mod springs_tests;
+pub(in crate::game) mod springs;
 mod bundle;
 mod bookshelf;
 mod cake;
@@ -2117,6 +2121,10 @@ impl Sim {
                 }
                 if interact::is_conduit(state) {
                     self.conduit_tick(pos);
+                    continue;
+                }
+                if interact::ib(state) == interact::Ib::Spring {
+                    self.spring_tick(pos, state);
                     continue;
                 }
                 if self.tick_spawner_block(pos, state) {

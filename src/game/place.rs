@@ -258,7 +258,7 @@ fn support_dir(state: u16) -> Option<u8> {
     let cls = class(state);
     let facing = || r.prop(state, "facing").and_then(dir_by_name);
     match cls {
-        "TorchBlock" | "RedstoneTorchBlock" | "CarpetBlock" | "WoolCarpetBlock" | "PressurePlateBlock" | "WeightedPressurePlateBlock" | "RailBlock" | "PoweredRailBlock" | "DetectorRailBlock" | "RedstoneWireBlock" | "RepeaterBlock" | "ComparatorBlock" | "StandingSignBlock" | "BannerBlock" | "SnowLayerBlock" => Some(DOWN),
+        "TorchBlock" | "RedstoneTorchBlock" | "CarpetBlock" | "WoolCarpetBlock" | "PressurePlateBlock" | "WeightedPressurePlateBlock" | "RailBlock" | "PoweredRailBlock" | "DetectorRailBlock" | "RedstoneWireBlock" | "RepeaterBlock" | "ComparatorBlock" | "StandingSignBlock" | "BannerBlock" | "SnowLayerBlock" | "CoralPlantBlock" | "CoralFanBlock" | "BaseCoralPlantBlock" | "BaseCoralFanBlock" => Some(DOWN),
         "DoorBlock" | "WeatheringCopperDoorBlock" => (r.prop(state, "half") == Some("lower")).then_some(DOWN),
         "WallTorchBlock" | "RedstoneWallTorchBlock" | "LadderBlock" | "WallSignBlock" | "WallBannerBlock" | "TripWireHookBlock" | "CocoaBlock" | "BaseCoralWallFanBlock" | "CoralWallFanBlock" => facing().map(opposite),
         "ButtonBlock" | "LeverBlock" => match r.prop(state, "face") {
@@ -537,6 +537,7 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
                 let six = r.block_of(s).props.iter().any(|p| p.values.len() == 6);
                 s = set(s, "facing", DIR_NAMES[opposite(if six { look_any(c) } else { h }) as usize]);
             }
+            "PotentSulfurBlock" => s = super::sim::springs::placed(world, s, [px, py, pz]),
             "SlabBlock" | "WeatheringCopperSlabBlock" => {
                 let top = face == DOWN || (face != UP && c.cursor[1] > 0.5);
                 s = set(s, "type", if top { "top" } else { "bottom" });
@@ -716,9 +717,10 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
             _ => {}
         }
     }
-    if water && r.prop(s, "waterlogged").is_some() {
-        s = set(s, "waterlogged", "true");
-        if cls == "CampfireBlock" {
+    if r.prop(s, "waterlogged").is_some() {
+        // Coral, sea pickles and conduits are wet by default: not on dry land.
+        s = set(s, "waterlogged", if water { "true" } else { "false" });
+        if water && cls == "CampfireBlock" {
             s = set(s, "lit", "false");
         }
     }

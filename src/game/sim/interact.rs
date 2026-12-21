@@ -53,6 +53,13 @@ pub(super) enum Ib {
     // ice.rs
     FrostedIce,
     BrittleIce,
+    // coral.rs
+    CoralBlock,
+    /// Coral, coral fans on floors and on walls.
+    Coral,
+    SnifferEgg,
+    /// Potent sulfur (springs.rs).
+    Spring,
 }
 
 impl Ib {
@@ -97,6 +104,10 @@ fn table() -> &'static [Ib] {
                 "WetSpongeBlock" => Ib::WetSponge,
                 "FrostedIceBlock" => Ib::FrostedIce,
                 "BrittleIceBlock" => Ib::BrittleIce,
+                "CoralBlock" => Ib::CoralBlock,
+                "CoralPlantBlock" | "CoralFanBlock" | "CoralWallFanBlock" => Ib::Coral,
+                "SnifferEggBlock" => Ib::SnifferEgg,
+                "PotentSulfurBlock" => Ib::Spring,
                 _ => Ib::None,
             })
             .collect()
@@ -154,6 +165,8 @@ pub(super) struct State {
     pub brush_sound_of: Vec<(i32, u64)>,
     /// Conduits that were checked (conduit.rs). Only looked up by position.
     pub conduits: HashMap<P, super::conduit::Conduit>,
+    /// Springs that wait or erupt (springs.rs). Only looked up by position.
+    pub springs: HashMap<P, super::springs::Spring>,
 }
 
 impl Sim {
@@ -174,7 +187,7 @@ impl Sim {
             Ib::Shelf => self.shelf_use(id, hand, slot, pos, state, face, cursor),
             Ib::Lectern => self.lectern_use(id, hand, slot, pos, state),
             // A suspicious block has no click of its own: the brush does the work.
-            Ib::Brushable | Ib::Conduit | Ib::Sponge | Ib::WetSponge | Ib::FrostedIce | Ib::BrittleIce => Use::Pass,
+            Ib::Brushable | Ib::Conduit | Ib::Sponge | Ib::WetSponge | Ib::FrostedIce | Ib::BrittleIce | Ib::CoralBlock | Ib::Coral | Ib::SnifferEgg | Ib::Spring => Use::Pass,
             Ib::Cauldron => self.cauldron_use(id, slot, pos, state),
             Ib::Pumpkin => self.pumpkin_use(id, slot, pos, state, face),
             Ib::Light => self.light_use(id, hand, pos, state),
@@ -201,9 +214,31 @@ impl Sim {
                 self.frosted_ice_tick(state, pos);
                 true
             }
+            Ib::CoralBlock | Ib::Coral => {
+                self.coral_tick(state, pos);
+                true
+            }
+            Ib::SnifferEgg => {
+                self.sniffer_egg_tick(state, pos);
+                true
+            }
             // Only the pause between two steps.
             Ib::BrittleIce => true,
             _ => false,
+        }
+    }
+
+    /// What a neighbour's change does to these blocks (`updateShape`, once the common part
+    /// left the block standing).
+    #[inline]
+    pub(super) fn block_shape(&mut self, state: u16, pos: P) -> u16 {
+        match ib(state) {
+            Ib::CoralBlock | Ib::Coral => {
+                self.coral_dries(state, pos);
+                state
+            }
+            Ib::Spring => self.spring_update_shape(state, pos),
+            _ => state,
         }
     }
 
@@ -215,6 +250,9 @@ impl Sim {
             Ib::Sponge if kind::block(old) != kind::block(state) => self.sponge_absorb(pos),
             Ib::WetSponge => self.wet_sponge_placed(pos),
             Ib::FrostedIce => self.frosted_ice_on_place(state, pos),
+            Ib::Coral => self.coral_dries(state, pos),
+            Ib::SnifferEgg => self.sniffer_egg_on_place(state, pos),
+            Ib::Spring => self.spring_on_place(state, pos),
             _ => {}
         }
     }
@@ -239,6 +277,7 @@ impl Sim {
             Ib::Pot => self.pot_placed(pos, stack),
             Ib::Bookshelf | Ib::Shelf => self.storage_placed(pos, stack),
             Ib::Lectern => self.lectern_placed(pos, stack),
+            Ib::CoralBlock => self.coral_block_placed(pos),
             k if k.is_sign() => self.sign_placed(id, pos, stack),
             _ => {}
         }
@@ -315,6 +354,10 @@ impl Sim {
         } else if k == Ib::Conduit {
             if kind::block(old) != kind::block(new) {
                 self.conduit_replaced(pos);
+            }
+        } else if k == Ib::Spring {
+            if kind::block(old) != kind::block(new) {
+                self.spring_replaced(pos);
             }
         } else if k.stores() && kind::block(old) != kind::block(new) {
             if let Some(c) = self.containers.remove(&pos) {

@@ -162,7 +162,7 @@ jockeys.
 - [x] Infested, Oozing, Weaving and Wind Charged: what comes out of who is hurt or dies
 - [x] Goat horns, lodestone compasses, the debug stick, the knowledge book
 - [x] Adventure mode: `can_break` and `can_place_on`
-- [ ] Coral dying out of water, sniffer eggs, potent sulfur
+- [x] Coral dying out of water, sniffer eggs, potent sulfur (gas and eruptions)
 - [x] Blocks cannot be placed inside a mob, a boat, a minecart or an end crystal
 - [x] Bedrock: the shape of redstone wire, fences, panes, bars, stair corners, tripwire, fire,
   chorus plants and piston arms, and the states of the blocks new in 26.4 (poplar, calcite,
