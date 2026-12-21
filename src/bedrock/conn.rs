@@ -20,6 +20,7 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 mod blockfx;
+mod bundle;
 mod cmd;
 mod decor;
 mod plugin_menu;
@@ -270,6 +271,8 @@ struct Conn {
     next_stack_id: i32,
     /// Slots named by item stack requests the game has not answered yet.
     pending_reqs: HashMap<i32, Vec<survival::Named>>,
+    /// The bundles this client holds, which Bedrock fills and empties as containers.
+    bundles: bundle::Bundles,
     inv_open: bool,
     /// The open container screen: window id and kind, and the block it belongs to.
     screen: Option<(u8, crate::game::menu::MenuKind)>,
@@ -433,6 +436,7 @@ impl Conn {
             inv: vec![(ItemStack::EMPTY, 0); TRACKED + survival::MENU_SLOTS],
             next_stack_id: 0,
             pending_reqs: HashMap::new(),
+            bundles: Default::default(),
             inv_open: false,
             screen: None,
             screen_block: [0; 3],

@@ -377,7 +377,7 @@ impl World {
                 if g.is_some() {
                     log::info!("Far terrain: real chunks within {} chunks of a player, surface chunks out to {}", o.real_distance, o.view_distance);
                 }
-                g.map(|g| far::Far::new(g, threads, p.ready.clone(), o))
+                g.map(|g| far::Far::new(g, threads, p, o))
             }
             (_, Some(_), _) => {
                 log::info!("Far terrain is off: this world's terrain is not vanilla overworld terrain");

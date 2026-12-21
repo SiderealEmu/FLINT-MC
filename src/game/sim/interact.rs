@@ -177,6 +177,7 @@ impl Sim {
             Act::EditBook { slot, pages, title } => self.book_edit(id, slot, pages, title),
             Act::BedrockBook { slot, edit } => self.book_edit_bedrock(id, slot, edit),
             Act::LecternPage { pos, page } => self.lectern_page_bedrock(id, pos, page),
+            Act::BundleSelect { slot, index } => self.bundle_select(id, slot, index),
         }
     }
 

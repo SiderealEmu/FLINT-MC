@@ -111,9 +111,10 @@ impl Sim {
         Level { seed: self.world.seed(), sea_level: if self.world.is_flat() { -63 } else { 63 }, worldgen: false }
     }
 
-    /// Chunks where mobs may be added: entities loaded and ticking (within view distance).
+    /// Chunks where mobs may be added: entities loaded and ticking (within simulation
+    /// distance).
     fn can_spawn_in(&self, c: (i32, i32), centers: &[(i32, i32)]) -> bool {
-        let view = self.s.view_distance;
+        let view = self.s.simulation_distance;
         self.mobs.chunks.get(&c).is_some_and(|s| matches!(s, Saved::Loaded { .. }))
             && centers.iter().any(|&(x, z)| (c.0 - x).abs() <= view && (c.1 - z).abs() <= view)
             && self.world.is_loaded(ChunkPos { x: c.0, z: c.1 })
@@ -177,7 +178,7 @@ impl Sim {
             return;
         }
         // `collectSpawningChunks`: ticking chunks a player is close enough to, shuffled.
-        let view = self.s.view_distance;
+        let view = self.s.simulation_distance;
         let mut chunks: Vec<(i32, i32)> = st
             .counted
             .iter()

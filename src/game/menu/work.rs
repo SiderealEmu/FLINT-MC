@@ -50,6 +50,8 @@ pub enum Fx {
     Beacon(Option<u8>, Option<u8>),
     /// A statistic for the player (a crafted item taken out of a result slot).
     Stat(crate::game::stats::Stat, i32),
+    /// A bundle took an item, refused one or gave one up (`bundle::INSERT`...).
+    Bundle(u8),
 }
 
 /// A work block screen's state beyond its slots.

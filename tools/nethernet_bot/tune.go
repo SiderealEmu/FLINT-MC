@@ -4,10 +4,11 @@ package main
 // view distance each gets, that the chunks of that view arrive, and that the server's
 // latency probe (NetworkStackLatency) comes and can be answered.
 //
-//	nethernet_bot tune http://HOST:19132 [server view distance, default 12]
+//	nethernet_bot tune http://HOST:19132 [view_distance [low_view_distance [mid_view_distance]]]
 //
-// The server must run a flat world in offline mode with the default [tuning] settings
-// (weak devices 6, mid-range 10).
+// The server must run a flat world in offline mode. The numbers are that server's
+// settings: view_distance (default 36) and the [tuning] limits for weak and mid-range
+// devices (default 0: none, so every device gets what it asks for).
 
 import (
 	"context"
@@ -26,42 +27,41 @@ import (
 type tuneCase struct {
 	name string
 	data login.ClientData
-	// want is the view distance expected when the server's is serverView.
-	want func(serverView int32) int32
-	// ask, when set, is a second request made after spawning, and the answer expected.
-	ask     int32
-	wantAsk func(serverView int32) int32
+	// limit is the most this device gets on the server under test.
+	limit int32
+	// ask, when set, is a second request made after spawning.
+	ask int32
 }
 
-func tune(url string, serverView int32) error {
+func tune(url string, serverView, low, mid int32) error {
 	min32 := func(a, b int32) int32 {
 		if a < b {
 			return a
 		}
 		return b
 	}
+	// A device class's limit: the server's own when the class has none.
+	if low <= 0 {
+		low = serverView
+	}
+	if mid <= 0 {
+		mid = serverView
+	}
+	low, mid = min32(low, serverView), min32(mid, serverView)
 	// The bot always asks for 16 chunks first (gophertunnel's client).
 	cases := []tuneCase{
-		{name: "Xbox, lots of memory", data: login.ClientData{DeviceOS: protocol.DeviceXBOX, DeviceModel: "Xbox Series X", MemoryTier: 4, MaxViewDistance: 64},
-			want: func(v int32) int32 { return min32(16, v) }},
-		{name: "Xbox, memory not measured", data: login.ClientData{DeviceOS: protocol.DeviceXBOX, DeviceModel: "Xbox One", MemoryTier: 0},
-			want: func(v int32) int32 { return min32(16, v) }},
-		{name: "old Android phone", data: login.ClientData{DeviceOS: protocol.DeviceAndroid, DeviceModel: "SM-J320", MemoryTier: 1, UIProfile: 1},
-			want: func(v int32) int32 { return min32(6, v) }, ask: 4, wantAsk: func(v int32) int32 { return 4 }},
-		{name: "mid-range iPhone", data: login.ClientData{DeviceOS: protocol.DeviceIOS, DeviceModel: "iPhone12,1", MemoryTier: 2, UIProfile: 1},
-			want: func(v int32) int32 { return min32(10, v) }, ask: 64, wantAsk: func(v int32) int32 { return min32(10, v) }},
-		{name: "new iPhone", data: login.ClientData{DeviceOS: protocol.DeviceIOS, DeviceModel: "iPhone18,3", MemoryTier: 3, UIProfile: 1},
-			want: func(v int32) int32 { return min32(16, v) }},
-		{name: "PC that supports only 8", data: login.ClientData{DeviceOS: protocol.DeviceWin10, DeviceModel: "System Product Name", MemoryTier: 4, MaxViewDistance: 8},
-			want: func(v int32) int32 { return min32(8, v) }},
-		{name: "Switch, little memory", data: login.ClientData{DeviceOS: protocol.DeviceNX, DeviceModel: "Switch", MemoryTier: 1},
-			want: func(v int32) int32 { return min32(6, v) }},
-		{name: "Switch, memory not measured", data: login.ClientData{DeviceOS: protocol.DeviceNX, DeviceModel: "Switch", MemoryTier: 0},
-			want: func(v int32) int32 { return min32(10, v) }},
+		{name: "Xbox, lots of memory", data: login.ClientData{DeviceOS: protocol.DeviceXBOX, DeviceModel: "Xbox Series X", MemoryTier: 4, MaxViewDistance: 64}, limit: serverView, ask: 36},
+		{name: "Xbox, memory not measured", data: login.ClientData{DeviceOS: protocol.DeviceXBOX, DeviceModel: "Xbox One", MemoryTier: 0}, limit: serverView},
+		{name: "old Android phone", data: login.ClientData{DeviceOS: protocol.DeviceAndroid, DeviceModel: "SM-J320", MemoryTier: 1, UIProfile: 1}, limit: low, ask: 4},
+		{name: "mid-range iPhone", data: login.ClientData{DeviceOS: protocol.DeviceIOS, DeviceModel: "iPhone12,1", MemoryTier: 2, UIProfile: 1}, limit: mid, ask: 64},
+		{name: "new iPhone", data: login.ClientData{DeviceOS: protocol.DeviceIOS, DeviceModel: "iPhone18,3", MemoryTier: 3, UIProfile: 1}, limit: serverView},
+		{name: "PC that supports only 8", data: login.ClientData{DeviceOS: protocol.DeviceWin10, DeviceModel: "System Product Name", MemoryTier: 4, MaxViewDistance: 8}, limit: min32(8, serverView)},
+		{name: "Switch, little memory", data: login.ClientData{DeviceOS: protocol.DeviceNX, DeviceModel: "Switch", MemoryTier: 1}, limit: low},
+		{name: "Switch, memory not measured", data: login.ClientData{DeviceOS: protocol.DeviceNX, DeviceModel: "Switch", MemoryTier: 0}, limit: mid},
 	}
 	failed := 0
 	for i, c := range cases {
-		if err := tuneOne(url, i, c, serverView); err != nil {
+		if err := tuneOne(url, i, c); err != nil {
 			fmt.Printf("FAIL %s: %v\n", c.name, err)
 			failed++
 		}
@@ -86,7 +86,7 @@ func circle(r int32) int {
 	return n
 }
 
-func tuneOne(url string, i int, c tuneCase, serverView int32) error {
+func tuneOne(url string, i int, c tuneCase) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
 	d := dialer()
@@ -100,7 +100,11 @@ func tuneOne(url string, i int, c tuneCase, serverView int32) error {
 	if err := conn.DoSpawn(); err != nil {
 		return fmt.Errorf("spawn: %w", err)
 	}
-	want := c.want(serverView)
+	// The bot asks for 16 chunks first (gophertunnel's client).
+	want := c.limit
+	if want > 16 {
+		want = 16
+	}
 	if got := conn.ChunkRadius(); int32(got) != want {
 		return fmt.Errorf("view distance %d, want %d", got, want)
 	}
@@ -143,7 +147,11 @@ func tuneOne(url string, i int, c tuneCase, serverView int32) error {
 	}
 	extra := ""
 	if c.ask != 0 {
-		if w := c.wantAsk(serverView); second != w {
+		w := c.ask
+		if w > c.limit {
+			w = c.limit
+		}
+		if second != w {
 			return fmt.Errorf("asked for %d later: got %d, want %d", c.ask, second, w)
 		}
 		extra = fmt.Sprintf(", then asked for %d and got %d", c.ask, second)
