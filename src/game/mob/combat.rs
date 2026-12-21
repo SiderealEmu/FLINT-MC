@@ -453,6 +453,8 @@ fn drop_all_loot(m: &mut Mob, cx: &mut Cx, d: &Damage) {
         m.b.drop_custom_loot(m, cx, d, by_player, looting);
         drop_equipment(m, cx, by_player, looting);
     }
+    let b = m.b;
+    b.drop_belongings(m, cx);
     // The death is heard (`GameEvent.ENTITY_DIE`): a sculk catalyst nearby takes the
     // experience, whoever did the killing; else it drops when a player had a hand in it.
     let xp = if m.b.drops_experience(m) { m.b.xp_reward(m, cx) } else { 0 };
