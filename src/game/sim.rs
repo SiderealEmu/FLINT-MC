@@ -34,6 +34,16 @@ mod lectern;
 mod interact;
 mod equip;
 mod mace;
+pub(super) mod spear;
+mod ice;
+pub(in crate::game) mod special_items;
+#[cfg(test)]
+mod special_items_tests;
+pub(super) mod enchant_effects;
+#[cfg(test)]
+mod enchant_effects_tests;
+#[cfg(test)]
+mod spear_tests;
 #[cfg(test)]
 mod mace_tests;
 #[cfg(test)]
@@ -142,6 +152,7 @@ mod plants;
 mod plants_tests;
 #[cfg(test)]
 mod growth_tests;
+mod plugin_machines;
 mod plugin_perms;
 mod plugins;
 mod rails;
@@ -151,6 +162,7 @@ mod vehicles;
 mod minecarts;
 mod decor;
 mod redstone_ore;
+mod cart_track;
 #[cfg(test)]
 mod redstone_ore_tests;
 mod touch;
@@ -175,9 +187,15 @@ mod leash_tests;
 #[cfg(test)]
 mod horse_tests;
 #[cfg(test)]
+mod llama_tests;
+#[cfg(test)]
+mod stick_tests;
+#[cfg(test)]
 mod display_tests;
 #[cfg(test)]
 mod minecart_tests;
+#[cfg(test)]
+mod cart_track_tests;
 #[cfg(test)]
 mod riding_tests;
 #[cfg(test)]
@@ -300,6 +318,8 @@ pub struct Settings {
     /// Where entity ids start (0: at 1). After a live update, above every id the previous
     /// process gave out, so nothing new clashes with what clients still know.
     pub first_entity_id: i32,
+    /// The experiments the world was made with (level.dat `enabled_features`).
+    pub features: super::features::Features,
 }
 
 pub use commands::CmdSettings;
@@ -308,7 +328,7 @@ pub use commands::structblock::{JigsawRequest, SbRequest, bedrock_actor as bedro
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { max_players: 100, view_distance: 10, simulation_distance: 10, gamemode: 0, difficulty: 1, pvp: true, keep_inventory: false, natural_regeneration: true, fall_damage: true, show_death_messages: true, combat: super::combat::Rules::java(), cmd: CmdSettings::default(), plugins: crate::plugin::Settings::default(), first_entity_id: 0 }
+        Settings { max_players: 100, view_distance: 10, simulation_distance: 10, gamemode: 0, difficulty: 1, pvp: true, keep_inventory: false, natural_regeneration: true, fall_damage: true, show_death_messages: true, combat: super::combat::Rules::java(), cmd: CmdSettings::default(), plugins: crate::plugin::Settings::default(), first_entity_id: 0, features: super::features::Features::VANILLA }
     }
 }
 
@@ -639,8 +659,9 @@ impl Sim {
     fn with_worlds(worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, settings: Settings) -> Sim {
         let world = worlds.overworld.clone();
         let maps = super::map::Maps::new(&world.dir);
-        let cmd = commands::CmdState::new(&world.dir, settings.cmd.clone(), Arc::new(super::Control::default()));
-        let rules = super::rules::Rules::load(&world.dir);
+        let cmd = commands::CmdState::new(&world.dir, settings.cmd.clone(), settings.features, Arc::new(super::Control::default()));
+        let mut rules = super::rules::Rules::load(&world.dir);
+        rules.features = settings.features;
         let time = super::time::Time::load(&world.dir);
         let mut sim = Sim { rules, time, world, s: settings, players: Players::new(), worlds, levels: [None, None, None], entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), parking: false };
         sim.next_id = sim.s.first_entity_id.max(1);
@@ -1333,8 +1354,12 @@ impl Sim {
                     self.player_chat(id, msg, sent);
                 }
             }
+            ToGame::Stab { id } => self.spear_jab(id),
             ToGame::Swing { id, reset } => {
-                if let Some(p) = self.players.get_mut(&id).filter(|_| reset) {
+                // A Bedrock spear's jab restarts the recharge itself (spear.rs); its swing at
+                // nothing may arrive first.
+                let jabs = |p: &Player| p.snap.edition == Edition::Bedrock && spear::is_spear(p.inv.held().info().name);
+                if let Some(p) = self.players.get_mut(&id).filter(|p| reset && !jabs(p)) {
                     p.attack_ticker = 0;
                     p.melee.meter_armed = true;
                 }
@@ -1899,8 +1924,6 @@ impl Sim {
             }
             if fell > 0.0 {
                 let below = world.get_block(pos.x.floor() as i32, (pos.y - 0.2).floor() as i32, pos.z.floor() as i32);
-                /// The attribute id of `fall_damage_multiplier`.
-                const FALL_DAMAGE_MULTIPLIER: u8 = 14;
                 let class = block_extra(registry().block_index(below)).class;
                 let bed = matches!(class, "BedBlock" | "StrawBedBlock");
                 let mult = match class {
@@ -1909,37 +1932,48 @@ impl Sim {
                     "PowderSnowBlock" => 0.0,
                     _ => 1.0,
                 };
-                // `LivingEntity.causeFallDamage`: after a wind charge's push only the drop
-                // below where it hit counts.
-                // `Player.causeFallDamage`: falls of two blocks and more are counted.
-                if fell >= 2.0 && !harmless {
-                    p.stat_later(super::stats::Stat::custom(super::stats::custom::FALL_ONE_CM), (fell * 100.0).round() as i32);
-                }
-                let fell = match p.impulse_y {
-                    Some(y) => {
-                        let f = fell.min(y - pos.y);
-                        if f <= 0.0 || p.impulse_grace == 0 {
-                            p.impulse_y = None;
-                            p.impulse_grace = 0;
-                        }
-                        f
-                    }
-                    None => fell,
-                };
-                // `LivingEntity.calculateFallDamage`: rounded down, with the fall damage
-                // multiplier attribute. A bed halves the distance, not the damage.
-                let safe = p.attr(super::attribute::SAFE_FALL_DISTANCE);
+                // A bed halves the distance, not the damage.
                 let (power, mult) = if bed { (fell * 0.5, 1.0) } else { (fell, mult) };
-                let dmg = ((power + 1.0e-6 - safe) * mult * p.attr(FALL_DAMAGE_MULTIPLIER)).floor();
-                if dmg > 0.0 {
+                self.player_fell(id, power, mult, fell, DamageKind::Fall);
+                let under = [pos.x.floor() as i32, (pos.y - 0.2).floor() as i32, pos.z.floor() as i32];
+                self.player_landed_on(id, under, drop);
+            }
+        }
+    }
+
+    /// `Player.causeFallDamage`: a player lands after a fall, or what it rides does.
+    /// `total`: the player's own fall distance, which words the death message.
+    pub(in crate::game) fn player_fell(&mut self, id: i32, fell: f64, modifier: f64, total: f64, kind: DamageKind) {
+        /// The attribute id of `fall_damage_multiplier`.
+        const FALL_DAMAGE_MULTIPLIER: u8 = 14;
+        let Some(p) = self.players.get_mut(&id).filter(|p| p.survival_like()) else { return };
+        // Falls of two blocks and more are counted.
+        if fell >= 2.0 {
+            p.stat_later(super::stats::Stat::custom(super::stats::custom::FALL_ONE_CM), (fell * 100.0).round() as i32);
+        }
+        // `LivingEntity.causeFallDamage`: after a wind charge's push only the drop below
+        // where it hit counts.
+        let y_now = p.snap.pos.y;
+        let fell = match p.impulse_y {
+            Some(y) => {
+                let f = fell.min(y - y_now);
+                if f <= 0.0 || p.impulse_grace == 0 {
                     p.impulse_y = None;
                     p.impulse_grace = 0;
                 }
-                if dmg > 0.0 && !harmless && self.s.fall_damage {
-                    self.hurt(id, dmg as f32, DamageKind::Fall, None, fell);
-                }
-                let under = [pos.x.floor() as i32, (pos.y - 0.2).floor() as i32, pos.z.floor() as i32];
-                self.player_landed_on(id, under, drop);
+                f
+            }
+            None => fell,
+        };
+        // `LivingEntity.calculateFallDamage`: rounded down, with the fall damage
+        // multiplier attribute.
+        let safe = p.attr(super::attribute::SAFE_FALL_DISTANCE);
+        let dmg = ((fell + 1.0e-6 - safe) * modifier * p.attr(FALL_DAMAGE_MULTIPLIER)).floor();
+        if dmg > 0.0 {
+            p.impulse_y = None;
+            p.impulse_grace = 0;
+            if self.s.fall_damage {
+                self.hurt(id, dmg as f32, kind, None, total);
             }
         }
     }
@@ -2022,6 +2056,8 @@ impl Sim {
             self.sleep_tick(id);
             self.tick_player(id);
             self.player_event_tick(id);
+            self.boots_tick(id);
+            self.compass_tick(id);
             self.player_stats_tick(id);
             self.player_fall_flying(id);
             self.player_environment(id);
@@ -2038,6 +2074,7 @@ impl Sim {
             self.plugins.cause = Some(crate::plugin::BlockCause::Entity);
             self.tick_entities();
             self.tick_mobs();
+            self.mob_boots_tick();
             self.tick_touch();
             self.send_dragon_parts();
             self.entities_inside_blocks();
@@ -2349,6 +2386,10 @@ impl Sim {
                     self.bundle_use_tick(id);
                 } else if info.name == "brush" {
                     self.brush_use_tick(id);
+                } else if info.name == "goat_horn" {
+                    self.horn_tick(id, used);
+                } else if spear::is_spear(info.name) {
+                    self.spear_charge_tick(id);
                 }
             }
         }
@@ -2573,13 +2614,16 @@ impl Sim {
                     let sword_like = held.name.ends_with("_sword")
                         || matches!(held.name, "mace" | "trident" | "debug_stick")
                         || crate::plugin::item_uses::spares_blocks_in_creative(p.inv.held());
-                    if !sword_like {
+                    if held.name == "debug_stick" {
+                        let slot = p.inv.selected;
+                        self.debug_stick(id, slot, [x, y, z], false);
+                    } else if !sword_like {
                         self.destroy_block(id, x, y, z);
                     }
                     return;
                 }
-                if p.gamemode == 2 {
-                    return; // adventure: only with can_break items (not yet)
+                if !self.may_break(id, [x, y, z]) {
+                    return;
                 }
                 // `RedStoneOreBlock.attack`.
                 if redstone_ore::is_redstone_ore(state) {
@@ -2625,7 +2669,7 @@ impl Sim {
         let world = self.world.clone();
         let reg = registry();
         let state = world.get_block(x, y, z);
-        if !self.plugin_block_break(id, [x, y, z], state) {
+        if !self.may_break(id, [x, y, z]) || !self.plugin_block_break(id, [x, y, z], state) {
             return;
         }
         let Some(p) = self.players.get_mut(&id) else { return };
@@ -3000,14 +3044,20 @@ impl Sim {
         if stack.is_empty() {
             return;
         }
+        // `ItemStack.useOn`: adventure players only with an item made for this block.
+        if !self.may_use_on(id, &stack, [x, y, z]) {
+            return;
+        }
         if self.map_on_banner(&stack, [x, y, z], clicked) {
             self.broadcast(Event::Swing { id });
             return;
         }
-        let Some(p) = self.players.get_mut(&id) else { return };
         let info = stack.info();
-        if p.gamemode == 2 {
-            return; // adventure: only with can_place_on items (not yet)
+        if self.compass_use_on(id, slot, [x, y, z], clicked) {
+            return;
+        }
+        if info.name == "debug_stick" {
+            return self.debug_stick(id, slot, [x, y, z], true);
         }
         if self.light_tnt_with_item(id, slot, [x, y, z], clicked) || self.item_on_fire_block(id, slot, [x, y, z], clicked, face) {
             return;
@@ -3129,29 +3179,12 @@ impl Sim {
         if let Some(first) = changes.first_mut() {
             first.3 = self.redstone_placement_state([first.0, first.1, first.2], first.3);
         }
-        // Never place a solid block inside a player.
-        for &(cx, cy, cz, s) in &changes {
-            let reg = registry();
-            let boxes = &reg.shapes[reg.info(s).shape as usize];
-            // `CollisionContext.placementContext`: scaffolding and powder snow go anywhere.
-            if boxes.is_empty() || reg.info(s).has(flag::SHAPE_BY_ENTITY) {
-                continue;
-            }
-            for o in self.players.values() {
-                if o.dead || o.gamemode == 3 {
-                    continue;
-                }
-                let pb = Aabb::at([o.snap.pos.x, o.snap.pos.y, o.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT);
-                for b in boxes {
-                    let bb = Aabb { min: [cx as f64 + b[0] as f64, cy as f64 + b[1] as f64, cz as f64 + b[2] as f64], max: [cx as f64 + b[3] as f64, cy as f64 + b[4] as f64, cz as f64 + b[5] as f64] };
-                    if bb.intersects(&pb) {
-                        return;
-                    }
-                }
-            }
+        // `isUnobstructed`: never into a player, a mob, a boat.
+        if changes.iter().any(|&(x, y, z, s)| self.obstructed([x, y, z], s)) {
+            return;
         }
         let main = changes[0];
-        if !self.plugin_block_place(id, [main.0, main.1, main.2], main.3, slot) {
+        if !self.plugin_block_place(id, [main.0, main.1, main.2], main.3, face, slot) {
             return;
         }
         for (cx, cy, cz, s) in changes {
@@ -3225,12 +3258,9 @@ impl Sim {
         if info.name == "map" {
             return self.use_empty_map(id, hand);
         }
-        if self.book_use(id, hand) || self.bundle_use(id, hand) {
+        if self.horn_use(id, hand) || self.knowledge_book_use(id, hand) || self.book_use(id, hand) || self.bundle_use(id, hand) {
             return;
         }
-        let Some(p) = self.players.get_mut(&id) else { return };
-        let stack = if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] };
-
         if buckets::bucket_content(info.name).is_some() {
             return self.use_bucket(id, hand, None);
         }
@@ -3255,6 +3285,8 @@ impl Sim {
             let Some(p) = self.players.get_mut(&id) else { return };
             p.using = Some(Using { hand, start: self.tick, item });
             self.broadcast(Event::Using { id, hand: Some(hand) });
+        } else if spear::is_spear(info.name) {
+            self.spear_lower(id, hand);
         } else if info.name == "spyglass" {
             // `SpyglassItem.use`: the sound for the others (the player's client plays its
             // own), the statistic, and a use that lasts until released.
@@ -3290,6 +3322,7 @@ impl Sim {
             let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
             self.broadcast_near_except(Some(id), pos, 16.0, Event::Sound { java: "item.spyglass.stop_using", bedrock: "", pos, volume: 1.0, pitch: 1.0 });
         }
+        self.horn_ends(id, &u);
         self.release_projectile_item(id, u);
         self.broadcast(Event::Using { id, hand: None });
     }
@@ -3393,6 +3426,9 @@ impl Sim {
     // ---------- combat ----------
 
     fn attack(&mut self, id: i32, target: i32) {
+        if self.spear_attack(id, target) {
+            return;
+        }
         if self.mobs.list.contains_key(&target) || self.dragon_part(target).is_some() {
             return self.attack_mob(id, target);
         }
@@ -3547,6 +3583,7 @@ impl Sim {
             self.die(id, kind, attacker);
         }
         self.adv_player_hurt(id, &blow, original, amount, blocked.is_some());
+        self.struck(id, kind, attacker);
         true
     }
 

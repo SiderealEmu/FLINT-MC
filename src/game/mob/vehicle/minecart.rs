@@ -62,7 +62,7 @@ pub mod shape {
 }
 
 /// `AbstractMinecart.EXITS`: the two ends of each rail shape, as steps from its block.
-const EXITS: [([i32; 3], [i32; 3]); 10] = [
+pub(super) const EXITS: [([i32; 3], [i32; 3]); 10] = [
     ([0, 0, -1], [0, 0, 1]),
     ([-1, 0, 0], [1, 0, 0]),
     ([-1, -1, 0], [1, 0, 0]),
@@ -295,6 +295,18 @@ pub enum Cargo {
     Spawner(Box<MobSpawner>),
 }
 
+/// One stretch of a cart's way along the track (`NewMinecartBehavior.MinecartStep`): Java
+/// clients in a world with the `minecart_improvements` experiment draw the cart along these.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CartStep {
+    pub pos: [f64; 3],
+    pub vel: [f64; 3],
+    pub yaw: f32,
+    pub pitch: f32,
+    /// How much of the way between two updates this stretch takes (its length, as a rule).
+    pub weight: f32,
+}
+
 /// A minecart's own state.
 #[derive(Clone, Debug)]
 pub struct Cart {
@@ -307,6 +319,13 @@ pub struct Cart {
     pub explosions: Vec<f64>,
     /// An activator rail asked the command block to run.
     pub run_command: bool,
+    /// Vanilla's `firstTick` (saved as `HasTicked`): true from being made until the end of
+    /// its first tick; a cart read from data starts without it unless the data says so.
+    pub first_tick: bool,
+    /// The cart moves by the `minecart_improvements` experiment's rules (set every tick).
+    pub experimental: bool,
+    /// The stretches it went since the viewers were last told (experimental carts).
+    pub steps: Vec<CartStep>,
 }
 
 pub fn cart(m: &Mob) -> Option<&Cart> {
@@ -381,7 +400,11 @@ fn set_has_fuel(m: &mut Mob, on: bool) {
 
 /// `getMaxSpeed`: 0.4 blocks a tick, half that in water; furnace carts are slower.
 fn max_speed(m: &Mob) -> f64 {
-    let base = if m.in_water() { 0.2 } else { 0.4 };
+    cart_max_speed(m, if m.in_water() { 0.2 } else { 0.4 })
+}
+
+/// `AbstractMinecart.getMaxSpeed` from the behaviour's (`base`): furnace carts go slower.
+pub fn cart_max_speed(m: &Mob, base: f64) -> f64 {
     if is_furnace(m) {
         if m.in_water() { base * 0.75 } else { base * 0.5 }
     } else {
@@ -402,12 +425,13 @@ pub fn fullness(items: &[ItemStack]) -> i32 {
     (total * 14.0).floor() as i32 + (total > 0.0) as i32
 }
 
-/// `applyNaturalSlowdown`: rolling friction, by kind.
-fn natural_slowdown(m: &Mob, c: &mut Cart, v: [f64; 3]) -> [f64; 3] {
+/// `applyNaturalSlowdown`: rolling friction, by kind. `riderless`: the behaviour's
+/// `getSlowdownFactor` for a cart nobody rides (0.96, or 0.975 with the experiment).
+pub(super) fn natural_slowdown(m: &Mob, c: &mut Cart, v: [f64; 3], riderless: f64) -> [f64; 3] {
     let water = m.in_water();
     // AbstractMinecart.applyNaturalSlowdown
     let base = |v: [f64; 3]| -> [f64; 3] {
-        let f = if m.passengers.is_empty() { 0.96 } else { 0.997 };
+        let f = if m.passengers.is_empty() { riderless } else { 0.997 };
         let mut n = [v[0] * f, v[1] * 0.0, v[2] * f];
         if water {
             let w = 0.95_f32 as f64;
@@ -467,10 +491,11 @@ fn cart_move(m: &mut Mob, cx: &mut Cx, d: [f64; 3]) {
     motion::fall_after_move(m, cx, m.pos[1] - old_y);
 }
 
-/// `AbstractMinecart.applyEffectsFromBlocks`: only the blocks the cart is in now count.
+/// `AbstractMinecart.applyEffectsFromBlocks`: only the blocks the cart is in now count. A
+/// cart that has just landed lands here, before the last stretch of its fall is counted.
 fn apply_effects(m: &mut Mob, cx: &mut Cx) {
     let here = vec![(m.pos, m.pos)];
-    motion::block_effects_with(m, cx, Some(here), false);
+    motion::block_effects_with(m, cx, Some(here), true);
     m.moves.clear();
 }
 
@@ -557,7 +582,7 @@ fn move_along_track(m: &mut Mob, c: &mut Cart, cx: &mut Cx, p: [i32; 3], r: Rail
     } else if e1[1] != 0 && floor(m.pos[0]) - p[0] == e1[0] && floor(m.pos[2]) - p[2] == e1[2] {
         m.pos[1] += e1[1] as f64;
     }
-    m.vel = natural_slowdown(m, c, m.vel);
+    m.vel = natural_slowdown(m, c, m.vel, 0.96);
     let new_pos = track_pos(cx.view, m.pos[0], m.pos[1], m.pos[2]);
     if let (Some(np), Some(op)) = (new_pos, old_pos) {
         // Rolling downhill speeds the cart up, uphill slows it.
@@ -652,7 +677,7 @@ fn prime(m: &mut Mob, c: &mut Cart, cx: &mut Cx, source: Option<i32>) {
 }
 
 /// `activateMinecart`: what an activator rail under the cart does to it.
-fn activate(m: &mut Mob, c: &mut Cart, cx: &mut Cx, powered: bool) {
+pub fn activate(m: &mut Mob, c: &mut Cart, cx: &mut Cx, powered: bool) {
     match &mut c.cargo {
         Cargo::Seat => {
             if powered {
@@ -721,10 +746,21 @@ pub fn tick_move(m: &mut Mob, cx: &mut Cx, intent: Intent) {
                 activate(m, &mut c, cx, r.powered);
             }
         }
-        None => come_off_track(m, cx),
+        None => {
+            // The cart is whole while it moves: a TNT cart that lands may blow up.
+            m.kind = Kind::Minecart(c);
+            come_off_track(m, cx);
+            apply_effects(m, cx);
+            return settle(m);
+        }
     }
     m.kind = Kind::Minecart(c);
     apply_effects(m, cx);
+    settle(m);
+}
+
+/// The end of `OldMinecartBehavior.tick`'s move: the cart faces the way it went.
+fn settle(m: &mut Mob) {
     let Kind::Minecart(mut c) = std::mem::take(&mut m.kind) else { return };
     m.pitch = 0.0;
     let (xd, zd) = (m.old_pos[0] - m.pos[0], m.old_pos[2] - m.pos[2]);
@@ -748,6 +784,9 @@ pub fn tick_move(m: &mut Mob, cx: &mut Cx, intent: Intent) {
 /// The end of the tick, after the cart pushed what it touches: the fluids it is in, lava,
 /// and what its cargo does each tick (fuel burning down, the fuse).
 pub fn tick_end(m: &mut Mob, cx: &mut Cx) {
+    if let Some(c) = cart_mut(m) {
+        c.first_tick = false;
+    }
     motion::update_fluid_interaction(m, cx);
     if m.in_lava() {
         motion::lava_ignite_and_hurt(m, cx);
@@ -818,18 +857,21 @@ fn push_dir(this: [f64; 3], other: [f64; 3]) -> Option<(f64, f64)> {
 }
 
 /// `this.push(other)` between two carts (`pushOtherMinecart`): when they meet along the
-/// way `this` faces they share their speed, a furnace cart keeping most of its own.
-pub fn push_cart(this: &mut Mob, other: &mut Mob) {
+/// way `this` faces they share their speed, a furnace cart keeping most of its own. With
+/// the experiment (`experimental`) they always do.
+pub fn push_cart(this: &mut Mob, other: &mut Mob, experimental: bool) {
     let Some((xa, za)) = push_dir(this.pos, other.pos) else { return };
-    let (xo, zo) = (other.pos[0] - this.pos[0], other.pos[2] - this.pos[2]);
-    let l = (xo * xo + zo * zo).sqrt();
-    let dir = if l < 1.0e-5_f32 as f64 { [0.0, 0.0] } else { [xo / l, zo / l] };
-    let (fx, fz) = (super::super::cos(this.yaw * super::super::DEG) as f64, super::super::sin(this.yaw * super::super::DEG) as f64);
-    let fl = (fx * fx + fz * fz).sqrt();
-    let facing = if fl < 1.0e-5_f32 as f64 { [0.0, 0.0] } else { [fx / fl, fz / fl] };
-    let dot = (dir[0] * facing[0] + dir[1] * facing[1]).abs();
-    if dot < 0.8_f32 as f64 {
-        return;
+    if !experimental {
+        let (xo, zo) = (other.pos[0] - this.pos[0], other.pos[2] - this.pos[2]);
+        let l = (xo * xo + zo * zo).sqrt();
+        let dir = if l < 1.0e-5_f32 as f64 { [0.0, 0.0] } else { [xo / l, zo / l] };
+        let (fx, fz) = (super::super::cos(this.yaw * super::super::DEG) as f64, super::super::sin(this.yaw * super::super::DEG) as f64);
+        let fl = (fx * fx + fz * fz).sqrt();
+        let facing = if fl < 1.0e-5_f32 as f64 { [0.0, 0.0] } else { [fx / fl, fz / fl] };
+        let dot = (dir[0] * facing[0] + dir[1] * facing[1]).abs();
+        if dot < 0.8_f32 as f64 {
+            return;
+        }
     }
     let (mv, ev) = (this.vel, other.vel);
     let add = |m: &mut Mob, x: f64, z: f64| {
@@ -950,7 +992,7 @@ impl Behavior for CartBehavior {
             id::SPAWNER_MINECART => Cargo::Spawner(Box::new(MobSpawner::load(None))),
             _ => Cargo::Seat,
         };
-        m.kind = Kind::Minecart(Box::new(Cart { on_rails: false, flipped: false, cargo, explosions: Vec::new(), run_command: false }));
+        m.kind = Kind::Minecart(Box::new(Cart { on_rails: false, flipped: false, cargo, explosions: Vec::new(), run_command: false, first_tick: true, experimental: false, steps: Vec::new() }));
         m.data.set_int(meta::ABSTRACT_MINECART_ID_DISPLAY_OFFSET, default_display_offset(m.ty));
         m.yaw = 0.0;
         m.head_yaw = 0.0;
@@ -980,9 +1022,13 @@ impl Behavior for CartBehavior {
     /// way it rolls first), on its level, a block up or a block down.
     fn dismount_to(&self, m: &Mob, v: &dyn BlockView, _yaw: f32, _width: f64, poses: &[(f64, f64, i32)]) -> Option<([f64; 3], Option<i32>)> {
         // getMotionDirection: a quarter turn clockwise from where the cart faces (the other
-        // way round when it rolls backwards).
-        let flipped = cart(m).is_some_and(|c| c.flipped);
-        let offsets = ride::offsets_for(m.yaw + if flipped { 270.0 } else { 90.0 });
+        // way round when it rolls backwards); with the experiment just where it faces.
+        let turn = match cart(m) {
+            Some(c) if c.experimental => 0.0,
+            Some(c) if c.flipped => 270.0,
+            _ => 90.0,
+        };
+        let offsets = ride::offsets_for(m.yaw + turn);
         let [bx, by, bz] = m.block_pos();
         for &(w, h, pose) in poses {
             let reach = (w.min(1.0)) / 2.0;
@@ -1007,6 +1053,11 @@ impl Behavior for CartBehavior {
     }
 
     // ----- ticking: the simulation's cart pass does it all -----
+
+    /// `Entity.causeFallDamage`: a fall hurts only who rides the cart.
+    fn causes_fall_damage(&self, _m: &Mob) -> bool {
+        false
+    }
 
     /// A TNT cart that lands after a fall of three blocks or more explodes
     /// (`MinecartTNT.causeFallDamage`).
@@ -1131,7 +1182,7 @@ impl Behavior for CartBehavior {
         }
         c.insert("FlippedRotation", Tag::Byte(cart.flipped as i8));
         // `firstTick`, which vanilla saves under this name: true only until the first tick.
-        c.insert("HasTicked", Tag::Byte((m.age == 0) as i8));
+        c.insert("HasTicked", Tag::Byte(cart.first_tick as i8));
         match &cart.cargo {
             Cargo::Seat => {}
             Cargo::Chest(chest) => chest.save(c),
@@ -1182,9 +1233,11 @@ impl Behavior for CartBehavior {
         m.data.set_int(meta::ABSTRACT_MINECART_ID_DISPLAY_OFFSET, c.int("DisplayOffset").map_or(default_display_offset(m.ty), |v| v as i32));
         let flag = |k: &str, d: bool| c.get(k).and_then(|t| t.as_i64()).map_or(d, |v| v != 0);
         let flipped = flag("FlippedRotation", false);
+        let first_tick = flag("HasTicked", false);
         let mut has_fuel = false;
         let Some(state) = cart_mut(m) else { return };
         state.flipped = flipped;
+        state.first_tick = first_tick;
         match &mut state.cargo {
             Cargo::Seat => {}
             Cargo::Chest(chest) => chest.load(c),

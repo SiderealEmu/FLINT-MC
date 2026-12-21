@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.17.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.19.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Writing a plugin in Rust
@@ -105,7 +105,7 @@ sending an event that no plugin handles, so unused events cost nothing.
 | `on_chat` | a chat message | yes, or rewrite it (`ChatOutcome::Rewrite`) |
 | `on_command`, `on_complete` | one of your commands is used, or tab-completed (Java) | `Cancel` shows the usage |
 | `on_player_command` | a player runs any command, vanilla ones too | yes |
-| `on_block_break`, `on_block_place` | a player breaks or places a block | yes |
+| `on_block_break`, `on_block_place` | a player breaks or places a block (`face`: the side of the clicked block a new one goes against) | yes |
 | `on_interact` | a player uses an item or right-clicks a block | yes |
 | `on_interact_entity` | a player right-clicks a mob or another entity | yes |
 | `on_move` | a player moved (every movement packet, so keep it quick) | yes (they are put back) |
@@ -188,7 +188,9 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
 
 - **Players:** `online_players`, `get_player`, `find_player`, `player_by_uuid`, `kick`,
   `teleport` (also across dimensions), `set_game_mode`, `set_health`, `set_food`,
-  `set_experience`, `give_experience`.
+  `add_exhaustion` (tires them, which costs hunger), `set_experience`, `give_experience`.
+  `Player::looking_at(range)`, `target_block` and `target_entity` tell what they point
+  at.
 - **Text:** `broadcast`, `send_message`, `send_action_bar`, `send_title`, and `reply` to
   answer whoever ran the current command (a player or the console). Text is a plain string
   with `§` color codes (`flint_plugin::color` has them), which both editions show.
@@ -212,8 +214,9 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
 - **Entities:** `entities(dimension)`, `entities_near(center, radius)`, `get_entity`,
   `spawn_entity(kind, at, data)` (any vanilla entity, with optional NBT such as
   `{CustomName:"Rex",NoAI:1b}`), `remove_entity`, `damage`, `set_health`, `teleport`,
-  `velocity` and `set_velocity`, `set_entity_name`, `entity_data` and `merge_entity_data`
-  (the entity's NBT, as `/data` shows it). A dropped item's `Entity` carries its stack in
+  `velocity` and `set_velocity`, `set_on_fire` and `fire_ticks`, `eye_location`,
+  `set_entity_name`, `entity_data` and `merge_entity_data` (the entity's NBT, as `/data`
+  shows it). A dropped item's `Entity` carries its stack in
   `item` (a plugin item keeps its own id), and `set_item_entity` changes that stack in
   place (count 0 removes it). `spawn_model`, `pose_model` and `spin_model` put models of
   your own into the world and turn them (see [models](#models-that-turn-and-spin)).
@@ -222,9 +225,13 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
 - **Blocks:** `get_block`, `set_block`, `break_block` (with or without drops),
   `block_data` and `merge_block_data` (signs, spawners and other block entities),
   `container` and `set_container_slot` (chests, barrels, hoppers, furnaces),
+  `insert_item` and `extract_item` (as a hopper does; see [machines](#machines)),
   `highest_block`, `biome`, `is_loaded`, `redstone_power` (the power a block there would
-  receive, 0 to 15), `set_redstone_output` (the signal a block of your own gives off) and
-  `block_hardness` (vanilla's dig hardness of any block or state).
+  receive, 0 to 15), `set_redstone_output` (the signal a block of your own gives off),
+  `block_hardness` and `get_block_info` (hardness, tool, light and more of any block or
+  state), `show_cracks`.
+- **Lines:** `raycast(start, direction, distance, stops, ignore)` finds the first block or
+  entity on a line, with the point where it meets it and the side of the block.
 - **World:** `time_of_day` and `set_time_of_day`, `game_time`, `get_weather` and
   `set_weather`, `game_rule` and `set_game_rule`, `spawn_location`, `explode`,
   `strike_lightning`, `play_sound`, `spawn_particle`.
@@ -481,7 +488,8 @@ fn content() -> Content {
 ```
 
 A block is a full cube with one picture on every side, or its own `top` and `bottom`
-(and a `front`, for a block that faces a way).
+(and a `front`, for a block that faces a way), unless you give it a model or another shape
+(see "Models and shapes" below).
 
 - **The id** is made like an item's (`gems:ruby_ore`), and it is the block's name
   everywhere: `set_block("gems:ruby_ore")`, `get_block`, and the block events
@@ -512,6 +520,9 @@ A block is a full cube with one picture on every side, or its own `top` and `bot
   until changed or until the block goes. Only the plugin that owns the block can set it.
 - **`see_through()`** and **`unseen()`** are for blocks light goes through; see
   "Blocks light goes through" below.
+- **`model(name)`** draws it with one of your models, and **`shape(...)`** says what players
+  walk against and point at: a `Cube` (the default), a `Slab` or a `Rod`; see "Models and
+  shapes" below.
 - **Drops:** the block itself unless you say otherwise. `drops(item, min, max)` drops
   another item (vanilla's or your own), `drops_nothing()` nothing. Explosions drop it
   the way they drop vanilla blocks.
@@ -560,12 +571,12 @@ and what stands behind it is not drawn. Two kinds are not:
 To the game both are like glass, whatever their material: light goes through and loses one
 level, sky light too, redstone does not pass through them, mobs do not spawn on them and
 nobody suffocates in them. Torches still stand on them. They are full cubes to walk on and
-to click, as every plugin block is.
+to click unless you give them another shape.
 
 The gems example's drive shaft puts its rod where the block is placed:
 
 ```rust
-fn on_block_place(&mut self, player: Player, pos: BlockPos, block: String) -> Outcome {
+fn on_block_place(&mut self, player: Player, pos: BlockPos, block: String, face: Direction) -> Outcome {
     if block.starts_with("gems:drive_shaft") {
         // axis() reads the way it lies from its id: "gems:drive_shaft[axis=x]".
         if let Ok(rod) = server::spawn_model("gems:shaft", middle(pos), ModelPose::along(axis(&block))) {
@@ -576,6 +587,47 @@ fn on_block_place(&mut self, player: Player, pos: BlockPos, block: String) -> Ou
 } // ... and on_block_break finds the rod with entities_near and removes it.
 ```
 
+**Models and shapes.** A block does not have to look like a cube, or take up one:
+
+```rust
+.block(
+    CustomBlock::new("pedestal", "Pedestal", include_bytes!("../assets/gem_cutter.png"))
+        .turns(BlockTurn::Horizontal)
+        .model("pedestal")
+        .shape(BlockShape::Slab),
+)
+.model(
+    CustomModel::new("pedestal", include_str!("../assets/pedestal.json"))
+        .texture("stone", include_bytes!("../assets/gem_cutter.png"))
+        .texture("ruby", include_bytes!("../assets/ruby_block.png")),
+)
+```
+
+- `model(name)` draws the block with a model of yours, made in Blockbench and declared as
+  for "Models that turn and spin" below. It stands where the block does and turns with it:
+  make it with its front on the north and its top up. For a block with `BlockTurn::Axis`
+  make it standing up, as a log stands. The block's own picture is then only for the bits
+  that fly when it breaks. The model may stick out of the block, but on Bedrock it must fit
+  in 30 sixteenths of a block each way, and part of it must be inside the block's own cube.
+  A model that does not fit, or that the plugin does not have, is left off with an error in
+  the log, and the block is a cube with its pictures.
+- `shape(BlockShape::Slab)` is the lower half of a cube: things stand on it half a block up.
+  It can turn as `Horizontal` or not at all.
+- `shape(BlockShape::Rod)` is a thin rod through the middle, a quarter of a block thick,
+  along the way the block lies or faces, and upright for one that does not turn.
+- The two go together or alone. A model does not change what one walks against: a statue
+  that is a full block to walk into has a model and no shape. A slab or rod without a model
+  is drawn as a box of its shape with the block's pictures, on each side the part of the
+  picture that lies over it.
+- With `unseen()` the model is only on the item, and nothing is drawn in the world: that is
+  how the gems example's drive shaft, a thin rod whose model turns, looks right in a hand.
+- Light goes through a block with a model or another shape, so it counts as `see_through()`
+  whether you say so or not; one that is not a full cube takes nothing from the light.
+- Java has few places for the smaller shapes: a server holds 30 states of slabs, and 16
+  states of rods along each of the three axes (a rod that lies along an axis takes one of
+  each, one that faces six ways two of each). Past that a block is a full cube to walk
+  against on both editions, with a warning in the log; its model stays.
+
 How they reach players, with nothing installed on their side:
 
 - **Bedrock** players get real blocks of their own. The server names them when a player
@@ -585,7 +637,9 @@ How they reach players, with nothing installed on their side:
   blocks from a server, so each plugin block is shown as a note block state the game
   does not otherwise need, and the pack gives that state the plugin's model. Blocks light
   goes through are shown as spare states of leaves instead (the game lets light through
-  those). Real note blocks and leaves keep working and look as always.
+  those), rods as spare states of waxed lightning rods and slabs as spare states of sculk
+  sensors, which have just those shapes. The real ones of all these keep working and look
+  as always.
 
 What follows from that on Java, for a game with nothing installed:
 
@@ -593,13 +647,16 @@ What follows from that on Java, for a game with nothing installed:
   are spare. A block that turns uses one for each way (three for an axis, four or six
   for a front). More are left out with an error in the log. Blocks light goes through
   have 182 states of their own, spare states of leaves; an unseen block needs only one
-  of them, whatever ways it turns.
+  of them, whatever ways it turns (an unseen rod one for each axis it can lie along).
 - A block light goes through is a leaf block to the player's game, which shows in small
   ways: water drips from under it in the rain, a leaf may fall from one now and then
   (never from the first 13 states of a server), the bits that fly when it breaks may be
   tinted green, and walking on it sounds like leaves (grass, for most kinds). With the video option "Cutout
   Leaves" off, the game draws leaves solid, and see-through blocks with them: their
-  holes are filled in. An unseen block shows nothing either way.
+  holes are filled in. An unseen block shows nothing either way. Slabs and rods have
+  smaller marks of the kind: they sound like a sculk sensor or copper to walk on, a slab
+  gives off a light of 1, and a rod that is the highest thing around sparks in a
+  thunderstorm.
 - The server does the digging: while a player digs a plugin block the server counts the
   progress with the block's real hardness and tool, shows the cracks and breaks the
   block, because the player's game would dig it like a note block.
@@ -617,12 +674,11 @@ What follows from that on Java, for a game with nothing installed:
 blocks can install the Flint companion, a small Fabric mod (`companion/` in Flint's
 repository; it needs Fabric Loader and nothing else). The server sends every Java player
 a table of its plugin blocks while they join; a game without the mod drops it unread,
-and the mod answers it. From then on that player's game knows which note block and leaf states
-are which plugin blocks: it digs them itself at their real speed with the right tools
+and the mod answers it. From then on that player's game knows which states are which plugin
+blocks: it digs them itself at their real speed with the right tools
 (the server still checks the time a dig took, as for any block), plays their own step,
 hit, place and break sounds (those of their material), lights them itself, and lets no
-leaves fall from the ones light goes through. The
-plugin does nothing for this: the same block definition serves all three kinds of
+leaves fall and no sparks fly from the ones light goes through. The plugin does nothing for this: the same block definition serves all three kinds of
 player. The mod changes nothing on other servers and adds nothing to the game's
 registries; it still shows the blocks through the pack, so a player with the mod who
 declines the pack sees note blocks that dig like the plugin's blocks.
@@ -637,8 +693,8 @@ Good to know:
   also with an error. Vanilla items are named in full: `minecraft:diamond`.
 - A solid block whose picture has clear places gets a warning in the log: it probably
   wants `see_through()`.
-- Not yet: shapes other than the full cube, states other than the way a block turns,
-  blocks that hold data (like chests), and a block's own behaviour beyond the events.
+- Not yet: shapes other than the cube, slab and rod, states other than the way a block
+  turns, slabs in the upper half, blocks that stand in water, blocks that hold data (like chests), and a block's own behaviour beyond the events.
 - Checked so far with scripted clients of both editions: they place the blocks (a block
   that turns facing them), read the states and ids the server sends, dig them and
   collect the drops, and one plays the
@@ -702,7 +758,7 @@ server::spin_model(cog, ModelAxis::Y, 0.0)?;
   Java, so make the block of a machine `unseen()` or `see_through()` when the model stands
   in its place (the gems example's drive shaft), or put the model beside it (its gem
   cutter's cog).
-- Up to 256 models in all, with 256 boxes and 16 pictures each (square PNG, 8x8 to
+- Up to 512 models in all, with 256 boxes and 16 pictures each (square PNG, 8x8 to
   64x64). A box may be turned up to 45 degrees round one axis, as in Java models.
   Bedrock does not draw pictures turned by a quarter turn on a face.
 - Checked so far with scripted clients of both editions: Java gets the display, the
@@ -711,6 +767,58 @@ server::spin_model(cog, ModelAxis::Y, 0.0)?;
   pose and spin. Neither has been seen in a real game yet; the Bedrock geometry's
   directions follow Mojang's sample models and Blockbench's export. On Bedrock a spin
   that changes speed jumps to a new angle.
+
+### Machines
+
+A machine is a block of your own that does something to the world: `on_redstone` or a timer
+starts it, a model shows it moving, and these calls do the work. A drill, for one, digs the
+block in front of it and puts what it drops into the chest behind it:
+
+```rust
+let front = pos.next(facing); // facing: Direction::facing(&block), from the block's state
+let there = server::get_block(front);
+let Some(info) = server::get_block_info(&there) else { return };
+if info.replaceable || info.hardness < 0.0 {
+    return; // air, water or grass; or bedrock
+}
+
+// Each time the timer fires, a little further: everyone near sees the cracks grow.
+self.progress += 4.0 / (info.hardness * 5.0).max(1.0);
+if self.progress < 1.0 {
+    server::show_cracks(front, Some(self.progress))?;
+} else if server::break_block(front, true) {
+    for lying in server::entities_near(front.center(), 0.8) {
+        let Some(item) = lying.item else { continue };
+        // Through the side of the chest that looks at the machine.
+        let left = server::insert_item(pos.next(facing.opposite()), &item, Some(facing))?;
+        server::set_item_entity(lying.id, &left.unwrap_or(ItemStack { count: 0, ..item }))?;
+    }
+}
+```
+
+- **What a block is like:** `get_block_info` gives the hardness (as vanilla counts it), the
+  blast resistance, the light, the kind of tool that digs it and the least level that gets
+  its drops, and whether it is solid, fills its whole space, or gives way to a block placed
+  there. It takes any block id or state, a plugin's own too.
+- **Cracks:** `show_cracks(pos, Some(progress))` with 0 to 1; there are ten steps, and calls
+  in between send nothing. `None` takes them away, and so does the block changing. Without a
+  call for 20 seconds they go too, so a machine that digs slowly should call now and then.
+  They are only a look: `break_block` breaks the block.
+- **Items in and out:** `insert_item(pos, &item, side)` puts items where a hopper would and
+  returns what did not fit; `extract_item(pos, id, count, side)` takes up to a stack of one
+  item out and returns it. `side` is the side of the block they go through, which matters
+  for furnaces (ore from above, fuel from the sides, results out below), brewing stands and
+  the like; `None` uses any slot. Double chests, and chest and hopper minecarts that stand
+  there, work as well. Both fail where nothing holds items.
+- **Looking along a line:** `raycast` for a laser, a deployer or a sensor: it stops at
+  blocks by their outline, at fluids, at entities by their hitbox, or at whichever of them
+  comes first. `ignore` names one entity it goes through. For what a player points at use
+  `Player::looking_at(range)`.
+- `Direction` has `step()`, `opposite()` and `name()`, `BlockPos` has `next(direction)`, and
+  a `BlockPos` can be the key of a map.
+- Checked so far with tests on the server and scripted clients of both editions. A Bedrock
+  game moves cracks on by itself, so the server tells it the pace the machine has kept;
+  one whose speed changes a lot is up to a step ahead or behind for a moment.
 
 ### Recipes
 
@@ -1111,8 +1219,10 @@ The [`examples/`](examples) folder shows all of this.
   and a candied ruby that work by themselves, ruby ore that drops rubies, a glowing
   block of ruby, a ruby pillar that lies like a log, a gem cutter that faces the player
   who placed it (with a ruby cog on its front that spins while it cuts, and `/gems cog`
-  for one over your head), a ruby grate one can see through, a drive shaft that is not
-  drawn itself but has a rod turning in its place, and an icon that `/gems count` puts into its answer. Who may hand out
+  for one over your head) and, powered, digs the block in front of it into the chest behind
+  it, a ruby grate one can see through, a drive shaft that is not
+  drawn itself but has a rod turning in its place, an icon that `/gems count` puts into its answer, and `/gems look`, which tells what
+  you point at. Who may hand out
   gems is a permission of its own, and its recipes turn rubies into blocks and back,
   smelt ruby ore, make the wand, the tools, the helmet and the sweets, cut rubies
   from redstone, upgrade a diamond pickaxe at the smithing table and brew a ruby tonic.

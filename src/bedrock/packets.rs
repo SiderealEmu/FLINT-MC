@@ -57,6 +57,8 @@ pub const CRAFTING_DATA: u32 = 52;
 pub const GAME_RULES_CHANGED: u32 = 72;
 pub const CLIENTBOUND_MAP_ITEM_DATA: u32 = 67;
 pub const MAP_INFO_REQUEST: u32 = 68;
+pub const POSITION_TRACKING_DB_SERVER_BROADCAST: u32 = 153;
+pub const POSITION_TRACKING_DB_CLIENT_REQUEST: u32 = 154;
 pub const BLOCK_EVENT: u32 = 26;
 pub const BLOCK_ACTOR_DATA: u32 = 56;
 pub const PLAYER_TOGGLE_CRAFTER_SLOT_REQUEST: u32 = 306;
@@ -238,6 +240,7 @@ pub const FLAG_DAMAGE_NEARBY_MOBS: i64 = 56;
 pub const ACTOR_EVENT_HURT: u8 = 2;
 pub const ACTOR_EVENT_DEATH: u8 = 3;
 pub const ACTOR_EVENT_FEED: u8 = 57;
+pub const ACTOR_EVENT_KINETIC_DAMAGE_DEALT: u8 = 80;
 pub const ACTOR_EVENT_TOTEM: u8 = 65;
 
 pub const LEVEL_EVENT_DESTROY_BLOCK: i32 = 2001;
@@ -249,6 +252,8 @@ pub const LEVEL_EVENT_SOUND_TOTEM: i32 = 1052;
 pub const LEVEL_EVENT_START_CRACK: i32 = 3600;
 pub const LEVEL_EVENT_PARTICLE_BLOCK_EXPLOSION: i32 = 2026;
 pub const LEVEL_EVENT_STOP_CRACK: i32 = 3601;
+/// A new pace for cracks that are shown.
+pub const LEVEL_EVENT_UPDATE_CRACK: i32 = 3602;
 
 pub const ACTION_START_BREAK: i32 = 0;
 pub const ACTION_ABORT_BREAK: i32 = 1;

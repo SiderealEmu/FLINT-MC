@@ -99,6 +99,10 @@ struct Mock {
     perms: Vec<(i32, String, bool)>,
     /// Models put into the world: (entity id, model, where).
     models: Vec<(i32, String, Location)>,
+    /// Items lying in the world: (entity id, stack, where).
+    lying: Vec<(i32, ItemStack, Location)>,
+    /// What a line meets, whoever draws it.
+    ahead: Option<RayHit>,
 }
 
 impl Mock {
@@ -230,7 +234,57 @@ impl Host for Mock {
     }
     fn entities_near(&mut self, center: Location, radius: f64) -> Vec<Entity> {
         let near = |l: &Location| (l.x - center.x).powi(2) + (l.y - center.y).powi(2) + (l.z - center.z).powi(2) <= radius * radius;
-        self.models.iter().filter(|m| near(&m.2)).map(|m| Entity { location: m.2, ..entity(m.0, "minecraft:item_display", None) }).collect()
+        let models = self.models.iter().filter(|m| near(&m.2)).map(|m| Entity { location: m.2, ..entity(m.0, "minecraft:item_display", None) });
+        let items = self.lying.iter().filter(|i| near(&i.2)).map(|i| Entity { location: i.2, item: Some(i.1.clone()), ..entity(i.0, "minecraft:item", None) });
+        models.chain(items).collect()
+    }
+    fn block_info(&mut self, block: &str) -> Option<BlockInfo> {
+        let hardness = match block {
+            "minecraft:stone" => 1.5,
+            "minecraft:bedrock" => -1.0,
+            "minecraft:air" => 0.0,
+            _ => return None,
+        };
+        let air = block == "minecraft:air";
+        let (tool, needs) = (Some(ToolKind::Pickaxe), ToolLevel::Wood);
+        Some(BlockInfo { hardness, blast_resistance: 6.0, light: 0, tool, needs, solid: !air, full_cube: !air, replaceable: air })
+    }
+    fn show_cracks(&mut self, pos: BlockPos, progress: Option<f32>) -> Result<(), String> {
+        self.log.push(format!("cracks {} {} {} {progress:.2?}", pos.x, pos.y, pos.z));
+        Ok(())
+    }
+    /// Every block drops itself.
+    fn break_block(&mut self, pos: BlockPos, drops: bool) -> bool {
+        self.log.push(format!("break {} {} {} {drops}", pos.x, pos.y, pos.z));
+        let Some(block) = self.blocks.remove(&(pos.x, pos.y, pos.z)) else { return false };
+        self.lying.push((800 + self.lying.len() as i32, stack(&block, 1), at(pos.x as f64 + 0.5, pos.y as f64 + 0.2, pos.z as f64 + 0.5)));
+        true
+    }
+    /// A chest holds one of everything put into it.
+    fn insert_item(&mut self, pos: BlockPos, item: &ItemStack, side: Option<Direction>) -> Result<Option<ItemStack>, String> {
+        self.log.push(format!("insert {} {} {} {} {} {side:?}", pos.x, pos.y, pos.z, item.id, item.count));
+        match self.blocks.get(&(pos.x, pos.y, pos.z)).map(String::as_str) {
+            Some("minecraft:chest") => Ok(None),
+            _ => Err("nothing there holds items".into()),
+        }
+    }
+    fn extract_item(&mut self, pos: BlockPos, id: Option<&str>, count: u8, side: Option<Direction>) -> Result<Option<ItemStack>, String> {
+        self.log.push(format!("extract {} {} {} {id:?} {count} {side:?}", pos.x, pos.y, pos.z));
+        Ok(None)
+    }
+    fn set_item_entity(&mut self, id: i32, item: &ItemStack) -> Result<(), String> {
+        self.log.push(format!("lying {id} {} {}", item.id, item.count));
+        self.lying.retain(|i| i.0 != id || item.count > 0);
+        Ok(())
+    }
+    fn eye_location(&mut self, id: i32) -> Option<Location> {
+        let p = self.get(id)?.location;
+        Some(Location { y: p.y + 1.62, ..p })
+    }
+    fn raycast(&mut self, start: Location, d: Vec3, distance: f64, stops: RayStops, ignore: Option<i32>) -> Option<RayHit> {
+        let n = |v: f64| (v * 100.0).round() / 100.0 + 0.0;
+        self.log.push(format!("ray from {} {} {} to {} {} {} for {distance}, {stops:?}, not {ignore:?}", start.x, start.y, start.z, n(d.x), n(d.y), n(d.z)));
+        self.ahead.clone()
     }
     fn remove_entity(&mut self, id: i32) -> bool {
         self.log.push(format!("remove {id}"));
@@ -373,8 +427,8 @@ fn plugins_handle_events_and_commands() {
     assert!(!rt.on_block_break(&mut g, &steve, p, "minecraft:gold_block"));
     assert_eq!(g.take(), ["bar 1 §cGold blocks are protected"]);
     assert!(rt.on_block_break(&mut g, &steve, p, "minecraft:stone"));
-    assert!(!rt.on_block_place(&mut g, &steve, p, "minecraft:tnt[unstable=false]"));
-    assert!(rt.on_block_place(&mut g, &steve, p, "minecraft:stone"));
+    assert!(!rt.on_block_place(&mut g, &steve, p, "minecraft:tnt[unstable=false]", Direction::Up));
+    assert!(rt.on_block_place(&mut g, &steve, p, "minecraft:stone", Direction::Up));
     assert!(!rt.on_damage(&mut g, &steve, 3.0, "minecraft:fall", None));
     assert!(rt.on_damage(&mut g, &steve, 3.0, "minecraft:player_attack", Some(2)));
     g.take();
@@ -546,14 +600,20 @@ fn plugins_bring_their_own_items() {
             ("ruby_pillar", "Ruby Pillar", BlockMaterial::Stone, 1.5, 0, ToolLevel::Hand),
             ("gem_cutter", "Gem Cutter", BlockMaterial::Metal, 5.0, 0, ToolLevel::Hand),
             ("ruby_grate", "Ruby Grate", BlockMaterial::Metal, 5.0, 0, ToolLevel::Hand),
-            ("drive_shaft", "Drive Shaft", BlockMaterial::Metal, 2.0, 0, ToolLevel::Hand)
+            ("drive_shaft", "Drive Shaft", BlockMaterial::Metal, 2.0, 0, ToolLevel::Hand),
+            ("ruby_rod", "Ruby Rod", BlockMaterial::Metal, 0.5, 14, ToolLevel::Hand),
+            ("pedestal", "Pedestal", BlockMaterial::Stone, 1.5, 0, ToolLevel::Hand)
         ]
     );
     // the pillar lies along an axis as a log does; the cutter faces the player, with a front
     assert_eq!((declared.blocks[2].1.turns, declared.blocks[3].1.turns), (BlockTurn::Axis, BlockTurn::Facing));
     assert_eq!(
         declared.blocks.iter().map(|(_, b)| b.look).collect::<Vec<_>>(),
-        [BlockLook::Solid, BlockLook::Solid, BlockLook::Solid, BlockLook::Solid, BlockLook::SeeThrough, BlockLook::Unseen]
+        [BlockLook::Solid, BlockLook::Solid, BlockLook::Solid, BlockLook::Solid, BlockLook::SeeThrough, BlockLook::Unseen, BlockLook::Solid, BlockLook::Solid]
+    );
+    assert_eq!(
+        declared.blocks[4..].iter().map(|(_, b)| (b.shape, b.model.as_deref())).collect::<Vec<_>>(),
+        [(BlockShape::Cube, None), (BlockShape::Rod, Some("shaft")), (BlockShape::Rod, None), (BlockShape::Slab, Some("pedestal"))]
     );
     assert!(declared.blocks[3].1.front.is_some() && declared.blocks[2].1.front.is_none());
     assert!(matches!(&declared.blocks[0].1.drops, BlockDrops::Items(d) if (d.item.as_str(), d.min, d.max) == ("gems:ruby", 1, 2)));
@@ -581,9 +641,15 @@ fn plugins_bring_their_own_items() {
     assert!(sweet.on_consume.contains("minecraft:speed"));
     assert_eq!(
         reg.blocks.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(),
-        ["gems:drive_shaft", "gems:gem_cutter", "gems:ruby_block", "gems:ruby_grate", "gems:ruby_ore", "gems:ruby_pillar"]
+        ["gems:drive_shaft", "gems:gem_cutter", "gems:pedestal", "gems:ruby_block", "gems:ruby_grate", "gems:ruby_ore", "gems:ruby_pillar", "gems:ruby_rod"]
     );
-    assert_eq!(content::plugin_states(&reg.blocks).len(), 3 + 6 + 1 + 1 + 1 + 3, "a state for each way a block turns");
+    assert_eq!(content::plugin_states(&reg.blocks).len(), 3 + 6 + 4 + 1 + 1 + 1 + 3 + 3, "a state for each way a block turns");
+    // The rod and the pedestal are smaller than a cube, so light goes through them.
+    let of = |id: &str| reg.block(id).map(|b| (b.look, b.shape, b.geometry.as_str(), b.render)).unwrap();
+    use crate::data::blocks::{Look, Shape};
+    assert_eq!(of("gems:ruby_rod"), (Look::SeeThrough, Shape::Rod, "geometry.flint_rod", "opaque"));
+    assert_eq!(of("gems:pedestal"), (Look::SeeThrough, Shape::Slab, "geometry.flint_gems_pedestal", "opaque"));
+    assert_eq!(of("gems:drive_shaft"), (Look::Unseen, Shape::Rod, "geometry.flint_gems_shaft", "opaque"));
     // The grate's picture has holes; the drive shaft's (on its item) has none.
     assert_eq!((reg.block("gems:ruby_grate").unwrap().render, reg.block("gems:drive_shaft").unwrap().render), ("alpha_test_single_sided", "opaque"));
     assert!(reg.item("gems:ruby_ore").unwrap().block.is_some(), "a block comes with its item");
@@ -605,7 +671,7 @@ fn plugins_bring_their_own_items() {
     // Its model: the cog's shape and pictures for Java, an entity of its own for Bedrock.
     assert_eq!(
         reg.models.iter().map(|m| (m.id.as_str(), m.keys.join(","))).collect::<Vec<_>>(),
-        [("gems:cog", "ruby,axle".to_string()), ("gems:shaft", "iron,ruby".to_string())]
+        [("gems:cog", "ruby,axle".to_string()), ("gems:pedestal", "stone,ruby".to_string()), ("gems:shaft", "iron,ruby".to_string())]
     );
     assert!(java.iter().any(|(n, _)| n == "assets/gems/models/model/cog.json"));
     assert_eq!(picture(&java, "assets/gems/textures/block/model/cog/axle.png"), Some(true));
@@ -680,14 +746,21 @@ fn plugins_bring_their_own_items() {
 
     // A plugin's block is named in events and calls like any other: a block of ruby
     // stood on another one sparkles.
-    assert!(rt.on_block_place(&mut g, &steve, block(5, -60, 5), "gems:ruby_block"));
+    assert!(rt.on_block_place(&mut g, &steve, block(5, -60, 5), "gems:ruby_block", Direction::Up));
     assert!(g.take().is_empty(), "one block alone is just a block");
     g.blocks.insert((5, -60, 5), "gems:ruby_block".into());
-    assert!(rt.on_block_place(&mut g, &steve, block(5, -59, 5), "gems:ruby_block"));
+    assert!(rt.on_block_place(&mut g, &steve, block(5, -59, 5), "gems:ruby_block", Direction::Up));
     let log = g.take();
     assert!(log.iter().any(|l| l.starts_with("particle minecraft:firework")), "{log:?}");
     assert!(log.contains(&"bar 1 §dA ruby pillar!".to_string()), "{log:?}");
-    assert!(rt.on_block_place(&mut g, &steve, block(5, -58, 5), "gems:ruby_ore"));
+    // Against the side of one, or on something else beside one.
+    g.blocks.insert((5, -60, 5), "gems:ruby_block".into());
+    assert!(rt.on_block_place(&mut g, &steve, block(6, -60, 5), "gems:ruby_block", Direction::East));
+    let log = g.take();
+    assert!(log.contains(&"bar 1 §dA ruby wall!".to_string()), "{log:?}");
+    assert!(rt.on_block_place(&mut g, &steve, block(6, -60, 5), "gems:ruby_block", Direction::Up));
+    assert!(g.take().is_empty());
+    assert!(rt.on_block_place(&mut g, &steve, block(5, -58, 5), "gems:ruby_ore", Direction::Up));
     assert!(g.take().is_empty());
 
     // A cog over a player's head, standing on its edge and spinning a turn a second.
@@ -699,7 +772,7 @@ fn plugins_bring_their_own_items() {
     // on its front when it was placed spins meanwhile.
     let cutter = block(8, -60, 8);
     g.blocks.insert((8, -60, 8), "gems:gem_cutter[facing=east]".into());
-    assert!(rt.on_block_place(&mut g, &steve, cutter, "gems:gem_cutter[facing=east]"));
+    assert!(rt.on_block_place(&mut g, &steve, cutter, "gems:gem_cutter[facing=east]", Direction::Up));
     assert_eq!(g.take(), ["model 701 gems:cog at 9.0625 -59.5 8.5 pose 90 90"]);
     rt.on_redstone(&mut g, cutter, "gems:gem_cutter[facing=east]", 15, 0);
     let log = g.take();
@@ -720,10 +793,65 @@ fn plugins_bring_their_own_items() {
     assert!(rt.on_block_break(&mut g, &steve, cutter, "gems:gem_cutter[facing=east]"));
     assert_eq!(g.take(), ["remove 701"]);
     assert_eq!(g.models.iter().map(|m| m.0).collect::<Vec<_>>(), [700]);
+    // With a block in front of it, a gem cutter digs it: cracks that grow, then the drops go
+    // into the chest behind it, through the side the cutter is on.
+    g.models.clear();
+    g.blocks.insert((9, -60, 8), "minecraft:stone".into());
+    g.blocks.insert((7, -60, 8), "minecraft:chest".into());
+    rt.on_redstone(&mut g, cutter, "gems:gem_cutter[facing=east]", 15, 0);
+    assert_eq!(g.take(), ["sound minecraft:ui.stonecutter.take_result None", "output 8 -60 8 15"]);
+    // Again while it digs: it goes on with the one block.
+    rt.on_redstone(&mut g, cutter, "gems:gem_cutter[facing=east]", 15, 0);
+    g.take();
+    let dig = |rt: &mut Runtime, g: &mut Mock| {
+        let mut log = Vec::new();
+        for _ in 0..16 {
+            std::thread::sleep(Duration::from_millis(50));
+            rt.tick(g);
+            log.extend(g.take().into_iter().filter(|l| !l.starts_with("output")));
+        }
+        log
+    };
+    let log = dig(&mut rt, &mut g);
+    assert_eq!(
+        log,
+        ["cracks 9 -60 8 Some(0.53)", "break 9 -60 8 true", "insert 7 -60 8 minecraft:stone 1 Some(Direction::East)", "lying 800 minecraft:stone 0"]
+    );
+    assert!(g.lying.is_empty());
+    // No chest behind it: the drops stay where they are. A block that goes away meanwhile
+    // is let go of, and what cannot be dug is left alone.
+    g.blocks.remove(&(7, -60, 8));
+    g.blocks.insert((9, -60, 8), "minecraft:stone".into());
+    rt.on_redstone(&mut g, cutter, "gems:gem_cutter[facing=east]", 15, 0);
+    g.take();
+    assert_eq!(dig(&mut rt, &mut g).len(), 3);
+    assert_eq!(g.lying.len(), 1);
+    g.blocks.insert((9, -60, 8), "minecraft:stone".into());
+    rt.on_redstone(&mut g, cutter, "gems:gem_cutter[facing=east]", 15, 0);
+    g.blocks.remove(&(9, -60, 8));
+    g.take();
+    assert_eq!(dig(&mut rt, &mut g), ["cracks 9 -60 8 None"]);
+    g.blocks.insert((9, -60, 8), "minecraft:bedrock".into());
+    rt.on_redstone(&mut g, cutter, "gems:gem_cutter[facing=east]", 15, 0);
+    g.take();
+    assert!(dig(&mut rt, &mut g).is_empty());
+    g.models.push((700, "gems:cog".into(), at(0.5, -57.5, 0.5)));
+    // What a player points at: from the eyes, the way they look, through themselves.
+    let look = |rt: &mut Runtime, g: &mut Mock| {
+        assert!(rt.on_command(g, command(&cmds, "gems"), CommandSender::Player(steve.clone()), &args(&["look"])));
+        g.take()
+    };
+    let ray = "ray from 0.5 -58.38 0.5 to 0 0 1 for 20, (BLOCKS|ENTITIES), not Some(1)";
+    assert_eq!(look(&mut rt, &mut g), [ray, "msg 1 §dNothing within 20 blocks"]);
+    let seen = RayBlock { pos: block(0, -59, 4), block: "minecraft:stone".into(), face: Direction::North };
+    g.ahead = Some(RayHit { target: RayTarget::Block(seen), x: 0.5, y: -58.38, z: 4.0, distance: 3.5 });
+    assert_eq!(look(&mut rt, &mut g), [ray, "msg 1 §dminecraft:stone 3.5 blocks away, its north side, hardness 1.5"]);
+    g.ahead = Some(RayHit { target: RayTarget::Entity(entity(5, "minecraft:pig", None)), x: 0.5, y: -58.38, z: 2.5, distance: 2.0 });
+    assert_eq!(look(&mut rt, &mut g), [ray, "msg 1 §dminecraft:pig 2.0 blocks away"]);
     // A drive shaft is not drawn itself: a rod that lies along it turns in its place, and
     // goes with it.
     let shaft = block(12, -60, 8);
-    assert!(rt.on_block_place(&mut g, &steve, shaft, "gems:drive_shaft[axis=x]"));
+    assert!(rt.on_block_place(&mut g, &steve, shaft, "gems:drive_shaft[axis=x]", Direction::Up));
     assert_eq!(g.take(), ["model 701 gems:shaft at 12.5 -59.5 8.5 pose 90 90", "spin 701 ModelAxis::Y 6"]);
     assert!(rt.on_block_break(&mut g, &steve, shaft, "gems:drive_shaft[axis=x]"));
     assert_eq!(g.take(), ["remove 701"]);
@@ -1068,7 +1196,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.17.0", b"flint:plugin/server@0.17.9");
+    let (from, to) = (b"flint:plugin/server@0.19.0", b"flint:plugin/server@0.19.9");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -1084,7 +1212,7 @@ fn bad_plugin_files_are_refused() {
     let load = |name: &str| load_one(&engine, &linker, &dir, &dir.join(name), 10, &settings(&dir)).map(|p| p.info.id);
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.17.9, but this server has 0.17.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.19.9, but this server has 0.19.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only the first hello loads, and the rest is skipped.

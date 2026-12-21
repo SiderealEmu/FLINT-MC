@@ -11,7 +11,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 
-/** A plugin block shown as a leaf block lets no leaves fall and drips no rain. */
+/** A plugin block does not do by itself what its carrier does (falling leaves, dripping rain, sparks). */
 @Mixin(ClientLevel.class)
 public abstract class ClientLevelMixin {
     @WrapWithCondition(

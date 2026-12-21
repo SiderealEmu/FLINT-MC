@@ -9,10 +9,13 @@
 
 use super::*;
 use crate::game::mob::view::Region;
+use crate::game::mob::kinds::animal::ItemRef;
 use crate::game::mob::{self, Mob, MobType, ride};
 
 /// `Entity.boardingCooldown` after getting off.
 const BOARDING_COOLDOWN: i32 = 60;
+
+static FISHING_ROD: ItemRef = ItemRef::new("fishing_rod");
 
 impl Sim {
     /// What an entity (player or mob) rides.
@@ -258,6 +261,45 @@ impl Sim {
         for p in self.passengers_of(vehicle).into_iter().rev() {
             self.stop_riding(p);
         }
+    }
+
+    /// Who steers the living mount a player rides, asked again: it may hang on what they hold
+    /// now (a carrot on a stick).
+    pub(super) fn refresh_steering(&mut self, player: i32) {
+        let Some(v) = self.players.get(&player).and_then(|p| p.vehicle) else { return };
+        if self.mobs.list.get(&v).is_some_and(|m| m.t.has(MobType::LIVING)) {
+            self.update_controller(v);
+        }
+    }
+
+    /// `FoodOnAStickItem.use`: a carrot or warped fungus on a stick spurs on the pig or
+    /// strider its holder steers; worn out by it, it is a fishing rod again.
+    pub(super) fn use_food_on_a_stick(&mut self, id: i32, hand: u8) -> bool {
+        let Some(p) = self.players.get(&id) else { return false };
+        let slot = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
+        let stack = p.inv.slots[slot].clone();
+        let (ty, wear) = match stack.info().name {
+            "carrot_on_a_stick" => (mob::types_gen::id::PIG, 7),
+            "warped_fungus_on_a_stick" => (mob::types_gen::id::STRIDER, 1),
+            _ => return false,
+        };
+        self.refresh_steering(id);
+        let mount = self.controlled_vehicle(id).and_then(|v| self.mobs.list.get_mut(&v)).filter(|m| m.ty == ty);
+        if !mount.is_some_and(|m| mob::steer::boost(m)) {
+            self.award_item_stat(id, crate::game::stats::USED, stack.id, 1);
+            return true;
+        }
+        let Some(p) = self.players.get_mut(&id) else { return true };
+        if p.gamemode != 1 {
+            super::damage_item(p, slot, wear);
+            if p.inv.slots[slot].is_empty() {
+                let mut rod = ItemStack { id: FISHING_ROD.id(), count: 1, components: stack.components };
+                rod.set_damage(0);
+                p.inv.set(slot, rod);
+            }
+        }
+        self.broadcast(Event::Swing { id });
+        true
     }
 
     /// `getControllingPassenger` for mobs: the first passenger steers when it is a mob with AI

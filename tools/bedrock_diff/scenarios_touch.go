@@ -17,6 +17,7 @@ type touchCase struct {
 	summon string // the entity, as Mojang's server names it
 	flint  string // the same for Flint ("" when the name is the same)
 	event  string // Mojang's server: the spawn event (grown up, a farmer)
+	calls  string // Mojang's server: an event run on it once it stands there
 	tag    string // Flint: more data for the summoned mob
 	hurt   int    // damage dealt to it after it appears (an iron golem to mend)
 	want   string
@@ -49,6 +50,11 @@ var touchCases = []touchCase{
 	{what: "a tame horse with a saddle", item: "saddle", summon: "horse", event: "minecraft:spawn_tame_adult", tag: ",Tame:1b", want: "action.interact.saddle"},
 	{what: "a tame horse with horse armour", item: "iron_horse_armor", summon: "horse", event: "minecraft:spawn_tame_adult", tag: ",Tame:1b", want: "action.interact.equiphorsearmor"},
 	{what: "a tame horse with a golden carrot", item: "golden_carrot", summon: "horse", event: "minecraft:spawn_tame_adult", tag: ",Tame:1b", want: "action.interact.feed"},
+	{what: "a wild llama with nothing", summon: "llama", event: "minecraft:spawn_adult", want: "action.interact.mount"},
+	{what: "a tame llama with nothing", summon: "llama", event: "minecraft:spawn_adult", calls: "minecraft:on_tame", tag: ",Tame:1b", want: "action.interact.ride.horse"},
+	{what: "a tame llama with a carpet", item: "white_carpet", summon: "llama", event: "minecraft:spawn_adult", calls: "minecraft:on_tame", tag: ",Tame:1b", want: "action.interact.equipcarpet"},
+	{what: "a tame llama with a chest", item: "chest", summon: "llama", event: "minecraft:spawn_adult", calls: "minecraft:on_tame", tag: ",Tame:1b", want: "action.interact.attachchest"},
+	{what: "a tame llama with a hay bale", item: "hay_block", summon: "llama", event: "minecraft:spawn_adult", calls: "minecraft:on_tame", tag: ",Tame:1b", want: "action.interact.feed"},
 	{what: "a tame donkey with a chest", item: "chest", summon: "donkey", event: "minecraft:spawn_tame_adult", tag: ",Tame:1b", want: "action.interact.attachchest"},
 	{what: "a snow golem with shears", item: "shears", summon: "snow_golem", want: "action.interact.shear"},
 }
@@ -56,7 +62,7 @@ var touchCases = []touchCase{
 func init() {
 	scenarios = append(scenarios, &Scenario{
 		Name: "touch", What: "the interact button touch screens show when the player looks at a vehicle, a cushion or a mob",
-		Mobs: []string{"boat", "chest_boat", "minecart", "chest_minecart", "hopper_minecart", "cushion", "pig", "cow", "wandering_trader", "parrot", "armor_stand", "iron_golem", "snow_golem", "horse", "donkey"},
+		Mobs: []string{"boat", "chest_boat", "minecart", "chest_minecart", "hopper_minecart", "cushion", "pig", "cow", "wandering_trader", "parrot", "armor_stand", "iron_golem", "snow_golem", "horse", "donkey", "llama"},
 		// The checks compare the button; the mobs themselves move on Mojang's server and stand
 		// still on Flint (NoAI), so no packet is compared field by field ("Interact" is one
 		// no server sends).
@@ -115,6 +121,9 @@ func init() {
 					} else {
 						e.Console("damage @e[type=%s] %d", tc.summon, tc.hurt)
 					}
+				}
+				if tc.calls != "" && !flint {
+					e.Console("event entity @e[type=%s] %s", tc.summon, tc.calls)
 				}
 				c.Ticks(5)
 				c.Send(&packet.Interact{ActionType: packet.InteractActionMouseOverEntity, TargetEntityRuntimeID: target,

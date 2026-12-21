@@ -19,10 +19,12 @@ use crate::game::mob::goals::basic::{LookAtPlayer, LookTarget, Panic, RandomLook
 use crate::game::mob::goals::block::MoveToBlock;
 use crate::game::mob::scene::Ent;
 use crate::game::mob::spawn::{Group, finalize_base};
+use crate::game::mob::steer::{self, Rider};
 use crate::game::mob::types_gen::{attr, id as ty, meta};
 use crate::game::mob::{Action, BlockView, Cx, DEG, Jockey, Mob, SpawnReason, combat, cos, interact, ride, sin, slot, view};
 use crate::game::physics::Aabb;
 use crate::goal_any;
+use crate::nbt::Compound;
 
 pub struct Strider;
 
@@ -231,6 +233,27 @@ impl Behavior for Strider {
     fn eating_sound(&self, m: &mut Mob, cx: &mut Cx) {
         let pitch = 1.0 + (m.rng.float() - m.rng.float()) * 0.2;
         combat::mob_sound(m, cx, "entity.strider.eat", "eat", 1.0, pitch);
+    }
+    /// `getControllingPassenger`: saddled, it goes where a player with a warped fungus on a stick
+    /// looks.
+    fn player_controlled(&self, m: &Mob, hands: [u16; 2]) -> bool {
+        !m.equipment[slot::SADDLE].is_empty() && hands.contains(&FUNGUS_ON_A_STICK.id())
+    }
+    fn ridden_input(&self, _m: &Mob, _r: &Rider) -> [f64; 3] {
+        [0.0, 0.0, 1.0]
+    }
+    fn tick_ridden(&self, m: &mut Mob, _cx: &mut Cx, _r: &Rider, _input: [f64; 3]) {
+        steer::tick_boost(m);
+    }
+    fn ridden_speed(&self, m: &mut Mob, _r: &Rider) -> f32 {
+        let pace = if is_suffocating(m) { 0.35_f32 } else { 0.55 };
+        (m.attr(attr::MOVEMENT_SPEED) * pace as f64 * steer::boost_factor(m) as f64) as f32
+    }
+    fn save(&self, m: &Mob, c: &mut Compound) {
+        steer::save_boost(m, c);
+    }
+    fn load(&self, m: &mut Mob, c: &Compound) {
+        steer::load_boost(m, c);
     }
     /// `mobInteract`: a saddled strider takes a rider (unless fed, sneaked at or taken);
     /// otherwise it is an animal.

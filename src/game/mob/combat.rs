@@ -187,6 +187,9 @@ pub fn living_hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
     m.last_damage = Some(d);
     m.last_damage_tick = cx.tick;
     m.b.after_hurt(m, cx, &d, dmg);
+    if let Some(attacker) = d.attacker.filter(|_| crate::game::sim::enchant_effects::pricks(m, &d)) {
+        cx.push(Action::Struck { id: m.id, kind: d.kind, attacker });
+    }
     true
 }
 

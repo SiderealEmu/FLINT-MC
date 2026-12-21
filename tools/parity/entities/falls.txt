@@ -1,0 +1,50 @@
+# Falls that a vehicle or mount passes on to its riders (Entity.propagateFallToPassengers).
+# Mobs with AI fall; their movement speed is 0 so that they come down where they started.
+area 3376 0 3455 79
+cmd fill 3401 -60 40 3403 -60 42 hay_block
+cmd fill 3401 -60 46 3403 -60 48 slime_block
+cmd fill 3401 -60 52 3403 -60 54 honey_block
+step 10
+# a: a pig in a minecart
+cmd summon minecart 3402.5 -50 4.5 {Tags:["a"],Passengers:[{id:"minecraft:cow",Tags:["ar"],Health:40f,attributes:[{id:"minecraft:max_health",base:40d},{id:"minecraft:movement_speed",base:0d}]}]}
+# b: a cow on a cow
+cmd summon cow 3402.5 -50 10.5 {Tags:["b"],Health:40f,attributes:[{id:"minecraft:max_health",base:40d},{id:"minecraft:movement_speed",base:0d}],Passengers:[{id:"minecraft:cow",Tags:["br"],Health:40f,attributes:[{id:"minecraft:max_health",base:40d},{id:"minecraft:movement_speed",base:0d}]}]}
+# c: a horse from high up (hurt) and d: from low (not hurt, but the cow alone would be)
+cmd summon horse 3402.5 -48 16.5 {Tags:["c"],Health:40f,attributes:[{id:"minecraft:max_health",base:40d},{id:"minecraft:movement_speed",base:0d}],Passengers:[{id:"minecraft:cow",Tags:["cr"],Health:40f,attributes:[{id:"minecraft:max_health",base:40d},{id:"minecraft:movement_speed",base:0d}]}]}
+cmd summon horse 3402.5 -54.5 22.5 {Tags:["d"],Health:40f,attributes:[{id:"minecraft:max_health",base:40d},{id:"minecraft:movement_speed",base:0d}],Passengers:[{id:"minecraft:cow",Tags:["dr"],Health:40f,attributes:[{id:"minecraft:max_health",base:40d},{id:"minecraft:movement_speed",base:0d}]}]}
+# e: a chicken never minds, nor does its rider
+cmd summon chicken 3402.5 -50 28.5 {Tags:["e"],Health:40f,attributes:[{id:"minecraft:max_health",base:40d},{id:"minecraft:movement_speed",base:0d}],Passengers:[{id:"minecraft:cow",Tags:["er"],Health:40f,attributes:[{id:"minecraft:max_health",base:40d},{id:"minecraft:movement_speed",base:0d}]}]}
+# f: a boat
+cmd summon oak_boat 3402.5 -50 34.5 {Tags:["f"],Passengers:[{id:"minecraft:cow",Tags:["fr"],Health:40f,attributes:[{id:"minecraft:max_health",base:40d},{id:"minecraft:movement_speed",base:0d}]}]}
+# g, h, i: carts onto hay, slime and honey
+cmd summon minecart 3402.5 -40 41.5 {Tags:["g"],Passengers:[{id:"minecraft:cow",Tags:["gr"],Health:40f,attributes:[{id:"minecraft:max_health",base:40d},{id:"minecraft:movement_speed",base:0d}]}]}
+cmd summon minecart 3402.5 -40 47.5 {Tags:["h"],Passengers:[{id:"minecraft:cow",Tags:["hr"],Health:40f,attributes:[{id:"minecraft:max_health",base:40d},{id:"minecraft:movement_speed",base:0d}]}]}
+cmd summon minecart 3402.5 -40 53.5 {Tags:["i"],Passengers:[{id:"minecraft:cow",Tags:["ir"],Health:40f,attributes:[{id:"minecraft:max_health",base:40d},{id:"minecraft:movement_speed",base:0d}]}]}
+# j: three high: a cart, a cow, a cow
+cmd summon minecart 3402.5 -50 60.5 {Tags:["j"],Passengers:[{id:"minecraft:cow",Tags:["jr"],Health:40f,attributes:[{id:"minecraft:max_health",base:40d},{id:"minecraft:movement_speed",base:0d}],Passengers:[{id:"minecraft:cow",Tags:["js"],Health:40f,attributes:[{id:"minecraft:max_health",base:40d},{id:"minecraft:movement_speed",base:0d}]}]}]}
+# k: a llama
+cmd summon llama 3402.5 -48 66.5 {Tags:["k"],Health:40f,attributes:[{id:"minecraft:max_health",base:40d},{id:"minecraft:movement_speed",base:0d}],Passengers:[{id:"minecraft:cow",Tags:["kr"],Health:40f,attributes:[{id:"minecraft:max_health",base:40d},{id:"minecraft:movement_speed",base:0d}]}]}
+probe a.y data get entity @e[tag=a,limit=1] Pos[1]
+probe a.vel data get entity @e[tag=a,limit=1] Motion
+probe ar.health data get entity @e[tag=ar,limit=1] Health
+probe b.health data get entity @e[tag=b,limit=1] Health
+probe br.health data get entity @e[tag=br,limit=1] Health
+probe c.health data get entity @e[tag=c,limit=1] Health
+probe cr.health data get entity @e[tag=cr,limit=1] Health
+probe d.health data get entity @e[tag=d,limit=1] Health
+probe dr.health data get entity @e[tag=dr,limit=1] Health
+probe e.health data get entity @e[tag=e,limit=1] Health
+probe er.health data get entity @e[tag=er,limit=1] Health
+probe fr.health data get entity @e[tag=fr,limit=1] Health
+probe gr.health data get entity @e[tag=gr,limit=1] Health
+probe hr.health data get entity @e[tag=hr,limit=1] Health
+probe ir.health data get entity @e[tag=ir,limit=1] Health
+probe jr.health data get entity @e[tag=jr,limit=1] Health
+probe k.health data get entity @e[tag=k,limit=1] Health
+probe kr.health data get entity @e[tag=kr,limit=1] Health
+probe js.health data get entity @e[tag=js,limit=1] Health
+step 60
+cmd kill @e[type=!player,x=3392,y=-64,z=0,dx=48,dy=60,dz=78]
+cmd fill 3401 -60 40 3403 -60 54 air
+step 2
+cmd kill @e[type=item,x=3392,y=-64,z=0,dx=48,dy=60,dz=78]
