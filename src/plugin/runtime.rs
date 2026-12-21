@@ -21,7 +21,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.5.0";
+pub const API_VERSION: &str = "0.6.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -491,6 +491,26 @@ impl Runtime {
             return;
         }
         call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_form_response(s, player, form, response));
+    }
+
+    /// A player clicked a slot of an item menu: only the plugin that showed it hears.
+    pub fn on_menu_click(&mut self, host: &mut (dyn Host + 'static), plugin: &str, player: &Player, menu: u32, slot: u32, click: MenuClick) {
+        let deadline = self.deadline;
+        let Some(p) = self.plugins.iter_mut().find(|p| p.info.id == plugin) else { return };
+        if !p.enabled || p.failed {
+            return;
+        }
+        call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_menu_click(s, player, menu, slot, click));
+    }
+
+    /// An item menu went from a player's screen.
+    pub fn on_menu_close(&mut self, host: &mut (dyn Host + 'static), plugin: &str, player: &Player, menu: u32) {
+        let deadline = self.deadline;
+        let Some(p) = self.plugins.iter_mut().find(|p| p.info.id == plugin) else { return };
+        if !p.enabled || p.failed {
+            return;
+        }
+        call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_menu_close(s, player, menu));
     }
 
     /// Tab completion candidates for a plugin command.
@@ -1108,6 +1128,21 @@ impl server::Host for State {
     fn close_form(&mut self, player: i32) {
         let plugin = self.id.clone();
         self.host().close_form(&plugin, player)
+    }
+
+    fn show_menu(&mut self, player: i32, menu: ItemMenu) -> Result<u32, String> {
+        let plugin = self.id.clone();
+        self.host().show_menu(&plugin, player, menu)
+    }
+
+    fn set_menu_item(&mut self, player: i32, slot: u32, item: Option<ItemStack>) {
+        let plugin = self.id.clone();
+        self.host().set_menu_item(&plugin, player, slot, item)
+    }
+
+    fn close_menu(&mut self, player: i32) {
+        let plugin = self.id.clone();
+        self.host().close_menu(&plugin, player)
     }
 
     fn set_boss_bar(&mut self, player: i32, id: String, bar: BossBar) {

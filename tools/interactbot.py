@@ -17,6 +17,7 @@ SOUND = {v['protocol_id']: k for k, v in _reg['minecraft:sound_event']['entries'
 COMPONENT = {k.split(':')[1]: v['protocol_id'] for k, v in _reg['minecraft:data_component_type']['entries'].items()}
 BLOCK_ENTITY = {v['protocol_id']: k.split(':')[1] for k, v in _reg['minecraft:block_entity_type']['entries'].items()}
 ENTITY = {k.split(':')[1]: v['protocol_id'] for k, v in _reg['minecraft:entity_type']['entries'].items()}
+ENTITY = {k.split(':')[1]: v['protocol_id'] for k, v in _reg['minecraft:entity_type']['entries'].items()}
 STATE = {}
 for _name, _b in json.load(open(f'{REPORTS}/blocks.json')).items():
     for _s in _b['states']:
@@ -27,6 +28,43 @@ def offline_uuid(name):
     h[6] = (h[6] & 0x0f) | 0x30
     h[8] = (h[8] & 0x3f) | 0x80
     return str(uuid.UUID(bytes=bytes(h)))
+
+def snbt(text):
+    """What /data get printed, as Python values (compounds as dicts, so two answers compare
+    equal whatever order their fields were printed in). None stays None."""
+    if text is None:
+        return None
+    t = text.strip()
+    def value(i):
+        while t[i] == ' ': i += 1
+        if t[i] == '{':
+            d = {}; i += 1
+            while True:
+                while t[i] in ' ,': i += 1
+                if t[i] == '}': return d, i + 1
+                if t[i] == '"':
+                    j = t.index('"', i + 1); k = t[i + 1:j]; i = j + 1
+                else:
+                    j = t.index(':', i); k = t[i:j]; i = j
+                i = t.index(':', i) + 1
+                d[k], i = value(i)
+        if t[i] == '[':
+            l = []; i += 1
+            if t[i:i + 2] in ('B;', 'I;', 'L;'): i += 2
+            while True:
+                while t[i] in ' ,': i += 1
+                if t[i] == ']': return l, i + 1
+                v, i = value(i); l.append(v)
+        if t[i] in '"\'':
+            q = t[i]; j = i + 1; out = ''
+            while t[j] != q:
+                if t[j] == '\\': j += 1
+                out += t[j]; j += 1
+            return out, j + 1
+        j = i
+        while j < len(t) and t[j] not in ',}]': j += 1
+        return t[i:j].strip(), j
+    return value(0)[0]
 
 def ops_json(*names):
     return json.dumps([{'uuid': offline_uuid(n), 'name': n, 'level': 4, 'bypassesPlayerLimit': False} for n in names], indent=2)
@@ -210,6 +248,10 @@ class Bot(javabot.Client):
         """What the book and quill's editor sends when it closes: every page, and the title
         when the book is being signed."""
         self.send(24, vi(slot) + vi(len(pages)) + b''.join(st(p) for p in pages) + (b'\x01' + st(title) if title is not None else b'\x00'))
+
+    def slot_click(self, slot, button=0, mode=0):
+        """A click on a slot of the open screen (the inventory screen when none is open)."""
+        javabot.Client.click(self, slot, button, mode)
 
     def button(self, button, window=None):
         """Press a button of the open screen (a lectern's page buttons, its take book button)."""

@@ -53,6 +53,9 @@ pub enum Act {
     BedrockBook { slot: i32, edit: BookEdit },
     /// Bedrock `LecternUpdate`: the page a player turned the book on a lectern to.
     LecternPage { pos: [i32; 3], page: i32 },
+    /// Java `bundle_item_selected`: the stack a player scrolled to inside the bundle in a
+    /// slot of the open screen (-1: none).
+    BundleSelect { slot: i32, index: i32 },
 }
 
 /// One step of editing a book and quill on Bedrock, which sends changes page by page.

@@ -130,6 +130,7 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
     let settings = game::Settings {
         max_players: cfg.max_players,
         view_distance: cfg.real_view() as i32,
+        simulation_distance: cfg.simulation_distance.clamp(2, cfg.real_view().max(2)) as i32,
         gamemode: cfg.gamemode_id(),
         difficulty: cfg.difficulty_id(),
         pvp: cfg.pvp,

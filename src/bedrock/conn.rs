@@ -20,8 +20,10 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 mod blockfx;
+mod bundle;
 mod cmd;
 mod decor;
+mod plugin_menu;
 mod resume;
 mod split;
 mod survival;
@@ -269,10 +271,14 @@ struct Conn {
     next_stack_id: i32,
     /// Slots named by item stack requests the game has not answered yet.
     pending_reqs: HashMap<i32, Vec<survival::Named>>,
+    /// The bundles this client holds, which Bedrock fills and empties as containers.
+    bundles: bundle::Bundles,
     inv_open: bool,
     /// The open container screen: window id and kind, and the block it belongs to.
     screen: Option<(u8, crate::game::menu::MenuKind)>,
     screen_block: [i32; 3],
+    /// The chest this client was shown so that a plugin's item menu can open on it.
+    fake_chest: Option<plugin_menu::FakeChest>,
     dead: bool,
     /// Item and experience-orb entities spawned on this client.
     entities: HashSet<i32>,
@@ -430,9 +436,11 @@ impl Conn {
             inv: vec![(ItemStack::EMPTY, 0); TRACKED + survival::MENU_SLOTS],
             next_stack_id: 0,
             pending_reqs: HashMap::new(),
+            bundles: Default::default(),
             inv_open: false,
             screen: None,
             screen_block: [0; 3],
+            fake_chest: None,
             dead: false,
             entities: HashSet::new(),
             tnt: HashSet::new(),
@@ -550,6 +558,7 @@ impl Conn {
                 return Ok(());
             }
             self.tune_turn();
+            self.fake_chest_turn();
             self.split_drain();
             self.flush_batch();
             self.flush_net().await?;
@@ -1017,7 +1026,11 @@ impl Conn {
                 }
             }
             (Stage::Spawning | Stage::Playing, PLAYER_AUTH_INPUT) => self.auth_input(r).map_err(derr)?,
-            (Stage::Playing, NETWORK_STACK_LATENCY) => self.latency_answer(),
+            (Stage::Playing, NETWORK_STACK_LATENCY) => {
+                if !self.fake_chest_answer() {
+                    self.latency_answer()
+                }
+            }
             // The player picked another skin in the pause menu.
             (Stage::Playing, PLAYER_SKIN) => {
                 r.take(16).map_err(derr)?; // the player's own uuid
@@ -2497,7 +2510,7 @@ impl Conn {
             }
             Event::Inventory { slots, cursor, .. } => self.inventory_event(slots, cursor.as_ref()),
             Event::StackResponse { req, ok, slots } => self.stack_response(*req, *ok, slots),
-            Event::OpenScreen { window, kind, block, entity, .. } => self.open_screen_event(*window, *kind, *block, *entity),
+            Event::OpenScreen { window, kind, block, entity, title } => self.open_screen_event(*window, *kind, *block, *entity, title.as_ref()),
             Event::CommandCartScreen { entity } => {
                 // The command block screen is the client's own; it opens on a container of
                 // the cart (Geyser's CommandBlockMinecartEntity.interact) and answers with

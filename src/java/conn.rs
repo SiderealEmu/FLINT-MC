@@ -681,7 +681,7 @@ async fn login(
     log::debug!("{name} ({peer}) is entity {id}");
     game.send(ToGame::ViewDistance { id, view: sim_view });
     game.set_listing(id, allows_listing);
-    let tune = tune::Tune::new(&cfg, peer.ip(), asked.unwrap_or(cfg.max_view() as i32), particles);
+    let tune = tune::Tune::new(&cfg, peer.ip(), asked.unwrap_or((cfg.max_view() as i32).min(tune::UNSAID_VIEW)), particles);
     let view = tune.tuner.view() as u32;
     log::debug!("{name} plays on a {}: view distance {view}, asked for {}", tune.tuner.device.describe(), asked.map_or("the default".to_string(), |v| v.to_string()));
     let p = Play::new(c, &cfg, &game, &join, name.into(), uuid, properties, view, tune, sim_view, allows_listing);
@@ -930,6 +930,8 @@ struct Play {
     pos: Pos,
     view: u32,
     max_view: u32,
+    /// How far around players the world runs (the simulation distance the client is told).
+    sim_distance: i32,
     /// Device-aware tuning: view distance, chunk window, mob update rate (conn/tune.rs).
     tune: tune::Tune,
     center: ChunkPos,
@@ -1005,7 +1007,8 @@ impl Play {
             hardcore: cfg.hardcore,
             pos: join.spawn,
             view,
-            max_view: cfg.view_distance,
+            max_view: cfg.view_distance.min(tune::MAX_VIEW as u32),
+            sim_distance: cfg.simulation_distance.clamp(2, cfg.real_view().max(2)) as i32,
             tune,
             center: ChunkPos::of_block(join.spawn.x.floor() as i32, join.spawn.z.floor() as i32),
             loaded: HashSet::new(),
@@ -1327,7 +1330,7 @@ impl Play {
             }
             b.var(1000); // max players (display only)
             b.var(view as i32);
-            b.var(real); // simulation distance
+            b.var(real.min(self.sim_distance)); // simulation distance
             b.bool(false); // reduced debug info
             b.bool(true); // respawn screen
             b.bool(false); // limited crafting
@@ -1436,7 +1439,8 @@ impl Play {
         // What the login packet carried and may differ now.
         let (view, real) = (self.view as i32, self.real_radius());
         self.c.send(cb::SET_CHUNK_CACHE_RADIUS, |b| b.var(view));
-        self.c.send(cb::SET_SIMULATION_DISTANCE, |b| b.var(real));
+        let sim = real.min(self.sim_distance);
+        self.c.send(cb::SET_SIMULATION_DISTANCE, |b| b.var(sim));
         self.game_event(3, self.gamemode as f32); // CHANGE_GAME_MODE
         let difficulty = self.difficulty;
         self.c.send(cb::CHANGE_DIFFICULTY, |b| {
@@ -2084,7 +2088,7 @@ impl Play {
             }
             sb::CHUNK_BATCH_RECEIVED => self.batch_received(),
             sb::PLAYER_LOADED => {}
-            sb::SIGN_UPDATE | sb::EDIT_BOOK => self.fx_packet(id, &mut r)?,
+            sb::SIGN_UPDATE | sb::EDIT_BOOK | sb::BUNDLE_ITEM_SELECTED => self.fx_packet(id, &mut r)?,
             sb::SET_COMMAND_BLOCK => self.cmd_packet(id, &mut r)?,
             _ => {}
         }

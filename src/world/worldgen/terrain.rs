@@ -164,6 +164,41 @@ impl Generator {
         m.entry((cx, cz)).or_insert(n).clone()
     }
 
+    /// Noise biomes of a chunk holding at least the quart layers `q0..q1` (surface chunks,
+    /// which never look at the rest: `get` answers with the nearest layer held). Kept like
+    /// [`Generator::noise_biomes`], and widened when a neighbour needs more layers.
+    pub fn noise_biomes_within(&self, cx: i32, cz: i32, q0: i32, q1: i32) -> Arc<NoiseBiomes> {
+        let (q0, q1) = (q0.max(self.min_y >> 2), q1.min((self.min_y + self.height) >> 2));
+        let part = |from: i32, to: i32| self.source.chunk_noise_biomes(&self.rs, cx, cz, from << 2, (to - from) << 2);
+        let held = self.noise_biomes.lock().unwrap().get(&(cx, cz)).cloned();
+        let n = match held {
+            Some(n) => {
+                let (h0, h1) = n.layers();
+                if h0 <= q0 && q1 <= h1 {
+                    return n;
+                }
+                let below = (q0 < h0).then(|| part(q0, h0));
+                let above = (h1 < q1).then(|| part(h1, q1));
+                NoiseBiomes::joined(below, &n, above)
+            }
+            None => part(q0, q1),
+        };
+        let n = Arc::new(n);
+        let mut m = self.noise_biomes.lock().unwrap();
+        if m.len() > 4096 {
+            m.clear();
+        }
+        // Another thread may have widened it meanwhile: keep whichever holds both.
+        if let Some(now) = m.get(&(cx, cz)) {
+            let ((a0, a1), (b0, b1)) = (now.layers(), n.layers());
+            if a0 <= b0 && b1 <= a1 {
+                return now.clone();
+            }
+        }
+        m.insert((cx, cz), n.clone());
+        n
+    }
+
     /// Replaces a chunk's cached noise biomes (tests: vanilla's answer for exact climate ties).
     #[cfg(test)]
     fn set_noise_biomes(&self, cx: i32, cz: i32, n: NoiseBiomes) {

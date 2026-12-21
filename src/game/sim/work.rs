@@ -81,6 +81,7 @@ impl Sim {
                     }
                 }
                 Fx::Stat(stat, n) => self.award_stat(id, stat, n),
+                Fx::Bundle(kind) => self.bundle_sound(id, kind),
                 Fx::Enchanted => {
                     self.award_custom(id, crate::game::stats::custom::ENCHANT_ITEM, 1);
                     let seed = fastrand::i32(..);
