@@ -197,7 +197,8 @@ the ender dragon, natural spawning, riding and jockeys.
   max-world-size, log-ips, allow-flight and the floating kick, chat and command spam kicks,
   hardcore, resource packs, bug-report-link, the code of conduct, prevent-proxy-connections,
   max-tick-time, rate-limit, enable-query, initial-enabled-packs and initial-disabled-packs,
-  enable-legacy-status (pings from clients older than 1.7), simulation-distance.
+  enable-legacy-status (pings from clients older than 1.7), simulation-distance,
+  allowed-connection-ids (only clients whose address carries one of the ids get an answer).
 
 ## Networking and testing
 

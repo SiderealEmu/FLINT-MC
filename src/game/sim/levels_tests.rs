@@ -218,7 +218,7 @@ fn selectors_reach_entities_in_every_level() {
     // Everything, overworld first.
     t.cmd.pending_chat.clear();
     run(&mut t, "say @e[type=!player]");
-    let said: Vec<String> = std::mem::take(&mut t.cmd.pending_chat).iter().map(|m| m.to_plain()).collect();
+    let said: Vec<String> = std::mem::take(&mut t.cmd.pending_chat).iter().map(|m| m.text().to_plain()).collect();
     assert!(said.iter().any(|s| s.contains("Pig, Zombie, Stick")), "{said:?}");
 
     // `kill` removes the Nether's item there and tells the player in the Nether.
