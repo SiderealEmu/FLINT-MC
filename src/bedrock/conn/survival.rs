@@ -202,8 +202,10 @@ pub(super) struct Body {
 
 impl Body {
     /// What a SetActorData of it carries, with the visible effects.
+    /// In the order of their keys: flags (0), width (53), height (54), flags from 64 (92),
+    /// visible effects (131).
     pub fn key(&self, effects: i64) -> [i64; 5] {
-        [self.flags, self.flags2, self.width.to_bits() as i64, self.height.to_bits() as i64, effects]
+        [self.flags, self.width.to_bits() as i64, self.height.to_bits() as i64, self.flags2, effects]
     }
 }
 
@@ -223,7 +225,9 @@ pub(super) fn other_body(look: &crate::game::effect::Look, acting: u8) -> Body {
     flags |= (st.sprinting as i64) << FLAG_SPRINTING | (st.swimming as i64) << FLAG_SWIMMING;
     flags |= ((acting & 2 != 0) as i64) << FLAG_DAMAGE_NEARBY_MOBS;
     let flags2 = PLAYER_FLAGS_TWO | (st.crawling() as i64) << FLAG2_CRAWLING;
-    Body { flags, flags2, width: stance::width(st.pose) as f32, height: stance::height(st.pose) as f32 }
+    // Mojang's server makes a crouching player 1.49 high.
+    let height = if st.pose == stance::pose::CROUCHING { 1.49 } else { stance::height(st.pose) as f32 };
+    Body { flags, flags2, width: stance::width(st.pose) as f32, height }
 }
 
 /// What a stack request slot means: the slot itself, and the container the client named.
@@ -1261,8 +1265,10 @@ impl Conn {
         if id == self.id {
             // The client moves its own body: a change of pose alone (it started sneaking or
             // sprinting) is the client's own doing and needs no answer.
+            // (Nor does the health, which Bedrock shows with attributes.)
             let mut rest = (*look).clone();
             rest.stance = self.look.stance;
+            rest.health = self.look.health;
             let changed = rest != *self.look;
             self.look = look;
             if changed {
@@ -1285,23 +1291,39 @@ impl Conn {
         let body = other_body(&o.look, shown.acting);
         let effects = o.look.bedrock;
         let key = body.key(effects);
-        if shown.sent == Some(key) {
+        // Only what changed, as Mojang's server sends it (everything the first time).
+        let old = shown.sent.replace(key);
+        let changed: Vec<usize> = (0..key.len()).filter(|&i| old.is_none_or(|o| o[i] != key[i])).collect();
+        if changed.is_empty() {
             return;
         }
-        shown.sent = Some(key);
         self.send(SET_ACTOR_DATA, |b| {
             b.uvar64(id as u64);
-            b.uvar(5);
-            meta(b, META_FLAGS, META_T_I64);
-            b.zz64(body.flags);
-            meta(b, KEY_WIDTH, META_T_F32);
-            b.f32_le(body.width);
-            meta(b, KEY_HEIGHT, META_T_F32);
-            b.f32_le(body.height);
-            meta(b, KEY_FLAGS_TWO, META_T_I64);
-            b.zz64(body.flags2);
-            meta(b, META_VISIBLE_EFFECTS, META_T_I64);
-            b.zz64(effects);
+            b.uvar(changed.len() as u32);
+            for &i in &changed {
+                match i {
+                    0 => {
+                        meta(b, META_FLAGS, META_T_I64);
+                        b.zz64(body.flags);
+                    }
+                    1 => {
+                        meta(b, KEY_WIDTH, META_T_F32);
+                        b.f32_le(body.width);
+                    }
+                    2 => {
+                        meta(b, KEY_HEIGHT, META_T_F32);
+                        b.f32_le(body.height);
+                    }
+                    3 => {
+                        meta(b, KEY_FLAGS_TWO, META_T_I64);
+                        b.zz64(body.flags2);
+                    }
+                    _ => {
+                        meta(b, META_VISIBLE_EFFECTS, META_T_I64);
+                        b.zz64(effects);
+                    }
+                }
+            }
             b.uvar(0);
             b.uvar(0);
             b.uvar64(0);

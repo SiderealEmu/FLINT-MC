@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"fmt"
 	"os"
 	"reflect"
@@ -354,6 +355,9 @@ func Compare(s *Scenario, bds, flint *Result) (diffs []Diff, warnings []string) 
 			parts := strings.Split(k, "\x00")
 			s := slots[k]
 			base := Diff{Scenario: view, Phase: parts[0], Packet: parts[1], Key: parts[2]}
+			if showSlot(base.ID()) {
+				warnings = append(warnings, fmt.Sprintf("SHOW %s\n  mojang: %s\n  flint:  %s", base.ID(), compact(s.b), compact(s.f)))
+			}
 			switch {
 			case len(s.f) == 0:
 				d := base
@@ -530,4 +534,46 @@ func uniq(sorted []string) []string {
 		}
 	}
 	return out
+}
+
+// show.txt (beside the sources, optional): patterns, as in expected_diffs.txt, of packet
+// slots whose packets from both servers the run prints in full. The report itself only
+// lists differences; this shows what Mojang's server sends where the CI report cannot be
+// downloaded.
+var showPatterns = func() []*regexp.Regexp {
+	var out []*regexp.Regexp
+	raw, err := os.ReadFile("show.txt")
+	if err != nil {
+		return nil
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		out = append(out, regexp.MustCompile("^"+strings.ReplaceAll(regexp.QuoteMeta(line), `\*`, ".*")+"$"))
+	}
+	return out
+}()
+
+func showSlot(id string) bool {
+	for _, p := range showPatterns {
+		if p.MatchString(id) {
+			return true
+		}
+	}
+	return false
+}
+
+// compact writes packet trees as one line of JSON each, numbered.
+func compact(trees []any) string {
+	var b strings.Builder
+	for i, t := range trees {
+		raw, _ := json.Marshal(t)
+		fmt.Fprintf(&b, "#%d %s ", i+1, raw)
+	}
+	if len(trees) == 0 {
+		return "(none)"
+	}
+	return b.String()
 }
