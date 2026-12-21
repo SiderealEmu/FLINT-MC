@@ -87,6 +87,8 @@ pub mod cb {
     pub const SET_PLAYER_INVENTORY: i32 = 111;
     pub const SWING_ANIMATION: i32 = 124;
     pub const SYSTEM_CHAT: i32 = 125;
+    pub const PLAYER_CHAT: i32 = 67;
+    pub const DISGUISED_CHAT: i32 = 34;
     pub const TAB_LIST: i32 = 126;
     pub const TAKE_ITEM_ENTITY: i32 = 128;
     pub const UPDATE_RECIPES: i32 = 137;

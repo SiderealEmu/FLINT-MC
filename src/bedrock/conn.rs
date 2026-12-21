@@ -1079,7 +1079,8 @@ impl Conn {
                     let msg = r.str(512).map_err(derr)?;
                     let msg = msg.trim();
                     if !msg.is_empty() {
-                        self.game.send(ToGame::Chat { id: self.id, msg: msg.chars().take(256).collect() });
+                        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+                        self.game.send(ToGame::Chat { id: self.id, msg: msg.chars().take(256).collect(), sent: (now, 0) });
                     }
                 }
             }
@@ -2417,6 +2418,7 @@ impl Conn {
         }
         match ev {
             Event::Message { text, overlay } => self.message_event(text, *overlay),
+            Event::ChatLine(line) => self.message_event(&line.text(), false),
             Event::Commands { level, tree } => self.commands_event(*level, tree.as_deref()),
             Event::Kick(reason) => self.kick_event(reason),
             // A data pack reload changed the recipes: the new table replaces the old one (the
