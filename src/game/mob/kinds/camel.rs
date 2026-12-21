@@ -436,8 +436,8 @@ impl Behavior for Camel {
         }
     }
     /// `CamelBodyRotationControl`.
-    fn holds_body(&self, m: &Mob) -> bool {
-        refuses_to_move(m)
+    fn turns_body(&self, m: &Mob) -> bool {
+        !refuses_to_move(m)
     }
     fn travel(&self, m: &mut Mob, cx: &mut Cx, input: [f64; 3]) -> bool {
         if !refuses_to_move(m) || !m.on_ground {

@@ -942,7 +942,7 @@ pub struct BodyRotation {
 }
 
 pub fn body_tick(m: &mut Mob) {
-    if m.b.holds_body(m) {
+    if !m.b.turns_body(m) {
         return;
     }
     let max = m.b.max_head_y_rot(m) as f32;
