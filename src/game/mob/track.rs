@@ -160,6 +160,10 @@ pub struct Tracker {
     pub sync_velocity: bool,
     /// Started (the first `start` call sets the base).
     pub started: bool,
+    /// Entity events for the viewers once they have the mob (`spawnAnim` on a new mob).
+    pub events: Vec<u8>,
+    /// The equipment changed since the viewers were told (`detectEquipmentUpdates`).
+    pub equipment: bool,
 }
 
 impl Tracker {
@@ -179,6 +183,8 @@ impl Tracker {
             force: false,
             sync_velocity: false,
             started: true,
+            events: Vec::new(),
+            equipment: false,
         }
     }
 }
@@ -216,6 +222,14 @@ pub fn spawn(m: &Mob) -> MobSpawn {
 pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
     if !m.tracker.started {
         m.tracker = Tracker::start(m);
+    }
+    for event in std::mem::take(&mut m.tracker.events) {
+        out.push(MobUpdate::Event { id: m.id, event });
+    }
+    // `handleEquipmentChanges`: what a mob spawned with came along with it, so only a later
+    // change is sent. Every slot goes (vanilla sends the changed ones; clients end up the same).
+    if std::mem::take(&mut m.tracker.equipment) && m.tracker.ticks > 0 {
+        out.push(MobUpdate::Equipment { id: m.id, slots: m.equipment.iter().enumerate().map(|(s, item)| (s as u8, item.clone())).collect() });
     }
     if m.passengers != m.tracker.passengers {
         m.tracker.passengers = m.passengers.clone();

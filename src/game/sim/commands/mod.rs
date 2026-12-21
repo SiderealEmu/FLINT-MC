@@ -12,7 +12,7 @@ mod border;
 mod bossbar;
 mod clock;
 mod compute;
-mod data;
+pub(in crate::game::sim) mod data;
 mod entity;
 mod execute;
 mod fillbiome;
@@ -390,6 +390,9 @@ impl Sim {
         let Some(src) = self.player_source(id) else { return };
         if let Some(p) = self.players.get(&id) {
             log::info!("{} issued server command: /{line}", p.snap.name);
+        }
+        if !self.plugin_player_command(id, line) {
+            return;
         }
         if self.try_plugin_command(Some(id), line) {
             return;

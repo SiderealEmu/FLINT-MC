@@ -9,7 +9,7 @@ use std::time::Duration;
 
 fn wasm_dir() -> Option<PathBuf> {
     let d = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("plugin-sdk/target/wasm32-wasip2/release");
-    if ["hello", "showcase", "misbehave"].iter().all(|n| d.join(format!("{n}.wasm")).is_file()) {
+    if ["hello", "showcase", "misbehave", "warden"].iter().all(|n| d.join(format!("{n}.wasm")).is_file()) {
         return Some(d);
     }
     let how = "build the example plugins: cd plugin-sdk && cargo build --release --target wasm32-wasip2 --workspace";
@@ -48,7 +48,7 @@ fn player(id: i32, name: &str, edition: Edition) -> Player {
         uuid: format!("00000000-0000-0000-0000-00000000000{id}"),
         name: name.into(),
         edition,
-        location: Location { x: 0.5, y: -60.0, z: 0.5, yaw: 0.0, pitch: 0.0 },
+        location: at(0.5, -60.0, 0.5),
         game_mode: GameMode::Survival,
         health: 20.0,
         max_health: 20.0,
@@ -56,6 +56,31 @@ fn player(id: i32, name: &str, edition: Edition) -> Player {
         level: 0,
         op_level: 0,
         held_item: None,
+        sneaking: false,
+    }
+}
+
+fn at(x: f64, y: f64, z: f64) -> Location {
+    Location { dimension: Dimension::Overworld, x, y, z, yaw: 0.0, pitch: 0.0 }
+}
+
+fn block(x: i32, y: i32, z: i32) -> BlockPos {
+    BlockPos { dimension: Dimension::Overworld, x, y, z }
+}
+
+fn stack(id: &str, count: u8) -> ItemStack {
+    ItemStack { id: id.into(), count, name: None, lore: Vec::new(), enchantments: Vec::new(), damage: 0, components: None }
+}
+
+fn entity(id: i32, kind: &str, name: Option<&str>) -> Entity {
+    Entity {
+        id,
+        uuid: format!("10000000-0000-0000-0000-0000000000{id:02}"),
+        kind: kind.into(),
+        location: at(4.5, -60.0, 0.5),
+        health: 20.0,
+        max_health: 20.0,
+        name: name.map(Into::into),
     }
 }
 
@@ -81,6 +106,17 @@ impl Mock {
 }
 
 impl Host for Mock {
+    fn server_info(&self) -> ServerInfo {
+        ServerInfo {
+            version: "9.9.9".into(),
+            java_version: "26.4.1".into(),
+            bedrock_version: "1.26.70".into(),
+            max_players: 20,
+            seed: 42,
+            view_distance: 10,
+            online_mode: false,
+        }
+    }
     fn players(&self) -> Vec<Player> {
         self.players.clone()
     }
@@ -135,7 +171,7 @@ impl Host for Mock {
         *inv.get_mut(slot as usize).ok_or("no such slot")? = item.cloned();
         Ok(())
     }
-    fn get_block(&self, pos: BlockPos) -> String {
+    fn get_block(&mut self, pos: BlockPos) -> String {
         self.blocks.get(&(pos.x, pos.y, pos.z)).cloned().unwrap_or_else(|| "minecraft:air".into())
     }
     fn set_block(&mut self, pos: BlockPos, block: &str) -> Result<(), String> {
@@ -143,7 +179,17 @@ impl Host for Mock {
         Ok(())
     }
     fn spawn_location(&self) -> Location {
-        Location { x: 0.5, y: -60.0, z: 0.5, yaw: 0.0, pitch: 0.0 }
+        at(0.5, -60.0, 0.5)
+    }
+    fn drop_item(&mut self, item: &ItemStack, at: Location) -> Result<i32, String> {
+        self.log.push(format!("drop {} {} at {} {} {}", item.id, item.name.as_deref().unwrap_or("-"), at.x, at.y, at.z));
+        Ok(900)
+    }
+    fn play_sound(&mut self, sound: &str, _at: Location, _volume: f32, _pitch: f32, only: Option<i32>) {
+        self.log.push(format!("sound {sound} {only:?}"));
+    }
+    fn game_rule(&self, name: &str) -> Option<String> {
+        (name == "keep_inventory").then(|| "false".into())
     }
     fn run_command(&mut self, line: &str) -> Vec<String> {
         self.log.push(format!("run {line}"));
@@ -214,7 +260,7 @@ fn plugins_handle_events_and_commands() {
     assert_eq!(sugg, ["minecraft:stone", "minecraft:gold_block", "minecraft:glass"]);
 
     // Cancellable events.
-    let p = BlockPos { x: 3, y: -61, z: 0 };
+    let p = block(3, -61, 0);
     assert!(!rt.on_block_break(&mut g, &steve, p, "minecraft:gold_block"));
     assert_eq!(g.take(), ["bar 1 §cGold blocks are protected"]);
     assert!(rt.on_block_break(&mut g, &steve, p, "minecraft:stone"));
@@ -246,6 +292,138 @@ fn plugins_handle_events_and_commands() {
     // Plugins keep their data in their own folder.
     rt.disable_all(&mut g);
     assert_eq!(std::fs::read_to_string(dir.join("showcase/joins.txt")).unwrap(), "1");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn plugins_rule_on_entities_blocks_and_items() {
+    let Some(dir) = folder("world", &["showcase", "warden"]) else { return };
+    let mut g = Mock::new();
+    let mut rt = start(&dir, &mut g);
+    let cmds = rt.take_commands().expect("commands");
+    let steve = g.get(1).unwrap();
+    let alex = g.get(2).unwrap();
+    g.take();
+
+    // Logins: refused with the plugin's reason, for either edition.
+    let why = rt.on_login(&mut g, "Griefer99", "u-1", Edition::Bedrock, Some("10.0.0.9"));
+    assert_eq!(why.as_deref(), Some("The warden does not let griefers in"));
+    assert_eq!(rt.on_login(&mut g, "Alex", "u-2", Edition::Java, None), None);
+
+    // Any command a player types, vanilla ones too.
+    assert!(!rt.on_player_command(&mut g, &steve, "me likes spam"));
+    assert_eq!(g.take(), ["msg 1 §cThe warden frowns at spam"]);
+    assert!(rt.on_player_command(&mut g, &steve, "me waves"));
+
+    // Items.
+    assert!(!rt.on_drop_item(&mut g, &steve, &stack("minecraft:bedrock", 1)));
+    assert_eq!(g.take(), ["bar 1 §cBedrock stays with you"]);
+    assert!(rt.on_drop_item(&mut g, &steve, &stack("minecraft:stone", 64)));
+    assert!(!rt.on_pickup_item(&mut g, &alex, &stack("minecraft:barrier", 1), 77));
+    assert!(rt.on_pickup_item(&mut g, &alex, &stack("minecraft:stone", 1), 78));
+    assert!(!rt.on_consume(&mut g, &alex, &stack("minecraft:rotten_flesh", 1)));
+    assert_eq!(g.take(), ["msg 2 §cBetter not eat that"]);
+    assert!(rt.on_consume(&mut g, &alex, &stack("minecraft:bread", 1)));
+    assert!(!rt.on_swap_hands(&mut g, &alex));
+    assert_eq!(g.take(), ["msg 2 §bWarden menu: /home /pet /heal /report"]);
+    rt.on_toggle_sneak(&mut g, &steve, true);
+    rt.on_toggle_sneak(&mut g, &steve, false);
+    assert_eq!(g.take(), ["bar 1 Sneaking"]);
+
+    // Game modes: only operators may spectate.
+    assert!(!rt.on_game_mode_change(&mut g, &steve, GameMode::Spectator));
+    assert!(rt.on_game_mode_change(&mut g, &steve, GameMode::Creative));
+    assert!(rt.on_game_mode_change(&mut g, &Player { op_level: 4, ..steve.clone() }, GameMode::Spectator));
+    g.take();
+    rt.on_change_dimension(&mut g, &Player { location: Location { dimension: Dimension::Nether, ..steve.location }, ..steve.clone() }, Dimension::Overworld);
+    assert_eq!(g.take(), ["msg 1 You left the overworld for the nether"]);
+
+    // Entities: spawning, damage and death.
+    assert!(!rt.on_entity_spawn(&mut g, &entity(10, "minecraft:creeper", None)));
+    assert!(rt.on_entity_spawn(&mut g, &entity(11, "minecraft:zombie", None)));
+    let pet = entity(12, "minecraft:wolf", Some("Steve's pet"));
+    assert!(!rt.on_entity_damage(&mut g, &pet, 4.0, "minecraft:player_attack", Some(2)));
+    assert_eq!(g.take(), ["bar 2 §cPets cannot be hurt"]);
+    assert!(rt.on_entity_damage(&mut g, &entity(11, "minecraft:zombie", None), 4.0, "minecraft:player_attack", Some(2)));
+    assert!(rt.on_interact_entity(&mut g, &steve, &pet, Hand::MainHand));
+    assert_eq!(g.take(), ["bar 1 §aSteve's pet is happy to see you"]);
+    rt.on_entity_death(&mut g, &entity(11, "minecraft:zombie", None), Some(2));
+    assert_eq!(g.take(), ["msg 2 §6Bounty for the zombie", "drop minecraft:emerald §aBounty at 4.5 -60 0.5"]);
+    rt.on_entity_death(&mut g, &entity(13, "minecraft:cow", None), None);
+    assert!(g.take().is_empty());
+
+    // Explosions: TNT keeps the blocks, the rest goes ahead.
+    let tnt = entity(14, "minecraft:tnt", None);
+    assert_eq!(rt.on_explode(&mut g, at(0.5, -60.0, 0.5), 4.0, Some(&tnt)), Blast::KeepBlocks);
+    assert_eq!(rt.on_explode(&mut g, at(0.5, -60.0, 0.5), 3.0, Some(&entity(10, "minecraft:creeper", None))), Blast::Allow);
+    assert_eq!(rt.on_explode(&mut g, at(0.5, -60.0, 0.5), 5.0, None), Blast::Allow);
+
+    // Blocks changing by themselves: fire does not spread, liquids stay off gold.
+    let p = block(8, -60, 8);
+    assert!(!rt.on_block_change(&mut g, p, "minecraft:air", "minecraft:fire[age=0]", BlockCause::RandomTick));
+    assert!(rt.on_block_change(&mut g, p, "minecraft:air", "minecraft:fire[age=0]", BlockCause::Other));
+    assert!(rt.on_block_change(&mut g, p, "minecraft:air", "minecraft:water[level=7]", BlockCause::Fluid));
+    g.blocks.insert((8, -61, 8), "minecraft:gold_block".into());
+    assert!(!rt.on_block_change(&mut g, p, "minecraft:air", "minecraft:water[level=7]", BlockCause::Fluid));
+    assert!(rt.on_command(&mut g, command(&cmds, "counters"), CommandSender::Player(steve.clone()), &[]));
+    assert_eq!(g.take(), ["msg 1 spawns=1 deaths=2 changes: fluid=2 other=1 random-tick=1"]);
+
+    // Events nobody handles stop being asked about, one by one.
+    assert_ne!(rt.wanted() & Ev::BlockChange.bit(), 0);
+    assert_ne!(rt.wanted() & Ev::Move.bit(), 0);
+    assert!(rt.on_move(&mut g, &steve, steve.location, at(1.0, -60.0, 0.5)));
+    assert_eq!(rt.wanted() & Ev::Move.bit(), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn storage_survives_restarts_and_plugins_talk() {
+    let Some(dir) = folder("storage", &["showcase", "warden"]) else { return };
+    let mut g = Mock::new();
+    let mut rt = start(&dir, &mut g);
+    let cmds = rt.take_commands().expect("commands");
+    let steve = g.get(1).unwrap();
+    let run = |rt: &mut Runtime, g: &mut Mock, name: &str, who: &Player| {
+        g.take();
+        assert!(rt.on_command(g, command(&cmds, name), CommandSender::Player(who.clone()), &[]));
+        g.take()
+    };
+
+    // A home nobody set, then one saved in the plugin's store.
+    assert_eq!(run(&mut rt, &mut g, "home", &steve), ["msg 1 §cYou have no home yet: use /sethome"]);
+    let away = Player { location: at(100.5, 70.0, -30.5), ..steve.clone() };
+    assert_eq!(run(&mut rt, &mut g, "sethome", &away), ["msg 1 Home set"]);
+    assert!(rt.has_timers(), "a changed store keeps the plugin clock running until it is saved");
+    assert_eq!(run(&mut rt, &mut g, "home", &steve), ["tp 1 100.5 70 -30.5", "sound minecraft:entity.enderman.teleport Some(1)", "msg 1 Welcome home"]);
+
+    // Plugins send each other messages: showcase answers the warden's ping.
+    assert!(!rt.has_mail());
+    assert_eq!(run(&mut rt, &mut g, "ping-plugins", &steve), ["msg 1 Pinged"]);
+    assert!(rt.has_mail());
+    rt.deliver(&mut g);
+    assert_eq!(g.take(), ["broadcast §7Pong from showcase to warden (Steve)"]);
+    assert!(!rt.has_mail());
+
+    // The store is written when the server stops and read back when it starts.
+    rt.disable_all(&mut g);
+    let saved = std::fs::read_to_string(dir.join("warden/storage.json")).expect("storage.json");
+    assert!(saved.contains("\"starts\":\"1\"") && saved.contains("home/00000000-0000-0000-0000-000000000001"), "{saved}");
+    drop(rt);
+    let mut rt = start(&dir, &mut g);
+    let cmds = rt.take_commands().expect("commands");
+    let run = |rt: &mut Runtime, g: &mut Mock, name: &str, who: &Player| {
+        g.take();
+        assert!(rt.on_command(g, command(&cmds, name), CommandSender::Player(who.clone()), &[]));
+        g.take()
+    };
+    assert_eq!(run(&mut rt, &mut g, "home", &steve)[0], "tp 1 100.5 70 -30.5");
+    // What the server tells a plugin about itself.
+    assert_eq!(
+        run(&mut rt, &mut g, "report", &steve),
+        [
+            "msg 1 Flint 9.9.9 for Java 26.4.1 and Bedrock 1.26.70; time 0 weather Weather::Clear keep_inventory=false; biome minecraft:plains top y=?; plugins: showcase,warden; start #2"
+        ]
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -314,7 +492,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.1.0", b"flint:plugin/server@0.9.0");
+    let (from, to) = (b"flint:plugin/server@0.2.0", b"flint:plugin/server@0.9.0");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -330,7 +508,7 @@ fn bad_plugin_files_are_refused() {
     let load = |name: &str| load_one(&engine, &linker, &dir, &dir.join(name), 10, 32 << 20).map(|p| p.info.id);
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.9.0, but this server has 0.1.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.9.0, but this server has 0.2.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only the first hello loads, and the rest is skipped.

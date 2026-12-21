@@ -151,7 +151,10 @@ impl Sim {
     pub(super) fn start_falling(&mut self, p: P, state: u16, hurt: Option<(f32, i32)>) -> Option<i32> {
         let carried = if registry().prop(state, "waterlogged").is_some() { kind::set_str(state, "waterlogged", "false") } else { state };
         let left = crate::game::fluid::of(state).legacy_block();
-        self.set_and_update(p, left);
+        if !self.set_and_update(p, left) && self.bs(p) == state {
+            // The block stays (a plugin kept it): nothing falls.
+            return None;
+        }
         let f = Falling { state: carried, time: 0, drop_item: true, cancel_drop: false, hurt, fall_distance: 0.0, stuck: None };
         let pos = [p[0] as f64 + 0.5, p[1] as f64, p[2] as f64 + 0.5];
         // The client must see the block go before the entity appears in its place.

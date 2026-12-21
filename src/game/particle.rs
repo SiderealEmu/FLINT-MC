@@ -27,6 +27,34 @@ pub fn name(ty: u16) -> &'static str {
     NAMES.get(ty as usize).copied().unwrap_or("")
 }
 
+/// Where a vibration particle flies to (vanilla `PositionSource`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum VibrationDest {
+    Block([i32; 3]),
+    /// An entity, `y_offset` above its feet (a warden's ears).
+    Entity { id: i32, y_offset: f32 },
+}
+
+/// The vibration particle (`VibrationParticleOption`): it reaches `dest` in `arrival` ticks.
+pub fn vibration(dest: VibrationDest, arrival: i32) -> Particle {
+    let ty = by_name("minecraft:vibration").expect("vibration particle");
+    let mut b = Vec::with_capacity(16);
+    b.var(ty as i32);
+    match dest {
+        VibrationDest::Block(p) => {
+            b.var(0);
+            b.i64_be(((p[0] as i64 & 0x3FF_FFFF) << 38) | ((p[2] as i64 & 0x3FF_FFFF) << 12) | (p[1] as i64 & 0xFFF));
+        }
+        VibrationDest::Entity { id, y_offset } => {
+            b.var(1);
+            b.var(id);
+            b.f32_be(y_offset);
+        }
+    }
+    b.var(arrival);
+    Particle { ty, java: b, bedrock: bedrock_name(ty) }
+}
+
 /// Parse a particle's options (vanilla `ParticleArgument.readParticle`: the type's codec
 /// over the given compound, an empty one when none was written). Errors read like the
 /// codec's.

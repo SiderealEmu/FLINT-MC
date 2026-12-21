@@ -7,12 +7,13 @@
 use super::blocks::{self, Special};
 use super::fluid::{self, Fluid};
 use super::kinds::steps;
-use super::types_gen::attr;
+use super::types_gen::{attr, base};
 use super::view::{self, BlockView};
 use super::{Cx, DEG, Damage, FluidContact, Mob, combat, cos, sin};
 use crate::data::blocks::{flag as bflag, registry};
 use crate::data::items::block_extra;
 use crate::game::DamageKind;
+use crate::game::gameevent::GameEvent;
 use crate::game::effect;
 use crate::game::physics::Aabb;
 
@@ -139,22 +140,68 @@ fn collide_with(mv: [f64; 3], b: &Aabb, boxes: &[Aabb]) -> [f64; 3] {
     r
 }
 
-/// Collision boxes for a moving mob: blocks, plus solid entities later (boats, shulkers).
-fn colliders(v: &dyn BlockView, area: &Aabb, out: &mut Vec<Aabb>) {
+/// Collision boxes for a moving mob: blocks, plus the entities it collides with
+/// (`getEntityCollisions`): solid ones (boats, shulkers) for every mover, and for a boat or
+/// a minecart everything pushable too (`AbstractBoat.canVehicleCollide`). The scene keeps a
+/// short list of the solid entities, so movers that are not vehicles pay nothing in a world
+/// without boats.
+fn colliders(m: &Mob, v: &dyn BlockView, scene: Option<&super::Scene>, area: &Aabb, out: &mut Vec<Aabb>) {
     out.clear();
     view::block_boxes(v, area, out);
+    let Some(scene) = scene else { return };
+    let vehicle = m.t.is_a(base::VEHICLEENTITY);
+    if !vehicle && scene.solids().len() == 0 {
+        return;
+    }
+    let test = area.inflate(1.0e-7, 1.0e-7, 1.0e-7);
+    let root = scene.root(m.id, m.vehicle);
+    let mut add = |e: &super::scene::Ent| {
+        if e.id == m.id || !e.bb.intersects(&test) || e.has(super::scene::Ent::SPECTATOR) || !e.alive() {
+            return;
+        }
+        // isPassengerOfSameVehicle
+        if scene.root(e.id, e.vehicle) == root {
+            return;
+        }
+        out.push(e.bb);
+    };
+    if vehicle {
+        for e in scene.near(&test) {
+            if e.has(super::scene::Ent::SOLID) || e.has(super::scene::Ent::PUSHABLE) {
+                add(e);
+            }
+        }
+    } else {
+        for e in scene.solids() {
+            add(e);
+        }
+    }
+}
+
+/// What a mob collides with in a box: block shapes and the entities it does not pass
+/// through (`getCollisions`).
+pub fn colliders_at(m: &Mob, v: &dyn BlockView, scene: &super::Scene, area: &Aabb) -> Vec<Aabb> {
+    let mut out = Vec::new();
+    colliders(m, v, Some(scene), area, &mut out);
+    out
 }
 
 /// `Entity.collide`: the movement left after blocks stop it, stepping up ledges no higher
 /// than the step height.
 pub fn collide(m: &Mob, v: &dyn BlockView, mv: [f64; 3]) -> [f64; 3] {
+    collide_in(m, v, None, mv)
+}
+
+/// `collide` that also stops at entities others collide with (boats, shulkers).
+pub fn collide_in(m: &Mob, v: &dyn BlockView, scene: Option<&super::Scene>, mv: [f64; 3]) -> [f64; 3] {
     let bb = m.bb();
-    let step = m.attr(attr::STEP_HEIGHT) as f32;
+    // Entity.maxUpStep: only living entities step up (their step_height attribute).
+    let step = if m.attrs.has(attr::STEP_HEIGHT) { m.attr(attr::STEP_HEIGHT) as f32 } else { 0.0 };
     let mut boxes = Vec::new();
     let ms = if len2(mv) == 0.0 {
         mv
     } else {
-        colliders(v, &expand_towards(&bb, mv), &mut boxes);
+        colliders(m, v, scene, &expand_towards(&bb, mv), &mut boxes);
         collide_with(mv, &bb, &boxes)
     };
     let (xc, yc, zc) = (mv[0] != ms[0], mv[1] != ms[1], mv[2] != ms[2]);
@@ -165,7 +212,7 @@ pub fn collide(m: &Mob, v: &dyn BlockView, mv: [f64; 3]) -> [f64; 3] {
         if !grounded_after {
             up = expand_towards(&up, [0.0, -1.0e-5_f32 as f64, 0.0]);
         }
-        colliders(v, &up, &mut boxes);
+        colliders(m, v, scene, &up, &mut boxes);
         let skip = ms[1] as f32;
         let mut cands: Vec<f32> = Vec::with_capacity(4);
         for o in &boxes {
@@ -404,17 +451,20 @@ fn movement_emission(m: &mut Mob, cx: &mut Cx, mv: [f64; 3], effect_pos: [i32; 3
     m.fly_dist += moved;
     if m.move_dist > m.next_step && !air {
         let only_effect = sp == effect_pos;
-        let mut effects = step_effects(m, cx, effect_pos, effect_state, true, mv);
+        let events = steps::emits_events(m.ty);
+        let mut effects = step_effects(m, cx, effect_pos, effect_state, true, only_effect, mv);
         if !only_effect {
-            effects |= step_effects(m, cx, sp, ss, false, mv);
+            effects |= step_effects(m, cx, sp, ss, false, events, mv);
         }
         if effects {
             m.next_step = steps::next_step(m);
         } else if m.in_water() {
-            // (Game events are not sent yet.)
             m.next_step = steps::next_step(m);
             if steps::emits_sounds(m.ty) && !m.silent {
                 steps::swim_sound(m, cx);
+            }
+            if events {
+                cx.push(super::Action::GameEvent { event: GameEvent::Swim, pos: m.pos, by: Some(m.id), state: None });
             }
         }
     } else if air && m.b.is_flapping(m) {
@@ -424,7 +474,7 @@ fn movement_emission(m: &mut Mob, cx: &mut Cx, mv: [f64; 3], effect_pos: [i32; 3
 }
 
 /// `vibrationAndSoundEffectsFromBlock`: a step on a block that makes one.
-fn step_effects(m: &mut Mob, cx: &mut Cx, pos: [i32; 3], state: u16, sound: bool, mv: [f64; 3]) -> bool {
+fn step_effects(m: &mut Mob, cx: &mut Cx, pos: [i32; 3], state: u16, sound: bool, vibrate: bool, mv: [f64; 3]) -> bool {
     if registry().info(state).has(bflag::AIR) {
         return false;
     }
@@ -434,6 +484,9 @@ fn step_effects(m: &mut Mob, cx: &mut Cx, pos: [i32; 3], state: u16, sound: bool
             let b = m.b;
             b.step_sound(m, cx, pos, state);
             steps::amethyst_chime(m, cx, state);
+        }
+        if vibrate {
+            cx.push(super::Action::GameEvent { event: GameEvent::Step, pos: m.pos, by: Some(m.id), state: Some(state) });
         }
         return true;
     }
@@ -455,7 +508,7 @@ pub fn do_move(m: &mut Mob, cx: &mut Cx, mut d: [f64; 3]) {
         m.stuck = [0.0; 3];
         m.vel = [0.0; 3];
     }
-    let mv = collide(m, cx.view, d);
+    let mv = collide_in(m, cx.view, Some(cx.scene), d);
     let l = len2(mv);
     if l > 1.0e-7 || len2(d) - l < 1.0e-7 {
         let from = m.pos;
@@ -853,6 +906,8 @@ fn update_fluids(m: &mut Mob, cx: &mut Cx, first_tick: bool) {
         return;
     }
     let pushed = m.b.pushed_by_fluid(m);
+    // updateInWaterStateAndDoWaterCurrentPushing: nobody sitting in a boat touches water.
+    let dry = m.in_boat && m.vehicle.is_some();
     let entity_y = m.pos[1];
     let (ex, ez) = (m.pos[0].floor() as i32, m.pos[2].floor() as i32);
     let eye_y = m.pos[1] + m.eye_height();
@@ -862,7 +917,7 @@ fn update_fluids(m: &mut Mob, cx: &mut Cx, first_tick: bool) {
         for y in y0..=y1 {
             for z in z0..=z1 {
                 let f = fluid::of(cx.view.block(x, y, z));
-                if f.is_empty() {
+                if f.is_empty() || (dry && f.is_water()) {
                     continue;
                 }
                 let bottom = y as f64;
@@ -924,6 +979,7 @@ fn water_splash(m: &mut Mob, cx: &mut Cx) {
     let pitch = 1.0 + (m.rng.float() - m.rng.float()) * 0.4;
     let (java, bedrock) = if speed < 0.25 { m.b.splash_sound(m) } else { m.b.splash_sound_fast(m) };
     combat::mob_sound(m, cx, java, bedrock, speed, pitch);
+    cx.push(super::Action::GameEvent { event: GameEvent::Splash, pos: m.pos, by: Some(m.id), state: None });
 }
 
 /// `updateSwimming`.
@@ -1134,11 +1190,22 @@ fn inside_shape(state: u16, sp: Special) -> Option<[f64; 6]> {
 
 /// `Entity.checkInsideBlocks` and `applyEffectsFromBlocks`.
 pub fn block_effects(m: &mut Mob, cx: &mut Cx) {
+    block_effects_with(m, cx, None, true);
+}
+
+/// `applyEffectsFromBlocks(movements, accumulateFallDistance)`: the block effects along
+/// `moves` (None: the moves recorded this tick), counting the way down as a fall or not.
+pub fn block_effects_with(m: &mut Mob, cx: &mut Cx, given: Option<Vec<([f64; 3], [f64; 3])>>, accumulate_fall: bool) {
     if m.removed || m.no_physics {
         return;
     }
-    let mut moves = std::mem::take(&mut m.moves);
-    if moves.is_empty() {
+    let recorded = given.is_none();
+    let mut moves = match given {
+        Some(g) => g,
+        None => std::mem::take(&mut m.moves),
+    };
+    if !recorded {
+    } else if moves.is_empty() {
         moves.push((m.old_pos, m.pos));
     } else {
         let last = moves.last().unwrap().1;
@@ -1220,13 +1287,15 @@ pub fn block_effects(m: &mut Mob, cx: &mut Cx) {
         }
     }
     inside.apply(m, cx);
-    // updateFallDistanceAndCheckFallDamage
-    let dy: f64 = moves.iter().map(|(f, t)| t[1] - f[1]).sum();
-    if dy < 0.0 {
-        m.fall_distance -= dy;
+    if accumulate_fall {
+        // updateFallDistanceAndCheckFallDamage
+        let dy: f64 = moves.iter().map(|(f, t)| t[1] - f[1]).sum();
+        if dy < 0.0 {
+            m.fall_distance -= dy;
+        }
+        m.fall_distance *= fall_distance_multiplier(m);
+        check_fall_damage(m, cx, es, ep);
     }
-    m.fall_distance *= fall_distance_multiplier(m);
-    check_fall_damage(m, cx, es, ep);
     if in_rain(m, cx) {
         m.fire_ticks = m.fire_ticks.min(0);
     }
@@ -1237,8 +1306,10 @@ pub fn block_effects(m: &mut Mob, cx: &mut Cx) {
     if !m.on_fire() && !ignited {
         m.fire_ticks = 0;
     }
-    moves.clear();
-    m.moves = moves;
+    if recorded {
+        moves.clear();
+        m.moves = moves;
+    }
 }
 
 fn extinguish_sound(m: &mut Mob, cx: &mut Cx) {
@@ -1323,6 +1394,10 @@ fn entity_inside(m: &mut Mob, cx: &mut Cx, inside: &mut Inside, p: [i32; 3], s: 
                 let above = state_at(cx.view, [p[0], p[1] + 1, p[2]]);
                 let down = registry().prop(s, "drag") == Some("true");
                 let nothing_above = registry().shapes[registry().info(above).shape as usize].is_empty() && fluid::of(above).is_empty();
+                let b = m.b;
+                if nothing_above && b.above_bubble_column(m, cx, down) {
+                    return;
+                }
                 let v = &mut m.vel;
                 if nothing_above {
                     v[1] = if down { (-0.9f64).max(v[1] - 0.03) } else { (1.8f64).min(v[1] + 0.1) };
@@ -1346,6 +1421,10 @@ fn entity_inside(m: &mut Mob, cx: &mut Cx, inside: &mut Inside, p: [i32; 3], s: 
             // Pressure plates, tripwires, big dripleaves, crops trampled by ravagers...
             if blocks::touch_sensitive(s) {
                 cx.push(super::Action::Touch { pos: p, by: m.id });
+            }
+            // LilyPadBlock.entityInside: boats break lily pads.
+            if m.t.is_a(base::ABSTRACTBOAT) && block_name(s) == "lily_pad" {
+                cx.push(super::Action::DestroyBlock { pos: p, drop: true, by: m.id });
             }
         }
     }
@@ -1384,7 +1463,8 @@ fn honey_slide(m: &mut Mob) {
 fn step_on(m: &mut Mob, cx: &mut Cx, p: [i32; 3], s: u16) {
     match blocks::special(s) {
         Special::Magma => {
-            if !m.crouching && !combat::frost_walker(m) {
+            // Only the living burn their feet (`entity instanceof LivingEntity`).
+            if m.t.has(super::MobType::LIVING) && !m.crouching && !combat::frost_walker(m) {
                 combat::hurt(m, cx, Damage::of(DamageKind::HotFloor), 1.0);
             }
         }
@@ -1401,6 +1481,8 @@ fn step_on(m: &mut Mob, cx: &mut Cx, p: [i32; 3], s: u16) {
                 cx.push(super::Action::Trample { pos: p, by: m.id, fall: 0.0 });
             }
         }
+        // Sculk sensors and shriekers feel what stands on them (sim/sculk.rs).
+        Special::Sculk => cx.push(super::Action::StepOn { pos: p, by: m.id }),
         _ => {
             if block_name(s) == "redstone_ore" || block_name(s) == "deepslate_redstone_ore" {
                 cx.push(super::Action::Touch { pos: p, by: m.id });
@@ -1411,6 +1493,10 @@ fn step_on(m: &mut Mob, cx: &mut Cx, p: [i32; 3], s: u16) {
 
 /// `checkFallDamage` and `Block.fallOn`.
 fn check_fall_damage(m: &mut Mob, cx: &mut Cx, s: u16, p: [i32; 3]) {
+    let b = m.b;
+    if b.check_fall_damage(m, cx) {
+        return;
+    }
     if !m.on_ground {
         return;
     }
@@ -1461,6 +1547,8 @@ fn check_fall_damage(m: &mut Mob, cx: &mut Cx, s: u16, p: [i32; 3]) {
             }
             _ => cause_fall_damage(m, cx, fd, 1.0),
         }
+        // Landing is heard (`GameEvent.HIT_GROUND`).
+        cx.push(super::Action::GameEvent { event: GameEvent::HitGround, pos: m.pos, by: Some(m.id), state: Some(s) });
     }
     m.fall_distance = 0.0;
 }
@@ -1631,11 +1719,11 @@ pub fn ai_step(m: &mut Mob, cx: &mut Cx, ai: impl FnOnce(&mut Mob, &mut Cx)) {
     if m.has_effect(effect::SLOW_FALLING) || m.has_effect(effect::LEVITATION) {
         m.fall_distance = 0.0;
     }
+    // `canSimulateMovement() && isEffectiveAi()`: a mob without AI does not travel at all. It
+    // neither falls nor moves when shoved (checked against vanilla 26.4.1: a NoAI pig summoned
+    // in the air stays there).
     if !m.no_ai || m.b.moves_without_ai(m) {
         travel(m, cx, input);
-    } else {
-        // Mobs without AI still fall and get pushed (vanilla moves them through travel too).
-        travel(m, cx, [0.0; 3]);
     }
     block_effects(m, cx);
     // freezing
@@ -1678,6 +1766,11 @@ fn push_entities(m: &mut Mob, cx: &mut Cx) {
             continue;
         }
         count += 1;
+        // AbstractBoat.push: a boat and a mob shove each other only when the mob is no
+        // higher than the boat's bottom.
+        if bb.min[1] > e.bb.min[1] && super::vehicle::boat::is_boat(e.ty) {
+            continue;
+        }
         let (xa, za) = (m.pos[0] - e.pos[0], m.pos[2] - e.pos[2]);
         let mut dd = xa.abs().max(za.abs());
         if dd >= 0.01_f32 as f64 {

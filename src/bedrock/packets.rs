@@ -20,6 +20,7 @@ pub const ADD_ACTOR: u32 = 13;
 pub const ADD_ITEM_ACTOR: u32 = 15;
 pub const TAKE_ITEM_ACTOR: u32 = 17;
 pub const PLAY_SOUND: u32 = 86;
+pub const SUB_CLIENT_LOGIN: u32 = 94;
 pub const CLIENT_START_ITEM_COOLDOWN: u32 = 176;
 pub const REMOVE_ACTOR: u32 = 14;
 pub const SET_ACTOR_LINK: u32 = 41;
@@ -100,6 +101,10 @@ pub const INPUT_START_GLIDING: u32 = 32;
 pub const INPUT_STOP_GLIDING: u32 = 33;
 pub const INPUT_START_FLYING: u32 = 42;
 pub const INPUT_STOP_FLYING: u32 = 43;
+pub const INPUT_UP: u32 = 10;
+pub const INPUT_CLIENT_PREDICTED_VEHICLE: u32 = 45;
+pub const INPUT_PADDLE_LEFT: u32 = 46;
+pub const INPUT_PADDLE_RIGHT: u32 = 47;
 pub const INPUT_VERTICAL_COLLISION: u32 = 50;
 pub const INPUT_SWAP_OFFHAND: u32 = 65;
 pub const INPUT_PERFORM_ITEM_INTERACTION: u32 = 34;
@@ -160,6 +165,8 @@ pub const META_VALUE: u32 = 15;
 pub const META_VARIANT: u32 = 2;
 /// Primed TNT's remaining fuse.
 pub const META_FUSE_TIME: u32 = 55;
+/// ContainerOpen's type (and the container type metadata) of a chest boat.
+pub const CONTAINER_CHEST_BOAT: u8 = 34;
 pub const META_T_BYTE: u32 = 0;
 pub const META_T_I16: u32 = 1;
 pub const META_T_I32: u32 = 2;

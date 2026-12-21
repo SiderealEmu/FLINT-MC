@@ -1,0 +1,63 @@
+# Boats and the world around them: a stream carrying one, bubble columns flinging one up and
+# dragging one down, a waterfall holding one under, two boats shoving each other apart, pigs
+# pulled on board, a boat hit until it breaks.
+# (Flint ticks blocks in a forced chunk only when its neighbours are loaded too: the area
+# has a chunk to spare all round.)
+area 2976 0 3103 63
+cmd fill 3000 -60 20 3015 -60 24 stone
+cmd fill 3001 -60 21 3014 -60 23 air
+cmd fill 3001 -60 21 3001 -60 23 water
+cmd fill 3020 -60 20 3024 -57 24 stone
+cmd fill 3021 -59 21 3023 -57 23 water
+cmd fill 3021 -60 21 3023 -60 23 soul_sand
+cmd fill 3030 -60 20 3034 -57 24 stone
+cmd fill 3031 -59 21 3033 -57 23 water
+cmd fill 3031 -60 21 3033 -60 23 magma_block
+cmd fill 3040 -60 20 3046 -59 26 stone
+cmd fill 3041 -60 21 3045 -59 25 air
+cmd fill 3041 -60 21 3045 -60 25 water
+cmd setblock 3043 -56 23 water
+step 60
+cmd summon oak_boat 3003.5 -59.5 22.5 {Tags:["a"]}
+cmd summon oak_boat 3022.5 -56.5 22.5 {Tags:["b"]}
+cmd summon oak_boat 3032.5 -56.5 22.5 {Tags:["c"]}
+cmd summon oak_boat 3043.5 -59.4 23.5 {Tags:["d"]}
+cmd summon oak_boat 3050.5 -60 22.5 {Tags:["x"]}
+cmd summon oak_boat 3051.2 -60 22.7 {Tags:["y"]}
+cmd summon oak_boat 3060.5 -60 22.5 {Tags:["s"]}
+cmd summon pig 3061.3 -60 22.5 {Tags:["p"],NoAI:1b}
+cmd summon oak_chest_boat 3070.5 -60 22.5 {Tags:["h"]}
+cmd summon pig 3076.5 -57 22.5 {Tags:["n"],NoAI:1b}
+probe a.pos data get entity @e[tag=a,limit=1] Pos
+probe a.vel data get entity @e[tag=a,limit=1] Motion
+probe b.pos data get entity @e[tag=b,limit=1] Pos
+probe b.vel data get entity @e[tag=b,limit=1] Motion
+probe c.pos data get entity @e[tag=c,limit=1] Pos
+probe c.vel data get entity @e[tag=c,limit=1] Motion
+probe d.pos data get entity @e[tag=d,limit=1] Pos
+probe d.vel data get entity @e[tag=d,limit=1] Motion
+probe x.pos data get entity @e[tag=x,limit=1] Pos
+probe y.pos data get entity @e[tag=y,limit=1] Pos
+probe s.pos data get entity @e[tag=s,limit=1] Pos
+probe p.pos data get entity @e[tag=p,limit=1] Pos
+probe h.pos data get entity @e[tag=h,limit=1] Pos
+probe n.pos data get entity @e[tag=n,limit=1] Pos
+step 20
+cmd summon pig 3061.3 -60 22.5 {Tags:["q"],NoAI:1b}
+probe q.pos data get entity @e[tag=q,limit=1] Pos
+cmd damage @e[tag=h,limit=1] 3
+step 20
+cmd summon pig 3061.3 -60 22.5 {Tags:["r"],NoAI:1b}
+probe r.pos data get entity @e[tag=r,limit=1] Pos
+cmd damage @e[tag=h,limit=1] 3
+step 3
+cmd damage @e[tag=h,limit=1] 3
+step 3
+cmd damage @e[tag=h,limit=1] 3
+step 3
+cmd damage @e[tag=h,limit=1] 30
+probe drop.id execute positioned 3070 -60 22 run data get entity @e[type=item,distance=..6,limit=1] Item.id
+probe drop.count execute positioned 3070 -60 22 run data get entity @e[type=item,distance=..6,limit=1] Item.count
+step 60
+cmd kill @e[type=!player,x=2992,y=-64,z=16,dx=96,dy=40,dz=32]
+cmd fill 3000 -60 20 3050 -56 26 air

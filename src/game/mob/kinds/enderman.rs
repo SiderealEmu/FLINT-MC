@@ -181,7 +181,11 @@ pub fn teleport_to(m: &mut Mob, cx: &mut Cx, x: f64, y: f64, z: f64) -> bool {
         return false;
     }
     let old = m.block_pos();
+    let from = m.pos;
     let ok = teleport::random_teleport(m, cx, x, y, z, true, |s| NO_TELEPORT.has(registry().block_index(s)));
+    if ok {
+        cx.push(Action::GameEvent { event: crate::game::gameevent::GameEvent::Teleport, pos: from, by: Some(m.id), state: None });
+    }
     if ok && !m.silent {
         let new = m.block_pos();
         let d = |a: i32, b: i32| (b - a).clamp(-127, 127) + 127;
@@ -388,7 +392,7 @@ impl Goal for LeaveBlock {
 }
 
 /// `ClimbOnTopOfPowderSnowGoal`: jump up out of powder snow (for mobs that walk on it).
-struct ClimbOnTopOfPowderSnow;
+pub(super) struct ClimbOnTopOfPowderSnow;
 
 impl Goal for ClimbOnTopOfPowderSnow {
     fn flags(&self) -> u8 {

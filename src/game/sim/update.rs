@@ -139,6 +139,14 @@ pub struct Engine {
     /// The base damage and weapon of the attack being made, when a spin attack makes it
     /// (`autoSpinAttackDmg`, `autoSpinAttackItemStack`): read and cleared by the attack.
     pub spin_attack: Option<(f32, crate::game::ItemStack)>,
+    /// Game event listeners: sculk sensors, shriekers, catalysts and listening mobs
+    /// (gameevent.rs).
+    pub listeners: super::gameevent::Listeners,
+    /// The entity whose death is being heard, and the experience a sculk catalyst may take
+    /// from it.
+    pub dying: Option<(i32, i32)>,
+    /// The player whose click is being handled: the cause of the game events it leads to.
+    pub actor: Option<i32>,
 }
 
 impl Sim {
@@ -162,6 +170,9 @@ impl Sim {
     }
 
     pub(super) fn set_block_limit(&mut self, p: P, state: u16, flags: u32, limit: i32) -> bool {
+        if self.plugins.wants(crate::plugin::Ev::BlockChange) && !self.plugin_block_change(p, state) {
+            return false;
+        }
         let [x, y, z] = p;
         // LevelChunk.setBlockState.
         let Some(prev) = self.world.set_block(x, y, z, state) else { return false };
@@ -173,6 +184,9 @@ impl Sim {
         let block_changed = kind::block(prev) != kind::block(state);
         if block_changed {
             self.eng.comparators.remove(&p);
+            if !self.eng.listeners.blocks.is_empty() {
+                self.listener_replaced(p, prev, flags);
+            }
         }
         if block_changed && kind::of(prev) == Kind::MovingPiston {
             // The moving block's entity finishes its move (`preRemoveSideEffects`).
@@ -232,12 +246,20 @@ impl Sim {
         if registry().info(state).has(flag::AIR) {
             return false;
         }
+        // Plugins are asked before the drops, so a block they keep drops nothing.
+        if self.plugins.wants(crate::plugin::Ev::BlockChange) && !self.plugin_block_destroy(p, state) {
+            return false;
+        }
         self.broadcast(Event::BlockBroken { by: 0, x: p[0], y: p[1], z: p[2], state });
         if drop {
             self.drop_block_resources_by(state, p, by);
         }
         let rest = super::super::fluid::legacy_block(state);
-        self.set_block_limit(p, rest, fl::ALL, limit)
+        let done = self.set_block_limit(p, rest, fl::ALL, limit);
+        if done {
+            self.game_event_at(GameEvent::BlockDestroy, p, GameCtx::block(state));
+        }
+        done
     }
 
     /// Vanilla `Block.dropResources` without a tool: the loot table, plus a container's items.
@@ -250,6 +272,8 @@ impl Sim {
         for d in super::super::loot::block_drops_by(state, None, be.as_ref(), by) {
             self.pop_resource(p[0], p[1], p[2], d);
         }
+        // `spawnAfterBreak`.
+        self.infested_broken(p, state, None);
     }
 
     /// Queue a block for sending to clients (once, at its state when sent).
@@ -481,6 +505,7 @@ impl Sim {
         self.post_process_chunks();
         self.eng.pistons.handling_tick = true;
         for k in [ticks::Kind::Block, ticks::Kind::Fluid] {
+            self.plugins.cause = Some(if matches!(k, ticks::Kind::Block) { crate::plugin::BlockCause::BlockTick } else { crate::plugin::BlockCause::Fluid });
             let due = {
                 let me = &*self;
                 // Never ask the world (chunk locks) while holding the ticks lock: see due_chunks.
@@ -507,9 +532,12 @@ impl Sim {
             self.world.ticks.lock().end_tick();
         }
         self.eng.pistons.handling_tick = false;
+        self.plugins.cause = Some(crate::plugin::BlockCause::RandomTick);
         self.random_ticks();
         self.send_block_changes();
+        self.plugins.cause = Some(crate::plugin::BlockCause::Piston);
         self.run_block_events();
+        self.plugins.cause = None;
     }
 
     fn run_block_events(&mut self) {
@@ -558,6 +586,9 @@ impl Sim {
         if let Some(s) = self.falling_update_shape(state, p) {
             return s;
         }
+        if let Some(s) = self.multiface_update_shape(state, p, dir) {
+            return s;
+        }
         self.scaffolding_update_shape(state, p);
         // Fluids inside the block flow again (waterlogged blocks, liquids).
         let (fk, _, _) = behavior::fluid(state);
@@ -590,6 +621,7 @@ impl Sim {
                 self.turtle_egg_on_place(state, p, old);
             }
             Kind::Liquid => self.liquid_on_place(state, p, old),
+            Kind::SculkSensor => self.sensor_on_place(state, p, old),
             k => self.redstone_on_place(k, state, p, old, moved),
         }
     }
@@ -598,6 +630,7 @@ impl Sim {
     pub(super) fn affect_neighbors_after_removal(&mut self, old: u16, p: P, moved: bool) {
         match kind::of(old) {
             Kind::Air | Kind::Other | Kind::Liquid => {}
+            Kind::SculkSensor => self.sensor_after_removal(old, p),
             k => self.redstone_after_removal(k, old, p, moved),
         }
     }
@@ -607,12 +640,13 @@ impl Sim {
         match kind::of(state) {
             Kind::Air => {}
             Kind::Other => {
-                if !self.fire_tick(state, p) && !self.speleothem_tick(state, p) && !self.cauldron_tick(state, p) && !self.falling_tick(state, p) && !self.scaffolding_tick(state, p) && !self.dried_ghast_tick(state, p) {
+                if !self.fire_tick(state, p) && !self.speleothem_tick(state, p) && !self.cauldron_tick(state, p) && !self.falling_tick(state, p) && !self.scaffolding_tick(state, p) && !self.dried_ghast_tick(state, p) && !self.sculk_tick(state, p) {
                     self.plant_tick(state, p);
                 }
             }
             Kind::Liquid => self.liquid_block_tick(state, p),
             Kind::BubbleColumn => self.bubble_column_tick(state, p),
+            Kind::SculkSensor => self.sensor_tick(state, p),
             k => self.redstone_tick(k, state, p),
         }
     }

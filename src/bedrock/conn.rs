@@ -20,6 +20,7 @@ use uuid::Uuid;
 
 mod blockfx;
 mod cmd;
+mod split;
 mod survival;
 use survival::{MAX_AIR, TRACKED, meta};
 
@@ -29,6 +30,9 @@ const CHUNKS_PER_BATCH: usize = 32;
 /// PlayerList data (skins) per batch before it is flushed.
 const SKIN_BYTES_PER_BATCH: usize = 512 * 1024;
 /// Eye height: Bedrock positions players by their eyes.
+/// How far below a Bedrock boat's origin its Java seats are (Geyser's seat numbers for
+/// players in boats and on rafts come out between 0.28 and 0.32).
+const BOAT_SEAT_DROP: f32 = 0.3;
 const EYE: f64 = 1.62;
 /// The body of the VoxelShapes packet: vanilla's block collision shapes, sent before
 /// StartGame as Bedrock Dedicated Server does. Blocks whose shape is missing lose their
@@ -186,6 +190,17 @@ struct Conn {
     rides: HashMap<i32, (Vec<i32>, Vec<[f32; 3]>)>,
     /// The riders this client has seated on each mob (SetActorLink sent).
     linked: HashMap<i32, Vec<i32>>,
+    /// What this player rides and whether it has the first seat (the one that steers).
+    vehicle: Option<(i32, bool)>,
+    /// The client moves the vehicle it steers itself (its last input said so): the server
+    /// then follows the client and does not send it that vehicle's moves.
+    predicts_vehicle: bool,
+    /// The paddle state and steering keys last sent to the game.
+    paddles_sent: (bool, bool),
+    steer_sent: Option<u8>,
+    /// Shown boats with a moving paddle, and the every-other-tick beat of their rowing time.
+    rowing: Vec<i32>,
+    row_beat: bool,
     /// Whether the client runs the day cycle itself (gamerule dodaylightcycle): only while the
     /// overworld clock runs at rate 1.
     day_cycle: bool,
@@ -206,15 +221,19 @@ struct Conn {
     look: std::sync::Arc<crate::game::effect::Look>,
     /// What commands showed this client: scoreboards, boss bars, a pending kick.
     view: cmd::CmdView,
+    /// Split screen: which player of the connection this is, and the others sharing it.
+    split: split::Split,
 }
 
-pub async fn run(sock: Arc<UdpSocket>, mut rx: mpsc::Receiver<Datagram>, link: Link, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>) -> io::Result<()> {
+/// A connection's player before its login (also a split-screen sub-client's, whose `link`
+/// is `Link::Sub`).
+fn new_conn(sock: Arc<UdpSocket>, link: Link, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>) -> Conn {
     let level = cfg.compression_level;
     let gamemode = cfg.gamemode_id();
     let radius = cfg.view_distance as i32;
     let chunks_rx = game.world.chunks_ready();
     let world = game.world.clone();
-    let mut c = Conn {
+    Conn {
         sock,
         link,
         cfg,
@@ -267,6 +286,12 @@ pub async fn run(sock: Arc<UdpSocket>, mut rx: mpsc::Receiver<Datagram>, link: L
         delayed_links: Vec::new(),
         rides: HashMap::new(),
         linked: HashMap::new(),
+        vehicle: None,
+        predicts_vehicle: false,
+        paddles_sent: (false, false),
+        steer_sent: None,
+        rowing: Vec::new(),
+        row_beat: false,
         day_cycle: false,
         rain: 0.0,
         thunder: 0.0,
@@ -274,11 +299,17 @@ pub async fn run(sock: Arc<UdpSocket>, mut rx: mpsc::Receiver<Datagram>, link: L
         attacked: None,
         punches: 0,
         view: cmd::CmdView::default(),
-    };
+        split: split::Split::default(),
+    }
+}
+
+pub async fn run(sock: Arc<UdpSocket>, mut rx: mpsc::Receiver<Datagram>, link: Link, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>) -> io::Result<()> {
+    let mut c = new_conn(sock, link, cfg, game, shared);
     let r = c.main(&mut rx).await;
     if c.joined {
         c.game.send(ToGame::Leave { id: c.id });
     }
+    c.split_close();
     if !c.link.closed() {
         c.link.disconnect();
         let _ = c.flush_net().await;
@@ -293,6 +324,7 @@ impl Conn {
         idle.tick().await;
         loop {
             let deadline = self.link.next_deadline();
+            let [sub1, sub2, sub3] = &mut self.split.subs;
             tokio::select! {
                 d = rx.recv() => {
                     let Some(d) = d else { return Ok(()) };
@@ -320,6 +352,8 @@ impl Conn {
                                 return Err(io::Error::other(reason));
                             }
                         }
+                        // Split screen: logins and joins of the connection's other players.
+                        self.split_step().await;
                     }
                 }
                 ev = async { match self.events.as_mut() { Some(rx) => rx.recv().await, None => std::future::pending().await } } => {
@@ -330,34 +364,10 @@ impl Conn {
                     }
                 }
                 _ = async { match deadline { Some(d) => tokio::time::sleep_until(d.into()).await, None => std::future::pending().await } } => {}
-                got = async { match self.chunks_rx.as_mut() { Some(rx) => rx.recv().await, None => std::future::pending().await } } => {
-                    use tokio::sync::broadcast::error::{RecvError, TryRecvError};
-                    let mut rescan = false;
-                    let mut ready = Vec::new();
-                    match got {
-                        Ok(p) => {
-                            ready.push(p);
-                            while let Some(rx) = self.chunks_rx.as_mut() {
-                                match rx.try_recv() {
-                                    Ok(p) => ready.push(p),
-                                    Err(TryRecvError::Lagged(_)) => { rescan = true; break; }
-                                    Err(_) => break,
-                                }
-                            }
-                        }
-                        Err(RecvError::Lagged(_)) => rescan = true,
-                        Err(RecvError::Closed) => self.chunks_rx = None,
-                    }
-                    if let Some(c) = self.center {
-                        let r = self.radius;
-                        if rescan {
-                            ready = self.missing_chunks(c);
-                        }
-                        ready.retain(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2) <= r * r && !self.loaded.contains(p));
-                        ready.sort_by_key(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2));
-                        self.send_chunks(&ready);
-                    }
-                }
+                got = async { match self.chunks_rx.as_mut() { Some(rx) => rx.recv().await, None => std::future::pending().await } } => self.chunks_ready(got),
+                w = split::wake(sub1) => self.sub_wake(0, w),
+                w = split::wake(sub2) => self.sub_wake(1, w),
+                w = split::wake(sub3) => self.sub_wake(2, w),
                 _ = idle.tick() => {
                     if self.link.last_recv().elapsed() > Duration::from_secs(20) {
                         return Err(err("timed out"));
@@ -367,11 +377,45 @@ impl Conn {
             if self.link.closed() {
                 return Ok(());
             }
+            self.split_drain();
             self.flush_batch();
             self.flush_net().await?;
             if self.view.kicked {
                 return Ok(());
             }
+        }
+    }
+
+    /// Chunks of this player's world finished generating: send the ones in view.
+    fn chunks_ready(&mut self, got: Result<ChunkPos, tokio::sync::broadcast::error::RecvError>) {
+        use tokio::sync::broadcast::error::{RecvError, TryRecvError};
+        let mut rescan = false;
+        let mut ready = Vec::new();
+        match got {
+            Ok(p) => {
+                ready.push(p);
+                while let Some(rx) = self.chunks_rx.as_mut() {
+                    match rx.try_recv() {
+                        Ok(p) => ready.push(p),
+                        Err(TryRecvError::Lagged(_)) => {
+                            rescan = true;
+                            break;
+                        }
+                        Err(_) => break,
+                    }
+                }
+            }
+            Err(RecvError::Lagged(_)) => rescan = true,
+            Err(RecvError::Closed) => self.chunks_rx = None,
+        }
+        if let Some(c) = self.center {
+            let r = self.radius;
+            if rescan {
+                ready = self.missing_chunks(c);
+            }
+            ready.retain(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2) <= r * r && !self.loaded.contains(p));
+            ready.sort_by_key(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2));
+            self.send_chunks(&ready);
         }
     }
 
@@ -423,7 +467,12 @@ impl Conn {
             if self.stage != Stage::Playing {
                 log::debug!("bedrock {}: received packet {} ({} bytes)", self.link.peer(), header & 0x3ff, pk.len());
             }
-            self.packet(header & 0x3ff, &mut pr)?;
+            // Split screen: the header also says which player of the connection sent this.
+            match split::sender(header) {
+                Some(0) => self.packet(header & 0x3ff, &mut pr)?,
+                Some(n) => self.sub_packet(n, header & 0x3ff, &mut pr)?,
+                None => {}
+            }
             count += 1;
             if count > 1024 {
                 return Err(err("too many packets in batch"));
@@ -435,7 +484,7 @@ impl Conn {
     /// Queue one packet; `f` writes the payload after the header.
     fn send(&mut self, id: u32, f: impl FnOnce(&mut Vec<u8>)) {
         let mut p = Vec::with_capacity(64);
-        p.uvar(id);
+        p.uvar(id | split::addressee(self.split.sub));
         f(&mut p);
         if self.stage != Stage::Playing {
             log::debug!("bedrock {}: sent packet {id} ({} bytes)", self.link.peer(), p.len());
@@ -464,6 +513,12 @@ impl Conn {
         if self.batch.is_empty() {
             return;
         }
+        if self.split.sub != 0 {
+            // A sub-client's packets travel in the primary player's batches.
+            let packets = std::mem::take(&mut self.batch);
+            self.split.out.push(split::Seg::Packets(packets));
+            return;
+        }
         let mut out = Vec::with_capacity(self.batch.len() + 8);
         out.push(ID_GAME);
         if self.compression {
@@ -486,12 +541,21 @@ impl Conn {
         if self.stage != Stage::Playing {
             log::debug!("bedrock {}: sent a prebuilt batch ({} bytes)", self.link.peer(), b.len());
         }
+        if self.split.sub != 0 {
+            // Prebuilt batches are addressed to a primary player: unpack and readdress.
+            split::readdress(&b, self.split.sub, &mut self.batch);
+            return;
+        }
         self.flush_batch();
         self.send_sealed(b);
     }
 
     /// Hand a finished 0xFE batch to the transport, encrypting it first in online mode.
     fn send_sealed(&mut self, mut b: Vec<u8>) {
+        if self.split.sub != 0 {
+            self.split.out.push(split::Seg::Batch(b));
+            return;
+        }
         if let Some(c) = &mut self.seal {
             c.seal(&mut b);
         }
@@ -551,7 +615,9 @@ impl Conn {
             xuid: id.xuid.clone(),
             platform: id.platform,
             device_id: id.device_id.clone(),
+            sub: 0,
         }));
+        self.split.playfab_id = id.playfab_id.clone();
         // NetherNet: the login must come from the client that set up this connection (DTLS
         // encrypts it, so there is no Minecraft encryption to stop a replayed login).
         // (Signaling already refused HTTP offers without an identity in online mode.)
@@ -915,8 +981,12 @@ impl Conn {
             b.str("");
         });
         self.flush_batch();
-        let reg = self.shared.item_registry.clone();
-        self.send_raw_batch(reg);
+        // A sub-client shares the item registry its primary player was sent (Mojang's server
+        // sends it once per connection).
+        if self.split.sub == 0 {
+            let reg = self.shared.item_registry.clone();
+            self.send_raw_batch(reg);
+        }
         let bio = self.shared.biomes.clone();
         self.send_raw_batch(bio);
         self.own_setup();
@@ -989,7 +1059,9 @@ impl Conn {
             return;
         }
         let gm = game_type(self.gamemode);
-        self.send(ADD_PLAYER, |b| {
+        // The body of a split-screen sub-client is sent "from" that sub-client, as Mojang's
+        // server does, so the console it plays on knows it for one of its own players.
+        self.send(ADD_PLAYER | split::from_sub(p.bedrock.as_ref().map_or(0, |b| b.sub)), |b| {
             b.b_uuid(&p.uuid);
             b.str(&p.name);
             b.uvar64(p.id as u64);
@@ -1084,7 +1156,11 @@ impl Conn {
         if crate::game::mob::types::get(m.ty).bedrock.is_empty() || self.mobs.contains_key(&m.id) {
             return;
         }
-        self.mobs.insert(m.id, super::mobs::Shown::of(m));
+        let shown = super::mobs::Shown::of(m);
+        if shown.paddles != [false; 2] && !self.rowing.contains(&m.id) {
+            self.rowing.push(m.id);
+        }
+        self.mobs.insert(m.id, shown);
         for (pid, body) in super::mobs::add_actor(m) {
             self.send(pid, |b| b.extend_from_slice(&body));
         }
@@ -1116,6 +1192,12 @@ impl Conn {
         let (want, seats) = self.rides.get(&vehicle).cloned().unwrap_or_default();
         let have = self.linked.remove(&vehicle).unwrap_or_default();
         let shown_vehicle = self.mobs.contains_key(&vehicle);
+        match want.iter().position(|&p| p == self.id) {
+            Some(seat) if shown_vehicle => self.set_vehicle(Some((vehicle, seat == 0))),
+            _ if self.vehicle.is_some_and(|(v, _)| v == vehicle) => self.set_vehicle(None),
+            _ => {}
+        }
+        let boat = self.mobs.get(&vehicle).is_some_and(|m| super::mobs::is_boat(m.ty));
         for &p in &have {
             if (!want.contains(&p) || !shown_vehicle) && self.shows(p) {
                 self.send(SET_ACTOR_LINK, |b| b.extend_from_slice(&super::mobs::link(vehicle, p, 0)));
@@ -1133,7 +1215,12 @@ impl Conn {
             if p == self.id || self.others.contains_key(&p) {
                 seat[1] += EYE as f32;
             }
-            self.send(SET_ACTOR_DATA, |b| b.extend_from_slice(&super::mobs::seat_data(p, seat)));
+            if boat {
+                // A Bedrock boat's origin is above its bottom and its bow is to the side of
+                // its yaw: the seats go down and a quarter turn round.
+                seat = [seat[2], seat[1] - BOAT_SEAT_DROP, -seat[0]];
+            }
+            self.send(SET_ACTOR_DATA, |b| b.extend_from_slice(&super::mobs::seat_data(p, seat, boat)));
             let kind = if i == 0 { 1 } else { 2 };
             let was = have.iter().position(|&h| h == p).map(|j| if j == 0 { 1 } else { 2 });
             if was != Some(kind) {
@@ -1146,8 +1233,123 @@ impl Conn {
         }
     }
 
+    /// Whether this player sits in a boat with a chest.
+    fn rides_chest_boat(&self) -> bool {
+        self.vehicle.and_then(|(v, _)| self.mobs.get(&v)).is_some_and(|m| crate::game::mob::types::get(m.ty).is_a(crate::game::mob::types_gen::base::ABSTRACTCHESTBOAT))
+    }
+
+    /// What this player rides changed.
+    fn set_vehicle(&mut self, v: Option<(i32, bool)>) {
+        if self.vehicle.map(|v| v.0) != v.map(|v| v.0) {
+            self.predicts_vehicle = false;
+            self.paddles_sent = (false, false);
+            self.steer_sent = None;
+        }
+        self.vehicle = v;
+    }
+
+    /// The vehicle part of the client's input: a boat in this player's hands is moved by the
+    /// client when it predicts its vehicle (the input then carries where the boat is), and by
+    /// the server from the keys held when it does not.
+    fn vehicle_input(&mut self, has: impl Fn(u32) -> bool, at: [f32; 3], stick: [f32; 2], touch_classic: bool, rot: Option<(f32, f32)>) {
+        let Some((v, true)) = self.vehicle else {
+            self.predicts_vehicle = false;
+            return;
+        };
+        let Some(ty) = self.mobs.get(&v).map(|m| m.ty) else { return };
+        if !super::mobs::is_boat(ty) {
+            return;
+        }
+        let predicted = has(INPUT_CLIENT_PREDICTED_VEHICLE);
+        self.predicts_vehicle = predicted;
+        if predicted {
+            // The flag can come a tick before the first rotation (just got in).
+            let Some((pitch, yaw)) = rot else { return };
+            if !(at.iter().all(|c| c.is_finite()) && pitch.is_finite() && yaw.is_finite()) {
+                return;
+            }
+            let pos = [at[0] as f64, at[1] as f64 - super::mobs::y_offset(ty), at[2] as f64];
+            let yaw = yaw - super::mobs::yaw_offset(ty);
+            if let Some(m) = self.mobs.get_mut(&v) {
+                (m.pos, m.yaw, m.head_yaw, m.pitch) = (pos, yaw, yaw, pitch);
+            }
+            self.game.send(ToGame::MoveVehicle { id: self.id, pos, yaw, pitch, on_ground: None });
+            // The paddles as Geyser reads them ("these are flipped").
+            let up = has(INPUT_UP);
+            let paddles = (up || has(INPUT_PADDLE_RIGHT), up || has(INPUT_PADDLE_LEFT));
+            if paddles != self.paddles_sent {
+                self.paddles_sent = paddles;
+                self.game.send(ToGame::Paddle { id: self.id, left: paddles.0, right: paddles.1 });
+            }
+            self.steer_sent = None;
+        } else {
+            // The keys, as Geyser's own boat simulation reads them: the move vector, or the
+            // two paddle buttons of the classic touch controls (both row ahead).
+            use crate::game::mob::vehicle::boat::key;
+            let (x, y) = if touch_classic {
+                match (has(INPUT_PADDLE_LEFT), has(INPUT_PADDLE_RIGHT)) {
+                    (true, true) => (0.0, 1.0),
+                    (true, false) => (-1.0, 0.0),
+                    (false, true) => (1.0, 0.0),
+                    _ => (0.0, 0.0),
+                }
+            } else {
+                (stick[0], stick[1])
+            };
+            let mut keys = 0;
+            if y > 0.35 {
+                keys |= key::UP;
+            }
+            if y < -0.35 {
+                keys |= key::DOWN;
+            }
+            if x > 0.35 {
+                keys |= key::LEFT;
+            }
+            if x < -0.35 {
+                keys |= key::RIGHT;
+            }
+            if self.steer_sent != Some(keys) {
+                self.steer_sent = Some(keys);
+                self.game.send(ToGame::SteerBoat { id: self.id, keys });
+            }
+        }
+    }
+
+    /// Bedrock's rowing animation runs on a time the server counts: every other tick, each
+    /// shown boat with a moving paddle gets its times (Geyser's pace). The boat this client
+    /// rows itself is left to it.
+    fn tick_rowing(&mut self) {
+        self.row_beat = !self.row_beat;
+        if !self.row_beat || self.rowing.is_empty() {
+            return;
+        }
+        const ROWING_SPEED: f32 = 0.04;
+        let own = self.vehicle.filter(|_| self.predicts_vehicle).map(|v| v.0);
+        let mut out = Vec::new();
+        let mobs = &mut self.mobs;
+        self.rowing.retain(|id| {
+            let Some(m) = mobs.get_mut(id).filter(|m| m.paddles != [false; 2]) else { return false };
+            if Some(*id) != own {
+                for side in 0..2 {
+                    if m.paddles[side] {
+                        m.row_time[side] += ROWING_SPEED;
+                    }
+                }
+                out.push(super::mobs::row_times(*id, m));
+            }
+            true
+        });
+        for body in out {
+            self.send(SET_ACTOR_DATA, |b| b.extend_from_slice(&body));
+        }
+    }
+
     /// An actor went away: forget the seats it had or took.
     fn forget_links(&mut self, id: i32) {
+        if self.vehicle.is_some_and(|(v, _)| v == id) {
+            self.set_vehicle(None);
+        }
         self.rides.remove(&id);
         self.linked.remove(&id);
         for l in self.linked.values_mut() {
@@ -1222,7 +1424,14 @@ impl Conn {
                 continue;
             }
             let Some(shown) = self.mobs.get_mut(&id) else { continue };
+            // The boat this client moves itself: it knows better where it is.
+            if self.predicts_vehicle && self.vehicle == Some((id, true)) && matches!(u, MobUpdate::Move { .. } | MobUpdate::Motion { .. }) {
+                continue;
+            }
             super::mobs::update(u, shown, &mut out);
+            if shown.paddles != [false; 2] && matches!(u, MobUpdate::Data { .. }) && !self.rowing.contains(&id) {
+                self.rowing.push(id);
+            }
             if let MobUpdate::Passengers { list, seats, .. } = u {
                 self.rides.insert(id, (list.clone(), seats.clone()));
                 reseat.push(id);
@@ -1252,7 +1461,7 @@ impl Conn {
         let pitch = r.f32_le()?;
         let yaw = r.f32_le()?;
         let (x, y, z) = (r.f32_le()?, r.f32_le()?, r.f32_le()?);
-        r.skip(8)?; // move vector
+        let stick = [r.f32_le()?, r.f32_le()?]; // move vector
         let _head_yaw = r.f32_le()?;
         let n = r.uvar()?;
         if n > INPUT_FLAG_COUNT {
@@ -1313,9 +1522,9 @@ impl Conn {
                 self.update_chunks();
             }
         }
-        r.uvar()?; // input mode
+        let input_mode = r.uvar()?;
         r.uvar()?; // play mode
-        r.zz32()?; // interaction model
+        let interaction_model = r.zz32()?;
         r.skip(8)?; // interact pitch/yaw
         r.uvar64()?; // tick
         r.skip(12)?; // delta
@@ -1366,6 +1575,16 @@ impl Conn {
                     }
                 }
             }
+        }
+        // The vehicle the client moves itself: its rotation (pitch, yaw), then its id.
+        let rot = if r.bool()? { Some((r.f32_le()?, r.f32_le()?)) } else { None };
+        if self.stage == Stage::Playing {
+            // Touch screens with the classic controls row with two paddle buttons.
+            const INPUT_MODE_TOUCH: u32 = 2;
+            const INTERACTION_CLASSIC: i32 = 1;
+            let touch_classic = input_mode == INPUT_MODE_TOUCH && interaction_model == INTERACTION_CLASSIC;
+            self.vehicle_input(has, [x, y, z], stick, touch_classic, rot);
+            self.tick_rowing();
         }
         Ok(())
     }
@@ -1520,7 +1739,7 @@ impl Conn {
             for (p, enc) in group {
                 let payload_len = enc.raw_len - 1; // last byte is client_biome_update
                 let mut pk = Vec::with_capacity(24);
-                pk.uvar(LEVEL_CHUNK);
+                pk.uvar(LEVEL_CHUNK | split::addressee(self.split.sub));
                 pk.zz32(p.x);
                 pk.zz32(p.z);
                 pk.zz32(dim);
@@ -1678,6 +1897,14 @@ impl Conn {
                     });
                 }
             }
+            Event::BedrockLevelEventNbt { pos, id, body } => {
+                if self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
+                    self.send(LEVEL_EVENT_GENERIC, |b| {
+                        b.zz32(*id);
+                        b.bytes(body);
+                    });
+                }
+            }
             Event::GlobalLevelEvent { pos, bedrock, global, .. } => {
                 if !bedrock.is_empty() {
                     // Geyser's sounds for these: the death roar carries; the summoning roar
@@ -1730,7 +1957,7 @@ impl Conn {
             }
             Event::Inventory { slots, cursor, .. } => self.inventory_event(slots, cursor.as_ref()),
             Event::StackResponse { req, ok, slots } => self.stack_response(*req, *ok, slots),
-            Event::OpenScreen { window, kind, block, .. } => self.open_screen_event(*window, *kind, *block),
+            Event::OpenScreen { window, kind, block, entity, .. } => self.open_screen_event(*window, *kind, *block, *entity),
             Event::ScreenContent { window, slots, .. } => self.screen_content_event(*window, slots),
             Event::ScreenSlots { window, slots, .. } => self.screen_slots_event(*window, slots),
             Event::ScreenData { window, data, changed } => self.screen_data_event(*window, *data, *changed),
@@ -1865,6 +2092,13 @@ impl Conn {
                 }
             }
             Event::MobUpdates(list) => self.mob_updates(list),
+            Event::VehicleMove { id, pos, yaw, pitch } => {
+                // A move of the vehicle this client steers was refused: it goes back.
+                if let Some(m) = self.mobs.get_mut(id) {
+                    let (pid, body) = super::mobs::teleport(*id, m, *pos, *yaw, *pitch);
+                    self.send(pid, |b| b.extend_from_slice(&body));
+                }
+            }
             Event::DragonParts { id, parts, flap, growl } => {
                 if let Some(m) = self.mobs.get(id) {
                     let at = [m.pos[0] as f32, m.pos[1] as f32, m.pos[2] as f32];
@@ -1967,7 +2201,7 @@ fn put_list_entry(b: &mut Vec<u8>, p: &PlayerSnapshot) {
     b.bytes(bp.map_or(super::skin::default_skin(), |b| &b.skin));
     b.bool(false); // teacher
     b.bool(false); // host
-    b.bool(false); // sub-client
+    b.bool(bp.is_some_and(|b| b.sub != 0)); // a split-screen sub-client
     b.bytes(&[0, 0, 0, 0xff]); // player colour
 }
 

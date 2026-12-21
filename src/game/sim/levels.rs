@@ -323,6 +323,7 @@ impl Sim {
             self.send_post_effects(id);
         }
         self.flush();
+        self.plugin_change_dimension(id, from);
     }
 
     /// Teleport a player into dimension `to` if they are in another one (vanilla's
