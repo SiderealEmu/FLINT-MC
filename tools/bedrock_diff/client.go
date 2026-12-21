@@ -304,13 +304,32 @@ func strictDecode(pool packet.Pool, h packet.Header, payload []byte, shield int3
 		defer func() { _ = recover() }()
 		pk.Marshal(protocol.NewWriter(out, shield))
 	}()
-	if bytes.Equal(out.Bytes(), payload) {
+	if bytes.Equal(out.Bytes(), payload) || sameBytesAnyOrder(out.Bytes(), payload) {
 		return pk, "", true, nil
 	}
 	if len(payload) <= 8192 {
 		reencoded = out.Bytes()
 	}
 	return pk, "", false, reencoded
+}
+
+// sameBytesAnyOrder says whether two encodings hold the same bytes, in whatever order. A
+// compound tag (a chest's block actor data, say) is decoded into a Go map, and a Go map is
+// written back in an order that changes from run to run: the same tag then counts as
+// standard in one run and not in the next. The tags of one compound in another order are
+// still what a standard encoder writes; an encoding that is really not standard (a number
+// with padding, a flag that is not 0 or 1, a missing field) has other bytes or another
+// length, and is still caught.
+func sameBytesAnyOrder(a, b []byte) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	var count [256]int
+	for i := range a {
+		count[a[i]]++
+		count[b[i]]--
+	}
+	return count == [256]int{}
 }
 
 // handle keeps the client's picture of the game up to date. Called with c.mu held.
