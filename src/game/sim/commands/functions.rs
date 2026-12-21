@@ -150,6 +150,8 @@ impl Functions {
         let mut loot_files: BTreeMap<String, (String, Option<serde_json::Value>)> = BTreeMap::new();
         let mut entry_packs: BTreeMap<String, String> = BTreeMap::new();
         let mut tag_lists: BTreeMap<(String, String), Vec<(usize, serde_json::Value)>> = BTreeMap::new();
+        // "ns:name" -> (pack, JSON); a later pack's file replaces an earlier one's.
+        let mut recipe_files: BTreeMap<String, (String, serde_json::Value)> = BTreeMap::new();
         for (at, id) in selected.iter().enumerate() {
             let Some(pack) = found.iter().find(|p| &p.id == id) else { continue };
             for (path, bytes) in pack.data_files() {
@@ -180,6 +182,14 @@ impl Functions {
                         Err(e) => errors.push(format!("minecraft:advancement {ns}:{name} (data pack {id}): {e}")),
                     }
                     adv_files.insert(format!("{ns}:{name}"), bytes);
+                } else if let Some(name) = rest.strip_prefix("recipe/").and_then(|r| r.strip_suffix(".json")) {
+                    match serde_json::from_slice::<serde_json::Value>(&bytes) {
+                        Ok(v) if v.is_object() => {
+                            recipe_files.insert(format!("{ns}:{name}"), (id.clone(), v));
+                        }
+                        Ok(v) => errors.push(format!("minecraft:recipe {ns}:{name} (data pack {id}): Not a JSON object: {v}")),
+                        Err(e) => errors.push(format!("minecraft:recipe {ns}:{name} (data pack {id}): {e}")),
+                    }
                 } else if let Some(name) = rest.strip_prefix("structure/").and_then(|r| r.strip_suffix(".nbt")) {
                     structures.insert(format!("{ns}:{name}"), bytes);
                 } else if let Some(name) = rest.strip_prefix("tags/function/").and_then(|r| r.strip_suffix(".json")) {
@@ -224,6 +234,17 @@ impl Functions {
                 Err(e) => errors.push(format!("minecraft:{dir} {name} (data pack {pack}): {e}")),
             }
         }
+        // Recipes are read with the new tags.
+        let mut recipes: BTreeMap<String, Compound> = BTreeMap::new();
+        for (key, (pack, v)) in recipe_files {
+            let Tag::Compound(c) = crate::game::predicate::json_tag(&v) else { continue };
+            match crate::game::recipe::check(&c) {
+                Some(e) => errors.push(format!("minecraft:recipe {key} (data pack {pack}): {e}")),
+                None => {
+                    recipes.insert(key, c);
+                }
+            }
+        }
         if !errors.is_empty() {
             crate::game::predicate::restore_pack_entries(old_entries);
             loot::replace_pack_files(old_loot);
@@ -232,6 +253,9 @@ impl Functions {
         }
         ready.extend(predicates);
         loot::replace_pack_files(ready);
+        // Item tags decide what ingredients take, so changed tags need the recipes read again.
+        let tags_changed = !crate::data::items::datapack_overlay_keys().is_empty();
+        crate::game::recipe::install((tags_changed || !recipes.is_empty()).then_some(recipes));
 
         let tree = tree();
         let ctx = ParseCtx { level: self.level };
@@ -874,15 +898,32 @@ impl Sim {
         Ok(trigger.rem_euclid(i32::MAX as i64) as i32)
     }
 
-    /// Vanilla `PlayerList.reloadResources`: everyone gets the new tags.
-    fn packs_reloaded(&self) {
+    /// Vanilla `PlayerList.reloadResources`: everyone gets the new tags, the item property
+    /// sets and stonecutter list, and their recipe book again (`sendInitialRecipeBook`).
+    /// Recipe books keep recipes by number: data pack recipes may have new numbers now.
+    fn packs_reloaded(&mut self, before: &'static crate::game::recipe::Recipes) {
         self.broadcast_all(crate::game::Event::Tags(crate::data::java_tags_or_vanilla()));
+        let after = crate::game::recipe::recipes();
+        let renumber = !std::ptr::eq(before, after);
+        let map = |set: &std::collections::HashSet<u16>| -> std::collections::HashSet<u16> {
+            set.iter().filter_map(|&i| before.list.get(i as usize).and_then(|r| after.by_key.get(&r.key)).copied()).collect()
+        };
+        for p in self.players.all_mut() {
+            if renumber {
+                p.book.known = map(&p.book.known);
+                p.book.highlight = map(&p.book.highlight);
+            }
+            p.send(crate::game::Event::UpdateRecipes);
+            let recipes = p.book.known.iter().map(|&r| (r, p.book.highlight.contains(&r))).collect();
+            p.send(crate::game::Event::RecipeBook { settings: p.book.settings, recipes });
+        }
     }
 
     pub(super) fn cmd_reload(&mut self, _a: &Args, src: &Source) -> CResult<i32> {
         self.ok(src, Text::key("commands.reload.success"), true);
+        let before = crate::game::recipe::recipes();
         if self.cmd.fns.reload(None) {
-            self.packs_reloaded();
+            self.packs_reloaded(before);
         } else {
             self.fail(src, Text::key("commands.reload.failure"));
         }
@@ -952,8 +993,9 @@ impl Sim {
                 }
                 let n = sel.len() as i32;
                 // `ReloadCommand.reloadPacks`: no "Reloading!" line, unlike /reload.
+                let before = crate::game::recipe::recipes();
                 if self.cmd.fns.reload(Some(sel)) {
-                    self.packs_reloaded();
+                    self.packs_reloaded(before);
                 } else {
                     self.fail(src, Text::key("commands.reload.failure"));
                 }

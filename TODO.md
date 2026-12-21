@@ -118,9 +118,10 @@ ender dragon, natural spawning, riding and jockeys.
 
 ## Commands and data packs
 
-- [ ] Data packs: custom recipes and world generation. Functions, advancements, structure
-  templates, loot tables, item modifiers, predicates and tags already load from packs (a
-  broken file fails the reload like vanilla; Java players get changed tags at once)
+- [ ] Data packs: world generation. Functions, advancements, structure templates, loot
+  tables, item modifiers, predicates, tags and recipes already load from packs (a broken
+  file fails the reload like vanilla; players get changed tags and recipes at once, on
+  Java and Bedrock)
 - [x] NoGravity for falling blocks, primed TNT, items and experience orbs
 - [x] Command blocks (impulse, chain and repeating) with their editor on Java and Bedrock,
   and the game rules command_blocks_work, command_block_output, block_drops and

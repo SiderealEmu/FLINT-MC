@@ -1,4 +1,5 @@
-//! Bedrock `CraftingData`, built once from the vanilla Java recipes.
+//! Bedrock `CraftingData`, built from the Java recipes (vanilla's, plus data pack ones after
+//! a reload: each recipe set gets its own table, built the first time it is asked for).
 //!
 //! Bedrock clients work out crafting results themselves, and only for recipes the server
 //! sent. Their crafts then name the recipe by network id, which maps back to the Java recipe
@@ -14,7 +15,7 @@ use crate::game::ItemStack;
 use crate::game::recipe::{Ing, Kind, recipes};
 use crate::net::buf::{DResult, Put, Reader};
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::Mutex;
 
 /// Most variants sent for one Java recipe.
 const MAX_VARIANTS: usize = 500;
@@ -70,9 +71,18 @@ fn write_uuid(b: &mut Vec<u8>, s: &str) {
     b.extend(bytes[8..].iter().rev());
 }
 
+/// The table for the recipe set in use. Recipe sets only change on a data pack reload, so
+/// each one's table is built once and kept (like the sets themselves).
 pub fn table() -> &'static Table {
-    static T: OnceLock<Table> = OnceLock::new();
-    T.get_or_init(build)
+    static T: Mutex<Vec<(usize, &'static Table)>> = Mutex::new(Vec::new());
+    let set = recipes() as *const _ as usize;
+    let mut tables = T.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(&(_, t)) = tables.iter().find(|(s, _)| *s == set) {
+        return t;
+    }
+    let t: &'static Table = Box::leak(Box::new(build()));
+    tables.push((set, t));
+    t
 }
 
 /// A Bedrock recipe ingredient.
@@ -461,5 +471,23 @@ mod tests {
         // The crafting table uses the planks tag rather than one entry per wood.
         assert_eq!(t.net.iter().filter(|&&x| x == planks).count(), 1);
         assert!(t.packet.len() > 50_000);
+    }
+
+    #[test]
+    fn data_pack_recipes_get_their_own_table() {
+        use crate::game::recipe::install;
+        use crate::nbt::Tag;
+        let vanilla = table();
+        let text = r#"{"type":"minecraft:crafting_shapeless","ingredients":["minecraft:dirt","minecraft:dirt"],"result":{"id":"minecraft:diamond","count":3}}"#;
+        let Tag::Compound(c) = crate::game::predicate::json_tag(&serde_json::from_str(text).unwrap()) else { panic!() };
+        install(Some([("rp:diamond_from_dirt".to_string(), c)].into_iter().collect()));
+        let t = table();
+        assert!(!std::ptr::eq(vanilla, t), "a new recipe set has its own table");
+        let idx = recipes().by_key["rp:diamond_from_dirt"];
+        let net = t.net.iter().position(|&x| x == idx).expect("the pack recipe is sent") as u32 + 1;
+        assert_eq!(recipe_of(net), Some(idx));
+        assert!(std::ptr::eq(table(), t), "built once");
+        install(None);
+        assert!(std::ptr::eq(table(), vanilla));
     }
 }

@@ -303,7 +303,7 @@ pub fn skip_hashed_stack(r: &mut Reader) -> DResult<()> {
     Ok(())
 }
 
-fn component_id(name: &str) -> Option<u16> {
+pub(crate) fn component_id(name: &str) -> Option<u16> {
     items::COMPONENT_TYPES.iter().position(|&n| n == name).map(|i| i as u16)
 }
 
