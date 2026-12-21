@@ -59,6 +59,9 @@ impl Conn {
     /// Use a view distance and tell the client and the game. `answer`: the client asked,
     /// so it gets an answer even when nothing changed.
     fn set_radius(&mut self, radius: i32, answer: bool) {
+        // Past the server's view distance there are only surface chunks, in worlds that
+        // have them.
+        let radius = if self.world.far_options().is_some() { radius } else { radius.min((self.cfg.view_distance as i32).max(2)) };
         let changed = radius != self.radius;
         if !changed && !answer {
             return;
@@ -66,10 +69,40 @@ impl Conn {
         self.radius = radius;
         self.send(CHUNK_RADIUS_UPDATED, |b| b.zz32(radius));
         if self.joined {
-            self.game.send(ToGame::ChunkRadius { id: self.id, radius });
+            self.game.send(ToGame::ChunkRadius { id: self.id, radius: self.real_radius() });
         }
         self.center = None;
         self.update_chunks();
+    }
+
+    /// How far around the player chunks are the real ones (the rest of the view is shown
+    /// as seen from afar: `world::far`).
+    pub(super) fn real_radius(&self) -> i32 {
+        self.world.far_options().map_or(self.radius, |o| o.real_distance.min(self.radius))
+    }
+
+    /// Whether the chunk should be sent to a player at chunk `c`: the client lacks it, or
+    /// has it only as seen from afar and the player is near it now.
+    pub(super) fn wants_chunk(&self, c: ChunkPos, p: ChunkPos) -> bool {
+        if !self.loaded.contains(&p) {
+            return true;
+        }
+        let r = self.real_radius();
+        self.far_sent.contains(&p) && (p.x - c.x).abs() <= r && (p.z - c.z).abs() <= r
+    }
+
+    /// The player is in another world now: its view distance may differ (surface chunks
+    /// are the overworld's).
+    pub(super) fn radius_for_world(&mut self) {
+        let radius = self.tune.tuner.view();
+        let radius = if self.world.far_options().is_some() { radius } else { radius.min((self.cfg.view_distance as i32).max(2)) };
+        if radius != self.radius {
+            self.radius = radius;
+            self.send(CHUNK_RADIUS_UPDATED, |b| b.zz32(radius));
+        }
+        if self.joined {
+            self.game.send(ToGame::ChunkRadius { id: self.id, radius: self.real_radius() });
+        }
     }
 
     /// Whether another group of chunks may be queued.

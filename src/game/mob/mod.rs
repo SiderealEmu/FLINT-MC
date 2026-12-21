@@ -1075,7 +1075,10 @@ impl Mob {
             kind: kinds::Kind::None,
             b,
         };
-        m.yaw = m.rng.float() * 360.0;
+        // Mobs start out facing a random way; an armor stand faces where it is put.
+        if ty != types_gen::id::ARMOR_STAND {
+            m.yaw = m.rng.float() * 360.0;
+        }
         m.head_yaw = m.yaw;
         m.body_yaw = m.yaw;
         m.data.set_int(meta::ENTITY_AIR_SUPPLY, 300);
@@ -1351,7 +1354,9 @@ impl Mob {
     /// Effects as viewers see them (particles, invisibility, glowing).
     pub fn refresh_look(&mut self) {
         let look = effect::look(&self.effects);
-        self.set_shared_flag(data::flag::INVISIBLE, look.invisible);
+        // An armor stand is hidden by its own switch only (`updateInvisibilityStatus`).
+        let invisible = if let kinds::Kind::ArmorStand(s) = &self.kind { s.invisible } else { look.invisible };
+        self.set_shared_flag(data::flag::INVISIBLE, invisible);
         self.set_shared_flag(data::flag::GLOWING, look.glowing || self.glowing);
         if self.t.has(MobType::LIVING) {
             let parts: Vec<data::Particle> = look.particles.iter().map(|&(ty, c)| data::Particle { ty: ty as i32, color: c as i32 }).collect();

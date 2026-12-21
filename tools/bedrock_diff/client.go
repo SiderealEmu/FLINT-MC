@@ -104,6 +104,7 @@ type Client struct {
 	wasJump    bool
 	wasSprint  bool
 	wasSneak   bool
+	startUse   bool
 	teleported bool
 	spawned    bool
 
@@ -480,6 +481,10 @@ func (c *Client) handle(p packet.Packet) {
 		if pk.Layer == 0 {
 			c.World.Set(int(pk.Position[0]), int(pk.Position[1]), int(pk.Position[2]), pk.NewBlockRuntimeID)
 		}
+	case *packet.UpdateSubChunkBlocks:
+		for _, b := range pk.Blocks {
+			c.World.Set(int(b.BlockPos[0]), int(b.BlockPos[1]), int(b.BlockPos[2]), b.BlockRuntimeID)
+		}
 	case *packet.NetworkStackLatency:
 		if pk.NeedsResponse {
 			go c.write(&packet.NetworkStackLatency{Timestamp: pk.Timestamp})
@@ -638,6 +643,10 @@ func (c *Client) step() packet.Packet {
 		in.Set(packet.InputFlagPerformBlockActions)
 		pk.BlockActions = protocol.Option(c.blockActions)
 		c.blockActions = nil
+	}
+	if c.startUse {
+		in.Set(packet.InputFlagStartUsingItem)
+		c.startUse = false
 	}
 	if c.itemUse != nil {
 		in.Set(packet.InputFlagPerformItemInteraction)

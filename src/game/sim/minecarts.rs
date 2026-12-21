@@ -103,11 +103,12 @@ impl Sim {
     /// `LivingEntity.pushEntities` -> `AbstractMinecart.push(entity)`: each living thing
     /// whose box overlaps the cart shoves it away, and is shoved back a quarter as hard
     /// (players only on their own screen, so not here). The cart's own riders don't count.
+    /// Armor stands shove by their own rule, after they moved (`decor::stand`).
     fn living_push_cart(&mut self, m: &mut Mob, scene: &Scene) {
         let bb = m.bb();
         let pushers: Vec<(i32, [f64; 3], bool)> = scene
             .near(&bb)
-            .filter(|e| e.id != m.id && e.living() && e.alive() && !e.has(Ent::SPECTATOR) && e.bb.intersects(&bb) && !m.passengers.contains(&e.id))
+            .filter(|e| e.id != m.id && e.living() && e.ty != ty::ARMOR_STAND && e.alive() && !e.has(Ent::SPECTATOR) && e.bb.intersects(&bb) && !m.passengers.contains(&e.id))
             .map(|e| (e.id, e.pos, e.player))
             .collect();
         for (eid, pos, player) in pushers {
