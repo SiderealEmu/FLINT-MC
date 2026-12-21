@@ -133,6 +133,9 @@ mod riding;
 mod vehicles;
 mod minecarts;
 mod decor;
+mod touch;
+#[cfg(test)]
+mod touch_tests;
 mod display;
 mod entity_fire;
 #[cfg(test)]
@@ -201,6 +204,7 @@ mod levels;
 mod portal;
 mod bed;
 mod villagers;
+mod golems;
 mod trading;
 mod gateway;
 mod gameevent;
@@ -1461,6 +1465,7 @@ impl Sim {
                     self.interact_mob_at(id, target, hand, at)
                 }
             }
+            ToGame::LookAt { id, target } => self.touch_look(id, target),
             ToGame::LeaveBed { id } => self.leave_bed(id),
             ToGame::Dismount { id } => {
                 if self.players.get(&id).is_some_and(|p| p.vehicle.is_some()) {
@@ -1892,6 +1897,7 @@ impl Sim {
             self.plugins.cause = Some(crate::plugin::BlockCause::Entity);
             self.tick_entities();
             self.tick_mobs();
+            self.tick_touch();
             self.send_dragon_parts();
             self.entities_inside_blocks();
             self.entity_portals();

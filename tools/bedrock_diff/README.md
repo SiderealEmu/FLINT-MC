@@ -92,7 +92,7 @@ gets closer to the reference.
 
 ## The scripts
 
-`bedrock_diff list` prints them; they live in `scenarios.go`, `scenarios2.go`, `scenarios_sound.go`, `scenarios_bundle.go`, `scenarios_brush.go`, `scenarios_water.go`, `scenarios_cushion.go`, `scenarios_conduit.go` and `scenarios_trade.go`.
+`bedrock_diff list` prints them; they live in `scenarios.go`, `scenarios2.go`, `scenarios_sound.go`, `scenarios_bundle.go`, `scenarios_brush.go`, `scenarios_water.go`, `scenarios_cushion.go`, `scenarios_conduit.go`, `scenarios_trade.go` and `scenarios_touch.go`.
 
 | Script | What it plays |
 | --- | --- |
@@ -115,6 +115,7 @@ gets closer to the reference.
 | `conduit` | a conduit placed by hand into water with a ring of prismarine wakes up, gives the player in the rain its power, and with the whole frame hunts a zombie in the rain until the frame breaks |
 | `water` | kelp, seagrass, bubble columns and waterlogged blocks keep their water, as chunks and as block changes |
 | `cushion` | a cushion is placed, sat on, got off, summoned and broken: its look (colour, box, flags), the seat, the links, its sounds and the break burst, for the player and a bystander |
+| `touch` | the player points at boats, minecarts, a cushion, animals, a trader and armour stands holding different things: the text of the touch screens' interact button (checks only) |
 | `trade` | a farmer's trading screen opens (its name, the tier experience, the shape of an offer, who the villager trades with), the first offer is paid for and bought, the screen closes |
 
 A script is a function that gets an `Env`: `Join` a client, `Console` a command on the
@@ -162,6 +163,13 @@ with an iron ingot ("irongolem.repair"), then fighting a zombie (actor event 4 a
 for each swing; Mojang's server also plays the generic "attack" on every mob's hit, which
 Flint sends for no mob yet). Flint's console takes Java's command syntax, so the probes
 send Java's `effect give` and `damage ... limit=1` there.
+
+`snowgolem` (also `-only`): a snow golem built by a player placing a carved pumpkin on two
+snow blocks, then throwing snowballs at a zombie and sheared. Mojang's server shows the
+cleared blocks with level event 2021 (break particles without sound; Flint sends 2001, as
+Java's 2001 does), stands the golem at the bottom block's y (Java adds 0.05), plays "shoot"
+and "shear" by the golem, no idle sound, and the snowball's "disappeared"/"reappeared"
+sounds and level event 2009 where a snowball lands. A sheared golem has the Sheared flag.
 
 ## What the client does like the real game
 

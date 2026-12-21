@@ -96,6 +96,13 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   Then online and offline login, resource-pack handshake, StartGame, item registry, chunk
   streaming, movement, chat, commands, block breaking (server-authoritative) and placing,
   other players (player list with skins, spawning, movement, arm swing).
+- Bedrock touch screens (phones and tablets): a tap hits, and everything else (riding a
+  boat, a minecart or a cushion, opening a chest boat or cart, leashing, saddling, milking,
+  shearing, feeding, taming, sitting a pet down, trading, dressing an armour stand) goes
+  through the interact button the game shows while the player points at something, which
+  appears only when the server names it. Flint names it the way Mojang's server does, with
+  the same texts, and updates it as the player changes what they hold (sim/touch.rs; the
+  `touch` script of `tools/bedrock_diff` checks 16 cases against Mojang's server).
 - Skins across editions: Bedrock players see Java players' skins and capes, and Java
   players see Bedrock players' skins, which are flattened to the standard model where
   needed and signed once through MineSkin ([Skins across editions](skins.md)).
