@@ -80,6 +80,8 @@ impl Sim {
 
     pub(super) fn cmd_attribute(&mut self, a: &Args, src: &Source) -> CResult<i32> {
         let target = self.arg_entity(a, "target", src)?;
+        // Everything below is about the target, in its own level.
+        self.enter_ent(target);
         let name = match a.get("attribute") {
             Some(Arg::Id(id)) => id.clone(),
             _ => return Err(CmdError::key("argument.id.invalid")),

@@ -255,7 +255,7 @@ impl Sim {
             args.extend(item);
             Text::tr(&format!("commands.item.block.{what}.success{suffix}"), args)
         } else if changed.len() == 1 {
-            let mut args = vec![t(total), self.display_name(changed[0].0)];
+            let mut args = vec![t(total), self.name_anywhere(changed[0].0)];
             args.extend(item);
             Text::tr(&format!("commands.item.entity.{what}.success.single{suffix}"), args)
         } else {
@@ -317,7 +317,7 @@ impl Sim {
     }
 
     /// Vanilla `SlotCollection.size`.
-    fn coll_size(&self, c: &Coll) -> i32 {
+    fn coll_size(&mut self, c: &Coll) -> i32 {
         match c {
             Coll::Slots(v) => v.len() as i32,
             Coll::Concat(l) => l.iter().map(|x| self.coll_size(x)).sum(),
@@ -381,7 +381,7 @@ impl Sim {
     }
 
     /// Vanilla `SlotSource.provide` for one holder.
-    fn provide(&self, s: &SlotSrc, h: Holder, src: &Source) -> Coll {
+    fn provide(&mut self, s: &SlotSrc, h: Holder, src: &Source) -> Coll {
         match s {
             SlotSrc::Range { this, slots } => {
                 let h = if *this {
@@ -402,17 +402,18 @@ impl Sim {
     }
 
     /// Whether a holder has a slot (vanilla `getSlot` not null).
-    fn has_slot(&self, h: Holder, n: i32) -> bool {
+    fn has_slot(&mut self, h: Holder, n: i32) -> bool {
         match h {
             Holder::Block(pos) => self.containers.get(&pos).is_some_and(|c| (0..c.items.len() as i32).contains(&n)),
-            Holder::Ent(id) => self.entity_slot(id, n).is_some(),
+            Holder::Ent(id) => self.in_ent_level(id, |s| s.entity_slot(id, n).is_some()),
         }
     }
 
-    fn slot_get(&self, a: Addr) -> ItemStack {
+    fn slot_get(&mut self, a: Addr) -> ItemStack {
         match a.0 {
             Holder::Block(pos) => self.containers.get(&pos).and_then(|c| c.items.get(a.1 as usize).cloned()).unwrap_or_default(),
-            Holder::Ent(id) => self.entity_slot(id, a.1).unwrap_or_default(),
+            // Entities' slots in their own level.
+            Holder::Ent(id) => self.in_ent_level(id, |s| s.entity_slot(id, a.1).unwrap_or_default()),
         }
     }
 
@@ -453,7 +454,7 @@ impl Sim {
                 self.contents_changed(pos);
                 true
             }
-            Holder::Ent(id) => self.set_entity_slot(id, n, stack),
+            Holder::Ent(id) => self.in_ent_level(id, |s| s.set_entity_slot(id, n, stack)),
         }
     }
 
@@ -514,7 +515,7 @@ impl Sim {
     }
 
     /// Vanilla `SlotCollection.itemCopies`.
-    fn item_copies(&self, c: &Coll) -> Vec<ItemStack> {
+    fn item_copies(&mut self, c: &Coll) -> Vec<ItemStack> {
         match c {
             Coll::Slots(v) => v.iter().map(|&a| self.slot_get(a)).collect(),
             Coll::Concat(l) => l.iter().flat_map(|x| self.item_copies(x)).collect(),

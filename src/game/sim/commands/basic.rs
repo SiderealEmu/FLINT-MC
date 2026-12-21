@@ -117,7 +117,7 @@ impl Sim {
     }
 
     /// Vanilla `ComponentUtils.updateForEntity`: fill in `selector`, `score` and `nbt` parts.
-    pub(in crate::game::sim) fn resolve_text(&self, text: &Text, src: &Source, target: Option<i32>, depth: u32) -> CResult<Text> {
+    pub(in crate::game::sim) fn resolve_text(&mut self, text: &Text, src: &Source, target: Option<i32>, depth: u32) -> CResult<Text> {
         if depth > 100 {
             return Ok(text.clone());
         }
@@ -143,7 +143,8 @@ impl Sim {
                 if i > 0 {
                     out = out.append(sep.clone());
                 }
-                out = out.append(self.display_name(*id));
+                let name = self.in_ent_level(*id, |s| s.display_name(*id));
+                out = out.append(name);
             }
             body = Some(out);
             c.remove("selector");
@@ -160,7 +161,7 @@ impl Sim {
                 if ids.len() > 1 {
                     return Err(CmdError::key("argument.entity.toomany"));
                 }
-                ids.first().map(|&id| self.score_name(id))
+                ids.first().map(|&id| self.in_ent_level(id, |s| s.score_name(id)))
             } else {
                 Some(name.to_string())
             };

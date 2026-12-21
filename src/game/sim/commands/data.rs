@@ -985,7 +985,7 @@ impl Sim {
     pub(in crate::game::sim) fn data_get_root(&mut self, target: &DataTarget) -> CResult<Compound> {
         match target {
             DataTarget::Block(pos) => self.block_entity_data(*pos).ok_or_else(|| CmdError::key("commands.data.block.invalid")),
-            DataTarget::Entity(id) => self.ent_compare_nbt(*id).ok_or_else(|| CmdError::key("argument.entity.notfound.entity")),
+            DataTarget::Entity(id) => self.in_ent_level(*id, |s| s.ent_compare_nbt(*id)).ok_or_else(|| CmdError::key("argument.entity.notfound.entity")),
             DataTarget::Storage(id) => Ok(self.cmd.storage.get(id)),
         }
     }
@@ -1029,11 +1029,15 @@ impl Sim {
                 if self.players.contains_key(id) {
                     return Err(CmdError::key("commands.data.entity.invalid"));
                 }
-                if self.mob(*id).is_some() {
-                    self.load_mob_nbt(*id, &c);
-                    return Ok(());
-                }
-                self.load_entity_nbt(*id, &c);
+                // In the entity's own level.
+                let id = *id;
+                self.in_ent_level(id, |s| {
+                    if s.mob(id).is_some() {
+                        s.load_mob_nbt(id, &c);
+                    } else {
+                        s.load_entity_nbt(id, &c);
+                    }
+                });
                 Ok(())
             }
             DataTarget::Storage(id) => {
@@ -1156,28 +1160,28 @@ impl Sim {
         self.broadcast(Event::EntitiesMoved(vec![(id, pos, vel)]));
     }
 
-    fn data_modified(&self, target: &DataTarget) -> Text {
+    fn data_modified(&mut self, target: &DataTarget) -> Text {
         match target {
             DataTarget::Block([x, y, z]) => Text::tr("commands.data.block.modified", vec![t(x), t(y), t(z)]),
-            DataTarget::Entity(id) => Text::tr("commands.data.entity.modified", vec![self.display_name(*id)]),
+            DataTarget::Entity(id) => Text::tr("commands.data.entity.modified", vec![self.name_anywhere(*id)]),
             DataTarget::Storage(id) => Text::tr("commands.data.storage.modified", vec![t(id)]),
         }
     }
 
-    fn data_query(&self, target: &DataTarget, data: &Tag) -> Text {
+    fn data_query(&mut self, target: &DataTarget, data: &Tag) -> Text {
         let p = pretty(data);
         match target {
             DataTarget::Block([x, y, z]) => Text::tr("commands.data.block.query", vec![t(x), t(y), t(z), p]),
-            DataTarget::Entity(id) => Text::tr("commands.data.entity.query", vec![self.display_name(*id), p]),
+            DataTarget::Entity(id) => Text::tr("commands.data.entity.query", vec![self.name_anywhere(*id), p]),
             DataTarget::Storage(id) => Text::tr("commands.data.storage.query", vec![t(id), p]),
         }
     }
 
-    fn data_numeric(&self, target: &DataTarget, path: &NbtPath, scale: f64, value: i32) -> Text {
+    fn data_numeric(&mut self, target: &DataTarget, path: &NbtPath, scale: f64, value: i32) -> Text {
         let s = t(format!("{scale:.2}"));
         match target {
             DataTarget::Block([x, y, z]) => Text::tr("commands.data.block.get", vec![t(&path.text), t(x), t(y), t(z), s, t(value)]),
-            DataTarget::Entity(id) => Text::tr("commands.data.entity.get", vec![t(&path.text), self.display_name(*id), s, t(value)]),
+            DataTarget::Entity(id) => Text::tr("commands.data.entity.get", vec![t(&path.text), self.name_anywhere(*id), s, t(value)]),
             DataTarget::Storage(id) => Text::tr("commands.data.storage.get", vec![t(&path.text), t(id), s, t(value)]),
         }
     }

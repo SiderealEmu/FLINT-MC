@@ -423,6 +423,7 @@ impl Sim {
             }
             _ => {
                 let id = self.arg_entity(a, "entity", src)?;
+                self.enter_ent(id);
                 let name = self.display_name(id);
                 let profile = if let Some(pl) = self.players.get(&id) {
                     profile_tag(pl.snap.uuid, &pl.snap.name, &pl.snap.properties)

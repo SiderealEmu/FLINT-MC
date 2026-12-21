@@ -69,13 +69,20 @@ impl Sim {
                 Ok(ids.into_iter().map(|id| Source { entity: Some(id), ..src.clone() }).collect())
             }
             "at" => {
+                // Vanilla `at` also takes the entity's level.
                 let ids = self.arg_entities_opt(&a, "targets", &src)?;
-                Ok(ids.into_iter().filter_map(|id| self.ent(id)).map(|e| Source { pos: e.pos, rot: e.rot, ..src.clone() }).collect())
+                Ok(ids
+                    .into_iter()
+                    .filter_map(|id| {
+                        let e = self.ent_anywhere(id)?;
+                        Some(Source { pos: e.pos, rot: e.rot, dim: self.ent_level(id).unwrap_or(src.dim), ..src.clone() })
+                    })
+                    .collect())
             }
             "positioned" => match p.get(1).copied() {
                 Some("as") => {
                     let ids = self.arg_entities_opt(&a, "targets", &src)?;
-                    Ok(ids.into_iter().filter_map(|id| self.ent(id)).map(|e| Source { pos: e.pos, ..src.clone() }).collect())
+                    Ok(ids.into_iter().filter_map(|id| self.ent_anywhere(id)).map(|e| Source { pos: e.pos, ..src.clone() }).collect())
                 }
                 Some("over") => {
                     let kind = a.str("heightmap").unwrap_or("world_surface");
@@ -91,7 +98,7 @@ impl Sim {
             "rotated" => match p.get(1).copied() {
                 Some("as") => {
                     let ids = self.arg_entities_opt(&a, "targets", &src)?;
-                    Ok(ids.into_iter().filter_map(|id| self.ent(id)).map(|e| Source { rot: e.rot, ..src.clone() }).collect())
+                    Ok(ids.into_iter().filter_map(|id| self.ent_anywhere(id)).map(|e| Source { rot: e.rot, ..src.clone() }).collect())
                 }
                 _ => {
                     let rot = self.arg_rot(&a, "rot", &src).unwrap_or(src.rot);
@@ -105,7 +112,7 @@ impl Sim {
                     let eyes = matches!(a.get("anchor"), Some(Arg::Anchor(true)));
                     Ok(ids
                         .into_iter()
-                        .filter_map(|id| self.ent(id))
+                        .filter_map(|id| self.ent_anywhere(id))
                         .map(|e| {
                             let to = [e.pos[0], e.pos[1] + if eyes { e.eye } else { 0.0 }, e.pos[2]];
                             Source { rot: entity::look_at(from, to), ..src.clone() }
@@ -139,8 +146,12 @@ impl Sim {
                 // `createRelationOperations`: the source entity becomes each related entity
                 // that is still there (position and rotation stay).
                 let Some(me) = src.entity else { return Ok(Vec::new()) };
-                let ids = self.relation(me, p.get(1).copied().unwrap_or(""));
-                Ok(ids.into_iter().filter(|&id| self.present(id)).map(|id| Source { entity: Some(id), ..src.clone() }).collect())
+                // In the source entity's own level (the relation and its entities are there).
+                let ids = self.in_ent_level(me, |s| {
+                    let ids = s.relation(me, p.get(1).copied().unwrap_or(""));
+                    ids.into_iter().filter(|&id| s.present(id)).collect::<Vec<i32>>()
+                });
+                Ok(ids.into_iter().map(|id| Source { entity: Some(id), ..src.clone() }).collect())
             }
             "summon" => Err(CmdError::key("commands.summon.failed")),
             "if" | "unless" => {
@@ -425,7 +436,7 @@ impl Sim {
     }
 
     /// One score holder (`ScoreHolderArgument.getName`).
-    pub(in crate::game::sim) fn score_holder_one(&self, a: &Args, name: &str, src: &Source) -> CResult<String> {
+    pub(in crate::game::sim) fn score_holder_one(&mut self, a: &Args, name: &str, src: &Source) -> CResult<String> {
         let list = self.score_holders(a, name, src)?;
         if list.len() > 1 {
             return Err(CmdError::key("argument.scoreHolder.empty"));
@@ -434,21 +445,21 @@ impl Sim {
     }
 
     /// Score holders (`*` is everyone with a score).
-    pub(in crate::game::sim) fn score_holders(&self, a: &Args, name: &str, src: &Source) -> CResult<Vec<String>> {
+    pub(in crate::game::sim) fn score_holders(&mut self, a: &Args, name: &str, src: &Source) -> CResult<Vec<String>> {
         match a.get(name) {
             Some(Arg::ScoreHolder(ScoreHolder::All)) => Ok(self.cmd.scores.scores.keys().cloned().collect()),
             Some(Arg::ScoreHolder(ScoreHolder::Name(n))) => Ok(vec![n.clone()]),
             // A UUID names its entity while there is one, and stays a plain name after.
             Some(Arg::ScoreHolder(ScoreHolder::Uuid(u, text))) => {
                 let ids = self.select(&crate::command::selector::Selector::uuid(*u), src).unwrap_or_default();
-                Ok(vec![ids.first().map_or_else(|| text.clone(), |id| self.score_name(*id))])
+                Ok(vec![ids.first().map_or_else(|| text.clone(), |&id| self.in_ent_level(id, |s| s.score_name(id)))])
             }
             Some(Arg::ScoreHolder(ScoreHolder::Selector(s))) => {
                 let ids = self.select(s, src)?;
                 if ids.is_empty() {
                     return Err(CmdError::key("argument.scoreHolder.empty"));
                 }
-                Ok(ids.into_iter().map(|id| self.score_name(id)).collect())
+                Ok(ids.into_iter().map(|id| self.in_ent_level(id, |s| s.score_name(id))).collect())
             }
             _ => Err(CmdError::key("argument.scoreHolder.empty")),
         }

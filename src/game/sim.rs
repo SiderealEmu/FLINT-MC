@@ -418,10 +418,14 @@ pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::wor
                         w.keep_loaded(c, shown.max(sim_distance) + 1);
                     }
                 }
-                // Force-loaded chunks are the overworld's.
+                // Each dimension's force-loaded chunks.
                 let here = sim.dim();
-                sim.enter(Dim::Overworld);
-                sim.keep_forced_loaded();
+                for d in Dim::ALL {
+                    if sim.cmd.forced.any_in(d) {
+                        sim.enter(d);
+                        sim.keep_forced_loaded();
+                    }
+                }
                 sim.enter(here);
             }
             // Plugin timers keep running while nobody is online (the game itself waits).

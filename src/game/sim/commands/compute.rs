@@ -45,7 +45,7 @@ impl Sim {
         }
     }
 
-    fn compute_ctx(&self, a: &Args, p: &[&str], src: &Source) -> CResult<LootCtx> {
+    fn compute_ctx(&mut self, a: &Args, p: &[&str], src: &Source) -> CResult<LootCtx> {
         let mut ctx = LootCtx { this: src.entity, origin: Some(src.pos), ..Default::default() };
         if p.contains(&"block") {
             let pos = self.arg_loaded_pos(a, "computePos", src)?;
