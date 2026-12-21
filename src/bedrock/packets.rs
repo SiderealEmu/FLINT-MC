@@ -306,6 +306,12 @@ pub fn ability_values(java: u8) -> u32 {
     }
 }
 
+/// Those abilities with what a plugin gave: leave to fly, and being in the air.
+pub fn with_flight(values: u32, f: &crate::game::Flight) -> u32 {
+    let values = if f.allowed { values | ABILITY_MAY_FLY } else { values };
+    if f.flying && values & ABILITY_MAY_FLY != 0 { values | ABILITY_FLYING } else { values }
+}
+
 /// Java game mode id to Bedrock game type.
 pub fn game_type(java: u8) -> i32 {
     match java {
@@ -331,6 +337,12 @@ mod ability_tests {
         assert!(creative & ABILITY_MAY_FLY != 0 && creative & ABILITY_INSTABUILD != 0);
         assert_eq!(ability_values(2) & ABILITY_BUILD_MINE, 0, "adventure players neither build nor mine");
         assert!(ability_values(3) & ABILITY_NO_CLIP != 0);
+        // A plugin lets a survival player fly; one without leave stays on the ground.
+        let mut f = crate::game::Flight { allowed: true, flying: true, speed: 2.0 };
+        assert_eq!(with_flight(ability_values(0), &f), ABILITY_SURVIVAL | ABILITY_MAY_FLY | ABILITY_FLYING);
+        f.allowed = false;
+        assert_eq!(with_flight(ability_values(0), &f), ABILITY_SURVIVAL);
+        assert_eq!(f.wire_speed(), 0.1);
     }
 }
 

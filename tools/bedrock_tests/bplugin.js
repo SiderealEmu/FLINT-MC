@@ -28,6 +28,10 @@
 // With the bank plugin (plugin-sdk/examples/bank) too, it checks that a plugin's database
 // works for a Bedrock player the same as for a Java one (accounts, refused payments, the
 // richest list).
+// With the staff plugin (plugin-sdk/examples/staff) too, it checks what a plugin does to
+// one player: flying in survival at another speed, workstations and an ender chest that
+// open with no block in the world, a trash chest, a time and weather of their own, and a
+// second Bedrock player who vanishes, is given back, and whose inventory can be changed.
 const bedrock = require('bedrock-protocol')
 const fs = require('fs')
 const zlib = require('zlib')
@@ -735,6 +739,133 @@ async function shop(c, run) {
   c.mute = false
 }
 
+// The staff plugin: what a plugin does to one player, as Bedrock clients get it.
+async function staff(c, run) {
+  const reg = ((c.got.item_registry || [])[0] || {}).itemstates || []
+  const idOf = name => (reg.find(i => i.name === name) || {}).runtime_id
+  const air = blockHash('minecraft:air') | 0
+  const clear = (...names) => { for (const k of names) c.got[k] = [] }
+  let nextReq = -301
+  const request = async actions => {
+    const id = nextReq; nextReq -= 2
+    c.got.item_stack_response = []
+    c.queue('item_stack_request', { requests: [{ request_id: id, actions, custom_names: [], cause: 'chat_public' }] })
+    await sleep(400)
+    const resp = (c.got.item_stack_response || []).flatMap(p => p.responses).find(x => x.request_id === id)
+    return resp && resp.status
+  }
+  const close = async (win, type) => { c.queue('container_close', { window_id: win, window_type: type, server: false }); await sleep(300) }
+  const abilities = () => {
+    const p = (c.got.update_abilities || []).pop()
+    const l = p && p.abilities.find(a => a.type === 'base')
+    return l && { may: !!l.enabled.may_fly, flying: !!l.enabled.flying, speed: Math.round(l.fly_speed * 1000) / 1000 }
+  }
+  await run('/tp BedPlug 8.5 -60 8.5', 500)
+  await run('/clear')
+
+  // Flying in survival, four times as fast as creative.
+  await run('/gamemode survival', 500)
+  clear('update_abilities')
+  await run('/fly 4')
+  const fast = abilities()
+  await run('/fly')
+  const no = abilities()
+  check('/fly lets a survival player fly, at its speed, until it is taken back', short([fast, no]) === short([{ may: true, flying: true, speed: 0.2 }, { may: false, flying: false, speed: 0.2 }]), short([fast, no]))
+  await run('/gamemode creative', 500)
+
+  // A workstation nobody built: its block is shown to this player above their head.
+  const kinds = {}
+  for (const name of ['crafting', 'anvil', 'grindstone', 'cartography', 'loom', 'smithing', 'stonecutter']) {
+    clear('container_open', 'update_block')
+    await run('/bench ' + name, 600)
+    const open = (c.got.container_open || [])[0]
+    const shown = open && (c.got.update_block || []).some(p => p.layer === 0 && p.block_runtime_id !== air && short(p.position) === short(open.coordinates))
+    clear('update_block')
+    if (open) await close(open.window_id, open.window_type)
+    const back = open && (c.got.update_block || []).some(p => p.layer === 0 && p.block_runtime_id === air && short(p.position) === short(open.coordinates))
+    kinds[name] = [open && open.window_type, !!shown, !!back]
+  }
+  const types = { crafting: 'workbench', anvil: 'anvil', grindstone: 'grindstone', cartography: 'cartography', loom: 'loom', smithing: 'smithing_table', stonecutter: 'stonecutter' }
+  check('/bench opens every workstation on a block only this player sees', Object.entries(types).every(([n, t]) => short(kinds[n]) === short([t, true, true])), short(kinds))
+
+  // The trash: a chest that forgets.
+  clear('container_open', 'inventory_slot')
+  await run('/item replace entity BedPlug hotbar.0 with minecraft:apple 5', 400)
+  const apple = (c.got.inventory_slot || []).map(p => p.item).filter(i => i && i.network_id === idOf('minecraft:apple')).pop() || {}
+  await run('/trash', 600)
+  const bin = (c.got.container_open || [])[0] || {}
+  const put = await request([{ type_id: 'place', legacy_type_id: 1, count: 5, source: slot('hotbar', 0, apple.stack_id), destination: slot('container', 0, 0) }])
+  await close(bin.window_id, 'container')
+  let r = await run('/clear BedPlug minecraft:apple 0')
+  check('/trash takes what is put into it', put === 'ok' && r.length === 1 && !r[0].includes('5'), put + ' ' + short(r) + ' ' + short(apple))
+
+  // A time and a weather of one's own.
+  await run('/time set 1000')
+  clear('set_time', 'level_event')
+  await run('/sky 18000', 500)
+  const night = (c.got.set_time || []).pop()
+  await run('/sky thunder', 500)
+  const storm = (c.got.level_event || []).map(p => p.event)
+  clear('set_time', 'level_event')
+  await run('/sky reset', 600)
+  const day = (c.got.set_time || []).pop()
+  const calm = (c.got.level_event || []).map(p => p.event)
+  check('/sky gives this player a midnight and a storm of their own, then the world\'s', night && night.time % 24000 === 18000 && storm.includes('start_rain') && storm.includes('start_thunder')
+    && day && day.time % 24000 >= 1000 && day.time % 24000 < 3000 && calm.includes('stop_rain') && calm.includes('stop_thunder'), short([night, storm, day, calm]))
+  r = await run('/far')
+  check('/far knows a Bedrock player\'s ping', r.length === 1 && /^\d+ ms$/.test(r[0]), short(r))
+
+  // A second player: hidden, shown again, their things moved from here.
+  clear('text', 'add_player', 'player_list', 'remove_entity')
+  const d = bedrock.createClient({ host: '127.0.0.1', port, offline: true, username: 'BedLate', raknetBackend: 'jsp-raknet', version: '1.26.70' })
+  d.got = {}
+  d.on('error', e => console.log('ERR', e && e.message))
+  d.on('packet', des => { const n = des.data.name; (d.got[n] = d.got[n] || []).push(des.data.params) })
+  await new Promise(ok => d.once('spawn', ok))
+  await sleep(1200)
+  const late = (c.got.add_player || []).find(p => p.username === 'BedLate')
+  check('the plugin\'s own line says who joined', late && (c.got.text || []).some(t => t.message === '§a+ §7BedLate'), short(c.got.text))
+  fs.appendFileSync(consoleFile, 'perm player BedLate add staff.vanish\nperm player BedPlug add -staff.vanish\n')
+  await sleep(700)
+  const vanish = async () => {
+    clear('add_player', 'remove_entity', 'player_list')
+    d.queue('command_request', { command: '/vanish', origin: { type: 'player', uuid: '00000000-0000-0000-0000-000000000000', request_id: '', player_entity_id: 0n }, internal: false, version: '1' })
+    await sleep(600)
+    return { came: (c.got.add_player || []).map(p => p.username), left: (c.got.remove_entity || []).some(p => p.entity_id_self === late.runtime_id || Number(p.entity_id_self) === Number(late.runtime_id)), list: (c.got.player_list || []).map(p => short(p.records.map(x => x.type))) }
+  }
+  const out = await vanish()
+  const back = await vanish()
+  check('/vanish takes them out of this player\'s world and list, and brings them back', out.left && !out.came.length && short(out.list) === short(['["remove"]'])
+    && short(back.came) === short(['BedLate']) && !back.left && short(back.list) === short(['["add"]']), short([out, back]))
+
+  await run('/clear BedLate'); await run('/clear')
+  await run('/item replace entity BedLate container.9 with minecraft:apple 5')
+  clear('container_open', 'inventory_content', 'update_block')
+  await run('/peek BedLate', 800)
+  const open = (c.got.container_open || [])[0] || {}
+  const content = (c.got.inventory_content || []).find(p => p.window_id === open.window_id) || { input: [] }
+  const first = content.input[0] || {}
+  const took = await request([{ type_id: 'take', legacy_type_id: 0, count: 5, source: slot('container', 0, first.stack_id), destination: slot('cursor', 0, 0) }])
+  const laid = await request([{ type_id: 'place', legacy_type_id: 1, count: 5, source: slot('cursor', 0, first.stack_id), destination: slot('container', 35, 0) }])
+  r = await run('/execute if items entity BedLate hotbar.8 minecraft:apple')
+  const all = await run('/clear BedLate minecraft:apple 0')
+  check('/peek opens another player\'s inventory, and moving things there moves them', content.input.length === 45 && first.network_id === idOf('minecraft:apple') && first.count === 5
+    && took === 'ok' && laid === 'ok' && r.some(t => t.includes('Test passed')) && all.some(t => t.includes('5')), short([open, content.input.length, first, took, laid, r, all]))
+  await close(open.window_id, 'container')
+  clear('container_open', 'inventory_content', 'update_block')
+  await run('/peek BedLate ender', 800)
+  const chest = (c.got.container_open || [])[0] || {}
+  const inside = (c.got.inventory_content || []).find(p => p.window_id === chest.window_id) || { input: [] }
+  check('and their ender chest', chest.window_type === 'container' && inside.input.length === 27, short([chest, inside.input.length]))
+  await close(chest.window_id, 'container')
+  c.got.text = []
+  fs.appendFileSync(consoleFile, 'kick BedLate\n')
+  await sleep(1000)
+  d.close()
+  check('and who left', (c.got.text || []).some(t => t.message === '§c- §7BedLate'), short(c.got.text))
+  fs.appendFileSync(consoleFile, 'perm player BedLate remove staff.vanish\nperm player BedPlug remove -staff.vanish\n')
+}
+
 // The warden plugin's side of the API, as a Bedrock player gets it.
 async function warden(c, run, texts, bx, feet, bz) {
   const hx = bx + 30, hz = bz + 30, by = feet - 1 // the ground block under the home
@@ -1018,6 +1149,7 @@ async function main() {
   if ((await run('/plugins')).some(t => t.includes('gems'))) await gems(c, run, pack, eye, start)
   if ((await run('/plugins')).some(t => t.includes('menus'))) { await menus(c, run); await shop(c, run); await notices(c, run) }
   if ((await run('/plugins')).some(t => t.includes('bank'))) await bank(c, run)
+  if ((await run('/plugins')).some(t => t.includes('staff'))) await staff(c, run)
 
   let pass = 0
   for (const [n, ok, d] of results) { console.log((ok ? 'PASS ' : 'FAIL ') + n + (ok ? '' : ' -- ' + d)); if (ok) pass++ }

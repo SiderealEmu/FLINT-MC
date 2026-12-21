@@ -56,6 +56,8 @@ mod plugin_block_tests;
 #[cfg(test)]
 mod plugin_host_tests;
 #[cfg(test)]
+mod plugin_player_tests;
+#[cfg(test)]
 mod plugin_screen_tests;
 mod signs;
 #[cfg(test)]
@@ -130,6 +132,8 @@ mod plants_tests;
 #[cfg(test)]
 mod growth_tests;
 mod plugin_perms;
+mod plugin_players;
+pub(in crate::game) use plugin_players::OwnTime;
 mod plugins;
 mod rails;
 mod shoulders;
@@ -588,7 +592,8 @@ impl Sim {
 fn broadcast_to(players: &Players, ev: Event) {
     let ev = Arc::new(ev);
     if is_global(&ev) {
-        for p in players.all() {
+        let about = plugin_players::shows(&ev);
+        for p in players.all().filter(|p| about.is_none_or(|id| !p.cannot_see.contains(&id))) {
             let _ = p.tx.send(ev.clone());
         }
     } else {
@@ -753,7 +758,7 @@ impl Sim {
         }
         let mut title = sources.iter().find_map(|s| match s {
             Store::Block(pos) => self.containers.get(pos).and_then(|c| c.custom_name().cloned()),
-            Store::Ender | Store::Entity(_) => None,
+            Store::Ender | Store::Entity(_) | Store::Player { .. } => None,
         });
         if kind == MenuKind::Enchanting {
             // A named enchanting table shows its name.
@@ -929,8 +934,9 @@ impl Sim {
 
     /// Apply something to a player's open screen with the storage behind it.
     fn with_view<R>(&mut self, id: i32, f: impl FnOnce(&mut menu::View) -> R) -> Option<R> {
+        let guest = self.guest_items(id);
         let p = self.players.get_mut(&id)?;
-        let mut buf = gather(&self.containers, &self.mobs.list, &p.ender, &p.menu);
+        let mut buf = gather(&self.containers, &self.mobs.list, &p.ender, &guest, &p.menu);
         crafter_view(&self.containers, &mut p.menu, &buf);
         let creative = p.gamemode == 1;
         p.menu.work.xp_level = p.xp_level;
@@ -941,6 +947,7 @@ impl Sim {
         let sources = std::mem::take(&mut p.menu.sources);
         let mut off = 0;
         let mut touched = Vec::new();
+        let mut moved = None;
         for s in &sources {
             let dst = match *s {
                 Store::Block(pos) => match self.containers.get_mut(&pos) {
@@ -975,6 +982,10 @@ impl Sim {
                     }
                     continue;
                 }
+                Store::Player { id, ender } => {
+                    moved = Some((id, ender));
+                    continue;
+                }
                 Store::Ender => &mut p.ender,
             };
             let n = dst.len().min(buf.len().saturating_sub(off));
@@ -985,6 +996,9 @@ impl Sim {
             off += dst.len();
         }
         p.menu.sources = sources;
+        if let Some((owner, ender)) = moved {
+            self.guest_changed(owner, ender, &guest, &buf);
+        }
         if !fx.is_empty() {
             self.screen_fx(id, fx);
         }
@@ -1021,12 +1035,13 @@ impl Sim {
 
     /// Resend a player's whole open screen (after a click the client predicted differently).
     fn resync(&mut self, id: i32) {
+        let guest = self.guest_items(id);
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.menu.kind == MenuKind::Inventory {
             p.inv.all_dirty();
             return;
         }
-        let cont = gather(&self.containers, &self.mobs.list, &p.ender, &p.menu);
+        let cont = gather(&self.containers, &self.mobs.list, &p.ender, &guest, &p.menu);
         crafter_view(&self.containers, &mut p.menu, &cont);
         let slots = p.menu.contents(&cont, &p.inv);
         p.menu.seen = source_versions(&self.containers, &self.mobs.list, p);
@@ -1132,7 +1147,13 @@ impl Sim {
                 }
                 continue;
             }
-            let Some([x, y, z]) = p.menu.block else { continue };
+            let Some([x, y, z]) = p.menu.block else {
+                // Nothing to be near to: a screen a plugin opened.
+                if p.dead {
+                    close.push(p.snap.id);
+                }
+                continue;
+            };
             let pos = &p.snap.pos;
             let (dx, dy, dz) = (x as f64 + 0.5 - pos.x, y as f64 + 0.5 - pos.y, z as f64 + 0.5 - pos.z);
             let kind = p.menu.kind;
@@ -1185,7 +1206,12 @@ impl Sim {
             ToGame::Flying { id, on } => {
                 if let Some(p) = self.players.get_mut(&id) {
                     // `handlePlayerAbilities`: only when the abilities allow flying.
-                    p.flying = on && (p.gamemode == 1 || p.gamemode == 3);
+                    p.flying = on && p.may_fly();
+                }
+            }
+            ToGame::Ping { id, ms } => {
+                if let Some(p) = self.players.get_mut(&id) {
+                    p.ping = Some(ms);
                 }
             }
             ToGame::Sneak { id, sneaking } => {
@@ -1224,7 +1250,16 @@ impl Sim {
                 // Whatever was on the cursor or in a crafting grid goes back in, like vanilla
                 // on disconnect; what does not fit drops where the player stood.
                 self.close_screen(id, false);
+                self.guests_leave(id);
                 self.plugin_quit(id);
+                // `ServerGamePacketListenerImpl.removePlayerFromWorld`.
+                let line = match self.players.get(&id).map(|p| (p.snap.uuid, p.snap.name.clone())) {
+                    Some((uuid, name)) => {
+                        let msg = crate::text::Text::tr("multiplayer.player.left", vec![self.profile_display_name(uuid, &name)]).color("yellow");
+                        self.plugin_announce(id, crate::plugin::Announcement::Quit, msg)
+                    }
+                    None => None,
+                };
                 self.leave_vehicle_on_quit(id);
                 if let Some(p) = self.players.remove(&id) {
                     self.online.store(self.players.total(), Ordering::Relaxed);
@@ -1237,9 +1272,9 @@ impl Sim {
                         self.cmd.control.notify().send("players/left", || crate::management::player_json(p.snap.uuid, &p.snap.name));
                     }
                     self.broadcast(Event::PlayerLeft { id, uuid: p.snap.uuid });
-                    // `ServerGamePacketListenerImpl.removePlayerFromWorld`.
-                    let name = self.profile_display_name(p.snap.uuid, &p.snap.name);
-                    self.broadcast_message(crate::text::Text::tr("multiplayer.player.left", vec![name]).color("yellow"));
+                    if let Some(line) = line {
+                        self.broadcast_message(line);
+                    }
                 }
                 self.update_sleeping_list();
             }
@@ -1603,6 +1638,7 @@ impl Sim {
         for old in stale {
             self.enter_player(old);
             self.leave_vehicle_on_quit(old);
+            self.guests_leave(old);
             if let Some(p) = self.players.remove(&old) {
                 log::info!("{} logged in again; dropping the old connection", p.snap.name);
                 if p.snap.uuid == uuid {
@@ -1634,7 +1670,7 @@ impl Sim {
             self.world.spawn()
         };
         let spawn = Pos { x: sx, y: sy, z: sz, yaw: 0.0, pitch: 0.0, on_ground: true };
-        let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, properties, bedrock, skin, equipment: Arc::new(Default::default()), look: Default::default(), dim: Dim::Overworld, shoulders: [None; 2] };
+        let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, properties, bedrock, skin, equipment: Arc::new(Default::default()), look: Default::default(), dim: Dim::Overworld, shoulders: [None; 2], list_name: None };
         let mut p = Player::new(snap, tx, self.s.gamemode);
         if let Some(c) = saved {
             if let Some(pos) = p.load_nbt(c) {
@@ -1651,18 +1687,12 @@ impl Sim {
         let tags = p.shoulder.clone();
         p.snap.shoulders = self.shoulder_state(&tags, [None; 2]);
         p.effects_dirty = false;
-        let others = self.players.all().map(|o| o.snap.clone()).collect();
+        p.cannot_see = self.hidden_from(id, uuid, &name);
+        let others = self.players.all().filter(|o| !p.cannot_see.contains(&o.snap.id)).map(|o| o.snap.clone()).collect();
         let info = JoinInfo { id, spawn: p.snap.pos, dim: p.snap.dim, world: self.world.clone(), gamemode: p.gamemode, others, time: self.full_time_sync(), weather: self.join_weather() };
         if let Some(r) = resume {
             p.sprinting = r.sprinting;
             p.env.sneaking = r.sneaking;
-        }
-        self.broadcast(Event::PlayerJoined(p.snap.clone()));
-        if resume.is_none() {
-            // `PlayerList.placeNewPlayer`: everyone already in the game hears of it.
-            let msg = crate::text::Text::tr("multiplayer.player.joined", vec![self.profile_display_name(uuid, &name)]).color("yellow");
-            self.broadcast_message(msg);
-            self.cmd.control.notify().send("players/joined", || crate::management::player_json(uuid, &name));
         }
         // log-ips: the address in brackets, or "IP hidden", like vanilla.
         let addr = match ip {
@@ -1704,6 +1734,26 @@ impl Sim {
         }
         let mount = p.root_vehicle.take();
         self.players.insert(id, p);
+        // `PlayerList.placeNewPlayer`: everyone already in the game hears of it, before they
+        // see the player (a plugin may have the line otherwise, or hide the player).
+        let line = match resume {
+            Some(_) => None,
+            None => {
+                let msg = crate::text::Text::tr("multiplayer.player.joined", vec![self.profile_display_name(uuid, &name)]).color("yellow");
+                self.plugin_announce(id, crate::plugin::Announcement::Join, msg)
+            }
+        };
+        let Some(snap) = self.players.get(&id).map(|p| p.snap.clone()) else { return };
+        let joined = Arc::new(Event::PlayerJoined(snap));
+        for p in self.players.all().filter(|p| p.snap.id != id && !p.cannot_see.contains(&id)) {
+            let _ = p.tx.send(joined.clone());
+        }
+        if let Some(line) = line {
+            self.message_except(Some(id), line);
+        }
+        if resume.is_none() {
+            self.cmd.control.notify().send("players/joined", || crate::management::player_json(uuid, &name));
+        }
         if let Some(mount) = mount {
             self.restore_root_vehicle(id, &mount);
         }
@@ -1776,7 +1826,9 @@ impl Sim {
         self.player_move_events(id, old, pos);
         self.movement_stats(id, old, pos);
         let Some(p) = self.players.get_mut(&id) else { return };
-        if !p.survival_like() {
+        // Who may fly falls softly (`Player.causeFallDamage`: not with `mayfly`), and flying
+        // tires nobody.
+        if !p.survival_like() || p.fly_allowed {
             p.fall_distance = 0.0;
             return;
         }
@@ -1873,6 +1925,7 @@ impl Sim {
         // Vanilla `ServerFunctionManager.tick`: `#minecraft:load` after a reload, `#minecraft:tick`.
         self.tick_functions();
         self.tick_advancements();
+        self.tick_sight();
         // Vanilla's connection ticks: spam counters, the floating and idle kicks.
         self.tick_connections();
         if runs {
@@ -2329,19 +2382,24 @@ impl Sim {
         let mut equip = Vec::new();
         let mut looks = Vec::new();
         let mut inv_changed = Vec::new();
+        // Screens over another player's items (that player may be in another dimension).
+        let guests: HashMap<i32, Vec<ItemStack>> = self.players.values().filter(|p| matches!(p.menu.sources.first(), Some(Store::Player { .. }))).map(|p| (p.snap.id, self.guest_items(p.snap.id))).collect();
         for p in self.players.values_mut() {
             if p.menu.kind != MenuKind::Inventory {
                 // Storage screens: only look when one of the sources changed.
+                let guest = guests.get(&p.snap.id).map_or(&[][..], |g| g.as_slice());
                 let changed = p.menu.sources.is_empty()
+                    || !guest.is_empty()
                     || p.menu.sources.iter().zip(&p.menu.seen).any(|(s, &seen)| {
                         seen != match s {
                             Store::Block(pos) => self.containers.get(pos).map_or(0, |c| c.version),
                             Store::Ender => p.ender_version,
+                            Store::Player { .. } => 0,
                             Store::Entity(id) => self.mobs.list.get(id).and_then(|m| mob::vehicle::chest(m)).map_or(0, |c| c.version),
                         }
                     });
                 if changed {
-                    let cont = gather(&self.containers, &self.mobs.list, &p.ender, &p.menu);
+                    let cont = gather(&self.containers, &self.mobs.list, &p.ender, guest, &p.menu);
                     crafter_view(&self.containers, &mut p.menu, &cont);
                     p.menu.seen = source_versions(&self.containers, &self.mobs.list, p);
                     let slots = p.menu.take_changes(&cont, &p.inv);
@@ -3504,7 +3562,7 @@ impl Sim {
             p.xp_dirty = true;
         }
         if shown {
-            self.announce_death(id, &message);
+            self.plugin_announce_death(id, message.clone());
         }
         let ev = Arc::new(Event::Died { id });
         for o in self.players.values().filter(|o| o.snap.id != id) {
@@ -3569,7 +3627,7 @@ impl Sim {
         p.send(Event::Look { id, look: p.snap.look.clone() });
         let snap = p.snap.clone();
         let ev = Arc::new(Event::PlayerRespawned(snap));
-        for o in self.players.values().filter(|o| o.snap.id != id) {
+        for o in self.players.values().filter(|o| o.snap.id != id && !o.cannot_see.contains(&id)) {
             let _ = o.tx.send(ev.clone());
         }
         self.reset_post_effects(id);
@@ -3875,7 +3933,7 @@ fn is_water(state: u16) -> bool {
 
 /// A screen's container slots, gathered from its sources in slot order (padded so every
 /// container slot exists even if a source went missing).
-fn gather(containers: &HashMap<[i32; 3], BlockInv>, mobs: &std::collections::BTreeMap<i32, Box<mob::Mob>>, ender: &[ItemStack], menu: &Menu) -> Vec<ItemStack> {
+fn gather(containers: &HashMap<[i32; 3], BlockInv>, mobs: &std::collections::BTreeMap<i32, Box<mob::Mob>>, ender: &[ItemStack], guest: &[ItemStack], menu: &Menu) -> Vec<ItemStack> {
     if menu.sources.is_empty() {
         return Vec::new();
     }
@@ -3887,6 +3945,7 @@ fn gather(containers: &HashMap<[i32; 3], BlockInv>, mobs: &std::collections::BTr
                 None => v.resize(v.len() + menu.kind.block_size().unwrap_or(27), ItemStack::EMPTY),
             },
             Store::Ender => v.extend_from_slice(ender),
+            Store::Player { .. } => v.extend_from_slice(guest),
             Store::Entity(id) => match mobs.get(id).and_then(|m| mob::vehicle::chest(m)) {
                 Some(c) => v.extend_from_slice(&c.items),
                 None => v.resize(v.len() + menu.kind.block_size().unwrap_or(27), ItemStack::EMPTY),
@@ -3921,6 +3980,7 @@ fn source_versions(containers: &HashMap<[i32; 3], BlockInv>, mobs: &std::collect
         .map(|s| match s {
             Store::Block(pos) => containers.get(pos).map_or(0, |c| c.version),
             Store::Ender => p.ender_version,
+            Store::Player { .. } => 0,
             Store::Entity(id) => mobs.get(id).and_then(|m| mob::vehicle::chest(m)).map_or(0, |c| c.version),
         })
         .collect()

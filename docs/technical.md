@@ -1409,8 +1409,9 @@ identity, so a login naming a player who is already on the console is taken as a
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),
-  [`menus`](../plugin-sdk/examples/menus/src/lib.rs) and
-  [`bank`](../plugin-sdk/examples/bank/src/lib.rs) plugins from a Java and a Bedrock
+  [`menus`](../plugin-sdk/examples/menus/src/lib.rs),
+  [`bank`](../plugin-sdk/examples/bank/src/lib.rs) and
+  [`staff`](../plugin-sdk/examples/staff/src/lib.rs) plugins from a Java and a Bedrock
   client: welcome message and title, commands in each edition's command list and hidden
   below their operator level, tab completion, replies, the chat filter, kits, timers,
   protected gold blocks, no TNT, no fall damage, death events, saved data and

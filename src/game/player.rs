@@ -152,6 +152,20 @@ pub struct Player {
     /// The entity a Bedrock touch-screen player points at, and what its interact button
     /// says (sim/touch.rs).
     pub touch: Touch,
+    /// A plugin lets them fly whatever their game mode, and how fast they fly (times
+    /// creative mode's speed).
+    pub fly_allowed: bool,
+    pub fly_speed: f32,
+    /// A plugin took them out of the others' sight: of everyone (`Some(None)`), or of
+    /// everyone without a permission.
+    pub hidden: Option<Option<String>>,
+    /// The hidden players this one may not see, sorted.
+    pub cannot_see: Vec<i32>,
+    /// The time of day and the weather (rain, thunder) a plugin shows them.
+    pub(in crate::game) own_time: Option<super::sim::OwnTime>,
+    pub own_weather: Option<(f32, f32)>,
+    /// How long a message takes there and back, as last measured (milliseconds).
+    pub ping: Option<u32>,
     /// Everything else from the save file, written back unchanged.
     pub extra: Compound,
 }
@@ -375,13 +389,26 @@ impl Player {
             wear_later: Vec::new(),
             emit: Default::default(),
             touch: Touch::default(),
+            fly_allowed: false,
+            fly_speed: 1.0,
+            hidden: None,
+            cannot_see: Vec::new(),
+            own_time: None,
+            own_weather: None,
+            ping: None,
             extra: Compound::new(),
         }
     }
 
-    /// Flying, if the game mode allows it (`getAbilities().flying`).
+    /// Creative and spectator players may fly, and whom a plugin lets
+    /// (`getAbilities().mayfly`).
+    pub fn may_fly(&self) -> bool {
+        self.gamemode == 1 || self.gamemode == 3 || self.fly_allowed
+    }
+
+    /// Flying, if they may (`getAbilities().flying`).
     pub fn is_flying(&self) -> bool {
-        self.flying && (self.gamemode == 1 || self.gamemode == 3)
+        self.flying && self.may_fly()
     }
 
     #[inline]
@@ -679,6 +706,7 @@ mod tests {
             equipment: Arc::new(Default::default()),
             look: Default::default(),
             shoulders: [None; 2],
+            list_name: None,
             dim: Default::default(),
         };
         Player::new(snap, tokio::sync::mpsc::unbounded_channel().0, 0)

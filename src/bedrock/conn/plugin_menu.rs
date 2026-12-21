@@ -1,7 +1,7 @@
-//! A plugin's item menu on a Bedrock client.
+//! A plugin's item menu on a Bedrock client, and the workstations plugins open.
 //!
 //! A Bedrock game opens a chest screen only on a chest it can see, and a plugin's menu
-//! has no block behind it. So this client alone is told that the block above the
+//! has no block behind it. (The same goes for an anvil or a loom.) So this client alone is told that the block above the
 //! player's head is a chest carrying the menu's title (two chests side by side for a
 //! menu of more than three rows), the screen opens on it, and the block the world
 //! really has there is shown again when the screen closes. Other players never see the
@@ -20,11 +20,28 @@ use crate::nbt::{Compound, Tag};
 /// How long the screen waits for the client's answer before it opens anyway.
 const PATIENCE: Duration = Duration::from_millis(1000);
 
+/// The block a screen of this kind opens on, for the kinds plugins open without one.
+pub(super) fn fake_block(kind: MenuKind) -> Option<&'static str> {
+    Some(match kind {
+        MenuKind::Chest(_) => "chest",
+        MenuKind::EnderChest => "ender_chest",
+        MenuKind::Crafting => "crafting_table",
+        MenuKind::Anvil => "anvil",
+        MenuKind::Grindstone => "grindstone",
+        MenuKind::Cartography => "cartography_table",
+        MenuKind::Loom => "loom",
+        MenuKind::Smithing => "smithing_table",
+        MenuKind::Stonecutter => "stonecutter",
+        _ => return None,
+    })
+}
+
 /// The chest this client was shown for a plugin's menu.
 pub(super) struct FakeChest {
     /// Where the client sees a chest (two for a menu of six rows).
     blocks: Vec<[i32; 3]>,
     window: u8,
+    kind: MenuKind,
     /// Not open yet: what the screen is waiting for.
     waiting: Option<Waiting>,
 }
@@ -38,25 +55,31 @@ struct Waiting {
 }
 
 impl Conn {
-    /// Open a chest screen that has no block behind it.
+    /// Open a screen that has no block behind it.
     pub(super) fn fake_chest_open(&mut self, window: u8, kind: MenuKind, title: Option<&Tag>) {
         self.fake_chest_restore();
-        let MenuKind::Chest(rows) = kind else { return };
+        let Some(block) = fake_block(kind) else { return };
+        let rows = if let MenuKind::Chest(rows) = kind { rows } else { 0 };
         // Above the head, or under the feet at the top of the world.
         let (x, feet, z) = (self.pos.x.floor() as i32, self.pos.y.floor() as i32, self.pos.z.floor() as i32);
         let top = self.dim.min_y() + self.dim.height() - 1;
         let y = if feet + 2 <= top { feet + 2 } else { (feet - 2).clamp(self.dim.min_y(), top) };
         let blocks: Vec<[i32; 3]> = if rows > 3 { vec![[x, y, z], [x + 1, y, z]] } else { vec![[x, y, z]] };
-        let Some(chest) = registry().state("chest", |p| (p == "facing").then_some("north")) else { return };
+        let Some(state) = registry().state(block, |p| (p == "facing").then_some("north")) else { return };
         let name = match title {
             Some(Tag::String(s)) => s.clone(),
             _ => String::new(),
         };
         for (i, &[bx, by, bz]) in blocks.iter().enumerate() {
             // Both layers: a chest put where water was would look flooded.
-            self.update_block(bx, by, bz, chest, true);
+            self.update_block(bx, by, bz, state, true);
+            let actor = match kind {
+                MenuKind::Chest(_) => "Chest",
+                MenuKind::EnderChest => "EnderChest",
+                _ => continue,
+            };
             let mut c = Compound::new();
-            c.insert("id", Tag::String("Chest".into()));
+            c.insert("id", Tag::String(actor.into()));
             c.insert("x", Tag::Int(bx));
             c.insert("y", Tag::Int(by));
             c.insert("z", Tag::Int(bz));
@@ -76,7 +99,7 @@ impl Conn {
             b.i64_le(0);
             b.bool(true); // needs a response
         });
-        self.fake_chest = Some(FakeChest { blocks, window, waiting: Some(Waiting { since: Instant::now(), skip, content: None }) });
+        self.fake_chest = Some(FakeChest { blocks, window, kind, waiting: Some(Waiting { since: Instant::now(), skip, content: None }) });
     }
 
     /// The client answered a latency probe. True when it was the one sent with a chest:
@@ -102,10 +125,10 @@ impl Conn {
     fn fake_chest_show(&mut self) {
         let Some(f) = self.fake_chest.as_mut() else { return };
         let Some(w) = f.waiting.take() else { return };
-        let (window, [x, y, z]) = (f.window, f.blocks[0]);
+        let (window, kind, [x, y, z]) = (f.window, f.kind, f.blocks[0]);
         self.send(CONTAINER_OPEN, |b| {
             b.u8(window);
-            b.u8(0); // a container
+            b.u8(survival::container_type(kind));
             b.block_pos(x, y, z);
             b.zz64(-1);
         });

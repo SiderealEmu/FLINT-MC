@@ -1,0 +1,360 @@
+//! What plugins do to a single player (`plugin_players.rs`), as the game keeps it and as
+//! everyone's clients are told of it.
+
+use super::environment_tests::join;
+use super::redstone_tests::sim;
+use super::*;
+use crate::game::time::{DAY, WeatherUpdate};
+use crate::plugin::{self as pl, Host};
+
+type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
+
+fn drain(rx: &mut Rx) -> Vec<Arc<Event>> {
+    let mut v = Vec::new();
+    while let Ok(e) = rx.try_recv() {
+        v.push(e);
+    }
+    v
+}
+
+/// The comings and goings of other players, in short.
+fn seen(rx: &mut Rx) -> Vec<String> {
+    drain(rx)
+        .iter()
+        .filter_map(|e| match &**e {
+            Event::PlayerJoined(p) => Some(format!("+{}", p.id)),
+            Event::PlayerLeft { id, .. } => Some(format!("-{id}")),
+            Event::PlayerRespawned(p) => Some(format!("respawn {}", p.id)),
+            Event::PlayerDimension(p) => Some(format!("moved {}", p.id)),
+            Event::PlayerSkin { player, .. } => Some(format!("skin {}", player.id)),
+            Event::Cmd(c) if matches!(&**c, command_out::CmdEvent::PlayerGameMode { .. }) => Some("game mode".into()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn stack(name: &str, n: u8) -> ItemStack {
+    ItemStack::new(items::item_id(name).unwrap(), n)
+}
+
+/// Leaving saves the player's files on a runtime's own thread.
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread().build().unwrap()
+}
+
+/// Send a real login through the game loop's door; the new player's id and events.
+fn log_in(s: &mut Sim, name: &str) -> (i32, Vec<i32>, Rx) {
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let (reply, mut got) = oneshot::channel();
+    let uuid = Uuid::from_u128(name.bytes().fold(7, |a, b| a * 256 + b as u128));
+    s.handle(ToGame::Join { uuid, name: name.into(), edition: Edition::Java, properties: Arc::new([]), bedrock: None, skin: None, ip: None, saved: None, resume: None, tx, reply });
+    let info = got.try_recv().unwrap().unwrap();
+    (info.id, info.others.iter().map(|o| o.id).collect(), rx)
+}
+
+#[test]
+fn flight_lifts_survival_players_and_softens_their_falls() {
+    let mut s = sim("pp_flight");
+    let (id, mut rx) = join(&mut s, [0.5, -40.0, 0.5]);
+    s.handle(ToGame::Flying { id, on: true });
+    assert!(!s.players[&id].is_flying(), "no leave to fly in survival");
+
+    s.set_flight(id, pl::Flight { allowed: true, flying: true, speed: 2.0 });
+    assert!(drain(&mut rx).iter().any(|e| matches!(&**e, Event::Flight(f) if f.allowed && f.flying && f.speed == 2.0)));
+    let f = s.flight(id).unwrap();
+    assert!(f.allowed && f.flying);
+    // The client lands and takes off by itself.
+    s.handle(ToGame::Flying { id, on: false });
+    assert!(!s.flight(id).unwrap().flying);
+    // A fall does not hurt who may fly.
+    let fall = |s: &mut Sim| {
+        for y in [-45.0, -52.0, -60.0] {
+            s.handle(ToGame::Move { id, pos: Pos { x: 0.5, y, z: 0.5, yaw: 0.0, pitch: 0.0, on_ground: y == -60.0 } });
+        }
+        s.players[&id].health
+    };
+    assert_eq!(fall(&mut s), 20.0);
+    // Survival to creative and back keeps it; taken back, the same fall hurts.
+    s.handle(ToGame::Flying { id, on: true });
+    s.set_gamemode(id, 1);
+    s.set_gamemode(id, 0);
+    assert!(s.players[&id].is_flying());
+    s.set_flight(id, pl::Flight { allowed: false, flying: true, speed: 1.0 });
+    assert!(!s.players[&id].is_flying());
+    s.players.get_mut(&id).unwrap().snap.pos.y = -40.0;
+    assert!(fall(&mut s) < 20.0);
+}
+
+#[test]
+fn hidden_players_are_gone_for_who_may_not_see_them() {
+    let mut s = sim("pp_hide");
+    let (a, _ra) = join(&mut s, [0.5, -60.0, 0.5]);
+    let (b, mut rb) = join(&mut s, [2.5, -60.0, 0.5]);
+    s.hide_player(a, None);
+    assert_eq!(seen(&mut rb), [format!("-{a}")]);
+    assert!(!s.can_see(b, a) && s.can_see(a, b) && s.can_see(a, a));
+    // Nothing brings the body back: not a skin, another game mode, a trip to the Nether and home, or a respawn.
+    s.set_skin(a, Some(Arc::new([1])), None);
+    s.set_gamemode(a, 1);
+    s.change_dimension(a, Dim::Nether, Pos { x: 0.5, y: 60.0, z: 0.5, yaw: 0.0, pitch: 0.0, on_ground: false }, false);
+    s.change_dimension(a, Dim::Overworld, Pos { x: 0.5, y: -60.0, z: 0.5, yaw: 0.0, pitch: 0.0, on_ground: false }, false);
+    s.enter(Dim::Overworld);
+    s.players.get_mut(&a).unwrap().dead = true;
+    s.respawn(a);
+    assert!(seen(&mut rb).is_empty());
+    // The one who arrives where the hidden player is, is not told of them either.
+    let (c, others, mut rc) = log_in(&mut s, "carol");
+    assert_eq!(others, [b]);
+    assert!(!s.can_see(c, a));
+    assert_eq!(seen(&mut rb), [format!("+{c}")]);
+    // Shown again, everyone gets them back, once, with the game mode they have by now.
+    let back = vec![format!("+{a}"), "game mode".into()];
+    s.show_player(a);
+    s.show_player(a);
+    assert_eq!((seen(&mut rb), seen(&mut rc)), (back.clone(), back.clone()));
+
+    // Hidden from everyone without a permission: operators see them (it is not declared).
+    let (uuid, name) = (s.players[&b].snap.uuid, s.players[&b].snap.name.clone());
+    s.hide_player(a, Some("staff.vanish".into()));
+    assert_eq!(seen(&mut rb), [format!("-{a}")]);
+    s.cmd.admin.ops.push(commands::admin::OpEntry { uuid, name: name.to_string(), level: 4, bypasses_limit: false });
+    s.tick = 20;
+    s.tick_sight();
+    assert_eq!(seen(&mut rb), back);
+    assert_eq!(seen(&mut rc), [format!("-{a}")]);
+    // Plugins stopping undoes it all.
+    s.plugin_screens_clear();
+    assert_eq!(seen(&mut rc), back);
+}
+
+#[test]
+fn joins_and_quits_are_announced_to_the_others() {
+    let rt = runtime();
+    let _in = rt.enter();
+    let mut s = sim("pp_announce");
+    let lines = |rx: &mut Rx| {
+        drain(rx)
+            .iter()
+            .filter_map(|e| match &**e {
+                Event::Message { text, .. } => Some(text.to_plain()),
+                Event::PlayerJoined(p) => Some(format!("+{}", p.name)),
+                Event::PlayerLeft { .. } => Some("-".into()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let (_, _, mut ra) = log_in(&mut s, "anna");
+    let (b, others, mut rb) = log_in(&mut s, "ben");
+    assert_eq!(others.len(), 1);
+    assert_eq!(lines(&mut ra), ["+ben", "ben joined the game"]);
+    assert!(lines(&mut rb).is_empty(), "nobody is told of their own arrival");
+    s.handle(ToGame::Leave { id: b });
+    assert_eq!(lines(&mut ra), ["-", "ben left the game"]);
+}
+
+#[test]
+fn a_viewer_moves_things_in_another_players_inventory() {
+    let rt = runtime();
+    let _in = rt.enter();
+    let mut s = sim("pp_peek");
+    let (a, mut ra) = join(&mut s, [0.5, -60.0, 0.5]);
+    let (b, mut rb) = join(&mut s, [2.5, -60.0, 0.5]);
+    let owner = s.players.get_mut(&b).unwrap();
+    owner.inv.set(9, stack("diamond", 5));
+    owner.inv.set(0, stack("stone", 64));
+    owner.inv.set(inventory::HEAD, stack("iron_helmet", 1));
+    owner.inv.set(inventory::OFFHAND, stack("shield", 1));
+    assert!(s.open_inventory(a, a, pl::PlayerItems::Inventory, true).is_err());
+    assert!(s.open_inventory(a, 99, pl::PlayerItems::Inventory, true).is_err());
+
+    s.open_inventory(a, b, pl::PlayerItems::Inventory, true).unwrap();
+    let content = drain(&mut ra)
+        .iter()
+        .find_map(|e| match &**e {
+            Event::ScreenContent { slots, .. } => Some(slots.clone()),
+            _ => None,
+        })
+        .unwrap();
+    let names = |i: usize| content[i].info().name;
+    assert_eq!((names(0), names(27), names(36), names(40), names(44)), ("diamond", "stone", "iron_helmet", "shield", "gray_stained_glass_pane"));
+    let window = s.players[&a].menu.window;
+    let click = |s: &mut Sim, slot: i16, mode: u8| s.handle(ToGame::Click { id: a, window, state_id: 0, slot, button: 0, mode });
+    // Pick the diamonds up and put them on the hotbar's second place; the owner is told.
+    drain(&mut rb);
+    click(&mut s, 0, inventory::mode::PICKUP);
+    assert!(s.players[&b].inv.slots[9].is_empty());
+    click(&mut s, 28, inventory::mode::PICKUP);
+    assert_eq!(s.players[&b].inv.slots[1], stack("diamond", 5));
+    assert!(drain(&mut rb).iter().any(|e| matches!(&**e, Event::Inventory { slots, .. } if slots.iter().any(|(i, st)| *i == 1 && st.count == 5))));
+    // A shift-click takes the helmet; the panes stay; stone is no hat.
+    click(&mut s, 36, inventory::mode::QUICK_MOVE);
+    assert!(s.players[&b].inv.slots[inventory::HEAD].is_empty());
+    assert_eq!(s.players[&a].inv.slots.iter().filter(|i| i.info().name == "iron_helmet").count(), 1);
+    click(&mut s, 44, inventory::mode::PICKUP);
+    assert!(s.players[&a].inv.cursor.is_empty());
+    click(&mut s, 27, inventory::mode::PICKUP);
+    click(&mut s, 36, inventory::mode::PICKUP);
+    assert!(s.players[&b].inv.slots[inventory::HEAD].is_empty());
+    assert_eq!(s.players[&a].inv.cursor.count, 64);
+    // What the owner does shows on the viewer's screen, from another dimension too.
+    s.change_dimension(b, Dim::Nether, Pos { x: 0.5, y: 60.0, z: 0.5, yaw: 0.0, pitch: 0.0, on_ground: false }, false);
+    s.enter(Dim::Overworld);
+    drain(&mut ra);
+    s.players.get_mut(&b).unwrap().inv.set(10, stack("apple", 3));
+    s.flush();
+    assert!(drain(&mut ra).iter().any(|e| matches!(&**e, Event::ScreenSlots { slots, .. } if slots.len() == 1 && slots[0].0 == 1 && slots[0].1.count == 3)));
+    // Nothing was made or lost on the way.
+    let count = |s: &Sim, n: &str| [a, b].iter().map(|p| &s.players[p].inv).map(|i| i.slots.iter().chain([&i.cursor]).filter(|x| x.info().name == n).map(|x| x.count as u32).sum::<u32>()).sum::<u32>();
+    assert_eq!((count(&s, "diamond"), count(&s, "stone"), count(&s, "iron_helmet")), (5, 64, 1));
+    // The owner leaves: the screen closes and the viewer keeps what was in their hand.
+    s.handle(ToGame::Leave { id: b });
+    assert_eq!(s.players[&a].menu.kind, MenuKind::Inventory);
+    assert!(drain(&mut ra).iter().any(|e| matches!(&**e, Event::ScreenClosed { .. })));
+    assert!(s.players[&a].inv.slots.iter().any(|i| i.info().name == "stone" && i.count == 64));
+}
+
+#[test]
+fn looking_only_moves_nothing() {
+    let mut s = sim("pp_look");
+    let (a, _ra) = join(&mut s, [0.5, -60.0, 0.5]);
+    let (b, _rb) = join(&mut s, [2.5, -60.0, 0.5]);
+    s.players.get_mut(&b).unwrap().ender[3] = stack("emerald", 7);
+    s.players.get_mut(&a).unwrap().inv.set(0, stack("dirt", 9));
+    let play = |s: &mut Sim| {
+        let window = s.players[&a].menu.window;
+        for (slot, button, mode) in [(3, 0, inventory::mode::PICKUP), (3, 0, inventory::mode::QUICK_MOVE), (54, 0, inventory::mode::QUICK_MOVE), (3, 0, inventory::mode::SWAP), (3, 1, inventory::mode::THROW)] {
+            s.handle(ToGame::Click { id: a, window, state_id: 0, slot, button, mode });
+        }
+        // A Bedrock client asks for the same.
+        s.handle(ToGame::StackRequest { id: a, req: 1, actions: vec![inventory::StackAction::Move { count: 7, from: inventory::ReqSlot::Menu(3), to: inventory::ReqSlot::Cursor }] });
+    };
+    s.open_inventory(a, b, pl::PlayerItems::EnderChest, false).unwrap();
+    play(&mut s);
+    assert_eq!(s.players[&b].ender[3], stack("emerald", 7));
+    assert_eq!(s.players[&b].ender.iter().filter(|i| !i.is_empty()).count(), 1);
+    assert_eq!(s.players[&a].inv.slots.iter().map(|i| i.count as u32).sum::<u32>(), 9);
+    // With leave to change things, the first click takes the stack.
+    s.open_inventory(a, b, pl::PlayerItems::EnderChest, true).unwrap();
+    let window = s.players[&a].menu.window;
+    s.handle(ToGame::Click { id: a, window, state_id: 0, slot: 3, button: 0, mode: inventory::mode::PICKUP });
+    assert!(s.players[&b].ender[3].is_empty());
+    assert_eq!(s.players[&a].inv.cursor, stack("emerald", 7));
+}
+
+#[test]
+fn workstations_and_the_trash_need_no_block() {
+    let mut s = sim("pp_bench");
+    let (a, mut ra) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.players.get_mut(&a).unwrap().inv.set(0, stack("oak_log", 2));
+    s.open_workstation(a, pl::Workstation::CraftingTable).unwrap();
+    assert!(drain(&mut ra).iter().any(|e| matches!(&**e, Event::OpenScreen { kind: MenuKind::Crafting, block: None, .. })));
+    let click = |s: &mut Sim, slot: i16, mode: u8| {
+        let window = s.players[&a].menu.window;
+        s.handle(ToGame::Click { id: a, window, state_id: 0, slot, button: 0, mode })
+    };
+    // The hotbar comes after the ten slots of the table and the 27 of the backpack.
+    click(&mut s, 37, inventory::mode::PICKUP);
+    click(&mut s, 1, inventory::mode::PICKUP);
+    // The screen stays open while time passes, and a closed one hands the logs back.
+    for _ in 0..25 {
+        s.check_screens();
+    }
+    click(&mut s, 0, inventory::mode::QUICK_MOVE);
+    assert_eq!(s.players[&a].inv.slots.iter().filter(|i| i.info().name == "oak_planks").map(|i| i.count).sum::<u8>(), 8);
+    s.handle(ToGame::CloseScreen { id: a });
+
+    // An anvil: a sword renamed for a level, with the sound of it and nothing worn down.
+    let p = s.players.get_mut(&a).unwrap();
+    p.xp_level = 5;
+    p.inv.set(8, stack("iron_sword", 1));
+    s.open_workstation(a, pl::Workstation::Anvil).unwrap();
+    click(&mut s, 38, inventory::mode::PICKUP);
+    click(&mut s, 0, inventory::mode::PICKUP);
+    s.handle(ToGame::Rename { id: a, name: "Sting".into() });
+    drain(&mut ra);
+    click(&mut s, 2, inventory::mode::PICKUP);
+    assert_eq!(s.players[&a].inv.cursor.info().name, "iron_sword");
+    assert_eq!(s.players[&a].xp_level, 4);
+    assert!(drain(&mut ra).iter().any(|e| matches!(&**e, Event::LevelEvent { java: 1030, y: -60, .. })));
+    s.handle(ToGame::CloseScreen { id: a });
+
+    // The trash: gone when it closes.
+    assert!(s.open_disposal(a, "Trash", 7).is_err());
+    s.open_disposal(a, "Trash", 1).unwrap();
+    let has = |s: &Sim| s.players[&a].inv.slots.iter().any(|i| i.info().name == "iron_sword");
+    assert!(has(&s));
+    let at = (0..36).find(|&i| s.players[&a].inv.slots[i].info().name == "iron_sword").unwrap();
+    let slot = s.players[&a].menu.slot_of_inv(at).unwrap() as i16;
+    click(&mut s, slot, inventory::mode::QUICK_MOVE);
+    assert_eq!(s.players[&a].menu.own[0].info().name, "iron_sword");
+    s.handle(ToGame::CloseScreen { id: a });
+    assert!(!has(&s) && s.players[&a].inv.cursor.is_empty());
+    assert!(s.entities.is_empty(), "nothing was dropped");
+}
+
+#[test]
+fn a_sky_of_ones_own() {
+    let mut s = sim("pp_sky");
+    let (a, mut ra) = join(&mut s, [0.5, -60.0, 0.5]);
+    let (_b, mut rb) = join(&mut s, [2.5, -60.0, 0.5]);
+    s.set_clock(0, 3 * DAY + 1000);
+    let clock = |rx: &mut Rx| {
+        drain(rx).iter().rev().find_map(|e| match &**e {
+            Event::Time(t) => t.overworld().map(|c| (c.total, c.rate)),
+            _ => None,
+        })
+    };
+    (clock(&mut ra), clock(&mut rb));
+    // Fixed: the same day, the sun standing still, whatever the world's clock does.
+    s.set_player_time(a, Some(pl::PlayerTime { ticks: 18000, moving: false }));
+    assert_eq!((clock(&mut ra), clock(&mut rb)), (Some((3 * DAY + 18000, 0.0)), None));
+    s.set_clock(0, 3 * DAY + 2000);
+    assert_eq!((clock(&mut ra), clock(&mut rb)), (Some((3 * DAY + 18000, 0.0)), Some((3 * DAY + 2000, 1.0))));
+    // Moving: ahead of the world's.
+    s.set_player_time(a, Some(pl::PlayerTime { ticks: 6000, moving: true }));
+    s.set_clock(0, 3 * DAY + 2500);
+    assert_eq!(clock(&mut ra), Some((3 * DAY + 6500, 1.0)));
+    s.set_player_time(a, None);
+    assert_eq!(clock(&mut ra), Some((3 * DAY + 2500, 1.0)));
+
+    let rain = |rx: &mut Rx| {
+        drain(rx).iter().rev().find_map(|e| match &**e {
+            Event::Weather(w) => Some(*w),
+            _ => None,
+        })
+    };
+    s.set_player_weather(a, Some(pl::Weather::Thunder));
+    assert_eq!(rain(&mut ra), Some(WeatherUpdate { started: Some(true), rain: Some(1.0), thunder: Some(1.0) }));
+    s.set_player_weather(a, Some(pl::Weather::Clear));
+    rain(&mut ra);
+    // The world's rain falls on the others only, until the player has the world's again.
+    s.set_weather(0, 6000, true, false);
+    s.tick_time();
+    assert!(rain(&mut ra).is_none() && rain(&mut rb).is_some());
+    s.set_player_weather(a, None);
+    assert_eq!(rain(&mut ra).and_then(|w| w.started), Some(true));
+}
+
+#[test]
+fn fire_frost_ping_and_names() {
+    let mut s = sim("pp_small");
+    let (a, _ra) = join(&mut s, [0.5, -60.0, 0.5]);
+    let (_b, mut rb) = join(&mut s, [2.5, -60.0, 0.5]);
+    s.set_fire_ticks(a, 100);
+    s.set_frozen_ticks(a, 500);
+    assert_eq!((s.players[&a].env.fire, s.players[&a].env.frozen), (100, 500));
+    s.set_fire_ticks(a, 0);
+    assert_eq!(s.players[&a].env.fire, 0);
+    let cow = s.spawn_mob(crate::game::mob::types_gen::id::COW, [4.5, -60.0, 0.5], crate::game::mob::SpawnReason::Command, None);
+    s.set_fire_ticks(cow, 80);
+    s.set_frozen_ticks(cow, 200);
+    assert_eq!((s.mobs.list[&cow].fire_ticks, s.mobs.list[&cow].frozen_ticks), (80, 200));
+    assert_eq!(s.ping(a), None);
+    s.handle(ToGame::Ping { id: a, ms: 37 });
+    assert_eq!(s.ping(a), Some(37));
+    drain(&mut rb);
+    s.set_list_name(a, Some("§6Boss"));
+    s.set_list_name(a, Some("§6Boss"));
+    let names = drain(&mut rb).iter().filter(|e| matches!(&***e, Event::ListName { name: Some(n), .. } if &**n == "§6Boss")).count();
+    assert_eq!(names, 1);
+}

@@ -1005,9 +1005,9 @@ impl Conn {
         self.bundle_screen_gone();
         self.inv_open = false;
         self.screen = Some((window, kind));
-        // A chest screen with nothing behind it (a plugin's item menu) gets a chest of
-        // its own to open on.
-        if block.is_none() && entity.is_none() && matches!(kind, MenuKind::Chest(_)) {
+        // A screen with nothing behind it (a plugin's item menu, a workstation a plugin
+        // opened) gets a block of its own to open on.
+        if block.is_none() && entity.is_none() && plugin_menu::fake_block(kind).is_some() {
             return self.fake_chest_open(window, kind, title);
         }
         self.fake_chest_restore();
@@ -1391,7 +1391,7 @@ impl Conn {
 
     /// The player's own abilities, from its game mode: one base layer that sets every ability.
     pub(super) fn send_abilities(&mut self) {
-        let (id, values) = (self.id, ability_values(self.gamemode));
+        let (id, values, speed) = (self.id, with_flight(ability_values(self.gamemode), &self.flight), self.flight.wire_speed());
         // Member with normal commands, or operator (the commands side knows the level).
         let (player, command, extra) = self.view.permissions();
         self.send(UPDATE_ABILITIES, |b| {
@@ -1402,7 +1402,7 @@ impl Conn {
             b.u16_le(1); // base layer
             b.u32_le(ABILITY_ALL);
             b.u32_le(values | extra);
-            b.f32_le(0.05); // fly speed
+            b.f32_le(speed); // fly speed
             b.f32_le(1.0); // vertical fly speed
             b.f32_le(0.1); // walk speed
         });
@@ -1613,6 +1613,7 @@ impl Conn {
 
     pub(super) fn game_mode_event(&mut self, gm: u8) {
         self.gamemode = gm;
+        self.flight.game_mode(gm);
         self.send(SET_PLAYER_GAME_TYPE, |b| b.zz32(game_type(gm)));
         self.send_abilities();
     }

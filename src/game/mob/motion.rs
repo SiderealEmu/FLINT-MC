@@ -1184,7 +1184,7 @@ pub fn can_freeze(m: &Mob) -> bool {
 
 pub const TICKS_TO_FREEZE: i32 = 140;
 
-fn set_frozen(m: &mut Mob, t: i32) {
+pub fn set_frozen(m: &mut Mob, t: i32) {
     m.frozen_ticks = t;
     m.data.set_int(super::types_gen::meta::ENTITY_TICKS_FROZEN, t);
 }
