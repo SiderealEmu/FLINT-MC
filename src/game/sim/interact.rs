@@ -3,7 +3,7 @@
 //! and candle cake (cake.rs), composters (composter.rs), flower pots (flower_pot.rs),
 //! jukeboxes (jukebox.rs), decorated pots (pot.rs), chiseled bookshelves (bookshelf.rs),
 //! shelves (shelf.rs) and lecterns (lectern.rs). Requests about books (books.rs) come in
-//! here too.
+//! here too, and suspicious sand and gravel (brush.rs) show what they hide through here.
 //! One table lookup by block tells whether a block has such a behaviour, so the common
 //! click (placing a block against stone) costs an array read here.
 
@@ -39,6 +39,8 @@ pub(super) enum Ib {
     Bookshelf,
     Shelf,
     Lectern,
+    /// Suspicious sand and gravel (brush.rs).
+    Brushable,
 }
 
 impl Ib {
@@ -74,6 +76,7 @@ fn table() -> &'static [Ib] {
                 "ChiseledBookShelfBlock" => Ib::Bookshelf,
                 "ShelfBlock" => Ib::Shelf,
                 "LecternBlock" => Ib::Lectern,
+                "BrushableBlock" => Ib::Brushable,
                 _ => Ib::None,
             })
             .collect()
@@ -119,6 +122,10 @@ pub(super) struct State {
     /// Java lectern screens that are open: the reader, the window and the lectern
     /// (lectern.rs). A handful at most; only ever searched by player or by position.
     pub lectern_viewers: Vec<(i32, u8, P)>,
+    /// Suspicious blocks being brushed (brush.rs). Only looked up by position.
+    pub brushed: HashMap<P, super::brush::Brushed>,
+    /// Bedrock players and the tick of their last brushing sound. A handful at most.
+    pub brush_sound_of: Vec<(i32, u64)>,
 }
 
 impl Sim {
@@ -138,6 +145,8 @@ impl Sim {
             Ib::Bookshelf => self.bookshelf_use(id, hand, slot, pos, state, face, cursor),
             Ib::Shelf => self.shelf_use(id, hand, slot, pos, state, face, cursor),
             Ib::Lectern => self.lectern_use(id, hand, slot, pos, state),
+            // A suspicious block has no click of its own: the brush does the work.
+            Ib::Brushable => Use::Pass,
         }
     }
 
@@ -258,6 +267,10 @@ impl Sim {
             if kind::block(old) != kind::block(new) {
                 self.lectern_replaced(pos, old, flags);
             }
+        } else if k == Ib::Brushable {
+            if kind::block(old) != kind::block(new) {
+                self.brush_replaced(pos);
+            }
         } else if k.stores() && kind::block(old) != kind::block(new) {
             if let Some(c) = self.containers.remove(&pos) {
                 if flags & super::update::fl::SKIP_BE_SIDE_EFFECTS == 0 {
@@ -312,6 +325,8 @@ impl Sim {
                 let be = self.world.block_entity(pos[0], pos[1], pos[2])?;
                 Some(Event::BlockEntityData { x: pos[0], y: pos[1], z: pos[2], state, ty: if k == Ib::Pot { "decorated_pot" } else { "shelf" }, data: Arc::new(be) })
             }
+            // A suspicious block shows its find, pushed out of the face it is brushed from.
+            Ib::Brushable => Some(Event::BlockEntityData { x: pos[0], y: pos[1], z: pos[2], state, ty: "brushable_block", data: Arc::new(self.brush_shown(pos)) }),
             _ => None,
         }
     }
@@ -351,6 +366,7 @@ impl Sim {
             self.bx.sign_editors.retain(|_, e| e.0 != id);
         }
         self.lectern_closed(id);
+        self.brush_player_left(id);
     }
 
     /// Take one item off the stack in `slot` unless the player is in creative (vanilla

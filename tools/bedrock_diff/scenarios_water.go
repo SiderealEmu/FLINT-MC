@@ -63,7 +63,9 @@ var wetBlocks = []wetBlock{
 func init() {
 	scenarios = append(scenarios, &Scenario{
 		Name: "water", What: "kelp, seagrass, bubble columns and waterlogged blocks keep their water, in chunks and in block changes",
-		Spot: [2]int{1100, 100},
+		// Well away from every other script: the summon script (1000, 100) leaves mobs that
+		// die in the sun, and a diver 100 blocks from there saw their drops on some runs.
+		Spot: [2]int{1100, 612},
 		Run: func(e *Env) {
 			X, Z := e.Scn.Spot[0], e.Scn.Spot[1]
 			x, z := float64(X)+0.5, float64(Z)+0.5

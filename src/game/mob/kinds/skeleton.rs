@@ -18,6 +18,7 @@ use super::super::spawn::{self, Group};
 use super::super::types_gen::{attr, base, id as ty, meta};
 use super::super::{Action, Cx, Difficulty, Mob, OnHit, Spawned, combat, convert, slot};
 use super::zombie::{Affliction, halloween, wears_freeze_immune};
+use super::animal::ItemTag;
 use super::{Behavior, Interact, Kind};
 use crate::game::ItemStack;
 use crate::game::effect::{self, Effect};
@@ -157,7 +158,20 @@ fn populate_equipment(m: &mut Mob, cx: &Cx, local: &Local, wither: bool) {
     difficulty::equip(m, slot::MAINHAND, "bow");
 }
 
+static SPEARS: ItemTag = ItemTag::new("spears");
+static SKELETON_WEAPONS: ItemTag = ItemTag::new("skeleton_preferred_weapons");
+static WITHER_DISLIKED: ItemTag = ItemTag::new("wither_skeleton_disliked_weapons");
+
 impl Behavior for Skeleton {
+    fn preferred_weapon_type(&self, _m: &Mob) -> Option<&'static ItemTag> {
+        (self.kind != Sk::Wither).then_some(&SKELETON_WEAPONS)
+    }
+    fn can_hold_item(&self, _m: &Mob, item: &ItemStack) -> bool {
+        self.kind != Sk::Wither || !WITHER_DISLIKED.has(item.id)
+    }
+    fn wants_to_pick_up(&self, m: &Mob, _cx: &Cx, item: &ItemStack) -> bool {
+        !SPEARS.has(item.id) && self.can_hold_item(m, item)
+    }
     fn create(&self, m: &mut Mob) {
         state(m);
         if self.kind == Sk::Wither {

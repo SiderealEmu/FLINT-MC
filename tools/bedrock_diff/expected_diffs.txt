@@ -227,3 +227,6 @@ bundle*/*/ItemStackResponse*:Responses[*].ContainerInfo[*].SlotInfo[*].StackNetw
 bundle*/*/InventorySlot[window 125 slot *]:NewItem.StackNetworkID (value)  # stack ids are each server's own counter
 bundle*/*/ItemStackResponse*:Responses[*].ContainerInfo[*].Container.DynamicContainerID (value)  # bundle ids: Mojang counts them over the whole server, Flint per player, so they differ once another script used a bundle
 bundle*/heavy/ItemStackResponse:Responses[*].Status (value)  # Mojang names the reason (55, cannot place the item); Flint answers every refused request with the general error (1)
+
+# ---------------------------------------------------------------- brushing
+brush@*/cover/BlockActorData[*]:NBTData.brush_direction (value)  # a block that covered itself up: Mojang's server mostly still names the face it was brushed from (now and then it does not); Flint forgets the face with the last stroke, as Java does. At zero strokes nothing is drawn either way

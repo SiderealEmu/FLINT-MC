@@ -20,7 +20,7 @@ pub struct Ent {
     pub yaw: f32,
     pub head_yaw: f32,
     pub pitch: f32,
-    pub flags: u32,
+    pub flags: u64,
     pub health: f32,
     pub max_health: f32,
     /// Held items (main hand, off hand) and worn armor (feet, legs, chest, head) item ids.
@@ -45,57 +45,62 @@ pub struct Ent {
 }
 
 impl Ent {
-    pub const ALIVE: u32 = 1;
-    pub const PUSHABLE: u32 = 2;
-    pub const INVISIBLE: u32 = 4;
-    pub const SPECTATOR: u32 = 8;
-    pub const CREATIVE: u32 = 16;
-    pub const CROUCHING: u32 = 32;
-    pub const BABY: u32 = 64;
-    pub const ON_GROUND: u32 = 128;
-    pub const IN_WATER: u32 = 256;
-    pub const SLEEPING: u32 = 512;
-    pub const LIVING: u32 = 1024;
-    pub const ON_FIRE: u32 = 2048;
+    pub const ALIVE: u64 = 1;
+    pub const PUSHABLE: u64 = 2;
+    pub const INVISIBLE: u64 = 4;
+    pub const SPECTATOR: u64 = 8;
+    pub const CREATIVE: u64 = 16;
+    pub const CROUCHING: u64 = 32;
+    pub const BABY: u64 = 64;
+    pub const ON_GROUND: u64 = 128;
+    pub const IN_WATER: u64 = 256;
+    pub const SLEEPING: u64 = 512;
+    pub const LIVING: u64 = 1024;
+    pub const ON_FIRE: u64 = 2048;
     /// Tame or otherwise not attacked by its kind (`isAlliedTo`-like checks use owner).
-    pub const TAME: u32 = 4096;
-    pub const PERSISTENT: u32 = 8192;
-    pub const SPRINTING: u32 = 16384;
-    pub const GLIDING: u32 = 32768;
+    pub const TAME: u64 = 4096;
+    pub const PERSISTENT: u64 = 8192;
+    pub const SPRINTING: u64 = 16384;
+    pub const GLIDING: u64 = 32768;
     /// A mob that cannot be targeted (no AI marker, invulnerable armour stands...).
-    pub const NOT_TARGETABLE: u32 = 65536;
+    pub const NOT_TARGETABLE: u64 = 65536;
     /// An animal in love (`Animal.isInLove`).
-    pub const IN_LOVE: u32 = 1 << 17;
+    pub const IN_LOVE: u64 = 1 << 17;
     /// Running from danger (`PathfinderMob.isPanicking`).
-    pub const PANICKING: u32 = 1 << 18;
+    pub const PANICKING: u64 = 1 << 18;
     /// A tamed animal in its sitting pose.
-    pub const SITTING: u32 = 1 << 19;
+    pub const SITTING: u64 = 1 << 19;
     /// Hurt in the last 100 ticks by damage tamed animals avenge (`getLastDamageSource(100)`
     /// is set and not `no_wolf_retaliation`).
-    pub const RETALIATES: u32 = 1 << 20;
+    pub const RETALIATES: u64 = 1 << 20;
     /// A cat lying down or getting ready to (`isLying() || isRelaxStateOne()`).
-    pub const CAT_RELAXED: u32 = 1 << 21;
+    pub const CAT_RELAXED: u64 = 1 << 21;
     /// `isSilent` (parrots don't imitate silent mobs).
-    pub const SILENT: u32 = 1 << 22;
+    pub const SILENT: u64 = 1 << 22;
     /// A flying player (`getAbilities().flying`).
-    pub const FLYING: u32 = 1 << 23;
+    pub const FLYING: u64 = 1 << 23;
     /// In powder snow (`isInPowderSnow`).
-    pub const IN_POWDER_SNOW: u32 = 1 << 24;
+    pub const IN_POWDER_SNOW: u64 = 1 << 24;
     /// Carries passengers (`isVehicle`).
-    pub const RIDDEN: u32 = 1 << 25;
+    pub const RIDDEN: u64 = 1 << 25;
     /// An armadillo curled up or about to (`Armadillo.isScared`: not idle).
-    pub const SCARED: u32 = 1 << 26;
+    pub const SCARED: u64 = 1 << 26;
     /// A charged creeper (`Creeper.isPowered`).
-    pub const CHARGED: u32 = 1 << 27;
+    pub const CHARGED: u64 = 1 << 27;
     /// Others collide with its box (`canBeCollidedWith`: boats, shulkers).
-    pub const SOLID: u32 = 1 << 28;
+    pub const SOLID: u64 = 1 << 28;
     /// A cold strider (`Strider.isSuffocating`): one riding it is cold too.
-    pub const COLD: u32 = 1 << 29;
+    pub const COLD: u64 = 1 << 29;
     /// A player who may not build (adventure mode: `!abilities.mayBuild`).
-    pub const NO_BUILD: u32 = 1 << 30;
+    pub const NO_BUILD: u64 = 1 << 30;
+    /// A hoglin piglins may not hunt ("CannotBeHunted").
+    pub const NOT_HUNTABLE: u64 = 1 << 31;
+    /// Damaged in the last two seconds (`getLastDamageSource() != null`, what a brain's
+    /// HURT_BY memory follows).
+    pub const HURT_RECENTLY: u64 = 1 << 32;
 
     #[inline]
-    pub fn has(&self, f: u32) -> bool {
+    pub fn has(&self, f: u64) -> bool {
         self.flags & f != 0
     }
     pub fn has_effect(&self, id: u8) -> bool {
@@ -126,6 +131,23 @@ impl Ent {
     }
 }
 
+/// A dropped item as mobs see it this tick.
+#[derive(Clone, Debug)]
+pub struct ItemEnt {
+    pub id: i32,
+    pub pos: [f64; 3],
+    pub stack: crate::game::item::ItemStack,
+    /// `ItemEntity.hasPickUpDelay`: too fresh to be picked up.
+    pub delayed: bool,
+}
+
+impl ItemEnt {
+    /// The item's box (a quarter block wide and high).
+    pub fn bb(&self) -> Aabb {
+        Aabb::at(self.pos, 0.25, 0.25)
+    }
+}
+
 /// Every entity of the tick, with a grid for area queries.
 #[derive(Default)]
 pub struct Scene {
@@ -137,6 +159,9 @@ pub struct Scene {
     solids: Vec<u32>,
     /// Blocks whose container screen someone has open (`ContainerOpenersCounter` > 0).
     pub open: Vec<[i32; 3]>,
+    /// Dropped items, by id.
+    pub items: Vec<ItemEnt>,
+    item_grid: HashMap<(i32, i32), Vec<u32>>,
 }
 
 /// Grid cells are 16 blocks wide; queries reach 2 blocks further for big entities, as
@@ -145,6 +170,35 @@ const CELL: i32 = 16;
 const REACH: f64 = 2.0;
 
 impl Scene {
+    /// The dropped items of the tick (sorted by id, so every query answers in one order).
+    pub fn set_items(&mut self, mut items: Vec<ItemEnt>) {
+        items.sort_unstable_by_key(|i| i.id);
+        self.item_grid.clear();
+        for (i, it) in items.iter().enumerate() {
+            let k = ((it.pos[0].floor() as i32).div_euclid(CELL), (it.pos[2].floor() as i32).div_euclid(CELL));
+            self.item_grid.entry(k).or_default().push(i as u32);
+        }
+        self.items = items;
+    }
+
+    /// Dropped items whose box touches an area, lowest id first.
+    pub fn items_near<'a>(&'a self, area: &Aabb) -> impl Iterator<Item = &'a ItemEnt> + 'a {
+        let (x0, x1) = ((area.min[0] - REACH).floor() as i32, (area.max[0] + REACH).floor() as i32);
+        let (z0, z1) = ((area.min[2] - REACH).floor() as i32, (area.max[2] + REACH).floor() as i32);
+        let mut found: Vec<u32> = Vec::new();
+        if !self.items.is_empty() {
+            for cx in x0.div_euclid(CELL)..=x1.div_euclid(CELL) {
+                for cz in z0.div_euclid(CELL)..=z1.div_euclid(CELL) {
+                    if let Some(list) = self.item_grid.get(&(cx, cz)) {
+                        found.extend(list.iter().copied().filter(|&i| self.items[i as usize].bb().intersects(area)));
+                    }
+                }
+            }
+            found.sort_unstable();
+        }
+        found.into_iter().map(move |i| &self.items[i as usize])
+    }
+
     pub fn new(ents: Vec<Ent>) -> Scene {
         let mut s = Scene { ents, ..Default::default() };
         for (i, e) in s.ents.iter().enumerate() {
