@@ -252,19 +252,30 @@ impl Service {
         self.cfg.offline_lookup && !self.online
     }
 
-    /// Offline mode: the profile properties (the signed skin) of the Mojang account with
-    /// this name; empty when there is none. Blocks.
+    /// The profile properties (the signed skin) of the Mojang account with this name; empty
+    /// when there is none (offline mode players, mannequins named by a player). Blocks.
     pub fn offline_properties(&self, name: &str) -> Arc<[Property]> {
-        let key = name.to_ascii_lowercase();
+        self.borrowed(name.to_ascii_lowercase(), || self.lookup_profile(name), name)
+    }
+
+    /// The profile properties of the Mojang account with this id (a mannequin given only an
+    /// id, which Java clients look up the same way); empty when there is none. Blocks.
+    pub fn properties_by_id(&self, id: uuid::Uuid) -> Arc<[Property]> {
+        let hex = id.simple().to_string();
+        self.borrowed(format!("id:{hex}"), || self.session_properties(&hex), &hex)
+    }
+
+    /// A looked-up profile's properties, kept for an hour under `key`.
+    fn borrowed(&self, key: String, fetch: impl FnOnce() -> Result<Vec<Property>, String>, who: &str) -> Arc<[Property]> {
         if let Some((at, props)) = self.profiles.lock().get(&key) {
             if at.elapsed() < BORROWED_FOR {
                 return props.clone();
             }
         }
-        let props: Arc<[Property]> = match self.lookup_profile(name) {
+        let props: Arc<[Property]> = match fetch() {
             Ok(p) => p.into(),
             Err(e) => {
-                log::debug!("no skin found for {name}: {e}");
+                log::debug!("no skin found for {who}: {e}");
                 Vec::new().into()
             }
         };
@@ -286,12 +297,22 @@ impl Service {
         }
         let v: Value = serde_json::from_slice(&body).map_err(|e| e.to_string())?;
         let id = v["id"].as_str().filter(|i| i.len() == 32 && i.bytes().all(|b| b.is_ascii_hexdigit())).ok_or("no account id")?;
+        self.session_properties(id)
+    }
+
+    /// The skin properties of an account by its id (32 hex digits) from the session server.
+    fn session_properties(&self, id: &str) -> Result<Vec<Property>, String> {
         let (status, body) = http("GET", &format!("{}/session/minecraft/profile/{id}?unsigned=false", self.session_server.trim_end_matches('/')), &[], None, 64 << 10, true)?;
         if status != 200 {
             return Err(format!("the profile lookup answered {status}"));
         }
         let profile = crate::java::auth::parse_profile(&String::from_utf8_lossy(&body))?.ok_or("empty profile")?;
         Ok(profile.properties.into_iter().filter(|p| p.name == "textures").collect())
+    }
+
+    /// Whether Java skins are shown to Bedrock players at all (`[skins] java_to_bedrock`).
+    pub fn java_to_bedrock(&self) -> bool {
+        self.cfg.java_to_bedrock
     }
 
     // ---------- Bedrock skins for Java viewers ----------

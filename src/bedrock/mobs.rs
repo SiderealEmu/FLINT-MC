@@ -288,6 +288,10 @@ pub fn y_offset(t: u16) -> f64 {
         0.375
     } else if is_minecart(t) {
         0.35
+    } else if t == ty::MANNEQUIN {
+        // A mannequin is a player to Bedrock, and a player's origin is at its eyes (moves;
+        // AddPlayer takes the feet).
+        1.62001
     } else {
         0.0
     }
@@ -519,6 +523,14 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     }
     if d.ty == ty::OCELOT {
         set(bf::TRUSTING, d.get(m::OCELOT_TRUSTING).as_bool());
+    }
+    if d.ty == ty::MANNEQUIN {
+        // A mannequin's pose, as Geyser shows a player's: crouching sneaks, swimming swims
+        // (Bedrock's crawl looks the same), gliding glides.
+        let pose = d.get(m::ENTITY_POSE).as_int();
+        set(bf::SNEAKING, pose == crate::game::mob::data::pose::CROUCHING);
+        set(bf::SWIMMING, pose == crate::game::mob::data::pose::SWIMMING);
+        set(bf::GLIDING, pose == crate::game::mob::data::pose::FALL_FLYING);
     }
     if matches!(d.ty, ty::ZOMBIE | ty::HUSK | ty::DROWNED | ty::ZOMBIE_VILLAGER) {
         // Bedrock zombies shake (is_shaking) while they turn into drowned or frostbites.
@@ -823,6 +835,10 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
             variant = Some(v);
         }
     }
+    if d.ty == ty::MANNEQUIN {
+        let (w, h, _) = crate::game::mob::decor::mannequin::size(d.get(m::ENTITY_POSE).as_int());
+        (width, height) = (w * box_scale, h * box_scale);
+    }
     if d.ty == ty::CUSHION {
         // Bedrock numbers the colours the other way round (white 15: Geyser, BDS), and BDS
         // makes the box a hair smaller than Java's.
@@ -944,6 +960,47 @@ pub fn add_actor(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
     let carry = carried(&s.data);
     if carry != 0 || s.equipment.iter().any(|i| !i.is_empty()) {
         out.extend(equipment(s.id, &s.equipment, carry));
+    }
+    out
+}
+
+/// A mannequin's body: a player with no name of its own (`bedrock::mannequin`; its skin
+/// follows on the player list), with what pairing sends (health, equipment).
+pub fn add_mannequin(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
+    let mut b = Vec::with_capacity(256);
+    b.b_uuid(&s.uuid);
+    b.str(""); // the name tag is the custom name, in the data
+    b.uvar64(s.id as u64);
+    b.str(""); // platform chat id
+    // AddPlayer takes the feet (BDS too); moves take the eyes (`y_offset`).
+    b.vec3(s.pos[0] as f32, s.pos[1] as f32, s.pos[2] as f32);
+    b.vec3(s.vel[0] as f32, s.vel[1] as f32, s.vel[2] as f32);
+    b.f32_le(s.pitch);
+    b.f32_le(s.yaw);
+    b.f32_le(s.head_yaw);
+    item::write_instance(&mut b, &s.equipment[slot::MAINHAND], 0);
+    b.zz32(0); // survival
+    metadata(&s.data, s.id, [s.yaw, s.pitch]).write(&mut b);
+    b.uvar(0); // int properties
+    b.uvar(0); // float properties
+    // Ability data, as for a player (Geyser: only for viewing permissions).
+    b.i64_le(s.id as i64);
+    b.u8(1); // player permissions: member
+    b.u8(0); // command permissions: normal
+    b.uvar(1);
+    b.u16_le(1); // base layer
+    b.u32_le(ABILITY_ALL);
+    b.u32_le(ABILITY_SURVIVAL);
+    b.f32_le(0.05);
+    b.f32_le(1.0);
+    b.f32_le(0.1);
+    b.uvar(0); // links: sent on their own
+    b.bool(false); // not riding a block
+    b.str(""); // device id
+    b.i32_le(-1); // platform
+    let mut out = vec![(ADD_PLAYER, b), health_attr(s.id, s.health, s.max_health)];
+    if s.equipment.iter().any(|i| !i.is_empty()) {
+        out.extend(equipment(s.id, &s.equipment, 0));
     }
     out
 }
@@ -1331,8 +1388,7 @@ pub fn display_gone(id: i32, ty: u16) -> Option<(u32, Vec<u8>)> {
 
 /// Whether Bedrock gets no actor for a type (item displays, markers).
 pub fn not_shown(t: u16) -> bool {
-    // Mannequins are players to Bedrock (an actor of type player is not drawn): not shown yet.
-    super::display::hidden(t) || t == crate::game::mob::types_gen::id::MANNEQUIN
+    super::display::hidden(t)
 }
 
 fn actor_event_packet(id: i32, event: u8) -> (u32, Vec<u8>) {

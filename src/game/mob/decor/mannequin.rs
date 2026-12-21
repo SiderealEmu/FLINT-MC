@@ -4,7 +4,7 @@
 //! no AI, drops nothing and can be hurt and killed like any living entity.
 //!
 //! Java clients resolve the profile themselves, so it is kept and sent as it was given.
-//! Bedrock players see a player figure with the profile's skin (`bedrock/conn.rs`).
+//! Bedrock players see a player figure with the profile's skin (`bedrock/mannequin.rs`).
 
 use super::super::data::{Value, pose};
 use super::super::kinds::{Behavior, Kind};
@@ -27,6 +27,18 @@ const POSES: [(i32, &str); 5] = [
     (pose::FALL_FLYING, "fall_flying"),
     (pose::SLEEPING, "sleeping"),
 ];
+
+/// `Avatar.POSES`: (width, height, eye height) in a pose. Standing 0.6 x 1.8, crouching 1.5
+/// tall, swimming and gliding 0.6, sleeping and dying 0.2 across.
+pub fn size(pose: i32) -> (f32, f32, f32) {
+    match pose {
+        pose::CROUCHING => (0.6, 1.5, 1.27),
+        pose::FALL_FLYING | pose::SWIMMING | pose::SPIN_ATTACK => (0.6, 0.6, 0.4),
+        pose::SLEEPING => (0.2, 0.2, 0.2),
+        pose::DYING => (0.2, 0.2, 1.62),
+        _ => (0.6, 1.8, 1.62),
+    }
+}
 
 /// What a mannequin keeps beyond its synced data.
 #[derive(Clone, Debug)]
@@ -186,16 +198,8 @@ impl Behavior for MannequinKind {
         m.data.set_byte(meta::AVATAR_PLAYER_MODE_CUSTOMISATION, ALL_LAYERS);
     }
 
-    /// `Avatar.POSES`: standing 0.6 x 1.8, crouching 1.5 tall, swimming and gliding 0.6,
-    /// sleeping and dying 0.2 across.
     fn dimensions(&self, m: &Mob) -> (f32, f32, f32) {
-        match m.pose() {
-            pose::CROUCHING => (0.6, 1.5, 1.27),
-            pose::FALL_FLYING | pose::SWIMMING | pose::SPIN_ATTACK => (0.6, 0.6, 0.4),
-            pose::SLEEPING => (0.2, 0.2, 0.2),
-            pose::DYING => (0.2, 0.2, 1.62),
-            _ => (m.t.width, m.t.height, m.t.eye),
-        }
+        size(m.pose())
     }
 
     /// `isImmobile`: an immovable mannequin, or a dying one.

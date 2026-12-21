@@ -84,7 +84,10 @@ ender dragon, natural spawning, riding and jockeys.
   resource pack could draw them); none of it has been seen on a real Bedrock client yet
 - [x] Mannequins (26.x player figures: profile, hidden skin layers, main hand, pose,
   immovable, description; posed with `/data merge`)
-  - [ ] Mannequin gaps: not shown to Bedrock players yet
+  - [ ] Mannequin gaps on Bedrock (shown as players with the profile's skin): the description
+    line, the sleeping pose (Bedrock lays a player down only in a bed), hidden skin layers,
+    a left main hand, and Java's built-in skins set by `texture` or `model` (the default skin
+    is shown); not yet seen on a real Bedrock client
 - [x] Cushions (new in 26.x: placing them on top of blocks, sitting on them, breaking them)
   - [ ] Cushion gaps: spawn protection is not checked before a hit breaks one; a cushion
     dropped by lightning is not kept from burning for its first 20 ticks; above fences and

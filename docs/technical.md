@@ -509,6 +509,13 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   formats; like vanilla the server never looks a profile up, the client does. It can be
   hurt, killed and dressed like any living entity, and a `/data merge` changes it in place
   and sends only the values that changed, so map makers can pose one without it flickering.
+  Bedrock has no mannequin, so Bedrock players see another player, as Geyser shows one: a
+  player body with no name of its own (the custom name is its name tag), crouching,
+  swimming and gliding with Java's sizes, and the profile's skin a moment later on a player
+  list entry that is taken off the list again at once, so the mannequin never shows among
+  the players. The skin is found the way a Java client finds it: the profile's own skin, or
+  a name or an id alone looked up at Mojang (off the game loop, kept an hour); otherwise
+  the default skin. A new profile sends the new skin.
 - Dropped items and experience orbs in fire, lava and cactus, as in vanilla 26.4.1: both
   have 5 health; fire sets them alight for 8 seconds and lava for 15, burning takes a
   point every second, fire a point a tick (soul fire two), lava four, cactus one, so an
@@ -1240,7 +1247,11 @@ identity, so a login naming a player who is already on the console is taken as a
   spawn packet and its data with only the values that differ from the client's defaults,
   each profile form as the client reads it, hand, layers, pose, description and a hidden
   one, the update after `/data merge`, equipment, a hit and a death) passes against Flint
-  and against the vanilla server alike.
+  and against the vanilla server alike. On Bedrock `bmannequin.js` (20 checks: the player
+  body at its feet with no name, its size and health, the skin entry after it and taken off
+  the list, the custom name, the poses and sizes after `/data merge`, the skin sent again
+  for a new profile and not for other changes, a name that cannot be looked up, equipment,
+  a fall moved with a player's origin, a hit, a death and its removal) passes against Flint.
 - **Items in fire.** Unit tests in `sim/entity_fire_tests.rs` (8) and one scenario
   (`item_fire.txt`: items in fire, soul fire, a lava pit, a lava cauldron and on a cactus,
   netherite in fire and deep lava, an orb in fire, an item falling into fire, burning items
