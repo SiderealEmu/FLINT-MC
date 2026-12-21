@@ -117,6 +117,19 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   every batch.
 - World generation: new worlds get vanilla's terrain, biomes, caves and structures from the
   seed (or superflat with `level_type = "flat"`), generated on background threads.
+- Superflat worlds generate what vanilla's flat generator does: the default preset gets
+  villages and strongholds, custom layers without `structure_overrides` get every structure
+  set, and generator-settings can turn on lakes and the biome's features. Stronghold rings
+  use seed 0 and the fixed biome's search, as in vanilla, so `/locate` and eyes of ender agree
+  with a vanilla flat world of the same seed. Such chunks go through the generation
+  pipeline; chunks with nothing to add still share one copy-on-write template chunk.
+  `generate_structures` is saved as set, so a flat world's Nether and End get fortresses,
+  bastions and End cities like vanilla. Layers that do not block motion (torches, carpets)
+  are placed by a fill feature after decoration, as in vanilla. Compared with vanilla flat
+  worlds of seed 12345 (ignored test `superflat_matches_vanilla`): the village and stronghold
+  areas match except for tick effects and post-processing (grass spread, crop ages, bar and
+  ladder connections). Test servers on flat worlds set `generate_structures = false` so bots
+  do not meet villagers, iron golems or fortresses.
 - The Nether and the End are real dimensions: nether portals (lit, linked and built like
   vanilla's), the End with its exit portal, end gateways, beds and respawn anchors, and the
   ender dragon fight (crystals, the boss bar, the egg, gateways and summoning the dragon

@@ -173,10 +173,10 @@ the ender dragon, natural spawning, riding and jockeys.
 - [x] `/place structure` and `/place jigsaw` in superflat worlds
 - [x] `/place` in a live world: fences, bars and wall torches of code-built structures
   (swamp hut, stronghold) keep the connections vanilla leaves them with
-- [ ] Structures, lakes and features in superflat worlds: vanilla's default flat preset
+- [x] Structures, lakes and features in superflat worlds: vanilla's default flat preset
   generates villages and strongholds, custom layers without `structure_overrides` get every
   structure set (mineshafts, ruined portals...), and generator-settings can turn on lakes and
-  biome features. Flint's flat worlds have their layers and biome only
+  biome features; the flat world's Nether and End follow `generate_structures`
 - [x] Light stopped by block shapes: sky and block light do not pass a face a block covers
   whole (a snow layer's or bottom slab's underside, stairs, dirt paths), as in vanilla
 - [ ] server.properties settings Flint still lacks: enforce-secure-profile. Done:
