@@ -79,6 +79,45 @@ pub struct Custom {
     /// What one walks against and points at. Only a block light goes through can be
     /// anything but a cube.
     pub shape: Shape,
+    /// The items it holds, if it holds any.
+    pub holds: Option<Holds>,
+}
+
+/// The most slots a plugin block can have for items.
+pub const MAX_SLOTS: usize = 54;
+
+/// The items a plugin block holds. Its block entity's type is the block's own id
+/// (`gems:crusher`), which no client is told of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Holds {
+    /// How many slots it has (1 to `MAX_SLOTS`).
+    pub slots: u8,
+    /// Whoever uses the block sees its slots, in rows of nine.
+    pub opens: bool,
+    /// The slots hoppers put items in and take them from, one bit each.
+    pub takes: u64,
+    pub gives: u64,
+}
+
+impl Holds {
+    pub fn takes_in(&self, slot: usize) -> bool {
+        slot < MAX_SLOTS && self.takes >> slot & 1 != 0
+    }
+
+    pub fn gives_from(&self, slot: usize) -> bool {
+        slot < MAX_SLOTS && self.gives >> slot & 1 != 0
+    }
+}
+
+/// The items the plugin block of this name holds, with its name for as long as the server
+/// runs. None for vanilla's blocks, whose names here have no namespace.
+pub fn holds(name: &str) -> Option<(&'static str, &'static Holds)> {
+    if !name.contains(':') {
+        return None;
+    }
+    let list = custom_list();
+    let c = &list[list.binary_search_by(|c| c.name.cmp(name)).ok()?];
+    Some((c.name, c.holds.as_ref()?))
 }
 
 impl Custom {
@@ -217,7 +256,7 @@ pub fn install_custom(list: Vec<Custom>) -> bool {
 fn custom_list() -> &'static [Custom] {
     #[cfg(test)]
     {
-        static TEST: [Custom; 7] = [
+        static TEST: [Custom; 8] = [
             // In the order of their ids, as plugin content is.
             Custom {
                 name: TEST_AXLE,
@@ -232,6 +271,7 @@ fn custom_list() -> &'static [Custom] {
                 turn: Turn::Axis,
                 look: Look::SeeThrough,
                 shape: Shape::Rod,
+                holds: None,
             },
             Custom {
                 name: TEST_CRATE,
@@ -246,6 +286,7 @@ fn custom_list() -> &'static [Custom] {
                 turn: Turn::Facing,
                 look: Look::Solid,
                 shape: Shape::Cube,
+                holds: None,
             },
             Custom {
                 name: TEST_STONE,
@@ -260,6 +301,7 @@ fn custom_list() -> &'static [Custom] {
                 turn: Turn::Fixed,
                 look: Look::Solid,
                 shape: Shape::Cube,
+                holds: None,
             },
             Custom {
                 name: TEST_PLANKS,
@@ -274,6 +316,7 @@ fn custom_list() -> &'static [Custom] {
                 turn: Turn::Fixed,
                 look: Look::Solid,
                 shape: Shape::Cube,
+                holds: None,
             },
             Custom {
                 name: TEST_SHAFT,
@@ -288,6 +331,7 @@ fn custom_list() -> &'static [Custom] {
                 turn: Turn::Axis,
                 look: Look::Unseen,
                 shape: Shape::Cube,
+                holds: None,
             },
             Custom {
                 name: TEST_STEP,
@@ -302,6 +346,7 @@ fn custom_list() -> &'static [Custom] {
                 turn: Turn::Horizontal,
                 look: Look::SeeThrough,
                 shape: Shape::Slab,
+                holds: None,
             },
             Custom {
                 name: TEST_WINDOW,
@@ -316,6 +361,23 @@ fn custom_list() -> &'static [Custom] {
                 turn: Turn::Fixed,
                 look: Look::SeeThrough,
                 shape: Shape::Cube,
+                holds: None,
+            },
+            Custom {
+                name: TEST_BIN,
+                template: "oak_planks",
+                hardness: None,
+                blast_resistance: None,
+                emission: None,
+                tool: Some("axe"),
+                tier: 0,
+                requires_tool: false,
+                loot: "flint_test:blocks/wood_bin",
+                turn: Turn::Fixed,
+                look: Look::Solid,
+                shape: Shape::Cube,
+                // Two rows: hoppers fill the upper one and empty the lower one.
+                holds: Some(Holds { slots: 18, opens: true, takes: 0x1ff, gives: 0x1ff << 9 }),
             },
         ];
         &TEST
@@ -339,6 +401,9 @@ pub const TEST_SHAFT: &str = "flint_test:shaft";
 /// And a metal one that can be seen through.
 #[cfg(test)]
 pub const TEST_WINDOW: &str = "flint_test:window";
+/// One that holds items.
+#[cfg(test)]
+pub const TEST_BIN: &str = "flint_test:wood_bin";
 /// One as thin as a rod, drawn with a model, along an axis.
 #[cfg(test)]
 pub const TEST_AXLE: &str = "flint_test:axle";
@@ -509,6 +574,9 @@ pub fn registry() -> &'static Registry {
                     }
                 }
                 facts.flags = if c.requires_tool { facts.flags | flag::REQUIRES_TOOL } else { facts.flags & !flag::REQUIRES_TOOL };
+                if c.holds.is_some() {
+                    facts.flags |= flag::BLOCK_ENTITY;
+                }
                 info.push(facts);
                 state_block.push(blocks.len() as u16);
                 state_templates.push(t_state);
@@ -720,7 +788,7 @@ mod tests {
         let r = registry();
         // The axle lies three ways and the crate turns six: nine states, before the others'
         // (ids in order).
-        assert_eq!((r.vanilla_states, r.state_count()), (ids::JAVA_STATE_COUNT, ids::JAVA_STATE_COUNT + 19));
+        assert_eq!((r.vanilla_states, r.state_count()), (ids::JAVA_STATE_COUNT, ids::JAVA_STATE_COUNT + 20));
         let glow = r.state(TEST_STONE, |_| None).unwrap();
         let planks = r.state(TEST_PLANKS, |_| None).unwrap();
         assert_eq!((glow as usize, planks as usize), (ids::JAVA_STATE_COUNT + 9, ids::JAVA_STATE_COUNT + 10));
@@ -737,7 +805,16 @@ mod tests {
         let (oak, iron) = (r.block("oak_planks").unwrap().default, r.block("iron_block").unwrap().default);
         assert_eq!(
             r.custom().map(|(c, s, _)| (c.name, s)).collect::<Vec<_>>(),
-            [(TEST_AXLE, iron), (TEST_CRATE, oak), (TEST_STONE, ids::STONE), (TEST_PLANKS, oak), (TEST_SHAFT, oak), (TEST_STEP, oak), (TEST_WINDOW, iron)]
+            [
+                (TEST_AXLE, iron),
+                (TEST_CRATE, oak),
+                (TEST_STONE, ids::STONE),
+                (TEST_PLANKS, oak),
+                (TEST_SHAFT, oak),
+                (TEST_STEP, oak),
+                (TEST_WINDOW, iron),
+                (TEST_BIN, oak)
+            ]
         );
         assert_eq!(r.props(glow).count(), 0);
         assert_eq!(r.block_index(planks) as usize, r.vanilla_blocks + 3);
@@ -775,6 +852,17 @@ mod tests {
         assert_eq!((step.dampening, step.emission), (0, 1), "as bright as the sculk sensor it is shown as");
         assert!(step.has(flag::FLAMMABLE_LAVA) && !step.has(flag::BLOCK_ENTITY));
         assert_eq!(r.info(r.block(TEST_WINDOW).unwrap().default).hardness, 5.0, "the template's");
+        // One that holds items has a block entity named after it.
+        let bin = r.block(TEST_BIN).unwrap();
+        assert!(r.info(bin.default).has(flag::BLOCK_ENTITY) && !r.info(krate.default).has(flag::BLOCK_ENTITY));
+        assert_eq!(crate::data::block_entities::of_block(bin.name), Some(TEST_BIN));
+        let (name, held) = holds(TEST_BIN).unwrap();
+        assert_eq!((name, held.slots, held.opens), (TEST_BIN, 18, true));
+        assert_eq!(
+            [0, 8, 9, 17, 18, 64].map(|i| (held.takes_in(i), held.gives_from(i))),
+            [(true, false), (true, false), (false, true), (false, true), (false, false), (false, false)]
+        );
+        assert!([TEST_CRATE, "flint_test:nothing", "chest", "oak_planks"].iter().all(|b| holds(b).is_none()));
         // Tables grow by a copy of the template's row.
         let mut rows: Vec<u32> = (0..r.vanilla_states as u32).collect();
         r.extend_states(&mut rows);

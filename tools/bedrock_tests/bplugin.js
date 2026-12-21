@@ -152,10 +152,10 @@ async function gems(c, run, pack, eye, start) {
   const def = n => { const i = defs.findIndex(b => b.name === n); return i < 0 ? null : { at: i, nbt: full(defs[i].state) } }
   const oreDef = def('gems:ruby_ore'), blockDef = def('gems:ruby_block')
   const has = (d, ...parts) => d && parts.every(p => d.nbt.includes(p))
-  // (eight of them, in the order of their ids: the drive shaft, the gem cutter, the
-  // pedestal, the block, the grate, the ore, the pillar, the rod)
+  // (nine of them, in the order of their ids: the crusher, the drive shaft, the gem cutter,
+  // the pedestal, the block, the grate, the ore, the pillar, the rod)
   check('the plugin blocks are in the block list of StartGame', oreDef && blockDef && defs.length >= 133 && blockDef.at === defs.length - 5 && oreDef.at === defs.length - 3 &&
-    defs.filter(b => b.name.startsWith('minecraft:')).length === defs.length - 8, defs.length + ' blocks, ore at ' + (oreDef && oreDef.at) + ', block at ' + (blockDef && blockDef.at))
+    defs.filter(b => b.name.startsWith('minecraft:')).length === defs.length - 9, defs.length + ' blocks, ore at ' + (oreDef && oreDef.at) + ', block at ' + (blockDef && blockDef.at))
   check('they carry their look, hardness, tool and light', has(oreDef, '"minecraft:material_instances"', '"flint_gems_ruby_ore"', '"minecraft:destructible_by_mining"', '"minecraft:geometry.full_block"',
     '"minecraft:is_pickaxe_item_destructible"', '"minecraft:iron_tier_destructible"', '"requires_correct_tool_for_drops"') && !has(oreDef, '"minecraft:light_emission"') &&
     has(blockDef, '"flint_gems_ruby_block"', '"flint_gems_ruby_block_top"', '"minecraft:light_emission"', '"minecraft:stone_tier_destructible"') && /"value":\{"type":"float","value":3\}/.test(oreDef.nbt) &&
@@ -212,6 +212,7 @@ async function gems(c, run, pack, eye, start) {
   await gemOpen(c, run, eye, defs, reg, files, BigInt(start.runtime_entity_id))
   await gemShapes(c, run, eye, defs, files)
   await gemMachine(c, run, eye)
+  await gemCrusher(c, run, reg, eye)
   await gemCog(c, run, files, eye)
   await run('/clear')
 
@@ -578,6 +579,56 @@ async function gemMachine(c, run, eye) {
   const look = await run('/gems look')
   check('the plugin sees what a Bedrock player points at', look.some(t => /minecraft:\S+ 1\.6 blocks away, its up side/.test(t)), short(look))
   for (let i = 0; i < 3; i++) { input(c, eye); await sleep(50) }
+}
+
+// The gem crusher holds items. A Bedrock game opens a chest screen on a chest only, so this
+// player is shown one above the head for as long as the crusher's screen is open.
+async function gemCrusher(c, run, reg, eye) {
+  const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z)
+  const spot = { x: fx + 2, y: fy, z: fz }, head = { x: fx, y: fy + 2, z: fz }
+  const same = (a, b) => a && a.x === b.x && a.y === b.y && a.z === b.z
+  const idOf = name => (reg.find(i => i.name === name) || {}).runtime_id
+  const air = blockHash('minecraft:air') | 0
+  let nextReq = -301
+  const request = async (action) => {
+    const id = nextReq; nextReq -= 2
+    c.got.item_stack_response = []
+    c.queue('item_stack_request', { requests: [{ request_id: id, actions: [action], custom_names: [], cause: 'chat_public' }] })
+    await sleep(300)
+    const resp = (c.got.item_stack_response || []).flatMap(p => p.responses).find(x => x.request_id === id)
+    return resp && resp.status
+  }
+  await run('/clear')
+  await run(`/setblock ${spot.x} ${spot.y} ${spot.z} gems:crusher`)
+  for (const k of ['update_block', 'block_entity_data', 'container_open', 'container_close', 'inventory_content', 'inventory_slot']) c.got[k] = []
+  await run('/item replace entity BedPlug hotbar.0 with gems:ruby_ore 2')
+  const ore = (c.got.inventory_slot || []).filter(p => p.item && p.item.network_id === idOf('gems:ruby_ore')).pop() || { item: {} }
+  c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use', actions: [],
+    transaction_data: { action_type: 'click_block', trigger_type: 'player_input', block_position: spot, face: 4, hotbar_slot: 0, hand: 'main_hand',
+      held_item: ore.item, player_pos: eye, click_pos: { x: 0, y: 0.5, z: 0.5 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
+  await sleep(700)
+  const chest = ((c.got.block_entity_data || []).find(p => same(p.position, head)) || { nbt: { value: {} } }).nbt.value
+  const open = (c.got.container_open || [])[0] || {}
+  const content = (c.got.inventory_content || []).find(p => p.window_id === open.window_id) || { input: [] }
+  check('a plugin block that holds items opens on Bedrock as a chest with its name', same(open.coordinates, head) && chest.CustomName && chest.CustomName.value === 'Gem Crusher'
+    && content.input.length === 18 && content.input.every(i => i.network_id === 0), short(open) + ' ' + short(chest) + ' ' + content.input.length)
+  // The ore goes into the upper row; the third row of the screen is not there.
+  const beyond = await request({ type_id: 'place', legacy_type_id: 1, count: 1, source: slot('hotbar', 0, ore.item.stack_id || 0), destination: slot('container', 20, 0) })
+  c.got.inventory_slot = []
+  const put = await request({ type_id: 'place', legacy_type_id: 1, count: 2, source: slot('hotbar', 0, ore.item.stack_id || 0), destination: slot('container', 0, 0) })
+  await sleep(2600)
+  const rubies = (c.got.inventory_slot || []).filter(p => p.window_id === open.window_id && p.slot === 9).pop() || { item: {} }
+  check('the ore a Bedrock player puts in is crushed, and a slot it does not have takes nothing', beyond === 'error' && put === 'ok' && rubies.item.network_id === idOf('gems:ruby') && rubies.item.count === 6,
+    beyond + ' ' + put + ' ' + short(c.got.inventory_slot))
+  const took = await request({ type_id: 'place', legacy_type_id: 1, count: 6, source: slot('container', 9, rubies.item.stack_id || 0), destination: slot('hotbar', 3, 0) })
+  c.got.update_block = []
+  c.queue('container_close', { window_id: open.window_id, window_type: 'container', server: false })
+  await sleep(400)
+  const back = (c.got.update_block || []).filter(p => same(p.position, head) && p.layer === 0).map(p => p.block_runtime_id)
+  const have = await run('/clear BedPlug gems:ruby 0')
+  check('its rubies can be taken out, and closing it shows the real block again', took === 'ok' && short(back) === short([air]) && have.some(t => t.includes('6')), took + ' ' + short(back) + ' ' + short(have))
+  await run(`/setblock ${spot.x} ${spot.y} ${spot.z} minecraft:air`)
+  await run('/clear')
 }
 
 async function gemCog(c, run, files, eye) {

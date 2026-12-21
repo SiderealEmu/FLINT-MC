@@ -34,7 +34,9 @@
 
 use super::models::{self, Model};
 use super::zip::Zip;
-use super::{BlockDrops, BlockLook, BlockMaterial, BlockShape, BlockTurn, CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe, ToolLevel};
+use super::{
+    BlockDrops, BlockHolds, BlockLook, BlockMaterial, BlockShape, BlockTurn, CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe, ToolLevel,
+};
 use crate::data::blocks::{self, Custom};
 use crate::data::{items, java_blocks};
 use crate::game::ItemStack;
@@ -277,6 +279,27 @@ fn block_problem(b: &CustomBlock) -> Option<String> {
             (!b.blast_resistance.is_finite() || !(0.0..=3.6e6).contains(&b.blast_resistance)).then(|| "its blast resistance must be 0 to 3,600,000".into())
         })
         .or_else(|| (b.light > 15).then(|| "its light must be 0 to 15".into()))
+        .or_else(|| b.holds.as_ref().and_then(holds_problem))
+}
+
+/// What is wrong with the slots a block is to have for items, if anything.
+fn holds_problem(h: &BlockHolds) -> Option<String> {
+    let n = h.slots as usize;
+    if n == 0 || n > blocks::MAX_SLOTS {
+        return Some(format!("it can hold items in 1 to {} slots, not {n}", blocks::MAX_SLOTS));
+    }
+    if h.opens && n % 9 != 0 {
+        return Some(format!("a block that opens has rows of 9 slots, and {n} do not fill theirs"));
+    }
+    let beyond = [&h.takes, &h.gives].into_iter().flatten().flatten().find(|s| **s >= h.slots)?;
+    Some(format!("it names slot {beyond}, and its {n} slots are counted from 0"))
+}
+
+/// The same for the block table.
+fn holds_of(h: &BlockHolds) -> blocks::Holds {
+    let all = u64::MAX >> (64 - h.slots.clamp(1, 64) as u32);
+    let bits = |slots: &Option<Vec<u8>>| slots.as_ref().map_or(all, |v| v.iter().fold(0, |m, s| m | 1 << s));
+    blocks::Holds { slots: h.slots, opens: h.opens, takes: bits(&h.takes), gives: bits(&h.gives) }
 }
 
 /// Whether some of these pictures have places one can see through, and whether some of
@@ -560,6 +583,7 @@ impl Checked {
                     turn: turn_of(b.turns),
                     look: look_of(b.look),
                     shape: shape_of(b.shape),
+                    holds: b.holds.as_ref().map(holds_of),
                 }
             })
             .collect()
@@ -736,6 +760,11 @@ impl Registry {
     /// A plugin item by its id (`gems:ruby`).
     pub fn item(&self, id: &str) -> Option<&Item> {
         self.by_id.get(id).map(|&i| &self.items[i])
+    }
+
+    /// Whether any plugin block holds items.
+    pub fn any_holds(&self) -> bool {
+        self.blocks.iter().any(|b| blocks::holds(&b.id).is_some())
     }
 
     /// A plugin block by its id (`gems:ruby_block`).
@@ -1357,6 +1386,7 @@ pub mod tests {
             look: BlockLook::Solid,
             model: None,
             shape: BlockShape::Cube,
+            holds: None,
         }
     }
 
@@ -1443,10 +1473,18 @@ pub mod tests {
                 shape: BlockShape::Slab,
                 ..block("step", "Step")
             };
+            // Two rows of slots that open: hoppers fill the upper one and empty the lower one.
+            let bin = CustomBlock {
+                material: BlockMaterial::Wood,
+                hardness: 2.0,
+                blast_resistance: 3.0,
+                holds: Some(BlockHolds { slots: 18, opens: true, takes: Some((0..9).collect()), gives: Some((9..18).collect()) }),
+                ..block("wood_bin", "Wood Bin")
+            };
             let shard = CustomItem { max_stack: 16, ..item("shard", "Shard") };
             let declared = Declared {
                 items: vec![("flint_test".into(), shard)],
-                blocks: [planks, stone, krate, window, shaft, step, axle].map(|b| ("flint_test".to_string(), b)).into(),
+                blocks: [planks, stone, krate, window, shaft, step, axle, bin].map(|b| ("flint_test".to_string(), b)).into(),
                 icons: Vec::new(),
                 recipes: Vec::new(),
                 loot: Vec::new(),
@@ -1696,7 +1734,7 @@ pub mod tests {
         assert!(java.iter().any(|(n, _)| n == "assets/flint_test/textures/block/crate_front.png"));
         let states = parsed(&java, "assets/minecraft/blockstates/note_block.json");
         let ways = plugin_states(&test.blocks);
-        assert_eq!(ways.len(), 19);
+        assert_eq!(ways.len(), 20);
         let carriers = java_blocks::carriers(bodies(&test.blocks));
         let note = carriers.iter().find(|c| c.name == java_blocks::CARRIER).unwrap();
         // (After the three states of the axle, which the note block does not carry.)
@@ -2054,5 +2092,32 @@ pub mod tests {
         let bedrock = super::super::zip::read(&reg.bedrock.zip);
         let second = Image::decode_png(file(&bedrock, "font/glyph_E4.png")).expect("a picture");
         assert_eq!((second.w, second.get(0, 0), second.get(2, 0)), (32, red, [0, 0, 0, 0]));
+    }
+
+    #[test]
+    fn a_block_holds_items_in_the_slots_it_has() {
+        let bin = |name: &str, slots, opens, takes: Option<&[u8]>, gives: Option<&[u8]>| CustomBlock {
+            holds: Some(BlockHolds { slots, opens, takes: takes.map(Into::into), gives: gives.map(Into::into) }),
+            ..block(name, "Bin")
+        };
+        let blocks = [
+            bin("all", 54, true, None, None),
+            bin("one", 1, false, None, Some(&[])),
+            bin("some", 5, false, Some(&[0, 2]), Some(&[4, 4])),
+            // Left out: no slots, too many, rows that are not full, slots it does not have.
+            bin("none", 0, false, None, None),
+            bin("many", 63, true, None, None),
+            bin("uneven", 10, true, None, None),
+            bin("beyond", 9, true, None, Some(&[9])),
+        ];
+        let checked = check(Declared { blocks: blocks.map(|b| ("t".to_string(), b)).into(), ..Default::default() });
+        let held: Vec<_> = checked.customs().into_iter().map(|c| (c.name, c.holds.unwrap())).collect();
+        let holds = |slots, opens, takes, gives| blocks::Holds { slots, opens, takes, gives };
+        let all = (1 << 54) - 1;
+        assert_eq!(held, [("t:all", holds(54, true, all, all)), ("t:one", holds(1, false, 1, 0)), ("t:some", holds(5, false, 0b101, 0b10000))]);
+        assert_eq!(
+            holds_problem(&BlockHolds { slots: 9, opens: true, takes: None, gives: Some(vec![9]) }).unwrap(),
+            "it names slot 9, and its 9 slots are counted from 0"
+        );
     }
 }

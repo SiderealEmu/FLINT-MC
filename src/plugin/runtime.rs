@@ -22,7 +22,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.19.0";
+pub const API_VERSION: &str = "0.20.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -731,6 +731,10 @@ impl Runtime {
 
     pub fn on_redstone(&mut self, host: &mut (dyn Host + 'static), pos: BlockPos, block: &str, power: u8, was: u8) {
         self.tell(host, Ev::Redstone, |b, s| b.flint_plugin_events().call_on_redstone(s, pos, block, power, was));
+    }
+
+    pub fn on_contents_change(&mut self, host: &mut (dyn Host + 'static), pos: BlockPos, block: &str) {
+        self.tell(host, Ev::ContentsChange, |b, s| b.flint_plugin_events().call_on_contents_change(s, pos, block));
     }
 
     pub fn on_swap_hands(&mut self, host: &mut (dyn Host + 'static), player: &Player) -> bool {

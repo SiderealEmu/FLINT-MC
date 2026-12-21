@@ -625,7 +625,7 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   `.wasm` file into `plugins/` and it works for Java and Bedrock players alike, with nothing
   installed on their side: plugin commands appear in both editions' command lists, and
   messages, titles, items, mobs, blocks, sounds and particles reach each edition as its own
-  packets. Plugins handle 30 kinds of events, most of them cancellable: logins, chat,
+  packets. Plugins handle more than 30 kinds of events, most of them cancellable: logins, chat,
   commands with tab completion, what players do (blocks, items, movement, sneaking, game
   modes, dimensions), mobs spawning, being hurt and dying, explosions, and blocks changing
   by themselves (growth, fire, fluids, redstone), which goes through one check at the
@@ -662,7 +662,10 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   into containers and take them out by the rules hoppers have, and show the cracks of a
   block it digs: a Java game is sent each of the ten steps, a Bedrock game moves the cracks
   on by itself and is told the pace that has them where the machine will be when its next
-  step is due.
+  step is due. A plugin block can hold items too: it then has a block entity whose type is
+  the block's own id, saved with the chunk and never sent to clients, and goes through the
+  same code as chests for screens, hoppers, comparators, commands and spilling. The plugin
+  is told once a tick of the blocks whose items changed, in a fixed order.
   A plugin also says what it wants on a player's screen without knowing the edition. A
   form (a menu of buttons, a yes-or-no question, or fields to fill in: text, a switch, a
   choice, a slider) is sent as a Bedrock form or as a Java dialog built for that one
@@ -1485,7 +1488,9 @@ identity, so a login naming a player who is already on the console is taken as a
   and no stop from the server, sees no second break effect, and cannot finish a dig
   sooner than the block allows; a grate and a drive shaft that is not drawn are sent as leaf
   states the pack gives their models, real leaves never are, and a rod turns in the
-  shaft's place until it is broken; on Bedrock the blocks are in StartGame's block list
+  shaft's place until it is broken; a gem crusher opens as a chest with its name, crushes
+  the ore put into it while its screen is open, is filled and emptied by hoppers and goes on
+  with its work after a reload; on Bedrock the blocks are in StartGame's block list
   with their look, hardness and tool, their textures and sounds are in the pack, their
   items are block items, placing sends the block's own id and digging takes its own
   time; on both, `/setblock`, `/fill`, `/give` and `/clear` take the plugin's ids. For

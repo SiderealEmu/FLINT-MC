@@ -357,7 +357,7 @@ mod tests {
         let mut b = Vec::new();
         write_definitions(&mut b, VANILLA);
         let list = read_list(&b);
-        assert_eq!(list.len(), 125 + 7);
+        assert_eq!(list.len(), 125 + 8);
         assert_eq!(list[124].0, "minecraft:green_concrete_stairs", "vanilla's come first, untouched");
         let has = |lines: &[String], l: &str| assert!(lines.iter().any(|x| x == l), "no {l} in {lines:#?}");
         // A block that turns: a property of its own with the Java values, and a turn for

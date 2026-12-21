@@ -269,7 +269,7 @@ mod tests {
         let count = rd.var().unwrap() as usize;
         let mut states: Vec<u16> = (r.vanilla_states as u16..r.state_count() as u16).collect();
         states.retain(|&s| r.block_of(s).name != crate::data::blocks::TEST_SHAFT || s == r.block_of(s).base);
-        assert_eq!((count, states.len()), (17, 17));
+        assert_eq!((count, states.len()), (18, 18));
         let mut seen = Vec::new();
         for state in states {
             let id = rd.str(256).unwrap();

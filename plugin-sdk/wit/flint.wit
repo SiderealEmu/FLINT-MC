@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.19.0;
+package flint:plugin@0.20.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -528,6 +528,28 @@ interface types {
         model: option<string>,
         /// What players walk against and point at.
         shape: block-shape,
+        /// The items it holds, if it is to hold any.
+        holds: option<block-holds>,
+    }
+
+    /// Items a block of a plugin's own holds, as a chest or a furnace does. The world keeps
+    /// them, the block drops them when it goes, comparators read how full it is, and
+    /// `container`, `set-container-slot`, `insert-item` and `extract-item` reach them.
+    /// Hoppers and droppers fill and empty it. When its items change the plugin hears of it
+    /// (`on-contents-change`). A block that holds items cannot be pushed by pistons.
+    record block-holds {
+        /// How many slots, 1 to 54. (With fewer than an earlier version of the plugin had,
+        /// what was in the last ones is lost.)
+        slots: u8,
+        /// A player who uses the block sees its slots in a chest screen with the block's
+        /// name on it and can put items in and take them out. `slots` is then a multiple of
+        /// 9, a row each. Cancel `on-interact` to keep it shut.
+        opens: bool,
+        /// The slots hoppers and `insert-item` put items in, counted from 0. Without this
+        /// all of them.
+        takes: option<list<u8>>,
+        /// The slots hoppers and `extract-item` take items from. Without this all of them.
+        gives: option<list<u8>>,
     }
 
     /// What a block of a plugin's own takes up in the world: what players and mobs walk
@@ -1560,6 +1582,13 @@ interface events {
     /// block changes, as vanilla's blocks hear it, so a block placed where there is power
     /// already hears nothing until then: ask `redstone-power` in `on-block-place`.
     on-redstone: func(pos: block-pos, block: string, power: u8, was: u8) -> outcome;
+    /// The items in a block of a plugin's own (`custom-block.holds`) changed: a hopper, a
+    /// player or a command put something in or took something out. It comes at the end of
+    /// the tick, once for each block however much changed; `container` says what it holds
+    /// now. What plugins change themselves is not told. It also comes when a chunk with
+    /// such a block with items in it comes into play, after a restart too, so that a
+    /// machine can go on with its work.
+    on-contents-change: func(pos: block-pos, block: string) -> outcome;
 
     // ----- forms -----
 

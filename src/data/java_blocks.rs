@@ -412,13 +412,13 @@ mod tests {
         // plugin blocks: distinct note block states that no real note block is shown as
         // (the test crate turns six ways: six states, each with a carrier of its own)
         let custom: Vec<u16> = (reg.vanilla_states as u16..reg.state_count() as u16).filter(|&s| reg.info(s).dampening == 15).collect();
-        assert_eq!(custom.len(), 8);
+        assert_eq!(custom.len(), 9);
         let sent: Vec<u16> = custom.iter().map(|&s| shown(s)).collect();
-        assert_eq!(sent.iter().collect::<std::collections::BTreeSet<_>>().len(), 8);
+        assert_eq!(sent.iter().collect::<std::collections::BTreeSet<_>>().len(), 9);
         let all = carriers(blocks());
         let all = &all.iter().find(|c| c.name == CARRIER).unwrap().variants;
         assert_eq!(all.len(), 1350);
-        assert_eq!(all.iter().filter(|v| v.carries.is_some()).count(), 8);
+        assert_eq!(all.iter().filter(|v| v.carries.is_some()).count(), 9);
         for (&state, &s) in custom.iter().zip(&sent) {
             let k = state as usize - reg.vanilla_states;
             assert_eq!(reg.block_of(s).name, CARRIER);

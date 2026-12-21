@@ -59,6 +59,13 @@ pub(super) struct Mobs {
     pub(super) raids: raids::Raids,
 }
 
+impl Mobs {
+    /// The chunks whose entities are in the world, or about to be (in no order).
+    pub(super) fn chunks_in_play(&self) -> Vec<(i32, i32)> {
+        self.chunks.keys().copied().collect()
+    }
+}
+
 /// A chunk's saved entities.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Saved {

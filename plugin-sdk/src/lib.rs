@@ -50,13 +50,13 @@ pub mod bindings {
 }
 
 pub use bindings::flint::plugin::types::{
-    ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockInfo, BlockLook, BlockMaterial, BlockPos, BlockShape,
-    BlockTurn, Book, BossBar, BrewingInput, ButtonForm, ChatOutcome, ChunkPos, CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation,
-    CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe, DbRows, DbValue, Dimension, Direction, DropdownField, Edition, Effect, Enchantment, Entity,
-    ExplodeOutcome, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu,
-    ItemStack, Location, LogLevel, LoginOutcome, LootChange, LootEdit, LootEntry, LootPool, MenuClick, MenuItem, ModelAxis, ModelPose, Outcome, PermissionSpec,
-    Player, PluginInfo, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ServerInfo, ShapedInput, SignOutcome, SliderField, SmithingInput,
-    TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Vec3, Weather,
+    ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockHolds, BlockInfo, BlockLook, BlockMaterial, BlockPos,
+    BlockShape, BlockTurn, Book, BossBar, BrewingInput, ButtonForm, ChatOutcome, ChunkPos, CommandSender, CommandSpec, ConfirmForm, Content, CookingInput,
+    CookingStation, CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe, DbRows, DbValue, Dimension, Direction, DropdownField, Edition, Effect,
+    Enchantment, Entity, ExplodeOutcome, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, InputForm,
+    ItemBehaviour, ItemMenu, ItemStack, Location, LogLevel, LoginOutcome, LootChange, LootEdit, LootEntry, LootPool, MenuClick, MenuItem, ModelAxis, ModelPose,
+    Outcome, PermissionSpec, Player, PluginInfo, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ServerInfo, ShapedInput, SignOutcome,
+    SliderField, SmithingInput, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Vec3, Weather,
 };
 
 /// What a plugin can ask of the server.
@@ -68,11 +68,11 @@ pub mod server {
 pub mod prelude {
     pub use crate::server;
     pub use crate::{
-        ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrops, BlockInfo, BlockLook, BlockMaterial, BlockPos, BlockShape, BlockTurn,
-        Book, BossBar, ChatOutcome, ChunkPos, Command, CommandSender, Content, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe,
-        DbRows, DbValue, Dimension, Direction, Edition, Effect, Enchantment, Entity, ExplodeOutcome, FoodSpec, Form, FormResponse, FormValue, GameMode, Hand,
-        HttpRequest, HttpResponse, ItemMenu, ItemStack, Location, LoginOutcome, LootChange, LootPool, MenuClick, ModelAxis, ModelPose, Outcome, Player, Plugin,
-        ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, SignOutcome, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Vec3, Weather,
+        ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrops, BlockHolds, BlockInfo, BlockLook, BlockMaterial, BlockPos, BlockShape,
+        BlockTurn, Book, BossBar, ChatOutcome, ChunkPos, Command, CommandSender, Content, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomModel,
+        CustomRecipe, DbRows, DbValue, Dimension, Direction, Edition, Effect, Enchantment, Entity, ExplodeOutcome, FoodSpec, Form, FormResponse, FormValue,
+        GameMode, Hand, HttpRequest, HttpResponse, ItemMenu, ItemStack, Location, LoginOutcome, LootChange, LootPool, MenuClick, ModelAxis, ModelPose, Outcome,
+        Player, Plugin, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, SignOutcome, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Vec3, Weather,
     };
     pub use crate::{db, http, permission};
 }
@@ -287,6 +287,14 @@ pub trait Plugin: 'static {
     /// receives changed from `was` to `power` (0 to 15). Heard when something next to it
     /// changes, as vanilla's blocks hear it.
     fn on_redstone(&mut self, pos: BlockPos, block: String, power: u8, was: u8) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// The items in one of this server's plugin blocks (`block`, its id and state) changed: a
+    /// hopper, a player or a command put something in or took something out. Told once a tick
+    /// for each block; [`server::container`] says what it holds now. What plugins change
+    /// themselves is not told. It also comes when a block with items in it comes into play
+    /// with its chunk (after a restart too), so that a machine can go on with its work.
+    fn on_contents_change(&mut self, pos: BlockPos, block: String) -> Outcome {
         Outcome::Unhandled
     }
     /// A task from [`server::schedule`] is due.
@@ -730,6 +738,31 @@ impl ModelPose {
     }
 }
 
+impl BlockHolds {
+    /// Room for items in `slots` places (1 to 54) that players do not see: only the plugin,
+    /// hoppers and commands reach them.
+    pub fn new(slots: u8) -> BlockHolds {
+        BlockHolds { slots, opens: false, takes: None, gives: None }
+    }
+    /// `rows` rows of nine slots (1 to 6) in a chest screen for whoever uses the block. (A
+    /// Bedrock screen always has three rows or six; items stay only in the ones there are.)
+    pub fn chest(rows: u8) -> BlockHolds {
+        BlockHolds { slots: rows.saturating_mul(9), opens: true, takes: None, gives: None }
+    }
+    /// The slots hoppers (and [`server::insert_item`]) put items in, counted from 0; all of
+    /// them unless you say. An empty list keeps hoppers from filling the block.
+    pub fn takes(mut self, slots: impl IntoIterator<Item = u8>) -> BlockHolds {
+        self.takes = Some(slots.into_iter().collect());
+        self
+    }
+    /// The slots hoppers (and [`server::extract_item`]) take items from; all of them unless
+    /// you say.
+    pub fn gives(mut self, slots: impl IntoIterator<Item = u8>) -> BlockHolds {
+        self.gives = Some(slots.into_iter().collect());
+        self
+    }
+}
+
 impl CustomBlock {
     /// A block of this plugin's own: its name within the plugin (`ruby_block` makes
     /// `<plugin id>:ruby_block`, the id of the block and of the item that places it),
@@ -757,6 +790,7 @@ impl CustomBlock {
             look: BlockLook::Solid,
             model: None,
             shape: BlockShape::Cube,
+            holds: None,
         }
     }
     /// What it is made of, which also sets how hard it is to that material's usual
@@ -829,6 +863,13 @@ impl CustomBlock {
     /// goes through a block of another shape.
     pub fn shape(mut self, shape: BlockShape) -> CustomBlock {
         self.shape = shape;
+        self
+    }
+    /// It holds items, as a chest or a furnace does: `.holds(BlockHolds::chest(3))`. The
+    /// world keeps them, hoppers fill and empty it, comparators read it, it drops them when it
+    /// breaks, and [`Plugin::on_contents_change`] tells when they change.
+    pub fn holds(mut self, holds: BlockHolds) -> CustomBlock {
+        self.holds = Some(holds);
         self
     }
     /// How long it takes to dig: 0.5 is dirt, 1.5 stone, 3 an ore, 50 obsidian. Below 0
@@ -1830,6 +1871,9 @@ pub mod rt {
         }
         fn on_redstone(pos: BlockPos, block: String, power: u8, was: u8) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_redstone(pos, block, power, was))
+        }
+        fn on_contents_change(pos: BlockPos, block: String) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_contents_change(pos, block))
         }
         fn on_entity_spawn(entity: Entity) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_entity_spawn(entity))

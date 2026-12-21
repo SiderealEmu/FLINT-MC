@@ -1,6 +1,6 @@
 //! Items and blocks of a plugin's own: a ruby, a magic wand, ruby tools, a ruby helmet, a
 //! sweet, a smithing template, a tonic, ruby ore, a block of ruby, a ruby pillar, a gem
-//! cutter, a ruby grate, a drive shaft, a ruby rod and a pedestal.
+//! cutter, a ruby grate, a drive shaft, a ruby rod, a pedestal and a gem crusher.
 //!
 //! The plugin says what its items and blocks are once, in `content`: a name, a picture
 //! and a few traits each. Flint does the rest for both editions: it builds a resource
@@ -30,6 +30,9 @@
 //!   `show_cracks`, `insert_item`); with nothing in front it cuts a ruby. It gives off a
 //!   signal for a second (`on_redstone`, `set_redstone_output`), while the ruby cog on its
 //!   front spins;
+//! - a gem crusher holds items, as a furnace does: use it to look into it, or let hoppers
+//!   fill and empty it. It crushes the ruby ore in its upper row into three rubies each,
+//!   which come out in the lower row (`BlockHolds`, `on_contents_change`);
 //! - `/gems` hands out a wand, rubies and the two blocks (operators), `/gems count`
 //!   counts rubies, `/gems cog` puts a spinning cog over the player's head, `/gems look`
 //!   tells what the player points at (`Player::looking_at`).
@@ -47,7 +50,7 @@
 //! smelts into a ruby, a ruby on a stick is a wand, rubies and sticks make the tools and
 //! the helmet, a ruby and sugar make candied rubies, a block of redstone cuts into
 //! rubies, blocks of ruby stack into pillars, iron around a ruby makes a gem cutter, iron
-//! bars and a ruby make a grate, iron on both sides of a ruby makes a drive shaft, a ruby on
+//! bars and a ruby make a grate, cobblestone and rubies around a hopper a gem crusher, iron on both sides of a ruby makes a drive shaft, a ruby on
 //! iron makes ruby rods and on a smooth stone slab a pedestal, a
 //! ruby upgrade turns a diamond pickaxe into a ruby one (enchantments kept),
 //! and a ruby brewed into an awkward potion makes a ruby tonic.
@@ -90,6 +93,32 @@ struct Gems {
     spinning: HashMap<u32, i32>,
     /// Gem cutters digging the block in front of them, by the timer that keeps them going.
     digging: HashMap<u32, Dig>,
+    /// Gem crushers with an ore in the works, by the timer that finishes it.
+    crushing: HashMap<u32, BlockPos>,
+}
+
+impl Gems {
+    /// Set a gem crusher to work on its next ore, unless it is at work already or has none.
+    fn crush(&mut self, pos: BlockPos) {
+        let ready = server::container(pos).is_some_and(|slots| next_ore(&slots).is_some());
+        if ready && !self.crushing.values().any(|p| *p == pos) {
+            self.crushing.insert(server::schedule(CRUSH, 0), pos);
+        }
+    }
+
+    /// An ore is crushed (if it is still there): its rubies take its place, one row down.
+    fn crushed(&mut self, pos: BlockPos) {
+        let Some(slots) = server::container(pos).filter(|_| server::get_block(pos).starts_with(CRUSHER)) else { return };
+        let Some((ore, out)) = next_ore(&slots) else { return };
+        let left = slots[ore].clone().map(|s| ItemStack { count: s.count - 1, ..s }).filter(|s| s.count > 0);
+        let rubies = slots[out].as_ref().map_or(0, |s| s.count) + CRUSHED;
+        let _ = server::set_container_slot(pos, ore as u32, left.as_ref());
+        let _ = server::set_container_slot(pos, out as u32, Some(&ItemStack::new(RUBY, rubies)));
+        let top = Location { y: pos.y as f64 + 1.1, ..middle(pos) };
+        server::play_sound("minecraft:block.grindstone.use", top, 0.5, 1.4, None);
+        let _ = server::spawn_particle("minecraft:crit", top, 8, Vec3 { x: 0.25, y: 0.1, z: 0.25 }, 0.1, None);
+        self.crush(pos);
+    }
 }
 
 /// A gem cutter at work on a block.
@@ -136,6 +165,19 @@ impl Dig {
 
 const GEM_CUTTER: &str = "gems:gem_cutter";
 const DRIVE_SHAFT: &str = "gems:drive_shaft";
+const CRUSHER: &str = "gems:crusher";
+/// Ticks a gem crusher takes for an ore, and the rubies in it.
+const CRUSH: u32 = 20;
+const CRUSHED: u8 = 3;
+
+/// The next ore in a gem crusher and the slot its rubies go to, if it has both. Its upper row
+/// (slots 0 to 8) is for ore, its lower row (9 to 17) for rubies.
+fn next_ore(slots: &[Option<ItemStack>]) -> Option<(usize, usize)> {
+    let ore = slots.iter().take(9).position(|s| s.as_ref().is_some_and(|s| s.id == RUBY_ORE))?;
+    let room = |s: &Option<ItemStack>| s.as_ref().is_none_or(|s| s.id == RUBY && s.count + CRUSHED <= 64);
+    let out = slots.iter().skip(9).position(room)?;
+    Some((ore, 9 + out))
+}
 
 /// The way a gem cutter's front faces, from its state.
 fn facing(block: &str) -> Direction {
@@ -292,6 +334,15 @@ impl Plugin for Gems {
                     .model("pedestal")
                     .shape(BlockShape::Slab),
             )
+            // It holds items: two rows of slots that open like a chest. Hoppers put items in
+            // the upper row only and take them from the lower row only.
+            .block(
+                CustomBlock::new("crusher", "Gem Crusher", include_bytes!("../assets/crusher.png"))
+                    .top(include_bytes!("../assets/crusher_top.png"))
+                    .hardness(3.5)
+                    .needs(ToolLevel::Wood)
+                    .holds(BlockHolds::chest(2).takes(0..9).gives(9..18)),
+            )
             // A picture for text: the ruby again, as tall as a line.
             .icon(CustomIcon::new("gem", include_bytes!("../assets/ruby.png")))
             // A model: a ruby cog on an iron axle, as a Java block model (Blockbench's
@@ -322,6 +373,13 @@ impl Plugin for Gems {
             .recipe(CustomRecipe::shaped("drive_shaft", &["I", "R", "I"]).key('I', "minecraft:iron_ingot").key('R', RUBY).makes(DRIVE_SHAFT, 4))
             .recipe(CustomRecipe::shaped("ruby_rod", &["R", "I"]).key('I', "minecraft:iron_ingot").key('R', RUBY).makes("gems:ruby_rod", 4))
             .recipe(CustomRecipe::shaped("pedestal", &["R", "S"]).key('S', "minecraft:smooth_stone_slab").key('R', RUBY).makes("gems:pedestal", 1))
+            .recipe(
+                CustomRecipe::shaped("crusher", &["R R", "CHC", "CCC"])
+                    .key('R', RUBY)
+                    .key('C', "minecraft:cobblestone")
+                    .key('H', "minecraft:hopper")
+                    .makes(CRUSHER, 1),
+            )
             .recipe(CustomRecipe::shapeless("ruby", &[RUBY_BLOCK]).makes(RUBY, 9))
             .recipe(
                 CustomRecipe::cooking("ruby_from_ore", RUBY_ORE)
@@ -499,8 +557,20 @@ impl Plugin for Gems {
                 self.digging.insert(server::schedule(BITE, 0), dig);
             }
         }
+        if let Some(pos) = self.crushing.remove(&task) {
+            self.crushed(pos);
+        }
         if let Some(cog) = self.spinning.remove(&task) {
             let _ = server::spin_model(cog, ModelAxis::Y, 0.0);
+        }
+        Outcome::Allow
+    }
+
+    /// Something was put into a gem crusher or taken out of it, or it is back in play with its
+    /// chunk: it may have an ore to crush now, or room for rubies.
+    fn on_contents_change(&mut self, pos: BlockPos, block: String) -> Outcome {
+        if block.starts_with(CRUSHER) {
+            self.crush(pos);
         }
         Outcome::Allow
     }

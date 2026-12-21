@@ -103,6 +103,8 @@ struct Mock {
     lying: Vec<(i32, ItemStack, Location)>,
     /// What a line meets, whoever draws it.
     ahead: Option<RayHit>,
+    /// What blocks hold, by where they are.
+    held: HashMap<(i32, i32, i32), Vec<Option<ItemStack>>>,
 }
 
 impl Mock {
@@ -271,6 +273,14 @@ impl Host for Mock {
     fn extract_item(&mut self, pos: BlockPos, id: Option<&str>, count: u8, side: Option<Direction>) -> Result<Option<ItemStack>, String> {
         self.log.push(format!("extract {} {} {} {id:?} {count} {side:?}", pos.x, pos.y, pos.z));
         Ok(None)
+    }
+    fn container(&mut self, pos: BlockPos) -> Option<Vec<Option<ItemStack>>> {
+        self.held.get(&(pos.x, pos.y, pos.z)).cloned()
+    }
+    fn set_container_slot(&mut self, pos: BlockPos, slot: u32, item: Option<&ItemStack>) -> Result<(), String> {
+        self.log.push(format!("slot {slot} {}", item.map_or("-".into(), |i| format!("{} {}", i.id, i.count))));
+        self.held.get_mut(&(pos.x, pos.y, pos.z)).ok_or("nothing there holds items")?[slot as usize] = item.cloned();
+        Ok(())
     }
     fn set_item_entity(&mut self, id: i32, item: &ItemStack) -> Result<(), String> {
         self.log.push(format!("lying {id} {} {}", item.id, item.count));
@@ -602,19 +612,36 @@ fn plugins_bring_their_own_items() {
             ("ruby_grate", "Ruby Grate", BlockMaterial::Metal, 5.0, 0, ToolLevel::Hand),
             ("drive_shaft", "Drive Shaft", BlockMaterial::Metal, 2.0, 0, ToolLevel::Hand),
             ("ruby_rod", "Ruby Rod", BlockMaterial::Metal, 0.5, 14, ToolLevel::Hand),
-            ("pedestal", "Pedestal", BlockMaterial::Stone, 1.5, 0, ToolLevel::Hand)
+            ("pedestal", "Pedestal", BlockMaterial::Stone, 1.5, 0, ToolLevel::Hand),
+            ("crusher", "Gem Crusher", BlockMaterial::Stone, 3.5, 0, ToolLevel::Wood)
         ]
     );
     // the pillar lies along an axis as a log does; the cutter faces the player, with a front
     assert_eq!((declared.blocks[2].1.turns, declared.blocks[3].1.turns), (BlockTurn::Axis, BlockTurn::Facing));
     assert_eq!(
         declared.blocks.iter().map(|(_, b)| b.look).collect::<Vec<_>>(),
-        [BlockLook::Solid, BlockLook::Solid, BlockLook::Solid, BlockLook::Solid, BlockLook::SeeThrough, BlockLook::Unseen, BlockLook::Solid, BlockLook::Solid]
+        [
+            BlockLook::Solid,
+            BlockLook::Solid,
+            BlockLook::Solid,
+            BlockLook::Solid,
+            BlockLook::SeeThrough,
+            BlockLook::Unseen,
+            BlockLook::Solid,
+            BlockLook::Solid,
+            BlockLook::Solid
+        ]
     );
     assert_eq!(
-        declared.blocks[4..].iter().map(|(_, b)| (b.shape, b.model.as_deref())).collect::<Vec<_>>(),
+        declared.blocks[4..8].iter().map(|(_, b)| (b.shape, b.model.as_deref())).collect::<Vec<_>>(),
         [(BlockShape::Cube, None), (BlockShape::Rod, Some("shaft")), (BlockShape::Rod, None), (BlockShape::Slab, Some("pedestal"))]
     );
+    // the crusher holds two rows of items: hoppers fill the upper one and empty the lower one
+    let held: Vec<bool> = declared.blocks.iter().map(|(_, b)| b.holds.is_some()).collect();
+    assert_eq!(held, [false, false, false, false, false, false, false, false, true]);
+    let holds = declared.blocks[8].1.holds.as_ref().unwrap();
+    assert_eq!((holds.slots, holds.opens), (18, true));
+    assert_eq!((holds.takes.as_deref(), holds.gives.as_deref()), (Some(&[0, 1, 2, 3, 4, 5, 6, 7, 8][..]), Some(&[9, 10, 11, 12, 13, 14, 15, 16, 17][..])));
     assert!(declared.blocks[3].1.front.is_some() && declared.blocks[2].1.front.is_none());
     assert!(matches!(&declared.blocks[0].1.drops, BlockDrops::Items(d) if (d.item.as_str(), d.min, d.max) == ("gems:ruby", 1, 2)));
     assert!(matches!(declared.blocks[1].1.drops, BlockDrops::Itself));
@@ -641,9 +668,19 @@ fn plugins_bring_their_own_items() {
     assert!(sweet.on_consume.contains("minecraft:speed"));
     assert_eq!(
         reg.blocks.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(),
-        ["gems:drive_shaft", "gems:gem_cutter", "gems:pedestal", "gems:ruby_block", "gems:ruby_grate", "gems:ruby_ore", "gems:ruby_pillar", "gems:ruby_rod"]
+        [
+            "gems:crusher",
+            "gems:drive_shaft",
+            "gems:gem_cutter",
+            "gems:pedestal",
+            "gems:ruby_block",
+            "gems:ruby_grate",
+            "gems:ruby_ore",
+            "gems:ruby_pillar",
+            "gems:ruby_rod"
+        ]
     );
-    assert_eq!(content::plugin_states(&reg.blocks).len(), 3 + 6 + 4 + 1 + 1 + 1 + 3 + 3, "a state for each way a block turns");
+    assert_eq!(content::plugin_states(&reg.blocks).len(), 1 + 3 + 6 + 4 + 1 + 1 + 1 + 3 + 3, "a state for each way a block turns");
     // The rod and the pedestal are smaller than a cube, so light goes through them.
     let of = |id: &str| reg.block(id).map(|b| (b.look, b.shape, b.geometry.as_str(), b.render)).unwrap();
     use crate::data::blocks::{Look, Shape};
@@ -836,6 +873,35 @@ fn plugins_bring_their_own_items() {
     g.take();
     assert!(dig(&mut rt, &mut g).is_empty());
     g.models.push((700, "gems:cog".into(), at(0.5, -57.5, 0.5)));
+    // A gem crusher with ore in its upper row makes three rubies of each, one at a time,
+    // while there is room for them in the lower row.
+    let crusher = block(4, -60, 4);
+    g.blocks.insert((4, -60, 4), "gems:crusher".into());
+    let mut slots = vec![None; 18];
+    slots[2] = Some(stack("gems:ruby_ore", 2));
+    slots[3] = Some(stack("minecraft:dirt", 1));
+    for s in &mut slots[9..17] {
+        *s = Some(stack("minecraft:dirt", 64));
+    }
+    slots[17] = Some(stack("gems:ruby", 59));
+    g.held.insert((4, -60, 4), slots);
+    let work = |rt: &mut Runtime, g: &mut Mock, ticks: u32| {
+        for _ in 0..ticks {
+            std::thread::sleep(Duration::from_millis(50));
+            rt.tick(g);
+        }
+        g.take().into_iter().filter(|l| l.starts_with("slot")).collect::<Vec<_>>()
+    };
+    rt.on_contents_change(&mut g, crusher, "gems:crusher");
+    rt.on_contents_change(&mut g, crusher, "gems:crusher"); // (it is at work already)
+    assert_eq!(work(&mut rt, &mut g, 45), ["slot 2 gems:ruby_ore 1", "slot 17 gems:ruby 62"], "and then it is full");
+    // Someone takes the rubies out: it goes on. With no ore left it stops.
+    g.held.get_mut(&(4, -60, 4)).unwrap()[17] = None;
+    rt.on_contents_change(&mut g, crusher, "gems:crusher");
+    assert_eq!(work(&mut rt, &mut g, 45), ["slot 2 -", "slot 17 gems:ruby 3"]);
+    // Another block's items are none of its business.
+    rt.on_contents_change(&mut g, crusher, "other:crate");
+    assert!(work(&mut rt, &mut g, 3).is_empty());
     // What a player points at: from the eyes, the way they look, through themselves.
     let look = |rt: &mut Runtime, g: &mut Mock| {
         assert!(rt.on_command(g, command(&cmds, "gems"), CommandSender::Player(steve.clone()), &args(&["look"])));
@@ -1196,7 +1262,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.19.0", b"flint:plugin/server@0.19.9");
+    let (from, to) = (b"flint:plugin/server@0.20.0", b"flint:plugin/server@0.20.9");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -1212,7 +1278,7 @@ fn bad_plugin_files_are_refused() {
     let load = |name: &str| load_one(&engine, &linker, &dir, &dir.join(name), 10, &settings(&dir)).map(|p| p.info.id);
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.19.9, but this server has 0.19.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.20.9, but this server has 0.20.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only the first hello loads, and the rest is skipped.

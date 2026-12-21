@@ -707,6 +707,7 @@ impl Sim {
                 }
                 sources.push(Store::Ender);
             }
+            MenuKind::Chest(_) if registry().is_custom(state) => sources.push(Store::Block(block)),
             MenuKind::Chest(_) => {
                 if conductor_above(&world, x, y, z) {
                     return;
@@ -750,7 +751,8 @@ impl Sim {
         }
         self.open_stats(id, kind, state);
         // Piglins mind who opens a chest, barrel, shulker box or ender chest.
-        if matches!(kind, MenuKind::Chest(_) | MenuKind::Playlist | MenuKind::ShulkerBox | MenuKind::EnderChest) {
+        let plugins = registry().is_custom(state);
+        if !plugins && matches!(kind, MenuKind::Chest(_) | MenuKind::Playlist | MenuKind::ShulkerBox | MenuKind::EnderChest) {
             self.anger_nearby_piglins(id, true);
         }
         // A lock (vanilla `LockCode`) needs a matching item in the main hand.
@@ -782,6 +784,9 @@ impl Sim {
             // A named enchanting table shows its name.
             title = world.block_entity(x, y, z).and_then(|be| be.get("CustomName").cloned());
         }
+        if plugins && title.is_none() {
+            title = Some(crate::nbt::Tag::String(crate::plugin::content::get().and_then(|c| c.block_at(state)).map(|b| b.display.clone()).unwrap_or_default()));
+        }
         let beacon = match self.containers.get(&block).and_then(|c| c.machine.as_ref()) {
             Some(m @ super::machine::Machine::Beacon(_)) if kind == MenuKind::Beacon => {
                 title = self.containers.get(&block).and_then(|c| c.custom_name().cloned());
@@ -805,7 +810,9 @@ impl Sim {
             p.menu.work.offers[3] = seed;
         }
         p.using = None;
-        p.send(Event::OpenScreen { window, kind, block: Some(block), title, entity: None });
+        // (A Bedrock client opens a chest screen on a chest only, so for a plugin's block it
+        // is shown one of its own: `plugin_menu.rs`.)
+        p.send(Event::OpenScreen { window, kind, block: (!plugins).then_some(block), title, entity: None });
         self.resync(id);
         if !spectator {
             // Lids open: each chest half, the ender chest or shulker box itself.
@@ -1130,7 +1137,11 @@ impl Sim {
             if c.unsaved() && here == Some(c.ty) {
                 c.saved = c.version;
                 c.machine_dirty = false;
-                self.world.set_block_entity(x, y, z, c.ty, c.to_nbt());
+                if crate::data::block_entities::of_plugin(c.ty) {
+                    self.world.set_block_entity_quiet(x, y, z, c.ty, c.to_nbt());
+                } else {
+                    self.world.set_block_entity(x, y, z, c.ty, c.to_nbt());
+                }
             }
         }
         if release {
@@ -2717,6 +2728,9 @@ impl Sim {
     /// beacon powers down.
     fn spill_block_entity(&mut self, [x, y, z]: [i32; 3], state: u16, be: &crate::nbt::Compound) {
         let name = registry().block_of(state).name;
+        if let Some((_, holds)) = crate::data::blocks::holds(name) {
+            return self.drop_contents([x, y, z], super::container::read_items(be.list("Items"), holds.slots as usize));
+        }
         // A shulker box keeps its contents in the dropped box (loot table).
         if !name.ends_with("shulker_box") {
             if name == "beacon" {
@@ -2797,7 +2811,8 @@ impl Sim {
                 }
             }
         }
-        let container = menu::screen_of(name).is_some_and(|k| k.block_size().is_some());
+        let plugins = crate::data::block_entities::of_plugin(ty);
+        let container = plugins || menu::screen_of(name).is_some_and(|k| k.block_size().is_some());
         if let Some(n) = stack.component("custom_name") {
             be.insert("CustomName", n.clone());
         }
@@ -2811,7 +2826,8 @@ impl Sim {
                 be.insert("lock", l.clone());
             }
             if let Some(c) = stack.component("container") {
-                let items = super::container::items_from_component(Some(c), menu::screen_of(name).and_then(|k| k.block_size()).unwrap_or(27));
+                let size = if plugins { super::container::size_of(ty) } else { menu::screen_of(name).and_then(|k| k.block_size()).unwrap_or(27) };
+                let items = super::container::items_from_component(Some(c), size);
                 be.insert("Items", super::container::write_items(&items));
             }
             if let Some(Tag::Compound(l)) = stack.component("container_loot") {
@@ -4065,6 +4081,9 @@ struct LidSounds {
 }
 
 fn lid_sounds(name: &str) -> Option<LidSounds> {
+    if name.contains(':') {
+        return None; // a plugin's block: its plugin makes the sounds
+    }
     let s = |open, close, bedrock_open, bedrock_close, block_event, chest| Some(LidSounds { open, close, bedrock_open, bedrock_close, block_event, chest });
     match name {
         "chest" | "trapped_chest" => s("block.chest.open", "block.chest.close", "chest.open", "chest.closed", true, true),
