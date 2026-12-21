@@ -139,6 +139,14 @@ pub struct Engine {
     /// The base damage and weapon of the attack being made, when a spin attack makes it
     /// (`autoSpinAttackDmg`, `autoSpinAttackItemStack`): read and cleared by the attack.
     pub spin_attack: Option<(f32, crate::game::ItemStack)>,
+    /// Game event listeners: sculk sensors, shriekers, catalysts and listening mobs
+    /// (gameevent.rs).
+    pub listeners: super::gameevent::Listeners,
+    /// The entity whose death is being heard, and the experience a sculk catalyst may take
+    /// from it.
+    pub dying: Option<(i32, i32)>,
+    /// The player whose click is being handled: the cause of the game events it leads to.
+    pub actor: Option<i32>,
 }
 
 impl Sim {
@@ -173,6 +181,9 @@ impl Sim {
         let block_changed = kind::block(prev) != kind::block(state);
         if block_changed {
             self.eng.comparators.remove(&p);
+            if !self.eng.listeners.blocks.is_empty() {
+                self.listener_replaced(p, prev, flags);
+            }
         }
         if block_changed && kind::of(prev) == Kind::MovingPiston {
             // The moving block's entity finishes its move (`preRemoveSideEffects`).
@@ -237,7 +248,11 @@ impl Sim {
             self.drop_block_resources_by(state, p, by);
         }
         let rest = super::super::fluid::legacy_block(state);
-        self.set_block_limit(p, rest, fl::ALL, limit)
+        let done = self.set_block_limit(p, rest, fl::ALL, limit);
+        if done {
+            self.game_event_at(GameEvent::BlockDestroy, p, GameCtx::block(state));
+        }
+        done
     }
 
     /// Vanilla `Block.dropResources` without a tool: the loot table, plus a container's items.
@@ -557,6 +572,9 @@ impl Sim {
         if let Some(s) = self.falling_update_shape(state, p) {
             return s;
         }
+        if let Some(s) = self.multiface_update_shape(state, p, dir) {
+            return s;
+        }
         self.scaffolding_update_shape(state, p);
         // Fluids inside the block flow again (waterlogged blocks, liquids).
         let (fk, _, _) = behavior::fluid(state);
@@ -589,6 +607,7 @@ impl Sim {
                 self.turtle_egg_on_place(state, p, old);
             }
             Kind::Liquid => self.liquid_on_place(state, p, old),
+            Kind::SculkSensor => self.sensor_on_place(state, p, old),
             k => self.redstone_on_place(k, state, p, old, moved),
         }
     }
@@ -597,6 +616,7 @@ impl Sim {
     pub(super) fn affect_neighbors_after_removal(&mut self, old: u16, p: P, moved: bool) {
         match kind::of(old) {
             Kind::Air | Kind::Other | Kind::Liquid => {}
+            Kind::SculkSensor => self.sensor_after_removal(old, p),
             k => self.redstone_after_removal(k, old, p, moved),
         }
     }
@@ -606,12 +626,13 @@ impl Sim {
         match kind::of(state) {
             Kind::Air => {}
             Kind::Other => {
-                if !self.fire_tick(state, p) && !self.speleothem_tick(state, p) && !self.cauldron_tick(state, p) && !self.falling_tick(state, p) && !self.scaffolding_tick(state, p) && !self.dried_ghast_tick(state, p) {
+                if !self.fire_tick(state, p) && !self.speleothem_tick(state, p) && !self.cauldron_tick(state, p) && !self.falling_tick(state, p) && !self.scaffolding_tick(state, p) && !self.dried_ghast_tick(state, p) && !self.sculk_tick(state, p) {
                     self.plant_tick(state, p);
                 }
             }
             Kind::Liquid => self.liquid_block_tick(state, p),
             Kind::BubbleColumn => self.bubble_column_tick(state, p),
+            Kind::SculkSensor => self.sensor_tick(state, p),
             k => self.redstone_tick(k, state, p),
         }
     }

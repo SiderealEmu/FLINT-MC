@@ -109,6 +109,7 @@ impl Sim {
             }
             self.power_lightning_rod(strike_pos(pos));
             self.clear_copper_on_strike(strike_pos(pos));
+            self.game_event_from(GameEvent::LightningStrike, pos, m, None);
             if !m.silent {
                 for name in ["thunder", "explode"] {
                     self.broadcast(Event::LevelSound { pos, name, extra: -1, state: 0, entity: "minecraft:lightning_bolt" });
