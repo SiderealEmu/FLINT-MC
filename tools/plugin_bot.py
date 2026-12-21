@@ -14,7 +14,8 @@
 # block states in the pack (a block that turns, the gem cutter or the ruby pillar, on one
 # for each way, its model turned), they are placed with their items, a Java client is sent a
 # state it knows, digging them in survival is done by the server at their own speed, and
-# they drop what the plugin said. Its loot changes (rubies from zombies instead of rotten
+# they drop what the plugin said. The gem cutter runs on redstone: powered, it cuts a ruby
+# and its own signal lights a lamp for a second. Its loot changes (rubies from zombies instead of rotten
 # flesh, a block of ruby in buried treasure), its smithing recipe (at a smithing table) and
 # its brewing recipe (at a brewing stand) are checked as well.
 # With the menus plugin (plugin-sdk/examples/menus) too, it checks what plugins put on a
@@ -94,7 +95,28 @@ class Bot(CommandBot):
                 self.send(6, uid + vi(3))
                 self.send(6, uid + vi(0))
             return
+        if self.state == 'play' and pid == 67:
+            # A player's chat (unsigned, as from an offline-mode server): shown the way
+            # the chat type decorates it, `<name> message`.
+            j = rvi(data, 0)[1] + 16
+            j = rvi(data, j)[1] + 1
+            n, j = rvi(data, j); body = data[j:j+n].decode(); j += n + 16
+            j = rvi(data, j)[1] + 1
+            j = rvi(data, j)[1]
+            j = rvi(data, j)[1]
+            self.chat.append('<%s> %s' % (text(data, j)[0], body))
+        if self.state == 'play' and pid == 34:
+            # What a command says (/me, /say, /msg): its text, the chat type and the
+            # sender's name; kept as `name text`, as /me shows it.
+            content, j = text(data, 0)
+            j = rvi(data, j)[1]
+            self.chat.append('%s %s' % (text(data, j)[0], content))
         super().on_packet(pid, data)
+
+    def say(self, msg):
+        """Chat as the vanilla client does: the message, its time and salt, no signature,
+        and no messages seen."""
+        self.send(9, st(msg) + struct.pack('>qq', int(time.time() * 1000), 0) + b'\x00' + vi(0) + bytes(3) + b'\x00')
 
 def blocks_table(data):
     """The table of plugin blocks a configuration custom payload holds (flint:blocks,
@@ -1114,6 +1136,30 @@ def gem_blocks(op, carrier, own, pack_states):
     op.run('item replace entity PlugOp hotbar.8 with minecraft:air')
     op.send(54, struct.pack('>h', 0)); op.pump(0.2)
 
+    # Redstone: the gem cutter hears the power it gets. Powered from above, it cuts a ruby
+    # out in front of it and gives off a signal for a second, which lights the lamp behind
+    # it; power that stays on cuts nothing more.
+    cut_at = (x - 6, fy, z + 6)
+    lamp_at, power_at = (cut_at[0] - 1, fy, cut_at[2]), (cut_at[0], fy + 1, cut_at[2])
+    ruby_near = 'positioned %.1f %d %.1f if entity @e[type=item,distance=..1.5,nbt={Item:{components:{"minecraft:custom_data":{"flint:item":"gems:ruby"}}}}]' % (cut_at[0] + 1.5, fy, cut_at[2] + 0.5)
+    op.run('kill @e[type=item]')
+    op.run('setblock %d %d %d gems:gem_cutter[facing=east]' % cut_at)
+    op.run('setblock %d %d %d minecraft:redstone_lamp' % lamp_at)
+    before = (passed(op, ruby_near), passed(op, 'if block %d %d %d minecraft:redstone_lamp[lit=false]' % lamp_at))
+    op.sounds.clear()
+    op.run('setblock %d %d %d minecraft:redstone_block' % power_at, 0.4)
+    cut, lit = passed(op, ruby_near), passed(op, 'if block %d %d %d minecraft:redstone_lamp[lit=true]' % lamp_at)
+    heard = [n for n, *_ in op.sounds if 'stonecutter' in n]
+    expect(before == (False, True) and cut and lit and heard == ['minecraft:ui.stonecutter.take_result'],
+           f'a powered gem cutter cuts a ruby in front of it, and the signal it gives off lights a lamp ({before}, {cut}, {lit}, {heard})')
+    op.pump(1.5)
+    off = passed(op, 'if block %d %d %d minecraft:redstone_lamp[lit=false]' % lamp_at)
+    cut = lying(op, 'gems:ruby')
+    expect(off and cut == 1, f'its signal stops after a second, and power that stays on cuts nothing more ({off}, {cut} rubies)')
+    for at in (power_at, cut_at, lamp_at):
+        op.run('setblock %d %d %d minecraft:air' % at)
+    op.run('kill @e[type=item]')
+
     # Vanilla commands know the blocks by id.
     spare = (x + 4, fy, z)
     op.events.clear()
@@ -1800,11 +1846,11 @@ def main():
     expect(any(x.startswith('You are at ') for x in r), f'aliases work ({r})')
 
     op.chat.clear(); user.chat.clear()
-    op.send(9, st('oh darn it'))
+    op.say('oh darn it')
     op.pump(0.5); user.pump(0.2)
     expect(any('<PlugOp> oh d*rn it' in c for c in user.chat), f'the plugin rewrites chat ({user.chat})')
     op.chat.clear(); user.chat.clear()
-    op.send(9, st('!just me'))
+    op.say('!just me')
     op.pump(0.5); user.pump(0.2)
     expect(any('(only you can see this) just me' in c for c in op.chat) and not any('just me' in c for c in user.chat), f'the plugin keeps a message private (op {op.chat}, user {user.chat})')
 

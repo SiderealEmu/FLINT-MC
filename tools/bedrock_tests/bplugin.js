@@ -15,7 +15,8 @@
 // StartGame with their look and hardness, their textures are in the pack, they are placed
 // with their items and dug in survival at their own speed. Its smithing and brewing
 // recipes are in the crafting data, and its loot changes reach a /loot roll. A block that
-// turns (the gem cutter) has a property and turns of its own, and faces its placer.
+// turns (the gem cutter) has a property and turns of its own, and faces its placer; on
+// redstone it cuts a ruby, and its own signal lights a lamp.
 // With the menus plugin (plugin-sdk/examples/menus) too, it checks what a plugin puts on
 // the screen: forms (a menu of buttons, a yes-or-no question, fields to fill in) arrive
 // as Bedrock forms and their answers reach the plugin, one form at a time; a boss bar
@@ -570,6 +571,26 @@ async function gemTurns(c, run, eye, defs, reg, rid) {
   const r = await run(`/execute if block ${spot.x} ${spot.y} ${spot.z} gems:gem_cutter[facing=east]`)
   check('a block that turns faces the Bedrock player who places it, and is sent under that way\'s own id', sent.length >= 1 && sent.every(h => h === want) && r.some(t => t.includes('Test passed')),
     short(sent) + ' want ' + want + ' ' + short(r))
+
+  // Redstone: powered from above, the cutter cuts a ruby out in front of it, and its own
+  // signal lights the lamp behind it, which the Bedrock player is sent.
+  const lamp = { x: spot.x - 1, y: fy, z: spot.z }
+  const at = p => (c.got.update_block || []).filter(u => u.position.x === p.x && u.position.y === p.y && u.position.z === p.z && u.layer === 0).map(u => u.block_runtime_id >>> 0)
+  await run(`/setblock ${spot.x} ${spot.y} ${spot.z} gems:gem_cutter[facing=east]`)
+  await run(`/setblock ${lamp.x} ${lamp.y} ${lamp.z} minecraft:redstone_lamp`)
+  c.got.update_block = []; c.got.add_item_entity = []
+  await run(`/setblock ${spot.x} ${fy + 1} ${spot.z} minecraft:redstone_block`, 600)
+  const lit = at(lamp)
+  const ruby = (reg.find(i => i.name === 'gems:ruby') || {}).runtime_id
+  const cut = (c.got.add_item_entity || []).filter(p => p.item && p.item.network_id === ruby && Math.floor(p.position.x) === spot.x + 1)
+  c.got.update_block = []
+  await sleep(1500)
+  const off = at(lamp)
+  check('a powered gem cutter cuts a ruby the Bedrock player sees, and its signal lights a lamp for a second',
+    lit.includes(blockHash('minecraft:lit_redstone_lamp')) && cut.length === 1 && off.includes(blockHash('minecraft:redstone_lamp')), short(lit) + ' ' + short(off) + ' ' + short(cut))
+  await run(`/setblock ${spot.x} ${fy + 1} ${spot.z} minecraft:air`)
+  await run(`/setblock ${lamp.x} ${lamp.y} ${lamp.z} minecraft:air`)
+  await run('/kill @e[type=item]')
   await run(`/setblock ${spot.x} ${spot.y} ${spot.z} minecraft:air`)
   for (let i = 0; i < 3; i++) { input(c, eye); await sleep(50) }
   await run('/clear')

@@ -127,6 +127,7 @@ sending an event that no plugin handles, so unused events cost nothing.
 | `on_block_change` | a block is about to change by itself (see below) | yes |
 | `on_piston` | a piston is about to push or pull blocks (`blocks` are where they are now) | yes (nothing moves) |
 | `on_dispense` | a dispenser or dropper is about to fire an item | yes (the item stays) |
+| `on_redstone` | a plugin's block now gets a different redstone power from the blocks around it (`power`, and `was` before; see [blocks](#blocks-of-your-own)) | |
 | `on_chunk_load`, `on_chunk_unload` | a chunk came into play because a player came near (`new` when it was just made), or left play | |
 | `on_form_response` | a player answered or closed a form the plugin showed (see below) | |
 | `on_menu_click`, `on_menu_close` | a player clicked a slot of an item menu the plugin showed, or the menu went from their screen | |
@@ -221,7 +222,8 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
   `block_data` and `merge_block_data` (signs, spawners and other block entities),
   `container` and `set_container_slot` (chests, barrels, hoppers, furnaces),
   `highest_block`, `biome`, `is_loaded`, `redstone_power` (the power a block there would
-  receive, 0 to 15) and `block_hardness` (vanilla's dig hardness of any block or state).
+  receive, 0 to 15), `set_redstone_output` (the signal a block of your own gives off) and
+  `block_hardness` (vanilla's dig hardness of any block or state).
 - **World:** `time_of_day` and `set_time_of_day`, `game_time`, `get_weather` and
   `set_weather`, `game_rule` and `set_game_rule`, `spawn_location`, `explode`,
   `strike_lightning`, `play_sound`, `spawn_particle`.
@@ -457,11 +459,13 @@ fn content() -> Content {
             .top(include_bytes!("../assets/ruby_pillar_top.png"))
             .bottom(include_bytes!("../assets/ruby_pillar_top.png"))
             .turns(BlockTurn::Axis))
-        // A machine whose front faces the player who placed it, as a dispenser's does.
+        // A machine whose front faces the player who placed it, as a dispenser's does,
+        // and that gives off a redstone signal while it works.
         .block(CustomBlock::new("gem_cutter", "Gem Cutter", include_bytes!("../assets/gem_cutter.png"))
             .material(BlockMaterial::Metal)
             .front(include_bytes!("../assets/gem_cutter_front.png"))
-            .turns(BlockTurn::Facing))
+            .turns(BlockTurn::Facing)
+            .emits_redstone())
 }
 ```
 
@@ -491,6 +495,10 @@ A block is a full cube with one picture on every side, or its own `top` and `bot
   `set_block("gems:gem_cutter[facing=up]")`, `/setblock ~ ~ ~ gems:ruby_pillar[axis=x]`,
   and `get_block` and the block events give it that way. `gems:gem_cutter` alone is the
   first way (north, or `y` for an axis).
+- **`emits_redstone()`**: it can give off a redstone signal, as a block of redstone does,
+  and redstone dust leads to it. It gives nothing until the plugin says
+  `server::set_redstone_output(pos, power)` (0 to 15) for one placed block; that holds
+  until changed or until the block goes. Only the plugin that owns the block can set it.
 - **Drops:** the block itself unless you say otherwise. `drops(item, min, max)` drops
   another item (vanilla's or your own), `drops_nothing()` nothing. Explosions drop it
   the way they drop vanilla blocks.
@@ -499,6 +507,30 @@ In the game these are ordinary blocks. Players dig them at their own speed with 
 tool, pistons push them, TNT breaks them, mobs walk on them, light spreads from them, and
 the world saves them under their own names. Commands know them: `/setblock ~ ~ ~
 gems:ruby_ore`, `/fill`, `/execute if block`.
+
+**Redstone.** A plugin's block hears the redstone around it as a dispenser does: when the
+power it gets changes (a lever, a button, dust, a block of redstone next to it), plugins
+are told with `on_redstone(pos, block, power, was)`. `power > 0 && was == 0` is a rising
+edge, the moment to do one thing per pulse. `server::redstone_power(pos)` reads it at any
+time. The gems example's gem cutter cuts a ruby out in front of it on each pulse, and gives
+off a signal for a second while it works:
+
+```rust
+fn on_redstone(&mut self, pos: BlockPos, block: String, power: u8, was: u8) -> Outcome {
+    if block.starts_with("gems:gem_cutter") && was == 0 && power > 0 {
+        // ... drop the ruby ...
+        if server::set_redstone_output(pos, 15).is_ok() {
+            self.cutting.insert(server::schedule(20, 0), pos); // on_timer sets it back to 0
+        }
+    }
+    Outcome::Allow
+}
+```
+
+Dust that a block's own signal powers leads back into it, so a block that gives off
+redstone hears its own signal (one less) too: look at `was` as above rather than at any
+change. (How Bedrock draws dust beside a plugin block has not been seen in a real game
+yet: the signal is the server's, so it works either way.)
 
 How they reach players, with nothing installed on their side:
 
