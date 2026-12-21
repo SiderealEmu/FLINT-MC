@@ -245,7 +245,8 @@ jockeys.
   other players' sprint flags and landing sounds, the splash of a player in flowing water.
 - [x] Bedrock players hear their own actions (doors, trapdoors, gates, placing, eating, burps):
   the `sounds` script of `tools/bedrock_diff` keeps them equal to Mojang's server.
-- [ ] Putting armour on by using it from the hand (right click), with its equip sound.
+- [x] Putting armour on by using it from the hand (right click), swapping with what is worn, and
+  the sound of putting armour on in any way, on both editions
 - [x] Bedrock touch screens: the button that names what a tap on an entity will do (ride a
   boat, a minecart or a cushion, open a chest boat or cart, leash and unleash, saddle, ride a
   pig or strider, milk, shear, feed, tame, sit and stand, trade, dress an armour stand), with

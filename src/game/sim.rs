@@ -32,6 +32,9 @@ mod flower_pot;
 mod jukebox;
 mod lectern;
 mod interact;
+mod equip;
+#[cfg(test)]
+mod equip_tests;
 mod item_use;
 #[cfg(test)]
 mod item_use_tests;
@@ -3135,6 +3138,11 @@ impl Sim {
         if buckets::bucket_content(info.name).is_some() {
             return self.use_bucket(id, hand, None);
         }
+        if info.consume_ticks == 0 && self.swap_equipment(id, hand) {
+            return;
+        }
+        let Some(p) = self.players.get_mut(&id) else { return };
+        let stack = if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] };
         if info.consume_ticks > 0 {
             if let Some(f) = &info.food {
                 if !(f.always || p.food < 20 || p.gamemode == 1) {
