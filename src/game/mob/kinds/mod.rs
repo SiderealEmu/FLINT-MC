@@ -148,6 +148,8 @@ pub enum Kind {
     /// Boats, chest boats and rafts (`mob::vehicle::boat`).
     Boat(Box<super::vehicle::boat::Boat>),
     Minecart(Box<super::vehicle::minecart::Cart>),
+    /// Item frames and paintings: the block they hang in (`mob::decor`).
+    Hanging(super::decor::Hang),
 }
 
 /// `Entity.playSound` for a mob's own sound: at the mob, in its sound source, played by
@@ -772,6 +774,9 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
     }
     if super::types::get(ty).is_a(super::types_gen::base::ABSTRACTMINECART) {
         return &super::vehicle::minecart::BEHAVIOR;
+    }
+    if super::types::get(ty).is_a(super::types_gen::base::HANGINGENTITY) {
+        return &super::decor::HANGING;
     }
     &GENERIC
 }
