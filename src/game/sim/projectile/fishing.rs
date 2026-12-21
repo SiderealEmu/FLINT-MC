@@ -466,13 +466,20 @@ impl Sim {
             let luck = h.luck as f32 + p.attr(crate::game::attribute::LUCK) as f32;
             let ctx = loot::Ctx { tool: Some(rod), origin: Some(m.pos), this: Some(&this), luck, biome, ..Default::default() };
             let caught = loot::roll("gameplay/fishing", &ctx);
+            let mut fish = 0;
             for stack in caught {
+                if crate::data::items::tags().item("fishes").is_some_and(|t| t.contains(stack.id)) {
+                    fish += 1;
+                }
                 let d = [op[0] - m.pos[0], op[1] - m.pos[1], op[2] - m.pos[2]];
                 let up = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().sqrt() * 0.08;
                 self.spawn_entity(m.pos, [d[0] * 0.1, d[1] * 0.1 + up, d[2] * 0.1], Body::Item { stack, pickup_delay: 0 });
                 let v = [(fastrand::f64() * 0.2 - 0.1) * 2.0, fastrand::f64() * 0.2 * 2.0, (fastrand::f64() * 0.2 - 0.1) * 2.0];
                 let value = m.rng.int(6) as u16 + 1;
                 self.spawn_entity([op[0], op[1] + 0.5, op[2] + 0.5], v, Body::Xp { value, count: 1 });
+            }
+            if fish > 0 {
+                self.award_custom(owner, crate::game::stats::custom::FISH_CAUGHT, fish);
             }
             dmg = 1;
         }

@@ -86,6 +86,8 @@ pub struct Player {
     pub using: Option<Using>,
     /// Ticks since the last attack or held-item change (attack cooldown).
     pub attack_ticker: u32,
+    /// What the combat rules keep per player (game/combat.rs).
+    pub melee: super::combat::MeleeState,
     pub last_held: (usize, u16),
     pub xp_level: i32,
     pub xp_progress: f32,
@@ -126,6 +128,10 @@ pub struct Player {
     pub sleep: Sleep,
     /// Shrieker warnings (`warden_spawn_tracker`; sim/sculk.rs).
     pub warden: super::vibration::WardenTracker,
+    /// Statistics (game/stats.rs). They change through `Sim::award_stat`; code that only
+    /// holds the player queues with `stat_later`.
+    pub stats: Box<super::stats::Stats>,
+    pub stats_later: Vec<(super::stats::Stat, i32)>,
     /// Step, fall and gear state behind the player's game events (sim/gameevent.rs).
     pub emit: super::vibration::Emit,
     /// Everything else from the save file, written back unchanged.
@@ -317,6 +323,7 @@ impl Player {
             dig: None,
             using: None,
             attack_ticker: 0,
+            melee: Default::default(),
             last_held: (0, 0),
             xp_level: 0,
             xp_progress: 0.0,
@@ -332,6 +339,8 @@ impl Player {
             portal: PortalState::default(),
             sleep: Sleep::default(),
             warden: Default::default(),
+            stats: Default::default(),
+            stats_later: Vec::new(),
             emit: Default::default(),
             extra: Compound::new(),
         }
@@ -364,6 +373,11 @@ impl Player {
 
     pub fn eye(&self) -> [f64; 3] {
         [self.snap.pos.x, self.snap.pos.y + 1.62, self.snap.pos.z]
+    }
+
+    /// Award a statistic at the player's next tick (for code without the game at hand).
+    pub fn stat_later(&mut self, stat: super::stats::Stat, n: i32) {
+        self.stats_later.push((stat, n));
     }
 
     pub fn add_exhaustion(&mut self, e: f32) {

@@ -731,6 +731,10 @@ impl Conn {
             return Ok(());
         }
         self.game.send(ToGame::SelectSlot { id: self.id, slot: slot as u8 });
+        // A click on an item frame's block is a click on the frame.
+        if action == 0 && self.frame_click((x, y, z)) {
+            return Ok(());
+        }
         match action {
             0 if face <= 5 => self.game.send(ToGame::UseItemOn { id: self.id, hand: hand.min(1), x, y, z, face, cursor, sneaking: self.sneaking, seq: 0 }),
             1 => self.game.send(ToGame::UseItem { id: self.id, hand: hand.min(1), seq: 0 }),
@@ -1008,7 +1012,7 @@ impl Conn {
     pub(super) fn health_event(&mut self, health: f32, max: f32, food: u8, saturation: f32, absorption: f32) {
         self.max_health = max;
         self.attributes(&[
-            ("minecraft:health", health.max(0.0).ceil(), max, 20.0),
+            ("minecraft:health", health.max(0.0), max, 20.0),
             ("minecraft:player.hunger", food as f32, 20.0, 20.0),
             ("minecraft:player.saturation", saturation, 20.0, 5.0),
         ]);
@@ -1487,12 +1491,12 @@ impl Conn {
         });
     }
 
-    pub(super) fn crit(&mut self, id: i32) {
-        if id != self.id && !self.others.contains_key(&id) {
+    pub(super) fn crit(&mut self, id: i32, magic: bool) {
+        if id != self.id && !self.others.contains_key(&id) && !self.mobs.contains_key(&id) {
             return;
         }
         self.send(ANIMATE, |b| {
-            b.u8(4); // critical hit
+            b.u8(if magic { 5 } else { 4 }); // (magic) critical hit
             b.uvar64(id as u64);
             b.f32_le(55.0);
             b.bool(false);

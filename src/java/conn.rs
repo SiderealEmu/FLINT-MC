@@ -1939,7 +1939,7 @@ impl Play {
                     self.game.send(ToGame::InteractEntity { id: me, target, hand: hand as u8 });
                 }
             }
-            sb::PUNCH => self.game.send(ToGame::Swing { id: me }),
+            sb::PUNCH => self.game.send(ToGame::Swing { id: me, reset: true }),
             sb::PLAYER_ABILITIES => {
                 let on = r.u8()? & 0x02 != 0;
                 self.game.send(ToGame::Flying { id: me, on });
@@ -2004,8 +2004,11 @@ impl Play {
                 }
             }
             sb::CLIENT_COMMAND => {
-                if r.var()? == 0 {
-                    self.game.send(ToGame::Respawn { id: me });
+                // 0 = respawn, 1 = the statistics screen asks for the counters.
+                match r.var()? {
+                    0 => self.game.send(ToGame::Respawn { id: me }),
+                    1 => self.game.send(ToGame::RequestStats { id: me }),
+                    _ => {}
                 }
             }
             sb::ACCEPT_TELEPORTATION => {
@@ -2128,7 +2131,7 @@ impl Play {
                         b.block_pos(*x, *y, *z);
                         b.u8(*action);
                         b.u8(*param);
-                        b.var(*block as i32);
+                        b.var(crate::data::blocks::registry().network_id(*block) as i32);
                     });
                 }
             }
@@ -2286,11 +2289,11 @@ impl Play {
                     });
                 }
             }
-            Event::Crit { id } => {
-                if *id == self.id || self.entities.contains_key(id) {
+            Event::Crit { id, magic } => {
+                if *id == self.id || self.entities.contains_key(id) || self.mobs.contains(id) {
                     self.c.send(cb::ANIMATE, |b| {
                         b.var(*id);
-                        b.u8(1); // critical hit
+                        b.u8(if *magic { 2 } else { 1 }); // (magic) critical hit
                     });
                 }
             }
@@ -2638,6 +2641,17 @@ impl Play {
                 self.c.send(cb::PLAYER_COMBAT_KILL, |b| {
                     b.var(id);
                     b.text_nbt(message);
+                });
+            }
+            Event::Stats(list) => {
+                // ClientboundAwardStatsPacket: a map of (stat type, value) to count.
+                self.c.send(cb::AWARD_STATS, |b| {
+                    b.var(list.len() as i32);
+                    for &(ty, id, n) in list {
+                        b.var(ty as i32);
+                        b.var(id as i32);
+                        b.var(n);
+                    }
                 });
             }
             Event::Sleeping { id, bed } => {

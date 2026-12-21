@@ -186,6 +186,8 @@ bind = "127.0.0.1:%d"
 bind = "0.0.0.0:%d"
 lan_visibility = false
 `, port+1, port)
+	// More settings for a run, such as "[combat]\nrules = \"bedrock\"" for the pvp scenarios.
+	cfg += os.Getenv("BEDROCK_DIFF_FLINT_CONFIG") + "\n"
 	if err := os.WriteFile(filepath.Join(dir, "flint.toml"), []byte(cfg), 0o644); err != nil {
 		return nil, err
 	}

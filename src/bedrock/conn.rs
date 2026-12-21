@@ -21,6 +21,7 @@ use uuid::Uuid;
 
 mod blockfx;
 mod cmd;
+mod decor;
 mod resume;
 mod split;
 mod survival;
@@ -35,11 +36,12 @@ const PACK_CHUNK: usize = 128 * 1024;
 const CHUNKS_PER_BATCH: usize = 32;
 /// PlayerList data (skins) per batch before it is flushed.
 const SKIN_BYTES_PER_BATCH: usize = 512 * 1024;
-/// Eye height: Bedrock positions players by their eyes.
 /// How far below a Bedrock boat's origin its Java seats are (Geyser's seat numbers for
 /// players in boats and on rafts come out between 0.28 and 0.32).
 const BOAT_SEAT_DROP: f32 = 0.3;
-const EYE: f64 = 1.62;
+/// Eye height: Bedrock positions players by their eyes. Mojang's server adds 1.62001, not
+/// 1.62: with 1.62 a teleported player lands a hair inside the ground.
+const EYE: f64 = 1.62001;
 
 /// World clock ids, as Mojang's server 1.26.71 sends them (hashes of the names).
 const OVERWORLD_CLOCK: u64 = 7194480507151251734;
@@ -269,6 +271,8 @@ struct Conn {
     pending_entities: HashMap<i32, EntitySnapshot>,
     /// Mobs shown on this client, as it sees them.
     mobs: HashMap<i32, super::mobs::Shown>,
+    /// The item frames (shown as blocks) and paintings this client has.
+    decor: decor::Decors,
     /// Mobs shown while the client is still loading in (kept up to date until then).
     pending_mobs: HashMap<i32, crate::game::mob::track::MobSpawn>,
     /// Shoulder parrots shown for each player (this one too), and this player's own (shown
@@ -419,6 +423,7 @@ impl Conn {
             tnt: HashSet::new(),
             pending_entities: HashMap::new(),
             mobs: HashMap::new(),
+            decor: Default::default(),
             pending_mobs: HashMap::new(),
             shoulders: HashMap::new(),
             my_shoulders: [None; 2],
@@ -1098,8 +1103,11 @@ impl Conn {
                 }
             }
             (Stage::Spawning | Stage::Playing, ANIMATE) => {
+                // The client swings first and sends the attack after it, so the swing itself
+                // must not restart the attack cooldown: the attack does, or a swing that hit
+                // nothing (the missed-swing input flag).
                 if r.u8().map_err(derr)? == 1 {
-                    self.game.send(ToGame::Swing { id: self.id });
+                    self.game.send(ToGame::Swing { id: self.id, reset: false });
                 }
             }
             (Stage::Playing, BLOCK_ACTOR_DATA) => {
@@ -1182,7 +1190,7 @@ impl Conn {
             b.zz64(id as i64);
             b.uvar64(id as u64);
             b.zz32(gm);
-            b.vec3(p.x as f32, (p.y + 1.62) as f32, p.z as f32);
+            b.vec3(p.x as f32, (p.y + EYE) as f32, p.z as f32);
             b.f32_le(p.pitch);
             b.f32_le(p.yaw);
             b.i64_le(0); // seed
@@ -1475,6 +1483,10 @@ impl Conn {
     /// Spawn a mob on this client (types Bedrock cannot show are skipped).
     fn show_mob(&mut self, m: &crate::game::mob::track::MobSpawn) {
         if crate::game::mob::types::get(m.ty).bedrock.is_empty() || self.mobs.contains_key(&m.id) {
+            return;
+        }
+        // Item frames are blocks here, and paintings have a packet of their own.
+        if self.show_decor(m) {
             return;
         }
         let shown = super::mobs::Shown::of(m);
@@ -1770,6 +1782,8 @@ impl Conn {
                     continue;
                 }
                 self.throttled_mob_update(u, &mut out, &mut reseat);
+            } else {
+                self.decor_update(u);
             }
         }
         for (pid, body) in out {
@@ -1853,13 +1867,13 @@ impl Conn {
                 self.game.send(ToGame::Flying { id: self.id, on: false });
             }
             if has(INPUT_MISSED_SWING) {
-                self.game.send(ToGame::Swing { id: self.id });
+                self.game.send(ToGame::Swing { id: self.id, reset: true });
             }
             if has(INPUT_SWAP_OFFHAND) {
                 self.game.send(ToGame::SwapHands { id: self.id });
             }
         }
-        let fy = y as f64 - 1.62;
+        let fy = y as f64 - EYE;
         // Standing on something: a vertical collision while not moving up.
         let on_ground = has(INPUT_VERTICAL_COLLISION) && fy <= self.pos.y + 1e-4;
         let pos = Pos { x: x as f64, y: fy, z: z as f64, yaw, pitch, on_ground };
@@ -1890,6 +1904,10 @@ impl Conn {
                 let action = r.zz32()?;
                 let (bx, by, bz) = (r.zz32()?, r.zz32()?, r.zz32()?);
                 let face = r.zz32()?;
+                // A punch at an item frame's block is a hit on the frame.
+                if self.frame_dig((bx, by, bz), action) {
+                    continue;
+                }
                 let pos = Some((bx, by, bz));
                 // As PocketMine reads them: the client also sends ContinueDestroyBlock for the
                 // block it is already breaking, which must not start it over.
@@ -1947,6 +1965,10 @@ impl Conn {
             b.uvar(0b11); // neighbours | network
             b.uvar(0);
         });
+        // An item frame shown in that block shows again once the block is air.
+        if hash == data::java_to_bedrock()[0] {
+            self.decor_block_changed((x, y, z));
+        }
     }
 
     /// Go to another dimension: the loading screen, then the new dimension's chunks (the
@@ -1958,6 +1980,7 @@ impl Conn {
             self.hide_shoulders(p);
         }
         let mut gone: Vec<i64> = self.entities.drain().map(|i| i as i64).collect();
+        gone.extend(self.decor.take_actors());
         for (i, m) in std::mem::take(&mut self.mobs) {
             gone.push(i as i64);
             if m.ty == crate::game::mob::types_gen::id::ENDER_DRAGON {
@@ -2113,6 +2136,8 @@ impl Conn {
             }
             out.extend_from_slice(&FINAL_BLOCK);
             self.send_sealed(out);
+            let sent: Vec<ChunkPos> = group.iter().map(|(p, _)| *p).collect();
+            self.decor_in_chunks(&sent);
         }
     }
 
@@ -2470,6 +2495,7 @@ impl Conn {
                     if let Some(m) = self.mobs.remove(id) {
                         self.hide_mob(*id, m.ty);
                     }
+                    self.hide_decor(*id);
                 }
             }
             Event::MobUpdates(list) => self.mob_updates(list),
@@ -2510,7 +2536,7 @@ impl Conn {
                 self.equipment(*id, equipment);
             }
             Event::Hurt { id, .. } => self.actor_event(*id, ACTOR_EVENT_HURT, 0),
-            Event::Crit { id } => self.crit(*id),
+            Event::Crit { id, magic } => self.crit(*id, *magic),
             Event::Died { id } => {
                 if *id != self.id {
                     self.actor_event(*id, ACTOR_EVENT_DEATH, 0);

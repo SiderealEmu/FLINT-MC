@@ -290,7 +290,7 @@ fn sign(v: f64) -> i32 {
 }
 
 /// Whether a box touches water (`updateInWaterStateAndDoFluidPushing`, box shrunk by 0.001).
-fn touching_fluid(world: &World, bb: &Aabb, water: bool) -> bool {
+pub(super) fn touching_fluid(world: &World, bb: &Aabb, water: bool) -> bool {
     let b = grow(bb, -0.001);
     let (x0, x1) = (b.min[0].floor() as i32, b.max[0].ceil() as i32);
     let (y0, y1) = (b.min[1].floor() as i32, b.max[1].ceil() as i32);
@@ -518,7 +518,12 @@ impl Sim {
             let part = mob::dragon::dragon(m)?;
             return m.alive().then(|| Target { id, player: false, bb: part.part_box(i), pos: part.parts[i] });
         };
-        if m.removed || !m.t.has(MobType::LIVING) || !m.alive() || m.t.name == "armor_stand" && m.no_physics || m.ty == ty::ENDER_DRAGON {
+        if !m.t.has(MobType::LIVING) {
+            // Boats, minecarts, end crystals, item frames and paintings can be hit too
+            // (`isPickable`); what a hit does to them is theirs to say.
+            return (!m.removed && m.pickable_object()).then(|| Target { id, player: false, bb: m.bb(), pos: m.pos });
+        }
+        if m.removed || !m.alive() || m.t.name == "armor_stand" && m.no_physics || m.ty == ty::ENDER_DRAGON {
             return None;
         }
         Some(Target { id, player: false, bb: m.bb(), pos: m.pos })
@@ -1328,6 +1333,9 @@ impl Sim {
         match kind::of(state) {
             Kind::Target => {
                 self.target_hit(state, p, b.face, b.pos, pj::class(m.ty) == Some(Class::Arrow));
+                if let Some(o) = owner.filter(|o| o.player) {
+                    self.award_custom(o.id, crate::game::stats::custom::TARGET_HIT, 1);
+                }
             }
             Kind::Bell => {
                 self.bell_hit(state, p, b.face, b.pos[1] - p[1] as f64);
@@ -1359,12 +1367,8 @@ impl Sim {
                 }
                 "DecoratedPotBlock" if self.projectile_may_interact(owner, p) && self.projectile_may_break(m, owner) => {
                     self.set_block_flags(p, kind::set_bool(state, "cracked", true), fl::INVISIBLE | fl::SKIP_BE_SIDE_EFFECTS);
-                    let cracked = self.world.get_block(p[0], p[1], p[2]);
-                    let be = self.world.block_entity(p[0], p[1], p[2]);
+                    // What the pot held spills as the block goes (interact.rs `block_replaced`).
                     self.destroy_block_by(p, true, UPDATE_LIMIT, Some(&this));
-                    if let Some(be) = be {
-                        self.spill_block_entity(p, cracked, &be);
-                    }
                 }
                 _ if super::speleothem::kind_of(state).is_some()
                     && m.ty == ty::TRIDENT
@@ -2304,6 +2308,7 @@ impl Sim {
         let mut m = pj::from_shooter(t, &s, stack.clone(), None);
         pj::shoot_from_rotation(&mut m, &s, s.pitch, s.yaw, y_off, pow, 1.0);
         self.add_mob(m);
+        self.award_item_stat(id, crate::game::stats::USED, stack.id, 1);
         let p = self.players.get_mut(&id).unwrap();
         if p.gamemode != 1 {
             let mut st = stack.clone();

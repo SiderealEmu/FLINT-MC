@@ -460,6 +460,10 @@ impl Sim {
     /// `LivingEntity.die`: the death is heard (`GameEvent.ENTITY_DIE`). A sculk catalyst in
     /// range takes the experience (`xp`); else it drops as orbs when `drop` is set.
     pub(super) fn entity_died(&mut self, id: i32, pos: [f64; 3], xp: i32, drop: bool) {
+        // The statistics of the player who gets the kill (`Player.killedEntity`).
+        if let Some((ty, Some((killer, _)))) = self.mobs.list.get(&id).map(|m| (m.ty, m.last_hurt_by_player)) {
+            self.kill_stats(killer, ty as i32);
+        }
         if !self.eng.listeners.is_empty() {
             self.eng.dying = Some((id, xp));
             self.game_event(GameEvent::EntityDie, pos, GameCtx::by(id));
