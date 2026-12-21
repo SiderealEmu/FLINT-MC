@@ -111,6 +111,17 @@ func run(args []string) int {
 	if *flintBin == "" && *bdsDir == "" {
 		usage()
 	}
+	// The servers run in their own folders, so every path is made absolute first.
+	for _, p := range []*string{flintBin, bdsDir, out} {
+		if *p != "" {
+			abs, err := filepath.Abs(*p)
+			if err != nil {
+				fmt.Println("FAIL:", err)
+				return 2
+			}
+			*p = abs
+		}
+	}
 	// Servers are stopped on the way out whatever ends the run.
 	var started []*Server
 	sig := make(chan os.Signal, 1)
