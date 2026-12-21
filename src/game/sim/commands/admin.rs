@@ -45,6 +45,9 @@ pub(in crate::game::sim) struct Admin {
     pub ip_bans: Vec<BanEntry>,
     /// Name -> UUID of everyone who has joined (vanilla `usercache.json`).
     pub cache: Vec<(String, Uuid)>,
+    /// The bucket counts of vanilla's four list maps (ops, whitelist, bans, IP bans): a
+    /// Java `HashMap` only grows, and its order depends on it.
+    tables: [usize; 4],
 }
 
 /// Vanilla's offline-mode UUID: version 3 from `OfflinePlayer:<name>`.
@@ -98,7 +101,16 @@ fn md5(input: &[u8]) -> [u8; 16] {
 
 /// Now in vanilla's ban date format (`yyyy-MM-dd HH:mm:ss Z`, UTC).
 pub(in crate::game::sim) fn now_date() -> String {
-    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    date_text(now_secs())
+}
+
+/// Seconds since 1970 (wall clock: ban dates, not game logic).
+pub(in crate::game::sim) fn now_secs() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+/// (year, month, day, hour, minute, second) of a UTC time.
+pub(in crate::game::sim) fn civil(secs: i64) -> (i64, i64, i64, i64, i64, i64) {
     let days = secs.div_euclid(86400);
     let rem = secs.rem_euclid(86400);
     // Howard Hinnant's civil_from_days.
@@ -111,7 +123,46 @@ pub(in crate::game::sim) fn now_date() -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + (m <= 2) as i64;
-    format!("{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02} +0000", rem / 3600, rem / 60 % 60, rem % 60)
+    (y, m, d, rem / 3600, rem / 60 % 60, rem % 60)
+}
+
+/// Howard Hinnant's days_from_civil.
+pub(in crate::game::sim) fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+/// A time in vanilla's ban date format, in UTC.
+pub(in crate::game::sim) fn date_text(secs: i64) -> String {
+    let (y, m, d, h, mi, s) = civil(secs);
+    format!("{y:04}-{m:02}-{d:02} {h:02}:{mi:02}:{s:02} +0000")
+}
+
+/// Read a ban date (`yyyy-MM-dd HH:mm:ss Z`, any offset: vanilla writes its own time zone).
+pub(in crate::game::sim) fn date_secs(s: &str) -> Option<i64> {
+    let (date, rest) = s.trim().split_once(' ')?;
+    let (time, zone) = rest.split_once(' ').unwrap_or((rest, "+0000"));
+    let mut d = date.splitn(3, '-').map(|x| x.parse::<i64>().ok());
+    let (y, m, day) = (d.next()??, d.next()??, d.next()??);
+    let mut t = time.splitn(3, ':').map(|x| x.parse::<i64>().ok());
+    let (h, mi, sec) = (t.next()??, t.next()??, t.next()??);
+    let zone = zone.trim();
+    let (sign, digits) = match zone.as_bytes().first()? {
+        b'+' => (1, &zone[1..]),
+        b'-' => (-1, &zone[1..]),
+        _ => return None,
+    };
+    let digits: String = digits.chars().filter(|c| *c != ':').collect();
+    if digits.len() != 4 {
+        return None;
+    }
+    let off = digits[..2].parse::<i64>().ok()? * 3600 + digits[2..].parse::<i64>().ok()? * 60;
+    Some(days_from_civil(y, m, day) * 86400 + h * 3600 + mi * 60 + sec - sign * off)
 }
 
 fn read_json(path: &Path) -> Vec<Value> {
@@ -165,13 +216,28 @@ impl Admin {
         let bans = read_json(&dir.join("banned-players.json")).iter().filter_map(|v| ban_from(v, "name")).collect();
         let ip_bans = read_json(&dir.join("banned-ips.json")).iter().filter_map(|v| ban_from(v, "ip")).collect();
         let cache = read_json(&dir.join("usercache.json")).iter().filter_map(|v| Some((v.get("name")?.as_str()?.to_string(), Uuid::parse_str(v.get("uuid")?.as_str()?).ok()?))).collect();
-        let a = Admin { settings, dir, ops, whitelist, bans, ip_bans, cache };
+        let mut a = Admin { settings, dir, ops, whitelist, bans, ip_bans, cache, tables: [16; 4] };
+        a.order();
         for (file, empty) in [("ops.json", a.ops.is_empty()), ("whitelist.json", a.whitelist.is_empty()), ("banned-players.json", a.bans.is_empty()), ("banned-ips.json", a.ip_bans.is_empty())] {
             if empty && !a.dir.join(file).exists() {
                 write_json(&a.dir.join(file), json!([]));
             }
         }
         a
+    }
+
+    /// Put the four lists in the order vanilla's maps (keyed by UUID text, or IP address)
+    /// keep them: lists, files and notifications come out in it.
+    pub fn order(&mut self) {
+        fn sort<T>(v: &mut [T], table: &mut usize, key: impl Fn(&T) -> String) {
+            *table = (*table).max(crate::nbt::java_table_size(v.len()));
+            crate::nbt::java_hash_sort(v, *table, |e| crate::nbt::java_string_hash(&key(e)));
+        }
+        let [t0, t1, t2, t3] = &mut self.tables;
+        sort(&mut self.ops, t0, |o| o.uuid.to_string());
+        sort(&mut self.whitelist, t1, |w| w.0.to_string());
+        sort(&mut self.bans, t2, |b| b.uuid.map_or_else(|| b.target.clone(), |u| u.to_string()));
+        sort(&mut self.ip_bans, t3, |b| b.target.clone());
     }
 
     pub fn save_ops(&self) {
@@ -222,10 +288,10 @@ impl Admin {
     pub fn is_whitelisted(&self, uuid: Uuid, name: &str) -> bool {
         self.whitelist.iter().any(|(u, n)| *u == uuid || (u.is_nil() && n.eq_ignore_ascii_case(name)))
     }
-    fn ban(&self, uuid: Uuid, name: &str) -> Option<&BanEntry> {
+    pub(in crate::game::sim) fn ban(&self, uuid: Uuid, name: &str) -> Option<&BanEntry> {
         self.bans.iter().find(|b| b.uuid == Some(uuid) || (b.uuid.is_none() && b.target.eq_ignore_ascii_case(name)))
     }
-    fn ip_ban(&self, ip: &str) -> Option<&BanEntry> {
+    pub(in crate::game::sim) fn ip_ban(&self, ip: &str) -> Option<&BanEntry> {
         self.ip_bans.iter().find(|b| b.target == ip)
     }
 
@@ -271,13 +337,12 @@ impl Admin {
         None
     }
 
-    /// Drop bans whose expiry date has passed (dates compare as text in this format when
-    /// both are UTC).
-    fn expire(&mut self) {
-        let now = now_date();
+    /// Drop bans whose expiry date has passed.
+    pub(in crate::game::sim) fn expire(&mut self) {
+        let now = now_secs();
         let before = (self.bans.len(), self.ip_bans.len());
-        self.bans.retain(|b| b.expires.as_ref().is_none_or(|e| !e.ends_with("+0000") || *e > now));
-        self.ip_bans.retain(|b| b.expires.as_ref().is_none_or(|e| !e.ends_with("+0000") || *e > now));
+        self.bans.retain(|b| b.expires.as_deref().and_then(date_secs).is_none_or(|e| e > now));
+        self.ip_bans.retain(|b| b.expires.as_deref().and_then(date_secs).is_none_or(|e| e > now));
         if before.0 != self.bans.len() {
             self.save_bans();
         }
@@ -287,7 +352,199 @@ impl Admin {
     }
 }
 
+/// A time as `DateTimeFormatter.ISO_INSTANT` writes it (whole seconds: ban files keep no
+/// more).
+pub(in crate::game::sim) fn iso_instant(secs: i64) -> String {
+    let (y, m, d, h, mi, s) = civil(secs);
+    format!("{y:04}-{m:02}-{d:02}T{h:02}:{mi:02}:{s:02}Z")
+}
+
+/// An operator as the management protocol shows one.
+pub(in crate::game::sim) fn op_json(o: &OpEntry) -> String {
+    use crate::management::Obj;
+    Obj::new().raw("player", &crate::management::player_json(o.uuid, &o.name)).int("permissionLevel", o.level as i64).bool("bypassesPlayerLimit", o.bypasses_limit).done()
+}
+
+/// A player ban as the management protocol shows one (`UserBanDto`).
+pub(in crate::game::sim) fn user_ban_json(b: &BanEntry) -> String {
+    use crate::management::Obj;
+    Obj::new()
+        .raw("player", &crate::management::player_json(b.uuid.unwrap_or_default(), &b.target))
+        .opt_str("reason", b.reason.as_deref())
+        .str("source", &b.source)
+        .opt_str("expires", b.expires.as_deref().and_then(date_secs).map(iso_instant).as_deref())
+        .done()
+}
+
+/// An IP ban as the management protocol shows one (`IpBanDto`).
+pub(in crate::game::sim) fn ip_ban_json(b: &BanEntry) -> String {
+    use crate::management::Obj;
+    Obj::new().str("ip", &b.target).opt_str("reason", b.reason.as_deref()).str("source", &b.source).opt_str("expires", b.expires.as_deref().and_then(date_secs).map(iso_instant).as_deref()).done()
+}
+
+/// Vanilla `BanListEntry.equals`: the same source, expiry, reason and user (not the date).
+fn same_ban(a: &BanEntry, b: &BanEntry) -> bool {
+    a.source == b.source && a.reason == b.reason && a.uuid == b.uuid && a.target == b.target && a.expires.as_deref().map(date_secs) == b.expires.as_deref().map(date_secs)
+}
+
 impl Sim {
+    // ---------- list changes (vanilla's StoredUserList kinds), with their notifications ----------
+
+    /// `PlayerList.op`: adds or replaces the entry (and always notifies, like vanilla).
+    /// No level: `op-permission-level`; no bypass: what the player had.
+    pub(in crate::game::sim) fn admin_op(&mut self, uuid: Uuid, name: &str, level: Option<u8>, bypass: Option<bool>) {
+        let a = &mut self.cmd.admin;
+        let level = level.unwrap_or(a.settings.op_permission_level);
+        let bypasses_limit = bypass.unwrap_or_else(|| a.ops.iter().any(|o| o.uuid == uuid && o.bypasses_limit));
+        let entry = OpEntry { uuid, name: name.to_string(), level, bypasses_limit };
+        match a.ops.iter_mut().find(|o| o.uuid == uuid) {
+            Some(o) => *o = entry.clone(),
+            None => a.ops.push(entry.clone()),
+        }
+        a.order();
+        a.save_ops();
+        self.cmd.control.notify().send("operators/added", || op_json(&entry));
+        self.op_changed(uuid);
+    }
+
+    /// `PlayerList.deop`; false when the player was no operator.
+    pub(in crate::game::sim) fn admin_deop(&mut self, uuid: Uuid, name: &str) -> bool {
+        let a = &mut self.cmd.admin;
+        let Some(i) = a.ops.iter().position(|o| o.uuid == uuid || (o.uuid.is_nil() && o.name.eq_ignore_ascii_case(name))) else { return false };
+        let old = a.ops.remove(i);
+        a.save_ops();
+        self.cmd.control.notify().send("operators/removed", || op_json(&old));
+        self.op_changed(uuid);
+        true
+    }
+
+    pub(in crate::game::sim) fn admin_clear_ops(&mut self) {
+        let old = std::mem::take(&mut self.cmd.admin.ops);
+        for o in &old {
+            self.cmd.control.notify().send("operators/removed", || op_json(o));
+        }
+        self.cmd.admin.save_ops();
+        for o in &old {
+            self.op_changed(o.uuid);
+        }
+    }
+
+    /// An online player's permission level may have changed: send their commands again.
+    fn op_changed(&mut self, uuid: Uuid) {
+        if let Some(id) = self.players.all().find(|p| p.snap.uuid == uuid).map(|p| p.snap.id) {
+            self.send_commands(id);
+        }
+    }
+
+    /// `UserWhiteList.add` (replaces, always notifies).
+    pub(in crate::game::sim) fn admin_allow(&mut self, uuid: Uuid, name: &str) {
+        let a = &mut self.cmd.admin;
+        match a.whitelist.iter_mut().find(|w| w.0 == uuid) {
+            Some(w) => w.1 = name.to_string(),
+            None => a.whitelist.push((uuid, name.to_string())),
+        }
+        a.order();
+        a.save_whitelist();
+        self.cmd.control.notify().send("allowlist/added", || crate::management::player_json(uuid, name));
+    }
+
+    /// `UserWhiteList.remove`; false when the player was not on the list.
+    pub(in crate::game::sim) fn admin_disallow(&mut self, uuid: Uuid, name: &str) -> bool {
+        let a = &mut self.cmd.admin;
+        let before = a.whitelist.len();
+        a.whitelist.retain(|(u, n)| *u != uuid && !(u.is_nil() && n.eq_ignore_ascii_case(name)));
+        if before == a.whitelist.len() {
+            return false;
+        }
+        a.save_whitelist();
+        self.cmd.control.notify().send("allowlist/removed", || crate::management::player_json(uuid, name));
+        true
+    }
+
+    pub(in crate::game::sim) fn admin_clear_allowlist(&mut self) {
+        let old = std::mem::take(&mut self.cmd.admin.whitelist);
+        for (u, n) in &old {
+            self.cmd.control.notify().send("allowlist/removed", || crate::management::player_json(*u, n));
+        }
+        self.cmd.admin.save_whitelist();
+    }
+
+    /// `UserBanList.add`; false when the very same ban is already there.
+    pub(in crate::game::sim) fn admin_ban(&mut self, entry: BanEntry) -> bool {
+        let a = &mut self.cmd.admin;
+        let i = a.bans.iter().position(|b| b.uuid == entry.uuid && (b.uuid.is_some() || b.target.eq_ignore_ascii_case(&entry.target)));
+        if i.is_some_and(|i| same_ban(&a.bans[i], &entry)) {
+            return false;
+        }
+        match i {
+            Some(i) => a.bans[i] = entry.clone(),
+            None => a.bans.push(entry.clone()),
+        }
+        a.order();
+        a.save_bans();
+        self.cmd.control.notify().send("bans/added", || user_ban_json(&entry));
+        true
+    }
+
+    /// `UserBanList.remove`; false when the player was not banned.
+    pub(in crate::game::sim) fn admin_pardon(&mut self, uuid: Uuid, name: &str) -> bool {
+        let a = &mut self.cmd.admin;
+        let before = a.bans.len();
+        a.bans.retain(|b| !(b.uuid == Some(uuid) || (b.uuid.is_none() && b.target.eq_ignore_ascii_case(name))));
+        if before == a.bans.len() {
+            return false;
+        }
+        a.save_bans();
+        self.cmd.control.notify().send("bans/removed", || crate::management::player_json(uuid, name));
+        true
+    }
+
+    pub(in crate::game::sim) fn admin_clear_bans(&mut self) {
+        let old = std::mem::take(&mut self.cmd.admin.bans);
+        for b in old.iter().filter(|b| b.uuid.is_some()) {
+            self.cmd.control.notify().send("bans/removed", || crate::management::player_json(b.uuid.unwrap_or_default(), &b.target));
+        }
+        self.cmd.admin.save_bans();
+    }
+
+    /// `IpBanList.add`; false when the very same ban is already there.
+    pub(in crate::game::sim) fn admin_ban_ip(&mut self, entry: BanEntry) -> bool {
+        let a = &mut self.cmd.admin;
+        let i = a.ip_bans.iter().position(|b| b.target == entry.target);
+        if i.is_some_and(|i| same_ban(&a.ip_bans[i], &entry)) {
+            return false;
+        }
+        match i {
+            Some(i) => a.ip_bans[i] = entry.clone(),
+            None => a.ip_bans.push(entry.clone()),
+        }
+        a.order();
+        a.save_ip_bans();
+        self.cmd.control.notify().send("ip_bans/added", || ip_ban_json(&entry));
+        true
+    }
+
+    /// `IpBanList.remove`; false when the address was not banned.
+    pub(in crate::game::sim) fn admin_pardon_ip(&mut self, ip: &str) -> bool {
+        let a = &mut self.cmd.admin;
+        let before = a.ip_bans.len();
+        a.ip_bans.retain(|b| b.target != ip);
+        if before == a.ip_bans.len() {
+            return false;
+        }
+        a.save_ip_bans();
+        self.cmd.control.notify().send("ip_bans/removed", || crate::management::quote(ip));
+        true
+    }
+
+    pub(in crate::game::sim) fn admin_clear_ip_bans(&mut self) {
+        let old = std::mem::take(&mut self.cmd.admin.ip_bans);
+        for b in &old {
+            self.cmd.control.notify().send("ip_bans/removed", || crate::management::quote(&b.target));
+        }
+        self.cmd.admin.save_ip_bans();
+    }
+
     /// The name vanilla records as a ban's source (`getTextName`).
     fn text_name(&self, src: &Source) -> String {
         match src.entity {
@@ -311,14 +568,9 @@ impl Sim {
         let mut count = 0;
         for (uuid, name) in self.arg_profiles(a, "targets", src)? {
             if !self.cmd.admin.is_op(uuid, &name) {
-                let level = self.cmd.admin.settings.op_permission_level;
-                self.cmd.admin.ops.push(OpEntry { uuid, name: name.clone(), level, bypasses_limit: false });
-                self.cmd.admin.save_ops();
+                self.admin_op(uuid, &name, None, None);
                 self.ok(src, Text::tr("commands.op.success", vec![t(&name)]), true);
                 count += 1;
-                if let Some(id) = self.players.all().find(|p| p.snap.uuid == uuid).map(|p| p.snap.id) {
-                    self.send_commands(id);
-                }
             }
         }
         if count == 0 {
@@ -330,14 +582,9 @@ impl Sim {
     pub(super) fn cmd_deop(&mut self, a: &Args, src: &Source) -> CResult<i32> {
         let mut count = 0;
         for (uuid, name) in self.arg_profiles(a, "targets", src)? {
-            if self.cmd.admin.is_op(uuid, &name) {
-                self.cmd.admin.ops.retain(|o| o.uuid != uuid && !(o.uuid.is_nil() && o.name.eq_ignore_ascii_case(&name)));
-                self.cmd.admin.save_ops();
+            if self.cmd.admin.is_op(uuid, &name) && self.admin_deop(uuid, &name) {
                 self.ok(src, Text::tr("commands.deop.success", vec![t(&name)]), true);
                 count += 1;
-                if let Some(id) = self.players.all().find(|p| p.snap.uuid == uuid).map(|p| p.snap.id) {
-                    self.send_commands(id);
-                }
             }
         }
         if count == 0 {
@@ -370,8 +617,7 @@ impl Sim {
             }
             let entry = BanEntry { target: name.clone(), uuid: Some(uuid), created: now_date(), source: source.clone(), expires: None, reason: reason.clone() };
             let why = entry.reason_text();
-            self.cmd.admin.bans.push(entry);
-            self.cmd.admin.save_bans();
+            self.admin_ban(entry);
             count += 1;
             self.ok(src, Text::tr("commands.ban.success", vec![Text::plain(name.clone()), why]), true);
             if let Some(id) = self.players.all().find(|p| p.snap.uuid == uuid).map(|p| p.snap.id) {
@@ -400,8 +646,7 @@ impl Sim {
         let reason = if a.has("reason") { Some(self.arg_message(a, "reason", src)?.to_plain()) } else { None };
         let entry = BanEntry { target: ip.clone(), uuid: None, created: now_date(), source: self.text_name(src), expires: None, reason };
         let why = entry.reason_text();
-        self.cmd.admin.ip_bans.push(entry);
-        self.cmd.admin.save_ip_bans();
+        self.admin_ban_ip(entry);
         let hit: Vec<i32> = self.cmd.ips.iter().filter(|(_, a)| a.to_string() == ip).map(|(id, _)| *id).collect();
         self.ok(src, Text::tr("commands.banip.success", vec![t(&ip), why]), true);
         if !hit.is_empty() {
@@ -438,10 +683,7 @@ impl Sim {
     pub(super) fn cmd_pardon(&mut self, a: &Args, src: &Source) -> CResult<i32> {
         let mut count = 0;
         for (uuid, name) in self.arg_profiles(a, "targets", src)? {
-            let before = self.cmd.admin.bans.len();
-            self.cmd.admin.bans.retain(|b| !(b.uuid == Some(uuid) || (b.uuid.is_none() && b.target.eq_ignore_ascii_case(&name))));
-            if self.cmd.admin.bans.len() != before {
-                self.cmd.admin.save_bans();
+            if self.admin_pardon(uuid, &name) {
                 count += 1;
                 self.ok(src, Text::tr("commands.pardon.success", vec![Text::plain(name)]), true);
             }
@@ -457,12 +699,9 @@ impl Sim {
         if ip.parse::<IpAddr>().is_err() {
             return Err(CmdError::key("commands.pardonip.invalid"));
         }
-        let before = self.cmd.admin.ip_bans.len();
-        self.cmd.admin.ip_bans.retain(|b| b.target != ip);
-        if before == self.cmd.admin.ip_bans.len() {
+        if !self.admin_pardon_ip(&ip) {
             return Err(CmdError::key("commands.pardonip.failed"));
         }
-        self.cmd.admin.save_ip_bans();
         self.ok(src, Text::tr("commands.pardonip.success", vec![t(&ip)]), true);
         Ok(1)
     }
@@ -500,8 +739,7 @@ impl Sim {
                 let mut count = 0;
                 for (uuid, name) in self.arg_profiles(a, "targets", src)? {
                     if !self.cmd.admin.whitelist.iter().any(|(u, _)| *u == uuid) {
-                        self.cmd.admin.whitelist.push((uuid, name.clone()));
-                        self.cmd.admin.save_whitelist();
+                        self.admin_allow(uuid, &name);
                         self.ok(src, Text::tr("commands.whitelist.add.success", vec![Text::plain(name)]), true);
                         count += 1;
                     }
@@ -514,10 +752,7 @@ impl Sim {
             "remove" => {
                 let mut count = 0;
                 for (uuid, name) in self.arg_profiles(a, "targets", src)? {
-                    let before = self.cmd.admin.whitelist.len();
-                    self.cmd.admin.whitelist.retain(|(u, n)| *u != uuid && !(u.is_nil() && n.eq_ignore_ascii_case(&name)));
-                    if before != self.cmd.admin.whitelist.len() {
-                        self.cmd.admin.save_whitelist();
+                    if self.admin_disallow(uuid, &name) {
                         self.ok(src, Text::tr("commands.whitelist.remove.success", vec![Text::plain(name)]), true);
                         count += 1;
                     }
@@ -531,7 +766,13 @@ impl Sim {
             "reload" => {
                 let settings = self.cmd.admin.settings.clone();
                 let dir = self.cmd.admin.dir.clone();
+                let tables = self.cmd.admin.tables;
                 self.cmd.admin = Admin::load_from(dir, settings);
+                // Vanilla reloads into the same maps, which keep their size.
+                for (t, old) in self.cmd.admin.tables.iter_mut().zip(tables) {
+                    *t = (*t).max(old);
+                }
+                self.cmd.admin.order();
                 self.ok(src, Text::key("commands.whitelist.reloaded"), true);
                 self.kick_unlisted();
                 Ok(1)
@@ -541,7 +782,7 @@ impl Sim {
     }
 
     /// With `enforce_whitelist`, players no longer on the whitelist leave.
-    fn kick_unlisted(&mut self) {
+    pub(in crate::game::sim) fn kick_unlisted(&mut self) {
         let admin = &self.cmd.admin;
         if !(admin.settings.white_list && admin.settings.enforce_whitelist) {
             return;

@@ -22,6 +22,7 @@ mod data;
 mod game;
 mod java;
 mod logger;
+mod management;
 mod nbt;
 mod net;
 mod plugin;
@@ -95,7 +96,30 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
     // is still running the game meanwhile, and nobody waits for this.
     // Vanilla region-file-compression and sync-chunk-writes, before any chunk is saved.
     world::region::configure(&cfg.region_file_compression, cfg.sync_chunk_writes);
-    let gen_opts = world::GenOptions { structures: cfg.generate_structures, level_type: cfg.level_type.clone(), seed: cfg.seed.clone(), threads: cfg.generation_threads, far: cfg.far_terrain.options() };
+    // Vanilla reads generator-settings at startup whatever the level type, and will not
+    // start when it is not a JSON object.
+    let generator_settings = {
+        let text = if cfg.generator_settings.trim().is_empty() { "{}" } else { cfg.generator_settings.as_str() };
+        match serde_json::from_str::<serde_json::Value>(text) {
+            Ok(v) if v.is_object() => v,
+            Ok(_) => {
+                log::error!("Failed to start the server: generator_settings must be a JSON object");
+                return 1;
+            }
+            Err(e) => {
+                log::error!("Failed to start the server: generator_settings is not valid JSON: {e}");
+                return 1;
+            }
+        }
+    };
+    let gen_opts = world::GenOptions {
+        structures: cfg.generate_structures,
+        level_type: cfg.level_type.clone(),
+        seed: cfg.seed.clone(),
+        threads: cfg.generation_threads,
+        far: cfg.far_terrain.options(),
+        generator_settings: Some(generator_settings),
+    };
     let prepared = world::World::prepare(std::path::Path::new(&cfg.world), &gen_opts);
     if cfg.bedrock.enabled {
         bedrock::warm(&cfg);
@@ -169,7 +193,25 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
     let world_at = taking.elapsed();
     let worlds = world::Worlds::new(world.clone());
     let game = game::spawn(worlds.clone(), settings);
+    game.control.set_listing(&cfg);
     let game_at = taking.elapsed();
+    // The management server (vanilla's JSON-RPC API). Vanilla makes and saves a secret when
+    // there is none, and will not start with a malformed one.
+    if cfg.management_server_enabled {
+        if cfg.management_server_secret.is_empty() {
+            cfg.management_server_secret = management::generate_secret();
+            config::save_setting("management_server_secret", &config::toml_string(&cfg.management_server_secret));
+        }
+        if !management::valid_secret(&cfg.management_server_secret) {
+            log::error!("Invalid management server secret, must be 40 alphanumeric characters");
+            return 1;
+        }
+        let _ = game.control.notify.set(management::Notifier::new(cfg.status_heartbeat_interval));
+        if let Err(e) = management::listen(&cfg, game.clone()).await {
+            log::error!("{e}");
+            return 1;
+        }
+    }
     watchdog::start(game.control.clone(), cfg.max_tick_time, game.online.clone());
     // Background upkeep: unload chunks no player is near every 10 s, autosave every 5 minutes
     // (unless /save-off). A live update takes `io` for good: once the next process owns the
@@ -180,6 +222,7 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
         let worlds = worlds.clone();
         let control = game.control.clone();
         tokio::spawn(async move {
+            let notify = control.notify().clone();
             let mut t = tokio::time::interval(std::time::Duration::from_secs(10));
             t.tick().await;
             let mut n = 0u32;
@@ -189,7 +232,13 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
                 n += 1;
                 let open = worlds.open();
                 let autosave = n % 30 == 0 && !control.no_autosave.load(std::sync::atomic::Ordering::Relaxed);
+                let notify = notify.clone();
                 let _ = tokio::task::spawn_blocking(move || {
+                    // Vanilla's autosave goes through `saveAllChunks`, which tells management
+                    // connections.
+                    if autosave {
+                        notify.send_bare("server/saving");
+                    }
                     for w in open {
                         if autosave {
                             let saved = w.save_all();
@@ -198,6 +247,9 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
                             }
                         }
                         w.unload_idle(20);
+                    }
+                    if autosave {
+                        notify.send_bare("server/saved");
                     }
                 })
                 .await;
@@ -264,7 +316,10 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
                 ms(bedrock_at - java_at)
             );
         }
-        None => log::info!("Flint ready in {:.1} ms", started.elapsed().as_secs_f64() * 1000.0),
+        None => {
+            log::info!("Flint ready in {:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
+            game.control.notify().send_bare("server/started");
+        }
     }
     // The console runs every vanilla command as the server (level 4); /stop or Ctrl+C stops.
     // `upgrade` hands the server to a new binary without disconnecting anyone. After that the
@@ -344,6 +399,7 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
         }
     }
     log::info!("Shutting down");
+    game.control.notify().send_bare("server/stopping");
     for w in worlds.open() {
         w.stop_generation();
     }

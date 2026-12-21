@@ -627,7 +627,12 @@ impl Sim {
                 return Ok(vec![(u, real)]);
             }
             if !self.cmd.admin.settings.online_mode {
-                return Ok(vec![(admin::offline_uuid(n), n.clone())]);
+                // Vanilla's offline name lookup (`CachedUserNameToIdResolver`) keys names in
+                // lower case and remembers the profile it made.
+                let lower = n.to_lowercase();
+                let uuid = admin::offline_uuid(&lower);
+                self.cmd.admin.remember(uuid, &lower);
+                return Ok(vec![(uuid, lower)]);
             }
             return Err(CmdError::key("argument.player.unknown"));
         }

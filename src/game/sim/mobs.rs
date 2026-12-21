@@ -1159,6 +1159,16 @@ impl Sim {
                     region.invalidate(x, z);
                 }
                 Action::BreakEffect { pos: [x, y, z], state } => self.broadcast(Event::BlockBroken { by: 0, x, y, z, state }),
+                Action::Gossip { id, with } => {
+                    if let Some(mut a) = self.mobs.list.remove(&id) {
+                        if let Some(b) = self.mobs.list.get_mut(&with) {
+                            let mut cx = env.cx(region, scene, &mut more);
+                            mob::kinds::villager::gossip(&mut a, b, &mut cx);
+                        }
+                        self.mobs.list.insert(id, a);
+                    }
+                }
+                Action::VillagerBirth { id, partner, bed, ty, pos } => self.villager_birth(id, partner, bed, ty, pos, &mut more),
                 Action::Breed { id, partner } => {
                     if let Some(mut a) = self.mobs.list.remove(&id) {
                         let mut cause = None;

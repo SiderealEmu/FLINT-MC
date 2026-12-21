@@ -538,15 +538,31 @@ impl MakeLove {
         sense::find_closest(m, cx, |m, e| e.ty == ty && m.b.can_mate(m, e) && !e.has(Ent::PANICKING))
     }
 
-    /// `BehaviorUtils.lockGazeAndWalkToEachOther`: this mob's memories now, the partner's
-    /// when the tick's actions are applied.
     fn walk_to_each_other(&self, m: &mut Mob, cx: &mut Cx, partner: &Ent) {
-        set_walk_and_look(m, Tracker::entity(partner, true), self.speed, self.close_enough);
-        let me = Tracker::Entity { id: m.id, eye: true, target_eye: false, at: m.pos };
-        cx.push(Action::Remember { id: partner.id, mem: Mem::LookTarget, val: Some(Val::Look(me)), ttl: None });
-        let walk = WalkTarget::new(me, self.speed, self.close_enough);
-        cx.push(Action::Remember { id: partner.id, mem: Mem::WalkTarget, val: Some(Val::Walk(walk)), ttl: None });
+        lock_gaze_and_walk_to_each_other(m, cx, partner, self.speed, self.close_enough);
     }
+}
+
+/// `BehaviorUtils.lockGazeAndWalkToEachOther`: this mob's memories now, the partner's
+/// when the tick's actions are applied.
+pub fn lock_gaze_and_walk_to_each_other(m: &mut Mob, cx: &mut Cx, partner: &Ent, speed: f32, close_enough: i32) {
+    set_walk_and_look(m, Tracker::entity(partner, true), speed, close_enough);
+    let me = Tracker::Entity { id: m.id, eye: true, target_eye: false, at: m.pos };
+    cx.push(Action::Remember { id: partner.id, mem: Mem::LookTarget, val: Some(Val::Look(me)), ttl: None });
+    let walk = WalkTarget::new(me, speed, close_enough);
+    cx.push(Action::Remember { id: partner.id, mem: Mem::WalkTarget, val: Some(Val::Walk(walk)), ttl: None });
+}
+
+/// `BehaviorUtils.throwItem`: an item leaves the hand (0.3 below the eyes) towards a spot.
+pub fn throw_item(m: &Mob, cx: &mut Cx, stack: crate::game::ItemStack, target: [f64; 3]) {
+    if stack.is_empty() {
+        return;
+    }
+    let d = [target[0] - m.pos[0], target[1] - m.pos[1], target[2] - m.pos[2]];
+    let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    let speed = 0.3_f32 as f64;
+    let vel = if len < 1.0e-5_f32 as f64 { [0.0; 3] } else { [d[0] / len * speed, d[1] / len * speed, d[2] / len * speed] };
+    cx.push(Action::DropItem { pos: [m.pos[0], m.eye()[1] - speed, m.pos[2]], stack, vel: Some(vel) });
 }
 
 impl Run for MakeLove {
@@ -614,13 +630,27 @@ pub fn look_at_entity_if(test: fn(&Ent) -> bool, max_dist: f32) -> Box<dyn Task>
 /// one of them in sight, the nearest within `range` becomes the memory's entity, and the
 /// mob looks at it and walks up to it.
 pub fn interact_with(test: fn(&Ent) -> bool, range: i32, mem: Mem, speed: f32, stop_distance: i32) -> Box<dyn Task> {
+    interact_with_if(move |_, e| test(e), |_| true, range, mem, speed, stop_distance)
+}
+
+/// `InteractWith.of(type, range, selfFilter, targetFilter, memory, speed, stopDistance)`:
+/// as `interact_with`, only when the mob passes `self_test`, and only with others that
+/// pass `test` (which may look the other up in the scene).
+pub fn interact_with_if(
+    test: impl Fn(&Cx, &Ent) -> bool + Send + 'static,
+    self_test: impl Fn(&Mob) -> bool + Send + 'static,
+    range: i32,
+    mem: Mem,
+    speed: f32,
+    stop_distance: i32,
+) -> Box<dyn Task> {
     let range_sqr = (range * range) as f64;
     one_shot(&[(mem, Registered), (Mem::LookTarget, Registered), (Mem::WalkTarget, Absent), (Mem::NearestVisibleLivingEntities, Present)], move |m, cx| {
         // `entities.contains(isTargetValid)`: one in sight, however far.
-        if sense::find_closest(m, cx, |_, e| test(e)).is_none() {
+        if !self_test(m) || sense::find_closest(m, cx, |_, e| test(cx, e)).is_none() {
             return false;
         }
-        let found = sense::find_closest(m, cx, |m, e| m.dist_sqr(e.pos) <= range_sqr && test(e));
+        let found = sense::find_closest(m, cx, |m, e| m.dist_sqr(e.pos) <= range_sqr && test(cx, e));
         if let Some(t) = found.and_then(|id| cx.scene.get(id)) {
             m.ai.mind.set(mem, Val::Entity(t.id));
             m.ai.mind.set(Mem::LookTarget, Val::Look(Tracker::entity(t, true)));
