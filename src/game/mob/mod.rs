@@ -29,6 +29,7 @@ pub mod nav;
 pub mod path;
 pub mod pickup;
 pub mod poi;
+pub mod portal;
 pub mod raid;
 pub mod projectile;
 pub mod cloud;
@@ -236,6 +237,8 @@ pub enum Action {
     /// A living mob lost health (`CombatTracker.recordDamage`, for its death message;
     /// sim/commands/deaths.rs): the damage after absorption, its fall distance, in water.
     Damaged { id: i32, damage: Damage, amount: f32, fall: f32, in_water: bool },
+    /// A mob that wears Thorns was struck (sim/enchant_effects.rs).
+    Struck { id: i32, kind: crate::game::DamageKind, attacker: i32 },
     /// Hurt another entity (player or mob); knockback is applied as vanilla does for a
     /// melee hit when `knockback` is set: (strength, x, z).
     Hurt {
@@ -409,11 +412,16 @@ pub enum Action {
     LowerCauldron {
         pos: [i32; 3],
     },
-    /// A mob is inside a portal block.
-    Portal {
+    /// A mob is inside an end gateway.
+    Gateway {
         id: i32,
         pos: [i32; 3],
-        end: bool,
+    },
+    /// A mob goes through the portal it stood in (sim/travel.rs).
+    UsePortal {
+        id: i32,
+        kind: crate::game::player::PortalKind,
+        pos: [i32; 3],
     },
     /// A parrot touching its owner asks to land on a shoulder.
     SitOnShoulder {
@@ -1080,6 +1088,8 @@ pub struct Mob {
     pub last_hurt_mob_time: u32,
     pub last_damage: Option<Damage>,
     pub last_damage_tick: u64,
+    /// The block its boots' enchantments last ran in (sim/enchant_effects.rs).
+    pub boots_at: Option<[i32; 3]>,
     pub fire_ticks: i32,
     /// Ticks before the next extinguish sound may play.
     pub extinguish_cooldown: i32,
@@ -1133,6 +1143,8 @@ pub struct Mob {
     pub steer: Option<Box<steer::Steer>>,
     /// `boardingCooldown`: ticks before it may get on something again after getting off.
     pub boarding_cooldown: i32,
+    /// The portal it stands in and the wait after a trip.
+    pub portal: portal::Portal,
     /// The vehicle this mob steers, lent to it while it ticks (vanilla `getControlledVehicle`:
     /// its goals then use the vehicle's navigation and move control). None otherwise.
     pub controlled: Option<Box<Mob>>,
@@ -1308,6 +1320,7 @@ impl Mob {
             last_hurt_mob_time: 0,
             last_damage: None,
             last_damage_tick: 0,
+            boots_at: None,
             fire_ticks: 0,
             extinguish_cooldown: 0,
             air: 300,
@@ -1344,6 +1357,7 @@ impl Mob {
             controlled_by_mob: false,
             steer: None,
             boarding_cooldown: 0,
+            portal: Default::default(),
             controlled: None,
             jockey: None,
             using: None,

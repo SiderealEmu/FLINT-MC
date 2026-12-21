@@ -145,6 +145,18 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   vanilla's), the End with its exit portal, end gateways, beds and respawn anchors, and the
   ender dragon fight (crystals, the boss bar, the egg, gateways and summoning the dragon
   again with four crystals).
+- Everything travels: mobs, boats, minecarts, dropped items, falling sand, lit TNT, arrows
+  and ender pearls go through nether portals, end portals and end gateways, whoever rides
+  them comes along, and what comes out keeps the chunks around the far portal running for 15
+  seconds. In another dimension it is a new entity with the old one's UUID and data, as in
+  vanilla; a level nobody is in, with nothing keeping its chunks going, puts its mobs back
+  into their chunks and stops. A pearl loads the chunks it flies through, finds its thrower
+  in any dimension and is saved with them. Java clients keep their speed and view on the way
+  (the teleport packet's relative parts), also with `/tp ~ ~ ~`, mounting and chorus fruit.
+  Checked against vanilla 26.4.1 tick for tick with 20 kinds of entity
+  (tools/parity/entities/travel_end.txt and travel_nether.txt: positions, speeds, angles,
+  cooldowns) and with a riding client (tools/travel_bot.py, which passes on both; Bedrock:
+  tools/bedrock_tests/btravel.js).
 - Lighting: sky light and block light, updated incrementally on every block change,
   including across chunk borders. Light stops at a face a block covers whole, as in vanilla:
   under a snow layer, a slab, stairs, a dirt path or farmland the sky light is cut, and two
@@ -404,8 +416,12 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   with `Sim::award_stat`, or `Player::stat_later` where only the player is at hand.
   Not counted yet, because the features themselves are still to come: cauldron use (and
   the cleaning of armour, banners and shulker boxes in one), villagers and raids. A few
-  "item used" counts are open too: spyglasses, goat horns, armour put on with a
+  "item used" counts are open too: spyglasses, armour put on with a
   right-click and a raised shield.
+- Goat horns, lodestone compasses, the debug stick, the knowledge book and adventure
+  mode's `can_break` / `can_place_on` (`sim/special_items.rs`). Bedrock asks the server
+  where a lodestone compass points: its item carries a tracking handle (a hash of the
+  dimension and block, so it survives a restart).
 - Water and lava (both editions), ported from vanilla 26.4.1's flowing fluids: water
   spreads 7 blocks and lava 3 (with vanilla's random delay for lava climbing back), each
   heading for the nearest drop, through and around blocks by their real shapes (slabs,
@@ -1265,13 +1281,15 @@ identity, so a login naming a player who is already on the console is taken as a
   paddles, seats, breaking, the chest, a dispenser) passes against Flint and against the
   vanilla server alike, and `bboat.js` (30 checks) covers what Bedrock is shown and both
   ways a Bedrock client steers.
-- **Horses.** [`tools/horse_bot.py`](../tools/horse_bot.py) (28 checks: taming, saddles and
-  armour on and off, steering and refused moves, rearing up, the horse's screen and its
-  shift-clicks, getting off, a donkey's chest, food, foals, dispensers, the skeleton trap)
-  passes against Flint and against the vanilla server alike, and the `mount_horse` and
-  `mount_donkey` scenarios of `tools/bedrock_diff` play the same against Mojang's Bedrock
-  server: the screen, the saddle moved in it, the speed and the jump. 11 unit tests hold the
-  numbers. Java clients move their own mount; for Bedrock riders the server moves it by the
+- **Horses and llamas.** [`tools/horse_bot.py`](../tools/horse_bot.py) (38 checks: taming,
+  saddles and armour on and off, steering and refused moves, rearing up, the horse's screen
+  and its shift-clicks, getting off, a donkey's chest, food, foals, dispensers, the skeleton
+  trap, a llama's chest and carpet, caravans, spitting back) passes against Flint and against
+  the vanilla server alike, and the `mount_horse`, `mount_donkey` and `mount_llama` scenarios
+  of `tools/bedrock_diff` play the same against Mojang's Bedrock server: the screen, the gear
+  moved in it, the speed and the jump. 18 unit tests hold the numbers.
+  [`tools/mount_bot.py`](../tools/mount_bot.py) does the same for pigs and striders steered
+  with something on a stick (`mount_pig`, `mount_strider`). Java clients move their own mount; for Bedrock riders the server moves it by the
   stick and the jump key, as Mojang's server does (`mob/steer.rs`).
 - **Minecarts.** The same tool runs three minecart scenarios (`carts.txt`, `carts2.txt`,
   `carts3.txt`, about 14,300 recorded values): flat, powered, sloped, curved and underwater
@@ -1621,6 +1639,7 @@ environment variables:
 - `JAVA_CAPTURE`: the configuration packets of a vanilla server, recorded with
   `tools/java_capture.py`.
 - `MINECRAFT_DATA`: a PrismarineJS/minecraft-data checkout, for the Java-to-Bedrock block map.
+  `tools/bedrock_states.py` adds what those tables lack (blocks new in 26.4, connections, corners).
 - `DRAGONFLY`: a df-mc/dragonfly checkout, for the Bedrock item table.
 
 `tools/gen_items.py` regenerates the item data (`src/data/items_gen.rs`, item tags and

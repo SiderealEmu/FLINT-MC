@@ -170,7 +170,7 @@ impl Sim {
 
     /// The vehicle a player steers (`getControlledVehicle`): the bottom of the stack it
     /// rides, when it sits in the first seat of something players drive.
-    fn controlled_vehicle(&self, id: i32) -> Option<i32> {
+    pub(super) fn controlled_vehicle(&self, id: i32) -> Option<i32> {
         self.players.get(&id)?.vehicle?;
         let root = self.root_vehicle(id);
         let v = self.mobs.list.get(&root)?;
@@ -183,6 +183,7 @@ impl Sim {
         if !(pos.iter().all(|v| v.is_finite()) && yaw.is_finite() && pitch.is_finite()) {
             return;
         }
+        self.refresh_steering(id);
         let Some(v) = self.controlled_vehicle(id) else { return };
         // clampHorizontal / clampVertical
         let pos = [pos[0].clamp(-3.0e7, 3.0e7), pos[1].clamp(-2.0e7, 2.0e7), pos[2].clamp(-3.0e7, 3.0e7)];
