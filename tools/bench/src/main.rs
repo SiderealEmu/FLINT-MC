@@ -329,6 +329,7 @@ async fn bot(addr: String, name: String, secs: u64, mode: Mode, stats: Arc<Stats
     // Height the bot climbs to before it moves sideways (hover and fly modes).
     let mut climb_to: Option<f64> = None;
     let mut my_chunks = 0u64;
+    let mut acks: Vec<Vec<u8>> = Vec::new();
     // Stand still until the first chunk batch has arrived (or 3 s have passed): vanilla
     // rejects a move that arrives before the player's first server tick ("moved too
     // quickly"), and a real client is still loading then anyway.
@@ -367,7 +368,11 @@ async fn bot(addr: String, name: String, secs: u64, mode: Mode, stats: Arc<Stats
                         for v in [x, y, z] { b.extend_from_slice(&v.to_be_bytes()); }
                         b.extend_from_slice(&0f32.to_be_bytes());
                         b.extend_from_slice(&0f32.to_be_bytes());
-                        c.queue(0, &b);
+                        // Accepted on the bot's next tick, as a game client does on its next
+                        // frame. Vanilla 26.4 treats the accept as a move and rejects it (with a
+                        // new teleport) until the player's first server tick, so an instant
+                        // answer ping-pongs with a busy server as fast as the socket allows.
+                        acks.push(b);
                         if !spawned {
                             spawned = true;
                             move_from = Instant::now() + Duration::from_secs(3);
@@ -399,6 +404,10 @@ async fn bot(addr: String, name: String, secs: u64, mode: Mode, stats: Arc<Stats
             }
             _ = tick.tick() => {
                 if Instant::now() > end { return Ok(()); }
+                for b in acks.drain(..) {
+                    c.queue(0, &b);
+                }
+                c.flush().await?;
                 if spawned && Instant::now() >= move_from {
                     let climbing = climb_to.is_some_and(|top| y < top);
                     if climbing {
