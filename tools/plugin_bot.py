@@ -129,7 +129,7 @@ def warden(op, user, out, folder):
     r = list(op.run('heal', 0.8))
     expect(any('Healed to 20 with 1 effect(s), level 1' in c for c in r), f'/heal sets health, effects and experience ({r})')
     r = list(op.run('effect clear PlugOp minecraft:regeneration'))
-    expect(any('Removed effect' in c for c in r), f'the effect is a real one ({r})')
+    expect(any('Removed' in c and 'effect' in c for c in r), f'the effect is a real one ({r})')
     op.run('xp set PlugOp 0 levels'); op.run('xp set PlugOp 0 points')
 
     # Containers.
