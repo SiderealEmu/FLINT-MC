@@ -11,6 +11,7 @@ pub mod dim;
 pub mod encode;
 pub mod light;
 pub mod far;
+pub mod flat;
 pub mod pipeline;
 pub mod region;
 pub mod ticks;
@@ -89,11 +90,20 @@ pub struct GenOptions {
     /// New worlds generate structures (vanilla generate-structures); an existing world keeps
     /// what its world_gen_settings say.
     pub structures: bool,
+    /// Vanilla's generator-settings for a new superflat world (a JSON object); None takes
+    /// the default preset without a word.
+    pub generator_settings: Option<serde_json::Value>,
 }
 
 impl GenOptions {
     pub fn flat() -> Self {
-        GenOptions { structures: true, level_type: "flat".into(), seed: String::new(), threads: 1, far: None }
+        GenOptions { structures: true, level_type: "flat".into(), seed: String::new(), threads: 1, far: None, generator_settings: None }
+    }
+
+    /// Whether new worlds are superflat: vanilla's level-type "flat" or "minecraft:flat".
+    pub fn is_flat(&self) -> bool {
+        let t = self.level_type.trim();
+        t.eq_ignore_ascii_case("flat") || t.eq_ignore_ascii_case("minecraft:flat")
     }
 }
 
@@ -309,8 +319,7 @@ impl World {
     /// `open_with`, with the terrain generator built ahead (`prepare`) if there is one.
     pub fn open_prepared(dir: &Path, compression_level: u32, java_threshold: i32, opts: &GenOptions, prepared: Option<Prepared>) -> io::Result<Arc<Self>> {
         let level_path = dir.join("level.dat");
-        let normal = !opts.level_type.eq_ignore_ascii_case("flat");
-        let template = Arc::new(chunk::flat_template());
+        let normal = !opts.is_flat();
         let mut created = false;
         if !level_path.exists() {
             std::fs::create_dir_all(dir.join("data/minecraft"))?;
@@ -326,10 +335,6 @@ impl World {
                 data.insert("LastPlayed", Tag::Long(now));
                 // A new world starts at game time 0 (the template was saved a little later).
                 data.insert("Time", Tag::Long(0));
-                let top = template.top_y() + 1;
-                if let Some(Tag::Compound(sp)) = data.get_mut("spawn") {
-                    sp.insert("pos", Tag::IntArray(vec![0, top, 0]));
-                }
             }
             write_gzip_nbt(&level_path, &level)?;
             if normal {
@@ -355,19 +360,38 @@ impl World {
                     }
                 }
                 write_gzip_nbt(&dir.join("data/minecraft/world_gen_settings.dat"), &ws)?;
-            } else if opts.seed.trim().is_empty() {
-                std::fs::write(dir.join("data/minecraft/world_gen_settings.dat"), NEW_WORLD_GEN)?;
             } else {
-                // A superflat world has a seed too (slime chunks, where structures go).
-                let mut ws = {
-                    let mut out = Vec::new();
-                    flate2::read::GzDecoder::new(NEW_WORLD_GEN).read_to_end(&mut out)?;
-                    nbt::read_root(&out).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?
-                };
-                if let Some(Tag::Compound(data)) = ws.get_mut("data") {
-                    data.insert("seed", Tag::Long(parse_seed(&opts.seed)));
+                // Vanilla's generator-settings (None: the default preset, already in the file).
+                let flat = opts.generator_settings.as_ref().and_then(|v| {
+                    let parsed = flat::FlatSettings::from_json(v);
+                    for e in &parsed.errors {
+                        log::error!("{e}");
+                    }
+                    parsed.settings
+                });
+                if opts.seed.trim().is_empty() && flat.is_none() {
+                    std::fs::write(dir.join("data/minecraft/world_gen_settings.dat"), NEW_WORLD_GEN)?;
+                } else {
+                    let mut ws = {
+                        let mut out = Vec::new();
+                        flate2::read::GzDecoder::new(NEW_WORLD_GEN).read_to_end(&mut out)?;
+                        nbt::read_root(&out).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?
+                    };
+                    if let Some(Tag::Compound(data)) = ws.get_mut("data") {
+                        // A superflat world has a seed too (slime chunks, where structures go).
+                        if !opts.seed.trim().is_empty() {
+                            data.insert("seed", Tag::Long(parse_seed(&opts.seed)));
+                        }
+                        if let (Some(f), Some(Tag::Compound(dims))) = (&flat, data.get_mut("dimensions")) {
+                            if let Some(Tag::Compound(ow)) = dims.get_mut("minecraft:overworld") {
+                                if let Some(Tag::Compound(g)) = ow.get_mut("generator") {
+                                    g.insert("settings", Tag::Compound(f.to_nbt()));
+                                }
+                            }
+                        }
+                    }
+                    write_gzip_nbt(&dir.join("data/minecraft/world_gen_settings.dat"), &ws)?;
                 }
-                write_gzip_nbt(&dir.join("data/minecraft/world_gen_settings.dat"), &ws)?;
             }
             created = true;
         }
@@ -375,6 +399,19 @@ impl World {
             Some(p) if !created => p,
             _ => Prepared::new(dir, opts),
         };
+        // A superflat world's chunks start as its layers; other worlds keep the default
+        // template for chunks their generator cannot make.
+        let flat = if pipeline.is_none() { gen_settings.as_ref().and_then(flat::FlatSettings::of_world) } else { None };
+        let template = Arc::new(flat.as_ref().map_or_else(chunk::flat_template, flat::FlatSettings::template));
+        if created && pipeline.is_none() {
+            let f = flat.unwrap_or_else(flat::FlatSettings::default_preset);
+            let pos = f.spawn(&template);
+            update_level_dat(dir, |d| {
+                if let Some(Tag::Compound(sp)) = d.get_mut("spawn") {
+                    sp.insert("pos", Tag::IntArray(pos.to_vec()));
+                }
+            })?;
+        }
         let level = read_gzip_nbt(&level_path)?;
         let data = level.compound("Data").cloned().unwrap_or_default();
         let spawn = match data.compound("spawn").and_then(|s| s.get("pos")) {
@@ -1007,8 +1044,8 @@ impl World {
         }
         let flat = self.flat_generator.get_or_init(|| {
             let t = &self.template;
-            let layers: Vec<u16> = (0..HEIGHT).map(|y| t.get(0, y, 0)).collect();
-            let biome = registry().biome("plains")?;
+            let layers = flat::base_column(t);
+            let biome = t.biome_at(0, 0, 0);
             worldgen::terrain::Generator::flat(&layers, biome, self.seed, MIN_Y, HEIGHT).map_err(|e| log::warn!("no structure generator for the flat world: {e}")).ok()
         });
         flat.as_ref()
@@ -1705,7 +1742,7 @@ mod tests {
         use dim::Dim;
         let dir = std::env::temp_dir().join(format!("flint-dims-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let opts = GenOptions { structures: true, level_type: "normal".into(), seed: "12345".into(), threads: 2, far: None };
+        let opts = GenOptions { structures: true, level_type: "normal".into(), seed: "12345".into(), threads: 2, far: None, generator_settings: None };
         let glow = registry().state("glowstone", |_| None).unwrap();
         let pos = ChunkPos { x: 0, z: 0 };
         let mut kept = Vec::new();

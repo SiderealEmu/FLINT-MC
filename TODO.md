@@ -173,9 +173,15 @@ the ender dragon, natural spawning, riding and jockeys.
 - [x] `/place structure` and `/place jigsaw` in superflat worlds
 - [x] `/place` in a live world: fences, bars and wall torches of code-built structures
   (swamp hut, stronghold) keep the connections vanilla leaves them with
-- [ ] Villages in new superflat worlds (vanilla's default flat preset generates them)
-- [ ] server.properties settings Flint still lacks: generator-settings,
-  enforce-secure-profile. Done: the management server (vanilla's JSON-RPC API over
+- [ ] Structures, lakes and features in superflat worlds: vanilla's default flat preset
+  generates villages and strongholds, custom layers without `structure_overrides` get every
+  structure set (mineshafts, ruined portals...), and generator-settings can turn on lakes and
+  biome features. Flint's flat worlds have their layers and biome only
+- [ ] Light stopped by block shapes: vanilla's sky and block light do not pass a face a block
+  covers whole (a snow layer's or bottom slab's underside, stairs), Flint's light passes them
+- [ ] server.properties settings Flint still lacks: enforce-secure-profile. Done:
+  generator-settings (layers, biome and structure overrides of a new superflat world, with
+  vanilla's error lines and half-read settings), the management server (vanilla's JSON-RPC API over
   WebSocket with every method and notification, TLS from a PKCS12 keystore made by keytool or
   OpenSSL 3, status-heartbeat-interval), entity-broadcast-range-percentage,
   generate-structures, region-file-compression (deflate, none and LZ4, readable by vanilla),

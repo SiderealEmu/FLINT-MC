@@ -31,6 +31,9 @@ pub struct Config {
     pub level_type: String,
     /// Seed of new worlds; empty = random.
     pub seed: String,
+    /// Layers, biome and structures of a new superflat world: vanilla's generator-settings,
+    /// a JSON object (empty = "{}").
+    pub generator_settings: String,
     /// New worlds get villages, temples and the like (vanilla generate-structures). An
     /// existing world keeps what it was made with.
     pub generate_structures: bool,
@@ -438,6 +441,7 @@ impl Default for Config {
             world: "world".into(),
             level_type: "normal".into(),
             seed: String::new(),
+            generator_settings: "{}".into(),
             generate_structures: true,
             generation_threads: 0,
             online_mode: true,
@@ -547,6 +551,10 @@ world = "world"
 level_type = "normal"
 # Seed for a new world: a number or any text, like vanilla. Empty picks a random one.
 seed = ""
+# A new superflat world's layers and biome, as vanilla's generator-settings JSON, e.g.
+# '{"layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:stone","height":3}],"biome":"minecraft:desert"}'.
+# "{}" (or a setting vanilla cannot read) gives the default: bedrock, dirt, grass, plains.
+generator_settings = "{}"
 # New worlds get villages, temples, strongholds and the like.
 generate_structures = true
 # Threads that generate terrain; 0 = one fewer than the CPU cores.
@@ -938,6 +946,7 @@ mod tests {
         assert_eq!(parsed.spawn_protection, d.spawn_protection);
         assert_eq!(parsed.management_server_host, d.management_server_host);
         assert_eq!(parsed.management_server_tls_enabled, d.management_server_tls_enabled);
+        assert_eq!(parsed.generator_settings, d.generator_settings);
     }
 
     #[test]
