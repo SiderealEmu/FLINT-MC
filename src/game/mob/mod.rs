@@ -227,6 +227,9 @@ pub struct HitSound {
 /// Something a mob does to the world or to other entities, applied after the mob ticks.
 #[derive(Debug)]
 pub enum Action {
+    /// A living mob lost health (`CombatTracker.recordDamage`, for its death message;
+    /// sim/commands/deaths.rs): the damage after absorption, its fall distance, in water.
+    Damaged { id: i32, damage: Damage, amount: f32, fall: f32, in_water: bool },
     /// Hurt another entity (player or mob); knockback is applied as vanilla does for a
     /// melee hit when `knockback` is set: (strength, x, z).
     Hurt {

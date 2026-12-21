@@ -717,7 +717,7 @@ impl Sim {
         if list.len() == 1 {
             self.ok(src, Text::tr("commands.function.scheduled.single", vec![t(&list[0].id)]), true);
         } else {
-            let names = Text::join(list.iter().map(|f| t(&f.id)).collect(), ", ");
+            let names = Text::list(list.iter().map(|f| t(&f.id)).collect());
             self.ok(src, Text::tr("commands.function.scheduled.multiple", vec![names]), true);
         }
         let fsrc = Self::function_source(src);
@@ -940,8 +940,8 @@ impl Sim {
                 let fresh = &self.cmd.fns.packs;
                 let enabled: Vec<&Pack> = self.cmd.fns.selected.iter().filter_map(|id| fresh.iter().find(|p| &p.id == id)).collect();
                 let available: Vec<&Pack> = fresh.iter().filter(|p| !self.cmd.fns.selected.contains(&p.id)).collect();
-                let on = (enabled.len(), Text::join(enabled.iter().map(|p| p.chat_link(true)).collect(), ", "));
-                let off = (available.len(), Text::join(available.iter().map(|p| p.chat_link(false)).collect(), ", "));
+                let on = (enabled.len(), Text::list(enabled.iter().map(|p| p.chat_link(true)).collect()));
+                let off = (available.len(), Text::list(available.iter().map(|p| p.chat_link(false)).collect()));
                 let mut n = 0;
                 if p.get(2) != Some(&"available") {
                     if on.0 == 0 {

@@ -1090,6 +1090,12 @@ impl World {
     /// The generator structures are placed with (`/place`, the jigsaw block): the terrain
     /// generator, or in a superflat overworld one that answers like vanilla's
     /// `FlatLevelSource` with the template's column. `generator()` stays None there.
+    /// The world generates structures (`generate_structures` when it was made): vanilla's
+    /// `findNearestMapStructure` finds none in a world without them.
+    pub fn generates_structures(&self) -> bool {
+        self.structures
+    }
+
     pub fn structure_generator(&self) -> Option<&worldgen::terrain::Generator> {
         if let Some(p) = &self.pipeline {
             return Some(&p.generator);

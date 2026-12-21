@@ -744,7 +744,7 @@ fn enum_arg(r: &mut Reader, values: &[&'static str]) -> CResult<Arg> {
     }
 }
 
-fn bound_check<T: PartialOrd + std::fmt::Display + Copy>(r: &mut Reader, start: usize, v: T, lo: Option<T>, hi: Option<T>, kind: &str) -> CResult<()> {
+fn bound_check<T: PartialOrd + crate::command::reader::TrArg + Copy>(r: &mut Reader, start: usize, v: T, lo: Option<T>, hi: Option<T>, kind: &str) -> CResult<()> {
     if let Some(lo) = lo {
         if v < lo {
             r.pos = start;

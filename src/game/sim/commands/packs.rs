@@ -35,10 +35,8 @@ impl Pack {
         let source = if self.built_in { "pack.source.builtin" } else { "pack.source.world" };
         let name = Text::tr("pack.nameAndSource", vec![Text::plain(self.id.clone()), Text::key(source)]).color("gray");
         let hover = Text::empty().append(self.title.clone()).append(Text::plain("\n")).append(self.description.clone());
-        let mut c = Text::tr("chat.square_brackets", vec![name]).color(if enabled { "green" } else { "red" }).insertion(&quote_if_needed(&self.id)).hover(hover);
         // The colour goes on the whole link, the brackets included.
-        c = Text::empty().append(c);
-        c
+        Text::tr("chat.square_brackets", vec![name]).color(if enabled { "green" } else { "red" }).insertion(&quote_if_needed(&self.id)).hover(hover)
     }
 
     /// Every file under `data/` as (path below `data/`, bytes); overlays replace base files.

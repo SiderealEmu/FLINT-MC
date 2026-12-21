@@ -26,10 +26,10 @@ impl Sim {
                     .ok_or_else(|| CmdError::tr("argument.resource.not_found", vec![t(id), t("minecraft:damage_type")]))?
             }
         };
-        let attacker = if a.has("entity") { Some(self.arg_entity(a, "entity", src)?) } else { None };
-        if a.has("cause") {
-            self.arg_entity(a, "cause", src)?;
-        }
+        // `by <entity>` deals it, `from <cause>` is behind it (`DamageSource.getEntity`).
+        let entity = if a.has("entity") { Some(self.arg_entity(a, "entity", src)?) } else { None };
+        let cause = if a.has("cause") { Some(self.arg_entity(a, "cause", src)?) } else { None };
+        let attacker = cause.or(entity);
         let name = self.name_anywhere(target);
         // The target is hurt in its own level.
         self.enter_ent(target);

@@ -275,6 +275,7 @@ impl Sim {
                     if damages && scaled > 0.0 {
                         // A shield faces the blast, not whoever lit it.
                         self.eng.damage_from = Some(super::shield::DamageFrom { pos: center, direct_living: None, piercing: false });
+                        source.inspect(|&s| self.note_direct_of(s)); // the death message's blast source
                         self.hurt(id, scaled, kind, by, 0.0);
                     }
                     let Some(p) = self.players.get_mut(&id) else { continue };
