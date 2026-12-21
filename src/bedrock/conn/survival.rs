@@ -36,6 +36,8 @@ pub(super) fn container_type(kind: MenuKind) -> u8 {
         MenuKind::Cartography => 30,
         MenuKind::Beacon => 13,
         MenuKind::Crafter => 36,
+        // Opened as the chest it is (`open_screen_event`).
+        MenuKind::Playlist => 0,
     }
 }
 
@@ -802,6 +804,8 @@ impl Conn {
     // ---------- container screens ----------
 
     pub(super) fn open_screen_event(&mut self, window: u8, kind: MenuKind, block: Option<[i32; 3]>, entity: Option<i32>) {
+        // Bedrock has no playlist screen: a chest on a jukebox opens as a chest.
+        let kind = if kind == MenuKind::Playlist { MenuKind::Chest(3) } else { kind };
         for t in &mut self.inv[TRACKED..] {
             *t = (ItemStack::EMPTY, 0);
         }
@@ -1004,7 +1008,7 @@ impl Conn {
     pub(super) fn health_event(&mut self, health: f32, max: f32, food: u8, saturation: f32, absorption: f32) {
         self.max_health = max;
         self.attributes(&[
-            ("minecraft:health", health.max(0.0).ceil(), max, 20.0),
+            ("minecraft:health", health.max(0.0), max, 20.0),
             ("minecraft:player.hunger", food as f32, 20.0, 20.0),
             ("minecraft:player.saturation", saturation, 20.0, 5.0),
         ]);
@@ -1483,12 +1487,12 @@ impl Conn {
         });
     }
 
-    pub(super) fn crit(&mut self, id: i32) {
-        if id != self.id && !self.others.contains_key(&id) {
+    pub(super) fn crit(&mut self, id: i32, magic: bool) {
+        if id != self.id && !self.others.contains_key(&id) && !self.mobs.contains_key(&id) {
             return;
         }
         self.send(ANIMATE, |b| {
-            b.u8(4); // critical hit
+            b.u8(if magic { 5 } else { 4 }); // (magic) critical hit
             b.uvar64(id as u64);
             b.f32_le(55.0);
             b.bool(false);

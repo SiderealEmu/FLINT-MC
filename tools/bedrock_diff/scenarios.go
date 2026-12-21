@@ -36,7 +36,11 @@ type Scenario struct {
 	Spot [2]int
 	// Mobs are the entity types the scenario summons; other mobs around are ignored.
 	Mobs []string
-	Run  func(e *Env)
+	// Measure marks a measurement: it runs only when named with -only, its checks print
+	// numbers to compare between the two servers, and its packets are only decoded
+	// strictly, not compared field by field (the pvp scenarios, see docs/combat.md).
+	Measure bool
+	Run     func(e *Env)
 }
 
 type fatal struct{ msg string }

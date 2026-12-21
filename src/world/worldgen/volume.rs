@@ -71,6 +71,7 @@ impl Volume {
     }
 
     /// Index of a block in this volume, if it is one of its sample points.
+    #[inline]
     pub fn index_of_block(&self, bx: i32, by: i32, bz: i32) -> Option<usize> {
         let (rx, ry, rz) = (bx - self.min_x, by - self.min_y, bz - self.min_z);
         if self.step_x == 1 && self.step_y == 1 && self.step_z == 1 {

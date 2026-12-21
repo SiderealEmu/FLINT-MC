@@ -112,6 +112,29 @@ so scripts do not disturb each other, and declares the mobs it summons so that s
 are left out of the comparison. Prove a new script on Mojang's server first
 (`run -bds bds -only name`).
 
+### Combat measurements
+
+Four more scripts measure fights between two players. They run only when named with
+`-only`, print one line per hit (damage, the push the victim got, sounds) with Mojang's
+line beside it (`!=` marks lines that differ), and their packets are only decoded strictly,
+not compared field by field. [docs/combat.md](../../docs/combat.md) has what they found.
+
+| Script | What it plays |
+|---|---|
+| `pvp` | Every sword and tool tier, Sharpness, Knockback, sprint and falling hits, victims jumping and walking, reach from 2.5 to 8 blocks, armour, shields, axes on shields |
+| `pvp2` | Sprint and Knockback pushes in every combination, victims in the air, critical hits at each point of a jump, reach in 0.2 block steps, shields raised 0 to 10 ticks before the hit |
+| `pvp3` | The damage of 49 items, knockback resistance, a stronger hit inside the hurt time, hits on a cow and a zombie |
+| `pvpj` | Flint alone, with its default Java combat rules: six fights that must give vanilla Java's numbers for Bedrock clients too (`tools/combat_bot.py` plays the same six with Java clients) |
+
+`pvp`, `pvp2` and `pvp3` compare Flint with Mojang's server, so Flint has to fight by
+Bedrock's rules for them. `BEDROCK_DIFF_FLINT_CONFIG` holds extra `flint.toml` text for a run:
+
+```sh
+BEDROCK_DIFF_FLINT_CONFIG=$'[combat]\nrules = "bedrock"' \
+  ./bedrock_diff run -flint ../../target/release/flint -bds bds -only pvp,pvp2,pvp3
+./bedrock_diff run -flint ../../target/release/flint -only pvpj
+```
+
 ## What the client does like the real game
 
 Learned from Mojang's server, which is strict about them:

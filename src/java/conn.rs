@@ -1917,7 +1917,7 @@ impl Play {
                     self.game.send(ToGame::InteractEntity { id: me, target, hand: hand as u8 });
                 }
             }
-            sb::PUNCH => self.game.send(ToGame::Swing { id: me }),
+            sb::PUNCH => self.game.send(ToGame::Swing { id: me, reset: true }),
             sb::PLAYER_ABILITIES => {
                 let on = r.u8()? & 0x02 != 0;
                 self.game.send(ToGame::Flying { id: me, on });
@@ -2257,11 +2257,11 @@ impl Play {
                     });
                 }
             }
-            Event::Crit { id } => {
-                if *id == self.id || self.entities.contains_key(id) {
+            Event::Crit { id, magic } => {
+                if *id == self.id || self.entities.contains_key(id) || self.mobs.contains(id) {
                     self.c.send(cb::ANIMATE, |b| {
                         b.var(*id);
-                        b.u8(1); // critical hit
+                        b.u8(if *magic { 2 } else { 1 }); // (magic) critical hit
                     });
                 }
             }

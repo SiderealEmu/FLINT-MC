@@ -194,6 +194,9 @@ impl Bits {
 pub struct Tags {
     block: Vec<(&'static str, Bits)>,
     item: Vec<(&'static str, Bits)>,
+    /// Name -> position in `block` / `item` (the first of that name), for lookups by name.
+    block_ix: HashMap<&'static str, usize>,
+    item_ix: HashMap<&'static str, usize>,
 }
 
 impl Tags {
@@ -204,12 +207,12 @@ impl Tags {
     pub fn block(&self, name: &str) -> Option<&Bits> {
         let n = name.trim_start_matches('#');
         let n = n.strip_prefix("minecraft:").unwrap_or(n);
-        self.block.iter().find(|(k, _)| *k == n).map(|(_, b)| b)
+        self.block_ix.get(n).map(|&i| &self.block[i].1)
     }
     pub fn item(&self, name: &str) -> Option<&Bits> {
         let n = name.trim_start_matches('#');
         let n = n.strip_prefix("minecraft:").unwrap_or(n);
-        self.item.iter().find(|(k, _)| *k == n).map(|(_, b)| b)
+        self.item_ix.get(n).map(|&i| &self.item[i].1)
     }
 }
 
@@ -244,7 +247,15 @@ pub fn tags() -> &'static Tags {
         };
         let block = read(&mut i);
         let item = read(&mut i);
-        Tags { block, item }
+        let index = |v: &[(&'static str, Bits)]| {
+            let mut m = HashMap::new();
+            for (i, (k, _)) in v.iter().enumerate() {
+                m.entry(*k).or_insert(i);
+            }
+            m
+        };
+        let (block_ix, item_ix) = (index(&block), index(&item));
+        Tags { block, item, block_ix, item_ix }
     })
 }
 

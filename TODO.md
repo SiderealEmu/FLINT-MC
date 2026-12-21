@@ -76,7 +76,7 @@ riding and jockeys.
 
 - [x] Signs and hanging signs: writing on them, dyes, glow ink, wax
 - [ ] Books: writing in a book and quill, signing it, lecterns
-- [ ] Jukeboxes and music discs
+- [x] Jukeboxes and music discs (also the playlist of a chest on top)
 - [ ] Decorated pots, chiseled bookshelves and shelves as storage
 - [x] Eating cake and candle cake, composters, flower pots
 - [ ] Bundles
@@ -94,6 +94,12 @@ riding and jockeys.
 
 ## Players
 
+- [x] Java and Bedrock players fight by the same rules: one rule set for attack cooldown,
+  weapon damage, critical hits, sweeping, knockback and reach, Java's by default or
+  Bedrock's (`[combat]` in `flint.toml`, [docs/combat.md](docs/combat.md)). Bedrock players
+  get a cooldown meter, since their game has none.
+- [ ] The mace's smash attack (bonus damage by fall height, the shockwave)
+- [ ] Bedrock players see other players' raised shields
 - [ ] Other players see you sneak, sprint and swim (only sleeping is shown today)
 - [ ] Statistics (the Statistics screen; phantoms also need "time since last rest")
 - [ ] Advancement progress for every criterion. Only criteria that fire every tick work
@@ -107,8 +113,8 @@ riding and jockeys.
 - [ ] Data packs: custom recipes, loot tables, tags and world generation. Functions,
   advancements and structure templates already load from packs.
 - [ ] Structure blocks (saving and loading structures)
-- [ ] `/item` with chiseled bookshelves, decorated pots, jukeboxes and shelves (comes with
-  those blocks)
+- [ ] `/item` with chiseled bookshelves, decorated pots and shelves (comes with those
+  blocks; jukeboxes are done)
 - [ ] Selectors finding mobs in other dimensions
 - [ ] `/place structure` and `/place jigsaw` in superflat worlds
 - [ ] server.properties settings Flint still lacks: the management server,
