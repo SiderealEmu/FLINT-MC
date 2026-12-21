@@ -121,6 +121,12 @@ pub struct CmdSettings {
     /// Vanilla `initial-enabled-packs` and `initial-disabled-packs`: the enabled and disabled
     /// data pack lists of a world created by this start (None for an existing world).
     pub initial_packs: Option<(Vec<String>, Vec<String>)>,
+    /// Vanilla `max-chained-neighbor-updates`: block updates one change may set off before
+    /// the rest are skipped; below 0, no limit.
+    pub max_chained_neighbor_updates: i32,
+    /// Vanilla `entity-broadcast-range-percentage` (10-1000): how far entities are shown to
+    /// players, as a share of each type's own range.
+    pub entity_broadcast_range_percentage: i32,
 }
 
 impl Default for CmdSettings {
@@ -145,6 +151,8 @@ impl Default for CmdSettings {
             chat_spam_threshold_seconds: 10,
             command_spam_threshold_seconds: 10,
             initial_packs: None,
+            max_chained_neighbor_updates: 1_000_000,
+            entity_broadcast_range_percentage: 100,
         }
     }
 }

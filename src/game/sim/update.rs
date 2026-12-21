@@ -28,8 +28,6 @@ pub mod fl {
 
 /// Vanilla `UPDATE_LIMIT`: how deep shape updates may recurse.
 pub const UPDATE_LIMIT: i32 = 512;
-/// Vanilla `maxChainedNeighborUpdates` (gamerule default 1000000).
-const MAX_CHAINED: u32 = 1_000_000;
 
 // Directions in vanilla ordinal order.
 pub const DOWN: u8 = 0;
@@ -361,7 +359,9 @@ impl Sim {
 
     fn add_and_run(&mut self, u: Upd) {
         let running = self.eng.upd.count > 0;
-        let too_many = self.eng.upd.count >= MAX_CHAINED;
+        // Vanilla `maxChainedNeighborUpdates` (server.properties, below 0: no limit).
+        let max = self.cmd.admin.settings.max_chained_neighbor_updates as i64;
+        let too_many = max >= 0 && self.eng.upd.count as i64 >= max;
         self.eng.upd.count += 1;
         if !too_many {
             if running {
@@ -369,7 +369,7 @@ impl Sim {
             } else {
                 self.eng.upd.stack.push(u);
             }
-        } else if self.eng.upd.count - 1 == MAX_CHAINED {
+        } else if self.eng.upd.count as i64 - 1 == max {
             log::error!("Too many chained neighbor updates. Skipping the rest.");
         }
         if !running {
