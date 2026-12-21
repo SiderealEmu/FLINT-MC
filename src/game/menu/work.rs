@@ -1105,6 +1105,31 @@ impl View<'_> {
                 self.crafted(&mut out);
                 Ok(out)
             }
+            (MenuKind::Merchant, &WorkReq::Trade(index, times)) => {
+                // The offer picked in the list comes first (`setSelectionHint`), then each
+                // purchase is a take of the result slot.
+                let t = self.menu.work.trade.as_mut().ok_or("no trades here")?;
+                if index as usize >= t.offers.len() {
+                    return Err("no such trade");
+                }
+                t.hint = index as i32;
+                self.update_sell_item();
+                let mut out = ItemStack::EMPTY;
+                for _ in 0..times.max(1) {
+                    let res = self.own(2);
+                    let active = self.menu.work.trade.as_deref().and_then(|t| t.active);
+                    if res.is_empty() || active != Some(index as usize) || !self.work_may_take() {
+                        break;
+                    }
+                    if !out.is_empty() && (!out.stacks_with(&res) || out.count as u32 + res.count as u32 > 255) {
+                        break;
+                    }
+                    self.set_own(2, ItemStack::EMPTY);
+                    self.work_take();
+                    out = if out.is_empty() { res } else { out.with_count(out.count + res.count) };
+                }
+                if out.is_empty() { Err("the payment does not pay for that trade") } else { Ok(out) }
+            }
             _ => Err("not this screen's craft"),
         }
     }
@@ -1126,6 +1151,9 @@ pub enum WorkReq {
     Beacon(Option<u8>, Option<u8>),
     /// Taking the cartography table's result.
     Cartography,
+    /// Buying offer `index` from a merchant this many times with what lies in the payment
+    /// slots.
+    Trade(u16, u8),
 }
 
 #[cfg(test)]

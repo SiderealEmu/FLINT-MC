@@ -30,9 +30,7 @@ impl Sim {
             }
             self.award_custom(player, custom::TALKED_TO_VILLAGER, 1);
         }
-        // Bedrock's trading screen (UpdateTrade) is not done yet.
-        let bedrock = self.players.get(&player).is_some_and(|p| p.snap.edition == crate::game::Edition::Bedrock);
-        if !none && !bedrock {
+        if !none {
             self.start_trading(villager, player);
         }
     }
@@ -110,6 +108,7 @@ impl Sim {
         self.update_special_prices(villager, player);
         if let Some(m) = self.mobs.list.get_mut(&villager) {
             villager::st(m).trading = Some(player);
+            villager::sync_trade(m);
         }
         let title = self.display_name(villager).0;
         self.close_screen(player, false);
@@ -176,6 +175,7 @@ impl Sim {
             && villager::trading(m) == Some(player)
         {
             villager::st(m).trading = None;
+            villager::sync_trade(m);
         }
     }
 
