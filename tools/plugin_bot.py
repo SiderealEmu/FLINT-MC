@@ -13,7 +13,9 @@
 # Its blocks (ruby ore, block of ruby) are checked too: their models ride on spare note
 # block states in the pack, they are placed with their items, a Java client is sent a
 # state it knows, digging them in survival is done by the server at their own speed, and
-# they drop what the plugin said.
+# they drop what the plugin said. Its loot changes (rubies from zombies instead of rotten
+# flesh, a block of ruby in buried treasure), its smithing recipe (at a smithing table) and
+# its brewing recipe (at a brewing stand) are checked as well.
 # With the menus plugin (plugin-sdk/examples/menus) too, it checks what plugins put on a
 # player's screen: forms arrive as dialogs whose buttons answer with a custom click (the
 # bot presses them as the game does), a form that is closed or replaced is answered so,
@@ -688,6 +690,88 @@ def recipes(op):
     op.send(17, vi(op.window) + vi(0)); op.pump(0.4)   # the first (only) choice
     expect(opened and op.slot(1) == (carrier, 2) and mark(opened, 1) == 'gems:ruby', f'and the stonecutter cuts it ({opened}, {op.slot(1)}, {mark(opened, 1)})')
     op.close(); op.run('clear'); op.run(f'setblock {x} {y} {z} minecraft:air'); op.pump(0.3)
+
+def java_sets(body):
+    """The item property sets of an update_recipes body: {name: [item ids]}."""
+    n, j = rvi(body, 0); out = {}
+    for _ in range(n):
+        k, j = rvi(body, j); name = body[j:j+k].decode(); j += k
+        m, j = rvi(body, j); ids = []
+        for _ in range(m):
+            it, j = rvi(body, j); ids.append(it)
+        out[name] = ids
+    return out
+
+def loot_smithing_brewing(op):
+    """The gems plugin's loot changes, smithing recipe and brewing recipe (API 0.13)."""
+    carrier = item_id('recovery_compass')
+    def removed(item):
+        r = ''.join(op.run(f'clear PlugOp {item}'))
+        m = re.search(r'Removed (\d+) item', r)
+        return int(m.group(1)) if m else 0
+    op.run('gamemode creative'); op.run('clear'); op.close(); op.pump(0.3)
+    op.run('kill @e[type=!player]')
+
+    # Loot: buried treasure always holds a block of ruby now; vanilla's loot is still there.
+    op.run('loot give PlugOp loot minecraft:chests/buried_treasure', 0.5)
+    expect(removed('gems:ruby_block') == 1 and removed('minecraft:heart_of_the_sea') == 1, 'a plugin adds to a chest loot table (buried treasure)')
+    op.run('clear')
+    # Zombies killed by a player: no rotten flesh any more, rubies half the time.
+    x, y, z = int(op.pos[0] // 1) + 3, int(op.pos[1]), int(op.pos[2] // 1)
+    op.run(f'summon minecraft:zombie {x}.5 {y} {z}.5 {{NoAI:1b,PersistenceRequired:1b}}', 0.4)
+    for _ in range(16):
+        op.run('loot give PlugOp kill @e[type=zombie,limit=1]', 0.15)
+    flesh, rubies = removed('minecraft:rotten_flesh'), removed('gems:ruby')
+    expect(flesh == 0 and rubies > 0, f'a plugin takes items out of a mob\'s loot and adds its own (16 zombies: {flesh} rotten flesh, {rubies} rubies)')
+    op.run('kill @e[type=zombie]'); op.run('clear')
+
+    # Java's smithing and brewing slots take plugin items: the carrier is in their sets.
+    sets = java_sets(op.recipe_list)
+    expect(carrier in sets.get('minecraft:smithing_template', []) and carrier in sets.get('minecraft:smithing_addition', []) and carrier in sets.get('minecraft:brewing_reagent', []),
+           f'Java\'s smithing and brewing slots are told to take plugin items ({ {k: carrier in v for k, v in sets.items()} })')
+
+    # The smithing table: a ruby upgrade and a ruby turn an enchanted diamond pickaxe into
+    # a ruby pickaxe that keeps its enchantment.
+    op.send(54, struct.pack('>h', 0)); op.pump(0.2)
+    op.run('item replace entity PlugOp hotbar.0 with minecraft:diamond_pickaxe', 0.3)
+    op.run('enchant PlugOp minecraft:efficiency 3', 0.3)
+    op.run('item replace entity PlugOp hotbar.1 with gems:ruby_upgrade', 0.3)
+    op.run('item replace entity PlugOp hotbar.2 with gems:ruby', 0.3)
+    op.run(f'setblock {x} {y} {z} minecraft:smithing_table'); op.pump(0.3)
+    op.use_on(x, y, z, 1); op.pump(0.5)
+    w = op.window
+    for hotbar, slot in [(32, 0), (31, 1), (33, 2)]:   # the template, the pickaxe, the ruby
+        op.click(hotbar); op.pump(0.2); op.click(slot); op.pump(0.3)
+    op.pump(0.3)
+    shown = op.slot(3)
+    expect(w and shown == (carrier, 1), f'the smithing table shows the result of a plugin smithing recipe ({w}, {shown})')
+    op.click(3, 0, 1); op.pump(0.5)
+    op.close(); op.pump(0.2)
+    inv = ''.join(op.run('data get entity PlugOp Inventory'))
+    made = passed(op, 'if items entity PlugOp container.* minecraft:recovery_compass[minecraft:custom_data~{"flint:item":"gems:ruby_pickaxe"}]')
+    expect(made and 'gems:ruby_pickaxe' in inv and 'minecraft:efficiency' in inv, f'taking it out makes a ruby pickaxe that keeps the enchantment ({inv[:300]})')
+    used = not passed(op, 'if items entity PlugOp container.* minecraft:diamond_pickaxe') and removed('gems:ruby_upgrade') == 0 and removed('gems:ruby') == 0
+    expect(used, 'and uses up the template, the pickaxe and the ruby')
+    op.run('clear'); op.run(f'setblock {x} {y} {z} minecraft:air')
+
+    # The brewing stand: a ruby brewed into an awkward potion makes a ruby tonic.
+    op.run(f'setblock {x} {y} {z} minecraft:brewing_stand')
+    op.run(f'item replace block {x} {y} {z} container.0 with minecraft:potion[minecraft:potion_contents={{potion:"minecraft:awkward"}}]')
+    op.run(f'item replace block {x} {y} {z} container.1 with minecraft:potion[minecraft:potion_contents={{potion:"minecraft:thick"}}]')
+    op.run(f'item replace block {x} {y} {z} container.3 with gems:ruby')
+    op.run(f'item replace block {x} {y} {z} container.4 with minecraft:blaze_powder')
+    end = time.time() + 21.5
+    while time.time() < end:
+        op.pump(0.5)
+        for other in list(Bot.online):   # a brew takes 20 seconds: keep the others online
+            if other is not op:
+                try: other.catch_up(0.2)
+                except (EOFError, OSError): Bot.online.remove(other)
+    tonic = passed(op, f'if items block {x} {y} {z} container.0 minecraft:recovery_compass[minecraft:custom_data~{{"flint:item":"gems:ruby_tonic"}}]')
+    thick = passed(op, f'if items block {x} {y} {z} container.1 minecraft:potion')
+    spent = not passed(op, f'if items block {x} {y} {z} container.3 *')
+    expect(tonic and thick and spent, f'a brewing stand brews a ruby into an awkward potion as a ruby tonic, and leaves a thick potion alone ({tonic}, {thick}, {spent})')
+    op.run(f'setblock {x} {y} {z} minecraft:air'); op.run('kill @e[type=item]')
 
 def own_attributes(bot, attr):
     """The modifiers of one of the client's own attributes, from the last update that named
@@ -1731,6 +1815,7 @@ def main():
     vanilla_permissions(op, user, folder)
     if has_gems:
         recipes(op)
+        loot_smithing_brewing(op)
         item_uses(op)
     if has_menus:
         menus(op)
@@ -1744,6 +1829,7 @@ def main():
     op.run('kill @e[type=slime]')
     op.run('gamemode survival')
     op.pump(3.2)
+    op.run('kill @e[type=slime]')   # and any that came in the meantime
     x, y0, z = op.pos
     op.run(f'tp PlugOp {x} {y0 + 10} {z}', 0.5)
     op.chat.clear()

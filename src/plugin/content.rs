@@ -272,6 +272,8 @@ pub struct Declared {
     pub icons: Vec<(String, CustomIcon)>,
     /// Checked on their own (`plugin::recipes`), once the items are known.
     pub recipes: Vec<(String, CustomRecipe)>,
+    /// Checked on their own (`plugin::loot`), once the items are known.
+    pub loot: Vec<(String, super::LootChange)>,
 }
 
 /// What the plugins declared with everything wrong left out, in the order the server
@@ -626,7 +628,7 @@ impl Registry {
 
     /// A loot table entry for an item by id: a vanilla item, or a plugin's own as its
     /// carrier with the components `stack` gives it.
-    fn loot_entry(&self, id: &str) -> serde_json::Value {
+    pub(crate) fn loot_entry(&self, id: &str) -> serde_json::Value {
         let Some(item) = self.item(id) else { return serde_json::json!({ "type": "minecraft:item", "name": id }) };
         let mut components = serde_json::Map::new();
         components.insert("minecraft:item_model".into(), item.id.clone().into());
@@ -1011,6 +1013,7 @@ pub mod tests {
                 blocks: vec![("flint_test".into(), planks), ("flint_test".into(), stone)],
                 icons: Vec::new(),
                 recipes: Vec::new(),
+                loot: Vec::new(),
             };
             Registry::build(check(declared), 900).expect("test content")
         })
@@ -1165,6 +1168,7 @@ pub mod tests {
             blocks: vec![("gems".into(), ruby), ("gems".into(), ore), ("alpha".into(), block("crate", "Crate"))],
             icons: Vec::new(),
             recipes: Vec::new(),
+            loot: Vec::new(),
         };
         let reg = Registry::build(check(declared), 900).expect("content");
         // blocks by id; every block has an item of the same id among the items
@@ -1271,6 +1275,7 @@ pub mod tests {
             ],
             icons: Vec::new(),
             recipes: Vec::new(),
+            loot: Vec::new(),
         };
         let checked = check(declared);
         let customs = checked.customs();
@@ -1308,6 +1313,7 @@ pub mod tests {
                     blocks: vec![("gems".into(), CustomBlock { hardness, ..block("ore", "Ruby Ore") })],
                     icons: Vec::new(),
                     recipes: Vec::new(),
+                    loot: Vec::new(),
                 }),
                 900,
             )

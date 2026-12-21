@@ -50,12 +50,12 @@ pub mod bindings {
 }
 
 pub use bindings::flint::plugin::types::{
-    ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockMaterial, BlockPos, Book, BossBar, ButtonForm,
-    ChatOutcome, ChunkPos, CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomRecipe,
-    DbRows, DbValue, Dimension, Direction, DropdownField, Edition, Effect, Enchantment, Entity, ExplodeOutcome, FoodSpec, Form, FormField, FormResponse,
-    FormValue, GameMode, Hand, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, Location, LogLevel, LoginOutcome, MenuClick, MenuItem,
-    Outcome, PermissionSpec, Player, PluginInfo, ProjectileHit, RecipeInput, ServerInfo, ShapedInput, SignOutcome, SliderField, TextField, Toast, ToggleField,
-    ToolKind, ToolLevel, ToolSpec, ToolTier, Vec3, Weather,
+    ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockMaterial, BlockPos, Book, BossBar, BrewingInput,
+    ButtonForm, ChatOutcome, ChunkPos, CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon, CustomItem,
+    CustomRecipe, DbRows, DbValue, Dimension, Direction, DropdownField, Edition, Effect, Enchantment, Entity, ExplodeOutcome, FoodSpec, Form, FormField,
+    FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, Location, LogLevel, LoginOutcome,
+    LootChange, LootEdit, LootEntry, LootPool, MenuClick, MenuItem, Outcome, PermissionSpec, Player, PluginInfo, ProjectileHit, RecipeInput, ServerInfo,
+    ShapedInput, SignOutcome, SliderField, SmithingInput, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Vec3, Weather,
 };
 
 /// What a plugin can ask of the server.
@@ -70,7 +70,8 @@ pub mod prelude {
         ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrops, BlockMaterial, BlockPos, Book, BossBar, ChatOutcome, ChunkPos,
         Command, CommandSender, Content, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomRecipe, DbRows, DbValue, Dimension, Direction, Edition,
         Effect, Enchantment, Entity, ExplodeOutcome, FoodSpec, Form, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, ItemMenu, ItemStack,
-        Location, LoginOutcome, MenuClick, Outcome, Player, Plugin, ProjectileHit, SignOutcome, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Vec3, Weather,
+        Location, LoginOutcome, LootChange, LootPool, MenuClick, Outcome, Player, Plugin, ProjectileHit, SignOutcome, Toast, ToolKind, ToolLevel, ToolSpec,
+        ToolTier, Vec3, Weather,
     };
     pub use crate::{db, http, permission};
 }
@@ -605,9 +606,14 @@ impl Entity {
 }
 
 impl Content {
-    /// Nothing yet: add to it with `item`, `block`, `icon` and `recipe`.
+    /// Nothing yet: add to it with `item`, `block`, `icon`, `recipe` and `loot`.
     pub fn new() -> Content {
-        Content { items: Vec::new(), blocks: Vec::new(), icons: Vec::new(), recipes: Vec::new() }
+        Content { items: Vec::new(), blocks: Vec::new(), icons: Vec::new(), recipes: Vec::new(), loot: Vec::new() }
+    }
+    /// A change to one of the game's loot tables (or every table in a folder).
+    pub fn loot(mut self, change: LootChange) -> Content {
+        self.loot.push(change);
+        self
     }
     pub fn recipe(mut self, recipe: CustomRecipe) -> Content {
         self.recipes.push(recipe);
@@ -720,6 +726,72 @@ impl CustomBlock {
     }
 }
 
+impl LootChange {
+    /// Changes to one loot table (`minecraft:entities/zombie`), or to every table in a
+    /// folder (`minecraft:chests/*`). Add them with `clear`, `remove`, `add` and
+    /// `add_json`; they are made in that order.
+    pub fn table(table: &str) -> LootChange {
+        LootChange { table: table.to_string(), edits: Vec::new() }
+    }
+    /// Take out all the table gives, to put pools of your own in its place.
+    pub fn clear(mut self) -> LootChange {
+        self.edits.push(LootEdit::Clear);
+        self
+    }
+    /// Take out every entry that gives one of these vanilla items (`minecraft:rotten_flesh`).
+    pub fn remove(mut self, items: &[&str]) -> LootChange {
+        self.edits.push(LootEdit::RemoveItems(items.iter().map(|i| i.to_string()).collect()));
+        self
+    }
+    /// Add a pool.
+    pub fn add(mut self, pool: LootPool) -> LootChange {
+        self.edits.push(LootEdit::AddPool(pool));
+        self
+    }
+    /// Add a pool written as a data pack writes one, for conditions and functions a
+    /// [`LootPool`] has no word for:
+    /// `r#"{"rolls": 1, "entries": [{"type": "minecraft:item", "name": "gems:ruby"}], "conditions": [{"condition": "minecraft:weather_check", "raining": true}]}"#`.
+    pub fn add_json(mut self, pool: &str) -> LootChange {
+        self.edits.push(LootEdit::AddJson(pool.to_string()));
+        self
+    }
+}
+
+impl LootPool {
+    /// A pool rolled once, every time the table is rolled. Give it entries with `item`.
+    pub fn new() -> LootPool {
+        LootPool { min_rolls: 1, max_rolls: 1, entries: Vec::new(), chance: 1.0, killed_by_player: false }
+    }
+    /// An entry: `count` of an item (`1..=3`, or `2..=2` for always two), as likely as its
+    /// `weight` next to the pool's other entries.
+    pub fn item(mut self, item: &str, count: std::ops::RangeInclusive<u8>, weight: u32) -> LootPool {
+        self.entries.push(LootEntry { item: item.to_string(), weight, min_count: *count.start(), max_count: *count.end() });
+        self
+    }
+    /// How many times it is rolled: a number from `min` to `max`.
+    pub fn rolls(mut self, min: u32, max: u32) -> LootPool {
+        self.min_rolls = min;
+        self.max_rolls = max;
+        self
+    }
+    /// The chance that it is rolled at all, 0 to 1.
+    pub fn chance(mut self, chance: f32) -> LootPool {
+        self.chance = chance;
+        self
+    }
+    /// Only when a player killed the mob.
+    pub fn killed_by_player(mut self) -> LootPool {
+        self.killed_by_player = true;
+        self
+    }
+}
+
+impl Default for LootPool {
+    fn default() -> LootPool {
+        LootPool::new()
+    }
+}
+
 impl CustomRecipe {
     fn new(name: &str, input: RecipeInput) -> CustomRecipe {
         CustomRecipe { name: name.to_string(), input, output: String::new(), count: 1 }
@@ -752,6 +824,41 @@ impl CustomRecipe {
     /// One ingredient cut in a stonecutter: a vanilla item or item tag.
     pub fn stonecutting(name: &str, ingredient: &str) -> CustomRecipe {
         CustomRecipe::new(name, RecipeInput::Stonecutting(ingredient.to_string()))
+    }
+    /// A smithing table recipe: the `base` item becomes what the recipe makes and keeps
+    /// its enchantments, name and damage. `template` and `addition` are what goes in the
+    /// other two slots (`None` for an empty slot):
+    /// `CustomRecipe::smithing("ruby_pickaxe_upgrade", Some("gems:ruby_upgrade"), "minecraft:diamond_pickaxe", Some("gems:ruby")).makes("gems:ruby_pickaxe", 1)`.
+    pub fn smithing(name: &str, template: Option<&str>, base: &str, addition: Option<&str>) -> CustomRecipe {
+        CustomRecipe::new(
+            name,
+            RecipeInput::Smithing(SmithingInput { template: template.map(str::to_string), base: base.to_string(), addition: addition.map(str::to_string) }),
+        )
+    }
+    /// A brewing stand recipe: `reagent` brewed into a `bottle` (a vanilla item such as
+    /// `minecraft:potion`) that holds `potion` (`None` for any):
+    /// `CustomRecipe::brewing("tonic", "minecraft:potion", Some("minecraft:awkward"), "gems:ruby").makes("gems:ruby_tonic", 1)`.
+    /// For a potion, say which with `makes_potion`.
+    pub fn brewing(name: &str, bottle: &str, potion: Option<&str>, reagent: &str) -> CustomRecipe {
+        CustomRecipe::new(
+            name,
+            RecipeInput::Brewing(BrewingInput {
+                bottle: bottle.to_string(),
+                potion: potion.map(str::to_string),
+                reagent: reagent.to_string(),
+                makes_potion: None,
+            }),
+        )
+    }
+    /// What a brewing recipe makes when it makes a potion: the bottle's item and the
+    /// potion in it (`.makes_potion("minecraft:splash_potion", "minecraft:strength")`).
+    pub fn makes_potion(mut self, item: &str, potion: &str) -> CustomRecipe {
+        if let RecipeInput::Brewing(b) = &mut self.input {
+            b.makes_potion = Some(potion.to_string());
+        }
+        self.output = item.to_string();
+        self.count = 1;
+        self
     }
     /// What a character of a shaped recipe's pattern stands for: a vanilla item
     /// (`minecraft:stick`), an item tag (`#minecraft:planks`) or a plugin item (`gems:ruby`).
