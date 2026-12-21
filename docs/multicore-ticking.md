@@ -371,6 +371,10 @@ change cause and the two other transient fields on `Plugins` (`cause`, `approved
 `exploding`) belong to the item being run and move with it when items run in parallel.
 With no subscriber, nothing is claimed and nothing slows down.
 
+The items plugins add (API 0.3) are read once at start-up, before the world opens, into a
+table that never changes afterwards (`plugin::content::get`): any thread may read it, and
+`/plugins reload` leaves it alone.
+
 ### 14. Small servers pay nothing
 
 Planning has a cost per item, so a phase with few items (a set threshold, to be measured)

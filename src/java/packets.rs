@@ -20,6 +20,7 @@ pub mod cb {
     pub const CFG_DISCONNECT: i32 = 2;
     pub const CFG_FINISH: i32 = 3;
     pub const CFG_KEEP_ALIVE: i32 = 4;
+    pub const CFG_RESOURCE_PACK_PUSH: i32 = 9;
     pub const CFG_UPDATE_ENABLED_FEATURES: i32 = 13;
     pub const CFG_SELECT_KNOWN_PACKS: i32 = 15;
     // play
@@ -134,6 +135,7 @@ pub mod sb {
     pub const CFG_CLIENT_INFORMATION: i32 = 0;
     pub const CFG_FINISH: i32 = 3;
     pub const CFG_KEEP_ALIVE: i32 = 4;
+    pub const CFG_RESOURCE_PACK: i32 = 6;
     pub const CFG_SELECT_KNOWN_PACKS: i32 = 7;
     // play
     pub const ACCEPT_TELEPORTATION: i32 = 0;

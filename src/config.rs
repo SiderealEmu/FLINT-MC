@@ -89,11 +89,16 @@ pub struct PluginsConfig {
     pub max_memory_mb: u32,
     /// A plugin call running longer than this (ms) is stopped and the plugin disabled.
     pub timeout_ms: u32,
+    /// Players must take the resource pack built from plugin items to join (otherwise
+    /// they may decline it and see those items without their pictures).
+    pub require_pack: bool,
+    /// Where Java clients download that pack. Empty: from this server's own Java port.
+    pub java_pack_url: String,
 }
 
 impl Default for PluginsConfig {
     fn default() -> Self {
-        Self { enabled: true, folder: "plugins".into(), max_memory_mb: 64, timeout_ms: 1000 }
+        Self { enabled: true, folder: "plugins".into(), max_memory_mb: 64, timeout_ms: 1000, require_pack: false, java_pack_url: String::new() }
     }
 }
 
@@ -321,6 +326,15 @@ max_memory_mb = 64
 # A plugin call that runs longer than this many milliseconds is stopped and the plugin
 # switched off.
 timeout_ms = 1000
+# Plugins can add items of their own. Flint builds a resource pack from them for each
+# edition and sends it to players as they join, so nobody installs anything. A player may
+# decline the pack and still play (the items then show without their pictures); set this
+# to true to make the pack a condition for joining.
+require_pack = false
+# Java clients download the pack from this server's own Java port (the address they
+# joined with). If that cannot work for your setup (a proxy in front that only passes the
+# game), host the file plugins/resource.packs/java.zip yourself and put its http(s) address here.
+java_pack_url = ""
 "#;
 
 impl Config {

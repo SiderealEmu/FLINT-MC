@@ -5,18 +5,68 @@
 # With the warden plugin (plugin-sdk/examples/warden) in plugins/ as well, it also checks
 # the world side of the API: refused logins, mobs, rich items, containers, explosions,
 # water that will not flow over gold, the plugin's store and messages between plugins.
+# With the gems plugin (plugin-sdk/examples/gems) too, it checks items of a plugin's own:
+# the resource pack Flint builds is offered while joining and downloads from the game
+# port, the items arrive with their look and name, and the plugin works with them by id.
 #
 # The server runs in offline mode on a flat creative world with the plugin in plugins/ and
 # ops.json naming PlugOp at level 4:
 #   python3 tools/plugin_bot.py ops > <server folder>/ops.json
 #   python3 tools/plugin_bot.py host port outdir <server folder>
-import sys, os, json, struct, time
+import sys, os, io, re, json, struct, time, hashlib, zipfile, urllib.request, urllib.error
 sys.path.insert(0, os.path.dirname(__file__))
 import javabot
 from javabot import vi, rvi, st
-from command_bot import Bot, offline_uuid, text
+from command_bot import Bot as CommandBot, offline_uuid, text, nbt
 
 RESULTS = []
+# Joins the showcase plugin counts beyond PlugOp and PlugUser.
+EXTRA_JOINS = 0
+
+class Bot(CommandBot):
+    """A bot that answers the resource pack a server with plugin items offers during
+    configuration, as the vanilla client does: accepted then loaded, or declined."""
+    def __init__(self, name, out, decline=False):
+        self.pack = None; self.decline = decline
+        super().__init__(name, out)
+
+    def on_packet(self, pid, data):
+        if self.state == 'config' and pid == 9:
+            uid = data[:16]
+            n, j = rvi(data, 16); url = data[j:j+n].decode(); j += n
+            n, j = rvi(data, j); sha = data[j:j+n].decode(); j += n
+            forced = bool(data[j]); j += 1
+            prompt = text(data, j + 1)[0] if data[j] else None
+            self.pack = {'id': uid, 'url': url, 'sha1': sha, 'forced': forced, 'prompt': prompt}
+            if self.decline:
+                self.send(6, uid + vi(1))
+            else:
+                self.send(6, uid + vi(3))
+                self.send(6, uid + vi(0))
+            return
+        super().on_packet(pid, data)
+
+def item_id(name):
+    """A Java item's network id (its place in Flint's item table)."""
+    src = open(os.path.join(os.path.dirname(__file__), '..', 'src', 'data', 'items_gen.rs')).read()
+    return re.findall(r'ItemInfo \{ name: "([a-z0-9_]+)"', src).index(name)
+
+def patch(raw):
+    """A stack's component patch as the client receives it, for the components plugin
+    items are made of: {name: value}."""
+    add, j = rvi(raw, 0); rem, j = rvi(raw, j); out = {}
+    for _ in range(add):
+        t, j = rvi(raw, j)
+        if t == 10:
+            n, j = rvi(raw, j); out['item_model'] = raw[j:j+n].decode(); j += n
+        elif t == 9: out['item_name'], j = text(raw, j)
+        elif t == 6: out['custom_name'], j = text(raw, j)
+        elif t == 1: out['max_stack_size'], j = rvi(raw, j)
+        elif t == 21: out['glint'] = bool(raw[j]); j += 1
+        elif t == 0: out['custom_data'], j = nbt(raw, j + 1, raw[j])
+        else:
+            out['?'] = t; break
+    return out
 
 def expect(cond, what):
     RESULTS.append(bool(cond))
@@ -143,7 +193,7 @@ def warden(op, user, out, folder):
     # World facts and plugin-to-plugin messages.
     r = list(op.run('report'))
     line = ''.join(r)
-    expect('for Java 26.4.1 and Bedrock' in line and 'biome minecraft:' in line and f'top y={gy}' in line and 'plugins: showcase,warden' in line and 'keep_inventory=false' in line, f'/report reads the server and the world ({r})')
+    expect('for Java 26.4.1 and Bedrock' in line and 'biome minecraft:' in line and f'top y={gy}' in line and re.search(r'plugins: (\w+,)*showcase,warden', line) and 'keep_inventory=false' in line, f'/report reads the server and the world ({r})')
     user.chat.clear()
     r = list(op.run('ping-plugins', 0.8))
     expect(wait(user, 'Pong from showcase to warden (PlugOp)'), f'plugins send each other messages ({r}, {user.chat})')
@@ -206,6 +256,130 @@ def warden(op, user, out, folder):
     expect(passed(op, 'if entity @a[name=PlugOp,gamemode=spectator]'), 'an operator may spectate')
     op.run('gamemode creative PlugOp', 0.4)
     op.run('home', 0.6)
+
+def http(url, method='GET'):
+    """Status and body of a plain HTTP request (never through a proxy: it is this machine)."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(urllib.request.Request(url, method=method), timeout=5) as r:
+            return r.status, r.read(), dict(r.headers)
+    except urllib.error.HTTPError as e:
+        return e.code, b'', {}
+
+def gems(op, user, out, host, port):
+    """The gems plugin (plugin-sdk/examples/gems): a ruby and a magic wand, items of the
+    plugin's own. The server builds a resource pack from them and offers it while a player
+    joins; the items themselves are a vanilla item with components the client understands."""
+    global EXTRA_JOINS
+    # The pack is offered in configuration, at the address the client dialled.
+    p = op.pack or {}
+    sha = p.get('sha1', '')
+    expect(p and p['url'] == f'http://{host}:{port}/flint-pack/{sha}.zip' and re.fullmatch('[0-9a-f]{40}', sha) and not p['forced'] and p['prompt'],
+           f'the server offers its resource pack while a Java player joins ({ {k: v for k, v in p.items() if k != "id"} })')
+    expect(user.pack and user.pack['sha1'] == sha and user.pack['id'] == p.get('id'), 'every player is offered the same pack')
+
+    # It downloads from the game port itself and is what the hash says.
+    status, body, headers = http(p.get('url', f'http://{host}:{port}/none'))
+    expect(status == 200 and hashlib.sha1(body).hexdigest() == sha and headers.get('Content-Type') == 'application/zip',
+           f'the pack downloads from the game port and matches its hash (status {status}, {len(body)} bytes)')
+    size = len(body)
+    names, meta, item, model = set(), {}, {}, {}
+    try:
+        z = zipfile.ZipFile(io.BytesIO(body))
+        bad = z.testzip()
+        names = set(z.namelist())
+        meta = json.loads(z.read('pack.mcmeta'))
+        item = json.loads(z.read('assets/gems/items/ruby.json'))
+        model = json.loads(z.read('assets/gems/models/item/wand.json'))
+        png = z.read('assets/gems/textures/item/ruby.png')
+    except Exception as e:
+        bad, png = repr(e), b''
+    expect(bad is None and meta.get('pack', {}).get('min_format') == 104 and meta['pack'].get('max_format') == 104, f'the pack is a sound zip made for this game version ({bad}, {meta})')
+    want = {f'assets/gems/{kind}/{name}' for name in ('ruby', 'wand') for kind in ('items', 'models/item')}
+    expect({f'{w}.json' for w in want} <= names and {'assets/gems/textures/item/ruby.png', 'assets/gems/textures/item/wand.png'} <= names,
+           f'each item has its definition, model and texture in the pack ({sorted(names)})')
+    expect(item == {'model': {'type': 'minecraft:model', 'model': 'gems:item/ruby'}} and model == {'parent': 'minecraft:item/handheld', 'textures': {'layer0': 'gems:item/wand'}}
+           and png[:8] == b'\x89PNG\r\n\x1a\n', f'the definitions point at the models and the models at the textures ({item}, {model})')
+    status, body, headers = http(p.get('url', ''), 'HEAD') if p else (0, b'', {})
+    expect(status == 200 and body == b'' and headers.get('Content-Length') == str(size), f'a HEAD request gets the size without the file ({status}, {headers})')
+    status, _, _ = http(f'http://{host}:{port}/flint-pack/{"0" * 40}.zip')
+    other, _, _ = http(f'http://{host}:{port}/ops.json')
+    expect(status == 404 and other == 404, f'nothing else is served on the game port ({status}, {other})')
+
+    # A player may decline the pack and still plays.
+    loner = Bot('NoPack', f'{out}/NoPack', decline=True)
+    try:
+        for _ in range(80):
+            loner.pump(0.05)
+            if loner.pos and loner.id: break
+    except (EOFError, OSError):
+        pass
+    expect(loner.pack and loner.id and loner.pos, f'a player who declines the pack still joins ({loner.pack and loner.pack["url"]}, entity {loner.id})')
+    EXTRA_JOINS += 1 if loner.id else 0
+    try: loner.sock.close()
+    except OSError: pass
+    op.pump(0.3)
+
+    # The plugin hands out its items by id; the client receives a vanilla item with the
+    # components that give it its look, name and stack size.
+    op.run('clear')
+    op.pump(0.3)
+    r = list(op.run('gems', 0.8))
+    expect(any('A magic wand and 8 rubies' in x for x in r), f'/gems gives the plugin\'s items ({r})')
+    carrier = item_id('recovery_compass')
+    wand, ruby = op.slots.get((0, 36)), op.slots.get((0, 37))
+    wp, rp = patch(op.comps.get((0, 36), b'\0\0')), patch(op.comps.get((0, 37), b'\0\0'))
+    expect(wand == (carrier, 1) and wp == {'item_model': 'gems:wand', 'item_name': 'Magic Wand', 'max_stack_size': 1, 'glint': True, 'custom_data': {'flint:item': 'gems:wand'}},
+           f'the wand arrives with its model, name, stack size of 1 and glint ({wand}, {wp})')
+    expect(ruby == (carrier, 8) and rp == {'item_model': 'gems:ruby', 'item_name': 'Ruby', 'custom_data': {'flint:item': 'gems:ruby'}}, f'the rubies arrive as one stack with their model and name ({ruby}, {rp})')
+    r = list(op.run('gems count'))
+    expect(any('You hold 8 rubies' in x for x in r), f'the plugin finds its items in an inventory by id ({r})')
+    expect(passed(op, 'if items entity @s hotbar.1 minecraft:recovery_compass[minecraft:custom_data~{"flint:item":"gems:ruby"}]'), 'vanilla commands see the item with its mark')
+
+    # Stack sizes: a second wand takes its own slot, more rubies join the stack.
+    op.run('gems', 0.8)
+    expect(op.slots.get((0, 37)) == (carrier, 16) and op.slots.get((0, 36)) == (carrier, 1) and op.slots.get((0, 38)) == (carrier, 1)
+           and patch(op.comps.get((0, 38), b'\0\0')).get('item_model') == 'gems:wand', f'wands do not stack, rubies do ({[op.slots.get((0, k)) for k in (36, 37, 38)]})')
+
+    # Using the wand reaches the plugin as the wand: it spends a ruby for speed.
+    op.send(54, struct.pack('>h', 0))
+    op.pump(0.2); op.pk.clear(); op.sounds.clear()
+    op.use_item(0.0, 0.0)
+    op.pump(0.8)
+    used = bars(op)
+    expect(any('Rubies left: 15' in b for b in used) and op.slots.get((0, 37)) == (carrier, 15), f'using the wand spends a ruby ({used}, {op.slots.get((0, 37))})')
+    expect(passed(op, 'if entity @s[nbt={active_effects:[{id:"minecraft:speed"}]}]') and any(n == 'minecraft:block.amethyst_block.chime' for n, *_ in op.sounds),
+           f'the wand gives its effect and sound ({[n for n, *_ in op.sounds][-3:]})')
+    # A ruby in the hand is not a wand.
+    op.send(54, struct.pack('>h', 1))
+    op.pump(0.2); op.pk.clear()
+    op.use_item(0.0, 0.0)
+    op.pump(0.5)
+    expect(not any('Rubies' in b or 'wand' in b for b in bars(op)) and op.slots.get((0, 37)) == (carrier, 15), f'another item does not act as the wand ({bars(op)})')
+
+    # Dropped, the item is still the plugin's item (and so when picked up again).
+    op.drop_one()
+    op.pump(0.5)
+    expect(passed(op, 'if entity @e[type=item,nbt={Item:{components:{"minecraft:custom_data":{"flint:item":"gems:ruby"}}}}]'), 'a dropped ruby is still a ruby')
+    op.run('kill @e[type=item]')
+
+    # A creative client sends the item back as it knows it (moving it in its inventory):
+    # the server reads it as the plugin's item.
+    javabot.ITEM['recovery_compass'] = carrier
+    data = b'\x0a' + b'\x08' + struct.pack('>H', 10) + b'flint:item' + struct.pack('>H', 9) + b'gems:ruby' + b'\0'
+    name = b'\x08' + struct.pack('>H', 4) + b'Ruby'
+    op.creative(40, 'recovery_compass', 5, [(10, st('gems:ruby')), (9, name), (0, data)])
+    op.pump(0.4)
+    r = list(op.run('gems count'))
+    expect(any('You hold 19 rubies' in x for x in r), f'a stack a creative client sends back is still the plugin\'s item ({r})')
+
+    # Players without the operator level get the plugin's answer, not its items.
+    r = list(user.run('gems'))
+    expect(any('Only operators hand out gems' in x for x in r), f'the plugin decides who gets items ({r})')
+    op.run('clear')
+    op.run('effect clear PlugOp')
+    op.send(54, struct.pack('>h', 0))
+    op.pump(0.3)
 
 def main():
     if sys.argv[1] == 'ops':
@@ -301,7 +475,8 @@ def main():
     r = op.run('plugins')
     expect(any('showcase 0.1.0' in x for x in r), f'/plugins lists the plugin ({r})')
     has_warden = any('warden' in x for x in r)
-    count = 2 if has_warden else 1
+    has_gems = any('gems' in x for x in r)
+    count = 1 + has_warden + has_gems
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -309,6 +484,8 @@ def main():
 
     if has_warden:
         warden(op, user, out, folder)
+    if has_gems:
+        gems(op, user, out, host, port)
 
     # Fall damage is cancelled (after spawn protection runs out): fall ten blocks.
     op.run('gamemode survival')
@@ -328,9 +505,9 @@ def main():
     expect('[showcase] PlugUser died: PlugUser was killed' in log, 'the plugin hears about deaths')
 
     joins_now = int(open(joins_file).read().strip()) if os.path.exists(joins_file) else -1
-    expect(joins_now == joins_before + 2, f'the plugin saves data in its folder ({joins_before} -> {joins_now})')
+    expect(joins_now == joins_before + 2 + EXTRA_JOINS, f'the plugin saves data in its folder ({joins_before} -> {joins_now})')
 
-    r = op.run('plugins reload', 1.0)
+    r = op.run('plugins reload', 3.0)
     expect(any(f'Reloaded {count} plugin(s)' in x for x in r), f'/plugins reload ({r})')
     r = op.run('hello')
     expect('Hello, PlugOp!' in ''.join(r), f'commands work after a reload ({r})')

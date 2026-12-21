@@ -48,18 +48,28 @@ fn main() {
         log::error!("{e}");
         std::process::exit(1);
     }
+    // Plugins load first: what they add to the game (their own items) has to be known
+    // before the world opens and before anyone can connect.
+    let plugins = plugin::Settings {
+        enabled: cfg.plugins.enabled,
+        folder: cfg.plugins.folder.clone().into(),
+        max_memory_mb: cfg.plugins.max_memory_mb,
+        timeout_ms: cfg.plugins.timeout_ms,
+        ..Default::default()
+    };
+    plugin::preload(&plugins);
     let mut rt = tokio::runtime::Builder::new_multi_thread();
     if cfg.worker_threads > 0 {
         rt.worker_threads(cfg.worker_threads);
     }
     let rt = rt.enable_all().thread_name("flint-worker").build().expect("tokio runtime");
-    rt.block_on(run(cfg));
+    rt.block_on(run(cfg, plugins));
     // The console reads stdin on a blocking thread that only returns with the next line.
     // Don't wait for it, or the process stays up after /stop until someone presses Enter.
     rt.shutdown_background();
 }
 
-async fn run(mut cfg: config::Config) {
+async fn run(mut cfg: config::Config, plugins: plugin::Settings) {
     let started = std::time::Instant::now();
     // A world made now takes server.properties' hardcore; an existing one keeps its own.
     let fresh = !std::path::Path::new(&cfg.world).join("level.dat").exists();
@@ -101,7 +111,7 @@ async fn run(mut cfg: config::Config) {
             command_spam_threshold_seconds: cfg.command_spam_threshold_seconds,
             ..Default::default()
         },
-        plugins: plugin::Settings { enabled: cfg.plugins.enabled, folder: cfg.plugins.folder.clone().into(), max_memory_mb: cfg.plugins.max_memory_mb, timeout_ms: cfg.plugins.timeout_ms },
+        plugins,
         ..Default::default()
     };
     let worlds = world::Worlds::new(world.clone());

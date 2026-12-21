@@ -22,6 +22,12 @@ mod sounds;
 pub(crate) use item::disk_nbt as item_disk_nbt;
 pub use link::Datagram;
 
+/// The first Bedrock item network id no vanilla item uses: plugin items are numbered
+/// from there.
+pub fn first_custom_item_id() -> i16 {
+    recipes::first_free_item_id()
+}
+
 use crate::config::Config;
 use crate::game::GameHandle;
 use link::Link;

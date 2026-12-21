@@ -6,6 +6,7 @@ use crate::config::Config;
 use crate::data::{self, generated as ids};
 use crate::game::{DamageKind, Dig, Edition, EntityKind, EntitySnapshot, Event, EventRx, GameHandle, PlayerSnapshot, Pos, ToGame, inventory};
 use crate::net::buf::{Put, Reader};
+use crate::plugin::content;
 use crate::world::ChunkPos;
 use crate::world::dim::Dim;
 use std::collections::{HashMap, HashSet};
@@ -138,6 +139,11 @@ impl Conn {
 }
 
 pub async fn handle(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>) -> io::Result<()> {
+    // Plugin items come with a resource pack, which Java clients fetch over HTTP: Flint
+    // serves it on this same port, so a download can arrive here instead of the game.
+    if content::get().is_some() && super::http::is_request(&sock).await {
+        return super::http::serve(sock).await;
+    }
     let mut c = Conn { sock, rd: FrameReader::new(), wr: FrameWriter::new(cfg.compression_level) };
 
     // Legacy (pre-1.7) server list ping starts with 0xFE: just close.
@@ -147,8 +153,8 @@ pub async fn handle(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, game: G
     }
     let mut r = Reader::new(&data);
     let protocol = r.var()?;
-    let _host = r.str(1024)?;
-    let _port = r.u16_be()?;
+    // The address the client dialled: where it can reach this server (the pack download).
+    let dialled = (r.str(1024)?.to_string(), r.u16_be()?);
     let intent = r.var()?;
     match intent {
         // enable-status = false: vanilla closes the connection instead of answering.
@@ -166,7 +172,7 @@ pub async fn handle(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, game: G
                 c.disconnect_login_json(serde_json::json!({ "translate": key, "with": [super::VERSION_NAME] })).await?;
                 return Ok(());
             }
-            login(c, peer, cfg, game, shared).await
+            login(c, peer, cfg, game, shared, dialled).await
         }
         _ => Err(err("bad intent")),
     }
@@ -204,7 +210,23 @@ async fn status(c: &mut Conn, cfg: &Config, game: &GameHandle, shared: &Shared) 
     Ok(())
 }
 
-async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>) -> io::Result<()> {
+/// Where a Java client downloads the pack built from plugin items: the address in the
+/// settings if one is given, else this server's own port at the address the client
+/// dialled (or, when its handshake names none, the one its connection arrived at).
+fn pack_url(cfg: &Config, c: &Conn, dialled: &(String, u16), sha1: &str) -> String {
+    if !cfg.plugins.java_pack_url.is_empty() {
+        return cfg.plugins.java_pack_url.clone();
+    }
+    super::http::pack_url(&dialled.0, dialled.1, sha1)
+        .or_else(|| c.sock.local_addr().ok().and_then(|a| super::http::pack_url(&a.ip().to_string(), a.port(), sha1)))
+        .unwrap_or_default()
+}
+
+/// How long a player may take over the resource pack (its question, the download and
+/// loading it) before the connection is given up.
+const PACK_WAIT: Duration = Duration::from_secs(600);
+
+async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>, dialled: (String, u16)) -> io::Result<()> {
     let timeout = Duration::from_secs(20);
     let (id, data) = tokio::time::timeout(timeout, c.read_packet()).await.map_err(|_| err("login timeout"))??;
     if id != sb::HELLO {
@@ -322,8 +344,23 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
     let mut sim_view = 2;
     // "Allow Server Listings" (vanilla's default before the client says: no).
     let mut allows_listing = false;
+    // The resource pack built from plugin items, offered once the registries are sent.
+    // Like vanilla, the game starts only when the client has answered for good.
+    let mut pack = content::get().map(|c| &c.java);
+    let mut pack_asked: Option<std::time::Instant> = None;
     loop {
-        let (id, data) = tokio::time::timeout(timeout, c.read_packet()).await.map_err(|_| err("config timeout"))??;
+        // The pack's question can stay on the player's screen: keep-alives hold the
+        // connection meanwhile.
+        let wait = if pack_asked.is_some() { Duration::from_secs(10) } else { timeout };
+        let (id, data) = match tokio::time::timeout(wait, c.read_packet()).await {
+            Ok(p) => p?,
+            Err(_) if pack_asked.is_some_and(|at| at.elapsed() < PACK_WAIT) => {
+                c.send(cb::CFG_KEEP_ALIVE, |b| b.i64_be(0));
+                c.flush().await?;
+                continue;
+            }
+            Err(_) => return Err(err("config timeout")),
+        };
         match id {
             sb::CFG_SELECT_KNOWN_PACKS => {
                 let mut r = Reader::new(&data);
@@ -340,6 +377,47 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
                 }
                 // Registries + tags: identical for every client, framed once at startup.
                 c.wr.out.extend_from_slice(&shared.config_frames);
+                match pack.take() {
+                    Some(p) => {
+                        let url = pack_url(&cfg, &c, &dialled, &p.sha1);
+                        let required = cfg.plugins.require_pack;
+                        c.send(cb::CFG_RESOURCE_PACK_PUSH, |b| {
+                            b.uuid(&p.id);
+                            b.str(&url);
+                            b.str(&p.sha1);
+                            b.bool(required);
+                            b.bool(true); // with a line for the question
+                            b.text_nbt("It holds the look of the items this server's plugins add.");
+                        });
+                        pack_asked = Some(std::time::Instant::now());
+                    }
+                    _ => c.send(cb::CFG_FINISH, |_| {}),
+                }
+                c.flush().await?;
+            }
+            sb::CFG_RESOURCE_PACK if pack_asked.is_some() => {
+                let mut r = Reader::new(&data);
+                let _pack = r.take(16)?;
+                // 0 loaded, 1 declined, 2 download failed, 3 accepted, 4 downloaded,
+                // 5 bad address, 6 failed to load, 7 discarded: 3 and 4 are steps on the way.
+                let result = r.var()?;
+                if result == 3 || result == 4 {
+                    continue;
+                }
+                pack_asked = None;
+                if result != 0 {
+                    log::debug!("{name} ({peer}) plays without the plugin resource pack (answer {result})");
+                    if cfg.plugins.require_pack {
+                        let why = if result == 1 {
+                            "This server needs its resource pack. Allow server resource packs for it and join again."
+                        } else {
+                            "This server needs its resource pack, and your game could not load it. Try joining again."
+                        };
+                        c.send(cb::CFG_DISCONNECT, |b| b.text_nbt(why));
+                        c.flush().await?;
+                        return Ok(());
+                    }
+                }
                 c.send(cb::CFG_FINISH, |_| {});
                 c.flush().await?;
             }
