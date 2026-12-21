@@ -1140,7 +1140,8 @@ impl Play {
             dim: join.dim,
             world: join.world.clone(),
             entities: HashMap::new(),
-            looks: HashMap::new(),
+            // The client makes its own player with full health (20) and default data.
+            looks: HashMap::from([(join.id, Arc::new(crate::game::effect::Look { health: 20.0, ..Default::default() }))]),
             mobs: HashSet::new(),
             sneaking: false,
             slow_dig: None,
@@ -1363,6 +1364,8 @@ impl Play {
         self.gamemode = c.gamemode;
         if c.respawn {
             self.dead = false;
+            // The client's new player starts from the default entity data.
+            self.looks.remove(&self.id);
         }
         let mut info = Vec::new();
         self.spawn_info(&mut info);
@@ -1703,16 +1706,18 @@ impl Play {
     /// and whether they are faint (ambient). Like vanilla's dirty entity data, only what
     /// changed since this client was last told goes out.
     fn look(&mut self, id: i32, look: &Arc<crate::game::effect::Look>) {
-        let old = self.looks.insert(id, look.clone()).unwrap_or_default();
+        // Without an earlier look the client has the defaults (health 1.0).
+        let old = self.looks.insert(id, look.clone()).unwrap_or_else(|| Arc::new(crate::game::effect::Look { health: 1.0, ..Default::default() }));
         let flags = |l: &crate::game::effect::Look| {
             l.on_fire as u8 | l.stance.java_flags() | (l.invisible as u8) << 5 | (l.glowing as u8) << 6 | (l.gliding as u8) << 7
         };
         let send_flags = flags(&old) != flags(look);
         let send_pose = old.stance.pose != look.stance.pose;
         let send_frozen = old.frozen != look.frozen;
+        let send_health = old.health != look.health;
         let send_particles = old.particles != look.particles;
         let send_ambient = old.ambient != look.ambient;
-        if !(send_flags || send_pose || send_frozen || send_particles || send_ambient) {
+        if !(send_flags || send_pose || send_frozen || send_health || send_particles || send_ambient) {
             return;
         }
         self.c.send(cb::SET_ENTITY_DATA, |b| {
@@ -1731,6 +1736,11 @@ impl Play {
                 b.u8(7); // Entity.DATA_TICKS_FROZEN
                 b.var(ser::INT);
                 b.var(look.frozen);
+            }
+            if send_health {
+                b.u8(9); // LivingEntity.DATA_HEALTH_ID
+                b.var(ser::FLOAT);
+                b.f32_be(look.health);
             }
             if send_particles {
                 b.u8(10); // LivingEntity.DATA_EFFECT_PARTICLES
@@ -2611,6 +2621,11 @@ impl Play {
                     self.entity_event(*id, 3);
                 }
             }
+            Event::Poof { id } => {
+                if self.entities.contains_key(id) {
+                    self.entity_event(*id, 60);
+                }
+            }
             Event::Using { id, hand } => {
                 if *id == self.id || self.entities.contains_key(id) {
                     let flags = hand.map_or(0u8, |h| 1 | (h << 1));
@@ -3029,6 +3044,7 @@ impl Play {
             }
             Event::YouRespawned { pos } => {
                 self.dead = false;
+                self.looks.remove(&self.id);
                 self.pos = *pos;
                 let mut info = Vec::new();
                 self.spawn_info(&mut info);

@@ -395,6 +395,7 @@ impl Player {
         l.frozen = self.env.frozen;
         l.gliding = self.fall_flying;
         l.stance = self.stance_shown;
+        l.health = self.health.max(0.0);
         l
     }
 

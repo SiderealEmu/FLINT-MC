@@ -263,6 +263,8 @@ pub enum Event {
     Crit { id: i32, magic: bool },
     /// Death animation for others.
     Died { id: i32 },
+    /// A dead player's body goes up in smoke, just before it is removed (Java entity event 60).
+    Poof { id: i32 },
     /// A player started (`Some(hand)`) or stopped using an item (eating animation).
     Using { id: i32, hand: Option<u8> },
     /// A player took a bite or a sip of what it is eating or drinking (every fourth tick,

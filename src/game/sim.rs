@@ -2131,9 +2131,11 @@ impl Sim {
         if p.dead {
             p.death_ticks += 1;
             if p.death_ticks == 20 {
-                // The body vanishes for everyone else.
+                // The body vanishes for everyone else in a puff of smoke (`tickDeath`).
+                let poof = Arc::new(Event::Poof { id });
                 let ev = Arc::new(Event::EntitiesRemoved(vec![id]));
                 for o in self.players.values().filter(|o| o.snap.id != id) {
+                    let _ = o.tx.send(poof.clone());
                     let _ = o.tx.send(ev.clone());
                 }
             }
@@ -2382,7 +2384,8 @@ impl Sim {
                 }
                 p.attrs_sent = p.attrs.clone();
             }
-            if std::mem::take(&mut p.effects_dirty) {
+            // Others see the health too (in the look).
+            if std::mem::take(&mut p.effects_dirty) || p.health.max(0.0) != p.snap.look.health {
                 let look = p.look();
                 if *p.snap.look != look {
                     p.snap.look = Arc::new(look);
@@ -3508,6 +3511,8 @@ impl Sim {
         p.xp_dirty = true;
         p.inv.all_dirty();
         p.snap.equipment = Arc::new(p.equipment());
+        // Others see the new body whole (not with the health it died with).
+        p.snap.look = Arc::new(p.look());
         let pos = Pos { x: sx, y: sy, z: sz, yaw: spawn_yaw, pitch: spawn_pitch, on_ground: true };
         if from != to {
             // The spawn point is in another dimension.
@@ -3521,6 +3526,8 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return };
         p.snap.pos = pos;
         p.send(Event::YouRespawned { pos: p.snap.pos });
+        // The new body's data for the player itself, as vanilla's new player sends it.
+        p.send(Event::Look { id, look: p.snap.look.clone() });
         let snap = p.snap.clone();
         let ev = Arc::new(Event::PlayerRespawned(snap));
         for o in self.players.values().filter(|o| o.snap.id != id) {
