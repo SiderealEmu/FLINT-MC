@@ -292,26 +292,35 @@ impl Sim {
         }
     }
 
-    /// Scores that follow player stats (health, food, air, armor, xp, level), updated
-    /// when they change, like vanilla's per-tick checks.
+    /// The criteria that follow a player (health, food, air, armor, xp, level): vanilla
+    /// `ServerPlayer.doTick` writes one when its value differs from what that player last
+    /// saw, so a new objective fills in at the next change, and a respawned player (a new
+    /// player in vanilla) writes them all again.
     pub(in crate::game::sim) fn update_stat_scores(&mut self) {
-        let objs: Vec<(String, String)> = self.cmd.scores.objectives.iter().filter(|o| READ_ONLY.contains(&o.criteria.as_str())).map(|o| (o.name.clone(), o.criteria.clone())).collect();
-        if objs.is_empty() {
-            return;
-        }
-        let stats: Vec<(String, [i32; 6])> = self
+        let mut stats: Vec<(i32, bool, [i32; 6])> = self
             .players
-            .values()
+            .all()
             .map(|p| {
                 let armor = p.attr_values[crate::game::attribute::ARMOR as usize].floor() as i32;
-                (p.snap.name.to_string(), [(p.health + p.absorption).ceil() as i32, p.food as i32, p.env.air, armor, p.xp_total, p.xp_level])
+                (p.snap.id, p.dead || p.portal.won_game, [(p.health + p.absorption).ceil() as i32, p.food as i32, p.env.air, armor, p.xp_total, p.xp_level])
             })
             .collect();
-        for (holder, v) in stats {
-            for (obj, criteria) in &objs {
-                let i = READ_ONLY.iter().position(|c| c == criteria).unwrap_or(0);
-                if self.cmd.scores.score(&holder, obj) != Some(v[i]) {
-                    self.set_score(&holder, obj, v[i]);
+        stats.sort_unstable_by_key(|s| s.0);
+        for (id, gone, v) in stats {
+            let c = self.cmd.conns.entry(id).or_default();
+            if c.gone && !gone {
+                c.scores = [i32::MIN; 6];
+            }
+            c.gone = gone;
+            let last = std::mem::replace(&mut c.scores, v);
+            if last == v || self.cmd.scores.objectives.is_empty() {
+                continue;
+            }
+            let holder = self.score_name(id);
+            for i in (0..6).filter(|&i| v[i] != last[i]) {
+                let objs: Vec<String> = self.cmd.scores.objectives.iter().filter(|o| o.criteria == READ_ONLY[i]).map(|o| o.name.clone()).collect();
+                for obj in objs {
+                    self.set_score(&holder, &obj, v[i]);
                 }
             }
         }
@@ -323,6 +332,58 @@ impl Sim {
         for obj in objs {
             let v = self.get_or_create(holder, &obj);
             self.set_score(holder, &obj, v.wrapping_add(n));
+        }
+    }
+
+    /// A removed mob left the list. Killed or discarded (vanilla `Scoreboard.entityRemoved`
+    /// from `onDestroyed`), its scores and its place on a team go with it; a mob that was
+    /// only saved away keeps both.
+    pub(in crate::game::sim) fn scores_mob_gone(&mut self, id: i32, uuid: uuid::Uuid, on_team: bool) {
+        if self.cmd.saved_away.remove(&id) || (self.cmd.scores.scores.is_empty() && !on_team) {
+            return;
+        }
+        let holder = uuid.to_string();
+        if self.cmd.scores.scores.contains_key(&holder) {
+            self.reset_all_scores(&holder);
+        }
+        if !on_team {
+            return;
+        }
+        if let Some(t) = self.cmd.scores.teams.iter_mut().find(|t| t.members.iter().any(|m| *m == holder)) {
+            t.members.retain(|m| *m != holder);
+            let name = t.name.clone();
+            self.cmd.scores.dirty = true;
+            self.sb_send(CmdEvent::Team { name, method: 4, info: None, members: vec![holder] });
+        }
+    }
+
+    /// A player died (`ServerPlayer.die`): every `deathCount` objective counts it.
+    pub(in crate::game::sim) fn death_scores(&mut self, id: i32) {
+        if self.cmd.scores.objectives.is_empty() {
+            return;
+        }
+        let holder = self.score_name(id);
+        self.add_criteria_score("deathCount", &holder, 1);
+    }
+
+    /// A player gets the credit for a kill (`ServerPlayer.awardKillScore`): the kill
+    /// counts, a killed player counts again, and the team criteria follow the colours of
+    /// the victim's team (for the killer) and of the killer's team (for the victim).
+    pub(in crate::game::sim) fn kill_scores(&mut self, killer: i32, victim: i32) {
+        if killer == victim || self.cmd.scores.objectives.is_empty() || !self.players.contains_key(&killer) {
+            return;
+        }
+        let (k, v) = (self.score_name(killer), self.score_name(victim));
+        self.add_criteria_score("totalKillCount", &k, 1);
+        if self.players.contains_key(&victim) {
+            self.add_criteria_score("playerKillCount", &k, 1);
+        }
+        // `handleTeamKill`: a team without a colour counts for nobody.
+        for (source, target, prefix) in [(&k, &v, "teamkill."), (&v, &k, "killedByTeam.")] {
+            if let Some(color) = self.cmd.scores.team_of(target).map(|t| t.color as usize).filter(|c| *c < 16) {
+                let criteria = format!("{prefix}{}", crate::command::args::TEAM_COLORS[color]);
+                self.add_criteria_score(&criteria, source, 1);
+            }
         }
     }
 
@@ -1082,5 +1143,97 @@ mod tests {
         assert!(valid_criteria("minecraft.used:minecraft.diamond_sword"));
         assert!(!valid_criteria("bogus"));
         assert!(!valid_criteria("teamkill.reset"));
+    }
+
+    /// Vanilla `ServerPlayer.die` and `awardKillScore`: the death counts for the victim,
+    /// the kill for the killer, and the team criteria follow the other one's team colour.
+    #[test]
+    fn deaths_and_kills_count_on_their_criteria() {
+        use crate::game::damage::DamageKind;
+        use crate::game::sim::environment_tests::join;
+        use crate::game::sim::redstone_tests::sim;
+        let mut s = sim("scores-kills");
+        let (killer, _rx1) = join(&mut s, [0.5, -60.0, 0.5]);
+        let (victim, _rx2) = join(&mut s, [2.5, -60.0, 0.5]);
+        for c in [
+            "scoreboard objectives add deaths deathCount",
+            "scoreboard objectives add pk playerKillCount",
+            "scoreboard objectives add all totalKillCount",
+            "scoreboard objectives add redkills teamkill.red",
+            "scoreboard objectives add byblue killedByTeam.blue",
+            "scoreboard objectives add bygreen killedByTeam.green",
+            "team add red",
+            "team modify red color red",
+            "team add blue",
+            "team modify blue color blue",
+            "team add plain",
+            "team join red p1001",
+            "team join blue p1000",
+        ] {
+            s.console_command(c, false);
+        }
+        let score = |s: &Sim, holder: &str, obj: &str| s.cmd.scores.score(holder, obj);
+        // The spawn protection of a new player is over.
+        s.players.get_mut(&victim).unwrap().spawn_protection = 0;
+        assert!(s.hurt(victim, 1000.0, DamageKind::PlayerAttack, Some(killer), 0.0));
+        assert!(s.players[&victim].dead);
+        assert_eq!(score(&s, "p1001", "deaths"), Some(1));
+        assert_eq!((score(&s, "p1000", "pk"), score(&s, "p1000", "all"), score(&s, "p1000", "redkills")), (Some(1), Some(1), Some(1)));
+        assert_eq!((score(&s, "p1001", "byblue"), score(&s, "p1001", "bygreen")), (Some(1), None));
+        assert_eq!((score(&s, "p1000", "deaths"), score(&s, "p1001", "pk")), (None, None));
+        // A mob the player killed counts on totalKillCount only; a team without a colour
+        // counts for nobody.
+        s.console_command("team join plain p1000", false);
+        let pig = s.spawn_mob(crate::game::mob::types_gen::id::PIG, [0.5, -60.0, 2.5], crate::game::mob::SpawnReason::Command, None);
+        s.mobs.list.get_mut(&pig).unwrap().last_hurt_by_player = Some((killer, s.players[&killer].snap.uuid));
+        s.entity_died(pig, [0.5, -60.0, 2.5], 0, false);
+        assert_eq!((score(&s, "p1000", "pk"), score(&s, "p1000", "all"), score(&s, "p1000", "redkills")), (Some(1), Some(2), Some(1)));
+        let uuid = s.score_name(pig);
+        assert_eq!((score(&s, &uuid, "byblue"), score(&s, &uuid, "deaths")), (None, None));
+        // A destroyed mob takes its scores and its team place along (`entityRemoved`); one
+        // that is only saved away keeps them.
+        let cow = s.spawn_mob(crate::game::mob::types_gen::id::COW, [4.5, -60.0, 2.5], crate::game::mob::SpawnReason::Command, None);
+        let cow_name = s.score_name(cow);
+        for holder in [&uuid, &cow_name] {
+            s.console_command(&format!("scoreboard players set {holder} all 7"), false);
+            s.console_command(&format!("team join red {holder}"), false);
+        }
+        s.mobs.list.get_mut(&pig).unwrap().removed = true;
+        s.remove_with_passengers(cow);
+        s.track_mobs();
+        assert!(s.mobs.list.is_empty());
+        assert_eq!((score(&s, &uuid, "all"), s.cmd.scores.team_of(&uuid).is_some()), (None, false));
+        assert_eq!((score(&s, &cow_name, "all"), s.cmd.scores.team_of(&cow_name).is_some()), (Some(7), true));
+        // The UUID of nothing is a plain name.
+        let out = s.console_command(&format!("scoreboard players list {uuid}"), false);
+        assert_eq!(out, vec![format!("{uuid} has no scores to show")]);
+    }
+
+    /// Vanilla `ServerPlayer.doTick`: a criterion is written when its value changes, so a
+    /// new objective fills in at the next change, and a respawn writes them all.
+    #[test]
+    fn player_criteria_follow_changes_and_respawns() {
+        use crate::game::sim::environment_tests::join;
+        use crate::game::sim::redstone_tests::sim;
+        let mut s = sim("scores-criteria");
+        let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+        let score = |s: &Sim, obj: &str| s.cmd.scores.score("p1000", obj);
+        s.update_stat_scores();
+        s.console_command("scoreboard objectives add hp health", false);
+        s.console_command("scoreboard objectives add air air", false);
+        s.console_command("scoreboard objectives add lvl level", false);
+        s.update_stat_scores();
+        assert_eq!((score(&s, "hp"), score(&s, "air")), (None, None), "nothing changed since the join");
+        s.players.get_mut(&id).unwrap().health = 13.5;
+        s.players.get_mut(&id).unwrap().env.air = 280;
+        s.update_stat_scores();
+        assert_eq!((score(&s, "hp"), score(&s, "air"), score(&s, "lvl")), (Some(14), Some(280), None));
+        // Dead, then back: the new player writes every criterion.
+        s.players.get_mut(&id).unwrap().dead = true;
+        s.update_stat_scores();
+        let p = s.players.get_mut(&id).unwrap();
+        (p.dead, p.health, p.env.air) = (false, 20.0, 300);
+        s.update_stat_scores();
+        assert_eq!((score(&s, "hp"), score(&s, "air"), score(&s, "lvl")), (Some(20), Some(300), Some(0)));
     }
 }
