@@ -89,6 +89,12 @@ teleporting, carried blocks) and endermites, slimes and magma cubes (splitting),
 
 ## Players
 
+- [x] Java and Bedrock players fight by the same rules: one rule set for attack cooldown,
+  weapon damage, critical hits, sweeping, knockback and reach, Java's by default or
+  Bedrock's (`[combat]` in `flint.toml`, [docs/combat.md](docs/combat.md)). Bedrock players
+  get a cooldown meter, since their game has none.
+- [ ] The mace's smash attack (bonus damage by fall height, the shockwave)
+- [ ] Bedrock players see other players' raised shields
 - [ ] Other players see you sneak, sprint and swim (only sleeping is shown today)
 - [ ] Statistics (the Statistics screen; phantoms also need "time since last rest")
 - [ ] Advancement progress for every criterion. Only criteria that fire every tick work
