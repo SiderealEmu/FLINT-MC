@@ -78,6 +78,7 @@ impl Behavior for Witch {
         using_time(m);
     }
     fn goals(&self, m: &mut Mob) {
+        super::raider::patrol_goals(m);
         let float = Float::new(m);
         m.ai.goals.add(1, float);
         m.ai.goals.add(2, RangedAttack::new(1.0, 60, 60, 10.0));
@@ -86,6 +87,18 @@ impl Behavior for Witch {
         m.ai.goals.add(3, RandomLookAround::new());
         m.ai.targets.add(1, HurtByTarget::new().ignoring(|t| TYPES[t as usize].is_a(base::RAIDER)));
         m.ai.targets.add(3, NearestAttackableTarget::players(true));
+    }
+    /// `Raider.finalizeSpawn`: a witch that spawns naturally never joins a raid; it may
+    /// lead a patrol like any raider.
+    fn finalize_spawn(&self, m: &mut Mob, cx: &mut Cx, group: &mut super::super::spawn::Group) {
+        super::raider::finalize(m, m.spawn_reason);
+        super::super::spawn::finalize_base(m, cx, group);
+    }
+    fn remove_when_far_away(&self, m: &Mob, dist_sqr: f64) -> bool {
+        super::raider::remove_when_far_away(m, dist_sqr)
+    }
+    fn requires_persistence(&self, m: &Mob) -> bool {
+        super::raider::requires_persistence(m)
     }
     /// `Raider.updateNoActionTime`: raiders grow idle twice as fast, in any light.
     fn update_no_action_time(&self, m: &mut Mob, _cx: &Cx) {

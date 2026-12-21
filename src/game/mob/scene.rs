@@ -101,6 +101,8 @@ impl Ent {
     pub const HUNTED_RECENTLY: u64 = 1 << 33;
     /// A mob without AI (`Mob.isNoAi`).
     pub const NO_AI: u64 = 1 << 34;
+    /// A raider in a raid (`Raider.hasActiveRaid`): it no longer joins patrols.
+    pub const IN_RAID: u64 = 1 << 35;
 
     #[inline]
     pub fn has(&self, f: u64) -> bool {

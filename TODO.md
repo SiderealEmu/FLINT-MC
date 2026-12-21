@@ -51,11 +51,15 @@ fighting monsters and players the villagers hate, throwing what they hit, mended
 ingots, offering poppies, called up by villagers who slept and then gossip or panic),
 golems built from blocks (a pumpkin on two snow blocks or an iron T, facing any way, also
 from a dispenser), snow golems (snowballs at monsters, a snow trail, melting in hot places,
-sheared of their pumpkin), mobs picking up better weapons and armour,
-the ender dragon, natural spawning, riding and jockeys.
+sheared of their pumpkin), pillagers (loading and firing crossbows), vindicators (axes,
+and Johnny attacks anything), ravagers (biting, breaking leaves, stunned by a shield, then
+roaring everything back), illager patrols (spawning near players after day five, a leader
+with the ominous banner leading the rest, holding their ground until a player comes
+close), mobs picking up better weapons and armour, the ender dragon, natural spawning,
+riding and jockeys.
 
-- [ ] Illagers and raids: pillagers, vindicators, evokers (fangs and vexes), illusioners,
-  ravagers, patrols, Bad Omen and village raids
+- [ ] Illagers and raids: evokers (fangs and vexes), illusioners, Bad Omen and village
+  raids (waves, the boss bar, raiders riding ravagers, Hero of the Village)
 - [ ] Water mobs: guardians, elder guardians, dolphins, squid, glow squid, cod, salmon,
   pufferfish, tropical fish, axolotls, turtles, nautiluses and zombie nautiluses
 - [ ] Villagers: raids (hiding from raiders, celebrating a won raid). Trader llamas come

@@ -2,6 +2,7 @@
 //! `FleeSunGoal` (undead that burn in daylight).
 
 use super::super::goal::{Goal, flag};
+use super::super::crossbow;
 use super::super::kinds::animal::ItemRef;
 use super::super::nav::can_see_sky;
 use super::super::{Cx, Mob, slot};
@@ -298,6 +299,144 @@ impl Goal for RangedAttack {
         } else if self.attack_time < 0 {
             let f = d2.sqrt() / self.radius as f64;
             self.attack_time = (self.interval_min as f64 + f * (self.interval_max - self.interval_min) as f64).floor() as i32;
+        }
+    }
+    goal_any!();
+}
+
+/// Where a `RangedCrossbowAttack` is in its loop (`CrossbowState`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Crossbow {
+    Uncharged,
+    Charging,
+    Charged,
+    Ready,
+}
+
+/// `RangedCrossbowAttackGoal` (pillagers): close in until the target has been in sight for
+/// a quarter second and is within `radius`, load the crossbow (a second and a quarter,
+/// walking at half speed meanwhile), wait one to two seconds and shoot once it is in sight.
+pub struct RangedCrossbowAttack {
+    state: Crossbow,
+    speed: f64,
+    radius_sqr: f32,
+    see_time: i32,
+    attack_delay: i32,
+    path_delay: i32,
+    /// `CrossbowItem.onUseTick`'s loading sounds, played or not.
+    start_sound: bool,
+    mid_sound: bool,
+}
+
+impl RangedCrossbowAttack {
+    pub fn new(speed: f64, radius: f32) -> RangedCrossbowAttack {
+        RangedCrossbowAttack {
+            state: Crossbow::Uncharged,
+            speed,
+            radius_sqr: radius * radius,
+            see_time: 0,
+            attack_delay: 0,
+            path_delay: 0,
+            start_sound: false,
+            mid_sound: false,
+        }
+    }
+
+    /// `isValidTarget`: a target that is alive.
+    fn valid_target(m: &Mob, cx: &Cx) -> bool {
+        m.target.and_then(|id| cx.scene.get(id)).is_some_and(|e| e.alive())
+    }
+}
+
+impl Goal for RangedCrossbowAttack {
+    fn flags(&self) -> u8 {
+        flag::MOVE | flag::LOOK
+    }
+    fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        Self::valid_target(m, cx) && crossbow::hand(m).is_some()
+    }
+    fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        Self::valid_target(m, cx) && (self.can_use(m, cx) || !nav_of(m).done()) && crossbow::hand(m).is_some()
+    }
+    fn stop(&mut self, m: &mut Mob, _cx: &mut Cx) {
+        m.set_aggressive(false);
+        m.target = None;
+        self.see_time = 0;
+        if m.is_using_item() {
+            m.stop_using_item();
+            let b = m.b;
+            b.set_charging_crossbow(m, false);
+            // (Vanilla then empties the item in use, which `stopUsingItem` has just
+            // cleared: the crossbow keeps what it was loading. Nothing is loaded yet.)
+        }
+    }
+    fn every_tick(&self) -> bool {
+        true
+    }
+    fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
+        let Some(t) = m.target.and_then(|id| cx.scene.get(id)).cloned() else { return };
+        let seen = line_of_sight(m, cx, &t);
+        if seen != (self.see_time > 0) {
+            self.see_time = 0;
+        }
+        self.see_time += if seen { 1 } else { -1 };
+        let d2 = m.dist_sqr(t.pos);
+        let needs_to_move = (d2 > self.radius_sqr as f64 || self.see_time < 5) && self.attack_delay == 0;
+        if needs_to_move {
+            self.path_delay -= 1;
+            if self.path_delay <= 0 {
+                // `canRun`: full speed only with nothing loaded or loading.
+                let speed = if self.state == Crossbow::Uncharged { self.speed } else { self.speed * 0.5 };
+                let tp = t.pos;
+                nav(m, |n, m| n.move_to_entity(m, cx, tp, speed));
+                // `PATHFINDING_DELAY_RANGE`: one to two seconds.
+                self.path_delay = 20 + m.rng.int(21);
+            }
+        } else {
+            self.path_delay = 0;
+            nav_of(m).stop();
+        }
+        m.ai.look.set_with(t.eye(), 30.0, 30.0);
+        let b = m.b;
+        match self.state {
+            Crossbow::Uncharged => {
+                if !needs_to_move {
+                    if let Some(s) = crossbow::hand(m) {
+                        m.start_using_item(s);
+                    }
+                    self.state = Crossbow::Charging;
+                    b.set_charging_crossbow(m, true);
+                }
+            }
+            Crossbow::Charging => {
+                if !m.is_using_item() {
+                    self.state = Crossbow::Uncharged;
+                }
+                let pulled = m.ticks_using_item();
+                let Some(s) = m.using.map(|u| u.slot) else { return };
+                let cb = m.equipment[s].clone();
+                crossbow::loading_sounds(m, cx, &cb, pulled, &mut self.start_sound, &mut self.mid_sound);
+                if pulled >= crossbow::charge_ticks(&cb) {
+                    // `releaseUsingItem`.
+                    crossbow::load(m, cx, s);
+                    m.stop_using_item();
+                    self.state = Crossbow::Charged;
+                    self.attack_delay = 20 + m.rng.int(20);
+                    b.set_charging_crossbow(m, false);
+                }
+            }
+            Crossbow::Charged => {
+                self.attack_delay -= 1;
+                if self.attack_delay == 0 {
+                    self.state = Crossbow::Ready;
+                }
+            }
+            Crossbow::Ready => {
+                if seen {
+                    b.perform_ranged_attack(m, cx, t.id, 1.0);
+                    self.state = Crossbow::Uncharged;
+                }
+            }
         }
     }
     goal_any!();

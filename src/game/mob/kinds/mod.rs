@@ -41,6 +41,10 @@ pub mod iron_golem;
 pub mod snow_golem;
 pub mod wandering_trader;
 pub mod witch;
+pub mod pillager;
+pub mod raider;
+pub mod ravager;
+pub mod vindicator;
 pub mod drowned;
 pub mod zoglin;
 pub mod zombie;
@@ -178,6 +182,16 @@ pub enum Kind {
     Mannequin(Box<super::decor::mannequin::Mannequin>),
     /// Interaction entities: the last hit and the last click (`mob::decor::display`).
     Interaction(Box<super::decor::display::Clicks>),
+    /// Pillagers: the loot they carry (`Pillager.inventory`, five slots).
+    Pillager {
+        inventory: Vec<crate::game::ItemStack>,
+    },
+    /// Vindicators: "Johnny".
+    Vindicator {
+        johnny: bool,
+    },
+    /// Ravagers: the bite, the stun after a shield block, and the roar that follows.
+    Ravager(ravager::State),
 }
 
 /// `Entity.playSound` for a mob's own sound: at the mob, in its sound source, played by
@@ -340,6 +354,10 @@ pub trait Behavior: Sync + Send {
     /// `isImmobile`.
     fn immobile(&self, m: &Mob) -> bool {
         m.health <= 0.0
+    }
+    /// `hasLineOfSight` overrides: false while the mob cannot see at all (a stunned ravager).
+    fn can_see(&self, m: &Mob) -> bool {
+        true
     }
     /// Keeps moving with `NoAI` (vanilla runs no travel for a mob without AI: it hangs where
     /// it is).
@@ -563,6 +581,8 @@ pub trait Behavior: Sync + Send {
     }
     /// `onEquipItem`: something in an equipment slot changed (skeletons pick their weapon goal).
     fn equipment_changed(&self, m: &mut Mob, cx: &mut Cx) {}
+    /// `setCustomName` overrides: the name just changed (a vindicator named Johnny).
+    fn custom_name_set(&self, m: &mut Mob) {}
     /// `Mob.getPickupReach`: how far around its box a mob picks dropped items up.
     fn pickup_reach(&self, m: &Mob) -> [f64; 3] {
         [1.0, 0.0, 1.0]
@@ -840,6 +860,9 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::ENDERMITE => return &enderman::ENDERMITE,
         id::SILVERFISH => return &silverfish::SILVERFISH,
         id::WITCH => return &witch::WITCH,
+        id::PILLAGER => return &pillager::PILLAGER,
+        id::VINDICATOR => return &vindicator::VINDICATOR,
+        id::RAVAGER => return &ravager::RAVAGER,
         id::PHANTOM => return &phantom::PHANTOM,
         id::BLAZE => return &blaze::BLAZE,
         id::GHAST => return &ghast::GHAST,

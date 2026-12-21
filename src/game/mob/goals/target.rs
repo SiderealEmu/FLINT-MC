@@ -125,6 +125,8 @@ pub struct NearestAttackableTarget {
     pub non_tame: bool,
     /// `SpiderTargetGoal`: only looks for targets in the dark.
     pub dark_only: bool,
+    /// `targetType` `LivingEntity`: players count too, found among the entities around.
+    pub living: bool,
 }
 
 impl NearestAttackableTarget {
@@ -134,8 +136,22 @@ impl NearestAttackableTarget {
     pub fn of(kind: Selector, must_see: bool) -> NearestAttackableTarget {
         NearestAttackableTarget::new(false, kind, must_see)
     }
+    /// Any living entity `kind` accepts, players included (`LivingEntity.class`).
+    pub fn living(kind: Selector, must_see: bool) -> NearestAttackableTarget {
+        NearestAttackableTarget { living: true, ..NearestAttackableTarget::new(false, kind, must_see) }
+    }
     fn new(players: bool, kind: Selector, must_see: bool) -> NearestAttackableTarget {
-        NearestAttackableTarget { base: TargetBase::new(must_see, false), players, kind, selector: None, interval: reduced(10), target: None, non_tame: false, dark_only: false }
+        NearestAttackableTarget {
+            base: TargetBase::new(must_see, false),
+            players,
+            kind,
+            selector: None,
+            interval: reduced(10),
+            target: None,
+            non_tame: false,
+            dark_only: false,
+            living: false,
+        }
     }
     pub fn interval(mut self, ticks: i32) -> Self {
         self.interval = reduced(ticks);
@@ -164,7 +180,7 @@ impl NearestAttackableTarget {
         Targeting::combat().range(follow_distance(m))
     }
     fn matches(&self, m: &Mob, cx: &Cx, e: &Ent) -> bool {
-        if self.players != e.player || !(self.kind)(m, cx, e) {
+        if (self.players != e.player && !self.living) || !(self.kind)(m, cx, e) {
             return false;
         }
         self.selector.is_none_or(|s| s(m, cx, e))

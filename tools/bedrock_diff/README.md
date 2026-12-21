@@ -170,6 +170,15 @@ Java's 2001 does), stands the golem at the bottom block's y (Java adds 0.05), pl
 and "shear" by the golem, no idle sound, and the snowball's "disappeared"/"reappeared"
 sounds and level event 2009 where a snowball lands. A sheared golem has the Sheared flag.
 
+`illager` (also `-only`): a pillager, a vindicator and a ravager in turn attacking a survival
+player with Resistance V. Mojang's server shows a pillager drawing its crossbow as UsingItem
+with ChargeAmount rising 127/25 a tick, then loaded as Charged and FacingTargetToRangeAttack
+at 127; its shot is the pillager's own "shoot" and the crossbow loading sounds have no
+entity type. Each mob's Target is its target; a vindicator with one is Angry and its blows
+are actor event 4 (twice), a ravager's bite is DelayedAttack, "attack.strong", then event 4.
+Flint does all of that. Still Mojang's alone: "mob.warning" when a mob picks a target,
+"spawn" on /summon, and the generic "attack" after every hit.
+
 ## What the client does like the real game
 
 Learned from Mojang's server, which is strict about them:
