@@ -528,6 +528,60 @@ interface types {
         model: option<string>,
         /// What players walk against and point at.
         shape: block-shape,
+        /// The items it holds, if it is to hold any.
+        holds: option<block-holds>,
+        /// A property of its own, for a block that can look or shine in more than one way.
+        property: option<block-property>,
+    }
+
+    /// A property a block of a plugin's own has beside the way it is turned: `lit` with
+    /// `false` and `true` for a machine that can be at work, `age` with `0` to `3` for a
+    /// plant. The block then has a state for each value (in each way it can be turned), and
+    /// its id can say which: `gems:crusher[lit=true]`. The plugin changes it with
+    /// `set-block-property`; the block stays the same block and keeps the items it holds.
+    record block-property {
+        /// Lowercase letters, digits and `_`. Not `facing`, `axis` or `waterlogged`, which
+        /// the game itself changes.
+        name: string,
+        /// Its values, 2 to 16 of them, named like the property. The block is placed with
+        /// the first.
+        values: list<block-value>,
+    }
+
+    /// One value of a `block-property`: what is different about the block then. What is not
+    /// given is as the block itself says.
+    record block-value {
+        name: string,
+        /// Pictures for this value, as in `custom-block`.
+        texture: option<list<u8>>,
+        top: option<list<u8>>,
+        bottom: option<list<u8>>,
+        front: option<list<u8>>,
+        /// The model it is drawn with then. (A block that is drawn with a model for some
+        /// values lets light through for all.)
+        model: option<string>,
+        /// The light it gives off then.
+        light: option<u8>,
+    }
+
+    /// Items a block of a plugin's own holds, as a chest or a furnace does. The world keeps
+    /// them, the block drops them when it goes, comparators read how full it is, and
+    /// `container`, `set-container-slot`, `insert-item` and `extract-item` reach them.
+    /// Hoppers and droppers fill and empty it. When its items change the plugin hears of it
+    /// (`on-contents-change`). A block that holds items cannot be pushed by pistons.
+    record block-holds {
+        /// How many slots, 1 to 54. (With fewer than an earlier version of the plugin had,
+        /// what was in the last ones is lost.)
+        slots: u8,
+        /// A player who uses the block sees its slots in a chest screen with the block's
+        /// name on it and can put items in and take them out. `slots` is then a multiple of
+        /// 9, a row each. Cancel `on-interact` to keep it shut.
+        opens: bool,
+        /// The slots hoppers and `insert-item` put items in, counted from 0. Without this
+        /// all of them.
+        takes: option<list<u8>>,
+        /// The slots hoppers and `extract-item` take items from. Without this all of them.
+        gives: option<list<u8>>,
     }
 
     /// What a block of a plugin's own takes up in the world: what players and mobs walk
@@ -1370,6 +1424,11 @@ interface server {
     /// Set a block state (`minecraft:stone`, `oak_stairs[facing=east]`). Fails for an
     /// unknown block or a position outside the world or not loaded.
     set-block: func(pos: block-pos, block: string) -> result<_, string>;
+    /// Change one property of the block at a position and leave the rest of it as it is, the
+    /// items it holds included: `("lit", "true")` for a furnace or a block of the plugin's
+    /// own. Fails when the block there has no such property or value, or nothing is loaded
+    /// there.
+    set-block-property: func(pos: block-pos, name: string, value: string) -> result<_, string>;
     /// Break a block as the world does (particles and sound), with its drops or not.
     /// False when there was nothing to break.
     break-block: func(pos: block-pos, drops: bool) -> bool;
@@ -1704,6 +1763,13 @@ interface events {
     /// block changes, as vanilla's blocks hear it, so a block placed where there is power
     /// already hears nothing until then: ask `redstone-power` in `on-block-place`.
     on-redstone: func(pos: block-pos, block: string, power: u8, was: u8) -> outcome;
+    /// The items in a block of a plugin's own (`custom-block.holds`) changed: a hopper, a
+    /// player or a command put something in or took something out. It comes at the end of
+    /// the tick, once for each block however much changed; `container` says what it holds
+    /// now. What plugins change themselves is not told. It also comes when a chunk with
+    /// such a block with items in it comes into play, after a restart too, so that a
+    /// machine can go on with its work.
+    on-contents-change: func(pos: block-pos, block: string) -> outcome;
 
     // ----- forms -----
 

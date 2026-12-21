@@ -1566,7 +1566,7 @@ impl World {
         if !self.dim.contains_y(y) {
             return;
         }
-        c.insert("id", Tag::String(format!("minecraft:{id}")));
+        c.insert("id", Tag::String(crate::data::block_entities::full_id(id)));
         c.insert("x", Tag::Int(x));
         c.insert("y", Tag::Int(y));
         c.insert("z", Tag::Int(z));
@@ -1591,7 +1591,7 @@ impl World {
         if !self.dim.contains_y(y) {
             return;
         }
-        c.insert("id", Tag::String(format!("minecraft:{id}")));
+        c.insert("id", Tag::String(crate::data::block_entities::full_id(id)));
         c.insert("x", Tag::Int(x));
         c.insert("y", Tag::Int(y));
         c.insert("z", Tag::Int(z));
@@ -1745,7 +1745,7 @@ fn fix_block_entity(c: &mut Chunk, x: i32, y: i32, z: i32, prev: u16, state: u16
     if r.info(state).has(flag::BLOCK_ENTITY) && !c.block_entities.contains_key(&key) {
         if let Some(ty) = crate::data::block_entities::of_block(name) {
             let mut be = Compound::new();
-            be.insert("id", Tag::String(format!("minecraft:{ty}")));
+            be.insert("id", Tag::String(crate::data::block_entities::full_id(ty)));
             be.insert("x", Tag::Int(x));
             be.insert("y", Tag::Int(y));
             be.insert("z", Tag::Int(z));

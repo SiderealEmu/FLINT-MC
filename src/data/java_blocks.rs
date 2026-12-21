@@ -106,15 +106,21 @@ impl Pool {
     }
 }
 
-/// The pools a plugin block takes a state from: one for each of its ways, or, for a block
-/// that is not drawn, for each shape it has.
+/// The pools a plugin block takes a state from: one for each of its states, or, for a block
+/// that is not drawn, for each shape it has with each value of its own property (which may
+/// give off different light).
 pub fn pools(body: Body) -> Vec<Pool> {
-    let mut out: Vec<Pool> = (0..body.states()).map(|way| Pool::of(body, way)).collect();
+    let mut out: Vec<(Pool, usize)> = (0..body.states())
+        .map(|state| {
+            let (way, value) = body.way_and_value(state);
+            (Pool::of(body, way), value)
+        })
+        .collect();
     if body.look == Look::Unseen {
         out.sort();
         out.dedup();
     }
-    out
+    out.into_iter().map(|(pool, _)| pool).collect()
 }
 
 /// The state real blocks of a carrier's kind are shown as, for one of its states: itself
@@ -154,10 +160,11 @@ fn assign(reg: &Registry, blocks: impl Iterator<Item = Body>) -> Vec<Option<u16>
     let mut out = Vec::new();
     for body in blocks {
         let mut one = std::collections::BTreeMap::new();
-        for way in 0..body.states() {
+        for state in 0..body.states() {
+            let (way, value) = body.way_and_value(state);
             let pool = Pool::of(body, way);
             let mut next = || left.entry(pool).or_insert_with(|| pool.states(reg)).next();
-            out.push(if body.look == Look::Unseen { *one.entry(pool).or_insert_with(next) } else { next() });
+            out.push(if body.look == Look::Unseen { *one.entry((pool, value)).or_insert_with(next) } else { next() });
         }
     }
     out
@@ -324,7 +331,7 @@ mod tests {
             assert_eq!(of(reg.block(name).unwrap().default), of(model), "{shape:?}");
         }
         // Past the last one there is nothing left, and nothing is given twice.
-        let body = |look, turn| Body { look, shape: Shape::Cube, turn };
+        let body = |look, turn| Body { look, turn, ..Default::default() };
         let windows = Pool::Open.capacity() + 2;
         let many = assign(reg, std::iter::repeat_n(body(Look::SeeThrough, Turn::Fixed), windows).chain([body(Look::Solid, Turn::Axis)]));
         assert_eq!(many.iter().filter(|s| s.is_none()).count(), 2);
@@ -374,10 +381,15 @@ mod tests {
             .to_vec();
         assert_eq!(own, [Some(("sculk_sensor_inactive", None)), Some(("sculk_sensor_active", None)), Some(("sculk_sensor_active", None))]);
         // One that is not drawn needs a state for each shape it has: a rod lies three ways.
-        let unseen = |shape, turn| pools(Body { look: Look::Unseen, shape, turn });
+        let unseen = |shape, turn| pools(Body { look: Look::Unseen, shape, turn, values: 0 });
         assert_eq!(unseen(Shape::Cube, Turn::Facing), [Pool::Open]);
         assert_eq!(unseen(Shape::Rod, Turn::Facing), [Pool::Rod(0), Pool::Rod(1), Pool::Rod(2)]);
-        assert_eq!(assign(reg, [Body { look: Look::Unseen, shape: Shape::Rod, turn: Turn::Facing }].into_iter()).len(), 6);
+        assert_eq!(assign(reg, [Body { look: Look::Unseen, shape: Shape::Rod, turn: Turn::Facing, values: 0 }].into_iter()).len(), 6);
+        // With a property of its own: one for each value, whatever way it stands.
+        let lamp = Body { look: Look::Unseen, shape: Shape::Cube, turn: Turn::Horizontal, values: 2 };
+        assert_eq!(pools(lamp), [Pool::Open, Pool::Open]);
+        let lamp = assign(reg, [lamp].into_iter());
+        assert!(lamp[0] != lamp[1] && (2..8).all(|i| lamp[i] == lamp[i % 2]), "{lamp:?}");
     }
 
     /// Real note blocks keep their note and lose what the client does not need; solid
@@ -410,15 +422,16 @@ mod tests {
         assert_eq!(shown(sent), sent);
 
         // plugin blocks: distinct note block states that no real note block is shown as
-        // (the test crate turns six ways: six states, each with a carrier of its own)
+        // (the test crate turns six ways and the bin four, dark or lit: each state has a
+        // carrier of its own)
         let custom: Vec<u16> = (reg.vanilla_states as u16..reg.state_count() as u16).filter(|&s| reg.info(s).dampening == 15).collect();
-        assert_eq!(custom.len(), 8);
+        assert_eq!(custom.len(), 16);
         let sent: Vec<u16> = custom.iter().map(|&s| shown(s)).collect();
-        assert_eq!(sent.iter().collect::<std::collections::BTreeSet<_>>().len(), 8);
+        assert_eq!(sent.iter().collect::<std::collections::BTreeSet<_>>().len(), 16);
         let all = carriers(blocks());
         let all = &all.iter().find(|c| c.name == CARRIER).unwrap().variants;
         assert_eq!(all.len(), 1350);
-        assert_eq!(all.iter().filter(|v| v.carries.is_some()).count(), 8);
+        assert_eq!(all.iter().filter(|v| v.carries.is_some()).count(), 16);
         for (&state, &s) in custom.iter().zip(&sent) {
             let k = state as usize - reg.vanilla_states;
             assert_eq!(reg.block_of(s).name, CARRIER);
