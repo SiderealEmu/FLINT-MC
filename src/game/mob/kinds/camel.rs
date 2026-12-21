@@ -79,6 +79,8 @@ fn acted(m: &Mob, cx: &mut Cx) {
     cx.push(Action::GameEvent { event: GameEvent::EntityAction, pos: m.pos, by: Some(m.id), state: None });
 }
 
+/// Bedrock clients play the sounds of sitting, standing up and dashing themselves (BDS sends
+/// none of them, only the one of being ready to dash again).
 fn voice(m: &mut Mob, cx: &mut Cx, camel: &'static str, husk: &'static str) {
     let (v, p) = (m.b.sound_volume(m), combat::voice_pitch(m));
     combat::mob_sound(m, cx, if m.ty == ty::CAMEL { camel } else { husk }, "", v, p);
@@ -500,9 +502,11 @@ impl Behavior for Camel {
         if s.dash_cooldown > 0 {
             s.dash_cooldown -= 1;
             if s.dash_cooldown == 0 {
-                combat::mob_sound(m, cx, if m.ty == ty::CAMEL { "entity.camel.dash_ready" } else { "entity.camel_husk.dash_ready" }, "", 1.0, 1.0);
+                combat::mob_sound(m, cx, if m.ty == ty::CAMEL { "entity.camel.dash_ready" } else { "entity.camel_husk.dash_ready" }, "dash_ready", 1.0, 1.0);
             }
         }
+        let waits = state_mut(m).dash_cooldown > 0;
+        m.data.set_dash_wait(waits);
         if refuses_to_move(m) {
             // clampHeadRotationToBody
             m.head_yaw = rotate_if_necessary(m.head_yaw, m.body_yaw, 30.0);

@@ -71,7 +71,7 @@ jockeys.
   pufferfish, tropical fish, axolotls, turtles, nautiluses and zombie nautiluses
 - [ ] Copper golems (built from a pumpkin on a copper block; sorting items into chests)
 - [ ] Each animal's own behaviour. These animals spawn, wander, breed and follow food today,
-  but nothing more: camels and camel husks, foxes, rabbits, goats, bees (hives and pollination), frogs and tadpoles,
+  but nothing more: foxes, rabbits, goats, bees (hives and pollination), frogs and tadpoles,
   armadillos, pandas, polar bears, sniffers, mooshrooms, happy ghasts
 - [ ] Bats and allays
 - [ ] The wither, the warden, shulkers, breezes, creakings
@@ -85,8 +85,10 @@ jockeys.
   no one while it leads them and leave with it
 - [x] Steering pigs with a carrot on a stick and striders with a warped fungus on a stick, and
   spurring them on with it
-- [ ] Steering camels, and happy ghasts with a harness
-- [ ] Camel husk jockeys
+- [x] Camels and camel husks: sitting down and getting up, two riders, saddles, dashing,
+  galloping, calves, panic, and camel husks that come with a husk and a parched on their back
+- [ ] Mobs charging with spears (camel husk riders, zombies, piglins)
+- [ ] Riding happy ghasts with a harness
 
 ## Other entities
 
@@ -103,8 +105,7 @@ jockeys.
   name of a hidden stand that also wears something
 - [x] Leads and leash knots (on mobs and boats, tied to fences and to other mobs, shears,
   the pull and the snap of a stretched lead, four leads under a happy ghast)
-- [ ] Leads: what single mobs add (a happy ghast slowing down for what hangs on it, a camel
-  standing up when pulled, bees and bucketed fish letting go)
+- [ ] Leads: what single mobs add (a happy ghast slowing down for what hangs on it, bees and bucketed fish letting go)
 - [x] Display entities (text, block, item), interaction entities and markers
 - [ ] Display entities on Bedrock: item displays (not shown yet), names on displays and
   interactions, the exact line gap of text, displays that are turned or stretched (a
@@ -256,7 +257,7 @@ jockeys.
   boat, a minecart or a cushion, open a chest boat or cart, leash and unleash, saddle, ride a
   pig or strider, milk, shear, feed, tame, sit and stand, trade, dress an armour stand), with
   Mojang's own texts, kept up to date while the player points and changes what they hold
-  - [ ] Touch button gaps: the mobs Flint does not have yet (camels, goats, allays and
+  - [ ] Touch button gaps: the mobs Flint does not have yet (goats, allays and
     the like get their buttons with them), dyeing sheep and collars, curing zombie
     villagers, leash knots, furnace and command minecarts
 - [ ] More `bedrock_diff` scripts: chests and furnaces, crafting, combat, commands typed by

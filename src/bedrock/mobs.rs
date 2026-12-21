@@ -114,6 +114,9 @@ mod bf {
     /// The rider steers it, and its jump key charges a jump.
     pub const KEYBOARD_CONTROLLED: u32 = 44;
     pub const POWER_JUMP: u32 = 45;
+    /// The jump key makes it dash, and the wait before it can again.
+    pub const DASH: u32 = 46;
+    pub const HAS_DASH_TIMEOUT: u32 = 108;
     pub const EATING: u32 = 63;
     pub const SHEARED: u32 = 31;
     pub const GLIDING: u32 = 32;
@@ -636,7 +639,16 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         let f = d.get(m::ABSTRACT_HORSE_ID_FLAGS).as_byte();
         let (tame, eating, rearing, mouth) = (f & 2 != 0, f & 16 != 0, f & 32 != 0, f & 64 != 0);
         let chested = t.is_a(base::ABSTRACTCHESTEDHORSE) && d.get(m::ABSTRACT_CHESTED_HORSE_ID_CHEST).as_bool();
-        let jumps = !t.is_a(base::LLAMA) && !matches!(d.ty, ty::CAMEL | ty::CAMEL_HUSK);
+        let camel = matches!(d.ty, ty::CAMEL | ty::CAMEL_HUSK);
+        // Camels need no taming.
+        let tame = tame || camel;
+        if camel {
+            // Camel.isCamelSitting
+            set(bf::SITTING, matches!(d.get(m::CAMEL_LAST_POSE_CHANGE_TICK), Value::Long(at) if *at < 0));
+            set(bf::DASH, d.saddled);
+            set(bf::HAS_DASH_TIMEOUT, d.dash_wait);
+        }
+        let jumps = !t.is_a(base::LLAMA) && !camel;
         set(bf::TAMED, tame);
         set(bf::CHESTED, chested);
         set(bf::EATING, eating);
@@ -944,8 +956,8 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     out.put(key::FLAGS, META_T_I64, |b| b.zz64(flags as u64 as i64));
     let two = (flags >> 64) as u64 as i64;
     // A key left out keeps the client's old value: a type whose flags above 63 can all go
-    // off again (a skeleton lowering its bow, a piglin done admiring) sends the word anyway.
-    if two != 0 || matches!(d.ty, ty::PIGLIN | ty::PILLAGER | ty::RAVAGER) || t.is_a(base::ABSTRACTSKELETON) {
+    // off again (a skeleton lowering its bow, a piglin done admiring, a camel ready to dash) sends the word anyway.
+    if two != 0 || matches!(d.ty, ty::PIGLIN | ty::PILLAGER | ty::RAVAGER | ty::CAMEL | ty::CAMEL_HUSK) || t.is_a(base::ABSTRACTSKELETON) {
         out.put(key::FLAGS_TWO, META_T_I64, |b| b.zz64(two));
     }
     if let Some(c) = color {

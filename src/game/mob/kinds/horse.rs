@@ -1209,7 +1209,9 @@ impl Behavior for Horse {
 pub fn fall(m: &mut Mob, cx: &mut Cx, fd: f64, modifier: f32, kind: DamageKind) {
     if fd > 1.0 {
         let java = if m.is_baby() { "entity.baby_horse.land" } else { "entity.horse.land" };
-        combat::mob_sound(m, cx, java, "land", 0.4, 1.0);
+        // Mojang's Bedrock server has none for camels.
+        let bedrock = if matches!(m.ty, ty::CAMEL | ty::CAMEL_HUSK) { "" } else { "land" };
+        combat::mob_sound(m, cx, java, bedrock, 0.4, 1.0);
     }
     let dmg = motion::fall_damage(m, fd, modifier);
     if dmg > 0 {
