@@ -17,6 +17,7 @@ type touchCase struct {
 	summon string // the entity, as Mojang's server names it
 	flint  string // the same for Flint ("" when the name is the same)
 	event  string // Mojang's server: the spawn event (grown up, a farmer)
+	hurt   int    // damage dealt to it after it appears (an iron golem to mend)
 	want   string
 }
 
@@ -40,12 +41,15 @@ var touchCases = []touchCase{
 	{what: "an armor stand with a helmet", item: "iron_helmet", summon: "armor_stand", want: "action.interact.armorstand.equip"},
 	{what: "an armor stand with nothing", summon: "armor_stand", want: ""},
 	{what: "a pig with a blank name tag", item: "name_tag", summon: "pig", event: "minecraft:spawn_adult", want: ""},
+	{what: "a hurt iron golem with an iron ingot", item: "iron_ingot", summon: "iron_golem", hurt: 40, want: "action.interact.repair"},
+	{what: "an unhurt iron golem with an iron ingot", item: "iron_ingot", summon: "iron_golem", want: ""},
+	{what: "a snow golem with shears", item: "shears", summon: "snow_golem", want: "action.interact.shear"},
 }
 
 func init() {
 	scenarios = append(scenarios, &Scenario{
 		Name: "touch", What: "the interact button touch screens show when the player looks at a vehicle, a cushion or a mob",
-		Mobs: []string{"boat", "chest_boat", "minecart", "chest_minecart", "hopper_minecart", "cushion", "pig", "cow", "wandering_trader", "parrot", "armor_stand"},
+		Mobs: []string{"boat", "chest_boat", "minecart", "chest_minecart", "hopper_minecart", "cushion", "pig", "cow", "wandering_trader", "parrot", "armor_stand", "iron_golem", "snow_golem"},
 		// The checks compare the button; the mobs themselves move on Mojang's server and stand
 		// still on Flint (NoAI), so no packet is compared field by field ("Interact" is one
 		// no server sends).
@@ -97,6 +101,13 @@ func init() {
 				if !seen {
 					e.Check(tc.what+": appears", false, "")
 					continue
+				}
+				if tc.hurt > 0 {
+					if flint {
+						e.Console("damage @e[tag=touch,limit=1] %d", tc.hurt)
+					} else {
+						e.Console("damage @e[type=%s] %d", tc.summon, tc.hurt)
+					}
 				}
 				c.Ticks(5)
 				c.Send(&packet.Interact{ActionType: packet.InteractActionMouseOverEntity, TargetEntityRuntimeID: target,

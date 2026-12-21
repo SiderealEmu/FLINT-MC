@@ -193,6 +193,33 @@ impl Sim {
         true
     }
 
+    /// `Entity.interact` on another player: players wear no lead, but shears cut the ones
+    /// they hold (`shearOffAllLeashConnections`), and the shears wear by one.
+    pub(super) fn interact_player(&mut self, id: i32, target: i32, hand: u8) {
+        let (Some(p), Some(t)) = (self.players.get(&id), self.players.get(&target)) else { return };
+        if id == target || p.dead || p.gamemode == 3 || t.gamemode == 3 {
+            return;
+        }
+        // isWithinEntityInteractionRange(box, 3.0), as for mobs.
+        let eye = [p.snap.pos.x, p.snap.pos.y + 1.62, p.snap.pos.z];
+        let bb = Aabb::at([t.snap.pos.x, t.snap.pos.y, t.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT);
+        let d2: f64 = (0..3).map(|a| (bb.min[a] - eye[a]).max(eye[a] - bb.max[a]).max(0.0).powi(2)).sum();
+        let slot = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
+        let item = &p.inv.slots[slot];
+        if d2 >= 6.0 * 6.0 || item.is_empty() || item.info().name != "shears" {
+            return;
+        }
+        let creative = p.gamemode == 1;
+        if !self.shear_off_leashes(target, Some(id)) {
+            return;
+        }
+        let Some(p) = self.players.get_mut(&id) else { return };
+        if !creative {
+            super::damage_item(p, slot, 1);
+        }
+        self.broadcast(Event::Swing { id });
+    }
+
     /// `ShearDispenseBehavior.tryShearEntity`, the leads part: shears from a dispenser cut
     /// the leads of the first entity in the block in front that has any.
     pub(super) fn dispenser_cuts_leads(&mut self, block: P) -> bool {

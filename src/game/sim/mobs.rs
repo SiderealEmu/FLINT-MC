@@ -1411,7 +1411,10 @@ impl Sim {
         if p.dead || p.gamemode == 3 {
             return;
         }
-        let Some(m) = self.mobs.list.get(&target) else { return };
+        let Some(m) = self.mobs.list.get(&target) else {
+            // Another player (sim/leash.rs: shears cut the leads it holds).
+            return self.interact_player(id, target, hand);
+        };
         if m.removed {
             return;
         }

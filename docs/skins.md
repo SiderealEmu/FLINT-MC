@@ -10,7 +10,8 @@ opposite ways, so each direction works differently.
 | Bedrock | Java player | Their Java skin (classic or slim arms) and their cape |
 | Java | Bedrock player with a classic skin | That skin |
 | Java | Bedrock player with a character-creator or marketplace skin | The skin flattened onto the standard player model |
-| Bedrock | Bedrock player | Their skin as it is, 3D model and animations included |
+| Bedrock | Bedrock player | Their skin as it is, 3D model, animations and character-creator pieces included |
+| Bedrock | Themselves | The skin their own game has equipped, untouched by the server |
 | Java | Java player | Their skin, as on any server |
 
 A Bedrock player who changes skin while playing is updated for everyone. Bedrock capes are
@@ -95,18 +96,26 @@ with its first frame. The result is hashed; a signed copy from the cache is used
 away, otherwise it is uploaded and the player's tab-list entry and body are re-sent to
 Java players when the signature arrives (the Java game reads a skin only at that moment).
 
+**Bedrock to Bedrock.** The skin a Bedrock client logs in with is passed on to other
+Bedrock players whole: picture, model, animations, and for a character creator skin its
+pieces and their colours. A skin sent to a Bedrock client carries a mark that says whether
+it replaces what that game would draw. It is set for every other player, and cleared on the
+copy a player gets of their own skin: their game has the full skin equipped and draws that,
+where the copy that went through the server can be less than the original.
+
 The code is in `src/skin` (service, PNG handling, flattening) and `src/bedrock/skin.rs`
 (Bedrock's skin format).
 
 ## How it is checked
 
 - Unit tests cover the PNG reader and writer, the legacy 64x32 conversion, flattening of
-  box, per-face and mesh models in both geometry formats, the Bedrock skin wire format, and
-  the signed-skin cache.
+  box, per-face and mesh models in both geometry formats, the Bedrock skin wire format
+  (character creator pieces and the own-skin mark included), and the signed-skin cache.
 - `tools/skin_bot.py` runs Java and Bedrock bots against a server whose skin services
   (Mojang's name and profile lookups, the texture host, MineSkin) are replaced by a local
   stand-in. It checks both directions pixel by pixel, late skins, skin changes while
-  playing, that each skin is downloaded or uploaded exactly once, and, in a second phase
+  playing, that each skin is downloaded or uploaded exactly once, that a Bedrock player's
+  own skin comes back unforced while others are told to draw it, and, in a second phase
   after a restart, that everything comes from the cache.
 
 The real MineSkin, Geyser and Mojang services and how skins look in the real games are not

@@ -5,6 +5,8 @@
 //	SKIN_PNG=<file>               its skin (any size Bedrock allows)
 //	SKIN_SLIM=1                   slim arms
 //	SKIN_GEOMETRY=<file>          its model's JSON, with SKIN_GEOMETRY_NAME=<geometry name>
+//	SKIN_PERSONA=1                a character creator skin: marked as one, with three pieces
+//	                              (skin, eyes, facial hair) and tints for two of them
 //	SKIN_CHANGE_PNG=<file>        change to this skin while playing ...
 //	SKIN_CHANGE_AFTER=<ms>        ... this long after spawning (default 3000)
 //
@@ -107,6 +109,18 @@ func skins(url string, stay time.Duration) error {
 	if slim {
 		cd.ArmSize = "slim"
 	}
+	if os.Getenv("SKIN_PERSONA") != "" {
+		cd.PersonaSkin = true
+		cd.PersonaPieces = []login.PersonaPiece{
+			{Default: true, PackID: "c18e65aa-7b21-4637-9b63-8ad63622ef01", PieceID: "8f96d1f8-e9bb-40d2-acc8-eb79746c5d7c", PieceType: "persona_skin"},
+			{Default: false, PackID: "0948e089-6f9c-40c1-886b-cd37add03f69", PieceID: "a2c4a9d6-bd88-4a67-9d5c-6f0a3d3d5d0b", PieceType: "persona_eyes", ProductID: "3d0ae4bb-6b62-46e9-a4b0-7dc2e9e0e3a1"},
+			{Default: true, PackID: "c18e65aa-7b21-4637-9b63-8ad63622ef01", PieceID: "17428c4c-3813-4ea1-b3a9-d6a32f83afca", PieceType: "persona_facial_hair"},
+		}
+		cd.PieceTintColours = []login.PersonaPieceTintColour{
+			{PieceType: "persona_eyes", Colours: [4]string{"#ffa12722", "#ff2f1f0f", "#ff3aafd9", "#0"}},
+			{PieceType: "persona_facial_hair", Colours: [4]string{"#ff2f1f0f", "#0", "#0", "#0"}},
+		}
+	}
 	if path := os.Getenv("SKIN_PNG"); path != "" {
 		w, h, pix, err := loadPixels(path)
 		if err != nil {
@@ -193,9 +207,11 @@ func skins(url string, stay time.Duration) error {
 				}
 				listed++
 				s := e.Skin
-				fmt.Printf("LIST %d name=%s uuid=%s skin=%s slim=%v patch=%s cape=%s id=%s xuid=%s geometry=%d premium=%v\n",
+				trusted, _ := s.Trusted.Value()
+				fmt.Printf("LIST %d name=%s uuid=%s skin=%s slim=%v patch=%s cape=%s id=%s xuid=%s geometry=%d premium=%v persona=%v override=%v trusted=%v primary=%v pieces=%s tints=%s\n",
 					ms, e.Username, e.UUID, pixelSum(s.SkinImageWidth, s.SkinImageHeight, s.SkinData), s.ArmSize == protocol.ArmSizeSlim,
-					patchName(s.SkinResourcePatch), pixelSum(s.CapeImageWidth, s.CapeImageHeight, s.CapeData), s.FullID, e.XUID, len(s.SkinGeometry), s.PremiumSkin)
+					patchName(s.SkinResourcePatch), pixelSum(s.CapeImageWidth, s.CapeImageHeight, s.CapeData), s.FullID, e.XUID, len(s.SkinGeometry), s.PremiumSkin,
+					s.PersonaSkin, s.OverrideAppearance, trusted, s.PrimaryUser, pieceList(s.PersonaPieces), tintList(s.PieceTintColours))
 			}
 		case *packet.PlayerSkin:
 			s := p.Skin
@@ -209,4 +225,32 @@ func skins(url string, stay time.Duration) error {
 	}
 	fmt.Println("PASS skins")
 	return nil
+}
+
+// pieceList is a skin's persona pieces on one line: type number, default flag and ids of each.
+func pieceList(pieces []protocol.PersonaPiece) string {
+	if len(pieces) == 0 {
+		return "-"
+	}
+	var out []string
+	for _, p := range pieces {
+		out = append(out, fmt.Sprintf("%d:%v:%s:%s:%s", p.PieceType, p.Default, p.PieceID, p.PackID, p.ProductID))
+	}
+	return strings.Join(out, ",")
+}
+
+// tintList is a skin's tint colours on one line: the piece type and its four colours as AARRGGBB.
+func tintList(tints []protocol.PersonaPieceTintColour) string {
+	if len(tints) == 0 {
+		return "-"
+	}
+	var out []string
+	for _, t := range tints {
+		item := t.PieceType
+		for _, c := range t.Colours {
+			item += fmt.Sprintf(":%02x%02x%02x%02x", c.A, c.R, c.G, c.B)
+		}
+		out = append(out, item)
+	}
+	return strings.Join(out, ",")
 }
