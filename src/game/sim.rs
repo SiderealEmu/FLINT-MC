@@ -32,6 +32,9 @@ mod flower_pot;
 mod jukebox;
 mod lectern;
 mod interact;
+mod item_use;
+#[cfg(test)]
+mod item_use_tests;
 mod pot;
 mod shelf;
 #[cfg(test)]
@@ -2637,6 +2640,7 @@ impl Sim {
             self.infested_broken([x, y, z], state, Some(&tool));
             // `Block.playerDestroy` overrides.
             self.turtle_egg_player_destroyed([x, y, z], state);
+            self.ice_player_destroyed([x, y, z], state, &tool);
             if matches!(name, "beehive" | "bee_nest") {
                 // `BeehiveBlock.playerDestroy`: the bees come out (silk touch keeps them in),
                 // then bee_nest_destroyed with the bees still inside.
@@ -2975,6 +2979,12 @@ impl Sim {
             }
             return;
         }
+        if info.name == "glass_bottle" {
+            if self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Bedrock) {
+                self.bottle_water(id, hand, Some([x, y, z]));
+            }
+            return;
+        }
         if info.name == "bone_meal" {
             // `BoneMealItem.useOn`: grow the block, else seagrass in the water in front of a
             // sturdy face. Creative players keep their bone meal.
@@ -3003,25 +3013,8 @@ impl Sim {
             }
             return;
         }
-        let Some(p) = self.players.get_mut(&id) else { return };
-        if let Some((changes, roots)) = place::tool_action(&world, x, y, z, clicked, face, place::tool_class(info.name, info.class)) {
-            let survival = p.survival_like();
-            if survival && info.max_damage > 0 {
-                damage_item(p, slot, 1);
-            }
-            for (cx, cy, cz, s) in changes {
-                self.set_block(cx, cy, cz, s, true);
-                // Stripping, tilling and path making are heard (`BLOCK_CHANGE`).
-                self.game_event_at(GameEvent::BlockChange, [cx, cy, cz], GameCtx::by_block(Some(id), s));
-            }
-            if roots && survival {
-                if let Some(id) = items::item_id("hanging_roots") {
-                    self.pop_resource(x, y, z, ItemStack::new(id, 1));
-                }
-            }
-            self.award_item_stat(id, super::stats::USED, stack.id, 1);
-            self.adv_used_on_block(id, [x, y, z], &stack);
-            self.broadcast(Event::Swing { id });
+        // Tools, honeycomb, shears on vines, water bottles on dirt (item_use.rs).
+        if self.item_use_on(id, hand, slot, [x, y, z], face, sneaking) {
             return;
         }
         // A plugin block's item places its block (the item itself is a plain carrier).
@@ -3117,7 +3110,12 @@ impl Sim {
             return;
         }
         let bottle = self.players.get(&id).is_some_and(|p| (if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] }).info().name == "glass_bottle");
-        if bottle && self.bottle_dragon_breath(id, hand) {
+        if bottle {
+            // `BottleItem.use`: dragon's breath, else water in view (Bedrock clients send
+            // the water they aimed at as a clicked block, see `use_item_on`).
+            if !self.bottle_dragon_breath(id, hand) && self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Java) {
+                self.bottle_water(id, hand, None);
+            }
             return;
         }
         let Some(p) = self.players.get_mut(&id) else { return };
