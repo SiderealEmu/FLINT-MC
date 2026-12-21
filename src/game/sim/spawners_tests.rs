@@ -156,7 +156,8 @@ fn six_of_a_kind_nearby_is_enough() {
     }
     step(&mut s, 3);
     assert_eq!(of_type(&s, ty::ZOMBIE).len(), 6, "no more while six are within the spawn range");
-    assert!((200..800).contains(&delay(&s)), "and it waits a full delay before looking again");
+    // 200 to 799 when it gave up, counted down in the two ticks since.
+    assert!((198..800).contains(&delay(&s)), "and it waits a full delay before looking again");
     // Other kinds do not count.
     let (mut s, _id, _rx) = with_spawner("spawner-crowd-2", &format!("{{Delay:0s,SpawnData:{{entity:{{id:\"minecraft:zombie\"}},{ANY_LIGHT}}},SpawnPotentials:[]}}"));
     for i in 0..6 {

@@ -56,6 +56,7 @@ pub enum Kind {
     LightningRod,
     SculkSensor,
     Jukebox,
+    Shelf,
     // ----- fluids -----
     Liquid,
     BubbleColumn,
@@ -104,6 +105,7 @@ fn classify(name: &str, class: &str) -> Kind {
         "LightningRodBlock" | "WeatheringLightningRodBlock" => LightningRod,
         "SculkSensorBlock" | "CalibratedSculkSensorBlock" => SculkSensor,
         "JukeboxBlock" => Jukebox,
+        "ShelfBlock" => Shelf,
         "LiquidBlock" => Liquid,
         "BubbleColumnBlock" => BubbleColumn,
         _ => {

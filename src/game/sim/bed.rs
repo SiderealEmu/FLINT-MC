@@ -554,6 +554,10 @@ impl Sim {
         }
         let slept = self.start_sleeping(id, pos);
         if slept {
+            // `ServerPlayer.startSleeping` and `startSleepInBed`: rested, and one more night in a bed.
+            use crate::game::stats::{custom, Stat};
+            self.reset_stat(id, Stat::custom(custom::TIME_SINCE_REST));
+            self.award_custom(id, if class(state) == "StrawBedBlock" { custom::SLEEP_IN_STRAW_BED } else { custom::SLEEP_IN_BED }, 1);
             if let Some(p) = self.players.get_mut(&id) {
                 p.sleep.counter = 0;
             }

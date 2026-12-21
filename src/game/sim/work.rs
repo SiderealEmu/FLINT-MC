@@ -80,7 +80,9 @@ impl Sim {
                         self.beacon_chosen(b, primary, secondary);
                     }
                 }
+                Fx::Stat(stat, n) => self.award_stat(id, stat, n),
                 Fx::Enchanted => {
+                    self.award_custom(id, crate::game::stats::custom::ENCHANT_ITEM, 1);
                     let seed = fastrand::i32(..);
                     if let Some(p) = self.players.get_mut(&id) {
                         p.extra.insert("XpSeed", crate::nbt::Tag::Int(seed));
