@@ -42,11 +42,13 @@ pub struct SubLink {
     /// The player left or was removed; the primary's connection drops it.
     pub closed: bool,
     pub last_recv: Instant,
+    /// The backlog of the connection this player shares, as the primary last saw it.
+    pub backlog: usize,
 }
 
 impl SubLink {
     pub fn new(peer: SocketAddr) -> Self {
-        Self { peer, closed: false, last_recv: Instant::now() }
+        Self { peer, closed: false, last_recv: Instant::now(), backlog: 0 }
     }
 }
 
@@ -156,6 +158,26 @@ impl Link {
                 r.closed = true;
             }
             Link::Sub(s) => s.closed = true,
+        }
+    }
+
+    /// Bytes handed to the transport that it is holding back (RakNet's congestion window,
+    /// SCTP's send buffer): how far behind the connection is.
+    pub fn backlog(&mut self) -> usize {
+        match self {
+            Link::RakNet(s) => s.backlog(),
+            Link::NetherNet(s) => s.backlog(),
+            Link::Sub(s) => s.backlog,
+            // The transport stayed with the process that was running before a live update.
+            Link::Relay(_) => 0,
+        }
+    }
+
+    /// The transport's own round-trip time, where it measures one (RakNet).
+    pub fn rtt(&self) -> Option<std::time::Duration> {
+        match self {
+            Link::RakNet(s) => s.rtt(),
+            Link::NetherNet(_) | Link::Sub(_) | Link::Relay(_) => None,
         }
     }
 

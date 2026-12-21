@@ -1236,12 +1236,15 @@ impl Sim {
     /// changed (vanilla `ChunkMap.tick`: `updatePlayers`, then `sendChanges`).
     pub(super) fn track_mobs(&mut self) {
         let view = self.s.view_distance;
-        let players: Vec<(i32, [f64; 3], (i32, i32))> = self
+        // Each player sees mobs within their own view distance (vanilla's
+        // `getPlayerViewDistance`; here the distance their connection is tuned to).
+        let players: Vec<(i32, [f64; 3], (i32, i32), i32)> = self
             .players
             .values()
             .map(|p| {
                 let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
-                (p.snap.id, pos, ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4))
+                let view = if p.chunk_radius > 0 { p.chunk_radius.min(view) } else { view };
+                (p.snap.id, pos, ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4), view)
             })
             .collect();
         self.mobs.seen.retain(|id, _| players.iter().any(|p| p.0 == *id));
@@ -1251,7 +1254,7 @@ impl Sim {
         for id in &gone {
             self.mobs.list.remove(id);
         }
-        for &(pid, pos, (pcx, pcz)) in &players {
+        for &(pid, pos, (pcx, pcz), view) in &players {
             let seen = self.mobs.seen.entry(pid).or_default();
             seen.retain(|mid| {
                 let keep = !gone.contains(mid) && self.mobs.list.contains_key(mid);
