@@ -1,0 +1,57 @@
+# Cushions resting on blocks whose outline (what they rest on) differs from their collision
+# box: soul sand, mud and honey (full outline, lower collision), cactus (full height), snow
+# layers, grass and torches (an outline, no collision), fences and walls (outline a block
+# high, collision half a block higher), and dandelions, whose outline moves with their spot
+# (a cushion a little to the side rests on one only where it moved that way). Each cushion
+# is summoned where it should or should not hold, and checked after its 101st tick.
+area 4784 -16 4911 127
+cmd setblock 4801 -60 4 soul_sand
+cmd setblock 4801 -60 8 mud
+cmd setblock 4801 -60 12 honey_block
+cmd setblock 4801 -61 16 sand
+cmd setblock 4801 -60 16 cactus
+cmd setblock 4801 -60 20 snow[layers=1]
+cmd setblock 4801 -60 24 snow[layers=1]
+cmd setblock 4801 -60 28 short_grass
+cmd setblock 4801 -60 32 short_grass
+cmd setblock 4801 -60 36 torch
+cmd setblock 4801 -60 40 torch
+cmd setblock 4801 -60 44 oak_fence
+cmd setblock 4801 -60 48 cobblestone_wall
+cmd setblock 4801 -60 52 powder_snow
+cmd setblock 4801 -60 96 dandelion
+cmd setblock 4801 -60 99 dandelion
+step 20
+cmd summon cushion 4801.5 -59 4.5 {Tags:["s1"],color:"red"}
+cmd summon cushion 4801.5 -59 8.5 {Tags:["s2"],color:"red"}
+cmd summon cushion 4801.5 -59 12.5 {Tags:["s3"],color:"red"}
+cmd summon cushion 4801.5 -59 16.5 {Tags:["s4"],color:"red"}
+cmd summon cushion 4801.5 -59.875 20.5 {Tags:["s5"],color:"red"}
+cmd summon cushion 4801.5 -59.5 24.5 {Tags:["s6"],color:"red"}
+cmd summon cushion 4801.5 -59.1875 28.5 {Tags:["s7"],color:"red"}
+cmd summon cushion 4801.5 -59 32.5 {Tags:["s8"],color:"red"}
+cmd summon cushion 4801.5 -59.375 36.5 {Tags:["s9"],color:"red"}
+cmd summon cushion 4801.5 -59.2 40.5 {Tags:["s10"],color:"red"}
+cmd summon cushion 4801.5 -58.9 44.5 {Tags:["s11"],color:"red"}
+cmd summon cushion 4801.5 -58.95 48.5 {Tags:["s12"],color:"red"}
+cmd summon cushion 4801.5 -59 52.5 {Tags:["s13"],color:"red"}
+cmd summon cushion 4802.4 -59.375 96.5 {Tags:["s14"],color:"red"}
+cmd summon cushion 4802.4 -59.375 99.5 {Tags:["s15"],color:"red"}
+step 110
+probe s1.there execute if entity @e[tag=s1]
+probe s2.there execute if entity @e[tag=s2]
+probe s3.there execute if entity @e[tag=s3]
+probe s4.there execute if entity @e[tag=s4]
+probe s5.there execute if entity @e[tag=s5]
+probe s6.there execute if entity @e[tag=s6]
+probe s7.there execute if entity @e[tag=s7]
+probe s8.there execute if entity @e[tag=s8]
+probe s9.there execute if entity @e[tag=s9]
+probe s10.there execute if entity @e[tag=s10]
+probe s11.there execute if entity @e[tag=s11]
+probe s12.there execute if entity @e[tag=s12]
+probe s13.there execute if entity @e[tag=s13]
+probe s14.there execute if entity @e[tag=s14]
+probe s15.there execute if entity @e[tag=s15]
+probe drops execute if entity @e[type=item,nbt={Item:{id:"minecraft:red_cushion"}}]
+step 10

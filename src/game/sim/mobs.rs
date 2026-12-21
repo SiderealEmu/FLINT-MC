@@ -1204,6 +1204,16 @@ impl Sim {
                     self.set_block(x, y, z, state, false);
                     region.invalidate(x, z);
                 }
+                Action::PlaceSnow { pos, by } => {
+                    use crate::data::blocks::{flag, registry};
+                    let Some(snow) = registry().block("snow").map(|b| b.default) else { continue };
+                    if registry().info(self.bs(pos)).has(flag::AIR) && self.snow_survives(pos) {
+                        self.set_block(pos[0], pos[1], pos[2], snow, true);
+                        region.invalidate(pos[0], pos[2]);
+                        let ctx = super::gameevent::GameCtx { source: Some(by), state: Some(snow) };
+                        self.game_event_at(crate::game::gameevent::GameEvent::BlockPlace, pos, ctx);
+                    }
+                }
                 Action::BreakEffect { pos: [x, y, z], state } => self.broadcast(Event::BlockBroken { by: 0, x, y, z, state }),
                 Action::Gossip { id, with } => {
                     if let Some(mut a) = self.mobs.list.remove(&id) {

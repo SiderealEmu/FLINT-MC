@@ -38,6 +38,7 @@ pub mod trader_llama;
 pub mod wolf;
 pub mod villager;
 pub mod iron_golem;
+pub mod snow_golem;
 pub mod wandering_trader;
 pub mod witch;
 pub mod drowned;
@@ -826,6 +827,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::ZOMBIFIED_PIGLIN => return &zombie::ZOMBIFIED_PIGLIN,
         id::VILLAGER => return &villager::VILLAGER,
         id::IRON_GOLEM => return &iron_golem::IRON_GOLEM,
+        id::SNOW_GOLEM => return &snow_golem::SNOW_GOLEM,
         id::WANDERING_TRADER => return &wandering_trader::WANDERING_TRADER,
         id::TRADER_LLAMA => return &trader_llama::TRADER_LLAMA,
         id::SKELETON => return &skeleton::SKELETON,

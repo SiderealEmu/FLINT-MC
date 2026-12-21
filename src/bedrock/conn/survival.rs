@@ -151,6 +151,10 @@ const KEY_AIR: u32 = 7;
 /// Actor data keys for players: their flags (bit 1: asleep) and the bed they sleep in.
 const KEY_PLAYER_FLAGS: u32 = 26;
 const KEY_BED_POSITION: u32 = 28;
+/// Actor data keys of the interact button of touch screens: its text, and a byte beside
+/// it (gophertunnel's name for key 141, FireworkShooterID, is out of date).
+const KEY_INTERACT_TEXT: u32 = 100;
+const KEY_INTERACT_BUTTON: u32 = 141;
 const PLAYER_FLAG_SLEEP: u8 = 2;
 /// Actor data type of block positions.
 const META_T_POS: u32 = 6;
@@ -868,8 +872,18 @@ impl Conn {
 
     pub(super) fn interact(&mut self, r: &mut Reader) -> DResult<()> {
         const LEAVE_VEHICLE: u8 = 3;
+        const MOUSE_OVER: u8 = 4;
         const OPEN_INVENTORY: u8 = 6;
         let action = r.u8()?;
+        // What the player points at (0: nothing), for the interact button of touch screens
+        // (sim/touch.rs). The point on the entity that follows is not needed.
+        if action == MOUSE_OVER {
+            let target = r.uvar64()? as i32;
+            if self.stage == Stage::Playing && target != self.id {
+                self.game.send(ToGame::LookAt { id: self.id, target });
+            }
+            return Ok(());
+        }
         if action == LEAVE_VEHICLE && self.stage == Stage::Playing {
             self.game.send(ToGame::Dismount { id: self.id });
             return Ok(());
@@ -1288,6 +1302,26 @@ impl Conn {
             b.i16_le(air);
             meta(b, KEY_FREEZING_EFFECT_STRENGTH, META_T_F32);
             b.f32_le(freezing);
+            b.uvar(0);
+            b.uvar(0);
+            b.uvar64(0);
+        });
+    }
+
+    /// The interact button of touch screens (the player's own InteractText data, with the
+    /// byte Mojang's server sends beside it: 0 while the button shows, 2 without one).
+    pub(super) fn interact_text_event(&mut self, text: &str) {
+        if self.stage != Stage::Playing {
+            return;
+        }
+        let id = self.id;
+        self.send(SET_ACTOR_DATA, |b| {
+            b.uvar64(id as u64);
+            b.uvar(2);
+            meta(b, KEY_INTERACT_TEXT, META_T_STRING);
+            b.str(text);
+            meta(b, KEY_INTERACT_BUTTON, META_T_BYTE);
+            b.u8(if text.is_empty() { 2 } else { 0 });
             b.uvar(0);
             b.uvar(0);
             b.uvar64(0);

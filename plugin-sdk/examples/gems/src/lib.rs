@@ -1,5 +1,5 @@
 //! Items and blocks of a plugin's own: a ruby, a magic wand, ruby tools, a ruby helmet, a
-//! sweet, ruby ore and a block of ruby.
+//! sweet, a smithing template, a tonic, ruby ore and a block of ruby.
 //!
 //! The plugin says what its items and blocks are once, in `content`: a name, a picture
 //! and a few traits each. Flint does the rest for both editions: it builds a resource
@@ -21,10 +21,15 @@
 //! - `/gems` hands out a wand, rubies and the two blocks (operators), `/gems count`
 //!   counts rubies.
 //!
-//! Its recipes work at the game's own crafting table, furnaces and stonecutter: rubies
-//! and blocks of ruby turn into each other, ruby ore smelts into a ruby, a ruby on a
-//! stick is a wand, rubies and sticks make the tools and the helmet, a ruby and sugar
-//! make candied rubies, and a block of redstone cuts into rubies.
+//! Its recipes work at the game's own crafting table, furnaces, stonecutter, smithing
+//! table and brewing stand: rubies and blocks of ruby turn into each other, ruby ore
+//! smelts into a ruby, a ruby on a stick is a wand, rubies and sticks make the tools and
+//! the helmet, a ruby and sugar make candied rubies, a block of redstone cuts into
+//! rubies, a ruby upgrade turns a diamond pickaxe into a ruby one (enchantments kept),
+//! and a ruby brewed into an awkward potion makes a ruby tonic.
+//!
+//! It changes the game's loot too: rubies turn up in chests, buried treasure always
+//! holds a block of ruby, and zombies drop rubies for players instead of rotten flesh.
 //!
 //! The plugin also declares an icon: a small picture that goes into text. `icon` gives
 //! the text that shows it, and `/gems count` ends its answer with it.
@@ -41,6 +46,8 @@ const RUBY_PICKAXE: &str = "gems:ruby_pickaxe";
 const RUBY_SWORD: &str = "gems:ruby_sword";
 const RUBY_HELMET: &str = "gems:ruby_helmet";
 const CANDIED_RUBY: &str = "gems:candied_ruby";
+const RUBY_UPGRADE: &str = "gems:ruby_upgrade";
+const RUBY_TONIC: &str = "gems:ruby_tonic";
 
 #[derive(Default)]
 struct Gems {
@@ -77,6 +84,13 @@ impl Plugin for Gems {
             .item(
                 CustomItem::new("candied_ruby", "Candied Ruby", include_bytes!("../assets/candied_ruby.png"))
                     .food(FoodSpec::new(6, 9.6).eat_ticks(24).always_edible().effect(Effect::new("minecraft:speed", 10, 0), 1.0)),
+            )
+            // A smithing template, and a tonic to drink that makes you dig faster.
+            .item(CustomItem::new("ruby_upgrade", "Ruby Upgrade", include_bytes!("../assets/ruby_upgrade.png")))
+            .item(
+                CustomItem::new("ruby_tonic", "Ruby Tonic", include_bytes!("../assets/ruby_tonic.png"))
+                    .max_stack(1)
+                    .food(FoodSpec::new(0, 0.0).drink().always_edible().effect(Effect::new("minecraft:haste", 60, 1), 1.0)),
             )
             // Like vanilla's ores: hardness 3, an iron pickaxe or better, and it drops
             // its gems rather than itself.
@@ -116,6 +130,22 @@ impl Plugin for Gems {
             .recipe(CustomRecipe::shaped("ruby_sword", &["#", "#", "/"]).key('#', RUBY).key('/', "minecraft:stick").makes(RUBY_SWORD, 1))
             .recipe(CustomRecipe::shaped("ruby_helmet", &["###", "# #"]).key('#', RUBY).makes(RUBY_HELMET, 1))
             .recipe(CustomRecipe::shapeless("candied_ruby", &[RUBY, "minecraft:sugar"]).makes(CANDIED_RUBY, 2))
+            // The smithing table: a ruby upgrade (rubies around paper) and a ruby turn a
+            // diamond pickaxe into a ruby one, which keeps its enchantments and name.
+            .recipe(CustomRecipe::shaped("ruby_upgrade", &["###", "#P#", "###"]).key('#', RUBY).key('P', "minecraft:paper").makes(RUBY_UPGRADE, 1))
+            .recipe(CustomRecipe::smithing("ruby_pickaxe_upgrade", Some(RUBY_UPGRADE), "minecraft:diamond_pickaxe", Some(RUBY)).makes(RUBY_PICKAXE, 1))
+            // The brewing stand: a ruby brewed into an awkward potion makes a ruby tonic.
+            .recipe(CustomRecipe::brewing("ruby_tonic", "minecraft:potion", Some("minecraft:awkward"), RUBY).makes(RUBY_TONIC, 1))
+            // Loot: a chest anywhere may hold a few rubies, buried treasure always holds a
+            // block of ruby, and zombies a player kills drop rubies now and then instead of
+            // rotten flesh.
+            .loot(LootChange::table("minecraft:chests/*").add(LootPool::new().item(RUBY, 1..=3, 1).chance(0.3)))
+            .loot(LootChange::table("minecraft:chests/buried_treasure").add(LootPool::new().item(RUBY_BLOCK, 1..=1, 1)))
+            .loot(
+                LootChange::table("minecraft:entities/zombie")
+                    .remove(&["minecraft:rotten_flesh"])
+                    .add(LootPool::new().item(RUBY, 1..=2, 1).chance(0.5).killed_by_player()),
+            )
     }
 
     fn enable() -> Result<Self, String> {

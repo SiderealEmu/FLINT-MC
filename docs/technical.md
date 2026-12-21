@@ -96,6 +96,13 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   Then online and offline login, resource-pack handshake, StartGame, item registry, chunk
   streaming, movement, chat, commands, block breaking (server-authoritative) and placing,
   other players (player list with skins, spawning, movement, arm swing).
+- Bedrock touch screens (phones and tablets): a tap hits, and everything else (riding a
+  boat, a minecart or a cushion, opening a chest boat or cart, leashing, saddling, milking,
+  shearing, feeding, taming, sitting a pet down, trading, dressing an armour stand) goes
+  through the interact button the game shows while the player points at something, which
+  appears only when the server names it. Flint names it the way Mojang's server does, with
+  the same texts, and updates it as the player changes what they hold (sim/touch.rs; the
+  `touch` script of `tools/bedrock_diff` checks 16 cases against Mojang's server).
 - Skins across editions: Bedrock players see Java players' skins and capes, and Java
   players see Bedrock players' skins, which are flattened to the standard model where
   needed and signed once through MineSkin ([Skins across editions](skins.md)).
@@ -510,7 +517,13 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   items set a cushion down on top of the clicked block, at the height of the click (inside
   cauldrons, hoppers and composters, where the click meets their insides), facing the way
   the player looks in quarter turns, and only where something below can hold it, nothing
-  covers it and no other cushion is in the way. A tap sits the player down (not while
+  covers it and no other cushion is in the way. What holds it is a block's outline, as in
+  vanilla, not its collision box: a cushion rests on soul sand, mud, honey and cactus at the
+  top of the block, on a snow layer, a torch or a flower at their own height (a flower's
+  outline moves with its random offset), and not half a block above a fence or a wall. The
+  outlines come from vanilla's `getShape` for every block state (assets/block_outlines.bin,
+  dumped by tools/extractor/OutlineDump.java); aiming along a line at outlines (where a
+  boat is put down, the block an enderman picks up) uses them too. A tap sits the player down (not while
   sneaking, not when someone already sits there), with vanilla's sit and get-up sounds; any
   entity can be put on one with `/ride`. A hit breaks it into its item (keeping a custom
   name; nothing for a creative player, nothing when `entity_drops` is off, and not at all
@@ -1299,7 +1312,10 @@ identity, so a login naming a player who is already on the console is taken as a
 - **Cushions.** One scenario (`cushions.txt`: 19 cushions on the ground, slabs, a fence and
   water, buried in stone, in lava and fire, pushed by a piston, by a blast, killed, changed
   with `/data merge`, a mob sitting on one and getting off, and their supports taken away,
-  about 4,600 recorded values) matches vanilla on every value to the last digit.
+  about 4,600 recorded values) matches vanilla on every value to the last digit, and so does
+  `cushion_support.txt` (15 cushions on blocks whose outline and collision differ: soul
+  sand, mud, honey, cactus, snow layers, grass, torches, fences, walls, powder snow, and two
+  dandelions moved different ways, each at a height where it should or should not hold).
   [`tools/cushion_bot.py`](../tools/cushion_bot.py) (22 checks: placing with its facing,
   colour, sound and the item used up or kept, the faces and spots refused, slabs and
   cauldron rims, sitting and getting up with their sounds, a sneaking tap and an occupied
@@ -1380,7 +1396,7 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (195 checks) and `bplugin.js` (107 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (202 checks) and `bplugin.js` (110 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),
@@ -1525,7 +1541,7 @@ tools/
   gen_assets.py      regenerates assets/ and src/data/generated.rs
   java_capture.py    minimal Java client that records a server's packets
   chunk_compare.py   compares two servers' chunk packets for the same world
-  extractor/         dumps per-state block properties (light, shapes) from the vanilla jar
+  extractor/         dumps per-state block properties (light, shapes, outlines) from the vanilla jar
   gen_items.py       regenerates the item, loot and Bedrock item tables
   gen_voxel_shapes.py  regenerates the Bedrock block collision shapes (VoxelShapes)
   survival_bot.py    two scripted Java players for the survival checks

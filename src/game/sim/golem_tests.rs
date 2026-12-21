@@ -178,3 +178,171 @@ fn panicking_villagers_call_a_golem() {
     t.summon_nbt("zombie", [0.5, GROUND, 0.5], &nbt("{PersistenceRequired:1b,NoAI:1b}")).unwrap();
     assert!(run_until(&mut t, 300, |t| !golems(t).is_empty()), "no golem came");
 }
+
+// ---------------------------------------------------------------------------------------
+// Golems built from blocks (sim/golems.rs) and snow golems (mob/kinds/snow_golem.rs).
+
+use super::interact_tests::block;
+use super::redstone_tests::{st, stack};
+use crate::game::mob::kinds::snow_golem;
+
+fn of_type(t: &Sim, ty: u16) -> Vec<i32> {
+    t.mobs.list.values().filter(|m| m.ty == ty && !m.removed).map(|m| m.id).collect()
+}
+
+fn broken(ev: &[Arc<Event>]) -> Vec<[i32; 3]> {
+    ev.iter().filter_map(|e| if let Event::BlockBroken { x, y, z, .. } = &**e { Some([*x, *y, *z]) } else { None }).collect()
+}
+
+fn item_count(t: &Sim, name: &str) -> u32 {
+    t.entities.values().map(|e| if let Body::Item { stack, .. } = &e.body { if stack.info().name == name { stack.count as u32 } else { 0 } } else { 0 }).sum()
+}
+
+#[test]
+fn a_pumpkin_placed_on_two_snow_blocks_makes_a_snow_golem() {
+    let mut t = sim("golem-build-snow");
+    calm(&mut t);
+    let (p, mut rx) = join(&mut t, [0.5, GROUND, 3.5]);
+    survival(&mut t, p);
+    let snow = st("snow_block", &[]);
+    t.set_and_update([0, -60, 0], snow);
+    t.set_and_update([0, -59, 0], snow);
+    events(&mut rx);
+    give(&mut t, p, "carved_pumpkin", 2);
+    t.use_item_on(p, 0, 0, -59, 0, 1, [0.5, 1.0, 0.5], false);
+    let g = of_type(&t, ty::SNOW_GOLEM);
+    assert_eq!(g.len(), 1, "no snow golem");
+    let m = &t.mobs.list[&g[0]];
+    // Where the bottom block was, a little up, facing south.
+    assert_eq!((m.pos, m.yaw), ([0.5, -59.95, 0.5], 0.0));
+    assert!(snow_golem::has_pumpkin(m));
+    for y in -60..=-58 {
+        assert_eq!(block(&t, [0, y, 0]), "air", "y {y}");
+    }
+    let mut gone = broken(&events(&mut rx));
+    gone.sort();
+    assert_eq!(gone, vec![[0, -60, 0], [0, -59, 0], [0, -58, 0]], "break particles for the three blocks");
+    assert_eq!(held(&t, p), ("carved_pumpkin", 1), "the pumpkin was used up");
+}
+
+#[test]
+fn an_iron_t_and_a_pumpkin_make_a_player_built_iron_golem() {
+    let mut t = sim("golem-build-iron");
+    calm(&mut t);
+    let (p, _rx) = join(&mut t, [0.5, GROUND, 4.5]);
+    t.adv_join(p);
+    let iron = st("iron_block", &[]);
+    let body = [[0, -60, 0], [-1, -59, 0], [0, -59, 0], [1, -59, 0]];
+    // Something in a corner beside the leg: no golem.
+    for q in body {
+        t.set_and_update(q, iron);
+    }
+    t.set_and_update([1, -60, 0], st("stone", &[]));
+    t.set_and_update([0, -58, 0], st("jack_o_lantern", &[]));
+    assert!(golems(&t).is_empty(), "a corner was not air");
+    assert_eq!(block(&t, [0, -59, 0]), "iron_block");
+    // With the corner clear, putting the head back on makes one.
+    t.set_and_update([1, -60, 0], ids::AIR);
+    t.set_and_update([0, -58, 0], ids::AIR);
+    t.set_and_update([0, -58, 0], st("carved_pumpkin", &[("facing", "east")]));
+    let g = golems(&t);
+    assert_eq!(g.len(), 1, "no iron golem");
+    let m = &t.mobs.list[&g[0]];
+    assert_eq!(m.pos, [0.5, -59.95, 0.5]);
+    assert!(iron_golem::player_created(m), "built by a player");
+    // Hired Help: `summoned_entity` for the players within 5 blocks.
+    t.flush();
+    let hired = t.cmd.adv.tree.get("minecraft:adventure/summon_iron_golem").unwrap();
+    assert!(t.cmd.adv.is_done(p, hired), "no Hired Help");
+    for q in body.into_iter().chain([[0, -58, 0]]) {
+        assert_eq!(block(&t, q), "air", "{q:?}");
+    }
+    // Turning the pumpkin round is no new pumpkin: nothing happens.
+    t.set_and_update([5, -60, 5], iron);
+    t.set_and_update([5, -59, 5], st("carved_pumpkin", &[]));
+    t.set_and_update([5, -59, 5], st("carved_pumpkin", &[("facing", "west")]));
+    assert_eq!(golems(&t).len(), 1);
+}
+
+#[test]
+fn a_golem_can_be_built_lying_down() {
+    let mut t = sim("golem-build-sideways");
+    calm(&mut t);
+    // Snow, snow, pumpkin from west to east along the ground: the pattern lies with its
+    // up pointing east, so the golem stands where the westmost block was.
+    let snow = st("snow_block", &[]);
+    t.set_and_update([0, -60, 0], snow);
+    t.set_and_update([1, -60, 0], snow);
+    t.set_and_update([2, -60, 0], st("carved_pumpkin", &[]));
+    let g = of_type(&t, ty::SNOW_GOLEM);
+    assert_eq!(g.len(), 1, "no snow golem");
+    assert_eq!((t.mobs.list[&g[0]].pos, t.mobs.list[&g[0]].yaw), ([0.5, -59.95, 0.5], 0.0));
+}
+
+#[test]
+fn a_dispenser_puts_a_pumpkin_on_a_golem_body_only() {
+    let mut t = sim("golem-build-dispenser");
+    calm(&mut t);
+    let snow = st("snow_block", &[]);
+    t.set_and_update([0, -60, 0], snow);
+    t.set_and_update([0, -59, 0], snow);
+    // A dispenser above the column, facing down onto the empty head spot.
+    t.put_container([0, -57, 0], st("dispenser", &[("facing", "down")]), "dispenser", 9, &[stack("carved_pumpkin", 2)]);
+    t.pulse([1, -57, 0]);
+    assert_eq!(of_type(&t, ty::SNOW_GOLEM).len(), 1, "no snow golem");
+    assert_eq!(t.count_of([0, -57, 0], "carved_pumpkin"), 1);
+    // Nothing below to finish: the pumpkin stays in (nobody to wear it either).
+    t.put_container([4, -60, 0], st("dispenser", &[("facing", "east")]), "dispenser", 9, &[stack("carved_pumpkin", 1)]);
+    t.pulse([4, -59, 0]);
+    assert_eq!(block(&t, [5, -60, 0]), "air");
+    assert_eq!(t.count_of([4, -60, 0], "carved_pumpkin"), 1);
+}
+
+#[test]
+fn snow_golems_throw_snowballs_at_monsters_and_leave_snow() {
+    let mut t = sim("snow-golem-fight");
+    calm(&mut t);
+    t.set_clock(OVERWORLD, 18000);
+    let (_p, mut rx) = join(&mut t, [0.5, GROUND, -8.5]);
+    let g = t.summon_nbt("snow_golem", [0.5, GROUND, 0.5], &nbt("{PersistenceRequired:1b}")).unwrap();
+    let z = t.summon_nbt("zombie", [6.5, GROUND, 0.5], &nbt("{PersistenceRequired:1b,NoAI:1b}")).unwrap();
+    run(&mut t, 1);
+    assert_eq!(block(&t, [0, -60, 0]), "snow[layers=1]", "a snow layer under its feet");
+    events(&mut rx);
+    assert!(run_until(&mut t, 200, |t| !of_type(t, ty::SNOWBALL).is_empty()), "no snowball thrown");
+    assert_eq!(t.mobs.list[&g].target, Some(z));
+    assert!(sounds(&events(&mut rx)).contains(&"entity.snow_golem.shoot"));
+}
+
+#[test]
+fn no_snow_trail_without_mob_griefing() {
+    let mut t = sim("snow-golem-griefing");
+    calm(&mut t);
+    t.rules.set("mob_griefing", 0);
+    let (_p, _rx) = join(&mut t, [0.5, GROUND, -8.5]);
+    t.summon_nbt("snow_golem", [0.5, GROUND, 0.5], &nbt("{PersistenceRequired:1b,NoAI:1b}")).unwrap();
+    run(&mut t, 5);
+    assert_eq!(block(&t, [0, -60, 0]), "air");
+}
+
+#[test]
+fn shears_take_a_snow_golems_pumpkin() {
+    let mut t = sim("snow-golem-shear");
+    calm(&mut t);
+    let (p, mut rx) = join(&mut t, [0.5, GROUND, 2.5]);
+    survival(&mut t, p);
+    let g = t.summon_nbt("snow_golem", [0.5, GROUND, 0.5], &nbt("{PersistenceRequired:1b,NoAI:1b}")).unwrap();
+    give(&mut t, p, "shears", 1);
+    events(&mut rx);
+    t.interact_mob_at(p, g, 0, [0.0; 3]);
+    run(&mut t, 1);
+    assert!(!snow_golem::has_pumpkin(&t.mobs.list[&g]));
+    assert_eq!(item_count(&t, "carved_pumpkin"), 1);
+    assert_eq!(t.players[&p].inv.held().damage(), 1, "the shears wear");
+    assert!(sounds(&events(&mut rx)).contains(&"entity.snow_golem.shear"));
+    // Bare-headed now: shears do nothing more, and it saves that way.
+    t.interact_mob_at(p, g, 0, [0.0; 3]);
+    assert_eq!(t.players[&p].inv.held().damage(), 1);
+    let saved = crate::game::mob::save::save(&t.mobs.list[&g]);
+    assert_eq!(saved.get("Pumpkin").and_then(|v| v.as_i64()), Some(0));
+}

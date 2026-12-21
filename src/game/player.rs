@@ -139,8 +139,19 @@ pub struct Player {
     pub wear_later: Vec<(super::item::ItemStack, u16)>,
     /// Step, fall and gear state behind the player's game events (sim/gameevent.rs).
     pub emit: super::vibration::Emit,
+    /// The entity a Bedrock touch-screen player points at, and what its interact button
+    /// says (sim/touch.rs).
+    pub touch: Touch,
     /// Everything else from the save file, written back unchanged.
     pub extra: Compound,
+}
+
+/// What a Bedrock player points at (the client's Interact "mouse over"), and the text the
+/// interact button of touch screens was last given (empty: no button).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Touch {
+    pub target: i32,
+    pub text: &'static str,
 }
 
 /// Where the shoulder parrots are saved (vanilla ServerPlayer).
@@ -349,6 +360,7 @@ impl Player {
             stats_later: Vec::new(),
             wear_later: Vec::new(),
             emit: Default::default(),
+            touch: Touch::default(),
             extra: Compound::new(),
         }
     }

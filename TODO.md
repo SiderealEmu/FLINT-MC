@@ -48,8 +48,10 @@ when a bell rings), wandering traders (their own trades, drinking invisibility a
 milk at dawn, fleeing illagers and zombies, leaving after two days, arriving near a
 player once a day or so with two trader llamas on leads), iron golems (guarding villages,
 fighting monsters and players the villagers hate, throwing what they hit, mended with iron
-ingots, offering poppies, called up by villagers who slept and then gossip or panic), mobs
-picking up better weapons and armour,
+ingots, offering poppies, called up by villagers who slept and then gossip or panic),
+golems built from blocks (a pumpkin on two snow blocks or an iron T, facing any way, also
+from a dispenser), snow golems (snowballs at monsters, a snow trail, melting in hot places,
+sheared of their pumpkin), mobs picking up better weapons and armour,
 the ender dragon, natural spawning, riding and jockeys.
 
 - [ ] Illagers and raids: pillagers, vindicators, evokers (fangs and vexes), illusioners,
@@ -58,7 +60,7 @@ the ender dragon, natural spawning, riding and jockeys.
   pufferfish, tropical fish, axolotls, turtles, nautiluses and zombie nautiluses
 - [ ] Villagers: raids (hiding from raiders, celebrating a won raid). Trader llamas come
   and go with their trader, but their llama behaviour waits with the llamas below
-- [ ] Golems: building iron golems and snow golems from blocks, snow golems, copper golems
+- [ ] Copper golems (built from a pumpkin on a copper block; sorting items into chests)
 - [ ] Each animal's own behaviour. These animals spawn, wander, breed and follow food today,
   but nothing more: horses, donkeys, mules, skeleton and zombie horses, llamas, camels and
   camel husks, foxes, rabbits, goats, bees (hives and pollination), frogs and tadpoles,
@@ -100,9 +102,8 @@ the ender dragon, natural spawning, riding and jockeys.
     line, the sleeping pose (Bedrock lays a player down only in a bed), hidden skin layers,
     a left main hand, and Java's built-in skins set by `texture` or `model` (the default skin
     is shown); not yet seen on a real Bedrock client
-- [x] Cushions (new in 26.x: placing them on top of blocks, sitting on them, breaking them)
-  - [ ] Cushion gaps: above fences and walls the support test uses their collision box, not
-    their outline; Bedrock's "Sit" button on touch screens (no interactive tags in Flint yet)
+- [x] Cushions (new in 26.x: placing them on top of blocks, sitting on them, breaking them,
+  the Sit button on Bedrock touch screens)
 - [x] Dropped items and experience orbs burning in fire, lava and cactus (vanilla timing),
   with `Invulnerable`, `invulnerable_time` and `HasVisualFire` kept and obeyed
 - [x] Dropped items and experience orbs moving as in vanilla: water and lava currents,
@@ -150,7 +151,7 @@ the ender dragon, natural spawning, riding and jockeys.
   recipes, locations, kills, damage, dimensions, breeding, trading, crafting, brewing,
   fishing, beacons, lightning, arrows and the rest)
 - [ ] Advancement triggers whose feature is still missing: items picked up that someone threw,
-  shearing equipment off mobs, spear charges, building golems and the wither, raids (Hero
+  shearing equipment off mobs, spear charges, building the wither, raids (Hero
   of the Village, Voluntary Exile), allays
 - [x] Death messages like vanilla's: who or what was behind each hit, falls started by a hit
   or off ladders, vines and scaffolding, kill credit ("while fighting"), named weapons,
@@ -223,9 +224,13 @@ the ender dragon, natural spawning, riding and jockeys.
 - [x] Bedrock players hear their own actions (doors, trapdoors, gates, placing, eating, burps):
   the `sounds` script of `tools/bedrock_diff` keeps them equal to Mojang's server.
 - [ ] Putting armour on by using it from the hand (right click), with its equip sound.
-- [ ] Bedrock touch screens: the button that names what a tap on a mob or boat will do
-  (Leash, Ride, Feed, Trade and so on). The server has to name it while the player looks at
-  the entity; Flint does not yet, so players on phones may be unable to use mobs.
+- [x] Bedrock touch screens: the button that names what a tap on an entity will do (ride a
+  boat, a minecart or a cushion, open a chest boat or cart, leash and unleash, saddle, ride a
+  pig or strider, milk, shear, feed, tame, sit and stand, trade, dress an armour stand), with
+  Mojang's own texts, kept up to date while the player points and changes what they hold
+  - [ ] Touch button gaps: the mobs Flint does not have yet (horses, camels, goats, allays and
+    the like get their buttons with them), dyeing sheep and collars, curing zombie
+    villagers, leash knots, furnace and command minecarts
 - [ ] More `bedrock_diff` scripts: chests and furnaces, crafting, combat, commands typed by
   the player, the Nether and the End, vehicles.
 - [x] NetherNet (WebRTC), the only way Bedrock 1.26.60 and newer join: by address and from
@@ -290,8 +295,9 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Recipes of a plugin's own: crafting (shaped and shapeless), furnaces, blast furnaces,
   smokers, campfires and the stonecutter, with plugin items as ingredients and results, on
   both editions. Tested with scripted clients.
-- [ ] Smithing and brewing recipes for plugins, plugin recipes in Java's recipe book, and
-  changes to vanilla's loot tables through the API
+- [x] Smithing and brewing recipes for plugins, and changes to vanilla's loot tables
+  (mob drops, block drops, chests, fishing) through the API. Tested with scripted clients.
+- [ ] Plugin recipes in Java's recipe book
 - [x] Permissions beyond operator levels: plugins declare their own, commands may need
   one, the owner sets them per player and group with `/perm` (permissions.json), and each
   player's command list shows what they may use. Tested with scripted clients.

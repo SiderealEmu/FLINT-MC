@@ -99,36 +99,13 @@ fn blocks_in(b: &Aabb, mut f: impl FnMut([i32; 3]) -> bool) -> bool {
     false
 }
 
-/// The bounds of a block's outline (`getShape(...).bounds()`). Flint keeps collision
-/// shapes only: their bounds stand in, and a block with no collision that is not air or a
-/// fluid (plants, a thin snow layer) counts as a full block, as the player's own aim does.
-/// The two differ only above fences and walls, whose collision stands half a block above
-/// their outline.
-fn outline_bounds(state: u16) -> Option<[f64; 6]> {
-    let reg = registry();
-    let info = reg.info(state);
-    let boxes = &reg.shapes[info.shape as usize];
-    if boxes.is_empty() {
-        let fluid_only = info.has(flag::LIQUID) || crate::game::kind::of(state) == crate::game::kind::Kind::BubbleColumn;
-        return if info.has(flag::AIR) || fluid_only { None } else { Some([0.0, 0.0, 0.0, 1.0, 1.0, 1.0]) };
-    }
-    let mut b = [f64::MAX, f64::MAX, f64::MAX, f64::MIN, f64::MIN, f64::MIN];
-    for s in boxes {
-        for a in 0..3 {
-            b[a] = b[a].min(s[a] as f64);
-            b[a + 3] = b[a + 3].max(s[a + 3] as f64);
-        }
-    }
-    Some(b)
-}
-
 /// `hasAnchorBelow`: something within an eighth of a block under the box's floor whose
 /// outline reaches up to that floor.
 fn has_anchor_below(v: &dyn BlockView, b: &Aabb) -> bool {
     let anchor = Aabb { min: [b.min[0], b.min[1] - 0.015625, b.min[2]], max: [next_down(b.max[0]), b.min[1], next_down(b.max[2])] };
     let search = Aabb { min: [anchor.min[0], anchor.min[1] - 0.125, anchor.min[2]], max: anchor.max };
     blocks_in(&search, |p| {
-        outline_bounds(v.block(p[0], p[1], p[2])).is_some_and(|o| {
+        crate::data::outlines::bounds(v.block(p[0], p[1], p[2]), p).is_some_and(|o| {
             let o =
                 Aabb { min: [p[0] as f64 + o[0], p[1] as f64 + o[1], p[2] as f64 + o[2]], max: [p[0] as f64 + o[3], p[1] as f64 + o[4], p[2] as f64 + o[5]] };
             o.intersects(&anchor)
@@ -493,6 +470,23 @@ mod tests {
         assert!(!covers(&[half(0.0, 0.5)], &area));
         assert!(covers(&[half(0.0, 0.5), half(0.5, 1.0)], &area));
         assert!(!covers(&[], &area));
+    }
+
+    #[test]
+    fn cushions_rest_on_outlines_not_collision_boxes() {
+        use crate::game::mob::view::TestView;
+        let mut v = TestView::new();
+        // Soul sand's collision stops 2/16 short of the top; its outline does not.
+        v.set(0, 0, 0, "soul_sand");
+        assert!(would_survive_at(&v, &box_at([0.5, 1.0, 0.5])));
+        // A fence's collision reaches half a block higher than its outline.
+        v.set(2, 0, 0, "oak_fence");
+        assert!(would_survive_at(&v, &box_at([2.5, 1.0, 0.5])));
+        assert!(!would_survive_at(&v, &box_at([2.5, 1.1, 0.5])));
+        // Grass has an outline and no collision: it holds a cushion at its own top only.
+        v.set(4, 0, 0, "short_grass");
+        assert!(would_survive_at(&v, &box_at([4.5, 0.8125, 0.5])));
+        assert!(!would_survive_at(&v, &box_at([4.5, 1.0, 0.5])));
     }
 
     #[test]

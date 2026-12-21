@@ -683,6 +683,7 @@ impl Sim {
                 self.falling_on_place(state, p);
                 self.scaffolding_on_place(state, p);
                 self.turtle_egg_on_place(state, p, old);
+                self.pumpkin_on_place(state, p, old);
                 self.block_on_place(state, p);
             }
             Kind::Liquid => self.liquid_on_place(state, p, old),

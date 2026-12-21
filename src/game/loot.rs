@@ -179,6 +179,12 @@ pub fn float_value(v: &Value, ctx: &Ctx) -> f32 {
 }
 
 fn load(kind: &str, name: &str) -> Option<Arc<Value>> {
+    let file = load_file(kind, name);
+    // Plugins may change any loot table (`plugin::loot`).
+    if kind == "loot_table" { crate::plugin::loot::apply(name, file) } else { file }
+}
+
+fn load_file(kind: &str, name: &str) -> Option<Arc<Value>> {
     {
         let p = packs().read();
         if !p.is_empty() {
