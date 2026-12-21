@@ -16,6 +16,7 @@ ITEM_NAME = {v: k for k, v in ITEM.items()}
 SOUND = {v['protocol_id']: k for k, v in _reg['minecraft:sound_event']['entries'].items()}
 COMPONENT = {k.split(':')[1]: v['protocol_id'] for k, v in _reg['minecraft:data_component_type']['entries'].items()}
 BLOCK_ENTITY = {v['protocol_id']: k.split(':')[1] for k, v in _reg['minecraft:block_entity_type']['entries'].items()}
+ENTITY = {k.split(':')[1]: v['protocol_id'] for k, v in _reg['minecraft:entity_type']['entries'].items()}
 STATE = {}
 for _name, _b in json.load(open(f'{REPORTS}/blocks.json')).items():
     for _s in _b['states']:
@@ -85,7 +86,13 @@ class Bot(javabot.Client):
     the action bar and sounds named through the sound registry."""
     def __init__(self, name, out):
         self.chat = []; self.signs = []; self.bars = []; self.swings = []
+        self.also = []      # bots that only watch: read along, so they do not fall behind
         super().__init__(name, out)
+
+    def pump(self, secs):
+        super().pump(secs)
+        for o in self.also:
+            javabot.Client.pump(o, 0.02)
 
     def on_packet(self, pid, data):
         if self.state == 'play':

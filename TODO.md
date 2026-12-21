@@ -74,7 +74,7 @@ teleporting, carried blocks) and endermites, slimes and magma cubes (splitting),
 - [ ] Books: writing in a book and quill, signing it, lecterns
 - [ ] Jukeboxes and music discs
 - [ ] Decorated pots, chiseled bookshelves and shelves as storage
-- [ ] Eating cake and candle cake, composters, flower pots
+- [x] Eating cake and candle cake, composters, flower pots
 - [ ] Bundles
 - [x] Sculk sensors, calibrated sculk sensors, sculk shriekers and sculk catalysts (game events
   and vibrations; the warden itself is under Mobs)

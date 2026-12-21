@@ -1794,6 +1794,9 @@ impl Conn {
                             b.block_pos(*x, *y, *z);
                             crate::nbt::write_bedrock_network(&a, b);
                         });
+                        if crate::game::blockfx::bedrock_update_twice(*state) {
+                            self.update_block(*x, *y, *z, *state);
+                        }
                     }
                 }
             }

@@ -21,7 +21,12 @@ use std::time::Duration;
 
 mod beacon;
 mod bonemeal;
+mod cake;
+mod composter;
+mod flower_pot;
 mod interact;
+#[cfg(test)]
+mod interact_tests;
 mod signs;
 #[cfg(test)]
 mod signs_tests;

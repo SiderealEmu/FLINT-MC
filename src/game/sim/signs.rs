@@ -359,6 +359,7 @@ impl Sim {
                 let be = self.world.block_entity(pos[0], pos[1], pos[2]).unwrap_or_default();
                 self.sign_click_commands(id, pos, &be, front);
                 self.consume_one(id, slot);
+                self.game_event_at(GameEvent::BlockChange, pos, GameCtx::by_block(Some(id), state));
                 self.broadcast(Event::Swing { id });
                 return Use::Done;
             }
