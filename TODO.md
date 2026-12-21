@@ -154,9 +154,12 @@ side ([guide](plugin-sdk/README.md)).
   editing any entity; status effects
 - [x] World: time, weather, game rules, biomes, sounds, particles, lightning, explosions
 - [x] Saved data per plugin, messages between plugins
-- [ ] Custom blocks and items a plugin defines once for both editions (in progress):
-  a Bedrock pack with real custom blocks, and a Java resource pack that borrows unused
-  block states and item models
+- [x] Custom items a plugin defines once for both editions: real items with a pack sent
+  over the game connection on Bedrock, a resource pack served from the game port on Java.
+  Tested with scripted clients; the official games still to be tried.
+- [ ] Custom blocks a plugin defines once for both editions (next): a Bedrock pack with
+  real custom blocks, and a Java resource pack that borrows unused block states
+- [ ] Plugin items with built-in behaviour (food, tools, armour) and their own recipes
 - [ ] An optional Java mod that gives modded Java players true custom blocks (players
   without it keep the resource-pack version)
 - [ ] Menus: chest-style screens with click events, forms on Bedrock

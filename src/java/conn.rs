@@ -6,6 +6,7 @@ use crate::config::Config;
 use crate::data::{self, generated as ids};
 use crate::game::{DamageKind, Dig, Edition, EntityKind, EntitySnapshot, Event, EventRx, GameHandle, PlayerSnapshot, Pos, ToGame, inventory};
 use crate::net::buf::{Put, Reader};
+use crate::plugin::content;
 use crate::world::ChunkPos;
 use crate::world::dim::Dim;
 use std::collections::{HashMap, HashSet};
@@ -135,6 +136,8 @@ fn strip_color(s: &str) -> String {
 enum CfgTask {
     CodeOfConduct,
     ResourcePack,
+    /// The pack Flint builds from what plugins add (`plugin::content`).
+    PluginPack,
 }
 
 impl Shared {
@@ -281,6 +284,12 @@ impl Conn {
 }
 
 pub async fn handle(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>) -> io::Result<()> {
+    // Plugin items come with a resource pack, which Java clients fetch over HTTP: Flint
+    // serves it on this same port, so a download can arrive here instead of the game.
+    if content::get().is_some() && super::http::is_request(&sock).await {
+        return super::http::serve(sock).await;
+    }
+    let local = sock.local_addr().ok();
     // A live update waits for connections that are logging in to reach the game.
     let logging_in = crate::upgrade::login();
     let mut c = Conn { sock: Sock::Tcp(sock), rd: FrameReader::new(), wr: FrameWriter::new(cfg.compression_level) };
@@ -292,8 +301,8 @@ pub async fn handle(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, game: G
     }
     let mut r = Reader::new(&data);
     let protocol = r.var()?;
-    let _host = r.str(1024)?;
-    let _port = r.u16_be()?;
+    // The address the client dialled: where it can reach this server (the pack download).
+    let dialled = Dialled { host: r.str(1024)?.to_string(), port: r.u16_be()?, local };
     let intent = r.var()?;
     match intent {
         // enable-status = false: vanilla closes the connection instead of answering.
@@ -311,7 +320,7 @@ pub async fn handle(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, game: G
                 c.disconnect_login_json(serde_json::json!({ "translate": key, "with": [super::VERSION_NAME] })).await?;
                 return Ok(());
             }
-            login(c, peer, cfg, game, shared, logging_in).await
+            login(c, peer, cfg, game, shared, logging_in, dialled).await
         }
         _ => Err(err("bad intent")),
     }
@@ -349,7 +358,35 @@ async fn status(c: &mut Conn, cfg: &Config, game: &GameHandle, shared: &Shared) 
     Ok(())
 }
 
-async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>, logging_in: crate::upgrade::LoginGuard) -> io::Result<()> {
+/// The address a client dialled to reach this server (from its handshake), and the one
+/// its connection arrived at.
+struct Dialled {
+    host: String,
+    port: u16,
+    local: Option<SocketAddr>,
+}
+
+/// Where a Java client downloads the pack built from plugin items: the address in the
+/// settings if one is given, else this server's own port at the address the client
+/// dialled (or, when its handshake names none, the one its connection arrived at).
+fn plugin_pack_url(cfg: &Config, at: &Dialled, sha1: &str) -> String {
+    if !cfg.plugins.java_pack_url.is_empty() {
+        return cfg.plugins.java_pack_url.clone();
+    }
+    super::http::pack_url(&at.host, at.port, sha1)
+        .or_else(|| at.local.and_then(|a| super::http::pack_url(&a.ip().to_string(), a.port(), sha1)))
+        .unwrap_or_default()
+}
+
+async fn login(
+    mut c: Conn,
+    peer: SocketAddr,
+    cfg: Arc<Config>,
+    game: GameHandle,
+    shared: Arc<Shared>,
+    logging_in: crate::upgrade::LoginGuard,
+    dialled: Dialled,
+) -> io::Result<()> {
     let timeout = Duration::from_secs(20);
     let (id, data) = tokio::time::timeout(timeout, c.read_packet()).await.map_err(|_| err("login timeout"))??;
     if id != sb::HELLO {
@@ -487,6 +524,10 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
     if shared.resource_pack.is_some() {
         tasks.push_back(CfgTask::ResourcePack);
     }
+    // The pack built from plugin items, after the server's own.
+    if content::get().is_some() {
+        tasks.push_back(CfgTask::PluginPack);
+    }
     let mut current: Option<CfgTask> = None;
     let mut keep_alive_sent = false;
     loop {
@@ -528,8 +569,12 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
                 let mut r = Reader::new(&data);
                 let pack = Uuid::from_u64_pair(r.i64_be()? as u64, r.i64_be()? as u64);
                 let action = r.var()?;
+                // Which pack the answer is about: the one built from plugin items, or the
+                // server's own.
+                let plugins = content::get().is_some_and(|c| c.java.id == pack);
+                let required = if plugins { cfg.plugins.require_pack } else { shared.resource_pack.as_ref().is_some_and(|p| p.required) };
                 // 1 = declined; 3 accepted and 4 downloaded are steps on the way.
-                if action == 1 && shared.resource_pack.as_ref().is_some_and(|p| p.required) {
+                if action == 1 && required {
                     log::info!("Disconnecting {name} due to resource pack {pack} rejection");
                     let reason = crate::text::Text::key("multiplayer.requiredTexturePrompt.disconnect");
                     log::info!("{name} ({uuid}) lost connection: {}", reason.to_plain());
@@ -537,7 +582,11 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
                     c.flush().await?;
                     return Ok(());
                 }
-                if current == Some(CfgTask::ResourcePack) && action != 3 && action != 4 {
+                let awaited = if plugins { CfgTask::PluginPack } else { CfgTask::ResourcePack };
+                if current == Some(awaited) && action != 3 && action != 4 {
+                    if plugins && action != 0 {
+                        log::debug!("{name} ({peer}) plays without the plugin resource pack (answer {action})");
+                    }
                     next_task = true;
                 }
             }
@@ -573,6 +622,21 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
                         }
                     });
                 }
+                Some(CfgTask::PluginPack) => match content::get().map(|c| &c.java) {
+                    Some(p) => {
+                        let url = plugin_pack_url(&cfg, &dialled, &p.sha1);
+                        let required = cfg.plugins.require_pack;
+                        c.send(cb::CFG_RESOURCE_PACK_PUSH, |b| {
+                            b.uuid(&p.id);
+                            b.str(&url);
+                            b.str(&p.sha1);
+                            b.bool(required);
+                            b.bool(true); // with a line for the question
+                            b.text_nbt("It holds the look of the items this server's plugins add.");
+                        });
+                    }
+                    None => c.send(cb::CFG_FINISH, |_| {}),
+                },
                 None => c.send(cb::CFG_FINISH, |_| {}),
             }
             c.flush().await?;

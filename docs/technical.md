@@ -312,8 +312,11 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   by themselves (growth, fire, fluids, redstone), which goes through one check at the
   single place every block change passes. They can read and change players, inventories,
   entities, blocks, containers, time, weather and game rules, keep data in a store of their
-  own, schedule timers and send each other messages. An event no plugin handles costs one
-  bit test. Each runs sandboxed: memory cap, time limit per
+  own, schedule timers and send each other messages. A plugin can also add items of its own
+  with a name and a picture: Flint builds a resource pack per edition from them, makes them
+  real items on Bedrock (the pack travels over the game connection) and offers Java players
+  a pack it serves on the Java game port itself, so no web host or second port is needed.
+  An event no plugin handles costs one bit test. Each runs sandboxed: memory cap, time limit per
   event, no network, no files outside its folder. A plugin that crashes is disabled and the
   server carries on. `/plugins` lists them and `/plugins reload` reloads them.
 
@@ -406,6 +409,8 @@ enabled = true
 folder = "plugins"
 max_memory_mb = 64        # per plugin
 timeout_ms = 1000         # longest one event may run before the plugin is stopped
+require_pack = false      # true: players must accept the pack built from plugin items
+java_pack_url = ""        # where Java clients fetch that pack; empty = this server's Java port
 
 [upgrade]                 # live updates, see docs/live-updates.md
 watch = false             # update by itself when the binary on disk changes
@@ -624,9 +629,10 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (67 checks) and `bplugin.js` (37 checks)
-  play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs) and
-  [`warden`](../plugin-sdk/examples/warden/src/lib.rs) plugins from a Java and a Bedrock
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (88 checks) and `bplugin.js` (51 checks)
+  play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
+  [`warden`](../plugin-sdk/examples/warden/src/lib.rs) and
+  [`gems`](../plugin-sdk/examples/gems/src/lib.rs) plugins from a Java and a Bedrock
   client: welcome message and title, commands in each edition's command list and hidden
   below their operator level, tab completion, replies, the chat filter, kits, timers,
   protected gold blocks, no TNT, no fall damage, death events, saved data and
@@ -634,6 +640,13 @@ identity, so a login naming a player who is already on the console is taken as a
   reload, sounds under each edition's own names, pets that cannot be hurt, creepers that
   cannot spawn, bounties for kills, named and enchanted items, containers, lightning and
   particles, TNT that breaks nothing, water that will not flow over gold, items that
+  cannot be dropped or picked up, and messages between plugins. For the plugin's own
+  items: the Java pack is offered while joining, downloads from the game port, matches its
+  hash and holds each item's definition, model and picture, and a player who declines it
+  still joins; the Bedrock pack arrives piece by piece over the game connection with the
+  right hash, the items are in the item list and the creative inventory under their own
+  ids; on both, `/gems` hands them out, they stack as declared and using the wand spends
+  a ruby. gophertunnel's own client also downloads and reads the Bedrock pack.
   cannot be dropped or picked up, and messages between plugins.
 - **Live updates:** Java, Bedrock (RakNet, also encrypted) and NetherNet bots, and a
   split-screen console with three players, stay connected

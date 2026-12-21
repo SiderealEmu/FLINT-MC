@@ -164,10 +164,20 @@ fn skip_nbt(r: &mut Reader, ty: u8, depth: u8) -> DResult<()> {
     Ok(())
 }
 
+/// Vanilla's Bedrock items: network id -> identifier.
+fn names() -> &'static HashMap<i16, &'static str> {
+    static NAMES: std::sync::OnceLock<HashMap<i16, &'static str>> = std::sync::OnceLock::new();
+    NAMES.get_or_init(bedrock_names)
+}
+
 /// A Bedrock item network id's identifier ("minecraft:beef").
 pub(super) fn bedrock_name(id: i16) -> Option<&'static str> {
-    static NAMES: std::sync::OnceLock<HashMap<i16, &'static str>> = std::sync::OnceLock::new();
-    NAMES.get_or_init(bedrock_names).get(&id).copied()
+    names().get(&id).copied()
+}
+
+/// The first Bedrock item network id above every vanilla item's (where plugin items go).
+pub(super) fn first_free_item_id() -> i16 {
+    names().keys().copied().max().unwrap_or(0) + 1
 }
 
 /// Bedrock item network id -> identifier, from the item registry the client receives.
