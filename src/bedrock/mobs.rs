@@ -1486,13 +1486,23 @@ pub fn link(vehicle: i32, rider: i32, kind: u8) -> Vec<u8> {
     b
 }
 
+/// How far off the camera is behind a rider's back, and how softly it follows (0: as usual).
+pub fn seat_camera(vehicle: u16) -> (f32, f32) {
+    match vehicle {
+        ty::HAPPY_GHAST => (8.0, 6.0),
+        ty::NAUTILUS | ty::ZOMBIE_NAUTILUS => (7.0, 0.0),
+        _ => (0.0, 0.0),
+    }
+}
+
 /// SetActorData with only the seat offset of a rider (where on its vehicle it sits, in the
 /// vehicle's frame); other metadata keys keep their values.
 ///
 /// In a boat the rider's head turns at most a quarter turn from the bow (Geyser's
 /// `updateRiderRotationLock`); the seat's own quarter turn undoes the boat's. On a cushion
-/// the keys are the ones BDS 1.26.71 sends (the angles without the switches that use them).
-pub fn seat_data(id: i32, seat: [f32; 3], vehicle: u16) -> Vec<u8> {
+/// the keys are the ones BDS 1.26.71 sends (the angles without the switches that use them);
+/// the camera's are there only to undo those of an earlier seat (`far_camera`).
+pub fn seat_data(id: i32, seat: [f32; 3], vehicle: u16, far_camera: bool) -> Vec<u8> {
     let boat = vehicle != u16::MAX && is_boat(vehicle);
     let mut meta = Meta(Vec::new());
     meta.put(key::SEAT_OFFSET, META_T_VEC3, |b| b.vec3(seat[0], seat[1], seat[2]));
@@ -1504,12 +1514,9 @@ pub fn seat_data(id: i32, seat: [f32; 3], vehicle: u16) -> Vec<u8> {
         meta.put(key::SEAT_LOCK_RIDER_ROTATION_DEGREES, META_T_F32, |b| b.f32_le(if boat { 90.0 } else { 0.0 }));
         meta.put(key::SEAT_ROTATION, META_T_BYTE, |b| b.u8(boat as u8));
         meta.put(key::SEAT_ROTATION_OFFSET, META_T_F32, |b| b.f32_le(if boat { -90.0 } else { 0.0 }));
-        // How far off the camera is behind a rider's back, and how softly it follows.
-        let camera = match vehicle {
-            ty::HAPPY_GHAST => (8.0, 6.0),
-            ty::NAUTILUS | ty::ZOMBIE_NAUTILUS => (7.0, 0.0),
-            _ => (0.0, 0.0),
-        };
+    }
+    let camera = seat_camera(vehicle);
+    if vehicle != ty::CUSHION || far_camera {
         meta.put(key::SEAT_CAMERA_RADIUS, META_T_F32, |b| b.f32_le(camera.0));
         meta.put(key::SEAT_CAMERA_SMOOTHING, META_T_F32, |b| b.f32_le(camera.1));
     }
