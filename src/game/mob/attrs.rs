@@ -81,6 +81,23 @@ fn widen(a: u8, v: f32) -> f64 {
     if (a == super::attr::GRAVITY || a == super::attr::STEP_HEIGHT) && v == INFO[a as usize].1 as f32 { INFO[a as usize].1 } else { v as f64 }
 }
 
+/// The value of an attribute with this base under the modifiers of it in a list.
+pub fn value_of(a: u8, base: f64, mods: &[Modifier]) -> f64 {
+    let mut b = base;
+    for m in mods.iter().filter(|m| m.attr == a && m.op == 0) {
+        b += m.amount;
+    }
+    let mut v = b;
+    for m in mods.iter().filter(|m| m.attr == a && m.op == 1) {
+        v += b * m.amount;
+    }
+    for m in mods.iter().filter(|m| m.attr == a && m.op == 2) {
+        v *= 1.0 + m.amount;
+    }
+    let (_, _, lo, hi) = INFO[a as usize];
+    v.clamp(lo, hi)
+}
+
 impl Attrs {
     pub fn new(t: &MobType) -> Attrs {
         let mut base = [f32::NAN; COUNT];
@@ -161,19 +178,7 @@ impl Attrs {
 
     /// Vanilla `AttributeInstance.calculateValue`.
     fn recompute(&mut self, a: u8) {
-        let mut b = self.base(a);
-        for m in self.mods.iter().filter(|m| m.attr == a && m.op == 0) {
-            b += m.amount;
-        }
-        let mut v = b;
-        for m in self.mods.iter().filter(|m| m.attr == a && m.op == 1) {
-            v += b * m.amount;
-        }
-        for m in self.mods.iter().filter(|m| m.attr == a && m.op == 2) {
-            v *= 1.0 + m.amount;
-        }
-        let (_, _, lo, hi) = INFO[a as usize];
-        let v = v.clamp(lo, hi);
+        let v = value_of(a, self.base(a), &self.mods);
         if v != self.value[a as usize] {
             self.value[a as usize] = v;
             self.changed |= 1 << a;

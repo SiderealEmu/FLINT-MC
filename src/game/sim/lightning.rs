@@ -15,6 +15,7 @@ use super::*;
 use crate::data::blocks::registry;
 use crate::game::mob::lightning::{self as lt};
 use crate::game::mob::types_gen::id as ty;
+use crate::game::mob::view::Region;
 use crate::game::mob::{Mob, MobType, motion};
 use crate::game::physics::Aabb;
 use crate::world::chunk::{HM_MOTION_BLOCKING, HM_WORLD_SURFACE};
@@ -426,10 +427,30 @@ impl Sim {
 
     /// The skeleton trap roll of `tickThunder` (`spawn_mobs`, effective difficulty / 100, no
     /// lightning rod below), which spawns a trap skeleton horse and makes the bolt only a
-    /// flash. Skeleton trap horses belong to the mobs thread; until they exist no bolt is a
-    /// trap.
-    fn thunder_trap(&mut self, _pos: P) -> bool {
-        false
+    /// flash.
+    fn thunder_trap(&mut self, pos: P) -> bool {
+        if !self.rules.bool("spawn_mobs") {
+            return false;
+        }
+        let env = self.mob_env();
+        let world = self.world.clone();
+        let region = Region::new(&world);
+        let scene = Default::default();
+        let mut out = Vec::new();
+        let local = crate::game::mob::difficulty::at(&env.cx(&region, &scene, &mut out), pos);
+        if fastrand::f64() >= local.effective as f64 * 0.01 || in_tag("lightning_rods", self.bs([pos[0], pos[1] - 1, pos[2]])) {
+            return false;
+        }
+        self.spawn_skeleton_trap(pos.map(|v| v as f64));
+        true
+    }
+
+    /// A skeleton horse that waits for a player to come near (`SkeletonHorse.setTrap`).
+    pub(super) fn spawn_skeleton_trap(&mut self, pos: [f64; 3]) -> i32 {
+        use crate::game::mob::{SpawnReason, kinds::horse, types_gen::id};
+        let mut m = Mob::new(id::SKELETON_HORSE, 0, pos, SpawnReason::Event);
+        horse::state_mut(&mut m).trap = true;
+        self.add_mob(m)
     }
 
     /// `ServerLevel.findLightningTargetAround`: the closest lightning rod topping its column

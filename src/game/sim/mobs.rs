@@ -151,6 +151,10 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
     set(Ent::CAT_RELAXED, m.ty == mob::types_gen::id::CAT && (m.data.bool(mob::types_gen::meta::CAT_IS_LYING) || m.data.bool(mob::types_gen::meta::CAT_RELAX_STATE_ONE)));
     set(Ent::SILENT, m.silent);
     set(Ent::RIDDEN, !m.passengers.is_empty());
+    if m.t.is_a(mob::types_gen::base::ABSTRACTHORSE) {
+        set(Ent::CAN_PARENT, mob::kinds::horse::can_parent(m));
+        set(Ent::BRED, mob::kinds::horse::bred(m));
+    }
     set(Ent::SOLID, m.solid);
     set(Ent::CHARGED, m.ty == mob::types_gen::id::CREEPER && m.data.bool(mob::types_gen::meta::CREEPER_IS_POWERED));
     set(Ent::SCARED, m.ty == mob::types_gen::id::ARMADILLO && m.data.int(mob::types_gen::meta::ARMADILLO_ARMADILLO_STATE) != 0);
@@ -338,6 +342,7 @@ impl Sim {
         // `handleClientTickEnd`: a client that sent no move in its last tick stands still.
         s.moves = self.players.values().filter(|p| self.tick.saturating_sub(p.melee.known_tick) <= 1 && p.melee.known != [0.0; 3]).map(|p| (p.snap.id, p.melee.known)).collect();
         s.moves.sort_unstable_by_key(|m| m.0);
+        s.riders = self.players.values().filter(|p| p.vehicle.is_some()).map(|p| mob::steer::RideInput { player: p.snap.id, keys: p.ride_keys, stick: p.ride_stick, server: p.server_steers }).collect();
         s.raids = self.raid_infos();
         // Dropped items, for the mobs that pick things up.
         let items: Vec<mob::scene::ItemEnt> = self
@@ -1419,17 +1424,19 @@ impl Sim {
                     self.start_riding(passenger, vehicle, force);
                 }
                 Action::Dismount { id } => self.stop_riding(id),
-                Action::Eject { vehicle } => self.eject_passengers(vehicle),
-                Action::RidersFell { riders, fall, modifier, kind } => {
+                Action::Tamed { id, player } => self.adv_entity(player, super::commands::triggers::kind::TAME_ANIMAL, id),
+                Action::PassengersFall { riders, distance, modifier, kind } => {
                     for r in riders {
                         if self.players.contains_key(&r) {
-                            self.player_fell(r, fall, modifier as f64, 0.0, kind);
+                            // (A rider's own fall distance is 0, so it "hit the ground too hard".)
+                            self.player_fell(r, distance, modifier as f64, 0.0, kind);
                         } else if let Some(m) = self.mobs.list.get_mut(&r).filter(|m| !m.removed) {
                             let mut cx = env.cx(region, scene, &mut more);
-                            mob::motion::cause_fall_damage_kind(m, &mut cx, fall, modifier, kind);
+                            mob::motion::fall_with_mount(m, &mut cx, distance, modifier, kind);
                         }
                     }
                 }
+                Action::Eject { vehicle } => self.eject_passengers(vehicle),
                 Action::Spill { pos, mut items, loot } => {
                     if let Some(table) = loot {
                         let rolled = {
@@ -1543,6 +1550,11 @@ impl Sim {
         } else if let Some(r) = self.leash_click(id, target, &item) {
             by_lead = true;
             r
+        } else if let Some(gear) = self.shear_gear(id, target, &item, (&env, &scene, &region)) {
+            // `Mob.attemptToShearEquipment` (part of `Entity.interact` as leads are).
+            by_lead = true;
+            self.adv_item_entity(id, super::commands::triggers::kind::PLAYER_SHEARED_EQUIPMENT, &gear, Some(target));
+            Interact::Damage(1)
         } else if self.mobs.list.get(&target).is_some_and(|m| !m.removed) {
             let mut out = Vec::new();
             let r = {
@@ -1608,6 +1620,21 @@ impl Sim {
             self.throw_from(id, extra, false);
         }
         self.broadcast(Event::Swing { id });
+    }
+
+    /// `Entity.interact` with shears on a mob nobody rides (`canShearEquipment`): what came
+    /// off it.
+    fn shear_gear(&mut self, player: i32, target: i32, item: &ItemStack, (env, scene, region): (&Env, &Scene, &Region)) -> Option<ItemStack> {
+        let p = self.players.get(&player)?;
+        if item.info().name != "shears" || item.is_empty() || p.env.sneaking {
+            return None;
+        }
+        let (creative, uuid) = (p.gamemode == 1, p.snap.uuid);
+        let m = self.mobs.list.get_mut(&target).filter(|m| !m.removed && mob::gear::can_shear(m, uuid))?;
+        let mut out = Vec::new();
+        let gear = mob::gear::shear(m, &mut env.cx(region, scene, &mut out), player, creative);
+        self.run_mob_actions(env, scene, region, out);
+        gear
     }
 
     /// `LivingEntity.knockback` for a player (the client moves itself, so it gets the push).

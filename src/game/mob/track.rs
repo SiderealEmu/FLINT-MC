@@ -192,6 +192,9 @@ pub struct Tracker {
     pub equipment: bool,
     /// The lead was tied, moved to another holder or taken off.
     pub leash: bool,
+    /// A Bedrock rider steered it this tick: the rider sees where the server moves it, so it
+    /// is sent every tick (as Mojang's Bedrock server does).
+    pub steered: bool,
 }
 
 impl Tracker {
@@ -214,6 +217,7 @@ impl Tracker {
             events: Vec::new(),
             equipment: false,
             leash: false,
+            steered: false,
         }
     }
 }
@@ -278,7 +282,8 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
     }
     let cur = tracked_pos(m);
     let interval = m.t.interval;
-    let periodic = interval < i32::MAX as u32 && interval > 0 && m.tracker.ticks % interval as i32 == 0;
+    let steered = std::mem::take(&mut m.tracker.steered);
+    let periodic = steered || (interval < i32::MAX as u32 && interval > 0 && m.tracker.ticks % interval as i32 == 0);
     let data_dirty = m.data.dirty != 0 || m.data.riding_dirty || (m.attrs.changed & super::attrs::SYNCABLE) != 0;
     if m.tracker.force || periodic || data_dirty {
         let yaw_n = pack_degrees(m.yaw);
