@@ -4,17 +4,22 @@
 //! afar, poison at a healthy target, weakness up close now and then, harming otherwise.
 //! It drinks potions for itself (water breathing under water, fire resistance when burning,
 //! healing when hurt, swiftness when the target is far), walking slower while it drinks,
-//! and shrugs off most magic damage. Raids (and healing raiders) come with illagers.
+//! and shrugs off most magic damage. In a raid it heals the other raiders (a splash of
+//! healing or regeneration) and, for ten seconds after it picks one to heal, leaves players
+//! alone.
 
 use super::super::goals::basic::{Float, LookAtPlayer, LookTarget, RandomLookAround, RandomStroll};
 use super::super::goals::monster::RangedAttack;
+use super::super::goal::{Goal, reduced};
 use super::super::goals::target::{HurtByTarget, NearestAttackableTarget};
+use super::super::scene::Ent;
 use super::super::types_gen::{TYPES, attr, base, id as ty, meta};
 use super::super::{Action, Cx, Damage, Mob, Spawned, combat, projectile as pj, slot};
 use super::{Behavior, Kind, own_sound};
 use crate::data::items::item_id;
 use crate::game::ItemStack;
 use crate::game::effect::{self, potion_effects};
+use crate::goal_any;
 use crate::nbt::Tag;
 
 pub struct Witch;
@@ -26,15 +31,75 @@ const DRINKING: &str = "minecraft:drinking";
 /// A potion takes 32 ticks to drink (`getUseDuration`).
 const DRINK_TIME: i32 = 32;
 
-/// `usingTime`: ticks left of the potion being drunk.
-fn using_time(m: &mut Mob) -> &mut i32 {
+fn state(m: &mut Mob) -> (&mut i32, &mut i32) {
     if !matches!(m.kind, Kind::Witch { .. }) {
-        m.kind = Kind::Witch { using_time: 0 };
+        m.kind = Kind::Witch { using_time: 0, heal_cooldown: 0 };
     }
     match &mut m.kind {
-        Kind::Witch { using_time } => using_time,
+        Kind::Witch { using_time, heal_cooldown } => (using_time, heal_cooldown),
         _ => unreachable!(),
     }
+}
+
+/// `usingTime`: ticks left of the potion being drunk.
+fn using_time(m: &mut Mob) -> &mut i32 {
+    state(m).0
+}
+
+/// The healing goal's cooldown.
+fn heal_cooldown(m: &mut Mob) -> &mut i32 {
+    state(m).1
+}
+
+/// `NearestHealableRaiderTargetGoal`: in a raid, half the times it looks (and not within
+/// ten seconds of the last), the nearest raider it can see that is not a witch becomes its
+/// target, to be healed.
+struct HealRaiders(NearestAttackableTarget);
+
+impl Goal for HealRaiders {
+    fn flags(&self) -> u8 {
+        self.0.flags()
+    }
+    fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        if *heal_cooldown(m) > 0 || !m.rng.bool() || !super::raider::has_active_raid(m, cx) {
+            return false;
+        }
+        self.0.can_use(m, cx)
+    }
+    fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        self.0.can_continue(m, cx)
+    }
+    fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
+        *heal_cooldown(m) = reduced(200);
+        self.0.start(m, cx);
+    }
+    fn stop(&mut self, m: &mut Mob, cx: &mut Cx) {
+        self.0.stop(m, cx);
+    }
+    goal_any!();
+}
+
+/// `NearestAttackableWitchTargetGoal`: players, but only while the healing goal is not
+/// cooling down (`setCanAttack` in `aiStep`).
+struct AttackPlayers(NearestAttackableTarget);
+
+impl Goal for AttackPlayers {
+    fn flags(&self) -> u8 {
+        self.0.flags()
+    }
+    fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        *heal_cooldown(m) <= 0 && self.0.can_use(m, cx)
+    }
+    fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        self.0.can_continue(m, cx)
+    }
+    fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
+        self.0.start(m, cx);
+    }
+    fn stop(&mut self, m: &mut Mob, cx: &mut Cx) {
+        self.0.stop(m, cx);
+    }
+    goal_any!();
 }
 
 /// `isDrinkingPotion`.
@@ -86,7 +151,10 @@ impl Behavior for Witch {
         m.ai.goals.add(3, LookAtPlayer::new(LookTarget::Player, 8.0));
         m.ai.goals.add(3, RandomLookAround::new());
         m.ai.targets.add(1, HurtByTarget::new().ignoring(|t| TYPES[t as usize].is_a(base::RAIDER)));
-        m.ai.targets.add(3, NearestAttackableTarget::players(true));
+        let raider = |_: &Mob, _: &Cx, e: &Ent| TYPES[e.ty as usize].is_a(base::RAIDER);
+        let healable = |m: &Mob, cx: &Cx, e: &Ent| super::raider::has_active_raid(m, cx) && e.ty != ty::WITCH;
+        m.ai.targets.add(2, HealRaiders(NearestAttackableTarget::of(raider, true).selector(healable).interval(0)));
+        m.ai.targets.add(3, AttackPlayers(NearestAttackableTarget::players(true)));
     }
     /// `Raider.finalizeSpawn`: a witch that spawns naturally never joins a raid; it may
     /// lead a patrol like any raider.
@@ -109,6 +177,7 @@ impl Behavior for Witch {
         if !m.alive() {
             return;
         }
+        *heal_cooldown(m) -= 1;
         if is_drinking(m) {
             let left = *using_time(m);
             *using_time(m) -= 1;
@@ -145,6 +214,7 @@ impl Behavior for Witch {
         if m.rng.float() < 7.5e-4 {
             cx.push(Action::EntityEvent { id: m.id, event: 15 });
         }
+        super::raider::pre_ai_step(m, cx);
     }
     /// `getDamageAfterMagicAbsorb`: its own potions do nothing to it, and magic
     /// (`#witch_resistant_to`) only 15% of the harm.

@@ -124,6 +124,21 @@ pub struct BedrockProfile {
     pub sub: u8,
 }
 
+/// Packets encoded once for every connection of one edition: packet bodies (id + payload)
+/// back to back, and where each one is (an empty span: nothing to send for that entry).
+#[derive(Debug, Default)]
+pub struct Wire {
+    pub bytes: Vec<u8>,
+    pub spans: Vec<(u32, u32)>,
+}
+
+impl Wire {
+    pub fn get(&self, i: usize) -> Option<&[u8]> {
+        let (a, b) = *self.spans.get(i)?;
+        (a < b).then(|| &self.bytes[a as usize..b as usize])
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct MoveUpdate {
     pub id: i32,
@@ -198,7 +213,11 @@ impl Blast {
 pub enum Event {
     PlayerJoined(PlayerSnapshot),
     PlayerLeft { id: i32, uuid: Uuid },
-    Moves(Vec<MoveUpdate>),
+    /// Players that moved this tick (Bedrock viewers), and what Java viewers are sent about
+    /// players this tick (`mob::track::PlayerTracker`: moves relative to a shared base).
+    /// `wire` is the Java packets for `java`, made once by the first Java connection and
+    /// copied by the rest (every viewer is sent the same bytes).
+    Moves { moved: Vec<MoveUpdate>, java: Vec<mob::track::MobUpdate>, wire: std::sync::OnceLock<Wire> },
     /// A chat line, already formatted as plain text.
     Chat(Arc<str>),
     /// `layer`: the spot held water before or holds it now inside another block, so a

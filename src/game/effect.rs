@@ -235,7 +235,9 @@ impl Effect {
             REGENERATION => every(50),
             POISON => every(25),
             WITHER => every(40),
-            HUNGER | ABSORPTION | FREEZING => true,
+            HUNGER | ABSORPTION | FREEZING | BAD_OMEN => true,
+            // `RaidOmenMobEffect`: when it runs out.
+            RAID_OMEN => tick_count == 1,
             id if is_instant(id) => tick_count >= 1,
             _ => false,
         }

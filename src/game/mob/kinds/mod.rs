@@ -141,6 +141,8 @@ pub enum Kind {
     Witch {
         /// `usingTime`: ticks left of the potion it drinks.
         using_time: i32,
+        /// The healing goal's cooldown (`NearestHealableRaiderTargetGoal.cooldown`).
+        heal_cooldown: i32,
     },
     Phantom(phantom::State),
     Hoglin(hoglin::State),

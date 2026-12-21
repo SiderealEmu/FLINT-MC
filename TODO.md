@@ -57,16 +57,20 @@ roaring everything back), illager patrols (spawning near players after day five,
 with the ominous banner leading the rest, holding their ground until a player comes
 close), evokers (rows and rings of fangs, summoning vexes onto their team, turning blue
 sheep red), vexes (flying through walls, copying their evoker's target, charging, wasting
-away), illusioners (turning invisible, blinding new targets on hard days, bows), mobs
-picking up better weapons and armour, the ender dragon, natural spawning, riding and
+away), illusioners (turning invisible, blinding new targets on hard days, bows), raids
+(Bad Omen turning into Raid Omen in a village, waves announced by the horn under a red
+boss bar, captains and the banners they drop, raiders riding ravagers, witches healing
+raiders, villagers ringing the bell before a raid, hiding from it and celebrating a won one
+with fireworks, bells that make raiders glow, Hero of the Village, the raid saved with the
+world), mobs picking up better
+weapons and armour, the ender dragon, natural spawning, riding and
 jockeys.
 
-- [ ] Raids: Bad Omen and village raids (waves, the boss bar, raiders riding ravagers,
-  Hero of the Village)
 - [ ] Water mobs: guardians, elder guardians, dolphins, squid, glow squid, cod, salmon,
   pufferfish, tropical fish, axolotls, turtles, nautiluses and zombie nautiluses
-- [ ] Villagers: raids (hiding from raiders, celebrating a won raid). Trader llamas come
-  and go with their trader, but their llama behaviour waits with the llamas below
+- [ ] Mobs and doors: raiders opening doors, vindicators and zombies breaking them down.
+  Trader llamas come and go with their trader, but their llama behaviour waits with the
+  llamas below
 - [ ] Copper golems (built from a pumpkin on a copper block; sorting items into chests)
 - [ ] Each animal's own behaviour. These animals spawn, wander, breed and follow food today,
   but nothing more: horses, donkeys, mules, skeleton and zombie horses, llamas, camels and
@@ -160,8 +164,7 @@ jockeys.
   recipes, locations, kills, damage, dimensions, breeding, trading, crafting, brewing,
   fishing, beacons, lightning, arrows and the rest)
 - [ ] Advancement triggers whose feature is still missing: items picked up that someone threw,
-  shearing equipment off mobs, spear charges, building the wither, raids (Hero
-  of the Village, Voluntary Exile), allays
+  shearing equipment off mobs, spear charges, building the wither, allays
 - [x] Death messages like vanilla's: who or what was behind each hit, falls started by a hit
   or off ladders, vines and scaffolding, kill credit ("while fighting"), named weapons,
   the show_death_messages rule and each team's death message visibility; Java players also

@@ -65,7 +65,10 @@ impl Sim {
                 pose::SWIMMING
             };
         }
-        let now = Stance { crouching: p.env.sneaking, sprinting, swimming, pose: new_pose };
+        // Moving: a step of more than a hundredth of a block this tick or the last (a tick
+        // without a step from the client doesn't count as stopping).
+        let moving = p.move_tick != 0 && self.tick.saturating_sub(p.move_tick) <= 1;
+        let now = Stance { crouching: p.env.sneaking, sprinting, swimming, pose: new_pose, moving };
         // Vanilla's tracker sends the keys the client pressed before the player's tick works
         // out swimming and the pose, which go out on the next tick: what was worked out last
         // tick shows now.

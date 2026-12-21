@@ -182,6 +182,10 @@ impl Behavior for Evoker {
         raider::finalize(m, m.spawn_reason);
         finalize_base(m, cx, group);
     }
+    /// `Raider.aiStep`: joining a raid nearby.
+    fn pre_ai_step(&self, m: &mut Mob, cx: &mut Cx) {
+        raider::pre_ai_step(m, cx);
+    }
     fn ai_step(&self, m: &mut Mob, _cx: &mut Cx) {
         raider::sync_bedrock(m);
     }

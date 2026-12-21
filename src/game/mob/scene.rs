@@ -107,6 +107,8 @@ impl Ent {
     pub const BLUE_WOOL: u64 = 1 << 36;
     /// A vex whose owner is an illager on no team (allied to every teamless evoker).
     pub const ILLAGER_OWNED: u64 = 1 << 37;
+    /// A raider in no raid that may join one (`!hasActiveRaid() && Raids.canJoinRaid`).
+    pub const RAID_RECRUIT: u64 = 1 << 38;
 
     #[inline]
     pub fn has(&self, f: u64) -> bool {
@@ -184,6 +186,8 @@ pub struct Scene {
     /// Wandering traders and their despawn delays, by id (their trader llamas leave with
     /// them).
     pub traders: Vec<(i32, i32)>,
+    /// The level's raids, by id.
+    pub raids: Vec<super::raid::RaidInfo>,
 }
 
 /// A villager as the others see it this tick: what `PoiCompetitorScan`, `YieldJobSite` and
@@ -266,6 +270,16 @@ impl Scene {
             }
         }
         s
+    }
+
+    /// A raid by id (`Raids.get`).
+    pub fn raid(&self, id: i32) -> Option<&super::raid::RaidInfo> {
+        self.raids.iter().find(|r| r.id == id)
+    }
+
+    /// `ServerLevel.getRaidAt`: the nearest active raid within 96 blocks.
+    pub fn raid_at(&self, pos: [i32; 3]) -> Option<&super::raid::RaidInfo> {
+        super::raid::raid_at(&self.raids, pos)
     }
 
     /// Replace an entity's entry with how it is now (the minecart pass moves carts one by

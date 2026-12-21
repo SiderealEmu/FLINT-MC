@@ -71,6 +71,9 @@ pub struct This {
     pub entity_type: Option<u16>,
     /// `type_specific/cube_mob`: a slime's or magma cube's size.
     pub cube_size: Option<i32>,
+    /// `type_specific/raider`: whether it is in or near a raid, and whether it is a
+    /// captain (a patrol leader wearing the ominous banner).
+    pub raider: Option<(bool, bool)>,
 }
 
 /// `minecraft:entity_type` of an entity predicate: a type, a #tag or a list of types.
@@ -114,6 +117,10 @@ fn this_matches(t: &This, p: &Value) -> bool {
         "type_specific/sheep" => v["sheared"].as_bool().is_none_or(|s| t.sheared == Some(s)),
         "type_specific/fishing_hook" => v["in_open_water"].as_bool().is_none_or(|w| t.open_water == Some(w)),
         "type_specific/cube_mob" => t.cube_size.is_some_and(|s| range_ok(s as f64, &v["size"])),
+        // `RaiderPredicate`: both default to false.
+        "type_specific/raider" => t.raider.is_some_and(|(has_raid, captain)| {
+            v["has_raid"].as_bool().unwrap_or(false) == has_raid && v["is_captain"].as_bool().unwrap_or(false) == captain
+        }),
         "flags" => v.as_object().is_some_and(|o| o.iter().all(|(f, want)| f == "is_on_fire" && want.as_bool() == Some(t.on_fire))),
         _ => false,
     })
