@@ -2,6 +2,7 @@
 
 use super::codec::{FrameReader, FrameWriter};
 use super::packets::{JavaPut, angle, cb, offline_uuid, sb, status_json, unpack_block_pos};
+use super::signed;
 use crate::config::Config;
 use crate::data::java_blocks::shown;
 use crate::data::{self, generated as ids};
@@ -373,7 +374,7 @@ async fn status(c: &mut Conn, cfg: &Config, game: &GameHandle, shared: &Shared) 
                             // hide-online-players: the count without names.
                             let live = &game.control;
                             let sample = (!live.hide_online_players.load(std::sync::atomic::Ordering::Relaxed)).then(|| game.player_sample());
-                            let json: Arc<str> = status_json(&live.motd(), game.online(), live.max_players().max(0) as usize, sample.as_deref(), shared.favicon.as_deref(), &cfg.status_contact_details).into();
+                            let json: Arc<str> = status_json(&live.motd(), game.online(), live.max_players().max(0) as usize, sample.as_deref(), shared.favicon.as_deref(), super::services::enforce_secure_chat(), &cfg.status_contact_details).into();
                             *cached = Some((std::time::Instant::now(), json.clone()));
                             json
                         }
@@ -548,6 +549,7 @@ async fn login(
         }
         c.rd.enable_encryption(&keys.client_to_server_key, &keys.client_to_server_iv);
         c.wr.enable_encryption(&keys.server_to_client_key, &keys.server_to_client_iv);
+        super::services::ready().await;
     }
 
     // Offline mode with skins.offline_lookup: the skin of the Mojang account by this name.
@@ -837,6 +839,8 @@ pub struct Record {
     allows_listing: bool,
     chat_mode: u8,
     chat_index: i32,
+    /// Signed chat: the player's key and where client and server are in step.
+    chat: signed::Record,
     dim: String,
     sneaking: bool,
     teleport_id: i32,
@@ -977,6 +981,11 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: crate::game::Resume, 
     let mut p = Play::new(c, &cfg, &game, &join, name, uuid, properties, view, tune, rec.sim_view, rec.allows_listing);
     // The client counts chat messages: the count goes on where the old process stopped.
     (p.chat_mode, p.chat_index) = (rec.chat_mode, rec.chat_index);
+    // Its login packet said whether chat is secure, so that stays as it is.
+    *p.chat = signed::State::restore(&rec.chat);
+    if let Some(key) = p.chat.key() {
+        game.send(ToGame::ChatKey { id: join.id, key: key.clone() });
+    }
     p.sneaking = rec.sneaking;
     p.teleport_id = rec.teleport_id.max(1);
     p.companion = rec.companion;
@@ -1104,6 +1113,10 @@ struct Play {
     /// chat messages sent so far (each player chat packet carries it; a gap disconnects).
     chat_mode: u8,
     chat_index: i32,
+    /// Signed chat (signed.rs).
+    chat: Box<signed::State>,
+    /// The commands the client was last told of (`Event::Commands`).
+    commands: (u8, Option<Arc<crate::command::tree::Tree>>),
     /// What the client holds that only it and this connection know of: tab list entries,
     /// boss bars, scoreboard objectives and teams. A live update's next process has the
     /// client forget them before it sends its own.
@@ -1169,6 +1182,8 @@ impl Play {
             kicked: false,
             chat_mode: 0,
             chat_index: 0,
+            chat: Box::new(signed::State { secure: super::services::enforce_secure_chat(), ..Default::default() }),
+            commands: (0, None),
             sim_view,
             listing,
             tab: HashSet::new(),
@@ -1199,6 +1214,7 @@ impl Play {
             allows_listing: self.listing,
             chat_mode: self.chat_mode,
             chat_index: self.chat_index,
+            chat: self.chat.record(),
             dim: self.dim.key().to_string(),
             sneaking: self.sneaking,
             teleport_id: self.teleport_id,
@@ -1459,6 +1475,7 @@ impl Play {
         let id = self.id;
         let view = self.view;
         let real = self.real_radius();
+        let secure = self.chat.secure;
         let mut info = Vec::new();
         self.spawn_info(&mut info);
         self.c.send(cb::LOGIN, |b| {
@@ -1477,7 +1494,7 @@ impl Play {
             b.bool(false); // limited crafting
             b.extend_from_slice(&info);
             b.bool(false); // online mode
-            b.bool(false); // enforces secure chat
+            b.bool(secure); // enforces secure chat
         });
         let difficulty = self.difficulty;
         self.c.send(cb::CHANGE_DIFFICULTY, |b| {
@@ -1489,7 +1506,7 @@ impl Play {
         let r = crate::game::recipe::recipes();
         self.c.send(cb::UPDATE_RECIPES, |b| b.bytes(&r.update_recipes));
         // Tab list: ourselves and everyone already online.
-        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, properties: self.properties.clone(), bedrock: None, skin: None, equipment: Arc::new(Default::default()), look: Default::default(), dim: self.dim, shoulders: [None; 2] };
+        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, properties: self.properties.clone(), bedrock: None, skin: None, equipment: Arc::new(Default::default()), look: Default::default(), dim: self.dim, shoulders: [None; 2], chat_key: None };
         self.player_info_add(std::iter::once(&me).chain(others.iter()));
         for o in others {
             if o.dim == self.dim {
@@ -1588,7 +1605,7 @@ impl Play {
         self.abilities();
         let r = crate::game::recipe::recipes();
         self.c.send(cb::UPDATE_RECIPES, |b| b.bytes(&r.update_recipes));
-        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, properties: self.properties.clone(), bedrock: None, skin: None, equipment: Arc::new(Default::default()), look: Default::default(), dim: self.dim, shoulders: [None; 2] };
+        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, properties: self.properties.clone(), bedrock: None, skin: None, equipment: Arc::new(Default::default()), look: Default::default(), dim: self.dim, shoulders: [None; 2], chat_key: None };
         self.player_info_add(std::iter::once(&me).chain(others.iter()));
         for o in others {
             if o.dim == self.dim {
@@ -1657,6 +1674,7 @@ impl Play {
         let list: Vec<_> = players.collect();
         self.tab.extend(list.iter().map(|p| p.uuid));
         let gm = self.gamemode;
+        let now = signed::now_ms();
         self.c.send(cb::PLAYER_INFO_UPDATE, |b| {
             // add_player, initialize_chat, update_game_mode, update_listed, update_latency,
             // update_display_name, update_list_order, update_hat
@@ -1666,7 +1684,7 @@ impl Play {
                 b.uuid(&p.uuid);
                 b.str(&p.name);
                 put_properties(b, &p.properties);
-                b.bool(false); // chat session
+                put_chat_key(b, p.chat_key.as_deref(), now);
                 b.var(gm as i32);
                 b.bool(true); // listed
                 b.var(0); // latency
@@ -2030,15 +2048,38 @@ impl Play {
             }
             sb::CHAT => {
                 let msg = r.str(256)?;
-                let sent = (r.i64_be()?, r.i64_be()?);
+                let (timestamp, salt) = (r.i64_be()?, r.i64_be()?);
+                let signature = if r.bool()? { Some(signature(&mut r)?) } else { None };
+                let Some(last_seen) = self.last_seen(&mut r)? else { return Ok(()) };
                 // `tryHandleChat`: characters that can't be typed kick; with chat hidden
                 // in the client's settings nothing is said.
                 if !msg.chars().all(crate::game::chat::allowed_char) {
                     self.kick_now(&crate::text::Text::key("multiplayer.disconnect.illegal_characters"));
                 } else if self.chat_mode == 2 {
                     self.raw_system_chat(&crate::text::Text::key("chat.disabled.options").color("red"), false);
-                } else if !msg.is_empty() {
-                    self.game.send(ToGame::Chat { id: me, msg: msg.to_string(), sent });
+                } else {
+                    let body = signed::Body { content: msg.to_string(), timestamp, salt, last_seen };
+                    match self.chat.decoder.unpack(self.uuid, self.chat.secure, signature, body, signed::now_ms()) {
+                        Ok(signed) => self.game.send(ToGame::Chat { id: me, msg: msg.to_string(), signed: Some(Box::new(signed)) }),
+                        Err(why) => {
+                            self.log_refused(why);
+                            self.chat_refused(why);
+                        }
+                    }
+                }
+            }
+            sb::CHAT_ACK => {
+                if !self.chat.seen.apply_offset(r.var()?) {
+                    self.kick_now(&crate::text::Text::key("multiplayer.disconnect.chat_validation_failed"));
+                }
+            }
+            sb::CHAT_SESSION_UPDATE => {
+                use signed::NewKey;
+                let key = signed::ChatKey::read(&mut r)?;
+                match self.chat.announce(self.uuid, key, super::services::keys().as_deref()) {
+                    NewKey::Taken(key) => self.game.send(ToGame::ChatKey { id: me, key }),
+                    NewKey::Kick(why) => self.kick_now(&crate::text::Text::key(why)),
+                    NewKey::Ignored => {}
                 }
             }
             // A dialog button's custom click: an id, then (length-prefixed) the payload
@@ -2059,13 +2100,21 @@ impl Play {
                 }
             }
             sb::CHAT_COMMAND | sb::CHAT_COMMAND_SIGNED => {
-                // Signed commands carry signatures for message arguments; Flint, like an
-                // offline-mode server, runs the command text either way.
                 let line = r.str(32767)?.to_string();
+                // Commands with messages (/msg, /me...) come with those signed.
+                let signed = if id == sb::CHAT_COMMAND_SIGNED {
+                    let Some(s) = self.command_signatures(&mut r)? else { return Ok(()) };
+                    Some(s)
+                } else {
+                    None
+                };
                 if !line.chars().all(crate::game::chat::allowed_char) {
                     self.kick_now(&crate::text::Text::key("multiplayer.disconnect.illegal_characters"));
                 } else {
-                    self.game.send(ToGame::Command { id: me, line });
+                    match self.signed_args(&line, signed) {
+                        Ok(signed) => self.game.send(ToGame::Command { id: me, line, signed }),
+                        Err(why) => self.chat_refused(why),
+                    }
                 }
             }
             sb::COMMAND_SUGGESTION => {
@@ -2494,7 +2543,11 @@ impl Play {
             }
             Event::Message { text, overlay } => self.system_chat(text, *overlay),
             Event::ChatLine(line) => self.chat_line(line),
-            Event::Commands { level, tree } => self.send_commands(*level, tree.as_deref()),
+            Event::Commands { level, tree } => {
+                self.commands = (*level, tree.clone());
+                self.send_commands(*level, tree.as_deref());
+            }
+            Event::ChatKey { uuid, key } => self.chat_key(uuid, key),
             Event::Tags(body) => self.c.send(cb::UPDATE_TAGS, |b| b.bytes(body)),
             Event::Suggestions { transaction, start, len, list } => self.send_suggestions(*transaction, *start, *len, list),
             Event::Kick(reason) => {
@@ -3414,6 +3467,30 @@ fn legacy_status(first: &[u8], motd: &str, online: usize, max: usize, allowed_id
 /// `Mth.lerp(0.75, received, average)`: the new smoothed packets-per-second figure.
 fn packet_average(received: u32, average: f32) -> f32 {
     received as f32 + 0.75 * (average - received as f32)
+}
+
+/// A player's chat session on the tab list (`RemoteChatSession.Data`): the key their
+/// messages are signed with, or none (`ServerPlayer.getChatSession`: nor one that ran out).
+fn put_chat_key(b: &mut Vec<u8>, key: Option<&signed::ChatKey>, now: i64) {
+    let key = key.filter(|k| !k.expired(now));
+    b.bool(key.is_some());
+    if let Some(k) = key {
+        k.write(b);
+    }
+}
+
+/// A chat signature in a packet.
+fn signature(r: &mut Reader) -> io::Result<signed::Signature> {
+    let b = r.take(signed::SIGNATURE_BYTES)?;
+    Ok(Arc::new(b.try_into().expect("as long as asked for")))
+}
+
+/// What a signed command packet has after the command: the signatures by argument name, and
+/// when and after which messages it was sent (`content` stays empty: the server reads the
+/// arguments from the command).
+struct CommandSignatures {
+    signatures: Vec<(String, signed::Signature)>,
+    sent: signed::Body,
 }
 
 fn put_properties(b: &mut Vec<u8>, props: &[super::auth::Property]) {

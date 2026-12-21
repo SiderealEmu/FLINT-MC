@@ -821,6 +821,7 @@ level_type = "normal"     # terrain for a new world: normal (vanilla's) or flat
 seed = ""                 # seed for a new world; empty picks a random one
 generation_threads = 0    # terrain threads; 0 = one fewer than the CPU cores
 online_mode = true        # verify Mojang / Xbox Live accounts and encrypt; false for LAN or a proxy
+enforce_secure_profile = true   # Java players' chat must be signed with their account's key
 compression_level = 4     # 1-9; chunks are precompressed once, so this mainly affects other packets
 worker_threads = 0        # 0 = one per CPU core
 op_permission_level = 4   # level /op gives (1-4)
@@ -1077,6 +1078,15 @@ identity, so a login naming a player who is already on the console is taken as a
   its online mode no longer works against Flint. The real Mojang and Xbox Live
   services could not be reached from the test machine, so a login with real accounts is
   still to be confirmed.
+- **Signed chat.** [`tools/signed_chat_bot.py`](../tools/signed_chat_bot.py) plays three
+  accounts against [`tools/fake_services.py`](../tools/fake_services.py), a local stand-in for
+  Mojang's session and key services that a vanilla server can be pointed at too. They send
+  chat keys, sign what they say in chat and in commands, and break the rules in every way
+  the server has an answer for (forged, expired and older keys, wrong, missing, repeated and
+  reordered signatures, wrong claims about the messages they saw). Each checks what it gets
+  like the real client: signatures, order, the signature cache. Vanilla 26.4.1 and Flint gave
+  the same 322 lines with `enforce_secure_profile` on, the same 327 with it off, and the same
+  log. With `upgrade` it chats across a live update.
 - **Independent Bedrock client.** The PrismarineJS `bedrock-protocol` client for 1.26.70
   logged in, spawned, decoded all 317 chunks and the StartGame packet, and exchanged chat
   with a Java player. Two of these clients saw each other (player list with their 256×256
