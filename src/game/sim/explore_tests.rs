@@ -13,7 +13,7 @@ use crate::world::GenOptions;
 use crate::world::worldgen::structure;
 
 fn open(dir: &std::path::Path) -> Sim {
-    let opts = GenOptions { level_type: "normal".into(), seed: "12345".into(), threads: 2 };
+    let opts = GenOptions { level_type: "normal".into(), seed: "12345".into(), threads: 2, far: None };
     let world = World::open_with(dir, 1, 256, &opts).unwrap();
     Sim::new(world, Arc::new(AtomicUsize::new(0)), Settings::default())
 }

@@ -100,7 +100,7 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
     };
     // A world made now takes server.properties' hardcore; an existing one keeps its own.
     let fresh = !std::path::Path::new(&cfg.world).join("level.dat").exists();
-    let gen_opts = world::GenOptions { level_type: cfg.level_type.clone(), seed: cfg.seed.clone(), threads: cfg.generation_threads };
+    let gen_opts = world::GenOptions { level_type: cfg.level_type.clone(), seed: cfg.seed.clone(), threads: cfg.generation_threads, far: cfg.far_terrain.options() };
     let world = match world::World::open_with(std::path::Path::new(&cfg.world), cfg.compression_level, cfg.java.compression_threshold, &gen_opts) {
         Ok(w) => w,
         Err(e) => {
@@ -114,8 +114,8 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
     }
     let settings = game::Settings {
         max_players: cfg.max_players,
-        view_distance: cfg.view_distance as i32,
-        simulation_distance: cfg.simulation_distance.clamp(2, cfg.view_distance.max(2)) as i32,
+        view_distance: cfg.real_view() as i32,
+        simulation_distance: cfg.simulation_distance.clamp(2, cfg.real_view().max(2)) as i32,
         gamemode: cfg.gamemode_id(),
         difficulty: cfg.difficulty_id(),
         pvp: cfg.pvp,

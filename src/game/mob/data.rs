@@ -119,12 +119,15 @@ pub struct Synced {
     pub ranged: bool,
     /// Wears a saddle (Java shows it from the equipment; Bedrock from an actor flag).
     pub saddled: bool,
+    /// Shakes because it is turning into something where it stands (a hoglin or piglin
+    /// outside the Nether: Java clients work it out themselves; Bedrock has an actor flag).
+    pub shaking: bool,
 }
 
 impl Synced {
     pub fn new(ty: u16) -> Synced {
         let layout = LAYOUT[ty as usize];
-        Synced { ty, vals: layout.iter().map(|&s| Value::zero(s)).collect(), set: 0, riding: false, ranged: false, saddled: false }
+        Synced { ty, vals: layout.iter().map(|&s| Value::zero(s)).collect(), set: 0, riding: false, ranged: false, saddled: false, shaking: false }
     }
 
     #[inline]
@@ -149,7 +152,7 @@ pub struct Data {
     /// changes back within a tick (a goal that stops and restarts) is not sent again.
     /// Vanilla sends those; clients see nothing new in them.
     before: Vec<(u8, Value)>,
-    /// `Synced.riding`, `ranged` or `saddled` changed since the last `take_dirty` (only Bedrock needs to hear).
+    /// `Synced.riding`, `ranged`, `saddled` or `shaking` changed since the last `take_dirty` (only Bedrock needs to hear).
     pub riding_dirty: bool,
 }
 
@@ -169,6 +172,13 @@ impl Data {
     pub fn set_saddled(&mut self, on: bool) {
         if self.cur.saddled != on {
             Arc::make_mut(&mut self.cur).saddled = on;
+            self.riding_dirty = true;
+        }
+    }
+    /// Mark the mob as shaking or not (`Synced.shaking`).
+    pub fn set_shaking(&mut self, on: bool) {
+        if self.cur.shaking != on {
+            Arc::make_mut(&mut self.cur).shaking = on;
             self.riding_dirty = true;
         }
     }

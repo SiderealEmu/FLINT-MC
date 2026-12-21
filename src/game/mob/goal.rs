@@ -231,6 +231,9 @@ pub struct Ai {
     /// Entities this mob can or cannot see this tick (vanilla `Sensing`).
     pub seen: Vec<i32>,
     pub unseen: Vec<i32>,
+    /// Brain AI (see `brain`): what the mob remembers, and its sensors and behaviours.
+    pub mind: super::brain::Mind,
+    pub brain: Option<Box<super::brain::Brain>>,
 }
 
 impl Ai {

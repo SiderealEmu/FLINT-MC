@@ -202,7 +202,7 @@ fn class_limit(configured: u32, view: i32) -> i32 {
 
 impl Limits {
     pub fn of(cfg: &Config) -> Self {
-        let view = (cfg.view_distance as i32).max(2);
+        let view = (cfg.max_view() as i32).max(2);
         let t = &cfg.tuning;
         Self {
             enabled: t.enabled,

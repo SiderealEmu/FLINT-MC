@@ -142,6 +142,8 @@ mod zombie_kin_tests;
 #[cfg(test)]
 mod witch_tests;
 #[cfg(test)]
+mod brain_tests;
+#[cfg(test)]
 mod nether_tests;
 mod redstone;
 #[cfg(test)]

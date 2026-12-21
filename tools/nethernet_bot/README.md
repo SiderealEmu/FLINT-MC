@@ -17,6 +17,7 @@ go build -o nethernet_bot .
 ./nethernet_bot tune http://HOST:19132          # device-aware tuning, server with default settings
 ./nethernet_bot tune http://HOST:19132 12 6 10  # ... with view_distance 12 and [tuning] limits 6 (weak) and 10 (mid-range)
 ./nethernet_bot skins raknet:HOST:19132 10      # join with a skin, print the skins of everyone listed
+./nethernet_bot far http://HOST:19132 HOST:25575   # far terrain: surface chunks past the real distance (see far.go for the server settings)
 ```
 
 With `DUMP=<file>`, `join` and `lanjoin` also record every packet (one line each: time,

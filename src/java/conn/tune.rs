@@ -129,19 +129,57 @@ impl Play {
         self.apply_view();
     }
 
+    /// The view distance this player gets in the world they are in. Where the world has
+    /// surface chunks it can reach past the server's view distance.
+    fn world_view(&self) -> u32 {
+        let tuned = self.tune.tuner.view() as u32;
+        if self.world.far_options().is_some() { tuned } else { tuned.min(self.max_view.max(2)) }
+    }
+
+    /// How far around the player chunks are the real ones (the rest of the view is shown
+    /// as seen from afar: `world::far`).
+    pub(super) fn real_radius(&self) -> i32 {
+        self.world.far_options().map_or(self.view as i32, |o| o.real_distance.min(self.view as i32))
+    }
+
+    /// Whether the chunk should be sent: the client lacks it, or has it only as seen from
+    /// afar and the player is near it now.
+    pub(super) fn wants_chunk(&self, p: ChunkPos) -> bool {
+        if !self.loaded.contains(&p) {
+            return true;
+        }
+        let r = self.real_radius();
+        self.far_sent.contains(&p) && (p.x - self.center.x).abs() <= r && (p.z - self.center.z).abs() <= r
+    }
+
     /// Use the tuned view distance, telling the client and the game when it changed.
     pub(super) fn apply_view(&mut self) {
-        let view = self.tune.tuner.view() as u32;
+        let view = self.world_view();
         if view == self.view {
             return;
         }
         self.view = view;
-        // The client keeps chunks only within the distance the server last named.
-        self.c.send(cb::SET_CHUNK_CACHE_RADIUS, |b| b.var(view as i32));
-        let sim = (view as i32).min(self.sim_distance);
-        self.c.send(cb::SET_SIMULATION_DISTANCE, |b| b.var(sim));
-        self.game.send(ToGame::ChunkRadius { id: self.id, radius: view as i32 });
+        self.send_view();
         self.update_chunks(true);
+    }
+
+    /// Tell the client and the game how far this player sees and how far the world around
+    /// them is real.
+    fn send_view(&mut self) {
+        let (view, real) = (self.view as i32, self.real_radius());
+        // The client keeps chunks only within the distance the server last named.
+        self.c.send(cb::SET_CHUNK_CACHE_RADIUS, |b| b.var(view));
+        // The client runs its side of the world no farther than the server runs its own.
+        let sim = real.min(self.sim_distance);
+        self.c.send(cb::SET_SIMULATION_DISTANCE, |b| b.var(sim));
+        self.game.send(ToGame::ChunkRadius { id: self.id, radius: real });
+    }
+
+    /// The player is in another world now: its view distance may differ (surface chunks
+    /// are the overworld's).
+    pub(super) fn view_for_world(&mut self) {
+        self.view = self.world_view();
+        self.send_view();
     }
 
     /// Runs after every turn of the connection's loop.
