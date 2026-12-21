@@ -1818,11 +1818,24 @@ impl Sim {
 
     /// `BellBlock.attemptToRing`: the bell swings away from `dir`.
     fn ring_bell_towards(&mut self, state: u16, p: P, dir: u8) {
+        self.ring_bell_by(state, p, dir, self.eng.actor);
+    }
+
+    fn ring_bell_by(&mut self, state: u16, p: P, dir: u8, by: Option<i32>) {
         self.play(p, "block.bell.use", "block.bell.hit", 2.0, 1.0);
         self.block_event(p, kind::block(state), 1, dir as i32);
         // The bell's block entity takes the event: villagers near it hear it.
         self.bell_heard(p);
-        self.game_event_at(GameEvent::BlockChange, p, GameCtx::maybe(self.eng.actor));
+        self.game_event_at(GameEvent::BlockChange, p, GameCtx::maybe(by));
+    }
+
+    /// `BellBlock.attemptToRing(mob, level, pos, null)`: a villager rings the village bell
+    /// before a raid, towards the bell's facing.
+    pub(super) fn mob_ring_bell(&mut self, p: P, by: i32) {
+        let state = self.bs(p);
+        if kind::of(state) == Kind::Bell {
+            self.ring_bell_by(state, p, facing(state), Some(by));
+        }
     }
 
     /// `BellBlock.onHit` with `requireHitFromCorrectSide`: a player's click or a projectile
