@@ -588,7 +588,8 @@ pub enum ToGame {
     /// A spear's jab.
     Stab { id: i32 },
     /// Mine a block. `seq` is echoed back in `Event::BlockAck` (Java; 0 for Bedrock).
-    Dig { id: i32, action: Dig, x: i32, y: i32, z: i32, seq: i32 },
+    /// `face` is the side that is dug at.
+    Dig { id: i32, action: Dig, x: i32, y: i32, z: i32, face: u8, seq: i32 },
     /// Right-click on a block face with `hand` (0 main, 1 off). Cursor is within the block.
     UseItemOn { id: i32, hand: u8, x: i32, y: i32, z: i32, face: u8, cursor: [f32; 3], sneaking: bool, seq: i32 },
     /// The player pressed or let go of sneak (spectators stop spectating).

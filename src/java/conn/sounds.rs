@@ -18,13 +18,13 @@ pub(super) fn sound_source(name: &str) -> i32 {
         ("entity", "firework_rocket") if rest.ends_with("launch") => AMBIENT,
         ("entity", "silverfish" | "zombie") => HOSTILE,
         ("entity", "arrow") if rest.ends_with("shoot") || rest.ends_with("hit_player") => PLAYERS,
-        ("entity", "egg" | "splash_potion" | "player" | "generic" | "item") => PLAYERS,
+        ("entity", "egg" | "ice_ball" | "splash_potion" | "player" | "generic" | "item") => PLAYERS,
         ("entity", _) => NEUTRAL,
         ("item", "axe" | "shovel" | "shears" | "brush" | "crop" | "hoe" | "honeycomb" | "bone_meal" | "firecharge" | "ink_sac" | "glow_ink_sac") => BLOCKS,
         ("item", "bucket") if rest.starts_with("bucket.empty") => BLOCKS,
         ("item", "bottle" | "lead") => NEUTRAL,
         ("item", "crossbow" | "trident") if rest.contains(".hit") || rest.ends_with("return") => NEUTRAL,
-        ("item", _) => PLAYERS,
+        ("item" | "ui", _) => PLAYERS,
         _ => BLOCKS,
     }
 }

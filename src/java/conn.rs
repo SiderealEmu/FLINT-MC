@@ -2157,16 +2157,16 @@ impl Play {
             sb::PLAYER_ACTION => {
                 let action = r.var()?;
                 let (x, y, z) = unpack_block_pos(r.i64_be()?);
-                let _face = r.u8()?;
+                let face = r.u8()? % 6;
                 let seq = r.var()?;
-                let dig = |a| ToGame::Dig { id: me, action: a, x, y, z, seq };
+                let dig = |a| ToGame::Dig { id: me, action: a, x, y, z, face, seq };
                 match action {
                     0 => {
                         self.game.send(dig(Dig::Start));
                         // A plugin's block is dug by the server (`plugin_blocks`): the
                         // dig is to finish by itself, the client never says it has.
                         if self.begin_slow_dig([x, y, z]) {
-                            self.game.send(ToGame::Dig { id: me, action: Dig::Finish, x, y, z, seq: 0 });
+                            self.game.send(ToGame::Dig { id: me, action: Dig::Finish, x, y, z, face, seq: 0 });
                         }
                     }
                     2 => {

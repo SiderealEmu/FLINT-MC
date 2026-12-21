@@ -25,6 +25,9 @@ mod bonemeal;
 mod books;
 mod brush;
 mod conduit;
+mod block_touch;
+#[cfg(test)]
+mod block_touch_tests;
 mod coral;
 #[cfg(test)]
 mod springs_tests;
@@ -1341,8 +1344,11 @@ impl Sim {
                 }
                 self.broadcast(Event::Swing { id });
             }
-            ToGame::Dig { id, action, x, y, z, seq } => {
+            ToGame::Dig { id, action, x, y, z, face, seq } => {
                 self.dig(id, action, x, y, z);
+                if let Some(d) = self.players.get_mut(&id).and_then(|p| p.dig.as_mut()).filter(|_| action == Dig::Start) {
+                    d.face = face;
+                }
                 self.ack(id, seq);
             }
             ToGame::UseItemOn { id, hand, x, y, z, face, cursor, sneaking, seq } => {
@@ -2314,7 +2320,8 @@ impl Sim {
 
         // Mining progress: crack overlay for others, and delayed breaks.
         let mut finish_dig = None;
-        if let Some((x, y, z, dstate, start, finishing, stage0)) = p.dig.as_ref().map(|d| (d.x, d.y, d.z, d.state, d.start, d.finishing, d.stage)) {
+        let mut dug = None;
+        if let Some((x, y, z, dstate, start, finishing, stage0, face)) = p.dig.as_ref().map(|d| (d.x, d.y, d.z, d.state, d.start, d.finishing, d.stage, d.face)) {
             let state = world.get_block(x, y, z);
             if state != dstate {
                 p.dig = None;
@@ -2328,7 +2335,16 @@ impl Sim {
                     p.dig.as_mut().unwrap().stage = stage;
                     broadcast_to(&self.players, Event::BreakProgress { by: id, x, y, z, stage, ticks: (1.0 / per_tick.max(1e-4)).ceil().min(60000.0) as u16 });
                 }
+                // `ServerPlayerGameMode.tick`: bits of the block fly off (2019), every fourth
+                // tick with the sound of the blow (2020). BDS sends its cracks instead.
+                if !finishing && progress <= 1.0 {
+                    let java = if (tick - start) % 4 == 0 { 2020 } else { 2019 };
+                    dug = Some(Event::LevelEvent { x, y, z, java, bedrock: 0, data: face as i32 });
+                }
             }
+        }
+        if let Some(e @ Event::LevelEvent { x, y, z, .. }) = dug {
+            self.broadcast_near([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5], 64.0, e);
         }
         if let Some((x, y, z)) = finish_dig {
             self.destroy_block(id, x, y, z);
@@ -2593,6 +2609,9 @@ impl Sim {
                 }
                 // Vanilla `attack`: a Bedrock punch takes the book off a lectern.
                 self.block_attack(id, [x, y, z], state);
+                if registry().info(world.get_block(x, y, z)).has(flag::AIR) {
+                    return; // a dragon egg jumped away
+                }
                 let Some(p) = self.players.get_mut(&id) else { return };
                 if p.gamemode == 1 {
                     let held = p.inv.held().info();
@@ -2624,7 +2643,7 @@ impl Sim {
                 if per_tick >= 1.0 {
                     self.destroy_block(id, x, y, z);
                 } else {
-                    p.dig = Some(DigState { x, y, z, state, start: self.tick, stage: -1, finishing: false });
+                    p.dig = Some(DigState { x, y, z, state, start: self.tick, face: 1, stage: -1, finishing: false });
                 }
             }
             Dig::Abort => {
@@ -2703,11 +2722,12 @@ impl Sim {
             self.wire_player_will_destroy([x, y, z], state, tool.info().name == "shears");
         }
         // The other half of a door, bed or tall plant goes without dropping anything.
+        let mut whole = false;
         if let Some((ox, oy, oz)) = place::other_half(x, y, z, state) {
             let o = world.get_block(ox, oy, oz);
             if reg.block_of(o).name == reg.block_of(state).name {
-                let rest = if reg.prop(o, "waterlogged") == Some("true") { ids::WATER } else { ids::AIR };
-                self.set_block_flags([ox, oy, oz], rest, update::fl::ALL | update::fl::SUPPRESS_DROPS);
+                whole = true;
+                self.set_block_flags([ox, oy, oz], super::fluid::legacy_block(o), update::fl::ALL | update::fl::SUPPRESS_DROPS);
             }
         }
         // `Block.playerWillDestroy`: piglins mind who breaks gold or a chest, and the break
@@ -2718,8 +2738,8 @@ impl Sim {
         self.game_event_at(GameEvent::BlockDestroy, [x, y, z], GameCtx::by_block(Some(id), state));
         // A container's screens close first (writing it back), then its block entity goes.
         let be = self.take_block_entity([x, y, z]);
-        let after = if reg.prop(state, "waterlogged") == Some("true") { ids::WATER } else { ids::AIR };
-        self.set_block(x, y, z, after, true);
+        // `Level.removeBlock`: the water it stood in stays (kelp and seagrass always have some).
+        self.set_block(x, y, z, super::fluid::legacy_block(state), true);
         self.broadcast(Event::BlockBroken { by: id, x, y, z, state });
         let name = reg.block_of(state).name;
         let shulker = name.ends_with("shulker_box");
@@ -2753,7 +2773,7 @@ impl Sim {
         if survival && harvest {
             // The player is the loot's "this" entity (chorus flowers and snow check for one).
             let this = super::loot::This { on_fire: self.players.get(&id).is_some_and(|p| p.env.fire > 0), ..Default::default() };
-            let drops = super::loot::block_drops_by(place::loot_half(state), Some(&tool), be.as_ref(), Some(&this));
+            let drops = super::loot::block_drops_by(if whole { place::loot_half(state) } else { state }, Some(&tool), be.as_ref(), Some(&this));
             for d in drops {
                 self.pop_resource(x, y, z, d);
             }
@@ -3166,6 +3186,37 @@ impl Sim {
         if self.item_use_on(id, hand, slot, [x, y, z], face, sneaking) {
             return;
         }
+        if info.class == "PlaceOnFluidBlockItem" {
+            // Lily pads and frogspawn go on the water in view (`use_item`), never on the
+            // block behind it. Bedrock clients send the water itself as the clicked block.
+            if self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Bedrock) && crate::game::fluid::of(clicked).source {
+                self.place_held_block(id, hand, slot, stack, &Ctx { y: y + 1, ..c });
+            }
+            return;
+        }
+        self.place_held_block(id, hand, slot, stack, &c);
+    }
+
+    /// `PlaceOnFluidBlockItem.use`: the view stops at still water; the block goes on top.
+    fn place_on_fluid(&mut self, id: i32, hand: u8) {
+        let Some(p) = self.players.get(&id) else { return };
+        let slot = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
+        let stack = p.inv.slots[slot].clone();
+        let (yaw, pitch) = (p.snap.pos.yaw, p.snap.pos.pitch);
+        let range = if p.gamemode == 1 { 5.0 } else { 4.5 };
+        let sneaking = p.env.sneaking;
+        let Some(([x, y, z], face)) = self.clip_view(p.eye(), yaw, pitch, range, true) else { return };
+        if !self.may_interact(id, [x, y, z]) {
+            return;
+        }
+        self.place_held_block(id, hand, slot, stack, &Ctx { x, y: y + 1, z, face, cursor: [0.5; 3], yaw, pitch, sneaking });
+    }
+
+    /// `BlockItem.useOn`: puts the block of the stack in `slot` where the click says.
+    fn place_held_block(&mut self, id: i32, hand: u8, slot: usize, stack: ItemStack, c: &Ctx) {
+        let world = self.world.clone();
+        let info = stack.info();
+        let face = c.face;
         // A plugin block's item places its block (the item itself is a plain carrier).
         let plugin_block = crate::plugin::content::get().and_then(|c| c.placed_by(&stack));
         let (block, wall_block) = plugin_block.map_or((info.block, info.wall_block), |s| (s, items::NONE));
@@ -3177,7 +3228,7 @@ impl Sim {
         if info.class == "GameMasterBlockItem" && !self.game_master(id) {
             return;
         }
-        let Some(mut changes) = place::place(&world, &c, block, wall_block, info.name) else { return };
+        let Some(mut changes) = place::place(&world, c, block, wall_block, info.name) else { return };
         // Placement states that depend on redstone (vanilla `getStateForPlacement`).
         if let Some(first) = changes.first_mut() {
             first.3 = self.redstone_placement_state([first.0, first.1, first.2], first.3);
@@ -3204,7 +3255,7 @@ impl Sim {
         self.game_event_at(GameEvent::BlockPlace, [main.0, main.1, main.2], GameCtx::by_block(Some(id), main.3));
         // `BlockItem.place` (placed_block), then `ItemStack.useOn` (item_used_on_block).
         self.adv_block_used(id, commands::triggers::kind::PLACED_BLOCK, [main.0, main.1, main.2], &stack);
-        self.adv_used_on_block(id, [x, y, z], &stack);
+        self.adv_used_on_block(id, [c.x, c.y, c.z], &stack);
         // `ItemStack.useOn`: an item that did something to a block counts as used.
         self.award_item_stat(id, super::stats::USED, stack.id, 1);
         let Some(p) = self.players.get_mut(&id) else { return };
@@ -3266,6 +3317,12 @@ impl Sim {
         }
         if buckets::bucket_content(info.name).is_some() {
             return self.use_bucket(id, hand, None);
+        }
+        if info.class == "PlaceOnFluidBlockItem" {
+            return self.place_on_fluid(id, hand);
+        }
+        if info.name.ends_with("_spawn_egg") {
+            return self.use_spawn_egg_on_water(id, hand);
         }
         if info.consume_ticks == 0 && self.swap_equipment(id, hand) {
             return;

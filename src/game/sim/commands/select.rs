@@ -697,7 +697,9 @@ pub(in crate::game::sim) fn item_name(stack: &ItemStack) -> Text {
 pub(in crate::game::sim) fn item_key(id: u16) -> String {
     let name = crate::data::items::item(id).name;
     let block = format!("block.minecraft.{name}");
-    if crate::text::lang().contains_key(&block) && !crate::text::lang().contains_key(&format!("item.minecraft.{name}")) {
+    // Three blocks whose item goes by its own name (`useItemDescriptionPrefix`); for the
+    // others with both keys the block's is the one in use.
+    if crate::text::lang().contains_key(&block) && !matches!(name, "wheat" | "nether_wart" | "resin_clump") {
         block
     } else {
         format!("item.minecraft.{name}")

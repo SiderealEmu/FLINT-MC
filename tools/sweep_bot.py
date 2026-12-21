@@ -7,6 +7,9 @@
 #   python3 tools/sweep_bot.py run HOST PORT out.json [modes] [name,name]  (once per server)
 #   python3 tools/sweep_bot.py diff vanilla.json flint.json
 #
+# `@file` as the modes runs the cases in a file, one a line, such as `place stone`; the first word
+# of every case that differs is what `diff` prints, so its output cut down to those lines will do.
+#
 # Both servers: offline, flat world, spawn protection off. Needs vanilla's reports, see
 # interactbot.py. Things decided by chance differ from run to run: `run` a second time on the
 # vanilla server and give that file to diff as a third argument, to leave them out.
@@ -116,7 +119,9 @@ class Sweeper(Bot):
         x, z = self.x, self.z
         floor = 'grass_block' if mode == 'grass' else 'stone'
         self.cmds('gamemode survival', f'tp @s {x + 0.5} {Y} {z + 2.5} 180 60', 'clear @s',
-                  f'kill @e[type=!player,x={x},y={Y},z={z},distance=..24]',
+                  # Out of the way first: a mob goes on lying there for a second after it dies.
+                  f'execute as @e[type=!player,x={x},y={Y},z={z},distance=..24] at @s run tp @s ~ ~-100 ~',
+                  f'kill @e[type=!player,x={x},y={Y - 100},z={z},distance=..48]',
                   f'fill {self.at(-7, -4, -7)} {self.at(7, 7, 7)} air strict',
                   f'fill {self.at(-3, -1, -3)} {self.at(3, -1, 3)} {floor} strict',
                   f'kill @e[type=item,x={x},y={Y},z={z},distance=..24]', 'effect clear @s hunger')
@@ -182,7 +187,9 @@ def run(host, port, out, modes='', names=''):
     javabot.setup(host, int(port), '/tmp/cap', ITEM)
     modes = modes.split(',') if modes else list(MODES)
     only = set(names.split(',')) if names else None
-    todo = [(m, w) for m in modes for w in (ITEMS if m in ITEM_MODES else BLOCKS) if not only or w in only]
+    todo = [(m, w) for m in modes if m in MODES for w in (ITEMS if m in ITEM_MODES else BLOCKS) if not only or w in only]
+    if modes[0].startswith('@'):    # a file of cases, one a line: `place stone`
+        todo = [tuple(l.split()) for l in open(modes[0][1:]) if l.strip()]
     todo.reverse()
     total = len(todo); got = {}; lock = threading.Lock(); t0 = time.time()
     def work(i):

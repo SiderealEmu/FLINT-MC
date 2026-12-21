@@ -2254,7 +2254,7 @@ impl Conn {
                 };
                 if let Some(action) = dig {
                     if self.stage == Stage::Playing {
-                        self.game.send(ToGame::Dig { id: self.id, action, x: bx, y: by, z: bz, seq: 0 });
+                        self.game.send(ToGame::Dig { id: self.id, action, x: bx, y: by, z: bz, face: (face as u8).min(5), seq: 0 });
                     }
                 }
             }
