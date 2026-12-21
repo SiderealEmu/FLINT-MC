@@ -25,6 +25,8 @@ pub(super) struct Mobs {
     /// The vehicles with a chest among them (chest and hopper minecarts, chest boats), for
     /// hoppers looking for one; kept like `carts`.
     pub chests: std::collections::BTreeSet<i32>,
+    /// Item frames by the block they hang in (`sim/decor.rs`: comparators look them up).
+    pub frames: BTreeMap<[i32; 3], Vec<i32>>,
     /// The mobs each player has been shown.
     pub seen: HashMap<i32, HashSet<i32>>,
     /// How far pistons moved each entity this game tick on each axis (vanilla
@@ -312,7 +314,11 @@ impl Sim {
         if mob::vehicle::chest(&m).is_some() {
             self.mobs.chests.insert(id);
         }
+        let frame = mob::decor::is_frame(m.ty);
         self.mobs.list.insert(id, Box::new(m));
+        if frame {
+            self.index_frame(id);
+        }
         if let Some(v) = mount {
             // `setChickenJockey(true)` then `startRiding(chicken, false, false)`.
             if let Some(c) = self.mobs.list.get_mut(&v) {
@@ -662,6 +668,7 @@ impl Sim {
         m.uuid = uuid;
         (m.vehicle, m.passengers, m.controller, m.controlled_by_mob, m.boarding_cooldown) =
             (old.vehicle, old.passengers.clone(), old.controller, old.controlled_by_mob, old.boarding_cooldown);
+        mob::decor::carry_over(old, &mut m);
         m.tracker = track::Tracker::start(&m);
         self.mobs.list.insert(id, Box::new(m));
         for (pid, seen) in self.mobs.seen.iter_mut() {
@@ -693,6 +700,8 @@ impl Sim {
         self.load_tree(&c, 0, &mut |m, saved| {
             m.pos = pos;
             m.old_pos = pos;
+            // `snapTo` on something that hangs: it takes the block that holds the spot.
+            mob::decor::moved_to(m);
             if saved.get("UUID").is_none() {
                 m.uuid = Uuid::new_v4();
             }
@@ -908,6 +917,7 @@ impl Sim {
                     }
                     None => self.broadcast(Event::Sound { java, bedrock, pos, volume, pitch }),
                 },
+                Action::Decor(note) => self.decor_note(note),
                 Action::LevelEvent { pos: [x, y, z], java, bedrock, data } => self.broadcast(Event::LevelEvent { x, y, z, java, bedrock, data }),
                 Action::Remove(id) => {
                     if let Some(m) = self.mobs.list.get_mut(&id) {
@@ -1385,6 +1395,10 @@ impl Sim {
     /// collides with blocks.
     #[allow(dead_code)]
     pub(super) fn piston_move_entity(&mut self, id: i32, d: [f64; 3]) {
+        // `BlockAttachedEntity.move`: any move at all takes a frame or painting off its wall.
+        if d != [0.0; 3] && self.knock_off_hanging(id) {
+            return;
+        }
         if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] <= 1.0e-7 {
             return;
         }

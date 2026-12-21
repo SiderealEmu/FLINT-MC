@@ -1,0 +1,151 @@
+# Item frames, glow item frames and paintings: where they sit for each facing, what holds
+# them up, what knocks them off (damage, pistons, explosions, a block put into them, the
+# wall taken away, being moved), what they drop, and comparators reading a frame through
+# a block.
+area 4184 -16 4279 95
+# b: a frame on a wall, with an item
+cmd setblock 4201 -60 7 stone
+# d: a 4x3 painting on a wall
+cmd fill 4200 -60 15 4203 -58 15 stone
+# e: a comparator reading a frame through a block
+cmd setblock 4200 -60 24 stone
+cmd setblock 4201 -60 24 comparator[facing=west]
+cmd setblock 4202 -60 24 redstone_wire
+# f: a piston pushing a block into a frame
+cmd setblock 4199 -60 28 piston[facing=east]
+cmd setblock 4200 -60 28 stone
+# g: TNT beside a wall with a frame and a painting (far from the rest: blasts are random)
+cmd fill 4232 -60 31 4232 -58 33 obsidian
+# g2: TNT under water beside a frame
+cmd setblock 4250 -61 36 water
+# h: a frame whose wall goes away
+cmd setblock 4201 -60 39 stone
+# p: a frame held by a repeater
+cmd setblock 4201 -60 59 repeater[facing=north]
+# r: frames on every face of one block
+cmd setblock 4201 -58 64 stone
+step 5
+cmd summon item_frame 4201.3 -59.7 4.6 {Tags:["a"]}
+cmd summon item_frame 4201 -60 8 {Facing:3b,Tags:["b"],Item:{id:"minecraft:diamond",count:1},ItemRotation:3b}
+cmd summon glow_item_frame 4201 -60 12 {Facing:1b,Tags:["c"],Item:{id:"minecraft:stone",count:3},ItemRotation:11b}
+cmd summon painting 4201 -59 16 {facing:0b,variant:"minecraft:skeleton",Tags:["d"]}
+cmd summon painting 4201 -59 20 {facing:1b,variant:"minecraft:kebab",Tags:["d2"]}
+cmd summon item_frame 4199 -60 24 {Facing:4b,Tags:["e"],Item:{id:"minecraft:stone",count:1},ItemRotation:4b}
+cmd summon item_frame 4201 -60 28 {Facing:1b,Tags:["f"]}
+cmd summon item_frame 4231 -59 32 {Facing:4b,Tags:["g"]}
+cmd summon painting 4231 -60 31 {facing:1b,variant:"minecraft:kebab",Tags:["g1"]}
+cmd summon item_frame 4251 -60 36 {Facing:1b,Tags:["g2"]}
+cmd summon item_frame 4201 -60 40 {Facing:3b,Tags:["h"],Item:{id:"minecraft:stick",count:1}}
+cmd summon item_frame 4201 -60 44 {Facing:1b,Tags:["i"]}
+cmd summon item_frame 4201 -59 48 {Facing:2b,Fixed:1b,Tags:["j"],Item:{id:"minecraft:stick",count:1}}
+cmd summon item_frame 4201 -60 52 {Facing:1b,Tags:["k1"]}
+cmd summon item_frame 4201 -60 52 {Facing:1b,Tags:["k2"]}
+cmd summon item_frame 4203 -60 52 {Facing:1b,Tags:["k3"]}
+cmd summon glow_item_frame 4203 -60 52 {Facing:1b,Tags:["k4"]}
+cmd summon item_frame 4201 -60 56 {Facing:1b,Tags:["l"]}
+cmd summon item_frame 4201 -60 60 {Facing:3b,Tags:["p"]}
+cmd summon item_frame 4201 -59 64 {Facing:0b,Tags:["r0"]}
+cmd summon item_frame 4201 -57 64 {Facing:1b,Tags:["r1"]}
+cmd summon item_frame 4201 -58 63 {Facing:2b,Tags:["r2"]}
+cmd summon item_frame 4201 -58 65 {Facing:3b,Tags:["r3"]}
+cmd summon item_frame 4200 -58 64 {Facing:4b,Tags:["r4"]}
+cmd summon item_frame 4202 -58 64 {Facing:5b,Tags:["r5"]}
+cmd summon painting 4201 -59 68 {facing:1b,variant:"minecraft:pool",Tags:["m1"]}
+cmd summon painting 4201 -59 72 {facing:2b,variant:"minecraft:pointer",Tags:["m2"]}
+cmd summon painting 4201 -59 76 {facing:3b,variant:"minecraft:wanderer",Tags:["m3"]}
+cmd summon painting 4201.7 -58.2 80.9 {Tags:["m4"]}
+cmd summon item_frame 4201 -60 84 {Facing:1b,Tags:["q"],Item:{id:"minecraft:stick",count:1}}
+cmd summon item_frame 4201 -60 88 {Facing:1b,Tags:["o"]}
+probe a.pos data get entity @e[tag=a,limit=1] Pos
+probe a.rot data get entity @e[tag=a,limit=1] Rotation
+probe a.facing data get entity @e[tag=a,limit=1] Facing
+probe a.block data get entity @e[tag=a,limit=1] block_pos
+probe b.pos data get entity @e[tag=b,limit=1] Pos
+probe b.rot data get entity @e[tag=b,limit=1] Rotation
+probe b.item data get entity @e[tag=b,limit=1] Item.id
+probe b.itemrot data get entity @e[tag=b,limit=1] ItemRotation
+probe c.pos data get entity @e[tag=c,limit=1] Pos
+probe c.rot data get entity @e[tag=c,limit=1] Rotation
+probe c.count data get entity @e[tag=c,limit=1] Item.count
+probe c.itemrot data get entity @e[tag=c,limit=1] ItemRotation
+probe d.pos data get entity @e[tag=d,limit=1] Pos
+probe d.rot data get entity @e[tag=d,limit=1] Rotation
+probe d.variant data get entity @e[tag=d,limit=1] variant
+probe d.block data get entity @e[tag=d,limit=1] block_pos
+probe d2.pos data get entity @e[tag=d2,limit=1] Pos
+probe e.pos data get entity @e[tag=e,limit=1] Pos
+probe e.out data get block 4201 -60 24 OutputSignal
+probe e.wire execute if block 4202 -60 24 redstone_wire[power=5]
+probe e.wire8 execute if block 4202 -60 24 redstone_wire[power=8]
+probe f.pos data get entity @e[tag=f,limit=1] Pos
+probe g.pos data get entity @e[tag=g,limit=1] Pos
+probe g1.pos data get entity @e[tag=g1,limit=1] Pos
+probe g2.pos data get entity @e[tag=g2,limit=1] Pos
+probe h.pos data get entity @e[tag=h,limit=1] Pos
+probe i.pos data get entity @e[tag=i,limit=1] Pos
+probe i.block data get entity @e[tag=i,limit=1] block_pos
+probe j.pos data get entity @e[tag=j,limit=1] Pos
+probe j.item data get entity @e[tag=j,limit=1] Item.id
+probe k1.pos data get entity @e[tag=k1,limit=1] Pos
+probe k2.pos data get entity @e[tag=k2,limit=1] Pos
+probe k3.pos data get entity @e[tag=k3,limit=1] Pos
+probe k4.pos data get entity @e[tag=k4,limit=1] Pos
+probe l.pos data get entity @e[tag=l,limit=1] Pos
+probe l.rot data get entity @e[tag=l,limit=1] Rotation
+probe p.pos data get entity @e[tag=p,limit=1] Pos
+probe r0.pos data get entity @e[tag=r0,limit=1] Pos
+probe r0.rot data get entity @e[tag=r0,limit=1] Rotation
+probe r1.pos data get entity @e[tag=r1,limit=1] Pos
+probe r1.rot data get entity @e[tag=r1,limit=1] Rotation
+probe r2.pos data get entity @e[tag=r2,limit=1] Pos
+probe r2.rot data get entity @e[tag=r2,limit=1] Rotation
+probe r3.pos data get entity @e[tag=r3,limit=1] Pos
+probe r3.rot data get entity @e[tag=r3,limit=1] Rotation
+probe r4.pos data get entity @e[tag=r4,limit=1] Pos
+probe r4.rot data get entity @e[tag=r4,limit=1] Rotation
+probe r5.pos data get entity @e[tag=r5,limit=1] Pos
+probe r5.rot data get entity @e[tag=r5,limit=1] Rotation
+probe m1.pos data get entity @e[tag=m1,limit=1] Pos
+probe m1.rot data get entity @e[tag=m1,limit=1] Rotation
+probe m2.pos data get entity @e[tag=m2,limit=1] Pos
+probe m3.pos data get entity @e[tag=m3,limit=1] Pos
+probe m4.pos data get entity @e[tag=m4,limit=1] Pos
+probe m4.variant data get entity @e[tag=m4,limit=1] variant
+probe m4.facing data get entity @e[tag=m4,limit=1] facing
+probe q.pos data get entity @e[tag=q,limit=1] Pos
+probe o.pos data get entity @e[tag=o,limit=1] Pos
+probe drops.frames execute if entity @e[type=item,nbt={Item:{id:"minecraft:item_frame"}},x=4190,y=-64,z=0,dx=80,dy=20,dz=95]
+probe drops.glow execute if entity @e[type=item,nbt={Item:{id:"minecraft:glow_item_frame"}},x=4190,y=-64,z=0,dx=80,dy=20,dz=95]
+probe drops.paintings execute if entity @e[type=item,nbt={Item:{id:"minecraft:painting"}},x=4190,y=-64,z=0,dx=80,dy=20,dz=95]
+probe drops.sticks execute if entity @e[type=item,nbt={Item:{id:"minecraft:stick"}},x=4190,y=-64,z=0,dx=80,dy=20,dz=95]
+probe drops.diamonds execute if entity @e[type=item,nbt={Item:{id:"minecraft:diamond"}},x=4190,y=-64,z=0,dx=80,dy=20,dz=95]
+probe drops.stone execute if entity @e[type=item,nbt={Item:{id:"minecraft:stone"}},x=4190,y=-64,z=0,dx=80,dy=20,dz=95]
+step 3
+# b: the first hit knocks the item out, the second breaks the frame
+cmd damage @e[tag=b,limit=1] 1
+step 2
+cmd damage @e[tag=b,limit=1] 1
+step 2
+# e: turning the item by data does not tell the comparator; a block update does
+cmd data merge entity @e[tag=e,limit=1] {ItemRotation:7b}
+step 4
+cmd setblock 4201 -59 24 stone
+step 4
+# f: the piston fires
+cmd setblock 4198 -60 28 redstone_block
+# g: TNT on land, g2: TNT in water
+cmd summon tnt 4230.5 -60 32.5 {fuse:10}
+cmd summon tnt 4250.5 -61 36.5 {fuse:10}
+# h: the wall goes
+cmd setblock 4201 -60 39 air
+# i: moved up one block
+cmd tp @e[tag=i,limit=1] 4201.3 -58.8 44.7
+# j: a fixed frame shrugs off a hit
+cmd damage @e[tag=j,limit=1] 1
+# l: turned to face south by data
+cmd data merge entity @e[tag=l,limit=1] {Facing:3b}
+# q: killed, with nothing dropped
+cmd kill @e[tag=q,limit=1]
+# o: a block put where the frame is
+cmd setblock 4201 -60 88 stone
+step 125
