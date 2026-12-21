@@ -130,7 +130,11 @@ func init() {
 			c.StopRecording()
 			e.Console("weather clear")
 			e.Console("kill @e[type=zombie]")
-			c.Ticks(110) // the rain fades out over 100 ticks: let it end before the next script
+			c.Ticks(5)
+			// What the zombie dropped (see clearItems), and the rain fades out over 100
+			// ticks: both must be gone before the next script.
+			e.Console("kill @e[type=item]")
+			c.Ticks(105)
 		},
 	})
 }

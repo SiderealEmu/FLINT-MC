@@ -165,6 +165,7 @@ func init() {
 			e.Phase("use2")
 			use()
 			e.Check("using it again throws the next stack out", items() == 2 && bundleView(c) == "", "item entities %d, bundle holds: %s", items(), bundleView(c))
+			clearItems(e, c, o)
 		},
 	})
 }
@@ -277,8 +278,20 @@ func init() {
 			}})
 			c.Ticks(30)
 			e.Check("used in the hand it throws its newest stack out", bundleView(c) == "0=stone*20", "bundle holds: %s", bundleView(c))
+			clearItems(e, c)
 		},
 	})
+}
+
+// clearItems takes away the stacks a script threw out, unrecorded. Flint shows Bedrock players
+// item entities from further away than Mojang's server does, so a later script's player
+// who joins near world spawn saw these stacks on some runs (water@Diver/arrive).
+func clearItems(e *Env, cs ...*Client) {
+	for _, c := range cs {
+		c.StopRecording()
+	}
+	e.Console("kill @e[type=item]")
+	cs[0].Ticks(5)
 }
 
 // bundleReq sends one item stack request and waits for the server's answer to it.
