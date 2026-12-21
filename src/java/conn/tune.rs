@@ -20,6 +20,15 @@ const MIN_SAMPLE: usize = 8;
 pub(super) const KEEPALIVE_EVERY: Duration = Duration::from_secs(5);
 pub(super) const KEEPALIVE_TIMEOUT: Duration = Duration::from_secs(15);
 
+/// The longest view distance a Java client can ask for (its render distance slider and
+/// vanilla's server setting both end here).
+pub(super) const MAX_VIEW: i32 = 32;
+
+/// The view distance of a client that never sends its settings. Every real client sends
+/// them before it joins; scripted ones often do not, and should not be handed the server's
+/// whole limit unasked.
+pub(super) const UNSAID_VIEW: i32 = 10;
+
 /// The client's "Particles" setting (`ParticleStatus`).
 pub(super) const PARTICLES_MINIMAL: i32 = 2;
 
@@ -44,7 +53,7 @@ pub(super) struct Tune {
 impl Tune {
     pub fn new(cfg: &Config, peer: std::net::IpAddr, view: i32, particles: i32) -> Self {
         let mut tuner = Tuner::new(crate::net::tune::Limits::of(cfg), crate::net::tune::Device::java(), crate::net::tune::is_local(peer));
-        tuner.request(view, 0);
+        tuner.request(view.min(MAX_VIEW), 0);
         Self { tuner, throttle: Throttle::default(), particles, in_flight: VecDeque::new(), flying: 0, blocked: false, last_ack: None, acks_seen: false, no_acks: false, keepalive_sent: Instant::now() }
     }
 }
@@ -116,7 +125,7 @@ impl Play {
     /// The client's settings arrived (again).
     pub(super) fn client_settings(&mut self, view: i32, particles: i32) {
         self.tune.particles = particles;
-        self.tune.tuner.request(view, 0);
+        self.tune.tuner.request(view.min(MAX_VIEW), 0);
         self.apply_view();
     }
 
@@ -129,7 +138,8 @@ impl Play {
         self.view = view;
         // The client keeps chunks only within the distance the server last named.
         self.c.send(cb::SET_CHUNK_CACHE_RADIUS, |b| b.var(view as i32));
-        self.c.send(cb::SET_SIMULATION_DISTANCE, |b| b.var(view as i32));
+        let sim = (view as i32).min(self.sim_distance);
+        self.c.send(cb::SET_SIMULATION_DISTANCE, |b| b.var(sim));
         self.game.send(ToGame::ChunkRadius { id: self.id, radius: view as i32 });
         self.update_chunks(true);
     }

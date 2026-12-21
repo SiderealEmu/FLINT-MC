@@ -121,14 +121,14 @@ riding and jockeys.
 - [ ] Selectors finding mobs in other dimensions
 - [ ] `/place structure` and `/place jigsaw` in superflat worlds
 - [ ] server.properties settings Flint still lacks: the management server,
-  simulation-distance, entity-broadcast-range-percentage, generate-structures and
+  entity-broadcast-range-percentage, generate-structures and
   generator-settings, enforce-secure-profile, region-file-compression, sync-chunk-writes,
   max-chained-neighbor-updates. Done: spawn protection, idle kick, server list settings
   (hide-online-players, enable-status, status contact, server icon), accepts-transfers,
   max-world-size, log-ips, allow-flight and the floating kick, chat and command spam kicks,
   hardcore, resource packs, bug-report-link, the code of conduct, prevent-proxy-connections,
   max-tick-time, rate-limit, enable-query, initial-enabled-packs and initial-disabled-packs,
-  enable-legacy-status (pings from clients older than 1.7).
+  enable-legacy-status (pings from clients older than 1.7), simulation-distance.
 
 ## Networking and testing
 

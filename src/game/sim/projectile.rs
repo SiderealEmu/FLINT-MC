@@ -417,7 +417,7 @@ impl Sim {
     /// arrows and tridents.
     pub(super) fn tick_projectiles(&mut self) {
         self.tick_spin_attacks();
-        let dist = self.s.view_distance;
+        let dist = self.s.simulation_distance;
         let near: Vec<(i32, i32)> = self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect();
         if near.is_empty() {
             return;

@@ -78,8 +78,10 @@ func main() {
 	case "roundtrip":
 		err = roundtrip(arg(2, ""))
 	case "tune":
-		view, _ := strconv.Atoi(arg(3, "12"))
-		err = tune(arg(2, ""), int32(view))
+		view, _ := strconv.Atoi(arg(3, "36"))
+		low, _ := strconv.Atoi(arg(4, "0"))
+		mid, _ := strconv.Atoi(arg(5, "0"))
+		err = tune(arg(2, ""), int32(view), int32(low), int32(mid))
 	default:
 		err = fmt.Errorf("unknown command %q", os.Args[1])
 	}

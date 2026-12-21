@@ -36,11 +36,10 @@ Supports **Java Edition 26.4.1** and **Bedrock Edition 1.26.71**.
   each as a full player.
 - **Your worlds just work.** Flint reads and saves worlds in vanilla's own format, so you
   can bring an existing world and take it back to vanilla any time.
-- **Tuned to each player's device.** Flint looks at what every player is on (a phone, a
-  Switch, an Xbox Series X, a gaming PC) and how well their connection is coping, and sends
-  each one what they can handle: a far view for strong devices, less for weak ones, and
-  lighter updates while someone is lagging. It never sends more than the player's own game
-  asked for.
+- **Tuned to each player's device.** Every player gets the full render distance their own
+  game asks for (a phone, a Switch, an Xbox Series X and a gaming PC each have their own
+  maximum), without the world running any farther than usual. Flint also watches how each
+  connection is coping and sends lighter updates while someone is lagging.
 - **Plugins for both editions.** Drop a plugin into the `plugins` folder and it works for
   Java and Bedrock players alike, with nothing to install on their side. Plugins can react
   to and change players, mobs, blocks, items and the world, add items of their own (Flint

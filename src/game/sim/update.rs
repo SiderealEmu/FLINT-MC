@@ -509,7 +509,7 @@ impl Sim {
         if self.eng.tick_all {
             return self.world.is_loaded(cp);
         }
-        let d = self.s.view_distance;
+        let d = self.s.simulation_distance;
         let near = self.chunk_forced(cp)
             || self.players.values().any(|p| {
                 let (px, pz) = ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4);

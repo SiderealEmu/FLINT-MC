@@ -39,7 +39,7 @@ impl Sim {
         if self.mobs.carts.is_empty() {
             return;
         }
-        let dist = self.s.view_distance;
+        let dist = self.s.simulation_distance;
         let near: Vec<(i32, i32)> = self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect();
         let arena = self.arena_active();
         let ids: Vec<i32> = self.mobs.carts.iter().copied().collect();

@@ -8,8 +8,10 @@ use std::path::Path;
 pub struct Config {
     pub motd: String,
     pub max_players: usize,
-    /// Chunk radius sent to clients (clients may ask for less).
+    /// The longest chunk radius any client is sent (each gets what its game asks for).
     pub view_distance: u32,
+    /// How far around players the world runs (vanilla's simulation-distance).
+    pub simulation_distance: u32,
     pub java: JavaConfig,
     pub bedrock: BedrockConfig,
     /// Tokio worker threads; 0 = one per CPU core.
@@ -202,8 +204,8 @@ pub struct TuningConfig {
     pub enabled: bool,
     /// Keep adjusting while a player plays, from their latency and chunk speed.
     pub adaptive: bool,
-    /// View distance for weak devices and for mid-range ones; strong devices and Java
-    /// clients get `view_distance`.
+    /// Limits for weak devices and for mid-range ones (0: none); strong devices and Java
+    /// clients are limited by `view_distance` alone.
     pub low_view_distance: u32,
     pub mid_view_distance: u32,
     /// Live adjustment never takes a player's view distance below this.
@@ -212,7 +214,7 @@ pub struct TuningConfig {
 
 impl Default for TuningConfig {
     fn default() -> Self {
-        Self { enabled: true, adaptive: true, low_view_distance: 6, mid_view_distance: 10, min_view_distance: 4 }
+        Self { enabled: true, adaptive: true, low_view_distance: 0, mid_view_distance: 0, min_view_distance: 4 }
     }
 }
 
@@ -294,7 +296,8 @@ impl Default for Config {
         Self {
             motd: "A Flint server".into(),
             max_players: 100,
-            view_distance: 10,
+            view_distance: 36,
+            simulation_distance: 10,
             java: JavaConfig::default(),
             bedrock: BedrockConfig::default(),
             worker_threads: 0,
@@ -377,9 +380,15 @@ pub const DEFAULT_FILE: &str = r#"# Flint server configuration
 
 motd = "A Flint server"
 max_players = 100
-# Chunk radius sent to clients: the most any player gets. Clients may ask for less, and
-# [tuning] gives weaker devices less.
-view_distance = 10
+# The longest view distance (chunk radius) any player is sent. Every player gets what
+# their own game asks for, up to this: the render distance set in their video settings,
+# which the game itself limits to what the device can show (Java goes up to 32, the
+# strongest consoles to about 36, Windows PCs further still). Lower it to save memory
+# and bandwidth; [tuning] can give weak devices less.
+view_distance = 36
+# How far around each player the world runs: mobs move and spawn, crops grow, redstone and
+# furnaces work (vanilla's simulation-distance). Chunks farther away are only shown.
+simulation_distance = 10
 # survival | creative | adventure | spectator
 gamemode = "survival"
 # peaceful | easy | normal | hard
@@ -542,11 +551,12 @@ enabled = true
 # smaller view distance, fewer updates for far-away mobs and fewer particles, and gets
 # them back once it copes.
 adaptive = true
-# View distance for weak devices (under 2 GB of memory) and mid-range ones (most phones
-# and tablets). Strong devices (consoles, PCs, phones with 4 GB or more) and Java clients
-# get view_distance.
-low_view_distance = 6
-mid_view_distance = 10
+# Optional limits for weak devices (under 2 GB of memory) and mid-range ones (most phones
+# and tablets); 0 = no limit of their own, they get what their game asks for like
+# everyone else. Strong devices (consoles, PCs, phones with 4 GB or more) and Java clients
+# are only ever limited by view_distance.
+low_view_distance = 0
+mid_view_distance = 0
 # Live adjustment never goes below this.
 min_view_distance = 4
 
