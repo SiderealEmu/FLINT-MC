@@ -131,12 +131,18 @@ fn a_patrol_leader_leads_and_a_lone_member_stops_patrolling() {
     let mut t = sim("patrol-walk");
     calm(&mut t);
     let _rx = watcher(&mut t, [0.5, GROUND, 30.5]);
-    let leader = summon(&mut t, "pillager", [0.5, GROUND, 0.5], ",PatrolLeader:1b,Patrolling:1b,patrol_target:[I;200,-60,0]");
-    let a = summon(&mut t, "pillager", [0.5, GROUND, 3.5], ",Patrolling:1b");
-    let b = summon(&mut t, "vindicator", [-2.5, GROUND, 0.5], ",Patrolling:1b");
     // On its first tick a summoned mob is not on the ground yet, so its first path fails and
     // the patrol waits out the 200-tick cooldown before it sets off (vanilla does the same).
-    // A path that fails later (the leader mid-step) costs another 200 ticks, so give it time.
+    // Meanwhile the members stroll about and may end up more than 16 blocks from the leader,
+    // who then leaves them behind with no stop. So they start standing (OnGround) and
+    // falling a little: a mob that does not move on a tick is off the ground the next (its
+    // move does not touch the floor), and the members first walk on their second tick. The
+    // leader then sets off at once and the members follow. A path that fails later (the
+    // leader mid-step) costs another 200 ticks, so give it time.
+    let standing = ",OnGround:1b,Motion:[0.0d,-0.08d,0.0d],Patrolling:1b";
+    let leader = summon(&mut t, "pillager", [0.5, GROUND, 0.5], &format!("{standing},PatrolLeader:1b,patrol_target:[I;200,-60,0]"));
+    let a = summon(&mut t, "pillager", [0.5, GROUND, 3.5], standing);
+    let b = summon(&mut t, "vindicator", [-2.5, GROUND, 0.5], standing);
     let mut lx = 0.0;
     for _ in 0..60 {
         run(&mut t, 20);
