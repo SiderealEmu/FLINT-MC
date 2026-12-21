@@ -194,3 +194,7 @@ summon/*/AddItemActor[*]* (*)  # drops from mobs that died during the test
 summon/*/SetLastHurtBy* (*)  # as above
 summon/*/UpdateSubChunkBlocks* (*)  # a creeper or enderman changed blocks on one server
 summon/*/LevelEvent[*]* (*)  # particles from what mobs do (a slime landing, a skeleton burning)
+summon/*/Animate[*]* (*)  # a hostile mob swings at the player when it gets the chance
+summon/*/SetActorData[self]* (*)  # and the player's data changes when it is hit
+summon/*/MobEffect[*]* (*)  # effects mobs give or get (hunger from a husk, a burning skeleton)
+summon/*/TakeItemActor* (*)  # a mob picked up a drop
