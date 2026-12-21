@@ -156,6 +156,9 @@ pub struct Synced {
     /// A squid's body tilt in steps of 4 degrees (Java clients work it out from its motion;
     /// Bedrock ones get it as the pitch).
     pub tilt: i8,
+    /// How far a panda has sat down and leant back, in seven steps (Java clients run this
+    /// themselves; Bedrock ones get it as SittingAmount and LayingAmount).
+    pub recline: [u8; 2],
 }
 
 impl Synced {
@@ -181,6 +184,7 @@ impl Synced {
             target: 0,
             lifetime: 0,
             tilt: 0,
+            recline: [0; 2],
         }
     }
 
@@ -290,6 +294,16 @@ impl Data {
     pub fn set_lifetime(&mut self, v: i32) {
         if self.cur.lifetime != v {
             Arc::make_mut(&mut self.cur).lifetime = v;
+            self.riding_dirty = true;
+        }
+    }
+    pub fn get_recline(&self) -> [u8; 2] {
+        self.cur.recline
+    }
+    /// Set `Synced.recline`.
+    pub fn set_recline(&mut self, v: [u8; 2]) {
+        if self.cur.recline != v {
+            Arc::make_mut(&mut self.cur).recline = v;
             self.riding_dirty = true;
         }
     }

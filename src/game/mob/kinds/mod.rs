@@ -21,6 +21,11 @@ pub mod cat;
 pub mod ocelot;
 pub mod parrot;
 pub mod phantom;
+pub mod polar_bear;
+pub mod mooshroom;
+pub mod turtle;
+pub mod rabbit;
+pub mod panda;
 pub mod piglin;
 pub mod piglin_base;
 pub mod piglin_brute;
@@ -28,6 +33,7 @@ pub mod creeper;
 pub mod cube;
 pub mod enderman;
 pub mod fish;
+pub mod fox;
 pub mod ghast;
 pub mod guardian;
 pub mod hoglin;
@@ -158,6 +164,15 @@ pub enum Kind {
     Hoglin(hoglin::State),
     PiglinBrute(piglin_base::Base),
     Piglin(Box<piglin::State>),
+    Rabbit(rabbit::State),
+    Mooshroom(mooshroom::State),
+    Panda(panda::State),
+    Turtle(turtle::State),
+    PolarBear {
+        /// `warningSoundTicks`: until it may roar again.
+        warning_ticks: i32,
+    },
+    Fox(fox::State),
     Blaze(blaze::State),
     Ghast(ghast::State),
     /// Slimes and magma cubes: `CubeMobMoveControl` and the landing squish.
@@ -257,6 +272,12 @@ pub trait Behavior: Sync + Send {
     /// (width, height, eye height) before scaling.
     fn dimensions(&self, m: &Mob) -> (f32, f32, f32) {
         (m.t.width, m.t.height, m.t.eye)
+    }
+
+    /// What only this type tells the others about itself (`Ent` flags): a sleeping fox, an
+    /// aggressive panda.
+    fn scene_flags(&self, m: &Mob) -> u64 {
+        0
     }
 
     // ----- riding -----
@@ -369,8 +390,12 @@ pub trait Behavior: Sync + Send {
     fn max_head_y_rot(&self, m: &Mob) -> i32 {
         75
     }
-    /// A `jumpFromGround` override (slimes and magma cubes); true when handled.
-    fn jump_from_ground(&self, m: &mut Mob, cx: &Cx) -> bool {
+    /// A `JumpControl` of its own (rabbits); true when it did the tick.
+    fn jump_tick(&self, m: &mut Mob, cx: &mut Cx) -> bool {
+        false
+    }
+    /// A `jumpFromGround` override (slimes, magma cubes, rabbits); true when handled.
+    fn jump_from_ground(&self, m: &mut Mob, cx: &mut Cx) -> bool {
         false
     }
     /// `jumpInLiquid` (`lava` when only lava is deep enough).
@@ -782,6 +807,11 @@ pub trait Behavior: Sync + Send {
     }
 
     // ----- animals -----
+    /// `Shearable.shear` (with `readyForShearing`): true when shears took something off it.
+    /// `source` is the sound source: players 7, a dispenser's blocks 4.
+    fn shear(&self, m: &mut Mob, cx: &mut Cx, source: u8) -> bool {
+        false
+    }
     /// `AgeableMob.ageBoundaryReached`: the mob just grew up or became a baby.
     fn age_boundary_reached(&self, m: &mut Mob) {}
     /// `Animal.isFood`: what feeding, breeding and tempting use.
@@ -800,6 +830,14 @@ pub trait Behavior: Sync + Send {
     /// `b` is None for a spawn egg used on `a` (vanilla passes the mob as its own partner).
     fn offspring(&self, a: &mut Mob, b: Option<&Mob>, cx: &mut Cx) -> Option<Mob> {
         Some(Mob::new(a.ty, 0, a.pos, super::SpawnReason::Breeding))
+    }
+    /// `onOffspringSpawnedFromEgg`: `player` used a spawn egg on this mob and `child` came of
+    /// it (a fox cub trusts the player).
+    fn egg_child(&self, m: &Mob, child: &mut Mob, player: &Ent) {}
+    /// A `BreedGoal.breed` override, both parents being in love: true when the type did it
+    /// all itself (a turtle carries an egg instead of having a baby).
+    fn breed(&self, a: &mut Mob, b: &mut Mob, cx: &mut Cx) -> bool {
+        false
     }
     /// `TamableAnimal.applyTamingSideEffects` (wolves get 40 health).
     fn apply_taming_side_effects(&self, m: &mut Mob) {}
@@ -937,6 +975,12 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::SPIDER => return &spider::SPIDER,
         id::CAVE_SPIDER => return &spider::CAVE_SPIDER,
         id::BAT => return &bat::BAT,
+        id::RABBIT => return &rabbit::RABBIT,
+        id::FOX => return &fox::FOX,
+        id::MOOSHROOM => return &mooshroom::MOOSHROOM,
+        id::PANDA => return &panda::PANDA,
+        id::POLAR_BEAR => return &polar_bear::POLAR_BEAR,
+        id::TURTLE => return &turtle::TURTLE,
         id::COD => return &fish::COD,
         id::SALMON => return &fish::SALMON,
         id::PUFFERFISH => return &fish::PUFFERFISH,

@@ -167,6 +167,7 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
         set(Ent::FOLLOWS_SCHOOL, f.leader.is_some());
         set(Ent::LEADS_SCHOOL, mob::kinds::fish::can_be_followed(m.ty, f));
     }
+    flags |= m.b.scene_flags(m);
     let id = |s: usize| m.equipment[s].id;
     use mob::slot;
     Ent {
@@ -1164,6 +1165,8 @@ impl Sim {
                         self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: 10 });
                     }
                 }
+                Action::PopResource { pos: [x, y, z], stack } => self.pop_resource(x, y, z, stack),
+                Action::PickBerries { pos, by } => self.pick_glow_berries(pos, by),
                 Action::TossItem { pos, stack, vel, delay } => {
                     self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: delay as u16 });
                 }

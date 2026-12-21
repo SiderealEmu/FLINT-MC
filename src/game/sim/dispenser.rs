@@ -395,13 +395,12 @@ impl Sim {
                     wear(stack, 1);
                     return Res::Success(stack.clone());
                 }
-                match self.dispense_entity(b, src, stack) {
-                    Res::Success(_) => {
-                        wear(stack, 1);
-                        Res::Success(stack.clone())
-                    }
-                    r => r,
+                if self.dispenser_shears(f) {
+                    self.game_event_at(crate::game::gameevent::GameEvent::Shear, f, super::gameevent::GameCtx::NONE);
+                    wear(stack, 1);
+                    return Res::Success(stack.clone());
                 }
+                Res::Failure
             }
             // With flowing fluids, fire and crops.
             Behavior::FillBucket => {

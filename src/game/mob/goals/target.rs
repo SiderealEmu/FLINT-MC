@@ -18,13 +18,16 @@ pub struct TargetBase {
     reach_cache_time: i32,
     unseen_ticks: i32,
     pub unseen_memory: i32,
+    /// `getFollowDistance` overrides: times the mob's follow range (polar bears guarding a
+    /// cub: half).
+    pub reach: f64,
     /// `targetMob`: kept while the mob's own target is cleared.
     target_mob: Option<i32>,
 }
 
 impl TargetBase {
     pub fn new(must_see: bool, must_reach: bool) -> TargetBase {
-        TargetBase { must_see, must_reach, reach_cache: 0, reach_cache_time: 0, unseen_ticks: 0, unseen_memory: 60, target_mob: None }
+        TargetBase { must_see, must_reach, reach_cache: 0, reach_cache_time: 0, unseen_ticks: 0, unseen_memory: 60, reach: 1.0, target_mob: None }
     }
 
     /// `TargetGoal.canContinueToUse`.
@@ -39,7 +42,7 @@ impl TargetBase {
                 return false;
             }
         }
-        let within = follow_distance(m);
+        let within = follow_distance(m) * self.reach;
         if m.dist_sqr(t.pos) > within * within {
             return false;
         }
@@ -177,7 +180,7 @@ impl NearestAttackableTarget {
     }
 
     fn conditions(&self, m: &Mob) -> Targeting {
-        Targeting::combat().range(follow_distance(m))
+        Targeting::combat().range(follow_distance(m) * self.base.reach)
     }
     fn matches(&self, m: &Mob, cx: &Cx, e: &Ent) -> bool {
         if (self.players != e.player && !self.living) || !(self.kind)(m, cx, e) {
@@ -188,7 +191,7 @@ impl NearestAttackableTarget {
 
     /// `findTarget`: the nearest match (to the mob's eyes) that passes the conditions.
     fn find(&mut self, m: &mut Mob, cx: &mut Cx) {
-        let d = follow_distance(m);
+        let d = follow_distance(m) * self.base.reach;
         let cond = self.conditions(m);
         let from = [m.pos[0], m.eye()[1], m.pos[2]];
         let mut cands: Vec<(f64, Ent)> = if self.players {
@@ -253,12 +256,14 @@ pub struct HurtByTarget {
     pub ignore_damage: Option<TypeFilter>,
     pub alert_others: bool,
     pub ignore_alert: Option<TypeFilter>,
+    /// `alertOther` overrides: only these are told (polar bears: grown ones).
+    pub alert_only: Option<fn(&Ent) -> bool>,
     timestamp: u32,
 }
 
 impl HurtByTarget {
     pub fn new() -> HurtByTarget {
-        HurtByTarget { base: TargetBase::new(true, false), ignore_damage: None, alert_others: false, ignore_alert: None, timestamp: 0 }
+        HurtByTarget { base: TargetBase::new(true, false), ignore_damage: None, alert_others: false, ignore_alert: None, alert_only: None, timestamp: 0 }
     }
     pub fn ignoring(mut self, f: TypeFilter) -> Self {
         self.ignore_damage = Some(f);
@@ -274,7 +279,13 @@ impl HurtByTarget {
         self
     }
 
-    fn alert(&self, m: &Mob, cx: &mut Cx) {
+    pub fn alert_only(mut self, f: fn(&Ent) -> bool) -> Self {
+        self.alert_only = Some(f);
+        self
+    }
+
+    /// `alertOthers`.
+    pub fn alert(&self, m: &Mob, cx: &mut Cx) {
         let Some(by) = m.last_hurt_by_mob else { return };
         let by_ent = cx.scene.get(by).cloned();
         let within = follow_distance(m);
@@ -292,6 +303,9 @@ impl HurtByTarget {
                 continue;
             }
             if self.ignore_alert.is_some_and(|f| f(o.ty)) {
+                continue;
+            }
+            if self.alert_only.is_some_and(|f| !f(o)) {
                 continue;
             }
             alerted.push(o.id);
