@@ -171,8 +171,10 @@ the ender dragon, natural spawning, riding and jockeys.
 - [x] `/place` in a live world: fences, bars and wall torches of code-built structures
   (swamp hut, stronghold) keep the connections vanilla leaves them with
 - [ ] Villages in new superflat worlds (vanilla's default flat preset generates them)
-- [ ] server.properties settings Flint still lacks: the management server,
-  generator-settings, enforce-secure-profile. Done: entity-broadcast-range-percentage,
+- [ ] server.properties settings Flint still lacks: generator-settings,
+  enforce-secure-profile. Done: the management server (vanilla's JSON-RPC API over
+  WebSocket with every method and notification, TLS from a PKCS12 keystore made by keytool or
+  OpenSSL 3, status-heartbeat-interval), entity-broadcast-range-percentage,
   generate-structures, region-file-compression (deflate, none and LZ4, readable by vanilla),
   sync-chunk-writes, max-chained-neighbor-updates, spawn protection, idle kick, server list settings
   (hide-online-players, enable-status, status contact, server icon), accepts-transfers,

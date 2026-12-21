@@ -24,6 +24,7 @@ pub(in crate::game::sim) mod gametest;
 mod itemcmd;
 mod living;
 mod locate;
+mod management;
 mod lootcmd;
 mod mobcmd;
 mod packcheck;
@@ -110,7 +111,7 @@ pub struct CmdSettings {
     pub log_ips: bool,
     pub accepts_transfers: bool,
     /// Vanilla `pause-when-empty-seconds` (0: never pause).
-    pub pause_when_empty_seconds: u32,
+    pub pause_when_empty_seconds: i32,
     /// Vanilla `max-world-size`: the world border's edges stay this close to 0.
     pub max_world_size: i32,
     /// Vanilla `allow-flight`: survival players may float without being kicked.

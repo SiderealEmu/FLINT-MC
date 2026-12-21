@@ -51,7 +51,7 @@ pub struct Config {
     pub force_gamemode: bool,
     /// With nobody online the game keeps running this many seconds, then pauses (vanilla's
     /// pause-when-empty-seconds); 0 never pauses, so force-loaded chunks keep working.
-    pub pause_when_empty_seconds: u32,
+    pub pause_when_empty_seconds: i32,
     /// Players who are not operators can't change blocks this many blocks around the world
     /// spawn (vanilla spawn-protection); off while ops.json is empty, 0 turns it off.
     pub spawn_protection: i32,
@@ -122,6 +122,23 @@ pub struct Config {
     /// Write each saved chunk through to the disk before going on (vanilla
     /// sync-chunk-writes); off, the system writes them when it likes.
     pub sync_chunk_writes: bool,
+    /// The management server (vanilla management-server-*): a JSON-RPC API over WebSocket
+    /// for tools that run the server.
+    pub management_server_enabled: bool,
+    pub management_server_host: String,
+    /// 0: any free port (the log says which).
+    pub management_server_port: u16,
+    /// 40 letters and digits; made and saved here when empty.
+    pub management_server_secret: String,
+    /// Browser origins allowed to connect, comma separated.
+    pub management_server_allowed_origins: String,
+    pub management_server_tls_enabled: bool,
+    /// A PKCS12 keystore with the certificate and private key.
+    pub management_server_tls_keystore: String,
+    /// The environment variable MINECRAFT_MANAGEMENT_TLS_KEYSTORE_PASSWORD wins over this.
+    pub management_server_tls_keystore_password: String,
+    /// Seconds between status notifications to management connections (0: none).
+    pub status_heartbeat_interval: u32,
     pub rcon: RconConfig,
     pub plugins: PluginsConfig,
     pub combat: CombatConfig,
@@ -463,6 +480,15 @@ impl Default for Config {
             entity_broadcast_range_percentage: 100,
             region_file_compression: "deflate".into(),
             sync_chunk_writes: true,
+            management_server_enabled: false,
+            management_server_host: "localhost".into(),
+            management_server_port: 0,
+            management_server_secret: String::new(),
+            management_server_allowed_origins: String::new(),
+            management_server_tls_enabled: true,
+            management_server_tls_keystore: String::new(),
+            management_server_tls_keystore_password: String::new(),
+            status_heartbeat_interval: 0,
             rcon: RconConfig::default(),
             plugins: PluginsConfig::default(),
             combat: CombatConfig::default(),
@@ -616,6 +642,24 @@ entity_broadcast_range_percentage = 100
 region_file_compression = "deflate"
 # Write every saved chunk through to the disk at once (safer when the machine loses power).
 sync_chunk_writes = true
+# The management server: a JSON-RPC API over WebSocket (the same as vanilla's) that tools use
+# to read and change the allowlist, bans, operators, settings and game rules, and to hear
+# what happens on the server. Clients send "Authorization: Bearer <secret>".
+management_server_enabled = false
+management_server_host = "localhost"
+# 0: any free port (the log says which).
+management_server_port = 0
+# 40 letters and digits. Left empty, one is made and written here.
+management_server_secret = ""
+# Browser origins allowed to connect, comma separated.
+management_server_allowed_origins = ""
+# TLS needs a PKCS12 keystore holding the certificate and its private key. The environment
+# variable MINECRAFT_MANAGEMENT_TLS_KEYSTORE_PASSWORD wins over the password here.
+management_server_tls_enabled = true
+management_server_tls_keystore = ""
+management_server_tls_keystore_password = ""
+# Seconds between status notifications to management connections (0: none).
+status_heartbeat_interval = 0
 
 [java]
 enabled = true
@@ -805,6 +849,7 @@ impl Config {
     }
 
     pub fn load(path: &Path) -> Result<Self, String> {
+        let _ = CONFIG_PATH.set(path.to_path_buf());
         match std::fs::read_to_string(path) {
             Ok(s) => {
                 let cfg: Self = toml::from_str(&s).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -818,6 +863,57 @@ impl Config {
             Err(e) => Err(format!("{}: {e}", path.display())),
         }
     }
+}
+
+/// The file `Config::load` read, for `save_setting`.
+static CONFIG_PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+/// Write one top-level setting back to flint.toml, keeping the rest of the file (vanilla
+/// saves server.properties when the management server changes a setting). `value` is TOML
+/// text: use `toml_string` for strings.
+pub fn save_setting(key: &str, value: &str) {
+    let Some(path) = CONFIG_PATH.get() else { return };
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    if let Err(e) = std::fs::write(path, set_top_level(&text, key, value)) {
+        log::warn!("Could not save {key} to {}: {e}", path.display());
+    }
+}
+
+/// A TOML basic string.
+pub fn toml_string(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 || c == '\u{7f}' => out.push_str(&format!("\\u{:04X}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// `text` with the top-level `key = ...` line (before any `[table]`) replaced, or added after
+/// the last top-level setting.
+fn set_top_level(text: &str, key: &str, value: &str) -> String {
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let table = lines.iter().position(|l| l.trim_start().starts_with('[')).unwrap_or(lines.len());
+    let line = format!("{key} = {value}");
+    let is_key = |l: &str| l.trim_start().strip_prefix(key).is_some_and(|r| r.trim_start().starts_with('='));
+    if let Some(i) = lines[..table].iter().position(|l| is_key(l)) {
+        lines[i] = line;
+    } else {
+        let at = lines[..table].iter().rposition(|l| { let t = l.trim(); !t.is_empty() && !t.starts_with('#') }).map_or(0, |i| i + 1);
+        lines.insert(at, line);
+    }
+    let mut out = lines.join("\n");
+    out.push('\n');
+    out
 }
 
 #[cfg(test)]
@@ -840,5 +936,17 @@ mod tests {
         assert_eq!(parsed.query_port, d.query_port);
         assert_eq!(parsed.rate_limit, d.rate_limit);
         assert_eq!(parsed.spawn_protection, d.spawn_protection);
+        assert_eq!(parsed.management_server_host, d.management_server_host);
+        assert_eq!(parsed.management_server_tls_enabled, d.management_server_tls_enabled);
+    }
+
+    #[test]
+    fn settings_are_saved_in_place() {
+        let text = "# top\nmotd = \"old\" # note\nmax_players = 20\n\n[java]\nmotd = \"not this\"\n";
+        let t = set_top_level(text, "motd", &toml_string("a \"b\""));
+        assert_eq!(t, "# top\nmotd = \"a \\\"b\\\"\"\nmax_players = 20\n\n[java]\nmotd = \"not this\"\n");
+        let t = set_top_level(&t, "pause_when_empty_seconds", "5");
+        assert!(t.contains("max_players = 20\npause_when_empty_seconds = 5\n\n[java]"), "{t}");
+        assert_eq!(set_top_level("", "a", "1"), "a = 1\n");
     }
 }
