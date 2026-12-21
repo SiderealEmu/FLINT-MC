@@ -627,6 +627,7 @@ impl Sim {
             Kind::Air => {}
             Kind::Other => {
                 self.flora_neighbor_changed(state, p);
+                self.block_neighbor_changed(state, p);
                 self.test_block_neighbor_changed(state, p);
                 self.command_block_neighbor_changed(state, p);
                 self.structure_block_neighbor_changed(state, p);
@@ -692,7 +693,7 @@ impl Sim {
                 self.scaffolding_on_place(state, p);
                 self.turtle_egg_on_place(state, p, old);
                 self.pumpkin_on_place(state, p, old);
-                self.block_on_place(state, p);
+                self.block_on_place(state, p, old);
             }
             Kind::Liquid => self.liquid_on_place(state, p, old),
             Kind::SculkSensor => self.sensor_on_place(state, p, old),
