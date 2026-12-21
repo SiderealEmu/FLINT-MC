@@ -14,10 +14,11 @@
 //! entity); how far it is brushed is never saved and lives in `interact::State`. The
 //! block's pauses run on the level's game time, a player's use of the brush on server ticks.
 
-use super::projectile::clip_blocks;
+use super::projectile::clip_blocks_for;
 use super::update::{fl, rel, P};
 use super::*;
 use crate::game::blockfx::Fx;
+use crate::game::collide::Who;
 use crate::game::physics::Aabb;
 use crate::nbt::{Compound, Tag};
 
@@ -175,7 +176,7 @@ impl Sim {
         let from = p.eye();
         let v = mob::motion::view_vector(p.snap.pos.pitch, p.snap.pos.yaw);
         let to = [from[0] + v[0] * range, from[1] + v[1] * range, from[2] + v[2] * range];
-        let hit = clip_blocks(&self.world, from, to)?;
+        let hit = clip_blocks_for(&self.world, &Who::player(p), from, to)?;
         // `EntitySelector.CAN_BE_PICKED`: a living thing, a vehicle or something hanging on
         // a wall between the eye and the block takes the brush's aim.
         let area = Aabb { min: std::array::from_fn(|a| from[a].min(hit.pos[a]) - 1.0), max: std::array::from_fn(|a| from[a].max(hit.pos[a]) + 1.0) };

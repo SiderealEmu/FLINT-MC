@@ -79,10 +79,13 @@ fn table() -> &'static Table {
         let r = crate::data::blocks::registry();
         let mut states: Vec<State> = states;
         r.extend_forms(&mut states);
-        // (All but the note a note block plays on them: that is their material's.)
+        // (All but the note a note block plays on them, which is their material's, and what
+        // the lightning rod and the sculk sensor do with redstone: a plugin block gives a
+        // signal only when its plugin says so.)
         for s in r.vanilla_states..r.state_count() {
             if let Some(template) = r.template_of(s as u16) {
                 states[s].instrument = states[template as usize].instrument;
+                states[s].flags &= !(8 | 16);
             }
         }
         for (_, template, _) in r.custom() {

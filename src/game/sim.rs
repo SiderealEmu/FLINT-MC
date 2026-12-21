@@ -34,6 +34,9 @@ mod lectern;
 mod interact;
 mod equip;
 mod mace;
+pub(super) mod spear;
+#[cfg(test)]
+mod spear_tests;
 #[cfg(test)]
 mod mace_tests;
 #[cfg(test)]
@@ -83,12 +86,15 @@ mod explosion_tests;
 mod scaffolding;
 #[cfg(test)]
 mod scaffolding_tests;
+mod trample;
 mod turtle_egg;
 mod dried_ghast;
 #[cfg(test)]
 mod dried_ghast_tests;
 #[cfg(test)]
 mod turtle_egg_tests;
+#[cfg(test)]
+mod trample_tests;
 mod fire;
 #[cfg(test)]
 mod fire_tests;
@@ -1276,8 +1282,12 @@ impl Sim {
                     self.player_chat(id, msg, sent);
                 }
             }
+            ToGame::Stab { id } => self.spear_jab(id),
             ToGame::Swing { id, reset } => {
-                if let Some(p) = self.players.get_mut(&id).filter(|_| reset) {
+                // A Bedrock spear's jab restarts the recharge itself (spear.rs); its swing at
+                // nothing may arrive first.
+                let jabs = |p: &Player| p.snap.edition == Edition::Bedrock && spear::is_spear(p.inv.held().info().name);
+                if let Some(p) = self.players.get_mut(&id).filter(|p| reset && !jabs(p)) {
                     p.attack_ticker = 0;
                     p.melee.meter_armed = true;
                 }
@@ -1806,7 +1816,9 @@ impl Sim {
         self.player_move_events(id, old, pos);
         self.movement_stats(id, old, pos);
         let Some(p) = self.players.get_mut(&id) else { return };
-        if !p.survival_like() {
+        // Creative players on foot fall too, without the harm.
+        let harmless = !p.survival_like();
+        if harmless && (p.gamemode == 3 || p.flying) {
             p.fall_distance = 0.0;
             return;
         }
@@ -1835,6 +1847,7 @@ impl Sim {
         }
         if pos.on_ground {
             let fell = std::mem::take(&mut p.fall_distance);
+            let drop = fell;
             if fell > 0.0 && std::mem::take(&mut p.smash_landing) {
                 Self::smash_landed(p, &world, fell);
             }
@@ -1853,7 +1866,7 @@ impl Sim {
                 // `LivingEntity.causeFallDamage`: after a wind charge's push only the drop
                 // below where it hit counts.
                 // `Player.causeFallDamage`: falls of two blocks and more are counted.
-                if fell >= 2.0 {
+                if fell >= 2.0 && !harmless {
                     p.stat_later(super::stats::Stat::custom(super::stats::custom::FALL_ONE_CM), (fell * 100.0).round() as i32);
                 }
                 let fell = match p.impulse_y {
@@ -1876,14 +1889,11 @@ impl Sim {
                     p.impulse_y = None;
                     p.impulse_grace = 0;
                 }
-                if dmg > 0.0 && self.s.fall_damage {
+                if dmg > 0.0 && !harmless && self.s.fall_damage {
                     self.hurt(id, dmg as f32, DamageKind::Fall, None, fell);
                 }
-                // `TurtleEggBlock.fallOn` (not under spawn protection).
                 let under = [pos.x.floor() as i32, (pos.y - 0.2).floor() as i32, pos.z.floor() as i32];
-                if !self.under_spawn_protection(id, under) {
-                    self.turtle_egg_trample(under, 3);
-                }
+                self.player_landed_on(id, under, drop);
             }
         }
     }
@@ -2287,6 +2297,8 @@ impl Sim {
                     self.bundle_use_tick(id);
                 } else if info.name == "brush" {
                     self.brush_use_tick(id);
+                } else if spear::is_spear(info.name) {
+                    self.spear_charge_tick(id);
                 }
             }
         }
@@ -3071,7 +3083,8 @@ impl Sim {
         for &(cx, cy, cz, s) in &changes {
             let reg = registry();
             let boxes = &reg.shapes[reg.info(s).shape as usize];
-            if boxes.is_empty() {
+            // `CollisionContext.placementContext`: scaffolding and powder snow go anywhere.
+            if boxes.is_empty() || reg.info(s).has(flag::SHAPE_BY_ENTITY) {
                 continue;
             }
             for o in self.players.values() {
@@ -3165,9 +3178,6 @@ impl Sim {
         if self.book_use(id, hand) || self.bundle_use(id, hand) {
             return;
         }
-        let Some(p) = self.players.get_mut(&id) else { return };
-        let stack = if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] };
-
         if buckets::bucket_content(info.name).is_some() {
             return self.use_bucket(id, hand, None);
         }
@@ -3192,6 +3202,8 @@ impl Sim {
             let Some(p) = self.players.get_mut(&id) else { return };
             p.using = Some(Using { hand, start: self.tick, item });
             self.broadcast(Event::Using { id, hand: Some(hand) });
+        } else if spear::is_spear(info.name) {
+            self.spear_lower(id, hand);
         } else if info.name == "spyglass" {
             // `SpyglassItem.use`: the sound for the others (the player's client plays its
             // own), the statistic, and a use that lasts until released.
@@ -3330,6 +3342,9 @@ impl Sim {
     // ---------- combat ----------
 
     fn attack(&mut self, id: i32, target: i32) {
+        if self.spear_attack(id, target) {
+            return;
+        }
         if self.mobs.list.contains_key(&target) || self.dragon_part(target).is_some() {
             return self.attack_mob(id, target);
         }

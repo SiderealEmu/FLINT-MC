@@ -198,7 +198,7 @@ impl Behavior for Parrot {
     }
     fn on_flap(&self, m: &mut Mob, cx: &mut Cx) {
         if !m.silent {
-            cx.push(own_sound(m, "entity.parrot.fly", "flap", 0.15, 1.0));
+            cx.push(own_sound(m, "entity.parrot.fly", "fly", 0.15, 1.0));
         }
         let (speed, _) = flap_state(m);
         let next = m.fly_dist + speed / 2.0;

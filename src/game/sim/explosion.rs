@@ -440,7 +440,8 @@ impl Sim {
         if !e.no_gravity {
             e.vel[1] -= 0.04;
         }
-        let m = physics::move_box(&world, &physics::Aabb::at(e.pos, TNT_SIZE, TNT_SIZE), e.vel);
+        let who = crate::game::collide::Who::thing(e.pos[1]);
+        let m = physics::move_box_for(&world, &who, &physics::Aabb::at(e.pos, TNT_SIZE, TNT_SIZE), e.vel);
         for a in 0..3 {
             e.pos[a] += m.delta[a];
             if m.hit[a] {
@@ -600,6 +601,7 @@ fn seen_percent(v: &Cache, center: [f64; 3], bb: &physics::Aabb) -> f32 {
     if xs < 0.0 || ys < 0.0 || zs < 0.0 {
         return 0.0;
     }
+    let who = crate::game::collide::Who::thing(bb.min[1]);
     let (mut hits, mut count) = (0, 0);
     let mut xx = 0.0;
     while xx <= 1.0 {
@@ -610,7 +612,7 @@ fn seen_percent(v: &Cache, center: [f64; 3], bb: &physics::Aabb) -> f32 {
                 let x = bb.min[0] + xx * (bb.max[0] - bb.min[0]);
                 let y = bb.min[1] + yy * (bb.max[1] - bb.min[1]);
                 let z = bb.min[2] + zz * (bb.max[2] - bb.min[2]);
-                if view::clip(v, [x + xo, y, z + zo], center, false).is_none() {
+                if view::clip_for(v, &who, [x + xo, y, z + zo], center, false).is_none() {
                     hits += 1;
                 }
                 count += 1;

@@ -15,6 +15,7 @@ use super::super::{Action, Cx, Damage, Mob, fluid, motion};
 use super::{Chest, Hurt};
 use crate::data::blocks::registry;
 use crate::game::ItemStack;
+use crate::game::collide::Who;
 use crate::game::physics::Aabb;
 use crate::nbt::Compound;
 
@@ -298,7 +299,7 @@ fn float_boat(m: &mut Mob, b: &mut Boat, cx: &Cx) {
         // Just landed on water: sit right on the surface.
         b.water_level = m.pos[1] + m.height();
         let target = (water_level_above(&m.bb(), b.last_yd, cx.view) - height) as f64 + 0.101;
-        if !view::has_collision(cx.view, &m.bb_at([m.pos[0], target, m.pos[2]])) {
+        if !view::has_collision_for(cx.view, &Who::mob(m), &m.bb_at([m.pos[0], target, m.pos[2]])) {
             m.pos[1] = target;
             m.vel[1] = 0.0;
             b.last_yd = 0.0;

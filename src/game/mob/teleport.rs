@@ -5,6 +5,7 @@ use super::kinds::animal::BlockTag;
 use super::goals::nav_of;
 use super::{Action, Cx, Mob, view};
 use crate::data::blocks::{flag, registry};
+use crate::game::collide::Who;
 
 static ENTITIES_CAN_TELEPORT_TO: BlockTag = BlockTag::new("entities_can_teleport_to");
 
@@ -29,7 +30,7 @@ pub fn random_teleport(m: &mut Mob, cx: &mut Cx, x: f64, y: f64, z: f64, particl
             }
             let to = [x, y, z];
             let bb = m.bb_at(to);
-            if view::has_collision(cx.view, &bb) {
+            if view::has_collision_for(cx.view, &Who { feet: y, ..Who::mob(m) }, &bb) {
                 return false;
             }
             let (lo, hi) = (

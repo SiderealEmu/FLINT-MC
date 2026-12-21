@@ -973,6 +973,8 @@ impl Conn {
         match action {
             0 if face <= 5 => self.game.send(ToGame::UseItemOn { id: self.id, hand: hand.min(1), x, y, z, face, cursor, sneaking: self.sneaking, seq: 0 }),
             1 => self.game.send(ToGame::UseItem { id: self.id, hand: hand.min(1), seq: 0 }),
+            // "Use as attack": a spear's jab.
+            3 => self.game.send(ToGame::Stab { id: self.id }),
             _ => {}
         }
         Ok(())
@@ -1908,7 +1910,18 @@ impl Conn {
         });
     }
 
+    /// The hurt animation. A fall says where, as Mojang's server does.
+    pub(super) fn hurt_event(&mut self, id: i32, cause: i32) {
+        let at = if id == self.id { Some(self.pos) } else { self.others.get(&id).map(|o| o.pos) };
+        let at = at.filter(|_| cause == crate::bedrock::mobs::HURT_BY_FALL).map(|p| [p.x, p.y + EYE, p.z]);
+        self.actor_event_at(id, ACTOR_EVENT_HURT, cause, at);
+    }
+
     pub(super) fn actor_event(&mut self, id: i32, event: u8, data: i32) {
+        self.actor_event_at(id, event, data, None);
+    }
+
+    fn actor_event_at(&mut self, id: i32, event: u8, data: i32, at: Option<[f64; 3]>) {
         if id != self.id && !self.others.contains_key(&id) && !self.entities.contains(&id) {
             return;
         }
@@ -1916,7 +1929,10 @@ impl Conn {
             b.uvar64(id as u64);
             b.u8(event);
             b.zz32(data);
-            b.bool(false);
+            b.bool(at.is_some());
+            if let Some([x, y, z]) = at {
+                b.vec3(x as f32, y as f32, z as f32);
+            }
         });
     }
 

@@ -24,11 +24,17 @@ const COMPANION_TABLE: &str = "flint:blocks";
 const COMPANION_HELLO: &str = "flint:hello";
 
 /// The version of the table this server writes: 1 when note block states carry every
-/// plugin block, 2 when leaves carry some (a mod that only knows 1 would skip those and
-/// dig them as leaves). The mod answers with it only when it can read it.
+/// plugin block, 2 when leaves carry some, 3 when blocks of smaller shapes do too (a mod
+/// that only knows an earlier one would skip those and dig them as what carries them). The
+/// mod answers with it only when it can read it.
 pub(super) fn companion_version() -> i32 {
     static V: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
-    *V.get_or_init(|| if registry().custom().any(|(c, _, _)| c.look.open()) { 2 } else { 1 })
+    let version = |c: &crate::data::blocks::Custom| match c.body() {
+        b if b.shape != crate::data::blocks::Shape::Cube => 3,
+        b if b.look.open() => 2,
+        _ => 1,
+    };
+    *V.get_or_init(|| registry().custom().map(|(c, _, _)| version(c)).max().unwrap_or(1))
 }
 
 /// The body of the configuration custom payload that tells a companion mod about the
@@ -157,7 +163,7 @@ impl Play {
 
     /// The sight and sound of a plugin block breaking. The game's own effect for a
     /// breaking block (level event 2001) takes its sound from the block the client was
-    /// shown, a note block or leaves, so for a plugin block the server sends the two halves
+    /// shown, a note block or leaves say, so for a plugin block the server sends the two halves
     /// itself: the block's particles, which the client draws from the state's model
     /// (the plugin's, from the pack), and the block's own break sound. False for any
     /// other block: the caller sends the game's effect.
@@ -259,11 +265,11 @@ mod tests {
         let data = companion_table().expect("test builds have plugin blocks");
         let mut rd = Reader::new(&data);
         assert_eq!(rd.str(64).unwrap(), "flint:blocks");
-        assert_eq!(rd.var().unwrap(), 2, "leaves carry some of them");
+        assert_eq!(rd.var().unwrap(), 3, "a lightning rod and a sculk sensor carry some of them");
         let count = rd.var().unwrap() as usize;
         let mut states: Vec<u16> = (r.vanilla_states as u16..r.state_count() as u16).collect();
         states.retain(|&s| r.block_of(s).name != crate::data::blocks::TEST_SHAFT || s == r.block_of(s).base);
-        assert_eq!((count, states.len()), (10, 10));
+        assert_eq!((count, states.len()), (17, 17));
         let mut seen = Vec::new();
         for state in states {
             let id = rd.str(256).unwrap();
@@ -276,7 +282,13 @@ mod tests {
             let requires = rd.bool().unwrap();
             assert_eq!(id, r.block_of(state).name);
             assert_eq!(carrier, shown(state) as i32, "the state the client is shown");
-            assert_eq!(r.block_of(carrier as u16).name, if r.info(state).dampening < 15 { "spruce_leaves" } else { "note_block" });
+            let carried_by = match (id, r.info(state).dampening) {
+                (crate::data::blocks::TEST_AXLE, 0) => "waxed_lightning_rod",
+                (crate::data::blocks::TEST_STEP, 0) => "sculk_sensor",
+                (_, 1) => "spruce_leaves",
+                _ => "note_block",
+            };
+            assert_eq!(r.block_of(carrier as u16).name, carried_by, "{id}");
             assert_eq!(hardness, r.info(state).hardness);
             assert_eq!(light, r.info(state).emission);
             assert_eq!(requires, r.info(state).has(crate::data::blocks::flag::REQUIRES_TOOL));

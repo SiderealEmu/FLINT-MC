@@ -2940,8 +2940,11 @@ impl Conn {
                 }
                 self.equipment(*id, equipment);
             }
-            Event::Hurt { id, .. } => self.actor_event(*id, ACTOR_EVENT_HURT, 0),
+            // /kill has no hurt animation on Bedrock, only the death.
+            Event::Hurt { kind: crate::game::DamageKind::Kill, .. } => {}
+            Event::Hurt { id, kind, .. } => self.hurt_event(*id, super::mobs::hurt_cause(*kind)),
             Event::Crit { id, magic } => self.crit(*id, *magic),
+            Event::KineticHit { id } => self.actor_event(*id, ACTOR_EVENT_KINETIC_DAMAGE_DEALT, 2),
             Event::Died { id } => {
                 if *id != self.id {
                     self.actor_event(*id, ACTOR_EVENT_DEATH, 0);
