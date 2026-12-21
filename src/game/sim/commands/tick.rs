@@ -51,13 +51,13 @@ impl Sim {
     /// Vanilla `tickServer` with nobody online: the game keeps ticking for
     /// `pause-when-empty-seconds`, then pauses (0: it never does).
     pub(in crate::game::sim) fn awake_while_empty(&self) -> bool {
-        let limit = self.s.cmd.pause_when_empty_seconds.saturating_mul(20);
+        let limit = (self.s.cmd.pause_when_empty_seconds.max(0) as u32).saturating_mul(20);
         limit == 0 || self.cmd.empty_ticks < limit
     }
 
     /// Count one loop tick for pausing; false when the game should not tick (paused).
     pub(in crate::game::sim) fn count_empty_tick(&mut self) -> bool {
-        let limit = self.s.cmd.pause_when_empty_seconds.saturating_mul(20);
+        let limit = (self.s.cmd.pause_when_empty_seconds.max(0) as u32).saturating_mul(20);
         if limit == 0 || !self.players.nobody() {
             self.cmd.empty_ticks = 0;
             return true;
@@ -69,9 +69,7 @@ impl Sim {
         if self.cmd.empty_ticks == limit {
             log::info!("Server empty for {} seconds, pausing", self.s.cmd.pause_when_empty_seconds);
             // `autoSave`.
-            self.save_all_blocking();
-            self.cmd.save();
-            self.world.save_all();
+            self.save_everything();
         }
         false
     }

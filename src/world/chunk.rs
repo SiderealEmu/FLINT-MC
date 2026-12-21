@@ -210,6 +210,10 @@ fn blocks_motion(s: u16) -> bool {
     let r = registry();
     r.info(s).has(flag::SOLID) && r.block_of(s).name != "cobweb" && r.block_of(s).name != "bamboo_sapling"
 }
+/// Vanilla `Heightmap.Types.MOTION_BLOCKING`'s test: blocks motion or holds a fluid.
+pub fn motion_blocking(s: u16) -> bool {
+    hm_test(HM_MOTION_BLOCKING, s)
+}
 fn hm_test(kind: usize, s: u16) -> bool {
     let r = registry();
     let i = r.info(s);
