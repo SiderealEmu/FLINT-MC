@@ -18,6 +18,7 @@ use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
+mod blockfx;
 mod cmd;
 
 /// Data shared by all Java connections, built once at startup.
@@ -1246,6 +1247,7 @@ impl Play {
                 }
             }
             sb::PLAYER_LOADED | sb::CHUNK_BATCH_RECEIVED => {}
+            sb::SIGN_UPDATE => self.fx_packet(id, &mut r)?,
             _ => {}
         }
         Ok(())
@@ -1340,6 +1342,7 @@ impl Play {
                 self.kicked = true;
             }
             Event::Cmd(ev) => self.cmd_event(ev),
+            Event::Fx(fx) => self.fx_event(fx),
             Event::BlockChanged { x, y, z, state } => {
                 if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
                     self.c.send(cb::BLOCK_UPDATE, |b| {

@@ -21,6 +21,10 @@ use std::time::Duration;
 
 mod beacon;
 mod bonemeal;
+mod interact;
+mod signs;
+#[cfg(test)]
+mod signs_tests;
 mod environment;
 pub(in crate::game) mod explosion;
 pub(in crate::game) mod falling;
@@ -107,6 +111,8 @@ mod enderman_tests;
 mod cube_tests;
 #[cfg(test)]
 mod zombie_kin_tests;
+#[cfg(test)]
+mod witch_tests;
 mod redstone;
 #[cfg(test)]
 mod redstone_tests;
@@ -269,6 +275,8 @@ struct Sim {
     gateways: gateway::Gateways,
     /// The End's dragon fight, loaded the first time the End ticks (dragon_fight.rs).
     fight: Option<Box<dragon_fight::Fight>>,
+    /// Signs being edited and other state of the block interactions (interact.rs).
+    bx: interact::State,
 }
 
 pub async fn run(mut rx: mpsc::UnboundedReceiver<ToGame>, worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, settings: Settings, control: Arc<Control>) {
@@ -356,7 +364,7 @@ impl Sim {
         let cmd = commands::CmdState::new(&world.dir, settings.cmd.clone(), Arc::new(super::Control::default()));
         let rules = super::rules::Rules::load(&world.dir);
         let time = super::time::Time::load(&world.dir);
-        let mut sim = Sim { rules, time, world, s: settings, players: Players::new(), worlds, levels: [None, None, None], entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None };
+        let mut sim = Sim { rules, time, world, s: settings, players: Players::new(), worlds, levels: [None, None, None], entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default() };
         sim.apply_rules();
         sim
     }
@@ -842,6 +850,7 @@ impl Sim {
                 let _ = reply.send(out);
             }
             ToGame::Suggest { id, transaction, text } => self.suggest(id, transaction, &text),
+            ToGame::Act { id, act } => self.block_act(id, act),
             ToGame::Flying { id, on } => {
                 if let Some(p) = self.players.get_mut(&id) {
                     // `handlePlayerAbilities`: only when the abilities allow flying.
@@ -867,6 +876,7 @@ impl Sim {
                 self.cameras_forget(id);
                 self.adv_leave(id);
                 self.leave_bed_on_quit(id);
+                self.block_player_left(id);
                 // Whatever was on the cursor or in a crafting grid goes back in, like vanilla
                 // on disconnect; what does not fit drops where the player stood.
                 self.close_screen(id, false);
@@ -2091,6 +2101,8 @@ impl Sim {
                     self.award_xp([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5], xp);
                 }
             }
+            // `spawnAfterBreak` (silverfish leave infested blocks).
+            self.infested_broken([x, y, z], state, Some(&tool));
             // `Block.playerDestroy` overrides.
             self.turtle_egg_player_destroyed([x, y, z], state);
         }
@@ -2264,6 +2276,10 @@ impl Sim {
             if self.use_on_fire_block(id, slot, [x, y, z], clicked) {
                 return;
             }
+            // Signs and the other blocks of interact.rs answer the click themselves.
+            if self.block_use(id, hand, slot, [x, y, z], clicked, face, cursor) == interact::Use::Done {
+                return;
+            }
             if let Some(kind) = menu::screen_of(registry().block_of(clicked).name) {
                 self.open_screen(id, kind, [x, y, z]);
                 return;
@@ -2428,9 +2444,11 @@ impl Sim {
         for (cx, cy, cz, s) in changes {
             self.set_block(cx, cy, cz, s, true);
         }
+        let stack = self.placed_item_data(id, [main.0, main.1, main.2], stack);
         self.apply_item_to_block(main.0, main.1, main.2, &stack);
         // Vanilla `setPlacedBy`.
         self.diode_placed([main.0, main.1, main.2]);
+        self.block_placed_by(id, [main.0, main.1, main.2], &stack);
         self.game_event_at(GameEvent::BlockPlace, [main.0, main.1, main.2], GameCtx::by_block(Some(id), main.3));
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.gamemode != 1 {

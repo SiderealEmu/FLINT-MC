@@ -147,6 +147,7 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
         hurt_by: m.last_hurt_by_mob.map(|id| (id, m.last_hurt_by_mob_time as u64)),
         hurt_mob: m.last_hurt_mob.map(|id| (id, m.last_hurt_mob_time as u64)),
         vehicle: m.vehicle,
+        effects: m.effects.iter().fold(0, |a, e| a | 1 << e.id),
     }
 }
 
@@ -214,6 +215,7 @@ pub(super) fn player_ent(p: &Player, now: u64) -> Ent {
         hurt_by: p.hurt_by.filter(|&(_, t)| now.saturating_sub(t) <= 100),
         hurt_mob: p.hurt_mob,
         vehicle: p.vehicle,
+        effects: p.effects.iter().fold(0, |a, e| a | 1 << e.id),
     }
 }
 
@@ -311,6 +313,23 @@ impl Sim {
         }
         self.plugin_mob_spawn(id);
         id
+    }
+
+    /// `InfestedBlock.spawnAfterBreak`: a silverfish crawls out of an infested block broken
+    /// with drops (by a player, a mob or an explosion), unless the tool has Silk Touch.
+    pub(super) fn infested_broken(&mut self, p: [i32; 3], state: u16, tool: Option<&ItemStack>) {
+        if !mob::kinds::silverfish::is_infested(state) || !self.rules.bool("block_drops") {
+            return;
+        }
+        if tool.is_some_and(|t| t.enchantment("silk_touch") > 0) {
+            return;
+        }
+        let m = Mob::new(mob::types_gen::id::SILVERFISH, 0, [p[0] as f64 + 0.5, p[1] as f64, p[2] as f64 + 0.5], SpawnReason::Triggered);
+        let id = self.add_mob(m);
+        // `spawnAnim`: a puff of smoke, once players see it.
+        if let Some(m) = self.mobs.list.get_mut(&id) {
+            m.tracker.events.push(20);
+        }
     }
 
     /// A new mob of a type at a position, set up as vanilla's `EntityType.spawn` does

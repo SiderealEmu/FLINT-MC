@@ -18,6 +18,7 @@ use tokio::net::UdpSocket;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
+mod blockfx;
 mod cmd;
 mod split;
 mod survival;
@@ -826,6 +827,11 @@ impl Conn {
             (Stage::Spawning | Stage::Playing, ANIMATE) => {
                 if r.u8().map_err(derr)? == 1 {
                     self.game.send(ToGame::Swing { id: self.id });
+                }
+            }
+            (Stage::Playing, BLOCK_ACTOR_DATA) => {
+                if let Err(e) = self.fx_packet(id, r) {
+                    log::trace!("block interaction packet {id}: {}", e.0);
                 }
             }
             _ => {}
@@ -1774,6 +1780,7 @@ impl Conn {
             Event::Commands { level, tree } => self.commands_event(*level, tree.as_deref()),
             Event::Kick(reason) => self.kick_event(reason),
             Event::Cmd(ev) => self.cmd_event(ev),
+            Event::Fx(fx) => self.fx_event(fx),
             Event::Chat(line) => {
                 let line = line.clone();
                 self.text(&line);

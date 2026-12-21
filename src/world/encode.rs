@@ -318,6 +318,12 @@ pub fn bedrock_block_actor(x: i32, y: i32, z: i32, state: u16, be: Option<&crate
     if name == "spawner" {
         return Some(crate::game::spawner::bedrock_mob_spawner(x, y, z, be));
     }
+    // Signs and the other blocks of the interaction features (game/blockfx.rs).
+    if name.ends_with("sign") {
+        if let Some(a) = crate::data::block_entities::of_block(name).and_then(|ty| crate::game::blockfx::bedrock_actor(ty, x, y, z, be)) {
+            return Some(a);
+        }
+    }
     if let Some(color) = crate::game::banner::banner_color(name) {
         // Bedrock banner blocks have no colour: the block actor carries it and the layers.
         let mut c = crate::nbt::Compound::new();
@@ -464,7 +470,7 @@ pub fn bedrock_tail(c: &Chunk, pos: super::ChunkPos) -> (u32, Vec<u8>) {
             continue;
         }
         if let Some(a) = bedrock_block_actor(x, y, z, state, Some(be)) {
-            if a.get("pairx").is_some() || matches!(a.str("id"), Some("Banner" | "Beacon" | "Crafter")) || a.get("Item1").is_some() || a.get("Item2").is_some() || a.get("Item3").is_some() || a.get("Item4").is_some() {
+            if a.get("pairx").is_some() || matches!(a.str("id"), Some("Banner" | "Beacon" | "Crafter")) || crate::game::blockfx::in_bedrock_chunk(&a) || a.get("Item1").is_some() || a.get("Item2").is_some() || a.get("Item3").is_some() || a.get("Item4").is_some() {
                 crate::nbt::write_bedrock_network(&a, &mut out);
             }
         }

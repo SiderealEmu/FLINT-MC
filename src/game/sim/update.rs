@@ -277,6 +277,8 @@ impl Sim {
         for d in super::super::loot::block_drops_by(state, None, be.as_ref(), by) {
             self.pop_resource(p[0], p[1], p[2], d);
         }
+        // `spawnAfterBreak`.
+        self.infested_broken(p, state, None);
     }
 
     /// Queue a block for sending to clients (once, at its state when sent).
@@ -296,6 +298,7 @@ impl Sim {
         for [x, y, z] in list {
             let state = self.world.get_block(x, y, z);
             self.broadcast(Event::BlockChanged { x, y, z, state });
+            self.block_sent([x, y, z], state);
         }
     }
 
