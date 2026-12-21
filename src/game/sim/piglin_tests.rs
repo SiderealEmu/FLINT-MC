@@ -20,12 +20,12 @@ fn brute(t: &mut Sim, pos: [f64; 3]) -> i32 {
     id
 }
 
-fn item(name: &str) -> u16 {
+pub(super) fn item(name: &str) -> u16 {
     crate::data::items::item_id(name).unwrap()
 }
 
 /// A creative player: keeps the area ticking without being prey.
-fn watcher(t: &mut Sim, pos: [f64; 3]) -> i32 {
+pub(super) fn watcher(t: &mut Sim, pos: [f64; 3]) -> i32 {
     let (p, _rx) = join(t, pos);
     t.players.get_mut(&p).unwrap().gamemode = 1;
     p

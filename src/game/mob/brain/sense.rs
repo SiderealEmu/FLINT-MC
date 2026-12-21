@@ -240,3 +240,28 @@ impl Sense for HurtBy {
         }
     }
 }
+
+/// `NearestItemSensor`: the nearest dropped item in sight that the mob would pick up
+/// (within 32 blocks, 16 up or down).
+pub struct NearestItems;
+
+impl Sense for NearestItems {
+    fn requires(&self) -> &'static [Mem] {
+        &[Mem::NearestVisibleWantedItem]
+    }
+    fn sense(&mut self, m: &mut Mob, cx: &mut Cx) {
+        let scene = cx.scene;
+        let mut found = None;
+        if !scene.items.is_empty() {
+            let area = m.bb().inflate(32.0, 16.0, 32.0);
+            let mut items: Vec<(f64, &crate::game::mob::scene::ItemEnt)> = scene.items_near(&area).map(|i| (m.dist_sqr(i.pos), i)).collect();
+            items.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let b = m.b;
+            found = items
+                .into_iter()
+                .find(|(d, i)| b.wants_to_pick_up(m, cx, &i.stack) && *d < 32.0 * 32.0 && crate::game::mob::goals::has_line_of_sight(m, cx, [i.pos[0], i.pos[1] + 0.2125, i.pos[2]]))
+                .map(|(_, i)| Val::Entity(i.id));
+        }
+        m.ai.mind.set_opt(Mem::NearestVisibleWantedItem, found);
+    }
+}
