@@ -245,7 +245,19 @@ impl Conn {
 pub async fn handle(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>) -> io::Result<()> {
     let mut c = Conn { sock, rd: FrameReader::new(), wr: FrameWriter::new(cfg.compression_level) };
 
-    // Legacy (pre-1.7) server list ping starts with 0xFE: just close.
+    // Vanilla's `LegacyQueryHandler` looks at the first bytes a connection sends: a pre-1.7
+    // server list ping starts with 0xFE and gets the old kick-packet answer.
+    if cfg.enable_status && cfg.enable_legacy_status {
+        let n = tokio::time::timeout(Duration::from_secs(10), c.sock.read_buf(&mut c.rd.buf)).await.map_err(|_| err("handshake timeout"))??;
+        if n == 0 {
+            return Ok(());
+        }
+        if let Some(reply) = legacy_status(&c.rd.buf, &cfg.motd, game.online(), cfg.max_players) {
+            c.sock.write_all(&reply).await?;
+            c.sock.flush().await?;
+            return Ok(());
+        }
+    }
     let (id, data) = tokio::time::timeout(Duration::from_secs(10), c.read_packet()).await.map_err(|_| err("handshake timeout"))??;
     if id != sb::INTENTION {
         return Err(err("expected handshake"));
@@ -2274,6 +2286,58 @@ impl Play {
     }
 }
 
+/// Vanilla `LegacyQueryHandler`: the answer to a pre-1.7 server list ping, if `first` (the
+/// first bytes of a connection) is one. 0xFE alone is the oldest form (MOTD§online§max);
+/// 0xFE 0x01 is 1.4 to 1.5, and 1.6 adds an `MC|PingHost` payload that must be well formed.
+/// Anything else is a normal connection.
+fn legacy_status(first: &[u8], motd: &str, online: usize, max: usize) -> Option<Vec<u8>> {
+    fn legacy_string(b: &[u8], at: &mut usize) -> Option<String> {
+        let chars = i16::from_be_bytes([*b.get(*at)?, *b.get(*at + 1)?]);
+        let bytes = usize::try_from(chars).ok()? * 2;
+        let raw = b.get(*at + 2..*at + 2 + bytes)?;
+        *at += 2 + bytes;
+        let units: Vec<u16> = raw.chunks(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
+        Some(String::from_utf16_lossy(&units))
+    }
+    let (&magic, rest) = first.split_first()?;
+    if magic != 0xfe {
+        return None;
+    }
+    let body = if rest.is_empty() {
+        format!("{motd}\u{a7}{online}\u{a7}{max}")
+    } else {
+        if rest[0] != 1 {
+            return None;
+        }
+        if rest.len() > 1 {
+            let mut at = 2;
+            if rest[1] != 0xfa || legacy_string(rest, &mut at)? != "MC|PingHost" {
+                return None;
+            }
+            let size = u16::from_be_bytes([*rest.get(at)?, *rest.get(at + 1)?]) as usize;
+            at += 2;
+            if rest.len() - at != size || *rest.get(at)? < 73 {
+                return None;
+            }
+            at += 1;
+            let _host = legacy_string(rest, &mut at)?;
+            let port = i32::from_be_bytes(rest.get(at..at + 4)?.try_into().ok()?);
+            if port > 65535 {
+                return None;
+            }
+        }
+        format!("\u{a7}1\0{}\0{}\0{motd}\0{online}\0{max}", 127, super::VERSION_NAME)
+    };
+    // The old disconnect packet: 0xFF, the length in UTF-16 units, the text in UTF-16BE.
+    let units: Vec<u16> = body.encode_utf16().collect();
+    let mut out = vec![0xff];
+    out.extend_from_slice(&(units.len() as u16).to_be_bytes());
+    for u in units {
+        out.extend_from_slice(&u.to_be_bytes());
+    }
+    Some(out)
+}
+
 /// `Mth.lerp(0.75, received, average)`: the new smoothed packets-per-second figure.
 fn packet_average(received: u32, average: f32) -> f32 {
     received as f32 + 0.75 * (average - received as f32)
@@ -2315,6 +2379,35 @@ mod tests {
         assert!(pack.prompt.is_none());
         cfg.resource_pack_id = "nope".into();
         assert!(ResourcePack::from_config(&cfg).is_none());
+    }
+
+    #[test]
+    fn legacy_pings_get_the_old_answers() {
+        fn text(reply: &[u8]) -> String {
+            assert_eq!(reply[0], 0xff);
+            let units: Vec<u16> = reply[3..].chunks(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
+            assert_eq!(u16::from_be_bytes([reply[1], reply[2]]) as usize, units.len());
+            String::from_utf16(&units).unwrap()
+        }
+        let ask = |b: &[u8]| legacy_status(b, "A Minecraft Server", 2, 20);
+        assert_eq!(text(&ask(&[0xfe]).unwrap()), "A Minecraft Server\u{a7}2\u{a7}20");
+        assert_eq!(text(&ask(&[0xfe, 1]).unwrap()), "\u{a7}1\x00127\x0026.4.1\x00A Minecraft Server\x002\x0020");
+        // The 1.6 form: 0xFA, "MC|PingHost", the payload size, protocol 74, host, port.
+        let utf16 = |s: &str| s.encode_utf16().flat_map(|u| u.to_be_bytes()).collect::<Vec<u8>>();
+        let mut ping = vec![0xfe, 1, 0xfa, 0, 11];
+        ping.extend(utf16("MC|PingHost"));
+        let mut payload = vec![74, 0, 9];
+        payload.extend(utf16("localhost"));
+        payload.extend(25565i32.to_be_bytes());
+        ping.extend((payload.len() as u16).to_be_bytes());
+        ping.extend(&payload);
+        assert!(text(&ask(&ping).unwrap()).starts_with("\u{a7}1\x00127"));
+        // A payload that is cut short, a modern handshake, or one that only starts like a
+        // legacy ping is a normal connection.
+        assert!(ask(&ping[..ping.len() - 1]).is_none());
+        assert!(ask(&[0x10, 0x00, 0x8b, 0x06]).is_none());
+        assert!(ask(&[0xfe, 0x01, 0x00, 0x8b, 0x06]).is_none());
+        assert!(ask(&[0xfe, 0x02]).is_none());
     }
 
     #[test]
