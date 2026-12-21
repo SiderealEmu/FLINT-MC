@@ -231,13 +231,14 @@ def textures_of(props): return next(((v, s) for n, v, s in props if n == 'textur
 # ---------- Bedrock bots ----------
 
 class Bedrock:
-    def __init__(self, tool, port, out, name, secs, skin=None, slim=False, geometry=None, change=None, change_after=3000):
+    def __init__(self, tool, port, out, name, secs, skin=None, slim=False, geometry=None, change=None, change_after=3000, persona=False):
         os.makedirs(out, exist_ok=True)
         env = dict(os.environ, SKIN_NAME=name)
         def png(tag, w, h, rgba):
             path = f'{out}/{name}-{tag}.png'; open(path, 'wb').write(png_encode(w, h, rgba)); return path
         if skin: env['SKIN_PNG'] = png('skin', *skin)
         if slim: env['SKIN_SLIM'] = '1'
+        if persona: env['SKIN_PERSONA'] = '1'
         if geometry:
             path = f'{out}/{name}-geometry.json'; open(path, 'w').write(json.dumps(geometry[1])); env.update(SKIN_GEOMETRY=path, SKIN_GEOMETRY_NAME=geometry[0])
         if change: env.update(SKIN_CHANGE_PNG=png('change', *change), SKIN_CHANGE_AFTER=str(change_after))
@@ -369,9 +370,27 @@ def main():
     ok &= expect(b.passed() and len(twin) == 1 and bool(u1) and textures_of(twin[0][2]) == (u1['value'], u1['signature']) and len(uploads_of(java_skin(64, 64, CLASSIC))) == 1,
                  f'another player with the same skin gets the stored signature, without an upload ({len(twin)} tab entries)')
 
-    # --- a skin with its own model on a larger image ---
-    b = Bedrock(tool, bport, out, 'BedPersona', 6, skin=(128, 128, PERSONA), geometry=('geometry.flint.test', PERSONA_GEOMETRY))
+    # --- a character creator skin (own model, larger image, pieces), watched by another
+    # Bedrock player ---
+    w = Bedrock(tool, bport, out, 'BedWatch', 11, skin=(64, 64, CLASSIC))
+    run(w, [a, n] + late, until=lambda: bool(w.lines('LIST', 'BedWatch')) or not w.running())
+    b = Bedrock(tool, bport, out, 'BedPersona', 6, skin=(128, 128, PERSONA), geometry=('geometry.flint.test', PERSONA_GEOMETRY), persona=True)
     run(b, [a, n] + late, 0.5)
+    run(w, [a, n] + late)
+    persona_sum = pixel_sum(128, 128, PERSONA)
+    own, seen = b.lines('LIST', 'BedPersona'), w.lines('LIST', 'BedPersona')
+    ok &= expect(w.passed() and len(own) == 1 and own[0]['skin'] == persona_sum and own[0]['override'] == 'false',
+                 f'a Bedrock player gets their own skin back marked not to replace the one their game has equipped ({[(o["skin"] == persona_sum, o["override"]) for o in own]})')
+    ok &= expect((w.lines('LIST', 'BedWatch') or [{}])[0].get('override') == 'false', 'the same goes for a classic skin')
+    ok &= expect(len(seen) == 1 and seen[0]['skin'] == persona_sum and seen[0]['override'] == 'true' and seen[0]['trusted'] == 'true' and seen[0]['persona'] == 'true' and seen[0]['patch'] == 'geometry.flint.test',
+                 f'another Bedrock player is told to draw it, as a character creator skin ({seen[:1]})')
+    pieces = (seen or [{}])[0].get('pieces', '').split(',')
+    ok &= expect([p.split(':')[0:2] for p in pieces] == [['3', 'true'], ['13', 'false'], ['11', 'true']] and pieces[1].split(':')[2:] == ['a2c4a9d6-bd88-4a67-9d5c-6f0a3d3d5d0b', '0948e089-6f9c-40c1-886b-cd37add03f69', '3d0ae4bb-6b62-46e9-a4b0-7dc2e9e0e3a1'],
+                 f'its pieces are passed on: skin, eyes and facial hair, with their ids ({pieces})')
+    ok &= expect((seen or [{}])[0].get('tints') == 'persona_eyes:ffa12722:ff2f1f0f:ff3aafd9:00000000,persona_facial_hair:ff2f1f0f:00000000:00000000:00000000',
+                 f'and so are the colours of its pieces ({(seen or [{}])[0].get("tints")})')
+    others = [l for l in b.lines('LIST') if l.get('name') != 'BedPersona']
+    ok &= expect(bool(others) and all(l['override'] == 'true' for l in others), f'every other player\'s skin is to be drawn as sent ({[(l["name"], l["override"]) for l in others]})')
     known = [java_skin(64, 64, CLASSIC), java_skin(64, 64, CHANGED), java_skin(64, 64, picture(64, 64, 99))]
     custom = [u for u in mock.uploads if u['rgba'] not in known]
     ok &= expect(b.passed() and len(custom) == 1, f'a skin with its own model is uploaded too ({len(custom)} such uploads)')

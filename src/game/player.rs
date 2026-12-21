@@ -76,6 +76,8 @@ pub struct Player {
     pub last_damage: Option<(super::damage::DamageKind, u64)>,
     pub hurt_by: Option<(i32, u64)>,
     pub hurt_mob: Option<(i32, u64)>,
+    /// The damage behind the death message (`CombatTracker`; sim/commands/deaths.rs).
+    pub combat: super::combat_log::CombatLog,
     /// Ticks after joining or respawning during which nothing but the void can hurt.
     pub spawn_protection: u32,
     pub sprinting: bool,
@@ -330,6 +332,7 @@ impl Player {
             last_damage: None,
             hurt_by: None,
             hurt_mob: None,
+            combat: Default::default(),
             spawn_protection: 60,
             sprinting: false,
             fall_flying: false,

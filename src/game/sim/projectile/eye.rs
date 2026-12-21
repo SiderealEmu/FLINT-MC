@@ -103,7 +103,7 @@ impl Sim {
     /// `ServerLevel.findNearestMapStructure(#eye_of_ender_located, pos, 100, false)`.
     fn nearest_eye_structure(&self, pos: [i32; 3]) -> Option<[i32; 3]> {
         let world = self.world.clone();
-        let g = world.structure_generator()?;
+        let g = world.structure_generator().filter(|_| world.generates_structures())?; // none without structures
         let wanted = super::super::explore::structures_of("#minecraft:eye_of_ender_located");
         if wanted.is_empty() {
             return None;

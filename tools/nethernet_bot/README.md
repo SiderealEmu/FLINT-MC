@@ -82,11 +82,13 @@ answered. Run it against an offline, flat Flint and pass that server's `view_dis
 
 `skins` (`skins.go`) joins with a skin of its own and prints what the server says about
 every player: a `LIST` line per player-list entry (name, skin size and SHA-256 of the
-pixels, slim or wide arms, cape, geometry name), `UNLIST` when one is removed, `BODY` when a
-player's entity appears, `PLAYERSKIN` for a skin-change packet. `SKIN_NAME` is the bot's
-name, `SKIN_PNG` its skin (a PNG file), `SKIN_SLIM=1` slim arms, `SKIN_GEOMETRY` and
-`SKIN_GEOMETRY_NAME` a 3D model of its own, and `SKIN_CHANGE_PNG` with `SKIN_CHANGE_AFTER`
-(ms) changes the skin while playing. `tools/skin_bot.py` drives it together with Java bots
+pixels, slim or wide arms, cape, geometry name, the persona, override, trusted and primary
+flags, persona pieces and tints), `UNLIST` when one is removed, `BODY` when a player's
+entity appears, `PLAYERSKIN` for a skin-change packet. `SKIN_NAME` is the bot's name,
+`SKIN_PNG` its skin (a PNG file), `SKIN_SLIM=1` slim arms, `SKIN_GEOMETRY` and
+`SKIN_GEOMETRY_NAME` a 3D model of its own, `SKIN_PERSONA=1` makes it a character creator
+skin with pieces and tints, and `SKIN_CHANGE_PNG` with `SKIN_CHANGE_AFTER` (ms) changes the
+skin while playing. `tools/skin_bot.py` drives it together with Java bots
 and stand-ins for the skin services ([docs/skins.md](../../docs/skins.md)).
 
 Each command prints `PASS ...` or `FAIL: ...` and exits non-zero on failure. Run the server

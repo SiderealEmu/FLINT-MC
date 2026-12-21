@@ -40,6 +40,9 @@ pub fn nav_of(m: &mut Mob) -> &mut Navigation {
 
 /// `Sensing.hasLineOfSight`, cached for the tick.
 pub fn line_of_sight(m: &mut Mob, cx: &Cx, t: &Ent) -> bool {
+    if !m.b.can_see(m) {
+        return false;
+    }
     if m.ai.seen.contains(&t.id) {
         return true;
     }
@@ -158,7 +161,7 @@ pub fn allied(m: &Mob, t: &Ent) -> bool {
             return true;
         }
     }
-    false
+    super::kinds::raider::illager_allies(m, t)
 }
 
 /// `getVisibilityPercent` (sneaking and invisibility; mob-specific heads come from items).

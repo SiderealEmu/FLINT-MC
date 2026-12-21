@@ -651,7 +651,7 @@ impl Sim {
         self.ok(src, Text::tr("commands.banip.success", vec![t(&ip), why]), true);
         if !hit.is_empty() {
             let names: Vec<Text> = hit.iter().map(|&id| self.display_name(id)).collect();
-            self.ok(src, Text::tr("commands.banip.info", vec![t(hit.len()), Text::join(names, ", ")]), true);
+            self.ok(src, Text::tr("commands.banip.info", vec![t(hit.len()), Text::list(names)]), true);
         }
         for &id in &hit {
             self.kick(id, Text::key("multiplayer.disconnect.ip_banned"));

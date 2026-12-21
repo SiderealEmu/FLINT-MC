@@ -451,6 +451,7 @@ mod tests {
             key: p384::SecretKey::random(&mut rand_core::OsRng).public_key(),
             authenticated,
             skin: None,
+            skin_note: None,
             platform: 13,
             device_id: String::new(),
             verified: true,

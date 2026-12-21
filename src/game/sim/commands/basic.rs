@@ -51,7 +51,7 @@ impl Sim {
             })
             .collect();
         let n = names.len();
-        self.ok(src, Text::tr("commands.list.players", vec![t(n), t(self.s.max_players), Text::join(names, ", ")]), false);
+        self.ok(src, Text::tr("commands.list.players", vec![t(n), t(self.s.max_players), Text::list(names)]), false);
         Ok(n as i32)
     }
 

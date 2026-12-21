@@ -1005,6 +1005,7 @@ impl Sim {
             // A shield faces the projectile, not whoever shot it; Piercing gets through.
             let piercing = pj::class(m.ty) == Some(Class::Arrow) && pj::proj(m).is_some_and(|p| p.pierce_level > 0);
             self.eng.damage_from = Some(super::shield::DamageFrom { pos: m.pos, direct_living: None, piercing });
+            self.note_direct(self.mob_display_name(m)); // what a death message names when no one shot it
             let hurt = if amount > 0.0 { self.hurt(t.id, amount, kind, attacker, 0.0) } else { self.hurt_player_lightly(t.id, kind, attacker) };
             if hurt {
                 self.knock_player_along(t.id, 0.4, kx, kz, push);
