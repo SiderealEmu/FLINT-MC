@@ -65,7 +65,7 @@ fn walking_into_a_gateway_and_its_cooldown() {
     assert_eq!(t.players[&a].snap.pos.yaw, 33.0);
     t.tick_level();
     let evs = drain(&mut ra);
-    assert_eq!(beams(&evs, at), 1, "the beam flashes (block event 1)");
+    assert_eq!(beams(&evs, at), 0, "the beam doesn't flash for someone taller than the gateway");
     assert!(!evs.iter().any(|e| matches!(**e, Event::PortalTravel)), "gateways make no portal sound");
 
     // For 40 ticks after, nobody else gets through.
@@ -79,6 +79,22 @@ fn walking_into_a_gateway_and_its_cooldown() {
     t.tick_gateway(at);
     tick(&mut t, b);
     assert_eq!(pos(&t, b), [40.5, -60.0, 3.5], "then it lets the next one through");
+
+    // It does for something small, and its block event starts the wait anew.
+    for _ in 0..41 {
+        t.tick_gateway(at);
+    }
+    drain(&mut ra);
+    put(&mut t, a, [3.5, -58.5, 12.5]);
+    assert!(t.gateway_admits(at, Aabb::at([3.5, -57.9, 3.5], 0.25, 0.25), [0.0; 3]));
+    t.tick_gateway(at);
+    t.tick_level();
+    assert_eq!(beams(&drain(&mut ra), at), 1, "the beam flashes (block event 1)");
+    for _ in 0..40 {
+        assert!(!t.gateway_admits(at, Aabb::at([3.5, -57.9, 3.5], 0.25, 0.25), [0.0; 3]));
+        t.tick_gateway(at);
+    }
+    assert!(t.gateway_admits(at, Aabb::at([3.5, -57.9, 3.5], 0.25, 0.25), [0.0; 3]));
 }
 
 #[test]
@@ -104,7 +120,8 @@ fn gateways_land_travellers_on_the_tallest_block_beside_the_exit() {
         t.tick_gateway([3, -58, 3]);
     }
     let item = t.spawn_entity([3.5, -58.0, 3.5], [0.0; 3], Body::Item { stack: crate::game::item::ItemStack::new(1, 1), pickup_delay: 10 });
-    t.entity_portals();
+    t.tick_entities();
+    t.simple_portals();
     let e = &t.entities[&item];
     assert_eq!(e.pos, [32.5, -44.0, 1.5], "the item came out on the pillar");
 }

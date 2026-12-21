@@ -1098,6 +1098,12 @@ impl Sim {
         if let Some(v) = list3("Motion") {
             e.vel = v.map(|x| if x.abs() > 10.0 { 0.0 } else { x });
         }
+        // `Entity.load`: no rotation given is none.
+        let angle = |i: usize| c.list("Rotation").filter(|l| l.len() == 2).and_then(|l| l[i].as_f64()).unwrap_or(0.0) as f32;
+        e.rot = [angle(0), angle(1).clamp(-90.0, 90.0)];
+        if let Some(t) = c.int("PortalCooldown") {
+            e.portal.cooldown = t as i32;
+        }
         if let Some(g) = c.int("OnGround") {
             e.on_ground = g != 0;
         }

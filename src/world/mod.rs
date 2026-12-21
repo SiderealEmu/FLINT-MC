@@ -25,7 +25,7 @@ use encode::{BedrockChunk, JavaChunk};
 use light::LightView;
 use parking_lot::{Mutex, RwLock};
 use region::RegionStore;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -198,6 +198,10 @@ pub struct World {
     /// Found by looking at section palettes when a chunk loads, so chunks without portals
     /// cost a few comparisons, and kept up to date as blocks change.
     portals: Mutex<HashMap<ChunkPos, Vec<[i32; 3]>>>,
+    /// Chunks a portal search has looked at, loaded or not: `portals` stays right for them
+    /// after they are unloaded (nothing changes a chunk that isn't loaded), so mobs streaming
+    /// through a portal don't have the chunks around its far side read again and again.
+    portals_known: Mutex<HashSet<ChunkPos>>,
     /// Scheduled block and fluid ticks of loaded chunks.
     pub ticks: Mutex<ticks::Ticks>,
     /// The game time in ticks (scheduled tick delays count from it).
@@ -596,6 +600,7 @@ impl World {
             started: Instant::now(),
             tickers: Mutex::new(HashMap::new()),
             portals: Mutex::new(HashMap::new()),
+            portals_known: Mutex::new(HashSet::new()),
             tickers_version: AtomicU32::new(0),
             be_epoch: AtomicU32::new(0),
             ticks: Mutex::new(ticks::Ticks::default()),
@@ -671,6 +676,7 @@ impl World {
             started: overworld.started,
             tickers: Mutex::new(HashMap::new()),
             portals: Mutex::new(HashMap::new()),
+            portals_known: Mutex::new(HashSet::new()),
             tickers_version: AtomicU32::new(0),
             be_epoch: AtomicU32::new(0),
             ticks: Mutex::new(ticks::Ticks::default()),
@@ -1460,20 +1466,35 @@ impl World {
         }
     }
 
-    /// The nether portal blocks of a loaded chunk.
+    /// The nether portal blocks of a chunk that is loaded or that `load_existing` was asked for.
     pub fn portal_blocks(&self, pos: ChunkPos) -> Vec<[i32; 3]> {
         self.portals.lock().get(&pos).cloned().unwrap_or_default()
     }
 
-    /// Make sure the chunks at `positions` that exist (in memory or saved on disk) are
-    /// loaded, reading saved ones on several threads; chunks never made are not generated.
-    /// Vanilla's portal search loads the same chunks (`PoiManager.ensureLoadedAndValid`).
+    /// Make sure the portals of the chunks at `positions` that exist (in memory or saved on
+    /// disk) are known, reading saved ones on several threads the first time; chunks never
+    /// made are not generated. Vanilla's portal search does the same with its points of
+    /// interest (`PoiManager.ensureLoadedAndValid`).
     pub fn load_existing(&self, positions: &[ChunkPos]) {
-        let missing: Vec<ChunkPos> = positions.iter().copied().filter(|&p| self.loaded(p).is_none() && !self.pending[p.shard()].lock().contains(&p)).collect();
-        if missing.is_empty() {
+        let fresh: Vec<ChunkPos> = {
+            let known = self.portals_known.lock();
+            positions.iter().copied().filter(|p| !known.contains(p)).collect()
+        };
+        if fresh.is_empty() {
             return;
         }
-        let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8).min(missing.len().div_ceil(8)).max(1);
+        let now = self.now();
+        let mut missing = Vec::new();
+        for &p in &fresh {
+            match self.loaded(p) {
+                Some(l) => l.last_used.store(now, Ordering::Relaxed),
+                None if !self.pending[p.shard()].lock().contains(&p) => missing.push(p),
+                None => {}
+            }
+        }
+        // Chunks that were never made hold no portals (making one looks for them).
+        let absent = Mutex::new(HashSet::new());
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8).min(missing.len().div_ceil(8));
         let next = std::sync::atomic::AtomicUsize::new(0);
         std::thread::scope(|s| {
             for _ in 0..threads {
@@ -1487,11 +1508,22 @@ impl World {
                         } else if let Some(c) = self.load(p) {
                             let shard = &self.shards[p.shard()];
                             self.insert(&mut shard.write(), p, Arc::new(c), false, false);
+                        } else {
+                            absent.lock().insert(p);
                         }
                     }
                 });
             }
         });
+        let absent = absent.into_inner();
+        for p in fresh {
+            // Under the shard's lock, as `unload_idle` looks: a chunk is never dropped
+            // between the look and the note.
+            let shard = self.shards[p.shard()].read();
+            if absent.contains(&p) || shard.contains_key(&p) {
+                self.portals_known.lock().insert(p);
+            }
+        }
     }
 
     /// A block entity's saved data (vanilla form, with id and position), if any.
@@ -1653,7 +1685,9 @@ impl World {
                     if self.tickers.lock().remove(&p).is_some() {
                         self.tickers_version.fetch_add(1, Ordering::Relaxed);
                     }
-                    self.portals.lock().remove(&p);
+                    if !self.portals_known.lock().contains(&p) {
+                        self.portals.lock().remove(&p);
+                    }
                 }
             }
         }

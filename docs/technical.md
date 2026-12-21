@@ -141,6 +141,18 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   vanilla's), the End with its exit portal, end gateways, beds and respawn anchors, and the
   ender dragon fight (crystals, the boss bar, the egg, gateways and summoning the dragon
   again with four crystals).
+- Everything travels: mobs, boats, minecarts, dropped items, falling sand, lit TNT, arrows
+  and ender pearls go through nether portals, end portals and end gateways, whoever rides
+  them comes along, and what comes out keeps the chunks around the far portal running for 15
+  seconds. In another dimension it is a new entity with the old one's UUID and data, as in
+  vanilla; a level nobody is in, with nothing keeping its chunks going, puts its mobs back
+  into their chunks and stops. A pearl loads the chunks it flies through, finds its thrower
+  in any dimension and is saved with them. Java clients keep their speed and view on the way
+  (the teleport packet's relative parts), also with `/tp ~ ~ ~`, mounting and chorus fruit.
+  Checked against vanilla 26.4.1 tick for tick with 20 kinds of entity
+  (tools/parity/entities/travel_end.txt and travel_nether.txt: positions, speeds, angles,
+  cooldowns) and with a riding client (tools/travel_bot.py, which passes on both; Bedrock:
+  tools/bedrock_tests/btravel.js).
 - Lighting: sky light and block light, updated incrementally on every block change,
   including across chunk borders. Light stops at a face a block covers whole, as in vanilla:
   under a snow layer, a slab, stairs, a dirt path or farmland the sky light is cut, and two

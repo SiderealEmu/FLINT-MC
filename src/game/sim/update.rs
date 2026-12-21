@@ -554,7 +554,7 @@ impl Sim {
             return self.world.is_loaded(cp);
         }
         let d = self.s.simulation_distance;
-        let near = self.chunk_forced(cp)
+        let near = self.cmd.forced.blocks_tick((cp.x, cp.z))
             || self.players.values().any(|p| {
                 let (px, pz) = ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4);
                 (cp.x - px).abs() <= d && (cp.z - pz).abs() <= d
