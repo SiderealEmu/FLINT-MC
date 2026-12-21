@@ -2307,7 +2307,9 @@ impl Sim {
                 let Some(p) = self.players.get_mut(&id) else { return };
                 if p.gamemode == 1 {
                     let held = p.inv.held().info();
-                    let sword_like = held.name.ends_with("_sword") || matches!(held.name, "mace" | "trident" | "debug_stick");
+                    let sword_like = held.name.ends_with("_sword")
+                        || matches!(held.name, "mace" | "trident" | "debug_stick")
+                        || crate::plugin::item_uses::spares_blocks_in_creative(p.inv.held());
                     if !sword_like {
                         self.destroy_block(id, x, y, z);
                     }

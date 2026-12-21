@@ -19,6 +19,7 @@ pub fn entity_type(name: &str) -> i32 {
 /// "No block" marker in `ItemInfo::block`.
 pub const NONE: u16 = u16::MAX;
 
+#[derive(Clone)]
 pub struct Food {
     pub nutrition: u8,
     pub saturation: f32,
@@ -81,6 +82,7 @@ pub mod slot {
     pub const SADDLE: u8 = 8;
 }
 
+#[derive(Clone)]
 pub struct ItemInfo {
     pub name: &'static str,
     /// The vanilla Java class (BlockItem, SwordItem, BucketItem...), for item behaviours.

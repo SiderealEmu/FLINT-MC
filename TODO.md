@@ -217,7 +217,11 @@ side ([guide](plugin-sdk/README.md)).
   digging. Tested with scripted clients; the official games still to be tried.
 - [ ] Plugin blocks that are not plain cubes: other shapes, see-through blocks, blocks
   that turn or have states, blocks that hold data
-- [ ] Plugin items with built-in behaviour (food, tools, armour) and their own recipes
+- [x] Plugin items that are food, tools and weapons, or armour: they work like the
+  vanilla item they are modelled on, with the plugin's own numbers, on both editions.
+  Tested with scripted clients.
+- [ ] Plugin items with other uses (bows, shields, throwables), armour with a worn look
+  of its own, and plugin tools the enchanting table, anvil and grindstone know
 - [x] An optional Java mod (Fabric, `companion/`) that gives modded Java players plugin
   blocks that dig at their real speed in their own game, with their own sounds and
   light; players without it keep the resource-pack version. Builds against the 26.4.1

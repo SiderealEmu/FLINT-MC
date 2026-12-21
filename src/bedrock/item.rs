@@ -518,8 +518,16 @@ fn registry_entry(b: &mut Vec<u8>, it: &content::Item) {
     props.insert("use_animation", Tag::Int(0));
     props.insert("use_duration", Tag::Int(0));
     let mut comps = Compound::new();
+    // Food, tools and armour (plugin::item_uses).
+    let mut tags = Vec::new();
+    if let Some(u) = &it.uses {
+        crate::plugin::item_uses::bedrock(u, &mut comps, &mut props, &mut tags);
+        let mut list = Compound::new();
+        list.insert("tags", Tag::List(8, tags.iter().cloned().map(Tag::String).collect()));
+        comps.insert("minecraft:tags", Tag::Compound(list));
+    }
     comps.insert("item_properties", Tag::Compound(props));
-    comps.insert("item_tags", Tag::List(8, Vec::new()));
+    comps.insert("item_tags", Tag::List(8, tags.into_iter().map(Tag::String).collect()));
     // The name itself rather than a translation key, so it also reads right for a
     // player who skipped the resource pack.
     comps.insert("minecraft:display_name", value(Tag::String(it.display.clone())));
@@ -850,7 +858,7 @@ mod tests {
 
     #[test]
     fn a_plugin_item_is_a_component_item_in_the_registry() {
-        let wand = content::Item { id: "gems:wand".into(), display: "Magic Wand".into(), max_stack: 1, handheld: true, glint: true, bedrock_id: 890, icon: "flint_gems_wand".into(), block: None };
+        let wand = content::Item { id: "gems:wand".into(), display: "Magic Wand".into(), max_stack: 1, handheld: true, glint: true, bedrock_id: 890, icon: "flint_gems_wand".into(), block: None, uses: None, behaviour: String::new() };
         let mut b = Vec::new();
         registry_entry(&mut b, &wand);
         let mut r = Reader::new(&b);
@@ -877,7 +885,7 @@ mod tests {
         }
 
         // A plain item says nothing about the hand, the glint or its stack size.
-        let ruby = content::Item { id: "gems:ruby".into(), display: "Ruby".into(), max_stack: 64, handheld: false, glint: false, bedrock_id: 889, icon: "flint_gems_ruby".into(), block: None };
+        let ruby = content::Item { id: "gems:ruby".into(), display: "Ruby".into(), max_stack: 64, handheld: false, glint: false, bedrock_id: 889, icon: "flint_gems_ruby".into(), block: None, uses: None, behaviour: String::new() };
         let (mut b, mut got) = (Vec::new(), Vec::new());
         registry_entry(&mut b, &ruby);
         let mut r = Reader::new(&b);

@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.10.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.11.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Writing a plugin in Rust
@@ -282,9 +282,10 @@ impl Plugin for Gems {
   512x512). Names use lowercase letters, digits and `_`.
 - **Options:** `max_stack(n)` (64 unless you say otherwise), `handheld()` to hold it
   like a tool, `glint()` for the shimmer of an enchanted item.
-- **What the item does** is up to the plugin. By itself it is inert: it stacks, drops,
+- **What the item does** is up to the plugin. A plain item is inert: it stacks, drops,
   sits in chests and is saved with the world. Give it a use through the usual events,
-  for example `on_interact` when a player uses it or `on_block_break` to drop it.
+  for example `on_interact` when a player uses it or `on_block_break` to drop it, or
+  make it food, a tool or armour (below).
 
 How it reaches players, with nothing installed on their side:
 
@@ -323,6 +324,59 @@ Good to know:
   the plugin still loads.
 - Checked so far with scripted clients of both editions, which read the packs and the
   items as the games would. They have not been seen in a real game yet.
+
+### Food, tools and armour
+
+An item can be food, a tool or a weapon, or an armour piece. It then works like the
+vanilla item it is modelled on, with numbers of your own, and needs no events at all:
+
+```rust
+use flint_plugin::prelude::*;
+
+Content::new()
+    // Digs like an iron pickaxe (speed, what it gets drops from), but lasts 800 uses.
+    .item(CustomItem::new("ruby_pickaxe", "Ruby Pickaxe", include_bytes!("../assets/ruby_pickaxe.png"))
+        .tool(ToolSpec::new(ToolKind::Pickaxe, ToolTier::Iron).durability(800)))
+    // A diamond sword that hits for 9 (4.5 hearts).
+    .item(CustomItem::new("ruby_sword", "Ruby Sword", include_bytes!("../assets/ruby_sword.png"))
+        .tool(ToolSpec::new(ToolKind::Sword, ToolTier::Diamond).attack_damage(9.0)))
+    // Worn on the head with 3 armour points; looks like an iron helmet when worn.
+    .item(CustomItem::new("ruby_helmet", "Ruby Helmet", include_bytes!("../assets/ruby_helmet.png"))
+        .armour(ArmourSpec::new(ArmourPiece::Helmet, ArmourLook::Iron).protection(3)))
+    // Fills 6 hunger and 9.6 saturation in 24 ticks, even when full, and gives Speed.
+    .item(CustomItem::new("candied_ruby", "Candied Ruby", include_bytes!("../assets/candied_ruby.png"))
+        .food(FoodSpec::new(6, 9.6).eat_ticks(24).always_edible().effect(Effect::new("minecraft:speed", 10, 0), 1.0)))
+```
+
+- **Food** (`FoodSpec::new(nutrition, saturation)`): `eat_ticks(n)` (32 unless you say
+  otherwise), `always_edible()`, `drink()` for the drinking look and sound, and
+  `effect(effect, chance)` for effects it gives (up to 16).
+- **Tools and weapons** (`ToolSpec::new(kind, tier)`): a pickaxe, axe, shovel, hoe or
+  sword like vanilla's of that tier (wood, stone, copper, iron, gold, diamond,
+  netherite): how fast it digs, which blocks it gets drops from, its durability, damage
+  and attack speed. Change these with `durability(uses)`, `attack_damage(half hearts)`
+  and `attack_speed(hits per second)`. A sword breaks nothing in creative mode. Tools
+  are held like tools and stack to 1.
+- **Armour** (`ArmourSpec::new(piece, look)`): a helmet, chestplate, leggings or boots
+  with the numbers of vanilla's piece of that look (leather, chainmail, copper, iron,
+  gold, diamond, netherite), and that look when worn. Change them with
+  `protection(points)`, `toughness(t)`, `knockback_resistance(r)` and
+  `durability(hits)`. Armour stacks to 1.
+
+Players eat, dig, fight with and wear these items as they would vanilla's, on both
+editions: Java clients get the item components vanilla's own items carry for the same
+thing, Bedrock clients get the matching item components in the item list and, for
+armour, a model in the pack. They wear down and break, and the server works out digging
+speed, damage, armour and hunger with the same rules as for vanilla's items.
+
+Good to know:
+
+- The numbers are not saved with the stacks: change them and restart, and every stack
+  of the item follows.
+- Like a vanilla item made from components, a plugin tool does not strip logs, till dirt
+  or make paths, and the enchanting table and anvil do not offer it enchantments (the
+  game decides those by vanilla's item lists). Anvils do not repair it with a material.
+- Checked with scripted clients of both editions; not yet seen in a real game.
 
 ### Blocks of your own
 
@@ -764,10 +818,12 @@ The [`examples/`](examples) folder shows all of this.
   pets, named and enchanted items, containers, refused logins, mobs that may not spawn,
   TNT that breaks nothing, fire that does not spread, and messages to other plugins.
 - [`gems`](examples/gems/src/lib.rs) adds items and blocks of its own: a ruby, a magic
-  wand that spends a ruby for speed and high jumps, ruby ore that drops rubies, a
-  glowing block of ruby, and an icon that `/gems count` puts into its answer. Who may
-  hand out gems is a permission of its own, and its recipes turn rubies into blocks and
-  back, smelt ruby ore, make the wand and cut rubies from redstone.
+  wand that spends a ruby for speed and high jumps, a ruby pickaxe, sword and helmet
+  and a candied ruby that work by themselves, ruby ore that drops rubies, a glowing
+  block of ruby, and an icon that `/gems count` puts into its answer. Who may hand out
+  gems is a permission of its own, and its recipes turn rubies into blocks and back,
+  smelt ruby ore, make the wand, the tools, the helmet and the sweets, and cut rubies
+  from redstone.
 - [`menus`](examples/menus/src/lib.rs) puts things on the screen: a menu of kits, a
   yes-or-no question, a profile form that remembers what was filled in, a shop made of
   items to click, a toast, a book of rules, and a boss bar, a sidebar and player list
@@ -787,8 +843,8 @@ cargo build --release --target wasm32-wasip2 --workspace
 
 ### Not in the API yet
 
-Items with built-in behaviour (food, tools, armour: today a plugin item is inert and
-gets its use from events), blocks that are not plain cubes, item menus players can put
+Items with uses beyond food, tools and armour (bows, shields, throwables, worn looks of
+their own), blocks that are not plain cubes, item menus players can put
 items into, pictures placed freely on the HUD (an icon goes where text goes), the
 names in the player list and scoreboard teams (plugins can use the vanilla commands
 for these through `run_command`), smithing and brewing recipes, changes to vanilla's

@@ -76,6 +76,10 @@ pub struct Item {
     pub icon: String,
     /// The plugin block this item places (an index into `Registry::blocks`).
     pub block: Option<usize>,
+    /// What it does besides being an item (food, a tool, armour), if anything.
+    pub uses: Option<super::item_uses::Uses>,
+    /// The behaviour as the plugin wrote it, to see whether a reload changed it.
+    pub behaviour: String,
 }
 
 /// What a plugin block drops.
@@ -147,7 +151,7 @@ pub struct Registry {
     icon_by_id: HashMap<String, usize>,
     /// The blocks' loot tables in the data pack's form, by name (`gems:blocks/ruby_block`).
     loot: HashMap<String, Arc<serde_json::Value>>,
-    carrier: u16,
+    pub carrier: u16,
     first_bedrock_id: i16,
     pub java: JavaPack,
     pub bedrock: BedrockPack,
@@ -223,7 +227,10 @@ fn texture_problem(what: &str, png: &[u8]) -> Option<String> {
 
 /// What is wrong with an item a plugin declared, if anything.
 fn problem(it: &CustomItem) -> Option<String> {
-    name_problem(&it.name).or_else(|| display_problem(&it.display_name)).or_else(|| texture_problem("texture", &it.texture))
+    name_problem(&it.name)
+        .or_else(|| display_problem(&it.display_name))
+        .or_else(|| texture_problem("texture", &it.texture))
+        .or_else(|| super::item_uses::problem(&it.behaviour))
 }
 
 /// What is wrong with a block a plugin declared, if anything.
@@ -343,6 +350,12 @@ pub fn check(declared: Declared) -> Checked {
     Checked { items, blocks, icons }
 }
 
+/// How many of an item fit in a slot: what the plugin said, but one for anything that
+/// wears down.
+fn stack_limit(it: &CustomItem) -> u8 {
+    if super::item_uses::wears(&it.behaviour) { 1 } else { it.max_stack.clamp(1, 64) }
+}
+
 /// The vanilla block a material's blocks copy, and the tool that digs them quickly.
 fn material_facts(m: BlockMaterial) -> (&'static str, Option<&'static str>) {
     match m {
@@ -367,7 +380,7 @@ impl Checked {
 
     /// Every plugin item (the blocks' items too) and how many fit in a slot.
     pub fn item_stacks(&self) -> Vec<(String, u8)> {
-        self.items.iter().map(|(id, it)| (id.clone(), it.max_stack.clamp(1, 64))).chain(self.blocks.iter().map(|(id, _)| (id.clone(), 64))).collect()
+        self.items.iter().map(|(id, it)| (id.clone(), stack_limit(it))).chain(self.blocks.iter().map(|(id, _)| (id.clone(), 64))).collect()
     }
 
     /// The blocks as the block registry takes them (`data::blocks::install_custom`), in
@@ -433,6 +446,7 @@ impl Registry {
         let mut all: Vec<(&str, Src)> = plain.iter().map(|(id, it)| (id.as_str(), Src::Item(it))).collect();
         all.extend(declared.iter().enumerate().map(|(k, (id, _))| (id.as_str(), Src::Block(k))));
         all.sort_by(|a, b| a.0.cmp(b.0));
+        let carrier = items::item_id(CARRIER).unwrap_or(0);
         let icons = atlas_names(all.iter().map(|(id, _)| *id));
         let mut item_of_block = vec![0usize; declared.len()];
         let mut item_textures: Vec<Option<&[u8]>> = Vec::new();
@@ -447,12 +461,14 @@ impl Registry {
                         Item {
                             id: id.to_string(),
                             display: it.display_name.trim().to_string(),
-                            max_stack: it.max_stack.clamp(1, 64),
-                            handheld: it.handheld,
+                            max_stack: stack_limit(it),
+                            handheld: it.handheld || matches!(it.behaviour, super::ItemBehaviour::Tool(_)),
                             glint: it.glint,
                             bedrock_id,
                             icon: icons[i].clone(),
                             block: None,
+                            uses: super::item_uses::build(&it.behaviour, carrier),
+                            behaviour: format!("{:?}", it.behaviour),
                         }
                     }
                     Src::Block(k) => {
@@ -468,6 +484,8 @@ impl Registry {
                             bedrock_id,
                             icon: String::new(),
                             block: Some(*k),
+                            uses: None,
+                            behaviour: String::new(),
                         }
                     }
                 }
@@ -512,7 +530,7 @@ impl Registry {
         let mut reg = Registry {
             java: java_pack(&items, &item_textures, &blocks, &block_textures, &icons, &icon_textures),
             bedrock: bedrock_pack(&items, &item_textures, &blocks, &block_textures, &icons, &icon_textures),
-            carrier: items::item_id(CARRIER).unwrap_or(0),
+            carrier,
             items,
             blocks,
             icons,
@@ -669,9 +687,11 @@ impl Registry {
         self.java.sha1 == other.java.sha1 && self.bedrock.sha256 == other.bedrock.sha256 && self.facts() == other.facts()
     }
 
-    /// What is not in the packs: how blocks behave.
-    fn facts(&self) -> Vec<(&str, BlockMaterial, u32, u32, u8, ToolLevel, &Drops)> {
-        self.blocks.iter().map(|b| (b.id.as_str(), b.material, b.hardness.to_bits(), b.blast_resistance.to_bits(), b.light, b.needs, &b.drops)).collect()
+    /// What is not in the packs: how blocks and items behave.
+    fn facts(&self) -> (Vec<(&str, BlockMaterial, u32, u32, u8, ToolLevel, &Drops)>, Vec<&str>) {
+        let blocks =
+            self.blocks.iter().map(|b| (b.id.as_str(), b.material, b.hardness.to_bits(), b.blast_resistance.to_bits(), b.light, b.needs, &b.drops)).collect();
+        (blocks, self.items.iter().map(|it| it.behaviour.as_str()).collect())
     }
 }
 
@@ -838,6 +858,9 @@ fn bedrock_pack(
         atlas.insert(it.icon.clone(), serde_json::json!({ "textures": format!("textures/items/{ns}/{name}") }));
         lang.push_str(&format!("item.{}.name={}\n", it.id, it.display));
         files.push((format!("textures/items/{ns}/{name}.png"), png.to_vec()));
+        if let Some(super::item_uses::Kind::Armour(piece, look)) = it.uses.as_ref().map(|u| u.kind) {
+            files.push((format!("attachables/{}.json", it.icon), json(super::item_uses::bedrock_attachable(&it.id, piece, look))));
+        }
     }
     if !atlas.is_empty() {
         files.push((
@@ -1017,7 +1040,15 @@ pub mod tests {
     }
 
     fn item(name: &str, shown: &str) -> CustomItem {
-        CustomItem { name: name.into(), display_name: shown.into(), texture: png(16, [200, 30, 60, 255]), max_stack: 64, handheld: false, glint: false }
+        CustomItem {
+            name: name.into(),
+            display_name: shown.into(),
+            texture: png(16, [200, 30, 60, 255]),
+            max_stack: 64,
+            handheld: false,
+            glint: false,
+            behaviour: crate::plugin::ItemBehaviour::Plain,
+        }
     }
 
     fn file<'a>(files: &'a [(String, Vec<u8>)], name: &str) -> &'a [u8] {
@@ -1272,7 +1303,12 @@ pub mod tests {
         // how a block behaves is part of what a reload compares
         let again = |hardness| {
             Registry::build(
-                check(Declared { items: Vec::new(), blocks: vec![("gems".into(), CustomBlock { hardness, ..block("ore", "Ruby Ore") })], icons: Vec::new(), recipes: Vec::new() }),
+                check(Declared {
+                    items: Vec::new(),
+                    blocks: vec![("gems".into(), CustomBlock { hardness, ..block("ore", "Ruby Ore") })],
+                    icons: Vec::new(),
+                    recipes: Vec::new(),
+                }),
                 900,
             )
             .unwrap()

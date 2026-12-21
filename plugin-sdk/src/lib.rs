@@ -50,10 +50,12 @@ pub mod bindings {
 }
 
 pub use bindings::flint::plugin::types::{
-    BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockMaterial, BlockPos, Book, BossBar, ButtonForm, ChatOutcome, CommandSender, CommandSpec,
-    ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomRecipe, DbRows, DbValue, Dimension, DropdownField, Edition, Effect, Enchantment, Entity, ExplodeOutcome,
-    Form, FormField, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, InputForm, ItemMenu, ItemStack, Location, LogLevel, LoginOutcome,
-    MenuClick, MenuItem, Outcome, PermissionSpec, Player, PluginInfo, RecipeInput, ServerInfo, ShapedInput, SliderField, TextField, Toast, ToggleField, ToolLevel, Vec3, Weather,
+    ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockMaterial, BlockPos, Book, BossBar, ButtonForm,
+    ChatOutcome, CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomRecipe, DbRows,
+    DbValue, Dimension, DropdownField, Edition, Effect, Enchantment, Entity, ExplodeOutcome, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode,
+    Hand, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, Location, LogLevel, LoginOutcome, MenuClick, MenuItem, Outcome,
+    PermissionSpec, Player, PluginInfo, RecipeInput, ServerInfo, ShapedInput, SliderField, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec,
+    ToolTier, Vec3, Weather,
 };
 
 /// What a plugin can ask of the server.
@@ -65,9 +67,10 @@ pub mod server {
 pub mod prelude {
     pub use crate::server;
     pub use crate::{
-        BarColor, BarStyle, BlockCause, BlockDrops, BlockMaterial, BlockPos, Book, BossBar, ChatOutcome, Command, CommandSender, Content, CookingStation,
-        CustomBlock, CustomIcon, CustomItem, CustomRecipe, DbRows, DbValue, Dimension, Edition, Effect, Enchantment, Entity, ExplodeOutcome, Form, FormResponse, FormValue, GameMode, Hand,
-        HttpRequest, HttpResponse, ItemMenu, ItemStack, Location, LoginOutcome, MenuClick, Outcome, Player, Plugin, Toast, ToolLevel, Vec3, Weather,
+        ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrops, BlockMaterial, BlockPos, Book, BossBar, ChatOutcome, Command,
+        CommandSender, Content, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomRecipe, DbRows, DbValue, Dimension, Edition, Effect, Enchantment,
+        Entity, ExplodeOutcome, FoodSpec, Form, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, ItemMenu, ItemStack, Location,
+        LoginOutcome, MenuClick, Outcome, Player, Plugin, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Vec3, Weather,
     };
     pub use crate::{db, http, permission};
 }
@@ -276,7 +279,14 @@ pub struct Command(CommandSpec);
 
 impl Command {
     pub fn new(name: &str) -> Command {
-        Command(CommandSpec { name: name.to_string(), description: String::new(), usage: format!("/{name}"), aliases: Vec::new(), op_level: 0, permission: None })
+        Command(CommandSpec {
+            name: name.to_string(),
+            description: String::new(),
+            usage: format!("/{name}"),
+            aliases: Vec::new(),
+            op_level: 0,
+            permission: None,
+        })
     }
     pub fn description(mut self, d: &str) -> Command {
         self.0.description = d.to_string();
@@ -694,7 +704,12 @@ impl CustomRecipe {
     pub fn cooking(name: &str, ingredient: &str) -> CustomRecipe {
         CustomRecipe::new(
             name,
-            RecipeInput::Cooking(CookingInput { ingredient: ingredient.to_string(), stations: vec![CookingStation::Furnace], cook_ticks: 200, experience: 0.1 }),
+            RecipeInput::Cooking(CookingInput {
+                ingredient: ingredient.to_string(),
+                stations: vec![CookingStation::Furnace],
+                cook_ticks: 200,
+                experience: 0.1,
+            }),
         )
     }
     /// One ingredient cut in a stonecutter: a vanilla item or item tag.
@@ -750,7 +765,33 @@ impl CustomItem {
     /// `<plugin id>:ruby`), the name players see, and its picture as PNG file bytes
     /// (`include_bytes!("ruby.png")`, square, 16x16 like the game's own). It stacks to 64.
     pub fn new(name: &str, display_name: &str, texture: &[u8]) -> CustomItem {
-        CustomItem { name: name.to_string(), display_name: display_name.to_string(), texture: texture.to_vec(), max_stack: 64, handheld: false, glint: false }
+        CustomItem {
+            name: name.to_string(),
+            display_name: display_name.to_string(),
+            texture: texture.to_vec(),
+            max_stack: 64,
+            handheld: false,
+            glint: false,
+            behaviour: ItemBehaviour::Plain,
+        }
+    }
+    /// Food or drink: `.food(FoodSpec::new(5, 6.0))` eats like bread.
+    pub fn food(mut self, food: FoodSpec) -> CustomItem {
+        self.behaviour = ItemBehaviour::Food(food);
+        self
+    }
+    /// A tool or a weapon: `.tool(ToolSpec::new(ToolKind::Pickaxe, ToolTier::Iron))`
+    /// digs like an iron pickaxe. It stacks to 1 and is held like a tool.
+    pub fn tool(mut self, tool: ToolSpec) -> CustomItem {
+        self.behaviour = ItemBehaviour::Tool(tool);
+        self
+    }
+    /// An armour piece: `.armour(ArmourSpec::new(ArmourPiece::Helmet, ArmourLook::Iron))`
+    /// is worn and protects like an iron helmet and looks like one when worn. It stacks
+    /// to 1.
+    pub fn armour(mut self, armour: ArmourSpec) -> CustomItem {
+        self.behaviour = ItemBehaviour::Armour(armour);
+        self
     }
     /// How many fit in one slot (1 to 64).
     pub fn max_stack(mut self, n: u8) -> CustomItem {
@@ -765,6 +806,86 @@ impl CustomItem {
     /// Shimmers like an enchanted item.
     pub fn glint(mut self) -> CustomItem {
         self.glint = true;
+        self
+    }
+}
+
+impl FoodSpec {
+    /// Food that fills `nutrition` hunger (half drumsticks, 0 to 20) and gives
+    /// `saturation` (bread: 5 and 6.0). It takes 32 ticks to eat, like most food.
+    pub fn new(nutrition: u8, saturation: f32) -> FoodSpec {
+        FoodSpec { nutrition, saturation, eat_ticks: 32, always_edible: false, drink: false, effects: Vec::new() }
+    }
+    /// Ticks it takes to eat (1 to 1200).
+    pub fn eat_ticks(mut self, ticks: u16) -> FoodSpec {
+        self.eat_ticks = ticks;
+        self
+    }
+    /// Can be eaten with a full hunger bar.
+    pub fn always_edible(mut self) -> FoodSpec {
+        self.always_edible = true;
+        self
+    }
+    /// Drunk rather than eaten.
+    pub fn drink(mut self) -> FoodSpec {
+        self.drink = true;
+        self
+    }
+    /// An effect it gives, with its chance from 0.0 to 1.0:
+    /// `.effect(Effect::new("minecraft:speed", 10, 0), 1.0)`.
+    pub fn effect(mut self, effect: Effect, chance: f32) -> FoodSpec {
+        self.effects.push((effect, chance));
+        self
+    }
+}
+
+impl ToolSpec {
+    /// A tool of this kind like vanilla's of this tier: how fast it digs, what it gets
+    /// drops from, its durability, damage and enchantability.
+    pub fn new(kind: ToolKind, tier: ToolTier) -> ToolSpec {
+        ToolSpec { kind, tier, durability: None, attack_damage: None, attack_speed: None }
+    }
+    /// Uses before it breaks (1 to 65535).
+    pub fn durability(mut self, uses: u16) -> ToolSpec {
+        self.durability = Some(uses);
+        self
+    }
+    /// Damage of a hit in half hearts (an iron sword does 6).
+    pub fn attack_damage(mut self, damage: f32) -> ToolSpec {
+        self.attack_damage = Some(damage);
+        self
+    }
+    /// Full-strength hits per second (a sword: 1.6).
+    pub fn attack_speed(mut self, per_second: f32) -> ToolSpec {
+        self.attack_speed = Some(per_second);
+        self
+    }
+}
+
+impl ArmourSpec {
+    /// An armour piece worn where `piece` says, with the look and numbers of vanilla's
+    /// piece of that `look`.
+    pub fn new(piece: ArmourPiece, look: ArmourLook) -> ArmourSpec {
+        ArmourSpec { piece, look, protection: None, toughness: None, knockback_resistance: None, durability: None }
+    }
+    /// Armour points (0 to 30).
+    pub fn protection(mut self, points: u8) -> ArmourSpec {
+        self.protection = Some(points);
+        self
+    }
+    /// Armour toughness (0 to 20).
+    pub fn toughness(mut self, toughness: f32) -> ArmourSpec {
+        self.toughness = Some(toughness);
+        self
+    }
+    /// Knockback resistance (0.0 to 1.0).
+    pub fn knockback_resistance(mut self, resistance: f32) -> ArmourSpec {
+        self.knockback_resistance = Some(resistance);
+        self
+    }
+    /// Hits it takes before it breaks (1 to 65535).
+    pub fn durability(mut self, hits: u16) -> ArmourSpec {
+        self.durability = Some(hits);
         self
     }
 }
