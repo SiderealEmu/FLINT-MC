@@ -704,6 +704,15 @@ async function main() {
   check('/op adds the operator command', cmds().some(d => d.name === 'setblock-here'), cmds().map(d => d.name).filter(n => !['hello'].includes(n)).length + ' commands')
   r = await run('/setblock-here minecraft:glass')
   check('the plugin sets and reads blocks', r.some(t => t.includes('Now minecraft:glass')), short(r))
+  // A refusal from the server's owner takes the command from an operator, here too.
+  fs.appendFileSync(consoleFile, 'perm player BedPlug add -showcase.setblock\n')
+  await sleep(900)
+  const without = !cmds().some(d => d.name === 'setblock-here') && cmds().some(d => d.name === 'hello')
+  r = await run('/setblock-here minecraft:stone')
+  check('a refusal in /perm takes a command from an operator', without && !r.some(t => t.includes('Now minecraft:stone')), short(r))
+  fs.appendFileSync(consoleFile, 'perm player BedPlug remove -showcase.setblock\n')
+  await sleep(900)
+  check('and taking the refusal back returns it', cmds().some(d => d.name === 'setblock-here'), cmds().length + ' commands')
 
   // Protected gold block: a creative break is cancelled and the block stays.
   const eye = start.player_position

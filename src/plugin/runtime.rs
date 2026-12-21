@@ -22,7 +22,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.8.0";
+pub const API_VERSION: &str = "0.9.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -44,6 +44,8 @@ pub struct State {
     table: ResourceTable,
     limits: StoreLimits,
     commands: Vec<CommandSpec>,
+    /// Permissions the plugin declared (with `register-permission` or a command's).
+    permissions: Vec<PermissionSpec>,
     commands_dirty: bool,
     timers: Vec<Timer>,
     next_task: u32,
@@ -108,6 +110,7 @@ impl State {
             table: ResourceTable::new(),
             limits: StoreLimitsBuilder::new().memory_size(max_memory).instances(64).tables(64).memories(64).build(),
             commands: Vec::new(),
+            permissions: Vec::new(),
             commands_dirty: false,
             timers: Vec::new(),
             next_task: 1,
@@ -427,7 +430,8 @@ impl Runtime {
         }
     }
 
-    /// The commands of running plugins, if they changed since last asked.
+    /// The commands of running plugins and the permissions they declared, if they changed
+    /// since last asked.
     pub fn take_commands(&mut self) -> Option<Vec<CommandInfo>> {
         let dirty =
             std::mem::take(&mut self.commands_dirty) | self.plugins.iter_mut().fold(false, |d, p| d | std::mem::take(&mut p.store.data_mut().commands_dirty));
@@ -451,11 +455,23 @@ impl Runtime {
                         usage: c.usage.clone(),
                         description: c.description.clone(),
                         op_level: c.op_level.min(4),
+                        permission: c.permission.clone(),
                     });
                 }
             }
         }
         Some(out)
+    }
+
+    /// The permission nodes the running plugins declared (commands' own nodes included).
+    pub fn declared_permissions(&self) -> std::collections::BTreeMap<String, super::perms::Declared> {
+        let mut declared = std::collections::BTreeMap::new();
+        for p in self.plugins.iter().filter(|p| p.enabled && !p.failed) {
+            for d in &p.store.data().permissions {
+                declared.insert(d.node.clone(), super::perms::Declared { plugin: p.info.id.clone(), description: d.description.clone(), level: d.default_level.min(4) });
+            }
+        }
+        declared
     }
 
     pub fn list(&self) -> Vec<(String, String, bool)> {
@@ -871,6 +887,14 @@ impl State {
     fn host(&mut self) -> &mut dyn Host {
         self.host.get()
     }
+
+    /// A permission this plugin may declare: well formed, and under its own id.
+    fn own_node(&self, node: &str) -> Result<(), String> {
+        if !super::perms::valid_node(node) || !node.starts_with(&format!("{}.", self.id)) {
+            return Err(format!("\"{node}\" is not a permission of this plugin: it starts with \"{}.\", then lowercase letters, digits, - and _ between dots", self.id));
+        }
+        Ok(())
+    }
 }
 
 /// The server functions a plugin calls (its imports).
@@ -1170,14 +1194,40 @@ impl server::Host for State {
             if !valid_name(n) {
                 return Err(format!("\"{n}\" is not a valid command name (lowercase letters, digits, - and _)"));
             }
-            if n == "plugins" {
-                return Err("/plugins belongs to the server".into());
+            if n == "plugins" || n == "perm" {
+                return Err(format!("/{n} belongs to the server"));
+            }
+        }
+        if let Some(node) = &spec.permission {
+            self.own_node(node)?;
+            if node.ends_with('*') {
+                return Err(format!("\"{node}\" is a wildcard: a command needs one permission by its own name"));
+            }
+            // A node the plugin has not declared gets the command's level as its default.
+            if !self.permissions.iter().any(|p| &p.node == node) {
+                self.permissions.push(PermissionSpec { node: node.clone(), description: format!("Use /{}", spec.name), default_level: spec.op_level.min(4) });
             }
         }
         self.commands.retain(|c| c.name != spec.name);
         self.commands.push(spec);
         self.commands_dirty = true;
         Ok(())
+    }
+
+    fn register_permission(&mut self, spec: PermissionSpec) -> Result<(), String> {
+        self.own_node(&spec.node)?;
+        if spec.node.ends_with('*') {
+            return Err(format!("\"{}\" is a wildcard: declare each permission by its own name", spec.node));
+        }
+        let spec = PermissionSpec { default_level: spec.default_level.min(4), description: spec.description.chars().take(256).collect(), ..spec };
+        self.permissions.retain(|p| p.node != spec.node);
+        self.permissions.push(spec);
+        self.commands_dirty = true;
+        Ok(())
+    }
+
+    fn has_permission(&mut self, player: i32, node: String) -> bool {
+        self.host().has_permission(player, &node)
     }
 
     fn run_command(&mut self, line: String) -> Vec<String> {

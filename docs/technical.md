@@ -295,6 +295,19 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   tap is one try at a stroke, the block's ten-tick pause decides, the sound plays at most
   every nine ticks, the BrushableBlock actor tells the stage and the face) and was compared
   with it packet by packet.
+- Conduits (both editions), ported from vanilla's conduit block entity
+  ([`src/game/sim/conduit.rs`](../src/game/sim/conduit.rs)). Every two seconds a conduit
+  whose three-by-three around it is all water (its own block waterlogged) counts the
+  prismarine, prismarine bricks, dark prismarine and sea lanterns of its frame (three rings
+  of sixteen, forty-two spots). With sixteen or more it is awake: players within sixteen
+  blocks for every seven frame blocks who are in water or rain get Conduit Power for
+  thirteen seconds. With the whole frame it picks a monster in water or rain within eight
+  blocks, hits it for four every two seconds and lets it go when it dies, walks eight
+  blocks away or the frame breaks; the target is saved with the conduit, as vanilla saves
+  it. Java clients draw the conduit from its frame themselves and hear the waking, humming,
+  sleeping and attack sounds; Bedrock clients make those sounds themselves apart from the
+  attack, and read whether it is awake and its target from the Conduit block actor, as
+  Mojang's Bedrock server sends them.
 - Redstone (both editions), ported from vanilla 26.4.1 with its block update order: block
   updates and shape updates in vanilla's order, scheduled block ticks with their priorities
   (saved with each chunk in vanilla's format), redstone wire (including its power update
@@ -488,7 +501,12 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   a note block, so the server sends the light of a glowing plugin block, and sends it
   again whenever a block changes close enough for the game to take it away (it looks at
   the palettes of the chunk sections around a change, so this costs next to nothing, and
-  nothing at all when no plugin block glows).
+  nothing at all when no plugin block glows). Java players may also install the optional
+  companion mod ([`companion/`](../companion), Fabric, mixins only): the server sends
+  every Java player a table of its plugin blocks while they join (a plain game drops it
+  unread), the mod answers, and from then on the player's game treats each carrier state
+  as the plugin block (hardness, tool, sounds, light), so it digs it itself and the server
+  only checks the time, as for any block.
   A plugin also says what it wants on a player's screen without knowing the edition. A
   form (a menu of buttons, a yes-or-no question, or fields to fill in: text, a switch, a
   choice, a slider) is sent as a Bedrock form or as a Java dialog built for that one
@@ -524,6 +542,14 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   host matched by a `*` pattern may only be an address out on the internet, and redirects
   are handed back instead of followed, so a wide pattern or a redirect cannot lead a
   plugin into the owner's own network.
+  Permissions: a plugin declares rights of its own (`gems.give`) with a default operator
+  level, and its commands may name one instead of a level; the owner gives and takes
+  them per player and per group with `/perm`, kept in `permissions.json` (groups inherit
+  from groups, the most specific entry wins, a refusal beats a grant at the same place).
+  Each player's command list, on both editions, shows exactly the plugin commands they
+  may use: players whose permissions change nothing share one tree, and the others get a
+  tree for the set of commands that differs, made once and kept for the next player in the
+  same place.
   An event no plugin handles costs one bit test. Each runs sandboxed: memory cap, time limit per
   event, no sockets, no files outside its folder and its database. A plugin that crashes is
   disabled and the server carries on. `/plugins` lists them and `/plugins reload` reloads them.
@@ -1016,6 +1042,20 @@ identity, so a login naming a player who is already on the console is taken as a
   names its face on Mojang's server (not always), Flint forgets it as Java does. Not
   checked: the Bedrock item format inside the block actor and Bedrock's loot table names
   for a block that was never brushed (blocks made by command hold no loot there).
+- **Conduits.** [`tools/conduit_bot.py`](../tools/conduit_bot.py) (17 checks) runs
+  unchanged against Flint and against a real vanilla 26.4.1 server and passes on both: the
+  empty block entity of a new conduit, waking up with a ring of sixteen, the short and long
+  hums, no power for a player out of the water and the rain, the power in the rain
+  (thirteen seconds, ambient, renewed every two seconds), the whole frame hunting a zombie
+  (its UUID in the block entity, the attack sound, four health a hit, nothing sent while the
+  target stays), a missing frame block letting it go and a missing water block putting the
+  conduit to sleep. For Bedrock the [`tools/bedrock_diff`](../tools/bedrock_diff) script
+  `conduit` places a conduit into water by hand and plays the same steps against Mojang's
+  Bedrock server and Flint (block actors, sounds and effects compared): it showed that
+  Mojang's server sends no conduit sounds but the attack (at the conduit's corner), sends
+  the block actor only when the conduit is placed and when its target changes, and does
+  not send it again after a tap. Differences by design: Mojang's server hits a new target
+  from the next check on, Flint at once as Java does.
 - **Redstone.** The block update engine was compared with a vanilla 26.4.1 server tick by
   tick: [`tools/parity/`](../tools/parity) builds the same contraptions in both (wire lines,
   repeaters, comparators, observers, torch burnout, clocks, powered blocks) and records every
@@ -1127,7 +1167,7 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (144 checks) and `bplugin.js` (89 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (160 checks) and `bplugin.js` (91 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),
@@ -1152,7 +1192,11 @@ identity, so a login naming a player who is already on the console is taken as a
   note block, pick block finds the item, a survival dig is stopped on the client and done
   by the server at the block's own speed with cracks, the wrong tool is slow, the drops
   are what the plugin said, and a glowing block comes with its light, which is sent again
-  after a change close enough for the client to wipe it; on Bedrock the blocks are in StartGame's block list
+  after a change close enough for the client to wipe it; every Java client gets the table
+  of plugin blocks with the states, hardness, tools and light the server uses, and a bot
+  that answers it as the companion mod does digs a plugin block by itself, gets no help
+  and no stop from the server, sees no second break effect, and cannot finish a dig
+  sooner than the block allows; on Bedrock the blocks are in StartGame's block list
   with their look, hardness and tool, their textures and sounds are in the pack, their
   items are block items, placing sends the block's own id and digging takes its own
   time; on both, `/setblock`, `/fill`, `/give` and `/clear` take the plugin's ids. For
@@ -1175,7 +1219,11 @@ identity, so a login naming a player who is already on the console is taken as a
   both editions, a payment that cannot happen changes nothing, and each payment is posted
   to a small web server the test runs, whose host the server's flint.toml allows, with
   the answer coming back to the plugin; pointed at another port of the same machine, the
-  plugin is refused before anything leaves. Vanilla's codecs decoded all 178,060 packets
+  plugin is refused before anything leaves. With `/perm`, a player given the gems
+  plugin's permission gets gems, a group's permission puts a command into a player's
+  list and lets them use it, a refusal takes one from an operator's list and hands on
+  both editions, only the owner may use `/perm`, and `permissions.json` keeps it all and
+  is empty again after the changes are undone. Vanilla's codecs decoded all 196,524 packets
   of the Java run, the dialogs, menu screens, toasts and books among them. None of this
   has been seen in the official games yet.
 - **Device-aware tuning.** Unit tests cover the rules (device classes, the client's request

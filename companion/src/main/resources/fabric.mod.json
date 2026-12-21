@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "flint_companion",
+  "version": "0.1.0",
+  "name": "Flint companion",
+  "description": "Optional. On a Flint server, blocks that plugins add are dug at their own speed with the right tools, sound like themselves and give their own light. Changes nothing anywhere else.",
+  "authors": ["SiderealEmu"],
+  "contact": {
+    "homepage": "https://github.com/SiderealEmu/FLINT-MC",
+    "sources": "https://github.com/SiderealEmu/FLINT-MC/tree/main/companion"
+  },
+  "license": "MIT OR Apache-2.0",
+  "environment": "client",
+  "mixins": ["flint_companion.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.18.4",
+    "minecraft": "~26.4"
+  }
+}

@@ -53,7 +53,7 @@ pub use bindings::flint::plugin::types::{
     BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockMaterial, BlockPos, Book, BossBar, ButtonForm, ChatOutcome, CommandSender, CommandSpec,
     ConfirmForm, Content, CustomBlock, CustomIcon, CustomItem, DbRows, DbValue, Dimension, DropdownField, Edition, Effect, Enchantment, Entity, ExplodeOutcome,
     Form, FormField, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, InputForm, ItemMenu, ItemStack, Location, LogLevel, LoginOutcome,
-    MenuClick, MenuItem, Outcome, Player, PluginInfo, ServerInfo, SliderField, TextField, Toast, ToggleField, ToolLevel, Vec3, Weather,
+    MenuClick, MenuItem, Outcome, PermissionSpec, Player, PluginInfo, ServerInfo, SliderField, TextField, Toast, ToggleField, ToolLevel, Vec3, Weather,
 };
 
 /// What a plugin can ask of the server.
@@ -69,7 +69,7 @@ pub mod prelude {
         CustomIcon, CustomItem, DbRows, DbValue, Dimension, Edition, Effect, Enchantment, Entity, ExplodeOutcome, Form, FormResponse, FormValue, GameMode, Hand,
         HttpRequest, HttpResponse, ItemMenu, ItemStack, Location, LoginOutcome, MenuClick, Outcome, Player, Plugin, Toast, ToolLevel, Vec3, Weather,
     };
-    pub use crate::{db, http};
+    pub use crate::{db, http, permission};
 }
 
 /// Formatting codes for messages (both editions show them).
@@ -275,7 +275,7 @@ pub struct Command(CommandSpec);
 
 impl Command {
     pub fn new(name: &str) -> Command {
-        Command(CommandSpec { name: name.to_string(), description: String::new(), usage: format!("/{name}"), aliases: Vec::new(), op_level: 0 })
+        Command(CommandSpec { name: name.to_string(), description: String::new(), usage: format!("/{name}"), aliases: Vec::new(), op_level: 0, permission: None })
     }
     pub fn description(mut self, d: &str) -> Command {
         self.0.description = d.to_string();
@@ -292,6 +292,15 @@ impl Command {
     /// The operator level needed (0: everyone, the default).
     pub fn op_level(mut self, level: u8) -> Command {
         self.0.op_level = level;
+        self
+    }
+    /// A permission the player needs instead of the level (`"gems.give"`: the plugin's
+    /// id, a dot, then a name). Players the server's owner gives it to may use the
+    /// command, players it is taken from may not, and for everyone else the level set
+    /// with [`Command::op_level`] decides (unless [`permission::declare`] gave the
+    /// permission another default).
+    pub fn permission(mut self, node: &str) -> Command {
+        self.0.permission = Some(node.to_string());
         self
     }
     pub fn register(self) -> Result<(), String> {
@@ -453,6 +462,10 @@ impl Player {
     /// Close the menu this plugin is showing the player.
     pub fn close_menu(&self) {
         server::close_menu(self.id)
+    }
+    /// Whether the player has a permission (see [`permission`]).
+    pub fn has_permission(&self, node: &str) -> bool {
+        server::has_permission(self.id, node)
     }
     /// Show the player a toast: a notice at the top of the screen that leaves by itself.
     pub fn show_toast(&self, toast: &Toast) -> Result<(), String> {
@@ -981,6 +994,23 @@ pub mod http {
     /// Whether the owner allowed this plugin to send requests to this address.
     pub fn allowed(url: &str) -> bool {
         crate::server::http_allowed(url)
+    }
+}
+
+/// Permissions: named rights such as `gems.give` that the server's owner hands to players
+/// and groups (in `permissions.json`, or with `/perm`). A plugin declares the ones it uses,
+/// with who has them when the owner said nothing (a default operator level), and asks
+/// with [`Player::has_permission`]. A command can need one: [`Command::permission`].
+///
+/// ```ignore
+/// permission::declare("gems.give", "Hand out gems", 2)?;
+/// if player.has_permission("gems.give") { /* … */ }
+/// ```
+pub mod permission {
+    /// Declare a permission: its node (the plugin's id, a dot, then a name), what it
+    /// allows, and the operator level that has it by default (0: everyone).
+    pub fn declare(node: &str, description: &str, default_level: u8) -> Result<(), String> {
+        crate::server::register_permission(&crate::PermissionSpec { node: node.to_string(), description: description.to_string(), default_level })
     }
 }
 
