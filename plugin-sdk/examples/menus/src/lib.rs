@@ -1,4 +1,4 @@
-//! Things on a player's screen: forms to answer, a boss bar, a sidebar.
+//! Things on a player's screen: forms to answer, a boss bar, a sidebar, toasts, a book.
 //!
 //! The plugin says what it wants shown, never how. A form is a Bedrock form for one
 //! player and a Java dialog for the next, and the answer comes back the same way from
@@ -13,6 +13,9 @@
 //! - `/shop` opens an item menu, a chest-like screen whose items are buttons: a click
 //!   takes one, a shift-click takes sixteen, and a clock counts the clicks. `/shop 6`
 //!   opens it six rows high.
+//! - `/toast` slides a notice in at the top of the screen (`/toast minecraft:cake`
+//!   pictures another item beside it);
+//! - `/rules` opens a book of three pages to read. Nobody is given a book.
 
 use flint_plugin::prelude::*;
 use flint_plugin::{color, storage};
@@ -74,6 +77,8 @@ impl Plugin for Menus {
         Command::new("profile").description("Fill in your profile").usage("/profile").register()?;
         Command::new("hud").description("Show or hide the example HUD").usage("/hud [off]").register()?;
         Command::new("shop").description("Open the example shop").usage("/shop [rows]").register()?;
+        Command::new("toast").description("Show yourself a toast").usage("/toast [item]").register()?;
+        Command::new("rules").description("Read the server rules").usage("/rules").register()?;
         Ok(Menus::default())
     }
 
@@ -122,6 +127,22 @@ impl Plugin for Menus {
                         self.shops.insert(number, (0, close));
                     }
                     Err(e) => p.send_message(&format!("{}{e}", color::RED)),
+                }
+            }
+            "toast" => {
+                let item = args.first().map_or("minecraft:chest", String::as_str);
+                let toast = Toast::new(&format!("{}Kit ready", color::GOLD)).message("Type /kits to pick it").icon(item);
+                if let Err(e) = p.show_toast(&toast) {
+                    server::reply(&format!("{}{e}", color::RED));
+                }
+            }
+            "rules" => {
+                let book = Book::new("Server rules", "Flint")
+                    .page(&format!("{}Rules{}\n\n1. Be kind.\n2. No griefing.\n3. Have fun.", color::BOLD, color::RESET))
+                    .page("Kits\n\n/kits hands out a starter kit.\n/leave-kit gives it back.")
+                    .page(&format!("That is all.\n\n{}Close the book to play.", color::DARK_GREEN));
+                if let Err(e) = p.show_book(&book) {
+                    server::reply(&format!("{}{e}", color::RED));
                 }
             }
             "hud" if args.first().is_some_and(|a| a == "off") => {
