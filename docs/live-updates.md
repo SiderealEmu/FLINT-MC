@@ -63,6 +63,22 @@ tell systemd which process is the server after an update, so old processes can e
 they have nobody left to carry (see below). Without it everything still works; the old
 processes then shrink to tiny waiters that stay until the server stops.
 
+### Inside tmux or screen
+
+When a unit (or you) starts Flint inside tmux or screen to keep its console, the server is
+not the unit's main process, and since tmux 3.5 it is not even in the unit's control group
+(tmux puts each pane in a scope of its own). `kill -HUP $MAINPID` would then signal tmux,
+and `NotifyAccess` has nothing to say. Type the command into the console instead:
+
+```ini
+[Service]
+ExecReload=/usr/bin/tmux send-keys -t flint "upgrade" Enter
+```
+
+or run that `tmux send-keys` line by hand, or set `watch = true`. Leave `NotifyAccess` out.
+The old process then stays in the pane as the tiny waiter, so the pane and the console stay
+open; what you type there reaches the server that runs now.
+
 ## What players notice
 
 - The world stops for the length of the pause, like a short lag spike, and then catches up.
