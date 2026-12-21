@@ -19,9 +19,10 @@ from javabot import expect, join, vi
 HOST, PORT, OUT, RPORT = sys.argv[1], int(sys.argv[2]), sys.argv[3], int(sys.argv[4])
 RPASS = sys.argv[5] if len(sys.argv) > 5 else 'parity'
 NAME = 'Framer'
-ITEM = {'item_frame': 1400, 'glow_item_frame': 1401, 'painting': 1122, 'diamond': 1035, 'stick': 1083}
+ITEM = {'item_frame': 1400, 'glow_item_frame': 1401, 'painting': 1122, 'diamond': 1035, 'stick': 1083, 'map': 1407, 'filled_map': 1262}
 ITEM_FRAME, GLOW_FRAME, PAINTING, ITEM_ENTITY = 76, 62, 96, 74
-SET_ENTITY_DATA = 102
+SET_ENTITY_DATA, MAP_ITEM_DATA = 102, 53
+MARK_PLAYER, MARK_FRAME = 0, 1
 SB_INTERACT, SB_ATTACK = 26, 1
 DOWN, UP, NORTH, SOUTH, WEST, EAST = range(6)
 BIG = {'pointer', 'pigscene', 'burning_skull', 'unpacked', 'orb'}
@@ -57,6 +58,7 @@ class Rcon:
 rcon = Rcon(RPORT, RPASS)
 born = {}        # entity id -> (position it appeared at, the spawn packet's data)
 synced = {}      # entity id -> the entity data packets it got
+maps = []        # (map id, the markers of a map_item_data packet that carried markers)
 orig = javabot.Client.on_packet
 
 
@@ -71,11 +73,22 @@ def on_packet(self, pid, d):
         elif pid == SET_ENTITY_DATA:
             eid, j = javabot.rvi(d, 0)
             synced.setdefault(eid, []).append(d[j:])
+        elif pid == MAP_ITEM_DATA:
+            mid, j = javabot.rvi(d, 0); j += 2
+            if d[j]:
+                j += 1; n, j = javabot.rvi(d, j); marks = []
+                for _ in range(n):
+                    t, j = javabot.rvi(d, j); marks.append(t); j += 3
+                    if d[j]: break   # a named marker: none in this test
+                    j += 1
+                maps.append((mid, marks))
     orig(self, pid, d)
 
 
 javabot.Client.on_packet = on_packet
 a = join(NAME)
+a.send(54, struct.pack('>h', 0))   # the first hotbar slot in hand, whatever an earlier run left
+rcon.cmd(f'clear {NAME}')
 rcon.cmd(f'op {NAME}')
 rcon.cmd(f'gamemode creative {NAME}')
 x, y, z = int(a.pos[0] // 1), int(a.pos[1]), int(a.pos[2] // 1)
@@ -258,6 +271,35 @@ ok &= expect(gone(pics2[0] if pics2 else -1) and items('painting') and heard('en
 rcon.cmd(f'gamemode creative {NAME}')
 
 rcon.cmd('kill @e[type=item]'); rcon.cmd('kill @e[type=painting]'); rcon.cmd('kill @e[type=item_frame]')
+
+# ---- A map in a frame: the frame's marker on the map, kept up to date for everyone.
+rcon.cmd(f'clear {NAME}'); a.pump(0.3)
+a.creative(36, 'map', 1); a.pump(0.2)
+a.send(67, vi(0) + vi(900) + struct.pack('>ff', 0.0, 0.0)); a.pump(0.6)
+made = [sl for sl in range(36, 45) if a.slots.get((0, sl), (0, 0))[0] == ITEM['filled_map']]
+ok &= expect(len(made) == 1, f'using an empty map makes a map: {made}')
+frames = hang('item_frame', ITEM_FRAME, x + 3, y + 1, z, WEST)
+f = frames[0] if frames else -1
+sel = at('item_frame', x + 2.5, y + 1.5, z + 0.5)
+a.send(54, struct.pack('>h', (made[0] if made else 37) - 36)); a.pump(0.2)
+interact(f)
+held = data(sel, 'Item.id')
+ok &= expect(held is not None and 'minecraft:filled_map' in held, f'the map goes into the frame: {held}')
+mid = int(nums(data(sel, 'Item.components.minecraft:map_id') or data(sel, 'Item.components."minecraft:map_id"'))[0])
+rcon.cmd(f'clear {NAME}')
+mark = len(maps)
+a.pump(3.0)
+seen = [m[1] for m in maps[mark:] if m[0] == mid]
+ok &= expect(bool(seen) and MARK_FRAME in seen[-1] and MARK_PLAYER not in seen[-1], f'a map in a frame is sent to a player who does not carry it, with the frame marked on it: {seen[-3:]}')
+attack(f)
+ok &= expect(data(sel, 'Item.id') is None, 'a creative hit takes the map out')
+rcon.cmd(f'item replace entity {NAME} weapon.mainhand with filled_map[map_id={mid}]')
+mark = len(maps)
+a.pump(2.0)
+seen = [m[1] for m in maps[mark:] if m[0] == mid]
+ok &= expect(bool(seen) and MARK_FRAME not in seen[-1] and MARK_PLAYER in seen[-1], f'the marker goes with the map: {seen[-3:]}')
+rcon.cmd(f'clear {NAME}'); rcon.cmd('kill @e[type=item_frame]')
+a.send(54, struct.pack('>h', 0)); a.pump(0.2)
 if os.environ.get('DECOR_DEBUG'):
     print('sounds', [s[0] for s in a.sounds])
     print('painting data', [d.hex() for d in synced.get(pics[0] if pics else -1, [])])

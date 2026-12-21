@@ -1,0 +1,317 @@
+//! Item frames, glow item frames and paintings (mob/decor, sim/decor.rs). The numbers come
+//! from a vanilla 26.4.1 server (tools/parity/entities/frames.txt has Flint and vanilla
+//! agree on every tick; tools/decor_bot.py passes on both).
+
+use super::environment_tests::join;
+use super::redstone_tests::{TestSim, sim, st};
+use super::*;
+use crate::game::mob::decor;
+use crate::game::mob::types_gen::id as ty;
+
+const GROUND: i32 = -60;
+
+fn world(name: &str) -> TestSim {
+    let mut t = sim(name);
+    join(&mut t, [8.5, GROUND as f64, 8.5]);
+    t
+}
+
+fn step(s: &mut Sim, n: u32) {
+    for _ in 0..n {
+        s.tick += 1;
+        s.tick_level();
+        s.tick_entities();
+        s.tick_mobs();
+        s.entities_inside_blocks();
+        s.refresh_tickers();
+        s.tick_pistons();
+        s.tick_machines();
+    }
+}
+
+fn nbt(text: &str) -> crate::nbt::Compound {
+    crate::command::snbt::parse_str(text).ok().unwrap().as_compound().unwrap().clone()
+}
+
+fn hang(s: &mut Sim, kind: &str, at: [i32; 3], data: &str) -> i32 {
+    s.summon_nbt(kind, [at[0] as f64, at[1] as f64, at[2] as f64], &nbt(data)).unwrap()
+}
+
+fn there(s: &Sim, id: i32) -> bool {
+    s.mobs.list.get(&id).is_some_and(|m| !m.removed)
+}
+
+fn items(s: &Sim, name: &str) -> u32 {
+    s.entities.values().map(|e| if let Body::Item { stack, .. } = &e.body { if stack.info().name == name { stack.count as u32 } else { 0 } } else { 0 }).sum()
+}
+
+fn near(a: [f64; 3], b: [f64; 3]) -> bool {
+    (0..3).all(|i| (a[i] - b[i]).abs() < 1e-9)
+}
+
+/// Where a frame sits for each of the six facings (probed on vanilla): flat against the
+/// block behind it, a thirty-second of a block out.
+#[test]
+fn frames_sit_flat_against_their_block() {
+    let mut t = world("decor_facings");
+    let s = &mut *t;
+    let want = [
+        (0, [2.5, -57.03125, 2.5], [0.0, 90.0]),
+        (1, [2.5, -57.96875, 2.5], [0.0, -90.0]),
+        (2, [2.5, -57.5, 2.96875], [180.0, 0.0]),
+        (3, [2.5, -57.5, 2.03125], [0.0, 0.0]),
+        (4, [2.96875, -57.5, 2.5], [90.0, 0.0]),
+        (5, [2.03125, -57.5, 2.5], [270.0, 0.0]),
+    ];
+    for (facing, pos, rot) in want {
+        let id = hang(s, "item_frame", [2, -58, 2], &format!("{{Facing:{facing}b}}"));
+        let m = &s.mobs.list[&id];
+        assert!(near(m.pos, pos), "facing {facing}: {:?}", m.pos);
+        assert_eq!([m.yaw, m.pitch], rot.map(|v: f64| v as f32), "facing {facing}");
+        assert_eq!(decor::hang(m).unwrap().pos, [2, -58, 2]);
+        s.mobs.list.get_mut(&id).unwrap().removed = true;
+    }
+    // A frame summoned with nothing said faces down; a painting faces south and is the
+    // registry's first picture.
+    let id = hang(s, "item_frame", [4, -58, 2], "{Invisible:0b}");
+    assert_eq!(decor::direction(&s.mobs.list[&id]), decor::DOWN);
+    let id = hang(s, "painting", [6, -58, 2], "{Invulnerable:0b}");
+    let m = &s.mobs.list[&id];
+    assert_eq!(decor::direction(m), decor::SOUTH);
+    assert!(near(m.pos, [6.5, -57.5, 2.03125]), "{:?}", m.pos);
+}
+
+/// Paintings hang by their middle: even sizes sit half a block off the block they are
+/// placed in (vanilla positions).
+#[test]
+fn paintings_sit_by_their_size() {
+    let mut t = world("decor_paintings");
+    let s = &mut *t;
+    for (facing, variant, pos) in [
+        (0, "skeleton", [3.0, -57.5, 2.03125]),
+        (1, "pool", [2.96875, -57.5, 3.0]),
+        (2, "pointer", [2.0, -57.0, 2.96875]),
+        (3, "wanderer", [2.03125, -57.0, 2.5]),
+    ] {
+        let id = hang(s, "painting", [2, -58, 2], &format!("{{facing:{facing}b,variant:\"minecraft:{variant}\"}}"));
+        assert!(near(s.mobs.list[&id].pos, pos), "{variant}: {:?}", s.mobs.list[&id].pos);
+        s.mobs.list.get_mut(&id).unwrap().removed = true;
+    }
+}
+
+/// A frame with nothing behind it drops off at its look at the wall (the 101st tick), one
+/// with a block or a repeater behind it stays, and a fixed frame stays whatever happens.
+#[test]
+fn a_frame_needs_its_wall() {
+    let mut t = world("decor_wall");
+    let s = &mut *t;
+    s.set_block(2, GROUND, 1, st("stone", &[]), false);
+    s.set_block(6, GROUND, 1, st("repeater", &[("facing", "north")]), false);
+    let held = hang(s, "item_frame", [2, GROUND, 2], "{Facing:3b}");
+    let loose = hang(s, "item_frame", [4, GROUND + 1, 2], "{Facing:3b,Item:{id:\"minecraft:stick\",count:1}}");
+    let diode = hang(s, "item_frame", [6, GROUND, 2], "{Facing:3b}");
+    let fixed = hang(s, "glow_item_frame", [8, GROUND + 1, 2], "{Facing:3b,Fixed:1b}");
+    step(s, 100);
+    assert!(there(s, loose), "nothing happens before the look");
+    step(s, 1);
+    assert!(!there(s, loose) && there(s, held) && there(s, diode) && there(s, fixed));
+    assert_eq!((items(s, "item_frame"), items(s, "stick")), (1, 1));
+    // The wall goes: the frame follows at its next look.
+    s.set_block(2, GROUND, 1, 0, false);
+    step(s, 101);
+    assert!(!there(s, held));
+    assert_eq!(items(s, "item_frame"), 2);
+    // A block put into a frame pushes it off too.
+    s.set_block(6, GROUND, 2, st("stone", &[]), false);
+    step(s, 101);
+    assert!(!there(s, diode));
+}
+
+/// Two frames in one place: the one that looks first falls, and the other, alone by then,
+/// stays (vanilla ticks them one after the other). Frames facing different ways share a
+/// block.
+#[test]
+fn crowded_frames_fall_in_order() {
+    let mut t = world("decor_crowd");
+    let s = &mut *t;
+    let first = hang(s, "item_frame", [2, GROUND, 2], "{Facing:1b}");
+    let second = hang(s, "item_frame", [2, GROUND, 2], "{Facing:1b}");
+    s.set_block(4, GROUND, 1, st("stone", &[]), false);
+    let floor = hang(s, "item_frame", [4, GROUND, 2], "{Facing:1b}");
+    let wall = hang(s, "glow_item_frame", [4, GROUND, 2], "{Facing:3b}");
+    step(s, 101);
+    assert!(!there(s, first) && there(s, second));
+    assert!(there(s, floor) && there(s, wall));
+    assert_eq!(items(s, "item_frame"), 1);
+}
+
+/// A hit knocks the item out, the next knocks the frame off; a painting comes off at once;
+/// a fixed frame shrugs it off; /kill leaves nothing.
+#[test]
+fn hits_knock_things_off() {
+    let mut t = world("decor_hits");
+    let s = &mut *t;
+    let frame = hang(s, "item_frame", [2, GROUND, 2], "{Facing:1b,Item:{id:\"minecraft:diamond\",count:1},ItemRotation:3b}");
+    let fixed = hang(s, "item_frame", [4, GROUND, 2], "{Facing:1b,Fixed:1b,Item:{id:\"minecraft:diamond\",count:1}}");
+    let painting = hang(s, "painting", [6, GROUND, 2], "{facing:0b,variant:\"minecraft:kebab\"}");
+    let killed = hang(s, "item_frame", [8, GROUND, 2], "{Facing:1b,Item:{id:\"minecraft:stick\",count:1}}");
+    for id in [frame, fixed, painting] {
+        s.hurt_mob(id, 1.0, DamageKind::Generic, None);
+    }
+    assert!(there(s, frame) && decor::item(&s.mobs.list[&frame]).is_empty(), "the item is out, the frame stays");
+    assert!(there(s, fixed) && !decor::item(&s.mobs.list[&fixed]).is_empty(), "a fixed frame keeps its item");
+    assert!(!there(s, painting));
+    assert_eq!((items(s, "diamond"), items(s, "painting"), items(s, "item_frame")), (1, 1, 0));
+    s.hurt_mob(frame, 1.0, DamageKind::Generic, None);
+    assert!(!there(s, frame));
+    assert_eq!(items(s, "item_frame"), 1);
+    t.console_command("kill @e[type=item_frame,x=8,y=-60,z=2,distance=..2]", false);
+    assert!(!there(&t, killed));
+    assert_eq!((items(&t, "stick"), items(&t, "item_frame")), (0, 1));
+}
+
+/// A comparator reads a frame through the block the frame hangs on: nothing for an empty
+/// frame, the item's turn plus one for a full one, and nothing when two frames share the
+/// spot and the way they face.
+#[test]
+fn comparators_read_frames() {
+    let mut t = world("decor_comparator");
+    let s = &mut *t;
+    s.set_block(3, GROUND, 2, st("stone", &[]), false);
+    let frame = hang(s, "item_frame", [2, GROUND, 2], "{Facing:4b}");
+    assert_eq!(s.item_frame_signal([2, GROUND, 2], decor::WEST), Some(0));
+    assert_eq!(s.item_frame_signal([2, GROUND, 2], decor::EAST), None);
+    assert_eq!(s.item_frame_signal([2, GROUND + 1, 2], decor::WEST), None);
+    // As `/data merge` does it: the saved form with the new values, read back.
+    let mut saved = s.mob_nbt(frame).unwrap();
+    for (k, v) in nbt("{Item:{id:\"minecraft:stone\",count:1},ItemRotation:5b}").0 {
+        saved.insert(k, v);
+    }
+    s.load_mob_nbt(frame, &saved);
+    step(s, 1);
+    assert_eq!(s.item_frame_signal([2, GROUND, 2], decor::WEST), Some(6));
+    // The comparator itself, on the far side of the block.
+    // (It looks when something beside it changes.)
+    s.set_and_update([4, GROUND, 2], st("comparator", &[("facing", "west")]));
+    s.set_and_update([4, GROUND + 1, 2], st("stone", &[]));
+    step(s, 4);
+    assert_eq!(s.comparator_output([4, GROUND, 2]), 6);
+    hang(s, "item_frame", [2, GROUND, 2], "{Facing:4b}");
+    assert_eq!(s.item_frame_signal([2, GROUND, 2], decor::WEST), None);
+}
+
+/// Being moved knocks it off: a piston's push, a teleport to where nothing holds it.
+#[test]
+fn moving_knocks_them_off() {
+    let mut t = world("decor_moved");
+    let s = &mut *t;
+    let pushed = hang(s, "item_frame", [4, GROUND, 2], "{Facing:1b}");
+    s.set_block(2, GROUND, 2, st("piston", &[("facing", "east")]), false);
+    s.set_block(3, GROUND, 2, st("stone", &[]), false);
+    s.set_and_update([1, GROUND, 2], st("redstone_block", &[]));
+    step(s, 6);
+    assert!(!there(s, pushed));
+    assert_eq!(items(s, "item_frame"), 1);
+    // Teleported: it takes the block it lands in, and falls at its next look.
+    let moved = hang(s, "item_frame", [8, GROUND, 6], "{Facing:1b}");
+    t.console_command("tp @e[type=item_frame,x=8,y=-60,z=6,distance=..2] 8.3 -57.8 6.7", false);
+    let s = &mut *t;
+    let m = &s.mobs.list[&moved];
+    assert_eq!(decor::hang(m).unwrap().pos, [8, -58, 6]);
+    assert!(near(m.pos, [8.5, -57.96875, 6.5]), "{:?}", m.pos);
+    step(s, 101);
+    assert!(!there(s, moved));
+}
+
+/// Blasts knock them off, except the blast of something standing in water.
+#[test]
+fn blasts_and_water() {
+    let mut t = world("decor_blast");
+    let s = &mut *t;
+    let dry = hang(s, "item_frame", [3, GROUND, 2], "{Facing:1b}");
+    s.spawn_primed_tnt([2.5, GROUND as f64, 2.5], None, Some(2));
+    step(s, 3);
+    assert!(!there(s, dry));
+    s.set_block(12, GROUND - 1, 12, st("water", &[]), false);
+    let wet = hang(s, "item_frame", [13, GROUND, 12], "{Facing:1b}");
+    let picture = hang(s, "painting", [13, GROUND, 13], "{facing:0b,variant:\"minecraft:kebab\",Invulnerable:1b}");
+    s.spawn_primed_tnt([12.5, (GROUND - 1) as f64, 12.5], None, Some(2));
+    step(s, 3);
+    assert!(there(s, wet) && there(s, picture));
+}
+
+/// Saved and read back, a frame is where it was with what it held; `/data merge` keeps the
+/// count towards its next look at the wall.
+#[test]
+fn frames_save_and_load() {
+    let mut t = world("decor_save");
+    let s = &mut *t;
+    s.set_block(2, GROUND, 1, st("stone", &[]), false);
+    let id =
+        hang(s, "glow_item_frame", [2, GROUND, 2], "{Facing:3b,Item:{id:\"minecraft:diamond\",count:5},ItemRotation:11b,ItemDropChance:0.5f,Invisible:1b}");
+    let saved = s.mob_nbt(id).unwrap();
+    assert_eq!(saved.int("ItemRotation"), Some(3), "the turn is kept below eight");
+    assert_eq!(saved.compound("Item").and_then(|i| i.int("count")), Some(1), "a frame holds one");
+    assert_eq!((saved.int("Facing"), saved.int("Invisible"), saved.int("Fixed")), (Some(3), Some(1), Some(0)));
+    assert!(matches!(saved.get("block_pos"), Some(crate::nbt::Tag::IntArray(p)) if p[..] == [2, GROUND, 2]));
+    step(s, 60);
+    s.load_mob_nbt(id, &saved);
+    let m = &s.mobs.list[&id];
+    assert_eq!(decor::hang(m).unwrap().since_check, 60);
+    assert!(near(m.pos, [2.5, -59.5, 2.03125]), "{:?}", m.pos);
+    assert_eq!((decor::rotation(m), decor::item(m).info().name, decor::hang(m).unwrap().drop_chance), (3, "diamond", 0.5));
+    let painting = hang(s, "painting", [6, GROUND, 2], "{facing:3b,variant:\"minecraft:wanderer\"}");
+    let saved = s.mob_nbt(painting).unwrap();
+    assert_eq!((saved.int("facing"), saved.str("variant")), (Some(3), Some("minecraft:wanderer")));
+}
+
+/// A painting item hangs the biggest picture that fits the wall, and only on walls; a
+/// frame item hangs on any face, but not where a frame already hangs.
+#[test]
+fn hanging_from_items() {
+    let mut t = world("decor_items");
+    let (a, _rx) = join(&mut t, [4.5, GROUND as f64, 4.5]);
+    let s = &mut *t;
+    for y in 0..4 {
+        for x in 2..6 {
+            s.set_block(x, GROUND + y, 1, st("stone", &[]), false);
+        }
+    }
+    let slot = s.players[&a].inv.selected;
+    let give = |s: &mut Sim, name: &str| s.players.get_mut(&a).unwrap().inv.set(slot, ItemStack::new(items::item_id(name).unwrap(), 3));
+    give(s, "painting");
+    assert!(!s.use_hanging_item(a, 0, [8, GROUND - 1, 8], decor::UP), "no paintings on floors");
+    assert!(s.use_hanging_item(a, 0, [3, GROUND + 1, 1], decor::SOUTH));
+    let m = s.mobs.list.values().find(|m| m.ty == ty::PAINTING).unwrap();
+    assert_eq!(decor::painting_size(decor::variant(m)), (4, 4), "the wall takes a 4x4: {}", decor::variant_name(decor::variant(m)));
+    assert_eq!(s.players[&a].inv.slots[slot].count, 2, "one painting is used up");
+    give(s, "item_frame");
+    assert!(s.use_hanging_item(a, 0, [8, GROUND - 1, 8], decor::UP));
+    assert!(!s.use_hanging_item(a, 0, [8, GROUND - 1, 8], decor::UP), "no second frame in the same place");
+    let frames: Vec<&Box<mob::Mob>> = s.mobs.list.values().filter(|m| m.ty == ty::ITEM_FRAME).collect();
+    assert_eq!(frames.len(), 1);
+    assert!(near(frames[0].pos, [8.5, -59.96875, 8.5]));
+    assert_eq!(s.players[&a].inv.slots[slot].count, 2);
+}
+
+/// A map in a frame gets the frame's marker and is kept up to date for every player; the
+/// marker goes when the map leaves the frame.
+#[test]
+fn framed_maps_are_marked() {
+    let mut t = world("decor_maps");
+    let s = &mut *t;
+    let map = s.maps.add(crate::game::map::MapData::fresh(0.0, 0.0, 0, true, false, "minecraft:overworld"));
+    s.set_block(2, GROUND, 1, st("stone", &[]), false);
+    let frame =
+        hang(s, "item_frame", [2, GROUND, 2], &format!("{{Facing:3b,Item:{{id:\"minecraft:filled_map\",count:1,components:{{\"minecraft:map_id\":{map}}}}}}}"));
+    step(s, 10);
+    let data = s.maps.get(map).unwrap();
+    assert!(data.has_decoration(&format!("frame-{frame}")));
+    assert_eq!(data.holders.len(), 1, "the watching player is kept up to date");
+    let saved = data.save();
+    assert_eq!(saved.compound("data").and_then(|d| d.list("frames")).map(|f| f.len()), Some(1));
+    s.hurt_mob(frame, 1.0, DamageKind::Generic, None);
+    let data = s.maps.get(map).unwrap();
+    assert!(!data.has_decoration(&format!("frame-{frame}")));
+    assert_eq!(data.save().compound("data").and_then(|d| d.list("frames")).map(|f| f.len()), Some(0));
+}

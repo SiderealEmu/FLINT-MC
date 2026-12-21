@@ -105,6 +105,8 @@ mod decor;
 #[cfg(test)]
 mod boat_tests;
 #[cfg(test)]
+mod decor_tests;
+#[cfg(test)]
 mod minecart_tests;
 #[cfg(test)]
 mod riding_tests;

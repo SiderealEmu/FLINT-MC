@@ -784,6 +784,9 @@ impl Sim {
         self.run_mob_actions(&env, &scene, &region, out);
         drop(region);
         self.tick_projectiles();
+        if self.tick % 10 == 0 {
+            self.tick_framed_maps();
+        }
         self.track_mobs();
     }
 
@@ -1082,6 +1085,10 @@ impl Sim {
         let slot = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
         let item = p.inv.slots[slot].clone();
         let creative = p.gamemode == 1;
+        if self.frame_refuses_map(target, &item) {
+            return;
+        }
+        let Some(p) = self.players.get(&id) else { return };
         let pe = player_ent(p, self.world.game_time());
         let env = self.mob_env();
         let scene = self.mob_scene();
@@ -1094,8 +1101,9 @@ impl Sim {
             mob::interact::interact(m, &mut cx, &pe, hand, &item)
         };
         self.run_mob_actions(&env, &scene, &region, out);
-        // `Mob.interact`: an interaction the mob took is heard.
-        if !matches!(r, Interact::Pass) {
+        // `Mob.interact`: an interaction the mob took is heard (mobs only: not boats, carts
+        // or item frames).
+        if !matches!(r, Interact::Pass) && self.mobs.list.get(&target).is_some_and(|m| m.t.is_a(mob::types_gen::base::MOB)) {
             self.entity_game_event_by(GameEvent::EntityInteract, target, Some(id));
         }
         let Some(p) = self.players.get_mut(&id) else { return };

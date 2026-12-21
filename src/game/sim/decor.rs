@@ -14,6 +14,7 @@ use crate::game::gameevent::GameEvent;
 use crate::game::mob::decor::{self, Note};
 use crate::game::mob::view::Region;
 use crate::game::mob::{self, Mob, SpawnReason};
+use crate::nbt::Tag;
 
 impl Sim {
     /// The entity an item hangs on a wall, if it is one that does.
@@ -217,6 +218,92 @@ impl Sim {
 
     /// `MapItemSavedData.removedFromFrame`: the map forgets the frame's marker.
     fn map_left_frame(&mut self, map: i32, pos: P, frame: i32) {
-        let _ = (map, pos, frame);
+        if let Some(data) = self.maps.get(map) {
+            data.removed_from_frame(pos, frame);
+        }
+    }
+
+    /// `ServerEntity.sendChanges` for item frames holding maps, every tenth tick: every
+    /// player of the level is kept up to date on the map (vanilla sends framed maps to all
+    /// of a dimension's players, however far away, so a wall of maps is whole the moment
+    /// it comes into view), and the frame gets its marker on the map.
+    ///
+    /// This reaches every player from every loaded frame: see the far-reach list in
+    /// docs/multicore-ticking.md. Frames without maps cost one look each.
+    pub(super) fn tick_framed_maps(&mut self) {
+        if self.mobs.frames.is_empty() || self.players.is_empty() {
+            return;
+        }
+        // (frame, map, block, facing in degrees, the map item's own markers)
+        let mut held: Vec<(i32, i32, P, i32, Option<Tag>)> = Vec::new();
+        for ids in self.mobs.frames.values() {
+            for id in ids {
+                let Some(m) = self.mobs.list.get(id).filter(|m| !m.removed) else { continue };
+                let stack = decor::item(m);
+                if stack.is_empty() || stack.info().name != "filled_map" {
+                    continue;
+                }
+                let (Some(map), Some(h)) = (decor::framed_map(stack), decor::hang(m)) else { continue };
+                held.push((*id, map, h.pos, decor::dir_2d(decor::direction(m)) * 90, stack.component("map_decorations").cloned()));
+            }
+        }
+        if held.is_empty() {
+            return;
+        }
+        held.sort_unstable_by_key(|h| h.0);
+        let mut pids: Vec<i32> = self.players.keys().copied().collect();
+        pids.sort_unstable();
+        let tick = self.tick;
+        for (frame, mid, pos, rotation, statics) in held {
+            for &pid in &pids {
+                let Some(p) = self.players.get(&pid) else { continue };
+                let Some(data) = self.maps.get(mid) else { break };
+                // `tickCarriedBy(player, stack, frame)`.
+                let name = p.snap.name.clone();
+                data.holder(pid, &name);
+                if !maps::carries(p, mid) {
+                    data.remove_decoration(&name);
+                }
+                let holders: Vec<i32> = data.holders.iter().map(|h| h.player).collect();
+                for other in holders {
+                    match self.players.get(&other) {
+                        Some(o) if other != pid && maps::hidden_from_maps(o) => data.remove_decoration(&o.snap.name),
+                        Some(_) => {}
+                        None => data.drop_holder(other),
+                    }
+                }
+                if data.tracking {
+                    data.frame_marker(pos, rotation, frame, tick);
+                }
+                if let Some(Tag::Compound(fixed)) = &statics {
+                    for (key, d) in &fixed.0 {
+                        let Some(d) = d.as_compound() else { continue };
+                        if data.has_decoration(key) {
+                            continue;
+                        }
+                        let Some(ty) = d.str("type").and_then(crate::game::map::decoration_id) else { continue };
+                        let (x, z, rot) = (d.float("x").unwrap_or(0.0), d.float("z").unwrap_or(0.0), d.float("rotation").unwrap_or(0.0));
+                        data.add_decoration(ty, key, x, z, rot, None, Some(tick));
+                    }
+                }
+                if let Some(u) = data.next_update(mid, pid) {
+                    p.send(Event::MapData(Arc::new(u)));
+                }
+            }
+        }
+    }
+
+    /// `ItemFrame.interact`: a filled map whose markers are past the limit (256 banners
+    /// and frames) does not go into another frame.
+    pub(super) fn frame_refuses_map(&mut self, target: i32, held: &ItemStack) -> bool {
+        if held.is_empty() || held.info().name != "filled_map" {
+            return false;
+        }
+        let empty_frame =
+            self.mobs.list.get(&target).is_some_and(|m| decor::is_frame(m.ty) && decor::item(m).is_empty() && decor::hang(m).is_some_and(|h| !h.fixed));
+        if !empty_frame {
+            return false;
+        }
+        decor::framed_map(held).and_then(|map| self.maps.get(map)).is_some_and(|data| data.tracked_over(256))
     }
 }
