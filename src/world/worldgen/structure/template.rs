@@ -69,8 +69,15 @@ fn full_id(name: &str) -> String {
     if name.contains(':') { name.to_string() } else { format!("minecraft:{name}") }
 }
 
+/// Tests share these globals with every other test world, and each new world reloads its
+/// packs: a test that keeps a template between steps holds this guard, and reloads wait.
+#[cfg(test)]
+pub static TEST_GUARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// `onResourceManagerReload`: new data pack templates (ids "ns:path"), cache cleared.
 pub fn set_sources(generated: std::path::PathBuf, packs: HashMap<String, Vec<u8>>) {
+    #[cfg(test)]
+    let _guard = TEST_GUARD.lock().unwrap_or_else(|e| e.into_inner());
     let mut s = sources().write().unwrap();
     s.generated = Some(generated);
     s.packs = packs.into_iter().map(|(k, v)| (k, Arc::new(v))).collect();
