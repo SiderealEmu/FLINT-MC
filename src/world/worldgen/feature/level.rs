@@ -222,6 +222,11 @@ pub fn facts() -> &'static Facts {
             fluid.push(out[o + 4]);
             occlusion.push(out[o + 5]);
         }
+        // Blocks plugins add have their templates' faces.
+        let r = crate::data::blocks::registry();
+        r.extend_states(&mut faces);
+        r.extend_states(&mut fluid);
+        r.extend_states(&mut occlusion);
         Facts { faces, fluid, occlusion }
     })
 }

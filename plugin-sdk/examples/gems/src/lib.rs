@@ -1,22 +1,30 @@
-//! Items of a plugin's own: a ruby and a magic wand.
+//! Items and blocks of a plugin's own: a ruby, a magic wand, ruby ore and a block of ruby.
 //!
-//! The plugin says what its items are once, in `content`: a name and a picture each.
-//! Flint does the rest for both editions: it builds a resource pack for Java and one for
-//! Bedrock, sends them to players as they join, and shows each client the item in its
-//! own way. Players install nothing.
+//! The plugin says what its items and blocks are once, in `content`: a name, a picture
+//! and a few traits each. Flint does the rest for both editions: it builds a resource
+//! pack for Java and one for Bedrock, sends them to players as they join, and shows each
+//! client the item or block in its own way. Players install nothing.
 //!
-//! In the game the items are ordinary: they stack, drop, sit in chests and survive
-//! restarts. What they *do* is up to the plugin, through the usual events:
+//! In the game they are ordinary. The items stack, drop, sit in chests and survive
+//! restarts. The blocks are placed with their items, dug with the right tool, pushed by
+//! pistons, blown up by TNT and kept by the world: ruby ore needs an iron pickaxe and
+//! drops rubies, the block of ruby glows a little. What else they *do* is up to the
+//! plugin, through the usual events:
 //!
 //! - redstone ore drops a ruby when a player breaks it;
 //! - using the wand spends a ruby for ten seconds of speed and high jumps;
-//! - `/gems` hands out a wand and some rubies (operators), `/gems count` counts rubies.
+//! - standing a block of ruby on top of another one sets off a small firework of
+//!   particles (`on_block_place` names the block like any other);
+//! - `/gems` hands out a wand, rubies and the two blocks (operators), `/gems count`
+//!   counts rubies.
 
 use flint_plugin::prelude::*;
 use std::collections::HashMap;
 
 const RUBY: &str = "gems:ruby";
 const WAND: &str = "gems:wand";
+const RUBY_ORE: &str = "gems:ruby_ore";
+const RUBY_BLOCK: &str = "gems:ruby_block";
 
 #[derive(Default)]
 struct Gems {
@@ -34,6 +42,23 @@ impl Plugin for Gems {
         Content::new()
             .item(CustomItem::new("ruby", "Ruby", include_bytes!("../assets/ruby.png")))
             .item(CustomItem::new("wand", "Magic Wand", include_bytes!("../assets/wand.png")).max_stack(1).handheld().glint())
+            // Like vanilla's ores: hardness 3, an iron pickaxe or better, and it drops
+            // its gems rather than itself.
+            .block(
+                CustomBlock::new("ruby_ore", "Ruby Ore", include_bytes!("../assets/ruby_ore.png"))
+                    .hardness(3.0)
+                    .blast_resistance(3.0)
+                    .needs(ToolLevel::Iron)
+                    .drops(RUBY, 1, 2),
+            )
+            // Like a block of iron, with a top of its own and a faint glow.
+            .block(
+                CustomBlock::new("ruby_block", "Block of Ruby", include_bytes!("../assets/ruby_block.png"))
+                    .material(BlockMaterial::Metal)
+                    .top(include_bytes!("../assets/ruby_block_top.png"))
+                    .light(6)
+                    .needs(ToolLevel::Stone),
+            )
     }
 
     fn enable() -> Result<Self, String> {
@@ -49,9 +74,9 @@ impl Plugin for Gems {
         match args.first().map(String::as_str) {
             Some("count") => server::reply(&format!("§dYou hold {} rubies", rubies(p.id))),
             None if p.is_op(2) => {
-                let given = p.give(WAND, 1).and_then(|_| p.give(RUBY, 8));
+                let given = p.give(WAND, 1).and_then(|_| p.give(RUBY, 8)).and_then(|_| p.give(RUBY_ORE, 4)).and_then(|_| p.give(RUBY_BLOCK, 4));
                 match given {
-                    Ok(()) => server::reply("§dA magic wand and 8 rubies. Use the wand!"),
+                    Ok(()) => server::reply("§dA magic wand, 8 rubies, ruby ore and blocks of ruby. Use the wand!"),
                     Err(e) => server::reply(&format!("§c{e}")),
                 }
             }
@@ -70,6 +95,17 @@ impl Plugin for Gems {
         if player.game_mode != GameMode::Creative && (block.starts_with("minecraft:redstone_ore") || block.starts_with("minecraft:deepslate_redstone_ore")) {
             let at = Location { dimension: pos.dimension, x: pos.x as f64 + 0.5, y: pos.y as f64 + 0.5, z: pos.z as f64 + 0.5, yaw: 0.0, pitch: 0.0 };
             let _ = server::drop_item(&ItemStack::new(RUBY, 1), at);
+        }
+        Outcome::Allow
+    }
+
+    /// Two blocks of ruby on top of each other sparkle.
+    fn on_block_place(&mut self, player: Player, pos: BlockPos, block: String) -> Outcome {
+        let below = BlockPos { y: pos.y - 1, ..pos };
+        if block == RUBY_BLOCK && server::get_block(below) == RUBY_BLOCK {
+            let at = Location { dimension: pos.dimension, x: pos.x as f64 + 0.5, y: pos.y as f64 + 1.2, z: pos.z as f64 + 0.5, yaw: 0.0, pitch: 0.0 };
+            let _ = server::spawn_particle("minecraft:firework", at, 30, Vec3 { x: 0.3, y: 0.3, z: 0.3 }, 0.1, None);
+            player.send_action_bar("§dA ruby pillar!");
         }
         Outcome::Allow
     }
