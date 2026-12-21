@@ -85,6 +85,7 @@ impl Sim {
             self.mobs.list.insert(id, m);
             self.cart_blasts(id);
             self.cart_command(id);
+            self.cart_spawner(id);
             if !out.is_empty() {
                 let actions = std::mem::take(&mut out);
                 self.run_mob_actions(env, scene, &region, actions);
@@ -251,6 +252,17 @@ impl Sim {
                 m.removed = true;
             }
         }
+    }
+
+    /// `MinecartSpawner.tick`: after the cart's own tick its spawner works, at the block the
+    /// cart is in now.
+    fn cart_spawner(&mut self, id: i32) {
+        let Some(m) = self.mobs.list.get(&id) else { return };
+        if m.removed || m.ty != mob::types_gen::id::SPAWNER_MINECART {
+            return;
+        }
+        let p = m.pos.map(|v| v.floor() as i32);
+        self.base_spawner_tick(super::spawners::SpawnerAt::Cart(id), p);
     }
 
     /// `BaseCommandBlock.performCommand` for a command block cart an activator rail set

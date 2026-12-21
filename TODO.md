@@ -66,11 +66,11 @@ the ender dragon, natural spawning, riding and jockeys.
 ## Other entities
 
 - [x] Boats, chest boats and rafts, with dispensers launching them
-- [x] Minecarts of every kind (chest, furnace, hopper, TNT, command block, spawner), detector
-  rails noticing them, dispensers placing minecarts, hoppers reaching into chest boats and
-  chest minecarts
-- [ ] Minecarts: spawner minecarts spawning mobs, a command block minecart's last output
-  text, and the experimental minecart improvements (the `minecart_improvements` feature flag)
+- [x] Minecarts of every kind (chest, furnace, hopper, TNT, command block, spawner, which
+  spawns mobs as a spawner block does), detector rails noticing them, dispensers placing
+  minecarts, hoppers reaching into chest boats and chest minecarts
+- [ ] Minecarts: a command block minecart's last output text, and the experimental minecart
+  improvements (the `minecart_improvements` feature flag)
 - [ ] Boats: the exact order of shoves between two boats that touch
 - [x] Item frames and glow item frames (including maps on walls) and paintings
 - [x] Armour stands (placing, dressing and stripping by where you click, poses, small, invisible and

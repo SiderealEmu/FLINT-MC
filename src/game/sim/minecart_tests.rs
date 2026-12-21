@@ -493,3 +493,45 @@ fn a_hopper_cart_pulls_from_above_and_picks_up_items() {
     let got: u32 = vehicle::chest(&t.mobs.list[&d]).unwrap().items.iter().map(|s| s.count as u32).sum();
     assert_eq!(got, 8);
 }
+
+/// A spawner minecart's spawner works like a spawner block (`MinecartSpawner.tick` runs
+/// `BaseSpawner.serverTick` at the cart's block): it counts down only with a player near,
+/// spawns around the cart, restarts its countdown with entity event 1 (not a block event)
+/// and keeps it all in the cart's data.
+#[test]
+fn spawner_minecarts_spawn_mobs() {
+    let mut s = sim("cart-spawner");
+    s.set_clock(crate::game::time::OVERWORLD, 6000);
+    s.rules.set("spawn_mobs", 0);
+    let any_light = "custom_spawn_rules:{block_light_limit:[0,15],sky_light_limit:[0,15]}";
+    let data = format!(",Delay:5s,SpawnData:{{entity:{{id:\"minecraft:pig\"}},{any_light}}},SpawnPotentials:[]");
+    // Out of a player's reach (16 blocks) nothing happens.
+    let far = cart(&mut s, "spawner_minecart", [0.5, GROUND, 40.5], 0.0, &data);
+    let (_player, mut rx) = join(&mut s, [4.5, GROUND, 0.5]);
+    let cart_id = cart(&mut s, "spawner_minecart", [0.5, GROUND, 0.5], 0.0, &data);
+    let pigs = |s: &Sim| s.mobs.list.values().filter(|m| m.ty == ty::PIG && !m.removed).count();
+    step(&mut s, 5);
+    assert_eq!(pigs(&s), 0);
+    let mut ticks = 0;
+    while pigs(&s) == 0 && ticks < 100 {
+        step(&mut s, 1);
+        ticks += 1;
+    }
+    let n = pigs(&s);
+    assert!((1..=4).contains(&n), "one round of up to four pigs: {n}");
+    assert!(s.mobs.list.values().filter(|m| m.ty == ty::PIG).all(|m| (m.pos[0] - 0.5).abs() <= 4.0 && (m.pos[2] - 0.5).abs() <= 4.0));
+    let saved = |s: &Sim, id: i32| crate::game::mob::save::save(&s.mobs.list[&id]);
+    let delay = saved(&s, cart_id).int("Delay").unwrap();
+    assert!((200..800).contains(&delay), "a new countdown: {delay}");
+    assert_eq!(saved(&s, far).int("Delay"), Some(5));
+    let mut restarted = false;
+    let mut particles = false;
+    while let Ok(e) = rx.try_recv() {
+        match &*e {
+            Event::MobUpdates(u) => restarted |= u.iter().any(|u| matches!(u, crate::game::mob::track::MobUpdate::Event { id, event: 1 } if *id == cart_id)),
+            Event::LevelEvent { java: 2004, x: 0, y: -60, z: 0, .. } => particles = true,
+            _ => {}
+        }
+    }
+    assert!(restarted && particles);
+}

@@ -409,7 +409,8 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   push; TNT carts light on a live activator rail, on fire, after a fall or a crash and
   blow up harder the faster they went, sparing the rails; command block carts run their
   command on a live activator rail and are edited by operators in creative mode on both
-  editions; spawner carts keep their spawner's data. Detector rails notice carts and give
+  editions; spawner carts carry a working spawner, which makes mobs around the block the
+  cart is in, as a spawner block does, and tells clients with an entity event. Detector rails notice carts and give
   a comparator the fullness of a chest cart, activator rails shake riders out and switch
   hopper carts off, dispensers set carts on rails, and hoppers, droppers and crafters reach
   into chest carts, hopper carts and chest boats standing where a block inventory would be.
@@ -1203,10 +1204,10 @@ identity, so a login naming a player who is already on the console is taken as a
   the way, carts being broken, and hoppers, droppers, chests and barrels trading items
   with chest carts, hopper carts and chest boats. Flint matches vanilla tick for tick,
   digit for digit; what differs is the size of TNT blasts (random in both) and a comparator
-  that omits a zero output signal from its saved data. 16 unit tests hold the numbers.
-  [`tools/minecart_bot.py`](../tools/minecart_bot.py) (24 checks: placing, riding, the
+  that omits a zero output signal from its saved data. 17 unit tests hold the numbers.
+  [`tools/minecart_bot.py`](../tools/minecart_bot.py) (32 checks: placing, riding, the
   forward key, hits, both screens, furnace fuel, a detector rail, a dispenser, a command
-  block cart's packet, a TNT cart's blast) passes against Flint and against the vanilla
+  block cart's packet, a TNT cart's blast, a spawner cart's round of pigs) passes against Flint and against the vanilla
   server alike, and `bcart.js` (31 checks) covers how each kind looks on Bedrock, riding
   and the stick, both container screens, the command block screen and the fuse.
 - **Item frames and paintings.** One scenario (`frames.txt`: 31 frames and paintings, 68
