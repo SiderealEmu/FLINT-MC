@@ -43,6 +43,7 @@ impl Sim {
         for f in fx {
             match f {
                 Fx::FurnaceOutput => self.furnace_output_taken(id),
+                Fx::Trade(_) | Fx::TradeUpdated(_) => self.trade_fx(id, f),
                 Fx::Levels(n) => {
                     if let Some(p) = self.players.get_mut(&id) {
                         p.xp_level = p.xp_level.saturating_sub(n);

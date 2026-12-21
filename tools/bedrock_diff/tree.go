@@ -82,7 +82,7 @@ func (r *roles) uniqueID(id int64) string {
 	return "unknown-entity"
 }
 
-var entityIDField = regexp.MustCompile(`^(Entity|Actor|Player|Target|Owner|Rider|Ridden|Riding|Leash|Attacker|Collector|Taker|Item|Vehicle|From|To)\w*(RuntimeID|UniqueID)$|^(EntityRuntimeID|EntityUniqueID|ActorUniqueID|UniqueID)$`)
+var entityIDField = regexp.MustCompile(`^(Entity|Actor|Player|Target|Owner|Rider|Ridden|Riding|Leash|Attacker|Collector|Taker|Item|Vehicle|From|To|Villager)\w*(RuntimeID|UniqueID)$|^(EntityRuntimeID|EntityUniqueID|ActorUniqueID|UniqueID)$`)
 
 var optionalType = regexp.MustCompile(`^Optional\[`)
 

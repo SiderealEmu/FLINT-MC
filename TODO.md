@@ -39,14 +39,16 @@ into zombified piglins), piglins (bartering, admiring gold, gold armour, anger o
 blocks and chests, crossbows, hunting hoglins and dancing, fleeing, babies riding baby
 hoglins, turning into zombified piglins), villagers (claiming job blocks, beds and meeting
 bells, the daily schedule, sleeping in beds, panicking; farmers harvesting, replanting,
-using bone meal, baking bread and composting), mobs picking up better weapons and armour,
+using bone meal, baking bread and composting; trading on both editions: offers from the
+data pack's trade sets, levels, prices that follow demand, gossip and Hero of the Village
+discounts, restocking at the job block), mobs picking up better weapons and armour,
 the ender dragon, natural spawning, riding and jockeys.
 
 - [ ] Illagers and raids: pillagers, vindicators, evokers (fangs and vexes), illusioners,
   ravagers, patrols, Bad Omen and village raids
 - [ ] Water mobs: guardians, elder guardians, dolphins, squid, glow squid, cod, salmon,
   pufferfish, tropical fish, axolotls, turtles, nautiluses and zombie nautiluses
-- [ ] Villagers: trading (levels, restocking), gossip and reputation, breeding, sharing food,
+- [ ] Villagers: gossip spreading between villagers and fading, breeding, sharing food,
   reacting to bells and raids; wandering traders and trader llamas
 - [ ] Golems: iron golems (and villages spawning them), snow golems, copper golems
 - [ ] Each animal's own behaviour. These animals spawn, wander, breed and follow food today,
@@ -169,9 +171,9 @@ the ender dragon, natural spawning, riding and jockeys.
   (swamp hut, stronghold) keep the connections vanilla leaves them with
 - [ ] Villages in new superflat worlds (vanilla's default flat preset generates them)
 - [ ] server.properties settings Flint still lacks: the management server,
-  entity-broadcast-range-percentage, generate-structures and
-  generator-settings, enforce-secure-profile, region-file-compression, sync-chunk-writes,
-  max-chained-neighbor-updates. Done: spawn protection, idle kick, server list settings
+  generator-settings, enforce-secure-profile. Done: entity-broadcast-range-percentage,
+  generate-structures, region-file-compression (deflate, none and LZ4, readable by vanilla),
+  sync-chunk-writes, max-chained-neighbor-updates, spawn protection, idle kick, server list settings
   (hide-online-players, enable-status, status contact, server icon), accepts-transfers,
   max-world-size, log-ips, allow-flight and the floating kick, chat and command spam kicks,
   hardcore, resource packs, bug-report-link, the code of conduct, prevent-proxy-connections,

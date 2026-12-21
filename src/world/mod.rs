@@ -86,11 +86,14 @@ pub struct GenOptions {
     pub threads: usize,
     /// Send surface chunks beyond a distance (`[far_terrain]`), in worlds with vanilla terrain.
     pub far: Option<far::FarOptions>,
+    /// New worlds generate structures (vanilla generate-structures); an existing world keeps
+    /// what its world_gen_settings say.
+    pub structures: bool,
 }
 
 impl GenOptions {
     pub fn flat() -> Self {
-        GenOptions { level_type: "flat".into(), seed: String::new(), threads: 1, far: None }
+        GenOptions { structures: true, level_type: "flat".into(), seed: String::new(), threads: 1, far: None }
     }
 }
 
@@ -337,7 +340,7 @@ impl World {
                 };
                 if let Some(Tag::Compound(data)) = ws.get_mut("data") {
                     data.insert("seed", Tag::Long(parse_seed(&opts.seed)));
-                    data.insert("generate_structures", Tag::Byte(1));
+                    data.insert("generate_structures", Tag::Byte(opts.structures as i8));
                     if let Some(Tag::Compound(dims)) = data.get_mut("dimensions") {
                         if let Some(Tag::Compound(ow)) = dims.get_mut("minecraft:overworld") {
                             let mut bs = Compound::new();
@@ -1702,7 +1705,7 @@ mod tests {
         use dim::Dim;
         let dir = std::env::temp_dir().join(format!("flint-dims-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let opts = GenOptions { level_type: "normal".into(), seed: "12345".into(), threads: 2, far: None };
+        let opts = GenOptions { structures: true, level_type: "normal".into(), seed: "12345".into(), threads: 2, far: None };
         let glow = registry().state("glowstone", |_| None).unwrap();
         let pos = ChunkPos { x: 0, z: 0 };
         let mut kept = Vec::new();

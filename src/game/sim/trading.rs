@@ -1,0 +1,240 @@
+//! Trading with villagers, the sim side: vanilla `Villager.mobInteract` past the villager's
+//! own checks, `getOffers`/`updateTrades` (drawing offers from the profession's trade set),
+//! `startTrading`, `updateSpecialPrices`, `MerchantResultSlot.onTake` with `notifyTrade` and
+//! `rewardTradeXp`, and `MerchantMenu.stillValid`/`removed`. The offers themselves are
+//! trade.rs; the screen's slots and picking a trade are menu/work.rs; what the villager
+//! does itself is kinds/villager.rs.
+
+use super::*;
+use crate::game::menu::{Fx, Trade};
+use crate::game::mob::kinds::villager;
+use crate::game::stats::custom;
+use crate::game::{effect, loot, trade};
+
+impl Sim {
+    /// `Villager.mobInteract` after the villager's own checks (alive, not trading, not
+    /// asleep, grown): with no offers it shakes its head; otherwise its trading screen opens.
+    pub(super) fn villager_trade_click(&mut self, villager: i32, player: i32, main_hand: bool) {
+        if !self.players.get(&player).is_some_and(|p| !p.dead) {
+            return;
+        }
+        // Two clicks in one tick: the first one trades.
+        if self.mobs.list.get(&villager).is_none_or(|m| villager::trading(m).is_some()) {
+            return;
+        }
+        self.ensure_offers(villager);
+        let none = self.mobs.list.get(&villager).is_none_or(|m| villager::offers(m).is_empty());
+        if main_hand {
+            if none {
+                self.with_mob(villager, villager::set_unhappy);
+            }
+            self.award_custom(player, custom::TALKED_TO_VILLAGER, 1);
+        }
+        if !none {
+            self.start_trading(villager, player);
+        }
+    }
+
+    /// `AbstractVillager.getOffers`: the first time anyone wants them, a villager draws its
+    /// offers from its profession's trade set for its level.
+    pub(super) fn ensure_offers(&mut self, villager: i32) {
+        let Some(m) = self.mobs.list.get_mut(&villager) else { return };
+        if !matches!(m.kind, mob::kinds::Kind::Villager(_)) || villager::state(m).is_some_and(|s| s.offers.is_some()) {
+            return;
+        }
+        villager::st(m).offers = Some(Vec::new());
+        self.update_trades(villager);
+        if let Some(m) = self.mobs.list.get_mut(&villager) {
+            villager::pay_owed_demand(m);
+        }
+    }
+
+    /// `Villager.updateTrades`: the offers of the trade set for its profession and level join
+    /// the ones it has (`addOffersFromTradeSet`, with the villager as "this" and additional
+    /// trade costs allowed); the trading player sees the new list.
+    fn update_trades(&mut self, villager: i32) {
+        let Some(m) = self.mobs.list.get(&villager) else { return };
+        let d = villager::get(m);
+        let Some(set) = villager::PROFESSIONS.get(d.profession as usize).and_then(|p| trade::profession_set(p, d.level)) else { return };
+        let variant = villager::TYPES.get(d.ty as usize).copied().unwrap_or("plains");
+        let this =
+            loot::This { components: vec![("villager/variant".into(), variant.into())], entity_type: Some(m.ty), on_fire: m.on_fire(), ..Default::default() };
+        let origin = m.pos;
+        let trading = villager::trading(m);
+        let mut offers = villager::offers(m).to_vec();
+        let mut rng = fastrand::Rng::with_seed(fastrand::u64(..));
+        {
+            let sim = std::cell::RefCell::new(&mut *self);
+            let explore = |req: &loot::ExploreMap| sim.borrow_mut().explore_map(req);
+            let ctx = loot::Ctx { origin: Some(origin), explore: Some(&explore), this: Some(&this), additional_cost: true, ..Default::default() };
+            trade::roll_set(&set, &ctx, &mut rng, &mut offers);
+        }
+        if let Some(m) = self.mobs.list.get_mut(&villager) {
+            villager::st(m).offers = Some(offers);
+        }
+        if let Some(p) = trading {
+            self.update_special_prices(villager, p);
+        }
+    }
+
+    /// `Villager.updateSpecialPrices`: prices for this player. What the villager's gossip
+    /// says about them takes `reputation * priceMultiplier` off each price, Hero of the
+    /// Village 30% (and 6.25% a level more) of the base price, at least one. The trading
+    /// player sees the new prices.
+    fn update_special_prices(&mut self, villager: i32, player: i32) {
+        let Some(p) = self.players.get(&player) else { return };
+        let who = p.snap.uuid;
+        let hero = p.effect(effect::HERO_OF_THE_VILLAGE).map_or(0.0, |e| (0.3f32 + 0.0625f32 * e.amplifier as f32) as f64);
+        let Some(m) = self.mobs.list.get_mut(&villager) else { return };
+        let reputation = villager::reputation(m, who);
+        for o in villager::st(m).offers.iter_mut().flatten() {
+            o.special_price = 0;
+            if reputation != 0 {
+                o.special_price -= (reputation as f32 * o.price_multiplier).floor() as i32;
+            }
+            if hero > 0.0 {
+                let off = (hero * o.buy.count as f64).floor() as i32;
+                o.special_price -= off.max(1);
+            }
+        }
+        if !villager::offers(m).is_empty() {
+            self.send_offers(villager);
+        }
+    }
+
+    /// `startTrading`: prices for this player, then the screen (`openTradingScreen`: the
+    /// villager's name as its title, then its offers with its level and experience).
+    fn start_trading(&mut self, villager: i32, player: i32) {
+        self.update_special_prices(villager, player);
+        if let Some(m) = self.mobs.list.get_mut(&villager) {
+            villager::st(m).trading = Some(player);
+            villager::sync_trade(m);
+        }
+        let title = self.display_name(villager).0;
+        self.close_screen(player, false);
+        let Some(m) = self.mobs.list.get(&villager) else { return };
+        let (offers, level, xp) = (villager::offers(m).to_vec(), villager::get(m).level, villager::xp(m));
+        let Some(p) = self.players.get_mut(&player) else { return };
+        let window = p.next_window();
+        let mut menu = menu::Menu::work_screen(MenuKind::Merchant, window, [0; 3]);
+        menu.block = None;
+        menu.work.trade = Some(Box::new(Trade { merchant: villager, offers, level, xp, ..Default::default() }));
+        p.menu = menu;
+        p.using = None;
+        p.send(Event::OpenScreen { window, kind: MenuKind::Merchant, block: None, title: Some(title), entity: Some(villager) });
+        self.send_offers(villager);
+        self.resync(player);
+    }
+
+    /// The trading player's screen takes the villager's offers, level and experience as
+    /// they are now (`updateSellItem`), and the client is sent them
+    /// (`sendMerchantOffers`: the bar shows, and the offers can restock).
+    fn send_offers(&mut self, villager: i32) {
+        let Some(m) = self.mobs.list.get(&villager) else { return };
+        let Some(player) = villager::trading(m) else { return };
+        let (offers, level, xp) = (villager::offers(m).to_vec(), villager::get(m).level, villager::xp(m));
+        let Some(p) = self.players.get_mut(&player) else { return };
+        let window = p.menu.window;
+        let Some(t) = p.menu.work.trade.as_mut().filter(|t| t.merchant == villager) else { return };
+        t.offers = offers.clone();
+        (t.level, t.xp) = (level, xp);
+        let title = self.display_name(villager).0;
+        self.with_view(player, |v| v.update_sell_item());
+        if let Some(p) = self.players.get(&player) {
+            let offers = std::sync::Arc::new(offers);
+            p.send(Event::MerchantOffers { window, merchant: villager, title, offers, level, xp, show_progress: true, can_restock: true });
+        }
+    }
+
+    /// The villager's prices changed (a restock, a new day): its trading player gets them
+    /// (`updateSpecialPrices` again).
+    pub(super) fn trades_changed(&mut self, villager: i32) {
+        if let Some(p) = self.mobs.list.get(&villager).and_then(|m| villager::trading(m)) {
+            self.update_special_prices(villager, p);
+        }
+    }
+
+    /// `stopTrading`: the villager has nothing left to sell, so its trading screen closes.
+    pub(super) fn stop_trading(&mut self, villager: i32) {
+        let Some(m) = self.mobs.list.get_mut(&villager) else { return };
+        let Some(player) = villager::st(m).trading.take() else { return };
+        if self.trading_with(player) == Some(villager) {
+            self.close_screen(player, true);
+        }
+    }
+
+    /// The villager a player's trading screen belongs to.
+    pub(super) fn trading_with(&self, player: i32) -> Option<i32> {
+        let p = self.players.get(&player)?;
+        (p.menu.kind == MenuKind::Merchant).then(|| p.menu.work.trade.as_ref().map(|t| t.merchant)).flatten()
+    }
+
+    /// `MerchantMenu.removed`: the villager no longer trades with whoever closed its screen.
+    pub(super) fn trading_screen_closed(&mut self, player: i32, villager: i32) {
+        if let Some(m) = self.mobs.list.get_mut(&villager)
+            && villager::trading(m) == Some(player)
+        {
+            villager::st(m).trading = None;
+            villager::sync_trade(m);
+        }
+    }
+
+    /// `AbstractVillager.stillValid`: the villager trades with this player, is alive, and
+    /// is within the player's reach of entities plus four blocks (from the eyes to its box).
+    pub(super) fn merchant_still_valid(&self, player: i32) -> bool {
+        let Some(p) = self.players.get(&player) else { return false };
+        let Some(v) = self.trading_with(player) else { return false };
+        let Some(m) = self.mobs.list.get(&v).filter(|m| !m.removed && m.health > 0.0) else { return false };
+        if villager::trading(m) != Some(player) || p.dead {
+            return false;
+        }
+        let reach = if p.gamemode == 1 { 5.0 } else { 3.0 } + 4.0;
+        let eye = p.eye();
+        let bb = m.bb();
+        let d2: f64 = (0..3).map(|a| (bb.min[a] - eye[a]).max(eye[a] - bb.max[a]).max(0.0).powi(2)).sum();
+        d2 < reach * reach
+    }
+
+    /// `ServerboundSelectTradePacket`: the player picked a trade in the list; its price
+    /// moves into the payment slots.
+    pub(super) fn select_trade(&mut self, player: i32, item: i32) {
+        if !self.merchant_still_valid(player) {
+            return;
+        }
+        self.with_view(player, |v| v.select_trade(item));
+    }
+
+    /// What the trading screen did outside itself: a trade (`MerchantResultSlot.onTake`:
+    /// the stat, then `notifyTrade` on the villager) or new payment (`notifyTradeUpdated`).
+    pub(super) fn trade_fx(&mut self, player: i32, fx: Fx) {
+        let Some(villager) = self.trading_with(player) else { return };
+        match fx {
+            Fx::Trade(index) => {
+                self.award_custom(player, custom::TRADED_WITH_VILLAGER, 1);
+                let Some(who) = self.players.get(&player).map(|p| p.snap.uuid) else { return };
+                let Some((level_up, orb)) = self.with_mob(villager, |m, cx| villager::notify_trade(m, cx, index, who)) else { return };
+                if level_up {
+                    self.update_trades(villager);
+                }
+                if let Some(value) = orb
+                    && let Some(m) = self.mobs.list.get(&villager)
+                {
+                    let at = [m.pos[0], m.pos[1] + 0.5, m.pos[2]];
+                    let vel = [(fastrand::f64() * 0.2 - 0.1) * 2.0, fastrand::f64() * 0.2 * 2.0, (fastrand::f64() * 0.2 - 0.1) * 2.0];
+                    self.spawn_entity(at, vel, Body::Xp { value: value as u16, count: 1 });
+                }
+                // The screen's copy keeps the villager's experience for the bar.
+                if let Some(m) = self.mobs.list.get(&villager) {
+                    let (level, xp) = (villager::get(m).level, villager::xp(m));
+                    if let Some(t) = self.players.get_mut(&player).and_then(|p| p.menu.work.trade.as_mut()) {
+                        (t.level, t.xp) = (level, xp);
+                    }
+                }
+            }
+            Fx::TradeUpdated(valid) => {
+                self.with_mob(villager, |m, cx| villager::trade_updated(m, cx, valid));
+            }
+            _ => {}
+        }
+    }
+}

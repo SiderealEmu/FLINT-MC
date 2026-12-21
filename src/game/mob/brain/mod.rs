@@ -184,7 +184,8 @@ impl<R: Run> Task for Timed<R> {
         }
         self.running = true;
         let (min, max) = self.run.duration();
-        self.end = cx.tick + (min + m.rng.int(max + 1 - min)) as u64;
+        // Java int arithmetic: a duration of Integer.MAX_VALUE draws nextInt(1).
+        self.end = cx.tick + min.wrapping_add(m.rng.int(max.wrapping_add(1).wrapping_sub(min))) as u64;
         self.run.start(m, cx);
         true
     }

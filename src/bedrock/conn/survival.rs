@@ -38,6 +38,7 @@ pub(super) fn container_type(kind: MenuKind) -> u8 {
         MenuKind::Crafter => 36,
         // Opened as the chest it is (`open_screen_event`).
         MenuKind::Playlist => 0,
+        MenuKind::Merchant => 15, // trade
     }
 }
 
@@ -53,6 +54,8 @@ fn work_ui(kind: MenuKind) -> &'static [(u8, u8)] {
         MenuKind::Loom => &[(SLOT_LOOM_INPUT, 9), (SLOT_LOOM_DYE, 10), (SLOT_LOOM_MATERIAL, 11)],
         MenuKind::Cartography => &[(SLOT_CARTOGRAPHY_INPUT, 12), (SLOT_CARTOGRAPHY_ADDITIONAL, 13)],
         MenuKind::Beacon => &[(SLOT_BEACON_PAYMENT, 27)],
+        // BDS: the payment goes into slots 4 and 5 of the UI container.
+        MenuKind::Merchant => &[(SLOT_TRADE2_INGREDIENT_1, 4), (SLOT_TRADE2_INGREDIENT_2, 5)],
         _ => &[],
     }
 }
@@ -562,7 +565,13 @@ impl Conn {
                     }
                     let enchant = super::super::recipes::enchant_net_base();
                     let multi = super::super::recipes::multi_of(net);
-                    if screen == Some(MenuKind::Enchanting) && (enchant..enchant + 3).contains(&net) {
+                    if screen == Some(MenuKind::Merchant) {
+                        // A trade: the offer's `netId` is its index + 1 (`trade.rs`).
+                        match u16::try_from(net).ok().and_then(|n| n.checked_sub(1)) {
+                            Some(index) => actions.push(StackAction::Work(WorkReq::Trade(index, times))),
+                            None => refuse = true,
+                        }
+                    } else if screen == Some(MenuKind::Enchanting) && (enchant..enchant + 3).contains(&net) {
                         // One of the enchanting table's offers (see `enchant_options_event`).
                         actions.push(StackAction::Craft { recipe: (net - enchant) as u16, times: 1, auto: false });
                     } else if let Some(k) = multi {
@@ -885,7 +894,11 @@ impl Conn {
 
     pub(super) fn container_close(&mut self, r: &mut Reader) -> DResult<()> {
         let window = r.u8()?;
-        let ty = r.u8()?;
+        let mut ty = r.u8()?;
+        if self.screen == Some((window, MenuKind::Merchant)) {
+            // BDS answers a trading screen's close with container type "none" (-9).
+            ty = 0xf7;
+        }
         self.inv_open = false;
         self.screen = None;
         self.bundle_screen_gone();
@@ -916,6 +929,10 @@ impl Conn {
             return self.fake_chest_open(window, kind, title);
         }
         self.fake_chest_restore();
+        if kind == MenuKind::Merchant {
+            // The trading screen opens with its offers (`merchant_offers_event`).
+            return;
+        }
         let [x, y, z] = block.unwrap_or([self.pos.x as i32, self.pos.y as i32, self.pos.z as i32]);
         self.screen_block = [x, y, z];
         if let Some(e) = entity {

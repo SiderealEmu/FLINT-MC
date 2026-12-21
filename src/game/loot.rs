@@ -39,6 +39,9 @@ pub struct Ctx<'a> {
     pub luck: f32,
     /// The biome at the origin (`location_check` tests only biomes).
     pub biome: Option<&'a str>,
+    /// `ADDITIONAL_COST_COMPONENT_ALLOWED` (villager trades): enchanting functions that ask
+    /// for it put an `additional_trade_cost` on the item, which raises the trade's price.
+    pub additional_cost: bool,
 }
 
 /// What an `exploration_map` function asks for (vanilla `ExplorationMapFunction`).
@@ -95,6 +98,19 @@ fn this_matches(t: &This, p: &Value) -> bool {
             })
         }),
         "entity_type" => t.entity_type.is_some_and(|ty| entity_type_matches(ty, v)),
+        // Component predicates (`DataComponentPredicate`): for the variant components, one
+        // id or a list of the ids allowed.
+        "predicates" => v.as_object().is_some_and(|o| {
+            o.iter().all(|(ck, cv)| {
+                let ck = strip(ck);
+                let Some(have) = t.components.iter().find(|(n, _)| n == ck).map(|(_, val)| strip(val)) else { return false };
+                match cv {
+                    Value::String(want) => strip(want) == have,
+                    Value::Array(l) => l.iter().filter_map(|x| x.as_str()).any(|want| strip(want) == have),
+                    _ => false,
+                }
+            })
+        }),
         "type_specific/sheep" => v["sheared"].as_bool().is_none_or(|s| t.sheared == Some(s)),
         "type_specific/fishing_hook" => v["in_open_water"].as_bool().is_none_or(|w| t.open_water == Some(w)),
         "type_specific/cube_mob" => t.cube_size.is_some_and(|s| range_ok(s as f64, &v["size"])),
@@ -135,6 +151,31 @@ pub fn ids(kind: &str) -> Vec<String> {
     out.sort();
     out.dedup();
     out
+}
+
+/// A data-pack file of any kind ("trade_set", "villager_trade"...), cached like tables.
+pub fn json(kind: &str, name: &str) -> Option<Arc<Value>> {
+    load(kind, name)
+}
+
+/// The ids a registry value names: one id, or every id of a #tag (tags in tags included).
+pub fn registry_ids(registry: &str, v: &str) -> Vec<String> {
+    registry_set(registry, v)
+}
+
+/// A loot condition (one, a list, or a predicate file's id) for this context.
+pub fn test_condition(c: &Value, ctx: &Ctx) -> bool {
+    condition(c, ctx)
+}
+
+/// An int provider (`ContextIntProvider`): a number or a provider object.
+pub fn int_value(v: &Value, ctx: &Ctx) -> i32 {
+    int_range(v, ctx)
+}
+
+/// A float provider (`ContextFloatProvider`).
+pub fn float_value(v: &Value, ctx: &Ctx) -> f32 {
+    number(v, ctx)
 }
 
 fn load(kind: &str, name: &str) -> Option<Arc<Value>> {
@@ -537,16 +578,24 @@ fn tool_matches(tool: Option<&ItemStack>, p: &Value) -> bool {
         return false;
     }
     for key in ["minecraft:enchantments", "minecraft:stored_enchantments"] {
-        for want in arr(&p["predicates"][key]) {
-            let names: Vec<&str> = match &want["enchantments"] {
+        let preds = arr(&p["predicates"][key]);
+        if preds.is_empty() {
+            continue;
+        }
+        // `EnchantmentsPredicate`: each entry must match an enchantment in that component
+        // (an entry naming none matches any enchantment at the levels asked for).
+        let have = enchant::read(t, strip(key));
+        for want in preds {
+            let mut names: Vec<String> = Vec::new();
+            for n in match &want["enchantments"] {
                 Value::String(s) => vec![s.as_str()],
                 Value::Array(l) => l.iter().filter_map(|v| v.as_str()).collect(),
                 _ => vec![],
-            };
-            let ok = names.iter().any(|n| {
-                let lvl = t.enchantment(strip(n));
-                lvl > 0 && range_ok(lvl as f64, &want["levels"])
-            });
+            } {
+                names.extend(registry_set("enchantment", n));
+            }
+            let all = enchant::all();
+            let ok = have.iter().any(|&(id, lvl)| (names.is_empty() || names.iter().any(|n| n == all[id as usize].key)) && range_ok(lvl as f64, &want["levels"]));
             if !ok {
                 return false;
             }
@@ -582,6 +631,8 @@ fn number(v: &Value, ctx: &Ctx) -> f32 {
                     let (lo, hi) = (number(&v["min"], ctx), number(&v["max"], ctx));
                     if hi <= lo { lo } else { lo + fastrand::f32() * (hi - lo) }
                 }
+                // `Sum`: the inputs added up (each drawn on its own).
+                Some("add") | Some("sum") => arr(&v["inputs"]).iter().map(|i| number(i, ctx)).sum(),
                 _ => 0.0,
             }
         }
@@ -744,10 +795,11 @@ fn modify(ty: &str, f: &Value, ctx: &Ctx, s: &mut ItemStack) -> bool {
                 }
             }
         }
-        "enchant_randomly" => enchant_randomly(f, s),
+        "enchant_randomly" => enchant_randomly(f, ctx, s),
         "enchant_with_levels" => {
             // `EnchantmentHelper.enchantItem` with the options (all enchantments if none).
             let cost = int_range(&f["levels"], ctx);
+            let cost_component = f["include_additional_cost_component"].as_bool() == Some(true) && ctx.additional_cost;
             let pool = enchantment_set(&f["options"]);
             let mut rng = enchant::JavaRandom::new(fastrand::i64(..));
             let chosen = enchant::select(&mut rng, s, cost, &pool);
@@ -758,6 +810,37 @@ fn modify(ty: &str, f: &Value, ctx: &Ctx, s: &mut ItemStack) -> bool {
                 enchant::upgrade(&mut list, id, lvl);
             }
             enchant::write(s, comp, &list);
+            if cost_component && !s.is_empty() && cost > 0 {
+                s.set_component("additional_trade_cost", Tag::Int(cost));
+            }
+        }
+        "set_random_dyes" => {
+            // `DyedItemColor.applyDyes` with random colours (a leatherworker's dyed armour).
+            let n = int_range(&f["number_of_dyes"], ctx);
+            if n > 0 {
+                let dyes: Vec<u8> = (0..n.min(64)).map(|_| fastrand::u8(0..16)).collect();
+                let current = match s.component("dyed_color") {
+                    Some(Tag::Int(c)) => Some(*c as u32),
+                    Some(Tag::Compound(c)) => c.int("rgb").map(|c| c as u32),
+                    _ => None,
+                };
+                s.count = s.count.min(1);
+                s.set_component("dyed_color", Tag::Int(super::recipe::apply_dyes(current, &dyes) as i32));
+            }
+        }
+        "set_random_potion" => {
+            let options = registry_set("potion", f["options"].as_str().unwrap_or(""));
+            if !options.is_empty() {
+                let id = format!("minecraft:{}", options[fastrand::usize(..options.len())]);
+                match s.component("potion_contents") {
+                    Some(Tag::Compound(c)) => {
+                        let mut c = c.clone();
+                        c.insert("potion", Tag::String(id));
+                        s.set_component("potion_contents", Tag::Compound(c));
+                    }
+                    _ => s.set_component("potion_contents", Tag::String(id)),
+                }
+            }
         }
         "set_enchantments" => {
             book_to_enchanted(s);
@@ -887,7 +970,7 @@ fn modify(ty: &str, f: &Value, ctx: &Ctx, s: &mut ItemStack) -> bool {
 
 /// `EnchantRandomlyFunction`: one enchantment from the options (only ones the item takes,
 /// unless it is a book), at a random level.
-fn enchant_randomly(f: &Value, s: &mut ItemStack) {
+fn enchant_randomly(f: &Value, ctx: &Ctx, s: &mut ItemStack) {
     let book = items::item(s.id).name == "book";
     let check = !book && f["only_compatible"].as_bool() != Some(false);
     let all = enchant::all();
@@ -902,6 +985,9 @@ fn enchant_randomly(f: &Value, s: &mut ItemStack) {
     let mut list = enchant::read(s, comp);
     enchant::upgrade(&mut list, e.id, level);
     enchant::write(s, comp, &list);
+    if f["include_additional_cost_component"].as_bool() == Some(true) && ctx.additional_cost {
+        s.set_component("additional_trade_cost", Tag::Int(2 + fastrand::i32(0..5 + level * 10) + 3 * level));
+    }
 }
 
 /// A book about to be enchanted becomes an enchanted book.
@@ -983,6 +1069,11 @@ pub(crate) fn item_matches(s: &ItemStack, p: &Value) -> bool {
         }
     }
     true
+}
+
+/// A data-pack JSON value in NBT form (an item template's components in a trade).
+pub(crate) fn json_to_tag(v: &Value) -> Tag {
+    json_tag(v)
 }
 
 /// A data-pack JSON value in NBT form, as vanilla's codecs would save it (text components,

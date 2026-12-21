@@ -214,6 +214,11 @@ impl Sim {
         if let Some(m) = self.mobs.list.get(&id) {
             return match &m.custom_name {
                 Some(n) => Text((**n).clone()),
+                // `Villager.getTypeName`: the profession's name.
+                None if m.ty == mob::types_gen::id::VILLAGER => {
+                    let prof = mob::kinds::villager::get(m).profession as usize;
+                    Text::key(&format!("entity.minecraft.villager.{}", mob::kinds::villager::PROFESSIONS.get(prof).copied().unwrap_or("none")))
+                }
                 None => Text::key(&format!("entity.minecraft.{}", m.t.name)),
             };
         }

@@ -38,6 +38,9 @@ mod key {
     pub const BUOYANCY_DATA: u32 = 121;
     pub const MARK_VARIANT: u32 = 43;
     pub const TRADE_TIER: u32 = 101;
+    pub const MAX_TRADE_TIER: u32 = 102;
+    pub const TRADE_EXPERIENCE: u32 = 103;
+    pub const TRADE_TARGET: u32 = 68;
     pub const COLOR: u32 = 3;
     pub const NAME: u32 = 4;
     /// A fishing bobber's owner (the client draws the line to them).
@@ -714,6 +717,13 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         variant = Some(profession);
         out.put(key::MARK_VARIANT, META_T_I32, |b| b.zz32(region));
         out.put(key::TRADE_TIER, META_T_I32, |b| b.zz32(tier));
+        if d.ty == ty::VILLAGER {
+            // BDS: the top tier, the experience the trading screen's bar shows, and the
+            // player it trades with (0 for nobody).
+            out.put(key::MAX_TRADE_TIER, META_T_I32, |b| b.zz32(4));
+            out.put(key::TRADE_EXPERIENCE, META_T_I32, |b| b.zz32(d.trade_xp));
+            out.put(key::TRADE_TARGET, META_T_I64, |b| b.zz64(d.trade_target as i64));
+        }
     }
     if d.ty == ty::PARROT {
         variant = Some(d.get(m::PARROT_VARIANT).as_int());
