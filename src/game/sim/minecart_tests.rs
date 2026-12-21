@@ -1,0 +1,495 @@
+//! Minecarts of every kind (mob/vehicle/minecart.rs, sim/minecarts.rs) and hoppers reaching
+//! vehicle chests (sim/hopper.rs). The exact numbers come from a vanilla 26.4.1 server
+//! (tools/parity/entities/carts*.txt, which have Flint and vanilla agree on every tick;
+//! tools/minecart_bot.py).
+
+use super::environment_tests::join;
+use super::redstone_tests::{sim, st, TestSim};
+use super::*;
+use crate::game::mob::types_gen::id as ty;
+use crate::game::mob::vehicle::{self, minecart::{self as mc, Cargo}};
+
+const GROUND: f64 = -60.0;
+
+fn pos(s: &Sim, id: i32) -> [f64; 3] {
+    s.mobs.list[&id].pos
+}
+
+fn vel(s: &Sim, id: i32) -> [f64; 3] {
+    s.mobs.list[&id].vel
+}
+
+fn near(a: [f64; 3], b: [f64; 3], eps: f64) -> bool {
+    (0..3).all(|i| (a[i] - b[i]).abs() < eps)
+}
+
+/// A world with someone watching from a corner (mobs far from every player do not tick).
+fn world(name: &str) -> TestSim {
+    let mut t = sim(name);
+    join(&mut t, [30.5, GROUND, -20.5]);
+    t
+}
+
+/// Whole game ticks in `tick_one_level`'s order: block ticks, entities, block entities.
+fn step(s: &mut Sim, n: u32) {
+    for _ in 0..n {
+        s.tick += 1;
+        s.tick_level();
+        s.tick_entities();
+        s.tick_mobs();
+        s.entities_inside_blocks();
+        s.refresh_tickers();
+        s.tick_pistons();
+        s.tick_machines();
+    }
+}
+
+fn rails(s: &mut Sim, x: std::ops::RangeInclusive<i32>, y: i32, z: i32, block: &str, props: &[(&str, &str)]) {
+    let state = st(block, props);
+    for bx in x {
+        s.set_block(bx, y, z, state, false);
+    }
+}
+
+const EW: &[(&str, &str)] = &[("shape", "east_west")];
+
+fn nbt(text: &str) -> crate::nbt::Compound {
+    crate::command::snbt::parse_str(text).ok().unwrap().as_compound().unwrap().clone()
+}
+
+/// A cart of a kind at a place, rolling east at a speed.
+fn cart(s: &mut Sim, kind: &str, at: [f64; 3], speed: f64, more: &str) -> i32 {
+    s.summon_nbt(kind, at, &nbt(&format!("{{Motion:[{speed:?}d,0.0d,0.0d]{more}}}"))).unwrap()
+}
+
+fn items(s: &Sim, name: &str) -> u32 {
+    s.entities.values().map(|e| if let Body::Item { stack, .. } = &e.body { if stack.info().name == name { stack.count as u32 } else { 0 } } else { 0 }).sum()
+}
+
+fn chest_count(s: &Sim, id: i32, slot: usize) -> u8 {
+    vehicle::chest(&s.mobs.list[&id]).unwrap().items[slot].count
+}
+
+fn block_count(s: &mut Sim, p: [i32; 3], slot: usize) -> u8 {
+    let inv = s.hopper_inv(p).unwrap();
+    s.inv_get(&inv, slot).count
+}
+
+fn fill_block(s: &mut Sim, p: [i32; 3], slot: usize, item: &str, n: u8) {
+    let inv = s.hopper_inv(p).unwrap();
+    s.inv_put(&inv, slot, ItemStack::new(items::item_id(item).unwrap(), n));
+}
+
+fn events(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>) -> Vec<Arc<Event>> {
+    let mut out = Vec::new();
+    while let Ok(e) = rx.try_recv() {
+        out.push(e);
+    }
+    out
+}
+
+#[test]
+fn every_cart_item_has_its_cart() {
+    for name in ["minecart", "chest_minecart", "furnace_minecart", "tnt_minecart", "hopper_minecart", "command_block_minecart"] {
+        let t = mc::of_item(name).unwrap_or_else(|| panic!("{name}"));
+        assert_eq!(mob::types::get(t).name, name);
+        assert!(mc::is_minecart(t));
+    }
+    assert!(mc::of_item("rail").is_none());
+    assert!(mc::is_minecart(ty::SPAWNER_MINECART));
+}
+
+#[test]
+fn a_cart_rolls_along_rails_and_is_slowed_by_them() {
+    let mut t = world("cart-flat");
+    rails(&mut t, 1..=15, -60, 4, "rail", EW);
+    let c = cart(&mut t, "minecart", [2.5, GROUND, 4.5], 0.3, "");
+    step(&mut t, 20);
+    // It sits a sixteenth above the ground the rail lies on.
+    assert!(near(pos(&t, c), [6.6849817459047, -59.9375, 4.5], 1e-9), "{:?}", pos(&t, c));
+    assert!(near(vel(&t, c), [0.13260073016382226, 0.0, 0.0], 1e-12), "{:?}", vel(&t, c));
+    assert!(mc::cart(&t.mobs.list[&c]).unwrap().on_rails);
+    // A wall at the end of the line stops it dead.
+    rails(&mut t, 1..=7, -60, 8, "rail", EW);
+    t.set_block(8, -60, 8, st("stone", &[]), false);
+    let k = cart(&mut t, "minecart", [2.5, GROUND, 8.5], 0.4, "");
+    step(&mut t, 30);
+    assert!(near(pos(&t, k), [7.5099999904633, -59.9375, 8.5], 1e-9), "{:?}", pos(&t, k));
+    assert_eq!(vel(&t, k), [0.0, 0.0, 0.0]);
+}
+
+#[test]
+fn powered_rails_push_and_unpowered_ones_brake() {
+    let mut t = world("cart-powered");
+    rails(&mut t, 1..=10, -61, 8, "redstone_block", &[]);
+    rails(&mut t, 1..=10, -60, 8, "powered_rail", &[("shape", "east_west"), ("powered", "true")]);
+    rails(&mut t, 11..=30, -60, 8, "rail", EW);
+    let b = cart(&mut t, "minecart", [1.5, GROUND, 8.5], 0.05, "");
+    rails(&mut t, 1..=15, -60, 12, "rail", EW);
+    rails(&mut t, 5..=8, -60, 12, "powered_rail", &[("shape", "east_west"), ("powered", "false")]);
+    let c = cart(&mut t, "minecart", [1.5, GROUND, 12.5], 0.4, "");
+    step(&mut t, 30);
+    assert!(near(pos(&t, b), [12.189971081423, -59.9375, 8.5], 1e-9), "{:?}", pos(&t, b));
+    assert!(near(vel(&t, b), [0.9563064173154762, 0.0, 0.0], 1e-12), "{:?}", vel(&t, b));
+    assert!(near(pos(&t, c), [5.3359356046763, -59.9375, 12.5], 1e-9), "{:?}", pos(&t, c));
+    assert_eq!(vel(&t, c), [0.0, 0.0, 0.0]);
+}
+
+#[test]
+fn a_cart_follows_slopes_and_curves() {
+    let mut t = world("cart-shapes");
+    // Down a slope and along.
+    rails(&mut t, 2..=3, -60, 16, "stone", &[]);
+    rails(&mut t, 2..=3, -59, 16, "rail", EW);
+    t.set_block(4, -60, 16, st("rail", &[("shape", "ascending_west")]), false);
+    rails(&mut t, 5..=11, -60, 16, "rail", EW);
+    let d = cart(&mut t, "minecart", [2.5, -59.0, 16.5], 0.1, "");
+    // Round a corner to the south.
+    rails(&mut t, 1..=5, -60, 20, "rail", EW);
+    t.set_block(6, -60, 20, st("rail", &[("shape", "south_west")]), false);
+    for z in 21..=27 {
+        t.set_block(6, -60, z, st("rail", &[("shape", "north_south")]), false);
+    }
+    let e = cart(&mut t, "minecart", [1.5, GROUND, 20.5], 0.35, "");
+    step(&mut t, 40);
+    assert!(near(pos(&t, d), [5.7545863366836, -59.9375, 16.5], 1e-9), "{:?}", pos(&t, d));
+    assert!(near(vel(&t, d), [0.10575404653261389, 0.0, 0.0], 1e-12), "{:?}", vel(&t, d));
+    assert!(near(pos(&t, e), [6.5, -59.9375, 22.786878897759653], 1e-9), "{:?}", pos(&t, e));
+    assert_eq!(t.mobs.list[&e].yaw, 90.0);
+}
+
+#[test]
+fn carts_bump_each_other_and_scoop_up_mobs() {
+    let mut t = world("cart-bump");
+    rails(&mut t, 1..=15, -60, 4, "rail", EW);
+    let f = cart(&mut t, "minecart", [2.5, GROUND, 4.5], 0.4, "");
+    let g = cart(&mut t, "minecart", [6.5, GROUND, 4.5], 0.0, "");
+    // A cart that comes up fast stops dead against a mob in its way (mobs that can be pushed
+    // are walls to a cart).
+    rails(&mut t, 1..=15, -60, 8, "rail", EW);
+    let j = cart(&mut t, "minecart", [2.5, GROUND, 8.5], 0.4, "");
+    let pig = t.summon("pig", [6.5, GROUND, 8.5]).unwrap();
+    t.mobs.list.get_mut(&pig).unwrap().no_ai = true;
+    // One that ends a tick close by while still rolling takes the mob aboard, but never a
+    // player.
+    rails(&mut t, 1..=15, -60, 12, "rail", EW);
+    let slow = cart(&mut t, "minecart", [2.5, GROUND, 12.5], 0.15, "");
+    let near_pig = t.summon("pig", [3.74, GROUND, 12.5]).unwrap();
+    t.mobs.list.get_mut(&near_pig).unwrap().no_ai = true;
+    rails(&mut t, 1..=15, -60, 16, "rail", EW);
+    let k = cart(&mut t, "minecart", [2.5, GROUND, 16.5], 0.15, "");
+    let (a, _rx) = join(&mut t, [3.74, GROUND, 16.5]);
+    step(&mut t, 20);
+    // The one that was hit rolls on, the one that hit rolls back.
+    assert!(near(pos(&t, f), [4.989368993054, -59.9375, 4.5], 1e-9), "{:?}", pos(&t, f));
+    assert!(near(vel(&t, f), [-0.037377649991246376, 0.0, 0.0], 1e-12), "{:?}", vel(&t, f));
+    assert!(near(pos(&t, g), [7.0551271633585, -59.9375, 4.5], 1e-9), "{:?}", pos(&t, g));
+    assert!(near(vel(&t, g), [0.035531288821186044, 0.0, 0.0], 1e-12), "{:?}", vel(&t, g));
+    assert!(near(pos(&t, j), [5.560000002384, -59.9375, 8.5], 1e-9), "{:?}", pos(&t, j));
+    assert!(t.passengers_of(j).is_empty());
+    assert_eq!(t.passengers_of(slow), vec![near_pig]);
+    assert_eq!(t.players[&a].vehicle, None);
+    assert!(t.passengers_of(k).is_empty());
+}
+
+#[test]
+fn players_ride_carts_and_nudge_them_along() {
+    let mut t = world("cart-ride");
+    rails(&mut t, 1..=15, -60, 4, "rail", EW);
+    let c = t.summon("minecart", [3.5, GROUND, 4.5]).unwrap();
+    let (a, _rx) = join(&mut t, [3.5, GROUND, 6.5]);
+    step(&mut t, 2);
+    t.interact_mob(a, c, 0);
+    assert_eq!(t.players[&a].vehicle, Some(c));
+    // The seat is 0.1875 up the cart; the player's own seat point is 0.6 up the player.
+    let p = t.players[&a].snap.pos;
+    assert!((p.y - (-59.9375 + 0.1875 - 0.6)).abs() < 1e-6, "{}", p.y);
+    // A second player finds the seat taken.
+    let (b, _rb) = join(&mut t, [3.5, GROUND, 2.5]);
+    t.interact_mob(b, c, 0);
+    assert_eq!(t.players[&b].vehicle, None);
+    // Holding forward while looking east rolls the cart east.
+    t.players.get_mut(&a).unwrap().snap.pos.yaw = -90.0;
+    t.players.get_mut(&a).unwrap().ride_keys = vehicle::boat::key::UP;
+    step(&mut t, 60);
+    let rolled = pos(&t, c);
+    assert!(rolled[0] > 3.8 && rolled[2] == 4.5, "{rolled:?}");
+    // Sneaking gets out.
+    t.players.get_mut(&a).unwrap().ride_keys = 0;
+    t.players.get_mut(&a).unwrap().env.sneaking = true;
+    step(&mut t, 1);
+    assert_eq!(t.players[&a].vehicle, None);
+    assert!(t.passengers_of(c).is_empty());
+}
+
+#[test]
+fn hits_break_a_cart_into_its_item() {
+    let mut t = world("cart-break");
+    let (a, _rx) = join(&mut t, [0.5, GROUND, 2.5]);
+    // Creative: gone at once, nothing dropped, but a chest still spills.
+    t.players.get_mut(&a).unwrap().gamemode = 1;
+    let c = t.summon("minecart", [2.5, GROUND, 2.5]).unwrap();
+    t.attack(a, c);
+    assert!(t.mobs.list[&c].removed);
+    assert_eq!(items(&t, "minecart"), 0);
+    let c = t.summon_nbt("chest_minecart", [2.5, GROUND, 2.5], &nbt(r#"{Items:[{Slot:4b,id:"minecraft:diamond",count:3}]}"#)).unwrap();
+    t.attack(a, c);
+    assert!(t.mobs.list[&c].removed);
+    assert_eq!((items(&t, "diamond"), items(&t, "chest_minecart")), (3, 0));
+    // Survival: a few hits, then the cart's own item.
+    t.players.get_mut(&a).unwrap().gamemode = 0;
+    let c = t.summon("tnt_minecart", [2.5, GROUND, 2.5]).unwrap();
+    let mut hits = 0;
+    while !t.mobs.list[&c].removed && hits < 20 {
+        t.players.get_mut(&a).unwrap().attack_ticker = 100;
+        t.attack(a, c);
+        hits += 1;
+    }
+    assert!((2..=10).contains(&hits), "{hits}");
+    assert_eq!(items(&t, "tnt_minecart"), 1);
+}
+
+#[test]
+fn a_detector_rail_feels_a_cart_and_reads_its_chest() {
+    let mut t = world("cart-detector");
+    rails(&mut t, 3..=7, -60, 4, "rail", EW);
+    let rail = [5, -60, 4];
+    t.set_block(5, -60, 4, st("detector_rail", EW), false);
+    step(&mut t, 2);
+    assert_eq!(t.prop(rail, "powered"), "false");
+    let three_stacks = r#"{Items:[{Slot:0b,id:"minecraft:stone",count:64},{Slot:1b,id:"minecraft:stone",count:64},{Slot:2b,id:"minecraft:stone",count:64}]}"#;
+    let c = t.summon_nbt("chest_minecart", [5.5, GROUND, 4.5], &nbt(three_stacks)).unwrap();
+    step(&mut t, 3);
+    assert_eq!(t.prop(rail, "powered"), "true");
+    assert_eq!(t.carts_on_detector(rail), vec![c]);
+    // A comparator reads how full the chest is: three stacks of 27 slots.
+    assert_eq!(t.detector_signal(rail), 2);
+    // The rail lets go a second after the cart is gone.
+    t.mobs.list.get_mut(&c).unwrap().removed = true;
+    step(&mut t, 25);
+    assert_eq!(t.prop(rail, "powered"), "false");
+    assert_eq!(t.detector_signal(rail), 0);
+}
+
+#[test]
+fn a_live_activator_rail_works_on_each_kind_of_cart() {
+    let mut t = world("cart-activator");
+    for z in [4, 8, 12] {
+        rails(&mut t, 1..=10, -60, z, "rail", EW);
+        t.set_block(5, -61, z, st("redstone_block", &[]), false);
+        t.set_block(5, -60, z, st("activator_rail", &[("shape", "east_west"), ("powered", "true")]), false);
+    }
+    // A rider is shaken out.
+    let m = cart(&mut t, "minecart", [1.5, GROUND, 4.5], 0.3, r#",Passengers:[{id:"minecraft:pig",NoAI:1b}]"#);
+    step(&mut t, 2);
+    assert_eq!(t.passengers_of(m).len(), 1);
+    // A hopper cart is switched off while it is on the rail.
+    let h = cart(&mut t, "hopper_minecart", [5.5, GROUND, 8.5], 0.0, "");
+    // A command block cart runs its command.
+    let c = cart(&mut t, "command_block_minecart", [5.5, GROUND, 12.5], 0.0, r#",Command:"setblock 8 -57 12 gold_block""#);
+    let count = |t: &Sim| match &mc::cart(&t.mobs.list[&c]).unwrap().cargo {
+        Cargo::Command(cmd) => cmd.success_count,
+        _ => panic!(),
+    };
+    step(&mut t, 5);
+    assert_eq!(registry().block_of(t.bs([8, -57, 12])).name, "gold_block");
+    assert_eq!(count(&t), 1);
+    // Every four ticks again while it stands there; the block is there now, so that fails.
+    step(&mut t, 35);
+    assert_eq!(count(&t), 0);
+    assert!(t.passengers_of(m).is_empty());
+    assert!(matches!(mc::cart(&t.mobs.list[&h]).unwrap().cargo, Cargo::Hopper { enabled: false, .. }));
+    assert_eq!(t.mob_nbt(h).unwrap().int("Enabled"), Some(0));
+}
+
+#[test]
+fn a_lit_tnt_cart_blows_up_and_spares_the_rails() {
+    let mut t = world("cart-tnt");
+    rails(&mut t, 1..=10, -60, 4, "rail", EW);
+    t.set_block(5, -61, 4, st("redstone_block", &[]), false);
+    t.set_block(5, -60, 4, st("activator_rail", &[("shape", "east_west"), ("powered", "true")]), false);
+    let c = cart(&mut t, "tnt_minecart", [5.5, GROUND, 4.5], 0.0, "");
+    step(&mut t, 3);
+    let Cargo::Tnt { fuse, .. } = mc::cart(&t.mobs.list[&c]).unwrap().cargo else { panic!() };
+    assert!((76..80).contains(&fuse), "{fuse}");
+    step(&mut t, 85);
+    assert!(!t.mobs.list.contains_key(&c) || t.mobs.list[&c].removed);
+    // The ground beside the track is gone; the rails and what they lie on are not.
+    assert_eq!(registry().block_of(t.bs([5, -61, 5])).name, "air");
+    assert_eq!(registry().block_of(t.bs([4, -60, 4])).name, "rail");
+    assert_eq!(registry().block_of(t.bs([6, -60, 4])).name, "rail");
+    assert_ne!(registry().block_of(t.bs([4, -61, 4])).name, "air");
+    // With the rule off the cart never lights.
+    t.rules.set("tnt_explodes", 0);
+    rails(&mut t, 1..=10, -60, 20, "rail", EW);
+    t.set_block(5, -61, 20, st("redstone_block", &[]), false);
+    t.set_block(5, -60, 20, st("activator_rail", &[("shape", "east_west"), ("powered", "true")]), false);
+    let c = cart(&mut t, "tnt_minecart", [5.5, GROUND, 20.5], 0.0, "");
+    step(&mut t, 5);
+    assert!(matches!(mc::cart(&t.mobs.list[&c]).unwrap().cargo, Cargo::Tnt { fuse: -1, .. }));
+}
+
+#[test]
+fn a_furnace_cart_burns_fuel_and_drives() {
+    let mut t = world("cart-furnace");
+    rails(&mut t, 8..=30, -60, 4, "rail", EW);
+    let o = t.summon_nbt("furnace_minecart", [10.5, GROUND, 4.5], &nbt("{PushX:1.0d,PushZ:0.0d,Fuel:200s}")).unwrap();
+    step(&mut t, 50);
+    assert!(near(pos(&t, o), [20.299999999991, -59.9375, 4.5], 1e-9), "{:?}", pos(&t, o));
+    let saved = t.mob_nbt(o).unwrap();
+    assert_eq!(saved.int("Fuel"), Some(150));
+    // Coal from a player's hand is three minutes more, and the cart drives away from them.
+    let (a, _rx) = join(&mut t, [12.5, GROUND, 8.5]);
+    let f = t.summon("furnace_minecart", [12.5, GROUND, 6.5]).unwrap();
+    let slot = t.players[&a].inv.selected;
+    t.players.get_mut(&a).unwrap().inv.set(slot, ItemStack::new(items::item_id("coal").unwrap(), 2));
+    t.interact_mob(a, f, 0);
+    let Cargo::Furnace { fuel, push } = &mc::cart(&t.mobs.list[&f]).unwrap().cargo else { panic!() };
+    assert_eq!(*fuel, 3600);
+    assert!(push[2] < 0.0 && push[0] == 0.0, "{push:?}");
+    assert_eq!(t.players[&a].inv.slots[slot].count, 1);
+}
+
+#[test]
+fn chest_and_hopper_carts_open_their_screens_and_save() {
+    let mut t = world("cart-screens");
+    let (a, mut rx) = join(&mut t, [0.5, GROUND, 2.5]);
+    let chest = t.summon_nbt("chest_minecart", [2.5, GROUND, 2.5], &nbt(r#"{Items:[{Slot:26b,id:"minecraft:stone",count:7}]}"#)).unwrap();
+    let hopper = t.summon_nbt("hopper_minecart", [2.5, GROUND, 4.5], &nbt(r#"{Enabled:0b,Items:[{Slot:4b,id:"minecraft:dirt",count:9}]}"#)).unwrap();
+    assert_eq!(vehicle::chest(&t.mobs.list[&chest]).unwrap().items.len(), 27);
+    assert_eq!(vehicle::chest(&t.mobs.list[&hopper]).unwrap().items.len(), 5);
+    t.interact_mob(a, chest, 0);
+    assert!(matches!(t.players[&a].menu.sources[..], [menu::Store::Entity(e)] if e == chest));
+    assert!(events(&mut rx).iter().any(|e| matches!(&**e, Event::OpenScreen { kind: menu::MenuKind::Chest(3), entity: Some(e), .. } if *e == chest)));
+    t.close_screen(a, false);
+    t.interact_mob(a, hopper, 0);
+    assert!(events(&mut rx).iter().any(|e| matches!(&**e, Event::OpenScreen { kind: menu::MenuKind::Hopper, entity: Some(e), .. } if *e == hopper)));
+    t.close_screen(a, false);
+    // Saved the way they were read.
+    let saved = t.mob_nbt(hopper).unwrap();
+    assert_eq!(saved.int("Enabled"), Some(0));
+    let list = saved.list("Items").unwrap();
+    assert_eq!((list.len(), list[0].as_compound().unwrap().str("id")), (1, Some("minecraft:dirt")));
+    let tnt = t.summon_nbt("tnt_minecart", [6.5, GROUND, 2.5], &nbt("{fuse:33,explosion_power:6.0f}")).unwrap();
+    let saved = t.mob_nbt(tnt).unwrap();
+    assert_eq!((saved.int("fuse"), saved.float("explosion_power")), (Some(33), Some(6.0)));
+    let cmd = t.summon_nbt("command_block_minecart", [8.5, GROUND, 2.5], &nbt(r#"{Command:"say hi",SuccessCount:4}"#)).unwrap();
+    let saved = t.mob_nbt(cmd).unwrap();
+    assert_eq!((saved.str("Command"), saved.int("SuccessCount")), (Some("say hi"), Some(4)));
+}
+
+#[test]
+fn only_an_operator_in_creative_sets_a_command_cart() {
+    let mut t = world("cart-command");
+    let (a, mut rx) = join(&mut t, [0.5, GROUND, 2.5]);
+    let c = t.summon("command_block_minecart", [2.5, GROUND, 2.5]).unwrap();
+    let command = |t: &Sim| match &mc::cart(&t.mobs.list[&c]).unwrap().cargo {
+        Cargo::Command(cmd) => cmd.command.clone(),
+        _ => panic!(),
+    };
+    t.players.get_mut(&a).unwrap().gamemode = 1;
+    t.set_cart_command(a, c, "say no".into(), true);
+    assert_eq!(command(&t), "");
+    // Tapping it opens nothing for them either.
+    t.interact_mob(a, c, 0);
+    assert!(!events(&mut rx).iter().any(|e| matches!(&**e, Event::CommandCartScreen { .. })));
+    let name = t.players[&a].snap.name.to_string();
+    t.console_command(&format!("op {name}"), false);
+    t.interact_mob(a, c, 0);
+    assert!(events(&mut rx).iter().any(|e| matches!(&**e, Event::CommandCartScreen { entity } if *entity == c)));
+    t.set_cart_command(a, c, "say yes".into(), true);
+    assert_eq!(command(&t), "say yes");
+    // Not in survival, operator or not.
+    t.players.get_mut(&a).unwrap().gamemode = 0;
+    t.set_cart_command(a, c, "say never".into(), true);
+    assert_eq!(command(&t), "say yes");
+}
+
+#[test]
+fn cart_items_and_dispensers_set_carts_on_rails() {
+    let mut t = world("cart-place");
+    rails(&mut t, 1..=5, -60, 4, "rail", EW);
+    let (a, _rx) = join(&mut t, [0.5, GROUND, 2.5]);
+    let slot = t.players[&a].inv.selected;
+    let stack = ItemStack::new(items::item_id("chest_minecart").unwrap(), 2);
+    t.players.get_mut(&a).unwrap().inv.set(slot, stack.clone());
+    // Not on plain ground.
+    assert!(!t.use_minecart_item(a, 0, [3, -61, 2]));
+    assert!(t.use_minecart_item(a, 0, [3, -60, 4]));
+    let c = *t.mobs.list.keys().next_back().unwrap();
+    assert_eq!(t.mobs.list[&c].ty, ty::CHEST_MINECART);
+    assert!(near(pos(&t, c), [3.5, -59.9375, 4.5], 1e-12), "{:?}", pos(&t, c));
+    assert_eq!(t.players[&a].inv.slots[slot].count, 1);
+    // A dispenser facing a rail sets the cart on it; one facing bare ground does not.
+    let n = t.mobs.list.len();
+    assert!(t.dispense_minecart([0, -60, 4], update::EAST, &stack));
+    let c = *t.mobs.list.keys().next_back().unwrap();
+    assert!(near(pos(&t, c), [0.5 + 1.125, -60.0 + 0.1, 4.5], 1e-12), "{:?}", pos(&t, c));
+    assert!(!t.dispense_minecart([0, -60, 10], update::EAST, &stack));
+    assert_eq!(t.mobs.list.len(), n + 1);
+}
+
+#[test]
+fn hoppers_fill_and_empty_carts_and_boats() {
+    let mut t = world("cart-hoppers");
+    let hopper = st("hopper", &[("facing", "down")]);
+    // A hopper over a chest cart, and one over a chest boat.
+    t.set_block(1, -60, 4, st("rail", EW), false);
+    t.set_block(1, -59, 4, hopper, false);
+    fill_block(&mut t, [1, -59, 4], 0, "stone", 10);
+    let under = t.summon("chest_minecart", [1.5, GROUND, 4.5]).unwrap();
+    t.set_block(1, -59, 8, hopper, false);
+    fill_block(&mut t, [1, -59, 8], 0, "stone", 10);
+    let boat = t.summon("oak_chest_boat", [1.5, GROUND, 8.5]).unwrap();
+    // A chest cart and a hopper cart standing on hoppers.
+    t.set_block(1, -60, 12, hopper, false);
+    t.set_block(1, -59, 12, st("rail", EW), false);
+    let over = t.summon_nbt("chest_minecart", [1.5, -59.0, 12.5], &nbt(r#"{Items:[{Slot:3b,id:"minecraft:dirt",count:10}]}"#)).unwrap();
+    t.set_block(1, -60, 16, hopper, false);
+    t.set_block(1, -59, 16, st("rail", EW), false);
+    let hc = t.summon_nbt("hopper_minecart", [1.5, -59.0, 16.5], &nbt(r#"{Items:[{Slot:0b,id:"minecraft:stone",count:10}]}"#)).unwrap();
+    // One item on the first tick, then one every eight.
+    step(&mut t, 1);
+    assert_eq!((chest_count(&t, under, 0), chest_count(&t, boat, 0)), (1, 1));
+    assert_eq!((chest_count(&t, over, 3), chest_count(&t, hc, 0)), (9, 9));
+    step(&mut t, 16);
+    assert_eq!((chest_count(&t, under, 0), chest_count(&t, boat, 0)), (3, 3));
+    assert_eq!((block_count(&mut t, [1, -59, 4], 0), block_count(&mut t, [1, -59, 8], 0)), (7, 7));
+    assert_eq!((chest_count(&t, over, 3), chest_count(&t, hc, 0)), (7, 7));
+    assert_eq!((block_count(&mut t, [1, -60, 12], 0), block_count(&mut t, [1, -60, 16], 0)), (3, 3));
+}
+
+#[test]
+fn a_hopper_cart_pulls_from_above_and_picks_up_items() {
+    let mut t = world("cart-hopper-cart");
+    // Under a chest: an item every tick, first stack first.
+    t.set_block(1, -60, 4, st("rail", EW), false);
+    t.set_block(1, -59, 4, st("barrel", &[]), false);
+    fill_block(&mut t, [1, -59, 4], 0, "stone", 20);
+    fill_block(&mut t, [1, -59, 4], 5, "dirt", 20);
+    let c = t.summon("hopper_minecart", [1.5, GROUND, 4.5]).unwrap();
+    step(&mut t, 5);
+    assert_eq!((chest_count(&t, c, 0), block_count(&mut t, [1, -59, 4], 0)), (5, 15));
+    step(&mut t, 20);
+    assert_eq!((chest_count(&t, c, 0), chest_count(&t, c, 1)), (20, 5));
+    // Switched off (a live activator rail under it) it takes nothing.
+    t.set_block(1, -61, 8, st("redstone_block", &[]), false);
+    t.set_block(1, -60, 8, st("activator_rail", &[("shape", "east_west"), ("powered", "true")]), false);
+    t.set_block(1, -59, 8, st("barrel", &[]), false);
+    fill_block(&mut t, [1, -59, 8], 0, "stone", 20);
+    let off = t.summon("hopper_minecart", [1.5, GROUND, 8.5]).unwrap();
+    step(&mut t, 10);
+    assert!(vehicle::chest(&t.mobs.list[&off]).unwrap().items.iter().all(|s| s.is_empty()));
+    assert_eq!(block_count(&mut t, [1, -59, 8], 0), 20);
+    // Items lying beside a cart go in, one stack a tick.
+    t.set_block(1, -60, 12, st("rail", EW), false);
+    let d = t.summon("hopper_minecart", [1.5, GROUND, 12.5]).unwrap();
+    t.spawn_entity([2.2, GROUND, 12.5], [0.0; 3], Body::Item { stack: ItemStack::new(items::item_id("stone").unwrap(), 3), pickup_delay: 10 });
+    t.spawn_entity([0.8, GROUND, 12.5], [0.0; 3], Body::Item { stack: ItemStack::new(items::item_id("dirt").unwrap(), 5), pickup_delay: 10 });
+    step(&mut t, 1);
+    assert_eq!(items(&t, "stone") + items(&t, "dirt"), 5);
+    step(&mut t, 1);
+    assert_eq!(items(&t, "stone") + items(&t, "dirt"), 0);
+    let got: u32 = vehicle::chest(&t.mobs.list[&d]).unwrap().items.iter().map(|s| s.count as u32).sum();
+    assert_eq!(got, 8);
+}

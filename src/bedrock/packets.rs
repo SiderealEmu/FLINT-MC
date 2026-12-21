@@ -29,6 +29,8 @@ pub const MOVE_PLAYER: u32 = 19;
 pub const UPDATE_BLOCK: u32 = 21;
 pub const LEVEL_EVENT: u32 = 25;
 pub const ACTOR_EVENT: u32 = 27;
+/// A command block's (or command block minecart's) screen was confirmed.
+pub const COMMAND_BLOCK_UPDATE: u32 = 78;
 pub const MOB_EFFECT: u32 = 28;
 pub const UPDATE_ATTRIBUTES: u32 = 29;
 pub const INVENTORY_TRANSACTION: u32 = 30;
@@ -173,6 +175,11 @@ pub const META_VARIANT: u32 = 2;
 pub const META_FUSE_TIME: u32 = 55;
 /// ContainerOpen's type (and the container type metadata) of a chest boat.
 pub const CONTAINER_CHEST_BOAT: u8 = 34;
+/// ContainerOpen's type for a chest minecart, a hopper minecart and a command block (also
+/// the container type metadata of a command block minecart).
+pub const CONTAINER_MINECART_CHEST: u8 = 10;
+pub const CONTAINER_MINECART_HOPPER: u8 = 11;
+pub const CONTAINER_COMMAND_BLOCK: u8 = 16;
 pub const META_T_BYTE: u32 = 0;
 pub const META_T_I16: u32 = 1;
 pub const META_T_I32: u32 = 2;

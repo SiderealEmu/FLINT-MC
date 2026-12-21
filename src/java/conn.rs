@@ -906,6 +906,8 @@ struct Play {
     /// Mobs this client was shown.
     mobs: HashSet<i32>,
     sneaking: bool,
+    /// The walking keys last passed on (`ToGame::Input`).
+    ride_keys: u8,
     dead: bool,
     /// Absorption hearts the client was last told about.
     absorption: f32,
@@ -963,6 +965,7 @@ impl Play {
             entities: HashMap::new(),
             mobs: HashSet::new(),
             sneaking: false,
+            ride_keys: 0,
             dead: false,
             absorption: 0.0,
             screen: None,
@@ -1944,12 +1947,32 @@ impl Play {
                 let (left, right) = (r.bool()?, r.bool()?);
                 self.game.send(ToGame::Paddle { id: me, left, right });
             }
+            sb::SET_COMMAND_MINECART => {
+                // The command block cart's screen: the cart, its command, "track output".
+                let entity = r.var()?;
+                let command = r.str(32767)?.to_string();
+                let track_output = r.bool()?;
+                self.game.send(ToGame::CartCommand { id: me, entity, command, track_output });
+            }
             sb::PLAYER_INPUT => {
-                let sneaking = r.u8()? & 0x20 != 0;
+                // Input: forward 1, backward 2, left 4, right 8, jump 16, shift 32, sprint 64.
+                let input = r.u8()?;
+                let sneaking = input & 0x20 != 0;
                 if sneaking != self.sneaking {
                     self.game.send(ToGame::Sneak { id: me, sneaking });
                 }
                 self.sneaking = sneaking;
+                use crate::game::mob::vehicle::boat::key;
+                let mut keys = 0;
+                for (bit, k) in [(1, key::UP), (2, key::DOWN), (4, key::LEFT), (8, key::RIGHT)] {
+                    if input & bit != 0 {
+                        keys |= k;
+                    }
+                }
+                if keys != self.ride_keys {
+                    self.ride_keys = keys;
+                    self.game.send(ToGame::Input { id: me, keys });
+                }
             }
             sb::SEEN_ADVANCEMENTS => {
                 // 0 = opened a tab (its id follows), 1 = closed the screen.
@@ -2360,6 +2383,8 @@ impl Play {
                 }
             }
             Event::EnchantOptions(_) => {}
+            // A Java client opens a command block minecart's screen itself.
+            Event::CommandCartScreen { .. } => {}
             Event::ScreenData { window, data, changed } => {
                 let w = *window;
                 let n = self.screen.map_or(0, |s| s.2);
