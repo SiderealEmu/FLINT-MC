@@ -652,6 +652,9 @@ impl Runtime {
                 }
                 // Not a number: as if it had not answered.
                 DamageOutcome::Change(to) if to.is_nan() => Answer::Go,
+                // A hit that does no damage (a snowball) still pushes: a plugin that scales
+                // every hit leaves it as it is.
+                DamageOutcome::Change(_) if now.get().is_some_and(|a| a <= 0.0) => Answer::Go,
                 DamageOutcome::Allow => Answer::Go,
                 DamageOutcome::Cancel | DamageOutcome::Change(_) => {
                     now.set(None);

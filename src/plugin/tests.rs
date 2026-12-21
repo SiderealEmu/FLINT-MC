@@ -442,6 +442,7 @@ fn plugins_handle_events_and_commands() {
 
     // Damage and catches a plugin changes.
     assert_eq!(rt.on_damage(&mut g, &steve, 3.0, "minecraft:cactus", None), Some(1.5));
+    assert_eq!(rt.on_damage(&mut g, &steve, 0.0, "minecraft:cactus", None), Some(0.0), "half of nothing is no cancel");
     let bobber = at(4.0, -60.5, 0.5);
     let Catch::Other(caught) = rt.on_fish(&mut g, &steve, bobber, &stack("minecraft:cod", 1)) else { panic!() };
     assert_eq!((caught.id.as_str(), caught.count), ("minecraft:cooked_cod", 2));

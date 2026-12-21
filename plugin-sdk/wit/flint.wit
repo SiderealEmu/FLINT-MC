@@ -998,7 +998,8 @@ interface types {
         cancel,
         /// It is hurt this much instead, before armor, shields and effects count, as the
         /// amount in the event is. Plugins asked after this one see the new amount. Zero
-        /// or less is the same as `cancel`.
+        /// or less is the same as `cancel`, except for a hit that did no damage to begin
+        /// with (a snowball), which then goes on as it was.
         change(f32),
     }
 
