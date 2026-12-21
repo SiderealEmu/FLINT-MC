@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.12.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.13.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Writing a plugin in Rust
@@ -536,8 +536,8 @@ Good to know:
 ### Recipes
 
 Recipes go into `content` too, and work at the game's own crafting table (and the
-inventory's small grid, for a recipe that fits it), furnaces, campfires and stonecutter,
-for players of both editions:
+inventory's small grid, for a recipe that fits it), furnaces, campfires, stonecutter,
+smithing table and brewing stand, for players of both editions:
 
 ```rust
 Content::new()
@@ -555,6 +555,16 @@ Content::new()
     // A ruby on a stick; planks of any wood would be "#minecraft:planks".
     .recipe(CustomRecipe::shaped("wand", &[" #", "/ "]).key('#', "gems:ruby").key('/', "minecraft:stick").makes("gems:wand", 1))
     .recipe(CustomRecipe::stonecutting("ruby_from_redstone", "minecraft:redstone_block").makes("gems:ruby", 2))
+    // The smithing table: template, base and addition (the template and the addition
+    // may be left out with None).
+    .recipe(
+        CustomRecipe::smithing("ruby_pickaxe_upgrade", Some("gems:ruby_upgrade"), "minecraft:diamond_pickaxe", Some("gems:ruby"))
+            .makes("gems:ruby_pickaxe", 1),
+    )
+    // The brewing stand: a ruby brewed into an awkward potion makes a ruby tonic...
+    .recipe(CustomRecipe::brewing("ruby_tonic", "minecraft:potion", Some("minecraft:awkward"), "gems:ruby").makes("gems:ruby_tonic", 1))
+    // ...and an emerald turns a thick potion into a potion of luck.
+    .recipe(CustomRecipe::brewing("luck", "minecraft:potion", Some("minecraft:thick"), "minecraft:emerald").makes_potion("minecraft:potion", "minecraft:luck"))
 ```
 
 - An ingredient is a vanilla item (`minecraft:stick`), a vanilla item tag
@@ -569,11 +579,58 @@ Content::new()
 - The stonecutter takes vanilla items and tags only: a Java game lists the stonecutter's
   choices itself and tells items apart only by their vanilla item, which all plugin items
   share. Crafting and cooking take plugin items: the server works those out.
+- A smithing recipe works like the game's own: what it makes keeps the base item's
+  enchantments, name and damage. Its three ingredients may be plugin items.
+- A brewing recipe takes a bottle, which is a vanilla item (`minecraft:potion`,
+  `minecraft:splash_potion` or `minecraft:lingering_potion`), with or without a
+  particular potion in it (`None` takes any), and a reagent, which may be a plugin item.
+  It makes one item: a plugin item, or with `makes_potion` a vanilla bottle with a
+  potion in it. Each of the stand's three bottles brews on its own.
 - A recipe the game already has for the same items keeps the game's result. Plugin
   recipes are not in Java's recipe book (Bedrock's lists them). A recipe that breaks a
   rule is left out with an error in the log.
 - Checked with scripted clients of both editions (crafting in the inventory grid on both,
-  a blast furnace, the stonecutter's list and cut on Java); not yet in a real game.
+  a blast furnace, the stonecutter's list and cut, a smithing table and a brewing stand
+  on Java, the smithing and brewing recipes a Bedrock game is sent); not yet in a real
+  game.
+
+### Loot
+
+A plugin can change what the game's loot tables give: what mobs drop, what blocks drop,
+what chests hold, fishing, archaeology and the rest. The changes go into `content` too:
+
+```rust
+Content::new()
+    // Any chest may hold a few rubies (each chest rolls once, with a chance of 3 in 10).
+    .loot(LootChange::table("minecraft:chests/*").add(LootPool::new().item("gems:ruby", 1..=3, 1).chance(0.3)))
+    // Buried treasure always holds a block of ruby, on top of what it held before.
+    .loot(LootChange::table("minecraft:chests/buried_treasure").add(LootPool::new().item("gems:ruby_block", 1..=1, 1)))
+    // Zombies drop rubies instead of rotten flesh, half the time, when a player kills them.
+    .loot(
+        LootChange::table("minecraft:entities/zombie")
+            .remove(&["minecraft:rotten_flesh"])
+            .add(LootPool::new().item("gems:ruby", 1..=2, 1).chance(0.5).killed_by_player()),
+    )
+```
+
+- A change names one table (`minecraft:entities/zombie`, `minecraft:blocks/stone`,
+  `minecraft:gameplay/fishing/treasure`) or every table in a folder
+  (`minecraft:chests/*`, which takes the folders inside it too).
+- Its edits are done in order: `clear()` takes everything out, `remove(&[...])` takes
+  out the entries for those items (wherever they are in the table), `add(pool)` adds a
+  pool. A pool rolls `rolls(min, max)` times (once if not said) and picks an entry by
+  weight each time; `chance` and `killed_by_player` decide whether it rolls at all.
+- For what `LootPool` cannot say (enchanted items, conditions on tools or the weather,
+  bonus from Fortune or Looting), `add_json` takes a pool written the way data packs write
+  one, `{"rolls": 1, "entries": [...]}`. Its items may be plugin items too.
+- Items are vanilla items or plugin items (this plugin's or another's), up to their stack
+  size. A data pack's tables are changed the same way, and so are the tables a
+  `/reload` brings. When several plugins change the same table, they take turns in the
+  order of their ids.
+- A change that breaks a rule is left out with an error in the log; a table the game does
+  not have gets a warning (a data pack may add it).
+- Checked with scripted clients of both editions (`/loot` from a chest table and from a
+  zombie on Java, `/loot` on Bedrock); not yet in a real game.
 
 ### Icons in text
 
@@ -875,8 +932,10 @@ The [`examples/`](examples) folder shows all of this.
   and a candied ruby that work by themselves, ruby ore that drops rubies, a glowing
   block of ruby, and an icon that `/gems count` puts into its answer. Who may hand out
   gems is a permission of its own, and its recipes turn rubies into blocks and back,
-  smelt ruby ore, make the wand, the tools, the helmet and the sweets, and cut rubies
-  from redstone.
+  smelt ruby ore, make the wand, the tools, the helmet and the sweets, cut rubies
+  from redstone, upgrade a diamond pickaxe at the smithing table and brew a ruby tonic.
+  It puts rubies into chests and buried treasure, and zombies drop rubies instead of
+  rotten flesh.
 - [`menus`](examples/menus/src/lib.rs) puts things on the screen: a menu of kits, a
   yes-or-no question, a profile form that remembers what was filled in, a shop made of
   items to click, a toast, a book of rules, and a boss bar, a sidebar and player list
@@ -900,8 +959,8 @@ Items with uses beyond food, tools and armour (bows, shields, throwables, worn l
 their own), blocks that are not plain cubes, item menus players can put
 items into, pictures placed freely on the HUD (an icon goes where text goes), the
 names in the player list and scoreboard teams (plugins can use the vanilla commands
-for these through `run_command`), smithing and brewing recipes, changes to vanilla's
-loot, entity selectors for players below level 2 (`minecraft.command.selector`), and
+for these through `run_command`), plugin recipes in Java's recipe book, brewing in a
+bottle of a plugin's own, entity selectors for players below level 2 (`minecraft.command.selector`), and
 network connections other than web
 requests (WebSockets, raw TCP), events for the blocks of a chunk being loaded (only its
 entities coming into play are reported), and cancelling a projectile's hit itself

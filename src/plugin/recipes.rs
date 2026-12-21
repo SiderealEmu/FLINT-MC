@@ -1,5 +1,5 @@
-//! Recipes of plugins' own (`custom-recipe` in the plugin API): crafting, cooking and
-//! the stonecutter.
+//! Recipes of plugins' own (`custom-recipe` in the plugin API): crafting, cooking, the
+//! stonecutter, the smithing table and the brewing stand.
 //!
 //! A plugin recipe becomes a recipe like vanilla's: `vanilla_form` writes each one the way
 //! vanilla's own recipe files are written, and `game::recipe` reads them after vanilla's,
@@ -12,8 +12,10 @@
 //! - **Java** clients leave crafting and cooking results to the server. The stonecutter
 //!   screen lists its choices itself from the `update_recipes` packet, so plugin
 //!   stonecutter recipes are added there (`java_update_recipes`), with vanilla items as
-//!   their input only: the client knows an item by its vanilla item. Plugin recipes are
-//!   not in Java's recipe book.
+//!   their input only: the client knows an item by its vanilla item. The smithing table's
+//!   and the brewing stand's slots take only items in the packet's item property sets, so
+//!   the items of plugin smithing and brewing recipes are added to those (a plugin item as
+//!   the item all plugin items are made of). Plugin recipes are not in Java's recipe book.
 //! - **Bedrock** clients work out crafting results themselves from the recipes they were
 //!   sent, so plugin recipes go into `CraftingData` with their plugin items under their
 //!   own Bedrock ids (`bedrock::recipes`).
@@ -21,7 +23,7 @@
 //! Recipes are fixed while the server runs, like the rest of what plugins add: collected
 //! once at start-up, before anything asks for the recipe list.
 
-use super::{CookingStation, CustomRecipe, RecipeInput};
+use super::{BrewingInput, CookingStation, CustomRecipe, RecipeInput, SmithingInput};
 use crate::data::items;
 use crate::game::ItemStack;
 use crate::game::recipe::{Recipe, Station};
@@ -48,6 +50,18 @@ pub enum Input {
         xp: f32,
     },
     Stonecutting(String),
+    Smithing {
+        template: Option<String>,
+        base: String,
+        addition: Option<String>,
+    },
+    Brewing {
+        /// A vanilla item.
+        bottle: String,
+        potion: Option<String>,
+        reagent: String,
+        makes_potion: Option<String>,
+    },
 }
 
 /// A plugin recipe that passed the checks.
@@ -125,7 +139,27 @@ fn input(i: &RecipeInput) -> Input {
             Input::Cooking { ingredient: c.ingredient.clone(), stations, ticks: c.cook_ticks.clamp(1, 32767) as u16, xp: c.experience }
         }
         RecipeInput::Stonecutting(s) => Input::Stonecutting(s.clone()),
+        RecipeInput::Smithing(SmithingInput { template, base, addition }) => {
+            Input::Smithing { template: template.clone(), base: base.clone(), addition: addition.clone() }
+        }
+        RecipeInput::Brewing(BrewingInput { bottle, potion, reagent, makes_potion }) => Input::Brewing {
+            bottle: bottle.clone(),
+            potion: potion.as_deref().map(full_id),
+            reagent: reagent.clone(),
+            makes_potion: makes_potion.as_deref().map(full_id),
+        },
     }
+}
+
+/// `strength` and `minecraft:strength` are the same potion.
+fn full_id(name: &str) -> String {
+    if name.contains(':') { name.to_string() } else { format!("minecraft:{name}") }
+}
+
+/// A vanilla potion (`minecraft:awkward`).
+fn potion_problem(name: &str) -> Option<String> {
+    let known = name.strip_prefix("minecraft:").unwrap_or(if name.contains(':') { "" } else { name });
+    (!items::POTION_TYPES.contains(&known)).then(|| format!("\"{name}\" is not a potion (such as minecraft:awkward)"))
 }
 
 fn valid_name(name: &str) -> bool {
@@ -206,6 +240,27 @@ fn problem(r: &CustomRecipe, plugin_items: &[(String, u8)]) -> Option<String> {
             }
             vec![]
         }
+        RecipeInput::Smithing(m) => [m.template.as_ref(), Some(&m.base), m.addition.as_ref()].into_iter().flatten().collect(),
+        RecipeInput::Brewing(b) => {
+            if vanilla_item(&b.bottle).is_none() {
+                return Some(format!("its bottle \"{}\" must be a vanilla item, such as minecraft:potion", b.bottle));
+            }
+            if let Some(why) = b.potion.as_deref().and_then(potion_problem) {
+                return Some(why);
+            }
+            if r.count != 1 {
+                return Some("a brewing recipe makes one item".into());
+            }
+            if let Some(p) = &b.makes_potion {
+                if let Some(why) = potion_problem(p) {
+                    return Some(why);
+                }
+                if vanilla_item(&r.output).is_none() {
+                    return Some(format!("it makes a potion in \"{}\", which must be a vanilla item, such as minecraft:potion", r.output));
+                }
+            }
+            vec![&b.reagent]
+        }
     };
     if let Some(why) = ings.iter().find_map(|i| ingredient_problem(i, plugin_items, true)) {
         return Some(why);
@@ -267,6 +322,41 @@ pub fn vanilla_form() -> Vec<(String, Compound)> {
                 r.insert("type", s("minecraft:stonecutting"));
                 r.insert("ingredient", s(ing));
             }
+            Input::Smithing { template, base, addition } => {
+                r.insert("type", s("minecraft:smithing_transform"));
+                if let Some(t) = template {
+                    r.insert("template", s(t));
+                }
+                r.insert("base", s(base));
+                if let Some(a) = addition {
+                    r.insert("addition", s(a));
+                }
+            }
+            Input::Brewing { bottle, potion, reagent, makes_potion } => {
+                r.insert("type", s("minecraft:brewing"));
+                let mut input = Compound::new();
+                input.insert("item", s(bottle));
+                if let Some(p) = potion {
+                    let mut c = Compound::new();
+                    c.insert("potions", s(p));
+                    input.insert("potion_contents", Tag::Compound(c));
+                }
+                r.insert("input", Tag::Compound(input));
+                let mut re = Compound::new();
+                re.insert("item", s(reagent));
+                r.insert("reagent", Tag::Compound(re));
+                let mut output = result;
+                if let Some(p) = makes_potion {
+                    let mut contents = Compound::new();
+                    contents.insert("potion", s(p));
+                    let mut components = output.compound("components").cloned().unwrap_or_default();
+                    components.insert("minecraft:potion_contents", Tag::Compound(contents));
+                    output.insert("components", Tag::Compound(components));
+                }
+                r.insert("output", Tag::Compound(output));
+                out.push((d.id.clone(), r));
+                continue;
+            }
         }
         r.insert("result", Tag::Compound(result));
         out.push((d.id.clone(), r));
@@ -293,6 +383,34 @@ fn result(d: &Def) -> Option<Compound> {
 /// ingredient (a set of items) and what it shows (an item stack template).
 pub fn java_update_recipes(vanilla: &[u8], recipes: &[Recipe]) -> Vec<u8> {
     use crate::game::recipe::Kind;
+    // The items plugin smithing and brewing recipes take, by the property set that lists
+    // them for the client's slots.
+    let mut extra: Vec<(&str, Vec<u16>)> = Vec::new();
+    let mut add = |set: &'static str, items: &[u16]| match extra.iter_mut().find(|(s, _)| *s == set) {
+        Some((_, v)) => v.extend_from_slice(items),
+        None => extra.push((set, items.to_vec())),
+    };
+    for r in recipes {
+        match &r.kind {
+            Kind::SmithingTransform { template, base, addition, .. } => {
+                add("smithing_template", template.as_ref().map_or(&[][..], |i| i.items()));
+                add("smithing_base", base.items());
+                add("smithing_addition", addition.as_ref().map_or(&[][..], |i| i.items()));
+            }
+            Kind::Brewing { input, reagent, .. } => {
+                add("brewing_input", &[*input]);
+                add("brewing_reagent", reagent.items());
+            }
+            _ => {}
+        }
+    }
+    let with_sets;
+    let vanilla = if extra.is_empty() {
+        vanilla
+    } else {
+        with_sets = add_to_sets(vanilla, &extra);
+        &with_sets[..]
+    };
     let cuts: Vec<(&[u16], &ItemStack)> = recipes
         .iter()
         .filter_map(|r| match &r.kind {
@@ -320,6 +438,55 @@ pub fn java_update_recipes(vanilla: &[u8], recipes: &[Recipe]) -> Vec<u8> {
         out.var(SLOT_DISPLAY_ITEM_STACK);
         result.write_java_template(&mut out);
     }
+    out
+}
+
+/// An `update_recipes` body with these items added to its item property sets (`smithing_base`
+/// and the like, without `minecraft:`): after the set's own, those it lacks. The rest of the
+/// body stays as it was.
+fn add_to_sets(body: &[u8], extra: &[(&str, Vec<u16>)]) -> Vec<u8> {
+    let mut r = crate::net::buf::Reader::new(body);
+    let mut sets: Vec<(String, Vec<i32>)> = Vec::new();
+    let read = (|| -> Option<()> {
+        let n = r.var().ok()?;
+        for _ in 0..n {
+            let name = r.str(256).ok()?.to_string();
+            let count = r.var().ok()?;
+            let ids = (0..count).map(|_| r.var()).collect::<Result<Vec<i32>, _>>().ok()?;
+            sets.push((name, ids));
+        }
+        Some(())
+    })();
+    if read.is_none() {
+        log::warn!("cannot add plugin smithing and brewing items to Java's recipe list");
+        return body.to_vec();
+    }
+    let rest = &body[body.len() - r.remaining()..];
+    for (set, items) in extra {
+        let name = format!("minecraft:{set}");
+        let ids = match sets.iter_mut().find(|(n, _)| *n == name) {
+            Some((_, ids)) => ids,
+            None => {
+                sets.push((name, Vec::new()));
+                &mut sets.last_mut().unwrap().1
+            }
+        };
+        for &it in items {
+            if !ids.contains(&(it as i32)) {
+                ids.push(it as i32);
+            }
+        }
+    }
+    let mut out = Vec::with_capacity(body.len() + 64);
+    out.var(sets.len() as i32);
+    for (name, ids) in &sets {
+        out.str(name);
+        out.var(ids.len() as i32);
+        for &i in ids {
+            out.var(i);
+        }
+    }
+    out.extend_from_slice(rest);
     out
 }
 
@@ -461,6 +628,97 @@ pub mod tests {
         assert!(kept.iter().all(|k| packed.by_key.contains_key(*k)), "{:?}", packed.by_key.keys().filter(|k| k.starts_with("flint_test")).collect::<Vec<_>>());
         assert!(packed.stonecutting(&stack("minecraft:stone", 1)).iter().any(|&i| packed.get(i).key == "flint_test:cut"));
         assert!(packed.update_recipes.ends_with(&tail));
+        crate::game::recipe::install(None);
+    }
+
+    #[test]
+    fn plugin_smithing_and_brewing_recipes_work_like_vanilla_ones() {
+        let vanilla_body = recipes().update_recipes.to_vec();
+        let _content = content::tests::with_test_blocks();
+        let items = vec![("flint_test:shard".to_string(), 16), ("flint_test:planks".to_string(), 64), ("flint_test:glow_stone".to_string(), 64)];
+        let smith = |t: Option<&str>, b: &str, a: Option<&str>| {
+            RecipeInput::Smithing(SmithingInput { template: t.map(Into::into), base: b.into(), addition: a.map(Into::into) })
+        };
+        let brew = |bottle: &str, potion: Option<&str>, reagent: &str, makes: Option<&str>| {
+            RecipeInput::Brewing(BrewingInput {
+                bottle: bottle.into(),
+                potion: potion.map(Into::into),
+                reagent: reagent.into(),
+                makes_potion: makes.map(Into::into),
+            })
+        };
+        let declared = vec![
+            other("shard_pick", smith(Some("flint_test:shard"), "minecraft:diamond_pickaxe", Some("minecraft:stick")), "flint_test:glow_stone", 1),
+            other("gilded", smith(None, "minecraft:iron_ingot", Some("flint_test:planks")), "minecraft:gold_ingot", 1),
+            other("tonic", brew("minecraft:potion", Some("minecraft:awkward"), "flint_test:shard", None), "flint_test:planks", 1),
+            other("lucky", brew("minecraft:potion", Some("thick"), "#minecraft:planks", Some("minecraft:luck")), "minecraft:potion", 1),
+            // Left out, each for its own reason.
+            other("plugin_bottle", brew("flint_test:shard", None, "minecraft:stick", None), "minecraft:stone", 1),
+            other("no_potion", brew("minecraft:potion", Some("minecraft:fizzy"), "minecraft:stick", None), "minecraft:stone", 1),
+            other("two", brew("minecraft:potion", None, "minecraft:stick", None), "minecraft:stone", 2),
+            other("plugin_potion", brew("minecraft:potion", None, "minecraft:stick", Some("minecraft:luck")), "flint_test:shard", 1),
+            other("bad_base", smith(None, "flint_test:nothing", None), "minecraft:stone", 1),
+        ];
+        let defs = check(declared, &items);
+        let ids: Vec<&str> = defs.iter().map(|d| d.id.as_str()).collect();
+        assert_eq!(ids, ["flint_test:gilded", "flint_test:lucky", "flint_test:shard_pick", "flint_test:tonic"]);
+        let _recipes = with_recipes(defs);
+        let list: Vec<Recipe> = vanilla_form()
+            .into_iter()
+            .map(|(key, c)| Recipe { kind: parse_recipe(&c).unwrap_or_else(|| panic!("{key}: {c:?}")), key, show_notification: false })
+            .collect();
+
+        // Smithing: the plugin item as the template, and only it; the result is the plugin item.
+        let pick = list.iter().find(|r| r.key == "flint_test:shard_pick").unwrap();
+        let Kind::SmithingTransform { template: Some(t), base, addition: Some(a), result } = &pick.kind else { panic!("{:?}", pick.kind) };
+        assert!(t.test(&stack("flint_test:shard", 1)) && !t.test(&stack("minecraft:recovery_compass", 1)) && !t.test(&stack("flint_test:planks", 1)));
+        assert!(base.test(&stack("minecraft:diamond_pickaxe", 1)) && a.test(&stack("minecraft:stick", 1)));
+        assert_eq!(content::item_id_of(result), Some("flint_test:glow_stone"));
+        let gilded = list.iter().find(|r| r.key == "flint_test:gilded").unwrap();
+        assert!(matches!(&gilded.kind, Kind::SmithingTransform { template: None, addition: Some(a), .. } if a.plugin() == Some("flint_test:planks")));
+
+        // Java's smithing and brewing slots take the items, the plugin items' carrier too;
+        // the rest of the body is vanilla's.
+        let body = java_update_recipes(&vanilla_body, &list);
+        let sets = |b: &[u8]| {
+            let mut r = crate::net::buf::Reader::new(b);
+            let n = r.var().unwrap();
+            (0..n).map(|_| (r.str(256).unwrap().to_string(), (0..r.var().unwrap()).map(|_| r.var().unwrap() as u16).collect::<Vec<u16>>())).collect::<Vec<_>>()
+        };
+        let carrier = content::carrier().unwrap();
+        let has = |b: &[u8], set: &str, item: u16| sets(b).iter().any(|(n, v)| n == &format!("minecraft:{set}") && v.contains(&item));
+        assert!(!has(&vanilla_body, "smithing_template", carrier) && !has(&vanilla_body, "brewing_reagent", carrier));
+        assert!(has(&body, "smithing_template", carrier) && has(&body, "smithing_addition", carrier) && has(&body, "brewing_reagent", carrier));
+        assert!(has(&body, "smithing_base", vanilla_item("minecraft:iron_ingot").unwrap()));
+        assert_eq!(stonecutter_count(&body).map(|(_, n, _)| n), stonecutter_count(&vanilla_body).map(|(_, n, _)| n));
+        assert!(body.ends_with(&vanilla_body[stonecutter_count(&vanilla_body).unwrap().0..]));
+        assert_eq!(java_update_recipes(&vanilla_body, &[]), vanilla_body, "nothing to add, nothing changes");
+
+        // Brewing, through the brewing stand's own lookup once the recipes are the server's.
+        crate::game::recipe::install(Some(std::collections::BTreeMap::new()));
+        let potion = |p: &str| {
+            let mut s = stack("minecraft:potion", 1);
+            let mut c = crate::nbt::Compound::new();
+            c.insert("potion", Tag::String(p.into()));
+            s.set_component("potion_contents", Tag::Compound(c));
+            s
+        };
+        let output = |bottle: &ItemStack, reagent: &ItemStack| {
+            crate::game::machine::brewing_recipe(bottle, reagent).map(|i| match &recipes().get(i).kind {
+                Kind::Brewing { output, .. } => output.clone(),
+                k => panic!("{k:?}"),
+            })
+        };
+        let tonic = output(&potion("minecraft:awkward"), &stack("flint_test:shard", 1)).expect("awkward potion + shard brews");
+        assert_eq!(content::item_id_of(&tonic), Some("flint_test:planks"));
+        assert!(output(&potion("minecraft:thick"), &stack("flint_test:shard", 1)).is_none(), "only an awkward potion");
+        assert!(output(&potion("minecraft:awkward"), &stack("minecraft:recovery_compass", 1)).is_none(), "the carrier is not the shard");
+        let lucky = output(&potion("minecraft:thick"), &stack("minecraft:oak_planks", 1)).expect("thick potion + planks brews");
+        assert_eq!(lucky.info().name, "potion");
+        assert!(matches!(lucky.component("potion_contents"), Some(Tag::Compound(c)) if c.str("potion") == Some("minecraft:luck")), "{lucky:?}");
+        assert!(crate::game::machine::is_reagent(&stack("flint_test:shard", 1)));
+        // Vanilla's still work.
+        assert!(output(&potion("minecraft:awkward"), &stack("minecraft:blaze_powder", 1)).is_some());
         crate::game::recipe::install(None);
     }
 
