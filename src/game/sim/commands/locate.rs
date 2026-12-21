@@ -146,7 +146,9 @@ impl Sim {
         let origin = Self::origin_of(src);
         let started = std::time::Instant::now();
         let world = self.world.clone();
-        let found = world.structure_generator().and_then(|g| structure::locate::find_nearest(g, &wanted, origin, 100, &mut |_, _| true));
+        // A world made without structures has no structure starts to find.
+        let generator = world.structure_generator().filter(|_| world.generates_structures());
+        let found = generator.and_then(|g| structure::locate::find_nearest(g, &wanted, origin, 100, &mut |_, _| true));
         let Some((pos, d)) = found else {
             return Err(CmdError::tr("commands.locate.structure.not_found", vec![Text::plain(printable)]));
         };

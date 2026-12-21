@@ -112,12 +112,25 @@ fn a_thrown_eye_heads_for_the_nearest_stronghold() {
 
 #[test]
 fn eyes_find_superflat_strongholds() {
-    // Vanilla's default superflat preset has strongholds (and villages): an eye flies.
-    let mut s = sim("eye_flat");
+    // Vanilla's default superflat preset has strongholds (and villages): an eye flies, when
+    // the world generates structures.
+    let dir = std::env::temp_dir().join(format!("flint-eye-flat-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let opts = GenOptions { structures: true, ..GenOptions::flat() };
+    let world = World::open_with(&dir, 1, 256, &opts).unwrap();
+    let mut s = Sim::new(world, Arc::new(AtomicUsize::new(0)), Settings::default());
+    s.rules.set("respawn_radius", 0);
     let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
     s.players.get_mut(&id).unwrap().inv.set(0, stack("ender_eye", 2));
     s.use_item(id, 0);
     assert_eq!(eyes(&s).len(), 1, "the default superflat world has strongholds");
+    // A world made without structures has none to find (`findNearestMapStructure`).
+    let mut s = sim("eye_flat_off");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.players.get_mut(&id).unwrap().inv.set(0, stack("ender_eye", 2));
+    s.use_item(id, 0);
+    assert!(eyes(&s).is_empty(), "no structures, no eye");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
