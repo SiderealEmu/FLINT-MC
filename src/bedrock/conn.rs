@@ -1015,6 +1015,7 @@ impl Conn {
                 for m in &mobs {
                     self.show_mob(m);
                 }
+                self.retie(&mobs);
             }
             (Stage::Spawning | Stage::Playing, PLAYER_AUTH_INPUT) => self.auth_input(r).map_err(derr)?,
             (Stage::Playing, NETWORK_STACK_LATENCY) => self.latency_answer(),
@@ -1595,6 +1596,18 @@ impl Conn {
         }
     }
 
+    /// Mobs that were shown before the holder of their lead (a fence knot is younger than
+    /// what hangs on it, and mobs are shown oldest first): their actor data names an actor
+    /// the client did not have yet, so it is sent again now that it has it.
+    fn retie(&mut self, shown: &[crate::game::mob::track::MobSpawn]) {
+        for m in shown {
+            if m.leash.is_some_and(|h| h > m.id && self.mobs.contains_key(&h)) && self.mobs.contains_key(&m.id) {
+                let (pid, body) = super::mobs::actor_data(m);
+                self.send(pid, |b| b.extend_from_slice(&body));
+            }
+        }
+    }
+
     /// Whether this client has an actor for an entity id (a shown mob, a player here, itself).
     fn shows(&self, id: i32) -> bool {
         id == self.id || self.mobs.contains_key(&id) || self.others.get(&id).is_some_and(|o| o.dim == self.dim)
@@ -1853,6 +1866,7 @@ impl Conn {
                             }
                         }
                     }
+                    MobUpdate::Leash { holder, .. } => p.leash = *holder,
                     _ => {}
                 }
                 continue;
@@ -2602,6 +2616,9 @@ impl Conn {
                     } else {
                         self.pending_mobs.insert(m.id, m.clone());
                     }
+                }
+                if self.stage == Stage::Playing {
+                    self.retie(list);
                 }
             }
             Event::MobsHidden(list) => {

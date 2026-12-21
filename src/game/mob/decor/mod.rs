@@ -11,6 +11,7 @@
 //! block reads the step (see `sim/decor.rs`, which also keeps the map markers of framed
 //! maps and finds frames by block without walking every entity).
 
+pub mod knot;
 pub mod stand;
 
 use super::kinds::{Behavior, Interact, Kind};
@@ -345,7 +346,10 @@ pub fn pop_box(m: &Mob) -> Aabb {
 
 /// `recalculateBoundingBox`: the position is the middle of the box.
 pub fn snap(m: &mut Mob) {
-    if hang(m).is_none() {
+    let Some(h) = hang(m) else { return };
+    if m.ty == id::LEASH_KNOT {
+        // A knot's position is the bottom of its box, low in the fence block.
+        m.pos = super::leash::knot_pos(h.pos);
         return;
     }
     let b = bb(m);
@@ -561,6 +565,11 @@ fn frame_drop(m: &mut Mob, cx: &mut Cx, by: Option<i32>, with_frame: bool) {
 
 /// `dropItem(level, causedBy)`: what is left when it comes off the wall.
 pub fn drop_item(m: &mut Mob, cx: &mut Cx, by: Option<i32>) {
+    if m.ty == id::LEASH_KNOT {
+        // Nothing but the sound of a lead coming off: the leads drop from what was tied.
+        cx.push(Action::Sound { java: "item.lead.untied", bedrock: "lead.unleash", pos: m.pos, volume: 1.0, pitch: 1.0, source: 6, mob: Some((m.ty, false)), block: 0 });
+        return;
+    }
     if m.ty == id::PAINTING {
         if cx.entity_drops {
             play(m, cx, "entity.painting.break", 1041);

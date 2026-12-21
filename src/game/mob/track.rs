@@ -39,6 +39,8 @@ pub struct MobSpawn {
     pub baby: bool,
     /// The spawn packet's `data` (a projectile's owner id).
     pub spawn_data: i32,
+    /// Who holds its lead (the pairing's `SET_ENTITY_LINK`).
+    pub leash: Option<i32>,
 }
 
 /// One change to a mob that its viewers need to hear about.
@@ -116,6 +118,11 @@ pub enum MobUpdate {
         yaw: f32,
         pitch: f32,
     },
+    /// Who holds its lead now, if anyone (Java `SET_ENTITY_LINK`).
+    Leash {
+        id: i32,
+        holder: Option<i32>,
+    },
 }
 
 impl MobUpdate {
@@ -131,7 +138,8 @@ impl MobUpdate {
             | MobUpdate::Damage { id, .. }
             | MobUpdate::Swing { id, .. }
             | MobUpdate::Passengers { id, .. }
-            | MobUpdate::Flight { id, .. } => *id,
+            | MobUpdate::Flight { id, .. }
+            | MobUpdate::Leash { id, .. } => *id,
         }
     }
 }
@@ -164,6 +172,8 @@ pub struct Tracker {
     pub events: Vec<u8>,
     /// The equipment changed since the viewers were told (`detectEquipmentUpdates`).
     pub equipment: bool,
+    /// The lead was tied, moved to another holder or taken off.
+    pub leash: bool,
 }
 
 impl Tracker {
@@ -185,6 +195,7 @@ impl Tracker {
             started: true,
             events: Vec::new(),
             equipment: false,
+            leash: false,
         }
     }
 }
@@ -222,6 +233,7 @@ pub fn spawn(m: &Mob) -> MobSpawn {
         max_health: m.max_health(),
         baby: m.is_baby(),
         spawn_data: m.b.spawn_data(m),
+        leash: m.leash.as_ref().and_then(|l| l.holder()),
     }
 }
 
@@ -230,6 +242,8 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
     if !m.tracker.started {
         m.tracker = Tracker::start(m);
     }
+    // Nobody saw it before this pass: what it has now came along with its spawn.
+    let first = m.tracker.ticks == 0;
     for event in std::mem::take(&mut m.tracker.events) {
         out.push(MobUpdate::Event { id: m.id, event });
     }
@@ -319,6 +333,11 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
     if m.tracker.sync_velocity {
         m.tracker.sync_velocity = false;
         out.push(MobUpdate::Motion { id: m.id, vel: m.vel });
+    }
+    // `setLeashedTo` and `dropLeash` tell the viewers at once (after the data, where
+    // Bedrock clients have the holder). A lead it was first shown with needs no second word.
+    if std::mem::take(&mut m.tracker.leash) && !first {
+        out.push(MobUpdate::Leash { id: m.id, holder: m.leash.as_ref().and_then(|l| l.holder()) });
     }
 }
 

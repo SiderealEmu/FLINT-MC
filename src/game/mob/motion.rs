@@ -80,6 +80,11 @@ fn extra(state: u16) -> &'static crate::data::items::BlockExtra {
     block_extra(registry().block_index(state))
 }
 
+/// `Block.getFriction`: how slippery a block is to what stands on it.
+pub fn block_friction(state: u16) -> f32 {
+    extra(state).friction
+}
+
 fn block_name(state: u16) -> &'static str {
     registry().block_of(state).name
 }
@@ -1683,6 +1688,10 @@ pub fn base_tick(m: &mut Mob, cx: &mut Cx) {
     }
     let fire = m.fire_ticks > 0;
     m.set_shared_flag(super::data::flag::ON_FIRE, fire);
+    // The end of Entity.baseTick: leads.
+    if m.leash.is_some() {
+        super::leash::tick(m, cx);
+    }
     if !m.t.has(super::MobType::LIVING) {
         return;
     }

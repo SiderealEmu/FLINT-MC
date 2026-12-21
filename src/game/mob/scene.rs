@@ -93,6 +93,8 @@ impl Ent {
     pub const COLD: u32 = 1 << 29;
     /// A player who may not build (adventure mode: `!abilities.mayBuild`).
     pub const NO_BUILD: u32 = 1 << 30;
+    /// A mob without AI (`Mob.isNoAi`).
+    pub const NO_AI: u32 = 1 << 31;
 
     #[inline]
     pub fn has(&self, f: u32) -> bool {
@@ -137,6 +139,14 @@ pub struct Scene {
     solids: Vec<u32>,
     /// Blocks whose container screen someone has open (`ContainerOpenersCounter` > 0).
     pub open: Vec<[i32; 3]>,
+    /// How each player last moved in one tick (`ServerPlayer.getKnownMovement`), by id in
+    /// rising order. Players are not in it while they stand still.
+    pub moves: Vec<(i32, [f64; 3])>,
+    /// Mobs that hold the lead of an entity with a higher id, in rising order. They tick
+    /// before what hangs on them, which must see where they went (vanilla ticks entities
+    /// one after another): the mob pass brings their entry up to date as soon as they
+    /// have ticked.
+    pub lead_holders: Vec<i32>,
 }
 
 /// Grid cells are 16 blocks wide; queries reach 2 blocks further for big entities, as
@@ -193,6 +203,15 @@ impl Scene {
 
     pub fn get(&self, id: i32) -> Option<&Ent> {
         self.index.get(&id).map(|&i| &self.ents[i as usize])
+    }
+
+    /// `Entity.getKnownMovement`: a mob's motion; for a player, how its client last moved
+    /// it in one tick.
+    pub fn known_movement(&self, e: &Ent) -> [f64; 3] {
+        if !e.player {
+            return e.vel;
+        }
+        self.moves.binary_search_by_key(&e.id, |m| m.0).map_or([0.0; 3], |i| self.moves[i].1)
     }
 
     /// The bottom of the stack an entity rides in (`getRootVehicle`), starting from what it

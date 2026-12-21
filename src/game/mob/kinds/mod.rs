@@ -639,6 +639,9 @@ pub trait Behavior: Sync + Send {
     fn requires_persistence(&self, m: &Mob) -> bool {
         m.leash.is_some()
     }
+    /// `onElasticLeashPull`: its stretched lead just pulled it (a sitting camel stands up,
+    /// a grazing horse looks up).
+    fn leash_pulled(&self, m: &mut Mob, cx: &mut Cx) {}
 
     // ----- players -----
     /// A player's right click on the mob (`mobInteract`).
@@ -783,6 +786,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::ENDER_DRAGON => return &super::dragon::DRAGON,
         id::END_CRYSTAL => return &super::crystal::CRYSTAL,
         id::ARMOR_STAND => return &super::decor::stand::ARMOR_STAND,
+        id::LEASH_KNOT => return &super::decor::knot::KNOT,
         id::OMINOUS_ITEM_SPAWNER => return &super::ominous::ITEM_SPAWNER,
         _ => {}
     }

@@ -119,12 +119,15 @@ mod riding;
 mod vehicles;
 mod minecarts;
 mod decor;
+mod leash;
 #[cfg(test)]
 mod boat_tests;
 #[cfg(test)]
 mod decor_tests;
 #[cfg(test)]
 mod stand_tests;
+#[cfg(test)]
+mod leash_tests;
 #[cfg(test)]
 mod minecart_tests;
 #[cfg(test)]
@@ -2572,6 +2575,12 @@ impl Sim {
             if self.use_on_fire_block(id, slot, [x, y, z], clicked) {
                 return;
             }
+            // `FenceBlock.useWithoutItem`: a click on a fence ties what the player holds on
+            // leads to it.
+            if hand == 0 && mob::decor::knot::is_fence(clicked) && self.bind_player_mobs(id, [x, y, z]) {
+                self.broadcast(Event::Swing { id });
+                return;
+            }
             // Signs and the other blocks of interact.rs answer the click themselves.
             if self.block_use(id, hand, slot, [x, y, z], clicked, face, cursor) == interact::Use::Done {
                 return;
@@ -2656,6 +2665,13 @@ impl Sim {
         if Self::hanging_of_item(info.name).is_some() {
             // `HangingEntityItem.useOn`: item frames and paintings go on the clicked face.
             self.use_hanging_item(id, hand, [x, y, z], face);
+            return;
+        }
+        if info.name == "lead" && mob::decor::knot::is_fence(clicked) {
+            // `LeadItem.useOn` (the fence itself passed: sneaking, or the off hand).
+            if self.bind_player_mobs(id, [x, y, z]) {
+                self.broadcast(Event::Swing { id });
+            }
             return;
         }
         if info.name == "armor_stand" {

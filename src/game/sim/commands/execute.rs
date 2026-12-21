@@ -184,9 +184,9 @@ impl Sim {
             "target" => one(mob.and_then(|m| m.target)),
             // `OwnableEntity.getOwner` (tamed animals, horses).
             "owner" => one(mob.and_then(|m| m.owner).and_then(|u| self.ent_by_uuid(u))),
-            // `Leashable.getLeashHolder` (an entity; knots are not entities in Flint yet).
+            // `Leashable.getLeashHolder`: a player, a mob or the knot on a fence.
             "leasher" => one(match mob.and_then(|m| m.leash.as_ref()) {
-                Some(Leash::Entity(id)) => Some(*id),
+                Some(Leash::Entity(id, _) | Leash::Tied(id, _)) => Some(*id),
                 Some(Leash::Uuid(u)) => self.ent_by_uuid(*u),
                 _ => None,
             }),

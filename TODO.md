@@ -71,7 +71,11 @@ the ender dragon, natural spawning, riding and jockeys.
   marker stands, breaking, dispensers placing and dressing them)
 - [ ] Armour stands on Bedrock: Java's free poses (Bedrock only has its 13 fixed ones), and the
   name of a hidden stand that also wears something
-- [ ] Leads and leash knots
+- [x] Leads and leash knots (on mobs and boats, tied to fences and to other mobs, shears,
+  the pull and the snap of a stretched lead, four leads under a happy ghast)
+- [ ] Leads: what single mobs add (a happy ghast slowing down for what hangs on it, a camel
+  standing up when pulled, bees and bucketed fish letting go, trader llamas), and shears
+  cutting the leads a player holds
 - [ ] Display entities (text, block, item), interaction entities and mannequins
 - [x] Fishing: rods, the bobber, bites and fishing loot
 - [x] Llama spit and shulker bullets (ready for llamas and shulkers to fire)
@@ -153,6 +157,9 @@ the ender dragon, natural spawning, riding and jockeys.
 - [x] Bedrock players hear their own actions (doors, trapdoors, gates, placing, eating, burps):
   the `sounds` script of `tools/bedrock_diff` keeps them equal to Mojang's server.
 - [ ] Putting armour on by using it from the hand (right click), with its equip sound.
+- [ ] Bedrock touch screens: the button that names what a tap on a mob or boat will do
+  (Leash, Ride, Feed, Trade and so on). The server has to name it while the player looks at
+  the entity; Flint does not yet, so players on phones may be unable to use mobs.
 - [ ] More `bedrock_diff` scripts: chests and furnaces, crafting, combat, commands typed by
   the player, the Nether and the End, vehicles.
 - [x] NetherNet (WebRTC), the only way Bedrock 1.26.60 and newer join: by address and from

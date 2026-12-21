@@ -404,6 +404,23 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   own armor stand: small ones at half size, markers without a box, and a hidden stand
   with a shown name as floating text (how servers make holograms). Java's free poses have
   no Bedrock equivalent, so Bedrock shows the default pose.
+- Leads and leash knots (both editions), ported from vanilla 26.4.1: a lead goes onto the
+  mobs that take one (animals, golems, pets, squid, dolphins, axolotls and hoglins, but not
+  monsters, villagers, fish, bats, pandas or turtles) and onto boats, and the next click
+  takes it off again. A click on a fence ties what the player holds to a knot on it, and a
+  click on the knot takes it all back; sneaking, a click on another mob or boat ties the
+  held ones to that; shears, in the hand or in a dispenser, cut every lead on what they
+  touch. A stretched lead pulls with vanilla's spring: past 6 blocks (10 for ghasts) it
+  pulls and turns what hangs on it, with four leads for boats, horses, camels and sniffers
+  under a happy ghast, and past 12 blocks (16) it snaps. A walking mob on a slack lead
+  stays around its holder and comes to within two blocks. A lead falls off when either end
+  dies or leaves, when its fence goes, when the mob starts riding and when a firework
+  boosts a gliding holder; it is saved in vanilla's format (the fence block, or the
+  holder's UUID), finds its holder again after a restart, and a mob that turns into
+  another keeps it. Who holds whom is stored only on the leashed entity: an entity without
+  a lead pays one branch a tick, and nothing searches for leads until one is clicked or
+  comes off. Bedrock players see leads through the leashed flag and the holder in the
+  actor data, and fence knots as Bedrock's own leash knot.
 - Commands (both editions and the console), parsed with vanilla 26.4.1's own command tree
   and Brigadier rules, with vanilla's messages and errors: operators and permission levels
   (`ops.json`), whitelist, bans and IP bans (vanilla's files), `execute` (as, at, positioned,
@@ -958,6 +975,22 @@ identity, so a login naming a player who is already on the console is taken as a
   Flint and against the vanilla server alike, and `bstand.js` (24 checks) covers the
   Bedrock side: sizes, floating-text stands, armor shown, taps by height, the shake and
   sounds of a hit, breaking, and placing from the item.
+- **Leads.** One scenario (`leads.txt`: 26 boats and mobs, 59 probes, 200 ticks, about
+  9,500 recorded values) covers boats pulled over grass, water and ice and hanging in the
+  air, a mob that cannot move being turned, leads that snap, a lead to a standing mob, four
+  leads under a happy ghast (a boat and a horse), chains of two boats in both orders of
+  age, two on one knot, a fence that goes, a holder that dies, a leashed mob that dies or
+  starts riding, `/tp` out of reach, a holder nobody finds, and the `entity_drops` rule.
+  Flint matches vanilla on every tick to the last digit. That took two things: a holder
+  that ticks before what hangs on it shows where it went (vanilla ticks entities one after
+  another), and summoned mobs face south as vanilla's do (Flint turned them a random way).
+  14 unit tests hold the rules. [`tools/lead_bot.py`](../tools/lead_bot.py) (27 checks:
+  the link packets for a lead going on and off, to a fence knot, to another mob and for a
+  client that joins later; the knot entity and its place; shears; snapping; the fence
+  going; monsters; creative mode; every sound) passes against Flint and against the
+  vanilla server alike, and `blead.js` (18 checks) covers the Bedrock side: the leashed
+  flag and holder, the remove-leash event, the knot actor, the sounds, and a mob that is
+  shown before its knot.
 - **Sculk.** Unit tests cover the vibration rules, each sculk block and every noise source.
   [`tools/sculk_bot.py`](../tools/sculk_bot.py) (25 checks: a sensor hearing steps with the
   right signal for the distance, its particle and sounds, sneaking and wool unheard, a

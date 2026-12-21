@@ -48,6 +48,8 @@ mod key {
     pub const DISPLAY_FIREWORK: u32 = 16;
     pub const CUSTOM_DISPLAY: u32 = 18;
     pub const AUX_VALUE_DATA: u32 = 36;
+    /// Who holds its lead (a unique id, -1 for nobody): the client draws the lead to them.
+    pub const LEASH_HOLDER: u32 = 37;
     pub const SCALE: u32 = 38;
     pub const MAX_AIR: u32 = 42;
     pub const WIDTH: u32 = 53;
@@ -90,6 +92,7 @@ mod bf {
     pub const ANGRY: u32 = 25;
     pub const INTERESTED: u32 = 26;
     pub const TAMED: u32 = 28;
+    pub const LEASHED: u32 = 30;
     pub const SHEARED: u32 = 31;
     pub const GLIDING: u32 = 32;
     pub const BREATHING: u32 = 35;
@@ -129,6 +132,8 @@ pub mod ev {
     pub const PRIME_TNT_MINECART: u8 = 31;
     pub const DRAGON_START_DEATH_ANIM: u8 = 37;
     pub const DEATH_SMOKE_CLOUD: u8 = 61;
+    /// The lead came off (the client stops drawing it).
+    pub const REMOVE_LEASH: u8 = 63;
     pub const TALISMAN_ACTIVATE: u8 = 65;
     pub const WETNESS_STOP: u8 = 79;
 }
@@ -189,8 +194,15 @@ pub struct Shown {
 
 impl Shown {
     pub fn of(s: &MobSpawn) -> Shown {
-        Shown { ty: s.ty, pos: s.pos, yaw: s.yaw, pitch: s.pitch, head_yaw: s.head_yaw, on_ground: s.on_ground, eq: s.equipment.clone(), carry: carried(&s.data), paddles: paddles(&s.data), row_time: [0.0; 2], lift: stand_lift(&s.data) }
+        Shown { ty: s.ty, pos: shown_pos(s.ty, s.pos), yaw: s.yaw, pitch: s.pitch, head_yaw: s.head_yaw, on_ground: s.on_ground, eq: s.equipment.clone(), carry: carried(&s.data), paddles: paddles(&s.data), row_time: [0.0; 2], lift: stand_lift(&s.data) }
     }
+}
+
+/// Where Bedrock has an entity for the position Java clients get: a leash knot comes as
+/// its fence block's corner, and Bedrock draws the knot around its own position (Geyser:
+/// half a block in and a quarter up).
+fn shown_pos(ty: u16, pos: [f64; 3]) -> [f64; 3] {
+    if ty == ty::LEASH_KNOT { [pos[0] + 0.5, pos[1] + 0.25, pos[2] + 0.5] } else { pos }
 }
 
 /// How Bedrock shows an armor stand (Geyser's mapping). Java draws a stand's name only when
@@ -384,6 +396,7 @@ fn metadata(d: &Synced, id: i32) -> Meta {
     set(bf::HAS_GRAVITY, !d.get(m::ENTITY_NO_GRAVITY).as_bool());
     set(bf::RIDING, d.riding);
     set(bf::SADDLED, d.saddled);
+    set(bf::LEASHED, d.leash != 0);
     // The server sends every mob sound, so the client must not play its own (boats aside:
     // their paddle splashes are the client's).
     let boat = t.is_a(base::ABSTRACTBOAT);
@@ -415,6 +428,11 @@ fn metadata(d: &Synced, id: i32) -> Meta {
     let name = if stand.as_ref().is_some_and(|l| !l.named) { None } else { name };
     set(bf::SHOW_NAME, name.is_some());
     let mut out = Meta(Vec::new());
+    if t.is_a(base::LEASHABLE) {
+        // Geyser: the holder's id, or -1.
+        let holder = if d.leash != 0 { d.leash as i64 } else { -1 };
+        out.put(key::LEASH_HOLDER, META_T_I64, |b| b.zz64(holder));
+    }
     // Per type.
     let mut color = None;
     if d.ty == ty::SHEEP {
@@ -799,6 +817,17 @@ fn tipped_arrow_id(color: i32) -> u8 {
 
 /// AddActor for a mob, followed by what pairing sends (equipment). The caller checks the
 /// type has a Bedrock identifier.
+/// A shown mob's actor data once more (`SetActorData`).
+pub fn actor_data(s: &MobSpawn) -> (u32, Vec<u8>) {
+    let mut b = Vec::new();
+    b.uvar64(s.id as u64);
+    metadata(&s.data, s.id).write(&mut b);
+    b.uvar(0);
+    b.uvar(0);
+    b.uvar64(0);
+    (SET_ACTOR_DATA, b)
+}
+
 pub fn add_actor(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
     let t = types::get(s.ty);
     let mut b = Vec::with_capacity(256);
@@ -806,7 +835,8 @@ pub fn add_actor(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
     b.uvar64(s.id as u64);
     b.str(t.bedrock);
     let turn = yaw_offset(s.ty);
-    b.vec3(s.pos[0] as f32, (s.pos[1] + y_offset(s.ty) + stand_lift(&s.data)) as f32, s.pos[2] as f32);
+    let at = shown_pos(s.ty, s.pos);
+    b.vec3(at[0] as f32, (at[1] + y_offset(s.ty) + stand_lift(&s.data)) as f32, at[2] as f32);
     b.vec3(s.vel[0] as f32, s.vel[1] as f32, s.vel[2] as f32);
     // Geyser: a Bedrock armor stand turns by all three angles, and Java has only the one.
     let (pitch, head) = if s.ty == ty::ARMOR_STAND { (s.yaw, s.yaw) } else { (s.pitch, s.head_yaw) };
@@ -1047,7 +1077,7 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
     match u {
         MobUpdate::Move { id, to, pos, rot, sync, yaw, pitch, head_yaw, on_ground, .. } => {
             if *pos || *sync {
-                shown.pos = *to;
+                shown.pos = shown_pos(shown.ty, *to);
             }
             if *rot || *sync {
                 shown.yaw = *yaw;
@@ -1147,6 +1177,13 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
             out.push((ANIMATE, b));
         }
         MobUpdate::Passengers { .. } => {}
+        // The lead itself is drawn from the actor data; taking it off is an event
+        // (Geyser).
+        MobUpdate::Leash { id, holder } => {
+            if holder.is_none() {
+                out.push(actor_event_packet(*id, ev::REMOVE_LEASH));
+            }
+        }
         MobUpdate::Flight { id, pos, yaw, pitch } => {
             shown.pos = *pos;
             shown.yaw = *yaw;
