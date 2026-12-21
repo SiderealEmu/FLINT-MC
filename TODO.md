@@ -34,9 +34,10 @@ teleporting, carried blocks) and endermites, slimes and magma cubes (splitting),
 ghasts (fireballs you can bat back), striders (walking on lava, shivering out of it, their
 piglin and baby riders), saddles on pigs and striders, hoglins (charging and tossing,
 breeding, fleeing from warped fungus, turning into zoglins outside the Nether) and zoglins,
-the ender dragon, natural spawning, riding and jockeys.
+piglin brutes (anger shared with the piglins near them, opening and shutting doors, turning
+into zombified piglins), the ender dragon, natural spawning, riding and jockeys.
 
-- [ ] Nether mobs: piglins and bartering, piglin brutes
+- [ ] Nether mobs: piglins and bartering
 - [ ] Illagers and raids: pillagers, vindicators, evokers (fangs and vexes), illusioners,
   ravagers, patrols, Bad Omen and village raids
 - [ ] Water mobs: guardians, elder guardians, dolphins, squid, glow squid, cod, salmon,

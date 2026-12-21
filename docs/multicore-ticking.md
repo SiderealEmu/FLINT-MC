@@ -576,6 +576,8 @@ Features that touch things far from where they start. Add a line when you add on
 | Maps in item frames | Every player in the level, every tenth tick, in id order: the map's marker for the frame and the map's updates. The map store itself is global | sim/decor.rs `tick_framed_maps`, `map_left_frame` |
 | Trial spawners | Players within the required range (14 blocks by default) and in sight, their effects; mobs made up to 4 blocks away and followed up to 47; item spawners above a player or mob | sim/trial.rs `trial_detect`, `trial_spawn_mob`, `trial_item_spawner` |
 | Vaults | Players within 4.5 blocks | sim/vault.rs `vault_connect`, `vault_update_connected` |
+| Brain mobs telling each other (hoglins, piglin brutes) | Mobs of their kind within follow range (12 to 16 blocks): one changes another's memories. Applied once every mob has ticked, in action order | mob `Action::Remember`, `Action::Tell`, handled in sim/mobs.rs `run_mob_actions` |
+| Mobs and doors | A door within 3 blocks of the mob; shutting it looks at mobs of its type within 2 blocks of the door | mob `Action::Door`, sim/redstone.rs `mob_door` |
 
 ## Vanilla facts this design relies on
 

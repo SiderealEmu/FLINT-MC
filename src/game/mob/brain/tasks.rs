@@ -4,7 +4,9 @@
 use super::memory::{Mem, Status, Tracker, Val, WalkTarget};
 use super::sense;
 use super::{Run, Task, one_shot, timed};
+use crate::data::blocks::registry;
 use crate::game::mob::goals::{self, combat::within_melee_range, pos};
+use crate::game::mob::kinds::animal::BlockTag;
 use crate::game::mob::nav::look_at;
 use crate::game::mob::path::Path;
 use crate::game::mob::scene::Ent;
@@ -265,7 +267,7 @@ pub fn start_attacking(find: fn(&mut Mob, &Cx) -> Option<i32>) -> Box<dyn Task> 
 /// ATTACK_TARGET when it died, left, may no longer be attacked, could not be reached for
 /// 200 ticks (if `tires`) or `stop_when` says so.
 pub fn stop_attacking_if_target_invalid_with(
-    stop_when: fn(&Mob, &Cx, &Ent) -> bool,
+    stop_when: fn(&mut Mob, &Cx, &Ent) -> bool,
     on_erased: fn(&mut Mob, &mut Cx, Option<&Ent>),
     tires: bool,
 ) -> Box<dyn Task> {
@@ -559,4 +561,207 @@ impl Run for MakeLove {
         m.ai.mind.erase(Mem::LookTarget);
         self.spawn_child_at = 0;
     }
+}
+
+// ----- looking at, and walking up to, others -----
+
+/// `SetEntityLookTarget.create(predicate, maxDist)`: with no LOOK_TARGET, look at the
+/// nearest entity in sight within `max_dist` that passes the test (never its own rider).
+pub fn look_at_entity_if(test: fn(&Ent) -> bool, max_dist: f32) -> Box<dyn Task> {
+    let max_sqr = (max_dist * max_dist) as f64;
+    one_shot(&[(Mem::LookTarget, Absent), (Mem::NearestVisibleLivingEntities, Present)], move |m, cx| {
+        let me = m.id;
+        let found = sense::find_closest(m, cx, |m, e| test(e) && m.dist_sqr(e.pos) <= max_sqr && e.vehicle != Some(me));
+        let Some(t) = found.and_then(|id| cx.scene.get(id)) else { return false };
+        look_at_entity(m, t);
+        true
+    })
+}
+
+/// `InteractWith.of(type, range, memory, speed, stopDistance)`: with no WALK_TARGET and
+/// one of them in sight, the nearest within `range` becomes the memory's entity, and the
+/// mob looks at it and walks up to it.
+pub fn interact_with(test: fn(&Ent) -> bool, range: i32, mem: Mem, speed: f32, stop_distance: i32) -> Box<dyn Task> {
+    let range_sqr = (range * range) as f64;
+    one_shot(&[(mem, Registered), (Mem::LookTarget, Registered), (Mem::WalkTarget, Absent), (Mem::NearestVisibleLivingEntities, Present)], move |m, cx| {
+        // `entities.contains(isTargetValid)`: one in sight, however far.
+        if sense::find_closest(m, cx, |_, e| test(e)).is_none() {
+            return false;
+        }
+        let found = sense::find_closest(m, cx, |m, e| m.dist_sqr(e.pos) <= range_sqr && test(e));
+        if let Some(t) = found.and_then(|id| cx.scene.get(id)) {
+            m.ai.mind.set(mem, Val::Entity(t.id));
+            m.ai.mind.set(Mem::LookTarget, Val::Look(Tracker::entity(t, true)));
+            m.ai.mind.set(Mem::WalkTarget, Val::Walk(WalkTarget::new(Tracker::entity(t, false), speed, stop_distance)));
+        }
+        true
+    })
+}
+
+/// `SetLookAndInteract.create(type, range)`: with no INTERACTION_TARGET, the nearest of
+/// them in sight within `range` becomes it, and the mob looks at it.
+pub fn set_look_and_interact(test: fn(&Ent) -> bool, range: i32) -> Box<dyn Task> {
+    let range_sqr = (range * range) as f64;
+    one_shot(&[(Mem::LookTarget, Registered), (Mem::InteractionTarget, Absent), (Mem::NearestVisibleLivingEntities, Present)], move |m, cx| {
+        let found = sense::find_closest(m, cx, |m, e| m.dist_sqr(e.pos) <= range_sqr && test(e));
+        let Some(t) = found.and_then(|id| cx.scene.get(id)) else { return false };
+        m.ai.mind.set(Mem::InteractionTarget, Val::Entity(t.id));
+        look_at_entity(m, t);
+        true
+    })
+}
+
+// ----- anger -----
+
+/// `BehaviorUtils.getLivingEntityFromUUIDMemory`: the living entity whose UUID a memory
+/// holds, if it is in this world.
+pub fn living_by_uuid_memory<'a>(m: &Mob, cx: &'a Cx, mem: Mem) -> Option<&'a Ent> {
+    m.ai.mind.uuid(mem).and_then(|u| cx.scene.by_uuid(u)).filter(|e| e.living())
+}
+
+/// `StopBeingAngryIfTargetDead.create()`: forget ANGRY_AT once the one it names is dead (a
+/// player only with the forgive_dead_players rule).
+pub fn stop_being_angry_if_target_dead() -> Box<dyn Task> {
+    one_shot(&[(Mem::AngryAt, Present)], |m, cx| {
+        if living_by_uuid_memory(m, cx, Mem::AngryAt).is_some_and(|t| !t.alive() && (!t.player || cx.forgive_dead_players)) {
+            m.ai.mind.erase(Mem::AngryAt);
+        }
+        true
+    })
+}
+
+// ----- home -----
+
+/// `BlockPos.closerToCenterThan(pos, distance)`.
+pub fn closer_to_center(block: [i32; 3], p: [f64; 3], distance: f64) -> bool {
+    let d: f64 = (0..3).map(|i| (block[i] as f64 + 0.5 - p[i]).powi(2)).sum();
+    d < distance * distance
+}
+
+/// The block a `GlobalPos` memory holds, if it is in this dimension and within
+/// `max_dist` of the mob.
+fn poi_in_reach(m: &Mob, cx: &Cx, mem: Mem, max_dist: i32) -> Option<[i32; 3]> {
+    let (dim, p) = m.ai.mind.global(mem)?;
+    (dim == cx.dim.name && closer_to_center(p, m.pos, max_dist as f64)).then_some(p)
+}
+
+/// `StrollAroundPoi.create(memory, speed, maxDistanceFromPoi)`: within `max_dist` of the
+/// place, pick a random spot on land (8 around, 6 up or down) every nine seconds.
+pub fn stroll_around_poi(mem: Mem, speed: f32, max_dist: i32) -> Box<dyn Task> {
+    let mut next_ok = 0i64;
+    one_shot(&[(Mem::WalkTarget, Registered), (mem, Present)], move |m, cx| {
+        if poi_in_reach(m, cx, mem, max_dist).is_none() {
+            return false;
+        }
+        let now = cx.tick as i64;
+        if now > next_ok {
+            let w = pos::land_pos(m, cx, 8, 6).map(|p| Val::Walk(WalkTarget::point(p, speed, 1)));
+            m.ai.mind.set_opt(Mem::WalkTarget, w);
+            next_ok = now + 180;
+        }
+        true
+    })
+}
+
+/// `StrollToPoi.create(memory, speed, closeEnough, maxDistanceFromPoi)`: within `max_dist`
+/// of the place, walk back to it every four seconds.
+pub fn stroll_to_poi(mem: Mem, speed: f32, close_enough: i32, max_dist: i32) -> Box<dyn Task> {
+    let mut next_ok = 0i64;
+    one_shot(&[(Mem::WalkTarget, Registered), (mem, Present)], move |m, cx| {
+        let Some(p) = poi_in_reach(m, cx, mem, max_dist) else { return false };
+        let now = cx.tick as i64;
+        if now > next_ok {
+            m.ai.mind.set(Mem::WalkTarget, Val::Walk(WalkTarget::new(Tracker::block(p), speed, close_enough)));
+            next_ok = now + 80;
+        }
+        true
+    })
+}
+
+// ----- doors -----
+
+static MOB_DOORS: BlockTag = BlockTag::new("mob_interactable_doors");
+
+/// A door mobs can open (`state.is(MOB_INTERACTABLE_DOORS, block instanceof DoorBlock)`),
+/// and whether it stands open.
+fn mob_door_at(cx: &Cx, p: [i32; 3]) -> Option<bool> {
+    let reg = registry();
+    let state = cx.view.block(p[0], p[1], p[2]);
+    let block = reg.block_index(state);
+    (MOB_DOORS.has(block) && crate::data::items::block_extra(block).class == "DoorBlock").then(|| reg.prop(state, "open") == Some("true"))
+}
+
+/// The node a walking mob comes from and the one it heads for (`Path.getPreviousNode`,
+/// `getNextNode`), once its path is under way.
+fn path_step(path: Option<&Path>) -> Option<([i32; 3], [i32; 3])> {
+    let p = path.filter(|p| p.next > 0 && !p.done())?;
+    let (from, to) = (&p.nodes[p.next - 1], &p.nodes[p.next]);
+    Some(([from.x, from.y, from.z], [to.x, to.y, to.z]))
+}
+
+/// `InteractWithDoor.isMobComingThroughDoor`: the mob walks a path whose last or next node
+/// is the door.
+pub fn coming_through_door(o: &Mob, door: [i32; 3]) -> bool {
+    o.ai.mind.has(Mem::Path) && path_step(o.ai.nav.path.as_ref()).is_some_and(|(from, to)| from == door || to == door)
+}
+
+/// `InteractWithDoor.closeDoorsThatIHaveOpenedOrPassedThrough`: every remembered door the
+/// mob is not walking through is forgotten, and shut if it is within three blocks, still
+/// open and no other mob of its type is on its way through (the sim checks that when it
+/// applies the action).
+pub fn close_doors_passed(m: &Mob, cx: &mut Cx, from: Option<[i32; 3]>, to: Option<[i32; 3]>, doors: &mut Vec<[i32; 3]>) {
+    doors.retain(|&door| {
+        if from == Some(door) || to == Some(door) {
+            return true;
+        }
+        if closer_to_center(door, m.pos, 3.0) && mob_door_at(cx, door) == Some(true) {
+            cx.push(Action::Door { id: m.id, pos: door, open: false, unless_used: true });
+        }
+        false
+    });
+}
+
+/// `InteractWithDoor.create()`: a mob on a path opens the door it comes from or heads
+/// for, remembers it, and shuts the doors it has left behind. It looks again at once
+/// while it stays on the same node, and only after a second when the node changed.
+pub fn interact_with_door() -> Box<dyn Task> {
+    let mut last_checked: Option<[i32; 3]> = None;
+    let mut cooldown = 0;
+    one_shot(&[(Mem::Path, Present), (Mem::DoorsToClose, Registered), (Mem::NearestLivingEntities, Registered)], move |m, cx| {
+        let Some((from, to)) = path_step(goals::nav_of(m).path.as_ref()) else { return false };
+        if last_checked == Some(to) {
+            cooldown = 20;
+        } else {
+            cooldown -= 1;
+            if cooldown > 0 {
+                return false;
+            }
+        }
+        last_checked = Some(to);
+        let mut doors = match m.ai.mind.take(Mem::DoorsToClose) {
+            Some((Val::Blocks(list), _)) => Some(list),
+            _ => None,
+        };
+        let mut remember = |door: [i32; 3]| {
+            let list = doors.get_or_insert_with(Vec::new);
+            if !list.contains(&door) {
+                list.push(door);
+            }
+        };
+        if let Some(open) = mob_door_at(cx, from) {
+            if !open {
+                cx.push(Action::Door { id: m.id, pos: from, open: true, unless_used: false });
+            }
+            remember(from);
+        }
+        if mob_door_at(cx, to) == Some(false) {
+            cx.push(Action::Door { id: m.id, pos: to, open: true, unless_used: false });
+            remember(to);
+        }
+        if let Some(mut list) = doors {
+            close_doors_passed(m, cx, Some(from), Some(to), &mut list);
+            m.ai.mind.set(Mem::DoorsToClose, Val::Blocks(list));
+        }
+        true
+    })
 }

@@ -971,6 +971,22 @@ impl Sim {
                         f(m, &mut cx, about);
                     }
                 }
+                Action::Door { id, pos, open, unless_used } => {
+                    // `areOtherMobsComingThroughDoor`: one of its own type within two blocks
+                    // of the door whose path leads through it.
+                    let used = unless_used && {
+                        let ty = self.mobs.list.get(&id).map(|m| m.ty);
+                        let centre = [pos[0] as f64 + 0.5, pos[1] as f64 + 0.5, pos[2] as f64 + 0.5];
+                        let area = Aabb { min: [centre[0] - 2.0, centre[1] - 2.0, centre[2] - 2.0], max: [centre[0] + 2.0, centre[1] + 2.0, centre[2] + 2.0] };
+                        scene.near(&area).any(|e| {
+                            let d: f64 = (0..3).map(|i| (e.pos[i] - centre[i]).powi(2)).sum();
+                            e.id != id && Some(e.ty) == ty && d < 4.0 && self.mobs.list.get(&e.id).is_some_and(|o| mob::brain::tasks::coming_through_door(o, pos))
+                        })
+                    };
+                    if !used && self.mob_door(id, pos, open) {
+                        region.invalidate(pos[0], pos[2]);
+                    }
+                }
                 Action::SetBlockClients { pos: [x, y, z], state } => {
                     self.set_block(x, y, z, state, false);
                     region.invalidate(x, z);

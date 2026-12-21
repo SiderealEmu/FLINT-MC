@@ -1707,6 +1707,29 @@ impl Sim {
         }
     }
 
+    /// `DoorBlock.setOpen(entity, ..)` for a mob that walks through a door (vanilla
+    /// `InteractWithDoor`): a door of the `mob_interactable_doors` tag swings open or shut,
+    /// both halves, with its sound and game event. False when nothing changed.
+    pub(in crate::game) fn mob_door(&mut self, mob: i32, p: P, open: bool) -> bool {
+        let state = self.bs(p);
+        let reg = registry();
+        let tagged = crate::data::items::tags().block("mob_interactable_doors").is_some_and(|t| t.contains(reg.block_index(state)));
+        if !tagged || kind::of(state) != Kind::Door || kind::get_bool(state, "open") == open {
+            return false;
+        }
+        let flags = fl::CLIENTS | fl::IMMEDIATE;
+        self.set_block_flags(p, kind::set_bool(state, "open", open), flags);
+        // The other half follows (vanilla: `DoorBlock.updateShape`).
+        let other_at = rel(p, if kind::value(state, "half") == Some("lower") { UP } else { DOWN });
+        let other = self.bs(other_at);
+        if reg.block_index(other) == reg.block_index(state) && kind::get_bool(other, "open") != open {
+            self.set_block_flags(other_at, kind::set_bool(other, "open", open), flags);
+        }
+        self.door_sound(state, p, open);
+        self.game_event_at(open_event(open), p, GameCtx::maybe(Some(mob)));
+        true
+    }
+
     /// `onExplosionHit` for a blast that triggers blocks (wind charges): buttons press,
     /// levers flip, doors, trapdoors and gates swing (not iron ones, nor powered ones), bells
     /// ring and lit candles go out.

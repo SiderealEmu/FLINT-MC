@@ -448,6 +448,13 @@ fn metadata(d: &Synced, id: i32) -> Meta {
         // A hoglin turning into a zoglin shakes.
         set(bf::SHAKING, d.shaking);
     }
+    if matches!(d.ty, ty::PIGLIN | ty::PIGLIN_BRUTE) {
+        // Geyser: an aggressive piglin targets itself (with variant 1, below, that is what
+        // plays Bedrock's melee attack animation); one turning into a zombified piglin shakes.
+        let aggressive = d.get(m::MOB_MOB_FLAGS).as_byte() & mob_flag::AGGRESSIVE != 0;
+        out.put(key::TARGET, META_T_I64, |b| b.zz64(if aggressive { id as i64 } else { 0 }));
+        set(bf::SHAKING, d.shaking);
+    }
     if d.ty == ty::SKELETON {
         set(bf::SHAKING, d.get(m::SKELETON_STRAY_CONVERSION).as_bool());
     }
@@ -494,6 +501,10 @@ fn metadata(d: &Synced, id: i32) -> Meta {
         set(bf::WALL_CLIMBING, d.get(m::SPIDER_FLAGS).as_byte() & 1 != 0);
     }
     let mut variant = None;
+    if matches!(d.ty, ty::PIGLIN | ty::PIGLIN_BRUTE) {
+        // Bedrock's piglins: variant 1 fights with what it holds, 0 shoots a crossbow.
+        variant = Some(1);
+    }
     if boat {
         // Boats as Geyser shows them: the wood, what makes them float, hits (the wobble and
         // the damage they took) and the bubble column shake. Without COLLIDABLE nobody

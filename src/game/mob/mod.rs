@@ -388,6 +388,15 @@ pub enum Action {
         about: i32,
         f: fn(&mut Mob, &mut Cx, i32),
     },
+    /// Open or shut a door the mob walks through (vanilla `InteractWithDoor`). With
+    /// `unless_used` a door stays open while another mob of the same type is on its way
+    /// through it.
+    Door {
+        id: i32,
+        pos: [i32; 3],
+        open: bool,
+        unless_used: bool,
+    },
     /// Swing an arm (melee attacks).
     Swing {
         id: i32,

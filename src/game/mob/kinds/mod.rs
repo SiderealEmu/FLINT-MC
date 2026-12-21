@@ -19,6 +19,8 @@ pub mod cat;
 pub mod ocelot;
 pub mod parrot;
 pub mod phantom;
+pub mod piglin_base;
+pub mod piglin_brute;
 pub mod creeper;
 pub mod cube;
 pub mod enderman;
@@ -120,6 +122,7 @@ pub enum Kind {
     },
     Phantom(phantom::State),
     Hoglin(hoglin::State),
+    PiglinBrute(piglin_base::Base),
     Blaze(blaze::State),
     Ghast(ghast::State),
     /// Slimes and magma cubes: `CubeMobMoveControl` and the landing squish.
@@ -764,6 +767,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::STRIDER => return &strider::STRIDER,
         id::ZOGLIN => return &zoglin::ZOGLIN,
         id::HOGLIN => return &hoglin::HOGLIN,
+        id::PIGLIN_BRUTE => return &piglin_brute::PIGLIN_BRUTE,
         id::SLIME => return &cube::SLIME,
         id::MAGMA_CUBE => return &cube::MAGMA_CUBE,
         id::SPIDER => return &spider::SPIDER,
