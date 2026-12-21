@@ -22,6 +22,9 @@ pub mod cb {
     pub const CFG_KEEP_ALIVE: i32 = 4;
     pub const CFG_UPDATE_ENABLED_FEATURES: i32 = 13;
     pub const CFG_SELECT_KNOWN_PACKS: i32 = 15;
+    pub const CFG_RESOURCE_PACK_PUSH: i32 = 9;
+    pub const CFG_SERVER_LINKS: i32 = 17;
+    pub const CFG_CODE_OF_CONDUCT: i32 = 20;
     // play
     pub const ADD_ENTITY: i32 = 1;
     pub const ADD_ENTITY_MOTION: i32 = 2;
@@ -118,6 +121,7 @@ pub mod cb {
     pub const POST_EFFECTS: i32 = 84;
     pub const TICKING_STATE: i32 = 131;
     pub const TICKING_STEP: i32 = 132;
+    pub const OPEN_SIGN_EDITOR: i32 = 62;
 }
 
 #[allow(dead_code)]
@@ -137,6 +141,8 @@ pub mod sb {
     pub const CFG_FINISH: i32 = 3;
     pub const CFG_KEEP_ALIVE: i32 = 4;
     pub const CFG_SELECT_KNOWN_PACKS: i32 = 7;
+    pub const CFG_RESOURCE_PACK: i32 = 6;
+    pub const CFG_ACCEPT_CODE_OF_CONDUCT: i32 = 9;
     // play
     pub const ACCEPT_TELEPORTATION: i32 = 0;
     pub const ATTACK: i32 = 1;
@@ -176,6 +182,7 @@ pub mod sb {
     pub const SET_CREATIVE_MODE_SLOT: i32 = 57;
     pub const USE_ITEM_ON: i32 = 66;
     pub const USE_ITEM: i32 = 67;
+    pub const SIGN_UPDATE: i32 = 62;
 }
 
 pub trait JavaPut: Put {
