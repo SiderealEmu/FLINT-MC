@@ -113,6 +113,8 @@ mod cube_tests;
 mod zombie_kin_tests;
 #[cfg(test)]
 mod witch_tests;
+#[cfg(test)]
+mod nether_tests;
 mod redstone;
 #[cfg(test)]
 mod redstone_tests;

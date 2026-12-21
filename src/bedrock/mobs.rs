@@ -53,6 +53,8 @@ mod key {
     pub const ALWAYS_SHOW_NAME: u32 = 81;
     pub const FLAGS_TWO: u32 = 92;
     pub const TARGET: u32 = 6;
+    /// A ghast about to shoot (byte): the client opens its mouth.
+    pub const CHARGE_AMOUNT: u32 = 22;
     pub const CLOUD_DURATION: u32 = 95;
     pub const CLOUD_CHANGE_RATE: u32 = 97;
     pub const CLOUD_CHANGE_ON_PICKUP: u32 = 98;
@@ -426,6 +428,10 @@ fn metadata(d: &Synced, id: i32) -> Meta {
         set(bf::IGNITED, d.get(m::CREEPER_SWELL_DIR).as_int() == 1 || lit);
         set(bf::POWERED, d.get(m::CREEPER_IS_POWERED).as_bool());
     }
+    if d.ty == ty::BLAZE {
+        // Geyser: a charged blaze (about to shoot) burns.
+        set(bf::ON_FIRE, d.get(m::BLAZE_FLAGS).as_byte() & 1 != 0);
+    }
     if d.ty == ty::ENDERMAN {
         // The open-mouthed look Java shows while it has a target (`isCreepy`).
         set(bf::ANGRY, d.get(m::ENDERMAN_CREEPY).as_bool());
@@ -557,6 +563,11 @@ fn metadata(d: &Synced, id: i32) -> Meta {
     }
     if let Some(a) = aux {
         out.put(key::AUX_VALUE_DATA, META_T_I16, |b| b.i16_le(a));
+    }
+    if d.ty == ty::GHAST {
+        // Geyser: the charging ghast.
+        let charging = d.get(m::GHAST_IS_CHARGING).as_bool();
+        out.put(key::CHARGE_AMOUNT, META_T_BYTE, |b| b.u8(charging as u8));
     }
     out.put(key::FLAGS, META_T_I64, |b| b.zz64(flags as u64 as i64));
     let two = (flags >> 64) as u64 as i64;
