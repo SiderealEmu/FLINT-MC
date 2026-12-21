@@ -21,9 +21,10 @@ pub use memory::{Mem, Mind, Status, Tracker, Val, WalkTarget};
 use sense::Sensor;
 
 /// Vanilla `Activity`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum Activity {
     Core,
+    #[default]
     Idle,
     Work,
     Play,
@@ -102,11 +103,21 @@ pub fn one_shot(conds: &[(Mem, Status)], f: impl FnMut(&mut Mob, &mut Cx) -> boo
 /// `BehaviorBuilder.triggerIf(predicate, behavior)`: a one-shot task that only triggers
 /// while the test holds.
 pub fn trigger_if(test: fn(&Mob) -> bool, task: Box<dyn Task>) -> Box<dyn Task> {
-    Box::new(TriggerIf { test, task, running: false })
+    Box::new(TriggerIf { test: Test::Mob(test), task, running: false })
+}
+
+/// `BehaviorBuilder.sequence(triggerIf(test), task)` with a test that reads the world.
+pub fn trigger_if_cx(test: fn(&Mob, &Cx) -> bool, task: Box<dyn Task>) -> Box<dyn Task> {
+    Box::new(TriggerIf { test: Test::Cx(test), task, running: false })
+}
+
+enum Test {
+    Mob(fn(&Mob) -> bool),
+    Cx(fn(&Mob, &Cx) -> bool),
 }
 
 struct TriggerIf {
-    test: fn(&Mob) -> bool,
+    test: Test,
     task: Box<dyn Task>,
     running: bool,
 }
@@ -119,7 +130,11 @@ impl Task for TriggerIf {
         self.task.required(out);
     }
     fn try_start(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
-        self.running = (self.test)(m) && self.task.try_start(m, cx);
+        let ok = match self.test {
+            Test::Mob(f) => f(m),
+            Test::Cx(f) => f(m, cx),
+        };
+        self.running = ok && self.task.try_start(m, cx);
         if self.running {
             // Only the inner trigger ran (vanilla calls `trigger`, not `tryStart`).
             self.task.do_stop(m, cx);

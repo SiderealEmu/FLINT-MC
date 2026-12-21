@@ -517,6 +517,11 @@ pub enum Action {
         id: i32,
         item: i32,
     },
+    /// A villager rings the bell of its meeting point before a raid (`RingBell`).
+    RingBell {
+        pos: [i32; 3],
+        by: i32,
+    },
     /// `spawnGolemIfNeeded` from a panicking villager (`VillagerPanicTrigger`, every 100
     /// ticks): `needed` villagers nearby must want a golem.
     SummonGolem {

@@ -20,7 +20,6 @@ use crate::data::items::slot as eslot;
 use crate::game::fluid;
 use crate::game::kind::{self, Kind};
 use crate::game::machine::Machine;
-use crate::game::transform;
 use crate::nbt::{Compound, Tag};
 use serde_json::Value;
 use std::sync::OnceLock;
@@ -163,7 +162,7 @@ fn in_tag(tag: &str, state: u16) -> bool {
 }
 
 /// The potion of a potion item (`potion_contents`, either the bare id or `{potion: id}`).
-fn potion_of(s: &ItemStack) -> Option<&str> {
+pub(super) fn potion_of(s: &ItemStack) -> Option<&str> {
     match s.component("potion_contents")? {
         Tag::String(p) => Some(p),
         Tag::Compound(c) => c.str("potion"),
@@ -171,7 +170,7 @@ fn potion_of(s: &ItemStack) -> Option<&str> {
     }
 }
 
-fn water_bottle() -> ItemStack {
+pub(super) fn water_bottle() -> ItemStack {
     let mut s = ItemStack::new(items::item_id("potion").unwrap_or(0), 1);
     let mut c = Compound::new();
     c.insert("potion", Tag::String("minecraft:water".into()));
@@ -202,7 +201,7 @@ fn wear(stack: &mut ItemStack, amount: i32) {
 }
 
 /// The Bedrock LevelSoundEvent name for a transformer's Java sound.
-fn bedrock_transform_sound(java: &str) -> &'static str {
+pub(super) fn bedrock_transform_sound(java: &str) -> &'static str {
     match java {
         "item.honeycomb.wax_on" => "copper.wax.on",
         "item.axe.wax_off" => "copper.wax.off",
@@ -371,7 +370,12 @@ impl Sim {
                 self.consume_with_remainder(src, stack, item("glass_bottle"))
             }
             Behavior::TransformBlock(id) => {
-                if self.transform_block(id, src.front(), opposite(src.facing), stack) {
+                if let Some(cost) = self.transform_block(id, src.front(), opposite(src.facing), stack, None) {
+                    if stack.max_stack() == 1 || stack.damage() > 0 {
+                        wear(stack, cost.damage);
+                    } else if cost.consume {
+                        stack.shrink(1);
+                    }
                     Res::Success(stack.clone())
                 } else {
                     Res::Failure
@@ -731,44 +735,6 @@ impl Sim {
     /// until bees are simulated.)
     fn empty_hive(&mut self, p: P, state: u16) {
         self.set_block_flags(p, kind::set_int(state, "honey_level", 0), fl::ALL);
-    }
-
-    /// Vanilla `BlockTransformer.transformBlock` with no player: the first entry that
-    /// changes the block at `p` (clicked on `face`) wins; true when one did.
-    pub(super) fn transform_block(&mut self, id: &str, p: P, face: u8, stack: &mut ItemStack) -> bool {
-        let world = self.world.clone();
-        let get = |q: P| world.get_block(q[0], q[1], q[2]);
-        for t in transform::transformer(id) {
-            if !t.allows_face(face) {
-                continue;
-            }
-            let Some(new) = t.new_state(&get, p) else { continue };
-            let updated = if t.update_from_neighbors { self.update_from_neighbour_shapes(new, p) } else { new };
-            let old = self.bs(p);
-            if let Some(table) = &t.loot {
-                let be = self.world.block_entity(p[0], p[1], p[2]);
-                let ctx = loot::Ctx { tool: Some(stack), block_state: Some(old), origin: Some(center(p)), block_entity: be.as_ref(), ..Default::default() };
-                for drop in loot::roll(table, &ctx) {
-                    self.pop_resource(p[0], p[1], p[2], drop);
-                }
-            }
-            if stack.max_stack() > 1 {
-                if t.consume_on_use {
-                    stack.shrink(1);
-                }
-            } else {
-                wear(stack, t.item_damage);
-            }
-            self.set_block_flags(p, updated, fl::ALL_IMMEDIATE);
-            if let Some(s) = t.sound.as_deref() {
-                self.sound_at(center(p), s, bedrock_transform_sound(s), 1.0, 1.0);
-            }
-            if let Some((java, bedrock)) = t.particle.level_events() {
-                self.broadcast_near(center(p), 64.0, Event::LevelEvent { x: p[0], y: p[1], z: p[2], java, bedrock, data: 0 });
-            }
-            return true;
-        }
-        false
     }
 
     // ---------- crafter ----------

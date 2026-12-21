@@ -248,6 +248,14 @@ pub(super) const PLAYER_FLAGS_TWO: i64 = 1 << (89 - 64) | 1 << (109 - 64);
 const FLAG2_CRAWLING: i64 = 114 - 64;
 /// Swimming (57), the flag Bedrock draws a swimming player from.
 const FLAG_SWIMMING: i64 = 57;
+/// Moving (34): Mojang's server sets it while a player's steps are more than a hundredth
+/// of a block (stance.rs).
+const FLAG_MOVING: i64 = 34;
+/// Blocking (72) and TransitionBlocking (73): Mojang's server raises both when a Bedrock
+/// player sneaks (its sneak raises a shield), with or without a shield, and leaves
+/// TransitionBlocking on from then on.
+pub(super) const FLAG2_BLOCKING: i64 = 72 - 64;
+const FLAG2_TRANSITION_BLOCKING: i64 = 73 - 64;
 pub(super) const KEY_WIDTH: u32 = 53;
 pub(super) const KEY_HEIGHT: u32 = 54;
 
@@ -255,6 +263,7 @@ pub(super) const KEY_HEIGHT: u32 = 54;
 /// draws a crouch, a sprint, a swim and a crawl from flags rather than from a pose), the
 /// flags above 63, and the size of the box the pose gives it (0.6 x 1.5 crouching, 0.6 x
 /// 0.6 swimming, crawling or gliding). `acting`: bit 0 using an item, bit 1 spinning.
+/// `bedrock`: the player plays Bedrock (its sneak blocks); `blocked`: it has blocked before.
 pub(super) struct Body {
     pub flags: i64,
     pub flags2: i64,
@@ -273,20 +282,27 @@ impl Body {
 
 /// Another player's body as one client knows it: whether it uses an item (bit 0) or spins
 /// (bit 1), and the data last sent, so an update only goes out when the client would see a
-/// difference (a Java player's sneak key shows a tick before its crouch, and only to Java).
+/// difference (a Java player's sneak key shows a tick before its crouch, and only to Java),
+/// and whether it has blocked (TransitionBlocking stays on after that).
 #[derive(Default)]
 pub(super) struct Shown {
     pub acting: u8,
+    pub blocked: bool,
     pub sent: Option<[i64; 5]>,
 }
 
-pub(super) fn other_body(look: &crate::game::effect::Look, acting: u8) -> Body {
+pub(super) fn other_body(look: &crate::game::effect::Look, acting: u8, bedrock: bool, blocked: bool) -> Body {
     use crate::game::stance;
     let st = look.stance;
-    let mut flags = body_flags(look, acting & 1 != 0, st.pose == stance::pose::CROUCHING, MAX_AIR);
-    flags |= (st.sprinting as i64) << FLAG_SPRINTING | (st.swimming as i64) << FLAG_SWIMMING;
+    let crouching = st.pose == stance::pose::CROUCHING;
+    let mut flags = body_flags(look, acting & 1 != 0, crouching, MAX_AIR);
+    flags |= (st.sprinting as i64) << FLAG_SPRINTING | (st.swimming as i64) << FLAG_SWIMMING | (st.moving as i64) << FLAG_MOVING;
     flags |= ((acting & 2 != 0) as i64) << FLAG_DAMAGE_NEARBY_MOBS;
-    let flags2 = PLAYER_FLAGS_TWO | (st.crawling() as i64) << FLAG2_CRAWLING;
+    let blocking = bedrock && crouching;
+    let flags2 = PLAYER_FLAGS_TWO
+        | (st.crawling() as i64) << FLAG2_CRAWLING
+        | (blocking as i64) << FLAG2_BLOCKING
+        | ((blocking || blocked) as i64) << FLAG2_TRANSITION_BLOCKING;
     // Mojang's server makes a crouching player 1.49 high.
     let height = if st.pose == stance::pose::CROUCHING { 1.49 } else { stance::height(st.pose) as f32 };
     Body { flags, flags2, width: stance::width(st.pose) as f32, height }
@@ -1366,46 +1382,53 @@ impl Conn {
         }
         let Some(o) = self.others.get(&id) else { return };
         let shown = self.bodies.entry(id).or_default();
-        let body = other_body(&o.look, shown.acting);
+        let bedrock = o.edition == crate::game::Edition::Bedrock;
+        let body = other_body(&o.look, shown.acting, bedrock, shown.blocked);
+        shown.blocked |= body.flags2 & 1 << FLAG2_BLOCKING != 0;
         let effects = o.look.bedrock;
         let key = body.key(effects);
         // Only what changed, as Mojang's server sends it (everything the first time).
         let old = shown.sent.replace(key);
         let changed: Vec<usize> = (0..key.len()).filter(|&i| old.is_none_or(|o| o[i] != key[i])).collect();
-        if changed.is_empty() {
-            return;
-        }
-        self.send(SET_ACTOR_DATA, |b| {
-            b.uvar64(id as u64);
-            b.uvar(changed.len() as u32);
-            for &i in &changed {
-                match i {
-                    0 => {
-                        meta(b, META_FLAGS, META_T_I64);
-                        b.zz64(body.flags);
-                    }
-                    1 => {
-                        meta(b, KEY_WIDTH, META_T_F32);
-                        b.f32_le(body.width);
-                    }
-                    2 => {
-                        meta(b, KEY_HEIGHT, META_T_F32);
-                        b.f32_le(body.height);
-                    }
-                    3 => {
-                        meta(b, KEY_FLAGS_TWO, META_T_I64);
-                        b.zz64(body.flags2);
-                    }
-                    _ => {
-                        meta(b, META_VISIBLE_EFFECTS, META_T_I64);
-                        b.zz64(effects);
+        // The flags from 64 up (blocking, crawling) come in an update of their own, as
+        // Mojang's server sends them.
+        let (two, rest): (Vec<usize>, Vec<usize>) = changed.into_iter().partition(|&i| i == 3);
+        for part in [rest, two] {
+            if part.is_empty() {
+                continue;
+            }
+            self.send(SET_ACTOR_DATA, |b| {
+                b.uvar64(id as u64);
+                b.uvar(part.len() as u32);
+                for &i in &part {
+                    match i {
+                        0 => {
+                            meta(b, META_FLAGS, META_T_I64);
+                            b.zz64(body.flags);
+                        }
+                        1 => {
+                            meta(b, KEY_WIDTH, META_T_F32);
+                            b.f32_le(body.width);
+                        }
+                        2 => {
+                            meta(b, KEY_HEIGHT, META_T_F32);
+                            b.f32_le(body.height);
+                        }
+                        3 => {
+                            meta(b, KEY_FLAGS_TWO, META_T_I64);
+                            b.zz64(body.flags2);
+                        }
+                        _ => {
+                            meta(b, META_VISIBLE_EFFECTS, META_T_I64);
+                            b.zz64(effects);
+                        }
                     }
                 }
-            }
-            b.uvar(0);
-            b.uvar(0);
-            b.uvar64(0);
-        });
+                b.uvar(0);
+                b.uvar(0);
+                b.uvar64(0);
+            });
+        }
     }
 
     /// The player's own breath changed.
