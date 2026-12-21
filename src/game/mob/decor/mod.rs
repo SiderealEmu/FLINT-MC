@@ -119,6 +119,9 @@ pub enum Note {
     /// An armor stand shoves the minecart it stands in out of its way
     /// (`ArmorStand.pushEntities`).
     CartShove { cart: i32, stand: i32 },
+    /// `spawnAtLocation` and `setInvulnerableTime`: an item dropped where it is, which
+    /// nothing can hurt for this many ticks (what a cushion lightning broke leaves).
+    Drop { pos: [f64; 3], stack: ItemStack, invulnerable_time: i32 },
 }
 
 pub fn hang(m: &Mob) -> Option<&Hang> {

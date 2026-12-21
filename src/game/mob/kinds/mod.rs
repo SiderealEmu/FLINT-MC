@@ -34,8 +34,10 @@ pub mod spider;
 pub mod steps;
 pub mod strider;
 pub mod tame;
+pub mod trader_llama;
 pub mod wolf;
 pub mod villager;
+pub mod wandering_trader;
 pub mod witch;
 pub mod drowned;
 pub mod zoglin;
@@ -96,6 +98,10 @@ pub enum Kind {
     /// Villagers: experience, food, what they carry and the parts of their save nothing
     /// reads yet (trades, gossip...).
     Villager(Box<villager::State>),
+    /// Trader llamas: "DespawnDelay".
+    TraderLlama {
+        despawn_delay: i32,
+    },
     Creeper {
         swell: i32,
         old_swell: i32,
@@ -402,6 +408,11 @@ pub trait Behavior: Sync + Send {
             },
             "death",
         )
+    }
+    /// `getConsumeSoundOverride`: the sound of drinking or eating this item instead of the
+    /// item's own (a wandering trader drinks with its own voice). Java id, Bedrock name.
+    fn consume_sound(&self, m: &Mob, item: &ItemStack) -> Option<(&'static str, &'static str)> {
+        None
     }
     /// Ticks between ambient sounds (`getAmbientSoundInterval`).
     /// Play the ambient sound itself (true) when it needs more than `ambient_sound` gives
@@ -811,6 +822,8 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::ZOMBIE_VILLAGER => return &zombie::ZOMBIE_VILLAGER,
         id::ZOMBIFIED_PIGLIN => return &zombie::ZOMBIFIED_PIGLIN,
         id::VILLAGER => return &villager::VILLAGER,
+        id::WANDERING_TRADER => return &wandering_trader::WANDERING_TRADER,
+        id::TRADER_LLAMA => return &trader_llama::TRADER_LLAMA,
         id::SKELETON => return &skeleton::SKELETON,
         id::STRAY => return &skeleton::STRAY,
         id::BOGGED => return &skeleton::BOGGED,

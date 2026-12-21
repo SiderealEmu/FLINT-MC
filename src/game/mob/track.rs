@@ -89,6 +89,11 @@ pub enum MobUpdate {
         id: i32,
         event: u8,
     },
+    /// Finished drinking a potion or milk (Bedrock only: Java has no event for it).
+    Drank {
+        id: i32,
+        milk: bool,
+    },
     /// Took damage (Java `DAMAGE_EVENT`, Bedrock hurt animation).
     Damage {
         id: i32,
@@ -135,6 +140,7 @@ impl MobUpdate {
             | MobUpdate::Attributes { id, .. }
             | MobUpdate::Equipment { id, .. }
             | MobUpdate::Event { id, .. }
+            | MobUpdate::Drank { id, .. }
             | MobUpdate::Damage { id, .. }
             | MobUpdate::Swing { id, .. }
             | MobUpdate::Passengers { id, .. }

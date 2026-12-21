@@ -71,7 +71,7 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
     }
 
     // LivingEntity.tick
-    m.update_using_item();
+    super::consume::update_using_item(m, cx);
     let b = m.b;
     if m.equipment_dirty {
         m.equipment_dirty = false;

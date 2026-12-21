@@ -1,0 +1,121 @@
+//! Mobs drinking or eating the item in their hand (vanilla `LivingEntity.updateUsingItem`
+//! and `completeUsingItem` with the item's `Consumable`): a sound every fourth tick once a
+//! little over a fifth of the time has passed, then the item's effects (`onConsume`) and
+//! what is left of it (an empty bottle, a bucket) in the hand. Wandering traders drink
+//! this way; witches keep their own drinking (kinds/witch.rs). Java clients draw the
+//! drops of the drink themselves from the "using an item" flag.
+
+use super::{Action, Cx, Mob, combat};
+use crate::data::items::item_id;
+use crate::game::ItemStack;
+use crate::game::effect::{self, Consume};
+
+/// `Consumable.shouldEmitParticlesAndSounds` for an item taking `consume_ticks` with
+/// `remaining` ticks left (counted before this tick's step).
+pub fn should_emit(consume_ticks: i32, remaining: i32) -> bool {
+    let used = consume_ticks - remaining;
+    used > (consume_ticks as f32 * 0.21875) as i32 && remaining % 4 == 0
+}
+
+/// `LivingEntity.updatingUsingItem`: while the same item stays in the hand, one tick less
+/// to go (`Mob::update_using_item`); a consumable sounds now and then (`onUseTick`) and is
+/// consumed when the time is up.
+pub fn update_using_item(m: &mut Mob, cx: &mut Cx) {
+    let consumable = m
+        .using
+        .filter(|u| m.equipment[u.slot].id == u.item && !m.equipment[u.slot].is_empty())
+        .map(|u| (u, m.equipment[u.slot].clone()))
+        .filter(|(_, s)| s.info().consume_ticks > 0);
+    if let Some((u, stack)) = &consumable
+        && should_emit(stack.info().consume_ticks as i32, u.remaining)
+    {
+        emit(m, cx, stack);
+    }
+    m.update_using_item();
+    if consumable.is_some() && m.using.is_some_and(|u| u.remaining == 0) {
+        complete(m, cx);
+    }
+}
+
+/// `Consumable.emitParticlesAndSounds`: the drinking or eating sound (the mob's own if it
+/// has one, `getConsumeSoundOverride`).
+fn emit(m: &mut Mob, cx: &mut Cx, stack: &ItemStack) {
+    let info = stack.info();
+    let drink = info.use_anim == 2;
+    let (java, bedrock) = m.b.consume_sound(m, stack).unwrap_or(match (drink, info.name) {
+        (_, "honey_bottle") => ("item.honey_bottle.drink", ""),
+        (true, _) => ("entity.generic.drink", ""),
+        (false, _) => ("entity.generic.eat", ""),
+    });
+    let (volume, pitch) = if drink {
+        (0.5, m.rng.between(0.9, 1.0))
+    } else {
+        let volume = if m.rng.bool() { 0.5 } else { 1.0 };
+        (volume, m.rng.triangle(1.0, 0.2) as f32)
+    };
+    combat::mob_sound(m, cx, java, bedrock, volume, pitch);
+}
+
+/// `completeUsingItem` with `Consumable.onConsume`: the last sound, the potion's effects
+/// and the item's own consume effects (milk clears every effect), and the stack shrinks
+/// to what it leaves behind (`use_remainder`: a glass bottle, a bucket).
+fn complete(m: &mut Mob, cx: &mut Cx) {
+    let Some(u) = m.using else { return };
+    let stack = m.equipment[u.slot].clone();
+    emit(m, cx, &stack);
+    if matches!(stack.info().name, "potion" | "milk_bucket") {
+        cx.push(Action::Drank { id: m.id, milk: stack.info().name == "milk_bucket" });
+    }
+    if let Some(contents) = stack.component("potion_contents") {
+        let scale = stack.component("potion_duration_scale").and_then(crate::nbt::Tag::as_f64).unwrap_or(1.0) as f32;
+        for e in effect::potion_effects(Some(contents), scale) {
+            combat::add_effect(m, cx, e, None);
+        }
+    }
+    let info = stack.info();
+    let list = match stack.component("consumable").and_then(|c| c.as_compound()).and_then(|c| c.list("on_consume_effects")) {
+        Some(l) => effect::consume_from_nbt(l),
+        None => effect::consume_from_json(info.on_consume),
+    };
+    for c in list {
+        match c {
+            Consume::Apply { effects, probability } => {
+                if m.rng.float() < probability {
+                    for e in effects {
+                        combat::add_effect(m, cx, e, None);
+                    }
+                }
+            }
+            Consume::Remove(ids) => {
+                for id in ids {
+                    combat::remove_effect(m, id);
+                }
+            }
+            Consume::ClearAll => {
+                combat::remove_all_effects(m);
+            }
+            // Not on anything a mob drinks or eats yet (chorus fruit, ominous bottles).
+            Consume::Teleport { .. } | Consume::Sound(_) => {}
+        }
+    }
+    let mut left = stack;
+    left.count = left.count.saturating_sub(1);
+    if left.count == 0 {
+        left = item_id(info.remainder).filter(|_| !info.remainder.is_empty()).map_or(ItemStack::EMPTY, |id| ItemStack::new(id, 1));
+    }
+    m.equipment[u.slot] = left;
+    m.equipment_dirty = true;
+    m.stop_using_item();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_emit;
+
+    #[test]
+    fn a_drink_sounds_every_fourth_tick_after_the_first_seven() {
+        // 32 ticks: 0.21875 of them is 7, so from 8 ticks in, on multiples of four left.
+        let at: Vec<i32> = (1..=32).rev().filter(|&left| should_emit(32, left)).collect();
+        assert_eq!(at, [24, 20, 16, 12, 8, 4]);
+    }
+}

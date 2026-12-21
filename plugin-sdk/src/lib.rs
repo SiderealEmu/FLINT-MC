@@ -51,11 +51,11 @@ pub mod bindings {
 
 pub use bindings::flint::plugin::types::{
     ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockMaterial, BlockPos, Book, BossBar, ButtonForm,
-    ChatOutcome, CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomRecipe, DbRows,
-    DbValue, Dimension, DropdownField, Edition, Effect, Enchantment, Entity, ExplodeOutcome, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode,
-    Hand, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, Location, LogLevel, LoginOutcome, MenuClick, MenuItem, Outcome,
-    PermissionSpec, Player, PluginInfo, RecipeInput, ServerInfo, ShapedInput, SliderField, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec,
-    ToolTier, Vec3, Weather,
+    ChatOutcome, ChunkPos, CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomRecipe,
+    DbRows, DbValue, Dimension, Direction, DropdownField, Edition, Effect, Enchantment, Entity, ExplodeOutcome, FoodSpec, Form, FormField, FormResponse,
+    FormValue, GameMode, Hand, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, Location, LogLevel, LoginOutcome, MenuClick, MenuItem,
+    Outcome, PermissionSpec, Player, PluginInfo, ProjectileHit, RecipeInput, ServerInfo, ShapedInput, SignOutcome, SliderField, TextField, Toast, ToggleField,
+    ToolKind, ToolLevel, ToolSpec, ToolTier, Vec3, Weather,
 };
 
 /// What a plugin can ask of the server.
@@ -67,10 +67,10 @@ pub mod server {
 pub mod prelude {
     pub use crate::server;
     pub use crate::{
-        ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrops, BlockMaterial, BlockPos, Book, BossBar, ChatOutcome, Command,
-        CommandSender, Content, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomRecipe, DbRows, DbValue, Dimension, Edition, Effect, Enchantment,
-        Entity, ExplodeOutcome, FoodSpec, Form, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, ItemMenu, ItemStack, Location,
-        LoginOutcome, MenuClick, Outcome, Player, Plugin, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Vec3, Weather,
+        ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrops, BlockMaterial, BlockPos, Book, BossBar, ChatOutcome, ChunkPos,
+        Command, CommandSender, Content, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomRecipe, DbRows, DbValue, Dimension, Direction, Edition,
+        Effect, Enchantment, Entity, ExplodeOutcome, FoodSpec, Form, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, ItemMenu, ItemStack,
+        Location, LoginOutcome, MenuClick, Outcome, Player, Plugin, ProjectileHit, SignOutcome, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Vec3, Weather,
     };
     pub use crate::{db, http, permission};
 }
@@ -210,6 +210,15 @@ pub trait Plugin: 'static {
     fn on_change_dimension(&mut self, player: Player, from: Dimension) -> Outcome {
         Outcome::Unhandled
     }
+    /// A player finished writing on a sign (`front` or back; the four lines). Cancel to
+    /// keep the sign's text, or rewrite the lines.
+    fn on_sign_change(&mut self, player: Player, pos: BlockPos, front: bool, lines: Vec<String>) -> SignOutcome {
+        SignOutcome::Unhandled
+    }
+    /// A player is signing a book and quill (cancellable: it stays unsigned).
+    fn on_book_sign(&mut self, player: Player, title: String, pages: Vec<String>) -> Outcome {
+        Outcome::Unhandled
+    }
     /// A player is about to take damage (cancellable).
     fn on_damage(&mut self, player: Player, amount: f32, cause: String, attacker: Option<i32>) -> Outcome {
         Outcome::Unhandled
@@ -226,12 +235,23 @@ pub trait Plugin: 'static {
     fn on_entity_spawn(&mut self, entity: Entity) -> Outcome {
         Outcome::Unhandled
     }
-    /// A mob is about to take damage (cancellable). Players have [`Plugin::on_damage`].
+    /// A mob is about to take damage from anything, falls, fire and drowning included
+    /// (cancellable). Players have [`Plugin::on_damage`].
     fn on_entity_damage(&mut self, entity: Entity, amount: f32, cause: String, attacker: Option<i32>) -> Outcome {
         Outcome::Unhandled
     }
     /// A mob died. Players have [`Plugin::on_death`].
     fn on_entity_death(&mut self, entity: Entity, killer: Option<i32>) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A projectile hit a block or an entity (`shooter`: who shot or threw it). Plugins
+    /// only hear of it.
+    fn on_projectile_hit(&mut self, projectile: Entity, shooter: Option<i32>, hit: ProjectileHit) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player (a `minecraft:player` entity with their player id) or another entity is
+    /// about to go through a portal to `to` (cancellable: they stay).
+    fn on_portal(&mut self, entity: Entity, to: Dimension) -> Outcome {
         Outcome::Unhandled
     }
     /// Something is about to explode: allow it, cancel it, or keep it from breaking blocks.
@@ -241,6 +261,23 @@ pub trait Plugin: 'static {
     /// A block is about to change without a player placing or breaking it (cancellable
     /// unless the cause is a piston or `Other`). Called very often in busy worlds.
     fn on_block_change(&mut self, pos: BlockPos, old: String, new: String, cause: BlockCause) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A piston is about to push (`extending`) or pull back `blocks` (cancellable:
+    /// nothing moves).
+    fn on_piston(&mut self, pos: BlockPos, direction: Direction, extending: bool, blocks: Vec<BlockPos>) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A dispenser or dropper is about to fire `item` (cancellable: it stays inside).
+    fn on_dispense(&mut self, pos: BlockPos, item: ItemStack) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A chunk came into play near a player (`new`: just generated).
+    fn on_chunk_load(&mut self, chunk: ChunkPos, new: bool) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A chunk left play: no player is near it any more.
+    fn on_chunk_unload(&mut self, chunk: ChunkPos) -> Outcome {
         Outcome::Unhandled
     }
     /// A task from [`server::schedule`] is due.
@@ -1453,6 +1490,30 @@ pub mod rt {
         }
         fn on_change_dimension(player: Player, from: Dimension) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_change_dimension(player, from))
+        }
+        fn on_sign_change(player: Player, pos: BlockPos, front: bool, lines: Vec<String>) -> SignOutcome {
+            with(SignOutcome::Unhandled, |p| p.on_sign_change(player, pos, front, lines))
+        }
+        fn on_book_sign(player: Player, title: String, pages: Vec<String>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_book_sign(player, title, pages))
+        }
+        fn on_projectile_hit(projectile: Entity, shooter: Option<i32>, hit: ProjectileHit) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_projectile_hit(projectile, shooter, hit))
+        }
+        fn on_portal(entity: Entity, to: Dimension) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_portal(entity, to))
+        }
+        fn on_piston(pos: BlockPos, direction: Direction, extending: bool, blocks: Vec<BlockPos>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_piston(pos, direction, extending, blocks))
+        }
+        fn on_dispense(pos: BlockPos, item: ItemStack) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_dispense(pos, item))
+        }
+        fn on_chunk_load(chunk: ChunkPos, new: bool) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_chunk_load(chunk, new))
+        }
+        fn on_chunk_unload(chunk: ChunkPos) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_chunk_unload(chunk))
         }
         fn on_entity_spawn(entity: Entity) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_entity_spawn(entity))

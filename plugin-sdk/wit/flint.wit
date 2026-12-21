@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.11.0;
+package flint:plugin@0.12.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -188,6 +188,23 @@ interface types {
         /// such as redstone dust next to a lever (cannot be cancelled here: cancel the
         /// player's own event).
         other,
+    }
+
+    /// Which way something faces or moves.
+    enum direction { down, up, north, south, west, east }
+
+    /// A chunk: a 16 by 16 column of blocks (`x` and `z` are block coordinates divided by
+    /// 16, rounded down).
+    record chunk-pos {
+        dimension: dimension,
+        x: s32,
+        z: s32,
+    }
+
+    /// What a projectile hit.
+    variant projectile-hit {
+        block(block-pos),
+        entity(entity),
     }
 
     /// Who ran a command.
@@ -706,6 +723,17 @@ interface types {
         rewrite(string),
     }
 
+    /// A plugin's answer to a player writing on a sign.
+    variant sign-outcome {
+        unhandled,
+        allow,
+        /// The sign keeps the text it had.
+        cancel,
+        /// Put these lines on the sign in place of what the player wrote (four at most;
+        /// missing lines are empty).
+        rewrite(list<string>),
+    }
+
     /// A plugin's answer to someone logging in.
     variant login-outcome {
         unhandled,
@@ -1088,7 +1116,7 @@ interface server {
 /// Events the server tells a plugin about. Each returns an `outcome`; events that can be
 /// cancelled say so.
 interface events {
-    use types.{hand, game-mode, edition, dimension, location, block-pos, item-stack, player, entity, command-sender, block-cause, outcome, chat-outcome, login-outcome, explode-outcome, form-response, menu-click, http-response};
+    use types.{hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, form-response, menu-click, http-response};
 
     // ----- players coming and going -----
 
@@ -1143,6 +1171,12 @@ interface events {
     on-game-mode-change: func(player: player, mode: game-mode) -> outcome;
     /// A player arrived in another dimension.
     on-change-dimension: func(player: player, %from: dimension) -> outcome;
+    /// A player finished writing on a sign (`front` or back side; `lines` are the four
+    /// lines). Can be cancelled (the sign keeps its text) or given other lines.
+    on-sign-change: func(player: player, pos: block-pos, front: bool, lines: list<string>) -> sign-outcome;
+    /// A player is signing a book and quill. Can be cancelled (it stays the book and quill
+    /// it was).
+    on-book-sign: func(player: player, title: string, pages: list<string>) -> outcome;
 
     // ----- life and death -----
 
@@ -1160,10 +1194,21 @@ interface events {
     /// spawner, a command, or an item being dropped. Not for players. Can be cancelled
     /// (it never appears).
     on-entity-spawn: func(entity: entity) -> outcome;
-    /// A mob is about to take damage (players have `on-damage`). Can be cancelled.
+    /// A mob is about to take damage, from anything: a player, another mob, an
+    /// explosion, a fall, fire, lava, drowning (players have `on-damage`). Can be
+    /// cancelled.
     on-entity-damage: func(entity: entity, amount: f32, cause: string, attacker: option<s32>) -> outcome;
     /// A mob died (players have `on-death`).
     on-entity-death: func(entity: entity, killer: option<s32>) -> outcome;
+    /// A projectile (an arrow, trident, snowball, egg, potion, fireball, wind charge...)
+    /// hit a block or an entity; `shooter` is the entity id of who shot or threw it.
+    /// Plugins only hear of it (cancel the damage in `on-entity-damage` or `on-damage`).
+    on-projectile-hit: func(projectile: entity, shooter: option<s32>, hit: projectile-hit) -> outcome;
+    /// A player or another entity is about to go through a portal: a nether portal, an
+    /// end portal or an end gateway (`to` is then the same dimension). A player comes as
+    /// a `minecraft:player` entity whose id is their player id. Can be cancelled (they
+    /// stay where they are).
+    on-portal: func(entity: entity, to: dimension) -> outcome;
 
     // ----- the world -----
 
@@ -1175,6 +1220,19 @@ interface events {
     /// enderman taking a block. `cause` says why, and whether it can be cancelled (the
     /// block then stays as it was). Busy worlds send many of these, so keep it quick.
     on-block-change: func(pos: block-pos, old: string, new: string, cause: block-cause) -> outcome;
+    /// A piston is about to push blocks (`extending`) or pull them back; `blocks` are the
+    /// ones it moves, where they are now (none when it moves only its own head). Can be
+    /// cancelled: nothing moves (a sticky piston that is pulling back still retracts).
+    on-piston: func(pos: block-pos, direction: direction, extending: bool, blocks: list<block-pos>) -> outcome;
+    /// A dispenser or dropper is about to fire one of its items. Can be cancelled
+    /// (nothing comes out and the item stays).
+    on-dispense: func(pos: block-pos, item: item-stack) -> outcome;
+    /// A chunk came into play because a player came near: its mobs and other entities
+    /// are in the world again (`new`: it was just generated).
+    on-chunk-load: func(chunk: chunk-pos, new: bool) -> outcome;
+    /// A chunk left play because no player is near it any more: its entities were put
+    /// away.
+    on-chunk-unload: func(chunk: chunk-pos) -> outcome;
 
     // ----- forms -----
 
