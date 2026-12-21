@@ -70,6 +70,18 @@ pub enum Mem {
     SpearChargePosition,
     SpearEngageTime,
     SpearStatus,
+    // Villagers.
+    JobSite,
+    PotentialJobSite,
+    MeetingPoint,
+    SecondaryJobSite,
+    NearestBed,
+    NearestHostile,
+    VisibleVillagerBabies,
+    LastSlept,
+    LastWoken,
+    LastWorkedAtPoi,
+    GolemDetectedRecently,
 }
 
 impl Mem {
@@ -85,6 +97,13 @@ impl Mem {
             Mem::IsPanicking => "minecraft:is_panicking",
             Mem::ItemPickupCooldownTicks => "minecraft:item_pickup_cooldown_ticks",
             Mem::Home => "minecraft:home",
+            Mem::JobSite => "minecraft:job_site",
+            Mem::PotentialJobSite => "minecraft:potential_job_site",
+            Mem::MeetingPoint => "minecraft:meeting_point",
+            Mem::LastSlept => "minecraft:last_slept",
+            Mem::LastWoken => "minecraft:last_woken",
+            Mem::LastWorkedAtPoi => "minecraft:last_worked_at_poi",
+            Mem::GolemDetectedRecently => "minecraft:golem_detected_recently",
             _ => return None,
         })
     }

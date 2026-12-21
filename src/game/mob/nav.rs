@@ -168,6 +168,42 @@ impl Navigation {
         self.create(m, cx, &[pos], reach, None)
     }
 
+    /// `createPath(Set<BlockPos>, reachRange)`: a path to whichever of the blocks is best
+    /// reached. Unlike the one-block version it takes the blocks as they are.
+    pub fn create_path_to_any(&mut self, m: &Mob, cx: &Cx, targets: &[[i32; 3]], reach: i32) -> Option<Path> {
+        self.create(m, cx, targets, reach, None)
+    }
+
+    /// `other.getNavigation().createPath(pos, reach)` then `canReach()`, for another mob of
+    /// the same kind standing where `other` stands (worked out with this mob's settings, so
+    /// it changes nothing on either).
+    pub fn other_can_reach(&self, m: &Mob, cx: &Cx, other: &super::scene::Ent, mut pos: [i32; 3], reach: i32) -> bool {
+        let on_ground = other.has(super::scene::Ent::ON_GROUND);
+        let liquid = other.has(super::scene::Ent::IN_WATER);
+        let can_update = match self.kind {
+            NavKind::Ground | NavKind::WallClimber => on_ground || liquid,
+            NavKind::Water => liquid,
+            NavKind::Fly | NavKind::Amphibious => true,
+        };
+        if other.pos[1] < cx.dim.min_y as f64 || !can_update {
+            return false;
+        }
+        if matches!(self.kind, NavKind::Ground | NavKind::WallClimber) {
+            if !cx.view.loaded(pos[0], pos[2]) {
+                return false;
+            }
+            if !self.below_surface {
+                pos = surface(cx.view, pos, cx.dim.min_y, cx.dim.min_y + cx.dim.height - 1);
+            }
+        }
+        let mut pm = self.path_mob(m, cx);
+        pm.pos = other.pos;
+        pm.on_ground = on_ground;
+        pm.in_water = liquid;
+        let visited = ((self.max_path_len(m) * 16.0).floor() * self.visited_multiplier) as i32;
+        Finder::new(cx.view, &pm, self.eval(m)).find(&[pos], self.max_path_len(m), reach, visited).is_some_and(|p| p.reached)
+    }
+
     pub fn create_path_to_entity(&mut self, m: &Mob, cx: &Cx, pos: [f64; 3], reach: i32) -> Option<Path> {
         let bp = [pos[0].floor() as i32, pos[1].floor() as i32, pos[2].floor() as i32];
         self.create_path(m, cx, bp, reach)

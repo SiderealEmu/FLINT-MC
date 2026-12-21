@@ -173,6 +173,23 @@ pub struct Scene {
     /// Dropped items, by id.
     pub items: Vec<ItemEnt>,
     item_grid: HashMap<(i32, i32), Vec<u32>>,
+    /// What villagers read of each other's minds, by id.
+    pub villagers: Vec<VillagerEnt>,
+}
+
+/// A villager as the others see it this tick: what `PoiCompetitorScan`, `YieldJobSite` and
+/// `PlayTagWithOtherKids` read of another villager.
+#[derive(Clone, Debug, Default)]
+pub struct VillagerEnt {
+    pub id: i32,
+    pub profession: i32,
+    pub xp: i32,
+    /// Its JOB_SITE memory (dimension and block).
+    pub job_site: Option<(std::sync::Arc<str>, [i32; 3])>,
+    /// Whether it has a POTENTIAL_JOB_SITE memory.
+    pub potential_job_site: bool,
+    /// Its INTERACTION_TARGET memory.
+    pub interaction_target: Option<i32>,
 }
 
 /// Grid cells are 16 blocks wide; queries reach 2 blocks further for big entities, as
@@ -263,6 +280,11 @@ impl Scene {
 
     pub fn get(&self, id: i32) -> Option<&Ent> {
         self.index.get(&id).map(|&i| &self.ents[i as usize])
+    }
+
+    /// A villager's side of the scene (`villagers` is sorted by id).
+    pub fn villager(&self, id: i32) -> Option<&VillagerEnt> {
+        self.villagers.binary_search_by_key(&id, |v| v.id).ok().map(|i| &self.villagers[i])
     }
 
     /// `Entity.getKnownMovement`: a mob's motion; for a player, how its client last moved

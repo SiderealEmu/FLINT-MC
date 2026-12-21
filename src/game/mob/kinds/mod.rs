@@ -93,10 +93,9 @@ pub enum Kind {
         /// The subclass's own state (zombie villagers, zombified piglins, drowned).
         x: zombie::Extra,
     },
-    /// Villagers: the parts of their save nothing reads yet (trades, gossip...).
-    Villager {
-        kept: Box<crate::nbt::Compound>,
-    },
+    /// Villagers: experience, food, what they carry and the parts of their save nothing
+    /// reads yet (trades, gossip...).
+    Villager(Box<villager::State>),
     Creeper {
         swell: i32,
         old_swell: i32,

@@ -219,6 +219,12 @@ impl Sim {
         self.players.dim
     }
 
+    /// The points of interest of a level, if it is open (`ServerLevel.getPoiManager` of
+    /// `server.getLevel(dimension)`).
+    pub(super) fn poi_of(&mut self, d: Dim) -> Option<&mut crate::game::mob::poi::Poi> {
+        if d == self.dim() { Some(&mut self.mobs.poi) } else { self.levels[d.index()].as_mut().map(|l| &mut l.mobs.poi) }
+    }
+
     /// Make `d` the active level, opening its world the first time.
     pub(super) fn enter(&mut self, d: Dim) {
         let from = self.dim();

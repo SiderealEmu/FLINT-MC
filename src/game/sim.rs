@@ -171,6 +171,10 @@ mod piglin_tests;
 #[cfg(test)]
 mod piglin_ai_tests;
 #[cfg(test)]
+mod poi_tests;
+#[cfg(test)]
+mod villager_tests;
+#[cfg(test)]
 mod pickup_tests;
 #[cfg(test)]
 mod nether_tests;
@@ -183,6 +187,7 @@ mod work;
 mod levels;
 mod portal;
 mod bed;
+mod villagers;
 mod gateway;
 mod gameevent;
 mod spawners;
@@ -1864,6 +1869,9 @@ impl Sim {
                 self.store_container(pos, false);
             }
         }
+        // Points of interest follow this tick's block changes (vanilla queues them as
+        // server tasks, run once the tick is over).
+        self.mobs.poi.apply_changes();
         self.flush();
     }
 

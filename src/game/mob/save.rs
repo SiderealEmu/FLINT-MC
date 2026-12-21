@@ -133,6 +133,9 @@ fn save_living(m: &Mob, c: &mut Compound) {
         c.insert("active_effects", Tag::List(10, m.effects.iter().map(|e| Tag::Compound(e.write())).collect()));
     }
     c.insert("FallFlying", byte(m.data.flag(meta::ENTITY_SHARED_FLAGS, super::data::flag::FALL_FLYING)));
+    if let Some(bed) = super::sleep::bed(m) {
+        c.insert("sleeping_pos", Tag::IntArray(bed.to_vec()));
+    }
     let mut eq = Compound::new();
     for (s, name) in slot::NAMES.iter().enumerate() {
         if !m.equipment[s].is_empty() {
@@ -277,6 +280,12 @@ fn load_living(m: &mut Mob, c: &Compound) {
     m.hurt_time = c.int("HurtTime").unwrap_or(0).max(0) as u16;
     m.death_time = c.int("DeathTime").unwrap_or(0).max(0) as u16;
     m.set_shared_flag(super::data::flag::FALL_FLYING, flag(c, "FallFlying"));
+    // A sleeper lies down again; its first tick puts it back on the bed.
+    if let Some(Tag::IntArray(v)) = c.get("sleeping_pos") {
+        if let [x, y, z] = v[..] {
+            super::sleep::lie_down(m, [x, y, z], None);
+        }
+    }
     if let Some(eq) = c.compound("equipment") {
         for (s, name) in slot::NAMES.iter().enumerate() {
             if let Some(t) = eq.compound(name) {
