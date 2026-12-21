@@ -4,7 +4,7 @@ What is left before Flint does everything vanilla Minecraft does on both edition
 comes after that. A ticked box means the work is done and on `main`. Items get ticked as work
 lands, so this page always shows where Flint stands.
 
-Last updated: 20 December 2026.
+Last updated: 21 December 2026.
 
 ## Milestones
 
@@ -75,7 +75,8 @@ teleporting, carried blocks) and endermites, slimes and magma cubes (splitting),
 - [ ] Bundles
 - [x] Sculk sensors, calibrated sculk sensors, sculk shriekers and sculk catalysts (game events
   and vibrations; the warden itself is under Mobs)
-- [ ] Monster spawners, trial spawners, vaults and ominous trials
+- [x] Monster spawners (spawn eggs set their mob)
+- [ ] Trial spawners, vaults and ominous trials
 - [ ] Brushing suspicious sand and gravel
 - [ ] Conduits
 - [ ] Beehives: collecting honey and honeycomb

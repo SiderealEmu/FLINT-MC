@@ -1622,6 +1622,13 @@ impl Conn {
                         b.zz32(1); // change chest state
                         b.zz32((*param > 0) as i32);
                     });
+                } else if name == "spawner" {
+                    // The spawner's countdown starts again (Geyser `JavaBlockEventTranslator`).
+                    self.send(BLOCK_EVENT, |b| {
+                        b.block_pos(*x, *y, *z);
+                        b.zz32(1);
+                        b.zz32(0);
+                    });
                 }
             }
             Event::Sound { bedrock, pos, .. } => {
