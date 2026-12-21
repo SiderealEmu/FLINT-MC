@@ -144,6 +144,7 @@ pub mod sb {
     pub const OPTIONS_APPLIED: i32 = 5;
     // configuration
     pub const CFG_CLIENT_INFORMATION: i32 = 0;
+    pub const CFG_CUSTOM_PAYLOAD: i32 = 2;
     pub const CFG_FINISH: i32 = 3;
     pub const CFG_KEEP_ALIVE: i32 = 4;
     pub const CFG_SELECT_KNOWN_PACKS: i32 = 7;

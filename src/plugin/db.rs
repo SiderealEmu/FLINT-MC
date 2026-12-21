@@ -283,9 +283,11 @@ mod tests {
         dir
     }
 
+    /// A 1 MB database in a folder of its own. Its time budget is one no test runs out of,
+    /// even on a busy machine; the test of the budget sets its own.
     fn open(name: &str) -> (Database, std::path::PathBuf) {
         let dir = temp(name);
-        let db = Database::open(&dir.join(FOLDER).join("shop.sqlite"), 1, Duration::from_millis(300)).expect("opens");
+        let db = Database::open(&dir.join(FOLDER).join("shop.sqlite"), 1, Duration::from_secs(120)).expect("opens");
         (db, dir)
     }
 
@@ -409,12 +411,18 @@ mod tests {
 
     #[test]
     fn a_runaway_statement_is_stopped_and_sizes_are_limited() {
-        let (mut db, dir) = open("limits");
-        // Counting for ever: stopped when the budget (300 ms here) is used up.
-        let started = Instant::now();
+        let (db, dir) = open("limits");
+        drop(db);
+        // Counting for ever: stopped when the budget (300 ms here) is used up. (How long that
+        // took is not checked: a test runner with every core busy may keep the thread
+        // waiting far longer. The answer shows that the budget stopped it.)
+        let file = dir.join(FOLDER).join("shop.sqlite");
+        let mut db = Database::open(&file, 1, Duration::from_millis(300)).unwrap();
         let e = db.query("WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c) SELECT count(*) FROM c", &[]).unwrap_err();
         assert!(e.contains("ran too long") && e.contains("300 ms"), "{e}");
-        assert!(started.elapsed() < Duration::from_secs(5));
+        // The size checks below are not about time: back to the generous budget.
+        drop(db);
+        let mut db = Database::open(&file, 1, Duration::from_secs(120)).unwrap();
         // A result too big to hand to a plugin.
         let e = db.query("WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c LIMIT 100000) SELECT n, printf('%0100d', n) FROM c", &[]).unwrap_err();
         assert!(e.contains("bigger than 4 MiB"), "{e}");

@@ -14,7 +14,10 @@ const windowBundle = 125
 
 func init() {
 	scenarios = append(scenarios, &Scenario{
-		Name: "bundle", What: "fill a bundle in the inventory screen, take stacks back out, throw the rest out by hand", Spot: [2]int{40, 120},
+		Name: "bundle", What: "fill a bundle in the inventory screen, take stacks back out, throw the rest out by hand", Spot: [2]int{40, 1120},
+		// Far from the world spawn: the stacks thrown out stay there, and a player who joins
+		// a later script sees them from the spawn on Flint (it shows items in every chunk a
+		// Bedrock player has) but not on Mojang's server (water@Diver/arrive/AddItemActor).
 		// The inventory and sound packets are what this script is about; the rest of the
 		// session is compared by the other scripts.
 		Packets: []string{"InventorySlot", "InventoryContent", "ItemStackResponse", "ContainerRegistryCleanup", "LevelSoundEvent"},
@@ -172,7 +175,7 @@ func init() {
 
 func init() {
 	scenarios = append(scenarios, &Scenario{
-		Name: "bundlechest", What: "a bundle put into a chest, filled there, found again when the chest is opened anew", Spot: [2]int{40, 140},
+		Name: "bundlechest", What: "a bundle put into a chest, filled there, found again when the chest is opened anew", Spot: [2]int{40, 1140},
 		// Mojang's server keeps a bundle's id for as long as it runs; Flint gives a bundle it
 		// shows a client again a new one. So this script compares what the player ends up
 		// with (the checks) and the answers to its requests, not the inventory packets.

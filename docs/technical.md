@@ -501,7 +501,12 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   a note block, so the server sends the light of a glowing plugin block, and sends it
   again whenever a block changes close enough for the game to take it away (it looks at
   the palettes of the chunk sections around a change, so this costs next to nothing, and
-  nothing at all when no plugin block glows).
+  nothing at all when no plugin block glows). Java players may also install the optional
+  companion mod ([`companion/`](../companion), Fabric, mixins only): the server sends
+  every Java player a table of its plugin blocks while they join (a plain game drops it
+  unread), the mod answers, and from then on the player's game treats each carrier state
+  as the plugin block (hardness, tool, sounds, light), so it digs it itself and the server
+  only checks the time, as for any block.
   A plugin also says what it wants on a player's screen without knowing the edition. A
   form (a menu of buttons, a yes-or-no question, or fields to fill in: text, a switch, a
   choice, a slider) is sent as a Bedrock form or as a Java dialog built for that one
@@ -537,6 +542,14 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   host matched by a `*` pattern may only be an address out on the internet, and redirects
   are handed back instead of followed, so a wide pattern or a redirect cannot lead a
   plugin into the owner's own network.
+  Permissions: a plugin declares rights of its own (`gems.give`) with a default operator
+  level, and its commands may name one instead of a level; the owner gives and takes
+  them per player and per group with `/perm`, kept in `permissions.json` (groups inherit
+  from groups, the most specific entry wins, a refusal beats a grant at the same place).
+  Each player's command list, on both editions, shows exactly the plugin commands they
+  may use: players whose permissions change nothing share one tree, and the others get a
+  tree for the set of commands that differs, made once and kept for the next player in the
+  same place.
   An event no plugin handles costs one bit test. Each runs sandboxed: memory cap, time limit per
   event, no sockets, no files outside its folder and its database. A plugin that crashes is
   disabled and the server carries on. `/plugins` lists them and `/plugins reload` reloads them.
@@ -1154,7 +1167,7 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (144 checks) and `bplugin.js` (89 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (160 checks) and `bplugin.js` (91 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),
@@ -1179,7 +1192,11 @@ identity, so a login naming a player who is already on the console is taken as a
   note block, pick block finds the item, a survival dig is stopped on the client and done
   by the server at the block's own speed with cracks, the wrong tool is slow, the drops
   are what the plugin said, and a glowing block comes with its light, which is sent again
-  after a change close enough for the client to wipe it; on Bedrock the blocks are in StartGame's block list
+  after a change close enough for the client to wipe it; every Java client gets the table
+  of plugin blocks with the states, hardness, tools and light the server uses, and a bot
+  that answers it as the companion mod does digs a plugin block by itself, gets no help
+  and no stop from the server, sees no second break effect, and cannot finish a dig
+  sooner than the block allows; on Bedrock the blocks are in StartGame's block list
   with their look, hardness and tool, their textures and sounds are in the pack, their
   items are block items, placing sends the block's own id and digging takes its own
   time; on both, `/setblock`, `/fill`, `/give` and `/clear` take the plugin's ids. For
@@ -1202,7 +1219,11 @@ identity, so a login naming a player who is already on the console is taken as a
   both editions, a payment that cannot happen changes nothing, and each payment is posted
   to a small web server the test runs, whose host the server's flint.toml allows, with
   the answer coming back to the plugin; pointed at another port of the same machine, the
-  plugin is refused before anything leaves. Vanilla's codecs decoded all 178,060 packets
+  plugin is refused before anything leaves. With `/perm`, a player given the gems
+  plugin's permission gets gems, a group's permission puts a command into a player's
+  list and lets them use it, a refusal takes one from an operator's list and hands on
+  both editions, only the owner may use `/perm`, and `permissions.json` keeps it all and
+  is empty again after the changes are undone. Vanilla's codecs decoded all 196,524 packets
   of the Java run, the dialogs, menu screens, toasts and books among them. None of this
   has been seen in the official games yet.
 - **Device-aware tuning.** Unit tests cover the rules (device classes, the client's request

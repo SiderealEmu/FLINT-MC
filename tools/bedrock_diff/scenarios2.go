@@ -266,6 +266,9 @@ func init() {
 				c := e.Join("Rancher")
 				x, z := float64(e.Scn.Spot[0])+0.5, float64(e.Scn.Spot[1])+0.5
 				e.Place(c, x, z)
+				// In creative the hostile mobs leave the player alone: a creeper that reaches it
+				// before the script ends blows it up on one server and not the other.
+				e.Console("gamemode creative %s", c.Name)
 				e.Console("kill @e[type=!player]")
 				c.Ticks(10)
 				missing := 0

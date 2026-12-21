@@ -62,8 +62,12 @@ impl Plugin for Misbehave {
                 server::reply(if ok { "files ok" } else { "files failed" });
             }
             "badcmd" => {
-                let bad: Vec<String> =
-                    ["", "has space", "plugins", "x/y"].iter().filter(|n| Command::new(n).register().is_ok()).map(|n| format!("{n:?}")).collect();
+                let mut bad: Vec<String> =
+                    ["", "has space", "plugins", "perm", "x/y"].iter().filter(|n| Command::new(n).register().is_ok()).map(|n| format!("{n:?}")).collect();
+                // Permission nodes are a plugin's own: other names, wildcards and odd characters are refused.
+                let nodes = ["minecraft.command.op", "showcase.setblock", "misbehave.*", "misbehave", "misbehave.Big", "misbehave..x", ""];
+                bad.extend(nodes.iter().filter(|n| permission::declare(n, "", 0).is_ok()).map(|n| format!("node {n:?}")));
+                bad.extend(nodes.iter().filter(|n| Command::new("perm-test").permission(n).register().is_ok()).map(|n| format!("command node {n:?}")));
                 server::reply(&if bad.is_empty() { "all refused".to_string() } else { format!("accepted {}", bad.join(" ")) });
             }
             _ => return Outcome::Cancel,

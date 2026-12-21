@@ -94,6 +94,8 @@ struct Mock {
     /// The forms shown, in order (a form's number is its place here, from 1).
     forms: Vec<(String, i32, Form)>,
     menus: Vec<(String, i32, ItemMenu)>,
+    /// Permissions the owner set: (player, node, allowed). Anything else needs level 2.
+    perms: Vec<(i32, String, bool)>,
 }
 
 impl Mock {
@@ -128,6 +130,12 @@ impl Host for Mock {
     }
     fn find_player(&self, name: &str) -> Option<Player> {
         self.players.iter().find(|p| p.name.eq_ignore_ascii_case(name)).cloned()
+    }
+    fn has_permission(&self, id: i32, node: &str) -> bool {
+        match self.perms.iter().find(|(p, n, _)| *p == id && n == node) {
+            Some(&(_, _, allowed)) => allowed,
+            None => self.get(id).is_some_and(|p| p.op_level >= 2),
+        }
     }
     fn broadcast(&mut self, msg: &str) {
         self.log.push(format!("broadcast {msg}"));
@@ -285,6 +293,12 @@ fn plugins_handle_events_and_commands() {
     assert_eq!(names, ["hello", "kit", "later", "setblock-here", "spawn", "where", "whereami"]);
     assert_eq!(command(&cmds, "hello").plugin, 0);
     assert_eq!(command(&cmds, "setblock-here").op_level, 2);
+    // A command that names a permission declares it, with the command's level as its default.
+    assert_eq!(command(&cmds, "setblock-here").permission.as_deref(), Some("showcase.setblock"));
+    assert_eq!(command(&cmds, "where").permission, None);
+    let declared = rt.declared_permissions();
+    assert_eq!(declared.keys().collect::<Vec<_>>(), ["showcase.setblock"]);
+    assert_eq!((declared["showcase.setblock"].plugin.as_str(), declared["showcase.setblock"].level), ("showcase", 2));
     assert_eq!(command(&cmds, "where").description, "Show where you are");
     assert!(rt.take_commands().is_none(), "commands are sent again only when they change");
 
@@ -501,10 +515,21 @@ fn plugins_bring_their_own_items() {
     assert!(rt.on_command(&mut g, command(&cmds, "gems"), CommandSender::Player(steve.clone()), &args(&["count"])));
     let log = g.take();
     assert!(log.iter().any(|l| l.starts_with("msg 1 §dYou hold ") && l.ends_with(" rubies §f\u{E300}")), "{log:?}");
-    // Someone who is not an operator mines for them instead.
+    // Someone who is not an operator mines for them instead...
     let alex = g.get(2).unwrap();
     assert!(rt.on_command(&mut g, command(&cmds, "gems"), CommandSender::Player(alex.clone()), &[]));
+    assert_eq!(g.take(), ["msg 2 §cYou may not hand out gems (that takes the permission gems.give). Mine redstone ore for rubies."]);
+    // ...unless the owner gives them the plugin's permission, and an operator can lose it.
+    let declared = rt.declared_permissions();
+    assert_eq!(declared.keys().collect::<Vec<_>>(), ["gems.give"]);
+    assert_eq!((declared["gems.give"].plugin.as_str(), declared["gems.give"].level), ("gems", 2));
+    g.perms = vec![(2, "gems.give".into(), true), (1, "gems.give".into(), false)];
+    assert!(rt.on_command(&mut g, command(&cmds, "gems"), CommandSender::Player(alex.clone()), &[]));
+    assert!(g.take().contains(&"give 2 gems:wand 1".to_string()));
+    assert!(rt.on_command(&mut g, command(&cmds, "gems"), CommandSender::Player(steve.clone()), &[]));
     assert!(g.take().iter().all(|l| !l.starts_with("give")));
+    g.perms.clear();
+    g.inv.remove(&2);
     assert!(rt.on_block_break(&mut g, &alex, block(3, -50, 3), "minecraft:redstone_ore[lit=false]"));
     assert_eq!(g.take(), ["drop gems:ruby - at 3.5 -49.5 3.5"]);
     assert!(rt.on_block_break(&mut g, &alex, block(3, -50, 3), "minecraft:stone"));
@@ -874,7 +899,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.8.0", b"flint:plugin/server@0.9.0");
+    let (from, to) = (b"flint:plugin/server@0.9.0", b"flint:plugin/server@0.9.9");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -890,7 +915,7 @@ fn bad_plugin_files_are_refused() {
     let load = |name: &str| load_one(&engine, &linker, &dir, &dir.join(name), 10, &settings(&dir)).map(|p| p.info.id);
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.9.0, but this server has 0.8.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.9.9, but this server has 0.9.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only the first hello loads, and the rest is skipped.

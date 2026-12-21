@@ -35,9 +35,11 @@ ghasts (fireballs you can bat back), striders (walking on lava, shivering out of
 piglin and baby riders), saddles on pigs and striders, hoglins (charging and tossing,
 breeding, fleeing from warped fungus, turning into zoglins outside the Nether) and zoglins,
 piglin brutes (anger shared with the piglins near them, opening and shutting doors, turning
-into zombified piglins), the ender dragon, natural spawning, riding and jockeys.
+into zombified piglins), piglins (bartering, admiring gold, gold armour, anger over gold
+blocks and chests, crossbows, hunting hoglins and dancing, fleeing, babies riding baby
+hoglins, turning into zombified piglins), mobs picking up better weapons and armour, the
+ender dragon, natural spawning, riding and jockeys.
 
-- [ ] Nether mobs: piglins and bartering
 - [ ] Illagers and raids: pillagers, vindicators, evokers (fangs and vexes), illusioners,
   ravagers, patrols, Bad Omen and village raids
 - [ ] Water mobs: guardians, elder guardians, dolphins, squid, glow squid, cod, salmon,
@@ -65,8 +67,7 @@ into zombified piglins), the ender dragon, natural spawning, riding and jockeys.
   chest minecarts
 - [ ] Minecarts: spawner minecarts spawning mobs, a command block minecart's last output
   text, and the experimental minecart improvements (the `minecart_improvements` feature flag)
-- [ ] Boats and minecarts: piglins angered by opening or breaking a chest boat or chest
-  minecart, and the exact order of shoves between two boats that touch
+- [ ] Boats: the exact order of shoves between two boats that touch
 - [x] Item frames and glow item frames (including maps on walls) and paintings
 - [x] Armour stands (placing, dressing and stripping by where you click, poses, small, invisible and
   marker stands, breaking, dispensers placing and dressing them)
@@ -196,8 +197,12 @@ side ([guide](plugin-sdk/README.md)).
 - [ ] Plugin blocks that are not plain cubes: other shapes, see-through blocks, blocks
   that turn or have states, blocks that hold data
 - [ ] Plugin items with built-in behaviour (food, tools, armour) and their own recipes
-- [ ] An optional Java mod that gives modded Java players true custom blocks (right step
-  sounds, client-side digging; players without it keep the resource-pack version)
+- [x] An optional Java mod (Fabric, `companion/`) that gives modded Java players plugin
+  blocks that dig at their real speed in their own game, with their own sounds and
+  light; players without it keep the resource-pack version. Builds against the 26.4.1
+  client and passes the bot that plays it; not yet tried in a real game.
+- [ ] The companion mod for NeoForge, and plugin blocks with their own shapes and see-through
+  blocks for modded players
 - [x] Forms a plugin describes once for both editions (a menu of buttons, a yes-or-no
   question, fields to fill in): Bedrock forms and Java dialogs, with the same answer from
   both. Tested with scripted clients; the official games still to be tried.
@@ -215,7 +220,10 @@ side ([guide](plugin-sdk/README.md)).
 - [ ] Names in the player list, scoreboard teams and the server list entry through the
   API (today plugins use the vanilla commands)
 - [ ] Custom crafting recipes and loot
-- [ ] Permissions beyond operator levels
+- [x] Permissions beyond operator levels: plugins declare their own, commands may need
+  one, the owner sets them per player and group with `/perm` (permissions.json), and each
+  player's command list shows what they may use. Tested with scripted clients.
+- [ ] Permission nodes for vanilla commands (`minecraft.command.*`)
 - [ ] More events: pistons, dispensers, projectiles hitting, signs and books being
   written, portals, world damage to mobs (falls, fire, drowning), chunk loading
 - [ ] Moving mobs and other entities between dimensions

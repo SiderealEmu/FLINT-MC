@@ -717,7 +717,11 @@ impl Behavior for BoatBehavior {
                 if drop {
                     super::drop_item(m, cx, m.t.name);
                 }
+                let chest = matches!(&m.kind, Kind::Boat(b) if b.chest.is_some());
                 self.destroyed(m, cx);
+                if drop && chest {
+                    super::anger_piglins(cx, &d);
+                }
                 true
             }
         }

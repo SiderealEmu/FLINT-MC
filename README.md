@@ -46,7 +46,9 @@ Supports **Java Edition 26.4.1** and **Bedrock Edition 1.26.71**.
   own (Flint builds and sends the resource pack for each edition), show menus, forms, boss
   bars, a sidebar, toasts and books that each edition draws its own way, put their own
   icons into text, keep data in a database of their own, and call web services the
-  owner allows. They run in a sandbox, so a broken one can't take the server down.
+  owner allows. They run in a sandbox, so a broken one can't take the server down. Java
+  players who like can add the optional [companion mod](companion), which makes plugin
+  blocks dig, sound and light like real blocks in their own game.
 - **Updates without kicking anyone.** Put a new Flint in place and type `upgrade`: the new
   version takes over the running server, and players of both editions stay connected. If
   the new version fails to start, the old one just carries on. See
@@ -123,6 +125,7 @@ players stay connected) were on this list and are done.
   skins, and the one setting Bedrock skins need.
 - [To-do list](TODO.md): what's left before vanilla parity, and what comes after.
 - [Plugin SDK](plugin-sdk): write your own plugins.
+- [Companion mod](companion): the optional Fabric mod for Java players.
 
 ## License
 

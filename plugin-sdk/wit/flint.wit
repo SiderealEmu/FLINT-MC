@@ -28,10 +28,15 @@
 // database) and, where the server's owner allows it, talk to web services. Both are at
 // the end of the `server` interface.
 //
+// Permissions are named rights such as `gems.give`: a plugin declares the ones it uses
+// (`register-permission`), asks whether a player has one (`has-permission`), and can make a
+// command need one. The server's owner hands them to players and groups in
+// `permissions.json` or with `/perm`; without that, a permission's default level decides.
+//
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.8.0;
+package flint:plugin@0.9.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -204,6 +209,24 @@ interface types {
         /// The operator level a player needs to use it (0: everyone). The console may
         /// always use it.
         op-level: u8,
+        /// A permission the player needs instead (`gems.give`): then players the server's
+        /// owner gave it to may use the command whatever their level, and players it was
+        /// taken from may not. Not declared yet, it is declared with `op-level` as its
+        /// default level. It starts with the plugin's id and a dot.
+        permission: option<string>,
+    }
+
+    /// A permission a plugin uses: a named right the server's owner can hand to players
+    /// and groups (`permissions.json`, `/perm`).
+    record permission-spec {
+        /// The plugin's id, a dot, then dot-separated parts of lowercase letters, digits,
+        /// `-` and `_`: `gems.give`, `gems.admin.reload`.
+        node: string,
+        /// What it allows, for `/perm` to show.
+        description: string,
+        /// Who has it when the owner said nothing about it: players of at least this
+        /// operator level (0: everyone; 4: only the top operators).
+        default-level: u8,
     }
 
     /// An item of the plugin's own, which exists on this server only. Players of both
@@ -596,7 +619,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{edition, game-mode, log-level, dimension, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, plugin-info, form, boss-bar, item-menu, toast, book, http-request, db-value, db-rows};
+    use types.{edition, game-mode, log-level, dimension, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, form, boss-bar, item-menu, toast, book, http-request, db-value, db-rows};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -806,6 +829,15 @@ interface server {
     run-command: func(line: string) -> list<string>;
     /// Run a command as a player, with their permissions; its feedback goes to them.
     run-command-as: func(player: s32, line: string);
+
+    // ----- permissions -----
+
+    /// Declare a permission the plugin uses (again: replace its description and default).
+    register-permission: func(spec: permission-spec) -> result<_, string>;
+    /// Whether a player has a permission: what the server's owner gave the player, their
+    /// groups and the group `default`, else the permission's default level. Any node can
+    /// be asked about (another plugin's too); one nobody declared needs operator level 4.
+    has-permission: func(player: s32, node: string) -> bool;
 
     // ----- time -----
 
