@@ -62,7 +62,8 @@ ghasts (fireballs you can bat back), the ender dragon, natural spawning, riding 
   text, and the experimental minecart improvements (the `minecart_improvements` feature flag)
 - [ ] Boats and minecarts: piglins angered by opening or breaking a chest boat or chest
   minecart, and the exact order of shoves between two boats that touch
-- [ ] Item frames and glow item frames (including maps on walls), paintings, armour stands
+- [x] Item frames and glow item frames (including maps on walls) and paintings
+- [ ] Armour stands
 - [ ] Leads and leash knots
 - [ ] Display entities (text, block, item), interaction entities and mannequins
 - [x] Fishing: rods, the bobber, bites and fishing loot

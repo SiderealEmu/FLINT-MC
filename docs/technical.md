@@ -339,6 +339,22 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   Carts tick one after another, in the order they joined the world, before the other mobs
   (`sim/minecarts.rs`): each cart sees the carts before it where they now are, which is
   what makes trains and collisions come out as in vanilla.
+- Item frames, glow item frames and paintings (both editions), ported from vanilla 26.4.1:
+  players hang them from items on walls, floors and ceilings (a painting takes the largest
+  picture that fits the wall, picked at random among those), put an item in a frame, turn
+  it through its eight positions and knock it out again, and a comparator behind the frame
+  reads the turn. Anything that hurts them knocks them off the wall, as does moving them
+  (pistons, blasts, `/tp`), and they drop once the wall behind them goes or something
+  comes to stand in their space (checked every 100 ticks, as in vanilla); a blast under
+  water spares them. Invisible and fixed frames, the item's drop chance and paintings of
+  every size are kept in vanilla's save format, and `/summon` and `/data` work on them. A
+  map in a frame fills the frame, is marked on that map with the frame's green pointer,
+  and is kept up to date for everyone who can see it, with vanilla's limit of 256 frames
+  to a map. They never run a mob's tick: a frame costs one counter step a tick, and the
+  comparator finds frames through a table keyed by block rather than by searching the
+  entities near it. Bedrock has no frame entities, so its players get each frame as the
+  frame block Bedrock itself uses, with the item and its turn in the block's data, and
+  their taps and punches on that block are passed on to the frame.
 - Commands (both editions and the console), parsed with vanilla 26.4.1's own command tree
   and Brigadier rules, with vanilla's messages and errors: operators and permission levels
   (`ops.json`), whitelist, bans and IP bans (vanilla's files), `execute` (as, at, positioned,
@@ -784,6 +800,20 @@ identity, so a login naming a player who is already on the console is taken as a
   block cart's packet, a TNT cart's blast) passes against Flint and against the vanilla
   server alike, and `bcart.js` (31 checks) covers how each kind looks on Bedrock, riding
   and the stick, both container screens, the command block screen and the fuse.
+- **Item frames and paintings.** One scenario (`frames.txt`: 31 frames and paintings, 68
+  probes, 135 ticks, about 9,000 recorded values) covers every facing, walls being taken
+  away, two frames in one place, a block put or pushed by a piston into a frame, hits,
+  TNT on land and in water, `/tp`, `/data merge`, fixed frames, and comparators behind
+  frames. Flint matches vanilla on every tick; the one difference is, again, a comparator
+  that omits a zero output signal from its saved data. 12 unit tests hold the rules
+  (arrows among them).
+  [`tools/decor_bot.py`](../tools/decor_bot.py) (34 checks: hanging both kinds of frame
+  and paintings from items, the spawn and data packets, putting in, turning, the sounds,
+  knocking out, the drops, a comparator, and a map in a frame with its green marker and
+  its updates) passes against Flint and against the vanilla server alike, and
+  `bframe.js` (19 checks) covers the Bedrock side: the frame block for each facing, its
+  item and turn, taps and punches, glow frames, a map's face, paintings by name and
+  position, and frames in chunks that load later.
 - **Sculk.** Unit tests cover the vibration rules, each sculk block and every noise source.
   [`tools/sculk_bot.py`](../tools/sculk_bot.py) (25 checks: a sensor hearing steps with the
   right signal for the distance, its particle and sounds, sneaking and wool unheard, a
