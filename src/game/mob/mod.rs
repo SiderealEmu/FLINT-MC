@@ -27,6 +27,7 @@ pub mod cloud;
 pub mod lightning;
 pub mod crystal;
 pub mod decor;
+pub mod ominous;
 pub mod dragon;
 pub mod save;
 pub mod scene;

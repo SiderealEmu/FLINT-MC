@@ -24,6 +24,22 @@ pub enum Machine {
     Campfire(Campfire),
     Beacon(Beacon),
     Crafter(Crafter),
+    Jukebox(Jukebox),
+}
+
+/// Vanilla `JukeboxBlockEntity`'s state beside its disc: the song playing
+/// (`JukeboxSongPlayer`) and where it is in the playlist of a chest on top. The rules are
+/// in sim/jukebox.rs.
+#[derive(Clone, Debug, Default)]
+pub struct Jukebox {
+    /// The song playing, as its `jukebox_song` registry id.
+    pub song: Option<u16>,
+    /// `ticksSinceSongStarted` (saved while a song plays).
+    pub ticks: i64,
+    /// `playlist_position`: the slot of the chest on top the disc came from.
+    pub playlist: Option<i32>,
+    /// The saved song time not yet matched to the disc (`loaded` does that).
+    saved_ticks: Option<i64>,
 }
 
 /// Vanilla `CrafterBlockEntity`'s state beside its nine items: which grid slots are switched
@@ -212,6 +228,11 @@ impl Machine {
         if ty == "hopper" {
             return Some(Machine::Hopper(Hopper { cooldown: int(be, "TransferCooldown", -1), ticked: 0 }));
         }
+        if ty == "jukebox" {
+            let saved_ticks = be.remove("ticks_since_song_started").and_then(|t| t.as_i64());
+            let playlist = be.remove("playlist_position").and_then(|t| t.as_i64()).map(|v| v as i32);
+            return Some(Machine::Jukebox(Jukebox { song: None, ticks: 0, playlist, saved_ticks }));
+        }
         if ty == "brewing_stand" {
             return Some(Machine::Brewing(Brewing {
                 brew_time: int(be, "BrewTime", 0),
@@ -235,6 +256,16 @@ impl Machine {
             Machine::Crafter(c) => {
                 for (d, s) in c.disabled.iter_mut().zip(items) {
                     *d &= s.is_empty();
+                }
+            }
+            // A saved song time means the disc was playing (`setSongWithoutPlaying`), unless
+            // the song is over by then.
+            Machine::Jukebox(j) => {
+                let song = items.first().and_then(super::blockfx::tables::song_of);
+                if let (Some(song), Some(ticks)) = (song, j.saved_ticks.take()) {
+                    if super::blockfx::tables::song(song).is_some_and(|s| !s.finished(ticks)) {
+                        (j.song, j.ticks) = (Some(song), ticks);
+                    }
                 }
             }
             _ => {}
@@ -289,6 +320,14 @@ impl Machine {
                 c.insert("disabled_slots", Tag::IntArray((0..9).filter(|&i| f.disabled[i as usize]).collect()));
                 c.insert("triggered", Tag::Int(f.triggered as i32));
             }
+            Machine::Jukebox(j) => {
+                if j.song.is_some() {
+                    c.insert("ticks_since_song_started", Tag::Long(j.ticks));
+                }
+                if let Some(p) = j.playlist {
+                    c.insert("playlist_position", Tag::Int(p));
+                }
+            }
         }
     }
 
@@ -309,6 +348,8 @@ impl Machine {
                 }
                 d[9] = c.triggered as i32;
             }
+            // JukeboxMenu's data (the screen of a chest on a jukebox): the playlist slot.
+            Machine::Jukebox(j) => d[0] = j.playlist.unwrap_or(-1),
         }
         d
     }
@@ -331,7 +372,7 @@ impl Machine {
         match self {
             Machine::Furnace(f) => f.tick(items),
             Machine::Brewing(b) => b.tick(items),
-            Machine::Hopper(_) | Machine::Campfire(_) | Machine::Beacon(_) | Machine::Crafter(_) => TickOut::default(),
+            Machine::Hopper(_) | Machine::Campfire(_) | Machine::Beacon(_) | Machine::Crafter(_) | Machine::Jukebox(_) => TickOut::default(),
         }
     }
 }

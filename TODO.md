@@ -30,11 +30,10 @@ parrots, zombies and husks, all five skeletons (skeletons, strays, bogged, parch
 skeletons), spiders and cave spiders, creepers (charged by lightning), endermen (stares,
 teleporting, carried blocks) and endermites, slimes and magma cubes (splitting), drowned
 (swimming, tridents), zombie villagers (curing, infecting villagers), zombified piglins
-(group anger), witches (potions), phantoms and silverfish (infested blocks), the ender
-dragon, natural spawning, riding and jockeys.
+(group anger), witches (potions), phantoms and silverfish (infested blocks), blazes and
+ghasts (fireballs you can bat back), the ender dragon, natural spawning, riding and jockeys.
 
-- [ ] Nether mobs: blazes, ghasts, piglins and bartering, piglin brutes, hoglins, zoglins,
-  striders
+- [ ] Nether mobs: piglins and bartering, piglin brutes, hoglins, zoglins, striders
 - [ ] Illagers and raids: pillagers, vindicators, evokers (fangs and vexes), illusioners,
   ravagers, patrols, Bad Omen and village raids
 - [ ] Water mobs: guardians, elder guardians, dolphins, squid, glow squid, cod, salmon,
@@ -75,14 +74,14 @@ dragon, natural spawning, riding and jockeys.
 
 - [x] Signs and hanging signs: writing on them, dyes, glow ink, wax
 - [ ] Books: writing in a book and quill, signing it, lecterns
-- [ ] Jukeboxes and music discs
+- [x] Jukeboxes and music discs (also the playlist of a chest on top)
 - [ ] Decorated pots, chiseled bookshelves and shelves as storage
 - [x] Eating cake and candle cake, composters, flower pots
 - [ ] Bundles
 - [x] Sculk sensors, calibrated sculk sensors, sculk shriekers and sculk catalysts (game events
   and vibrations; the warden itself is under Mobs)
 - [x] Monster spawners (spawn eggs set their mob)
-- [ ] Trial spawners, vaults and ominous trials
+- [x] Trial spawners, vaults and ominous trials
 - [ ] Brushing suspicious sand and gravel
 - [ ] Conduits
 - [ ] Beehives: collecting honey and honeycomb
@@ -93,6 +92,12 @@ dragon, natural spawning, riding and jockeys.
 
 ## Players
 
+- [x] Java and Bedrock players fight by the same rules: one rule set for attack cooldown,
+  weapon damage, critical hits, sweeping, knockback and reach, Java's by default or
+  Bedrock's (`[combat]` in `flint.toml`, [docs/combat.md](docs/combat.md)). Bedrock players
+  get a cooldown meter, since their game has none.
+- [ ] The mace's smash attack (bonus damage by fall height, the shockwave)
+- [ ] Bedrock players see other players' raised shields
 - [ ] Other players see you sneak, sprint and swim (only sleeping is shown today)
 - [ ] Statistics (the Statistics screen; phantoms also need "time since last rest")
 - [ ] Advancement progress for every criterion. Only criteria that fire every tick work
@@ -106,8 +111,8 @@ dragon, natural spawning, riding and jockeys.
 - [ ] Data packs: custom recipes, loot tables, tags and world generation. Functions,
   advancements and structure templates already load from packs.
 - [ ] Structure blocks (saving and loading structures)
-- [ ] `/item` with chiseled bookshelves, decorated pots, jukeboxes and shelves (comes with
-  those blocks)
+- [ ] `/item` with chiseled bookshelves, decorated pots and shelves (comes with those
+  blocks; jukeboxes are done)
 - [ ] Selectors finding mobs in other dimensions
 - [ ] `/place structure` and `/place jigsaw` in superflat worlds
 - [ ] server.properties settings Flint still lacks: the management server,
@@ -158,9 +163,12 @@ side ([guide](plugin-sdk/README.md)).
   editing any entity; status effects
 - [x] World: time, weather, game rules, biomes, sounds, particles, lightning, explosions
 - [x] Saved data per plugin, messages between plugins
-- [ ] Custom blocks and items a plugin defines once for both editions (in progress):
-  a Bedrock pack with real custom blocks, and a Java resource pack that borrows unused
-  block states and item models
+- [x] Custom items a plugin defines once for both editions: real items with a pack sent
+  over the game connection on Bedrock, a resource pack served from the game port on Java.
+  Tested with scripted clients; the official games still to be tried.
+- [ ] Custom blocks a plugin defines once for both editions (next): a Bedrock pack with
+  real custom blocks, and a Java resource pack that borrows unused block states
+- [ ] Plugin items with built-in behaviour (food, tools, armour) and their own recipes
 - [ ] An optional Java mod that gives modded Java players true custom blocks (players
   without it keep the resource-pack version)
 - [ ] Menus: chest-style screens with click events, forms on Bedrock

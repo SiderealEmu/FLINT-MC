@@ -27,7 +27,7 @@ impl Play {
                     });
                 }
             }
-            Fx::BedrockSound { .. } | Fx::BlockActor { .. } => {}
+            Fx::BedrockSound { .. } | Fx::BlockActor { .. } | Fx::NowPlaying { .. } => {}
         }
     }
 

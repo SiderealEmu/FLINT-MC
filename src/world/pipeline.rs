@@ -832,12 +832,15 @@ mod tests {
         // FLINT_PIPE_AT=cx,cz picks the view's center; FLINT_NO_STRUCTURES=1 leaves them out
         let at: Vec<i32> = std::env::var("FLINT_PIPE_AT").unwrap_or("6,-2".into()).split(',').map(|v| v.parse().unwrap()).collect();
         let (ax, az) = (at[0], at[1]);
-        let p = Pipeline::with_structures(p_gen.take().unwrap(), 3, std::env::var("FLINT_NO_STRUCTURES").is_err());
+        // FLINT_PIPE_R: view radius (default 10); FLINT_PIPE_THREADS: workers (default 3)
+        let radius: i32 = std::env::var("FLINT_PIPE_R").ok().and_then(|v| v.parse().ok()).unwrap_or(10);
+        let threads: usize = std::env::var("FLINT_PIPE_THREADS").ok().and_then(|v| v.parse().ok()).unwrap_or(3);
+        let p = Pipeline::with_structures(p_gen.take().unwrap(), threads, std::env::var("FLINT_NO_STRUCTURES").is_err());
         let sink_any = Arc::new(Sink(Mutex::new(HashMap::new())));
         let sink: Arc<dyn Host> = sink_any.clone();
         p.set_host(Arc::downgrade(&sink));
         let t = std::time::Instant::now();
-        let mut order: Vec<ChunkPos> = around(ChunkPos { x: ax, z: az }, 10).collect();
+        let mut order: Vec<ChunkPos> = around(ChunkPos { x: ax, z: az }, radius).collect();
         order.sort_by_key(|c| (c.x - ax).abs().max((c.z - az).abs()));
         for &c in &order {
             p.request(c);

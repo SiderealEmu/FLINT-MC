@@ -286,6 +286,7 @@ impl Sim {
 
     /// `BlocksAttacks.onBlocked`: the block sound in place of the hurt.
     pub(super) fn on_blocked(&mut self, id: i32, b: Blocked) {
+        self.eng.last_block = Some((id, self.tick));
         let Some(p) = self.players.get(&id) else { return };
         let me = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
         if let Some(s) = b.sound {

@@ -107,8 +107,81 @@ pub struct Config {
     pub command_spam_threshold_seconds: i32,
     pub rcon: RconConfig,
     pub plugins: PluginsConfig,
+    pub combat: CombatConfig,
     pub tuning: TuningConfig,
     pub upgrade: UpgradeConfig,
+}
+
+/// One set of fighting rules for Java and Bedrock players alike (game/combat.rs).
+#[derive(Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct CombatConfig {
+    /// "java" or "bedrock": the edition whose rules everyone fights by.
+    pub rules: String,
+    /// Single rules; left out, each follows `rules`.
+    pub attack_cooldown: Option<bool>,
+    pub sweep_attacks: Option<bool>,
+    /// "java" or "bedrock".
+    pub weapon_damage: Option<String>,
+    pub critical_hits: Option<String>,
+    pub knockback: Option<String>,
+    /// Blocks of reach accepted beyond a player's own, to allow for lag: for hits on
+    /// entities, and for breaking, placing and using blocks.
+    pub entity_reach_buffer: f64,
+    pub block_reach_buffer: f64,
+    /// How Bedrock players see the attack cooldown: "actionbar", "title" or "off".
+    pub bedrock_cooldown_indicator: String,
+}
+
+impl Default for CombatConfig {
+    fn default() -> Self {
+        Self { rules: "java".into(), attack_cooldown: None, sweep_attacks: None, weapon_damage: None, critical_hits: None, knockback: None, entity_reach_buffer: 3.0, block_reach_buffer: 1.0, bedrock_cooldown_indicator: "actionbar".into() }
+    }
+}
+
+impl CombatConfig {
+    /// The rules this section asks for, or what is wrong with it.
+    pub fn rules(&self) -> Result<crate::game::combat::Rules, String> {
+        use crate::game::combat::{Flavor, Indicator, Rules};
+        let flavor = |key: &str, v: &str| match v.to_ascii_lowercase().as_str() {
+            "java" => Ok(Flavor::Java),
+            "bedrock" => Ok(Flavor::Bedrock),
+            other => Err(format!("[combat] {key} = \"{other}\": expected \"java\" or \"bedrock\"")),
+        };
+        let mut r = match flavor("rules", &self.rules)? {
+            Flavor::Java => Rules::java(),
+            Flavor::Bedrock => Rules::bedrock(),
+        };
+        if let Some(v) = self.attack_cooldown {
+            r.cooldown = v;
+        }
+        if let Some(v) = self.sweep_attacks {
+            r.sweep = v;
+        }
+        if let Some(v) = &self.weapon_damage {
+            r.damage = flavor("weapon_damage", v)?;
+        }
+        if let Some(v) = &self.critical_hits {
+            r.crits = flavor("critical_hits", v)?;
+        }
+        if let Some(v) = &self.knockback {
+            r.knockback = flavor("knockback", v)?;
+        }
+        for (name, v) in [("entity_reach_buffer", self.entity_reach_buffer), ("block_reach_buffer", self.block_reach_buffer)] {
+            if !(0.0..=64.0).contains(&v) {
+                return Err(format!("[combat] {name} = {v}: expected 0 to 64"));
+            }
+        }
+        r.reach_buffer = self.entity_reach_buffer;
+        r.block_reach_buffer = self.block_reach_buffer;
+        r.indicator = match self.bedrock_cooldown_indicator.to_ascii_lowercase().as_str() {
+            "actionbar" | "action_bar" => Indicator::ActionBar,
+            "title" => Indicator::Title,
+            "off" | "none" | "false" => Indicator::Off,
+            other => return Err(format!("[combat] bedrock_cooldown_indicator = \"{other}\": expected \"actionbar\", \"title\" or \"off\"")),
+        };
+        Ok(r)
+    }
 }
 
 /// Live updates: a new Flint binary takes over without disconnecting anyone.
@@ -154,11 +227,16 @@ pub struct PluginsConfig {
     pub max_memory_mb: u32,
     /// A plugin call running longer than this (ms) is stopped and the plugin disabled.
     pub timeout_ms: u32,
+    /// Players must take the resource pack built from plugin items to join (otherwise
+    /// they may decline it and see those items without their pictures).
+    pub require_pack: bool,
+    /// Where Java clients download that pack. Empty: from this server's own Java port.
+    pub java_pack_url: String,
 }
 
 impl Default for PluginsConfig {
     fn default() -> Self {
-        Self { enabled: true, folder: "plugins".into(), max_memory_mb: 64, timeout_ms: 1000 }
+        Self { enabled: true, folder: "plugins".into(), max_memory_mb: 64, timeout_ms: 1000, require_pack: false, java_pack_url: String::new() }
     }
 }
 
@@ -266,6 +344,7 @@ impl Default for Config {
             command_spam_threshold_seconds: 10,
             rcon: RconConfig::default(),
             plugins: PluginsConfig::default(),
+            combat: CombatConfig::default(),
             tuning: TuningConfig::default(),
             upgrade: UpgradeConfig::default(),
         }
@@ -443,6 +522,15 @@ max_memory_mb = 64
 # A plugin call that runs longer than this many milliseconds is stopped and the plugin
 # switched off.
 timeout_ms = 1000
+# Plugins can add items of their own. Flint builds a resource pack from them for each
+# edition and sends it to players as they join, so nobody installs anything. A player may
+# decline the pack and still play (the items then show without their pictures); set this
+# to true to make the pack a condition for joining.
+require_pack = false
+# Java clients download the pack from this server's own Java port (the address they
+# joined with). If that cannot work for your setup (a proxy in front that only passes the
+# game), host the file plugins/resource.packs/java.zip yourself and put its http(s) address here.
+java_pack_url = ""
 
 # Device-aware tuning: Flint fits what each player is sent to their device and connection.
 # Bedrock clients say what they run on (platform, model, memory, the view distance the
@@ -461,6 +549,33 @@ low_view_distance = 6
 mid_view_distance = 10
 # Live adjustment never goes below this.
 min_view_distance = 4
+
+# Fighting. Java and Bedrock Edition fight by different rules in Mojang's games. Flint
+# runs one game for both, so everyone here fights by the same rules, whichever edition
+# they play on.
+[combat]
+# Whose rules:
+#   "java"    - Java Edition's: weapons recharge after a swing (a hit before that does
+#               less), swords sweep, axes hit hard, critical hits need a recharged weapon.
+#   "bedrock" - Bedrock Edition's: no recharge and no sweeping, swords are the strong
+#               weapon, falling hits are always critical, hits lift players off the ground.
+rules = "java"
+# Single rules can be mixed; left out (commented), each follows `rules`.
+# attack_cooldown = true
+# sweep_attacks = true
+# weapon_damage = "java"
+# critical_hits = "java"
+# knockback = "java"
+# How far past a player's own reach an action still counts, to allow for lag. The values
+# are Java Edition's: 3 blocks for hits on players and mobs (own reach 3 blocks, 5 in
+# creative), 1 block for breaking, placing and using blocks (own reach 4.5 blocks, 5 in
+# creative; a Bedrock client reaches 5, and 12 in creative).
+entity_reach_buffer = 3.0
+block_reach_buffer = 1.0
+# Bedrock Edition has no meter for the attack cooldown. With the cooldown on, Flint draws
+# one for Bedrock players: "actionbar" (above the hotbar), "title" (under the crosshair)
+# or "off".
+bedrock_cooldown_indicator = "actionbar"
 
 # Live updates: put a new Flint binary in place of the running one and type `upgrade` on
 # the console (or over RCON, or send SIGHUP / `systemctl reload`). The new version takes
@@ -498,7 +613,11 @@ impl Config {
 
     pub fn load(path: &Path) -> Result<Self, String> {
         match std::fs::read_to_string(path) {
-            Ok(s) => toml::from_str(&s).map_err(|e| format!("{}: {e}", path.display())),
+            Ok(s) => {
+                let cfg: Self = toml::from_str(&s).map_err(|e| format!("{}: {e}", path.display()))?;
+                cfg.combat.rules().map_err(|e| format!("{}: {e}", path.display()))?;
+                Ok(cfg)
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 let _ = std::fs::write(path, DEFAULT_FILE);
                 Ok(Self::default())

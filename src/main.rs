@@ -61,12 +61,22 @@ fn main() {
         log::error!("{e}");
         std::process::exit(1);
     }
+    // Plugins load first: what they add to the game (their own items) has to be known
+    // before the world opens and before anyone can connect.
+    let plugins = plugin::Settings {
+        enabled: cfg.plugins.enabled,
+        folder: cfg.plugins.folder.clone().into(),
+        max_memory_mb: cfg.plugins.max_memory_mb,
+        timeout_ms: cfg.plugins.timeout_ms,
+        ..Default::default()
+    };
+    plugin::preload(&plugins);
     let mut rt = tokio::runtime::Builder::new_multi_thread();
     if cfg.worker_threads > 0 {
         rt.worker_threads(cfg.worker_threads);
     }
     let rt = rt.enable_all().thread_name("flint-worker").build().expect("tokio runtime");
-    let code = rt.block_on(run(cfg));
+    let code = rt.block_on(run(cfg, plugins));
     if code != 0 {
         std::process::exit(code);
     }
@@ -75,7 +85,7 @@ fn main() {
     rt.shutdown_background();
 }
 
-async fn run(mut cfg: config::Config) -> i32 {
+async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
     let started = std::time::Instant::now();
     // Started by a running server to replace it (a live update)? Then that server holds the
     // ports and the players, and hands both over once this process is ready.
@@ -107,6 +117,7 @@ async fn run(mut cfg: config::Config) -> i32 {
         gamemode: cfg.gamemode_id(),
         difficulty: cfg.difficulty_id(),
         pvp: cfg.pvp,
+        combat: cfg.combat.rules().unwrap_or_default(),
         cmd: game::CmdSettings {
             op_permission_level: cfg.op_permission_level.clamp(1, 4),
             function_permission_level: cfg.function_permission_level.clamp(1, 4),
@@ -128,7 +139,7 @@ async fn run(mut cfg: config::Config) -> i32 {
             initial_packs: fresh.then(|| (config::pack_list(&cfg.initial_enabled_packs), config::pack_list(&cfg.initial_disabled_packs))),
             ..Default::default()
         },
-        plugins: plugin::Settings { enabled: cfg.plugins.enabled, folder: cfg.plugins.folder.clone().into(), max_memory_mb: cfg.plugins.max_memory_mb, timeout_ms: cfg.plugins.timeout_ms },
+        plugins,
         first_entity_id: takeover.as_ref().map_or(0, |t| t.first_entity_id()),
         ..Default::default()
     };

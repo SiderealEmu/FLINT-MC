@@ -127,9 +127,11 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   vanilla's loot tables (tools, Silk Touch and Fortune), mining speed by tool, enchantment and
   effects, item entities you can drop and pick up, experience orbs, health, hunger, saturation
   and exhaustion, natural regeneration and starvation, fall and void damage, melee PvP with
-  attack cooldown, critical hits, knockback and armour, eating, death messages, death drops
-  and respawn. Player data (inventory, health, food, XP, position) is saved in vanilla's
-  `players/data/<uuid>.dat` format, and vanilla 26.4.1 reads Flint's saves.
+  attack cooldown, critical hits, sweeping, knockback and armour, eating, death messages,
+  death drops and respawn. Java and Bedrock players fight by one set of rules, Java's by
+  default or Bedrock's ([Combat and reach](combat.md)). Player data (inventory, health,
+  food, XP, position) is saved in vanilla's `players/data/<uuid>.dat` format, and vanilla
+  26.4.1 reads Flint's saves.
 - Creative mode: Java creative inventory, and Bedrock's creative inventory with vanilla's
   1,930 entries in 124 groups (enchanted books, potions, goat horns and so on).
 - Bedrock uses server-authoritative inventory (item stack requests): moves, swaps, drops,
@@ -218,6 +220,18 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   a hopper below, and hoppers and droppers above feed it. Plants go into flower pots and
   come out with any other click. On Bedrock a potted plant is the pot's block actor, also
   inside chunks, with the block sent again after it so the game draws the plant.
+- Jukeboxes and music discs (both editions), ported from vanilla's jukebox. A disc clicked
+  in plays its song and a click pops it out; anything carrying 26.4's `jukebox_playable`
+  item component plays too. The song's length and comparator strength come from the data
+  pack's `jukebox_song` files. While it plays the jukebox powers redstone, a comparator
+  reads the song's own strength, note particles rise every second, and a hopper below waits
+  for the song to end before it takes the disc; hoppers above feed it and `/item` reaches
+  its slot. A chest on top turns the jukebox into a playlist player (26.4): it takes one
+  disc after the other out of the chest, puts the finished one back in its place, and the
+  chest opens as vanilla's playlist screen showing the slot being played. The song's
+  position is saved, so a song goes on where it was after a restart. Java hears it through
+  vanilla's level events; Bedrock gets its record sounds and the "Now playing" line over
+  the hotbar.
 - Redstone (both editions), ported from vanilla 26.4.1 with its block update order: block
   updates and shape updates in vanilla's order, scheduled block ticks with their priorities
   (saved with each chunk in vanilla's format), redstone wire (including its power update
@@ -257,6 +271,18 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   the mob, `/data` and `/setblock` changes are picked up, mined spawners drop 15 to 43
   experience and the `spawner_blocks_work` game rule switches them off. Spawners with no
   player near cost one distance check per player each tick.
+- Trial spawners and vaults (both editions), ported from vanilla 26.4.1's `TrialSpawner`
+  and `VaultBlockEntity`. A trial spawner looks for survival players in range and in
+  sight once a second, makes the mobs of its normal or ominous configuration (inline or
+  from the data pack, more for each extra player), and with all of them dead opens,
+  ejects one reward per player and cools down. A player with Bad Omen turns it ominous
+  and gets Trial Omen; an ominous trial sends ominous item spawners that drop potions,
+  arrows and charges on players and mobs, and is calm again after its cooldown. Spawn
+  eggs set the mob. A vault wakes for players within four blocks, shows what it may
+  hold, takes its key item once per player, ejects its loot one stack a second, and
+  turns away wrong items and players it already paid. Clients get vanilla's level events
+  and update tags on Java and the matching particles, animations, sounds and block
+  actors on Bedrock. `/data get block` reads the live state of all three spawner blocks.
 - Water and lava (both editions), ported from vanilla 26.4.1's flowing fluids: water
   spreads 7 blocks and lava 3 (with vanilla's random delay for lava climbing back), each
   heading for the nearest drop, through and around blocks by their real shapes (slabs,
@@ -350,8 +376,11 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   by themselves (growth, fire, fluids, redstone), which goes through one check at the
   single place every block change passes. They can read and change players, inventories,
   entities, blocks, containers, time, weather and game rules, keep data in a store of their
-  own, schedule timers and send each other messages. An event no plugin handles costs one
-  bit test. Each runs sandboxed: memory cap, time limit per
+  own, schedule timers and send each other messages. A plugin can also add items of its own
+  with a name and a picture: Flint builds a resource pack per edition from them, makes them
+  real items on Bedrock (the pack travels over the game connection) and offers Java players
+  a pack it serves on the Java game port itself, so no web host or second port is needed.
+  An event no plugin handles costs one bit test. Each runs sandboxed: memory cap, time limit per
   event, no network, no files outside its folder. A plugin that crashes is disabled and the
   server carries on. `/plugins` lists them and `/plugins reload` reloads them.
 
@@ -434,6 +463,13 @@ public_address = ""           # IPs to offer NetherNet clients (comma-separated)
 tls_cert = ""                 # PEM certificate chain for HTTPS signaling (no trust prompt)
 tls_key = ""                  # its private key
 
+[combat]                  # one set of fighting rules for both editions, see docs/combat.md
+rules = "java"            # java | bedrock; single rules (attack_cooldown, sweep_attacks,
+                          # weapon_damage, critical_hits, knockback) can be set on their own
+entity_reach_buffer = 3.0 # blocks past a player's own reach a hit still counts (lag)
+block_reach_buffer = 1.0  # the same for breaking, placing and using blocks
+bedrock_cooldown_indicator = "actionbar"   # Bedrock's cooldown meter: actionbar | title | off
+
 [rcon]                    # remote console; stays off without a password
 enabled = false
 bind = "0.0.0.0:25575"
@@ -444,6 +480,8 @@ enabled = true
 folder = "plugins"
 max_memory_mb = 64        # per plugin
 timeout_ms = 1000         # longest one event may run before the plugin is stopped
+require_pack = false      # true: players must accept the pack built from plugin items
+java_pack_url = ""        # where Java clients fetch that pack; empty = this server's Java port
 
 [tuning]                  # device-aware tuning, see below
 enabled = true
@@ -697,6 +735,18 @@ identity, so a login naming a player who is already on the console is taken as a
   `bcake.js` (25 checks) does the same from Bedrock with its block states, sounds and
   particles, the flower pot's block actor before a second block update, and a client that
   joins afterwards finding the potted plant in its chunks.
+- **Jukeboxes.** [`tools/jukebox_bot.py`](../tools/jukebox_bot.py) (54 checks with two Java
+  players) runs unchanged against Flint and against a real vanilla 26.4.1 server and passes
+  on both: a disc going in and popping out with the song's start and stop events, the lamp
+  next to the jukebox and the comparator reading each song's strength, a creative player
+  keeping the disc, a stick made playable, `/item` and `/data`, breaking, a hopper that only
+  takes the disc when the song has ended, and a chest on top: the first disc taken out of
+  it, the playlist screen with the slot being played, the next disc when a song ends (the
+  finished one put back in its place), and a jukebox placed below a chest. With
+  `BOT_TRACE=2` the bot prints every block update and level event of each step, and the two
+  servers were compared that way. `bjukebox.js` (13 checks) does it from Bedrock: record
+  sounds, the "Now playing" popup, the disc popping out, and a disc put into a chest on the
+  jukebox being taken and played.
 - **Redstone.** The block update engine was compared with a vanilla 26.4.1 server tick by
   tick: [`tools/parity/`](../tools/parity) builds the same contraptions in both (wire lines,
   repeaters, comparators, observers, torch burnout, clocks, powered blocks) and records every
@@ -763,15 +813,27 @@ identity, so a login naming a player who is already on the console is taken as a
   mob) runs with `bspawner.js` (9 checks) watching the same spawner from a Bedrock client,
   and passes all 13 checks against a real vanilla 26.4.1 server too.
   Vanilla's codecs decoded all 26,380 packets of the run.
+- **Trial spawners and vaults.** Unit tests run a trial from the first player to the end
+  of the cooldown, creative players and players out of sight, Bad Omen, the ominous
+  cooldown, spawn eggs, rewritten block data, and a vault waking, paying out for a key and
+  turning a rewarded player away. [`tools/trial_bot.py`](../tools/trial_bot.py) (47 checks
+  with two players: detection, two mobs and no more, flames, the reward two seconds after
+  the last mob died, the cooldown, Bad Omen and Trial Omen, an ominous item spawner
+  eight seconds on and its drop, the calm spawner after the cooldown, a spawn egg, then
+  the vault's states, update tag, wrong item, key, loot a second apart, second key and
+  sleep) runs with `btrial.js` (19 checks) watching from a Bedrock client, and passes all
+  47 checks against a real vanilla 26.4.1 server too. Vanilla's codecs decoded all 45,903
+  packets of the two Java players.
 - **Plugins.** Unit tests run the example plugins with a stand-in game: events,
   commands, command clashes, timers, saved files, and a plugin that misbehaves on purpose
   ([`misbehave`](../plugin-sdk/examples/misbehave/src/lib.rs): an endless loop, a 1 GiB
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (67 checks) and `bplugin.js` (37 checks)
-  play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs) and
-  [`warden`](../plugin-sdk/examples/warden/src/lib.rs) plugins from a Java and a Bedrock
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (88 checks) and `bplugin.js` (51 checks)
+  play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
+  [`warden`](../plugin-sdk/examples/warden/src/lib.rs) and
+  [`gems`](../plugin-sdk/examples/gems/src/lib.rs) plugins from a Java and a Bedrock
   client: welcome message and title, commands in each edition's command list and hidden
   below their operator level, tab completion, replies, the chat filter, kits, timers,
   protected gold blocks, no TNT, no fall damage, death events, saved data and
@@ -779,6 +841,13 @@ identity, so a login naming a player who is already on the console is taken as a
   reload, sounds under each edition's own names, pets that cannot be hurt, creepers that
   cannot spawn, bounties for kills, named and enchanted items, containers, lightning and
   particles, TNT that breaks nothing, water that will not flow over gold, items that
+  cannot be dropped or picked up, and messages between plugins. For the plugin's own
+  items: the Java pack is offered while joining, downloads from the game port, matches its
+  hash and holds each item's definition, model and picture, and a player who declines it
+  still joins; the Bedrock pack arrives piece by piece over the game connection with the
+  right hash, the items are in the item list and the creative inventory under their own
+  ids; on both, `/gems` hands them out, they stack as declared and using the wand spends
+  a ruby. gophertunnel's own client also downloads and reads the Bedrock pack.
   cannot be dropped or picked up, and messages between plugins.
 - **Device-aware tuning.** Unit tests cover the rules (device classes, the client's request
   as the ceiling, stepping down under trouble and back up, the merged movement of far-away
@@ -807,6 +876,10 @@ identity, so a login naming a player who is already on the console is taken as a
   reason in [`expected_diffs.txt`](../tools/bedrock_diff/expected_diffs.txt), where the lines
   marked TODO are the known Bedrock gaps. It runs in CI on Linux. Mojang's server is
   downloaded at test time and never committed.
+- **Combat, the same for both editions.** Two Java clients (`tools/combat_bot.py`) and two
+  Bedrock clients play the same six fights and get the same damage and knockback, which
+  are vanilla Java's numbers. With `rules = "bedrock"`, Flint was compared hit by hit with
+  Mojang's Bedrock server over 120 measured hits ([Combat and reach](combat.md)).
 - **Real game clients.** The official Java game (26.4.1) and Bedrock on an iPhone (1.26.71)
   have joined and played. Java showed no problems. The first Bedrock sessions found packet
   ids, player physics flags and block shapes the earlier bots had let through, which is why
@@ -842,7 +915,7 @@ tools/
   survival_bot.py    two scripted Java players for the survival checks
   *_bot.py, javabot.py  scripted Java players for the container, work block and command checks
   interactbot.py     javabot with block entity NBT, chat and sounds by id, so a bot runs on vanilla too
-  gen_interact.py    regenerates the composter and flower pot tables (src/data/interact_gen.rs)
+  gen_interact.py    regenerates the composter, flower pot and music disc tables (src/data/interact_gen.rs)
   gen_commands.py    regenerates the command tree and translations from the vanilla jar
   parity/            runs the same redstone and entity scenarios on vanilla and Flint and compares them
   bedrock_tests/     scripted Bedrock clients (bedrock-protocol) for the same checks
@@ -874,8 +947,8 @@ environment variables:
 - `DRAGONFLY`: a df-mc/dragonfly checkout, for the layout of Bedrock's creative inventory.
 
 `tools/gen_interact.py` regenerates `src/data/interact_gen.rs` (what a composter takes and
-with which chance, and each potted plant as a Bedrock block state) from `VANILLA_REPORTS`,
-`VANILLA_DATA` and `MINECRAFT_DATA`.
+with which chance, each potted plant as a Bedrock block state, and the song each music disc
+plays) from `VANILLA_REPORTS`, `VANILLA_DATA` and `MINECRAFT_DATA`.
 
 `tools/gen_voxel_shapes.py` regenerates `assets/bedrock_voxel_shapes.bin`, the block collision
 shapes Bedrock games get before StartGame, from dragonfly's

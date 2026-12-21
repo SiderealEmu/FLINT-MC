@@ -5,9 +5,9 @@ use super::redstone_tests::sim;
 use super::update::*;
 use super::*;
 
-type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
+pub(super) type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
 
-fn drain(rx: &mut Rx) -> Vec<Arc<Event>> {
+pub(super) fn drain(rx: &mut Rx) -> Vec<Arc<Event>> {
     let mut v = Vec::new();
     while let Ok(e) = rx.try_recv() {
         v.push(e);
@@ -15,23 +15,23 @@ fn drain(rx: &mut Rx) -> Vec<Arc<Event>> {
     v
 }
 
-fn give(s: &mut Sim, id: i32, item: &str, n: u8) {
+pub(super) fn give(s: &mut Sim, id: i32, item: &str, n: u8) {
     let p = s.players.get_mut(&id).unwrap();
     let slot = p.inv.selected;
     let stack = if n == 0 { ItemStack::EMPTY } else { ItemStack::new(items::item_id(item).unwrap(), n) };
     p.inv.set(slot, stack);
 }
 
-fn held(s: &Sim, id: i32) -> (&'static str, u8) {
+pub(super) fn held(s: &Sim, id: i32) -> (&'static str, u8) {
     let st = s.players[&id].inv.held();
     (st.info().name, st.count)
 }
 
-fn survival(s: &mut Sim, id: i32) {
+pub(super) fn survival(s: &mut Sim, id: i32) {
     s.players.get_mut(&id).unwrap().gamemode = 0;
 }
 
-fn block(s: &Sim, p: P) -> String {
+pub(super) fn block(s: &Sim, p: P) -> String {
     let r = registry();
     let st = s.bs(p);
     let props: Vec<String> = r.props(st).map(|(k, v)| format!("{k}={v}")).collect();
@@ -39,15 +39,15 @@ fn block(s: &Sim, p: P) -> String {
 }
 
 /// Right-click the block at `p` with the main hand, on its top face at height `cy`.
-fn click_at(s: &mut Sim, id: i32, p: P, cy: f32) {
+pub(super) fn click_at(s: &mut Sim, id: i32, p: P, cy: f32) {
     s.use_item_on(id, 0, p[0], p[1], p[2], 1, [0.5, cy, 0.5], false);
 }
 
-fn click(s: &mut Sim, id: i32, p: P) {
+pub(super) fn click(s: &mut Sim, id: i32, p: P) {
     click_at(s, id, p, 0.4);
 }
 
-fn sounds(evs: &[Arc<Event>]) -> Vec<&'static str> {
+pub(super) fn sounds(evs: &[Arc<Event>]) -> Vec<&'static str> {
     evs.iter()
         .filter_map(|e| match &**e {
             Event::Sound { java, .. } if !java.is_empty() => Some(*java),
@@ -56,7 +56,7 @@ fn sounds(evs: &[Arc<Event>]) -> Vec<&'static str> {
         .collect()
 }
 
-fn level_events(evs: &[Arc<Event>]) -> Vec<(i32, i32)> {
+pub(super) fn level_events(evs: &[Arc<Event>]) -> Vec<(i32, i32)> {
     evs.iter()
         .filter_map(|e| match &**e {
             Event::LevelEvent { java, data, .. } if *java != 0 => Some((*java, *data)),
@@ -65,7 +65,7 @@ fn level_events(evs: &[Arc<Event>]) -> Vec<(i32, i32)> {
         .collect()
 }
 
-fn items_on_ground(s: &Sim) -> Vec<(&'static str, u8)> {
+pub(super) fn items_on_ground(s: &Sim) -> Vec<(&'static str, u8)> {
     let mut v: Vec<_> = s
         .entities
         .values()
@@ -79,7 +79,7 @@ fn items_on_ground(s: &Sim) -> Vec<(&'static str, u8)> {
 }
 
 /// Every block entity ticks (the test world has no players for hoppers to be near).
-fn tick_block_entities(s: &mut Sim) {
+pub(super) fn tick_block_entities(s: &mut Sim) {
     for (_, list) in s.world.tickers() {
         for p in list {
             if s.ticking.insert(p) {
@@ -90,9 +90,9 @@ fn tick_block_entities(s: &mut Sim) {
     s.tick_machines();
 }
 
-const B: P = [0, -60, 0];
+pub(super) const B: P = [0, -60, 0];
 
-fn with_player(name: &str, block: &str) -> (super::redstone_tests::TestSim, i32, Rx) {
+pub(super) fn with_player(name: &str, block: &str) -> (super::redstone_tests::TestSim, i32, Rx) {
     let mut s = sim(name);
     s.command_setblock(B, block);
     let (id, rx) = join(&mut s, [0.5, -60.0, 2.5]);

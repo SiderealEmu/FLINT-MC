@@ -13,6 +13,7 @@ pub mod advancement;
 pub mod banner;
 pub mod blockfx;
 pub mod attribute;
+pub mod combat;
 pub mod container;
 pub mod damage;
 pub mod effect;
@@ -40,6 +41,7 @@ pub mod command_out;
 pub mod time;
 pub mod transform;
 pub mod spawner;
+pub mod trial;
 pub mod vibration;
 
 pub use item::ItemStack;
@@ -218,8 +220,9 @@ pub enum Event {
     TakeItem { collector: i32, item: i32, count: u8 },
     Equipment { id: i32, equipment: Arc<[ItemStack; 6]> },
     Hurt { id: i32, kind: DamageKind, attacker: Option<i32> },
-    /// A critical hit landed on `id` (sparkles).
-    Crit { id: i32 },
+    /// A critical hit landed on `id` (sparkles); `magic`: the blue ones of a damage
+    /// enchantment (Sharpness...) instead.
+    Crit { id: i32, magic: bool },
     /// Death animation for others.
     Died { id: i32 },
     /// A player started (`Some(hand)`) or stopped using an item (eating animation).
@@ -434,7 +437,10 @@ pub enum ToGame {
     Leave { id: i32 },
     Move { id: i32, pos: Pos },
     Chat { id: i32, msg: String },
-    Swing { id: i32 },
+    /// An arm swing. `reset` restarts the attack cooldown: Java's punch packet does (as in
+    /// vanilla), and a Bedrock swing that hit nothing; a Bedrock swing that comes with an
+    /// attack arrives before it and must not, or every Bedrock hit would count as a spam hit.
+    Swing { id: i32, reset: bool },
     /// Mine a block. `seq` is echoed back in `Event::BlockAck` (Java; 0 for Bedrock).
     Dig { id: i32, action: Dig, x: i32, y: i32, z: i32, seq: i32 },
     /// Right-click on a block face with `hand` (0 main, 1 off). Cursor is within the block.

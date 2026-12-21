@@ -87,6 +87,9 @@ pub const DEATH_INFO: u32 = 189;
 pub const UPDATE_ABILITIES: u32 = 187;
 pub const UPDATE_ADVENTURE_SETTINGS: u32 = 188;
 pub const ITEM_REGISTRY: u32 = 162;
+pub const RESOURCE_PACK_DATA_INFO: u32 = 82;
+pub const RESOURCE_PACK_CHUNK_DATA: u32 = 83;
+pub const RESOURCE_PACK_CHUNK_REQUEST: u32 = 84;
 pub const REQUEST_NETWORK_SETTINGS: u32 = 193;
 // Bedrock has no packet ids 200-299: the numbering jumps from 199 to 300.
 pub const JIGSAW_STRUCTURE_DATA: u32 = 313;

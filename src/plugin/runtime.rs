@@ -21,7 +21,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.2.0";
+pub const API_VERSION: &str = "0.3.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -281,6 +281,19 @@ impl Runtime {
         }
         log::info!("Loaded {} plugin(s) in {:.0} ms", plugins.len(), started.elapsed().as_secs_f64() * 1000.0);
         Some(Runtime { plugins, deadline, commands_dirty: true })
+    }
+
+    /// Ask every plugin what it adds to the game: `(plugin id, item)` for each item. The
+    /// server is not there yet during this call (see `NoServer`).
+    pub fn content(&mut self) -> Vec<(String, CustomItem)> {
+        let deadline = self.deadline;
+        let mut out = Vec::new();
+        for p in &mut self.plugins {
+            if let Some(c) = call(p, &mut NoServer, deadline, None, |b, s| b.call_content(s)) {
+                out.extend(c.items.into_iter().map(|it| (p.info.id.clone(), it)));
+            }
+        }
+        out
     }
 
     /// Call every plugin's `enable` (once, after loading).
