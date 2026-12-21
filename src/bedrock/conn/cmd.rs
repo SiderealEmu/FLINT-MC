@@ -505,7 +505,7 @@ impl Conn {
             }
             CmdEvent::Difficulty(d) => self.send(SET_DIFFICULTY, |b| b.uvar(*d as u32)),
             CmdEvent::NoRespawnBlock => self.message_event(&Text::key("block.minecraft.spawn.not_valid"), false),
-            CmdEvent::TickingState { .. } | CmdEvent::TickingStep(_) | CmdEvent::Camera(_) | CmdEvent::TestHighlight { .. } | CmdEvent::Advancements { .. } | CmdEvent::AdvancementTab(_) => {}
+            CmdEvent::TickingState { .. } | CmdEvent::TickingStep(_) | CmdEvent::Camera(_) | CmdEvent::TestHighlight { .. } | CmdEvent::TestInstanceStatus { .. } | CmdEvent::Advancements { .. } | CmdEvent::AdvancementTab(_) => {}
             CmdEvent::CommandBlock { pos, state, data } => self.open_command_block(*pos, *state, data),
             CmdEvent::StructureEditor { pos, jigsaw } => self.open_structure_editor(*pos, *jigsaw),
             // Java dialogs have no Bedrock screen yet.

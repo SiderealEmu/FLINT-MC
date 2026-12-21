@@ -258,6 +258,7 @@ pub struct Settings {
 }
 
 pub use commands::CmdSettings;
+pub use commands::gametest::TibRequest;
 pub use commands::structblock::{JigsawRequest, SbRequest, bedrock_actor as bedrock_structure_actor};
 
 impl Default for Settings {
@@ -1114,6 +1115,8 @@ impl Sim {
             ToGame::SetStructureBlock { id, pos, request } => self.set_structure_block(id, pos, *request),
             ToGame::SetJigsawBlock { id, pos, request } => self.set_jigsaw_block(id, pos, *request),
             ToGame::JigsawGenerate { id, pos, levels, keep_jigsaws } => self.jigsaw_generate(id, pos, levels, keep_jigsaws),
+            ToGame::SetTestBlock { id, pos, mode, message } => self.set_test_block(id, pos, mode, message),
+            ToGame::TestInstanceAction { id, pos, action, request } => self.test_instance_action(id, pos, action, *request),
             ToGame::Flying { id, on } => {
                 if let Some(p) = self.players.get_mut(&id) {
                     // `handlePlayerAbilities`: only when the abilities allow flying.
@@ -1804,6 +1807,7 @@ impl Sim {
         if runs {
             self.gametest_tick();
         }
+        self.send_tib_changes();
         if self.tick % 6000 == 0 {
             self.save_maps();
         }

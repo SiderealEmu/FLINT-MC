@@ -2147,7 +2147,7 @@ impl Play {
             sb::CHUNK_BATCH_RECEIVED => self.batch_received(),
             sb::PLAYER_LOADED => {}
             sb::SIGN_UPDATE | sb::EDIT_BOOK | sb::BUNDLE_ITEM_SELECTED => self.fx_packet(id, &mut r)?,
-            sb::SET_COMMAND_BLOCK | sb::SET_STRUCTURE_BLOCK | sb::SET_JIGSAW_BLOCK | sb::JIGSAW_GENERATE => self.cmd_packet(id, &mut r)?,
+            sb::SET_COMMAND_BLOCK | sb::SET_STRUCTURE_BLOCK | sb::SET_JIGSAW_BLOCK | sb::JIGSAW_GENERATE | sb::SET_TEST_BLOCK | sb::TEST_INSTANCE_BLOCK_ACTION => self.cmd_packet(id, &mut r)?,
             _ => {}
         }
         Ok(())

@@ -161,6 +161,8 @@ the ender dragon, natural spawning, riding and jockeys.
 - [x] Structure blocks (save, load, corner and data modes, by the editor or by redstone)
   and the jigsaw block editor with its Generate button, on Java and Bedrock
 - [ ] Structure blocks on Bedrock: exporting a structure to a file and the Detect button
+- [x] Test blocks and test instance blocks: their screens on Java (mode and message, test
+  id, size, rotation, run, reset, save), shown to clients once per tick like vanilla
 - [x] `/item` with chiseled bookshelves, decorated pots, shelves and jukeboxes
 - [x] Selectors finding mobs in other dimensions, and `/forceload` for each dimension
 - [ ] Mobs and items moving to another dimension (`/tp` of a mob to another dimension does
