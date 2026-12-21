@@ -44,9 +44,11 @@ fn table() -> Option<&'static [u16]> {
                 shown[s as usize] = reg.with_prop(harp, "powered", "false");
             }
         }
-        for (k, (_, template, _)) in reg.custom().enumerate() {
+        // One spare state for each plugin state (a block that turns has one for each way).
+        for s in reg.vanilla_states..reg.state_count() {
             // Past the last spare state a plugin block looks like the block it copies.
-            shown[reg.vanilla_states + k] = carriers.get(k).copied().unwrap_or(template);
+            let template = reg.template_of(s as u16).unwrap_or(0);
+            shown[s] = carriers.get(s - reg.vanilla_states).copied().unwrap_or(template);
         }
         Some(shown.into_boxed_slice())
     })
@@ -101,9 +103,9 @@ fn variant(reg: &Registry, state: u16) -> String {
     reg.props(state).map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(",")
 }
 
-/// Every note block state by its resource pack name, with the plugin block it carries
-/// (its index) if it carries one.
-pub fn carrier_variants(blocks: usize) -> Vec<(String, Option<usize>)> {
+/// Every note block state by its resource pack name, with the plugin block state it
+/// carries (its index among the `states` plugin states, in state order) if it carries one.
+pub fn carrier_variants(states: usize) -> Vec<(String, Option<usize>)> {
     let reg = registry();
     let Some(b) = reg.block(CARRIER) else { return Vec::new() };
     let mut k = 0;
@@ -113,7 +115,7 @@ pub fn carrier_variants(blocks: usize) -> Vec<(String, Option<usize>)> {
                 k += 1;
                 k - 1
             });
-            (variant(reg, s), carried.filter(|&i| i < blocks))
+            (variant(reg, s), carried.filter(|&i| i < states))
         })
         .collect()
 }
@@ -154,13 +156,14 @@ mod tests {
         assert_eq!(shown(sent), sent);
 
         // plugin blocks: distinct note block states that no real note block is shown as
+        // (the test crate turns six ways: six states, each with a carrier of its own)
         let custom: Vec<u16> = (reg.vanilla_states as u16..reg.state_count() as u16).collect();
-        assert_eq!(custom.len(), 2);
+        assert_eq!(custom.len(), 8);
         let sent: Vec<u16> = custom.iter().map(|&s| shown(s)).collect();
-        assert_ne!(sent[0], sent[1]);
-        let all = carrier_variants(2);
+        assert_eq!(sent.iter().collect::<std::collections::BTreeSet<_>>().len(), 8);
+        let all = carrier_variants(8);
         assert_eq!(all.len(), 1350);
-        assert_eq!(all.iter().filter(|(_, c)| c.is_some()).count(), 2);
+        assert_eq!(all.iter().filter(|(_, c)| c.is_some()).count(), 8);
         for (k, &s) in sent.iter().enumerate() {
             assert_eq!(reg.block_of(s).name, CARRIER);
             assert!(!kept(reg, s));

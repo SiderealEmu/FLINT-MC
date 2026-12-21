@@ -31,7 +31,7 @@
 //! join and cannot be told again.
 
 use super::zip::Zip;
-use super::{BlockDrops, BlockMaterial, CustomBlock, CustomIcon, CustomItem, CustomRecipe, ToolLevel};
+use super::{BlockDrops, BlockMaterial, BlockTurn, CustomBlock, CustomIcon, CustomItem, CustomRecipe, ToolLevel};
 use crate::data::blocks::{self, Custom};
 use crate::data::{items, java_blocks};
 use crate::game::ItemStack;
@@ -108,8 +108,10 @@ pub struct Block {
     pub light: u8,
     pub needs: ToolLevel,
     pub drops: Drops,
-    /// Its pictures' names in Bedrock's block atlas: sides, top, underside.
-    pub textures: [String; 3],
+    /// Its pictures' names in Bedrock's block atlas: sides, top, underside, front.
+    pub textures: [String; 4],
+    /// Whether it turns to face a way, and so how many states it has.
+    pub turn: blocks::Turn,
     /// Its item (an index into `Registry::items`).
     pub item: usize,
 }
@@ -240,6 +242,11 @@ fn block_problem(b: &CustomBlock) -> Option<String> {
         .or_else(|| texture_problem("texture", &b.texture))
         .or_else(|| b.top.as_deref().and_then(|t| texture_problem("top texture", t)))
         .or_else(|| b.bottom.as_deref().and_then(|t| texture_problem("bottom texture", t)))
+        .or_else(|| b.front.as_deref().and_then(|t| texture_problem("front texture", t)))
+        .or_else(|| {
+            (b.front.is_some() && !matches!(b.turns, BlockTurn::Horizontal | BlockTurn::Facing))
+                .then(|| "a front picture is for a block that turns to face a way (horizontal or facing)".into())
+        })
         .or_else(|| (!b.hardness.is_finite() || b.hardness > 1.0e6).then(|| "its hardness is not a number the game can use".into()))
         .or_else(|| {
             (!b.blast_resistance.is_finite() || !(0.0..=3.6e6).contains(&b.blast_resistance)).then(|| "its blast resistance must be 0 to 3,600,000".into())
@@ -288,17 +295,22 @@ pub struct Checked {
 /// left out with an error in the log.
 pub fn check(declared: Declared) -> Checked {
     let mut blocks: Vec<(String, CustomBlock)> = Vec::new();
-    // Plugin blocks beyond the note block's spare states would have no look on Java.
-    let most_blocks = blocks::MAX_CUSTOM.min(java_blocks::CAPACITY);
+    // Plugin block states beyond the note block's spare states would have no look on Java.
+    let most_states = blocks::MAX_CUSTOM.min(java_blocks::CAPACITY);
+    let mut states = 0;
     for (plugin, b) in declared.blocks {
         let id = format!("{plugin}:{}", b.name);
         if let Some(why) = block_problem(&b) {
             log::error!("plugin {plugin}: block \"{}\" is left out: {why}", b.name);
         } else if blocks.iter().any(|(other, _)| *other == id) {
             log::error!("plugin {plugin}: block \"{}\" is declared twice; the first one counts", b.name);
-        } else if blocks.len() >= most_blocks {
-            log::error!("plugin {plugin}: block \"{}\" is left out: the server holds at most {most_blocks} plugin blocks", b.name);
+        } else if states + turn_of(b.turns).states() > most_states {
+            log::error!(
+                "plugin {plugin}: block \"{}\" is left out: the server holds at most {most_states} plugin block states (one for each way a block turns)",
+                b.name
+            );
         } else {
+            states += turn_of(b.turns).states();
             blocks.push((id, b));
         }
     }
@@ -410,6 +422,7 @@ impl Checked {
                     },
                     requires_tool: level != ToolLevel::Hand,
                     loot: if matches!(b.drops, BlockDrops::Nothing) { "" } else { keep(loot_name(id)) },
+                    turn: turn_of(b.turns),
                 }
             })
             .collect()
@@ -515,14 +528,16 @@ impl Registry {
                     textures: [
                         side.clone(),
                         if b.top.is_some() { format!("{side}_top") } else { side.clone() },
-                        if b.bottom.is_some() { format!("{side}_bottom") } else { side },
+                        if b.bottom.is_some() { format!("{side}_bottom") } else { side.clone() },
+                        if b.front.is_some() { format!("{side}_front") } else { side },
                     ],
+                    turn: turn_of(b.turns),
                     item: item_of_block[k],
                 }
             })
             .collect();
-        let block_textures: Vec<[Option<&[u8]>; 3]> =
-            declared.iter().map(|(_, b)| [Some(b.texture.as_slice()), b.top.as_deref(), b.bottom.as_deref()]).collect();
+        let block_textures: Vec<[Option<&[u8]>; 4]> =
+            declared.iter().map(|(_, b)| [Some(b.texture.as_slice()), b.top.as_deref(), b.bottom.as_deref(), b.front.as_deref()]).collect();
         let icons: Vec<Icon> =
             pictures.iter().enumerate().filter_map(|(i, (id, _))| Some(Icon { id: id.clone(), ch: char::from_u32(FIRST_ICON + i as u32)? })).collect();
         let icon_textures: Vec<&[u8]> = pictures.iter().map(|(_, ic)| ic.texture.as_slice()).collect();
@@ -577,9 +592,11 @@ impl Registry {
     /// The plugin block a block state is, if it is one.
     pub fn block_at(&self, state: u16) -> Option<&Block> {
         let reg = blocks::registry();
-        let b = self.blocks.get((state as usize).checked_sub(reg.vanilla_states)?)?;
+        if !reg.is_custom(state) {
+            return None;
+        }
         // The block registry is the one to say what a state is.
-        (reg.block_of(state).name == b.id).then_some(b)
+        self.block(reg.block_of(state).name)
     }
 
     /// A plugin block's state in the block registry.
@@ -707,6 +724,38 @@ pub fn datapack_json(kind: &str, name: &str) -> Option<Arc<serde_json::Value>> {
     get()?.loot_table(name)
 }
 
+/// The plugin blocks' states in the block registry's order: for each, the block (an index
+/// into `blocks`) and which of its ways it stands (an index into its property's values).
+pub fn plugin_states(blocks: &[Block]) -> Vec<(usize, usize)> {
+    blocks.iter().enumerate().flat_map(|(k, b)| (0..b.turn.states()).map(move |way| (k, way))).collect()
+}
+
+/// The turn of a block's model on Java (degrees about x, then about y) for a state: the
+/// model has its front on the north and its top up, as vanilla's furnace and log do.
+fn java_turn(turn: blocks::Turn, way: usize) -> (u32, u32) {
+    let value = turn.property().map_or("", |(_, values, _)| values[way]);
+    match (turn, value) {
+        (blocks::Turn::Axis, "x") => (90, 90),
+        (blocks::Turn::Axis, "z") => (90, 0),
+        (_, "east") => (0, 90),
+        (_, "south") => (0, 180),
+        (_, "west") => (0, 270),
+        (_, "up") => (270, 0),
+        (_, "down") => (90, 0),
+        _ => (0, 0),
+    }
+}
+
+/// The API's word for how a block turns, as the block tables say it.
+fn turn_of(t: BlockTurn) -> blocks::Turn {
+    match t {
+        BlockTurn::Fixed => blocks::Turn::Fixed,
+        BlockTurn::Axis => blocks::Turn::Axis,
+        BlockTurn::Horizontal => blocks::Turn::Horizontal,
+        BlockTurn::Facing => blocks::Turn::Facing,
+    }
+}
+
 /// `gems:ruby` as its two halves.
 fn split(id: &str) -> (&str, &str) {
     id.split_once(':').unwrap_or(("", id))
@@ -733,7 +782,7 @@ fn java_pack(
     items: &[Item],
     item_textures: &[Option<&[u8]>],
     blocks: &[Block],
-    block_textures: &[[Option<&[u8]>; 3]],
+    block_textures: &[[Option<&[u8]>; 4]],
     icons: &[Icon],
     icon_textures: &[&[u8]],
 ) -> JavaPack {
@@ -762,10 +811,21 @@ fn java_pack(
         );
         zip.file(&format!("assets/{ns}/textures/item/{name}.png"), png);
     }
-    for (b, [side, top, bottom]) in blocks.iter().zip(block_textures) {
+    for (b, [side, top, bottom, front]) in blocks.iter().zip(block_textures) {
         let (ns, name) = split(&b.id);
         let at = |part: &str| format!("{ns}:block/{name}{part}");
-        let model = if top.is_none() && bottom.is_none() {
+        let model = if let Some(_) = front {
+            // Vanilla's model for a furnace's or a dispenser's look: the front on the north.
+            serde_json::json!({
+                "parent": "minecraft:block/orientable_with_bottom",
+                "textures": {
+                    "side": at(""),
+                    "front": at("_front"),
+                    "top": at(if top.is_some() { "_top" } else { "" }),
+                    "bottom": at(if bottom.is_some() { "_bottom" } else { "" }),
+                },
+            })
+        } else if top.is_none() && bottom.is_none() {
             serde_json::json!({ "parent": "minecraft:block/cube_all", "textures": { "all": at("") } })
         } else {
             serde_json::json!({
@@ -774,23 +834,34 @@ fn java_pack(
             })
         };
         zip.file(&format!("assets/{ns}/models/block/{name}.json"), &json(model));
-        for (part, png) in [("", side), ("_top", top), ("_bottom", bottom)] {
+        for (part, png) in [("", side), ("_top", top), ("_bottom", bottom), ("_front", front)] {
             if let Some(png) = png {
                 zip.file(&format!("assets/{ns}/textures/block/{name}{part}.png"), png);
             }
         }
     }
     if !blocks.is_empty() {
+        let states = plugin_states(blocks);
         let mut variants = serde_json::Map::new();
-        for (variant, carried) in java_blocks::carrier_variants(blocks.len()) {
-            let model = match carried {
-                Some(k) => {
+        for (variant, carried) in java_blocks::carrier_variants(states.len()) {
+            let shown = match carried {
+                Some(i) => {
+                    let (k, way) = states[i];
                     let (ns, name) = split(&blocks[k].id);
-                    format!("{ns}:block/{name}")
+                    // Turned as vanilla turns its logs, furnaces and dispensers.
+                    let (x, y) = java_turn(blocks[k].turn, way);
+                    let mut v = serde_json::json!({ "model": format!("{ns}:block/{name}") });
+                    if x != 0 {
+                        v["x"] = x.into();
+                    }
+                    if y != 0 {
+                        v["y"] = y.into();
+                    }
+                    v
                 }
-                None => "minecraft:block/note_block".to_string(),
+                None => serde_json::json!({ "model": "minecraft:block/note_block" }),
             };
-            variants.insert(variant, serde_json::json!({ "model": model }));
+            variants.insert(variant, shown);
         }
         zip.file(&format!("assets/minecraft/blockstates/{}.json", java_blocks::CARRIER), &json(serde_json::json!({ "variants": variants })));
     }
@@ -847,7 +918,7 @@ fn bedrock_pack(
     items: &[Item],
     item_textures: &[Option<&[u8]>],
     blocks: &[Block],
-    block_textures: &[[Option<&[u8]>; 3]],
+    block_textures: &[[Option<&[u8]>; 4]],
     icons: &[Icon],
     icon_textures: &[&[u8]],
 ) -> BedrockPack {
@@ -876,7 +947,7 @@ fn bedrock_pack(
         sounds.insert("format_version".into(), serde_json::json!([1, 1, 0]));
         for (b, pngs) in blocks.iter().zip(block_textures) {
             let (ns, name) = split(&b.id);
-            for ((part, key), png) in ["", "_top", "_bottom"].iter().zip(&b.textures).zip(pngs) {
+            for ((part, key), png) in ["", "_top", "_bottom", "_front"].iter().zip(&b.textures).zip(pngs) {
                 if let Some(png) = png {
                     terrain.insert(key.clone(), serde_json::json!({ "textures": format!("textures/blocks/{ns}/{name}{part}") }));
                     files.push((format!("textures/blocks/{ns}/{name}{part}.png"), png.to_vec()));
@@ -973,22 +1044,29 @@ pub mod tests {
             texture: png(16, [150, 20, 40, 255]),
             top: None,
             bottom: None,
+            front: None,
             material: BlockMaterial::Stone,
             hardness: 1.5,
             blast_resistance: 6.0,
             light: 0,
             needs: ToolLevel::Hand,
             drops: BlockDrops::Itself,
+            turns: BlockTurn::Fixed,
         }
+    }
+
+    fn by_turn(customs: &[Custom], name: &str) -> blocks::Turn {
+        customs.iter().find(|c| c.name == name).unwrap().turn
     }
 
     fn drop_of(item: &str, min: u8, max: u8) -> BlockDrops {
         BlockDrops::Items(crate::plugin::BlockDrop { item: item.into(), min, max })
     }
 
-    /// The content behind the two plugin blocks every test build has in its block tables
-    /// (`data::blocks::TEST_STONE` and `TEST_PLANKS`): what a plugin `flint_test` would
-    /// have declared for them, and an item of its own that the planks drop.
+    /// The content behind the plugin blocks every test build has in its block tables
+    /// (`data::blocks::TEST_STONE`, `TEST_PLANKS` and `TEST_CRATE`): what a plugin
+    /// `flint_test` would have declared for them, and an item of its own that the planks
+    /// drop.
     pub fn test_content() -> &'static Registry {
         static R: OnceLock<Registry> = OnceLock::new();
         R.get_or_init(|| {
@@ -1007,10 +1085,18 @@ pub mod tests {
                 drops: drop_of("flint_test:shard", 2, 2),
                 ..block("planks", "Odd Planks")
             };
+            let krate = CustomBlock {
+                material: BlockMaterial::Wood,
+                hardness: 2.5,
+                blast_resistance: 3.0,
+                front: Some(png(16, [40, 30, 20, 255])),
+                turns: BlockTurn::Facing,
+                ..block("crate", "Crate")
+            };
             let shard = CustomItem { max_stack: 16, ..item("shard", "Shard") };
             let declared = Declared {
                 items: vec![("flint_test".into(), shard)],
-                blocks: vec![("flint_test".into(), planks), ("flint_test".into(), stone)],
+                blocks: vec![("flint_test".into(), planks), ("flint_test".into(), stone), ("flint_test".into(), krate)],
                 icons: Vec::new(),
                 recipes: Vec::new(),
                 loot: Vec::new(),
@@ -1218,15 +1304,53 @@ pub mod tests {
             assert_eq!(variants[&variant]["model"], format!("{ns}:block/{name}"));
         }
 
+        // A block that turns: one model with its front on the north, turned on each of its
+        // states' carriers as vanilla turns a dispenser's (tested with the test content).
+        let test = test_content();
+        let java = super::super::zip::read(&test.java.zip);
+        assert_eq!(
+            parsed(&java, "assets/flint_test/models/block/crate.json"),
+            serde_json::json!({
+                "parent": "minecraft:block/orientable_with_bottom",
+                "textures": { "side": "flint_test:block/crate", "front": "flint_test:block/crate_front", "top": "flint_test:block/crate", "bottom": "flint_test:block/crate" },
+            })
+        );
+        assert!(java.iter().any(|(n, _)| n == "assets/flint_test/textures/block/crate_front.png"));
+        let states = parsed(&java, "assets/minecraft/blockstates/note_block.json");
+        let ways = plugin_states(&test.blocks);
+        assert_eq!(ways.len(), 8);
+        let turned: Vec<serde_json::Value> = (0..6)
+            .map(|i| {
+                let (variant, _) = java_blocks::carrier_variants(ways.len()).into_iter().find(|(_, c)| *c == Some(i)).unwrap();
+                states["variants"][&variant].clone()
+            })
+            .collect();
+        let m = "flint_test:block/crate";
+        assert_eq!(
+            turned,
+            [
+                serde_json::json!({ "model": m }),
+                serde_json::json!({ "model": m, "y": 90 }),
+                serde_json::json!({ "model": m, "y": 180 }),
+                serde_json::json!({ "model": m, "y": 270 }),
+                serde_json::json!({ "model": m, "x": 270 }),
+                serde_json::json!({ "model": m, "x": 90 }),
+            ],
+            "north, east, south, west, up, down"
+        );
+        assert_eq!(java_turn(blocks::Turn::Axis, 0), (90, 90), "a log along x");
+        assert_eq!(java_turn(blocks::Turn::Axis, 2), (90, 0), "a log along z");
+        assert_eq!(java_turn(blocks::Turn::Horizontal, 3), (0, 90), "a furnace facing east");
+
         // Bedrock: the pictures in the block atlas, the sounds, the names.
         let bedrock = super::super::zip::read(&reg.bedrock.zip);
         let terrain = parsed(&bedrock, "textures/terrain_texture.json");
         assert_eq!(terrain["texture_name"], "atlas.terrain");
         let crate_block = reg.block("alpha:crate").unwrap();
-        assert_eq!(crate_block.textures, ["flint_alpha_crate", "flint_alpha_crate", "flint_alpha_crate"]);
+        assert_eq!(crate_block.textures, ["flint_alpha_crate", "flint_alpha_crate", "flint_alpha_crate", "flint_alpha_crate"]);
         assert_eq!(terrain["texture_data"]["flint_alpha_crate"]["textures"], "textures/blocks/alpha/crate");
         let ruby = reg.block("gems:ruby_block").unwrap();
-        assert_eq!(ruby.textures, ["flint_gems_ruby_block", "flint_gems_ruby_block_top", "flint_gems_ruby_block"]);
+        assert_eq!(ruby.textures, ["flint_gems_ruby_block", "flint_gems_ruby_block_top", "flint_gems_ruby_block", "flint_gems_ruby_block"]);
         assert_eq!(terrain["texture_data"]["flint_gems_ruby_block_top"]["textures"], "textures/blocks/gems/ruby_block_top");
         assert_eq!(file(&bedrock, "textures/blocks/gems/ruby_block_top.png"), png(16, [255, 0, 0, 255]));
         let sounds = parsed(&bedrock, "blocks.json");
@@ -1272,6 +1396,10 @@ pub mod tests {
                 ("gems".into(), CustomBlock { hardness: f32::NAN, ..block("nan", "NaN") }),
                 ("gems".into(), CustomBlock { top: Some(b"junk".to_vec()), ..block("junk", "Junk") }),
                 ("gems".into(), block("Bad Name", "x")),
+                // a front is for a block that faces a way; a log has none
+                ("gems".into(), CustomBlock { front: Some(png(16, [1, 2, 3, 255])), turns: BlockTurn::Axis, ..block("shaft", "Shaft") }),
+                ("gems".into(), CustomBlock { front: Some(png(16, [1, 2, 3, 255])), turns: BlockTurn::Horizontal, ..block("press", "Press") }),
+                ("gems".into(), CustomBlock { turns: BlockTurn::Axis, ..block("pillar", "Pillar") }),
             ],
             icons: Vec::new(),
             recipes: Vec::new(),
@@ -1280,7 +1408,8 @@ pub mod tests {
         let checked = check(declared);
         let customs = checked.customs();
         let names: Vec<&str> = customs.iter().map(|c| c.name).collect();
-        assert_eq!(names, ["gems:fluff", "gems:log", "gems:odd", "gems:odder", "gems:oddest", "gems:ore"]);
+        assert_eq!(names, ["gems:fluff", "gems:log", "gems:odd", "gems:odder", "gems:oddest", "gems:ore", "gems:pillar", "gems:press"]);
+        assert_eq!((by_turn(&customs, "gems:pillar"), by_turn(&customs, "gems:press")), (blocks::Turn::Axis, blocks::Turn::Horizontal));
         let by = |n: &str| customs.iter().find(|c| c.name == n).unwrap();
         let ore = by("gems:ore");
         assert_eq!((ore.template, ore.tool, ore.tier, ore.requires_tool), ("stone", Some("pickaxe"), 2, true));

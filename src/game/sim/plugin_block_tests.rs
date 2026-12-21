@@ -8,7 +8,7 @@ use super::explosion::Interaction;
 use super::redstone_tests::{sim, st};
 use super::update::*;
 use super::*;
-use crate::data::blocks::{TEST_PLANKS, TEST_STONE};
+use crate::data::blocks::{TEST_CRATE, TEST_PLANKS, TEST_STONE};
 use crate::plugin::content::{self, tests::with_test_blocks};
 
 type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
@@ -102,6 +102,46 @@ fn a_plugin_block_is_placed_by_its_item_and_picked_back() {
     // a vanilla block is still picked by its item
     s.pick_block(id, 0, -61, 0);
     assert_eq!(s.players[&id].inv.held().info().name, "grass_block");
+}
+
+/// A plugin block that turns (the test crate turns six ways, as a dispenser does) is placed
+/// with its front toward the player, and commands name the way it faces as vanilla's.
+#[test]
+fn a_plugin_block_that_turns_faces_the_player_who_placed_it() {
+    let _content = with_test_blocks();
+    let c = content::get().unwrap();
+    let krate = c.block(TEST_CRATE).unwrap();
+    let mut s = sim("plugin_block_turn");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    mode(&mut s, id, 1);
+    hold(&mut s, id, c.stack(&c.items[krate.item], 8));
+    let look = |s: &mut Sim, yaw: f32, pitch: f32| {
+        let p = s.players.get_mut(&id).unwrap();
+        (p.snap.pos.yaw, p.snap.pos.pitch) = (yaw, pitch);
+    };
+    let facing = |s: &Sim, at: [i32; 3]| {
+        let b = s.bs(at);
+        (registry().block_of(b).name, registry().prop(b, "facing"))
+    };
+    // Looking north along the ground: the front faces south, back at the player.
+    look(&mut s, 180.0, 20.0);
+    s.use_item_on(id, 0, 0, -61, -2, 1, [0.5, 1.0, 0.5], false);
+    assert_eq!(facing(&s, [0, -60, -2]), (TEST_CRATE, Some("south")));
+    // Looking east: it faces west.
+    look(&mut s, -90.0, 20.0);
+    s.use_item_on(id, 0, 2, -61, 0, 1, [0.5, 1.0, 0.5], false);
+    assert_eq!(facing(&s, [2, -60, 0]), (TEST_CRATE, Some("west")));
+    // Looking almost straight down: it faces up.
+    look(&mut s, 0.0, 80.0);
+    s.use_item_on(id, 0, 0, -61, 2, 1, [0.5, 1.0, 0.5], false);
+    assert_eq!(facing(&s, [0, -60, 2]), (TEST_CRATE, Some("up")));
+    // Commands take and give the way it faces.
+    s.console_command(&format!("setblock 4 -60 4 {TEST_CRATE}[facing=down]"), false);
+    assert_eq!(s.bs([4, -60, 4]), st(TEST_CRATE, &[("facing", "down")]));
+    let tested = s.console_command(&format!("execute if block 4 -60 4 {TEST_CRATE}[facing=down]"), false).join(" ");
+    assert!(tested.contains("pass"), "{tested}");
+    // Every way it stands is the same block to the plugin content.
+    assert!((0..6).all(|k| c.block_at(registry().block(TEST_CRATE).unwrap().base + k).is_some_and(|b| b.id == TEST_CRATE)));
 }
 
 #[test]
@@ -200,12 +240,18 @@ fn worlds_keep_it_under_its_own_name() {
     // a block of a plugin that is gone is nothing the server knows
     assert_eq!(palette_entry(&Tag::String("gone:block".into())), None);
 
+    // a block that turns keeps the way it faces
+    let up = st(TEST_CRATE, &[("facing", "up")]);
+    assert_eq!(palette_entry(&Tag::Compound(state_nbt(up))), Some(up));
+
     let mut chunk = flat_template();
     chunk.set(3, 4, 5, state);
     chunk.set(4, 4, 5, st(TEST_PLANKS, &[]));
+    chunk.set(5, 4, 5, up);
     let back = Chunk::from_nbt(&chunk.to_nbt(0, 0)).expect("the chunk reads back");
     assert_eq!(back.get(3, 4, 5), state);
     assert_eq!(back.get(4, 4, 5), st(TEST_PLANKS, &[]));
+    assert_eq!(back.get(5, 4, 5), up);
     assert_eq!(back.get(3, 3, 5), ids::GRASS_BLOCK);
 }
 

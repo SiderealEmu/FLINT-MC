@@ -510,9 +510,14 @@ fn plugins_bring_their_own_items() {
         blocks,
         [
             ("ruby_ore", "Ruby Ore", BlockMaterial::Stone, 3.0, 0, ToolLevel::Iron),
-            ("ruby_block", "Block of Ruby", BlockMaterial::Metal, 5.0, 6, ToolLevel::Stone)
+            ("ruby_block", "Block of Ruby", BlockMaterial::Metal, 5.0, 6, ToolLevel::Stone),
+            ("ruby_pillar", "Ruby Pillar", BlockMaterial::Stone, 1.5, 0, ToolLevel::Hand),
+            ("gem_cutter", "Gem Cutter", BlockMaterial::Metal, 5.0, 0, ToolLevel::Hand)
         ]
     );
+    // the pillar lies along an axis as a log does; the cutter faces the player, with a front
+    assert_eq!((declared.blocks[2].1.turns, declared.blocks[3].1.turns), (BlockTurn::Axis, BlockTurn::Facing));
+    assert!(declared.blocks[3].1.front.is_some() && declared.blocks[2].1.front.is_none());
     assert!(matches!(&declared.blocks[0].1.drops, BlockDrops::Items(d) if (d.item.as_str(), d.min, d.max) == ("gems:ruby", 1, 2)));
     assert!(matches!(declared.blocks[1].1.drops, BlockDrops::Itself));
     assert!(declared.blocks[1].1.top.is_some() && declared.blocks[1].1.bottom.is_none());
@@ -536,7 +541,8 @@ fn plugins_bring_their_own_items() {
     let food = sweet.food.as_ref().unwrap();
     assert_eq!((food.nutrition, food.saturation, food.always, sweet.consume_ticks, sweet.max_stack), (6, 9.6, true, 24, 64));
     assert!(sweet.on_consume.contains("minecraft:speed"));
-    assert_eq!(reg.blocks.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(), ["gems:ruby_block", "gems:ruby_ore"]);
+    assert_eq!(reg.blocks.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(), ["gems:gem_cutter", "gems:ruby_block", "gems:ruby_ore", "gems:ruby_pillar"]);
+    assert_eq!(content::plugin_states(&reg.blocks).len(), 6 + 1 + 1 + 3, "a state for each way a block turns");
     assert!(reg.item("gems:ruby_ore").unwrap().block.is_some(), "a block comes with its item");
     // The pictures the plugin carries end up in each edition's pack.
     let java = zip::read(&reg.java.zip);
@@ -972,7 +978,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.13.0", b"flint:plugin/server@0.13.9");
+    let (from, to) = (b"flint:plugin/server@0.14.0", b"flint:plugin/server@0.14.9");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -988,7 +994,7 @@ fn bad_plugin_files_are_refused() {
     let load = |name: &str| load_one(&engine, &linker, &dir, &dir.join(name), 10, &settings(&dir)).map(|p| p.info.id);
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.13.9, but this server has 0.13.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.14.9, but this server has 0.14.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only the first hello loads, and the rest is skipped.

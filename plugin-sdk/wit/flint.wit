@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.13.0;
+package flint:plugin@0.14.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -439,6 +439,9 @@ interface types {
         top: option<list<u8>>,
         /// Another picture for its underside.
         bottom: option<list<u8>>,
+        /// Another picture for its front: the side that faces the player who placed a
+        /// block that turns (`horizontal` or `facing`).
+        front: option<list<u8>>,
         material: block-material,
         /// How long it takes to dig: 0.5 is dirt, 1.5 stone, 3 an ore, 50 obsidian.
         /// 0 breaks at a touch; below 0 nothing but a creative player breaks it.
@@ -450,6 +453,26 @@ interface types {
         /// The least tool that gets its drops.
         needs: tool-level,
         drops: block-drops,
+        /// Whether it turns to face a way when it is placed.
+        turns: block-turn,
+    }
+
+    /// How a block of a plugin's own stands. A block that turns has a state for each
+    /// way, under the property vanilla's blocks of that kind have, so its id can say
+    /// which: `gems:crusher[facing=up]`, `gems:shaft[axis=x]` (in `set-block`, in
+    /// commands, and in what `get-block` and the block events give).
+    enum block-turn {
+        /// It always stands the same way.
+        fixed,
+        /// Like a log: it lies along the line through the face it was placed against
+        /// (`axis` x, y or z, y by default), its top and bottom pictures on its ends.
+        axis,
+        /// Like a furnace: its front faces the player who placed it, one of four ways
+        /// (`facing` north, south, west or east, north by default).
+        horizontal,
+        /// Like a dispenser: its front faces the player who placed it, up and down too
+        /// (`facing` north, east, south, west, up or down, north by default).
+        facing,
     }
 
     /// A small picture of the plugin's own to put in text: chat, titles, boss bars, the

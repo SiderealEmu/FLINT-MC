@@ -50,12 +50,12 @@ pub mod bindings {
 }
 
 pub use bindings::flint::plugin::types::{
-    ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockMaterial, BlockPos, Book, BossBar, BrewingInput,
-    ButtonForm, ChatOutcome, ChunkPos, CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon, CustomItem,
-    CustomRecipe, DbRows, DbValue, Dimension, Direction, DropdownField, Edition, Effect, Enchantment, Entity, ExplodeOutcome, FoodSpec, Form, FormField,
-    FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, Location, LogLevel, LoginOutcome,
-    LootChange, LootEdit, LootEntry, LootPool, MenuClick, MenuItem, Outcome, PermissionSpec, Player, PluginInfo, ProjectileHit, RecipeInput, ServerInfo,
-    ShapedInput, SignOutcome, SliderField, SmithingInput, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Vec3, Weather,
+    ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockMaterial, BlockPos, BlockTurn, Book, BossBar,
+    BrewingInput, ButtonForm, ChatOutcome, ChunkPos, CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon,
+    CustomItem, CustomRecipe, DbRows, DbValue, Dimension, Direction, DropdownField, Edition, Effect, Enchantment, Entity, ExplodeOutcome, FoodSpec, Form,
+    FormField, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, Location, LogLevel,
+    LoginOutcome, LootChange, LootEdit, LootEntry, LootPool, MenuClick, MenuItem, Outcome, PermissionSpec, Player, PluginInfo, ProjectileHit, RecipeInput,
+    ServerInfo, ShapedInput, SignOutcome, SliderField, SmithingInput, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Vec3, Weather,
 };
 
 /// What a plugin can ask of the server.
@@ -67,11 +67,11 @@ pub mod server {
 pub mod prelude {
     pub use crate::server;
     pub use crate::{
-        ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrops, BlockMaterial, BlockPos, Book, BossBar, ChatOutcome, ChunkPos,
-        Command, CommandSender, Content, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomRecipe, DbRows, DbValue, Dimension, Direction, Edition,
-        Effect, Enchantment, Entity, ExplodeOutcome, FoodSpec, Form, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, ItemMenu, ItemStack,
-        Location, LoginOutcome, LootChange, LootPool, MenuClick, Outcome, Player, Plugin, ProjectileHit, SignOutcome, Toast, ToolKind, ToolLevel, ToolSpec,
-        ToolTier, Vec3, Weather,
+        ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrops, BlockMaterial, BlockPos, BlockTurn, Book, BossBar, ChatOutcome,
+        ChunkPos, Command, CommandSender, Content, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomRecipe, DbRows, DbValue, Dimension, Direction,
+        Edition, Effect, Enchantment, Entity, ExplodeOutcome, FoodSpec, Form, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, ItemMenu,
+        ItemStack, Location, LoginOutcome, LootChange, LootPool, MenuClick, Outcome, Player, Plugin, ProjectileHit, SignOutcome, Toast, ToolKind, ToolLevel,
+        ToolSpec, ToolTier, Vec3, Weather,
     };
     pub use crate::{db, http, permission};
 }
@@ -657,12 +657,14 @@ impl CustomBlock {
             texture: texture.to_vec(),
             top: None,
             bottom: None,
+            front: None,
             material: BlockMaterial::Stone,
             hardness: 1.5,
             blast_resistance: 6.0,
             light: 0,
             needs: ToolLevel::Hand,
             drops: BlockDrops::Itself,
+            turns: BlockTurn::Fixed,
         }
     }
     /// What it is made of, which also sets how hard it is to that material's usual
@@ -689,6 +691,18 @@ impl CustomBlock {
     /// Another picture for the underside.
     pub fn bottom(mut self, texture: &[u8]) -> CustomBlock {
         self.bottom = Some(texture.to_vec());
+        self
+    }
+    /// Another picture for the front, the side that faces the player who placed it
+    /// (for a block that turns `Horizontal` or `Facing`).
+    pub fn front(mut self, texture: &[u8]) -> CustomBlock {
+        self.front = Some(texture.to_vec());
+        self
+    }
+    /// It turns to face a way when placed: like a log (`BlockTurn::Axis`), a furnace
+    /// (`Horizontal`) or a dispenser (`Facing`).
+    pub fn turns(mut self, turn: BlockTurn) -> CustomBlock {
+        self.turns = turn;
         self
     }
     /// How long it takes to dig: 0.5 is dirt, 1.5 stone, 3 an ore, 50 obsidian. Below 0

@@ -1,5 +1,6 @@
 //! Items and blocks of a plugin's own: a ruby, a magic wand, ruby tools, a ruby helmet, a
-//! sweet, a smithing template, a tonic, ruby ore and a block of ruby.
+//! sweet, a smithing template, a tonic, ruby ore, a block of ruby, a ruby pillar and a gem
+//! cutter.
 //!
 //! The plugin says what its items and blocks are once, in `content`: a name, a picture
 //! and a few traits each. Flint does the rest for both editions: it builds a resource
@@ -11,7 +12,9 @@
 //! the candied ruby is eaten like the vanilla items they are modelled on, with numbers of
 //! their own. The blocks are placed with their items, dug with the right tool, pushed by
 //! pistons, blown up by TNT and kept by the world: ruby ore needs an iron pickaxe and
-//! drops rubies, the block of ruby glows a little. What else they *do* is up to the
+//! drops rubies, the block of ruby glows a little, the ruby pillar lies along the face it
+//! is placed against as a log does, and the gem cutter's front faces the player who
+//! placed it, as a dispenser's does. What else they *do* is up to the
 //! plugin, through the usual events:
 //!
 //! - redstone ore drops a ruby when a player breaks it;
@@ -25,7 +28,8 @@
 //! table and brewing stand: rubies and blocks of ruby turn into each other, ruby ore
 //! smelts into a ruby, a ruby on a stick is a wand, rubies and sticks make the tools and
 //! the helmet, a ruby and sugar make candied rubies, a block of redstone cuts into
-//! rubies, a ruby upgrade turns a diamond pickaxe into a ruby one (enchantments kept),
+//! rubies, blocks of ruby stack into pillars, iron around a ruby makes a gem cutter, a
+//! ruby upgrade turns a diamond pickaxe into a ruby one (enchantments kept),
 //! and a ruby brewed into an awkward potion makes a ruby tonic.
 //!
 //! It changes the game's loot too: rubies turn up in chests, buried treasure always
@@ -109,6 +113,22 @@ impl Plugin for Gems {
                     .light(6)
                     .needs(ToolLevel::Stone),
             )
+            // A pillar that lies along the face it is placed against, as a log does: its
+            // ends show rings.
+            .block(
+                CustomBlock::new("ruby_pillar", "Ruby Pillar", include_bytes!("../assets/ruby_pillar.png"))
+                    .top(include_bytes!("../assets/ruby_pillar_top.png"))
+                    .bottom(include_bytes!("../assets/ruby_pillar_top.png"))
+                    .turns(BlockTurn::Axis),
+            )
+            // A machine whose front (a saw blade) faces the player who placed it, up and
+            // down too, as a dispenser's does.
+            .block(
+                CustomBlock::new("gem_cutter", "Gem Cutter", include_bytes!("../assets/gem_cutter.png"))
+                    .material(BlockMaterial::Metal)
+                    .front(include_bytes!("../assets/gem_cutter_front.png"))
+                    .turns(BlockTurn::Facing),
+            )
             // A picture for text: the ruby again, as tall as a line.
             .icon(CustomIcon::new("gem", include_bytes!("../assets/ruby.png")))
             // Recipes, at the game's own crafting table, furnaces and stonecutter: nine
@@ -116,6 +136,8 @@ impl Plugin for Gems {
             // into a ruby; a ruby on a stick makes the wand; a block of redstone cuts
             // into rubies.
             .recipe(CustomRecipe::shaped("ruby_block", &["###", "###", "###"]).key('#', RUBY).makes(RUBY_BLOCK, 1))
+            .recipe(CustomRecipe::shaped("ruby_pillar", &["#", "#"]).key('#', RUBY_BLOCK).makes("gems:ruby_pillar", 2))
+            .recipe(CustomRecipe::shaped("gem_cutter", &["III", "IRI", "III"]).key('I', "minecraft:iron_ingot").key('R', RUBY).makes("gems:gem_cutter", 1))
             .recipe(CustomRecipe::shapeless("ruby", &[RUBY_BLOCK]).makes(RUBY, 9))
             .recipe(
                 CustomRecipe::cooking("ruby_from_ore", RUBY_ORE)

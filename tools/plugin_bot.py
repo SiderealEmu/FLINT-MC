@@ -11,7 +11,8 @@
 # the resource pack Flint builds is offered while joining and downloads from the game
 # port, the items arrive with their look and name, and the plugin works with them by id.
 # Its blocks (ruby ore, block of ruby) are checked too: their models ride on spare note
-# block states in the pack, they are placed with their items, a Java client is sent a
+# block states in the pack (a block that turns, the gem cutter or the ruby pillar, on one
+# for each way, its model turned), they are placed with their items, a Java client is sent a
 # state it knows, digging them in survival is done by the server at their own speed, and
 # they drop what the plugin said. Its loot changes (rubies from zombies instead of rotten
 # flesh, a block of ruby in buried treasure), its smithing recipe (at a smithing table) and
@@ -462,8 +463,25 @@ def gems(op, user, out, host, port):
     except Exception as e:
         states, cubes, block_item = {}, [repr(e), None], {}
     own = {k: v.get('model') for k, v in states.items() if v.get('model') != 'minecraft:block/note_block'}
-    expect(len(states) == 1350 and own == {'instrument=harp,note=0,powered=true': 'gems:block/ruby_block', 'instrument=harp,note=1,powered=true': 'gems:block/ruby_ore'},
-           f'each block has a note block state of its own in the pack, the others stay note blocks ({len(states)} states, {own})')
+    # One state for each way a block turns (the gem cutter six, the ruby pillar three), in
+    # the order of the blocks' ids, turned as vanilla turns a dispenser's or a log's model.
+    spare = lambda n: f'instrument=harp,note={n},powered=true'
+    cutter, pillar = 'gems:block/gem_cutter', 'gems:block/ruby_pillar'
+    turns = [{}, {'y': 90}, {'y': 180}, {'y': 270}, {'x': 270}, {'x': 90}]
+    want = {spare(k): {'model': cutter, **t} for k, t in enumerate(turns)}
+    want.update({spare(6): {'model': 'gems:block/ruby_block'}, spare(7): {'model': 'gems:block/ruby_ore'},
+                 spare(8): {'model': pillar, 'x': 90, 'y': 90}, spare(9): {'model': pillar}, spare(10): {'model': pillar, 'x': 90}})
+    got = {k: v for k, v in states.items() if v.get('model') != 'minecraft:block/note_block'}
+    expect(len(states) == 1350 and got == want,
+           f'each block state has a note block state of its own in the pack, turned the way it faces; the others stay note blocks ({len(states)} states, {got})')
+    try:
+        turned = [json.loads(z.read(f'assets/gems/models/block/{n}.json')) for n in ('gem_cutter', 'ruby_pillar')]
+    except Exception as e:
+        turned = [repr(e)]
+    expect(turned == [{'parent': 'minecraft:block/orientable_with_bottom', 'textures': {'side': 'gems:block/gem_cutter', 'front': 'gems:block/gem_cutter_front', 'top': 'gems:block/gem_cutter', 'bottom': 'gems:block/gem_cutter'}},
+                      {'parent': 'minecraft:block/cube_bottom_top', 'textures': {'side': 'gems:block/ruby_pillar', 'top': 'gems:block/ruby_pillar_top', 'bottom': 'gems:block/ruby_pillar_bottom'}}]
+           and 'assets/gems/textures/block/gem_cutter_front.png' in names,
+           f'a block that faces a way has vanilla\'s furnace model with its front on the north, a pillar the log\'s ({turned})')
     expect(cubes == [{'parent': 'minecraft:block/cube_all', 'textures': {'all': 'gems:block/ruby_ore'}},
                      {'parent': 'minecraft:block/cube_bottom_top', 'textures': {'side': 'gems:block/ruby_block', 'top': 'gems:block/ruby_block_top', 'bottom': 'gems:block/ruby_block'}}]
            and block_item == {'model': {'type': 'minecraft:model', 'model': 'gems:block/ruby_block'}}
@@ -562,7 +580,7 @@ def gems(op, user, out, host, port):
     left = list(op.run('clear PlugOp gems:ruby 2')) + list(op.run('gems count'))
     expect(any('You hold 22 rubies' in x for x in r) and any('You hold 20 rubies' in x for x in left), f'/give and /clear know the plugin\'s items by id ({r}, {left})')
 
-    states = gem_blocks(op, carrier, own)
+    states = gem_blocks(op, carrier, own, states)
     companion(op, out, *states)
 
     # Players without the operator level get the plugin's answer, not its items...
@@ -985,12 +1003,13 @@ def lying(op, item):
     stacks = [m for l in op.run('execute as @e[type=item,nbt={Item:{components:{"minecraft:custom_data":{"flint:item":"%s"}}}}] run data get entity @s Item.count' % item) for m in re.findall(r'data: (\d+)', l)]
     return sum(int(n) for n in stacks)
 
-def gem_blocks(op, carrier, own):
+def gem_blocks(op, carrier, own, pack_states):
     """The gems plugin's blocks, as a Java client without anything installed meets them:
     ruby ore (stone, hardness 3, needs an iron pickaxe, drops rubies) and the block of
     ruby (metal, hardness 5, needs a stone pickaxe, drops itself). The operator holds the
     wand, rubies, 8 ruby ore and 8 blocks of ruby in hotbar slots 0 to 3. `own` is the
-    pack's word on which note block state shows which of the blocks."""
+    pack's word on which note block state shows which of the blocks, `pack_states` the
+    pack's note block variants as they are."""
     op.run('kill @e[type=item]')
     op.run('tp PlugOp 80.5 ~ 80.5', 0.6)
     x, fy, z = 80, int(round(op.pos[1])), 80
@@ -1056,6 +1075,44 @@ def gem_blocks(op, carrier, own):
     op.run('setblock %d %d %d minecraft:air' % (pillar[0], pillar[1] + 1, pillar[2]))
     slots = [op.slots.get((0, k)) for k in (38, 39)]
     expect(slots == [(carrier, 8), (carrier, 8)], f'creative players keep their blocks ({slots})')
+
+    # Blocks that turn: the gem cutter's front faces the player who places it, as a
+    # dispenser's does, and the ruby pillar lies along the face it is placed against, as a
+    # log does. Each way is a state of its own, sent as the note block state that the pack
+    # turns that way.
+    def variant(state):
+        note = (state - (harp0 - 1)) // 2
+        return pack_states.get(f'instrument=harp,note={note},powered=true', {})
+    op.run('item replace entity PlugOp hotbar.7 with gems:gem_cutter 4')
+    op.run('item replace entity PlugOp hotbar.8 with gems:ruby_pillar 4')
+    op.send(54, struct.pack('>h', 7)); op.pump(0.2)
+    cutter_at = (x - 2, fy, z)
+    faced = []
+    for yaw, pitch, way in ((0.0, 20.0, 'north'), (90.0, 20.0, 'east'), (0.0, 85.0, 'up')):
+        op.look(yaw, pitch); op.pump(0.15)
+        op.events.clear()
+        op.use_on(cutter_at[0], gy, cutter_at[2], 1); op.pump(0.4)
+        sent = updates(op, cutter_at)
+        faced.append((way, passed(op, 'if block %d %d %d gems:gem_cutter[facing=%s]' % (cutter_at + (way,))), {k: v for k, v in variant(sent[-1]).items() if k != 'model'} if sent else None))
+        op.run('setblock %d %d %d minecraft:air' % cutter_at)
+    expect(faced == [('north', True, {}), ('east', True, {'y': 90}), ('up', True, {'x': 270})],
+           f'a block that faces a way faces the player who placed it, and is shown turned that way ({faced})')
+    op.look(0.0, 20.0); op.pump(0.1)
+    side_of = (x - 4, fy, z + 3)
+    op.run('setblock %d %d %d minecraft:stone' % side_of)
+    op.send(54, struct.pack('>h', 8)); op.pump(0.2)
+    op.events.clear()
+    op.use_on(*side_of, 5); op.pump(0.4)
+    lying_at = (side_of[0] + 1, side_of[1], side_of[2])
+    sent = updates(op, lying_at)
+    shown_as = variant(sent[-1]) if sent else {}
+    expect(passed(op, 'if block %d %d %d gems:ruby_pillar[axis=x]' % lying_at) and shown_as == {'model': 'gems:block/ruby_pillar', 'x': 90, 'y': 90},
+           f'a pillar placed against the east face of a block lies east to west ({sent}, {shown_as})')
+    op.run('setblock %d %d %d minecraft:air' % side_of)
+    op.run('setblock %d %d %d minecraft:air' % lying_at)
+    op.run('item replace entity PlugOp hotbar.7 with minecraft:air')
+    op.run('item replace entity PlugOp hotbar.8 with minecraft:air')
+    op.send(54, struct.pack('>h', 0)); op.pump(0.2)
 
     # Vanilla commands know the blocks by id.
     spare = (x + 4, fy, z)
@@ -1165,6 +1222,8 @@ def companion(op, out, ore_state, block_state):
            f'every Java client is sent a table of the plugin blocks and the note block states that carry them ({t}, {ore_state}, {block_state})')
     # Stone (state 1) and a block of iron; an iron pickaxe for the ore (its tool material is
     # diamond ore's), a stone one for the block (iron ore's).
+    cutters = [b['carrier'] for b in (t['blocks'] if t else []) if b['id'] == 'gems:gem_cutter']
+    expect(len(cutters) == 6 and len(set(cutters)) == 6, f'a block that turns has a row for each way it stands ({cutters})')
     expect(ore and blk and (ore['hardness'], ore['light'], ore['tool'], ore['requires'], ore['template']) == (3.0, 0, 'pickaxe', True, 1)
            and (blk['hardness'], blk['light'], blk['tool'], blk['requires']) == (5.0, 6, 'pickaxe', True) and blk['template'] not in (1, ore_state)
            and ore['witness'] > 0 and blk['witness'] > 0 and ore['witness'] != blk['witness'],
