@@ -1,0 +1,279 @@
+//! Surface chunks for players' far view (`worldgen::far`).
+//!
+//! Past `real_distance` chunks from a player nothing needs to tick or be touched, so a
+//! player is sent what such a chunk looks like from above instead of the real chunk: far
+//! cheaper to make, never saved and never ticked. This cache holds them while a player can
+//! see them. The world itself never reads them: when a player comes near, the real chunk
+//! is made as always and replaces the surface chunk on that player's screen.
+//!
+//! A chunk that exists for real (loaded, or saved by an earlier visit) is shown as it is,
+//! so what players built is seen from afar too.
+
+use super::encode::{BedrockChunk, JavaChunk};
+use super::pipeline::{self, Pipeline};
+use super::{Chunk, ChunkPos, World};
+use parking_lot::Mutex;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, OnceLock};
+
+/// How far real chunks and surface chunks reach (the `[far_terrain]` settings).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FarOptions {
+    /// Chunks around a player that are real.
+    pub real_distance: i32,
+    /// How far a player sees at most, surface chunks included.
+    pub view_distance: i32,
+}
+
+/// What a player beyond `real_distance` is sent for one chunk.
+struct FarChunk {
+    chunk: Arc<Chunk>,
+    java: OnceLock<Arc<JavaChunk>>,
+    bedrock: OnceLock<Arc<BedrockChunk>>,
+}
+
+#[derive(Default)]
+struct State {
+    chunks: Mutex<HashMap<ChunkPos, Arc<FarChunk>>>,
+    /// Asked of the far pipeline and not delivered yet.
+    pending: Mutex<HashSet<ChunkPos>>,
+}
+
+impl pipeline::Host for State {
+    fn existing(&self, pos: ChunkPos) -> Option<Chunk> {
+        self.chunks.lock().get(&pos).map(|f| (*f.chunk).clone())
+    }
+
+    fn deliver(&self, pos: ChunkPos, chunk: Chunk) {
+        self.chunks.lock().insert(pos, Arc::new(FarChunk { chunk: Arc::new(chunk), java: OnceLock::new(), bedrock: OnceLock::new() }));
+        self.pending.lock().remove(&pos);
+    }
+}
+
+pub(super) struct Far {
+    pub opts: FarOptions,
+    pipeline: Arc<Pipeline>,
+    state: Arc<State>,
+    /// Where players were lately (chunk and the time in seconds), to know what to keep.
+    viewers: Mutex<Vec<(ChunkPos, u32)>>,
+}
+
+impl Far {
+    /// `ready`: the channel on which the world tells connections that a chunk is ready.
+    pub fn new(generator: super::worldgen::terrain::Generator, threads: usize, ready: tokio::sync::broadcast::Sender<ChunkPos>, opts: FarOptions) -> Self {
+        let state = Arc::new(State::default());
+        let pipeline = Pipeline::far(generator, threads, ready);
+        let host: Arc<dyn pipeline::Host> = state.clone();
+        pipeline.set_host(Arc::downgrade(&host));
+        Far { opts, pipeline, state, viewers: Mutex::new(Vec::new()) }
+    }
+
+    pub fn stop(&self) {
+        self.pipeline.stop();
+    }
+
+    /// A player is at `center` now.
+    pub fn viewer(&self, center: ChunkPos, now: u32) {
+        let mut v = self.viewers.lock();
+        v.retain(|(c, _)| *c != center);
+        v.push((center, now));
+    }
+
+    /// The real chunk at `pos` changed on disk: what the cache holds of it is out of date.
+    pub fn forget(&self, pos: ChunkPos) {
+        self.state.chunks.lock().remove(&pos);
+    }
+
+    /// Drop what no player can see any more. Returns how many chunks went.
+    pub fn evict(&self, now: u32) -> usize {
+        let centers: Vec<ChunkPos> = {
+            let mut v = self.viewers.lock();
+            v.retain(|(_, t)| now.saturating_sub(*t) < 30);
+            v.iter().map(|(c, _)| *c).collect()
+        };
+        let r = self.opts.view_distance;
+        let near = |p: ChunkPos, extra: i32| centers.iter().any(|c| (p.x - c.x).abs() <= r + extra && (p.z - c.z).abs() <= r + extra);
+        let n = {
+            let mut chunks = self.state.chunks.lock();
+            let before = chunks.len();
+            chunks.retain(|p, _| near(*p, 2));
+            before - chunks.len()
+        };
+        // The pipeline keeps a margin: the steps of a chunk at the edge need its neighbours.
+        let gone = self.pipeline.trim(|p| near(p, 5));
+        let mut pending = self.state.pending.lock();
+        for p in gone {
+            pending.remove(&p);
+        }
+        n
+    }
+
+    /// (surface chunks held, chunks in the far pipeline, chunks asked for).
+    pub fn stats(&self) -> (usize, usize, usize) {
+        let (slots, wanted) = self.pipeline.stats();
+        (self.state.chunks.lock().len(), slots, wanted)
+    }
+}
+
+impl World {
+    /// The far view settings, when this world sends surface chunks.
+    pub fn far_options(&self) -> Option<FarOptions> {
+        self.far.as_ref().map(|f| f.opts)
+    }
+
+    /// (surface chunks held, chunks in the far pipeline, chunks asked for), for diagnostics.
+    pub fn far_stats(&self) -> Option<(usize, usize, usize)> {
+        self.far.as_ref().map(|f| f.stats())
+    }
+
+    /// What to show of the chunk at `pos` to a player who is far from it, if it is ready:
+    /// the real chunk if there is one, else a surface chunk (queued if not made yet).
+    fn far_source(&self, pos: ChunkPos) -> Option<Result<Arc<super::LiveChunk>, Arc<FarChunk>>> {
+        if let Some(l) = self.loaded(pos) {
+            return Some(Ok(l));
+        }
+        let Some(far) = &self.far else {
+            return self.try_live(pos).map(Ok);
+        };
+        if let Some(f) = far.state.chunks.lock().get(&pos) {
+            return Some(Err(f.clone()));
+        }
+        if far.state.pending.lock().contains(&pos) {
+            return None;
+        }
+        // Saved by an earlier visit: show it as it was left, without loading it into the
+        // world (it does not tick for someone who only sees it from afar).
+        if let Some(c) = self.load(pos) {
+            let f = Arc::new(FarChunk { chunk: Arc::new(c), java: OnceLock::new(), bedrock: OnceLock::new() });
+            far.state.chunks.lock().insert(pos, f.clone());
+            return Some(Err(f));
+        }
+        if far.state.pending.lock().insert(pos) {
+            far.pipeline.request(pos);
+        }
+        None
+    }
+
+    /// Java chunk packet tail for a chunk far from the player, if it is ready.
+    pub fn java_far_ready(&self, pos: ChunkPos) -> Option<Arc<JavaChunk>> {
+        Some(match self.far_source(pos)? {
+            Ok(live) => self.java_encode(live),
+            Err(f) => f.java.get_or_init(|| Arc::new(JavaChunk::build(&f.chunk, self.compression_level, self.java_raw_below))).clone(),
+        })
+    }
+
+    /// Bedrock chunk packet tail for a chunk far from the player, if it is ready.
+    pub fn bedrock_far_ready(&self, pos: ChunkPos) -> Option<Arc<BedrockChunk>> {
+        Some(match self.far_source(pos)? {
+            Ok(live) => self.bedrock_encode(live, pos),
+            Err(f) => f.bedrock.get_or_init(|| Arc::new(BedrockChunk::build(&f.chunk, self.compression_level, pos))).clone(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::GenOptions;
+    use crate::world::chunk;
+    use crate::world::light::LightView;
+    use std::time::{Duration, Instant};
+
+    /// Poll until every chunk of the square is ready (surface chunks arrive on threads).
+    fn wait_far(w: &World, center: ChunkPos, r: i32) -> Duration {
+        let t = Instant::now();
+        loop {
+            let mut left = 0;
+            for dz in -r..=r {
+                for dx in -r..=r {
+                    left += w.java_far_ready(ChunkPos { x: center.x + dx, z: center.z + dz }).is_none() as i32;
+                }
+            }
+            if left == 0 {
+                return t.elapsed();
+            }
+            assert!(t.elapsed() < Duration::from_secs(120), "{left} surface chunks never arrived");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Surface chunks are made on request, lit, encoded for both editions, dropped when no
+    /// player is near, made again on the next request, and give way to real chunks.
+    #[test]
+    fn far_cache_lifecycle() {
+        if !std::path::Path::new("cache").exists() && std::env::var("FLINT_CACHE").is_err() {
+            eprintln!("skipped: no vanilla data");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("flint-far-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let opts = GenOptions { level_type: "normal".into(), seed: "12345".into(), threads: 2, far: Some(FarOptions { real_distance: 3, view_distance: 6 }) };
+        let w = World::open_with(&dir, 1, 256, &opts).unwrap();
+        assert_eq!(w.far_options(), Some(FarOptions { real_distance: 3, view_distance: 6 }));
+        let center = ChunkPos { x: 40, z: -30 };
+        let loaded = w.loaded_chunks();
+        w.save_all();
+        w.keep_loaded(center, 3);
+        let took = wait_far(&w, center, 6);
+        let (held, slots, wanted) = w.far_stats().unwrap();
+        eprintln!("169 surface chunks in {:.0} ms; cache {held}, pipeline slots {slots}", took.as_secs_f64() * 1e3);
+        assert_eq!((held, wanted), (169, 0));
+        // Nothing of it is in the world: no chunk is loaded, nothing is saved.
+        assert_eq!(w.loaded_chunks(), loaded);
+        assert_eq!(w.save_all(), 0);
+        // A surface chunk has ground, sky light above it and none deep inside it.
+        let f = w.far.as_ref().unwrap().state.chunks.lock().get(&center).unwrap().clone();
+        let top = f.chunk.heightmaps[chunk::HM_WORLD_SURFACE][0] as i32;
+        assert!(top > 64, "ground at {top}");
+        assert_eq!(f.chunk.light(true, 0, top + 16 + 1, 0), 15);
+        assert_eq!(f.chunk.light(true, 0, 16 + 8, 0), 0);
+        assert!(w.bedrock_far_ready(center).is_some());
+        // The player goes far away: at the next clean-up everything here is dropped.
+        w.far.as_ref().unwrap().viewers.lock().clear();
+        w.keep_loaded(ChunkPos { x: 500, z: 500 }, 3);
+        w.unload_idle(1000);
+        // (Chunks a worker is busy with stay until the clean-up after.)
+        let t = Instant::now();
+        while w.far_stats().unwrap() != (0, 0, 0) {
+            assert!(t.elapsed() < Duration::from_secs(20), "left: {:?}", w.far_stats());
+            std::thread::sleep(Duration::from_millis(20));
+            w.unload_idle(1000);
+        }
+        // And comes back: it is all made again, the same.
+        w.far.as_ref().unwrap().viewers.lock().clear();
+        w.keep_loaded(center, 3);
+        wait_far(&w, center, 6);
+        let again = w.far.as_ref().unwrap().state.chunks.lock().get(&center).unwrap().clone();
+        for (a, b) in f.chunk.sections.iter().zip(&again.chunk.sections) {
+            for i in 0..4096 {
+                assert_eq!(a.blocks.get(i), b.blocks.get(i));
+            }
+        }
+        // Part of it is dropped while the rest stays; the dropped part is made again.
+        w.far.as_ref().unwrap().viewers.lock().clear();
+        w.keep_loaded(ChunkPos { x: center.x + 10, z: center.z }, 3);
+        w.unload_idle(1000);
+        let (held, _, _) = w.far_stats().unwrap();
+        assert!(held > 0 && held < 169, "{held} kept");
+        w.keep_loaded(center, 3);
+        wait_far(&w, center, 6);
+        // The real chunk, once made, is what far viewers get too.
+        let real = w.read_chunk(center, |c| c.clone());
+        assert!(w.far.as_ref().unwrap().state.chunks.lock().get(&center).is_none());
+        let shown = w.java_far_ready(center).unwrap();
+        let direct = w.java_chunk_ready(center).unwrap();
+        assert!(Arc::ptr_eq(&shown, &direct));
+        // Saved and unloaded, it is shown from disk without being loaded again.
+        assert!(w.save_all() >= 1);
+        w.unload_idle(0);
+        assert!(!w.is_loaded(center));
+        w.keep_loaded(center, 3);
+        assert!(w.java_far_ready(center).is_some());
+        assert!(!w.is_loaded(center));
+        let from_disk = w.far.as_ref().unwrap().state.chunks.lock().get(&center).unwrap().clone();
+        assert_eq!(from_disk.chunk.heightmaps, real.heightmaps);
+        w.stop_generation();
+        drop(w);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
