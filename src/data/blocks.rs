@@ -156,6 +156,23 @@ fn strip(name: &str) -> &str {
 }
 
 impl Registry {
+    /// A block's id in vanilla's block registry, which is what the Java protocol means by a
+    /// block (block events, the mined statistics). The registry is in state id order;
+    /// `blocks` is in name order.
+    pub fn network_id(&self, block: u16) -> u32 {
+        static IDS: OnceLock<Vec<u16>> = OnceLock::new();
+        let ids = IDS.get_or_init(|| {
+            let mut order: Vec<u16> = (0..self.blocks.len() as u16).collect();
+            order.sort_by_key(|&i| self.blocks[i as usize].base);
+            let mut ids = vec![0; order.len()];
+            for (rank, i) in order.into_iter().enumerate() {
+                ids[i as usize] = rank as u16;
+            }
+            ids
+        });
+        ids.get(block as usize).copied().unwrap_or(0) as u32
+    }
+
     #[inline]
     pub fn info(&self, state: u16) -> &StateInfo {
         &self.info[state as usize]

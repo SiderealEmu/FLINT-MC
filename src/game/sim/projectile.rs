@@ -1328,6 +1328,9 @@ impl Sim {
         match kind::of(state) {
             Kind::Target => {
                 self.target_hit(state, p, b.face, b.pos, pj::class(m.ty) == Some(Class::Arrow));
+                if let Some(o) = owner.filter(|o| o.player) {
+                    self.award_custom(o.id, crate::game::stats::custom::TARGET_HIT, 1);
+                }
             }
             Kind::Bell => {
                 self.bell_hit(state, p, b.face, b.pos[1] - p[1] as f64);
@@ -2300,6 +2303,7 @@ impl Sim {
         let mut m = pj::from_shooter(t, &s, stack.clone(), None);
         pj::shoot_from_rotation(&mut m, &s, s.pitch, s.yaw, y_off, pow, 1.0);
         self.add_mob(m);
+        self.award_item_stat(id, crate::game::stats::USED, stack.id, 1);
         let p = self.players.get_mut(&id).unwrap();
         if p.gamemode != 1 {
             let mut st = stack.clone();

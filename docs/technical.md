@@ -127,9 +127,11 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   vanilla's loot tables (tools, Silk Touch and Fortune), mining speed by tool, enchantment and
   effects, item entities you can drop and pick up, experience orbs, health, hunger, saturation
   and exhaustion, natural regeneration and starvation, fall and void damage, melee PvP with
-  attack cooldown, critical hits, knockback and armour, eating, death messages, death drops
-  and respawn. Player data (inventory, health, food, XP, position) is saved in vanilla's
-  `players/data/<uuid>.dat` format, and vanilla 26.4.1 reads Flint's saves.
+  attack cooldown, critical hits, sweeping, knockback and armour, eating, death messages,
+  death drops and respawn. Java and Bedrock players fight by one set of rules, Java's by
+  default or Bedrock's ([Combat and reach](combat.md)). Player data (inventory, health,
+  food, XP, position) is saved in vanilla's `players/data/<uuid>.dat` format, and vanilla
+  26.4.1 reads Flint's saves.
 - Creative mode: Java creative inventory, and Bedrock's creative inventory with vanilla's
   1,930 entries in 124 groups (enchanted books, potions, goat horns and so on).
 - Bedrock uses server-authoritative inventory (item stack requests): moves, swaps, drops,
@@ -296,6 +298,22 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   turns away wrong items and players it already paid. Clients get vanilla's level events
   and update tags on Java and the matching particles, animations, sounds and block
   actors on Bedrock. `/data get block` reads the live state of all three spawner blocks.
+- Player statistics, ported from vanilla 26.4.1's `ServerStatsCounter` and the
+  `awardStat` calls around the game: the nine kinds (blocks mined, items crafted, used,
+  broken, picked up and dropped, mobs killed and killed by, and the 78 general ones such
+  as play time, distances on foot, swimming, climbing, flying, gliding and riding, jumps,
+  damage dealt, taken, blocked and absorbed, deaths, kills, animals bred, fish caught,
+  and the blocks a player opens or uses). Each player's counters are saved in vanilla's
+  own file, `players/stats/<uuid>.json`, so a vanilla world's statistics carry over both
+  ways. Java's Statistics screen asks and gets whatever changed since it last asked.
+  Bedrock has no such screen, but Bedrock players are counted the same. Scoreboard
+  objectives with a statistic as their criterion (`minecraft.custom:minecraft.jump`,
+  `minecraft.mined:minecraft.stone`) follow the counters. Other code reads a counter
+  with `Sim::stat_value` (phantoms need the time since the last rest) and adds to one
+  with `Sim::award_stat`, or `Player::stat_later` where only the player is at hand.
+  Not counted yet: cauldrons, villagers, raids, lecterns and campfires, the
+  cleaning of armour, banners and shulker boxes, damage a mob absorbed or resisted, and
+  the "used" count of bows, flint and steel, spawn eggs and a few other items.
 - Water and lava (both editions), ported from vanilla 26.4.1's flowing fluids: water
   spreads 7 blocks and lava 3 (with vanilla's random delay for lava climbing back), each
   heading for the nearest drop, through and around blocks by their real shapes (slabs,
@@ -459,6 +477,13 @@ public_address = ""           # IPs to offer NetherNet clients (comma-separated)
                               # address the client reached plus the local address
 tls_cert = ""                 # PEM certificate chain for HTTPS signaling (no trust prompt)
 tls_key = ""                  # its private key
+
+[combat]                  # one set of fighting rules for both editions, see docs/combat.md
+rules = "java"            # java | bedrock; single rules (attack_cooldown, sweep_attacks,
+                          # weapon_damage, critical_hits, knockback) can be set on their own
+entity_reach_buffer = 3.0 # blocks past a player's own reach a hit still counts (lag)
+block_reach_buffer = 1.0  # the same for breaking, placing and using blocks
+bedrock_cooldown_indicator = "actionbar"   # Bedrock's cooldown meter: actionbar | title | off
 
 [rcon]                    # remote console; stays off without a password
 enabled = false
@@ -817,6 +842,19 @@ identity, so a login naming a player who is already on the console is taken as a
   sleep) runs with `btrial.js` (19 checks) watching from a Bedrock client, and passes all
   47 checks against a real vanilla 26.4.1 server too. Vanilla's codecs decoded all 45,903
   packets of the two Java players.
+- **Statistics.** Unit tests cover the counters and their save file, the four clocks and
+  what a death resets, each way of moving, scores following a statistic, the answer to a
+  request, and clicks, kills and sleep counted by the game itself.
+  [`tools/stats_bot.py`](../tools/stats_bot.py) plays in survival and asks for its
+  statistics after each step (17 checks: the clocks, sneaking, 400 cm walked and 400
+  sprinted, a jump, a five block fall and its damage, a stone mined with a pickaxe and
+  picked up, a drop, a placed block, crafted planks, an opened chest, a killed pig, a
+  death, two scoreboard objectives, and everything read back after joining again). It
+  passes all 17 against a real vanilla 26.4.1 server too, and the statistics files the two
+  servers saved for the run hold the same entries with the same values, apart from the
+  clocks. [`bstats.js`](../tools/bedrock_tests/bstats.js) does the like from a Bedrock
+  client and reads the saved file (16 checks). Vanilla's codecs decoded all 3,511 packets
+  of the Java run.
 - **Plugins.** Unit tests run the example plugins with a stand-in game: events,
   commands, command clashes, timers, saved files, and a plugin that misbehaves on purpose
   ([`misbehave`](../plugin-sdk/examples/misbehave/src/lib.rs): an endless loop, a 1 GiB
@@ -869,6 +907,10 @@ identity, so a login naming a player who is already on the console is taken as a
   reason in [`expected_diffs.txt`](../tools/bedrock_diff/expected_diffs.txt), where the lines
   marked TODO are the known Bedrock gaps. It runs in CI on Linux. Mojang's server is
   downloaded at test time and never committed.
+- **Combat, the same for both editions.** Two Java clients (`tools/combat_bot.py`) and two
+  Bedrock clients play the same six fights and get the same damage and knockback, which
+  are vanilla Java's numbers. With `rules = "bedrock"`, Flint was compared hit by hit with
+  Mojang's Bedrock server over 120 measured hits ([Combat and reach](combat.md)).
 - **Real game clients.** The official Java game (26.4.1) and Bedrock on an iPhone (1.26.71)
   have joined and played. Java showed no problems. The first Bedrock sessions found packet
   ids, player physics flags and block shapes the earlier bots had let through, which is why
