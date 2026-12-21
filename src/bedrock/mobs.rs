@@ -74,6 +74,7 @@ mod bf {
     pub const SNEAKING: u32 = 1;
     pub const RIDING: u32 = 2;
     pub const SPRINTING: u32 = 3;
+    pub const USING_ITEM: u32 = 4;
     pub const INVISIBLE: u32 = 5;
     pub const SADDLED: u32 = 8;
     pub const BABY: u32 = 11;
@@ -94,6 +95,10 @@ mod bf {
     pub const GLIDING: u32 = 32;
     pub const BREATHING: u32 = 35;
     pub const SHAKING: u32 = 40;
+    pub const CHARGED: u32 = 27;
+    pub const CHARGING: u32 = 43;
+    pub const DANCING: u32 = 51;
+    pub const ADMIRING: u32 = 94;
     pub const TRANSFORMING: u32 = 55;
     /// `facing_target_to_range_attack` (skeletons draw their bows).
     pub const FACING_TARGET_TO_RANGE_ATTACK: u32 = 88;
@@ -494,6 +499,17 @@ fn metadata(d: &Synced, id: i32) -> Meta {
         out.put(key::TARGET, META_T_I64, |b| b.zz64(if aggressive { id as i64 } else { 0 }));
         set(bf::SHAKING, d.shaking);
     }
+    if d.ty == ty::PIGLIN {
+        // Geyser's PiglinEntity: pulling the crossbow's string, holding it loaded (charged
+        // and "using" it), dancing, and looking at gold in its off hand.
+        let charging = d.get(m::PIGLIN_IS_CHARGING_CROSSBOW).as_bool();
+        set(bf::CHARGING, charging && !d.charged);
+        set(bf::CHARGED, d.charged);
+        set(bf::USING_ITEM, d.charged);
+        set(bf::DANCING, d.get(m::PIGLIN_IS_DANCING).as_bool());
+        set(bf::ADMIRING, d.admiring);
+        out.put(key::CHARGE_AMOUNT, META_T_BYTE, |b| b.u8(if d.charged { 127 } else if charging { 64 } else { 0 }));
+    }
     if d.ty == ty::SKELETON {
         set(bf::SHAKING, d.get(m::SKELETON_STRAY_CONVERSION).as_bool());
     }
@@ -542,7 +558,7 @@ fn metadata(d: &Synced, id: i32) -> Meta {
     let mut variant = None;
     if matches!(d.ty, ty::PIGLIN | ty::PIGLIN_BRUTE) {
         // Bedrock's piglins: variant 1 fights with what it holds, 0 shoots a crossbow.
-        variant = Some(1);
+        variant = Some(if d.ty == ty::PIGLIN && d.ranged { 0 } else { 1 });
     }
     if boat {
         // Boats as Geyser shows them: the wood, what makes them float, hits (the wobble and
@@ -729,7 +745,9 @@ fn metadata(d: &Synced, id: i32) -> Meta {
     }
     out.put(key::FLAGS, META_T_I64, |b| b.zz64(flags as u64 as i64));
     let two = (flags >> 64) as u64 as i64;
-    if two != 0 {
+    // A key left out keeps the client's old value: a type whose flags above 63 can all go
+    // off again (a skeleton lowering its bow, a piglin done admiring) sends the word anyway.
+    if two != 0 || d.ty == ty::PIGLIN || t.is_a(base::ABSTRACTSKELETON) {
         out.put(key::FLAGS_TWO, META_T_I64, |b| b.zz64(two));
     }
     if let Some(v) = variant {

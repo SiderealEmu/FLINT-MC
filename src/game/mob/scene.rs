@@ -95,9 +95,10 @@ impl Ent {
     pub const NO_BUILD: u64 = 1 << 30;
     /// A hoglin piglins may not hunt ("CannotBeHunted").
     pub const NOT_HUNTABLE: u64 = 1 << 31;
-    /// Damaged in the last two seconds (`getLastDamageSource() != null`, what a brain's
-    /// HURT_BY memory follows).
+    /// A mob whose brain remembers a hit from the last two seconds (its HURT_BY memory).
     pub const HURT_RECENTLY: u64 = 1 << 32;
+    /// A piglin that has hunted of late (its HUNTED_RECENTLY memory).
+    pub const HUNTED_RECENTLY: u64 = 1 << 33;
 
     #[inline]
     pub fn has(&self, f: u64) -> bool {
@@ -179,6 +180,11 @@ impl Scene {
             self.item_grid.entry(k).or_default().push(i as u32);
         }
         self.items = items;
+    }
+
+    /// A dropped item by its id.
+    pub fn item(&self, id: i32) -> Option<&ItemEnt> {
+        self.items.binary_search_by_key(&id, |i| i.id).ok().map(|i| &self.items[i])
     }
 
     /// Dropped items whose box touches an area, lowest id first.

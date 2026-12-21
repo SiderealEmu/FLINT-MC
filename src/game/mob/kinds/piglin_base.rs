@@ -34,11 +34,12 @@ pub struct Base {
 }
 
 fn base(m: &mut Mob) -> &mut Base {
-    if !matches!(m.kind, Kind::PiglinBrute(_)) {
-        m.kind = Kind::PiglinBrute(Base::default());
+    if !matches!(m.kind, Kind::PiglinBrute(_) | Kind::Piglin(_)) {
+        m.kind = if m.ty == ty::PIGLIN { Kind::Piglin(Box::default()) } else { Kind::PiglinBrute(Base::default()) };
     }
     match &mut m.kind {
         Kind::PiglinBrute(b) => b,
+        Kind::Piglin(s) => &mut s.base,
         _ => unreachable!(),
     }
 }
@@ -46,6 +47,7 @@ fn base(m: &mut Mob) -> &mut Base {
 fn base_of(m: &Mob) -> Base {
     match &m.kind {
         Kind::PiglinBrute(b) => b.clone(),
+        Kind::Piglin(s) => s.base.clone(),
         _ => Base::default(),
     }
 }
@@ -80,15 +82,17 @@ pub fn before_brain(m: &mut Mob, cx: &Cx) {
     m.data.set_shaking(converting);
 }
 
-/// `AbstractPiglin.customServerAiStep`: count the time outside the Nether; past fifteen
-/// seconds a zombified piglin takes its place (`finishConversion`), dizzy for ten seconds,
-/// with everything the piglin held.
-pub fn conversion_tick(m: &mut Mob, cx: &mut Cx, converted_sound: (&'static str, &'static str)) {
+/// The second half of `AbstractPiglin.customServerAiStep`: count the time outside the
+/// Nether. True once it has been there more than fifteen seconds.
+pub fn conversion_due(m: &mut Mob) -> bool {
     let b = base(m);
     b.time_in_overworld = if b.converting { b.time_in_overworld + 1 } else { 0 };
-    if b.time_in_overworld <= CONVERSION_TIME {
-        return;
-    }
+    b.time_in_overworld > CONVERSION_TIME
+}
+
+/// `playConvertedSound` and `AbstractPiglin.finishConversion`: a zombified piglin takes its
+/// place, dizzy for ten seconds, with everything the piglin held.
+pub fn finish_conversion(m: &mut Mob, cx: &mut Cx, converted_sound: (&'static str, &'static str)) {
     if cx.difficulty != Difficulty::Peaceful {
         let (v, p) = (m.b.sound_volume(m), combat::voice_pitch(m));
         combat::mob_sound(m, cx, converted_sound.0, converted_sound.1, v, p);
@@ -96,6 +100,13 @@ pub fn conversion_tick(m: &mut Mob, cx: &mut Cx, converted_sound: (&'static str,
     let mut z = convert::single(m, ty::ZOMBIFIED_PIGLIN, Params { keep_equipment: true, preserve_loot: true });
     combat::add_effect(&mut z, cx, Effect::new(effect::NAUSEA, 200, 0), None);
     convert::finish(m, cx, z);
+}
+
+/// Both halves for a piglin with nothing of its own to do first.
+pub fn conversion_tick(m: &mut Mob, cx: &mut Cx, converted_sound: (&'static str, &'static str)) {
+    if conversion_due(m) {
+        finish_conversion(m, cx, converted_sound);
+    }
 }
 
 pub fn save(m: &Mob, c: &mut Compound) {
@@ -123,9 +134,9 @@ pub fn find_nearby_adult_piglins(m: &Mob, cx: &Cx) -> Vec<i32> {
     near.iter().copied().filter(|&id| cx.scene.get(id).is_some_and(|e| is_piglin(e) && !e.has(Ent::BABY))).collect()
 }
 
-/// `canHunt`: brutes never hunt hoglins.
+/// `canHunt`: brutes never hunt hoglins, and a piglin may be told not to ("CannotHunt").
 pub fn can_hunt(m: &Mob) -> bool {
-    m.ty == ty::PIGLIN
+    matches!(&m.kind, Kind::Piglin(s) if !s.cannot_hunt)
 }
 
 // ----- anger (PiglinAi) -----
