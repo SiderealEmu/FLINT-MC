@@ -1504,15 +1504,15 @@ pub fn seat_data(id: i32, seat: [f32; 3], vehicle: u16) -> Vec<u8> {
         meta.put(key::SEAT_LOCK_RIDER_ROTATION_DEGREES, META_T_F32, |b| b.f32_le(if boat { 90.0 } else { 0.0 }));
         meta.put(key::SEAT_ROTATION, META_T_BYTE, |b| b.u8(boat as u8));
         meta.put(key::SEAT_ROTATION_OFFSET, META_T_F32, |b| b.f32_le(if boat { -90.0 } else { 0.0 }));
+        // How far off the camera is behind a rider's back, and how softly it follows.
+        let camera = match vehicle {
+            ty::HAPPY_GHAST => (8.0, 6.0),
+            ty::NAUTILUS | ty::ZOMBIE_NAUTILUS => (7.0, 0.0),
+            _ => (0.0, 0.0),
+        };
+        meta.put(key::SEAT_CAMERA_RADIUS, META_T_F32, |b| b.f32_le(camera.0));
+        meta.put(key::SEAT_CAMERA_SMOOTHING, META_T_F32, |b| b.f32_le(camera.1));
     }
-    // How far off the camera is behind a rider's back, and how softly it follows.
-    let camera = match vehicle {
-        ty::HAPPY_GHAST => (8.0, 6.0),
-        ty::NAUTILUS | ty::ZOMBIE_NAUTILUS => (7.0, 0.0),
-        _ => (0.0, 0.0),
-    };
-    meta.put(key::SEAT_CAMERA_RADIUS, META_T_F32, |b| b.f32_le(camera.0));
-    meta.put(key::SEAT_CAMERA_SMOOTHING, META_T_F32, |b| b.f32_le(camera.1));
     let mut b = Vec::with_capacity(32);
     b.uvar64(id as u64);
     meta.write(&mut b);
