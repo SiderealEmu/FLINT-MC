@@ -27,6 +27,10 @@ pub const FAR_STEPS: u32 = 1 << 1 | 1 << 2 | 1 << 4 | 1 << 9 | 1 << 10;
 
 /// How far below a column's top the material rules still run (deeper is stone).
 const RULE_DEPTH: i32 = 8;
+/// Biomes are worked out this far below the lowest block the rules look at, and this far
+/// above the highest ground (trees and what snows on them).
+const BIOME_BELOW: i32 = 16;
+const BIOME_ABOVE: i32 = 64;
 
 /// See `Generator::surface_band`.
 struct Band {
@@ -103,7 +107,9 @@ impl Generator {
     pub fn generate_far(&self, cx: i32, cz: i32) -> Proto {
         let s = &self.settings;
         let mut p = Proto::new(cx, cz, self.min_y, self.height);
-        biome::fill_block_biomes(cx, cz, self.min_y, self.height, self.seed, &|dx, dz| self.noise_biomes(cx + dx, cz + dz), &mut p.biomes);
+        if s.height <= 0 {
+            biome::fill_block_biomes(cx, cz, self.min_y, self.height, self.seed, &|dx, dz| self.noise_biomes(cx + dx, cz + dz), &mut p.biomes);
+        }
         if s.height > 0 {
             let mut ctx = Ctx::cached();
             let band = self.surface_band(&mut ctx, cx, cz);
@@ -133,6 +139,7 @@ impl Generator {
                 }
             }
             let non_air = |x: i32, z: i32| max_ys[(x + z * 16) as usize];
+            self.fill_far_biomes(&mut p, *tops.iter().min().unwrap(), *max_ys.iter().max().unwrap());
             let vol = Volume::blocks(16, 1, 16, cx << 4, s.min_y, cz << 4);
             let mut st = State::without_veins(&self.rules, &self.rs, vol);
             let stone = crate::data::generated::STONE;
@@ -189,10 +196,33 @@ impl Generator {
             ctx.release(band.density);
         }
         p.prime();
-        let nb = self.noise_biomes(cx, cz);
-        let min_y = self.min_y;
-        p.collect_palette(|i| nb.get(0, (min_y + 16 * i as i32) >> 2, 0));
+        // The palette from the block biomes alone (each section's first noise biome is
+        // among them or belongs to layers that were not worked out).
+        let first = p.biomes[0];
+        p.collect_palette(|_| first);
         p
+    }
+
+    /// Block biomes of a surface chunk: worked out from a little below the lowest block
+    /// the rules look at (`min_top`, a column index) to above the tallest tree on the
+    /// highest ground (`max_top`), which is a third of the chunk or less. Below and above
+    /// that nothing shows, and the nearest layer worked out stands in.
+    fn fill_far_biomes(&self, p: &mut Proto, min_top: i32, max_top: i32) {
+        let (min_y, height) = (self.min_y, self.height);
+        let y0 = (((min_top - RULE_DEPTH).max(0) - BIOME_BELOW) & !15).clamp(0, height - 16);
+        let y1 = ((max_top + 1 + BIOME_ABOVE + 15) & !15).clamp(y0 + 16, height);
+        let (cx, cz) = (p.cx, p.cz);
+        let (q0, q1) = (((min_y + y0) >> 2) - 1, ((min_y + y1) >> 2) + 1);
+        let (from, to) = ((y0 * 256) as usize, (y1 * 256) as usize);
+        biome::fill_block_biomes(cx, cz, min_y + y0, y1 - y0, self.seed, &|dx, dz| self.noise_biomes_within(cx + dx, cz + dz, q0, q1), &mut p.biomes[from..to]);
+        let (below, rest) = p.biomes.split_at_mut(from);
+        for layer in below.chunks_mut(256) {
+            layer.copy_from_slice(&rest[..256]);
+        }
+        let (rest, above) = p.biomes.split_at_mut(to);
+        for layer in above.chunks_mut(256) {
+            layer.copy_from_slice(&rest[to - 256..]);
+        }
     }
 
     /// The features that show from above, for the centre of a 3x3 of surface chunks (the
@@ -227,6 +257,44 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Noise biomes worked out for some layers only are the full chunk's on those layers,
+    /// also after being widened, and a surface chunk's block biomes are the real chunk's
+    /// from below its lowest ground to above its highest.
+    #[test]
+    fn biomes_around_the_surface_are_the_real_ones() {
+        let src = || Source::MultiNoise(biome::preset("overworld").unwrap());
+        let g = Generator::new("overworld", src(), 12345, -64, 384).unwrap();
+        let far = Generator::new("overworld", src(), 12345, -64, 384).unwrap();
+        for (cx, cz) in [(6, -2), (0, 0), (211, 350), (-140, 30), (37, 112), (-640, 95), (1000, -2000), (300, 300)] {
+            let full = g.noise_biomes(cx, cz);
+            for (q0, q1) in [(4, 12), (0, 16), (-8, 20), (30, 34), (-16, 80)] {
+                let part = far.noise_biomes_within(cx, cz, q0, q1);
+                let (h0, h1) = part.layers();
+                assert!(h0 <= q0.max(-16) && q1.min(80) <= h1, "chunk {cx},{cz}: layers {h0}..{h1} for {q0}..{q1}");
+                for qy in h0..h1 {
+                    for i in 0..16 {
+                        assert_eq!(part.get(i & 3, qy, i >> 2), full.get(i & 3, qy, i >> 2), "chunk {cx},{cz} quart {},{qy},{}", i & 3, i >> 2);
+                    }
+                }
+            }
+        }
+        let far = Generator::new("overworld", src(), 12345, -64, 384).unwrap();
+        let mut same = 0;
+        for (cx, cz) in [(6, -2), (211, 350), (-640, 95), (37, 112), (1000, -2000)] {
+            let p = far.generate_far(cx, cz);
+            let mut want = vec![0; p.biomes.len()];
+            biome::fill_block_biomes(cx, cz, -64, 384, 12345, &|dx, dz| g.noise_biomes(cx + dx, cz + dz), &mut want);
+            let tops = far.surface_tops(&mut Ctx::cached(), cx, cz);
+            let (lo, hi) = (*tops.iter().min().unwrap(), *tops.iter().max().unwrap());
+            for y in (lo - RULE_DEPTH - BIOME_BELOW).max(0)..(hi.max(63 + 64) + BIOME_ABOVE).min(384) {
+                let at = (y * 256) as usize;
+                assert_eq!(p.biomes[at..at + 256], want[at..at + 256], "chunk {cx},{cz} layer {y}");
+                same += 1;
+            }
+        }
+        assert!(same > 400, "only {same} layers compared");
     }
 
     /// From `Aquifer::air_from` up, the aquifer leaves every block without density as air.
