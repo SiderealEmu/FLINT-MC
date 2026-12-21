@@ -329,7 +329,7 @@ impl Behavior for IronGolem {
         !(target.ty == ty::CREEPER || target.player && player_created(m))
     }
     /// `doPush`: a monster (not a creeper) it bumps into becomes its target, 1 time in 20.
-    fn do_push(&self, m: &mut Mob, other: &Ent) {
+    fn do_push(&self, m: &mut Mob, _cx: &mut Cx, other: &Ent) {
         if enemy(other) && other.ty != ty::CREEPER && m.rng.int(20) == 0 {
             m.target = Some(other.id);
         }
