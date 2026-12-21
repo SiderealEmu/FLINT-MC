@@ -162,6 +162,13 @@ pub fn java_tail(c: &Chunk) -> Vec<u8> {
         nbt::write_network(&Tag::Compound(tag), &mut out);
     }
 
+    java_light(c, &mut out);
+    out
+}
+
+/// A chunk's light as Java sends it (`ClientboundLightUpdatePacketData`): the end of a
+/// chunk packet, and the body of a light update after the chunk's position.
+pub fn java_light(c: &Chunk, out: &mut Vec<u8>) {
     // Light, over the dimension's light sections (bit 0 = one section below its floor).
     // Sky light for every section up to one above the highest block (the client assumes
     // full sky beyond that), none where the dimension has no sky; block light as data
@@ -183,10 +190,10 @@ pub fn java_tail(c: &Chunk) -> Vec<u8> {
             empty_block |= bit;
         }
     }
-    write_bitset(&mut out, sky_mask);
-    write_bitset(&mut out, block_mask);
-    write_bitset(&mut out, 0); // empty sky light mask
-    write_bitset(&mut out, empty_block);
+    write_bitset(out, sky_mask);
+    write_bitset(out, block_mask);
+    write_bitset(out, 0); // empty sky light mask
+    write_bitset(out, empty_block);
     out.var(sky_mask.count_ones() as i32);
     for li in lr.clone() {
         if sky_mask & (1 << (li - lr.start)) != 0 {
@@ -201,7 +208,6 @@ pub fn java_tail(c: &Chunk) -> Vec<u8> {
             out.bytes(&c.block_light[li].to_bytes());
         }
     }
-    out
 }
 
 /// 26.3+ BitSet encoding: VarInt byte count, little-endian bytes, trailing zeros trimmed.

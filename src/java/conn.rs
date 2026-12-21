@@ -2118,6 +2118,7 @@ impl Play {
                         b.block_pos(*x, *y, *z);
                         b.var(shown(*state) as i32);
                     });
+                    self.plugin_block_lit([*x, *y, *z], *state);
                 }
                 self.slow_dig_block_changed([*x, *y, *z]);
             }

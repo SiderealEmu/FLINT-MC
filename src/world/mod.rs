@@ -1269,6 +1269,17 @@ impl World {
         l.generated.store(false, Ordering::Release);
     }
 
+    /// A loaded chunk's light as the body of a Java light update (`encode::java_light`),
+    /// for light a client cannot work out by itself (a glowing block a plugin added, which
+    /// the client takes for another block). None when the chunk is not loaded.
+    pub fn java_light(&self, pos: ChunkPos) -> Option<Vec<u8>> {
+        let slot = self.loaded(pos)?;
+        let chunk = slot.chunk.read();
+        let mut out = Vec::with_capacity(4096);
+        encode::java_light(&chunk, &mut out);
+        Some(out)
+    }
+
     /// The positions of the chunks in memory.
     pub fn loaded_positions(&self) -> Vec<ChunkPos> {
         self.shards.iter().flat_map(|s| s.read().keys().copied().collect::<Vec<_>>()).collect()

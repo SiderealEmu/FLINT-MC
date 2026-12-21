@@ -465,6 +465,20 @@ def cracks(bot, pos):
         if javabot.unpos(struct.unpack('>q', d[j:j+8])[0]) == pos: out.append((who, d[j + 8]))
     return out
 
+def number(lines):
+    """The number a command's answer gives (0 when it found nothing)."""
+    found = [int(n) for l in lines for n in re.findall(r'(?:Count: |Found |Removed )(\d+)', l)]
+    return found[0] if found else 0
+
+def holds(op, item):
+    """How many of a plugin item the operator holds."""
+    return number(op.run(f'clear PlugOp {item} 0'))
+
+def lying(op, item):
+    """How many of a plugin item lie on the ground (in all stacks together)."""
+    stacks = [m for l in op.run('execute as @e[type=item,nbt={Item:{components:{"minecraft:custom_data":{"flint:item":"%s"}}}}] run data get entity @s Item.count' % item) for m in re.findall(r'data: (\d+)', l)]
+    return sum(int(n) for n in stacks)
+
 def gem_blocks(op, carrier, own):
     """The gems plugin's blocks, as a Java client without anything installed meets them:
     ruby ore (stone, hardness 3, needs an iron pickaxe, drops rubies) and the block of
@@ -493,9 +507,9 @@ def gem_blocks(op, carrier, own):
     # Placing: the client holds an item that places nothing as far as it knows, so the
     # server shows the block and plays the sound.
     op.send(54, struct.pack('>h', 2)); op.pump(0.2)
-    op.events.clear(); op.sounds.clear()
+    op.events.clear(); op.sounds.clear(); op.pk.clear()
     op.use_on(ore_at[0], gy, ore_at[2], 1); op.pump(0.5)
-    sent = updates(op, ore_at)
+    sent, dark = updates(op, ore_at), not op.got(50)
     expect(sent and set(sent) == {ore_state} and passed(op, 'if block %d %d %d gems:ruby_ore' % ore_at), f'ruby ore is placed with its item and sent as the state the pack shows it on ({sent}, {ore_state}, harp {harp0})')
     placed = [n for n, *_ in op.sounds if n.endswith('.place')]
     expect(placed == ['minecraft:block.stone.place'], f'the server plays the sound of placing it ({placed})')
@@ -503,6 +517,12 @@ def gem_blocks(op, carrier, own):
     op.events.clear(); op.sounds.clear(); op.pk.clear()
     op.use_on(block_at[0], gy, block_at[2], 1); op.pump(0.4)
     sent, quiet = updates(op, block_at), bars(op)
+    # The block of ruby glows. The client lights its world itself and takes the block for
+    # a note block, so the server sends the light of the chunks the block lights (level 6
+    # reaches 5 blocks: four chunks here), after the block itself.
+    order = [p if p == 50 else javabot.unpos(struct.unpack('>q', d[:8])[0]) == block_at for p, d in op.pk if p in (9, 50)]
+    lit = sorted({(rvi(d, 0)[0], rvi(d, rvi(d, 0)[1])[0]) for d in op.got(50)})
+    cx, cz = block_at[0] >> 4, block_at[2] >> 4
     # a second one on top of it: the plugin hears of the place, with the block's name
     op.use_on(*block_at, 1); op.pump(0.5)
     loud = bars(op)
@@ -512,6 +532,8 @@ def gem_blocks(op, carrier, own):
     pillar = (block_at[0], fy + 1, block_at[2])
     expect(not any('pillar' in b for b in quiet) and any('A ruby pillar!' in b for b in loud) and passed(op, 'if block %d %d %d gems:ruby_block' % pillar),
            f'the plugin hears its block being placed by name ({quiet}, {loud})')
+    expect(dark and lit == [(cx - 1, cz - 1), (cx - 1, cz), (cx, cz - 1), (cx, cz)] and True in order and 50 in order and order.index(True) < order.index(50),
+           f'a glowing plugin block comes with the light it gives, after the block itself; a plain one with none ({dark}, {lit}, {order})')
     op.run('setblock %d %d %d minecraft:air' % pillar)
     op.run('setblock %d %d %d minecraft:air' % (pillar[0], pillar[1] + 1, pillar[2]))
     slots = [op.slots.get((0, k)) for k in (38, 39)]
@@ -557,6 +579,7 @@ def gem_blocks(op, carrier, own):
            f'giving up gives the client its digging back and clears the cracks ({speeds}, {shown})')
 
     # The right tool: an iron pickaxe is through hardness 3 in 15 ticks.
+    rubies = holds(op, 'gems:ruby')
     op.send(54, struct.pack('>h', 5)); op.pump(0.3)
     op.pk.clear(); op.events.clear(); op.sounds.clear()
     start = time.time()
@@ -577,9 +600,9 @@ def gem_blocks(op, carrier, own):
     dust = [rvi(d, rvi(d, 0)[1])[0] for d in op.got(49)]
     broke = [n for n, *_ in op.sounds if n.endswith('.break')]
     expect(not effects and dust == [ore_state] and broke == ['minecraft:block.stone.break'], f'the digger sees the block\'s own particles and hears its own break sound ({effects}, {dust}, {broke})')
-    drops = op.run('execute if entity @e[type=item,nbt={Item:{components:{"minecraft:custom_data":{"flint:item":"gems:ruby"}}}}]')
-    expect(any('Test passed' in c for c in drops) and passed(op, 'unless entity @e[type=item,nbt={Item:{components:{"minecraft:custom_data":{"flint:item":"gems:ruby_ore"}}}}]'),
-           f'ruby ore drops rubies, not itself ({drops})')
+    # (A drop lies on the ground, or the digger standing next to it has picked it up.)
+    drops = lying(op, 'gems:ruby') + holds(op, 'gems:ruby') - rubies
+    expect(drops in (1, 2) and lying(op, 'gems:ruby_ore') == 0 and holds(op, 'gems:ruby_ore') == 8, f'ruby ore drops one or two rubies, not itself ({drops})')
     op.run('kill @e[type=item]')
 
     # The block of ruby (hardness 5) takes the same pickaxe 25 ticks and drops itself.
@@ -592,8 +615,8 @@ def gem_blocks(op, carrier, own):
         op.pump(0.05)
         if updates(op, block_at): took = time.time() - start
     op.pump(0.4)
-    expect(took is not None and 1.0 < took < 1.9 and passed(op, 'if entity @e[type=item,nbt={Item:{components:{"minecraft:custom_data":{"flint:item":"gems:ruby_block"}}}}]'),
-           f'the block of ruby takes longer and drops itself ({took})')
+    drops = lying(op, 'gems:ruby_block') + holds(op, 'gems:ruby_block') - 8
+    expect(took is not None and 1.0 < took < 1.9 and drops == 1, f'the block of ruby takes longer and drops itself ({took}, {drops})')
     op.run('kill @e[type=item]')
 
     # A creative player breaks it at once like any block: no slow dig and no drops.

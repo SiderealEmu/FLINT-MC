@@ -338,6 +338,11 @@ What follows from that on Java, without the optional mod that is planned:
 - Walking on a plugin block and hitting it sound like wood (the note block's sounds).
   Placing and breaking sound right, except to a creative player breaking one, who hears
   wood too.
+- A glowing plugin block lights its surroundings as soon as it appears: the server
+  sends that light, because the player's game takes the block for a note block, which
+  gives none. The glow can go dark for a player when a brighter light beside it is
+  taken away or a block is put next to it in a brightly lit place. It is back when the
+  area is sent again (walk away and return, or rejoin).
 - A player who declined the pack sees note blocks.
 
 Good to know:

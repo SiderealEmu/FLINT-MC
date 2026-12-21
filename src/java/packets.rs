@@ -54,6 +54,7 @@ pub mod cb {
     pub const KEEP_ALIVE: i32 = 46;
     pub const LEVEL_CHUNK_WITH_LIGHT: i32 = 47;
     pub const LEVEL_EVENT: i32 = 48;
+    pub const LIGHT_UPDATE: i32 = 50;
     pub const LOGIN: i32 = 51;
     pub const MAP_ITEM_DATA: i32 = 53;
     pub const MOVE_VEHICLE: i32 = 59;
