@@ -90,6 +90,10 @@ Then decide which it is:
 A line that no longer matches anything is reported as a note, so the list shrinks as Flint
 gets closer to the reference.
 
+To see what Mojang's server sends where you cannot open the report (the CI artifact), put a
+pattern in [`show.txt`](show.txt): a run prints every packet of the matching slots from both
+servers as `WARNING SHOW` lines in its log. Take the lines out once you have learned it.
+
 ## The scripts
 
 `bedrock_diff list` prints them; they live in `scenarios.go`, `scenarios2.go`, `scenarios_sound.go`, `scenarios_bundle.go`, `scenarios_brush.go`, `scenarios_water.go`, `scenarios_cushion.go`, `scenarios_conduit.go`, `scenarios_trade.go` and `scenarios_touch.go`.

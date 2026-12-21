@@ -70,8 +70,10 @@ func init() {
 				e.Phase("sneak")
 				b.Hold(Controls{Sneak: true})
 				b.Ticks(10)
+				e.Check("the first player sees the second sneak", sneaks(a, b), "sneaking %v", sneaks(a, b))
 				b.Hold(Controls{})
 				b.Ticks(6)
+				e.Check("and stand up again", !sneaks(a, b), "sneaking %v", sneaks(a, b))
 				e.Phase("swing")
 				b.Send(&packet.Animate{ActionType: packet.AnimateActionSwingArm, EntityRuntimeID: b.RuntimeID})
 				b.Ticks(6)
@@ -294,4 +296,16 @@ func init() {
 			},
 		},
 	)
+}
+
+// sneaks tells whether client a sees player b sneaking (the Sneaking flag in b's data).
+func sneaks(a, b *Client) bool {
+	on := false
+	a.State(func() {
+		if en := a.Ents[b.RuntimeID]; en != nil {
+			f, _ := en.Meta[protocol.EntityDataKeyFlags].(int64)
+			on = f&(1<<protocol.EntityDataFlagSneaking) != 0
+		}
+	})
+	return on
 }

@@ -1,0 +1,162 @@
+//! What other players see of how a player holds itself (game/stance.rs): vanilla's server
+//! works out swimming and the pose itself each tick (`Entity.updateSwimming`,
+//! `Player.updatePlayerPose`) and sends them, with the sneak and sprint flags, to everyone
+//! who sees the player (the player too).
+
+use super::*;
+use crate::game::mob::view::{Region, has_collision};
+use crate::game::physics::Aabb;
+use crate::game::stance::{self, Stance, pose};
+
+impl Sim {
+    /// One tick of a player's stance; a change goes out with the player's look.
+    pub(in crate::game::sim) fn stance_tick(&mut self, id: i32) {
+        let Some(p) = self.players.get(&id) else { return };
+        if p.dead {
+            return;
+        }
+        // Only a player that may fly flies (`Abilities.flying` needs `mayfly`).
+        let flying = p.flying && matches!(p.gamemode, 1 | 3);
+        let passenger = p.vehicle.is_some();
+        let sprinting = p.sprinting;
+        let at = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
+        // Bedrock clients send single-precision positions, a float step or so off (a player
+        // on the ground can be a millionth of a block into it): allow for that step.
+        let slack = if p.snap.edition == crate::game::Edition::Bedrock {
+            let m = at.iter().fold(1.0f32, |m, v| m.max(v.abs() as f32));
+            (f32::from_bits(m.to_bits() + 1) - m) as f64
+        } else {
+            0.0
+        };
+        // `Player.updateSwimming`: never while flying; else `Entity.updateSwimming`.
+        let swimming = !flying
+            && sprinting
+            && !passenger
+            && if p.stance.swimming {
+                p.env.in_water
+            } else {
+                let feet = [at[0].floor() as i32, (at[1] + slack).floor() as i32, at[2].floor() as i32];
+                self.player_eye_in_water(p) && self.fluid_height_at(feet[0], feet[1], feet[2]).0.kind == crate::data::behavior::WATER
+            };
+        // `getDesiredPose`.
+        let desired = if p.sleep.bed.is_some() {
+            pose::SLEEPING
+        } else if swimming {
+            pose::SWIMMING
+        } else if p.fall_flying {
+            pose::FALL_FLYING
+        } else if self.eng.spins.contains_key(&id) {
+            pose::SPIN_ATTACK
+        } else if p.env.sneaking && !flying {
+            pose::CROUCHING
+        } else {
+            pose::STANDING
+        };
+        // `updatePlayerPose`: a pose the player doesn't fit in gives way to crouching, then
+        // to crawling; with no room even to crawl the pose stays as it was.
+        let fits = |p: u8| self.player_fits(at, p, slack);
+        let mut new_pose = p.stance.pose;
+        if fits(pose::SWIMMING) {
+            new_pose = if p.gamemode == 3 || passenger || fits(desired) {
+                desired
+            } else if fits(pose::CROUCHING) {
+                pose::CROUCHING
+            } else {
+                pose::SWIMMING
+            };
+        }
+        let now = Stance { crouching: p.env.sneaking, sprinting, swimming, pose: new_pose };
+        // Vanilla's tracker sends the keys the client pressed before the player's tick works
+        // out swimming and the pose, which go out on the next tick: what was worked out last
+        // tick shows now.
+        // Lying down in a bed and getting up set the pose at once (`startSleeping`,
+        // `stopSleeping`), sent with the bed.
+        let shown_pose = if p.sleep.bed.is_some() {
+            pose::SLEEPING
+        } else if p.stance.pose == pose::SLEEPING {
+            pose::STANDING
+        } else {
+            p.stance.pose
+        };
+        let shown = Stance { swimming: p.stance.swimming, pose: shown_pose, ..now };
+        let Some(p) = self.players.get_mut(&id) else { return };
+        p.stance = now;
+        if p.stance_shown != shown {
+            p.stance_shown = shown;
+            p.effects_dirty = true;
+        }
+    }
+
+    /// `canPlayerFitWithinBlocksAndEntitiesWhen`, blocks only: the box of `pose` at `at`
+    /// (shrunk by 1.0E-7, and by `slack` more) touches no block.
+    fn player_fits(&self, at: [f64; 3], p: u8, slack: f64) -> bool {
+        let e = 1.0e-7 + slack;
+        let b = Aabb::at(at, stance::width(p), stance::height(p));
+        let b = Aabb { min: [b.min[0] + e, b.min[1] + e, b.min[2] + e], max: [b.max[0] - e, b.max[1] - e, b.max[2] - e] };
+        !has_collision(&Region::new(&self.world), &b)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::game::Event;
+    use crate::game::sim::environment_tests::join;
+    use crate::game::sim::redstone_tests::{sim, st};
+    use crate::game::sim::update::fl;
+    use crate::game::stance::pose;
+
+    /// Sneaking, sprinting in water and crawling under a slab: what the player's look says,
+    /// and what everyone is told.
+    #[test]
+    fn others_see_players_sneak_swim_and_crawl() {
+        let mut s = sim("stance");
+        let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+        let (_other, mut seen) = join(&mut s, [3.5, -60.0, 0.5]);
+        // Two ticks: the keys show at once, swimming and the pose a tick later.
+        let mut step = |s: &mut crate::game::sim::Sim| {
+            let mut seen_now = Vec::new();
+            for _ in 0..2 {
+                s.stance_tick(id);
+                s.flush();
+                while let Ok(e) = seen.try_recv() {
+                    if let Event::Look { id: i, look } = &*e {
+                        if *i == id {
+                            seen_now.push((look.stance.java_flags(), look.stance.pose));
+                        }
+                    }
+                }
+            }
+            seen_now
+        };
+        s.players.get_mut(&id).unwrap().env.sneaking = true;
+        assert_eq!(step(&mut s), [(0x02, pose::STANDING), (0x02, pose::CROUCHING)]);
+        assert_eq!(step(&mut s), [], "nothing new to tell");
+        // Flying in creative: the sneak flag stays, the pose doesn't crouch.
+        s.players.get_mut(&id).unwrap().gamemode = 1;
+        s.players.get_mut(&id).unwrap().flying = true;
+        assert_eq!(step(&mut s), [(0x02, pose::STANDING)]);
+        {
+            let p = s.players.get_mut(&id).unwrap();
+            p.flying = false;
+            p.env.sneaking = false;
+            p.sprinting = true;
+        }
+        assert_eq!(step(&mut s), [(0x08, pose::STANDING)]);
+        // Sprinting with the eyes under water: swimming.
+        for y in -60..=-58 {
+            s.set_block_flags([0, y, 0], st("water", &[("level", "0")]), fl::CLIENTS);
+        }
+        s.players.get_mut(&id).unwrap().env.in_water = true;
+        assert_eq!(step(&mut s), [(0x18, pose::SWIMMING)]);
+        // Out of the water under a slab a block up: no room to stand or crouch.
+        for y in -60..=-58 {
+            s.set_block_flags([0, y, 0], st("air", &[]), fl::CLIENTS);
+        }
+        s.set_block_flags([0, -59, 0], st("smooth_stone_slab", &[("type", "bottom")]), fl::CLIENTS);
+        s.players.get_mut(&id).unwrap().sprinting = false;
+        s.players.get_mut(&id).unwrap().env.in_water = false;
+        assert_eq!(step(&mut s), [(0x10, pose::SWIMMING), (0x00, pose::SWIMMING)], "crawling");
+        s.set_block_flags([0, -59, 0], st("air", &[]), fl::CLIENTS);
+        assert_eq!(step(&mut s), [(0x00, pose::STANDING)]);
+    }
+}

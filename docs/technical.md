@@ -482,7 +482,7 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   takes it off again. A click on a fence ties what the player holds to a knot on it, and a
   click on the knot takes it all back; sneaking, a click on another mob or boat ties the
   held ones to that; shears, in the hand or in a dispenser, cut every lead on what they
-  touch. A stretched lead pulls with vanilla's spring: past 6 blocks (10 for ghasts) it
+  touch, players included (shears used on a player cut the leads that player holds). A stretched lead pulls with vanilla's spring: past 6 blocks (10 for ghasts) it
   pulls and turns what hangs on it, with four leads for boats, horses, camels and sniffers
   under a happy ghast, and past 12 blocks (16) it snaps. A walking mob on a slack lead
   stays around its holder and comes to within two blocks. A lead falls off when either end
@@ -1231,8 +1231,10 @@ identity, so a login naming a player who is already on the console is taken as a
   a time and reading every entity's position and velocity
   ([`entities/`](../tools/parity/entities)): boats falling into water and settling, sliding
   on grass and ice, sunk rafts, streams, bubble columns, waterfalls, mobs boarding and
-  boats being broken all match vanilla tick for tick, digit for digit (two boats shoving
-  each other come to rest 0.14 blocks apart from vanilla's spot, a known difference).
+  boats being broken and two boats shoving each other apart all match vanilla tick for
+  tick, digit for digit. (A boat's shove reaches the other boat at once, as in vanilla:
+  the mob pass hands it over before that boat's own tick, and later boats see where the
+  earlier ones went.)
   [`tools/boat_bot.py`](../tools/boat_bot.py) (29 checks: placing, steering, refused moves,
   paddles, seats, breaking, the chest, a dispenser) passes against Flint and against the
   vanilla server alike, and `bboat.js` (30 checks) covers what Bedrock is shown and both
@@ -1396,7 +1398,7 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (208 checks) and `bplugin.js` (113 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (214 checks) and `bplugin.js` (119 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),

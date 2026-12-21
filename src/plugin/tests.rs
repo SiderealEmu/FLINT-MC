@@ -97,6 +97,8 @@ struct Mock {
     menus: Vec<(String, i32, ItemMenu)>,
     /// Permissions the owner set: (player, node, allowed). Anything else needs level 2.
     perms: Vec<(i32, String, bool)>,
+    /// Models put into the world: (entity id, model, where).
+    models: Vec<(i32, String, Location)>,
 }
 
 impl Mock {
@@ -212,6 +214,28 @@ impl Host for Mock {
     fn set_redstone_output(&mut self, pos: BlockPos, power: u8) -> Result<(), String> {
         self.log.push(format!("output {} {} {} {power}", pos.x, pos.y, pos.z));
         Ok(())
+    }
+    fn spawn_model(&mut self, model: &str, at: Location, pose: ModelPose) -> Result<i32, String> {
+        let id = 700 + self.models.len() as i32;
+        self.log.push(format!("model {id} {model} at {} {} {} pose {} {}", at.x, at.y, at.z, pose.x, pose.y));
+        self.models.push((id, model.into(), at));
+        Ok(id)
+    }
+    fn model_of(&mut self, id: i32) -> Option<String> {
+        self.models.iter().find(|m| m.0 == id).map(|m| m.1.clone())
+    }
+    fn spin_model(&mut self, id: i32, axis: ModelAxis, degrees: f32) -> Result<(), String> {
+        self.log.push(format!("spin {id} {axis:?} {degrees}"));
+        Ok(())
+    }
+    fn entities_near(&mut self, center: Location, radius: f64) -> Vec<Entity> {
+        let near = |l: &Location| (l.x - center.x).powi(2) + (l.y - center.y).powi(2) + (l.z - center.z).powi(2) <= radius * radius;
+        self.models.iter().filter(|m| near(&m.2)).map(|m| Entity { location: m.2, ..entity(m.0, "minecraft:item_display", None) }).collect()
+    }
+    fn remove_entity(&mut self, id: i32) -> bool {
+        self.log.push(format!("remove {id}"));
+        self.models.retain(|m| m.0 != id);
+        true
     }
     fn drop_item(&mut self, item: &ItemStack, at: Location) -> Result<i32, String> {
         self.log.push(format!("drop {} {} at {} {} {}", item.id, item.name.as_deref().unwrap_or("-"), at.x, at.y, at.z));
@@ -567,6 +591,12 @@ fn plugins_bring_their_own_items() {
     // An icon is a character with a picture: a font file for Java, a glyph sheet for Bedrock.
     assert_eq!(reg.icons.iter().map(|i| (i.id.as_str(), i.ch)).collect::<Vec<_>>(), [("gems:gem", '\u{E300}')]);
     assert_eq!(picture(&java, "assets/gems/textures/font/gem.png"), Some(true));
+    // Its model: the cog's shape and pictures for Java, an entity of its own for Bedrock.
+    assert_eq!(reg.models.iter().map(|m| (m.id.as_str(), m.keys.join(","))).collect::<Vec<_>>(), [("gems:cog", "ruby,axle".to_string())]);
+    assert!(java.iter().any(|(n, _)| n == "assets/gems/models/model/cog.json"));
+    assert_eq!(picture(&java, "assets/gems/textures/block/model/cog/axle.png"), Some(true));
+    assert!(bedrock.iter().any(|(n, _)| n == "entity/flint_gems_cog.entity.json"));
+    assert_eq!(picture(&bedrock, "textures/entity/flint/gems_cog.png"), Some(true));
     assert!(java.iter().any(|(n, _)| n == "assets/minecraft/font/default.json"));
     assert_eq!(picture(&bedrock, "font/glyph_E3.png"), Some(true));
     // Bedrock draws the helmet on the head with vanilla's iron helmet.
@@ -646,24 +676,36 @@ fn plugins_bring_their_own_items() {
     assert!(rt.on_block_place(&mut g, &steve, block(5, -58, 5), "gems:ruby_ore"));
     assert!(g.take().is_empty());
 
+    // A cog over a player's head, standing on its edge and spinning a turn a second.
+    assert!(rt.on_command(&mut g, command(&cmds, "gems"), CommandSender::Player(steve.clone()), &args(&["cog"])));
+    assert_eq!(g.take(), ["model 700 gems:cog at 0.5 -57.5 0.5 pose 90 90", "spin 700 ModelAxis::Y 18", "msg 1 §dA spinning cog (entity 700)"]);
+
     // Redstone: the gem cutter hears the power it gets. On a rising edge it drops a ruby
-    // in front, gives off a signal, and stops giving it a second later.
+    // in front, gives off a signal, and stops giving it a second later; the cog it got
+    // on its front when it was placed spins meanwhile.
     let cutter = block(8, -60, 8);
     g.blocks.insert((8, -60, 8), "gems:gem_cutter[facing=east]".into());
+    assert!(rt.on_block_place(&mut g, &steve, cutter, "gems:gem_cutter[facing=east]"));
+    assert_eq!(g.take(), ["model 701 gems:cog at 9.0625 -59.5 8.5 pose 90 90"]);
     rt.on_redstone(&mut g, cutter, "gems:gem_cutter[facing=east]", 15, 0);
     let log = g.take();
     assert!(log.contains(&"drop gems:ruby - at 9.5 -59.8 8.5".to_string()), "{log:?}");
     assert!(log.contains(&"output 8 -60 8 15".to_string()), "{log:?}");
+    assert!(log.contains(&"spin 701 ModelAxis::Y 18".to_string()), "{log:?}");
     rt.on_redstone(&mut g, cutter, "gems:gem_cutter[facing=east]", 9, 15);
     assert!(g.take().is_empty(), "power that stays on cuts nothing");
     rt.tick(&mut g);
     assert!(g.take().is_empty(), "not a second yet");
     std::thread::sleep(Duration::from_millis(1100));
     rt.tick(&mut g);
-    assert_eq!(g.take(), ["output 8 -60 8 0"]);
+    assert_eq!(g.take(), ["output 8 -60 8 0", "spin 701 ModelAxis::Y 0"]);
     // Other blocks of the plugin are left alone.
     rt.on_redstone(&mut g, cutter, "gems:ruby_block", 15, 0);
     assert!(g.take().is_empty());
+    // A cutter that is broken takes its cog with it (and only its own).
+    assert!(rt.on_block_break(&mut g, &steve, cutter, "gems:gem_cutter[facing=east]"));
+    assert_eq!(g.take(), ["remove 701"]);
+    assert_eq!(g.models.iter().map(|m| m.0).collect::<Vec<_>>(), [700]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1005,7 +1047,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.15.0", b"flint:plugin/server@0.15.9");
+    let (from, to) = (b"flint:plugin/server@0.16.0", b"flint:plugin/server@0.16.9");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -1021,7 +1063,7 @@ fn bad_plugin_files_are_refused() {
     let load = |name: &str| load_one(&engine, &linker, &dir, &dir.join(name), 10, &settings(&dir)).map(|p| p.info.id);
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.15.9, but this server has 0.15.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.16.9, but this server has 0.16.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only the first hello loads, and the rest is skipped.

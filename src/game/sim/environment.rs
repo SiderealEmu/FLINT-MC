@@ -79,12 +79,13 @@ pub(super) fn freeze_for(p: &mut Player, ticks: i32) {
 }
 
 /// A player's height: crouching players are 1.5 blocks tall.
+/// The player's box height and eye height follow its pose (sim/stance.rs).
 fn height(p: &Player) -> f64 {
-    if p.env.sneaking { 1.5 } else { PLAYER_HEIGHT }
+    crate::game::stance::height(p.stance.pose)
 }
 
 fn eye_y(p: &Player) -> f64 {
-    p.snap.pos.y + if p.env.sneaking { 1.27 } else { 1.62 }
+    p.snap.pos.y + crate::game::stance::eye_height(p.stance.pose)
 }
 
 /// The inside of a cauldron that does something to entities in it.
@@ -134,7 +135,7 @@ impl Sim {
     }
 
     /// `Entity.isEyeInFluid(WATER)`: the eyes (a ninth of a block lower) are under water.
-    fn player_eye_in_water(&self, p: &Player) -> bool {
+    pub(super) fn player_eye_in_water(&self, p: &Player) -> bool {
         let ey = eye_y(p) - 0.11111111f32 as f64;
         let (x, y, z) = (p.snap.pos.x.floor() as i32, ey.floor() as i32, p.snap.pos.z.floor() as i32);
         let (f, h) = self.fluid_height_at(x, y, z);

@@ -308,6 +308,33 @@ fn shears_cut_every_lead() {
     assert_eq!(s.players[&p].inv.held().damage(), 2);
 }
 
+/// Shears used on a player cut the leads that player holds (vanilla `Entity.interact`;
+/// players hold leads but wear none).
+#[test]
+fn shears_cut_the_leads_a_player_holds() {
+    let (mut t, p, _rx) = world("lead_shears_player");
+    let s = &mut *t;
+    let (q, _qrx) = join(s, [9.5, -60.0, 9.5]);
+    let a = cow(s, [10.5, -60.0, 8.5], "");
+    let b = cow(s, [8.5, -60.0, 10.5], "");
+    hold(s, q, stack("lead", 2));
+    click(s, q, a);
+    click(s, q, b);
+    assert_eq!((holder(s, a), holder(s, b)), (Some(q), Some(q)));
+    // Not with an empty hand, nor with something else.
+    click(s, p, q);
+    hold(s, p, stack("stick", 1));
+    click(s, p, q);
+    assert_eq!((holder(s, a), holder(s, b)), (Some(q), Some(q)));
+    hold(s, p, stack("shears", 1));
+    click(s, p, q);
+    assert_eq!((holder(s, a), holder(s, b), items(s, "lead")), (None, None, 2));
+    assert_eq!(s.players[&p].inv.held().damage(), 1, "the shears wear");
+    // Nothing left to cut: the shears are not used.
+    click(s, p, q);
+    assert_eq!(s.players[&p].inv.held().damage(), 1);
+}
+
 /// A mob that starts riding lets go of its lead, a broken boat leaves its lead behind,
 /// and a mob that turns into another keeps it.
 #[test]

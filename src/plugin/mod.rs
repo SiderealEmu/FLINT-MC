@@ -20,6 +20,7 @@ pub mod content;
 pub mod db;
 pub mod item_uses;
 pub mod loot;
+pub mod models;
 pub mod net;
 pub mod perms;
 pub mod recipes;
@@ -291,6 +292,21 @@ pub trait Host {
     fn set_item_entity(&mut self, id: i32, item: &ItemStack) -> Result<(), String> {
         Err("not supported".into())
     }
+    /// Put a model in the world (`id` is the calling plugin's, checked by the runtime).
+    fn spawn_model(&mut self, model: &str, at: Location, pose: ModelPose) -> Result<i32, String> {
+        Err("not supported".into())
+    }
+    /// The model entity `id` shows (`gems:cog`), if it is a model.
+    fn model_of(&mut self, id: i32) -> Option<String> {
+        None
+    }
+    fn pose_model(&mut self, id: i32, pose: ModelPose) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    /// Spin a model, `degrees` a tick (finite and within `models::MAX_SPIN`).
+    fn spin_model(&mut self, id: i32, axis: ModelAxis, degrees: f32) -> Result<(), String> {
+        Err("not supported".into())
+    }
     fn get_block(&mut self, pos: BlockPos) -> String;
     fn set_block(&mut self, pos: BlockPos, block: &str) -> Result<(), String>;
     fn break_block(&mut self, pos: BlockPos, drops: bool) -> bool {
@@ -490,6 +506,18 @@ pub struct Plugins {
     own_trees: HashMap<Vec<String>, Arc<Tree>>,
     /// Redstone at plugin blocks: what each one last heard, and what plugins make some give.
     pub redstone: Redstone,
+    /// Models that spin, by entity id (ticked in id order).
+    pub spinning: std::collections::BTreeMap<i32, Spin>,
+}
+
+/// A spinning model: how far round it is (degrees, 0 to 360) and when its Java viewers
+/// were last sent where it will be.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Spin {
+    pub dim: crate::world::dim::Dim,
+    pub angle: f32,
+    /// Ticks until the next rotation is sent (0: send it now).
+    pub due: u32,
 }
 
 /// Redstone at plugin blocks, by dimension and position. Only blocks with power in them
