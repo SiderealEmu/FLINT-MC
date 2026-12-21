@@ -178,3 +178,33 @@ fn dragon_eggs_wait_five_ticks() {
     step(&mut s, 30);
     assert_eq!(name_at(&s, [0, -60, 0]), "dragon_egg");
 }
+
+/// `/summon` with NoGravity: falling blocks, TNT, items and orbs hang where they are
+/// (vanilla `Entity.applyGravity` adds nothing), the flag is saved, and 26.x block states
+/// are a name or {id, properties} (an old `Name` is read as nothing: sand, like vanilla).
+#[test]
+fn no_gravity_entities_stay_put() {
+    let mut s = sim("fall_nogravity");
+    let run = |s: &mut Sim, line: &str| s.console_command(line, false).join("\n");
+    run(&mut s, "summon falling_block 3.5 -55 3.5 {NoGravity:1b,BlockState:\"minecraft:stone\",Tags:[\"a\"]}");
+    run(&mut s, "summon falling_block 5.5 -55 3.5 {BlockState:{id:\"minecraft:oak_log\",properties:{axis:\"x\"}},Tags:[\"b\"]}");
+    run(&mut s, "summon falling_block 7.5 -55 3.5 {NoGravity:1b,BlockState:{Name:\"minecraft:stone\"},Tags:[\"c\"]}");
+    run(&mut s, "summon tnt 9.5 -55 3.5 {NoGravity:1b,fuse:200,Tags:[\"d\"]}");
+    run(&mut s, "summon item 11.5 -55 3.5 {NoGravity:1b,Item:{id:\"minecraft:stick\"},Tags:[\"e\"]}");
+    run(&mut s, "summon experience_orb 13.5 -55 3.5 {NoGravity:1b,Tags:[\"f\"]}");
+    step(&mut s, 40);
+    for tag in ["a", "c", "d", "e", "f"] {
+        let y = run(&mut s, &format!("data get entity @e[tag={tag},limit=1] Pos[1]"));
+        assert!(y.ends_with("-55.0d"), "{tag} hangs: {y}");
+        assert!(run(&mut s, &format!("data get entity @e[tag={tag},limit=1] NoGravity")).ends_with("1b"), "{tag} keeps the flag");
+    }
+    assert!(run(&mut s, "data get entity @e[tag=c,limit=1] BlockState").ends_with("\"minecraft:sand\""));
+    assert!(run(&mut s, "data get entity @e[tag=a,limit=1] BlockState").ends_with("\"minecraft:stone\""));
+    // The log without NoGravity fell and landed with its properties.
+    assert_eq!(name_at(&s, [5, -60, 3]), "oak_log");
+    assert_eq!(registry().prop(s.bs([5, -60, 3]), "axis"), Some("x"));
+    // Taking the flag away lets it fall.
+    run(&mut s, "data merge entity @e[tag=a,limit=1] {NoGravity:0b}");
+    step(&mut s, 40);
+    assert_eq!(name_at(&s, [3, -60, 3]), "stone");
+}

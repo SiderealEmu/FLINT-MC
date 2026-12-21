@@ -582,7 +582,19 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
             if r.can_read() && (r.peek() == '{' || r.peek() == '[') {
                 Arg::Inline(IdOrInline::Inline(snbt::parse_tag(r)?))
             } else {
-                Arg::Inline(IdOrInline::Id(r.read_id()?))
+                let id = r.read_id()?;
+                // `ResourceOrIdArgument` looks the id up while parsing (data packs included).
+                let kind = match p {
+                    Parser::LootTable(_) => Some(("loot_table", "minecraft:loot_table")),
+                    Parser::LootModifier(_) => Some(("item_modifier", "minecraft:item_modifier")),
+                    _ => None,
+                };
+                if let Some((kind, reg)) = kind {
+                    if !crate::game::loot::exists(kind, &id) {
+                        return Err(CmdError::tr("argument.resource_or_id.no_such_element", vec![t(&full_id(&id)), t(reg)]).at(r));
+                    }
+                }
+                Arg::Inline(IdOrInline::Id(id))
             }
         }
         // Vanilla `ResourceOrIdArgument`: an identifier when one can be read (so `5` is
@@ -697,7 +709,7 @@ fn check_tag(r: &Reader, reg: &str, id: &str) -> CResult<()> {
     if registry_has(reg, "minecraft:").is_none() {
         return Ok(());
     }
-    let exists = builtin_tag(short_reg, id).is_some() || id.strip_prefix("minecraft:").is_some_and(|s| crate::data::items::datapack_json(&format!("tags/{short_reg}/{s}")).is_some());
+    let exists = builtin_tag(short_reg, id).is_some() || crate::data::items::datapack_json(&format!("tags/{short_reg}/{}", short_id(id))).is_some();
     if exists { Ok(()) } else { Err(CmdError::tr("argument.resource_tag.not_found", vec![t(id), t(&full_id(reg))]).at(r)) }
 }
 
@@ -1107,7 +1119,7 @@ fn item_predicate(r: &mut Reader) -> CResult<ItemPredicate> {
         r.skip();
         let id = r.read_id()?;
         if crate::data::items::tags().item(short_id(&id)).is_none() {
-            r.pos = start;
+            // `ItemPredicateArgument` reports it after the id (block tags go back to the `#`).
             return Err(CmdError::tr("arguments.item.tag.unknown", vec![t(&id)]).at(r));
         }
         p.tag = Some(id);

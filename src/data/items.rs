@@ -222,7 +222,117 @@ impl Tags {
     }
 }
 
+/// The block and item tags in use: vanilla's, or rebuilt with the data packs' changes
+/// (`rebuild_tags`). A rebuilt set is leaked: references to it live as long as the server.
+static CURRENT_TAGS: std::sync::atomic::AtomicPtr<Tags> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
 pub fn tags() -> &'static Tags {
+    let p = CURRENT_TAGS.load(std::sync::atomic::Ordering::Acquire);
+    if !p.is_null() {
+        // SAFETY: only `rebuild_tags` stores here, a pointer from `Box::leak` that is never freed.
+        return unsafe { &*p };
+    }
+    vanilla_tags()
+}
+
+/// Rebuild the block and item tags from the data pack files (`datapack_json`, which sees the
+/// packs' merged tags), after the data packs changed. `extra` lists the tags the packs add
+/// in other namespaces ("ns:path", by registry "block" or "item"). With no pack tags at all
+/// vanilla's own set comes back.
+pub fn rebuild_tags(pack_tags: bool, extra: &[(&str, String)]) {
+    use std::sync::atomic::Ordering;
+    if !pack_tags {
+        CURRENT_TAGS.store(vanilla_tags() as *const Tags as *mut Tags, Ordering::Release);
+        return;
+    }
+    let base = vanilla_tags();
+    let names = |v: &[(&'static str, Bits)], reg: &str| -> Vec<&'static str> {
+        let mut out: Vec<&'static str> = v.iter().map(|(k, _)| *k).collect();
+        for (r, name) in extra {
+            if *r == reg && !out.iter().any(|k| k == name) {
+                out.push(Box::leak(name.clone().into_boxed_str()));
+            }
+        }
+        out
+    };
+    let mut block = resolve_tags("block", &names(&base.block, "block"), &|n| {
+        let r = super::blocks::registry();
+        r.block(n).map(|b| r.block_index(b.default) as usize)
+    });
+    let item = resolve_tags("item", &names(&base.item, "item"), &|n| item_id(n).map(|i| i as usize));
+    add_plugin_blocks(&mut block);
+    let new = Box::new(Tags::new(block, item));
+    CURRENT_TAGS.store(Box::leak(new), Ordering::Release);
+}
+
+/// Each tag's members, read from the data pack JSON (nested tags followed; a tag with a
+/// missing required entry is left out, as vanilla's `TagLoader` does).
+fn resolve_tags(reg: &str, names: &[&'static str], id: &dyn Fn(&str) -> Option<usize>) -> Vec<(&'static str, Bits)> {
+    fn walk(reg: &str, name: &str, id: &dyn Fn(&str) -> Option<usize>, depth: u8, out: &mut Bits) -> bool {
+        let Some(j) = datapack_json(&format!("tags/{reg}/{name}")) else { return false };
+        for v in j.get("values").and_then(|v| v.as_array()).into_iter().flatten() {
+            let (s, required) = match v {
+                serde_json::Value::String(s) => (s.as_str(), true),
+                serde_json::Value::Object(o) => (o.get("id").and_then(|x| x.as_str()).unwrap_or(""), o.get("required").and_then(|x| x.as_bool()).unwrap_or(true)),
+                _ => continue,
+            };
+            let ok = match s.strip_prefix('#') {
+                Some(t) => depth < 32 && walk(reg, t.strip_prefix("minecraft:").unwrap_or(t), id, depth + 1, out),
+                None => id(s.strip_prefix("minecraft:").unwrap_or(s)).map(|i| out.set(i)).is_some(),
+            };
+            if !ok && required {
+                return false;
+            }
+        }
+        true
+    }
+    names
+        .iter()
+        .filter_map(|&n| {
+            let mut bits = Bits(Vec::new());
+            walk(reg, n, id, 0, &mut bits).then_some((n, bits))
+        })
+        .collect()
+}
+
+/// Blocks plugins add are in the tags that say how they are mined, and in no other:
+/// their tool's, and the ones a vanilla block of the same tool material is in.
+fn add_plugin_blocks(block: &mut [(&'static str, Bits)]) {
+    let r = super::blocks::registry();
+    let witness = |name: &str| r.block(name).map(|b| r.block_index(b.default));
+    for (k, (c, _, _)) in r.custom().enumerate() {
+        let needs = match c.tier {
+            0 => None,
+            1 => witness("iron_ore"),
+            2 => witness("diamond_ore"),
+            _ => witness("obsidian"),
+        };
+        for (name, bits) in block.iter_mut() {
+            let tool = name.strip_prefix("mineable/").is_some_and(|t| c.tool == Some(t));
+            let tier = (name.starts_with("needs_") || name.starts_with("incorrect_for_")) && needs.is_some_and(|w| bits.contains(w));
+            if tool || tier {
+                bits.set(r.vanilla_blocks + k);
+            }
+        }
+    }
+}
+
+impl Tags {
+    fn new(block: Vec<(&'static str, Bits)>, item: Vec<(&'static str, Bits)>) -> Tags {
+        let index = |v: &[(&'static str, Bits)]| {
+            let mut m = HashMap::new();
+            for (i, (k, _)) in v.iter().enumerate() {
+                m.entry(*k).or_insert(i);
+            }
+            m
+        };
+        let (block_ix, item_ix) = (index(&block), index(&item));
+        Tags { block, item, block_ix, item_ix }
+    }
+}
+
+/// Vanilla's block and item tags (resolved when the tables were generated).
+fn vanilla_tags() -> &'static Tags {
     static T: OnceLock<Tags> = OnceLock::new();
     T.get_or_init(|| {
         static RAW: &[u8] = include_bytes!("../../assets/tags.bin");
@@ -253,34 +363,8 @@ pub fn tags() -> &'static Tags {
         };
         let mut block = read(&mut i);
         let item = read(&mut i);
-        // Blocks plugins add are in the tags that say how they are mined, and in no other:
-        // their tool's, and the ones a vanilla block of the same tool material is in.
-        let r = super::blocks::registry();
-        let witness = |name: &str| r.block(name).map(|b| r.block_index(b.default));
-        for (k, (c, _, _)) in r.custom().enumerate() {
-            let needs = match c.tier {
-                0 => None,
-                1 => witness("iron_ore"),
-                2 => witness("diamond_ore"),
-                _ => witness("obsidian"),
-            };
-            for (name, bits) in &mut block {
-                let tool = name.strip_prefix("mineable/").is_some_and(|t| c.tool == Some(t));
-                let tier = (name.starts_with("needs_") || name.starts_with("incorrect_for_")) && needs.is_some_and(|w| bits.contains(w));
-                if tool || tier {
-                    bits.set(r.vanilla_blocks + k);
-                }
-            }
-        }
-        let index = |v: &[(&'static str, Bits)]| {
-            let mut m = HashMap::new();
-            for (i, (k, _)) in v.iter().enumerate() {
-                m.entry(*k).or_insert(i);
-            }
-            m
-        };
-        let (block_ix, item_ix) = (index(&block), index(&item));
-        Tags { block, item, block_ix, item_ix }
+        add_plugin_blocks(&mut block);
+        Tags::new(block, item)
     })
 }
 
@@ -336,7 +420,36 @@ pub fn block_extra(block: u16) -> &'static BlockExtra {
 /// A vanilla data-pack file by path without extension, e.g. "loot_table/blocks/stone".
 /// The data pack comes from Mojang's server jar on first start (see `crate::vanilla`).
 pub fn datapack_json(path: &str) -> Option<serde_json::Value> {
+    {
+        let o = overlay().read();
+        if !o.is_empty() {
+            if let Some(v) = o.get(path) {
+                return v.as_deref().cloned();
+            }
+        }
+    }
     serde_json::from_slice(&crate::vanilla::datapack().get(path)?).ok()
+}
+
+/// Files of the enabled data packs that change what `datapack_json` returns (the merged
+/// tags), by path: "tags/block/logs", and with its namespace for another one,
+/// "tags/block/ns:path". None: the packs left that file out (a tag that failed to load).
+pub type Overlay = HashMap<String, Option<std::sync::Arc<serde_json::Value>>>;
+
+fn overlay() -> &'static parking_lot::RwLock<Overlay> {
+    static O: OnceLock<parking_lot::RwLock<Overlay>> = OnceLock::new();
+    O.get_or_init(Default::default)
+}
+
+/// The paths the data packs' files take, without their contents.
+pub fn datapack_overlay_keys() -> Overlay {
+    overlay().read().keys().map(|k| (k.clone(), None)).collect()
+}
+
+/// Replace the data packs' files (the commands' pack loader calls this on every reload),
+/// returning the ones they replace.
+pub fn replace_datapack_overlay(files: Overlay) -> Overlay {
+    std::mem::replace(&mut *overlay().write(), files)
 }
 
 /// Paths of data-pack files under a folder, e.g. "recipe/".
@@ -347,6 +460,30 @@ pub fn datapack_list(prefix: &str) -> impl Iterator<Item = &'static str> + '_ {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Tags rebuilt from the data pack JSON match the ones resolved when the tables were made.
+    #[test]
+    fn tags_rebuilt_from_json_match_the_tables() {
+        let base = vanilla_tags();
+        let r = super::super::blocks::registry();
+        let names: Vec<&'static str> = base.block.iter().map(|(k, _)| *k).collect();
+        let mut block = resolve_tags("block", &names, &|n| r.block(n).map(|b| r.block_index(b.default) as usize));
+        add_plugin_blocks(&mut block);
+        assert_eq!(block.len(), base.block.len());
+        for ((n, a), (_, b)) in block.iter().zip(&base.block) {
+            let len = a.0.len().max(b.0.len());
+            let pad = |v: &Vec<u64>| (0..len).map(|i| v.get(i).copied().unwrap_or(0)).collect::<Vec<_>>();
+            assert_eq!(pad(&a.0), pad(&b.0), "block tag {n}");
+        }
+        let names: Vec<&'static str> = base.item.iter().map(|(k, _)| *k).collect();
+        let item = resolve_tags("item", &names, &|n| item_id(n).map(|i| i as usize));
+        assert_eq!(item.len(), base.item.len());
+        for ((n, a), (_, b)) in item.iter().zip(&base.item) {
+            let len = a.0.len().max(b.0.len());
+            let pad = |v: &Vec<u64>| (0..len).map(|i| v.get(i).copied().unwrap_or(0)).collect::<Vec<_>>();
+            assert_eq!(pad(&a.0), pad(&b.0), "item tag {n}");
+        }
+    }
 
     #[test]
     fn items_tags_and_datapack() {

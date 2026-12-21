@@ -142,6 +142,8 @@ pub struct EntitySnapshot {
     pub uuid: Uuid,
     pub pos: [f64; 3],
     pub vel: [f64; 3],
+    /// Vanilla's NoGravity flag (Java entity data 5, Bedrock's HasGravity flag cleared).
+    pub no_gravity: bool,
     pub kind: EntityKind,
 }
 
@@ -396,6 +398,8 @@ pub enum Event {
     /// The commands this player may use: send the command tree for this permission level.
     /// `tree` is vanilla's with plugin commands added (None: vanilla's).
     Commands { level: u8, tree: Option<Arc<crate::command::tree::Tree>> },
+    /// Java: the tags after a data pack reload (an update_tags packet body).
+    Tags(Arc<Vec<u8>>),
     /// Java tab completion: replace `len` characters at `start` with one of `list`.
     Suggestions { transaction: i32, start: u32, len: u32, list: Vec<(String, Option<crate::text::Text>)> },
     /// Disconnect the player with this reason (/kick, /ban, whitelist).

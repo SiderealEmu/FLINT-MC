@@ -21,6 +21,7 @@ pub mod cb {
     pub const CFG_FINISH: i32 = 3;
     pub const CFG_KEEP_ALIVE: i32 = 4;
     pub const CFG_UPDATE_ENABLED_FEATURES: i32 = 13;
+    pub const CFG_UPDATE_TAGS: i32 = 14;
     pub const CFG_SELECT_KNOWN_PACKS: i32 = 15;
     pub const CFG_RESOURCE_PACK_PUSH: i32 = 9;
     pub const CFG_SERVER_LINKS: i32 = 17;
@@ -88,6 +89,7 @@ pub mod cb {
     pub const TAB_LIST: i32 = 126;
     pub const TAKE_ITEM_ENTITY: i32 = 128;
     pub const UPDATE_RECIPES: i32 = 137;
+    pub const UPDATE_TAGS: i32 = 138;
     pub const UPDATE_MOB_EFFECT: i32 = 136;
     pub const UPDATE_ATTRIBUTES: i32 = 135;
     pub const REMOVE_MOB_EFFECT: i32 = 80;
