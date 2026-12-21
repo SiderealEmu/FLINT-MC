@@ -22,6 +22,14 @@ mod key {
     pub const ROW_TIME_RIGHT: u32 = 14;
     pub const CONTAINER_TYPE: u32 = 44;
     pub const CONTAINER_SIZE: u32 = 45;
+    /// A minecart's display block (a block runtime id), how high it sits, and whether the
+    /// block is shown at all.
+    pub const DISPLAY_BLOCK_STATE: u32 = 16;
+    pub const DISPLAY_OFFSET: u32 = 17;
+    /// A command block minecart: that it has a command block, its command, its last output.
+    pub const HAS_COMMAND_BLOCK: u32 = 70;
+    pub const COMMAND_NAME: u32 = 71;
+    pub const LAST_COMMAND_OUTPUT: u32 = 72;
     pub const SEAT_LOCK_RIDER_ROTATION_DEGREES: u32 = 58;
     pub const SEAT_ROTATION: u32 = 59;
     pub const SEAT_ROTATION_OFFSET: u32 = 60;
@@ -115,6 +123,7 @@ pub mod ev {
     pub const VILLAGER_HAPPY: u8 = 23;
     pub const WITCH_HAT_MAGIC: u8 = 24;
     pub const FIREWORKS_EXPLODE: u8 = 25;
+    pub const PRIME_TNT_MINECART: u8 = 31;
     pub const DRAGON_START_DEATH_ANIM: u8 = 37;
     pub const DEATH_SMOKE_CLOUD: u8 = 61;
     pub const TALISMAN_ACTIVATE: u8 = 65;
@@ -146,6 +155,8 @@ pub fn actor_event(java: u8) -> Option<u8> {
         35 => ev::TALISMAN_ACTIVATE,
         56 => ev::WETNESS_STOP,
         60 => ev::DEATH_SMOKE_CLOUD,
+        // A TNT minecart's fuse is lit (26.x moved it from 10 to 70).
+        70 => ev::PRIME_TNT_MINECART,
         _ => return None,
     })
 }
@@ -180,10 +191,37 @@ pub fn is_boat(t: u16) -> bool {
     types::get(t).is_a(base::ABSTRACTBOAT)
 }
 
+/// Whether a type is a minecart of any kind.
+pub fn is_minecart(t: u16) -> bool {
+    types::get(t).is_a(base::ABSTRACTMINECART)
+}
+
 /// How far above its Java position Bedrock has an actor's origin: a Bedrock boat's position
-/// is 0.375 above its bottom (Geyser's entity offsets).
+/// is 0.375 above its bottom, a minecart's half its height (Geyser's entity offsets).
 pub fn y_offset(t: u16) -> f64 {
-    if is_boat(t) { 0.375 } else { 0.0 }
+    if is_boat(t) {
+        0.375
+    } else if is_minecart(t) {
+        0.35
+    } else {
+        0.0
+    }
+}
+
+/// The block a minecart shows when it has no custom one, for the carts Bedrock has no
+/// entity of its own for (they are plain minecarts carrying a block, as Geyser shows them)
+/// and for the command block cart (Bedrock's own would be purple).
+fn cart_default_block(d: &Synced) -> Option<u16> {
+    let r = crate::data::blocks::registry();
+    match d.ty {
+        ty::FURNACE_MINECART => {
+            let lit = if d.get(m::MINECART_FURNACE_ID_FUEL).as_bool() { "true" } else { "false" };
+            r.state("furnace", |k| (k == "lit").then_some(lit))
+        }
+        ty::SPAWNER_MINECART => r.state("spawner", |_| None),
+        ty::COMMAND_BLOCK_MINECART => r.state("command_block", |_| None),
+        _ => None,
+    }
 }
 
 /// How much further Bedrock turns an actor than Java does: Bedrock boats point a quarter
@@ -462,6 +500,61 @@ fn metadata(d: &Synced, id: i32) -> Meta {
         if t.is_a(base::ABSTRACTCHESTBOAT) {
             out.put(key::CONTAINER_TYPE, META_T_BYTE, |b| b.u8(CONTAINER_CHEST_BOAT));
             out.put(key::CONTAINER_SIZE, META_T_I32, |b| b.zz32(27));
+        }
+    }
+    if t.is_a(base::ABSTRACTMINECART) {
+        // Minecarts as Geyser shows them: Java's wobble time is Bedrock's structural
+        // integrity and Java's damage Bedrock's hurt time (at most 15), then the block the
+        // cart carries.
+        let hurt = d.get(m::VEHICLE_ENTITY_ID_HURT).as_int();
+        let dir = d.get(m::VEHICLE_ENTITY_ID_HURTDIR).as_int();
+        let damage = d.get(m::VEHICLE_ENTITY_ID_DAMAGE).as_float();
+        out.put(key::STRUCTURAL_INTEGRITY, META_T_I32, |b| b.zz32(hurt));
+        out.put(key::HURT_DIRECTION, META_T_I32, |b| b.zz32(dir));
+        out.put(key::HURT, META_T_I32, |b| b.zz32((damage as i32).min(15)));
+        let custom = match d.get(m::ABSTRACT_MINECART_ID_CUSTOM_DISPLAY_BLOCK) {
+            Value::State(s) => *s,
+            _ => 0,
+        };
+        let offset = d.get(m::ABSTRACT_MINECART_ID_DISPLAY_OFFSET).as_int();
+        let shown = if custom != 0 { Some((custom, offset)) } else { cart_default_block(d).map(|b| (b, 6)) };
+        match shown {
+            Some((block, offset)) => {
+                let hash = crate::data::java_to_bedrock()[block as usize];
+                out.put(key::CUSTOM_DISPLAY, META_T_BYTE, |b| b.u8(1));
+                out.put(key::DISPLAY_BLOCK_STATE, META_T_I32, |b| b.zz32(hash as i32));
+                out.put(key::DISPLAY_OFFSET, META_T_I32, |b| b.zz32(offset));
+            }
+            None => {
+                out.put(key::CUSTOM_DISPLAY, META_T_BYTE, |b| b.u8(0));
+                out.put(key::DISPLAY_OFFSET, META_T_I32, |b| b.zz32(offset));
+            }
+        }
+        // A chest or hopper cart's container, as Bedrock's own carts name it.
+        match d.ty {
+            ty::CHEST_MINECART => {
+                out.put(key::CONTAINER_TYPE, META_T_BYTE, |b| b.u8(CONTAINER_MINECART_CHEST));
+                out.put(key::CONTAINER_SIZE, META_T_I32, |b| b.zz32(27));
+            }
+            ty::HOPPER_MINECART => {
+                out.put(key::CONTAINER_TYPE, META_T_BYTE, |b| b.u8(CONTAINER_MINECART_HOPPER));
+                out.put(key::CONTAINER_SIZE, META_T_I32, |b| b.zz32(5));
+            }
+            _ => {}
+        }
+        if d.ty == ty::COMMAND_BLOCK_MINECART {
+            // What the client needs before it opens the cart's screen and sends the command
+            // back (Geyser's CommandBlockMinecartEntity).
+            out.put(key::CONTAINER_TYPE, META_T_BYTE, |b| b.u8(CONTAINER_COMMAND_BLOCK));
+            out.put(key::CONTAINER_SIZE, META_T_I32, |b| b.zz32(1));
+            out.put(key::HAS_COMMAND_BLOCK, META_T_BYTE, |b| b.u8(1));
+            if let Value::Str(command) = d.get(m::MINECART_COMMAND_BLOCK_ID_COMMAND_NAME) {
+                out.put(key::COMMAND_NAME, META_T_STRING, |b| b.str(command));
+            }
+            if let Value::Text(Some(output)) = d.get(m::MINECART_COMMAND_BLOCK_ID_LAST_OUTPUT) {
+                let text = crate::text::Text((**output).clone()).to_plain();
+                out.put(key::LAST_COMMAND_OUTPUT, META_T_STRING, |b| b.str(&text));
+            }
         }
     }
     if let Some((profession, region, tier)) = trade {

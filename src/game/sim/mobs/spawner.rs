@@ -90,7 +90,7 @@ fn heightmap_index(h: Heightmap) -> usize {
 }
 
 /// `EntityType.getSpawnAABB`.
-fn spawn_box(t: &MobType, x: f64, y: f64, z: f64) -> Aabb {
+pub(in crate::game::sim) fn spawn_box(t: &MobType, x: f64, y: f64, z: f64) -> Aabb {
     let scale = match t.name {
         "slime" | "magma_cube" => 4.0f32,
         "sulfur_cube" => 2.0,
@@ -107,7 +107,7 @@ fn can_create(t: &MobType, cx: &Cx) -> bool {
 }
 
 impl Sim {
-    fn spawn_level(&self) -> Level {
+    pub(in crate::game::sim) fn spawn_level(&self) -> Level {
         Level { seed: self.world.seed(), sea_level: if self.world.is_flat() { -63 } else { 63 }, worldgen: false }
     }
 

@@ -21,6 +21,7 @@ use uuid::Uuid;
 
 mod blockfx;
 mod cmd;
+mod tune;
 
 /// Data shared by all Java connections, built once at startup.
 pub struct Shared {
@@ -178,16 +179,6 @@ fn load_icon(cfg: &Config) -> Option<String> {
     }
 }
 
-/// The rest of ClientInformation after the view distance, up to `allowsListing`: chat
-/// visibility, chat colours, skin parts, main hand, text filtering.
-fn client_allows_listing(r: &mut Reader) -> io::Result<bool> {
-    r.var()?;
-    r.bool()?;
-    r.u8()?;
-    r.var()?;
-    r.bool()?;
-    Ok(r.bool()?)
-}
 
 fn err(msg: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, msg)
@@ -294,7 +285,19 @@ pub async fn handle(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, game: G
     let logging_in = crate::upgrade::login();
     let mut c = Conn { sock: Sock::Tcp(sock), rd: FrameReader::new(), wr: FrameWriter::new(cfg.compression_level) };
 
-    // Legacy (pre-1.7) server list ping starts with 0xFE: just close.
+    // Vanilla's `LegacyQueryHandler` looks at the first bytes a connection sends: a pre-1.7
+    // server list ping starts with 0xFE and gets the old kick-packet answer.
+    if cfg.enable_status && cfg.enable_legacy_status {
+        let n = tokio::time::timeout(Duration::from_secs(10), c.sock.read_buf(&mut c.rd.buf)).await.map_err(|_| err("handshake timeout"))??;
+        if n == 0 {
+            return Ok(());
+        }
+        if let Some(reply) = legacy_status(&c.rd.buf, &cfg.motd, game.online(), cfg.max_players) {
+            c.sock.write_all(&reply).await?;
+            c.sock.flush().await?;
+            return Ok(());
+        }
+    }
     let (id, data) = tokio::time::timeout(Duration::from_secs(10), c.read_packet()).await.map_err(|_| err("handshake timeout"))??;
     if id != sb::INTENTION {
         return Err(err("expected handshake"));
@@ -509,7 +512,9 @@ async fn login(
         b.str(super::VERSION_NAME);
     });
     c.flush().await?;
-    let mut view = cfg.view_distance;
+    // What the client asks for (None until it says): the tuner fits it to the server.
+    let mut asked: Option<i32> = None;
+    let mut particles = 0;
     // Vanilla's `requestedViewDistance` is 2 until the client says otherwise.
     let mut sim_view = 2;
     // "Allow Server Listings" (vanilla's default before the client says: no).
@@ -593,9 +598,12 @@ async fn login(
             sb::CFG_CLIENT_INFORMATION => {
                 let mut r = Reader::new(&data);
                 locale = r.str(16)?.to_lowercase();
-                view = (r.u8()? as u32).clamp(2, cfg.view_distance);
-                sim_view = view as i32;
-                allows_listing = client_allows_listing(&mut r).unwrap_or(false);
+                if let Ok((v, allows, part)) = tune::client_information(&mut r) {
+                    asked = Some(v);
+                    sim_view = v.clamp(2, cfg.view_distance as i32);
+                    allows_listing = allows;
+                    particles = part;
+                }
             }
             sb::CFG_FINISH => break,
             sb::CFG_KEEP_ALIVE => keep_alive_sent = false,
@@ -658,7 +666,10 @@ async fn login(
     log::debug!("{name} ({peer}) is entity {id}");
     game.send(ToGame::ViewDistance { id, view: sim_view });
     game.set_listing(id, allows_listing);
-    let p = Play::new(c, &cfg, &game, &join, name.into(), uuid, properties, view, sim_view, allows_listing);
+    let tune = tune::Tune::new(&cfg, peer.ip(), asked.unwrap_or(cfg.view_distance as i32), particles);
+    let view = tune.tuner.view() as u32;
+    log::debug!("{name} plays on a {}: view distance {view}, asked for {}", tune.tuner.device.describe(), asked.map_or("the default".to_string(), |v| v.to_string()));
+    let p = Play::new(c, &cfg, &game, &join, name.into(), uuid, properties, view, tune, sim_view, allows_listing);
     drop(logging_in);
     play(p, peer, rx, join, None).await
 }
@@ -689,6 +700,10 @@ pub struct Record {
     entity_id: i32,
     view: u32,
     sim_view: i32,
+    /// The view distance the client's settings ask for (0: not recorded) and its
+    /// "Particles" option, for device-aware tuning.
+    asked: i32,
+    particles: i32,
     allows_listing: bool,
     dim: String,
     sneaking: bool,
@@ -818,7 +833,9 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: crate::game::Resume, 
     let view = rec.view.clamp(2, cfg.view_distance.max(2));
     game.send(ToGame::ViewDistance { id: join.id, view: rec.sim_view.clamp(2, cfg.view_distance.max(2) as i32) });
     game.set_listing(join.id, rec.allows_listing);
-    let mut p = Play::new(c, &cfg, &game, &join, name, uuid, properties, view, rec.sim_view, rec.allows_listing);
+    // What the client asked for comes along; how it copes is measured afresh.
+    let tune = tune::Tune::new(&cfg, peer.ip(), if rec.asked > 0 { rec.asked } else { view as i32 }, rec.particles);
+    let mut p = Play::new(c, &cfg, &game, &join, name, uuid, properties, view, tune, rec.sim_view, rec.allows_listing);
     p.sneaking = rec.sneaking;
     p.teleport_id = rec.teleport_id.max(1);
     play(p, peer, rx, join, Some(rec)).await
@@ -875,6 +892,8 @@ struct Play {
     pos: Pos,
     view: u32,
     max_view: u32,
+    /// Device-aware tuning: view distance, chunk window, mob update rate (conn/tune.rs).
+    tune: tune::Tune,
     center: ChunkPos,
     loaded: HashSet<ChunkPos>,
     /// Generated chunks as they become ready (None in superflat worlds).
@@ -887,6 +906,8 @@ struct Play {
     /// Mobs this client was shown.
     mobs: HashSet<i32>,
     sneaking: bool,
+    /// The walking keys last passed on (`ToGame::Input`).
+    ride_keys: u8,
     dead: bool,
     /// Absorption hearts the client was last told about.
     absorption: f32,
@@ -918,7 +939,10 @@ struct Play {
 
 impl Play {
     #[allow(clippy::too_many_arguments)]
-    fn new(c: Conn, cfg: &Config, game: &GameHandle, join: &crate::game::JoinInfo, name: Arc<str>, uuid: Uuid, properties: Arc<[super::auth::Property]>, view: u32, sim_view: i32, listing: bool) -> Play {
+    fn new(c: Conn, cfg: &Config, game: &GameHandle, join: &crate::game::JoinInfo, name: Arc<str>, uuid: Uuid, properties: Arc<[super::auth::Property]>, view: u32, tune: tune::Tune, sim_view: i32, listing: bool) -> Play {
+        let mut c = c;
+        c.wr.set_level(tune.tuner.profile().compression);
+        game.send(ToGame::ChunkRadius { id: join.id, radius: view as i32 });
         Play {
             c,
             game: game.clone(),
@@ -932,6 +956,7 @@ impl Play {
             pos: join.spawn,
             view,
             max_view: cfg.view_distance,
+            tune,
             center: ChunkPos::of_block(join.spawn.x.floor() as i32, join.spawn.z.floor() as i32),
             loaded: HashSet::new(),
             chunks_rx: join.world.chunks_ready(),
@@ -940,6 +965,7 @@ impl Play {
             entities: HashMap::new(),
             mobs: HashSet::new(),
             sneaking: false,
+            ride_keys: 0,
             dead: false,
             absorption: 0.0,
             screen: None,
@@ -972,6 +998,8 @@ impl Play {
             entity_id: self.id,
             view: self.view,
             sim_view: self.sim_view,
+            asked: self.tune.tuner.asked().0,
+            particles: self.tune.particles,
             allows_listing: self.listing,
             dim: self.dim.key().to_string(),
             sneaking: self.sneaking,
@@ -992,7 +1020,11 @@ impl Play {
 
     async fn run(&mut self, mut rx: EventRx, others: Vec<PlayerSnapshot>, entities: Vec<EntitySnapshot>, time: crate::game::time::TimeSync, weather: Option<(f32, f32)>, resumed: Option<Record>) -> io::Result<()> {
         match &resumed {
-            Some(rec) => self.resume_sequence(rec, &others, &entities, &time, weather),
+            Some(rec) => {
+                self.resume_sequence(rec, &others, &entities, &time, weather);
+                // The client still has the view distance the last process gave it.
+                self.apply_view();
+            }
             None => self.join_sequence(&others, &entities, &time, weather),
         }
         self.c.flush().await?;
@@ -1007,14 +1039,15 @@ impl Play {
             self.c.flush().await?;
         }
 
-        let mut keepalive = tokio::time::interval(Duration::from_secs(15));
-        keepalive.tick().await;
+        // The first keep-alive goes out at once: it measures the latency the tuner starts with.
+        let mut keepalive = tokio::time::interval(tune::KEEPALIVE_EVERY);
         // Vanilla's `Connection.tickSecond`: a smoothed count of the packets received each
         // second, which rate-limit kicks on.
         let mut second = tokio::time::interval(Duration::from_secs(1));
         second.tick().await;
         let (mut received, mut average) = (0u32, 0f32);
         loop {
+            let deadline = self.tune_deadline();
             tokio::select! {
                 n = self.c.sock.read_buf(&mut self.c.rd.buf) => {
                     let n = n?;
@@ -1085,15 +1118,21 @@ impl Play {
                 }
                 _ = keepalive.tick() => {
                     if self.keepalive_pending.is_some() {
-                        self.c.send(cb::DISCONNECT, |b| crate::text::Text::key("disconnect.timeout").write_java(b));
-                        self.c.flush().await?;
-                        return Ok(());
+                        if self.tune.keepalive_sent.elapsed() >= tune::KEEPALIVE_TIMEOUT {
+                            self.c.send(cb::DISCONNECT, |b| crate::text::Text::key("disconnect.timeout").write_java(b));
+                            self.c.flush().await?;
+                            return Ok(());
+                        }
+                    } else {
+                        let k = fastrand::i64(..);
+                        self.keepalive_pending = Some(k);
+                        self.tune.keepalive_sent = std::time::Instant::now();
+                        self.c.send(cb::KEEP_ALIVE, |b| b.i64_be(k));
                     }
-                    let k = fastrand::i64(..);
-                    self.keepalive_pending = Some(k);
-                    self.c.send(cb::KEEP_ALIVE, |b| b.i64_be(k));
                 }
+                _ = async { match deadline { Some(d) => tokio::time::sleep_until(d.into()).await, None => std::future::pending().await } } => {}
             }
+            self.tune_turn();
             self.c.flush().await?;
             if self.kicked {
                 return Ok(());
@@ -1128,6 +1167,7 @@ impl Play {
         self.loaded.clear();
         self.entities.clear();
         self.mobs.clear();
+        self.tune.throttle.clear();
         self.screen = None;
         self.pos = c.pos;
         self.gamemode = c.gamemode;
@@ -1598,6 +1638,13 @@ impl Play {
             self.loaded.remove(&p);
             self.c.send(cb::FORGET_LEVEL_CHUNK, |b| b.i64_be((p.x as u32 as i64) | ((p.z as u32 as i64) << 32)));
         }
+        self.send_missing_chunks();
+    }
+
+    /// Send the chunks of the view square the client does not have, nearest first.
+    fn send_missing_chunks(&mut self) {
+        let r = self.view as i32;
+        let (cx, cz) = (self.center.x, self.center.z);
         let mut want: Vec<ChunkPos> = Vec::new();
         for dz in -r..=r {
             for dx in -r..=r {
@@ -1617,10 +1664,22 @@ impl Play {
     /// Send the chunks of `list` that are ready (the rest follow as they are generated).
     fn send_chunks(&mut self, list: &[ChunkPos]) {
         let world = self.world.clone();
-        let ready: Vec<_> = list.iter().filter_map(|p| world.java_chunk_ready(*p).map(|e| (*p, e))).collect();
+        // No more at once than the client has shown it takes in: the rest follow when it
+        // confirms these (nearest first, so a player on the move gets what matters).
+        let room = self.chunk_room();
+        let mut ready = Vec::new();
+        for p in list {
+            let Some(e) = world.java_chunk_ready(*p) else { continue };
+            if ready.len() >= room {
+                self.tune.blocked = true;
+                break;
+            }
+            ready.push((*p, e));
+        }
         if ready.is_empty() {
             return;
         }
+        self.batch_sent(ready.len());
         self.c.send(cb::CHUNK_BATCH_START, |_| {});
         let mut head = [0u8; 9];
         head[0] = cb::LEVEL_CHUNK_WITH_LIGHT as u8; // single-byte VarInt id
@@ -1670,6 +1729,7 @@ impl Play {
             sb::KEEP_ALIVE => {
                 if self.keepalive_pending == Some(r.i64_be()?) {
                     self.keepalive_pending = None;
+                    self.keepalive_answered();
                 }
             }
             sb::CHAT => {
@@ -1691,17 +1751,12 @@ impl Play {
             }
             sb::CLIENT_INFORMATION => {
                 let _locale = r.str(16)?;
-                let v = (r.u8()? as u32).clamp(2, self.max_view);
-                if let Ok(allows) = client_allows_listing(&mut r) {
-                    self.game.set_listing(me, allows);
-                    self.listing = allows;
-                }
-                self.sim_view = v as i32;
-                self.game.send(ToGame::ViewDistance { id: me, view: v as i32 });
-                if v != self.view {
-                    self.view = v;
-                    self.update_chunks(true);
-                }
+                let (v, allows, particles) = tune::client_information(&mut r)?;
+                self.game.set_listing(me, allows);
+                self.listing = allows;
+                self.sim_view = v.clamp(2, self.max_view as i32);
+                self.game.send(ToGame::ViewDistance { id: me, view: self.sim_view });
+                self.client_settings(v, particles);
             }
             sb::PLACE_RECIPE => {
                 let window = r.var()?;
@@ -1892,12 +1947,32 @@ impl Play {
                 let (left, right) = (r.bool()?, r.bool()?);
                 self.game.send(ToGame::Paddle { id: me, left, right });
             }
+            sb::SET_COMMAND_MINECART => {
+                // The command block cart's screen: the cart, its command, "track output".
+                let entity = r.var()?;
+                let command = r.str(32767)?.to_string();
+                let track_output = r.bool()?;
+                self.game.send(ToGame::CartCommand { id: me, entity, command, track_output });
+            }
             sb::PLAYER_INPUT => {
-                let sneaking = r.u8()? & 0x20 != 0;
+                // Input: forward 1, backward 2, left 4, right 8, jump 16, shift 32, sprint 64.
+                let input = r.u8()?;
+                let sneaking = input & 0x20 != 0;
                 if sneaking != self.sneaking {
                     self.game.send(ToGame::Sneak { id: me, sneaking });
                 }
                 self.sneaking = sneaking;
+                use crate::game::mob::vehicle::boat::key;
+                let mut keys = 0;
+                for (bit, k) in [(1, key::UP), (2, key::DOWN), (4, key::LEFT), (8, key::RIGHT)] {
+                    if input & bit != 0 {
+                        keys |= k;
+                    }
+                }
+                if keys != self.ride_keys {
+                    self.ride_keys = keys;
+                    self.game.send(ToGame::Input { id: me, keys });
+                }
             }
             sb::SEEN_ADVANCEMENTS => {
                 // 0 = opened a tab (its id follows), 1 = closed the screen.
@@ -1916,7 +1991,8 @@ impl Play {
                     self.awaiting_tp = 0;
                 }
             }
-            sb::PLAYER_LOADED | sb::CHUNK_BATCH_RECEIVED => {}
+            sb::CHUNK_BATCH_RECEIVED => self.batch_received(),
+            sb::PLAYER_LOADED => {}
             sb::SIGN_UPDATE => self.fx_packet(id, &mut r)?,
             _ => {}
         }
@@ -2307,6 +2383,8 @@ impl Play {
                 }
             }
             Event::EnchantOptions(_) => {}
+            // A Java client opens a command block minecart's screen itself.
+            Event::CommandCartScreen { .. } => {}
             Event::ScreenData { window, data, changed } => {
                 let w = *window;
                 let n = self.screen.map_or(0, |s| s.2);
@@ -2676,6 +2754,9 @@ impl Play {
             }
             Event::MobsHidden(list) => {
                 let gone: Vec<i32> = list.iter().copied().filter(|id| self.mobs.remove(id)).collect();
+                for id in &gone {
+                    self.tune.throttle.forget(*id);
+                }
                 if !gone.is_empty() {
                     self.c.send(cb::REMOVE_ENTITIES, |b| {
                         b.var(gone.len() as i32);
@@ -2687,11 +2768,8 @@ impl Play {
             }
             Event::MobUpdates(list) => {
                 for u in list {
-                    if !self.mobs.contains(&u.id()) {
-                        continue;
-                    }
-                    if let Some((pid, body)) = super::mobs::update(u) {
-                        self.c.send(pid, |b| b.extend_from_slice(&body));
+                    if self.mobs.contains(&u.id()) {
+                        self.mob_update(u);
                     }
                 }
             }
@@ -2746,6 +2824,58 @@ impl Play {
     }
 }
 
+/// Vanilla `LegacyQueryHandler`: the answer to a pre-1.7 server list ping, if `first` (the
+/// first bytes of a connection) is one. 0xFE alone is the oldest form (MOTD§online§max);
+/// 0xFE 0x01 is 1.4 to 1.5, and 1.6 adds an `MC|PingHost` payload that must be well formed.
+/// Anything else is a normal connection.
+fn legacy_status(first: &[u8], motd: &str, online: usize, max: usize) -> Option<Vec<u8>> {
+    fn legacy_string(b: &[u8], at: &mut usize) -> Option<String> {
+        let chars = i16::from_be_bytes([*b.get(*at)?, *b.get(*at + 1)?]);
+        let bytes = usize::try_from(chars).ok()? * 2;
+        let raw = b.get(*at + 2..*at + 2 + bytes)?;
+        *at += 2 + bytes;
+        let units: Vec<u16> = raw.chunks(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
+        Some(String::from_utf16_lossy(&units))
+    }
+    let (&magic, rest) = first.split_first()?;
+    if magic != 0xfe {
+        return None;
+    }
+    let body = if rest.is_empty() {
+        format!("{motd}\u{a7}{online}\u{a7}{max}")
+    } else {
+        if rest[0] != 1 {
+            return None;
+        }
+        if rest.len() > 1 {
+            let mut at = 2;
+            if rest[1] != 0xfa || legacy_string(rest, &mut at)? != "MC|PingHost" {
+                return None;
+            }
+            let size = u16::from_be_bytes([*rest.get(at)?, *rest.get(at + 1)?]) as usize;
+            at += 2;
+            if rest.len() - at != size || *rest.get(at)? < 73 {
+                return None;
+            }
+            at += 1;
+            let _host = legacy_string(rest, &mut at)?;
+            let port = i32::from_be_bytes(rest.get(at..at + 4)?.try_into().ok()?);
+            if port > 65535 {
+                return None;
+            }
+        }
+        format!("\u{a7}1\0{}\0{}\0{motd}\0{online}\0{max}", 127, super::VERSION_NAME)
+    };
+    // The old disconnect packet: 0xFF, the length in UTF-16 units, the text in UTF-16BE.
+    let units: Vec<u16> = body.encode_utf16().collect();
+    let mut out = vec![0xff];
+    out.extend_from_slice(&(units.len() as u16).to_be_bytes());
+    for u in units {
+        out.extend_from_slice(&u.to_be_bytes());
+    }
+    Some(out)
+}
+
 /// `Mth.lerp(0.75, received, average)`: the new smoothed packets-per-second figure.
 fn packet_average(received: u32, average: f32) -> f32 {
     received as f32 + 0.75 * (average - received as f32)
@@ -2787,6 +2917,35 @@ mod tests {
         assert!(pack.prompt.is_none());
         cfg.resource_pack_id = "nope".into();
         assert!(ResourcePack::from_config(&cfg).is_none());
+    }
+
+    #[test]
+    fn legacy_pings_get_the_old_answers() {
+        fn text(reply: &[u8]) -> String {
+            assert_eq!(reply[0], 0xff);
+            let units: Vec<u16> = reply[3..].chunks(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
+            assert_eq!(u16::from_be_bytes([reply[1], reply[2]]) as usize, units.len());
+            String::from_utf16(&units).unwrap()
+        }
+        let ask = |b: &[u8]| legacy_status(b, "A Minecraft Server", 2, 20);
+        assert_eq!(text(&ask(&[0xfe]).unwrap()), "A Minecraft Server\u{a7}2\u{a7}20");
+        assert_eq!(text(&ask(&[0xfe, 1]).unwrap()), "\u{a7}1\x00127\x0026.4.1\x00A Minecraft Server\x002\x0020");
+        // The 1.6 form: 0xFA, "MC|PingHost", the payload size, protocol 74, host, port.
+        let utf16 = |s: &str| s.encode_utf16().flat_map(|u| u.to_be_bytes()).collect::<Vec<u8>>();
+        let mut ping = vec![0xfe, 1, 0xfa, 0, 11];
+        ping.extend(utf16("MC|PingHost"));
+        let mut payload = vec![74, 0, 9];
+        payload.extend(utf16("localhost"));
+        payload.extend(25565i32.to_be_bytes());
+        ping.extend((payload.len() as u16).to_be_bytes());
+        ping.extend(&payload);
+        assert!(text(&ask(&ping).unwrap()).starts_with("\u{a7}1\x00127"));
+        // A payload that is cut short, a modern handshake, or one that only starts like a
+        // legacy ping is a normal connection.
+        assert!(ask(&ping[..ping.len() - 1]).is_none());
+        assert!(ask(&[0x10, 0x00, 0x8b, 0x06]).is_none());
+        assert!(ask(&[0xfe, 0x01, 0x00, 0x8b, 0x06]).is_none());
+        assert!(ask(&[0xfe, 0x02]).is_none());
     }
 
     #[test]

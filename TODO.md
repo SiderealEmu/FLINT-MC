@@ -56,11 +56,13 @@ dragon, natural spawning, riding and jockeys.
 ## Other entities
 
 - [x] Boats, chest boats and rafts, with dispensers launching them
-- [ ] Minecarts of every kind (chest, furnace, hopper, TNT, command block, spawner), detector
+- [x] Minecarts of every kind (chest, furnace, hopper, TNT, command block, spawner), detector
   rails noticing them, dispensers placing minecarts, hoppers reaching into chest boats and
   chest minecarts
-- [ ] Boats: piglins angered by opening or breaking a chest boat, and the exact order of
-  shoves between two boats that touch
+- [ ] Minecarts: spawner minecarts spawning mobs, a command block minecart's last output
+  text, and the experimental minecart improvements (the `minecart_improvements` feature flag)
+- [ ] Boats and minecarts: piglins angered by opening or breaking a chest boat or chest
+  minecart, and the exact order of shoves between two boats that touch
 - [ ] Item frames and glow item frames (including maps on walls), paintings, armour stands
 - [ ] Leads and leash knots
 - [ ] Display entities (text, block, item), interaction entities and mannequins
@@ -78,7 +80,8 @@ dragon, natural spawning, riding and jockeys.
 - [ ] Bundles
 - [x] Sculk sensors, calibrated sculk sensors, sculk shriekers and sculk catalysts (game events
   and vibrations; the warden itself is under Mobs)
-- [ ] Monster spawners, trial spawners, vaults and ominous trials
+- [x] Monster spawners (spawn eggs set their mob)
+- [ ] Trial spawners, vaults and ominous trials
 - [ ] Brushing suspicious sand and gravel
 - [ ] Conduits
 - [ ] Beehives: collecting honey and honeycomb
@@ -113,7 +116,8 @@ dragon, natural spawning, riding and jockeys.
   (hide-online-players, enable-status, status contact, server icon), accepts-transfers,
   max-world-size, log-ips, allow-flight and the floating kick, chat and command spam kicks,
   hardcore, resource packs, bug-report-link, the code of conduct, prevent-proxy-connections,
-  max-tick-time, rate-limit, enable-query, initial-enabled-packs and initial-disabled-packs.
+  max-tick-time, rate-limit, enable-query, initial-enabled-packs and initial-disabled-packs,
+  enable-legacy-status (pings from clients older than 1.7).
 
 ## Networking and testing
 
@@ -123,12 +127,19 @@ dragon, natural spawning, riding and jockeys.
   stand-ins for those services.
 - [ ] Port `flint-bench`'s online mode to the 26.4 key exchange (X25519 + HKDF-SHA256); it
   still sends the old RSA login.
+- [x] Bedrock compared with Mojang's own server: `tools/bedrock_diff` plays the same scripted
+  sessions against the Bedrock Dedicated Server and Flint and compares every packet (in CI).
+- [ ] Close the Bedrock gaps that comparison lists (`grep TODO tools/bedrock_diff/expected_diffs.txt`):
+  armour trim data, entity properties, camera presets, the locator bar for players,
+  other players' sprint flags and landing sounds, server-played sounds for one's own actions.
+- [ ] More `bedrock_diff` scripts: chests and furnaces, crafting, combat, commands typed by
+  the player, the Nether and the End, vehicles.
 - [x] NetherNet (WebRTC), the only way Bedrock 1.26.60 and newer join: by address and from
   the LAN games list. Tested with a scripted client; the official game still to be tried.
 - [x] Bedrock split screen: a console's extra players (up to three more) join on the same
   connection, each as a full player. Tested with a scripted client against Flint and
-  Mojang's server; a real console and Xbox Live sign-in of the extra players still to be
-  tried.
+  Mojang's server, and on a real Xbox with a signed-in second player; guests on a real
+  console still to be confirmed.
 
 ## Plugins
 
@@ -176,6 +187,13 @@ for what Flint already does):
 - [ ] Faster encryption: hardware AES and pipelined decryption
 - [ ] Compressed storage for idle chunks and zero-copy region file reads
 - [ ] A game loop that never waits on chunk generation
+- [x] Device-aware tuning: each player's view distance, chunk pacing, far-away mob
+  movement, particles and compression follow their device (Bedrock tells the server what it
+  runs on) and how their connection copes (both editions). Tested with scripted clients;
+  the values real phones and consoles report still need checking on real devices.
+- [ ] Resource pack variants per device (a lighter pack for weak devices). Needs Bedrock
+  resource packs first: Java clients, the only ones Flint can offer a pack today, say
+  nothing about their device.
 
 ## After vanilla parity
 
@@ -184,4 +202,5 @@ for what Flint already does):
   players stay connected ([how it works](docs/live-updates.md))
 - [ ] The [future additions](README.md#future-additions) in the README, in that order:
   multi-core ticking, elastic scaling, backups and rollbacks, anti-cheat, replays and
-  spectating, and a tiny footprint
+  spectating, a tiny footprint, and automatic TPS-target scaling (Flint adjusts its own
+  settings to hold a chosen tick rate; after the raw speed work)

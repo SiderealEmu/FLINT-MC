@@ -810,10 +810,16 @@ impl Conn {
         let [x, y, z] = block.unwrap_or([self.pos.x as i32, self.pos.y as i32, self.pos.z as i32]);
         self.screen_block = [x, y, z];
         if let Some(e) = entity {
-            // A vehicle's chest (a chest boat): the container is the actor's.
+            // A vehicle's chest (a chest boat, a chest or hopper minecart): the container
+            // is the actor's.
+            let ty = match kind {
+                MenuKind::Hopper => CONTAINER_MINECART_HOPPER,
+                _ if self.mobs.get(&e).is_some_and(|m| super::super::mobs::is_minecart(m.ty)) => CONTAINER_MINECART_CHEST,
+                _ => CONTAINER_CHEST_BOAT,
+            };
             self.send(CONTAINER_OPEN, |b| {
                 b.u8(window);
-                b.u8(CONTAINER_CHEST_BOAT);
+                b.u8(ty);
                 b.block_pos(0, 0, 0);
                 b.zz64(e as i64);
             });
@@ -1000,7 +1006,7 @@ impl Conn {
         self.attributes(&[
             ("minecraft:health", health.max(0.0).ceil(), max, 20.0),
             ("minecraft:player.hunger", food as f32, 20.0, 20.0),
-            ("minecraft:player.saturation", saturation, 20.0, 20.0),
+            ("minecraft:player.saturation", saturation, 20.0, 5.0),
         ]);
         if absorption != self.absorption {
             self.absorption = absorption;
@@ -1588,12 +1594,12 @@ impl Conn {
         }
         if stage < 0 {
             if self.cracking.remove(&(x, y, z)) {
-                self.level_event(LEVEL_EVENT_STOP_CRACK, x, y, z, 0);
+                self.crack_event(LEVEL_EVENT_STOP_CRACK, x, y, z, 0);
             }
         } else if self.cracking.insert((x, y, z)) {
             // The client animates the crack itself, advancing 65535/ticks per tick.
             let left = (ticks as i32 * (10 - stage as i32) / 10).max(1);
-            self.level_event(LEVEL_EVENT_START_CRACK, x, y, z, 65535 / left);
+            self.crack_event(LEVEL_EVENT_START_CRACK, x, y, z, 65535 / left);
         }
     }
 
@@ -1611,7 +1617,8 @@ impl Conn {
         let hash = data::java_to_bedrock().get(state as usize).copied().unwrap_or(0) as i32;
         self.send(LEVEL_EVENT, |b| {
             b.zz32(LEVEL_EVENT_PARTICLE_PUNCH_BLOCK_DOWN + face);
-            b.vec3(x as f32, y as f32, z as f32);
+            // At the block's centre, where Mojang's server puts it.
+            b.vec3(x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5);
             b.zz32(hash);
         });
         self.punches += 1;
@@ -1627,6 +1634,15 @@ impl Conn {
                 b.bool(false); // no separate firing position
             });
         }
+    }
+
+    /// A crack overlay event: at the block's own coordinates, as Mojang's server sends it.
+    fn crack_event(&mut self, ev: i32, x: i32, y: i32, z: i32, data: i32) {
+        self.send(LEVEL_EVENT, |b| {
+            b.zz32(ev);
+            b.vec3(x as f32, y as f32, z as f32);
+            b.zz32(data);
+        });
     }
 
     fn level_event(&mut self, ev: i32, x: i32, y: i32, z: i32, data: i32) {
