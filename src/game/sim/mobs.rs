@@ -865,6 +865,9 @@ impl Sim {
                         if let Some(h) = on_hit.sound {
                             more.push(Action::Sound { java: h.java, bedrock: h.bedrock, pos: h.pos, volume: h.volume, pitch: h.pitch, source: h.source, mob: h.mob, block: 0 });
                         }
+                        if let Some(t) = on_hit.throw {
+                            self.throw_target(target, t);
+                        }
                     }
                 }
                 Action::AddEffect { target, effect, source } => {
@@ -1171,6 +1174,19 @@ impl Sim {
         let (vx, vz) = (x / len * strength, z / len * strength);
         let vy = if p.snap.pos.on_ground { strength.min(0.4) } else { 0.0 };
         p.send(Event::Velocity([-vx, vy, -vz]));
+    }
+
+    /// `HoglinBase.throwTarget`: toss a mob or a player a hoglin or zoglin hit, as far as its
+    /// knockback resistance lets it go.
+    pub(super) fn throw_target(&mut self, target: i32, t: mob::Throw) {
+        let at = if let Some(m) = self.mobs.list.get(&target) {
+            Some((m.pos, m.attr(mob::types_gen::attr::KNOCKBACK_RESISTANCE)))
+        } else {
+            self.players.get(&target).map(|p| ([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], p.attr(super::attribute::KNOCKBACK_RESISTANCE)))
+        };
+        if let Some(vel) = at.and_then(|(pos, resistance)| t.push(pos, resistance)) {
+            self.push_entity(target, vel);
+        }
     }
 
     /// A player hits a mob (vanilla `Player.attack` against a living entity).

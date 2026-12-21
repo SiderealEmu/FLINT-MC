@@ -1,0 +1,198 @@
+//! Sensors: what fills a brain's memories from the world, every 20 ticks or so (vanilla
+//! `net.minecraft.world.entity.ai.sensing`).
+
+use super::memory::{Mem, Val, Visible};
+use crate::game::mob::goals::Targeting;
+use crate::game::mob::scene::Ent;
+use crate::game::mob::{Cx, Mob, Rng};
+
+/// One kind of sensor (vanilla `Sensor.doTick` and `requires`).
+pub trait Sense: Send {
+    fn requires(&self) -> &'static [Mem];
+    fn scan_rate(&self) -> i32 {
+        20
+    }
+    fn sense(&mut self, m: &mut Mob, cx: &mut Cx);
+}
+
+/// A sensor and its clock (vanilla `Sensor`).
+pub struct Sensor {
+    sense: Box<dyn Sense>,
+    time_to_tick: i64,
+}
+
+impl Sensor {
+    pub fn new(sense: Box<dyn Sense>) -> Sensor {
+        Sensor { sense, time_to_tick: 0 }
+    }
+    pub fn requires(&self) -> &'static [Mem] {
+        self.sense.requires()
+    }
+    /// `randomlyDelayStart`: sensors of mobs made together do not all look at once.
+    pub fn delay_start(&mut self, rng: &mut Rng) {
+        self.time_to_tick = rng.int(self.sense.scan_rate()) as i64;
+    }
+    pub fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
+        self.time_to_tick -= 1;
+        if self.time_to_tick <= 0 {
+            self.time_to_tick = self.sense.scan_rate() as i64;
+            self.sense.sense(m, cx);
+        }
+    }
+}
+
+fn conditions(m: &Mob, t: &Ent, combat: bool, line_of_sight: bool) -> Targeting {
+    // Vanilla keeps one shared set of conditions whose range is whatever the last sensor to
+    // run set; each mob uses its own follow range here.
+    let mut c = if combat { Targeting::combat() } else { Targeting::non_combat() }.range(m.follow_range());
+    if !line_of_sight {
+        c = c.ignore_line_of_sight();
+    }
+    // The mob it is already fighting does not hide by turning invisible.
+    if m.ai.mind.entity(Mem::AttackTarget) == Some(t.id) {
+        c = c.ignore_invisibility();
+    }
+    c
+}
+
+/// `Sensor.isEntityTargetable`: in follow range and in sight.
+pub fn targetable(m: &mut Mob, cx: &Cx, t: &Ent) -> bool {
+    conditions(m, t, false, true).test(m, cx, t)
+}
+
+/// `Sensor.isEntityAttackable`: targetable, and something this mob may attack.
+pub fn attackable(m: &mut Mob, cx: &Cx, t: &Ent) -> bool {
+    conditions(m, t, true, true).test(m, cx, t)
+}
+
+/// `Sensor.isEntityAttackableIgnoringLineOfSight`.
+pub fn attackable_unseen(m: &mut Mob, cx: &Cx, t: &Ent) -> bool {
+    conditions(m, t, true, false).test(m, cx, t)
+}
+
+/// Work with the mob's `NearestVisibleLivingEntities` and the mob at once (the list is
+/// taken out of the mind for the call). None when the memory is empty.
+fn with_visible<R>(m: &mut Mob, f: impl FnOnce(&mut Mob, &mut Visible) -> R) -> Option<R> {
+    let (v, ttl) = m.ai.mind.take(Mem::NearestVisibleLivingEntities)?;
+    let Val::Visible(mut vis) = v else {
+        m.ai.mind.put(Mem::NearestVisibleLivingEntities, (v, ttl));
+        return None;
+    };
+    let r = f(m, &mut vis);
+    m.ai.mind.put(Mem::NearestVisibleLivingEntities, (Val::Visible(vis), ttl));
+    Some(r)
+}
+
+/// The `lineOfSightTest` of `NearestVisibleLivingEntities`: asked once per entity, then
+/// remembered until the sensor looks again.
+fn sees(m: &mut Mob, cx: &Cx, vis: &mut Visible, t: &Ent) -> bool {
+    if let Some(&(_, ok)) = vis.seen.iter().find(|s| s.0 == t.id) {
+        return ok;
+    }
+    let ok = targetable(m, cx, t);
+    vis.seen.push((t.id, ok));
+    ok
+}
+
+/// `NearestVisibleLivingEntities.contains(entity)`: the entity is near and in sight.
+pub fn visible(m: &mut Mob, cx: &Cx, id: i32) -> bool {
+    with_visible(m, |m, vis| {
+        if !vis.nearby.contains(&id) {
+            return false;
+        }
+        match cx.scene.get(id) {
+            Some(t) => sees(m, cx, vis, t),
+            None => false,
+        }
+    })
+    .unwrap_or(false)
+}
+
+/// `NearestVisibleLivingEntities.findClosest`: the nearest entity in sight that passes
+/// the filter (the filter is asked first, as in vanilla).
+pub fn find_closest(m: &mut Mob, cx: &Cx, mut filter: impl FnMut(&mut Mob, &Ent) -> bool) -> Option<i32> {
+    with_visible(m, |m, vis| {
+        for i in 0..vis.nearby.len() {
+            let Some(t) = cx.scene.get(vis.nearby[i]) else { continue };
+            if filter(m, t) && sees(m, cx, vis, t) {
+                return Some(t.id);
+            }
+        }
+        None
+    })
+    .flatten()
+}
+
+/// `NearestVisibleLivingEntities.findAll`: every entity in sight that passes the filter,
+/// nearest first.
+pub fn find_all(m: &mut Mob, cx: &Cx, mut filter: impl FnMut(&mut Mob, &Ent) -> bool) -> Vec<i32> {
+    with_visible(m, |m, vis| {
+        let mut out = Vec::new();
+        for i in 0..vis.nearby.len() {
+            let Some(t) = cx.scene.get(vis.nearby[i]) else { continue };
+            if filter(m, t) && sees(m, cx, vis, t) {
+                out.push(t.id);
+            }
+        }
+        out
+    })
+    .unwrap_or_default()
+}
+
+/// `NearestLivingEntitySensor`: every living thing within follow range, nearest first.
+pub struct NearestLiving;
+
+impl Sense for NearestLiving {
+    fn requires(&self) -> &'static [Mem] {
+        &[Mem::NearestLivingEntities, Mem::NearestVisibleLivingEntities]
+    }
+    fn sense(&mut self, m: &mut Mob, cx: &mut Cx) {
+        let nearby = living_near(m, cx);
+        m.ai.mind.set(Mem::NearestLivingEntities, Val::Entities(nearby.clone()));
+        // An empty list is still a list here (`NearestVisibleLivingEntities` is not a
+        // collection), so the memory always has a value once the sensor has run.
+        m.ai.mind.set(Mem::NearestVisibleLivingEntities, Val::Visible(Visible { nearby, seen: Vec::new() }));
+    }
+}
+
+/// The living entities whose boxes are within follow range of the mob's, nearest first.
+pub fn living_near(m: &Mob, cx: &Cx) -> Vec<i32> {
+    let r = m.follow_range();
+    let area = m.bb().inflate(r, r, r);
+    let mut near: Vec<(f64, i32)> =
+        cx.scene.near(&area).filter(|e| e.id != m.id && e.living() && e.alive() && e.bb.intersects(&area)).map(|e| (m.dist_sqr(e.pos), e.id)).collect();
+    near.sort_by(|a, b| a.0.total_cmp(&b.0));
+    near.into_iter().map(|e| e.1).collect()
+}
+
+/// `PlayerSensor`: the players within follow range, and the nearest it can see and attack.
+pub struct Players;
+
+impl Sense for Players {
+    fn requires(&self) -> &'static [Mem] {
+        &[Mem::NearestPlayers, Mem::NearestVisiblePlayer, Mem::NearestVisibleAttackablePlayer, Mem::NearestVisibleAttackablePlayers]
+    }
+    fn sense(&mut self, m: &mut Mob, cx: &mut Cx) {
+        let r = m.follow_range();
+        let mut players: Vec<(f64, i32)> =
+            cx.scene.players().filter(|p| !p.has(Ent::SPECTATOR)).map(|p| (m.dist_sqr(p.pos), p.id)).filter(|p| p.0 < r * r).collect();
+        players.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let players: Vec<i32> = players.into_iter().map(|p| p.1).collect();
+        let mut seen = Vec::new();
+        let mut attackable_seen = Vec::new();
+        for &id in &players {
+            let Some(p) = cx.scene.get(id) else { continue };
+            if targetable(m, cx, p) {
+                seen.push(id);
+                if attackable(m, cx, p) {
+                    attackable_seen.push(id);
+                }
+            }
+        }
+        let mind = &mut m.ai.mind;
+        mind.set(Mem::NearestPlayers, Val::Entities(players));
+        mind.set_opt(Mem::NearestVisiblePlayer, seen.first().map(|&id| Val::Entity(id)));
+        mind.set_opt(Mem::NearestVisibleAttackablePlayer, attackable_seen.first().map(|&id| Val::Entity(id)));
+        mind.set(Mem::NearestVisibleAttackablePlayers, Val::Entities(attackable_seen));
+    }
+}

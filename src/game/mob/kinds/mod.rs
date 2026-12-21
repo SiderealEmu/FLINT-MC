@@ -23,6 +23,7 @@ pub mod creeper;
 pub mod cube;
 pub mod enderman;
 pub mod ghast;
+pub mod hoglin_base;
 pub mod silverfish;
 pub mod skeleton;
 pub mod spider;
@@ -33,6 +34,7 @@ pub mod wolf;
 pub mod villager;
 pub mod witch;
 pub mod drowned;
+pub mod zoglin;
 pub mod zombie;
 pub mod zombie_villager;
 pub mod zombified_piglin;
@@ -520,6 +522,10 @@ pub trait Behavior: Sync + Send {
     fn aggro_attack(&self, m: &Mob) -> bool {
         true
     }
+    /// `Mob.canUseNonMeleeWeapon`: a held weapon this type shoots with (a piglin's crossbow).
+    fn can_use_non_melee_weapon(&self, m: &Mob, item: &ItemStack) -> bool {
+        false
+    }
     /// `onEquipItem`: something in an equipment slot changed (skeletons pick their weapon goal).
     fn equipment_changed(&self, m: &mut Mob, cx: &mut Cx) {}
     /// `RangedAttackMob.performRangedAttack`: shoot at the target (bow power 0 to 1).
@@ -752,6 +758,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::BLAZE => return &blaze::BLAZE,
         id::GHAST => return &ghast::GHAST,
         id::STRIDER => return &strider::STRIDER,
+        id::ZOGLIN => return &zoglin::ZOGLIN,
         id::SLIME => return &cube::SLIME,
         id::MAGMA_CUBE => return &cube::MAGMA_CUBE,
         id::SPIDER => return &spider::SPIDER,

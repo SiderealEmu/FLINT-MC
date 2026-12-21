@@ -304,6 +304,7 @@ fn is_baby(d: &Synced) -> bool {
     match d.ty {
         ty::ZOMBIE | ty::HUSK | ty::DROWNED | ty::ZOMBIE_VILLAGER | ty::ZOMBIFIED_PIGLIN => d.get(m::ZOMBIE_BABY).as_bool(),
         ty::PIGLIN => d.get(m::PIGLIN_BABY).as_bool(),
+        ty::ZOGLIN => d.get(m::ZOGLIN_BABY).as_bool(),
         _ => false,
     }
 }
@@ -437,6 +438,11 @@ fn metadata(d: &Synced, id: i32) -> Meta {
         let aggressive = d.get(m::MOB_MOB_FLAGS).as_byte() & mob_flag::AGGRESSIVE != 0;
         out.put(key::TARGET, META_T_I64, |b| b.zz64(if aggressive { id as i64 } else { 0 }));
         set(bf::FACING_TARGET_TO_RANGE_ATTACK, aggressive && d.ranged);
+    }
+    if t.is_a(base::HOGLINBASE) {
+        // Geyser: hoglins and zoglins always have a target, or Bedrock never plays their
+        // attack animation.
+        out.put(key::TARGET, META_T_I64, |b| b.zz64(id as i64));
     }
     if d.ty == ty::SKELETON {
         set(bf::SHAKING, d.get(m::SKELETON_STRAY_CONVERSION).as_bool());
