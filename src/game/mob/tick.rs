@@ -58,6 +58,7 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
     if m.equipment_dirty {
         m.equipment_dirty = false;
         m.tracker.equipment = true;
+        m.data.set_saddled(!m.equipment[super::slot::SADDLE].is_empty());
         combat::refresh_equipment(m);
         b.equipment_changed(m, cx);
     }

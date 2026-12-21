@@ -1,13 +1,14 @@
-//! Nether mobs (mob/kinds/blaze.rs, ghast.rs) on the flat test world (players stand at
-//! y = -60 on grass).
+//! Nether mobs (mob/kinds/blaze.rs, ghast.rs, strider.rs) on the flat test world (players
+//! stand at y = -60 on grass).
 
 use super::environment_tests::join;
-use super::redstone_tests::{sim, st};
+use super::redstone_tests::{sim, st, stack};
 use super::*;
 use crate::game::damage::DamageKind;
-use crate::game::mob::kinds::{blaze, ghast};
+use crate::game::mob::kinds::{blaze, ghast, strider};
 use crate::game::mob::projectile as pj;
-use crate::game::mob::types_gen::id as ty;
+use crate::game::mob::slot;
+use crate::game::mob::types_gen::{attr, id as ty};
 
 /// No wild mobs: a test's own mobs are all there is.
 fn calm(s: &mut Sim) {
@@ -315,4 +316,278 @@ fn a_fireball_batted_back_kills_a_ghast() {
         }
     }
     assert!(dead, "its own fireball kills it");
+}
+
+/// A pool of lava sources in place of the grass, one block deep.
+/// A lava pool two blocks deep with its surface at ground level.
+fn lava_pool(t: &mut Sim, x: std::ops::RangeInclusive<i32>, z: std::ops::RangeInclusive<i32>) {
+    let lava = st("lava", &[("level", "0")]);
+    for x in x {
+        for z in z.clone() {
+            t.set_block(x, -62, z, lava, false);
+            t.set_block(x, -61, z, lava, false);
+        }
+    }
+}
+
+fn name_at(t: &Sim, x: i32, y: i32, z: i32) -> &'static str {
+    registry().block_of(t.world.get_block(x, y, z)).name
+}
+
+fn hold(t: &mut Sim, p: i32, item: &str) {
+    let pl = t.players.get_mut(&p).unwrap();
+    let sel = pl.inv.selected;
+    pl.inv.set(sel, if item.is_empty() { ItemStack::EMPTY } else { stack(item, 1) });
+}
+
+#[test]
+fn striders_stand_and_walk_on_lava() {
+    let mut t = sim("strider-lava");
+    calm(&mut t);
+    let (p, _rp) = join(&mut t, [-4.5, -60.0, 0.5]);
+    t.players.get_mut(&p).unwrap().gamemode = 1;
+    lava_pool(&mut t, 0..=16, -8..=8);
+    let s = t.summon_nbt("strider", [8.5, -60.0, 0.5], &nbt("{PersistenceRequired:1b}")).unwrap();
+    run(&mut t, 40);
+    let m = &t.mobs.list[&s];
+    assert!((m.pos[1] + 60.5).abs() < 1.0e-6 && m.on_ground, "it stands on the lower half of the lava: {:?}", m.pos);
+    assert!(m.in_lava() && !strider::is_suffocating(m), "warm in the lava");
+    assert_eq!(m.health, 20.0, "lava does not burn it");
+    // It wanders about on the lava and never sinks in or leaves it. A stroll only starts when
+    // one of ten random spots is lava (a strider in lava takes no other), so most tries fail
+    // on a small pool, as in vanilla: wait for the walks instead of counting ticks.
+    let (mut way, mut lowest) = (0.0, 0.0_f64);
+    for _ in 0..12000 {
+        let before = t.mobs.list[&s].pos;
+        run(&mut t, 1);
+        let m = &t.mobs.list[&s];
+        way += (m.pos[0] - before[0]).hypot(m.pos[2] - before[2]);
+        lowest = lowest.min(m.pos[1] + 60.5);
+        assert_eq!(name_at(&t, m.pos[0].floor() as i32, -61, m.pos[2].floor() as i32), "lava", "it stays on the lava: {:?}", m.pos);
+        if way > 6.0 {
+            break;
+        }
+    }
+    assert!(way > 6.0, "it walks about: {way}");
+    assert!(lowest > -1.0e-6, "without sinking in: {lowest}");
+    assert_eq!(t.mobs.list[&s].health, 20.0);
+}
+
+#[test]
+fn cold_striders_shiver_and_head_for_lava() {
+    let mut t = sim("strider-cold");
+    calm(&mut t);
+    let (p, _rp) = join(&mut t, [-4.5, -60.0, 0.5]);
+    t.players.get_mut(&p).unwrap().gamemode = 1;
+    lava_pool(&mut t, 4..=8, -2..=2);
+    let s = t.summon_nbt("strider", [0.5, -60.0, 0.5], &nbt("{PersistenceRequired:1b}")).unwrap();
+    run(&mut t, 2);
+    let m = &t.mobs.list[&s];
+    assert!(strider::is_suffocating(m), "cold on the grass");
+    let slow = m.attr(attr::MOVEMENT_SPEED);
+    assert!((slow - 0.175_f32 as f64 * (1.0 - 0.34_f32 as f64)).abs() < 1.0e-9, "a third slower: {slow}");
+    // It finds the lava within eight blocks and walks in.
+    let mut warm = false;
+    for _ in 0..900 {
+        run(&mut t, 1);
+        if t.mobs.list[&s].in_lava() {
+            warm = true;
+            break;
+        }
+    }
+    assert!(warm, "it went into the lava: {:?}", t.mobs.list[&s].pos);
+    run(&mut t, 2);
+    let m = &t.mobs.list[&s];
+    assert!(!strider::is_suffocating(m), "and warmed up");
+    assert!((m.attr(attr::MOVEMENT_SPEED) - 0.175_f32 as f64).abs() < 1.0e-9, "at its own speed again");
+    // Water hurts it.
+    let water = st("water", &[("level", "0")]);
+    let at = t.mobs.list[&s].block_pos();
+    for x in -1..=1 {
+        for z in -1..=1 {
+            t.set_block(at[0] + x, -60, at[2] + z, water, false);
+        }
+    }
+    let mut hurt = false;
+    for _ in 0..40 {
+        run(&mut t, 1);
+        if t.mobs.list[&s].health < 20.0 {
+            hurt = true;
+            break;
+        }
+    }
+    assert!(hurt, "water hurts a strider");
+}
+
+#[test]
+fn striders_follow_fungus_on_a_stick_and_take_riders_when_saddled() {
+    let mut t = sim("strider-ride");
+    calm(&mut t);
+    let (p, _rp) = join(&mut t, [0.5, -60.0, 0.5]);
+    t.players.get_mut(&p).unwrap().gamemode = 1;
+    let s = t.summon_nbt("strider", [7.5, -60.0, 0.5], &nbt("{PersistenceRequired:1b}")).unwrap();
+    // A warped fungus on a stick draws it over.
+    hold(&mut t, p, "warped_fungus_on_a_stick");
+    let mut came = false;
+    for _ in 0..600 {
+        run(&mut t, 1);
+        if t.mobs.list[&s].dist_sqr([0.5, -60.0, 0.5]) < 3.5 * 3.5 {
+            came = true;
+            break;
+        }
+    }
+    assert!(came, "it follows the fungus: {:?}", t.mobs.list[&s].pos);
+    // Unsaddled, a click with an empty hand does nothing.
+    hold(&mut t, p, "");
+    t.interact_mob(p, s, 0);
+    assert_eq!(t.players[&p].vehicle, None);
+    // Saddled: fed, it falls in love instead; sneaking, nothing; else the player gets on.
+    t.mobs.list.get_mut(&s).unwrap().set_item(slot::SADDLE, stack("saddle", 1));
+    hold(&mut t, p, "warped_fungus");
+    t.interact_mob(p, s, 0);
+    assert!(t.mobs.list[&s].in_love > 0, "warped fungus is its food");
+    assert_eq!(t.players[&p].vehicle, None);
+    hold(&mut t, p, "");
+    t.players.get_mut(&p).unwrap().env.sneaking = true;
+    t.interact_mob(p, s, 0);
+    assert_eq!(t.players[&p].vehicle, None, "not while sneaking");
+    t.players.get_mut(&p).unwrap().env.sneaking = false;
+    t.interact_mob(p, s, 0);
+    assert_eq!(t.players[&p].vehicle, Some(s), "a saddled strider takes a rider");
+}
+
+#[test]
+fn some_striders_come_with_a_rider() {
+    let mut t = sim("strider-jockeys");
+    let (_p, _rp) = join(&mut t, [0.5, -60.0, 0.5]);
+    let (mut piglins, mut babies, mut alone) = (0, 0, 0);
+    for _ in 0..600 {
+        let s = t.summon("strider", [4.5, -60.0, 0.5]).unwrap();
+        let m = &t.mobs.list[&s];
+        assert!(!m.is_baby(), "the strider itself is grown");
+        match m.passengers[..] {
+            [] => {
+                alone += 1;
+                assert!(m.equipment[slot::SADDLE].is_empty());
+            }
+            [r] => {
+                let rider = &t.mobs.list[&r];
+                assert_eq!(rider.vehicle, Some(s));
+                if rider.ty == ty::ZOMBIFIED_PIGLIN {
+                    piglins += 1;
+                    assert_eq!(rider.equipment[slot::MAINHAND].info().name, "warped_fungus_on_a_stick");
+                    assert_eq!(m.equipment[slot::SADDLE].info().name, "saddle");
+                    assert_eq!(m.drop_chances[slot::SADDLE], 2.0, "the saddle always drops");
+                } else {
+                    babies += 1;
+                    assert!(rider.ty == ty::STRIDER && rider.is_baby(), "a baby strider on its back");
+                    assert!(m.equipment[slot::SADDLE].is_empty());
+                }
+            }
+            _ => panic!("one rider at most: {:?}", m.passengers),
+        }
+        t.mobs.list.clear();
+    }
+    // One in thirty carries a zombified piglin, one in ten of the rest a baby.
+    assert!(piglins >= 1 && piglins < 80, "{piglins}");
+    assert!(babies >= 15 && babies < 150, "{babies}");
+    assert!(alone > 400, "{alone}");
+}
+
+#[test]
+fn saddles_go_on_grown_striders_and_pigs() {
+    let mut t = sim("strider-saddle");
+    calm(&mut t);
+    let (p, _rp) = join(&mut t, [0.5, -60.0, 0.5]);
+    for (name, baby_age) in [("strider", "{Age:-24000,NoAI:1b}"), ("pig", "{Age:-24000,NoAI:1b}")] {
+        // A baby takes none.
+        let baby = t.summon_nbt(name, [2.5, -60.0, 0.5], &nbt(baby_age)).unwrap();
+        hold(&mut t, p, "saddle");
+        t.interact_mob(p, baby, 0);
+        assert!(t.mobs.list[&baby].equipment[slot::SADDLE].is_empty(), "no saddle on a baby {name}");
+        assert_eq!(t.players[&p].inv.held().info().name, "saddle");
+        t.mobs.list.get_mut(&baby).unwrap().removed = true;
+        // A grown one wears it, keeps it for good (it always drops), and the player's is gone.
+        let s = t.summon_nbt(name, [2.5, -60.0, 0.5], &nbt("{NoAI:1b}")).unwrap();
+        t.interact_mob(p, s, 0);
+        let m = &t.mobs.list[&s];
+        assert_eq!(m.equipment[slot::SADDLE].info().name, "saddle", "{name}");
+        assert_eq!(m.drop_chances[slot::SADDLE], 2.0);
+        assert!(t.players[&p].inv.held().is_empty(), "the saddle is used up");
+        assert_eq!(t.players[&p].vehicle, None, "saddling is not mounting");
+        run(&mut t, 2);
+        assert!(t.mobs.list[&s].data.snapshot().saddled, "Bedrock is told it is saddled");
+        // A second saddle does nothing but get the player on.
+        hold(&mut t, p, "saddle");
+        t.interact_mob(p, s, 0);
+        assert_eq!(t.players[&p].inv.held().info().name, "saddle");
+        assert_eq!(t.players[&p].vehicle, Some(s), "a saddled {name} takes a rider");
+        t.stop_riding(p);
+        t.mobs.list.get_mut(&s).unwrap().removed = true;
+        run(&mut t, 1);
+    }
+}
+
+#[test]
+fn getting_off_a_strider_never_lands_in_lava() {
+    let mut t = sim("strider-dismount");
+    calm(&mut t);
+    let (p, _rp) = join(&mut t, [-1.5, -60.0, 0.5]);
+    t.players.get_mut(&p).unwrap().gamemode = 1;
+    lava_pool(&mut t, 0..=12, -6..=6);
+    // In the middle of the pool there is only lava around: off onto the strider's back.
+    let s = t.summon_nbt("strider", [6.5, -60.0, 0.5], &nbt("{NoAI:1b,PersistenceRequired:1b}")).unwrap();
+    t.mobs.list.get_mut(&s).unwrap().set_item(slot::SADDLE, stack("saddle", 1));
+    run(&mut t, 20);
+    assert!(t.start_riding(p, s, true));
+    t.stop_riding(p);
+    let (m, at) = (&t.mobs.list[&s], t.players[&p].snap.pos);
+    assert!((at.x - m.pos[0]).abs() < 1.0e-6 && (at.z - m.pos[2]).abs() < 1.0e-6, "on top of it: {:?}", (at.x, at.y, at.z));
+    assert!((at.y - m.bb().max[1]).abs() < 1.0e-6, "at its head: {} vs {}", at.y, m.bb().max[1]);
+    // At the shore, looking at the land, the rider steps onto the land.
+    let edge = t.summon_nbt("strider", [0.5, -60.0, 0.5], &nbt("{NoAI:1b,PersistenceRequired:1b}")).unwrap();
+    run(&mut t, 20);
+    assert!(t.start_riding(p, edge, true));
+    t.players.get_mut(&p).unwrap().snap.pos.yaw = 90.0; // west, towards the shore
+    t.stop_riding(p);
+    let at = t.players[&p].snap.pos;
+    assert_eq!((at.x, at.y, at.z), (-0.5, -60.0, 0.5), "onto the grass");
+    // Looking out over the lava, it is the strider's back again.
+    assert!(t.start_riding(p, edge, true));
+    t.players.get_mut(&p).unwrap().snap.pos.yaw = -90.0;
+    t.stop_riding(p);
+    let (m, at) = (&t.mobs.list[&edge], t.players[&p].snap.pos);
+    assert!((at.x - m.pos[0]).abs() < 1.0e-6 && (at.y - m.bb().max[1]).abs() < 1.0e-6, "on top of it: {:?}", (at.x, at.y, at.z));
+}
+
+#[test]
+fn a_piglin_rider_steers_its_strider_across_lava() {
+    let mut t = sim("strider-piglin");
+    calm(&mut t);
+    let (p, _rp) = join(&mut t, [-1.5, -60.0, 0.5]);
+    t.players.get_mut(&p).unwrap().gamemode = 1;
+    lava_pool(&mut t, 0..=16, -8..=8);
+    let s = t
+        .summon_nbt("strider", [8.5, -60.0, 0.5], &nbt("{PersistenceRequired:1b,Passengers:[{id:\"minecraft:zombified_piglin\",PersistenceRequired:1b}]}"))
+        .unwrap();
+    let rider = t.mobs.list[&s].passengers[0];
+    assert_eq!(t.mobs.list[&rider].ty, ty::ZOMBIFIED_PIGLIN);
+    run(&mut t, 40);
+    assert_eq!(t.mobs.list[&s].controller, Some(rider), "the piglin steers");
+    // The rider picks where to go by the strider's rules: lava is fine, so they wander the
+    // pool together (a strider's own strolls are off while it is steered).
+    let mut way = 0.0;
+    for _ in 0..12000 {
+        let before = t.mobs.list[&s].pos;
+        run(&mut t, 1);
+        let m = &t.mobs.list[&s];
+        way += (m.pos[0] - before[0]).hypot(m.pos[2] - before[2]);
+        assert_eq!(name_at(&t, m.pos[0].floor() as i32, -61, m.pos[2].floor() as i32), "lava", "they stay on the lava: {:?}", m.pos);
+        assert_eq!(t.mobs.list[&rider].vehicle, Some(s));
+        if way > 6.0 {
+            break;
+        }
+    }
+    assert!(way > 6.0, "they walk about: {way}");
+    assert_eq!(t.mobs.list[&rider].health, 20.0, "the rider stays out of the lava");
 }
