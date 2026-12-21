@@ -894,6 +894,7 @@ def machines(op):
     expect(any('minecraft:pig 1.0 blocks away' in t for t in r), f'and a mob that stands before it ({r})')
     op.run('kill @e[type=pig]')
     op.run('setblock %d %d %d minecraft:air' % (x + 3, fy + 1, z))
+    op.run('tp PlugOp %.1f ~ %.1f -90 -80' % (x + 0.5, z + 0.5), 0.3)  # up at the sky, where no slime hops by
     r = op.run('gems look')
     expect(any('Nothing within 20 blocks' in t for t in r), f'and nothing when there is nothing ({r})')
 
