@@ -466,6 +466,17 @@ pub fn bedrock_campfire(x: i32, y: i32, z: i32, be: &crate::nbt::Compound) -> cr
     c
 }
 
+/// Does Bedrock need water in its second block layer where this state is? On Java a block
+/// can hold water itself: a waterlogged block (`waterlogged=true`), and the blocks that are
+/// always under water and have no such property (kelp, seagrass, tall seagrass, bubble
+/// columns). On Bedrock none of them is wet by itself: the water is a second block in the
+/// same spot, and without it the game treats the spot as air (players fall through kelp).
+/// Water itself is one block on both.
+pub fn bedrock_water_layer(state: u16) -> bool {
+    let r = registry();
+    data::behavior::fluid(state).0 == data::behavior::WATER && r.block_index(state) != r.block_index(ids::WATER)
+}
+
 pub fn bedrock_tail(c: &Chunk, pos: super::ChunkPos) -> (u32, Vec<u8>) {
     let j2b = data::java_to_bedrock();
     let r = registry();
@@ -478,7 +489,7 @@ pub fn bedrock_tail(c: &Chunk, pos: super::ChunkPos) -> (u32, Vec<u8>) {
     for si in first..first + count as usize {
         let s = &c.sections[si];
         let (pal, idx) = s.blocks.compact();
-        let logged: Vec<bool> = pal.iter().map(|&j| r.prop(j, "waterlogged") == Some("true")).collect();
+        let logged: Vec<bool> = pal.iter().map(|&j| bedrock_water_layer(j)).collect();
         let layers = if logged.iter().any(|&w| w) { 2 } else { 1 };
         out.u8(9); // sub-chunk version
         out.u8(layers);
@@ -567,5 +578,104 @@ mod tests {
         let vanilla = include_bytes!("../../tests/fixtures/vanilla_flat_chunk.bin");
         let ours = java_tail(&flat_template());
         assert_eq!(&vanilla[8..], &ours[..], "length vanilla {} ours {}", vanilla.len() - 8, ours.len());
+    }
+
+    fn varint(b: &[u8], at: &mut usize) -> u32 {
+        let (mut v, mut shift) = (0u32, 0);
+        loop {
+            let x = b[*at];
+            *at += 1;
+            v |= ((x & 0x7f) as u32) << shift;
+            shift += 7;
+            if x & 0x80 == 0 {
+                return v;
+            }
+        }
+    }
+
+    /// Read one palette storage back: the block hash at every index (x<<8 | z<<4 | y).
+    fn read_storage(b: &[u8], at: &mut usize) -> Vec<i32> {
+        let zz = |v: u32| ((v >> 1) as i32) ^ -((v & 1) as i32);
+        let bits = (b[*at] >> 1) as usize;
+        *at += 1;
+        if bits == 0 {
+            return vec![zz(varint(b, at)); 4096];
+        }
+        let per = 32 / bits;
+        let words: Vec<u32> = (0..4096usize.div_ceil(per)).map(|i| u32::from_le_bytes(b[*at + 4 * i..*at + 4 * i + 4].try_into().unwrap())).collect();
+        *at += 4 * words.len();
+        let pal: Vec<i32> = (0..zz(varint(b, at))).map(|_| zz(varint(b, at))).collect();
+        (0..4096).map(|i| pal[((words[i / per] >> ((i % per) * bits)) & ((1 << bits) - 1)) as usize]).collect()
+    }
+
+    /// On Bedrock a wet block is two blocks in one spot: the block, and water in the second
+    /// layer. That goes for the blocks Java keeps under water without a `waterlogged`
+    /// property too (kelp, seagrass, bubble columns), which once reached Bedrock players as
+    /// pockets of air they fell through. Mojang's server sends every one of these with water
+    /// in the second layer (tools/bedrock_diff, the `water` script).
+    #[test]
+    fn bedrock_wet_blocks_carry_water_in_the_second_layer() {
+        let r = registry();
+        let st = |name: &str, props: &[(&str, &str)]| r.state(name, |k| props.iter().find(|(a, _)| *a == k).map(|(_, v)| *v)).unwrap_or_else(|| panic!("no state {name}"));
+        let wet = [
+            st("kelp", &[]),
+            st("kelp", &[("age", "25")]),
+            st("kelp_plant", &[]),
+            st("seagrass", &[]),
+            st("tall_seagrass", &[("half", "lower")]),
+            st("tall_seagrass", &[("half", "upper")]),
+            st("bubble_column", &[("drag", "true")]),
+            st("bubble_column", &[("drag", "false")]),
+            st("oak_slab", &[("waterlogged", "true")]),
+            st("sea_pickle", &[("waterlogged", "true")]),
+            st("brain_coral", &[("waterlogged", "true")]),
+            st("oak_fence", &[("waterlogged", "true")]),
+        ];
+        let dry = [
+            ids::AIR,
+            ids::STONE,
+            ids::WATER,
+            st("water", &[("level", "3")]),
+            st("water", &[("level", "8")]),
+            st("lava", &[]),
+            st("oak_slab", &[("waterlogged", "false")]),
+            st("sea_pickle", &[("waterlogged", "false")]),
+        ];
+        for &s in &wet {
+            assert!(bedrock_water_layer(s), "{} holds water", r.block_of(s).name);
+        }
+        for &s in &dry {
+            assert!(!bedrock_water_layer(s), "{} needs no second layer", r.block_of(s).name);
+        }
+        // Every state with water in it is either water or gets the layer: nothing is left out.
+        for s in 0..r.state_count() as u16 {
+            let has_water = data::behavior::fluid(s).0 == data::behavior::WATER;
+            assert_eq!(bedrock_water_layer(s), has_water && r.block_of(s).name != "water", "{}", r.block_of(s).name);
+        }
+
+        // In a chunk: a row of them on the flat ground, one block apart.
+        let mut c = flat_template();
+        let all: Vec<u16> = wet.iter().chain(&dry).copied().collect();
+        for (i, &s) in all.iter().enumerate() {
+            c.set(i as i32 % 16, 4 + (i as i32 / 16) * 2, 5, s);
+        }
+        let (count, tail) = bedrock_tail(&c, crate::world::ChunkPos { x: 0, z: 0 });
+        assert_eq!(count, 1);
+        let mut at = 0;
+        assert_eq!((tail[0], tail[1], tail[2] as i8), (9, 2, -4), "version 9, two layers, the lowest sub-chunk");
+        at += 3;
+        let (blocks, liquids) = (read_storage(&tail, &mut at), read_storage(&tail, &mut at));
+        let j2b = data::java_to_bedrock();
+        let (air, water) = (ids::BEDROCK_STATE_AIR as i32, j2b[ids::WATER as usize] as i32);
+        for (i, &s) in all.iter().enumerate() {
+            let k = ((i % 16) << 8) | (5 << 4) | (4 + (i / 16) * 2);
+            assert_eq!(blocks[k], j2b[s as usize] as i32, "{} is in the first layer", r.block_of(s).name);
+            assert_eq!(liquids[k], if i < wet.len() { water } else { air }, "second layer at {}", r.block_of(s).name);
+        }
+        assert_eq!(liquids.iter().filter(|&&l| l == water).count(), wet.len(), "and nowhere else");
+
+        // A chunk without any wet block still has one layer.
+        let (_, tail) = bedrock_tail(&flat_template(), crate::world::ChunkPos { x: 0, z: 0 });
+        assert_eq!(tail[1], 1);
     }
 }

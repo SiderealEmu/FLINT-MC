@@ -480,10 +480,15 @@ func (c *Client) handle(p packet.Packet) {
 	case *packet.UpdateBlock:
 		if pk.Layer == 0 {
 			c.World.Set(int(pk.Position[0]), int(pk.Position[1]), int(pk.Position[2]), pk.NewBlockRuntimeID)
+		} else if pk.Layer == 1 {
+			c.World.SetExtra(int(pk.Position[0]), int(pk.Position[1]), int(pk.Position[2]), pk.NewBlockRuntimeID)
 		}
 	case *packet.UpdateSubChunkBlocks:
-		for _, b := range pk.Blocks {
-			c.World.Set(int(b.BlockPos[0]), int(b.BlockPos[1]), int(b.BlockPos[2]), b.BlockRuntimeID)
+		for _, ch := range pk.Blocks {
+			c.World.Set(int(ch.BlockPos[0]), int(ch.BlockPos[1]), int(ch.BlockPos[2]), ch.BlockRuntimeID)
+		}
+		for _, ch := range pk.Extra {
+			c.World.SetExtra(int(ch.BlockPos[0]), int(ch.BlockPos[1]), int(ch.BlockPos[2]), ch.BlockRuntimeID)
 		}
 	case *packet.NetworkStackLatency:
 		if pk.NeedsResponse {

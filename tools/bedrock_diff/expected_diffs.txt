@@ -161,6 +161,14 @@ sounds@*/give */ActorEvent[mob event 61] (only-flint)  # the puff of smoke where
 sounds@*/pour/LevelSoundEvent[bucket.empty.water]:Position[*] (value)  # Mojang plays it at the player, Flint at the water (Java's rule); both are well within earshot
 sounds@*/scoop/LevelSoundEvent[* splash] (never-sent)  # TODO: the splash of a player whom flowing water reaches
 
+# ---------------------------------------------------------------- water plants and waterlogged blocks
+*/UpdateBlock[* layer 1] (only-flint)  # Flint says what a spot's second layer holds whenever water was or is in it; Mojang's server sends the first layer and leaves the second to the game, whose rules for which blocks hold water are not Java's
+water@*/*/UpdateBlock[* layer 0] (only-flint)  # the same changes come from Mojang's server in UpdateSubChunkBlocks (below)
+*/UpdateSubChunkBlocks (never-sent)  # Mojang packs several block changes of one tick into one packet; Flint sends each as an UpdateBlock
+water@*/build/GameRulesChanged (never-sent)  # the script lets random ticks run for a moment so that Mojang's bubble columns form; Flint does not tell Bedrock players about rule changes
+water@*/build/LevelSoundEvent[place] (never-sent)  # Mojang's /setblock plays a placing sound for one of the blocks; Java's /setblock is silent
+water@*/*/Text[type *] (*)  # join lines, as in the players script
+
 # ---------------------------------------------------------------- the inventory screen
 inventory/open/ContainerOpen:* (value)  # window numbers are each server's own; Mojang opens the inventory one block higher
 inventory/close/ContainerClose:* (value)  # as above
@@ -177,7 +185,7 @@ death/die/DeathInfo:* (value)  # Flint sends the finished death message, Mojang 
 death/die/Text[type *] (*)  # as above
 death/*/Respawn[state 0] (never-sent)  # Mojang searches for a spawn point first; Flint answers with the spot at once
 death/respawn/Respawn[state 1]:* (value)  # the worlds' spawn points differ; Flint names the player in the packet
-death/respawn/SetActorData[self*]:EntityMetadata.* (*)  # the respawned player's flags and size come in one packet from Mojang and in two from Flint, so which fields pair up varies; the death script checks the size itself
+death/*/SetActorData[self*]:EntityMetadata.* (*)  # the dying and the respawned player's size and flags come in differently split packets from Mojang and from Flint, so which fields pair up varies with timing; the death script checks the size after the respawn itself
 death/respawn/ActorEvent[self event 18] (never-sent)  # the respawn animation event
 death/respawn/SetHealth (never-sent)  # an old packet; health goes in UpdateAttributes
 death/respawn/MovePlayer[self] (only-flint)  # Flint also places the player with MovePlayer
