@@ -576,6 +576,7 @@ impl Sim {
             if let Some(p) = self.players.get_mut(&id) {
                 p.sleep.counter = 0;
             }
+            self.adv_player(id, super::commands::triggers::kind::SLEPT_IN_BED);
         }
         if self.rules.int("players_sleeping_percentage") > 100 {
             self.overlay(id, Text::key("sleep.not_possible"));

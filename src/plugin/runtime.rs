@@ -22,7 +22,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.11.0";
+pub const API_VERSION: &str = "0.12.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -673,6 +673,54 @@ impl Runtime {
 
     pub fn on_toggle_sneak(&mut self, host: &mut (dyn Host + 'static), player: &Player, sneaking: bool) {
         self.tell(host, Ev::ToggleSneak, |b, s| b.flint_plugin_events().call_on_toggle_sneak(s, player, sneaking));
+    }
+
+    /// The lines to put on the sign (None: cancelled). Each plugin sees the lines the one
+    /// before it left.
+    pub fn on_sign_change(&mut self, host: &mut (dyn Host + 'static), player: &Player, pos: BlockPos, front: bool, lines: Vec<String>) -> Option<Vec<String>> {
+        let mut out = Some(lines);
+        let deadline = self.deadline;
+        for p in &mut self.plugins {
+            let Some(l) = &out else { break };
+            if !p.enabled || p.failed || p.wanted & Ev::SignChange.bit() == 0 {
+                continue;
+            }
+            match call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_sign_change(s, player, pos, front, l)) {
+                Some(SignOutcome::Unhandled) => p.wanted &= !Ev::SignChange.bit(),
+                Some(SignOutcome::Cancel) => out = None,
+                Some(SignOutcome::Rewrite(new)) => out = Some(new),
+                Some(SignOutcome::Allow) | None => {}
+            }
+        }
+        out
+    }
+
+    pub fn on_book_sign(&mut self, host: &mut (dyn Host + 'static), player: &Player, title: &str, pages: &[String]) -> bool {
+        self.ask(host, Ev::BookSign, |b, s| b.flint_plugin_events().call_on_book_sign(s, player, title, pages))
+    }
+
+    pub fn on_projectile_hit(&mut self, host: &mut (dyn Host + 'static), projectile: &Entity, shooter: Option<i32>, hit: &ProjectileHit) {
+        self.tell(host, Ev::ProjectileHit, |b, s| b.flint_plugin_events().call_on_projectile_hit(s, projectile, shooter, hit));
+    }
+
+    pub fn on_portal(&mut self, host: &mut (dyn Host + 'static), entity: &Entity, to: Dimension) -> bool {
+        self.ask(host, Ev::Portal, |b, s| b.flint_plugin_events().call_on_portal(s, entity, to))
+    }
+
+    pub fn on_piston(&mut self, host: &mut (dyn Host + 'static), pos: BlockPos, direction: Direction, extending: bool, blocks: &[BlockPos]) -> bool {
+        self.ask(host, Ev::Piston, |b, s| b.flint_plugin_events().call_on_piston(s, pos, direction, extending, blocks))
+    }
+
+    pub fn on_dispense(&mut self, host: &mut (dyn Host + 'static), pos: BlockPos, item: &ItemStack) -> bool {
+        self.ask(host, Ev::Dispense, |b, s| b.flint_plugin_events().call_on_dispense(s, pos, item))
+    }
+
+    pub fn on_chunk_load(&mut self, host: &mut (dyn Host + 'static), chunk: ChunkPos, new: bool) {
+        self.tell(host, Ev::ChunkLoad, |b, s| b.flint_plugin_events().call_on_chunk_load(s, chunk, new));
+    }
+
+    pub fn on_chunk_unload(&mut self, host: &mut (dyn Host + 'static), chunk: ChunkPos) {
+        self.tell(host, Ev::ChunkUnload, |b, s| b.flint_plugin_events().call_on_chunk_unload(s, chunk));
     }
 
     pub fn on_swap_hands(&mut self, host: &mut (dyn Host + 'static), player: &Player) -> bool {

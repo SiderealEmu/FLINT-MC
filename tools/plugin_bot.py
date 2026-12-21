@@ -4,7 +4,9 @@
 # protected gold blocks, no TNT, timers, saved data, /plugins and reload.
 # With the warden plugin (plugin-sdk/examples/warden) in plugins/ as well, it also checks
 # the world side of the API: refused logins, mobs, rich items, containers, explosions,
-# water that will not flow over gold, the plugin's store and messages between plugins.
+# water that will not flow over gold, the plugin's store and messages between plugins,
+# then the world events: pistons, dispensers, projectile hits, mobs hurt by a fall,
+# signs, books, portals and chunks.
 # With the gems plugin (plugin-sdk/examples/gems) too, it checks items of a plugin's own:
 # the resource pack Flint builds is offered while joining and downloads from the game
 # port, the items arrive with their look and name, and the plugin works with them by id.
@@ -317,6 +319,95 @@ def warden(op, user, out, folder):
     expect(passed(op, 'if entity @a[name=PlugOp,gamemode=spectator]'), 'an operator may spectate')
     op.run('gamemode creative PlugOp', 0.4)
     op.run('home', 0.6)
+
+def server_log(folder):
+    p = os.path.join(folder, 'flint.log')
+    return open(p, errors='replace').read() if os.path.exists(p) else ''
+
+def warden_events(op, folder):
+    """The warden plugin's world events (API 0.12): pistons, dispensers, projectile hits,
+    mobs hurt by the world, signs, books, portals and chunks."""
+    op.run('kill @e[type=!player]')
+    op.run('tp PlugOp 40.5 ~ 40.5', 0.5)
+    x, fy, z = 40, int(round(op.pos[1])), 40
+    gy = fy - 1
+    start = len(server_log(folder))
+    log = lambda: server_log(folder)[start:]
+
+    # Pistons: nothing pushes an emerald block; other blocks are pushed as usual.
+    px, pz = x + 6, z - 6
+    op.run(f'setblock {px} {fy} {pz} minecraft:piston[facing=east]')
+    op.run(f'setblock {px + 1} {fy} {pz} minecraft:emerald_block')
+    op.run(f'setblock {px} {fy} {pz + 3} minecraft:piston[facing=east]')
+    op.run(f'setblock {px + 1} {fy} {pz + 3} minecraft:stone')
+    op.run(f'setblock {px - 1} {fy} {pz} minecraft:redstone_block')
+    op.run(f'setblock {px - 1} {fy} {pz + 3} minecraft:redstone_block', 1.0)
+    expect(passed(op, f'if block {px + 1} {fy} {pz} minecraft:emerald_block') and passed(op, f'if block {px} {fy} {pz} minecraft:piston[extended=false]'),
+           'a plugin stops a piston pushing an emerald block')
+    expect(passed(op, f'if block {px + 2} {fy} {pz + 3} minecraft:stone') and passed(op, f'if block {px} {fy} {pz + 3} minecraft:piston[extended=true]'),
+           'other blocks are still pushed')
+
+    # Dispensers: no TNT; an arrow still flies, and its hit reaches the plugin.
+    dx, dz = x + 6, z + 6
+    op.run(f'fill {dx + 5} {fy} {dz - 1} {dx + 5} {fy + 2} {dz + 1} minecraft:stone')
+    op.run(f'setblock {dx} {fy} {dz} minecraft:dispenser[facing=east]')
+    op.run(f'item replace block {dx} {fy} {dz} container.0 with minecraft:tnt')
+    op.run(f'setblock {dx - 1} {fy} {dz} minecraft:redstone_block', 1.0)
+    expect(passed(op, 'unless entity @e[type=tnt]') and passed(op, f'if items block {dx} {fy} {dz} container.0 minecraft:tnt'),
+           'a plugin stops a dispenser firing TNT')
+    op.run(f'setblock {dx - 1} {fy} {dz} minecraft:air', 0.3)
+    op.run(f'item replace block {dx} {fy} {dz} container.0 with minecraft:arrow')
+    op.run(f'setblock {dx - 1} {fy} {dz} minecraft:redstone_block', 1.5)
+    hits = [l for l in log().splitlines() if 'arrow hit the block at' in l]
+    expect(passed(op, 'if entity @e[type=arrow]') and hits, f'other items are dispensed, and a projectile hitting a block reaches the plugin ({hits})')
+
+    # Mobs hurt by the world: a pet takes no fall damage, another pig does.
+    op.run('kill @e[type=slime]')
+    op.run(f'summon minecraft:pig {x + 3}.5 {fy + 10} {z - 3}.5 {{CustomName:"Bob\'s pet"}}')
+    op.run(f'summon minecraft:pig {x - 3}.5 {fy + 10} {z - 3}.5 {{CustomName:"Plain"}}', 2.5)
+    pet = ''.join(op.run('data get entity @e[type=pig,name="Bob\'s pet",limit=1] Health'))
+    plain = ''.join(op.run('data get entity @e[type=pig,name=Plain,limit=1] Health'))
+    expect('10.0f' in pet and re.search(r'[0-9.]+f', plain) and '10.0f' not in plain, f'a plugin cancels fall damage to a mob ({pet} / {plain})')
+
+    # Signs: the plugin rewrites what a player writes.
+    op.run(f'tp PlugOp {x}.5 {fy} {z}.5', 0.4)
+    op.send(54, struct.pack('>h', 0)); op.pump(0.2)
+    sx, sz = x + 2, z
+    op.run('item replace entity PlugOp hotbar.0 with minecraft:oak_sign', 0.3)
+    op.use_on(sx, gy, sz, 1); op.pump(0.5)
+    op.send(62, javabot.pos_long(sx, fy, sz) + b''.join(st(l) for l in ['oh darn', 'it rains', '', '']) + b'\x01'); op.pump(0.5)
+    r = ''.join(op.run(f'data get block {sx} {fy} {sz} front_text.messages'))
+    expect('oh d*rn' in r and 'it rains' in r, f'a plugin rewrites the text of a sign ({r})')
+
+    # Books: a plugin may refuse to sign one.
+    op.run('item replace entity PlugOp hotbar.0 with minecraft:writable_book', 0.3)
+    op.chat.clear()
+    op.send(24, vi(0) + vi(1) + st('The vault code is 1234') + b'\x01' + st('Secret plans')); op.pump(0.5)
+    expect(wait(op, 'Secrets stay unsigned') and passed(op, 'if items entity PlugOp hotbar.0 minecraft:writable_book'),
+           f'a plugin refuses to sign a book, which stays a book and quill ({op.chat})')
+    op.send(24, vi(0) + vi(1) + st('Once upon a time') + b'\x01' + st('Stories')); op.pump(0.5)
+    expect(passed(op, 'if items entity PlugOp hotbar.0 minecraft:written_book'), 'other books are signed')
+    op.run('item replace entity PlugOp hotbar.0 with minecraft:air')
+
+    # Portals: items stay on this side.
+    nx, nz = x - 6, z + 6
+    op.run(f'setblock {nx} {fy} {nz} minecraft:nether_portal[axis=x]')
+    op.run(f'summon minecraft:item {nx}.5 {fy}.2 {nz}.5 {{Item:{{id:"minecraft:stick",count:1}},PickupDelay:32767}}', 1.5)
+    kept = [l for l in log().splitlines() if 'kept an item on this side of a portal' in l]
+    expect(passed(op, 'if entity @e[type=item,nbt={Item:{id:"minecraft:stick"}}]') and len(kept) == 1, f'a plugin keeps an entity from going through a portal, asked once ({kept})')
+    op.run(f'setblock {nx} {fy} {nz} minecraft:air')
+
+    # Chunks: loading and unloading reach the plugin.
+    count = lambda r: re.search(r'chunks=(\d+)/(\d+)', ''.join(r))
+    before = count(op.run('counters'))
+    op.run(f'tp PlugOp 3000.5 {fy + 20} 3000.5', 2.5)
+    op.run(f'tp PlugOp {x}.5 {fy} {z}.5', 3.0)
+    after = count(op.run('counters'))
+    expect(before and int(before[1]) > 0 and after and int(after[1]) > int(before[1]) and int(after[2]) > int(before[2]),
+           f'chunks loading and unloading reach the plugin ({before and before[0]} then {after and after[0]})')
+
+    op.run(f'fill {x - 7} {fy} {z - 7} {x + 12} {fy + 2} {z + 8} minecraft:air')
+    op.run('kill @e[type=!player]')
 
 def http(url, method='GET'):
     """Status and body of a plain HTTP request (never through a proxy: it is this machine)."""
@@ -1633,6 +1724,7 @@ def main():
 
     if has_warden:
         warden(op, user, out, folder)
+        warden_events(op, folder)
     if has_gems:
         gems(op, user, out, host, port)
     permissions(op, user, folder)

@@ -144,6 +144,7 @@ break/*/RemoveActor[mob] (*)  # the picked up item goes away in the pickup step 
 */InventoryTransaction (never-sent)  # Mojang tells a pickup or /give as a transaction; Flint sets the slot
 */InventorySlot[window 0 slot *] (only-flint)  # as above
 */InventoryContent[window *] (never-sent)  # Mojang resends every inventory after /tp, /give and deaths; Flint sends the slots that changed
+give/*/Text[type 0] (only-flint)  # Flint keeps Java's advancements for every player (data packs use them): the given items earn some (Stone Age, Diamonds!...) and chat announces them; Mojang's server has no advancements
 */InventoryContent[window *] (count)  # as above
 */InventoryContent[window *] (only-flint)  # as above: Flint resends the inventories once after a respawn
 */PlayerHotBar (never-sent)  # as above

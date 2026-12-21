@@ -444,6 +444,12 @@ impl Sim {
             }
             return;
         }
+        // A plugin may keep the old text or write other lines (`on-sign-change`).
+        let Some(lines) = self.plugin_sign_change(id, pos, front, lines) else {
+            self.bx.sign_editors.remove(&k);
+            self.sign_store(pos, ty, be);
+            return;
+        };
         let mut text = SignText::read(&be, front);
         for (i, line) in lines.iter().enumerate() {
             // Each line keeps the style it had (`updateMessages`).

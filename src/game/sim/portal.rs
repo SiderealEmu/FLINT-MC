@@ -282,6 +282,10 @@ impl Sim {
 
     /// Send a player through a portal (`teleportToPortalDestination`).
     fn player_use_portal(&mut self, id: i32, kind: PortalKind, entry: P) {
+        // A plugin may keep them here (`on-portal`).
+        if !self.plugin_portal(id, kind) {
+            return;
+        }
         let Some(p) = self.players.get(&id) else { return };
         let height = if p.env.sneaking { 1.5 } else { PLAYER_HEIGHT };
         let t = Traveller {
@@ -419,6 +423,9 @@ impl Sim {
             going.push((id, kind, at));
         }
         for (id, kind, at) in going {
+            if !self.plugin_portal(id, kind) {
+                continue;
+            }
             let Some(e) = self.entities.get(&id) else { continue };
             let size = e.size();
             let t = Traveller { pos: e.pos, width: size, height: size, living: false, player: None, spectator: false };

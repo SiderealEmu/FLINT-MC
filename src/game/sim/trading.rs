@@ -235,6 +235,10 @@ impl Sim {
         match fx {
             Fx::Trade(index) => {
                 self.award_custom(player, custom::TRADED_WITH_VILLAGER, 1);
+                // `notifyTrade`: the trade trigger sees the offer's result.
+                if let Some(sell) = self.mobs.list.get(&villager).and_then(|m| villager::offers(m).get(index as usize).map(|o| o.sell.clone())) {
+                    self.adv_trade(player, villager, &sell);
+                }
                 let Some(who) = self.players.get(&player).map(|p| p.snap.uuid) else { return };
                 let trader = self.is_wandering_trader(villager);
                 let notify = |m: &mut mob::Mob, cx: &mut mob::Cx| {

@@ -83,6 +83,8 @@ pub(super) struct Env {
     /// The active level's dimension type.
     dim: &'static Dim,
     fight: Option<mob::dragon::FightInfo>,
+    /// A plugin listens for mobs being hurt (`Cx::ask_damage`).
+    ask_damage: bool,
 }
 
 impl Env {
@@ -109,6 +111,7 @@ impl Env {
             fight: self.fight,
             poi: &mob::poi::NONE,
             out,
+            ask_damage: self.ask_damage,
         }
     }
 }
@@ -285,6 +288,7 @@ impl Sim {
             spawn_monsters: self.rules.bool("spawn_mobs") && self.rules.bool("spawn_monsters"),
             dim,
             fight: self.fight_info(),
+            ask_damage: self.plugins.wants(crate::plugin::Ev::EntityDamage),
         }
     }
 
@@ -507,6 +511,9 @@ impl Sim {
     /// distance, plus one so mobs at the edge have somewhere to walk, and leave two further out).
     fn update_entity_chunks(&mut self, env: &Env) {
         let loaded = self.mobs.store.as_ref().map_or_else(Vec::new, |s| s.take_loaded());
+        // For plugins (`on-chunk-load`, `on-chunk-unload`).
+        let mut came: Vec<(i32, i32, bool)> = Vec::new();
+        let mut gone: Vec<(i32, i32)> = Vec::new();
         for l in loaded {
             if self.mobs.chunks.get(&(l.cx, l.cz)) != Some(&Saved::Loading) {
                 continue; // let go of while it was being read
@@ -538,6 +545,10 @@ impl Sim {
                     log::debug!("not loading entity {n} in chunk {} {}", l.cx, l.cz);
                 }
             }
+            came.push((l.cx, l.cz, fresh));
+        }
+        if !came.is_empty() {
+            self.plugin_chunks(came, Vec::new());
         }
         if self.tick % 5 != 0 {
             return;
@@ -612,6 +623,7 @@ impl Sim {
                 self.mob_store().write_poi(c.0, c.1, poi);
             }
             if let Saved::Loaded { had } = state {
+                gone.push(c);
                 let ids = by_chunk.remove(&c).unwrap_or_default();
                 if had || !ids.is_empty() {
                     let list = self.put_away(&ids);
@@ -625,6 +637,9 @@ impl Sim {
             if !list.is_empty() {
                 self.mob_store().append(c.0, c.1, list);
             }
+        }
+        if !gone.is_empty() {
+            self.plugin_chunks(Vec::new(), gone);
         }
     }
 
@@ -722,9 +737,13 @@ impl Sim {
         let hurt = {
             let m = self.mobs.list.get_mut(&id).unwrap();
             let mut cx = env.cx(&region, &scene, &mut out);
+            cx.ask_damage = false; // asked above
             combat::hurt(m, &mut cx, d, amount)
         };
         self.run_mob_actions(&env, &scene, &region, out);
+        if hurt {
+            self.adv_mob_hurt(id, &d, amount);
+        }
         hurt
     }
 
@@ -1008,6 +1027,7 @@ impl Sim {
                         // A plugin cancelled the damage.
                     } else if let Some(m) = self.mobs.list.get_mut(&target) {
                         let mut cx = env.cx(region, scene, &mut more);
+                        cx.ask_damage = false; // asked above
                         if combat::hurt(m, &mut cx, damage, amount) {
                             hit = true;
                             if let Some((s, x, z)) = knockback {
@@ -1211,6 +1231,11 @@ impl Sim {
                         self.mobs.list.insert(id, a);
                         if let Some(by) = cause.and_then(|u| self.players.values().find(|q| q.snap.uuid == u)).map(|q| q.snap.id) {
                             self.award_custom(by, crate::game::stats::custom::ANIMALS_BRED, 1);
+                            let child = match more.last() {
+                                Some(Action::Spawn(s)) => Some(s.0.id),
+                                _ => None,
+                            };
+                            self.adv_bred_later(by, id, partner, child);
                         }
                     }
                 }
@@ -1242,11 +1267,14 @@ impl Sim {
                     self.explode(pos, power, fire, how, by, by);
                 }
                 Action::Converted { from, team, mob } => {
-                    let _ = from;
+                    let curer = self.adv_curer(from, &mob.0);
                     if let Some(t) = team {
                         self.join_team(&mob.0.uuid.to_string(), &t);
                     }
-                    self.add_mob(*mob.0);
+                    let id = self.add_mob(*mob.0);
+                    if let Some(player) = curer {
+                        self.adv_cured(player, from, id);
+                    }
                 }
                 // `entityInside` of pressure plates, tripwires and big dripleaves.
                 Action::VehicleBlast(id) => self.cart_blasts(id),
@@ -1375,6 +1403,7 @@ impl Sim {
         }
         let Some(p) = self.players.get(&id) else { return };
         let pe = player_ent(p, self.world.game_time());
+        let owner_before = self.mobs.list.get(&target).and_then(|m| m.owner);
         let env = self.mob_env();
         let scene = self.mob_scene();
         let world = self.world.clone();
@@ -1410,6 +1439,10 @@ impl Sim {
         // or item frames).
         if !by_lead && !matches!(r, Interact::Pass) && self.mobs.list.get(&target).is_some_and(|m| m.t.is_a(mob::types_gen::base::MOB)) {
             self.entity_game_event_by(GameEvent::EntityInteract, target, Some(id));
+        }
+        // Advancements (commands/triggers.rs): a mob the click tamed, then the interaction.
+        if !matches!(r, Interact::Pass) {
+            self.adv_interacted(id, target, owner_before, pe.uuid, &item);
         }
         let Some(p) = self.players.get_mut(&id) else { return };
         let mut extra = ItemStack::EMPTY;
@@ -1550,6 +1583,7 @@ impl Sim {
                 d.hit_part = i;
             }
             let mut cx = env.cx(&region, &scene, &mut out);
+            cx.ask_damage = false; // asked above
             let before = m.health;
             let ok = combat::hurt(m, &mut cx, mob::Damage::by(DamageKind::PlayerAttack, id), h.sw.total);
             dealt = before - m.health.max(0.0);
@@ -1569,6 +1603,7 @@ impl Sim {
             return;
         }
         self.dealt_stats(id, dealt);
+        self.adv_mob_hurt(target, &mob::Damage::by(DamageKind::PlayerAttack, id), h.sw.total);
         let now = self.world.game_time();
         if let Some(a) = self.players.get_mut(&id) {
             a.hurt_mob = Some((target, now));

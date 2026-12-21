@@ -242,6 +242,60 @@ impl Features {
         })
     }
 
+    /// A superflat world's features (`FlatLevelGeneratorSettings.adjustGenerationSettings`):
+    /// for its biome only the lava lakes (`lakes`), the biome's own features outside the
+    /// structure steps (`decoration`), and a fill-layer feature for each layer that does not
+    /// block motion (`fills`: height above the world's bottom, block).
+    pub fn for_flat(biome: BiomeId, lakes: bool, decoration: bool, fills: &[(i32, u16)]) -> Features {
+        const LAKES: usize = 1;
+        const UNDERGROUND_STRUCTURES: usize = 3;
+        const SURFACE_STRUCTURES: usize = 4;
+        const TOP_LAYER_MODIFICATION: usize = 10;
+        let g = Features::get();
+        let (mut steps, mut sets, mut placed) = (g.steps.clone(), g.sets.clone(), g.placed.clone());
+        let mut list: Vec<Vec<u32>> = vec![Vec::new(); TOP_LAYER_MODIFICATION + 1];
+        let mut add = |list: &mut Vec<Vec<u32>>, step: usize, id: u32| {
+            if !list[step].contains(&id) {
+                list[step].push(id);
+            }
+        };
+        if lakes {
+            for name in ["lake_lava_underground", "lake_lava_surface"] {
+                match placed_ref(name) {
+                    Ok(p) => {
+                        let id = placed_id(name);
+                        placed.insert(id, p);
+                        add(&mut list, LAKES, id);
+                    }
+                    Err(e) => log::warn!("superflat lakes: {e}"),
+                }
+            }
+        }
+        if decoration {
+            for (step, ids) in g.steps.get(biome as usize).into_iter().flatten().enumerate() {
+                if step == UNDERGROUND_STRUCTURES || step == SURFACE_STRUCTURES || (lakes && step == LAKES) {
+                    continue;
+                }
+                for &id in ids {
+                    add(&mut list, step, id);
+                }
+            }
+        }
+        for &(height, state) in fills {
+            let id = placed_id(&format!("flint:superflat_fill_layer/{height}"));
+            placed.insert(id, Arc::new(Placed { id: Some(id), feature: basic::fill_layer(height, state), mods: Vec::new() }));
+            add(&mut list, TOP_LAYER_MODIFICATION, id);
+        }
+        while list.last().is_some_and(|l| l.is_empty()) {
+            list.pop();
+        }
+        if let Some(b) = steps.get_mut(biome as usize) {
+            sets[biome as usize] = list.iter().flatten().copied().collect();
+            *b = list;
+        }
+        Features { steps, sets, placed }
+    }
+
     #[inline]
     pub fn biome_has(&self, b: BiomeId, id: u32) -> bool {
         self.sets.get(b as usize).is_some_and(|s| s.contains(&id))
@@ -253,12 +307,23 @@ impl Features {
 pub struct Decorator {
     pub steps: Vec<(Vec<u32>, HashMap<u32, i32>)>,
     pub possible: [u64; 4],
+    /// The biomes' features when they are not vanilla's own (a superflat world).
+    features: Option<Box<Features>>,
 }
 
 impl Decorator {
     /// `FeatureSorter.buildFeaturesPerStep` over the source's possible biomes.
     pub fn new(source: &Source) -> Decorator {
-        let f = Features::get();
+        Self::with_features(source, None)
+    }
+
+    /// `new` with the biomes' features from `features` (see `Features::for_flat`).
+    pub fn with_features(source: &Source, features: Option<Features>) -> Decorator {
+        let features = features.map(Box::new);
+        let f: &Features = match &features {
+            Some(f) => f,
+            None => Features::get(),
+        };
         let biomes = source.possible_biomes();
         let mut possible = [0u64; 4];
         for &b in &biomes {
@@ -330,7 +395,7 @@ impl Decorator {
             let map = ids.iter().enumerate().map(|(i, &id)| (id, i as i32)).collect();
             steps.push((ids, map));
         }
-        Decorator { steps, possible }
+        Decorator { steps, possible, features }
     }
 
     /// `applyBiomeDecoration` for the region's centre chunk. `structures` (when structures
@@ -343,7 +408,10 @@ impl Decorator {
     /// random is seeded from its own index and step, so the features of the steps that do
     /// run land where they would have with every step running.
     pub fn decorate_steps(&self, l: &mut Region, structures: Option<(&super::terrain::Generator, &[(usize, Vec<super::structure::Shared>)])>, steps: u32) {
-        let f = Features::get();
+        let f: &Features = match &self.features {
+            Some(f) => f,
+            None => Features::get(),
+        };
         let (ox, oz) = (l.cx * 16, l.cz * 16);
         let origin = P::new(ox, l.min_y, oz);
         let mut random = Random::worldgen_xoro(0);

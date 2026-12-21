@@ -14,6 +14,10 @@
 //!   over gold blocks.
 //! - Bedrock cannot be dropped, barriers cannot be picked up, rotten flesh cannot be eaten.
 //! - Only operators may become spectators.
+//! - Pistons do not move emerald blocks; dispensers keep their TNT; dropped items do not
+//!   go through portals.
+//! - "darn" on a sign becomes "d*rn"; a book titled "secret" cannot be signed.
+//! - It counts projectile hits and chunks coming and going (`/counters`).
 
 use flint_plugin::prelude::*;
 use flint_plugin::{color, info, storage};
@@ -27,6 +31,11 @@ struct Warden {
     changes: HashMap<&'static str, u32>,
     spawns: u32,
     deaths: u32,
+    /// Projectile hits, pistons that moved, and chunks that came and went.
+    hits: u32,
+    pistons: u32,
+    chunks_in: u32,
+    chunks_out: u32,
 }
 
 fn dimension_name(d: Dimension) -> &'static str {
@@ -165,7 +174,16 @@ impl Warden {
             "counters" => {
                 let mut c: Vec<String> = self.changes.iter().map(|(k, v)| format!("{k}={v}")).collect();
                 c.sort();
-                format!("spawns={} deaths={} changes: {}", self.spawns, self.deaths, c.join(" "))
+                format!(
+                    "spawns={} deaths={} hits={} pistons={} chunks={}/{} changes: {}",
+                    self.spawns,
+                    self.deaths,
+                    self.hits,
+                    self.pistons,
+                    self.chunks_in,
+                    self.chunks_out,
+                    c.join(" ")
+                )
             }
             "ping-plugins" => {
                 server::publish("showcase:ping", &p.name);
@@ -286,6 +304,21 @@ impl Plugin for Warden {
         Outcome::Allow
     }
 
+    fn on_sign_change(&mut self, _player: Player, _pos: BlockPos, _front: bool, lines: Vec<String>) -> SignOutcome {
+        if lines.iter().any(|l| l.contains("darn")) {
+            return SignOutcome::Rewrite(lines.iter().map(|l| l.replace("darn", "d*rn")).collect());
+        }
+        SignOutcome::Allow
+    }
+
+    fn on_book_sign(&mut self, player: Player, title: String, _pages: Vec<String>) -> Outcome {
+        if title.to_lowercase().contains("secret") {
+            player.send_message(&format!("{}Secrets stay unsigned", color::RED));
+            return Outcome::Cancel;
+        }
+        Outcome::Allow
+    }
+
     // ----- entities -----
 
     fn on_entity_spawn(&mut self, entity: Entity) -> Outcome {
@@ -315,7 +348,48 @@ impl Plugin for Warden {
         Outcome::Allow
     }
 
+    fn on_projectile_hit(&mut self, projectile: Entity, _shooter: Option<i32>, hit: ProjectileHit) -> Outcome {
+        self.hits += 1;
+        let what = match hit {
+            ProjectileHit::Block(b) => format!("the block at {} {} {}", b.x, b.y, b.z),
+            ProjectileHit::Entity(e) => format!("a {}", e.kind.trim_start_matches("minecraft:")),
+        };
+        info!("{} hit {what}", projectile.kind.trim_start_matches("minecraft:"));
+        Outcome::Allow
+    }
+
+    fn on_portal(&mut self, entity: Entity, to: Dimension) -> Outcome {
+        if entity.kind == "minecraft:item" {
+            info!("kept an item on this side of a portal");
+            return Outcome::Cancel;
+        }
+        info!("{} goes through a portal to the {}", entity.name.unwrap_or(entity.kind), dimension_name(to));
+        Outcome::Allow
+    }
+
     // ----- the world -----
+
+    fn on_piston(&mut self, _pos: BlockPos, _direction: Direction, _extending: bool, blocks: Vec<BlockPos>) -> Outcome {
+        if blocks.iter().any(|&b| server::get_block(b) == "minecraft:emerald_block") {
+            return Outcome::Cancel;
+        }
+        self.pistons += 1;
+        Outcome::Allow
+    }
+
+    fn on_dispense(&mut self, _pos: BlockPos, item: ItemStack) -> Outcome {
+        if item.id == "minecraft:tnt" { Outcome::Cancel } else { Outcome::Allow }
+    }
+
+    fn on_chunk_load(&mut self, _chunk: ChunkPos, _new: bool) -> Outcome {
+        self.chunks_in += 1;
+        Outcome::Allow
+    }
+
+    fn on_chunk_unload(&mut self, _chunk: ChunkPos) -> Outcome {
+        self.chunks_out += 1;
+        Outcome::Allow
+    }
 
     fn on_explode(&mut self, _at: Location, _power: f32, source: Option<Entity>) -> ExplodeOutcome {
         if source.is_some_and(|s| s.kind == "minecraft:tnt") { ExplodeOutcome::KeepBlocks } else { ExplodeOutcome::Allow }

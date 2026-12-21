@@ -2,6 +2,7 @@
 #
 #   online_mode = false
 #   level_type = "flat"
+#   generate_structures = false
 #   view_distance = 12
 #   gamemode = "creative"
 #   [rcon]

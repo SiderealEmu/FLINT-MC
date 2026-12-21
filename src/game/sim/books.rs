@@ -80,6 +80,16 @@ impl Sim {
         if pages.len() > BOOK_PAGES || pages.iter().any(|p| utf16_len(p) > PAGE_CHARS) || title.as_ref().is_some_and(|t| utf16_len(t) > TITLE_CHARS) {
             return;
         }
+        // A plugin may refuse the signing (`on-book-sign`): the book stays as it was.
+        if let Some(t) = &title
+            && self.players.get(&id).is_some_and(|p| has_writable(&p.inv.slots[slot]))
+            && !self.plugin_book_sign(id, t, &pages)
+        {
+            if let Some(p) = self.players.get_mut(&id) {
+                p.inv.dirty |= 1u64 << slot;
+            }
+            return;
+        }
         let Some(p) = self.players.get_mut(&id) else { return };
         let stack = p.inv.slots[slot].clone();
         if !has_writable(&stack) {
@@ -100,6 +110,18 @@ impl Sim {
     /// Bedrock `BookEdit`: one change to the book and quill in an inventory slot.
     pub(super) fn book_edit_bedrock(&mut self, id: i32, slot: i32, edit: BookEdit) {
         let Ok(slot @ 0..inventory::MAIN_END) = usize::try_from(slot) else { return };
+        // A plugin may refuse the signing (`on-book-sign`): the book stays as it was.
+        if let BookEdit::Sign { title } = &edit {
+            let pages = self.players.get(&id).filter(|p| has_writable(&p.inv.slots[slot])).map(|p| writable_pages(&p.inv.slots[slot]));
+            if let Some(pages) = pages
+                && !self.plugin_book_sign(id, title, &pages)
+            {
+                if let Some(p) = self.players.get_mut(&id) {
+                    p.inv.dirty |= 1u64 << slot;
+                }
+                return;
+            }
+        }
         let Some(p) = self.players.get_mut(&id) else { return };
         let stack = p.inv.slots[slot].clone();
         if !has_writable(&stack) {

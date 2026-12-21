@@ -52,10 +52,10 @@ pub(super) fn structures_of(destination: &str) -> Vec<usize> {
 
 impl Sim {
     /// `ExplorationMapFunction.run` past its checks: the new map's id and the structure's
-    /// locate position, or None when no structure was found (superflat worlds have none).
+    /// locate position, or None when no structure was found.
     pub(super) fn explore_map(&mut self, req: &ExploreMap) -> Option<(i32, [i32; 3])> {
         let world = self.world.clone();
-        let g = world.generator()?;
+        let g = world.structure_generator()?;
         let wanted = structures_of(req.destination);
         if wanted.is_empty() {
             return None;

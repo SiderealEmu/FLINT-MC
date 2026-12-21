@@ -200,6 +200,15 @@ impl FlatSettings {
         c
     }
 
+    /// The world's generator (vanilla `FlatLevelSource`) for structures, lakes and features.
+    pub fn generator(&self, seed: i64) -> Result<crate::world::worldgen::terrain::Generator, String> {
+        let r = registry();
+        let layers = self.states();
+        let biome = r.biome(&self.biome).or_else(|| r.biome("plains")).unwrap_or(0);
+        let spec = crate::world::worldgen::terrain::FlatSpec { layers: &layers, biome, structure_overrides: self.structure_overrides.as_deref(), lakes: self.lakes, features: self.features };
+        crate::world::worldgen::terrain::Generator::flat(&spec, seed, super::MIN_Y, super::HEIGHT)
+    }
+
     /// Layers stacked (`getLayers().size()`).
     pub fn layer_count(&self) -> i64 {
         self.layers.iter().map(|l| l.0 as i64).sum()

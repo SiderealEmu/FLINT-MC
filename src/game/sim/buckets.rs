@@ -251,6 +251,7 @@ impl Sim {
             self.bucket_sound(Some(id), at, java, bedrock);
             self.game_event_at(GameEvent::FluidPickup, pos, GameCtx::by(id));
             let taken = ItemStack::new(crate::data::items::item_id(item).unwrap(), 1);
+            self.adv_item(id, super::commands::triggers::kind::FILLED_BUCKET, &taken);
             self.filled_result(id, slot, stack, taken)
         };
         if let Some(p) = self.players.get_mut(&id) {

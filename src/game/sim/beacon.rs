@@ -58,6 +58,25 @@ impl Sim {
         }
         if prev == 0 && now > 0 {
             self.broadcast_near(pos_f(pos), 16.0, sound(pos, ACTIVATE));
+            // `ConstructBeaconTrigger` for the players (not spectators) whose box touches
+            // AABB(x, y - 4, z, x, y, z).inflate(10, 5, 10).
+            let (bx, by, bz) = (x as f64, y as f64, z as f64);
+            let mut near: Vec<i32> = self
+                .players
+                .values()
+                .filter(|p| {
+                    let (px, py, pz) = (p.snap.pos.x, p.snap.pos.y, p.snap.pos.z);
+                    if p.gamemode == 3 {
+                        return false;
+                    }
+                    px + 0.3 > bx - 10.0 && px - 0.3 < bx + 10.0 && py + 1.8 > by - 9.0 && py < by + 5.0 && pz + 0.3 > bz - 10.0 && pz - 0.3 < bz + 10.0
+                })
+                .map(|p| p.snap.id)
+                .collect();
+            near.sort_unstable();
+            for id in near {
+                self.adv_beacon(id, now);
+            }
         } else if prev > 0 && now == 0 {
             self.broadcast_near(pos_f(pos), 16.0, sound(pos, DEACTIVATE));
         }
