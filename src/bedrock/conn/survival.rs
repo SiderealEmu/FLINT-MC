@@ -998,7 +998,7 @@ impl Conn {
     pub(super) fn health_event(&mut self, health: f32, max: f32, food: u8, saturation: f32, absorption: f32) {
         self.max_health = max;
         self.attributes(&[
-            ("minecraft:health", health.max(0.0).ceil(), max, 20.0),
+            ("minecraft:health", health.max(0.0), max, 20.0),
             ("minecraft:player.hunger", food as f32, 20.0, 20.0),
             ("minecraft:player.saturation", saturation, 20.0, 20.0),
         ]);

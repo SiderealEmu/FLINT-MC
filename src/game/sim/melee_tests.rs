@@ -103,6 +103,14 @@ impl Duel {
         self.t.players.get_mut(&self.v).unwrap()
     }
 
+    /// The attacker sprints (and moves, as a sprinting player does).
+    fn sprint(&mut self) {
+        let tick = self.t.tick;
+        let a = self.attacker();
+        a.sprinting = true;
+        (a.melee.known, a.melee.known_tick) = ([0.0, 0.0, 0.28], tick);
+    }
+
     /// The attacker is in the air and falling.
     fn fall(&mut self) {
         let a = self.attacker();
@@ -151,7 +159,7 @@ fn java_knockback_is_the_same_for_both_editions() {
         assert!(near(pushes(&evs)[0], [0.0, 0.4, 0.4]), "{ed:?}: {:?}", pushes(&evs));
         // Sprinting: half a block more along the look, and the knockback sound.
         d.rest(20);
-        d.attacker().sprinting = true;
+        d.sprint();
         let (_, evs) = d.click();
         assert!(near(pushes(&evs)[0], [0.0, 0.4, 0.7]), "{ed:?}: sprint hit {:?}", pushes(&evs));
         assert_eq!(sounds(&evs), ["knockback", "strong"], "{ed:?}");
@@ -224,7 +232,7 @@ fn crits_and_sweeps_by_java_rules() {
         // Sprinting and falling: a knockback hit instead.
         d.rest(20);
         d.fall();
-        d.attacker().sprinting = true;
+        d.sprint();
         let (dmg, evs) = d.click();
         assert_eq!(dmg, 6.0, "{ed:?}: sprinting takes the critical hit away");
         assert_eq!(sounds(&evs), ["knockback", "strong"], "{ed:?}");
@@ -263,26 +271,34 @@ fn bedrock_rules_match_mojangs_server_for_both_editions() {
         assert_eq!(sounds(&evs), ["nodamage"], "{ed:?}");
         // Sprint hit: 0.6 flat, 0.32 up.
         d.rest(20);
-        d.attacker().sprinting = true;
+        d.sprint();
         let (_, evs) = d.click();
         assert!(near(pushes(&evs)[0], [0.0, 0.32, 0.6]), "{ed:?}: sprint {:?}", pushes(&evs));
         // Sprinting and falling: critical too, 10.5.
         d.rest(20);
         d.fall();
+        d.sprint();
         let (dmg, evs) = d.click();
         assert_eq!(dmg, 10.5, "{ed:?}: sprinting crit");
         assert!(near(pushes(&evs)[0], [0.0, 0.32, 0.6]), "{ed:?}: {:?}", pushes(&evs));
         d.attacker().sprinting = false;
         d.attacker().snap.pos.on_ground = true;
         d.attacker().fall_distance = 0.0;
-        // A falling victim is lifted: half of its fall plus 0.48.
+        // The sprint flag alone, standing still, is no sprint hit for a Bedrock client.
+        d.rest(20);
+        d.attacker().sprinting = true;
+        let (_, evs) = d.click();
+        let flat = if ed == Edition::Bedrock { 0.4 } else { 0.6 };
+        assert!((pushes(&evs)[0][2] - flat).abs() < 1e-4, "{ed:?}: sprint flag while standing {:?}", pushes(&evs));
+        d.attacker().sprinting = false;
+        // A falling victim is lifted: half of its falling speed plus 0.48.
         d.rest(20);
         let v = d.v;
         d.t.tick += 1;
         d.t.moved(v, Pos { x: 0.5, y: -59.0, z: 2.5, yaw: 0.0, pitch: 0.0, on_ground: false });
         d.t.moved(v, Pos { x: 0.5, y: -59.2277, z: 2.5, yaw: 0.0, pitch: 0.0, on_ground: false });
         let (_, evs) = d.click();
-        assert!(near(pushes(&evs)[0], [0.0, 0.3662, 0.4]), "{ed:?}: falling victim {:?}", pushes(&evs));
+        assert!(near(pushes(&evs)[0], [0.0, 0.48 + (-0.2277 - 0.08) * 0.98 / 2.0, 0.4]), "{ed:?}: falling victim {:?}", pushes(&evs));
         d.t.moved(v, Pos { x: 0.5, y: -60.0, z: 2.5, yaw: 0.0, pitch: 0.0, on_ground: true });
         // Axes are weaker than swords, Sharpness is 1.25 a level rounded down.
         for (weapon, dmg) in [
@@ -430,4 +446,54 @@ fn mobs_are_hit_by_the_same_rules() {
             assert_eq!(hit(&mut d, "iron_axe"), axe, "{ed:?}, cooldown {}", rules.cooldown);
         }
     }
+}
+
+#[test]
+fn a_sneaking_bedrock_player_blocks_again_after_an_axe() {
+    let mut d = duel("melee_axe", Rules::java(), Edition::Java, stack("iron_axe", 1));
+    let v = d.v;
+    d.victim().snap.edition = Edition::Bedrock;
+    d.victim().snap.pos.yaw = 180.0;
+    d.victim().inv.set(inventory::OFFHAND, stack("shield", 1));
+    d.t.handle(ToGame::Sneak { id: v, sneaking: true });
+    d.t.tick += 6;
+    assert!(d.t.is_blocking(v));
+    // The axe is blocked and knocks the shield down for 5 seconds.
+    assert_eq!(d.click().0, 0.0);
+    assert!(!d.t.is_blocking(v));
+    for _ in 0..99 {
+        d.t.tick += 1;
+        d.t.tick_player(v);
+    }
+    assert!(!d.t.is_blocking(v), "still down after 99 ticks");
+    // Still sneaking when the 5 seconds are over: the shield comes up by itself.
+    for _ in 0..8 {
+        d.t.tick += 1;
+        d.t.tick_player(v);
+    }
+    assert!(d.t.is_blocking(v), "up again without a new sneak");
+    d.attacker().attack_ticker = 100;
+    assert_eq!(d.click().0, 0.0, "and blocks");
+}
+
+#[test]
+fn block_reach_is_measured_from_the_eyes_to_the_block() {
+    let mut t = sim("melee_block_reach");
+    let (id, _rx) = join(&mut t, [0.5, -60.0, 0.5]);
+    let stone = super::redstone_tests::st("stone", &[]);
+    let break_at = |t: &mut TestSim, z: i32| {
+        t.set_block(0, -59, z, stone, false);
+        t.players.get_mut(&id).unwrap().gamemode = 1;
+        t.handle(ToGame::Dig { id, action: Dig::Start, x: 0, y: -59, z, seq: 1 });
+        t.world.get_block(0, -59, z) != stone
+    };
+    // Creative: 5 blocks of reach and 1 of buffer, from the eyes (z 0.5) to the block's
+    // near face.
+    assert!(break_at(&mut t, 6), "5.5 blocks away");
+    assert!(!break_at(&mut t, 7), "6.5 blocks away");
+    // A Bedrock client reaches 12 blocks in creative by itself.
+    t.players.get_mut(&id).unwrap().snap.edition = Edition::Bedrock;
+    assert!(break_at(&mut t, 7), "Bedrock creative, 6.5 blocks away");
+    assert!(break_at(&mut t, 13), "Bedrock creative, 12.5 blocks away");
+    assert!(!break_at(&mut t, 14), "Bedrock creative, 13.5 blocks away");
 }

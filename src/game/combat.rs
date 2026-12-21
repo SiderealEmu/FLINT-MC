@@ -39,6 +39,8 @@ pub struct Rules {
     /// Entity reach the server accepts on top of the player's own (vanilla Java: 3 blocks,
     /// room for lag).
     pub reach_buffer: f64,
+    /// Blocks of block reach accepted beyond a player's own (`canInteractWithBlock`).
+    pub block_reach_buffer: f64,
     pub indicator: Indicator,
 }
 
@@ -51,6 +53,7 @@ impl Rules {
             crits: Flavor::Java,
             knockback: Flavor::Java,
             reach_buffer: 3.0,
+            block_reach_buffer: 1.0,
             indicator: Indicator::ActionBar,
         }
     }
@@ -63,6 +66,7 @@ impl Rules {
             crits: Flavor::Bedrock,
             knockback: Flavor::Bedrock,
             reach_buffer: 3.0,
+            block_reach_buffer: 1.0,
             indicator: Indicator::ActionBar,
         }
     }

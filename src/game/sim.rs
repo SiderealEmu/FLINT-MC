@@ -909,7 +909,7 @@ impl Sim {
                 // after every click in reach and in the build range, so a client that guessed
                 // wrong is put right.
                 let d = self.world.dim();
-                let resend = face <= 5 && (d.min_y()..d.max_y()).contains(&y) && self.players.get(&id).is_some_and(|p| !p.dead && in_reach(p, x, y, z));
+                let resend = face <= 5 && (d.min_y()..d.max_y()).contains(&y) && self.players.get(&id).is_some_and(|p| !p.dead && in_reach(p, x, y, z, self.s.combat.block_reach_buffer));
                 // Whoever clicks is behind the game events the click causes.
                 self.eng.actor = Some(id);
                 self.use_item_on(id, hand, x, y, z, face, cursor, sneaking);
@@ -1670,6 +1670,12 @@ impl Sim {
 
     fn tick_player(&mut self, id: i32) {
         self.tick_effects(id);
+        // A sneaking Bedrock player holds its shield up whenever it can: again once an axe's
+        // cooldown is over, or with a shield it took in hand while sneaking (Mojang's
+        // Bedrock server blocks again 5 seconds after the axe without a new sneak).
+        if self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Bedrock && p.env.sneaking && p.using.is_none() && !p.dead) {
+            self.bedrock_shield_sneak(id, true);
+        }
         let difficulty = self.s.difficulty;
         let regen = self.s.natural_regeneration;
         let combat_rules = self.s.combat;
@@ -1925,7 +1931,7 @@ impl Sim {
     fn dig(&mut self, id: i32, action: Dig, x: i32, y: i32, z: i32) {
         let world = self.world.clone();
         let Some(p) = self.players.get_mut(&id) else { return };
-        if p.dead || p.gamemode == 3 || !in_reach(p, x, y, z) {
+        if p.dead || p.gamemode == 3 || !in_reach(p, x, y, z, self.s.combat.block_reach_buffer) {
             return;
         }
         let state = world.get_block(x, y, z);
@@ -2220,7 +2226,7 @@ impl Sim {
     fn use_item_on(&mut self, id: i32, hand: u8, x: i32, y: i32, z: i32, face: u8, cursor: [f32; 3], sneaking: bool) {
         let world = self.world.clone();
         let Some(p) = self.players.get_mut(&id) else { return };
-        if p.dead || !in_reach(p, x, y, z) || face > 5 {
+        if p.dead || !in_reach(p, x, y, z, self.s.combat.block_reach_buffer) || face > 5 {
             return;
         }
         // Spawn protection and the world border (vanilla `handleUseItemOn`: outside the
@@ -2556,7 +2562,7 @@ impl Sim {
         let state = self.world.get_block(x, y, z);
         let Some(item) = items::item_for_block(registry().block_index(state)) else { return };
         let Some(p) = self.players.get_mut(&id) else { return };
-        if p.dead || p.gamemode == 3 || !in_reach(p, x, y, z) {
+        if p.dead || p.gamemode == 3 || !in_reach(p, x, y, z, self.s.combat.block_reach_buffer) {
             return;
         }
         if let Some(i) = (0..9).find(|&i| p.inv.slots[i].id == item && !p.inv.slots[i].is_empty()) {
@@ -3349,12 +3355,22 @@ fn pos_f([x, y, z]: [i32; 3]) -> [f64; 3] {
     [x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5]
 }
 
-fn in_reach(p: &Player, x: i32, y: i32, z: i32) -> bool {
+/// `Player.canInteractWithBlock(pos, buffer)`: from the eyes to the block's cube, within
+/// the player's block reach plus the server's buffer ([combat] block_reach_buffer).
+fn in_reach(p: &Player, x: i32, y: i32, z: i32, buffer: f64) -> bool {
     let e = p.eye();
-    let (dx, dy, dz) = (x as f64 + 0.5 - e[0], y as f64 + 0.5 - e[1], z as f64 + 0.5 - e[2]);
-    // Vanilla allows block_interaction_range (4.5, creative 5) + 1 + leeway for latency.
-    let r = if p.gamemode == 1 { 8.0 } else { 7.0 };
-    dx * dx + dy * dy + dz * dz <= r * r && y >= MIN_Y
+    let lo = [x as f64, y as f64, z as f64];
+    let d = [0, 1, 2].map(|i| (lo[i] - e[i]).max(0.0).max(e[i] - lo[i] - 1.0));
+    let creative = p.gamemode == 1;
+    // Vanilla gives creative players +0.5 on the attribute. A Bedrock client reaches
+    // further than a Java one by itself (5 blocks, and 12 in creative): what its own client
+    // lets it do must not be refused.
+    let mut reach = p.attr(mob::types_gen::attr::BLOCK_INTERACTION_RANGE) + if creative { 0.5 } else { 0.0 };
+    if p.snap.edition == Edition::Bedrock {
+        reach = reach.max(if creative { 12.0 } else { 5.0 });
+    }
+    let r = reach + buffer;
+    d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < r * r && y >= MIN_Y
 }
 
 /// Vanilla `BlockBehaviour.getDestroyProgress`: the fraction of a block mined per tick.

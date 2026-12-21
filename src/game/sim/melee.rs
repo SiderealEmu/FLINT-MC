@@ -186,7 +186,9 @@ impl Sim {
             bedrock_item_delta,
             enchant_bonus: enchant_bonus(rules.damage, &weapon, ty),
             scale,
-            sprinting: a.sprinting,
+            // A Bedrock client can hold its sprint flag while standing still, which a Java
+            // client cannot; Mojang's Bedrock server gives no sprint hit then either.
+            sprinting: a.sprinting && (a.snap.edition == Edition::Java || known[0] * known[0] + known[2] * known[2] > 1e-6),
             falling: a.fall_distance > 0.0,
             on_ground: pos.on_ground,
             climbing: tags().block("climbable").is_some_and(|t| t.contains(registry().block_index(feet))),
@@ -214,7 +216,8 @@ impl Sim {
             return None;
         }
         if sw.sprint_knock {
-            self.melee_sound(hit.apos, "entity.player.attack.knockback", "attack.strong");
+            // Bedrock has one hit sound, which the hit itself plays.
+            self.melee_sound(hit.apos, "entity.player.attack.knockback", "");
         }
         Some(hit)
     }
@@ -223,7 +226,9 @@ impl Sim {
     /// `bb` is the target's box.
     pub(super) fn melee_end(&mut self, id: i32, h: &Hit, hurt: bool, target: i32, bb: &Aabb) {
         if !hurt {
-            self.melee_sound(h.apos, "entity.player.attack.nodamage", "attack.nodamage");
+            // Mojang's Bedrock server plays its hit sound for a hit that did nothing too.
+            let bedrock = if self.s.combat.damage == Flavor::Bedrock { "attack.strong" } else { "attack.nodamage" };
+            self.melee_sound(h.apos, "entity.player.attack.nodamage", bedrock);
             return;
         }
         if h.sw.sweep {
@@ -258,11 +263,13 @@ impl Sim {
         let on_ground = p.snap.pos.on_ground;
         let vel = match self.s.combat.knockback {
             Flavor::Java => p.melee.server_vel,
-            // The real motion: how the client last moved, and gravity's pull on the ground
-            // (which is what Mojang's Bedrock server holds a standing player at).
+            // The real motion: how the client last moved, after a tick of friction and
+            // gravity as Mojang's Bedrock server holds it (a walker's 0.2 blocks a tick are a
+            // velocity of 0.11; a standing player is pulled down at 0.0784).
             Flavor::Bedrock => {
                 let k = if self.tick.saturating_sub(p.melee.known_tick) <= 1 { p.melee.known } else { [0.0; 3] };
-                [k[0], if on_ground { -0.0784 } else { k[1] }, k[2]]
+                let friction = if on_ground { 0.6 * 0.91 } else { 0.91 };
+                [k[0] * friction, if on_ground { -0.0784 } else { (k[1] - 0.08) * 0.98 }, k[2] * friction]
             }
         };
         Some(combat::Target { vel, on_ground, resistance: p.attr(attr::KNOCKBACK_RESISTANCE).clamp(0.0, 1.0) })

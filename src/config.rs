@@ -92,15 +92,17 @@ pub struct CombatConfig {
     pub weapon_damage: Option<String>,
     pub critical_hits: Option<String>,
     pub knockback: Option<String>,
-    /// Blocks of entity reach accepted beyond a player's own, to allow for lag.
-    pub reach_buffer: f64,
+    /// Blocks of reach accepted beyond a player's own, to allow for lag: for hits on
+    /// entities, and for breaking, placing and using blocks.
+    pub entity_reach_buffer: f64,
+    pub block_reach_buffer: f64,
     /// How Bedrock players see the attack cooldown: "actionbar", "title" or "off".
     pub bedrock_cooldown_indicator: String,
 }
 
 impl Default for CombatConfig {
     fn default() -> Self {
-        Self { rules: "java".into(), attack_cooldown: None, sweep_attacks: None, weapon_damage: None, critical_hits: None, knockback: None, reach_buffer: 3.0, bedrock_cooldown_indicator: "actionbar".into() }
+        Self { rules: "java".into(), attack_cooldown: None, sweep_attacks: None, weapon_damage: None, critical_hits: None, knockback: None, entity_reach_buffer: 3.0, block_reach_buffer: 1.0, bedrock_cooldown_indicator: "actionbar".into() }
     }
 }
 
@@ -132,10 +134,13 @@ impl CombatConfig {
         if let Some(v) = &self.knockback {
             r.knockback = flavor("knockback", v)?;
         }
-        if !(0.0..=64.0).contains(&self.reach_buffer) {
-            return Err(format!("[combat] reach_buffer = {}: expected 0 to 64", self.reach_buffer));
+        for (name, v) in [("entity_reach_buffer", self.entity_reach_buffer), ("block_reach_buffer", self.block_reach_buffer)] {
+            if !(0.0..=64.0).contains(&v) {
+                return Err(format!("[combat] {name} = {v}: expected 0 to 64"));
+            }
         }
-        r.reach_buffer = self.reach_buffer;
+        r.reach_buffer = self.entity_reach_buffer;
+        r.block_reach_buffer = self.block_reach_buffer;
         r.indicator = match self.bedrock_cooldown_indicator.to_ascii_lowercase().as_str() {
             "actionbar" | "action_bar" => Indicator::ActionBar,
             "title" => Indicator::Title,
@@ -416,9 +421,12 @@ rules = "java"
 # weapon_damage = "java"
 # critical_hits = "java"
 # knockback = "java"
-# How far past a player's own reach (3 blocks, 5 in creative) a hit still counts, to allow
-# for lag. 3 is what Java Edition allows.
-reach_buffer = 3.0
+# How far past a player's own reach an action still counts, to allow for lag. The values
+# are Java Edition's: 3 blocks for hits on players and mobs (own reach 3 blocks, 5 in
+# creative), 1 block for breaking, placing and using blocks (own reach 4.5 blocks, 5 in
+# creative; a Bedrock client reaches 5, and 12 in creative).
+entity_reach_buffer = 3.0
+block_reach_buffer = 1.0
 # Bedrock Edition has no meter for the attack cooldown. With the cooldown on, Flint draws
 # one for Bedrock players: "actionbar" (above the hotbar), "title" (under the crosshair)
 # or "off".
