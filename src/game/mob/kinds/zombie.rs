@@ -17,8 +17,10 @@ use super::super::goals::target::{HurtByTarget, NearestAttackableTarget};
 use super::super::scene::Ent;
 use super::super::spawn::{self, Group};
 use super::super::types_gen::{attr, base, id as ty, meta};
-use super::super::{Action, Cx, Damage, Difficulty, Mob, OnHit, SpawnReason, Spawned, combat, convert, slot};
+use super::super::{Action, Cx, Damage, Difficulty, Mob, OnHit, SpawnReason, Spawned, combat, convert, pickup, slot};
+use super::animal::ItemTag;
 use super::{Behavior, Kind};
+use crate::game::ItemStack;
 use crate::game::effect::Effect;
 
 /// The drowning or freezing countdown of a `ConversionTracker`.
@@ -293,7 +295,32 @@ pub(super) fn wears_freeze_immune(m: &Mob) -> bool {
     [slot::HEAD, slot::CHEST, slot::LEGS, slot::FEET, slot::BODY].iter().any(|&s| !m.equipment[s].is_empty() && tag.contains(m.equipment[s].id))
 }
 
+static EGGS: ItemTag = ItemTag::new("eggs");
+static SPEARS: ItemTag = ItemTag::new("spears");
+static DROWNED_WEAPONS: ItemTag = ItemTag::new("drowned_preferred_weapons");
+
 impl Behavior for Zombie {
+    fn can_hold_item(&self, m: &Mob, item: &ItemStack) -> bool {
+        // A baby riding a chicken leaves eggs lying.
+        !(EGGS.has(item.id) && m.is_baby() && m.vehicle.is_some())
+    }
+    fn wants_to_pick_up(&self, m: &Mob, _cx: &Cx, item: &ItemStack) -> bool {
+        match self.v {
+            V::Piglin => self.can_hold_item(m, item),
+            V::Drowned if SPEARS.has(item.id) => false,
+            _ => item.info().name != "glow_ink_sac" && self.can_hold_item(m, item),
+        }
+    }
+    fn can_replace_current_item(&self, m: &Mob, new: &ItemStack, current: &ItemStack, s: usize) -> bool {
+        // A drowned never swaps its nautilus shell.
+        if matches!(self.v, V::Drowned) && !current.is_empty() && current.info().name == "nautilus_shell" {
+            return false;
+        }
+        pickup::can_replace_current_item(m, new, current, s)
+    }
+    fn preferred_weapon_type(&self, _m: &Mob) -> Option<&'static ItemTag> {
+        matches!(self.v, V::Drowned).then_some(&DROWNED_WEAPONS)
+    }
     fn create(&self, m: &mut Mob) {
         state(m);
         match self.v {
