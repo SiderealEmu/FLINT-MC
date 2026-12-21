@@ -10,9 +10,9 @@ import net.minecraft.resources.Identifier;
 /**
  * The table of plugin blocks a Flint server sends while a player joins ({@code flint:blocks}).
  * The version, the number of blocks, and for each block its id, the state the game is shown
- * (in version 1 always a note block's, in version 2 a note block's or a leaf block's), the vanilla state it is made from, its hardness, its light, its
- * tool, its tool-material witness (-1 for none) and whether it needs the right tool. A table
- * of a version this mod does not know is skipped unread.
+ * (see {@link Companion#VERSION} for whose states those may be), the vanilla state it is made
+ * from, its hardness, its light, its tool, its tool-material witness (-1 for none) and whether
+ * it needs the right tool. A table of a version this mod does not know is skipped unread.
  */
 public record BlocksPayload(int version, List<Entry> blocks) implements CustomPacketPayload {
     public static final Type<BlocksPayload> TYPE = new Type<>(Identifier.fromNamespaceAndPath("flint", "blocks"));

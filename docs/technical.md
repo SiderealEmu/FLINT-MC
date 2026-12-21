@@ -354,7 +354,7 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   (a signal switches a junction), and powered and activator rails pass power up to 8 rails
   along a line. Tripwire hooks attach across up to 40 strings, trip when a player or item
   touches the string or it is cut, and shears disarm it. Daylight detectors follow the
-  sun, night and rain. Detector rails wait for minecarts.
+  sun, night and rain.
 - Sculk (both editions), ported from vanilla 26.4.1's game events and vibration system:
   steps, landings, splashes, blocks placed and broken, doors, levers, buttons, note
   blocks, chests, buckets, eating, armour, projectiles, explosions, damage and deaths are
@@ -447,6 +447,22 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   Carts tick one after another, in the order they joined the world, before the other mobs
   (`sim/minecarts.rs`): each cart sees the carts before it where they now are, which is
   what makes trains and collisions come out as in vanilla.
+- Vanilla's `minecart_improvements` experiment, for worlds made with it
+  (`initial_enabled_packs = "vanilla,minecart_improvements"` in flint.toml before the world
+  is first made). Carts then follow the track rail by rail however fast they go
+  (`mob/vehicle/cart_track.rs`, `sim/cart_track.rs`), lean into slopes, keep their speed
+  through curves and longer on flat rails, and the `max_minecart_speed` game rule (1 to
+  1000 blocks a second, 8 by default) exists. Java players are sent the way a cart took,
+  so it moves smoothly over every rail; Bedrock has no such packet, so its players see the
+  cart where each way ends. The world keeps its experiments in level.dat
+  (`enabled_features`, as vanilla does; `game/features.rs`), Java clients are told of them
+  as they join, `/datapack` lists only packs whose experiments are on and refuses the
+  others with vanilla's words. Vanilla's other two experiments (`trade_rebalance`,
+  `redstone_experiments`) are not played yet: a world asked for with them is made without
+  them, with a warning in the log.
+- What lands after a fall with someone on it passes the fall on, as in vanilla: riders of
+  carts and of most mobs take it like a fall of their own, a horse's rider only when it
+  hurt the horse, and a boat's never.
 - Item frames, glow item frames and paintings (both editions), ported from vanilla 26.4.1:
   players hang them from items on walls, floors and ceilings (a painting takes the largest
   picture that fits the wall, picked at random among those), put an item in a frame, turn
@@ -623,16 +639,21 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   with a name and a picture: Flint builds a resource pack per edition from them, makes them
   real items on Bedrock (the pack travels over the game connection) and offers Java players
   a pack it serves on the Java game port itself, so no web host or second port is needed.
-  Blocks of its own work the same way (full cubes with their own textures, hardness, tool,
-  light and drops). In the engine each is a block like any other, with its own rows in
+  Blocks of its own work the same way (cubes with their own textures, hardness, tool,
+  light and drops, or blocks drawn with a model, half a block high or as thin as a rod).
+  In the engine each is a block like any other, with its own rows in
   every block table, so digging, pistons, explosions, light, mobs and saving need no
   special cases. Bedrock players get them as real blocks. A Java game cannot learn new
   blocks, so each is sent as a note block state the game does not need (real note blocks
   are sent as 25 of the 1,350 states, which is all their look depends on), or, for a block
   light goes through, as a leaf state (28 per kind that all look alike, so real leaves of
-  that kind are sent as one of them), the pack gives that state the plugin's model, and
-  the server does the digging for the player with the block's real hardness. A Java game also lights its world itself and knows no light for
-  a note block, so the server sends the light of a glowing plugin block, and sends it
+  that kind are sent as one of them). A smaller block is sent as a state of a vanilla block
+  with just that outline, since the player's game walks against the shape it knows: a
+  waxed lightning rod's (which looks the same without the wax, so real ones are sent as
+  bare ones) or a sculk sensor's (which looks the same whatever its power). The pack gives
+  that state the plugin's model, and the server does the digging for the player with the
+  block's real hardness. A Java game also lights its world itself and knows no light for a
+  note block, so the server sends the light of a glowing plugin block, and sends it
   again whenever a block changes close enough for the game to take it away (it looks at
   the palettes of the chunk sections around a change, so this costs next to nothing, and
   nothing at all when no plugin block glows). Java players may also install the optional
@@ -1244,6 +1265,14 @@ identity, so a login naming a player who is already on the console is taken as a
   paddles, seats, breaking, the chest, a dispenser) passes against Flint and against the
   vanilla server alike, and `bboat.js` (30 checks) covers what Bedrock is shown and both
   ways a Bedrock client steers.
+- **Horses.** [`tools/horse_bot.py`](../tools/horse_bot.py) (28 checks: taming, saddles and
+  armour on and off, steering and refused moves, rearing up, the horse's screen and its
+  shift-clicks, getting off, a donkey's chest, food, foals, dispensers, the skeleton trap)
+  passes against Flint and against the vanilla server alike, and the `mount_horse` and
+  `mount_donkey` scenarios of `tools/bedrock_diff` play the same against Mojang's Bedrock
+  server: the screen, the saddle moved in it, the speed and the jump. 11 unit tests hold the
+  numbers. Java clients move their own mount; for Bedrock riders the server moves it by the
+  stick and the jump key, as Mojang's server does (`mob/steer.rs`).
 - **Minecarts.** The same tool runs three minecart scenarios (`carts.txt`, `carts2.txt`,
   `carts3.txt`, about 14,300 recorded values): flat, powered, sloped, curved and underwater
   rails, trains of carts, head-on crashes, furnace carts pushing, loaded chest carts, each
@@ -1251,12 +1280,21 @@ identity, so a login naming a player who is already on the console is taken as a
   the way, carts being broken, and hoppers, droppers, chests and barrels trading items
   with chest carts, hopper carts and chest boats. Flint matches vanilla tick for tick,
   digit for digit; what differs is the size of TNT blasts (random in both) and a comparator
-  that omits a zero output signal from its saved data. 17 unit tests hold the numbers.
+  that omits a zero output signal from its saved data. 18 unit tests hold the numbers.
   [`tools/minecart_bot.py`](../tools/minecart_bot.py) (32 checks: placing, riding, the
   forward key, hits, both screens, furnace fuel, a detector rail, a dispenser, a command
   block cart's packet, a TNT cart's blast, a spawner cart's round of pigs) passes against Flint and against the vanilla
   server alike, and `bcart.js` (31 checks) covers how each kind looks on Bedrock, riding
   and the stick, both container screens, the command block screen and the fuse.
+- **The minecart experiment.** `carts_new.txt` runs the lanes of `carts.txt` and more on
+  two servers made with `minecart_improvements`, and `carts_new2.txt` runs carts at 40
+  blocks a second over boosters, curves, slopes and cliffs, into walls and other carts, and
+  has dispensers place carts on flat, sloped and curved rails (about 18,000 values
+  together); `falls.txt` drops eleven mounts and vehicles with riders. Flint matches
+  vanilla in all of them, digit for digit. 8 unit tests hold the numbers.
+  [`tools/cart_track_bot.py`](../tools/cart_track_bot.py) (16 checks: the client being told
+  of the experiment, the ways carts take, riding, placing on a slope) passes against Flint
+  and against vanilla, and the ways both servers send for the same cart are identical.
 - **Item frames and paintings.** One scenario (`frames.txt`: 31 frames and paintings, 68
   probes, 135 ticks, about 9,000 recorded values) covers every facing, walls being taken
   away, two frames in one place, a block put or pushed by a piston into a frame, hits,
@@ -1410,7 +1448,7 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (222 checks) and `bplugin.js` (125 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (229 checks) and `bplugin.js` (129 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),

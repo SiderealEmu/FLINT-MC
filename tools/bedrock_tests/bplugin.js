@@ -152,10 +152,10 @@ async function gems(c, run, pack, eye, start) {
   const def = n => { const i = defs.findIndex(b => b.name === n); return i < 0 ? null : { at: i, nbt: full(defs[i].state) } }
   const oreDef = def('gems:ruby_ore'), blockDef = def('gems:ruby_block')
   const has = (d, ...parts) => d && parts.every(p => d.nbt.includes(p))
-  // (six of them, in the order of their ids: the drive shaft, the gem cutter, the block, the
-  // grate, the ore, the pillar)
-  check('the plugin blocks are in the block list of StartGame', oreDef && blockDef && defs.length >= 131 && blockDef.at === defs.length - 4 && oreDef.at === defs.length - 2 &&
-    defs.filter(b => b.name.startsWith('minecraft:')).length === defs.length - 6, defs.length + ' blocks, ore at ' + (oreDef && oreDef.at) + ', block at ' + (blockDef && blockDef.at))
+  // (eight of them, in the order of their ids: the drive shaft, the gem cutter, the
+  // pedestal, the block, the grate, the ore, the pillar, the rod)
+  check('the plugin blocks are in the block list of StartGame', oreDef && blockDef && defs.length >= 133 && blockDef.at === defs.length - 5 && oreDef.at === defs.length - 3 &&
+    defs.filter(b => b.name.startsWith('minecraft:')).length === defs.length - 8, defs.length + ' blocks, ore at ' + (oreDef && oreDef.at) + ', block at ' + (blockDef && blockDef.at))
   check('they carry their look, hardness, tool and light', has(oreDef, '"minecraft:material_instances"', '"flint_gems_ruby_ore"', '"minecraft:destructible_by_mining"', '"minecraft:geometry.full_block"',
     '"minecraft:is_pickaxe_item_destructible"', '"minecraft:iron_tier_destructible"', '"requires_correct_tool_for_drops"') && !has(oreDef, '"minecraft:light_emission"') &&
     has(blockDef, '"flint_gems_ruby_block"', '"flint_gems_ruby_block_top"', '"minecraft:light_emission"', '"minecraft:stone_tier_destructible"') && /"value":\{"type":"float","value":3\}/.test(oreDef.nbt) &&
@@ -210,6 +210,7 @@ async function gems(c, run, pack, eye, start) {
   await gemSmithBrewLoot(c, run)
   await gemTurns(c, run, eye, defs, reg, BigInt(start.runtime_entity_id))
   await gemOpen(c, run, eye, defs, reg, files, BigInt(start.runtime_entity_id))
+  await gemShapes(c, run, eye, defs, files)
   await gemCog(c, run, files, eye)
   await run('/clear')
 
@@ -584,14 +585,16 @@ async function gemOpen(c, run, eye, defs, reg, files, rid) {
   const face = n => ['texture', 'render_method'].map(k => val(n, `minecraft:material_instances/materials/*/${k}`))
   const damp = [grate, shaft, ore].map(n => val(n, 'minecraft:light_dampening/lightLevel'))
   const wire = [grate, shaft, ore].map(n => val(n, 'minecraft:redstone_conductivity/redstoneConductor'))
-  check('see-through blocks let light through and no redstone, a solid one the other way round', JSON.stringify([damp, wire]) === '[[1,1,15],[0,0,1]]', short([damp, wire]))
+  check('see-through blocks let light through and no redstone, a solid one the other way round', JSON.stringify([damp, wire]) === '[[1,0,15],[0,0,1]]', short([damp, wire]))
   let terrain = {}
   try { terrain = JSON.parse(files['textures/terrain_texture.json']).texture_data } catch (e) { console.log('ERR terrain', e.message) }
   const none = terrain.flint_unseen && files[`${terrain.flint_unseen.textures}.png`]
   check('the grate is drawn with its picture\'s holes, the drive shaft with a picture of nothing', JSON.stringify([face(grate), face(shaft), face(ore)]) ===
     '[["flint_gems_ruby_grate","alpha_test_single_sided"],["flint_unseen","alpha_test_single_sided"],["flint_gems_ruby_ore","opaque"]]' && none, short([face(grate), face(shaft), face(ore)]) + ' ' + !!none)
-  const look = [val(shaft, 'minecraft:item_visual/materialInstancesDescription/materials/*/texture'), val(shaft, 'minecraft:destruction_particles/texture')]
-  check('the drive shaft\'s item and bits have its own picture', look.every(t => t === 'flint_gems_drive_shaft') && val(grate, 'minecraft:item_visual') === undefined, short(look))
+  const look = [val(shaft, 'minecraft:item_visual/geometryDescription/identifier'), val(shaft, 'minecraft:item_visual/materialInstancesDescription/materials/iron/texture'),
+    val(shaft, 'minecraft:destruction_particles/texture'), val(shaft, 'minecraft:geometry/identifier')]
+  check('the drive shaft\'s item has its model, its bits its own picture', JSON.stringify(look) === '["geometry.flint_gems_shaft","flint_gems_shaft.iron","flint_gems_drive_shaft","minecraft:geometry.full_block"]' &&
+    val(grate, 'minecraft:item_visual') === undefined, short(look))
 
   const item = reg.find(i => i.name === shaft)
   await run('/clear')
@@ -630,6 +633,43 @@ async function gemOpen(c, run, eye, defs, reg, files, rid) {
   await run(`/setblock ${spot.x} ${spot.y} ${spot.z} minecraft:air`)
   await run('/kill @e[type=item_display]')
   await run('/clear')
+}
+
+// Blocks that are not full cubes (API 0.18): boxes to walk against and point at in the
+// block list, geometry in the pack, for one with a model the model's own with its pictures.
+async function gemShapes(c, run, eye, defs, files) {
+  const plain = v => v && v.value !== undefined && v.type !== undefined ? plain(v.value) : Array.isArray(v) ? v.map(plain) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, plain(x)])) : v
+  const parts = n => { const d = defs.find(b => b.name === n); return d ? plain(d.state.value.components) : {} }
+  const [rod, stand, shaft, grate] = ['ruby_rod', 'pedestal', 'drive_shaft', 'ruby_grate'].map(n => parts(`gems:${n}`))
+  const box = p => { const b = p['minecraft:collision_box'], s = p['minecraft:selection_box']; return b && s && [b.enabled, b.boxes.map(x => [x.minX, x.minY, x.minZ, x.maxX, x.maxY, x.maxZ]), s.enabled, s.origin, s.size] }
+  const thin = '[1,[[6,0,6,10,16,10]],1,[-2,0,-2],[4,16,4]]'
+  check('a rod and a slab have boxes of their own, a full cube has none', JSON.stringify(box(rod)) === thin && JSON.stringify(box(shaft)) === thin &&
+    JSON.stringify(box(stand)) === '[1,[[0,0,0,16,8,16]],1,[-8,0,-8],[16,8,16]]' && !box(grate), short([box(rod), box(stand), box(shaft), box(grate)]))
+  const geo = {}, files_ = Object.keys(files).filter(f => f.startsWith('models/blocks/') && f.endsWith('.json')).sort()
+  for (const f of files_) { try { const g = JSON.parse(files[f])['minecraft:geometry'][0]; geo[g.description.identifier] = g.bones[0].cubes } catch (e) { console.log('ERR', f, e.message) } }
+  check('the pack has the geometry of each', JSON.stringify(Object.keys(geo).sort()) === '["geometry.flint_gems_pedestal","geometry.flint_gems_shaft","geometry.flint_rod"]' &&
+    rod['minecraft:geometry'].identifier === 'geometry.flint_rod' && stand['minecraft:geometry'].identifier === 'geometry.flint_gems_pedestal' &&
+    JSON.stringify([geo['geometry.flint_rod'][0].origin, geo['geometry.flint_rod'][0].size]) === '[[-2,0,-2],[4,16,4]]' && geo['geometry.flint_gems_pedestal'].length === 4, short(files_) + ' ' + short(Object.keys(geo)))
+  // Every picture the faces name is one of the block's materials, which is in the atlas and
+  // in the pack.
+  let terrain = {}
+  try { terrain = JSON.parse(files['textures/terrain_texture.json']).texture_data } catch (e) {}
+  const named = new Set((geo['geometry.flint_gems_pedestal'] || []).flatMap(q => Object.values(q.uv).map(f => f.material_instance)))
+  const looks = (stand['minecraft:material_instances'] || {}).materials || {}
+  const drawn = [...named].map(n => [n, looks[n] && looks[n].texture, looks[n] && terrain[looks[n].texture] && !!files[`${terrain[looks[n].texture].textures}.png`]])
+  check('the pedestal is drawn with its model\'s pictures', JSON.stringify(drawn.sort()) === '[["ruby","flint_gems_pedestal.ruby",true],["stone","flint_gems_pedestal.stone",true]]' &&
+    new Set(Object.values(looks).map(l => l.render_method)).size === 1, short(drawn) + ' ' + short(looks))
+  // Turned a way each is its own block to the game, as any block that turns.
+  const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z), spot = { x: fx + 1, y: fy, z: fz }
+  const sent = []
+  for (const [n, prop, v] of [['gems:pedestal', 'facing', 'east'], ['gems:ruby_rod', 'axis', 'z']]) {
+    c.got.update_block = []
+    await run(`/setblock ${spot.x} ${spot.y} ${spot.z} ${n}[${prop}=${v}]`)
+    const ids = (c.got.update_block || []).filter(p => p.position.x === spot.x && p.position.y === spot.y && p.position.z === spot.z && p.layer === 0).map(p => p.block_runtime_id >>> 0)
+    sent.push(ids.length >= 1 && ids.every(h => h === blockHashState(n, `flint:${prop}`, v)))
+  }
+  check('they are sent under their own ids', sent.every(Boolean), short(sent))
+  await run(`/setblock ${spot.x} ${spot.y} ${spot.z} minecraft:air`)
 }
 
 async function gemTurns(c, run, eye, defs, reg, rid) {

@@ -73,7 +73,7 @@ impl Sim {
         let eye = [s.pos[0], s.pos[1] + s.eye_height, s.pos[2]];
         let look = mob::motion::view_vector(s.pitch, s.yaw);
         let end = [eye[0] + look[0] * reach, eye[1] + look[1] * reach, eye[2] + look[2] * reach];
-        if let Some(h) = clip_blocks(&self.world, eye, end) {
+        if let Some(h) = clip_blocks_for(&self.world, &Who::player(p), eye, end) {
             if registry().block_of(self.world.get_block(h.block[0], h.block[1], h.block[2])).name == "end_portal_frame" {
                 return false;
             }
@@ -151,9 +151,10 @@ impl Sim {
         true
     }
 
-    /// `Block.pushEntitiesUp`: players and mobs in the space the new state adds (the eye on
-    /// top of the frame) are lifted onto it.
-    fn push_entities_up(&mut self, p: P, old: u16, new: u16) {
+    /// `Block.pushEntitiesUp`: players, mobs, items and orbs in the space the new state adds
+    /// (the eye on top of the frame, the last sixteenth of trampled farmland) are lifted
+    /// onto it.
+    pub(in crate::game::sim) fn push_entities_up(&mut self, p: P, old: u16, new: u16) {
         let reg = registry();
         let before = &reg.shapes[reg.info(old).shape as usize];
         let added: Vec<Aabb> = reg.shapes[reg.info(new).shape as usize]
@@ -177,6 +178,10 @@ impl Sim {
             if !m.removed && !pj::sim_ticked(m.ty) {
                 lift.push((id, m.pos, m.bb()));
             }
+        }
+        for (&id, e) in &self.entities {
+            let s = e.size();
+            lift.push((id, e.pos, Aabb::at(e.pos, s, s)));
         }
         for (id, pos, bb) in lift {
             // Where its feet land, coming down from a block higher.

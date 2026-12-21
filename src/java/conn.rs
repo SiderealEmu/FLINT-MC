@@ -599,15 +599,23 @@ async fn login(
             b.str(link);
         });
     }
+    // The world's experiments (the client turns its side of them on), and the vanilla packs
+    // the server runs: core plus the feature pack of each experiment.
+    let features = crate::game::features::world();
+    let flags = features.names();
     c.send(cb::CFG_UPDATE_ENABLED_FEATURES, |b| {
-        b.var(1);
-        b.str("minecraft:vanilla");
+        b.var(flags.len() as i32);
+        for f in &flags {
+            b.str(f);
+        }
     });
     c.send(cb::CFG_SELECT_KNOWN_PACKS, |b| {
-        b.var(1);
-        b.str("minecraft");
-        b.str("core");
-        b.str(super::VERSION_NAME);
+        b.var(flags.len() as i32);
+        for f in &flags {
+            b.str("minecraft");
+            b.str(if f == "minecraft:vanilla" { "core" } else { f.trim_start_matches("minecraft:") });
+            b.str(super::VERSION_NAME);
+        }
     });
     c.flush().await?;
     // What the client asks for (None until it says): the tuner fits it to the server.
@@ -2157,6 +2165,7 @@ impl Play {
                     5 => self.game.send(ToGame::DropHeld { id: me, all: false }),
                     6 | 7 => self.game.send(ToGame::ReleaseUse { id: me }),
                     8 => self.game.send(ToGame::SwapHands { id: me }),
+                    9 => self.game.send(ToGame::Stab { id: me }),
                     _ => {}
                 }
                 if seq > 0 && !matches!(action, 0 | 2 | 3) {
@@ -2221,7 +2230,13 @@ impl Play {
                     0 => self.game.send(ToGame::LeaveBed { id: me }),
                     1 => self.game.send(ToGame::Sprint { id: me, on: true }),
                     2 => self.game.send(ToGame::Sprint { id: me, on: false }),
-                    // The inventory key while riding: a chest boat opens its chest.
+                    // The jump key let go on a mount, and how far it was charged.
+                    3 => {
+                        let scale = r.var()?;
+                        self.game.send(ToGame::RideJump { id: me, scale });
+                    }
+                    // The inventory key while riding: a chest boat opens its chest, a
+                    // tame horse its saddlebags.
                     5 => self.game.send(ToGame::VehicleInventory { id: me }),
                     6 => self.game.send(ToGame::Glide { id: me, on: true }),
                     _ => {}
@@ -2257,14 +2272,16 @@ impl Play {
                 self.sneaking = sneaking;
                 use crate::game::mob::vehicle::boat::key;
                 let mut keys = 0;
-                for (bit, k) in [(1, key::UP), (2, key::DOWN), (4, key::LEFT), (8, key::RIGHT)] {
+                for (bit, k) in [(1, key::UP), (2, key::DOWN), (4, key::LEFT), (8, key::RIGHT), (16, key::JUMP)] {
                     if input & bit != 0 {
                         keys |= k;
                     }
                 }
                 if keys != self.ride_keys {
                     self.ride_keys = keys;
-                    self.game.send(ToGame::Input { id: me, keys });
+                    let axis = |pos: u8, neg: u8| (keys & pos != 0) as i8 as f32 - (keys & neg != 0) as i8 as f32;
+                    let stick = [axis(key::LEFT, key::RIGHT), axis(key::UP, key::DOWN)];
+                    self.game.send(ToGame::Input { id: me, keys, stick, server: false });
                 }
             }
             sb::SEEN_ADVANCEMENTS => {
@@ -2651,6 +2668,11 @@ impl Play {
                     });
                 }
             }
+            Event::KineticHit { id } => {
+                if *id == self.id || self.entities.contains_key(id) {
+                    self.entity_event(*id, 2);
+                }
+            }
             Event::Died { id } => {
                 if self.entities.contains_key(id) {
                     self.entity_event(*id, 3);
@@ -2740,6 +2762,14 @@ impl Play {
                         b.bytes(&d.display);
                     });
                 }
+            }
+            Event::OpenScreen { window, kind: kind @ crate::game::menu::MenuKind::Mount { columns, .. }, entity: Some(mount), .. } => {
+                self.c.send(cb::MOUNT_SCREEN_OPEN, |b| {
+                    b.var(*window as i32);
+                    b.var(*columns as i32);
+                    b.i32_be(*mount);
+                });
+                self.screen = Some((*window, kind.own_count(), 0));
             }
             Event::OpenScreen { window, kind, title: custom, .. } => {
                 let (w, ty) = (*window, kind.java_type().unwrap_or(0));

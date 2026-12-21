@@ -71,13 +71,16 @@ jockeys.
   pufferfish, tropical fish, axolotls, turtles, nautiluses and zombie nautiluses
 - [ ] Copper golems (built from a pumpkin on a copper block; sorting items into chests)
 - [ ] Each animal's own behaviour. These animals spawn, wander, breed and follow food today,
-  but nothing more: horses, donkeys, mules, skeleton and zombie horses, llamas, camels and
-  camel husks, foxes, rabbits, goats, bees (hives and pollination), frogs and tadpoles,
+  but nothing more: llamas, camels and camel husks, foxes, rabbits, goats, bees (hives and pollination), frogs and tadpoles,
   armadillos, pandas, polar bears, sniffers, mooshrooms, happy ghasts
 - [ ] Bats and allays
 - [ ] The wither, the warden, shulkers, breezes, creakings
 - [ ] Frostbites and sulfur cubes
-- [ ] Steering what you ride: horses, pigs with a carrot on a stick, striders with a warped
+- [x] Horses, donkeys, mules, skeleton and zombie horses: taming, temper and food, foals that
+  take after their parents, saddles and horse armour (by hand, by dispenser, off with
+  shears), a donkey's chest, the horse's screen, steering and jumping on both editions, the
+  lightning skeleton trap
+- [ ] Steering what you ride: pigs with a carrot on a stick, striders with a warped
   fungus on a stick, camels, happy ghasts with a harness (saddled pigs and striders already
   take riders)
 - [ ] Camel husk jockeys
@@ -88,8 +91,8 @@ jockeys.
 - [x] Minecarts of every kind (chest, furnace, hopper, TNT, command block, spawner, which
   spawns mobs as a spawner block does), detector rails noticing them, dispensers placing
   minecarts, hoppers reaching into chest boats and chest minecarts
-- [ ] Minecarts: the experimental minecart improvements (the `minecart_improvements` feature
-  flag)
+- [x] Minecarts: the experimental minecart improvements (the `minecart_improvements` feature
+  flag), for worlds made with it
 - [x] Item frames and glow item frames (including maps on walls) and paintings
 - [x] Armour stands (placing, dressing and stripping by where you click, poses, small, invisible and
   marker stands, breaking, dispensers placing and dressing them)
@@ -146,15 +149,20 @@ jockeys.
   and waxing, tilling and paths, carving pumpkins, shears stopping vines, light blocks, sponges
   (and their drying in the Nether), ice leaving water, water boiling away in the Nether
 - [ ] Beehives: collecting honey and honeycomb
-- [ ] Mace smash attacks with Density, Breach and Wind Burst
-- [ ] Spears: the jab, the charge and Lunge
+- [x] Mobs and players trampling farmland and turtle eggs; scaffolding and powder snow that
+  carry what stands on them and let the rest through (mobs, items, falling blocks,
+  projectiles, sight)
+- [x] Mace smash attacks with Density, Breach and Wind Burst, with the same damage as vanilla on
+  both editions (Breach on a mob's own mace works on players only)
+- [x] Spears: the jab through everything in line, the charge and Lunge, for players of both
+  editions (`piercing_weapon`, `kinetic_weapon` and `attack_range` set by a command on other
+  items do nothing yet)
 - [ ] Enchantments without their effect yet: Thorns, Frost Walker, Soul Speed
 - [ ] Effects without their effect yet: Infested, Oozing, Weaving, Wind Charged
 - [ ] Goat horns, lodestone compasses, the debug stick, the knowledge book
 - [ ] Adventure mode: `can_break` and `can_place_on`
 - [ ] Coral dying out of water, sniffer eggs, potent sulfur
 - [ ] Blocks cannot be placed inside a mob (only players are looked at today)
-- [ ] Mobs trampling turtle eggs; mobs standing on scaffolding
 - [ ] Bedrock: show piston-moved blocks during the push (they appear at the end today)
 - [ ] Go through every vanilla block and item and list anything still missing here
 
@@ -172,7 +180,7 @@ jockeys.
   recipes, locations, kills, damage, dimensions, breeding, trading, crafting, brewing,
   fishing, beacons, lightning, arrows and the rest)
 - [ ] Advancement triggers whose feature is still missing: items picked up that someone threw,
-  shearing equipment off mobs, spear charges, building the wither, allays
+  shearing equipment off mobs, building the wither, allays
 - [x] Death messages like vanilla's: who or what was behind each hit, falls started by a hit
   or off ladders, vines and scaffolding, kill credit ("while fighting"), named weapons,
   the show_death_messages rule and each team's death message visibility; Java players also
@@ -190,6 +198,8 @@ jockeys.
   tables, item modifiers, predicates, tags and recipes already load from packs (a broken
   file fails the reload like vanilla; players get changed tags and recipes at once, on
   Java and Bedrock)
+- [ ] Vanilla's other two experiments for new worlds: `trade_rebalance` and
+  `redstone_experiments` (`minecart_improvements` works)
 - [x] NoGravity for falling blocks, primed TNT, items and experience orbs
 - [x] Command blocks (impulse, chain and repeating) with their editor on Java and Bedrock,
   and the game rules command_blocks_work, command_block_output, block_drops and
@@ -243,12 +253,13 @@ jockeys.
   other players' sprint flags and landing sounds, the splash of a player in flowing water.
 - [x] Bedrock players hear their own actions (doors, trapdoors, gates, placing, eating, burps):
   the `sounds` script of `tools/bedrock_diff` keeps them equal to Mojang's server.
-- [ ] Putting armour on by using it from the hand (right click), with its equip sound.
+- [x] Putting armour on by using it from the hand (right click), swapping with what is worn, and
+  the sound of putting armour on in any way, on both editions
 - [x] Bedrock touch screens: the button that names what a tap on an entity will do (ride a
   boat, a minecart or a cushion, open a chest boat or cart, leash and unleash, saddle, ride a
   pig or strider, milk, shear, feed, tame, sit and stand, trade, dress an armour stand), with
   Mojang's own texts, kept up to date while the player points and changes what they hold
-  - [ ] Touch button gaps: the mobs Flint does not have yet (horses, camels, goats, allays and
+  - [ ] Touch button gaps: the mobs Flint does not have yet (camels, goats, allays and
     the like get their buttons with them), dyeing sheep and collars, curing zombie
     villagers, leash knots, furnace and command minecarts
 - [ ] More `bedrock_diff` scripts: chests and furnaces, crafting, combat, commands typed by
@@ -297,8 +308,11 @@ side ([guide](plugin-sdk/README.md)).
   in their pictures) and ones that are not drawn, for a model to turn in their place.
   Light, redstone, mob spawning and suffocation treat them like glass. Tested with
   scripted clients; the official games still to be tried.
-- [ ] Plugin blocks that are not plain cubes: other shapes, states other than the way they
-  turn, blocks that hold data
+- [x] Plugin blocks drawn with a model of the plugin's own, and blocks half a block high or
+  as thin as a rod, to look at and to walk against, on both editions. Tested with scripted
+  clients; the official games still to be tried.
+- [ ] More shapes for plugin blocks (upper slabs, posts, panels), states other than the way
+  they turn, blocks that stand in water, blocks that hold data
 - [x] Plugin items that are food, tools and weapons, or armour: they work like the
   vanilla item they are modelled on, with the plugin's own numbers, on both editions.
   Tested with scripted clients.

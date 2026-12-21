@@ -137,7 +137,7 @@ impl Cube {
         cx.push(Action::Hurt {
             target: t.id,
             amount,
-            damage: Damage { kind: DamageKind::MobAttack, attacker: Some(m.id), direct: Some(m.id), pos: Some(m.pos) },
+            damage: Damage { kind: DamageKind::MobAttack, attacker: Some(m.id), direct: Some(m.id), pos: Some(m.pos), breach: 0 },
             knockback: None,
             event_only: false,
             on_hit: OnHit { sound, ..OnHit::default() },

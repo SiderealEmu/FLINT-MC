@@ -32,6 +32,15 @@ mod flower_pot;
 mod jukebox;
 mod lectern;
 mod interact;
+mod equip;
+mod mace;
+pub(super) mod spear;
+#[cfg(test)]
+mod spear_tests;
+#[cfg(test)]
+mod mace_tests;
+#[cfg(test)]
+mod equip_tests;
 mod item_use;
 #[cfg(test)]
 mod item_use_tests;
@@ -77,12 +86,15 @@ mod explosion_tests;
 mod scaffolding;
 #[cfg(test)]
 mod scaffolding_tests;
+mod trample;
 mod turtle_egg;
 mod dried_ghast;
 #[cfg(test)]
 mod dried_ghast_tests;
 #[cfg(test)]
 mod turtle_egg_tests;
+#[cfg(test)]
+mod trample_tests;
 mod fire;
 #[cfg(test)]
 mod fire_tests;
@@ -138,6 +150,7 @@ mod vehicles;
 mod minecarts;
 mod decor;
 mod redstone_ore;
+mod cart_track;
 #[cfg(test)]
 mod redstone_ore_tests;
 mod touch;
@@ -160,9 +173,13 @@ mod stand_tests;
 #[cfg(test)]
 mod leash_tests;
 #[cfg(test)]
+mod horse_tests;
+#[cfg(test)]
 mod display_tests;
 #[cfg(test)]
 mod minecart_tests;
+#[cfg(test)]
+mod cart_track_tests;
 #[cfg(test)]
 mod riding_tests;
 #[cfg(test)]
@@ -282,6 +299,8 @@ pub struct Settings {
     /// Where entity ids start (0: at 1). After a live update, above every id the previous
     /// process gave out, so nothing new clashes with what clients still know.
     pub first_entity_id: i32,
+    /// The experiments the world was made with (level.dat `enabled_features`).
+    pub features: super::features::Features,
 }
 
 pub use commands::CmdSettings;
@@ -290,7 +309,7 @@ pub use commands::structblock::{JigsawRequest, SbRequest, bedrock_actor as bedro
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { max_players: 100, view_distance: 10, simulation_distance: 10, gamemode: 0, difficulty: 1, pvp: true, keep_inventory: false, natural_regeneration: true, fall_damage: true, show_death_messages: true, combat: super::combat::Rules::java(), cmd: CmdSettings::default(), plugins: crate::plugin::Settings::default(), first_entity_id: 0 }
+        Settings { max_players: 100, view_distance: 10, simulation_distance: 10, gamemode: 0, difficulty: 1, pvp: true, keep_inventory: false, natural_regeneration: true, fall_damage: true, show_death_messages: true, combat: super::combat::Rules::java(), cmd: CmdSettings::default(), plugins: crate::plugin::Settings::default(), first_entity_id: 0, features: super::features::Features::VANILLA }
     }
 }
 
@@ -575,8 +594,9 @@ impl Sim {
     fn with_worlds(worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, settings: Settings) -> Sim {
         let world = worlds.overworld.clone();
         let maps = super::map::Maps::new(&world.dir);
-        let cmd = commands::CmdState::new(&world.dir, settings.cmd.clone(), Arc::new(super::Control::default()));
-        let rules = super::rules::Rules::load(&world.dir);
+        let cmd = commands::CmdState::new(&world.dir, settings.cmd.clone(), settings.features, Arc::new(super::Control::default()));
+        let mut rules = super::rules::Rules::load(&world.dir);
+        rules.features = settings.features;
         let time = super::time::Time::load(&world.dir);
         let mut sim = Sim { rules, time, world, s: settings, players: Players::new(), worlds, levels: [None, None, None], entities: HashMap::new(), next_id: 1, tick: 0, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), parking: false };
         sim.next_id = sim.s.first_entity_id.max(1);
@@ -755,7 +775,7 @@ impl Sim {
         }
         let mut title = sources.iter().find_map(|s| match s {
             Store::Block(pos) => self.containers.get(pos).and_then(|c| c.custom_name().cloned()),
-            Store::Ender | Store::Entity(_) => None,
+            Store::Ender | Store::Entity(_) | Store::Mount(_) => None,
         });
         if kind == MenuKind::Enchanting {
             // A named enchanting table shows its name.
@@ -943,6 +963,7 @@ impl Sim {
         let sources = std::mem::take(&mut p.menu.sources);
         let mut off = 0;
         let mut touched = Vec::new();
+        let mut worn = None;
         for s in &sources {
             let dst = match *s {
                 Store::Block(pos) => match self.containers.get_mut(&pos) {
@@ -977,6 +998,10 @@ impl Sim {
                     }
                     continue;
                 }
+                Store::Mount(id) => {
+                    worn = Some(id);
+                    continue;
+                }
                 Store::Ender => &mut p.ender,
             };
             let n = dst.len().min(buf.len().saturating_sub(off));
@@ -992,6 +1017,13 @@ impl Sim {
         }
         for pos in touched {
             self.contents_changed(pos);
+        }
+        if let Some(id) = worn {
+            self.with_mob(id, |m, cx| {
+                for (i, s) in buf.into_iter().enumerate() {
+                    mob::gear::set_screen_item(m, cx, i, s);
+                }
+            });
         }
         Some(r)
     }
@@ -1119,10 +1151,15 @@ impl Sim {
                 }
                 continue;
             }
-            if let Some(Store::Entity(v)) = p.menu.sources.first() {
+            if let Some(Store::Entity(v) | Store::Mount(v)) = p.menu.sources.first() {
                 // ContainerEntity.isChestVehicleStillValid: the vehicle is there and within
                 // the player's entity reach plus four blocks.
-                let near = self.mobs.list.get(v).filter(|m| !m.removed).is_some_and(|m| {
+                // A mount's screen also closes when its chest came or went (`hasInventoryChanged`).
+                let kept = |m: &mob::Mob| match p.menu.kind {
+                    MenuKind::Mount { columns, .. } => m.alive() && mob::gear::columns(m) == columns as usize,
+                    _ => true,
+                };
+                let near = self.mobs.list.get(v).filter(|m| !m.removed && kept(m)).is_some_and(|m| {
                     let reach = if p.gamemode == 1 { 5.0 } else { 3.0 } + 4.0;
                     let eye = p.eye();
                     let bb = m.bb();
@@ -1251,8 +1288,12 @@ impl Sim {
                     self.player_chat(id, msg, sent);
                 }
             }
+            ToGame::Stab { id } => self.spear_jab(id),
             ToGame::Swing { id, reset } => {
-                if let Some(p) = self.players.get_mut(&id).filter(|_| reset) {
+                // A Bedrock spear's jab restarts the recharge itself (spear.rs); its swing at
+                // nothing may arrive first.
+                let jabs = |p: &Player| p.snap.edition == Edition::Bedrock && spear::is_spear(p.inv.held().info().name);
+                if let Some(p) = self.players.get_mut(&id).filter(|p| reset && !jabs(p)) {
                     p.attack_ticker = 0;
                     p.melee.meter_armed = true;
                 }
@@ -1519,11 +1560,14 @@ impl Sim {
             ToGame::Paddle { id, left, right } => self.paddle_boat(id, left, right),
             ToGame::CartCommand { id, entity, command, track_output } => self.set_cart_command(id, entity, command, track_output),
             ToGame::SteerBoat { id, keys } => self.steer_boat(id, keys),
-            ToGame::Input { id, keys } => {
+            ToGame::Input { id, keys, stick, server } => {
                 if let Some(p) = self.players.get_mut(&id) {
-                    p.ride_keys = keys & 15;
+                    p.ride_keys = keys & 31;
+                    p.ride_stick = stick.map(|s| if s.is_finite() { s.clamp(-1.0, 1.0) } else { 0.0 });
+                    p.server_steers = server;
                 }
             }
+            ToGame::RideJump { id, scale } => self.ride_jump(id, scale),
             ToGame::VehicleInventory { id } => {
                 if let Some(v) = self.players.get(&id).and_then(|p| p.vehicle) {
                     self.open_vehicle(id, v);
@@ -1778,7 +1822,9 @@ impl Sim {
         self.player_move_events(id, old, pos);
         self.movement_stats(id, old, pos);
         let Some(p) = self.players.get_mut(&id) else { return };
-        if !p.survival_like() {
+        // Creative players on foot fall too, without the harm.
+        let harmless = !p.survival_like();
+        if harmless && (p.gamemode == 3 || p.flying) {
             p.fall_distance = 0.0;
             return;
         }
@@ -1807,10 +1853,12 @@ impl Sim {
         }
         if pos.on_ground {
             let fell = std::mem::take(&mut p.fall_distance);
+            let drop = fell;
+            if fell > 0.0 && std::mem::take(&mut p.smash_landing) {
+                Self::smash_landed(p, &world, fell);
+            }
             if fell > 0.0 {
                 let below = world.get_block(pos.x.floor() as i32, (pos.y - 0.2).floor() as i32, pos.z.floor() as i32);
-                /// The attribute id of `fall_damage_multiplier`.
-                const FALL_DAMAGE_MULTIPLIER: u8 = 14;
                 let class = block_extra(registry().block_index(below)).class;
                 let bed = matches!(class, "BedBlock" | "StrawBedBlock");
                 let mult = match class {
@@ -1819,40 +1867,48 @@ impl Sim {
                     "PowderSnowBlock" => 0.0,
                     _ => 1.0,
                 };
-                // `LivingEntity.causeFallDamage`: after a wind charge's push only the drop
-                // below where it hit counts.
-                // `Player.causeFallDamage`: falls of two blocks and more are counted.
-                if fell >= 2.0 {
-                    p.stat_later(super::stats::Stat::custom(super::stats::custom::FALL_ONE_CM), (fell * 100.0).round() as i32);
-                }
-                let fell = match p.impulse_y {
-                    Some(y) => {
-                        let f = fell.min(y - pos.y);
-                        if f <= 0.0 || p.impulse_grace == 0 {
-                            p.impulse_y = None;
-                            p.impulse_grace = 0;
-                        }
-                        f
-                    }
-                    None => fell,
-                };
-                // `LivingEntity.calculateFallDamage`: rounded down, with the fall damage
-                // multiplier attribute. A bed halves the distance, not the damage.
-                let safe = p.attr(super::attribute::SAFE_FALL_DISTANCE);
+                // A bed halves the distance, not the damage.
                 let (power, mult) = if bed { (fell * 0.5, 1.0) } else { (fell, mult) };
-                let dmg = ((power + 1.0e-6 - safe) * mult * p.attr(FALL_DAMAGE_MULTIPLIER)).floor();
-                if dmg > 0.0 {
+                self.player_fell(id, power, mult, fell, DamageKind::Fall);
+                let under = [pos.x.floor() as i32, (pos.y - 0.2).floor() as i32, pos.z.floor() as i32];
+                self.player_landed_on(id, under, drop);
+            }
+        }
+    }
+
+    /// `Player.causeFallDamage`: a player lands after a fall, or what it rides does.
+    /// `total`: the player's own fall distance, which words the death message.
+    pub(in crate::game) fn player_fell(&mut self, id: i32, fell: f64, modifier: f64, total: f64, kind: DamageKind) {
+        /// The attribute id of `fall_damage_multiplier`.
+        const FALL_DAMAGE_MULTIPLIER: u8 = 14;
+        let Some(p) = self.players.get_mut(&id).filter(|p| p.survival_like()) else { return };
+        // Falls of two blocks and more are counted.
+        if fell >= 2.0 {
+            p.stat_later(super::stats::Stat::custom(super::stats::custom::FALL_ONE_CM), (fell * 100.0).round() as i32);
+        }
+        // `LivingEntity.causeFallDamage`: after a wind charge's push only the drop below
+        // where it hit counts.
+        let y_now = p.snap.pos.y;
+        let fell = match p.impulse_y {
+            Some(y) => {
+                let f = fell.min(y - y_now);
+                if f <= 0.0 || p.impulse_grace == 0 {
                     p.impulse_y = None;
                     p.impulse_grace = 0;
                 }
-                if dmg > 0.0 && self.s.fall_damage {
-                    self.hurt(id, dmg as f32, DamageKind::Fall, None, fell);
-                }
-                // `TurtleEggBlock.fallOn` (not under spawn protection).
-                let under = [pos.x.floor() as i32, (pos.y - 0.2).floor() as i32, pos.z.floor() as i32];
-                if !self.under_spawn_protection(id, under) {
-                    self.turtle_egg_trample(under, 3);
-                }
+                f
+            }
+            None => fell,
+        };
+        // `LivingEntity.calculateFallDamage`: rounded down, with the fall damage
+        // multiplier attribute.
+        let safe = p.attr(super::attribute::SAFE_FALL_DISTANCE);
+        let dmg = ((fell + 1.0e-6 - safe) * modifier * p.attr(FALL_DAMAGE_MULTIPLIER)).floor();
+        if dmg > 0.0 {
+            p.impulse_y = None;
+            p.impulse_grace = 0;
+            if self.s.fall_damage {
+                self.hurt(id, dmg as f32, kind, None, total);
             }
         }
     }
@@ -2256,6 +2312,8 @@ impl Sim {
                     self.bundle_use_tick(id);
                 } else if info.name == "brush" {
                     self.brush_use_tick(id);
+                } else if spear::is_spear(info.name) {
+                    self.spear_charge_tick(id);
                 }
             }
         }
@@ -2340,6 +2398,7 @@ impl Sim {
                             Store::Block(pos) => self.containers.get(pos).map_or(0, |c| c.version),
                             Store::Ender => p.ender_version,
                             Store::Entity(id) => self.mobs.list.get(id).and_then(|m| mob::vehicle::chest(m)).map_or(0, |c| c.version),
+                            Store::Mount(id) => self.mobs.list.get(id).map_or(0, |m| mob::gear::version(m)),
                         }
                     });
                 if changed {
@@ -3039,7 +3098,8 @@ impl Sim {
         for &(cx, cy, cz, s) in &changes {
             let reg = registry();
             let boxes = &reg.shapes[reg.info(s).shape as usize];
-            if boxes.is_empty() {
+            // `CollisionContext.placementContext`: scaffolding and powder snow go anywhere.
+            if boxes.is_empty() || reg.info(s).has(flag::SHAPE_BY_ENTITY) {
                 continue;
             }
             for o in self.players.values() {
@@ -3133,12 +3193,14 @@ impl Sim {
         if self.book_use(id, hand) || self.bundle_use(id, hand) {
             return;
         }
-        let Some(p) = self.players.get_mut(&id) else { return };
-        let stack = if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] };
-
         if buckets::bucket_content(info.name).is_some() {
             return self.use_bucket(id, hand, None);
         }
+        if info.consume_ticks == 0 && self.swap_equipment(id, hand) {
+            return;
+        }
+        let Some(p) = self.players.get_mut(&id) else { return };
+        let stack = if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] };
         if info.consume_ticks > 0 {
             if let Some(f) = &info.food {
                 if !(f.always || p.food < 20 || p.gamemode == 1) {
@@ -3155,6 +3217,8 @@ impl Sim {
             let Some(p) = self.players.get_mut(&id) else { return };
             p.using = Some(Using { hand, start: self.tick, item });
             self.broadcast(Event::Using { id, hand: Some(hand) });
+        } else if spear::is_spear(info.name) {
+            self.spear_lower(id, hand);
         } else if info.name == "spyglass" {
             // `SpyglassItem.use`: the sound for the others (the player's client plays its
             // own), the statistic, and a use that lasts until released.
@@ -3293,6 +3357,9 @@ impl Sim {
     // ---------- combat ----------
 
     fn attack(&mut self, id: i32, target: i32) {
+        if self.spear_attack(id, target) {
+            return;
+        }
         if self.mobs.list.contains_key(&target) || self.dragon_part(target).is_some() {
             return self.attack_mob(id, target);
         }
@@ -3303,6 +3370,7 @@ impl Sim {
     fn hurt(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>, fell: f64) -> bool {
         let from = self.eng.damage_from.take();
         let direct = self.take_direct();
+        let breach = self.breach_of(kind, attacker);
         let Some(p) = self.players.get_mut(&id) else { return false };
         if p.dead || amount <= 0.0 {
             return false;
@@ -3336,7 +3404,7 @@ impl Sim {
         self.drop_shoulder_parrots(id);
         self.wake_up(id);
         // What the advancement triggers see of the damage (the shooter, the direct entity).
-        let blow = mob::Damage { kind, attacker, direct: from.and_then(|f| f.direct_living).or(attacker.filter(|_| !kind.is_projectile())), pos: None };
+        let blow = mob::Damage { kind, attacker, direct: from.and_then(|f| f.direct_living).or(attacker.filter(|_| !kind.is_projectile())), pos: None, breach: 0 };
         let original = amount;
         // A raised shield takes what it can (`applyItemBlocking`).
         let blocked = self.apply_item_blocking(id, amount, kind, attacker, from);
@@ -3381,7 +3449,7 @@ impl Sim {
             let tough = p.attr(super::attribute::ARMOR_TOUGHNESS) as f32;
             let f = 2.0 + tough / 4.0;
             let eff = (armor - dealt / f).clamp(armor * 0.2, 20.0);
-            dealt *= 1.0 - eff / 25.0;
+            dealt *= 1.0 - (eff / 25.0 - 0.15 * breach as f32).clamp(0.0, 1.0);
             // Armor wears down by a quarter of the damage, at least 1.
             let wear = ((amount / 4.0) as u16).max(1);
             for slot in inventory::FEET..=inventory::HEAD {
@@ -3893,6 +3961,7 @@ fn gather(containers: &HashMap<[i32; 3], BlockInv>, mobs: &std::collections::BTr
                 Some(c) => v.extend_from_slice(&c.items),
                 None => v.resize(v.len() + menu.kind.block_size().unwrap_or(27), ItemStack::EMPTY),
             },
+            Store::Mount(id) => v.extend(mobs.get(id).map(|m| mob::gear::items(m)).unwrap_or_default()),
         }
     }
     v.resize(v.len().max(menu.kind.own_count()), ItemStack::EMPTY);
@@ -3924,6 +3993,7 @@ fn source_versions(containers: &HashMap<[i32; 3], BlockInv>, mobs: &std::collect
             Store::Block(pos) => containers.get(pos).map_or(0, |c| c.version),
             Store::Ender => p.ender_version,
             Store::Entity(id) => mobs.get(id).and_then(|m| mob::vehicle::chest(m)).map_or(0, |c| c.version),
+            Store::Mount(id) => mobs.get(id).map_or(0, |m| mob::gear::version(m)),
         })
         .collect()
 }
