@@ -12,6 +12,7 @@
 pub mod advancement;
 pub mod banner;
 pub mod blockfx;
+pub mod chat;
 pub mod attribute;
 pub mod combat;
 pub mod container;
@@ -420,8 +421,10 @@ pub enum Event {
     MapData(Arc<map::Update>),
 
     // ----- commands (milestone 9) -----
-    /// A system message: command feedback, /say, /tellraw (`overlay`: above the hotbar).
+    /// A system message: command feedback, /tellraw (`overlay`: above the hotbar).
     Message { text: Arc<crate::text::Text>, overlay: bool },
+    /// A chat message: a player's, or what /say, /me, /msg and /teammsg say (chat.rs).
+    ChatLine(Arc<chat::Line>),
     /// The commands this player may use: send the command tree for this permission level.
     /// `tree` is vanilla's with plugin commands added (None: vanilla's).
     Commands { level: u8, tree: Option<Arc<crate::command::tree::Tree>> },
@@ -510,7 +513,8 @@ pub enum ToGame {
     /// properties Java viewers get.
     SetSkin { id: i32, bedrock: Option<Arc<[u8]>>, java: Option<Arc<[crate::java::auth::Property]>> },
     Move { id: i32, pos: Pos },
-    Chat { id: i32, msg: String },
+    /// A chat message, with the client's timestamp (milliseconds) and salt.
+    Chat { id: i32, msg: String, sent: (i64, i64) },
     /// An arm swing. `reset` restarts the attack cooldown: Java's punch packet does (as in
     /// vanilla), and a Bedrock swing that hit nothing; a Bedrock swing that comes with an
     /// attack arrives before it and must not, or every Bedrock hit would count as a spam hit.

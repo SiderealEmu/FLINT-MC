@@ -613,6 +613,8 @@ async fn login(
     // What the client asks for (None until it says): the tuner fits it to the server.
     let mut asked: Option<i32> = None;
     let mut particles = 0;
+    // The client's chat setting (vanilla `ChatVisiblity`: 0 shown, 1 commands only, 2 hidden).
+    let mut chat_mode = 0;
     // Vanilla's `requestedViewDistance` is 2 until the client says otherwise.
     let mut sim_view = 2;
     // "Allow Server Listings" (vanilla's default before the client says: no).
@@ -704,11 +706,12 @@ async fn login(
             sb::CFG_CLIENT_INFORMATION => {
                 let mut r = Reader::new(&data);
                 locale = r.str(16)?.to_lowercase();
-                if let Ok((v, allows, part)) = tune::client_information(&mut r) {
+                if let Ok((v, allows, part, chat)) = tune::client_information(&mut r) {
                     asked = Some(v);
                     sim_view = v.clamp(2, cfg.real_view() as i32);
                     allows_listing = allows;
                     particles = part;
+                    chat_mode = chat;
                 }
             }
             sb::CFG_FINISH => break,
@@ -787,6 +790,7 @@ async fn login(
     let view = tune.tuner.view() as u32;
     log::debug!("{name} plays on a {}: view distance {view}, asked for {}", tune.tuner.device.describe(), asked.map_or("the default".to_string(), |v| v.to_string()));
     let mut p = Play::new(c, &cfg, &game, &join, name.into(), uuid, properties, view, tune, sim_view, allows_listing);
+    p.chat_mode = chat_mode;
     p.companion = companion;
     drop(logging_in);
     play(p, peer, rx, join, None).await
@@ -823,6 +827,8 @@ pub struct Record {
     asked: i32,
     particles: i32,
     allows_listing: bool,
+    chat_mode: u8,
+    chat_index: i32,
     dim: String,
     sneaking: bool,
     teleport_id: i32,
@@ -961,6 +967,8 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: crate::game::Resume, 
     // What the client asked for comes along; how it copes is measured afresh.
     let tune = tune::Tune::new(&cfg, peer.ip(), if rec.asked > 0 { rec.asked } else { view as i32 }, rec.particles);
     let mut p = Play::new(c, &cfg, &game, &join, name, uuid, properties, view, tune, rec.sim_view, rec.allows_listing);
+    // The client counts chat messages: the count goes on where the old process stopped.
+    (p.chat_mode, p.chat_index) = (rec.chat_mode, rec.chat_index);
     p.sneaking = rec.sneaking;
     p.teleport_id = rec.teleport_id.max(1);
     p.companion = rec.companion;
@@ -1080,6 +1088,10 @@ struct Play {
     /// The view distance the game was told, and the client's "Allow Server Listings".
     sim_view: i32,
     listing: bool,
+    /// The client's chat setting (0 shown, 1 commands only, 2 hidden), and the number of
+    /// chat messages sent so far (each player chat packet carries it; a gap disconnects).
+    chat_mode: u8,
+    chat_index: i32,
     /// What the client holds that only it and this connection know of: tab list entries,
     /// boss bars, scoreboard objectives and teams. A live update's next process has the
     /// client forget them before it sends its own.
@@ -1140,6 +1152,8 @@ impl Play {
             awaiting_tp: 0,
             keepalive_pending: None,
             kicked: false,
+            chat_mode: 0,
+            chat_index: 0,
             sim_view,
             listing,
             tab: HashSet::new(),
@@ -1168,6 +1182,8 @@ impl Play {
             asked: self.tune.tuner.asked().0,
             particles: self.tune.particles,
             allows_listing: self.listing,
+            chat_mode: self.chat_mode,
+            chat_index: self.chat_index,
             dim: self.dim.key().to_string(),
             sneaking: self.sneaking,
             teleport_id: self.teleport_id,
@@ -1926,8 +1942,15 @@ impl Play {
             }
             sb::CHAT => {
                 let msg = r.str(256)?;
-                if !msg.is_empty() {
-                    self.game.send(ToGame::Chat { id: me, msg: msg.to_string() });
+                let sent = (r.i64_be()?, r.i64_be()?);
+                // `tryHandleChat`: characters that can't be typed kick; with chat hidden
+                // in the client's settings nothing is said.
+                if !msg.chars().all(crate::game::chat::allowed_char) {
+                    self.kick_now(&crate::text::Text::key("multiplayer.disconnect.illegal_characters"));
+                } else if self.chat_mode == 2 {
+                    self.raw_system_chat(&crate::text::Text::key("chat.disabled.options").color("red"), false);
+                } else if !msg.is_empty() {
+                    self.game.send(ToGame::Chat { id: me, msg: msg.to_string(), sent });
                 }
             }
             // A dialog button's custom click: an id, then (length-prefixed) the payload
@@ -1951,7 +1974,11 @@ impl Play {
                 // Signed commands carry signatures for message arguments; Flint, like an
                 // offline-mode server, runs the command text either way.
                 let line = r.str(32767)?.to_string();
-                self.game.send(ToGame::Command { id: me, line });
+                if !line.chars().all(crate::game::chat::allowed_char) {
+                    self.kick_now(&crate::text::Text::key("multiplayer.disconnect.illegal_characters"));
+                } else {
+                    self.game.send(ToGame::Command { id: me, line });
+                }
             }
             sb::COMMAND_SUGGESTION => {
                 let transaction = r.var()?;
@@ -1960,7 +1987,8 @@ impl Play {
             }
             sb::CLIENT_INFORMATION => {
                 let _locale = r.str(16)?;
-                let (v, allows, particles) = tune::client_information(&mut r)?;
+                let (v, allows, particles, chat) = tune::client_information(&mut r)?;
+                self.chat_mode = chat;
                 self.game.set_listing(me, allows);
                 self.listing = allows;
                 self.sim_view = v.clamp(2, self.max_view as i32);
@@ -2318,13 +2346,18 @@ impl Play {
                     });
                 }
             }
+            // System messages: not for a client that hides chat (vanilla
+            // `acceptsSystemMessages`), unless above the hotbar.
             Event::Chat(line) => {
-                self.c.send(cb::SYSTEM_CHAT, |b| {
-                    b.text_nbt(line);
-                    b.bool(false);
-                });
+                if self.chat_mode != 2 {
+                    self.c.send(cb::SYSTEM_CHAT, |b| {
+                        b.text_nbt(line);
+                        b.bool(false);
+                    });
+                }
             }
             Event::Message { text, overlay } => self.system_chat(text, *overlay),
+            Event::ChatLine(line) => self.chat_line(line),
             Event::Commands { level, tree } => self.send_commands(*level, tree.as_deref()),
             Event::Tags(body) => self.c.send(cb::UPDATE_TAGS, |b| b.bytes(body)),
             Event::Suggestions { transaction, start, len, list } => self.send_suggestions(*transaction, *start, *len, list),

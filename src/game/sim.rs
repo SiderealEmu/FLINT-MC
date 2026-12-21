@@ -582,7 +582,7 @@ fn broadcast_to(players: &Players, ev: Event) {
 fn is_global(ev: &Event) -> bool {
     use super::command_out::CmdEvent as C;
     match ev {
-        Event::Chat(_) | Event::Message { .. } | Event::PlayerJoined(_) | Event::PlayerLeft { .. } | Event::PlayerRespawned(_) | Event::PlayerDimension(_) | Event::PlayerSkin { .. } | Event::Time(_) | Event::Weather(_) => true,
+        Event::Chat(_) | Event::Message { .. } | Event::ChatLine(_) | Event::PlayerJoined(_) | Event::PlayerLeft { .. } | Event::PlayerRespawned(_) | Event::PlayerDimension(_) | Event::PlayerSkin { .. } | Event::Time(_) | Event::Weather(_) => true,
         Event::Cmd(c) => !matches!(**c, C::Sound { .. } | C::StopSound { .. } | C::Particle { .. } | C::ChunkBiomes { .. } | C::Camera { .. } | C::ViewPos { .. } | C::SwingArm { .. }),
         _ => false,
     }
@@ -1188,18 +1188,16 @@ impl Sim {
                         self.cmd.control.notify().send("players/left", || crate::management::player_json(p.snap.uuid, &p.snap.name));
                     }
                     self.broadcast(Event::PlayerLeft { id, uuid: p.snap.uuid });
-                    self.broadcast(Event::Chat(format!("§e{} left the game", p.snap.name).into()));
+                    // `ServerGamePacketListenerImpl.removePlayerFromWorld`.
+                    let name = self.profile_display_name(p.snap.uuid, &p.snap.name);
+                    self.broadcast_message(crate::text::Text::tr("multiplayer.player.left", vec![name]).color("yellow"));
                 }
                 self.update_sleeping_list();
             }
             ToGame::Move { id, pos } => self.moved(id, pos),
-            ToGame::Chat { id, msg } => {
-                if let Some(msg) = self.plugin_chat(id, msg)
-                    && let Some(p) = self.players.get(&id)
-                {
-                    let line: Arc<str> = format!("<{}> {}", p.snap.name, msg).into();
-                    log::info!("{line}");
-                    self.broadcast(Event::Chat(line));
+            ToGame::Chat { id, msg, sent } => {
+                if let Some(msg) = self.plugin_chat(id, msg) {
+                    self.player_chat(id, msg, sent);
                 }
             }
             ToGame::Swing { id, reset } => {
@@ -1611,7 +1609,9 @@ impl Sim {
         }
         self.broadcast(Event::PlayerJoined(p.snap.clone()));
         if resume.is_none() {
-            self.broadcast(Event::Chat(format!("§e{name} joined the game").into()));
+            // `PlayerList.placeNewPlayer`: everyone already in the game hears of it.
+            let msg = crate::text::Text::tr("multiplayer.player.joined", vec![self.profile_display_name(uuid, &name)]).color("yellow");
+            self.broadcast_message(msg);
             self.cmd.control.notify().send("players/joined", || crate::management::player_json(uuid, &name));
         }
         // log-ips: the address in brackets, or "IP hidden", like vanilla.
