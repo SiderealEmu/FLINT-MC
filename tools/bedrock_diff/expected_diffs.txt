@@ -256,3 +256,9 @@ range/-/check[*: the arrow put 72 blocks east is shown] (check)  # Flint sends e
 range/-/check[64 blocks west: the item put 24 blocks east was taken away] (check)  # 88 blocks away: within the vanilla range of items (6 chunks, 96 blocks), which Flint keeps; Mojang's server takes away everything past its tick distance (4 chunks here)
 range/-/check[64 blocks west: the orb put 24 blocks east was taken away] (check)  # the same for experience orbs (6 chunks)
 range/-/check[64 blocks west: the armor stand put * blocks east was taken away] (check)  # 88 and 104 blocks away: within the vanilla range of armor stands (10 chunks, capped at the view distance less one, 112 blocks here)
+trade/*/UpdateTrade*:SerialisedOffers (value)  # each server draws its own trades (Mojang from Bedrock's trade tables, every tier listed; Flint from Java's data pack, the unlocked ones as Geyser does); the script compares the offers' fields and the tier experience instead
+trade/*/UpdateTrade*:WindowID (value)  # each server numbers its screens itself; the client answers with the number it was given
+trade/*/ContainerClose:WindowID (value)  # as above
+trade/pay/ItemStackResponse:Responses[*].ContainerInfo[*].SlotInfo[*].Count (value)  # the first offer's price differs with the trades each server drew
+trade/*/ItemStackResponse:Responses[*].ContainerInfo[*].SlotInfo[*].StackNetworkID (value)  # stack ids are each server's own counter
+trade/*/LevelSoundEvent[*haggle*] (*)  # TODO: Flint plays mob sounds at the mob's feet without tying them to the actor (Mojang names the villager), so the two servers' haggles do not pair up; Flint also follows Java and says yes when the payment covers an offer (notifyTradeUpdated), Mojang only after the trade

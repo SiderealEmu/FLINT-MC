@@ -39,14 +39,16 @@ into zombified piglins), piglins (bartering, admiring gold, gold armour, anger o
 blocks and chests, crossbows, hunting hoglins and dancing, fleeing, babies riding baby
 hoglins, turning into zombified piglins), villagers (claiming job blocks, beds and meeting
 bells, the daily schedule, sleeping in beds, panicking; farmers harvesting, replanting,
-using bone meal, baking bread and composting), mobs picking up better weapons and armour,
+using bone meal, baking bread and composting; trading on both editions: offers from the
+data pack's trade sets, levels, prices that follow demand, gossip and Hero of the Village
+discounts, restocking at the job block), mobs picking up better weapons and armour,
 the ender dragon, natural spawning, riding and jockeys.
 
 - [ ] Illagers and raids: pillagers, vindicators, evokers (fangs and vexes), illusioners,
   ravagers, patrols, Bad Omen and village raids
 - [ ] Water mobs: guardians, elder guardians, dolphins, squid, glow squid, cod, salmon,
   pufferfish, tropical fish, axolotls, turtles, nautiluses and zombie nautiluses
-- [ ] Villagers: trading (levels, restocking), gossip and reputation, breeding, sharing food,
+- [ ] Villagers: gossip spreading between villagers and fading, breeding, sharing food,
   reacting to bells and raids; wandering traders and trader llamas
 - [ ] Golems: iron golems (and villages spawning them), snow golems, copper golems
 - [ ] Each animal's own behaviour. These animals spawn, wander, breed and follow food today,
@@ -159,6 +161,8 @@ the ender dragon, natural spawning, riding and jockeys.
 - [x] Structure blocks (save, load, corner and data modes, by the editor or by redstone)
   and the jigsaw block editor with its Generate button, on Java and Bedrock
 - [ ] Structure blocks on Bedrock: exporting a structure to a file and the Detect button
+- [x] Test blocks and test instance blocks: their screens on Java (mode and message, test
+  id, size, rotation, run, reset, save), shown to clients once per tick like vanilla
 - [x] `/item` with chiseled bookshelves, decorated pots, shelves and jukeboxes
 - [x] Selectors finding mobs in other dimensions, and `/forceload` for each dimension
 - [ ] Mobs and items moving to another dimension (`/tp` of a mob to another dimension does

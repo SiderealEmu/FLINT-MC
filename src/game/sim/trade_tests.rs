@@ -306,3 +306,42 @@ fn the_java_offers_packet_reads_back() {
     assert_eq!((r.var().unwrap(), r.var().unwrap(), r.bool().unwrap(), r.bool().unwrap()), (1, 1, true, true));
     assert_eq!(r.remaining(), 0);
 }
+
+/// One Bedrock item stack request; true when the game accepted it.
+fn request(t: &mut Sim, p: i32, rx: &mut Rx, req: i32, actions: Vec<inventory::StackAction>) -> bool {
+    events(rx);
+    t.handle(ToGame::StackRequest { id: p, req, actions });
+    events(rx).iter().any(|e| matches!(&**e, Event::StackResponse { req: r, ok: true, .. } if *r == req))
+}
+
+#[test]
+fn a_bedrock_player_pays_and_buys_with_a_trade_request() {
+    use inventory::ReqSlot::{Created, Menu, Slot};
+    use inventory::StackAction::{Consume, Move, Work};
+    let (mut t, v, mut rx, p) = setup("trade-bedrock");
+    t.players.get_mut(&p).unwrap().snap.edition = crate::game::Edition::Bedrock;
+    t.players.get_mut(&p).unwrap().inv.set(0, ItemStack::new(item("wheat"), 45));
+    t.interact_mob_at(p, v, 0, [0.0; 3]);
+    assert_eq!(t.players[&p].menu.kind, MenuKind::Merchant, "Bedrock players trade too");
+    let ev = events(&mut rx);
+    assert!(ev.iter().any(|e| matches!(&**e, Event::MerchantOffers { merchant, .. } if *merchant == v)));
+    // BDS: the client puts the payment in the first ingredient slot itself...
+    assert!(request(&mut t, p, &mut rx, -1, vec![Move { count: 20, from: Slot(0), to: Menu(0) }]));
+    assert_eq!(slot(&t, p, 0), ("wheat", 20));
+    // ...then buys: the offer (netId 1 = index 0), the payment used up, the result taken.
+    let wrong = vec![Work(crate::game::menu::WorkReq::Trade(1, 1)), Consume { count: 20, from: Menu(0) }, Move { count: 1, from: Created, to: Slot(1) }];
+    assert!(!request(&mut t, p, &mut rx, -3, wrong), "there is no second offer");
+    let buy = vec![Work(crate::game::menu::WorkReq::Trade(0, 1)), Consume { count: 20, from: Menu(0) }, Move { count: 1, from: Created, to: Slot(1) }];
+    assert!(request(&mut t, p, &mut rx, -5, buy));
+    assert_eq!(slot(&t, p, 0), ("air", 0));
+    let inv = &t.players[&p].inv;
+    assert_eq!((inv.slots[1].info().name, inv.slots[1].count), ("emerald", 1));
+    assert_eq!(inv.slots[0].count, 25);
+    assert_eq!(offers(&t, v)[0].uses, 1);
+    assert_eq!(villager::xp(&t.mobs.list[&v]), 3, "one experience it had and two from the trade");
+    // Paying too little buys nothing.
+    assert!(request(&mut t, p, &mut rx, -7, vec![Move { count: 5, from: Slot(0), to: Menu(0) }]));
+    let buy = vec![Work(crate::game::menu::WorkReq::Trade(0, 1)), Consume { count: 5, from: Menu(0) }, Move { count: 1, from: Created, to: Slot(2) }];
+    assert!(!request(&mut t, p, &mut rx, -9, buy));
+    assert_eq!(slot(&t, p, 0), ("wheat", 5));
+}

@@ -361,6 +361,13 @@ pub fn set_offers_tag(s: &mut State, t: &Tag) {
     }
 }
 
+/// Copy its trading experience and trading player into its synced data (Bedrock shows
+/// both as actor data: the experience bar and who the villager looks at).
+pub fn sync_trade(m: &mut Mob) {
+    let (xp, target) = state(m).map_or((0, 0), |s| (s.xp, s.trading.unwrap_or(0)));
+    m.data.set_trade(xp, target);
+}
+
 /// The player trading with it.
 pub fn trading(m: &Mob) -> Option<i32> {
     state(m).and_then(|s| s.trading)
@@ -453,6 +460,10 @@ pub fn notify_trade(m: &mut Mob, cx: &mut Cx, index: usize, who: uuid::Uuid) -> 
         super::super::combat::add_effect(m, cx, crate::game::effect::Effect::new(crate::game::effect::REGENERATION, 200, 0), None);
         pop += 5;
     }
+    sync_trade(m);
+    // BDS: Bedrock players hear the villager agree after each trade (Java clients play
+    // `entity.villager.yes` themselves, `MerchantMenu.playTradeSound`).
+    super::super::combat::mob_sound(m, cx, "", "haggle.yes", 1.0, 1.0);
     (level_up, reward.then_some(pop))
 }
 
@@ -468,7 +479,7 @@ pub fn pay_owed_demand(m: &mut Mob) {
 pub fn set_unhappy(m: &mut Mob, cx: &mut Cx) {
     m.data.set(meta::ABSTRACT_VILLAGER_UNHAPPY_COUNTER, Value::Int(40));
     let pitch = super::super::combat::voice_pitch(m);
-    super::super::combat::mob_sound(m, cx, "entity.villager.no", "haggle_no", 1.0, pitch);
+    super::super::combat::mob_sound(m, cx, "entity.villager.no", "haggle.no", 1.0, pitch);
 }
 
 /// `notifyTradeUpdated`: what the payment makes changed; it says yes or no, at most once a
@@ -478,7 +489,7 @@ pub fn trade_updated(m: &mut Mob, cx: &mut Cx, valid: bool) {
     if m.ambient_sound_time > -interval + 20 {
         m.ambient_sound_time = -interval;
         let pitch = super::super::combat::voice_pitch(m);
-        let (java, bedrock) = if valid { ("entity.villager.yes", "haggle_yes") } else { ("entity.villager.no", "haggle_no") };
+        let (java, bedrock) = if valid { ("entity.villager.yes", "haggle.yes") } else { ("entity.villager.no", "haggle.no") };
         super::super::combat::mob_sound(m, cx, java, bedrock, 1.0, pitch);
     }
 }
@@ -723,6 +734,7 @@ impl Behavior for Villager {
         if n > 0 {
             m.data.set(meta::ABSTRACT_VILLAGER_UNHAPPY_COUNTER, Value::Int(n - 1));
         }
+        sync_trade(m);
     }
     /// `mobInteract`: trade, or shake its head (babies, or nothing to sell).
     fn interact(&self, m: &mut Mob, cx: &mut Cx, player: &super::super::scene::Ent, hand: u8, _item: &ItemStack) -> super::Interact {
