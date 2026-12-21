@@ -1,4 +1,4 @@
-// The Flint plugin format, version 0.4.
+// The Flint plugin format, version 0.5.
 //
 // A Flint plugin is one WebAssembly component (a `.wasm` file) that targets the `plugin`
 // world below. Put it in the server's `plugins/` folder and it loads at start-up (or with
@@ -20,10 +20,14 @@
 // pack for each edition from that and sends it to players as they join, so they still
 // install nothing.
 //
+// A plugin can also put things on a player's screen: a form to answer, boss bars, a
+// sidebar. It says what it wants shown, never how: a form is a Bedrock form for one
+// player and a Java dialog for the next.
+//
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.4.0;
+package flint:plugin@0.5.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -305,6 +309,123 @@ interface types {
         blocks: list<custom-block>,
     }
 
+    // ----- forms -----
+
+    /// A line the player types into.
+    record text-field {
+        label: string,
+        /// Grey text in the empty line (Bedrock shows it, Java has no such thing).
+        placeholder: string,
+        /// What the line holds when the form opens.
+        initial: string,
+        /// The most characters it takes, 1 to 256.
+        max-length: u32,
+    }
+
+    /// A switch.
+    record toggle-field {
+        label: string,
+        initial: bool,
+    }
+
+    /// A choice of one among a few (1 to 64 options).
+    record dropdown-field {
+        label: string,
+        options: list<string>,
+        /// The option chosen when the form opens, counted from 0.
+        initial: u32,
+    }
+
+    /// A number between `min` and `max`, in steps of `step`.
+    record slider-field {
+        label: string,
+        min: f32,
+        max: f32,
+        step: f32,
+        initial: f32,
+    }
+
+    /// One row of an input form.
+    variant form-field {
+        /// A line of text, nothing to fill in. (Java shows these lines above the inputs.)
+        label(string),
+        text(text-field),
+        toggle(toggle-field),
+        dropdown(dropdown-field),
+        slider(slider-field),
+    }
+
+    /// A text and buttons to pick from (1 to 32).
+    record button-form {
+        title: string,
+        body: string,
+        buttons: list<string>,
+    }
+
+    /// A question with two answers.
+    record confirm-form {
+        title: string,
+        body: string,
+        yes: string,
+        no: string,
+    }
+
+    /// Fields to fill in (1 to 32) and a button that sends them.
+    record input-form {
+        title: string,
+        fields: list<form-field>,
+        submit: string,
+    }
+
+    /// Something to ask a player. Bedrock players get it as a form, Java players as a
+    /// dialog; the answer comes back the same way from both.
+    variant form {
+        buttons(button-form),
+        confirm(confirm-form),
+        input(input-form),
+    }
+
+    /// What one field of an input form holds.
+    variant form-value {
+        /// A label holds nothing.
+        empty,
+        text(string),
+        toggle(bool),
+        /// The chosen option, counted from 0.
+        choice(u32),
+        number(f32),
+    }
+
+    /// A player's answer to a form.
+    variant form-response {
+        /// They closed it without answering, or another form took its place. (A player
+        /// who leaves the server answers nothing.)
+        closed,
+        /// The button they picked, counted from 0. Closing a form that has a single
+        /// button counts as picking it.
+        button(u32),
+        /// Yes or no. Closing the question counts as no.
+        confirmed(bool),
+        /// One value for each field, in the form's order.
+        values(list<form-value>),
+    }
+
+    // ----- the screen -----
+
+    enum bar-color { pink, blue, red, green, yellow, purple, white }
+
+    /// A plain bar, or one cut into 6, 10, 12 or 20 pieces.
+    enum bar-style { solid, notched6, notched10, notched12, notched20 }
+
+    /// A bar across the top of the screen, as bosses have.
+    record boss-bar {
+        title: string,
+        /// How full it is, 0 to 1.
+        progress: f32,
+        color: bar-color,
+        style: bar-style,
+    }
+
     /// A plugin's answer to an event.
     enum outcome {
         /// The plugin does not handle this kind of event, so Flint stops sending it.
@@ -360,7 +481,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{edition, game-mode, log-level, dimension, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, plugin-info};
+    use types.{edition, game-mode, log-level, dimension, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, plugin-info, form, boss-bar};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -396,6 +517,27 @@ interface server {
     reply: func(message: string);
     /// Disconnect a player with this reason.
     kick: func(player: s32, reason: string);
+
+    // ----- forms and the screen -----
+
+    /// Ask a player something. The answer arrives as `on-form-response`, with the number
+    /// this returns. A player has one form at a time: a new one closes the one before
+    /// (which is answered `closed`). An error says what is wrong with the form.
+    show-form: func(player: s32, form: form) -> result<u32, string>;
+    /// Close the form this plugin is showing the player (answered `closed`).
+    close-form: func(player: s32);
+    /// Show a player a boss bar, or change one that is shown. `id` is the plugin's own
+    /// name for the bar; a plugin can show a player several.
+    set-boss-bar: func(player: s32, id: string, bar: boss-bar);
+    remove-boss-bar: func(player: s32, id: string);
+    /// Show a player a sidebar: a title and up to 15 lines at the right edge of the
+    /// screen. It takes the place of the scoreboard's sidebar until it is cleared.
+    /// (Bedrock numbers the lines; Java shows them as they are.)
+    set-sidebar: func(player: s32, title: string, lines: list<string>);
+    clear-sidebar: func(player: s32);
+    /// Text above and below the player list (the Tab key). Java only: Bedrock has no
+    /// such place, and the call does nothing for its players. Empty text removes it.
+    set-tab-list: func(player: s32, header: string, footer: string);
 
     // ----- the player's state -----
 
@@ -558,7 +700,7 @@ interface server {
 /// Events the server tells a plugin about. Each returns an `outcome`; events that can be
 /// cancelled say so.
 interface events {
-    use types.{hand, game-mode, edition, dimension, location, block-pos, item-stack, player, entity, command-sender, block-cause, outcome, chat-outcome, login-outcome, explode-outcome};
+    use types.{hand, game-mode, edition, dimension, location, block-pos, item-stack, player, entity, command-sender, block-cause, outcome, chat-outcome, login-outcome, explode-outcome, form-response};
 
     // ----- players coming and going -----
 
@@ -645,6 +787,12 @@ interface events {
     /// enderman taking a block. `cause` says why, and whether it can be cancelled (the
     /// block then stays as it was). Busy worlds send many of these, so keep it quick.
     on-block-change: func(pos: block-pos, old: string, new: string, cause: block-cause) -> outcome;
+
+    // ----- forms -----
+
+    /// A player answered a form this plugin showed them (`form` is the number
+    /// `show-form` returned). Only the plugin that showed the form hears of it.
+    on-form-response: func(player: player, form: u32, response: form-response) -> outcome;
 
     // ----- plugins -----
 

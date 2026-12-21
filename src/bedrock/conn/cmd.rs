@@ -48,8 +48,8 @@ pub(super) struct CmdView {
     objectives: HashMap<String, String>,
     /// Bedrock display slot to the objective shown there.
     slots: HashMap<&'static str, String>,
-    /// (objective, holder) to (entry id, score).
-    scores: HashMap<(String, String), (i64, i32)>,
+    /// (objective, holder) to (entry id, score, the text the entry shows).
+    scores: HashMap<(String, String), (i64, i32, String)>,
     next_entry: i64,
     /// Boss bars in the order they were added; Bedrock shows one, the newest.
     bars: Vec<(Uuid, Bar)>,
@@ -299,7 +299,7 @@ impl Conn {
             b.str("dummy");
             b.zz32(1); // descending, like Java's sidebar
         });
-        let entries: Vec<(String, i64, i32)> = self.view.scores.iter().filter(|((o, _), _)| o == name).map(|((_, h), &(id, v))| (h.clone(), id, v)).collect();
+        let entries: Vec<(String, i64, i32)> = self.view.scores.iter().filter(|((o, _), _)| o == name).map(|(_, (id, v, shown))| (shown.clone(), *id, *v)).collect();
         self.set_scores(name, &entries);
     }
 
@@ -572,22 +572,34 @@ impl Conn {
             }
             CmdEvent::Score { holder, objective, value, display, .. } => {
                 let key = (objective.clone(), holder.clone());
-                let id = match self.view.scores.get(&key) {
-                    Some(&(id, _)) => id,
-                    None => {
+                let mut shown = display.as_ref().map_or_else(|| holder.clone(), |d| d.to_legacy());
+                // Entries that read the same, or read nothing, are told apart by a reset
+                // code nobody sees, so that the client cannot take two lines for one.
+                while shown.is_empty() || self.view.scores.iter().any(|((o, h), (_, _, text))| o == objective && h != holder && *text == shown) {
+                    shown.push_str("\u{a7}r");
+                }
+                // The text of an entry is remembered for when its objective is put on
+                // display later. A Bedrock client keeps the text an entry came with, so
+                // a line whose text changed is a new entry and the old one is removed.
+                let old = self.view.scores.get(&key).map(|(id, _, text)| (*id, *text == shown));
+                let id = match old {
+                    Some((id, true)) => id,
+                    _ => {
                         self.view.next_entry += 1;
                         self.view.next_entry
                     }
                 };
-                self.view.scores.insert(key, (id, *value));
+                self.view.scores.insert(key, (id, *value, shown.clone()));
                 if self.is_displayed(objective) {
-                    let shown = display.as_ref().map_or_else(|| holder.clone(), |d| d.to_legacy());
+                    if let Some((gone, false)) = old {
+                        self.remove_scores(&[gone]);
+                    }
                     self.set_scores(objective, &[(shown, id, *value)]);
                 }
             }
             CmdEvent::ResetScore { holder, objective } => {
                 let mut ids = Vec::new();
-                self.view.scores.retain(|(o, h), &mut (id, _)| {
+                self.view.scores.retain(|(o, h), &mut (id, ..)| {
                     let hit = h == holder && objective.as_ref().is_none_or(|ob| ob == o);
                     if hit {
                         ids.push(id);

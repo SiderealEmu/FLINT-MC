@@ -1806,6 +1806,23 @@ impl Play {
                     self.game.send(ToGame::Chat { id: me, msg: msg.to_string() });
                 }
             }
+            // A dialog button's custom click: an id, then (length-prefixed) the payload
+            // as network NBT, where a lone End tag means none. Only a plugin form's
+            // buttons are listened to.
+            sb::CUSTOM_CLICK_ACTION => {
+                if r.str(32767)? == crate::game::form::JAVA_CLICK {
+                    let len = r.var()?.clamp(0, 65536) as usize;
+                    let payload = r.take(len)?;
+                    let tag = if payload.first().is_none_or(|&t| t == 0) { None } else { crate::nbt::read_network(payload).ok().map(|(t, _)| t) };
+                    let form = match &tag {
+                        Some(crate::nbt::Tag::Compound(c)) => c.get("form").and_then(crate::nbt::Tag::as_i64),
+                        _ => None,
+                    };
+                    if let Some(form) = form.and_then(|f| u32::try_from(f).ok()) {
+                        self.game.send(ToGame::FormAnswer { id: me, form, answer: crate::game::form::Raw::Java(tag) });
+                    }
+                }
+            }
             sb::CHAT_COMMAND | sb::CHAT_COMMAND_SIGNED => {
                 // Signed commands carry signatures for message arguments; Flint, like an
                 // offline-mode server, runs the command text either way.
@@ -2198,6 +2215,17 @@ impl Play {
                 self.slow_dig_block_changed([*x, *y, *z]);
             }
             Event::BlockLight(list) => self.plugin_block_light(list),
+            // A plugin's form is an inline dialog (`Dialog.STREAM_CODEC`: 0, then the
+            // definition), whose buttons answer with a custom click.
+            Event::Form { id, form } => self.c.send(cb::SHOW_DIALOG, |b| {
+                b.var(0);
+                crate::nbt::write_network(&form.java(*id), b);
+            }),
+            Event::CloseForm => self.c.send(cb::CLEAR_DIALOG, |_| {}),
+            Event::TabList { header, footer } => self.c.send(cb::TAB_LIST, |b| {
+                header.write_java(b);
+                footer.write_java(b);
+            }),
             Event::BlockAction { x, y, z, action, param, block } => {
                 if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
                     self.c.send(cb::BLOCK_EVENT, |b| {
