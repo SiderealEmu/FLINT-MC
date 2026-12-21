@@ -17,6 +17,7 @@ mod mannequin;
 mod mobs;
 pub mod nethernet;
 mod packets;
+mod properties;
 mod raknet;
 mod recipes;
 pub mod skin;

@@ -118,10 +118,17 @@ impl Behavior for SnowGolem {
         // BDS 1.26.71 plays "shoot" by the golem.
         cx.push(own_sound(m, "entity.snow_golem.shoot", "shoot", 1.0, pitch));
     }
+    fn shear(&self, m: &mut Mob, cx: &mut Cx, source: u8) -> bool {
+        let ready = has_pumpkin(m);
+        if ready {
+            shear(m, cx, source);
+        }
+        ready
+    }
     /// `mobInteract`: shears take the pumpkin off.
-    fn interact(&self, m: &mut Mob, cx: &mut Cx, _player: &Ent, _hand: u8, item: &ItemStack) -> Interact {
-        if super::animal::is_shears(item.id) && has_pumpkin(m) {
-            shear(m, cx, 7);
+    fn interact(&self, m: &mut Mob, cx: &mut Cx, player: &Ent, _hand: u8, item: &ItemStack) -> Interact {
+        if super::animal::is_shears(item.id) && self.shear(m, cx, 7) {
+            super::animal::shorn(m, cx, player);
             return Interact::Damage(1);
         }
         Interact::Pass

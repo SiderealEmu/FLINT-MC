@@ -1613,7 +1613,11 @@ impl Conn {
 
     /// The Java game events Bedrock has no packet for, as Geyser plays them: 6, an arrow
     /// of this player's hitting another player, is the orb sound at the player, low.
+    /// 10, an elder guardian's curse, is an event of the player's own (BDS 1.26.71).
     pub(super) fn game_event(&mut self, event: u8) {
+        if event == 10 {
+            return self.actor_event(self.id, 35, 0);
+        }
         if event != 6 {
             return;
         }

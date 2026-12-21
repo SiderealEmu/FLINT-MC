@@ -695,7 +695,7 @@ impl Sim {
 
     /// `CampfireBlock.isSmokeyPos`: a lit campfire up to 5 blocks below, with nothing
     /// solid between.
-    fn smokey_pos(&self, b: [i32; 3]) -> bool {
+    pub(in crate::game::sim) fn smokey_pos(&self, b: [i32; 3]) -> bool {
         let r = registry();
         for i in 1..=5 {
             let s = self.world.get_block(b[0], b[1] - i, b[2]);

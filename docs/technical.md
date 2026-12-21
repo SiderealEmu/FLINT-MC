@@ -393,6 +393,17 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   the mob, `/data` and `/setblock` changes are picked up, mined spawners drop 15 to 43
   experience and the `spawner_blocks_work` game rule switches them off. Spawners with no
   player near cost one distance check per player each tick.
+- Bees and their hives (both editions), ported from vanilla 26.4.1's `Bee` and
+  `BeehiveBlockEntity`: bees gather nectar for twenty seconds at a flower, make crops grow on
+  the way home, stay two minutes in a hive with room and leave it with a level of honey,
+  except at night and in the rain. Shears and glass bottles, by hand or from a dispenser,
+  empty a full hive; without a campfire's smoke below it the bees come out angry, as they do
+  when the hive is broken or something burns beside it. A sting poisons, stays in the player
+  as a stinger and costs the bee its life. Silk Touch and creative mode keep the bees in the
+  item. A working hive lives among the spawners and is written back like them.
+- Entity properties on Bedrock: a cow's, pig's or chicken's climate and voice, a wolf's
+  voice, a bee's nectar and the like, defined and sent as Mojang's server does
+  (src/bedrock/properties.rs).
 - Trial spawners and vaults (both editions), ported from vanilla 26.4.1's `TrialSpawner`
   and `VaultBlockEntity`. A trial spawner looks for survival players in range and in
   sight once a second, makes the mobs of its normal or ominous configuration (inline or

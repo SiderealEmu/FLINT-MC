@@ -178,6 +178,13 @@ pub struct OnHit {
     pub throw: Option<Throw>,
     /// Push the target up by this much, less its knockback resistance (iron golems: 0.4).
     pub lift: f64,
+    /// Send the player that was hit a game event (`ClientboundGameEventPacket`): a
+    /// pufferfish's sting, which only its victim hears.
+    pub tell: Option<(u8, f32)>,
+    /// A bee's stinger stays in the target (`setStingerCount`).
+    pub stinger: bool,
+    /// What the hit does to the attacker, told whom it hit (a bee loses its stinger).
+    pub attacker: Option<fn(&mut Mob, &mut Cx, i32)>,
 }
 
 /// `HoglinBase.throwTarget`: a hoglin's or zoglin's hit tosses its target. The attacker
@@ -313,8 +320,9 @@ pub enum Action {
         name: &'static str,
         pos: [f64; 3],
     },
-    /// `ServerLevel.sendParticles`: `count` particles spread by `spread`; `item` is the
-    /// item an `item` particle shows ("" for others).
+    /// `ServerLevel.sendParticles`: `count` particles spread by `spread`, or with `count` 0
+    /// one that flies off along `spread` at `speed`; `item` is the item an `item` particle
+    /// shows ("" for others).
     Particles {
         name: &'static str,
         item: &'static str,
@@ -330,6 +338,52 @@ pub enum Action {
         pos: [i32; 3],
         stage: i8,
         ticks: u16,
+    },
+    /// `Block.popResource`: an item pops out of a block (unless blocks drop nothing).
+    PopResource {
+        pos: [i32; 3],
+        stack: ItemStack,
+    },
+    /// `BeeEnterHiveGoal`: a bee goes into its hive (`sim/hives.rs`).
+    EnterHive {
+        bee: i32,
+        pos: [i32; 3],
+    },
+    /// `BeeGrowCropGoal`: pollen falls on a crop, which may grow (`sim/hives.rs`).
+    BeeGrow {
+        bee: i32,
+        pos: [i32; 3],
+    },
+    /// `CaveVines.use`: a fox picks the glow berries of a cave vine.
+    PickBerries {
+        pos: [i32; 3],
+        by: i32,
+    },
+    /// An item a mob throws from its mouth or hand, which nobody can pick up for `delay` ticks.
+    TossItem {
+        pos: [f64; 3],
+        stack: ItemStack,
+        vel: [f64; 3],
+        delay: i32,
+        /// Who threw it (`ItemEntity.setThrower`).
+        by: Uuid,
+    },
+    /// A `ClientboundGameEventPacket` for one player (an elder guardian's face).
+    ToPlayer {
+        player: i32,
+        event: u8,
+        value: f32,
+    },
+    /// An elder guardian curses the players around it (`ElderGuardian.customServerAiStep`,
+    /// `sim/water_mobs.rs`).
+    ElderCurse {
+        pos: [f64; 3],
+        silent: bool,
+    },
+    /// `DolphinSwimToTreasureGoal`: look for a shipwreck or an ocean ruin for this dolphin
+    /// (`sim/water_mobs.rs`), which hears of it through `dolphin::treasure_found`.
+    FindTreasure {
+        id: i32,
     },
     /// Block break particles and sound (vanilla level event 2001) without breaking it.
     BreakEffect {
@@ -1172,6 +1226,8 @@ pub struct Mob {
     /// The vibration this mob picked or is waiting for (`VibrationSystem.Data`), for types
     /// with a `Behavior::vibration_user`.
     pub vibration: Option<Box<crate::game::vibration::Data>>,
+    /// The next arrow and the next stinger to fall out of it.
+    pub stuck_things: [crate::game::effect::Stuck; 2],
     /// `orderedToSit` (the sitting pose is a data flag).
     pub sitting: bool,
 
@@ -1374,6 +1430,7 @@ impl Mob {
             love_cause: None,
             owner: None,
             vibration: None,
+            stuck_things: Default::default(),
             sitting: false,
             anger_end: -1,
             angry_at: None,
