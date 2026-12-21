@@ -560,6 +560,27 @@ pub struct Control {
     pub stop: tokio::sync::Notify,
     /// Cleared by /save-off: the background autosave skips chunks.
     pub no_autosave: std::sync::atomic::AtomicBool,
+    /// When the game task began the step it is running (`now_millis`), 0 while it waits for
+    /// the next tick or packet: what the watchdog (max_tick_time) looks at.
+    pub busy_since: std::sync::atomic::AtomicU64,
+    /// The length of a game tick in milliseconds (`/tick rate`), for the watchdog's report.
+    pub tick_millis: std::sync::atomic::AtomicU32,
+}
+
+impl Control {
+    /// Milliseconds since the server started, never 0.
+    pub fn now_millis() -> u64 {
+        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64 + 1
+    }
+    /// The game task starts a step (a tick, a packet).
+    pub fn begin(&self) {
+        self.busy_since.store(Self::now_millis(), std::sync::atomic::Ordering::Relaxed);
+    }
+    /// The step is done.
+    pub fn end(&self) {
+        self.busy_since.store(0, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 #[derive(Clone)]
@@ -612,6 +633,10 @@ impl GameHandle {
             .collect();
         fastrand::shuffle(&mut sample);
         sample
+    }
+    /// Everyone online, in join order (the query protocol's player list).
+    pub fn player_names(&self) -> Vec<String> {
+        self.listing.lock().iter().map(|l| l.name.to_string()).collect()
     }
     pub fn online(&self) -> usize {
         self.online.load(Ordering::Relaxed)
