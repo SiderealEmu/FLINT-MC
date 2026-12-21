@@ -423,6 +423,9 @@ pub enum ToGame {
     Flying { id: i32, on: bool },
     /// The client's view distance (Java render distance, clamped to 2..=server's).
     ViewDistance { id: i32, view: i32 },
+    /// The chunk radius the connection keeps sent to the client now (its tuned view
+    /// distance): mobs are shown within it and its chunks stay loaded.
+    ChunkRadius { id: i32, radius: i32 },
     /// The client opened a tab of the advancement screen.
     SeenAdvancements { id: i32, tab: String },
     /// Right-click in the air (start eating...).
@@ -488,7 +491,7 @@ impl ToGame {
     /// The player a request comes from (None for joins and server requests).
     pub fn player(&self) -> Option<i32> {
         match self {
-            ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::Swing { id, .. } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } => Some(*id),
+            ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::Swing { id, .. } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } => Some(*id),
             ToGame::LeaveBed { id } | ToGame::Dismount { id } => Some(*id),
             ToGame::Join { .. } | ToGame::Save { .. } | ToGame::Stop { .. } | ToGame::ServerCommand { .. } => None,
         }

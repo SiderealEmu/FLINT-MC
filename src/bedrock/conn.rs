@@ -20,6 +20,7 @@ use uuid::Uuid;
 
 mod cmd;
 mod survival;
+mod tune;
 use survival::{MAX_AIR, TRACKED, meta};
 
 const MAX_DECOMPRESSED: usize = 8 * 1024 * 1024;
@@ -205,6 +206,8 @@ struct Conn {
     look: std::sync::Arc<crate::game::effect::Look>,
     /// What commands showed this client: scoreboards, boss bars, a pending kick.
     view: cmd::CmdView,
+    /// Device-aware tuning: view distance, chunk pacing, mob update rate (conn/tune.rs).
+    tune: tune::Tune,
 }
 
 pub async fn run(sock: Arc<UdpSocket>, mut rx: mpsc::Receiver<Datagram>, link: Link, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>) -> io::Result<()> {
@@ -213,6 +216,7 @@ pub async fn run(sock: Arc<UdpSocket>, mut rx: mpsc::Receiver<Datagram>, link: L
     let radius = cfg.view_distance as i32;
     let chunks_rx = game.world.chunks_ready();
     let world = game.world.clone();
+    let tune = tune::Tune::new(&cfg, link.peer().ip());
     let mut c = Conn {
         sock,
         link,
@@ -273,6 +277,7 @@ pub async fn run(sock: Arc<UdpSocket>, mut rx: mpsc::Receiver<Datagram>, link: L
         attacked: None,
         punches: 0,
         view: cmd::CmdView::default(),
+        tune,
     };
     let r = c.main(&mut rx).await;
     if c.joined {
@@ -291,7 +296,10 @@ impl Conn {
         let mut idle = tokio::time::interval(Duration::from_secs(5));
         idle.tick().await;
         loop {
-            let deadline = self.link.next_deadline();
+            let deadline = match (self.link.next_deadline(), self.tune_deadline()) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
             tokio::select! {
                 d = rx.recv() => {
                     let Some(d) = d else { return Ok(()) };
@@ -366,6 +374,7 @@ impl Conn {
             if self.link.closed() {
                 return Ok(());
             }
+            self.tune_turn();
             self.flush_batch();
             self.flush_net().await?;
             if self.view.kicked {
@@ -542,6 +551,8 @@ impl Conn {
         }
         self.name = id.name.clone().into();
         self.uuid = id.uuid;
+        self.tune.tuner.set_device(id.device.clone());
+        self.level = self.tune.tuner.profile().compression;
         if id.skin.is_none() {
             log::debug!("{}: no usable skin in the login; using the built-in one", id.name);
         }
@@ -637,11 +648,9 @@ impl Conn {
             }
             (Stage::Spawning | Stage::Playing, REQUEST_CHUNK_RADIUS) => {
                 let want = r.zz32().map_err(derr)?;
-                self.radius = want.clamp(2, self.cfg.view_distance as i32);
-                let radius = self.radius;
-                self.send(CHUNK_RADIUS_UPDATED, |b| b.zz32(radius));
-                self.center = None;
-                self.update_chunks();
+                // The most the client can take follows (older clients leave it out).
+                let max = r.u8().map(i32::from).unwrap_or(0);
+                self.chunk_radius_request(want, max);
                 if self.stage == Stage::Spawning {
                     self.send(PLAY_STATUS, |b| b.i32_be(PLAY_STATUS_PLAYER_SPAWN));
                     self.flush_batch();
@@ -671,6 +680,7 @@ impl Conn {
                 }
             }
             (Stage::Spawning | Stage::Playing, PLAYER_AUTH_INPUT) => self.auth_input(r).map_err(derr)?,
+            (Stage::Playing, NETWORK_STACK_LATENCY) => self.latency_answer(),
             (Stage::Spawning | Stage::Playing, TEXT) => {
                 // needs_translation, category, type, ...
                 let _nt = r.bool().map_err(derr)?;
@@ -1215,11 +1225,8 @@ impl Conn {
                 }
                 continue;
             }
-            let Some(shown) = self.mobs.get_mut(&id) else { continue };
-            super::mobs::update(u, shown, &mut out);
-            if let MobUpdate::Passengers { list, seats, .. } = u {
-                self.rides.insert(id, (list.clone(), seats.clone()));
-                reseat.push(id);
+            if self.mobs.contains_key(&id) {
+                self.throttled_mob_update(u, &mut out, &mut reseat);
             }
         }
         for (pid, body) in out {
@@ -1227,6 +1234,18 @@ impl Conn {
         }
         for v in reseat {
             self.sync_links(v);
+        }
+    }
+
+    /// Turn one update of a shown mob into packets (in `out`).
+    fn apply_mob_update(&mut self, u: &crate::game::mob::track::MobUpdate, out: &mut Vec<(u32, Vec<u8>)>, reseat: &mut Vec<i32>) {
+        use crate::game::mob::track::MobUpdate;
+        let id = u.id();
+        let Some(shown) = self.mobs.get_mut(&id) else { return };
+        super::mobs::update(u, shown, out);
+        if let MobUpdate::Passengers { list, seats, .. } = u {
+            self.rides.insert(id, (list.clone(), seats.clone()));
+            reseat.push(id);
         }
     }
 
@@ -1395,6 +1414,7 @@ impl Conn {
         }
         self.pending_entities.clear();
         self.pending_mobs.clear();
+        self.tune.throttle.clear();
         self.cracking.clear();
         self.dim = c.dim;
         self.world = c.world.clone();
@@ -1506,6 +1526,12 @@ impl Conn {
         }
         self.flush_batch();
         for group in ready.chunks(CHUNKS_PER_BATCH) {
+            // No faster than the connection carries them: the rest follow as it drains.
+            if !self.chunk_room() {
+                self.chunks_held();
+                break;
+            }
+            self.chunks_sent(group.len());
             // One batch: stored(head_i) + precompressed tail_i ... + final block.
             let mut out = Vec::with_capacity(group.len() * 600);
             out.push(ID_GAME);
@@ -1851,6 +1877,7 @@ impl Conn {
             Event::MobsHidden(list) => {
                 for id in list {
                     self.pending_mobs.remove(id);
+                    self.tune.throttle.forget(*id);
                     self.forget_links(*id);
                     if let Some(m) = self.mobs.remove(id) {
                         self.hide_mob(*id, m.ty);

@@ -46,7 +46,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Println("usage: nethernet_bot ping|join|lan|lanjoin|blocks|payload|decode|roundtrip ...")
+		fmt.Println("usage: nethernet_bot ping|join|lan|lanjoin|blocks|payload|decode|roundtrip|tune ...")
 		os.Exit(2)
 	}
 	if os.Getenv("NN_DEBUG") != "" {
@@ -70,6 +70,9 @@ func main() {
 		err = decode(arg(2, ""), arg(3, ""))
 	case "roundtrip":
 		err = roundtrip(arg(2, ""))
+	case "tune":
+		view, _ := strconv.Atoi(arg(3, "12"))
+		err = tune(arg(2, ""), int32(view))
 	default:
 		err = fmt.Errorf("unknown command %q", os.Args[1])
 	}

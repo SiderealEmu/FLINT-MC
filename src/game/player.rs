@@ -106,6 +106,9 @@ pub struct Player {
     /// The client's view distance in chunks (vanilla `ChunkMap.getPlayerViewDistance`);
     /// 0 until a Java client has told it.
     pub view: i32,
+    /// The chunk radius the player's connection keeps sent right now: its tuned view
+    /// distance (`net::tune`), 0 until the connection has said. Mobs are shown within it.
+    pub chunk_radius: i32,
     /// Burning, breath and freezing (sim/environment.rs).
     pub env: Env,
     /// The saved forms of the parrots on the left and right shoulder (empty: none), and the
@@ -281,6 +284,7 @@ impl Player {
             attrs_changed: false,
             age: 0,
             view: 0,
+            chunk_radius: 0,
             food: 20,
             saturation: 5.0,
             exhaustion: 0.0,

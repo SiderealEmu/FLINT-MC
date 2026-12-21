@@ -410,6 +410,14 @@ impl Session {
         self.timeout
     }
 
+    /// Bytes not on the wire yet: batches waiting for room in the SCTP send buffer, and
+    /// what that buffer holds.
+    pub fn backlog(&mut self) -> usize {
+        let waiting = self.queue.iter().map(|b| b.len()).sum::<usize>().saturating_sub(self.sent);
+        let buffered = self.reliable.and_then(|id| self.rtc.channel(id)).map_or(0, |mut ch| ch.buffered_amount());
+        waiting + buffered
+    }
+
     pub fn has_output(&self) -> bool {
         self.dirty || !self.out.is_empty()
     }

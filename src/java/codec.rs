@@ -122,6 +122,11 @@ impl FrameWriter {
         }
     }
 
+    /// Change the zlib level of the packets that follow.
+    pub fn set_level(&mut self, level: u32) {
+        self.level = level;
+    }
+
     pub fn set_threshold(&mut self, t: usize) {
         self.threshold = Some(t);
     }

@@ -9,6 +9,7 @@
 //!
 //! Either way the client data JWT must be signed by the key the identity vouches for.
 
+use crate::net::tune::Device;
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE_NO_PAD};
 use p384::ecdsa::signature::{Signer, Verifier};
@@ -40,6 +41,8 @@ pub struct Identity {
     /// DeviceOS from the client data (BuildPlatform on the wire), -1 when unknown.
     pub platform: i32,
     pub device_id: String,
+    /// What the client says it runs on (unsigned: for tuning, never for trust).
+    pub device: Device,
 }
 
 struct Jwt<'a> {
@@ -242,7 +245,7 @@ pub fn verify_login(req: &[u8], keys: Option<&OidcKeys>) -> Result<Identity, Str
         let key = c["cpk"].as_str().and_then(parse_key).ok_or("token without a client key")?;
         let xuid = c["xid"].as_str().unwrap_or("").to_string();
         let uuid = c["leguuid"].as_str().and_then(|u| Uuid::parse_str(u).ok()).unwrap_or_else(|| if xuid.is_empty() { Uuid::new_v4() } else { uuid_from_xuid(&xuid) });
-        Identity { name: c["xname"].as_str().unwrap_or("").to_string(), uuid, xuid, key, authenticated, skin: None, platform: -1, device_id: String::new() }
+        Identity { name: c["xname"].as_str().unwrap_or("").to_string(), uuid, xuid, key, authenticated, skin: None, platform: -1, device_id: String::new(), device: Device::unknown() }
     } else {
         legacy_chain(&chain)?
     };
@@ -258,11 +261,30 @@ pub fn verify_login(req: &[u8], keys: Option<&OidcKeys>) -> Result<Identity, Str
     id.skin = super::skin::from_client_data(&cd.claims);
     id.platform = cd.claims["DeviceOS"].as_i64().filter(|v| (-1..=64).contains(v)).unwrap_or(-1) as i32;
     id.device_id = cd.claims["DeviceId"].as_str().unwrap_or("").chars().take(64).collect();
+    id.device = device_of(&cd.claims, id.platform);
     id.name = id.name.chars().filter(|c| !c.is_control()).take(32).collect();
     if id.name.is_empty() {
         return Err("login without a name".into());
     }
     Ok(id)
+}
+
+/// The device details in the client data. Missing or out-of-range values count as not said.
+fn device_of(c: &serde_json::Value, os: i32) -> Device {
+    let int = |key: &str, lo: i64, hi: i64, none: i32| c[key].as_i64().filter(|v| (lo..=hi).contains(v)).map_or(none, |v| v as i32);
+    let text = |key: &str| c[key].as_str().unwrap_or("").chars().filter(|ch| !ch.is_control()).take(64).collect::<String>();
+    Device {
+        java: false,
+        os,
+        model: text("DeviceModel"),
+        memory_tier: int("MemoryTier", 0, 4, -1),
+        max_view: int("MaxViewDistance", 1, 128, 0),
+        ui_profile: int("UIProfile", 0, 2, -1),
+        graphics_mode: int("GraphicsMode", 0, 16, -1),
+        platform_type: int("PlatformType", 0, 16, -1),
+        input_mode: int("CurrentInputMode", 0, 16, -1),
+        game_version: text("GameVersion"),
+    }
 }
 
 fn legacy_chain(chain: &[String]) -> Result<Identity, String> {
@@ -285,7 +307,7 @@ fn legacy_chain(chain: &[String]) -> Result<Identity, String> {
     let x = &c["extraData"];
     let xuid = x["XUID"].as_str().unwrap_or("").to_string();
     let uuid = x["identity"].as_str().and_then(|u| Uuid::parse_str(u).ok()).unwrap_or_else(Uuid::new_v4);
-    Ok(Identity { name: x["displayName"].as_str().unwrap_or("").to_string(), uuid, authenticated: rooted && !xuid.is_empty(), xuid, key, skin: None, platform: -1, device_id: String::new() })
+    Ok(Identity { name: x["displayName"].as_str().unwrap_or("").to_string(), uuid, authenticated: rooted && !xuid.is_empty(), xuid, key, skin: None, platform: -1, device_id: String::new(), device: Device::unknown() })
 }
 
 // ---------------------------------------------------------------- encryption
@@ -368,6 +390,17 @@ impl BatchCipher {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn device_details_come_from_the_client_data() {
+        let c = serde_json::json!({"DeviceModel": "iPhone18,3", "MemoryTier": 3, "MaxViewDistance": 20, "UIProfile": 1, "GraphicsMode": 2, "PlatformType": 1, "CurrentInputMode": 2, "GameVersion": "1.26.71"});
+        let d = device_of(&c, 2);
+        assert_eq!((d.os, d.model.as_str(), d.memory_tier, d.max_view, d.ui_profile, d.game_version.as_str()), (2, "iPhone18,3", 3, 20, 1, "1.26.71"));
+        assert_eq!(d.class(), crate::net::tune::Class::High);
+        // Nothing said, or nonsense: unknown, not zero.
+        let d = device_of(&serde_json::json!({"MemoryTier": 99, "MaxViewDistance": -4, "DeviceModel": 7}), -1);
+        assert_eq!((d.memory_tier, d.max_view, d.ui_profile, d.model.as_str()), (-1, 0, -1, ""));
+    }
 
     #[test]
     fn handshake_and_batches() {

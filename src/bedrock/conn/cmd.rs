@@ -424,8 +424,9 @@ impl Conn {
                 if particle.bedrock.is_empty() {
                     return;
                 }
-                // Bedrock spawns one effect per packet: spread them here, at most 64.
-                let n = (*count).clamp(1, 64);
+                // Bedrock spawns one effect per packet: spread them here, at most 64 (fewer
+                // on a device that is tuned down).
+                let n = self.tune.tuner.particle_count((*count).clamp(1, 64));
                 for _ in 0..n {
                     let mut p = [pos[0] as f32, pos[1] as f32, pos[2] as f32];
                     if *count > 0 {

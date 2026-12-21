@@ -19,6 +19,7 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 mod cmd;
+mod tune;
 
 /// Data shared by all Java connections, built once at startup.
 pub struct Shared {
@@ -69,16 +70,6 @@ fn load_icon(cfg: &Config) -> Option<String> {
     }
 }
 
-/// The rest of ClientInformation after the view distance, up to `allowsListing`: chat
-/// visibility, chat colours, skin parts, main hand, text filtering.
-fn client_allows_listing(r: &mut Reader) -> io::Result<bool> {
-    r.var()?;
-    r.bool()?;
-    r.u8()?;
-    r.var()?;
-    r.bool()?;
-    Ok(r.bool()?)
-}
 
 fn err(msg: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, msg)
@@ -317,7 +308,9 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
         b.str(super::VERSION_NAME);
     });
     c.flush().await?;
-    let mut view = cfg.view_distance;
+    // What the client asks for (None until it says): the tuner fits it to the server.
+    let mut asked: Option<i32> = None;
+    let mut particles = 0;
     // Vanilla's `requestedViewDistance` is 2 until the client says otherwise.
     let mut sim_view = 2;
     // "Allow Server Listings" (vanilla's default before the client says: no).
@@ -346,9 +339,12 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
             sb::CFG_CLIENT_INFORMATION => {
                 let mut r = Reader::new(&data);
                 let _locale = r.str(16)?;
-                view = (r.u8()? as u32).clamp(2, cfg.view_distance);
-                sim_view = view as i32;
-                allows_listing = client_allows_listing(&mut r).unwrap_or(false);
+                if let Ok((v, allows, part)) = tune::client_information(&mut r) {
+                    asked = Some(v);
+                    sim_view = v.clamp(2, cfg.view_distance as i32);
+                    allows_listing = allows;
+                    particles = part;
+                }
             }
             sb::CFG_FINISH => break,
             sb::CFG_KEEP_ALIVE => {}
@@ -371,6 +367,11 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
     log::debug!("{name} ({peer}) is entity {id}");
     game.send(ToGame::ViewDistance { id, view: sim_view });
     game.set_listing(id, allows_listing);
+    let tune = tune::Tune::new(&cfg, peer.ip(), asked.unwrap_or(cfg.view_distance as i32), particles);
+    let view = tune.tuner.view() as u32;
+    game.send(ToGame::ChunkRadius { id, radius: view as i32 });
+    c.wr.set_level(tune.tuner.profile().compression);
+    log::debug!("{name} plays on a {}: view distance {view}, asked for {}", tune.tuner.device.describe(), asked.map_or("the default".to_string(), |v| v.to_string()));
     let mut p = Play {
         c,
         game: game.clone(),
@@ -384,6 +385,7 @@ async fn login(mut c: Conn, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle
         pos: join.spawn,
         view,
         max_view: cfg.view_distance,
+        tune,
         center: ChunkPos::of_block(join.spawn.x.floor() as i32, join.spawn.z.floor() as i32),
         loaded: HashSet::new(),
         chunks_rx: join.world.chunks_ready(),
@@ -456,6 +458,8 @@ struct Play {
     pos: Pos,
     view: u32,
     max_view: u32,
+    /// Device-aware tuning: view distance, chunk window, mob update rate (conn/tune.rs).
+    tune: tune::Tune,
     center: ChunkPos,
     loaded: HashSet<ChunkPos>,
     /// Generated chunks as they become ready (None in superflat worlds).
@@ -486,9 +490,10 @@ impl Play {
         self.join_sequence(&others, &entities, &time, weather);
         self.c.flush().await?;
 
-        let mut keepalive = tokio::time::interval(Duration::from_secs(15));
-        keepalive.tick().await;
+        // The first keep-alive goes out at once: it measures the latency the tuner starts with.
+        let mut keepalive = tokio::time::interval(tune::KEEPALIVE_EVERY);
         loop {
+            let deadline = self.tune_deadline();
             tokio::select! {
                 n = self.c.sock.read_buf(&mut self.c.rd.buf) => {
                     let n = n?;
@@ -533,15 +538,21 @@ impl Play {
                 }
                 _ = keepalive.tick() => {
                     if self.keepalive_pending.is_some() {
-                        self.c.send(cb::DISCONNECT, |b| b.text_nbt("Timed out"));
-                        self.c.flush().await?;
-                        return Ok(());
+                        if self.tune.keepalive_sent.elapsed() >= tune::KEEPALIVE_TIMEOUT {
+                            self.c.send(cb::DISCONNECT, |b| b.text_nbt("Timed out"));
+                            self.c.flush().await?;
+                            return Ok(());
+                        }
+                    } else {
+                        let k = fastrand::i64(..);
+                        self.keepalive_pending = Some(k);
+                        self.tune.keepalive_sent = std::time::Instant::now();
+                        self.c.send(cb::KEEP_ALIVE, |b| b.i64_be(k));
                     }
-                    let k = fastrand::i64(..);
-                    self.keepalive_pending = Some(k);
-                    self.c.send(cb::KEEP_ALIVE, |b| b.i64_be(k));
                 }
+                _ = async { match deadline { Some(d) => tokio::time::sleep_until(d.into()).await, None => std::future::pending().await } } => {}
             }
+            self.tune_turn();
             self.c.flush().await?;
             if self.kicked {
                 return Ok(());
@@ -576,6 +587,7 @@ impl Play {
         self.loaded.clear();
         self.entities.clear();
         self.mobs.clear();
+        self.tune.throttle.clear();
         self.screen = None;
         self.pos = c.pos;
         self.gamemode = c.gamemode;
@@ -929,6 +941,13 @@ impl Play {
             self.loaded.remove(&p);
             self.c.send(cb::FORGET_LEVEL_CHUNK, |b| b.i64_be((p.x as u32 as i64) | ((p.z as u32 as i64) << 32)));
         }
+        self.send_missing_chunks();
+    }
+
+    /// Send the chunks of the view square the client does not have, nearest first.
+    fn send_missing_chunks(&mut self) {
+        let r = self.view as i32;
+        let (cx, cz) = (self.center.x, self.center.z);
         let mut want: Vec<ChunkPos> = Vec::new();
         for dz in -r..=r {
             for dx in -r..=r {
@@ -948,10 +967,22 @@ impl Play {
     /// Send the chunks of `list` that are ready (the rest follow as they are generated).
     fn send_chunks(&mut self, list: &[ChunkPos]) {
         let world = self.world.clone();
-        let ready: Vec<_> = list.iter().filter_map(|p| world.java_chunk_ready(*p).map(|e| (*p, e))).collect();
+        // No more at once than the client has shown it takes in: the rest follow when it
+        // confirms these (nearest first, so a player on the move gets what matters).
+        let room = self.chunk_room();
+        let mut ready = Vec::new();
+        for p in list {
+            let Some(e) = world.java_chunk_ready(*p) else { continue };
+            if ready.len() >= room {
+                self.tune.blocked = true;
+                break;
+            }
+            ready.push((*p, e));
+        }
         if ready.is_empty() {
             return;
         }
+        self.batch_sent(ready.len());
         self.c.send(cb::CHUNK_BATCH_START, |_| {});
         let mut head = [0u8; 9];
         head[0] = cb::LEVEL_CHUNK_WITH_LIGHT as u8; // single-byte VarInt id
@@ -1001,6 +1032,7 @@ impl Play {
             sb::KEEP_ALIVE => {
                 if self.keepalive_pending == Some(r.i64_be()?) {
                     self.keepalive_pending = None;
+                    self.keepalive_answered();
                 }
             }
             sb::CHAT => {
@@ -1022,15 +1054,10 @@ impl Play {
             }
             sb::CLIENT_INFORMATION => {
                 let _locale = r.str(16)?;
-                let v = (r.u8()? as u32).clamp(2, self.max_view);
-                if let Ok(allows) = client_allows_listing(&mut r) {
-                    self.game.set_listing(me, allows);
-                }
-                self.game.send(ToGame::ViewDistance { id: me, view: v as i32 });
-                if v != self.view {
-                    self.view = v;
-                    self.update_chunks(true);
-                }
+                let (v, allows, particles) = tune::client_information(&mut r)?;
+                self.game.set_listing(me, allows);
+                self.game.send(ToGame::ViewDistance { id: me, view: v.clamp(2, self.max_view as i32) });
+                self.client_settings(v, particles);
             }
             sb::PLACE_RECIPE => {
                 let window = r.var()?;
@@ -1230,7 +1257,8 @@ impl Play {
                     self.awaiting_tp = 0;
                 }
             }
-            sb::PLAYER_LOADED | sb::CHUNK_BATCH_RECEIVED => {}
+            sb::CHUNK_BATCH_RECEIVED => self.batch_received(),
+            sb::PLAYER_LOADED => {}
             _ => {}
         }
         Ok(())
@@ -1976,6 +2004,9 @@ impl Play {
             }
             Event::MobsHidden(list) => {
                 let gone: Vec<i32> = list.iter().copied().filter(|id| self.mobs.remove(id)).collect();
+                for id in &gone {
+                    self.tune.throttle.forget(*id);
+                }
                 if !gone.is_empty() {
                     self.c.send(cb::REMOVE_ENTITIES, |b| {
                         b.var(gone.len() as i32);
@@ -1987,11 +2018,8 @@ impl Play {
             }
             Event::MobUpdates(list) => {
                 for u in list {
-                    if !self.mobs.contains(&u.id()) {
-                        continue;
-                    }
-                    if let Some((pid, body)) = super::mobs::update(u) {
-                        self.c.send(pid, |b| b.extend_from_slice(&body));
+                    if self.mobs.contains(&u.id()) {
+                        self.mob_update(u);
                     }
                 }
             }

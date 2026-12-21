@@ -98,6 +98,23 @@ impl Link {
         }
     }
 
+    /// Bytes handed to the transport that it is holding back (RakNet's congestion window,
+    /// SCTP's send buffer): how far behind the connection is.
+    pub fn backlog(&mut self) -> usize {
+        match self {
+            Link::RakNet(s) => s.backlog(),
+            Link::NetherNet(s) => s.backlog(),
+        }
+    }
+
+    /// The transport's own round-trip time, where it measures one (RakNet).
+    pub fn rtt(&self) -> Option<std::time::Duration> {
+        match self {
+            Link::RakNet(s) => s.rtt(),
+            Link::NetherNet(_) => None,
+        }
+    }
+
     /// Let everything queued go out at once (RakNet's congestion window; SCTP has its own).
     pub fn unthrottle(&mut self) {
         if let Link::RakNet(s) = self {
