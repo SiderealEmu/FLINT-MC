@@ -423,7 +423,10 @@ impl Sim {
         self.ok(src, Text::key("commands.save.saving"), false);
         self.save_all_blocking();
         self.cmd.save();
+        // `saveAllChunks` tells management connections.
+        self.cmd.control.notify().send_bare("server/saving");
         let saved = self.world.save_all();
+        self.cmd.control.notify().send_bare("server/saved");
         log::info!("Saved {saved} chunk(s)");
         self.ok(src, Text::key("commands.save.success"), true);
         Ok(1)

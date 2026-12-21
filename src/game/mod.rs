@@ -635,6 +635,8 @@ pub enum ToGame {
     Act { id: i32, act: blockfx::Act },
     /// The Java statistics screen was opened (sim/stats.rs).
     RequestStats { id: i32 },
+    /// A management server method (its name without `minecraft:`) and its parameter.
+    Management { method: &'static str, param: Option<serde_json::Value>, conn: u32, reply: oneshot::Sender<crate::management::RpcResult> },
 }
 
 impl ToGame {
@@ -645,7 +647,7 @@ impl ToGame {
             ToGame::LeaveBed { id } | ToGame::Dismount { id } | ToGame::VehicleInventory { id } | ToGame::Act { id, .. } | ToGame::RequestStats { id } | ToGame::SetCommandBlock { id, .. } => Some(*id),
             ToGame::SetStructureBlock { id, .. } | ToGame::SetJigsawBlock { id, .. } | ToGame::JigsawGenerate { id, .. } | ToGame::SetTestBlock { id, .. } | ToGame::TestInstanceAction { id, .. } => Some(*id),
             ToGame::MoveVehicle { id, .. } | ToGame::Paddle { id, .. } | ToGame::SteerBoat { id, .. } | ToGame::Input { id, .. } | ToGame::CartCommand { id, .. } => Some(*id),
-            ToGame::Join { .. } | ToGame::SetSkin { .. } | ToGame::Save { .. } | ToGame::Stop { .. } | ToGame::ServerCommand { .. } | ToGame::Freeze { .. } | ToGame::Thaw | ToGame::Discard { .. } => None,
+            ToGame::Join { .. } | ToGame::SetSkin { .. } | ToGame::Save { .. } | ToGame::Stop { .. } | ToGame::ServerCommand { .. } | ToGame::Freeze { .. } | ToGame::Thaw | ToGame::Discard { .. } | ToGame::Management { .. } => None,
         }
     }
 }
@@ -669,7 +671,6 @@ pub struct Frozen {
 }
 
 /// Server-wide switches the game controls but other tasks act on.
-#[derive(Default)]
 pub struct Control {
     /// Set by /stop: main shuts the server down.
     pub stop: tokio::sync::Notify,
@@ -680,6 +681,31 @@ pub struct Control {
     pub busy_since: std::sync::atomic::AtomicU64,
     /// The length of a game tick in milliseconds (`/tick rate`), for the watchdog's report.
     pub tick_millis: std::sync::atomic::AtomicU32,
+    /// Server list settings the connections read and the management server changes.
+    pub motd: parking_lot::RwLock<Arc<str>>,
+    pub max_players: std::sync::atomic::AtomicI32,
+    pub enable_status: std::sync::atomic::AtomicBool,
+    pub hide_online_players: std::sync::atomic::AtomicBool,
+    pub accepts_transfers: std::sync::atomic::AtomicBool,
+    /// The management server's notifications, once it runs.
+    pub notify: std::sync::OnceLock<crate::management::Notifier>,
+}
+
+impl Default for Control {
+    fn default() -> Self {
+        Control {
+            stop: Default::default(),
+            no_autosave: Default::default(),
+            busy_since: Default::default(),
+            tick_millis: Default::default(),
+            motd: parking_lot::RwLock::new(Arc::from("A Minecraft Server")),
+            max_players: std::sync::atomic::AtomicI32::new(20),
+            enable_status: std::sync::atomic::AtomicBool::new(true),
+            hide_online_players: Default::default(),
+            accepts_transfers: Default::default(),
+            notify: Default::default(),
+        }
+    }
 }
 
 impl Control {
@@ -695,6 +721,25 @@ impl Control {
     /// The step is done.
     pub fn end(&self) {
         self.busy_since.store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+    /// Notifications to management connections (nothing happens without a management server).
+    pub fn notify(&self) -> &crate::management::Notifier {
+        self.notify.get().unwrap_or(&crate::management::Notifier::OFF)
+    }
+    /// Take the server list settings from flint.toml.
+    pub fn set_listing(&self, cfg: &crate::config::Config) {
+        use std::sync::atomic::Ordering::Relaxed;
+        *self.motd.write() = Arc::from(cfg.motd.as_str());
+        self.max_players.store(cfg.max_players.min(i32::MAX as usize) as i32, Relaxed);
+        self.enable_status.store(cfg.enable_status, Relaxed);
+        self.hide_online_players.store(cfg.hide_online_players, Relaxed);
+        self.accepts_transfers.store(cfg.accepts_transfers, Relaxed);
+    }
+    pub fn motd(&self) -> Arc<str> {
+        self.motd.read().clone()
+    }
+    pub fn max_players(&self) -> i32 {
+        self.max_players.load(std::sync::atomic::Ordering::Relaxed)
     }
 }
 
@@ -801,6 +846,12 @@ impl GameHandle {
         let (reply, rx) = oneshot::channel();
         self.send(ToGame::ServerCommand { line, rcon, reply });
         rx.await.unwrap_or_default()
+    }
+    /// Run a management server method on the game thread.
+    pub async fn management(&self, method: &'static str, param: Option<serde_json::Value>, conn: u32) -> crate::management::RpcResult {
+        let (reply, rx) = oneshot::channel();
+        self.send(ToGame::Management { method, param, conn, reply });
+        rx.await.unwrap_or(Err(crate::management::RpcError::Internal(Some("The server is shutting down".into()))))
     }
     /// Save all players' data.
     pub async fn save(&self) {

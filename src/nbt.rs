@@ -348,7 +348,7 @@ pub fn java_map_order(t: &mut Tag) {
 
 /// A Java `HashMap` table's size for `n` entries: 16, doubled while the entries pass three
 /// quarters of it.
-fn java_table_size(n: usize) -> usize {
+pub fn java_table_size(n: usize) -> usize {
     let mut cap = 16usize;
     while n > cap * 3 / 4 {
         cap *= 2;
@@ -356,10 +356,25 @@ fn java_table_size(n: usize) -> usize {
     cap
 }
 
+/// Java's `String.hashCode`.
+pub fn java_string_hash(k: &str) -> i32 {
+    k.encode_utf16().fold(0i32, |h, u| h.wrapping_mul(31).wrapping_add(u as i32))
+}
+
+/// The bucket a key with this `hashCode` lands in (spread like `HashMap.hash`).
+pub fn java_hash_bucket(h: i32, cap: usize) -> usize {
+    ((h ^ ((h as u32) >> 16) as i32) as u32 as usize) & (cap - 1)
+}
+
 /// The bucket of a string key (`String.hashCode`, spread like `HashMap.hash`).
 fn java_bucket(k: &str, cap: usize) -> usize {
-    let h = k.encode_utf16().fold(0i32, |h, u| h.wrapping_mul(31).wrapping_add(u as i32));
-    ((h ^ ((h as u32) >> 16) as i32) as u32 as usize) & (cap - 1)
+    java_hash_bucket(java_string_hash(k), cap)
+}
+
+/// Put items, given in the order they went in, in the order a Java `HashMap` or `HashSet`
+/// with `cap` buckets iterates them (stable: a bucket keeps its insertion order).
+pub fn java_hash_sort<T>(v: &mut [T], cap: usize, hash: impl Fn(&T) -> i32) {
+    v.sort_by_cached_key(|e| java_hash_bucket(hash(e), cap));
 }
 
 /// Strings in the order a Java `HashSet` filled in this order iterates them (entity tags

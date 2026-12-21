@@ -129,12 +129,12 @@ impl Hub {
     /// `GET /v1/join`: what the client shows before joining.
     pub fn status_json(&self) -> String {
         serde_json::json!({
-            "name": self.cfg.motd,
+            "name": &*self.game.control.motd(),
             "protocol": PROTOCOL,
             "version": VERSION_NAME,
             "level": LEVEL_NAME,
             "players": self.game.online(),
-            "maxPlayers": self.cfg.max_players,
+            "maxPlayers": self.game.control.max_players().max(0),
             "gameType": self.game_type(),
         })
         .to_string()
@@ -303,11 +303,11 @@ pub async fn listen(cfg: Arc<Config>, game: GameHandle) -> std::io::Result<Socke
             let motd = || {
                 format!(
                     "MCPE;{};{};{};{};{};{};{LEVEL_NAME};Creative;1;{};{};0;",
-                    cfg.motd.replace(';', ""),
+                    game.control.motd().replace(';', ""),
                     PROTOCOL,
                     VERSION_NAME,
                     game.online(),
-                    cfg.max_players,
+                    game.control.max_players().max(0),
                     guid,
                     addr.port(),
                     addr.port()

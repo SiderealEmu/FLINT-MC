@@ -42,6 +42,8 @@ rand_core = { version = "0.6", features = ["getrandom"] }
 sha1 = "0.10"
 sha2 = { version = "0.10", features = ["oid"] }
 p384 = { version = "0.13", default-features = false, features = ["std", "ecdh", "ecdsa", "pkcs8", "pem"] }
+# Management server TLS: keytool writes EC keys without their public half, which rustls needs.
+p256 = { version = "0.13", default-features = false, features = ["std", "arithmetic", "pkcs8"] }
 ctr = "0.9"
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
