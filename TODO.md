@@ -270,7 +270,8 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Permissions beyond operator levels: plugins declare their own, commands may need
   one, the owner sets them per player and group with `/perm` (permissions.json), and each
   player's command list shows what they may use. Tested with scripted clients.
-- [ ] Permission nodes for vanilla commands (`minecraft.command.*`)
+- [x] Permission nodes for vanilla commands (`minecraft.command.*`)
+- [ ] Entity selectors for players below level 2 (`minecraft.command.selector`)
 - [ ] More events: pistons, dispensers, projectiles hitting, signs and books being
   written, portals, world damage to mobs (falls, fire, drowning), chunk loading
 - [ ] Moving mobs and other entities between dimensions

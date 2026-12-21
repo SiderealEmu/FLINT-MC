@@ -442,6 +442,18 @@ impl Tree {
         t
     }
 
+    /// This tree with some top-level commands at another permission level (a player whose
+    /// permissions give or take vanilla commands; see `plugin::perms`).
+    pub fn with_levels(&self, levels: &[(String, u8)]) -> Tree {
+        let mut nodes = self.nodes.clone();
+        for (name, level) in levels {
+            if let Some(c) = self.command(name) {
+                nodes[c as usize].level = *level;
+            }
+        }
+        Tree { nodes, literal_index: self.literal_index.clone(), arg_children: self.arg_children.clone() }
+    }
+
     pub fn node(&self, id: u32) -> &Node {
         &self.nodes[id as usize]
     }

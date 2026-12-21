@@ -255,6 +255,22 @@ inherits from), then the group `default`, which every player is in, then the dec
 level. Within one of these the most specific entry wins (`gems.give` before `gems.*`
 before `*`), and a refusal (`-gems.give`) beats a grant at the same place.
 
+Vanilla's commands have permissions too, without any plugin: `minecraft.command.<name>`,
+whose default is the operator level vanilla asks for. An alias shares its command's
+permission (`/tp` is `minecraft.command.teleport`, `/tell` and `/w` are
+`minecraft.command.msg`).
+
+```
+/perm group helpers add minecraft.command.teleport   helpers may use /tp and /teleport
+/perm player Steve add -minecraft.command.stop       an operator who may not stop the server
+```
+
+A player sees and may use the vanilla commands their permissions give them, on both
+editions, also through `/execute`. Inside a command vanilla's own rules still hold: a
+player below level 2 cannot use entity selectors such as `@p`, so they give names or
+coordinates. A `*` entry covers vanilla's commands as well. The console, RCON, command
+blocks and functions keep their own levels.
+
 ### Items of your own
 
 A plugin can add items the game does not have. It says what they are once, in `content`,
@@ -848,7 +864,8 @@ their own), blocks that are not plain cubes, item menus players can put
 items into, pictures placed freely on the HUD (an icon goes where text goes), the
 names in the player list and scoreboard teams (plugins can use the vanilla commands
 for these through `run_command`), smithing and brewing recipes, changes to vanilla's
-loot, permission nodes for vanilla commands, and network connections other than web
+loot, entity selectors for players below level 2 (`minecraft.command.selector`), and
+network connections other than web
 requests (WebSockets, raw TCP).
 Entity damage from the
 world itself (falls, fire, drowning) does not reach `on_entity_damage` yet, and entities
