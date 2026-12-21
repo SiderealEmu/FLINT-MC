@@ -146,7 +146,7 @@ impl Cube {
 }
 
 /// `doTeamsAllowDamage`.
-fn teams_allow(m: &Mob, t: &Ent) -> bool {
+pub fn teams_allow(m: &Mob, t: &Ent) -> bool {
     !(m.team.is_some() && m.team == t.team)
 }
 

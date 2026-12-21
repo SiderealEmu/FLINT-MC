@@ -14,7 +14,9 @@ use crate::game::loot::This;
 use crate::nbt::Compound;
 
 pub mod animal;
+pub mod bat;
 pub mod blaze;
+pub mod bucket;
 pub mod cat;
 pub mod ocelot;
 pub mod parrot;
@@ -25,17 +27,21 @@ pub mod piglin_brute;
 pub mod creeper;
 pub mod cube;
 pub mod enderman;
+pub mod fish;
 pub mod ghast;
+pub mod guardian;
 pub mod hoglin;
 pub mod hoglin_base;
 pub mod illusioner;
 pub mod silverfish;
 pub mod skeleton;
 pub mod spider;
+pub mod squid;
 pub mod steps;
 pub mod strider;
 pub mod tame;
 pub mod trader_llama;
+pub mod water;
 pub mod wolf;
 pub mod villager;
 pub mod iron_golem;
@@ -48,6 +54,7 @@ pub mod raider;
 pub mod ravager;
 pub mod vex;
 pub mod vindicator;
+pub mod dolphin;
 pub mod drowned;
 pub mod evoker;
 pub mod zoglin;
@@ -67,6 +74,9 @@ pub enum Interact {
     /// Handled: one of the held item turns into this (`ItemUtils.createFilledResult`:
     /// buckets of milk, bowls of stew).
     Fill(ItemStack),
+    /// `Fill` for a mob caught in a bucket (`Bucketable.bucketMobPickup`): creative players
+    /// get the full bucket every time, not only when they have none like it.
+    Catch(ItemStack),
     /// Handled: the held tool takes this much damage (shears).
     Damage(u16),
     /// Handled: the hand now holds this instead, in creative mode too (an armor stand
@@ -204,6 +214,12 @@ pub enum Kind {
     Vex(Box<vex::State>),
     /// Evoker fangs (`mob::fangs`).
     Fangs(Box<super::fangs::Fangs>),
+    /// Schools of fish, and a pufferfish's puffing.
+    Fish(fish::State),
+    Squid(squid::State),
+    Dolphin(dolphin::State),
+    Bat(bat::State),
+    Guardian(guardian::State),
 }
 
 /// `Entity.playSound` for a mob's own sound: at the mob, in its sound source, played by
@@ -211,6 +227,9 @@ pub enum Kind {
 pub fn own_sound(m: &Mob, java: &'static str, bedrock: &'static str, volume: f32, pitch: f32) -> Action {
     Action::Sound { java, bedrock, pos: m.pos, volume, pitch, source: m.b.sound_source(m), mob: Some((m.ty, m.is_baby())), block: 0 }
 }
+
+/// `WaterAnimal` and `AgeableWaterCreature`, which share their rules (`water`).
+const WATER: u64 = base::WATERANIMAL | base::AGEABLEWATERCREATURE;
 
 /// A vanilla entity class's overrides. Every method has vanilla's base behaviour as its
 /// default, so a type implements only what its class changes.
@@ -310,7 +329,7 @@ pub trait Behavior: Sync + Send {
         true
     }
     fn pushed_by_fluid(&self, m: &Mob) -> bool {
-        true
+        !m.t.is_a(WATER)
     }
     /// An `updateSwimming` override; true when the type set the swimming state itself.
     fn update_swimming(&self, m: &mut Mob, cx: &Cx) -> bool {
@@ -384,6 +403,17 @@ pub trait Behavior: Sync + Send {
     fn can_breathe_underwater(&self, m: &Mob) -> bool {
         m.tagged("can_breathe_under_water")
     }
+    /// `increaseAirSupply`: the air after a tick of breathing (dolphins fill up at once).
+    fn increase_air(&self, m: &Mob, air: i32) -> i32 {
+        (air + 4).min(self.max_air(m))
+    }
+    /// `handleAirSupply`, the end of `WaterAnimal.baseTick` and `AgeableWaterCreature.baseTick`
+    /// (`before`: the air before the tick): water animals choke out of water.
+    fn handle_air_supply(&self, m: &mut Mob, cx: &mut Cx, before: i32) {
+        if m.t.is_a(WATER) {
+            water::choke_on_land(m, cx, before);
+        }
+    }
     /// Hurt by water and rain (endermen, blazes, snow golems).
     fn sensitive_to_water(&self, m: &Mob) -> bool {
         false
@@ -453,7 +483,7 @@ pub trait Behavior: Sync + Send {
         false
     }
     fn ambient_sound_interval(&self, m: &Mob) -> i32 {
-        80
+        if m.t.is_a(WATER) { water::AMBIENT_INTERVAL } else { 80 }
     }
     /// `isFlapping`: whether the mob flaps its wings now (`flyDist` past its next flap).
     fn is_flapping(&self, m: &Mob) -> bool {
@@ -571,7 +601,7 @@ pub trait Behavior: Sync + Send {
     }
     /// `getBaseExperienceReward`.
     fn xp_reward(&self, m: &mut Mob, cx: &mut Cx) -> i32 {
-        if m.t.is_a(base::ANIMAL) {
+        if m.t.is_a(base::ANIMAL | WATER) {
             return 1 + m.rng.int(3);
         }
         equipment_xp(m)
@@ -785,6 +815,21 @@ pub trait Behavior: Sync + Send {
     fn eating_sound(&self, m: &mut Mob, cx: &mut Cx) {}
     /// `Mob.ate`: the mob ate grass (`EatBlockGoal`).
     fn ate(&self, m: &mut Mob, cx: &mut Cx) {}
+    // ----- buckets -----
+    /// `Bucketable.getPickupSound`, for mobs a water bucket catches.
+    fn bucket_sound(&self, m: &Mob) -> (&'static str, &'static str) {
+        ("item.bucket.fill_fish", "bucket.fill.fish")
+    }
+    /// The type's own part of `saveToBucketTag`: components and entries of
+    /// `bucket_entity_data` beyond the ones every bucketed mob has.
+    fn save_to_bucket(&self, m: &Mob, bucket: &mut ItemStack, tag: &mut Compound) {}
+    /// The type's own part of `loadFromBucketTag`.
+    fn load_from_bucket(&self, m: &mut Mob, tag: &Compound) {}
+    /// `setFromBucket`.
+    fn set_from_bucket(&self, m: &mut Mob, on: bool) {}
+    /// `applyImplicitComponent`: a component of the item a mob came out of that says what it
+    /// looks like (`salmon/size`); the name is without its namespace.
+    fn apply_component(&self, m: &mut Mob, name: &str, value: &crate::nbt::Tag) {}
     /// What loot tables can test about the mob as "this" (variant and colour components).
     fn loot_this(&self, m: &Mob, t: &mut This) {}
 
@@ -891,6 +936,16 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::MAGMA_CUBE => return &cube::MAGMA_CUBE,
         id::SPIDER => return &spider::SPIDER,
         id::CAVE_SPIDER => return &spider::CAVE_SPIDER,
+        id::BAT => return &bat::BAT,
+        id::COD => return &fish::COD,
+        id::SALMON => return &fish::SALMON,
+        id::PUFFERFISH => return &fish::PUFFERFISH,
+        id::TROPICAL_FISH => return &fish::TROPICAL_FISH,
+        id::SQUID => return &squid::SQUID,
+        id::GLOW_SQUID => return &squid::GLOW_SQUID,
+        id::DOLPHIN => return &dolphin::DOLPHIN,
+        id::GUARDIAN => return &guardian::GUARDIAN,
+        id::ELDER_GUARDIAN => return &guardian::ELDER_GUARDIAN,
         id::AREA_EFFECT_CLOUD => return &super::cloud::CLOUD,
         id::LIGHTNING_BOLT => return &super::lightning::LIGHTNING,
         id::ENDER_DRAGON => return &super::dragon::DRAGON,

@@ -173,6 +173,9 @@ pub struct OnHit {
     pub throw: Option<Throw>,
     /// Push the target up by this much, less its knockback resistance (iron golems: 0.4).
     pub lift: f64,
+    /// Send the player that was hit a game event (`ClientboundGameEventPacket`): a
+    /// pufferfish's sting, which only its victim hears.
+    pub tell: Option<(u8, f32)>,
 }
 
 /// `HoglinBase.throwTarget`: a hoglin's or zoglin's hit tosses its target. The attacker
@@ -292,6 +295,39 @@ pub enum Action {
     Particle {
         name: &'static str,
         pos: [f64; 3],
+    },
+    /// `ServerLevel.sendParticles`: `count` particles spread by `delta`, or with `count` 0 one
+    /// that flies off along `delta` at `speed`.
+    Particles {
+        name: &'static str,
+        pos: [f64; 3],
+        delta: [f32; 3],
+        speed: f32,
+        count: i32,
+    },
+    /// An item a mob throws from its mouth or hand, which nobody can pick up for `delay` ticks.
+    TossItem {
+        pos: [f64; 3],
+        stack: ItemStack,
+        vel: [f64; 3],
+        delay: i32,
+    },
+    /// A `ClientboundGameEventPacket` for one player (an elder guardian's face).
+    ToPlayer {
+        player: i32,
+        event: u8,
+        value: f32,
+    },
+    /// An elder guardian curses the players around it (`ElderGuardian.customServerAiStep`,
+    /// `sim/water_mobs.rs`).
+    ElderCurse {
+        pos: [f64; 3],
+        silent: bool,
+    },
+    /// `DolphinSwimToTreasureGoal`: look for a shipwreck or an ocean ruin for this dolphin
+    /// (`sim/water_mobs.rs`), which hears of it through `dolphin::treasure_found`.
+    FindTreasure {
+        id: i32,
     },
     /// Block break particles and sound (vanilla level event 2001) without breaking it.
     BreakEffect {

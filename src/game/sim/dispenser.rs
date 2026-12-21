@@ -417,9 +417,13 @@ impl Sim {
             }
             Behavior::EmptyBucket => {
                 // `EmptyBucketDispenseBehavior`.
-                let Some(content) = super::buckets::bucket_content(stack.info().name).filter(|&c| c != 0) else { return Res::Failure };
-                if !self.empty_contents(None, content, src.front(), None) {
+                let mob = super::buckets::mob_bucket(stack.info().name);
+                let Some(content) = mob.map(|m| m.fluid).or_else(|| super::buckets::bucket_content(stack.info().name).filter(|&c| c != 0)) else { return Res::Failure };
+                if !self.empty_contents(None, content, mob, src.front(), None) {
                     return Res::Failure;
+                }
+                if let Some(m) = mob {
+                    self.pour_out_mob(m.mob, stack, src.front(), None);
                 }
                 self.consume_with_remainder(src, stack, item("bucket"))
             }

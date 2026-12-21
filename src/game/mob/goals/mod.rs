@@ -9,6 +9,7 @@ pub mod monster;
 pub mod pos;
 pub mod tame;
 pub mod target;
+pub mod water;
 
 use super::nav::Navigation;
 use super::scene::Ent;

@@ -677,12 +677,14 @@ pub struct Group {
     /// Type data a group shares (a horse's colour, a fox's type, a llama's variant...).
     pub variant: i32,
     pub flag: bool,
+    /// `SchoolSpawnGroupData.leader`: the first fish of a school.
+    pub leader: Option<i32>,
 }
 
 impl Group {
     /// `new AgeableMobGroupData(shouldSpawnBaby, babySpawnChance)`.
     pub fn ageable(baby: bool, baby_chance: f32) -> Group {
-        Group { started: true, ageable: true, size: 0, baby, baby_chance, variant: 0, flag: false }
+        Group { started: true, ageable: true, size: 0, baby, baby_chance, variant: 0, flag: false, leader: None }
     }
 }
 
