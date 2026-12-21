@@ -4,7 +4,9 @@
 
 mod patrols;
 mod raids;
+mod shulkers;
 mod spells;
+mod sulfur;
 mod spawner;
 mod traders;
 #[cfg(test)]
@@ -60,6 +62,11 @@ pub(super) struct Mobs {
 }
 
 impl Mobs {
+    /// The chunks whose entities are in the world, or about to be (in no order).
+    pub(super) fn chunks_in_play(&self) -> Vec<(i32, i32)> {
+        self.chunks.keys().copied().collect()
+    }
+
     /// No mob and no chunk's entities in the world.
     pub fn is_settled(&self) -> bool {
         self.chunks.is_empty() && self.list.is_empty()
@@ -406,6 +413,7 @@ impl Sim {
                 self.alloc_id();
             }
         }
+        mob::kinds::shulker::placed(&mut m);
         m.tracker = track::Tracker::start(&m);
         // Teams list entities by UUID (vanilla looks them up on the scoreboard), so a mob
         // loaded from disk or from data rejoins its team.
@@ -811,6 +819,7 @@ impl Sim {
         (m.vehicle, m.passengers, m.controller, m.controlled_by_mob, m.boarding_cooldown) =
             (old.vehicle, old.passengers.clone(), old.controller, old.controlled_by_mob, old.boarding_cooldown);
         mob::decor::carry_over(old, &mut m);
+        mob::kinds::carry_over(old, &mut m);
         // Displays stay shown and hear only what changed (their changes are animated), and
         // so do mannequins (map makers pose them with /data merge).
         let stays = mob::decor::display::is_inert(old.ty, old.t.base) || old.ty == mob::types_gen::id::MANNEQUIN;
@@ -1129,7 +1138,8 @@ impl Sim {
                         if combat::hurt(m, &mut cx, damage, amount) {
                             hit = true;
                             if let Some((s, x, z)) = knockback {
-                                combat::knockback(m, s, x, z);
+                                let blow = combat::Blow::of(&cx, source, amount, true);
+                                combat::knockback(m, s, x, z, blow);
                             }
                         }
                     } else if self.players.contains_key(&target) {
@@ -1184,6 +1194,7 @@ impl Sim {
                     self.add_mob(*mob.0);
                 }
                 Action::Wololo { id } => self.wololo(id),
+                Action::LidPush { by, area, step } => self.push_by_lid(by, &area, step),
                 Action::ChargedKill { creeper, pos, items } => {
                     let fresh = self.mobs.list.get_mut(&creeper).and_then(|c| match &mut c.kind {
                         mob::kinds::Kind::Creeper { dropped_skulls, .. } if !*dropped_skulls => {
@@ -1250,6 +1261,22 @@ impl Sim {
                 }
                 Action::Drank { id, milk } => updates.push(MobUpdate::Drank { id, milk }),
                 Action::BedrockAttack { id } => updates.push(MobUpdate::BedrockAttack { id }),
+                Action::Shrugged { id, kind } => updates.push(MobUpdate::Shrugged { id, kind }),
+                Action::ActorSound { id, name } => {
+                    if let Some(m) = self.mobs.list.get(&id) {
+                        self.broadcast(Event::ActorSound { id, pos: m.pos, name, entity: m.t.bedrock });
+                    }
+                }
+                Action::Overlay { player, text } => {
+                    if let Some(p) = self.players.get(&player) {
+                        p.send(Event::Message { text: Arc::new(crate::text::Text::tr(text, vec![])), overlay: true });
+                    }
+                }
+                Action::PrimeIfPowered { id } => self.prime_cube_if_powered(id),
+                Action::ExplodeTnt { pos, power, fire, griefing, by } => {
+                    let how = if griefing { super::explosion::Interaction::Tnt } else { super::explosion::Interaction::None };
+                    self.explode(pos, power, fire, how, Some(by), Some(by));
+                }
                 Action::EntityEvent { id, event } => {
                     if event == 3 {
                         // The death animation: plugins hear of a mob's death here.
@@ -1629,12 +1656,17 @@ impl Sim {
             Interact::Damage(1)
         } else if self.mobs.list.get(&target).is_some_and(|m| !m.removed) {
             let mut out = Vec::new();
-            let r = {
+            let shears = mob::kinds::animal::is_shears(item.id);
+            let (r, cut) = {
                 let m = self.mobs.list.get_mut(&target).unwrap();
+                let cut = (shears && m.ty == mob::types_gen::id::SULFUR_CUBE).then(|| m.equipment[mob::slot::BODY].clone());
                 let mut cx = env.cx(&region, &scene, &mut out);
-                mob::interact::mob_interact(m, &mut cx, &pe, hand, &item, at)
+                (mob::interact::mob_interact(m, &mut cx, &pe, hand, &item, at), cut)
             };
             self.run_mob_actions(&env, &scene, &region, out);
+            if let Some(block) = cut.filter(|_| matches!(r, Interact::Damage(_))) {
+                self.adv_item_entity(id, super::commands::triggers::kind::PLAYER_SHEARED_EQUIPMENT, &block, Some(target));
+            }
             r
         } else {
             Interact::Pass
@@ -1792,9 +1824,9 @@ impl Sim {
         let Some(h) = self.melee_begin(id, &bb, Some(tid), living) else { return };
         let fire = if part_hit { 0 } else { h.fire };
         let blow = mob::Damage { breach: h.weapon.enchantment("breach"), ..mob::Damage::by(h.kind, id) };
-        let push = |m: &mut Mob, hurt: bool| {
+        let push = |m: &mut Mob, hurt: bool, by: Option<combat::Blow>| {
             if hurt && !part_hit {
-                Self::melee_knock_mob(m, &h, &rules);
+                Self::melee_knock_mob(m, &h, &rules, by);
             }
         };
         let Some((hurt, dealt)) = self.strike_mob(id, target, part, blow, h.sw.total, fire, push) else { return };
@@ -1814,7 +1846,16 @@ impl Sim {
     /// `fire` is the level of Fire Aspect. Whether it was hurt and the health it lost;
     /// `None` when a plugin forbade it.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn strike_mob(&mut self, id: i32, target: i32, part: Option<usize>, blow: mob::Damage, amount: f32, fire: u8, push: impl FnOnce(&mut Mob, bool)) -> Option<(bool, f32)> {
+    pub(super) fn strike_mob(
+        &mut self,
+        id: i32,
+        target: i32,
+        part: Option<usize>,
+        blow: mob::Damage,
+        amount: f32,
+        fire: u8,
+        push: impl FnOnce(&mut Mob, bool, Option<combat::Blow>),
+    ) -> Option<(bool, f32)> {
         if !self.plugin_entity_damage(target, amount, blow.kind, Some(id)) {
             return None;
         }
@@ -1834,7 +1875,8 @@ impl Sim {
         let before = m.health;
         let hurt = !denied && combat::hurt(m, &mut cx, blow, amount);
         let dealt = before - m.health.max(0.0);
-        push(m, hurt);
+        let by = combat::Blow::of(&cx, Some(id), amount, true);
+        push(m, hurt, by);
         if hurt && fire > 0 {
             m.fire_ticks = m.fire_ticks.max(fire as i32 * 80);
         }
@@ -2039,13 +2081,18 @@ impl Sim {
         }
         let mut mv = [0.0; 3];
         mv[axis] = step;
+        self.nudge_entity(id, mv);
+    }
+
+    /// Vanilla `Entity.move` from outside: as far as blocks let it.
+    pub(super) fn nudge_entity(&mut self, id: i32, mv: [f64; 3]) {
         if let Some(e) = self.entities.get_mut(&id) {
             let s = e.size();
             let m = physics::move_box_for(&self.world, &crate::game::collide::Who::thing(e.pos[1]), &Aabb::at(e.pos, s, s), mv);
             for a in 0..3 {
                 e.pos[a] += m.delta[a];
             }
-            if axis == 1 {
+            if mv[1] != 0.0 {
                 e.on_ground = m.on_ground;
             }
             e.sent_pos = [f64::INFINITY; 3]; // resend at the next correction

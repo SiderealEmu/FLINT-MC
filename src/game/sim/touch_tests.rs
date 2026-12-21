@@ -58,6 +58,13 @@ fn the_button_names_what_a_tap_would_do() {
         ("iron_golem", "{NoAI:1b}", "iron_ingot", ""),
         ("snow_golem", "{NoAI:1b}", "shears", "action.interact.shear"),
         ("snow_golem", "{NoAI:1b,Pumpkin:0b}", "shears", ""),
+        ("sulfur_cube", "{Size:1,NoAI:1b}", "oak_planks", "action.interact.give_sulfur_cube"),
+        ("sulfur_cube", "{Size:1,NoAI:1b}", "stick", ""),
+        ("sulfur_cube", "{Size:1,NoAI:1b}", "shears", ""),
+        ("sulfur_cube", "{Size:1,NoAI:1b,equipment:{body:{id:\"minecraft:tnt\",count:1}}}", "shears", "action.interact.take_sulfur_cube"),
+        ("sulfur_cube", "{Size:1,NoAI:1b,equipment:{body:{id:\"minecraft:tnt\",count:1}}}", "tnt", ""),
+        ("sulfur_cube", "{Size:0,NoAI:1b,Age:-24000}", "slime_ball", "action.interact.feed"),
+        ("sulfur_cube", "{Size:0,NoAI:1b,Age:-24000}", "oak_planks", ""),
     ];
     for &(kind, data, item, want) in cases {
         hold(s, id, item);
