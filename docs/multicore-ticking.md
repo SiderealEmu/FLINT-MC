@@ -562,6 +562,7 @@ Features that touch things far from where they start. Add a line when you add on
 | Sculk catalysts | Sculk charges walking up to 32 blocks from where a mob died | sim/sculk.rs `catalyst_tick` |
 | Minecarts | Each other and the mobs they touch: a serial pass in id order before the mobs think, each cart seeing the carts before it where they now are (trains and crashes need vanilla's order). A cart reaches at most its own box plus 0.2 blocks, the block under it (rails), and for hopper carts the block above; TNT carts explode and command block carts run commands through those features' own doors | sim/minecarts.rs `tick_minecarts`, `cart_blasts`, `cart_command`, `hopper_cart_suck` |
 | Hoppers, droppers, crafters and vehicle chests | A chest cart, hopper cart or chest boat standing in the block the hopper faces or the one above it | sim/hopper.rs `vehicle_inv` |
+| Monster spawners | Players within 16 blocks (wake up), mobs counted within 4 blocks and made up to 4 blocks away | sim/spawners.rs `tick_mob_spawner`, `spawner_spawn` |
 
 ## Vanilla facts this design relies on
 
