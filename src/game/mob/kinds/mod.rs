@@ -5,6 +5,7 @@
 use super::fluid::Fluid;
 use super::nav::NavKind;
 use super::scene::Ent;
+use super::steer::Rider;
 use super::types_gen::{SOUNDS, base};
 use super::{Action, Cx, Damage, Mob, slot};
 use crate::game::DamageKind;
@@ -37,6 +38,7 @@ pub mod fox;
 pub mod ghast;
 pub mod guardian;
 pub mod hoglin;
+pub mod horse;
 pub mod hoglin_base;
 pub mod illusioner;
 pub mod silverfish;
@@ -124,6 +126,8 @@ pub enum Kind {
     /// Villagers: experience, food, what they carry and the parts of their save nothing
     /// reads yet (trades, gossip...).
     Villager(Box<villager::State>),
+    /// Horses, donkeys, mules, skeleton and zombie horses (`horse`).
+    Horse(Box<horse::State>),
     /// Trader llamas: "DespawnDelay".
     TraderLlama {
         despawn_delay: i32,
@@ -293,8 +297,42 @@ pub trait Behavior: Sync + Send {
     }
     /// A player in the first seat steers (`getControllingPassenger` returns a player): the
     /// player's client moves the vehicle and the server follows (boats).
-    fn player_controlled(&self, m: &Mob) -> bool {
+    /// `hands`: the items that player holds (a pig goes where the carrot on a stick does).
+    fn player_controlled(&self, m: &Mob, hands: [u16; 2]) -> bool {
         false
+    }
+    /// `getRiddenInput`: where a steered living mount goes (sideways, up, ahead). Only what
+    /// the server moves itself uses the result (`mob::steer`).
+    fn ridden_input(&self, m: &Mob, r: &Rider) -> [f64; 3] {
+        [0.0; 3]
+    }
+    /// `getRiddenRotation`: the yaw and pitch a steered mount takes from its rider.
+    fn ridden_rotation(&self, m: &Mob, r: &Rider) -> (f32, f32) {
+        (r.ent.yaw, r.ent.pitch * 0.5)
+    }
+    /// `getRiddenSpeed`.
+    fn ridden_speed(&self, m: &mut Mob, r: &Rider) -> f32 {
+        m.attr(super::types_gen::attr::MOVEMENT_SPEED) as f32
+    }
+    /// `tickRidden`, after the mount turned with its rider.
+    fn tick_ridden(&self, m: &mut Mob, cx: &mut Cx, r: &Rider, input: [f64; 3]) {}
+    /// `PlayerRideableJumping.canJump`: the rider's jump key means something.
+    fn can_ride_jump(&self, m: &Mob) -> bool {
+        false
+    }
+    /// `getJumpCooldown`.
+    fn jump_cooldown(&self, m: &Mob) -> i32 {
+        0
+    }
+    /// `handleStartJump`: the rider let go of the jump key with this charge (0 to 100); what
+    /// everyone sees and hears of it.
+    fn ride_jump(&self, m: &mut Mob, cx: &mut Cx, scale: i32) {}
+    /// `onPlayerJump`: the same moment for who moves the mount (the jump itself follows in
+    /// `tick_ridden`).
+    fn rider_jumps(&self, m: &mut Mob, scale: i32) {}
+    /// `positionRider` turning a living rider's body with the mount (horses, chickens).
+    fn turns_rider_body(&self, m: &Mob) -> bool {
+        m.ty == super::types_gen::id::CHICKEN || m.t.is_a(base::ABSTRACTHORSE)
     }
     /// `positionRider`'s turn: the way a mob riding this faces (boats turn their riders).
     fn rider_yaw(&self, m: &Mob, rider: &Mob) -> Option<f32> {
@@ -535,6 +573,9 @@ pub trait Behavior: Sync + Send {
     }
 
     // ----- damage and death -----
+    /// `dropEquipment` overrides: what falls out besides gear when it dies, whatever the
+    /// game rules say about loot (a horse's chest).
+    fn drop_belongings(&self, m: &mut Mob, cx: &mut Cx) {}
     fn immune_to(&self, m: &Mob, kind: DamageKind) -> bool {
         false
     }
@@ -777,6 +818,10 @@ pub trait Behavior: Sync + Send {
             s.max(0) + 3
         }
     }
+    /// A `causeFallDamage` override that does not call the usual one: true when it did it all.
+    fn cause_fall_damage(&self, m: &mut Mob, cx: &mut Cx, fall_distance: f64, modifier: f32, kind: DamageKind) -> bool {
+        false
+    }
     /// After `causeFallDamage` (creepers swell from a fall).
     fn fell(&self, m: &mut Mob, fall_distance: f64) {}
     /// `customServerAiStep`: AI that is not goals.
@@ -944,6 +989,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::IRON_GOLEM => return &iron_golem::IRON_GOLEM,
         id::SNOW_GOLEM => return &snow_golem::SNOW_GOLEM,
         id::WANDERING_TRADER => return &wandering_trader::WANDERING_TRADER,
+        id::HORSE | id::DONKEY | id::MULE | id::SKELETON_HORSE | id::ZOMBIE_HORSE => return &horse::HORSE,
         id::TRADER_LLAMA => return &trader_llama::TRADER_LLAMA,
         id::SKELETON => return &skeleton::SKELETON,
         id::STRAY => return &skeleton::STRAY,

@@ -118,6 +118,12 @@ impl Ent {
     /// A panda with an aggressive character: it joins in when another one is hurt.
     pub const HOT_TEMPERED: u64 = 1 << 42;
 
+    /// A horse that may become a parent (`AbstractHorse.canParent`): tame, grown, unhurt,
+    /// in love, ridden by nobody and riding nothing.
+    pub const CAN_PARENT: u64 = 1 << 39;
+    /// A horse that has bred (`AbstractHorse.isBred`): foals keep near it.
+    pub const BRED: u64 = 1 << 40;
+
     #[inline]
     pub fn has(&self, f: u64) -> bool {
         self.flags & f != 0
@@ -181,6 +187,8 @@ pub struct Scene {
     /// How each player last moved in one tick (`ServerPlayer.getKnownMovement`), by id in
     /// rising order. Players are not in it while they stand still.
     pub moves: Vec<(i32, [f64; 3])>,
+    /// The keys held by the players who ride something.
+    pub riders: Vec<super::steer::RideInput>,
     /// Mobs that hold the lead of an entity with a higher id, in rising order. They tick
     /// before what hangs on them, which must see where they went (vanilla ticks entities
     /// one after another): the mob pass brings their entry up to date as soon as they

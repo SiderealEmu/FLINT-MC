@@ -5,6 +5,8 @@
 //! ticked, first asker first, so two mobs never take the same item.
 
 use super::decor::stand;
+use super::kinds::animal::entity_in;
+
 use super::types_gen::id as ty;
 use super::{Action, Cx, Mob, combat, slot};
 use crate::game::attribute;
@@ -51,24 +53,31 @@ pub fn slot_for_item(m: &Mob, item: &ItemStack) -> usize {
 }
 
 /// `Equippable.canBeEquippedBy`: saddles and body armour name the mobs that can wear them.
-fn allowed(m: &Mob, item: &ItemStack, s: usize) -> bool {
+fn allowed(mob: u16, item: &ItemStack, s: usize) -> bool {
     let name = item.info().name;
+    let tagged = |t| entity_in(mob, t);
     match s {
-        slot::SADDLE => m.tagged("can_equip_saddle"),
-        slot::BODY if name.ends_with("_horse_armor") => m.tagged("can_wear_horse_armor"),
-        slot::BODY if name == "wolf_armor" => m.ty == ty::WOLF,
-        slot::BODY if name.ends_with("_carpet") => m.ty == ty::LLAMA || m.ty == ty::TRADER_LLAMA,
-        slot::BODY if name.ends_with("_harness") => m.tagged("can_equip_harness"),
-        slot::BODY if name.ends_with("_nautilus_armor") => m.tagged("can_wear_nautilus_armor"),
+        slot::SADDLE => tagged("can_equip_saddle"),
+        slot::BODY if name.ends_with("_horse_armor") => tagged("can_wear_horse_armor"),
+        slot::BODY if name == "wolf_armor" => mob == ty::WOLF,
+        slot::BODY if name.ends_with("_carpet") => mob == ty::LLAMA || mob == ty::TRADER_LLAMA,
+        slot::BODY if name.ends_with("_harness") => tagged("can_equip_harness"),
+        slot::BODY if name.ends_with("_nautilus_armor") => tagged("can_wear_nautilus_armor"),
         _ => true,
     }
+}
+
+/// Whether a mob of this type wears the item in this slot, whatever its state
+/// (`Equippable.canBeEquippedBy` for the slot the item is made for).
+pub fn worn_by(mob: u16, item: &ItemStack, s: usize) -> bool {
+    stand::made_for(item) == Some(s) && allowed(mob, item, s)
 }
 
 /// `LivingEntity.isEquippableInSlot`.
 pub fn equippable_in_slot(m: &Mob, item: &ItemStack, s: usize) -> bool {
     match stand::made_for(item) {
         None => s == slot::MAINHAND && m.b.can_use_slot(m, slot::MAINHAND),
-        Some(made) => s == made && m.b.can_use_slot(m, made) && allowed(m, item, made),
+        Some(made) => s == made && m.b.can_use_slot(m, made) && allowed(m.ty, item, made),
     }
 }
 

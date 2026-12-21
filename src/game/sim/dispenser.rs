@@ -307,10 +307,12 @@ impl Sim {
                 }
             }
             Behavior::Equip => match self.equip_player(src, stack) {
+                Res::Failure if self.dispense_onto_mob(src.front(), stack) => Res::Success(stack.clone()),
                 Res::Failure if self.dispense_onto_stand(src.front(), stack) => Res::Success(stack.clone()),
                 Res::Failure => self.dispense_entity(b, src, stack),
                 r => r,
             },
+            Behavior::EquipChest => self.dispense_chest_onto_mount(src.front(), stack),
             Behavior::PlaceBlock => self.dispense_place_block(src, stack),
             Behavior::SpawnGolemFromCarvedPumpkin => {
                 // `SpawnGolemFromCarvedPumpkinDispenseBehavior`: only into air, and only to
@@ -654,6 +656,45 @@ impl Sim {
         if let Some(p) = self.players.get_mut(&id) {
             p.inv.set(slot, one);
         }
+        Res::Success(stack.clone())
+    }
+
+    /// The living mobs (oldest first) with their box in block `f`.
+    fn mobs_in_block(&self, f: [i32; 3]) -> Vec<i32> {
+        let bb = Aabb { min: f.map(|v| v as f64), max: f.map(|v| v as f64 + 1.0) };
+        self.mobs.list.values().filter(|m| !m.removed && m.alive() && m.bb().intersects(&bb)).map(|m| m.id).collect()
+    }
+
+    /// `EquipDispenseBehavior` for mobs: saddles, armour, harnesses and carpets on mounts,
+    /// and gear on mobs that pick things up.
+    fn dispense_onto_mob(&mut self, f: [i32; 3], stack: &mut ItemStack) -> bool {
+        use crate::game::mob::gear;
+        let found = self.mobs_in_block(f).into_iter().find_map(|id| Some((id, gear::dispenser_slot(&self.mobs.list[&id], stack)?)));
+        let Some((id, slot)) = found else { return false };
+        let one = stack.split(1);
+        self.with_mob(id, |m, cx| {
+            gear::set(m, cx, slot, one);
+            m.drop_chances[slot] = 2.0;
+            m.persistent = true;
+        });
+        true
+    }
+
+    /// `EquipChestBehavior`: a chest goes onto a tame donkey, mule or llama without one.
+    fn dispense_chest_onto_mount(&mut self, f: [i32; 3], stack: &mut ItemStack) -> Res {
+        use crate::game::mob::kinds::horse;
+        let found = self.mobs_in_block(f).into_iter().find(|id| {
+            let m = &self.mobs.list[id];
+            m.t.is_a(crate::game::mob::types_gen::base::ABSTRACTCHESTEDHORSE) && horse::is_tamed(m) && horse::chest(m).is_none()
+        });
+        let Some(id) = found else { return Res::Failure };
+        if let Some(m) = self.mobs.list.get_mut(&id) {
+            horse::add_chest(m);
+            let java = horse::chest_sound(m.ty);
+            let pitch = (fastrand::f32() - fastrand::f32()) * 0.2 + 1.0;
+            self.sound_at(center(f), java, "armor.equip_generic", 1.0, pitch);
+        }
+        stack.shrink(1);
         Res::Success(stack.clone())
     }
 

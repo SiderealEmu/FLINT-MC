@@ -17,13 +17,14 @@ type touchCase struct {
 	summon string // the entity, as Mojang's server names it
 	flint  string // the same for Flint ("" when the name is the same)
 	event  string // Mojang's server: the spawn event (grown up, a farmer)
+	tag    string // Flint: more data for the summoned mob
 	hurt   int    // damage dealt to it after it appears (an iron golem to mend)
 	want   string
 }
 
 // Mojang's server spawns some animals as babies on /summon: the grown-up spawn event keeps
-// them adults. Its horses, camels, goats and allays have buttons Flint does not have yet
-// (those mobs are not in Flint), and its villagers are not summoned from the console.
+// them adults. Its camels, goats and allays have buttons Flint does not have yet (those
+// mobs are not in Flint), and its villagers are not summoned from the console.
 var touchCases = []touchCase{
 	{what: "a boat", summon: "boat", flint: "oak_boat", want: "action.interact.ride.boat"},
 	{what: "a chest boat", summon: "chest_boat", flint: "oak_chest_boat", want: "action.interact.ride.boat"},
@@ -45,6 +46,12 @@ var touchCases = []touchCase{
 	{what: "an unhurt iron golem with an iron ingot", item: "iron_ingot", summon: "iron_golem", want: ""},
 	{what: "a dolphin with a cod", item: "cod", summon: "dolphin", want: "action.interact.feed"},
 	{what: "a squid with a lead", item: "lead", summon: "squid", want: "action.interact.leash"},
+	{what: "a wild horse with nothing", summon: "horse", event: "minecraft:spawn_adult", want: "action.interact.mount"},
+	{what: "a tame horse with nothing", summon: "horse", event: "minecraft:spawn_tame_adult", tag: ",Tame:1b", want: "action.interact.ride.horse"},
+	{what: "a tame horse with a saddle", item: "saddle", summon: "horse", event: "minecraft:spawn_tame_adult", tag: ",Tame:1b", want: "action.interact.saddle"},
+	{what: "a tame horse with horse armour", item: "iron_horse_armor", summon: "horse", event: "minecraft:spawn_tame_adult", tag: ",Tame:1b", want: "action.interact.equiphorsearmor"},
+	{what: "a tame horse with a golden carrot", item: "golden_carrot", summon: "horse", event: "minecraft:spawn_tame_adult", tag: ",Tame:1b", want: "action.interact.feed"},
+	{what: "a tame donkey with a chest", item: "chest", summon: "donkey", event: "minecraft:spawn_tame_adult", tag: ",Tame:1b", want: "action.interact.attachchest"},
 	{what: "a snow golem with shears", item: "shears", summon: "snow_golem", want: "action.interact.shear"},
 	{what: "a mooshroom with a bowl", item: "bowl", summon: "mooshroom", event: "minecraft:become_red_adult", want: "action.interact.moostew"},
 	{what: "a mooshroom with shears", item: "shears", summon: "mooshroom", event: "minecraft:become_red_adult", want: "action.interact.mooshear"},
@@ -55,7 +62,7 @@ var touchCases = []touchCase{
 func init() {
 	scenarios = append(scenarios, &Scenario{
 		Name: "touch", What: "the interact button touch screens show when the player looks at a vehicle, a cushion or a mob",
-		Mobs: []string{"boat", "chest_boat", "minecart", "chest_minecart", "hopper_minecart", "cushion", "pig", "cow", "wandering_trader", "parrot", "armor_stand", "iron_golem", "snow_golem", "dolphin", "squid", "mooshroom", "panda", "rabbit"},
+		Mobs: []string{"boat", "chest_boat", "minecart", "chest_minecart", "hopper_minecart", "cushion", "pig", "cow", "wandering_trader", "parrot", "armor_stand", "iron_golem", "snow_golem", "dolphin", "squid", "horse", "donkey", "mooshroom", "panda", "rabbit"},
 		// The checks compare the button; the mobs themselves move on Mojang's server and stand
 		// still on Flint (NoAI), so no packet is compared field by field ("Interact" is one
 		// no server sends).
@@ -85,7 +92,7 @@ func init() {
 				// Each one a little to the east, two blocks in front of the player.
 				ex := sx + 2
 				if flint {
-					e.Console("summon %s %.1f -60 %.1f {NoAI:1b,Tags:[\"touch\"]}", name, ex, sz)
+					e.Console("summon %s %.1f -60 %.1f {NoAI:1b,Tags:[\"touch\"]%s}", name, ex, sz, tc.tag)
 				} else {
 					if tc.event != "" {
 						e.Console("summon %s %.1f -60 %.1f 0 0 %s", name, ex, sz, tc.event)
