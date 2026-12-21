@@ -530,7 +530,7 @@ impl Sim {
         let Some(p) = self.players.get(&id) else { return };
         for &[x, y, z] in positions {
             let state = self.world.get_block(x, y, z);
-            p.send(Event::BlockChanged { x, y, z, state });
+            p.send(Event::BlockChanged { x, y, z, state, layer: true });
             if let (Some(ty), Some(data)) = (crate::data::block_entities::of_block(registry().block_of(state).name), self.world.block_entity(x, y, z)) {
                 p.send(Event::BlockEntityData { x, y, z, state, ty, data: Arc::new(data) });
             }

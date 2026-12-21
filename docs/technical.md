@@ -1161,6 +1161,11 @@ plays) from `VANILLA_REPORTS`, `VANILLA_DATA` and `MINECRAFT_DATA`.
 shapes Bedrock games get before StartGame, from dragonfly's
 `server/world/voxel_shapes.nbt` (vanilla's shapes, captured from Bedrock Dedicated Server).
 
+`tools/gen_bedrock_item_blocks.py` regenerates `assets/bedrock_item_blocks.txt`, the block
+id each Bedrock block item carries, from a `bedrock_diff` recording of Mojang's Bedrock
+Dedicated Server (the script's header has the two commands). The game hides a recipe whose
+result carries another state's id, so these ids come from Mojang's server itself.
+
 Two Bedrock tables are recorded from Mojang's Bedrock Dedicated Server with
 [`tools/nethernet_bot`](../tools/nethernet_bot) (run the server with `online-mode=false`):
 
