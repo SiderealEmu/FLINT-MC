@@ -1140,6 +1140,11 @@ impl Conn {
                 let map = r.zz64().map_err(derr)?;
                 self.game.send(ToGame::MapRequest { id: self.id, map });
             }
+            (Stage::Spawning | Stage::Playing, POSITION_TRACKING_DB_CLIENT_REQUEST) => {
+                let _query = r.u8().map_err(derr)?;
+                let handle = r.zz32().map_err(derr)?;
+                self.lodestone_place(handle);
+            }
             (Stage::Playing, PLAYER_TOGGLE_CRAFTER_SLOT_REQUEST) => {
                 let pos = [r.i32_le().map_err(derr)?, r.i32_le().map_err(derr)?, r.i32_le().map_err(derr)?];
                 let slot = r.u8().map_err(derr)? as i32;

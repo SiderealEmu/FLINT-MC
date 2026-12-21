@@ -36,6 +36,9 @@ mod equip;
 mod mace;
 pub(super) mod spear;
 mod ice;
+pub(in crate::game) mod special_items;
+#[cfg(test)]
+mod special_items_tests;
 pub(super) mod enchant_effects;
 #[cfg(test)]
 mod enchant_effects_tests;
@@ -1945,6 +1948,7 @@ impl Sim {
             self.tick_player(id);
             self.player_event_tick(id);
             self.boots_tick(id);
+            self.compass_tick(id);
             self.player_stats_tick(id);
             self.player_fall_flying(id);
             self.player_environment(id);
@@ -2274,6 +2278,8 @@ impl Sim {
                     self.bundle_use_tick(id);
                 } else if info.name == "brush" {
                     self.brush_use_tick(id);
+                } else if info.name == "goat_horn" {
+                    self.horn_tick(id, used);
                 } else if spear::is_spear(info.name) {
                     self.spear_charge_tick(id);
                 }
@@ -2499,13 +2505,16 @@ impl Sim {
                     let sword_like = held.name.ends_with("_sword")
                         || matches!(held.name, "mace" | "trident" | "debug_stick")
                         || crate::plugin::item_uses::spares_blocks_in_creative(p.inv.held());
-                    if !sword_like {
+                    if held.name == "debug_stick" {
+                        let slot = p.inv.selected;
+                        self.debug_stick(id, slot, [x, y, z], false);
+                    } else if !sword_like {
                         self.destroy_block(id, x, y, z);
                     }
                     return;
                 }
-                if p.gamemode == 2 {
-                    return; // adventure: only with can_break items (not yet)
+                if !self.may_break(id, [x, y, z]) {
+                    return;
                 }
                 // `RedStoneOreBlock.attack`.
                 if redstone_ore::is_redstone_ore(state) {
@@ -2551,7 +2560,7 @@ impl Sim {
         let world = self.world.clone();
         let reg = registry();
         let state = world.get_block(x, y, z);
-        if !self.plugin_block_break(id, [x, y, z], state) {
+        if !self.may_break(id, [x, y, z]) || !self.plugin_block_break(id, [x, y, z], state) {
             return;
         }
         let Some(p) = self.players.get_mut(&id) else { return };
@@ -2926,14 +2935,20 @@ impl Sim {
         if stack.is_empty() {
             return;
         }
+        // `ItemStack.useOn`: adventure players only with an item made for this block.
+        if !self.may_use_on(id, &stack, [x, y, z]) {
+            return;
+        }
         if self.map_on_banner(&stack, [x, y, z], clicked) {
             self.broadcast(Event::Swing { id });
             return;
         }
-        let Some(p) = self.players.get_mut(&id) else { return };
         let info = stack.info();
-        if p.gamemode == 2 {
-            return; // adventure: only with can_place_on items (not yet)
+        if self.compass_use_on(id, slot, [x, y, z], clicked) {
+            return;
+        }
+        if info.name == "debug_stick" {
+            return self.debug_stick(id, slot, [x, y, z], true);
         }
         if self.light_tnt_with_item(id, slot, [x, y, z], clicked) || self.item_on_fire_block(id, slot, [x, y, z], clicked, face) {
             return;
@@ -3134,7 +3149,7 @@ impl Sim {
         if info.name == "map" {
             return self.use_empty_map(id, hand);
         }
-        if self.book_use(id, hand) || self.bundle_use(id, hand) {
+        if self.horn_use(id, hand) || self.knowledge_book_use(id, hand) || self.book_use(id, hand) || self.bundle_use(id, hand) {
             return;
         }
         if buckets::bucket_content(info.name).is_some() {
@@ -3198,6 +3213,7 @@ impl Sim {
             let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
             self.broadcast_near_except(Some(id), pos, 16.0, Event::Sound { java: "item.spyglass.stop_using", bedrock: "", pos, volume: 1.0, pitch: 1.0 });
         }
+        self.horn_ends(id, &u);
         self.release_projectile_item(id, u);
         self.broadcast(Event::Using { id, hand: None });
     }

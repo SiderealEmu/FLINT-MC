@@ -156,8 +156,8 @@ jockeys.
 - [x] Thorns, Frost Walker, Soul Speed and Bane of Arthropods' slowness, for players and mobs;
   frosted ice melting, brittle ice cracking under who stands on it
 - [ ] Effects without their effect yet: Infested, Oozing, Weaving, Wind Charged
-- [ ] Goat horns, lodestone compasses, the debug stick, the knowledge book
-- [ ] Adventure mode: `can_break` and `can_place_on`
+- [x] Goat horns, lodestone compasses, the debug stick, the knowledge book
+- [x] Adventure mode: `can_break` and `can_place_on`
 - [ ] Coral dying out of water, sniffer eggs, potent sulfur
 - [x] Blocks cannot be placed inside a mob, a boat, a minecart or an end crystal
 - [ ] Mobs trampling turtle eggs; mobs standing on scaffolding

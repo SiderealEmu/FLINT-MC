@@ -52,6 +52,7 @@ pub mod trial;
 pub mod vibration;
 
 pub use item::ItemStack;
+pub(crate) use sim::special_items::{block_predicates, lodestone_target};
 pub use sim::{CmdSettings, JigsawRequest, SbRequest, Settings, TibRequest, bedrock_structure_actor};
 
 use std::sync::Arc;

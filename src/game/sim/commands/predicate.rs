@@ -708,6 +708,11 @@ impl Sim {
         false
     }
 
+    /// `BlockPredicate.matches` for the block at `pos`.
+    pub(in crate::game::sim) fn block_pred_at(&self, p: &BlockPred, pos: [i32; 3]) -> bool {
+        self.block_state_matches(p, self.world.get_block(pos[0], pos[1], pos[2])) && self.block_entity_matches(p, pos)
+    }
+
     fn block_state_matches(&self, p: &BlockPred, state: u16) -> bool {
         let r = registry();
         let name = r.block_of(state).name;
