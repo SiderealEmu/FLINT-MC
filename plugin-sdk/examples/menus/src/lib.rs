@@ -9,7 +9,10 @@
 //! - `/profile` opens a form with a text line, a switch, a choice and a slider, and
 //!   remembers what was filled in;
 //! - `/hud` shows a boss bar that fills up, a sidebar and (on Java) text around the
-//!   player list; `/hud off` takes them away again.
+//!   player list; `/hud off` takes them away again;
+//! - `/shop` opens an item menu, a chest-like screen whose items are buttons: a click
+//!   takes one, a shift-click takes sixteen, and a clock counts the clicks. `/shop 6`
+//!   opens it six rows high.
 
 use flint_plugin::prelude::*;
 use flint_plugin::{color, storage};
@@ -17,6 +20,9 @@ use std::collections::HashMap;
 
 const KITS: [(&str, &str, u8); 3] = [("Miner", "minecraft:iron_pickaxe", 1), ("Farmer", "minecraft:wheat_seeds", 16), ("Builder", "minecraft:oak_planks", 32)];
 const COLOURS: [&str; 3] = ["Red", "Green", "Blue"];
+/// The shop's goods: the menu slot, the item and what the shop calls it.
+const GOODS: [(u32, &str, &str); 2] = [(11, "minecraft:bread", "bread"), (13, "minecraft:torch", "torches")];
+const CLICKS_SLOT: u32 = 15;
 
 /// What a form a player has open was about.
 enum Asked {
@@ -29,6 +35,9 @@ enum Asked {
 struct Menus {
     /// The forms that are open, by the number `show_form` gave them.
     asked: HashMap<u32, Asked>,
+    /// The shops that are open, by the number `show_menu` gave them: the clicks each
+    /// has seen and the slot of its close button.
+    shops: HashMap<u32, (u32, u32)>,
     /// Who has the HUD on, and how full their bar is (in tenths).
     hud: HashMap<i32, u32>,
     ticker: Option<u32>,
@@ -42,6 +51,10 @@ impl Menus {
             }
             Err(e) => p.send_message(&format!("{}{e}", color::RED)),
         }
+    }
+
+    fn clicks_item(clicks: u32) -> ItemStack {
+        ItemStack::new("minecraft:clock", 1).named(&format!("{}Clicks: {clicks}", color::AQUA))
     }
 
     fn draw_hud(p: &Player, tenths: u32) {
@@ -60,6 +73,7 @@ impl Plugin for Menus {
         Command::new("leave-kit").description("Give your kit back").usage("/leave-kit").register()?;
         Command::new("profile").description("Fill in your profile").usage("/profile").register()?;
         Command::new("hud").description("Show or hide the example HUD").usage("/hud [off]").register()?;
+        Command::new("shop").description("Open the example shop").usage("/shop [rows]").register()?;
         Ok(Menus::default())
     }
 
@@ -89,6 +103,26 @@ impl Plugin for Menus {
                     .slider("Level", 1.0, 10.0, 1.0, 3.0)
                     .submit("Save");
                 self.ask(&p, form, Asked::Profile);
+            }
+            "shop" => {
+                let rows: u8 = args.first().and_then(|a| a.parse().ok()).unwrap_or(3);
+                let close = (rows as u32 * 9).saturating_sub(1);
+                let mut menu = ItemMenu::new(&format!("{}Shop", color::DARK_GRAY), rows);
+                for (slot, item, name) in GOODS {
+                    let good =
+                        ItemStack::new(item, 1).named(&format!("{}Free {name}", color::YELLOW)).lore("§7Click: take one").lore("§7Shift-click: take sixteen");
+                    menu = menu.item(slot, good);
+                }
+                let menu = menu
+                    .item(CLICKS_SLOT, Self::clicks_item(0))
+                    .item(close, ItemStack::new("minecraft:barrier", 1).named(&format!("{}Close", color::RED)))
+                    .fill(ItemStack::new("minecraft:gray_stained_glass_pane", 1).named(" "));
+                match p.show_menu(&menu) {
+                    Ok(number) => {
+                        self.shops.insert(number, (0, close));
+                    }
+                    Err(e) => p.send_message(&format!("{}{e}", color::RED)),
+                }
             }
             "hud" if args.first().is_some_and(|a| a == "off") => {
                 self.hud.remove(&p.id);
@@ -138,6 +172,31 @@ impl Plugin for Menus {
             }
             (_, FormResponse::Closed) => player.send_message(&format!("{}Never mind then", color::GRAY)),
             _ => {}
+        }
+        Outcome::Allow
+    }
+
+    fn on_menu_click(&mut self, player: Player, menu: u32, slot: u32, click: MenuClick) -> Outcome {
+        let Some((clicks, close)) = self.shops.get_mut(&menu) else { return Outcome::Allow };
+        *clicks += 1;
+        if let Some((_, item, name)) = GOODS.iter().find(|g| g.0 == slot) {
+            let count = if click == MenuClick::Shift { 16 } else { 1 };
+            match player.give(item, count) {
+                Ok(()) => player.send_message(&format!("{}You took {count} {name}", color::GREEN)),
+                Err(e) => player.send_message(&format!("{}{e}", color::RED)),
+            }
+        }
+        // The menu is the plugin's to change while it is open.
+        player.set_menu_item(CLICKS_SLOT, Some(&Self::clicks_item(*clicks)));
+        if slot == *close {
+            player.close_menu();
+        }
+        Outcome::Allow
+    }
+
+    fn on_menu_close(&mut self, player: Player, menu: u32) -> Outcome {
+        if let Some((clicks, _)) = self.shops.remove(&menu) {
+            player.send_message(&format!("{}Come again ({clicks} clicks)", color::GRAY));
         }
         Outcome::Allow
     }

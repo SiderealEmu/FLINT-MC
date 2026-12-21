@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math"
 	"net"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -306,6 +307,21 @@ func strictDecode(pool packet.Pool, h packet.Header, payload []byte, shield int3
 	}()
 	if bytes.Equal(out.Bytes(), payload) {
 		return pk, "", true, nil
+	}
+	// The entries of an NBT compound have no order: the encoder writes them in whatever
+	// order Go's map gives that time. Bytes of the same length that decode to the same
+	// packet differ in such an order only, and are as standard as the encoder's own.
+	if out.Len() == len(payload) {
+		again := f()
+		same := false
+		func() {
+			defer func() { _ = recover() }()
+			again.Marshal(protocol.NewReader(bytes.NewBuffer(out.Bytes()), shield, false))
+			same = reflect.DeepEqual(pk, again)
+		}()
+		if same {
+			return pk, "", true, nil
+		}
 	}
 	if len(payload) <= 8192 {
 		reencoded = out.Bytes()

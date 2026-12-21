@@ -69,6 +69,8 @@ join/join/CreativeContent:* (*)  # TODO: Flint's creative inventory is built fro
 */CreativeContent (only-flint)  # Flint sends the creative list to every player; Mojang only when it changes
 */CraftingData (only-flint)  # as above for recipes
 join/join/CraftingData:* (*)  # TODO: Flint's recipe list is built from Java's recipes; ids and a few Bedrock-only recipes differ
+join/join/ItemBlocks[*]:@* (missing)  # items only Mojang's creative inventory or recipes list (the two TODO lines above); the block id of every item both list must match
+join/join/ItemBlocks[*]:@* (extra)  # as above, for items only Flint lists
 join/join/AvailableCommands:* (*)  # Flint offers its own (Java) commands, Mojang's server Bedrock's
 
 # ---------------------------------------------------------------- the player's own state

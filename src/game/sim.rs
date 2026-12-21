@@ -889,6 +889,7 @@ impl Sim {
 
     /// Close a player's screen; `tell` when the server (not the client) closes it.
     fn close_screen(&mut self, id: i32, tell: bool) {
+        self.plugin_menu_closing(id);
         self.lectern_closed(id);
         let Some(p) = self.players.get_mut(&id) else { return };
         let sources = std::mem::take(&mut p.menu.sources);
@@ -1152,6 +1153,11 @@ impl Sim {
                     self.resync(id);
                     return;
                 }
+                // Nor does anyone in a plugin's item menu: the plugin hears the click.
+                if self.plugin_menu_click(id, slot, button, mode) {
+                    return;
+                }
+                let Some(p) = self.players.get(&id) else { return };
                 let stale = state_id != p.inv.state_id;
                 let drops = self.with_view(id, |v| v.click(slot, button, mode)).unwrap_or_default();
                 if stale || mode == mode::QUICK_CRAFT || mode == mode::PICKUP_ALL {
@@ -1165,7 +1171,15 @@ impl Sim {
             }
             ToGame::StackRequest { id, req, actions } => {
                 let Some(p) = self.players.get(&id) else { return };
-                let blocked = if p.dead { Some("dead") } else if p.gamemode == 3 { Some("spectator") } else { None };
+                let blocked = if p.dead {
+                    Some("dead")
+                } else if p.gamemode == 3 {
+                    Some("spectator")
+                } else if self.plugin_menu_request(id, &actions) {
+                    Some("a plugin's item menu")
+                } else {
+                    None
+                };
                 let result = match blocked {
                     Some(e) => Err(e),
                     None => self

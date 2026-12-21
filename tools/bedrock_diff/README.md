@@ -18,7 +18,10 @@ afternoon. Run against that build, bedrock_diff reports all of them.
 - **Field by field comparison.** Each packet is turned into a tree of named fields (entity
   data keys and flags by name, entity ids as roles such as `self` or `player:Bob`) and
   compared with what Mojang's server sent in the same step of the same script: values,
-  packets only one side sends, and how often.
+  packets only one side sends, and how often. Where the two servers' lists differ too much
+  for that (the creative inventory, the recipes), the one thing in them that must match is
+  compared on its own: the block id every item carries (`ItemBlocks`). A chest with another
+  state's id made the game drop the chest recipe.
 - **Behaviour checks.** The client moves the way the game does (it predicts gravity, jumping,
   walking and sprinting from the flags and attributes the server gave it, collides with the
   blocks the server sent, and reports the result in PlayerAuthInput every tick), so a server
