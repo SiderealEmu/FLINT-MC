@@ -88,7 +88,7 @@ fn roar(m: &mut Mob, cx: &mut Cx) {
     hit.sort_by_key(|e| e.id);
     for e in hit {
         if !TYPES[e.ty as usize].is_a(base::ABSTRACTILLAGER) {
-            let damage = Damage { kind: DamageKind::MobAttack, attacker: Some(m.id), direct: Some(m.id), pos: Some(m.pos) };
+            let damage = Damage { kind: DamageKind::MobAttack, attacker: Some(m.id), direct: Some(m.id), pos: Some(m.pos), breach: 0 };
             cx.push(Action::Hurt { target: e.id, amount: 6.0, damage, knockback: None, event_only: false, on_hit: OnHit::default() });
         }
         if !e.player {
