@@ -102,7 +102,7 @@ fn a_bedrock_player_is_shown_the_swing_only_when_the_interaction_responds() {
 #[test]
 fn merging_data_into_a_display_keeps_it_shown_and_sends_only_what_changed() {
     let (mut s, _player, mut rx) = world("display_merge");
-    let d = summon(&mut s, "block_display", "{block_state:{Name:\"minecraft:stone\"}}");
+    let d = summon(&mut s, "block_display", "{block_state:\"minecraft:stone\"}");
     let first = told(&mut s, &mut rx);
     assert_eq!(first.shown, [(d, ty::BLOCK_DISPLAY)]);
     // At spawn the client hears only what is not its default: the block.
