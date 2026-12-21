@@ -280,13 +280,15 @@ impl Sim {
         if removed || now == cmd.last_execution {
             return;
         }
-        let command = cmd.command.clone();
-        let mut success = 0;
-        if command.eq_ignore_ascii_case("Searge") {
-            success = 1;
+        let (command, track) = (cmd.command.clone(), cmd.track_output);
+        // `BaseCommandBlock.performCommand`, with the cart as the command source: what it is
+        // told becomes its last output, which its synced data shows on every message.
+        // (successes, the new last output if it changed, whether a message told the cart)
+        let (success, output, told) = if command.eq_ignore_ascii_case("Searge") {
+            (1, Some(Some(crate::nbt::Tag::String("#itzlipofutzli".into()))), false)
         } else if self.rules.bool("command_blocks_work") && !command.is_empty() {
             let src = commands::Source {
-                origin: commands::Origin::Quiet,
+                origin: commands::Origin::Block,
                 level: 2,
                 entity: Some(id),
                 pos,
@@ -298,17 +300,26 @@ impl Sim {
                 returning: false,
                 dim: self.dim(),
             };
-            // A chain of its own, as for a command someone typed (`performPrefixedCommand`).
-            self.cmd.forks = 0;
-            self.begin_chain();
-            if self.run_command(src, &command) > 0 {
-                success = 1;
-            }
-            self.cmd.ret = None;
-        }
-        if let Some(Cargo::Command(cmd)) = self.mobs.list.get_mut(&id).and_then(|m| mc::cart_mut(m)).map(|c| &mut c.cargo) {
-            cmd.success_count = success;
+            let name = self.display_name(id);
+            let (successes, out) = self.run_as_command_block(src, &command, track, name);
+            let told = out.is_some();
+            (successes, Some(out), told)
+        } else {
+            (0, None, false)
+        };
+        let Some(m) = self.mobs.list.get_mut(&id) else { return };
+        let Some(Cargo::Command(cmd)) = mc::cart_mut(m).map(|c| &mut c.cargo) else { return };
+        cmd.success_count = success;
+        // "Searge" returns before the time is noted.
+        if !command.eq_ignore_ascii_case("Searge") {
             cmd.last_execution = if cmd.update_last_execution { now } else { -1 };
+        }
+        if let Some(out) = output {
+            cmd.last_output = out;
+        }
+        if told {
+            let (command, out) = (cmd.command.clone(), cmd.last_output.clone());
+            mc::sync_command(m, &command, out);
         }
     }
 

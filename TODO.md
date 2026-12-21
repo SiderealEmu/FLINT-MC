@@ -69,8 +69,8 @@ the ender dragon, natural spawning, riding and jockeys.
 - [x] Minecarts of every kind (chest, furnace, hopper, TNT, command block, spawner, which
   spawns mobs as a spawner block does), detector rails noticing them, dispensers placing
   minecarts, hoppers reaching into chest boats and chest minecarts
-- [ ] Minecarts: a command block minecart's last output text, and the experimental minecart
-  improvements (the `minecart_improvements` feature flag)
+- [ ] Minecarts: the experimental minecart improvements (the `minecart_improvements` feature
+  flag)
 - [ ] Boats: the exact order of shoves between two boats that touch
 - [x] Item frames and glow item frames (including maps on walls) and paintings
 - [x] Armour stands (placing, dressing and stripping by where you click, poses, small, invisible and

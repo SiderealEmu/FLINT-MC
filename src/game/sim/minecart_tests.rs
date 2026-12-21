@@ -294,9 +294,14 @@ fn a_live_activator_rail_works_on_each_kind_of_cart() {
     step(&mut t, 5);
     assert_eq!(registry().block_of(t.bs([8, -57, 12])).name, "gold_block");
     assert_eq!(count(&t), 1);
+    // What the command said is the cart's last output, saved and shown in its data.
+    let said = |t: &Sim| format!("{:?}", t.mob_nbt(c).unwrap().get("LastOutput"));
+    let shown = |t: &Sim| format!("{:?}", t.mobs.list[&c].data.get(crate::game::mob::types_gen::meta::MINECART_COMMAND_BLOCK_ID_LAST_OUTPUT));
+    assert!(said(&t).contains("commands.setblock.success") && shown(&t).contains("commands.setblock.success"), "{}", said(&t));
     // Every four ticks again while it stands there; the block is there now, so that fails.
     step(&mut t, 35);
     assert_eq!(count(&t), 0);
+    assert!(said(&t).contains("commands.setblock.failed") && shown(&t).contains("commands.setblock.failed"), "{}", said(&t));
     assert!(t.passengers_of(m).is_empty());
     assert!(matches!(mc::cart(&t.mobs.list[&h]).unwrap().cargo, Cargo::Hopper { enabled: false, .. }));
     assert_eq!(t.mob_nbt(h).unwrap().int("Enabled"), Some(0));

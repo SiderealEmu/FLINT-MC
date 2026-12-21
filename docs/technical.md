@@ -408,8 +408,8 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   from the container over them or from the track every tick; furnace carts burn coal and
   push; TNT carts light on a live activator rail, on fire, after a fall or a crash and
   blow up harder the faster they went, sparing the rails; command block carts run their
-  command on a live activator rail and are edited by operators in creative mode on both
-  editions; spawner carts carry a working spawner, which makes mobs around the block the
+  command on a live activator rail (keeping what it said as their last output, as a
+  command block does) and are edited by operators in creative mode on both editions; spawner carts carry a working spawner, which makes mobs around the block the
   cart is in, as a spawner block does, and tells clients with an entity event. Detector rails notice carts and give
   a comparator the fullness of a chest cart, activator rails shake riders out and switch
   hopper carts off, dispensers set carts on rails, and hoppers, droppers and crafters reach
