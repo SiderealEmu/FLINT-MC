@@ -31,7 +31,7 @@
 # ops.json naming PlugOp at level 4:
 #   python3 tools/plugin_bot.py ops > <server folder>/ops.json
 #   python3 tools/plugin_bot.py host port outdir <server folder>
-import sys, os, io, re, json, struct, time, hashlib, zipfile, urllib.request, urllib.error
+import sys, os, io, re, json, math, struct, time, hashlib, zipfile, urllib.request, urllib.error
 sys.path.insert(0, os.path.dirname(__file__))
 import javabot
 from javabot import vi, rvi, st
@@ -625,6 +625,62 @@ def gems(op, user, out, host, port):
     op.run('effect clear PlugOp')
     op.send(54, struct.pack('>h', 0))
     op.pump(0.3)
+
+SET_ENTITY_DATA = 102
+ITEM_DISPLAY = 75
+
+def display_values(d):
+    """The display values (index 8 to 14) of a SET_ENTITY_DATA body: interpolation
+    start and length, translation, scale and the two rotations, {index: value}."""
+    eid, j = rvi(d, 0)
+    out = {}
+    while j < len(d) and d[j] != 0xff and d[j] <= 14:
+        idx = d[j]; ser, j = rvi(d, j + 1)
+        if ser in (1, 14, 20): v, j = rvi(d, j)
+        elif ser in (0, 8): v = d[j]; j += 1
+        elif ser == 3: v = struct.unpack('>f', d[j:j+4])[0]; j += 4
+        elif ser == 39: v = struct.unpack('>fff', d[j:j+12]); j += 12
+        elif ser == 40: v = struct.unpack('>ffff', d[j:j+16]); j += 16
+        else: break
+        out[idx] = v
+    return eid, out
+
+def gem_cog(op, host, port):
+    """A model of the plugin's own (API 0.16): /gems cog puts a spinning ruby cog over the
+    player's head. Java gets an item display holding the carrier item with the cog as its
+    item model, turned to stand on its edge; the spin is sent ahead as a rotation the
+    client glides to (a turn a second: a quarter turn every five ticks)."""
+    status, body, _ = http(op.pack['url']) if op.pack else (0, b'', {})
+    names = set()
+    try: names = set(zipfile.ZipFile(io.BytesIO(body)).namelist())
+    except zipfile.BadZipFile: pass
+    want = {'assets/gems/items/model/cog.json', 'assets/gems/models/model/cog.json', 'assets/gems/textures/block/model/cog/ruby.png', 'assets/gems/textures/block/model/cog/axle.png'}
+    expect(want <= names, f'the Java pack holds the cog model and its pictures ({sorted(n for n in names if "cog" in n)})')
+    x, y, z = op.pos
+    op.pk.clear()
+    r = op.run('gems cog', 0.2)
+    m = [re.search(r'entity (\d+)', t) for t in r]
+    eid = next((int(k.group(1)) for k in m if k), None)
+    expect(eid is not None, f'/gems cog spawns a cog ({r})')
+    op.pump(1.3)
+    added = [d for p, d in op.pk if p == 1 and rvi(d, 0)[0] == eid]
+    ty, j = rvi(added[0], rvi(added[0], 0)[1] + 16) if added else (None, 0)
+    at = struct.unpack('>ddd', added[0][j:j+24]) if added else None
+    expect(ty == ITEM_DISPLAY and at and abs(at[0] - (math.floor(x) + 0.5)) < 1e-6 and abs(at[1] - (math.floor(y) + 2.5)) < 1e-6,
+           f'the cog is an item display at the middle of the block two over the head (type {ty} at {at})')
+    values = [v for e, v in (display_values(d) for p, d in op.pk if p == SET_ENTITY_DATA) if e == eid]
+    lefts = [v[13] for v in values if 13 in v]
+    # A glide is sent when it changes (the client keeps the last one).
+    glides = [v[9] for v in values if 9 in v]
+    right = [v[14] for v in values if 14 in v]
+    turns = [abs(sum(a * b for a, b in zip(lefts[k], lefts[k + 1]))) for k in range(len(lefts) - 1)]
+    expect(right and max(abs(a - b) for a, b in zip(right[0], (0.0, 1.0, 0.0, 0.0))) < 1e-6, f'its right rotation turns the client\'s half turn back ({right[:1]})')
+    expect(len(lefts) >= 5 and glides and glides[-1] == 5 and all(abs(t - math.cos(math.radians(45))) < 0.01 for t in turns[-3:]),
+           f'it spins: a quarter turn further every five ticks, glided (glides {glides}, steps {[round(t, 3) for t in turns]})')
+    there = f'@e[type=item_display,x={at[0]},y={at[1]},z={at[2]},distance=..0.01,limit=1]' if at else '@e[type=item_display,limit=1]'
+    r = op.run(f'data get entity {there} item')
+    expect(any('"minecraft:item_model": "gems:model/cog"' in t and '"flint:spin": 18.0f' in t for t in r), f'the server keeps the model and its spin in the display\'s item ({r})')
+    op.run(f'kill {there}')
 
 def java_cuts(body):
     """The stonecutter recipes in an update_recipes body: [(input items, (item, count,
@@ -1916,6 +1972,7 @@ def main():
         warden_events(op, folder)
     if has_gems:
         gems(op, user, out, host, port)
+        gem_cog(op, host, port)
     permissions(op, user, folder)
     vanilla_permissions(op, user, folder)
     if has_gems:

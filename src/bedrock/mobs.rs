@@ -70,6 +70,10 @@ mod key {
     pub const TARGET: u32 = 6;
     /// A ghast about to shoot (byte): the client opens its mouth.
     pub const CHARGE_AMOUNT: u32 = 22;
+    /// A spellcaster's particle colour while it casts (ARGB int).
+    pub const SPELL_CASTING_COLOR: u32 = 77;
+    /// Evoker fangs' life (int): the client draws the bite from it.
+    pub const LIFETIME_TICKS: u32 = 78;
     pub const CLOUD_DURATION: u32 = 95;
     pub const CLOUD_CHANGE_RATE: u32 = 97;
     pub const CLOUD_CHANGE_ON_PICKUP: u32 = 98;
@@ -105,6 +109,7 @@ mod bf {
     pub const SHAKING: u32 = 40;
     pub const CHARGED: u32 = 27;
     pub const CHARGING: u32 = 43;
+    pub const CASTING: u32 = 42;
     pub const DANCING: u32 = 51;
     pub const ADMIRING: u32 = 94;
     pub const TRANSFORMING: u32 = 55;
@@ -586,7 +591,7 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         set(bf::ADMIRING, d.admiring);
         out.put(key::CHARGE_AMOUNT, META_T_BYTE, |b| b.u8(if d.charged { 127 } else if charging { 64 } else { 0 }));
     }
-    if matches!(d.ty, ty::PILLAGER | ty::VINDICATOR | ty::RAVAGER) {
+    if matches!(d.ty, ty::PILLAGER | ty::VINDICATOR | ty::RAVAGER | ty::EVOKER | ty::VEX) {
         // BDS 1.26.71 (probe `illager` in tools/bedrock_diff): the target as Target; a
         // vindicator with one is angry; a ravager's bite is a delayed attack; a pillager
         // drawing its crossbow uses it (the living flag, above) with ChargeAmount rising to
@@ -601,6 +606,26 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
             set(bf::FACING_TARGET_TO_RANGE_ATTACK, d.charged);
             out.put(key::CHARGE_AMOUNT, META_T_BYTE, |b| b.u8(if d.charged { 127 } else { d.charge }));
         }
+    }
+    if d.ty == ty::EVOKER {
+        // BDS 1.26.71 (probe `evoker`): Casting while a spell runs, with the spell's particle
+        // colour (Geyser's colours for the three evoker spells, sent with full alpha as BDS
+        // does).
+        let rgb: u32 = match d.get(m::SPELLCASTER_ILLAGER_SPELL_CASTING).as_byte() {
+            1 => 0xB3B3CC,
+            2 => 0x664D59,
+            3 => 0xB38033,
+            _ => 0,
+        };
+        set(bf::CASTING, rgb != 0);
+        let argb = if rgb == 0 { 0 } else { (0xFF00_0000 | rgb) as i32 };
+        out.put(key::SPELL_CASTING_COLOR, META_T_I32, |b| b.zz32(argb));
+    }
+    if d.ty == ty::VEX {
+        set(bf::CHARGING, d.get(m::VEX_FLAGS).as_byte() & 1 != 0);
+    }
+    if d.ty == ty::EVOKER_FANGS {
+        out.put(key::LIFETIME_TICKS, META_T_I32, |b| b.zz32(d.lifetime));
     }
     if d.ty == ty::SKELETON {
         set(bf::SHAKING, d.get(m::SKELETON_STRAY_CONVERSION).as_bool());
@@ -851,6 +876,10 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         // the seat to the server.
         flags = flags & !(1 << bf::HAS_COLLISION | 1 << bf::HAS_GRAVITY) | 1 << bf::DOES_SERVER_AUTH_ONLY_DISMOUNT;
     }
+    if matches!(d.ty, ty::VEX | ty::EVOKER_FANGS) {
+        // BDS 1.26.71: vexes (which fly through blocks) and fangs have neither.
+        flags &= !(1 << bf::HAS_COLLISION | 1 << bf::HAS_GRAVITY);
+    }
     out.put(key::FLAGS, META_T_I64, |b| b.zz64(flags as u64 as i64));
     let two = (flags >> 64) as u64 as i64;
     // A key left out keeps the client's old value: a type whose flags above 63 can all go
@@ -1010,7 +1039,8 @@ pub fn add_actor(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
     let mut b = Vec::with_capacity(256);
     b.zz64(s.id as i64);
     b.uvar64(s.id as u64);
-    b.str(super::display::bedrock_type(s.ty).flatten().unwrap_or(t.bedrock));
+    let model = super::display::model(&s.data);
+    b.str(model.as_ref().map(|(m, _)| m.id.as_str()).or(super::display::bedrock_type(s.ty).flatten()).unwrap_or(t.bedrock));
     let turn = yaw_offset(s.ty);
     let sleep = sleep_of(&s.data);
     let (dx, dz) = sleep.map_or((0.0, 0.0), |o| (o.0, o.1));
@@ -1045,8 +1075,13 @@ pub fn add_actor(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
         meta.put(key::OWNER, META_T_I64, |b| b.zz64(s.spawn_data as i64));
     }
     meta.write(&mut b);
-    b.uvar(0); // int properties
-    b.uvar(0); // float properties
+    match &model {
+        Some((_, look)) => crate::plugin::models::write_properties(&mut b, look),
+        None => {
+            b.uvar(0); // int properties
+            b.uvar(0); // float properties
+        }
+    }
     b.uvar(0); // links: sent on their own (the connection seats passengers it shows)
     b.bool(false); // not riding a block
     let mut out = vec![(ADD_ACTOR, b)];
@@ -1349,8 +1384,14 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
             let mut b = Vec::new();
             b.uvar64(*id as u64);
             metadata(data, *id, [shown.yaw, shown.pitch]).write(&mut b);
-            b.uvar(0);
-            b.uvar(0);
+            match super::display::model(data) {
+                // A plugin model's pose and spin.
+                Some((_, look)) => crate::plugin::models::write_properties(&mut b, &look),
+                None => {
+                    b.uvar(0);
+                    b.uvar(0);
+                }
+            }
             b.uvar64(0);
             out.push((SET_ACTOR_DATA, b));
             let rowing = paddles(data);
@@ -1423,9 +1464,17 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
             if *event == 32 && shown.ty == ty::ARMOR_STAND {
                 out.push(sound("hit", shown.pos, -1, types::get(shown.ty).bedrock, false));
             }
+            // And evoker fangs' bite (BDS 1.26.71 sends "throw" from a little above them, then
+            // "fang").
+            if *event == 4 && shown.ty == ty::EVOKER_FANGS {
+                let p = shown.pos;
+                out.push(sound("throw", [p[0], p[1] + 0.4, p[2]], -1, types::get(shown.ty).bedrock, false));
+                out.push(sound("fang", p, -1, types::get(shown.ty).bedrock, false));
+            }
         }
         // BDS 1.26.71 at the end of a wandering trader's drink.
         MobUpdate::Drank { id, milk } => out.push(actor_event_packet(*id, if *milk { ev::DRINK_MILK } else { ev::DRINK_POTION })),
+        MobUpdate::BedrockAttack { id } => out.push(actor_event_packet(*id, ev::START_ATTACKING)),
         MobUpdate::Damage { id, .. } => out.push(actor_event_packet(*id, ev::HURT)),
         // BDS 1.26.71: a vindicator's blow is an attack event, not a swing; a ravager's
         // comes from its Java entity event 4 alone.
@@ -1494,9 +1543,10 @@ pub fn display_gone(id: i32, ty: u16) -> Option<(u32, Vec<u8>)> {
     (ty == ty::TEXT_DISPLAY).then(|| (super::display::PRIMITIVE_SHAPES, super::display::clear_shape(id)))
 }
 
-/// Whether Bedrock gets no actor for a type (item displays, markers).
-pub fn not_shown(t: u16) -> bool {
-    super::display::hidden(t)
+/// Whether Bedrock gets no actor for an entity (markers, and item displays that show no
+/// plugin model).
+pub fn not_shown(s: &MobSpawn) -> bool {
+    super::display::not_shown(&s.data)
 }
 
 fn actor_event_packet(id: i32, event: u8) -> (u32, Vec<u8>) {

@@ -36,6 +36,8 @@ pub struct Player {
     /// The tick the player last moved more than a hundredth of a block in one step (0: its
     /// last step was smaller); Bedrock shows others as moving from it (stance.rs).
     pub move_tick: u64,
+    /// What Java viewers were last told of this player's position (vanilla `ServerEntity`).
+    pub tracker: super::mob::track::PlayerTracker,
     pub inv: Inventory,
     /// The open screen (the inventory screen when nothing else is open).
     pub menu: super::menu::Menu,
@@ -305,6 +307,7 @@ impl Player {
             tx,
             moved: false,
             move_tick: 0,
+            tracker: Default::default(),
             inv: Inventory::default(),
             menu: super::menu::Menu::inventory(),
             ender: vec![ItemStack::EMPTY; 27],

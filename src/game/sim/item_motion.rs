@@ -818,6 +818,7 @@ impl Sim {
         let ep = e.on_pos(v, 0.2);
         let es = state_at(v, ep);
         let step = if e.on_ground { mblocks::special(es) } else { Special::None };
+        let ore = e.on_ground && super::redstone_ore::is_redstone_ore(es);
         if step == Special::Slime {
             // SlimeBlock.stepOn: nothing that moves slowly up or down slides on.
             let ay = e.vel[1].abs();
@@ -831,6 +832,10 @@ impl Sim {
         let (segs, n) = segments(&e.moves);
         if step == Special::Sculk {
             self.sculk_step_on(ep, es, id);
+        }
+        // RedStoneOreBlock.stepOn.
+        if ore {
+            self.redstone_ore_interact(ep);
         }
         let mut t = Touched::default();
         let mut visited: Vec<P> = Vec::new();

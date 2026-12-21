@@ -3,6 +3,7 @@
 //! (vanilla `ChunkMap.TrackedEntity` and `ServerEntity`).
 
 mod patrols;
+mod spells;
 mod spawner;
 mod traders;
 #[cfg(test)]
@@ -153,6 +154,8 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
     set(Ent::COLD, m.ty == mob::types_gen::id::STRIDER && mob::kinds::strider::is_suffocating(m));
     set(Ent::NO_AI, m.no_ai);
     set(Ent::IN_RAID, mob::kinds::raider::in_raid(m));
+    set(Ent::BLUE_WOOL, m.ty == mob::types_gen::id::SHEEP && mob::kinds::animal::sheep_color(m) == 11);
+    set(Ent::ILLAGER_OWNED, mob::kinds::vex::owned_by_illager(m));
     set(Ent::NOT_HUNTABLE, m.ty == mob::types_gen::id::HOGLIN && !mob::kinds::hoglin::can_be_hunted(m));
     set(Ent::HURT_RECENTLY, m.ai.mind.has(mob::brain::Mem::HurtBy));
     set(Ent::HUNTED_RECENTLY, m.ai.mind.has(mob::brain::Mem::HuntedRecently));
@@ -175,7 +178,8 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
         max_health: m.max_health(),
         hands: [id(slot::MAINHAND), id(slot::OFFHAND)],
         armor: [id(slot::FEET), id(slot::LEGS), id(slot::CHEST), id(slot::HEAD)],
-        owner: m.owner,
+        // A vex's summoner counts as its owner for ally checks (it is not tamed).
+        owner: m.owner.or_else(|| mob::kinds::vex::owner_uuid(m)),
         target: m.target,
         looting: m.equipment[slot::MAINHAND].enchantment("looting") as u8,
         team: m.team.clone(),
@@ -1109,6 +1113,11 @@ impl Sim {
                 Action::Spawn(s) => {
                     self.add_mob(*s.0);
                 }
+                Action::SpawnInTeam { team, mob } => {
+                    self.join_team(&mob.0.uuid.to_string(), &team);
+                    self.add_mob(*mob.0);
+                }
+                Action::Wololo { id } => self.wololo(id),
                 Action::ChargedKill { creeper, pos, items } => {
                     let fresh = self.mobs.list.get_mut(&creeper).and_then(|c| match &mut c.kind {
                         mob::kinds::Kind::Creeper { dropped_skulls, .. } if !*dropped_skulls => {
@@ -1165,6 +1174,7 @@ impl Sim {
                     }
                 }
                 Action::Drank { id, milk } => updates.push(MobUpdate::Drank { id, milk }),
+                Action::BedrockAttack { id } => updates.push(MobUpdate::BedrockAttack { id }),
                 Action::EntityEvent { id, event } => {
                     if event == 3 {
                         // The death animation: plugins hear of a mob's death here.
@@ -1340,6 +1350,9 @@ impl Sim {
                     let state = self.world.get_block(pos[0], pos[1], pos[2]);
                     if Self::reacts_to_entities(state) {
                         self.entity_inside_block(pos, state);
+                    } else if super::redstone_ore::is_redstone_ore(state) {
+                        // `RedStoneOreBlock.stepOn` (mob/motion.rs `step_on`).
+                        self.redstone_ore_interact(pos);
                     } else if let Some(m) = self.mobs.list.get(&by).filter(|_| super::flora::is_big_dripleaf(state)) {
                         let (y, ground) = (m.pos[1], m.on_ground);
                         self.dripleaf_stood_on(pos, y, ground);

@@ -22,7 +22,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.15.0";
+pub const API_VERSION: &str = "0.16.0";
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -325,7 +325,7 @@ impl Runtime {
         Some(Runtime { plugins, deadline, commands_dirty: true })
     }
 
-    /// Ask every plugin what it adds to the game: its items, blocks, icons, recipes and loot changes, each with the
+    /// Ask every plugin what it adds to the game: its items, blocks, icons, recipes, loot changes and models, each with the
     /// plugin's id. The server is not there yet during this call (see `NoServer`).
     pub fn content(&mut self) -> content::Declared {
         let deadline = self.deadline;
@@ -337,6 +337,7 @@ impl Runtime {
                 out.icons.extend(c.icons.into_iter().map(|ic| (p.info.id.clone(), ic)));
                 out.recipes.extend(c.recipes.into_iter().map(|r| (p.info.id.clone(), r)));
                 out.loot.extend(c.loot.into_iter().map(|l| (p.info.id.clone(), l)));
+                out.models.extend(c.models.into_iter().map(|m| (p.info.id.clone(), m)));
             }
         }
         out
@@ -949,6 +950,15 @@ impl State {
         }
         Ok(())
     }
+
+    /// Entity `id` shows one of this plugin's models (another plugin's are that plugin's).
+    fn own_model(&mut self, id: i32) -> Result<(), String> {
+        match self.host().model_of(id) {
+            Some(m) if m.split_once(':').is_some_and(|(ns, _)| ns == self.id) => Ok(()),
+            Some(m) => Err(format!("{m} is not a model of this plugin's own")),
+            None => Err(format!("entity {id} is not a model")),
+        }
+    }
 }
 
 /// The server functions a plugin calls (its imports).
@@ -1154,6 +1164,35 @@ impl server::Host for State {
 
     fn set_item_entity(&mut self, id: i32, item: ItemStack) -> Result<(), String> {
         self.host().set_item_entity(id, &item)
+    }
+
+    fn spawn_model(&mut self, model: String, at: Location, pose: ModelPose) -> Result<i32, String> {
+        // A bare name is the plugin's own model; another plugin's is that plugin's to use.
+        let id = if model.contains(':') { model } else { format!("{}:{model}", self.id) };
+        if id.split_once(':').is_none_or(|(ns, _)| ns != self.id) {
+            return Err(format!("{id} is not a model of this plugin's own"));
+        }
+        if ![at.x, at.y, at.z].iter().all(|c| c.is_finite()) || !pose.x.is_finite() || !pose.y.is_finite() {
+            return Err("the place and pose must be numbers".into());
+        }
+        self.host().spawn_model(&id, at, pose)
+    }
+
+    fn pose_model(&mut self, id: i32, pose: ModelPose) -> Result<(), String> {
+        self.own_model(id)?;
+        if !pose.x.is_finite() || !pose.y.is_finite() {
+            return Err("the pose must be numbers".into());
+        }
+        self.host().pose_model(id, pose)
+    }
+
+    fn spin_model(&mut self, id: i32, axis: ModelAxis, degrees: f32) -> Result<(), String> {
+        self.own_model(id)?;
+        if !degrees.is_finite() {
+            return Err("the spin must be a number".into());
+        }
+        let max = super::models::MAX_SPIN;
+        self.host().spin_model(id, axis, degrees.clamp(-max, max))
     }
 
     fn get_block(&mut self, pos: BlockPos) -> String {

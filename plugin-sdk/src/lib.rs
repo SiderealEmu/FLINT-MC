@@ -52,10 +52,11 @@ pub mod bindings {
 pub use bindings::flint::plugin::types::{
     ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockMaterial, BlockPos, BlockTurn, Book, BossBar,
     BrewingInput, ButtonForm, ChatOutcome, ChunkPos, CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon,
-    CustomItem, CustomRecipe, DbRows, DbValue, Dimension, Direction, DropdownField, Edition, Effect, Enchantment, Entity, ExplodeOutcome, FoodSpec, Form,
-    FormField, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, Location, LogLevel,
-    LoginOutcome, LootChange, LootEdit, LootEntry, LootPool, MenuClick, MenuItem, Outcome, PermissionSpec, Player, PluginInfo, ProjectileHit, RecipeInput,
-    ServerInfo, ShapedInput, SignOutcome, SliderField, SmithingInput, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Vec3, Weather,
+    CustomItem, CustomModel, CustomRecipe, DbRows, DbValue, Dimension, Direction, DropdownField, Edition, Effect, Enchantment, Entity, ExplodeOutcome,
+    FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, Location,
+    LogLevel, LoginOutcome, LootChange, LootEdit, LootEntry, LootPool, MenuClick, MenuItem, ModelAxis, ModelPose, Outcome, PermissionSpec, Player, PluginInfo,
+    ProjectileHit, RecipeInput, ServerInfo, ShapedInput, SignOutcome, SliderField, SmithingInput, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec,
+    ToolTier, Vec3, Weather,
 };
 
 /// What a plugin can ask of the server.
@@ -68,10 +69,10 @@ pub mod prelude {
     pub use crate::server;
     pub use crate::{
         ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrops, BlockMaterial, BlockPos, BlockTurn, Book, BossBar, ChatOutcome,
-        ChunkPos, Command, CommandSender, Content, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomRecipe, DbRows, DbValue, Dimension, Direction,
-        Edition, Effect, Enchantment, Entity, ExplodeOutcome, FoodSpec, Form, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, ItemMenu,
-        ItemStack, Location, LoginOutcome, LootChange, LootPool, MenuClick, Outcome, Player, Plugin, ProjectileHit, SignOutcome, Toast, ToolKind, ToolLevel,
-        ToolSpec, ToolTier, Vec3, Weather,
+        ChunkPos, Command, CommandSender, Content, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe, DbRows, DbValue, Dimension,
+        Direction, Edition, Effect, Enchantment, Entity, ExplodeOutcome, FoodSpec, Form, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse,
+        ItemMenu, ItemStack, Location, LoginOutcome, LootChange, LootPool, MenuClick, ModelAxis, ModelPose, Outcome, Player, Plugin, ProjectileHit,
+        SignOutcome, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Vec3, Weather,
     };
     pub use crate::{db, http, permission};
 }
@@ -612,9 +613,14 @@ impl Entity {
 }
 
 impl Content {
-    /// Nothing yet: add to it with `item`, `block`, `icon`, `recipe` and `loot`.
+    /// Nothing yet: add to it with `item`, `block`, `icon`, `recipe`, `loot` and `model`.
     pub fn new() -> Content {
-        Content { items: Vec::new(), blocks: Vec::new(), icons: Vec::new(), recipes: Vec::new(), loot: Vec::new() }
+        Content { items: Vec::new(), blocks: Vec::new(), icons: Vec::new(), recipes: Vec::new(), loot: Vec::new(), models: Vec::new() }
+    }
+    /// A model to put into the world with `server::spawn_model`.
+    pub fn model(mut self, model: CustomModel) -> Content {
+        self.models.push(model);
+        self
     }
     /// A change to one of the game's loot tables (or every table in a folder).
     pub fn loot(mut self, change: LootChange) -> Content {
@@ -645,6 +651,51 @@ impl CustomIcon {
     /// [`icon`] gives the text that shows it.
     pub fn new(name: &str, texture: &[u8]) -> CustomIcon {
         CustomIcon { name: name.to_string(), texture: texture.to_vec() }
+    }
+}
+
+impl CustomModel {
+    /// A model of this plugin's own: its name within the plugin (`cog` makes
+    /// `<plugin id>:cog`) and its shape as a Java block model's JSON
+    /// (`include_str!("cog.json")`, as Blockbench exports it). Add the pictures its
+    /// faces name with `texture`.
+    pub fn new(name: &str, model_json: &str) -> CustomModel {
+        CustomModel { name: name.to_string(), model: model_json.to_string(), textures: Vec::new() }
+    }
+    /// The picture a face names as `#key`: PNG file bytes, square, 16x16 to 64x64.
+    pub fn texture(mut self, key: &str, png: &[u8]) -> CustomModel {
+        self.textures.push((key.to_string(), png.to_vec()));
+        self
+    }
+}
+
+impl ModelPose {
+    /// Standing as it was made.
+    pub const UPRIGHT: ModelPose = ModelPose { x: 0.0, y: 0.0 };
+    /// Turned `x` degrees round the east-west line, then `y` round the vertical, as a
+    /// block state's model is.
+    pub fn new(x: f32, y: f32) -> ModelPose {
+        ModelPose { x, y }
+    }
+    /// A model made lying along y (a shaft standing up) turned to lie along `axis`, as a
+    /// log is.
+    pub fn along(axis: ModelAxis) -> ModelPose {
+        match axis {
+            ModelAxis::X => ModelPose { x: 90.0, y: 90.0 },
+            ModelAxis::Y => ModelPose::UPRIGHT,
+            ModelAxis::Z => ModelPose { x: 90.0, y: 0.0 },
+        }
+    }
+    /// A model made facing north turned to face `direction`, as a dispenser is.
+    pub fn facing(direction: Direction) -> ModelPose {
+        match direction {
+            Direction::North => ModelPose::UPRIGHT,
+            Direction::East => ModelPose { x: 0.0, y: 90.0 },
+            Direction::South => ModelPose { x: 0.0, y: 180.0 },
+            Direction::West => ModelPose { x: 0.0, y: 270.0 },
+            Direction::Up => ModelPose { x: 270.0, y: 0.0 },
+            Direction::Down => ModelPose { x: 90.0, y: 0.0 },
+        }
     }
 }
 

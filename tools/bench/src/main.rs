@@ -12,7 +12,6 @@ use tokio::net::TcpStream;
 
 const PROTOCOL: i32 = 779;
 
-#[derive(Default)]
 struct Stats {
     joined: AtomicUsize,
     failed: AtomicUsize,
@@ -20,6 +19,22 @@ struct Stats {
     packets: AtomicU64,
     chunks: AtomicU64,
     join_ms: std::sync::Mutex<Vec<u64>>,
+    /// Play-state packets and wire bytes (length prefix included, after compression) per packet id.
+    by_id: [(AtomicU64, AtomicU64); 256],
+}
+
+impl Default for Stats {
+    fn default() -> Self {
+        Self {
+            joined: AtomicUsize::new(0),
+            failed: AtomicUsize::new(0),
+            bytes: AtomicU64::new(0),
+            packets: AtomicU64::new(0),
+            chunks: AtomicU64::new(0),
+            join_ms: Default::default(),
+            by_id: std::array::from_fn(|_| (AtomicU64::new(0), AtomicU64::new(0))),
+        }
+    }
 }
 
 fn put_var(out: &mut Vec<u8>, v: i32) {
@@ -137,6 +152,7 @@ impl Conn {
                 let len = len as usize;
                 if avail.len() >= i + len {
                     let frame = avail[i..i + len].to_vec();
+                    let wire = (i + len) as u64;
                     self.start += i + len;
                     if self.start > 1 << 20 {
                         self.buf.drain(..self.start);
@@ -159,6 +175,9 @@ impl Conn {
                     };
                     let mut k = 0;
                     let id = get_var(&data, &mut k).unwrap_or(-1);
+                    let slot = &self.stats.by_id[(id as usize) & 0xff];
+                    slot.0.fetch_add(1, Relaxed);
+                    slot.1.fetch_add(wire, Relaxed);
                     return Ok((id, data[k..].to_vec()));
                 }
             }
@@ -375,8 +394,12 @@ async fn main() {
     let mut j = stats.join_ms.lock().unwrap().clone();
     j.sort();
     let pct = |p: f64| if j.is_empty() { 0 } else { j[((j.len() - 1) as f64 * p) as usize] };
+    // Top packet ids by wire bytes: [id, packets, bytes].
+    let mut ids: Vec<(usize, u64, u64)> = stats.by_id.iter().enumerate().map(|(i, (p, b))| (i, p.load(Relaxed), b.load(Relaxed))).filter(|t| t.2 > 0).collect();
+    ids.sort_by_key(|t| std::cmp::Reverse(t.2));
+    let top: Vec<String> = ids.iter().take(10).map(|(i, p, b)| format!("[{i},{p},{b}]")).collect();
     println!(
-        "{{\"bots\":{n},\"joined\":{},\"failed\":{},\"join_ms_p50\":{},\"join_ms_p95\":{},\"rx_mb\":{:.1},\"packets\":{},\"chunks\":{},\"elapsed_s\":{:.1}}}",
+        "{{\"bots\":{n},\"joined\":{},\"failed\":{},\"join_ms_p50\":{},\"join_ms_p95\":{},\"rx_mb\":{:.1},\"packets\":{},\"chunks\":{},\"elapsed_s\":{:.1},\"top_ids\":[{}]}}",
         stats.joined.load(Relaxed),
         stats.failed.load(Relaxed),
         pct(0.5),
@@ -384,6 +407,7 @@ async fn main() {
         stats.bytes.load(Relaxed) as f64 / 1e6,
         stats.packets.load(Relaxed),
         stats.chunks.load(Relaxed),
-        started.elapsed().as_secs_f64()
+        started.elapsed().as_secs_f64(),
+        top.join(",")
     );
 }

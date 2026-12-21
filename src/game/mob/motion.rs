@@ -1260,7 +1260,8 @@ pub fn block_effects(m: &mut Mob, cx: &mut Cx) {
 /// `applyEffectsFromBlocks(movements, accumulateFallDistance)`: the block effects along
 /// `moves` (None: the moves recorded this tick), counting the way down as a fall or not.
 pub fn block_effects_with(m: &mut Mob, cx: &mut Cx, given: Option<Vec<([f64; 3], [f64; 3])>>, accumulate_fall: bool) {
-    if m.removed || m.no_physics {
+    // `isAffectedByBlocks`: a vex, which flies through blocks, still feels them.
+    if m.removed || (m.no_physics && m.ty != super::types_gen::id::VEX) {
         return;
     }
     let recorded = given.is_none();
@@ -1559,7 +1560,8 @@ fn step_on(m: &mut Mob, cx: &mut Cx, p: [i32; 3], s: u16) {
         // Sculk sensors and shriekers feel what stands on them (sim/sculk.rs).
         Special::Sculk => cx.push(super::Action::StepOn { pos: p, by: m.id }),
         _ => {
-            if block_name(s) == "redstone_ore" || block_name(s) == "deepslate_redstone_ore" {
+            // RedStoneOreBlock.stepOn: not a careful (sneaking) step.
+            if (block_name(s) == "redstone_ore" || block_name(s) == "deepslate_redstone_ore") && !m.crouching {
                 cx.push(super::Action::Touch { pos: p, by: m.id });
             }
         }
