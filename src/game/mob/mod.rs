@@ -169,6 +169,8 @@ pub struct OnHit {
     pub sound: Option<HitSound>,
     /// Toss the target (hoglins and zoglins).
     pub throw: Option<Throw>,
+    /// Push the target up by this much, less its knockback resistance (iron golems: 0.4).
+    pub lift: f64,
 }
 
 /// `HoglinBase.throwTarget`: a hoglin's or zoglin's hit tosses its target. The attacker
@@ -437,6 +439,12 @@ pub enum Action {
     EntityEvent {
         id: i32,
         event: u8,
+    },
+    /// `spawnGolemIfNeeded` from a panicking villager (`VillagerPanicTrigger`, every 100
+    /// ticks): `needed` villagers nearby must want a golem.
+    SummonGolem {
+        villager: i32,
+        needed: usize,
     },
     /// A mob finished drinking a potion or milk. Java clients get nothing; Bedrock's own
     /// server sends an actor event (drink potion, drink milk) at that moment.

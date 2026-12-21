@@ -37,6 +37,7 @@ pub mod tame;
 pub mod trader_llama;
 pub mod wolf;
 pub mod villager;
+pub mod iron_golem;
 pub mod wandering_trader;
 pub mod witch;
 pub mod drowned;
@@ -511,6 +512,8 @@ pub trait Behavior: Sync + Send {
     fn touched_by_players(&self) -> bool {
         false
     }
+    /// `doPush`, for each entity it shoves (iron golems pick fights with monsters).
+    fn do_push(&self, m: &mut Mob, other: &Ent) {}
     /// `playerTouch`: a player's box, grown by 1, 0.5 and 1 blocks, overlaps the mob.
     fn player_touch(&self, m: &mut Mob, cx: &mut Cx, player: &Ent) {}
     /// A `tickDeath` override (the ender dragon rises and drops experience); true when handled.
@@ -822,6 +825,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::ZOMBIE_VILLAGER => return &zombie::ZOMBIE_VILLAGER,
         id::ZOMBIFIED_PIGLIN => return &zombie::ZOMBIFIED_PIGLIN,
         id::VILLAGER => return &villager::VILLAGER,
+        id::IRON_GOLEM => return &iron_golem::IRON_GOLEM,
         id::WANDERING_TRADER => return &wandering_trader::WANDERING_TRADER,
         id::TRADER_LLAMA => return &trader_llama::TRADER_LLAMA,
         id::SKELETON => return &skeleton::SKELETON,
