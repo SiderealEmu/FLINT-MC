@@ -69,6 +69,8 @@ fn main() {
         folder: cfg.plugins.folder.clone().into(),
         max_memory_mb: cfg.plugins.max_memory_mb,
         timeout_ms: cfg.plugins.timeout_ms,
+        database_max_mb: cfg.plugins.database_max_mb,
+        network: std::sync::Arc::new(plugin::net::Policy::parse(&cfg.plugins.network)),
         ..Default::default()
     };
     plugin::preload(&plugins);

@@ -1,0 +1,14 @@
+[package]
+name = "bank"
+version = "0.1.0"
+edition = "2024"
+description = "Coins kept in the plugin's own database; payments can be posted to a web address (allow its host for plugin bank in [plugins.network])"
+authors = ["SiderealEmu"]
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+flint-plugin = { path = "../.." }

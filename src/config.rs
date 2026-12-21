@@ -318,11 +318,25 @@ pub struct PluginsConfig {
     pub require_pack: bool,
     /// Where Java clients download that pack. Empty: from this server's own Java port.
     pub java_pack_url: String,
+    /// How big each plugin's database may grow (MB).
+    pub database_max_mb: u32,
+    /// `[plugins.network]`: plugin id (or `*`, every plugin) to the hosts it may send web
+    /// requests to. Plugins have no network access without an entry.
+    pub network: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 impl Default for PluginsConfig {
     fn default() -> Self {
-        Self { enabled: true, folder: "plugins".into(), max_memory_mb: 64, timeout_ms: 1000, require_pack: false, java_pack_url: String::new() }
+        Self {
+            enabled: true,
+            folder: "plugins".into(),
+            max_memory_mb: 64,
+            timeout_ms: 1000,
+            require_pack: false,
+            java_pack_url: String::new(),
+            database_max_mb: 256,
+            network: Default::default(),
+        }
     }
 }
 
@@ -626,6 +640,16 @@ require_pack = false
 # joined with). If that cannot work for your setup (a proxy in front that only passes the
 # game), host the file plugins/resource.packs/java.zip yourself and put its http(s) address here.
 java_pack_url = ""
+# Every plugin may keep a SQL database of its own (plugins/sqlite.databases/<id>.sqlite).
+# How big one may grow, in MB.
+database_max_mb = 256
+
+# Plugins have no network access unless you list, for a plugin's id, the hosts it may send
+# web requests to ("*" as the id: every plugin). "host" allows the usual port only;
+# "host:8080", "host:*" and "*.example.org" work too. A "*" pattern never reaches this
+# machine or your local network: write such a host out in full to allow it.
+[plugins.network]
+# webhooks = ["discord.com", "api.example.org:8443"]
 
 # Device-aware tuning: Flint fits what each player is sent to their device and connection.
 # Bedrock clients say what they run on (platform, model, memory, the view distance the

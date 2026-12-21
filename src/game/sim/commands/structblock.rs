@@ -717,6 +717,13 @@ mod tests {
         SbRequest { update, mode, name: name.into(), offset, size, mirror: 0, rotation: 0, data: String::new(), ignore_entities: true, strict: false, show_air: false, show_bb: true, integrity: 1.0, seed: 0 }
     }
 
+    /// A test world whose saved templates no other test world's pack reload can clear
+    /// while the guard is held.
+    fn guarded(name: &str) -> (super::super::super::redstone_tests::TestSim, std::sync::MutexGuard<'static, ()>) {
+        let s = sim(name);
+        (s, template::TEST_GUARD.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
     fn master(s: &mut Sim, id: i32) {
         s.players.get_mut(&id).unwrap().gamemode = 1;
         let name = s.players[&id].snap.name.to_string();
@@ -735,7 +742,7 @@ mod tests {
     /// Vanilla's `loadAdditional`: defaults, clamps, and the block follows the mode.
     #[test]
     fn loaded_data_is_read_whole_and_the_block_shows_the_mode() {
-        let mut s = sim("structblock-load");
+        let (mut s, _guard) = guarded("structblock-load");
         s.console_command("setblock 3 -60 0 structure_block", false);
         assert_eq!(data(&mut s, [3, -60, 0]).mode, Mode::Load, "a new block has its state's mode");
         s.console_command("setblock 3 -60 0 structure_block[mode=save]{name:\"flint:t\",posX:99,sizeY:-4,sizeX:3}", false);
@@ -752,7 +759,7 @@ mod tests {
     /// leave what was there.
     #[test]
     fn a_saved_box_loads_elsewhere() {
-        let mut s = sim("structblock-save-load");
+        let (mut s, _guard) = guarded("structblock-save-load");
         let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
         master(&mut s, id);
         for c in [
@@ -803,7 +810,7 @@ mod tests {
     /// it; the loader's settings must not come back on top.
     #[test]
     fn a_structure_holding_its_block_replaces_the_loader() {
-        let mut s = sim("structblock-self");
+        let (mut s, _guard) = guarded("structblock-self");
         let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
         master(&mut s, id);
         s.console_command("setblock 5 -60 5 structure_block[mode=save]", false);
@@ -819,7 +826,7 @@ mod tests {
 
     #[test]
     fn corners_give_the_size() {
-        let mut s = sim("structblock-corners");
+        let (mut s, _guard) = guarded("structblock-corners");
         let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
         master(&mut s, id);
         for c in [
@@ -840,7 +847,7 @@ mod tests {
 
     #[test]
     fn only_game_masters_edit_and_redstone_triggers() {
-        let mut s = sim("structblock-power");
+        let (mut s, _guard) = guarded("structblock-power");
         let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
         s.console_command("setblock 5 -60 5 structure_block[mode=save]{mode:\"SAVE\",name:\"flint:p\",posY:1,sizeX:1,sizeY:1,sizeZ:1}", false);
         s.console_command("setblock 5 -59 5 diamond_block", false);
