@@ -1450,6 +1450,8 @@ impl Conn {
 
     pub(super) fn spawn_entity(&mut self, e: &EntitySnapshot) {
         if self.stage != Stage::Playing || !self.loaded.contains(&ChunkPos::of_block(e.pos[0].floor() as i32, e.pos[2].floor() as i32)) {
+            // Not before the client has its chunk: it goes out with it (`entities_in_chunks`).
+            self.pending_entities.insert(e.id, e.clone());
             return;
         }
         self.entities.insert(e.id);
@@ -1552,8 +1554,26 @@ impl Conn {
         }
     }
 
+    /// Entities the game showed before the client had their chunk go out with it.
+    pub(super) fn entities_in_chunks(&mut self, sent: &[ChunkPos]) {
+        if self.stage != Stage::Playing || self.pending_entities.is_empty() {
+            return;
+        }
+        let mut here: Vec<i32> = self.pending_entities.values().filter(|e| sent.contains(&ChunkPos::of_block(e.pos[0].floor() as i32, e.pos[2].floor() as i32))).map(|e| e.id).collect();
+        here.sort_unstable();
+        for id in here {
+            if let Some(e) = self.pending_entities.remove(&id) {
+                self.spawn_entity(&e);
+            }
+        }
+    }
+
     pub(super) fn entities_moved(&mut self, moves: &[(i32, [f64; 3], [f64; 3])]) {
         for &(id, p, v) in moves {
+            if let Some(e) = self.pending_entities.get_mut(&id) {
+                (e.pos, e.vel) = (p, v);
+                continue;
+            }
             if !self.entities.contains(&id) {
                 continue;
             }

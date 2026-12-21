@@ -240,6 +240,8 @@ pub enum Event {
     /// Crack overlay (0..=9, or -1 to clear) on a block someone is mining.
     /// Crack overlay stage 0..9 (-1 clears it); `ticks` is the expected total break time.
     BreakProgress { by: i32, x: i32, y: i32, z: i32, stage: i8, ticks: u16 },
+    /// An item, orb, falling block or lit TNT came within this player's range (sent to
+    /// that player only; the rest of these events go to everyone).
     EntitySpawned(EntitySnapshot),
     /// Entities whose motion changed: position and velocity (clients simulate in between).
     EntitiesMoved(Vec<(i32, [f64; 3], [f64; 3])>),
@@ -450,7 +452,6 @@ pub struct JoinInfo {
     pub world: Arc<crate::world::World>,
     pub gamemode: u8,
     pub others: Vec<PlayerSnapshot>,
-    pub entities: Vec<EntitySnapshot>,
     /// The game time and every world clock.
     pub time: time::TimeSync,
     /// Rain and thunder strengths (0 to 1) when it is raining, else None.
@@ -466,9 +467,9 @@ pub struct DimChange {
     pub gamemode: u8,
     /// The player died and respawns here (the client starts over instead of keeping data).
     pub respawn: bool,
-    /// Players and entities already in the new dimension.
+    /// Players already in the new dimension. (Items, orbs and the like come as the game
+    /// shows them, `EntitySpawned`, as they do after a join.)
     pub others: Vec<PlayerSnapshot>,
-    pub entities: Vec<EntitySnapshot>,
     pub time: time::TimeSync,
     pub weather: Option<(f32, f32)>,
 }

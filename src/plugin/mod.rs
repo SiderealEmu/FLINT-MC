@@ -20,6 +20,7 @@ pub mod content;
 pub mod db;
 pub mod net;
 pub mod perms;
+pub mod recipes;
 mod runtime;
 mod zip;
 pub use runtime::Runtime;
@@ -83,7 +84,10 @@ pub fn preload(s: &Settings) {
     // Done, whatever comes of it: the game does not load the same files a second time.
     s.preloaded.1.store(true, std::sync::atomic::Ordering::Release);
     let Some(mut rt) = Runtime::load(s) else { return };
-    let checked = content::check(rt.content());
+    let mut declared = rt.content();
+    let declared_recipes = std::mem::take(&mut declared.recipes);
+    let checked = content::check(declared);
+    let recipes = recipes::check(declared_recipes, &checked.item_stacks());
     // Blocks first: every block table is built from the block registry, and the registry
     // is built the first time anything asks for it, which building the packs does.
     let customs = checked.customs();
@@ -109,18 +113,28 @@ pub fn preload(s: &Settings) {
         }
         content::install(reg);
     }
+    // After the content: recipes make plugin items' stacks.
+    if !recipes.is_empty() {
+        log::info!("Plugins add {} recipe(s)", recipes.len());
+        recipes::install(recipes);
+    }
     *s.preloaded.0.lock() = Some(Box::new(rt));
 }
 
 /// Whether freshly loaded plugins (a reload) declare other content than the server
 /// started with, which stays as it is until a restart.
 pub fn content_differs(rt: &mut Runtime) -> bool {
-    let fresh = content::Registry::build(content::check(rt.content()), crate::bedrock::first_custom_item_id());
-    match (content::get(), fresh) {
-        (None, None) => false,
-        (Some(have), Some(new)) => !have.same_as(&new),
-        _ => true,
-    }
+    let mut declared = rt.content();
+    let declared_recipes = std::mem::take(&mut declared.recipes);
+    let checked = content::check(declared);
+    let fresh_recipes = recipes::check(declared_recipes, &checked.item_stacks());
+    let fresh = content::Registry::build(checked, crate::bedrock::first_custom_item_id());
+    let same = match (content::get(), fresh) {
+        (None, None) => true,
+        (Some(have), Some(new)) => have.same_as(&new),
+        _ => false,
+    };
+    !same || recipes::get() != fresh_recipes.as_slice()
 }
 
 /// Kinds of events, as bits of a mask: which ones some plugin wants.

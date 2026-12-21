@@ -447,9 +447,9 @@ impl Sim {
         e.sent_pos = pos;
         e.on_ground = false;
         self.enter(to);
-        self.broadcast(Event::EntitySpawned(e.snapshot(id)));
         self.entities.insert(id, e);
         self.item_index.0 = u64::MAX;
+        self.show_entity(id);
         self.enter(from);
     }
 

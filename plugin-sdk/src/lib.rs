@@ -51,9 +51,9 @@ pub mod bindings {
 
 pub use bindings::flint::plugin::types::{
     BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockMaterial, BlockPos, Book, BossBar, ButtonForm, ChatOutcome, CommandSender, CommandSpec,
-    ConfirmForm, Content, CustomBlock, CustomIcon, CustomItem, DbRows, DbValue, Dimension, DropdownField, Edition, Effect, Enchantment, Entity, ExplodeOutcome,
+    ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomRecipe, DbRows, DbValue, Dimension, DropdownField, Edition, Effect, Enchantment, Entity, ExplodeOutcome,
     Form, FormField, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, InputForm, ItemMenu, ItemStack, Location, LogLevel, LoginOutcome,
-    MenuClick, MenuItem, Outcome, PermissionSpec, Player, PluginInfo, ServerInfo, SliderField, TextField, Toast, ToggleField, ToolLevel, Vec3, Weather,
+    MenuClick, MenuItem, Outcome, PermissionSpec, Player, PluginInfo, RecipeInput, ServerInfo, ShapedInput, SliderField, TextField, Toast, ToggleField, ToolLevel, Vec3, Weather,
 };
 
 /// What a plugin can ask of the server.
@@ -65,8 +65,8 @@ pub mod server {
 pub mod prelude {
     pub use crate::server;
     pub use crate::{
-        BarColor, BarStyle, BlockCause, BlockDrops, BlockMaterial, BlockPos, Book, BossBar, ChatOutcome, Command, CommandSender, Content, CustomBlock,
-        CustomIcon, CustomItem, DbRows, DbValue, Dimension, Edition, Effect, Enchantment, Entity, ExplodeOutcome, Form, FormResponse, FormValue, GameMode, Hand,
+        BarColor, BarStyle, BlockCause, BlockDrops, BlockMaterial, BlockPos, Book, BossBar, ChatOutcome, Command, CommandSender, Content, CookingStation,
+        CustomBlock, CustomIcon, CustomItem, CustomRecipe, DbRows, DbValue, Dimension, Edition, Effect, Enchantment, Entity, ExplodeOutcome, Form, FormResponse, FormValue, GameMode, Hand,
         HttpRequest, HttpResponse, ItemMenu, ItemStack, Location, LoginOutcome, MenuClick, Outcome, Player, Plugin, Toast, ToolLevel, Vec3, Weather,
     };
     pub use crate::{db, http, permission};
@@ -111,8 +111,8 @@ pub trait Plugin: 'static {
         Self: Sized;
     /// The server is stopping or the plugin is being reloaded.
     fn disable(&mut self) {}
-    /// The items and blocks this plugin adds to the game. Flint asks once while it
-    /// starts, before `enable` and before the world is open (calls into the server do
+    /// The items, blocks and recipes this plugin adds to the game. Flint asks once while
+    /// it starts, before `enable` and before the world is open (calls into the server do
     /// nothing here), and builds each edition's resource pack from the answer.
     ///
     /// ```ignore
@@ -120,6 +120,7 @@ pub trait Plugin: 'static {
     ///     Content::new()
     ///         .item(CustomItem::new("ruby", "Ruby", include_bytes!("ruby.png")))
     ///         .block(CustomBlock::new("ruby_block", "Block of Ruby", include_bytes!("ruby_block.png")).material(BlockMaterial::Metal))
+    ///         .recipe(CustomRecipe::shaped("ruby_block", &["###", "###", "###"]).key('#', "gems:ruby").makes("gems:ruby_block", 1))
     /// }
     /// ```
     fn content() -> Content
@@ -557,9 +558,13 @@ impl Entity {
 }
 
 impl Content {
-    /// Nothing yet: add to it with `item`, `block` and `icon`.
+    /// Nothing yet: add to it with `item`, `block`, `icon` and `recipe`.
     pub fn new() -> Content {
-        Content { items: Vec::new(), blocks: Vec::new(), icons: Vec::new() }
+        Content { items: Vec::new(), blocks: Vec::new(), icons: Vec::new(), recipes: Vec::new() }
+    }
+    pub fn recipe(mut self, recipe: CustomRecipe) -> Content {
+        self.recipes.push(recipe);
+        self
     }
     pub fn icon(mut self, icon: CustomIcon) -> Content {
         self.icons.push(icon);
@@ -664,6 +669,72 @@ impl CustomBlock {
     /// It drops nothing.
     pub fn drops_nothing(mut self) -> CustomBlock {
         self.drops = BlockDrops::Nothing;
+        self
+    }
+}
+
+impl CustomRecipe {
+    fn new(name: &str, input: RecipeInput) -> CustomRecipe {
+        CustomRecipe { name: name.to_string(), input, output: String::new(), count: 1 }
+    }
+    /// A crafting recipe in a shape: rows as drawn, one to three of one to three
+    /// characters, all as wide, a space for an empty cell. Say what each other character
+    /// stands for with `key`, and what it makes with `makes`:
+    /// `CustomRecipe::shaped("wand", &[" #", "/ "]).key('#', "gems:ruby").key('/', "minecraft:stick").makes("gems:wand", 1)`.
+    /// Its name within the plugin works like an item's (`wand` makes `<plugin id>:wand`).
+    pub fn shaped(name: &str, pattern: &[&str]) -> CustomRecipe {
+        CustomRecipe::new(name, RecipeInput::Shaped(ShapedInput { pattern: pattern.iter().map(|r| r.to_string()).collect(), key: Vec::new() }))
+    }
+    /// A crafting recipe of one to nine ingredients, anywhere in the grid.
+    pub fn shapeless(name: &str, ingredients: &[&str]) -> CustomRecipe {
+        CustomRecipe::new(name, RecipeInput::Shapeless(ingredients.iter().map(|i| i.to_string()).collect()))
+    }
+    /// One ingredient cooked: in a furnace, taking 200 ticks (ten seconds) and giving 0.1
+    /// experience, unless `stations`, `cook_ticks` and `experience` say otherwise.
+    pub fn cooking(name: &str, ingredient: &str) -> CustomRecipe {
+        CustomRecipe::new(
+            name,
+            RecipeInput::Cooking(CookingInput { ingredient: ingredient.to_string(), stations: vec![CookingStation::Furnace], cook_ticks: 200, experience: 0.1 }),
+        )
+    }
+    /// One ingredient cut in a stonecutter: a vanilla item or item tag.
+    pub fn stonecutting(name: &str, ingredient: &str) -> CustomRecipe {
+        CustomRecipe::new(name, RecipeInput::Stonecutting(ingredient.to_string()))
+    }
+    /// What a character of a shaped recipe's pattern stands for: a vanilla item
+    /// (`minecraft:stick`), an item tag (`#minecraft:planks`) or a plugin item (`gems:ruby`).
+    pub fn key(mut self, ch: char, ingredient: &str) -> CustomRecipe {
+        if let RecipeInput::Shaped(s) = &mut self.input {
+            s.key.push((ch, ingredient.to_string()));
+        }
+        self
+    }
+    /// Where a cooking recipe cooks: `&[CookingStation::Furnace, CookingStation::BlastFurnace]`.
+    pub fn stations(mut self, stations: &[CookingStation]) -> CustomRecipe {
+        if let RecipeInput::Cooking(c) = &mut self.input {
+            c.stations = stations.to_vec();
+        }
+        self
+    }
+    /// How long a cooking recipe takes in a furnace, in ticks; a blast furnace or a smoker
+    /// takes half as long, a campfire three times.
+    pub fn cook_ticks(mut self, ticks: u32) -> CustomRecipe {
+        if let RecipeInput::Cooking(c) = &mut self.input {
+            c.cook_ticks = ticks;
+        }
+        self
+    }
+    /// The experience a cooking recipe gives for each item taken out.
+    pub fn experience(mut self, experience: f32) -> CustomRecipe {
+        if let RecipeInput::Cooking(c) = &mut self.input {
+            c.experience = experience;
+        }
+        self
+    }
+    /// What it makes and how many: a vanilla item or a plugin item.
+    pub fn makes(mut self, item: &str, count: u8) -> CustomRecipe {
+        self.output = item.to_string();
+        self.count = count;
         self
     }
 }

@@ -285,6 +285,7 @@ impl Sim {
         self.close_screen(id, true);
         self.stop_using(id);
         self.mobs.seen.remove(&id);
+        self.mobs.seen_entities.remove(&id);
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.dig.take().is_some() {
             self.broadcast(Event::BreakProgress { by: id, x: 0, y: 0, z: 0, stage: -1, ticks: 0 });
@@ -301,10 +302,9 @@ impl Sim {
         // Arrive in the new one.
         self.enter(to);
         let others = self.players.values().filter(|o| o.snap.id != id).map(|o| o.snap.clone()).collect();
-        let entities = self.entities.iter().map(|(&eid, e)| e.snapshot(eid)).collect();
         let (time, weather) = (self.full_time_sync(), self.join_weather());
         let Some(p) = self.players.get_mut(&id) else { return };
-        let change = DimChange { dim: to, world: self.world.clone(), pos, gamemode: p.gamemode, respawn, others, entities, time, weather };
+        let change = DimChange { dim: to, world: self.world.clone(), pos, gamemode: p.gamemode, respawn, others, time, weather };
         p.send(Event::ChangeDimension(Box::new(change)));
         // The client starts the new dimension with nothing: everything about the player goes
         // out again (vanilla resends abilities, experience, health and effects).

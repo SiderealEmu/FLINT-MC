@@ -1219,7 +1219,6 @@ impl Conn {
         self.stage = Stage::Spawning;
         self.others = join.others.into_iter().map(|p| (p.id, p)).collect();
         self.gamemode = join.gamemode;
-        self.pending_entities = join.entities.into_iter().map(|e| (e.id, e)).collect();
         let clock = join.time.overworld();
         self.day_cycle = clock.is_some_and(|c| c.rate == 1.0);
         let day_time = crate::game::time::bedrock_time(clock.map_or(0, |c| c.total));
@@ -2277,13 +2276,8 @@ impl Conn {
             for o in &c.others {
                 self.add_player(o);
             }
-            for e in &c.entities {
-                self.spawn_entity(e);
-            }
             let (me, mine, pos) = (self.id, self.my_shoulders, self.pos);
             self.show_shoulders(me, mine, pos, true);
-        } else {
-            self.pending_entities = c.entities.iter().map(|e| (e.id, e.clone())).collect();
         }
     }
 
@@ -2378,6 +2372,7 @@ impl Conn {
             self.send_sealed(out);
             let sent: Vec<ChunkPos> = group.iter().map(|(p, _, _)| *p).collect();
             self.decor_in_chunks(&sent);
+            self.entities_in_chunks(&sent);
         }
     }
 
@@ -2757,10 +2752,11 @@ impl Conn {
                 }
             }
             Event::EntityChanged(e) => {
-                if self.stage == Stage::Playing {
+                // Only one this client was shown (the game shows each player what is near).
+                if let Some(p) = self.pending_entities.get_mut(&e.id) {
+                    *p = e.clone();
+                } else if self.stage == Stage::Playing && self.entities.contains(&e.id) {
                     self.entity_changed(e);
-                } else {
-                    self.pending_entities.insert(e.id, e.clone());
                 }
             }
             Event::EntityFlags(e) => {

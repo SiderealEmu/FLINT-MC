@@ -29,17 +29,22 @@ pub const FIREWORK_TINT: [u32; 16] = [
     15790320, 15435844, 12801229, 6719955, 14602026, 4312372, 14188952, 4408131, 11250603, 2651799, 8073150, 2437522, 5320730, 3887386, 11743532, 1973019,
 ];
 
-/// A set of items (an `Ingredient`), sorted.
-#[derive(Clone, Debug, Default)]
-pub struct Ing(pub Box<[u16]>);
+/// A set of items (an `Ingredient`), sorted; or one plugin item (its carrier item and
+/// its id, `plugin::content`), which no vanilla ingredient takes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Ing(pub Box<[u16]>, pub Option<Box<str>>);
 
 impl Ing {
     #[inline]
     pub fn test(&self, s: &ItemStack) -> bool {
-        !s.is_empty() && self.0.binary_search(&s.id).is_ok()
+        !s.is_empty() && self.0.binary_search(&s.id).is_ok() && crate::plugin::content::item_id_of(s) == self.1.as_deref()
     }
     pub fn items(&self) -> &[u16] {
         &self.0
+    }
+    /// The plugin item this ingredient is, if it is one.
+    pub fn plugin(&self) -> Option<&str> {
+        self.1.as_deref()
     }
 }
 
@@ -158,6 +163,10 @@ fn item_set(name: &str) -> Vec<u16> {
 
 fn ing(t: Option<&Tag>) -> Option<Ing> {
     let mut v = match t? {
+        // A plugin item (only plugin recipes name one).
+        Tag::String(s) if crate::plugin::content::get().is_some_and(|r| r.item(s).is_some()) => {
+            return Some(Ing(Box::new([crate::plugin::content::carrier()?]), Some(s.as_str().into())));
+        }
         Tag::String(s) => item_set(s),
         Tag::List(_, l) => l.iter().filter_map(|t| t.as_str()).flat_map(item_set).collect(),
         // NBT lists hold one tag type, so vanilla wraps mixed list entries as {"": value}.
@@ -166,7 +175,7 @@ fn ing(t: Option<&Tag>) -> Option<Ing> {
     };
     v.sort_unstable();
     v.dedup();
-    if v.is_empty() { None } else { Some(Ing(v.into())) }
+    if v.is_empty() { None } else { Some(Ing(v.into(), None)) }
 }
 
 fn stack(t: Option<&Tag>) -> ItemStack {
@@ -234,9 +243,24 @@ fn shaped(r: &Compound) -> Option<Kind> {
 fn same(a: &Option<Ing>, b: &Option<Ing>) -> bool {
     match (a, b) {
         (None, None) => true,
-        (Some(a), Some(b)) => a.0 == b.0,
+        (Some(a), Some(b)) => a == b,
         _ => false,
     }
+}
+
+/// A recipe in vanilla's recipe codec form (plugin recipes' tests use it).
+#[cfg(test)]
+pub fn parse_recipe(r: &Compound) -> Option<Kind> {
+    parse(r)
+}
+
+/// A recipe set of these recipes alone, in this order, with this update_recipes body
+/// (plugin recipes' tests use it).
+#[cfg(test)]
+pub fn set_of(list: Vec<Recipe>, update_recipes: Box<[u8]>) -> Recipes {
+    let order: Vec<u16> = (0..list.len() as u16).collect();
+    let stonecutter = order.iter().copied().filter(|&i| matches!(list[i as usize].kind, Kind::Stonecutting { .. })).collect();
+    Recipes::build(list, &order, Vec::new(), update_recipes, stonecutter, HashMap::new())
 }
 
 fn parse(r: &Compound) -> Option<Kind> {
@@ -385,10 +409,39 @@ fn vanilla_recipes() -> &'static Recipes {
             let Some(&r) = d.str("recipe").and_then(|k| by_key.get(k)) else { continue };
             displays.push(Display { recipe: r, entry: d.byte_array("entry").unwrap_or(&[]).into(), display: d.byte_array("display").unwrap_or(&[]).into() });
         }
-        let stonecutter = root.list("stonecutter").unwrap_or(&[]).iter().filter_map(|t| t.as_str().and_then(|k| by_key.get(k).copied())).collect();
-        let order: Vec<u16> = (0..list.len() as u16).collect();
-        Recipes::build(list, &order, displays, root.byte_array("update_recipes").unwrap_or(&[]).into(), stonecutter, remainders(&root))
+        let mut stonecutter: Vec<u16> = root.list("stonecutter").unwrap_or(&[]).iter().filter_map(|t| t.as_str().and_then(|k| by_key.get(k).copied())).collect();
+        let mut order: Vec<u16> = (0..list.len() as u16).collect();
+        let mut update_recipes: Box<[u8]> = root.byte_array("update_recipes").unwrap_or(&[]).into();
+        add_plugin_recipes(&mut list, &mut order, &mut stonecutter, &mut update_recipes);
+        Recipes::build(list, &order, displays, update_recipes, stonecutter, remainders(&root))
     })
+}
+
+/// Plugins' recipes (`plugin::recipes`), written as vanilla writes its own, after the
+/// others in every list: a recipe the game already has for the same items keeps the game's
+/// result. Java's stonecutter list gets their cuts; they are not in Java's recipe book.
+fn add_plugin_recipes(list: &mut Vec<Recipe>, order: &mut Vec<u16>, stonecutter: &mut Vec<u16>, update_recipes: &mut Box<[u8]>) {
+    let first = list.len();
+    for (key, r) in crate::plugin::recipes::vanilla_form() {
+        if list.iter().any(|x| x.key == key) {
+            log::error!("recipe {key} is left out: the game has a recipe of that name");
+            continue;
+        }
+        match parse(&r) {
+            Some(kind) => {
+                let i = list.len() as u16;
+                order.push(i);
+                if matches!(kind, Kind::Stonecutting { .. }) {
+                    stonecutter.push(i);
+                }
+                list.push(Recipe { key, kind, show_notification: false });
+            }
+            None => log::error!("recipe {key} is left out: an ingredient is not an item or item tag"),
+        }
+    }
+    if list.len() > first {
+        *update_recipes = crate::plugin::recipes::java_update_recipes(update_recipes, &list[first..]).into();
+    }
 }
 
 fn remainders(root: &Compound) -> HashMap<u16, ItemStack> {
@@ -514,7 +567,9 @@ pub fn install(pack: Option<BTreeMap<String, Compound>>) {
     let sorted: Vec<(u16, &Compound)> = order.iter().map(|&i| (i, &kept[i as usize])).collect();
     let net = super::recipe_net::encode(&sorted);
     let displays = net.displays.into_iter().map(|d| Display { recipe: d.recipe, entry: d.entry.into(), display: d.display.into() }).collect();
-    let set = Recipes::build(list, &order, displays, net.update_recipes.into(), net.stonecutter, remainders(&root));
+    let (mut stonecutter, mut update_recipes) = (net.stonecutter, net.update_recipes.into());
+    add_plugin_recipes(&mut list, &mut order, &mut stonecutter, &mut update_recipes);
+    let set = Recipes::build(list, &order, displays, update_recipes, stonecutter, remainders(&root));
     set_current(Box::into_raw(Box::new(set)));
 }
 
@@ -543,6 +598,10 @@ impl Recipes {
         let mut cook: [HashMap<u16, u16>; 4] = Default::default();
         for &i in order {
             if let Kind::Cooking { station, ing, .. } = &list[i as usize].kind {
+                // Plugin items share one carrier item: `cooking` looks their recipes up.
+                if ing.plugin().is_some() {
+                    continue;
+                }
                 for &it in ing.items() {
                     cook[*station as usize].entry(it).or_insert(i);
                 }
@@ -1004,7 +1063,14 @@ impl Recipes {
 
     /// Cooking recipe for an input at a station.
     pub fn cooking(&self, station: Station, input: &ItemStack) -> Option<u16> {
-        if input.is_empty() { None } else { self.cook[station as usize].get(&input.id).copied() }
+        if input.is_empty() {
+            return None;
+        }
+        // Plugin items share one carrier item: their (few) recipes are looked through.
+        if crate::plugin::content::item_id_of(input).is_some() {
+            return self.list.iter().position(|r| matches!(&r.kind, Kind::Cooking { station: s, ing, .. } if *s == station && ing.test(input))).map(|i| i as u16);
+        }
+        self.cook[station as usize].get(&input.id).copied()
     }
 
     /// Stonecutter recipes that take this input, in screen order.

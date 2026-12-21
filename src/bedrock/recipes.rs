@@ -233,6 +233,10 @@ impl Builder {
 
     /// The Bedrock choices for one Java ingredient.
     fn choices(&self, ing: &Ing) -> Vec<Desc> {
+        // A plugin item is an item of its own on Bedrock.
+        if let Some(id) = ing.plugin() {
+            return crate::plugin::content::get().and_then(|r| r.item(id)).map(|it| vec![Desc::Name(it.id.as_str(), 0)]).unwrap_or_default();
+        }
         let mut named: Vec<(&'static str, u16)> = ing.items().iter().filter_map(|&i| self.name(i)).collect();
         named.sort_unstable();
         named.dedup();
@@ -254,7 +258,7 @@ impl Builder {
             match s {
                 None => slot_group.push(None),
                 Some(ing) => {
-                    let g = match groups.iter().position(|(i, _)| i.items() == ing.items()) {
+                    let g = match groups.iter().position(|(i, _)| *i == *ing) {
                         Some(g) => g,
                         None => {
                             groups.push((ing, self.choices(ing)));
@@ -351,7 +355,7 @@ fn build() -> Table {
                 // One entry per input item: the result may keep the input's item.
                 for (v, &it) in input.items().iter().enumerate().take(MAX_VARIANTS) {
                     let out = ItemStack::new(result.item.unwrap_or(it), result.count.max(1));
-                    let one = Ing(Box::new([it]));
+                    let one = Ing(Box::new([it]), None);
                     let mut slots = vec![Some(&one)];
                     slots.extend(std::iter::repeat_n(Some(material), (*min).max(1) as usize));
                     if let Some(inputs) = bld.combos(&slots).into_iter().next() {

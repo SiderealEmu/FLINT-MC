@@ -244,7 +244,11 @@ side ([guide](plugin-sdk/README.md)).
 - [ ] Network connections for plugins other than web requests (WebSockets, raw TCP)
 - [ ] Names in the player list, scoreboard teams and the server list entry through the
   API (today plugins use the vanilla commands)
-- [ ] Custom crafting recipes and loot
+- [x] Recipes of a plugin's own: crafting (shaped and shapeless), furnaces, blast furnaces,
+  smokers, campfires and the stonecutter, with plugin items as ingredients and results, on
+  both editions. Tested with scripted clients.
+- [ ] Smithing and brewing recipes for plugins, plugin recipes in Java's recipe book, and
+  changes to vanilla's loot tables through the API
 - [x] Permissions beyond operator levels: plugins declare their own, commands may need
   one, the owner sets them per player and group with `/perm` (permissions.json), and each
   player's command list shows what they may use. Tested with scripted clients.

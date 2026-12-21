@@ -18,7 +18,8 @@
 // A plugin can add items and blocks of its own (`content`, at the end of this file). It
 // says what each one is once: a name, a picture and a few traits. Flint builds a resource
 // pack for each edition from that and sends it to players as they join, so they still
-// install nothing.
+// install nothing. Its recipes (crafting, cooking, the stonecutter) work at the game's own
+// crafting tables, furnaces and stonecutters on both editions.
 //
 // A plugin can also put things on a player's screen: a form to answer, boss bars, a
 // sidebar. It says what it wants shown, never how: a form is a Bedrock form for one
@@ -36,7 +37,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.9.0;
+package flint:plugin@0.10.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -342,11 +343,70 @@ interface types {
         texture: list<u8>,
     }
 
+    /// A block that cooks.
+    enum cooking-station {
+        furnace,
+        blast-furnace,
+        smoker,
+        campfire,
+    }
+
+    /// Items in the crafting grid in a shape, as drawn: one to three rows of one to three
+    /// characters, all as wide. A space is an empty cell; every other character stands
+    /// for the ingredient `key` gives it. The shape may sit anywhere in the grid, and
+    /// its mirror image works too.
+    record shaped-input {
+        pattern: list<string>,
+        key: list<tuple<char, string>>,
+    }
+
+    /// One ingredient cooked.
+    record cooking-input {
+        ingredient: string,
+        /// Where it cooks: one recipe for each.
+        stations: list<cooking-station>,
+        /// How long it takes in a furnace, in ticks (200, ten seconds, is the game's
+        /// usual). A blast furnace or a smoker takes half as long, a campfire three times.
+        cook-ticks: u32,
+        /// The experience the player gets for each item when taking it out.
+        experience: f32,
+    }
+
+    /// What goes into a recipe. An ingredient is a vanilla item (`minecraft:stick`), a
+    /// vanilla item tag (`#minecraft:planks`: any item in it) or a plugin item
+    /// (`gems:ruby`, this plugin's or another's).
+    variant recipe-input {
+        shaped(shaped-input),
+        /// One to nine ingredients anywhere in the grid.
+        shapeless(list<string>),
+        cooking(cooking-input),
+        /// One ingredient cut in a stonecutter: a vanilla item or tag (Java's
+        /// stonecutter tells items apart only by their vanilla item, which all plugin
+        /// items share).
+        stonecutting(string),
+    }
+
+    /// A recipe of the plugin's own. Players of both editions use it at the game's own
+    /// crafting table (or the inventory's small grid, for a recipe that fits it),
+    /// furnaces and stonecutter. A recipe the game already has for the same items keeps
+    /// the game's result. Plugin recipes are not in Java's recipe book.
+    record custom-recipe {
+        /// Its name within the plugin: lowercase letters, digits and `_`. The plugin
+        /// `gems` with a recipe named `ruby_block` makes the recipe `gems:ruby_block`.
+        name: string,
+        input: recipe-input,
+        /// What it makes: a vanilla item or a plugin item.
+        output: string,
+        /// How many, 1 to the item's stack size.
+        count: u8,
+    }
+
     /// What a plugin adds to the game itself.
     record content {
         items: list<custom-item>,
         blocks: list<custom-block>,
         icons: list<custom-icon>,
+        recipes: list<custom-recipe>,
     }
 
     // ----- forms -----
