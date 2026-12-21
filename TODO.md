@@ -76,7 +76,11 @@ the ender dragon, natural spawning, riding and jockeys.
 - [ ] Leads: what single mobs add (a happy ghast slowing down for what hangs on it, a camel
   standing up when pulled, bees and bucketed fish letting go, trader llamas), and shears
   cutting the leads a player holds
-- [ ] Display entities (text, block, item), interaction entities and mannequins
+- [x] Display entities (text, block, item), interaction entities and markers
+- [ ] Display entities on Bedrock: item displays (not shown yet), names on displays and
+  interactions, the exact line gap of text, displays that are turned or stretched (a
+  resource pack could draw them); none of it has been seen on a real Bedrock client yet
+- [ ] Mannequins
 - [x] Fishing: rods, the bobber, bites and fishing loot
 - [x] Llama spit and shulker bullets (ready for llamas and shulkers to fire)
 - [x] Eyes of ender: throwing them towards strongholds, filling end portal frames, opening the portal

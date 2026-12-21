@@ -57,6 +57,9 @@ pub enum Interact {
     /// Handled: the hand now holds this instead, in creative mode too (an armor stand
     /// hands over what it wore).
     Swap(ItemStack),
+    /// Handled, and nobody is shown an arm swing for it (`InteractionResult.CONSUME` with
+    /// nothing used up: an interaction entity).
+    Silent,
 }
 
 /// Per-type state.
@@ -159,6 +162,8 @@ pub enum Kind {
     Hanging(super::decor::Hang),
     /// Armor stands (`mob::decor::stand`).
     ArmorStand(Box<super::decor::stand::Stand>),
+    /// Interaction entities: the last hit and the last click (`mob::decor::display`).
+    Interaction(Box<super::decor::display::Clicks>),
 }
 
 /// `Entity.playSound` for a mob's own sound: at the mob, in its sound source, played by
@@ -787,6 +792,9 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::END_CRYSTAL => return &super::crystal::CRYSTAL,
         id::ARMOR_STAND => return &super::decor::stand::ARMOR_STAND,
         id::LEASH_KNOT => return &super::decor::knot::KNOT,
+        id::BLOCK_DISPLAY | id::ITEM_DISPLAY | id::TEXT_DISPLAY => return &super::decor::display::DISPLAY,
+        id::INTERACTION => return &super::decor::display::INTERACTION,
+        id::MARKER => return &super::decor::display::MARKER,
         id::OMINOUS_ITEM_SPAWNER => return &super::ominous::ITEM_SPAWNER,
         _ => {}
     }

@@ -12,7 +12,9 @@ use crate::game::mob::view::{self, BlockView};
 use std::collections::HashSet;
 
 /// Primed TNT's width and height.
-pub(super) const TNT_SIZE: f64 = 0.98;
+/// Primed TNT is 0.98 wide and high; vanilla holds that as a float, so the box and the
+/// blast centre built from it carry the float's rounding.
+pub(super) const TNT_SIZE: f64 = 0.98f32 as f64;
 
 /// What a primed TNT entity carries (vanilla `PrimedTnt`).
 pub(super) struct Tnt {

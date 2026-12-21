@@ -807,6 +807,19 @@ pub(in crate::game::sim) fn pretty(t: &Tag) -> Text {
     Text(Tag::Compound(c))
 }
 
+/// The same text without its colours (`TextComponentTagVisitor.PlainStyling`).
+pub(in crate::game::sim) fn pretty_plain(t: &Tag) -> Text {
+    let Tag::Compound(mut c) = pretty(t).0 else { return Text::empty() };
+    if let Some(Tag::List(_, parts)) = c.get_mut("extra") {
+        for p in parts.iter_mut() {
+            if let Tag::Compound(p) = p {
+                p.remove("color");
+            }
+        }
+    }
+    Text(Tag::Compound(c))
+}
+
 // ---------------------------------------------------------------- command storage
 
 /// Vanilla `CommandStorage`: `data/<namespace>/command_storage.dat` per namespace.
@@ -914,6 +927,13 @@ impl Sim {
         }
         // A working spawner, trial spawner or vault writes its countdowns back first.
         self.flush_spawner(pos);
+        self.block_entity_view(pos)
+    }
+
+    /// The same without writing anything back first: what a reader that may not change
+    /// the world sees (an `nbt` text component). A container somebody has open, or a
+    /// running spawner, shows what was last stored.
+    pub(in crate::game::sim) fn block_entity_view(&self, pos: [i32; 3]) -> Option<Compound> {
         let mut c = self.world.block_entity(pos[0], pos[1], pos[2])?;
         // Containers whose `saveAdditional` always writes the list (`saveAllItems` with
         // `alwaysPutTag`), unless a loot table is still waiting.

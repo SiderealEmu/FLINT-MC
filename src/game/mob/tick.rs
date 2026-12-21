@@ -17,7 +17,8 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
     // Living entities that are no `Mob` (armor stands) never despawn, make no ambient
     // sound and have no AI.
     let is_mob = !m.t.has(MobType::LIVING) || m.t.is_a(base::MOB);
-    if is_mob {
+    let inert = super::decor::display::is_inert(m.ty, m.t.base);
+    if is_mob && !inert {
         check_despawn(m, cx);
         if m.removed {
             return;
@@ -27,6 +28,10 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
     m.old_pos = m.pos;
     m.old_yaw = m.yaw;
     m.age = m.age.wrapping_add(1);
+    // Displays, interactions and markers have an empty tick: they only grow older.
+    if inert {
+        return;
+    }
     let b = m.b;
     // Item frames, paintings and leash knots have a `tick` that never reaches
     // `Entity.baseTick`: they do not burn, float or use portals.

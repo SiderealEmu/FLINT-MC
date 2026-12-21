@@ -1,0 +1,322 @@
+# Display entities (block, item, text), interaction entities and markers: what their data
+# says after a summon with every kind of input (defaults, the four parts of a
+# transformation, quaternions that need normalising, an angle about an axis, matrices that
+# have to be taken apart), after /data merge, /item, /tp and /kill, and how the world
+# leaves them alone (blasts, pistons, pressure plates, vehicles).
+area 5104 -16 5199 79
+cmd scoreboard objectives add dsp dummy
+cmd scoreboard players set seven dsp 7
+# a: a block display with nothing given
+cmd summon block_display 5120.5 -60 0.5 {Tags:["a"]}
+# b: everything given, in the four-part form
+cmd summon block_display 5120.5 -60 4.5 {Tags:["b"],Rotation:[45f,10f],block_state:{id:"minecraft:oak_stairs",properties:{facing:"east",half:"top"}},transformation:{translation:[0.5f,1f,-2f],left_rotation:[1f,1f,1f,1f],scale:[2f,0.5f,3f],right_rotation:{angle:1.5f,axis:[0f,1f,0f]}},billboard:"center",brightness:{block:3,sky:10},teleport_duration:100,interpolation_duration:20,start_interpolation:5,view_range:2.5f,shadow_radius:0.75f,shadow_strength:0.25f,width:2f,height:3f,glow_color_override:16711680}
+cmd summon block_display 5120.5 -60 8.5 {Tags:["b2"],block_state:"stone"}
+cmd summon block_display 5120.5 -60 10.5 {Tags:["b3"],block_state:{id:"minecraft:oak_log"}}
+cmd summon block_display 5120.5 -60 12.5 {Tags:["b4"],block_state:{Name:"minecraft:stone"}}
+cmd summon block_display 5120.5 -60 14.5 {Tags:["b5"],block_state:{id:"minecraft:oak_log",properties:{axis:"nonsense"}}}
+cmd summon block_display 5120.5 -60 16.5 {Tags:["b6"],block_state:{id:"minecraft:oak_log",properties:{axis:"x",bogus:"1"}}}
+cmd summon block_display 5120.5 -60 18.5 {Tags:["b7"],block_state:"minecraft:no_such_block"}
+# c1..c6: matrices
+cmd summon block_display 5120.5 -60 8.5 {Tags:["c1"],transformation:[2f,0f,0f,5f,0f,3f,0f,6f,0f,0f,4f,7f,0f,0f,0f,1f]}
+cmd summon block_display 5120.5 -60 10.5 {Tags:["c2"],transformation:[0.70710677f,0f,0.70710677f,0f,0f,1f,0f,0f,-0.70710677f,0f,0.70710677f,0f,0f,0f,0f,1f]}
+cmd summon block_display 5120.5 -60 12.5 {Tags:["c3"],transformation:[1f,0.5f,0f,1f,0.25f,2f,0.75f,2f,0f,-0.5f,3f,3f,0f,0f,0f,1f]}
+cmd summon block_display 5120.5 -60 14.5 {Tags:["c4"],transformation:[1f,2f,3f,0f,2f,4f,6f,0f,0f,0f,0f,0f,0f,0f,0f,2f]}
+cmd summon block_display 5120.5 -60 16.5 {Tags:["c5"],transformation:[0f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f,1f]}
+cmd summon block_display 5120.5 -60 18.5 {Tags:["c6"],transformation:[-1.5f,0.3f,0.2f,-4f,0.1f,-0.9f,2.2f,0.5f,1.7f,0.4f,-0.6f,9f,0f,0f,0f,0.5f]}
+# c7: an int list as a matrix, c8: not a matrix at all, c9: a part missing
+cmd summon block_display 5120.5 -60 20.5 {Tags:["c7"],transformation:[2,0,0,1,0,2,0,1,0,0,2,1,0,0,0,1]}
+cmd summon block_display 5120.5 -60 22.5 {Tags:["c8"],transformation:[1f,2f,3f]}
+cmd summon block_display 5120.5 -60 24.5 {Tags:["c9"],transformation:{translation:[1f,1f,1f],scale:[2f,2f,2f],left_rotation:[0f,0f,0f,1f]}}
+# c10: a quaternion of nothing, an angle below zero
+cmd summon block_display 5120.5 -60 26.5 {Tags:["c10"],transformation:{translation:[0f,0f,0f],left_rotation:[0f,0f,0f,0f],scale:[1f,1f,1f],right_rotation:{angle:-7.5f,axis:[1f,2f,3f]}}}
+# d: item displays
+cmd summon item_display 5124.5 -60 0.5 {Tags:["d1"],item:{id:"minecraft:diamond_sword",count:1},item_display:"gui"}
+cmd summon item_display 5124.5 -60 2.5 {Tags:["d2"],item_display:"nonsense",billboard:"sideways"}
+cmd summon item_display 5124.5 -60 4.5 {Tags:["d3"],item:{id:"minecraft:stone",count:3},item_display:"on_shelf"}
+# e: text displays
+cmd summon text_display 5128.5 -60 0.5 {Tags:["e1"]}
+cmd summon text_display 5128.5 -60 2.5 {Tags:["e2"],text:"plain"}
+cmd summon text_display 5128.5 -60 4.5 {Tags:["e3"],text:{text:"wrapped"}}
+cmd summon text_display 5128.5 -60 6.5 {Tags:["e4"],text:{text:"Hi",color:"red"},alignment:"left",shadow:1b,see_through:1b,default_background:1b,line_width:80,background:-16777216,text_opacity:127b}
+cmd summon text_display 5128.5 -60 8.5 {Tags:["e5"],text:["a","b",{text:"c",bold:true}],alignment:"right",text_opacity:-128b}
+cmd summon text_display 5128.5 -60 10.5 {Tags:["e6"],text:{score:{name:"seven",objective:"dsp"}}}
+cmd summon text_display 5128.5 -60 12.5 {Tags:["e7"],text:{nbt:"Tags[0]",entity:"@e[tag=a,limit=1]"}}
+cmd summon text_display 5128.5 -60 14.5 {Tags:["e8"],text:{text:"x",extra:[{text:"y"},{text:"z",italic:true}]},alignment:"middle"}
+# f: interactions
+cmd summon interaction 5132.5 -60 0.5 {Tags:["f1"]}
+cmd summon interaction 5132.5 -60 4.5 {Tags:["f2"],width:2f,height:3f,response:1b}
+# g: markers and custom data
+cmd summon marker 5136.5 -60 0.5 {Tags:["g1"]}
+cmd summon marker 5136.5 -60 2.5 {Tags:["g2"],data:{a:1,b:"two",c:[1.5f,2.5f]}}
+cmd summon armor_stand 5136.5 -60 4.5 {Tags:["g3"],NoGravity:1b,data:{kept:1b}}
+# j: a blast beside one of each
+cmd summon block_display 5140.5 -60 0.5 {Tags:["j1"]}
+cmd summon interaction 5140.5 -60 2.5 {Tags:["j2"]}
+cmd summon marker 5140.5 -60 4.5 {Tags:["j3"]}
+cmd summon text_display 5140.5 -60 6.5 {Tags:["j4"]}
+# k: one of each on a pressure plate
+cmd setblock 5144 -60 0 stone_pressure_plate
+cmd setblock 5144 -60 2 oak_pressure_plate
+cmd setblock 5144 -60 4 light_weighted_pressure_plate
+cmd setblock 5144 -60 6 oak_pressure_plate
+cmd summon interaction 5144.5 -60 0.5 {Tags:["k1"]}
+cmd summon interaction 5144.5 -60 2.5 {Tags:["k2"],width:0.5f,height:0.5f}
+cmd summon block_display 5144.5 -59.9 4.5 {Tags:["k3"]}
+cmd summon marker 5144.5 -59.9 6.5 {Tags:["k4"]}
+# l: a piston pushing a block through one of each
+cmd setblock 5148 -60 0 piston[facing=east]
+cmd setblock 5149 -60 0 stone
+cmd summon interaction 5150.5 -60 0.5 {Tags:["l1"]}
+cmd summon block_display 5150.5 -59.5 0.5 {Tags:["l2"]}
+cmd summon marker 5150.5 -59.5 0.5 {Tags:["l3"]}
+# m: riding and being ridden
+cmd summon armor_stand 5152.5 -60 0.5 {Tags:["m0"],NoGravity:1b}
+cmd summon text_display 5152.5 -60 0.5 {Tags:["m1"]}
+cmd summon interaction 5152.5 -60 0.5 {Tags:["m2"]}
+cmd summon marker 5152.5 -60 0.5 {Tags:["m3"]}
+cmd summon pig 5152.5 -60 4.5 {Tags:["m4"],NoAI:1b}
+cmd summon block_display 5152.5 -60 8.5 {Tags:["m5"]}
+cmd summon pig 5152.5 -60 8.5 {Tags:["m6"],NoAI:1b}
+step 5
+probe a.translation data get entity @e[tag=a,limit=1] transformation.translation
+probe a.left data get entity @e[tag=a,limit=1] transformation.left_rotation
+probe a.scale data get entity @e[tag=a,limit=1] transformation.scale
+probe a.right data get entity @e[tag=a,limit=1] transformation.right_rotation
+probe a.billboard data get entity @e[tag=a,limit=1] billboard
+probe a.interp data get entity @e[tag=a,limit=1] interpolation_duration
+probe a.start data get entity @e[tag=a,limit=1] start_interpolation
+probe a.tele data get entity @e[tag=a,limit=1] teleport_duration
+probe a.range data get entity @e[tag=a,limit=1] view_range
+probe a.shadow data get entity @e[tag=a,limit=1] shadow_radius
+probe a.strength data get entity @e[tag=a,limit=1] shadow_strength
+probe a.width data get entity @e[tag=a,limit=1] width
+probe a.height data get entity @e[tag=a,limit=1] height
+probe a.glow data get entity @e[tag=a,limit=1] glow_color_override
+probe a.bright data get entity @e[tag=a,limit=1] brightness
+probe a.block data get entity @e[tag=a,limit=1] block_state
+probe a.motion data get entity @e[tag=a,limit=1] Motion
+probe a.pos data get entity @e[tag=a,limit=1] Pos
+probe a.rot data get entity @e[tag=a,limit=1] Rotation
+probe a.ground data get entity @e[tag=a,limit=1] OnGround
+probe a.air data get entity @e[tag=a,limit=1] Air
+probe a.fire data get entity @e[tag=a,limit=1] Fire
+probe a.fall data get entity @e[tag=a,limit=1] fall_distance
+probe a.grace data get entity @e[tag=a,limit=1] current_impulse_context_reset_grace_time
+probe a.health data get entity @e[tag=a,limit=1] Health
+probe b.translation data get entity @e[tag=b,limit=1] transformation.translation
+probe b.left data get entity @e[tag=b,limit=1] transformation.left_rotation
+probe b.scale data get entity @e[tag=b,limit=1] transformation.scale
+probe b.right data get entity @e[tag=b,limit=1] transformation.right_rotation
+probe b.billboard data get entity @e[tag=b,limit=1] billboard
+probe b.interp data get entity @e[tag=b,limit=1] interpolation_duration
+probe b.start data get entity @e[tag=b,limit=1] start_interpolation
+probe b.tele data get entity @e[tag=b,limit=1] teleport_duration
+probe b.range data get entity @e[tag=b,limit=1] view_range
+probe b.shadow data get entity @e[tag=b,limit=1] shadow_radius
+probe b.strength data get entity @e[tag=b,limit=1] shadow_strength
+probe b.width data get entity @e[tag=b,limit=1] width
+probe b.height data get entity @e[tag=b,limit=1] height
+probe b.glow data get entity @e[tag=b,limit=1] glow_color_override
+probe b.bright.block data get entity @e[tag=b,limit=1] brightness.block
+probe b.bright.sky data get entity @e[tag=b,limit=1] brightness.sky
+probe b.block data get entity @e[tag=b,limit=1] block_state.id
+probe b2.block data get entity @e[tag=b2,limit=1] block_state
+probe b3.block data get entity @e[tag=b3,limit=1] block_state
+probe b4.block data get entity @e[tag=b4,limit=1] block_state
+probe b5.block data get entity @e[tag=b5,limit=1] block_state
+probe b6.block data get entity @e[tag=b6,limit=1] block_state
+probe b7.block data get entity @e[tag=b7,limit=1] block_state
+probe b.facing data get entity @e[tag=b,limit=1] block_state.properties.facing
+probe b.half data get entity @e[tag=b,limit=1] block_state.properties.half
+probe b.shape data get entity @e[tag=b,limit=1] block_state.properties.shape
+probe b.water data get entity @e[tag=b,limit=1] block_state.properties.waterlogged
+probe b.rot data get entity @e[tag=b,limit=1] Rotation
+probe c1.translation data get entity @e[tag=c1,limit=1] transformation.translation
+probe c1.left data get entity @e[tag=c1,limit=1] transformation.left_rotation
+probe c1.scale data get entity @e[tag=c1,limit=1] transformation.scale
+probe c1.right data get entity @e[tag=c1,limit=1] transformation.right_rotation
+probe c2.translation data get entity @e[tag=c2,limit=1] transformation.translation
+probe c2.left data get entity @e[tag=c2,limit=1] transformation.left_rotation
+probe c2.scale data get entity @e[tag=c2,limit=1] transformation.scale
+probe c2.right data get entity @e[tag=c2,limit=1] transformation.right_rotation
+probe c3.translation data get entity @e[tag=c3,limit=1] transformation.translation
+probe c3.left data get entity @e[tag=c3,limit=1] transformation.left_rotation
+probe c3.scale data get entity @e[tag=c3,limit=1] transformation.scale
+probe c3.right data get entity @e[tag=c3,limit=1] transformation.right_rotation
+probe c4.translation data get entity @e[tag=c4,limit=1] transformation.translation
+probe c4.left data get entity @e[tag=c4,limit=1] transformation.left_rotation
+probe c4.scale data get entity @e[tag=c4,limit=1] transformation.scale
+probe c4.right data get entity @e[tag=c4,limit=1] transformation.right_rotation
+probe c5.translation data get entity @e[tag=c5,limit=1] transformation.translation
+probe c5.left data get entity @e[tag=c5,limit=1] transformation.left_rotation
+probe c5.scale data get entity @e[tag=c5,limit=1] transformation.scale
+probe c5.right data get entity @e[tag=c5,limit=1] transformation.right_rotation
+probe c6.translation data get entity @e[tag=c6,limit=1] transformation.translation
+probe c6.left data get entity @e[tag=c6,limit=1] transformation.left_rotation
+probe c6.scale data get entity @e[tag=c6,limit=1] transformation.scale
+probe c6.right data get entity @e[tag=c6,limit=1] transformation.right_rotation
+probe c7.translation data get entity @e[tag=c7,limit=1] transformation.translation
+probe c7.scale data get entity @e[tag=c7,limit=1] transformation.scale
+probe c8.translation data get entity @e[tag=c8,limit=1] transformation.translation
+probe c8.scale data get entity @e[tag=c8,limit=1] transformation.scale
+probe c9.translation data get entity @e[tag=c9,limit=1] transformation.translation
+probe c9.scale data get entity @e[tag=c9,limit=1] transformation.scale
+probe c10.left data get entity @e[tag=c10,limit=1] transformation.left_rotation
+probe c10.right data get entity @e[tag=c10,limit=1] transformation.right_rotation
+probe d1.item data get entity @e[tag=d1,limit=1] item.id
+probe d1.count data get entity @e[tag=d1,limit=1] item.count
+probe d1.context data get entity @e[tag=d1,limit=1] item_display
+probe d2.item data get entity @e[tag=d2,limit=1] item.id
+probe d2.context data get entity @e[tag=d2,limit=1] item_display
+probe d2.billboard data get entity @e[tag=d2,limit=1] billboard
+probe d3.count data get entity @e[tag=d3,limit=1] item.count
+probe d3.context data get entity @e[tag=d3,limit=1] item_display
+probe e1.text data get entity @e[tag=e1,limit=1] text
+probe e1.width data get entity @e[tag=e1,limit=1] line_width
+probe e1.background data get entity @e[tag=e1,limit=1] background
+probe e1.opacity data get entity @e[tag=e1,limit=1] text_opacity
+probe e1.shadow data get entity @e[tag=e1,limit=1] shadow
+probe e1.through data get entity @e[tag=e1,limit=1] see_through
+probe e1.default data get entity @e[tag=e1,limit=1] default_background
+probe e1.align data get entity @e[tag=e1,limit=1] alignment
+probe e2.text data get entity @e[tag=e2,limit=1] text
+probe e3.text data get entity @e[tag=e3,limit=1] text
+probe e4.text.text data get entity @e[tag=e4,limit=1] text.text
+probe e4.text.color data get entity @e[tag=e4,limit=1] text.color
+probe e4.width data get entity @e[tag=e4,limit=1] line_width
+probe e4.background data get entity @e[tag=e4,limit=1] background
+probe e4.opacity data get entity @e[tag=e4,limit=1] text_opacity
+probe e4.shadow data get entity @e[tag=e4,limit=1] shadow
+probe e4.through data get entity @e[tag=e4,limit=1] see_through
+probe e4.default data get entity @e[tag=e4,limit=1] default_background
+probe e4.align data get entity @e[tag=e4,limit=1] alignment
+probe e5.text.text data get entity @e[tag=e5,limit=1] text.text
+probe e5.text.extra0 data get entity @e[tag=e5,limit=1] text.extra[0]
+probe e5.text.extra1.text data get entity @e[tag=e5,limit=1] text.extra[1].text
+probe e5.text.extra1.bold data get entity @e[tag=e5,limit=1] text.extra[1].bold
+probe e5.opacity data get entity @e[tag=e5,limit=1] text_opacity
+probe e5.align data get entity @e[tag=e5,limit=1] alignment
+probe e6.text data get entity @e[tag=e6,limit=1] text
+probe e7.text.text data get entity @e[tag=e7,limit=1] text.text
+probe e7.text.extra0 data get entity @e[tag=e7,limit=1] text.extra[0]
+probe e7.text.extra2 data get entity @e[tag=e7,limit=1] text.extra[2]
+probe e7.text.extra1 data get entity @e[tag=e7,limit=1] text.extra[1].text
+probe e7.text.extra1.color data get entity @e[tag=e7,limit=1] text.extra[1].color
+probe e8.text.text data get entity @e[tag=e8,limit=1] text.text
+probe e8.text.extra0 data get entity @e[tag=e8,limit=1] text.extra[0]
+probe e8.text.extra1.text data get entity @e[tag=e8,limit=1] text.extra[1].text
+probe e8.align data get entity @e[tag=e8,limit=1] alignment
+probe f1.width data get entity @e[tag=f1,limit=1] width
+probe f1.height data get entity @e[tag=f1,limit=1] height
+probe f1.response data get entity @e[tag=f1,limit=1] response
+probe f1.attack data get entity @e[tag=f1,limit=1] attack
+probe f1.interaction data get entity @e[tag=f1,limit=1] interaction
+probe f1.motion data get entity @e[tag=f1,limit=1] Motion
+probe f1.grace data get entity @e[tag=f1,limit=1] current_impulse_context_reset_grace_time
+probe f1.on.attacker execute as @e[tag=f1] on attacker run say hit
+probe f1.on.target execute as @e[tag=f1] on target run say clicked
+probe f2.width data get entity @e[tag=f2,limit=1] width
+probe f2.height data get entity @e[tag=f2,limit=1] height
+probe f2.response data get entity @e[tag=f2,limit=1] response
+probe f2.box.in execute positioned 5133.4 -57.5 5.4 if entity @e[tag=f2,dx=0,dy=0,dz=0]
+probe f2.box.out execute positioned 5133.6 -57.5 5.6 if entity @e[tag=f2,dx=0,dy=0,dz=0]
+probe g1.data data get entity @e[tag=g1,limit=1] data
+probe g1.pos data get entity @e[tag=g1,limit=1] Pos
+probe g1.air data get entity @e[tag=g1,limit=1] Air
+probe g1.grace data get entity @e[tag=g1,limit=1] current_impulse_context_reset_grace_time
+probe g2.a data get entity @e[tag=g2,limit=1] data.a
+probe g2.b data get entity @e[tag=g2,limit=1] data.b
+probe g2.c data get entity @e[tag=g2,limit=1] data.c
+probe g3.kept data get entity @e[tag=g3,limit=1] data.kept
+cmd execute as @e[tag=f1,limit=1] at @s anchored eyes positioned ^ ^ ^ run summon marker ~ ~ ~ {Tags:["eye1"]}
+cmd execute as @e[tag=f2,limit=1] at @s anchored eyes positioned ^ ^ ^ run summon marker ~ ~ ~ {Tags:["eye2"]}
+# h: /data merge and modify
+cmd data merge entity @e[tag=a,limit=1] {transformation:{translation:[1f,2f,3f],left_rotation:[0f,0f,0f,1f],scale:[2f,2f,2f],right_rotation:[0f,1f,0f,0f]},interpolation_duration:40,start_interpolation:0,block_state:"minecraft:glass"}
+cmd data modify entity @e[tag=e8,limit=1] text set value {text:"changed",color:"gold"}
+cmd data modify entity @e[tag=e4,limit=1] line_width set value 120
+cmd data merge entity @e[tag=f1,limit=1] {width:4f,response:1b}
+cmd data merge entity @e[tag=g2,limit=1] {data:{a:2,d:{e:1}}}
+cmd data modify entity @e[tag=d1,limit=1] item_display set value "head"
+cmd data merge entity @e[tag=c1,limit=1] {transformation:[1f,0f,0f,0f,0f,1f,0f,0f,0f,0f,1f,0f,0f,0f,0f,1f],Rotation:[90f,-20f]}
+cmd item replace entity @e[tag=d2] contents with minecraft:stone 5
+cmd item replace entity @e[tag=d3] container.0 with minecraft:apple
+cmd tp @e[tag=e1] 5129.25 -58.5 1.75
+cmd kill @e[tag=c2]
+cmd kill @e[tag=f2]
+cmd kill @e[tag=g1]
+cmd execute as @e[tag=f1,limit=1] at @s anchored eyes positioned ^ ^ ^ run summon marker ~ ~ ~ {Tags:["eye3"]}
+step 2
+probe h.a.translation data get entity @e[tag=a,limit=1] transformation.translation
+probe h.a.scale data get entity @e[tag=a,limit=1] transformation.scale
+probe h.a.right data get entity @e[tag=a,limit=1] transformation.right_rotation
+probe h.a.interp data get entity @e[tag=a,limit=1] interpolation_duration
+probe h.a.start data get entity @e[tag=a,limit=1] start_interpolation
+probe h.a.block data get entity @e[tag=a,limit=1] block_state
+probe h.e8.text.text data get entity @e[tag=e8,limit=1] text.text
+probe h.e8.text.color data get entity @e[tag=e8,limit=1] text.color
+probe h.e4.width data get entity @e[tag=e4,limit=1] line_width
+probe h.e4.text data get entity @e[tag=e4,limit=1] text.text
+probe h.f1.width data get entity @e[tag=f1,limit=1] width
+probe eye1 data get entity @e[tag=eye1,limit=1] Pos
+probe eye2 data get entity @e[tag=eye2,limit=1] Pos
+probe eye3 data get entity @e[tag=eye3,limit=1] Pos
+probe h.f1.height data get entity @e[tag=f1,limit=1] height
+probe h.f1.response data get entity @e[tag=f1,limit=1] response
+probe h.g2.a data get entity @e[tag=g2,limit=1] data.a
+probe h.g2.b data get entity @e[tag=g2,limit=1] data.b
+probe h.g2.e data get entity @e[tag=g2,limit=1] data.d.e
+probe h.d1.context data get entity @e[tag=d1,limit=1] item_display
+probe h.c1.scale data get entity @e[tag=c1,limit=1] transformation.scale
+probe h.c1.rot data get entity @e[tag=c1,limit=1] Rotation
+probe h.d2.item data get entity @e[tag=d2,limit=1] item.id
+probe h.d2.count data get entity @e[tag=d2,limit=1] item.count
+probe h.d3.item data get entity @e[tag=d3,limit=1] item.id
+probe h.e1.pos data get entity @e[tag=e1,limit=1] Pos
+probe h.killed execute if entity @e[tag=c2]
+probe h.killed.f execute if entity @e[tag=f2]
+probe h.killed.g execute if entity @e[tag=g1]
+# j: the blast
+cmd summon tnt 5141.5 -60 3.5 {fuse:2}
+# l: the piston
+cmd setblock 5147 -60 0 redstone_block
+# m: who rides what
+cmd ride @e[tag=m1,limit=1] mount @e[tag=m0,limit=1]
+cmd ride @e[tag=m2,limit=1] mount @e[tag=m0,limit=1]
+cmd ride @e[tag=m3,limit=1] mount @e[tag=m0,limit=1]
+cmd ride @e[tag=m4,limit=1] mount @e[tag=m3,limit=1]
+cmd ride @e[tag=m6,limit=1] mount @e[tag=m5,limit=1]
+step 10
+probe j1.motion data get entity @e[tag=j1,limit=1] Motion
+probe j1.pos data get entity @e[tag=j1,limit=1] Pos
+probe j2.motion data get entity @e[tag=j2,limit=1] Motion
+probe j2.pos data get entity @e[tag=j2,limit=1] Pos
+probe j3.motion data get entity @e[tag=j3,limit=1] Motion
+probe j4.motion data get entity @e[tag=j4,limit=1] Motion
+probe k1 execute if block 5144 -60 0 stone_pressure_plate[powered=true]
+probe k2 execute if block 5144 -60 2 oak_pressure_plate[powered=true]
+probe k3 data get block 5144 -60 4
+probe k3.power execute if block 5144 -60 4 light_weighted_pressure_plate[power=0]
+probe k4 execute if block 5144 -60 6 oak_pressure_plate[powered=true]
+probe l.block execute if block 5150 -60 0 stone
+probe l1.pos data get entity @e[tag=l1,limit=1] Pos
+probe l2.pos data get entity @e[tag=l2,limit=1] Pos
+probe l3.pos data get entity @e[tag=l3,limit=1] Pos
+probe m1.pos data get entity @e[tag=m1,limit=1] Pos
+probe m1.riding execute as @e[tag=m1] on vehicle run say riding
+probe m2.pos data get entity @e[tag=m2,limit=1] Pos
+probe m2.riding execute as @e[tag=m2] on vehicle run say riding
+probe m3.riding execute as @e[tag=m3] on vehicle run say riding
+probe m4.riding execute as @e[tag=m4] on vehicle run say riding
+probe m4.pos data get entity @e[tag=m4,limit=1] Pos
+probe m6.riding execute as @e[tag=m6] on vehicle run say riding
+probe m6.pos data get entity @e[tag=m6,limit=1] Pos
+probe m0.riders execute as @e[tag=m0] on passengers run say rider
+# the vehicle goes: its riders get off
+cmd kill @e[tag=m0]
+cmd kill @e[tag=m5]
+step 5
+probe m1.pos.after data get entity @e[tag=m1,limit=1] Pos
+probe m1.riding.after execute as @e[tag=m1] on vehicle run say riding
+probe m2.pos.after data get entity @e[tag=m2,limit=1] Pos
+probe m6.pos.after data get entity @e[tag=m6,limit=1] Pos
+probe m6.riding.after execute as @e[tag=m6] on vehicle run say riding

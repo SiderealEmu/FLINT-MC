@@ -337,9 +337,13 @@ impl Sim {
             self.mobs.chests.insert(id);
         }
         let frame = mob::decor::is_frame(m.ty);
+        let text = m.ty == mob::types_gen::id::TEXT_DISPLAY;
         self.mobs.list.insert(id, Box::new(m));
         if frame {
             self.index_frame(id);
+        }
+        if text {
+            self.resolve_display_text(id);
         }
         if let Some(v) = mount {
             // `setChickenJockey(true)` then `startRiding(chicken, false, false)`.
@@ -692,8 +696,18 @@ impl Sim {
         (m.vehicle, m.passengers, m.controller, m.controlled_by_mob, m.boarding_cooldown) =
             (old.vehicle, old.passengers.clone(), old.controller, old.controlled_by_mob, old.boarding_cooldown);
         mob::decor::carry_over(old, &mut m);
-        m.tracker = track::Tracker::start(&m);
+        // Displays stay shown and hear only what changed (their changes are animated).
+        let stays = mob::decor::display::is_inert(old.ty, old.t.base);
+        if stays {
+            mob::decor::display::carry_over(old, &mut m);
+        } else {
+            m.tracker = track::Tracker::start(&m);
+        }
         self.mobs.list.insert(id, Box::new(m));
+        if stays {
+            self.resolve_display_text(id);
+            return true;
+        }
         for (pid, seen) in self.mobs.seen.iter_mut() {
             if seen.remove(&id) {
                 if let Some(p) = self.players.get(pid) {
@@ -1191,6 +1205,10 @@ impl Sim {
         let mut extra = ItemStack::EMPTY;
         match r {
             Interact::Pass => return,
+            Interact::Silent => {
+                self.interaction_clicked(id, target);
+                return;
+            }
             Interact::Success => {}
             Interact::Consume(left) => {
                 // Creative players keep what they used (`interactOn` puts the count back).
@@ -1275,6 +1293,10 @@ impl Sim {
             }
         };
         let rules = self.s.combat;
+        // An interaction entity notes who hit it; the hit goes on only if it responds.
+        if self.interaction_hit(id, target) {
+            return;
+        }
         let Some(m) = self.mobs.list.get(&target) else { return };
         if m.removed || !m.alive() {
             return;
@@ -1365,6 +1387,10 @@ impl Sim {
                 keep
             });
             for (&mid, m) in self.mobs.list.iter() {
+                // Markers are for the server alone (a tracking range of nothing).
+                if m.t.tracking == 0 {
+                    continue;
+                }
                 let range = ((m.t.tracking as i32 * 16).min((view - 1).max(1) * 16)) as f64;
                 let (dx, dz) = (m.pos[0] - pos[0], m.pos[2] - pos[2]);
                 let (mcx, mcz) = ((m.pos[0].floor() as i32) >> 4, (m.pos[2].floor() as i32) >> 4);
@@ -1449,7 +1475,8 @@ impl Sim {
             }
         }
         for (&id, m) in &self.mobs.list {
-            if m.removed || m.t.name == "marker" || m.t.name == "area_effect_cloud" {
+            // Nothing moves these (`getPistonPushReaction` is `IGNORE_ENTITY`).
+            if m.removed || mob::decor::display::is_inert(m.ty, m.t.base) || m.t.name == "area_effect_cloud" {
                 continue;
             }
             let b = m.bb();

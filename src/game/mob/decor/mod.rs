@@ -11,8 +11,10 @@
 //! block reads the step (see `sim/decor.rs`, which also keeps the map markers of framed
 //! maps and finds frames by block without walking every entity).
 
+pub mod display;
 pub mod knot;
 pub mod stand;
+pub mod transform;
 
 use super::kinds::{Behavior, Interact, Kind};
 use super::scene::{Ent, Scene};

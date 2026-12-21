@@ -439,6 +439,26 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   a lead pays one branch a tick, and nothing searches for leads until one is clicked or
   comes off. Bedrock players see leads through the leashed flag and the holder in the
   actor data, and fence knots as Bedrock's own leash knot.
+- Display, interaction and marker entities (both editions), ported from vanilla 26.4.1:
+  text, block and item displays with their transformation (given as a matrix or as
+  translation, rotations and scale), billboard, brightness, view range, shadow, glow colour,
+  size and the interpolation and teleport durations; text displays with their line width,
+  background, opacity, alignment, shadow and see-through settings; block states in the 26.x
+  form (a plain name or `{id, properties}`, falling back to the default state or air as
+  vanilla does); item displays with their item and how it is held. All of it is kept in
+  vanilla's save format and works with `/summon` and `/data`, and a text's selectors,
+  scores and `nbt` parts are filled in once, when the entity is made or loaded. Interaction
+  entities keep who last hit and who last clicked them (with the game time), answer
+  `execute on attacker` and `on target`, and play vanilla's "no damage" sound to a hit when
+  they respond. Markers hold only their data and are never sent to a client. None of these
+  ever ticks: they are not hurt, pushed, moved or counted by pressure plates, so a world
+  full of displays costs nothing per tick, and a `/data merge` sends only the values that
+  changed. Bedrock has no display entities, so Bedrock players get what Geyser gives
+  them: a text display as Bedrock's own text shape (the primitive shapes packet) on an
+  invisible holder, placed and wrapped with Java's maths and glyph widths; a block display
+  as a falling block that does not fall, at its size when it is not turned; and an
+  interaction as an invisible stand with the same box, so a tap on it reaches the server
+  and swings the arm. Item displays are not shown on Bedrock yet.
 - Commands (both editions and the console), parsed with vanilla 26.4.1's own command tree
   and Brigadier rules, with vanilla's messages and errors: operators and permission levels
   (`ops.json`), whitelist, bans and IP bans (vanilla's files), `execute` (as, at, positioned,
@@ -1059,6 +1079,21 @@ identity, so a login naming a player who is already on the console is taken as a
   vanilla server alike, and `blead.js` (18 checks) covers the Bedrock side: the leashed
   flag and holder, the remove-leash event, the knot actor, the sounds, and a mob that is
   shown before its knot.
+- **Display entities.** One scenario (`displays.txt`: text, block and item displays,
+  interactions and markers, about 3,200 recorded values) covers every saved setting, both
+  ways of giving a transformation (vanilla's matrix decomposition included), block states
+  in each of the 26.x forms and the old one, text with selectors, scores and `nbt` parts,
+  `/data merge`, interactions hit and clicked by players (`execute on attacker`) and where
+  an interaction's eyes are before and after its size changes. Flint matches vanilla on
+  every value to the last digit. 15 unit tests hold the rules (clicks, data updates, markers
+  never sent, eye height, text filled in once, and the Bedrock text placement and line
+  wrap). [`tools/display_bot.py`](../tools/display_bot.py) (20 checks: the spawn and data
+  packets of each kind, with only the values that differ from the defaults, updates after
+  `/data merge`, markers never sent, and clicks on an interaction) passes against Flint and
+  against the vanilla server alike, and `bdisplay.js` (25 checks) covers the Bedrock side:
+  the text shape with its text, colours, scale, place and holder, its update and removal,
+  block displays as falling blocks with the right block and size, and taps on an
+  interaction.
 - **Sculk.** Unit tests cover the vibration rules, each sculk block and every noise source.
   [`tools/sculk_bot.py`](../tools/sculk_bot.py) (25 checks: a sensor hearing steps with the
   right signal for the distance, its particle and sounds, sneaking and wool unheard, a

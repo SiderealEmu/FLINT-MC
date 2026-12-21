@@ -1584,19 +1584,23 @@ impl Conn {
 
     /// Spawn a mob on this client (types Bedrock cannot show are skipped).
     fn show_mob(&mut self, m: &crate::game::mob::track::MobSpawn) {
-        if crate::game::mob::types::get(m.ty).bedrock.is_empty() || self.mobs.contains_key(&m.id) {
+        if crate::game::mob::types::get(m.ty).bedrock.is_empty() || super::mobs::not_shown(m.ty) || self.mobs.contains_key(&m.id) {
             return;
         }
         // Item frames are blocks here, and paintings have a packet of their own.
         if self.show_decor(m) {
             return;
         }
-        let shown = super::mobs::Shown::of(m);
+        let mut shown = super::mobs::Shown::of(m);
+        shown.dim = self.dim.bedrock_id();
         if shown.paddles != [false; 2] && !self.rowing.contains(&m.id) {
             self.rowing.push(m.id);
         }
         self.mobs.insert(m.id, shown);
         for (pid, body) in super::mobs::add_actor(m) {
+            self.send(pid, |b| b.extend_from_slice(&body));
+        }
+        if let Some((pid, body)) = super::mobs::display_shape(m, self.dim.bedrock_id()) {
             self.send(pid, |b| b.extend_from_slice(&body));
         }
         if m.ty == crate::game::mob::types_gen::id::ENDER_DRAGON {
@@ -1834,6 +1838,9 @@ impl Conn {
 
     /// A mob this client shows goes, with a dragon's part hit boxes.
     fn hide_mob(&mut self, id: i32, ty: u16) {
+        if let Some((pid, body)) = super::mobs::display_gone(id, ty) {
+            self.send(pid, |b| b.extend_from_slice(&body));
+        }
         self.send(REMOVE_ACTOR, |b| b.zz64(id as i64));
         if ty == crate::game::mob::types_gen::id::ENDER_DRAGON {
             for i in 1..=8 {

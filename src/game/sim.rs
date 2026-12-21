@@ -124,6 +124,7 @@ mod riding;
 mod vehicles;
 mod minecarts;
 mod decor;
+mod display;
 mod leash;
 #[cfg(test)]
 mod boat_tests;
@@ -133,6 +134,8 @@ mod decor_tests;
 mod stand_tests;
 #[cfg(test)]
 mod leash_tests;
+#[cfg(test)]
+mod display_tests;
 #[cfg(test)]
 mod minecart_tests;
 #[cfg(test)]

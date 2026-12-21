@@ -228,6 +228,19 @@ impl Data {
         self.get(id).as_bool()
     }
 
+    /// The value a type starts with where that is not the serializer's zero (`defineSynchedData`:
+    /// a display's scale of one). It is what clients assume too, so nobody is sent it until
+    /// it changes.
+    pub fn define(&mut self, id: u8, v: Value) {
+        let s = Arc::make_mut(&mut self.cur);
+        if let Some(slot) = s.vals.get_mut(id as usize) {
+            *slot = v;
+            s.set &= !(1 << id);
+            self.dirty &= !(1 << id);
+            self.before.retain(|(b, _)| *b != id);
+        }
+    }
+
     /// Set a value; a no-op when it is unchanged. Ids past the layout are ignored (a type
     /// without that field).
     pub fn set(&mut self, id: u8, v: Value) {
@@ -240,6 +253,22 @@ impl Data {
         let s = Arc::make_mut(&mut self.cur);
         s.vals[id as usize] = v;
         s.set |= 1 << id;
+        self.dirty |= 1 << id;
+    }
+    /// Set a value and send it even when it is what it was (`entityData.set(.., true)`:
+    /// a display's interpolation start is such a signal).
+    pub fn force(&mut self, id: u8, v: Value) {
+        if id as usize >= self.cur.vals.len() {
+            return;
+        }
+        self.before.retain(|(b, _)| *b != id);
+        let s = Arc::make_mut(&mut self.cur);
+        // A new viewer still gets it only when it is not the type's default (vanilla
+        // `getNonDefaultValues`).
+        if v != Value::zero(s.serializer(id)) {
+            s.set |= 1 << id;
+        }
+        s.vals[id as usize] = v;
         self.dirty |= 1 << id;
     }
     pub fn set_byte(&mut self, id: u8, v: u8) {

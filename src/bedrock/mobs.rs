@@ -190,11 +190,33 @@ pub struct Shown {
     pub row_time: [f32; 2],
     /// How far above its place the actor is shown (a hidden, named armor stand).
     pub lift: f64,
+    /// Displays: where the actor stands relative to the entity (`display::shift`), the
+    /// data they were last shown with, and the client's dimension (for text shapes).
+    pub shift: [f64; 3],
+    pub display: Option<std::sync::Arc<Synced>>,
+    pub dim: i32,
 }
 
 impl Shown {
     pub fn of(s: &MobSpawn) -> Shown {
-        Shown { ty: s.ty, pos: shown_pos(s.ty, s.pos), yaw: s.yaw, pitch: s.pitch, head_yaw: s.head_yaw, on_ground: s.on_ground, eq: s.equipment.clone(), carry: carried(&s.data), paddles: paddles(&s.data), row_time: [0.0; 2], lift: stand_lift(&s.data) }
+        let display = super::display::bedrock_type(s.ty).map(|_| s.data.clone());
+        let shift = super::display::shift(&s.data, s.yaw, s.pitch);
+        Shown {
+            ty: s.ty,
+            pos: shown_pos(s.ty, s.pos),
+            yaw: s.yaw,
+            pitch: s.pitch,
+            head_yaw: s.head_yaw,
+            on_ground: s.on_ground,
+            eq: s.equipment.clone(),
+            carry: carried(&s.data),
+            paddles: paddles(&s.data),
+            row_time: [0.0; 2],
+            lift: stand_lift(&s.data),
+            shift,
+            display,
+            dim: 0,
+        }
     }
 }
 
@@ -376,7 +398,7 @@ fn cube_size(d: &Synced) -> i32 {
 }
 
 /// The whole metadata of a mob, translated from its Java data values.
-fn metadata(d: &Synced, id: i32) -> Meta {
+fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     let t = types::get(d.ty);
     let living = t.has(types::MobType::LIVING);
     let mut flags: u128 = 1 << bf::HAS_COLLISION;
@@ -391,9 +413,10 @@ fn metadata(d: &Synced, id: i32) -> Meta {
     set(bf::SPRINTING, shared & flag::SPRINTING != 0);
     set(bf::SWIMMING, shared & flag::SWIMMING != 0);
     let stand = stand_look(d);
-    set(bf::INVISIBLE, shared & flag::INVISIBLE != 0 && !stand.as_ref().is_some_and(|l| l.text_only));
+    let display = super::display::look(d, rot[0], rot[1]);
+    set(bf::INVISIBLE, shared & flag::INVISIBLE != 0 && !stand.as_ref().is_some_and(|l| l.text_only) || display.as_ref().is_some_and(|l| l.invisible));
     set(bf::GLIDING, shared & flag::FALL_FLYING != 0);
-    set(bf::HAS_GRAVITY, !d.get(m::ENTITY_NO_GRAVITY).as_bool());
+    set(bf::HAS_GRAVITY, !d.get(m::ENTITY_NO_GRAVITY).as_bool() && display.as_ref().is_none_or(|l| l.gravity));
     set(bf::RIDING, d.riding);
     set(bf::SADDLED, d.saddled);
     set(bf::LEASHED, d.leash != 0);
@@ -425,7 +448,7 @@ fn metadata(d: &Synced, id: i32) -> Meta {
     };
     let visible = d.get(m::ENTITY_CUSTOM_NAME_VISIBLE).as_bool();
     // A stand's name shows always or never.
-    let name = if stand.as_ref().is_some_and(|l| !l.named) { None } else { name };
+    let name = if stand.as_ref().is_some_and(|l| !l.named) || display.as_ref().is_some_and(|l| l.nameless) { None } else { name };
     set(bf::SHOW_NAME, name.is_some());
     let mut out = Meta(Vec::new());
     if t.is_a(base::LEASHABLE) {
@@ -739,9 +762,6 @@ fn metadata(d: &Synced, id: i32) -> Meta {
     if two != 0 {
         out.put(key::FLAGS_TWO, META_T_I64, |b| b.zz64(two));
     }
-    if let Some(v) = variant {
-        out.put(key::VARIANT, META_T_I32, |b| b.zz32(v));
-    }
     if let Some(c) = color {
         out.put(key::COLOR, META_T_BYTE, |b| b.u8(c));
     }
@@ -754,6 +774,15 @@ fn metadata(d: &Synced, id: i32) -> Meta {
         let size = if l.small { 0.5 } else { 1.0 };
         s = if l.text_only { 0.0 } else { size };
         (width, height) = if l.marker { (0.0, 0.0) } else { (t.width * size, t.height * size) };
+    }
+    if let Some(l) = &display {
+        (s, width, height) = (l.scale, l.width, l.height);
+        if let Some(v) = l.variant {
+            variant = Some(v);
+        }
+    }
+    if let Some(v) = variant {
+        out.put(key::VARIANT, META_T_I32, |b| b.zz32(v));
     }
     out.put(key::SCALE, META_T_F32, |b| b.f32_le(s));
     out.put(key::WIDTH, META_T_F32, |b| b.f32_le(width));
@@ -821,7 +850,7 @@ fn tipped_arrow_id(color: i32) -> u8 {
 pub fn actor_data(s: &MobSpawn) -> (u32, Vec<u8>) {
     let mut b = Vec::new();
     b.uvar64(s.id as u64);
-    metadata(&s.data, s.id).write(&mut b);
+    metadata(&s.data, s.id, [s.yaw, s.pitch]).write(&mut b);
     b.uvar(0);
     b.uvar(0);
     b.uvar64(0);
@@ -833,10 +862,11 @@ pub fn add_actor(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
     let mut b = Vec::with_capacity(256);
     b.zz64(s.id as i64);
     b.uvar64(s.id as u64);
-    b.str(t.bedrock);
+    b.str(super::display::bedrock_type(s.ty).flatten().unwrap_or(t.bedrock));
     let turn = yaw_offset(s.ty);
     let at = shown_pos(s.ty, s.pos);
-    b.vec3(at[0] as f32, (at[1] + y_offset(s.ty) + stand_lift(&s.data)) as f32, at[2] as f32);
+    let shift = super::display::shift(&s.data, s.yaw, s.pitch);
+    b.vec3((at[0] + shift[0]) as f32, (at[1] + shift[1] + y_offset(s.ty) + stand_lift(&s.data)) as f32, (at[2] + shift[2]) as f32);
     b.vec3(s.vel[0] as f32, s.vel[1] as f32, s.vel[2] as f32);
     // Geyser: a Bedrock armor stand turns by all three angles, and Java has only the one.
     let (pitch, head) = if s.ty == ty::ARMOR_STAND { (s.yaw, s.yaw) } else { (s.pitch, s.head_yaw) };
@@ -853,7 +883,7 @@ pub fn add_actor(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
     } else {
         b.uvar(0);
     }
-    let mut meta = metadata(&s.data, s.id);
+    let mut meta = metadata(&s.data, s.id, [s.yaw, s.pitch]);
     if s.ty == ty::FISHING_BOBBER {
         meta.put(key::OWNER, META_T_I64, |b| b.zz64(s.spawn_data as i64));
     }
@@ -877,7 +907,7 @@ pub fn add_actor(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
 pub fn shoulder_parrot(actor: i32, player: i32, variant: u8, left: bool, pos: [f32; 3]) -> (Vec<u8>, Vec<u8>) {
     let mut data = crate::game::mob::data::Data::new(ty::PARROT);
     data.set_int(m::PARROT_VARIANT, variant as i32);
-    let mut meta = metadata(&data.snapshot(), actor);
+    let mut meta = metadata(&data.snapshot(), actor, [0.0; 2]);
     let side = if left { 0.4 } else { -0.4 };
     meta.put(key::SEAT_OFFSET, META_T_VEC3, |b| b.vec3(side, -0.22, -0.1));
     meta.put(key::SEAT_LOCK_RIDER_ROTATION, META_T_BYTE, |b| b.u8(1));
@@ -1032,7 +1062,7 @@ fn move_absolute(id: i32, s: &Shown, teleport: bool) -> (u32, Vec<u8>) {
     b.uvar64(id as u64);
     b.u8(s.on_ground as u8 | if teleport { 2 } else { 0 });
     let turn = yaw_offset(s.ty);
-    b.vec3(s.pos[0] as f32, (s.pos[1] + y_offset(s.ty) + s.lift) as f32, s.pos[2] as f32);
+    b.vec3((s.pos[0] + s.shift[0]) as f32, (s.pos[1] + s.shift[1] + y_offset(s.ty) + s.lift) as f32, (s.pos[2] + s.shift[2]) as f32);
     let (pitch, head) = if s.ty == ty::ARMOR_STAND { (s.yaw, s.yaw) } else { (s.pitch, s.head_yaw) };
     b.u8(byte_angle(pitch));
     b.u8(byte_angle(s.yaw + turn));
@@ -1087,6 +1117,9 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
                 shown.head_yaw = *head_yaw;
             }
             shown.on_ground = *on_ground;
+            if shown.display.is_some() {
+                display_turned(*id, shown, out);
+            }
             out.push(move_absolute(*id, shown, *sync));
         }
         MobUpdate::Head { id, head_yaw } => {
@@ -1103,7 +1136,7 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
         MobUpdate::Data { id, data, health, max_health, .. } => {
             let mut b = Vec::new();
             b.uvar64(*id as u64);
-            metadata(data, *id).write(&mut b);
+            metadata(data, *id, [shown.yaw, shown.pitch]).write(&mut b);
             b.uvar(0);
             b.uvar(0);
             b.uvar64(0);
@@ -1124,6 +1157,17 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
             if lift != shown.lift {
                 shown.lift = lift;
                 out.push(move_absolute(*id, shown, true));
+            }
+            if shown.display.is_some() {
+                shown.display = Some(data.clone());
+                let shift = super::display::shift(data, shown.yaw, shown.pitch);
+                if shift != shown.shift {
+                    shown.shift = shift;
+                    out.push(move_absolute(*id, shown, false));
+                }
+                if data.ty == ty::TEXT_DISPLAY {
+                    out.push((super::display::PRIMITIVE_SHAPES, super::display::text_shape(*id, data, shown.yaw, shown.pitch, shown.dim)));
+                }
             }
             if types::get(data.ty).has(types::MobType::LIVING) {
                 out.push(health_attr(*id, *health, *max_health));
@@ -1193,6 +1237,46 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
             out.push(move_absolute(*id, shown, false));
         }
     }
+}
+
+/// A display turned: a fixed text turns with it, and a block display may become drawable or
+/// not (Bedrock cannot turn the block).
+fn display_turned(id: i32, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
+    let Some(data) = shown.display.clone() else { return };
+    match data.ty {
+        ty::TEXT_DISPLAY if data.get(m::DISPLAY_BILLBOARD_RENDER_CONSTRAINTS).as_byte() == 0 => {
+            out.push((super::display::PRIMITIVE_SHAPES, super::display::text_shape(id, &data, shown.yaw, shown.pitch, shown.dim)));
+        }
+        ty::BLOCK_DISPLAY => {
+            let shift = super::display::shift(&data, shown.yaw, shown.pitch);
+            if shift != shown.shift {
+                shown.shift = shift;
+            }
+            let mut b = Vec::new();
+            b.uvar64(id as u64);
+            metadata(&data, id, [shown.yaw, shown.pitch]).write(&mut b);
+            b.uvar(0);
+            b.uvar(0);
+            b.uvar64(0);
+            out.push((SET_ACTOR_DATA, b));
+        }
+        _ => {}
+    }
+}
+
+/// The text shape of a text display, for a client in Bedrock dimension `dim`.
+pub fn display_shape(s: &MobSpawn, dim: i32) -> Option<(u32, Vec<u8>)> {
+    (s.ty == ty::TEXT_DISPLAY).then(|| (super::display::PRIMITIVE_SHAPES, super::display::text_shape(s.id, &s.data, s.yaw, s.pitch, dim)))
+}
+
+/// What takes a display's extra parts off a client when its actor goes.
+pub fn display_gone(id: i32, ty: u16) -> Option<(u32, Vec<u8>)> {
+    (ty == ty::TEXT_DISPLAY).then(|| (super::display::PRIMITIVE_SHAPES, super::display::clear_shape(id)))
+}
+
+/// Whether Bedrock gets no actor for a type (item displays, markers).
+pub fn not_shown(t: u16) -> bool {
+    super::display::hidden(t)
 }
 
 fn actor_event_packet(id: i32, event: u8) -> (u32, Vec<u8>) {

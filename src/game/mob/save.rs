@@ -78,8 +78,12 @@ pub fn save(m: &Mob) -> Compound {
     if !m.tags.is_empty() {
         c.insert("Tags", Tag::List(8, m.tags.iter().map(|t| Tag::String(t.clone())).collect()));
     }
-    c.insert("current_impulse_context_reset_grace_time", Tag::Int(0));
+    if let Some(d) = &m.custom_data {
+        c.insert("data", Tag::Compound((**d).clone()));
+    }
     if m.t.has(MobType::LIVING) {
+        // `LivingEntity` only; other entities have no such field.
+        c.insert("current_impulse_context_reset_grace_time", Tag::Int(0));
         save_living(m, &mut c);
     } else if m.t.is_a(base::LEASHABLE) {
         // Boats keep their lead too (`AbstractBoat.addAdditionalSaveData`).
@@ -237,6 +241,7 @@ pub fn load(c: &Compound, id: i32) -> Option<Mob> {
     if let Some(t) = c.list("Tags") {
         m.tags = t.iter().filter_map(|t| t.as_str().map(str::to_string)).collect();
     }
+    m.custom_data = c.compound("data").filter(|d| !d.0.is_empty()).map(|d| Box::new(d.clone()));
     if m.t.has(MobType::LIVING) {
         load_living(&mut m, c);
     } else if m.t.is_a(base::LEASHABLE) {
