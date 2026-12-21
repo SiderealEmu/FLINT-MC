@@ -386,6 +386,9 @@ impl Sim {
                 }
                 return lerp_discrete(sum / size as f32);
             }
+            if ty == "command_block" {
+                return self.command_block_signal(p);
+            }
             if ty == "chiseled_bookshelf" {
                 return self.world.block_entity(p[0], p[1], p[2]).and_then(|be| be.int("last_interacted_slot")).map_or(0, |s| s as i32 + 1);
             }

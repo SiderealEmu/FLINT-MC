@@ -20,6 +20,9 @@ fn client_only(key: &str) -> Option<&'static str> {
         "build.spawn_protection" => "%s is under spawn protection",
         "build.tooHigh" => "The height limit for building is %s",
         "build.tooLow" => "The minimum height for building is %s",
+        "advMode.notAllowed" => "Must be an opped player in creative mode",
+        "advMode.setCommand.success" => "Command set: %s",
+        "advMode.setCommand.disabled" => "Command set: %s, but command blocks are still disabled",
         _ => return None,
     })
 }

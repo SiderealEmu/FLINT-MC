@@ -32,7 +32,7 @@ impl Sim {
             _ => cur,
         };
         if v == cur {
-            return Err(CmdError::tr("commands.gamerule.not_set", vec![t(format!("minecraft:{short}")), t(show(v))]));
+            return Err(CmdError::tr("commands.gamerule.not_set", vec![t(short), t(show(v))]));
         }
         self.rules.set(short, v);
         self.apply_rules();
@@ -47,5 +47,43 @@ impl Sim {
             self.advance_time_changed();
         }
         self.broadcast(Event::Cmd(Arc::new(command_out::CmdEvent::GameRule { rule: rule.to_string(), value: v })));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::game::sim::redstone_tests::{sim, st};
+    use crate::game::sim::{Body, Sim};
+
+    fn items(s: &Sim, name: &str) -> usize {
+        s.entities.values().filter(|e| matches!(&e.body, Body::Item { stack, .. } if stack.info().name == name)).count()
+    }
+
+    /// Vanilla `Block.popResource` and `popExperience` do nothing with `block_drops` off.
+    #[test]
+    fn block_drops_rule_stops_blocks_dropping_items() {
+        let mut t = sim("rules-block-drops");
+        t.set_block(3, -60, 0, st("dirt", &[]), false);
+        assert!(t.destroy_block_world([3, -60, 0], true, 512));
+        assert_eq!(items(&t, "dirt"), 1);
+        let out = t.console_command("gamerule block_drops false", false);
+        assert_eq!(out, vec!["Game rule block_drops is now set to false".to_string()]);
+        t.set_block(3, -60, 0, st("dirt", &[]), false);
+        assert!(t.destroy_block_world([3, -60, 0], true, 512));
+        assert_eq!(items(&t, "dirt"), 1, "nothing new with the rule off");
+        // A container still spills what it holds (`Containers.dropContents` asks no rule).
+        t.console_command("setblock 12 -60 0 chest{Items:[{Slot:0b,id:\"minecraft:diamond\",count:3}]}", false);
+        t.console_command("setblock 12 -60 0 air destroy", false);
+        assert_eq!((items(&t, "diamond"), items(&t, "chest")), (1, 0));
+        // Explosions use the same door.
+        t.set_block(6, -60, 0, st("cobblestone", &[]), false);
+        let out = t.console_command("summon tnt 6.5 -59 0.5 {fuse:0}", false);
+        assert_eq!(out, vec!["Summoned new Primed TNT".to_string()]);
+        for _ in 0..5 {
+            t.tick_level();
+            t.tick_entities();
+        }
+        assert_eq!(t.bs([6, -60, 0]), st("air", &[]));
+        assert_eq!(items(&t, "cobblestone"), 0);
     }
 }

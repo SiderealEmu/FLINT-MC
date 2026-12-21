@@ -8,6 +8,7 @@
 use super::*;
 use crate::command::tree::{Kind, ROOT, Tree, tree};
 use crate::game::command_out::{BossOp, CmdEvent, TitleKind};
+use crate::nbt::{Compound, Tag};
 use crate::text::Text;
 
 const SET_SPAWN_POSITION: u32 = 43;
@@ -359,6 +360,26 @@ impl Conn {
         }
     }
 
+    /// Show the command block editor: Bedrock fills it from the block's actor data, then
+    /// opens it as a container of type 16 at the block. Only the player who may edit the
+    /// block is told its command (chunks carry no command block actors).
+    fn open_command_block(&mut self, pos: [i32; 3], state: u16, data: &Compound) {
+        if !self.loaded.contains(&ChunkPos::of_block(pos[0], pos[2])) {
+            return;
+        }
+        let actor = command_block_actor(pos, state, data);
+        self.send(BLOCK_ACTOR_DATA, |b| {
+            b.block_pos(pos[0], pos[1], pos[2]);
+            crate::nbt::write_bedrock_network(&actor, b);
+        });
+        self.send(CONTAINER_OPEN, |b| {
+            b.u8(COMMAND_BLOCK_WINDOW);
+            b.u8(CONTAINER_COMMAND_BLOCK);
+            b.block_pos(pos[0], pos[1], pos[2]);
+            b.zz64(-1);
+        });
+    }
+
     pub(super) fn cmd_event(&mut self, ev: &CmdEvent) {
         match ev {
             CmdEvent::Title { kind, text } => {
@@ -428,6 +449,7 @@ impl Conn {
             CmdEvent::Difficulty(d) => self.send(SET_DIFFICULTY, |b| b.uvar(*d as u32)),
             CmdEvent::NoRespawnBlock => self.message_event(&Text::key("block.minecraft.spawn.not_valid"), false),
             CmdEvent::TickingState { .. } | CmdEvent::TickingStep(_) | CmdEvent::Camera(_) | CmdEvent::TestHighlight { .. } | CmdEvent::Advancements { .. } | CmdEvent::AdvancementTab(_) => {}
+            CmdEvent::CommandBlock { pos, state, data } => self.open_command_block(*pos, *state, data),
             // Java dialogs have no Bedrock screen yet.
             // Bedrock has no dialogs or post-processing shaders.
             CmdEvent::ShowDialog(_) | CmdEvent::ClearDialog | CmdEvent::PostEffects(_) => {}
@@ -601,5 +623,120 @@ mod tests {
         let has = |p: &[u8], s: &str| p.windows(s.len()).any(|w| w == s.as_bytes());
         assert!(has(&p0, "trigger") && !has(&p0, "gamerule"));
         assert!(has(&p4, "gamerule") && has(&p4, "teleport"));
+    }
+}
+
+/// The window id of the command block editor (the game's own screens use 1 to 99).
+const COMMAND_BLOCK_WINDOW: u8 = 100;
+/// Bedrock's container type of the command block editor.
+const CONTAINER_COMMAND_BLOCK: u8 = 16;
+
+/// Bedrock's `CommandBlock` block actor from a Java command block's saved data
+/// (`LPCommandMode`: 0 impulse, 1 repeating, 2 chain; Bedrock's tick delay does not exist
+/// in Java, so it is always 0).
+fn command_block_actor(pos: [i32; 3], state: u16, data: &Compound) -> Compound {
+    let r = crate::data::blocks::registry();
+    let flag = |k: &str, default: bool| Tag::Byte(data.int(k).map_or(default, |v| v != 0) as i8);
+    let plain = |k: &str| Tag::String(data.get(k).map(|t| Text(t.clone()).to_plain()).unwrap_or_default());
+    let mode = match r.block_of(state).name {
+        "repeating_command_block" => 1,
+        "chain_command_block" => 2,
+        _ => 0,
+    };
+    let conditional = Tag::Byte((r.prop(state, "conditional") == Some("true")) as i8);
+    let auto = data.int("auto").is_some_and(|v| v != 0);
+    let mut a = Compound::new();
+    a.insert("id", Tag::String("CommandBlock".into()));
+    a.insert("x", Tag::Int(pos[0]));
+    a.insert("y", Tag::Int(pos[1]));
+    a.insert("z", Tag::Int(pos[2]));
+    a.insert("isMovable", Tag::Byte(1));
+    a.insert("Command", Tag::String(data.str("Command").unwrap_or("").to_string()));
+    a.insert("CustomName", plain("CustomName"));
+    a.insert("LastOutput", plain("LastOutput"));
+    a.insert("LastOutputParams", Tag::List(8, Vec::new()));
+    a.insert("SuccessCount", Tag::Int(data.int("SuccessCount").unwrap_or(0) as i32));
+    a.insert("TrackOutput", flag("TrackOutput", true));
+    a.insert("auto", Tag::Byte(auto as i8));
+    a.insert("powered", flag("powered", false));
+    a.insert("conditionMet", flag("conditionMet", false));
+    a.insert("conditionalMode", conditional.clone());
+    a.insert("LPCommandMode", Tag::Int(mode));
+    a.insert("LPCondionalMode", conditional);
+    a.insert("LPRedstoneMode", Tag::Byte(!auto as i8));
+    a.insert("TickDelay", Tag::Int(0));
+    a.insert("ExecuteOnFirstTick", Tag::Byte(1));
+    a.insert("LastExecution", Tag::Long(data.int("LastExecution").unwrap_or(0).max(0)));
+    a.insert("Version", Tag::Int(38));
+    a
+}
+
+/// `CommandBlockUpdate`: the editor's settings for a command block, as the request the
+/// game handles for both editions (None for a command block minecart, which Flint has not
+/// got). Bedrock numbers the modes impulse, repeating, chain.
+pub(super) fn command_block_update(id: i32, r: &mut Reader) -> DResult<Option<ToGame>> {
+    if !r.bool()? {
+        return Ok(None);
+    }
+    let pos = [r.zz32()?, r.zz32()?, r.zz32()?];
+    let mode = match r.uvar()? {
+        1 => 1,
+        2 => 0,
+        _ => 2,
+    };
+    let needs_redstone = r.bool()?;
+    let conditional = r.bool()?;
+    let command = r.str(32767)?.to_string();
+    // The last output, the hover name and its filtered form: the server keeps its own.
+    for _ in 0..3 {
+        r.str(32767)?;
+    }
+    let track_output = r.bool()?;
+    Ok(Some(ToGame::SetCommandBlock { id, pos, command, mode, track_output, conditional, automatic: !needs_redstone }))
+}
+
+#[cfg(test)]
+mod command_block_tests {
+    use super::*;
+    use crate::bedrock::packets::BedrockPut;
+
+    #[test]
+    fn the_editor_packet_becomes_the_game_request() {
+        let mut b: Vec<u8> = Vec::new();
+        b.bool(true);
+        b.block_pos(3, -60, -7);
+        b.uvar(2); // chain
+        b.bool(false); // always active
+        b.bool(true); // conditional
+        for s in ["say hi", "old output", "Name", ""] {
+            b.uvar(s.len() as u32);
+            b.extend_from_slice(s.as_bytes());
+        }
+        b.bool(true); // track output
+        b.extend_from_slice(&0u32.to_le_bytes()); // tick delay
+        b.bool(true);
+        b.bool(false);
+        let got = command_block_update(9, &mut Reader::new(&b)).unwrap();
+        let Some(ToGame::SetCommandBlock { id, pos, command, mode, track_output, conditional, automatic }) = got else { panic!("a request") };
+        assert_eq!((id, pos, command.as_str(), mode), (9, [3, -60, -7], "say hi", 0));
+        assert!(track_output && conditional && automatic);
+        // A command block minecart is ignored.
+        assert!(command_block_update(9, &mut Reader::new(&[0, 2])).unwrap().is_none());
+    }
+
+    #[test]
+    fn the_editor_is_filled_from_the_java_data() {
+        let state = crate::data::blocks::registry().state("repeating_command_block", |k| (k == "conditional").then_some("true")).unwrap();
+        let mut data = Compound::new();
+        data.insert("Command", Tag::String("say hi".into()));
+        data.insert("auto", Tag::Byte(1));
+        data.insert("SuccessCount", Tag::Int(3));
+        data.insert("LastOutput", Text::plain("[12:00:00] ").append(Text::plain("done")).0);
+        let a = command_block_actor([1, 2, 3], state, &data);
+        assert_eq!(a.str("id"), Some("CommandBlock"));
+        assert_eq!(a.str("Command"), Some("say hi"));
+        assert_eq!(a.str("LastOutput"), Some("[12:00:00] done"));
+        assert_eq!((a.int("LPCommandMode"), a.int("LPRedstoneMode"), a.int("LPCondionalMode")), (Some(1), Some(0), Some(1)));
+        assert_eq!((a.int("SuccessCount"), a.int("TrackOutput"), a.int("auto")), (Some(3), Some(1), Some(1)));
     }
 }

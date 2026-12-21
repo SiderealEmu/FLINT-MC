@@ -276,7 +276,7 @@ pub fn java_update_tag(ty: &str, be: &crate::nbt::Compound) -> crate::nbt::Compo
             }
         }
         "banner" | "beacon" | "conduit" | "creaking_heart" | "decorated_pot" | "sign" | "hanging_sign" | "skull" | "end_gateway" | "mob_spawner" | "trial_spawner"
-        | "vault" | "structure_block" | "jigsaw" | "test_block" | "test_instance_block" | "command_block" => {
+        | "vault" | "structure_block" | "jigsaw" | "test_block" | "test_instance_block" => {
             out = be.clone();
             for k in ["id", "x", "y", "z", "keepPacked", "SpawnPotentials"] {
                 out.remove(k);

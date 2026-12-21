@@ -1358,12 +1358,8 @@ impl Sim {
                 }
                 "DecoratedPotBlock" if self.projectile_may_interact(owner, p) && self.projectile_may_break(m, owner) => {
                     self.set_block_flags(p, kind::set_bool(state, "cracked", true), fl::INVISIBLE | fl::SKIP_BE_SIDE_EFFECTS);
-                    let cracked = self.world.get_block(p[0], p[1], p[2]);
-                    let be = self.world.block_entity(p[0], p[1], p[2]);
+                    // `destroy_block_by` spills the item the pot holds.
                     self.destroy_block_by(p, true, UPDATE_LIMIT, Some(&this));
-                    if let Some(be) = be {
-                        self.spill_block_entity(p, cracked, &be);
-                    }
                 }
                 _ if super::speleothem::kind_of(state).is_some()
                     && m.ty == ty::TRIDENT

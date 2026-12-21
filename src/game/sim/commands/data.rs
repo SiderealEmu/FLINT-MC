@@ -948,6 +948,9 @@ impl Sim {
                 c.insert(*k, v());
             }
         }
+        if id == "command_block" {
+            super::cmdblock::data_defaults(&mut c);
+        }
         // Vanilla's insertion order (it decides the order of keys sharing a hash bucket):
         // the block entity's own fields, its components, then id and position.
         let mut ordered = Compound::new();
@@ -992,7 +995,11 @@ impl Sim {
                 for k in ["id", "x", "y", "z"] {
                     c.remove(k);
                 }
+                let was_auto = self.command_block_auto(*pos, state);
                 self.world.set_block_entity(x, y, z, ty, c.clone());
+                if ty == "command_block" {
+                    self.command_block_loaded(*pos, was_auto);
+                }
                 if let Some(old) = self.containers.remove(pos) {
                     let mut inv = crate::game::container::BlockInv::load(self.world.block_entity(x, y, z), old.ty);
                     inv.version = old.version.wrapping_add(1);

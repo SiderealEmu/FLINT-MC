@@ -1866,6 +1866,7 @@ impl Play {
             }
             sb::PLAYER_LOADED | sb::CHUNK_BATCH_RECEIVED => {}
             sb::SIGN_UPDATE => self.fx_packet(id, &mut r)?,
+            sb::SET_COMMAND_BLOCK => self.cmd_packet(id, &mut r)?,
             _ => {}
         }
         Ok(())

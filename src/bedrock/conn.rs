@@ -838,6 +838,11 @@ impl Conn {
                     self.game.send(ToGame::Command { id: self.id, line });
                 }
             }
+            (Stage::Spawning | Stage::Playing, COMMAND_BLOCK_UPDATE) => {
+                if let Some(msg) = cmd::command_block_update(self.id, r).map_err(derr)? {
+                    self.game.send(msg);
+                }
+            }
             (Stage::Spawning | Stage::Playing, INVENTORY_TRANSACTION) => {
                 if let Err(e) = self.inventory_transaction(r) {
                     log::trace!("inventory transaction: {e}");

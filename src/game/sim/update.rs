@@ -254,9 +254,15 @@ impl Sim {
         if drop {
             self.drop_block_resources_by(state, p, by);
         }
+        // The `setBlock` inside `destroyBlock` runs the block entity's parting effects
+        // (`preRemoveSideEffects`): a container spills, whatever `drop` says.
+        let be = if registry().info(state).has(flag::BLOCK_ENTITY) { self.take_block_entity(p) } else { None };
         let rest = super::super::fluid::legacy_block(state);
         let done = self.set_block_limit(p, rest, fl::ALL, limit);
         if done {
+            if let Some(be) = &be {
+                self.spill_block_entity(p, state, be);
+            }
             self.game_event_at(GameEvent::BlockDestroy, p, GameCtx::block(state));
         }
         done
@@ -558,6 +564,7 @@ impl Sim {
             Kind::Other => {
                 self.flora_neighbor_changed(state, p);
                 self.test_block_neighbor_changed(state, p);
+                self.command_block_neighbor_changed(state, p);
             }
             Kind::Liquid => self.liquid_neighbor_changed(state, p),
             k => self.redstone_neighbor_changed(k, state, p, block, moved),
@@ -640,7 +647,7 @@ impl Sim {
         match kind::of(state) {
             Kind::Air => {}
             Kind::Other => {
-                if !self.fire_tick(state, p) && !self.speleothem_tick(state, p) && !self.cauldron_tick(state, p) && !self.falling_tick(state, p) && !self.scaffolding_tick(state, p) && !self.dried_ghast_tick(state, p) && !self.sculk_tick(state, p) {
+                if !self.command_block_tick(state, p) && !self.fire_tick(state, p) && !self.speleothem_tick(state, p) && !self.cauldron_tick(state, p) && !self.falling_tick(state, p) && !self.scaffolding_tick(state, p) && !self.dried_ghast_tick(state, p) && !self.sculk_tick(state, p) {
                     self.plant_tick(state, p);
                 }
             }
