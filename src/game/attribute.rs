@@ -28,6 +28,7 @@ pub const SNEAKING_SPEED: u8 = 31;
 pub const SUBMERGED_MINING_SPEED: u8 = 34;
 pub const SWEEPING_DAMAGE_RATIO: u8 = 35;
 pub const WATER_MOVEMENT_EFFICIENCY: u8 = 37;
+pub const MOVEMENT_EFFICIENCY: u8 = 25;
 pub const WAYPOINT_TRANSMIT_RANGE: u8 = 38;
 
 pub const COUNT: usize = 40;
@@ -181,6 +182,11 @@ const ENCH_ATTRS: &[(&str, &str, u8, &str, fn(f32) -> f32, u8)] = &[
     ("blast_protection", "armor", EXPLOSION_KNOCKBACK_RESISTANCE, "enchantment.blast_protection", |l| 0.15 * l, 0),
 ];
 
+/// Soul Speed's attribute effects while it runs (`EnchantmentAttributeEffect`s).
+pub fn soul_speed(level: u8) -> [(u8, f64); 2] {
+    [(MOVEMENT_SPEED, (0.0405f32 + 0.0105f32 * (level as f32 - 1.0)) as f64), (MOVEMENT_EFFICIENCY, 1.0)]
+}
+
 /// Every modifier one item gives in one slot.
 pub fn item_modifiers(s: &ItemStack, slot: &str, slot_kind: u8, out: &mut impl FnMut(u8, String, f64, u8)) {
     if s.is_empty() {
@@ -258,6 +264,11 @@ fn modifiers(p: &Player, mut out: impl FnMut(u8, String, f64, u8)) {
         if let Some((attr, id, amount, op)) = effect::modifier(e.id) {
             let Some(attr) = by_name(attr) else { continue };
             out(attr, format!("minecraft:{id}"), amount * (e.amplifier as f64 + 1.0), op);
+        }
+    }
+    if p.boots.soul_speed > 0 {
+        for (a, amount) in soul_speed(p.boots.soul_speed) {
+            out(a, "minecraft:enchantment.soul_speed/feet".into(), amount, 0);
         }
     }
     if p.sprinting {

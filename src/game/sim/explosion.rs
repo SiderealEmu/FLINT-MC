@@ -18,6 +18,7 @@ use std::collections::HashSet;
 pub(super) const TNT_SIZE: f64 = 0.98f32 as f64;
 
 /// What a primed TNT entity carries (vanilla `PrimedTnt`).
+#[derive(Clone)]
 pub(super) struct Tnt {
     pub fuse: i32,
     pub power: f32,
@@ -25,6 +26,8 @@ pub(super) struct Tnt {
     pub owner: Option<i32>,
     /// The block it shows.
     pub state: u16,
+    /// It came through a portal: its blast leaves nether portals alone.
+    pub used_portal: bool,
 }
 
 /// `Level.ExplosionInteraction`: what the explosion may do to blocks.
@@ -87,6 +90,9 @@ pub(in crate::game) struct Special {
     /// nothing from the blast (`MinecartTNT.getBlockExplosionResistance`,
     /// `shouldBlockExplode`).
     pub rails_safe: bool,
+    /// TNT that came through a portal: nether portal blocks stay and take nothing from the
+    /// blast (`PrimedTnt.USED_PORTAL_DAMAGE_CALCULATOR`).
+    pub portals_safe: bool,
     /// The exploding entity stood in water (asked of a source that is gone by the time it
     /// goes off, like primed TNT): what hangs on walls sits the blast out.
     pub source_in_water: bool,
@@ -161,7 +167,7 @@ impl Sim {
         };
         let world = self.world.clone();
         let cache = Cache { view: view::Region::new(&world), seen: Default::default() };
-        let blocks = exploded_positions(&cache, center, power, special.water_at, blast.immune_tag(), special.wither, special.rails_safe);
+        let blocks = exploded_positions(&cache, center, power, &special);
         self.explosion_hurt_entities(&cache, center, power, mode, source, by, special.damage, blast, special.source_in_water);
         drop(cache);
         if mode == Mode::TriggerBlock {
@@ -432,7 +438,7 @@ impl Sim {
     pub(super) fn spawn_primed_tnt(&mut self, pos: [f64; 3], by: Option<i32>, fuse: Option<i32>) -> i32 {
         let rot = fastrand::f64() * std::f64::consts::TAU;
         let vel = [-rot.sin() * 0.02, 0.2f32 as f64, -rot.cos() * 0.02];
-        let t = Tnt { fuse: fuse.unwrap_or(80), power: 4.0, owner: by, state: registry().block("tnt").map_or(0, |b| b.default) };
+        let t = Tnt { fuse: fuse.unwrap_or(80), power: 4.0, owner: by, state: registry().block("tnt").map_or(0, |b| b.default), used_portal: false };
         self.spawn_entity(pos, vel, Body::Tnt(Box::new(t)))
     }
 
@@ -457,6 +463,7 @@ impl Sim {
         if !e.no_gravity {
             e.vel[1] -= 0.04;
         }
+        let from = e.pos;
         let who = crate::game::collide::Who::thing(e.pos[1]);
         let m = physics::move_box_for(&world, &who, &physics::Aabb::at(e.pos, TNT_SIZE, TNT_SIZE), e.vel);
         for a in 0..3 {
@@ -466,12 +473,13 @@ impl Sim {
             }
         }
         e.on_ground = m.on_ground;
-        // `applyEffectsFromBlocks`: so far only the `stepOn` of redstone ore, which lights
-        // up (sim/redstone_ore.rs).
+        // `applyEffectsFromBlocks`: so far only portals and the `stepOn` of redstone ore,
+        // which lights up (sim/redstone_ore.rs).
         if e.on_ground {
             let p = [e.pos[0].floor() as i32, (e.pos[1] - 0.2_f32 as f64).floor() as i32, e.pos[2].floor() as i32];
             self.redstone_ore_interact(p);
         }
+        self.simple_portals_on_way(id, from, TNT_SIZE);
         let Some(e) = self.entities.get_mut(&id) else { return };
         let Body::Tnt(t) = &mut e.body else { return };
         for v in &mut e.vel {
@@ -482,13 +490,13 @@ impl Sim {
         }
         t.fuse -= 1;
         if t.fuse <= 0 {
-            let (pos, power, owner) = (e.pos, t.power, t.owner);
+            let (pos, power, owner, portals_safe) = (e.pos, t.power, t.owner, t.used_portal);
             self.plugin_fuse_out(id);
             self.entities.remove(&id);
             self.broadcast(Event::EntitiesRemoved(vec![id]));
             if self.rules.bool("tnt_explodes") {
                 // `getY(0.0625)`: a sixteenth of the way up the box.
-                self.explode_ext([pos[0], pos[1] + TNT_SIZE * 0.0625, pos[2]], power, false, Interaction::Tnt, Some(id), owner, Special { source_in_water: in_water, ..Special::default() });
+                self.explode_ext([pos[0], pos[1] + TNT_SIZE * 0.0625, pos[2]], power, false, Interaction::Tnt, Some(id), owner, Special { source_in_water: in_water, portals_safe, ..Special::default() });
             }
             return;
         }
@@ -551,9 +559,10 @@ impl Sim {
 }
 
 /// `ServerExplosion.calculateExplodedPositions`.
-fn exploded_positions(v: &Cache, center: [f64; 3], power: f32, water_at: Option<P>, immune: Option<&str>, wither: bool, rails_safe: bool) -> Vec<P> {
+fn exploded_positions(v: &Cache, center: [f64; 3], power: f32, special: &Special) -> Vec<P> {
+    let &Special { water_at, wither, rails_safe, portals_safe, .. } = special;
     let is_rail = |s: u16| crate::game::mob::vehicle::minecart::rail(s).is_some();
-    let immune = immune.and_then(|t| crate::data::items::tags().block(t));
+    let immune = special.blast.immune_tag().and_then(|t| crate::data::items::tags().block(t));
     let wither_immune = crate::data::items::tags().block("wither_immune");
     let mut set: HashSet<P> = HashSet::new();
     let mut out = Vec::new();
@@ -579,8 +588,11 @@ fn exploded_positions(v: &Cache, center: [f64; 3], power: f32, water_at: Option<
                     }
                     let state = v.block(p[0], p[1], p[2]);
                     let spared = rails_safe && (is_rail(state) || is_rail(v.block(p[0], p[1] + 1, p[2])));
+                    let portal = portals_safe && crate::world::is_nether_portal(state);
                     let r = if water_at == Some(p) {
                         Some(100.0)
+                    } else if portal {
+                        None
                     } else if spared {
                         resistance(state).map(|_| 0.0)
                     } else if immune.is_some_and(|t| t.contains(registry().block_index(state))) {
@@ -593,7 +605,7 @@ fn exploded_positions(v: &Cache, center: [f64; 3], power: f32, water_at: Option<
                     if let Some(r) = r {
                         remaining -= (r + 0.3) * 0.3;
                     }
-                    if remaining > 0.0 && !spared && set.insert(p) {
+                    if remaining > 0.0 && !spared && !portal && set.insert(p) {
                         out.push(p);
                     }
                     x += xd * 0.3f32 as f64;

@@ -267,13 +267,13 @@ impl Sim {
         let Some(content) = mob.map(|m| m.fluid).or_else(|| bucket_content(stack.info().name)) else { return };
         let creative = pl.gamemode == 1;
         let (eye, yaw, pitch) = (pl.eye(), pl.snap.pos.yaw, pl.snap.pos.pitch);
-        if pl.gamemode == 2 || pl.gamemode == 3 {
-            return; // adventure mode may not build
+        if pl.gamemode == 3 {
+            return;
         }
         let range = if creative { 5.0 } else { 4.5 };
         let Some((pos, face)) = hit.or_else(|| self.clip_view(eye, yaw, pitch, range, content == 0 && mob.is_none())) else { return };
         // `level.mayInteract`: spawn protection and the world border.
-        if !self.may_interact(id, pos) {
+        if !self.may_interact(id, pos) || !self.may_use_on(id, &stack, pos) {
             return;
         }
         let off = rel(pos, face);

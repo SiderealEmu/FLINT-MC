@@ -81,7 +81,7 @@ dead, drying out, buckets, helping players who fight beside them), frogs and tad
 - [ ] Water mobs: nautiluses and zombie nautiluses
 - [ ] Copper golems (built from a pumpkin on a copper block; sorting items into chests)
 - [ ] Each animal's own behaviour. These animals spawn, wander, breed and follow food today,
-  but nothing more: llamas, camels and camel husks, goats, armadillos,
+  but nothing more: camels and camel husks, goats, armadillos,
   sniffers, happy ghasts
 - [ ] Allays
 - [ ] The wither, the warden, shulkers, breezes, creakings
@@ -90,9 +90,12 @@ dead, drying out, buckets, helping players who fight beside them), frogs and tad
   take after their parents, saddles and horse armour (by hand, by dispenser, off with
   shears), a donkey's chest, the horse's screen, steering and jumping on both editions, the
   lightning skeleton trap
-- [ ] Steering what you ride: pigs with a carrot on a stick, striders with a warped
-  fungus on a stick, camels, happy ghasts with a harness (saddled pigs and striders already
-  take riders)
+- [x] Llamas and trader llamas: chests as big as the llama is strong, carpets, riding, caravans,
+  spitting at wolves and at whoever hurts them; trader llamas stand up for their trader, carry
+  no one while it leads them and leave with it
+- [x] Steering pigs with a carrot on a stick and striders with a warped fungus on a stick, and
+  spurring them on with it
+- [ ] Steering camels, and happy ghasts with a harness
 - [ ] Camel husk jockeys
 
 ## Other entities
@@ -101,8 +104,8 @@ dead, drying out, buckets, helping players who fight beside them), frogs and tad
 - [x] Minecarts of every kind (chest, furnace, hopper, TNT, command block, spawner, which
   spawns mobs as a spawner block does), detector rails noticing them, dispensers placing
   minecarts, hoppers reaching into chest boats and chest minecarts
-- [ ] Minecarts: the experimental minecart improvements (the `minecart_improvements` feature
-  flag)
+- [x] Minecarts: the experimental minecart improvements (the `minecart_improvements` feature
+  flag), for worlds made with it
 - [x] Item frames and glow item frames (including maps on walls) and paintings
 - [x] Armour stands (placing, dressing and stripping by where you click, poses, small, invisible and
   marker stands, breaking, dispensers placing and dressing them)
@@ -111,7 +114,7 @@ dead, drying out, buckets, helping players who fight beside them), frogs and tad
 - [x] Leads and leash knots (on mobs and boats, tied to fences and to other mobs, shears,
   the pull and the snap of a stretched lead, four leads under a happy ghast)
 - [ ] Leads: what single mobs add (a happy ghast slowing down for what hangs on it, a camel
-  standing up when pulled, trader llamas)
+  standing up when pulled)
 - [x] Display entities (text, block, item), interaction entities and markers
 - [ ] Display entities on Bedrock: item displays (not shown yet), names on displays and
   interactions, the exact line gap of text, displays that are turned or stretched (a
@@ -169,12 +172,16 @@ dead, drying out, buckets, helping players who fight beside them), frogs and tad
 - [x] Spears: the jab through everything in line, the charge and Lunge, for players of both
   editions (`piercing_weapon`, `kinetic_weapon` and `attack_range` set by a command on other
   items do nothing yet)
-- [ ] Enchantments without their effect yet: Thorns, Frost Walker, Soul Speed
+- [x] Thorns, Frost Walker, Soul Speed and Bane of Arthropods' slowness, for players and mobs;
+  frosted ice melting, brittle ice cracking under who stands on it
 - [ ] Effects without their effect yet: Infested, Oozing, Weaving, Wind Charged
-- [ ] Goat horns, lodestone compasses, the debug stick, the knowledge book
-- [ ] Adventure mode: `can_break` and `can_place_on`
+- [x] Goat horns, lodestone compasses, the debug stick, the knowledge book
+- [x] Adventure mode: `can_break` and `can_place_on`
 - [ ] Coral dying out of water, sniffer eggs, potent sulfur
-- [ ] Blocks cannot be placed inside a mob (only players are looked at today)
+- [x] Blocks cannot be placed inside a mob, a boat, a minecart or an end crystal
+- [x] Bedrock: the shape of redstone wire, fences, panes, bars, stair corners, tripwire, fire,
+  chorus plants and piston arms, and the states of the blocks new in 26.4 (poplar, calcite,
+  wool and concrete stairs and slabs, snow and ice bricks, straw beds, icicles, ice crystals)
 - [ ] Bedrock: show piston-moved blocks during the push (they appear at the end today)
 - [ ] Go through every vanilla block and item and list anything still missing here
 
@@ -210,6 +217,8 @@ dead, drying out, buckets, helping players who fight beside them), frogs and tad
   tables, item modifiers, predicates, tags and recipes already load from packs (a broken
   file fails the reload like vanilla; players get changed tags and recipes at once, on
   Java and Bedrock)
+- [ ] Vanilla's other two experiments for new worlds: `trade_rebalance` and
+  `redstone_experiments` (`minecart_improvements` works)
 - [x] NoGravity for falling blocks, primed TNT, items and experience orbs
 - [x] Command blocks (impulse, chain and repeating) with their editor on Java and Bedrock,
   and the game rules command_blocks_work, command_block_output, block_drops and
@@ -223,8 +232,9 @@ dead, drying out, buckets, helping players who fight beside them), frogs and tad
   id, size, rotation, run, reset, save), shown to clients once per tick like vanilla
 - [x] `/item` with chiseled bookshelves, decorated pots, shelves and jukeboxes
 - [x] Selectors finding mobs in other dimensions, and `/forceload` for each dimension
-- [ ] Mobs and items moving to another dimension (`/tp` of a mob to another dimension does
-  nothing yet; players already travel)
+- [x] Mobs, boats, minecarts, items, falling sand, lit TNT and ender pearls moving to
+  another dimension: through nether portals, end portals and end gateways with whoever rides
+  them, and with `/tp`. Compared with vanilla tick for tick
 - [x] `/place structure` and `/place jigsaw` in superflat worlds
 - [x] `/place` in a live world: fences, bars and wall torches of code-built structures
   (swamp hut, stronghold) keep the connections vanilla leaves them with
@@ -321,6 +331,11 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Plugin blocks drawn with a model of the plugin's own, and blocks half a block high or
   as thin as a rod, to look at and to walk against, on both editions. Tested with scripted
   clients; the official games still to be tried.
+- [x] What plugins that build machines need: the first block or entity along a line and
+  what a player points at, cracks on a block a machine digs, items put into and taken out
+  of containers as a hopper does, the facts of any block, the side a block is placed
+  against, fire and exhaustion. Tested with scripted clients of both editions.
+- [ ] Plugin blocks and entities that hoppers can feed, plugin fluids, moving structures
 - [ ] More shapes for plugin blocks (upper slabs, posts, panels), states other than the way
   they turn, blocks that stand in water, blocks that hold data
 - [x] Plugin items that are food, tools and weapons, or armour: they work like the
@@ -364,7 +379,7 @@ side ([guide](plugin-sdk/README.md)).
 - [x] More events: pistons, dispensers, projectiles hitting, signs and books being
   written, portals, world damage to mobs (falls, fire, drowning), chunks coming into play.
   Tested with scripted clients.
-- [ ] Moving mobs and other entities between dimensions
+- [x] Moving mobs and other entities between dimensions
 - [ ] SDKs and tested examples for languages other than Rust
 
 ## Performance

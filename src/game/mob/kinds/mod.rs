@@ -43,6 +43,7 @@ pub mod ghast;
 pub mod guardian;
 pub mod hoglin;
 pub mod horse;
+pub mod llama;
 pub mod hoglin_base;
 pub mod illusioner;
 pub mod silverfish;
@@ -52,7 +53,6 @@ pub mod squid;
 pub mod steps;
 pub mod strider;
 pub mod tame;
-pub mod trader_llama;
 pub mod water;
 pub mod wolf;
 pub mod villager;
@@ -130,12 +130,10 @@ pub enum Kind {
     /// Villagers: experience, food, what they carry and the parts of their save nothing
     /// reads yet (trades, gossip...).
     Villager(Box<villager::State>),
-    /// Horses, donkeys, mules, skeleton and zombie horses (`horse`).
+    /// Horses, donkeys, mules, skeleton and zombie horses (`horse`), llamas (`llama`).
     Horse(Box<horse::State>),
-    /// Trader llamas: "DespawnDelay".
-    TraderLlama {
-        despawn_delay: i32,
-    },
+    /// Pigs and striders: the spurt their rider's stick gives them.
+    Boost(super::steer::Boost),
     Creeper {
         swell: i32,
         old_swell: i32,
@@ -348,6 +346,10 @@ pub trait Behavior: Sync + Send {
     /// `positionRider`'s turn: the way a mob riding this faces (boats turn their riders).
     fn rider_yaw(&self, m: &Mob, rider: &Mob) -> Option<f32> {
         None
+    }
+    /// `doPlayerRide` lets the player on (a trader keeps riders off its llamas).
+    fn takes_riders(&self, m: &Mob, cx: &Cx) -> bool {
+        true
     }
     /// `getDismountLocationForPassenger` of vehicles with their own rule (boats): where a
     /// passenger facing `yaw` and `width` wide steps off, trying its poses (width, height,
@@ -1005,7 +1007,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::SNOW_GOLEM => return &snow_golem::SNOW_GOLEM,
         id::WANDERING_TRADER => return &wandering_trader::WANDERING_TRADER,
         id::HORSE | id::DONKEY | id::MULE | id::SKELETON_HORSE | id::ZOMBIE_HORSE => return &horse::HORSE,
-        id::TRADER_LLAMA => return &trader_llama::TRADER_LLAMA,
+        id::LLAMA | id::TRADER_LLAMA => return &llama::LLAMA,
         id::SKELETON => return &skeleton::SKELETON,
         id::STRAY => return &skeleton::STRAY,
         id::BOGGED => return &skeleton::BOGGED,

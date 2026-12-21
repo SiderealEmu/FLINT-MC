@@ -599,15 +599,23 @@ async fn login(
             b.str(link);
         });
     }
+    // The world's experiments (the client turns its side of them on), and the vanilla packs
+    // the server runs: core plus the feature pack of each experiment.
+    let features = crate::game::features::world();
+    let flags = features.names();
     c.send(cb::CFG_UPDATE_ENABLED_FEATURES, |b| {
-        b.var(1);
-        b.str("minecraft:vanilla");
+        b.var(flags.len() as i32);
+        for f in &flags {
+            b.str(f);
+        }
     });
     c.send(cb::CFG_SELECT_KNOWN_PACKS, |b| {
-        b.var(1);
-        b.str("minecraft");
-        b.str("core");
-        b.str(super::VERSION_NAME);
+        b.var(flags.len() as i32);
+        for f in &flags {
+            b.str("minecraft");
+            b.str(if f == "minecraft:vanilla" { "core" } else { f.trim_start_matches("minecraft:") });
+            b.str(super::VERSION_NAME);
+        }
     });
     c.flush().await?;
     // What the client asks for (None until it says): the tuner fits it to the server.
@@ -1400,7 +1408,7 @@ impl Play {
             b.f32_be(0.0);
         });
         self.update_chunks(true);
-        self.teleport();
+        self.teleport_by(c.told.0, c.told.1);
         for o in &c.others {
             self.spawn_player(o);
         }
@@ -1622,9 +1630,15 @@ impl Play {
     }
 
     fn teleport(&mut self) {
+        self.teleport_by(self.pos, 0);
+    }
+
+    /// Tell the client where it is now, the parts in `rel` (`Relative` bits) as something to
+    /// add to its own.
+    fn teleport_by(&mut self, p: Pos, rel: u16) {
         self.teleport_id += 1;
         self.awaiting_tp = self.teleport_id;
-        let (tid, p) = (self.teleport_id, self.pos);
+        let tid = self.teleport_id;
         self.c.send(cb::PLAYER_POSITION, |b| {
             b.var(tid);
             b.f64_be(p.x);
@@ -1635,7 +1649,7 @@ impl Play {
             b.f64_be(0.0);
             b.f32_be(p.yaw);
             b.f32_be(p.pitch);
-            b.i32_be(0); // absolute
+            b.i32_be(rel as i32);
         });
     }
 
@@ -2300,6 +2314,17 @@ impl Play {
             sb::ACCEPT_TELEPORTATION => {
                 if r.var()? == self.awaiting_tp {
                     self.awaiting_tp = 0;
+                    // The way it faces now is its own affair (part of it may have been left
+                    // to the client); the place is the one it was sent to.
+                    let turn = r.take(24).and_then(|_| Ok((r.f32_be()?, r.f32_be()?)));
+                    if let Ok((yaw, pitch)) = turn
+                        && yaw.is_finite()
+                        && pitch.is_finite()
+                        && !self.dead
+                    {
+                        (self.pos.yaw, self.pos.pitch) = (yaw, pitch.clamp(-90.0, 90.0));
+                        self.game.send(ToGame::Move { id: me, pos: self.pos });
+                    }
                 }
             }
             sb::CHUNK_BATCH_RECEIVED => self.batch_received(),
@@ -3029,6 +3054,32 @@ impl Play {
                 self.pos = *pos;
                 self.teleport();
                 self.update_chunks(false);
+            }
+            Event::TeleportBy { pos, by, rel } => {
+                self.pos = *pos;
+                self.teleport_by(*by, *rel);
+                self.update_chunks(false);
+            }
+            Event::Turned { pos, by, rel } => {
+                (self.pos.yaw, self.pos.pitch) = (pos.yaw, pos.pitch);
+                self.c.send(cb::PLAYER_ROTATION, |b| {
+                    b.f32_be(by[0]);
+                    b.bool(rel[0]);
+                    b.f32_be(by[1]);
+                    b.bool(rel[1]);
+                });
+            }
+            Event::LookAt { pos, from_eyes, at, entity } => {
+                (self.pos.yaw, self.pos.pitch) = (pos.yaw, pos.pitch);
+                self.c.send(cb::PLAYER_LOOK_AT, |b| {
+                    b.var(*from_eyes as i32);
+                    at.iter().for_each(|&v| b.f64_be(v));
+                    b.bool(entity.is_some());
+                    if let Some((id, eyes)) = entity {
+                        b.var(*id);
+                        b.var(*eyes as i32);
+                    }
+                });
             }
             Event::BlockAck(seq) => {
                 let seq = *seq;

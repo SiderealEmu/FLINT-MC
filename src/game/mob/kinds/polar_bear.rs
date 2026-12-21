@@ -86,7 +86,7 @@ impl Behavior for PolarBear {
         m.ai.goals.add(7, RandomLookAround::new());
         m.ai.targets.add(1, BearHurtBy(HurtByTarget::new().alert_only(|o| !o.has(Ent::BABY))));
         let mut near_cub = NearestAttackableTarget::players(true).interval(20).must_reach();
-        near_cub.base.reach = 0.5;
+        near_cub.base.range_scale = 0.5;
         m.ai.targets.add(2, DefendCub(near_cub));
         m.ai.targets.add(3, NearestAttackableTarget::players(true).selector(angry_at));
         m.ai.targets.add(4, NearestAttackableTarget::of(fox, true).must_reach().selector(grown));

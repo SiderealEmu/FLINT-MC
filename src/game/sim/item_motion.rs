@@ -143,7 +143,7 @@ impl Entity {
         Aabb::at(self.pos, self.size(), self.size())
     }
 
-    fn is_item(&self) -> bool {
+    pub(super) fn is_item(&self) -> bool {
         matches!(self.body, Body::Item { .. })
     }
 
@@ -667,7 +667,7 @@ impl Sim {
 
     /// `ItemEntity.mergeWithNeighbours`: stacks of the same item within half a block
     /// sideways (and touching up and down) join, the smaller into the bigger.
-    fn merge_item(&mut self, id: i32, gone: &mut Vec<i32>) {
+    pub(super) fn merge_item(&mut self, id: i32, gone: &mut Vec<i32>) {
         let Some(e) = self.entities.get(&id) else { return };
         let area = e.bb().inflate(0.5, 0.0, 0.5);
         let mut near: Vec<i32> = self.entities.iter().filter(|&(&o, oe)| o != id && oe.mergable() && oe.bb().intersects(&area)).map(|(&o, _)| o).collect();
@@ -862,7 +862,7 @@ impl Sim {
                             continue;
                         }
                         let sp = mblocks::special(s);
-                        let in_block = match super::environment::cauldron_content(s, sp) {
+                        let in_block = match motion::inside_shape(s, sp) {
                             None => true,
                             Some(c) => {
                                 let o =
@@ -958,7 +958,11 @@ impl Sim {
                     };
                 }
             }
-            _ => {}
+            _ => {
+                if let Some(kind) = crate::game::mob::portal::kind_of(sp) {
+                    self.simple_in_portal(id, kind, p);
+                }
+            }
         }
         true
     }
