@@ -1,0 +1,41 @@
+# Redstone ore lighting up under what lands or stands on it: a dropped item, an orb, a pig,
+# a boat, an armour stand, a minecart off its rails, falling sand, primed TNT, a cushion
+# (does not touch it), and nothing (stays dark). Random ticks are off so none go out.
+area 5104 -16 5231 63
+cmd gamerule random_tick_speed 0
+cmd setblock 5120 -61 4 redstone_ore
+cmd setblock 5120 -61 8 deepslate_redstone_ore
+cmd setblock 5120 -61 12 redstone_ore
+cmd setblock 5120 -61 16 redstone_ore
+cmd setblock 5120 -61 20 redstone_ore
+cmd setblock 5120 -61 24 redstone_ore
+cmd setblock 5120 -61 28 redstone_ore
+cmd setblock 5120 -61 32 redstone_ore
+cmd setblock 5120 -61 36 redstone_ore
+cmd setblock 5120 -61 40 redstone_ore
+step 20
+cmd summon item 5120.5 -57 4.5 {Tags:["o1"],Item:{id:"minecraft:stick",count:1},PickupDelay:32767}
+cmd summon experience_orb 5120.5 -59 8.5 {Tags:["o2"],Value:3}
+cmd summon pig 5120.5 -60 12.5 {Tags:["o3"],NoAI:1b}
+cmd summon oak_boat 5120.5 -60 16.5 {Tags:["o4"]}
+cmd summon armor_stand 5120.5 -60 20.5 {Tags:["o5"]}
+cmd summon minecart 5120.5 -60 24.5 {Tags:["o6"]}
+cmd summon falling_block 5120.5 -57 28.5 {Tags:["o7"],BlockState:{Name:"minecraft:sand"},Time:1}
+cmd summon tnt 5120.5 -60 32.5 {Tags:["o8"],fuse:200}
+cmd summon cushion 5120.5 -60 36.5 {Tags:["o9"],color:"red"}
+probe o1 execute if block 5120 -61 4 redstone_ore[lit=true]
+probe o2 execute if block 5120 -61 8 deepslate_redstone_ore[lit=true]
+probe o3 execute if block 5120 -61 12 redstone_ore[lit=true]
+probe o4 execute if block 5120 -61 16 redstone_ore[lit=true]
+probe o5 execute if block 5120 -61 20 redstone_ore[lit=true]
+probe o6 execute if block 5120 -61 24 redstone_ore[lit=true]
+probe o7 execute if block 5120 -61 28 redstone_ore[lit=true]
+probe o8 execute if block 5120 -61 32 redstone_ore[lit=true]
+probe o9 execute if block 5120 -61 36 redstone_ore[lit=true]
+probe o10 execute if block 5120 -61 40 redstone_ore[lit=true]
+probe o1.pos data get entity @e[tag=o1,limit=1] Pos
+step 40
+cmd kill @e[type=!player,x=5104,y=-64,z=0,dx=32,dy=16,dz=48]
+cmd fill 5120 -61 4 5120 -57 40 air
+cmd fill 5120 -61 4 5120 -61 40 grass_block
+cmd gamerule random_tick_speed 3

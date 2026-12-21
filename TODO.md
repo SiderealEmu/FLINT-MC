@@ -113,8 +113,8 @@ riding and jockeys.
   honey, stuck items working free, stacks and orbs merging on vanilla's schedule
   - [ ] Item motion gaps: items and orbs collide with boats (every mob marked `solid`) but
     not yet with shulkers or grown happy ghasts, which are not solid in Flint yet, nor with
-    the world border; an item landing on redstone ore does not light it (nothing does yet);
-    a piston pushing an item does not count as a move for its block effects
+    the world border; a piston pushing an item does not count as a move for its block
+    effects
 - [x] Fishing: rods, the bobber, bites and fishing loot
 - [x] Llama spit and shulker bullets (ready for llamas and shulkers to fire)
 - [x] Eyes of ender: throwing them towards strongholds, filling end portal frames, opening the portal
@@ -133,6 +133,9 @@ riding and jockeys.
 - [x] Trial spawners, vaults and ominous trials
 - [x] Brushing suspicious sand and gravel
 - [x] Conduits
+- [x] Redstone ore lighting up when something steps on it (players not sneaking, mobs, items,
+  orbs, boats, minecarts, armour stands, primed TNT, falling blocks), when a player starts
+  digging it or clicks it (flint and steel is then not used, a block in hand is still placed)
 - [ ] Beehives: collecting honey and honeycomb
 - [ ] Mace smash attacks and spear attacks
 - [ ] Mobs trampling turtle eggs; mobs standing on scaffolding

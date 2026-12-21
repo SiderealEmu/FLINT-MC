@@ -270,6 +270,10 @@ impl Sim {
         if on_ground && mblocks::special(under) == Special::Sculk {
             self.sculk_step_on(step, under, id);
         }
+        // `RedStoneOreBlock.stepOn`: not when sneaking.
+        if on_ground && !sneaking && super::redstone_ore::is_redstone_ore(under) {
+            self.redstone_ore_interact(step);
+        }
         let mut inside = Inside::default();
         // The first portal block the player is in (sim/portal.rs).
         let mut portal: Option<(crate::game::player::PortalKind, [i32; 3])> = None;
