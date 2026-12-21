@@ -84,6 +84,43 @@ fn a_cow_walks_into_an_end_portal() {
     // 15 seconds: then nothing is left to do there.
     run(&mut t, 302);
     assert!(!t.level_ticks(Dim::End));
+    // It is saved with its chunk and out of the world, until somebody needs the chunk.
+    run(&mut t, 10);
+    assert_eq!(found(&mut t, "cow"), []);
+    assert!(!t.level_unsettled(Dim::End));
+    cmd(&mut t, "execute in the_end run forceload add 100 0");
+    for _ in 0..400 {
+        run(&mut t, 1);
+        if !found(&mut t, "cow").is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let back = found(&mut t, "cow");
+    assert_eq!(back.len(), 1);
+    let m = mob(&mut t, back[0]);
+    assert_eq!((m.uuid, m.health), (uuid, 7.0));
+    assert!(cmd(&mut t, "execute in the_end run scoreboard players get @e[tag=moo,limit=1] n").contains("has 5"));
+}
+
+#[test]
+fn a_piglin_out_of_a_portal_stays_a_while() {
+    let mut t = world("travel-piglin");
+    let (_a, _ra) = join(&mut t, [0.5, -60.0, 0.5]);
+    t.rules.set("spawn_mobs", 1);
+    let portal = st("nether_portal", &[("axis", "x")]);
+    t.set_block_flags([12, -60, 5], portal, fl::CLIENTS);
+    for _ in 0..200_000 {
+        t.portal_random_tick(portal, [12, -60, 5]);
+        if !found(&mut t, "zombified_piglin").is_empty() {
+            break;
+        }
+    }
+    let p = found(&mut t, "zombified_piglin")[0];
+    assert_eq!(mob(&mut t, p).portal.cooldown, 300);
+    t.rules.set("spawn_mobs", 0);
+    run(&mut t, 5);
+    assert_eq!(found(&mut t, "zombified_piglin"), [p], "standing in the portal it came from");
 }
 
 #[test]
@@ -232,6 +269,23 @@ fn tp_takes_entities_to_other_dimensions() {
     assert_eq!((now.len(), now[0].0), (1, Dim::End));
     t.enter(Dim::End);
     assert_eq!((t.entities[&now[0].1].pos, t.entities[&now[0].1].vel), ([100.5, 60.0, 0.5], [0.0; 3]));
+}
+
+#[test]
+fn plugins_teleport_mobs_to_other_dimensions() {
+    use crate::plugin::{Dimension, Host, Location};
+    let mut t = world("travel-plugin");
+    let (_a, _ra) = join(&mut t, [0.5, -60.0, 0.5]);
+    cmd(&mut t, "summon cow 2.5 -60 2.5 {NoAI:1b}");
+    let old = found(&mut t, "cow")[0];
+    let uuid = mob(&mut t, old).uuid;
+    t.enter(Dim::Overworld);
+    let to = Location { dimension: Dimension::Nether, x: 4.5, y: 90.0, z: -3.5, yaw: 90.0, pitch: 0.0 };
+    Host::teleport(&mut *t, old.1, to);
+    let now = found(&mut t, "cow");
+    assert_eq!((now.len(), now[0].0), (1, Dim::Nether));
+    let m = mob(&mut t, now[0]);
+    assert_eq!((m.uuid, m.pos, m.yaw), (uuid, [4.5, 90.0, -3.5], 90.0));
 }
 
 #[test]

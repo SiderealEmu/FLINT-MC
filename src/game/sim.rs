@@ -1935,6 +1935,9 @@ impl Sim {
             if self.level_ticks(d) {
                 self.enter(d);
                 self.tick_one_level(runs);
+            } else if self.level_unsettled(d) {
+                self.enter(d);
+                self.settle_level();
             }
         }
         self.enter(Dim::Overworld);

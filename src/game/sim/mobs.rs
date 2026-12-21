@@ -59,6 +59,13 @@ pub(super) struct Mobs {
     pub(super) raids: raids::Raids,
 }
 
+impl Mobs {
+    /// No mob and no chunk's entities in the world.
+    pub fn is_settled(&self) -> bool {
+        self.chunks.is_empty() && self.list.is_empty()
+    }
+}
+
 /// A chunk's saved entities.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Saved {
@@ -860,6 +867,14 @@ impl Sim {
         };
         self.run_mob_actions(&env, &scene, &region, out);
         Some(r)
+    }
+
+    /// The part of `tick_mobs` for a level that has stopped ticking: mobs away from every
+    /// player and ticket are saved with their chunks and leave the world.
+    pub(super) fn put_mobs_away(&mut self) {
+        let env = self.mob_env();
+        self.update_entity_chunks(&env);
+        self.track_mobs();
     }
 
     /// One tick of every mob near a player, then what they did, then what players see.

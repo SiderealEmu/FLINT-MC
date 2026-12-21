@@ -255,6 +255,18 @@ impl Sim {
         d == Dim::Overworld || self.players.any_in(d) || self.cmd.forced.any_in(d)
     }
 
+    /// Whether a level that doesn't tick still has mobs or working blocks in memory.
+    pub(super) fn level_unsettled(&self, d: Dim) -> bool {
+        self.levels[d.index()].as_ref().is_some_and(|l| !(l.mobs.is_settled() && l.tickers.is_empty()))
+    }
+
+    /// The last player has left the active level and nothing keeps its chunks going: its mobs
+    /// and working blocks go back into their chunks, as they do in a chunk everyone leaves.
+    pub(super) fn settle_level(&mut self) {
+        self.put_mobs_away();
+        self.refresh_tickers();
+    }
+
     /// Every level that is open (active or stored).
     pub(super) fn open_levels(&self) -> Vec<Dim> {
         Dim::ALL.iter().copied().filter(|&d| d == self.dim() || self.levels[d.index()].is_some()).collect()

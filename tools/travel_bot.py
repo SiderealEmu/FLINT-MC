@@ -190,7 +190,7 @@ home()
 
 print('# a boat through a nether portal')
 run('execute in overworld run fill 8099 -61 42 8102 -57 42 obsidian', 'execute in overworld run fill 8100 -60 42 8101 -58 42 nether_portal[axis=x]',
-    'execute in overworld run summon oak_boat 8101 -60 40.5 {Tags:["t"]}', f'ride {NAME} mount @e[tag=t,limit=1]')
+    'execute in overworld run summon oak_boat 8101.0 -60 40.5 {Tags:["t"]}', f'ride {NAME} mount @e[tag=t,limit=1]')
 take()
 for i in range(1, 9):
     steer((8101.0, -60.0, 40.5 + i * 0.2)); a.pump(0.05)
@@ -201,7 +201,7 @@ check(('portal sound',) in got, 'who hears the portal')
 home()
 
 print('# on horseback')
-run('execute in overworld run fill 8100 -60 42 8101 -58 42 air', 'execute in overworld run summon horse 8101 -60 42.5 {Tags:["t"],Tame:1b,NoAI:1b,equipment:{saddle:{id:"minecraft:saddle"}}}',
+run('execute in overworld run fill 8100 -60 42 8101 -58 42 air', 'execute in overworld run summon horse 8101.0 -60 42.5 {Tags:["t"],Tame:1b,NoAI:1b,equipment:{saddle:{id:"minecraft:saddle"}}}',
     f'ride {NAME} mount @e[tag=t,limit=1]')
 take()
 run('execute in overworld run fill 8100 -60 42 8101 -58 42 nether_portal[axis=x]')
