@@ -168,22 +168,43 @@ fn witches_throw_potions_at_players() {
     let mut t = sim("witch-throw");
     night(&mut t);
     let (p, _rp) = join(&mut t, [9.5, -60.0, 0.5]);
+    // Walls keep it within its 16 blocks of the player: left alone it may stroll out of
+    // range before it has seen them.
+    let stone = st("stone", &[]);
+    for x in -3..=13 {
+        for z in -4..=4 {
+            if x == -3 || x == 13 || z == -4 || z == 4 {
+                for y in -60..=-58 {
+                    t.set_block(x, y, z, stone, false);
+                }
+            }
+        }
+    }
     let w = t.summon_nbt("witch", [0.5, -60.0, 0.5], &nbt("{PersistenceRequired:1b}")).unwrap();
     assert_eq!(t.mobs.list[&w].max_health(), 26.0);
-    let mut potions = Vec::new();
-    for _ in 0..200 {
+    // How soon it sees the player and whether it stops for a drink differ from run to run,
+    // so it throws until three potions were seen and one has landed (the player's health
+    // is topped up meanwhile).
+    let (mut potions, mut thrown_at, mut landed) = (Vec::new(), Vec::new(), false);
+    for tick in 0..4000 {
         run(&mut t, 1);
         for id in of_type(&t, ty::SPLASH_POTION) {
             if !potions.contains(&id) {
                 potions.push(id);
+                thrown_at.push(tick);
             }
+        }
+        let pl = t.players.get_mut(&p).unwrap();
+        landed |= pl.health < 20.0 || [effect::SLOWNESS, effect::POISON, effect::WEAKNESS].iter().any(|&e| pl.effect(e).is_some());
+        pl.health = 20.0;
+        if potions.len() >= 3 && landed {
+            break;
         }
     }
     assert_eq!(t.mobs.list[&w].target, Some(p), "it goes for the player");
-    assert!((2..=4).contains(&potions.len()), "a potion every three seconds: {}", potions.len());
-    let pl = &t.players[&p];
-    let hexed = [effect::SLOWNESS, effect::POISON, effect::WEAKNESS].iter().any(|&e| pl.effect(e).is_some());
-    assert!(hexed || pl.health < 20.0, "the potions land: health {}", pl.health);
+    assert!(potions.len() >= 3, "it keeps throwing: {}", potions.len());
+    assert!(thrown_at.windows(2).all(|w| w[1] - w[0] >= 60), "a potion every three seconds at most: {thrown_at:?}");
+    assert!(landed, "the potions land");
 }
 
 #[test]

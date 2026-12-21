@@ -24,6 +24,9 @@
 //	          console meanwhile): only that player goes, and it can join again
 //	samename  the sub-client logs in under player 1's own name and id (what a careless
 //	          console or an offline guest may do): it must still be a player of its own
+//	update    wait for a live update of the server (send it SIGHUP, or run `upgrade` on
+//	          its console meanwhile): every player of the console carries on as the same
+//	          entity with no new StartGame, and the rest of the script still works
 //
 // gophertunnel closes the whole connection on any Disconnect packet, also one addressed to a
 // sub-client, so over NetherNet those are renamed before it sees them (subDisconnects). Over
@@ -77,6 +80,7 @@ type splitPlayer struct {
 	listed     map[string]bool   // names in PlayerList adds
 	bodies     map[string]uint64 // AddPlayer: name -> runtime id
 	unique     map[string]int64  // AddPlayer: name -> unique id
+	adds       map[string]int    // AddPlayer packets per name
 	removed    map[int64]bool    // RemoveActor unique ids
 	moved      map[uint64]int    // movement packets seen per runtime id
 	chat       []string          // "source: message"
@@ -88,7 +92,7 @@ type splitPlayer struct {
 }
 
 func newSplitPlayer(n byte, name string) *splitPlayer {
-	return &splitPlayer{n: n, name: name, counts: map[string]int{}, listed: map[string]bool{}, bodies: map[string]uint64{}, unique: map[string]int64{}, removed: map[int64]bool{}, moved: map[uint64]int{}}
+	return &splitPlayer{n: n, name: name, counts: map[string]int{}, listed: map[string]bool{}, bodies: map[string]uint64{}, unique: map[string]int64{}, adds: map[string]int{}, removed: map[int64]bool{}, moved: map[uint64]int{}}
 }
 
 type splitRaw struct {
@@ -279,6 +283,7 @@ func (s *splitSession) handle(r splitRaw) {
 	case *packet.AddPlayer:
 		p.bodies[pk.Username] = pk.EntityRuntimeID
 		p.unique[pk.Username] = pk.AbilityData.EntityUniqueID
+		p.adds[pk.Username]++
 		delete(p.removed, pk.AbilityData.EntityUniqueID)
 		// Mojang's server marks the body of a player of this same connection with that
 		// player's id in bits 12-13 (the game must not take it for a stranger).
@@ -305,6 +310,87 @@ func (s *splitSession) handle(r splitRaw) {
 		p.disconnect = fmt.Sprintf("disconnect reason %d %q", pk.Reason, pk.Message)
 		p.reason = pk.Reason
 	}
+}
+
+// updated waits for the server to be updated under the console's players (a new server
+// process takes the game over; each player is shown the others again) and checks that
+// all of them carried on.
+func (s *splitSession) updated(wait time.Duration, heard func(p, from *splitPlayer) bool) {
+	p0, subs := s.players[0], s.players[1:]
+	type was struct {
+		id     uint64
+		starts int
+		adds   map[string]int
+		pos    mgl32.Vec3
+	}
+	before := map[*splitPlayer]was{}
+	for _, p := range s.players {
+		adds := map[string]int{}
+		for k, v := range p.adds {
+			adds[k] = v
+		}
+		before[p] = was{p.runtimeID, p.starts, adds, p.pos}
+	}
+	fmt.Println("waiting for the server to be updated")
+	again := s.pump(wait, func() bool {
+		for _, p := range s.players {
+			for _, q := range s.players {
+				if p != q && (p.adds[q.name] <= before[p].adds[q.name] || p.removed[p.unique[q.name]]) {
+					return false
+				}
+			}
+		}
+		return true
+	})
+	s.check(again, "after the update every player is shown every other one again")
+	// What the new process still has to say (and anything it should not).
+	s.check(s.pump(time.Second, nil), "the connection stays up across the update")
+	for _, p := range s.players {
+		b := before[p]
+		s.check(p.starts == b.starts && p.runtimeID == b.id, fmt.Sprintf("player %d carried on as the same entity, with no new StartGame", p.n+1))
+		s.check(p.pos.Sub(b.pos).Len() < 0.5, fmt.Sprintf("player %d was not moved (%v, was %v)", p.n+1, p.pos, b.pos))
+		for _, q := range s.players {
+			s.check(p == q || (p.listed[q.name] && p.bodies[q.name] == q.runtimeID), fmt.Sprintf("player %d sees %s as the same entity", p.n+1, q.name))
+		}
+	}
+	steps := map[uint64]int{}
+	for _, p := range subs {
+		steps[p.runtimeID] = p0.moved[p.runtimeID]
+	}
+	for step := 0; step < 20; step++ {
+		for _, p := range subs {
+			p.walk = mgl32.Vec2{0, 1}
+			p.pos[2] += 0.2
+		}
+		s.pump(50*time.Millisecond, nil)
+	}
+	for _, p := range subs {
+		p.walk = mgl32.Vec2{}
+	}
+	s.check(s.pump(5*time.Second, func() bool {
+		for _, p := range subs {
+			if p0.moved[p.runtimeID] <= steps[p.runtimeID] {
+				return false
+			}
+		}
+		return true
+	}), "player 1 sees every sub-client walk after the update")
+	for _, p := range s.players {
+		p.chat = nil
+	}
+	for _, p := range subs {
+		s.write(p.n, &packet.Text{TextType: packet.TextTypeChat, SourceName: p.name, Message: "hello from " + p.name})
+	}
+	s.check(s.pump(5*time.Second, func() bool {
+		for _, p := range s.players {
+			for _, q := range subs {
+				if !heard(p, q) {
+					return false
+				}
+			}
+		}
+		return true
+	}), "every player hears every sub-client's chat after the update")
 }
 
 // pump handles packets and sends each spawned player's input every tick until `until`
@@ -561,7 +647,11 @@ func split(url string, players int, stay time.Duration) error {
 			}
 			return true
 		}), "every player hears every sub-client's chat")
-		s.pump(stay, nil)
+		if scenario == "update" {
+			s.updated(stay, heard)
+		} else {
+			s.pump(stay, nil)
+		}
 
 		// The last sub-client leaves (or is kicked): only that player goes.
 		last := subs[len(subs)-1]

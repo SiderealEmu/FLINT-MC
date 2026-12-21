@@ -385,6 +385,22 @@ impl BatchCipher {
         Self { ctr: Aes256Ctr::new(key.into(), &iv.into()), key: *key, counter: 0 }
     }
 
+    /// Where the stream stands: the key, how many bytes of key stream were used and how
+    /// many batches were counted. A live update carries this to the next server process.
+    pub fn state(&self) -> ([u8; 32], u64, u64) {
+        use aes::cipher::StreamCipherSeek;
+        (self.key, self.ctr.current_pos::<u64>(), self.counter)
+    }
+
+    /// A cipher that carries on from `state`.
+    pub fn resume(key: &[u8; 32], pos: u64, counter: u64) -> Self {
+        use aes::cipher::StreamCipherSeek;
+        let mut c = Self::new(key);
+        c.ctr.seek(pos);
+        c.counter = counter;
+        c
+    }
+
     fn checksum(&mut self, data: &[u8]) -> [u8; 8] {
         let mut h = Sha256::new();
         h.update(self.counter.to_le_bytes());
@@ -419,6 +435,29 @@ impl BatchCipher {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cipher_state_carries_on() {
+        let key = [7u8; 32];
+        let (mut seal, mut open) = (BatchCipher::new(&key), BatchCipher::new(&key));
+        for n in [5usize, 40, 1000] {
+            let mut b = vec![0xfe; n];
+            seal.seal(&mut b);
+            assert_eq!(open.open(&mut b[1..]), Some(n - 1));
+        }
+        // Both ends move to "another process" in the middle of the stream.
+        let (k, pos, count) = seal.state();
+        let mut seal = BatchCipher::resume(&k, pos, count);
+        let (k, pos, count) = open.state();
+        let mut open = BatchCipher::resume(&k, pos, count);
+        for n in [3usize, 77, 4096] {
+            let mut b: Vec<u8> = (0..n).map(|i| if i == 0 { 0xfe } else { i as u8 }).collect();
+            let plain = b.clone();
+            seal.seal(&mut b);
+            assert_eq!(open.open(&mut b[1..]), Some(n - 1));
+            assert_eq!(b[1..n], plain[1..]);
+        }
+    }
 
     #[test]
     fn handshake_and_batches() {

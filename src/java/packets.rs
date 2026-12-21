@@ -70,6 +70,8 @@ pub mod cb {
     pub const REMOVE_ENTITIES: i32 = 79;
     pub const RESPAWN: i32 = 85;
     pub const SET_CHUNK_CACHE_CENTER: i32 = 97;
+    pub const SET_CHUNK_CACHE_RADIUS: i32 = 98;
+    pub const SET_SIMULATION_DISTANCE: i32 = 114;
     pub const SET_CURSOR_ITEM: i32 = 99;
     pub const SET_DEFAULT_SPAWN_POSITION: i32 = 100;
     pub const SET_ENTITY_DATA: i32 = 102;
