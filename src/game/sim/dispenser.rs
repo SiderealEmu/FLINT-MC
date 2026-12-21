@@ -674,15 +674,8 @@ impl Sim {
         if r.block_of(s).props.iter().any(|p| p.name == "facing") {
             s = r.with_prop(s, "facing", place::DIR_NAMES[face as usize]);
         }
-        // `isUnobstructed`: no player inside the block's shape.
-        for b in &r.shapes[r.info(s).shape as usize] {
-            let bb = Aabb {
-                min: [f[0] as f64 + b[0] as f64, f[1] as f64 + b[1] as f64, f[2] as f64 + b[2] as f64],
-                max: [f[0] as f64 + b[3] as f64, f[1] as f64 + b[4] as f64, f[2] as f64 + b[5] as f64],
-            };
-            if self.players.values().any(|p| !p.dead && p.gamemode != 3 && Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT).intersects(&bb)) {
-                return Res::Failure;
-            }
+        if self.obstructed(f, s) {
+            return Res::Failure;
         }
         self.set_block_flags(f, s, fl::ALL_IMMEDIATE);
         self.apply_item_to_block(f[0], f[1], f[2], stack);

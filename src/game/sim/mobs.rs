@@ -1154,12 +1154,14 @@ impl Sim {
                         self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: 10 });
                     }
                 }
+                Action::Struck { id, kind, attacker } => self.struck(id, kind, Some(attacker)),
                 Action::Xp { pos, amount } => self.award_xp(pos, amount),
                 // Game events (gameevent.rs): what sculk and wardens hear.
                 Action::GameEvent { event, pos, by, state } => self.game_event(event, pos, super::gameevent::GameCtx { source: by, state }),
                 Action::StepOn { pos, by } => {
                     let state = self.world.get_block(pos[0], pos[1], pos[2]);
                     self.sculk_step_on(pos, state, by);
+                    self.brittle_ice_step(pos, by);
                 }
                 Action::Died { id, pos, xp, drop } => self.entity_died(id, pos, xp, drop),
                 Action::Damaged { id, damage, amount, fall, in_water } => self.record_mob_damage(id, damage, amount, fall, in_water),
@@ -1691,6 +1693,7 @@ impl Sim {
             return None;
         }
         let denied = self.breaking_denied_at(target, Some(id));
+        let bane = self.players.get(&id).map_or(0, |p| p.inv.held().enchantment("bane_of_arthropods"));
         let env = self.mob_env();
         let scene = self.mob_scene();
         let world = self.world.clone();
@@ -1708,6 +1711,12 @@ impl Sim {
         push(m, hurt);
         if hurt && fire > 0 {
             m.fire_ticks = m.fire_ticks.max(fire as i32 * 80);
+        }
+        if hurt && bane > 0 && m.tagged("sensitive_to_bane_of_arthropods") {
+            // Slowness IV for one and a half seconds, up to half a second more a level.
+            let seconds = 1.5 + m.rng.float() * 0.5 * (bane as f32 - 1.0);
+            let slow = crate::game::effect::Effect::new(crate::game::effect::SLOWNESS, (seconds * 20.0).round() as i32, 3);
+            combat::add_effect(m, &mut cx, slow, Some(id));
         }
         self.run_mob_actions(&env, &scene, &region, out);
         Some((hurt, dealt))

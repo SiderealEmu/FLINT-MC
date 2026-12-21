@@ -627,7 +627,7 @@ impl Sim {
             Kind::Air => {}
             Kind::Other => {
                 self.flora_neighbor_changed(state, p);
-                self.block_neighbor_changed(state, p);
+                self.block_neighbor_changed(state, p, block);
                 self.test_block_neighbor_changed(state, p);
                 self.command_block_neighbor_changed(state, p);
                 self.structure_block_neighbor_changed(state, p);

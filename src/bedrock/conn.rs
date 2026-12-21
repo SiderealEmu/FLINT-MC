@@ -46,6 +46,15 @@ const BOAT_SEAT_DROP: f32 = 0.3;
 /// 1.62: with 1.62 a teleported player lands a hair inside the ground.
 const EYE: f64 = 1.62001;
 
+/// The height of the feet for an eye height the client sent. Whoever stands on something
+/// reads a hair too low, which would put the feet in the block below: heights that close to
+/// a sixteenth of a block (where every shape ends) are that sixteenth.
+fn feet_y(eye: f32) -> f64 {
+    let y = eye as f64 - EYE;
+    let grid = (y * 16.0).round() / 16.0;
+    if (y - grid).abs() < 6e-5 { grid } else { y }
+}
+
 /// World clock ids, as Mojang's server 1.26.71 sends them (hashes of the names).
 const OVERWORLD_CLOCK: u64 = 7194480507151251734;
 /// The overworld clock's time markers: id, name, time of day.
@@ -2107,7 +2116,7 @@ impl Conn {
                 self.game.send(ToGame::SwapHands { id: self.id });
             }
         }
-        let fy = y as f64 - EYE;
+        let fy = feet_y(y);
         // Standing on something: a vertical collision while not moving up.
         let on_ground = has(INPUT_VERTICAL_COLLISION) && fy <= self.pos.y + 1e-4;
         let pos = Pos { x: x as f64, y: fy, z: z as f64, yaw, pitch, on_ground };
@@ -3097,5 +3106,20 @@ mod voxel_shape_tests {
         assert_eq!(r.u16_le().unwrap(), 0xffff);
         let names = String::from_utf8_lossy(super::BIOME_DEFINITIONS);
         assert!(names.contains("minecraft:plains") && names.contains("minecraft:cherry_grove"));
+    }
+}
+
+#[cfg(test)]
+mod feet_tests {
+    use super::*;
+
+    #[test]
+    fn standing_players_are_above_the_ground() {
+        for ground in [-60.0, 63.0, 63.5, 100.9375, 319.0] {
+            // What clients send: the eyes 1.62 above the ground, or the place they were told.
+            assert_eq!(feet_y((ground + 1.62) as f32), ground);
+            assert_eq!(feet_y((ground + EYE) as f32), ground);
+        }
+        assert!((feet_y(65.0) - 63.37999).abs() < 1e-5);
     }
 }

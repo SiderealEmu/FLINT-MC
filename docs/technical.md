@@ -1576,6 +1576,7 @@ environment variables:
 - `JAVA_CAPTURE`: the configuration packets of a vanilla server, recorded with
   `tools/java_capture.py`.
 - `MINECRAFT_DATA`: a PrismarineJS/minecraft-data checkout, for the Java-to-Bedrock block map.
+  `tools/bedrock_states.py` adds what those tables lack (blocks new in 26.4, connections, corners).
 - `DRAGONFLY`: a df-mc/dragonfly checkout, for the Bedrock item table.
 
 `tools/gen_items.py` regenerates the item data (`src/data/items_gen.rs`, item tags and

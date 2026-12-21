@@ -271,6 +271,9 @@ impl Sim {
         if on_ground && mblocks::special(under) == Special::Sculk {
             self.sculk_step_on(step, under, id);
         }
+        if on_ground && mblocks::special(under) == Special::BrittleIce {
+            self.brittle_ice_step(step, id);
+        }
         // `RedStoneOreBlock.stepOn`: not when sneaking.
         if on_ground && !sneaking && super::redstone_ore::is_redstone_ore(under) {
             self.redstone_ore_interact(step);

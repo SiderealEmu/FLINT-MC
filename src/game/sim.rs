@@ -35,6 +35,10 @@ mod interact;
 mod equip;
 mod mace;
 pub(super) mod spear;
+mod ice;
+pub(super) mod enchant_effects;
+#[cfg(test)]
+mod enchant_effects_tests;
 #[cfg(test)]
 mod spear_tests;
 #[cfg(test)]
@@ -1940,6 +1944,7 @@ impl Sim {
             self.sleep_tick(id);
             self.tick_player(id);
             self.player_event_tick(id);
+            self.boots_tick(id);
             self.player_stats_tick(id);
             self.player_fall_flying(id);
             self.player_environment(id);
@@ -1956,6 +1961,7 @@ impl Sim {
             self.plugins.cause = Some(crate::plugin::BlockCause::Entity);
             self.tick_entities();
             self.tick_mobs();
+            self.mob_boots_tick();
             self.tick_touch();
             self.send_dragon_parts();
             self.entities_inside_blocks();
@@ -3049,25 +3055,9 @@ impl Sim {
         if let Some(first) = changes.first_mut() {
             first.3 = self.redstone_placement_state([first.0, first.1, first.2], first.3);
         }
-        // Never place a solid block inside a player.
-        for &(cx, cy, cz, s) in &changes {
-            let reg = registry();
-            let boxes = &reg.shapes[reg.info(s).shape as usize];
-            if boxes.is_empty() {
-                continue;
-            }
-            for o in self.players.values() {
-                if o.dead || o.gamemode == 3 {
-                    continue;
-                }
-                let pb = Aabb::at([o.snap.pos.x, o.snap.pos.y, o.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT);
-                for b in boxes {
-                    let bb = Aabb { min: [cx as f64 + b[0] as f64, cy as f64 + b[1] as f64, cz as f64 + b[2] as f64], max: [cx as f64 + b[3] as f64, cy as f64 + b[4] as f64, cz as f64 + b[5] as f64] };
-                    if bb.intersects(&pb) {
-                        return;
-                    }
-                }
-            }
+        // `isUnobstructed`: never into a player, a mob, a boat.
+        if changes.iter().any(|&(x, y, z, s)| self.obstructed([x, y, z], s)) {
+            return;
         }
         let main = changes[0];
         if !self.plugin_block_place(id, [main.0, main.1, main.2], main.3, slot) {
@@ -3468,6 +3458,7 @@ impl Sim {
             self.die(id, kind, attacker);
         }
         self.adv_player_hurt(id, &blow, original, amount, blocked.is_some());
+        self.struck(id, kind, attacker);
         true
     }
 
