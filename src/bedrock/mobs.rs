@@ -4,6 +4,7 @@
 
 use super::item;
 use super::packets::*;
+use super::properties;
 use crate::game::{DamageKind, ItemStack};
 use crate::game::mob::data::{Synced, Value, flag, mob_flag};
 use crate::game::mob::track::{MobSpawn, MobUpdate};
@@ -448,7 +449,7 @@ fn is_baby(d: &Synced) -> bool {
         return d.get(m::AGEABLE_MOB_BABY).as_bool();
     }
     match d.ty {
-        ty::ZOMBIE | ty::HUSK | ty::DROWNED | ty::ZOMBIE_VILLAGER | ty::ZOMBIFIED_PIGLIN => d.get(m::ZOMBIE_BABY).as_bool(),
+        ty::ZOMBIE | ty::HUSK | ty::DROWNED | ty::FROSTBITE | ty::ZOMBIE_VILLAGER | ty::ZOMBIFIED_PIGLIN => d.get(m::ZOMBIE_BABY).as_bool(),
         ty::PIGLIN => d.get(m::PIGLIN_BABY).as_bool(),
         ty::ZOGLIN => d.get(m::ZOGLIN_BABY).as_bool(),
         _ => false,
@@ -595,10 +596,16 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         set(bf::SWIMMING, pose == crate::game::mob::data::pose::SWIMMING);
         set(bf::GLIDING, pose == crate::game::mob::data::pose::FALL_FLYING);
     }
-    if matches!(d.ty, ty::ZOMBIE | ty::HUSK | ty::DROWNED | ty::ZOMBIE_VILLAGER) {
+    if matches!(d.ty, ty::ZOMBIE | ty::HUSK | ty::DROWNED | ty::FROSTBITE | ty::ZOMBIE_VILLAGER) {
         // Bedrock zombies shake (is_shaking) while they turn into drowned or frostbites.
         let converting = d.get(m::ZOMBIE_DROWNED_CONVERSION).as_bool() || d.get(m::ZOMBIE_FROSTBITE_CONVERSION).as_bool();
         set(bf::SHAKING, converting);
+    }
+    if d.ty == ty::FROSTBITE {
+        // BDS 1.26.71: while it throws ice balls it aims at its target (with the property
+        // below); when it fights hand to hand it shows neither.
+        out.put(key::TARGET, META_T_I64, |b| b.zz64(if d.ranged { d.target as i64 } else { 0 }));
+        set(bf::FACING_TARGET_TO_RANGE_ATTACK, d.ranged);
     }
     if t.is_a(base::ABSTRACTSKELETON) {
         // Geyser: an aggressive skeleton targets itself so Bedrock raises its arms, and aims
@@ -720,6 +727,12 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         set(bf::WALL_CLIMBING, d.get(m::SPIDER_FLAGS).as_byte() & 1 != 0);
     }
     let mut variant = None;
+    if d.ty == ty::WOLF {
+        // Its coat (`minecraft:variant` in Mojang's Bedrock wolf).
+        let coats = ["pale", "ashen", "black", "chestnut", "rusty", "snowy", "spotted", "striped", "woods"];
+        let coat = crate::game::mob::kinds::animal::variant_name("wolf_variant", d.get(m::WOLF_VARIANT).as_int());
+        variant = Some(coats.iter().position(|c| Some(*c) == coat).unwrap_or(0) as i32);
+    }
     if matches!(d.ty, ty::PIGLIN | ty::PIGLIN_BRUTE) {
         // Bedrock's piglins: variant 1 fights with what it holds, 0 shoots a crossbow.
         variant = Some(if d.ty == ty::PIGLIN && d.ranged { 0 } else { 1 });
@@ -1120,10 +1133,7 @@ pub fn add_actor(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
     meta.write(&mut b);
     match &model {
         Some((_, look)) => crate::plugin::models::write_properties(&mut b, look),
-        None => {
-            b.uvar(0); // int properties
-            b.uvar(0); // float properties
-        }
+        None => properties::write(&mut b, &s.data),
     }
     b.uvar(0); // links: sent on their own (the connection seats passengers it shows)
     b.bool(false); // not riding a block
@@ -1430,10 +1440,7 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
             match super::display::model(data) {
                 // A plugin model's pose and spin.
                 Some((_, look)) => crate::plugin::models::write_properties(&mut b, &look),
-                None => {
-                    b.uvar(0);
-                    b.uvar(0);
-                }
+                None => properties::write(&mut b, data),
             }
             b.uvar64(0);
             out.push((SET_ACTOR_DATA, b));
@@ -1499,6 +1506,8 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
                 out.push(armour(*id, &shown.eq));
             }
         }
+        // Broken thrown items: `Event::BedrockItemBreak`.
+        MobUpdate::Event { event: 3, .. } if !types::get(shown.ty).has(types::MobType::LIVING) => {}
         MobUpdate::Event { id, event } => {
             if let Some(e) = actor_event(*event) {
                 out.push(actor_event_packet(*id, e));
@@ -1524,9 +1533,9 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
             let cause = hurt_cause(*kind);
             out.push(actor_event_data(*id, ev::HURT, cause, (cause == HURT_BY_FALL).then_some(shown.pos)));
         }
-        // BDS 1.26.71: a vindicator's blow is an attack event, not a swing; a ravager's
-        // comes from its Java entity event 4 alone.
-        MobUpdate::Swing { id, .. } if shown.ty == ty::VINDICATOR => out.push(actor_event_packet(*id, ev::START_ATTACKING)),
+        // BDS 1.26.71: a vindicator's or frostbite's blow (and its throw) is an attack event,
+        // not a swing; a ravager's comes from its Java entity event 4 alone.
+        MobUpdate::Swing { id, .. } if matches!(shown.ty, ty::VINDICATOR | ty::FROSTBITE) => out.push(actor_event_packet(*id, ev::START_ATTACKING)),
         MobUpdate::Swing { .. } if shown.ty == ty::RAVAGER => {}
         MobUpdate::Swing { id, .. } => {
             let mut b = Vec::new();

@@ -1423,7 +1423,8 @@ fn entity_inside(m: &mut Mob, cx: &mut Cx, inside: &mut Inside, p: [i32; 3], s: 
             }
         }
         Special::PowderSnow => {
-            if block_name(state_at(cx.view, m.block_pos())) == "powder_snow" {
+            // Frostbite.makeStuckInBlock: frostbites wade through as if it were nothing.
+            if m.ty != super::types_gen::id::FROSTBITE && block_name(state_at(cx.view, m.block_pos())) == "powder_snow" {
                 stuck_in(m, [0.9_f32 as f64, 1.5, 0.9_f32 as f64]);
             }
             inside.before.push((EXTINGUISH, After::MeltPowderSnow(p)));

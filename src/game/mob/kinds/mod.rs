@@ -49,6 +49,7 @@ pub mod ravager;
 pub mod vex;
 pub mod vindicator;
 pub mod drowned;
+pub mod frostbite;
 pub mod evoker;
 pub mod zoglin;
 pub mod zombie;
@@ -855,6 +856,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::ZOMBIE => return &zombie::ZOMBIE,
         id::HUSK => return &zombie::HUSK,
         id::DROWNED => return &zombie::DROWNED,
+        id::FROSTBITE => return &zombie::FROSTBITE,
         id::ZOMBIE_VILLAGER => return &zombie::ZOMBIE_VILLAGER,
         id::ZOMBIFIED_PIGLIN => return &zombie::ZOMBIFIED_PIGLIN,
         id::VILLAGER => return &villager::VILLAGER,

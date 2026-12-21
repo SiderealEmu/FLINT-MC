@@ -205,6 +205,8 @@ mod illager_tests;
 #[cfg(test)]
 mod evoker_tests;
 #[cfg(test)]
+mod frostbite_tests;
+#[cfg(test)]
 mod raid_tests;
 #[cfg(test)]
 mod door_goal_tests;
