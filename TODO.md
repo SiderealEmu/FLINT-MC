@@ -114,7 +114,8 @@ dragon, natural spawning, riding and jockeys.
   (hide-online-players, enable-status, status contact, server icon), accepts-transfers,
   max-world-size, log-ips, allow-flight and the floating kick, chat and command spam kicks,
   hardcore, resource packs, bug-report-link, the code of conduct, prevent-proxy-connections,
-  max-tick-time, rate-limit, enable-query, initial-enabled-packs and initial-disabled-packs.
+  max-tick-time, rate-limit, enable-query, initial-enabled-packs and initial-disabled-packs,
+  enable-legacy-status (pings from clients older than 1.7).
 
 ## Networking and testing
 
