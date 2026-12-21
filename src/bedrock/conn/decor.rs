@@ -1,0 +1,398 @@
+//! Item frames and paintings for Bedrock clients.
+//!
+//! Bedrock has no item frame entity: a frame is a block (`minecraft:frame`,
+//! `minecraft:glow_frame`) with a block actor holding its item. The server's frames are
+//! entities as in Java, so this client is shown each one as such a block where the frame
+//! hangs, and its clicks and punches on that block are passed on as a click and a hit on
+//! the entity (the mapping Geyser uses). Paintings are entities on both, but Bedrock adds
+//! them with a packet of their own (AddPainting) that names the picture.
+
+use super::*;
+use crate::game::item::ItemStack;
+use crate::game::mob::decor;
+use crate::game::mob::track::{MobSpawn, MobUpdate};
+use crate::game::mob::types_gen::{id as ty, meta};
+use crate::nbt::{Compound, Tag};
+
+type BlockAt = (i32, i32, i32);
+
+/// A frame or painting this client is shown.
+pub(super) enum Decor {
+    Frame { glow: bool, pos: BlockAt, dir: u8, item: ItemStack, rotation: i32 },
+    Painting { pos: [f64; 3], dir: u8, variant: i32 },
+}
+
+/// What the client holds of them.
+#[derive(Default)]
+pub(super) struct Decors {
+    shown: HashMap<i32, Decor>,
+    /// The frame shown in a block (the last one shown there: Bedrock has room for one).
+    frame_at: HashMap<BlockAt, i32>,
+    /// The frame block the punch under way already hit.
+    hit: Option<BlockAt>,
+    /// The last click on a frame block (clients repeat a click while the button is held).
+    clicked: Option<(BlockAt, Instant)>,
+}
+
+impl Decors {
+    /// Forget them all (the client is leaving the dimension); the ids of those that are
+    /// actors there, for removing.
+    pub(super) fn take_actors(&mut self) -> Vec<i64> {
+        let ids = self.actors();
+        *self = Decors::default();
+        ids
+    }
+
+    /// The ids of those that are actors on the client (the paintings).
+    pub(super) fn actors(&self) -> Vec<i64> {
+        let mut ids: Vec<i64> = self.shown.iter().filter(|(_, d)| matches!(d, Decor::Painting { .. })).map(|(id, _)| *id as i64).collect();
+        ids.sort_unstable();
+        ids
+    }
+}
+
+/// A Bedrock block's network id: the FNV-1a hash of its state as little-endian NBT, the
+/// way the block palette's hashes are made (`tools/gen_assets.py`).
+fn block_hash(name: &str, states: &[(&str, StateValue)]) -> u32 {
+    fn s(d: &mut Vec<u8>, v: &str) {
+        d.extend_from_slice(&(v.len() as u16).to_le_bytes());
+        d.extend_from_slice(v.as_bytes());
+    }
+    let mut d = vec![0x0a, 0, 0];
+    d.push(8);
+    s(&mut d, "name");
+    s(&mut d, name);
+    d.push(0x0a);
+    s(&mut d, "states");
+    for (k, v) in states {
+        match v {
+            StateValue::Byte(b) => {
+                d.push(1);
+                s(&mut d, k);
+                d.push(*b);
+            }
+            StateValue::Int(i) => {
+                d.push(3);
+                s(&mut d, k);
+                d.extend_from_slice(&i.to_le_bytes());
+            }
+        }
+    }
+    d.extend_from_slice(&[0, 0]);
+    d.iter().fold(0x811c_9dc5u32, |h, &b| (h ^ b as u32).wrapping_mul(0x0100_0193))
+}
+
+enum StateValue {
+    Byte(u8),
+    Int(i32),
+}
+
+/// The frame block for a facing (`facing_direction` counts as Java's directions do).
+fn frame_block(glow: bool, dir: u8, map: bool) -> u32 {
+    static T: std::sync::OnceLock<[u32; 24]> = std::sync::OnceLock::new();
+    let t = T.get_or_init(|| {
+        std::array::from_fn(|i| {
+            let (glow, dir, map) = (i >= 12, (i % 12 / 2) as i32, i % 2 == 1);
+            let name = if glow { "minecraft:glow_frame" } else { "minecraft:frame" };
+            block_hash(
+                name,
+                &[
+                    ("facing_direction", StateValue::Int(dir)),
+                    ("item_frame_map_bit", StateValue::Byte(map as u8)),
+                    ("item_frame_photo_bit", StateValue::Byte(0)),
+                ],
+            )
+        })
+    });
+    t[glow as usize * 12 + dir.min(5) as usize * 2 + map as usize]
+}
+
+/// The frame's block actor: its place, and the item with its turn when it holds one.
+fn frame_actor(glow: bool, pos: BlockAt, item: &ItemStack, rotation: i32) -> Compound {
+    let mut c = Compound::new();
+    c.insert("id", Tag::String(if glow { "GlowItemFrame" } else { "ItemFrame" }.into()));
+    c.insert("x", Tag::Int(pos.0));
+    c.insert("y", Tag::Int(pos.1));
+    c.insert("z", Tag::Int(pos.2));
+    c.insert("isMovable", Tag::Byte(1));
+    if let Some(i) = crate::bedrock::item_disk_nbt(item) {
+        c.insert("Item", Tag::Compound(i));
+        c.insert("ItemDropChance", Tag::Float(1.0));
+        c.insert("ItemRotation", Tag::Float((rotation.rem_euclid(8) * 45) as f32));
+    }
+    c
+}
+
+/// Bedrock's name for a painting: the older pictures are spelled `SkullAndRoses`, the
+/// newer ones as in Java.
+fn motive(variant: i32) -> String {
+    const OLD: [&str; 30] = [
+        "kebab",
+        "aztec",
+        "alban",
+        "aztec2",
+        "bomb",
+        "plant",
+        "wasteland",
+        "wanderer",
+        "graham",
+        "pool",
+        "courbet",
+        "sunset",
+        "sea",
+        "creebet",
+        "match",
+        "bust",
+        "stage",
+        "void",
+        "skull_and_roses",
+        "wither",
+        "fighters",
+        "skeleton",
+        "donkey_kong",
+        "pointer",
+        "pigscene",
+        "burning_skull",
+        "earth",
+        "wind",
+        "water",
+        "fire",
+    ];
+    let name = decor::variant_name(variant);
+    if !OLD.contains(&name) {
+        return name.to_string();
+    }
+    name.split('_').map(|w| w[..1].to_ascii_uppercase() + &w[1..]).collect()
+}
+
+fn frame_of(m: &MobSpawn) -> Decor {
+    let pos = (m.pos[0].floor() as i32, m.pos[1].floor() as i32, m.pos[2].floor() as i32);
+    let (item, rotation) = frame_data(&m.data);
+    Decor::Frame { glow: m.ty == ty::GLOW_ITEM_FRAME, pos, dir: decor::from_3d(m.data.get(meta::HANGING_ENTITY_DIRECTION).as_int()), item, rotation }
+}
+
+fn frame_data(data: &crate::game::mob::data::Synced) -> (ItemStack, i32) {
+    let item = match data.get(meta::ITEM_FRAME_ITEM) {
+        crate::game::mob::data::Value::Item(s) => s.clone(),
+        _ => ItemStack::EMPTY,
+    };
+    (item, data.get(meta::ITEM_FRAME_ROTATION).as_int())
+}
+
+fn painting_of(m: &MobSpawn) -> Decor {
+    let block = [m.pos[0].floor() as i32, m.pos[1].floor() as i32, m.pos[2].floor() as i32];
+    let dir = decor::from_3d(m.data.get(meta::HANGING_ENTITY_DIRECTION).as_int());
+    let variant = m.data.get(meta::PAINTING_PAINTING_VARIANT).as_int();
+    // The picture's middle, flat against the wall: where Java's entity is too.
+    let bb = decor::painting_box(block, dir, variant);
+    Decor::Painting { pos: [(bb.min[0] + bb.max[0]) / 2.0, (bb.min[1] + bb.max[1]) / 2.0, (bb.min[2] + bb.max[2]) / 2.0], dir, variant }
+}
+
+impl Conn {
+    /// Show a frame or painting. False for every other mob.
+    pub(super) fn show_decor(&mut self, m: &MobSpawn) -> bool {
+        let d = match m.ty {
+            ty::ITEM_FRAME | ty::GLOW_ITEM_FRAME => frame_of(m),
+            ty::PAINTING => painting_of(m),
+            _ => return false,
+        };
+        self.hide_decor(m.id);
+        if let Decor::Frame { pos, .. } = &d {
+            self.decor.frame_at.insert(*pos, m.id);
+        }
+        self.decor.shown.insert(m.id, d);
+        self.send_decor(m.id);
+        true
+    }
+
+    /// The packets that show one: the frame's block and block actor, or the painting.
+    fn send_decor(&mut self, id: i32) {
+        match self.decor.shown.get(&id) {
+            Some(Decor::Frame { glow, pos, dir, item, rotation }) => {
+                // A map covers the whole face of its frame (`item_frame_map_bit`).
+                let map = !item.is_empty() && item.info().name == "filled_map" && decor::framed_map(item).is_some();
+                let (pos, block) = (*pos, frame_block(*glow, *dir, map));
+                let actor = frame_actor(*glow, pos, item, *rotation);
+                if !self.loaded.contains(&ChunkPos::of_block(pos.0, pos.2)) {
+                    // It is sent with its chunk (`decor_in_chunks`).
+                    return;
+                }
+                self.send(UPDATE_BLOCK, |b| {
+                    b.block_pos(pos.0, pos.1, pos.2);
+                    b.uvar(block);
+                    b.uvar(0b11); // neighbours | network
+                    b.uvar(0);
+                });
+                self.send(BLOCK_ACTOR_DATA, |b| {
+                    b.block_pos(pos.0, pos.1, pos.2);
+                    crate::nbt::write_bedrock_network(&actor, b);
+                });
+            }
+            Some(Decor::Painting { pos, dir, variant }) => {
+                let (pos, title) = (*pos, motive(*variant));
+                // South 0, west 1, north 2, east 3: Java's horizontal numbering.
+                let facing = decor::dir_2d(*dir);
+                self.send(ADD_PAINTING, |b| {
+                    b.zz64(id as i64);
+                    b.uvar64(id as u64);
+                    b.vec3(pos[0] as f32, pos[1] as f32, pos[2] as f32);
+                    b.zz32(facing);
+                    b.str(&title);
+                });
+            }
+            None => {}
+        }
+    }
+
+    /// Take a frame or painting away again. False when this client was not shown one
+    /// under the id.
+    pub(super) fn hide_decor(&mut self, id: i32) -> bool {
+        match self.decor.shown.remove(&id) {
+            Some(Decor::Frame { pos, .. }) => {
+                if self.decor.frame_at.get(&pos) == Some(&id) {
+                    self.decor.frame_at.remove(&pos);
+                    if self.decor.hit == Some(pos) {
+                        self.decor.hit = None;
+                    }
+                    // Whatever the world has there shows again.
+                    if self.loaded.contains(&ChunkPos::of_block(pos.0, pos.2)) {
+                        let state = self.world.get_block(pos.0, pos.1, pos.2);
+                        self.update_block(pos.0, pos.1, pos.2, state);
+                    }
+                }
+                true
+            }
+            Some(Decor::Painting { .. }) => {
+                self.send(REMOVE_ACTOR, |b| b.zz64(id as i64));
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// A change to a shown frame or painting. False when the id is not one of them.
+    pub(super) fn decor_update(&mut self, u: &MobUpdate) -> bool {
+        let id = u.id();
+        let Some(d) = self.decor.shown.get_mut(&id) else { return false };
+        match (u, d) {
+            (MobUpdate::Data { data, .. }, Decor::Frame { dir, item, rotation, .. }) => {
+                let (new_item, new_rotation) = frame_data(data);
+                let new_dir = decor::from_3d(data.get(meta::HANGING_ENTITY_DIRECTION).as_int());
+                if (new_dir, new_rotation) != (*dir, *rotation) || new_item != *item {
+                    (*dir, *item, *rotation) = (new_dir, new_item, new_rotation);
+                    self.send_decor(id);
+                }
+            }
+            (MobUpdate::Move { to, pos: true, .. } | MobUpdate::Move { to, sync: true, .. }, Decor::Frame { pos, .. }) => {
+                let new = (to[0].floor() as i32, to[1].floor() as i32, to[2].floor() as i32);
+                let old = *pos;
+                if new != old {
+                    *pos = new;
+                    if self.decor.frame_at.get(&old) == Some(&id) {
+                        self.decor.frame_at.remove(&old);
+                        if self.loaded.contains(&ChunkPos::of_block(old.0, old.2)) {
+                            let state = self.world.get_block(old.0, old.1, old.2);
+                            self.update_block(old.0, old.1, old.2, state);
+                        }
+                    }
+                    self.decor.frame_at.insert(new, id);
+                    self.send_decor(id);
+                }
+            }
+            (MobUpdate::Move { to, pos: true, .. } | MobUpdate::Move { to, sync: true, .. }, Decor::Painting { pos, dir, variant }) => {
+                let block = [to[0].floor() as i32, to[1].floor() as i32, to[2].floor() as i32];
+                let bb = decor::painting_box(block, *dir, *variant);
+                let new = [(bb.min[0] + bb.max[0]) / 2.0, (bb.min[1] + bb.max[1]) / 2.0, (bb.min[2] + bb.max[2]) / 2.0];
+                // Only a painting that really moved is taken down and put up again.
+                if new != *pos {
+                    *pos = new;
+                    self.send(REMOVE_ACTOR, |b| b.zz64(id as i64));
+                    self.send_decor(id);
+                }
+            }
+            _ => {}
+        }
+        true
+    }
+
+    /// Chunks were sent: the frames in them go on top (a chunk comes as the world has it,
+    /// without them).
+    pub(super) fn decor_in_chunks(&mut self, chunks: &[ChunkPos]) {
+        if self.decor.frame_at.is_empty() {
+            return;
+        }
+        let mut ids: Vec<i32> = self.decor.frame_at.iter().filter(|(p, _)| chunks.contains(&ChunkPos::of_block(p.0, p.2))).map(|(_, id)| *id).collect();
+        ids.sort_unstable();
+        for id in ids {
+            self.send_decor(id);
+        }
+    }
+
+    /// The world's block where a frame is shown changed to air: the frame shows again.
+    pub(super) fn decor_block_changed(&mut self, pos: BlockAt) {
+        if let Some(&id) = self.decor.frame_at.get(&pos) {
+            self.send_decor(id);
+        }
+    }
+
+    /// A click on a block: on a frame's block it is a click on the frame.
+    pub(super) fn frame_click(&mut self, pos: BlockAt) -> bool {
+        let Some(&target) = self.decor.frame_at.get(&pos) else { return false };
+        let now = Instant::now();
+        // The same click again (clients send it twice, and again while the button is held).
+        let repeat = self.decor.clicked.is_some_and(|(p, t)| p == pos && now.duration_since(t) < Duration::from_millis(150));
+        self.decor.clicked = Some((pos, now));
+        if !repeat && self.stage == Stage::Playing {
+            self.game.send(ToGame::InteractEntity { id: self.id, target, hand: 0 });
+        }
+        true
+    }
+
+    /// A step of breaking a block: on a frame's block it is one hit on the frame for the
+    /// whole punch, however long the button is held.
+    pub(super) fn frame_dig(&mut self, pos: BlockAt, action: i32) -> bool {
+        let ends = matches!(action, ACTION_ABORT_BREAK | ACTION_PREDICT_DESTROY_BLOCK);
+        let Some(&target) = self.decor.frame_at.get(&pos) else {
+            if ends || action == ACTION_START_BREAK {
+                self.decor.hit = None;
+            }
+            return false;
+        };
+        if !matches!(action, ACTION_START_BREAK | ACTION_CONTINUE_DESTROY_BLOCK | ACTION_CRACK_BREAK | ACTION_ABORT_BREAK | ACTION_PREDICT_DESTROY_BLOCK) {
+            return false;
+        }
+        if (action == ACTION_START_BREAK || self.decor.hit != Some(pos)) && self.stage == Stage::Playing {
+            self.game.send(ToGame::Attack { id: self.id, target });
+        }
+        self.decor.hit = if ends { None } else { Some(pos) };
+        if action == ACTION_PREDICT_DESTROY_BLOCK {
+            // The client took the block away on its own: a frame still there shows again.
+            self.send_decor(target);
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The hash is the one the block palette was built with.
+    #[test]
+    fn block_hashes_match_the_palette() {
+        // Java's state 0 is air.
+        assert_eq!(block_hash("minecraft:air", &[]), crate::data::java_to_bedrock()[0]);
+        // Six facings of two frames with and without a map: all different.
+        let mut all: Vec<u32> = (0..24).map(|i| frame_block(i >= 12, (i % 12 / 2) as u8, i % 2 == 1)).collect();
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), 24);
+    }
+
+    #[test]
+    fn painting_names() {
+        assert_eq!(motive(decor::variant_id("skull_and_roses").unwrap()), "SkullAndRoses");
+        assert_eq!(motive(decor::variant_id("aztec2").unwrap()), "Aztec2");
+        assert_eq!(motive(decor::variant_id("prairie_ride").unwrap()), "prairie_ride");
+    }
+}

@@ -170,7 +170,7 @@ impl Tracker {
     /// Begin tracking at the mob's current state (the `ServerEntity` constructor).
     pub fn start(m: &Mob) -> Tracker {
         Tracker {
-            base: m.pos,
+            base: tracked_pos(m),
             yaw: pack_degrees(m.yaw),
             pitch: pack_degrees(m.pitch),
             head: pack_degrees(m.head_yaw),
@@ -187,6 +187,13 @@ impl Tracker {
             equipment: false,
         }
     }
+}
+
+/// The position clients follow (`Entity.trackingPosition`): the entity's own, except that
+/// item frames and paintings report the block they hang in.
+#[inline]
+fn tracked_pos(m: &Mob) -> [f64; 3] {
+    if m.t.is_a(super::types_gen::base::BLOCKATTACHEDENTITY) { super::decor::tracking_pos(m) } else { m.pos }
 }
 
 /// What a new viewer gets (`sendPairingData`).
@@ -235,7 +242,7 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
         m.tracker.passengers = m.passengers.clone();
         out.push(MobUpdate::Passengers { id: m.id, list: m.passengers.clone(), seats: Vec::new() });
     }
-    let cur = m.pos;
+    let cur = tracked_pos(m);
     let interval = m.t.interval;
     let periodic = interval < i32::MAX as u32 && interval > 0 && m.tracker.ticks % interval as i32 == 0;
     let data_dirty = m.data.dirty != 0 || m.data.riding_dirty || (m.attrs.changed & super::attrs::SYNCABLE) != 0;

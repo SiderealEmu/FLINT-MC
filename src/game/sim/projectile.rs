@@ -290,7 +290,7 @@ fn sign(v: f64) -> i32 {
 }
 
 /// Whether a box touches water (`updateInWaterStateAndDoFluidPushing`, box shrunk by 0.001).
-fn touching_fluid(world: &World, bb: &Aabb, water: bool) -> bool {
+pub(super) fn touching_fluid(world: &World, bb: &Aabb, water: bool) -> bool {
     let b = grow(bb, -0.001);
     let (x0, x1) = (b.min[0].floor() as i32, b.max[0].ceil() as i32);
     let (y0, y1) = (b.min[1].floor() as i32, b.max[1].ceil() as i32);
@@ -518,7 +518,12 @@ impl Sim {
             let part = mob::dragon::dragon(m)?;
             return m.alive().then(|| Target { id, player: false, bb: part.part_box(i), pos: part.parts[i] });
         };
-        if m.removed || !m.t.has(MobType::LIVING) || !m.alive() || m.t.name == "armor_stand" && m.no_physics || m.ty == ty::ENDER_DRAGON {
+        if !m.t.has(MobType::LIVING) {
+            // Boats, minecarts, end crystals, item frames and paintings can be hit too
+            // (`isPickable`); what a hit does to them is theirs to say.
+            return (!m.removed && m.pickable_object()).then(|| Target { id, player: false, bb: m.bb(), pos: m.pos });
+        }
+        if m.removed || !m.alive() || m.t.name == "armor_stand" && m.no_physics || m.ty == ty::ENDER_DRAGON {
             return None;
         }
         Some(Target { id, player: false, bb: m.bb(), pos: m.pos })

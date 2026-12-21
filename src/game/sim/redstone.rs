@@ -1111,9 +1111,12 @@ impl Sim {
         if input < 15 && conductor(ts) {
             let tp2 = rel(tp, d);
             let ts2 = self.bs(tp2);
-            // Item frames on the far block are not simulated yet.
-            if behavior::analog_output(ts2) {
-                return self.analog_signal_towards(ts2, tp2, d);
+            // An item frame hanging on the far side of the block reads as its turn; the
+            // stronger of it and the block it hangs in wins.
+            let frame = self.item_frame_signal(tp2, d);
+            let block = if behavior::analog_output(ts2) { Some(self.analog_signal_towards(ts2, tp2, d)) } else { None };
+            if let Some(v) = frame.max(block) {
+                return v;
             }
         }
         input

@@ -153,6 +153,18 @@ impl Banner {
     }
 }
 
+/// An item frame holding the map (vanilla `MapFrame`): its block, the way it faces in
+/// degrees, and the entity's id.
+#[derive(Clone, Debug, PartialEq)]
+struct Frame {
+    pos: [i32; 3],
+    rotation: i32,
+    entity: i32,
+}
+
+/// The marker type of an item frame holding the map.
+pub const FRAME: u8 = 1;
+
 /// What one player carrying the map has not been sent yet (vanilla `HoldingPlayer`).
 pub struct Holder {
     pub player: i32,
@@ -213,8 +225,8 @@ pub struct MapData {
     pub unlimited: bool,
     pub locked: bool,
     banners: Vec<Banner>,
-    /// Item frames holding the map (kept as saved; item frames come with entities).
-    frames: Vec<Tag>,
+    /// The item frames holding the map (vanilla `frameMarkers`), one to a block.
+    frames: Vec<Frame>,
     /// Keyed markers in the order they were added (vanilla's LinkedHashMap).
     decorations: Vec<(String, Deco)>,
     tracked: i32,
@@ -290,10 +302,14 @@ impl MapData {
             let Some(fc) = f.as_compound() else { continue };
             if let (Some(Tag::IntArray(p)), Some(rot), Some(eid)) = (fc.get("pos"), fc.int("rotation"), fc.int("entity_id")) {
                 if p.len() == 3 {
-                    m.add_decoration(1, &format!("frame-{eid}"), p[0] as f64, p[2] as f64, rot as f64, None, None);
+                    m.add_decoration(FRAME, &format!("frame-{eid}"), p[0] as f64, p[2] as f64, rot as f64, None, None);
+                    let frame = Frame { pos: [p[0], p[1], p[2]], rotation: rot as i32, entity: eid as i32 };
+                    match m.frames.iter().position(|o| o.pos == frame.pos) {
+                        Some(i) => m.frames[i] = frame,
+                        None => m.frames.push(frame),
+                    }
                 }
             }
-            m.frames.push(f.clone());
         }
         m.dirty = false;
         Some(m)
@@ -323,7 +339,18 @@ impl MapData {
             })
             .collect();
         c.insert("banners", Tag::List(10, banners));
-        c.insert("frames", Tag::List(10, self.frames.clone()));
+        let frames = self
+            .frames
+            .iter()
+            .map(|f| {
+                let mut fc = Compound::new();
+                fc.insert("pos", Tag::IntArray(f.pos.to_vec()));
+                fc.insert("rotation", Tag::Int(f.rotation));
+                fc.insert("entity_id", Tag::Int(f.entity));
+                Tag::Compound(fc)
+            })
+            .collect();
+        c.insert("frames", Tag::List(10, frames));
         let mut root = Compound::new();
         root.insert("data", Tag::Compound(c));
         root.insert("DataVersion", Tag::Int(ids::DATA_VERSION));
@@ -374,6 +401,44 @@ impl MapData {
         for h in &mut self.holders {
             h.dirty_decos = true;
         }
+    }
+
+    /// `tickCarriedBy`'s step for a map in an item frame: the frame's marker on the map
+    /// (the green pointer), and the frame noted in the map's data. A frame that took
+    /// another's place in a block takes its marker off.
+    pub fn frame_marker(&mut self, pos: [i32; 3], rotation: i32, entity: i32, game_time: u64) {
+        let at = self.frames.iter().position(|f| f.pos == pos);
+        if let Some(i) = at
+            && self.frames[i].entity != entity
+        {
+            let key = format!("frame-{}", self.frames[i].entity);
+            self.remove_decoration(&key);
+        }
+        self.add_decoration(FRAME, &format!("frame-{entity}"), pos[0] as f64, pos[2] as f64, rotation as f64, None, Some(game_time));
+        let frame = Frame { pos, rotation, entity };
+        match at {
+            Some(i) if self.frames[i] == frame => {}
+            Some(i) => {
+                self.frames[i] = frame;
+                self.dirty = true;
+            }
+            None => {
+                self.frames.push(frame);
+                self.dirty = true;
+            }
+        }
+    }
+
+    /// `removedFromFrame`: the map left the item frame in a block.
+    pub fn removed_from_frame(&mut self, pos: [i32; 3], entity: i32) {
+        self.remove_decoration(&format!("frame-{entity}"));
+        self.frames.retain(|f| f.pos != pos);
+        self.dirty = true;
+    }
+
+    /// `isTrackedCountOverLimit`: more counted markers (banners, frames) than `limit`.
+    pub fn tracked_over(&self, limit: i32) -> bool {
+        self.tracked > limit
     }
 
     pub fn remove_decoration(&mut self, key: &str) {

@@ -630,7 +630,7 @@ fn prime(m: &mut Mob, c: &mut Cart, cx: &mut Cx, source: Option<i32>) {
         }
         cx.push(Action::EntityEvent { id: m.id, event: 70 });
         if !m.silent {
-            cx.push(Action::Sound { java: "entity.tnt.primed", bedrock: "random.fuse", pos: m.pos, volume: 1.0, pitch: 1.0, source: 4, mob: None, block: 0 });
+            cx.push(Action::Sound { java: "entity.tnt.primed", bedrock: "fuse", pos: m.pos, volume: 1.0, pitch: 1.0, source: 4, mob: None, block: 0 });
         }
     }
 }

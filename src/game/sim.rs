@@ -112,8 +112,11 @@ mod shoulders;
 mod riding;
 mod vehicles;
 mod minecarts;
+mod decor;
 #[cfg(test)]
 mod boat_tests;
+#[cfg(test)]
+mod decor_tests;
 #[cfg(test)]
 mod minecart_tests;
 #[cfg(test)]
@@ -2557,6 +2560,11 @@ impl Sim {
             return;
         }
         if info.name == "ender_eye" && self.use_ender_eye_on(id, slot, [x, y, z]) {
+            return;
+        }
+        if Self::hanging_of_item(info.name).is_some() {
+            // `HangingEntityItem.useOn`: item frames and paintings go on the clicked face.
+            self.use_hanging_item(id, hand, [x, y, z], face);
             return;
         }
         if mob::vehicle::minecart::of_item(info.name).is_some() {
