@@ -312,7 +312,8 @@ fn a_sleeping_villager_wakes_when_hurt_or_kicked_out_and_sleeps_on_over_a_save()
 fn farmer(t: &mut Sim, at: [f64; 3], site: [i32; 3], inventory: &str) -> i32 {
     place(t, site, st("composter", &[]));
     assert!(t.mobs.poi.acquire(site));
-    let brain = format!("Brain:{{memories:{{\"minecraft:job_site\":{{value:{{dimension:\"minecraft:overworld\",pos:[I;{},{},{}]}}}}}}}}", site[0], site[1], site[2]);
+    let brain =
+        format!("Brain:{{memories:{{\"minecraft:job_site\":{{value:{{dimension:\"minecraft:overworld\",pos:[I;{},{},{}]}}}}}}}}", site[0], site[1], site[2]);
     let data = "VillagerData:{profession:\"minecraft:farmer\",level:1,type:\"minecraft:plains\"}";
     t.summon_nbt("villager", at, &nbt(&format!("{{PersistenceRequired:1b,{data},{brain},Inventory:{inventory}}}"))).unwrap()
 }
@@ -483,4 +484,44 @@ fn without_a_free_bed_villagers_eat_and_look_angry_but_have_no_baby() {
         assert_eq!(t.mobs.list[&p].baby_age, 0, "no rest without a baby");
         assert_eq!(carried(&t, p, "bread"), 0, "the food is eaten all the same");
     }
+}
+
+#[test]
+fn villagers_throw_the_hero_of_the_village_a_gift_from_their_job() {
+    let mut t = setup("villager-gift", 1000);
+    pen(&mut t, [-6, -2], [5, 7]);
+    let (p, _rx) = super::environment_tests::join(&mut t, [-3.5, -60.0, 5.5]);
+    let lib = "VillagerData:{profession:\"minecraft:librarian\",level:1,type:\"minecraft:plains\"}";
+    let v = t.summon_nbt("villager", [2.5, -60.0, 0.5], &nbt(&format!("{{PersistenceRequired:1b,Xp:1,{lib}}}"))).unwrap();
+    let thrown = |t: &Sim| {
+        t.entities.values().find_map(|e| match &e.body {
+            Body::Item { stack, .. } => Some((stack.info().name, stack.count, e.pos, e.vel)),
+            _ => None,
+        })
+    };
+    // No hero, no gift.
+    run(&mut t, 900);
+    assert!(thrown(&t).is_none());
+    // The first gift waits until it has seen the hero for 30 seconds.
+    t.players.get_mut(&p).unwrap().effects.push(crate::game::effect::Effect::new(crate::game::effect::HERO_OF_THE_VILLAGE, 100000, 0));
+    run(&mut t, 400);
+    assert!(thrown(&t).is_none(), "too soon");
+    // A walk that ends exactly 5 blocks off (in a straight line) is too far to throw from,
+    // as in vanilla: the next try is 30 seconds to 5.5 minutes later.
+    let ok = run_until(&mut t, 16000, |t| thrown(t).is_some());
+    assert!(ok, "no gift");
+    let (name, count, at, vel) = thrown(&t).unwrap();
+    assert_eq!((name, count), ("book", 1), "a librarian's gift");
+    // Thrown from within 5 blocks, towards the player.
+    let to = {
+        let q = t.players[&p].snap.pos;
+        [q.x, q.y, q.z]
+    };
+    let vp = t.mobs.list[&v].pos;
+    assert!(((vp[0] - to[0]).powi(2) + (vp[2] - to[2]).powi(2)).sqrt() < 6.0);
+    assert!(vel[0] * (to[0] - at[0]) + vel[2] * (to[2] - at[2]) > 0.0, "thrown towards the hero");
+    // The next one is at least 30 seconds away.
+    t.entities.retain(|_, e| !matches!(e.body, Body::Item { .. }));
+    run(&mut t, 590);
+    assert!(thrown(&t).is_none(), "a second gift too soon");
 }

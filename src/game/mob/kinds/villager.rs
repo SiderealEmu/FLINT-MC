@@ -848,8 +848,8 @@ fn refresh_brain(m: &mut Mob, cx: &mut Cx) {
     update_activity_from_schedule(m, cx);
 }
 
-/// The villager brain (`Villager.BRAIN_PROVIDER` and `VillagerGoalPackages`). Gifts to a
-/// hero, bells and raids come later.
+/// The villager brain (`Villager.BRAIN_PROVIDER` and `VillagerGoalPackages`). Bells and
+/// raids come later.
 fn make_brain(m: &mut Mob) {
     const SPEED: f32 = 0.5;
     let mut b = brain::Brain::new();

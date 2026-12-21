@@ -1502,7 +1502,7 @@ pub fn core_package(speed: f32) -> Prio {
     ]
 }
 
-/// `getWorkPackage`. Not yet: gifts to a hero.
+/// `getWorkPackage`.
 pub fn work_package(farmer: bool, speed: f32) -> Prio {
     vec![
         minimal_look(),
@@ -1520,6 +1520,7 @@ pub fn work_package(farmer: bool, speed: f32) -> Prio {
         (10, show_trades()),
         (10, tasks::set_look_and_interact(is_player, 4)),
         (2, walk_to_block_memory(Mem::JobSite, speed, 9, 100, 1200)),
+        (3, give_gift_to_hero()),
         (99, follow_schedule()),
     ]
 }
@@ -1566,13 +1567,14 @@ pub fn rest_package(speed: f32) -> Prio {
     ]
 }
 
-/// `getMeetPackage`. Not yet: gifts to a hero.
+/// `getMeetPackage`.
 pub fn meet_package(speed: f32) -> Prio {
     vec![
         (2, gate(&[], &[], true, true, vec![(tasks::stroll_around_poi(Mem::MeetingPoint, 0.4, 40), 2), (socialize_at_bell(), 2)])),
         (10, show_trades()),
         (10, tasks::set_look_and_interact(is_player, 4)),
         (2, walk_to_block_memory(Mem::MeetingPoint, speed, 6, 100, 200)),
+        (3, give_gift_to_hero()),
         (3, validate_nearby_poi(|k, _| k == Kind::Meeting, Mem::MeetingPoint)),
         (3, trade_with_villager()),
         full_look(),
@@ -1580,7 +1582,7 @@ pub fn meet_package(speed: f32) -> Prio {
     ]
 }
 
-/// `getIdlePackage`. Not yet: gifts to a hero.
+/// `getIdlePackage`.
 pub fn idle_package(speed: f32) -> Prio {
     vec![
         (
@@ -1595,6 +1597,7 @@ pub fn idle_package(speed: f32) -> Prio {
                 (do_nothing(30, 60), 1),
             ]),
         ),
+        (3, give_gift_to_hero()),
         (3, tasks::set_look_and_interact(is_player, 4)),
         (3, show_trades()),
         (3, trade_with_villager()),
@@ -1694,6 +1697,97 @@ impl Run for TradeWithVillager {
     }
     fn stop(&mut self, m: &mut Mob, _cx: &mut Cx) {
         m.ai.mind.erase(Mem::InteractionTarget);
+    }
+}
+
+/// `GiveGiftToHero(100)`: a villager that sees a player with Hero of the Village walks
+/// up to them and, within 5 blocks, a second after it set off, throws them a gift from its
+/// job's loot table. The first gift comes after it has seen the hero for 30 seconds; the
+/// next 30 seconds to 5.5 minutes after a gift (or a walk that came to nothing).
+fn give_gift_to_hero() -> Box<dyn Task> {
+    timed(GiveGiftToHero { time_until_next: 600, given: false, started: 0 })
+}
+
+struct GiveGiftToHero {
+    time_until_next: i32,
+    given: bool,
+    started: i64,
+}
+
+impl GiveGiftToHero {
+    /// `getNearestTargetableHero`: the nearest player it sees, if a hero.
+    fn hero<'a>(m: &Mob, cx: &'a Cx) -> Option<&'a Ent> {
+        let p = m.ai.mind.entity(Mem::NearestVisiblePlayer)?;
+        cx.scene.get(p).filter(|e| e.has_effect(crate::game::effect::HERO_OF_THE_VILLAGE))
+    }
+
+    /// `getLootTableToThrow`.
+    fn table(m: &Mob) -> String {
+        let prof = profession(m);
+        let name = if m.is_baby() {
+            "baby"
+        } else if prof == villager::NONE || prof == villager::NITWIT {
+            "unemployed"
+        } else {
+            villager::PROFESSIONS[prof as usize]
+        };
+        format!("gameplay/hero_of_the_village/{name}_gift")
+    }
+}
+
+impl Run for GiveGiftToHero {
+    fn conds(&self) -> &[(Mem, Status)] {
+        &[(Mem::WalkTarget, Registered), (Mem::LookTarget, Registered), (Mem::InteractionTarget, Registered), (Mem::NearestVisiblePlayer, Present)]
+    }
+    fn duration(&self) -> (i32, i32) {
+        (100, 100)
+    }
+    fn can_start(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        if Self::hero(m, cx).is_none() {
+            return false;
+        }
+        if self.time_until_next > 0 {
+            self.time_until_next -= 1;
+            return false;
+        }
+        true
+    }
+    fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        Self::hero(m, cx).is_some() && !self.given
+    }
+    fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
+        self.given = false;
+        self.started = cx.tick as i64;
+        let Some(hero) = Self::hero(m, cx) else { return };
+        m.ai.mind.set(Mem::InteractionTarget, Val::Entity(hero.id));
+        tasks::look_at_entity(m, hero);
+    }
+    fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
+        let Some(hero) = Self::hero(m, cx) else { return };
+        tasks::look_at_entity(m, hero);
+        // `isWithinThrowingDistance`: block positions closer than 5.
+        let (a, b) = (m.block_pos(), block_of(hero.pos));
+        let d2 = (0..3).map(|i| ((a[i] - b[i]) as i64).pow(2)).sum::<i64>();
+        if d2 < 25 {
+            if cx.tick as i64 - self.started > 20 {
+                // `dropFromGiftLootTable`: the gift loot context (origin and this villager).
+                let this = crate::game::loot::This { on_fire: m.on_fire(), entity_type: Some(m.ty), ..Default::default() };
+                let ctx = crate::game::loot::Ctx { origin: Some(m.pos), this: Some(&this), ..Default::default() };
+                let target = hero.pos;
+                for stack in crate::game::loot::roll(&Self::table(m), &ctx) {
+                    tasks::throw_item(m, cx, stack, target);
+                }
+                self.given = true;
+            }
+        } else {
+            tasks::set_walk_and_look(m, Tracker::entity(hero, true), 0.5, 5);
+        }
+    }
+    fn stop(&mut self, m: &mut Mob, _cx: &mut Cx) {
+        self.time_until_next = 600 + m.rng.int(6001);
+        m.ai.mind.erase(Mem::InteractionTarget);
+        m.ai.mind.erase(Mem::WalkTarget);
+        m.ai.mind.erase(Mem::LookTarget);
     }
 }
 
