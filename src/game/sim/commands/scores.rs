@@ -326,6 +326,39 @@ impl Sim {
         }
     }
 
+    /// Whether any objective follows a statistic (a criterion with a `:`), so awarding
+    /// stats can skip the scoreboard when none does.
+    pub(in crate::game::sim) fn has_stat_objectives(&self) -> bool {
+        self.cmd.scores.objectives.iter().any(|o| o.criteria.contains(':'))
+    }
+
+    /// A player's statistic changed (`ServerPlayer.awardStat` / `resetStat`): objectives
+    /// whose criterion is that stat add `n`, or lose the player's score for None.
+    pub(in crate::game::sim) fn stat_scores(&mut self, id: i32, stat: crate::game::stats::Stat, n: Option<i32>) {
+        let Some(value) = stat.value_name() else { return };
+        let objs: Vec<String> = self
+            .cmd
+            .scores
+            .objectives
+            .iter()
+            .filter(|o| o.criteria.ends_with(value) && crate::game::stats::Stat::from_criterion(&o.criteria) == Some(stat))
+            .map(|o| o.name.clone())
+            .collect();
+        if objs.is_empty() {
+            return;
+        }
+        let Some(holder) = self.players.get(&id).map(|p| p.snap.name.to_string()) else { return };
+        for obj in objs {
+            match n {
+                Some(n) => {
+                    let v = self.get_or_create(&holder, &obj);
+                    self.set_score(&holder, &obj, v.saturating_add(n));
+                }
+                None => self.reset_score(&holder, &obj),
+            }
+        }
+    }
+
     /// An objective argument whose scores commands may change (vanilla
     /// `getWritableObjective`).
     fn writable_objective(&self, a: &Args, name: &str) -> CResult<String> {

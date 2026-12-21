@@ -924,11 +924,19 @@ impl Sim {
                 Action::BreakEffect { pos: [x, y, z], state } => self.broadcast(Event::BlockBroken { by: 0, x, y, z, state }),
                 Action::Breed { id, partner } => {
                     if let Some(mut a) = self.mobs.list.remove(&id) {
+                        let mut cause = None;
                         if let Some(b) = self.mobs.list.get_mut(&partner) {
+                            let in_love = a.in_love > 0 && b.in_love > 0;
+                            let by = a.love_cause.or(b.love_cause);
                             let mut cx = env.cx(region, scene, &mut more);
                             mob::kinds::animal::spawn_child_from_breeding(&mut a, b, &mut cx);
+                            // `finalizeSpawnChildFromBreeding`: whoever fed them bred an animal.
+                            cause = by.filter(|_| in_love && a.in_love == 0);
                         }
                         self.mobs.list.insert(id, a);
+                        if let Some(by) = cause.and_then(|u| self.players.values().find(|q| q.snap.uuid == u)).map(|q| q.snap.id) {
+                            self.award_custom(by, crate::game::stats::custom::ANIMALS_BRED, 1);
+                        }
                     }
                 }
                 Action::SoundExcept { except, java, bedrock, pos, volume, pitch } => {
@@ -1193,13 +1201,16 @@ impl Sim {
         let world = self.world.clone();
         let region = Region::new(&world);
         let mut out = Vec::new();
+        let mut dealt = 0.0;
         let hurt = {
             let m = self.mobs.list.get_mut(&target).unwrap();
             if let (Some(i), Some(d)) = (part, mob::dragon::dragon_mut(m)) {
                 d.hit_part = i;
             }
             let mut cx = env.cx(&region, &scene, &mut out);
+            let before = m.health;
             let ok = combat::hurt(m, &mut cx, mob::Damage::by(DamageKind::PlayerAttack, id), damage + bonus);
+            dealt = before - m.health.max(0.0);
             if ok {
                 if knock > 0.0 {
                     let r = (ayaw as f64).to_radians();
@@ -1215,6 +1226,7 @@ impl Sim {
         if !hurt {
             return;
         }
+        self.dealt_stats(id, dealt);
         if crit {
             self.broadcast(Event::Crit { id: target });
         }

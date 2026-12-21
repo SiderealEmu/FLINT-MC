@@ -392,8 +392,14 @@ impl Sim {
                 }
             }
             let Some(pos) = self.seat_position(vehicle, passenger) else { continue };
+            let ride_stat = self.mobs.list.get(&vehicle).and_then(|v| super::stats::riding_stat(v));
             if let Some(p) = self.players.get_mut(&passenger) {
                 if [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z] != pos {
+                    // `ServerPlayer.checkRidingStatistics`: the way ridden, by kind of vehicle.
+                    if let Some(stat) = ride_stat {
+                        let d = [pos[0] - p.snap.pos.x, pos[1] - p.snap.pos.y, pos[2] - p.snap.pos.z];
+                        p.stat_later(stat, ((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() as f32 * 100.0).round() as i32);
+                    }
                     (p.snap.pos.x, p.snap.pos.y, p.snap.pos.z) = (pos[0], pos[1], pos[2]);
                     p.moved = true;
                     self.any_moved = true;

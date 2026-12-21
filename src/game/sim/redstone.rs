@@ -1571,6 +1571,9 @@ impl Sim {
         if kind::of(s) == Kind::NoteBlock {
             self.play_note(s, p);
         }
+        if let Some(by) = self.eng.actor {
+            self.award_custom(by, crate::game::stats::custom::TUNE_NOTEBLOCK, 1);
+        }
     }
 
     /// Left-click plays the note block.
@@ -1762,7 +1765,11 @@ impl Sim {
 
     /// `BellBlock.useWithoutItem`: a click on the bell itself rings it.
     pub(super) fn bell_use(&mut self, p: P, state: u16, face: u8, y: f64) -> bool {
-        kind::of(state) == Kind::Bell && self.bell_hit(state, p, face, y)
+        let rang = kind::of(state) == Kind::Bell && self.bell_hit(state, p, face, y);
+        if let Some(by) = self.eng.actor.filter(|_| rang) {
+            self.award_custom(by, crate::game::stats::custom::BELL_RING, 1);
+        }
+        rang
     }
 
     /// `TargetBlock.onProjectileHit`: the closer to the middle of the face, the stronger the
