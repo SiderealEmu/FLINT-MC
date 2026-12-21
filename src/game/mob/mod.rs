@@ -672,6 +672,10 @@ pub struct Cx<'a> {
     /// through `Action::TakePoi` and `Action::ReleasePoi`. Empty outside the mob tick.
     pub poi: &'a poi::Poi,
     pub out: &'a mut Vec<Action>,
+    /// A plugin wants to hear of (and may cancel) mobs being hurt: `combat::hurt` then
+    /// hands damage to the simulation as an `Action::Hurt`, which asks first. False where
+    /// the simulation already asked.
+    pub ask_damage: bool,
 }
 
 impl Cx<'_> {

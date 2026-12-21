@@ -442,8 +442,34 @@ fn plugins_rule_on_entities_blocks_and_items() {
     assert!(rt.on_block_change(&mut g, p, "minecraft:air", "minecraft:water[level=7]", BlockCause::Fluid));
     g.blocks.insert((8, -61, 8), "minecraft:gold_block".into());
     assert!(!rt.on_block_change(&mut g, p, "minecraft:air", "minecraft:water[level=7]", BlockCause::Fluid));
+
+    // Pistons do not move emerald blocks; dispensers keep their TNT.
+    g.blocks.insert((9, -60, 8), "minecraft:emerald_block".into());
+    assert!(!rt.on_piston(&mut g, p, Direction::East, true, &[block(9, -60, 8), block(10, -60, 8)]));
+    assert!(rt.on_piston(&mut g, p, Direction::East, true, &[block(10, -60, 8)]));
+    assert!(rt.on_piston(&mut g, p, Direction::West, false, &[]));
+    assert!(!rt.on_dispense(&mut g, p, &stack("minecraft:tnt", 1)));
+    assert!(rt.on_dispense(&mut g, p, &stack("minecraft:arrow", 1)));
+    // Projectiles hitting things, chunks coming and going.
+    rt.on_projectile_hit(&mut g, &entity(15, "minecraft:arrow", None), Some(1), &ProjectileHit::Block(p));
+    rt.on_projectile_hit(&mut g, &entity(16, "minecraft:snowball", None), Some(1), &ProjectileHit::Entity(entity(11, "minecraft:zombie", None)));
+    let c = ChunkPos { dimension: Dimension::Overworld, x: 3, z: -2 };
+    rt.on_chunk_load(&mut g, c, true);
+    rt.on_chunk_load(&mut g, ChunkPos { x: 4, ..c }, false);
+    rt.on_chunk_unload(&mut g, c);
+    // Portals: dropped items stay on this side.
+    assert!(!rt.on_portal(&mut g, &entity(17, "minecraft:item", None), Dimension::Nether));
+    assert!(rt.on_portal(&mut g, &entity(1, "minecraft:player", Some("Steve")), Dimension::Nether));
+    // Signs and books.
+    let lines = args(&["oh darn", "", "darn it", "fine"]);
+    assert_eq!(rt.on_sign_change(&mut g, &steve, p, true, lines), Some(args(&["oh d*rn", "", "d*rn it", "fine"])));
+    assert_eq!(rt.on_sign_change(&mut g, &steve, p, false, args(&["hello", "", "", ""])), Some(args(&["hello", "", "", ""])));
+    assert!(!rt.on_book_sign(&mut g, &alex, "My Secret Diary", &args(&["dear diary"])));
+    assert_eq!(g.take(), ["msg 2 §cSecrets stay unsigned"]);
+    assert!(rt.on_book_sign(&mut g, &alex, "Stories", &args(&["once upon a time"])));
+
     assert!(rt.on_command(&mut g, command(&cmds, "counters"), CommandSender::Player(steve.clone()), &[]));
-    assert_eq!(g.take(), ["msg 1 spawns=1 deaths=2 changes: fluid=2 other=1 random-tick=1"]);
+    assert_eq!(g.take(), ["msg 1 spawns=1 deaths=2 hits=2 pistons=2 chunks=2/1 changes: fluid=2 other=1 random-tick=1"]);
 
     // Events nobody handles stop being asked about, one by one.
     assert_ne!(rt.wanted() & Ev::BlockChange.bit(), 0);
@@ -941,7 +967,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.11.0", b"flint:plugin/server@0.11.9");
+    let (from, to) = (b"flint:plugin/server@0.12.0", b"flint:plugin/server@0.12.9");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -957,7 +983,7 @@ fn bad_plugin_files_are_refused() {
     let load = |name: &str| load_one(&engine, &linker, &dir, &dir.join(name), 10, &settings(&dir)).map(|p| p.info.id);
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.11.9, but this server has 0.11.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.12.9, but this server has 0.12.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only the first hello loads, and the rest is skipped.

@@ -942,6 +942,12 @@ impl Sim {
                 }
             }
         }
+        // Plugins hear of the hit (`on-projectile-hit`).
+        let (block, entity) = match &hit {
+            Hit::Block(b) => (Some(b.block), None),
+            Hit::Entity(t, _) => (None, Some(t.id)),
+        };
+        self.plugin_projectile_hit(m, owner.map(|o| o.id), block, entity);
         // `Projectile.onHit`: after the hit itself, the landing is heard.
         let landed = match &hit {
             Hit::Entity(_, at) => (*at, None),
@@ -1008,6 +1014,7 @@ impl Sim {
                 if let Some(dd) = mob::dragon::dragon_mut(mm) {
                     dd.hit_part = part;
                 }
+                cx.ask_damage = false; // the arrow needs to know at once
                 combat::hurt(mm, cx, d, amount)
             })
             .unwrap_or(false)
@@ -1017,6 +1024,7 @@ impl Sim {
         } else {
             let d = Damage { kind, attacker, direct: Some(m.id), pos: Some([t.pos[0] - kx, t.pos[1], t.pos[2] - kz]) };
             self.with_mob(t.id, |mm, cx| {
+                cx.ask_damage = false; // asked above
                 let hurt = combat::hurt(mm, cx, d, amount);
                 if hurt && push != [0.0; 3] {
                     mm.vel = add(mm.vel, push);

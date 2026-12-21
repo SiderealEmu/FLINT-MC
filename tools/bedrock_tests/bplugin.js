@@ -6,8 +6,8 @@
 //   node bplugin.js <port> <console file>      (appends "op BedPlug" to it partway through)
 // With the warden plugin (plugin-sdk/examples/warden) loaded as well, it also checks the
 // world side of the API on Bedrock: refused logins, homes kept in the plugin's store,
-// sounds, mobs, rich items, effects, containers, particles, sneaking, dropped items and
-// messages between plugins.
+// sounds, mobs, rich items, effects, containers, particles, sneaking, dropped items,
+// messages between plugins, and a sign and a book written on Bedrock reaching the plugin.
 // With the gems plugin (plugin-sdk/examples/gems) too, it checks items of a plugin's own:
 // the pack Flint builds comes over the game connection piece by piece, the items are in
 // the item list and the creative inventory, and arrive under their own ids. Its blocks
@@ -698,6 +698,40 @@ async function warden(c, run, texts, bx, feet, bz) {
   await sleep(700)
   r = await run('/execute if items entity BedPlug hotbar.0 minecraft:bedrock')
   check('a plugin stops an item being dropped', (c.got.add_item_entity || []).length === 0 && r.some(t => t.includes('Test passed')), short(r) + ' items ' + (c.got.add_item_entity || []).length + ' ' + short(c.got.item_stack_response))
+  await run('/clear')
+
+  // Signs: what a Bedrock player writes is rewritten by the plugin.
+  await run(`/tp BedPlug ${hx} ${feet} ${hz}`, 500)
+  c.got.inventory_slot = []
+  await run('/item replace entity BedPlug hotbar.0 with minecraft:oak_sign', 600)
+  const sign = (c.got.inventory_slot || []).filter(p => p.slot === 0 && p.item && p.item.network_id !== 0).pop()
+  c.got.open_sign = []
+  c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use', actions: [],
+    transaction_data: { action_type: 'click_block', trigger_type: 'player_input', block_position: { x: hx + 2, y: by, z: hz }, face: 1, hotbar_slot: 0, hand: 'main_hand',
+      held_item: sign ? sign.item : { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: { has_nbt: 'false', can_place_on: [], can_destroy: [] } },
+      player_pos: eye, click_pos: { x: 0.5, y: 1, z: 0.5 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
+  await sleep(600)
+  const str = v => ({ type: 'string', value: v })
+  c.queue('block_entity_data', { position: { x: hx + 2, y: feet, z: hz }, nbt: { type: 'compound', name: '', value: { id: str('Sign'),
+    FrontText: { type: 'compound', value: { Text: str('oh darn\nit rains') } }, BackText: { type: 'compound', value: { Text: str('') } } } } })
+  await sleep(500)
+  r = await run(`/data get block ${hx + 2} ${feet} ${hz} front_text.messages`)
+  check('a plugin rewrites what a Bedrock player writes on a sign', (c.got.open_sign || []).length === 1 && r.some(t => t.includes('oh d*rn') && t.includes('it rains')), short(r) + ' ' + short(c.got.open_sign))
+  await run(`/setblock ${hx + 2} ${feet} ${hz} minecraft:air`)
+
+  // Books: the plugin refuses to sign a secret one, which stays a book and quill.
+  await run('/item replace entity BedPlug hotbar.0 with minecraft:writable_book', 600)
+  c.queue('book_edit', { inventory_slot: 0, type: 'replace_page', page_number: 0, text: 'The vault code is 1234', photo_name: '' })
+  c.got.text = []
+  c.queue('book_edit', { inventory_slot: 0, type: 'sign', title: 'Secret plans', author: 'BedPlug', xuid: '' })
+  await sleep(500)
+  const refused = texts().some(t => t.includes('Secrets stay unsigned'))
+  r = await run('/execute if items entity BedPlug hotbar.0 minecraft:writable_book')
+  check('a plugin refuses to sign a book, which stays a book and quill', refused && r.some(t => t.includes('Test passed')), short(texts()) + ' ' + short(r))
+  c.queue('book_edit', { inventory_slot: 0, type: 'sign', title: 'Stories', author: 'BedPlug', xuid: '' })
+  await sleep(500)
+  r = await run('/execute if items entity BedPlug hotbar.0 minecraft:written_book')
+  check('other books are signed', r.some(t => t.includes('Test passed')), short(r))
   await run('/clear')
 }
 

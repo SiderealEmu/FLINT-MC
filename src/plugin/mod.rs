@@ -168,9 +168,17 @@ pub enum Ev {
     Explode,
     BlockChange,
     Message,
+    SignChange,
+    BookSign,
+    ProjectileHit,
+    Portal,
+    Piston,
+    Dispense,
+    ChunkLoad,
+    ChunkUnload,
 }
 
-pub const ALL_EVENTS: u64 = (1 << 27) - 1;
+pub const ALL_EVENTS: u64 = (1 << 35) - 1;
 
 impl Ev {
     pub fn bit(self) -> u64 {

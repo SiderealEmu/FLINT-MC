@@ -1354,7 +1354,7 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (185 checks) and `bplugin.js` (104 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (195 checks) and `bplugin.js` (107 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),
@@ -1367,7 +1367,12 @@ identity, so a login naming a player who is already on the console is taken as a
   reload, sounds under each edition's own names, pets that cannot be hurt, creepers that
   cannot spawn, bounties for kills, named and enchanted items, containers, lightning and
   particles, TNT that breaks nothing, water that will not flow over gold, items that
-  cannot be dropped or picked up, and messages between plugins. For the plugin's own
+  cannot be dropped or picked up, and messages between plugins; then an emerald block a
+  piston cannot push next to a stone block it can, a dispenser that keeps its TNT but
+  fires an arrow whose hit reaches the plugin, a pet that takes no fall damage beside a
+  pig that does, a sign whose words the plugin rewrites and a secret book it will not let
+  be signed (both written from each edition), an item kept out of a nether portal and
+  asked about once, and chunks coming into play and leaving it as a player travels. For the plugin's own
   items: the Java pack is offered while joining, downloads from the game port, matches its
   hash and holds each item's definition, model and picture, and a player who declines it
   still joins; the Bedrock pack arrives piece by piece over the game connection with the

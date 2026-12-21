@@ -55,6 +55,12 @@ fn source_pos(cx: &Cx, d: &Damage) -> Option<[f64; 3]> {
 
 /// Vanilla `LivingEntity.hurtServer`. Returns whether the mob was hurt.
 pub fn hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
+    // Damage a mob takes in its own tick (falls, fire, lava, drowning) goes to the
+    // simulation when a plugin listens, which asks the plugin before it lands.
+    if cx.ask_damage && d.kind != DamageKind::Kill && m.t.has(MobType::LIVING) && !m.removed {
+        cx.push(Action::Hurt { target: m.id, amount, damage: d, knockback: None, event_only: false, on_hit: OnHit::default() });
+        return false;
+    }
     if d.kind == DamageKind::Kill && !m.removed && m.b.kill(m, cx) {
         return true;
     }

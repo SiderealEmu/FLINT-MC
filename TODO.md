@@ -271,8 +271,9 @@ side ([guide](plugin-sdk/README.md)).
   player's command list shows what they may use. Tested with scripted clients.
 - [x] Permission nodes for vanilla commands (`minecraft.command.*`)
 - [ ] Entity selectors for players below level 2 (`minecraft.command.selector`)
-- [ ] More events: pistons, dispensers, projectiles hitting, signs and books being
-  written, portals, world damage to mobs (falls, fire, drowning), chunk loading
+- [x] More events: pistons, dispensers, projectiles hitting, signs and books being
+  written, portals, world damage to mobs (falls, fire, drowning), chunks coming into play.
+  Tested with scripted clients.
 - [ ] Moving mobs and other entities between dimensions
 - [ ] SDKs and tested examples for languages other than Rust
 

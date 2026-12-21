@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.11.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.12.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Writing a plugin in Rust
@@ -118,9 +118,16 @@ sending an event that no plugin handles, so unused events cost nothing.
 | `on_damage` | a player is about to be hurt (`cause` is the vanilla damage type) | yes |
 | `on_death`, `on_respawn` | a player died or came back | |
 | `on_entity_spawn` | a mob, dropped item, projectile or other entity appears | yes |
-| `on_entity_damage`, `on_entity_death` | a mob is about to be hurt, or died (with its killer) | damage: yes |
+| `on_entity_damage`, `on_entity_death` | a mob is about to be hurt (by a player, a mob, an explosion, a fall, fire, lava or drowning), or died (with its killer) | damage: yes |
+| `on_projectile_hit` | an arrow, trident, snowball or other projectile hit a block or an entity (`ProjectileHit`) | |
+| `on_portal` | a player, mob or item is about to go through a portal (`to` is where it leads) | yes (it stays) |
+| `on_sign_change` | a player finished writing on a sign | yes, or other lines (`SignOutcome::Rewrite`) |
+| `on_book_sign` | a player is signing a book and quill | yes (it stays a book and quill) |
 | `on_explode` | something is about to explode | `Cancel`, or `KeepBlocks` (hurts, breaks nothing) |
 | `on_block_change` | a block is about to change by itself (see below) | yes |
+| `on_piston` | a piston is about to push or pull blocks (`blocks` are where they are now) | yes (nothing moves) |
+| `on_dispense` | a dispenser or dropper is about to fire an item | yes (the item stays) |
+| `on_chunk_load`, `on_chunk_unload` | a chunk came into play because a player came near (`new` when it was just made), or left play | |
 | `on_form_response` | a player answered or closed a form the plugin showed (see below) | |
 | `on_menu_click`, `on_menu_close` | a player clicked a slot of an item menu the plugin showed, or the menu went from their screen | |
 | `on_timer` | a task from `server::schedule` is due | |
@@ -140,10 +147,37 @@ block before and after and a `BlockCause`:
 | `Fluid` | water and lava flowing or drying up |
 | `Entity` | sand landing, an enderman taking a block, a mob trampling crops |
 | `Explosion` | each block an explosion breaks |
-| `Piston`, `Other` | pistons, commands and everything else: reported, but not cancellable |
+| `Piston`, `Other` | pistons, commands and everything else: reported, but not cancellable (stop a piston with `on_piston`) |
 
 Blocks that players break or place come through `on_block_break` and `on_block_place`
 instead, and blocks a plugin changes are not reported back to plugins.
+
+A few of the newer events, from the warden example:
+
+```rust
+fn on_sign_change(&mut self, _player: Player, _pos: BlockPos, _front: bool, lines: Vec<String>) -> SignOutcome {
+    if lines.iter().any(|l| l.contains("darn")) {
+        return SignOutcome::Rewrite(lines.iter().map(|l| l.replace("darn", "d*rn")).collect());
+    }
+    SignOutcome::Allow
+}
+
+fn on_piston(&mut self, _pos: BlockPos, _direction: Direction, _extending: bool, blocks: Vec<BlockPos>) -> Outcome {
+    // Nothing pushes or pulls an emerald block.
+    if blocks.iter().any(|&b| server::get_block(b) == "minecraft:emerald_block") {
+        return Outcome::Cancel;
+    }
+    Outcome::Allow
+}
+
+fn on_chunk_load(&mut self, chunk: ChunkPos, new: bool) -> Outcome {
+    info!("chunk {} {} is in play{}", chunk.x, chunk.z, if new { " (just made)" } else { "" });
+    Outcome::Allow
+}
+```
+
+A chunk is in play while a player is near enough for its mobs to move: that is when
+its mobs, items and other entities are in the world.
 
 ### Calls
 
@@ -831,8 +865,11 @@ The [`examples/`](examples) folder shows all of this.
 - [`showcase`](examples/showcase/src/lib.rs) has commands with tab completion, a chat
   filter, protected blocks, timers, kits and saved files.
 - [`warden`](examples/warden/src/lib.rs) works with the world: homes kept in the store,
-  pets, named and enchanted items, containers, refused logins, mobs that may not spawn,
-  TNT that breaks nothing, fire that does not spread, and messages to other plugins.
+  pets that nothing can hurt (falls and fire included), named and enchanted items,
+  containers, refused logins, mobs that may not spawn, TNT that breaks nothing and that
+  dispensers will not fire, fire that does not spread, emerald blocks that pistons
+  cannot move, items kept out of portals, a sign filter, secret books that stay
+  unsigned, counts of projectile hits and chunks, and messages to other plugins.
 - [`gems`](examples/gems/src/lib.rs) adds items and blocks of its own: a ruby, a magic
   wand that spends a ruby for speed and high jumps, a ruby pickaxe, sword and helmet
   and a candied ruby that work by themselves, ruby ore that drops rubies, a glowing
@@ -866,10 +903,10 @@ names in the player list and scoreboard teams (plugins can use the vanilla comma
 for these through `run_command`), smithing and brewing recipes, changes to vanilla's
 loot, entity selectors for players below level 2 (`minecraft.command.selector`), and
 network connections other than web
-requests (WebSockets, raw TCP).
-Entity damage from the
-world itself (falls, fire, drowning) does not reach `on_entity_damage` yet, and entities
-other than players cannot be teleported between dimensions.
+requests (WebSockets, raw TCP), events for the blocks of a chunk being loaded (only its
+entities coming into play are reported), and cancelling a projectile's hit itself
+(cancel the damage it does instead). Entities other than players cannot be teleported
+between dimensions by a plugin.
 
 ## Limits and the sandbox
 
