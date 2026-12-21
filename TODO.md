@@ -91,8 +91,8 @@ jockeys.
 - [x] Minecarts of every kind (chest, furnace, hopper, TNT, command block, spawner, which
   spawns mobs as a spawner block does), detector rails noticing them, dispensers placing
   minecarts, hoppers reaching into chest boats and chest minecarts
-- [ ] Minecarts: the experimental minecart improvements (the `minecart_improvements` feature
-  flag)
+- [x] Minecarts: the experimental minecart improvements (the `minecart_improvements` feature
+  flag), for worlds made with it
 - [x] Item frames and glow item frames (including maps on walls) and paintings
 - [x] Armour stands (placing, dressing and stripping by where you click, poses, small, invisible and
   marker stands, breaking, dispensers placing and dressing them)
@@ -198,6 +198,8 @@ jockeys.
   tables, item modifiers, predicates, tags and recipes already load from packs (a broken
   file fails the reload like vanilla; players get changed tags and recipes at once, on
   Java and Bedrock)
+- [ ] Vanilla's other two experiments for new worlds: `trade_rebalance` and
+  `redstone_experiments` (`minecart_improvements` works)
 - [x] NoGravity for falling blocks, primed TNT, items and experience orbs
 - [x] Command blocks (impulse, chain and repeating) with their editor on Java and Bedrock,
   and the game rules command_blocks_work, command_block_output, block_drops and

@@ -1,7 +1,9 @@
-//! Data packs: the built-in `vanilla` pack and the world's `datapacks` folder (folders and
-//! zip files, vanilla `FolderRepositorySource`), which of them are enabled (level.dat
-//! `DataPacks`), and reading their files (with `pack.mcmeta` overlays).
+//! Data packs: the built-in `vanilla` pack, the built-in feature packs that turn on an
+//! experiment, and the world's `datapacks` folder (folders and zip files, vanilla
+//! `FolderRepositorySource`), which of them are enabled (level.dat `DataPacks`), and reading
+//! their files (with `pack.mcmeta` overlays).
 
+use crate::game::features::{Features, Flag};
 use crate::nbt::{Compound, Tag};
 use crate::text::Text;
 use std::collections::BTreeMap;
@@ -17,6 +19,12 @@ pub(in crate::game::sim) struct Pack {
     pub title: Text,
     pub description: Text,
     pub built_in: bool,
+    /// The experiments the pack needs (pack.mcmeta `features.enabled`): it is only enabled
+    /// in a world that has them.
+    pub features: Features,
+    /// A built-in feature pack (vanilla `PackSource.FEATURE`): never added by itself, and it
+    /// cannot be disabled.
+    pub feature_pack: bool,
     src: Src,
     /// Overlay directories that apply to this version, lowest priority first.
     overlays: Vec<String>,
@@ -32,7 +40,13 @@ impl Pack {
     /// Vanilla `Pack.getChatLink`: `[id (world)]` in green (enabled) or red, with the title
     /// and description on hover.
     pub fn chat_link(&self, enabled: bool) -> Text {
-        let source = if self.built_in { "pack.source.builtin" } else { "pack.source.world" };
+        let source = if self.feature_pack {
+            "pack.source.feature"
+        } else if self.built_in {
+            "pack.source.builtin"
+        } else {
+            "pack.source.world"
+        };
         let name = Text::tr("pack.nameAndSource", vec![Text::plain(self.id.clone()), Text::key(source)]).color("gray");
         let hover = Text::empty().append(self.title.clone()).append(Text::plain("\n")).append(self.description.clone());
         // The colour goes on the whole link, the brackets included.
@@ -95,17 +109,34 @@ pub fn quote_if_needed(s: &str) -> String {
     }
 }
 
-/// The built-in pack and the world's packs, sorted by id like vanilla's repository.
+/// The built-in packs and the world's packs: `vanilla` first, the rest sorted by id like
+/// vanilla's repository.
 pub(in crate::game::sim) fn discover(world: &Path) -> Vec<Pack> {
     let mut packs = vec![Pack {
         id: "vanilla".into(),
         title: Text::key("dataPack.vanilla.name"),
         description: Text::key("dataPack.vanilla.description"),
         built_in: true,
+        features: Features::VANILLA,
+        feature_pack: false,
         src: Src::BuiltIn,
         overlays: Vec::new(),
     }];
-    let mut found = Vec::new();
+    // The feature packs hold no files Flint reads (`trade_rebalance` and
+    // `redstone_experiments` do in vanilla, but Flint never lets a world have their flags).
+    let mut found: Vec<Pack> = Flag::ALL
+        .into_iter()
+        .map(|f| Pack {
+            id: f.id().into(),
+            title: Text::plain(f.id()),
+            description: Text::key(&format!("dataPack.{}.description", f.id())),
+            built_in: true,
+            features: Features::VANILLA.with(f),
+            feature_pack: true,
+            src: Src::BuiltIn,
+            overlays: Vec::new(),
+        })
+        .collect();
     if let Ok(rd) = std::fs::read_dir(world.join("datapacks")) {
         for e in rd.flatten() {
             let p = e.path();
@@ -128,12 +159,27 @@ pub(in crate::game::sim) fn discover(world: &Path) -> Vec<Pack> {
             };
             let description = pack.get("description").map(json_text).unwrap_or_else(Text::empty);
             let overlays = overlays(&json);
-            found.push(Pack { id: format!("file/{name}"), title: Text::plain(name), description, built_in: false, src, overlays });
+            let features = requested_features(&json);
+            found.push(Pack { id: format!("file/{name}"), title: Text::plain(name), description, built_in: false, features, feature_pack: false, src, overlays });
         }
     }
     found.sort_by(|a, b| a.id.cmp(&b.id));
     packs.extend(found);
     packs
+}
+
+/// pack.mcmeta `features.enabled`: the experiments the pack needs. A flag vanilla does not
+/// know is left out with a warning, like vanilla's `FeatureFlagRegistry.fromNames`.
+fn requested_features(json: &serde_json::Value) -> Features {
+    let mut f = Features::VANILLA;
+    for id in json.pointer("/features/enabled").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|v| v.as_str()) {
+        match Flag::by_id(id) {
+            Some(flag) => f = f.with(flag),
+            None if id == "minecraft:vanilla" || id == "vanilla" => {}
+            None => log::warn!("Unknown feature flag: {id}"),
+        }
+    }
+    f
 }
 
 /// Overlay directories whose format range covers this version.
@@ -254,15 +300,33 @@ pub(in crate::game::sim) fn write_selection(world: &Path, enabled: &[String], di
 }
 
 /// Vanilla `MinecraftServer.configurePackRepository` / `ReloadCommand.discoverNewPacks`:
-/// the enabled packs that still exist, then every new pack nobody disabled.
-pub(in crate::game::sim) fn select(packs: &[Pack], enabled: &[String], disabled: &[String]) -> Vec<String> {
-    let mut out: Vec<String> = enabled.iter().filter(|id| packs.iter().any(|p| &p.id == *id)).cloned().collect();
+/// the enabled packs that still exist, then every new pack nobody disabled (never a feature
+/// pack). A pack that needs experiments the world lacks stays off; the feature pack of each
+/// experiment the world has is always on (`enableForcedFeaturePacks`).
+pub(in crate::game::sim) fn select(packs: &[Pack], enabled: &[String], disabled: &[String], world: Features) -> Vec<String> {
+    let pack = |id: &str| packs.iter().find(|p| p.id == id);
+    let mut out: Vec<String> = Vec::new();
+    for id in enabled {
+        match pack(id) {
+            Some(p) if !p.features.within(world) => {
+                log::warn!("Pack {id} requires features {} that are not enabled for this world, disabling pack.", world.missing(p.features));
+            }
+            Some(_) if !out.contains(id) => out.push(id.clone()),
+            _ => {}
+        }
+    }
     if !out.iter().any(|id| id == "vanilla") {
         out.insert(0, "vanilla".into());
     }
     for p in packs {
-        if !out.contains(&p.id) && !disabled.contains(&p.id) {
+        if !out.contains(&p.id) && !disabled.contains(&p.id) && !p.feature_pack && p.features.within(world) {
             out.push(p.id.clone());
+        }
+    }
+    for flag in Flag::ALL.into_iter().filter(|f| world.has(*f)) {
+        let provided = out.iter().filter_map(|id| pack(id)).any(|p| p.features.has(flag));
+        if !provided && pack(flag.id()).is_some() {
+            out.push(flag.id().to_string());
         }
     }
     out
@@ -345,9 +409,24 @@ mod tests {
 
     #[test]
     fn new_packs_are_enabled_unless_disabled() {
-        let mk = |id: &str| Pack { id: id.into(), title: Text::empty(), description: Text::empty(), built_in: false, src: Src::BuiltIn, overlays: Vec::new() };
+        let mk = |id: &str| Pack { id: id.into(), title: Text::empty(), description: Text::empty(), built_in: false, features: Features::VANILLA, feature_pack: false, src: Src::BuiltIn, overlays: Vec::new() };
         let packs = vec![mk("vanilla"), mk("file/a"), mk("file/b"), mk("file/c")];
-        let sel = select(&packs, &["vanilla".into(), "file/gone".into(), "file/b".into()], &["file/c".into()]);
+        let sel = select(&packs, &["vanilla".into(), "file/gone".into(), "file/b".into()], &["file/c".into()], Features::VANILLA);
         assert_eq!(sel, vec!["vanilla", "file/b", "file/a"]);
+    }
+
+    /// Feature packs are never added by themselves, stay off without their experiment, and
+    /// are put back on when the world has it.
+    #[test]
+    fn feature_packs_follow_the_world() {
+        let dir = std::env::temp_dir().join(format!("flint-packs-{}", std::process::id()));
+        let packs = discover(&dir);
+        let ids: Vec<&str> = packs.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["vanilla", "minecart_improvements", "redstone_experiments", "trade_rebalance"]);
+        let carts = Features::VANILLA.with(Flag::MinecartImprovements);
+        assert_eq!(select(&packs, &["vanilla".into()], &[], Features::VANILLA), ["vanilla"]);
+        assert_eq!(select(&packs, &["vanilla".into(), "minecart_improvements".into()], &[], Features::VANILLA), ["vanilla"]);
+        assert_eq!(select(&packs, &["vanilla".into()], &[], carts), ["vanilla", "minecart_improvements"]);
+        assert_eq!(select(&packs, &["vanilla".into(), "minecart_improvements".into(), "trade_rebalance".into()], &[], carts), ["vanilla", "minecart_improvements"]);
     }
 }

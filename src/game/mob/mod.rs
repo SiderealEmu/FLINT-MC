@@ -246,9 +246,10 @@ pub enum Action {
         event_only: bool,
         on_hit: OnHit,
     },
-    /// `propagateFallToPassengers`: everyone riding `vehicle` falls as far as it did.
+    /// `propagateFallToPassengers`: what carried these riders landed after a fall, and they
+    /// take it like a fall of their own.
     PassengersFall {
-        vehicle: i32,
+        riders: Vec<i32>,
         distance: f64,
         modifier: f32,
         kind: crate::game::DamageKind,
@@ -710,6 +711,11 @@ pub enum Action {
     /// `stopRiding`: a rider gets off and steps down beside its vehicle.
     Dismount {
         id: i32,
+    },
+    /// A mob shoves a minecart it touches, and is shoved back.
+    PushCart {
+        cart: i32,
+        by: i32,
     },
     /// `ejectPassengers`: everyone gets off a vehicle.
     Eject {
