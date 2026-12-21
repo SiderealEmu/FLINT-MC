@@ -691,10 +691,22 @@ pub fn generate_anywhere(g: &Generator, d: usize, cx: i32, cz: i32) -> Option<St
 /// The structure starts of a chunk (`createStructures`): at most one per structure (a later
 /// set's start replaces an earlier one of the same structure, as in vanilla's map).
 pub fn starts(g: &Generator, state: &State, cx: i32, cz: i32) -> Vec<Start> {
+    starts_of_steps(g, state, cx, cz, u32::MAX)
+}
+
+/// `starts` for the structures of the generation steps whose bit is set in `steps` only.
+/// Each structure set is placed and picks its structure by itself, so the starts that are
+/// made are the ones `starts` makes.
+pub fn starts_of_steps(g: &Generator, state: &State, cx: i32, cz: i32, steps: u32) -> Vec<Start> {
+    let reg = registry();
+    let wanted = |d: usize| steps >> reg.defs[d].step & 1 != 0;
     let mut out: Vec<Start> = Vec::new();
     for &set in &state.possible {
+        if steps != u32::MAX && !reg.sets[set].entries.iter().any(|e| wanted(e.0)) {
+            continue;
+        }
         if state.is_structure_chunk(g, set, cx, cz) {
-            if let Some(s) = try_generate(g, set, cx, cz) {
+            if let Some(s) = try_generate(g, set, cx, cz).filter(|s| wanted(s.structure)) {
                 match out.iter_mut().find(|o| o.structure == s.structure) {
                     Some(o) => *o = s,
                     None => out.push(s),
@@ -712,8 +724,10 @@ pub type Shared = std::sync::Arc<std::sync::Mutex<Start>>;
 /// The structure starts of a world's chunks, made once per chunk on first use (vanilla's
 /// STRUCTURE_STARTS step) and shared by every chunk they reach. Any thread may ask; a chunk
 /// asked for by two threads at once is made by one while the other waits.
-#[derive(Default)]
 pub struct Store {
+    /// The generation steps whose structures are made (a bit each; all of them for a world's
+    /// real chunks).
+    steps: u32,
     map: std::sync::Mutex<std::collections::HashMap<(i32, i32), std::sync::Arc<OnceLock<Vec<Shared>>>>>,
     /// Explorer map references to starts, by start chunk and structure. Vanilla keeps them in
     /// the half-generated chunk it saves at STRUCTURE_STARTS; Flint makes no such chunks, so
@@ -724,14 +738,20 @@ pub struct Store {
 
 impl Store {
     pub fn new() -> Self {
-        Self::default()
+        Self::of_steps(u32::MAX)
+    }
+
+    /// A store that makes only the structures of the generation steps whose bit is set
+    /// (surface chunks: the structures that stand on the ground).
+    pub fn of_steps(steps: u32) -> Self {
+        Store { steps, map: Default::default(), map_refs: Default::default(), map_refs_dirty: Default::default() }
     }
 
     /// The starts of chunk (cx, cz).
     pub fn starts(&self, g: &Generator, cx: i32, cz: i32) -> Vec<Shared> {
         let cell = self.map.lock().unwrap().entry((cx, cz)).or_default().clone();
         cell.get_or_init(|| {
-            let mut list = starts(g, g.structure_state(), cx, cz);
+            let mut list = starts_of_steps(g, g.structure_state(), cx, cz, self.steps);
             let refs = self.map_refs.lock().unwrap();
             if !refs.is_empty() {
                 for s in &mut list {
