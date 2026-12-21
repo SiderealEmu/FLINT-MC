@@ -1093,8 +1093,12 @@ impl Conn {
             }
             (Stage::Playing, PLAYER_ACTION) => {
                 let _ = r.uvar64().map_err(derr)?;
-                if r.zz32().map_err(derr)? == ACTION_STOP_SLEEPING {
-                    self.game.send(ToGame::LeaveBed { id: self.id });
+                match r.zz32().map_err(derr)? {
+                    ACTION_STOP_SLEEPING => self.game.send(ToGame::LeaveBed { id: self.id }),
+                    // The client is back from the death screen: its body's size once more,
+                    // now that it is alive again (when Mojang's server sends it).
+                    ACTION_RESPAWN if !self.dead => self.own_size(0.6, 1.8),
+                    _ => {}
                 }
             }
             (Stage::Spawning | Stage::Playing, ANIMATE) => {
