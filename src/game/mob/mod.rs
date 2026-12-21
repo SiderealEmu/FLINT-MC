@@ -452,6 +452,24 @@ pub enum Action {
     StopSleeping {
         id: i32,
     },
+    /// A farmer planted `state` (a crop) at `pos` with seeds from its inventory: the block,
+    /// the place game event and the planting sound.
+    Plant {
+        by: i32,
+        pos: [i32; 3],
+        state: u16,
+    },
+    /// `BoneMealItem.growCrop` with bone meal a mob used (it took the item already): the
+    /// block grows when it can, with the bone meal particles.
+    GrowCrop {
+        pos: [i32; 3],
+    },
+    /// `WorkAtComposter.compostItems`: villager `id` empties the ripe composter at `pos` and
+    /// puts seeds from its inventory in.
+    Compost {
+        id: i32,
+        pos: [i32; 3],
+    },
     /// A wither killed something: plant a wither rose (or drop one) where it died.
     WitherRose {
         pos: [f64; 3],

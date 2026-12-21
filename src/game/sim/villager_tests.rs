@@ -303,3 +303,94 @@ fn a_sleeping_villager_wakes_when_hurt_or_kicked_out_and_sleeps_on_over_a_save()
     assert_eq!(asleep(&t, v), None, "no bed, no sleep");
     assert_eq!(t.mobs.list[&v].pose(), crate::game::mob::data::pose::STANDING);
 }
+
+/// A farmer at work by the composter at `site` (claimed), carrying `inventory` (SNBT list).
+fn farmer(t: &mut Sim, at: [f64; 3], site: [i32; 3], inventory: &str) -> i32 {
+    place(t, site, st("composter", &[]));
+    assert!(t.mobs.poi.acquire(site));
+    let brain = format!("Brain:{{memories:{{\"minecraft:job_site\":{{value:{{dimension:\"minecraft:overworld\",pos:[I;{},{},{}]}}}}}}}}", site[0], site[1], site[2]);
+    let data = "VillagerData:{profession:\"minecraft:farmer\",level:1,type:\"minecraft:plains\"}";
+    t.summon_nbt("villager", at, &nbt(&format!("{{PersistenceRequired:1b,{data},{brain},Inventory:{inventory}}}"))).unwrap()
+}
+
+/// Farmland (wet) from `from` to `to` (x and z, both ends included) under the crop `crop`
+/// at `age` (no crop when None).
+fn field(t: &mut Sim, from: [i32; 2], to: [i32; 2], crop: Option<(&str, &str)>) {
+    for x in from[0]..=to[0] {
+        for z in from[1]..=to[1] {
+            t.set_and_update([x, -61, z], st("farmland", &[("moisture", "7")]));
+            if let Some((name, age)) = crop {
+                t.set_and_update([x, -60, z], st(name, &[("age", age)]));
+            }
+        }
+    }
+    t.mobs.poi.apply_changes();
+}
+
+fn carried(t: &Sim, id: i32, name: &str) -> i32 {
+    villager::state(&t.mobs.list[&id]).unwrap().inventory.iter().filter(|s| !s.is_empty() && s.info().name == name).map(|s| s.count as i32).sum()
+}
+
+fn age_at(t: &Sim, p: [i32; 3], name: &str) -> Option<i32> {
+    let s = t.bs(p);
+    (registry().block_of(s).name == name).then(|| registry().prop(s, "age").unwrap().parse().unwrap())
+}
+
+#[test]
+fn farmers_harvest_ripe_wheat_and_plant_seeds_on_bare_farmland() {
+    let mut t = setup("villager-harvest", 3000);
+    // Ripe wheat on one side of the farmer, bare farmland on the other.
+    field(&mut t, [-1, 4], [1, 4], Some(("wheat", "7")));
+    field(&mut t, [-1, 6], [1, 6], None);
+    field(&mut t, [-1, 5], [1, 5], None);
+    let v = farmer(&mut t, [0.5, -60.0, 5.5], [3, -60, 5], "[{id:\"minecraft:wheat_seeds\",count:10}]");
+    let ripe = |t: &Sim| (-1..=1).filter(|&x| age_at(t, [x, -60, 4], "wheat") == Some(7)).count();
+    let planted = |t: &Sim| (-1..=1).flat_map(|x| [5, 6].map(|z| [x, -60, z])).filter(|&p| age_at(t, p, "wheat") == Some(0)).count();
+    let ok = run_until(&mut t, 8000, |t| ripe(t) < 3 && planted(t) > 0);
+    assert!(ok, "ripe left {}, planted {}, seeds {}", ripe(&t), planted(&t), carried(&t, v, "wheat_seeds"));
+    assert!(carried(&t, v, "wheat_seeds") < 10, "the seeds came from its inventory");
+    let drops = t.entities.values().filter(|e| matches!(&e.body, Body::Item { stack, .. } if matches!(stack.info().name, "wheat" | "wheat_seeds"))).count();
+    assert!(drops > 0, "the harvest dropped");
+    // Where mobs may not change blocks, farmers leave the crops alone (once the harvest
+    // under way is over).
+    t.rules.set("mob_griefing", 0);
+    run(&mut t, 100);
+    for x in -1..=1 {
+        t.set_and_update([x, -60, 4], st("wheat", &[("age", "7")]));
+    }
+    run(&mut t, 3000);
+    assert_eq!(ripe(&t), 3);
+}
+
+#[test]
+fn farmers_use_bone_meal_on_growing_crops() {
+    let mut t = setup("villager-bonemeal", 3000);
+    field(&mut t, [-1, 4], [1, 6], Some(("carrots", "0")));
+    let v = farmer(&mut t, [0.5, -60.0, 5.5], [3, -60, 5], "[{id:\"minecraft:bone_meal\",count:4}]");
+    let mut held = false;
+    let grown = |t: &Sim| (-1..=1).flat_map(|x| [4, 5, 6].map(|z| [x, -60, z])).filter(|&p| age_at(t, p, "carrots").is_some_and(|a| a > 0)).count();
+    let ok = run_until(&mut t, 8000, |t| {
+        held |= t.mobs.list[&v].equipment[crate::game::mob::slot::MAINHAND].info().name == "bone_meal";
+        grown(t) > 0
+    });
+    assert!(ok, "no crop grew; bone meal left {}", carried(&t, v, "bone_meal"));
+    assert!(held, "it held bone meal while it worked");
+    assert!(carried(&t, v, "bone_meal") < 4);
+    // It puts the bone meal away again.
+    let ok = run_until(&mut t, 200, |t| t.mobs.list[&v].equipment[crate::game::mob::slot::MAINHAND].is_empty());
+    assert!(ok);
+}
+
+#[test]
+fn farmers_bake_bread_and_compost_spare_seeds_at_their_composter() {
+    let mut t = setup("villager-composter", 3000);
+    let site = [1, -60, 1];
+    let v = farmer(&mut t, [0.5, -60.0, 0.5], site, "[{id:\"minecraft:wheat\",count:10},{id:\"minecraft:wheat_seeds\",count:15}]");
+    let ok = run_until(&mut t, 8000, |t| carried(t, v, "bread") > 0);
+    assert!(ok, "it never baked");
+    // Three bread at most from nine of its ten wheat; five of its fifteen seeds go in (it
+    // keeps ten), and an empty composter always takes the first.
+    assert_eq!((carried(&t, v, "bread"), carried(&t, v, "wheat"), carried(&t, v, "wheat_seeds")), (3, 1, 10));
+    let level: i32 = registry().prop(t.bs(site), "level").unwrap().parse().unwrap();
+    assert!((1..=5).contains(&level), "composter level {level}");
+}

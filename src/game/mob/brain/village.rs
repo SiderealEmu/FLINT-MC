@@ -12,7 +12,8 @@ use super::tasks::{self, closer_to_center};
 use super::{Activity, Run, Task, do_nothing, gate, one_shot, run_one, run_one_if, timed};
 use crate::data::blocks::registry;
 use crate::game::mob::goals::{self, pos};
-use crate::game::mob::kinds::animal::BlockTag;
+use crate::game::ItemStack;
+use crate::game::mob::kinds::animal::{BlockTag, ItemTag};
 use crate::game::mob::kinds::villager;
 use crate::game::mob::poi::{Kind, Occupancy};
 use crate::game::mob::scene::Ent;
@@ -689,6 +690,8 @@ fn stroll_to_poi_list(list: Mem, speed: f32, close_enough: i32, max_dist: i32, s
 /// it, make the work sound).
 struct WorkAtPoi {
     last_check: i64,
+    /// `WorkAtComposter` (farmers): bake bread and compost seeds at each visit.
+    composter: bool,
 }
 
 fn at_job_site(m: &Mob, cx: &Cx) -> bool {
@@ -714,10 +717,275 @@ impl Run for WorkAtPoi {
             m.ai.mind.set(Mem::LookTarget, Val::Look(Tracker::block(p)));
         }
         villager::play_work_sound(m, cx);
+        if self.composter {
+            use_composter(m, cx);
+        }
         // Restocking comes with trading.
     }
     fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
         at_job_site(m, cx)
+    }
+}
+
+// ----- farming -----
+
+static PLANTABLE: ItemTag = ItemTag::new("villager_plantable_seeds");
+
+fn item_named(name: &str) -> ItemStack {
+    crate::data::items::item_id(name).map_or(ItemStack::EMPTY, |id| ItemStack::new(id, 1))
+}
+
+fn count_item(inv: &[ItemStack], name: &str) -> i32 {
+    inv.iter().filter(|i| !i.is_empty() && i.info().name == name).map(|i| i.count as i32).sum()
+}
+
+/// `SimpleContainer.removeItemType`: from the last slot back.
+fn remove_item_type(inv: &mut [ItemStack], name: &str, mut n: i32) {
+    for i in inv.iter_mut().rev() {
+        if n <= 0 {
+            return;
+        }
+        if !i.is_empty() && i.info().name == name {
+            let k = n.min(i.count as i32);
+            i.shrink(k as u8);
+            n -= k;
+        }
+    }
+}
+
+/// `WorkAtComposter.useWorkstation`: at a composter, bake bread and compost seeds.
+fn use_composter(m: &mut Mob, cx: &mut Cx) {
+    let Some((dim, site)) = global(m, Mem::JobSite) else { return };
+    if !here(cx, &dim) || registry().block_of(cx.view.block(site[0], site[1], site[2])).name != "composter" {
+        return;
+    }
+    make_bread(m, cx);
+    cx.push(Action::Compost { id: m.id, pos: site });
+}
+
+/// `WorkAtComposter.makeBread`: up to three bread from its wheat while it carries 36 or
+/// fewer; bread that does not fit drops at its feet.
+fn make_bread(m: &mut Mob, cx: &mut Cx) {
+    let at = [m.pos[0], m.pos[1] + 0.5, m.pos[2]];
+    let inv = &mut villager::st(m).inventory;
+    if count_item(inv, "bread") > 36 {
+        return;
+    }
+    let n = (count_item(inv, "wheat") / 3).min(3);
+    if n == 0 {
+        return;
+    }
+    remove_item_type(inv, "wheat", n * 3);
+    let left = villager::add(inv, item_named("bread").with_count(n as u8));
+    if !left.is_empty() {
+        cx.push(Action::DropItem { pos: at, stack: left, vel: None });
+    }
+}
+
+/// `CropBlock.isMaxAge` for crop blocks (wheat, carrots, potatoes, beetroots, torchflower
+/// crops); None for anything else. A torchflower crop is never ripe (its last age is the
+/// flower itself).
+fn crop_ripe(state: u16) -> Option<bool> {
+    let max = match crate::data::items::block_extra(registry().block_index(state)).class {
+        "CropBlock" | "CarrotBlock" | "PotatoBlock" => 7,
+        "BeetrootBlock" => 3,
+        "TorchflowerCropBlock" => 2,
+        _ => return None,
+    };
+    let age: i32 = registry().prop(state, "age").and_then(|a| a.parse().ok()).unwrap_or(0);
+    Some(age >= max)
+}
+
+fn farmland(state: u16) -> bool {
+    registry().block_of(state).name == "farmland"
+}
+
+/// `HarvestFarmland`: a farmer (where mobs may change blocks) with farmland to tend walks
+/// to a block over farmland around it, breaks the crop there when ripe and plants seeds
+/// from its inventory on bare farmland, then moves on to the next.
+struct HarvestFarmland {
+    target: Option<[i32; 3]>,
+    next_ok_start: i64,
+    worked: i32,
+    around: Vec<[i32; 3]>,
+}
+
+impl HarvestFarmland {
+    fn valid(cx: &Cx, p: [i32; 3]) -> bool {
+        let s = cx.view.block(p[0], p[1], p[2]);
+        crop_ripe(s) == Some(true) || (crate::data::behavior::air(s) && farmland(cx.view.block(p[0], p[1] - 1, p[2])))
+    }
+    fn pick(&mut self, m: &mut Mob) -> Option<[i32; 3]> {
+        (!self.around.is_empty()).then(|| self.around[m.rng.int(self.around.len() as i32) as usize])
+    }
+    fn aim(m: &mut Mob, p: [i32; 3]) {
+        m.ai.mind.set(Mem::LookTarget, Val::Look(Tracker::block(p)));
+        m.ai.mind.set(Mem::WalkTarget, Val::Walk(WalkTarget::new(Tracker::block(p), 0.5, 1)));
+    }
+    /// The planting part of `tick`: the first plantable seeds in its inventory.
+    fn plant(m: &mut Mob, cx: &mut Cx, p: [i32; 3]) {
+        let id = m.id;
+        let inv = &mut villager::st(m).inventory;
+        let Some(slot) = inv.iter().position(|i| !i.is_empty() && PLANTABLE.has(i.id) && i.info().class == "BlockItem") else { return };
+        let state = inv[slot].info().block;
+        inv[slot].shrink(1);
+        cx.push(Action::Plant { by: id, pos: p, state });
+    }
+}
+
+impl Run for HarvestFarmland {
+    fn conds(&self) -> &[(Mem, Status)] {
+        &[(Mem::LookTarget, Absent), (Mem::WalkTarget, Absent), (Mem::SecondaryJobSite, Present)]
+    }
+    fn can_start(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        if !cx.mob_griefing || profession(m) != villager::FARMER {
+            return false;
+        }
+        let at = m.block_pos();
+        self.around.clear();
+        for x in -1..=1 {
+            for y in -1..=1 {
+                for z in -1..=1 {
+                    let p = [at[0] + x, at[1] + y, at[2] + z];
+                    if Self::valid(cx, p) {
+                        self.around.push(p);
+                    }
+                }
+            }
+        }
+        self.target = self.pick(m);
+        self.target.is_some()
+    }
+    fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
+        if let Some(p) = self.target.filter(|_| cx.tick as i64 > self.next_ok_start) {
+            Self::aim(m, p);
+        }
+    }
+    fn can_continue(&mut self, _m: &mut Mob, _cx: &mut Cx) -> bool {
+        self.worked < 200
+    }
+    fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
+        if self.target.is_some_and(|p| !closer_to_center(p, m.pos, 1.0)) {
+            return;
+        }
+        let now = cx.tick as i64;
+        if let Some(p) = self.target.filter(|_| now > self.next_ok_start) {
+            let state = cx.view.block(p[0], p[1], p[2]);
+            let ripe = crop_ripe(state);
+            if ripe == Some(true) {
+                cx.push(Action::DestroyBlock { pos: p, drop: true, by: m.id });
+            }
+            // The block as it was before any harvest this tick: bare farmland is planted
+            // the tick after.
+            let seeds = villager::state(m).is_some_and(|s| s.inventory.iter().any(|i| !i.is_empty() && PLANTABLE.has(i.id)));
+            if crate::data::behavior::air(state) && farmland(cx.view.block(p[0], p[1] - 1, p[2])) && seeds {
+                Self::plant(m, cx, p);
+            }
+            if ripe == Some(false) {
+                self.around.retain(|&q| q != p);
+                self.target = self.pick(m);
+                if let Some(q) = self.target {
+                    self.next_ok_start = now + 20;
+                    Self::aim(m, q);
+                }
+            }
+        }
+        self.worked += 1;
+    }
+    fn stop(&mut self, m: &mut Mob, cx: &mut Cx) {
+        m.ai.mind.erase(Mem::LookTarget);
+        m.ai.mind.erase(Mem::WalkTarget);
+        self.worked = 0;
+        self.next_ok_start = cx.tick as i64 + 40;
+    }
+}
+
+/// `UseBonemeal`: every half second, at least eight seconds after its last session, a
+/// villager carrying bone meal picks a growing crop around it, holds bone meal and uses it
+/// on the crop (and the next one, two seconds later) for up to 80 ticks at the crop.
+struct UseBonemeal {
+    next_cycle: i64,
+    last_session: i64,
+    worked: i32,
+    crop: Option<[i32; 3]>,
+}
+
+impl UseBonemeal {
+    /// `pickNextTarget`: one of the growing crops around it, each as likely (reservoir
+    /// sampling with its own random).
+    fn pick(m: &mut Mob, cx: &Cx) -> Option<[i32; 3]> {
+        let at = m.block_pos();
+        let mut found = None;
+        let mut count = 0;
+        for x in -1..=1 {
+            for y in -1..=1 {
+                for z in -1..=1 {
+                    let p = [at[0] + x, at[1] + y, at[2] + z];
+                    if crop_ripe(cx.view.block(p[0], p[1], p[2])) == Some(false) {
+                        count += 1;
+                        if m.rng.int(count) == 0 {
+                            found = Some(p);
+                        }
+                    }
+                }
+            }
+        }
+        found
+    }
+    fn aim(&self, m: &mut Mob) {
+        if let Some(p) = self.crop {
+            m.ai.mind.set(Mem::LookTarget, Val::Look(Tracker::block(p)));
+            m.ai.mind.set(Mem::WalkTarget, Val::Walk(WalkTarget::new(Tracker::block(p), 0.5, 1)));
+        }
+    }
+}
+
+impl Run for UseBonemeal {
+    fn conds(&self) -> &[(Mem, Status)] {
+        &[(Mem::LookTarget, Absent), (Mem::WalkTarget, Absent)]
+    }
+    fn can_start(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        let age = m.age as i64;
+        if age % 10 != 0 || (self.last_session != 0 && self.last_session + 160 > age) {
+            return false;
+        }
+        if villager::state(m).is_none_or(|s| count_item(&s.inventory, "bone_meal") <= 0) {
+            return false;
+        }
+        self.crop = Self::pick(m, cx);
+        self.crop.is_some()
+    }
+    fn can_continue(&mut self, _m: &mut Mob, _cx: &mut Cx) -> bool {
+        self.worked < 80 && self.crop.is_some()
+    }
+    fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
+        self.aim(m);
+        m.set_item(crate::game::mob::slot::MAINHAND, item_named("bone_meal"));
+        self.next_cycle = cx.tick as i64;
+        self.worked = 0;
+    }
+    fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
+        let Some(p) = self.crop else { return };
+        let now = cx.tick as i64;
+        if now < self.next_cycle || !closer_to_center(p, m.pos, 1.0) {
+            return;
+        }
+        let inv = &mut villager::st(m).inventory;
+        // `BoneMealItem.growCrop` takes the item whenever the crop can still grow.
+        if let Some(i) = inv.iter().position(|i| !i.is_empty() && i.info().name == "bone_meal") {
+            if crop_ripe(cx.view.block(p[0], p[1], p[2])) == Some(false) {
+                inv[i].shrink(1);
+                cx.push(Action::GrowCrop { pos: p });
+                self.crop = Self::pick(m, cx);
+                self.aim(m);
+                self.next_cycle = now + 40;
+            }
+        }
+        self.worked += 1;
+    }
+    fn stop(&mut self, m: &mut Mob, _cx: &mut Cx) {
+        m.set_item(crate::game::mob::slot::MAINHAND, ItemStack::EMPTY);
+        self.last_session = m.age as i64;
     }
 }
 
@@ -1086,18 +1354,19 @@ pub fn core_package(speed: f32) -> Prio {
     ]
 }
 
-/// `getWorkPackage`. Not yet: farming (harvest, bone meal, composter), showing trades and
-/// gifts to a hero.
-pub fn work_package(speed: f32) -> Prio {
+/// `getWorkPackage`. Not yet: showing trades and gifts to a hero.
+pub fn work_package(farmer: bool, speed: f32) -> Prio {
     vec![
         minimal_look(),
         (
             5,
             run_one(vec![
-                (timed(WorkAtPoi { last_check: 0 }), 7),
+                (timed(WorkAtPoi { last_check: 0, composter: farmer }), 7),
                 (tasks::stroll_around_poi(Mem::JobSite, 0.4, 4), 2),
                 (tasks::stroll_to_poi(Mem::JobSite, 0.4, 1, 10), 5),
                 (stroll_to_poi_list(Mem::SecondaryJobSite, speed, 1, 6, Mem::JobSite), 5),
+                (timed(HarvestFarmland { target: None, next_ok_start: 0, worked: 0, around: Vec::new() }), if farmer { 2 } else { 5 }),
+                (timed(UseBonemeal { next_cycle: 0, last_session: 0, worked: 0, crop: None }), if farmer { 4 } else { 7 }),
             ]),
         ),
         (10, tasks::set_look_and_interact(is_player, 4)),

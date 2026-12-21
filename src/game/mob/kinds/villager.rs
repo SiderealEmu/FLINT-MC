@@ -424,12 +424,10 @@ fn refresh_brain(m: &mut Mob, cx: &mut Cx) {
 }
 
 /// The villager brain (`Villager.BRAIN_PROVIDER` and `VillagerGoalPackages`). Trading,
-/// gifts, breeding, sleeping, farming and raids come later.
+/// gifts, breeding and raids come later.
 fn make_brain(m: &mut Mob) {
     const SPEED: f32 = 0.5;
     let mut b = brain::Brain::new();
-    // Not asked for by any behaviour yet, but saved: SleepInBed registers them.
-    b.memories(&[Mem::LastSlept, Mem::LastWoken]);
     b.sensor(sense::NearestLiving)
         .sensor(sense::Players)
         .sensor(sense::NearestItems)
@@ -442,7 +440,7 @@ fn make_brain(m: &mut Mob) {
     if m.is_baby() {
         b.activity_with(Activity::Play, village::play_package(SPEED), &[], &[]);
     } else {
-        b.activity_with(Activity::Work, village::work_package(SPEED), &[(Mem::JobSite, brain::Status::Present)], &[]);
+        b.activity_with(Activity::Work, village::work_package(get(m).profession == FARMER, SPEED), &[(Mem::JobSite, brain::Status::Present)], &[]);
     }
     b.activity_with(Activity::Core, village::core_package(SPEED), &[], &[]);
     b.activity_with(Activity::Meet, village::meet_package(SPEED), &[(Mem::MeetingPoint, brain::Status::Present)], &[]);
@@ -568,6 +566,9 @@ impl Behavior for Villager {
                 }
             }
         }
+        // `readAdditionalSaveData` ends with `refreshBrain`: the brain fits the profession
+        // it loaded (a farmer's work differs). Its memories are loaded after this.
+        make_brain(m);
     }
 }
 

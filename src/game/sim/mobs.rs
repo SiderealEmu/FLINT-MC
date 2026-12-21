@@ -1232,6 +1232,20 @@ impl Sim {
                     self.mob_start_sleeping(id, bed);
                 }
                 Action::StopSleeping { id } => self.mob_stop_sleeping(id),
+                Action::Plant { by, pos, state } => {
+                    self.mob_plant(by, pos, state);
+                    region.invalidate(pos[0], pos[2]);
+                }
+                Action::GrowCrop { pos } => {
+                    if self.grow_crop(pos) {
+                        self.bonemeal_particles(pos);
+                    }
+                    region.invalidate(pos[0], pos[2]);
+                }
+                Action::Compost { id, pos } => {
+                    self.villager_compost(id, pos);
+                    region.invalidate(pos[0], pos[2]);
+                }
                 Action::Pickup { .. }
                 | Action::LowerCauldron { .. }
                 | Action::Portal { .. }

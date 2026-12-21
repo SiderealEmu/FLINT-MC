@@ -175,6 +175,8 @@ fn finish_conversion(m: &mut Mob, cx: &mut Cx) {
     }
     villager::set_finalized(&mut v, villager::finalized(m));
     villager::set(&mut v, villager::get(m));
+    // `refreshBrain`: a brain for the profession it keeps.
+    villager::refresh_brain_later(&mut v);
     let s = st(m).clone();
     let b = v.b;
     {

@@ -178,6 +178,7 @@ mod work;
 mod levels;
 mod portal;
 mod bed;
+mod villagers;
 mod gateway;
 mod gameevent;
 mod spawners;
