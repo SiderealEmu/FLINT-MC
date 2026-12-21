@@ -582,7 +582,19 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
             if r.can_read() && (r.peek() == '{' || r.peek() == '[') {
                 Arg::Inline(IdOrInline::Inline(snbt::parse_tag(r)?))
             } else {
-                Arg::Inline(IdOrInline::Id(r.read_id()?))
+                let id = r.read_id()?;
+                // `ResourceOrIdArgument` looks the id up while parsing (data packs included).
+                let kind = match p {
+                    Parser::LootTable(_) => Some(("loot_table", "minecraft:loot_table")),
+                    Parser::LootModifier(_) => Some(("item_modifier", "minecraft:item_modifier")),
+                    _ => None,
+                };
+                if let Some((kind, reg)) = kind {
+                    if !crate::game::loot::exists(kind, &id) {
+                        return Err(CmdError::tr("argument.resource_or_id.no_such_element", vec![t(&full_id(&id)), t(reg)]).at(r));
+                    }
+                }
+                Arg::Inline(IdOrInline::Id(id))
             }
         }
         // Vanilla `ResourceOrIdArgument`: an identifier when one can be read (so `5` is

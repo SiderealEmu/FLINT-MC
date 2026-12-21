@@ -44,6 +44,16 @@ pub fn set_pack_entries(files: BTreeMap<String, serde_json::Value>) {
     }
 }
 
+/// The data-pack entries as they are, for `restore_pack_entries` when a reload fails.
+pub fn pack_entries() -> BTreeMap<String, Tag> {
+    packs().read().clone()
+}
+
+/// Put back what `pack_entries` returned.
+pub fn restore_pack_entries(saved: BTreeMap<String, Tag>) {
+    *packs().write() = saved;
+}
+
 /// A registry entry from the data packs or the vanilla data, as NBT.
 pub fn registry_entry(dir: &str, id: &str) -> Option<Tag> {
     let full = full(id);

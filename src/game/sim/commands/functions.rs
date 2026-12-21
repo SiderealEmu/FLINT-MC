@@ -8,6 +8,7 @@
 //! to it, and `max_command_sequence_length` caps the commands one call chain may run.
 
 use super::packs::{self, Pack};
+use super::packcheck;
 use super::*;
 use crate::command::args::NbtPath;
 use crate::nbt::{Compound, Tag};
@@ -97,27 +98,58 @@ impl Functions {
 
     /// Find the packs again, choose the enabled ones (`selection` from `/datapack`, else
     /// level.dat plus any new pack nobody disabled), and load their functions and tags.
-    pub fn reload(&mut self, selection: Option<Vec<String>>) {
-        self.packs = packs::discover(&self.dir);
+    /// False: a pack file could not be read, and (like vanilla) nothing changed, not even
+    /// which packs are enabled. At startup Flint then goes on with the vanilla pack alone
+    /// (vanilla refuses to start; its `--safeMode` does the same).
+    pub fn reload(&mut self, selection: Option<Vec<String>>) -> bool {
+        let found = packs::discover(&self.dir);
         let (enabled, disabled) = packs::read_selection(&self.dir);
-        let sel = match selection {
-            Some(s) => s.into_iter().filter(|id| self.packs.iter().any(|p| &p.id == id)).collect(),
-            None => packs::select(&self.packs, &enabled, &disabled),
+        let sel: Vec<String> = match selection {
+            Some(s) => s.into_iter().filter(|id| found.iter().any(|p| &p.id == id)).collect(),
+            None => packs::select(&found, &enabled, &disabled),
         };
-        let off: Vec<String> = self.packs.iter().filter(|p| !sel.contains(&p.id)).map(|p| p.id.clone()).collect();
+        let first = self.generation == 0;
+        if let Err(errors) = self.load_packs(&found, &sel) {
+            log::error!("Registry loading errors:\n{}", errors.join("\n"));
+            if !first {
+                log::warn!("Failed to execute reload: keeping the old data");
+                return false;
+            }
+            log::error!("Failed to load datapacks: starting with the vanilla data pack only. Fix the data packs above (vanilla would not start with them)");
+            let vanilla = vec!["vanilla".to_string()];
+            if let Err(e) = self.load_packs(&found, &vanilla) {
+                log::error!("The vanilla data pack failed too: {}", e.join("; "));
+            }
+            self.packs = found;
+            self.selected = vanilla;
+            return false;
+        }
+        let off: Vec<String> = found.iter().filter(|p| !sel.contains(&p.id)).map(|p| p.id.clone()).collect();
         if sel != enabled || off != disabled {
             packs::write_selection(&self.dir, &sel, &off);
         }
+        self.packs = found;
         self.selected = sel;
+        true
+    }
 
-        // Later packs override earlier ones; tags merge unless they say `replace`.
+    /// Read the selected packs' files (later packs override earlier ones; tags merge unless
+    /// they say `replace`). The registries vanilla reloads as a whole (loot tables, item
+    /// modifiers, predicates, number providers, advancements) must all read, or nothing is
+    /// changed and the errors come back; a function that fails to parse is only left out.
+    fn load_packs(&mut self, found: &[Pack], selected: &[String]) -> Result<(), Vec<String>> {
+        use crate::game::loot;
+        let mut errors: Vec<String> = Vec::new();
         let mut sources: BTreeMap<String, String> = BTreeMap::new();
         let mut tag_files: BTreeMap<String, Vec<serde_json::Value>> = BTreeMap::new();
-        self.adv_files.clear();
+        let mut adv_files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
         let mut pack_entries: BTreeMap<String, serde_json::Value> = BTreeMap::new();
         let mut structures: std::collections::HashMap<String, Vec<u8>> = Default::default();
-        for id in &self.selected {
-            let Some(pack) = self.packs.iter().find(|p| &p.id == id) else { continue };
+        // "loot_table/ns:name" -> (pack, JSON); None: unreadable.
+        let mut loot_files: BTreeMap<String, (String, Option<serde_json::Value>)> = BTreeMap::new();
+        let mut entry_packs: BTreeMap<String, String> = BTreeMap::new();
+        for id in selected {
+            let Some(pack) = found.iter().find(|p| &p.id == id) else { continue };
             for (path, bytes) in pack.data_files() {
                 let Some((ns, rest)) = path.split_once('/') else { continue };
                 if let Some(name) = rest.strip_prefix("function/").and_then(|r| r.strip_suffix(".mcfunction")) {
@@ -128,14 +160,24 @@ impl Functions {
                         log::error!("Invalid function name {fid} in data pack {id}");
                     }
                 } else if let Some((dir, name)) = crate::game::predicate::PACK_DIRS.iter().find_map(|d| rest.strip_prefix(d).and_then(|r| r.strip_prefix('/')).and_then(|r| r.strip_suffix(".json")).map(|n| (*d, n))) {
+                    let key = format!("{dir}/{ns}:{name}");
                     match serde_json::from_slice(&bytes) {
                         Ok(v) => {
-                            pack_entries.insert(format!("{dir}/{ns}:{name}"), v);
+                            pack_entries.insert(key.clone(), v);
                         }
-                        Err(e) => log::error!("Couldn't read {dir} {ns}:{name} from data pack {id}: {e}"),
+                        Err(e) => errors.push(format!("minecraft:{dir} {ns}:{name} (data pack {id}): {e}")),
                     }
+                    entry_packs.insert(key, id.clone());
+                } else if let Some((dir, name)) = loot::PACK_DIRS.iter().find_map(|d| rest.strip_prefix(d).and_then(|r| r.strip_prefix('/')).and_then(|r| r.strip_suffix(".json")).map(|n| (*d, n))) {
+                    let v = serde_json::from_slice(&bytes).map_err(|e| errors.push(format!("minecraft:{dir} {ns}:{name} (data pack {id}): {e}"))).ok();
+                    loot_files.insert(format!("{dir}/{ns}:{name}"), (id.clone(), v));
                 } else if let Some(name) = rest.strip_prefix("advancement/").and_then(|r| r.strip_suffix(".json")) {
-                    self.adv_files.insert(format!("{ns}:{name}"), bytes);
+                    match serde_json::from_slice::<serde_json::Value>(&bytes) {
+                        Ok(v) if v.is_object() => {}
+                        Ok(v) => errors.push(format!("minecraft:advancement {ns}:{name} (data pack {id}): Not a JSON object: {v}")),
+                        Err(e) => errors.push(format!("minecraft:advancement {ns}:{name} (data pack {id}): {e}")),
+                    }
+                    adv_files.insert(format!("{ns}:{name}"), bytes);
                 } else if let Some(name) = rest.strip_prefix("structure/").and_then(|r| r.strip_suffix(".nbt")) {
                     structures.insert(format!("{ns}:{name}"), bytes);
                 } else if let Some(name) = rest.strip_prefix("tags/function/").and_then(|r| r.strip_suffix(".json")) {
@@ -146,6 +188,42 @@ impl Functions {
                 }
             }
         }
+
+        // Install the new entries (references between them must resolve), check every file,
+        // and put the old ones back if anything fails.
+        let old_entries = crate::game::predicate::pack_entries();
+        let raw: loot::PackFiles = loot_files.iter().map(|(k, (_, v))| (k.clone(), v.clone().map(Arc::new))).collect();
+        let old_loot = loot::replace_pack_files(raw);
+        let checked = pack_entries.clone();
+        crate::game::predicate::set_pack_entries(pack_entries);
+        // The loot code reads predicates as JSON: it gets the packs' ones beside the tables.
+        let predicates: Vec<(String, Option<Arc<serde_json::Value>>)> = checked.iter().filter(|(k, _)| k.starts_with("predicate/")).map(|(k, v)| (k.clone(), Some(Arc::new(v.clone())))).collect();
+        for (key, v) in &checked {
+            let (dir, name) = key.split_once('/').unwrap_or((key, ""));
+            if let Err(e) = packcheck::registry_file(dir, v) {
+                errors.push(format!("minecraft:{dir} {name} (data pack {}): {e}", entry_packs.get(key).map_or("?", |s| s.as_str())));
+            }
+        }
+        let mut ready = loot::PackFiles::new();
+        for (key, (pack, v)) in loot_files {
+            let Some(mut v) = v else { continue };
+            let (dir, name) = key.split_once('/').unwrap_or((&key, ""));
+            let r = if dir == "loot_table" { packcheck::loot_table(&mut v) } else { packcheck::function(&mut v) };
+            match r {
+                Ok(()) => {
+                    ready.insert(key, Some(Arc::new(v)));
+                }
+                Err(e) => errors.push(format!("minecraft:{dir} {name} (data pack {pack}): {e}")),
+            }
+        }
+        if !errors.is_empty() {
+            crate::game::predicate::restore_pack_entries(old_entries);
+            loot::replace_pack_files(old_loot);
+            return Err(errors);
+        }
+        ready.extend(predicates);
+        loot::replace_pack_files(ready);
+
         let tree = tree();
         let ctx = ParseCtx { level: self.level };
         self.fns.clear();
@@ -158,14 +236,15 @@ impl Functions {
             }
         }
         self.tags = resolve_tags(&tag_files, &self.fns);
-        crate::game::predicate::set_pack_entries(pack_entries);
+        self.adv_files = adv_files;
         crate::world::worldgen::structure::template::set_sources(self.dir.join("generated"), structures);
         self.macros.clear();
         self.post_reload = true;
         self.generation += 1;
         if !self.fns.is_empty() {
-            log::info!("Loaded {} functions and {} function tags from {} data packs", self.fns.len(), self.tags.len(), self.selected.len());
+            log::info!("Loaded {} functions and {} function tags from {} data packs", self.fns.len(), self.tags.len(), selected.len());
         }
+        Ok(())
     }
 
     fn events_path(&self) -> PathBuf {
@@ -788,7 +867,9 @@ impl Sim {
 
     pub(super) fn cmd_reload(&mut self, _a: &Args, src: &Source) -> CResult<i32> {
         self.ok(src, Text::key("commands.reload.success"), true);
-        self.cmd.fns.reload(None);
+        if !self.cmd.fns.reload(None) {
+            self.fail(src, Text::key("commands.reload.failure"));
+        }
         Ok(0)
     }
 
@@ -852,7 +933,9 @@ impl Sim {
                 }
                 let n = sel.len() as i32;
                 // `ReloadCommand.reloadPacks`: no "Reloading!" line, unlike /reload.
-                self.cmd.fns.reload(Some(sel));
+                if !self.cmd.fns.reload(Some(sel)) {
+                    self.fail(src, Text::key("commands.reload.failure"));
+                }
                 Ok(n)
             }
             Some("create") => {

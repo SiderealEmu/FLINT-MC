@@ -26,6 +26,7 @@ mod living;
 mod locate;
 mod lootcmd;
 mod mobcmd;
+mod packcheck;
 mod packs;
 mod place;
 mod props;
@@ -812,6 +813,8 @@ impl Sim {
             P::ResourceLocation if name == "target" || name == "source" => self.cmd.storage.keys(),
             P::ResourceLocation if name == "timemarker" => Self::time_markers(crate::game::time::OVERWORLD),
             P::Function => self.cmd.fns.suggestions(),
+            P::LootTable(_) => crate::game::loot::ids("loot_table"),
+            P::LootModifier(_) => crate::game::loot::ids("item_modifier"),
             _ => Vec::new(),
         }
     }
