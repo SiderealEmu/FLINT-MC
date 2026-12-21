@@ -1,0 +1,15 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "io.github.siderealemu.flint.companion.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "BlockStateMixin",
+    "ConfigurationMixin",
+    "ItemStackMixin",
+    "PayloadCodecMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

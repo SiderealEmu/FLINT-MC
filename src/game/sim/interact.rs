@@ -3,7 +3,8 @@
 //! and candle cake (cake.rs), composters (composter.rs), flower pots (flower_pot.rs),
 //! jukeboxes (jukebox.rs), decorated pots (pot.rs), chiseled bookshelves (bookshelf.rs),
 //! shelves (shelf.rs) and lecterns (lectern.rs). Requests about books (books.rs) come in
-//! here too, and suspicious sand and gravel (brush.rs) show what they hide through here.
+//! here too, suspicious sand and gravel (brush.rs) show what they hide through here, and
+//! conduits (conduit.rs) their target.
 //! One table lookup by block tells whether a block has such a behaviour, so the common
 //! click (placing a block against stone) costs an array read here.
 
@@ -41,6 +42,8 @@ pub(super) enum Ib {
     Lectern,
     /// Suspicious sand and gravel (brush.rs).
     Brushable,
+    /// Conduits (conduit.rs).
+    Conduit,
 }
 
 impl Ib {
@@ -77,6 +80,7 @@ fn table() -> &'static [Ib] {
                 "ShelfBlock" => Ib::Shelf,
                 "LecternBlock" => Ib::Lectern,
                 "BrushableBlock" => Ib::Brushable,
+                "ConduitBlock" => Ib::Conduit,
                 _ => Ib::None,
             })
             .collect()
@@ -87,6 +91,12 @@ fn table() -> &'static [Ib] {
 #[inline]
 pub(super) fn ib(state: u16) -> Ib {
     table()[registry().block_index(state) as usize]
+}
+
+/// Whether a block is a conduit (its block entity ticks in conduit.rs).
+#[inline]
+pub(super) fn is_conduit(state: u16) -> bool {
+    ib(state) == Ib::Conduit
 }
 
 /// Vanilla `SelectableSlotContainer.getHitSlot`: the slot of a front made of `rows` by
@@ -126,6 +136,8 @@ pub(super) struct State {
     pub brushed: HashMap<P, super::brush::Brushed>,
     /// Bedrock players and the tick of their last brushing sound. A handful at most.
     pub brush_sound_of: Vec<(i32, u64)>,
+    /// Conduits that were checked (conduit.rs). Only looked up by position.
+    pub conduits: HashMap<P, super::conduit::Conduit>,
 }
 
 impl Sim {
@@ -146,7 +158,7 @@ impl Sim {
             Ib::Shelf => self.shelf_use(id, hand, slot, pos, state, face, cursor),
             Ib::Lectern => self.lectern_use(id, hand, slot, pos, state),
             // A suspicious block has no click of its own: the brush does the work.
-            Ib::Brushable => Use::Pass,
+            Ib::Brushable | Ib::Conduit => Use::Pass,
         }
     }
 
@@ -271,6 +283,10 @@ impl Sim {
             if kind::block(old) != kind::block(new) {
                 self.brush_replaced(pos);
             }
+        } else if k == Ib::Conduit {
+            if kind::block(old) != kind::block(new) {
+                self.conduit_replaced(pos);
+            }
         } else if k.stores() && kind::block(old) != kind::block(new) {
             if let Some(c) = self.containers.remove(&pos) {
                 if flags & super::update::fl::SKIP_BE_SIDE_EFFECTS == 0 {
@@ -327,6 +343,8 @@ impl Sim {
             }
             // A suspicious block shows its find, pushed out of the face it is brushed from.
             Ib::Brushable => Some(Event::BlockEntityData { x: pos[0], y: pos[1], z: pos[2], state, ty: "brushable_block", data: Arc::new(self.brush_shown(pos)) }),
+            // A conduit names the mob it hunts.
+            Ib::Conduit => Some(Event::BlockEntityData { x: pos[0], y: pos[1], z: pos[2], state, ty: "conduit", data: Arc::new(self.conduit_shown(pos)) }),
             _ => None,
         }
     }
@@ -334,8 +352,11 @@ impl Sim {
     /// A block is being sent again to one player: what Bedrock needs after it.
     #[inline]
     pub(super) fn block_resent_event(&self, pos: P, state: u16) -> Option<Event> {
-        if ib(state) == Ib::Lectern {
-            return self.lectern_actor_event(pos, state);
+        match ib(state) {
+            Ib::Lectern => return self.lectern_actor_event(pos, state),
+            // Mojang's Bedrock server sends a tapped conduit again without its block actor.
+            Ib::Conduit => return None,
+            _ => {}
         }
         match self.block_entity_event(pos, state)? {
             Event::BlockEntityData { mut data, .. } => {

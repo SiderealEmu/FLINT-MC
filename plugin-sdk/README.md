@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.8.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.9.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Writing a plugin in Rust
@@ -191,9 +191,10 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
 - **Server:** `get_server_info` (versions, seed, view distance, player limit) and
   `plugins` (what else is loaded).
 - **Commands:** `register_command` (or the `Command` builder) adds a command to both
-  editions' command lists. `op_level(n)` hides it from players below that operator level.
-  `run_command` runs any command as the console and returns its output. `run_command_as`
-  runs one as a player.
+  editions' command lists. `op_level(n)` hides it from players below that operator level;
+  `permission("myplugin.node")` lets the server's owner decide who may use it instead
+  (see "Permissions" below). `run_command` runs any command as the console and returns
+  its output. `run_command_as` runs one as a player.
 - **Time:** `schedule(delay, period)` in ticks (20 a second), `cancel_task`,
   `current_tick`. Timers also run while nobody is online.
 - **Saved data:** `flint_plugin::storage` is a key-value store that survives restarts
@@ -209,6 +210,50 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
   `on_message`, so plugins can offer each other services without sharing code.
 - **Logging:** `info!`, `warn!`, `error!` write to the server log, labelled with the
   plugin's id.
+
+### Permissions
+
+Operator levels decide who may use a plugin's commands by default. Permissions let the
+server's owner decide it player by player, and let a plugin ask about any right it
+defines:
+
+```rust
+fn enable() -> Result<Self, String> {
+    // Who may hand out gems: operators of level 2, unless the owner says otherwise.
+    permission::declare("gems.give", "Get a magic wand and gems with /gems", 2)?;
+    // A command that names a permission: the permission decides, its level is the default.
+    Command::new("gemshop").op_level(2).permission("gems.shop").register()?;
+    Ok(Gems::default())
+}
+// Later, for any player:
+if p.has_permission("gems.give") { /* ... */ }
+```
+
+- A plugin's permissions start with its id and a dot (`gems.give`), then lowercase
+  letters, digits, `-` and `_` between dots. Other names are refused.
+- `declare(node, description, level)` gives a permission its default: players of that
+  operator level and above have it until the owner says otherwise (0 means everyone).
+  A command's permission that the plugin does not declare gets the command's level.
+- Players see a command in their command list (both editions) only when they may use it,
+  and each player's list changes as soon as the owner changes their permissions.
+
+The owner sets them with `/perm` (operators of level 4 and the console), and Flint keeps
+them in `permissions.json` in the server's folder:
+
+```
+/perm player Steve add gems.give          give one player a permission
+/perm player Steve add -gems.give         take it away, even from an operator
+/perm group builders add gems.*           a group: every gems permission
+/perm player Steve group add builders     put a player in a group
+/perm group builders parent add helpers   a group has what another group has
+/perm check Steve gems.give               see whether a player has it, and why not
+/perm player Steve | group builders | groups | nodes | reload
+```
+
+A player's own entries count first, then their groups in order (each with the groups it
+inherits from), then the group `default`, which every player is in, then the declared
+level. Within one of these the most specific entry wins (`gems.give` before `gems.*`
+before `*`), and a refusal (`-gems.give`) beats a grant at the same place.
 
 ### Items of your own
 
@@ -338,7 +383,7 @@ How they reach players, with nothing installed on their side:
   does not otherwise need, and the pack gives that state the plugin's model. Real note
   blocks keep working and look as always.
 
-What follows from that on Java, without the optional mod that is planned:
+What follows from that on Java, for a game with nothing installed:
 
 - A server holds at most 1,325 plugin blocks: that is how many note block states are
   spare. More are left out with an error in the log.
@@ -354,6 +399,19 @@ What follows from that on Java, without the optional mod that is planned:
   light goes out when the block appears and again after every change near it.
 - A player who declined the pack sees note blocks.
 
+**The optional companion mod.** Java players who want plugin blocks to feel like real
+blocks can install the Flint companion, a small Fabric mod (`companion/` in Flint's
+repository; it needs Fabric Loader and nothing else). The server sends every Java player
+a table of its plugin blocks while they join; a game without the mod drops it unread,
+and the mod answers it. From then on that player's game knows which note block states
+are which plugin blocks: it digs them itself at their real speed with the right tools
+(the server still checks the time a dig took, as for any block), plays their own step,
+hit, place and break sounds (those of their material), and lights them itself. The
+plugin does nothing for this: the same block definition serves all three kinds of
+player. The mod changes nothing on other servers and adds nothing to the game's
+registries; it still shows the blocks through the pack, so a player with the mod who
+declines the pack sees note blocks that dig like the plugin's blocks.
+
 Good to know:
 
 - Blocks are fixed when the server starts, like items. A world remembers a plugin block
@@ -366,8 +424,9 @@ Good to know:
   have states, blocks that hold data (like chests), and a block's own behaviour beyond
   the events.
 - Checked so far with scripted clients of both editions: they place the blocks, read
-  the states and ids the server sends, dig them and collect the drops. They have not
-  been seen in a real game yet, and the Bedrock block definitions follow the form the
+  the states and ids the server sends, dig them and collect the drops, and one plays the
+  companion mod's part (reads the table, answers, digs at the real speed). They have not
+  been seen in a real game yet, the mod has not run in a real game yet, and the Bedrock block definitions follow the form the
   official server uses for its own blocks, not a custom block seen working in a game.
 
 ### Icons in text
@@ -664,7 +723,8 @@ The [`examples/`](examples) folder shows all of this.
   TNT that breaks nothing, fire that does not spread, and messages to other plugins.
 - [`gems`](examples/gems/src/lib.rs) adds items and blocks of its own: a ruby, a magic
   wand that spends a ruby for speed and high jumps, ruby ore that drops rubies, a
-  glowing block of ruby, and an icon that `/gems count` puts into its answer.
+  glowing block of ruby, and an icon that `/gems count` puts into its answer. Who may
+  hand out gems is a permission of its own.
 - [`menus`](examples/menus/src/lib.rs) puts things on the screen: a menu of kits, a
   yes-or-no question, a profile form that remembers what was filled in, a shop made of
   items to click, a toast, a book of rules, and a boss bar, a sidebar and player list
@@ -688,8 +748,7 @@ Items with built-in behaviour (food, tools, armour: today a plugin item is inert
 gets its use from events), blocks that are not plain cubes, item menus players can put
 items into, pictures placed freely on the HUD (an icon goes where text goes), the
 names in the player list and scoreboard teams (plugins can use the vanilla commands
-for these through `run_command`), custom crafting recipes, permissions beyond
-operator levels, and network connections other than web requests (WebSockets, raw TCP).
+for these through `run_command`), custom crafting recipes, permission nodes for vanilla commands, and network connections other than web requests (WebSockets, raw TCP).
 Entity damage from the
 world itself (falls, fire, drowning) does not reach `on_entity_damage` yet, and entities
 other than players cannot be teleported between dimensions.

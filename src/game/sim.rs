@@ -23,6 +23,7 @@ mod beacon;
 mod bonemeal;
 mod books;
 mod brush;
+mod conduit;
 mod bundle;
 mod bookshelf;
 mod cake;
@@ -39,6 +40,8 @@ mod storage_tests;
 mod books_tests;
 #[cfg(test)]
 mod brush_tests;
+#[cfg(test)]
+mod conduit_tests;
 #[cfg(test)]
 mod bundle_tests;
 #[cfg(test)]
@@ -120,6 +123,7 @@ mod plants;
 mod plants_tests;
 #[cfg(test)]
 mod growth_tests;
+mod plugin_perms;
 mod plugins;
 mod rails;
 mod shoulders;
@@ -1542,7 +1546,8 @@ impl Sim {
         if p.dead {
             p.send(Event::YouDied { message: format!("{name} died").into() });
         }
-        p.send(Event::Commands { level: self.cmd.admin.level(uuid, &name), tree: self.plugins.tree() });
+        let level = self.cmd.admin.level(uuid, &name);
+        p.send(Event::Commands { level, tree: self.plugins.tree_for(uuid, level) });
         if p.snap.shoulders.iter().any(Option::is_some) {
             p.send(Event::Shoulders { id, shoulders: p.snap.shoulders });
         }
@@ -1899,6 +1904,10 @@ impl Sim {
                 }
                 if registry().block_of(state).name == "end_gateway" {
                     self.tick_gateway(pos);
+                    continue;
+                }
+                if interact::is_conduit(state) {
+                    self.conduit_tick(pos);
                     continue;
                 }
                 if self.tick_spawner_block(pos, state) {
