@@ -1957,6 +1957,7 @@ impl Sim {
             self.tick_pistons();
             self.plugins.cause = Some(crate::plugin::BlockCause::BlockTick);
             self.tick_machines();
+            self.tick_bells();
             self.tick_listeners();
             self.plugins.cause = None;
         }

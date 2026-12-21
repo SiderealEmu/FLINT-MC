@@ -60,18 +60,20 @@ sheep red), vexes (flying through walls, copying their evoker's target, charging
 away), illusioners (turning invisible, blinding new targets on hard days, bows), raids
 (Bad Omen turning into Raid Omen in a village, waves announced by the horn under a red
 boss bar, captains and the banners they drop, raiders riding ravagers, witches healing
-raiders, Hero of the Village, the raid saved with the world), mobs picking up better
-weapons and armour, cod, salmon, pufferfish (puffing up, stinging) and tropical fish
-(schools, flopping on land, every colour and pattern, water buckets that keep the fish as it
-was), squid and glow squid (tentacle strokes, ink), dolphins (leaping, coming up for air,
-drying out, Dolphin's Grace, playing with items, following boats, leading players who feed
-them to a shipwreck or an ocean ruin), guardians (beams, spines) and elder guardians
-(Mining Fatigue), bats, the ender dragon, natural spawning, riding and jockeys.
+raiders, villagers ringing the bell before a raid, hiding from it and celebrating a won one
+with fireworks, bells that make raiders glow, Hero of the Village, the raid saved with the
+world), mobs picking up better weapons and armour, cod, salmon, pufferfish (puffing up,
+stinging) and tropical fish (schools, flopping on land, every colour and pattern, water
+buckets that keep the fish as it was), squid and glow squid (tentacle strokes, ink),
+dolphins (leaping, coming up for air, drying out, Dolphin's Grace, playing with items,
+following boats, leading players who feed them to a shipwreck or an ocean ruin), guardians
+(beams, spines) and elder guardians (Mining Fatigue), bats, the ender dragon, natural
+spawning, riding and jockeys.
 
 - [ ] Water mobs: axolotls, turtles, nautiluses and zombie nautiluses
-- [ ] Raids, the village's side: villagers ringing the bell, hiding from raiders and
-  celebrating a won raid; vindicators opening and breaking doors in raids. Trader llamas
-  come and go with their trader, but their llama behaviour waits with the llamas below
+- [ ] Mobs and doors: raiders opening doors, vindicators and zombies breaking them down.
+  Trader llamas come and go with their trader, but their llama behaviour waits with the
+  llamas below
 - [ ] Copper golems (built from a pumpkin on a copper block; sorting items into chests)
 - [ ] Each animal's own behaviour. These animals spawn, wander, breed and follow food today,
   but nothing more: horses, donkeys, mules, skeleton and zombie horses, llamas, camels and

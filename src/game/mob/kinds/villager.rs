@@ -912,8 +912,7 @@ fn refresh_brain(m: &mut Mob, cx: &mut Cx) {
     update_activity_from_schedule(m, cx);
 }
 
-/// The villager brain (`Villager.BRAIN_PROVIDER` and `VillagerGoalPackages`). Raids come
-/// later.
+/// The villager brain (`Villager.BRAIN_PROVIDER` and `VillagerGoalPackages`).
 fn make_brain(m: &mut Mob) {
     const SPEED: f32 = 0.5;
     let mut b = brain::Brain::new();
@@ -936,6 +935,8 @@ fn make_brain(m: &mut Mob) {
     b.activity_with(Activity::Rest, village::rest_package(SPEED), &[], &[]);
     b.activity_with(Activity::Idle, village::idle_package(SPEED), &[], &[]);
     b.activity_with(Activity::Panic, village::panic_package(SPEED), &[], &[]);
+    b.activity_with(Activity::PreRaid, village::pre_raid_package(SPEED), &[], &[]);
+    b.activity_with(Activity::Raid, village::raid_package(SPEED), &[], &[]);
     b.activity_with(Activity::Hide, village::hide_package(SPEED), &[], &[]);
     b.install(m);
 }
@@ -1047,6 +1048,10 @@ impl Behavior for Villager {
             add_gossip(m, who, "trading", 2);
             reputation_changed(m, cx, who);
             cx.push(Action::EntityEvent { id: m.id, event: 14 });
+        }
+        // Now and then a villager in a raid sweats (`VILLAGER_SWEAT`, Java's splashes).
+        if m.rng.int(100) == 0 && cx.scene.raid_at(m.block_pos()).is_some_and(|r| r.active && !r.is_over()) {
+            cx.push(Action::EntityEvent { id: m.id, event: 42 });
         }
         if st(m).trading.is_some() && offers(m).is_empty() {
             cx.push(Action::StopTrading { villager: m.id });
