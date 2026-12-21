@@ -40,6 +40,9 @@ pub(in crate::game) mod special_items;
 #[cfg(test)]
 mod special_items_tests;
 pub(super) mod enchant_effects;
+pub(in crate::game) mod effect_ends;
+#[cfg(test)]
+mod effect_ends_tests;
 #[cfg(test)]
 mod enchant_effects_tests;
 #[cfg(test)]
@@ -2222,6 +2225,7 @@ impl Sim {
                     let _ = o.tx.send(poof.clone());
                     let _ = o.tx.send(ev.clone());
                 }
+                self.player_effects_end(id);
             }
             return;
         }
@@ -3505,6 +3509,7 @@ impl Sim {
         }
         self.adv_player_hurt(id, &blow, original, amount, blocked.is_some());
         self.struck(id, kind, attacker);
+        self.player_infested(id);
         true
     }
 
@@ -3590,6 +3595,8 @@ impl Sim {
         // A spawn point, if it still works (an anchor loses a charge), else the world spawn
         // (portal.rs).
         let (to, [sx, sy, sz], spawn_yaw, spawn_pitch) = self.respawn_target(id, true, true);
+        // Back before the body was gone: its effects end now (`Player.remove`).
+        self.player_effects_end(id);
         self.clear_effects(id);
         let Some(p) = self.players.get_mut(&id) else { return };
         p.dead = false;

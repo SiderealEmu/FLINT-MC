@@ -185,6 +185,8 @@ pub enum Blast {
     WindCharge,
     /// `BreezeWindCharge`: no damage, knockback x1, triggers blocks only with mob griefing.
     BreezeWindCharge,
+    /// Someone wind charged died: a breeze's blast that always triggers blocks.
+    WindCharged,
     /// Wind Burst (its level): like a wind charge's with more push.
     WindBurst(u8),
 }
@@ -214,7 +216,7 @@ impl Blast {
         match self {
             Blast::Normal => ("minecraft:explosion", "minecraft:explosion_emitter", "minecraft:entity.generic.explode", true),
             Blast::WindCharge | Blast::WindBurst(_) => ("minecraft:gust_emitter_small", "minecraft:gust_emitter_large", "minecraft:entity.wind_charge.wind_burst", false),
-            Blast::BreezeWindCharge => ("minecraft:gust_emitter_small", "minecraft:gust_emitter_large", "minecraft:entity.breeze.wind_burst", false),
+            Blast::BreezeWindCharge | Blast::WindCharged => ("minecraft:gust_emitter_small", "minecraft:gust_emitter_large", "minecraft:entity.breeze.wind_burst", false),
         }
     }
 }

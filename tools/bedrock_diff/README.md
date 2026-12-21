@@ -96,7 +96,7 @@ servers as `WARNING SHOW` lines in its log. Take the lines out once you have lea
 
 ## The scripts
 
-`bedrock_diff list` prints them; they live in `scenarios.go`, `scenarios2.go`, `scenarios_sound.go`, `scenarios_bundle.go`, `scenarios_brush.go`, `scenarios_water.go`, `scenarios_cushion.go`, `scenarios_conduit.go`, `scenarios_trade.go`, `scenarios_itemuse.go`, `scenarios_equip.go`, `scenarios_mace.go`, `scenarios_spear.go`, `scenarios_enchant.go`, `scenarios_blockids.go`, `scenarios_horn.go` and `scenarios_touch.go`.
+`bedrock_diff list` prints them; they live in `scenarios.go`, `scenarios2.go`, `scenarios_sound.go`, `scenarios_bundle.go`, `scenarios_brush.go`, `scenarios_water.go`, `scenarios_cushion.go`, `scenarios_conduit.go`, `scenarios_trade.go`, `scenarios_itemuse.go`, `scenarios_equip.go`, `scenarios_mace.go`, `scenarios_spear.go`, `scenarios_enchant.go`, `scenarios_blockids.go`, `scenarios_horn.go`, `scenarios_effectends.go` and `scenarios_touch.go`.
 
 | Script | What it plays |
 | --- | --- |
@@ -126,6 +126,7 @@ servers as `WARNING SHOW` lines in its log. Take the lines out once you have lea
 | `spear` | a measurement: the spear's jab, its charge and Lunge |
 | `enchants` | a measurement: Frost Walker, Soul Speed, brittle ice, Thorns |
 | `hornlodestone` | the eight goat horns and their cooldown, a compass bound to a lodestone that then breaks |
+| `effectends` | a measurement: cows that die infested, oozing, weaving and wind charged |
 | `blockids` | not a comparison: prints the runtime ids Mojang's server sends for the blocks listed in the file `BEDROCK_DIFF_BLOCKS` (for `tools/bedrock_states.py`) |
 | `trade` | a farmer's trading screen opens (its name, the tier experience, the shape of an offer, who the villager trades with), the first offer is paid for and bought, the screen closes |
 

@@ -159,7 +159,7 @@ jockeys.
   items do nothing yet)
 - [x] Thorns, Frost Walker, Soul Speed and Bane of Arthropods' slowness, for players and mobs;
   frosted ice melting, brittle ice cracking under who stands on it
-- [ ] Effects without their effect yet: Infested, Oozing, Weaving, Wind Charged
+- [x] Infested, Oozing, Weaving and Wind Charged: what comes out of who is hurt or dies
 - [x] Goat horns, lodestone compasses, the debug stick, the knowledge book
 - [x] Adventure mode: `can_break` and `can_place_on`
 - [ ] Coral dying out of water, sniffer eggs, potent sulfur

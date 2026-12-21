@@ -1159,6 +1159,8 @@ impl Sim {
                         self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: 10 });
                     }
                 }
+                Action::EffectsEnd(who, effects) => self.effects_end(who, &effects),
+                Action::Infested(l) => self.infested_out(l.into_iter().map(|m| *m.0).collect()),
                 Action::Struck { id, kind, attacker } => self.struck(id, kind, Some(attacker)),
                 Action::Xp { pos, amount } => self.award_xp(pos, amount),
                 // Game events (gameevent.rs): what sculk and wardens hear.
