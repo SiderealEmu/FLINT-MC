@@ -464,6 +464,7 @@ impl Sim {
             return false;
         }
         self.set_block_flags(p, ids::AIR, fl::ALL | fl::IMMEDIATE);
+        self.used_stat(id, slot);
         let pos = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
         let (java, bedrock, pitch) = if class == "FlintAndSteelItem" {
             ("item.flintandsteel.use", "ignite", fastrand::f32() * 0.4 + 0.8)
