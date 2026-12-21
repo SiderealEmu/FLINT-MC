@@ -1,0 +1,136 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/go-gl/mathgl/mgl32"
+	"github.com/sandertv/gophertunnel/minecraft/protocol"
+	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
+)
+
+// touchCase is one look at an entity: what the player holds, what is summoned, and the text
+// the interact button should show (the player's own InteractText data).
+type touchCase struct {
+	what   string
+	item   string // given to the player and held ("" for an empty hand)
+	summon string // the entity, as Mojang's server names it
+	flint  string // the same for Flint ("" when the name is the same)
+	event  string // Mojang's server: the spawn event (grown up, a farmer)
+	want   string
+}
+
+// Mojang's server spawns some animals as babies on /summon: the grown-up spawn event keeps
+// them adults. Its horses, camels, goats and allays have buttons Flint does not have yet
+// (those mobs are not in Flint), and its villagers are not summoned from the console.
+var touchCases = []touchCase{
+	{what: "a boat", summon: "boat", flint: "oak_boat", want: "action.interact.ride.boat"},
+	{what: "a chest boat", summon: "chest_boat", flint: "oak_chest_boat", want: "action.interact.ride.boat"},
+	{what: "a minecart", summon: "minecart", want: "action.interact.ride.minecart"},
+	{what: "a chest minecart", summon: "chest_minecart", want: "action.interact.opencontainer"},
+	{what: "a hopper minecart", summon: "hopper_minecart", want: "action.interact.opencontainer"},
+	{what: "a cushion", summon: "cushion", want: "action.interact.ride.cushion"},
+	{what: "a pig with a lead", item: "lead", summon: "pig", event: "minecraft:spawn_adult", want: "action.interact.leash"},
+	{what: "a pig with nothing", summon: "pig", event: "minecraft:spawn_adult", want: ""},
+	{what: "a pig with a saddle", item: "saddle", summon: "pig", event: "minecraft:spawn_adult", want: "action.interact.saddle"},
+	{what: "a cow with a bucket", item: "bucket", summon: "cow", event: "minecraft:spawn_adult", want: "action.interact.milk"},
+	{what: "a cow with wheat", item: "wheat", summon: "cow", event: "minecraft:spawn_adult", want: "action.interact.feed"},
+	{what: "a wandering trader", summon: "wandering_trader", want: "action.interact.trade"},
+	{what: "a parrot with seeds", item: "wheat_seeds", summon: "parrot", want: "action.interact.tame"},
+	{what: "an armor stand with a helmet", item: "iron_helmet", summon: "armor_stand", want: "action.interact.armorstand.equip"},
+	{what: "an armor stand with nothing", summon: "armor_stand", want: ""},
+	{what: "a pig with a blank name tag", item: "name_tag", summon: "pig", event: "minecraft:spawn_adult", want: ""},
+}
+
+func init() {
+	scenarios = append(scenarios, &Scenario{
+		Name: "touch", What: "the interact button touch screens show when the player looks at a vehicle, a cushion or a mob",
+		Mobs: []string{"boat", "chest_boat", "minecart", "chest_minecart", "hopper_minecart", "cushion", "pig", "cow", "wandering_trader", "parrot", "armor_stand"},
+		// The checks compare the button; the mobs themselves move on Mojang's server and stand
+		// still on Flint (NoAI), so no packet is compared field by field ("Interact" is one
+		// no server sends).
+		Packets: []string{"Interact"},
+		Spot:    [2]int{640, 360},
+		Run: func(e *Env) {
+			c := e.Join("Toucher")
+			sx, sz := float64(e.Scn.Spot[0])+0.5, float64(e.Scn.Spot[1])+0.5
+			e.Place(c, sx, sz)
+			c.Ticks(20)
+			flint := e.Srv.Kind == "flint"
+			e.Cmd("gamerule domobspawning false")
+			for i, tc := range touchCases {
+				e.Phase(fmt.Sprintf("t%d", i))
+				e.Console("clear Toucher")
+				if tc.item != "" {
+					e.Console("give Toucher %s", tc.item)
+					c.WaitFor(40, func() bool { return c.has("minecraft:"+tc.item) >= 0 })
+					if s := c.has("minecraft:" + tc.item); s >= 0 {
+						c.selectSlot(s)
+					}
+				}
+				name := tc.summon
+				if flint && tc.flint != "" {
+					name = tc.flint
+				}
+				// Each one a little to the east, two blocks in front of the player.
+				ex := sx + 2
+				if flint {
+					e.Console("summon %s %.1f -60 %.1f {NoAI:1b,Tags:[\"touch\"]}", name, ex, sz)
+				} else {
+					if tc.event != "" {
+						e.Console("summon %s %.1f -60 %.1f 0 0 %s", name, ex, sz, tc.event)
+					} else {
+						e.Console("summon %s %.1f -60 %.1f", name, ex, sz)
+					}
+				}
+				var target uint64
+				var tpos mgl32.Vec3
+				seen := c.WaitFor(40, func() bool {
+					for id, en := range c.Ents {
+						if strings.TrimPrefix(en.Type, "minecraft:") == tc.summon || strings.TrimPrefix(en.Type, "minecraft:") == name {
+							target, tpos = id, en.Pos
+							return true
+						}
+					}
+					return false
+				})
+				if !seen {
+					e.Check(tc.what+": appears", false, "")
+					continue
+				}
+				c.Ticks(5)
+				c.Send(&packet.Interact{ActionType: packet.InteractActionMouseOverEntity, TargetEntityRuntimeID: target,
+					Position: protocol.Option(mgl32.Vec3{tpos[0], tpos[1] + 0.3, tpos[2]})})
+				var got any
+				c.WaitFor(20, func() bool {
+					got = c.Meta[protocol.EntityDataKeyInteractText]
+					return got == tc.want || (tc.want == "" && (got == nil || got == ""))
+				})
+				c.Ticks(2)
+				if got == nil {
+					got = ""
+				}
+				// Beside the text Mojang's server sends key 141 (a byte): 0 with a button,
+				// 2 without one.
+				var beside any
+				c.State(func() { beside = c.Meta[141] })
+				wantBeside := uint8(0)
+				if tc.want == "" {
+					wantBeside = 2
+				}
+				e.Check(tc.what+": the button says "+fmt.Sprintf("%q", tc.want), got == tc.want && (beside == nil || beside == wantBeside), "got %q (key 141: %v)", got, beside)
+				// Looking away clears it.
+				c.Send(&packet.Interact{ActionType: packet.InteractActionMouseOverEntity, TargetEntityRuntimeID: 0})
+				c.Ticks(3)
+				if flint {
+					e.Console("kill @e[tag=touch]")
+				} else {
+					e.Console("kill @e[type=%s]", tc.summon)
+				}
+				c.WaitFor(20, func() bool { _, ok := c.Ents[target]; return !ok })
+				e.Console("kill @e[type=item]")
+				c.Ticks(3)
+			}
+		},
+	})
+}

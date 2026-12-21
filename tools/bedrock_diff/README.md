@@ -92,7 +92,7 @@ gets closer to the reference.
 
 ## The scripts
 
-`bedrock_diff list` prints them; they live in `scenarios.go`, `scenarios2.go`, `scenarios_sound.go`, `scenarios_bundle.go`, `scenarios_brush.go`, `scenarios_water.go`, `scenarios_cushion.go`, `scenarios_conduit.go` and `scenarios_trade.go`.
+`bedrock_diff list` prints them; they live in `scenarios.go`, `scenarios2.go`, `scenarios_sound.go`, `scenarios_bundle.go`, `scenarios_brush.go`, `scenarios_water.go`, `scenarios_cushion.go`, `scenarios_conduit.go`, `scenarios_trade.go` and `scenarios_touch.go`.
 
 | Script | What it plays |
 | --- | --- |
@@ -115,6 +115,7 @@ gets closer to the reference.
 | `conduit` | a conduit placed by hand into water with a ring of prismarine wakes up, gives the player in the rain its power, and with the whole frame hunts a zombie in the rain until the frame breaks |
 | `water` | kelp, seagrass, bubble columns and waterlogged blocks keep their water, as chunks and as block changes |
 | `cushion` | a cushion is placed, sat on, got off, summoned and broken: its look (colour, box, flags), the seat, the links, its sounds and the break burst, for the player and a bystander |
+| `touch` | the player points at boats, minecarts, a cushion, animals, a trader and armour stands holding different things: the text of the touch screens' interact button (checks only) |
 | `trade` | a farmer's trading screen opens (its name, the tier experience, the shape of an offer, who the villager trades with), the first offer is paid for and bought, the screen closes |
 
 A script is a function that gets an `Env`: `Join` a client, `Console` a command on the
