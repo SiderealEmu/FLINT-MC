@@ -1873,7 +1873,7 @@ impl Sim {
         self.movement_stats(id, old, pos);
         let Some(p) = self.players.get_mut(&id) else { return };
         // Creative players on foot fall too, without the harm, and so does who may fly
-        // (`Player.causeFallDamage`: not with `mayfly`).
+        // (`player_fell`).
         let harmless = !p.survival_like() || p.fly_allowed;
         if harmless && (p.gamemode == 3 || p.flying) {
             p.fall_distance = 0.0;
@@ -1927,12 +1927,13 @@ impl Sim {
         }
     }
 
-    /// `Player.causeFallDamage`: a player lands after a fall, or what it rides does.
+    /// `Player.causeFallDamage`: a player lands after a fall, or what it rides does. Not
+    /// for who may fly.
     /// `total`: the player's own fall distance, which words the death message.
     pub(in crate::game) fn player_fell(&mut self, id: i32, fell: f64, modifier: f64, total: f64, kind: DamageKind) {
         /// The attribute id of `fall_damage_multiplier`.
         const FALL_DAMAGE_MULTIPLIER: u8 = 14;
-        let Some(p) = self.players.get_mut(&id).filter(|p| p.survival_like()) else { return };
+        let Some(p) = self.players.get_mut(&id).filter(|p| p.survival_like() && !p.fly_allowed) else { return };
         // Falls of two blocks and more are counted.
         if fell >= 2.0 {
             p.stat_later(super::stats::Stat::custom(super::stats::custom::FALL_ONE_CM), (fell * 100.0).round() as i32);
