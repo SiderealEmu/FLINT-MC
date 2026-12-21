@@ -79,6 +79,8 @@ pub struct Custom {
     /// What one walks against and points at. Only a block light goes through can be
     /// anything but a cube.
     pub shape: Shape,
+    /// Fire and lava never set it alight, though its template burns.
+    pub fireproof: bool,
 }
 
 impl Custom {
@@ -232,6 +234,7 @@ fn custom_list() -> &'static [Custom] {
                 turn: Turn::Axis,
                 look: Look::SeeThrough,
                 shape: Shape::Rod,
+                fireproof: false,
             },
             Custom {
                 name: TEST_CRATE,
@@ -246,6 +249,7 @@ fn custom_list() -> &'static [Custom] {
                 turn: Turn::Facing,
                 look: Look::Solid,
                 shape: Shape::Cube,
+                fireproof: false,
             },
             Custom {
                 name: TEST_STONE,
@@ -260,6 +264,7 @@ fn custom_list() -> &'static [Custom] {
                 turn: Turn::Fixed,
                 look: Look::Solid,
                 shape: Shape::Cube,
+                fireproof: false,
             },
             Custom {
                 name: TEST_PLANKS,
@@ -274,6 +279,7 @@ fn custom_list() -> &'static [Custom] {
                 turn: Turn::Fixed,
                 look: Look::Solid,
                 shape: Shape::Cube,
+                fireproof: false,
             },
             Custom {
                 name: TEST_SHAFT,
@@ -288,6 +294,7 @@ fn custom_list() -> &'static [Custom] {
                 turn: Turn::Axis,
                 look: Look::Unseen,
                 shape: Shape::Cube,
+                fireproof: true,
             },
             Custom {
                 name: TEST_STEP,
@@ -302,6 +309,7 @@ fn custom_list() -> &'static [Custom] {
                 turn: Turn::Horizontal,
                 look: Look::SeeThrough,
                 shape: Shape::Slab,
+                fireproof: false,
             },
             Custom {
                 name: TEST_WINDOW,
@@ -316,6 +324,7 @@ fn custom_list() -> &'static [Custom] {
                 turn: Turn::Fixed,
                 look: Look::SeeThrough,
                 shape: Shape::Cube,
+                fireproof: false,
             },
         ];
         &TEST

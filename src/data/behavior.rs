@@ -88,9 +88,14 @@ fn table() -> &'static Table {
                 states[s].flags &= !(8 | 16);
             }
         }
-        for (_, template, _) in r.custom() {
+        for (custom, template, _) in r.custom() {
             let rank = r.blocks[..r.vanilla_blocks].iter().filter(|b| b.base < template).count();
-            blocks.push(blocks[rank]);
+            let mut facts = blocks[rank];
+            if custom.fireproof {
+                // Neither fire nor lava takes it (`ignite`, `burn`, `ignitedByLava`).
+                facts = BlockFacts { ignite: 0, burn: 0, class: facts.class & !16 };
+            }
+            blocks.push(facts);
         }
         Table { states, blocks }
     })
@@ -282,5 +287,17 @@ mod tests {
         assert_eq!(instrument(r.state("zombie_head", |_| None).unwrap()), 20);
         assert!(solid(ids::STONE) && !solid(ids::AIR) && air(ids::AIR) && replaceable(ids::AIR) && replaceable(ids::WATER));
         assert!(liquid(ids::WATER) && !liquid(ids::STONE) && solid_render(ids::STONE));
+    }
+
+    #[test]
+    fn plugin_blocks_burn_as_their_template_unless_fireproof() {
+        use crate::data::blocks::{TEST_PLANKS, TEST_SHAFT};
+        let r = registry();
+        let idx = |n: &str| r.block_index(r.block(n).unwrap().default);
+        // Both copy oak planks; the shaft is fireproof.
+        assert_eq!((ignite_odds(idx(TEST_PLANKS)), burn_odds(idx(TEST_PLANKS))), (5, 20));
+        assert!(ignited_by_lava(idx(TEST_PLANKS)));
+        assert_eq!((ignite_odds(idx(TEST_SHAFT)), burn_odds(idx(TEST_SHAFT))), (0, 0));
+        assert!(!ignited_by_lava(idx(TEST_SHAFT)));
     }
 }

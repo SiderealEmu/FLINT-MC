@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.18.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.22.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Writing a plugin in Rust
@@ -511,6 +511,8 @@ A block is a full cube with one picture on every side, or its own `top` and `bot
   and redstone dust leads to it. It gives nothing until the plugin says
   `server::set_redstone_output(pos, power)` (0 to 15) for one placed block; that holds
   until changed or until the block goes. Only the plugin that owns the block can set it.
+- **`fireproof()`**: fire and lava never set it alight. Wood and wool blocks burn like
+  planks and wool otherwise; this keeps their sounds and tools without the burning.
 - **`see_through()`** and **`unseen()`** are for blocks light goes through; see
   "Blocks light goes through" below.
 - **`model(name)`** draws it with one of your models, and **`shape(...)`** says what players

@@ -558,6 +558,7 @@ impl Checked {
                     requires_tool: level != ToolLevel::Hand,
                     loot: if matches!(b.drops, BlockDrops::Nothing) { "" } else { keep(loot_name(id)) },
                     turn: turn_of(b.turns),
+                    fireproof: b.fireproof,
                     look: look_of(b.look),
                     shape: shape_of(b.shape),
                 }
@@ -1354,6 +1355,7 @@ pub mod tests {
             drops: BlockDrops::Itself,
             turns: BlockTurn::Fixed,
             emits_redstone: false,
+            fireproof: false,
             look: BlockLook::Solid,
             model: None,
             shape: BlockShape::Cube,

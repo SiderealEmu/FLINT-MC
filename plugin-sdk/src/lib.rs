@@ -723,6 +723,7 @@ impl CustomBlock {
             drops: BlockDrops::Itself,
             turns: BlockTurn::Fixed,
             emits_redstone: false,
+            fireproof: false,
             look: BlockLook::Solid,
             model: None,
             shape: BlockShape::Cube,
@@ -770,6 +771,12 @@ impl CustomBlock {
     /// [`server::set_redstone_output`], and redstone dust leads to it.
     pub fn emits_redstone(mut self) -> CustomBlock {
         self.emits_redstone = true;
+        self
+    }
+    /// Fire and lava never set it alight, whatever its material: a wooden machine that
+    /// should not burn down beside the fire it works with.
+    pub fn fireproof(mut self) -> CustomBlock {
+        self.fireproof = true;
         self
     }
     /// One can see through it where its pictures have holes or are tinted (a grate, a
