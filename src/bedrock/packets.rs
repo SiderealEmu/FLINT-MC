@@ -28,6 +28,8 @@ pub const MOVE_PLAYER: u32 = 19;
 pub const UPDATE_BLOCK: u32 = 21;
 pub const LEVEL_EVENT: u32 = 25;
 pub const ACTOR_EVENT: u32 = 27;
+/// A command block's (or command block minecart's) screen was confirmed.
+pub const COMMAND_BLOCK_UPDATE: u32 = 78;
 pub const MOB_EFFECT: u32 = 28;
 pub const UPDATE_ATTRIBUTES: u32 = 29;
 pub const INVENTORY_TRANSACTION: u32 = 30;

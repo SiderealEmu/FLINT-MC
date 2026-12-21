@@ -725,6 +725,20 @@ impl Conn {
             }
             (Stage::Playing, INTERACT) => self.interact(r).map_err(derr)?,
             (Stage::Spawning | Stage::Playing, CONTAINER_CLOSE) => self.container_close(r).map_err(derr)?,
+            (Stage::Playing, COMMAND_BLOCK_UPDATE) => {
+                // Only a command block minecart's (the block's own screen is not here yet):
+                // its runtime id, the command, then the last output, two names, whether to
+                // track output, and block-only settings.
+                if !r.bool().map_err(derr)? {
+                    let entity = r.uvar64().map_err(derr)? as i32;
+                    let command = r.str(32767).map_err(derr)?.to_string();
+                    let _last_output = r.str(32767).map_err(derr)?;
+                    let _name = r.str(32767).map_err(derr)?;
+                    let _filtered = r.str(32767).map_err(derr)?;
+                    let track_output = r.bool().map_err(derr)?;
+                    self.game.send(ToGame::CartCommand { id: self.id, entity, command, track_output });
+                }
+            }
             (Stage::Playing, MAP_INFO_REQUEST) => {
                 // The pixels the client lists are only a checksum of what it has; it gets
                 // the whole map back.
@@ -1919,6 +1933,18 @@ impl Conn {
             Event::Inventory { slots, cursor, .. } => self.inventory_event(slots, cursor.as_ref()),
             Event::StackResponse { req, ok, slots } => self.stack_response(*req, *ok, slots),
             Event::OpenScreen { window, kind, block, entity, .. } => self.open_screen_event(*window, *kind, *block, *entity),
+            Event::CommandCartScreen { entity } => {
+                // The command block screen is the client's own; it opens on a container of
+                // the cart (Geyser's CommandBlockMinecartEntity.interact) and answers with
+                // CommandBlockUpdate.
+                let e = *entity;
+                self.send(CONTAINER_OPEN, |b| {
+                    b.u8(1);
+                    b.u8(CONTAINER_COMMAND_BLOCK);
+                    b.block_pos(0, 0, 0);
+                    b.zz64(e as i64);
+                });
+            }
             Event::ScreenContent { window, slots, .. } => self.screen_content_event(*window, slots),
             Event::ScreenSlots { window, slots, .. } => self.screen_slots_event(*window, slots),
             Event::ScreenData { window, data, changed } => self.screen_data_event(*window, *data, *changed),

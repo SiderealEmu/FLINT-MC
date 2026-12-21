@@ -123,6 +123,7 @@ pub mod ev {
     pub const VILLAGER_HAPPY: u8 = 23;
     pub const WITCH_HAT_MAGIC: u8 = 24;
     pub const FIREWORKS_EXPLODE: u8 = 25;
+    pub const PRIME_TNT_MINECART: u8 = 31;
     pub const DRAGON_START_DEATH_ANIM: u8 = 37;
     pub const DEATH_SMOKE_CLOUD: u8 = 61;
     pub const TALISMAN_ACTIVATE: u8 = 65;
@@ -154,6 +155,8 @@ pub fn actor_event(java: u8) -> Option<u8> {
         35 => ev::TALISMAN_ACTIVATE,
         56 => ev::WETNESS_STOP,
         60 => ev::DEATH_SMOKE_CLOUD,
+        // A TNT minecart's fuse is lit (26.x moved it from 10 to 70).
+        70 => ev::PRIME_TNT_MINECART,
         _ => return None,
     })
 }
@@ -522,6 +525,18 @@ fn metadata(d: &Synced, id: i32) -> Meta {
                 out.put(key::CUSTOM_DISPLAY, META_T_BYTE, |b| b.u8(0));
                 out.put(key::DISPLAY_OFFSET, META_T_I32, |b| b.zz32(offset));
             }
+        }
+        // A chest or hopper cart's container, as Bedrock's own carts name it.
+        match d.ty {
+            ty::CHEST_MINECART => {
+                out.put(key::CONTAINER_TYPE, META_T_BYTE, |b| b.u8(CONTAINER_MINECART_CHEST));
+                out.put(key::CONTAINER_SIZE, META_T_I32, |b| b.zz32(27));
+            }
+            ty::HOPPER_MINECART => {
+                out.put(key::CONTAINER_TYPE, META_T_BYTE, |b| b.u8(CONTAINER_MINECART_HOPPER));
+                out.put(key::CONTAINER_SIZE, META_T_I32, |b| b.zz32(5));
+            }
+            _ => {}
         }
         if d.ty == ty::COMMAND_BLOCK_MINECART {
             // What the client needs before it opens the cart's screen and sends the command

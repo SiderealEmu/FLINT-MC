@@ -1076,9 +1076,15 @@ impl Behavior for CartBehavior {
                 }
             }
             id::COMMAND_BLOCK_MINECART => {
-                // canUseGameMasterBlocks: the client opens the screen itself.
-                // (The operator half of the check is made when the command is set.)
-                if player.has(Ent::CREATIVE) { Interact::Success } else { Interact::Pass }
+                // canUseGameMasterBlocks: a Java client opens the screen itself, a Bedrock
+                // one is told to (the operator half of the check is made there, and again
+                // when the command is set).
+                if player.has(Ent::CREATIVE) {
+                    cx.push(Action::OpenVehicle { player: player.id, vehicle: m.id });
+                    Interact::Success
+                } else {
+                    Interact::Pass
+                }
             }
             _ => Interact::Pass,
         }

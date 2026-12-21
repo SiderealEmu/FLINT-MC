@@ -278,6 +278,9 @@ pub enum Event {
     /// `title` is a custom name (text component) when the block has one.
     OpenScreen { window: u8, kind: menu::MenuKind, block: Option<[i32; 3]>, title: Option<crate::nbt::Tag>, /// The vehicle whose chest this is (chest boats).
         entity: Option<i32> },
+    /// The player tapped a command block minecart it may edit. A Java client opens the
+    /// editing screen itself; a Bedrock client has to be told to.
+    CommandCartScreen { entity: i32 },
     /// Every slot of the open screen (Java slot order) and the cursor, for a full resend.
     ScreenContent { window: u8, state_id: i32, slots: Vec<ItemStack>, cursor: ItemStack },
     /// Changed slots of the open screen that are not player inventory slots.

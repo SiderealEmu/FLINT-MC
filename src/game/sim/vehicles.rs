@@ -230,6 +230,13 @@ impl Sim {
         }
         let spectator = p.gamemode == 3;
         let Some(m) = self.mobs.list.get(&vehicle).filter(|m| !m.removed) else { return };
+        if m.ty == mob::types_gen::id::COMMAND_BLOCK_MINECART {
+            // `MinecartCommandBlock.interact`: only for who may use game master blocks.
+            if p.gamemode == 1 && self.cmd.admin.level(p.snap.uuid, &p.snap.name) >= 2 {
+                p.send(Event::CommandCartScreen { entity: vehicle });
+            }
+            return;
+        }
         let Some(chest) = mob::vehicle::chest(m) else { return };
         // A spectator does not set off the loot.
         if chest.loot_table.is_some() && spectator {

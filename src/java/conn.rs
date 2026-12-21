@@ -1656,6 +1656,8 @@ impl Play {
                 }
             }
             Event::EnchantOptions(_) => {}
+            // A Java client opens a command block minecart's screen itself.
+            Event::CommandCartScreen { .. } => {}
             Event::ScreenData { window, data, changed } => {
                 let w = *window;
                 let n = self.screen.map_or(0, |s| s.2);
