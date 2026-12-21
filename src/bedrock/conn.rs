@@ -248,6 +248,8 @@ struct Conn {
     /// The chunks of `loaded` that were sent as seen from afar (surface chunks, mostly): the
     /// real chunk follows when the player comes near.
     far_sent: HashSet<ChunkPos>,
+    /// Tells the world which chunks are wanted here (the generator drops the rest).
+    viewer: crate::world::view::Viewer,
     /// Generated chunks as they become ready (None in superflat worlds).
     chunks_rx: Option<tokio::sync::broadcast::Receiver<ChunkPos>>,
     /// The dimension the player is in, and its world.
@@ -436,6 +438,7 @@ impl Conn {
             center: None,
             loaded: HashSet::new(),
             far_sent: HashSet::new(),
+            viewer: Default::default(),
             chunks_rx,
             dim: Dim::Overworld,
             world,
@@ -2339,6 +2342,8 @@ impl Conn {
         // Forget chunks outside the circle (the client drops them on its own).
         self.loaded.retain(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2) <= (r + 1).pow(2));
         self.far_sent.retain(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2) <= (r + 1).pow(2));
+        let real = self.real_radius();
+        self.viewer.look(&self.world, c, real);
         let mut want = self.missing_chunks(c);
         want.sort_by_key(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2));
         self.send_chunks(&want);

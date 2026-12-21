@@ -133,7 +133,7 @@ impl World {
             return Some(Ok(l));
         }
         let Some(far) = &self.far else {
-            return self.try_live(pos).map(Ok);
+            return self.try_live_viewed(pos).map(Ok);
         };
         if let Some(f) = far.state.chunks.lock().get(&pos) {
             return Some(Err(f.clone()));

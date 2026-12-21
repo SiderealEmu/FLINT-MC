@@ -1053,6 +1053,8 @@ struct Play {
     /// The chunks of `loaded` that were sent as seen from afar (surface chunks, mostly): the
     /// real chunk follows when the player comes near.
     far_sent: HashSet<ChunkPos>,
+    /// Tells the world which chunks are wanted here (the generator drops the rest).
+    viewer: crate::world::view::Viewer,
     /// Generated chunks as they become ready (None in superflat worlds).
     chunks_rx: Option<tokio::sync::broadcast::Receiver<ChunkPos>>,
     /// The dimension the player is in, and its world.
@@ -1138,6 +1140,7 @@ impl Play {
             center: ChunkPos::of_block(join.spawn.x.floor() as i32, join.spawn.z.floor() as i32),
             loaded: HashSet::new(),
             far_sent: HashSet::new(),
+            viewer: Default::default(),
             chunks_rx: join.world.chunks_ready(),
             dim: join.dim,
             world: join.world.clone(),
@@ -1881,6 +1884,8 @@ impl Play {
             self.far_sent.remove(&p);
             self.c.send(cb::FORGET_LEVEL_CHUNK, |b| b.i64_be((p.x as u32 as i64) | ((p.z as u32 as i64) << 32)));
         }
+        let real = self.real_radius();
+        self.viewer.look(&self.world, new_center, real);
         self.send_missing_chunks();
     }
 

@@ -124,6 +124,10 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   every batch.
 - World generation: new worlds get vanilla's terrain, biomes, caves and structures from the
   seed (or superflat with `level_type = "flat"`), generated on background threads.
+  Chunks nearest to a player are made first, and work on chunks every player has moved away
+  from is called off about once a second (`world::view`, `Pipeline::tidy`). Chunks that
+  features already wrote into are kept half-made, so the terrain is the same whether or not
+  someone turned back.
 - Superflat worlds generate what vanilla's flat generator does: the default preset gets
   villages and strongholds, custom layers without `structure_overrides` get every structure
   set, and generator-settings can turn on lakes and the biome's features. Stronghold rings

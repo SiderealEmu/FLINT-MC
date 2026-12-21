@@ -9,6 +9,9 @@
 //!
 //! Requests come from the world (players' view areas); workers always take the most urgent
 //! runnable step, preferring the later stages so that finished chunks flow out early.
+//! Players move on while chunks wait their turn: about once a second a worker calls off the
+//! requests nobody is near any more, with the steps only they needed, and puts the rest in
+//! order of distance to the nearest player (`Pipeline::tidy`).
 
 use super::ChunkPos;
 use super::chunk::{BIOME_MIN_BITS, BLOCK_MIN_BITS, Blocks, Chunk};
@@ -24,6 +27,17 @@ use parking_lot::{Condvar, Mutex};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+/// How often a busy pipeline looks for requests to call off (`Pipeline::tidy`).
+const TIDY_EVERY: Duration = Duration::from_secs(1);
+
+/// Requests start out in the order they were made, behind those already ranked by distance
+/// (whose priorities are far smaller).
+const FIRST_SEQ: u64 = 1 << 32;
+
+/// The rank of requests away from every player: as if a player were this many chunks away.
+const ALONE_DISTANCE: u64 = 5;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 enum Stage {
@@ -117,6 +131,8 @@ struct Inner {
     slots: HashMap<ChunkPos, Slot>,
     /// Chunks asked for as full chunks, by priority.
     wanted: HashMap<ChunkPos, u64>,
+    /// The requests made since `tidy` last ranked them all.
+    fresh: HashSet<ChunkPos>,
     /// Ready-to-run steps, ordered by (priority, position).
     terrain_q: BTreeSet<(u64, i32, i32)>,
     features_q: BTreeSet<(u64, i32, i32)>,
@@ -126,6 +142,11 @@ struct Inner {
     full_gone: HashSet<ChunkPos>,
     /// Slots holding an unpacked proto that waits (candidates for `Job::Pack`).
     open: HashSet<ChunkPos>,
+    /// Those of them far from everyone: packed before new terrain is made, since a busy
+    /// pipeline would otherwise never get to it.
+    cold: Vec<ChunkPos>,
+    /// When a worker last looked for requests to call off.
+    tidied: Option<Instant>,
     stop: bool,
     /// A far pipeline (see `Pipeline::far`).
     far: bool,
@@ -137,6 +158,22 @@ pub trait Host: Send + Sync {
     fn existing(&self, pos: ChunkPos) -> Option<Chunk>;
     /// A requested chunk is finished: it becomes part of the world.
     fn deliver(&self, pos: ChunkPos, chunk: Chunk);
+    /// Which requests still matter. None: every one of them, always.
+    fn interest(&self) -> Option<Interest> {
+        None
+    }
+    /// These requests were dropped, as nothing in `interest` covered them. A host that
+    /// wants one after all (someone came back meanwhile) asks again.
+    fn called_off(&self, _gone: &[ChunkPos]) {}
+}
+
+/// The chunks someone still wants (`Host::interest`).
+#[derive(Default)]
+pub struct Interest {
+    /// Squares of chunks that players are being sent.
+    pub views: Vec<super::view::View>,
+    /// Single chunks, wherever they are.
+    pub chunks: HashSet<ChunkPos>,
 }
 
 pub struct Pipeline {
@@ -221,7 +258,7 @@ impl Pipeline {
             inner: Mutex::new(Inner { far, ..Inner::default() }),
             work: Condvar::new(),
             done: Condvar::new(),
-            seq: AtomicU64::new(0),
+            seq: AtomicU64::new(FIRST_SEQ),
             ready,
         });
         for i in 0..threads.max(1) {
@@ -267,6 +304,9 @@ impl Pipeline {
         }
         let prio = self.seq.fetch_add(1, Ordering::Relaxed);
         g.wanted.insert(pos, prio);
+        if !g.far {
+            g.fresh.insert(pos);
+        }
         g.plan_q.push_back((pos, prio));
         drop(g);
         self.work.notify_all();
@@ -353,11 +393,13 @@ impl Pipeline {
     /// Finish planning once the missing chunks were looked up. Returns the chunk itself if
     /// it is already full, for delivery.
     fn plan(&self, g: &mut Inner, pos: ChunkPos, prio: u64, found: Vec<(ChunkPos, Option<Chunk>)>) -> Option<Chunk> {
+        let mut existing = Vec::new();
         for (q, c) in found {
             let s = g.slots.get_mut(&q).unwrap();
             s.busy = false;
             match c {
                 Some(c) => {
+                    existing.push(q);
                     s.stage = Stage::Full;
                     s.lit = true;
                     s.chunk = Some(Arc::new(Mutex::new(c)));
@@ -369,13 +411,25 @@ impl Pipeline {
         }
         if g.slots.get(&pos).is_some_and(|s| s.stage == Stage::Full) {
             // Already a full chunk (it existed, or was generated before): hand it over.
-            return Some(g.slots[&pos].chunk.as_ref().unwrap().lock().clone());
+            let c = g.slots[&pos].chunk.as_ref().unwrap().lock().clone();
+            self.found_full(g, &existing);
+            return Some(c);
         }
         for p in around(pos, 2) {
             self.check_features(g, p);
         }
         self.check_full(g, pos);
+        self.found_full(g, &existing);
         None
+    }
+
+    /// These chunks turned out to exist: the steps around them that other requests wait for
+    /// may be able to run now (those requests were planned while the lookup was going on).
+    fn found_full(&self, g: &mut Inner, existing: &[ChunkPos]) {
+        for &q in existing {
+            around(q, 1).for_each(|p| self.check_features(g, p));
+            around(q, 2).for_each(|p| self.check_full(g, p));
+        }
     }
 
     fn done_enough(g: &Inner, q: ChunkPos, stage: Stage) -> bool {
@@ -441,18 +495,38 @@ impl Pipeline {
             g.slots.get_mut(&p).unwrap().stage = Stage::Decorating;
             return Some(Job::Features(p));
         }
+        while let Some(p) = g.cold.pop() {
+            if let Some(j) = Self::pack_job(g, p) {
+                return Some(j);
+            }
+        }
         if let Some(p) = take(g, 2) {
             g.slots.get_mut(&p).unwrap().busy = true;
             return Some(Job::Terrain(p));
         }
         while let Some(&p) = g.open.iter().next() {
             g.open.remove(&p);
-            if let Some(s) = g.slots.get_mut(&p).filter(|s| !s.busy && matches!(s.proto, Some(Held::Open(_)))) {
-                s.busy = true;
-                return Some(Job::Pack(p));
+            if let Some(j) = Self::pack_job(g, p) {
+                return Some(j);
             }
         }
         None
+    }
+
+    fn pack_job(g: &mut Inner, p: ChunkPos) -> Option<Job> {
+        let s = g.slots.get_mut(&p).filter(|s| !s.busy && matches!(s.proto, Some(Held::Open(_))))?;
+        s.busy = true;
+        Some(Job::Pack(p))
+    }
+
+    /// The world chunk of a generated chunk whose blocks are final.
+    fn world_chunk(&self, q: ChunkPos, proto: &Proto) -> Chunk {
+        let mut c = to_chunk(proto, self.dim);
+        // (A surface chunk is never saved: it needs no record of them.)
+        if let (Some(st), false) = (&self.structures, self.far) {
+            c.extra.insert("structures", Tag::Compound(st.chunk_tag(&self.generator, q.x, q.z)));
+        }
+        c
     }
 
     fn worker(self: Arc<Self>) {
@@ -463,6 +537,11 @@ impl Pipeline {
                 loop {
                     if g.stop {
                         return;
+                    }
+                    if !self.far && !g.wanted.is_empty() && g.tidied.is_none_or(|t| t.elapsed() >= TIDY_EVERY) {
+                        g.tidied = Some(Instant::now());
+                        parking_lot::MutexGuard::unlocked(&mut g, || self.tidy());
+                        continue;
                     }
                     if let Some(j) = Self::next_job(&mut g) {
                         break j;
@@ -579,14 +658,7 @@ impl Pipeline {
                     };
                     let chunks: Vec<(ChunkPos, Chunk)> = finals
                         .into_iter()
-                        .map(|(q, proto)| {
-                            let mut c = to_chunk(&proto, self.dim);
-                            // (A surface chunk is never saved: it needs no record of them.)
-                            if let (Some(st), false) = (&self.structures, self.far) {
-                                c.extra.insert("structures", Tag::Compound(st.chunk_tag(&self.generator, q.x, q.z)));
-                            }
-                            (q, c)
-                        })
+                        .map(|(q, proto)| (q, self.world_chunk(q, &proto)))
                         .collect();
                     // (`open` may still name them: `Job::Pack` skips slots without a proto.)
                     let mut g = self.inner.lock();
@@ -650,6 +722,22 @@ impl Pipeline {
                     }
                 }
                 Job::Full(p) => {
+                    // Usually the last features step around a chunk made its world chunk. Not
+                    // if that neighbour had its features already and was looked up only later
+                    // (a finished chunk read back): then it is made here.
+                    let protos: Vec<(ChunkPos, Held)> = {
+                        let mut g = self.inner.lock();
+                        around(p, 1)
+                            .filter_map(|q| {
+                                let s = g.slots.get_mut(&q).unwrap();
+                                if s.chunk.is_some() { None } else { Some((q, s.proto.take().expect("a featured chunk"))) }
+                            })
+                            .collect()
+                    };
+                    for (q, proto) in protos {
+                        let c = self.world_chunk(q, &proto.open());
+                        self.inner.lock().slots.get_mut(&q).unwrap().chunk = Some(Arc::new(Mutex::new(c)));
+                    }
                     let (chunks, unlit): (Vec<Arc<Mutex<Chunk>>>, Vec<bool>) = {
                         let g = self.inner.lock();
                         around(p, 1).map(|q| (g.slots[&q].chunk.clone().unwrap(), !g.slots[&q].lit)).unzip()
@@ -733,6 +821,104 @@ impl Pipeline {
         self.work.notify_all();
         self.done.notify_all();
         gone
+    }
+
+    /// Call off the requests nobody is interested in any more (players flew past them, left
+    /// or changed dimension) and forget what was only there for them. For a pipeline of real
+    /// chunks, where what features already wrote to must stay: making such a chunk again
+    /// would lose the parts its neighbours put into it, or build its own parts in them twice.
+    /// So only untouched terrain and steps not begun are dropped, and finished chunks, which
+    /// the world has. The rest (the rim of what was made) waits, packed, for the next visit.
+    pub fn tidy(&self) {
+        if self.far {
+            return;
+        }
+        let Some(host) = self.host() else { return };
+        // Requests made from here on may be missing from the answer: they stay.
+        self.inner.lock().fresh.clear();
+        let Some(interest) = host.interest() else { return };
+        let viewed = |p: ChunkPos, extra: i32| interest.views.iter().any(|v| v.has(p, extra));
+        // How soon a chunk's steps should run: the nearest to a player first (0 is kept for
+        // what the simulation waits for).
+        let rank = |p: ChunkPos| {
+            let d = interest.views.iter().filter(|v| v.has(p, 3)).map(|v| ((p.x - v.center.x) as i64).pow(2) + ((p.z - v.center.z) as i64).pow(2)).min();
+            d.map_or(1 + ALONE_DISTANCE * ALONE_DISTANCE, |d| 1 + d as u64)
+        };
+        let mut gone = Vec::new();
+        {
+            let mut g = self.inner.lock();
+            let g = &mut *g;
+            // Kept requests outside every view, and the steps they need (see `missing`).
+            let mut alone: HashMap<ChunkPos, i32> = HashMap::new();
+            let mut urgent: HashSet<ChunkPos> = HashSet::new();
+            let (slots, fresh) = (&g.slots, &g.fresh);
+            g.wanted.retain(|&p, prio| {
+                let waited_for = *prio == 0;
+                if waited_for {
+                    urgent.extend(around(p, 3));
+                } else {
+                    *prio = rank(p);
+                }
+                if viewed(p, 0) {
+                    return true;
+                }
+                // Busy or full: about to be handed over.
+                let keep = waited_for || fresh.contains(&p) || interest.chunks.contains(&p) || slots.get(&p).is_some_and(|s| s.busy || s.stage == Stage::Full);
+                if keep {
+                    for q in around(p, 3) {
+                        let d = (q.x - p.x).abs().max((q.z - p.z).abs());
+                        alone.entry(q).and_modify(|e| *e = d.min(*e)).or_insert(d);
+                    }
+                } else {
+                    gone.push(p);
+                }
+                keep
+            });
+            let needed = |p: ChunkPos, r: i32| viewed(p, r) || alone.get(&p).is_some_and(|&d| d <= r);
+            let mut drop_them = Vec::new();
+            for (&p, s) in &g.slots {
+                if s.busy || needed(p, 3) {
+                    continue;
+                }
+                let out = match s.stage {
+                    Stage::Pending => true,
+                    Stage::Terrain => !around(p, 1).any(|q| g.slots.get(&q).is_some_and(|n| matches!(n.stage, Stage::Decorating | Stage::Featured))),
+                    Stage::Decorating | Stage::Featured => false,
+                    Stage::Full => !g.wanted.contains_key(&p),
+                };
+                if out {
+                    drop_them.push(p);
+                } else if g.open.remove(&p) {
+                    g.cold.push(p);
+                }
+            }
+            for p in drop_them {
+                g.slots.remove(&p);
+                g.open.remove(&p);
+            }
+            if g.slots.capacity() > 1024 && g.slots.len() * 4 < g.slots.capacity() {
+                g.slots.shrink_to_fit();
+            }
+            for (p, s) in &mut g.slots {
+                s.prio = if urgent.contains(p) { 0 } else { rank(*p) };
+            }
+            // A chunk that stays but is not needed now is queued again by the next request
+            // around it (`plan`).
+            let (slots, wanted) = (&g.slots, &g.wanted);
+            let requeue = |q: &mut BTreeSet<(u64, i32, i32)>, prio: &dyn Fn(ChunkPos) -> Option<u64>| {
+                *q = q.iter().filter_map(|&(_, x, z)| prio(ChunkPos { x, z }).map(|n| (n, x, z))).collect();
+            };
+            requeue(&mut g.terrain_q, &|p| slots.get(&p).map(|s| s.prio));
+            requeue(&mut g.features_q, &|p| slots.get(&p).filter(|_| needed(p, 2)).map(|s| s.prio));
+            requeue(&mut g.full_q, &|p| wanted.get(&p).copied());
+            g.plan_q = g.plan_q.iter().filter_map(|(p, _)| wanted.get(p).map(|n| (*p, *n))).collect();
+        }
+        if !gone.is_empty() {
+            log::debug!("called off {} chunk(s) nobody is near any more", gone.len());
+            self.done.notify_all();
+            host.called_off(&gone);
+        }
+        self.work.notify_all();
     }
 
     /// (chunks in the pipeline, chunks asked for) for diagnostics.
@@ -941,7 +1127,7 @@ pub fn from_chunk(c: &Chunk, cx: i32, cz: i32) -> Proto {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::world::worldgen::biome::{self, Source};
 
@@ -1019,7 +1205,7 @@ mod tests {
         assert_eq!(wrong, 0);
     }
 
-    fn rss_kb() -> u64 {
+    pub fn rss_kb() -> u64 {
         std::fs::read_to_string("/proc/self/status").ok().and_then(|s| s.lines().find(|l| l.starts_with("VmRSS")).and_then(|l| l.split_whitespace().nth(1)?.parse().ok())).unwrap_or(0)
     }
 
