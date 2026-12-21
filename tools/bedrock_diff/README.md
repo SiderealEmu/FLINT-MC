@@ -1,0 +1,136 @@
+# bedrock_diff
+
+Finds Bedrock bugs without a phone. It plays the same scripted sessions against Mojang's
+Bedrock Dedicated Server (the reference) and against Flint, with a client that behaves like
+the real game, and reports every difference in what the two servers send.
+
+The earlier Bedrock bots only asked "did the packet decode and did the bot get an item".
+They used lenient decoders (an unknown packet id passed silently), never simulated gravity
+or collisions, and had nothing to compare Flint with. The first join from a real iPhone
+then found wrong packet ids, a player with no gravity and missing block shapes in an
+afternoon. Run against that build, bedrock_diff reports all of them.
+
+## What it checks
+
+- **Strict decoding.** Every packet a server sends must be a packet of protocol 2259, decode
+  with [gophertunnel](https://github.com/sandertv/gophertunnel)'s codec, and leave no bytes
+  over. Chunk payloads are decoded down to the palettes, biomes and block entities.
+- **Field by field comparison.** Each packet is turned into a tree of named fields (entity
+  data keys and flags by name, entity ids as roles such as `self` or `player:Bob`) and
+  compared with what Mojang's server sent in the same step of the same script: values,
+  packets only one side sends, and how often.
+- **Behaviour checks.** The client moves the way the game does (it predicts gravity, jumping,
+  walking and sprinting from the flags and attributes the server gave it, collides with the
+  blocks the server sent, and reports the result in PlayerAuthInput every tick), so a server
+  that leaves out the gravity flag or the walking speed fails "a player put in the air falls
+  and lands". Scripts also check digging times, pickups, placing, inventory moves, deaths
+  and so on, and the same checks must pass on Mojang's server.
+- **Measures.** Numbers such as "blocks walked in two seconds" are compared with the
+  reference within a tolerance.
+
+## Running it
+
+```sh
+cd tools/bedrock_diff
+go build -o bedrock_diff .
+BDS_EULA=accept ./fetch_bds.sh bds        # Mojang's server 1.26.71, about 330 MB, not committed
+./bedrock_diff run -flint ../../target/release/flint -bds bds
+```
+
+`fetch_bds.sh` downloads the server from minecraft.net; doing so accepts the
+[Minecraft EULA](https://www.minecraft.net/eula). A copy unpacked by hand works too
+(`-bds <folder with bedrock_server>`). Mojang's files are never committed: `bds/` is in
+`.gitignore`, and CI keeps its download in the Actions cache.
+
+```
+bedrock_diff run -flint <binary> [-bds <dir>] [-only join,move] [-out dir] [-expected file]
+bedrock_diff report [-out dir] [-expected file]     # report an earlier run again
+bedrock_diff list                                   # the scripts
+```
+
+- Without `-bds`, Flint is tested alone: strict decoding and the checks, no comparison.
+- Without `-flint`, the scripts run against Mojang's server alone, which is how a new script
+  is proved right before Flint is held to it.
+- The run prints each check, then the differences, and exits 1 if a check failed, a packet
+  failed strict decoding, or a difference is not in `expected_diffs.txt`.
+- `-out` (default `bedrock_diff_out`) gets each server's folder and log, `report.txt` (every
+  difference, also the accepted ones), `diffs.json`, and one `.jsonl` file per client and
+  server with every packet as named fields, for looking into a difference by hand. Packets
+  that decode but are not the bytes a standard encoder writes also carry both in hex.
+
+Both servers run on this machine on free ports (TCP and UDP, from 19250) with fresh flat
+worlds, sign-in off, mob spawning, time and weather stopped. The machine needs a network
+address that is not loopback, because WebRTC does not pair loopback candidates.
+
+## Reading a difference
+
+```
+DIFF move@Watcher/sprint/SetActorData[player:Mover] (never-sent)
+     mojang sent 3 | flint never sent
+```
+
+is: in the `move` script, as seen by the client named Watcher, during the `sprint` step,
+Mojang's server sent three SetActorData packets about the other player and Flint none.
+`(value)` is a field with another value, `(missing)`/`(extra)` a field or list entry only one
+side has, `(count)` a packet both send but not equally often, `(strict)` a packet that fails
+strict decoding, `(encoding)` one that decodes but is encoded unusually, `(check)` a failed
+check.
+
+Then decide which it is:
+
+1. **A bug in Flint.** Fix it; the difference goes away.
+2. **Fine as it is.** Add a line to [`expected_diffs.txt`](expected_diffs.txt) with the
+   reason. Lines are `pattern  # reason`, with `*` for any text; a reason is required.
+3. **A gap for later.** Add the line with a reason that starts with `TODO:`. Those lines are
+   the list of known Bedrock gaps: `grep TODO expected_diffs.txt`.
+
+A line that no longer matches anything is reported as a note, so the list shrinks as Flint
+gets closer to the reference.
+
+## The scripts
+
+`bedrock_diff list` prints them; they live in `scenarios.go` and `scenarios2.go`.
+
+| Script | What it plays |
+| --- | --- |
+| `join` | join, receive the world, come to rest on the ground |
+| `move` | fall, walk, jump and sprint while a second player watches |
+| `break` | dig a grass block with bare hands, pick up the drop, place it back |
+| `falldamage` | fall fifteen blocks and take the damage |
+| `players` | a second player arrives, sneaks, swings, chats and leaves |
+| `inventory` | open the inventory, move a stack, drop an item, close |
+| `gamemode` | survival to creative and back |
+| `death` | die, see the death screen, respawn |
+| `sky` | time and weather changes |
+| `give` | 36 kinds of item arrive in the inventory |
+| `summon` | 12 kinds of mob appear |
+
+A script is a function that gets an `Env`: `Join` a client, `Console` a command on the
+server (give both servers' spelling when they differ), `Phase` to name the step that
+follows, `Check` and `Measure` for results. Each script works at its own spot in the world
+so scripts do not disturb each other, and declares the mobs it summons so that stray ones
+are left out of the comparison. Prove a new script on Mojang's server first
+(`run -bds bds -only name`).
+
+## What the client does like the real game
+
+Learned from Mojang's server, which is strict about them:
+
+- It answers the resource pack steps, asks for chunks by radius and requests sub chunks in
+  batches when the server sends empty columns.
+- Mojang's server gives the real spawn position in `Respawn`, not in StartGame, and ignores
+  a player's movement until the client has sent `ServerBoundLoadingScreen` start and end.
+- It sends PlayerAuthInput every 50 ms with the input flags the game sets (vertical
+  collision on the ground, start/stop sprinting and sneaking, handled teleport), block
+  actions for digging (start, a crack every tick for the time the block takes, predict
+  destroy, then the item interaction), and item stack requests for inventory moves.
+- Positions travel as 32-bit floats, so collisions use a small tolerance.
+
+It is still not the real game: it draws nothing, so textures, models, sounds actually
+heard and anything the game decides from its own data files are not covered. A difference
+it reports says "Flint is not doing what Mojang's server does here", which is where to look.
+
+## Regenerating names
+
+`names.go` (entity data keys and flags by name) is generated from gophertunnel's constants
+with `python3 gen_names.py <gophertunnel>/minecraft/protocol` after a protocol update.

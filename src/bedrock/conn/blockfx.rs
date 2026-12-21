@@ -127,6 +127,24 @@ impl Conn {
                     }
                 }
             }
+            // The record's name over the hotbar, as Java clients show on their own.
+            Fx::NowPlaying { song } => {
+                if let Some(s) = crate::game::blockfx::tables::song(*song) {
+                    let name = format!("%item.record_{}.desc", s.name);
+                    self.send(TEXT, |b| {
+                        b.bool(true); // translated
+                        b.u8(2); // category: message with parameters
+                        b.u8(4); // jukebox popup
+                        b.str("record.nowPlaying");
+                        b.uvar(1);
+                        b.str(&name);
+                        b.bool(false); // not queued behind the popup showing
+                        b.str(""); // xuid
+                        b.str(""); // platform chat id
+                        b.bool(false); // no filtered message
+                    });
+                }
+            }
             Fx::BedrockSound { name, pos, volume, pitch } => {
                 if self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
                     self.play_sound(name, [pos[0] as f32, pos[1] as f32, pos[2] as f32], *volume, *pitch);

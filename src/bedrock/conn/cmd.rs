@@ -481,12 +481,14 @@ impl Conn {
                 self.teleport(*pos);
                 self.update_chunks();
             }
-            CmdEvent::Particle { particle, pos, delta, count, .. } => {
+            CmdEvent::Particle { particle, force, pos, delta, count, .. } => {
                 if particle.bedrock.is_empty() {
                     return;
                 }
-                // Bedrock spawns one effect per packet: spread them here, at most 64.
+                // Bedrock spawns one effect per packet: spread them here, at most 64 (fewer
+                // on a device that is tuned down, unless the command forces them).
                 let n = (*count).clamp(1, 64);
+                let n = if *force { n } else { self.tune.tuner.particle_count(n) };
                 for _ in 0..n {
                     let mut p = [pos[0] as f32, pos[1] as f32, pos[2] as f32];
                     if *count > 0 {
@@ -671,12 +673,20 @@ fn command_block_actor(pos: [i32; 3], state: u16, data: &Compound) -> Compound {
     a
 }
 
-/// `CommandBlockUpdate`: the editor's settings for a command block, as the request the
-/// game handles for both editions (None for a command block minecart, which Flint has not
-/// got). Bedrock numbers the modes impulse, repeating, chain.
+/// `CommandBlockUpdate`: the editor's settings for a command block or a command block
+/// minecart, as the request the game handles for both editions. Bedrock numbers the
+/// modes impulse, repeating, chain.
 pub(super) fn command_block_update(id: i32, r: &mut Reader) -> DResult<Option<ToGame>> {
     if !r.bool()? {
-        return Ok(None);
+        // A command block minecart's screen: its runtime id, the command, then the last
+        // output, two names and whether to track output.
+        let entity = r.uvar64()? as i32;
+        let command = r.str(32767)?.to_string();
+        for _ in 0..3 {
+            r.str(32767)?;
+        }
+        let track_output = r.bool()?;
+        return Ok(Some(ToGame::CartCommand { id, entity, command, track_output }));
     }
     let pos = [r.zz32()?, r.zz32()?, r.zz32()?];
     let mode = match r.uvar()? {
@@ -720,8 +730,16 @@ mod command_block_tests {
         let Some(ToGame::SetCommandBlock { id, pos, command, mode, track_output, conditional, automatic }) = got else { panic!("a request") };
         assert_eq!((id, pos, command.as_str(), mode), (9, [3, -60, -7], "say hi", 0));
         assert!(track_output && conditional && automatic);
-        // A command block minecart is ignored.
-        assert!(command_block_update(9, &mut Reader::new(&[0, 2])).unwrap().is_none());
+        // A command block minecart's screen names the cart by its runtime id.
+        let mut b: Vec<u8> = vec![0, 41];
+        for s in ["say cart", "", "", ""] {
+            b.uvar(s.len() as u32);
+            b.extend_from_slice(s.as_bytes());
+        }
+        b.bool(false);
+        let got = command_block_update(9, &mut Reader::new(&b)).unwrap();
+        let Some(ToGame::CartCommand { id, entity, command, track_output }) = got else { panic!("a cart request") };
+        assert_eq!((id, entity, command.as_str(), track_output), (9, 41, "say cart", false));
     }
 
     #[test]

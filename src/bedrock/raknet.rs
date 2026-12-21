@@ -181,6 +181,8 @@ pub struct Session {
     split_id: u16,
     /// Frames waiting to be packed into datagrams (and for room in the window).
     queue: VecDeque<Vec<u8>>,
+    /// Bytes in `queue`.
+    queued: usize,
     unacked: BTreeMap<u32, Sent>,
     pending_out: Vec<Vec<u8>>,
     rto: Duration,
@@ -215,6 +217,7 @@ impl Session {
             order_index: 0,
             split_id: 0,
             queue: VecDeque::new(),
+            queued: 0,
             unacked: BTreeMap::new(),
             pending_out: Vec::new(),
             rto: Duration::from_millis(300),
@@ -451,7 +454,18 @@ impl Session {
     }
 
     fn push_frame(&mut self, f: Vec<u8>) {
+        self.queued += f.len();
         self.queue.push_back(f);
+    }
+
+    /// Bytes waiting for room in the congestion window (not yet on the wire).
+    pub fn backlog(&self) -> usize {
+        self.queued
+    }
+
+    /// The smoothed round trip, once measured.
+    pub fn rtt(&self) -> Option<Duration> {
+        self.srtt
     }
 
     fn rtt_sample(&mut self, rtt: Duration) {
@@ -547,6 +561,7 @@ impl Session {
                 cur.extend_from_slice(&[FLAG_VALID | 0x04, 0, 0, 0]);
             }
             let Some(f) = self.queue.pop_front() else { break };
+            self.queued -= f.len();
             cur.extend_from_slice(&f);
         }
         if !cur.is_empty() {

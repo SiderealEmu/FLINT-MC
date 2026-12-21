@@ -1,4 +1,4 @@
-// The Flint plugin format, version 0.2.
+// The Flint plugin format, version 0.3.
 //
 // A Flint plugin is one WebAssembly component (a `.wasm` file) that targets the `plugin`
 // world below. Put it in the server's `plugins/` folder and it loads at start-up (or with
@@ -15,10 +15,14 @@
 // reset), which both editions show the same way. Data (entity data, block entity data,
 // item components) is SNBT text, the form vanilla's `/data` command prints and takes.
 //
+// A plugin can add items of its own (`content`, at the end of this file). It says what
+// the item is once: a name and a picture. Flint builds a resource pack for each edition
+// from that and sends it to players as they join, so they still install nothing.
+//
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.2.0;
+package flint:plugin@0.3.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -68,7 +72,8 @@ interface types {
     /// A stack of items. Only `id` and `count` are needed (the SDK's `ItemStack::new`
     /// fills in the rest).
     record item-stack {
-        /// The vanilla item id, `minecraft:diamond_sword`.
+        /// The item id: a vanilla one, `minecraft:diamond_sword`, or a plugin's own item,
+        /// `gems:ruby` (see `custom-item`).
         id: string,
         count: u8,
         /// A custom name, with `§` codes.
@@ -190,6 +195,32 @@ interface types {
         /// The operator level a player needs to use it (0: everyone). The console may
         /// always use it.
         op-level: u8,
+    }
+
+    /// An item of the plugin's own, which exists on this server only. Players of both
+    /// editions see it with its own picture and name, stack it, drop it, trade it and
+    /// keep it in chests like any item. It does nothing by itself: the plugin gives it
+    /// meaning through events (`on-interact` and the others carry the item).
+    record custom-item {
+        /// Its name within the plugin: lowercase letters, digits and `_`. The plugin
+        /// `gems` with an item named `ruby` makes `gems:ruby`, the id its stacks carry.
+        name: string,
+        /// The name players see.
+        display-name: string,
+        /// The picture: the bytes of a PNG file, square (16x16 is the game's own size;
+        /// up to 512x512). In Rust: `include_bytes!("ruby.png")`.
+        texture: list<u8>,
+        /// How many fit in one slot, 1 to 64.
+        max-stack: u8,
+        /// Held like a tool or a sword instead of like a small thing.
+        handheld: bool,
+        /// Shimmers like an enchanted item.
+        glint: bool,
+    }
+
+    /// What a plugin adds to the game itself.
+    record content {
+        items: list<custom-item>,
     }
 
     /// A plugin's answer to an event.
@@ -543,12 +574,18 @@ interface events {
 
 /// What every Flint plugin is.
 world plugin {
-    use types.{plugin-info};
+    use types.{plugin-info, content};
     import server;
     export events;
 
     /// Who the plugin is. Called once, first.
     export info: func() -> plugin-info;
+    /// The items the plugin adds to the game (the SDK answers "none" for a plugin that
+    /// leaves it out). Called once while the server starts, before `enable` and before
+    /// the world is open: the server is not there yet, so calls into it do nothing. What
+    /// a plugin adds is fixed until the server restarts: `/plugins reload` reloads the
+    /// plugin's code but keeps the items the server started with.
+    export content: func() -> content;
     /// Start up: register commands, schedule tasks, read the config. An error stops the
     /// plugin from loading and is logged.
     export enable: func() -> result<_, string>;

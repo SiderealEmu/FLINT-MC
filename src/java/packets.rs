@@ -180,6 +180,7 @@ pub mod sb {
     pub const RECIPE_BOOK_SEEN_RECIPE: i32 = 48;
     pub const SET_CARRIED_ITEM: i32 = 54;
     pub const SET_COMMAND_BLOCK: i32 = 55;
+    pub const SET_COMMAND_MINECART: i32 = 56;
     pub const SET_CREATIVE_MODE_SLOT: i32 = 57;
     pub const USE_ITEM_ON: i32 = 66;
     pub const USE_ITEM: i32 = 67;

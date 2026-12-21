@@ -1,0 +1,102 @@
+# Hoppers and vehicles with chests: a hopper filling a chest cart under it, a hopper
+# emptying a chest cart standing on it, a hopper cart emptying a chest over it, a hopper cart
+# picking up items lying beside it, a hopper cart switched off by a live activator rail, a
+# hopper filling a chest boat, a hopper emptying a hopper cart, a dropper pushing into a
+# chest cart, a chest cart rolling over a row of hoppers, and a hopper cart rolling under a
+# row of chests.
+area 3184 -16 3279 79
+# a: hopper over a chest cart
+cmd setblock 3201 -60 4 rail[shape=east_west]
+cmd setblock 3201 -59 4 hopper[facing=down]{Items:[{Slot:0b,id:"minecraft:stone",count:10}]}
+# b: chest cart standing on a hopper
+cmd setblock 3201 -60 8 hopper[facing=down]
+cmd setblock 3201 -59 8 rail[shape=east_west]
+# c: hopper cart under a chest
+cmd setblock 3201 -60 12 rail[shape=east_west]
+cmd setblock 3201 -59 12 chest[facing=north]{Items:[{Slot:0b,id:"minecraft:stone",count:20},{Slot:5b,id:"minecraft:dirt",count:20}]}
+# d: hopper cart beside lying items
+cmd setblock 3201 -60 16 rail[shape=east_west]
+# e: hopper cart switched off, under a chest
+cmd setblock 3201 -61 20 redstone_block
+cmd setblock 3201 -60 20 activator_rail[shape=east_west,powered=true]
+cmd setblock 3201 -59 20 chest[facing=north]{Items:[{Slot:0b,id:"minecraft:stone",count:20}]}
+# f: hopper over a chest boat
+cmd setblock 3201 -59 24 hopper[facing=down]{Items:[{Slot:0b,id:"minecraft:stone",count:10}]}
+# g: hopper cart standing on a hopper
+cmd setblock 3201 -60 28 hopper[facing=down]
+cmd setblock 3201 -59 28 rail[shape=east_west]
+# h: dropper facing a chest cart
+cmd setblock 3201 -60 32 dropper[facing=east]{Items:[{Slot:0b,id:"minecraft:stone",count:10}]}
+cmd setblock 3202 -60 32 rail[shape=north_south]
+# j: a chest cart rolling over a row of hoppers
+cmd fill 3201 -60 40 3215 -60 40 stone
+cmd fill 3205 -60 40 3207 -60 40 hopper[facing=down]
+cmd fill 3201 -59 40 3215 -59 40 rail[shape=east_west]
+# k: a hopper cart rolling under a row of chests
+cmd fill 3201 -60 44 3215 -60 44 rail[shape=east_west]
+cmd setblock 3205 -59 44 barrel{Items:[{Slot:0b,id:"minecraft:stone",count:64}]}
+cmd setblock 3206 -59 44 barrel{Items:[{Slot:0b,id:"minecraft:dirt",count:64}]}
+cmd setblock 3207 -59 44 barrel{Items:[{Slot:0b,id:"minecraft:sand",count:64}]}
+step 10
+cmd summon chest_minecart 3201.5 -60 4.5 {Tags:["a"]}
+cmd summon chest_minecart 3201.5 -59 8.5 {Tags:["b"],Items:[{Slot:0b,id:"minecraft:stone",count:10},{Slot:3b,id:"minecraft:dirt",count:10}]}
+cmd summon hopper_minecart 3201.5 -60 12.5 {Tags:["c"]}
+cmd summon hopper_minecart 3201.5 -60 16.5 {Tags:["d"]}
+cmd summon item 3202.2 -60 16.5 {Tags:["d1"],Item:{id:"minecraft:stone",count:3}}
+cmd summon item 3200.8 -60 16.5 {Tags:["d2"],Item:{id:"minecraft:dirt",count:5}}
+cmd summon hopper_minecart 3201.5 -60 20.5 {Tags:["e"]}
+cmd summon oak_chest_boat 3201.5 -60 24.5 {Tags:["f"]}
+cmd summon hopper_minecart 3201.5 -59 28.5 {Tags:["g"],Items:[{Slot:0b,id:"minecraft:stone",count:10}]}
+cmd summon chest_minecart 3202.5 -60 32.5 {Tags:["h"]}
+cmd summon chest_minecart 3202.5 -59 40.5 {Tags:["j"],Motion:[0.1d,0.0d,0.0d],Items:[{Slot:0b,id:"minecraft:stone",count:64}]}
+cmd summon hopper_minecart 3202.5 -60 44.5 {Tags:["k"],Motion:[0.2d,0.0d,0.0d]}
+probe a.cart data get entity @e[tag=a,limit=1] Items[0].count
+probe a.hopper data get block 3201 -59 4 Items[0].count
+probe a.cool data get block 3201 -59 4 TransferCooldown
+probe b.cart0 data get entity @e[tag=b,limit=1] Items[0].count
+probe b.cart1 data get entity @e[tag=b,limit=1] Items[1].count
+probe b.hopper0 data get block 3201 -60 8 Items[0].count
+probe b.hopper1 data get block 3201 -60 8 Items[1].count
+probe c.cart0 data get entity @e[tag=c,limit=1] Items[0].count
+probe c.cart1 data get entity @e[tag=c,limit=1] Items[1].count
+probe c.chest0 data get block 3201 -59 12 Items[0].count
+probe c.chest1 data get block 3201 -59 12 Items[1].count
+probe d.cart0 data get entity @e[tag=d,limit=1] Items[0].count
+probe d.cart1 data get entity @e[tag=d,limit=1] Items[1].count
+probe d.items execute if entity @e[type=item,x=3199,y=-61,z=15,dx=4,dy=3,dz=2]
+probe all.items execute if entity @e[type=item,x=3190,y=-64,z=0,dx=40,dy=20,dz=60]
+probe all.others execute if entity @e[type=!item,type=!player,x=3190,y=-64,z=0,dx=40,dy=20,dz=60]
+probe e.cart data get entity @e[tag=e,limit=1] Items
+probe e.on data get entity @e[tag=e,limit=1] Enabled
+probe f.boat data get entity @e[tag=f,limit=1] Items[0].count
+probe f.hopper data get block 3201 -59 24 Items[0].count
+probe g.cart data get entity @e[tag=g,limit=1] Items[0].count
+probe g.hopper data get block 3201 -60 28 Items[0].count
+probe h.cart data get entity @e[tag=h,limit=1] Items[0].count
+probe h.dropper data get block 3201 -60 32 Items[0].count
+probe j.pos data get entity @e[tag=j,limit=1] Pos
+probe j.cart data get entity @e[tag=j,limit=1] Items[0].count
+probe j.h1 data get block 3205 -60 40 Items[0].count
+probe j.h2 data get block 3206 -60 40 Items[0].count
+probe j.h3 data get block 3207 -60 40 Items[0].count
+probe k.pos data get entity @e[tag=k,limit=1] Pos
+probe k.cart0 data get entity @e[tag=k,limit=1] Items[0].count
+probe k.cart1 data get entity @e[tag=k,limit=1] Items[1].count
+probe k.cart2 data get entity @e[tag=k,limit=1] Items[2].count
+probe k.b1 data get block 3205 -59 44 Items[0].count
+probe k.b2 data get block 3206 -59 44 Items[0].count
+probe k.b3 data get block 3207 -59 44 Items[0].count
+step 30
+cmd setblock 3201 -60 31 redstone_block
+step 10
+cmd setblock 3201 -60 31 air
+step 4
+cmd setblock 3201 -60 31 redstone_block
+step 80
+# (emptied first: a broken chest spills its stacks in pieces of random size)
+cmd execute as @e[type=!player,x=3190,y=-64,z=0,dx=40,dy=20,dz=60] run data remove entity @s Items
+cmd kill @e[type=!player,x=3190,y=-64,z=0,dx=40,dy=20,dz=60]
+cmd fill 3195 -60 0 3220 -56 50 air
+cmd fill 3195 -61 0 3220 -61 50 grass_block
+step 2
+cmd kill @e[type=item,x=3190,y=-64,z=0,dx=40,dy=20,dz=60]

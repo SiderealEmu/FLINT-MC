@@ -159,6 +159,9 @@ pub struct World {
     tickers: Mutex<HashMap<ChunkPos, Vec<[i32; 3]>>>,
     /// Bumped whenever `tickers` changes.
     tickers_version: AtomicU32,
+    /// Bumped whenever a block entity's data is replaced (`set_block_entity`), so code that
+    /// keeps a parsed copy of one (spawners) notices when something else rewrote it.
+    be_epoch: AtomicU32,
     /// Nether portal blocks in loaded chunks (vanilla keeps them as points of interest).
     /// Found by looking at section palettes when a chunk loads, so chunks without portals
     /// cost a few comparisons, and kept up to date as blocks change.
@@ -405,6 +408,7 @@ impl World {
             tickers: Mutex::new(HashMap::new()),
             portals: Mutex::new(HashMap::new()),
             tickers_version: AtomicU32::new(0),
+            be_epoch: AtomicU32::new(0),
             ticks: Mutex::new(ticks::Ticks::default()),
             post_pending: Mutex::new(Vec::new()),
             game_time: AtomicU64::new(data.int("Time").unwrap_or(0).max(0) as u64),
@@ -474,6 +478,7 @@ impl World {
             tickers: Mutex::new(HashMap::new()),
             portals: Mutex::new(HashMap::new()),
             tickers_version: AtomicU32::new(0),
+            be_epoch: AtomicU32::new(0),
             ticks: Mutex::new(ticks::Ticks::default()),
             post_pending: Mutex::new(Vec::new()),
             game_time: AtomicU64::new(overworld.game_time()),
@@ -1228,6 +1233,12 @@ impl World {
         l.generated.store(false, Ordering::Release);
         *l.java.write() = None;
         *l.bedrock.write() = None;
+        self.be_epoch.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// How many times `set_block_entity` has replaced a block entity's data.
+    pub fn block_entity_epoch(&self) -> u32 {
+        self.be_epoch.load(Ordering::Relaxed)
     }
 
     /// `set_block_entity` for data clients never see (what a sculk sensor last heard): the

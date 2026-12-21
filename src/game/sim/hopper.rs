@@ -1,6 +1,8 @@
 //! Hoppers moving items, ported from vanilla 26.4.1 `HopperBlockEntity`: every 8 ticks a
 //! hopper pushes one item into the block it faces and pulls one item out of the block above
-//! it (or picks up items lying on top of it).
+//! it (or picks up items lying on top of it). Where there is no block inventory, a vehicle
+//! with a chest standing in that space (a chest or hopper minecart, a chest boat) is one.
+//! A hopper minecart pulls the same way, every tick.
 //!
 //! Blocks with sided inventories follow vanilla's `WorldlyContainer` rules: a furnace takes
 //! its input from above and fuel from the sides and gives its output (and empty buckets)
@@ -37,26 +39,45 @@ pub(super) enum Face {
     Side,
 }
 
-/// A block inventory as hoppers see it (vanilla `Container`): one block, or both halves of
-/// a double chest with the right half's slots first (`CompoundContainer`).
+/// An inventory as hoppers see it (vanilla `Container`): one block, both halves of a double
+/// chest with the right half's slots first (`CompoundContainer`), or the chest of a vehicle
+/// (a chest or hopper minecart, a chest boat).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Inv {
     parts: [[i32; 3]; 2],
     double: bool,
     pub(super) ty: &'static str,
+    /// A vehicle's chest instead of a block: the entity's id and its slot count.
+    vehicle: Option<(i32, u8)>,
 }
+
+/// `Inv::ty` of a vehicle's chest (no block entity is called this).
+const VEHICLE: &str = "vehicle";
 
 impl Inv {
     fn one(pos: [i32; 3], ty: &'static str) -> Inv {
-        Inv { parts: [pos, pos], double: false, ty }
+        Inv { parts: [pos, pos], double: false, ty, vehicle: None }
+    }
+
+    fn of_vehicle(id: i32, slots: usize) -> Inv {
+        Inv { parts: [[0; 3]; 2], double: false, ty: VEHICLE, vehicle: Some((id, slots as u8)) }
     }
 
     fn cells(&self) -> &[[i32; 3]] {
-        if self.double { &self.parts } else { &self.parts[..1] }
+        if self.vehicle.is_some() {
+            &[]
+        } else if self.double {
+            &self.parts
+        } else {
+            &self.parts[..1]
+        }
     }
 
     fn size(&self) -> usize {
-        container::size_of(self.ty) * if self.double { 2 } else { 1 }
+        match self.vehicle {
+            Some((_, n)) => n as usize,
+            None => container::size_of(self.ty) * if self.double { 2 } else { 1 },
+        }
     }
 
     /// Which block and which of its slots a slot number means.
@@ -75,14 +96,17 @@ impl Inv {
             ("brewing_stand", Face::Up) => &[3],
             ("brewing_stand", Face::Down) => &[0, 1, 2, 3],
             ("brewing_stand", Face::Side) => &[0, 1, 2, 4],
-            _ => &ALL_SLOTS[..self.size().min(54)],
+            _ => match super::composter::container_slots(self.ty, face == Face::Up, face == Face::Down) {
+                Some(slots) => slots,
+                None => &ALL_SLOTS[..self.size().min(54)],
+            },
         }
     }
 }
 
 /// Block entity types hoppers move items in and out of.
 fn reachable(ty: &str) -> bool {
-    matches!(ty, "chest" | "trapped_chest" | "barrel" | "shulker_box" | "dispenser" | "dropper" | "hopper" | "furnace" | "blast_furnace" | "smoker" | "brewing_stand" | "crafter")
+    matches!(ty, "chest" | "trapped_chest" | "barrel" | "shulker_box" | "dispenser" | "dropper" | "hopper" | "furnace" | "blast_furnace" | "smoker" | "brewing_stand" | "crafter" | "jukebox")
 }
 
 /// Vanilla `BlockState.isCollisionShapeFullBlock`.
@@ -98,6 +122,10 @@ impl Sim {
         let [x, y, z] = pos;
         let state = self.world.get_block(x, y, z);
         let r = registry();
+        // A composter has no block entity, yet hoppers fill and empty it (composter.rs).
+        if let Some(ty) = super::composter::container_of(state) {
+            return Some(Inv::one(pos, ty));
+        }
         let ty = crate::data::block_entities::of_block(r.block_of(state).name)?;
         if !reachable(ty) {
             return None;
@@ -120,14 +148,76 @@ impl Sim {
         Some(inv)
     }
 
+    /// Vanilla `getContainerAt`: the block's inventory, or else a vehicle with a chest
+    /// standing in the block's space.
+    pub(super) fn container_at(&mut self, pos: [i32; 3]) -> Option<Inv> {
+        if let Some(inv) = self.hopper_inv(pos) {
+            return Some(inv);
+        }
+        self.vehicle_inv([pos[0] as f64 + 0.5, pos[1] as f64 + 0.5, pos[2] as f64 + 0.5])
+    }
+
+    /// Vanilla `getEntityContainer`: a living vehicle with a chest that touches the cube of
+    /// side one around a point, one at random when there are several. Reaching into a loot
+    /// chest fills it.
+    pub(super) fn vehicle_inv(&mut self, c: [f64; 3]) -> Option<Inv> {
+        if self.mobs.chests.is_empty() {
+            return None;
+        }
+        let area = Aabb { min: [c[0] - 0.5, c[1] - 0.5, c[2] - 0.5], max: [c[0] + 0.5, c[1] + 0.5, c[2] + 0.5] };
+        // In id order (the set's), so the pick does not hang on how the mobs are stored.
+        let mut found: Vec<i32> = Vec::new();
+        let mut gone: Vec<i32> = Vec::new();
+        for &id in &self.mobs.chests {
+            match self.mobs.list.get(&id) {
+                Some(m) if !m.removed && m.bb().intersects(&area) => found.push(id),
+                Some(_) => {}
+                None => gone.push(id),
+            }
+        }
+        for id in gone {
+            self.mobs.chests.remove(&id);
+        }
+        let id = match found.len() {
+            0 => return None,
+            1 => found[0],
+            n => found[fastrand::usize(..n)],
+        };
+        self.unpack_vehicle_loot(id);
+        let slots = self.mobs.list.get(&id).and_then(|m| mob::vehicle::chest(m)).map(|c| c.items.len())?;
+        Some(Inv::of_vehicle(id, slots))
+    }
+
     pub(super) fn inv_get(&self, inv: &Inv, slot: usize) -> ItemStack {
+        if let Some((id, _)) = inv.vehicle {
+            return self.mobs.list.get(&id).and_then(|m| mob::vehicle::chest(m)).and_then(|c| c.items.get(slot)).cloned().unwrap_or_default();
+        }
         let (p, i) = inv.cell(slot);
+        if inv.ty.starts_with("composter") {
+            return self.composter_stack(p, inv.ty);
+        }
         self.containers.get(&p).and_then(|c| c.items.get(i)).cloned().unwrap_or_default()
     }
 
     /// Replace a slot's stack (vanilla `setItem`, so a furnace given new input restarts).
     pub(super) fn inv_put(&mut self, inv: &Inv, slot: usize, new: ItemStack) {
+        if let Some((id, _)) = inv.vehicle {
+            if let Some(c) = self.mobs.list.get_mut(&id).and_then(|m| mob::vehicle::chest_mut(m)) {
+                if let Some(s) = c.items.get_mut(slot) {
+                    *s = new;
+                    c.version = c.version.wrapping_add(1);
+                }
+            }
+            return;
+        }
         let (p, i) = inv.cell(slot);
+        if inv.ty.starts_with("composter") {
+            return self.composter_put(p, inv.ty, new);
+        }
+        if inv.ty == "jukebox" {
+            // A disc put in starts playing; taken out, the music stops (jukebox.rs).
+            return self.jukebox_set(p, new);
+        }
         let Some(c) = self.containers.get_mut(&p) else { return };
         let Some(old) = c.items.get(i).cloned() else { return };
         if let Some(m) = &mut c.machine {
@@ -140,6 +230,9 @@ impl Sim {
     }
 
     fn inv_empty(&self, inv: &Inv) -> bool {
+        if let Some((id, _)) = inv.vehicle {
+            return self.mobs.list.get(&id).and_then(|m| mob::vehicle::chest(m)).is_none_or(|c| c.items.iter().all(|s| s.is_empty()));
+        }
         inv.cells().iter().all(|p| self.containers.get(p).is_none_or(|c| c.items.iter().all(|s| s.is_empty())))
     }
 
@@ -168,6 +261,8 @@ impl Sim {
                 _ => machine::is_potion_input(s) && self.inv_get(inv, slot).is_empty(),
             },
             "shulker_box" => !s.info().name.ends_with("shulker_box"),
+            "composter_in" | "composter_out" | "composter_full" => self.composter_accepts(inv.parts[0], inv.ty, s),
+            "jukebox" => self.jukebox_accepts(inv.parts[0], s),
             "crafter" => match self.containers.get(&inv.parts[0]) {
                 Some(c) => match &c.machine {
                     Some(Machine::Crafter(m)) => m.accepts(&c.items, slot),
@@ -297,7 +392,7 @@ impl Sim {
     fn hopper_eject(&mut self, me: &Inv, facing: &str) -> bool {
         let [x, y, z] = me.parts[0];
         let (dx, dy, dz) = place::facing_step(facing);
-        let Some(target) = self.hopper_inv([x + dx, y + dy, z + dz]) else { return false };
+        let Some(target) = self.container_at([x + dx, y + dy, z + dz]) else { return false };
         // The item goes in through the target's face opposite the hopper's facing.
         let face = if facing == "down" { Face::Up } else { Face::Side };
         if self.inv_full(&target, face) {
@@ -316,21 +411,12 @@ impl Sim {
         false
     }
 
-    /// Vanilla `suckInItems`: one item out of the block above, or dropped items on top.
+    /// Vanilla `suckInItems`: one item out of the block above (or a vehicle's chest standing
+    /// there), or dropped items on top.
     fn hopper_suck(&mut self, me: &Inv) -> bool {
         let [x, y, z] = me.parts[0];
-        if let Some(src) = self.hopper_inv([x, y + 1, z]) {
-            for &slot in src.slots(Face::Down) {
-                let s = self.inv_get(&src, slot);
-                if s.is_empty() || !Self::inv_gives(&src, slot, &s, Face::Down) {
-                    continue;
-                }
-                if self.inv_add(Some(&src), me, s.with_count(1), None).is_empty() {
-                    self.inv_put(&src, slot, s.with_count(s.count - 1));
-                    return true;
-                }
-            }
-            return false;
+        if let Some(src) = self.container_at([x, y + 1, z]) {
+            return self.inv_pull(&src, me);
         }
         let above = self.world.get_block(x, y + 1, z);
         if full_block(above) && !tags().block("does_not_block_hoppers").is_some_and(|t| t.contains(registry().block_index(above))) {
@@ -338,6 +424,32 @@ impl Sim {
         }
         // Items touching the space from the hopper's bowl to a block above it.
         let area = Aabb { min: [x as f64, y as f64 + 0.6875, z as f64], max: [x as f64 + 1.0, y as f64 + 2.0, z as f64 + 1.0] };
+        self.inv_take_items(me, &area)
+    }
+
+    /// The first half of `suckInItems`: one item out of a container's first stack that the
+    /// taker has room for (`tryTakeInItemFromSlot` over the slots its bottom gives).
+    fn inv_pull(&mut self, src: &Inv, me: &Inv) -> bool {
+        for &slot in src.slots(Face::Down) {
+            let s = self.inv_get(src, slot);
+            if s.is_empty() || !Self::inv_gives(src, slot, &s, Face::Down) {
+                continue;
+            }
+            // A jukebox only gives its disc to a taker with an empty slot (`canTakeItem`).
+            if src.ty == "jukebox" && !(0..me.size()).any(|i| self.inv_get(me, i).is_empty()) {
+                continue;
+            }
+            if self.inv_add(Some(src), me, s.with_count(1), None).is_empty() {
+                self.inv_put(src, slot, s.with_count(s.count - 1));
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Dropped items touching an area go into an inventory, lowest id first, until one goes
+    /// in whole (`HopperBlockEntity.addItem(container, itemEntity)` over the items found).
+    fn inv_take_items(&mut self, me: &Inv, area: &Aabb) -> bool {
         if self.item_index.0 != self.tick {
             // Dropped items by block, built once a tick for all hoppers.
             let mut index: HashMap<[i32; 3], Vec<i32>> = HashMap::new();
@@ -348,13 +460,18 @@ impl Sim {
             }
             self.item_index = (self.tick, index);
         }
-        // An item 0.25 wide touching the area stands in one of these 18 blocks.
+        if self.item_index.1.is_empty() {
+            return false;
+        }
+        // An item is 0.25 wide and tall, so one touching the area stands in these blocks.
+        let lo = [(area.min[0] - 0.125).floor() as i32, (area.min[1] - 0.25).floor() as i32, (area.min[2] - 0.125).floor() as i32];
+        let hi = [(area.max[0] + 0.125).floor() as i32, area.max[1].floor() as i32, (area.max[2] + 0.125).floor() as i32];
         let mut found = Vec::new();
-        for bx in x - 1..=x + 1 {
-            for by in y..=y + 1 {
-                for bz in z - 1..=z + 1 {
+        for bx in lo[0]..=hi[0] {
+            for by in lo[1]..=hi[1] {
+                for bz in lo[2]..=hi[2] {
                     for id in self.item_index.1.get(&[bx, by, bz]).into_iter().flatten() {
-                        if self.entities.get(id).is_some_and(|e| Aabb::at(e.pos, e.size(), e.size()).intersects(&area)) {
+                        if self.entities.get(id).is_some_and(|e| Aabb::at(e.pos, e.size(), e.size()).intersects(area)) {
                             found.push(*id);
                         }
                     }
@@ -382,6 +499,35 @@ impl Sim {
             }
         }
         false
+    }
+
+    /// `MinecartHopper.suckInItems`, each tick of a hopper cart that is switched on: one
+    /// item out of the container over it, or else items lying over it, or else items it
+    /// touches.
+    pub(super) fn hopper_cart_suck(&mut self, id: i32) {
+        let Some(m) = self.mobs.list.get(&id).filter(|m| !m.removed) else { return };
+        let Some(slots) = mob::vehicle::chest(m).map(|c| c.items.len()) else { return };
+        let (at, bb) = (m.pos, m.bb());
+        let me = Inv::of_vehicle(id, slots);
+        // A hopper's bowl is half a block above the cart's feet; the source is the block a
+        // whole block above that (`Hopper.getLevelY() + 1`), or a vehicle chest around the
+        // same point.
+        let above = [at[0].floor() as i32, (at[1] + 1.5).floor() as i32, at[2].floor() as i32];
+        let src = match self.hopper_inv(above) {
+            Some(inv) => Some(inv),
+            None => self.vehicle_inv([at[0], at[1] + 1.5, at[2]]).filter(|inv| *inv != me),
+        };
+        if let Some(src) = src {
+            self.inv_pull(&src, &me);
+            return;
+        }
+        // A cart is not in line with the blocks, so a block over it does not stop it.
+        let over = Aabb { min: [at[0] - 0.5, at[1] + 0.6875, at[2] - 0.5], max: [at[0] + 0.5, at[1] + 2.0, at[2] + 0.5] };
+        if self.inv_take_items(&me, &over) {
+            return;
+        }
+        let around = Aabb { min: [bb.min[0] - 0.25, bb.min[1], bb.min[2] - 0.25], max: [bb.max[0] + 0.25, bb.max[1], bb.max[2] + 0.25] };
+        self.inv_take_items(&me, &around);
     }
 
     /// Write back and let go of containers no hopper has touched for a while.

@@ -355,6 +355,10 @@ fn state_at(v: &dyn BlockView, p: [i32; 3]) -> u16 {
 fn block_speed_factor(m: &Mob, v: &dyn BlockView) -> f32 {
     let bp = m.block_pos();
     let here_state = state_at(v, bp);
+    // AbstractMinecart.getBlockSpeedFactor: nothing under the rails slows a cart on them.
+    if m.t.is_a(base::ABSTRACTMINECART) && super::vehicle::minecart::rail(here_state).is_some() {
+        return 1.0;
+    }
     let here = extra(here_state).speed_factor;
     let name = block_name(here_state);
     let base = if name == "water" || name == "bubble_column" {
@@ -1422,6 +1426,10 @@ fn entity_inside(m: &mut Mob, cx: &mut Cx, inside: &mut Inside, p: [i32; 3], s: 
             if blocks::touch_sensitive(s) {
                 cx.push(super::Action::Touch { pos: p, by: m.id });
             }
+            // DetectorRailBlock.entityInside: an unpowered detector rail looks for carts.
+            if m.t.is_a(base::ABSTRACTMINECART) && super::vehicle::minecart::rail(s).is_some_and(|r| r.kind == super::vehicle::minecart::RailKind::Detector && !r.powered) {
+                cx.push(super::Action::Touch { pos: p, by: m.id });
+            }
             // LilyPadBlock.entityInside: boats break lily pads.
             if m.t.is_a(base::ABSTRACTBOAT) && block_name(s) == "lily_pad" {
                 cx.push(super::Action::DestroyBlock { pos: p, drop: true, by: m.id });
@@ -1577,6 +1585,37 @@ fn living_fall_damage(m: &mut Mob, cx: &mut Cx, fd: f64, modifier: f32, kind: Da
         combat::mob_sound(m, cx, j, b, 1.0, 1.0);
         combat::hurt(m, cx, Damage::of(kind), dmg as f32);
     }
+}
+
+/// `Entity.updateFluidInteraction`, for entities that run it from their own tick instead
+/// of `baseTick` (minecarts, after they moved).
+pub fn update_fluid_interaction(m: &mut Mob, cx: &mut Cx) {
+    let first = m.age <= 1;
+    update_fluids(m, cx, first);
+}
+
+/// `lavaIgnite` and `lavaHurt`, for entities that do them from their own tick (minecarts).
+pub fn lava_ignite_and_hurt(m: &mut Mob, cx: &mut Cx) {
+    if m.t.has(super::MobType::FIRE_IMMUNE) {
+        return;
+    }
+    ignite_for_ticks(m, 300);
+    if combat::hurt(m, cx, Damage::of(DamageKind::Lava), 4.0) && !m.silent {
+        let p = 2.0 + m.rng.float() * 0.4;
+        combat::mob_sound(m, cx, "entity.generic.burn", "fizz", 0.4, p);
+    }
+}
+
+/// `updateFallDistanceAndCheckFallDamage` after a move that went `dy` up or down, for
+/// entities whose own `move` does it (minecarts).
+pub fn fall_after_move(m: &mut Mob, cx: &mut Cx, dy: f64) {
+    if dy < 0.0 {
+        m.fall_distance -= dy;
+    }
+    m.fall_distance *= fall_distance_multiplier(m);
+    let ep = on_pos_legacy(m, cx.view);
+    let es = state_at(cx.view, ep);
+    check_fall_damage(m, cx, es, ep);
 }
 
 // ----- the tick -----
@@ -1769,6 +1808,10 @@ fn push_entities(m: &mut Mob, cx: &mut Cx) {
         // AbstractBoat.push: a boat and a mob shove each other only when the mob is no
         // higher than the boat's bottom.
         if bb.min[1] > e.bb.min[1] && super::vehicle::boat::is_boat(e.ty) {
+            continue;
+        }
+        // AbstractMinecart.push: the cart pass does both sides of a mob touching a cart.
+        if super::vehicle::minecart::is_minecart(e.ty) {
             continue;
         }
         let (xa, za) = (m.pos[0] - e.pos[0], m.pos[2] - e.pos[2]);

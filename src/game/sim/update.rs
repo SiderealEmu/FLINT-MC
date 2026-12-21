@@ -142,6 +142,8 @@ pub struct Engine {
     /// Game event listeners: sculk sensors, shriekers, catalysts and listening mobs
     /// (gameevent.rs).
     pub listeners: super::gameevent::Listeners,
+    /// Working mob spawners, trial spawners and vaults (spawners.rs).
+    pub spawners: super::spawners::Spawners,
     /// The entity whose death is being heard, and the experience a sculk catalyst may take
     /// from it.
     pub dying: Option<(i32, i32)>,
@@ -177,6 +179,10 @@ impl Sim {
         // LevelChunk.setBlockState.
         let Some(prev) = self.world.set_block(x, y, z, state) else { return false };
         let r = registry();
+        if kind::of(prev) == Kind::Jukebox {
+            // The disc pops out and the music stops (jukebox.rs).
+            self.jukebox_replaced(p, prev, state, flags);
+        }
         if self.containers.contains_key(&p) && r.block_of(prev).name != r.block_of(state).name {
             // Replaced without breaking: the inventory goes with the block.
             self.containers.remove(&p);
@@ -186,6 +192,9 @@ impl Sim {
             self.eng.comparators.remove(&p);
             if !self.eng.listeners.blocks.is_empty() {
                 self.listener_replaced(p, prev, flags);
+            }
+            if !self.eng.spawners.is_empty() {
+                self.spawner_replaced(p);
             }
         }
         if block_changed && kind::of(prev) == Kind::MovingPiston {
@@ -231,7 +240,9 @@ impl Sim {
 
     /// Vanilla `removeBlock`: what is left is the block's fluid (or air).
     pub(super) fn remove_block(&mut self, p: P, moved: bool) -> bool {
-        let rest = super::super::fluid::legacy_block(self.bs(p));
+        let state = self.bs(p);
+        self.jukebox_leaving(state, p);
+        let rest = super::super::fluid::legacy_block(state);
         self.set_block_flags(p, rest, fl::ALL | if moved { fl::MOVE_BY_PISTON } else { 0 })
     }
 
@@ -254,6 +265,7 @@ impl Sim {
         if drop {
             self.drop_block_resources_by(state, p, by);
         }
+        self.jukebox_leaving(state, p);
         // The `setBlock` inside `destroyBlock` runs the block entity's parting effects
         // (`preRemoveSideEffects`): a container spills, whatever `drop` says.
         let be = if registry().info(state).has(flag::BLOCK_ENTITY) { self.take_block_entity(p) } else { None };
@@ -626,6 +638,7 @@ impl Sim {
                 self.falling_on_place(state, p);
                 self.scaffolding_on_place(state, p);
                 self.turtle_egg_on_place(state, p, old);
+                self.block_on_place(state, p);
             }
             Kind::Liquid => self.liquid_on_place(state, p, old),
             Kind::SculkSensor => self.sensor_on_place(state, p, old),
@@ -647,7 +660,7 @@ impl Sim {
         match kind::of(state) {
             Kind::Air => {}
             Kind::Other => {
-                if !self.command_block_tick(state, p) && !self.fire_tick(state, p) && !self.speleothem_tick(state, p) && !self.cauldron_tick(state, p) && !self.falling_tick(state, p) && !self.scaffolding_tick(state, p) && !self.dried_ghast_tick(state, p) && !self.sculk_tick(state, p) {
+                if !self.command_block_tick(state, p) && !self.fire_tick(state, p) && !self.speleothem_tick(state, p) && !self.cauldron_tick(state, p) && !self.falling_tick(state, p) && !self.scaffolding_tick(state, p) && !self.dried_ghast_tick(state, p) && !self.sculk_tick(state, p) && !self.block_tick(state, p) {
                     self.plant_tick(state, p);
                 }
             }
@@ -666,6 +679,8 @@ impl Sim {
             // `BellBlockEntity.triggerEvent`: the swing clients show.
             Kind::Bell => a == 1,
             _ if registry().block_of(state).name == "end_gateway" => self.gateway_trigger_event(p, a),
+            // `BaseSpawner.onEventTriggered`: clients restart their countdown.
+            _ if registry().block_of(state).name == "spawner" => a == 1,
             _ => false,
         }
     }

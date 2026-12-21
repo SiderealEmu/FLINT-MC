@@ -259,7 +259,10 @@ fn clip_shapes<V: BlockView + ?Sized>(v: &V, from: [f64; 3], to: [f64; 3], fluid
 
 /// Where along `from`..`to` (0..1) a segment enters a box, if it does. A segment that only
 /// touches the box with its far end misses, as `AABB.clip` has it (`s < 1.0`): a line that
-/// comes down to a point on the ground is clear.
+/// comes down to a point on the ground is clear. One that starts in or on the box hits only
+/// if the point a thousandth of the way along is inside (`VoxelShape.clip`'s test point;
+/// `AABB.clip` itself wants `0 < s`): a line that leaves the surface it starts on is clear
+/// too.
 fn ray_box(from: [f64; 3], to: [f64; 3], min: [f64; 3], max: [f64; 3]) -> Option<f64> {
     let mut t0: f64 = 0.0;
     let mut t1: f64 = 1.0;
@@ -281,7 +284,17 @@ fn ray_box(from: [f64; 3], to: [f64; 3], min: [f64; 3], max: [f64; 3]) -> Option
             }
         }
     }
-    (t0 < 1.0).then_some(t0)
+    if t0 >= 1.0 {
+        return None;
+    }
+    if t0 > 0.0 {
+        return Some(t0);
+    }
+    let inside = (0..3).all(|a| {
+        let q = from[a] + (to[a] - from[a]) * 0.001;
+        q >= min[a] && q < max[a]
+    });
+    inside.then_some(0.001)
 }
 
 /// Top of a block's collision shape relative to the block (0 if it has none).

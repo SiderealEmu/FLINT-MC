@@ -8,6 +8,7 @@ use crate::data;
 use crate::game::{BedrockProfile, Dig, Edition, EntitySnapshot, Event, GameHandle, ItemStack, PlayerSnapshot, Pos, ToGame};
 use crate::net::buf::{DResult, DecodeError, Put, Reader};
 use crate::net::deflate::{Deflater, FINAL_BLOCK, inflate, raw_splice, with_deflater};
+use crate::plugin::content;
 use crate::world::ChunkPos;
 use crate::world::dim::Dim;
 use std::collections::{HashMap, HashSet};
@@ -23,10 +24,13 @@ mod cmd;
 mod resume;
 mod split;
 mod survival;
+mod tune;
 pub use resume::{Parked, resume_relayed};
 use survival::{MAX_AIR, TRACKED, meta};
 
 const MAX_DECOMPRESSED: usize = 8 * 1024 * 1024;
+/// The size of the pieces a resource pack is sent in (the client asks for them one by one).
+const PACK_CHUNK: usize = 128 * 1024;
 /// Chunks per spliced batch: keeps a batch comfortably under the client's limits.
 const CHUNKS_PER_BATCH: usize = 32;
 /// PlayerList data (skins) per batch before it is flushed.
@@ -36,6 +40,70 @@ const SKIN_BYTES_PER_BATCH: usize = 512 * 1024;
 /// players in boats and on rafts come out between 0.28 and 0.32).
 const BOAT_SEAT_DROP: f32 = 0.3;
 const EYE: f64 = 1.62;
+
+/// World clock ids, as Mojang's server 1.26.71 sends them (hashes of the names).
+const OVERWORLD_CLOCK: u64 = 7194480507151251734;
+/// The overworld clock's time markers: id, name, time of day.
+const CLOCK_MARKERS: &[(i64, &str, i32)] = &[
+    (-4807795260250801598, "minecraft:day", 1000),
+    (6827470627776846754, "minecraft:noon", 6000),
+    (-1781951082890426794, "minecraft:sunset", 12000),
+    (4918950784056990566, "minecraft:night", 13000),
+    (-7184653752370368672, "minecraft:midnight", 18000),
+    (2625810911898139949, "minecraft:sunrise", 23000),
+];
+
+/// A game rule value in StartGame.
+#[derive(Clone, Copy)]
+enum Rule {
+    Bool(bool),
+    Int(u32),
+}
+
+/// The game rules sent in StartGame: the list and defaults of Mojang's server 1.26.71.
+/// `doDayLightCycle` is filled in from the world clock.
+const START_GAME_RULES: &[(&str, Rule)] = &[
+    ("commandBlockOutput", Rule::Bool(true)),
+    ("commandBlocksEnabled", Rule::Bool(true)),
+    ("doDayLightCycle", Rule::Bool(true)),
+    ("doEntityDrops", Rule::Bool(true)),
+    ("doFireTick", Rule::Bool(true)),
+    ("doImmediateRespawn", Rule::Bool(false)),
+    ("doInsomnia", Rule::Bool(true)),
+    ("doLimitedCrafting", Rule::Bool(false)),
+    ("doMobLoot", Rule::Bool(true)),
+    ("doMobSpawning", Rule::Bool(true)),
+    ("doTileDrops", Rule::Bool(true)),
+    ("doWeatherCycle", Rule::Bool(true)),
+    ("drowningDamage", Rule::Bool(true)),
+    ("fallDamage", Rule::Bool(true)),
+    ("fireDamage", Rule::Bool(true)),
+    ("freezeDamage", Rule::Bool(true)),
+    ("functionCommandLimit", Rule::Int(10000)),
+    ("invisibleArmor", Rule::Bool(false)),
+    ("keepInventory", Rule::Bool(false)),
+    ("locatorbar", Rule::Bool(true)),
+    ("maxCommandChainLength", Rule::Int(65535)),
+    ("mobGriefing", Rule::Bool(true)),
+    ("naturalRegeneration", Rule::Bool(true)),
+    ("playerWaypoints", Rule::Int(1)),
+    ("playersSleepingPercentage", Rule::Int(100)),
+    ("projectilesCanBreakBlocks", Rule::Bool(true)),
+    ("pvp", Rule::Bool(true)),
+    ("randomTickSpeed", Rule::Int(1)),
+    ("recipesUnlock", Rule::Bool(false)),
+    ("respawnBlocksExplode", Rule::Bool(true)),
+    ("sendCommandFeedback", Rule::Bool(true)),
+    ("showBorderEffect", Rule::Bool(true)),
+    ("showCoordinates", Rule::Bool(true)),
+    ("showDaysPlayed", Rule::Bool(false)),
+    ("showDeathMessages", Rule::Bool(true)),
+    ("showRecipeMessages", Rule::Bool(true)),
+    ("showTags", Rule::Bool(true)),
+    ("spawnRadius", Rule::Int(10)),
+    ("tntExplodes", Rule::Bool(true)),
+    ("tntExplosionDropDecay", Rule::Bool(false)),
+];
 /// The body of the VoxelShapes packet: vanilla's block collision shapes, sent before
 /// StartGame as Bedrock Dedicated Server does. Blocks whose shape is missing lose their
 /// collision in the game. Built by tools/gen_voxel_shapes.py.
@@ -63,9 +131,11 @@ pub struct Shared {
 
 impl Shared {
     pub fn new(cfg: &Config) -> Self {
-        let mut item_registry = Vec::with_capacity(data::BEDROCK_ITEM_REGISTRY.len() + 8);
+        // Vanilla's items and the plugins' own.
+        let items = super::item::registry_body();
+        let mut item_registry = Vec::with_capacity(items.len() + 8);
         item_registry.uvar(ITEM_REGISTRY);
-        item_registry.extend_from_slice(data::BEDROCK_ITEM_REGISTRY);
+        item_registry.extend_from_slice(&items);
 
         let mut biomes = Vec::with_capacity(BIOME_DEFINITIONS.len() + 2);
         biomes.uvar(BIOME_DEFINITION_LIST);
@@ -242,6 +312,8 @@ struct Conn {
     look: std::sync::Arc<crate::game::effect::Look>,
     /// What commands showed this client: scoreboards, boss bars, a pending kick.
     view: cmd::CmdView,
+    /// Device-aware tuning: view distance, chunk pacing, mob update rate (conn/tune.rs).
+    tune: tune::Tune,
     /// The client was told to spawn and got the creative and crafting lists.
     spawn_sent: bool,
     /// Live updates: held until the player is in the game (an update waits for logins).
@@ -299,6 +371,7 @@ impl Conn {
         let radius = cfg.view_distance as i32;
         let chunks_rx = game.world.chunks_ready();
         let world = game.world.clone();
+        let tune = tune::Tune::new(&cfg, link.peer().ip());
         Conn {
             sock,
             link,
@@ -370,6 +443,7 @@ impl Conn {
             reg: None,
             park: None,
             cleanup,
+            tune,
             split: split::Split::default(),
         }
     }
@@ -379,7 +453,10 @@ impl Conn {
         let mut idle = tokio::time::interval(Duration::from_secs(5));
         idle.tick().await;
         loop {
-            let deadline = self.link.next_deadline();
+            let deadline = match (self.link.next_deadline(), self.tune_deadline()) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
             let [sub1, sub2, sub3] = &mut self.split.subs;
             tokio::select! {
                 d = rx.recv() => {
@@ -451,6 +528,7 @@ impl Conn {
             if self.link.closed() {
                 return Ok(());
             }
+            self.tune_turn();
             self.split_drain();
             self.flush_batch();
             self.flush_net().await?;
@@ -684,6 +762,8 @@ impl Conn {
         }
         self.name = id.name.clone().into();
         self.uuid = id.uuid;
+        self.tune.tuner.set_device(id.device.clone());
+        self.level = self.tune.tuner.profile().compression;
         if id.skin.is_none() {
             log::debug!("{}: no usable skin in the login; using the built-in one", id.name);
         }
@@ -715,18 +795,109 @@ impl Conn {
         Ok(())
     }
 
+    /// The overworld clock's time (SyncWorldClocks, sync state).
+    fn sync_clock(&mut self, time: i32) {
+        self.send(SYNC_WORLD_CLOCKS, |b| {
+            b.uvar(0); // sync state
+            b.uvar(1);
+            b.uvar64(OVERWORLD_CLOCK);
+            b.zz32(time);
+            b.bool(false); // not paused
+        });
+    }
+
     fn login_success(&mut self) {
         self.send(PLAY_STATUS, |b| b.i32_be(PLAY_STATUS_LOGIN_SUCCESS));
+        // The resource pack built from what plugins add (their items' icons and names),
+        // if they add anything: the client downloads it over this connection.
+        let pack = content::get().map(|c| &c.bedrock);
+        let required = pack.is_some() && self.cfg.plugins.require_pack;
         self.send(RESOURCE_PACKS_INFO, |b| {
-            b.bool(false); // required
+            b.bool(required);
             b.bool(false); // addons
             b.bool(false); // scripts
             b.bool(false); // force disable vibrant visuals
             b.bytes(&[0; 16]); // world template uuid
-            b.str(""); // world template version
-            b.uvar(0); // texture packs (VarUInt32 count since the Cereal format)
+            b.str("0.0.0"); // world template version (as Mojang's server writes "none")
+            // texture packs (VarUInt32 count since the Cereal format)
+            b.uvar(pack.is_some() as u32);
+            if let Some(p) = pack {
+                b.b_uuid(&p.id);
+                b.str(p.version);
+                b.u64_le(p.zip.len() as u64);
+                b.str(""); // content key (not encrypted)
+                b.str(""); // sub-pack
+                b.str(""); // content identity
+                b.bool(false); // scripts
+                b.bool(false); // part of an addon
+                b.bool(false); // ray tracing
+                b.str(""); // download URL: none, the pack comes over this connection
+            }
         });
         self.stage = Stage::Packs;
+    }
+
+    /// ResourcePackStack: the packs the client applies, in order (the plugin pack if
+    /// there is one), which ends the pack exchange.
+    fn pack_stack(&mut self) {
+        let pack = content::get().map(|c| &c.bedrock);
+        let required = pack.is_some() && self.cfg.plugins.require_pack;
+        self.send(RESOURCE_PACK_STACK, |b| {
+            b.bool(required);
+            b.uvar(pack.is_some() as u32);
+            if let Some(p) = pack {
+                b.str(&p.id.to_string());
+                b.str(p.version);
+                b.str(""); // sub-pack
+            }
+            b.str("*"); // base game version: any, as Mojang's server sends
+            b.u32_le(0); // experiments
+            b.bool(false);
+            b.u8(0); // editor pack types
+        });
+    }
+
+    /// The client asked for packs it does not have yet (`<uuid>_<version>` each): say
+    /// how the plugin pack will arrive. The client then asks for it piece by piece.
+    /// False when it asked for nothing this server has.
+    fn pack_offer(&mut self, wanted: &[String]) -> bool {
+        let Some(p) = content::get().map(|c| &c.bedrock) else { return false };
+        let id = p.id.to_string();
+        if !wanted.iter().any(|w| w.split('_').next().is_some_and(|u| u.eq_ignore_ascii_case(&id))) {
+            log::debug!("bedrock {}: asked for packs {wanted:?}, not the server's {id}", self.link.peer());
+            return false;
+        }
+        self.send(RESOURCE_PACK_DATA_INFO, |b| {
+            b.str(&format!("{id}_{}", p.version));
+            b.u32_le(PACK_CHUNK as u32);
+            b.u32_le(p.zip.len().div_ceil(PACK_CHUNK) as u32);
+            b.u64_le(p.zip.len() as u64);
+            b.uvar(p.sha256.len() as u32);
+            b.bytes(&p.sha256);
+            b.bool(false); // premium
+            b.u8(6); // pack type: resources
+        });
+        true
+    }
+
+    /// One piece of the plugin pack, as the client asked for it.
+    fn pack_chunk(&mut self, pack_id: &str, index: u32) -> io::Result<()> {
+        let Some(p) = content::get().map(|c| &c.bedrock) else { return Err(err("no pack to send")) };
+        let start = index as usize * PACK_CHUNK;
+        if start >= p.zip.len() || !pack_id.split('_').next().is_some_and(|u| u.eq_ignore_ascii_case(&p.id.to_string())) {
+            return Err(err("bad resource pack chunk request"));
+        }
+        let data = &p.zip[start..p.zip.len().min(start + PACK_CHUNK)];
+        self.send(RESOURCE_PACK_CHUNK_DATA, |b| {
+            b.str(pack_id);
+            b.u32_le(index);
+            b.u64_le(start as u64);
+            b.uvar(data.len() as u32);
+            b.bytes(data);
+        });
+        // One piece per batch: a batch may not grow past what one packet can hold.
+        self.flush_batch();
+        Ok(())
     }
 
     // ---------- packets ----------
@@ -763,29 +934,38 @@ impl Conn {
             }
             (Stage::Handshake, CLIENT_TO_SERVER_HANDSHAKE) => self.login_success(),
             (Stage::Packs, RESOURCE_PACK_CLIENT_RESPONSE) => {
+                // The answer as a number and again as its name (the Cereal format).
                 let status = r.uvar().map_err(derr)?;
+                let _name = r.str(64).map_err(derr)?;
                 match status {
-                    1 | 2 => {
-                        self.send(RESOURCE_PACK_STACK, |b| {
-                            b.bool(false);
-                            b.uvar(0); // packs
-                            b.str(super::VERSION_NAME);
-                            b.u32_le(0); // experiments
-                            b.bool(false);
-                            b.u8(0); // editor pack types
-                        });
+                    // "Send me these packs."
+                    1 => {
+                        let n = r.uvar().map_err(derr)?.min(64);
+                        let mut wanted = Vec::new();
+                        for _ in 0..n {
+                            wanted.push(r.str(128).map_err(derr)?.to_string());
+                        }
+                        // Nothing of ours to send: go on to the list of packs in use.
+                        if !self.pack_offer(&wanted) {
+                            self.pack_stack();
+                        }
                     }
+                    // "I have every pack": the order to apply them in comes next.
+                    2 => self.pack_stack(),
                     3 => self.want_join = true,
                     _ => return Err(err("resource packs refused")),
                 }
             }
+            (Stage::Packs, RESOURCE_PACK_CHUNK_REQUEST) => {
+                let pack = r.str(128).map_err(derr)?.to_string();
+                let index = r.i32_le().map_err(derr)?;
+                self.pack_chunk(&pack, index.max(0) as u32)?;
+            }
             (Stage::Spawning | Stage::Playing, REQUEST_CHUNK_RADIUS) => {
                 let want = r.zz32().map_err(derr)?;
-                self.radius = want.clamp(2, self.cfg.view_distance as i32);
-                let radius = self.radius;
-                self.send(CHUNK_RADIUS_UPDATED, |b| b.zz32(radius));
-                self.center = None;
-                self.update_chunks();
+                // The most the client can take follows (older clients leave it out).
+                let max = r.u8().map(i32::from).unwrap_or(0);
+                self.chunk_radius_request(want, max);
                 if self.stage == Stage::Spawning && !self.spawn_sent {
                     self.spawn_sent = true;
                     self.send(PLAY_STATUS, |b| b.i32_be(PLAY_STATUS_PLAYER_SPAWN));
@@ -816,6 +996,7 @@ impl Conn {
                 }
             }
             (Stage::Spawning | Stage::Playing, PLAYER_AUTH_INPUT) => self.auth_input(r).map_err(derr)?,
+            (Stage::Playing, NETWORK_STACK_LATENCY) => self.latency_answer(),
             (Stage::Spawning | Stage::Playing, TEXT) => {
                 // needs_translation, category, type, ...
                 let _nt = r.bool().map_err(derr)?;
@@ -960,6 +1141,10 @@ impl Conn {
 
         let (id, gm, p) = (self.id, game_type(self.gamemode), self.pos);
         let motd = self.cfg.motd.clone();
+        // The game reads the time of day from world clocks (Mojang's server 1.26.71 sends no
+        // SetTime at all). In its order: the overworld clock's time before StartGame, the
+        // clock with its time markers after.
+        self.sync_clock(day_time);
         self.send(JIGSAW_STRUCTURE_DATA, |b| {
             // {"processors":[], "template_pools":[], "jigsaws":[], "structure_sets":[]} as network NBT
             b.u8(10);
@@ -976,6 +1161,14 @@ impl Conn {
         let flat = self.dim == Dim::Overworld && self.world.is_flat();
         let dim = self.dim.bedrock_id();
         let hardcore = self.cfg.hardcore;
+        let difficulty = if hardcore { 3 } else { self.cfg.difficulty_id() as i32 };
+        // The world spawn (where compasses point); outside the overworld the player's own spot.
+        let ws = if self.dim == Dim::Overworld {
+            let (x, y, z) = self.world.spawn();
+            [x.floor() as i32, y.floor() as i32, z.floor() as i32]
+        } else {
+            [p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32]
+        };
         self.send(START_GAME, |b| {
             b.zz64(id as i64);
             b.uvar64(id as u64);
@@ -985,13 +1178,13 @@ impl Conn {
             b.f32_le(p.yaw);
             b.i64_le(0); // seed
             b.i16_le(0); // spawn biome type
-            b.str("plains");
+            b.str("minecraft:plains");
             b.zz32(dim);
             b.zz32(if flat { 2 } else { 1 }); // generator: flat or infinite
             b.zz32(gm);
             b.bool(hardcore);
-            b.zz32(1); // difficulty easy
-            b.block_pos(p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32);
+            b.zz32(difficulty);
+            b.block_pos(ws[0], ws[1], ws[2]);
             b.bool(true); // achievements disabled
             b.zz32(0); // editor world type
             b.bool(false);
@@ -1010,16 +1203,28 @@ impl Conn {
             b.zz32(4); // platform broadcast: public
             b.bool(true); // commands enabled
             b.bool(false); // texture packs required
-            // game rules
-            b.uvar(2);
-            b.str("dodaylightcycle");
-            b.bool(false);
-            b.uvar(1);
-            b.bool(day_cycle);
-            b.str("showcoordinates");
-            b.bool(false);
-            b.uvar(1);
-            b.bool(true);
+            // Game rules: every rule Mojang's server lists, so the client never falls back
+            // on a default of its own. Recipes are not locked behind discovery here
+            // (Flint sends no UnlockedRecipes), and coordinates show as on Java's F3 screen.
+            b.uvar(START_GAME_RULES.len() as u32);
+            for &(name, value) in START_GAME_RULES {
+                b.str(name);
+                b.bool(false); // players cannot change it from the pause screen
+                match (name, value) {
+                    ("doDayLightCycle", _) => {
+                        b.uvar(1);
+                        b.bool(day_cycle);
+                    }
+                    (_, Rule::Bool(v)) => {
+                        b.uvar(1);
+                        b.bool(v);
+                    }
+                    (_, Rule::Int(v)) => {
+                        b.uvar(2);
+                        b.u32_le(v);
+                    }
+                }
+            }
             b.u32_le(0); // experiments
             b.bool(false);
             b.bool(false); // bonus chest
@@ -1042,7 +1247,7 @@ impl Conn {
             b.bool(false); // anonymous block drops in editor
             b.str("flint"); // level id
             b.str(&motd); // world name
-            b.str(""); // template content identity
+            b.str("00000000-0000-0000-0000-000000000000"); // template content identity: none
             b.bool(false); // trial
             b.zz32(40); // rewind history
             b.bool(true); // server authoritative block breaking
@@ -1078,6 +1283,24 @@ impl Conn {
         }
         let bio = self.shared.biomes.clone();
         self.send_raw_batch(bio);
+        self.send(SYNC_WORLD_CLOCKS, |b| {
+            b.uvar(1); // initialise the registry
+            b.uvar(1);
+            b.uvar64(OVERWORLD_CLOCK);
+            b.str("minecraft:overworld");
+            b.zz32(day_time);
+            b.bool(false); // not paused
+            b.uvar(CLOCK_MARKERS.len() as u32);
+            for &(id, name, time) in CLOCK_MARKERS {
+                b.uvar64(id as u64);
+                b.str(name);
+                b.zz32(time);
+                b.bool(true); // a period follows
+                b.i32_le(24000);
+            }
+        });
+        self.send(SET_DIFFICULTY, |b| b.uvar(difficulty as u32));
+        self.send(SET_COMMANDS_ENABLED, |b| b.bool(true));
         self.own_setup();
 
         // Player list: this player first, then everyone already online.
@@ -1308,6 +1531,13 @@ impl Conn {
                 // A Bedrock boat's origin is above its bottom and its bow is to the side of
                 // its yaw: the seats go down and a quarter turn round.
                 seat = [seat[2], seat[1] - BOAT_SEAT_DROP, -seat[0]];
+            } else if let Some(m) = self.mobs.get(&vehicle) {
+                // A Bedrock minecart's origin is at half its height.
+                seat[1] -= super::mobs::y_offset(m.ty) as f32;
+            }
+            // A minecart riding something has its own origin that much higher.
+            if let Some(m) = self.mobs.get(&p) {
+                seat[1] += super::mobs::y_offset(m.ty) as f32;
             }
             self.send(SET_ACTOR_DATA, |b| b.extend_from_slice(&super::mobs::seat_data(p, seat, boat)));
             let kind = if i == 0 { 1 } else { 2 };
@@ -1347,6 +1577,19 @@ impl Conn {
         };
         let Some(ty) = self.mobs.get(&v).map(|m| m.ty) else { return };
         if !super::mobs::is_boat(ty) {
+            // Anything else gets the walking keys, as Java's PLAYER_INPUT gives them (a
+            // minecart is nudged along its rails by them).
+            use crate::game::mob::vehicle::boat::key;
+            let mut keys = 0;
+            for (on, k) in [(stick[1] > 0.0, key::UP), (stick[1] < 0.0, key::DOWN), (stick[0] > 0.0, key::LEFT), (stick[0] < 0.0, key::RIGHT)] {
+                if on {
+                    keys |= k;
+                }
+            }
+            if self.steer_sent != Some(keys) {
+                self.steer_sent = Some(keys);
+                self.game.send(ToGame::Input { id: self.id, keys });
+            }
             return;
         }
         let predicted = has(INPUT_CLIENT_PREDICTED_VEHICLE);
@@ -1512,18 +1755,12 @@ impl Conn {
                 }
                 continue;
             }
-            let Some(shown) = self.mobs.get_mut(&id) else { continue };
-            // The boat this client moves itself: it knows better where it is.
-            if self.predicts_vehicle && self.vehicle == Some((id, true)) && matches!(u, MobUpdate::Move { .. } | MobUpdate::Motion { .. }) {
-                continue;
-            }
-            super::mobs::update(u, shown, &mut out);
-            if shown.paddles != [false; 2] && matches!(u, MobUpdate::Data { .. }) && !self.rowing.contains(&id) {
-                self.rowing.push(id);
-            }
-            if let MobUpdate::Passengers { list, seats, .. } = u {
-                self.rides.insert(id, (list.clone(), seats.clone()));
-                reseat.push(id);
+            if self.mobs.contains_key(&id) {
+                // The boat this client moves itself: it knows better where it is.
+                if self.predicts_vehicle && self.vehicle == Some((id, true)) && matches!(u, MobUpdate::Move { .. } | MobUpdate::Motion { .. }) {
+                    continue;
+                }
+                self.throttled_mob_update(u, &mut out, &mut reseat);
             }
         }
         for (pid, body) in out {
@@ -1531,6 +1768,21 @@ impl Conn {
         }
         for v in reseat {
             self.sync_links(v);
+        }
+    }
+
+    /// Turn one update of a shown mob into packets (in `out`).
+    fn apply_mob_update(&mut self, u: &crate::game::mob::track::MobUpdate, out: &mut Vec<(u32, Vec<u8>)>, reseat: &mut Vec<i32>) {
+        use crate::game::mob::track::MobUpdate;
+        let id = u.id();
+        let Some(shown) = self.mobs.get_mut(&id) else { return };
+        super::mobs::update(u, shown, out);
+        if shown.paddles != [false; 2] && matches!(u, MobUpdate::Data { .. }) && !self.rowing.contains(&id) {
+            self.rowing.push(id);
+        }
+        if let MobUpdate::Passengers { list, seats, .. } = u {
+            self.rides.insert(id, (list.clone(), seats.clone()));
+            reseat.push(id);
         }
     }
 
@@ -1709,6 +1961,7 @@ impl Conn {
         }
         self.pending_entities.clear();
         self.pending_mobs.clear();
+        self.tune.throttle.clear();
         self.cracking.clear();
         self.dim = c.dim;
         self.world = c.world.clone();
@@ -1820,6 +2073,12 @@ impl Conn {
         }
         self.flush_batch();
         for group in ready.chunks(CHUNKS_PER_BATCH) {
+            // No faster than the connection carries them: the rest follow as it drains.
+            if !self.chunk_room() {
+                self.chunks_held();
+                break;
+            }
+            self.chunks_sent(group.len());
             // One batch: stored(head_i) + precompressed tail_i ... + final block.
             let mut out = Vec::with_capacity(group.len() * 600);
             out.push(ID_GAME);
@@ -1883,6 +2142,9 @@ impl Conn {
                             b.block_pos(*x, *y, *z);
                             crate::nbt::write_bedrock_network(&a, b);
                         });
+                        if crate::game::blockfx::bedrock_update_twice(*state) {
+                            self.update_block(*x, *y, *z, *state);
+                        }
                     }
                 }
             }
@@ -1936,6 +2198,13 @@ impl Conn {
                         b.block_pos(*x, *y, *z);
                         b.zz32(1); // change chest state
                         b.zz32((*param > 0) as i32);
+                    });
+                } else if name == "spawner" {
+                    // The spawner's countdown starts again (Geyser `JavaBlockEventTranslator`).
+                    self.send(BLOCK_EVENT, |b| {
+                        b.block_pos(*x, *y, *z);
+                        b.zz32(1);
+                        b.zz32(0);
                     });
                 }
             }
@@ -2047,6 +2316,18 @@ impl Conn {
             Event::Inventory { slots, cursor, .. } => self.inventory_event(slots, cursor.as_ref()),
             Event::StackResponse { req, ok, slots } => self.stack_response(*req, *ok, slots),
             Event::OpenScreen { window, kind, block, entity, .. } => self.open_screen_event(*window, *kind, *block, *entity),
+            Event::CommandCartScreen { entity } => {
+                // The command block screen is the client's own; it opens on a container of
+                // the cart (Geyser's CommandBlockMinecartEntity.interact) and answers with
+                // CommandBlockUpdate.
+                let e = *entity;
+                self.send(CONTAINER_OPEN, |b| {
+                    b.u8(1);
+                    b.u8(CONTAINER_COMMAND_BLOCK);
+                    b.block_pos(0, 0, 0);
+                    b.zz64(e as i64);
+                });
+            }
             Event::ScreenContent { window, slots, .. } => self.screen_content_event(*window, slots),
             Event::ScreenSlots { window, slots, .. } => self.screen_slots_event(*window, slots),
             Event::ScreenData { window, data, changed } => self.screen_data_event(*window, *data, *changed),
@@ -2109,6 +2390,7 @@ impl Conn {
                     }
                     let time = crate::game::time::bedrock_time(c.total);
                     self.send(SET_TIME, |b| b.zz32(time));
+                    self.sync_clock(time);
                 }
             }
             Event::Weather(w) => {
@@ -2174,6 +2456,7 @@ impl Conn {
             Event::MobsHidden(list) => {
                 for id in list {
                     self.pending_mobs.remove(id);
+                    self.tune.throttle.forget(*id);
                     self.forget_links(*id);
                     if let Some(m) = self.mobs.remove(id) {
                         self.hide_mob(*id, m.ty);
@@ -2307,8 +2590,6 @@ fn put_player_metadata(b: &mut Vec<u8>, name: &str, look: &crate::game::effect::
     b.uvar(9);
     meta(b, META_FLAGS, META_T_I64);
     b.zz64(survival::body_flags(look, false, false, MAX_AIR));
-    meta(b, META_VISIBLE_EFFECTS, META_T_I64);
-    b.zz64(look.bedrock);
     meta(b, KEY_NAME, META_T_STRING);
     b.str(name);
     meta(b, KEY_AIR, META_T_I16);
@@ -2321,8 +2602,11 @@ fn put_player_metadata(b: &mut Vec<u8>, name: &str, look: &crate::game::effect::
     b.f32_le(0.6);
     meta(b, KEY_HEIGHT, META_T_F32);
     b.f32_le(1.8);
+    // Players' names always show (Mojang's server sends 1); keys go in rising order.
     meta(b, KEY_ALWAYS_SHOW_NAME, META_T_BYTE);
-    b.u8(0);
+    b.u8(1);
+    meta(b, META_VISIBLE_EFFECTS, META_T_I64);
+    b.zz64(look.bedrock);
 }
 
 /// Degrees to the 1/256-turn byte used by MoveActorAbsolute.

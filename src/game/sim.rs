@@ -21,7 +21,15 @@ use std::time::Duration;
 
 mod beacon;
 mod bonemeal;
+mod cake;
+mod composter;
+mod flower_pot;
+mod jukebox;
 mod interact;
+#[cfg(test)]
+mod interact_tests;
+#[cfg(test)]
+mod jukebox_tests;
 mod signs;
 #[cfg(test)]
 mod signs_tests;
@@ -95,8 +103,11 @@ mod rails;
 mod shoulders;
 mod riding;
 mod vehicles;
+mod minecarts;
 #[cfg(test)]
 mod boat_tests;
+#[cfg(test)]
+mod minecart_tests;
 #[cfg(test)]
 mod riding_tests;
 #[cfg(test)]
@@ -113,6 +124,8 @@ mod cube_tests;
 mod zombie_kin_tests;
 #[cfg(test)]
 mod witch_tests;
+#[cfg(test)]
+mod nether_tests;
 mod redstone;
 #[cfg(test)]
 mod redstone_tests;
@@ -124,6 +137,13 @@ mod portal;
 mod bed;
 mod gateway;
 mod gameevent;
+mod spawners;
+mod trial;
+mod vault;
+#[cfg(test)]
+mod spawners_tests;
+#[cfg(test)]
+mod trial_tests;
 mod sculk;
 #[cfg(test)]
 mod gameevent_tests;
@@ -512,6 +532,11 @@ impl Sim {
                         kind = MenuKind::Chest(6);
                     }
                 }
+                // A single chest on a jukebox shows the jukebox's playlist
+                // (`ChestBlockEntity.createMenu`).
+                if kind == MenuKind::Chest(3) && kind::of(world.get_block(x, y - 1, z)) == Kind::Jukebox {
+                    kind = MenuKind::Playlist;
+                }
             }
             MenuKind::ShulkerBox => {
                 if self.openers.get(&block).copied().unwrap_or(0) == 0 && shulker_blocked(&world, x, y, z, state) {
@@ -824,6 +849,17 @@ impl Sim {
                 self.lid(pos, -1, Some(id));
             }
         }
+        // `MinecartChest.stopOpen`, `AbstractChestBoat.stopOpen`: a vehicle's chest closing
+        // is heard where the vehicle is.
+        for s in &sources {
+            if let Store::Entity(v) = s
+                && let Some(m) = self.mobs.list.get(v)
+                && mob::vehicle::chest(m).is_some_and(|c| c.items.len() != mob::vehicle::minecart::HOPPER_SLOTS)
+            {
+                let at = m.pos;
+                self.game_event(GameEvent::ContainerClose, at, GameCtx::by(id));
+            }
+        }
         // Nobody left looking: write the inventory back and let it go (unless it keeps
         // working on its own).
         for s in sources {
@@ -929,6 +965,11 @@ impl Sim {
             ToGame::ViewDistance { id, view } => {
                 if let Some(p) = self.players.get_mut(&id) {
                     p.view = view;
+                }
+            }
+            ToGame::ChunkRadius { id, radius } => {
+                if let Some(p) = self.players.get_mut(&id) {
+                    p.chunk_radius = radius.clamp(2, 128);
                 }
             }
             ToGame::SeenAdvancements { id, tab } => self.adv_seen_tab(id, &tab),
@@ -1206,7 +1247,13 @@ impl Sim {
             }
             ToGame::MoveVehicle { id, pos, yaw, pitch, on_ground } => self.move_vehicle(id, pos, yaw, pitch, on_ground),
             ToGame::Paddle { id, left, right } => self.paddle_boat(id, left, right),
+            ToGame::CartCommand { id, entity, command, track_output } => self.set_cart_command(id, entity, command, track_output),
             ToGame::SteerBoat { id, keys } => self.steer_boat(id, keys),
+            ToGame::Input { id, keys } => {
+                if let Some(p) = self.players.get_mut(&id) {
+                    p.ride_keys = keys & 15;
+                }
+            }
             ToGame::VehicleInventory { id } => {
                 if let Some(v) = self.players.get(&id).and_then(|p| p.vehicle) {
                     self.open_vehicle(id, v);
@@ -1452,14 +1499,24 @@ impl Sim {
         let floating = p.effect(super::effect::SLOW_FALLING).is_some() || p.effect(super::effect::LEVITATION).is_some();
         if in_water || climbable || floating || dy.abs() > 64.0 {
             p.fall_distance = 0.0;
-        } else if pos.on_ground {
+            return;
+        }
+        // `Entity.updateFallDistanceAndCheckFallDamage`: the drop of this move counts first,
+        // also on the move that lands (it can be over a block at the end of a long fall).
+        if dy < 0.0 {
+            p.fall_distance -= dy;
+        }
+        if pos.on_ground {
             let fell = std::mem::take(&mut p.fall_distance);
             if fell > 0.0 {
                 let below = world.get_block(pos.x.floor() as i32, (pos.y - 0.2).floor() as i32, pos.z.floor() as i32);
-                let mult = match block_extra(registry().block_index(below)).class {
+                /// The attribute id of `fall_damage_multiplier`.
+                const FALL_DAMAGE_MULTIPLIER: u8 = 14;
+                let class = block_extra(registry().block_index(below)).class;
+                let bed = matches!(class, "BedBlock" | "StrawBedBlock");
+                let mult = match class {
                     "SlimeBlock" => 0.0,
                     "HayBlock" | "HoneyBlock" => 0.2,
-                    "BedBlock" | "StrawBedBlock" => 0.5,
                     "PowderSnowBlock" => 0.0,
                     _ => 1.0,
                 };
@@ -1476,8 +1533,11 @@ impl Sim {
                     }
                     None => fell,
                 };
+                // `LivingEntity.calculateFallDamage`: rounded down, with the fall damage
+                // multiplier attribute. A bed halves the distance, not the damage.
                 let safe = p.attr(super::attribute::SAFE_FALL_DISTANCE);
-                let dmg = ((fell - safe) * mult).ceil();
+                let (power, mult) = if bed { (fell * 0.5, 1.0) } else { (fell, mult) };
+                let dmg = ((power + 1.0e-6 - safe) * mult * p.attr(FALL_DAMAGE_MULTIPLIER)).floor();
                 if dmg > 0.0 {
                     p.impulse_y = None;
                     p.impulse_grace = 0;
@@ -1491,8 +1551,6 @@ impl Sim {
                     self.turtle_egg_trample(under, 3);
                 }
             }
-        } else if dy < 0.0 {
-            p.fall_distance -= dy;
         }
     }
 
@@ -1617,6 +1675,7 @@ impl Sim {
             self.save_mobs(false);
             self.store_gateways();
             self.store_listeners();
+            self.store_spawners();
             self.save_fight();
             // Working furnaces' timers too, so the world's copy is never far behind.
             let busy: Vec<[i32; 3]> = self.containers.iter().filter(|(_, c)| c.unsaved()).map(|(p, _)| *p).collect();
@@ -1628,8 +1687,9 @@ impl Sim {
     }
 
     /// Which block entities tick: those in chunks within view distance of a player (vanilla
-    /// ticks block entities in chunks within simulation distance). Looked at again when the
-    /// world's list changes and every second as players move.
+    /// ticks block entities in chunks within simulation distance) and those in chunks kept
+    /// loaded by `/forceload`. Looked at again when the world's list changes and every
+    /// second as players move.
     fn refresh_tickers(&mut self) {
         let v = self.world.tickers_version();
         if v == self.tickers_seen && self.tick % 20 != 0 {
@@ -1641,7 +1701,7 @@ impl Sim {
         let mut active = HashSet::new();
         let mut fresh = Vec::new();
         for (cp, list) in self.world.tickers() {
-            if near.iter().any(|&(px, pz)| (cp.x - px).abs() <= dist && (cp.z - pz).abs() <= dist) {
+            if self.cmd.forced.chunks.contains(&(cp.x, cp.z)) || near.iter().any(|&(px, pz)| (cp.x - px).abs() <= dist && (cp.z - pz).abs() <= dist) {
                 for pos in list {
                     if active.insert(pos) && !self.ticking.contains(&pos) {
                         fresh.push(pos);
@@ -1665,6 +1725,7 @@ impl Sim {
         }
         for pos in gone {
             self.store_gateway(pos, true);
+            self.spawner_left(pos);
             // Out of everyone's range: write it back and let it go unless a screen is open.
             let viewed = self.players.values().any(|p| p.menu.sources.contains(&Store::Block(pos)));
             self.store_container(pos, !viewed);
@@ -1673,6 +1734,7 @@ impl Sim {
 
     /// One tick of every working block entity.
     fn tick_machines(&mut self) {
+        self.spawners_tick_start();
         for i in 0..self.tickers.len() {
             let pos = self.tickers[i];
             let [x, y, z] = pos;
@@ -1689,6 +1751,9 @@ impl Sim {
                 }
                 if registry().block_of(state).name == "end_gateway" {
                     self.tick_gateway(pos);
+                    continue;
+                }
+                if self.tick_spawner_block(pos, state) {
                     continue;
                 }
                 if !crate::data::block_entities::of_block(registry().block_of(state).name).is_some_and(super::container::ticks) {
@@ -1713,6 +1778,10 @@ impl Sim {
                 }
                 super::machine::Machine::Crafter(_) => {
                     self.tick_crafter(pos);
+                    continue;
+                }
+                super::machine::Machine::Jukebox(_) => {
+                    self.tick_jukebox(pos);
                     continue;
                 }
                 _ => {}
@@ -1938,6 +2007,12 @@ impl Sim {
                 let data = if p.menu.kind.has_data() {
                     match p.menu.sources.first() {
                         Some(Store::Block(pos)) => self.containers.get(pos).and_then(|c| c.machine.as_ref()).map(|m| (m.data(), if p.menu.kind == MenuKind::Crafter { 10 } else { 4 })),
+                        _ => None,
+                    }
+                } else if p.menu.kind == MenuKind::Playlist {
+                    // The jukebox under the chest says which slot its disc came from.
+                    match p.menu.sources.first() {
+                        Some(Store::Block([x, y, z])) => Some((jukebox::playlist_data(&self.containers, [*x, *y - 1, *z]), 1)),
                         _ => None,
                     }
                 } else {
@@ -2208,6 +2283,9 @@ impl Sim {
             } else if campfire::is_campfire(name) {
                 // Food on a campfire falls off (vanilla `preRemoveSideEffects`).
                 self.drop_contents([x, y, z], super::container::read_items(be.list("Items"), 4));
+            } else if name == "jukebox" {
+                // The disc pops out (`JukeboxBlockEntity.preRemoveSideEffects`).
+                self.jukebox_spill([x, y, z], state, be);
             } else if name == "decorated_pot" {
                 // The item stored in a pot spills (`DecoratedPotBlockEntity`).
                 if let Some(item) = be.compound("item").map(ItemStack::from_nbt).filter(|s| !s.is_empty()) {
@@ -2382,6 +2460,10 @@ impl Sim {
             if self.redstone_use([x, y, z], clicked, may_build) {
                 return;
             }
+            if self.vault_use(id, slot, [x, y, z], clicked) {
+                self.broadcast(Event::Swing { id });
+                return;
+            }
             if self.bell_use([x, y, z], clicked, face, cursor[1] as f64) {
                 self.broadcast(Event::Swing { id });
                 return;
@@ -2440,6 +2522,11 @@ impl Sim {
             return;
         }
         if info.name == "ender_eye" && self.use_ender_eye_on(id, slot, [x, y, z]) {
+            return;
+        }
+        if mob::vehicle::minecart::of_item(info.name).is_some() {
+            // `MinecartItem.useOn`: on a rail it sets its cart down, elsewhere nothing.
+            self.use_minecart_item(id, hand, [x, y, z]);
             return;
         }
         if let Some(ty) = Self::boat_of_item(info.name) {
@@ -3386,6 +3473,7 @@ impl Sim {
             s.save_mobs(false);
             s.store_gateways();
             s.store_listeners();
+            s.store_spawners();
             s.save_fight();
             let live: Vec<[i32; 3]> = s.containers.keys().copied().collect();
             for pos in live {
@@ -3634,7 +3722,8 @@ fn ore_xp(name: &str) -> i32 {
         "nether_gold_ore" => (0, 1),
         "sculk" => (1, 1),
         "sculk_catalyst" | "sculk_shrieker" | "sculk_sensor" | "calibrated_sculk_sensor" => (5, 5),
-        "spawner" => (15, 43),
+        // `SpawnerBlock.spawnAfterBreak`.
+        "spawner" => return 15 + fastrand::i32(0..15) + fastrand::i32(0..15),
         _ => return 0,
     };
     fastrand::i32(lo..=hi)
