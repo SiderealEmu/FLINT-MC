@@ -117,8 +117,10 @@ impl Database {
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
         let mut conn = Connection::open_with_flags(file, flags).map_err(|e| format!("cannot open the database {}: {e}", file.display()))?;
         let setup = |conn: &mut Connection| -> rusqlite::Result<Arc<parking_lot::Mutex<Instant>>> {
-            // Nobody else has the file open: never wait on the game thread for a lock.
-            conn.busy_timeout(Duration::ZERO)?;
+            // Only this server opens the file, but during a live update the next process
+            // may start using it while the old one is finishing a statement: wait that
+            // long at most, on the game thread.
+            conn.busy_timeout(Duration::from_millis(100))?;
             // Write-ahead log: a commit appends to a file and is not flushed to the disk
             // one by one (the game thread never waits for a disk flush per write). A crash
             // of the server loses nothing; a power cut may lose the last commits, whole.
