@@ -337,21 +337,36 @@ pub fn java_map_order(t: &mut Tag) {
             for (_, v) in c.0.iter_mut() {
                 java_map_order(v);
             }
-            // Table size: 16, doubled while the entries pass three quarters of it.
-            let mut cap = 16usize;
-            while c.0.len() > cap * 3 / 4 {
-                cap *= 2;
-            }
-            let bucket = |k: &str| {
-                let h = k.encode_utf16().fold(0i32, |h, u| h.wrapping_mul(31).wrapping_add(u as i32));
-                ((h ^ ((h as u32) >> 16) as i32) as u32 as usize) & (cap - 1)
-            };
+            let cap = java_table_size(c.0.len());
             // Stable: keys sharing a bucket keep their insertion order.
-            c.0.sort_by_key(|(k, _)| bucket(k));
+            c.0.sort_by_key(|(k, _)| java_bucket(k, cap));
         }
         Tag::List(_, l) => l.iter_mut().for_each(java_map_order),
         _ => {}
     }
+}
+
+/// A Java `HashMap` table's size for `n` entries: 16, doubled while the entries pass three
+/// quarters of it.
+fn java_table_size(n: usize) -> usize {
+    let mut cap = 16usize;
+    while n > cap * 3 / 4 {
+        cap *= 2;
+    }
+    cap
+}
+
+/// The bucket of a string key (`String.hashCode`, spread like `HashMap.hash`).
+fn java_bucket(k: &str, cap: usize) -> usize {
+    let h = k.encode_utf16().fold(0i32, |h, u| h.wrapping_mul(31).wrapping_add(u as i32));
+    ((h ^ ((h as u32) >> 16) as i32) as u32 as usize) & (cap - 1)
+}
+
+/// Strings in the order a Java `HashSet` filled in this order iterates them (entity tags
+/// are one: vanilla saves and lists them that way).
+pub fn java_set_order(v: &mut [String]) {
+    let cap = java_table_size(v.len());
+    v.sort_by_key(|k| java_bucket(k, cap));
 }
 
 /// Write a nameless root tag (network).

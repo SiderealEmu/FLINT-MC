@@ -192,6 +192,7 @@ async function gems(c, run, pack, eye, start) {
   await run('/effect clear BedPlug')
   if (blockSlot) await gemRecipes(c, run, { ruby: ruby.runtime_id, wand: wand.runtime_id, block: blockItem.runtime_id, blockSlot })
   if (oreSlot && blockSlot) await gemBlocks(c, run, eye, { ore: oreSlot, block: blockSlot, oreHash, rubyBlockHash, ruby: ruby.runtime_id, blockItem: blockItem.runtime_id, rid: BigInt(start.runtime_entity_id) })
+  await gemUses(c, run, reg, files, use, BigInt(start.runtime_entity_id))
   await run('/clear')
 
   // A player whose game does not fetch the pack plays all the same.
@@ -203,6 +204,45 @@ async function gems(c, run, pack, eye, start) {
   check('a player who skips the pack still joins', spawned, '')
   try { g.close() } catch (e) {}
   await sleep(300)
+}
+
+// The gems plugin's items that do things by themselves: the item list tells the game
+// what each one is (a pickaxe that digs like iron, a sword, a helmet worn on the head, a
+// food), the pack draws the helmet on whoever wears it, and the candied ruby is eaten.
+async function gemUses(c, run, reg, files, use, rid) {
+  const full = v => JSON.stringify(v, (k, x) => typeof x === 'bigint' ? x.toString() : x)
+  const item = n => reg.find(i => i.name === `gems:${n}`)
+  const [pick, sword, helmet, sweet] = ['ruby_pickaxe', 'ruby_sword', 'ruby_helmet', 'candied_ruby'].map(item)
+  if (!pick || !sword || !helmet || !sweet) { check('the items that do things are in the item list', false, ''); return }
+  const pc = full(pick.nbt), sc = full(sword.nbt), hc = full(helmet.nbt), fc = full(sweet.nbt)
+  check('the pickaxe digs like an iron one and wears down', pc.includes('"minecraft:digger"') && pc.includes("minecraft:is_pickaxe_item_destructible") && pc.includes('"minecraft:iron_tier"') &&
+    /"max_durability":\{"type":"int","value":800\}/.test(pc) && pc.includes('"minecraft:is_pickaxe"'), pc.slice(0, 1600))
+  check('the sword hits for 9 and breaks nothing in creative mode', /"minecraft:damage":\{"type":"compound","value":\{"value":\{"type":"int","value":9\}/.test(sc) &&
+    /"can_destroy_in_creative":\{"type":"byte","value":0\}/.test(sc) && sc.includes('"minecraft:is_sword"'), sc.slice(0, 1600))
+  check('the helmet is worn on the head with 3 armour points', hc.includes('"slot.armor.head"') && /"protection":\{"type":"int","value":3\}/.test(hc) && hc.includes('"minecraft:is_armor"'), hc.slice(0, 1600))
+  check('the candied ruby is food that takes 24 ticks', /"nutrition":\{"type":"int","value":6\}/.test(fc) && /"use_duration":\{"type":"int","value":24\}/.test(fc) && fc.includes('"minecraft:is_food"'), fc.slice(0, 1600))
+  let att = {}
+  try { att = JSON.parse(files['attachables/flint_gems_ruby_helmet.json'])['minecraft:attachable'].description } catch (e) {}
+  check("the pack draws the helmet with vanilla's iron helmet", att.identifier === 'gems:ruby_helmet' && att.textures && att.textures.default === 'textures/models/armor/iron_1' &&
+    att.geometry && att.geometry.default === 'geometry.humanoid.armor.helmet', short(att))
+  // Eating it at full hunger (it is always edible): one fewer, and Speed.
+  await run('/clear')
+  const mode = await run('/gamemode survival BedPlug')
+  c.got.inventory_slot = []
+  await run('/give BedPlug gems:candied_ruby 4', 700)
+  const slot = (c.got.inventory_slot || []).filter(p => p.item && p.item.network_id === sweet.runtime_id).pop()
+  if (!slot) { check('the candied ruby is given', false, short(c.got.inventory_slot)); return }
+  c.queue('mob_equipment', { runtime_entity_id: rid, item: slot.item, slot: slot.slot, selected_slot: slot.slot, window_id: 'inventory' })
+  await sleep(200)
+  c.got.mob_effect = []; c.got.inventory_slot = []
+  use(slot)
+  await sleep(1900)
+  const r = await run('/effect clear BedPlug minecraft:speed')
+  const left = await run('/clear BedPlug gems:candied_ruby 0')
+  check('a full player eats the candied ruby: one fewer, and Speed', left.some(t => t.includes('Found 3 matching')) && r.some(t => t.includes('Removed')),
+    short(left) + ' ' + short(r) + ' effects ' + (c.got.mob_effect || []).length + ' ' + short(mode))
+  await run('/gamemode creative BedPlug')
+  await run('/clear')
 }
 
 // The gems plugin's blocks in the world, as a Bedrock player meets them. To the game

@@ -18,6 +18,7 @@
 
 pub mod content;
 pub mod db;
+pub mod item_uses;
 pub mod net;
 pub mod perms;
 pub mod recipes;

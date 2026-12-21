@@ -1,13 +1,19 @@
-//! Villagers until their own AI lands: their `VillagerData` (the biome type, profession and
-//! level that pick their looks), its saving, and the rest of their save kept as it was loaded
-//! (trades, gossip, experience...) so curing a zombie villager or reloading a world loses
-//! nothing. Zombie villagers share the data helpers.
+//! Villagers (vanilla `Villager`): their `VillagerData` (the biome type, profession and
+//! level that pick their looks), their brain (the villager-only behaviours and sensors are
+//! in mob/brain/village.rs), what they carry, and the parts of their save nothing reads yet
+//! (trades, gossip...) kept as they were loaded, so curing a zombie villager or reloading
+//! a world loses nothing. Zombie villagers share the data helpers.
 
+use super::super::brain::{self, Activity, Mem, Val, sense, village};
 use super::super::data::Value;
+use super::super::poi;
+use super::super::scene::VillagerEnt;
 use super::super::spawn::{self, Group};
 use super::super::types_gen::{id as ty, meta};
-use super::super::{Cx, Mob, SpawnReason};
-use super::{Behavior, Kind};
+use super::super::{Action, Cx, Damage, Mob, SpawnReason, ride};
+use super::animal::ItemTag;
+use super::{Behavior, Kind, own_sound};
+use crate::game::item::ItemStack;
 use crate::nbt::{Compound, Tag};
 
 /// `VillagerType` registry order (the network ids).
@@ -31,6 +37,9 @@ pub const PROFESSIONS: [&str; 15] = [
     "weaponsmith",
 ];
 pub const PLAINS: i32 = 2;
+pub const NONE: i32 = 0;
+pub const FARMER: i32 = 5;
+pub const NITWIT: i32 = 11;
 
 /// Vanilla `VillagerData`: type and profession as registry ids, level 1 to 5.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,28 +131,344 @@ pub fn from_nbt(t: &Tag) -> Option<Data> {
     })
 }
 
-/// The save keys villagers keep until their behaviour reads them.
-const KEPT: [&str; 8] = ["Offers", "Gossips", "Xp", "FoodLevel", "LastRestock", "LastGossipDecay", "RestocksToday", "Inventory"];
+// ----- professions and their job blocks -----
 
-/// The kept part of a villager's save.
-pub fn kept(m: &mut Mob) -> &mut Compound {
-    if !matches!(m.kind, Kind::Villager { .. }) {
-        m.kind = Kind::Villager { kept: Box::default() };
+/// The job block a profession holds (`heldJobSite`): none and nitwits hold none.
+pub fn job_kind(profession: i32) -> Option<poi::Kind> {
+    use poi::Kind::*;
+    const KINDS: [Option<poi::Kind>; 15] = [
+        None,
+        Some(Armorer),
+        Some(Butcher),
+        Some(Cartographer),
+        Some(Cleric),
+        Some(Farmer),
+        Some(Fisherman),
+        Some(Fletcher),
+        Some(Leatherworker),
+        Some(Librarian),
+        Some(Mason),
+        None,
+        Some(Shepherd),
+        Some(Toolsmith),
+        Some(Weaponsmith),
+    ];
+    KINDS.get(profession as usize).copied().flatten()
+}
+
+/// `profession.heldJobSite().test(kind)`.
+pub fn holds(kind: poi::Kind, profession: i32) -> bool {
+    job_kind(profession) == Some(kind)
+}
+
+/// `profession.acquirableJobSite().test(kind)`: one without a profession takes any job
+/// block; nitwits take none.
+pub fn can_acquire(kind: poi::Kind, profession: i32) -> bool {
+    if profession == NONE { kind.is_job_site() } else { holds(kind, profession) }
+}
+
+/// The first profession (in registry order) whose job block this is.
+pub fn profession_for(kind: poi::Kind) -> Option<i32> {
+    (0..PROFESSIONS.len() as i32).find(|&p| holds(kind, p))
+}
+
+/// `VillagerProfession.workSound`.
+fn work_sound(profession: i32) -> Option<&'static str> {
+    const SOUNDS: [&str; 15] = [
+        "",
+        "entity.villager.work_armorer",
+        "entity.villager.work_butcher",
+        "entity.villager.work_cartographer",
+        "entity.villager.work_cleric",
+        "entity.villager.work_farmer",
+        "entity.villager.work_fisherman",
+        "entity.villager.work_fletcher",
+        "entity.villager.work_leatherworker",
+        "entity.villager.work_librarian",
+        "entity.villager.work_mason",
+        "",
+        "entity.villager.work_shepherd",
+        "entity.villager.work_toolsmith",
+        "entity.villager.work_weaponsmith",
+    ];
+    SOUNDS.get(profession as usize).copied().filter(|s| !s.is_empty())
+}
+
+/// `playWorkSound` (Bedrock villagers have no work sounds).
+pub fn play_work_sound(m: &mut Mob, cx: &mut Cx) {
+    if let Some(s) = work_sound(get(m).profession) {
+        let b = m.b;
+        let (volume, pitch) = (b.sound_volume(m), b.voice_pitch(m));
+        cx.push(own_sound(m, s, "", volume, pitch));
+    }
+}
+
+/// The kinds of place each claim memory holds (`Villager.POI_MEMORIES`), as a test of
+/// (kind, profession).
+pub fn poi_memory_test(mem: Mem) -> fn(poi::Kind, i32) -> bool {
+    match mem {
+        Mem::Home => |k, _| k == poi::Kind::Home,
+        Mem::JobSite => holds,
+        Mem::PotentialJobSite => |k, _| k.is_job_site(),
+        Mem::MeetingPoint => |k, _| k == poi::Kind::Meeting,
+        _ => |_, _| false,
+    }
+}
+
+/// `Villager.releasePoi`: give back the claim the memory names, if the place there is
+/// still the kind the memory is for.
+pub fn release_poi(m: &Mob, cx: &mut Cx, mem: Mem) {
+    if let Some(Val::Global(dim, pos)) = m.ai.mind.get(mem) {
+        cx.push(Action::ReleasePoi { dim: dim.clone(), pos: *pos, test: poi_memory_test(mem), arg: get(m).profession });
+    }
+}
+
+/// `releaseAllPois`.
+fn release_all_pois(m: &Mob, cx: &mut Cx) {
+    for mem in [Mem::Home, Mem::JobSite, Mem::PotentialJobSite, Mem::MeetingPoint] {
+        release_poi(m, cx, mem);
+    }
+}
+
+/// `setVillagerData` with a new profession: the trades go with the old one.
+pub fn set_profession(m: &mut Mob, profession: i32) {
+    let d = get(m);
+    if d.profession != profession {
+        st(m).kept.remove("Offers");
+    }
+    set(m, Data { profession, ..d });
+}
+
+// ----- state -----
+
+/// The brain work left for the villager's next AI step.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Pending {
+    #[default]
+    None,
+    /// `registerBrainGoals` after `makeBrain`: take the activity the schedule gives.
+    Schedule,
+    /// `refreshBrain`: a new brain (it grew up or changed profession).
+    Rebuild,
+}
+
+/// What a villager keeps besides its synced data.
+#[derive(Clone, Debug)]
+pub struct State {
+    /// The save keys nothing reads yet (trades, gossip, restocks).
+    pub kept: Compound,
+    /// "Xp".
+    pub xp: i32,
+    /// "FoodLevel".
+    pub food: i32,
+    /// "Inventory": a `SimpleContainer` of 8 slots.
+    pub inventory: [ItemStack; 8],
+    /// `Brain.lastScheduleUpdate`.
+    last_schedule: i64,
+    pending: Pending,
+}
+
+impl Default for State {
+    fn default() -> State {
+        State { kept: Compound::new(), xp: 0, food: 0, inventory: Default::default(), last_schedule: -9999, pending: Pending::Schedule }
+    }
+}
+
+/// The save keys villagers keep until their behaviour reads them.
+const KEPT: [&str; 5] = ["Offers", "Gossips", "LastRestock", "LastGossipDecay", "RestocksToday"];
+
+pub fn st(m: &mut Mob) -> &mut State {
+    if !matches!(m.kind, Kind::Villager(_)) {
+        m.kind = Kind::Villager(Box::default());
     }
     match &mut m.kind {
-        Kind::Villager { kept } => kept,
+        Kind::Villager(s) => s,
         _ => unreachable!(),
     }
 }
 
-/// Vanilla `Villager` (data and saving only).
+pub fn state(m: &Mob) -> Option<&State> {
+    match &m.kind {
+        Kind::Villager(s) => Some(s),
+        _ => None,
+    }
+}
+
+/// The kept part of a villager's save.
+pub fn kept(m: &mut Mob) -> &mut Compound {
+    &mut st(m).kept
+}
+
+pub fn xp(m: &Mob) -> i32 {
+    state(m).map_or(0, |s| s.xp)
+}
+
+/// What the others see of a villager this tick.
+pub fn scene_ent(m: &Mob) -> VillagerEnt {
+    let job_site = match m.ai.mind.get(Mem::JobSite) {
+        Some(Val::Global(d, p)) => Some((d.clone(), *p)),
+        _ => None,
+    };
+    VillagerEnt {
+        id: m.id,
+        profession: get(m).profession,
+        xp: xp(m),
+        job_site,
+        potential_job_site: m.ai.mind.has(Mem::PotentialJobSite),
+        interaction_target: m.ai.mind.entity(Mem::InteractionTarget),
+    }
+}
+
+// ----- inventory -----
+
+static PICKS_UP: ItemTag = ItemTag::new("villager_picks_up");
+
+/// The `villager_food` component: the item's own, else the default bread, carrots,
+/// potatoes and beetroots have.
+pub fn food_value(item: &ItemStack) -> Option<i32> {
+    if item.is_empty() {
+        return None;
+    }
+    if let Some(c) = &item.components {
+        if c.get("!minecraft:villager_food").is_some() {
+            return None;
+        }
+    }
+    if let Some(t) = item.component("villager_food") {
+        return t.as_compound().and_then(|c| c.int("nutrition")).map(|n| n as i32);
+    }
+    match item.info().name {
+        "bread" => Some(4),
+        "carrot" | "potato" | "beetroot" => Some(1),
+        _ => None,
+    }
+}
+
+/// `VillagerProfession.requestedItems` (only farmers ask for anything).
+fn requested(profession: i32, item: &ItemStack) -> bool {
+    profession == FARMER && matches!(item.info().name, "wheat" | "wheat_seeds" | "beetroot_seeds" | "bone_meal")
+}
+
+/// `SimpleContainer.canAddItem`.
+pub fn can_add(inv: &[ItemStack], item: &ItemStack) -> bool {
+    inv.iter().any(|t| t.is_empty() || (t.stacks_with(item) && t.count < t.max_stack()))
+}
+
+/// `SimpleContainer.addItem`: onto stacks of the same thing first, then into the first
+/// empty slot. Returns what did not fit.
+pub fn add(inv: &mut [ItemStack], mut item: ItemStack) -> ItemStack {
+    if item.is_empty() {
+        return ItemStack::EMPTY;
+    }
+    for t in inv.iter_mut() {
+        if !t.is_empty() && t.stacks_with(&item) {
+            let moved = item.count.min(t.max_stack().saturating_sub(t.count));
+            t.count += moved;
+            item.shrink(moved);
+            if item.is_empty() {
+                return ItemStack::EMPTY;
+            }
+        }
+    }
+    for t in inv.iter_mut() {
+        if t.is_empty() {
+            *t = std::mem::take(&mut item);
+            return ItemStack::EMPTY;
+        }
+    }
+    item
+}
+
+// ----- schedule -----
+
+/// The `villager_activity` and `baby_villager_activity` tracks of the
+/// `villager_schedule` timeline (on the overworld clock, in every dimension): each
+/// activity from its keyframe until the next.
+pub fn scheduled(baby: bool, day_time: i64) -> Activity {
+    use Activity::*;
+    const ADULT: [(i64, Activity); 5] = [(10, Idle), (2000, Work), (9000, Meet), (11000, Idle), (12000, Rest)];
+    const BABY: [(i64, Activity); 5] = [(10, Idle), (3000, Play), (6000, Idle), (10000, Play), (12000, Rest)];
+    let keys = if baby { &BABY } else { &ADULT };
+    let t = day_time.rem_euclid(24000);
+    keys.iter().rev().find(|k| t >= k.0).map_or(keys[keys.len() - 1].1, |k| k.1)
+}
+
+/// `Brain.updateActivityFromSchedule`: at most once a second, take the activity of the
+/// time of day unless it is already active.
+pub fn update_activity_from_schedule(m: &mut Mob, cx: &Cx) {
+    let now = cx.tick as i64;
+    let s = st(m);
+    if now - s.last_schedule > 20 {
+        s.last_schedule = now;
+        let a = scheduled(m.is_baby(), cx.day_time);
+        if !m.ai.mind.is_active(a) {
+            m.ai.mind.set_activity_if_possible(a);
+        }
+    }
+}
+
+/// `refreshBrain` is due (a new profession).
+pub fn refresh_brain_later(m: &mut Mob) {
+    st(m).pending = Pending::Rebuild;
+}
+
+/// `refreshBrain`: stop everything, build the brain anew for the villager as it is now,
+/// keep the memories that are saved, then follow the schedule.
+fn refresh_brain(m: &mut Mob, cx: &mut Cx) {
+    brain::stop_all(m, cx);
+    let saved = m.ai.mind.save();
+    make_brain(m);
+    m.ai.mind.load(&saved);
+    st(m).last_schedule = -9999;
+    update_activity_from_schedule(m, cx);
+}
+
+/// The villager brain (`Villager.BRAIN_PROVIDER` and `VillagerGoalPackages`). Trading,
+/// gifts, breeding and raids come later.
+fn make_brain(m: &mut Mob) {
+    const SPEED: f32 = 0.5;
+    let mut b = brain::Brain::new();
+    b.sensor(sense::NearestLiving)
+        .sensor(sense::Players)
+        .sensor(sense::NearestItems)
+        .sensor(village::NearestBed::default())
+        .sensor(sense::HurtBy)
+        .sensor(village::Hostiles)
+        .sensor(village::Babies)
+        .sensor(village::SecondaryPois)
+        .sensor(village::GolemDetected);
+    if m.is_baby() {
+        b.activity_with(Activity::Play, village::play_package(SPEED), &[], &[]);
+    } else {
+        b.activity_with(Activity::Work, village::work_package(get(m).profession == FARMER, SPEED), &[(Mem::JobSite, brain::Status::Present)], &[]);
+    }
+    b.activity_with(Activity::Core, village::core_package(SPEED), &[], &[]);
+    b.activity_with(Activity::Meet, village::meet_package(SPEED), &[(Mem::MeetingPoint, brain::Status::Present)], &[]);
+    b.activity_with(Activity::Rest, village::rest_package(SPEED), &[], &[]);
+    b.activity_with(Activity::Idle, village::idle_package(SPEED), &[], &[]);
+    b.activity_with(Activity::Panic, village::panic_package(SPEED), &[], &[]);
+    b.install(m);
+}
+
+/// Vanilla `Villager`.
 pub struct Villager;
 pub static VILLAGER: Villager = Villager;
 
 impl Behavior for Villager {
     fn create(&self, m: &mut Mob) {
         set(m, Data::DEFAULT);
-        kept(m);
+        st(m);
+        m.can_pick_up_loot = true;
+    }
+    fn goals(&self, m: &mut Mob) {
+        m.ai.nav.can_open_doors = true;
+        m.ai.nav.can_float = true;
+        m.ai.nav.required_len = 48.0;
+        make_brain(m);
+    }
+    // A sleeper makes no sound (trading ones come with trading).
+    fn ambient_sound(&self, m: &mut Mob) -> (&'static str, &'static str) {
+        if super::super::sleep::sleeping(m) { ("", "") } else { ("entity.villager.ambient", "ambient") }
     }
     fn finalize_spawn(&self, m: &mut Mob, cx: &mut Cx, group: &mut Group) {
         if m.spawn_reason == SpawnReason::Breeding {
@@ -153,19 +478,66 @@ impl Behavior for Villager {
         finalize_type(m, cx);
         spawn::finalize_base(m, cx, group);
     }
+    // A baby has its own size (`BABY_DIMENSIONS`) instead of half the adult's.
+    fn age_scale(&self, _m: &Mob) -> f64 {
+        1.0
+    }
+    fn dimensions(&self, m: &Mob) -> (f32, f32, f32) {
+        if m.is_baby() { (0.49, 0.98, 0.63) } else { (m.t.width, m.t.height, m.t.eye) }
+    }
+    fn seat(&self, m: &Mob, index: usize) -> [f64; 3] {
+        ride::default_seat(m, index)
+    }
+    /// `ageBoundaryReached`: a new brain (babies play instead of working).
+    fn age_boundary_reached(&self, m: &mut Mob) {
+        st(m).pending = Pending::Rebuild;
+    }
+    /// `customServerAiStep`: the brain.
+    fn custom_ai(&self, m: &mut Mob, cx: &mut Cx) {
+        match std::mem::take(&mut st(m).pending) {
+            Pending::None => {}
+            Pending::Schedule => update_activity_from_schedule(m, cx),
+            Pending::Rebuild => refresh_brain(m, cx),
+        }
+        brain::tick(m, cx);
+        // A task changed the profession: vanilla builds the new brain at once, but the
+        // rest of this tick still runs on the old one, whose changes are lost.
+        if st(m).pending == Pending::Rebuild {
+            st(m).pending = Pending::None;
+            refresh_brain(m, cx);
+        }
+    }
+    /// `die`: its claims on job blocks, beds and bells go back.
+    fn on_death(&self, m: &mut Mob, cx: &mut Cx, _d: &Damage) {
+        release_all_pois(m, cx);
+    }
+    /// `wantsToPickUp`: what villagers pick up (seeds, crops and the like), food, and what
+    /// its profession asks for, while it has room.
+    fn wants_to_pick_up(&self, m: &Mob, _cx: &Cx, item: &ItemStack) -> bool {
+        let inv = state(m).map_or(&[][..], |s| &s.inventory[..]);
+        (PICKS_UP.has(item.id) || food_value(item).is_some() || requested(get(m).profession, item)) && (inv.is_empty() || can_add(inv, item))
+    }
+    /// `InventoryCarrier.pickUpItem`: into its inventory.
+    fn pick_up_item(&self, m: &mut Mob, _cx: &mut Cx, stack: &mut ItemStack) {
+        let s = st(m);
+        if !can_add(&s.inventory, stack) {
+            return;
+        }
+        let left = add(&mut s.inventory, stack.clone());
+        *stack = left;
+    }
     fn save(&self, m: &Mob, c: &mut Compound) {
         c.insert("VillagerData", to_nbt(get(m)));
         c.insert("VillagerDataFinalized", Tag::Byte(finalized(m) as i8));
-        if let Kind::Villager { kept } = &m.kind {
-            for k in KEPT {
-                if let Some(v) = kept.get(k) {
-                    c.insert(k, v.clone());
-                }
+        let Some(s) = state(m) else { return };
+        for k in KEPT {
+            if let Some(v) = s.kept.get(k) {
+                c.insert(k, v.clone());
             }
         }
-        if c.get("Xp").is_none() {
-            c.insert("Xp", Tag::Int(0));
-        }
+        c.insert("Xp", Tag::Int(s.xp));
+        c.insert("FoodLevel", Tag::Byte(s.food as i8));
+        c.insert("Inventory", Tag::List(10, s.inventory.iter().filter(|i| !i.is_empty()).map(|i| Tag::Compound(i.to_nbt())).collect()));
     }
     fn load(&self, m: &mut Mob, c: &Compound) {
         let d = c.get("VillagerData").and_then(from_nbt);
@@ -173,11 +545,57 @@ impl Behavior for Villager {
             set_finalized(m, true);
             set(m, d.unwrap_or(Data::DEFAULT));
         }
-        let kept = kept(m);
+        let s = st(m);
         for k in KEPT {
             if let Some(v) = c.get(k) {
-                kept.insert(k, v.clone());
+                s.kept.insert(k, v.clone());
             }
         }
+        if let Some(x) = c.int("Xp") {
+            s.xp = x as i32;
+        }
+        if let Some(f) = c.int("FoodLevel") {
+            s.food = f as i32;
+        }
+        if let Some(list) = c.list("Inventory") {
+            // `fromItemList`: emptied, then each stack added (so stacks merge).
+            s.inventory = Default::default();
+            for t in list {
+                if let Some(item) = t.as_compound().map(ItemStack::from_nbt) {
+                    add(&mut s.inventory, item);
+                }
+            }
+        }
+        // `readAdditionalSaveData` ends with `refreshBrain`: the brain fits the profession
+        // it loaded (a farmer's work differs). Its memories are loaded after this.
+        make_brain(m);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_day_follows_the_villager_schedule() {
+        use Activity::*;
+        let at = |t| scheduled(false, t);
+        assert_eq!(
+            [at(0), at(9), at(10), at(1999), at(2000), at(8999), at(9000), at(11000), at(12000), at(23999)],
+            [Rest, Rest, Idle, Idle, Work, Work, Meet, Idle, Rest, Rest]
+        );
+        assert_eq!(at(24000 + 2500), Work, "every day the same");
+        let baby = |t| scheduled(true, t);
+        assert_eq!([baby(5), baby(10), baby(3000), baby(6000), baby(10000), baby(12000)], [Rest, Idle, Play, Idle, Play, Rest]);
+    }
+
+    #[test]
+    fn professions_hold_their_own_job_blocks() {
+        assert_eq!(profession_for(poi::Kind::Librarian), Some(9));
+        assert_eq!(profession_for(poi::Kind::Home), None);
+        assert!(can_acquire(poi::Kind::Fletcher, NONE), "the jobless take any job");
+        assert!(!can_acquire(poi::Kind::Home, NONE));
+        assert!(!can_acquire(poi::Kind::Fletcher, NITWIT));
+        assert!(can_acquire(poi::Kind::Fletcher, 7) && !can_acquire(poi::Kind::Mason, 7));
     }
 }

@@ -219,6 +219,12 @@ impl Sim {
         self.players.dim
     }
 
+    /// The points of interest of a level, if it is open (`ServerLevel.getPoiManager` of
+    /// `server.getLevel(dimension)`).
+    pub(super) fn poi_of(&mut self, d: Dim) -> Option<&mut crate::game::mob::poi::Poi> {
+        if d == self.dim() { Some(&mut self.mobs.poi) } else { self.levels[d.index()].as_mut().map(|l| &mut l.mobs.poi) }
+    }
+
     /// Make `d` the active level, opening its world the first time.
     pub(super) fn enter(&mut self, d: Dim) {
         let from = self.dim();
@@ -232,6 +238,7 @@ impl Sim {
         self.swap_level(&mut l);
         self.levels[from.index()] = Some(l);
         self.players.dim = d;
+        self.cmd.forced.active = d.index();
     }
 
     /// Make the level of player `id` the active one (nothing happens for unknown ids).
@@ -242,14 +249,38 @@ impl Sim {
     }
 
     /// The levels that tick: the overworld always (vanilla keeps it ticking), the others
-    /// while someone is in them.
+    /// while someone is in them or they have force-loaded chunks.
     pub(super) fn ticking_levels(&self) -> Vec<Dim> {
-        Dim::ALL.iter().copied().filter(|&d| d == Dim::Overworld || self.players.any_in(d)).collect()
+        Dim::ALL.iter().copied().filter(|&d| d == Dim::Overworld || self.players.any_in(d) || self.cmd.forced.any_in(d)).collect()
     }
 
     /// Every level that is open (active or stored).
     pub(super) fn open_levels(&self) -> Vec<Dim> {
         Dim::ALL.iter().copied().filter(|&d| d == self.dim() || self.levels[d.index()].is_some()).collect()
+    }
+
+    /// The level entity `id` is in: a player's dimension, or the open level holding this
+    /// non-player entity (`None`: no such entity anywhere).
+    pub(super) fn ent_level(&self, id: i32) -> Option<Dim> {
+        if let Some(p) = self.players.get(&id) {
+            return Some(p.snap.dim);
+        }
+        if self.entities.contains_key(&id) || self.mobs.list.contains_key(&id) {
+            return Some(self.dim());
+        }
+        Dim::ALL.into_iter().find(|d| self.levels[d.index()].as_ref().is_some_and(|l| l.entities.contains_key(&id) || l.mobs.list.contains_key(&id)))
+    }
+
+    /// Run `f` with entity `id`'s level active, then go back to the level that was active
+    /// (vanilla commands act on each entity in its own level). Unknown ids run here.
+    pub(super) fn in_ent_level<R>(&mut self, id: i32, f: impl FnOnce(&mut Sim) -> R) -> R {
+        let back = self.dim();
+        if let Some(d) = self.ent_level(id) {
+            self.enter(d);
+        }
+        let r = f(self);
+        self.enter(back);
+        r
     }
 
     /// Run `f` in every open level, then go back to the level that was active.

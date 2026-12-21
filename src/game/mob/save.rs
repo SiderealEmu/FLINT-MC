@@ -76,7 +76,10 @@ pub fn save(m: &Mob) -> Compound {
         c.insert("TicksFrozen", Tag::Int(m.frozen_ticks));
     }
     if !m.tags.is_empty() {
-        c.insert("Tags", Tag::List(8, m.tags.iter().map(|t| Tag::String(t.clone())).collect()));
+        // Vanilla keeps them in a HashSet and saves them in its order.
+        let mut tags = m.tags.clone();
+        crate::nbt::java_set_order(&mut tags);
+        c.insert("Tags", Tag::List(8, tags.into_iter().map(Tag::String).collect()));
     }
     if let Some(d) = &m.custom_data {
         c.insert("data", Tag::Compound((**d).clone()));
@@ -130,6 +133,9 @@ fn save_living(m: &Mob, c: &mut Compound) {
         c.insert("active_effects", Tag::List(10, m.effects.iter().map(|e| Tag::Compound(e.write())).collect()));
     }
     c.insert("FallFlying", byte(m.data.flag(meta::ENTITY_SHARED_FLAGS, super::data::flag::FALL_FLYING)));
+    if let Some(bed) = super::sleep::bed(m) {
+        c.insert("sleeping_pos", Tag::IntArray(bed.to_vec()));
+    }
     let mut eq = Compound::new();
     for (s, name) in slot::NAMES.iter().enumerate() {
         if !m.equipment[s].is_empty() {
@@ -274,6 +280,12 @@ fn load_living(m: &mut Mob, c: &Compound) {
     m.hurt_time = c.int("HurtTime").unwrap_or(0).max(0) as u16;
     m.death_time = c.int("DeathTime").unwrap_or(0).max(0) as u16;
     m.set_shared_flag(super::data::flag::FALL_FLYING, flag(c, "FallFlying"));
+    // A sleeper lies down again; its first tick puts it back on the bed.
+    if let Some(Tag::IntArray(v)) = c.get("sleeping_pos") {
+        if let [x, y, z] = v[..] {
+            super::sleep::lie_down(m, [x, y, z], None);
+        }
+    }
     if let Some(eq) = c.compound("equipment") {
         for (s, name) in slot::NAMES.iter().enumerate() {
             if let Some(t) = eq.compound(name) {

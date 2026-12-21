@@ -50,10 +50,13 @@ impl Sim {
 
     /// A score holder's name in feedback (`ScoreHolder.getFeedbackDisplayName`): an online
     /// player's or entity's display name with its scoreboard name on hover, else plain text.
-    pub(in crate::game::sim) fn holder_display(&self, holder: &str) -> Text {
-        let id = self.player_by_name(holder).or_else(|| self.ent_by_uuid(uuid::Uuid::parse_str(holder).ok()?));
+    pub(in crate::game::sim) fn holder_display(&mut self, holder: &str) -> Text {
+        let id = match self.player_by_name(holder) {
+            Some(id) => Some(id),
+            None => uuid::Uuid::parse_str(holder).ok().and_then(|u| self.ent_by_uuid_anywhere(u)),
+        };
         match id {
-            Some(id) => self.display_name(id).hover(Text::plain(holder)),
+            Some(id) => self.name_anywhere(id).hover(Text::plain(holder)),
             None => Text::plain(holder),
         }
     }

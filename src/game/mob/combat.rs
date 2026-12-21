@@ -93,6 +93,7 @@ pub fn living_hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
     let Some(mut dmg) = m.b.on_hurt(m, cx, &d, amount) else {
         return false;
     };
+    super::sleep::wake(m, cx);
     m.no_action_time = 0;
     if dmg < 0.0 {
         dmg = 0.0;
@@ -370,6 +371,7 @@ pub fn die(m: &mut Mob, cx: &mut Cx, d: Damage) {
     if m.removed || m.dead {
         return;
     }
+    super::sleep::wake(m, cx);
     let b = m.b;
     b.handle_killing_blow(m, cx);
     m.b.on_death(m, cx, &d);

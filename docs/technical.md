@@ -640,6 +640,16 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   plugin items share. Bedrock clients get them in CraftingData with the plugin items
   under their own ids; a Java client works nothing out but the stonecutter's list, which
   gets the plugin's cuts at the end of `update_recipes`.
+  Food, tools and armour: a plugin item that is one of these has item facts of its own
+  (`plugin::item_uses`), made from the vanilla item it is modelled on (the iron pickaxe
+  for an iron-tier pickaxe) with the plugin's numbers, and `ItemStack::info` hands them
+  out for its stacks, so eating, digging, hitting, armour and wear run through the same
+  code as for vanilla's items. The name and Bedrock ids stay the carrier's, so the item
+  is never saved or matched as that vanilla item. Java clients get the components
+  vanilla's items carry for the same thing (`food`, `consumable`, `tool`, `weapon`,
+  `equippable`, `attribute_modifiers`, `max_damage`, `enchantable`), made once per item
+  and added to the stack as it is sent, not saved with it; Bedrock clients get the
+  matching components in the item list and, for armour, an attachable in the pack.
   Permissions: a plugin declares rights of its own (`gems.give`) with a default operator
   level, and its commands may name one instead of a level; the owner gives and takes
   them per player and per group with `/perm`, kept in `permissions.json` (groups inherit
@@ -1340,7 +1350,7 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (167 checks) and `bplugin.js` (94 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (176 checks) and `bplugin.js` (100 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),
@@ -1400,7 +1410,13 @@ identity, so a login naming a player who is already on the console is taken as a
   and nine rubies in the inventory grid (on Bedrock from the recipe in CraftingData, with
   an empty grid refused), a real recovery compass does not stand in for a ruby, a blast
   furnace smelts ruby ore, and Java's stonecutter lists the plugin's cut and the server
-  makes it. Vanilla's codecs decoded all 220,335 packets
+  makes it. Its items that do things arrive with the components (Java) and item list
+  entries and attachable (Bedrock) of a pickaxe, a sword, a helmet and a food; the ruby
+  pickaxe digs stone at an iron pickaxe's speed and loses a use while a ruby in the hand
+  is slow, the sword breaks nothing in creative mode, shift-click puts the helmet on with
+  its 3 armour points, and a full player eats the candied ruby on both editions and gets
+  Speed. Unit tests compare each component Flint writes with the bytes vanilla's own
+  codecs write for the same vanilla item. Vanilla's codecs decoded all 219,847 packets
   of the Java run, the dialogs, menu screens, toasts and books among them. None of this
   has been seen in the official games yet.
 - **Device-aware tuning.** Unit tests cover the rules (device classes, the client's request

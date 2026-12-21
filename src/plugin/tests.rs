@@ -461,7 +461,17 @@ fn plugins_bring_their_own_items() {
     // What the plugins add is asked before they are enabled, with no server there yet.
     let declared = rt.content();
     let names: Vec<(&str, &str, &str)> = declared.items.iter().map(|(plugin, it)| (plugin.as_str(), it.name.as_str(), it.display_name.as_str())).collect();
-    assert_eq!(names, [("gems", "ruby", "Ruby"), ("gems", "wand", "Magic Wand")]);
+    assert_eq!(
+        names,
+        [
+            ("gems", "ruby", "Ruby"),
+            ("gems", "wand", "Magic Wand"),
+            ("gems", "ruby_pickaxe", "Ruby Pickaxe"),
+            ("gems", "ruby_sword", "Ruby Sword"),
+            ("gems", "ruby_helmet", "Ruby Helmet"),
+            ("gems", "candied_ruby", "Candied Ruby")
+        ]
+    );
     // and its blocks: an ore that drops rubies to an iron pickaxe, a block that glows
     let blocks: Vec<(&str, &str, BlockMaterial, f32, u8, ToolLevel)> =
         declared.blocks.iter().map(|(_, b)| (b.name.as_str(), b.display_name.as_str(), b.material, b.hardness, b.light, b.needs)).collect();
@@ -479,6 +489,22 @@ fn plugins_bring_their_own_items() {
     let (ruby, wand) = (reg.item("gems:ruby").unwrap(), reg.item("gems:wand").unwrap());
     assert_eq!((ruby.max_stack, ruby.handheld, ruby.glint), (64, false, false));
     assert_eq!((wand.max_stack, wand.handheld, wand.glint), (1, true, true));
+    assert!(ruby.uses.is_none() && wand.uses.is_none(), "plain items do nothing of their own");
+    // Items that do things: what the server knows of them, made from the vanilla item
+    // they are like and the plugin's own numbers.
+    let info = |id: &str| reg.item(id).and_then(|it| it.uses.as_ref()).map(|u| u.info).expect(id);
+    let pick = info("gems:ruby_pickaxe");
+    let iron_pick = crate::data::items::item(crate::data::items::item_id("iron_pickaxe").unwrap());
+    assert_eq!((pick.max_damage, pick.max_stack, pick.attack_damage), (800, 1, iron_pick.attack_damage));
+    assert!(pick.tool.is_some() && reg.item("gems:ruby_pickaxe").unwrap().handheld);
+    let sword = info("gems:ruby_sword");
+    assert_eq!((sword.attack_damage, sword.max_damage), (8.0, 1561));
+    let helmet = info("gems:ruby_helmet");
+    assert_eq!((helmet.armor, helmet.equip_slot, helmet.max_damage), (3.0, crate::data::items::slot::HEAD, 165));
+    let sweet = info("gems:candied_ruby");
+    let food = sweet.food.as_ref().unwrap();
+    assert_eq!((food.nutrition, food.saturation, food.always, sweet.consume_ticks, sweet.max_stack), (6, 9.6, true, 24, 64));
+    assert!(sweet.on_consume.contains("minecraft:speed"));
     assert_eq!(reg.blocks.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(), ["gems:ruby_block", "gems:ruby_ore"]);
     assert!(reg.item("gems:ruby_ore").unwrap().block.is_some(), "a block comes with its item");
     // The pictures the plugin carries end up in each edition's pack.
@@ -498,9 +524,25 @@ fn plugins_bring_their_own_items() {
     assert_eq!(picture(&java, "assets/gems/textures/font/gem.png"), Some(true));
     assert!(java.iter().any(|(n, _)| n == "assets/minecraft/font/default.json"));
     assert_eq!(picture(&bedrock, "font/glyph_E3.png"), Some(true));
+    // Bedrock draws the helmet on the head with vanilla's iron helmet.
+    let attachable = bedrock.iter().find(|(n, _)| n == "attachables/flint_gems_ruby_helmet.json").expect("the helmet's attachable");
+    let attachable: serde_json::Value = serde_json::from_slice(&attachable.1).unwrap();
+    assert_eq!(attachable["minecraft:attachable"]["description"]["identifier"], "gems:ruby_helmet");
+    assert_eq!(attachable["minecraft:attachable"]["description"]["textures"]["default"], "textures/models/armor/iron_1");
 
     // From then on the plugin uses its items by id like any other.
     let _content = content::tests::with_content(reg);
+    // A stack of the pickaxe is that pickaxe to the server, and a Java client is told so
+    // with the stack (the components are not saved with it).
+    let c = content::get().unwrap();
+    let pick = c.stack(c.item("gems:ruby_pickaxe").unwrap(), 1);
+    assert_eq!((pick.info().max_damage, pick.max_damage(), pick.max_stack()), (800, 800, 1));
+    assert!(pick.to_nbt().compound("components").is_some_and(|comp| comp.get("minecraft:tool").is_none()));
+    let mut wire = Vec::new();
+    pick.write_java(&mut wire);
+    assert!(wire.windows(26).any(|w| w == b"minecraft:mineable/pickaxe"));
+    let ruby = c.stack(c.item("gems:ruby").unwrap(), 1);
+    assert_eq!(ruby.info().name, "recovery_compass");
     let mut g = Mock::new();
     g.players[0].op_level = 2;
     rt.enable_all(&mut g);
@@ -899,7 +941,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.10.0", b"flint:plugin/server@0.10.9");
+    let (from, to) = (b"flint:plugin/server@0.11.0", b"flint:plugin/server@0.11.9");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -915,7 +957,7 @@ fn bad_plugin_files_are_refused() {
     let load = |name: &str| load_one(&engine, &linker, &dir, &dir.join(name), 10, &settings(&dir)).map(|p| p.info.id);
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.10.9, but this server has 0.10.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.11.9, but this server has 0.11.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only the first hello loads, and the rest is skipped.

@@ -938,18 +938,9 @@ pub fn shape(world: &World, x: i32, y: i32, z: i32, state: u16) -> u16 {
         "WallBlock" => {
             let mut conn = [false; 6];
             for d in 2..6u8 {
-                let o = nb(d);
-                let oc = class(o);
-                conn[d as usize] = oc == "WallBlock" || matches!(oc, "IronBarsBlock" | "StainedGlassPaneBlock" | "WeatheringCopperBarsBlock") || (oc == "FenceGateBlock" && gate_perpendicular(o, d)) || (!connection_exception(o) && sturdy(o, opposite(d)));
+                conn[d as usize] = wall_connects(nb(d), d);
             }
-            let above = nb(UP);
-            let tall = full_cube(above) || class(above) == "WallBlock";
-            for d in 2..6u8 {
-                s = r.with_prop(s, DIR_NAMES[d as usize], if !conn[d as usize] { "none" } else if tall { "tall" } else { "low" });
-            }
-            let straight = (conn[2] && conn[3] && !conn[4] && !conn[5]) || (conn[4] && conn[5] && !conn[2] && !conn[3]);
-            let up = !straight || class(above) == "WallBlock" || in_tag("wall_post_override", above);
-            s = r.with_prop(s, "up", if up { "true" } else { "false" });
+            s = wall_sides(s, conn, nb(UP));
         }
         "StairBlock" | "WeatheringCopperStairBlock" => s = r.with_prop(s, "shape", stair_shape(world, x, y, z, s)),
         "GrassBlock" | "MyceliumBlock" | "SnowyBlock" => {
@@ -968,6 +959,73 @@ pub fn shape(world: &World, x: i32, y: i32, z: i32, state: u16) -> u16 {
         _ => {}
     }
     s
+}
+
+/// `updateShape` for a change on one side (`d`, from this block towards the neighbour).
+/// Fences, bars, panes and walls change only what that side decides, like vanilla's
+/// `FenceBlock`, `IronBarsBlock` and `WallBlock.updateShape`, so a structure's bars keep the
+/// connections they were built with until the block beside them changes, and a wall torch
+/// stays until its own support changes. Every other block is worked out whole (`shape`).
+pub fn shape_from(world: &World, x: i32, y: i32, z: i32, state: u16, d: u8) -> u16 {
+    let r = registry();
+    match class(state) {
+        "FenceBlock" | "IronBarsBlock" | "StainedGlassPaneBlock" | "WeatheringCopperBarsBlock" => {
+            if d < 2 {
+                return state;
+            }
+            let k = DIR_NAMES[d as usize];
+            match r.prop(shape(world, x, y, z, state), k) {
+                Some(v) => r.with_prop(state, k, v),
+                None => state,
+            }
+        }
+        // `WallBlock.topUpdate` / `sideUpdate`: the other sides keep whether they connect;
+        // heights and the post follow the block above.
+        "WallBlock" => {
+            if d == DOWN {
+                return state;
+            }
+            let nb = |d: u8| {
+                let (ax, ay, az) = step(x, y, z, d);
+                world.get_block(ax, ay, az)
+            };
+            let mut conn = [false; 6];
+            for e in 2..6u8 {
+                conn[e as usize] = if e == d { wall_connects(nb(e), e) } else { r.prop(state, DIR_NAMES[e as usize]).is_some_and(|v| v != "none") };
+            }
+            wall_sides(state, conn, nb(UP))
+        }
+        // Blocks hanging on one side only check their support when that side changes
+        // (`LadderBlock`, `WallTorchBlock`, `WallSignBlock`, `WallBannerBlock`), standing
+        // torches when the block below does (`BaseTorchBlock`).
+        "LadderBlock" | "WallTorchBlock" | "RedstoneWallTorchBlock" | "WallSignBlock" | "WallBannerBlock" => {
+            match r.prop(state, "facing").and_then(dir_by_name) {
+                Some(f) if d != opposite(f) => state,
+                _ => shape(world, x, y, z, state),
+            }
+        }
+        "TorchBlock" | "RedstoneTorchBlock" if d != DOWN => state,
+        _ => shape(world, x, y, z, state),
+    }
+}
+
+/// `WallBlock.connectsTo` for the neighbour `o` on side `d`.
+fn wall_connects(o: u16, d: u8) -> bool {
+    let oc = class(o);
+    oc == "WallBlock" || matches!(oc, "IronBarsBlock" | "StainedGlassPaneBlock" | "WeatheringCopperBarsBlock") || (oc == "FenceGateBlock" && gate_perpendicular(o, d)) || (!connection_exception(o) && sturdy(o, opposite(d)))
+}
+
+/// A wall's side heights and post from which sides connect and the block above.
+fn wall_sides(state: u16, conn: [bool; 6], above: u16) -> u16 {
+    let r = registry();
+    let mut s = state;
+    let tall = full_cube(above) || class(above) == "WallBlock";
+    for d in 2..6u8 {
+        s = r.with_prop(s, DIR_NAMES[d as usize], if !conn[d as usize] { "none" } else if tall { "tall" } else { "low" });
+    }
+    let straight = (conn[2] && conn[3] && !conn[4] && !conn[5]) || (conn[4] && conn[5] && !conn[2] && !conn[3]);
+    let up = !straight || class(above) == "WallBlock" || in_tag("wall_post_override", above);
+    r.with_prop(s, "up", if up { "true" } else { "false" })
 }
 
 fn gate_perpendicular(gate: u16, d: u8) -> bool {

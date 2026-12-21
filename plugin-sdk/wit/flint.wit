@@ -18,8 +18,9 @@
 // A plugin can add items and blocks of its own (`content`, at the end of this file). It
 // says what each one is once: a name, a picture and a few traits. Flint builds a resource
 // pack for each edition from that and sends it to players as they join, so they still
-// install nothing. Its recipes (crafting, cooking, the stonecutter) work at the game's own
-// crafting tables, furnaces and stonecutters on both editions.
+// install nothing. Its items can be food, tools, weapons or armour, and its recipes
+// (crafting, cooking, the stonecutter) work at the game's own crafting tables, furnaces
+// and stonecutters, on both editions.
 //
 // A plugin can also put things on a player's screen: a form to answer, boss bars, a
 // sidebar. It says what it wants shown, never how: a form is a Bedrock form for one
@@ -37,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.10.0;
+package flint:plugin@0.11.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -249,6 +250,109 @@ interface types {
         handheld: bool,
         /// Shimmers like an enchanted item.
         glint: bool,
+        /// What it does besides being carried: nothing, or it is food, a tool or a
+        /// weapon, or armour.
+        behaviour: item-behaviour,
+    }
+
+    /// What an item of a plugin's own does. A food, tool or armour piece works like the
+    /// vanilla ones on both editions: players eat it, dig and fight with it, wear it.
+    variant item-behaviour {
+        /// Nothing: it is carried, traded and crafted with.
+        plain,
+        food(food-spec),
+        tool(tool-spec),
+        armour(armour-spec),
+    }
+
+    /// Food or drink.
+    record food-spec {
+        /// Hunger it fills, 0 to 20 (half a drumstick each; bread fills 5).
+        nutrition: u8,
+        /// Saturation it gives, 0 to 20 (bread gives 6).
+        saturation: f32,
+        /// Ticks it takes to eat, 1 to 1200 (most food: 32, dried kelp: 16).
+        eat-ticks: u16,
+        /// Can be eaten with a full hunger bar, like a golden apple.
+        always-edible: bool,
+        /// Drunk rather than eaten: the drinking look and sound.
+        drink: bool,
+        /// Effects it gives, each with its chance from 0.0 to 1.0 (at most 16).
+        effects: list<tuple<effect, f32>>,
+    }
+
+    /// What kind of tool.
+    enum tool-kind {
+        pickaxe,
+        axe,
+        shovel,
+        hoe,
+        /// A weapon: digs nothing quickly but cobwebs and the like, and breaks no block
+        /// in creative mode.
+        sword,
+    }
+
+    /// The vanilla material a tool is like: how fast it digs, which blocks it gets
+    /// drops from, and what its durability, damage and enchantability are by default.
+    enum tool-tier {
+        wood,
+        stone,
+        copper,
+        iron,
+        gold,
+        diamond,
+        netherite,
+    }
+
+    /// A tool or a weapon. It works like the vanilla tool of its kind and tier (the
+    /// iron pickaxe for `pickaxe` and `iron`), with the numbers given here instead.
+    record tool-spec {
+        kind: tool-kind,
+        tier: tool-tier,
+        /// Uses before it breaks, 1 to 65535. None: the vanilla tool's (iron: 250).
+        durability: option<u16>,
+        /// Damage of a hit, in half hearts, 0 to 2048. None: the vanilla tool's
+        /// (iron sword: 6).
+        attack-damage: option<f32>,
+        /// Full-strength hits per second, 0.1 to 20. None: the vanilla tool's
+        /// (sword: 1.6, pickaxe: 1.2).
+        attack-speed: option<f32>,
+    }
+
+    /// Where an armour piece is worn.
+    enum armour-piece {
+        helmet,
+        chestplate,
+        leggings,
+        boots,
+    }
+
+    /// The vanilla armour an armour piece looks like when worn, and whose numbers it has
+    /// by default.
+    enum armour-look {
+        leather,
+        chainmail,
+        copper,
+        iron,
+        gold,
+        diamond,
+        netherite,
+    }
+
+    /// An armour piece. It works like the vanilla piece of its look (the iron helmet
+    /// for `helmet` and `iron`), with the numbers given here instead.
+    record armour-spec {
+        piece: armour-piece,
+        look: armour-look,
+        /// Armour points, 0 to 30 (half a chestplate icon each). None: the vanilla
+        /// piece's (iron chestplate: 6).
+        protection: option<u8>,
+        /// Armour toughness, 0 to 20. None: the vanilla piece's (diamond: 2).
+        toughness: option<f32>,
+        /// Knockback resistance, 0.0 to 1.0. None: the vanilla piece's (netherite: 0.1).
+        knockback-resistance: option<f32>,
+        /// Hits it takes before it breaks, 1 to 65535. None: the vanilla piece's.
+        durability: option<u16>,
     }
 
     /// What a block of a plugin's own is made of. In everything not said about the block

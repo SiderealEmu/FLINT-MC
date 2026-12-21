@@ -255,6 +255,8 @@ impl Sim {
             if flags & fl::CLIENTS != 0 {
                 self.mark_changed(p);
             }
+            // `updatePOIOnBlockStateChange` (job blocks, beds, bells: mob/poi.rs).
+            self.mobs.poi.block_changed(p, prev, state);
             if flags & fl::NEIGHBORS != 0 {
                 self.update_neighbors_at(p, kind::block(prev));
                 if behavior::analog_output(state) {
@@ -660,7 +662,7 @@ impl Sim {
         match kind::of(state) {
             Kind::Air | Kind::Liquid => state,
             Kind::BubbleColumn => self.bubble_column_shape(state, p, dir, nstate),
-            Kind::Other => copper_chest_shape(place::shape(&self.world, p[0], p[1], p[2], state), dir, nstate),
+            Kind::Other => copper_chest_shape(place::shape_from(&self.world, p[0], p[1], p[2], state, dir), dir, nstate),
             k => self.redstone_update_shape(k, state, p, dir, npos, nstate),
         }
     }

@@ -180,3 +180,77 @@ fn block_changes_say_when_water_is_involved() {
         assert!(change(&mut t, wet));
     }
 }
+
+/// Vanilla `findEntities`: selectors without a position look in every level, and commands
+/// act on each entity in its own level (commands thread).
+#[test]
+fn selectors_reach_entities_in_every_level() {
+    let mut t = sim("dims-select");
+    let (a, mut ra) = join(&mut t, [0.5, -60.0, 0.5]);
+    t.change_dimension(a, Dim::Nether, Pos { x: 8.5, y: 70.0, z: 8.5, yaw: 0.0, pitch: 0.0, on_ground: false }, false);
+    let run = |t: &mut Sim, line: &str| t.console_command(line, false).join("\n");
+    run(&mut t, "execute in minecraft:the_nether run summon zombie 8.5 70 8.5 {NoAI:1b,Tags:[\"nz\"]}");
+    run(&mut t, "execute in minecraft:the_nether run summon item 9.5 70 8.5 {NoGravity:1b,Item:{id:\"minecraft:stick\"},Tags:[\"ni\"]}");
+    run(&mut t, "summon pig 0.5 -60 0.5 {NoAI:1b,Tags:[\"op\"]}");
+    t.enter(Dim::Nether);
+    let zombie = t.mobs.list.iter().find(|(_, m)| m.tags.iter().any(|x| x == "nz")).map(|(id, _)| *id).expect("the zombie is in the Nether");
+    let item = t.entities.keys().copied().next().expect("the item is in the Nether");
+    t.enter(Dim::Overworld);
+    assert_eq!(t.ent_level(zombie), Some(Dim::Nether));
+
+    // From the console (overworld) the zombie is found; with a distance the selector keeps
+    // to the overworld.
+    assert!(run(&mut t, "execute if entity @e[tag=nz]").contains("passed"));
+    assert!(!run(&mut t, "execute if entity @e[tag=nz,distance=0..]").contains("passed"));
+    assert_eq!(run(&mut t, "tag @e[tag=nz] add found"), "Added tag 'found' to Zombie");
+    assert!(run(&mut t, "data get entity @e[tag=nz,limit=1] Tags").contains("\"found\""));
+    assert_eq!(run(&mut t, "effect give @e[tag=nz] minecraft:speed"), "Applied 1 effect(s) to Zombie");
+    // `execute as` keeps the source's level, `@s` still finds the entity; `at` takes its level.
+    run(&mut t, "execute as @e[tag=nz] run tag @s add via_as");
+    // A distance keeps a selector to the source's level: after `at` that is the Nether.
+    assert!(run(&mut t, "execute as @e[tag=nz] at @s if entity @e[tag=ni,distance=..2]").contains("passed"));
+    assert!(!run(&mut t, "execute positioned 8.5 70 8.5 if entity @e[tag=ni,distance=..2]").contains("passed"));
+    t.enter(Dim::Nether);
+    let tags = t.mobs.list[&zombie].tags.clone();
+    assert!(tags.contains(&"found".to_string()) && tags.contains(&"via_as".to_string()), "{tags:?}");
+    assert!(t.mobs.list[&zombie].effects.iter().any(|e| e.id == crate::game::effect::by_name("speed").unwrap()));
+    t.enter(Dim::Overworld);
+    // Everything, overworld first.
+    t.cmd.pending_chat.clear();
+    run(&mut t, "say @e[type=!player]");
+    let said: Vec<String> = std::mem::take(&mut t.cmd.pending_chat).iter().map(|m| m.to_plain()).collect();
+    assert!(said.iter().any(|s| s.contains("Pig, Zombie, Stick")), "{said:?}");
+
+    // `kill` removes the Nether's item there and tells the player in the Nether.
+    drain(&mut ra);
+    assert_eq!(run(&mut t, "kill @e[tag=ni]"), "Killed Stick");
+    assert!(drain(&mut ra).iter().any(|e| matches!(&**e, Event::EntitiesRemoved(ids) if ids.contains(&item))));
+    t.enter(Dim::Nether);
+    assert!(!t.entities.contains_key(&item));
+    t.enter(Dim::Overworld);
+    run(&mut t, "kill @e[tag=nz]");
+    t.enter(Dim::Nether);
+    assert!(t.mob(zombie).is_none_or(|m| !m.alive()), "the zombie died");
+}
+
+/// Each dimension has its own force-loaded chunks, and a dimension with some keeps ticking
+/// with nobody in it (commands thread).
+#[test]
+fn forceload_per_dimension() {
+    let mut t = sim("dims-forceload");
+    let run = |t: &mut Sim, line: &str| t.console_command(line, false).join("\n");
+    assert_eq!(run(&mut t, "execute in minecraft:the_nether run forceload add 0 0"), "Marked chunk [0, 0] in minecraft:the_nether to be force loaded");
+    assert_eq!(run(&mut t, "forceload query"), "No force loaded chunks were found in minecraft:overworld");
+    assert_eq!(run(&mut t, "execute in minecraft:the_nether run forceload query"), "A force loaded chunk was found in minecraft:the_nether at: [0, 0]");
+    assert_eq!(t.ticking_levels(), vec![Dim::Overworld, Dim::Nether]);
+    t.enter(Dim::Overworld);
+    assert!(!t.chunk_forced(crate::world::ChunkPos { x: 0, z: 0 }));
+    t.enter(Dim::Nether);
+    assert!(t.chunk_forced(crate::world::ChunkPos { x: 0, z: 0 }));
+    t.cmd.save();
+    let world = std::env::temp_dir().join(format!("flint-redstone-dims-forceload-{}", std::process::id()));
+    let file = Dim::Nether.folder(&world).join("data/minecraft/chunk_tickets.dat");
+    assert!(file.exists(), "saved in the Nether's own folder like 26.x");
+    run(&mut t, "execute in minecraft:the_nether run forceload remove all");
+    assert_eq!(t.ticking_levels(), vec![Dim::Overworld]);
+}
