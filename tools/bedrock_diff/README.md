@@ -90,6 +90,10 @@ Then decide which it is:
 A line that no longer matches anything is reported as a note, so the list shrinks as Flint
 gets closer to the reference.
 
+To see what Mojang's server sends where you cannot open the report (the CI artifact), put a
+pattern in [`show.txt`](show.txt): a run prints every packet of the matching slots from both
+servers as `WARNING SHOW` lines in its log. Take the lines out once you have learned it.
+
 ## The scripts
 
 `bedrock_diff list` prints them; they live in `scenarios.go`, `scenarios2.go`, `scenarios_sound.go`, `scenarios_bundle.go`, `scenarios_brush.go`, `scenarios_water.go`, `scenarios_cushion.go`, `scenarios_conduit.go`, `scenarios_trade.go` and `scenarios_touch.go`.
@@ -179,6 +183,16 @@ entity type. Each mob's Target is its target; a vindicator with one is Angry and
 are actor event 4 (twice), a ravager's bite is DelayedAttack, "attack.strong", then event 4.
 Flint does all of that. Still Mojang's alone: "mob.warning" when a mob picks a target,
 "spawn" on /summon, and the generic "attack" after every hit.
+
+`evoker` (also `-only`): an evoker, then a lone vex, near a survival player with Resistance
+V. Mojang's evoker shows Casting while a spell runs and the spell's colour as
+DataSpellCastingColor (ARGB with full alpha: fangs -10072743, vexes -5000244). Fangs come
+with DataLifetimeTicks 22, which falls by two a tick from the bite (actor event 4) to -1;
+each bite plays "throw" from 0.4 above the fang and "fang", with the fangs' entity type.
+Vexes and fangs have no HasGravity or HasCollision flags; a charging vex is Charging, its
+Target is its target and its hit is actor event 4. Mojang's evoker opens with fangs and
+places them one at a time (its Bedrock AI); Flint follows Java (vexes first, all fangs at
+once with their warm-ups), so the lists differ in order.
 
 ## What the client does like the real game
 

@@ -28,10 +28,12 @@ pub mod nav;
 pub mod path;
 pub mod pickup;
 pub mod poi;
+pub mod raid;
 pub mod projectile;
 pub mod cloud;
 pub mod lightning;
 pub mod crystal;
+pub mod fangs;
 pub mod decor;
 pub mod ominous;
 pub mod dragon;
@@ -248,6 +250,20 @@ pub enum Action {
     },
     /// Spawn a new entity (a baby, a projectile...).
     Spawn(Spawned),
+    /// Spawn a new mob on a scoreboard team (an evoker's vexes join its team).
+    SpawnInTeam {
+        team: Arc<str>,
+        mob: Spawned,
+    },
+    /// A blow Bedrock shows as an attack event while Java clients see nothing (a vex's
+    /// charge landing).
+    BedrockAttack {
+        id: i32,
+    },
+    /// `EvokerWololoSpellGoal.performSpellCasting`: a blue sheep turns red.
+    Wololo {
+        id: i32,
+    },
     DropItem {
         pos: [f64; 3],
         stack: ItemStack,
@@ -457,6 +473,35 @@ pub enum Action {
     PatrolTarget {
         id: i32,
         pos: [i32; 3],
+    },
+    /// A raider joins a raid going on nearby with its current wave (`Raid.joinRaid`, as an
+    /// entity already in the world).
+    JoinRaid {
+        id: i32,
+        raid: i32,
+    },
+    /// A raider in a raid dies (`Raider.die`): it leaves the raid, its wave loses its
+    /// leader if it led, and the player who killed it is a hero of the village.
+    RaiderDied {
+        id: i32,
+        raid: i32,
+        wave: i32,
+        leader: bool,
+        /// Who dealt the killing blow (a player is a hero of the village).
+        killer: Option<i32>,
+    },
+    /// A raider in a raid is hurt: the boss bar shows the raiders' health as it was just
+    /// before (`Raider.hurtServer` updates it first).
+    RaiderHurt {
+        id: i32,
+        raid: i32,
+        health: f32,
+    },
+    /// A raider reaches the ominous banner its wave's leader dropped and takes it up
+    /// (`ObtainRaidLeaderBannerGoal`, `Raider.pickUpItem`).
+    TakeRaidBanner {
+        id: i32,
+        item: i32,
     },
     /// `spawnGolemIfNeeded` from a panicking villager (`VillagerPanicTrigger`, every 100
     /// ticks): `needed` villagers nearby must want a golem.
@@ -821,6 +866,8 @@ pub struct Dim {
     pub piglins_zombify: bool,
     /// The dimension's `gameplay/snow_golem_melts` (the Nether); hot biomes add their own.
     pub snow_golem_melts: bool,
+    /// `gameplay/can_start_raid`: Raid Omen starts raids here (not in the Nether).
+    pub can_start_raid: bool,
 }
 
 impl Dim {
@@ -841,6 +888,7 @@ impl Dim {
         monster_light: (0, 7),
         piglins_zombify: true,
         snow_golem_melts: false,
+        can_start_raid: true,
     };
     pub const NETHER: Dim = Dim {
         name: "minecraft:the_nether",
@@ -859,6 +907,7 @@ impl Dim {
         monster_light: (7, 7),
         piglins_zombify: false,
         snow_golem_melts: true,
+        can_start_raid: false,
     };
     pub const END: Dim = Dim {
         name: "minecraft:the_end",
@@ -877,6 +926,7 @@ impl Dim {
         monster_light: (15, 15),
         piglins_zombify: true,
         snow_golem_melts: false,
+        can_start_raid: true,
     };
 }
 

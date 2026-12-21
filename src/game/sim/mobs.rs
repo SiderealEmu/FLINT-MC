@@ -3,6 +3,8 @@
 //! (vanilla `ChunkMap.TrackedEntity` and `ServerEntity`).
 
 mod patrols;
+mod raids;
+mod spells;
 mod spawner;
 mod traders;
 #[cfg(test)]
@@ -53,6 +55,8 @@ pub(super) struct Mobs {
     traders: traders::TraderSpawner,
     /// The pillager patrol spawner (the overworld's; `mobs/patrols.rs`).
     patrols: patrols::PatrolSpawner,
+    /// The level's raids (`mobs/raids.rs`).
+    pub(super) raids: raids::Raids,
 }
 
 /// A chunk's saved entities.
@@ -153,6 +157,9 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
     set(Ent::COLD, m.ty == mob::types_gen::id::STRIDER && mob::kinds::strider::is_suffocating(m));
     set(Ent::NO_AI, m.no_ai);
     set(Ent::IN_RAID, mob::kinds::raider::in_raid(m));
+    set(Ent::RAID_RECRUIT, !mob::kinds::raider::in_raid(m) && mob::kinds::raider::may_join_raids(m));
+    set(Ent::BLUE_WOOL, m.ty == mob::types_gen::id::SHEEP && mob::kinds::animal::sheep_color(m) == 11);
+    set(Ent::ILLAGER_OWNED, mob::kinds::vex::owned_by_illager(m));
     set(Ent::NOT_HUNTABLE, m.ty == mob::types_gen::id::HOGLIN && !mob::kinds::hoglin::can_be_hunted(m));
     set(Ent::HURT_RECENTLY, m.ai.mind.has(mob::brain::Mem::HurtBy));
     set(Ent::HUNTED_RECENTLY, m.ai.mind.has(mob::brain::Mem::HuntedRecently));
@@ -175,7 +182,8 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
         max_health: m.max_health(),
         hands: [id(slot::MAINHAND), id(slot::OFFHAND)],
         armor: [id(slot::FEET), id(slot::LEGS), id(slot::CHEST), id(slot::HEAD)],
-        owner: m.owner,
+        // A vex's summoner counts as its owner for ally checks (it is not tamed).
+        owner: m.owner.or_else(|| mob::kinds::vex::owner_uuid(m)),
         target: m.target,
         looting: m.equipment[slot::MAINHAND].enchantment("looting") as u8,
         team: m.team.clone(),
@@ -330,6 +338,7 @@ impl Sim {
         // `handleClientTickEnd`: a client that sent no move in its last tick stands still.
         s.moves = self.players.values().filter(|p| self.tick.saturating_sub(p.melee.known_tick) <= 1 && p.melee.known != [0.0; 3]).map(|p| (p.snap.id, p.melee.known)).collect();
         s.moves.sort_unstable_by_key(|m| m.0);
+        s.raids = self.raid_infos();
         // Dropped items, for the mobs that pick things up.
         let items: Vec<mob::scene::ItemEnt> = self
             .entities
@@ -407,6 +416,7 @@ impl Sim {
             let r = self.add_mob(*r);
             self.start_riding(r, id, false);
         }
+        self.raider_entered(id);
         self.plugin_mob_spawn(id);
         id
     }
@@ -678,6 +688,7 @@ impl Sim {
     /// so a second shutdown save does not write them twice.
     pub(super) fn save_mobs(&mut self, shutdown: bool) {
         self.save_trader_data();
+        self.save_raids();
         if self.mobs.chunks.is_empty() && self.mobs.list.is_empty() {
             return;
         }
@@ -782,6 +793,7 @@ impl Sim {
             m.tracker = track::Tracker::start(&m);
         }
         self.mobs.list.insert(id, Box::new(m));
+        self.raider_entered(id);
         if stays {
             self.resolve_display_text(id);
             return true;
@@ -869,7 +881,12 @@ impl Sim {
         let mut riding_ticking: HashSet<i32> = HashSet::new();
         let mut riders = false;
         let arena = self.arena_active();
+        // Shoves between boats (`boat::touch_entities`), by the boat shoved.
+        let mut shoves: BTreeMap<i32, [f64; 3]> = BTreeMap::new();
         for m in self.mobs.list.values_mut() {
+            if let Some(v) = shoves.remove(&m.id) {
+                m.vel = [m.vel[0] + v[0], m.vel[1] + v[1], m.vel[2] + v[2]];
+            }
             let (bx, bz) = (m.pos[0].floor() as i32, m.pos[2].floor() as i32);
             let (cx_, cz_) = (bx >> 4, bz >> 4);
             // Vanilla ticks entities in chunks within simulation distance of a player, in
@@ -891,9 +908,27 @@ impl Sim {
                 continue;
             }
             riders |= !m.passengers.is_empty();
+            let start = out.len();
             let mut cx = env.cx(&region, &scene, &mut out);
             cx.poi = &self.mobs.poi;
             mob::tick::tick(m, &mut cx);
+            // A boat shoves the boats it touches at the end of its tick, and vanilla ticks
+            // one entity after another: a boat later in the pass moves with the shove and
+            // sees this one where it went.
+            if mob::vehicle::boat::is_boat(m.ty) {
+                if out.len() > start {
+                    for a in out.drain(start..).collect::<Vec<_>>() {
+                        match a {
+                            Action::Push { target, vel } => {
+                                let s = shoves.entry(target).or_insert([0.0; 3]);
+                                *s = [s[0] + vel[0], s[1] + vel[1], s[2] + vel[2]];
+                            }
+                            a => out.push(a),
+                        }
+                    }
+                }
+                scene.update(mob_ent(m));
+            }
             // What hangs on this mob's lead ticks later and is pulled toward where the
             // mob is now.
             if !scene.lead_holders.is_empty() && scene.lead_holders.binary_search(&m.id).is_ok() {
@@ -902,6 +937,13 @@ impl Sim {
                 if m.ty == mob::types_gen::id::WANDERING_TRADER {
                     scene.set_trader_despawn_delay(m.id, mob::kinds::wandering_trader::despawn_delay(m));
                 }
+            }
+        }
+        // Boats that ticked before the one that shoved them keep the shove for their next
+        // tick.
+        for (id, v) in shoves {
+            if let Some(m) = self.mobs.list.get_mut(&id) {
+                m.vel = [m.vel[0] + v[0], m.vel[1] + v[1], m.vel[2] + v[2]];
             }
         }
         if riders || !riding_ticking.is_empty() || self.players.values().any(|p| p.vehicle.is_some() || p.boarding_cooldown > 0) {
@@ -945,6 +987,13 @@ impl Sim {
     /// `Mob.pickUpItem` for an `Action::PickUp`: the mob is asked again (another mob may
     /// have taken the item first this tick), then takes what it wants from the stack.
     fn mob_pick_up(&mut self, id: i32, item: i32, env: &Env, scene: &Scene, region: &Region, more: &mut Vec<Action>) {
+        // `Raider.pickUpItem`: the banner a raid wave lost.
+        if self.entities.get(&item).is_some_and(|e| matches!(&e.body, Body::Item { pickup_delay, .. } if *pickup_delay <= 0))
+            && self.mobs.list.get(&id).is_some_and(|m| m.can_pick_up_loot)
+            && self.take_raid_banner(id, item, env, scene, region, more)
+        {
+            return;
+        }
         let Some(e) = self.entities.get_mut(&item) else { return };
         let Body::Item { stack, pickup_delay } = &mut e.body else { return };
         if *pickup_delay > 0 || stack.is_empty() {
@@ -1079,6 +1128,11 @@ impl Sim {
                 Action::Spawn(s) => {
                     self.add_mob(*s.0);
                 }
+                Action::SpawnInTeam { team, mob } => {
+                    self.join_team(&mob.0.uuid.to_string(), &team);
+                    self.add_mob(*mob.0);
+                }
+                Action::Wololo { id } => self.wololo(id),
                 Action::ChargedKill { creeper, pos, items } => {
                     let fresh = self.mobs.list.get_mut(&creeper).and_then(|c| match &mut c.kind {
                         mob::kinds::Kind::Creeper { dropped_skulls, .. } if !*dropped_skulls => {
@@ -1135,6 +1189,7 @@ impl Sim {
                     }
                 }
                 Action::Drank { id, milk } => updates.push(MobUpdate::Drank { id, milk }),
+                Action::BedrockAttack { id } => updates.push(MobUpdate::BedrockAttack { id }),
                 Action::EntityEvent { id, event } => {
                     if event == 3 {
                         // The death animation: plugins hear of a mob's death here.
@@ -1199,6 +1254,11 @@ impl Sim {
                     }
                 }
                 Action::PickUp { id, item } => self.mob_pick_up(id, item, env, scene, region, &mut more),
+                // `ObtainRaidLeaderBannerGoal` calls `pickUpItem` itself: no loot rule.
+                Action::TakeRaidBanner { id, item } => {
+                    self.take_raid_banner(id, item, env, scene, region, &mut more);
+                }
+                a @ (Action::JoinRaid { .. } | Action::RaiderDied { .. } | Action::RaiderHurt { .. }) => self.raid_action(a),
                 Action::Door { id, pos, open, unless_used } => {
                     // `areOtherMobsComingThroughDoor`: one of its own type within two blocks
                     // of the door whose path leads through it.
@@ -1310,6 +1370,9 @@ impl Sim {
                     let state = self.world.get_block(pos[0], pos[1], pos[2]);
                     if Self::reacts_to_entities(state) {
                         self.entity_inside_block(pos, state);
+                    } else if super::redstone_ore::is_redstone_ore(state) {
+                        // `RedStoneOreBlock.stepOn` (mob/motion.rs `step_on`).
+                        self.redstone_ore_interact(pos);
                     } else if let Some(m) = self.mobs.list.get(&by).filter(|_| super::flora::is_big_dripleaf(state)) {
                         let (y, ground) = (m.pos[1], m.on_ground);
                         self.dripleaf_stood_on(pos, y, ground);

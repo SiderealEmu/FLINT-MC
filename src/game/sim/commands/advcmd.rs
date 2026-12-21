@@ -456,7 +456,10 @@ impl Sim {
         let mut ids: Vec<i32> = self.cmd.adv.players.keys().copied().collect();
         ids.sort_unstable();
         for id in ids {
-            self.in_ent_level(id, |s| s.combat_tick(id));
+            self.in_ent_level(id, |s| {
+                s.combat_tick(id);
+                s.stance_tick(id);
+            });
             self.adv_player_tick(id);
             self.adv_flush(id, true);
         }

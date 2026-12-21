@@ -94,6 +94,10 @@ pub enum MobUpdate {
         id: i32,
         milk: bool,
     },
+    /// An attack Bedrock shows as an actor event and Java not at all (a vex's charge).
+    BedrockAttack {
+        id: i32,
+    },
     /// Took damage (Java `DAMAGE_EVENT`, Bedrock hurt animation).
     Damage {
         id: i32,
@@ -141,6 +145,7 @@ impl MobUpdate {
             | MobUpdate::Equipment { id, .. }
             | MobUpdate::Event { id, .. }
             | MobUpdate::Drank { id, .. }
+            | MobUpdate::BedrockAttack { id }
             | MobUpdate::Damage { id, .. }
             | MobUpdate::Swing { id, .. }
             | MobUpdate::Passengers { id, .. }
@@ -381,6 +386,96 @@ fn move_packet(m: &mut Mob, cur: [f64; 3], yaw_n: u8, pitch_n: u8, send_pos: boo
     rot.then(|| mk(m, false, true, false))
 }
 
+/// What a player's Java viewers were last told: vanilla `ServerEntity` for a player
+/// (`EntityType.PLAYER` updates every 2 ticks): relative moves against a base every viewer
+/// shares, rotation and head turns only when they change, and an absolute position sync on
+/// landing or taking off, after riding, after 400 updates and for jumps over 8 blocks.
+/// Players' data, equipment and motion go their own ways (not from here).
+#[derive(Clone, Debug, Default)]
+pub struct PlayerTracker {
+    pub base: [f64; 3],
+    yaw: u8,
+    pitch: u8,
+    head: u8,
+    ticks: i32,
+    teleport_delay: i32,
+    was_on_ground: bool,
+    was_riding: bool,
+    started: bool,
+}
+
+/// `EntityType.PLAYER` `updateInterval`.
+pub const PLAYER_UPDATE_INTERVAL: i32 = 2;
+
+impl PlayerTracker {
+    /// One tick of `ServerEntity.sendChanges` for player `id` at `pos` (head turned like
+    /// the body), riding or not. Updates go to `out`.
+    pub fn changes(&mut self, id: i32, pos: &crate::game::Pos, riding: bool, out: &mut Vec<MobUpdate>) {
+        let cur = [pos.x, pos.y, pos.z];
+        let (yaw_n, pitch_n) = (pack_degrees(pos.yaw), pack_degrees(pos.pitch));
+        if !self.started {
+            *self = PlayerTracker { base: cur, yaw: yaw_n, pitch: pitch_n, head: yaw_n, was_on_ground: pos.on_ground, started: true, ..Default::default() };
+        }
+        if self.ticks % PLAYER_UPDATE_INTERVAL == 0 {
+            let mk = |base: [f64; 3], p: bool, r: bool, sync: bool| MobUpdate::Move {
+                id,
+                from: base,
+                to: cur,
+                pos: p,
+                rot: r,
+                sync,
+                yaw: pos.yaw,
+                pitch: pos.pitch,
+                head_yaw: pos.yaw,
+                on_ground: pos.on_ground,
+            };
+            let rot = yaw_n != self.yaw || pitch_n != self.pitch;
+            if riding {
+                if rot {
+                    out.push(mk(self.base, false, true, false));
+                    (self.yaw, self.pitch) = (yaw_n, pitch_n);
+                }
+                self.base = cur;
+                self.was_riding = true;
+            } else {
+                self.teleport_delay += 1;
+                let d = [cur[0] - self.base[0], cur[1] - self.base[1], cur[2] - self.base[2]];
+                let moved = d[0] * d[0] + d[1] * d[1] + d[2] * d[2] >= 7.6293945E-6f32 as f64;
+                let send_pos = moved || self.ticks % 60 == 0;
+                let pkt = if self.teleport_delay > 400 || self.was_riding || self.was_on_ground != pos.on_ground {
+                    self.was_on_ground = pos.on_ground;
+                    self.teleport_delay = 0;
+                    Some(mk(self.base, true, true, true))
+                } else if send_pos {
+                    let enc = |v: f64| (v * 4096.0).round() as i64;
+                    let far = (0..3).any(|k| !(-32768..=32767).contains(&(enc(cur[k]) - enc(self.base[k]))));
+                    Some(if far { mk(self.base, true, true, true) } else { mk(self.base, true, rot, false) })
+                } else {
+                    rot.then(|| mk(self.base, false, true, false))
+                };
+                if let Some(MobUpdate::Move { pos: p, rot: r, sync, .. }) = &pkt {
+                    if *p {
+                        self.base = cur;
+                    }
+                    if *r {
+                        (self.yaw, self.pitch) = (yaw_n, pitch_n);
+                    }
+                    if *sync {
+                        self.head = yaw_n;
+                    }
+                }
+                out.extend(pkt);
+                self.was_riding = false;
+            }
+            if yaw_n != self.head {
+                out.push(MobUpdate::Head { id, head_yaw: pos.yaw });
+                self.head = yaw_n;
+            }
+        }
+        self.ticks += 1;
+    }
+}
+
 /// `sendDirtyEntityData`: changed data values and syncable attributes.
 fn dirty_data(m: &mut Mob, out: &mut Vec<MobUpdate>) {
     let riding = m.data.riding_dirty;
@@ -409,5 +504,126 @@ mod tests {
         assert_eq!(pack_degrees(s.pitch), m.tracker.pitch);
         m.tracker.pitch = pack_degrees(30.0);
         assert!((spawn(&m).pitch - 29.53125).abs() < 1e-4);
+    }
+
+    use crate::game::Pos;
+
+    /// What a Java client makes of a player's updates: `VecDeltaCodec` (positions in
+    /// 1/4096 blocks), as it is left after each packet.
+    struct Client {
+        at: [i64; 3],
+        packets: usize,
+        syncs: usize,
+        heads: usize,
+    }
+
+    impl Client {
+        fn new(p: &Pos) -> Client {
+            let enc = |v: f64| (v * 4096.0).round() as i64;
+            Client { at: [enc(p.x), enc(p.y), enc(p.z)], packets: 0, syncs: 0, heads: 0 }
+        }
+        fn apply(&mut self, out: &[MobUpdate]) {
+            let enc = |v: f64| (v * 4096.0).round() as i64;
+            for u in out {
+                self.packets += 1;
+                match u {
+                    MobUpdate::Move { from, to, pos: true, sync: false, .. } => {
+                        for k in 0..3 {
+                            let d = enc(to[k]) - enc(from[k]);
+                            assert!((-32768..=32767).contains(&d));
+                            self.at[k] += d;
+                        }
+                    }
+                    MobUpdate::Move { to, sync: true, .. } => {
+                        self.syncs += 1;
+                        self.at = [enc(to[0]), enc(to[1]), enc(to[2])];
+                    }
+                    MobUpdate::Head { .. } => self.heads += 1,
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    fn pos(x: f64, y: f64, z: f64, yaw: f32, on_ground: bool) -> Pos {
+        Pos { x, y, z, yaw, pitch: 0.0, on_ground }
+    }
+
+    #[test]
+    fn a_walking_player_is_sent_small_moves_every_other_tick_and_ends_up_exact() {
+        let mut t = PlayerTracker::default();
+        let start = pos(0.5, -60.0, 0.5, 0.0, true);
+        let mut c = Client::new(&start);
+        let mut out = Vec::new();
+        t.changes(7, &start, false, &mut out);
+        c.apply(&out);
+        let mut sent_ticks = 0;
+        let mut p = start;
+        for tick in 1..=200 {
+            // Walking in a circle at about 4.3 blocks/s, turning as it goes.
+            let a = tick as f64 * 0.05;
+            p = pos(0.5 + 6.0 * a.cos(), -60.0, 0.5 + 6.0 * a.sin(), (a.to_degrees() as f32) % 360.0, true);
+            out.clear();
+            t.changes(7, &p, false, &mut out);
+            if !out.is_empty() {
+                sent_ticks += 1;
+                assert_eq!(tick % PLAYER_UPDATE_INTERVAL, 0, "only every other tick");
+            }
+            c.apply(&out);
+        }
+        assert_eq!(sent_ticks, 100);
+        assert_eq!(c.syncs, 0, "no absolute positions while walking on the ground");
+        assert!(c.heads > 0);
+        let enc = |v: f64| (v * 4096.0).round() as i64;
+        // The last update came this tick: the client is exactly where the player is.
+        assert_eq!(c.at, [enc(p.x), enc(p.y), enc(p.z)]);
+    }
+
+    #[test]
+    fn landing_teleporting_and_riding_send_an_absolute_position() {
+        let mut t = PlayerTracker::default();
+        let mut out = Vec::new();
+        let p = pos(0.5, -60.0, 0.5, 0.0, true);
+        t.changes(7, &p, false, &mut out);
+        let mut step = |t: &mut PlayerTracker, p: &Pos, riding: bool| {
+            let mut out = Vec::new();
+            // Two ticks: one that may send, one that never does.
+            t.changes(7, p, riding, &mut out);
+            t.changes(7, p, riding, &mut out);
+            out
+        };
+        let sync = |out: &[MobUpdate]| out.iter().any(|u| matches!(u, MobUpdate::Move { sync: true, .. }));
+        // Takes off: on_ground changed.
+        assert!(sync(&step(&mut t, &pos(0.5, -59.5, 0.5, 0.0, false), false)));
+        // Moves a little in the air: a relative move.
+        let o = step(&mut t, &pos(0.6, -59.4, 0.5, 0.0, false), false);
+        assert!(!o.is_empty() && !sync(&o));
+        // Lands.
+        assert!(sync(&step(&mut t, &pos(0.7, -60.0, 0.5, 0.0, true), false)));
+        // More than 8 blocks at once (a teleport).
+        assert!(sync(&step(&mut t, &pos(100.7, -60.0, 0.5, 0.0, true), false)));
+        // Riding: only turning is sent.
+        let o = step(&mut t, &pos(110.7, -60.0, 0.5, 0.0, true), true);
+        assert!(o.is_empty());
+        let o = step(&mut t, &pos(111.7, -60.0, 0.5, 90.0, true), true);
+        assert!(o.iter().all(|u| matches!(u, MobUpdate::Move { pos: false, rot: true, .. } | MobUpdate::Head { .. })) && !o.is_empty());
+        // Gets off: absolute position.
+        assert!(sync(&step(&mut t, &pos(112.7, -60.0, 0.5, 90.0, true), false)));
+    }
+
+    #[test]
+    fn a_player_standing_still_is_sent_its_position_every_three_seconds() {
+        let mut t = PlayerTracker::default();
+        let p = pos(0.5, -60.0, 0.5, 0.0, true);
+        let mut sent = Vec::new();
+        for tick in 0..600 {
+            let mut out = Vec::new();
+            t.changes(7, &p, false, &mut out);
+            if !out.is_empty() {
+                assert!(matches!(out[..], [MobUpdate::Move { pos: true, rot: false, sync: false, .. }]), "{out:?}");
+                sent.push(tick);
+            }
+        }
+        assert_eq!(sent, (0..10).map(|i| i * 60).collect::<Vec<_>>());
     }
 }

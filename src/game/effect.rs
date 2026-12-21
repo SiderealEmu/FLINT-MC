@@ -235,7 +235,9 @@ impl Effect {
             REGENERATION => every(50),
             POISON => every(25),
             WITHER => every(40),
-            HUNGER | ABSORPTION | FREEZING => true,
+            HUNGER | ABSORPTION | FREEZING | BAD_OMEN => true,
+            // `RaidOmenMobEffect`: when it runs out.
+            RAID_OMEN => tick_count == 1,
             id if is_instant(id) => tick_count >= 1,
             _ => false,
         }
@@ -355,6 +357,11 @@ pub struct Look {
     pub frozen: i32,
     /// Gliding with an elytra (shared flag 7), also from the player rather than effects.
     pub gliding: bool,
+    /// Sneaking, sprinting, swimming and the pose (sim/stance.rs).
+    pub stance: super::stance::Stance,
+    /// Health, which everyone sees (Java entity data 9): a player whose health reaches 0
+    /// falls over on others' screens.
+    pub health: f32,
 }
 
 const PARTICLE_ENTITY_EFFECT: u16 = 28;

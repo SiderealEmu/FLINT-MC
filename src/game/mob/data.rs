@@ -150,6 +150,9 @@ pub struct Synced {
     /// The entity it attacks, 0 for none (Java has no data for it; Bedrock shows it as the
     /// Target actor data).
     pub target: i32,
+    /// Evoker fangs' DataLifetimeTicks (Bedrock draws them from it; Java clients time the
+    /// bite from entity event 4).
+    pub lifetime: i32,
 }
 
 impl Synced {
@@ -173,6 +176,7 @@ impl Synced {
             charge: 0,
             delayed_attack: false,
             target: 0,
+            lifetime: 0,
         }
     }
 
@@ -278,6 +282,13 @@ impl Data {
     }
     /// Bedrock-only attack state: crossbow draw, delayed attack pose and target
     /// (`Synced.charge`, `delayed_attack`, `target`).
+    /// Set `Synced.lifetime`.
+    pub fn set_lifetime(&mut self, v: i32) {
+        if self.cur.lifetime != v {
+            Arc::make_mut(&mut self.cur).lifetime = v;
+            self.riding_dirty = true;
+        }
+    }
     pub fn set_attack_pose(&mut self, charge: u8, delayed_attack: bool, target: i32) {
         let c = &self.cur;
         if c.charge != charge || c.delayed_attack != delayed_attack || c.target != target {

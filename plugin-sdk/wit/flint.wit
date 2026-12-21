@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.15.0;
+package flint:plugin@0.16.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -492,6 +492,35 @@ interface types {
         texture: list<u8>,
     }
 
+    /// A model of the plugin's own: a shape put into the world on its own, not as a block,
+    /// that can stand any way and spin (a shaft, a cog, a wheel, a fan). Players walk
+    /// through it. `server.spawn-model` puts one where the plugin wants it.
+    record custom-model {
+        /// Its name within the plugin: lowercase letters, digits and `_`. The plugin
+        /// `gems` with a model named `cog` makes `gems:cog`.
+        name: string,
+        /// The shape, as a Java block model's JSON (what Blockbench exports as "Java
+        /// Block/Item"): its `elements`, boxes `from` and `to` in sixteenths of a block
+        /// (0 to 16 is one block; a little outside is allowed), each with its `faces` and
+        /// an optional `rotation` (one axis, -45 to 45 degrees). A face names its picture
+        /// `#key` and may give its `uv`. Anything else in the JSON is left out.
+        model: string,
+        /// The pictures the faces name: (`key`, PNG bytes). Square, 16x16 to 64x64.
+        textures: list<tuple<string, list<u8>>>,
+    }
+
+    /// One of the three directions a model spins round, in the model's own terms
+    /// (before it is turned): x runs west to east, y bottom to top, z north to south.
+    enum model-axis { x, y, z }
+
+    /// How a model stands, as a block state's model turns in a resource pack: first `x`
+    /// degrees round the east-west line (90 turns its north side down), then `y` degrees
+    /// round the vertical (90 turns its north side east). Any angle, not only 90s.
+    record model-pose {
+        x: f32,
+        y: f32,
+    }
+
     /// A block that cooks.
     enum cooking-station {
         furnace,
@@ -637,6 +666,8 @@ interface types {
         recipes: list<custom-recipe>,
         /// Changes to the game's loot tables.
         loot: list<loot-change>,
+        /// Models to put into the world (`server.spawn-model`).
+        models: list<custom-model>,
     }
 
     // ----- forms -----
@@ -920,7 +951,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{edition, game-mode, log-level, dimension, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, form, boss-bar, item-menu, toast, book, http-request, db-value, db-rows};
+    use types.{edition, game-mode, log-level, dimension, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, form, boss-bar, item-menu, toast, book, http-request, db-value, db-rows, model-pose, model-axis};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -1075,6 +1106,22 @@ interface server {
     /// Change the stack a dropped item (`minecraft:item`) holds, in place: it keeps its
     /// position, motion and age. A count of 0 removes it. Fails for other entities.
     set-item-entity: func(id: s32, item: item-stack) -> result<_, string>;
+
+    // ----- models -----
+
+    /// Put one of this plugin's models (`gems:cog`, from its content) into the world,
+    /// its middle at `at` (x.5 y.5 z.5 for the middle of a block), standing as `pose`
+    /// says. Returns its entity id: `remove-entity` takes it away, and it is saved with
+    /// the world like any entity. Fails for a model that is not this plugin's.
+    spawn-model: func(model: string, at: location, pose: model-pose) -> result<s32, string>;
+    /// Make a model stand another way, at once.
+    pose-model: func(id: s32, pose: model-pose) -> result<_, string>;
+    /// Make a model spin round one of its own axes, `degrees` each tick (20 a second;
+    /// negative the other way, 0 stops it where it is). Seen from the positive end of the
+    /// axis (east, top or south), a positive spin turns anticlockwise. A spinning model
+    /// keeps spinning by itself until told otherwise; it costs the server a packet to the
+    /// Java players near it every second or so, and nothing for Bedrock players.
+    spin-model: func(id: s32, axis: model-axis, degrees: f32) -> result<_, string>;
 
     // ----- blocks -----
 

@@ -1231,8 +1231,10 @@ identity, so a login naming a player who is already on the console is taken as a
   a time and reading every entity's position and velocity
   ([`entities/`](../tools/parity/entities)): boats falling into water and settling, sliding
   on grass and ice, sunk rafts, streams, bubble columns, waterfalls, mobs boarding and
-  boats being broken all match vanilla tick for tick, digit for digit (two boats shoving
-  each other come to rest 0.14 blocks apart from vanilla's spot, a known difference).
+  boats being broken and two boats shoving each other apart all match vanilla tick for
+  tick, digit for digit. (A boat's shove reaches the other boat at once, as in vanilla:
+  the mob pass hands it over before that boat's own tick, and later boats see where the
+  earlier ones went.)
   [`tools/boat_bot.py`](../tools/boat_bot.py) (29 checks: placing, steering, refused moves,
   paddles, seats, breaking, the chest, a dispenser) passes against Flint and against the
   vanilla server alike, and `bboat.js` (30 checks) covers what Bedrock is shown and both
@@ -1350,6 +1352,13 @@ identity, so a login naming a player who is already on the console is taken as a
   pool, powder snow, honey's top and side, netherite in flowing lava, two orbs, stacks that
   merge and stacks that cannot, an item and an orb dropped on boats and an item slid into
   one; about 5,000 values, tick by tick) match vanilla on every value.
+- **Redstone ore.** Unit tests in `sim/redstone_ore_tests.rs` (5), one scenario
+  (`redstone_ore.txt`: an item, an orb, a pig, a boat, an armour stand, a minecart, falling
+  sand, primed TNT and a cushion over ore, and one left alone; 464 values, tick by tick)
+  matching vanilla on every value, and [`tools/ore_bot.py`](../tools/ore_bot.py) (10
+  checks: a sneaking step and a plain one, starting to dig, clicks with flint and steel,
+  with a block and with an empty hand), which passes against Flint and against the vanilla
+  server alike.
 - **Sculk.** Unit tests cover the vibration rules, each sculk block and every noise source.
   [`tools/sculk_bot.py`](../tools/sculk_bot.py) (25 checks: a sensor hearing steps with the
   right signal for the distance, its particle and sounds, sneaking and wool unheard, a
@@ -1396,7 +1405,7 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (208 checks) and `bplugin.js` (113 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (214 checks) and `bplugin.js` (119 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),

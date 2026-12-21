@@ -1060,8 +1060,12 @@ struct Play {
     world: Arc<crate::world::World>,
     /// Entities this client knows about: entity id -> uuid.
     entities: HashMap<i32, Uuid>,
+    /// The look of each player this client was last sent (`look` sends what changed).
+    looks: HashMap<i32, Arc<crate::game::effect::Look>>,
     /// Mobs this client was shown.
     mobs: HashSet<i32>,
+    /// Players shown here since their last position update (`Event::Moves`).
+    fresh_players: HashSet<i32>,
     sneaking: bool,
     /// The plugin block the server is digging for this player (`plugin_blocks`), the one
     /// it just broke that way, and the player's real block breaking speed (base and
@@ -1138,7 +1142,10 @@ impl Play {
             dim: join.dim,
             world: join.world.clone(),
             entities: HashMap::new(),
+            // The client makes its own player with full health (20) and default data.
+            looks: HashMap::from([(join.id, Arc::new(crate::game::effect::Look { health: 20.0, ..Default::default() }))]),
             mobs: HashSet::new(),
+            fresh_players: HashSet::new(),
             sneaking: false,
             slow_dig: None,
             slow_broke: None,
@@ -1360,6 +1367,8 @@ impl Play {
         self.gamemode = c.gamemode;
         if c.respawn {
             self.dead = false;
+            // The client's new player starts from the default entity data.
+            self.looks.remove(&self.id);
         }
         let mut info = Vec::new();
         self.spawn_info(&mut info);
@@ -1659,6 +1668,7 @@ impl Play {
             return;
         }
         self.entities.insert(p.id, p.uuid);
+        self.fresh_players.insert(p.id);
         self.c.send(cb::ADD_ENTITY, |b| {
             b.var(p.id);
             b.uuid(&p.uuid);
@@ -1673,9 +1683,9 @@ impl Play {
             b.var(0);
         });
         self.equipment(p.id, &p.equipment);
-        if *p.look != Default::default() {
-            self.look(p.id, &p.look);
-        }
+        // A new viewer gets what differs from the defaults (`getNonDefaultValues`).
+        self.looks.remove(&p.id);
+        self.look(p.id, &p.look);
         if p.shoulders.iter().any(Option::is_some) {
             self.shoulders(p.id, &p.shoulders);
         }
@@ -1695,29 +1705,63 @@ impl Play {
         });
     }
 
-    /// What a player's effects look like: invisibility and glowing (shared flags), the
-    /// swirling particles and whether they are faint (ambient).
-    fn look(&mut self, id: i32, look: &crate::game::effect::Look) {
+    /// How a player looks: burning, sneaking, sprinting, swimming, invisible, glowing and
+    /// gliding (shared flags), its pose, the shivering in powder snow, the swirling particles
+    /// and whether they are faint (ambient). Like vanilla's dirty entity data, only what
+    /// changed since this client was last told goes out.
+    fn look(&mut self, id: i32, look: &Arc<crate::game::effect::Look>) {
+        // Without an earlier look the client has the defaults (health 1.0).
+        let old = self.looks.insert(id, look.clone()).unwrap_or_else(|| Arc::new(crate::game::effect::Look { health: 1.0, ..Default::default() }));
+        let flags = |l: &crate::game::effect::Look| {
+            l.on_fire as u8 | l.stance.java_flags() | (l.invisible as u8) << 5 | (l.glowing as u8) << 6 | (l.gliding as u8) << 7
+        };
+        let send_flags = flags(&old) != flags(look);
+        let send_pose = old.stance.pose != look.stance.pose;
+        let send_frozen = old.frozen != look.frozen;
+        let send_health = old.health != look.health;
+        let send_particles = old.particles != look.particles;
+        let send_ambient = old.ambient != look.ambient;
+        if !(send_flags || send_pose || send_frozen || send_health || send_particles || send_ambient) {
+            return;
+        }
         self.c.send(cb::SET_ENTITY_DATA, |b| {
             b.var(id);
-            b.u8(0); // Entity.DATA_SHARED_FLAGS_ID
-            b.var(ser::BYTE);
-            b.u8(look.on_fire as u8 | (look.invisible as u8) << 5 | (look.glowing as u8) << 6 | (look.gliding as u8) << 7);
-            b.u8(7); // Entity.DATA_TICKS_FROZEN
-            b.var(ser::INT);
-            b.var(look.frozen);
-            b.u8(10); // LivingEntity.DATA_EFFECT_PARTICLES
-            b.var(ser::PARTICLES);
-            b.var(look.particles.len() as i32);
-            for &(ty, color) in &look.particles {
-                b.var(ty as i32);
-                if crate::game::effect::particle_has_color(ty) {
-                    b.i32_be(color as i32);
+            if send_flags {
+                b.u8(0); // Entity.DATA_SHARED_FLAGS_ID
+                b.var(ser::BYTE);
+                b.u8(flags(look));
+            }
+            if send_pose {
+                b.u8(6); // Entity.DATA_POSE
+                b.var(ser::POSE);
+                b.var(look.stance.pose as i32);
+            }
+            if send_frozen {
+                b.u8(7); // Entity.DATA_TICKS_FROZEN
+                b.var(ser::INT);
+                b.var(look.frozen);
+            }
+            if send_health {
+                b.u8(9); // LivingEntity.DATA_HEALTH_ID
+                b.var(ser::FLOAT);
+                b.f32_be(look.health);
+            }
+            if send_particles {
+                b.u8(10); // LivingEntity.DATA_EFFECT_PARTICLES
+                b.var(ser::PARTICLES);
+                b.var(look.particles.len() as i32);
+                for &(ty, color) in &look.particles {
+                    b.var(ty as i32);
+                    if crate::game::effect::particle_has_color(ty) {
+                        b.i32_be(color as i32);
+                    }
                 }
             }
-            b.u8(11); // LivingEntity.DATA_EFFECT_AMBIENCE_ID
-            b.var(ser::BOOLEAN);
-            b.bool(look.ambient);
+            if send_ambient {
+                b.u8(11); // LivingEntity.DATA_EFFECT_AMBIENCE_ID
+                b.var(ser::BOOLEAN);
+                b.bool(look.ambient);
+            }
             b.u8(0xff);
         });
     }
@@ -2329,23 +2373,49 @@ impl Play {
                     b.uuid(uuid);
                 });
             }
-            Event::Moves(moves) => {
-                for m in moves {
-                    if m.id == self.id || !self.entities.contains_key(&m.id) {
+            Event::Moves { java, wire, .. } => {
+                let wire = wire.get_or_init(|| {
+                    let mut w = crate::game::Wire { bytes: Vec::with_capacity(java.len() * 16), spans: Vec::with_capacity(java.len()) };
+                    for u in java {
+                        let a = w.bytes.len() as u32;
+                        if let Some((pid, body)) = crate::java::mobs::update(u) {
+                            w.bytes.var(pid);
+                            w.bytes.extend_from_slice(&body);
+                        }
+                        w.spans.push((a, w.bytes.len() as u32));
+                    }
+                    w
+                });
+                for (i, u) in java.iter().enumerate() {
+                    let id = u.id();
+                    if id == self.id || !self.entities.contains_key(&id) {
                         continue;
                     }
-                    let p = m.pos;
-                    self.c.send(cb::ENTITY_POSITION_SYNC, |b| {
-                        b.var(m.id);
-                        b.var(0); // PositionPath::Linear
-                        b.f64_be(p.x);
-                        b.f64_be(p.y);
-                        b.f64_be(p.z);
-                        b.f32_be(p.yaw);
-                        b.f32_be(p.pitch);
-                        b.f32_be(p.yaw); // head yaw
-                        b.bool(p.on_ground);
-                    });
+                    // Shown since its last position update: the shared base is not the one
+                    // this client got with the player, so it gets an absolute position once.
+                    if let crate::game::mob::track::MobUpdate::Move { pos: true, sync: false, to, yaw, pitch, on_ground, .. } = u
+                        && self.fresh_players.remove(&id)
+                    {
+                        let (to, yaw, pitch, on_ground) = (*to, *yaw, *pitch, *on_ground);
+                        self.c.send(cb::ENTITY_POSITION_SYNC, |b| {
+                            b.var(id);
+                            b.var(0); // PositionPath::Linear
+                            b.f64_be(to[0]);
+                            b.f64_be(to[1]);
+                            b.f64_be(to[2]);
+                            b.f32_be(yaw);
+                            b.f32_be(pitch);
+                            b.f32_be(yaw);
+                            b.bool(on_ground);
+                        });
+                        continue;
+                    }
+                    if let crate::game::mob::track::MobUpdate::Move { sync: true, .. } = u {
+                        self.fresh_players.remove(&id);
+                    }
+                    if let Some(body) = wire.get(i) {
+                        self.c.wr.frame(body);
+                    }
                 }
             }
             // System messages: not for a client that hides chat (vanilla
@@ -2579,6 +2649,11 @@ impl Play {
             Event::Died { id } => {
                 if self.entities.contains_key(id) {
                     self.entity_event(*id, 3);
+                }
+            }
+            Event::Poof { id } => {
+                if self.entities.contains_key(id) {
+                    self.entity_event(*id, 60);
                 }
             }
             Event::Using { id, hand } => {
@@ -2958,7 +3033,11 @@ impl Play {
                             b.u8(0); // wake up
                         });
                     }
-                    // Pose (SLEEPING 2, STANDING 0) and the living entity's sleeping position.
+                    // Pose (SLEEPING 2, STANDING 0) and the living entity's sleeping position,
+                    // in one update as vanilla sends them; the pose then counts as sent.
+                    if let Some(l) = self.looks.get_mut(id) {
+                        Arc::make_mut(l).stance.pose = if bed.is_some() { 2 } else { 0 };
+                    }
                     self.c.send(cb::SET_ENTITY_DATA, |b| {
                         b.var(*id);
                         b.u8(6);
@@ -2995,6 +3074,7 @@ impl Play {
             }
             Event::YouRespawned { pos } => {
                 self.dead = false;
+                self.looks.remove(&self.id);
                 self.pos = *pos;
                 let mut info = Vec::new();
                 self.spawn_info(&mut info);

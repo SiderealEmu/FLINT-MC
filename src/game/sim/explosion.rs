@@ -448,6 +448,14 @@ impl Sim {
             }
         }
         e.on_ground = m.on_ground;
+        // `applyEffectsFromBlocks`: so far only the `stepOn` of redstone ore, which lights
+        // up (sim/redstone_ore.rs).
+        if e.on_ground {
+            let p = [e.pos[0].floor() as i32, (e.pos[1] - 0.2_f32 as f64).floor() as i32, e.pos[2].floor() as i32];
+            self.redstone_ore_interact(p);
+        }
+        let Some(e) = self.entities.get_mut(&id) else { return };
+        let Body::Tnt(t) = &mut e.body else { return };
         for v in &mut e.vel {
             *v *= 0.98;
         }

@@ -6,15 +6,25 @@
 //! on to the line between them; a patrol member left alone stops patrolling. A patrol that
 //! spots a target waits until it is within ten blocks (unless a player hit one of them)
 //! and then calls every raider within eight blocks to the fight. Illagers leave baby
-//! villagers alone and count the mobs in `#illager_friends` as friends. Raids come later.
+//! villagers alone and count the mobs in `#illager_friends` as friends.
+//!
+//! In a raid (the raids themselves are `sim/raids.rs`) raiders head for the village centre,
+//! calling idle raiders within 16 blocks to join, then walk from house to house (beds); a
+//! wave whose leader fell sends a raider to take up the ominous banner; a lost raid is
+//! celebrated. A raider that may join raids joins one going on within 96 blocks.
 
 use super::super::crossbow;
 use super::super::goal::{Goal, flag};
-use super::super::goals::{Targeting, nav, nav_of};
+use super::super::goal::reduced;
+use super::super::goals::target::follow_distance;
+use super::super::goals::{Targeting, nav, nav_of, pos};
+use super::super::path::Path;
+use super::super::poi::{Kind as PoiKind, Occupancy};
+use super::super::raid::{MAX_NO_ACTION_TIME, RaidInfo, num_groups};
 use super::super::scene::Ent;
-use super::super::types_gen::{base, id as ty};
+use super::super::types_gen::{base, id as ty, meta};
 use super::super::view::HM_MOTION_BLOCKING_NO_LEAVES;
-use super::super::{Action, Cx, Mob, SpawnReason, cos, sin, slot, types};
+use super::super::{Action, Cx, Damage, Difficulty, Mob, SpawnReason, combat, cos, sin, slot, types};
 use crate::data::items::item_id;
 use crate::game::ItemStack;
 use crate::game::banner;
@@ -62,9 +72,44 @@ pub fn patrol_target(m: &Mob) -> Option<[i32; 3]> {
     get(m).and_then(|r| r.patrol_target)
 }
 
-/// `hasActiveRaid` (raids are not in yet: never).
+/// In a raid (`getCurrentRaid() != null`).
 pub fn in_raid(m: &Mob) -> bool {
     get(m).is_some_and(|r| r.raid.is_some())
+}
+
+/// `getCurrentRaid`, as the tick's scene shows it.
+pub fn raid<'a>(m: &Mob, cx: &Cx<'a>) -> Option<&'a RaidInfo> {
+    let id = get(m)?.raid?;
+    cx.scene.raid(id)
+}
+
+/// `hasActiveRaid`.
+pub fn has_active_raid(m: &Mob, cx: &Cx) -> bool {
+    raid(m, cx).is_some_and(|r| r.active)
+}
+
+/// `hasRaid`: in a raid, or where one is going on.
+pub fn has_raid(m: &Mob, cx: &Cx) -> bool {
+    in_raid(m) || cx.scene.raid_at(m.block_pos()).is_some()
+}
+
+/// `getWave`.
+pub fn wave(m: &Mob) -> i32 {
+    get(m).map_or(0, |r| r.wave)
+}
+
+/// `Raids.canJoinRaid`: alive, allowed to, and not idle too long.
+pub fn may_join_raids(m: &Mob) -> bool {
+    m.alive() && can_join_raid(m) && m.no_action_time <= MAX_NO_ACTION_TIME
+}
+
+/// `isCelebrating`.
+pub fn is_celebrating(m: &Mob) -> bool {
+    m.data.bool(meta::RAIDER_IS_CELEBRATING)
+}
+
+pub fn set_celebrating(m: &mut Mob, on: bool) {
+    m.data.set_bool(meta::RAIDER_IS_CELEBRATING, on);
 }
 
 /// `canJoinRaid`.
@@ -171,15 +216,65 @@ pub fn illager_can_attack(t: &Ent) -> bool {
     !(t.has(Ent::BABY) && types::get(t.ty).is_a(base::ABSTRACTVILLAGER))
 }
 
-/// `AbstractIllager.considersEntityAsAlly` either way round: an illager and a mob of
-/// `#illager_friends`, neither on a team.
-pub fn illager_allies(m: &Mob, t: &Ent) -> bool {
-    if m.team.is_some() || t.team.is_some() || t.player {
+/// One side of an ally check, from a mob or a scene entry.
+struct Side<'a> {
+    ty: u16,
+    uuid: uuid::Uuid,
+    team: Option<&'a str>,
+    player: bool,
+    /// A vex's owner, and whether that is an illager on no team.
+    owner: Option<uuid::Uuid>,
+    illager_owned: bool,
+}
+
+/// `Evoker.considersEntityAsAlly(vex)`: its own vexes, and the vexes of illagers it is
+/// allied to (any illager when neither is on a team).
+fn evoker_vex(e: &Side, v: &Side) -> bool {
+    e.ty == ty::EVOKER && v.ty == ty::VEX && (v.owner == Some(e.uuid) || (v.illager_owned && e.team.is_none()))
+}
+
+fn sides_allied(a: &Side, b: &Side) -> bool {
+    if evoker_vex(a, b) || evoker_vex(b, a) {
+        return true;
+    }
+    if a.team.is_some() || b.team.is_some() || a.player || b.player {
         return false;
     }
     let friend = |ty: u16| super::animal::entity_in(ty, "illager_friends");
     let illager = |ty: u16| types::get(ty).is_a(base::ABSTRACTILLAGER);
-    (illager(m.ty) && friend(t.ty)) || (illager(t.ty) && friend(m.ty))
+    (illager(a.ty) && friend(b.ty)) || (illager(b.ty) && friend(a.ty))
+}
+
+fn side_of_ent(e: &Ent) -> Side<'_> {
+    Side { ty: e.ty, uuid: e.uuid, team: e.team.as_deref(), player: e.player, owner: e.owner, illager_owned: e.has(Ent::ILLAGER_OWNED) }
+}
+
+/// `AbstractIllager.considersEntityAsAlly` either way round (an illager and a mob of
+/// `#illager_friends`, neither on a team), and evokers with vexes.
+pub fn illager_allies(m: &Mob, t: &Ent) -> bool {
+    let me = Side {
+        ty: m.ty,
+        uuid: m.uuid,
+        team: m.team.as_deref(),
+        player: false,
+        owner: super::vex::owner_uuid(m),
+        illager_owned: super::vex::owned_by_illager(m),
+    };
+    sides_allied(&me, &side_of_ent(t))
+}
+
+/// `Entity.isAlliedTo` between two scene entries, as far as teams, illagers and vexes go
+/// (evoker fangs spare their owner's allies).
+pub fn ents_allied(a: &Ent, b: &Ent) -> bool {
+    if a.id == b.id {
+        return true;
+    }
+    if let (Some(x), Some(y)) = (&a.team, &b.team) {
+        if x == y {
+            return true;
+        }
+    }
+    sides_allied(&side_of_ent(a), &side_of_ent(b))
 }
 
 /// What Bedrock shows of an illager's attack, as Mojang's Bedrock server sends it (probe
@@ -204,9 +299,14 @@ pub fn sync_bedrock(m: &mut Mob) {
     m.data.set_attack_pose(charge, bite, target);
 }
 
-/// The goals every patrolling monster gets first (`PatrollingMonster.registerGoals`).
+/// The goals every raider gets first (`PatrollingMonster.registerGoals`, then
+/// `Raider.registerGoals`).
 pub fn patrol_goals(m: &mut Mob) {
     m.ai.goals.add(4, LongDistancePatrol::new(0.7, 0.595));
+    m.ai.goals.add(1, ObtainRaidLeaderBanner::default());
+    m.ai.goals.add(3, PathfindToRaid { recruitment_tick: 0 });
+    m.ai.goals.add(4, MoveThroughVillage::new(1.05, 1.0));
+    m.ai.goals.add(5, Celebration);
 }
 
 pub fn save(r: &Raider, c: &mut Compound) {
@@ -222,6 +322,8 @@ pub fn save(r: &Raider, c: &mut Compound) {
     }
 }
 
+/// `readAdditionalSaveData`. The raid is taken as saved: the simulation lets the raider
+/// back into it when it enters the world, or forgets it if the raid is gone.
 pub fn load(r: &mut Raider, c: &Compound) {
     let flag = |k: &str| c.int(k).is_some_and(|v| v != 0);
     r.patrol_target = match c.get("patrol_target") {
@@ -232,7 +334,7 @@ pub fn load(r: &mut Raider, c: &Compound) {
     r.patrolling = flag("Patrolling");
     r.wave = c.int("Wave").unwrap_or(0) as i32;
     r.can_join_raid = flag("CanJoinRaid");
-    r.raid = None;
+    r.raid = c.int("RaidId").map(|v| v as i32);
 }
 
 /// `PatrollingMonster.LongDistancePatrolGoal`: while patrolling with no target, walk ten
@@ -382,6 +484,389 @@ impl Goal for HoldGroundAttack {
             }
         } else {
             m.set_aggressive(true);
+        }
+    }
+    goal_any!();
+}
+
+// ----- raids -----
+
+/// `Raider.aiStep`, the part before the living mob's: one that may join raids and is in
+/// none looks for one within reach once a second; one in a raid with a player or an iron
+/// golem as its target is never idle.
+pub fn pre_ai_step(m: &mut Mob, cx: &mut Cx) {
+    if !m.alive() || !can_join_raid(m) {
+        return;
+    }
+    if in_raid(m) {
+        if m.target.and_then(|t| cx.scene.get(t)).is_some_and(|t| t.player || t.ty == ty::IRON_GOLEM) {
+            m.no_action_time = 0;
+        }
+    } else if cx.tick % 20 == 0 {
+        if let Some(r) = cx.scene.raid_at(m.block_pos()).map(|r| r.id) {
+            if may_join_raids(m) {
+                cx.push(Action::JoinRaid { id: m.id, raid: r });
+            }
+        }
+    }
+}
+
+/// `Raider.die`, the raid's part (before the drops, so a captain killed in a raid drops no
+/// ominous bottle): it leaves the raid, and a player who killed it is a hero (the sim
+/// checks that the killer is a player).
+pub fn die(m: &mut Mob, cx: &mut Cx, d: &Damage) {
+    let Some(r) = m.raider.as_deref_mut() else { return };
+    let Some(raid) = r.raid.take() else { return };
+    cx.push(Action::RaiderDied { id: m.id, raid, wave: r.wave, leader: r.leader, killer: d.attacker });
+}
+
+/// `Raider.hurtServer`: the raid's boss bar is brought up to date before the hit lands
+/// (the sim does it only for an active raid).
+pub fn hurt(m: &Mob, cx: &mut Cx) {
+    if let Some(raid) = get(m).and_then(|r| r.raid) {
+        cx.push(Action::RaiderHurt { id: m.id, raid, health: m.health });
+    }
+}
+
+/// The raid it is in, by id (`getCurrentRaid`), whether or not the raid still exists.
+pub fn raid_id(m: &Mob) -> Option<i32> {
+    get(m).and_then(|r| r.raid)
+}
+
+/// `Raid.joinRaid` on the raider's side: in the raid with a wave, allowed to join raids,
+/// and not out of it at all yet.
+pub fn join(m: &mut Mob, raid: i32, wave: i32) {
+    let r = get_mut(m);
+    r.raid = Some(raid);
+    r.wave = wave;
+    r.can_join_raid = true;
+    r.ticks_outside_raid = 0;
+}
+
+/// `setCurrentRaid(null)`: out of its raid (`Raid.removeFromRaid`).
+pub fn leave(m: &mut Mob) {
+    if let Some(r) = m.raider.as_deref_mut() {
+        r.raid = None;
+    }
+}
+
+/// `getTicksOutsideRaid` / `setTicksOutsideRaid`: seconds spent idle outside a village.
+pub fn ticks_outside_raid(m: &Mob) -> i32 {
+    get(m).map_or(0, |r| r.ticks_outside_raid)
+}
+
+pub fn set_ticks_outside_raid(m: &mut Mob, ticks: i32) {
+    get_mut(m).ticks_outside_raid = ticks;
+}
+
+/// `Raid.setLeader`, on the raider: the ominous banner on its head, sure to drop.
+pub fn wear_leader_banner(m: &mut Mob) {
+    m.set_item(slot::HEAD, ominous_banner());
+    m.drop_chances[slot::HEAD] = 2.0;
+}
+
+/// `Raider.pickUpItem` for the banner its wave lacks: whatever it wore on its head may
+/// drop, it puts the banner on and leads (the sim makes it its wave's leader).
+pub fn take_banner(m: &mut Mob, cx: &mut Cx, banner: ItemStack) {
+    let current = m.equipment[slot::HEAD].clone();
+    if !current.is_empty() && (m.rng.float() - 0.1).max(0.0) < m.drop_chances[slot::HEAD] {
+        combat::drop_item(m, cx, current);
+    }
+    m.set_item(slot::HEAD, banner);
+    wear_leader_banner(m);
+    set_leader(m, true);
+}
+
+/// What the `type_specific/raider` loot predicate reads: (`hasRaid`, `isCaptain`).
+pub fn loot_view(m: &Mob, cx: &Cx) -> (bool, bool) {
+    (has_raid(m, cx), is_captain(m))
+}
+
+fn enchanted(name: &str, enchantment: &str, level: i32) -> ItemStack {
+    let mut s = ItemStack::new(item_id(name).unwrap_or(0), 1);
+    if let Some(e) = crate::game::enchant::by_key(&format!("minecraft:{enchantment}")) {
+        let comp = crate::game::enchant::component_of(&s);
+        let mut list = crate::game::enchant::read(&s, comp);
+        crate::game::enchant::upgrade(&mut list, e.id, level);
+        crate::game::enchant::write(&mut s, comp, &list);
+    }
+    s
+}
+
+/// `applyRaidBuffs` for a raider coming with wave `wave` of a raid whose weapons come
+/// enchanted with the chance `odds`: a vindicator gets an iron axe (Sharpness I, or II after
+/// the fifth wave); a pillager may get a crossbow with Quick Charge (I after the third
+/// wave, II after the fifth). The other raiders get nothing.
+pub fn apply_raid_buffs(m: &mut Mob, wave: i32, odds: f32) {
+    match m.ty {
+        ty::VINDICATOR => {
+            let axe = if m.rng.float() <= odds {
+                enchanted("iron_axe", "sharpness", if wave > num_groups(Difficulty::Normal) { 2 } else { 1 })
+            } else {
+                ItemStack::new(item_id("iron_axe").unwrap_or(0), 1)
+            };
+            m.set_item(slot::MAINHAND, axe);
+        }
+        ty::PILLAGER => {
+            if m.rng.float() <= odds {
+                let level = if wave > num_groups(Difficulty::Normal) {
+                    2
+                } else if wave > num_groups(Difficulty::Easy) {
+                    1
+                } else {
+                    0
+                };
+                if level > 0 {
+                    m.set_item(slot::MAINHAND, enchanted("crossbow", "quick_charge", level));
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// `Vec3i.closerToCenterThan`.
+fn closer_to_center(b: [i32; 3], p: [f64; 3], d: f64) -> bool {
+    (0..3).map(|i| (b[i] as f64 + 0.5 - p[i]).powi(2)).sum::<f64>() < d * d
+}
+
+/// `Raider.ObtainRaidLeaderBannerGoal`: in a raid whose wave has lost its leader, a raider
+/// that can lead goes for an ominous banner lying within its follow range (eight blocks up
+/// or down) and takes it up. A banner it cannot reach is left alone for 30 seconds.
+#[derive(Default)]
+pub struct ObtainRaidLeaderBanner {
+    /// Banners found out of reach, and until when.
+    unreachable: Vec<(i32, i64)>,
+    path: Option<Path>,
+    banner: Option<i32>,
+}
+
+impl ObtainRaidLeaderBanner {
+    /// `cannotPickUpBanner`.
+    fn cannot(m: &Mob, cx: &Cx) -> bool {
+        let Some(r) = raid(m, cx).filter(|r| r.active) else { return true };
+        if r.is_over() || !can_be_leader(m.ty) || is_ominous_banner(&m.equipment[slot::HEAD]) {
+            return true;
+        }
+        r.leader(wave(m)).and_then(|id| cx.scene.get(id)).is_some_and(|e| e.alive())
+    }
+}
+
+impl Goal for ObtainRaidLeaderBanner {
+    fn flags(&self) -> u8 {
+        flag::MOVE
+    }
+    fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        if Self::cannot(m, cx) {
+            return false;
+        }
+        let now = cx.tick as i64;
+        let d = follow_distance(m);
+        let area = m.bb().inflate(d, 8.0, d);
+        let banners: Vec<(i32, [f64; 3])> = cx
+            .scene
+            .items_near(&area)
+            .filter(|i| {
+                let bb = crate::game::physics::Aabb {
+                    min: [i.pos[0] - 0.125, i.pos[1], i.pos[2] - 0.125],
+                    max: [i.pos[0] + 0.125, i.pos[1] + 0.25, i.pos[2] + 0.125],
+                };
+                !i.delayed && bb.intersects(&area) && is_ominous_banner(&i.stack)
+            })
+            .map(|i| (i.id, i.pos))
+            .collect();
+        let mut kept = Vec::new();
+        for (id, at) in banners {
+            let until = self.unreachable.iter().find(|u| u.0 == id).map_or(i64::MIN, |u| u.1);
+            if now < until {
+                kept.push((id, until));
+                continue;
+            }
+            let path = nav(m, |n, m| n.create_path_to_entity(m, cx, at, 1));
+            if let Some(p) = path.filter(|p| p.reached) {
+                self.path = Some(p);
+                self.banner = Some(id);
+                return true;
+            }
+            kept.push((id, now + 600));
+        }
+        self.unreachable = kept;
+        false
+    }
+    fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        let Some(id) = self.banner else { return false };
+        self.path.is_some() && cx.scene.items.iter().any(|i| i.id == id) && !nav_of(m).done() && !Self::cannot(m, cx)
+    }
+    fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
+        let p = self.path.clone();
+        nav(m, |n, m| n.move_along(m, cx, p, 1.15));
+    }
+    fn stop(&mut self, _m: &mut Mob, _cx: &mut Cx) {
+        self.path = None;
+        self.banner = None;
+    }
+    fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
+        let Some(id) = self.banner else { return };
+        if cx.scene.items.iter().find(|i| i.id == id).is_some_and(|i| m.dist_sqr(i.pos) < 1.414 * 1.414) {
+            cx.push(Action::TakeRaidBanner { id: m.id, item: id });
+        }
+    }
+    goal_any!();
+}
+
+/// `PathfindToRaidGoal`: a raider of a raid going on that is not in the village yet heads
+/// for the raid's centre (15 blocks at a time), and once a second calls the raiders within
+/// 16 blocks that are in no raid and may join to come along.
+pub struct PathfindToRaid {
+    recruitment_tick: u32,
+}
+
+impl PathfindToRaid {
+    fn going(m: &Mob, cx: &Cx) -> bool {
+        raid(m, cx).is_some_and(|r| r.active && !r.is_over()) && !cx.poi.is_village(m.block_pos())
+    }
+}
+
+impl Goal for PathfindToRaid {
+    fn flags(&self) -> u8 {
+        flag::MOVE
+    }
+    fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        m.target.is_none() && m.controller.is_none() && Self::going(m, cx)
+    }
+    fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        Self::going(m, cx)
+    }
+    fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
+        let Some(r) = raid(m, cx).filter(|r| r.active) else { return };
+        let (raid, center) = (r.id, r.center);
+        if m.age > self.recruitment_tick {
+            self.recruitment_tick = m.age + 20;
+            let area = m.bb().inflate(16.0, 16.0, 16.0);
+            let ids: Vec<i32> = cx
+                .scene
+                .near(&area)
+                .filter(|e| !e.player && e.bb.intersects(&area) && types::get(e.ty).is_a(base::RAIDER) && e.has(Ent::RAID_RECRUIT))
+                .map(|e| e.id)
+                .collect();
+            for id in ids {
+                cx.push(Action::JoinRaid { id, raid });
+            }
+        }
+        if nav_of(m).done() {
+            let to = [center[0] as f64 + 0.5, center[1] as f64, center[2] as f64 + 0.5];
+            if let Some(p) = pos::default_towards(m, cx, 15, 4, to, std::f64::consts::FRAC_PI_2) {
+                nav(m, |n, m| n.move_to(m, cx, p, 1.0));
+            }
+        }
+    }
+    goal_any!();
+}
+
+/// `Raider.RaiderMoveThroughVillageGoal`: with no target, a raider of a raid going on walks
+/// to a random bed within 48 blocks it has not just been to (it remembers the last few),
+/// 16 blocks at a time when it cannot go straight there.
+pub struct MoveThroughVillage {
+    speed: f64,
+    distance: f64,
+    poi: [i32; 3],
+    visited: Vec<[i32; 3]>,
+    stuck: bool,
+}
+
+impl MoveThroughVillage {
+    pub fn new(speed: f64, distance: f64) -> MoveThroughVillage {
+        MoveThroughVillage { speed, distance, poi: [0; 3], visited: Vec::new(), stuck: false }
+    }
+}
+
+impl Goal for MoveThroughVillage {
+    fn flags(&self) -> u8 {
+        flag::MOVE
+    }
+    fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        if self.visited.len() > 2 {
+            self.visited.remove(0);
+        }
+        if !raid(m, cx).is_some_and(|r| r.active && !r.is_over()) {
+            return false;
+        }
+        let visited = &self.visited;
+        let Some(p) = cx.poi.random(|k| k == PoiKind::Home, |p| !visited.contains(&p), Occupancy::Any, m.block_pos(), 48, &mut m.rng) else {
+            return false;
+        };
+        self.poi = p;
+        m.target.is_none()
+    }
+    fn can_continue(&mut self, m: &mut Mob, _cx: &mut Cx) -> bool {
+        !nav_of(m).done() && m.target.is_none() && !closer_to_center(self.poi, m.pos, m.width() + self.distance) && !self.stuck
+    }
+    fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
+        m.no_action_time = 0;
+        let (p, speed) = (self.poi.map(|v| v as f64), self.speed);
+        nav(m, |n, m| n.move_to(m, cx, p, speed));
+        self.stuck = false;
+    }
+    fn stop(&mut self, m: &mut Mob, _cx: &mut Cx) {
+        if closer_to_center(self.poi, m.pos, self.distance) {
+            self.visited.push(self.poi);
+        }
+    }
+    fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
+        if !nav_of(m).done() {
+            return;
+        }
+        let to = [self.poi[0] as f64 + 0.5, self.poi[1] as f64, self.poi[2] as f64 + 0.5];
+        let next = pos::default_towards(m, cx, 16, 7, to, std::f64::consts::PI / 10.0)
+            .or_else(|| pos::default_towards(m, cx, 8, 7, to, std::f64::consts::FRAC_PI_2));
+        let Some(next) = next else {
+            self.stuck = true;
+            return;
+        };
+        let speed = self.speed;
+        nav(m, |n, m| n.move_to(m, cx, next, speed));
+    }
+    goal_any!();
+}
+
+/// `Raider.getCelebrateSound`, with Bedrock's sound.
+fn celebrate_sound(t: u16) -> (&'static str, &'static str) {
+    match t {
+        ty::PILLAGER => ("entity.pillager.celebrate", "celebrate"),
+        ty::VINDICATOR => ("entity.vindicator.celebrate", "celebrate"),
+        ty::EVOKER => ("entity.evoker.celebrate", "celebrate"),
+        ty::ILLUSIONER => ("entity.illusioner.ambient", "ambient"),
+        ty::RAVAGER => ("entity.ravager.celebrate", "celebrate"),
+        _ => ("entity.witch.celebrate", "celebrate"),
+    }
+}
+
+/// `Raider.RaiderCelebration`: with no target after the raid is lost, cheer now and then and
+/// jump about (not while riding).
+pub struct Celebration;
+
+impl Goal for Celebration {
+    fn flags(&self) -> u8 {
+        flag::MOVE
+    }
+    fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        m.alive() && m.target.is_none() && raid(m, cx).is_some_and(|r| r.is_loss())
+    }
+    fn start(&mut self, m: &mut Mob, _cx: &mut Cx) {
+        set_celebrating(m, true);
+    }
+    fn stop(&mut self, m: &mut Mob, _cx: &mut Cx) {
+        set_celebrating(m, false);
+    }
+    fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
+        if !m.silent && m.rng.int(reduced(100)) == 0 {
+            let (java, bedrock) = celebrate_sound(m.ty);
+            let volume = m.b.sound_volume(m);
+            let pitch = combat::voice_pitch(m);
+            combat::mob_sound(m, cx, java, bedrock, volume, pitch);
+        }
+        if m.vehicle.is_none() && m.rng.int(reduced(50)) == 0 {
+            m.ai.jump.jump();
         }
     }
     goal_any!();

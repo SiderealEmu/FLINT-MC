@@ -23,7 +23,6 @@ use tokio::net::TcpStream;
 
 const PROTOCOL: i32 = 779;
 
-#[derive(Default)]
 struct Stats {
     joined: AtomicUsize,
     failed: AtomicUsize,
@@ -36,6 +35,25 @@ struct Stats {
     /// Per bot: milliseconds from connecting to its first chunk, and to its VIEW_CHUNKS-th.
     first_chunk_ms: std::sync::Mutex<Vec<u64>>,
     view_ms: std::sync::Mutex<Vec<u64>>,
+    /// Play-state packets and wire bytes (length prefix included, after compression) per packet id.
+    by_id: [(AtomicU64, AtomicU64); 256],
+}
+
+impl Default for Stats {
+    fn default() -> Self {
+        Self {
+            joined: AtomicUsize::new(0),
+            failed: AtomicUsize::new(0),
+            bytes: AtomicU64::new(0),
+            packets: AtomicU64::new(0),
+            chunks: AtomicU64::new(0),
+            corrections: AtomicU64::new(0),
+            join_ms: Default::default(),
+            first_chunk_ms: Default::default(),
+            view_ms: Default::default(),
+            by_id: std::array::from_fn(|_| (AtomicU64::new(0), AtomicU64::new(0))),
+        }
+    }
 }
 
 /// Chunks that count as "the world has loaded": every server sends at least this many for
@@ -177,6 +195,7 @@ impl Conn {
                 let len = len as usize;
                 if avail.len() >= i + len {
                     let frame = avail[i..i + len].to_vec();
+                    let wire = (i + len) as u64;
                     self.start += i + len;
                     if self.start > 1 << 20 {
                         self.buf.drain(..self.start);
@@ -199,6 +218,9 @@ impl Conn {
                     };
                     let mut k = 0;
                     let id = get_var(&data, &mut k).unwrap_or(-1);
+                    let slot = &self.stats.by_id[(id as usize) & 0xff];
+                    slot.0.fetch_add(1, Relaxed);
+                    slot.1.fetch_add(wire, Relaxed);
                     return Ok((id, data[k..].to_vec()));
                 }
             }
@@ -506,8 +528,12 @@ async fn main() {
     };
     let of = |v: &[u64], p: f64| if v.is_empty() { 0 } else { v[((v.len() - 1) as f64 * p) as usize] };
     let (first, view) = (sorted(&stats.first_chunk_ms), sorted(&stats.view_ms));
+    // Top packet ids by wire bytes: [id, packets, bytes].
+    let mut ids: Vec<(usize, u64, u64)> = stats.by_id.iter().enumerate().map(|(i, (p, b))| (i, p.load(Relaxed), b.load(Relaxed))).filter(|t| t.2 > 0).collect();
+    ids.sort_by_key(|t| std::cmp::Reverse(t.2));
+    let top: Vec<String> = ids.iter().take(10).map(|(i, p, b)| format!("[{i},{p},{b}]")).collect();
     println!(
-        "{{\"bots\":{n},\"joined\":{},\"failed\":{},\"join_ms_p50\":{},\"join_ms_p95\":{},\"first_chunk_ms_p50\":{},\"first_chunk_ms_max\":{},\"view_bots\":{},\"view_ms_min\":{},\"view_ms_p50\":{},\"view_ms_p95\":{},\"corrections\":{},\"rx_mb\":{:.1},\"packets\":{},\"chunks\":{},\"chunks_per_s_late\":{late_rate:.1},\"elapsed_s\":{:.1}}}",
+        "{{\"bots\":{n},\"joined\":{},\"failed\":{},\"join_ms_p50\":{},\"join_ms_p95\":{},\"first_chunk_ms_p50\":{},\"first_chunk_ms_max\":{},\"view_bots\":{},\"view_ms_min\":{},\"view_ms_p50\":{},\"view_ms_p95\":{},\"corrections\":{},\"rx_mb\":{:.1},\"packets\":{},\"chunks\":{},\"chunks_per_s_late\":{late_rate:.1},\"elapsed_s\":{:.1},\"top_ids\":[{}]}}",
         stats.joined.load(Relaxed),
         stats.failed.load(Relaxed),
         pct(0.5),
@@ -522,6 +548,7 @@ async fn main() {
         stats.bytes.load(Relaxed) as f64 / 1e6,
         stats.packets.load(Relaxed),
         stats.chunks.load(Relaxed),
-        started.elapsed().as_secs_f64()
+        started.elapsed().as_secs_f64(),
+        top.join(",")
     );
 }

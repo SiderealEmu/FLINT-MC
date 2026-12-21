@@ -55,15 +55,20 @@ sheared of their pumpkin), pillagers (loading and firing crossbows), vindicators
 and Johnny attacks anything), ravagers (biting, breaking leaves, stunned by a shield, then
 roaring everything back), illager patrols (spawning near players after day five, a leader
 with the ominous banner leading the rest, holding their ground until a player comes
-close), mobs picking up better weapons and armour, the ender dragon, natural spawning,
-riding and jockeys.
+close), evokers (rows and rings of fangs, summoning vexes onto their team, turning blue
+sheep red), vexes (flying through walls, copying their evoker's target, charging, wasting
+away), illusioners (turning invisible, blinding new targets on hard days, bows), raids
+(Bad Omen turning into Raid Omen in a village, waves announced by the horn under a red
+boss bar, captains and the banners they drop, raiders riding ravagers, witches healing
+raiders, Hero of the Village, the raid saved with the world), mobs picking up better
+weapons and armour, the ender dragon, natural spawning, riding and
+jockeys.
 
-- [ ] Illagers and raids: evokers (fangs and vexes), illusioners, Bad Omen and village
-  raids (waves, the boss bar, raiders riding ravagers, Hero of the Village)
 - [ ] Water mobs: guardians, elder guardians, dolphins, squid, glow squid, cod, salmon,
   pufferfish, tropical fish, axolotls, turtles, nautiluses and zombie nautiluses
-- [ ] Villagers: raids (hiding from raiders, celebrating a won raid). Trader llamas come
-  and go with their trader, but their llama behaviour waits with the llamas below
+- [ ] Raids, the village's side: villagers ringing the bell, hiding from raiders and
+  celebrating a won raid; vindicators opening and breaking doors in raids. Trader llamas
+  come and go with their trader, but their llama behaviour waits with the llamas below
 - [ ] Copper golems (built from a pumpkin on a copper block; sorting items into chests)
 - [ ] Each animal's own behaviour. These animals spawn, wander, breed and follow food today,
   but nothing more: horses, donkeys, mules, skeleton and zombie horses, llamas, camels and
@@ -85,7 +90,6 @@ riding and jockeys.
   minecarts, hoppers reaching into chest boats and chest minecarts
 - [ ] Minecarts: the experimental minecart improvements (the `minecart_improvements` feature
   flag)
-- [ ] Boats: the exact order of shoves between two boats that touch
 - [x] Item frames and glow item frames (including maps on walls) and paintings
 - [x] Armour stands (placing, dressing and stripping by where you click, poses, small, invisible and
   marker stands, breaking, dispensers placing and dressing them)
@@ -114,8 +118,8 @@ riding and jockeys.
   honey, stuck items working free, stacks and orbs merging on vanilla's schedule
   - [ ] Item motion gaps: items and orbs collide with boats (every mob marked `solid`) but
     not yet with shulkers or grown happy ghasts, which are not solid in Flint yet, nor with
-    the world border; an item landing on redstone ore does not light it (nothing does yet);
-    a piston pushing an item does not count as a move for its block effects
+    the world border; a piston pushing an item does not count as a move for its block
+    effects
 - [x] Fishing: rods, the bobber, bites and fishing loot
 - [x] Llama spit and shulker bullets (ready for llamas and shulkers to fire)
 - [x] Eyes of ender: throwing them towards strongholds, filling end portal frames, opening the portal
@@ -134,6 +138,9 @@ riding and jockeys.
 - [x] Trial spawners, vaults and ominous trials
 - [x] Brushing suspicious sand and gravel
 - [x] Conduits
+- [x] Redstone ore lighting up when something steps on it (players not sneaking, mobs, items,
+  orbs, boats, minecarts, armour stands, primed TNT, falling blocks), when a player starts
+  digging it or clicks it (flint and steel is then not used, a block in hand is still placed)
 - [ ] Beehives: collecting honey and honeycomb
 - [ ] Mace smash attacks and spear attacks
 - [ ] Mobs trampling turtle eggs; mobs standing on scaffolding
@@ -148,14 +155,14 @@ riding and jockeys.
   get a cooldown meter, since their game has none.
 - [ ] The mace's smash attack (bonus damage by fall height, the shockwave)
 - [ ] Bedrock players see other players' raised shields
-- [ ] Other players see you sneak, sprint and swim (only sleeping is shown today)
+- [x] Other players see you sneak, sprint, swim and crawl, on both editions (vanilla's pose
+  rules: crouching or crawling where there is no room to stand, the box and eyes follow)
 - [x] Statistics (the Statistics screen, the saved file, scoreboard criteria; "time since last rest" is there for phantoms)
 - [x] Advancement progress: vanilla's criteria triggers fire at their game events (inventory,
   recipes, locations, kills, damage, dimensions, breeding, trading, crafting, brewing,
   fishing, beacons, lightning, arrows and the rest)
 - [ ] Advancement triggers whose feature is still missing: items picked up that someone threw,
-  shearing equipment off mobs, spear charges, building the wither, raids (Hero
-  of the Village, Voluntary Exile), allays
+  shearing equipment off mobs, spear charges, building the wither, allays
 - [x] Death messages like vanilla's: who or what was behind each hit, falls started by a hit
   or off ladders, vines and scaffolding, kill credit ("while fighting"), named weapons,
   the show_death_messages rule and each team's death message visibility; Java players also
@@ -272,6 +279,10 @@ side ([guide](plugin-sdk/README.md)).
   of their own (dust leads to them, lamps light), on both editions; plugins also read the
   power anywhere, the hardness of any block, and a dropped item's stack (which they can
   change). Tested with scripted clients.
+- [x] Models that turn and spin: shapes a plugin makes in Blockbench, put into the world on
+  their own, posed any way and spinning smoothly (shafts, cogs, wheels), on both editions
+  (Java item displays with a pack model; a Bedrock entity type of the plugin's own spun by
+  the client). Tested with scripted clients; the official games still to be tried.
 - [ ] Plugin blocks that are not plain cubes: other shapes, see-through blocks, states
   other than the way they turn, blocks that hold data
 - [x] Plugin items that are food, tools and weapons, or armour: they work like the

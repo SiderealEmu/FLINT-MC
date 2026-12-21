@@ -178,6 +178,58 @@ pub(super) fn body_flags(look: &crate::game::effect::Look, using: bool, sneaking
     f
 }
 
+/// Actor data key of the flags from 64 up, and the ones of them every player body carries
+/// on Mojang's server: HiddenWhenInvisible (89) and PushTowardsClosestSpace (109).
+pub(super) const KEY_FLAGS_TWO: u32 = 92;
+pub(super) const PLAYER_FLAGS_TWO: i64 = 1 << (89 - 64) | 1 << (109 - 64);
+/// Crawling (114): a player lying flat outside water, in a gap too low to crouch in.
+const FLAG2_CRAWLING: i64 = 114 - 64;
+/// Swimming (57), the flag Bedrock draws a swimming player from.
+const FLAG_SWIMMING: i64 = 57;
+pub(super) const KEY_WIDTH: u32 = 53;
+pub(super) const KEY_HEIGHT: u32 = 54;
+
+/// Another player's body as a Bedrock client draws it: the flags, with its pose (Bedrock
+/// draws a crouch, a sprint, a swim and a crawl from flags rather than from a pose), the
+/// flags above 63, and the size of the box the pose gives it (0.6 x 1.5 crouching, 0.6 x
+/// 0.6 swimming, crawling or gliding). `acting`: bit 0 using an item, bit 1 spinning.
+pub(super) struct Body {
+    pub flags: i64,
+    pub flags2: i64,
+    pub width: f32,
+    pub height: f32,
+}
+
+impl Body {
+    /// What a SetActorData of it carries, with the visible effects.
+    /// In the order of their keys: flags (0), width (53), height (54), flags from 64 (92),
+    /// visible effects (131).
+    pub fn key(&self, effects: i64) -> [i64; 5] {
+        [self.flags, self.width.to_bits() as i64, self.height.to_bits() as i64, self.flags2, effects]
+    }
+}
+
+/// Another player's body as one client knows it: whether it uses an item (bit 0) or spins
+/// (bit 1), and the data last sent, so an update only goes out when the client would see a
+/// difference (a Java player's sneak key shows a tick before its crouch, and only to Java).
+#[derive(Default)]
+pub(super) struct Shown {
+    pub acting: u8,
+    pub sent: Option<[i64; 5]>,
+}
+
+pub(super) fn other_body(look: &crate::game::effect::Look, acting: u8) -> Body {
+    use crate::game::stance;
+    let st = look.stance;
+    let mut flags = body_flags(look, acting & 1 != 0, st.pose == stance::pose::CROUCHING, MAX_AIR);
+    flags |= (st.sprinting as i64) << FLAG_SPRINTING | (st.swimming as i64) << FLAG_SWIMMING;
+    flags |= ((acting & 2 != 0) as i64) << FLAG_DAMAGE_NEARBY_MOBS;
+    let flags2 = PLAYER_FLAGS_TWO | (st.crawling() as i64) << FLAG2_CRAWLING;
+    // Mojang's server makes a crouching player 1.49 high.
+    let height = if st.pose == stance::pose::CROUCHING { 1.49 } else { stance::height(st.pose) as f32 };
+    Body { flags, flags2, width: stance::width(st.pose) as f32, height }
+}
+
 /// What a stack request slot means: the slot itself, and the container the client named.
 #[derive(Clone, Copy)]
 pub(super) struct Named {
@@ -1211,23 +1263,67 @@ impl Conn {
     /// Another player's effects: invisibility and the particles around them.
     pub(super) fn look_event(&mut self, id: i32, look: std::sync::Arc<crate::game::effect::Look>) {
         if id == self.id {
+            // The client moves its own body: a change of pose alone (it started sneaking or
+            // sprinting) is the client's own doing and needs no answer.
+            // (Nor does the health, which Bedrock shows with attributes.)
+            let mut rest = (*look).clone();
+            rest.stance = self.look.stance;
+            rest.health = self.look.health;
+            let changed = rest != *self.look;
             self.look = look;
-            self.send_own_data();
+            if changed {
+                self.send_own_data();
+            }
             return;
         }
         let Some(o) = self.others.get_mut(&id) else { return };
-        o.look = look.clone();
-        if self.stage != Stage::Playing {
+        o.look = look;
+        self.other_data(id);
+    }
+
+    /// Another player's body: flags, pose, size and visible effects.
+    pub(super) fn other_data(&mut self, id: i32) {
+        if id == self.id || self.stage != Stage::Playing {
             return;
         }
-        let flags = body_flags(&look, false, false, MAX_AIR);
+        let Some(o) = self.others.get(&id) else { return };
+        let shown = self.bodies.entry(id).or_default();
+        let body = other_body(&o.look, shown.acting);
+        let effects = o.look.bedrock;
+        let key = body.key(effects);
+        // Only what changed, as Mojang's server sends it (everything the first time).
+        let old = shown.sent.replace(key);
+        let changed: Vec<usize> = (0..key.len()).filter(|&i| old.is_none_or(|o| o[i] != key[i])).collect();
+        if changed.is_empty() {
+            return;
+        }
         self.send(SET_ACTOR_DATA, |b| {
             b.uvar64(id as u64);
-            b.uvar(2);
-            meta(b, META_FLAGS, META_T_I64);
-            b.zz64(flags);
-            meta(b, META_VISIBLE_EFFECTS, META_T_I64);
-            b.zz64(look.bedrock);
+            b.uvar(changed.len() as u32);
+            for &i in &changed {
+                match i {
+                    0 => {
+                        meta(b, META_FLAGS, META_T_I64);
+                        b.zz64(body.flags);
+                    }
+                    1 => {
+                        meta(b, KEY_WIDTH, META_T_F32);
+                        b.f32_le(body.width);
+                    }
+                    2 => {
+                        meta(b, KEY_HEIGHT, META_T_F32);
+                        b.f32_le(body.height);
+                    }
+                    3 => {
+                        meta(b, KEY_FLAGS_TWO, META_T_I64);
+                        b.zz64(body.flags2);
+                    }
+                    _ => {
+                        meta(b, META_VISIBLE_EFFECTS, META_T_I64);
+                        b.zz64(effects);
+                    }
+                }
+            }
             b.uvar(0);
             b.uvar(0);
             b.uvar64(0);
@@ -1350,8 +1446,6 @@ impl Conn {
     /// 0.2 x 0.2 at the death and 0.6 x 1.8 after the respawn. Without the second one the
     /// player walks part of the way into blocks from then on (and suffocates in them).
     pub(super) fn own_size(&mut self, width: f32, height: f32) {
-        const KEY_WIDTH: u32 = 53;
-        const KEY_HEIGHT: u32 = 54;
         let id = self.id;
         self.send(SET_ACTOR_DATA, |b| {
             b.uvar64(id as u64);
@@ -1775,39 +1869,24 @@ impl Conn {
     }
 
     pub(super) fn using(&mut self, id: i32, using: bool) {
-        if id == self.id || self.stage != Stage::Playing || !self.others.contains_key(&id) {
+        self.set_acting(id, 1, using);
+    }
+
+    /// Another player started or stopped using an item (bit 1) or spinning (bit 2): its
+    /// flags again, with its pose, so neither undoes the other.
+    fn set_acting(&mut self, id: i32, bit: u8, on: bool) {
+        if id == self.id || !self.others.contains_key(&id) {
             return;
         }
-        let Some(o) = self.others.get(&id) else { return };
-        let flags = body_flags(&o.look, using, false, MAX_AIR);
-        self.send(SET_ACTOR_DATA, |b| {
-            b.uvar64(id as u64);
-            b.uvar(1);
-            meta(b, META_FLAGS, META_T_I64);
-            b.zz64(flags);
-            b.uvar(0);
-            b.uvar(0);
-            b.uvar64(0);
-        });
+        let a = &mut self.bodies.entry(id).or_default().acting;
+        *a = if on { *a | bit } else { *a & !bit };
+        self.other_data(id);
     }
 
     /// Another player's riptide spin (Geyser: Java's spin attack flag is DAMAGE_NEARBY_MOBS).
     /// The spinning player's own client spins by itself.
     pub(super) fn spin_attack(&mut self, id: i32, on: bool) {
-        if id == self.id || self.stage != Stage::Playing {
-            return;
-        }
-        let Some(o) = self.others.get(&id) else { return };
-        let flags = body_flags(&o.look, false, false, MAX_AIR) | (on as i64) << FLAG_DAMAGE_NEARBY_MOBS;
-        self.send(SET_ACTOR_DATA, |b| {
-            b.uvar64(id as u64);
-            b.uvar(1);
-            meta(b, META_FLAGS, META_T_I64);
-            b.zz64(flags);
-            b.uvar(0);
-            b.uvar(0);
-            b.uvar64(0);
-        });
+        self.set_acting(id, 2, on);
     }
 
     /// A block broke: its particles and sound, for the breaker too (with server-authoritative

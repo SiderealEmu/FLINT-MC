@@ -208,6 +208,7 @@ async function gems(c, run, pack, eye, start) {
   await gemUses(c, run, reg, files, use, BigInt(start.runtime_entity_id))
   await gemSmithBrewLoot(c, run)
   await gemTurns(c, run, eye, defs, reg, BigInt(start.runtime_entity_id))
+  await gemCog(c, run, files, eye)
   await run('/clear')
 
   // A player whose game does not fetch the pack plays all the same.
@@ -540,6 +541,37 @@ async function gemSmithBrewLoot(c, run) {
 // Blocks that turn: StartGame gives the gem cutter a property of its own (flint:facing)
 // and a turn for each way, and a Bedrock player who places it gets it facing back at them,
 // sent under the network id of that state.
+// Plugin models (API 0.16): the gems cog is an entity type of its own, which the pack
+// draws, added to the game's list of entity types, with four properties (its pose and
+// spin) whose definitions the server sends after StartGame.
+async function gemCog(c, run, files, eye) {
+  const list = (((((c.got.available_entity_identifiers || [])[0] || {}).nbt || {}).value || {}).idlist || {}).value || {}
+  const ids = (list.value || []).map(e => e.id && e.id.value)
+  const cog = (list.value || []).find(e => e.id && e.id.value === 'gems:cog')
+  check('the entity list a Bedrock player gets is the game\'s with the cog added', ids.length > 130 && ids.includes('minecraft:pig') && cog && cog.rid.value >= 4096 && cog.summonable.value === 0,
+    ids.length + ' ' + short(cog))
+  const props = (c.got.sync_entity_property || []).map(p => p.nbt.value).find(v => v.type && v.type.value === 'gems:cog')
+  const names = props ? props.properties.value.value.map(p => p.name.value + ':' + p.type.value) : []
+  check('the cog\'s properties are defined, sorted by name', JSON.stringify(names) === JSON.stringify(['flint:axis:0', 'flint:pose_x:1', 'flint:pose_y:1', 'flint:spin:1']), short(names))
+  let entity = {}, geo = {}
+  try { entity = JSON.parse(files['entity/flint_gems_cog.entity.json']); geo = JSON.parse(files['models/entity/flint_gems_cog.geo.json']) } catch (e) { console.log('ERR cog pack', e.message) }
+  const desc = (entity['minecraft:client_entity'] || {}).description || {}
+  const bones = (((geo['minecraft:geometry'] || [])[0] || {}).bones || []).map(b => b.name + ':' + (b.cubes || []).length)
+  check('the pack draws the cog: a client entity, its geometry in three bones, its picture and the shared animation',
+    desc.identifier === 'gems:cog' && desc.geometry.default === 'geometry.flint.gems_cog' && JSON.stringify(bones) === '["pose_y:0","pose_x:0","spin:6"]' &&
+    files['textures/entity/flint/gems_cog.png'] && files['animations/flint_model.animation.json'], short(desc) + ' ' + short(bones))
+  c.got.add_entity = []
+  const r = await run('/gems cog', 600)
+  const id = ((r.join(' ').match(/entity (\d+)/) || [])[1])
+  const added = (c.got.add_entity || []).find(p => String(p.runtime_id) === id)
+  const ints = added ? added.properties.ints.map(p => [p.index, p.value]) : []
+  const floats = added ? added.properties.floats.map(p => [p.index, p.value]) : []
+  check('/gems cog shows the cog to a Bedrock player as its own entity, standing and spinning by its properties',
+    added && added.entity_type === 'gems:cog' && JSON.stringify(ints) === '[[0,1]]' && JSON.stringify(floats) === '[[1,90],[2,90],[3,18]]' && Math.abs(added.position.y - Math.round(added.position.y)) < 1e-4 && Math.abs(added.position.x - Math.floor(added.position.x) - 0.5) < 1e-4,
+    short(r) + ' ' + short(added && { type: added.entity_type, position: added.position, properties: added.properties }))
+  await run('/kill @e[type=item_display]')
+}
+
 async function gemTurns(c, run, eye, defs, reg, rid) {
   const full = v => JSON.stringify(v, (k, x) => typeof x === 'bigint' ? x.toString() : x)
   const def = n => { const d = defs.find(b => b.name === n); return d ? full(d.state) : '' }
@@ -561,11 +593,16 @@ async function gemTurns(c, run, eye, defs, reg, rid) {
   await run(`/setblock ${spot.x} ${fy - 1} ${spot.z} minecraft:grass_block`)
   // Looking west (yaw 90): its front faces east, back at the player.
   for (let i = 0; i < 4; i++) { input(c, eye, { yaw: 90, head_yaw: 90, pitch: 20 }); await sleep(50) }
-  c.got.update_block = []
+  c.got.update_block = []; c.got.add_entity = []
   c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use', actions: [],
     transaction_data: { action_type: 'click_block', trigger_type: 'player_input', block_position: { x: spot.x, y: fy - 1, z: spot.z }, face: 1, hotbar_slot: slot.slot, hand: 'main_hand',
       held_item: slot.item, player_pos: eye, click_pos: { x: 0.5, y: 1, z: 0.5 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
   await sleep(500)
+  // The plugin puts a cog on the cutter's front (east), its axle lying east-west.
+  const cog = (c.got.add_entity || []).find(p => p.entity_type === 'gems:cog')
+  check('a placed gem cutter gets a cog on its front, which a Bedrock player sees',
+    cog && Math.abs(cog.position.x - (spot.x + 1.0625)) < 1e-4 && Math.abs(cog.position.y - spot.y) < 1e-4 && Math.abs(cog.position.z - (spot.z + 0.5)) < 1e-4 &&
+    JSON.stringify(cog.properties.floats.map(p => p.value)) === '[90,90,0]', short(cog && { position: cog.position, properties: cog.properties }) + ' spot ' + short(spot))
   const sent = (c.got.update_block || []).filter(p => p.position.x === spot.x && p.position.y === spot.y && p.position.z === spot.z && p.layer === 0).map(p => p.block_runtime_id >>> 0)
   const want = blockHashState('gems:gem_cutter', 'flint:facing', 'east')
   const r = await run(`/execute if block ${spot.x} ${spot.y} ${spot.z} gems:gem_cutter[facing=east]`)
@@ -578,20 +615,24 @@ async function gemTurns(c, run, eye, defs, reg, rid) {
   const at = p => (c.got.update_block || []).filter(u => u.position.x === p.x && u.position.y === p.y && u.position.z === p.z && u.layer === 0).map(u => u.block_runtime_id >>> 0)
   await run(`/setblock ${spot.x} ${spot.y} ${spot.z} gems:gem_cutter[facing=east]`)
   await run(`/setblock ${lamp.x} ${lamp.y} ${lamp.z} minecraft:redstone_lamp`)
-  c.got.update_block = []; c.got.add_item_entity = []
+  c.got.update_block = []; c.got.add_item_entity = []; c.got.set_entity_data = []
   await run(`/setblock ${spot.x} ${fy + 1} ${spot.z} minecraft:redstone_block`, 600)
+  const spins = () => (c.got.set_entity_data || []).filter(p => cog && p.runtime_entity_id === cog.runtime_id).map(p => (p.properties.floats.find(f => f.index === 3) || {}).value)
   const lit = at(lamp)
   const ruby = (reg.find(i => i.name === 'gems:ruby') || {}).runtime_id
   const cut = (c.got.add_item_entity || []).filter(p => p.item && p.item.network_id === ruby && Math.floor(p.position.x) === spot.x + 1)
+  const spun = spins()
   c.got.update_block = []
   await sleep(1500)
   const off = at(lamp)
+  check('while it cuts, its cog spins on Bedrock, and stops after', spun.includes(18) && spins().slice(-1)[0] === 0, short(spins()))
   check('a powered gem cutter cuts a ruby the Bedrock player sees, and its signal lights a lamp for a second',
     lit.includes(blockHash('minecraft:lit_redstone_lamp')) && cut.length === 1 && off.includes(blockHash('minecraft:redstone_lamp')), short(lit) + ' ' + short(off) + ' ' + short(cut))
   await run(`/setblock ${spot.x} ${fy + 1} ${spot.z} minecraft:air`)
   await run(`/setblock ${lamp.x} ${lamp.y} ${lamp.z} minecraft:air`)
   await run('/kill @e[type=item]')
   await run(`/setblock ${spot.x} ${spot.y} ${spot.z} minecraft:air`)
+  await run('/kill @e[type=item_display]')
   for (let i = 0; i < 3; i++) { input(c, eye); await sleep(50) }
   await run('/clear')
 }

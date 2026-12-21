@@ -58,6 +58,7 @@ mod signs;
 #[cfg(test)]
 mod signs_tests;
 mod environment;
+mod stance;
 pub(in crate::game) mod explosion;
 pub(in crate::game) mod falling;
 mod precipitation;
@@ -133,6 +134,9 @@ mod riding;
 mod vehicles;
 mod minecarts;
 mod decor;
+mod redstone_ore;
+#[cfg(test)]
+mod redstone_ore_tests;
 mod touch;
 #[cfg(test)]
 mod touch_tests;
@@ -192,6 +196,10 @@ mod trader_tests;
 mod golem_tests;
 #[cfg(test)]
 mod illager_tests;
+#[cfg(test)]
+mod evoker_tests;
+#[cfg(test)]
+mod raid_tests;
 #[cfg(test)]
 mod pickup_tests;
 #[cfg(test)]
@@ -623,6 +631,28 @@ impl Sim {
         self.cmd.save();
         log::info!("Game saved and paused for the update ({} player(s) carried over)", players.len());
         super::Frozen { next_entity_id: self.next_id, players }
+    }
+
+    /// This tick's player movement, in id order: who moved (Bedrock viewers get every move)
+    /// and the updates vanilla's `ServerEntity` sends Java viewers about players.
+    fn send_player_moves(&mut self) {
+        let mut moved = Vec::new();
+        let mut java = Vec::new();
+        let any_moved = std::mem::take(&mut self.any_moved);
+        let mut ids: Vec<i32> = self.players.values().map(|p| p.snap.id).collect();
+        ids.sort_unstable();
+        for id in ids {
+            let Some(p) = self.players.get_mut(&id) else { continue };
+            if any_moved && std::mem::take(&mut p.moved) {
+                moved.push(MoveUpdate { id, pos: p.snap.pos });
+            }
+            if !p.dead {
+                p.tracker.changes(id, &p.snap.pos, p.vehicle.is_some(), &mut java);
+            }
+        }
+        if !moved.is_empty() || !java.is_empty() {
+            self.broadcast(Event::Moves { moved, java, wire: Default::default() });
+        }
     }
 
     fn alloc_id(&mut self) -> i32 {
@@ -1883,6 +1913,8 @@ impl Sim {
         // Scheduled block and fluid ticks, then block events.
         if runs {
             self.tick_level();
+            // Raids (vanilla: after block ticks, before chunks and entities).
+            self.tick_raids();
         }
         let ids: Vec<i32> = self.players.keys().copied().collect();
         for id in ids {
@@ -1929,13 +1961,7 @@ impl Sim {
         if self.tick % 5 == 0 {
             self.check_screens();
         }
-        if self.any_moved {
-            self.any_moved = false;
-            let moves: Vec<MoveUpdate> = self.players.values_mut().filter_map(|p| std::mem::take(&mut p.moved).then_some(MoveUpdate { id: p.snap.id, pos: p.snap.pos })).collect();
-            if !moves.is_empty() {
-                self.broadcast(Event::Moves(moves));
-            }
-        }
+        self.send_player_moves();
         if self.tick % 20 == 0 {
             let dirty: Vec<[i32; 3]> = self.containers.iter().filter(|(_, c)| c.version != c.saved).map(|(p, _)| *p).collect();
             for pos in dirty {
@@ -2130,9 +2156,11 @@ impl Sim {
         if p.dead {
             p.death_ticks += 1;
             if p.death_ticks == 20 {
-                // The body vanishes for everyone else.
+                // The body vanishes for everyone else in a puff of smoke (`tickDeath`).
+                let poof = Arc::new(Event::Poof { id });
                 let ev = Arc::new(Event::EntitiesRemoved(vec![id]));
                 for o in self.players.values().filter(|o| o.snap.id != id) {
+                    let _ = o.tx.send(poof.clone());
                     let _ = o.tx.send(ev.clone());
                 }
             }
@@ -2381,7 +2409,8 @@ impl Sim {
                 }
                 p.attrs_sent = p.attrs.clone();
             }
-            if std::mem::take(&mut p.effects_dirty) {
+            // Others see the health too (in the look).
+            if std::mem::take(&mut p.effects_dirty) || p.health.max(0.0) != p.snap.look.health {
                 let look = p.look();
                 if *p.snap.look != look {
                     p.snap.look = Arc::new(look);
@@ -2449,6 +2478,10 @@ impl Sim {
                 }
                 if p.gamemode == 2 {
                     return; // adventure: only with can_break items (not yet)
+                }
+                // `RedStoneOreBlock.attack`.
+                if redstone_ore::is_redstone_ore(state) {
+                    self.redstone_ore_interact([x, y, z]);
                 }
                 if registry().block_of(state).name == "note_block" {
                     // Vanilla `attack`: a left-click plays the note.
@@ -2828,6 +2861,15 @@ impl Sim {
             if self.plant_use([x, y, z], clicked, &stack) {
                 self.broadcast(Event::Swing { id });
                 return;
+            }
+            // `RedStoneOreBlock.useItemOn`: the ore lights up; a block in hand is still
+            // placed, any other item is not used.
+            if redstone_ore::is_redstone_ore(clicked) {
+                self.redstone_ore_interact([x, y, z]);
+                if stack.info().block == crate::data::items::NONE {
+                    self.broadcast(Event::Swing { id });
+                    return;
+                }
             }
             if let Some(changes) = place::interact(&world, x, y, z, clicked, &c) {
                 // Doors and gates: vanilla flags 10 (no neighbour updates; the other half
@@ -3507,6 +3549,8 @@ impl Sim {
         p.xp_dirty = true;
         p.inv.all_dirty();
         p.snap.equipment = Arc::new(p.equipment());
+        // Others see the new body whole (not with the health it died with).
+        p.snap.look = Arc::new(p.look());
         let pos = Pos { x: sx, y: sy, z: sz, yaw: spawn_yaw, pitch: spawn_pitch, on_ground: true };
         if from != to {
             // The spawn point is in another dimension.
@@ -3520,6 +3564,8 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return };
         p.snap.pos = pos;
         p.send(Event::YouRespawned { pos: p.snap.pos });
+        // The new body's data for the player itself, as vanilla's new player sends it.
+        p.send(Event::Look { id, look: p.snap.look.clone() });
         let snap = p.snap.clone();
         let ev = Arc::new(Event::PlayerRespawned(snap));
         for o in self.players.values().filter(|o| o.snap.id != id) {
