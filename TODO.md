@@ -143,7 +143,9 @@ jockeys.
   digging it or clicks it (flint and steel is then not used, a block in hand is still placed)
 - [ ] Beehives: collecting honey and honeycomb
 - [ ] Mace smash attacks and spear attacks
-- [ ] Mobs trampling turtle eggs; mobs standing on scaffolding
+- [x] Mobs and players trampling farmland and turtle eggs; scaffolding and powder snow that
+  carry what stands on them and let the rest through (mobs, items, falling blocks,
+  projectiles, sight)
 - [ ] Bedrock: show piston-moved blocks during the push (they appear at the end today)
 - [ ] Go through every vanilla block and item and list anything still missing here
 

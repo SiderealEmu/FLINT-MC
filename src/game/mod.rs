@@ -13,6 +13,7 @@ pub mod advancement;
 pub mod banner;
 pub mod blockfx;
 pub mod chat;
+pub mod collide;
 pub mod attribute;
 pub mod combat;
 pub mod combat_log;

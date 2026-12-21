@@ -182,6 +182,8 @@ pub mod flag {
     pub const SHAPE_OCCLUSION: u16 = 1 << 11;
     pub const CONDUCTOR: u16 = 1 << 12;
     pub const FLAMMABLE_LAVA: u16 = 1 << 13;
+    /// The collision shape depends on who runs into it (crate::game::collide).
+    pub const SHAPE_BY_ENTITY: u16 = 1 << 14;
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -283,6 +285,10 @@ pub fn registry() -> &'static Registry {
             for s in b.base..b.base + b.state_count() {
                 state_block[s as usize] = bi as u16;
             }
+        }
+        for name in ["scaffolding", "powder_snow"] {
+            let b = &blocks[by_name[name] as usize];
+            info[b.base as usize..(b.base + b.state_count()) as usize].iter_mut().for_each(|i| i.flags |= flag::SHAPE_BY_ENTITY);
         }
         // The blocks plugins add: their states after vanilla's, each starting as a copy of
         // their template's.

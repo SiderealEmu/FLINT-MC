@@ -685,9 +685,11 @@ impl Sim {
         !behavior::solid(above) || in_tag("maintains_farmland", above)
     }
 
-    /// `FarmlandBlock.turnToBaseBlock` (entities standing on it are not pushed up yet).
+    /// `FarmlandBlock.turnToBaseBlock`: what stands on it is lifted onto the full block.
     pub(super) fn turn_to_dirt(&mut self, p: P) {
-        self.set_and_update(p, default_of(names().dirt));
+        let (old, dirt) = (self.bs(p), default_of(names().dirt));
+        self.push_entities_up(p, old, dirt);
+        self.set_and_update(p, dirt);
     }
 
     // ---------- growing plants (kelp, weeping, twisting and cave vines) ----------
