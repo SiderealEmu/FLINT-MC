@@ -48,6 +48,8 @@ pub enum Fx {
     Enchanted,
     /// The beacon's effects were chosen (and paid for).
     Beacon(Option<u8>, Option<u8>),
+    /// A statistic for the player (a crafted item taken out of a result slot).
+    Stat(crate::game::stats::Stat, i32),
 }
 
 /// A work block screen's state beyond its slots.

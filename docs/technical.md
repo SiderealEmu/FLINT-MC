@@ -283,6 +283,22 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   turns away wrong items and players it already paid. Clients get vanilla's level events
   and update tags on Java and the matching particles, animations, sounds and block
   actors on Bedrock. `/data get block` reads the live state of all three spawner blocks.
+- Player statistics, ported from vanilla 26.4.1's `ServerStatsCounter` and the
+  `awardStat` calls around the game: the nine kinds (blocks mined, items crafted, used,
+  broken, picked up and dropped, mobs killed and killed by, and the 78 general ones such
+  as play time, distances on foot, swimming, climbing, flying, gliding and riding, jumps,
+  damage dealt, taken, blocked and absorbed, deaths, kills, animals bred, fish caught,
+  and the blocks a player opens or uses). Each player's counters are saved in vanilla's
+  own file, `players/stats/<uuid>.json`, so a vanilla world's statistics carry over both
+  ways. Java's Statistics screen asks and gets whatever changed since it last asked.
+  Bedrock has no such screen, but Bedrock players are counted the same. Scoreboard
+  objectives with a statistic as their criterion (`minecraft.custom:minecraft.jump`,
+  `minecraft.mined:minecraft.stone`) follow the counters. Other code reads a counter
+  with `Sim::stat_value` (phantoms need the time since the last rest) and adds to one
+  with `Sim::award_stat`, or `Player::stat_later` where only the player is at hand.
+  Not counted yet: cauldrons, villagers, raids, lecterns and campfires, the
+  cleaning of armour, banners and shulker boxes, damage a mob absorbed or resisted, and
+  the "used" count of bows, flint and steel, spawn eggs and a few other items.
 - Water and lava (both editions), ported from vanilla 26.4.1's flowing fluids: water
   spreads 7 blocks and lava 3 (with vanilla's random delay for lava climbing back), each
   heading for the nearest drop, through and around blocks by their real shapes (slabs,
@@ -824,6 +840,19 @@ identity, so a login naming a player who is already on the console is taken as a
   sleep) runs with `btrial.js` (19 checks) watching from a Bedrock client, and passes all
   47 checks against a real vanilla 26.4.1 server too. Vanilla's codecs decoded all 45,903
   packets of the two Java players.
+- **Statistics.** Unit tests cover the counters and their save file, the four clocks and
+  what a death resets, each way of moving, scores following a statistic, the answer to a
+  request, and clicks, kills and sleep counted by the game itself.
+  [`tools/stats_bot.py`](../tools/stats_bot.py) plays in survival and asks for its
+  statistics after each step (17 checks: the clocks, sneaking, 400 cm walked and 400
+  sprinted, a jump, a five block fall and its damage, a stone mined with a pickaxe and
+  picked up, a drop, a placed block, crafted planks, an opened chest, a killed pig, a
+  death, two scoreboard objectives, and everything read back after joining again). It
+  passes all 17 against a real vanilla 26.4.1 server too, and the statistics files the two
+  servers saved for the run hold the same entries with the same values, apart from the
+  clocks. [`bstats.js`](../tools/bedrock_tests/bstats.js) does the like from a Bedrock
+  client and reads the saved file (16 checks). Vanilla's codecs decoded all 3,511 packets
+  of the Java run.
 - **Plugins.** Unit tests run the example plugins with a stand-in game: events,
   commands, command clashes, timers, saved files, and a plugin that misbehaves on purpose
   ([`misbehave`](../plugin-sdk/examples/misbehave/src/lib.rs): an endless loop, a 1 GiB
