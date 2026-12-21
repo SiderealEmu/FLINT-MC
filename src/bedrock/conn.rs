@@ -1539,7 +1539,9 @@ impl Conn {
             return;
         }
         let gm = game_type(self.gamemode);
-        self.bodies.insert(p.id, survival::Shown { acting: 0, sent: Some(survival::other_body(&p.look, 0).key(p.look.bedrock)) });
+        let body = survival::other_body(&p.look, 0, p.edition == crate::game::Edition::Bedrock, false);
+        let blocked = body.flags2 & 1 << survival::FLAG2_BLOCKING != 0;
+        self.bodies.insert(p.id, survival::Shown { acting: 0, blocked, sent: Some(body.key(p.look.bedrock)) });
         // The body of a split-screen sub-client is sent "from" that sub-client, as Mojang's
         // server does, so the console it plays on knows it for one of its own players.
         self.send(ADD_PLAYER | split::from_sub(p.bedrock.as_ref().map_or(0, |b| b.sub)), |b| {
@@ -1554,7 +1556,7 @@ impl Conn {
             b.f32_le(p.pos.yaw); // head yaw
             super::item::write_instance(b, &p.equipment[0], 0); // held item
             b.zz32(gm);
-            put_player_metadata(b, &p.name, &p.look);
+            put_player_metadata(b, &p.name, &body, p.look.bedrock);
             b.uvar(0); // entity properties: ints
             b.uvar(0); // floats
             // Ability data
@@ -3007,14 +3009,13 @@ fn put_list_entry(b: &mut Vec<u8>, p: &PlayerSnapshot) {
 
 /// An empty ItemInstance.
 /// The entity metadata a player body needs: flags, name tag, air and its size.
-fn put_player_metadata(b: &mut Vec<u8>, name: &str, look: &crate::game::effect::Look) {
+fn put_player_metadata(b: &mut Vec<u8>, name: &str, body: &survival::Body, effects: i64) {
     use survival::{KEY_FLAGS_TWO, KEY_HEIGHT, KEY_WIDTH};
     const KEY_NAME: u32 = 4;
     const KEY_AIR: u32 = 7;
     const KEY_SCALE: u32 = 38;
     const KEY_MAX_AIR: u32 = 42;
     const KEY_ALWAYS_SHOW_NAME: u32 = 81;
-    let body = survival::other_body(look, 0);
     b.uvar(10);
     meta(b, META_FLAGS, META_T_I64);
     b.zz64(body.flags);
@@ -3036,7 +3037,7 @@ fn put_player_metadata(b: &mut Vec<u8>, name: &str, look: &crate::game::effect::
     meta(b, KEY_FLAGS_TWO, META_T_I64);
     b.zz64(body.flags2);
     meta(b, META_VISIBLE_EFFECTS, META_T_I64);
-    b.zz64(look.bedrock);
+    b.zz64(effects);
 }
 
 /// Degrees to the 1/256-turn byte used by MoveActorAbsolute.

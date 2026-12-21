@@ -22,7 +22,7 @@ use crate::game::mob::poi::Occupancy;
 use crate::game::mob::raid::{self, RaidInfo, Status};
 use crate::game::mob::spawn;
 use crate::game::mob::types;
-use crate::game::mob::types_gen::id as ty;
+use crate::game::mob::types_gen::{self, id as ty};
 use crate::game::mob::view::{BlockView, HM_WORLD_SURFACE, Region};
 use crate::game::mob::{self as mob, Action, Difficulty, Mob, Rng, Scene, SpawnReason};
 use crate::game::sim::Sim;
@@ -283,13 +283,35 @@ pub(in crate::game::sim) struct Raids {
     /// Read from disk yet.
     loaded: bool,
     dirty: bool,
+    /// Bells that rang lately, by position (their block entities' server side).
+    bells: BTreeMap<[i32; 3], Bell>,
 }
 
 impl Default for Raids {
     fn default() -> Self {
-        Raids { list: BTreeMap::new(), next_id: 1, tick: 0, loaded: false, dirty: false }
+        Raids { list: BTreeMap::new(), next_id: 1, tick: 0, loaded: false, dirty: false, bells: BTreeMap::new() }
     }
 }
+
+/// What a bell's block entity keeps on the server (`BellBlockEntity`): it swings for 50
+/// ticks after a ring; if raiders are within 32 blocks 5 ticks in, it resonates, and two
+/// seconds later every raider within 48 blocks glows for three seconds.
+#[derive(Default)]
+struct Bell {
+    /// `lastRingTimestamp`: when it last looked for the mobs about it.
+    last_ring: i64,
+    ticks: i32,
+    shaking: bool,
+    /// `nearbyEntities`: the mobs within 48 blocks when it last looked (it looks again
+    /// on a ring at most every 60 ticks).
+    nearby: Vec<i32>,
+    resonating: bool,
+    resonation_ticks: i32,
+}
+
+const BELL_SHAKE_TICKS: i32 = 50;
+const BELL_RESONATION_TICKS: i32 = 40;
+const BELL_GLOW_TICKS: i32 = 60;
 
 /// `Raids.getNearbyRaid(pos, 9216)` over the sim's raids: the nearest active one.
 fn raid_at(list: &BTreeMap<i32, Raid>, pos: [i32; 3]) -> Option<i32> {
@@ -495,6 +517,89 @@ impl Sim {
         if let Some(r) = self.raid_mut(id) {
             r.active = false;
             r.status = Status::Stopped;
+        }
+    }
+
+    // ------------------------------------------------------------- bells
+
+    /// A bell at `p` rang (`BellBlockEntity.triggerEvent(1, ...)`, which runs
+    /// `updateEntities`): it starts swinging again, and the mobs it hears for are those
+    /// within 48 blocks, looked up again only if it last looked over 60 ticks ago. Returns
+    /// them (`bell_heard` tells those within 32 blocks).
+    pub(in crate::game::sim) fn bell_rang(&mut self, p: [i32; 3]) -> Vec<i32> {
+        let now = self.world.game_time() as i64;
+        let fresh = self.mobs.raids.bells.get(&p).is_none_or(|b| now > b.last_ring + 60);
+        let nearby = if fresh {
+            let area = crate::game::physics::Aabb {
+                min: [p[0] as f64 - 48.0, p[1] as f64 - 48.0, p[2] as f64 - 48.0],
+                max: [p[0] as f64 + 49.0, p[1] as f64 + 49.0, p[2] as f64 + 49.0],
+            };
+            self.mobs.list.values().filter(|m| m.t.is_a(types_gen::base::LIVINGENTITY) && m.bb().intersects(&area)).map(|m| m.id).collect()
+        } else {
+            Vec::new()
+        };
+        let b = self.mobs.raids.bells.entry(p).or_default();
+        if fresh {
+            b.last_ring = now;
+            b.nearby = nearby;
+        }
+        b.resonation_ticks = 0;
+        b.ticks = 0;
+        b.shaking = true;
+        b.nearby.clone()
+    }
+
+    /// `BellBlockEntity.serverTick` for the bells that rang lately (in loaded, ticking
+    /// chunks), with the block entities: a bell is forgotten once it is still and has not
+    /// rung for 60 ticks, or is gone.
+    pub(in crate::game::sim) fn tick_bells(&mut self) {
+        if self.mobs.raids.bells.is_empty() {
+            return;
+        }
+        let now = self.world.game_time() as i64;
+        let ps: Vec<[i32; 3]> = self.mobs.raids.bells.keys().copied().collect();
+        for p in ps {
+            if crate::data::blocks::registry().block_of(self.bs(p)).name != "bell" {
+                self.mobs.raids.bells.remove(&p);
+                continue;
+            }
+            if !self.chunk_ticks(ChunkPos::of_block(p[0], p[2])) {
+                continue;
+            }
+            let raider = |m: &Mob, r: f64| m.alive() && !m.removed && types::is(m.ty, "raiders") && mob::brain::tasks::closer_to_center(p, m.pos, r);
+            let Some(b) = self.mobs.raids.bells.get_mut(&p) else { continue };
+            if b.shaking {
+                b.ticks += 1;
+            }
+            if b.ticks >= BELL_SHAKE_TICKS {
+                b.shaking = false;
+                b.ticks = 0;
+            }
+            let mut resonate = false;
+            let mut glow = Vec::new();
+            if b.ticks >= 5 && b.resonation_ticks == 0 && b.nearby.iter().any(|id| self.mobs.list.get(id).is_some_and(|m| raider(m, 32.0))) {
+                b.resonating = true;
+                resonate = true;
+            }
+            if b.resonating {
+                if b.resonation_ticks < BELL_RESONATION_TICKS {
+                    b.resonation_ticks += 1;
+                } else {
+                    glow = b.nearby.iter().copied().filter(|id| self.mobs.list.get(id).is_some_and(|m| raider(m, 48.0))).collect();
+                    b.resonating = false;
+                }
+            }
+            let done = !b.shaking && !b.resonating && now > b.last_ring + 60;
+            if done {
+                self.mobs.raids.bells.remove(&p);
+            }
+            if resonate {
+                // Bedrock bells have no resonance sound of their own (unverified).
+                self.play(p, "block.bell.resonate", "", 1.0, 1.0);
+            }
+            for id in glow {
+                self.with_mob(id, |m, cx| mob::combat::add_effect(m, cx, Effect::new(effect::GLOWING, BELL_GLOW_TICKS, 0), None));
+            }
         }
     }
 
