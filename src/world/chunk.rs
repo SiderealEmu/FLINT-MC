@@ -640,7 +640,7 @@ pub fn state_nbt(s: u16) -> Compound {
     let r = registry();
     let b = r.block_of(s);
     let mut c = Compound::new();
-    c.insert("id", Tag::String(format!("minecraft:{}", b.name)));
+    c.insert("id", Tag::String(b.id().into_owned()));
     if s != b.default && !b.props.is_empty() {
         let mut p = Compound::new();
         for (k, v) in r.props(s) {

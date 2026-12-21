@@ -189,6 +189,12 @@ impl Bits {
     pub fn contains(&self, i: u16) -> bool {
         self.0.get(i as usize / 64).is_some_and(|w| w >> (i % 64) & 1 != 0)
     }
+    fn set(&mut self, i: usize) {
+        if self.0.len() <= i / 64 {
+            self.0.resize(i / 64 + 1, 0);
+        }
+        self.0[i / 64] |= 1 << (i % 64);
+    }
 }
 
 pub struct Tags {
@@ -245,8 +251,27 @@ pub fn tags() -> &'static Tags {
                 })
                 .collect::<Vec<_>>()
         };
-        let block = read(&mut i);
+        let mut block = read(&mut i);
         let item = read(&mut i);
+        // Blocks plugins add are in the tags that say how they are mined, and in no other:
+        // their tool's, and the ones a vanilla block of the same tool material is in.
+        let r = super::blocks::registry();
+        let witness = |name: &str| r.block(name).map(|b| r.block_index(b.default));
+        for (k, (c, _, _)) in r.custom().enumerate() {
+            let needs = match c.tier {
+                0 => None,
+                1 => witness("iron_ore"),
+                2 => witness("diamond_ore"),
+                _ => witness("obsidian"),
+            };
+            for (name, bits) in &mut block {
+                let tool = name.strip_prefix("mineable/").is_some_and(|t| c.tool == Some(t));
+                let tier = (name.starts_with("needs_") || name.starts_with("incorrect_for_")) && needs.is_some_and(|w| bits.contains(w));
+                if tool || tier {
+                    bits.set(r.vanilla_blocks + k);
+                }
+            }
+        }
         let index = |v: &[(&'static str, Bits)]| {
             let mut m = HashMap::new();
             for (i, (k, _)) in v.iter().enumerate() {
@@ -282,7 +307,7 @@ pub fn block_extra(block: u16) -> &'static BlockExtra {
             *i += 4;
             f32::from_le_bytes(RAW[*i - 4..*i].try_into().unwrap())
         };
-        (0..n)
+        let mut rows: Vec<BlockExtra> = (0..n)
             .map(|_| {
                 let (friction, speed_factor, jump_factor, blast_resistance) = (f(&mut i), f(&mut i), f(&mut i), f(&mut i));
                 let mut s8 = || {
@@ -295,7 +320,14 @@ pub fn block_extra(block: u16) -> &'static BlockExtra {
                 let loot = s8();
                 BlockExtra { friction, speed_factor, jump_factor, blast_resistance, class, loot }
             })
-            .collect()
+            .collect();
+        // Blocks plugins add: their template's row, with their own blast resistance and loot.
+        for (c, _, template) in super::blocks::registry().custom() {
+            let t = &rows[template as usize];
+            let row = BlockExtra { blast_resistance: c.blast_resistance.unwrap_or(t.blast_resistance), loot: c.loot, ..*t };
+            rows.push(row);
+        }
+        rows
     })[block as usize]
 }
 

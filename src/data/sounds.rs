@@ -62,6 +62,8 @@ fn table() -> &'static Table {
             let n = u16::from_le_bytes([run[0], run[1]]) as usize;
             states.extend(std::iter::repeat_n(run[2], n));
         }
+        // Blocks plugins add sound like their templates.
+        super::blocks::registry().extend_states(&mut states);
         Table { sets, states }
     })
 }

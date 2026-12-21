@@ -67,13 +67,22 @@ fn table() -> &'static Table {
             .collect();
         let nb = u16::from_le_bytes([RAW[i], RAW[i + 1]]) as usize;
         i += 2;
-        let blocks = (0..nb)
+        let mut blocks: Vec<BlockFacts> = (0..nb)
             .map(|_| {
                 let b = BlockFacts { ignite: RAW[i], burn: RAW[i + 1], class: RAW[i + 2] };
                 i += 3;
                 b
             })
             .collect();
+        // Blocks plugins add behave as their templates do. This table's block rows are in
+        // the order of the blocks' state ids, so a template's row is found by its rank.
+        let r = crate::data::blocks::registry();
+        let mut states: Vec<State> = states;
+        r.extend_states(&mut states);
+        for (_, template, _) in r.custom() {
+            let rank = r.blocks[..r.vanilla_blocks].iter().filter(|b| b.base < template).count();
+            blocks.push(blocks[rank]);
+        }
         Table { states, blocks }
     })
 }

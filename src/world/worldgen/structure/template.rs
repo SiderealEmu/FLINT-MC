@@ -195,7 +195,7 @@ pub fn write_state(state: u16) -> Compound {
     let r = registry();
     let b = r.block_of(state);
     let mut c = Compound::new();
-    c.insert("id", Tag::String(format!("minecraft:{}", b.name)));
+    c.insert("id", Tag::String(b.id().into_owned()));
     if !b.props.is_empty() {
         let mut p = Compound::new();
         for (k, v) in r.props(state) {

@@ -325,7 +325,7 @@ fn type_id(k: Kind, name: &str) -> Option<TickType> {
 
 fn type_name(k: Kind, ty: TickType) -> String {
     match k {
-        Kind::Block => format!("minecraft:{}", crate::data::blocks::registry().blocks[ty as usize].name),
+        Kind::Block => crate::data::blocks::registry().blocks[ty as usize].id().into_owned(),
         Kind::Fluid => if ty == crate::data::behavior::LAVA as u16 { "minecraft:lava" } else { "minecraft:water" }.to_string(),
     }
 }

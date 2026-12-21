@@ -1,0 +1,304 @@
+//! Blocks plugins add, in the game: the two test builds always have
+//! (`data::blocks::TEST_STONE`, a glowing stone that needs an iron pickaxe, and
+//! `TEST_PLANKS`), with the content a plugin would have declared for them
+//! (`plugin::content::tests::test_content`). On the flat test world (grass top at y = -61).
+
+use super::environment_tests::join;
+use super::explosion::Interaction;
+use super::redstone_tests::{sim, st};
+use super::update::*;
+use super::*;
+use crate::data::blocks::{TEST_PLANKS, TEST_STONE};
+use crate::plugin::content::{self, tests::with_test_blocks};
+
+type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
+
+fn drain(rx: &mut Rx) -> Vec<Arc<Event>> {
+    let mut v = Vec::new();
+    while let Ok(e) = rx.try_recv() {
+        v.push(e);
+    }
+    v
+}
+
+fn hold(s: &mut Sim, id: i32, stack: ItemStack) {
+    let p = s.players.get_mut(&id).unwrap();
+    let slot = p.inv.selected;
+    p.inv.set(slot, stack);
+}
+
+fn hold_item(s: &mut Sim, id: i32, item: &str) {
+    hold(s, id, ItemStack::new(items::item_id(item).unwrap(), 1));
+}
+
+fn mode(s: &mut Sim, id: i32, gamemode: u8) {
+    s.players.get_mut(&id).unwrap().gamemode = gamemode;
+}
+
+/// The item stacks lying around.
+fn dropped(s: &Sim) -> Vec<ItemStack> {
+    s.entities
+        .values()
+        .filter_map(|e| match &e.body {
+            Body::Item { stack, .. } => Some(stack.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn clear_drops(s: &mut Sim) {
+    s.entities.retain(|_, e| !matches!(e.body, Body::Item { .. }));
+}
+
+/// A player's ticks, with the game clock moving.
+fn ticks(s: &mut Sim, id: i32, n: u32) {
+    for _ in 0..n {
+        s.tick += 1;
+        s.tick_player(id);
+    }
+}
+
+#[test]
+fn a_plugin_block_is_placed_by_its_item_and_picked_back() {
+    let _content = with_test_blocks();
+    let c = content::get().unwrap();
+    let glow = c.block(TEST_STONE).unwrap();
+    let state = c.state_of(glow).unwrap();
+    assert!(registry().is_custom(state));
+    assert_eq!(st(TEST_STONE, &[]), state);
+
+    let mut s = sim("plugin_block_place");
+    let (id, mut rx) = join(&mut s, [2.5, -60.0, 0.5]);
+    mode(&mut s, id, 0);
+    hold(&mut s, id, c.stack(&c.items[glow.item], 3));
+    drain(&mut rx);
+    // on top of the grass
+    s.use_item_on(id, 0, 0, -61, 0, 1, [0.5, 1.0, 0.5], false);
+    assert_eq!(s.bs([0, -60, 0]), state, "the block stands on the grass");
+    assert_eq!(s.players[&id].inv.held().count, 2, "one item went into it");
+    let evs = drain(&mut rx);
+    // A Java client took the item for a thing that places nothing: the server plays the
+    // sound and swings the arm.
+    assert!(evs.iter().any(|e| matches!(&**e, Event::Sound { java: "block.stone.place", .. })), "the place sound");
+    assert!(evs.iter().any(|e| matches!(&**e, Event::Fx(crate::game::blockfx::Fx::Swing { id: i, offhand: false }) if *i == id)), "the arm swing");
+    // it gives off its light
+    assert_eq!(registry().info(state).emission, 7);
+
+    // A creative player picks it: the item appears in the hand, and is found again
+    // among other plugin items, which are all the same vanilla item underneath.
+    mode(&mut s, id, 1);
+    let shard = c.stack(c.item("flint_test:shard").unwrap(), 5);
+    hold(&mut s, id, shard.clone());
+    s.pick_block(id, 0, -60, 0);
+    let p = &s.players[&id];
+    assert_eq!(c.of(p.inv.held()).map(|i| i.id.as_str()), Some(TEST_STONE));
+    let block_slot = p.inv.selected;
+    assert!(p.inv.slots.iter().any(|x| x.stacks_with(&shard)), "the shards are still there");
+    // pick again: the same slot, no second stack
+    s.pick_block(id, 0, -60, 0);
+    let p = &s.players[&id];
+    assert_eq!(p.inv.selected, block_slot);
+    assert_eq!(p.inv.slots.iter().filter(|x| c.of(x).is_some_and(|i| i.id == TEST_STONE)).count(), 1);
+    // a vanilla block is still picked by its item
+    s.pick_block(id, 0, -61, 0);
+    assert_eq!(s.players[&id].inv.held().info().name, "grass_block");
+}
+
+#[test]
+fn it_is_dug_at_its_own_speed_with_its_own_tool() {
+    let _content = with_test_blocks();
+    let c = content::get().unwrap();
+    let state = st(TEST_STONE, &[]);
+    let mut s = sim("plugin_block_dig");
+    let (id, mut rx) = join(&mut s, [2.5, -60.0, 0.5]);
+    mode(&mut s, id, 0);
+
+    // Hardness 3 with an iron pickaxe (speed 6): 6 / 3 / 30 = a fifteenth a tick. The
+    // dig is asked to finish by itself as soon as it is through, as the Java connection
+    // asks for a plugin's block (the client cannot know when).
+    s.set_block_flags([0, -60, 0], state, fl::ALL);
+    hold_item(&mut s, id, "iron_pickaxe");
+    drain(&mut rx);
+    s.dig(id, Dig::Start, 0, -60, 0);
+    s.dig(id, Dig::Finish, 0, -60, 0);
+    ticks(&mut s, id, 13);
+    assert_eq!(s.bs([0, -60, 0]), state, "not through after 13 ticks");
+    ticks(&mut s, id, 2);
+    assert_eq!(s.bs([0, -60, 0]), ids::AIR, "through after 15");
+    let evs = drain(&mut rx);
+    let stages: Vec<i8> = evs
+        .iter()
+        .filter_map(|e| match &**e {
+            Event::BreakProgress { by, stage, .. } if *by == id => Some(*stage),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(stages, [1, 2, 3, 4, 5, 6, 7, 8, 9, -1], "the cracks grow, and go with the block");
+    assert!(evs.iter().any(|e| matches!(&**e, Event::BlockBroken { by, state: st, .. } if *by == id && *st == state)));
+    // it drops itself: the item that places it
+    let drops = dropped(&s);
+    assert_eq!(drops.len(), 1, "{drops:?}");
+    assert_eq!((c.of(&drops[0]).map(|i| i.id.as_str()), drops[0].count), (Some(TEST_STONE), 1));
+    assert!(drops[0].stacks_with(&c.block_item(c.block(TEST_STONE).unwrap())));
+    clear_drops(&mut s);
+
+    // A stone pickaxe is not enough: slower (4 / 3 / 100 a tick, 75 ticks) and no drop.
+    s.set_block_flags([0, -60, 0], state, fl::ALL);
+    hold_item(&mut s, id, "stone_pickaxe");
+    s.dig(id, Dig::Start, 0, -60, 0);
+    s.dig(id, Dig::Finish, 0, -60, 0);
+    ticks(&mut s, id, 73);
+    assert_eq!(s.bs([0, -60, 0]), state);
+    ticks(&mut s, id, 2);
+    assert_eq!(s.bs([0, -60, 0]), ids::AIR);
+    assert!(dropped(&s).is_empty(), "nothing drops without an iron pickaxe");
+
+    // The planks need no tool and drop what the plugin said: two of its own items.
+    let planks = st(TEST_PLANKS, &[]);
+    s.set_block_flags([0, -60, 0], planks, fl::ALL);
+    hold(&mut s, id, ItemStack::EMPTY);
+    s.destroy_block(id, 0, -60, 0);
+    assert_eq!(s.bs([0, -60, 0]), ids::AIR);
+    let drops = dropped(&s);
+    assert_eq!(drops.len(), 1, "{drops:?}");
+    assert_eq!((c.of(&drops[0]).map(|i| i.id.as_str()), drops[0].count), (Some("flint_test:shard"), 2));
+}
+
+#[test]
+fn pistons_push_it_and_explosions_break_it() {
+    let _content = with_test_blocks();
+    let c = content::get().unwrap();
+    let state = st(TEST_STONE, &[]);
+    let mut s = sim("plugin_block_piston");
+    s.set_block_flags([0, -60, 0], st("piston", &[("facing", "east")]), fl::ALL);
+    s.set_block_flags([1, -60, 0], state, fl::ALL);
+    s.set_block_flags([-1, -60, 0], st("redstone_block", &[]), fl::ALL);
+    s.run(4);
+    assert_eq!(s.prop([0, -60, 0], "extended"), "true");
+    assert_eq!(s.bs([2, -60, 0]), state, "the piston pushed it along");
+
+    // An explosion breaks it and it drops as itself (when it survives).
+    let mut found = false;
+    for _ in 0..40 {
+        s.set_block_flags([8, -60, 8], state, fl::ALL);
+        s.explode([8.5, -59.0, 8.5], 4.0, false, Interaction::Tnt, None, None);
+        assert_eq!(s.bs([8, -60, 8]), ids::AIR);
+        found |= dropped(&s).iter().any(|d| c.of(d).is_some_and(|i| i.id == TEST_STONE));
+    }
+    assert!(found, "TNT keeps what it breaks");
+}
+
+#[test]
+fn worlds_keep_it_under_its_own_name() {
+    use crate::nbt::Tag;
+    use crate::world::chunk::{Chunk, flat_template, palette_entry, state_nbt};
+    let state = st(TEST_STONE, &[]);
+    let saved = state_nbt(state);
+    assert_eq!(saved.str("id"), Some(TEST_STONE));
+    assert_eq!(palette_entry(&Tag::Compound(saved)), Some(state));
+    assert_eq!(palette_entry(&Tag::String(TEST_PLANKS.into())), Some(st(TEST_PLANKS, &[])));
+    // a block of a plugin that is gone is nothing the server knows
+    assert_eq!(palette_entry(&Tag::String("gone:block".into())), None);
+
+    let mut chunk = flat_template();
+    chunk.set(3, 4, 5, state);
+    chunk.set(4, 4, 5, st(TEST_PLANKS, &[]));
+    let back = Chunk::from_nbt(&chunk.to_nbt(0, 0)).expect("the chunk reads back");
+    assert_eq!(back.get(3, 4, 5), state);
+    assert_eq!(back.get(4, 4, 5), st(TEST_PLANKS, &[]));
+    assert_eq!(back.get(3, 3, 5), ids::GRASS_BLOCK);
+}
+
+/// The block palette of a Java chunk's first section.
+fn java_palette(tail: &[u8]) -> Vec<i32> {
+    let mut r = crate::net::buf::Reader::new(tail);
+    assert_eq!(r.var().unwrap(), 3, "three heightmaps");
+    for _ in 0..3 {
+        r.var().unwrap();
+        let longs = r.var().unwrap() as usize;
+        r.take(longs * 8).unwrap();
+    }
+    r.var().unwrap(); // the sections' length
+    r.take(4).unwrap(); // block and fluid counts
+    let bits = r.u8().unwrap();
+    assert!((1..=8).contains(&bits), "a section with a palette");
+    let n = r.var().unwrap();
+    (0..n).map(|_| r.var().unwrap()).collect()
+}
+
+#[test]
+fn a_java_client_is_sent_states_it_knows() {
+    use crate::data::java_blocks::shown;
+    use crate::world::chunk::flat_template;
+    let reg = registry();
+    let (stone, planks) = (st(TEST_STONE, &[]), st(TEST_PLANKS, &[]));
+    let note = st("note_block", &[("instrument", "bass"), ("note", "9"), ("powered", "true")]);
+    let mut chunk = flat_template();
+    chunk.set(1, 4, 1, stone);
+    chunk.set(2, 4, 1, planks);
+    chunk.set(3, 4, 1, note);
+    let palette = java_palette(&crate::world::encode::java_tail(&chunk));
+    assert!(palette.iter().all(|&s| (s as usize) < reg.vanilla_states), "only vanilla states: {palette:?}");
+    for (what, state) in [("the glowing stone", stone), ("the planks", planks)] {
+        let sent = shown(state);
+        assert!(palette.contains(&(sent as i32)), "{what} is in the chunk as {sent}");
+        assert_eq!(reg.block_of(sent).name, "note_block");
+        assert!(reg.prop(sent, "instrument") != Some("harp") || reg.prop(sent, "powered") != Some("false"), "a state no real note block is shown as");
+    }
+    // the real note block keeps its note (the colour of its particle) and nothing else
+    let sent = shown(note);
+    assert!(palette.contains(&(sent as i32)) && !palette.contains(&(note as i32)));
+    assert_eq!((reg.prop(sent, "instrument"), reg.prop(sent, "note"), reg.prop(sent, "powered")), (Some("harp"), Some("9"), Some("false")));
+    // vanilla's blocks are sent as they are
+    assert!(palette.contains(&(ids::GRASS_BLOCK as i32)) && palette.contains(&(ids::BEDROCK as i32)));
+}
+
+/// Commands take a plugin's blocks and items by their own ids.
+#[test]
+fn commands_take_plugin_ids() {
+    let _content = with_test_blocks();
+    let c = content::get().unwrap();
+    let mut s = sim("plugin_block_commands");
+    let (id, _rx) = join(&mut s, [2.5, -60.0, 0.5]);
+    let name = s.players[&id].snap.name.to_string();
+    let (stone, planks) = (st(TEST_STONE, &[]), st(TEST_PLANKS, &[]));
+    // The console's answer to a command, as one line.
+    let run = |s: &mut Sim, line: String| s.console_command(&line, false).join(" | ");
+    let shards =
+        |s: &Sim| s.players[&id].inv.slots.iter().filter(|i| c.of(i).is_some_and(|it| it.id == "flint_test:shard")).map(|i| i.count as u32).sum::<u32>();
+
+    run(&mut s, format!("setblock 0 -60 0 {TEST_STONE}"));
+    assert_eq!(s.bs([0, -60, 0]), stone);
+    let (yes, no) = (run(&mut s, format!("execute if block 0 -60 0 {TEST_STONE}")), run(&mut s, format!("execute if block 0 -60 0 {TEST_PLANKS}")));
+    assert!(yes.contains("pass") && no.contains("fail"), "{yes} / {no}");
+    run(&mut s, format!("fill 1 -60 0 3 -60 0 {TEST_PLANKS} replace minecraft:air"));
+    assert_eq!([s.bs([1, -60, 0]), s.bs([3, -60, 0]), s.bs([4, -60, 0])], [planks, planks, 0]);
+    run(&mut s, format!("fill 0 -60 0 3 -60 0 minecraft:air replace {TEST_PLANKS}"));
+    assert_eq!([s.bs([0, -60, 0]), s.bs([1, -60, 0]), s.bs([3, -60, 0])], [stone, 0, 0]);
+    // a plugin's name is no vanilla block, and a vanilla name no plugin's
+    run(&mut s, "setblock 0 -59 0 flint_test:stone".into());
+    run(&mut s, "setblock 0 -59 0 minecraft:glow_stone".into());
+    assert_eq!(s.bs([0, -59, 0]), 0);
+
+    // items: /give hands out the plugin's item, /clear and item tests find it
+    run(&mut s, format!("give {name} flint_test:shard 5"));
+    run(&mut s, format!("give {name} {TEST_STONE} 2"));
+    let held: Vec<(String, u8)> = s.players[&id].inv.slots.iter().filter_map(|i| c.of(i).map(|it| (it.id.clone(), i.count))).collect();
+    assert_eq!(held, [("flint_test:shard".to_string(), 5), (TEST_STONE.to_string(), 2)]);
+    let found = run(&mut s, format!("execute if items entity {name} container.* flint_test:shard"));
+    assert!(found.contains("pass") && found.contains('5'), "{found}");
+    run(&mut s, format!("clear {name} flint_test:shard 2"));
+    assert_eq!(shards(&s), 3);
+    assert_eq!(held_blocks(&s, id, c), 2, "the block's items are another item");
+    // what is typed after the id is added to the item, which stays the plugin's
+    run(&mut s, format!("give {name} flint_test:shard[custom_data={{quest:1b}},custom_name=\"Odd shard\"] 1"));
+    assert_eq!(shards(&s), 4);
+    let odd = s.players[&id].inv.slots.iter().find(|i| i.component("custom_name").is_some()).cloned().expect("the named shard");
+    assert!(matches!(odd.component("custom_data"), Some(crate::nbt::Tag::Compound(d)) if d.get("quest").is_some() && d.get(content::MARK).is_some()));
+    run(&mut s, "give @a flint_test:nothing".into());
+    assert_eq!(shards(&s), 4);
+}
+
+fn held_blocks(s: &Sim, id: i32, c: &content::Registry) -> u32 {
+    s.players[&id].inv.slots.iter().filter(|i| c.of(i).is_some_and(|it| it.id == TEST_STONE)).map(|i| i.count as u32).sum()
+}
