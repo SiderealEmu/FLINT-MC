@@ -151,7 +151,7 @@ the ender dragon, natural spawning, riding and jockeys.
   fishing, beacons, lightning, arrows and the rest)
 - [ ] Advancement triggers whose feature is still missing: items picked up that someone threw,
   shearing equipment off mobs, spear charges, building golems and the wither, raids (Hero
-  of the Village, Voluntary Exile), falls after wind charges, honey block slides, allays
+  of the Village, Voluntary Exile), allays
 - [x] Skins across editions: Java skins and capes shown to Bedrock players, and Bedrock skins
   to Java players (Java only accepts skins signed by Mojang, so they are signed once through
   MineSkin; see [docs/skins.md](docs/skins.md))
