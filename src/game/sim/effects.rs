@@ -344,6 +344,7 @@ impl Sim {
         };
         let mut s = p.inv.slots[slot].clone();
         let custom = s.component("death_protection").and_then(|c| c.as_compound()).and_then(|c| c.list("death_effects")).map(effect::consume_from_nbt);
+        let totem = s.clone();
         s.shrink(1);
         p.inv.set(slot, s);
         p.health = 1.0;
@@ -353,6 +354,7 @@ impl Sim {
         });
         self.run_consume(id, &list);
         self.broadcast(Event::Totem { id });
+        self.adv_item(id, super::commands::triggers::kind::USED_TOTEM, &totem);
         true
     }
 }

@@ -97,6 +97,9 @@ pub struct Proj {
     pub pierce_level: u8,
     /// Entities already pierced (`piercingIgnoreEntityIds`).
     pub pierced: Option<Vec<i32>>,
+    /// Entities a piercing arrow killed, with their types (`piercedAndKilledEntities`, for
+    /// the killed_by_arrow advancement trigger).
+    pub pierced_killed: Option<Vec<(i32, String)>>,
     /// Sound on hitting a block (Java name).
     pub sound: &'static str,
     pub no_physics: bool,
