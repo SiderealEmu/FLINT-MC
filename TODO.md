@@ -84,7 +84,7 @@ the ender dragon, natural spawning, riding and jockeys.
 - [x] Jukeboxes and music discs (also the playlist of a chest on top)
 - [x] Decorated pots, chiseled bookshelves and shelves as storage
 - [x] Eating cake and candle cake, composters, flower pots
-- [ ] Bundles
+- [x] Bundles (filling and emptying in every screen, throwing the stacks out by hand)
 - [x] Sculk sensors, calibrated sculk sensors, sculk shriekers and sculk catalysts (game events
   and vibrations; the warden itself is under Mobs)
 - [x] Monster spawners (spawn eggs set their mob)

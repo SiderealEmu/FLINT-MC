@@ -15,21 +15,17 @@ const BETWEEN: u64 = 2;
 
 impl Sim {
     /// A bundle sound made by a player's own click or use (`Player.playSound`): everyone
-    /// near hears it but the player, whose client plays it on its own.
+    /// near hears it but the player, whose client plays it on its own. Bedrock players get
+    /// nothing: Mojang's Bedrock server sends these sounds to nobody.
     pub(super) fn bundle_sound(&mut self, id: i32, kind: u8) {
         let Some(p) = self.players.get(&id) else { return };
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
-        let (java, bedrock, volume, pitch) = match kind {
-            bundle::INSERT => ("item.bundle.insert", "bundle.insert", 0.8, 0.8 + fastrand::f32() * 0.4),
-            bundle::INSERT_FAIL => ("item.bundle.insert_fail", "bundle.insert_fail", 1.0, 1.0),
-            _ => ("item.bundle.remove_one", "bundle.remove_one", 0.8, 0.8 + fastrand::f32() * 0.4),
+        let (java, volume, pitch) = match kind {
+            bundle::INSERT => ("item.bundle.insert", 0.8, 0.8 + fastrand::f32() * 0.4),
+            bundle::INSERT_FAIL => ("item.bundle.insert_fail", 1.0, 1.0),
+            _ => ("item.bundle.remove_one", 0.8, 0.8 + fastrand::f32() * 0.4),
         };
-        for o in self.players.values() {
-            let (dx, dy, dz) = (o.snap.pos.x - pos[0], o.snap.pos.y - pos[1], o.snap.pos.z - pos[2]);
-            if o.snap.id != id && dx * dx + dy * dy + dz * dz <= 16.0 * 16.0 {
-                o.send(Event::Sound { java, bedrock, pos, volume, pitch });
-            }
-        }
+        self.broadcast_near_except(Some(id), pos, 16.0, Event::Sound { java, bedrock: "", pos, volume, pitch });
     }
 
     /// Java `bundle_item_selected`: the player scrolled to a stack in a bundle's tooltip.
@@ -47,6 +43,12 @@ impl Sim {
         let stack = if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] };
         if stack.is_empty() || !bundle::is_bundle_item(stack.info().name) {
             return false;
+        }
+        if p.snap.edition == Edition::Bedrock {
+            // Bedrock has no holding: every use throws one stack out (Mojang's Bedrock
+            // server, checked with tools/bedrock_diff).
+            self.bundle_drop(id, hand);
+            return true;
         }
         p.using = Some(Using { hand, start: self.tick, item: stack.id });
         self.broadcast(Event::Using { id, hand: Some(hand) });
@@ -99,12 +101,15 @@ impl Sim {
         c.store(&mut stack);
         let item = stack.id;
         let at = [p.snap.pos.x.floor() + 0.5, p.snap.pos.y.floor() + 0.5, p.snap.pos.z.floor() + 0.5];
+        let body = [p.snap.pos.x, p.snap.pos.y + 0.9, p.snap.pos.z];
         p.inv.set(slot, stack);
         self.bundle_sound(id, bundle::REMOVE_ONE);
         self.drop_stats(id, &out);
         self.throw_from(id, out, false);
         let pitch = 0.8 + fastrand::f32() * 0.4;
-        self.broadcast_near(at, 16.0, Event::Sound { java: "item.bundle.drop_contents", bedrock: "bundle.drop_contents", pos: at, volume: 0.8, pitch });
+        self.broadcast_near(at, 16.0, Event::Sound { java: "item.bundle.drop_contents", bedrock: "", pos: at, volume: 0.8, pitch });
+        // Bedrock: the player's own sound, from the middle of the body (as Mojang's server sends it).
+        self.broadcast_near(body, 16.0, Event::PlayerSound { id, pos: body, name: "bundle.drop_contents" });
         self.award_item_stat(id, crate::game::stats::USED, item, 1);
     }
 }

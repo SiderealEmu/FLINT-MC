@@ -263,6 +263,24 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   book in front of it. Bedrock has no lectern screen: its clients read the book and the
   page from the Lectern block actor, turn pages with their own packet and take the book
   with a punch. A book typed in a command is stored the way vanilla's codec saves it.
+- Bundles (both editions), ported from vanilla's bundle item and its contents component.
+  A bundle holds stacks up to the weight of one full stack (an item weighs one over its
+  stack size, a bundle inside a bundle its contents plus a sixteenth, shulker boxes never
+  fit), newest first, in vanilla's save format. On Java the click rules of every screen
+  are vanilla's: an item clicked onto a bundle goes in as far as it fits, a bundle clicked
+  onto a slot swallows what lies there, a right click takes the first stack or the one
+  picked by scrolling out again, and holding use throws the stacks out one by one (the
+  first at once, the next after twelve ticks, then one every other tick). Players nearby
+  hear the bundle's sounds; a bundle or a filled shulker box that is destroyed as a
+  dropped item leaves what it held behind. Bedrock works differently and Flint follows
+  Mojang's Bedrock server there: a bundle in a player's view carries an id, its contents
+  are sent as a container of their own (64 slots, the oldest stack first), the client
+  fills and empties it with ordinary inventory requests that name that container, part of
+  a stack may leave, a request for more than fits is refused, and one use throws out one
+  stack. The translation lives in the Bedrock connection
+  ([`src/bedrock/conn/bundle.rs`](../src/bedrock/conn/bundle.rs)): the game itself only
+  knows the bundle as Java does, so a bundle filled from one edition is the same bundle
+  for the other.
 - Redstone (both editions), ported from vanilla 26.4.1 with its block update order: block
   updates and shape updates in vanilla's order, scheduled block ticks with their priorities
   (saved with each chunk in vanilla's format), redstone wire (including its power update
@@ -329,7 +347,7 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   with `Sim::award_stat`, or `Player::stat_later` where only the player is at hand.
   Not counted yet, because the features themselves are still to come: cauldron use (and
   the cleaning of armour, banners and shulker boxes in one), villagers and raids. A few
-  "item used" counts are open too: spyglasses, goat horns, bundles, armour put on with a
+  "item used" counts are open too: spyglasses, goat horns, armour put on with a
   right-click and a raised shield.
 - Water and lava (both editions), ported from vanilla 26.4.1's flowing fluids: water
   spreads 7 blocks and lava 3 (with vanilla's random delay for lava climbing back), each
@@ -901,6 +919,27 @@ identity, so a login naming a player who is already on the console is taken as a
   count), a page turn with its pulse, the signing, and a survival punch popping the book
   off. Not checked against a real Bedrock server yet: that a creative punch breaks the
   lectern instead of taking the book. Not done: chat filtering of book text.
+- **Bundles.** [`tools/bundle_bot.py`](../tools/bundle_bot.py) (30 checks with two Java
+  players) runs unchanged against Flint and against a real vanilla 26.4.1 server and
+  passes on both: items clicked into a bundle and what the saved component looks like, the
+  stack that only partly fits, the refusal with its sound, taking the first and the
+  scrolled-to stack out, a bundle on the cursor picking up and putting down, nesting,
+  shulker boxes staying out, the sounds the other player hears, and holding use with its
+  timing. For Bedrock the reference is Mojang's own Bedrock server: two scripts of
+  [`tools/bedrock_diff`](../tools/bedrock_diff) (`bundle`, `bundlechest`) play the same
+  session against it and against Flint (19 checks, all passing on both): the bundle's id
+  and its empty container on arrival, two stacks going in, too much being refused,
+  exactly what fits being taken, a stack and part of a stack coming out, the bundle moving
+  to another slot, two uses throwing two stacks out with the sound a bystander hears, a
+  bundle put into a chest and filled there, found again with its contents when the chest
+  is opened anew, and fetched back. In the first script every inventory and sound packet
+  is compared field by field and matches, apart from stack ids (each server's own
+  counter) and the reason code of a refusal. Differences by design: Mojang's Bedrock
+  server keeps gaps between a bundle's stacks and never reorders them, while Flint keeps
+  Java's list and sends the slots that moved; it also keeps one id per bundle for as long
+  as it runs, where Flint hands out a new one when a bundle is shown again. Not done:
+  item entities destroyed by lava, fire or cactus do not spill their contents yet (only
+  explosions destroy items so far), and the bundle sounds are not checked by ear.
 - **Redstone.** The block update engine was compared with a vanilla 26.4.1 server tick by
   tick: [`tools/parity/`](../tools/parity) builds the same contraptions in both (wire lines,
   repeaters, comparators, observers, torch burnout, clocks, powered blocks) and records every

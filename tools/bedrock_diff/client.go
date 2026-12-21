@@ -299,16 +299,27 @@ func strictDecode(pool packet.Pool, h packet.Header, payload []byte, shield int3
 		}
 		return pk, fmt.Sprintf("%d bytes left over after decoding (starting %x)", buf.Len(), buf.Bytes()[:n]), false, nil
 	}
+	// NBT compounds decode into Go maps, which are written back in a different order every
+	// time: a small packet that does not come out the same is encoded again a few times
+	// before it counts as not canonical (the keys of a small map come back rotated, so one
+	// of a handful of tries has them in the order they were sent).
+	tries := 1
+	if len(payload) <= 8192 {
+		tries = 32
+	}
 	out := bytes.NewBuffer(nil)
-	func() {
-		defer func() { _ = recover() }()
-		pk.Marshal(protocol.NewWriter(out, shield))
-	}()
-	if bytes.Equal(out.Bytes(), payload) {
-		return pk, "", true, nil
+	for try := 0; try < tries; try++ {
+		out.Reset()
+		func() {
+			defer func() { _ = recover() }()
+			pk.Marshal(protocol.NewWriter(out, shield))
+		}()
+		if bytes.Equal(out.Bytes(), payload) {
+			return pk, "", true, nil
+		}
 	}
 	if len(payload) <= 8192 {
-		reencoded = out.Bytes()
+		reencoded = append([]byte(nil), out.Bytes()...)
 	}
 	return pk, "", false, reencoded
 }

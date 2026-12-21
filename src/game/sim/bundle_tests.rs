@@ -220,3 +220,86 @@ fn a_destroyed_bundle_leaves_its_contents() {
     s.explode([0.5, -59.5, 0.5], 4.0, false, Interaction::None, None, None);
     assert_eq!(items_on_ground(&s), [("dirt", 2), ("stick", 1), ("stone", 3)], "the bundle is gone, what it held is not");
 }
+
+/// One Bedrock item stack request; true when the game accepted it.
+fn request(s: &mut Sim, id: i32, rx: &mut Rx, action: inventory::StackAction) -> bool {
+    drain(rx);
+    s.handle(ToGame::StackRequest { id, req: 7, actions: vec![action] });
+    drain(rx).iter().any(|e| matches!(&**e, Event::StackResponse { req: 7, ok: true, .. }))
+}
+
+#[test]
+fn a_bedrock_request_fills_and_empties_a_bundle() {
+    use inventory::ReqSlot::{Cursor, Slot};
+    use inventory::StackAction::{BundleIn, BundleOut};
+    let (mut s, id, mut rx, mut other) = two_players("bundle_bedrock");
+    put(&mut s, id, 0, stack("bundle", 1));
+    put(&mut s, id, 1, stack("stone", 20));
+    put(&mut s, id, 2, stack("ender_pearl", 5));
+    put(&mut s, id, 3, stack("dirt", 64));
+    drain(&mut other);
+    assert!(request(&mut s, id, &mut rx, BundleIn { count: 20, from: Slot(1), bundle: Slot(0) }));
+    assert_eq!(sounds(&drain(&mut other)), ["item.bundle.insert"], "Java players near hear it as they would a Java player's click");
+    assert!(request(&mut s, id, &mut rx, BundleIn { count: 5, from: Slot(2), bundle: Slot(0) }));
+    let p = &s.players[&id];
+    assert!(p.inv.slots[1].is_empty() && p.inv.slots[2].is_empty());
+    assert_eq!(inside(&p.inv.slots[0]), [("ender_pearl", 5), ("stone", 20)]);
+    // 40 of 64 are used: a whole stack of dirt is refused (Bedrock's client asks for what
+    // fits), and a refused request changes nothing.
+    assert!(!request(&mut s, id, &mut rx, BundleIn { count: 64, from: Slot(3), bundle: Slot(0) }));
+    assert_eq!(s.players[&id].inv.slots[3].count, 64);
+    assert!(request(&mut s, id, &mut rx, BundleIn { count: 24, from: Slot(3), bundle: Slot(0) }));
+    let p = &s.players[&id];
+    assert_eq!(p.inv.slots[3].count, 40);
+    assert_eq!(inside(&p.inv.slots[0]), [("dirt", 24), ("ender_pearl", 5), ("stone", 20)]);
+    // Bedrock counts the stacks from the oldest: 0 stone, 1 pearls, 2 dirt.
+    drain(&mut other);
+    assert!(request(&mut s, id, &mut rx, BundleOut { count: 24, bundle: Slot(0), slot: 2, to: Cursor }));
+    assert_eq!(sounds(&drain(&mut other)), ["item.bundle.remove_one"]);
+    let p = &s.players[&id];
+    assert_eq!((p.inv.cursor.info().name, p.inv.cursor.count), ("dirt", 24));
+    assert_eq!(inside(&p.inv.slots[0]), [("ender_pearl", 5), ("stone", 20)]);
+    // Part of a stack may leave (Mojang's Bedrock server allows it).
+    assert!(request(&mut s, id, &mut rx, BundleOut { count: 2, bundle: Slot(0), slot: 1, to: Slot(6) }));
+    let p = &s.players[&id];
+    assert_eq!((p.inv.slots[6].info().name, p.inv.slots[6].count), ("ender_pearl", 2));
+    assert_eq!(inside(&p.inv.slots[0]), [("ender_pearl", 3), ("stone", 20)]);
+    // More of the same merges onto the stack in the destination.
+    assert!(request(&mut s, id, &mut rx, BundleOut { count: 3, bundle: Slot(0), slot: 1, to: Slot(6) }));
+    assert_eq!(s.players[&id].inv.slots[6].count, 5);
+    // Refused: a stack that is not there, a slot holding something else, a shulker box
+    // going in, and a bundle named where none lies.
+    assert!(!request(&mut s, id, &mut rx, BundleOut { count: 1, bundle: Slot(0), slot: 3, to: Slot(7) }));
+    assert!(!request(&mut s, id, &mut rx, BundleOut { count: 20, bundle: Slot(0), slot: 0, to: Slot(6) }));
+    put(&mut s, id, 8, stack("shulker_box", 1));
+    assert!(!request(&mut s, id, &mut rx, BundleIn { count: 1, from: Slot(8), bundle: Slot(0) }));
+    assert!(!request(&mut s, id, &mut rx, BundleIn { count: 1, from: Slot(3), bundle: Slot(5) }));
+    let p = &s.players[&id];
+    assert_eq!(inside(&p.inv.slots[0]), [("stone", 20)]);
+    assert_eq!(p.inv.slots[8].info().name, "shulker_box");
+}
+
+#[test]
+fn a_bedrock_player_throws_one_stack_out_per_use() {
+    let (mut s, id, mut rx, mut other) = two_players("bundle_bedrock_use");
+    s.players.get_mut(&id).unwrap().snap.edition = Edition::Bedrock;
+    put(&mut s, id, 0, filled(&[("stone", 3), ("dirt", 2)]));
+    drain(&mut rx);
+    drain(&mut other);
+    s.use_item(id, 0);
+    // No holding on Bedrock: one stack per use, as Mojang's Bedrock server does.
+    assert!(s.players[&id].using.is_none());
+    assert_eq!(items_on_ground(&s), [("stone", 3)]);
+    for rx in [&mut rx, &mut other] {
+        let heard: Vec<&str> = drain(rx).iter().filter_map(|e| if let Event::PlayerSound { name, .. } = &**e { Some(*name) } else { None }).collect();
+        assert_eq!(heard, ["bundle.drop_contents"], "Bedrock players, the thrower too, get the player's own sound");
+    }
+    for _ in 0..40 {
+        s.tick += 1;
+        s.bundle_use_tick(id);
+    }
+    assert_eq!(items_on_ground(&s).len(), 1);
+    s.use_item(id, 0);
+    assert_eq!(items_on_ground(&s).len(), 2);
+    assert_eq!(*s.players[&id].inv.held(), stack("bundle", 1));
+}

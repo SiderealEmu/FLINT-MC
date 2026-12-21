@@ -1656,6 +1656,14 @@ impl View<'_> {
                         v.req_set(to, dst, &mut created);
                         changed.extend([from, to]);
                     }
+                    StackAction::BundleIn { count, from, bundle } => {
+                        v.bundle_put(count, from, bundle, &mut created)?;
+                        changed.extend([from, bundle]);
+                    }
+                    StackAction::BundleOut { count, bundle, slot, to } => {
+                        v.bundle_take(count, bundle, slot, to, &mut created)?;
+                        changed.extend([bundle, to]);
+                    }
                     StackAction::Swap { a, b } => {
                         let (x, y) = (v.req_get(a, &created), v.req_get(b, &created));
                         if (!y.is_empty() && !v.req_accepts(a, &y)) || (!x.is_empty() && !v.req_accepts(b, &x)) {

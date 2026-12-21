@@ -296,9 +296,14 @@ pub fn firework_display(s: &ItemStack) -> Compound {
     c
 }
 
-fn write_user_data(b: &mut Vec<u8>, s: &ItemStack, net_id: i16) {
+fn write_user_data(b: &mut Vec<u8>, s: &ItemStack, net_id: i16, bundle: Option<u32>) {
     let mut d = Vec::new();
-    match user_nbt(s) {
+    let mut nbt = user_nbt(s);
+    if let Some(id) = bundle {
+        // The container the client finds this bundle's contents in (conn/bundle.rs).
+        nbt.get_or_insert_with(Compound::new).insert("bundle_id", Tag::Int(id as i32));
+    }
+    match nbt {
         Some(c) => {
             d.i16_le(-1);
             d.u8(1); // NBT version
@@ -336,6 +341,12 @@ pub fn disk_nbt(s: &ItemStack) -> Option<Compound> {
 }
 
 pub fn write_instance(b: &mut Vec<u8>, s: &ItemStack, net_id: i32) {
+    write_instance_bundle(b, s, net_id, None)
+}
+
+/// `write_instance` for a bundle in a slot of the player's own view: `bundle` is the id of
+/// the dynamic container its contents are sent as.
+pub fn write_instance_bundle(b: &mut Vec<u8>, s: &ItemStack, net_id: i32, bundle: Option<u32>) {
     if s.is_empty() {
         b.i16_le(0);
         b.u16_le(0);
@@ -354,7 +365,7 @@ pub fn write_instance(b: &mut Vec<u8>, s: &ItemStack, net_id: i32) {
         b.zz32(net_id);
     }
     b.uvar(block);
-    write_user_data(b, s, id);
+    write_user_data(b, s, id, bundle);
 }
 
 /// `Item` (no stack id), as the creative inventory lists items.
@@ -372,7 +383,7 @@ pub fn write_item(b: &mut Vec<u8>, s: &ItemStack) {
     b.u16_le(s.count as u16);
     b.uvar(meta as u32);
     b.zz32(block as i32);
-    write_user_data(b, s, id);
+    write_user_data(b, s, id, None);
 }
 
 /// Read an `ItemInstance`: the Java stack it maps to and its stack network id.

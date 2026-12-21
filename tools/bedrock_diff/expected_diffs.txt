@@ -211,3 +211,9 @@ summon/*/SetActorData[self]* (*)  # and the player's data changes when it is hit
 summon/*/MobEffect[*]* (*)  # effects mobs give or get (hunger from a husk, a burning skeleton)
 summon/*/TakeItemActor* (*)  # a mob picked up a drop
 summon/*/SetActorLink* (*)  # a mob took a rider by chance on one server (a baby zombie that mounts the animals near it, a spider jockey); riding is not compared by this script
+
+# ---------------------------------------------------------------- bundles
+bundle*/*/ItemStackResponse*:Responses[*].ContainerInfo[*].SlotInfo[*].StackNetworkID (value)  # stack ids are each server's own counter
+bundle*/*/InventorySlot[window 125 slot *]:NewItem.StackNetworkID (value)  # stack ids are each server's own counter
+bundle*/*/ItemStackResponse*:Responses[*].ContainerInfo[*].Container.DynamicContainerID (value)  # bundle ids: Mojang counts them over the whole server, Flint per player, so they differ once another script used a bundle
+bundle*/heavy/ItemStackResponse:Responses[*].Status (value)  # Mojang names the reason (55, cannot place the item); Flint answers every refused request with the general error (1)

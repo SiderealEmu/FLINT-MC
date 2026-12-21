@@ -89,7 +89,7 @@ gets closer to the reference.
 
 ## The scripts
 
-`bedrock_diff list` prints them; they live in `scenarios.go`, `scenarios2.go` and `scenarios_sound.go`.
+`bedrock_diff list` prints them; they live in `scenarios.go`, `scenarios2.go`, `scenarios_sound.go` and `scenarios_bundle.go`.
 
 | Script | What it plays |
 | --- | --- |
@@ -105,6 +105,8 @@ gets closer to the reference.
 | `give` | 36 kinds of item arrive in the inventory |
 | `summon` | 12 kinds of mob appear |
 | `sounds` | doors, a trapdoor, a gate, a button, a lever, a chest, placing, tilling, lighting, throwing, a hit, eating, a bucket: what the player and a bystander hear |
+| `bundle` | a bundle is filled in the inventory screen (two stacks, too much, exactly what fits), stacks and part of a stack come back out, the rest is thrown out by using it |
+| `bundlechest` | a bundle goes into a chest, is filled there, is found with its contents when the chest is opened again, and comes back out |
 
 A script is a function that gets an `Env`: `Join` a client, `Console` a command on the
 server (give both servers' spelling when they differ), `Phase` to name the step that

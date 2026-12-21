@@ -316,14 +316,14 @@ fn skip_request_item(r: &mut Reader) -> DResult<()> {
     Ok(())
 }
 
-fn read_slot_info(r: &mut Reader) -> DResult<(u8, u8)> {
+/// A slot of a request: its container, the index in it, and for a dynamic container (a
+/// bundle) its id.
+fn read_slot_info(r: &mut Reader) -> DResult<(u8, u8, Option<u32>)> {
     let container = r.u8()?;
-    if r.bool()? {
-        r.u32_le()?; // dynamic container id
-    }
+    let dynamic = if r.bool()? { Some(r.u32_le()?) } else { None };
     let slot = r.u8()?;
     r.i32_le()?; // stack network id: the server's own contents decide
-    Ok((container, slot))
+    Ok((container, slot, dynamic))
 }
 
 impl Conn {
@@ -335,14 +335,23 @@ impl Conn {
         let (old, old_id) = &self.inv[i];
         let id = if s.is_empty() {
             0
-        } else if !old.is_empty() && old.stacks_with(s) && *old_id != 0 {
+        } else if !old.is_empty() && *old_id != 0 && (old.stacks_with(s) || self.bundle_same(old, s)) {
             *old_id
         } else {
             self.next_stack_id += 1;
             self.next_stack_id
         };
         self.inv[i] = (s.clone(), id);
+        self.bundle_track(i, s, id);
         id
+    }
+
+    /// Tracked index -> the window and slot an InventorySlot names it by.
+    pub(super) fn tracked_window_slot(&self, i: usize) -> Option<(u32, u32)> {
+        match i.checked_sub(TRACKED) {
+            Some(m) => self.screen.and_then(|(window, kind)| menu_window_slot(kind, window, m)),
+            None => window_slot(i),
+        }
     }
 
     pub(super) fn inventory_event(&mut self, slots: &[(u8, ItemStack)], cursor: Option<&ItemStack>) {
@@ -374,14 +383,16 @@ impl Conn {
         if let Some(c) = cursor {
             self.inventory_slot(CURSOR, c);
         }
+        self.bundle_flush();
     }
 
     fn inventory_content(&mut self, window: u32, items: &[(ItemStack, i32)]) {
+        let bundles: Vec<Option<u32>> = items.iter().map(|(_, id)| self.bundle_tag(*id)).collect();
         self.send(INVENTORY_CONTENT, |b| {
             b.uvar(window);
             b.uvar(items.len() as u32);
-            for (s, id) in items {
-                item::write_instance(b, s, *id);
+            for ((s, id), bundle) in items.iter().zip(&bundles) {
+                item::write_instance_bundle(b, s, *id, *bundle);
             }
             b.u8(0); // full container name: id
             b.bool(false); // no dynamic id
@@ -391,13 +402,19 @@ impl Conn {
 
     fn inventory_slot(&mut self, i: usize, s: &ItemStack) {
         let Some((window, slot)) = window_slot(i) else { return };
+        // A bundle that only changed inside is not sent again: its contents are (bundle.rs).
+        let inside = self.bundle_known(i).is_some() && self.bundle_same(&self.inv[i].0, s);
         let id = self.stack_id(i, s);
+        if inside {
+            return;
+        }
+        let bundle = self.bundle_tag(id);
         self.send(INVENTORY_SLOT, |b| {
             b.uvar(window);
             b.uvar(slot);
             b.bool(false); // no container name
             b.bool(false); // no storage item
-            item::write_instance(b, s, id);
+            item::write_instance_bundle(b, s, id, bundle);
         });
     }
 
@@ -430,6 +447,7 @@ impl Conn {
         let mut named = Vec::new();
         let mut refuse = false;
         let mut anvil_name: Option<(usize, i32)> = None;
+        let mut bundles = super::bundle::Pending::default();
         let screen = self.screen.map(|(_, k)| k);
         let name = |c: u8, s: u8, named: &mut Vec<Named>| -> Option<ReqSlot> {
             let slot = req_slot(c, s, screen)?;
@@ -444,24 +462,50 @@ impl Conn {
             match id {
                 0 | 1 => {
                     let count = r.u8()?;
-                    let (sc, ss) = read_slot_info(r)?;
-                    let (dc, ds) = read_slot_info(r)?;
+                    let (sc, ss, sd) = read_slot_info(r)?;
+                    let (dc, ds, dd) = read_slot_info(r)?;
+                    if sc == super::bundle::SLOT_DYNAMIC || dc == super::bundle::SLOT_DYNAMIC {
+                        // Into or out of a bundle, whose contents are a container (bundle.rs).
+                        let into = dc == super::bundle::SLOT_DYNAMIC;
+                        let other = if into { name(sc, ss, &mut named) } else { name(dc, ds, &mut named) };
+                        let (id, slot) = if into { (dd, ds) } else { (sd, ss) };
+                        match self.bundle_action(count, other, id, slot, into, &mut bundles) {
+                            Some((holder, a)) => {
+                                // Named in the request's order: the source of the move first.
+                                let at = if into { named.len() } else { named.len().saturating_sub(1) };
+                                named.insert(at, Named { slot: holder, container: super::bundle::SLOT_DYNAMIC, index: slot });
+                                actions.push(a)
+                            }
+                            None => refuse = true,
+                        }
+                        continue;
+                    }
                     match (name(sc, ss, &mut named), name(dc, ds, &mut named)) {
-                        (Some(from), Some(to)) => actions.push(StackAction::Move { count, from, to }),
+                        (Some(from), Some(to)) => {
+                            if let (Some(a), Some(b)) = (tracked(from), tracked(to)) {
+                                bundles.moves.push((a, b, false));
+                            }
+                            actions.push(StackAction::Move { count, from, to })
+                        }
                         _ => refuse = true,
                     }
                 }
                 2 => {
-                    let (sc, ss) = read_slot_info(r)?;
-                    let (dc, ds) = read_slot_info(r)?;
+                    let (sc, ss, _) = read_slot_info(r)?;
+                    let (dc, ds, _) = read_slot_info(r)?;
                     match (name(sc, ss, &mut named), name(dc, ds, &mut named)) {
-                        (Some(a), Some(b)) => actions.push(StackAction::Swap { a, b }),
+                        (Some(a), Some(b)) => {
+                            if let (Some(x), Some(y)) = (tracked(a), tracked(b)) {
+                                bundles.moves.push((x, y, true));
+                            }
+                            actions.push(StackAction::Swap { a, b })
+                        }
                         _ => refuse = true,
                     }
                 }
                 3 => {
                     let count = r.u8()?;
-                    let (sc, ss) = read_slot_info(r)?;
+                    let (sc, ss, _) = read_slot_info(r)?;
                     r.bool()?; // randomly
                     match name(sc, ss, &mut named) {
                         Some(from) => actions.push(StackAction::Drop { count, from }),
@@ -470,7 +514,7 @@ impl Conn {
                 }
                 4 => {
                     let count = r.u8()?;
-                    let (sc, ss) = read_slot_info(r)?;
+                    let (sc, ss, _) = read_slot_info(r)?;
                     match name(sc, ss, &mut named) {
                         Some(from) => actions.push(StackAction::Destroy { count, from }),
                         None => refuse = true,
@@ -479,7 +523,7 @@ impl Conn {
                 5 => {
                     // Consume: crafting inputs used up by the craft.
                     let count = r.u8()?;
-                    let (sc, ss) = read_slot_info(r)?;
+                    let (sc, ss, _) = read_slot_info(r)?;
                     match name(sc, ss, &mut named) {
                         Some(from) => actions.push(StackAction::Consume { count, from }),
                         None => refuse = true,
@@ -619,6 +663,7 @@ impl Conn {
             let oldest = *self.pending_reqs.keys().min().unwrap();
             self.pending_reqs.remove(&oldest);
         }
+        self.bundle_pending(req, bundles);
         self.game.send(ToGame::StackRequest { id: self.id, req, actions });
         Ok(true)
     }
@@ -627,20 +672,51 @@ impl Conn {
     /// changed, named the way the client named them.
     pub(super) fn stack_response(&mut self, req: i32, ok: bool, slots: &[(ReqSlot, ItemStack)]) {
         let named = self.pending_reqs.remove(&req).unwrap_or_default();
+        // The bundle slots the request named: a bundle that was filled or emptied is answered
+        // with the slots of its own container, not with the slot it lies in (bundle.rs).
+        let bundle_slots = self.bundle_answered(req, ok);
         let screen = self.screen.map(|(_, k)| k);
-        // Group by container, in the order the client named them.
-        let mut groups: Vec<(u8, Vec<(u8, ItemStack, i32)>)> = Vec::new();
+        // Group by container, in the order the client named them: (container, a bundle's
+        // id, slots as index, count, stack id, custom name, damage).
+        type Group = (u8, Option<u32>, Vec<(u8, u8, i32, String, i32)>);
+        let mut groups: Vec<Group> = Vec::new();
+        fn add(groups: &mut Vec<Group>, container: u8, dynamic: Option<u32>, slot: (u8, u8, i32, String, i32)) {
+            match groups.iter_mut().find(|g| g.0 == container && g.1 == dynamic) {
+                Some(g) if dynamic.is_some() && g.2.iter().any(|x| x.0 == slot.0) => {}
+                Some(g) => g.2.push(slot),
+                None => groups.push((container, dynamic, vec![slot])),
+            }
+        }
+        // The game lists the slots by number; Mojang's server answers in the order the
+        // request named them (the source of a move before its destination).
+        let mut slots: Vec<&(ReqSlot, ItemStack)> = slots.iter().collect();
+        slots.sort_by_key(|(slot, _)| named.iter().position(|n| n.slot == *slot).unwrap_or(usize::MAX));
         for (slot, s) in slots {
-            let (container, index) =
-                named.iter().find(|n| n.slot == *slot && n.container != SLOT_CREATED_OUTPUT).map_or_else(|| default_container(*slot, screen), |n| (n.container, n.index));
-            let id = match tracked(*slot) {
+            let (container, index) = named
+                .iter()
+                .find(|n| n.slot == *slot && n.container != SLOT_CREATED_OUTPUT && n.container != super::bundle::SLOT_DYNAMIC)
+                .map_or_else(|| default_container(*slot, screen), |n| (n.container, n.index));
+            let t = tracked(*slot);
+            let had = t.and_then(|t| self.bundle_known(t));
+            let inside = had.is_some() && t.is_some_and(|t| self.bundle_same(&self.inv[t].0, s));
+            let id = match t {
                 Some(t) => self.stack_id(t, s),
                 None => 0,
             };
-            match groups.iter_mut().find(|(c, _)| *c == container) {
-                Some((_, v)) => v.push((index, s.clone(), id)),
-                None => groups.push((container, vec![(index, s.clone(), id)])),
+            if let (Some(bundle), true) = (had, inside) {
+                if bundle_slots.iter().any(|x| x.0 == bundle) {
+                    for &(_, k) in bundle_slots.iter().filter(|x| x.0 == bundle) {
+                        let (count, stack) = self.bundle_slot_info(bundle, k);
+                        add(&mut groups, super::bundle::SLOT_DYNAMIC, Some(bundle), (k, count, stack, String::new(), 0));
+                    }
+                    continue;
+                }
             }
+            if let (None, Some(t)) = (had, t) {
+                // A bundle the request made: the client has to be told its id.
+                self.bundle_tell(t);
+            }
+            add(&mut groups, container, None, (index, s.count, id, custom_name(s), s.damage() as i32));
         }
         self.send(ITEM_STACK_RESPONSE, |b| {
             b.uvar(1);
@@ -649,25 +725,29 @@ impl Conn {
             b.bool(ok && !groups.is_empty());
             if ok && !groups.is_empty() {
                 b.uvar(groups.len() as u32);
-                for (container, list) in &groups {
+                for (container, dynamic, list) in &groups {
                     b.u8(*container);
-                    b.bool(false);
+                    b.bool(dynamic.is_some());
+                    if let Some(d) = dynamic {
+                        b.u32_le(*d);
+                    }
                     b.uvar(list.len() as u32);
-                    for (index, s, id) in list {
+                    for (index, count, id, name, damage) in list {
                         b.u8(*index);
                         b.u8(*index);
-                        b.u8(s.count);
+                        b.u8(*count);
                         b.bool(*id > 0);
                         if *id > 0 {
                             b.zz32(*id);
                         }
-                        b.str(&custom_name(s));
+                        b.str(name);
                         b.bool(false); // filtered name
-                        b.zz32(s.damage() as i32);
+                        b.zz32(*damage);
                     }
                 }
             }
         });
+        self.bundle_flush();
     }
 
     // ---------- client packets ----------
@@ -808,6 +888,7 @@ impl Conn {
         let ty = r.u8()?;
         self.inv_open = false;
         self.screen = None;
+        self.bundle_screen_gone();
         self.game.send(ToGame::CloseScreen { id: self.id });
         self.send(CONTAINER_CLOSE, |b| {
             b.u8(window);
@@ -825,6 +906,7 @@ impl Conn {
         for t in &mut self.inv[TRACKED..] {
             *t = (ItemStack::EMPTY, 0);
         }
+        self.bundle_screen_gone();
         self.inv_open = false;
         self.screen = Some((window, kind));
         let [x, y, z] = block.unwrap_or([self.pos.x as i32, self.pos.y as i32, self.pos.z as i32]);
@@ -864,15 +946,21 @@ impl Conn {
             if i >= MENU_SLOTS {
                 continue;
             }
+            let inside = self.bundle_known(TRACKED + i).is_some() && self.bundle_same(&self.inv[TRACKED + i].0, s);
             let id = self.stack_id(TRACKED + i, s);
+            if inside {
+                continue; // a bundle that only changed inside: its contents are sent
+            }
+            let bundle = self.bundle_tag(id);
             self.send(INVENTORY_SLOT, |b| {
                 b.uvar(win);
                 b.uvar(slot);
                 b.bool(false);
                 b.bool(false);
-                item::write_instance(b, s, id);
+                item::write_instance_bundle(b, s, id, bundle);
             });
         }
+        self.bundle_flush();
     }
 
     /// A screen's whole contents: storage goes in one InventoryContent, other screens slot
@@ -894,6 +982,7 @@ impl Conn {
             if kind == MenuKind::Crafter && slots.len() > 45 {
                 self.screen_slots_event(window, &[(45, slots[45].clone())]);
             }
+            self.bundle_flush();
             return;
         }
         let changed: Vec<(i16, ItemStack)> = slots.iter().cloned().enumerate().map(|(i, s)| (i as i16, s)).collect();
@@ -983,6 +1072,7 @@ impl Conn {
             self.screen = Some((w, kind));
             return;
         }
+        self.bundle_screen_gone();
         self.send(CONTAINER_CLOSE, |b| {
             b.u8(window);
             b.u8(container_type(kind));

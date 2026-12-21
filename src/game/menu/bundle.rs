@@ -10,6 +10,7 @@
 //! as (slot, index) in `Menu::bundle_sel`.
 
 use super::{Drops, Fx, View};
+use crate::game::inventory::ReqSlot;
 use crate::game::item::ItemStack;
 use crate::nbt::{Compound, Tag};
 
@@ -126,12 +127,9 @@ impl Frac {
         Some(self.0.checked_mul(o.1)? / self.1.checked_mul(o.0)?)
     }
 
+    #[cfg(test)]
     pub fn as_f32(self) -> f32 {
         self.0 as f32 / self.1 as f32
-    }
-
-    fn at_least_one(self) -> bool {
-        self.0 >= self.1
     }
 }
 
@@ -157,6 +155,7 @@ pub fn weight(items: &[ItemStack]) -> Option<Frac> {
 }
 
 /// How full a bundle is, 0 to 1 (`getFullnessDisplay`; an unreadable weight counts as full).
+#[cfg(test)]
 pub fn fullness(s: &ItemStack) -> f32 {
     weight(&items(s)).unwrap_or(Frac::ONE).as_f32()
 }
@@ -245,12 +244,89 @@ impl Contents {
         Some(s)
     }
 
-    pub fn is_full(&self) -> bool {
-        self.weight.at_least_one()
-    }
 }
 
 impl View<'_> {
+    /// A Bedrock item stack request puts `count` items from a slot into the bundle in
+    /// another slot (`tryInsert`). Bedrock's client works out how many fit and asks for
+    /// exactly that, so a count that does not fit is refused, as Mojang's Bedrock server does.
+    pub(super) fn bundle_put(&mut self, count: u8, from: ReqSlot, bundle: ReqSlot, created: &mut ItemStack) -> Result<(), &'static str> {
+        let mut src = self.req_get(from, created);
+        let mut holder = self.req_get(bundle, created);
+        if count == 0 || src.count < count || from == bundle {
+            return Err("bad bundle count");
+        }
+        if !is_bundle(&holder) {
+            return Err("no bundle in that slot");
+        }
+        if let Some(i) = self.req_index(from).filter(|_| from != ReqSlot::Created && from != ReqSlot::Cursor) {
+            if !self.may_pickup(i) {
+                return Err("slot does not give that item");
+            }
+        }
+        // `Slot.allowModification` of the bundle's own slot.
+        if let Some(i) = self.req_index(bundle) {
+            if !(self.may_pickup(i) && self.may_place(i, &holder)) {
+                return Err("the bundle's slot is locked");
+            }
+        }
+        let mut c = Contents::open(&holder, None).ok_or("no bundle in that slot")?;
+        let mut part = src.with_count(count);
+        if c.try_insert(&mut part) != count {
+            return Err("that does not fit in the bundle");
+        }
+        src.shrink(count);
+        c.store(&mut holder);
+        self.req_set(from, src, created);
+        self.req_set(bundle, holder, created);
+        self.fx.push(Fx::Bundle(INSERT));
+        Ok(())
+    }
+
+    /// A Bedrock item stack request takes `count` items of one stack out of the bundle in
+    /// a slot. `slot` counts the stacks from the oldest (Bedrock's order, the reverse of
+    /// the component's). Mojang's Bedrock server lets part of a stack leave, so this does too.
+    pub(super) fn bundle_take(&mut self, count: u8, bundle: ReqSlot, slot: u8, to: ReqSlot, created: &mut ItemStack) -> Result<(), &'static str> {
+        let mut holder = self.req_get(bundle, created);
+        if !is_bundle(&holder) || to == bundle {
+            return Err("no bundle in that slot");
+        }
+        if let Some(i) = self.req_index(bundle) {
+            if !(self.may_pickup(i) && self.may_place(i, &holder)) {
+                return Err("the bundle's slot is locked");
+            }
+        }
+        let mut c = Contents::open(&holder, None).ok_or("no bundle in that slot")?;
+        let at = c.items.len().checked_sub(1 + slot as usize).ok_or("no such stack in the bundle")?;
+        if count == 0 || c.items[at].count < count {
+            return Err("bad bundle count");
+        }
+        let out = c.items[at].with_count(count);
+        if !self.req_accepts(to, &out) {
+            return Err("slot does not take that item");
+        }
+        let mut dst = self.req_get(to, created);
+        if dst.is_empty() {
+            if count > self.req_max(to, &out) {
+                return Err("stack too large");
+            }
+            dst = out;
+        } else if dst.stacks_with(&out) && dst.count as u32 + count as u32 <= self.req_max(to, &out) as u32 {
+            dst.count += count;
+        } else {
+            return Err("stacks do not merge");
+        }
+        c.items[at].shrink(count);
+        if c.items[at].is_empty() {
+            c.items.remove(at);
+        }
+        c.store(&mut holder);
+        self.req_set(bundle, holder, created);
+        self.req_set(to, dst, created);
+        self.fx.push(Fx::Bundle(REMOVE_ONE));
+        Ok(())
+    }
+
     /// The stack selected in the bundle in screen slot `i`, if that is where the selection is.
     fn bundle_selected(&self, i: usize) -> Option<usize> {
         self.menu.bundle_sel.filter(|s| s.0 as usize == i).map(|s| s.1 as usize)
@@ -386,7 +462,7 @@ mod tests {
         let mut pearls = stack("ender_pearl", 16);
         assert_eq!(c.try_insert(&mut pearls), 6, "24 sixty-fourths are left: six pearls");
         assert_eq!(pearls.count, 10);
-        assert!(c.is_full());
+        assert_eq!(c.weight, Frac::ONE, "the bundle is full");
         assert_eq!(names(&c), [("ender_pearl", 6), ("stick", 40)], "the newest stack is first");
         assert_eq!(c.try_insert(&mut stack("stone", 1)), 0);
         // More of a kind that is inside joins its stack, which moves to the front.
