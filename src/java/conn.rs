@@ -2490,6 +2490,10 @@ impl Play {
                     }
                 }
             }
+            Event::UpdateRecipes => {
+                let r = crate::game::recipe::recipes();
+                self.c.send(cb::UPDATE_RECIPES, |b| b.bytes(&r.update_recipes));
+            }
             Event::RecipeBook { settings, recipes } => {
                 let flat: Vec<bool> = settings.iter().flatten().copied().collect();
                 self.c.send(cb::RECIPE_BOOK_SETTINGS, |b| flat.iter().for_each(|&v| b.bool(v)));
