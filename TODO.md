@@ -160,12 +160,16 @@ jockeys.
 - [x] Spears: the jab through everything in line, the charge and Lunge, for players of both
   editions (`piercing_weapon`, `kinetic_weapon` and `attack_range` set by a command on other
   items do nothing yet)
-- [ ] Enchantments without their effect yet: Thorns, Frost Walker, Soul Speed
+- [x] Thorns, Frost Walker, Soul Speed and Bane of Arthropods' slowness, for players and mobs;
+  frosted ice melting, brittle ice cracking under who stands on it
 - [ ] Effects without their effect yet: Infested, Oozing, Weaving, Wind Charged
-- [ ] Goat horns, lodestone compasses, the debug stick, the knowledge book
-- [ ] Adventure mode: `can_break` and `can_place_on`
+- [x] Goat horns, lodestone compasses, the debug stick, the knowledge book
+- [x] Adventure mode: `can_break` and `can_place_on`
 - [ ] Coral dying out of water, sniffer eggs, potent sulfur
-- [ ] Blocks cannot be placed inside a mob (only players are looked at today)
+- [x] Blocks cannot be placed inside a mob, a boat, a minecart or an end crystal
+- [x] Bedrock: the shape of redstone wire, fences, panes, bars, stair corners, tripwire, fire,
+  chorus plants and piston arms, and the states of the blocks new in 26.4 (poplar, calcite,
+  wool and concrete stairs and slabs, snow and ice bricks, straw beds, icicles, ice crystals)
 - [ ] Bedrock: show piston-moved blocks during the push (they appear at the end today)
 - [ ] Go through every vanilla block and item and list anything still missing here
 

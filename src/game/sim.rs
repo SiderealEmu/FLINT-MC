@@ -35,6 +35,13 @@ mod interact;
 mod equip;
 mod mace;
 pub(super) mod spear;
+mod ice;
+pub(in crate::game) mod special_items;
+#[cfg(test)]
+mod special_items_tests;
+pub(super) mod enchant_effects;
+#[cfg(test)]
+mod enchant_effects_tests;
 #[cfg(test)]
 mod spear_tests;
 #[cfg(test)]
@@ -2013,6 +2020,8 @@ impl Sim {
             self.sleep_tick(id);
             self.tick_player(id);
             self.player_event_tick(id);
+            self.boots_tick(id);
+            self.compass_tick(id);
             self.player_stats_tick(id);
             self.player_fall_flying(id);
             self.player_environment(id);
@@ -2029,6 +2038,7 @@ impl Sim {
             self.plugins.cause = Some(crate::plugin::BlockCause::Entity);
             self.tick_entities();
             self.tick_mobs();
+            self.mob_boots_tick();
             self.tick_touch();
             self.send_dragon_parts();
             self.entities_inside_blocks();
@@ -2340,6 +2350,8 @@ impl Sim {
                     self.bundle_use_tick(id);
                 } else if info.name == "brush" {
                     self.brush_use_tick(id);
+                } else if info.name == "goat_horn" {
+                    self.horn_tick(id, used);
                 } else if spear::is_spear(info.name) {
                     self.spear_charge_tick(id);
                 }
@@ -2566,13 +2578,16 @@ impl Sim {
                     let sword_like = held.name.ends_with("_sword")
                         || matches!(held.name, "mace" | "trident" | "debug_stick")
                         || crate::plugin::item_uses::spares_blocks_in_creative(p.inv.held());
-                    if !sword_like {
+                    if held.name == "debug_stick" {
+                        let slot = p.inv.selected;
+                        self.debug_stick(id, slot, [x, y, z], false);
+                    } else if !sword_like {
                         self.destroy_block(id, x, y, z);
                     }
                     return;
                 }
-                if p.gamemode == 2 {
-                    return; // adventure: only with can_break items (not yet)
+                if !self.may_break(id, [x, y, z]) {
+                    return;
                 }
                 // `RedStoneOreBlock.attack`.
                 if redstone_ore::is_redstone_ore(state) {
@@ -2618,7 +2633,7 @@ impl Sim {
         let world = self.world.clone();
         let reg = registry();
         let state = world.get_block(x, y, z);
-        if !self.plugin_block_break(id, [x, y, z], state) {
+        if !self.may_break(id, [x, y, z]) || !self.plugin_block_break(id, [x, y, z], state) {
             return;
         }
         let Some(p) = self.players.get_mut(&id) else { return };
@@ -2993,14 +3008,20 @@ impl Sim {
         if stack.is_empty() {
             return;
         }
+        // `ItemStack.useOn`: adventure players only with an item made for this block.
+        if !self.may_use_on(id, &stack, [x, y, z]) {
+            return;
+        }
         if self.map_on_banner(&stack, [x, y, z], clicked) {
             self.broadcast(Event::Swing { id });
             return;
         }
-        let Some(p) = self.players.get_mut(&id) else { return };
         let info = stack.info();
-        if p.gamemode == 2 {
-            return; // adventure: only with can_place_on items (not yet)
+        if self.compass_use_on(id, slot, [x, y, z], clicked) {
+            return;
+        }
+        if info.name == "debug_stick" {
+            return self.debug_stick(id, slot, [x, y, z], true);
         }
         if self.light_tnt_with_item(id, slot, [x, y, z], clicked) || self.item_on_fire_block(id, slot, [x, y, z], clicked, face) {
             return;
@@ -3122,26 +3143,9 @@ impl Sim {
         if let Some(first) = changes.first_mut() {
             first.3 = self.redstone_placement_state([first.0, first.1, first.2], first.3);
         }
-        // Never place a solid block inside a player.
-        for &(cx, cy, cz, s) in &changes {
-            let reg = registry();
-            let boxes = &reg.shapes[reg.info(s).shape as usize];
-            // `CollisionContext.placementContext`: scaffolding and powder snow go anywhere.
-            if boxes.is_empty() || reg.info(s).has(flag::SHAPE_BY_ENTITY) {
-                continue;
-            }
-            for o in self.players.values() {
-                if o.dead || o.gamemode == 3 {
-                    continue;
-                }
-                let pb = Aabb::at([o.snap.pos.x, o.snap.pos.y, o.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT);
-                for b in boxes {
-                    let bb = Aabb { min: [cx as f64 + b[0] as f64, cy as f64 + b[1] as f64, cz as f64 + b[2] as f64], max: [cx as f64 + b[3] as f64, cy as f64 + b[4] as f64, cz as f64 + b[5] as f64] };
-                    if bb.intersects(&pb) {
-                        return;
-                    }
-                }
-            }
+        // `isUnobstructed`: never into a player, a mob, a boat.
+        if changes.iter().any(|&(x, y, z, s)| self.obstructed([x, y, z], s)) {
+            return;
         }
         let main = changes[0];
         if !self.plugin_block_place(id, [main.0, main.1, main.2], main.3, face, slot) {
@@ -3218,7 +3222,7 @@ impl Sim {
         if info.name == "map" {
             return self.use_empty_map(id, hand);
         }
-        if self.book_use(id, hand) || self.bundle_use(id, hand) {
+        if self.horn_use(id, hand) || self.knowledge_book_use(id, hand) || self.book_use(id, hand) || self.bundle_use(id, hand) {
             return;
         }
         if buckets::bucket_content(info.name).is_some() {
@@ -3282,6 +3286,7 @@ impl Sim {
             let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
             self.broadcast_near_except(Some(id), pos, 16.0, Event::Sound { java: "item.spyglass.stop_using", bedrock: "", pos, volume: 1.0, pitch: 1.0 });
         }
+        self.horn_ends(id, &u);
         self.release_projectile_item(id, u);
         self.broadcast(Event::Using { id, hand: None });
     }
@@ -3542,6 +3547,7 @@ impl Sim {
             self.die(id, kind, attacker);
         }
         self.adv_player_hurt(id, &blow, original, amount, blocked.is_some());
+        self.struck(id, kind, attacker);
         true
     }
 
