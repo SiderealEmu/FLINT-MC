@@ -298,7 +298,8 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   with `Sim::award_stat`, or `Player::stat_later` where only the player is at hand.
   Not counted yet, because the features themselves are still to come: cauldron use (and
   the cleaning of armour, banners and shulker boxes in one), villagers, raids and
-  lecterns.
+  lecterns. A few "item used" counts are open too: spyglasses, books, goat horns,
+  bundles, armour put on with a right-click and a raised shield.
 - Water and lava (both editions), ported from vanilla 26.4.1's flowing fluids: water
   spreads 7 blocks and lava 3 (with vanilla's random delay for lava climbing back), each
   heading for the nearest drop, through and around blocks by their real shapes (slabs,
