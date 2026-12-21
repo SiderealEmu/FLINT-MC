@@ -89,7 +89,7 @@ gets closer to the reference.
 
 ## The scripts
 
-`bedrock_diff list` prints them; they live in `scenarios.go` and `scenarios2.go`.
+`bedrock_diff list` prints them; they live in `scenarios.go`, `scenarios2.go` and `scenarios_sound.go`.
 
 | Script | What it plays |
 | --- | --- |
@@ -104,12 +104,14 @@ gets closer to the reference.
 | `sky` | time and weather changes |
 | `give` | 36 kinds of item arrive in the inventory |
 | `summon` | 12 kinds of mob appear |
+| `sounds` | doors, a trapdoor, a gate, a button, a lever, a chest, placing, tilling, lighting, throwing, a hit, eating, a bucket: what the player and a bystander hear |
 
 A script is a function that gets an `Env`: `Join` a client, `Console` a command on the
 server (give both servers' spelling when they differ), `Phase` to name the step that
 follows, `Check` and `Measure` for results. Each script works at its own spot in the world
 so scripts do not disturb each other, and declares the mobs it summons so that stray ones
-are left out of the comparison. Prove a new script on Mojang's server first
+are left out of the comparison. A script about one subject can name the packet types that
+matter (`Packets`), and only those are compared field by field. Prove a new script on Mojang's server first
 (`run -bds bds -only name`).
 
 ### Combat measurements

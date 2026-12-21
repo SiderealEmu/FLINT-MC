@@ -387,6 +387,23 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   entities near it. Bedrock has no frame entities, so its players get each frame as the
   frame block Bedrock itself uses, with the item and its turn in the block's data, and
   their taps and punches on that block are passed on to the frame.
+- Armor stands (both editions), ported from vanilla 26.4.1: the item stands one up on the
+  clicked block, turned to the nearest eighth of a circle facing the player; a held item
+  goes onto the part it is made for, and an empty hand takes what the clicked height wears
+  (boots, leggings, chestplate, helmet, or what the hands hold on a stand with arms). Small
+  stands, arms, the base plate, invisible stands, markers, locked slots (`DisabledSlots`)
+  and all six poses are kept in vanilla's save format, and `/summon` and `/data` work on
+  them. A player's hit only makes a stand wobble and a second one within five ticks breaks
+  it into its item (keeping its name) and what it wore; arrows break it at once, blasts
+  break it without its item, fire wears it down, a creative player removes it with nothing
+  dropped and an adventure player cannot touch it. Stands fall, float and are pushed by
+  pistons and water like anything living, while markers and stands without gravity stay
+  put; a stand shoves away a minecart standing within half a block of it. Dispensers stand them up and
+  put armor on them. As in vanilla a stand is living but never thinks: it runs the
+  physics only, with no AI, despawn check or idle sounds. Bedrock players get Bedrock's
+  own armor stand: small ones at half size, markers without a box, and a hidden stand
+  with a shown name as floating text (how servers make holograms). Java's free poses have
+  no Bedrock equivalent, so Bedrock shows the default pose.
 - Commands (both editions and the console), parsed with vanilla 26.4.1's own command tree
   and Brigadier rules, with vanilla's messages and errors: operators and permission levels
   (`ops.json`), whitelist, bans and IP bans (vanilla's files), `execute` (as, at, positioned,
@@ -418,7 +435,7 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   `.wasm` file into `plugins/` and it works for Java and Bedrock players alike, with nothing
   installed on their side: plugin commands appear in both editions' command lists, and
   messages, titles, items, mobs, blocks, sounds and particles reach each edition as its own
-  packets. Plugins handle 27 kinds of events, most of them cancellable: logins, chat,
+  packets. Plugins handle 28 kinds of events, most of them cancellable: logins, chat,
   commands with tab completion, what players do (blocks, items, movement, sneaking, game
   modes, dimensions), mobs spawning, being hurt and dying, explosions, and blocks changing
   by themselves (growth, fire, fluids, redstone), which goes through one check at the
@@ -440,6 +457,14 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   again whenever a block changes close enough for the game to take it away (it looks at
   the palettes of the chunk sections around a change, so this costs next to nothing, and
   nothing at all when no plugin block glows).
+  A plugin also says what it wants on a player's screen without knowing the edition. A
+  form (a menu of buttons, a yes-or-no question, or fields to fill in: text, a switch, a
+  choice, a slider) is sent as a Bedrock form or as a Java dialog built for that one
+  form, and the answer is checked against the form it belongs to before the plugin
+  hears it, the same answer from both editions. A player has one form at a time. Boss
+  bars, a sidebar (an objective of its own that takes the scoreboard's place for that
+  player and gives it back) and the text around the player list are per player, and a
+  change sends only the parts that changed.
   An event no plugin handles costs one bit test. Each runs sandboxed: memory cap, time limit per
   event, no network, no files outside its folder. A plugin that crashes is disabled and the
   server carries on. `/plugins` lists them and `/plugins reload` reloads them.
@@ -941,6 +966,20 @@ identity, so a login naming a player who is already on the console is taken as a
   `bframe.js` (19 checks) covers the Bedrock side: the frame block for each facing, its
   item and turn, taps and punches, glow frames, a map's face, paintings by name and
   position, and frames in chunks that load later.
+- **Armor stands.** One scenario (`stands.txt`: 28 stands, 84 probes, 230 ticks, about
+  16,000 recorded values) covers falling, every saved setting, markers, stands without
+  gravity, pools and flowing water, fire and campfires, one and two player hits, arrows,
+  snowballs, blasts beside visible and invisible stands, `/kill`, pistons, pressure plates,
+  `/data merge` and a stand shoving a minecart. Flint matches vanilla on every tick to the
+  last digit (which took storing a mob's gravity as vanilla's double: a mob at rest falls
+  at -0.0784000015258789 a tick, not the float's value). 12 unit tests hold the rules.
+  [`tools/stand_bot.py`](../tools/stand_bot.py) (39 checks: placing from the item with its
+  facing and sound, the data packets, dressing and stripping by click height, stacks,
+  hands and arms, small stands, locked slots, markers, the wobble, breaking and the drops
+  in each game mode, an arrow, and a dispenser placing and dressing a stand) passes against
+  Flint and against the vanilla server alike, and `bstand.js` (24 checks) covers the
+  Bedrock side: sizes, floating-text stands, armor shown, taps by height, the shake and
+  sounds of a hit, breaking, and placing from the item.
 - **Sculk.** Unit tests cover the vibration rules, each sculk block and every noise source.
   [`tools/sculk_bot.py`](../tools/sculk_bot.py) (25 checks: a sensor hearing steps with the
   right signal for the distance, its particle and sounds, sneaking and wool unheard, a
@@ -987,10 +1026,11 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (111 checks) and `bplugin.js` (60 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (123 checks) and `bplugin.js` (73 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
-  [`warden`](../plugin-sdk/examples/warden/src/lib.rs) and
-  [`gems`](../plugin-sdk/examples/gems/src/lib.rs) plugins from a Java and a Bedrock
+  [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
+  [`gems`](../plugin-sdk/examples/gems/src/lib.rs) and
+  [`menus`](../plugin-sdk/examples/menus/src/lib.rs) plugins from a Java and a Bedrock
   client: welcome message and title, commands in each edition's command list and hidden
   below their operator level, tab completion, replies, the chat filter, kits, timers,
   protected gold blocks, no TNT, no fall damage, death events, saved data and
@@ -1013,8 +1053,15 @@ identity, so a login naming a player who is already on the console is taken as a
   after a change close enough for the client to wipe it; on Bedrock the blocks are in StartGame's block list
   with their look, hardness and tool, their textures and sounds are in the pack, their
   items are block items, placing sends the block's own id and digging takes its own
-  time; on both, `/setblock`, `/fill`, `/give` and `/clear` take the plugin's ids. None
-  of this has been seen in the official games yet.
+  time; on both, `/setblock`, `/fill`, `/give` and `/clear` take the plugin's ids. For
+  the screen: a menu, a question and a form with fields arrive as a Java dialog and as a
+  Bedrock form with the plugin's texts, buttons and fields; the answers the games write
+  reach the plugin as the same button, yes or no, or values; answers the form cannot
+  have, and answers to a form that is no longer open, do nothing; a second form closes
+  the first, whose plugin hears that; a boss bar and a sidebar appear, a timer moves
+  them with only the changed parts sent, and they go away again (on Java with the text
+  around the player list). Vanilla's codecs decoded all 108,650 packets of the Java
+  run, the dialogs among them. None of this has been seen in the official games yet.
 - **Device-aware tuning.** Unit tests cover the rules (device classes, the client's request
   as the ceiling, stepping down under trouble and back up, the merged movement of far-away
   mobs ending in the same place). [`tools/tune_bot.py`](../tools/tune_bot.py) plays Java

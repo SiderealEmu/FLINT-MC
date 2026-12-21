@@ -1048,6 +1048,13 @@ impl Conn {
                     self.game.send(ToGame::Command { id: self.id, line });
                 }
             }
+            // The answer to a form: its number, then the answer as JSON if there is one,
+            // then why there is none (the player closed it, or was busy with a screen).
+            (Stage::Spawning | Stage::Playing, MODAL_FORM_RESPONSE) => {
+                let form = r.uvar().map_err(derr)?;
+                let data = if r.bool().map_err(derr)? { Some(r.str(65536).map_err(derr)?.to_string()) } else { None };
+                self.game.send(ToGame::FormAnswer { id: self.id, form, answer: crate::game::form::Raw::Bedrock(data) });
+            }
             (Stage::Spawning | Stage::Playing, COMMAND_BLOCK_UPDATE) => {
                 if let Some(msg) = cmd::command_block_update(self.id, r).map_err(derr)? {
                     self.game.send(msg);
@@ -2254,6 +2261,15 @@ impl Conn {
             Event::Message { text, overlay } => self.message_event(text, *overlay),
             Event::Commands { level, tree } => self.commands_event(*level, tree.as_deref()),
             Event::Kick(reason) => self.kick_event(reason),
+            // A plugin's form: the game lays it out from JSON and answers with its number.
+            Event::Form { id, form } => {
+                let json = form.bedrock();
+                self.send(MODAL_FORM_REQUEST, |b| {
+                    b.uvar(*id);
+                    b.str(&json);
+                });
+            }
+            Event::CloseForm => self.send(CLIENTBOUND_CLOSE_FORM, |_| {}),
             Event::Cmd(ev) => self.cmd_event(ev),
             Event::Fx(fx) => self.fx_event(fx),
             Event::Chat(line) => {
@@ -2341,7 +2357,7 @@ impl Conn {
                         b.str(bedrock);
                         b.vec3(pos[0] as f32, pos[1] as f32, pos[2] as f32);
                         b.zz32(-1);
-                        b.str(":");
+                        b.str(""); // no entity (as Mojang's server sends it)
                         b.bool(false); // baby
                         b.bool(false); // relative volume
                         b.i64_le(-1);
@@ -2356,10 +2372,24 @@ impl Conn {
                         b.str(name);
                         b.vec3(pos[0] as f32, pos[1] as f32, pos[2] as f32);
                         b.zz32(extra);
-                        b.str(if entity.is_empty() { ":" } else { entity });
+                        b.str(entity);
                         b.bool(false); // baby
                         b.bool(false); // relative volume
                         b.i64_le(-1);
+                        b.bool(false); // no separate firing position
+                    });
+                }
+            }
+            Event::PlayerSound { id, pos, name } => {
+                if self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
+                    self.send(LEVEL_SOUND_EVENT, |b| {
+                        b.str(name);
+                        b.vec3(pos[0] as f32, pos[1] as f32, pos[2] as f32);
+                        b.zz32(-1);
+                        b.str("minecraft:player");
+                        b.bool(false); // baby
+                        b.bool(false); // relative volume
+                        b.i64_le(*id as i64);
                         b.bool(false); // no separate firing position
                     });
                 }
@@ -2496,7 +2526,7 @@ impl Conn {
                     b.str("portal.travel");
                     b.vec3(p.x as f32, (p.y + EYE) as f32, p.z as f32);
                     b.zz32(-1);
-                    b.str(":");
+                    b.str(""); // no entity (as Mojang's server sends it)
                     b.bool(false); // baby
                     b.bool(true); // global
                     b.i64_le(-1);
@@ -2646,6 +2676,21 @@ impl Conn {
                 }
             }
             Event::Using { id, hand } => self.using(*id, hand.is_some()),
+            Event::Bite { id, stack } => {
+                // The crumbs and the crunch of eating: the item's id and data value.
+                let (item, meta, _) = super::item::ids(stack);
+                self.actor_event(*id, ACTOR_EVENT_FEED, (item as i32) << 16 | meta as i32);
+            }
+            Event::UseFinished { stack, drink } => {
+                const EAT: i32 = 1;
+                const CONSUME: i32 = 3;
+                let (item, ..) = super::item::ids(stack);
+                let method = if *drink { CONSUME } else { EAT };
+                self.send(COMPLETED_USING_ITEM, |b| {
+                    b.i16_le(item);
+                    b.i32_le(method);
+                });
+            }
             Event::SpinAttack { id, on } => self.spin_attack(*id, *on),
             // Someone else respawned or went to another dimension: gone from here, or
             // arrived here.

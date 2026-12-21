@@ -12,7 +12,7 @@ The same `.wasm` file runs on Windows, macOS and Linux, on x86 and ARM. Each plu
 its own sandbox, so a broken or hostile plugin cannot crash the server, read its files or
 reach the network (see [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.4.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.5.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Writing a plugin in Rust
@@ -120,6 +120,7 @@ sending an event that no plugin handles, so unused events cost nothing.
 | `on_entity_damage`, `on_entity_death` | a mob is about to be hurt, or died (with its killer) | damage: yes |
 | `on_explode` | something is about to explode | `Cancel`, or `KeepBlocks` (hurts, breaks nothing) |
 | `on_block_change` | a block is about to change by itself (see below) | yes |
+| `on_form_response` | a player answered or closed a form the plugin showed (see below) | |
 | `on_timer` | a task from `server::schedule` is due | |
 | `on_message` | another plugin published a message | |
 
@@ -154,6 +155,8 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
 - **Text:** `broadcast`, `send_message`, `send_action_bar`, `send_title`, and `reply` to
   answer whoever ran the current command (a player or the console). Text is a plain string
   with `§` color codes (`flint_plugin::color` has them), which both editions show.
+- **The screen:** `show_form` and `close_form`, `set_boss_bar` and `remove_boss_bar`,
+  `set_sidebar` and `clear_sidebar`, `set_tab_list`: see "Menus and the screen" below.
 - **Items:** `give_item`, `take_item`, `inventory` and `set_slot` (hotbar 0-8, main 9-35,
   armor 36-39, offhand 40), `ender_chest` and `set_ender_slot`, `drop_item` (an item lying
   in the world). An `ItemStack` carries a custom name, lore, enchantments and damage, and
@@ -360,6 +363,86 @@ Good to know:
   been seen in a real game yet, and the Bedrock block definitions follow the form the
   official server uses for its own blocks, not a custom block seen working in a game.
 
+### Menus and the screen
+
+A plugin says what it wants on a player's screen, never how. Flint shows it with what
+each game has: a form is a Bedrock form for one player and a Java dialog for the next,
+and the answer comes back the same from both.
+
+```rust
+// A menu of buttons.
+let form = Form::menu("Starter kits", "Pick the kit you want.").button("Miner").button("Farmer");
+let number = player.show_form(&form)?;
+
+// A yes-or-no question.
+player.show_form(&Form::confirm("Leave your kit?", "Its items are taken away.", "Yes", "No"))?;
+
+// Fields to fill in.
+let form = Form::input("Your profile")
+    .label("Tell the others who you are.")
+    .text("Nickname", "Steve", "")              // label, hint, what it starts with
+    .toggle("Show my nickname", true)
+    .dropdown("Favourite colour", &["Red", "Green", "Blue"], 1)
+    .slider("Level", 1.0, 10.0, 1.0, 3.0)       // min, max, step, start
+    .submit("Save");
+player.show_form(&form)?;
+```
+
+`show_form` returns a number, and the answer arrives with it:
+
+```rust
+fn on_form_response(&mut self, player: Player, form: u32, response: FormResponse) -> Outcome {
+    match response {
+        FormResponse::Button(n) => { /* the n-th button of a menu, from 0 */ }
+        FormResponse::Confirmed(yes) => { /* a question */ }
+        FormResponse::Values(values) => { /* one FormValue for each field, in order */ }
+        FormResponse::Closed => { /* closed without an answer */ }
+    }
+    Outcome::Allow
+}
+```
+
+- A field's value is `FormValue::Text`, `Toggle`, `Choice` (the option's number, from 0)
+  or `Number`; a label's is `FormValue::Empty`, so the values line up with the fields.
+- A player has one form at a time. A new one closes the one before, whose plugin hears
+  `Closed`. Closing a question counts as "no", and closing a menu with a single button
+  counts as that button. A player who leaves the server answers nothing.
+- Flint checks every answer against the form it showed: a button the form does not
+  have, a choice outside the list, a number outside the slider or an answer to a form
+  that is no longer open never reach the plugin. Text is cut at the field's length.
+- Limits: 32 buttons or fields in a form, 64 options in a dropdown, 64 characters in a
+  text line (a longer one, up to 256, is a `TextField` with its own `max_length`). `show_form` returns an error
+  that says what is wrong with a form.
+
+A boss bar, a sidebar and the player list:
+
+```rust
+let bar = BossBar::new("§bCharging", 0.4).color(BarColor::Blue).style(BarStyle::Notched10);
+player.set_boss_bar("charge", &bar);      // the same name again changes the bar
+player.remove_boss_bar("charge");
+
+player.set_sidebar("§6§lFlint", &["Player: §aAlex", "Coins: 12", "", "play.example.org"]);
+player.clear_sidebar();
+
+player.set_tab_list("§6My server", "§7Have fun");   // "" and "" takes it away
+```
+
+- Each call is for one player, so every player can see something different. Call it
+  again to change what shows; only what changed is sent.
+- The sidebar has a title and up to 15 lines, top down. It takes the place of the
+  scoreboard's sidebar for that player until it is cleared, and then the scoreboard's
+  comes back. Bedrock shows a number next to each line; Java shows the lines alone.
+- Bedrock shows one boss bar at a time (the newest) and has no notches; Java shows
+  them all.
+- The text around the player list is Java's alone: Bedrock has no such place, and the
+  call does nothing for its players.
+- What a plugin put on a screen goes away when the plugin stops or is reloaded.
+- Checked so far with scripted clients of both editions, and Java's dialogs were read
+  with the game's own code. They have not been seen in a real game yet. Two details
+  rest on how the games are known to behave, not on a test: how a Java game writes a
+  switch and a slider into its answer (Flint reads the plausible forms), and whether
+  a Bedrock game leaves labels out of its answer (Flint reads both).
+
 ### Examples
 
 The [`examples/`](examples) folder shows all of this.
@@ -373,6 +456,9 @@ The [`examples/`](examples) folder shows all of this.
 - [`gems`](examples/gems/src/lib.rs) adds items and blocks of its own: a ruby, a magic
   wand that spends a ruby for speed and high jumps, ruby ore that drops rubies, and a
   glowing block of ruby.
+- [`menus`](examples/menus/src/lib.rs) puts things on the screen: a menu of kits, a
+  yes-or-no question, a profile form that remembers what was filled in, and a boss bar,
+  a sidebar and player list text that a timer keeps moving.
 - [`misbehave`](examples/misbehave/src/lib.rs) breaks the rules on purpose and is used by
   Flint's tests.
 
@@ -387,9 +473,10 @@ cargo build --release --target wasm32-wasip2 --workspace
 
 Items with built-in behaviour (food, tools, armour: today a plugin item is inert and
 gets its use from events), blocks that are not plain cubes, chest-style menus with click
-events, boss bars,
-scoreboards and the tab list (plugins can use the vanilla commands for these through
-`run_command`), custom crafting recipes, and permissions beyond operator levels. Entity damage from the
+events, toasts, books to read, pictures of a plugin's own in text and on the HUD, the
+names in the player list and scoreboard teams (plugins can use the vanilla commands
+for these through `run_command`), custom crafting recipes, and permissions beyond
+operator levels. Entity damage from the
 world itself (falls, fire, drowning) does not reach `on_entity_damage` yet, and entities
 other than players cannot be teleported between dimensions.
 

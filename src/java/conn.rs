@@ -1810,6 +1810,23 @@ impl Play {
                     self.game.send(ToGame::Chat { id: me, msg: msg.to_string() });
                 }
             }
+            // A dialog button's custom click: an id, then (length-prefixed) the payload
+            // as network NBT, where a lone End tag means none. Only a plugin form's
+            // buttons are listened to.
+            sb::CUSTOM_CLICK_ACTION => {
+                if r.str(32767)? == crate::game::form::JAVA_CLICK {
+                    let len = r.var()?.clamp(0, 65536) as usize;
+                    let payload = r.take(len)?;
+                    let tag = if payload.first().is_none_or(|&t| t == 0) { None } else { crate::nbt::read_network(payload).ok().map(|(t, _)| t) };
+                    let form = match &tag {
+                        Some(crate::nbt::Tag::Compound(c)) => c.get("form").and_then(crate::nbt::Tag::as_i64),
+                        _ => None,
+                    };
+                    if let Some(form) = form.and_then(|f| u32::try_from(f).ok()) {
+                        self.game.send(ToGame::FormAnswer { id: me, form, answer: crate::game::form::Raw::Java(tag) });
+                    }
+                }
+            }
             sb::CHAT_COMMAND | sb::CHAT_COMMAND_SIGNED => {
                 // Signed commands carry signatures for message arguments; Flint, like an
                 // offline-mode server, runs the command text either way.
@@ -1985,18 +2002,11 @@ impl Play {
             sb::INTERACT => {
                 let target = r.var()?;
                 let hand = r.var()?;
-                // The point clicked (LpVec3) only matters for armor stands.
-                let low = r.u8()?;
-                if low != 0 {
-                    r.u8()?;
-                    r.i32_be()?;
-                    if low & 4 != 0 {
-                        r.var()?;
-                    }
-                }
+                // The point clicked, relative to the entity.
+                let at = read_lp_vec3(&mut r)?.map(|v| v as f32);
                 let _sneaking = r.bool()?;
                 if (0..2).contains(&hand) {
-                    self.game.send(ToGame::InteractEntity { id: me, target, hand: hand as u8 });
+                    self.game.send(ToGame::InteractEntity { id: me, target, hand: hand as u8, at });
                 }
             }
             sb::PUNCH => self.game.send(ToGame::Swing { id: me, reset: true }),
@@ -2209,6 +2219,17 @@ impl Play {
                 self.slow_dig_block_changed([*x, *y, *z]);
             }
             Event::BlockLight(list) => self.plugin_block_light(list),
+            // A plugin's form is an inline dialog (`Dialog.STREAM_CODEC`: 0, then the
+            // definition), whose buttons answer with a custom click.
+            Event::Form { id, form } => self.c.send(cb::SHOW_DIALOG, |b| {
+                b.var(0);
+                crate::nbt::write_network(&form.java(*id), b);
+            }),
+            Event::CloseForm => self.c.send(cb::CLEAR_DIALOG, |_| {}),
+            Event::TabList { header, footer } => self.c.send(cb::TAB_LIST, |b| {
+                header.write_java(b);
+                footer.write_java(b);
+            }),
             Event::BlockAction { x, y, z, action, param, block } => {
                 if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
                     self.c.send(cb::BLOCK_EVENT, |b| {
@@ -2946,7 +2967,9 @@ impl Play {
                     b.var(t);
                 });
             }
-            Event::UseFinished => self.entity_event(self.id, 9),
+            Event::UseFinished { .. } => self.entity_event(self.id, 9),
+            // Bedrock's crumbs and crunch; Java clients get the eating sound as `Sound`.
+            Event::Bite { .. } | Event::PlayerSound { .. } => {}
             Event::StackResponse { .. } => {} // Bedrock only
         }
     }
@@ -3021,9 +3044,44 @@ fn put_properties(b: &mut Vec<u8>, props: &[super::auth::Property]) {
     }
 }
 
+/// Vanilla's `LpVec3`: a small vector as three 15-bit fractions of a whole-number scale (one
+/// zero byte for nothing at all).
+fn read_lp_vec3(r: &mut Reader) -> crate::net::buf::DResult<[f64; 3]> {
+    let low = r.u8()? as u64;
+    if low == 0 {
+        return Ok([0.0; 3]);
+    }
+    let middle = r.u8()? as u64;
+    let high = r.i32_be()? as u32 as u64;
+    let bits = high << 16 | middle << 8 | low;
+    let mut scale = low & 3;
+    if low & 4 != 0 {
+        scale |= (r.var()? as u32 as u64) << 2;
+    }
+    let part = |shift: u32| ((bits >> shift & 32767).min(32766) as f64 * 2.0 / 32766.0 - 1.0) * scale as f64;
+    Ok([part(3), part(18), part(33)])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Click points as a 26.4.1 client packs them (`LpVec3.write`): 1.7 up a stand, a point
+    /// far enough out to need the long scale, and nothing.
+    #[test]
+    fn click_points_unpack() {
+        let read = |bytes: &[u8]| {
+            let mut r = Reader::new(bytes);
+            let v = read_lp_vec3(&mut r).ok().unwrap();
+            assert!(r.u8().is_err(), "every byte is used");
+            v
+        };
+        let close = |a: [f64; 3], b: [f64; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 2e-4);
+        assert_eq!(read(&[0]), [0.0; 3]);
+        assert!(close(read(&[250, 255, 127, 255, 217, 149]), [0.0, 1.7, 0.0]));
+        assert!(close(read(&[97, 102, 140, 203, 252, 197]), [-0.3, 0.9875, 0.1]));
+        assert!(close(read(&[149, 25, 255, 252, 230, 102, 1]), [0.25, -0.5, 5.0]));
+    }
 
     /// Values compared with a vanilla 26.4.1 server (tools/config_bot.py).
     #[test]

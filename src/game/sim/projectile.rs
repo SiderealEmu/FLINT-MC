@@ -419,7 +419,10 @@ impl Sim {
         self.tick_spin_attacks();
         let dist = self.s.simulation_distance;
         let near: Vec<(i32, i32)> = self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect();
-        if near.is_empty() {
+        // Chunks kept loaded by /forceload tick their entities with nobody near, as the
+        // other mobs' pass has it.
+        let forced = &self.cmd.forced.chunks;
+        if near.is_empty() && forced.is_empty() {
             return;
         }
         let world = self.world.clone();
@@ -430,7 +433,7 @@ impl Sim {
             .filter(|(_, m)| !m.removed && pj::sim_ticked(m.ty))
             .filter(|(_, m)| {
                 let (cx, cz) = ((m.pos[0].floor() as i32) >> 4, (m.pos[2].floor() as i32) >> 4);
-                near.iter().any(|&(px, pz)| (cx - px).abs() <= dist && (cz - pz).abs() <= dist) && world.is_loaded(ChunkPos { x: cx, z: cz })
+                (near.iter().any(|&(px, pz)| (cx - px).abs() <= dist && (cz - pz).abs() <= dist) || forced.contains(&(cx, cz))) && world.is_loaded(ChunkPos { x: cx, z: cz })
             })
             .map(|(&id, _)| id)
             .collect();
@@ -523,7 +526,7 @@ impl Sim {
             // (`isPickable`); what a hit does to them is theirs to say.
             return (!m.removed && m.pickable_object()).then(|| Target { id, player: false, bb: m.bb(), pos: m.pos });
         }
-        if m.removed || !m.alive() || m.t.name == "armor_stand" && m.no_physics || m.ty == ty::ENDER_DRAGON {
+        if m.removed || !m.alive() || mob::decor::stand::is_marker(m) || m.ty == ty::ENDER_DRAGON {
             return None;
         }
         Some(Target { id, player: false, bb: m.bb(), pos: m.pos })
