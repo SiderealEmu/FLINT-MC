@@ -208,6 +208,15 @@ impl Sim {
                 }
             }
             Kind::Air => 0,
+            // `CalibratedSculkSensorBlock.getSignal`: nothing out of the side its comparison
+            // signal comes in at.
+            Kind::SculkSensor if kind::value(state, "facing").is_some() => {
+                if kind::value(state, "facing").and_then(place::dir_by_name) != Some(dir) {
+                    self.own_signal(state, p)
+                } else {
+                    0
+                }
+            }
             Kind::Other => self.test_block_signal(state, p),
             _ => self.own_signal(state, p),
         }
@@ -339,6 +348,7 @@ impl Sim {
             Kind::Comparator => return 0,
             Kind::CopperBulb => return if kind::get_bool(state, "lit") { 15 } else { 0 },
             Kind::Crafter => return self.crafter_signal(p),
+            Kind::SculkSensor => return self.sensor_analog_signal(state, p),
             _ => {}
         }
         match name {
@@ -472,6 +482,7 @@ impl Sim {
                 if block != kind::block(state) && signal != powered(state) {
                     if signal != kind::get_bool(state, "open") {
                         self.door_sound(state, p, signal);
+                        self.game_event_at(open_event(signal), p, GameCtx::NONE);
                     }
                     let s = kind::set_bool(kind::set_bool(state, "powered", signal), "open", signal);
                     self.set_block_flags(p, s, fl::CLIENTS);
@@ -484,6 +495,7 @@ impl Sim {
                     if kind::get_bool(s, "open") != signal {
                         s = kind::set_bool(s, "open", signal);
                         self.trapdoor_sound(state, p, signal);
+                        self.game_event_at(open_event(signal), p, GameCtx::NONE);
                     }
                     self.set_block_flags(p, kind::set_bool(s, "powered", signal), fl::CLIENTS);
                     if kind::get_bool(s, "waterlogged") {
@@ -498,6 +510,7 @@ impl Sim {
                     self.set_block_flags(p, s, fl::CLIENTS);
                     if kind::get_bool(state, "open") != signal {
                         self.gate_sound(state, p, signal);
+                        self.game_event_at(open_event(signal), p, GameCtx::NONE);
                     }
                 }
             }
@@ -1251,6 +1264,7 @@ impl Sim {
         self.attached_update(s, p);
         let pitch = if powered(s) { 0.6 } else { 0.5 };
         self.play_block(p, "block.lever.click", if powered(s) { "power.on" } else { "power.off" }, s, 0.3, pitch);
+        self.game_event_at(active_event(powered(s)), p, GameCtx::maybe(self.eng.actor));
     }
 
     fn button_ticks(state: u16) -> u32 {
@@ -1290,6 +1304,7 @@ impl Sim {
         self.schedule_block(p, kind::block(state), Self::button_ticks(state), prio::NORMAL);
         let name = registry().block_of(state).name;
         self.play_block(p, Self::set_sound(name, "button", true), "button.click_on", state, 1.0, 0.6);
+        self.game_event_at(GameEvent::BlockActivate, p, GameCtx::maybe(self.eng.actor));
         true
     }
 
@@ -1302,6 +1317,7 @@ impl Sim {
             self.attached_update(state, p);
             let name = registry().block_of(state).name;
             self.play_block(p, Self::set_sound(name, "button", pressed), if pressed { "button.click_on" } else { "button.click_off" }, state, 1.0, if pressed { 0.6 } else { 0.5 });
+            self.game_event_at(active_event(pressed), p, GameCtx::NONE);
         }
         if pressed {
             self.schedule_block(p, kind::block(state), Self::button_ticks(state), prio::NORMAL);
@@ -1453,8 +1469,10 @@ impl Sim {
         let name = registry().block_of(state).name;
         if !is && was {
             self.play_block(p, Self::set_sound(name, "pressure_plate", false), "pressure_plate.click_off", state, 1.0, 0.5);
+            self.game_event_at(GameEvent::BlockDeactivate, p, GameCtx::NONE);
         } else if is && !was {
             self.play_block(p, Self::set_sound(name, "pressure_plate", true), "pressure_plate.click_on", state, 1.0, 0.6);
+            self.game_event_at(GameEvent::BlockActivate, p, GameCtx::NONE);
         }
         if is {
             let delay = if kind::of(state) == Kind::WeightedPlate { 10 } else { 20 };
@@ -1540,6 +1558,7 @@ impl Sim {
         let inst = kind::get(state, "instrument").unwrap_or(0);
         if inst >= 20 || behavior::air(self.bs(rel(p, UP))) {
             self.block_event(p, kind::block(state), 0, 0);
+            self.game_event_at(GameEvent::NoteBlockPlay, p, GameCtx::maybe(self.eng.actor));
         }
     }
 
@@ -1677,6 +1696,7 @@ impl Sim {
                     self.set_block_flags(up, kind::set_bool(other, "open", open), flags);
                 }
                 self.door_sound(state, p, open);
+                self.game_event_at(open_event(open), p, GameCtx::maybe(self.eng.actor));
             }
             Kind::TrapDoor if !name.starts_with("iron_") && !powered(state) => {
                 let open = !kind::get_bool(state, "open");
@@ -1685,11 +1705,13 @@ impl Sim {
                     self.schedule_fluid(p, behavior::WATER, 5);
                 }
                 self.trapdoor_sound(state, p, open);
+                self.game_event_at(open_event(open), p, GameCtx::maybe(self.eng.actor));
             }
             Kind::FenceGate if !powered(state) => {
                 let open = kind::get_bool(state, "open");
                 self.set_and_update(p, kind::set_bool(state, "open", !open));
                 self.gate_sound(state, p, !open);
+                self.game_event_at(open_event(!open), p, GameCtx::maybe(self.eng.actor));
             }
             Kind::Bell => self.ring_bell(state, p),
             _ => {
@@ -1699,6 +1721,7 @@ impl Sim {
                 if candle && kind::get_bool(state, "lit") {
                     self.set_block_flags(p, kind::set_bool(state, "lit", false), fl::ALL | fl::IMMEDIATE);
                     self.play(p, "block.candle.extinguish", "extinguish.candle", 1.0, 1.0);
+                    self.game_event_at(GameEvent::BlockChange, p, GameCtx::maybe(self.eng.actor));
                 }
             }
         }
@@ -1713,6 +1736,7 @@ impl Sim {
     fn ring_bell_towards(&mut self, state: u16, p: P, dir: u8) {
         self.play(p, "block.bell.use", "block.bell.hit", 2.0, 1.0);
         self.block_event(p, kind::block(state), 1, dir as i32);
+        self.game_event_at(GameEvent::BlockChange, p, GameCtx::maybe(self.eng.actor));
     }
 
     /// `BellBlock.onHit` with `requireHitFromCorrectSide`: a player's click or a projectile
@@ -1908,4 +1932,14 @@ impl Sim {
             }
         }
     }
+}
+
+/// `BLOCK_OPEN` or `BLOCK_CLOSE` (doors, trapdoors, gates).
+fn open_event(open: bool) -> GameEvent {
+    if open { GameEvent::BlockOpen } else { GameEvent::BlockClose }
+}
+
+/// `BLOCK_ACTIVATE` or `BLOCK_DEACTIVATE` (levers, buttons, plates).
+fn active_event(on: bool) -> GameEvent {
+    if on { GameEvent::BlockActivate } else { GameEvent::BlockDeactivate }
 }

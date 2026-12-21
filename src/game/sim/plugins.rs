@@ -6,10 +6,19 @@
 use super::*;
 use crate::command::args::{Arg, ParseCtx};
 use crate::command::reader::Reader;
+use crate::command::snbt::{parse_compound, to_snbt};
 use crate::command::tree::Parser;
-use crate::plugin::{self as pl, CommandSender, Ev, Queued};
+use crate::game::command_out::CmdEvent;
+use crate::game::effect;
+use crate::game::mob::{self, SpawnReason};
+use crate::game::time as wt;
+use crate::nbt::{Compound, Tag};
+use crate::plugin::{self as pl, Blast, BlockCause, CommandSender, Ev, Queued};
 use crate::text::Text;
 use commands::Origin;
+use commands::data::DataTarget;
+use explosion::Interaction;
+use std::borrow::Cow;
 
 /// Text without `§` formatting codes (the console's copy).
 fn strip_codes(s: &str) -> String {
@@ -38,22 +47,132 @@ fn state_string(state: u16) -> String {
     s
 }
 
+fn api_dim(d: Dim) -> pl::Dimension {
+    match d {
+        Dim::Overworld => pl::Dimension::Overworld,
+        Dim::Nether => pl::Dimension::Nether,
+        Dim::End => pl::Dimension::TheEnd,
+    }
+}
+
+fn game_dim(d: pl::Dimension) -> Dim {
+    match d {
+        pl::Dimension::Overworld => Dim::Overworld,
+        pl::Dimension::Nether => Dim::Nether,
+        pl::Dimension::TheEnd => Dim::End,
+    }
+}
+
+/// An id with its namespace (`diamond` is `minecraft:diamond`).
+fn namespaced(id: &str) -> String {
+    if id.contains(':') { id.to_string() } else { format!("minecraft:{id}") }
+}
+
+fn snbt(c: Compound) -> String {
+    to_snbt(&Tag::Compound(c))
+}
+
+fn parse_snbt(s: &str) -> Result<Compound, String> {
+    parse_compound(&mut Reader::new(s.trim())).map_err(|e| format!("bad data: {}", e.msg.to_plain()))
+}
+
+/// An item stack as plugins see it: the name, lore, enchantments and damage as fields,
+/// every other component as SNBT.
 fn api_stack(s: &ItemStack) -> Option<pl::ItemStack> {
-    (!s.is_empty()).then(|| pl::ItemStack { id: format!("minecraft:{}", s.info().name), count: s.count })
+    if s.is_empty() {
+        return None;
+    }
+    let mut out = pl::ItemStack {
+        id: format!("minecraft:{}", s.info().name),
+        count: s.count,
+        name: None,
+        lore: Vec::new(),
+        enchantments: Vec::new(),
+        damage: 0,
+        components: None,
+    };
+    if let Some(c) = &s.components {
+        let mut rest = Compound::new();
+        for (k, v) in &c.0 {
+            match k.as_str() {
+                "minecraft:custom_name" => out.name = Some(Text(v.clone()).to_legacy()),
+                "minecraft:lore" => {
+                    if let Tag::List(_, lines) = v {
+                        out.lore = lines.iter().map(|l| Text(l.clone()).to_legacy()).collect();
+                    }
+                }
+                "minecraft:enchantments" => {
+                    if let Tag::Compound(e) = v {
+                        // 1.21.5+ stores the map directly; older saves wrap it in "levels".
+                        for (id, level) in &e.compound("levels").unwrap_or(e).0 {
+                            out.enchantments.push(pl::Enchantment { id: id.clone(), level: level.as_i64().unwrap_or(0).clamp(0, 255) as u8 });
+                        }
+                    }
+                }
+                "minecraft:damage" => out.damage = v.as_i64().unwrap_or(0).max(0) as u32,
+                _ => {
+                    rest.insert(k.clone(), v.clone());
+                }
+            }
+        }
+        if !rest.0.is_empty() {
+            out.components = Some(snbt(rest));
+        }
+    }
+    Some(out)
 }
 
 fn game_stack(s: &pl::ItemStack) -> Result<ItemStack, String> {
     let name = s.id.strip_prefix("minecraft:").unwrap_or(&s.id);
     let id = items::item_id(name).filter(|&i| i != 0).ok_or_else(|| format!("unknown item {}", s.id))?;
-    Ok(ItemStack::new(id, s.count))
+    let mut stack = ItemStack::new(id, s.count);
+    if let Some(c) = &s.components {
+        for (k, v) in parse_snbt(c)?.0 {
+            let k = if k.starts_with('!') { k } else { namespaced(&k) };
+            stack.components.get_or_insert_with(Default::default).insert(k, v);
+        }
+    }
+    if let Some(n) = &s.name {
+        stack.set_component("custom_name", Tag::String(n.clone()));
+    }
+    if !s.lore.is_empty() {
+        stack.set_component("lore", Tag::List(8, s.lore.iter().map(|l| Tag::String(l.clone())).collect()));
+    }
+    if !s.enchantments.is_empty() {
+        let mut e = Compound::new();
+        for en in &s.enchantments {
+            e.insert(namespaced(&en.id), Tag::Int(en.level as i32));
+        }
+        stack.set_component("enchantments", Tag::Compound(e));
+    }
+    if s.damage > 0 {
+        stack.set_damage(s.damage.min(u16::MAX as u32) as u16);
+    }
+    Ok(stack)
 }
 
-fn api_loc(p: Pos) -> pl::Location {
-    pl::Location { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch }
+/// A slot's new content from a plugin (none or a count of 0 empties it).
+fn slot_stack(item: Option<&pl::ItemStack>) -> Result<ItemStack, String> {
+    match item {
+        Some(s) if s.count > 0 => game_stack(s),
+        _ => Ok(ItemStack::EMPTY),
+    }
 }
 
-fn api_pos([x, y, z]: [i32; 3]) -> pl::BlockPos {
-    pl::BlockPos { x, y, z }
+/// Plugins get coordinates to 1/4096 of a block (the step Java's own movement packets
+/// use). Bedrock sends positions as 32-bit floats at eye height, so a player standing on
+/// the ground at y = -60 arrives as -60.000001: left alone, the block that holds a
+/// player would be one off on Bedrock only.
+fn snap(v: f64) -> f64 {
+    (v * 4096.0).round() / 4096.0
+}
+
+fn api_loc(p: Pos, d: Dim) -> pl::Location {
+    pl::Location { dimension: api_dim(d), x: snap(p.x), y: snap(p.y), z: snap(p.z), yaw: p.yaw, pitch: p.pitch }
+}
+
+fn api_pos([x, y, z]: [i32; 3], d: Dim) -> pl::BlockPos {
+    pl::BlockPos { dimension: api_dim(d), x, y, z }
 }
 
 fn api_mode(g: u8) -> pl::GameMode {
@@ -63,6 +182,32 @@ fn api_mode(g: u8) -> pl::GameMode {
         3 => pl::GameMode::Spectator,
         _ => pl::GameMode::Survival,
     }
+}
+
+fn api_hand(hand: u8) -> pl::Hand {
+    if hand == 0 { pl::Hand::MainHand } else { pl::Hand::OffHand }
+}
+
+fn api_effect(e: &effect::Effect) -> pl::Effect {
+    pl::Effect { id: format!("minecraft:{}", effect::name(e.id)), amplifier: e.amplifier, duration: e.duration, particles: e.particles }
+}
+
+/// Experience points it takes to reach a level from nothing (vanilla's three formulas).
+fn xp_for_level(level: i32) -> i32 {
+    let l = level.max(0) as f64;
+    (if level <= 16 {
+        l * l + 6.0 * l
+    } else if level <= 31 {
+        2.5 * l * l - 40.5 * l + 360.0
+    } else {
+        4.5 * l * l - 162.5 * l + 2220.0
+    }) as i32
+}
+
+/// Whether plugins may keep a block from changing for this reason (the rest they only
+/// hear about: a piston's blocks are mid-move, and a player's action has its own event).
+fn cancellable(cause: BlockCause) -> bool {
+    !matches!(cause, BlockCause::Piston | BlockCause::Other)
 }
 
 impl Sim {
@@ -83,8 +228,14 @@ impl Sim {
     /// events that happened during the call are delivered.
     fn with_plugins<R>(&mut self, f: impl FnOnce(&mut pl::Runtime, &mut (dyn pl::Host + 'static)) -> R) -> Option<R> {
         let mut rt = self.plugins.begin()?;
+        // A plugin may reach into another dimension: the game goes on in this one.
+        let level = self.dim();
         let r = f(&mut rt, self);
+        if rt.has_mail() {
+            rt.deliver(self);
+        }
         self.plugins.end(rt);
+        self.enter(level);
         if std::mem::take(&mut self.plugins.commands_changed) {
             for id in self.players.all_ids().copied().collect::<Vec<_>>() {
                 self.send_commands(id);
@@ -95,6 +246,8 @@ impl Sim {
                 Queued::Join(id) => self.plugin_join(id),
                 Queued::Death(id, msg) => self.plugin_death(id, &msg),
                 Queued::Respawn(id) => self.plugin_respawn(id),
+                Queued::EntityDeath(e, killer) => self.plugin_entity_dead(&e, killer),
+                Queued::ChangeDimension(id, from) => self.plugin_changed_dimension(id, from),
                 Queued::Command(Some(id), line) => self.player_command(id, &line),
                 Queued::Command(None, line) => {
                     let saved = std::mem::take(&mut self.cmd.out);
@@ -121,7 +274,7 @@ impl Sim {
                 Edition::Java => pl::Edition::Java,
                 Edition::Bedrock => pl::Edition::Bedrock,
             },
-            location: api_loc(p.snap.pos),
+            location: api_loc(p.snap.pos, p.snap.dim),
             game_mode: api_mode(p.gamemode),
             health: p.health,
             max_health: p.attr(super::attribute::MAX_HEALTH) as f32,
@@ -129,7 +282,106 @@ impl Sim {
             level: p.xp_level,
             op_level: self.cmd.admin.level(p.snap.uuid, &p.snap.name),
             held_item: api_stack(p.inv.held()),
+            sneaking: p.env.sneaking,
         }
+    }
+
+    /// An entity of the active level (or a player anywhere) as plugins see it.
+    fn api_entity(&self, id: i32) -> Option<pl::Entity> {
+        let e = self.ent(id)?;
+        let (dim, health, max_health, name) = if let Some(p) = self.players.get(&id) {
+            (p.snap.dim, p.health, p.max_health(), Some(p.snap.name.to_string()))
+        } else if let Some(m) = self.mobs.list.get(&id) {
+            (self.dim(), m.health, m.max_health(), m.custom_name.as_ref().map(|t| Text((**t).clone()).to_legacy()))
+        } else {
+            (self.dim(), 0.0, 0.0, None)
+        };
+        let location = pl::Location { dimension: api_dim(dim), x: snap(e.pos[0]), y: snap(e.pos[1]), z: snap(e.pos[2]), yaw: e.rot[0], pitch: e.rot[1] };
+        Some(pl::Entity { id, uuid: e.uuid.to_string(), kind: e.ty.to_string(), location, health, max_health, name })
+    }
+
+    /// Make the level holding entity `id` the active one. False when nothing has that id.
+    fn plug_find(&mut self, id: i32) -> bool {
+        if self.players.contains_key(&id) {
+            self.enter_player(id);
+            return true;
+        }
+        let here = |s: &Sim| s.entities.contains_key(&id) || s.mobs.list.get(&id).is_some_and(|m| !m.removed);
+        if here(self) {
+            return true;
+        }
+        let back = self.dim();
+        for d in self.open_levels() {
+            if d != back {
+                self.enter(d);
+                if here(self) {
+                    return true;
+                }
+            }
+        }
+        self.enter(back);
+        false
+    }
+
+    /// Make a dimension the active level if it is open (plugins that only look do not
+    /// open a dimension nobody has been to).
+    fn plug_peek(&mut self, d: pl::Dimension) -> bool {
+        let d = game_dim(d);
+        let open = self.open_levels().contains(&d);
+        if open {
+            self.enter(d);
+        }
+        open
+    }
+
+    /// A block position plugins may change: inside the world and loaded.
+    fn plug_block(&mut self, pos: pl::BlockPos) -> Result<[i32; 3], String> {
+        let d = game_dim(pos.dimension);
+        if !(d.min_y()..d.max_y()).contains(&pos.y) || pos.x.abs() >= 30_000_000 || pos.z.abs() >= 30_000_000 {
+            return Err("outside the world".into());
+        }
+        self.enter(d);
+        if !self.world.is_loaded(ChunkPos::of_block(pos.x, pos.z)) {
+            return Err("that position is not loaded".into());
+        }
+        Ok([pos.x, pos.y, pos.z])
+    }
+
+    /// The live inventory of a container block (its loot unpacked), if it is one.
+    fn plug_container(&mut self, pos: pl::BlockPos) -> Result<[i32; 3], String> {
+        let at = self.plug_block(pos)?;
+        let ty = crate::data::block_entities::of_block(registry().block_of(self.world.get_block(at[0], at[1], at[2])).name);
+        if !ty.is_some_and(|t| {
+            matches!(
+                t,
+                "chest"
+                    | "trapped_chest"
+                    | "barrel"
+                    | "shulker_box"
+                    | "dispenser"
+                    | "dropper"
+                    | "crafter"
+                    | "hopper"
+                    | "furnace"
+                    | "blast_furnace"
+                    | "smoker"
+                    | "brewing_stand"
+            )
+        }) {
+            return Err("that block holds no items".into());
+        }
+        self.load_container(at);
+        self.unpack_loot(at);
+        Ok(at)
+    }
+
+    /// Run a console command for a plugin, keeping the output of the console command
+    /// this may be running inside.
+    fn plug_command(&mut self, line: &str) -> Vec<String> {
+        let saved = std::mem::take(&mut self.cmd.out);
+        let out = self.console_command(line, false);
+        self.cmd.out = saved;
+        out
     }
 
     /// Send a player the blocks at these positions again (a plugin cancelled what their
@@ -189,7 +441,8 @@ impl Sim {
         }
         let Some(p) = self.api_player(id) else { return true };
         let block = state_string(state);
-        let ok = self.with_plugins(|rt, h| rt.on_block_break(h, &p, api_pos(pos), &block)).unwrap_or(true);
+        let dim = self.dim();
+        let ok = self.with_plugins(|rt, h| rt.on_block_break(h, &p, api_pos(pos, dim), &block)).unwrap_or(true);
         if !ok {
             if let Some(pl) = self.players.get_mut(&id) {
                 pl.dig = None;
@@ -208,7 +461,8 @@ impl Sim {
         }
         let Some(p) = self.api_player(id) else { return true };
         let block = state_string(state);
-        let ok = self.with_plugins(|rt, h| rt.on_block_place(h, &p, api_pos(pos), &block)).unwrap_or(true);
+        let dim = self.dim();
+        let ok = self.with_plugins(|rt, h| rt.on_block_place(h, &p, api_pos(pos, dim), &block)).unwrap_or(true);
         if !ok {
             self.restore_blocks(id, &Self::around(pos));
             if let Some(p) = self.players.get_mut(&id) {
@@ -227,8 +481,8 @@ impl Sim {
         let slot = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
         let item = api_stack(&p.inv.slots[slot]);
         let player = self.to_api(p);
-        let h = if hand == 0 { pl::Hand::MainHand } else { pl::Hand::OffHand };
-        let ok = self.with_plugins(|rt, host| rt.on_interact(host, &player, h, item.as_ref(), block.map(api_pos))).unwrap_or(true);
+        let dim = self.dim();
+        let ok = self.with_plugins(|rt, host| rt.on_interact(host, &player, api_hand(hand), item.as_ref(), block.map(|b| api_pos(b, dim)))).unwrap_or(true);
         if !ok {
             if let Some(b) = block {
                 self.restore_blocks(id, &Self::around(b));
@@ -246,7 +500,8 @@ impl Sim {
             return true;
         }
         let Some(p) = self.api_player(id) else { return true };
-        let ok = self.with_plugins(|rt, h| rt.on_move(h, &p, api_loc(from), api_loc(to))).unwrap_or(true);
+        let dim = self.dim();
+        let ok = self.with_plugins(|rt, h| rt.on_move(h, &p, api_loc(from, dim), api_loc(to, dim))).unwrap_or(true);
         if !ok {
             if let Some(p) = self.players.get(&id) {
                 p.send(Event::Teleport(from));
@@ -285,6 +540,315 @@ impl Sim {
         }
         let Some(p) = self.api_player(id) else { return };
         self.with_plugins(|rt, h| rt.on_respawn(h, &p));
+    }
+
+    /// Someone is logging in: the reason a plugin refuses them, if one does.
+    pub(super) fn plugin_login(&mut self, name: &str, uuid: Uuid, edition: Edition, ip: Option<std::net::IpAddr>) -> Option<String> {
+        if !self.plugins.wants(Ev::Login) {
+            return None;
+        }
+        let edition = match edition {
+            Edition::Java => pl::Edition::Java,
+            Edition::Bedrock => pl::Edition::Bedrock,
+        };
+        let (uuid, ip) = (uuid.to_string(), ip.map(|a| a.to_string()));
+        self.with_plugins(|rt, h| rt.on_login(h, name, &uuid, edition, ip.as_deref())).flatten()
+    }
+
+    /// A player is running a command: false when a plugin cancelled it.
+    pub(super) fn plugin_player_command(&mut self, id: i32, line: &str) -> bool {
+        if !self.plugins.wants(Ev::PlayerCommand) {
+            return true;
+        }
+        let Some(p) = self.api_player(id) else { return true };
+        let line = line.strip_prefix('/').unwrap_or(line);
+        self.with_plugins(|rt, h| rt.on_player_command(h, &p, line)).unwrap_or(true)
+    }
+
+    /// A player right-clicked an entity: false when a plugin cancelled.
+    pub(super) fn plugin_interact_entity(&mut self, id: i32, target: i32, hand: u8) -> bool {
+        if !self.plugins.wants(Ev::InteractEntity) {
+            return true;
+        }
+        let (Some(p), Some(e)) = (self.api_player(id), self.api_entity(target)) else { return true };
+        let ok = self.with_plugins(|rt, h| rt.on_interact_entity(h, &p, &e, api_hand(hand))).unwrap_or(true);
+        if !ok {
+            // Their client may have used up the item it clicked with.
+            if let Some(p) = self.players.get_mut(&id) {
+                let slot = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
+                p.inv.dirty |= 1u64 << slot;
+            }
+        }
+        ok
+    }
+
+    /// A player starts or stops sneaking (called before the game notes it).
+    pub(super) fn plugin_sneak(&mut self, id: i32, sneaking: bool) {
+        if !self.plugins.wants(Ev::ToggleSneak) {
+            return;
+        }
+        let Some(p) = self.players.get(&id).filter(|p| p.env.sneaking != sneaking) else { return };
+        let p = pl::Player { sneaking, ..self.to_api(p) };
+        self.with_plugins(|rt, h| rt.on_toggle_sneak(h, &p, sneaking));
+    }
+
+    /// A player pressed the swap-hands key: false when a plugin cancelled.
+    pub(super) fn plugin_swap_hands(&mut self, id: i32) -> bool {
+        if !self.plugins.wants(Ev::SwapHands) {
+            return true;
+        }
+        let Some(p) = self.api_player(id) else { return true };
+        let ok = self.with_plugins(|rt, h| rt.on_swap_hands(h, &p)).unwrap_or(true);
+        if !ok {
+            if let Some(p) = self.players.get_mut(&id) {
+                p.inv.dirty |= 1u64 << p.inv.selected | 1u64 << inventory::OFFHAND;
+            }
+        }
+        ok
+    }
+
+    /// A player is throwing `stack` out of their inventory. The stack to throw: all of it,
+    /// or, when a plugin cancelled, only what no longer fits back in (None: nothing).
+    pub(super) fn plugin_drop_item(&mut self, id: i32, stack: ItemStack, scatter: bool) -> Option<ItemStack> {
+        if scatter || !self.plugins.wants(Ev::DropItem) {
+            return Some(stack);
+        }
+        let (Some(p), Some(item)) = (self.api_player(id), api_stack(&stack)) else { return Some(stack) };
+        if self.with_plugins(|rt, h| rt.on_drop_item(h, &p, &item)).unwrap_or(true) {
+            return Some(stack);
+        }
+        let rest = self.players.get_mut(&id)?.inv.add(stack);
+        (!rest.is_empty()).then_some(rest)
+    }
+
+    /// The (player, item entity) pairs plugins will not let be picked up this tick.
+    pub(super) fn plugin_pickups(&mut self) -> Vec<(i32, i32)> {
+        if !self.plugins.wants(Ev::PickupItem) {
+            return Vec::new();
+        }
+        let mut asked: Vec<(i32, i32, pl::ItemStack)> = Vec::new();
+        for p in self.players.values() {
+            if p.dead || p.gamemode == 3 {
+                continue;
+            }
+            let reach = Aabb::at([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT).inflate(1.0, 0.5, 1.0);
+            for (&eid, e) in self.entities.iter() {
+                let Body::Item { stack, pickup_delay: 0 } = &e.body else { continue };
+                if Aabb::at(e.pos, ITEM_SIZE, ITEM_SIZE).intersects(&reach) && p.inv.can_take(stack) {
+                    if let Some(item) = api_stack(stack) {
+                        asked.push((p.snap.id, eid, item));
+                    }
+                }
+            }
+        }
+        let mut denied = Vec::new();
+        for (pid, eid, item) in asked {
+            let Some(p) = self.api_player(pid) else { continue };
+            if !self.with_plugins(|rt, h| rt.on_pickup_item(h, &p, &item, eid)).unwrap_or(true) {
+                denied.push((pid, eid));
+            }
+        }
+        denied
+    }
+
+    /// A player finished eating or drinking: false when a plugin cancelled (they keep it).
+    pub(super) fn plugin_consume(&mut self, id: i32) -> bool {
+        if !self.plugins.wants(Ev::Consume) {
+            return true;
+        }
+        let Some(pl) = self.players.get(&id) else { return true };
+        let Some(u) = &pl.using else { return true };
+        let slot = if u.hand == 0 { pl.inv.selected } else { inventory::OFFHAND };
+        let Some(item) = api_stack(&pl.inv.slots[slot]) else { return true };
+        let p = self.to_api(pl);
+        if self.with_plugins(|rt, h| rt.on_consume(h, &p, &item)).unwrap_or(true) {
+            return true;
+        }
+        if let Some(pl) = self.players.get_mut(&id) {
+            pl.using = None;
+            // Their client ate it already: the item and the hunger bar go out again.
+            pl.inv.dirty |= 1u64 << slot;
+            pl.health_dirty = true;
+        }
+        self.broadcast(Event::Using { id, hand: None });
+        false
+    }
+
+    /// A player's game mode is changing: false when a plugin cancelled.
+    pub(in crate::game::sim) fn plugin_game_mode(&mut self, id: i32, g: u8) -> bool {
+        if !self.plugins.wants(Ev::GameModeChange) {
+            return true;
+        }
+        let Some(p) = self.api_player(id) else { return true };
+        self.with_plugins(|rt, h| rt.on_game_mode_change(h, &p, api_mode(g))).unwrap_or(true)
+    }
+
+    /// A player arrived in another dimension.
+    pub(super) fn plugin_change_dimension(&mut self, id: i32, from: Dim) {
+        if !self.plugins.subscribed(Ev::ChangeDimension) {
+            return;
+        }
+        if self.plugins.busy() {
+            return self.plugins.queue.push(Queued::ChangeDimension(id, api_dim(from)));
+        }
+        self.plugin_changed_dimension(id, api_dim(from));
+    }
+
+    fn plugin_changed_dimension(&mut self, id: i32, from: pl::Dimension) {
+        if let Some(p) = self.api_player(id) {
+            self.with_plugins(|rt, h| rt.on_change_dimension(h, &p, from));
+        }
+    }
+
+    // ---------- entities ----------
+
+    /// A mob (or projectile, or anything else in the mob store) just entered the world:
+    /// a plugin may take it out again. Mobs loaded from disk are not news.
+    pub(super) fn plugin_mob_spawn(&mut self, id: i32) {
+        if !self.plugins.wants(Ev::EntitySpawn) {
+            return;
+        }
+        if !self.mobs.list.get(&id).is_some_and(|m| !matches!(m.spawn_reason, SpawnReason::Load | SpawnReason::Dimension)) {
+            return;
+        }
+        let Some(e) = self.api_entity(id) else { return };
+        if !self.with_plugins(|rt, h| rt.on_entity_spawn(h, &e)).unwrap_or(true) {
+            if let Some(m) = self.mobs.list.get_mut(&id) {
+                m.removed = true;
+            }
+        }
+    }
+
+    /// An item, experience orb or lit TNT is in the world's list but not yet shown to
+    /// anyone: false when a plugin cancelled (the caller takes it out again). Falling
+    /// blocks are not asked about (their block is already gone; `on-block-change` covers
+    /// them).
+    pub(super) fn plugin_entity_spawn(&mut self, id: i32) -> bool {
+        if matches!(self.entities.get(&id).map(|e| &e.body), None | Some(Body::Falling(_))) {
+            return true;
+        }
+        let Some(e) = self.api_entity(id) else { return true };
+        self.with_plugins(|rt, h| rt.on_entity_spawn(h, &e)).unwrap_or(true)
+    }
+
+    /// A mob is about to be hurt: false when a plugin cancelled.
+    pub(super) fn plugin_entity_damage(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>) -> bool {
+        if !self.plugins.wants(Ev::EntityDamage) {
+            return true;
+        }
+        let Some(e) = self.api_entity(id) else { return true };
+        let cause = format!("minecraft:{}", kind.name());
+        self.with_plugins(|rt, h| rt.on_entity_damage(h, &e, amount, &cause, attacker)).unwrap_or(true)
+    }
+
+    /// A mob's death animation starts (entity event 3, which other entities use for
+    /// other things: only a mob that was hurt to death counts).
+    pub(super) fn plugin_entity_death(&mut self, id: i32) {
+        if !self.plugins.subscribed(Ev::EntityDeath) {
+            return;
+        }
+        let Some(m) = self.mobs.list.get(&id).filter(|m| m.health <= 0.0 && m.last_damage.is_some()) else { return };
+        let killer = m.last_damage.as_ref().and_then(|d| d.attacker).or(m.last_hurt_by_mob);
+        let Some(e) = self.api_entity(id) else { return };
+        if self.plugins.busy() {
+            return self.plugins.queue.push(Queued::EntityDeath(Box::new(e), killer));
+        }
+        self.plugin_entity_dead(&e, killer);
+    }
+
+    fn plugin_entity_dead(&mut self, e: &pl::Entity, killer: Option<i32>) {
+        self.with_plugins(|rt, h| rt.on_entity_death(h, e, killer));
+    }
+
+    // ---------- the world ----------
+
+    /// Something is about to explode. None: a plugin cancelled it; otherwise how it
+    /// treats blocks and whether it starts fires (a plugin may have it keep the blocks).
+    pub(super) fn plugin_explode(
+        &mut self,
+        center: [f64; 3],
+        power: f32,
+        source: Option<i32>,
+        interaction: Interaction,
+        fire: bool,
+    ) -> Option<(Interaction, bool)> {
+        if !self.plugins.wants(Ev::Explode) {
+            return Some((interaction, fire));
+        }
+        let at = pl::Location { dimension: api_dim(self.dim()), x: center[0], y: center[1], z: center[2], yaw: 0.0, pitch: 0.0 };
+        // Primed TNT is gone by the time it explodes: `plugin_fuse_out` kept what it was.
+        let gone = self.plugins.exploding.take();
+        let source = source.and_then(|id| self.api_entity(id).or_else(|| gone.filter(|e| e.id == id).map(|e| *e)));
+        match self.with_plugins(|rt, h| rt.on_explode(h, at, power, source.as_ref())).unwrap_or(Blast::Allow) {
+            Blast::Allow => Some((interaction, fire)),
+            Blast::KeepBlocks => Some((Interaction::None, false)),
+            Blast::Cancel => None,
+        }
+    }
+
+    /// An entity that removes itself just before it explodes (primed TNT): remember what
+    /// it was, for `on-explode`.
+    pub(super) fn plugin_fuse_out(&mut self, id: i32) {
+        if self.plugins.wants(Ev::Explode) {
+            self.plugins.exploding = self.api_entity(id).map(Box::new);
+        }
+    }
+
+    /// The blocks an explosion is about to break: plugins are asked about each one, and
+    /// those they keep are left out. While the explosion then breaks the rest, the cause
+    /// is `Explosion`, which `plugin_block_change` takes as already asked; the caller
+    /// puts back the cause returned here when it is done.
+    pub(super) fn plugin_blast_blocks<'a>(&mut self, blocks: &'a [[i32; 3]]) -> (Cow<'a, [[i32; 3]]>, Option<BlockCause>) {
+        let was = self.plugins.cause;
+        if !self.plugins.wants(Ev::BlockChange) {
+            return (Cow::Borrowed(blocks), was);
+        }
+        let dim = self.dim();
+        let asked: Vec<([i32; 3], String)> =
+            blocks.iter().map(|&p| (p, self.bs(p))).filter(|(_, s)| !registry().info(*s).has(flag::AIR)).map(|(p, s)| (p, state_string(s))).collect();
+        let kept: HashSet<[i32; 3]> = self
+            .with_plugins(|rt, h| {
+                asked.iter().filter(|(p, old)| !rt.on_block_change(h, api_pos(*p, dim), old, "minecraft:air", BlockCause::Explosion)).map(|(p, _)| *p).collect()
+            })
+            .unwrap_or_default();
+        self.plugins.cause = Some(BlockCause::Explosion);
+        if kept.is_empty() {
+            return (Cow::Borrowed(blocks), was);
+        }
+        (Cow::Owned(blocks.iter().copied().filter(|p| !kept.contains(p)).collect()), was)
+    }
+
+    /// The block at `p` is about to become `new` (the one place every block change goes
+    /// through): false when a plugin keeps it as it is.
+    pub(super) fn plugin_block_change(&mut self, p: [i32; 3], new: u16) -> bool {
+        if self.plugins.approved.take() == Some(p) {
+            return true;
+        }
+        let cause = self.plugins.cause.unwrap_or(BlockCause::Other);
+        if cause == BlockCause::Explosion {
+            return true;
+        }
+        let old = self.world.get_block(p[0], p[1], p[2]);
+        if old == new {
+            return true;
+        }
+        let (pos, old, new) = (api_pos(p, self.dim()), state_string(old), state_string(new));
+        self.with_plugins(|rt, h| rt.on_block_change(h, pos, &old, &new, cause)).unwrap_or(true) || !cancellable(cause)
+    }
+
+    /// The block at `p` is about to be destroyed by the world (its drops come first):
+    /// false when a plugin keeps it. The change itself is then not asked about again.
+    pub(super) fn plugin_block_destroy(&mut self, p: [i32; 3], state: u16) -> bool {
+        let cause = self.plugins.cause.unwrap_or(BlockCause::Other);
+        if cause == BlockCause::Explosion {
+            return true;
+        }
+        let (pos, old, new) = (api_pos(p, self.dim()), state_string(state), state_string(crate::game::fluid::legacy_block(state)));
+        let ok = self.with_plugins(|rt, h| rt.on_block_change(h, pos, &old, &new, cause)).unwrap_or(true) || !cancellable(cause);
+        if ok {
+            self.plugins.approved = Some(p);
+        }
+        ok
     }
 
     /// Run plugin timers that are due (every tick, also while nobody is online).
@@ -392,6 +956,20 @@ impl Sim {
 
 /// What plugins may do, done the way the game's own commands do it.
 impl pl::Host for Sim {
+    fn server_info(&self) -> pl::ServerInfo {
+        pl::ServerInfo {
+            version: env!("CARGO_PKG_VERSION").into(),
+            java_version: crate::java::VERSION_NAME.into(),
+            bedrock_version: crate::bedrock::VERSION_NAME.into(),
+            max_players: self.s.max_players as u32,
+            seed: self.cmd.seed,
+            view_distance: self.s.view_distance.max(0) as u32,
+            online_mode: self.s.cmd.online_mode,
+        }
+    }
+
+    // ---------- players ----------
+
     fn players(&self) -> Vec<pl::Player> {
         let mut v: Vec<pl::Player> = self.players.all().map(|p| self.to_api(p)).collect();
         v.sort_by_key(|p| p.id);
@@ -406,9 +984,14 @@ impl pl::Host for Sim {
         self.players.all().find(|p| p.snap.name.eq_ignore_ascii_case(name)).map(|p| self.to_api(p))
     }
 
+    fn player_by_uuid(&self, uuid: &str) -> Option<pl::Player> {
+        let uuid = Uuid::parse_str(uuid).ok()?;
+        self.players.all().find(|p| p.snap.uuid == uuid).map(|p| self.to_api(p))
+    }
+
     fn broadcast(&mut self, msg: &str) {
         log::info!("{}", strip_codes(msg));
-        broadcast_to(&self.players, Event::Chat(msg.into()));
+        self.broadcast_all(Event::Chat(msg.into()));
     }
 
     fn send_message(&mut self, id: i32, msg: &str) {
@@ -424,7 +1007,7 @@ impl pl::Host for Sim {
     }
 
     fn send_title(&mut self, id: i32, title: &str, subtitle: &str, [fade_in, stay, fade_out]: [u32; 3]) {
-        use crate::game::command_out::{CmdEvent, TitleKind};
+        use crate::game::command_out::TitleKind;
         let Some(p) = self.players.get(&id) else { return };
         let ticks = |t: u32| t.min(i32::MAX as u32) as i32;
         p.send(Event::Cmd(Arc::new(CmdEvent::TitleTimes { fade_in: ticks(fade_in), stay: ticks(stay), fade_out: ticks(fade_out) })));
@@ -443,8 +1026,15 @@ impl pl::Host for Sim {
     }
 
     fn teleport(&mut self, id: i32, to: pl::Location) {
+        let (d, pos, rot) = (game_dim(to.dimension), [to.x, to.y, to.z], Some([to.yaw, to.pitch]));
         if self.players.contains_key(&id) {
-            self.teleport_ent(id, [to.x, to.y, to.z], Some([to.yaw, to.pitch]));
+            self.enter_player(id);
+            if !self.teleport_across(id, d, pos, rot) {
+                self.teleport_ent(id, pos, rot);
+            }
+        } else if self.plug_find(id) && self.dim() == d {
+            // Other entities stay in their dimension for now.
+            self.teleport_ent(id, pos, rot);
         }
     }
 
@@ -455,19 +1045,28 @@ impl pl::Host for Sim {
             pl::GameMode::Adventure => 2,
             pl::GameMode::Spectator => 3,
         };
+        self.enter_player(id);
         self.set_gamemode(id, g);
     }
 
     fn set_health(&mut self, id: i32, health: f32) {
-        let Some(p) = self.players.get_mut(&id) else { return };
-        if p.dead {
+        if !self.plug_find(id) {
             return;
         }
-        if health <= 0.0 {
-            self.die(id, DamageKind::Generic, None, 0.0);
-        } else {
-            p.health = health.min(p.max_health());
-            p.health_dirty = true;
+        if let Some(p) = self.players.get_mut(&id) {
+            if p.dead {
+                return;
+            }
+            if health <= 0.0 {
+                self.die(id, DamageKind::Generic, None, 0.0);
+            } else {
+                p.health = health.min(p.max_health());
+                p.health_dirty = true;
+            }
+        } else if health <= 0.0 {
+            self.hurt_mob(id, f32::MAX, DamageKind::Kill, None);
+        } else if let Some(m) = self.mob_mut(id) {
+            m.set_health(health.min(m.max_health()));
         }
     }
 
@@ -478,11 +1077,99 @@ impl pl::Host for Sim {
         }
     }
 
+    fn set_experience(&mut self, id: i32, level: i32, progress: f32) {
+        if let Some(p) = self.players.get_mut(&id) {
+            p.xp_level = level;
+            p.xp_progress = progress.min(0.9999);
+            p.xp_total = xp_for_level(level) + (p.xp_progress * Player::xp_needed(level) as f32) as i32;
+            p.xp_dirty = true;
+        }
+    }
+
+    fn give_experience(&mut self, id: i32, points: i32) {
+        let Some(p) = self.players.get_mut(&id) else { return };
+        if points >= 0 {
+            p.give_xp(points);
+        } else {
+            // Take points away, down through the levels.
+            let mut have = (xp_for_level(p.xp_level) + (p.xp_progress * Player::xp_needed(p.xp_level) as f32) as i32 + points).max(0);
+            p.xp_total = have;
+            p.xp_level = 0;
+            while have >= Player::xp_needed(p.xp_level) {
+                have -= Player::xp_needed(p.xp_level);
+                p.xp_level += 1;
+            }
+            p.xp_progress = have as f32 / Player::xp_needed(p.xp_level) as f32;
+        }
+        p.xp_dirty = true;
+    }
+
+    // ---------- effects ----------
+
+    fn add_effect(&mut self, id: i32, e: &pl::Effect) -> bool {
+        let Some(which) = effect::by_name(&e.id) else { return false };
+        if !self.plug_find(id) {
+            return false;
+        }
+        let instant = effect::is_instant(which);
+        let mut eff = effect::Effect::new(
+            which,
+            if e.duration < 0 {
+                -1
+            } else if instant {
+                1
+            } else {
+                e.duration.max(1)
+            },
+            e.amplifier,
+        );
+        eff.particles = e.particles;
+        if !self.players.contains_key(&id) {
+            self.mob_add_effect(id, eff)
+        } else if instant {
+            self.apply_now_or_add(id, eff);
+            true
+        } else {
+            Sim::add_effect(self, id, eff)
+        }
+    }
+
+    fn remove_effect(&mut self, id: i32, e: &str) -> bool {
+        let Some(which) = effect::by_name(e) else { return false };
+        if !self.plug_find(id) {
+            return false;
+        }
+        if self.players.contains_key(&id) { Sim::remove_effect(self, id, which) } else { self.mob_remove_effect(id, which) }
+    }
+
+    fn clear_effects(&mut self, id: i32) {
+        if self.plug_find(id) {
+            if self.players.contains_key(&id) {
+                Sim::clear_effects(self, id);
+            } else {
+                self.mob_clear_effects(id);
+            }
+        }
+    }
+
+    fn effects(&mut self, id: i32) -> Vec<pl::Effect> {
+        if !self.plug_find(id) {
+            return Vec::new();
+        }
+        match self.players.get(&id) {
+            Some(p) => p.effects.iter().map(api_effect).collect(),
+            None => self.mob(id).map(|m| m.effects.iter().map(api_effect).collect()).unwrap_or_default(),
+        }
+    }
+
+    // ---------- items ----------
+
     fn give_item(&mut self, id: i32, item: &pl::ItemStack) -> Result<(), String> {
         let proto = game_stack(&pl::ItemStack { count: 1, ..item.clone() })?;
         if !self.players.contains_key(&id) {
             return Err("that player is not online".into());
         }
+        self.enter_player(id);
         let max = proto.max_stack().max(1) as u32;
         let mut remaining = item.count as u32;
         while remaining > 0 {
@@ -502,6 +1189,23 @@ impl pl::Host for Sim {
         Ok(())
     }
 
+    fn take_item(&mut self, id: i32, item: &str, count: u32) -> u32 {
+        let Some(want) = items::item_id(item.strip_prefix("minecraft:").unwrap_or(item)).filter(|&i| i != 0) else { return 0 };
+        let Some(p) = self.players.get_mut(&id) else { return 0 };
+        let mut left = count;
+        for i in 0..=inventory::OFFHAND {
+            if left == 0 {
+                break;
+            }
+            if p.inv.slots[i].id == want && !p.inv.slots[i].is_empty() {
+                let n = (p.inv.slots[i].count as u32).min(left);
+                p.inv.remove(i, n as u8);
+                left -= n;
+            }
+        }
+        count - left
+    }
+
     fn inventory(&self, id: i32) -> Vec<Option<pl::ItemStack>> {
         self.players.get(&id).map(|p| p.inv.slots[..=inventory::OFFHAND].iter().map(api_stack).collect()).unwrap_or_default()
     }
@@ -510,27 +1214,192 @@ impl pl::Host for Sim {
         if slot as usize > inventory::OFFHAND {
             return Err(format!("slot {slot} is not 0..=40"));
         }
-        let stack = match item {
-            Some(s) if s.count > 0 => game_stack(s)?,
-            _ => ItemStack::EMPTY,
-        };
+        let stack = slot_stack(item)?;
         let p = self.players.get_mut(&id).ok_or("that player is not online")?;
         p.inv.set(slot as usize, stack);
         Ok(())
     }
 
-    fn get_block(&self, pos: pl::BlockPos) -> String {
+    fn ender_chest(&self, id: i32) -> Vec<Option<pl::ItemStack>> {
+        self.players.get(&id).map(|p| p.ender.iter().map(api_stack).collect()).unwrap_or_default()
+    }
+
+    fn set_ender_slot(&mut self, id: i32, slot: u8, item: Option<&pl::ItemStack>) -> Result<(), String> {
+        let stack = slot_stack(item)?;
+        let p = self.players.get_mut(&id).ok_or("that player is not online")?;
+        let n = p.ender.len();
+        *p.ender.get_mut(slot as usize).ok_or_else(|| format!("slot {slot} is not 0..{n}"))? = stack;
+        p.ender_version = p.ender_version.wrapping_add(1);
+        Ok(())
+    }
+
+    fn container(&mut self, pos: pl::BlockPos) -> Option<Vec<Option<pl::ItemStack>>> {
+        let at = self.plug_container(pos).ok()?;
+        self.containers.get(&at).map(|c| c.items.iter().map(api_stack).collect())
+    }
+
+    fn set_container_slot(&mut self, pos: pl::BlockPos, slot: u32, item: Option<&pl::ItemStack>) -> Result<(), String> {
+        let stack = slot_stack(item)?;
+        let at = self.plug_container(pos)?;
+        let c = self.containers.get_mut(&at).ok_or("that block holds no items")?;
+        let n = c.items.len();
+        *c.items.get_mut(slot as usize).ok_or_else(|| format!("slot {slot} is not 0..{n}"))? = stack;
+        c.version = c.version.wrapping_add(1);
+        // Comparators read containers.
+        self.contents_changed(at);
+        self.send_block_changes();
+        Ok(())
+    }
+
+    // ---------- entities ----------
+
+    fn entity(&mut self, id: i32) -> Option<pl::Entity> {
+        if self.plug_find(id) { self.api_entity(id) } else { None }
+    }
+
+    fn entities(&mut self, dimension: pl::Dimension) -> Vec<pl::Entity> {
+        if !self.plug_peek(dimension) {
+            return Vec::new();
+        }
+        self.all_ents(false).iter().filter_map(|e| self.api_entity(e.id)).collect()
+    }
+
+    fn entities_near(&mut self, center: pl::Location, radius: f64) -> Vec<pl::Entity> {
+        if !self.plug_peek(center.dimension) {
+            return Vec::new();
+        }
+        let at = [center.x, center.y, center.z];
+        let near = |p: [f64; 3]| (0..3).map(|i| (p[i] - at[i]).powi(2)).sum::<f64>() <= radius * radius;
+        self.all_ents(false).iter().filter(|e| near(e.pos)).filter_map(|e| self.api_entity(e.id)).collect()
+    }
+
+    fn spawn_entity(&mut self, kind: &str, at: pl::Location, data: Option<&str>) -> Result<i32, String> {
+        let short = kind.strip_prefix("minecraft:").unwrap_or(kind);
+        let ty = mob::types::by_name(short).ok_or_else(|| format!("unknown entity {kind}"))?;
+        if !mob::types::get(ty).has(mob::MobType::SUMMON) {
+            return Err(format!("{kind} cannot be spawned"));
+        }
+        let mut nbt = match data {
+            Some(d) => parse_snbt(d)?,
+            None => Compound::new(),
+        };
+        let dim = game_dim(at.dimension);
+        self.enter(dim);
+        if matches!(short, "item" | "experience_orb" | "tnt" | "falling_block") {
+            // These live in the world's own entity list, which `/summon` knows how to fill.
+            let before = self.entities.keys().copied().max().unwrap_or(0);
+            let data = if nbt.0.is_empty() { String::new() } else { format!(" {}", snbt(nbt)) };
+            let out = self.plug_command(&format!("execute in {} run summon minecraft:{short} {} {} {}{data}", dim.key(), at.x, at.y, at.z));
+            self.enter(dim);
+            return match self.entities.keys().copied().max() {
+                Some(id) if id > before => Ok(id),
+                _ => Err(out.join(" ")),
+            };
+        }
+        let plain = nbt.0.is_empty();
+        if !plain && nbt.get("Rotation").is_none() {
+            nbt.insert("Rotation", Tag::List(5, vec![Tag::Float(at.yaw), Tag::Float(at.pitch)]));
+        }
+        let id = self.summon_nbt(short, [at.x, at.y, at.z], &nbt).ok_or_else(|| format!("{kind} could not be spawned there"))?;
+        if plain {
+            if let Some(m) = self.mob_mut(id) {
+                m.yaw = mob::wrap_degrees(at.yaw);
+                (m.head_yaw, m.body_yaw) = (m.yaw, m.yaw);
+            }
+        }
+        Ok(id)
+    }
+
+    fn drop_item(&mut self, item: &pl::ItemStack, at: pl::Location) -> Result<i32, String> {
+        let stack = game_stack(item)?;
+        if stack.is_empty() {
+            return Err("an empty stack cannot be dropped".into());
+        }
+        self.enter(game_dim(at.dimension));
+        Ok(self.spawn_entity([at.x, at.y, at.z], [0.0; 3], Body::Item { stack, pickup_delay: 10 }))
+    }
+
+    fn remove_entity(&mut self, id: i32) -> bool {
+        if self.players.contains_key(&id) || !self.plug_find(id) {
+            return false;
+        }
+        if let Some(m) = self.mobs.list.get_mut(&id) {
+            m.removed = true;
+        } else if self.entities.remove(&id).is_some() {
+            Sim::broadcast(self, Event::EntitiesRemoved(vec![id]));
+        }
+        true
+    }
+
+    fn damage(&mut self, id: i32, amount: f32, attacker: Option<i32>) -> bool {
+        if !self.plug_find(id) {
+            return false;
+        }
+        let kind = match attacker {
+            Some(a) if self.players.contains_key(&a) => DamageKind::PlayerAttack,
+            Some(_) => DamageKind::MobAttack,
+            None => DamageKind::Generic,
+        };
+        if self.players.contains_key(&id) { self.hurt(id, amount, kind, attacker, 0.0) } else { self.hurt_mob(id, amount, kind, attacker) }
+    }
+
+    fn entity_data(&mut self, id: i32) -> Option<String> {
+        if !self.plug_find(id) {
+            return None;
+        }
+        self.ent_nbt(id).map(snbt)
+    }
+
+    fn merge_entity_data(&mut self, id: i32, data: &str) -> Result<(), String> {
+        let patch = parse_snbt(data)?;
+        if self.players.contains_key(&id) {
+            return Err("a player's data cannot be changed this way".into());
+        }
+        if !self.plug_find(id) {
+            return Err("no such entity".into());
+        }
+        let mut root = self.ent_nbt(id).ok_or("no such entity")?;
+        commands::data::merge(&mut root, &patch);
+        self.data_put_root(&DataTarget::Entity(id), root).map_err(|e| e.msg.to_plain())
+    }
+
+    fn set_entity_name(&mut self, id: i32, name: Option<&str>) {
+        if self.plug_find(id) {
+            if let Some(m) = self.mob_mut(id) {
+                m.set_custom_name(name.map(|n| Arc::new(Tag::String(n.to_string()))));
+            }
+        }
+    }
+
+    fn velocity(&mut self, id: i32) -> Option<pl::Vec3> {
+        if !self.plug_find(id) {
+            return None;
+        }
+        self.entity_velocity(id).map(|[x, y, z]| pl::Vec3 { x, y, z })
+    }
+
+    fn set_velocity(&mut self, id: i32, v: pl::Vec3) {
+        if !self.plug_find(id) {
+            return;
+        }
+        match self.players.get(&id) {
+            // A player's own client moves them: it is told to take this speed.
+            Some(p) => p.send(Event::Velocity([v.x, v.y, v.z])),
+            None => self.set_entity_velocity(id, [v.x, v.y, v.z]),
+        }
+    }
+
+    // ---------- blocks ----------
+
+    fn get_block(&mut self, pos: pl::BlockPos) -> String {
+        if !self.plug_peek(pos.dimension) {
+            return "minecraft:air".into();
+        }
         state_string(self.world.get_block(pos.x, pos.y, pos.z))
     }
 
     fn set_block(&mut self, pos: pl::BlockPos, block: &str) -> Result<(), String> {
-        let at = [pos.x, pos.y, pos.z];
-        if !(MIN_Y..MIN_Y + crate::world::HEIGHT).contains(&pos.y) || pos.x.abs() >= 30_000_000 || pos.z.abs() >= 30_000_000 {
-            return Err("outside the world".into());
-        }
-        if !self.world.is_loaded(ChunkPos::of_block(pos.x, pos.z)) {
-            return Err("that position is not loaded".into());
-        }
+        let at = self.plug_block(pos)?;
         let Ok(Arg::Block(b)) = crate::command::args::parse(&Parser::BlockState, &mut Reader::new(block), &ParseCtx { level: 4 }) else {
             return Err(format!("unknown block {block}"));
         };
@@ -541,21 +1410,176 @@ impl pl::Host for Sim {
         Ok(())
     }
 
-    fn spawn_location(&self) -> pl::Location {
-        let (x, y, z) = self.world.spawn();
-        pl::Location { x, y, z, yaw: 0.0, pitch: 0.0 }
+    fn break_block(&mut self, pos: pl::BlockPos, drops: bool) -> bool {
+        let Ok(at) = self.plug_block(pos) else { return false };
+        let broke = self.destroy_block_world(at, drops, 512);
+        self.send_block_changes();
+        broke
     }
 
+    fn block_data(&mut self, pos: pl::BlockPos) -> Option<String> {
+        let at = self.plug_block(pos).ok()?;
+        self.data_get_root(&DataTarget::Block(at)).ok().map(snbt)
+    }
+
+    fn merge_block_data(&mut self, pos: pl::BlockPos, data: &str) -> Result<(), String> {
+        let patch = parse_snbt(data)?;
+        let target = DataTarget::Block(self.plug_block(pos)?);
+        let mut root = self.data_get_root(&target).map_err(|_| "that block has no data".to_string())?;
+        commands::data::merge(&mut root, &patch);
+        self.data_put_root(&target, root).map_err(|e| e.msg.to_plain())
+    }
+
+    fn highest_block(&mut self, dimension: pl::Dimension, x: i32, z: i32) -> Option<i32> {
+        if !self.plug_peek(dimension) {
+            return None;
+        }
+        let col = ((z & 15) * 16 + (x & 15)) as usize;
+        let h = self.world.with_loaded_chunk(ChunkPos::of_block(x, z), |c| c.heightmaps[crate::world::chunk::HM_WORLD_SURFACE][col])?;
+        (h > 0).then(|| h as i32 + MIN_Y - 1)
+    }
+
+    fn biome(&mut self, pos: pl::BlockPos) -> String {
+        let id = if self.plug_peek(pos.dimension) {
+            let y = (pos.y - MIN_Y).clamp(0, crate::world::HEIGHT - 1);
+            self.world.with_loaded_chunk(ChunkPos::of_block(pos.x, pos.z), |c| c.biome_at(pos.x & 15, y, pos.z & 15))
+        } else {
+            None
+        };
+        format!("minecraft:{}", id.and_then(|i| registry().biomes.get(i as usize)).map_or("plains", |b| b.0))
+    }
+
+    fn is_loaded(&mut self, pos: pl::BlockPos) -> bool {
+        self.plug_peek(pos.dimension) && self.world.is_loaded(ChunkPos::of_block(pos.x, pos.z))
+    }
+
+    // ---------- the world ----------
+
+    fn spawn_location(&self) -> pl::Location {
+        let (x, y, z) = self.worlds.overworld.spawn();
+        pl::Location { dimension: pl::Dimension::Overworld, x, y, z, yaw: 0.0, pitch: 0.0 }
+    }
+
+    fn time_of_day(&self) -> u32 {
+        self.clock_ticks(wt::OVERWORLD).rem_euclid(24000) as u32
+    }
+
+    fn set_time_of_day(&mut self, ticks: u32) {
+        // Forward to the next time the clock shows this, so days never run backwards.
+        let total = self.clock_ticks(wt::OVERWORLD);
+        let ahead = (ticks as i64 - total.rem_euclid(24000)).rem_euclid(24000);
+        self.set_clock(wt::OVERWORLD, total + ahead);
+    }
+
+    fn game_time(&self) -> u64 {
+        self.worlds.overworld.game_time()
+    }
+
+    fn weather(&self) -> pl::Weather {
+        let w = &self.time.weather;
+        if w.raining && w.thundering {
+            pl::Weather::Thunder
+        } else if w.raining {
+            pl::Weather::Rain
+        } else {
+            pl::Weather::Clear
+        }
+    }
+
+    fn set_weather(&mut self, weather: pl::Weather, duration: Option<u32>) {
+        let pick = |range: (i32, i32)| duration.map_or_else(|| wt::sample(range), |d| d as i32);
+        match weather {
+            pl::Weather::Clear => Sim::set_weather(self, pick(wt::RAIN_DELAY), 0, false, false),
+            pl::Weather::Rain => Sim::set_weather(self, 0, pick(wt::RAIN_DURATION), true, false),
+            pl::Weather::Thunder => Sim::set_weather(self, 0, pick(wt::THUNDER_DURATION), true, true),
+        }
+    }
+
+    fn game_rule(&self, name: &str) -> Option<String> {
+        let short = name.strip_prefix("minecraft:").unwrap_or(name);
+        let i = crate::game::rules::find(short)?;
+        let v = self.rules.get(short);
+        Some(if crate::game::rules::RULES[i].1 { (v != 0).to_string() } else { v.to_string() })
+    }
+
+    fn set_game_rule(&mut self, name: &str, value: &str) -> Result<(), String> {
+        let short = name.strip_prefix("minecraft:").unwrap_or(name);
+        let i = crate::game::rules::find(short).ok_or_else(|| format!("unknown game rule {name}"))?;
+        let v = if crate::game::rules::RULES[i].1 {
+            match value {
+                "true" => 1,
+                "false" => 0,
+                _ => return Err(format!("{name} is true or false")),
+            }
+        } else {
+            value.parse::<i32>().map_err(|_| format!("{name} is a whole number"))?
+        };
+        if v != self.rules.get(short) {
+            // Through the command, which also tells clients about the rules they act on.
+            self.plug_command(&format!("gamerule {short} {value}"));
+        }
+        Ok(())
+    }
+
+    fn explode(&mut self, at: pl::Location, power: f32, fire: bool, break_blocks: bool) {
+        self.enter(game_dim(at.dimension));
+        Sim::explode(self, [at.x, at.y, at.z], power, fire, if break_blocks { Interaction::Tnt } else { Interaction::None }, None, None);
+    }
+
+    fn strike_lightning(&mut self, at: pl::Location, effect_only: bool) {
+        self.enter(game_dim(at.dimension));
+        Sim::strike_lightning(self, [at.x, at.y, at.z], None, effect_only);
+    }
+
+    fn play_sound(&mut self, sound: &str, at: pl::Location, volume: f32, pitch: f32, only: Option<i32>) {
+        let (dim, pos) = (game_dim(at.dimension), [at.x, at.y, at.z]);
+        let ev = Arc::new(CmdEvent::Sound { id: namespaced(sound), category: 0, pos, volume, pitch, seed: fastrand::i64(..) });
+        // Louder sounds carry further, as vanilla's do.
+        let range = 16.0 * (volume as f64).max(1.0);
+        for p in self.players.all() {
+            let d: f64 = [p.snap.pos.x - pos[0], p.snap.pos.y - pos[1], p.snap.pos.z - pos[2]].iter().map(|v| v * v).sum();
+            if p.snap.dim == dim && only.is_none_or(|o| o == p.snap.id) && (only.is_some() || d <= range * range) {
+                p.send(Event::Cmd(ev.clone()));
+            }
+        }
+    }
+
+    fn spawn_particle(&mut self, particle: &str, at: pl::Location, count: u32, spread: pl::Vec3, speed: f32, only: Option<i32>) -> Result<(), String> {
+        use crate::game::particle;
+        // Options follow the name as SNBT: `minecraft:dust{color:[1.0,0.0,0.0],scale:1.0}`.
+        let (name, options) = match particle.find('{') {
+            Some(i) => (&particle[..i], Some(parse_snbt(&particle[i..])?)),
+            None => (particle, None),
+        };
+        let ty = particle::by_name(&namespaced(name.trim())).ok_or_else(|| format!("unknown particle {name}"))?;
+        let shown = particle::parse(ty, options.as_ref()).map_err(|e| format!("bad options for {name}: {e}"))?;
+        let (dim, pos) = (game_dim(at.dimension), [at.x, at.y, at.z]);
+        let ev = Arc::new(CmdEvent::Particle {
+            particle: shown,
+            force: false,
+            pos,
+            delta: [spread.x as f32, spread.y as f32, spread.z as f32],
+            speed,
+            count: count as i32,
+        });
+        for p in self.players.all() {
+            let d: f64 = [p.snap.pos.x - pos[0], p.snap.pos.y - pos[1], p.snap.pos.z - pos[2]].iter().map(|v| v * v).sum();
+            if p.snap.dim == dim && only.is_none_or(|o| o == p.snap.id) && d <= 32.0 * 32.0 {
+                p.send(Event::Cmd(ev.clone()));
+            }
+        }
+        Ok(())
+    }
+
+    // ---------- commands ----------
+
     fn run_command(&mut self, line: &str) -> Vec<String> {
-        // Keep the output of the console command this may be running inside.
-        let saved = std::mem::take(&mut self.cmd.out);
-        let out = self.console_command(line, false);
-        self.cmd.out = saved;
-        out
+        self.plug_command(line)
     }
 
     fn run_command_as(&mut self, id: i32, line: &str) {
         if self.players.contains_key(&id) {
+            self.enter_player(id);
             self.player_command(id, line);
         }
     }

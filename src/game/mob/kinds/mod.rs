@@ -124,6 +124,8 @@ pub enum Kind {
     Lightning(Box<super::lightning::Bolt>),
     /// The ender dragon's phases, body parts and flight history (`mob::dragon`).
     Dragon(Box<super::dragon::Dragon>),
+    /// Boats, chest boats and rafts (`mob::vehicle::boat`).
+    Boat(Box<super::vehicle::boat::Boat>),
 }
 
 /// `Entity.playSound` for a mob's own sound: at the mob, in its sound source, played by
@@ -165,6 +167,26 @@ pub trait Behavior: Sync + Send {
     /// turned with it.
     fn seat(&self, m: &Mob, index: usize) -> [f64; 3] {
         super::ride::default_seat(m, index)
+    }
+    /// `seat` for vehicles whose seats depend on who sits there (boats seat animals a
+    /// little further forward).
+    fn seat_for(&self, m: &Mob, index: usize, animal: bool) -> [f64; 3] {
+        self.seat(m, index)
+    }
+    /// A player in the first seat steers (`getControllingPassenger` returns a player): the
+    /// player's client moves the vehicle and the server follows (boats).
+    fn player_controlled(&self, m: &Mob) -> bool {
+        false
+    }
+    /// `positionRider`'s turn: the way a mob riding this faces (boats turn their riders).
+    fn rider_yaw(&self, m: &Mob, rider: &Mob) -> Option<f32> {
+        None
+    }
+    /// `getDismountLocationForPassenger` of vehicles with their own rule (boats): where a
+    /// passenger facing `yaw` and `width` wide steps off, trying its poses (width, height,
+    /// pose id). None: the usual places (beside an animal, else on top).
+    fn dismount_to(&self, m: &Mob, v: &dyn super::BlockView, yaw: f32, width: f64, poses: &[(f64, f64, i32)]) -> Option<([f64; 3], Option<i32>)> {
+        None
     }
     /// `getVehicleAttachmentPoint`: the point of the mob that sits on a seat of a vehicle
     /// this wide.
@@ -262,7 +284,8 @@ pub trait Behavior: Sync + Send {
     fn immobile(&self, m: &Mob) -> bool {
         m.health <= 0.0
     }
-    /// Keeps moving with `NoAI` (vanilla still runs travel for no-AI mobs' gravity).
+    /// Keeps moving with `NoAI` (vanilla runs no travel for a mob without AI: it hangs where
+    /// it is).
     fn moves_without_ai(&self, m: &Mob) -> bool {
         false
     }
@@ -486,6 +509,10 @@ pub trait Behavior: Sync + Send {
     fn walk_target_value(&self, m: &Mob, cx: &Cx, p: [i32; 3]) -> f32 {
         if m.t.is_a(base::ANIMAL) {
             if crate::data::blocks::registry().block_of(cx.view.block(p[0], p[1] - 1, p[2])).name == "grass_block" { 10.0 } else { cx.light_cost(p) }
+        } else if m.ty == crate::game::mob::types_gen::id::WARDEN {
+            // `Warden.getWalkTargetValue`: light means nothing to it (a shrieker's warden
+            // comes up wherever the shrieker is).
+            0.0
         } else if m.t.is_a(base::MONSTER) {
             -cx.light_cost(p)
         } else {
@@ -496,6 +523,31 @@ pub trait Behavior: Sync + Send {
     /// swell and explode here, before they move).
     fn pre_tick(&self, m: &mut Mob, cx: &mut Cx) {}
     fn tick(&self, m: &mut Mob, cx: &mut Cx) {}
+    /// `checkFallDamage` overrides (boats): true when the type did it all itself.
+    fn check_fall_damage(&self, m: &mut Mob, cx: &mut Cx) -> bool {
+        false
+    }
+    /// `onAboveBubbleColumn` overrides (boats wobble instead of being thrown): true when
+    /// the type handled it.
+    fn above_bubble_column(&self, m: &mut Mob, cx: &mut Cx, down: bool) -> bool {
+        false
+    }
+    // ----- vibrations (wardens, allays): see `sim/gameevent.rs` -----
+    /// The mob's vibration system (`VibrationSystem.User`), when it listens for game events.
+    /// The simulation then hears for it, flies the particle and calls the two hooks below;
+    /// what it picked is in `Mob::vibration` (save it as vanilla's `listener` with
+    /// `vibration::Data::save` and `load`).
+    fn vibration_user(&self) -> Option<crate::game::vibration::User> {
+        None
+    }
+    /// `User.canReceiveVibration`, asked for every event in range while no vibration is on
+    /// its way (cheap: no scene is built for it).
+    fn can_receive_vibration(&self, m: &Mob, heard: &crate::game::vibration::Heard) -> bool {
+        false
+    }
+    /// `User.onReceiveVibration`: the vibration arrived. `distance` is in blocks, from the
+    /// event's block to the mob's ears.
+    fn on_vibration(&self, m: &mut Mob, cx: &mut Cx, pos: [i32; 3], event: crate::game::gameevent::GameEvent, source: Option<i32>, projectile_owner: Option<i32>, distance: f32) {}
     /// `thunderHit` overrides. Return true when the type handled the strike itself (no fire,
     /// no lightning damage); creepers get charged and still burn (false).
     fn thunder_hit(&self, m: &mut Mob, cx: &mut Cx, bolt: i32) -> bool {
@@ -660,6 +712,9 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
     }
     if super::projectile::is_flown(ty) {
         return &super::projectile::PROJECTILE;
+    }
+    if super::types::get(ty).is_a(super::types_gen::base::ABSTRACTBOAT) {
+        return &super::vehicle::boat::BOAT;
     }
     &GENERIC
 }

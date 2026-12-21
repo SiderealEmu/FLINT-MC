@@ -4,12 +4,17 @@
 // descriptions), replies, the chat filter, protected gold blocks, no TNT, timers, /plugins.
 // The server runs in creative mode on a flat world, reading console commands from a file:
 //   node bplugin.js <port> <console file>      (appends "op BedPlug" to it partway through)
+// With the warden plugin (plugin-sdk/examples/warden) loaded as well, it also checks the
+// world side of the API on Bedrock: refused logins, homes kept in the plugin's store,
+// sounds, mobs, rich items, effects, containers, particles, sneaking, dropped items and
+// messages between plugins.
 const bedrock = require('bedrock-protocol')
 const fs = require('fs')
 const port = +process.argv[2]
 const consoleFile = process.argv[3]
 const results = []
 function check(name, ok, detail) { results.push([name, !!ok, detail || '']) }
+function slot(type, s, id) { return { slot_type: { container_id: type, dynamic_container_id: undefined }, slot: s, stack_id: id || 0 } }
 function short(v) { return String(JSON.stringify(v, (k, x) => typeof x === 'bigint' ? x.toString() : x)).slice(0, 300) }
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 
@@ -23,6 +28,106 @@ function input(c, pos, extra) {
     vehicle_rotation: undefined, predicted_vehicle: undefined,
     analogue_move_vector: { x: 0, z: 0 }, camera_orientation: { x: 0, y: -1, z: 0 }, raw_move_vector: { x: 0, z: 0 },
   }, extra || {}))
+}
+
+// The warden plugin's side of the API, as a Bedrock player gets it.
+async function warden(c, run, texts, bx, feet, bz) {
+  const hx = bx + 30, hz = bz + 30, by = feet - 1 // the ground block under the home
+  const eye = { x: hx + 0.5, y: feet + 1.62, z: hz + 0.5 }
+  const tips = () => (c.got.text || []).filter(t => t.type === 'tip' || t.type === 'jukebox_popup' || t.type === 'popup').map(t => t.message)
+
+  // A login the plugin refuses, with its reason.
+  const g = bedrock.createClient({ host: '127.0.0.1', port, offline: true, username: 'GrieferBed', raknetBackend: 'jsp-raknet', version: '1.26.70' })
+  let why = null
+  g.on('packet', des => { if (des.data.name === 'disconnect') why = des.data.params })
+  g.on('kick', p => { why = why || p })
+  g.on('error', () => {})
+  for (let i = 0; i < 40 && !why; i++) await sleep(100)
+  check('a plugin refuses a login with its reason', why && JSON.stringify(why).includes('does not let griefers in'), short(why))
+  try { g.close() } catch (e) {}
+
+  let r = await run('/me sells spam')
+  check('a plugin stops a vanilla command', r.some(t => t.includes('frowns at spam')) && !r.some(t => t.includes('sells spam')), short(r))
+
+  // A home in the plugin's store, and the sound it plays on the way back.
+  await run(`/tp BedPlug ${hx} ${feet} ${hz}`, 500)
+  r = await run('/sethome')
+  check('/sethome saves to the plugin store', r.some(t => t.includes('Home set')), short(r))
+  await run(`/tp BedPlug ${hx - 12} ${feet + 4} ${hz}`, 500)
+  c.got.move_player = []; c.got.play_sound = []
+  r = await run('/home', 800)
+  const mv = (c.got.move_player || []).pop()
+  check('/home teleports back', r.some(t => t.includes('Welcome home')) && mv && Math.abs(mv.position.x - (hx + 0.5)) < 1 && Math.abs(mv.position.z - (hz + 0.5)) < 1, short(r) + ' ' + short(mv && mv.position))
+  const snd = (c.got.play_sound || []).find(p => p.name === 'mob.endermen.portal')
+  check('the plugin plays a sound, under its Bedrock name', snd && Math.abs(snd.coordinates.x / 8 - (hx + 0.5)) < 1 && Math.abs(snd.coordinates.y / 8 - feet) < 1 && snd.volume === 1, short(c.got.play_sound))
+  for (let i = 0; i < 4; i++) { input(c, eye); await sleep(50) }
+
+  // Mobs: spawned with a name, listed, protected, removed.
+  c.got.add_entity = []
+  r = await run('/pet minecraft:cow', 900)
+  const cow = (c.got.add_entity || []).find(p => p.entity_type === 'minecraft:cow')
+  check('/pet spawns a mob', r.some(t => t.includes('Spawned minecraft:cow #')) && cow, short(r) + ' ' + short((c.got.add_entity || []).map(p => p.entity_type)))
+  const tag = cow && cow.metadata.find(m => m.key === 'nametag')
+  check('the mob shows the name the plugin gave it', tag && tag.value === "BedPlug's pet", short(tag))
+  r = await run('/nearby')
+  check('the plugin lists nearby entities', r.some(t => t.includes('minecraft:cow')), short(r))
+  await run(`/damage @e[type=cow,name="BedPlug's pet",limit=1] 6 minecraft:player_attack by BedPlug`, 600)
+  const hurt = tips()
+  r = await run(`/data get entity @e[type=cow,name="BedPlug's pet",limit=1] Health`)
+  check('a plugin cancels damage to a mob', r.some(t => t.includes('10.0')) && hurt.some(t => t.includes('Pets cannot be hurt')), short(r) + ' ' + short(hurt))
+  c.got.remove_entity = []
+  r = await run('/unpet', 700)
+  check('the plugin removes an entity', r.some(t => t.includes('Sent 1 pet(s) away')) && (c.got.remove_entity || []).length >= 1, short(r))
+
+  // An item with a name, lore and an enchantment.
+  await run('/clear')
+  c.got.inventory_slot = []
+  r = await run('/excalibur', 900)
+  check('a rich item goes in and reads back', r.some(t => t.includes('Excalibur: sharpness 5, 1 line(s) of lore')), short(r))
+  const sword = JSON.stringify((c.got.inventory_slot || []).filter(p => p.item && p.item.network_id !== 0).pop() || null, (k, x) => typeof x === 'bigint' ? x.toString() : x)
+  check('the item shows its name, lore and enchantment on Bedrock', sword.includes('§6Excalibur') && sword.includes('Forged by a plugin') && sword.includes('"ench"'), sword.slice(0, 600))
+
+  // Health, effects, experience.
+  c.got.mob_effect = []
+  r = await run('/heal', 900)
+  check('/heal sets health, effects and experience', r.some(t => t.includes('Healed to 20 with 1 effect(s), level 1')) && (c.got.mob_effect || []).length >= 1, short(r) + ' effects ' + (c.got.mob_effect || []).length)
+
+  // Containers, world facts, plugin messages.
+  await run(`/setblock ${hx} ${by} ${hz} minecraft:chest`)
+  r = await run('/fill-chest', 800)
+  check('the plugin fills a container', r.some(t => t.includes('holds 6 item(s)')), short(r))
+  await run(`/setblock ${hx} ${by} ${hz} minecraft:grass_block`)
+  r = await run('/report')
+  check('/report reads the server and the world', r.some(t => t.includes('for Java 26.4.1 and Bedrock') && t.includes('plugins: showcase,warden') && t.includes('biome minecraft:')), short(r))
+  r = await run('/ping-plugins', 800)
+  check('plugins send each other messages', r.some(t => t.includes('Pong from showcase to warden (BedPlug)')), short(r))
+
+  // Lightning and particles.
+  c.got.add_entity = []; c.got.spawn_particle_effect = []
+  r = await run('/zap', 900)
+  check('/zap strikes lightning with particles', r.some(t => t.includes('Zap!')) && (c.got.add_entity || []).some(p => p.entity_type === 'minecraft:lightning_bolt') && (c.got.spawn_particle_effect || []).length >= 1,
+    short(r) + ' ' + short((c.got.add_entity || []).map(p => p.entity_type)) + ' particles ' + (c.got.spawn_particle_effect || []).length)
+
+  // Sneaking reaches the plugin.
+  c.got.text = []
+  for (let i = 0; i < 4; i++) { input(c, eye, { input_data: ['vertical_collision', 'sneaking'] }); await sleep(50) }
+  await sleep(300)
+  check('the plugin hears about sneaking', tips().some(t => t.includes('Sneaking')), short(c.got.text))
+  for (let i = 0; i < 3; i++) { input(c, eye); await sleep(50) }
+
+  // Dropping an item the plugin keeps in the inventory.
+  await run('/kill @e[type=item]')
+  c.got.inventory_slot = []
+  await run('/item replace entity BedPlug hotbar.0 with minecraft:bedrock', 600)
+  const held = (c.got.inventory_slot || []).filter(p => p.slot === 0 && p.item && p.item.network_id !== 0).pop()
+  c.got.text = []; c.got.add_item_entity = []; c.got.item_stack_response = []
+  c.queue('item_stack_request', { requests: [{ request_id: -5, actions: [
+    { type_id: 'drop', legacy_type_id: 3, count: 1, source: slot('hotbar', 0, held ? held.item.stack_id : 0), randomly: false }],
+    custom_names: [], cause: 'chat_public' }] })
+  await sleep(700)
+  r = await run('/execute if items entity BedPlug hotbar.0 minecraft:bedrock')
+  check('a plugin stops an item being dropped', (c.got.add_item_entity || []).length === 0 && r.some(t => t.includes('Test passed')), short(r) + ' items ' + (c.got.add_item_entity || []).length + ' ' + short(c.got.item_stack_response))
+  await run('/clear')
 }
 
 async function main() {
@@ -125,6 +230,8 @@ async function main() {
   const mv = (c.got.move_player || []).pop()
   check('/spawn teleports', r.some(t => t.includes('Whoosh!')) && mv && Math.abs(mv.position.x - (bx + 15)) > 5, short(r) + ' ' + short(mv && mv.position))
 
+  if ((await run('/plugins')).some(t => t.includes('warden'))) await warden(c, run, texts, bx, Math.round(eye.y - 1.62), bz)
+
   let pass = 0
   for (const [n, ok, d] of results) { console.log((ok ? 'PASS ' : 'FAIL ') + n + (ok ? '' : ' -- ' + d)); if (ok) pass++ }
   console.log(`${pass}/${results.length} passed`)
@@ -132,4 +239,4 @@ async function main() {
   process.exit(0)
 }
 main()
-setTimeout(() => { console.log('TIMEOUT'); process.exit(1) }, 40000)
+setTimeout(() => { console.log('TIMEOUT'); process.exit(1) }, 90000)

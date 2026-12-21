@@ -37,6 +37,7 @@ pub mod track;
 pub mod types;
 #[rustfmt::skip]
 pub mod types_gen;
+pub mod vehicle;
 pub mod view;
 
 use crate::game::ItemStack;
@@ -376,8 +377,60 @@ pub enum Action {
         source: Option<i32>,
         by: Option<i32>,
     },
+    /// `Level.gameEvent`: something sculk sensors, shriekers and wardens can hear, at `pos`,
+    /// caused by entity `by`, about block state `state` (see `game::gameevent`).
+    GameEvent {
+        event: crate::game::gameevent::GameEvent,
+        pos: [f64; 3],
+        by: Option<i32>,
+        state: Option<u16>,
+    },
+    /// `Block.stepOn` for blocks the simulation handles: a mob stands on a sculk sensor or
+    /// shrieker.
+    StepOn {
+        pos: [i32; 3],
+        by: i32,
+    },
+    /// `LivingEntity.die`: the death is heard (`GameEvent.ENTITY_DIE`), and its experience
+    /// (`xp`, 0 when the mob gives none) drops as orbs if `drop`, unless a sculk catalyst
+    /// that heard it takes it.
+    Died {
+        id: i32,
+        pos: [f64; 3],
+        xp: i32,
+        drop: bool,
+    },
     /// Something for the End's dragon fight (`sim::dragon_fight`).
     Fight(dragon::FightEvent),
+    /// `passenger.startRiding(vehicle, force)`: a mob pulled into a boat or a minecart, a
+    /// player getting in.
+    Mount {
+        passenger: i32,
+        vehicle: i32,
+        force: bool,
+    },
+    /// `ejectPassengers`: everyone gets off a vehicle.
+    Eject {
+        vehicle: i32,
+    },
+    /// `Containers.dropContents`: a container's items scatter around a block.
+    Spill {
+        pos: [i32; 3],
+        items: Vec<ItemStack>,
+        /// A loot table that was never opened: its roll scatters with the items.
+        loot: Option<String>,
+    },
+    /// A player opens the chest of a vehicle (chest boats, chest and hopper minecarts).
+    OpenVehicle {
+        player: i32,
+        vehicle: i32,
+    },
+    /// Tell the player steering a vehicle where the server has it (Java `MOVE_VEHICLE`):
+    /// its client moved it somewhere it cannot be.
+    VehiclePos {
+        player: i32,
+        vehicle: i32,
+    },
 }
 
 /// A mob made during a tick, waiting to join the world.
@@ -427,6 +480,8 @@ pub struct Cx<'a> {
     /// Game rules mobs read.
     pub max_cramming: i32,
     pub mob_drops: bool,
+    /// The `entity_drops` rule: broken boats, minecarts and the like drop their items.
+    pub entity_drops: bool,
     pub universal_anger: bool,
     pub forgive_dead_players: bool,
     /// `ServerLevel.isSpawningMonsters`: the spawn_mobs and spawn_monsters rules.
@@ -726,6 +781,9 @@ pub struct Mob {
     pub in_love: i32,
     pub love_cause: Option<Uuid>,
     pub owner: Option<Uuid>,
+    /// The vibration this mob picked or is waiting for (`VibrationSystem.Data`), for types
+    /// with a `Behavior::vibration_user`.
+    pub vibration: Option<Box<crate::game::vibration::Data>>,
     /// `orderedToSit` (the sitting pose is a data flag).
     pub sitting: bool,
 
@@ -915,6 +973,7 @@ impl Mob {
             in_love: 0,
             love_cause: None,
             owner: None,
+            vibration: None,
             sitting: false,
             anger_end: -1,
             angry_at: None,

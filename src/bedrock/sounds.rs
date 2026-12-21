@@ -1,0 +1,53 @@
+//! Java sound ids to the names Bedrock's PlaySound packet takes, for sounds named by their
+//! Java id (`/playsound`, plugins). The table is GeyserMC's (MIT), packed by
+//! tools/gen_sounds.py; an id that is not in it has the same name in both editions.
+
+use std::collections::HashMap;
+use std::io::Read;
+use std::sync::OnceLock;
+
+static TABLE_Z: &[u8] = include_bytes!("../../assets/bedrock_sounds.z");
+
+/// Bedrock name, pitch factor, volume factor.
+type Entry = (&'static str, f32, f32);
+
+fn table() -> &'static HashMap<&'static str, Entry> {
+    static TABLE: OnceLock<HashMap<&'static str, Entry>> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut text = String::new();
+        flate2::read::ZlibDecoder::new(TABLE_Z).read_to_string(&mut text).expect("sound table");
+        // Read once and kept for good, like the other tables.
+        let text: &'static str = Box::leak(text.into_boxed_str());
+        text.lines()
+            .filter_map(|l| {
+                let mut f = l.split('\t');
+                Some((f.next()?, (f.next()?, f.next()?.parse().ok()?, f.next()?.parse().ok()?)))
+            })
+            .collect()
+    })
+}
+
+/// The Bedrock sound for a Java sound id (with or without `minecraft:`), and what to
+/// multiply the pitch and the volume by.
+pub fn bedrock(java: &str) -> (&str, f32, f32) {
+    let id = java.strip_prefix("minecraft:").unwrap_or(java);
+    match table().get(id) {
+        Some(&(name, pitch, volume)) => (name, pitch, volume),
+        None => (id, 1.0, 1.0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bedrock;
+
+    #[test]
+    fn java_sounds_get_bedrock_names() {
+        assert_eq!(bedrock("minecraft:entity.enderman.teleport"), ("mob.endermen.portal", 1.0, 1.0));
+        assert_eq!(bedrock("entity.player.levelup"), ("random.levelup", 1.0, 1.0));
+        assert_eq!(bedrock("minecraft:entity.camel.saddle"), ("mob.horse.leather", 0.8, 0.5));
+        // Same name in both editions, and names nobody knows, go through as they are.
+        assert_eq!(bedrock("minecraft:ambient.cave"), ("ambient.cave", 1.0, 1.0));
+        assert_eq!(bedrock("mypack:custom.sound"), ("mypack:custom.sound", 1.0, 1.0));
+    }
+}

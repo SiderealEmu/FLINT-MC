@@ -94,6 +94,9 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   other players (player list with skins, spawning, movement, arm swing). A Bedrock player's
   own skin is shown to other Bedrock players; Java players appear to Bedrock players with a
   built-in skin, and Bedrock players appear to Java players with the default skin.
+- Bedrock split screen: a console's extra players (up to three more) join on the first
+  player's connection and each is a full player with their own inventory, chunks and game
+  events. See [Split screen](#split-screen).
 - Block states are translated between editions (37,840 Java states mapped to Bedrock).
 - Real worlds: Flint opens Java worlds saved by vanilla 26.4.1 (Anvil region files, with
   per-block biomes, light and block entities) and saves changes back in the same format,
@@ -209,9 +212,19 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   (a signal switches a junction), and powered and activator rails pass power up to 8 rails
   along a line. Tripwire hooks attach across up to 40 strings, trip when a player or item
   touches the string or it is cut, and shears disarm it. Daylight detectors follow the
-  sun, night and rain. Detector rails wait for minecarts; TNT, target blocks, sculk
-  sensors and the dispense behaviours that shoot projectiles, place vehicles or use
-  fire and bone meal are next.
+  sun, night and rain. Detector rails wait for minecarts.
+- Sculk (both editions), ported from vanilla 26.4.1's game events and vibration system:
+  steps, landings, splashes, blocks placed and broken, doors, levers, buttons, note
+  blocks, chests, buckets, eating, armour, projectiles, explosions, damage and deaths are
+  heard by sculk sensors (signal by distance, comparator output by frequency, the
+  vibration particle, wool blocking it, sneaking and wool-carpeted steps silent) and
+  calibrated sensors (one frequency chosen by the signal behind them, amethyst
+  resonance). Sculk shriekers warn the players around them with darkness, and the fourth
+  warning brings a warden out of the ground. Sculk catalysts bloom when a mob dies
+  nearby, keep its experience and spread sculk and veins with vanilla's charge cursors,
+  growing sensors and shriekers on the way. Sculk veins and glow lichen are placed face
+  by face and let go of faces that lose their block. A level with no listeners pays one
+  check per event.
 - Water and lava (both editions), ported from vanilla 26.4.1's flowing fluids: water
   spreads 7 blocks and lava 3 (with vanilla's random delay for lava climbing back), each
   heading for the nearest drop, through and around blocks by their real shapes (slabs,
@@ -223,6 +236,17 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   (with a server-side line of sight check, as vanilla does) and dispensers, putting out
   campfires and candles. Mobs swimming, being pushed by currents and burning in lava, and
   crops, fire spread and random ticks are next.
+- Boats, chest boats and rafts (both editions), ported from vanilla 26.4.1: they float,
+  sink under still water, slide on land by the blocks under the hull (far on ice), ride
+  streams, waterfalls and bubble columns (which shake them and throw riders out), and pull
+  in mobs that bump into them. Players set them down from items (on water or land, turned
+  the way they look), get in by clicking, sit in front of an animal passenger, and get out
+  by sneaking. A Java client steers its own boat and the server checks every move like
+  vanilla (a move into a block or too far is sent back); a Bedrock client either steers it
+  the same way or leaves it to the server, which then rows from the stick. Hits wobble and
+  break a boat into its item, chest boats keep 27 slots (opened by sneak-clicking, or with
+  the inventory key while riding, filled from a loot table if they have one) and spill them
+  when broken, and dispensers launch boats onto water.
 - Commands (both editions and the console), parsed with vanilla 26.4.1's own command tree
   and Brigadier rules, with vanilla's messages and errors: operators and permission levels
   (`ops.json`), whitelist, bans and IP bans (vanilla's files), `execute` (as, at, positioned,
@@ -253,10 +277,15 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
 - Plugins: WebAssembly plugins in Flint's own format ([`plugin-sdk/`](../plugin-sdk)). Drop a
   `.wasm` file into `plugins/` and it works for Java and Bedrock players alike, with nothing
   installed on their side: plugin commands appear in both editions' command lists, and
-  messages, titles, teleports, items and blocks reach each edition as its own packets.
-  Plugins handle join, quit, chat, commands with tab completion, block breaking and placing,
-  interaction, movement, damage, death and respawn (most of them cancellable), schedule
-  timers and keep files in their own folder. Each runs sandboxed: memory cap, time limit per
+  messages, titles, items, mobs, blocks, sounds and particles reach each edition as its own
+  packets. Plugins handle 27 kinds of events, most of them cancellable: logins, chat,
+  commands with tab completion, what players do (blocks, items, movement, sneaking, game
+  modes, dimensions), mobs spawning, being hurt and dying, explosions, and blocks changing
+  by themselves (growth, fire, fluids, redstone), which goes through one check at the
+  single place every block change passes. They can read and change players, inventories,
+  entities, blocks, containers, time, weather and game rules, keep data in a store of their
+  own, schedule timers and send each other messages. An event no plugin handles costs one
+  bit test. Each runs sandboxed: memory cap, time limit per
   event, no network, no files outside its folder. A plugin that crashes is disabled and the
   server carries on. `/plugins` lists them and `/plugins reload` reloads them.
 
@@ -333,6 +362,7 @@ bind = "0.0.0.0:19132"        # forward UDP and TCP: NetherNet signals over TCP,
 compression_threshold = 256
 nethernet = true              # NetherNet (WebRTC), how Bedrock 1.26.60+ joins; RakNet stays on
 lan_visibility = true         # answer LAN discovery (UDP 7551) to appear under LAN games
+split_screen = true           # let a console's extra split-screen players join
 public_address = ""           # IPs to offer NetherNet clients (comma-separated); empty = the
                               # address the client reached plus the local address
 tls_cert = ""                 # PEM certificate chain for HTTPS signaling (no trust prompt)
@@ -349,6 +379,43 @@ folder = "plugins"
 max_memory_mb = 64        # per plugin
 timeout_ms = 1000         # longest one event may run before the plugin is stopped
 ```
+
+### Split screen
+
+On a console, two to four people can play on one screen. The game keeps ONE connection for
+all of them: the first player joins as usual, every further player (a "sub-client") logs in
+on the same connection with a SubClientLogin packet, and from then on every packet's header
+says which of the players it belongs to. A server that does not handle this loses the whole
+connection as soon as the second controller joins.
+
+In Flint each of those players is a player of their own, with an inventory, a chunk view and
+game events like anyone else (`src/bedrock/conn/split.rs`). Only the transport is shared:
+their packets go out in the first player's batches, addressed to them, and their incoming
+packets are picked out by the header. A player who leaves, or is kicked, goes alone and can
+join again; when the first player leaves, the console's connection ends and the others
+leave with it. `split_screen = false` refuses the extra players and leaves the first one
+playing.
+
+No public library documents the wire format, so it was recorded from Mojang's Bedrock
+Dedicated Server 1.26.71:
+
+- The packet header is one varuint: the packet id in bits 0-9, the player the packet is
+  FOR in bits 10-11, the player it is FROM in bits 12-13. Packets to sub-client N carry N
+  in bits 10-11; that player's own packets carry N in bits 12-13. (Open-source libraries
+  name the two fields the other way round; Mojang's server ignores a login tagged that way.)
+- The answer to SubClientLogin is PlayStatus (login success) and then StartGame and the
+  rest of a spawn, all addressed to that player, without a key exchange, the resource-pack
+  exchange or the item registry, which belong to the connection.
+- AddPlayer for a player who is a sub-client carries their number in bits 12-13 for every
+  receiver, and their player-list entry has the sub-client flag.
+
+Who the extra players are: in offline mode their names are taken on trust like everyone's.
+In online mode a sub-client proves nothing with a key exchange of its own, so its login
+must be signed by Minecraft's services and carry the `PrimaryPlayFabId` claim naming the
+connection's first player (the game sends it since 1.26.60, and Mojang's server refuses a
+mismatch with the same `SubClientLoginNotBound` reason). A signed-in player keeps their own
+name and data. A guest without an Xbox Live account plays as the first player's guest,
+"Name(2)", with saved data of their own that is found again next time.
 
 ## How it was checked
 
@@ -381,6 +448,18 @@ timeout_ms = 1000         # longest one event may run before the plugin is stopp
   with a Java player. Two of these clients saw each other (player list with their 256×256
   skins, spawn, leave), and saw 100 walking Java bots, decoding all 37,722 movement packets
   each; a Java bot saw the Bedrock player spawn.
+- **Split screen.** `nethernet_bot split` plays a console with two to four players on one
+  connection (no library plays a sub-client, so the extra players are scripted: login,
+  spawn, movement, chat, leaving and joining again) and decodes every packet sent to any of
+  them with the strict decoders. It was first run against Mojang's Bedrock Dedicated Server
+  1.26.71 to learn the format, then against Flint: 2, 3 and 4 players over NetherNet and
+  over RakNet (also encrypted), two consoles at once, a kick of one split-screen player
+  (only that one goes, and joins again), the same name used twice (the second player becomes
+  "Name(2)"), and `split_screen = false`. Each run checks that every player gets a
+  StartGame, an entity, chunks and a spawn of their own, that everyone lists and sees
+  everyone, that the others see each one walk and hear each one's chat. Unit tests cover the
+  header fields and the online-mode rules (signed login, bound to the first player). Not yet
+  tried: a real console, and real Xbox Live sign-in for the extra players.
 - **NetherNet.** [`tools/nethernet_bot`](../tools/nethernet_bot), a gophertunnel and
   go-nethernet client whose decoders reject packets with bytes left over, joined Flint by
   address (HTTP signaling, also from the same machine) and from the LAN games list (UDP 7551
@@ -452,18 +531,41 @@ timeout_ms = 1000         # longest one event may run before the plugin is stopp
   player tripping the string, rails, a spawn egg hatching, pouring and picking up water)
   and `bredstone.js` (29 checks, with Bedrock's own sounds, note particles, piston arm,
   dispenser smoke, tripwire and buckets) drive it from real clients' packets.
+- **Boats.** [`tools/parity/entity_run.py`](../tools/parity/entity_run.py) plays the same
+  scenario on a vanilla 26.4.1 server and on Flint over RCON, stepping the game one tick at
+  a time and reading every entity's position and velocity
+  ([`entities/`](../tools/parity/entities)): boats falling into water and settling, sliding
+  on grass and ice, sunk rafts, streams, bubble columns, waterfalls, mobs boarding and
+  boats being broken all match vanilla tick for tick, digit for digit (two boats shoving
+  each other come to rest 0.14 blocks apart from vanilla's spot, a known difference).
+  [`tools/boat_bot.py`](../tools/boat_bot.py) (29 checks: placing, steering, refused moves,
+  paddles, seats, breaking, the chest, a dispenser) passes against Flint and against the
+  vanilla server alike, and `bboat.js` (30 checks) covers what Bedrock is shown and both
+  ways a Bedrock client steers.
+- **Sculk.** Unit tests cover the vibration rules, each sculk block and every noise source.
+  [`tools/sculk_bot.py`](../tools/sculk_bot.py) (25 checks: a sensor hearing steps with the
+  right signal for the distance, its particle and sounds, sneaking and wool unheard, a
+  calibrated sensor's filter, four shrieks with darkness bringing a warden, a catalyst
+  blooming, taking the experience and growing sculk) runs with `bsculk.js` (15 checks)
+  watching the same scene from a Bedrock client, which then walks past a sensor itself.
+  Vanilla's codecs decoded all 26,380 packets of the run.
 - **Plugins.** Unit tests run the example plugins with a stand-in game: events,
   commands, command clashes, timers, saved files, and a plugin that misbehaves on purpose
   ([`misbehave`](../plugin-sdk/examples/misbehave/src/lib.rs): an endless loop, a 1 GiB
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (31 checks) and `bplugin.js` (18 checks)
-  play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs) plugin from a Java and a
-  Bedrock client: welcome message and title, commands in each edition's command list and
-  hidden below their operator level, tab completion, replies, the chat filter, kits,
-  timers, protected gold blocks, no TNT, no fall damage, death events, saved data and
-  `/plugins reload`.
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (67 checks) and `bplugin.js` (37 checks)
+  play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs) and
+  [`warden`](../plugin-sdk/examples/warden/src/lib.rs) plugins from a Java and a Bedrock
+  client: welcome message and title, commands in each edition's command list and hidden
+  below their operator level, tab completion, replies, the chat filter, kits, timers,
+  protected gold blocks, no TNT, no fall damage, death events, saved data and
+  `/plugins reload`; then refused logins, homes kept in the plugin's store across a
+  reload, sounds under each edition's own names, pets that cannot be hurt, creepers that
+  cannot spawn, bounties for kills, named and enchanted items, containers, lightning and
+  particles, TNT that breaks nothing, water that will not flow over gold, items that
+  cannot be dropped or picked up, and messages between plugins.
 - **Not yet checked: real game clients.** Testing with the official Java and Bedrock games
   is the next step.
 
@@ -496,7 +598,7 @@ tools/
   survival_bot.py    two scripted Java players for the survival checks
   *_bot.py, javabot.py  scripted Java players for the container, work block and command checks
   gen_commands.py    regenerates the command tree and translations from the vanilla jar
-  parity/            runs the same redstone scenarios on vanilla and Flint and compares them
+  parity/            runs the same redstone and entity scenarios on vanilla and Flint and compares them
   bedrock_tests/     scripted Bedrock clients (bedrock-protocol) for the same checks
   nethernet_bot/     Go client (gophertunnel) that joins over NetherNet by address or LAN
 bench/run_bench.py   benchmark harness (Linux; reads /proc)

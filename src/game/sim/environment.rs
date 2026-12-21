@@ -266,6 +266,10 @@ impl Sim {
         if on_ground && !sneaking && (moved[0] != 0.0 || moved[2] != 0.0) && !self.under_spawn_protection(id, step) {
             self.turtle_egg_trample(step, 100);
         }
+        // `SculkSensorBlock.stepOn` and `SculkShriekerBlock.stepOn`.
+        if on_ground && mblocks::special(under) == Special::Sculk {
+            self.sculk_step_on(step, under, id);
+        }
         let mut inside = Inside::default();
         // The first portal block the player is in (sim/portal.rs).
         let mut portal: Option<(crate::game::player::PortalKind, [i32; 3])> = None;
