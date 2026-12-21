@@ -111,6 +111,15 @@ fn item_behaviors(s: &ItemStack) -> &'static [Behavior] {
     behaviors(by_item.get(&s.id).copied().unwrap_or("default"))
 }
 
+/// The settings of an item's `shoot_projectile` behaviour, if it has one (an ominous item
+/// spawner shoots with them too).
+pub(super) fn shoot_config(s: &ItemStack) -> Option<&'static Value> {
+    item_behaviors(s).iter().find_map(|b| match b {
+        Behavior::ShootProjectile(cfg) => Some(cfg),
+        _ => None,
+    })
+}
+
 /// What a behaviour did (vanilla `DispenseResult`).
 enum Res {
     /// Done: the slot now holds this.

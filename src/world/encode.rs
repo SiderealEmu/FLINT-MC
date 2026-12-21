@@ -278,8 +278,10 @@ pub fn java_update_tag(ty: &str, be: &crate::nbt::Compound) -> crate::nbt::Compo
                 out.insert("item", v.clone());
             }
         }
-        "banner" | "beacon" | "conduit" | "creaking_heart" | "decorated_pot" | "sign" | "hanging_sign" | "skull" | "end_gateway" | "mob_spawner" | "trial_spawner"
-        | "vault" | "structure_block" | "jigsaw" | "test_block" | "test_instance_block" | "command_block" => {
+        "trial_spawner" => out = crate::game::trial::trial_update_tag(be),
+        "vault" => out = crate::game::trial::vault_update_tag(be),
+        "banner" | "beacon" | "conduit" | "creaking_heart" | "decorated_pot" | "sign" | "hanging_sign" | "skull" | "end_gateway" | "mob_spawner" | "structure_block" | "jigsaw"
+        | "test_block" | "test_instance_block" | "command_block" => {
             out = be.clone();
             for k in ["id", "x", "y", "z", "keepPacked", "SpawnPotentials"] {
                 out.remove(k);
@@ -320,6 +322,12 @@ pub fn bedrock_block_actor(x: i32, y: i32, z: i32, state: u16, be: Option<&crate
     }
     if name == "spawner" {
         return Some(crate::game::spawner::bedrock_mob_spawner(x, y, z, be));
+    }
+    if name == "trial_spawner" {
+        return Some(crate::game::trial::bedrock_trial_spawner(x, y, z, be));
+    }
+    if name == "vault" {
+        return Some(crate::game::trial::bedrock_vault(be, &|s| crate::bedrock::item_disk_nbt(s).unwrap_or_default()));
     }
     // Signs, flower pots and the other blocks of the interaction features (game/blockfx.rs).
     if let Some(a) = crate::game::blockfx::bedrock_block_actor(state, x, y, z, be) {

@@ -18,6 +18,9 @@ pub enum Fx {
     /// A sound Bedrock only has by its resource pack name (PlaySound). Java players get
     /// `Event::Sound`.
     BedrockSound { name: &'static str, pos: [f64; 3], volume: f32, pitch: f32 },
+    /// A jukebox started a song (its `jukebox_song` registry id). Bedrock players are told
+    /// its name in a popup; Java clients work that out from the level event they get.
+    NowPlaying { song: u16 },
 }
 
 impl Fx {
@@ -35,6 +38,13 @@ pub enum Act {
     /// Bedrock's sign editor closed: the whole text of both sides, each one string with
     /// line breaks (the game knows which side the editor was on).
     BedrockSign { pos: [i32; 3], front: String, back: String },
+}
+
+/// Vanilla `JukeboxBlockEntity.isInPlaylistMode`, from the block on top of a jukebox: a
+/// chest of the `jukebox_containers` tag that is not half of a double chest.
+pub fn playlist_chest(above: u16) -> bool {
+    let r = crate::data::blocks::registry();
+    crate::data::items::tags().block("jukebox_containers").is_some_and(|t| t.contains(r.block_index(above))) && r.prop(above, "type").is_none_or(|t| t == "single")
 }
 
 // ---------- Bedrock block actors ----------
