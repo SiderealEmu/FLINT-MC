@@ -400,6 +400,10 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   small slimes and magma cubes with their tongue (a magma cube becomes the froglight of the
   frog's climate). A pair lays frogspawn on water, which hatches into tadpoles; those grow
   into the frog of the climate around them. Lily pads and frogspawn go on water by hand.
+- Allays (both editions), ported from vanilla 26.4.1: an allay collects what it was given an
+  example of and throws it to the player who gave it, or to a note block it heard in the
+  last half minute; it dances near a playing jukebox, where an amethyst shard makes a second
+  one, and its friend cannot hurt it.
 - Entity properties on Bedrock: a cow's, pig's or chicken's climate and voice, a wolf's
   voice, a bee's nectar and the like, defined and sent as Mojang's server does
   (src/bedrock/properties.rs).

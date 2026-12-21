@@ -152,7 +152,7 @@ fn save_living(m: &Mob, c: &mut Compound) {
         return;
     }
     // Mob
-    c.insert("CanPickUpLoot", byte(m.can_pick_up_loot));
+    c.insert("CanPickUpLoot", byte(m.b.can_pick_up_loot(m)));
     c.insert("PersistenceRequired", byte(m.persistent));
     c.insert("LeftHanded", byte(m.left_handed));
     if m.no_ai {

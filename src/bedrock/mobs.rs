@@ -588,7 +588,7 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     set(bf::GLIDING, shared & flag::FALL_FLYING != 0);
     // Fish float (Geyser, BDS).
     let fish = t.is_a(base::ABSTRACTFISH);
-    set(bf::HAS_GRAVITY, !fish && !d.get(m::ENTITY_NO_GRAVITY).as_bool() && display.as_ref().is_none_or(|l| l.gravity));
+    set(bf::HAS_GRAVITY, !fish && d.ty != ty::ALLAY && !d.get(m::ENTITY_NO_GRAVITY).as_bool() && display.as_ref().is_none_or(|l| l.gravity));
     set(bf::RIDING, d.riding);
     set(bf::SADDLED, d.saddled);
     set(bf::LEASHED, d.leash != 0);
@@ -1012,6 +1012,10 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         // Its beam goes to its target (Geyser, BDS).
         out.put(key::TARGET, META_T_I64, |b| b.zz64(d.get(m::GUARDIAN_ID_ATTACK_TARGET).as_int() as i64));
         set(bf::ELDER, d.ty == ty::ELDER_GUARDIAN);
+    }
+    if d.ty == ty::ALLAY {
+        set(bf::CAN_FLY, true);
+        set(bf::DANCING, d.get(m::ALLAY_DANCING).as_bool());
     }
     if d.ty == ty::BAT {
         set(bf::RESTING, d.get(m::BAT_ID_FLAGS).as_byte() & 1 != 0);

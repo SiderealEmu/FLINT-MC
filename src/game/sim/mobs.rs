@@ -1042,7 +1042,7 @@ impl Sim {
             return;
         }
         let Some(m) = self.mobs.list.get_mut(&id) else { return };
-        if m.removed || !m.alive() || !m.can_pick_up_loot {
+        if m.removed || !m.alive() || !m.b.can_pick_up_loot(m) {
             return;
         }
         let mut cx = env.cx(region, scene, more);
@@ -1206,6 +1206,7 @@ impl Sim {
                     }
                 }
                 Action::PopResource { pos: [x, y, z], stack } => self.pop_resource(x, y, z, stack),
+                Action::AllayDrop { player, pos, stack } => self.adv_block_used(player, super::commands::triggers::kind::ALLAY_DROP_ITEM_ON_BLOCK, pos, &stack),
                 Action::EnterHive { bee, pos } => self.bee_enters_hive(bee, pos),
                 Action::BeeGrow { bee, pos } => self.bee_grows(bee, pos),
                 Action::PickBerries { pos, by } => self.pick_glow_berries(pos, by),
@@ -1692,6 +1693,10 @@ impl Sim {
                 }
             }
             Interact::Swap(now) => p.inv.set(slot, now),
+            // `Player.addItem`.
+            Interact::Give(stack) => {
+                let _ = p.inv.add(stack);
+            }
         }
         if !extra.is_empty() {
             self.throw_from(id, extra, false);

@@ -47,6 +47,7 @@ const MOOSHEAR: &str = "action.interact.mooshear";
 const MOOSTEW: &str = "action.interact.moostew";
 const REPAIR: &str = "action.interact.repair";
 const FEED: &str = "action.interact.feed";
+const ALLAY: &str = "action.interact.allay";
 /// Bamboo for a panda that is not after a mate: it sits down and eats it.
 const GIVE: &str = "action.interact.give";
 const TAME: &str = "action.interact.tame";
@@ -231,6 +232,8 @@ fn mob_text(m: &Mob, item: &ItemStack, sneaking: bool, player: uuid::Uuid) -> &'
         ty::SNOW_GOLEM => {
             return if animal::is_shears(item.id) && mob::kinds::snow_golem::has_pumpkin(m) && m.alive() { SHEAR } else { "" };
         }
+        // Hand it an item, or take one back.
+        ty::ALLAY => return if mob::kinds::allay::duplicates(m, item) || mob::kinds::allay::hand(m).is_empty() != item.is_empty() { ALLAY } else { "" },
         ty::TADPOLE => return if mob::kinds::tadpole::eats(m, item) || animal::golden_dandelion_works(m, item) { FEED } else { "" },
         // Flowers that harm a bee, which it takes all the same.
         ty::BEE if mob::kinds::bee::flower_effect(item).is_some() => return FEED,

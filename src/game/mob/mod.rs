@@ -344,6 +344,13 @@ pub enum Action {
         pos: [i32; 3],
         stack: ItemStack,
     },
+    /// An allay threw an item to the player it likes, above this block (the
+    /// `allay_drop_item_on_block` advancement trigger).
+    AllayDrop {
+        player: i32,
+        pos: [i32; 3],
+        stack: ItemStack,
+    },
     /// `BeeEnterHiveGoal`: a bee goes into its hive (`sim/hives.rs`).
     EnterHive {
         bee: i32,

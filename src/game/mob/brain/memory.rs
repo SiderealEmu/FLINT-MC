@@ -94,6 +94,10 @@ pub enum Mem {
     IsInWater,
     IsPregnant,
     UnreachableTongueTargets,
+    // Allays.
+    LikedPlayer,
+    LikedNoteblock,
+    LikedNoteblockCooldownTicks,
 }
 
 impl Mem {
@@ -122,6 +126,9 @@ impl Mem {
             Mem::LongJumpCooldownTicks => "minecraft:long_jump_cooling_down",
             Mem::IsInWater => "minecraft:is_in_water",
             Mem::IsPregnant => "minecraft:is_pregnant",
+            Mem::LikedPlayer => "minecraft:liked_player",
+            Mem::LikedNoteblock => "minecraft:liked_noteblock",
+            Mem::LikedNoteblockCooldownTicks => "minecraft:liked_noteblock_cooldown_ticks",
             _ => return None,
         })
     }
