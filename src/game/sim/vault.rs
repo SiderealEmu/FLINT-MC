@@ -249,6 +249,7 @@ impl Sim {
         self.sync_spawners();
         let mut l = self.take_vault(p);
         if self.vault_insert_key(p, &stack, uuid, luck, &mut l) {
+            self.award_item_stat(id, crate::game::stats::USED, stack.id, 1);
             // `consume`: the key's count, unless the player has everything anyway.
             let count = l.now.key_item.count;
             if let Some(pl) = self.players.get_mut(&id).filter(|_| !creative) {

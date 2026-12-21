@@ -944,11 +944,19 @@ impl Sim {
                 Action::BreakEffect { pos: [x, y, z], state } => self.broadcast(Event::BlockBroken { by: 0, x, y, z, state }),
                 Action::Breed { id, partner } => {
                     if let Some(mut a) = self.mobs.list.remove(&id) {
+                        let mut cause = None;
                         if let Some(b) = self.mobs.list.get_mut(&partner) {
+                            let in_love = a.in_love > 0 && b.in_love > 0;
+                            let by = a.love_cause.or(b.love_cause);
                             let mut cx = env.cx(region, scene, &mut more);
                             mob::kinds::animal::spawn_child_from_breeding(&mut a, b, &mut cx);
+                            // `finalizeSpawnChildFromBreeding`: whoever fed them bred an animal.
+                            cause = by.filter(|_| in_love && a.in_love == 0);
                         }
                         self.mobs.list.insert(id, a);
+                        if let Some(by) = cause.and_then(|u| self.players.values().find(|q| q.snap.uuid == u)).map(|q| q.snap.id) {
+                            self.award_custom(by, crate::game::stats::custom::ANIMALS_BRED, 1);
+                        }
                     }
                 }
                 Action::SoundExcept { except, java, bedrock, pos, volume, pitch } => {
@@ -1161,52 +1169,23 @@ impl Sim {
                 None => return,
             }
         };
-        // A riptide spin attack hits with its own damage and the trident (`Player.attack`).
-        let spin = self.eng.spin_attack.take();
-        let Some(a) = self.players.get_mut(&id) else { return };
-        if a.dead || a.gamemode == 3 {
-            return;
-        }
+        let rules = self.s.combat;
         let Some(m) = self.mobs.list.get(&target) else { return };
         if m.removed || !m.alive() {
             return;
         }
-        let tp = m.pos;
         let tid = m.ty;
         // The dragon is far bigger than reach: measure to the part's box (or the dragon's).
         let dragon_box = mob::dragon::dragon(m).map(|d| part.map_or_else(|| m.bb(), |i| d.part_box(i)));
-        let weapon = spin.as_ref().map_or_else(|| a.inv.held().clone(), |s| s.1.clone());
-        let info = weapon.info();
-        let mut damage = spin.as_ref().map_or_else(|| a.attr(super::attribute::ATTACK_DAMAGE) as f32, |s| s.0);
-        let mut bonus = enchant_bonus(&weapon, tid);
-        let speed = (a.attr(super::attribute::ATTACK_SPEED) as f32).max(0.1);
-        let scale = ((a.attack_ticker as f32 + 0.5) / (20.0 / speed)).clamp(0.0, 1.0);
-        a.attack_ticker = 0;
-        damage *= 0.2 + scale * scale * 0.8;
-        bonus *= scale;
-        let sprint_knock = scale > 0.9 && a.sprinting;
-        let crit = scale > 0.9 && a.fall_distance > 0.0 && !a.snap.pos.on_ground && !a.sprinting;
-        if crit {
-            damage *= 1.5;
-        }
-        let (apos, ayaw) = ([a.snap.pos.x, a.snap.pos.y, a.snap.pos.z], a.snap.pos.yaw);
-        let (dx, dy, dz) = match &dragon_box {
-            Some(b) => {
-                let c = [0, 1, 2].map(|i| apos[i].clamp(b.min[i], b.max[i]) - apos[i]);
-                (c[0], c[1], c[2])
-            }
-            None => (tp[0] - apos[0], tp[1] - apos[1], tp[2] - apos[2]),
-        };
-        if dx * dx + dy * dy + dz * dz > 6.0 * 6.0 {
-            return;
-        }
         // Parts are not living entities: no knockback or fire from the hit (vanilla
         // `Player.attack` only does those to living targets).
         let part_hit = dragon_box.is_some();
-        let knock = if part_hit { 0.0 } else { weapon.enchantment("knockback") as f32 + sprint_knock as u8 as f32 };
-        let fire = if part_hit { 0 } else { weapon.enchantment("fire_aspect") };
-        let survival = a.survival_like();
-        if !self.plugin_entity_damage(target, damage + bonus, DamageKind::PlayerAttack, Some(id)) {
+        let bb = dragon_box.unwrap_or_else(|| m.bb());
+        let living = !part_hit && m.t.has(mob::types::MobType::LIVING);
+        // The swing by the server's combat rules (sim/melee.rs), shared with player targets.
+        let Some(h) = self.melee_begin(id, &bb, Some(tid), living) else { return };
+        let fire = if part_hit { 0 } else { h.fire };
+        if !self.plugin_entity_damage(target, h.sw.total, DamageKind::PlayerAttack, Some(id)) {
             return;
         }
         let env = self.mob_env();
@@ -1214,17 +1193,19 @@ impl Sim {
         let world = self.world.clone();
         let region = Region::new(&world);
         let mut out = Vec::new();
+        let mut dealt = 0.0;
         let hurt = {
             let m = self.mobs.list.get_mut(&target).unwrap();
             if let (Some(i), Some(d)) = (part, mob::dragon::dragon_mut(m)) {
                 d.hit_part = i;
             }
             let mut cx = env.cx(&region, &scene, &mut out);
-            let ok = combat::hurt(m, &mut cx, mob::Damage::by(DamageKind::PlayerAttack, id), damage + bonus);
+            let before = m.health;
+            let ok = combat::hurt(m, &mut cx, mob::Damage::by(DamageKind::PlayerAttack, id), h.sw.total);
+            dealt = before - m.health.max(0.0);
             if ok {
-                if knock > 0.0 {
-                    let r = (ayaw as f64).to_radians();
-                    combat::knockback(m, knock as f64 * 0.5, r.sin(), -r.cos());
+                if !part_hit {
+                    Self::melee_knock_mob(m, &h, &rules);
                 }
                 if fire > 0 {
                     m.fire_ticks = m.fire_ticks.max(fire as i32 * 80);
@@ -1233,23 +1214,14 @@ impl Sim {
             ok
         };
         self.run_mob_actions(&env, &scene, &region, out);
+        self.melee_end(id, &h, hurt, target, &bb);
         if !hurt {
             return;
         }
-        if crit {
-            self.broadcast(Event::Crit { id: target });
-        }
+        self.dealt_stats(id, dealt);
         let now = self.world.game_time();
-        let a = self.players.get_mut(&id).unwrap();
-        a.hurt_mob = Some((target, now));
-        if sprint_knock {
-            a.sprinting = false;
-            a.refresh_attrs();
-        }
-        a.add_exhaustion(0.1);
-        if survival && info.weapon_damage > 0 {
-            let sel = a.inv.selected;
-            damage_item(a, sel, info.weapon_damage as u16);
+        if let Some(a) = self.players.get_mut(&id) {
+            a.hurt_mob = Some((target, now));
         }
     }
 
@@ -1450,20 +1422,3 @@ impl Sim {
     }
 }
 
-/// Sharpness, smite and bane of arthropods against a mob type (vanilla enchantment effects).
-fn enchant_bonus(weapon: &ItemStack, ty: u16) -> f32 {
-    let mut bonus = 0.0;
-    let sharp = weapon.enchantment("sharpness");
-    if sharp > 0 {
-        bonus += 0.5 * sharp as f32 + 0.5;
-    }
-    let smite = weapon.enchantment("smite");
-    if smite > 0 && mob::types::is(ty, "sensitive_to_smite") {
-        bonus += 2.5 * smite as f32;
-    }
-    let bane = weapon.enchantment("bane_of_arthropods");
-    if bane > 0 && mob::types::is(ty, "sensitive_to_bane_of_arthropods") {
-        bonus += 2.5 * bane as f32;
-    }
-    bonus
-}

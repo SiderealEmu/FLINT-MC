@@ -19,6 +19,7 @@ impl Sim {
             }
             self.set_block(pos[0], pos[1], pos[2], new.state, true);
             self.game_event_at(GameEvent::BlockChange, pos, GameCtx::by(id));
+            self.award_custom(id, crate::game::stats::custom::POT_FLOWER, 1);
             self.consume_one(id, slot);
             self.broadcast(Event::Swing { id });
             return Use::Done;
