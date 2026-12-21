@@ -104,6 +104,17 @@ pub struct Config {
     pub command_spam_threshold_seconds: i32,
     pub rcon: RconConfig,
     pub plugins: PluginsConfig,
+    pub upgrade: UpgradeConfig,
+}
+
+/// Live updates: a new Flint binary takes over without disconnecting anyone.
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct UpgradeConfig {
+    /// Update by itself when the binary on disk changes.
+    pub watch: bool,
+    /// The binary an update starts; empty: the file this server was started from.
+    pub binary: String,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -228,6 +239,7 @@ impl Default for Config {
             command_spam_threshold_seconds: 10,
             rcon: RconConfig::default(),
             plugins: PluginsConfig::default(),
+            upgrade: UpgradeConfig::default(),
         }
     }
 }
@@ -400,6 +412,15 @@ max_memory_mb = 64
 # A plugin call that runs longer than this many milliseconds is stopped and the plugin
 # switched off.
 timeout_ms = 1000
+
+# Live updates: put a new Flint binary in place of the running one and type `upgrade` on
+# the console (or over RCON, or send SIGHUP / `systemctl reload`). The new version takes
+# over the world and every connection; nobody is disconnected.
+[upgrade]
+# Update without being asked, a few seconds after the binary on disk changes.
+watch = false
+# The binary an update starts; empty: the file this server was started from.
+binary = ""
 "#;
 
 /// A comma-separated list of ids (vanilla's trimming splitter); empty entries are dropped.

@@ -388,7 +388,15 @@ enabled = true
 folder = "plugins"
 max_memory_mb = 64        # per plugin
 timeout_ms = 1000         # longest one event may run before the plugin is stopped
+
+[upgrade]                 # live updates, see docs/live-updates.md
+watch = false             # update by itself when the binary on disk changes
+binary = ""               # the binary an update starts; empty = the one that is running
 ```
+
+To update a running server without disconnecting anyone, put the new binary in place and
+type `upgrade` in the console (or send SIGHUP, or set `watch`). [Live updates](live-updates.md)
+explains what players notice and how the handoff works.
 
 ### Split screen
 
@@ -587,6 +595,10 @@ name and data. A guest without an Xbox Live account plays as the first player's 
   cannot spawn, bounties for kills, named and enchanted items, containers, lightning and
   particles, TNT that breaks nothing, water that will not flow over gold, items that
   cannot be dropped or picked up, and messages between plugins.
+- **Live updates:** Java, Bedrock (RakNet, also encrypted) and NetherNet bots, and a
+  split-screen console with three players, stay connected
+  through two updates in a row and through one that is called off; the checks are listed in
+  [live-updates.md](live-updates.md#how-it-is-checked).
 - **Not yet checked: real game clients.** Testing with the official Java and Bedrock games
   is the next step.
 
@@ -605,6 +617,7 @@ src/
   bedrock/           RakNet, NetherNet (WebRTC, signaling, LAN discovery), login/StartGame/play
   data/              generated ids and mappings (from tools/gen_assets.py)
   plugin/            WebAssembly plugin runtime (wasmtime): loading, sandbox, server calls
+  upgrade/           live updates: handing a running server to a new process (docs/live-updates.md)
 plugin-sdk/          plugin format (wit/flint.wit), Rust SDK and example plugins
 assets/              generated binary data embedded in the executable
 tools/

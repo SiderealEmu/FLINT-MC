@@ -328,6 +328,10 @@ impl Play {
                 });
             }
             CmdEvent::Objective { name, method, display, hearts, format } => {
+                match method {
+                    1 => self.objectives.remove(name),
+                    _ => self.objectives.insert(name.clone()),
+                };
                 self.c.send(cb::SET_OBJECTIVE, |b| {
                     b.str(name);
                     b.u8(*method);
@@ -372,6 +376,10 @@ impl Play {
                 });
             }
             CmdEvent::Team { name, method, info, members } => {
+                match method {
+                    1 => self.teams.remove(name),
+                    _ => self.teams.insert(name.clone()),
+                };
                 self.c.send(cb::SET_PLAYER_TEAM, |b| {
                     b.str(name);
                     b.u8(*method);
@@ -422,6 +430,10 @@ impl Play {
                 BorderOp::WarningBlocks(v) => self.c.send(cb::SET_BORDER_WARNING_DISTANCE, |b| b.var(*v)),
             },
             CmdEvent::BossBar { uuid, op } => {
+                match op {
+                    BossOp::Remove => self.bossbars.remove(uuid),
+                    _ => self.bossbars.insert(*uuid),
+                };
                 self.c.send(cb::BOSS_EVENT, |b| {
                     b.uuid(uuid);
                     match op {

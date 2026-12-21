@@ -177,6 +177,8 @@ for what Flint already does):
 ## After vanilla parity
 
 - [ ] Benchmark again against vanilla, Paper, Folia and Pumpkin, with the whole game running
+- [x] Live updates: a new Flint version takes over a running server while Java and Bedrock
+  players stay connected ([how it works](docs/live-updates.md))
 - [ ] The [future additions](README.md#future-additions) in the README, in that order:
-  multi-core ticking, elastic scaling, zero-downtime updates, backups and rollbacks,
-  anti-cheat, replays and spectating, and a tiny footprint
+  multi-core ticking, elastic scaling, backups and rollbacks, anti-cheat, replays and
+  spectating, and a tiny footprint

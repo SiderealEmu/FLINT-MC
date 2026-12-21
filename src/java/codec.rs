@@ -38,6 +38,23 @@ impl FrameReader {
         self.compression = true;
     }
 
+    pub fn compression(&self) -> bool {
+        self.compression
+    }
+
+    /// Where the decryption stream is (after everything buffered so far).
+    pub fn cipher_state(&self) -> Option<([u8; 16], [u8; 16])> {
+        self.cipher.as_ref().map(|c| c.state())
+    }
+
+    /// Continue a connection another process read up to here: `buffered` is what it had
+    /// read (and decrypted) but not handled yet.
+    pub fn resume(buffered: &[u8], compression: bool, cipher: Option<([u8; 16], [u8; 16])>) -> Self {
+        let mut buf = BytesMut::with_capacity(buffered.len().max(1024));
+        buf.extend_from_slice(buffered);
+        Self { buf, compression, scratch: Vec::new(), cipher: cipher.map(|(k, iv)| super::auth::Cfb8::new(&k, &iv)) }
+    }
+
     /// Try to take one complete packet out of the buffer. Returns the packet bytes
     /// (id + payload) or `None` if more data is needed.
     pub fn next(&mut self) -> io::Result<Option<PacketBytes<'_>>> {
@@ -114,6 +131,14 @@ impl FrameWriter {
         self.cipher = Some(super::auth::Cfb8::new(key, iv));
     }
 
+    /// Continue a connection another process wrote up to here.
+    pub fn resume(level: u32, threshold: Option<usize>, cipher: Option<([u8; 16], [u8; 16])>) -> Self {
+        let mut w = Self::new(level);
+        w.threshold = threshold;
+        w.cipher = cipher.map(|(k, iv)| super::auth::Cfb8::new(&k, &iv));
+        w
+    }
+
     /// Encrypt the queued output in place (just before it is written).
     #[inline]
     pub fn seal(&mut self) {
@@ -124,6 +149,16 @@ impl FrameWriter {
 
     pub fn set_threshold(&mut self, t: usize) {
         self.threshold = Some(t);
+    }
+
+    /// Whether frames carry the data-length field (compression was switched on at login).
+    pub fn compression(&self) -> bool {
+        self.threshold.is_some()
+    }
+
+    /// Where the encryption stream is. Only meaningful with nothing left to write.
+    pub fn cipher_state(&self) -> Option<([u8; 16], [u8; 16])> {
+        self.cipher.as_ref().map(|c| c.state())
     }
 
     /// Start building a packet; write the payload into the returned buffer, then `finish`.
