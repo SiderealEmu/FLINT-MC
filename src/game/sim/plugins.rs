@@ -19,6 +19,61 @@ use commands::Origin;
 use commands::data::DataTarget;
 use explosion::Interaction;
 use std::borrow::Cow;
+use std::collections::BTreeMap;
+
+/// Glowing plugin blocks of one chunk section that plain Java clients need light for
+/// (`Sim::plugin_glow_keep`): a single block, or the box around all of a section's when
+/// there are many.
+struct Glow {
+    lo: [i32; 3],
+    hi: [i32; 3],
+    /// The faintest and the brightest light among them.
+    faintest: i32,
+    brightest: i32,
+}
+
+/// The entries for the chunk section at section position `(sx, sy, sz)`: nothing for
+/// nearly every section, which the section's palette tells without a look at its blocks.
+fn section_glows(world: &World, sx: i32, sy: i32, sz: i32) -> Vec<Glow> {
+    use crate::data::java_blocks::hidden_glow;
+    use crate::world::chunk::{Blocks, SECTIONS};
+    let si = sy - (MIN_Y >> 4);
+    if !(0..SECTIONS as i32).contains(&si) {
+        return Vec::new();
+    }
+    let Some(chunk) = world.chunk_if_loaded(ChunkPos { x: sx, z: sz }) else { return Vec::new() };
+    let blocks = &chunk.sections[si as usize].blocks;
+    let any = match blocks {
+        Blocks::Single(s) => hidden_glow(*s) > 0,
+        Blocks::Paletted { palette, .. } => palette.iter().any(|&s| hidden_glow(s) > 0),
+    };
+    if !any {
+        return Vec::new();
+    }
+    let mut out: Vec<Glow> = Vec::new();
+    for i in 0..4096usize {
+        let light = hidden_glow(blocks.get(i)) as i32;
+        if light > 0 {
+            let at = [sx * 16 + (i & 15) as i32, sy * 16 + (i >> 8) as i32, sz * 16 + ((i >> 4) & 15) as i32];
+            out.push(Glow { lo: at, hi: at, faintest: light, brightest: light });
+        }
+    }
+    // Many in one section (a wall of them): one box around them all keeps the work per
+    // changed block small. It only makes the answer wider, never narrower.
+    if out.len() > 16 {
+        let mut all = Glow { lo: [i32::MAX; 3], hi: [i32::MIN; 3], faintest: 15, brightest: 0 };
+        for g in &out {
+            for a in 0..3 {
+                all.lo[a] = all.lo[a].min(g.lo[a]);
+                all.hi[a] = all.hi[a].max(g.hi[a]);
+            }
+            all.faintest = all.faintest.min(g.faintest);
+            all.brightest = all.brightest.max(g.brightest);
+        }
+        out = vec![all];
+    }
+    out
+}
 
 /// Text without `§` formatting codes (the console's copy).
 fn strip_codes(s: &str) -> String {
@@ -432,6 +487,57 @@ impl Sim {
     /// The six blocks around a position and itself.
     fn around([x, y, z]: [i32; 3]) -> [[i32; 3]; 7] {
         [[x, y, z], [x + 1, y, z], [x - 1, y, z], [x, y + 1, z], [x, y - 1, z], [x, y, z + 1], [x, y, z - 1]]
+    }
+
+    // ---------- light for plain Java clients ----------
+
+    /// Blocks changed and the changes went out to the clients. A Java client lights its
+    /// world itself, and to a client without the Flint mod a glowing plugin block is a
+    /// note block, which gives no light. So that client never lights the block, and it
+    /// takes the block's light away again when it works out the light around a change
+    /// close by: its light engine removes every level that is fainter than the light
+    /// passing through and that no source it knows of explains. Whenever such a block
+    /// appears or a block changes close enough to it for that, the server's own light
+    /// for the block's surroundings goes out again (`Event::BlockLight`, which Java
+    /// connections pass on; Bedrock clients know the block and its light).
+    ///
+    /// A change at Manhattan distance `d` can wipe a light of level `l` only when
+    /// `l <= 15 - d`, so this reads up to 14 blocks around a change. It changes nothing
+    /// in the world, and costs nothing when no plugin block glows.
+    pub(super) fn plugin_glow_keep(&mut self, changed: &[[i32; 3]]) {
+        let Some(faintest) = crate::data::java_blocks::faintest_glow() else { return };
+        let reach = 15 - faintest as i32;
+        // What each chunk section in reach holds, looked up once.
+        let mut sections: BTreeMap<[i32; 3], Vec<Glow>> = BTreeMap::new();
+        // The chunks to send light for, with the lowest and the highest block height.
+        let mut send: BTreeMap<(i32, i32), (i32, i32)> = BTreeMap::new();
+        for &at in changed {
+            for sx in (at[0] - reach) >> 4..=(at[0] + reach) >> 4 {
+                for sy in (at[1] - reach) >> 4..=(at[1] + reach) >> 4 {
+                    for sz in (at[2] - reach) >> 4..=(at[2] + reach) >> 4 {
+                        let glows = sections.entry([sx, sy, sz]).or_insert_with(|| section_glows(&self.world, sx, sy, sz));
+                        for g in glows.iter() {
+                            let d: i32 = (0..3).map(|a| (g.lo[a] - at[a]).max(at[a] - g.hi[a]).max(0)).sum();
+                            if d > 15 - g.faintest {
+                                continue;
+                            }
+                            // Light of level l reaches l - 1 blocks from its source.
+                            let far = g.brightest - 1;
+                            let (lo, hi) = (g.lo[1] - far, g.hi[1] + far);
+                            for cx in (g.lo[0] - far) >> 4..=(g.hi[0] + far) >> 4 {
+                                for cz in (g.lo[2] - far) >> 4..=(g.hi[2] + far) >> 4 {
+                                    let e = send.entry((cx, cz)).or_insert((lo, hi));
+                                    *e = (e.0.min(lo), e.1.max(hi));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !send.is_empty() {
+            self.broadcast(Event::BlockLight(send.into_iter().map(|((x, z), (lo, hi))| (ChunkPos { x, z }, lo, hi)).collect()));
+        }
     }
 
     // ---------- events ----------

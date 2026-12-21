@@ -187,6 +187,10 @@ pub enum Event {
     /// A chat line, already formatted as plain text.
     Chat(Arc<str>),
     BlockChanged { x: i32, y: i32, z: i32, state: u16 },
+    /// Block light as the server worked it out, for clients that cannot work it out
+    /// themselves (`Sim::plugin_glow_keep`): chunks, each with the lowest and the highest
+    /// block height whose light is to be sent again.
+    BlockLight(Vec<(crate::world::ChunkPos, i32, i32)>),
     /// A block entity the clients draw changed (food on a campfire): its type and saved data.
     BlockEntityData { x: i32, y: i32, z: i32, state: u16, ty: &'static str, data: Arc<crate::nbt::Compound> },
     /// A Java level event (sounds and particles the client works out; 0: none) and its

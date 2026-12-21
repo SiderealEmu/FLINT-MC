@@ -419,7 +419,11 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   blocks, so each is sent as a note block state the game does not need (real note blocks
   are sent as 25 of the 1,350 states, which is all their look depends on), the pack gives
   that state the plugin's model, and the server does the digging for the player with the
-  block's real hardness.
+  block's real hardness. A Java game also lights its world itself and knows no light for
+  a note block, so the server sends the light of a glowing plugin block, and sends it
+  again whenever a block changes close enough for the game to take it away (it looks at
+  the palettes of the chunk sections around a change, so this costs next to nothing, and
+  nothing at all when no plugin block glows).
   An event no plugin handles costs one bit test. Each runs sandboxed: memory cap, time limit per
   event, no network, no files outside its folder. A plugin that crashes is disabled and the
   server carries on. `/plugins` lists them and `/plugins reload` reloads them.
@@ -901,7 +905,7 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (110 checks) and `bplugin.js` (60 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (111 checks) and `bplugin.js` (60 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs) and
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs) plugins from a Java and a Bedrock
@@ -922,8 +926,9 @@ identity, so a login naming a player who is already on the console is taken as a
   plugin's own blocks: the Java pack gives each its model on a spare note block state,
   placing one sends that state and the place sound, a real note block is still sent as a
   note block, pick block finds the item, a survival dig is stopped on the client and done
-  by the server at the block's own speed with cracks, the wrong tool is slow, and the
-  drops are what the plugin said; on Bedrock the blocks are in StartGame's block list
+  by the server at the block's own speed with cracks, the wrong tool is slow, the drops
+  are what the plugin said, and a glowing block comes with its light, which is sent again
+  after a change close enough for the client to wipe it; on Bedrock the blocks are in StartGame's block list
   with their look, hardness and tool, their textures and sounds are in the pack, their
   items are block items, placing sends the block's own id and digging takes its own
   time; on both, `/setblock`, `/fill`, `/give` and `/clear` take the plugin's ids. None
