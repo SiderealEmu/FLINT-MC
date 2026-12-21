@@ -236,6 +236,9 @@ struct Conn {
     sneaking: bool,
     center: Option<ChunkPos>,
     loaded: HashSet<ChunkPos>,
+    /// The chunks of `loaded` that were sent as seen from afar (surface chunks, mostly): the
+    /// real chunk follows when the player comes near.
+    far_sent: HashSet<ChunkPos>,
     /// Generated chunks as they become ready (None in superflat worlds).
     chunks_rx: Option<tokio::sync::broadcast::Receiver<ChunkPos>>,
     /// The dimension the player is in, and its world.
@@ -395,6 +398,7 @@ impl Conn {
             sneaking: false,
             center: None,
             loaded: HashSet::new(),
+            far_sent: HashSet::new(),
             chunks_rx,
             dim: Dim::Overworld,
             world,
@@ -566,7 +570,7 @@ impl Conn {
             if rescan {
                 ready = self.missing_chunks(c);
             }
-            ready.retain(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2) <= r * r && !self.loaded.contains(p));
+            ready.retain(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2) <= r * r && self.wants_chunk(c, *p));
             ready.sort_by_key(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2));
             self.send_chunks(&ready);
         }
@@ -1980,6 +1984,8 @@ impl Conn {
         self.world = c.world.clone();
         self.chunks_rx = c.world.chunks_ready();
         self.loaded.clear();
+        self.far_sent.clear();
+        self.radius_for_world();
         self.center = None;
         self.pos = c.pos;
         if c.respawn {
@@ -2053,6 +2059,7 @@ impl Conn {
         });
         // Forget chunks outside the circle (the client drops them on its own).
         self.loaded.retain(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2) <= (r + 1).pow(2));
+        self.far_sent.retain(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2) <= (r + 1).pow(2));
         let mut want = self.missing_chunks(c);
         want.sort_by_key(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2));
         self.send_chunks(&want);
@@ -2068,7 +2075,7 @@ impl Conn {
                     continue;
                 }
                 let p = ChunkPos { x: c.x + dx, z: c.z + dz };
-                if !self.loaded.contains(&p) {
+                if self.wants_chunk(c, p) {
                     want.push(p);
                 }
             }
@@ -2080,7 +2087,11 @@ impl Conn {
     fn send_chunks(&mut self, list: &[ChunkPos]) {
         let world = self.world.clone();
         let dim = self.dim.bedrock_id();
-        let ready: Vec<_> = list.iter().filter_map(|p| world.bedrock_chunk_ready(*p).map(|e| (*p, e))).collect();
+        // Near the player the real chunk; further out what it looks like from afar.
+        let (real, c) = (self.real_radius(), self.center);
+        let near = |p: &ChunkPos| c.is_none_or(|c| (p.x - c.x).abs() <= real && (p.z - c.z).abs() <= real);
+        let ready: Vec<_> =
+            list.iter().filter_map(|p| if near(p) { world.bedrock_chunk_ready(*p) } else { world.bedrock_far_ready(*p) }.map(|e| (*p, e, near(p)))).collect();
         if ready.is_empty() {
             return;
         }
@@ -2097,7 +2108,7 @@ impl Conn {
             out.push(ID_GAME);
             out.push(0x00);
             let mut head = Vec::with_capacity(32);
-            for (p, enc) in group {
+            for (p, enc, near) in group {
                 let payload_len = enc.raw_len - 1; // last byte is client_biome_update
                 let mut pk = Vec::with_capacity(24);
                 pk.uvar(LEVEL_CHUNK | split::addressee(self.split.sub));
@@ -2114,6 +2125,11 @@ impl Conn {
                 head.extend_from_slice(&pk);
                 raw_splice(&head, &enc.spliced, &mut out);
                 self.loaded.insert(*p);
+                if *near {
+                    self.far_sent.remove(p);
+                } else {
+                    self.far_sent.insert(*p);
+                }
             }
             out.extend_from_slice(&FINAL_BLOCK);
             self.send_sealed(out);

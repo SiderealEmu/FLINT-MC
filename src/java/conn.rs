@@ -600,7 +600,7 @@ async fn login(
                 locale = r.str(16)?.to_lowercase();
                 if let Ok((v, allows, part)) = tune::client_information(&mut r) {
                     asked = Some(v);
-                    sim_view = v.clamp(2, cfg.view_distance as i32);
+                    sim_view = v.clamp(2, cfg.real_view() as i32);
                     allows_listing = allows;
                     particles = part;
                 }
@@ -666,7 +666,7 @@ async fn login(
     log::debug!("{name} ({peer}) is entity {id}");
     game.send(ToGame::ViewDistance { id, view: sim_view });
     game.set_listing(id, allows_listing);
-    let tune = tune::Tune::new(&cfg, peer.ip(), asked.unwrap_or(cfg.view_distance as i32), particles);
+    let tune = tune::Tune::new(&cfg, peer.ip(), asked.unwrap_or(cfg.max_view() as i32), particles);
     let view = tune.tuner.view() as u32;
     log::debug!("{name} plays on a {}: view distance {view}, asked for {}", tune.tuner.device.describe(), asked.map_or("the default".to_string(), |v| v.to_string()));
     let p = Play::new(c, &cfg, &game, &join, name.into(), uuid, properties, view, tune, sim_view, allows_listing);
@@ -830,8 +830,8 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: crate::game::Resume, 
             return c.flush().await;
         }
     };
-    let view = rec.view.clamp(2, cfg.view_distance.max(2));
-    game.send(ToGame::ViewDistance { id: join.id, view: rec.sim_view.clamp(2, cfg.view_distance.max(2) as i32) });
+    let view = rec.view.clamp(2, cfg.max_view().max(2));
+    game.send(ToGame::ViewDistance { id: join.id, view: rec.sim_view.clamp(2, cfg.real_view().max(2) as i32) });
     game.set_listing(join.id, rec.allows_listing);
     // What the client asked for comes along; how it copes is measured afresh.
     let tune = tune::Tune::new(&cfg, peer.ip(), if rec.asked > 0 { rec.asked } else { view as i32 }, rec.particles);
@@ -896,6 +896,9 @@ struct Play {
     tune: tune::Tune,
     center: ChunkPos,
     loaded: HashSet<ChunkPos>,
+    /// The chunks of `loaded` that were sent as seen from afar (surface chunks, mostly): the
+    /// real chunk follows when the player comes near.
+    far_sent: HashSet<ChunkPos>,
     /// Generated chunks as they become ready (None in superflat worlds).
     chunks_rx: Option<tokio::sync::broadcast::Receiver<ChunkPos>>,
     /// The dimension the player is in, and its world.
@@ -942,7 +945,10 @@ impl Play {
     fn new(c: Conn, cfg: &Config, game: &GameHandle, join: &crate::game::JoinInfo, name: Arc<str>, uuid: Uuid, properties: Arc<[super::auth::Property]>, view: u32, tune: tune::Tune, sim_view: i32, listing: bool) -> Play {
         let mut c = c;
         c.wr.set_level(tune.tuner.profile().compression);
-        game.send(ToGame::ChunkRadius { id: join.id, radius: view as i32 });
+        // Past the server's view distance there are only surface chunks, in worlds that have them.
+        let far = join.world.far_options();
+        let view = if far.is_some() { view } else { view.min(cfg.view_distance.max(2)) };
+        game.send(ToGame::ChunkRadius { id: join.id, radius: far.map_or(view as i32, |o| o.real_distance.min(view as i32)) });
         Play {
             c,
             game: game.clone(),
@@ -959,6 +965,7 @@ impl Play {
             tune,
             center: ChunkPos::of_block(join.spawn.x.floor() as i32, join.spawn.z.floor() as i32),
             loaded: HashSet::new(),
+            far_sent: HashSet::new(),
             chunks_rx: join.world.chunks_ready(),
             dim: join.dim,
             world: join.world.clone(),
@@ -1093,7 +1100,7 @@ impl Play {
                                 }
                             }
                             let (cx, cz, r) = (self.center.x, self.center.z, self.view as i32);
-                            ready.retain(|p| (p.x - cx).abs() <= r && (p.z - cz).abs() <= r && !self.loaded.contains(p));
+                            ready.retain(|p| (p.x - cx).abs() <= r && (p.z - cz).abs() <= r && self.wants_chunk(*p));
                             ready.sort_by_key(|p| (p.x - cx).pow(2) + (p.z - cz).pow(2));
                             self.send_chunks(&ready);
                         }
@@ -1165,6 +1172,8 @@ impl Play {
         self.world = c.world.clone();
         self.chunks_rx = c.world.chunks_ready();
         self.loaded.clear();
+        self.far_sent.clear();
+        self.view_for_world();
         self.entities.clear();
         self.mobs.clear();
         self.tune.throttle.clear();
@@ -1257,6 +1266,7 @@ impl Play {
     fn join_sequence(&mut self, others: &[PlayerSnapshot], entities: &[EntitySnapshot], time: &crate::game::time::TimeSync, weather: Option<(f32, f32)>) {
         let id = self.id;
         let view = self.view;
+        let real = self.real_radius();
         let mut info = Vec::new();
         self.spawn_info(&mut info);
         self.c.send(cb::LOGIN, |b| {
@@ -1269,7 +1279,7 @@ impl Play {
             }
             b.var(1000); // max players (display only)
             b.var(view as i32);
-            b.var(view as i32); // simulation distance
+            b.var(real); // simulation distance
             b.bool(false); // reduced debug info
             b.bool(true); // respawn screen
             b.bool(false); // limited crafting
@@ -1376,9 +1386,9 @@ impl Play {
             self.teleport();
         }
         // What the login packet carried and may differ now.
-        let view = self.view as i32;
+        let (view, real) = (self.view as i32, self.real_radius());
         self.c.send(cb::SET_CHUNK_CACHE_RADIUS, |b| b.var(view));
-        self.c.send(cb::SET_SIMULATION_DISTANCE, |b| b.var(view));
+        self.c.send(cb::SET_SIMULATION_DISTANCE, |b| b.var(real));
         self.game_event(3, self.gamemode as f32); // CHANGE_GAME_MODE
         let difficulty = self.difficulty;
         self.c.send(cb::CHANGE_DIFFICULTY, |b| {
@@ -1636,6 +1646,7 @@ impl Play {
         let far: Vec<ChunkPos> = self.loaded.iter().copied().filter(|p| (p.x - cx).abs() > r + 1 || (p.z - cz).abs() > r + 1).collect();
         for p in far {
             self.loaded.remove(&p);
+            self.far_sent.remove(&p);
             self.c.send(cb::FORGET_LEVEL_CHUNK, |b| b.i64_be((p.x as u32 as i64) | ((p.z as u32 as i64) << 32)));
         }
         self.send_missing_chunks();
@@ -1649,7 +1660,7 @@ impl Play {
         for dz in -r..=r {
             for dx in -r..=r {
                 let p = ChunkPos { x: cx + dx, z: cz + dz };
-                if !self.loaded.contains(&p) {
+                if self.wants_chunk(p) {
                     want.push(p);
                 }
             }
@@ -1667,14 +1678,18 @@ impl Play {
         // No more at once than the client has shown it takes in: the rest follow when it
         // confirms these (nearest first, so a player on the move gets what matters).
         let room = self.chunk_room();
+        let real = self.real_radius();
+        let (cx, cz) = (self.center.x, self.center.z);
         let mut ready = Vec::new();
         for p in list {
-            let Some(e) = world.java_chunk_ready(*p) else { continue };
+            // Near the player the real chunk; further out what it looks like from afar.
+            let near = (p.x - cx).abs() <= real && (p.z - cz).abs() <= real;
+            let Some(e) = (if near { world.java_chunk_ready(*p) } else { world.java_far_ready(*p) }) else { continue };
             if ready.len() >= room {
                 self.tune.blocked = true;
                 break;
             }
-            ready.push((*p, e));
+            ready.push((*p, e, near));
         }
         if ready.is_empty() {
             return;
@@ -1683,11 +1698,16 @@ impl Play {
         self.c.send(cb::CHUNK_BATCH_START, |_| {});
         let mut head = [0u8; 9];
         head[0] = cb::LEVEL_CHUNK_WITH_LIGHT as u8; // single-byte VarInt id
-        for (p, enc) in &ready {
+        for (p, enc, near) in &ready {
             head[1..5].copy_from_slice(&p.x.to_be_bytes());
             head[5..9].copy_from_slice(&p.z.to_be_bytes());
             self.c.wr.frame_spliced(&head, &enc.raw, &enc.spliced);
             self.loaded.insert(*p);
+            if *near {
+                self.far_sent.remove(p);
+            } else {
+                self.far_sent.insert(*p);
+            }
         }
         let n = ready.len() as i32;
         self.c.send(cb::CHUNK_BATCH_FINISHED, |b| b.var(n));

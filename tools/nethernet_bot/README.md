@@ -15,6 +15,7 @@ go build -o nethernet_bot .
 ./nethernet_bot split http://HOST:19132 3 5     # split screen: 3 players on one connection
 ./nethernet_bot split raknet:HOST:19132 4       # the same over RakNet, 4 players
 ./nethernet_bot tune http://HOST:19132 12       # device-aware tuning; 12 = the server's view_distance
+./nethernet_bot far http://HOST:19132 HOST:25575   # far terrain: surface chunks past the real distance (see far.go for the server settings)
 ```
 
 With `DUMP=<file>`, `join` and `lanjoin` also record every packet (one line each: time,

@@ -300,7 +300,7 @@ impl Conn {
             Arc::new(BedrockProfile { xuid: p.xuid.clone(), skin: STANDARD_NO_PAD.decode(&p.skin).unwrap_or_default().into(), platform: p.platform, device_id: p.device_id.clone(), sub: p.sub })
         });
         self.id = rec.entity_id;
-        self.radius = rec.radius.clamp(2, (self.cfg.view_distance as i32).max(2));
+        self.radius = rec.radius.clamp(2, (self.cfg.max_view() as i32).max(2));
         self.gamemode = rec.gamemode;
         self.sneaking = rec.sneaking;
         self.loading_screen = rec.loading_screen;
@@ -460,6 +460,7 @@ impl Conn {
 
         // The world again (the same blocks, from this game's chunks).
         self.loaded.clear();
+        self.far_sent.clear();
         self.center = None;
         if rec.chunks_asked {
             self.update_chunks();

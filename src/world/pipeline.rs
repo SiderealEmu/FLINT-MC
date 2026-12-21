@@ -605,6 +605,9 @@ impl Pipeline {
                         let mut c = chunk.lock();
                         let c = &mut *c;
                         if !lit {
+                            // Nothing in a surface chunk ever ticks or is saved: the
+                            // ticks and post-processing marks of generation are dropped.
+                            c.extra = Compound::new();
                             c.recompute_heightmaps();
                             light::relight_chunk_standalone(c);
                             for l in c.sky.iter_mut().chain(c.block_light.iter_mut()) {

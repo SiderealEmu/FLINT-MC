@@ -276,4 +276,60 @@ mod tests {
         drop(w);
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    fn rss_mb() -> f64 {
+        let statm = std::fs::read_to_string("/proc/self/statm").unwrap_or_default();
+        statm.split(' ').nth(1).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0) * 4096.0 / 1e6
+    }
+
+    /// Memory of a whole far view (run with --ignored --nocapture; FLINT_FAR_VIEW, default 32).
+    #[test]
+    #[ignore]
+    fn far_memory() {
+        let dir = std::env::temp_dir().join(format!("flint-farmem-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let r: i32 = std::env::var("FLINT_FAR_VIEW").ok().and_then(|v| v.parse().ok()).unwrap_or(32);
+        let opts = GenOptions { level_type: "normal".into(), seed: "12345".into(), threads: 3, far: Some(FarOptions { real_distance: 8, view_distance: r }) };
+        let w = World::open_with(&dir, 1, 256, &opts).unwrap();
+        let center = ChunkPos { x: 40, z: -30 };
+        w.keep_loaded(center, 3);
+        let before = rss_mb();
+        let took = wait_far(&w, center, r);
+        let n = (2 * r + 1) * (2 * r + 1);
+        eprintln!("{n} surface chunks in {:.1} s; memory {:.0} MB -> {:.0} MB; stats {:?}", took.as_secs_f64(), before, rss_mb(), w.far_stats());
+        let far = w.far.as_ref().unwrap();
+        let (mut blocks, mut light, mut java) = (0usize, 0usize, 0usize);
+        for f in far.state.chunks.lock().values() {
+            let heap = |b: &chunk::Blocks| match b {
+                chunk::Blocks::Single(_) => 0,
+                chunk::Blocks::Paletted { palette, idx } => palette.len() * 2 + idx.data.len() * 8,
+            };
+            blocks += f.chunk.sections.iter().map(|s| heap(&s.blocks) + heap(&s.biomes)).sum::<usize>();
+            light += f.chunk.sky.iter().chain(f.chunk.block_light.iter()).filter(|l| !matches!(l, chunk::Light::Uniform(_))).count() * 2048;
+            java += f.java.get().map_or(0, |j| j.raw.len() + j.spliced.deflated.len());
+        }
+        let mut extra = Vec::new();
+        for f in far.state.chunks.lock().values() {
+            crate::nbt::write_root(&f.chunk.extra, &mut extra);
+        }
+        eprintln!("extra per chunk as NBT: {} bytes; block entities {}", extra.len() / n as usize, far.state.chunks.lock().values().map(|f| f.chunk.block_entities.len()).sum::<usize>());
+        eprintln!("per surface chunk: blocks and biomes {} bytes, light {} bytes, Java packet {} bytes", blocks / n as usize, light / n as usize, java / n as usize);
+        std::thread::sleep(Duration::from_secs(3));
+        crate::release_free_memory();
+        eprintln!("after settling: {:.0} MB; stats {:?}", rss_mb(), w.far_stats());
+        far.state.chunks.lock().clear();
+        crate::release_free_memory();
+        eprintln!("without the cache (pipeline only): {:.0} MB", rss_mb());
+        far.viewers.lock().clear();
+        w.keep_loaded(ChunkPos { x: 5000, z: 5000 }, 3);
+        for _ in 0..5 {
+            w.unload_idle(1000);
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        crate::release_free_memory();
+        eprintln!("after dropping it all: {:.0} MB; stats {:?}", rss_mb(), w.far_stats());
+        w.stop_generation();
+        drop(w);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

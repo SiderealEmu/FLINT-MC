@@ -234,6 +234,19 @@ impl Default for FarTerrainConfig {
     }
 }
 
+impl Config {
+    /// The most chunks around a player that are sent: with far terrain on, surface chunks
+    /// reach past `view_distance` (in worlds that have them).
+    pub fn max_view(&self) -> u32 {
+        self.far_terrain.options().map_or(self.view_distance, |o| o.view_distance as u32)
+    }
+
+    /// How far around a player the world is real: loaded, ticking, with its mobs.
+    pub fn real_view(&self) -> u32 {
+        self.far_terrain.options().map_or(self.view_distance, |o| o.real_distance as u32)
+    }
+}
+
 impl FarTerrainConfig {
     /// The settings in use, if far terrain is on.
     pub fn options(&self) -> Option<crate::world::far::FarOptions> {
