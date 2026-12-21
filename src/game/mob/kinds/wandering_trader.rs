@@ -5,7 +5,7 @@
 //! (mob/consume.rs does the drinking), they run from zombies and illagers, head for the
 //! village they came for (`wander_target`) and stay near it (their home, 16 blocks), and
 //! leave when their `DespawnDelay` runs out unless someone is trading with them. The
-//! spawner that brings them with two trader llamas is sim/wandering_traders.rs.
+//! spawner that brings them with two trader llamas is sim/mobs/traders.rs.
 
 use super::super::goal::{Goal, adjusted, flag};
 use super::super::goals::basic::{Float, LookAtPlayer, LookTarget, Panic, RandomStroll};

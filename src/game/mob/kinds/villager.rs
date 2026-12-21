@@ -295,6 +295,9 @@ pub struct State {
     pub despawn_delay: i32,
     /// A wandering trader's "wander_target": where it heads (the village it came for).
     pub wander_target: Option<[i32; 3]>,
+    /// The players its gossip puts at -100 or less, kept as the gossip changes (iron golems
+    /// read it every tick).
+    pub hated: Vec<uuid::Uuid>,
 }
 
 impl Default for State {
@@ -317,6 +320,7 @@ impl Default for State {
             pending: Pending::Schedule,
             despawn_delay: 0,
             wander_target: None,
+            hated: Vec::new(),
         }
     }
 }
@@ -421,6 +425,11 @@ pub fn gossips(m: &Mob) -> Vec<Gossip> {
 }
 
 fn set_gossips(m: &mut Mob, list: Vec<Gossip>) {
+    write_gossips(m, list);
+    refresh_hated(m);
+}
+
+fn write_gossips(m: &mut Mob, list: Vec<Gossip>) {
     let kept = kept(m);
     if list.is_empty() {
         kept.remove("Gossips");
@@ -441,7 +450,11 @@ fn set_gossips(m: &mut Mob, list: Vec<Gossip>) {
 
 /// `getPlayerReputation`: what its gossip says about someone, each kind weighed.
 pub fn reputation(m: &Mob, who: uuid::Uuid) -> i32 {
-    gossips(m).iter().filter(|g| g.0 == who).fold(0i32, |sum, &(_, kind, v)| sum.saturating_add(v.saturating_mul(gossip_type(kind).map_or(0, |t| t.1))))
+    reputation_in(&gossips(m), who)
+}
+
+fn reputation_in(list: &[Gossip], who: uuid::Uuid) -> i32 {
+    list.iter().filter(|g| g.0 == who).fold(0i32, |sum, &(_, kind, v)| sum.saturating_add(v.saturating_mul(gossip_type(kind).map_or(0, |t| t.1))))
 }
 
 /// `GossipContainer.add`: more gossip of a kind about someone, up to the kind's most (an
@@ -524,21 +537,22 @@ pub fn transfer_gossip(to: &mut Vec<Gossip>, from: &[Gossip], rng: &mut super::s
 
 /// `Villager.gossip`: two villagers that met tell each other's gossip to `body` (each at
 /// most once a minute). The trading player sees new prices when anything was told.
-pub fn gossip(body: &mut Mob, target: &mut Mob, cx: &mut Cx) {
+pub fn gossip(body: &mut Mob, target: &mut Mob, cx: &mut Cx) -> bool {
     let now = cx.tick as i64;
     let ready = |last: i64| now < last || now >= last + 1200;
     if !ready(st(body).last_gossip) || !ready(st(target).last_gossip) {
-        return;
+        return false;
     }
     let mut mine = gossips(body);
     let told = transfer_gossip(&mut mine, &gossips(target), &mut body.rng, 10);
     set_gossips(body, mine);
     st(body).last_gossip = now;
     st(target).last_gossip = now;
-    // Not yet: `spawnGolemIfNeeded` (iron golems are not in yet).
     if told > 0 {
         prices_changed(body, cx);
     }
+    // The caller ends with `spawnGolemIfNeeded(5)` (sim/villagers.rs).
+    true
 }
 
 /// `onReputationEventFrom`'s end: the trading player sees new prices when the gossip was
@@ -683,8 +697,8 @@ pub fn should_restock(m: &mut Mob, cx: &mut Cx) -> bool {
     allowed && s.offers.iter().flatten().any(Offer::needs_restock)
 }
 
-/// What the others see of a villager this tick.
-pub fn scene_ent(m: &Mob) -> VillagerEnt {
+/// What the others see of a villager this tick (`now`: the game time).
+pub fn scene_ent(m: &Mob, now: i64) -> VillagerEnt {
     let job_site = match m.ai.mind.get(Mem::JobSite) {
         Some(Val::Global(d, p)) => Some((d.clone(), *p)),
         _ => None,
@@ -699,7 +713,28 @@ pub fn scene_ent(m: &Mob) -> VillagerEnt {
         food_points: food_points(m),
         can_breed: can_breed(m),
         villager_type: get(m).ty,
+        hated: state(m).map_or_else(Vec::new, |s| s.hated.clone()),
+        wants_golem: wants_golem(m, now),
     }
+}
+
+/// `wantsToSpawnGolem` (`golemSpawnConditionsMet`): slept less than a day ago, and no
+/// iron golem seen in the last 30 seconds (`GolemSensor`).
+pub fn wants_golem(m: &Mob, now: i64) -> bool {
+    let slept = matches!(m.ai.mind.get(Mem::LastSlept), Some(Val::Long(t)) if now - *t < 24000);
+    slept && !m.ai.mind.has(Mem::GolemDetectedRecently)
+}
+
+/// Note who its gossip now puts at -100 or less (`getPlayerReputation(player) <= -100`).
+fn refresh_hated(m: &mut Mob) {
+    let list = gossips(m);
+    let mut hated: Vec<uuid::Uuid> = Vec::new();
+    for g in &list {
+        if !hated.contains(&g.0) && reputation_in(&list, g.0) <= -100 {
+            hated.push(g.0);
+        }
+    }
+    st(m).hated = hated;
 }
 
 /// `canBreed`: fed enough (what it ate and what it carries come to 12), awake, and
@@ -1104,6 +1139,7 @@ impl Behavior for Villager {
                 }
             }
         }
+        refresh_hated(m);
         // `readAdditionalSaveData` ends with `refreshBrain`: the brain fits the profession
         // it loaded (a farmer's work differs). Its memories are loaded after this.
         make_brain(m);
