@@ -490,10 +490,6 @@ func (c *Client) handle(p packet.Packet) {
 		for _, ch := range pk.Extra {
 			c.World.SetExtra(int(ch.BlockPos[0]), int(ch.BlockPos[1]), int(ch.BlockPos[2]), ch.BlockRuntimeID)
 		}
-	case *packet.UpdateSubChunkBlocks:
-		for _, b := range pk.Blocks {
-			c.World.Set(int(b.BlockPos[0]), int(b.BlockPos[1]), int(b.BlockPos[2]), b.BlockRuntimeID)
-		}
 	case *packet.NetworkStackLatency:
 		if pk.NeedsResponse {
 			go c.write(&packet.NetworkStackLatency{Timestamp: pk.Timestamp})
