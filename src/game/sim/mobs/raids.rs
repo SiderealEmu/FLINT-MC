@@ -14,7 +14,7 @@
 //! taking up a lost banner).
 
 use super::Env;
-use crate::game::Event;
+use crate::game::{Edition, Event};
 use crate::game::command_out::{BossOp, CmdEvent};
 use crate::game::effect::{self, Effect};
 use crate::game::mob::kinds::raider;
@@ -843,6 +843,12 @@ impl Sim {
             let d = ((rx - px) * (rx - px) + (rz - pz) * (rz - pz)).sqrt();
             if d <= 64.0 || in_raid.contains(&p.snap.id) {
                 let pos = [px + 13.0 / d * (rx - px), p.snap.pos.y, pz + 13.0 / d * (rz - pz)];
+                if p.snap.edition == Edition::Bedrock {
+                    // Mojang's Bedrock server blows it where the wave comes from.
+                    let pos = at.map(|v| v as f64);
+                    p.send(Event::LevelSound { pos, name: "raid.horn", extra: -1, state: 0, entity: "" });
+                    continue;
+                }
                 let ev = CmdEvent::Sound { id: "minecraft:event.raid.horn".into(), category: 6, pos, volume: 64.0, pitch: 1.0, seed };
                 p.send(Event::Cmd(Arc::new(ev)));
             }

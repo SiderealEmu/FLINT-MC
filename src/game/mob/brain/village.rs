@@ -2006,9 +2006,9 @@ impl Run for CelebrateSurvivedRaid {
     }
     fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
         if m.rng.int(100) == 0 {
-            // `playCelebrateSound` (Bedrock's name unverified).
+            // `playCelebrateSound`; Bedrock's villagers celebrate without a sound.
             let pitch = crate::game::mob::combat::voice_pitch(m);
-            crate::game::mob::combat::mob_sound(m, cx, "entity.villager.celebrate", "celebrate", 1.0, pitch);
+            crate::game::mob::combat::mob_sound(m, cx, "entity.villager.celebrate", "", 1.0, pitch);
         }
         if m.rng.int(200) == 0 && open_sky(m, cx, m.block_pos()) {
             let color = FIREWORK_TINTS[m.rng.int(16) as usize];
