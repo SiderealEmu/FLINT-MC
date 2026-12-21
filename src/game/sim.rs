@@ -32,6 +32,15 @@ mod flower_pot;
 mod jukebox;
 mod lectern;
 mod interact;
+mod equip;
+mod mace;
+#[cfg(test)]
+mod mace_tests;
+#[cfg(test)]
+mod equip_tests;
+mod item_use;
+#[cfg(test)]
+mod item_use_tests;
 mod pot;
 mod shelf;
 #[cfg(test)]
@@ -203,6 +212,8 @@ mod illager_tests;
 mod evoker_tests;
 #[cfg(test)]
 mod raid_tests;
+#[cfg(test)]
+mod door_goal_tests;
 #[cfg(test)]
 mod pickup_tests;
 #[cfg(test)]
@@ -1808,6 +1819,9 @@ impl Sim {
         }
         if pos.on_ground {
             let fell = std::mem::take(&mut p.fall_distance);
+            if fell > 0.0 && std::mem::take(&mut p.smash_landing) {
+                Self::smash_landed(p, &world, fell);
+            }
             if fell > 0.0 {
                 let below = world.get_block(pos.x.floor() as i32, (pos.y - 0.2).floor() as i32, pos.z.floor() as i32);
                 let class = block_extra(registry().block_index(below)).class;
@@ -2652,6 +2666,7 @@ impl Sim {
             self.infested_broken([x, y, z], state, Some(&tool));
             // `Block.playerDestroy` overrides.
             self.turtle_egg_player_destroyed([x, y, z], state);
+            self.ice_player_destroyed([x, y, z], state, &tool);
             if matches!(name, "beehive" | "bee_nest") {
                 // `BeehiveBlock.playerDestroy`: the bees come out (silk touch keeps them in),
                 // then bee_nest_destroyed with the bees still inside.
@@ -2990,6 +3005,12 @@ impl Sim {
             }
             return;
         }
+        if info.name == "glass_bottle" {
+            if self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Bedrock) {
+                self.bottle_water(id, hand, Some([x, y, z]));
+            }
+            return;
+        }
         if info.name == "bone_meal" {
             // `BoneMealItem.useOn`: grow the block, else seagrass in the water in front of a
             // sturdy face. Creative players keep their bone meal.
@@ -3018,25 +3039,8 @@ impl Sim {
             }
             return;
         }
-        let Some(p) = self.players.get_mut(&id) else { return };
-        if let Some((changes, roots)) = place::tool_action(&world, x, y, z, clicked, face, place::tool_class(info.name, info.class)) {
-            let survival = p.survival_like();
-            if survival && info.max_damage > 0 {
-                damage_item(p, slot, 1);
-            }
-            for (cx, cy, cz, s) in changes {
-                self.set_block(cx, cy, cz, s, true);
-                // Stripping, tilling and path making are heard (`BLOCK_CHANGE`).
-                self.game_event_at(GameEvent::BlockChange, [cx, cy, cz], GameCtx::by_block(Some(id), s));
-            }
-            if roots && survival {
-                if let Some(id) = items::item_id("hanging_roots") {
-                    self.pop_resource(x, y, z, ItemStack::new(id, 1));
-                }
-            }
-            self.award_item_stat(id, super::stats::USED, stack.id, 1);
-            self.adv_used_on_block(id, [x, y, z], &stack);
-            self.broadcast(Event::Swing { id });
+        // Tools, honeycomb, shears on vines, water bottles on dirt (item_use.rs).
+        if self.item_use_on(id, hand, slot, [x, y, z], face, sneaking) {
             return;
         }
         // A plugin block's item places its block (the item itself is a plain carrier).
@@ -3132,7 +3136,12 @@ impl Sim {
             return;
         }
         let bottle = self.players.get(&id).is_some_and(|p| (if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] }).info().name == "glass_bottle");
-        if bottle && self.bottle_dragon_breath(id, hand) {
+        if bottle {
+            // `BottleItem.use`: dragon's breath, else water in view (Bedrock clients send
+            // the water they aimed at as a clicked block, see `use_item_on`).
+            if !self.bottle_dragon_breath(id, hand) && self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Java) {
+                self.bottle_water(id, hand, None);
+            }
             return;
         }
         let Some(p) = self.players.get_mut(&id) else { return };
@@ -3154,6 +3163,11 @@ impl Sim {
         if buckets::bucket_content(info.name).is_some() {
             return self.use_bucket(id, hand, None);
         }
+        if info.consume_ticks == 0 && self.swap_equipment(id, hand) {
+            return;
+        }
+        let Some(p) = self.players.get_mut(&id) else { return };
+        let stack = if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] };
         if info.consume_ticks > 0 {
             if let Some(f) = &info.food {
                 if !(f.always || p.food < 20 || p.gamemode == 1) {
@@ -3318,6 +3332,7 @@ impl Sim {
     fn hurt(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>, fell: f64) -> bool {
         let from = self.eng.damage_from.take();
         let direct = self.take_direct();
+        let breach = self.breach_of(kind, attacker);
         let Some(p) = self.players.get_mut(&id) else { return false };
         if p.dead || amount <= 0.0 {
             return false;
@@ -3351,7 +3366,7 @@ impl Sim {
         self.drop_shoulder_parrots(id);
         self.wake_up(id);
         // What the advancement triggers see of the damage (the shooter, the direct entity).
-        let blow = mob::Damage { kind, attacker, direct: from.and_then(|f| f.direct_living).or(attacker.filter(|_| !kind.is_projectile())), pos: None };
+        let blow = mob::Damage { kind, attacker, direct: from.and_then(|f| f.direct_living).or(attacker.filter(|_| !kind.is_projectile())), pos: None, breach: 0 };
         let original = amount;
         // A raised shield takes what it can (`applyItemBlocking`).
         let blocked = self.apply_item_blocking(id, amount, kind, attacker, from);
@@ -3396,7 +3411,7 @@ impl Sim {
             let tough = p.attr(super::attribute::ARMOR_TOUGHNESS) as f32;
             let f = 2.0 + tough / 4.0;
             let eff = (armor - dealt / f).clamp(armor * 0.2, 20.0);
-            dealt *= 1.0 - eff / 25.0;
+            dealt *= 1.0 - (eff / 25.0 - 0.15 * breach as f32).clamp(0.0, 1.0);
             // Armor wears down by a quarter of the damage, at least 1.
             let wear = ((amount / 4.0) as u16).max(1);
             for slot in inventory::FEET..=inventory::HEAD {

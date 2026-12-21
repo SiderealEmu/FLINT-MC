@@ -62,15 +62,13 @@ away), illusioners (turning invisible, blinding new targets on hard days, bows),
 boss bar, captains and the banners they drop, raiders riding ravagers, witches healing
 raiders, villagers ringing the bell before a raid, hiding from it and celebrating a won one
 with fireworks, bells that make raiders glow, Hero of the Village, the raid saved with the
-world), mobs picking up better
-weapons and armour, the ender dragon, natural spawning, riding and
+world), mobs and doors (raiders opening them, vindicators on normal and hard and zombies on
+hard breaking them down), zombies walking through villages at night and stamping on turtle
+eggs, mobs picking up better weapons and armour, the ender dragon, natural spawning, riding and
 jockeys.
 
 - [ ] Water mobs: guardians, elder guardians, dolphins, squid, glow squid, cod, salmon,
   pufferfish, tropical fish, axolotls, turtles, nautiluses and zombie nautiluses
-- [ ] Mobs and doors: raiders opening doors, vindicators and zombies breaking them down.
-  Trader llamas come and go with their trader, but their llama behaviour waits with the
-  llamas below
 - [ ] Copper golems (built from a pumpkin on a copper block; sorting items into chests)
 - [ ] Each animal's own behaviour. These animals spawn, wander, breed and follow food today,
   but nothing more: horses, donkeys, mules, skeleton and zombie horses, llamas, camels and
@@ -143,8 +141,20 @@ jockeys.
 - [x] Redstone ore lighting up when something steps on it (players not sneaking, mobs, items,
   orbs, boats, minecarts, armour stands, primed TNT, falling blocks), when a player starts
   digging it or clicks it (flint and steel is then not used, a block in hand is still placed)
+- [x] Items used on blocks, on both editions: buckets and bottles with cauldrons (washing leather,
+  banners and shulker boxes too), bottles filled at water, mud from dirt, stripping, scraping
+  and waxing, tilling and paths, carving pumpkins, shears stopping vines, light blocks, sponges
+  (and their drying in the Nether), ice leaving water, water boiling away in the Nether
 - [ ] Beehives: collecting honey and honeycomb
-- [ ] Mace smash attacks and spear attacks
+- [x] Mace smash attacks with Density, Breach and Wind Burst, with the same damage as vanilla on
+  both editions (Breach on a mob's own mace works on players only)
+- [ ] Spears: the jab, the charge and Lunge
+- [ ] Enchantments without their effect yet: Thorns, Frost Walker, Soul Speed
+- [ ] Effects without their effect yet: Infested, Oozing, Weaving, Wind Charged
+- [ ] Goat horns, lodestone compasses, the debug stick, the knowledge book
+- [ ] Adventure mode: `can_break` and `can_place_on`
+- [ ] Coral dying out of water, sniffer eggs, potent sulfur
+- [ ] Blocks cannot be placed inside a mob (only players are looked at today)
 - [ ] Mobs trampling turtle eggs; mobs standing on scaffolding
 - [ ] Bedrock: show piston-moved blocks during the push (they appear at the end today)
 - [ ] Go through every vanilla block and item and list anything still missing here
@@ -155,7 +165,6 @@ jockeys.
   weapon damage, critical hits, sweeping, knockback and reach, Java's by default or
   Bedrock's (`[combat]` in `flint.toml`, [docs/combat.md](docs/combat.md)). Bedrock players
   get a cooldown meter, since their game has none.
-- [ ] The mace's smash attack (bonus damage by fall height, the shockwave)
 - [ ] Bedrock players see other players' raised shields
 - [x] Other players see you sneak, sprint, swim and crawl, on both editions (vanilla's pose
   rules: crouching or crawling where there is no room to stand, the box and eyes follow)
@@ -237,7 +246,8 @@ jockeys.
   other players' sprint flags and landing sounds, the splash of a player in flowing water.
 - [x] Bedrock players hear their own actions (doors, trapdoors, gates, placing, eating, burps):
   the `sounds` script of `tools/bedrock_diff` keeps them equal to Mojang's server.
-- [ ] Putting armour on by using it from the hand (right click), with its equip sound.
+- [x] Putting armour on by using it from the hand (right click), swapping with what is worn, and
+  the sound of putting armour on in any way, on both editions
 - [x] Bedrock touch screens: the button that names what a tap on an entity will do (ride a
   boat, a minecart or a cushion, open a chest boat or cart, leash and unleash, saddle, ride a
   pig or strider, milk, shear, feed, tame, sit and stand, trade, dress an armour stand), with
@@ -287,8 +297,12 @@ side ([guide](plugin-sdk/README.md)).
   their own, posed any way and spinning smoothly (shafts, cogs, wheels), on both editions
   (Java item displays with a pack model; a Bedrock entity type of the plugin's own spun by
   the client). Tested with scripted clients; the official games still to be tried.
-- [ ] Plugin blocks that are not plain cubes: other shapes, see-through blocks, states
-  other than the way they turn, blocks that hold data
+- [x] Plugin blocks light goes through, on both editions: see-through ones (holes or tints
+  in their pictures) and ones that are not drawn, for a model to turn in their place.
+  Light, redstone, mob spawning and suffocation treat them like glass. Tested with
+  scripted clients; the official games still to be tried.
+- [ ] Plugin blocks that are not plain cubes: other shapes, states other than the way they
+  turn, blocks that hold data
 - [x] Plugin items that are food, tools and weapons, or armour: they work like the
   vanilla item they are modelled on, with the plugin's own numbers, on both editions.
   Tested with scripted clients.
@@ -298,8 +312,8 @@ side ([guide](plugin-sdk/README.md)).
   blocks that dig at their real speed in their own game, with their own sounds and
   light; players without it keep the resource-pack version. Builds against the 26.4.1
   client and passes the bot that plays it; not yet tried in a real game.
-- [ ] The companion mod for NeoForge, and plugin blocks with their own shapes and see-through
-  blocks for modded players
+- [ ] The companion mod for NeoForge, and plugin blocks with their own shapes for modded
+  players
 - [x] Forms a plugin describes once for both editions (a menu of buttons, a yes-or-no
   question, fields to fill in): Bedrock forms and Java dialogs, with the same answer from
   both. Tested with scripted clients; the official games still to be tried.

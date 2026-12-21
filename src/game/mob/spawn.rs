@@ -308,7 +308,8 @@ pub fn valid_empty(t: &MobType, state: u16, no_fluid: bool) -> bool {
 /// (`state`), with air or a liquid on top of it (`above`): solid or powder snow, but not
 /// glass, leaves, ice, cobwebs, cactus and a few more.
 pub fn golem_can_spawn_on(state: u16, above: u16) -> bool {
-    let n = name(state);
+    // (A plugin block that light goes through is a kind of glass.)
+    let n = name(registry().form_of(state).unwrap_or(state));
     let banned = matches!(
         n,
         "cobweb" | "cactus" | "glass_pane" | "conduit" | "ice" | "tnt" | "glowstone" | "beacon" | "sea_lantern" | "frosted_ice" | "tinted_glass" | "glass"

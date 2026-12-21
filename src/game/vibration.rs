@@ -238,7 +238,7 @@ pub struct Emit {
     /// The item being used last tick (0 = none).
     pub using: u16,
     /// Armour item ids last tick (feet, legs, chest, head); `None` until first looked at.
-    pub armor: Option<[u16; 4]>,
+    pub armor: Option<[u16; 5]>,
 }
 
 impl Default for Emit {
