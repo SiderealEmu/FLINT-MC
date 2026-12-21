@@ -230,8 +230,16 @@ fn the_spawner_brings_a_trader_and_two_llamas_to_the_meeting_point() {
         assert!(d <= 6.0, "{d}");
     }
 
-    // A bell within 48 blocks is where it heads instead.
+    // A bell within 48 blocks is where it heads instead. Its chunk's points of interest come
+    // in from the disk thread.
     let bell = [-10, -60, 4];
+    for _ in 0..400 {
+        if t.mobs.poi.is_loaded(-1, 0) {
+            break;
+        }
+        run(&mut t, 1);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     t.set_and_update(bell, st("bell", &[]));
     t.mobs.poi.apply_changes();
     assert!(run_until(&mut t, 400, |t| t.mobs.poi.kind_at(bell).is_some()), "the bell never became a meeting point");
