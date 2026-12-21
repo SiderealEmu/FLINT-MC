@@ -270,6 +270,19 @@ struct Entity {
 }
 
 impl Entity {
+    /// How far players are sent it, in chunks: its type's vanilla `clientTrackingRange`
+    /// (items and orbs 6, falling blocks and lit TNT 10).
+    fn tracking(&self) -> i32 {
+        use mob::types_gen::id;
+        let ty = match self.body {
+            Body::Item { .. } => id::ITEM,
+            Body::Xp { .. } => id::EXPERIENCE_ORB,
+            Body::Falling(_) => id::FALLING_BLOCK,
+            Body::Tnt(_) => id::TNT,
+        };
+        mob::types::get(ty).tracking as i32
+    }
+
     fn snapshot(&self, id: i32) -> EntitySnapshot {
         let kind = match &self.body {
             Body::Item { stack, .. } => EntityKind::Item(stack.clone()),
@@ -1487,8 +1500,7 @@ impl Sim {
         p.snap.shoulders = self.shoulder_state(&tags, [None; 2]);
         p.effects_dirty = false;
         let others = self.players.all().map(|o| o.snap.clone()).collect();
-        let entities = self.entities.iter().map(|(&eid, e)| e.snapshot(eid)).collect();
-        let info = JoinInfo { id, spawn: p.snap.pos, dim: p.snap.dim, world: self.world.clone(), gamemode: p.gamemode, others, entities, time: self.full_time_sync(), weather: self.join_weather() };
+        let info = JoinInfo { id, spawn: p.snap.pos, dim: p.snap.dim, world: self.world.clone(), gamemode: p.gamemode, others, time: self.full_time_sync(), weather: self.join_weather() };
         if let Some(r) = resume {
             p.sprinting = r.sprinting;
             p.env.sneaking = r.sneaking;
@@ -1776,6 +1788,7 @@ impl Sim {
         } else {
             self.track_mobs();
         }
+        self.track_entities();
         // The level's locator bar connections (vanilla updates them as entities move).
         self.tick_waypoints();
         self.refresh_tickers();
@@ -3345,10 +3358,60 @@ impl Sim {
             self.entities.remove(&id);
             return id;
         }
-        if let Some(snapshot) = self.entities.get(&id).map(|e| e.snapshot(id)) {
-            self.broadcast(Event::EntitySpawned(snapshot));
-        }
+        self.show_entity(id);
         id
+    }
+
+    /// Show a new item, orb, falling block or TNT to the players who see it now, rather than
+    /// at the end of the tick (`track_entities`).
+    pub(super) fn show_entity(&mut self, id: i32) {
+        let Some(e) = self.entities.get(&id) else { return };
+        let (tracking, pos, snap) = (e.tracking(), e.pos, e.snapshot(id));
+        for w in self.watchers() {
+            if w.sees(tracking, pos) && self.mobs.seen_entities.entry(w.id).or_default().insert(id) {
+                if let Some(p) = self.players.get(&w.id) {
+                    p.send(Event::EntitySpawned(snap.clone()));
+                }
+            }
+        }
+    }
+
+    /// Show and hide items, orbs, falling blocks and lit TNT as they and the players move, by
+    /// the rule mobs follow (`track_mobs`), each with its type's tracking range: a player is
+    /// sent only what is near enough, as vanilla does. Their movement, changes and removal go
+    /// out to everyone, and each connection passes on only what it was shown.
+    fn track_entities(&mut self) {
+        if self.entities.is_empty() && self.mobs.seen_entities.values().all(|s| s.is_empty()) {
+            return;
+        }
+        let watchers = self.watchers();
+        let mut all = std::mem::take(&mut self.mobs.seen_entities);
+        all.retain(|id, _| watchers.iter().any(|w| w.id == *id));
+        for w in &watchers {
+            let seen = all.entry(w.id).or_default();
+            // Removed ones: everyone was told (`EntitiesRemoved`).
+            seen.retain(|id| self.entities.contains_key(id));
+            let (mut shown, mut hidden) = (Vec::new(), Vec::new());
+            for (&id, e) in &self.entities {
+                let inside = w.sees(e.tracking(), e.pos);
+                if inside && seen.insert(id) {
+                    shown.push(e.snapshot(id));
+                } else if !inside && seen.remove(&id) {
+                    hidden.push(id);
+                }
+            }
+            let Some(p) = self.players.get(&w.id) else { continue };
+            // In id order (the order they were made), whatever order the map holds them in.
+            shown.sort_by_key(|s| s.id);
+            for snap in shown {
+                p.send(Event::EntitySpawned(snap));
+            }
+            if !hidden.is_empty() {
+                hidden.sort_unstable();
+                p.send(Event::EntitiesRemoved(hidden));
+            }
+        }
+        self.mobs.seen_entities = all;
     }
 
     /// Vanilla `Block.popResource`: an item at a random spot in the block, hopping up.

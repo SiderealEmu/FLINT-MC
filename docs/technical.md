@@ -734,6 +734,14 @@ Split-screen players share the first player's device class and connection measur
 Over a [live update](live-updates.md) a player's device and the view distance their game
 asked for come along; how they cope is measured afresh by the new process.
 
+A long view does not mean more entities. As in vanilla, each player is sent an entity only
+within its type's tracking range (dropped items and experience orbs 6 chunks, arrows and
+other thrown things 4, falling blocks, lit TNT, armor stands and most mobs 10), never past
+that player's own view, and it is taken away again when the player walks off; Bedrock
+players get the same rule. Mojang's Bedrock server has no ranges by type: it sends what is
+in the chunks it runs (`tick-distance`, 4 by default), so an arrow 70 blocks away reaches a
+Bedrock player there and not here.
+
 `enabled = false` turns all of it off: everyone gets `view_distance` capped by their own
 request, as before. `adaptive = false` keeps the device classes and the pacing but never
 changes anything while a player plays.

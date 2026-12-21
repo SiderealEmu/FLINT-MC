@@ -469,22 +469,17 @@ impl Conn {
         if rec.chunks_asked {
             self.update_chunks();
         }
-        let mut entities = join.entities;
-        entities.sort_by_key(|e| e.id);
+        // Items, orbs and the like come as the game shows them again (`EntitySpawned`).
         if rec.playing {
             self.stage = Stage::Playing;
             self.spawn_sent = true;
             for p in &others {
                 self.add_player(p);
             }
-            for e in &entities {
-                self.spawn_entity(e);
-            }
         } else {
             // Still loading in: the client's own requests bring the rest, as on a join.
             self.stage = Stage::Spawning;
             self.spawn_sent = rec.spawn_sent;
-            self.pending_entities = entities.into_iter().map(|e| (e.id, e)).collect();
         }
         true
     }

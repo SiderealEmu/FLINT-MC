@@ -5,14 +5,15 @@ import (
 	"math"
 )
 
-// How far away a player is shown entities of each kind. Java servers send an entity only
-// within its type's tracking range (items and orbs 6 chunks, arrows 4, armor stands and
-// most mobs 10, players 32), never past the player's view distance. This script measures
-// what Mojang's Bedrock server does with entities at several distances, and what it takes
-// away again when the player walks off. Both servers run with a view distance of 8 here.
+// How far away a player is shown entities of each kind, and when they are taken away
+// again. Java servers send an entity only within its type's tracking range (items and orbs
+// 6 chunks, arrows 4, armor stands and most mobs 10), never past the player's view
+// distance; Flint does the same for Bedrock players. Mojang's Bedrock server has no ranges
+// by type: a player gets what is in the chunks its server runs (entities can be put no
+// farther than about 72 blocks away here, with its tick distance of 4).
 
 // rangeDistances are how far east of the watcher each entity is put, in blocks.
-var rangeDistances = []int{40, 72, 88, 104, 120}
+var rangeDistances = []int{24, 40, 56, 72}
 
 // rangeKinds are the entities put at each distance, one line of them per kind.
 var rangeKinds = []struct {
@@ -31,7 +32,7 @@ var rangeKinds = []struct {
 
 func init() {
 	scenarios = append(scenarios, &Scenario{
-		Name: "range", What: "which entities a player is sent at 40 to 120 blocks, and which are taken away when it walks off",
+		Name: "range", What: "which entities a player is sent at 24 to 72 blocks, which are taken away when it walks 64 blocks off, and which come back",
 		Spot: [2]int{2400, 900},
 		Mobs: []string{"armor_stand", "xp_orb", "arrow", "item"},
 		// Only the checks: which entities arrive is the subject, not their fields.
@@ -52,10 +53,6 @@ func init() {
 				}
 			}
 			w.Ticks(60)
-			// Another player, past the view distance.
-			far := e.Join("Faraway")
-			e.Place(far, float64(X+136)+0.5, float64(Z)+0.5)
-			w.Ticks(40)
 
 			// Which of them the watcher has, by kind and distance (an item pops out a little way;
 			// the distances are 16 blocks apart).
@@ -80,24 +77,21 @@ func init() {
 						e.Check(fmt.Sprintf("%s: the %s put %d blocks east is shown", when, k.name, d), got, "%s", detail)
 					}
 				}
-				got, detail := has("minecraft:player", X+136, Z)
-				e.Check(fmt.Sprintf("%s: the player 136 blocks east is shown", when), got, "%s", detail)
 			}
 			e.Phase("look")
 			look("from the start")
 
-			// Coming 64 blocks nearer puts everything within 4 chunks (the reference server's
-			// tick distance here).
-			e.Phase("approach")
-			e.Place(w, float64(X+64)+0.5, float64(Z)+0.5)
-			w.Ticks(60)
-			look("64 blocks nearer")
-
-			// And back: what is taken away again.
+			// 64 blocks west, everything is 88 to 136 blocks away.
 			e.Phase("leave")
+			e.Place(w, float64(X-64)+0.5, float64(Z)+0.5)
+			w.Ticks(60)
+			look("64 blocks west")
+
+			// And back.
+			e.Phase("return")
 			e.Place(w, float64(X)+0.5, float64(Z)+0.5)
 			w.Ticks(60)
-			look("back at the start")
+			look("back again")
 		},
 	})
 }
