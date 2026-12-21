@@ -45,7 +45,7 @@ impl Default for Settings {
 
 /// Plugins loaded ahead of the game (see [`preload`]), handed over once.
 #[derive(Clone, Default)]
-pub struct Preloaded(Arc<parking_lot::Mutex<Option<Box<Runtime>>>>);
+pub struct Preloaded(Arc<parking_lot::Mutex<Option<Box<Runtime>>>>, Arc<std::sync::atomic::AtomicBool>);
 
 impl std::fmt::Debug for Preloaded {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -62,6 +62,8 @@ pub fn preload(s: &Settings) {
     if !s.enabled {
         return;
     }
+    // Done, whatever comes of it: the game does not load the same files a second time.
+    s.preloaded.1.store(true, std::sync::atomic::Ordering::Release);
     let Some(mut rt) = Runtime::load(s) else { return };
     if let Some(reg) = content::Registry::build(rt.content(), crate::bedrock::first_custom_item_id()) {
         log::info!(
@@ -334,7 +336,7 @@ impl Plugins {
         if s.enabled {
             // Loaded already when the server started them ahead of the world.
             let ahead = s.preloaded.0.lock().take();
-            p.rt = ahead.or_else(|| Runtime::load(s).map(Box::new));
+            p.rt = if s.preloaded.1.swap(false, std::sync::atomic::Ordering::AcqRel) { ahead } else { ahead.or_else(|| Runtime::load(s).map(Box::new)) };
             p.set_commands(Vec::new());
         }
         p.refresh();

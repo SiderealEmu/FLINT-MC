@@ -287,6 +287,11 @@ impl World {
 
     /// Open the world in `dir`, creating it as `gen` says if none exists.
     pub fn open_with(dir: &Path, compression_level: u32, java_threshold: i32, opts: &GenOptions) -> io::Result<Arc<Self>> {
+        Self::open_prepared(dir, compression_level, java_threshold, opts, None)
+    }
+
+    /// `open_with`, with the terrain generator built ahead (`prepare`) if there is one.
+    pub fn open_prepared(dir: &Path, compression_level: u32, java_threshold: i32, opts: &GenOptions, prepared: Option<Prepared>) -> io::Result<Arc<Self>> {
         let level_path = dir.join("level.dat");
         let normal = !opts.level_type.eq_ignore_ascii_case("flat");
         let template = Arc::new(chunk::flat_template());
@@ -339,6 +344,35 @@ impl World {
             }
             created = true;
         }
+        let Prepared { gen_settings, threads, structures, pipeline } = match prepared {
+            Some(p) if !created => p,
+            _ => Prepared::new(dir, opts),
+        };
+        let level = read_gzip_nbt(&level_path)?;
+        let data = level.compound("Data").cloned().unwrap_or_default();
+        let spawn = match data.compound("spawn").and_then(|s| s.get("pos")) {
+            Some(Tag::IntArray(p)) if p.len() == 3 => (p[0] as f64 + 0.5, p[1] as f64, p[2] as f64 + 0.5),
+            _ => match (data.int("SpawnX"), data.int("SpawnY"), data.int("SpawnZ")) {
+                (Some(x), Some(y), Some(z)) => (x as f64 + 0.5, y as f64, z as f64 + 0.5),
+                _ => (0.5, (template.top_y() + 1) as f64, 0.5),
+            },
+        };
+        let region_dir = dim::Dim::Overworld.folder(dir).join("region");
+        Self::open_rest(dir, compression_level, java_threshold, created, template, level_path, data, spawn, region_dir, gen_settings, threads, structures, pipeline)
+    }
+}
+
+/// The part of opening a world that does not touch the saved game: its terrain generator.
+/// A live update builds it while the old process still runs the world (`World::prepare`).
+pub struct Prepared {
+    gen_settings: Option<Compound>,
+    threads: usize,
+    structures: bool,
+    pipeline: Option<Arc<pipeline::Pipeline>>,
+}
+
+impl Prepared {
+    fn new(dir: &Path, opts: &GenOptions) -> Prepared {
         // The terrain generator: from data/minecraft/world_gen_settings.dat, or level.dat's
         // WorldGenSettings in worlds older than 26.x.
         let gen_settings = gen_settings_of(dir);
@@ -364,17 +398,33 @@ impl World {
             }
             None => None,
         };
-        let level = read_gzip_nbt(&level_path)?;
-        let data = level.compound("Data").cloned().unwrap_or_default();
-        let spawn = match data.compound("spawn").and_then(|s| s.get("pos")) {
-            Some(Tag::IntArray(p)) if p.len() == 3 => (p[0] as f64 + 0.5, p[1] as f64, p[2] as f64 + 0.5),
-            _ => match (data.int("SpawnX"), data.int("SpawnY"), data.int("SpawnZ")) {
-                (Some(x), Some(y), Some(z)) => (x as f64 + 0.5, y as f64, z as f64 + 0.5),
-                _ => (0.5, (template.top_y() + 1) as f64, 0.5),
-            },
-        };
-        let region_dir = dim::Dim::Overworld.folder(dir).join("region");
+        Prepared { gen_settings, threads, structures, pipeline }
+    }
+}
 
+impl World {
+    /// Build the terrain generator of the world in `dir` ahead of opening it. None when
+    /// there is no such world yet (opening creates it).
+    pub fn prepare(dir: &Path, opts: &GenOptions) -> Option<Prepared> {
+        dir.join("level.dat").exists().then(|| Prepared::new(dir, opts))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn open_rest(
+        dir: &Path,
+        compression_level: u32,
+        java_threshold: i32,
+        created: bool,
+        template: Arc<chunk::Chunk>,
+        level_path: std::path::PathBuf,
+        data: Compound,
+        spawn: (f64, f64, f64),
+        region_dir: std::path::PathBuf,
+        gen_settings: Option<Compound>,
+        threads: usize,
+        structures: bool,
+        pipeline: Option<Arc<pipeline::Pipeline>>,
+    ) -> io::Result<Arc<Self>> {
         // Hold vanilla's session lock so two servers never write the same world.
         let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join("session.lock"))?;
         if lock.try_lock().is_err() {

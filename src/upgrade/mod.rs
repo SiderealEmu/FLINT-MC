@@ -394,7 +394,9 @@ async fn takeover_from(env: &str) -> Result<Takeover, String> {
     let _ = stream.set_nodelay(true);
     let hello = serde_json::json!({ "token": env.token, "version": env!("CARGO_PKG_VERSION"), "pid": std::process::id() }).to_string();
     relay::write_frame(&mut stream, relay::HELLO, 0, hello.as_bytes()).await.map_err(|e| e.to_string())?;
-    let (ty, _, payload) = tokio::time::timeout(Duration::from_secs(30), relay::read_frame(&mut stream)).await.map_err(|_| "the running server did not answer".to_string())?.map_err(|e| e.to_string())?;
+    // The running server now saves what changed, lets logins finish, stops its connections
+    // and its game, and then says who is online.
+    let (ty, _, payload) = tokio::time::timeout(Duration::from_secs(120), relay::read_frame(&mut stream)).await.map_err(|_| "the running server did not answer".to_string())?.map_err(|e| e.to_string())?;
     if ty != relay::SESSIONS {
         return Err("unexpected answer from the running server".into());
     }
@@ -565,6 +567,30 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf) -> Result<String, String> {
     let check = preflight(&exe).await?;
     log::info!("Updating to {} (version {}) without disconnecting anyone", exe.display(), check.version);
 
+    // The new version starts while the game still runs: it loads its data and plugins, and
+    // says so when all that is left is the world itself. Nobody waits for any of that.
+    let mut starting = start_child(ctx, &exe).map_err(|(e, _)| e)?;
+    let mut stream = match starting.ready().await {
+        Ok(s) => s,
+        Err((e, child)) => {
+            // Nothing was paused: the game never noticed.
+            if let Some(child) = child {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            return Err(e);
+        }
+    };
+    let mut child = starting.child;
+    let warmed = Instant::now();
+    // What changed since the last autosave is written out now, so the save inside the
+    // pause has little left to do.
+    {
+        let _io = ctx.io.lock().await;
+        let open = ctx.game.worlds.open();
+        let _ = tokio::task::spawn_blocking(move || open.iter().map(|w| w.save_all()).sum::<usize>()).await;
+    }
+
     // No new connections from here (they wait in the backlog); the ones logging in get to finish.
     set_gate(Gate::Paused);
     let deadline = Instant::now() + Duration::from_secs(15);
@@ -600,17 +626,21 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf) -> Result<String, String> {
         }
     }
 
+    let parked_at = Instant::now();
+
     // The game saves everything and stands still; the background saver is locked out.
     let Some(frozen) = ctx.game.freeze().await else {
+        let _ = child.kill();
+        let _ = child.wait();
         set_gate(Gate::Open);
         return Err("the game is shutting down".into());
     };
     let io = ctx.io.clone().lock_owned().await;
     let open = ctx.game.worlds.open();
     let saved = tokio::task::spawn_blocking(move || open.iter().map(|w| w.save_all()).sum::<usize>()).await.unwrap_or(0);
-    log::info!("Saved {saved} chunk(s) for the update");
     // The child opens the world next: it needs the session lock.
     ctx.game.world.set_session_lock(false);
+    let saved_at = Instant::now();
 
     let transient: HashMap<i32, (bool, bool)> = frozen.players.iter().map(|&(id, sprint, sneak)| (id, (sprint, sneak))).collect();
     let mut sessions = Vec::new();
@@ -630,8 +660,8 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf) -> Result<String, String> {
     routes.sort();
     let handoff = Handoff { handoff: HANDOFF, next_entity_id: frozen.next_entity_id, routes, sessions };
 
-    let taken = match start_child(ctx, &exe, &handoff).await {
-        Ok(v) => v,
+    let child = match hand_over(&mut stream, child, &handoff).await {
+        Ok(child) => child,
         Err((e, child)) => {
             // Called off: this process carries on as if nothing happened.
             if let Some(mut child) = child {
@@ -654,7 +684,6 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf) -> Result<String, String> {
             return Err(e);
         }
     };
-    let (mut stream, child) = taken;
 
     // Committed: the world and the listeners are the child's. This process relays.
     // (The relay exists before anything can see that the server was handed over.)
@@ -700,17 +729,36 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf) -> Result<String, String> {
     }
     ctx.game.discard().await;
     g.settled.store(true, Ordering::Release);
-    let msg = format!("Updated to version {} (process {pid}); {n} player(s) stayed connected, paused {:.0} ms", check.version, paused.elapsed().as_secs_f64() * 1000.0);
-    log::info!("{msg} ({:.0} ms in all). This process now only relays their connections.", started.elapsed().as_secs_f64() * 1000.0);
+    let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+    let msg = format!("Updated to version {} (process {pid}); {n} player(s) stayed connected, paused {:.0} ms", check.version, ms(paused.elapsed()));
+    log::info!(
+        "{msg}: {:.0} ms to stop the connections, {:.0} ms to save ({saved} chunk(s)), {:.0} ms for the new version to open the world. Before the pause the new version took {:.0} ms to get ready. This process now only relays the players' connections.",
+        ms(parked_at - paused),
+        ms(saved_at - parked_at),
+        ms(saved_at.elapsed()),
+        ms(warmed - started),
+    );
     Ok(msg)
 }
 
 type Failed = (String, Option<std::process::Child>);
 
-/// Start the new binary and wait until it commits to taking over.
-async fn start_child(ctx: &Ctx, exe: &std::path::Path, handoff: &Handoff) -> Result<(TcpStream, std::process::Child), Failed> {
+/// The new binary, started and on its way to being ready.
+struct Starting {
+    child: std::process::Child,
+    listener: TcpListener,
+    token: String,
+}
+
+/// Start the new binary. It inherits the listening sockets and connects back when it has
+/// loaded everything that does not need the world.
+fn start_child(ctx: &Ctx, exe: &std::path::Path) -> Result<Starting, Failed> {
     let g = g();
-    let listener = TcpListener::bind("127.0.0.1:0").await.map_err(|e| (format!("cannot open the handoff socket: {e}"), None))?;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| {
+        l.set_nonblocking(true)?;
+        TcpListener::from_std(l)
+    });
+    let listener = listener.map_err(|e| (format!("cannot open the handoff socket: {e}"), None))?;
     let addr = listener.local_addr().map_err(|e| (e.to_string(), None))?;
     let mut token = [0u8; 32];
     ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut token).map_err(|_| ("no random numbers".to_string(), None))?;
@@ -731,43 +779,55 @@ async fn start_child(ctx: &Ctx, exe: &std::path::Path, handoff: &Handoff) -> Res
         }
         child
     };
-    let mut child = child.map_err(|e| (format!("cannot start {}: {e}", exe.display()), None))?;
+    let child = child.map_err(|e| (format!("cannot start {}: {e}", exe.display()), None))?;
+    Ok(Starting { child, listener, token })
+}
 
-    // Whatever the child is slow at, the players are waiting: give up after a minute.
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
-    let mut poll = tokio::time::interval(Duration::from_millis(25));
-    let mut stream = loop {
-        tokio::select! {
-            r = listener.accept() => {
-                let Ok((mut s, _)) = r else { continue };
-                match tokio::time::timeout(Duration::from_secs(5), relay::read_frame(&mut s)).await {
-                    Ok(Ok((relay::HELLO, _, payload))) => {
+impl Starting {
+    /// Wait until the new binary says it is ready for the world. The game is still running
+    /// meanwhile, so a slow start costs the players nothing; two minutes is the limit.
+    /// On an error the child comes back to be stopped, unless it already ended.
+    async fn ready(&mut self) -> Result<TcpStream, (String, Option<&mut std::process::Child>)> {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
+        let mut poll = tokio::time::interval(Duration::from_millis(25));
+        let stream = loop {
+            tokio::select! {
+                r = self.listener.accept() => {
+                    let Ok((mut s, _)) = r else { continue };
+                    if let Ok(Ok((relay::HELLO, _, payload))) = tokio::time::timeout(Duration::from_secs(5), relay::read_frame(&mut s)).await {
                         let v: serde_json::Value = serde_json::from_slice(&payload).unwrap_or_default();
-                        if v["token"].as_str() == Some(token.as_str()) {
+                        if v["token"].as_str() == Some(self.token.as_str()) {
                             break s;
                         }
                     }
-                    _ => {}
                 }
-            }
-            _ = poll.tick() => {
-                if let Ok(Some(status)) = child.try_wait() {
-                    return Err((format!("the new version stopped while starting ({status})"), None));
+                _ = poll.tick() => {
+                    if let Ok(Some(status)) = self.child.try_wait() {
+                        return Err((format!("the new version stopped while starting ({status})"), None));
+                    }
                 }
+                _ = tokio::time::sleep_until(deadline) => return Err(("the new version did not start in time".into(), Some(&mut self.child))),
             }
-            _ = tokio::time::sleep_until(deadline) => return Err(("the new version did not start in time".into(), Some(child))),
-        }
-    };
-    let _ = stream.set_nodelay(true);
+        };
+        let _ = stream.set_nodelay(true);
+        Ok(stream)
+    }
+}
+
+/// The game stands still and is saved: tell the new binary who is online, and wait until
+/// it has opened the world and commits to taking over.
+async fn hand_over(stream: &mut TcpStream, mut child: std::process::Child, handoff: &Handoff) -> Result<std::process::Child, Failed> {
+    // The players are waiting from here on: give up after a minute.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     let list = serde_json::to_vec(handoff).unwrap_or_default();
-    if let Err(e) = relay::write_frame(&mut stream, relay::SESSIONS, 0, &list).await {
+    if let Err(e) = relay::write_frame(stream, relay::SESSIONS, 0, &list).await {
         return Err((format!("the new version hung up: {e}"), Some(child)));
     }
     loop {
         tokio::select! {
-            r = relay::read_frame(&mut stream) => {
+            r = relay::read_frame(stream) => {
                 return match r {
-                    Ok((relay::COMMIT, ..)) => Ok((stream, child)),
+                    Ok((relay::COMMIT, ..)) => Ok(child),
                     Ok(_) => Err(("the new version answered out of turn".into(), Some(child))),
                     Err(_) => {
                         let status = tokio::time::timeout(Duration::from_secs(2), async {

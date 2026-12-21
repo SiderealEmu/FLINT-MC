@@ -62,6 +62,32 @@ fn shared(cfg: &Config) -> Arc<conn::Shared> {
     SHARED.get_or_init(|| Arc::new(conn::Shared::new(cfg))).clone()
 }
 
+/// Build now what the listener needs and takes a moment to make (the shared packets are
+/// compressed, NetherNet makes a DTLS certificate), before anyone waits for it.
+pub fn warm(cfg: &Config) {
+    shared(cfg);
+    if cfg.bedrock.nethernet {
+        *WARM_NETHERNET.lock() = nethernet_of(cfg);
+    }
+}
+
+/// NetherNet's keys, made ahead by `warm` until the listener takes them.
+static WARM_NETHERNET: Mutex<Option<nethernet::NetherNet>> = Mutex::new(None);
+
+/// NetherNet with the server's key (`nethernet-key.pem`, made on the first start).
+fn nethernet_of(cfg: &Config) -> Option<nethernet::NetherNet> {
+    match nethernet::identity::ServerKey::load_or_create(std::path::Path::new("nethernet-key.pem")) {
+        Ok(key) => {
+            let public: Vec<IpAddr> = cfg.bedrock.public_address.split(',').filter_map(|s| s.trim().trim_matches(['[', ']']).parse().ok()).collect();
+            Some(nethernet::NetherNet::new(key, public))
+        }
+        Err(e) => {
+            log::error!("NetherNet is off: could not load or create nethernet-key.pem: {e}");
+            None
+        }
+    }
+}
+
 /// The listener's sessions, for live updates.
 static SESSIONS: OnceLock<Sessions> = OnceLock::new();
 
@@ -196,16 +222,8 @@ pub async fn listen(cfg: Arc<Config>, game: GameHandle) -> std::io::Result<Socke
         tokio::task::spawn_blocking(move || keys.ensure(None));
     }
     let nn = if cfg.bedrock.nethernet {
-        match nethernet::identity::ServerKey::load_or_create(std::path::Path::new("nethernet-key.pem")) {
-            Ok(key) => {
-                let public: Vec<IpAddr> = cfg.bedrock.public_address.split(',').filter_map(|s| s.trim().trim_matches(['[', ']']).parse().ok()).collect();
-                Some(nethernet::NetherNet::new(key, public))
-            }
-            Err(e) => {
-                log::error!("NetherNet is off: could not load or create nethernet-key.pem: {e}");
-                None
-            }
-        }
+        let ahead = WARM_NETHERNET.lock().take();
+        ahead.or_else(|| nethernet_of(&cfg))
     } else {
         None
     };
