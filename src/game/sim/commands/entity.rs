@@ -322,7 +322,8 @@ impl Sim {
                 if s.is_empty() || !pred.as_ref().is_none_or(|pr| item_matches(pr, s)) {
                     continue;
                 }
-                let take = if max < 0 { s.count as i32 } else { (max - removed).min(s.count as i32) };
+                // A count of 0 only counts what matches (`clearOrCountMatchingItems`).
+                let take = if max <= 0 { s.count as i32 } else { (max - removed).min(s.count as i32) };
                 if take <= 0 {
                     break;
                 }
@@ -332,8 +333,8 @@ impl Sim {
                 }
             }
             let cursor = p.inv.cursor.clone();
-            if !cursor.is_empty() && pred.as_ref().is_none_or(|pr| item_matches(pr, &cursor)) && (max < 0 || removed < max) {
-                let take = if max < 0 { cursor.count as i32 } else { (max - removed).min(cursor.count as i32) };
+            if !cursor.is_empty() && pred.as_ref().is_none_or(|pr| item_matches(pr, &cursor)) && (max <= 0 || removed < max) {
+                let take = if max <= 0 { cursor.count as i32 } else { (max - removed).min(cursor.count as i32) };
                 removed += take;
                 if !counting {
                     let mut c = cursor;
