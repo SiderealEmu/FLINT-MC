@@ -322,6 +322,10 @@ impl Sim {
                 Some(mob::Leash::Uuid(u)) => waiting.push((m.id, u)),
                 _ => {}
             }
+            // A llama walks to where the older llama it follows is by now.
+            if let Some(h) = mob::kinds::horse::state(m).and_then(|s| s.caravan).filter(|&h| h < m.id) {
+                lead_holders.push(h);
+            }
         }
         let mut s = Scene::new(ents);
         lead_holders.extend(waiting.into_iter().filter_map(|(id, u)| s.by_uuid(u).filter(|e| !e.player && e.id < id).map(|e| e.id)));
@@ -339,6 +343,7 @@ impl Sim {
             .filter(|m| !m.removed && m.ty == mob::types_gen::id::WANDERING_TRADER)
             .map(|m| (m.id, mob::kinds::wandering_trader::despawn_delay(m)))
             .collect();
+        s.llamas = self.mobs.list.values().filter(|m| !m.removed && m.t.is_a(mob::types_gen::base::LLAMA)).map(|m| mob::kinds::llama::scene_ent(m)).collect();
         // `handleClientTickEnd`: a client that sent no move in its last tick stands still.
         s.moves = self.players.values().filter(|p| self.tick.saturating_sub(p.melee.known_tick) <= 1 && p.melee.known != [0.0; 3]).map(|p| (p.snap.id, p.melee.known)).collect();
         s.moves.sort_unstable_by_key(|m| m.0);
@@ -933,6 +938,9 @@ impl Sim {
                     }
                 }
                 scene.update(mob_ent(m));
+            }
+            if m.t.is_a(mob::types_gen::base::LLAMA) {
+                scene.set_llama(mob::kinds::llama::scene_ent(m));
             }
             // What hangs on this mob's lead ticks later and is pulled toward where the
             // mob is now.

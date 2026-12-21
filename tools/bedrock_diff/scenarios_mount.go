@@ -55,12 +55,15 @@ func (c *Client) metaFlag(id uint64, flag uint8) (on bool) {
 type mountCase struct {
 	name, event string
 	gear        []string // clicked onto it before it is ridden
-	slots       int      // the slots its screen shows
+	slots       int      // the slots its screen shows (0: rolled for each animal)
+	calls       string   // the event Mojang's server runs on it once it stands there
+	led         bool     // carries its rider where it likes: no steering, no jumping
 }
 
 var mountCases = []mountCase{
-	{"horse", "minecraft:spawn_tame_adult", []string{"saddle", "iron_horse_armor"}, 2},
-	{"donkey", "minecraft:spawn_tame_adult", []string{"saddle", "chest"}, 16},
+	{"horse", "minecraft:spawn_tame_adult", []string{"saddle", "iron_horse_armor"}, 2, "", false},
+	{"donkey", "minecraft:spawn_tame_adult", []string{"saddle", "chest"}, 16, "", false},
+	{"llama", "minecraft:spawn_adult", []string{"white_carpet", "chest"}, 0, "minecraft:on_tame", true},
 }
 
 func init() {
@@ -102,6 +105,10 @@ func rideMount(e *Env, m mountCase) {
 		e.Fail("no %s", m.name)
 	}
 	c.Ticks(5)
+	if m.calls != "" && e.Srv.Kind != "flint" {
+		e.Console("event entity @e[type=%s] %s", m.name, m.calls)
+		c.Ticks(5)
+	}
 	for _, it := range m.gear {
 		e.take(c, "Rider", it)
 		c.useOn(id)
@@ -112,7 +119,7 @@ func rideMount(e *Env, m mountCase) {
 		return fmt.Sprintf("tamed %v saddled %v chested %v jump %v keys %v", c.metaFlag(id, protocol.EntityDataFlagTamed), c.metaFlag(id, protocol.EntityDataFlagSaddled),
 			c.metaFlag(id, protocol.EntityDataFlagChested), c.metaFlag(id, protocol.EntityDataFlagPowerJump), c.metaFlag(id, protocol.EntityDataFlagKeyboardControlled))
 	}
-	want := fmt.Sprintf("tamed true saddled true chested %v jump true keys true", m.slots > 2)
+	want := fmt.Sprintf("tamed true saddled %v chested %v jump %v keys %v", !m.led, m.slots != 2, !m.led, !m.led)
 	e.Check("the flags of a saddled "+m.name, flags() == want, "%s", flags())
 
 	// ---- Getting on.
@@ -149,7 +156,8 @@ func rideMount(e *Env, m mountCase) {
 		})
 	}
 	content(mark)
-	e.Check("the inventory key opens its screen", win > 0 && slots == m.slots && c.itemName(first) == "minecraft:saddle", "window open %v, %d slots, first %s", win > 0, slots, c.itemName(first))
+	e.Check("the inventory key opens its screen", win > 0 && (slots == m.slots || m.slots == 0 && slots%3 == 1 && slots > 3 && slots < 17) && c.itemName(first) == "minecraft:"+m.gear[0],
+		"window open %v, a screen of the right size %v, first %s", win > 0, slots == m.slots || m.slots == 0 && slots%3 == 1, c.itemName(first))
 	// The saddle to the inventory, and back.
 	slot := func(ct, slot byte, id int32) protocol.StackRequestSlotInfo {
 		return protocol.StackRequestSlotInfo{Container: protocol.FullContainerName{ContainerID: ct}, Slot: slot, StackNetworkID: id}
@@ -183,7 +191,7 @@ func rideMount(e *Env, m mountCase) {
 	off := move(-1, slot(protocol.ContainerHorseEquip, 0, saddle), slot(protocol.ContainerCombinedHotBarAndInventory, 20, 0))
 	bare := c.metaFlag(id, protocol.EntityDataFlagSaddled)
 	on := move(-3, slot(protocol.ContainerCombinedHotBarAndInventory, 20, saddle), slot(protocol.ContainerHorseEquip, 0, 0))
-	e.Check("its saddle comes off and goes back on in the screen", off && !bare && on && c.metaFlag(id, protocol.EntityDataFlagSaddled),
+	e.Check("its "+m.gear[0]+" comes off and goes back on in the screen", off && !bare && on && c.metaFlag(id, protocol.EntityDataFlagSaddled) != m.led,
 		"off %v (still saddled %v), on %v (saddled %v)", off, bare, on, c.metaFlag(id, protocol.EntityDataFlagSaddled))
 	c.Send(&packet.ContainerClose{WindowID: byte(win)})
 	c.Ticks(10)
@@ -206,6 +214,30 @@ func rideMount(e *Env, m mountCase) {
 		})
 		return
 	}
+	if !m.led {
+		steerMount(e, c, m, where, attr)
+	}
+
+	// ---- Getting off.
+	mark = c.seq()
+	c.Send(&packet.Interact{ActionType: packet.InteractActionLeaveVehicle, TargetEntityRuntimeID: id})
+	c.Ticks(15)
+	c.State(func() {
+		for _, r := range c.recs[mark:] {
+			if pk, ok := r.Pk.(*packet.SetActorLink); ok && r.FromServer && pk.EntityLink.Type == protocol.EntityLinkRemove {
+				linked = false
+			}
+		}
+	})
+	e.Check("the leave button gets off", !linked, "still linked %v", linked)
+	e.Console("kill @e[type=%s]", m.name)
+	c.Ticks(5)
+	e.Console("kill @e[type=item]")
+}
+
+// steerMount rides ahead with the stick and jumps, checking both against the mount's own
+// attributes.
+func steerMount(e *Env, c *Client, m mountCase, where func() mgl32.Vec3, attr func(string) float64) {
 	c.Look(0, 0)
 	c.Hold(Controls{Forward: 1})
 	c.Ticks(40)
@@ -229,20 +261,4 @@ func rideMount(e *Env, m mountCase) {
 		}
 	}
 	e.Check("letting go of the jump key jumps", held == ground && top-ground > 1.2, "%.2f while held, then %.2f blocks up, strength %.3f", held-ground, top-ground, attr("minecraft:horse.jump_strength"))
-
-	// ---- Getting off.
-	mark = c.seq()
-	c.Send(&packet.Interact{ActionType: packet.InteractActionLeaveVehicle, TargetEntityRuntimeID: id})
-	c.Ticks(15)
-	c.State(func() {
-		for _, r := range c.recs[mark:] {
-			if pk, ok := r.Pk.(*packet.SetActorLink); ok && r.FromServer && pk.EntityLink.Type == protocol.EntityLinkRemove {
-				linked = false
-			}
-		}
-	})
-	e.Check("the leave button gets off", !linked, "still linked %v", linked)
-	e.Console("kill @e[type=%s]", m.name)
-	c.Ticks(5)
-	e.Console("kill @e[type=item]")
 }

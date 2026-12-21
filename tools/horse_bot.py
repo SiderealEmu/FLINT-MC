@@ -5,7 +5,9 @@
 # (MOVE_VEHICLE) and is put back when it goes through a wall; the jump key rears it up; the
 # inventory key opens its screen (MOUNT_SCREEN_OPEN) and shift-clicks fill and empty it;
 # sneaking sets the rider down beside it; a donkey takes a chest and keeps what is put in;
-# food heals, calms and breeds; a dispenser saddles a horse; and a skeleton trap springs.
+# food heals, calms and breeds; a dispenser saddles a horse; a skeleton trap springs; and
+# llamas carry chests by their strength, wear carpets, walk in caravans, spit back at whoever
+# hurts them and carry no one while a trader leads them.
 #
 # The server needs RCON (the bot sets up mobs and reads entity data through it):
 #   python3 tools/horse_bot.py <host> <port> <out-dir> <rcon-port> [rcon-password]
@@ -19,8 +21,8 @@ HOST, PORT, OUT, RPORT = sys.argv[1], int(sys.argv[2]), sys.argv[3], int(sys.arg
 RPASS = sys.argv[5] if len(sys.argv) > 5 else 'parity'
 NAME = 'Rider'
 ITEM = {'saddle': 972, 'iron_horse_armor': 1432, 'chest': 416, 'shears': 1279, 'wheat': 1089,
-        'golden_carrot': 1408, 'diamond': 1035, 'white_carpet': 597}
-HORSE, DONKEY, SKELETON_HORSE, SKELETON, ITEM_ENTITY = 68, 37, 121, 120, 74
+        'golden_carrot': 1408, 'diamond': 1035, 'white_carpet': 597, 'lead': 1437}
+HORSE, DONKEY, SKELETON_HORSE, SKELETON, ITEM_ENTITY, LLAMA_SPIT = 68, 37, 121, 120, 74, 82
 SET_PASSENGERS, CB_MOVE_VEHICLE, SET_DATA, MOUNT_SCREEN = 110, 59, 102, 43
 SB_MOVE_VEHICLE, SB_INTERACT, SB_PLAYER_COMMAND = 34, 26, 42
 HORSE_FLAGS, TAME, STANDING = 18, 2, 32
@@ -289,6 +291,80 @@ for tame in (0, 1):
     ok &= expect(worn('s') == (('saddle' if tame else None), None), f'a dispenser {"saddles a tame horse" if tame else "leaves a wild horse alone"}: {worn("s")}')
     rcon.cmd(f'fill {x + 3} {y} {z} {x + 3} {y + 1} {z} air')
     rcon.cmd('kill @e[type=!player]'); a.pump(0.4)
+
+# ---- Llamas: a chest as big as the llama is strong, a carpet, a ride without steering.
+l = summon('llama', x + 2.5, z + 0.5, 'l', 'NoAI:1b,Tame:1b,Strength:4')
+stand(x + 0.5, z + 0.5)
+hold('chest'); interact(l)
+hold('white_carpet'); interact(l)
+ok &= expect(data('@e[tag=l,limit=1]', 'ChestedHorse') == '1b' and worn('l') == (None, 'white_carpet'), f'a llama takes a chest and a carpet: {worn("l")}')
+hold('diamond', 3)
+n = len(screens)
+a.sneak(True); a.send(13); a.pump(0.2)
+interact(l, True)
+a.sneak(False); a.send(13); a.pump(0.2)
+size = [e[2] for e in a.events if e[0] == 'set_content' and e[1] == a.window]
+ok &= expect([s[1:] for s in screens[n:]] == [(4, l)] and size[-1:] == [2 + 12 + 36], f'its chest has a column for each point of strength: {screens[n:]} {size}')
+ok &= expect(a.slot(1) == (ITEM['white_carpet'], 1), f'its screen shows the carpet: {a.slot(1)}')
+a.click(14 + 27, 0, 1); a.pump(0.3)
+a.close(); a.pump(0.2)
+items = data('@e[tag=l,limit=1]', 'Items') or ''
+ok &= expect('diamond' in items and 'Slot: 0b' in items, f'the chest keeps what is put in: {items}')
+hold('saddle'); interact(l)
+ok &= expect(worn('l') == (None, 'white_carpet'), f'llamas wear no saddle: {worn("l")}')
+if rides[-1] != (l, [a.id]):
+    hold(None); interact(l)
+ok &= expect(rides[-1] == (l, [a.id]), f'a llama is ridden without a saddle: {rides[-1]}')
+at, sat = nums(data('@e[tag=l,limit=1]', 'Pos')), nums(data(NAME, 'Pos'))
+ok &= expect(near(sat, [at[0], at[1] + 1.37 - 0.6, at[2]], 1e-3), f'the rider sits on its back (a rider is saved at its mount\'s x and z): {sat} on {at}')
+get_off()
+rcon.cmd('kill @e[type=!player]'); a.pump(0.4)
+
+# ---- A caravan: llamas follow the one that is led.
+rcon.cmd('time set noon')
+stand(x + 0.5, z + 0.5); hold('lead')
+first = summon('llama', x + 2.5, z + 0.5, 'c0', 'Tame:1b')
+interact(first)
+for i in (1, 2):
+    summon('llama', x + 2.5 + 2 * i, z + 0.5, f'c{i}', 'Tame:1b')
+a.pump(4.0)
+for i in range(40):
+    stand(x + 0.5, z + 0.5 + 0.25 * i)
+a.pump(6.0)
+line = [nums(data(f'@e[tag=c{i},limit=1]', 'Pos')) for i in range(3)]
+gaps = [round(((p[0] - q[0]) ** 2 + (p[2] - q[2]) ** 2) ** 0.5, 2) for p, q in zip(line, line[1:])]
+ok &= expect(all(g < 5 for g in gaps) and line[2][2] > z + 2.5, f'two llamas walk behind the led one: {line} gaps {gaps}')
+stand(x + 0.5, z + 0.5)
+rcon.cmd('kill @e[type=!player]'); a.pump(0.4)
+
+# ---- A trader's llama: no rides while the trader leads it.
+rcon.cmd(f'summon wandering_trader {x + 4.5} {y} {z + 0.5} {{Tags:["tr"],NoAI:1b,OnGround:1b}}'); a.pump(0.4)
+tl = summon('trader_llama', x + 2.5, z + 0.5, 'tl', 'NoAI:1b,Tame:1b')
+rcon.cmd('execute as @e[tag=tl] run data modify entity @s leash.UUID set from entity @e[tag=tr,limit=1] UUID'); a.pump(0.6)
+hold(None)
+n = len(rides)
+interact(tl)
+held = (tl, [a.id]) not in rides[n:]
+rcon.cmd('kill @e[tag=tr]'); a.pump(0.6)
+hold(None)  # the lead may have been picked up
+interact(tl)
+ok &= expect(held and rides[-1] == (tl, [a.id]), f'a trader llama carries a player only when its trader lets go: {held} {rides[n:]}')
+get_off()
+rcon.cmd('kill @e[type=!player]'); a.pump(0.4)
+
+# ---- Spitting back.
+rcon.cmd(f'gamemode survival {NAME}')
+rcon.cmd(f'effect give {NAME} resistance infinite 1 true')
+s = summon('llama', x + 5.5, z + 0.5, 's')
+stand(x + 0.5, z + 0.5)
+mark = set(kinds)
+hp = nums(data(NAME, 'Health'))[0]
+rcon.cmd(f'damage @e[tag=s,limit=1] 1 minecraft:player_attack by {NAME}')
+a.pump(6.0)
+spat = [e for e in kinds if e not in mark and kinds[e] == LLAMA_SPIT]
+ok &= expect(len(spat) == 1, f'a hurt llama spits once: {spat}')
+rcon.cmd(f'gamemode creative {NAME}')
+rcon.cmd('kill @e[type=!player]'); a.pump(0.4)
 
 # ---- A skeleton trap: lightning, and four riders.
 rcon.cmd('time set midnight')

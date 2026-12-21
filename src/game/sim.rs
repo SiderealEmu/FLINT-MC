@@ -162,6 +162,8 @@ mod leash_tests;
 #[cfg(test)]
 mod horse_tests;
 #[cfg(test)]
+mod llama_tests;
+#[cfg(test)]
 mod display_tests;
 #[cfg(test)]
 mod minecart_tests;
