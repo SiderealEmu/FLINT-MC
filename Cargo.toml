@@ -15,6 +15,8 @@ mimalloc = ["dep:mimalloc", "dep:libmimalloc-sys"]
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "net", "time", "sync", "macros", "io-util", "io-std", "signal"] }
 bytes = "1"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+# LZ4 region files (vanilla region-file-compression=lz4).
+lz4_flex = { version = "0.11", default-features = false, features = ["std"] }
 mimalloc = { version = "0.1", default-features = false, optional = true }
 # mi_collect: idle worldgen threads hand freed memory back to the OS.
 libmimalloc-sys = { version = "0.1", default-features = false, features = ["extended"], optional = true }

@@ -170,9 +170,9 @@ the ender dragon, natural spawning, riding and jockeys.
   (swamp hut, stronghold) keep the connections vanilla leaves them with
 - [ ] Villages in new superflat worlds (vanilla's default flat preset generates them)
 - [ ] server.properties settings Flint still lacks: the management server,
-  entity-broadcast-range-percentage, generate-structures and
-  generator-settings, enforce-secure-profile, region-file-compression, sync-chunk-writes,
-  max-chained-neighbor-updates. Done: spawn protection, idle kick, server list settings
+  generator-settings, enforce-secure-profile. Done: entity-broadcast-range-percentage,
+  generate-structures, region-file-compression (deflate, none and LZ4, readable by vanilla),
+  sync-chunk-writes, max-chained-neighbor-updates, spawn protection, idle kick, server list settings
   (hide-online-players, enable-status, status contact, server icon), accepts-transfers,
   max-world-size, log-ips, allow-flight and the floating kick, chat and command spam kicks,
   hardcore, resource packs, bug-report-link, the code of conduct, prevent-proxy-connections,
