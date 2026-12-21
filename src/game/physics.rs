@@ -1,7 +1,7 @@
 //! Block collision for entities (vanilla `Entity.move` without step-up), using the
 //! collision shapes extracted from the vanilla server.
 
-use crate::data::blocks;
+use super::collide::{self, Who};
 use crate::world::World;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -35,9 +35,14 @@ impl Aabb {
     }
 }
 
-/// Collision boxes of the blocks a box touches, in world coordinates.
+/// Collision boxes of the blocks a box touches, in world coordinates, for nobody in
+/// particular.
 pub fn block_boxes(world: &World, area: &Aabb) -> Vec<Aabb> {
-    let reg = blocks::registry();
+    block_boxes_for(world, &Who::NONE, area)
+}
+
+/// Collision boxes `who` meets of the blocks a box touches.
+pub fn block_boxes_for(world: &World, who: &Who, area: &Aabb) -> Vec<Aabb> {
     let mut out = Vec::new();
     let (x0, x1) = (area.min[0].floor() as i32, area.max[0].ceil() as i32);
     let (y0, y1) = ((area.min[1].floor() as i32) - 1, area.max[1].ceil() as i32);
@@ -48,9 +53,7 @@ pub fn block_boxes(world: &World, area: &Aabb) -> Vec<Aabb> {
     for x in x0..x1 {
         for z in z0..z1 {
             for y in y0..y1 {
-                let s = world.get_block(x, y, z);
-                let info = reg.info(s);
-                for b in &reg.shapes[info.shape as usize] {
+                for b in collide::boxes(world.get_block(x, y, z), y, who) {
                     let bb = Aabb {
                         min: [x as f64 + b[0] as f64, y as f64 + b[1] as f64, z as f64 + b[2] as f64],
                         max: [x as f64 + b[3] as f64, y as f64 + b[4] as f64, z as f64 + b[5] as f64],
@@ -89,7 +92,12 @@ pub struct Moved {
 
 /// Move a box through the world, stopping at blocks. Y first, then the larger horizontal axis.
 pub fn move_box(world: &World, b: &Aabb, d: [f64; 3]) -> Moved {
-    let boxes = block_boxes(world, &b.expand_towards(d));
+    move_box_for(world, &Who::NONE, b, d)
+}
+
+/// `move_box` for an entity some blocks treat in their own way.
+pub fn move_box_for(world: &World, who: &Who, b: &Aabb, d: [f64; 3]) -> Moved {
+    let boxes = block_boxes_for(world, who, &b.expand_towards(d));
     let mut cur = *b;
     let mut out = [0.0; 3];
     let order = if d[0].abs() < d[2].abs() { [1, 2, 0] } else { [1, 0, 2] };

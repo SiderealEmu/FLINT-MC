@@ -7,25 +7,29 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LeavesBlock;
+import net.minecraft.world.level.block.LightningRodBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
  * The Flint companion mod. A Flint server shows the blocks its plugins add as spare states
- * of note blocks (and of leaves, for blocks that light goes through), so that a game with
- * nothing installed can show them through the server's resource pack; such a game digs
- * them, hears them and lights them as note blocks or leaves, and the server makes up for that as well as it can. With this mod the game learns from the server
- * which states are which plugin blocks and treats them as those blocks: their own digging
- * time with the right tools, their own sounds and their own light. Nothing changes on any
- * other server, and the mod adds nothing to the game's registries.
+ * of vanilla blocks (note blocks; leaves for blocks that light goes through; lightning rods
+ * and sculk sensors for blocks of those shapes), so that a game with nothing installed can
+ * show them through the server's resource pack. Such a game digs them, hears them and lights
+ * them as those vanilla blocks, and the server makes up for that as well as it can. With this
+ * mod the game learns from the server which states are which plugin blocks and treats them as
+ * those blocks: their own digging time with the right tools, their own sounds and their own
+ * light. Nothing changes on any other server, and the mod adds nothing to the game's
+ * registries.
  */
 public final class Companion {
     /**
      * The newest version of the server's block table this mod reads. Version 1 has only note
-     * block states in it, version 2 the states of leaves too; they are laid out the same.
+     * block states in it, version 2 the states of leaves too, version 3 those of lightning
+     * rods and sculk sensors as well; they are laid out the same.
      */
-    public static final int VERSION = 2;
+    public static final int VERSION = 3;
 
     private static final Logger LOG = LoggerFactory.getLogger("Flint companion");
     /** The states that carry a plugin block now, to forget them again. */
@@ -63,6 +67,12 @@ public final class Companion {
         return version >= 1 && version <= VERSION;
     }
 
+    /** Whether plugin blocks may ride on the states of this block. */
+    private static boolean carries(BlockState state) {
+        Block block = state.getBlock();
+        return state.is(Blocks.NOTE_BLOCK) || block instanceof LeavesBlock || block instanceof LightningRodBlock || state.is(Blocks.SCULK_SENSOR);
+    }
+
     /** Take the server's table. False when it is of a version this mod cannot read. */
     public static boolean take(BlocksPayload table) {
         forget();
@@ -73,9 +83,8 @@ public final class Companion {
         for (BlocksPayload.Entry e : table.blocks()) {
             BlockState carrier = Block.stateById(e.carrier());
             BlockState template = Block.stateById(e.template());
-            // Plugin blocks only ever ride on note blocks and leaves, and are made from vanilla blocks.
-            boolean carries = carrier.is(Blocks.NOTE_BLOCK) || carrier.getBlock() instanceof LeavesBlock;
-            if (!carries || template.is(Blocks.NOTE_BLOCK) || of(carrier) != null) {
+            // (And plugin blocks are made from vanilla blocks that carry none.)
+            if (!carries(carrier) || carries(template) || of(carrier) != null) {
                 LOG.warn("Skipping plugin block {}: state {} cannot carry it", e.id(), e.carrier());
                 continue;
             }
