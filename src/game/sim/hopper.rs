@@ -73,7 +73,7 @@ impl Inv {
         }
     }
 
-    fn size(&self) -> usize {
+    pub(super) fn size(&self) -> usize {
         match self.vehicle {
             Some((_, n)) => n as usize,
             None => container::size_of(self.ty) * if self.double { 2 } else { 1 },
@@ -88,7 +88,7 @@ impl Inv {
 
     /// The slots reachable through a face (vanilla `getSlotsForFace`; plain containers and
     /// shulker boxes: all of them).
-    fn slots(&self, face: Face) -> &'static [usize] {
+    pub(super) fn slots(&self, face: Face) -> &'static [usize] {
         match (self.ty, face) {
             ("furnace" | "blast_furnace" | "smoker", Face::Up) => &[0],
             ("furnace" | "blast_furnace" | "smoker", Face::Down) => &[2, 1],
@@ -283,7 +283,7 @@ impl Sim {
     }
 
     /// Vanilla `canTakeItemThroughFace`.
-    fn inv_gives(inv: &Inv, slot: usize, s: &ItemStack, face: Face) -> bool {
+    pub(super) fn inv_gives(inv: &Inv, slot: usize, s: &ItemStack, face: Face) -> bool {
         match inv.ty {
             "furnace" | "blast_furnace" | "smoker" if face == Face::Down && slot == 1 => {
                 tags().item("furnace_fuel_bottom_takeable").is_some_and(|t| t.contains(s.id))

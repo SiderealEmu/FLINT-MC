@@ -149,6 +149,7 @@ mod plants;
 mod plants_tests;
 #[cfg(test)]
 mod growth_tests;
+mod plugin_machines;
 mod plugin_perms;
 mod plugins;
 mod rails;
@@ -3147,7 +3148,7 @@ impl Sim {
             return;
         }
         let main = changes[0];
-        if !self.plugin_block_place(id, [main.0, main.1, main.2], main.3, slot) {
+        if !self.plugin_block_place(id, [main.0, main.1, main.2], main.3, face, slot) {
             return;
         }
         for (cx, cy, cz, s) in changes {

@@ -319,6 +319,11 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Plugin blocks drawn with a model of the plugin's own, and blocks half a block high or
   as thin as a rod, to look at and to walk against, on both editions. Tested with scripted
   clients; the official games still to be tried.
+- [x] What plugins that build machines need: the first block or entity along a line and
+  what a player points at, cracks on a block a machine digs, items put into and taken out
+  of containers as a hopper does, the facts of any block, the side a block is placed
+  against, fire and exhaustion. Tested with scripted clients of both editions.
+- [ ] Plugin blocks and entities that hoppers can feed, plugin fluids, moving structures
 - [ ] More shapes for plugin blocks (upper slabs, posts, panels), states other than the way
   they turn, blocks that stand in water, blocks that hold data
 - [x] Plugin items that are food, tools and weapons, or armour: they work like the
