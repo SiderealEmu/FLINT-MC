@@ -27,9 +27,11 @@
 //!
 //! Identity: in online mode a sub-client's login must be signed by Minecraft's services and
 //! name this connection's primary player (`Identity::bound_to`), since a sub-client proves
-//! nothing with a key exchange of its own. A signed-in player keeps their own name and
-//! data; one without an Xbox Live account (a guest on the second controller) plays as the
-//! primary's guest, "Name(2)", so nobody picks someone else's name.
+//! nothing with a key exchange of its own. A player signed in to an account of their own
+//! keeps their name and data. A guest ("sign in as guest" on the second controller) plays
+//! as the primary's guest, "Name(2)": an Xbox signs a guest's login with the primary's own
+//! Xbox identity (seen with 1.26.71), so a login that names a player already on the console
+//! is a guest's, and a name nobody signed is never used.
 
 use super::super::auth::Identity;
 use super::super::link::{Link, SubLink};
@@ -156,30 +158,38 @@ fn derived_uuid(seed: &str) -> Uuid {
     Uuid::from_bytes(b)
 }
 
-/// Who a sub-client plays as. `taken`: the names and ids of the connection's other
-/// players. `online`: online mode, where `id` verified and is bound to the primary.
-/// Err: the player may not join (a message for the game's disconnect screen).
-pub(super) fn sub_identity(id: &Identity, online: bool, primary: (&str, Uuid), number: usize, taken: &[(Arc<str>, Uuid)]) -> Result<(String, Uuid), &'static str> {
+/// Who a sub-client plays as: its name, its id and whether it is the primary's guest.
+/// `taken`: the names and ids of the connection's other players, the primary first.
+/// `online`: online mode, where `id` verified and is bound to the primary.
+pub(super) fn sub_identity(id: &Identity, primary_playfab_id: &str, online: bool, primary: (&str, Uuid), number: usize, taken: &[(Arc<str>, Uuid)]) -> (String, Uuid, bool) {
     let clash = |name: &str, uuid: Uuid| taken.iter().any(|(n, u)| **n == *name || *u == uuid);
-    if online && id.authenticated {
-        // A signed-in player is who Xbox Live says, here as anywhere.
-        if clash(&id.name, id.uuid) {
-            return Err("disconnectionScreen.loggedinOtherLocation");
-        }
-        return Ok((id.name.clone(), id.uuid));
-    }
+    // The primary's guest: named after the primary, with an id of its own that is the same
+    // next time, by its PlayFab id when it has one of its own, else by its place on the
+    // console.
+    let guest = || {
+        let by_slot = derived_uuid(&format!("{}:{number}", primary.1));
+        let own = !id.playfab_id.is_empty() && id.playfab_id != primary_playfab_id;
+        let uuid = Some(derived_uuid(&format!("playfab:{}", id.playfab_id))).filter(|u| own && !clash("", *u)).unwrap_or(by_slot);
+        (guest_name(primary.0, number), uuid, true)
+    };
     if online {
-        // No Xbox Live account: the primary's guest. The name the console sent is not
-        // signed by anyone, so it is not used.
-        let seed = if id.playfab_id.is_empty() { format!("{}:{number}", primary.1) } else { format!("playfab:{}", id.playfab_id) };
-        return Ok((guest_name(primary.0, number), derived_uuid(&seed)));
+        // A player signed in to an account of their own is who Xbox Live says, here as
+        // anywhere. Everyone else is a guest: a console signs "sign in as guest" players
+        // with the primary's own Xbox identity (seen on an Xbox with 1.26.71), and one
+        // without any Xbox identity sends a name nobody signed.
+        if id.authenticated && !clash(&id.name, id.uuid) {
+            return (id.name.clone(), id.uuid, false);
+        }
+        return guest();
     }
     // Offline mode: names are taken on trust, as for every player, but two players of one
     // console must not be the same player to the game (the later login would throw the
     // earlier one out, connection and all).
-    let name = if id.name.is_empty() || clash(&id.name, Uuid::nil()) { guest_name(primary.0, number) } else { id.name.clone() };
+    if id.name.is_empty() || clash(&id.name, Uuid::nil()) {
+        return guest();
+    }
     let uuid = if clash("", id.uuid) || id.uuid.is_nil() { derived_uuid(&format!("{}:{number}", primary.1)) } else { id.uuid };
-    Ok((name, uuid))
+    (id.name.clone(), uuid, false)
 }
 
 impl Conn {
@@ -282,17 +292,28 @@ impl Conn {
                 taken.push((s.name.clone(), s.uuid));
             }
         }
-        let (name, uuid) = sub_identity(&id, online, (&self.name, self.uuid), number, &taken).map_err(|m| (0, m, "that player is already on this console".to_string()))?;
-        if id.authenticated {
+        log::debug!(
+            "Bedrock split screen: login for player {number} of {}: name {:?}, XUID {:?}, PlayFab id {:?}, primary named {:?}, signed {}, Xbox identity {}",
+            self.name,
+            id.name,
+            id.xuid,
+            id.playfab_id,
+            id.primary_playfab_id,
+            id.verified,
+            id.authenticated
+        );
+        let (name, uuid, guest) = sub_identity(&id, &self.split.playfab_id, online, (&self.name, self.uuid), number, &taken);
+        let signed_in = online && id.authenticated && !guest;
+        if signed_in {
             log::info!("{name} signed in with Xbox Live (XUID {})", id.xuid);
         }
-        log::info!("Bedrock split screen: {name} is player {number} on {}'s console ({})", self.name, self.link.peer());
+        log::info!("Bedrock split screen: {name} is player {number} on {}'s console ({}){}", self.name, self.link.peer(), if guest { ", as a guest" } else { "" });
         let Some(sub) = self.split.subs[i].as_mut() else { return Ok(()) };
         sub.name = name.into();
         sub.uuid = uuid;
         sub.profile = Some(Arc::new(BedrockProfile {
             skin: id.skin.unwrap_or_else(|| super::super::skin::default_skin().into()),
-            xuid: if id.authenticated { id.xuid.clone() } else { String::new() },
+            xuid: if signed_in { id.xuid.clone() } else { String::new() },
             platform: id.platform,
             device_id: id.device_id.clone(),
             sub: sub.split.sub,
@@ -441,28 +462,44 @@ mod tests {
     fn who_a_sub_client_plays_as() {
         let host = Uuid::from_u128(1);
         let taken = [(Arc::<str>::from("Wilson"), host)];
-        // Online, signed in: themselves.
+        let who = |id: &Identity, online: bool, number: usize, taken: &[(Arc<str>, Uuid)]| sub_identity(id, "HOST", online, ("Wilson", host), number, taken);
+        // Online, signed in to their own account: themselves.
         let kid = identity("Kid", Uuid::from_u128(2), true, "PF2");
-        assert_eq!(sub_identity(&kid, true, ("Wilson", host), 2, &taken), Ok(("Kid".to_string(), Uuid::from_u128(2))));
-        // Online, the primary's own account a second time: refused.
-        let again = identity("Wilson", host, true, "HOST");
-        assert!(sub_identity(&again, true, ("Wilson", host), 2, &taken).is_err());
-        // Online, no Xbox Live account: the primary's guest, whatever name was sent, with an
-        // id that stays the same next time and is nobody else's.
-        let guest = identity("Notch", Uuid::new_v4(), false, "PF3");
-        let (name, uuid) = sub_identity(&guest, true, ("Wilson", host), 2, &taken).unwrap();
-        assert_eq!(name, "Wilson(2)");
-        assert_eq!(uuid, sub_identity(&identity("Jeb", Uuid::new_v4(), false, "PF3"), true, ("Wilson", host), 3, &taken).unwrap().1);
+        assert_eq!(who(&kid, true, 2, &taken), ("Kid".to_string(), Uuid::from_u128(2), false));
+        // Online, "sign in as guest" on an Xbox: the login carries the primary's own Xbox
+        // identity. The primary's guest, with an id of its own that stays the same.
+        let xbox_guest = identity("Wilson", host, true, "HOST");
+        let (name, uuid, guest) = who(&xbox_guest, true, 2, &taken);
+        assert_eq!((name.as_str(), guest), ("Wilson(2)", true));
         assert_ne!(uuid, host);
+        assert_eq!(uuid, who(&xbox_guest, true, 2, &taken).1);
+        // A second guest of the same console is another player again.
+        let both = [taken[0].clone(), (Arc::<str>::from("Wilson(2)"), uuid)];
+        let (name3, uuid3, _) = who(&xbox_guest, true, 3, &both);
+        assert_eq!(name3, "Wilson(3)");
+        assert!(uuid3 != uuid && uuid3 != host);
+        // A guest with a PlayFab id of its own is found again by it, in any slot.
+        let own = identity("Wilson", host, true, "PF9");
+        assert_eq!(who(&own, true, 2, &taken).1, who(&own, true, 3, &taken).1);
+        assert_ne!(who(&own, true, 2, &taken).1, uuid);
+        // Two guests who send the same PlayFab id still are two players.
+        let pf = who(&own, true, 2, &taken).1;
+        assert_ne!(who(&own, true, 3, &[taken[0].clone(), (Arc::<str>::from("Wilson(2)"), pf)]).1, pf);
+        // Online, no Xbox identity at all: a guest too, whatever name was sent.
+        let anon = identity("Notch", Uuid::new_v4(), false, "PF3");
+        let (name, uuid, guest) = who(&anon, true, 2, &taken);
+        assert_eq!((name.as_str(), guest), ("Wilson(2)", true));
+        assert_eq!(uuid, who(&identity("Jeb", Uuid::new_v4(), false, "PF3"), true, 3, &taken).1);
         // A guest without even a PlayFab id: by the primary and the controller slot.
-        let (_, a) = sub_identity(&identity("", Uuid::new_v4(), false, ""), true, ("Wilson", host), 2, &taken).unwrap();
-        let (_, b) = sub_identity(&identity("", Uuid::new_v4(), false, ""), true, ("Wilson", host), 3, &taken).unwrap();
+        let a = who(&identity("", Uuid::new_v4(), false, ""), true, 2, &taken).1;
+        let b = who(&identity("", Uuid::new_v4(), false, ""), true, 3, &taken).1;
         assert_ne!(a, b);
         // Offline: the name sent, unless it is missing or already playing on this console.
-        assert_eq!(sub_identity(&identity("Alex", Uuid::from_u128(5), false, ""), false, ("Wilson", host), 2, &taken).unwrap(), ("Alex".to_string(), Uuid::from_u128(5)));
-        assert_eq!(sub_identity(&identity("Wilson", host, false, ""), false, ("Wilson", host), 2, &taken).unwrap().0, "Wilson(2)");
-        assert_ne!(sub_identity(&identity("Wilson", host, false, ""), false, ("Wilson", host), 2, &taken).unwrap().1, host);
-        assert_eq!(sub_identity(&identity("", Uuid::from_u128(6), false, ""), false, ("Wilson", host), 4, &taken).unwrap().0, "Wilson(4)");
+        assert_eq!(who(&identity("Alex", Uuid::from_u128(5), false, ""), false, 2, &taken), ("Alex".to_string(), Uuid::from_u128(5), false));
+        let (name, uuid, guest) = who(&identity("Wilson", host, false, ""), false, 2, &taken);
+        assert_eq!((name.as_str(), guest), ("Wilson(2)", true));
+        assert_ne!(uuid, host);
+        assert_eq!(who(&identity("", Uuid::from_u128(6), false, ""), false, 4, &taken).0, "Wilson(4)");
         // Long names keep room for the number.
         assert_eq!(guest_name(&"x".repeat(40), 3).chars().count(), 32);
     }
