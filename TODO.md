@@ -57,10 +57,12 @@ roaring everything back), illager patrols (spawning near players after day five,
 with the ominous banner leading the rest, holding their ground until a player comes
 close), evokers (rows and rings of fangs, summoning vexes onto their team, turning blue
 sheep red), vexes (flying through walls, copying their evoker's target, charging, wasting
-away), mobs picking up better weapons and armour, the ender dragon, natural spawning,
-riding and jockeys.
+away), illusioners (turning invisible, blinding new targets on hard days, bows), mobs
+picking up better weapons and armour, the ender dragon, natural spawning, riding and
+jockeys.
 
-- [ ] Illagers and raids: illusioners, Bad Omen and village raids (waves, the boss bar, raiders riding ravagers, Hero of the Village)
+- [ ] Raids: Bad Omen and village raids (waves, the boss bar, raiders riding ravagers,
+  Hero of the Village)
 - [ ] Water mobs: guardians, elder guardians, dolphins, squid, glow squid, cod, salmon,
   pufferfish, tropical fish, axolotls, turtles, nautiluses and zombie nautiluses
 - [ ] Villagers: raids (hiding from raiders, celebrating a won raid). Trader llamas come

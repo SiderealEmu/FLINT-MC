@@ -1,5 +1,5 @@
-//! Evokers, vexes and evoker fangs (mob/kinds/spellcaster.rs, evoker.rs, vex.rs,
-//! mob/fangs.rs) on the flat test world (players stand at y = -60 on grass).
+//! Evokers, vexes, evoker fangs and illusioners (mob/kinds/spellcaster.rs, evoker.rs, vex.rs,
+//! illusioner.rs, mob/fangs.rs) on the flat test world (players stand at y = -60 on grass).
 
 use super::brain_tests::{calm, nbt, run};
 use super::environment_tests::join;
@@ -268,4 +268,52 @@ fn spellcasters_save_their_countdown_and_vexes_their_ties() {
     m.b.save(m, &mut c);
     assert_eq!(c.int("life_ticks"), Some(300));
     assert!(c.get("bound_pos").is_some() && c.get("owner").is_some());
+}
+
+#[test]
+fn an_illusioner_turns_invisible_and_shoots_with_its_bow() {
+    let mut t = sim("illusioner-mirror");
+    calm(&mut t);
+    t.set_clock(crate::game::time::OVERWORLD, 18000);
+    let (p, mut rx) = join(&mut t, [0.5, GROUND, 10.5]);
+    survival(&mut t, p);
+    let i = spawn(&mut t, "illusioner", [0.5, GROUND, 0.5]);
+    assert_eq!(t.mobs.list[&i].equipment[slot::MAINHAND].info().name, "bow");
+    events(&mut rx);
+    let (mut invisible, mut arrows, mut heard) = (false, false, Vec::new());
+    for _ in 0..400 {
+        run(&mut t, 1);
+        t.players.get_mut(&p).unwrap().health = 20.0;
+        heard.extend(sounds(&events(&mut rx)));
+        invisible |= t.mobs.list[&i].has_effect(crate::game::effect::INVISIBILITY);
+        arrows |= t.mobs.list.values().any(|m| m.ty == ty::ARROW);
+        if invisible && arrows {
+            break;
+        }
+    }
+    assert!(invisible, "the mirror spell: a minute of invisibility");
+    assert!(arrows, "it shoots arrows");
+    assert!(heard.contains(&"entity.illusioner.prepare_mirror") && heard.contains(&"entity.illusioner.cast_spell"), "{heard:?}");
+}
+
+#[test]
+fn an_illusioner_blinds_a_new_target_only_on_hard_days() {
+    for (difficulty, blinds) in [(3, true), (2, false)] {
+        let mut t = sim("illusioner-blind");
+        calm(&mut t);
+        t.s.difficulty = difficulty;
+        let (p, _rx) = join(&mut t, [0.5, GROUND, 10.5]);
+        survival(&mut t, p);
+        spawn(&mut t, "illusioner", [0.5, GROUND, 0.5]);
+        let mut blind = false;
+        for _ in 0..300 {
+            run(&mut t, 1);
+            t.players.get_mut(&p).unwrap().health = 20.0;
+            blind |= t.players[&p].effects.iter().any(|e| e.id == crate::game::effect::BLINDNESS);
+            if blind {
+                break;
+            }
+        }
+        assert_eq!(blind, blinds, "difficulty {difficulty}: blinded {blind}");
+    }
 }

@@ -28,6 +28,7 @@ pub mod enderman;
 pub mod ghast;
 pub mod hoglin;
 pub mod hoglin_base;
+pub mod illusioner;
 pub mod silverfish;
 pub mod skeleton;
 pub mod spider;
@@ -873,6 +874,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::VINDICATOR => return &vindicator::VINDICATOR,
         id::RAVAGER => return &ravager::RAVAGER,
         id::EVOKER => return &evoker::EVOKER,
+        id::ILLUSIONER => return &illusioner::ILLUSIONER,
         id::VEX => return &vex::VEX,
         id::EVOKER_FANGS => return &super::fangs::FANGS,
         id::PHANTOM => return &phantom::PHANTOM,

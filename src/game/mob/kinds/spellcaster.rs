@@ -8,7 +8,7 @@ use super::super::goals::nav_of;
 use super::super::scene::Ent;
 use super::super::types_gen::{id as ty, meta};
 use super::super::{Cx, Mob};
-use super::{Kind, evoker};
+use super::{Kind, evoker, illusioner};
 use crate::goal_any;
 use crate::nbt::{Compound, Tag};
 
@@ -169,8 +169,9 @@ impl UseSpell {
             Spell::SummonVex => ("entity.evoker.prepare_summon", "prepare.summon"),
             Spell::Fangs => ("entity.evoker.prepare_attack", "prepare.attack"),
             Spell::Wololo => ("entity.evoker.prepare_wololo", "prepare.wololo"),
-            Spell::Disappear => ("entity.illusioner.prepare_mirror", "prepare.mirror"),
-            _ => ("entity.illusioner.prepare_blindness", "prepare.blindness"),
+            // Bedrock has no illusioner (it shows an evoker) and no sounds for its spells.
+            Spell::Disappear => ("entity.illusioner.prepare_mirror", ""),
+            _ => ("entity.illusioner.prepare_blindness", ""),
         }
     }
     fn target_alive(m: &Mob, cx: &Cx) -> Option<Ent> {
@@ -224,7 +225,9 @@ impl Goal for UseSpell {
                 Spell::Fangs => evoker::cast_fangs(m, cx),
                 Spell::SummonVex => evoker::summon_vexes(m, cx),
                 Spell::Wololo => evoker::wololo(m, cx),
-                _ => {}
+                Spell::Disappear => illusioner::disappear(m, cx),
+                Spell::Blindness => illusioner::blind(m, cx),
+                Spell::None => {}
             }
             mob_sound(m, cx, cast_sound(m), "cast.spell", 1.0, 1.0);
         }
