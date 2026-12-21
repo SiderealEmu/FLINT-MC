@@ -62,12 +62,15 @@ away), illusioners (turning invisible, blinding new targets on hard days, bows),
 boss bar, captains and the banners they drop, raiders riding ravagers, witches healing
 raiders, villagers ringing the bell before a raid, hiding from it and celebrating a won one
 with fireworks, bells that make raiders glow, Hero of the Village, the raid saved with the
-world), mobs picking up better
-weapons and armour, the ender dragon, natural spawning, riding and
-jockeys.
+world), mobs picking up better weapons and armour, cod, salmon, pufferfish (puffing up,
+stinging) and tropical fish (schools, flopping on land, every colour and pattern, water
+buckets that keep the fish as it was), squid and glow squid (tentacle strokes, ink),
+dolphins (leaping, coming up for air, drying out, Dolphin's Grace, playing with items,
+following boats, leading players who feed them to a shipwreck or an ocean ruin), guardians
+(beams, spines) and elder guardians (Mining Fatigue), bats, the ender dragon, natural
+spawning, riding and jockeys.
 
-- [ ] Water mobs: guardians, elder guardians, dolphins, squid, glow squid, cod, salmon,
-  pufferfish, tropical fish, axolotls, turtles, nautiluses and zombie nautiluses
+- [ ] Water mobs: axolotls, turtles, nautiluses and zombie nautiluses
 - [ ] Mobs and doors: raiders opening doors, vindicators and zombies breaking them down.
   Trader llamas come and go with their trader, but their llama behaviour waits with the
   llamas below
@@ -76,7 +79,7 @@ jockeys.
   but nothing more: horses, donkeys, mules, skeleton and zombie horses, llamas, camels and
   camel husks, foxes, rabbits, goats, bees (hives and pollination), frogs and tadpoles,
   armadillos, pandas, polar bears, sniffers, mooshrooms, happy ghasts
-- [ ] Bats and allays
+- [ ] Allays
 - [ ] The wither, the warden, shulkers, breezes, creakings
 - [ ] Frostbites and sulfur cubes
 - [ ] Steering what you ride: horses, pigs with a carrot on a stick, striders with a warped

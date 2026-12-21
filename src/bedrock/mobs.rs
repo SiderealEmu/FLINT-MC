@@ -42,6 +42,10 @@ mod key {
     pub const TRADE_EXPERIENCE: u32 = 103;
     pub const TRADE_TARGET: u32 = 68;
     pub const COLOR: u32 = 3;
+    /// The colour of a tropical fish's pattern.
+    pub const COLOR_TWO: u32 = 82;
+    /// How far a pufferfish has blown itself up (byte).
+    pub const PUFFED_STATE: u32 = 86;
     pub const NAME: u32 = 4;
     /// A fishing bobber's owner (the client draws the line to them).
     pub const OWNER: u32 = 5;
@@ -97,12 +101,16 @@ mod bf {
     pub const SILENT: u32 = 17;
     pub const WALL_CLIMBING: u32 = 18;
     pub const CLIMB: u32 = 19;
+    /// What gets it about (`minecraft:can_climb` and swim navigation).
+    pub const CAN_SWIM: u32 = 20;
     pub const RESTING: u32 = 23;
     pub const SITTING: u32 = 24;
     pub const ANGRY: u32 = 25;
     pub const INTERESTED: u32 = 26;
     pub const TAMED: u32 = 28;
     pub const LEASHED: u32 = 30;
+    /// An elder guardian.
+    pub const ELDER: u32 = 33;
     pub const SHEARED: u32 = 31;
     pub const GLIDING: u32 = 32;
     pub const BREATHING: u32 = 35;
@@ -154,6 +162,8 @@ pub mod ev {
     /// The lead came off (the client stops drawing it).
     pub const REMOVE_LEASH: u8 = 63;
     pub const TALISMAN_ACTIVATE: u8 = 65;
+    /// A dolphin on its way to a wreck.
+    pub const TREASURE_HUNT: u8 = 72;
     pub const DRINK_MILK: u8 = 78;
     pub const WETNESS_STOP: u8 = 79;
 }
@@ -181,6 +191,7 @@ pub fn actor_event(java: u8) -> Option<u8> {
         17 => ev::FIREWORKS_EXPLODE,
         34 => ev::STOP_OFFER_FLOWER,
         35 => ev::TALISMAN_ACTIVATE,
+        38 => ev::TREASURE_HUNT,
         56 => ev::WETNESS_STOP,
         60 => ev::DEATH_SMOKE_CLOUD,
         // A TNT minecart's fuse is lit (26.x moved it from 10 to 70).
@@ -227,7 +238,7 @@ impl Shown {
             ty: s.ty,
             pos: shown_pos(s.ty, s.pos),
             yaw: s.yaw,
-            pitch: s.pitch,
+            pitch: shown_pitch(&s.data, s.pitch),
             head_yaw: s.head_yaw,
             on_ground: s.on_ground,
             eq: s.equipment.clone(),
@@ -422,6 +433,14 @@ fn scale(d: &Synced) -> f32 {
         // Geyser: a phantom grows 15% a size.
         return 1.0 + 0.15 * d.get(m::PHANTOM_ID_SIZE).as_int() as f32;
     }
+    // What BDS has in its entity files.
+    match d.ty {
+        ty::SALMON => return [0.5, 1.0, 1.5][d.get(m::SALMON_TYPE).as_int().clamp(0, 2) as usize],
+        ty::PUFFERFISH => return 1.2,
+        ty::TROPICAL_FISH => return 1.3,
+        ty::DOLPHIN if is_baby(d) => return 0.65,
+        _ => {}
+    }
     if is_baby(d) { 0.55 } else { 1.0 }
 }
 
@@ -449,7 +468,9 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     let display = super::display::look(d, rot[0], rot[1]);
     set(bf::INVISIBLE, shared & flag::INVISIBLE != 0 && !stand.as_ref().is_some_and(|l| l.text_only) || display.as_ref().is_some_and(|l| l.invisible));
     set(bf::GLIDING, shared & flag::FALL_FLYING != 0);
-    set(bf::HAS_GRAVITY, !d.get(m::ENTITY_NO_GRAVITY).as_bool() && display.as_ref().is_none_or(|l| l.gravity));
+    // Fish float (Geyser, BDS).
+    let fish = t.is_a(base::ABSTRACTFISH);
+    set(bf::HAS_GRAVITY, !fish && !d.get(m::ENTITY_NO_GRAVITY).as_bool() && display.as_ref().is_none_or(|l| l.gravity));
     set(bf::RIDING, d.riding);
     set(bf::SADDLED, d.saddled);
     set(bf::LEASHED, d.leash != 0);
@@ -461,7 +482,9 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     set(bf::FIRE_IMMUNE, t.has(types::MobType::FIRE_IMMUNE));
     let air = d.get(m::ENTITY_AIR_SUPPLY).as_int();
     if living {
-        set(bf::CLIMB, true);
+        let guardian = t.is_a(base::GUARDIAN);
+        set(bf::CLIMB, !fish && !guardian);
+        set(bf::CAN_SWIM, fish || guardian || d.ty == ty::DOLPHIN);
         // Geyser: a cold strider holds its breath (Bedrock turns it purple and shivering).
         let cold = d.ty == ty::STRIDER && d.get(m::STRIDER_SUFFOCATING).as_bool();
         set(bf::BREATHING, air >= 300 && !cold);
@@ -777,6 +800,28 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
             out.put(key::TRADE_TARGET, META_T_I64, |b| b.zz64(d.trade_target as i64));
         }
     }
+    if d.ty == ty::PUFFERFISH {
+        let puff = d.get(m::PUFFERFISH_PUFF_STATE).as_int();
+        variant = Some(puff);
+        out.put(key::PUFFED_STATE, META_T_BYTE, |b| b.u8(puff as u8));
+    }
+    if d.ty == ty::TROPICAL_FISH {
+        // Geyser: the body shape, the pattern and both colours, in the four bytes Java packs
+        // them into.
+        let v = d.get(m::TROPICAL_FISH_ID_TYPE_VARIANT).as_int();
+        variant = Some((v & 0xFF).min(1));
+        out.put(key::MARK_VARIANT, META_T_I32, |b| b.zz32((v >> 8 & 0xFF).min(5)));
+        color = Some((v >> 16 & 0xFF) as u8);
+        out.put(key::COLOR_TWO, META_T_BYTE, |b| b.u8((v >> 24 & 0xFF) as u8));
+    }
+    if t.is_a(base::GUARDIAN) {
+        // Its beam goes to its target (Geyser, BDS).
+        out.put(key::TARGET, META_T_I64, |b| b.zz64(d.get(m::GUARDIAN_ID_ATTACK_TARGET).as_int() as i64));
+        set(bf::ELDER, d.ty == ty::ELDER_GUARDIAN);
+    }
+    if d.ty == ty::BAT {
+        set(bf::RESTING, d.get(m::BAT_ID_FLAGS).as_byte() & 1 != 0);
+    }
     if d.ty == ty::PARROT {
         variant = Some(d.get(m::PARROT_VARIANT).as_int());
     }
@@ -893,7 +938,7 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     out.put(key::NAME, META_T_STRING, |b| b.str(name.as_deref().unwrap_or("")));
     out.put(key::ALWAYS_SHOW_NAME, META_T_BYTE, |b| b.u8(visible as u8));
     out.put(key::AIR, META_T_I16, |b| b.i16_le(air.clamp(-32768, 32767) as i16));
-    out.put(key::MAX_AIR, META_T_I16, |b| b.i16_le(300));
+    out.put(key::MAX_AIR, META_T_I16, |b| b.i16_le(if d.ty == ty::DOLPHIN { 4800 } else { 300 }));
     let mut height = t.height * box_scale;
     if let Some(l) = &stand {
         let size = if l.small { 0.5 } else { 1.0 };
@@ -1055,7 +1100,7 @@ pub fn add_actor(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
     } else if s.ty == ty::ARMOR_STAND {
         (s.yaw, s.yaw + turn, s.yaw + turn)
     } else {
-        (s.pitch, s.yaw + turn, s.head_yaw + turn)
+        (shown_pitch(&s.data, s.pitch), s.yaw + turn, s.head_yaw + turn)
     };
     b.f32_le(pitch);
     b.f32_le(yaw);
@@ -1297,6 +1342,12 @@ fn armour(id: i32, eq: &[ItemStack; slot::COUNT]) -> (u32, Vec<u8>) {
 }
 
 /// A full move (MoveActorAbsolute) to where the client should now show the mob.
+/// The pitch to show: a squid's body tilt (which Java clients work out themselves) in place
+/// of its own.
+fn shown_pitch(d: &Synced, pitch: f32) -> f32 {
+    if types::get(d.ty).is_a(base::SQUID) { d.tilt as f32 * 4.0 } else { pitch }
+}
+
 fn move_absolute(id: i32, s: &Shown, teleport: bool) -> (u32, Vec<u8>) {
     let mut b = Vec::with_capacity(24);
     b.uvar64(id as u64);
@@ -1358,7 +1409,9 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
             }
             if *rot || *sync {
                 shown.yaw = *yaw;
-                shown.pitch = *pitch;
+                if !types::get(shown.ty).is_a(base::SQUID) {
+                    shown.pitch = *pitch;
+                }
             }
             if *sync {
                 shown.head_yaw = *head_yaw;
@@ -1405,6 +1458,11 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
             if carry != shown.carry {
                 shown.carry = carry;
                 out.push(hand(*id, &shown.eq, carry, slot::MAINHAND));
+            }
+            let pitch = shown_pitch(data, shown.pitch);
+            if pitch != shown.pitch {
+                shown.pitch = pitch;
+                out.push(move_absolute(*id, shown, false));
             }
             let lift = stand_lift(data);
             let sleep = sleep_of(data);

@@ -556,6 +556,8 @@ Features that touch things far from where they start. Add a line when you add on
 | Ender pearls, loyalty tridents, fishing bobbers | Their owner | sim/projectile.rs, mob/projectile.rs |
 | Chorus fruit and endermen teleporting | 8 to 64 blocks | mob/teleport.rs |
 | Wolves, cats, parrots teleporting to the owner | The owner's position | mob goals |
+| A dolphin fed a fish looking for a shipwreck or ocean ruin | Structure placement within 50 chunks (seed only, no blocks) | sim/water_mobs.rs |
+| An elder guardian's curse | Players within 50 blocks | sim/water_mobs.rs |
 | Explosions | Twice the power plus one; any power by command | sim/explosion.rs |
 | Lightning and lightning rods | Rod search up to 128 blocks | sim/lightning.rs |
 | Beacons (later conduits, bells, raids) | 50 blocks and more, onto players and mobs | sim/beacon.rs |

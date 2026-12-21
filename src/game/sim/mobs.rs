@@ -163,6 +163,10 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
     set(Ent::NOT_HUNTABLE, m.ty == mob::types_gen::id::HOGLIN && !mob::kinds::hoglin::can_be_hunted(m));
     set(Ent::HURT_RECENTLY, m.ai.mind.has(mob::brain::Mem::HurtBy));
     set(Ent::HUNTED_RECENTLY, m.ai.mind.has(mob::brain::Mem::HuntedRecently));
+    if let mob::kinds::Kind::Fish(f) = &m.kind {
+        set(Ent::FOLLOWS_SCHOOL, f.leader.is_some());
+        set(Ent::LEADS_SCHOOL, mob::kinds::fish::can_be_followed(m.ty, f));
+    }
     let id = |s: usize| m.equipment[s].id;
     use mob::slot;
     Ent {
@@ -224,6 +228,9 @@ pub(super) fn player_ent(p: &Player, now: u64) -> Ent {
     }
     if p.is_flying() {
         flags |= Ent::FLYING;
+    }
+    if p.stance.swimming {
+        flags |= Ent::SWIMMING;
     }
     if p.env.in_water {
         flags |= Ent::IN_WATER;
@@ -1109,6 +1116,9 @@ impl Sim {
                         if let Some(h) = on_hit.sound {
                             more.push(Action::Sound { java: h.java, bedrock: h.bedrock, pos: h.pos, volume: h.volume, pitch: h.pitch, source: h.source, mob: h.mob, block: 0 });
                         }
+                        if let Some((event, value)) = on_hit.tell {
+                            more.push(Action::ToPlayer { player: target, event, value });
+                        }
                         if let Some(t) = on_hit.throw {
                             self.throw_target(target, t);
                         }
@@ -1153,6 +1163,9 @@ impl Sim {
                         let vel = vel.unwrap_or_else(|| [fastrand::f64() * 0.2 - 0.1, 0.2, fastrand::f64() * 0.2 - 0.1]);
                         self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: 10 });
                     }
+                }
+                Action::TossItem { pos, stack, vel, delay } => {
+                    self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: delay as u16 });
                 }
                 Action::Xp { pos, amount } => self.award_xp(pos, amount),
                 // Game events (gameevent.rs): what sculk and wardens hear.
@@ -1338,6 +1351,14 @@ impl Sim {
                 }
                 // Particle packets come with the commands branch's particle support.
                 Action::Particle { .. } => {}
+                Action::Particles { name, pos, delta, speed, count } => self.mob_particles(name, pos, delta, speed, count),
+                Action::ToPlayer { player, event, value } => {
+                    if let Some(p) = self.players.get(&player) {
+                        p.send(Event::GameEvent { event, value });
+                    }
+                }
+                Action::ElderCurse { pos, silent } => self.elder_curse(pos, silent),
+                Action::FindTreasure { id } => self.dolphin_treasure(id),
                 Action::SitOnShoulder { parrot, player } => self.land_on_shoulder(player, parrot),
                 Action::Ignite { target, ticks } => {
                     if let Some(m) = self.mobs.list.get_mut(&target) {
@@ -1539,8 +1560,12 @@ impl Sim {
         if !matches!(r, Interact::Pass) {
             self.adv_interacted(id, target, owner_before, pe.uuid, &item);
         }
+        if let Interact::Catch(bucket) = &r {
+            self.adv_item(id, super::commands::triggers::kind::FILLED_BUCKET, bucket);
+        }
         let Some(p) = self.players.get_mut(&id) else { return };
         let mut extra = ItemStack::EMPTY;
+        let caught = matches!(r, Interact::Catch(_));
         match r {
             Interact::Pass => return,
             Interact::Silent => {
@@ -1554,10 +1579,10 @@ impl Sim {
                     p.inv.set(slot, left);
                 }
             }
-            Interact::Fill(result) => {
+            Interact::Fill(result) | Interact::Catch(result) => {
                 // ItemUtils.createFilledResult
                 if creative {
-                    let has = (0..p.inv.slots.len()).any(|i| p.inv.slots[i].id == result.id && p.inv.slots[i].components == result.components);
+                    let has = !caught && (0..p.inv.slots.len()).any(|i| p.inv.slots[i].id == result.id && p.inv.slots[i].components == result.components);
                     if !has {
                         let _ = p.inv.add(result);
                     }
