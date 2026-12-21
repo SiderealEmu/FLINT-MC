@@ -243,6 +243,16 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   growing sensors and shriekers on the way. Sculk veins and glow lichen are placed face
   by face and let go of faces that lose their block. A level with no listeners pays one
   check per event.
+- Monster spawners (both editions), ported from vanilla 26.4.1's `BaseSpawner`: they wake
+  for a player within 16 blocks, count down between `MinSpawnDelay` and `MaxSpawnDelay`,
+  then try `SpawnCount` mobs within `SpawnRange` with the mob's own spawner rules or the
+  spawner's light limits, stop at `MaxNearbyEntities` of that mob, pick the next mob from
+  the weighted `SpawnPotentials`, dress mobs from an equipment loot table and keep
+  passengers. Clients get the flames, the spinning mob (Java's update tag, Bedrock's
+  MobSpawner block actor with the mob's size) and the countdown restart. A spawn egg sets
+  the mob, `/data` and `/setblock` changes are picked up, mined spawners drop 15 to 43
+  experience and the `spawner_blocks_work` game rule switches them off. Spawners with no
+  player near cost one distance check per player each tick.
 - Water and lava (both editions), ported from vanilla 26.4.1's flowing fluids: water
   spreads 7 blocks and lava 3 (with vanilla's random delay for lava climbing back), each
   heading for the nearest drop, through and around blocks by their real shapes (slabs,
@@ -599,6 +609,14 @@ identity, so a login naming a player who is already on the console is taken as a
   calibrated sensor's filter, four shrieks with darkness bringing a warden, a catalyst
   blooming, taking the experience and growing sculk) runs with `bsculk.js` (15 checks)
   watching the same scene from a Bedrock client, which then walks past a sensor itself.
+  The same Java bot passes all 25 checks against a real vanilla 26.4.1 server.
+- **Monster spawners.** Unit tests cover the countdown, the player and game rule checks,
+  light limits against mob rules, the six-of-a-kind limit, weighted potentials, spawn eggs,
+  saving and passengers. [`tools/spawner_bot.py`](../tools/spawner_bot.py) (13 checks: the
+  block entity a client is sent, six pigs and no more, the first one not before the delay,
+  flames, the countdown restart and a puff for each, a spawn egg and `/data` changing the
+  mob) runs with `bspawner.js` (9 checks) watching the same spawner from a Bedrock client,
+  and passes all 13 checks against a real vanilla 26.4.1 server too.
   Vanilla's codecs decoded all 26,380 packets of the run.
 - **Plugins.** Unit tests run the example plugins with a stand-in game: events,
   commands, command clashes, timers, saved files, and a plugin that misbehaves on purpose
@@ -621,8 +639,20 @@ identity, so a login naming a player who is already on the console is taken as a
   split-screen console with three players, stay connected
   through two updates in a row and through one that is called off; the checks are listed in
   [live-updates.md](live-updates.md#how-it-is-checked).
-- **Not yet checked: real game clients.** Testing with the official Java and Bedrock games
-  is the next step.
+- **Bedrock, against Mojang's own server.** [`tools/bedrock_diff`](../tools/bedrock_diff)
+  plays eleven scripted sessions (join, movement with a second player watching, digging and
+  placing, fall damage, inventory moves, game modes, death and respawn, time and weather, 36
+  items, 12 mobs) against Mojang's Bedrock Dedicated Server 1.26.71 and against Flint, with
+  a client that predicts movement from what the server told it, as the game does. Every
+  packet must decode strictly, the same behaviour checks must pass on both servers, and
+  every field of every packet is compared; differences are either fixed or listed with their
+  reason in [`expected_diffs.txt`](../tools/bedrock_diff/expected_diffs.txt), where the lines
+  marked TODO are the known Bedrock gaps. It runs in CI on Linux. Mojang's server is
+  downloaded at test time and never committed.
+- **Real game clients.** The official Java game (26.4.1) and Bedrock on an iPhone (1.26.71)
+  have joined and played. Java showed no problems. The first Bedrock sessions found packet
+  ids, player physics flags and block shapes the earlier bots had let through, which is why
+  `bedrock_diff` exists: run against that build it reports each of them.
 
 ## Repository layout
 
@@ -659,6 +689,7 @@ tools/
   parity/            runs the same redstone and entity scenarios on vanilla and Flint and compares them
   bedrock_tests/     scripted Bedrock clients (bedrock-protocol) for the same checks
   nethernet_bot/     Go client (gophertunnel) that joins over NetherNet by address or LAN
+  bedrock_diff/      compares Flint with Mojang's Bedrock server, packet by packet (see its README)
 bench/run_bench.py   benchmark harness (Linux; reads /proc)
 ```
 

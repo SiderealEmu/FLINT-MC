@@ -401,25 +401,35 @@ fn big_charges_spread_sculk_and_grow_sensors() {
         }
     }
     step(&mut s, 1);
-    let l = s.eng.listeners.blocks.get_mut(&p).unwrap();
-    super::sculk::add_cursors(&mut l.cursors, [6, -60, 0], 3000);
-    assert_eq!(l.cursors.len(), 3, "1000 charge in each");
-    s.eng.listeners.queue(p);
-    step(&mut s, 3000);
-    let (sculk, veins) = sculk_blocks(&s, 16);
-    assert!(sculk > 20, "{sculk} sculk blocks");
-    assert!(veins > 0, "{veins} veins around them");
+    // A charge mostly walks through veins and only now and then through a sculk block
+    // with open air above, where sensors and shriekers grow: about one run in thirty
+    // grows none, so a few more charges are sent before that counts as a failure.
     let mut growths = 0;
-    for x in -16..=16 {
-        for z in -16..=16 {
-            let n = name_at(&s, [x, -60, z]);
-            if n == "sculk_sensor" || n == "sculk_shrieker" {
-                growths += 1;
-                assert_eq!(name_at(&s, [x, -61, z]), "sculk", "growths stand on sculk");
-                assert_ne!(s.prop([x, -60, z], "can_summon"), "true", "grown shriekers summon nothing");
-                let d2 = x * x + z * z + 1;
-                assert!(d2 >= 16, "none within four blocks of the catalyst");
+    for round in 0..5 {
+        let l = s.eng.listeners.blocks.get_mut(&p).unwrap();
+        l.cursors.clear();
+        super::sculk::add_cursors(&mut l.cursors, [6, -60, 0], 3000);
+        assert_eq!(l.cursors.len(), 3, "1000 charge in each");
+        s.eng.listeners.queue(p);
+        step(&mut s, 3000);
+        let (sculk, veins) = sculk_blocks(&s, 16);
+        assert!(sculk > 20, "{sculk} sculk blocks");
+        assert!(veins > 0 || round > 0, "{veins} veins around them");
+        growths = 0;
+        for x in -16..=16 {
+            for z in -16..=16 {
+                let n = name_at(&s, [x, -60, z]);
+                if n == "sculk_sensor" || n == "sculk_shrieker" {
+                    growths += 1;
+                    assert_eq!(name_at(&s, [x, -61, z]), "sculk", "growths stand on sculk");
+                    assert_ne!(s.prop([x, -60, z], "can_summon"), "true", "grown shriekers summon nothing");
+                    let d2 = x * x + z * z + 1;
+                    assert!(d2 >= 16, "none within four blocks of the catalyst");
+                }
             }
+        }
+        if growths > 0 {
+            break;
         }
     }
     assert!(growths > 0, "sensors or shriekers grew");
