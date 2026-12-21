@@ -277,10 +277,15 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
 - Plugins: WebAssembly plugins in Flint's own format ([`plugin-sdk/`](../plugin-sdk)). Drop a
   `.wasm` file into `plugins/` and it works for Java and Bedrock players alike, with nothing
   installed on their side: plugin commands appear in both editions' command lists, and
-  messages, titles, teleports, items and blocks reach each edition as its own packets.
-  Plugins handle join, quit, chat, commands with tab completion, block breaking and placing,
-  interaction, movement, damage, death and respawn (most of them cancellable), schedule
-  timers and keep files in their own folder. Each runs sandboxed: memory cap, time limit per
+  messages, titles, items, mobs, blocks, sounds and particles reach each edition as its own
+  packets. Plugins handle 27 kinds of events, most of them cancellable: logins, chat,
+  commands with tab completion, what players do (blocks, items, movement, sneaking, game
+  modes, dimensions), mobs spawning, being hurt and dying, explosions, and blocks changing
+  by themselves (growth, fire, fluids, redstone), which goes through one check at the
+  single place every block change passes. They can read and change players, inventories,
+  entities, blocks, containers, time, weather and game rules, keep data in a store of their
+  own, schedule timers and send each other messages. An event no plugin handles costs one
+  bit test. Each runs sandboxed: memory cap, time limit per
   event, no network, no files outside its folder. A plugin that crashes is disabled and the
   server carries on. `/plugins` lists them and `/plugins reload` reloads them.
 
@@ -550,12 +555,17 @@ name and data. A guest without an Xbox Live account plays as the first player's 
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (31 checks) and `bplugin.js` (18 checks)
-  play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs) plugin from a Java and a
-  Bedrock client: welcome message and title, commands in each edition's command list and
-  hidden below their operator level, tab completion, replies, the chat filter, kits,
-  timers, protected gold blocks, no TNT, no fall damage, death events, saved data and
-  `/plugins reload`.
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (67 checks) and `bplugin.js` (37 checks)
+  play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs) and
+  [`warden`](../plugin-sdk/examples/warden/src/lib.rs) plugins from a Java and a Bedrock
+  client: welcome message and title, commands in each edition's command list and hidden
+  below their operator level, tab completion, replies, the chat filter, kits, timers,
+  protected gold blocks, no TNT, no fall damage, death events, saved data and
+  `/plugins reload`; then refused logins, homes kept in the plugin's store across a
+  reload, sounds under each edition's own names, pets that cannot be hurt, creepers that
+  cannot spawn, bounties for kills, named and enchanted items, containers, lightning and
+  particles, TNT that breaks nothing, water that will not flow over gold, items that
+  cannot be dropped or picked up, and messages between plugins.
 - **Not yet checked: real game clients.** Testing with the official Java and Bedrock games
   is the next step.
 

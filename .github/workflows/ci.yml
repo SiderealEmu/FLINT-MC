@@ -44,7 +44,7 @@ jobs:
         with:
           path: cache
           key: vanilla-26.4.1-v1
-      # The plugin runtime's tests run these example plugins (hello, showcase, misbehave).
+      # The plugin runtime's tests run these example plugins (hello, showcase, warden, misbehave).
       - name: Build example plugins
         run: cargo build --release --locked --target wasm32-wasip2 --workspace
         working-directory: plugin-sdk

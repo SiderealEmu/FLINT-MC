@@ -49,7 +49,8 @@ pub mod bindings {
 }
 
 pub use bindings::flint::plugin::types::{
-    BlockPos, ChatOutcome, CommandSender, CommandSpec, Edition, GameMode, Hand, ItemStack, Location, LogLevel, Outcome, Player, PluginInfo,
+    BlockCause, BlockPos, ChatOutcome, CommandSender, CommandSpec, Dimension, Edition, Effect, Enchantment, Entity, ExplodeOutcome, GameMode, Hand, ItemStack,
+    Location, LogLevel, LoginOutcome, Outcome, Player, PluginInfo, ServerInfo, Vec3, Weather,
 };
 
 /// What a plugin can ask of the server.
@@ -60,7 +61,10 @@ pub mod server {
 /// Everything a plugin usually needs.
 pub mod prelude {
     pub use crate::server;
-    pub use crate::{BlockPos, ChatOutcome, Command, CommandSender, Edition, GameMode, Hand, ItemStack, Location, Outcome, Player, Plugin};
+    pub use crate::{
+        BlockCause, BlockPos, ChatOutcome, Command, CommandSender, Dimension, Edition, Effect, Enchantment, Entity, ExplodeOutcome, GameMode, Hand, ItemStack,
+        Location, LoginOutcome, Outcome, Player, Plugin, Vec3, Weather,
+    };
 }
 
 /// Formatting codes for messages (both editions show them).
@@ -103,6 +107,10 @@ pub trait Plugin: 'static {
     /// The server is stopping or the plugin is being reloaded.
     fn disable(&mut self) {}
 
+    /// Someone is logging in (not in the world yet). Can be denied with a reason.
+    fn on_login(&mut self, name: String, uuid: String, edition: Edition, address: Option<String>) -> LoginOutcome {
+        LoginOutcome::Unhandled
+    }
     /// A player finished joining.
     fn on_join(&mut self, player: Player) -> Outcome {
         Outcome::Unhandled
@@ -124,6 +132,10 @@ pub trait Plugin: 'static {
     fn on_complete(&mut self, sender: CommandSender, command: String, args: Vec<String>) -> Option<Vec<String>> {
         None
     }
+    /// A player is running any command, before it runs (`line` has no `/`; cancellable).
+    fn on_player_command(&mut self, player: Player, line: String) -> Outcome {
+        Outcome::Unhandled
+    }
     /// A player is breaking a block (cancellable).
     fn on_block_break(&mut self, player: Player, pos: BlockPos, block: String) -> Outcome {
         Outcome::Unhandled
@@ -136,8 +148,40 @@ pub trait Plugin: 'static {
     fn on_interact(&mut self, player: Player, hand: Hand, item: Option<ItemStack>, block: Option<BlockPos>) -> Outcome {
         Outcome::Unhandled
     }
+    /// A player right-clicked an entity (cancellable).
+    fn on_interact_entity(&mut self, player: Player, entity: Entity, hand: Hand) -> Outcome {
+        Outcome::Unhandled
+    }
     /// A player moved (cancellable: they are put back). Called very often.
     fn on_move(&mut self, player: Player, from: Location, to: Location) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player started or stopped sneaking.
+    fn on_toggle_sneak(&mut self, player: Player, sneaking: bool) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player pressed the swap-hands key (cancellable).
+    fn on_swap_hands(&mut self, player: Player) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player is dropping an item (cancellable: they keep it).
+    fn on_drop_item(&mut self, player: Player, item: ItemStack) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player is picking up the dropped item `entity` (cancellable: it stays there).
+    fn on_pickup_item(&mut self, player: Player, item: ItemStack, entity: i32) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player finished eating or drinking (cancellable: no effect, they keep it).
+    fn on_consume(&mut self, player: Player, item: ItemStack) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player's game mode is changing (cancellable).
+    fn on_game_mode_change(&mut self, player: Player, mode: GameMode) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player arrived in another dimension.
+    fn on_change_dimension(&mut self, player: Player, from: Dimension) -> Outcome {
         Outcome::Unhandled
     }
     /// A player is about to take damage (cancellable).
@@ -152,8 +196,33 @@ pub trait Plugin: 'static {
     fn on_respawn(&mut self, player: Player) -> Outcome {
         Outcome::Unhandled
     }
+    /// A mob or other entity is entering the world (cancellable: it never appears).
+    fn on_entity_spawn(&mut self, entity: Entity) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A mob is about to take damage (cancellable). Players have [`Plugin::on_damage`].
+    fn on_entity_damage(&mut self, entity: Entity, amount: f32, cause: String, attacker: Option<i32>) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A mob died. Players have [`Plugin::on_death`].
+    fn on_entity_death(&mut self, entity: Entity, killer: Option<i32>) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// Something is about to explode: allow it, cancel it, or keep it from breaking blocks.
+    fn on_explode(&mut self, at: Location, power: f32, source: Option<Entity>) -> ExplodeOutcome {
+        ExplodeOutcome::Unhandled
+    }
+    /// A block is about to change without a player placing or breaking it (cancellable
+    /// unless the cause is a piston or `Other`). Called very often in busy worlds.
+    fn on_block_change(&mut self, pos: BlockPos, old: String, new: String, cause: BlockCause) -> Outcome {
+        Outcome::Unhandled
+    }
     /// A task from [`server::schedule`] is due.
     fn on_timer(&mut self, task: u32) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// Another plugin published a message with [`server::publish`].
+    fn on_message(&mut self, from: String, topic: String, payload: String) -> Outcome {
         Outcome::Unhandled
     }
 }
@@ -204,7 +273,21 @@ impl Player {
         server::kick(self.id, reason)
     }
     pub fn give(&self, item: &str, count: u8) -> Result<(), String> {
-        server::give_item(self.id, &ItemStack { id: item.to_string(), count })
+        server::give_item(self.id, &ItemStack::new(item, count))
+    }
+    pub fn give_stack(&self, item: &ItemStack) -> Result<(), String> {
+        server::give_item(self.id, item)
+    }
+    /// Play a sound only this player hears, where they stand.
+    pub fn play_sound(&self, sound: &str) {
+        server::play_sound(sound, self.location, 1.0, 1.0, Some(self.id))
+    }
+    /// Give a status effect (`minecraft:speed`) for some seconds; amplifier 0 is level I.
+    pub fn add_effect(&self, effect: &str, seconds: u32, amplifier: u8) -> bool {
+        server::add_effect(self.id, &Effect::new(effect, seconds, amplifier))
+    }
+    pub fn dimension(&self) -> Dimension {
+        self.location.dimension
     }
     pub fn set_game_mode(&self, mode: GameMode) {
         server::set_game_mode(self.id, mode)
@@ -215,7 +298,71 @@ impl Player {
     }
     /// The block position the player stands in.
     pub fn block_pos(&self) -> BlockPos {
-        BlockPos { x: self.location.x.floor() as i32, y: self.location.y.floor() as i32, z: self.location.z.floor() as i32 }
+        self.location.block()
+    }
+}
+
+impl Entity {
+    pub fn is_player(&self) -> bool {
+        self.kind == "minecraft:player"
+    }
+    pub fn teleport(&self, to: Location) {
+        server::teleport(self.id, to)
+    }
+    /// Take it out of the world without drops (not for players).
+    pub fn remove(&self) -> bool {
+        server::remove_entity(self.id)
+    }
+    pub fn damage(&self, amount: f32) -> bool {
+        server::damage(self.id, amount, None)
+    }
+}
+
+impl ItemStack {
+    /// A plain stack: `ItemStack::new("minecraft:diamond", 3)`.
+    pub fn new(id: &str, count: u8) -> ItemStack {
+        ItemStack { id: id.to_string(), count, name: None, lore: Vec::new(), enchantments: Vec::new(), damage: 0, components: None }
+    }
+    /// A custom name (with `§` codes).
+    pub fn named(mut self, name: &str) -> ItemStack {
+        self.name = Some(name.to_string());
+        self
+    }
+    /// A line under the name.
+    pub fn lore(mut self, line: &str) -> ItemStack {
+        self.lore.push(line.to_string());
+        self
+    }
+    /// An enchantment: `.enchant("minecraft:sharpness", 5)`.
+    pub fn enchant(mut self, id: &str, level: u8) -> ItemStack {
+        self.enchantments.push(Enchantment { id: id.to_string(), level });
+        self
+    }
+    /// Other data components as SNBT: `.components("{\"minecraft:unbreakable\":{}}")`.
+    pub fn components(mut self, snbt: &str) -> ItemStack {
+        self.components = Some(snbt.to_string());
+        self
+    }
+    /// The level of an enchantment on this item (0: none).
+    pub fn enchantment(&self, id: &str) -> u8 {
+        self.enchantments.iter().find(|e| e.id == id).map_or(0, |e| e.level)
+    }
+}
+
+impl Effect {
+    /// `Effect::new("minecraft:speed", 30, 1)`: Speed II for 30 seconds.
+    pub fn new(id: &str, seconds: u32, amplifier: u8) -> Effect {
+        Effect { id: id.to_string(), amplifier, duration: seconds.saturating_mul(20).min(i32::MAX as u32) as i32, particles: true }
+    }
+    /// An effect that never runs out.
+    pub fn forever(id: &str, amplifier: u8) -> Effect {
+        Effect { id: id.to_string(), amplifier, duration: -1, particles: true }
+    }
+}
+
+impl Vec3 {
+    pub fn new(x: f64, y: f64, z: f64) -> Vec3 {
+        Vec3 { x, y, z }
     }
 }
 
@@ -240,17 +387,70 @@ impl CommandSender {
 }
 
 impl Location {
+    /// A point in the overworld.
     pub fn new(x: f64, y: f64, z: f64) -> Location {
-        Location { x, y, z, yaw: 0.0, pitch: 0.0 }
+        Location::in_dimension(Dimension::Overworld, x, y, z)
     }
+    pub fn in_dimension(dimension: Dimension, x: f64, y: f64, z: f64) -> Location {
+        Location { dimension, x, y, z, yaw: 0.0, pitch: 0.0 }
+    }
+    /// The same place, moved by this much.
+    pub fn offset(&self, dx: f64, dy: f64, dz: f64) -> Location {
+        Location { x: self.x + dx, y: self.y + dy, z: self.z + dz, ..*self }
+    }
+    /// The block this point is in.
+    pub fn block(&self) -> BlockPos {
+        BlockPos { dimension: self.dimension, x: self.x.floor() as i32, y: self.y.floor() as i32, z: self.z.floor() as i32 }
+    }
+    /// Distance in blocks (points in different dimensions are infinitely far apart).
     pub fn distance(&self, o: &Location) -> f64 {
+        if self.dimension != o.dimension {
+            return f64::INFINITY;
+        }
         ((self.x - o.x).powi(2) + (self.y - o.y).powi(2) + (self.z - o.z).powi(2)).sqrt()
     }
 }
 
 impl BlockPos {
+    /// A block in the overworld.
     pub fn new(x: i32, y: i32, z: i32) -> BlockPos {
-        BlockPos { x, y, z }
+        BlockPos::in_dimension(Dimension::Overworld, x, y, z)
+    }
+    pub fn in_dimension(dimension: Dimension, x: i32, y: i32, z: i32) -> BlockPos {
+        BlockPos { dimension, x, y, z }
+    }
+    /// The same block, moved by this much.
+    pub fn offset(&self, dx: i32, dy: i32, dz: i32) -> BlockPos {
+        BlockPos { x: self.x + dx, y: self.y + dy, z: self.z + dz, ..*self }
+    }
+    /// The middle of the block.
+    pub fn center(&self) -> Location {
+        Location::in_dimension(self.dimension, self.x as f64 + 0.5, self.y as f64 + 0.5, self.z as f64 + 0.5)
+    }
+}
+
+/// The plugin's own key-value store, kept by the server in `plugins/<id>/storage.json`.
+/// Good for small things that must outlive a restart: homes, balances, settings.
+pub mod storage {
+    use crate::server;
+
+    pub fn get(key: &str) -> Option<String> {
+        server::storage_get(key)
+    }
+    /// A stored value parsed as a number or anything else that reads from text.
+    pub fn get_as<T: std::str::FromStr>(key: &str) -> Option<T> {
+        server::storage_get(key)?.parse().ok()
+    }
+    /// Store a value (anything that prints as text). Fails when the store is full.
+    pub fn set(key: &str, value: impl std::fmt::Display) -> Result<(), String> {
+        server::storage_set(key, &value.to_string())
+    }
+    pub fn delete(key: &str) {
+        server::storage_delete(key)
+    }
+    /// The keys starting with `prefix`, sorted.
+    pub fn keys(prefix: &str) -> Vec<String> {
+        server::storage_keys(prefix)
     }
 }
 
@@ -363,6 +563,9 @@ pub mod rt {
     }
 
     impl events::Guest for Shim {
+        fn on_login(name: String, uuid: String, edition: Edition, address: Option<String>) -> LoginOutcome {
+            with(LoginOutcome::Unhandled, |p| p.on_login(name, uuid, edition, address))
+        }
         fn on_join(player: Player) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_join(player))
         }
@@ -401,6 +604,51 @@ pub mod rt {
         }
         fn on_timer(task: u32) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_timer(task))
+        }
+        fn on_player_command(player: Player, line: String) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_player_command(player, line))
+        }
+        fn on_interact_entity(player: Player, entity: Entity, hand: Hand) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_interact_entity(player, entity, hand))
+        }
+        fn on_toggle_sneak(player: Player, sneaking: bool) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_toggle_sneak(player, sneaking))
+        }
+        fn on_swap_hands(player: Player) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_swap_hands(player))
+        }
+        fn on_drop_item(player: Player, item: ItemStack) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_drop_item(player, item))
+        }
+        fn on_pickup_item(player: Player, item: ItemStack, entity: i32) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_pickup_item(player, item, entity))
+        }
+        fn on_consume(player: Player, item: ItemStack) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_consume(player, item))
+        }
+        fn on_game_mode_change(player: Player, mode: GameMode) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_game_mode_change(player, mode))
+        }
+        fn on_change_dimension(player: Player, from: Dimension) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_change_dimension(player, from))
+        }
+        fn on_entity_spawn(entity: Entity) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_entity_spawn(entity))
+        }
+        fn on_entity_damage(entity: Entity, amount: f32, cause: String, attacker: Option<i32>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_entity_damage(entity, amount, cause, attacker))
+        }
+        fn on_entity_death(entity: Entity, killer: Option<i32>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_entity_death(entity, killer))
+        }
+        fn on_explode(at: Location, power: f32, source: Option<Entity>) -> ExplodeOutcome {
+            with(ExplodeOutcome::Unhandled, |p| p.on_explode(at, power, source))
+        }
+        fn on_block_change(pos: BlockPos, old: String, new: String, cause: BlockCause) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_block_change(pos, old, new, cause))
+        }
+        fn on_message(from: String, topic: String, payload: String) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_message(from, topic, payload))
         }
     }
 }

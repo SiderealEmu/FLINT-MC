@@ -131,6 +131,37 @@ teleporting, carried blocks) and endermites, slimes and magma cubes (splitting),
   Mojang's server; a real console and Xbox Live sign-in of the extra players still to be
   tried.
 
+## Plugins
+
+WebAssembly plugins that work for Java and Bedrock players with nothing installed on their
+side ([guide](plugin-sdk/README.md)).
+
+- [x] Plugin format, sandbox, Rust SDK, `/plugins`, reload
+- [x] Player events: login, join, quit, chat, commands, movement, sneaking, damage, death,
+  respawn, game mode and dimension changes
+- [x] Item events and calls: dropping, picking up, eating, swapping hands; inventories,
+  ender chests, items with names, lore, enchantments and custom data
+- [x] Blocks: breaking and placing, blocks changing by themselves (growth, fire, fluids,
+  redstone, falling blocks), explosions, containers, block entity data
+- [x] Entities: spawn, damage and death events; spawning, removing, moving, naming and
+  editing any entity; status effects
+- [x] World: time, weather, game rules, biomes, sounds, particles, lightning, explosions
+- [x] Saved data per plugin, messages between plugins
+- [ ] Custom blocks and items a plugin defines once for both editions (in progress):
+  a Bedrock pack with real custom blocks, and a Java resource pack that borrows unused
+  block states and item models
+- [ ] An optional Java mod that gives modded Java players true custom blocks (players
+  without it keep the resource-pack version)
+- [ ] Menus: chest-style screens with click events, forms on Bedrock
+- [ ] Boss bars, scoreboards, the tab list and the server list entry through the API
+  (today plugins use the vanilla commands)
+- [ ] Custom crafting recipes and loot
+- [ ] Permissions beyond operator levels
+- [ ] More events: pistons, dispensers, projectiles hitting, signs and books being
+  written, portals, world damage to mobs (falls, fire, drowning), chunk loading
+- [ ] Moving mobs and other entities between dimensions
+- [ ] SDKs and tested examples for languages other than Rust
+
 ## Performance
 
 Ideas planned but not built yet (see [technical details](docs/technical.md#why-it-is-cheap)
