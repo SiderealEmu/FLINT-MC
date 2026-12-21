@@ -40,6 +40,10 @@ type Scenario struct {
 	// numbers to compare between the two servers, and its packets are only decoded
 	// strictly, not compared field by field (the pvp scenarios, see docs/combat.md).
 	Measure bool
+	// Packets, when set, are the only packet types compared field by field (a scenario about
+	// one subject, such as sounds, that needs items and mobs to play). Every packet is still
+	// decoded strictly.
+	Packets []string
 	Run     func(e *Env)
 }
 

@@ -1190,7 +1190,7 @@ pub fn sound(name: &str, pos: [f64; 3], extra: i32, entity: &str, baby: bool) ->
     b.str(name);
     b.vec3(pos[0] as f32, pos[1] as f32, pos[2] as f32);
     b.zz32(extra);
-    b.str(if entity.is_empty() { ":" } else { entity });
+    b.str(entity);
     b.bool(baby);
     b.bool(false); // relative volume
     b.i64_le(-1);
