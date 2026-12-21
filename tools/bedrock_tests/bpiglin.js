@@ -59,8 +59,9 @@ const timer = setInterval(() => {
   // Flags 64 and up come in flags_extended as bit (flag - 64), and minecraft-data's names
   // for them are one too early (its first list has 65 names): ADMIRING (94) reads as
   // celebrating_special. A piglin done admiring must be told so (the word is sent as 0).
-  const admiring = piglins.filter(p => flagValues(p, 'celebrating_special').includes(true))
-  const doneAdmiring = admiring.filter(p => flagValues(p, 'celebrating_special').slice(-1)[0] === false)
+  const ext = (id, name) => metas(id).filter(m => m.key === 'flags_extended' && m.value).map(m => m.value[name] === true)
+  const admiring = piglins.filter(p => ext(p, 'celebrating_special').includes(true))
+  const doneAdmiring = admiring.filter(p => ext(p, 'celebrating_special').slice(-1)[0] === false)
   const variants = [...new Set(piglins.flatMap(p => meta(p, 'variant')))]
   const charging = piglins.filter(p => flagValues(p, 'charge_attack').includes(true))
   const charged = piglins.filter(p => flagValues(p, 'charged').includes(true) && flagValues(p, 'action').includes(true))
