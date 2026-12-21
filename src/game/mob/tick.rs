@@ -24,6 +24,10 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
             return;
         }
     }
+    // What the client of the player steering it sent since the last tick.
+    if m.steer.is_some() {
+        super::steer::client_moves(m, cx);
+    }
     // setOldPosAndRot, tickCount++
     m.old_pos = m.pos;
     m.old_yaw = m.yaw;
@@ -153,9 +157,13 @@ pub fn play_ambient_sound(m: &mut Mob, cx: &mut Cx) {
     if b.play_ambient(m, cx) {
         return;
     }
-    let (j, b) = b.ambient_sound(m);
+    let (j, mut b) = b.ambient_sound(m);
     if j.is_empty() && b.is_empty() {
         return;
+    }
+    // Bedrock's raiders are heard from further off during a raid.
+    if b == "ambient" && super::kinds::raider::has_active_raid(m, cx) {
+        b = "ambient.in.raid";
     }
     let (v, p) = (m.b.sound_volume(m), combat::voice_pitch(m));
     combat::mob_sound(m, cx, j, b, v, p);

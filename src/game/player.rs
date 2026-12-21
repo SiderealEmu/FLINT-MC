@@ -58,6 +58,8 @@ pub struct Player {
     pub fall_distance: f64,
     /// `spawnExtraParticlesOnFall`: the landing after a mace smash throws up dust.
     pub smash_landing: bool,
+    /// The spear's jab and charge (sim/spear.rs).
+    pub spear: super::sim::spear::SpearState,
     /// The mob this player rides (sim/riding.rs).
     pub vehicle: Option<i32>,
     /// `boardingCooldown`: ticks before the player may get on something again.
@@ -65,6 +67,10 @@ pub struct Player {
     /// The walking keys the client holds (`mob::vehicle::boat::key` bits), as it last told
     /// the server (vanilla `lastClientInput`): a minecart's rider nudges it with them.
     pub ride_keys: u8,
+    /// How far the stick is pushed while riding (left and ahead are positive).
+    pub ride_stick: [f32; 2],
+    /// The client leaves moving the living mount it steers to the server (Bedrock).
+    pub server_steers: bool,
     /// The mount this player took away when leaving (vanilla `RootVehicle`: the mob and its
     /// passengers, `Attach` naming the one the player rode); loaded back on the next join.
     pub root_vehicle: Option<Compound>,
@@ -348,9 +354,12 @@ impl Player {
             food_timer: 0,
             fall_distance: 0.0,
             smash_landing: false,
+            spear: Default::default(),
             vehicle: None,
             boarding_cooldown: 0,
             ride_keys: 0,
+            ride_stick: [0.0; 2],
+            server_steers: false,
             root_vehicle: None,
             impulse_y: None,
             impulse_grace: 0,

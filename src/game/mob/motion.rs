@@ -13,6 +13,7 @@ use super::{Cx, DEG, Damage, FluidContact, Mob, combat, cos, sin};
 use crate::data::blocks::{flag as bflag, registry};
 use crate::data::items::block_extra;
 use crate::game::DamageKind;
+use crate::game::collide::{self, Who};
 use crate::game::gameevent::GameEvent;
 use crate::game::effect;
 use crate::game::physics::Aabb;
@@ -173,7 +174,7 @@ pub fn collide_with(mv: [f64; 3], b: &Aabb, boxes: &[Aabb]) -> [f64; 3] {
 /// without boats.
 fn colliders(m: &Mob, v: &dyn BlockView, scene: Option<&super::Scene>, area: &Aabb, out: &mut Vec<Aabb>) {
     out.clear();
-    view::block_boxes(v, area, out);
+    view::block_boxes_for(v, &Who::mob(m), area, out);
     if m.b.stands_on_lava(m) {
         lava_surface_boxes(m, v, area, out);
     }
@@ -301,8 +302,8 @@ pub fn collide_in(m: &Mob, v: &dyn BlockView, scene: Option<&super::Scene>, mv: 
 }
 
 /// Whether a box is clear of blocks and liquids (vanilla `Entity.isFree`).
-pub fn is_free(v: &dyn BlockView, b: &Aabb) -> bool {
-    !view::has_collision(v, b) && !contains_liquid(v, b)
+pub fn is_free(m: &Mob, v: &dyn BlockView, b: &Aabb) -> bool {
+    !view::has_collision_for(v, &Who::mob(m), b) && !contains_liquid(v, b)
 }
 
 /// `Level.containsAnyLiquid`.
@@ -325,9 +326,8 @@ pub fn contains_liquid(v: &dyn BlockView, b: &Aabb) -> bool {
 // ----- support and the block under a mob -----
 
 /// `CollisionGetter.findSupportingBlock`: the block whose collision box meets `area`
-/// closest to the mob.
-pub fn find_support(v: &dyn BlockView, pos: [f64; 3], area: &Aabb) -> Option<[i32; 3]> {
-    let reg = registry();
+/// closest to the entity `who` at `pos`.
+pub fn find_support(v: &dyn BlockView, who: &Who, pos: [f64; 3], area: &Aabb) -> Option<[i32; 3]> {
     let (x0, x1) = (area.min[0].floor() as i32, area.max[0].ceil() as i32);
     let (y0, y1) = ((area.min[1].floor() as i32) - 1, area.max[1].ceil() as i32);
     let (z0, z1) = (area.min[2].floor() as i32, area.max[2].ceil() as i32);
@@ -335,8 +335,7 @@ pub fn find_support(v: &dyn BlockView, pos: [f64; 3], area: &Aabb) -> Option<[i3
     for x in x0..x1 {
         for y in y0..y1 {
             for z in z0..z1 {
-                let s = v.block(x, y, z);
-                let hit = reg.shapes[reg.info(s).shape as usize].iter().any(|b| {
+                let hit = collide::boxes(v.block(x, y, z), y, who).iter().any(|b| {
                     let bb = Aabb {
                         min: [x as f64 + b[0] as f64, y as f64 + b[1] as f64, z as f64 + b[2] as f64],
                         max: [x as f64 + b[3] as f64, y as f64 + b[4] as f64, z as f64 + b[5] as f64],
@@ -365,11 +364,11 @@ fn check_support(m: &mut Mob, v: &dyn BlockView, mv: Option<[f64; 3]>) {
     if m.on_ground {
         let bb = m.bb();
         let test = Aabb { min: [bb.min[0], bb.min[1] - 1.0e-6, bb.min[2]], max: [bb.max[0], bb.min[1], bb.max[2]] };
-        let mut s = find_support(v, m.pos, &test);
+        let mut s = find_support(v, &Who::mob(m), m.pos, &test);
         if s.is_some() || m.on_ground_no_blocks {
             m.support = s;
         } else if let Some(mv) = mv {
-            s = find_support(v, m.pos, &moved(&test, [-mv[0], 0.0, -mv[2]]));
+            s = find_support(v, &Who::mob(m), m.pos, &moved(&test, [-mv[0], 0.0, -mv[2]]));
             m.support = s;
         }
         m.on_ground_no_blocks = s.is_none();
@@ -770,6 +769,10 @@ fn travel_in_fluid(m: &mut Mob, cx: &mut Cx, input: [f64; 3]) {
         }
         jump_out_of_fluid(m, cx, old_y);
     }
+    // floatInLiquidWhileRidden
+    if !m.passengers.is_empty() && m.tagged("can_float_while_ridden") && m.water.height.max(m.lava.height) > m.fluid_jump_threshold() {
+        m.vel[1] += 0.04_f32 as f64;
+    }
 }
 
 /// `getFluidFallingAdjustedMovement`.
@@ -785,7 +788,7 @@ pub fn fluid_falling_adjusted(m: &Mob, g: f64, falling: bool, mv: [f64; 3]) -> [
 fn jump_out_of_fluid(m: &mut Mob, cx: &mut Cx, old_y: f64) {
     if m.jumping || m.swimming {
         let v = m.vel;
-        if m.h_collision && is_free(cx.view, &moved(&m.bb(), [v[0], v[1] + 0.6_f32 as f64 - m.pos[1] + old_y, v[2]])) {
+        if m.h_collision && is_free(m, cx.view, &moved(&m.bb(), [v[0], v[1] + 0.6_f32 as f64 - m.pos[1] + old_y, v[2]])) {
             m.vel[1] = 0.3_f32 as f64;
         }
     }
@@ -866,8 +869,13 @@ pub fn jump_from_ground(m: &mut Mob, cx: &Cx) {
 
 /// `getJumpPower`: jump strength on the block underfoot, plus jump boost.
 pub fn jump_power(m: &Mob, cx: &Cx) -> f32 {
+    jump_power_of(m, cx, 1.0)
+}
+
+/// `getJumpPower(multiplier)`.
+pub fn jump_power_of(m: &Mob, cx: &Cx, multiplier: f32) -> f32 {
     let jb = m.effect(effect::JUMP_BOOST).map_or(0.0, |e| 0.1 * (e.amplifier as f32 + 1.0));
-    m.attr(attr::JUMP_STRENGTH) as f32 * block_jump_factor(m, cx.view) + jb
+    m.attr(attr::JUMP_STRENGTH) as f32 * multiplier * block_jump_factor(m, cx.view) + jb
 }
 
 // ----- fluids -----
@@ -1535,6 +1543,12 @@ fn honey_slide(m: &mut Mob) {
     m.fall_distance = 0.0;
 }
 
+/// `TurtleEggBlock.canDestroyEgg` for a mob.
+fn crushes_eggs(m: &Mob, cx: &Cx) -> bool {
+    use super::types_gen::id;
+    cx.mob_griefing && m.t.has(super::MobType::LIVING) && m.ty != id::TURTLE && m.ty != id::BAT
+}
+
 /// `Block.stepOn`.
 fn step_on(m: &mut Mob, cx: &mut Cx, p: [i32; 3], s: u16) {
     match blocks::special(s) {
@@ -1553,8 +1567,8 @@ fn step_on(m: &mut Mob, cx: &mut Cx, p: [i32; 3], s: u16) {
             }
         }
         Special::TurtleEgg => {
-            if m.rng.int(100) == 0 {
-                cx.push(super::Action::Trample { pos: p, by: m.id, fall: 0.0 });
+            if !m.crouching && crushes_eggs(m, cx) && m.rng.int(100) == 0 {
+                cx.push(super::Action::Trample { pos: p, by: m.id });
             }
         }
         // Sculk sensors and shriekers feel what stands on them (sim/sculk.rs).
@@ -1605,14 +1619,15 @@ fn check_fall_damage(m: &mut Mob, cx: &mut Cx, s: u16, p: [i32; 3]) {
             }
             Special::Farmland => {
                 // FarmlandBlock.fallOn: trample with chance fall - 0.5.
-                if m.rng.float() < (fd as f32 - 0.5) && m.width() * m.width() * m.height() > 0.512 && cx.mob_griefing {
-                    cx.push(super::Action::Trample { pos: p, by: m.id, fall: fd as f32 });
+                let big = m.width() * m.width() * m.height() > 0.512_f32 as f64;
+                if (m.rng.float() as f64) < fd - 0.5 && m.t.has(super::MobType::LIVING) && cx.mob_griefing && big {
+                    cx.push(super::Action::Trample { pos: p, by: m.id });
                 }
                 cause_fall_damage(m, cx, fd, 1.0);
             }
             Special::TurtleEgg => {
-                if m.rng.int(3) == 0 {
-                    cx.push(super::Action::Trample { pos: p, by: m.id, fall: fd as f32 });
+                if !m.t.is_a(base::ZOMBIE) && crushes_eggs(m, cx) && m.rng.int(3) == 0 {
+                    cx.push(super::Action::Trample { pos: p, by: m.id });
                 }
                 cause_fall_damage(m, cx, fd, 1.0);
             }
@@ -1636,22 +1651,55 @@ fn cause_fall_damage(m: &mut Mob, cx: &mut Cx, fd: f64, modifier: f32) {
 
 /// `causeFallDamage`, with the type's own part after it.
 fn cause_fall_damage_kind(m: &mut Mob, cx: &mut Cx, fd: f64, modifier: f32, kind: DamageKind) {
-    living_fall_damage(m, cx, fd, modifier, kind);
     let b = m.b;
+    if !b.cause_fall_damage(m, cx, fd, modifier, kind) {
+        living_fall_damage(m, cx, fd, modifier, kind);
+    }
     b.fell(m, fd);
+}
+
+/// `LivingEntity.calculateFallDamage`.
+pub fn fall_damage(m: &Mob, fd: f64, modifier: f32) -> i32 {
+    if !m.b.causes_fall_damage(m) || m.tagged("fall_damage_immune") {
+        return 0;
+    }
+    let safe = m.attr(attr::SAFE_FALL_DISTANCE);
+    let mul = m.attr(attr::FALL_DAMAGE_MULTIPLIER);
+    ((fd + 1.0e-6 - safe) * modifier as f64 * mul).floor() as i32
+}
+
+/// `propagateFallToPassengers`: whoever sits on it falls as far.
+pub fn propagate_fall(m: &Mob, cx: &mut Cx, fd: f64, modifier: f32, kind: DamageKind) {
+    if !m.passengers.is_empty() {
+        cx.push(super::Action::PassengersFall { vehicle: m.id, distance: fd, modifier, kind });
+    }
+}
+
+/// `causeFallDamage` for a mob whose mount fell.
+pub fn fall_with_mount(m: &mut Mob, cx: &mut Cx, fd: f64, modifier: f32, kind: DamageKind) {
+    cause_fall_damage_kind(m, cx, fd, modifier, kind);
+}
+
+/// `playBlockFallSound`: the thud of the block landed on.
+pub fn block_fall_sound(m: &Mob, cx: &mut Cx) {
+    let p = on_pos_legacy(m, cx.view);
+    let s = state_at(cx.view, p);
+    if registry().info(s).has(crate::data::blocks::flag::AIR) {
+        return;
+    }
+    if let Some(b) = crate::data::sounds::block_sounds(s) {
+        combat::mob_sound(m, cx, b.fall, "", b.volume * 0.5, b.pitch * 0.75);
+    }
 }
 
 /// `LivingEntity.causeFallDamage` (`calculateFallDamage`).
 fn living_fall_damage(m: &mut Mob, cx: &mut Cx, fd: f64, modifier: f32, kind: DamageKind) {
-    if !m.b.causes_fall_damage(m) {
-        return;
-    }
-    let safe = m.attr(attr::SAFE_FALL_DISTANCE);
-    let mul = m.attr(attr::FALL_DAMAGE_MULTIPLIER);
-    let dmg = ((fd + 1.0e-6 - safe) * modifier as f64 * mul).floor() as i32;
+    propagate_fall(m, cx, fd, modifier, kind);
+    let dmg = fall_damage(m, fd, modifier);
     if dmg > 0 {
         let (j, b) = if dmg > 4 { m.b.fall_sound_big(m) } else { m.b.fall_sound_small(m) };
         combat::mob_sound(m, cx, j, b, 1.0, 1.0);
+        block_fall_sound(m, cx);
         combat::hurt(m, cx, Damage::of(kind), dmg as f32);
     }
 }
@@ -1803,6 +1851,11 @@ pub fn ai_step(m: &mut Mob, cx: &mut Cx, ai: impl FnOnce(&mut Mob, &mut Cx)) {
     if m.no_jump_delay > 0 {
         m.no_jump_delay -= 1;
     }
+    // A player steers it: the player's client moves it, or the server does by the keys.
+    let rider = if m.steer.is_some() { super::steer::rider(m, cx) } else { None };
+    if rider.as_ref().is_some_and(|r| !r.input.server) {
+        m.vel = scale(m.vel, 0.98);
+    }
     let v = m.vel;
     m.vel = [if v[0].abs() < 0.003 { 0.0 } else { v[0] }, if v[1].abs() < 0.003 { 0.0 } else { v[1] }, if v[2].abs() < 0.003 { 0.0 } else { v[2] }];
     m.xxa *= 0.98;
@@ -1811,6 +1864,9 @@ pub fn ai_step(m: &mut Mob, cx: &mut Cx, ai: impl FnOnce(&mut Mob, &mut Cx)) {
         m.jumping = false;
         m.xxa = 0.0;
         m.zza = 0.0;
+    } else if rider.is_some() {
+        // Not `isEffectiveAi`: the mount does nothing of its own accord.
+        m.jumping = false;
     } else if !m.no_ai {
         ai(m, cx);
     }
@@ -1834,7 +1890,9 @@ pub fn ai_step(m: &mut Mob, cx: &mut Cx, ai: impl FnOnce(&mut Mob, &mut Cx)) {
     // `canSimulateMovement() && isEffectiveAi()`: a mob without AI does not travel at all. It
     // neither falls nor moves when shoved (checked against vanilla 26.4.1: a NoAI pig summoned
     // in the air stays there).
-    if !m.no_ai || m.b.moves_without_ai(m) {
+    if let Some(r) = rider.filter(|_| m.alive()) {
+        super::steer::travel_ridden(m, cx, &r);
+    } else if !m.no_ai || m.b.moves_without_ai(m) {
         travel(m, cx, input);
     }
     block_effects(m, cx);

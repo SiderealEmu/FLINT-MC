@@ -47,7 +47,7 @@ impl Hit {
 }
 
 /// Sharpness, Smite and Bane of Arthropods against a target (`None`: a player).
-fn enchant_bonus(flavor: Flavor, weapon: &ItemStack, ty: Option<u16>) -> f32 {
+pub(super) fn enchant_bonus(flavor: Flavor, weapon: &ItemStack, ty: Option<u16>) -> f32 {
     let mut bonus = combat::sharpness_bonus(flavor, weapon.enchantment("sharpness"));
     if let Some(ty) = ty {
         let smite = weapon.enchantment("smite");
@@ -63,7 +63,7 @@ fn enchant_bonus(flavor: Flavor, weapon: &ItemStack, ty: Option<u16>) -> f32 {
 }
 
 /// Distance from a point to a box (0 inside).
-fn distance_to_box(p: [f64; 3], b: &Aabb) -> f64 {
+pub(super) fn distance_to_box(p: [f64; 3], b: &Aabb) -> f64 {
     let d = [0, 1, 2].map(|i| (b.min[i] - p[i]).max(0.0).max(p[i] - b.max[i]));
     (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
 }
@@ -281,7 +281,7 @@ impl Sim {
     }
 
     /// A player as knockback sees it, by the rule.
-    fn knock_target(&self, id: i32) -> Option<combat::Target> {
+    pub(super) fn knock_target(&self, id: i32) -> Option<combat::Target> {
         let p = self.players.get(&id)?;
         let on_ground = p.snap.pos.on_ground;
         let vel = match self.s.combat.knockback {
@@ -349,7 +349,7 @@ impl Sim {
     }
 
     /// Set a player on fire for at least `ticks` (Fire Aspect), unless fire can't hurt it.
-    fn ignite_player(&mut self, id: i32, ticks: i32) {
+    pub(super) fn ignite_player(&mut self, id: i32, ticks: i32) {
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.survival_like() && p.effect(effect::FIRE_RESISTANCE).is_none() && !p.env.in_water {
             p.env.fire = p.env.fire.max(ticks);

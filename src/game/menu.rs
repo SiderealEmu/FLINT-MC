@@ -6,6 +6,7 @@
 use super::inventory::{self, Drops, Inventory, ReqSlot, StackAction, CRAFT, FEET, HEAD, MAIN_END, OFFHAND, RESULT};
 use super::item::ItemStack;
 use super::machine;
+use super::mob::gear;
 use super::recipe::{self, recipes};
 use crate::data::items::slot;
 
@@ -51,6 +52,8 @@ pub enum Rule {
     Out,
     /// A crafter grid slot: nothing goes into a switched-off one.
     CrafterGrid,
+    /// What the mob of this type wears in this slot (saddle, armour, carpet): one item.
+    Worn { mob: u16, slot: u8 },
     /// The crafter's result preview (vanilla `NonInteractiveResultSlot`): look, don't touch.
     Preview,
 }
@@ -95,6 +98,9 @@ pub enum MenuKind {
     Playlist,
     /// Trading with a villager (vanilla `MerchantMenu`): two payment slots and the result.
     Merchant,
+    /// A horse, donkey, llama, camel or nautilus: its saddle, its armour or carpet, then its
+    /// chest, three rows of this many columns (vanilla `AbstractMountInventoryMenu`).
+    Mount { mount: u16, columns: u8 },
 }
 
 /// Where a container screen's items are kept.
@@ -109,6 +115,8 @@ pub enum Store {
     /// Another player's backpack, hotbar, armour and offhand (`guest_slot`), or their
     /// ender chest: a plugin shows them to someone.
     Player { id: i32, ender: bool },
+    /// What a mount wears and carries (`mob::gear::items`): the mob's id.
+    Mount(i32),
 }
 
 /// The screen a block opens when used, if any (a chest's double form is decided by the
@@ -167,6 +175,8 @@ impl MenuKind {
             MenuKind::Crafter => 7,
             MenuKind::Playlist => 8,
             MenuKind::Merchant => 20,
+            // Opened by a packet of its own.
+            MenuKind::Mount { .. } => return None,
         })
     }
 
@@ -184,6 +194,7 @@ impl MenuKind {
             MenuKind::Grindstone | MenuKind::Anvil | MenuKind::Cartography | MenuKind::Merchant => 3,
             MenuKind::Smithing | MenuKind::Loom => 4,
             MenuKind::Beacon => 1,
+            MenuKind::Mount { columns, .. } => gear::GEAR_SLOTS + 3 * columns as usize,
         }
     }
 
@@ -280,6 +291,8 @@ impl MenuKind {
             MenuKind::Beacon => "container.beacon",
             MenuKind::Crafter => "container.crafter",
             MenuKind::Merchant => "merchant.trades",
+            // The client names the mount itself.
+            MenuKind::Mount { .. } => "",
         }
     }
 }
@@ -369,6 +382,7 @@ impl Menu {
             MenuKind::Furnace | MenuKind::BlastFurnace | MenuKind::Smoker => [Rule::Any, Rule::FurnaceFuel, Rule::FurnaceResult][i],
             MenuKind::BrewingStand => [Rule::Potion, Rule::Potion, Rule::Potion, Rule::BrewIngredient, Rule::BrewFuel][i],
             MenuKind::Crafter => Rule::CrafterGrid,
+            MenuKind::Mount { mount, .. } if i < gear::GEAR_SLOTS => Rule::Worn { mob: mount, slot: gear::SLOTS[i] as u8 },
             _ => Rule::Any,
         };
         let mut v: Vec<Slot> = (0..kind.own_count()).map(|i| Slot { at: At::Cont(i), rule: rule(i) }).collect();
@@ -451,6 +465,13 @@ impl Menu {
     /// A storage screen over a vehicle's chest: no block behind it.
     pub fn entity_storage(kind: MenuKind, window: u8, vehicle: i32) -> Menu {
         let mut m = Menu::storage(kind, window, [0; 3], vec![Store::Entity(vehicle)]);
+        m.block = None;
+        m
+    }
+
+    /// A mount's screen: what it wears and carries.
+    pub fn mount(kind: MenuKind, window: u8, mount: i32) -> Menu {
+        let mut m = Menu::storage(kind, window, [0; 3], vec![Store::Mount(mount)]);
         m.block = None;
         m
     }
@@ -731,6 +752,7 @@ impl View<'_> {
         match self.rule(i) {
             Rule::Any => true,
             Rule::Armor(k) => s.info().equip_slot == k,
+            Rule::Worn { mob, slot } => crate::game::mob::pickup::worn_by(mob, s, slot as usize),
             Rule::CraftResult => false,
             Rule::NoShulker => fits_in_shulker(s),
             Rule::FurnaceFuel => machine::is_fuel(s) || s.info().name == "bucket",
@@ -746,7 +768,7 @@ impl View<'_> {
 
     fn may_pickup(&self, i: usize) -> bool {
         match self.rule(i) {
-            Rule::Armor(_) => {
+            Rule::Armor(_) | Rule::Worn { .. } => {
                 let s = self.get(i);
                 self.creative || s.is_empty() || s.enchantment("binding_curse") == 0
             }
@@ -759,7 +781,7 @@ impl View<'_> {
     /// `Slot.getMaxStackSize(stack)`.
     fn max_size(&self, i: usize, s: &ItemStack) -> u8 {
         let slot_max = match self.rule(i) {
-            Rule::Armor(_) | Rule::Potion => 1,
+            Rule::Armor(_) | Rule::Worn { .. } | Rule::Potion => 1,
             Rule::FurnaceFuel if s.info().name == "bucket" => 1,
             Rule::In(c) => work::max_in(c),
             _ => 99,
@@ -1026,6 +1048,22 @@ impl View<'_> {
                     _ => vec![],
                 };
                 (v, None)
+            }
+            // AbstractMountInventoryMenu.quickMoveStack: armour and saddles onto the mount,
+            // anything else into its chest, else between the inventory and the hotbar.
+            MenuKind::Mount { .. } => {
+                let n = self.menu.kind.own_count();
+                let (bar, end) = (n + 27, n + 36);
+                let free = |s: usize| self.may_place(s, stack) && self.get(s).is_empty();
+                match i {
+                    _ if i < n => (vec![(n, end, true)], None),
+                    _ if free(1) => (vec![(1, 2, false)], None),
+                    _ if free(0) => (vec![(0, 1, false)], None),
+                    _ => {
+                        let over = if i >= bar { (n, bar, false) } else { (bar, end, false) };
+                        if n > gear::GEAR_SLOTS { (vec![(gear::GEAR_SLOTS, n, false), over], Some(1)) } else { (vec![over], Some(0)) }
+                    }
+                }
             }
             // GrindstoneMenu.quickMoveStack.
             MenuKind::Grindstone => {

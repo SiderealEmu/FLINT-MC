@@ -44,8 +44,9 @@ from javabot import vi, rvi, st
 from command_bot import Bot as CommandBot, offline_uuid, text, nbt
 
 RESULTS = []
-# The spare spruce leaf states the pack gives plugin blocks: {model: state}.
-LEAVES = {}
+# The spare states of vanilla blocks the pack gives plugin blocks light goes through:
+# {vanilla block: {(model, x, y): state}}.
+SPARE = {}
 # Joins the showcase plugin counts beyond PlugOp and PlugUser.
 EXTRA_JOINS = 0
 
@@ -517,19 +518,36 @@ def gems(op, user, out, host, port):
            and block_item == {'model': {'type': 'minecraft:model', 'model': 'gems:block/ruby_block'}}
            and {f'assets/gems/textures/block/{n}.png' for n in ('ruby_ore', 'ruby_block', 'ruby_block_top')} <= names and 'assets/gems/models/item/ruby_block.json' not in names,
            f'the blocks have cube models and textures, and their items show the block ({cubes}, {block_item})')
-    # Blocks light goes through are on spare states of leaves: the drive shaft, which is not
-    # drawn, on one for all the ways it lies, with a model of nothing but the picture of its
-    # bits; the grate on the next, with its own picture (its holes are holes on any client).
+    # Blocks light goes through are on spare states of vanilla blocks of their shape: the
+    # grate on leaves, with its own picture (its holes are holes on any client); thin rods on
+    # waxed lightning rods, turned as a log is; the pedestal, half a block high, on a sculk
+    # sensor. Every other state looks as the game has it.
+    game = {'spruce_leaves': {'spruce_leaves'}, 'waxed_lightning_rod': {'lightning_rod'}, 'sculk_sensor': {'sculk_sensor_active', 'sculk_sensor_inactive'}}
+    sizes, others = {}, {}
     try:
-        leaves = json.loads(z.read('assets/minecraft/blockstates/spruce_leaves.json')).get('variants', {})
-        nothing, grate, rod = (json.loads(z.read(f'assets/gems/{n}.json')) for n in ('models/block/unseen/drive_shaft', 'models/block/ruby_grate', 'items/drive_shaft'))
+        model = lambda n: json.loads(z.read(f'assets/gems/{n}.json'))
+        for block in game:
+            all_ = json.loads(z.read(f'assets/minecraft/blockstates/{block}.json')).get('variants', {})
+            SPARE[block] = {(v['model'], v.get('x', 0), v.get('y', 0)): k for k, v in all_.items() if v['model'].startswith('gems:')}
+            sizes[block] = len(all_)
+            others[block] = {v['model'].split('/')[1] for v in all_.values() if not v['model'].startswith('gems:')}
+        nothing, grate, item, drawn, box, stand = (model(n) for n in ('models/block/unseen/drive_shaft', 'models/block/ruby_grate', 'items/drive_shaft', 'models/block/drive_shaft', 'models/block/ruby_rod', 'models/block/pedestal'))
     except Exception as e:
-        leaves, nothing, grate, rod = {}, repr(e), None, None
-    LEAVES.update({v['model']: k for k, v in leaves.items() if v != {'model': 'minecraft:block/spruce_leaves'}})
-    expect(len(leaves) == 28 and sorted(LEAVES) == ['gems:block/ruby_grate', 'gems:block/unseen/drive_shaft'] and nothing == {'textures': {'particle': 'gems:block/drive_shaft'}}
-           and grate == {'parent': 'minecraft:block/cube_all', 'textures': {'all': 'gems:block/ruby_grate'}} and rod == {'model': {'type': 'minecraft:model', 'model': 'gems:block/drive_shaft'}}
-           and sorted(n for n in names if n.startswith('assets/minecraft/blockstates/') and n.endswith('.json')) == [f'assets/minecraft/blockstates/{n}.json' for n in ('note_block', 'spruce_leaves')],
-           f'see-through blocks are on spare leaf states, one that is not drawn with an empty model ({len(leaves)} states, {LEAVES}, {nothing}, {grate}, {rod})')
+        nothing = grate = item = drawn = box = stand = repr(e)
+    lies = lambda m: [(m, 0, 0), (m, 90, 0), (m, 90, 90)]
+    want = {'spruce_leaves': [('gems:block/ruby_grate', 0, 0)], 'waxed_lightning_rod': lies('gems:block/ruby_rod') + [('gems:block/unseen/drive_shaft', 0, 0)],
+            'sculk_sensor': [('gems:block/pedestal', 0, y) for y in (0, 90, 180, 270)]}
+    expect({b: sorted(v) for b, v in SPARE.items()} == want and sizes == {'spruce_leaves': 28, 'waxed_lightning_rod': 24, 'sculk_sensor': 96} and others == game
+           and grate == {'parent': 'minecraft:block/cube_all', 'textures': {'all': 'gems:block/ruby_grate'}}
+           and sorted(n for n in names if n.startswith('assets/minecraft/blockstates/') and n.endswith('.json')) == sorted(f'assets/minecraft/blockstates/{n}.json' for n in ('note_block', *game)),
+           f'blocks light goes through are on spare states of vanilla blocks of their shape ({SPARE}, {sizes}, {others}, {grate})')
+    expect(nothing == {'textures': {'particle': 'gems:block/drive_shaft'}} and item == {'model': {'type': 'minecraft:model', 'model': 'gems:block/drive_shaft'}}
+           and drawn == {'parent': 'gems:model/shaft', 'textures': {'particle': 'gems:block/drive_shaft'}},
+           f'a block that is not drawn has an empty model, and its item the plugin\'s model ({nothing}, {item}, {drawn})')
+    faces = lambda m: [(e['from'], e['to'], len(e['faces'])) for e in m.get('elements', [])] if isinstance(m, dict) else m
+    expect(faces(box) == [([6, 0, 6], [10, 16, 10], 6)] and box['textures']['side'] == 'gems:block/ruby_rod' and stand == {'parent': 'gems:model/pedestal', 'textures': {'particle': 'gems:block/pedestal'}}
+           and len(json.loads(z.read('assets/gems/models/model/pedestal.json')).get('elements', [])) == 4,
+           f'a smaller block without a model is a box with its pictures, one with a model is that ({box}, {stand})')
     status, body, headers = http(p.get('url', ''), 'HEAD') if p else (0, b'', {})
     expect(status == 200 and body == b'' and headers.get('Content-Length') == str(size), f'a HEAD request gets the size without the file ({status}, {headers})')
     status, _, _ = http(f'http://{host}:{port}/flint-pack/{"0" * 40}.zip')
@@ -624,7 +642,7 @@ def gems(op, user, out, host, port):
     expect(any('You hold 22 rubies' in x for x in r) and any('You hold 20 rubies' in x for x in left), f'/give and /clear know the plugin\'s items by id ({r}, {left})')
 
     states = gem_blocks(op, carrier, own, states) + see_through(op)
-    companion(op, out, *states)
+    companion(op, out, *states, shapes(op))
 
     # Players without the operator level get the plugin's answer, not its items...
     user.catch_up()  # with what happened while the operator played
@@ -704,16 +722,26 @@ def gem_cog(op, host, port):
     expect(any('"minecraft:item_model": "gems:model/cog"' in t and '"flint:spin": 18.0f' in t for t in r), f'the server keeps the model and its spin in the display\'s item ({r})')
     op.run(f'kill {there}')
 
-def leaf_offset(state):
-    """A leaf state's place among its block's 28 (distance 1-7, persistent, waterlogged)."""
-    p = dict(kv.split('=') for kv in state.split(','))
-    return (int(p['distance']) - 1) * 4 + 2 * (p['persistent'] == 'false') + (p['waterlogged'] == 'false')
+# The properties of the blocks that carry plugin blocks, in the order that numbers states.
+FLAG = ['true', 'false']
+PROPS = {
+    'spruce_leaves': [('distance', list('1234567')), ('persistent', FLAG), ('waterlogged', FLAG)],
+    'waxed_lightning_rod': [('facing', ['north', 'east', 'south', 'west', 'up', 'down']), ('powered', FLAG), ('waterlogged', FLAG)],
+    'sculk_sensor': [('power', [str(i) for i in range(16)]), ('sculk_sensor_phase', ['inactive', 'active', 'cooldown']), ('waterlogged', FLAG)],
+}
+
+def offset(block, state):
+    """A state's place among its block's states."""
+    p, n = dict(kv.split('=') for kv in state.split(',')), 0
+    for name, values in PROPS[block]:
+        n = n * len(values) + values.index(p[name])
+    return n
 
 def see_through(op):
     """Plugin blocks light goes through (API 0.17). The ruby grate is sent as the leaf
-    state whose model the pack replaced, real leaves never as that one. The drive shaft is
-    a state of nothing, whatever way it lies, and a rod (a model) turns in its place until
-    the block is broken. Returns the states the two blocks are sent as."""
+    state whose model the pack replaced, real leaves never as that one. The drive shaft, a
+    thin rod, is a state of nothing, and a rod (a model) turns in its place until the block
+    is broken. Returns the states the grate and the shaft (lying along x and y) are sent as."""
     op.run('kill @e[type=item_display]')
     op.run('tp PlugOp 72.5 ~ 88.5', 0.6)
     x, fy, z = 72, int(round(op.pos[1])), 88
@@ -723,9 +751,9 @@ def see_through(op):
     first = updates(op, real)
     plain = first[-1] if first else -1000
     base = plain - 27
-    want = {m: base + leaf_offset(s) for m, s in LEAVES.items()}
+    want = {m: base + offset('spruce_leaves', s) for (m, _, _), s in SPARE['spruce_leaves'].items()}
     shown = []
-    for s in LEAVES.values():
+    for s in SPARE['spruce_leaves'].values():
         op.run('setblock %d %d %d minecraft:air' % real)
         op.events.clear()
         op.run('setblock %d %d %d minecraft:spruce_leaves[%s]' % (real + (s,)))
@@ -756,16 +784,18 @@ def see_through(op):
         at = struct.unpack('>ddd', d[j:j+24])
         if ty == ITEM_DISPLAY and all(abs(a - (b + 0.5)) < 1e-6 for a, b in zip(at, lying)): rods.append(eid)
     lefts = [v[13] for e, v in (display_values(d) for p, d in op.pk if p == SET_ENTITY_DATA) if e in rods and 13 in v]
-    expect(sent and set(sent) == {want.get('gems:block/unseen/drive_shaft')} and passed(op, 'if block %d %d %d gems:drive_shaft[axis=x]' % lying),
-           f'the drive shaft is sent as the leaf state that shows nothing ({sent}, {want})')
+    expect(len(set(sent)) == 1 and passed(op, 'if block %d %d %d gems:drive_shaft[axis=x]' % lying), f'the drive shaft lies along the face it is placed against ({sent})')
     r = op.run('data get entity @e[type=item_display,x=%.1f,y=%.1f,z=%.1f,distance=..0.01,limit=1] item' % tuple(v + 0.5 for v in lying))
     expect(len(rods) == 1 and len(set(lefts)) >= 2 and any('"minecraft:item_model": "gems:model/shaft"' in t for t in r),
            f'a rod turns in the drive shaft\'s place ({rods}, {len(lefts)} rotations, {r})')
-    # Standing up it is another state to the server and the same nothing to the client.
+    # Standing up it is another rod to walk against, so another state of a lightning rod.
     op.events.clear()
     op.use_on(lying[0] + 1, fy - 1, lying[2] + 2, 1); op.pump(0.4)
     up = (lying[0] + 1, fy, lying[2] + 2)
-    expect(updates(op, up) and set(updates(op, up)) == set(sent) and passed(op, 'if block %d %d %d gems:drive_shaft[axis=y]' % up), f'every way it lies is the same nothing ({updates(op, up)}, {sent})')
+    stands = updates(op, up)
+    # (The pack names all the ways it lies alike, so ask for each what the client is shown.)
+    expect(len(set(stands)) == 1 and stands[0] - sent[0] == offset('waxed_lightning_rod', 'facing=up,powered=true,waterlogged=false') - offset('waxed_lightning_rod', 'facing=east,powered=true,waterlogged=false')
+           and passed(op, 'if block %d %d %d gems:drive_shaft[axis=y]' % up), f'each way it lies is a rod that way ({stands}, {sent})')
     op.pk.clear()
     op.send(54, struct.pack('>h', 0)); op.pump(0.2)
     op.dig(*lying); op.pump(0.5)
@@ -780,7 +810,52 @@ def see_through(op):
     op.run('kill @e[type=item_display]')
     op.run('item replace entity PlugOp hotbar.7 with minecraft:air')
     op.run('item replace entity PlugOp hotbar.8 with minecraft:air')
-    return want.get('gems:block/ruby_grate'), want.get('gems:block/unseen/drive_shaft')
+    return want.get('gems:block/ruby_grate'), (sent[0], stands[0])
+
+def shapes(op):
+    """Plugin blocks that are not full cubes (API 0.18): sent as the states of a lightning
+    rod and of a sculk sensor whose models the pack replaced, which real ones never are.
+    Returns the states each of them is sent as."""
+    op.run('tp PlugOp 72.5 ~ 88.5', 0.6)
+    x, fy, z = 72, int(round(op.pos[1])), 88
+    at = (x + 2, fy, z)
+    def sent(block):
+        op.run('setblock %d %d %d minecraft:air' % at)
+        op.events.clear()
+        op.run('setblock %d %d %d %s' % (at + (block,)))
+        got = set(updates(op, at))
+        return got.pop() if len(got) == 1 else -100000
+    # A resting sculk sensor is what it is, which says where its states begin; waxed rods
+    # are sent as bare ones, so the plugin's say where theirs begin.
+    sensors = sent('minecraft:sculk_sensor') - offset('sculk_sensor', 'power=0,sculk_sensor_phase=inactive,waterlogged=false')
+    turns = {(m, rx, ry): sensors + offset('sculk_sensor', s) for (m, rx, ry), s in SPARE['sculk_sensor'].items()}
+    pedestals = {y: sent('gems:pedestal[facing=%s]' % f) for f, y in (('north', 0), ('east', 90), ('south', 180), ('west', 270))}
+    expect({('gems:block/pedestal', 0, y): s for y, s in pedestals.items()} == turns, f'the pedestal is sent as the sculk sensor states the pack shows it on ({pedestals}, {turns})')
+    real = [sent('minecraft:sculk_sensor[power=%d]' % n) for n in range(1, 5)]
+    expect(set(real) == {sensors + offset('sculk_sensor', 'power=0,sculk_sensor_phase=inactive,waterlogged=false')}, f'real sculk sensors are never sent as those ({real}, {turns})')
+    rods = {a: sent('gems:ruby_rod[axis=%s]' % a) for a in 'xyz'}
+    lies = {'x': (90, 90), 'y': (0, 0), 'z': (90, 0)}
+    bases = {rods[a] - offset('waxed_lightning_rod', SPARE['waxed_lightning_rod'][('gems:block/ruby_rod', *lies[a])]) for a in 'xyz'}
+    bare = [sent('minecraft:lightning_rod[facing=%s]' % f) for f in ('north', 'up')]
+    waxed = [sent('minecraft:waxed_lightning_rod[facing=%s]' % f) for f in ('north', 'up')]
+    expect(len(bases) == 1 and bare == waxed and not any(min(bases) <= s < min(bases) + 24 for s in waxed),
+           f'the ruby rod is sent as the waxed lightning rod states the pack shows it on, and real waxed rods as bare ones, which look the same ({rods}, {bases}, {bare}, {waxed})')
+    op.run('setblock %d %d %d minecraft:air' % at)
+    # Its item lies the rod along the face it is put against, and a pedestal's front faces
+    # the player.
+    op.run('item replace entity PlugOp hotbar.8 with gems:pedestal 4')
+    op.send(54, struct.pack('>h', 8)); op.pump(0.2)
+    op.use_on(at[0], fy - 1, at[2], 1); op.pump(0.4)
+    expect(any(passed(op, 'if block %d %d %d gems:pedestal[facing=%s]' % (at + (f,))) for f in ('north', 'east', 'south', 'west')), 'a pedestal is placed with its item')
+    # Things lie on it half a block up.
+    op.run('summon item %d.5 %d %d.5 {Item:{id:"minecraft:stone",count:1},PickupDelay:32767}' % (at[0], fy + 1, at[2]), 1.0)
+    r = op.run('execute positioned %.1f %.1f %.1f run data get entity @e[type=item,distance=..0.3,limit=1] Pos' % (at[0] + 0.5, fy + 0.5, at[2] + 0.5))
+    expect(any(f'{fy + 0.5:.1f}d' in t for t in r), f'an item lies on it half a block up ({r})')
+    op.run('kill @e[type=item]')
+    op.run('setblock %d %d %d minecraft:air' % at)
+    op.run('item replace entity PlugOp hotbar.8 with minecraft:air')
+    op.send(54, struct.pack('>h', 0)); op.pump(0.2)
+    return {'gems:pedestal': sorted(pedestals.values()), 'gems:ruby_rod': sorted(rods.values())}
 
 def java_cuts(body):
     """The stonecutter recipes in an update_recipes body: [(input items, (item, count,
@@ -1410,7 +1485,7 @@ def gem_blocks(op, carrier, own, pack_states):
     op.run('item replace entity PlugOp hotbar.6 with minecraft:air')
     return ore_state, block_state
 
-def companion(op, out, ore_state, block_state, grate_state, shaft_state):
+def companion(op, out, ore_state, block_state, grate_state, shaft_states, shaped):
     """The optional companion mod (companion/ in the repository), as a bot plays it. Every
     Java client is sent the table of plugin blocks while it joins: a plain one leaves it
     unread (PlugOp here), the mod reads it and answers. From then on the server leaves the
@@ -1420,15 +1495,17 @@ def companion(op, out, ore_state, block_state, grate_state, shaft_state):
     t = op.table
     rows = {b['id']: b for b in t['blocks']} if t else {}
     ore, blk = rows.get('gems:ruby_ore'), rows.get('gems:ruby_block')
-    expect(t and t['version'] == 2 and t['rest'] == 0 and ore and blk and (ore['carrier'], blk['carrier']) == (ore_state, block_state),
+    expect(t and t['version'] == 3 and t['rest'] == 0 and ore and blk and (ore['carrier'], blk['carrier']) == (ore_state, block_state),
            f'every Java client is sent a table of the plugin blocks and the note block states that carry them ({t}, {ore_state}, {block_state})')
     # Stone (state 1) and a block of iron; an iron pickaxe for the ore (its tool material is
     # diamond ore's), a stone one for the block (iron ore's).
     cutters = [b['carrier'] for b in (t['blocks'] if t else []) if b['id'] == 'gems:gem_cutter']
     expect(len(cutters) == 6 and len(set(cutters)) == 6, f'a block that turns has a row for each way it stands ({cutters})')
-    # Version 2 of the table: leaves carry blocks too (all ways of the drive shaft on one).
-    open_ones = [(b['id'], b['carrier']) for b in (t['blocks'] if t else []) if b['id'] in ('gems:drive_shaft', 'gems:ruby_grate')]
-    expect(sorted(open_ones) == [('gems:drive_shaft', shaft_state), ('gems:ruby_grate', grate_state)], f'the table has the see-through blocks with the leaf states that carry them ({open_ones})')
+    # Version 3 of the table: leaves, lightning rods and sculk sensors carry blocks too.
+    rows_of = lambda n: sorted(b['carrier'] for b in (t['blocks'] if t else []) if b['id'] == n)
+    others = {n: rows_of(n) for n in ('gems:ruby_grate', 'gems:drive_shaft', *shaped)}
+    expect(others['gems:ruby_grate'] == [grate_state] and len(others['gems:drive_shaft']) == 3 and set(shaft_states) <= set(others['gems:drive_shaft']) and all(others[n] == v for n, v in shaped.items()),
+           f'the table has the blocks light goes through with the states that carry them ({others}, {grate_state}, {shaft_states}, {shaped})')
     expect(ore and blk and (ore['hardness'], ore['light'], ore['tool'], ore['requires'], ore['template']) == (3.0, 0, 'pickaxe', True, 1)
            and (blk['hardness'], blk['light'], blk['tool'], blk['requires']) == (5.0, 6, 'pickaxe', True) and blk['template'] not in (1, ore_state)
            and ore['witness'] > 0 and blk['witness'] > 0 and ore['witness'] != blk['witness'],

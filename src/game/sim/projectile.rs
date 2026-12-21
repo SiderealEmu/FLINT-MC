@@ -10,6 +10,7 @@
 
 use super::update::*;
 use super::*;
+use crate::game::collide::{self, Who};
 use crate::game::mob::cloud as cl;
 use crate::game::mob::projectile::{self as pj, Class, Pickup, Shooter};
 use crate::game::mob::track::MobUpdate;
@@ -44,10 +45,10 @@ pub struct Spin {
 
 /// An entity a projectile can hit.
 #[derive(Clone, Copy, Debug)]
-struct Target {
-    id: i32,
+pub(super) struct Target {
+    pub id: i32,
     player: bool,
-    bb: Aabb,
+    pub bb: Aabb,
     pos: [f64; 3],
 }
 
@@ -171,7 +172,7 @@ fn segment_touches(b: &Aabb, from: [f64; 3], to: [f64; 3]) -> bool {
     true
 }
 
-fn clip_aabb(b: &Aabb, from: [f64; 3], to: [f64; 3]) -> Option<[f64; 3]> {
+pub(super) fn clip_aabb(b: &Aabb, from: [f64; 3], to: [f64; 3]) -> Option<[f64; 3]> {
     clip_box(b.min, b.max, from, to).map(|(t, _)| [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t, from[2] + (to[2] - from[2]) * t])
 }
 
@@ -203,16 +204,21 @@ fn facing_back(d: [f64; 3]) -> u8 {
 }
 
 /// Vanilla `Level.clip` with `ClipContext.Block.COLLIDER` and no fluids: the first block
-/// collision shape a segment meets (`BlockGetter.traverseBlocks` with `VoxelShape.clip`).
+/// collision shape a segment meets (`BlockGetter.traverseBlocks` with `VoxelShape.clip`), for
+/// a projectile that starts at `from`.
 pub(super) fn clip_blocks(world: &World, from: [f64; 3], to: [f64; 3]) -> Option<BlockHit> {
+    clip_blocks_for(world, &Who::thing(from[1]), from, to)
+}
+
+/// `clip_blocks` for a player's look or anything else that is not at `from`.
+pub(super) fn clip_blocks_for(world: &World, who: &Who, from: [f64; 3], to: [f64; 3]) -> Option<BlockHit> {
     if from == to {
         return None;
     }
-    let reg = registry();
     let diff = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
     let test = |p: P| -> Option<BlockHit> {
         let s = world.get_block(p[0], p[1], p[2]);
-        let boxes = &reg.shapes[reg.info(s).shape as usize];
+        let boxes = collide::boxes(s, p[1], who);
         if boxes.is_empty() || diff[0] * diff[0] + diff[1] * diff[1] + diff[2] * diff[2] < 1.0e-7 {
             return None;
         }
@@ -509,7 +515,7 @@ impl Sim {
     }
 
     /// An entity's box, if it is one projectiles can hit (`canBeHitByProjectile`).
-    fn target_of(&self, id: i32) -> Option<Target> {
+    pub(super) fn target_of(&self, id: i32) -> Option<Target> {
         if let Some(p) = self.players.get(&id) {
             if p.dead || p.gamemode == 3 || p.snap.dim != self.players.dim {
                 return None;
@@ -565,7 +571,7 @@ impl Sim {
     }
 
     /// The living entities projectiles can hit whose boxes touch an area.
-    fn targets_in(&self, area: &Aabb) -> Vec<Target> {
+    pub(super) fn targets_in(&self, area: &Aabb) -> Vec<Target> {
         let mut out = Vec::new();
         for p in self.players.values() {
             if let Some(t) = self.target_of(p.snap.id) {
@@ -652,7 +658,7 @@ impl Sim {
     }
 
     /// `Player.canHarmPlayer`: false for teammates on a team without friendly fire.
-    fn players_may_harm(&self, a: i32, b: i32) -> bool {
+    pub(super) fn players_may_harm(&self, a: i32, b: i32) -> bool {
         let (Some(pa), Some(pb)) = (self.players.get(&a), self.players.get(&b)) else { return true };
         let (ta, tb) = (self.cmd.scores.team_of(&pa.snap.name), self.cmd.scores.team_of(&pb.snap.name));
         match (ta, tb) {
@@ -681,7 +687,7 @@ impl Sim {
             } else if margin > 0.0 {
                 if let Some(outside) = clip_aabb(&grow(&t.bb, margin), from, to) {
                     let mut towards = center(&t.bb);
-                    if let Some(h) = clip_blocks(&self.world, outside, towards) {
+                    if let Some(h) = clip_blocks_for(&self.world, &Who::thing(m.pos[1]), outside, towards) {
                         towards = h.pos;
                     }
                     if clip_aabb(&t.bb, outside, towards).is_some() {
