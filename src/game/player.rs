@@ -83,6 +83,11 @@ pub struct Player {
     /// Ticks after joining or respawning during which nothing but the void can hurt.
     pub spawn_protection: u32,
     pub sprinting: bool,
+    /// Sneaking, sprinting, swimming and the pose (sim/stance.rs), and what others have been
+    /// shown of them: vanilla sends the swimming flag and the pose a tick after working them
+    /// out, the sneak and sprint keys at once.
+    pub stance: super::stance::Stance,
+    pub stance_shown: super::stance::Stance,
     /// Gliding with an elytra (`isFallFlying`, shared flag 7) and for how many ticks.
     pub fall_flying: bool,
     pub fall_fly_ticks: i32,
@@ -338,6 +343,8 @@ impl Player {
             combat: Default::default(),
             spawn_protection: 60,
             sprinting: false,
+            stance: Default::default(),
+            stance_shown: Default::default(),
             fall_flying: false,
             fall_fly_ticks: 0,
             dig: None,
@@ -390,6 +397,8 @@ impl Player {
         l.on_fire = self.env.fire > 0;
         l.frozen = self.env.frozen;
         l.gliding = self.fall_flying;
+        l.stance = self.stance_shown;
+        l.health = self.health.max(0.0);
         l
     }
 

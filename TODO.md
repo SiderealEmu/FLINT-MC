@@ -85,7 +85,6 @@ riding and jockeys.
   minecarts, hoppers reaching into chest boats and chest minecarts
 - [ ] Minecarts: the experimental minecart improvements (the `minecart_improvements` feature
   flag)
-- [ ] Boats: the exact order of shoves between two boats that touch
 - [x] Item frames and glow item frames (including maps on walls) and paintings
 - [x] Armour stands (placing, dressing and stripping by where you click, poses, small, invisible and
   marker stands, breaking, dispensers placing and dressing them)
@@ -148,7 +147,8 @@ riding and jockeys.
   get a cooldown meter, since their game has none.
 - [ ] The mace's smash attack (bonus damage by fall height, the shockwave)
 - [ ] Bedrock players see other players' raised shields
-- [ ] Other players see you sneak, sprint and swim (only sleeping is shown today)
+- [x] Other players see you sneak, sprint, swim and crawl, on both editions (vanilla's pose
+  rules: crouching or crawling where there is no room to stand, the box and eyes follow)
 - [x] Statistics (the Statistics screen, the saved file, scoreboard criteria; "time since last rest" is there for phantoms)
 - [x] Advancement progress: vanilla's criteria triggers fire at their game events (inventory,
   recipes, locations, kills, damage, dimensions, breeding, trading, crafting, brewing,
