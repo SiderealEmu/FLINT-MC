@@ -103,10 +103,9 @@ fn players_ride_and_step_off_beside() {
     assert_eq!(p[1], -60.0, "{p:?}");
     let d = ((p[0] - 0.5).powi(2) + (p[2] - 0.5).powi(2)).sqrt();
     assert!((0.9..1.5).contains(&d), "{p:?}");
-    // Player.rideTick: getting off is that tick's whole ride (no countdown yet).
-    assert_eq!(t.players[&a].boarding_cooldown, 60);
+    // Player.removeVehicle: a player can get straight back on (no boarding cooldown).
+    assert_eq!(t.players[&a].boarding_cooldown, 0);
     // Sneaking players can't get on.
-    t.players.get_mut(&a).unwrap().boarding_cooldown = 0;
     assert!(!t.start_riding(a, cow, false));
 }
 

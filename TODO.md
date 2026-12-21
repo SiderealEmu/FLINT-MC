@@ -55,9 +55,12 @@ teleporting, carried blocks) and endermites, slimes and magma cubes (splitting),
 
 ## Other entities
 
-- [ ] Boats, chest boats and rafts
+- [x] Boats, chest boats and rafts, with dispensers launching them
 - [ ] Minecarts of every kind (chest, furnace, hopper, TNT, command block, spawner), detector
-  rails noticing them, dispensers placing boats and minecarts
+  rails noticing them, dispensers placing minecarts, hoppers reaching into chest boats and
+  chest minecarts
+- [ ] Boats: piglins angered by opening or breaking a chest boat, and the exact order of
+  shoves between two boats that touch
 - [ ] Item frames and glow item frames (including maps on walls), paintings, armour stands
 - [ ] Leads and leash knots
 - [ ] Display entities (text, block, item), interaction entities and mannequins
@@ -124,6 +127,41 @@ teleporting, carried blocks) and endermites, slimes and magma cubes (splitting),
   still sends the old RSA login.
 - [x] NetherNet (WebRTC), the only way Bedrock 1.26.60 and newer join: by address and from
   the LAN games list. Tested with a scripted client; the official game still to be tried.
+- [x] Bedrock split screen: a console's extra players (up to three more) join on the same
+  connection, each as a full player. Tested with a scripted client against Flint and
+  Mojang's server; a real console and Xbox Live sign-in of the extra players still to be
+  tried.
+
+## Plugins
+
+WebAssembly plugins that work for Java and Bedrock players with nothing installed on their
+side ([guide](plugin-sdk/README.md)).
+
+- [x] Plugin format, sandbox, Rust SDK, `/plugins`, reload
+- [x] Player events: login, join, quit, chat, commands, movement, sneaking, damage, death,
+  respawn, game mode and dimension changes
+- [x] Item events and calls: dropping, picking up, eating, swapping hands; inventories,
+  ender chests, items with names, lore, enchantments and custom data
+- [x] Blocks: breaking and placing, blocks changing by themselves (growth, fire, fluids,
+  redstone, falling blocks), explosions, containers, block entity data
+- [x] Entities: spawn, damage and death events; spawning, removing, moving, naming and
+  editing any entity; status effects
+- [x] World: time, weather, game rules, biomes, sounds, particles, lightning, explosions
+- [x] Saved data per plugin, messages between plugins
+- [ ] Custom blocks and items a plugin defines once for both editions (in progress):
+  a Bedrock pack with real custom blocks, and a Java resource pack that borrows unused
+  block states and item models
+- [ ] An optional Java mod that gives modded Java players true custom blocks (players
+  without it keep the resource-pack version)
+- [ ] Menus: chest-style screens with click events, forms on Bedrock
+- [ ] Boss bars, scoreboards, the tab list and the server list entry through the API
+  (today plugins use the vanilla commands)
+- [ ] Custom crafting recipes and loot
+- [ ] Permissions beyond operator levels
+- [ ] More events: pistons, dispensers, projectiles hitting, signs and books being
+  written, portals, world damage to mobs (falls, fire, drowning), chunk loading
+- [ ] Moving mobs and other entities between dimensions
+- [ ] SDKs and tested examples for languages other than Rust
 
 ## Performance
 

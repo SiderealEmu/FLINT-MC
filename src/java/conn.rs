@@ -1202,9 +1202,24 @@ impl Play {
                     0 => self.game.send(ToGame::LeaveBed { id: me }),
                     1 => self.game.send(ToGame::Sprint { id: me, on: true }),
                     2 => self.game.send(ToGame::Sprint { id: me, on: false }),
+                    // The inventory key while riding: a chest boat opens its chest.
+                    5 => self.game.send(ToGame::VehicleInventory { id: me }),
                     6 => self.game.send(ToGame::Glide { id: me, on: true }),
                     _ => {}
                 }
+            }
+            sb::MOVE_VEHICLE => {
+                // The vehicle this player steers, moved by its client.
+                let pos = [r.f64_be()?, r.f64_be()?, r.f64_be()?];
+                let (yaw, pitch) = (r.f32_be()?, r.f32_be()?);
+                let on_ground = r.bool()?;
+                if self.awaiting_tp == 0 {
+                    self.game.send(ToGame::MoveVehicle { id: me, pos, yaw, pitch, on_ground: Some(on_ground) });
+                }
+            }
+            sb::PADDLE_BOAT => {
+                let (left, right) = (r.bool()?, r.bool()?);
+                self.game.send(ToGame::Paddle { id: me, left, right });
             }
             sb::PLAYER_INPUT => {
                 let sneaking = r.u8()? & 0x20 != 0;
@@ -1960,6 +1975,17 @@ impl Play {
                 self.c.send(cb::SET_ENTITY_MOTION, |b| {
                     b.var(id);
                     b.lp_vec3(v);
+                });
+            }
+            Event::VehicleMove { pos, yaw, pitch, .. } => {
+                // The client applies it to whatever it is steering.
+                let (pos, yaw, pitch) = (*pos, *yaw, *pitch);
+                self.c.send(cb::MOVE_VEHICLE, |b| {
+                    b.f64_be(pos[0]);
+                    b.f64_be(pos[1]);
+                    b.f64_be(pos[2]);
+                    b.f32_be(yaw);
+                    b.f32_be(pitch);
                 });
             }
             Event::Time(t) => self.send_time(t),

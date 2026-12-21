@@ -39,7 +39,12 @@ pub fn default_vehicle_point(m: &Mob) -> [f64; 3] {
 /// `Entity.positionRider`: a passenger's position from its vehicle's seat and its own
 /// vehicle attachment point.
 pub fn riding_position(vehicle: &Mob, index: usize, passenger_point: [f64; 3]) -> [f64; 3] {
-    let seat = vehicle.b.seat(vehicle, index);
+    riding_position_of(vehicle, index, passenger_point, false)
+}
+
+/// `riding_position` for a passenger that is an animal or not (boats seat animals apart).
+pub fn riding_position_of(vehicle: &Mob, index: usize, passenger_point: [f64; 3], animal: bool) -> [f64; 3] {
+    let seat = vehicle.b.seat_for(vehicle, index, animal);
     [vehicle.pos[0] + seat[0] - passenger_point[0], vehicle.pos[1] + seat[1] - passenger_point[1], vehicle.pos[2] + seat[2] - passenger_point[2]]
 }
 

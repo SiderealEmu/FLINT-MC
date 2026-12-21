@@ -90,6 +90,9 @@ mod plugins;
 mod rails;
 mod shoulders;
 mod riding;
+mod vehicles;
+#[cfg(test)]
+mod boat_tests;
 #[cfg(test)]
 mod riding_tests;
 #[cfg(test)]
@@ -477,7 +480,7 @@ impl Sim {
         }
         let mut title = sources.iter().find_map(|s| match s {
             Store::Block(pos) => self.containers.get(pos).and_then(|c| c.custom_name().cloned()),
-            Store::Ender => None,
+            Store::Ender | Store::Entity(_) => None,
         });
         if kind == MenuKind::Enchanting {
             // A named enchanting table shows its name.
@@ -506,7 +509,7 @@ impl Sim {
             p.menu.work.offers[3] = seed;
         }
         p.using = None;
-        p.send(Event::OpenScreen { window, kind, block: Some(block), title });
+        p.send(Event::OpenScreen { window, kind, block: Some(block), title, entity: None });
         self.resync(id);
         if !spectator {
             // Lids open: each chest half, the ender chest or shulker box itself.
@@ -626,7 +629,7 @@ impl Sim {
     /// Apply something to a player's open screen with the storage behind it.
     fn with_view<R>(&mut self, id: i32, f: impl FnOnce(&mut menu::View) -> R) -> Option<R> {
         let p = self.players.get_mut(&id)?;
-        let mut buf = gather(&self.containers, &p.ender, &p.menu);
+        let mut buf = gather(&self.containers, &self.mobs.list, &p.ender, &p.menu);
         crafter_view(&self.containers, &mut p.menu, &buf);
         let creative = p.gamemode == 1;
         p.menu.work.xp_level = p.xp_level;
@@ -660,6 +663,17 @@ impl Sim {
                     }
                     None => continue,
                 },
+                Store::Entity(id) => {
+                    if let Some(c) = self.mobs.list.get_mut(&id).and_then(|m| mob::vehicle::chest_mut(m)) {
+                        let n = c.items.len().min(buf.len().saturating_sub(off));
+                        if c.items[..n] != buf[off..off + n] {
+                            c.items[..n].clone_from_slice(&buf[off..off + n]);
+                            c.version = c.version.wrapping_add(1);
+                        }
+                        off += c.items.len();
+                    }
+                    continue;
+                }
                 Store::Ender => &mut p.ender,
             };
             let n = dst.len().min(buf.len().saturating_sub(off));
@@ -711,10 +725,10 @@ impl Sim {
             p.inv.all_dirty();
             return;
         }
-        let cont = gather(&self.containers, &p.ender, &p.menu);
+        let cont = gather(&self.containers, &self.mobs.list, &p.ender, &p.menu);
         crafter_view(&self.containers, &mut p.menu, &cont);
         let slots = p.menu.contents(&cont, &p.inv);
-        p.menu.seen = source_versions(&self.containers, p);
+        p.menu.seen = source_versions(&self.containers, &self.mobs.list, p);
         p.send(Event::ScreenContent { window: p.menu.window, state_id: p.inv.state_id, slots, cursor: p.inv.cursor.clone() });
     }
 
@@ -776,6 +790,21 @@ impl Sim {
         let world = self.world.clone();
         let mut close = Vec::new();
         for p in self.players.values() {
+            if let Some(Store::Entity(v)) = p.menu.sources.first() {
+                // ContainerEntity.isChestVehicleStillValid: the vehicle is there and within
+                // the player's entity reach plus four blocks.
+                let near = self.mobs.list.get(v).filter(|m| !m.removed).is_some_and(|m| {
+                    let reach = if p.gamemode == 1 { 5.0 } else { 3.0 } + 4.0;
+                    let eye = p.eye();
+                    let bb = m.bb();
+                    let d2: f64 = (0..3).map(|a| (bb.min[a] - eye[a]).max(eye[a] - bb.max[a]).max(0.0).powi(2)).sum();
+                    d2 < reach * reach
+                });
+                if p.dead || !near {
+                    close.push(p.snap.id);
+                }
+                continue;
+            }
             let Some([x, y, z]) = p.menu.block else { continue };
             let pos = &p.snap.pos;
             let (dx, dy, dz) = (x as f64 + 0.5 - pos.x, y as f64 + 0.5 - pos.y, z as f64 + 0.5 - pos.z);
@@ -820,6 +849,7 @@ impl Sim {
                 }
             }
             ToGame::Sneak { id, sneaking } => {
+                self.plugin_sneak(id, sneaking);
                 if let Some(p) = self.players.get_mut(&id) {
                     p.env.sneaking = sneaking;
                 }
@@ -899,6 +929,9 @@ impl Sim {
                 }
             }
             ToGame::SwapHands { id } => {
+                if !self.plugin_swap_hands(id) {
+                    return;
+                }
                 if let Some(p) = self.players.get_mut(&id) {
                     if p.dead || p.gamemode == 3 {
                         return;
@@ -1087,11 +1120,23 @@ impl Sim {
             }
             ToGame::PickBlock { id, x, y, z } => self.pick_block(id, x, y, z),
             ToGame::Attack { id, target } => self.attack(id, target),
-            ToGame::InteractEntity { id, target, hand } => self.interact_mob(id, target, hand),
+            ToGame::InteractEntity { id, target, hand } => {
+                if self.plugin_interact_entity(id, target, hand) {
+                    self.interact_mob(id, target, hand)
+                }
+            }
             ToGame::LeaveBed { id } => self.leave_bed(id),
             ToGame::Dismount { id } => {
                 if self.players.get(&id).is_some_and(|p| p.vehicle.is_some()) {
                     self.stop_riding(id);
+                }
+            }
+            ToGame::MoveVehicle { id, pos, yaw, pitch, on_ground } => self.move_vehicle(id, pos, yaw, pitch, on_ground),
+            ToGame::Paddle { id, left, right } => self.paddle_boat(id, left, right),
+            ToGame::SteerBoat { id, keys } => self.steer_boat(id, keys),
+            ToGame::VehicleInventory { id } => {
+                if let Some(v) = self.players.get(&id).and_then(|p| p.vehicle) {
+                    self.open_vehicle(id, v);
                 }
             }
             ToGame::Sprint { id, on } => {
@@ -1135,6 +1180,11 @@ impl Sim {
         if let Some(reason) = self.cmd.admin.login_refusal(uuid, &name, ip, full) {
             log::info!("{name} was refused: {}", reason.to_plain());
             let _ = reply.send(Err(reason.to_plain()));
+            return;
+        }
+        if let Some(reason) = self.plugin_login(&name, uuid, edition, ip) {
+            log::info!("{name} was refused by a plugin: {reason}");
+            let _ = reply.send(Err(reason));
             return;
         }
         self.cmd.admin.remember(uuid, &name);
@@ -1422,11 +1472,14 @@ impl Sim {
         if runs {
             // The End's dragon fight (vanilla ticks it between block and entity ticks).
             self.fight_tick();
+            // What entities do to blocks (plugins' `on-block-change` cause).
+            self.plugins.cause = Some(crate::plugin::BlockCause::Entity);
             self.tick_entities();
             self.tick_mobs();
             self.send_dragon_parts();
             self.entities_inside_blocks();
             self.entity_portals();
+            self.plugins.cause = None;
         } else {
             self.track_mobs();
         }
@@ -1434,9 +1487,12 @@ impl Sim {
         self.tick_waypoints();
         self.refresh_tickers();
         if runs {
+            self.plugins.cause = Some(crate::plugin::BlockCause::Piston);
             self.tick_pistons();
+            self.plugins.cause = Some(crate::plugin::BlockCause::BlockTick);
             self.tick_machines();
             self.tick_listeners();
+            self.plugins.cause = None;
         }
         self.release_idle_containers();
         if self.tick % 5 == 0 {
@@ -1771,12 +1827,13 @@ impl Sim {
                         seen != match s {
                             Store::Block(pos) => self.containers.get(pos).map_or(0, |c| c.version),
                             Store::Ender => p.ender_version,
+                            Store::Entity(id) => self.mobs.list.get(id).and_then(|m| mob::vehicle::chest(m)).map_or(0, |c| c.version),
                         }
                     });
                 if changed {
-                    let cont = gather(&self.containers, &p.ender, &p.menu);
+                    let cont = gather(&self.containers, &self.mobs.list, &p.ender, &p.menu);
                     crafter_view(&self.containers, &mut p.menu, &cont);
-                    p.menu.seen = source_versions(&self.containers, p);
+                    p.menu.seen = source_versions(&self.containers, &self.mobs.list, p);
                     let slots = p.menu.take_changes(&cont, &p.inv);
                     if !slots.is_empty() {
                         p.send(Event::ScreenSlots { window: p.menu.window, state_id: p.inv.state_id, slots });
@@ -2275,6 +2332,14 @@ impl Sim {
         if info.name == "ender_eye" && self.use_ender_eye_on(id, slot, [x, y, z]) {
             return;
         }
+        if let Some(ty) = Self::boat_of_item(info.name) {
+            // As with buckets below: Java clients follow up with a use-item packet, Bedrock
+            // clients send the spot they aimed at.
+            if self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Bedrock) {
+                self.use_boat_item(id, hand, ty, Some([x as f64 + cursor[0] as f64, y as f64 + cursor[1] as f64, z as f64 + cursor[2] as f64]));
+            }
+            return;
+        }
         if buckets::bucket_content(info.name).is_some() {
             // Java clients follow up with a use-item packet (the bucket traces the view
             // itself); Bedrock clients send the block they aimed at, fluids included.
@@ -2387,6 +2452,11 @@ impl Sim {
         if self.use_projectile_item(id, hand) {
             return;
         }
+        let held = self.players.get(&id).map(|p| (if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] }).info().name);
+        if let Some(ty) = held.and_then(Self::boat_of_item) {
+            self.use_boat_item(id, hand, ty, None);
+            return;
+        }
         let bottle = self.players.get(&id).is_some_and(|p| (if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] }).info().name == "glass_bottle");
         if bottle && self.bottle_dragon_breath(id, hand) {
             return;
@@ -2432,6 +2502,9 @@ impl Sim {
     }
 
     fn finish_using(&mut self, id: i32) {
+        if !self.plugin_consume(id) {
+            return;
+        }
         let Some(p) = self.players.get_mut(&id) else { return };
         let Some(u) = p.using.take() else { return };
         let slot = if u.hand == 0 { p.inv.selected } else { inventory::OFFHAND };
@@ -2866,8 +2939,15 @@ impl Sim {
     fn spawn_entity(&mut self, pos: [f64; 3], vel: [f64; 3], body: Body) -> i32 {
         let id = self.alloc_id();
         let e = Entity { uuid: Uuid::from_u128(fastrand::u128(..)), pos, vel, on_ground: false, age: 0, body, sent_pos: pos, sent_vel: vel, portal_cooldown: 0 };
-        self.broadcast(Event::EntitySpawned(e.snapshot(id)));
         self.entities.insert(id, e);
+        // Plugins see it in the world before anyone is shown it, and may take it out again.
+        if self.plugins.wants(crate::plugin::Ev::EntitySpawn) && !self.plugin_entity_spawn(id) {
+            self.entities.remove(&id);
+            return id;
+        }
+        if let Some(snapshot) = self.entities.get(&id).map(|e| e.snapshot(id)) {
+            self.broadcast(Event::EntitySpawned(snapshot));
+        }
         id
     }
 
@@ -2883,6 +2963,8 @@ impl Sim {
 
     /// A player throws a stack (Q, dragging out of the inventory, or scattering on death).
     fn throw_from(&mut self, id: i32, stack: ItemStack, scatter: bool) {
+        // Plugins may make a player keep what they drop (not what a death scatters).
+        let Some(stack) = self.plugin_drop_item(id, stack, scatter) else { return };
         let Some(p) = self.players.get(&id) else { return };
         let pp = p.snap.pos;
         let pos = [pp.x, pp.y + 1.62 - 0.3, pp.z];
@@ -3087,6 +3169,8 @@ impl Sim {
     }
 
     fn pickups(&mut self) {
+        // (player, item) pairs a plugin said no to this tick.
+        let denied = self.plugin_pickups();
         let mut removed = Vec::new();
         let mut events = Vec::new();
         for p in self.players.values_mut() {
@@ -3104,7 +3188,7 @@ impl Sim {
                 }
                 match &mut e.body {
                     Body::Item { stack, pickup_delay } => {
-                        if *pickup_delay > 0 {
+                        if *pickup_delay > 0 || denied.contains(&(p.snap.id, eid)) {
                             continue;
                         }
                         let before = stack.count;
@@ -3205,7 +3289,7 @@ fn is_water(state: u16) -> bool {
 
 /// A screen's container slots, gathered from its sources in slot order (padded so every
 /// container slot exists even if a source went missing).
-fn gather(containers: &HashMap<[i32; 3], BlockInv>, ender: &[ItemStack], menu: &Menu) -> Vec<ItemStack> {
+fn gather(containers: &HashMap<[i32; 3], BlockInv>, mobs: &std::collections::BTreeMap<i32, Box<mob::Mob>>, ender: &[ItemStack], menu: &Menu) -> Vec<ItemStack> {
     if menu.sources.is_empty() {
         return Vec::new();
     }
@@ -3217,6 +3301,10 @@ fn gather(containers: &HashMap<[i32; 3], BlockInv>, ender: &[ItemStack], menu: &
                 None => v.resize(v.len() + menu.kind.block_size().unwrap_or(27), ItemStack::EMPTY),
             },
             Store::Ender => v.extend_from_slice(ender),
+            Store::Entity(id) => match mobs.get(id).and_then(|m| mob::vehicle::chest(m)) {
+                Some(c) => v.extend_from_slice(&c.items),
+                None => v.resize(v.len() + menu.kind.block_size().unwrap_or(27), ItemStack::EMPTY),
+            },
         }
     }
     v.resize(v.len().max(menu.kind.own_count()), ItemStack::EMPTY);
@@ -3240,13 +3328,14 @@ fn crafter_view(containers: &HashMap<[i32; 3], BlockInv>, menu: &mut Menu, cont:
 }
 
 /// The current version of each of a player's screen sources.
-fn source_versions(containers: &HashMap<[i32; 3], BlockInv>, p: &Player) -> Vec<u32> {
+fn source_versions(containers: &HashMap<[i32; 3], BlockInv>, mobs: &std::collections::BTreeMap<i32, Box<mob::Mob>>, p: &Player) -> Vec<u32> {
     p.menu
         .sources
         .iter()
         .map(|s| match s {
             Store::Block(pos) => containers.get(pos).map_or(0, |c| c.version),
             Store::Ender => p.ender_version,
+            Store::Entity(id) => mobs.get(id).and_then(|m| mob::vehicle::chest(m)).map_or(0, |c| c.version),
         })
         .collect()
 }

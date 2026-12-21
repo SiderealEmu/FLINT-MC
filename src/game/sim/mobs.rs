@@ -56,6 +56,7 @@ pub(super) struct Env {
     monsters_burn: bool,
     max_cramming: i32,
     mob_drops: bool,
+    entity_drops: bool,
     universal_anger: bool,
     forgive_dead_players: bool,
     spawn_monsters: bool,
@@ -80,6 +81,7 @@ impl Env {
             monsters_burn: self.monsters_burn,
             max_cramming: self.max_cramming,
             mob_drops: self.mob_drops,
+            entity_drops: self.entity_drops,
             universal_anger: self.universal_anger,
             forgive_dead_players: self.forgive_dead_players,
             spawn_monsters: self.spawn_monsters,
@@ -116,6 +118,7 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
     set(Ent::CAT_RELAXED, m.ty == mob::types_gen::id::CAT && (m.data.bool(mob::types_gen::meta::CAT_IS_LYING) || m.data.bool(mob::types_gen::meta::CAT_RELAX_STATE_ONE)));
     set(Ent::SILENT, m.silent);
     set(Ent::RIDDEN, !m.passengers.is_empty());
+    set(Ent::SOLID, m.solid);
     set(Ent::CHARGED, m.ty == mob::types_gen::id::CREEPER && m.data.bool(mob::types_gen::meta::CREEPER_IS_POWERED));
     set(Ent::SCARED, m.ty == mob::types_gen::id::ARMADILLO && m.data.int(mob::types_gen::meta::ARMADILLO_ARMADILLO_STATE) != 0);
     let id = |s: usize| m.equipment[s].id;
@@ -165,6 +168,9 @@ pub(super) fn player_ent(p: &Player, now: u64) -> Ent {
     }
     if p.sprinting {
         flags |= Ent::SPRINTING;
+    }
+    if p.env.sneaking {
+        flags |= Ent::CROUCHING;
     }
     if p.is_flying() {
         flags |= Ent::FLYING;
@@ -235,6 +241,7 @@ impl Sim {
             monsters_burn: mob::monsters_burn(dim, day_time),
             max_cramming: self.rules.int("max_entity_cramming"),
             mob_drops: self.rules.bool("mob_drops"),
+            entity_drops: self.rules.bool("entity_drops"),
             universal_anger: self.rules.bool("universal_anger"),
             forgive_dead_players: self.rules.bool("forgive_dead_players"),
             // ServerLevel.isSpawningMonsters.
@@ -302,6 +309,7 @@ impl Sim {
             let r = self.add_mob(*r);
             self.start_riding(r, id, false);
         }
+        self.plugin_mob_spawn(id);
         id
     }
 
@@ -578,7 +586,7 @@ impl Sim {
     /// death, drops and sounds. Returns whether it took the damage.
     #[allow(dead_code)] // the commands thread calls it
     pub(super) fn hurt_mob(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>) -> bool {
-        if !self.mobs.list.get(&id).is_some_and(|m| !m.removed) {
+        if !self.mobs.list.get(&id).is_some_and(|m| !m.removed) || !self.plugin_entity_damage(id, amount, kind, attacker) {
             return false;
         }
         let env = self.mob_env();
@@ -776,6 +784,8 @@ impl Sim {
                     let mut hit = false;
                     if event_only {
                         updates.push(MobUpdate::Damage { id: target, kind: damage.kind, attacker: damage.attacker, direct: damage.direct, pos: damage.pos });
+                    } else if self.mobs.list.contains_key(&target) && !self.plugin_entity_damage(target, amount, damage.kind, damage.attacker) {
+                        // A plugin cancelled the damage.
                     } else if let Some(m) = self.mobs.list.get_mut(&target) {
                         let mut cx = env.cx(region, scene, &mut more);
                         if combat::hurt(m, &mut cx, damage, amount) {
@@ -867,7 +877,13 @@ impl Sim {
                         self.broadcast(Event::EntitiesRemoved(vec![id]));
                     }
                 }
-                Action::EntityEvent { id, event } => updates.push(MobUpdate::Event { id, event }),
+                Action::EntityEvent { id, event } => {
+                    if event == 3 {
+                        // The death animation: plugins hear of a mob's death here.
+                        self.plugin_entity_death(id);
+                    }
+                    updates.push(MobUpdate::Event { id, event })
+                }
                 Action::Swing { id, offhand } => updates.push(MobUpdate::Swing { id, action: if offhand { 3 } else { 0 } }),
                 Action::SetTarget { id, target } => {
                     if let Some(m) = self.mobs.list.get_mut(&id) {
@@ -953,13 +969,34 @@ impl Sim {
                         self.remove_block(pos, false);
                         region.invalidate(pos[0], pos[2]);
                         let held = crate::data::blocks::registry().block_of(state).default;
-                        if let Some(m) = self.mobs.list.get_mut(&by) {
+                        // Only a block that is gone is carried off (a plugin may have kept it).
+                        if let Some(m) = self.mobs.list.get_mut(&by).filter(|_| self.world.get_block(pos[0], pos[1], pos[2]) != state) {
                             mob::kinds::enderman::set_carried(m, held);
                         }
                     }
                 }
                 Action::PlaceCarried { by, pos, state } => self.place_carried(by, pos, state, &region),
                 Action::Fight(ev) => self.fight_event(ev),
+                Action::Mount { passenger, vehicle, force } => {
+                    self.start_riding(passenger, vehicle, force);
+                }
+                Action::Eject { vehicle } => self.eject_passengers(vehicle),
+                Action::Spill { pos, mut items, loot } => {
+                    if let Some(table) = loot {
+                        let rolled = {
+                            let sim = std::cell::RefCell::new(&mut *self);
+                            let explore = |req: &crate::game::loot::ExploreMap| sim.borrow_mut().explore_map(req);
+                            let ctx = crate::game::loot::Ctx { origin: Some([pos[0] as f64 + 0.5, pos[1] as f64 + 0.5, pos[2] as f64 + 0.5]), explore: Some(&explore), ..Default::default() };
+                            crate::game::loot::roll(&table, &ctx)
+                        };
+                        let mut slots = vec![ItemStack::EMPTY; 27];
+                        crate::game::loot::fill(&mut slots, rolled);
+                        items.extend(slots.into_iter().filter(|s| !s.is_empty()));
+                    }
+                    self.drop_contents(pos, items)
+                }
+                Action::OpenVehicle { player, vehicle } => self.open_vehicle(player, vehicle),
+                Action::VehiclePos { player, vehicle } => self.send_vehicle_pos(player, vehicle),
                 Action::Pickup { .. }
                 | Action::LowerCauldron { .. }
                 | Action::Portal { .. }
@@ -1129,6 +1166,9 @@ impl Sim {
         let knock = if part_hit { 0.0 } else { weapon.enchantment("knockback") as f32 + sprint_knock as u8 as f32 };
         let fire = if part_hit { 0 } else { weapon.enchantment("fire_aspect") };
         let survival = a.survival_like();
+        if !self.plugin_entity_damage(target, damage + bonus, DamageKind::PlayerAttack, Some(id)) {
+            return;
+        }
         let env = self.mob_env();
         let scene = self.mob_scene();
         let world = self.world.clone();
