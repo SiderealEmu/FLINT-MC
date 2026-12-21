@@ -18,6 +18,7 @@ pub fn size_of(ty: &str) -> usize {
         "furnace" | "blast_furnace" | "smoker" => 3,
         "campfire" => 4,
         "chiseled_bookshelf" => 6,
+        "shelf" => 3,
         "decorated_pot" | "jukebox" => 1,
         "beacon" => 0,
         _ => 27,
@@ -50,12 +51,16 @@ impl BlockInv {
     pub fn load(be: Option<Compound>, ty: &'static str) -> BlockInv {
         let mut rest = be.unwrap_or_default();
         let items = match ty {
-            // A jukebox saves its one item on its own.
+            // A jukebox and a decorated pot save their one item on its own.
             "jukebox" => vec![rest.compound("RecordItem").map(ItemStack::from_nbt).unwrap_or_default()],
+            "decorated_pot" => vec![rest.compound("item").map(ItemStack::from_nbt).unwrap_or_default()],
             _ => read_items(rest.list("Items"), size_of(ty)),
         };
         for k in ["Items", "RecordItem", "id", "x", "y", "z", "keepPacked"] {
             rest.remove(k);
+        }
+        if ty == "decorated_pot" {
+            rest.remove("item");
         }
         let mut machine = Machine::load(ty, &mut rest);
         if let Some(m) = &mut machine {
@@ -67,9 +72,9 @@ impl BlockInv {
     /// The block entity as saved (without id and position, which the world adds).
     pub fn to_nbt(&self) -> Compound {
         let mut c = self.rest.clone();
-        if self.ty == "jukebox" {
-            if let Some(disc) = self.items.first().filter(|s| !s.is_empty()) {
-                c.insert("RecordItem", Tag::Compound(disc.to_nbt()));
+        if self.ty == "jukebox" || self.ty == "decorated_pot" {
+            if let Some(item) = self.items.first().filter(|s| !s.is_empty()) {
+                c.insert(if self.ty == "jukebox" { "RecordItem" } else { "item" }, Tag::Compound(item.to_nbt()));
             }
         } else if self.items.iter().any(|s| !s.is_empty()) {
             c.insert("Items", write_items(&self.items));

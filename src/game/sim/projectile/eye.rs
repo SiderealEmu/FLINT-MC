@@ -85,6 +85,7 @@ impl Sim {
         let mut m = pj::eye_of_ender([s.pos[0], s.pos[1] + height * 0.5, s.pos[2]], stack.clone());
         pj::signal_to(&mut m, target.map(|v| v as f64));
         self.add_mob(m);
+        self.award_item_stat(id, crate::game::stats::USED, stack.id, 1);
         let pitch = 0.33 + fastrand::f32() * (0.5 - 0.33);
         self.projectile_sound(s.pos, "entity.ender_eye.launch", 1.0, pitch);
         if !creative {
@@ -121,6 +122,7 @@ impl Sim {
         self.push_entities_up(p, state, filled);
         self.set_block_flags(p, filled, fl::CLIENTS);
         self.update_neighbour_for_output_signal(p, registry().block_index(filled));
+        self.used_stat(id, slot);
         if let Some(pl) = self.players.get_mut(&id) {
             if pl.gamemode != 1 {
                 let mut st = pl.inv.slots[slot].clone();

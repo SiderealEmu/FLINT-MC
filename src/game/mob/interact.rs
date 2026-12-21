@@ -5,11 +5,43 @@ use super::kinds::Interact;
 use super::kinds::animal::{BABY_START_AGE, ItemRef};
 use super::scene::Ent;
 use super::types_gen::base;
-use super::{Action, Cx, Mob, MobType, Spawned};
+use super::{Action, Cx, Mob, MobType, Spawned, combat, slot};
 use crate::game::ItemStack;
+use crate::game::gameevent::GameEvent;
+use crate::nbt::Tag;
 use std::sync::Arc;
 
 static NAME_TAG: ItemRef = ItemRef::new("name_tag");
+
+/// Whether an item goes on a mob's saddle slot when a player uses it on the mob (the
+/// `equippable` component: slot `saddle` with `equip_on_interact`, which saddles have).
+fn saddle_item(item: &ItemStack) -> bool {
+    match item.component("equippable") {
+        Some(Tag::Compound(c)) => {
+            c.str("slot").is_some_and(|s| s.strip_prefix("minecraft:").unwrap_or(s) == "saddle") && c.get("equip_on_interact").is_some_and(|t| matches!(t, Tag::Byte(1)))
+        }
+        Some(_) => false,
+        None => !item.is_empty() && item.info().equip_slot as usize == slot::SADDLE + 1,
+    }
+}
+
+/// `Equippable.equipOnTarget` for saddles, the last thing pigs and striders try in
+/// `mobInteract`: a grown mob that wears none puts the saddle on (it always drops again)
+/// with the type's own saddle sound.
+pub fn saddle(m: &mut Mob, cx: &mut Cx, item: &ItemStack, sound: &'static str) -> Interact {
+    if !saddle_item(item) || !m.alive() || m.is_baby() || !m.equipment[slot::SADDLE].is_empty() {
+        return Interact::Pass;
+    }
+    let mut one = item.clone();
+    one.count = 1;
+    m.set_item(slot::SADDLE, one);
+    m.drop_chances[slot::SADDLE] = 2.0;
+    combat::mob_sound(m, cx, sound, "saddle", 1.0, 1.0);
+    cx.push(Action::GameEvent { event: GameEvent::Equip, pos: m.pos, by: Some(m.id), state: None });
+    let mut left = item.clone();
+    left.shrink(1);
+    Interact::Consume(left)
+}
 
 /// `Mob.interact` with what `Player.interactOn` does when the mob passes: `player` clicked
 /// `m` holding `item` in `hand`.

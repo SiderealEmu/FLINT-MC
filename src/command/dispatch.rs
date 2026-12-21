@@ -227,7 +227,8 @@ fn usage_of(tree: &Tree, n: u32, level: u8, optional: bool, deep: bool) -> Optio
 /// the error with `<--[HERE]` (when the error has a position).
 pub fn error_lines(e: &CmdError, line: &str) -> Vec<crate::text::Text> {
     use crate::text::Text;
-    let mut out = vec![e.msg.clone().color("red")];
+    // Both lines go out through `sendFailure`, which colours them red.
+    let mut out = vec![e.msg.clone()];
     if let Some(input) = &e.input {
         let chars: Vec<char> = input.chars().collect();
         let cursor = e.cursor.min(chars.len());
@@ -235,7 +236,10 @@ pub fn error_lines(e: &CmdError, line: &str) -> Vec<crate::text::Text> {
         if cursor > 10 {
             ctx = ctx.append(Text::plain("..."));
         }
-        ctx = ctx.append(Text::plain(chars[cursor.saturating_sub(10)..cursor].iter().collect::<String>()));
+        // `MutableComponent.append(String)` adds nothing for an empty string.
+        if cursor > 0 {
+            ctx = ctx.append(Text::plain(chars[cursor.saturating_sub(10)..cursor].iter().collect::<String>()));
+        }
         if cursor < chars.len() {
             ctx = ctx.append(Text::plain(chars[cursor..].iter().collect::<String>()).color("red").underlined());
         }

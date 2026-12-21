@@ -131,6 +131,7 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
     set(Ent::SOLID, m.solid);
     set(Ent::CHARGED, m.ty == mob::types_gen::id::CREEPER && m.data.bool(mob::types_gen::meta::CREEPER_IS_POWERED));
     set(Ent::SCARED, m.ty == mob::types_gen::id::ARMADILLO && m.data.int(mob::types_gen::meta::ARMADILLO_ARMADILLO_STATE) != 0);
+    set(Ent::COLD, m.ty == mob::types_gen::id::STRIDER && mob::kinds::strider::is_suffocating(m));
     let id = |s: usize| m.equipment[s].id;
     use mob::slot;
     Ent {
@@ -404,6 +405,7 @@ impl Sim {
         let stack = p.inv.slots[slot].clone();
         let name = stack.info().name;
         let Some(ty) = name.strip_suffix("_spawn_egg").and_then(mob::types::by_name) else { return };
+        self.used_stat(id, slot);
         if self.egg_on_spawner(id, slot, clicked, state) {
             return;
         }
@@ -909,6 +911,7 @@ impl Sim {
                     self.sculk_step_on(pos, state, by);
                 }
                 Action::Died { id, pos, xp, drop } => self.entity_died(id, pos, xp, drop),
+                Action::Stat { player, stat, n } => self.award_stat(player, stat, n),
                 Action::SetBlock { pos: [x, y, z], state } => {
                     self.set_block(x, y, z, state, true);
                     region.invalidate(x, z);

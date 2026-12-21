@@ -99,14 +99,20 @@ fn colors() -> &'static Colors {
 /// A block state's map colour id (vanilla `getMapColor`; 0 shows nothing).
 #[inline]
 pub fn color_of(state: u16) -> u8 {
-    colors().states.get(state as usize * 2).copied().unwrap_or(0)
+    colors().states.get(state as usize * 2).copied().unwrap_or_else(|| template_color(state, 0))
+}
+
+/// A block a plugin added shows on maps as its template does.
+#[cold]
+fn template_color(state: u16, which: usize) -> u8 {
+    crate::data::blocks::registry().template_of(state).and_then(|t| colors().states.get(t as usize * 2 + which).copied()).unwrap_or(0)
 }
 
 /// The colour of a state that holds a fluid, as the map shows it (vanilla
 /// `getCorrectStateForFluidBlock`: the fluid unless the block's top is sturdy).
 #[inline]
 fn fluid_color_of(state: u16) -> u8 {
-    colors().states.get(state as usize * 2 + 1).copied().unwrap_or(0)
+    colors().states.get(state as usize * 2 + 1).copied().unwrap_or_else(|| template_color(state, 1))
 }
 
 const WATER: u8 = 12;

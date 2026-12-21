@@ -187,6 +187,10 @@ pub enum Event {
     /// A chat line, already formatted as plain text.
     Chat(Arc<str>),
     BlockChanged { x: i32, y: i32, z: i32, state: u16 },
+    /// Block light as the server worked it out, for clients that cannot work it out
+    /// themselves (`Sim::plugin_glow_keep`): chunks, each with the lowest and the highest
+    /// block height whose light is to be sent again.
+    BlockLight(Vec<(crate::world::ChunkPos, i32, i32)>),
     /// A block entity the clients draw changed (food on a campfire): its type and saved data.
     BlockEntityData { x: i32, y: i32, z: i32, state: u16, ty: &'static str, data: Arc<crate::nbt::Compound> },
     /// A Java level event (sounds and particles the client works out; 0: none) and its
@@ -479,6 +483,8 @@ pub enum ToGame {
     CrafterSlot { id: i32, window: Option<u8>, pos: Option<[i32; 3]>, slot: i32, enabled: bool },
     /// Bedrock `MapInfoRequest`: the client wants the whole picture of a map.
     MapRequest { id: i32, map: i64 },
+    /// The command block editor's Done button (`mode`: 0 chain, 1 repeating, 2 impulse).
+    SetCommandBlock { id: i32, pos: [i32; 3], command: String, mode: u8, track_output: bool, conditional: bool, automatic: bool },
     /// Java `set_beacon`: the effects chosen in an open beacon screen (registry ids).
     SetBeacon { id: i32, primary: Option<u8>, secondary: Option<u8> },
     /// Recipe book click: fill the open screen's grid for this recipe-book entry.
@@ -553,7 +559,7 @@ impl ToGame {
     pub fn player(&self) -> Option<i32> {
         match self {
             ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::Swing { id, .. } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } => Some(*id),
-            ToGame::LeaveBed { id } | ToGame::Dismount { id } | ToGame::VehicleInventory { id } | ToGame::Act { id, .. } | ToGame::RequestStats { id } => Some(*id),
+            ToGame::LeaveBed { id } | ToGame::Dismount { id } | ToGame::VehicleInventory { id } | ToGame::Act { id, .. } | ToGame::RequestStats { id } | ToGame::SetCommandBlock { id, .. } => Some(*id),
             ToGame::MoveVehicle { id, .. } | ToGame::Paddle { id, .. } | ToGame::SteerBoat { id, .. } | ToGame::Input { id, .. } | ToGame::CartCommand { id, .. } => Some(*id),
             ToGame::Join { .. } | ToGame::Save { .. } | ToGame::Stop { .. } | ToGame::ServerCommand { .. } | ToGame::Freeze { .. } | ToGame::Thaw | ToGame::Discard { .. } => None,
         }

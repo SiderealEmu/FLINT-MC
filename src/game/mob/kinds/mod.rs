@@ -27,6 +27,7 @@ pub mod silverfish;
 pub mod skeleton;
 pub mod spider;
 pub mod steps;
+pub mod strider;
 pub mod tame;
 pub mod wolf;
 pub mod villager;
@@ -224,6 +225,11 @@ pub trait Behavior: Sync + Send {
     /// `canAddPassenger` (one passenger by default).
     fn can_add_passenger(&self, m: &Mob) -> bool {
         m.passengers.is_empty()
+    }
+    /// `shouldPassengersInheritMalus`: a mob steering this one judges places by this one's
+    /// path costs (a strider's rider may pick lava).
+    fn passengers_inherit_malus(&self, m: &Mob) -> bool {
+        false
     }
     /// `couldAcceptPassenger` (markers and ominous item spawners carry nobody).
     fn could_accept_passenger(&self, m: &Mob) -> bool {
@@ -755,6 +761,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::PHANTOM => return &phantom::PHANTOM,
         id::BLAZE => return &blaze::BLAZE,
         id::GHAST => return &ghast::GHAST,
+        id::STRIDER => return &strider::STRIDER,
         id::SLIME => return &cube::SLIME,
         id::MAGMA_CUBE => return &cube::MAGMA_CUBE,
         id::SPIDER => return &spider::SPIDER,

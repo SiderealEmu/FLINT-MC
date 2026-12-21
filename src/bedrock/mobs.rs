@@ -75,6 +75,7 @@ mod bf {
     pub const RIDING: u32 = 2;
     pub const SPRINTING: u32 = 3;
     pub const INVISIBLE: u32 = 5;
+    pub const SADDLED: u32 = 8;
     pub const BABY: u32 = 11;
     pub const POWERED: u32 = 9;
     pub const IGNITED: u32 = 10;
@@ -381,6 +382,7 @@ fn metadata(d: &Synced, id: i32) -> Meta {
     set(bf::GLIDING, shared & flag::FALL_FLYING != 0);
     set(bf::HAS_GRAVITY, !d.get(m::ENTITY_NO_GRAVITY).as_bool());
     set(bf::RIDING, d.riding);
+    set(bf::SADDLED, d.saddled);
     // The server sends every mob sound, so the client must not play its own (boats aside:
     // their paddle splashes are the client's).
     let boat = t.is_a(base::ABSTRACTBOAT);
@@ -389,7 +391,10 @@ fn metadata(d: &Synced, id: i32) -> Meta {
     let air = d.get(m::ENTITY_AIR_SUPPLY).as_int();
     if living {
         set(bf::CLIMB, true);
-        set(bf::BREATHING, air >= 300);
+        // Geyser: a cold strider holds its breath (Bedrock turns it purple and shivering).
+        let cold = d.ty == ty::STRIDER && d.get(m::STRIDER_SUFFOCATING).as_bool();
+        set(bf::BREATHING, air >= 300 && !cold);
+        set(bf::SHAKING, cold);
         set(bf::BABY, is_baby(d));
         set(bf::SLEEPING, d.get(m::ENTITY_POSE).as_int() == crate::game::mob::data::pose::SLEEPING);
         if t.is_a(base::MOB) {

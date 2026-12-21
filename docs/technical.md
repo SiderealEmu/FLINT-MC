@@ -232,6 +232,21 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   position is saved, so a song goes on where it was after a restart. Java hears it through
   vanilla's level events; Bedrock gets its record sounds and the "Now playing" line over
   the hotbar.
+- Decorated pots, chiseled bookshelves and shelves (both editions), ported from vanilla's
+  blocks. A pot takes one kind of item up to a full stack, nods when it takes one (the
+  sound a little higher each time) and shakes its head when it refuses; a tool from the
+  `breaks_decorated_pots` tag without silk touch shatters it into its sherds and bricks,
+  a bare hand takes it whole with its four sides, and an arrow or thrown trident breaks it
+  too. A pot placed from its item gets the item's sides and contents. A chiseled bookshelf
+  takes books (tag `bookshelf_books`) in the slot that was clicked on its front and gives
+  them back with a click; its block state shows the six slots and a comparator reads the
+  slot touched last. A shelf holds three stacks: a click swaps the held stack with the slot
+  clicked, and powered shelves side by side join into a row (up to three) whose click
+  swaps the whole row with the hotbar. A comparator behind a shelf reads its slots as bits.
+  All three are containers of the same framework as chests, so hoppers, droppers, `/item`,
+  `/data`, saving and loot tables in pots work through the same code, and what they hold
+  spills when the block goes, however it goes. Bedrock gets the pot's and the shelf's block
+  actors (sides, item, the wobble animation; the three stacks) and its own sounds.
 - Redstone (both editions), ported from vanilla 26.4.1 with its block update order: block
   updates and shape updates in vanilla's order, scheduled block ticks with their priorities
   (saved with each chunk in vanilla's format), redstone wire (including its power update
@@ -296,9 +311,10 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   `minecraft.mined:minecraft.stone`) follow the counters. Other code reads a counter
   with `Sim::stat_value` (phantoms need the time since the last rest) and adds to one
   with `Sim::award_stat`, or `Player::stat_later` where only the player is at hand.
-  Not counted yet: cauldrons, villagers, raids, lecterns and campfires, the
-  cleaning of armour, banners and shulker boxes, damage a mob absorbed or resisted, and
-  the "used" count of bows, flint and steel, spawn eggs and a few other items.
+  Not counted yet, because the features themselves are still to come: cauldron use (and
+  the cleaning of armour, banners and shulker boxes in one), villagers, raids and
+  lecterns. A few "item used" counts are open too: spyglasses, books, goat horns,
+  bundles, armour put on with a right-click and a raised shield.
 - Water and lava (both editions), ported from vanilla 26.4.1's flowing fluids: water
   spreads 7 blocks and lava 3 (with vanilla's random delay for lava climbing back), each
   heading for the nearest drop, through and around blocks by their real shapes (slabs,
@@ -413,6 +429,18 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   with a name and a picture: Flint builds a resource pack per edition from them, makes them
   real items on Bedrock (the pack travels over the game connection) and offers Java players
   a pack it serves on the Java game port itself, so no web host or second port is needed.
+  Blocks of its own work the same way (full cubes with their own textures, hardness, tool,
+  light and drops). In the engine each is a block like any other, with its own rows in
+  every block table, so digging, pistons, explosions, light, mobs and saving need no
+  special cases. Bedrock players get them as real blocks. A Java game cannot learn new
+  blocks, so each is sent as a note block state the game does not need (real note blocks
+  are sent as 25 of the 1,350 states, which is all their look depends on), the pack gives
+  that state the plugin's model, and the server does the digging for the player with the
+  block's real hardness. A Java game also lights its world itself and knows no light for
+  a note block, so the server sends the light of a glowing plugin block, and sends it
+  again whenever a block changes close enough for the game to take it away (it looks at
+  the palettes of the chunk sections around a change, so this costs next to nothing, and
+  nothing at all when no plugin block glows).
   An event no plugin handles costs one bit test. Each runs sandboxed: memory cap, time limit per
   event, no network, no files outside its folder. A plugin that crashes is disabled and the
   server carries on. `/plugins` lists them and `/plugins reload` reloads them.
@@ -513,7 +541,7 @@ enabled = true
 folder = "plugins"
 max_memory_mb = 64        # per plugin
 timeout_ms = 1000         # longest one event may run before the plugin is stopped
-require_pack = false      # true: players must accept the pack built from plugin items
+require_pack = false      # true: players must accept the pack built from plugin items and blocks
 java_pack_url = ""        # where Java clients fetch that pack; empty = this server's Java port
 
 [tuning]                  # device-aware tuning, see below
@@ -780,6 +808,23 @@ identity, so a login naming a player who is already on the console is taken as a
   servers were compared that way. `bjukebox.js` (13 checks) does it from Bedrock: record
   sounds, the "Now playing" popup, the disc popping out, and a disc put into a chest on the
   jukebox being taken and played.
+- **Decorated pots, chiseled bookshelves and shelves.**
+  [`tools/shelf_bot.py`](../tools/shelf_bot.py) (76 checks with two Java players, the
+  first in survival) runs unchanged against Flint and against a real vanilla 26.4.1 server
+  and passes on both. Pots: items going in with the nod and the rising sound, the refusal,
+  a creative player keeping the item, `/item` (which vanilla's comparators do not notice),
+  comparator readings, hoppers above and below, a pickaxe shattering a pot into sherds
+  while the other player sees a cracked pot break, a bare hand taking it whole, and a pot
+  placed from an item with its sides sent to both players. Bookshelves: the slot under the
+  cursor, books in and out with their sounds, the comparator, clicks that do nothing or
+  place a block, `/item`, a hopper shelving only books, and the books dropping. Shelves:
+  swapping, taking and placing stacks in each slot, what the other player is sent, the
+  comparator behind the shelf, hoppers, powered shelves joining into rows and falling
+  apart, the hotbar swap of a row of three and back, and the drops. `bshelf.js` (21 checks)
+  does it from Bedrock: the pot's block actor with its sides, item and wobble, the pot's
+  sounds and their pitch, the bookshelf's block states and sounds, and the shelf's block
+  actor and sounds as stacks are put down, swapped and taken. Not checked against a real
+  Bedrock server yet: the names of the shelf's take and power sounds.
 - **Redstone.** The block update engine was compared with a vanilla 26.4.1 server tick by
   tick: [`tools/parity/`](../tools/parity) builds the same contraptions in both (wire lines,
   repeaters, comparators, observers, torch burnout, clocks, powered blocks) and records every
@@ -875,14 +920,15 @@ identity, so a login naming a player who is already on the console is taken as a
   what a death resets, each way of moving, scores following a statistic, the answer to a
   request, and clicks, kills and sleep counted by the game itself.
   [`tools/stats_bot.py`](../tools/stats_bot.py) plays in survival and asks for its
-  statistics after each step (17 checks: the clocks, sneaking, 400 cm walked and 400
+  statistics after each step (18 checks: the clocks, sneaking, 400 cm walked and 400
   sprinted, a jump, a five block fall and its damage, a stone mined with a pickaxe and
-  picked up, a drop, a placed block, crafted planks, an opened chest, a killed pig, a
-  death, two scoreboard objectives, and everything read back after joining again). It
-  passes all 17 against a real vanilla 26.4.1 server too, and the statistics files the two
+  picked up, a drop, a placed block, crafted planks, an opened chest, a snowball, a spawn
+  egg, flint and steel and a bucket put to use, a killed pig, a death, two scoreboard
+  objectives, and everything read back after joining again). It passes all 18 against a
+  real vanilla 26.4.1 server too, and the statistics files the two
   servers saved for the run hold the same entries with the same values, apart from the
   clocks. [`bstats.js`](../tools/bedrock_tests/bstats.js) does the like from a Bedrock
-  client and reads the saved file (16 checks). Vanilla's codecs decoded all 3,511 packets
+  client and reads the saved file (16 checks). Vanilla's codecs decoded all 2,759 packets
   of the Java run.
 - **Plugins.** Unit tests run the example plugins with a stand-in game: events,
   commands, command clashes, timers, saved files, and a plugin that misbehaves on purpose
@@ -890,7 +936,7 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (88 checks) and `bplugin.js` (51 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (111 checks) and `bplugin.js` (60 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs) and
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs) plugins from a Java and a Bedrock
@@ -907,8 +953,17 @@ identity, so a login naming a player who is already on the console is taken as a
   still joins; the Bedrock pack arrives piece by piece over the game connection with the
   right hash, the items are in the item list and the creative inventory under their own
   ids; on both, `/gems` hands them out, they stack as declared and using the wand spends
-  a ruby. gophertunnel's own client also downloads and reads the Bedrock pack.
-  cannot be dropped or picked up, and messages between plugins.
+  a ruby. gophertunnel's own client also downloads and reads the Bedrock pack. For the
+  plugin's own blocks: the Java pack gives each its model on a spare note block state,
+  placing one sends that state and the place sound, a real note block is still sent as a
+  note block, pick block finds the item, a survival dig is stopped on the client and done
+  by the server at the block's own speed with cracks, the wrong tool is slow, the drops
+  are what the plugin said, and a glowing block comes with its light, which is sent again
+  after a change close enough for the client to wipe it; on Bedrock the blocks are in StartGame's block list
+  with their look, hardness and tool, their textures and sounds are in the pack, their
+  items are block items, placing sends the block's own id and digging takes its own
+  time; on both, `/setblock`, `/fill`, `/give` and `/clear` take the plugin's ids. None
+  of this has been seen in the official games yet.
 - **Device-aware tuning.** Unit tests cover the rules (device classes, the client's request
   as the ceiling, stepping down under trouble and back up, the merged movement of far-away
   mobs ending in the same place). [`tools/tune_bot.py`](../tools/tune_bot.py) plays Java
