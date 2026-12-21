@@ -1193,6 +1193,11 @@ impl Sim {
                 self.bedrock_shield_sneak(id, sneaking);
                 self.player_sneak(id, sneaking)
             }
+            ToGame::HasPack { id } => {
+                if let Some(p) = self.players.get_mut(&id) {
+                    p.has_pack = true;
+                }
+            }
             ToGame::ViewDistance { id, view } => {
                 if let Some(p) = self.players.get_mut(&id) {
                     p.view = view;

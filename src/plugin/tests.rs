@@ -9,7 +9,7 @@ use std::time::Duration;
 
 fn wasm_dir() -> Option<PathBuf> {
     let d = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("plugin-sdk/target/wasm32-wasip2/release");
-    if ["hello", "showcase", "misbehave", "warden", "gems", "menus", "bank"].iter().all(|n| d.join(format!("{n}.wasm")).is_file()) {
+    if ["hello", "showcase", "misbehave", "warden", "gems", "menus", "bank", "atlas"].iter().all(|n| d.join(format!("{n}.wasm")).is_file()) {
         return Some(d);
     }
     let how = "build the example plugins: cd plugin-sdk && cargo build --release --target wasm32-wasip2 --workspace";
@@ -99,6 +99,10 @@ struct Mock {
     perms: Vec<(i32, String, bool)>,
     /// Models put into the world: (entity id, model, where).
     models: Vec<(i32, String, Location)>,
+    /// Who sees pictures, and the last picture and map drawn.
+    pack: Vec<i32>,
+    picture: Option<ScreenPicture>,
+    map: Vec<u32>,
 }
 
 impl Mock {
@@ -250,6 +254,43 @@ impl Host for Mock {
     }
     fn game_rule(&self, name: &str) -> Option<String> {
         (name == "keep_inventory").then(|| "false".into())
+    }
+    /// Grass at y 64 under glass at 65, all of one chunk; no other chunk was ever made.
+    fn read_chunk(&mut self, c: ChunkPos) -> Option<ChunkBlocks> {
+        (c.x == 0 && c.z == 0).then(|| ChunkBlocks {
+            min_y: 64,
+            palette: ["air", "grass_block[snowy=false]", "glass"].map(|b| format!("minecraft:{b}")).to_vec(),
+            map_colors: vec![0, 0x7f_b238, 0],
+            blocks: (0..4096).map(|i| if i < 256 { 1 } else if i < 512 { 2 } else { 0 }).collect(),
+            light: vec![0xf0; 4096],
+            surface: vec![65; 256],
+            biomes: vec!["minecraft:plains".into()],
+            surface_biomes: vec![0; 256],
+        })
+    }
+    fn can_show_pictures(&self, id: i32) -> bool {
+        self.pack.contains(&id)
+    }
+    fn show_picture(&mut self, plugin: &str, id: i32, name: &str, picture: &ScreenPicture) -> Result<(), String> {
+        self.log.push(format!("picture {id} {plugin}/{name} {}x{}", picture.width, picture.height));
+        self.picture = Some(picture.clone());
+        Ok(())
+    }
+    fn hide_picture(&mut self, plugin: &str, id: i32, name: &str) {
+        self.log.push(format!("hide {id} {plugin}/{name}"));
+    }
+    fn new_map(&mut self, plugin: &str) -> Result<i32, String> {
+        self.log.push(format!("new map {plugin}"));
+        Ok(7)
+    }
+    fn draw_map(&mut self, plugin: &str, map: i32, x: u8, y: u8, width: u8, pixels: &[u32]) -> Result<(), String> {
+        self.log.push(format!("draw {plugin} {map} {x},{y} {width}"));
+        self.map = pixels.to_vec();
+        Ok(())
+    }
+    fn set_map_markers(&mut self, _plugin: &str, map: i32, markers: &[MapMarker]) -> Result<(), String> {
+        self.log.push(format!("markers {map} {} {},{}", markers[0].icon, markers[0].x, markers[0].y));
+        Ok(())
     }
     fn show_form(&mut self, plugin: &str, id: i32, form: Form) -> Result<u32, String> {
         self.forms.push((plugin.to_string(), id, form));
@@ -826,6 +867,40 @@ fn plugins_put_forms_and_bars_on_screens() {
     );
 }
 
+/// A plugin reads whole chunks and shows what it drew on the screen of a player who can see
+/// pictures, on a map for anyone else, and on its web site.
+#[test]
+fn plugins_draw_the_land() {
+    let Some(dir) = folder("atlas", &["atlas"]) else { return };
+    let mut g = Mock::new();
+    let mut rt = start(&dir, &mut g);
+    assert!(rt.content().pictures, "the plugin says it shows pictures");
+    let cmds = rt.take_commands().expect("commands");
+    let (steve, alex) = (g.get(1).unwrap(), g.get(2).unwrap());
+    let mut run = |g: &mut Mock, who: &Player, a: &[&str]| {
+        g.take();
+        assert!(rt.on_command(g, command(&cmds, "atlas"), CommandSender::Player(who.clone()), &args(a)));
+        g.take()
+    };
+    g.pack.push(1);
+    assert_eq!(run(&mut g, &steve, &[]), ["picture 1 atlas/atlas 64x64"]);
+    let drawn = g.picture.take().unwrap().pixels;
+    let grass = drawn.iter().filter(|c| **c == 0xff7f_b238).count();
+    assert!((200..=256).contains(&grass), "one chunk, seen through the glass: {grass}");
+    assert_eq!(drawn[32 * 64 + 32], 0xffff_ffff);
+    assert_eq!(run(&mut g, &steve, &["off"]), ["hide 1 atlas/atlas"]);
+    // The map is made once.
+    let log = run(&mut g, &alex, &[]);
+    assert_eq!(log[..3], ["new map atlas", "draw atlas 7 0,0 128", "markers 7 minecraft:player 64,64"]);
+    assert!(log[3].starts_with("give 2 minecraft:filled_map"), "{log:?}");
+    assert_eq!(g.map.len(), 128 * 128);
+    assert_eq!(run(&mut g, &alex, &[])[0], "draw atlas 7 0,0 128");
+    assert_eq!(web::site("atlas").page_body("/map.bmp").map(|b| b.len()), Some(54 + 64 * 64 * 4));
+    rt.disable_all(&mut g);
+    assert!(web::site("atlas").page_body("/").is_none(), "the site ends with the plugin");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn storage_survives_restarts_and_plugins_talk() {
     let Some(dir) = folder("storage", &["showcase", "warden"]) else { return };
@@ -1047,7 +1122,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.16.0", b"flint:plugin/server@0.16.9");
+    let (from, to) = (b"flint:plugin/server@0.17.0", b"flint:plugin/server@0.17.9");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -1063,7 +1138,7 @@ fn bad_plugin_files_are_refused() {
     let load = |name: &str| load_one(&engine, &linker, &dir, &dir.join(name), 10, &settings(&dir)).map(|p| p.info.id);
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.16.9, but this server has 0.16.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.17.9, but this server has 0.17.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only the first hello loads, and the rest is skipped.

@@ -804,6 +804,9 @@ timeout_ms = 1000         # longest one event may run before the plugin is stopp
 require_pack = false      # true: players must accept the pack built from plugin items and blocks
 java_pack_url = ""        # where Java clients fetch that pack; empty = this server's Java port
 
+[plugins.web]             # where a plugin may show its web site, by plugin id (nowhere by default)
+# maps = "0.0.0.0:8123"
+
 [tuning]                  # device-aware tuning, see below
 enabled = true
 adaptive = true           # keep adjusting while a player plays (latency, chunk speed)

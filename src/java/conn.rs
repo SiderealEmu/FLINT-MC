@@ -622,6 +622,8 @@ async fn login(
     let mut locale = String::from("en_us");
     // The plugin block table version the companion mod read (0: no mod).
     let mut companion = 0;
+    // Whether the client loaded the pack built from what plugins add.
+    let mut has_pack = false;
     // Vanilla's configuration tasks after the registries: the code of conduct, then the
     // resource pack; the one running now, and a keep-alive waiting for its answer.
     let mut tasks: std::collections::VecDeque<CfgTask> = std::collections::VecDeque::new();
@@ -702,6 +704,8 @@ async fn login(
                     }
                     next_task = true;
                 }
+                // 0 = loaded: the client draws what the pack holds.
+                has_pack |= plugins && action == 0;
             }
             sb::CFG_CLIENT_INFORMATION => {
                 let mut r = Reader::new(&data);
@@ -792,6 +796,7 @@ async fn login(
     let mut p = Play::new(c, &cfg, &game, &join, name.into(), uuid, properties, view, tune, sim_view, allows_listing);
     p.chat_mode = chat_mode;
     p.companion = companion;
+    p.set_has_pack(has_pack);
     drop(logging_in);
     play(p, peer, rx, join, None).await
 }
@@ -834,6 +839,8 @@ pub struct Record {
     teleport_id: i32,
     /// The plugin block table version the client's companion mod read (0: none).
     companion: i32,
+    /// The client loaded the pack built from what plugins add.
+    has_pack: bool,
     /// Every entity the client was shown.
     entities: Vec<i32>,
     chunks: Vec<[i32; 2]>,
@@ -972,6 +979,7 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: crate::game::Resume, 
     p.sneaking = rec.sneaking;
     p.teleport_id = rec.teleport_id.max(1);
     p.companion = rec.companion;
+    p.set_has_pack(rec.has_pack);
     play(p, peer, rx, join, Some(rec)).await
 }
 
@@ -1076,6 +1084,8 @@ struct Play {
     /// The plugin block table version the client's companion mod read (0: a client
     /// without the mod), `plugin_blocks`.
     companion: i32,
+    /// The client loaded the pack built from what plugins add.
+    has_pack: bool,
     /// The walking keys last passed on (`ToGame::Input`).
     ride_keys: u8,
     dead: bool,
@@ -1112,6 +1122,14 @@ struct Play {
 }
 
 impl Play {
+    /// The client loaded the pack built from what plugins add (or not): the game hears.
+    fn set_has_pack(&mut self, has: bool) {
+        self.has_pack = has;
+        if has {
+            self.game.send(ToGame::HasPack { id: self.id });
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn new(c: Conn, cfg: &Config, game: &GameHandle, join: &crate::game::JoinInfo, name: Arc<str>, uuid: Uuid, properties: Arc<[super::auth::Property]>, view: u32, tune: tune::Tune, sim_view: i32, listing: bool) -> Play {
         let mut c = c;
@@ -1151,6 +1169,7 @@ impl Play {
             slow_broke: None,
             break_speed: None,
             companion: 0,
+            has_pack: false,
             ride_keys: 0,
             dead: false,
             absorption: 0.0,
@@ -1195,6 +1214,7 @@ impl Play {
             sneaking: self.sneaking,
             teleport_id: self.teleport_id,
             companion: self.companion,
+            has_pack: self.has_pack,
             entities,
             chunks: sorted(self.loaded.iter().map(|p| [p.x, p.z])),
             tab: sorted(self.tab.iter().map(|u| u.to_string())),

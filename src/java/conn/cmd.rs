@@ -5,6 +5,7 @@ use super::*;
 use crate::game::command_out::{BorderOp, BossOp, CmdEvent, TitleKind};
 use crate::game::{JigsawRequest, SbRequest, TibRequest};
 use crate::nbt::Tag;
+use crate::plugin::{content, pictures};
 use crate::text::Text;
 
 /// Number formats are sent by their registry id (blank 0, styled 1, fixed 2).
@@ -595,6 +596,9 @@ impl Play {
                     BossOp::Remove => self.bossbars.remove(uuid),
                     _ => self.bossbars.insert(*uuid),
                 };
+                // A pack with pictures blanks one colour of bar (`plugin::pictures`).
+                let blanked = self.has_pack && !pictures::is_picture(uuid) && content::get().is_some_and(|c| c.pictures);
+                let shown = |color: u8| if blanked && color == pictures::BLANK_BAR { pictures::BLANK_BAR_SHOWN } else { color };
                 self.c.send(cb::BOSS_EVENT, |b| {
                     b.uuid(uuid);
                     match op {
@@ -602,7 +606,7 @@ impl Play {
                             b.var(0);
                             put_text(b, name);
                             b.f32_be(*progress);
-                            b.var(*color as i32);
+                            b.var(shown(*color) as i32);
                             b.var(*style as i32);
                             b.u8(*flags);
                         }
@@ -617,7 +621,7 @@ impl Play {
                         }
                         BossOp::Style { color, style } => {
                             b.var(4);
-                            b.var(*color as i32);
+                            b.var(shown(*color) as i32);
                             b.var(*style as i32);
                         }
                         BossOp::Flags(f) => {

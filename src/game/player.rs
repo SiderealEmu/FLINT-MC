@@ -32,6 +32,8 @@ pub struct Using {
 pub struct Player {
     pub snap: PlayerSnapshot,
     pub tx: EventTx,
+    /// Their Java client loaded the resource pack built from what plugins add.
+    pub has_pack: bool,
     pub moved: bool,
     /// What Java viewers were last told of this player's position (vanilla `ServerEntity`).
     pub tracker: super::mob::track::PlayerTracker,
@@ -302,6 +304,7 @@ impl Player {
         Player {
             snap,
             tx,
+            has_pack: false,
             moved: false,
             tracker: Default::default(),
             inv: Inventory::default(),

@@ -210,7 +210,30 @@ pub struct World {
     /// Generator threads and whether structures generate (for the other dimensions).
     gen_threads: usize,
     structures: bool,
+    /// Which chunks changed when, once a plugin asked (`changed_chunks`).
+    changes: Changes,
     _lock: Option<std::fs::File>,
+}
+
+/// Counts chunk changes for plugins that keep up with the world (maps). Off, and free but
+/// for one load, until the first question.
+#[derive(Default)]
+struct Changes {
+    on: AtomicBool,
+    /// The number of the last change, and the last change of each chunk that had one.
+    seen: Mutex<(u64, HashMap<ChunkPos, u64>)>,
+}
+
+impl Changes {
+    #[inline]
+    fn mark(&self, pos: ChunkPos) {
+        if self.on.load(Ordering::Relaxed) {
+            let mut g = self.seen.lock();
+            g.0 += 1;
+            let n = g.0;
+            g.1.insert(pos, n);
+        }
+    }
 }
 
 /// The nether portal block states (one per axis).
@@ -581,6 +604,7 @@ impl World {
             seed,
             gen_threads: threads,
             structures,
+            changes: Changes::default(),
             _lock: Some(lock),
         };
         world.load_map_references();
@@ -655,6 +679,7 @@ impl World {
             seed: overworld.seed,
             gen_threads: overworld.gen_threads,
             structures: overworld.structures,
+            changes: Changes::default(),
             _lock: None,
         };
         world.load_map_references();
@@ -835,6 +860,9 @@ impl World {
             wg_heights: Mutex::new([None, None]),
         });
         w.insert(pos, live.clone());
+        if generated || dirty {
+            self.changes.mark(pos);
+        }
         self.ticks.lock().load_chunk(pos, &live.chunk.read().extra, self.game_time());
         if live.chunk.read().extra.list("PostProcessing").is_some_and(|l| l.iter().any(|s| matches!(s, crate::nbt::Tag::List(_, v) if !v.is_empty()))) {
             self.post_pending.lock().push(pos);
@@ -954,6 +982,32 @@ impl World {
         self.shards[pos.shard()].read().get(&pos).cloned()
     }
 
+    /// The chunks that changed or were made after change number `since`, by position, and
+    /// the number of the last change. Counting starts with the first call.
+    pub fn changed_chunks(&self, since: u64) -> (u64, Vec<ChunkPos>) {
+        self.changes.on.store(true, Ordering::Relaxed);
+        let g = self.changes.seen.lock();
+        let mut list: Vec<ChunkPos> = g.1.iter().filter(|(_, n)| **n > since).map(|(p, _)| *p).collect();
+        list.sort_by_key(|p| (p.z, p.x));
+        (g.0, list)
+    }
+
+    /// A chunk to read, from memory or else from the world's files. It is not kept in
+    /// memory, so reading a whole world does not fill it; nothing is ever generated.
+    pub fn peek_chunk(&self, pos: ChunkPos) -> Option<Arc<Chunk>> {
+        self.chunk_if_loaded(pos).or_else(|| self.load(pos).map(Arc::new))
+    }
+
+    /// The regions (squares of 32 by 32 chunks) that have a file, sorted.
+    pub fn saved_regions(&self) -> Vec<(i32, i32)> {
+        self.store.lock().regions()
+    }
+
+    /// The chunks of a region that are in its file.
+    pub fn saved_chunks(&self, rx: i32, rz: i32) -> Vec<ChunkPos> {
+        self.store.lock().chunks(rx, rz).into_iter().map(|(x, z)| ChunkPos { x, z }).collect()
+    }
+
     /// A snapshot of a chunk that is in memory (never loads or generates). Mobs read blocks
     /// through these so a tick takes no locks per block.
     pub fn chunk_if_loaded(&self, pos: ChunkPos) -> Option<Arc<Chunk>> {
@@ -1067,6 +1121,7 @@ impl World {
             }
         }
         if n > 0 {
+            self.changes.mark(pos);
             l.dirty.store(true, Ordering::Relaxed);
             l.generated.store(false, Ordering::Release);
             *l.java.write() = None;
@@ -1333,6 +1388,7 @@ impl World {
             fix_block_entity(c, x, y, z, prev, state);
             drop(g);
             self.changed(&center_live);
+            self.changes.mark(center);
             self.after_set(x, y, z, prev, state);
             return Some(prev);
         }
@@ -1364,6 +1420,7 @@ impl World {
                 self.changed(l);
             }
         }
+        self.changes.mark(center);
         let _ = r;
         self.after_set(x, y, z, prev, state);
         Some(prev)

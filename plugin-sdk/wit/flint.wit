@@ -27,8 +27,8 @@
 // player and a Java dialog for the next.
 //
 // A plugin can keep data (a small key-value store, files in its own folder, a SQL
-// database) and, where the server's owner allows it, talk to web services. Both are at
-// the end of the `server` interface.
+// database) and, where the server's owner allows it, talk to web services and show web
+// pages of its own. All of it is at the end of the `server` interface.
 //
 // Permissions are named rights such as `gems.give`: a plugin declares the ones it uses
 // (`register-permission`), asks whether a player has one (`has-permission`), and can make a
@@ -38,7 +38,7 @@
 // Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
 // API version it does not have, rather than running them wrongly.
 
-package flint:plugin@0.16.0;
+package flint:plugin@0.17.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -668,6 +668,10 @@ interface types {
         loot: list<loot-change>,
         /// Models to put into the world (`server.spawn-model`).
         models: list<custom-model>,
+        /// The plugin shows pictures on players' screens (`server.show-picture`): the
+        /// resource pack then carries what draws them. A plugin that leaves this off
+        /// cannot show any.
+        pictures: bool,
     }
 
     // ----- forms -----
@@ -843,6 +847,73 @@ interface types {
         style: bar-style,
     }
 
+    /// Where on the screen a picture goes.
+    enum screen-corner { top-left, top, top-right }
+
+    /// A small picture on a player's screen, drawn over the game like the hotbar is.
+    record screen-picture {
+        /// 1 to 96 each. One pixel is one pixel of the game's own interface, so a picture
+        /// grows with the player's GUI scale.
+        width: u8,
+        height: u8,
+        /// `width` times `height` pixels, row by row from the top left: 0xAARRGGBB, seen
+        /// through where the alpha (AA) is below 0x80 and solid elsewhere. At most 128
+        /// different colours; the fewer colours and the longer the runs of one colour, the
+        /// less there is to send.
+        pixels: list<u32>,
+        corner: screen-corner,
+        /// How far from the corner, in the same pixels: inwards from the side (for `top`:
+        /// to the right of the middle, negative to the left), and down from the top.
+        x: s32,
+        y: u8,
+    }
+
+    /// A pointer or a sign on a map picture (`server.set-map-markers`).
+    record map-marker {
+        /// The vanilla marker: `minecraft:player`, `minecraft:red_x`,
+        /// `minecraft:banner_blue`, `minecraft:village_plains`.
+        icon: string,
+        /// Where on the picture, in its pixels (0 to 128 from the top left).
+        x: f32,
+        y: f32,
+        /// Which way it points, in degrees (0 is down, as a player who looks south).
+        rotation: f32,
+        /// Text under it.
+        label: option<string>,
+    }
+
+    /// The blocks of a chunk, all at once.
+    record chunk-blocks {
+        /// The y of the lowest layer in `blocks`.
+        min-y: s32,
+        /// Every block state in the chunk, as `get-block` names it.
+        palette: list<string>,
+        /// The colour vanilla's maps give each of them, 0xRRGGBB (0: maps look through it,
+        /// as through glass).
+        map-colors: list<u32>,
+        /// The place in `palette` of every block, by `x + z * 16 + (y - min-y) * 256` with
+        /// x and z from 0 to 15. It ends above the highest layer of sixteen that holds
+        /// anything; all above it is air.
+        blocks: list<u16>,
+        /// The light at each of those places: the light of blocks in the low four bits, the
+        /// light of the sky in the high four.
+        light: list<u8>,
+        /// The y of the highest block that is not air in each column, by `x + z * 16`
+        /// (below `min-y`: the column is empty).
+        surface: list<s32>,
+        /// The names of the biomes in `surface-biomes`.
+        biomes: list<string>,
+        /// The place in `biomes` of the biome at the surface of each column.
+        surface-biomes: list<u8>,
+    }
+
+    /// Chunks that changed (`server.changed-chunks`).
+    record chunk-changes {
+        /// Pass this next time to hear only of what changes from here on.
+        upto: u64,
+        chunks: list<chunk-pos>,
+    }
+
     /// A plugin's answer to an event.
     enum outcome {
         /// The plugin does not handle this kind of event, so Flint stops sending it.
@@ -951,7 +1022,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{edition, game-mode, log-level, dimension, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, form, boss-bar, item-menu, toast, book, http-request, db-value, db-rows, model-pose, model-axis};
+    use types.{edition, game-mode, log-level, dimension, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, form, boss-bar, item-menu, toast, book, http-request, db-value, db-rows, model-pose, model-axis, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -1032,6 +1103,35 @@ interface server {
     /// text the plugin sends. None when no plugin declared that icon (and always in
     /// `content`, which runs before there are any).
     icon: func(id: string) -> option<string>;
+
+    // ----- pictures and maps -----
+
+    /// Put a picture on a player's screen, or change the one that is there. `id` is the
+    /// plugin's own name for it. Changing it sends the whole picture again, so change it no
+    /// more than a few times a second, and only when it looks different.
+    ///
+    /// Java only, for players who took the server's resource pack: the pack draws it (say
+    /// so in `content`: `pictures`). Bedrock cannot draw pictures sent by a server on the
+    /// screen; there, and for everyone else, a map in the hand does the same work
+    /// (`new-map`). Fails when the player cannot see pictures (`can-show-pictures`), or
+    /// says what is wrong with the picture.
+    show-picture: func(player: s32, id: string, picture: screen-picture) -> result<_, string>;
+    hide-picture: func(player: s32, id: string);
+    /// Whether `show-picture` works for this player.
+    can-show-pictures: func(player: s32) -> bool;
+    /// Make a map whose picture this plugin draws, 128 by 128 pixels: returns its map id.
+    /// Give it to players as a filled map that carries the id,
+    /// `minecraft:filled_map` with the components `{"minecraft:map_id":7}`. Players of both
+    /// editions see it in the hand, in the off hand and in item frames. The game draws
+    /// nothing on it, and the world keeps it, so remember the id and use it again.
+    new-map: func() -> result<s32, string>;
+    /// Draw a rectangle of a map this plugin made: `width` times `height` pixels,
+    /// 0xAARRGGBB row by row, blank where the alpha is below 0x80. Maps have about 240
+    /// colours: each pixel gets the nearest. Players who carry the map see it at the next
+    /// tick; only what changed is sent.
+    draw-map: func(id: s32, x: u8, y: u8, width: u8, height: u8, pixels: list<u32>) -> result<_, string>;
+    /// Set the markers on a map this plugin made (at most 64), in place of those it had.
+    set-map-markers: func(id: s32, markers: list<map-marker>) -> result<_, string>;
 
     // ----- the player's state -----
 
@@ -1159,6 +1259,24 @@ interface server {
     /// block id or state; none for a block nobody knows.
     block-hardness: func(block: string) -> option<f32>;
 
+    // ----- whole chunks -----
+
+    /// Every block of a chunk at once, with light, heights and biomes: for maps, scans and
+    /// copies, where asking block by block would take far too long. Reads the chunk from
+    /// the world's files when it is not in memory (which takes a millisecond or two). None
+    /// for a chunk that has not been made yet; this never makes one.
+    read-chunk: func(chunk: chunk-pos) -> option<chunk-blocks>;
+    /// The parts of a dimension that were ever saved, as (x, z) of regions: squares of 32
+    /// by 32 chunks (chunk coordinates divided by 32, rounded down).
+    saved-regions: func(dimension: dimension) -> list<tuple<s32, s32>>;
+    /// The chunks of a region that are in the world's files.
+    saved-chunks: func(dimension: dimension, region-x: s32, region-z: s32) -> list<chunk-pos>;
+    /// The chunks in which a block changed, whatever changed it, and the ones that were just
+    /// made, since the call that returned `since` (0 the first time: Flint starts keeping
+    /// count then, and the answer is empty). Much cheaper than hearing of every change
+    /// (`on-block-change`).
+    changed-chunks: func(dimension: dimension, since: u64) -> chunk-changes;
+
     // ----- the world -----
 
     /// The world's spawn point.
@@ -1277,6 +1395,30 @@ interface server {
     http-send: func(request: http-request) -> result<u32, string>;
     /// Whether the owner allowed this plugin to send requests to this address.
     http-allowed: func(url: string) -> bool;
+
+    // ----- a web site -----
+    //
+    // A plugin can show web pages: a map, a shop, statistics. The server answers the
+    // browsers, on threads of its own, with files from the plugin's folder and pages the
+    // plugin set; no visitor ever makes the plugin run. It listens only where the server's
+    // owner says so in flint.toml:
+    //
+    //     [plugins.web]
+    //     maps = "0.0.0.0:8123"
+    //
+    // Everyone who can reach that address can read what the plugin puts there.
+
+    /// The address the owner gave this plugin's web site (`0.0.0.0:8123`); none when the
+    /// owner gave it none. The calls below work either way.
+    web-address: func() -> option<string>;
+    /// Show the files under `folder` (in the plugin's own folder) at `path`: with
+    /// `/tiles` and `web/tiles`, the file `web/tiles/a/b.png` is at `/tiles/a/b.png`. Files
+    /// may come, change and go at any time. Names that start with a dot are not shown.
+    web-folder: func(path: string, folder: string) -> result<_, string>;
+    /// Set the page at `path` (`/`, `/app.js`, `/live.json`) to this text or data, or take
+    /// it away (`body` none). It comes before a file at the same path. At most 16 MiB of
+    /// pages in all.
+    web-page: func(path: string, content-type: string, body: option<list<u8>>) -> result<_, string>;
 
     // ----- other plugins -----
 

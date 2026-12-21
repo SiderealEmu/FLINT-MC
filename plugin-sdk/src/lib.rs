@@ -51,11 +51,11 @@ pub mod bindings {
 
 pub use bindings::flint::plugin::types::{
     ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockMaterial, BlockPos, BlockTurn, Book, BossBar,
-    BrewingInput, ButtonForm, ChatOutcome, ChunkPos, CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon,
+    BrewingInput, ButtonForm, ChatOutcome, ChunkBlocks, ChunkChanges, ChunkPos, CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon,
     CustomItem, CustomModel, CustomRecipe, DbRows, DbValue, Dimension, Direction, DropdownField, Edition, Effect, Enchantment, Entity, ExplodeOutcome,
     FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, Location,
-    LogLevel, LoginOutcome, LootChange, LootEdit, LootEntry, LootPool, MenuClick, MenuItem, ModelAxis, ModelPose, Outcome, PermissionSpec, Player, PluginInfo,
-    ProjectileHit, RecipeInput, ServerInfo, ShapedInput, SignOutcome, SliderField, SmithingInput, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec,
+    LogLevel, LoginOutcome, LootChange, LootEdit, LootEntry, LootPool, MapMarker, MenuClick, MenuItem, ModelAxis, ModelPose, Outcome, PermissionSpec, Player, PluginInfo,
+    ProjectileHit, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput, SignOutcome, SliderField, SmithingInput, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec,
     ToolTier, Vec3, Weather,
 };
 
@@ -69,10 +69,10 @@ pub mod prelude {
     pub use crate::server;
     pub use crate::{
         ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrops, BlockMaterial, BlockPos, BlockTurn, Book, BossBar, ChatOutcome,
-        ChunkPos, Command, CommandSender, Content, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe, DbRows, DbValue, Dimension,
+        ChunkBlocks, ChunkPos, Command, CommandSender, Content, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe, DbRows, DbValue, Dimension,
         Direction, Edition, Effect, Enchantment, Entity, ExplodeOutcome, FoodSpec, Form, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse,
-        ItemMenu, ItemStack, Location, LoginOutcome, LootChange, LootPool, MenuClick, ModelAxis, ModelPose, Outcome, Player, Plugin, ProjectileHit,
-        SignOutcome, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Vec3, Weather,
+        ItemMenu, ItemStack, Location, LoginOutcome, LootChange, LootPool, MapMarker, MenuClick, ModelAxis, ModelPose, Outcome, Player, Plugin,
+        ProjectileHit, ScreenCorner, ScreenPicture, SignOutcome, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Vec3, Weather,
     };
     pub use crate::{db, http, permission};
 }
@@ -615,7 +615,12 @@ impl Entity {
 impl Content {
     /// Nothing yet: add to it with `item`, `block`, `icon`, `recipe`, `loot` and `model`.
     pub fn new() -> Content {
-        Content { items: Vec::new(), blocks: Vec::new(), icons: Vec::new(), recipes: Vec::new(), loot: Vec::new(), models: Vec::new() }
+        Content { items: Vec::new(), blocks: Vec::new(), icons: Vec::new(), recipes: Vec::new(), loot: Vec::new(), models: Vec::new(), pictures: false }
+    }
+    /// The plugin shows pictures on players' screens (`server::show_picture`).
+    pub fn pictures(mut self) -> Content {
+        self.pictures = true;
+        self
     }
     /// A model to put into the world with `server::spawn_model`.
     pub fn model(mut self, model: CustomModel) -> Content {
@@ -642,6 +647,19 @@ impl Content {
     pub fn block(mut self, block: CustomBlock) -> Content {
         self.blocks.push(block);
         self
+    }
+}
+
+impl ChunkBlocks {
+    /// The place in `palette` of the block at `x`, `z` (0 to 15) and height `y`; none above
+    /// and below what the chunk holds, where all is air.
+    pub fn at(&self, x: usize, y: i32, z: usize) -> Option<u16> {
+        let layer = usize::try_from(y - self.min_y).ok()?;
+        self.blocks.get(x + z * 16 + layer * 256).copied()
+    }
+    /// The block state there, as `server::get_block` names it.
+    pub fn block(&self, x: usize, y: i32, z: usize) -> &str {
+        self.at(x, y, z).and_then(|i| self.palette.get(i as usize)).map_or("minecraft:air", String::as_str)
     }
 }
 
