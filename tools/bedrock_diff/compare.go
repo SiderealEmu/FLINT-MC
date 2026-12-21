@@ -116,8 +116,45 @@ func prepare(rec *Recording, mobs []string) []inst {
 			ent = ent[:i]
 		}
 		out = append(out, inst{name: name, key: key, phase: x.Phase, tree: tree, wild: wild[ent] || ent == "unknown-entity"})
+		if lists := itemBlockLists[name]; lists != "" && x.Phase == "join" {
+			// The two servers' item lists differ too much to compare entry by entry, but
+			// one thing in them must be the same: the block id each item carries.
+			blocks := map[string]any{}
+			itemBlocks(tree, blocks)
+			out = append(out, inst{name: "ItemBlocks", key: lists, phase: x.Phase, tree: blocks})
+		}
 	}
 	return out
+}
+
+// itemBlockLists are the packets that list items for the game's own use, and what the
+// comparison of their block ids is called.
+var itemBlockLists = map[string]string{"CreativeContent": "creative", "CraftingData": "recipes"}
+
+// itemBlocks collects the block runtime id of every item stack in a packet tree, by item
+// name ("@minecraft:chest"). The game takes a block item for the item it knows only when
+// it carries the block id Mojang's server gives it: with another state's id (a chest
+// facing south, not north) the chest recipe is missing from the recipe book.
+func itemBlocks(t any, out map[string]any) {
+	switch x := t.(type) {
+	case map[string]any:
+		name, named := x["NetworkID"].(string)
+		if block, ok := x["BlockRuntimeID"]; ok && named {
+			k := "@" + name
+			if old, seen := out[k]; seen && !reflect.DeepEqual(old, block) {
+				block = fmt.Sprintf("%v and %v", old, block)
+			}
+			out[k] = block
+			return
+		}
+		for _, v := range x {
+			itemBlocks(v, out)
+		}
+	case []any:
+		for _, v := range x {
+			itemBlocks(v, out)
+		}
+	}
 }
 
 // instanceKey says which of several packets of one type a packet is, so that both servers'
