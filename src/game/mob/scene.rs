@@ -175,6 +175,9 @@ pub struct Scene {
     item_grid: HashMap<(i32, i32), Vec<u32>>,
     /// What villagers read of each other's minds, by id.
     pub villagers: Vec<VillagerEnt>,
+    /// Wandering traders and their despawn delays, by id (their trader llamas leave with
+    /// them).
+    pub traders: Vec<(i32, i32)>,
 }
 
 /// A villager as the others see it this tick: what `PoiCompetitorScan`, `YieldJobSite` and
@@ -291,6 +294,18 @@ impl Scene {
     /// A villager's side of the scene (`villagers` is sorted by id).
     pub fn villager(&self, id: i32) -> Option<&VillagerEnt> {
         self.villagers.binary_search_by_key(&id, |v| v.id).ok().map(|i| &self.villagers[i])
+    }
+
+    /// A wandering trader's despawn delay, if `id` is one: as the tick began, or as its
+    /// tick left it when it holds a lead (what holds a lead ticks first).
+    pub fn trader_despawn_delay(&self, id: i32) -> Option<i32> {
+        self.traders.binary_search_by_key(&id, |t| t.0).ok().map(|i| self.traders[i].1)
+    }
+
+    pub fn set_trader_despawn_delay(&mut self, id: i32, delay: i32) {
+        if let Ok(i) = self.traders.binary_search_by_key(&id, |t| t.0) {
+            self.traders[i].1 = delay;
+        }
     }
 
     /// `Entity.getKnownMovement`: a mob's motion; for a player, how its client last moved

@@ -148,6 +148,15 @@ BEDROCK_DIFF_FLINT_CONFIG=$'[combat]\nrules = "bedrock"' \
 ./bedrock_diff run -flint ../../target/release/flint -only pvpj
 ```
 
+### Other probes
+
+`trader` also runs only with `-only`: a wandering trader at night next to a zombie that
+cannot move (Mojang's trader drinks only while it flees something; Flint's follows Java and
+drinks at dusk anyway), its trading screen, then milk at dawn. Mojang's server sends no
+drinking sounds (its client plays them; Flint's mobs are silent on Bedrock, so Flint sends
+them), an actor event when the drink ends (drink potion 29, drink milk 78), and only the
+first tier in `TierExpRequirements`.
+
 ## What the client does like the real game
 
 Learned from Mojang's server, which is strict about them:
