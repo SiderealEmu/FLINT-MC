@@ -37,6 +37,8 @@ mod interact_tests;
 mod jukebox_tests;
 #[cfg(test)]
 mod plugin_block_tests;
+#[cfg(test)]
+mod plugin_screen_tests;
 mod signs;
 #[cfg(test)]
 mod signs_tests;
@@ -965,6 +967,7 @@ impl Sim {
                 let _ = reply.send(out);
             }
             ToGame::Suggest { id, transaction, text } => self.suggest(id, transaction, &text),
+            ToGame::FormAnswer { id, form, answer } => self.plugin_form_answer(id, form, answer),
             ToGame::Act { id, act } => self.block_act(id, act),
             ToGame::SetCommandBlock { id, pos, command, mode, track_output, conditional, automatic } => self.set_command_block(id, pos, command, mode, track_output, conditional, automatic),
             ToGame::Flying { id, on } => {

@@ -180,9 +180,14 @@ side ([guide](plugin-sdk/README.md)).
 - [ ] Plugin items with built-in behaviour (food, tools, armour) and their own recipes
 - [ ] An optional Java mod that gives modded Java players true custom blocks (right step
   sounds, client-side digging; players without it keep the resource-pack version)
-- [ ] Menus: chest-style screens with click events, forms on Bedrock
-- [ ] Boss bars, scoreboards, the tab list and the server list entry through the API
-  (today plugins use the vanilla commands)
+- [x] Forms a plugin describes once for both editions (a menu of buttons, a yes-or-no
+  question, fields to fill in): Bedrock forms and Java dialogs, with the same answer from
+  both. Tested with scripted clients; the official games still to be tried.
+- [x] Boss bars, a sidebar and the text around the player list, per player
+- [ ] Chest-style menus with click events, toasts, books to read, pictures of a plugin's
+  own in text and on the HUD
+- [ ] Names in the player list, scoreboard teams and the server list entry through the
+  API (today plugins use the vanilla commands)
 - [ ] Custom crafting recipes and loot
 - [ ] Permissions beyond operator levels
 - [ ] More events: pistons, dispensers, projectiles hitting, signs and books being
