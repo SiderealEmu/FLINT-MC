@@ -50,8 +50,9 @@ pub mod bindings {
 }
 
 pub use bindings::flint::plugin::types::{
-    BlockCause, BlockPos, ChatOutcome, CommandSender, CommandSpec, Content, CustomItem, Dimension, Edition, Effect, Enchantment, Entity, ExplodeOutcome, GameMode,
-    Hand, ItemStack, Location, LogLevel, LoginOutcome, Outcome, Player, PluginInfo, ServerInfo, Vec3, Weather,
+    BlockCause, BlockDrop, BlockDrops, BlockMaterial, BlockPos, ChatOutcome, CommandSender, CommandSpec, Content, CustomBlock, CustomItem, Dimension, Edition,
+    Effect, Enchantment, Entity, ExplodeOutcome, GameMode, Hand, ItemStack, Location, LogLevel, LoginOutcome, Outcome, Player, PluginInfo, ServerInfo, ToolLevel,
+    Vec3, Weather,
 };
 
 /// What a plugin can ask of the server.
@@ -63,8 +64,8 @@ pub mod server {
 pub mod prelude {
     pub use crate::server;
     pub use crate::{
-        BlockCause, BlockPos, ChatOutcome, Command, CommandSender, Content, CustomItem, Dimension, Edition, Effect, Enchantment, Entity, ExplodeOutcome, GameMode,
-        Hand, ItemStack, Location, LoginOutcome, Outcome, Player, Plugin, Vec3, Weather,
+        BlockCause, BlockDrops, BlockMaterial, BlockPos, ChatOutcome, Command, CommandSender, Content, CustomBlock, CustomItem, Dimension, Edition, Effect,
+        Enchantment, Entity, ExplodeOutcome, GameMode, Hand, ItemStack, Location, LoginOutcome, Outcome, Player, Plugin, ToolLevel, Vec3, Weather,
     };
 }
 
@@ -107,13 +108,15 @@ pub trait Plugin: 'static {
         Self: Sized;
     /// The server is stopping or the plugin is being reloaded.
     fn disable(&mut self) {}
-    /// The items this plugin adds to the game. Flint asks once while it starts, before
-    /// `enable` and before the world is open (calls into the server do nothing here), and
-    /// builds each edition's resource pack from the answer.
+    /// The items and blocks this plugin adds to the game. Flint asks once while it
+    /// starts, before `enable` and before the world is open (calls into the server do
+    /// nothing here), and builds each edition's resource pack from the answer.
     ///
     /// ```ignore
     /// fn content() -> Content {
-    ///     Content::new().item(CustomItem::new("ruby", "Ruby", include_bytes!("ruby.png")))
+    ///     Content::new()
+    ///         .item(CustomItem::new("ruby", "Ruby", include_bytes!("ruby.png")))
+    ///         .block(CustomBlock::new("ruby_block", "Block of Ruby", include_bytes!("ruby_block.png")).material(BlockMaterial::Metal))
     /// }
     /// ```
     fn content() -> Content
@@ -335,12 +338,100 @@ impl Entity {
 }
 
 impl Content {
-    /// Nothing yet: add to it with `item`.
+    /// Nothing yet: add to it with `item` and `block`.
     pub fn new() -> Content {
-        Content { items: Vec::new() }
+        Content { items: Vec::new(), blocks: Vec::new() }
     }
     pub fn item(mut self, item: CustomItem) -> Content {
         self.items.push(item);
+        self
+    }
+    pub fn block(mut self, block: CustomBlock) -> Content {
+        self.blocks.push(block);
+        self
+    }
+}
+
+impl CustomBlock {
+    /// A block of this plugin's own: its name within the plugin (`ruby_block` makes
+    /// `<plugin id>:ruby_block`, the id of the block and of the item that places it),
+    /// the name players see, and the picture on its sides as PNG file bytes
+    /// (`include_bytes!("ruby_block.png")`, square, 16x16 like the game's own).
+    ///
+    /// It starts out like stone (hardness 1.5, a pickaxe digs it quickly), gives off no
+    /// light, and drops itself whatever breaks it.
+    pub fn new(name: &str, display_name: &str, texture: &[u8]) -> CustomBlock {
+        CustomBlock {
+            name: name.to_string(),
+            display_name: display_name.to_string(),
+            texture: texture.to_vec(),
+            top: None,
+            bottom: None,
+            material: BlockMaterial::Stone,
+            hardness: 1.5,
+            blast_resistance: 6.0,
+            light: 0,
+            needs: ToolLevel::Hand,
+            drops: BlockDrops::Itself,
+        }
+    }
+    /// What it is made of, which also sets how hard it is to that material's usual
+    /// (stone 1.5, wood 2, metal 5, dirt 0.5, wool 0.8). Call `hardness` after this to
+    /// say otherwise.
+    pub fn material(mut self, material: BlockMaterial) -> CustomBlock {
+        let (hardness, blast) = match material {
+            BlockMaterial::Stone => (1.5, 6.0),
+            BlockMaterial::Wood => (2.0, 3.0),
+            BlockMaterial::Metal => (5.0, 6.0),
+            BlockMaterial::Dirt => (0.5, 0.5),
+            BlockMaterial::Wool => (0.8, 0.8),
+        };
+        self.material = material;
+        self.hardness = hardness;
+        self.blast_resistance = blast;
+        self
+    }
+    /// Another picture for the top (PNG file bytes).
+    pub fn top(mut self, texture: &[u8]) -> CustomBlock {
+        self.top = Some(texture.to_vec());
+        self
+    }
+    /// Another picture for the underside.
+    pub fn bottom(mut self, texture: &[u8]) -> CustomBlock {
+        self.bottom = Some(texture.to_vec());
+        self
+    }
+    /// How long it takes to dig: 0.5 is dirt, 1.5 stone, 3 an ore, 50 obsidian. Below 0
+    /// only a creative player breaks it.
+    pub fn hardness(mut self, hardness: f32) -> CustomBlock {
+        self.hardness = hardness;
+        self
+    }
+    /// How well it stands up to explosions: 3 is planks, 6 stone, 1200 obsidian.
+    pub fn blast_resistance(mut self, resistance: f32) -> CustomBlock {
+        self.blast_resistance = resistance;
+        self
+    }
+    /// The light it gives off, 0 to 15.
+    pub fn light(mut self, level: u8) -> CustomBlock {
+        self.light = level;
+        self
+    }
+    /// The least tool that gets its drops (`ToolLevel::Iron`: an iron pickaxe or better
+    /// for stone and metal, an iron axe for wood, an iron shovel for dirt).
+    pub fn needs(mut self, level: ToolLevel) -> CustomBlock {
+        self.needs = level;
+        self
+    }
+    /// It drops between `min` and `max` of an item instead of itself, as an ore does:
+    /// `.drops("gems:ruby", 1, 3)`.
+    pub fn drops(mut self, item: &str, min: u8, max: u8) -> CustomBlock {
+        self.drops = BlockDrops::Items(BlockDrop { item: item.to_string(), min, max });
+        self
+    }
+    /// It drops nothing.
+    pub fn drops_nothing(mut self) -> CustomBlock {
+        self.drops = BlockDrops::Nothing;
         self
     }
 }

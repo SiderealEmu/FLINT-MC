@@ -120,7 +120,10 @@ pub fn java_tail(c: &Chunk) -> Vec<u8> {
         let off = c.dim.heightmap_offset();
         pack_longs(&mut out, c.heightmaps[k].iter().map(|&h| h.saturating_sub(off) as u64), 9, 256);
     }
-    // Sections (the dimension's range).
+    // Sections (the dimension's range). A Java client is sent the states it knows: a
+    // plugin's block goes as the vanilla state that carries its look (`java_blocks`).
+    let shown = data::java_blocks::shown_table();
+    let show = |state: u16| shown.map_or(state, |t| t[state as usize]);
     let mut sections = Vec::with_capacity(2048);
     for s in &c.sections[c.dim.section_range()] {
         sections.i16_be(s.non_air as i16);
@@ -128,19 +131,19 @@ pub fn java_tail(c: &Chunk) -> Vec<u8> {
         let (pal, idx) = s.blocks.compact();
         if pal.len() == 1 {
             sections.u8(0);
-            sections.var(pal[0] as i32);
+            sections.var(show(pal[0]) as i32);
         } else if pal.len() <= 256 {
             let bits = bits_for(pal.len()).max(4);
             sections.u8(bits as u8);
             sections.var(pal.len() as i32);
             for &p in &pal {
-                sections.var(p as i32);
+                sections.var(show(p) as i32);
             }
             pack_longs(&mut sections, idx.unwrap().iter().map(|&i| i as u64), bits, 4096);
         } else {
             let bits = bits_for(ids::JAVA_STATE_COUNT);
             sections.u8(bits as u8);
-            pack_longs(&mut sections, idx.unwrap().iter().map(|&i| pal[i as usize] as u64), bits, 4096);
+            pack_longs(&mut sections, idx.unwrap().iter().map(|&i| show(pal[i as usize]) as u64), bits, 4096);
         }
         write_java_biomes(&mut sections, s);
     }
@@ -159,6 +162,13 @@ pub fn java_tail(c: &Chunk) -> Vec<u8> {
         nbt::write_network(&Tag::Compound(tag), &mut out);
     }
 
+    java_light(c, &mut out);
+    out
+}
+
+/// A chunk's light as Java sends it (`ClientboundLightUpdatePacketData`): the end of a
+/// chunk packet, and the body of a light update after the chunk's position.
+pub fn java_light(c: &Chunk, out: &mut Vec<u8>) {
     // Light, over the dimension's light sections (bit 0 = one section below its floor).
     // Sky light for every section up to one above the highest block (the client assumes
     // full sky beyond that), none where the dimension has no sky; block light as data
@@ -180,10 +190,10 @@ pub fn java_tail(c: &Chunk) -> Vec<u8> {
             empty_block |= bit;
         }
     }
-    write_bitset(&mut out, sky_mask);
-    write_bitset(&mut out, block_mask);
-    write_bitset(&mut out, 0); // empty sky light mask
-    write_bitset(&mut out, empty_block);
+    write_bitset(out, sky_mask);
+    write_bitset(out, block_mask);
+    write_bitset(out, 0); // empty sky light mask
+    write_bitset(out, empty_block);
     out.var(sky_mask.count_ones() as i32);
     for li in lr.clone() {
         if sky_mask & (1 << (li - lr.start)) != 0 {
@@ -198,7 +208,6 @@ pub fn java_tail(c: &Chunk) -> Vec<u8> {
             out.bytes(&c.block_light[li].to_bytes());
         }
     }
-    out
 }
 
 /// 26.3+ BitSet encoding: VarInt byte count, little-endian bytes, trailing zeros trimmed.

@@ -1089,8 +1089,12 @@ impl Conn {
             }
             (Stage::Playing, PLAYER_ACTION) => {
                 let _ = r.uvar64().map_err(derr)?;
-                if r.zz32().map_err(derr)? == ACTION_STOP_SLEEPING {
-                    self.game.send(ToGame::LeaveBed { id: self.id });
+                match r.zz32().map_err(derr)? {
+                    ACTION_STOP_SLEEPING => self.game.send(ToGame::LeaveBed { id: self.id }),
+                    // The client is back from the death screen: its body's size once more,
+                    // now that it is alive again (when Mojang's server sends it).
+                    ACTION_RESPAWN if !self.dead => self.own_size(0.6, 1.8),
+                    _ => {}
                 }
             }
             (Stage::Spawning | Stage::Playing, ANIMATE) => {
@@ -1261,7 +1265,7 @@ impl Conn {
             b.bool(true); // server authoritative block breaking
             b.i64_le(day_time as i64); // time
             b.zz32(0); // enchantment seed
-            b.extend_from_slice(BLOCK_DEFINITIONS);
+            super::custom_blocks::write_definitions(b, BLOCK_DEFINITIONS);
             b.str(&Uuid::new_v4().to_string());
             b.bool(true); // server authoritative inventory
             b.str(super::VERSION_NAME);

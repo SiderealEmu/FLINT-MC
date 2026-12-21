@@ -35,6 +35,8 @@ mod storage_tests;
 mod interact_tests;
 #[cfg(test)]
 mod jukebox_tests;
+#[cfg(test)]
+mod plugin_block_tests;
 mod signs;
 #[cfg(test)]
 mod signs_tests;
@@ -2658,7 +2660,10 @@ impl Sim {
             self.broadcast(Event::Swing { id });
             return;
         }
-        if info.block == items::NONE {
+        // A plugin block's item places its block (the item itself is a plain carrier).
+        let plugin_block = crate::plugin::content::get().and_then(|c| c.placed_by(&stack));
+        let (block, wall_block) = plugin_block.map_or((info.block, info.wall_block), |s| (s, items::NONE));
+        if block == items::NONE {
             return;
         }
         // `GameMasterBlockItem`: command, structure, jigsaw and test blocks are placed by
@@ -2666,7 +2671,7 @@ impl Sim {
         if info.class == "GameMasterBlockItem" && !self.game_master(id) {
             return;
         }
-        let Some(mut changes) = place::place(&world, &c, info.block, info.wall_block, info.name) else { return };
+        let Some(mut changes) = place::place(&world, &c, block, wall_block, info.name) else { return };
         // Placement states that depend on redstone (vanilla `getStateForPlacement`).
         if let Some(first) = changes.first_mut() {
             first.3 = self.redstone_placement_state([first.0, first.1, first.2], first.3);
@@ -2712,6 +2717,16 @@ impl Sim {
             let mut s = p.inv.slots[slot].clone();
             s.shrink(1);
             p.inv.set(slot, s);
+        }
+        if plugin_block.is_some() {
+            // A Java client does not know this item places a block: it neither swings
+            // the arm nor plays the sound, so the server does both.
+            if let Some(snd) = crate::data::sounds::block_sounds(main.3).filter(|s| !s.place.is_empty()) {
+                let ev = Event::Sound { java: snd.place, bedrock: "", pos: pos_f([main.0, main.1, main.2]), volume: (snd.volume + 1.0) / 2.0, pitch: snd.pitch * 0.8 };
+                self.broadcast_near(pos_f([main.0, main.1, main.2]), 16.0, ev);
+            }
+            self.swing_server(id, hand);
+            return;
         }
         self.broadcast(Event::Swing { id });
     }
@@ -2831,14 +2846,21 @@ impl Sim {
 
     fn pick_block(&mut self, id: i32, x: i32, y: i32, z: i32) {
         let state = self.world.get_block(x, y, z);
-        let Some(item) = items::item_for_block(registry().block_index(state)) else { return };
+        // The item to look for: a vanilla block's by its id, a plugin block's by what
+        // its stack carries (every plugin item is the same vanilla item underneath).
+        let plugin = crate::plugin::content::get().and_then(|c| Some(c.block_item(c.block_at(state)?)));
+        let want = match plugin.clone().or_else(|| items::item_for_block(registry().block_index(state)).map(|i| ItemStack::new(i, 1))) {
+            Some(w) => w,
+            None => return,
+        };
+        let same = |s: &ItemStack| !s.is_empty() && if plugin.is_some() { s.stacks_with(&want) } else { s.id == want.id };
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.dead || p.gamemode == 3 || !in_reach(p, x, y, z, self.s.combat.block_reach_buffer) {
             return;
         }
-        if let Some(i) = (0..9).find(|&i| p.inv.slots[i].id == item && !p.inv.slots[i].is_empty()) {
+        if let Some(i) = (0..9).find(|&i| same(&p.inv.slots[i])) {
             p.inv.selected = i;
-        } else if let Some(i) = (9..36).find(|&i| p.inv.slots[i].id == item && !p.inv.slots[i].is_empty()) {
+        } else if let Some(i) = (9..36).find(|&i| same(&p.inv.slots[i])) {
             // Swap it into the hotbar (the selected slot if empty, else the first empty one).
             let target = if p.inv.held().is_empty() { p.inv.selected } else { (0..9).find(|&h| p.inv.slots[h].is_empty()).unwrap_or(p.inv.selected) };
             let (a, b) = (p.inv.slots[i].clone(), p.inv.slots[target].clone());
@@ -2847,7 +2869,7 @@ impl Sim {
             p.inv.selected = target;
         } else if p.gamemode == 1 {
             let target = if p.inv.held().is_empty() { p.inv.selected } else { (0..9).find(|&h| p.inv.slots[h].is_empty()).unwrap_or(p.inv.selected) };
-            p.inv.set(target, ItemStack::new(item, 1));
+            p.inv.set(target, want);
             p.inv.selected = target;
         } else {
             return;

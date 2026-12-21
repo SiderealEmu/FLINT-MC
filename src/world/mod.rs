@@ -1060,12 +1060,12 @@ impl World {
     /// Set a block and update light; returns the previous state, or None if out of
     /// range or unchanged.
     pub fn set_block(&self, x: i32, y: i32, z: i32, state: u16) -> Option<u16> {
-        if !self.dim.contains_y(y) || state as usize >= ids::JAVA_STATE_COUNT {
+        let r = registry();
+        if !self.dim.contains_y(y) || state as usize >= r.state_count() {
             return None;
         }
         let center = ChunkPos::of_block(x, z);
         let center_live = self.live(center);
-        let r = registry();
         // Most changes (redstone power, crop age, fluid levels) leave light alone: then only
         // this chunk is touched (vanilla `LightEngine.hasDifferentLightProperties`).
         let cur = center_live.chunk.read().get(x & 15, y - MIN_Y, z & 15);
@@ -1256,6 +1256,17 @@ impl World {
         Arc::make_mut(&mut *l.chunk.write()).block_entities.insert(chunk::be_key(x, y, z), c);
         l.dirty.store(true, Ordering::Relaxed);
         l.generated.store(false, Ordering::Release);
+    }
+
+    /// A loaded chunk's light as the body of a Java light update (`encode::java_light`),
+    /// for light a client cannot work out by itself (a glowing block a plugin added, which
+    /// the client takes for another block). None when the chunk is not loaded.
+    pub fn java_light(&self, pos: ChunkPos) -> Option<Vec<u8>> {
+        let slot = self.loaded(pos)?;
+        let chunk = slot.chunk.read();
+        let mut out = Vec::with_capacity(4096);
+        encode::java_light(&chunk, &mut out);
+        Some(out)
     }
 
     /// The positions of the chunks in memory.

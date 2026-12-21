@@ -412,6 +412,14 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   with a name and a picture: Flint builds a resource pack per edition from them, makes them
   real items on Bedrock (the pack travels over the game connection) and offers Java players
   a pack it serves on the Java game port itself, so no web host or second port is needed.
+  Blocks of its own work the same way (full cubes with their own textures, hardness, tool,
+  light and drops). In the engine each is a block like any other, with its own rows in
+  every block table, so digging, pistons, explosions, light, mobs and saving need no
+  special cases. Bedrock players get them as real blocks. A Java game cannot learn new
+  blocks, so each is sent as a note block state the game does not need (real note blocks
+  are sent as 25 of the 1,350 states, which is all their look depends on), the pack gives
+  that state the plugin's model, and the server does the digging for the player with the
+  block's real hardness.
   An event no plugin handles costs one bit test. Each runs sandboxed: memory cap, time limit per
   event, no network, no files outside its folder. A plugin that crashes is disabled and the
   server carries on. `/plugins` lists them and `/plugins reload` reloads them.
@@ -513,7 +521,7 @@ enabled = true
 folder = "plugins"
 max_memory_mb = 64        # per plugin
 timeout_ms = 1000         # longest one event may run before the plugin is stopped
-require_pack = false      # true: players must accept the pack built from plugin items
+require_pack = false      # true: players must accept the pack built from plugin items and blocks
 java_pack_url = ""        # where Java clients fetch that pack; empty = this server's Java port
 
 [tuning]                  # device-aware tuning, see below
@@ -906,7 +914,7 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (88 checks) and `bplugin.js` (51 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (110 checks) and `bplugin.js` (60 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs) and
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs) plugins from a Java and a Bedrock
@@ -923,8 +931,16 @@ identity, so a login naming a player who is already on the console is taken as a
   still joins; the Bedrock pack arrives piece by piece over the game connection with the
   right hash, the items are in the item list and the creative inventory under their own
   ids; on both, `/gems` hands them out, they stack as declared and using the wand spends
-  a ruby. gophertunnel's own client also downloads and reads the Bedrock pack.
-  cannot be dropped or picked up, and messages between plugins.
+  a ruby. gophertunnel's own client also downloads and reads the Bedrock pack. For the
+  plugin's own blocks: the Java pack gives each its model on a spare note block state,
+  placing one sends that state and the place sound, a real note block is still sent as a
+  note block, pick block finds the item, a survival dig is stopped on the client and done
+  by the server at the block's own speed with cracks, the wrong tool is slow, and the
+  drops are what the plugin said; on Bedrock the blocks are in StartGame's block list
+  with their look, hardness and tool, their textures and sounds are in the pack, their
+  items are block items, placing sends the block's own id and digging takes its own
+  time; on both, `/setblock`, `/fill`, `/give` and `/clear` take the plugin's ids. None
+  of this has been seen in the official games yet.
 - **Device-aware tuning.** Unit tests cover the rules (device classes, the client's request
   as the ceiling, stepping down under trouble and back up, the merged movement of far-away
   mobs ending in the same place). [`tools/tune_bot.py`](../tools/tune_bot.py) plays Java

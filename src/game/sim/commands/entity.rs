@@ -290,6 +290,11 @@ impl Sim {
     /// An item's display name with its hover (vanilla `ItemStack.getDisplayName`).
     pub(in crate::game::sim) fn item_display(&self, stack: &ItemStack) -> Text {
         let name = select::item_name(stack);
+        if stack.is_empty() {
+            // Nothing to show: vanilla adds the hover only for a stack that holds something,
+            // and a Java client cannot read a hover that shows air (it leaves the server).
+            return Text::tr("chat.square_brackets", vec![name]);
+        }
         let mut hover = crate::nbt::Compound::new();
         hover.insert("action", crate::nbt::Tag::String("show_item".into()));
         hover.insert("id", crate::nbt::Tag::String(format!("minecraft:{}", crate::data::items::item(stack.id).name)));
