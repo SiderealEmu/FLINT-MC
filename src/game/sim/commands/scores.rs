@@ -304,7 +304,7 @@ impl Sim {
             .values()
             .map(|p| {
                 let armor = p.attr_values[crate::game::attribute::ARMOR as usize].floor() as i32;
-                (p.snap.name.to_string(), [(p.health + p.absorption).ceil() as i32, p.food as i32, 300, armor, p.xp_total, p.xp_level])
+                (p.snap.name.to_string(), [(p.health + p.absorption).ceil() as i32, p.food as i32, p.env.air, armor, p.xp_total, p.xp_level])
             })
             .collect();
         for (holder, v) in stats {
