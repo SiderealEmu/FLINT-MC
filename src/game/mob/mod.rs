@@ -149,14 +149,16 @@ pub struct Damage {
     pub direct: Option<i32>,
     /// Where the damage came from (explosions, for knockback and armor).
     pub pos: Option<[f64; 3]>,
+    /// The weapon's Breach level: armour counts for 15% less per level.
+    pub breach: u8,
 }
 
 impl Damage {
     pub fn of(kind: crate::game::DamageKind) -> Damage {
-        Damage { kind, attacker: None, direct: None, pos: None }
+        Damage { kind, attacker: None, direct: None, pos: None, breach: 0 }
     }
     pub fn by(kind: crate::game::DamageKind, attacker: i32) -> Damage {
-        Damage { kind, attacker: Some(attacker), direct: Some(attacker), pos: None }
+        Damage { kind, attacker: Some(attacker), direct: Some(attacker), pos: None, breach: 0 }
     }
 }
 
