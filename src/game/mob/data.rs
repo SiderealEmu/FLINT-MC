@@ -151,8 +151,17 @@ pub struct Synced {
     /// Target actor data).
     pub target: i32,
     /// Evoker fangs' DataLifetimeTicks (Bedrock draws them from it; Java clients time the
-    /// bite from entity event 4).
+    /// bite from entity event 4), and the ticks a lit sulfur cube has left.
     pub lifetime: i32,
+    /// Bedrock's ClientEvent: 1 as a cube lands, 2 as it takes off (its squash and stretch,
+    /// which Java clients work out themselves).
+    pub client_event: u8,
+    /// The item id of the block a sulfur cube swallowed, 0 for none (Java shows it from the
+    /// equipment; Bedrock draws the cube by a property and flags as well).
+    pub swallowed: u16,
+    /// The block a shulker sits in (Java clients know it from its position; Bedrock's are
+    /// told as actor data).
+    pub anchor: [i32; 3],
     /// A squid's body tilt in steps of 4 degrees (Java clients work it out from its motion;
     /// Bedrock ones get it as the pitch).
     pub tilt: i8,
@@ -183,6 +192,9 @@ impl Synced {
             delayed_attack: false,
             target: 0,
             lifetime: 0,
+            client_event: 0,
+            swallowed: 0,
+            anchor: [0; 3],
             tilt: 0,
             recline: [0; 2],
         }
@@ -294,6 +306,27 @@ impl Data {
     pub fn set_lifetime(&mut self, v: i32) {
         if self.cur.lifetime != v {
             Arc::make_mut(&mut self.cur).lifetime = v;
+            self.riding_dirty = true;
+        }
+    }
+    /// Set `Synced.swallowed`.
+    pub fn set_swallowed(&mut self, item: u16) {
+        if self.cur.swallowed != item {
+            Arc::make_mut(&mut self.cur).swallowed = item;
+            self.riding_dirty = true;
+        }
+    }
+    /// Set `Synced.anchor`.
+    pub fn set_anchor(&mut self, block: [i32; 3]) {
+        if self.cur.anchor != block {
+            Arc::make_mut(&mut self.cur).anchor = block;
+            self.riding_dirty = true;
+        }
+    }
+    /// Set `Synced.client_event`.
+    pub fn set_client_event(&mut self, v: u8) {
+        if self.cur.client_event != v {
+            Arc::make_mut(&mut self.cur).client_event = v;
             self.riding_dirty = true;
         }
     }

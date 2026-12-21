@@ -299,6 +299,7 @@ impl Sim {
         let r = (p.snap.pos.yaw as f64).to_radians();
         let look = [r.sin(), -r.cos()];
         let from = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
+        let (eyes, aim) = (p.eye(), mob::motion::view_vector(p.snap.pos.pitch, p.snap.pos.yaw));
         let (survival, level) = (p.survival_like(), weapon.enchantment("knockback"));
         let mob_ty = self.mobs.list.get(&target).map(|m| m.ty);
         let magic = enchant_bonus(rules.damage, &weapon, mob_ty) * st.scale;
@@ -325,7 +326,8 @@ impl Sim {
                 Some((d, i)) if !self.mobs.list.contains_key(&target) => (d, Some(i)),
                 _ => (target, None),
             };
-            let push = |m: &mut Mob, _hurt: bool| {
+            let by = |effect| Some(mob::combat::Blow { feet: from, eyes, look: aim, damage: total, effect });
+            let push = |m: &mut Mob, _hurt: bool, _by: Option<mob::combat::Blow>| {
                 if !st.pushes || part.is_some() {
                     return;
                 }
@@ -335,15 +337,15 @@ impl Sim {
                 }
                 match rules.knockback {
                     Flavor::Java => {
-                        mob::combat::knockback(m, 0.4, look[0], look[1]);
+                        mob::combat::knockback(m, 0.4, look[0], look[1], by(false));
                         if level > 0 {
-                            mob::combat::knockback(m, level as f64 * 0.5, look[0], look[1]);
+                            mob::combat::knockback(m, level as f64 * 0.5, look[0], look[1], by(true));
                         }
                     }
                     Flavor::Bedrock => {
                         let f = if st.charge { 0.4 } else { 0.0 } + 0.46 * level as f64;
                         if f > 0.0 {
-                            mob::combat::knockback(m, f, from[0] - m.pos[0], from[2] - m.pos[2]);
+                            mob::combat::knockback(m, f, from[0] - m.pos[0], from[2] - m.pos[2], by(true));
                         }
                     }
                 }
@@ -361,7 +363,7 @@ impl Sim {
             } else {
                 hurt = false;
                 if let Some(m) = self.mobs.list.get_mut(&body) {
-                    push(m, false);
+                    push(m, false, None);
                 }
             }
             let now = self.world.game_time();
