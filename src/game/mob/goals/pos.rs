@@ -133,11 +133,21 @@ pub fn restricted(restrict: bool, m: &Mob, p: [i32; 3]) -> bool {
 }
 
 pub fn not_stable(m: &Mob, cx: &Cx, p: [i32; 3]) -> bool {
-    !m.ai.nav.stable_destination(cx.view, p)
+    // `Mob.getNavigation`: a rider steering a mob asks the mount's navigation.
+    let n = m.controlled.as_deref().unwrap_or(m);
+    // `StriderPathNavigation.isStableDestination`: lava itself is a place to stand, however deep.
+    if n.b.stands_on_lava(n) && registry().block_of(cx.view.block(p[0], p[1], p[2])).name == "lava" {
+        return false;
+    }
+    !n.ai.nav.stable_destination(cx.view, p)
 }
 
+/// `GoalUtils.hasMalus` with `Mob.getPathfindingMalus`: the mob's own path costs, or its
+/// mount's when the mount says so (striders).
 pub fn has_malus(m: &Mob, cx: &Cx, p: [i32; 3]) -> bool {
-    m.ai.malus(walk_type_static(cx.view, p[0], p[1], p[2], cx.dim.min_y)) != 0.0
+    let t = walk_type_static(cx.view, p[0], p[1], p[2], cx.dim.min_y);
+    let of = m.controlled.as_deref().filter(|v| v.b.passengers_inherit_malus(v)).unwrap_or(m);
+    of.ai.malus(t) != 0.0
 }
 
 /// `BlockState.isSolid` (the legacy "solid" flag).

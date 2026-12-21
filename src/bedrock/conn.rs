@@ -1024,6 +1024,11 @@ impl Conn {
                     self.game.send(ToGame::Command { id: self.id, line });
                 }
             }
+            (Stage::Spawning | Stage::Playing, COMMAND_BLOCK_UPDATE) => {
+                if let Some(msg) = cmd::command_block_update(self.id, r).map_err(derr)? {
+                    self.game.send(msg);
+                }
+            }
             (Stage::Spawning | Stage::Playing, INVENTORY_TRANSACTION) => {
                 if let Err(e) = self.inventory_transaction(r) {
                     log::trace!("inventory transaction: {e}");
@@ -1036,20 +1041,6 @@ impl Conn {
             }
             (Stage::Playing, INTERACT) => self.interact(r).map_err(derr)?,
             (Stage::Spawning | Stage::Playing, CONTAINER_CLOSE) => self.container_close(r).map_err(derr)?,
-            (Stage::Playing, COMMAND_BLOCK_UPDATE) => {
-                // Only a command block minecart's (the block's own screen is not here yet):
-                // its runtime id, the command, then the last output, two names, whether to
-                // track output, and block-only settings.
-                if !r.bool().map_err(derr)? {
-                    let entity = r.uvar64().map_err(derr)? as i32;
-                    let command = r.str(32767).map_err(derr)?.to_string();
-                    let _last_output = r.str(32767).map_err(derr)?;
-                    let _name = r.str(32767).map_err(derr)?;
-                    let _filtered = r.str(32767).map_err(derr)?;
-                    let track_output = r.bool().map_err(derr)?;
-                    self.game.send(ToGame::CartCommand { id: self.id, entity, command, track_output });
-                }
-            }
             (Stage::Playing, MAP_INFO_REQUEST) => {
                 // The pixels the client lists are only a checksum of what it has; it gets
                 // the whole map back.

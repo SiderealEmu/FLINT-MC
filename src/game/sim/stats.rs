@@ -25,6 +25,14 @@ impl Sim {
         self.award_stat(id, Stat::custom(which), n);
     }
 
+    /// The item in a player's slot was used (`Stats.ITEM_USED`); call it before the item
+    /// is used up.
+    pub(in crate::game::sim) fn used_stat(&mut self, id: i32, slot: usize) {
+        if let Some(item) = self.players.get(&id).map(|p| &p.inv.slots[slot]).filter(|s| !s.is_empty()).map(|s| s.id) {
+            self.award_stat(id, Stat::item(stats::USED, item), 1);
+        }
+    }
+
     /// An item statistic (`stats::USED`, `CRAFTED`, `BROKEN`, `PICKED_UP`, `DROPPED`).
     pub(in crate::game::sim) fn award_item_stat(&mut self, id: i32, ty: u8, item: u16, n: i32) {
         self.award_stat(id, Stat::item(ty, item), n);
