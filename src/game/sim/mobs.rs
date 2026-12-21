@@ -954,6 +954,21 @@ impl Sim {
                         }
                     }
                 }
+                Action::Remember { id, mem, val, ttl } => {
+                    if let Some(m) = self.mobs.list.get_mut(&id) {
+                        match (val, ttl) {
+                            (Some(v), Some(ttl)) => m.ai.mind.set_for(mem, v, ttl),
+                            (Some(v), None) => m.ai.mind.set(mem, v),
+                            (None, _) => m.ai.mind.erase(mem),
+                        }
+                    }
+                }
+                Action::Tell { id, about, f } => {
+                    if let Some(m) = self.mobs.list.get_mut(&id) {
+                        let mut cx = env.cx(region, scene, &mut more);
+                        f(m, &mut cx, about);
+                    }
+                }
                 Action::SetBlockClients { pos: [x, y, z], state } => {
                     self.set_block(x, y, z, state, false);
                     region.invalidate(x, z);

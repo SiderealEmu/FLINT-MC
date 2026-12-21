@@ -196,3 +196,20 @@ impl Sense for Players {
         mind.set(Mem::NearestVisibleAttackablePlayers, Val::Entities(attackable_seen));
     }
 }
+
+/// `AdultSensor`: the nearest grown mob of the mob's own type that it sees.
+pub struct Adult;
+
+impl Sense for Adult {
+    fn requires(&self) -> &'static [Mem] {
+        &[Mem::NearestVisibleAdult, Mem::NearestVisibleLivingEntities]
+    }
+    fn sense(&mut self, m: &mut Mob, cx: &mut Cx) {
+        if !m.ai.mind.has(Mem::NearestVisibleLivingEntities) {
+            return;
+        }
+        let ty = m.ty;
+        let adult = find_closest(m, cx, |_, e| e.ty == ty && !e.has(Ent::BABY));
+        m.ai.mind.set_opt(Mem::NearestVisibleAdult, adult.map(Val::Entity));
+    }
+}

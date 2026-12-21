@@ -23,6 +23,7 @@ pub mod creeper;
 pub mod cube;
 pub mod enderman;
 pub mod ghast;
+pub mod hoglin;
 pub mod hoglin_base;
 pub mod silverfish;
 pub mod skeleton;
@@ -118,6 +119,7 @@ pub enum Kind {
         using_time: i32,
     },
     Phantom(phantom::State),
+    Hoglin(hoglin::State),
     Blaze(blaze::State),
     Ghast(ghast::State),
     /// Slimes and magma cubes: `CubeMobMoveControl` and the landing squish.
@@ -640,6 +642,8 @@ pub trait Behavior: Sync + Send {
     }
 
     // ----- animals -----
+    /// `AgeableMob.ageBoundaryReached`: the mob just grew up or became a baby.
+    fn age_boundary_reached(&self, m: &mut Mob) {}
     /// `Animal.isFood`: what feeding, breeding and tempting use.
     fn is_food(&self, m: &Mob, item: &ItemStack) -> bool {
         false
@@ -759,6 +763,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::GHAST => return &ghast::GHAST,
         id::STRIDER => return &strider::STRIDER,
         id::ZOGLIN => return &zoglin::ZOGLIN,
+        id::HOGLIN => return &hoglin::HOGLIN,
         id::SLIME => return &cube::SLIME,
         id::MAGMA_CUBE => return &cube::MAGMA_CUBE,
         id::SPIDER => return &spider::SPIDER,

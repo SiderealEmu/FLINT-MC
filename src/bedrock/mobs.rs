@@ -444,6 +444,10 @@ fn metadata(d: &Synced, id: i32) -> Meta {
         // attack animation.
         out.put(key::TARGET, META_T_I64, |b| b.zz64(id as i64));
     }
+    if d.ty == ty::HOGLIN {
+        // A hoglin turning into a zoglin shakes.
+        set(bf::SHAKING, d.shaking);
+    }
     if d.ty == ty::SKELETON {
         set(bf::SHAKING, d.get(m::SKELETON_STRAY_CONVERSION).as_bool());
     }

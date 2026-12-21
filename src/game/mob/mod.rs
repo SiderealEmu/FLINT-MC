@@ -372,6 +372,22 @@ pub enum Action {
     RefreshUniversalAnger {
         id: i32,
     },
+    /// Change one memory of another mob's brain (vanilla code that writes into another
+    /// mob's brain: a breeding partner's targets): set it (for `ttl` ticks if given) or,
+    /// with no value, erase it.
+    Remember {
+        id: i32,
+        mem: brain::Mem,
+        val: Option<brain::Val>,
+        ttl: Option<i64>,
+    },
+    /// Have another mob run `f` about entity `about` (a hoglin telling the hoglins it sees
+    /// what to attack or flee): the other mob decides with its own memories.
+    Tell {
+        id: i32,
+        about: i32,
+        f: fn(&mut Mob, &mut Cx, i32),
+    },
     /// Swing an arm (melee attacks).
     Swing {
         id: i32,
@@ -620,6 +636,9 @@ pub struct Dim {
     pub monster_block_light_limit: i32,
     /// `monster_spawn_light_level` as an inclusive range (a constant has min == max).
     pub monster_light: (i32, i32),
+    /// The `gameplay/piglins_zombify` attribute: piglins and hoglins turn into their
+    /// zombified kinds here (everywhere but the Nether).
+    pub piglins_zombify: bool,
 }
 
 impl Dim {
@@ -638,6 +657,7 @@ impl Dim {
         weather: true,
         monster_block_light_limit: 0,
         monster_light: (0, 7),
+        piglins_zombify: true,
     };
     pub const NETHER: Dim = Dim {
         name: "minecraft:the_nether",
@@ -654,6 +674,7 @@ impl Dim {
         weather: false,
         monster_block_light_limit: 15,
         monster_light: (7, 7),
+        piglins_zombify: false,
     };
     pub const END: Dim = Dim {
         name: "minecraft:the_end",
@@ -670,6 +691,7 @@ impl Dim {
         weather: false,
         monster_block_light_limit: 0,
         monster_light: (15, 15),
+        piglins_zombify: true,
     };
 }
 
@@ -1285,6 +1307,8 @@ impl Mob {
         if was != self.is_baby() {
             self.data.set_bool(meta::AGEABLE_MOB_BABY, self.is_baby());
             self.attrs.recompute_all();
+            let b = self.b;
+            b.age_boundary_reached(self);
         }
     }
     pub fn set_custom_name(&mut self, name: Option<Arc<Tag>>) {

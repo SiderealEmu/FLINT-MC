@@ -396,3 +396,167 @@ pub fn walk_to_look_target_if(can: fn(&Mob) -> bool, speed: fn(&Mob) -> f32, clo
         true
     })
 }
+
+// ----- memories -----
+
+/// `EraseMemoryIf.create(predicate, memory)`.
+pub fn erase_memory_if(test: fn(&Mob) -> bool, mem: Mem) -> Box<dyn Task> {
+    one_shot(&[(mem, Present)], move |m, _cx| {
+        if test(m) {
+            m.ai.mind.erase(mem);
+            true
+        } else {
+            false
+        }
+    })
+}
+
+/// `BecomePassiveIfMemoryPresent.create(pacifying, duration)`: while the memory is there
+/// the mob is PACIFIED and drops its ATTACK_TARGET.
+pub fn become_passive_if_memory_present(pacifying: Mem, duration: i64) -> Box<dyn Task> {
+    one_shot(&[(Mem::AttackTarget, Registered), (Mem::Pacified, Absent), (pacifying, Present)], move |m, _cx| {
+        m.ai.mind.set_for(Mem::Pacified, Val::Bool(true), duration);
+        m.ai.mind.erase(Mem::AttackTarget);
+        true
+    })
+}
+
+// ----- keeping away, keeping close -----
+
+/// `SetWalkTargetAwayFrom`: closer than `distance` to the spot, pick somewhere away from it
+/// (unless already walking away from it at this speed).
+fn walk_away_from(mem: Mem, speed: f32, distance: i32, interrupt: bool, spot: fn(&Mob, &Cx, Mem) -> Option<[f64; 3]>) -> Box<dyn Task> {
+    one_shot(&[(Mem::WalkTarget, Registered), (mem, Present)], move |m, cx| {
+        let cur = m.ai.mind.walk_target();
+        if cur.is_some() && !interrupt {
+            return false;
+        }
+        let Some(avoid) = spot(m, cx, mem) else { return false };
+        if m.dist_sqr(avoid) >= (distance * distance) as f64 {
+            return false;
+        }
+        if let Some(w) = cur.filter(|w| w.speed == speed) {
+            let to = w.target.pos(cx);
+            let dot: f64 = (0..3).map(|i| (to[i] - m.pos[i]) * (avoid[i] - m.pos[i])).sum();
+            if dot < 0.0 {
+                return false;
+            }
+        }
+        for _ in 0..10 {
+            if let Some(p) = pos::land_away(m, cx, 16, 7, avoid) {
+                m.ai.mind.set(Mem::WalkTarget, Val::Walk(WalkTarget::point(p, speed, 0)));
+                break;
+            }
+        }
+        true
+    })
+}
+
+/// `SetWalkTargetAwayFrom.pos`: away from the block a memory holds.
+pub fn walk_away_from_pos(mem: Mem, speed: f32, distance: i32, interrupt: bool) -> Box<dyn Task> {
+    walk_away_from(mem, speed, distance, interrupt, |m, _cx, mem| m.ai.mind.pos(mem).map(|p| [p[0] as f64 + 0.5, p[1] as f64, p[2] as f64 + 0.5]))
+}
+
+/// `SetWalkTargetAwayFrom.entity`: away from the entity a memory holds.
+pub fn walk_away_from_entity(mem: Mem, speed: f32, distance: i32, interrupt: bool) -> Box<dyn Task> {
+    walk_away_from(mem, speed, distance, interrupt, |m, cx, mem| m.ai.mind.entity(mem).and_then(|id| cx.scene.get(id)).map(|e| e.pos))
+}
+
+/// `BabyFollowAdult.create(followRange, speed)`: a baby further than `range.0` from the
+/// nearest adult it sees (but within `range.1 + 1`) walks up to it.
+pub fn baby_follow_adult(range: (i32, i32), speed: f32) -> Box<dyn Task> {
+    one_shot(&[(Mem::NearestVisibleAdult, Present), (Mem::LookTarget, Registered), (Mem::WalkTarget, Absent)], move |m, cx| {
+        if !m.is_baby() {
+            return false;
+        }
+        let Some(adult) = m.ai.mind.entity(Mem::NearestVisibleAdult).and_then(|id| cx.scene.get(id)) else { return false };
+        let d = m.dist_sqr(adult.pos);
+        let (far, near) = ((range.1 + 1) as f64, range.0 as f64);
+        if d < far * far && d >= near * near {
+            m.ai.mind.set(Mem::LookTarget, Val::Look(Tracker::entity(adult, true)));
+            m.ai.mind.set(Mem::WalkTarget, Val::Walk(WalkTarget::new(Tracker::entity(adult, false), speed, range.0 - 1)));
+            true
+        } else {
+            false
+        }
+    })
+}
+
+// ----- breeding -----
+
+/// `AnimalMakeLove`: in love and seeing a partner in love, the two walk up to each other
+/// and after three to five and a half seconds, within three blocks, have a baby.
+pub struct MakeLove {
+    partner_type: u16,
+    speed: f32,
+    close_enough: i32,
+    spawn_child_at: i64,
+}
+
+pub fn animal_make_love(partner_type: u16, speed: f32, close_enough: i32) -> Box<dyn Task> {
+    timed(MakeLove { partner_type, speed, close_enough, spawn_child_at: 0 })
+}
+
+impl MakeLove {
+    /// `findValidBreedPartner`.
+    fn find_partner(&self, m: &mut Mob, cx: &Cx) -> Option<i32> {
+        let ty = self.partner_type;
+        sense::find_closest(m, cx, |m, e| e.ty == ty && m.b.can_mate(m, e) && !e.has(Ent::PANICKING))
+    }
+
+    /// `BehaviorUtils.lockGazeAndWalkToEachOther`: this mob's memories now, the partner's
+    /// when the tick's actions are applied.
+    fn walk_to_each_other(&self, m: &mut Mob, cx: &mut Cx, partner: &Ent) {
+        set_walk_and_look(m, Tracker::entity(partner, true), self.speed, self.close_enough);
+        let me = Tracker::Entity { id: m.id, eye: true, target_eye: false, at: m.pos };
+        cx.push(Action::Remember { id: partner.id, mem: Mem::LookTarget, val: Some(Val::Look(me)), ttl: None });
+        let walk = WalkTarget::new(me, self.speed, self.close_enough);
+        cx.push(Action::Remember { id: partner.id, mem: Mem::WalkTarget, val: Some(Val::Walk(walk)), ttl: None });
+    }
+}
+
+impl Run for MakeLove {
+    fn conds(&self) -> &[(Mem, Status)] {
+        &[
+            (Mem::NearestVisibleLivingEntities, Present),
+            (Mem::BreedTarget, Absent),
+            (Mem::WalkTarget, Registered),
+            (Mem::LookTarget, Registered),
+            (Mem::IsPanicking, Absent),
+        ]
+    }
+    fn duration(&self) -> (i32, i32) {
+        (110, 110)
+    }
+    fn can_start(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        m.in_love > 0 && self.find_partner(m, cx).is_some()
+    }
+    fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
+        let Some(partner) = self.find_partner(m, cx).and_then(|id| cx.scene.get(id)) else { return };
+        m.ai.mind.set(Mem::BreedTarget, Val::Entity(partner.id));
+        cx.push(Action::Remember { id: partner.id, mem: Mem::BreedTarget, val: Some(Val::Entity(m.id)), ttl: None });
+        self.walk_to_each_other(m, cx, partner);
+        self.spawn_child_at = cx.tick as i64 + 60 + m.rng.int(50) as i64;
+    }
+    fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        let Some(partner) = m.ai.mind.entity(Mem::BreedTarget).and_then(|id| cx.scene.get(id)).filter(|e| e.ty == self.partner_type) else {
+            return false;
+        };
+        partner.alive() && m.b.can_mate(m, partner) && can_see(m, cx, partner.id) && cx.tick as i64 <= self.spawn_child_at && !partner.has(Ent::PANICKING)
+    }
+    fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
+        let Some(partner) = m.ai.mind.entity(Mem::BreedTarget).and_then(|id| cx.scene.get(id)) else { return };
+        self.walk_to_each_other(m, cx, partner);
+        if m.dist_sqr(partner.pos) < 9.0 && cx.tick as i64 >= self.spawn_child_at {
+            cx.push(Action::Breed { id: m.id, partner: partner.id });
+            m.ai.mind.erase(Mem::BreedTarget);
+            cx.push(Action::Remember { id: partner.id, mem: Mem::BreedTarget, val: None, ttl: None });
+        }
+    }
+    fn stop(&mut self, m: &mut Mob, _cx: &mut Cx) {
+        m.ai.mind.erase(Mem::BreedTarget);
+        m.ai.mind.erase(Mem::WalkTarget);
+        m.ai.mind.erase(Mem::LookTarget);
+        self.spawn_child_at = 0;
+    }
+}
