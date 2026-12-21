@@ -159,7 +159,7 @@ the ender dragon, natural spawning, riding and jockeys.
 - [ ] Mobs and items moving to another dimension (`/tp` of a mob to another dimension does
   nothing yet; players already travel)
 - [x] `/place structure` and `/place jigsaw` in superflat worlds
-- [ ] `/place` in a live world: fences, bars and wall torches of code-built structures
+- [x] `/place` in a live world: fences, bars and wall torches of code-built structures
   (swamp hut, stronghold) keep the connections vanilla leaves them with
 - [ ] Villages in new superflat worlds (vanilla's default flat preset generates them)
 - [ ] server.properties settings Flint still lacks: the management server,
