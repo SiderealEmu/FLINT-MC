@@ -69,7 +69,10 @@ pub fn lerp3(a1: f32, a2: f32, a3: f32, x000: f32, x100: f32, x010: f32, x110: f
 /// `Mth.floor(double)`.
 #[inline]
 pub fn floor(v: f64) -> i32 {
-    v.floor() as i32
+    // Same result as `v.floor() as i32` for every input (the cast saturates and maps NaN to
+    // 0 either way), without the software `floor` call the baseline x86-64 target makes.
+    let i = v as i32;
+    if v < i as f64 { i.saturating_sub(1) } else { i }
 }
 
 /// `GradientNoise.wrap`: keeps coordinates in range so far-away terrain stays detailed.

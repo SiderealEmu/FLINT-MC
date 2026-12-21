@@ -66,5 +66,32 @@ pub fn clamped_map(v: f64, from_a: f64, from_b: f64, to_a: f64, to_b: f64) -> f6
 /// `Mth.floor` (doubles).
 #[inline]
 pub fn floor(v: f64) -> i32 {
-    v.floor() as i32
+    // Same result as `v.floor() as i32` for every input (the cast saturates and maps NaN to
+    // 0 either way), without the software `floor` call the baseline x86-64 target makes.
+    let i = v as i32;
+    if v < i as f64 { i.saturating_sub(1) } else { i }
+}
+
+#[cfg(test)]
+mod tests {
+    /// The integer `floor` agrees with `f64::floor` everywhere, edge cases included.
+    #[test]
+    fn floor_matches_f64_floor() {
+        let mut cases = vec![0.0, -0.0, 0.5, -0.5, 1.0, -1.0, 1e300, -1e300, f64::NAN, f64::INFINITY, f64::NEG_INFINITY, f64::MIN_POSITIVE, -f64::MIN_POSITIVE];
+        for b in [i32::MAX as f64, i32::MIN as f64, 16777216.0, -16777216.0, 4294967296.0, -4294967296.0] {
+            for d in [-1.5, -1.0, -0.5, -1e-9, 0.0, 1e-9, 0.5, 1.0, 1.5] {
+                cases.push(b + d);
+            }
+        }
+        let mut s = 0x9E3779B97F4A7C15u64;
+        for _ in 0..200_000 {
+            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            cases.push(((s >> 11) as f64 / (1u64 << 53) as f64 - 0.5) * 1e7);
+            cases.push(f64::from_bits(s));
+        }
+        for v in cases {
+            assert_eq!(super::floor(v), v.floor() as i32, "{v}");
+            assert_eq!(super::super::noise::floor(v), v.floor() as i32, "{v}");
+        }
+    }
 }
