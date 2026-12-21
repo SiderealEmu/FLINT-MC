@@ -104,7 +104,7 @@ impl Env {
 /// A mob as other entities see it this tick.
 pub(super) fn mob_ent(m: &Mob) -> Ent {
     let mut flags = 0;
-    let mut set = |f: u32, on: bool| {
+    let mut set = |f: u64, on: bool| {
         if on {
             flags |= f;
         }
@@ -133,6 +133,7 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
     set(Ent::SCARED, m.ty == mob::types_gen::id::ARMADILLO && m.data.int(mob::types_gen::meta::ARMADILLO_ARMADILLO_STATE) != 0);
     set(Ent::COLD, m.ty == mob::types_gen::id::STRIDER && mob::kinds::strider::is_suffocating(m));
     set(Ent::NO_AI, m.no_ai);
+    set(Ent::NOT_HUNTABLE, m.ty == mob::types_gen::id::HOGLIN && !mob::kinds::hoglin::can_be_hunted(m));
     let id = |s: usize| m.equipment[s].id;
     use mob::slot;
     Ent {
@@ -277,7 +278,12 @@ impl Sim {
         // Leads that still look for their holder (for a tick after a load, as a rule).
         let mut waiting = Vec::new();
         for m in self.mobs.list.values().filter(|m| !m.removed) {
-            ents.push(mob_ent(m));
+            let mut e = mob_ent(m);
+            // `getLastDamageSource`: forgotten 40 ticks after the hit.
+            if m.last_damage.is_some() && now.saturating_sub(m.last_damage_tick) <= 40 {
+                e.flags |= Ent::HURT_RECENTLY;
+            }
+            ents.push(e);
             match m.leash {
                 Some(mob::Leash::Entity(h, _)) if h < m.id && self.mobs.list.contains_key(&h) => lead_holders.push(h),
                 Some(mob::Leash::Uuid(u)) => waiting.push((m.id, u)),
@@ -293,6 +299,18 @@ impl Sim {
         // `handleClientTickEnd`: a client that sent no move in its last tick stands still.
         s.moves = self.players.values().filter(|p| self.tick.saturating_sub(p.melee.known_tick) <= 1 && p.melee.known != [0.0; 3]).map(|p| (p.snap.id, p.melee.known)).collect();
         s.moves.sort_unstable_by_key(|m| m.0);
+        // Dropped items, for the mobs that pick things up.
+        let items: Vec<mob::scene::ItemEnt> = self
+            .entities
+            .iter()
+            .filter_map(|(&id, e)| match &e.body {
+                Body::Item { stack, pickup_delay } if !stack.is_empty() => Some(mob::scene::ItemEnt { id, pos: e.pos, stack: stack.clone(), delayed: *pickup_delay > 0 }),
+                _ => None,
+            })
+            .collect();
+        if !items.is_empty() {
+            s.set_items(items);
+        }
         s
     }
 
@@ -857,6 +875,40 @@ impl Sim {
     }
 
     /// Apply what mobs did. Actions that hurt or change other mobs may lead to more.
+    /// `Mob.pickUpItem` for an `Action::PickUp`: the mob is asked again (another mob may
+    /// have taken the item first this tick), then takes what it wants from the stack.
+    fn mob_pick_up(&mut self, id: i32, item: i32, env: &Env, scene: &Scene, region: &Region, more: &mut Vec<Action>) {
+        let Some(e) = self.entities.get_mut(&item) else { return };
+        let Body::Item { stack, pickup_delay } = &mut e.body else { return };
+        if *pickup_delay > 0 || stack.is_empty() {
+            return;
+        }
+        let Some(m) = self.mobs.list.get_mut(&id) else { return };
+        if m.removed || !m.alive() || !m.can_pick_up_loot {
+            return;
+        }
+        let mut cx = env.cx(region, scene, more);
+        let b = m.b;
+        if !b.wants_to_pick_up(m, &cx, stack) {
+            return;
+        }
+        let before = stack.count;
+        b.pick_up_item(m, &mut cx, stack);
+        let taken = before.saturating_sub(stack.count);
+        if taken == 0 {
+            return;
+        }
+        // `LivingEntity.take`: the item flies to the mob on every client.
+        self.broadcast(Event::TakeItem { collector: id, item, count: taken });
+        match self.entities.get(&item) {
+            Some(e) if matches!(&e.body, Body::Item { stack, .. } if !stack.is_empty()) => self.broadcast(Event::EntityChanged(e.snapshot(item))),
+            _ => {
+                self.entities.remove(&item);
+                self.broadcast(Event::EntitiesRemoved(vec![item]));
+            }
+        }
+    }
+
     pub(super) fn run_mob_actions(&mut self, env: &Env, scene: &Scene, region: &Region, actions: Vec<Action>) {
         if actions.is_empty() {
             return;
@@ -1009,6 +1061,23 @@ impl Sim {
                     if let Some(m) = self.mobs.list.get_mut(&id) {
                         let mut cx = env.cx(region, scene, &mut more);
                         f(m, &mut cx, about);
+                    }
+                }
+                Action::PickUp { id, item } => self.mob_pick_up(id, item, env, scene, region, &mut more),
+                Action::Door { id, pos, open, unless_used } => {
+                    // `areOtherMobsComingThroughDoor`: one of its own type within two blocks
+                    // of the door whose path leads through it.
+                    let used = unless_used && {
+                        let ty = self.mobs.list.get(&id).map(|m| m.ty);
+                        let centre = [pos[0] as f64 + 0.5, pos[1] as f64 + 0.5, pos[2] as f64 + 0.5];
+                        let area = Aabb { min: [centre[0] - 2.0, centre[1] - 2.0, centre[2] - 2.0], max: [centre[0] + 2.0, centre[1] + 2.0, centre[2] + 2.0] };
+                        scene.near(&area).any(|e| {
+                            let d: f64 = (0..3).map(|i| (e.pos[i] - centre[i]).powi(2)).sum();
+                            e.id != id && Some(e.ty) == ty && d < 4.0 && self.mobs.list.get(&e.id).is_some_and(|o| mob::brain::tasks::coming_through_door(o, pos))
+                        })
+                    };
+                    if !used && self.mob_door(id, pos, open) {
+                        region.invalidate(pos[0], pos[2]);
                     }
                 }
                 Action::SetBlockClients { pos: [x, y, z], state } => {

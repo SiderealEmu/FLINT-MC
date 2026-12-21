@@ -301,6 +301,12 @@ impl Runtime {
     pub fn enable_all(&mut self, host: &mut (dyn Host + 'static)) {
         let deadline = self.deadline;
         for p in &mut self.plugins {
+            // Its store, as it is on disk now: the plugins may have been loaded a while ago
+            // (in a live update, while the old server's plugins were still running and
+            // saving).
+            if let Some(file) = p.store.data().storage_file.clone() {
+                p.store.data_mut().load_storage(file);
+            }
             match call(p, host, deadline, None, |b, s| b.call_enable(s)) {
                 Some(Ok(())) => {
                     p.enabled = true;

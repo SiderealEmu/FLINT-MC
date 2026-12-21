@@ -68,9 +68,11 @@ impl Sim {
         if let Some(nbt) = &b.nbt {
             let now = self.world.get_block(pos[0], pos[1], pos[2]);
             if let Some(ty) = crate::data::block_entities::of_block(registry().block_of(now).name) {
-                // Vanilla loads the block entity from the tag alone; a command block's
-                // missing fields then take their defaults (the others keep Flint's merge).
-                let mut c: Compound = if ty == "command_block" { Compound::new() } else { self.world.block_entity(pos[0], pos[1], pos[2]).unwrap_or_default() };
+                // Vanilla loads the block entity from the tag alone; a command block's,
+                // structure block's or jigsaw's missing fields then take their defaults (the
+                // others keep Flint's merge).
+                let alone = matches!(ty, "command_block" | "structure_block" | "jigsaw");
+                let mut c: Compound = if alone { Compound::new() } else { self.world.block_entity(pos[0], pos[1], pos[2]).unwrap_or_default() };
                 for (k, v) in nbt.0.iter() {
                     if !matches!(k.as_str(), "x" | "y" | "z" | "id") {
                         c.insert(k.clone(), v.clone());
@@ -81,8 +83,13 @@ impl Sim {
                 if ty == "command_block" {
                     self.command_block_loaded(pos, was_auto);
                 }
-                self.send_block_changes();
-                self.broadcast(Event::BlockEntityData { x: pos[0], y: pos[1], z: pos[2], state: now, ty, data: Arc::new(c) });
+                if matches!(ty, "structure_block" | "jigsaw") {
+                    // Stores what vanilla's `loadAdditional` makes of it and tells clients.
+                    self.game_master_block_loaded(pos);
+                } else {
+                    self.send_block_changes();
+                    self.broadcast(Event::BlockEntityData { x: pos[0], y: pos[1], z: pos[2], state: now, ty, data: Arc::new(c) });
+                }
                 affected = true;
             }
         }
@@ -310,8 +317,12 @@ impl Sim {
                 if ty == "command_block" {
                     self.command_block_loaded(i.pos, None);
                 }
-                self.send_block_changes();
-                self.broadcast(Event::BlockEntityData { x: i.pos[0], y: i.pos[1], z: i.pos[2], state: now, ty, data: Arc::new(c) });
+                if matches!(ty, "structure_block" | "jigsaw") {
+                    self.game_master_block_loaded(i.pos);
+                } else {
+                    self.send_block_changes();
+                    self.broadcast(Event::BlockEntityData { x: i.pos[0], y: i.pos[1], z: i.pos[2], state: now, ty, data: Arc::new(c) });
+                }
             }
             self.set_block_flags(i.pos, i.state, flags);
         }

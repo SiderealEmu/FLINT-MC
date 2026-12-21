@@ -34,9 +34,10 @@ teleporting, carried blocks) and endermites, slimes and magma cubes (splitting),
 ghasts (fireballs you can bat back), striders (walking on lava, shivering out of it, their
 piglin and baby riders), saddles on pigs and striders, hoglins (charging and tossing,
 breeding, fleeing from warped fungus, turning into zoglins outside the Nether) and zoglins,
-the ender dragon, natural spawning, riding and jockeys.
+piglin brutes (anger shared with the piglins near them, opening and shutting doors, turning
+into zombified piglins), the ender dragon, natural spawning, riding and jockeys.
 
-- [ ] Nether mobs: piglins and bartering, piglin brutes
+- [ ] Nether mobs: piglins and bartering
 - [ ] Illagers and raids: pillagers, vindicators, evokers (fangs and vexes), illusioners,
   ravagers, patrols, Bad Omen and village raids
 - [ ] Water mobs: guardians, elder guardians, dolphins, squid, glow squid, cod, salmon,
@@ -131,10 +132,15 @@ the ender dragon, natural spawning, riding and jockeys.
   respawn_radius (new players scatter around the world spawn)
 - [x] Scoreboard criteria for deaths, kills and team kills, and for a player's health, food,
   air, armor, experience and level; killed mobs lose their scores and leave their team
-- [ ] Structure blocks (saving and loading structures) and the jigsaw block editor
+- [x] Structure blocks (save, load, corner and data modes, by the editor or by redstone)
+  and the jigsaw block editor with its Generate button, on Java and Bedrock
+- [ ] Structure blocks on Bedrock: exporting a structure to a file and the Detect button
 - [x] `/item` with chiseled bookshelves, decorated pots, shelves and jukeboxes
 - [ ] Selectors finding mobs in other dimensions
-- [ ] `/place structure` and `/place jigsaw` in superflat worlds
+- [x] `/place structure` and `/place jigsaw` in superflat worlds
+- [ ] `/place` in a live world: fences, bars and wall torches of code-built structures
+  (swamp hut, stronghold) keep the connections vanilla leaves them with
+- [ ] Villages in new superflat worlds (vanilla's default flat preset generates them)
 - [ ] server.properties settings Flint still lacks: the management server,
   entity-broadcast-range-percentage, generate-structures and
   generator-settings, enforce-secure-profile, region-file-compression, sync-chunk-writes,

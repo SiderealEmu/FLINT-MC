@@ -438,6 +438,30 @@ impl NoiseBiomes {
         let y = (qy - self.min_qy).clamp(0, self.qh - 1);
         self.biomes[Self::idx(qx & 3, y, qz & 3)]
     }
+
+    /// The quart layers held: from..to.
+    pub fn layers(&self) -> (i32, i32) {
+        (self.min_qy, self.min_qy + self.qh)
+    }
+
+    /// `below`, these and `above` as one: each continues where the one before ends.
+    pub fn joined(below: Option<NoiseBiomes>, mid: &NoiseBiomes, above: Option<NoiseBiomes>) -> NoiseBiomes {
+        let mut biomes = Vec::with_capacity(mid.biomes.len() + below.as_ref().map_or(0, |n| n.biomes.len()) + above.as_ref().map_or(0, |n| n.biomes.len()));
+        let (mut min_qy, mut qh) = (mid.min_qy, mid.qh);
+        if let Some(n) = &below {
+            debug_assert_eq!(n.min_qy + n.qh, mid.min_qy);
+            biomes.extend_from_slice(&n.biomes);
+            min_qy = n.min_qy;
+            qh += n.qh;
+        }
+        biomes.extend_from_slice(&mid.biomes);
+        if let Some(n) = &above {
+            debug_assert_eq!(mid.min_qy + mid.qh, n.min_qy);
+            biomes.extend_from_slice(&n.biomes);
+            qh += n.qh;
+        }
+        NoiseBiomes { biomes, qh, min_qy }
+    }
 }
 
 /// `BiomeManager.obfuscateSeed`: the first 8 bytes (little endian) of SHA-256 of the seed.

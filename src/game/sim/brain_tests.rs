@@ -11,11 +11,11 @@ use crate::game::mob::brain::{Activity, Mem};
 use crate::game::mob::types_gen::id as ty;
 
 /// No wild mobs: a test's own mobs are all there is.
-fn calm(s: &mut Sim) {
+pub(super) fn calm(s: &mut Sim) {
     s.rules.set("spawn_mobs", 0);
 }
 
-fn run(s: &mut Sim, n: u32) {
+pub(super) fn run(s: &mut Sim, n: u32) {
     for _ in 0..n {
         let g = s.world.game_time() + 1;
         s.world.set_game_time(g);
@@ -26,7 +26,7 @@ fn run(s: &mut Sim, n: u32) {
     }
 }
 
-fn nbt(s: &str) -> crate::nbt::Compound {
+pub(super) fn nbt(s: &str) -> crate::nbt::Compound {
     crate::command::snbt::parse_str(s).ok().unwrap().as_compound().unwrap().clone()
 }
 
@@ -44,7 +44,7 @@ fn velocities(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>) -> Vec<
 /// Let a zoglin at the origin fight the player `p` standing next to it until it has landed
 /// `hits` blows. Returns (tick, damage, velocities sent) of each. The player is healed
 /// and put back after every tick, so only the blows differ.
-fn blows(t: &mut Sim, z: i32, p: i32, rx: &mut tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>, hits: usize) -> Vec<(u32, f32, Vec<[f64; 3]>)> {
+pub(super) fn blows(t: &mut Sim, z: i32, p: i32, rx: &mut tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>, hits: usize) -> Vec<(u32, f32, Vec<[f64; 3]>)> {
     let mut out = Vec::new();
     velocities(rx);
     for tick in 0..6000 {
@@ -247,12 +247,12 @@ fn one_zoglin_in_five_starts_as_a_baby() {
 /// A hoglin that stays a hoglin in the Overworld.
 const HOGLIN: &str = "{IsImmuneToZombification:1b,PersistenceRequired:1b}";
 
-fn flat_dist(t: &Sim, id: i32, to: [f64; 3]) -> f64 {
+pub(super) fn flat_dist(t: &Sim, id: i32, to: [f64; 3]) -> f64 {
     let p = t.mobs.list[&id].pos;
     ((p[0] - to[0]).powi(2) + (p[2] - to[2]).powi(2)).sqrt()
 }
 
-fn of_type(t: &Sim, ty: u16) -> Vec<i32> {
+pub(super) fn of_type(t: &Sim, ty: u16) -> Vec<i32> {
     t.mobs.list.values().filter(|m| m.ty == ty).map(|m| m.id).collect()
 }
 
