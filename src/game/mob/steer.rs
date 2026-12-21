@@ -8,9 +8,12 @@
 //! server has it: the mount then runs the same rules here that a Java client runs there,
 //! from the stick and the jump key the rider holds (`travel_ridden`).
 
+use super::kinds::Kind;
 use super::scene::Ent;
+use super::types_gen::{id, meta};
 use super::vehicle::boat::key;
-use super::{Action, Cx, Mob, motion, wrap_degrees};
+use super::{Action, Cx, Mob, motion, sin, wrap_degrees};
+use crate::nbt::{Compound, Tag};
 
 /// Where a client that steers a vehicle says it went (Java `MOVE_VEHICLE`).
 #[derive(Clone, Copy, Debug)]
@@ -174,4 +177,89 @@ pub fn travel_ridden(m: &mut Mob, cx: &mut Cx, r: &Rider) {
     } else {
         m.vel = [0.0; 3];
     }
+}
+
+/// `ItemBasedSteering`: a pig or strider spurred on by the carrot or fungus on a stick its
+/// rider waves. How long the spurt lasts is the mob's boost time data (clients speed the
+/// mount up by it themselves).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Boost {
+    pub on: bool,
+    pub time: i32,
+}
+
+/// The boost of a pig or strider, and the index of its length in the mob's data.
+fn boost_of(m: &mut Mob) -> &mut Boost {
+    if !matches!(m.kind, Kind::Boost(_)) {
+        m.kind = Kind::Boost(Boost::default());
+    }
+    match &mut m.kind {
+        Kind::Boost(b) => b,
+        _ => unreachable!(),
+    }
+}
+
+fn boost_now(m: &Mob) -> Boost {
+    if let Kind::Boost(b) = m.kind { b } else { Boost::default() }
+}
+
+/// Where a pig or strider keeps `DATA_BOOST_TIME`.
+pub fn boost_index(ty: u16) -> Option<u8> {
+    match ty {
+        id::PIG => Some(meta::PIG_BOOST_TIME),
+        id::STRIDER => Some(meta::STRIDER_BOOST_TIME),
+        _ => None,
+    }
+}
+
+/// `ItemSteerable.boost`: starts a spurt of 7 to 35 seconds; not while one lasts.
+pub fn boost(m: &mut Mob) -> bool {
+    let Some(at) = boost_index(m.ty) else { return false };
+    if boost_now(m).on {
+        return false;
+    }
+    let total = m.rng.int(700 - 140 + 1) + 140;
+    *boost_of(m) = Boost { on: true, time: 0 };
+    m.data.set_int(at, total);
+    true
+}
+
+/// `tickBoost`, each tick a player steers it.
+pub fn tick_boost(m: &mut Mob) {
+    let Some(at) = boost_index(m.ty).filter(|_| boost_now(m).on) else { return };
+    let total = m.data.int(at);
+    let b = boost_of(m);
+    let was = b.time;
+    b.time += 1;
+    if was > total {
+        b.on = false;
+        m.data.set_int(at, 0);
+    }
+}
+
+/// `boostFactor`: up to 2.15 times as fast halfway through.
+pub fn boost_factor(m: &Mob) -> f32 {
+    let b = boost_now(m);
+    match boost_index(m.ty) {
+        Some(at) if b.on => 1.0 + 1.15 * sin(b.time as f32 / m.data.int(at) as f32 * std::f32::consts::PI),
+        _ => 1.0,
+    }
+}
+
+pub fn save_boost(m: &Mob, c: &mut Compound) {
+    let b = boost_now(m);
+    let mut s = Compound::new();
+    s.insert("boosting", Tag::Byte(b.on as i8));
+    s.insert("boost_time", Tag::Int(b.time));
+    s.insert("boost_time_total", Tag::Int(boost_index(m.ty).map_or(0, |at| m.data.int(at))));
+    c.insert("item_based_steering", Tag::Compound(s));
+}
+
+pub fn load_boost(m: &mut Mob, c: &Compound) {
+    let Some(at) = boost_index(m.ty) else { return };
+    let s = c.compound("item_based_steering");
+    let int = |k| s.and_then(|s| s.int(k)).unwrap_or(0) as i32;
+    let b = Boost { on: int("boosting") != 0, time: int("boost_time") };
+    m.data.set_int(at, if b.on { int("boost_time_total") } else { 0 });
+    *boost_of(m) = b;
 }

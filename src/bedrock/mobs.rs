@@ -698,6 +698,12 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
             let v = d.get(m::HORSE_ID_TYPE_VARIANT).as_int();
             out.put(key::MARK_VARIANT, META_T_I32, |b| b.zz32((v >> 8 & 255) % 5));
         }
+        if t.is_a(base::LLAMA) {
+            // The client draws as many chest columns as the llama is strong.
+            out.put(key::CONTAINER_STRENGTH, META_T_I32, |b| b.zz32(3));
+            out.put(key::STRENGTH, META_T_I32, |b| b.zz32(d.get(m::LLAMA_STRENGTH).as_int()));
+            out.put(key::STRENGTH_MAX, META_T_I32, |b| b.zz32(5));
+        }
     }
     if d.ty == ty::EVOKER {
         // BDS 1.26.71 (probe `evoker`): Casting while a spell runs, with the spell's particle
@@ -771,6 +777,9 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     let mut variant = None;
     if d.ty == ty::HORSE {
         variant = Some(d.get(m::HORSE_ID_TYPE_VARIANT).as_int() & 255);
+    }
+    if t.is_a(base::LLAMA) {
+        variant = Some(d.get(m::LLAMA_VARIANT).as_int());
     }
     if matches!(d.ty, ty::PIGLIN | ty::PIGLIN_BRUTE) {
         // Bedrock's piglins: variant 1 fights with what it holds, 0 shoots a crossbow.
