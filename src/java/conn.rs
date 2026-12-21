@@ -24,6 +24,7 @@ mod blockfx;
 mod cmd;
 mod plugin_blocks;
 mod plugin_screen;
+mod sounds;
 mod tune;
 
 /// Data shared by all Java connections, built once at startup.
@@ -2544,7 +2545,7 @@ impl Play {
                         b.var(0); // direct sound event: identifier, no fixed range
                         b.str(&format!("minecraft:{java}"));
                         b.bool(false);
-                        b.var(4); // SoundSource.BLOCKS
+                        b.var(sounds::sound_source(java));
                         b.i32_be((pos[0] * 8.0) as i32);
                         b.i32_be((pos[1] * 8.0) as i32);
                         b.i32_be((pos[2] * 8.0) as i32);

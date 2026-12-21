@@ -4178,6 +4178,7 @@ fn destroy_progress(world: &World, p: &Player, state: u16) -> f32 {
     if let Some(f) = p.effect(effect::MINING_FATIGUE) {
         speed *= 0.3f64.powi(f.amplifier as i32 + 1) as f32;
     }
+    speed *= p.attr(mob::types_gen::attr::BLOCK_BREAK_SPEED) as f32;
     let e = p.eye();
     let head = world.get_block(e[0].floor() as i32, e[1].floor() as i32, e[2].floor() as i32);
     if is_water(head) {

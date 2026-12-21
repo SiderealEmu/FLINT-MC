@@ -1339,7 +1339,7 @@ impl Sim {
         self.attached_update(state, p);
         self.schedule_block(p, kind::block(state), Self::button_ticks(state), prio::NORMAL);
         let name = registry().block_of(state).name;
-        self.play_block(p, Self::set_sound(name, "button", true), "button.click_on", kind::set_bool(state, "powered", true), 1.0, 0.6);
+        self.play_block_by(self.eng.actor, p, Self::set_sound(name, "button", true), "button.click_on", kind::set_bool(state, "powered", true), 1.0, 0.6);
         self.game_event_at(GameEvent::BlockActivate, p, GameCtx::maybe(self.eng.actor));
         true
     }
