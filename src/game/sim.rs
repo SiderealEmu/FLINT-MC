@@ -68,6 +68,9 @@ mod effects;
 mod fluids;
 mod hopper;
 mod maps;
+mod melee;
+#[cfg(test)]
+mod melee_tests;
 mod mobs;
 mod time;
 mod pistons;
@@ -183,6 +186,8 @@ pub struct Settings {
     pub natural_regeneration: bool,
     pub fall_damage: bool,
     pub show_death_messages: bool,
+    /// The fighting rules everyone plays by (`[combat]` in flint.toml).
+    pub combat: super::combat::Rules,
     /// Operators, whitelist and other command settings.
     pub cmd: CmdSettings,
     /// WebAssembly plugins.
@@ -196,7 +201,7 @@ pub use commands::CmdSettings;
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { max_players: 100, view_distance: 10, gamemode: 0, difficulty: 1, pvp: true, keep_inventory: false, natural_regeneration: true, fall_damage: true, show_death_messages: true, cmd: CmdSettings::default(), plugins: crate::plugin::Settings::default(), first_entity_id: 0 }
+        Settings { max_players: 100, view_distance: 10, gamemode: 0, difficulty: 1, pvp: true, keep_inventory: false, natural_regeneration: true, fall_damage: true, show_death_messages: true, combat: super::combat::Rules::java(), cmd: CmdSettings::default(), plugins: crate::plugin::Settings::default(), first_entity_id: 0 }
     }
 }
 
@@ -1011,9 +1016,10 @@ impl Sim {
                     self.broadcast(Event::Chat(line));
                 }
             }
-            ToGame::Swing { id } => {
-                if let Some(p) = self.players.get_mut(&id) {
+            ToGame::Swing { id, reset } => {
+                if let Some(p) = self.players.get_mut(&id).filter(|_| reset) {
                     p.attack_ticker = 0;
+                    p.melee.meter_armed = true;
                 }
                 self.broadcast(Event::Swing { id });
             }
@@ -1026,7 +1032,7 @@ impl Sim {
                 // after every click in reach and in the build range, so a client that guessed
                 // wrong is put right.
                 let d = self.world.dim();
-                let resend = face <= 5 && (d.min_y()..d.max_y()).contains(&y) && self.players.get(&id).is_some_and(|p| !p.dead && in_reach(p, x, y, z));
+                let resend = face <= 5 && (d.min_y()..d.max_y()).contains(&y) && self.players.get(&id).is_some_and(|p| !p.dead && in_reach(p, x, y, z, self.s.combat.block_reach_buffer));
                 // Whoever clicks is behind the game events the click causes.
                 self.eng.actor = Some(id);
                 self.use_item_on(id, hand, x, y, z, face, cursor, sneaking);
@@ -1359,6 +1365,7 @@ impl Sim {
         self.enter(p.snap.dim);
         p.last_held = (p.inv.selected, p.inv.held().id);
         p.snap.equipment = Arc::new(p.equipment());
+        p.melee.no_cooldown = !self.s.combat.cooldown;
         p.refresh_attrs();
         p.snap.look = Arc::new(p.look());
         let tags = p.shoulder.clone();
@@ -1479,6 +1486,7 @@ impl Sim {
         p.snap.pos = pos;
         p.moved = true;
         self.any_moved = true;
+        melee::note_move(p, old, pos, self.tick);
         // Steps, swimming, splashes and landings are heard (`Entity.move`).
         self.player_move_events(id, old, pos);
         self.movement_stats(id, old, pos);
@@ -1847,8 +1855,15 @@ impl Sim {
 
     fn tick_player(&mut self, id: i32) {
         self.tick_effects(id);
+        // A sneaking Bedrock player holds its shield up whenever it can: again once an axe's
+        // cooldown is over, or with a shield it took in hand while sneaking (Mojang's
+        // Bedrock server blocks again 5 seconds after the axe without a new sneak).
+        if self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Bedrock && p.env.sneaking && p.using.is_none() && !p.dead) {
+            self.bedrock_shield_sneak(id, true);
+        }
         let difficulty = self.s.difficulty;
         let regen = self.s.natural_regeneration;
+        let combat_rules = self.s.combat;
         let tick = self.tick;
         let world = self.world.clone();
         let Some(p) = self.players.get_mut(&id) else { return };
@@ -1864,6 +1879,7 @@ impl Sim {
             return;
         }
         p.attack_ticker = p.attack_ticker.saturating_add(1);
+        melee::melee_tick(p, &combat_rules);
         p.invulnerable = p.invulnerable.saturating_sub(1);
         p.impulse_grace = p.impulse_grace.saturating_sub(1);
         p.spawn_protection = p.spawn_protection.saturating_sub(1);
@@ -2106,7 +2122,7 @@ impl Sim {
     fn dig(&mut self, id: i32, action: Dig, x: i32, y: i32, z: i32) {
         let world = self.world.clone();
         let Some(p) = self.players.get_mut(&id) else { return };
-        if p.dead || p.gamemode == 3 || !in_reach(p, x, y, z) {
+        if p.dead || p.gamemode == 3 || !in_reach(p, x, y, z, self.s.combat.block_reach_buffer) {
             return;
         }
         let state = world.get_block(x, y, z);
@@ -2411,7 +2427,7 @@ impl Sim {
     fn use_item_on(&mut self, id: i32, hand: u8, x: i32, y: i32, z: i32, face: u8, cursor: [f32; 3], sneaking: bool) {
         let world = self.world.clone();
         let Some(p) = self.players.get_mut(&id) else { return };
-        if p.dead || !in_reach(p, x, y, z) || face > 5 {
+        if p.dead || !in_reach(p, x, y, z, self.s.combat.block_reach_buffer) || face > 5 {
             return;
         }
         // Spawn protection and the world border (vanilla `handleUseItemOn`: outside the
@@ -2768,7 +2784,7 @@ impl Sim {
         let state = self.world.get_block(x, y, z);
         let Some(item) = items::item_for_block(registry().block_index(state)) else { return };
         let Some(p) = self.players.get_mut(&id) else { return };
-        if p.dead || p.gamemode == 3 || !in_reach(p, x, y, z) {
+        if p.dead || p.gamemode == 3 || !in_reach(p, x, y, z, self.s.combat.block_reach_buffer) {
             return;
         }
         if let Some(i) = (0..9).find(|&i| p.inv.slots[i].id == item && !p.inv.slots[i].is_empty()) {
@@ -2796,82 +2812,7 @@ impl Sim {
         if self.mobs.list.contains_key(&target) || self.dragon_part(target).is_some() {
             return self.attack_mob(id, target);
         }
-        if id == target || !self.s.pvp {
-            return;
-        }
-        // A riptide spin attack hits with its own damage and the trident (`Player.attack`).
-        let spin = self.eng.spin_attack.take();
-        let Some(a) = self.players.get_mut(&id) else { return };
-        if a.dead || a.gamemode == 3 {
-            return;
-        }
-        let weapon = spin.as_ref().map_or_else(|| a.inv.held().clone(), |s| s.1.clone());
-        let info = weapon.info();
-        let mut damage = spin.as_ref().map_or_else(|| a.attr(super::attribute::ATTACK_DAMAGE) as f32, |s| s.0);
-        let sharp = weapon.enchantment("sharpness");
-        let mut bonus = if sharp > 0 { 0.5 * sharp as f32 + 0.5 } else { 0.0 };
-        let speed = (a.attr(super::attribute::ATTACK_SPEED) as f32).max(0.1);
-        let delay = 20.0 / speed;
-        let scale = ((a.attack_ticker as f32 + 0.5) / delay).clamp(0.0, 1.0);
-        a.attack_ticker = 0;
-        damage *= 0.2 + scale * scale * 0.8;
-        bonus *= scale;
-        let sprint_knock = scale > 0.9 && a.sprinting;
-        let crit = scale > 0.9 && a.fall_distance > 0.0 && !a.snap.pos.on_ground && !a.sprinting;
-        if crit {
-            damage *= 1.5;
-        }
-        let (apos, ayaw) = ([a.snap.pos.x, a.snap.pos.y, a.snap.pos.z], a.snap.pos.yaw);
-        let knock_ench = weapon.enchantment("knockback") as f32;
-        let survival = a.survival_like();
-        let Some(t) = self.players.get(&target) else { return };
-        if t.dead || t.gamemode == 3 {
-            return;
-        }
-        let tp = t.snap.pos;
-        let (dx, dy, dz) = (tp.x - apos[0], tp.y - apos[1], tp.z - apos[2]);
-        if dx * dx + dy * dy + dz * dz > 6.0 * 6.0 {
-            return; // out of reach (with room for latency)
-        }
-        let before = t.health;
-        if !self.hurt(target, damage + bonus, DamageKind::PlayerAttack, Some(id), 0.0) {
-            return;
-        }
-        self.dealt_stats(id, before - self.players.get(&target).map_or(0.0, |t| t.health.max(0.0)));
-        // Knockback: the base push from being hit, plus sprinting and the enchantment.
-        let t = self.players.get_mut(&target).unwrap();
-        let kres = t.attr(super::attribute::KNOCKBACK_RESISTANCE).clamp(0.0, 1.0);
-        let mut vel = [0.0, 0.0, 0.0];
-        let on_ground = tp.on_ground;
-        let push = |vel: &mut [f64; 3], strength: f64, x: f64, z: f64| {
-            let strength = strength * (1.0 - kres);
-            if strength <= 0.0 {
-                return;
-            }
-            let len = (x * x + z * z).sqrt().max(1e-5);
-            let (vx, vz) = (x / len * strength, z / len * strength);
-            *vel = [vel[0] / 2.0 - vx, if on_ground { (vel[1] / 2.0 + strength).min(0.4) } else { vel[1] }, vel[2] / 2.0 - vz];
-        };
-        push(&mut vel, 0.4, apos[0] - tp.x, apos[2] - tp.z);
-        let extra = sprint_knock as u8 as f32 + knock_ench;
-        if extra > 0.0 {
-            let r = (ayaw as f64).to_radians();
-            push(&mut vel, extra as f64 * 0.5, r.sin(), -r.cos());
-        }
-        t.send(Event::Velocity(vel));
-        if crit {
-            self.broadcast(Event::Crit { id: target });
-        }
-        let a = self.players.get_mut(&id).unwrap();
-        if sprint_knock {
-            a.sprinting = false;
-            a.refresh_attrs();
-        }
-        a.add_exhaustion(0.1);
-        if survival && info.weapon_damage > 0 {
-            let sel = a.inv.selected;
-            damage_item(a, sel, info.weapon_damage as u16);
-        }
+        self.attack_player(id, target)
     }
 
     /// Damage a player. Returns whether it took effect.
@@ -3652,12 +3593,22 @@ fn pos_f([x, y, z]: [i32; 3]) -> [f64; 3] {
     [x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5]
 }
 
-fn in_reach(p: &Player, x: i32, y: i32, z: i32) -> bool {
+/// `Player.canInteractWithBlock(pos, buffer)`: from the eyes to the block's cube, within
+/// the player's block reach plus the server's buffer ([combat] block_reach_buffer).
+fn in_reach(p: &Player, x: i32, y: i32, z: i32, buffer: f64) -> bool {
     let e = p.eye();
-    let (dx, dy, dz) = (x as f64 + 0.5 - e[0], y as f64 + 0.5 - e[1], z as f64 + 0.5 - e[2]);
-    // Vanilla allows block_interaction_range (4.5, creative 5) + 1 + leeway for latency.
-    let r = if p.gamemode == 1 { 8.0 } else { 7.0 };
-    dx * dx + dy * dy + dz * dz <= r * r && y >= MIN_Y
+    let lo = [x as f64, y as f64, z as f64];
+    let d = [0, 1, 2].map(|i| (lo[i] - e[i]).max(0.0).max(e[i] - lo[i] - 1.0));
+    let creative = p.gamemode == 1;
+    // Vanilla gives creative players +0.5 on the attribute. A Bedrock client reaches
+    // further than a Java one by itself (5 blocks, and 12 in creative): what its own client
+    // lets it do must not be refused.
+    let mut reach = p.attr(mob::types_gen::attr::BLOCK_INTERACTION_RANGE) + if creative { 0.5 } else { 0.0 };
+    if p.snap.edition == Edition::Bedrock {
+        reach = reach.max(if creative { 12.0 } else { 5.0 });
+    }
+    let r = reach + buffer;
+    d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < r * r && y >= MIN_Y
 }
 
 /// Vanilla `BlockBehaviour.getDestroyProgress`: the fraction of a block mined per tick.

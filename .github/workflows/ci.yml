@@ -126,6 +126,9 @@ jobs:
             echo "::warning::Mojang's Bedrock server could not be downloaded: testing Flint alone"
             ./bedrock_diff run -flint ../../target/release/flint -out out
           fi
+          # Fights between two Bedrock clients under Flint's default (Java) combat rules must
+          # give vanilla Java's damage and knockback (docs/combat.md).
+          ./bedrock_diff run -flint ../../target/release/flint -only pvpj -out out_pvpj
       - uses: actions/upload-artifact@v4
         if: always() && matrix.name == 'linux-x86_64'
         with:
