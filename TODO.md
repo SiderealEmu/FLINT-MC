@@ -90,7 +90,7 @@ into zombified piglins), the ender dragon, natural spawning, riding and jockeys.
   and vibrations; the warden itself is under Mobs)
 - [x] Monster spawners (spawn eggs set their mob)
 - [x] Trial spawners, vaults and ominous trials
-- [ ] Brushing suspicious sand and gravel
+- [x] Brushing suspicious sand and gravel
 - [ ] Conduits
 - [ ] Beehives: collecting honey and honeycomb
 - [ ] Mace smash attacks and spear attacks

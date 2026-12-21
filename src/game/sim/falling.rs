@@ -133,6 +133,10 @@ impl Sim {
     /// `FallingBlock.tick`: with nothing below, the block starts to fall.
     pub(super) fn falling_tick(&mut self, state: u16, p: P) -> bool {
         let Some(k) = fallable(state) else { return false };
+        if k == Fb::Brushable {
+            // `BrushableBlock.tick`: a block left alone covers itself up again (brush.rs).
+            self.brush_reset_tick(state, p);
+        }
         if is_free(self.bs(rel(p, DOWN))) && p[1] >= MIN_Y {
             let hurt = (k == Fb::Anvil).then_some((2.0, 40));
             if let Some(id) = self.start_falling(p, state, hurt) {

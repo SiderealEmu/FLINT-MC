@@ -281,6 +281,20 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   ([`src/bedrock/conn/bundle.rs`](../src/bedrock/conn/bundle.rs)): the game itself only
   knows the bundle as Java does, so a bundle filled from one edition is the same bundle
   for the other.
+- Brushing (both editions), ported from vanilla's brush item and brushable block
+  ([`src/game/sim/brush.rs`](../src/game/sim/brush.rs)). A brush held on a block sweeps
+  every ten ticks for up to ten seconds and stops when the player looks away or something
+  stands in the way; the bristles sound for the players nearby. Suspicious sand and gravel
+  count the strokes: the first rolls the block's loot table (with the brush and the
+  player's luck) and keeps the find, the first, third and sixth show more of it, and the
+  tenth drops it out of the face the brushing began on, leaves plain sand or gravel and
+  wears the brush by one (not in creative; adventure players cannot brush). A block left
+  alone for two seconds covers itself up again, two strokes every four ticks. How far a
+  block is brushed is not saved, as in vanilla. Bedrock clients send a tap for every
+  stroke instead of holding the use down; Flint follows Mojang's Bedrock server there (a
+  tap is one try at a stroke, the block's ten-tick pause decides, the sound plays at most
+  every nine ticks, the BrushableBlock actor tells the stage and the face) and was compared
+  with it packet by packet.
 - Redstone (both editions), ported from vanilla 26.4.1 with its block update order: block
   updates and shape updates in vanilla's order, scheduled block ticks with their priorities
   (saved with each chunk in vanilla's format), redstone wire (including its power update
@@ -981,6 +995,27 @@ identity, so a login naming a player who is already on the console is taken as a
   as it runs, where Flint hands out a new one when a bundle is shown again. Not done:
   item entities destroyed by lava, fire or cactus do not spill their contents yet (only
   explosions destroy items so far), and the bundle sounds are not checked by ear.
+- **Brushing.** [`tools/brush_bot.py`](../tools/brush_bot.py) (35 checks with two Java
+  players) runs unchanged against Flint and against a real vanilla 26.4.1 server and
+  passes on both: the stages suspicious sand shows after the first, third and sixth
+  stroke, the find and the brushed face in the block's data (the face as a byte), the
+  bristles only the other player hears, the tenth stroke with its level event and plain
+  sand left, the find lying in front of the brushed face, brush wear, one counted use per
+  click, letting go and looking away ending the brushing, gravel covering itself up
+  again, brushing from the top, the loot table rolled by the first stroke and saved as
+  the find, plain stone, a player in the way, adventure and creative. For Bedrock two
+  [`tools/bedrock_diff`](../tools/bedrock_diff) scripts (`brush`, `brushfast`) play the
+  same taps against Mojang's Bedrock server and Flint (17 checks, passing on both, block,
+  block actor, sound, level event and use-over packets compared field by field): one tap
+  per stroke to the end, the bystander seeing the arm and hearing every stroke, plain
+  stone, gravel covering itself up, the use running out after ten seconds, and a tap
+  every tick giving a stroke every ten ticks. Learned there: Mojang's server keeps
+  suspicious blocks "hanging" also when they rest on a block (the block ids now say so),
+  does not send the tapped block again after a brush tap, and names the block in its
+  plain state in the sound. Differences by design: a block that covered itself up still
+  names its face on Mojang's server (not always), Flint forgets it as Java does. Not
+  checked: the Bedrock item format inside the block actor and Bedrock's loot table names
+  for a block that was never brushed (blocks made by command hold no loot there).
 - **Redstone.** The block update engine was compared with a vanilla 26.4.1 server tick by
   tick: [`tools/parity/`](../tools/parity) builds the same contraptions in both (wire lines,
   repeaters, comparators, observers, torch burnout, clocks, powered blocks) and records every
