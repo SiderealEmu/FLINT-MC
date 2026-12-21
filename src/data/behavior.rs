@@ -78,7 +78,13 @@ fn table() -> &'static Table {
         // the order of the blocks' state ids, so a template's row is found by its rank.
         let r = crate::data::blocks::registry();
         let mut states: Vec<State> = states;
-        r.extend_states(&mut states);
+        r.extend_forms(&mut states);
+        // (All but the note a note block plays on them: that is their material's.)
+        for s in r.vanilla_states..r.state_count() {
+            if let Some(template) = r.template_of(s as u16) {
+                states[s].instrument = states[template as usize].instrument;
+            }
+        }
         for (_, template, _) in r.custom() {
             let rank = r.blocks[..r.vanilla_blocks].iter().filter(|b| b.base < template).count();
             blocks.push(blocks[rank]);

@@ -67,8 +67,8 @@ fn faces() -> &'static Faces {
         let o = 4 + n * 12;
         let partial = u32_at(o);
         let pairs = out[o + 4..o + 4 + partial * partial.div_ceil(8)].to_vec();
-        // Blocks plugins add have their templates' faces.
-        registry().extend_states(&mut face);
+        // Blocks plugins add have the faces of the block they have the form of.
+        registry().extend_forms(&mut face);
         Faces { face, partial, pairs }
     })
 }

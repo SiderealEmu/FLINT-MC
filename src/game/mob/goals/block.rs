@@ -25,13 +25,28 @@ pub struct MoveToBlock {
     pub stand_above: bool,
     /// `shouldRecalculatePath`: a new path every this many ticks of trying.
     pub recalc_every: i32,
+    /// `acceptedDistance`: how near the middle of the target counts as there.
+    pub accept: f64,
 }
 
 pub type Valid = fn(&Mob, &Cx, [i32; 3]) -> bool;
 
 impl MoveToBlock {
     pub fn new(speed: f64, range: i32, vrange: i32) -> MoveToBlock {
-        MoveToBlock { speed, range, vrange, vstart: 0, next_start: 0, try_ticks: 0, max_stay: 0, pos: [0; 3], reached: false, stand_above: true, recalc_every: 40 }
+        MoveToBlock {
+            speed,
+            range,
+            vrange,
+            vstart: 0,
+            next_start: 0,
+            try_ticks: 0,
+            max_stay: 0,
+            pos: [0; 3],
+            reached: false,
+            stand_above: true,
+            recalc_every: 40,
+            accept: 1.0,
+        }
     }
     /// `canUse` with `nextStartTick` given as ticks to wait next time.
     pub fn can_use(&mut self, m: &mut Mob, cx: &Cx, next: i32, valid: Valid) -> bool {
@@ -61,12 +76,12 @@ impl MoveToBlock {
         let r = m.rng.int(1200) + 1200;
         self.max_stay = m.rng.int(r) + 1200;
     }
-    /// `tick` with `acceptedDistance` 1.
+    /// `tick`.
     pub fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
         let t = self.target();
         let c = [t[0] as f64 + 0.5, t[1] as f64 + 0.5, t[2] as f64 + 0.5];
         let d2 = (c[0] - m.pos[0]).powi(2) + (c[1] - m.pos[1]).powi(2) + (c[2] - m.pos[2]).powi(2);
-        if d2 >= 1.0 {
+        if d2 >= self.accept * self.accept {
             self.reached = false;
             self.try_ticks += 1;
             if self.try_ticks % self.recalc_every == 0 {
@@ -83,7 +98,7 @@ impl MoveToBlock {
     }
     /// `findNearestBlock`: rings outwards from the mob, layer by layer (0, 1, -1, 2, -2...
     /// starting at `vstart`), checking the block below each spot.
-    fn find_nearest(&mut self, m: &Mob, cx: &Cx, valid: Valid) -> bool {
+    pub fn find_nearest(&mut self, m: &Mob, cx: &Cx, valid: Valid) -> bool {
         let b = m.block_pos();
         let mut y = self.vstart;
         while y <= self.vrange {

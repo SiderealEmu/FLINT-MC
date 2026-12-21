@@ -1493,6 +1493,7 @@ pub fn core_package(speed: f32) -> Prio {
         (0, timed(PanicTrigger)),
         (0, wake_up()),
         (0, react_to_bell()),
+        (0, set_raid_status()),
         (0, validate_nearby_poi(villager::holds, Mem::JobSite)),
         (0, validate_nearby_poi(job_site_test, Mem::PotentialJobSite)),
         (1, tasks::move_to_target_sink()),
@@ -1882,10 +1883,178 @@ impl Run for VillagerMakeLove {
 /// `ReactToBell`: a villager that heard a bell hides (once there are raids: unless one is
 /// going on there).
 fn react_to_bell() -> Box<dyn Task> {
-    one_shot(&[(Mem::HeardBellTime, Present)], |m, _cx| {
-        m.ai.mind.set_activity_if_possible(Activity::Hide);
+    one_shot(&[(Mem::HeardBellTime, Present)], |m, cx| {
+        // In a raid the bell does not send villagers into hiding (they have the raid's).
+        if cx.scene.raid_at(m.block_pos()).is_none() {
+            m.ai.mind.set_activity_if_possible(Activity::Hide);
+        }
         true
     })
+}
+
+// ----- raids -----
+
+/// `SetRaidStatus` (core, 1 tick in 20): near a raid, the villager's activity, and the one
+/// it falls back to, become RAID once a wave is in the village, PRE_RAID before the first
+/// wave and between waves.
+fn set_raid_status() -> Box<dyn Task> {
+    one_shot(&[], |m, cx| {
+        if m.rng.int(20) != 0 {
+            return false;
+        }
+        if let Some(r) = cx.scene.raid_at(m.block_pos()) {
+            let a = if r.has_first_wave_spawned() && !r.between_waves { Activity::Raid } else { Activity::PreRaid };
+            m.ai.mind.set_default_activity(a);
+            m.ai.mind.set_activity_if_possible(a);
+        }
+        true
+    })
+}
+
+/// `ResetRaidStatus` (1 tick in 20): once the raid is gone, stopped or lost, back to the
+/// day's schedule.
+fn reset_raid_status() -> Box<dyn Task> {
+    one_shot(&[], |m, cx| {
+        if m.rng.int(20) != 0 {
+            return false;
+        }
+        if cx.scene.raid_at(m.block_pos()).is_none_or(|r| r.is_stopped() || r.is_loss()) {
+            m.ai.mind.set_default_activity(Activity::Idle);
+            villager::update_activity_from_schedule(m, cx);
+        }
+        true
+    })
+}
+
+/// `RingBell`: near the bell of its meeting point (within 3 blocks), 1 tick in 20 it
+/// rings it.
+fn ring_bell() -> Box<dyn Task> {
+    one_shot(&[(Mem::MeetingPoint, Present)], |m, cx| {
+        if m.rng.float() <= 0.95 {
+            return false;
+        }
+        if let Some((_, p)) = global(m, Mem::MeetingPoint)
+            && dist_sqr(p, m.block_pos()) < 9
+        {
+            cx.push(Action::RingBell { pos: p, by: m.id });
+        }
+        true
+    })
+}
+
+/// `MoveToSkySeeingSpot.hasNoBlocksAbove`: the block sees the sky and nothing that stops
+/// movement stands above the villager's feet there.
+fn open_sky(m: &Mob, cx: &Cx, p: [i32; 3]) -> bool {
+    nav::can_see_sky(cx.view, p) && cx.view.height(crate::game::mob::view::HM_MOTION_BLOCKING, p[0], p[2]) as f64 <= m.pos[1]
+}
+
+/// `MoveToSkySeeingSpot`: under a roof, walk to the first of 10 random blocks within 10
+/// that has open sky above.
+fn move_to_sky_seeing_spot(speed: f32) -> Box<dyn Task> {
+    one_shot(&[(Mem::WalkTarget, Absent)], move |m, cx| {
+        let at = m.block_pos();
+        if nav::can_see_sky(cx.view, at) {
+            return false;
+        }
+        for _ in 0..10 {
+            let p = [at[0] + m.rng.int(20) - 10, at[1] + m.rng.int(6) - 3, at[2] + m.rng.int(20) - 10];
+            if open_sky(m, cx, p) {
+                m.ai.mind.set(Mem::WalkTarget, Val::Walk(WalkTarget::point(bottom_center(p), speed, 0)));
+                break;
+            }
+        }
+        true
+    })
+}
+
+/// `raidExistsAndNotVictory` (which, despite its name, asks for a won raid).
+fn raid_won(m: &Mob, cx: &Cx) -> bool {
+    cx.scene.raid_at(m.block_pos()).is_some_and(|r| r.is_victory())
+}
+
+/// `raidExistsAndActive`: a raid going on.
+fn raid_on(m: &Mob, cx: &Cx) -> bool {
+    cx.scene.raid_at(m.block_pos()).is_some_and(|r| r.active && !r.is_victory() && !r.is_loss())
+}
+
+/// `CelebrateVillagersSurvivedRaid(600, 600)`: out under the sky after a won raid, for 30
+/// seconds or until the raid is over, it cheers 1 tick in 100 and sets off a firework 1
+/// tick in 200.
+struct CelebrateSurvivedRaid {
+    raid: Option<i32>,
+}
+
+/// `FireworkExplosion.DEFAULT_COLOR_TINTS`, in dye order.
+const FIREWORK_TINTS: [i32; 16] =
+    [15790320, 15435844, 12801229, 6719955, 14602026, 4312372, 14188952, 4408131, 11250603, 2651799, 8073150, 2437522, 5320730, 3887386, 11743532, 1973019];
+
+impl Run for CelebrateSurvivedRaid {
+    fn conds(&self) -> &[(Mem, Status)] {
+        &[]
+    }
+    fn duration(&self) -> (i32, i32) {
+        (600, 600)
+    }
+    fn can_start(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        let at = m.block_pos();
+        let raid = cx.scene.raid_at(at);
+        self.raid = raid.map(|r| r.id);
+        raid.is_some_and(|r| r.is_victory()) && open_sky(m, cx, at)
+    }
+    fn can_continue(&mut self, _m: &mut Mob, cx: &mut Cx) -> bool {
+        self.raid.and_then(|id| cx.scene.raid(id)).is_some_and(|r| !r.is_stopped())
+    }
+    fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
+        if m.rng.int(100) == 0 {
+            // `playCelebrateSound`; Bedrock's villagers celebrate without a sound.
+            let pitch = crate::game::mob::combat::voice_pitch(m);
+            crate::game::mob::combat::mob_sound(m, cx, "entity.villager.celebrate", "", 1.0, pitch);
+        }
+        if m.rng.int(200) == 0 && open_sky(m, cx, m.block_pos()) {
+            let color = FIREWORK_TINTS[m.rng.int(16) as usize];
+            let flight = m.rng.int(3);
+            let mut star = crate::nbt::Compound::new();
+            star.insert("shape", crate::nbt::Tag::String("burst".into()));
+            star.insert("colors", crate::nbt::Tag::IntArray(vec![color]));
+            star.insert("fade_colors", crate::nbt::Tag::IntArray(Vec::new()));
+            star.insert("has_trail", crate::nbt::Tag::Byte(0));
+            star.insert("has_twinkle", crate::nbt::Tag::Byte(0));
+            let mut fw = crate::nbt::Compound::new();
+            fw.insert("flight_duration", crate::nbt::Tag::Byte(flight as i8));
+            fw.insert("explosions", crate::nbt::Tag::List(10, vec![crate::nbt::Tag::Compound(star)]));
+            let mut item = ItemStack::new(crate::data::items::item_id("firework_rocket").unwrap_or(0), 1);
+            item.set_component("fireworks", crate::nbt::Tag::Compound(fw));
+            let mut rocket = crate::game::mob::projectile::firework([m.pos[0], m.eye()[1], m.pos[2]], item);
+            crate::game::mob::projectile::set_owner(&mut rocket, Some((m.id, m.uuid, false)));
+            cx.push(Action::Spawn(crate::game::mob::Spawned(Box::new(rocket))));
+        }
+    }
+    fn stop(&mut self, m: &mut Mob, cx: &mut Cx) {
+        self.raid = None;
+        villager::update_activity_from_schedule(m, cx);
+    }
+}
+
+/// `getPreRaidPackage`: ring the bell, and hurry to the meeting point or about the village.
+pub fn pre_raid_package(speed: f32) -> Prio {
+    vec![
+        (0, ring_bell()),
+        (0, run_one(vec![(walk_to_block_memory(Mem::MeetingPoint, speed * 1.5, 2, 150, 200), 6), (village_bound_stroll(speed * 1.5, 10, 7), 2)])),
+        minimal_look(),
+        (99, reset_raid_status()),
+    ]
+}
+
+/// `getRaidPackage`: hide in a bed's house while raiders are about; once the raid is won,
+/// come out under the sky and celebrate.
+pub fn raid_package(speed: f32) -> Prio {
+    vec![
+        (0, super::trigger_if_cx(raid_won, run_one(vec![(move_to_sky_seeing_spot(speed), 5), (village_bound_stroll(speed * 1.1, 10, 7), 2)]))),
+        (0, timed(CelebrateSurvivedRaid { raid: None })),
+        (2, super::trigger_if_cx(raid_on, locate_hiding_place(24, speed * 1.4, 1))),
+        minimal_look(),
+        (99, reset_raid_status()),
+    ]
 }
 
 /// `getHidePackage`: run to a bed nearby and stay there for 15 seconds.
