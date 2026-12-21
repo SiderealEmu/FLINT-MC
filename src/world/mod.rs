@@ -1066,12 +1066,12 @@ impl World {
     /// Set a block and update light; returns the previous state, or None if out of
     /// range or unchanged.
     pub fn set_block(&self, x: i32, y: i32, z: i32, state: u16) -> Option<u16> {
-        if !self.dim.contains_y(y) || state as usize >= ids::JAVA_STATE_COUNT {
+        let r = registry();
+        if !self.dim.contains_y(y) || state as usize >= r.state_count() {
             return None;
         }
         let center = ChunkPos::of_block(x, z);
         let center_live = self.live(center);
-        let r = registry();
         // Most changes (redstone power, crop age, fluid levels) leave light alone: then only
         // this chunk is touched (vanilla `LightEngine.hasDifferentLightProperties`).
         let cur = center_live.chunk.read().get(x & 15, y - MIN_Y, z & 15);

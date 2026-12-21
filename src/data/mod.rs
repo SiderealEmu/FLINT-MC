@@ -28,7 +28,25 @@ static J2B_RAW: &[u8] = include_bytes!("../../assets/java_to_bedrock_blocks.bin"
 /// Java block state id -> Bedrock network block hash.
 pub fn java_to_bedrock() -> &'static [u32] {
     static T: OnceLock<Vec<u32>> = OnceLock::new();
-    T.get_or_init(|| J2B_RAW.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect())
+    T.get_or_init(|| {
+        let mut t: Vec<u32> = J2B_RAW.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect();
+        // Blocks plugins add are blocks of their own on Bedrock too: the hash of their name.
+        t.extend(blocks::registry().custom().map(|(c, _, _)| bedrock_block_hash(c.name)));
+        t
+    })
+}
+
+/// The network hash Bedrock gives a block state without properties: FNV-1a over its
+/// little-endian NBT `{name: <id>, states: {}}`, as for every vanilla state in the table.
+pub fn bedrock_block_hash(id: &str) -> u32 {
+    let mut d = vec![0x0a, 0, 0, 0x08, 4, 0];
+    d.extend_from_slice(b"name");
+    d.extend_from_slice(&(id.len() as u16).to_le_bytes());
+    d.extend_from_slice(id.as_bytes());
+    d.extend_from_slice(&[0x0a, 6, 0]);
+    d.extend_from_slice(b"states");
+    d.extend_from_slice(&[0, 0]);
+    d.iter().fold(0x811c_9dc5u32, |h, &b| (h ^ b as u32).wrapping_mul(0x0100_0193))
 }
 
 /// Bedrock network block hash -> Java block state id (first match wins).
