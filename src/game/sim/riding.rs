@@ -110,6 +110,19 @@ impl Sim {
             v.passengers.push(passenger);
         }
         self.update_controller(vehicle);
+        // `AbstractHorse.addPassenger`: whoever gets on looks where the mount does. (Java
+        // clients turn themselves as well; a Bedrock player keeps looking where they did.)
+        let v = &self.mobs.list[&vehicle];
+        if v.t.is_a(mob::types_gen::base::ABSTRACTHORSE) {
+            let (yaw, pitch) = (v.yaw, v.pitch);
+            if let Some(p) = self.players.get_mut(&passenger) {
+                if p.snap.bedrock.is_none() {
+                    (p.snap.pos.yaw, p.snap.pos.pitch) = (yaw, pitch);
+                }
+            } else if let Some(m) = self.mobs.list.get_mut(&passenger) {
+                (m.yaw, m.pitch) = (yaw, pitch);
+            }
+        }
         // ServerPlayer.startRiding: on the seat now, and the client is told where.
         if is_player {
             if let Some(pos) = self.seat_position(vehicle, passenger)
@@ -247,21 +260,26 @@ impl Sim {
     }
 
     /// `getControllingPassenger` for mobs: the first passenger steers when it is a mob with AI
-    /// (players steer only vehicles that let them, which come with those vehicles).
+    /// (players steer only vehicles that let them).
     fn update_controller(&mut self, vehicle: i32) {
         let first = self.mobs.list.get(&vehicle).and_then(|v| v.passengers.first().copied());
         // Mob.getControllingPassenger: the first passenger if it is a mob (with AI or not) and
         // the vehicle has AI.
         let mob_rider = first.is_some_and(|f| self.mobs.list.contains_key(&f));
         let player_rider = first.is_some_and(|f| self.players.contains_key(&f));
+        let hands = first.and_then(|f| self.players.get(&f)).map_or([0; 2], |p| [p.inv.held().id, p.inv.slots[inventory::OFFHAND].id]);
         if let Some(v) = self.mobs.list.get_mut(&vehicle) {
             // AbstractBoat.getControllingPassenger: a player in the first seat steers, and
             // the player's client moves the vehicle.
-            if player_rider && v.b.player_controlled(v) {
+            if player_rider && v.b.player_controlled(v, hands) {
                 v.controller = first;
                 v.controlled_by_mob = false;
+                if v.t.has(MobType::LIVING) && v.steer.is_none() {
+                    v.steer = Some(Box::default());
+                }
                 return;
             }
+            v.steer = None;
             let was_player = v.controller.is_some() && !v.controlled_by_mob;
             let steers = mob_rider && !v.no_ai && v.t.has(MobType::LIVING);
             v.controller = if steers { first } else { None };
@@ -348,6 +366,11 @@ impl Sim {
                 stack.extend(self.passengers_of(p).into_iter().rev().map(|q| (p, q)));
             }
         }
+        // A saddle put on or taken off, a stick in the hand: who steers may change any time.
+        let ridden: Vec<i32> = self.players.values().filter_map(|p| p.vehicle).collect();
+        for v in ridden {
+            self.update_controller(v);
+        }
         // Mobs whose vehicle is gone get off.
         let orphans: Vec<i32> = self
             .mobs
@@ -429,11 +452,11 @@ impl Sim {
                 m.pos = pos;
                 m.tracker.base = pos; // riders send no moves: a new viewer gets the seat
                 m.fall_distance = 0.0;
-                // Chicken.positionRider: the rider turns its body with the chicken; then
+                // Chicken.positionRider, AbstractHorse.positionRider: the rider turns its body with the chicken; then
                 // AbstractSkeleton.rideTick: a skeleton steering its mount turns with it.
                 let skeleton = m.t.is_a(mob::types_gen::base::ABSTRACTSKELETON);
                 let turn = self.mobs.list.get(&vehicle).filter(|v| {
-                    v.ty == mob::types_gen::id::CHICKEN
+                    v.b.turns_rider_body(v)
                         || (skeleton && v.t.is_a(mob::types_gen::base::PATHFINDERMOB) && v.controlled_by_mob && v.controller == Some(passenger))
                 });
                 if let Some(yaw) = turn.map(|v| v.body_yaw) {

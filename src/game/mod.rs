@@ -183,6 +183,8 @@ pub enum Blast {
     WindCharge,
     /// `BreezeWindCharge`: no damage, knockback x1, triggers blocks only with mob griefing.
     BreezeWindCharge,
+    /// Wind Burst (its level): like a wind charge's with more push.
+    WindBurst(u8),
 }
 
 impl Blast {
@@ -192,6 +194,12 @@ impl Blast {
     pub(crate) fn knockback(self) -> f32 {
         match self {
             Blast::WindCharge => 1.22,
+            Blast::WindBurst(level) => match level {
+                0 | 1 => 1.2,
+                2 => 1.75,
+                3 => 2.2,
+                n => 1.5 + 0.35 * (n - 1) as f32,
+            },
             _ => 1.0,
         }
     }
@@ -203,7 +211,7 @@ impl Blast {
     pub fn look(self) -> (&'static str, &'static str, &'static str, bool) {
         match self {
             Blast::Normal => ("minecraft:explosion", "minecraft:explosion_emitter", "minecraft:entity.generic.explode", true),
-            Blast::WindCharge => ("minecraft:gust_emitter_small", "minecraft:gust_emitter_large", "minecraft:entity.wind_charge.wind_burst", false),
+            Blast::WindCharge | Blast::WindBurst(_) => ("minecraft:gust_emitter_small", "minecraft:gust_emitter_large", "minecraft:entity.wind_charge.wind_burst", false),
             Blast::BreezeWindCharge => ("minecraft:gust_emitter_small", "minecraft:gust_emitter_large", "minecraft:entity.breeze.wind_burst", false),
         }
     }
@@ -645,9 +653,13 @@ pub enum ToGame {
     /// The keys held by a player whose client leaves the boat it steers to the server
     /// (`mob::vehicle::boat::key` bits; Bedrock clients that do not predict their vehicle).
     SteerBoat { id: i32, keys: u8 },
-    /// The walking keys a player holds changed (Java `PLAYER_INPUT`, Bedrock's move vector
-    /// while riding): `mob::vehicle::boat::key` bits.
-    Input { id: i32, keys: u8 },
+    /// The walking and jump keys a player holds changed (Java `PLAYER_INPUT`, Bedrock's move
+    /// vector while riding): `mob::vehicle::boat::key` bits, and how far the stick goes left
+    /// and ahead. `server`: the client leaves moving the mount it steers to the server.
+    Input { id: i32, keys: u8, stick: [f32; 2], server: bool },
+    /// The player let go of the jump key on a mount that jumps, with this charge (Java
+    /// `START_RIDING_JUMP`).
+    RideJump { id: i32, scale: i32 },
     /// Which paddles of the boat the player steers are moving (Java `PADDLE_BOAT`, Bedrock
     /// paddling input flags).
     Paddle { id: i32, left: bool, right: bool },
@@ -691,7 +703,7 @@ impl ToGame {
             ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::Swing { id, .. } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::SelectTrade { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } | ToGame::FormAnswer { id, .. } => Some(*id),
             ToGame::Loaded { id } | ToGame::LeaveBed { id } | ToGame::Dismount { id } | ToGame::VehicleInventory { id } | ToGame::Act { id, .. } | ToGame::RequestStats { id } | ToGame::SetCommandBlock { id, .. } => Some(*id),
             ToGame::SetStructureBlock { id, .. } | ToGame::SetJigsawBlock { id, .. } | ToGame::JigsawGenerate { id, .. } | ToGame::SetTestBlock { id, .. } | ToGame::TestInstanceAction { id, .. } => Some(*id),
-            ToGame::MoveVehicle { id, .. } | ToGame::Paddle { id, .. } | ToGame::SteerBoat { id, .. } | ToGame::Input { id, .. } | ToGame::CartCommand { id, .. } | ToGame::LookAt { id, .. } => Some(*id),
+            ToGame::MoveVehicle { id, .. } | ToGame::Paddle { id, .. } | ToGame::SteerBoat { id, .. } | ToGame::Input { id, .. } | ToGame::RideJump { id, .. } | ToGame::CartCommand { id, .. } | ToGame::LookAt { id, .. } => Some(*id),
             ToGame::Join { .. } | ToGame::SetSkin { .. } | ToGame::Save { .. } | ToGame::Stop { .. } | ToGame::ServerCommand { .. } | ToGame::Freeze { .. } | ToGame::Thaw | ToGame::Discard { .. } | ToGame::Management { .. } => None,
         }
     }

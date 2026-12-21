@@ -7,6 +7,8 @@
 
 use super::super::kinds::{Behavior, Interact, Kind};
 use super::super::scene::Ent;
+pub use super::super::steer::ClientMove;
+use super::super::steer;
 use super::super::types_gen::{base, meta};
 use super::super::view::{self, BlockView};
 use super::super::{Action, Cx, Damage, Mob, fluid, motion};
@@ -37,25 +39,14 @@ const GRAVITY: f64 = 0.04;
 /// Slots of a chest boat.
 pub const CHEST_SLOTS: usize = 27;
 
-/// A move the steering player's client made (Java `MOVE_VEHICLE`, Bedrock's vehicle part of
-/// `PlayerAuthInput`), waiting for the boat's tick.
-#[derive(Clone, Copy, Debug)]
-pub struct ClientMove {
-    pub player: i32,
-    pub pos: [f64; 3],
-    pub yaw: f32,
-    pub pitch: f32,
-    /// On the ground as the client saw it; `None` leaves it to the server's own collision
-    /// check (Bedrock's flag is unreliable in a vehicle).
-    pub on_ground: Option<bool>,
-}
-
-/// Steering keys (vanilla's `inputLeft`/`inputRight`/`inputUp`/`inputDown`).
+/// Steering keys (vanilla's `inputLeft`/`inputRight`/`inputUp`/`inputDown`; the jump key is
+/// for living mounts).
 pub mod key {
     pub const LEFT: u8 = 1;
     pub const RIGHT: u8 = 2;
     pub const UP: u8 = 4;
     pub const DOWN: u8 = 8;
+    pub const JUMP: u8 = 16;
 }
 
 /// A boat's own state.
@@ -414,44 +405,16 @@ fn client_moves(m: &mut Mob, b: &mut Boat, cx: &mut Cx, moves: Vec<ClientMove>) 
             continue;
         }
         let old = m.pos;
-        let far = [mv.pos[0] - first_good[0], mv.pos[1] - first_good[1], mv.pos[2] - first_good[2]];
-        let moved2 = far[0] * far[0] + far[1] * far[1] + far[2] * far[2];
-        let vel2 = m.vel[0] * m.vel[0] + m.vel[1] * m.vel[1] + m.vel[2] * m.vel[2];
-        if moved2 - vel2 > 100.0 {
-            // "moved too quickly"
-            cx.push(Action::VehiclePos { player: mv.player, vehicle: m.id });
+        if !steer::follow(m, cx, &mv, first_good) {
             continue;
         }
-        let old_box = m.bb();
-        let was_clear = motion::colliders_at(m, cx.view, cx.scene, &old_box).is_empty();
-        motion::do_move(m, cx, [mv.pos[0] - old[0], mv.pos[1] - old[1], mv.pos[2] - old[2]]);
-        // The vertical difference is never held against the client (vanilla's check
-        // `yDist > -0.5 || yDist < 0.5` is always true).
-        let (xd, zd) = (mv.pos[0] - m.pos[0], mv.pos[2] - m.pos[2]);
-        let fail = xd * xd + zd * zd > 0.0625;
-        // isEntityCollidingWithAnythingNew: something in the box the client asks for that
-        // the old box did not touch.
-        let new_box = motion::deflate(&m.bb_at(mv.pos), 1.0e-5_f32 as f64);
-        let old_small = motion::deflate(&old_box, 1.0e-5_f32 as f64);
-        let new_hit = motion::colliders_at(m, cx.view, cx.scene, &new_box).iter().any(|o| !o.intersects(&old_small));
-        m.yaw = super::super::wrap_degrees(mv.yaw);
-        m.pitch = super::super::wrap_degrees(mv.pitch);
-        if (fail && was_clear) || new_hit {
-            m.pos = old;
-            m.moves.pop();
-            cx.push(Action::VehiclePos { player: mv.player, vehicle: m.id });
-            continue;
-        }
-        m.pos = mv.pos;
-        let on_ground = mv.on_ground.unwrap_or(m.on_ground);
-        m.on_ground = on_ground;
         // updateFallDistanceAndCheckFallDamageForClientControlledEntity -> checkFallDamage.
         b.last_yd = m.vel[1];
         let dy = m.pos[1] - old[1];
         if dy < 0.0 {
             m.fall_distance -= dy;
         }
-        if on_ground {
+        if m.on_ground {
             m.fall_distance = 0.0;
         }
     }
@@ -542,7 +505,7 @@ impl Behavior for BoatBehavior {
     fn pushable(&self, _m: &Mob) -> bool {
         true
     }
-    fn player_controlled(&self, _m: &Mob) -> bool {
+    fn player_controlled(&self, _m: &Mob, _hands: [u16; 2]) -> bool {
         true
     }
 

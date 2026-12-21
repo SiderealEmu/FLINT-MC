@@ -24,6 +24,10 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
             return;
         }
     }
+    // What the client of the player steering it sent since the last tick.
+    if m.steer.is_some() {
+        super::steer::client_moves(m, cx);
+    }
     // setOldPosAndRot, tickCount++
     m.old_pos = m.pos;
     m.old_yaw = m.yaw;

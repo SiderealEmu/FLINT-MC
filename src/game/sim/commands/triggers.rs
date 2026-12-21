@@ -977,7 +977,7 @@ impl Sim {
     /// for the victim and, for a killing player, player_killed_entity.
     pub(in crate::game::sim) fn adv_player_died(&mut self, id: i32, credit: Option<i32>, kind: crate::game::DamageKind, attacker: Option<i32>) {
         let Some(killer) = credit.filter(|k| *k != id) else { return };
-        let blow = crate::game::mob::Damage { kind, attacker, direct: attacker.filter(|_| !kind.is_projectile()), pos: None };
+        let blow = crate::game::mob::Damage { kind, attacker, direct: attacker.filter(|_| !kind.is_projectile()), pos: None, breach: 0 };
         self.adv_killed(id, kind::ENTITY_KILLED_PLAYER, Some(killer), &blow);
         if self.players.contains_key(&killer) {
             self.adv_killed(killer, kind::PLAYER_KILLED_ENTITY, Some(id), &blow);
@@ -1350,7 +1350,7 @@ mod tests {
         {
             let m = s.mobs.list.get_mut(&sk).unwrap();
             m.last_hurt_by_player = Some((p, uuid));
-            m.last_damage = Some(crate::game::mob::Damage { kind: DamageKind::Arrow, attacker: Some(p), direct: None, pos: None });
+            m.last_damage = Some(crate::game::mob::Damage { kind: DamageKind::Arrow, attacker: Some(p), direct: None, pos: None, breach: 0 });
         }
         s.entity_died(sk, [60.5, -60.0, 0.5], 0, false);
         assert!(done(&s, p, "minecraft:adventure/sniper_duel"));
@@ -1382,7 +1382,7 @@ mod tests {
         let mut s = sim("adv-block-fall");
         let (p, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
         s.adv_join(p);
-        let arrow = crate::game::mob::Damage { kind: crate::game::DamageKind::Arrow, attacker: None, direct: None, pos: None };
+        let arrow = crate::game::mob::Damage { kind: crate::game::DamageKind::Arrow, attacker: None, direct: None, pos: None, breach: 0 };
         s.adv_player_hurt(p, &arrow, 5.0, 5.0, false);
         assert!(!done(&s, p, "minecraft:story/deflect_arrow"));
         s.adv_player_hurt(p, &arrow, 5.0, 0.0, true);
