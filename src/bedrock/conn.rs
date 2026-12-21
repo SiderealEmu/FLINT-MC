@@ -329,6 +329,9 @@ struct Conn {
     /// The block this player last started breaking or punched, and how often it was punched.
     attacked: Option<(i32, i32, i32)>,
     punches: u32,
+    /// A teleport the client has not shown it took yet: where to, and how many inputs came
+    /// since (`auth_input` ignores their positions meanwhile).
+    tp_wait: Option<(Pos, u8)>,
     /// Absorption, maximum health and movement speed the client was last told about.
     absorption: f32,
     max_health: f32,
@@ -471,6 +474,7 @@ impl Conn {
             thunder: 0.0,
             cracking: HashSet::new(),
             attacked: None,
+            tp_wait: None,
             punches: 0,
             view: cmd::CmdView::default(),
             spawn_sent: false,
@@ -1997,9 +2001,27 @@ impl Conn {
         // Standing on something: a vertical collision while not moving up.
         let on_ground = has(INPUT_VERTICAL_COLLISION) && fy <= self.pos.y + 1e-4;
         let pos = Pos { x: x as f64, y: fy, z: z as f64, yaw, pitch, on_ground };
+        // Inputs sent before the client took a teleport carry its old position (a stale
+        // one after a teleport up would count as a fall). Java clients answer with the
+        // teleport's id; Bedrock ones flag the first input after it (as Mojang's server
+        // expects). Until then positions are ignored; a client that never flags it is
+        // believed once it stands at the target, or after two seconds.
+        let stale = match self.tp_wait {
+            Some((to, n)) => {
+                let there = (pos.x - to.x).abs() < 0.5 && (pos.y - to.y).abs() < 0.5 && (pos.z - to.z).abs() < 0.5;
+                if has(INPUT_HANDLED_TELEPORT) || there || n >= 40 {
+                    self.tp_wait = None;
+                    false
+                } else {
+                    self.tp_wait = Some((to, n + 1));
+                    true
+                }
+            }
+            None => false,
+        };
         let moved = (pos.x - self.pos.x).abs() > 1e-4 || (pos.y - self.pos.y).abs() > 1e-4 || (pos.z - self.pos.z).abs() > 1e-4;
         let turned = (pos.yaw - self.pos.yaw).abs() > 0.01 || (pos.pitch - self.pos.pitch).abs() > 0.01;
-        if self.stage == Stage::Playing && (moved || turned || on_ground != self.pos.on_ground) {
+        if self.stage == Stage::Playing && !stale && (moved || turned || on_ground != self.pos.on_ground) {
             self.pos = pos;
             self.game.send(ToGame::Move { id: self.id, pos });
             if moved {
