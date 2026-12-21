@@ -83,9 +83,9 @@ jockeys.
 - [x] Llamas and trader llamas: chests as big as the llama is strong, carpets, riding, caravans,
   spitting at wolves and at whoever hurts them; trader llamas stand up for their trader, carry
   no one while it leads them and leave with it
-- [ ] Steering what you ride: pigs with a carrot on a stick, striders with a warped
-  fungus on a stick, camels, happy ghasts with a harness (saddled pigs and striders already
-  take riders)
+- [x] Steering pigs with a carrot on a stick and striders with a warped fungus on a stick, and
+  spurring them on with it
+- [ ] Steering camels, and happy ghasts with a harness
 - [ ] Camel husk jockeys
 
 ## Other entities

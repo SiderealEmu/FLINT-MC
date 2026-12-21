@@ -262,3 +262,91 @@ func steerMount(e *Env, c *Client, m mountCase, where func() mgl32.Vec3, attr fu
 	}
 	e.Check("letting go of the jump key jumps", held == ground && top-ground > 1.2, "%.2f while held, then %.2f blocks up, strength %.3f", held-ground, top-ground, attr("minecraft:horse.jump_strength"))
 }
+
+// stickCase is a mount steered with something on a stick.
+type stickCase struct {
+	name, stick string
+	event       string // Mojang's server: grown up
+}
+
+func init() {
+	for i, m := range []stickCase{{"pig", "carrot_on_a_stick", "minecraft:spawn_adult"}, {"strider", "warped_fungus_on_a_stick", "spawn_adult"}} {
+		m := m
+		scenarios = append(scenarios, &Scenario{
+			Name: "mount_" + m.name, What: "steering a saddled " + m.name + " with something on a stick",
+			Mobs: []string{m.name}, Packets: []string{"UpdateEquip"},
+			Spot: [2]int{900, 660 + 60*i},
+			Run:  func(e *Env) { rideStick(e, m) },
+		})
+	}
+}
+
+func rideStick(e *Env, m stickCase) {
+	c := e.Join("Rider")
+	sx, sz := float64(e.Scn.Spot[0])+0.5, float64(e.Scn.Spot[1])+0.5
+	e.Place(c, sx, sz)
+	c.Ticks(20)
+	e.Cmd("gamerule domobspawning false")
+	if e.Srv.Kind == "flint" {
+		e.Console("summon %s %.1f -60 %.1f {Rotation:[0f,0f]}", m.name, sx+2, sz)
+	} else {
+		e.Console("summon %s %.1f -60 %.1f 0 0 %s", m.name, sx+2, sz, m.event)
+	}
+	var id uint64
+	c.WaitFor(60, func() bool {
+		for i, en := range c.Ents {
+			if strings.TrimPrefix(en.Type, "minecraft:") == m.name {
+				id = i
+				return true
+			}
+		}
+		return false
+	})
+	c.Ticks(5)
+	e.take(c, "Rider", "saddle")
+	c.useOn(id)
+	c.Ticks(10)
+	e.Check("a saddle goes on", c.metaFlag(id, protocol.EntityDataFlagSaddled), "")
+	where := func() (p mgl32.Vec3) {
+		c.State(func() {
+			if en := c.Ents[id]; en != nil {
+				p = en.Pos
+			}
+		})
+		return
+	}
+	pace := func(n int) float64 {
+		a, t0 := where(), c.tick
+		c.Ticks(n)
+		b, t1 := where(), c.tick
+		return math.Hypot(float64(b[0]-a[0]), float64(b[2]-a[2])) / float64(t1-t0)
+	}
+	e.take(c, "Rider", m.stick)
+	c.useOn(id)
+	c.Ticks(5) // the seat comes with the way the server has the player look
+	c.Look(0, 0)
+	c.Ticks(60)
+	a := where()
+	plain := pace(20)
+	b := where()
+	// Java's pigs and striders are a little slower than Mojang's Bedrock server's: Flint
+	// keeps Java's speeds.
+	e.Check("with the stick in the hand it goes where its rider looks", b[2]-a[2] > 1 && b[0]-a[0] < 0.1 && plain > 0.06 && plain < 0.2, "ahead %v", b[2]-a[2] > 1)
+	c.Look(90, 0)
+	c.Ticks(40)
+	a = where()
+	c.Ticks(20)
+	b = where()
+	e.Check("it turns with its rider", a[0]-b[0] > 1 && b[2]-a[2] < 0.3, "to the side %v", a[0]-b[0] > 1)
+	c.useHeld(true)
+	c.Ticks(45)
+	fast := pace(15)
+	worn := false
+	c.State(func() { _, worn = c.held().Stack.NBTData["Damage"] })
+	e.Check("using the stick spurs it on and wears the stick", fast > 1.1*plain && worn, "faster %v, worn %v", fast > 1.1*plain, worn)
+	c.Send(&packet.Interact{ActionType: packet.InteractActionLeaveVehicle, TargetEntityRuntimeID: id})
+	c.Ticks(10)
+	e.Console("kill @e[type=%s]", m.name)
+	c.Ticks(5)
+	e.Console("kill @e[type=item]")
+}

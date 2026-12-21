@@ -2322,6 +2322,7 @@ impl Sim {
             "firework_rocket" => return self.boost_with_firework(id, hand),
             "fishing_rod" => return self.use_fishing_rod(id, hand),
             "ender_eye" => return self.throw_ender_eye(id, hand),
+            "carrot_on_a_stick" | "warped_fungus_on_a_stick" => return self.use_food_on_a_stick(id, hand),
             _ => return false,
         };
         if self.on_cooldown(id, stack.id) {

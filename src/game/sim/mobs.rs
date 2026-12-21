@@ -879,6 +879,10 @@ impl Sim {
         // Minecarts go first, one after another (`sim/minecarts.rs`), each bringing its
         // entry in the tick's picture up to date; the mobs then see the carts where they
         // rolled to.
+        let riding: Vec<i32> = self.players.values().filter(|p| p.vehicle.is_some()).map(|p| p.snap.id).collect();
+        for id in riding {
+            self.refresh_steering(id);
+        }
         let mut scene = self.mob_scene();
         self.tick_minecarts(&env, &mut scene);
         let world = self.world.clone();

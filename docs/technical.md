@@ -1246,7 +1246,9 @@ identity, so a login naming a player who is already on the console is taken as a
   trap, a llama's chest and carpet, caravans, spitting back) passes against Flint and against
   the vanilla server alike, and the `mount_horse`, `mount_donkey` and `mount_llama` scenarios
   of `tools/bedrock_diff` play the same against Mojang's Bedrock server: the screen, the gear
-  moved in it, the speed and the jump. 18 unit tests hold the numbers. Java clients move their own mount; for Bedrock riders the server moves it by the
+  moved in it, the speed and the jump. 18 unit tests hold the numbers.
+  [`tools/mount_bot.py`](../tools/mount_bot.py) does the same for pigs and striders steered
+  with something on a stick (`mount_pig`, `mount_strider`). Java clients move their own mount; for Bedrock riders the server moves it by the
   stick and the jump key, as Mojang's server does (`mob/steer.rs`).
 - **Minecarts.** The same tool runs three minecart scenarios (`carts.txt`, `carts2.txt`,
   `carts3.txt`, about 14,300 recorded values): flat, powered, sloped, curved and underwater

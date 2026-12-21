@@ -112,6 +112,8 @@ pub enum Kind {
     Villager(Box<villager::State>),
     /// Horses, donkeys, mules, skeleton and zombie horses (`horse`), llamas (`llama`).
     Horse(Box<horse::State>),
+    /// Pigs and striders: the spurt their rider's stick gives them.
+    Boost(super::steer::Boost),
     Creeper {
         swell: i32,
         old_swell: i32,

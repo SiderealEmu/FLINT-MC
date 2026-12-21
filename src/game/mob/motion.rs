@@ -256,6 +256,8 @@ pub fn collide_in(m: &Mob, v: &dyn BlockView, scene: Option<&super::Scene>, mv: 
     let bb = m.bb();
     // Entity.maxUpStep: only living entities step up (their step_height attribute).
     let step = if m.attrs.has(attr::STEP_HEIGHT) { m.attr(attr::STEP_HEIGHT) as f32 } else { 0.0 };
+    // LivingEntity.maxUpStep: a mount climbs whole blocks for the player who steers it.
+    let step = if m.steer.is_some() { step.max(1.0) } else { step };
     let mut boxes = Vec::new();
     let ms = if len2(mv) == 0.0 {
         mv
