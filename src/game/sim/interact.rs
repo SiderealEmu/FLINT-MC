@@ -52,6 +52,9 @@ pub(super) enum Ib {
     Light,
     Sponge,
     WetSponge,
+    // ice.rs
+    FrostedIce,
+    BrittleIce,
 }
 
 impl Ib {
@@ -95,6 +98,8 @@ fn table() -> &'static [Ib] {
                 "LightBlock" => Ib::Light,
                 "SpongeBlock" => Ib::Sponge,
                 "WetSpongeBlock" => Ib::WetSponge,
+                "FrostedIceBlock" => Ib::FrostedIce,
+                "BrittleIceBlock" => Ib::BrittleIce,
                 _ => Ib::None,
             })
             .collect()
@@ -172,7 +177,7 @@ impl Sim {
             Ib::Shelf => self.shelf_use(id, hand, slot, pos, state, face, cursor),
             Ib::Lectern => self.lectern_use(id, hand, slot, pos, state),
             // A suspicious block has no click of its own: the brush does the work.
-            Ib::Brushable | Ib::Conduit | Ib::Sponge | Ib::WetSponge => Use::Pass,
+            Ib::Brushable | Ib::Conduit | Ib::Sponge | Ib::WetSponge | Ib::FrostedIce | Ib::BrittleIce => Use::Pass,
             Ib::Cauldron => self.cauldron_use(id, slot, pos, state),
             Ib::Hive => self.hive_use(id, slot, pos, state),
             Ib::Pumpkin => self.pumpkin_use(id, slot, pos, state, face),
@@ -196,6 +201,12 @@ impl Sim {
                 self.composter_tick(state, pos);
                 true
             }
+            Ib::FrostedIce => {
+                self.frosted_ice_tick(state, pos);
+                true
+            }
+            // Only the pause between two steps.
+            Ib::BrittleIce => true,
             _ => false,
         }
     }
@@ -207,6 +218,7 @@ impl Sim {
             Ib::Composter => self.composter_on_place(state, pos),
             Ib::Sponge if kind::block(old) != kind::block(state) => self.sponge_absorb(pos),
             Ib::WetSponge => self.wet_sponge_placed(pos),
+            Ib::FrostedIce => self.frosted_ice_on_place(state, pos),
             _ => {}
         }
     }

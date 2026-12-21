@@ -244,6 +244,8 @@ pub enum Action {
     /// A living mob lost health (`CombatTracker.recordDamage`, for its death message;
     /// sim/commands/deaths.rs): the damage after absorption, its fall distance, in water.
     Damaged { id: i32, damage: Damage, amount: f32, fall: f32, in_water: bool },
+    /// A mob that wears Thorns was struck (sim/enchant_effects.rs).
+    Struck { id: i32, kind: crate::game::DamageKind, attacker: i32 },
     /// Hurt another entity (player or mob); knockback is applied as vanilla does for a
     /// melee hit when `knockback` is set: (strength, x, z).
     Hurt {
@@ -1138,6 +1140,8 @@ pub struct Mob {
     pub last_hurt_mob_time: u32,
     pub last_damage: Option<Damage>,
     pub last_damage_tick: u64,
+    /// The block its boots' enchantments last ran in (sim/enchant_effects.rs).
+    pub boots_at: Option<[i32; 3]>,
     pub fire_ticks: i32,
     /// Ticks before the next extinguish sound may play.
     pub extinguish_cooldown: i32,
@@ -1370,6 +1374,7 @@ impl Mob {
             last_hurt_mob_time: 0,
             last_damage: None,
             last_damage_tick: 0,
+            boots_at: None,
             fire_ticks: 0,
             extinguish_cooldown: 0,
             air: 300,

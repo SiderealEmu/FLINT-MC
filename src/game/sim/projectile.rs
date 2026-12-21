@@ -103,7 +103,7 @@ fn box_dist2(a: &Aabb, b: &Aabb) -> f64 {
     x * x + y * y + z * z
 }
 
-fn contains(b: &Aabb, p: [f64; 3]) -> bool {
+pub(super) fn contains(b: &Aabb, p: [f64; 3]) -> bool {
     (0..3).all(|a| p[a] >= b.min[a] && p[a] < b.max[a])
 }
 
@@ -179,7 +179,7 @@ pub(super) fn clip_aabb(b: &Aabb, from: [f64; 3], to: [f64; 3]) -> Option<[f64; 
 }
 
 /// `Direction.getApproximateNearest(d).getOpposite()`.
-fn facing_back(d: [f64; 3]) -> u8 {
+pub(super) fn facing_back(d: [f64; 3]) -> u8 {
     let dirs: [(u8, [f64; 3]); 6] = [
         (DOWN, [0.0, -1.0, 0.0]),
         (UP, [0.0, 1.0, 0.0]),
