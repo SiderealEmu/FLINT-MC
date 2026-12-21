@@ -18,6 +18,7 @@ use crate::game::player::Touch;
 static LEAD: ItemRef = ItemRef::new("lead");
 static NAME_TAG: ItemRef = ItemRef::new("name_tag");
 static BUCKET: ItemRef = ItemRef::new("bucket");
+static BOWL: ItemRef = ItemRef::new("bowl");
 static SADDLE: ItemRef = ItemRef::new("saddle");
 static CHEST: ItemRef = ItemRef::new("chest");
 static BONE: ItemRef = ItemRef::new("bone");
@@ -41,8 +42,13 @@ const RIDE_HORSE: &str = "action.interact.ride.horse";
 const ATTACH_CHEST: &str = "action.interact.attachchest";
 const MILK: &str = "action.interact.milk";
 const SHEAR: &str = "action.interact.shear";
+/// A mooshroom's mushrooms, and stew from it into a bowl.
+const MOOSHEAR: &str = "action.interact.mooshear";
+const MOOSTEW: &str = "action.interact.moostew";
 const REPAIR: &str = "action.interact.repair";
 const FEED: &str = "action.interact.feed";
+/// Bamboo for a panda that is not after a mate: it sits down and eats it.
+const GIVE: &str = "action.interact.give";
 const TAME: &str = "action.interact.tame";
 const SIT: &str = "action.interact.sit";
 const STAND: &str = "action.interact.stand";
@@ -215,13 +221,20 @@ fn mob_text(m: &Mob, item: &ItemStack, sneaking: bool, player: uuid::Uuid) -> &'
     // Animal.mobInteract: food makes an adult fall in love or a baby grow.
     let feeds = food && ((m.baby_age == 0 && b.can_fall_in_love(m)) || animal::can_age_up(m));
     match m.ty {
-        ty::COW if BUCKET.is(item.id) && !m.is_baby() => return MILK,
+        ty::COW | ty::MOOSHROOM if BUCKET.is(item.id) && !m.is_baby() => return MILK,
+        ty::PANDA if food && !feeds && !m.is_baby() => return GIVE,
+        ty::MOOSHROOM if BOWL.is(item.id) && !m.is_baby() => return MOOSTEW,
+        ty::MOOSHROOM if animal::is_shears(item.id) => return if m.is_baby() { "" } else { MOOSHEAR },
         ty::SHEEP if animal::is_shears(item.id) => return if !animal::sheep_sheared(m) && !m.is_baby() { SHEAR } else { "" },
         // An iron ingot mends a hurt iron golem; shears take a snow golem's pumpkin off.
         ty::IRON_GOLEM => return if IRON_INGOT.is(item.id) && m.health < m.max_health() { REPAIR } else { "" },
         ty::SNOW_GOLEM => {
             return if animal::is_shears(item.id) && mob::kinds::snow_golem::has_pumpkin(m) && m.alive() { SHEAR } else { "" };
         }
+        // Flowers that harm a bee, which it takes all the same.
+        ty::BEE if mob::kinds::bee::flower_effect(item).is_some() => return FEED,
+        // Mojang's server shows no button for a fish and a water bucket.
+        ty::DOLPHIN if !item.is_empty() && mob::kinds::dolphin::FISHES.has(item.id) => return FEED,
         ty::HORSE | ty::DONKEY | ty::MULE | ty::SKELETON_HORSE | ty::ZOMBIE_HORSE | ty::LLAMA | ty::TRADER_LLAMA => {
             return horse_text(m, item, sneaking, food);
         }

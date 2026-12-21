@@ -1150,7 +1150,11 @@ impl Sim {
         let hurt = self.projectile_hurt(m, owner, t, DamageKind::Arrow, damage as f32, push);
         if hurt {
             self.adv_arrow_hit(m, owner.filter(|o| o.player).map(|o| o.id), t.id, pierce > 0);
-            if !t.player && pierce == 0 {
+            if t.player && pierce == 0 {
+                if let Some(p) = self.players.get_mut(&t.id) {
+                    p.env.arrows += 1;
+                }
+            } else if pierce == 0 {
                 if let Some(mm) = self.mobs.list.get_mut(&t.id).filter(|mm| mm.t.has(MobType::LIVING)) {
                     let n = mm.data.int(meta::LIVING_ENTITY_ARROW_COUNT);
                     mm.data.set_int(meta::LIVING_ENTITY_ARROW_COUNT, n + 1);
