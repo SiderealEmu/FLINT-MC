@@ -211,14 +211,14 @@ impl Behavior for Wolf {
         if wolf_angry(m) {
             (s.growl, "growl")
         } else if m.rng.int(3) == 0 {
-            if m.tame() && m.health < 20.0 { (s.whine, "whine") } else { (s.pant, "panting") }
+            if m.tame() && m.health < 20.0 { (s.whine, "whine") } else { (s.pant, "pant") }
         } else {
             (s.ambient, "ambient")
         }
     }
     fn hurt_sound(&self, m: &Mob, d: &Damage) -> (&'static str, &'static str) {
         if armor_absorbs(m, d) {
-            return ("item.wolf_armor.damage", "armor.hit_wolf");
+            return ("item.wolf_armor.damage", "hurt.reduced");
         }
         (hurt_or_default(sounds(m).hurt), "hurt")
     }
@@ -305,7 +305,7 @@ impl Behavior for Wolf {
             if COLLAR_DYES.has(item.id) && owned {
                 if let Some(c) = crate::game::recipe::dye_color(item) {
                     if c as i32 != m.data.int(meta::WOLF_COLLAR_COLOR) {
-                        cx.push(Action::SoundExcept { except: player.id, java: "item.dye.use", bedrock: "dye.use", pos: m.pos, volume: 1.0, pitch: 1.0 });
+                        cx.push(Action::SoundExcept { except: player.id, java: "item.dye.use", bedrock: "", pos: m.pos, volume: 1.0, pitch: 1.0 });
                         set_collar(m, c as i32);
                         return Interact::Consume(use_item(item, player));
                     }

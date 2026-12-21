@@ -1,0 +1,17 @@
+{
+	"credit": "A pedestal for the gems example: half a block high, a foot, a column and a plate with a ruby set into it, and a small ruby on its front (the north side).",
+	"elements": [
+		{"from": [1, 0, 1], "to": [15, 2, 15], "faces": {
+			"north": {"texture": "#stone"}, "east": {"texture": "#stone"}, "south": {"texture": "#stone"},
+			"west": {"texture": "#stone"}, "up": {"texture": "#stone"}, "down": {"texture": "#stone"}}},
+		{"from": [5, 2, 5], "to": [11, 6, 11], "faces": {
+			"north": {"texture": "#stone"}, "east": {"texture": "#stone"}, "south": {"texture": "#stone"},
+			"west": {"texture": "#stone"}}},
+		{"from": [2, 6, 2], "to": [14, 8, 14], "faces": {
+			"north": {"texture": "#stone"}, "east": {"texture": "#stone"}, "south": {"texture": "#stone"},
+			"west": {"texture": "#stone"}, "up": {"texture": "#ruby"}, "down": {"texture": "#stone"}}},
+		{"from": [7, 3, 4], "to": [9, 5, 5], "rotation": {"origin": [8, 4, 4.5], "axis": "z", "angle": 45}, "faces": {
+			"north": {"texture": "#ruby"}, "east": {"texture": "#ruby"}, "west": {"texture": "#ruby"},
+			"up": {"texture": "#ruby"}, "down": {"texture": "#ruby"}}}
+	]
+}

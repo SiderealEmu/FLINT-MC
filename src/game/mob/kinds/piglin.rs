@@ -584,7 +584,7 @@ fn sound_for_activity(m: &Mob) -> (&'static str, &'static str) {
         Some(Activity::Avoid) if s.is_some_and(|s| s.near_avoid_target) => RETREAT,
         Some(Activity::AdmireItem) => ("entity.piglin.admiring_item", "admire"),
         Some(Activity::Celebrate) => ("entity.piglin.celebrate", "celebrate"),
-        Some(_) if sees_player_holding_loved_item(m) => ("entity.piglin.jealous", "jealous"),
+        Some(_) if sees_player_holding_loved_item(m) => ("entity.piglin.jealous", ""),
         Some(_) if near_repellent(m) => RETREAT,
         Some(_) => ("entity.piglin.ambient", "ambient"),
     }

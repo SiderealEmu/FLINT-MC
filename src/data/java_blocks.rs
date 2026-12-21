@@ -17,11 +17,17 @@
 //!   waterlogged ones are left alone: the client draws water in them). What a leaf block
 //!   does by itself on a client stays: water drips from it in the rain, and most kinds let
 //!   a leaf fall now and then. The kinds are used in the order of how little they do.
-//! - A block that is not drawn at all needs one state however it is turned.
+//! - A block that is not a full cube borrows a state of a vanilla block of the same shape,
+//!   because the client walks its player against the shape it knows. A lightning rod looks
+//!   the same waxed and not, so waxed ones are shown as the others and all their dry states
+//!   are free (16 along each axis). A sculk sensor, half a block high, looks the same
+//!   whatever its power, so a resting or cooling one is shown without power and the other
+//!   30 states are free.
+//! - A block that is not drawn at all needs one state for all its ways that have one shape.
 //!
 //! Without plugin blocks nothing is translated.
 
-use super::blocks::{BlockDef, Look, Registry, registry};
+use super::blocks::{BlockDef, Body, Look, Registry, Shape, registry};
 use std::sync::OnceLock;
 
 /// The vanilla block whose spare states carry solid plugin blocks.
@@ -46,16 +52,69 @@ const OPEN_CARRIERS: [&str; 14] = [
     "cherry_leaves",
 ];
 
-/// How many states of solid plugin blocks can have a look of their own on Java: the note
-/// block's 1,350 less the 25 real note blocks are shown as. (A constant, so that it can be
-/// asked before the block registry is built.)
-pub const CAPACITY: usize = 1325;
-/// The same for plugin blocks that light goes through.
-pub const OPEN_CAPACITY: usize = OPEN_CARRIERS.len() * 13;
+/// The ones that carry rods, and the one that carries slabs.
+const ROD_CARRIERS: [&str; 4] = ["waxed_lightning_rod", "waxed_exposed_lightning_rod", "waxed_weathered_lightning_rod", "waxed_oxidized_lightning_rod"];
+const SLAB_CARRIER: &str = "sculk_sensor";
 
-/// How many carrier states a plugin block takes that can stand `ways` ways.
-pub fn carriers_needed(look: Look, ways: usize) -> usize {
-    if look == Look::Unseen { 1 } else { ways }
+/// The spare vanilla states that can carry one kind of plugin block state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Pool {
+    /// Full cubes nothing shows through.
+    Solid,
+    /// Full cubes light goes through.
+    Open,
+    /// Lower halves.
+    Slab,
+    /// Thin rods along an axis (0 x, 1 y, 2 z).
+    Rod(usize),
+}
+
+impl Pool {
+    /// The pool that carries a block in one of its ways.
+    fn of(body: Body, way: usize) -> Pool {
+        match (body.look, body.shape) {
+            (Look::Solid, _) => Pool::Solid,
+            (_, Shape::Cube) => Pool::Open,
+            (_, Shape::Slab) => Pool::Slab,
+            (_, Shape::Rod) => Pool::Rod(body.axis(way)),
+        }
+    }
+
+    /// How many states there are in it. (Constants, so that they can be asked before the
+    /// block registry is built.)
+    pub fn capacity(self) -> usize {
+        match self {
+            // The note block's 1,350 less the 25 real note blocks are shown as.
+            Pool::Solid => 1325,
+            Pool::Open => OPEN_CARRIERS.len() * 13,
+            Pool::Slab => 30,
+            Pool::Rod(_) => ROD_CARRIERS.len() * 4,
+        }
+    }
+
+    /// Its states, in the order they are used.
+    fn states(self, reg: &Registry) -> Box<dyn Iterator<Item = u16> + '_> {
+        match self {
+            Pool::Solid => Box::new(spare(reg, CARRIER)),
+            Pool::Open => Box::new(OPEN_CARRIERS.iter().flat_map(|name| spare(reg, name))),
+            Pool::Slab => Box::new(spare(reg, SLAB_CARRIER)),
+            Pool::Rod(axis) => {
+                let ways: [&str; 2] = [["west", "east"], ["down", "up"], ["north", "south"]][axis];
+                Box::new(ROD_CARRIERS.iter().flat_map(|name| spare(reg, name)).filter(move |&s| reg.prop(s, "facing").is_some_and(|f| ways.contains(&f))))
+            }
+        }
+    }
+}
+
+/// The pools a plugin block takes a state from: one for each of its ways, or, for a block
+/// that is not drawn, for each shape it has.
+pub fn pools(body: Body) -> Vec<Pool> {
+    let mut out: Vec<Pool> = (0..body.states()).map(|way| Pool::of(body, way)).collect();
+    if body.look == Look::Unseen {
+        out.sort();
+        out.dedup();
+    }
+    out
 }
 
 /// The state real blocks of a carrier's kind are shown as, for one of its states: itself
@@ -64,8 +123,14 @@ fn kept(reg: &Registry, carrier: &BlockDef, state: u16) -> u16 {
     if carrier.name == CARRIER {
         let harp = reg.with_prop(state, "instrument", "harp");
         reg.with_prop(harp, "powered", "false")
+    } else if ROD_CARRIERS.contains(&carrier.name) {
+        // The same rod without wax, which has the same properties.
+        reg.block(&carrier.name["waxed_".len()..]).map_or(state, |bare| bare.base + (state - carrier.base))
     } else if reg.prop(state, "waterlogged") == Some("true") {
         state
+    } else if carrier.name == SLAB_CARRIER {
+        // (An active one gives off particles by itself; its states are left alone.)
+        if reg.prop(state, "sculk_sensor_phase") == Some("active") { state } else { reg.with_prop(state, "power", "0") }
     } else {
         carrier.default
     }
@@ -75,25 +140,24 @@ fn states_of(b: &BlockDef) -> std::ops::Range<u16> {
     b.base..b.base + b.state_count()
 }
 
-/// The states of a carrier that plugin blocks can borrow, in state order.
+/// The states of a carrier that plugin blocks can borrow, in state order. (Never one in
+/// water: the client would draw the water.)
 fn spare<'a>(reg: &'a Registry, name: &str) -> impl Iterator<Item = u16> + 'a {
     let b = reg.block(name);
-    b.into_iter().flat_map(move |b| states_of(b).filter(move |&s| kept(reg, b, s) != s))
+    b.into_iter().flat_map(move |b| states_of(b).filter(move |&s| kept(reg, b, s) != s && reg.prop(s, "waterlogged") != Some("true")))
 }
 
 /// The state that carries each plugin state, in the order of the plugin states, for blocks
-/// given as their look and the number of ways they stand. None past the last spare state.
-fn assign(reg: &Registry, blocks: impl Iterator<Item = (Look, usize)>) -> Vec<Option<u16>> {
-    let mut solid = spare(reg, CARRIER);
-    let mut open = OPEN_CARRIERS.iter().flat_map(|name| spare(reg, name));
+/// given as how they stand. None past the last spare state.
+fn assign(reg: &Registry, blocks: impl Iterator<Item = Body>) -> Vec<Option<u16>> {
+    let mut left = std::collections::BTreeMap::new();
     let mut out = Vec::new();
-    for (look, ways) in blocks {
-        let mut next = || if look.open() { open.next() } else { solid.next() };
-        if look == Look::Unseen {
-            let one = next();
-            out.extend(std::iter::repeat_n(one, ways));
-        } else {
-            out.extend(std::iter::repeat_with(next).take(ways));
+    for body in blocks {
+        let mut one = std::collections::BTreeMap::new();
+        for way in 0..body.states() {
+            let pool = Pool::of(body, way);
+            let mut next = || left.entry(pool).or_insert_with(|| pool.states(reg)).next();
+            out.push(if body.look == Look::Unseen { *one.entry(pool).or_insert_with(next) } else { next() });
         }
     }
     out
@@ -108,7 +172,7 @@ fn table() -> Option<&'static [u16]> {
             return None;
         }
         let mut shown: Vec<u16> = (0..reg.state_count() as u32).map(|s| s as u16).collect();
-        let carried = assign(reg, reg.custom().map(|(c, _, _)| (c.look, c.turn.states())));
+        let carried = assign(reg, reg.custom().map(|(c, _, _)| c.body()));
         for (s, carrier) in (reg.vanilla_states..).zip(carried) {
             // Past the last spare state a plugin block looks like the block it copies.
             let Some(carrier) = carrier else {
@@ -174,16 +238,32 @@ fn variant(reg: &Registry, state: u16) -> String {
 
 /// A vanilla block that carries plugin blocks, for the resource pack.
 pub struct Carrier {
-    /// Its name, which is also its own model's.
     pub name: &'static str,
-    /// Every one of its states by its resource pack name, with the plugin state it carries
-    /// (its index among all plugin states; the first, for a block that is not drawn) if it
-    /// carries one.
-    pub variants: Vec<(String, Option<usize>)>,
+    pub variants: Vec<Variant>,
+}
+
+/// One state of a carrier.
+pub struct Variant {
+    /// Its name in the resource pack.
+    pub name: String,
+    /// The plugin state it carries, if any (its index among all plugin states; the first,
+    /// for a block that is not drawn).
+    pub carries: Option<usize>,
+    /// The model the state has in the game itself.
+    pub own: String,
+}
+
+/// The model the game itself draws a carrier's state with. (Waxed rods are never sent as
+/// themselves, so which way theirs points does not matter.)
+fn own_model(reg: &Registry, carrier: &BlockDef, state: u16) -> String {
+    match carrier.name {
+        SLAB_CARRIER => if reg.prop(state, "sculk_sensor_phase") == Some("inactive") { "sculk_sensor_inactive" } else { "sculk_sensor_active" }.into(),
+        name => name.strip_prefix("waxed_").unwrap_or(name).into(),
+    }
 }
 
 /// The carriers in use for plugin blocks given as `assign` takes them.
-pub fn carriers(blocks: impl Iterator<Item = (Look, usize)>) -> Vec<Carrier> {
+pub fn carriers(blocks: impl Iterator<Item = Body>) -> Vec<Carrier> {
     let reg = registry();
     let mut by_state = std::collections::BTreeMap::new();
     for (i, state) in assign(reg, blocks).into_iter().enumerate() {
@@ -195,26 +275,30 @@ pub fn carriers(blocks: impl Iterator<Item = (Look, usize)>) -> Vec<Carrier> {
     used.dedup();
     used.into_iter()
         .map(|b| &reg.blocks[b as usize])
-        .map(|b| Carrier { name: b.name, variants: states_of(b).map(|s| (variant(reg, s), by_state.get(&s).copied())).collect() })
+        .map(|b| Carrier {
+            name: b.name,
+            variants: states_of(b).map(|s| Variant { name: variant(reg, s), carries: by_state.get(&s).copied(), own: own_model(reg, b, s) }).collect(),
+        })
         .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::blocks::{TEST_SHAFT, TEST_WINDOW};
+    use crate::data::blocks::{TEST_AXLE, TEST_SHAFT, TEST_STEP, TEST_WINDOW, Turn};
 
     /// The blocks every test build has, as `assign` takes them.
-    fn blocks() -> impl Iterator<Item = (Look, usize)> {
-        registry().custom().map(|(c, _, _)| (c.look, c.turn.states()))
+    fn blocks() -> impl Iterator<Item = Body> {
+        registry().custom().map(|(c, _, _)| c.body())
     }
 
     #[test]
     fn there_are_as_many_spare_states_as_plugins_are_told() {
         let reg = registry();
         assert_eq!(reg.block(CARRIER).unwrap().state_count(), 1350);
-        assert_eq!(spare(reg, CARRIER).count(), CAPACITY);
-        assert_eq!(OPEN_CARRIERS.iter().flat_map(|name| spare(reg, name)).count(), OPEN_CAPACITY);
+        for pool in [Pool::Solid, Pool::Open, Pool::Slab, Pool::Rod(0), Pool::Rod(1), Pool::Rod(2)] {
+            assert_eq!(pool.states(reg).count(), pool.capacity(), "{pool:?}");
+        }
         // Every kind of leaves there is, and light goes through every spare state.
         assert_eq!(reg.blocks.iter().filter(|b| b.name.ends_with("_leaves") && b.props.iter().any(|p| p.name == "distance")).count(), OPEN_CARRIERS.len());
         for s in OPEN_CARRIERS.iter().flat_map(|name| spare(reg, name)) {
@@ -223,10 +307,77 @@ mod tests {
             assert_eq!(reg.prop(s, "waterlogged"), Some("false"));
             assert_eq!(i.shape, reg.info(crate::data::generated::STONE).shape, "a full cube to walk on");
         }
+        // The smaller shapes: a carrier is all the block tables say the plugin block is,
+        // but for what a client does not go by.
+        let stone = reg.info(crate::data::generated::STONE).shape;
+        for (shape, pool) in [(Shape::Slab, Pool::Slab), (Shape::Rod, Pool::Rod(1))] {
+            use crate::data::blocks::flag;
+            let of = |s: u16| {
+                let i = reg.info(s);
+                let flags = i.flags & !(flag::REQUIRES_TOOL | flag::BLOCK_ENTITY | flag::FLAMMABLE_LAVA);
+                (i.shape, i.dampening, i.emission, flags, crate::data::outlines::bounds(s, [0; 3]))
+            };
+            let model = pool.states(reg).next().unwrap();
+            assert_ne!(reg.info(model).shape, stone);
+            assert!(pool.states(reg).all(|s| of(s) == of(model)), "{shape:?}");
+            let name = if shape == Shape::Rod { TEST_AXLE } else { TEST_STEP };
+            assert_eq!(of(reg.block(name).unwrap().default), of(model), "{shape:?}");
+        }
         // Past the last one there is nothing left, and nothing is given twice.
-        let many = assign(reg, [(Look::SeeThrough, OPEN_CAPACITY + 2), (Look::Solid, 3)].into_iter());
+        let body = |look, turn| Body { look, shape: Shape::Cube, turn };
+        let windows = Pool::Open.capacity() + 2;
+        let many = assign(reg, std::iter::repeat_n(body(Look::SeeThrough, Turn::Fixed), windows).chain([body(Look::Solid, Turn::Axis)]));
         assert_eq!(many.iter().filter(|s| s.is_none()).count(), 2);
-        assert_eq!(many.iter().flatten().collect::<std::collections::BTreeSet<_>>().len(), OPEN_CAPACITY + 3);
+        assert_eq!(many.iter().flatten().collect::<std::collections::BTreeSet<_>>().len(), Pool::Open.capacity() + 3);
+    }
+
+    /// Blocks smaller than a cube borrow vanilla blocks of their shape.
+    #[test]
+    fn rods_and_slabs_borrow_blocks_of_their_shape() {
+        let reg = registry();
+        let axle = reg.block(TEST_AXLE).unwrap();
+        let sent: Vec<_> = states_of(axle).map(|s| (reg.block_of(shown(s)).name, reg.prop(shown(s), "facing").unwrap())).collect();
+        let rod = "waxed_lightning_rod";
+        assert_eq!(sent, [(rod, "east"), (rod, "up"), (rod, "north")]);
+        for s in states_of(axle) {
+            assert_eq!(reg.info(s).shape, reg.info(shown(s)).shape, "the server walks mobs against what the client sees");
+        }
+        // Real waxed rods are shown as bare ones, which look the same.
+        let real = reg.state(rod, |k| Some(if k == "facing" { "north" } else { "true" })).unwrap();
+        assert_eq!((reg.block_of(shown(real)).name, reg.props(shown(real)).collect::<Vec<_>>()), ("lightning_rod", reg.props(real).collect()));
+        assert_eq!(shown(reg.block("lightning_rod").unwrap().base), reg.block("lightning_rod").unwrap().base);
+        // Four slabs, and real sculk sensors that look as they did.
+        let step = reg.block(TEST_STEP).unwrap();
+        let sent: std::collections::BTreeSet<u16> = states_of(step).map(shown).collect();
+        assert_eq!(sent.len(), 4);
+        assert!(sent.iter().all(|&s| reg.block_of(s).name == SLAB_CARRIER && shown(s) != s));
+        for (phase, power, wet) in [("inactive", "0", "false"), ("cooldown", "0", "false"), ("active", "7", "false"), ("inactive", "3", "true")] {
+            let s = reg
+                .state(SLAB_CARRIER, |k| {
+                    Some(if k == "power" {
+                        power
+                    } else if k == "waterlogged" {
+                        wet
+                    } else {
+                        phase
+                    })
+                })
+                .unwrap();
+            assert_eq!(shown(s), s, "{phase} {power} {wet}");
+        }
+        // The pack: what is not borrowed keeps the game's own model.
+        let all = carriers(blocks());
+        assert_eq!(all.iter().map(|c| c.name).collect::<std::collections::BTreeSet<_>>(), [CARRIER, "spruce_leaves", rod, SLAB_CARRIER].into());
+        let sensor = &all.iter().find(|c| c.name == SLAB_CARRIER).unwrap().variants;
+        let own: Vec<_> = ["inactive", "active", "cooldown"]
+            .map(|p| sensor.iter().find(|v| v.name.contains(&format!("power=0,sculk_sensor_phase={p}"))).map(|v| (v.own.as_str(), v.carries)))
+            .to_vec();
+        assert_eq!(own, [Some(("sculk_sensor_inactive", None)), Some(("sculk_sensor_active", None)), Some(("sculk_sensor_active", None))]);
+        // One that is not drawn needs a state for each shape it has: a rod lies three ways.
+        let unseen = |shape, turn| pools(Body { look: Look::Unseen, shape, turn });
+        assert_eq!(unseen(Shape::Cube, Turn::Facing), [Pool::Open]);
+        assert_eq!(unseen(Shape::Rod, Turn::Facing), [Pool::Rod(0), Pool::Rod(1), Pool::Rod(2)]);
+        assert_eq!(assign(reg, [Body { look: Look::Unseen, shape: Shape::Rod, turn: Turn::Facing }].into_iter()).len(), 6);
     }
 
     /// Real note blocks keep their note and lose what the client does not need; solid
@@ -240,7 +391,7 @@ mod tests {
 
         // every vanilla state but the carriers' is sent as it is
         for s in 0..reg.vanilla_states as u16 {
-            if ![CARRIER, "spruce_leaves"].contains(&reg.block_of(s).name) {
+            if ![CARRIER, "spruce_leaves", "waxed_lightning_rod", SLAB_CARRIER].contains(&reg.block_of(s).name) {
                 assert_eq!(shown(s), s);
             }
         }
@@ -265,17 +416,17 @@ mod tests {
         let sent: Vec<u16> = custom.iter().map(|&s| shown(s)).collect();
         assert_eq!(sent.iter().collect::<std::collections::BTreeSet<_>>().len(), 8);
         let all = carriers(blocks());
-        assert_eq!(all.iter().map(|c| c.name).collect::<Vec<_>>(), ["spruce_leaves", CARRIER]);
-        let all = &all[1].variants;
+        let all = &all.iter().find(|c| c.name == CARRIER).unwrap().variants;
         assert_eq!(all.len(), 1350);
-        assert_eq!(all.iter().filter(|(_, c)| c.is_some()).count(), 8);
-        for (k, &s) in sent.iter().enumerate() {
+        assert_eq!(all.iter().filter(|v| v.carries.is_some()).count(), 8);
+        for (&state, &s) in custom.iter().zip(&sent) {
+            let k = state as usize - reg.vanilla_states;
             assert_eq!(reg.block_of(s).name, CARRIER);
             assert_ne!(kept(reg, note, s), s);
             // the pack gives the plugin block's model to the state the block is sent as
-            assert_eq!(all.iter().find(|(_, c)| *c == Some(k)).unwrap().0, variant(reg, s));
+            assert_eq!(all.iter().find(|v| v.carries == Some(k)).unwrap().name, variant(reg, s));
         }
-        assert!(all.iter().any(|(v, c)| v == "instrument=harp,note=0,powered=false" && c.is_none()));
+        assert!(all.iter().any(|v| v.name == "instrument=harp,note=0,powered=false" && v.carries.is_none() && v.own == CARRIER));
     }
 
     /// Blocks that light goes through borrow leaves; one that is not drawn needs a single
@@ -301,12 +452,13 @@ mod tests {
         assert_eq!(shown(leaves.default), leaves.default);
         assert_eq!(shown(state("3", "true", "true")), state("3", "true", "true"), "wet leaves are as they are");
         assert_eq!(shown(reg.block("oak_leaves").unwrap().base), reg.block("oak_leaves").unwrap().base, "a kind that carries nothing is not touched");
-        // The pack: the shaft's first state (after eight solid ones) and the window's.
+        // The pack: the shaft's first state and the window's.
         let all = carriers(blocks());
-        let leaf = &all[0].variants;
+        let leaf = &all.iter().find(|c| c.name == "spruce_leaves").unwrap().variants;
         assert_eq!(leaf.len(), 28);
-        let carried: Vec<_> = leaf.iter().filter_map(|(v, c)| Some((v.clone(), (*c)?))).collect();
-        assert_eq!(carried, [(variant(reg, carrier), 8), (variant(reg, shown(window)), 11)]);
+        let carried: Vec<_> = leaf.iter().filter_map(|v| Some((v.name.clone(), v.carries?))).collect();
+        let k = |s: u16| s as usize - reg.vanilla_states;
+        assert_eq!(carried, [(variant(reg, carrier), k(shaft.base)), (variant(reg, shown(window)), k(window))]);
         assert_eq!(variant(reg, carrier), "distance=1,persistent=true,waterlogged=false");
     }
 }

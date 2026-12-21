@@ -50,7 +50,7 @@ pub mod bindings {
 }
 
 pub use bindings::flint::plugin::types::{
-    ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockLook, BlockMaterial, BlockPos, BlockTurn, Book, BossBar,
+    ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockLook, BlockMaterial, BlockPos, BlockShape, BlockTurn, Book, BossBar,
     BrewingInput, ButtonForm, ChatOutcome, ChunkBlocks, ChunkChanges, ChunkPos, CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon,
     CustomItem, CustomModel, CustomRecipe, DbRows, DbValue, Dimension, Direction, DropdownField, Edition, Effect, Enchantment, Entity, ExplodeOutcome,
     FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, Location,
@@ -68,7 +68,7 @@ pub mod server {
 pub mod prelude {
     pub use crate::server;
     pub use crate::{
-        ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrops, BlockLook, BlockMaterial, BlockPos, BlockTurn, Book, BossBar, ChatOutcome,
+        ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrops, BlockLook, BlockMaterial, BlockPos, BlockShape, BlockTurn, Book, BossBar, ChatOutcome,
         ChunkBlocks, ChunkPos, Command, CommandSender, Content, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe, DbRows, DbValue, Dimension,
         Direction, Edition, Effect, Enchantment, Entity, ExplodeOutcome, FoodSpec, Form, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse,
         ItemMenu, ItemStack, Location, LoginOutcome, LootChange, LootPool, MapMarker, MenuClick, ModelAxis, ModelPose, Outcome, Player, Plugin,
@@ -742,6 +742,8 @@ impl CustomBlock {
             turns: BlockTurn::Fixed,
             emits_redstone: false,
             look: BlockLook::Solid,
+            model: None,
+            shape: BlockShape::Cube,
         }
     }
     /// What it is made of, which also sets how hard it is to that material's usual
@@ -800,6 +802,20 @@ impl CustomBlock {
     /// turning shaft. Its pictures show on its item and in the bits that fly when it breaks.
     pub fn unseen(mut self) -> CustomBlock {
         self.look = BlockLook::Unseen;
+        self
+    }
+    /// It is drawn with one of this plugin's models ([`Content::model`], by its name), in
+    /// place of a cube with its pictures. The model turns with the block, its north to the
+    /// front and its top up. Light goes through the block. Its picture is then only for the
+    /// bits that fly when it breaks.
+    pub fn model(mut self, name: &str) -> CustomBlock {
+        self.model = Some(name.to_string());
+        self
+    }
+    /// What players walk against and point at: a full cube unless you say otherwise. Light
+    /// goes through a block of another shape.
+    pub fn shape(mut self, shape: BlockShape) -> CustomBlock {
+        self.shape = shape;
         self
     }
     /// How long it takes to dig: 0.5 is dirt, 1.5 stone, 3 an ore, 50 obsidian. Below 0
