@@ -175,7 +175,7 @@ death/die/DeathInfo:* (value)  # Flint sends the finished death message, Mojang 
 death/die/Text[type *] (*)  # as above
 death/*/Respawn[state 0] (never-sent)  # Mojang searches for a spawn point first; Flint answers with the spot at once
 death/respawn/Respawn[state 1]:* (value)  # the worlds' spawn points differ; Flint names the player in the packet
-death/respawn/SetActorData[self*]:EntityMetadata.* (*)  # the respawned player's flags and size come in one packet from Mojang and in two from Flint, so which fields pair up varies; the death script checks the size itself
+death/*/SetActorData[self*]:EntityMetadata.* (*)  # the dying and the respawned player's size and flags come in differently split packets from Mojang and from Flint, so which fields pair up varies with timing; the death script checks the size after the respawn itself
 death/respawn/ActorEvent[self event 18] (never-sent)  # the respawn animation event
 death/respawn/SetHealth (never-sent)  # an old packet; health goes in UpdateAttributes
 death/respawn/MovePlayer[self] (only-flint)  # Flint also places the player with MovePlayer
