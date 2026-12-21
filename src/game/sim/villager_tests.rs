@@ -525,3 +525,38 @@ fn villagers_throw_the_hero_of_the_village_a_gift_from_their_job() {
     run(&mut t, 590);
     assert!(thrown(&t).is_none(), "a second gift too soon");
 }
+
+#[test]
+fn villagers_hide_by_a_bed_for_15_seconds_when_a_bell_rings() {
+    let mut t = setup("villager-bell", 1000);
+    pen(&mut t, [-6, -2], [5, 7]);
+    let bed = [-4, -60, 4];
+    place_bed(&mut t, bed);
+    let bell = [3, -60, 5];
+    place(&mut t, bell, st("bell", &[("facing", "north"), ("attachment", "floor")]));
+    let v = villager_at(&mut t, [2.5, -60.0, 0.5]);
+    let near = t.summon_nbt("villager", [8.5, -60.0, 5.5], &nbt(STILL)).unwrap();
+    let far = t.summon_nbt("villager", [36.5, -60.0, 5.5], &nbt(STILL)).unwrap();
+    run(&mut t, 40);
+    assert_eq!(activity(&t, v), Some(Activity::Idle));
+    // A click on the bell's open side rings it: everyone within 32 blocks hears it.
+    let state = t.bs(bell);
+    assert!(t.bell_hit(state, bell, 2, 0.5));
+    let rang = t.world.game_time() as i64;
+    assert_eq!(t.mobs.list[&near].ai.mind.long(Mem::HeardBellTime), Some(rang));
+    assert!(!t.mobs.list[&far].ai.mind.has(Mem::HeardBellTime), "too far to hear");
+    run(&mut t, 2);
+    assert_eq!(activity(&t, v), Some(Activity::Hide));
+    // It runs to the bed (the only one, so its hiding place) and stays by it.
+    // (It picks the place once it has nowhere else to walk: a walk to claim the bed as its
+    // home may come first.)
+    let ok = run_until(&mut t, 250, |t| flat_dist(t, v, [-3.5, -60.0, 4.5]) < 2.5 && mind_pos(t, v, Mem::HidingPlace) == Some(bed));
+    assert!(ok, "it never hid by the bed ({:.1} blocks off, place {:?})", flat_dist(&t, v, [-3.5, -60.0, 4.5]), mind_pos(&t, v, Mem::HidingPlace));
+    assert_eq!(activity(&t, v), Some(Activity::Hide));
+    // Fifteen seconds after the bell it comes out and goes back to the time of day's task.
+    let ok = run_until(&mut t, 400, |t| activity(t, v) == Some(Activity::Idle));
+    assert!(ok, "it never came out");
+    let out = t.world.game_time() as i64;
+    assert!((rang + 300..=rang + 302).contains(&out), "out after {} ticks", out - rang);
+    assert!(!t.mobs.list[&v].ai.mind.has(Mem::HeardBellTime) && mind_pos(&t, v, Mem::HidingPlace).is_none());
+}

@@ -825,10 +825,16 @@ pub fn update_activity_from_schedule(m: &mut Mob, cx: &Cx) {
     let s = st(m);
     if now - s.last_schedule > 20 {
         s.last_schedule = now;
-        let a = scheduled(m.is_baby(), cx.day_time);
-        if !m.ai.mind.is_active(a) {
-            m.ai.mind.set_activity_if_possible(a);
-        }
+        activity_from_schedule(m, cx);
+    }
+}
+
+/// `Brain.updateActivityFromSchedule` (the brain's own, without the task's once a second):
+/// the activity of the time of day, unless it is already active.
+pub fn activity_from_schedule(m: &mut Mob, cx: &Cx) {
+    let a = scheduled(m.is_baby(), cx.day_time);
+    if !m.ai.mind.is_active(a) {
+        m.ai.mind.set_activity_if_possible(a);
     }
 }
 
@@ -848,8 +854,8 @@ fn refresh_brain(m: &mut Mob, cx: &mut Cx) {
     update_activity_from_schedule(m, cx);
 }
 
-/// The villager brain (`Villager.BRAIN_PROVIDER` and `VillagerGoalPackages`). Bells and
-/// raids come later.
+/// The villager brain (`Villager.BRAIN_PROVIDER` and `VillagerGoalPackages`). Raids come
+/// later.
 fn make_brain(m: &mut Mob) {
     const SPEED: f32 = 0.5;
     let mut b = brain::Brain::new();
@@ -872,6 +878,7 @@ fn make_brain(m: &mut Mob) {
     b.activity_with(Activity::Rest, village::rest_package(SPEED), &[], &[]);
     b.activity_with(Activity::Idle, village::idle_package(SPEED), &[], &[]);
     b.activity_with(Activity::Panic, village::panic_package(SPEED), &[], &[]);
+    b.activity_with(Activity::Hide, village::hide_package(SPEED), &[], &[]);
     b.install(m);
 }
 

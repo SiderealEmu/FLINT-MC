@@ -166,7 +166,8 @@ fn a_farmer_with_plenty_hands_food_to_a_villager_it_meets() {
     let (f, o) = (t.mobs.list[&farmer].pos, t.mobs.list[&other].pos);
     assert!(vel[0] * (o[0] - f[0]) + vel[2] * (o[2] - f[2]) > 0.0, "thrown towards the other villager");
     // Whoever walks over it picks it up; the farmer was summoned with data, so only the
-    // other may (villagers do not go after items).
+    // other may. It walks to food within 4 blocks of it, but other tasks may come first,
+    // so the test puts it on the bread.
     for _ in 0..30 {
         super::decor_tests::step(&mut t, 1);
     }

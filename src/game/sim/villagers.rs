@@ -10,6 +10,19 @@ use crate::game::mob::kinds::villager;
 const COMPOSTABLE: [&str; 2] = ["wheat_seeds", "beetroot_seeds"];
 
 impl Sim {
+    /// `BellBlockEntity.updateEntities` when a bell rings: every living mob within 32
+    /// blocks of its middle hears it (HEARD_BELL_TIME), so villagers run to hide. (Vanilla
+    /// reuses the list of mobs near the bell for 60 ticks after a ring; here each ring
+    /// looks again.)
+    pub(super) fn bell_heard(&mut self, p: P) {
+        let now = self.world.game_time() as i64;
+        for m in self.mobs.list.values_mut() {
+            if m.alive() && !m.removed && crate::game::mob::brain::tasks::closer_to_center(p, m.pos, 32.0) {
+                m.ai.mind.set(crate::game::mob::brain::Mem::HeardBellTime, crate::game::mob::brain::Val::Long(now));
+            }
+        }
+    }
+
     /// The end of `VillagerMakeLove` (`Action::VillagerBirth`): both villagers eat
     /// (`eatAndDigestFood`), then `tryToGiveBirth` with the bed the first one found. The
     /// bed is claimed here, as vanilla's `poiManager.take` claims it, so two couples in one

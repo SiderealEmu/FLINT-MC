@@ -1486,6 +1486,7 @@ pub fn core_package(speed: f32) -> Prio {
         (0, tasks::look_at_target_sink(45, 90)),
         (0, timed(PanicTrigger)),
         (0, wake_up()),
+        (0, react_to_bell()),
         (0, validate_nearby_poi(villager::holds, Mem::JobSite)),
         (0, validate_nearby_poi(job_site_test, Mem::PotentialJobSite)),
         (1, tasks::move_to_target_sink()),
@@ -1870,6 +1871,84 @@ impl Run for VillagerMakeLove {
     fn stop(&mut self, m: &mut Mob, _cx: &mut Cx) {
         m.ai.mind.erase(Mem::BreedTarget);
     }
+}
+
+/// `ReactToBell`: a villager that heard a bell hides (once there are raids: unless one is
+/// going on there).
+fn react_to_bell() -> Box<dyn Task> {
+    one_shot(&[(Mem::HeardBellTime, Present)], |m, _cx| {
+        m.ai.mind.set_activity_if_possible(Activity::Hide);
+        true
+    })
+}
+
+/// `getHidePackage`: run to a bed nearby and stay there for 15 seconds.
+pub fn hide_package(speed: f32) -> Prio {
+    vec![(0, set_hidden_state(15, 3)), (1, locate_hiding_place(32, speed * 1.25, 2)), minimal_look()]
+}
+
+/// `SetHiddenState(seconds, closeEnough)`: counts the ticks spent at the hiding place; after
+/// `seconds` there, or 15 seconds after the bell however far it got, it forgets the bell
+/// and the hiding place and goes back to the time of day's activity. (Vanilla keeps one
+/// count for the task, which every villager has its own of here too.) Without a hiding
+/// place it never comes out, as in vanilla.
+fn set_hidden_state(seconds: i32, close_enough: i32) -> Box<dyn Task> {
+    let stay = seconds * 20;
+    let mut hidden = 0;
+    one_shot(&[(Mem::HidingPlace, Present), (Mem::HeardBellTime, Present)], move |m, cx| {
+        let heard = m.ai.mind.long(Mem::HeardBellTime).unwrap_or(0);
+        let timed_out = heard + 300 <= cx.tick as i64;
+        if hidden <= stay && !timed_out {
+            if global(m, Mem::HidingPlace).is_some_and(|(_, p)| dist_sqr(p, m.block_pos()) < (close_enough * close_enough) as i64) {
+                hidden += 1;
+            }
+        } else {
+            m.ai.mind.erase(Mem::HeardBellTime);
+            m.ai.mind.erase(Mem::HidingPlace);
+            villager::activity_from_schedule(m, cx);
+            hidden = 0;
+        }
+        true
+    })
+}
+
+/// `LocateHidingPlace(radius, speed, closeEnough)`: a bed right here, else a random bed
+/// within `radius` (taken or not), else its own; it forgets what it was doing and runs
+/// there.
+fn locate_hiding_place(radius: i32, speed: f32, close_enough: i32) -> Box<dyn Task> {
+    let conds = [
+        (Mem::WalkTarget, Absent),
+        (Mem::Home, Registered),
+        (Mem::HidingPlace, Registered),
+        (Mem::Path, Registered),
+        (Mem::LookTarget, Registered),
+        (Mem::BreedTarget, Registered),
+        (Mem::InteractionTarget, Registered),
+    ];
+    one_shot(&conds, move |m, cx| {
+        let center = m.block_pos();
+        let near = |p: [i32; 3], at: [f64; 3]| closer_to_center(p, at, close_enough as f64);
+        let at = m.pos;
+        let home = |k: Kind| k == Kind::Home;
+        let found = cx
+            .poi
+            .in_range(home, center, close_enough + 1, Occupancy::Any)
+            .map(|r| r.pos)
+            .next()
+            .filter(|&p| near(p, at))
+            .or_else(|| cx.poi.random(home, |_| true, Occupancy::Any, center, radius, &mut m.rng))
+            .or_else(|| global(m, Mem::Home).map(|g| g.1));
+        if let Some(pos) = found {
+            for mem in [Mem::Path, Mem::LookTarget, Mem::BreedTarget, Mem::InteractionTarget] {
+                m.ai.mind.erase(mem);
+            }
+            m.ai.mind.set(Mem::HidingPlace, Val::Global(cx.dim.name.into(), pos));
+            if !near(pos, at) {
+                m.ai.mind.set(Mem::WalkTarget, Val::Walk(WalkTarget::new(Tracker::block(pos), speed, close_enough)));
+            }
+        }
+        true
+    })
 }
 
 /// `getPanicPackage`: run from the monster or the attacker.
