@@ -45,12 +45,13 @@ impl Sim {
         let Some(ty) = crate::game::mob::types::by_name("turtle") else { return true };
         for i in 0..eggs {
             self.broadcast(Event::BlockBroken { by: 0, x: p[0], y: p[1], z: p[2], state });
-            // `EntityTypes.TURTLE.create` + setAge(-24000): no finalizeSpawn. (The turtle home
-            // position waits for turtle AI.)
+            // `EntityTypes.TURTLE.create` + setAge(-24000): no finalizeSpawn. It comes back to
+            // this beach.
             let id = self.alloc_id();
             let pos = [p[0] as f64 + 0.3 + i as f64 * 0.2, p[1] as f64, p[2] as f64 + 0.3];
             let mut m = crate::game::mob::Mob::new(ty, id, pos, crate::game::mob::SpawnReason::Breeding);
             m.set_baby_age(-24000);
+            crate::game::mob::kinds::turtle::set_home(&mut m, p);
             self.add_mob(m);
         }
         self.send_block_changes();

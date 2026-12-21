@@ -58,7 +58,6 @@ join/join/InventoryContent[window 124] (never-sent)  # Flint sends the cursor an
 */InventorySlot[window 124 slot *] (only-flint)  # as above
 */InventoryContent[window 120]:Content.len (value)  # TODO: Mojang's armour list has a fifth slot (body armour for mounts); harmless for players
 join/join/PlayerFog (never-sent)  # an empty fog list
-join/join/SyncActorProperty (never-sent)  # TODO: entity property definitions (bee nectar, armadillo state and the like) are not sent
 join/join/AvailableActorIdentifiers (never-sent)  # TODO: the list of entity ids is not sent; the game knows the vanilla ones
 join/join/CameraPresets (never-sent)  # TODO: camera presets (only /camera needs them)
 join/join/CameraAimAssistPresets (never-sent)  # TODO: aim assist presets (controller aim assist)
@@ -202,7 +201,7 @@ sky/*/LevelEvent[event 3004] (only-flint)  # Flint says "thunder stopped" whenev
 summon/*/AddActor[mob*]:EntityMetadata.<keys not sent> (missing)  # Mojang sends its whole entity data table
 summon/*/AddActor[mob*]:EntityMetadata.* (*)  # TODO: sizes, variants and flags are translated from Java and not yet compared mob by mob
 summon/*/AddActor[mob*]:Attributes.* (*)  # Flint sends health and the attributes a client shows
-summon/*/AddActor[mob*]:EntityProperties.* (value)  # TODO: entity properties are not sent
+summon/*/AddActor[mob*]:EntityProperties.* (value)  # an animal's voice (sound variant) is picked at random
 summon/*/AddActor[mob*]:*Yaw (value)  # a summoned mob faces a random way
 summon/*/AddActor[mob*]:Pitch (value)  # and may already be looking up or down at the player when it is shown
 summon/*/UpdatePlayerGameType (never-sent)  # the script puts the player in creative: as in the gamemode script

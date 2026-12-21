@@ -64,16 +64,24 @@ raiders, villagers ringing the bell before a raid, hiding from it and celebratin
 with fireworks, bells that make raiders glow, Hero of the Village, the raid saved with the
 world), mobs and doors (raiders opening them, vindicators on normal and hard and zombies on
 hard breaking them down), zombies walking through villages at night and stamping on turtle
-eggs, mobs picking up better weapons and armour, the ender dragon, natural spawning, riding and
-jockeys.
+eggs, mobs picking up better weapons and armour, cod, salmon, pufferfish (puffing up,
+stinging) and tropical fish (schools, flopping on land, every colour and pattern, water
+buckets that keep the fish as it was), squid and glow squid (tentacle strokes, ink),
+dolphins (leaping, coming up for air, drying out, Dolphin's Grace, playing with items,
+following boats, leading players who feed them to a shipwreck or an ocean ruin), guardians
+(beams, spines) and elder guardians (Mining Fatigue), bats, rabbits (hopping, coats by
+biome, eating carrot crops, the killer rabbit), foxes (sleeping by day, pouncing, carrying
+and eating items, berries, trust), pandas (genes, sitting to eat, rolling, sneezing), polar
+bears (guarding cubs), mooshrooms (stews, shearing, lightning), turtles (laying eggs on
+their home beach), bees (pollinating flowers
+and crops, going home at night and in the rain, stings), the ender dragon, natural spawning, riding and jockeys.
 
-- [ ] Water mobs: guardians, elder guardians, dolphins, squid, glow squid, cod, salmon,
-  pufferfish, tropical fish, axolotls, turtles, nautiluses and zombie nautiluses
+- [ ] Water mobs: axolotls, nautiluses and zombie nautiluses
 - [ ] Copper golems (built from a pumpkin on a copper block; sorting items into chests)
 - [ ] Each animal's own behaviour. These animals spawn, wander, breed and follow food today,
-  but nothing more: camels and camel husks, foxes, rabbits, goats, bees (hives and pollination), frogs and tadpoles,
-  armadillos, pandas, polar bears, sniffers, mooshrooms, happy ghasts
-- [ ] Bats and allays
+  but nothing more: camels and camel husks, goats, frogs and tadpoles, armadillos,
+  sniffers, happy ghasts
+- [ ] Allays
 - [ ] The wither, the warden, shulkers, breezes, creakings
 - [ ] Frostbites and sulfur cubes
 - [x] Horses, donkeys, mules, skeleton and zombie horses: taming, temper and food, foals that
@@ -104,7 +112,7 @@ jockeys.
 - [x] Leads and leash knots (on mobs and boats, tied to fences and to other mobs, shears,
   the pull and the snap of a stretched lead, four leads under a happy ghast)
 - [ ] Leads: what single mobs add (a happy ghast slowing down for what hangs on it, a camel
-  standing up when pulled, bees and bucketed fish letting go)
+  standing up when pulled)
 - [x] Display entities (text, block, item), interaction entities and markers
 - [ ] Display entities on Bedrock: item displays (not shown yet), names on displays and
   interactions, the exact line gap of text, displays that are turned or stretched (a
@@ -151,7 +159,9 @@ jockeys.
   banners and shulker boxes too), bottles filled at water, mud from dirt, stripping, scraping
   and waxing, tilling and paths, carving pumpkins, shears stopping vines, light blocks, sponges
   (and their drying in the Nether), ice leaving water, water boiling away in the Nether
-- [ ] Beehives: collecting honey and honeycomb
+- [x] Beehives and bee nests: bees moving in and out, honey and honeycomb by hand and by
+  dispenser, smoke, angry bees when a hive is robbed, broken or on fire, hives keeping their
+  bees with Silk Touch
 - [x] Mobs and players trampling farmland and turtle eggs; scaffolding and powder snow that
   carry what stands on them and let the rest through (mobs, items, falling blocks,
   projectiles, sight)
