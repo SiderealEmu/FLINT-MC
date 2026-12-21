@@ -138,6 +138,12 @@ pub enum MobUpdate {
         id: i32,
         holder: Option<i32>,
     },
+    /// The way an experiment cart went since the last update (Java
+    /// `MOVE_MINECART_ALONG_TRACK`; Bedrock shows it where the last stretch ends).
+    CartSteps {
+        id: i32,
+        steps: Vec<super::vehicle::minecart::CartStep>,
+    },
 }
 
 impl MobUpdate {
@@ -157,7 +163,8 @@ impl MobUpdate {
             | MobUpdate::Swing { id, .. }
             | MobUpdate::Passengers { id, .. }
             | MobUpdate::Flight { id, .. }
-            | MobUpdate::Leash { id, .. } => *id,
+            | MobUpdate::Leash { id, .. }
+            | MobUpdate::CartSteps { id, .. } => *id,
         }
     }
 }
@@ -309,6 +316,8 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
             m.tracker.base = cur;
             dirty_data(m, out);
             m.tracker.was_riding = true;
+        } else if super::vehicle::minecart::cart(m).is_some_and(|c| c.experimental) {
+            cart_steps(m, cur, yaw_n, pitch_n, rot, out);
         } else {
             m.tracker.teleport_delay += 1;
             let d = [cur[0] - m.tracker.base[0], cur[1] - m.tracker.base[1], cur[2] - m.tracker.base[2]];
@@ -364,6 +373,31 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
     if std::mem::take(&mut m.tracker.leash) && !first {
         out.push(MobUpdate::Leash { id: m.id, holder: m.leash.as_ref().and_then(|l| l.holder()) });
     }
+}
+
+/// `handleMinecartPosRot`: an experiment cart sends the stretches it went, or (when it went
+/// none and something changed) where it is now as one stretch.
+fn cart_steps(m: &mut Mob, cur: [f64; 3], yaw_n: u8, pitch_n: u8, rot: bool, out: &mut Vec<MobUpdate>) {
+    dirty_data(m, out);
+    let id = m.id;
+    let (pos, vel, yaw, pitch) = (m.pos, m.vel, m.yaw, m.pitch);
+    let Some(c) = super::vehicle::minecart::cart_mut(m) else { return };
+    let steps = std::mem::take(&mut c.steps);
+    if steps.is_empty() {
+        let l = m.tracker.vel;
+        let dd = (vel[0] - l[0]).powi(2) + (vel[1] - l[1]).powi(2) + (vel[2] - l[2]).powi(2);
+        let b = m.tracker.base;
+        let d = [cur[0] - b[0], cur[1] - b[1], cur[2] - b[2]];
+        let moved = d[0] * d[0] + d[1] * d[1] + d[2] * d[2] >= 7.6293945E-6f32 as f64;
+        if moved || m.tracker.ticks % 60 == 0 || rot || dd > 1.0e-7 {
+            out.push(MobUpdate::CartSteps { id, steps: vec![super::vehicle::minecart::CartStep { pos, vel, yaw, pitch, weight: 1.0 }] });
+        }
+    } else {
+        out.push(MobUpdate::CartSteps { id, steps });
+    }
+    m.tracker.yaw = yaw_n;
+    m.tracker.pitch = pitch_n;
+    m.tracker.base = pos;
 }
 
 /// `createMovePacket`.

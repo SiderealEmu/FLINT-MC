@@ -323,6 +323,10 @@ impl Sim {
                 Some(mob::Leash::Uuid(u)) => waiting.push((m.id, u)),
                 _ => {}
             }
+            // A llama walks to where the older llama it follows is by now.
+            if let Some(h) = mob::kinds::horse::state(m).and_then(|s| s.caravan).filter(|&h| h < m.id) {
+                lead_holders.push(h);
+            }
         }
         let mut s = Scene::new(ents);
         lead_holders.extend(waiting.into_iter().filter_map(|(id, u)| s.by_uuid(u).filter(|e| !e.player && e.id < id).map(|e| e.id)));
@@ -340,6 +344,7 @@ impl Sim {
             .filter(|m| !m.removed && m.ty == mob::types_gen::id::WANDERING_TRADER)
             .map(|m| (m.id, mob::kinds::wandering_trader::despawn_delay(m)))
             .collect();
+        s.llamas = self.mobs.list.values().filter(|m| !m.removed && m.t.is_a(mob::types_gen::base::LLAMA)).map(|m| mob::kinds::llama::scene_ent(m)).collect();
         // `handleClientTickEnd`: a client that sent no move in its last tick stands still.
         s.moves = self.players.values().filter(|p| self.tick.saturating_sub(p.melee.known_tick) <= 1 && p.melee.known != [0.0; 3]).map(|p| (p.snap.id, p.melee.known)).collect();
         s.moves.sort_unstable_by_key(|m| m.0);
@@ -875,6 +880,10 @@ impl Sim {
         // Minecarts go first, one after another (`sim/minecarts.rs`), each bringing its
         // entry in the tick's picture up to date; the mobs then see the carts where they
         // rolled to.
+        let riding: Vec<i32> = self.players.values().filter(|p| p.vehicle.is_some()).map(|p| p.snap.id).collect();
+        for id in riding {
+            self.refresh_steering(id);
+        }
         let mut scene = self.mob_scene();
         self.tick_minecarts(&env, &mut scene);
         let world = self.world.clone();
@@ -934,6 +943,9 @@ impl Sim {
                     }
                 }
                 scene.update(mob_ent(m));
+            }
+            if m.t.is_a(mob::types_gen::base::LLAMA) {
+                scene.set_llama(mob::kinds::llama::scene_ent(m));
             }
             // What hangs on this mob's lead ticks later and is pulled toward where the
             // mob is now.
@@ -1420,6 +1432,7 @@ impl Sim {
                     self.explode(pos, power, false, super::explosion::Interaction::Block, source, by);
                 }
                 Action::Push { target, vel } => self.push_entity(target, vel),
+                Action::PushCart { cart, by } => self.push_cart_from(cart, by),
                 Action::RemoveBlock { pos } => {
                     self.remove_block(pos, false);
                     region.invalidate(pos[0], pos[2]);
@@ -1442,16 +1455,12 @@ impl Sim {
                 }
                 Action::Dismount { id } => self.stop_riding(id),
                 Action::Tamed { id, player } => self.adv_entity(player, super::commands::triggers::kind::TAME_ANIMAL, id),
-                Action::PassengersFall { vehicle, distance, modifier, kind } => {
-                    for r in self.mobs.list.get(&vehicle).map(|m| m.passengers.clone()).unwrap_or_default() {
-                        if let Some(p) = self.players.get(&r) {
-                            // `Player.causeFallDamage` with `calculateFallDamage`.
-                            let safe = p.attr(super::attribute::SAFE_FALL_DISTANCE);
-                            let dmg = ((distance + 1.0e-6 - safe) * modifier as f64 * p.attr(mob::types_gen::attr::FALL_DAMAGE_MULTIPLIER)).floor();
-                            if dmg > 0.0 && self.s.fall_damage {
-                                self.hurt(r, dmg as f32, kind, None, distance);
-                            }
-                        } else if let Some(m) = self.mobs.list.get_mut(&r) {
+                Action::PassengersFall { riders, distance, modifier, kind } => {
+                    for r in riders {
+                        if self.players.contains_key(&r) {
+                            // (A rider's own fall distance is 0, so it "hit the ground too hard".)
+                            self.player_fell(r, distance, modifier as f64, 0.0, kind);
+                        } else if let Some(m) = self.mobs.list.get_mut(&r).filter(|m| !m.removed) {
                             let mut cx = env.cx(region, scene, &mut more);
                             mob::motion::fall_with_mount(m, &mut cx, distance, modifier, kind);
                         }
@@ -1747,38 +1756,13 @@ impl Sim {
         // The swing by the server's combat rules (sim/melee.rs), shared with player targets.
         let Some(h) = self.melee_begin(id, &bb, Some(tid), living) else { return };
         let fire = if part_hit { 0 } else { h.fire };
-        if !self.plugin_entity_damage(target, h.sw.total, h.kind, Some(id)) {
-            return;
-        }
         let blow = mob::Damage { breach: h.weapon.enchantment("breach"), ..mob::Damage::by(h.kind, id) };
-        let denied = self.breaking_denied_at(target, Some(id));
-        let env = self.mob_env();
-        let scene = self.mob_scene();
-        let world = self.world.clone();
-        let region = Region::new(&world);
-        let mut out = Vec::new();
-        let mut dealt = 0.0;
-        let hurt = {
-            let m = self.mobs.list.get_mut(&target).unwrap();
-            if let (Some(i), Some(d)) = (part, mob::dragon::dragon_mut(m)) {
-                d.hit_part = i;
+        let push = |m: &mut Mob, hurt: bool, by: Option<combat::Blow>| {
+            if hurt && !part_hit {
+                Self::melee_knock_mob(m, &h, &rules, by);
             }
-            let mut cx = env.cx(&region, &scene, &mut out);
-            cx.ask_damage = false; // asked above
-            let before = m.health;
-            let ok = !denied && combat::hurt(m, &mut cx, blow, h.sw.total);
-            dealt = before - m.health.max(0.0);
-            if ok {
-                if !part_hit {
-                    Self::melee_knock_mob(m, &h, &rules, combat::Blow::of(&cx, Some(id), h.sw.total, true));
-                }
-                if fire > 0 {
-                    m.fire_ticks = m.fire_ticks.max(fire as i32 * 80);
-                }
-            }
-            ok
         };
-        self.run_mob_actions(&env, &scene, &region, out);
+        let Some((hurt, dealt)) = self.strike_mob(id, target, part, blow, h.sw.total, fire, push) else { return };
         self.melee_end(id, &h, hurt, target, &bb);
         if !hurt {
             return;
@@ -1789,6 +1773,47 @@ impl Sim {
         if let Some(a) = self.players.get_mut(&id) {
             a.hurt_mob = Some((target, now));
         }
+    }
+
+    /// Hurt a mob by a player's blow: `push` moves it afterwards (told whether it was hurt),
+    /// `fire` is the level of Fire Aspect. Whether it was hurt and the health it lost;
+    /// `None` when a plugin forbade it.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn strike_mob(
+        &mut self,
+        id: i32,
+        target: i32,
+        part: Option<usize>,
+        blow: mob::Damage,
+        amount: f32,
+        fire: u8,
+        push: impl FnOnce(&mut Mob, bool, Option<combat::Blow>),
+    ) -> Option<(bool, f32)> {
+        if !self.plugin_entity_damage(target, amount, blow.kind, Some(id)) {
+            return None;
+        }
+        let denied = self.breaking_denied_at(target, Some(id));
+        let env = self.mob_env();
+        let scene = self.mob_scene();
+        let world = self.world.clone();
+        let region = Region::new(&world);
+        let mut out = Vec::new();
+        let m = self.mobs.list.get_mut(&target)?;
+        if let (Some(i), Some(d)) = (part, mob::dragon::dragon_mut(m)) {
+            d.hit_part = i;
+        }
+        let mut cx = env.cx(&region, &scene, &mut out);
+        cx.ask_damage = false; // asked above
+        let before = m.health;
+        let hurt = !denied && combat::hurt(m, &mut cx, blow, amount);
+        let dealt = before - m.health.max(0.0);
+        let by = combat::Blow::of(&cx, Some(id), amount, true);
+        push(m, hurt, by);
+        if hurt && fire > 0 {
+            m.fire_ticks = m.fire_ticks.max(fire as i32 * 80);
+        }
+        self.run_mob_actions(&env, &scene, &region, out);
+        Some((hurt, dealt))
     }
 
     /// Show and hide mobs as they and the players move, drop removed mobs, and send what
