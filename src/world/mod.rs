@@ -1269,14 +1269,16 @@ impl World {
         l.generated.store(false, Ordering::Release);
     }
 
-    /// A loaded chunk's light as the body of a Java light update (`encode::java_light`),
-    /// for light a client cannot work out by itself (a glowing block a plugin added, which
-    /// the client takes for another block). None when the chunk is not loaded.
-    pub fn java_light(&self, pos: ChunkPos) -> Option<Vec<u8>> {
+    /// A loaded chunk's block light between two block heights as the body of a Java light
+    /// update (`encode::java_block_light`), for light a client cannot work out by itself
+    /// (a glowing block a plugin added, which the client takes for another block). None
+    /// when the chunk is not loaded.
+    pub fn java_block_light(&self, pos: ChunkPos, lo_y: i32, hi_y: i32) -> Option<Vec<u8>> {
         let slot = self.loaded(pos)?;
         let chunk = slot.chunk.read();
-        let mut out = Vec::with_capacity(4096);
-        encode::java_light(&chunk, &mut out);
+        let li = |y: i32| (((y.clamp(MIN_Y - 16, MIN_Y + HEIGHT + 15) - MIN_Y) >> 4) + 1) as usize;
+        let mut out = Vec::with_capacity(4200);
+        encode::java_block_light(&chunk, li(lo_y), li(hi_y), &mut out);
         Some(out)
     }
 

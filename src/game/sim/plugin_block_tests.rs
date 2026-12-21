@@ -253,6 +253,89 @@ fn a_java_client_is_sent_states_it_knows() {
     assert!(palette.contains(&(ids::GRASS_BLOCK as i32)) && palette.contains(&(ids::BEDROCK as i32)));
 }
 
+/// The light updates among a player's events: for each, the chunks with their heights.
+fn light_events(evs: &[Arc<Event>]) -> Vec<Vec<(ChunkPos, i32, i32)>> {
+    evs.iter()
+        .filter_map(|e| match &**e {
+            Event::BlockLight(list) => Some(list.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A plain Java client takes a glowing plugin block for a note block and would leave it
+/// dark, or make it dark again when light changes next to it: the server sends its own
+/// light whenever that can happen, and only then.
+#[test]
+fn its_glow_is_sent_to_clients_that_cannot_work_it_out() {
+    use crate::data::java_blocks::{faintest_glow, hidden_glow};
+    let (stone, planks, glowstone) = (st(TEST_STONE, &[]), st(TEST_PLANKS, &[]), st("glowstone", &[]));
+    assert_eq!((hidden_glow(stone), hidden_glow(planks), hidden_glow(glowstone)), (7, 0, 0));
+    assert_eq!(faintest_glow(), Some(7));
+
+    let mut s = sim("plugin_block_glow");
+    let (_, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    fn change(s: &mut Sim, rx: &mut Rx, at: [i32; 3], state: u16) -> Vec<Vec<(ChunkPos, i32, i32)>> {
+        drain(rx);
+        s.set_block_flags(at, state, fl::ALL);
+        s.send_block_changes();
+        let evs = drain(rx);
+        let changed = evs.iter().position(|e| matches!(**e, Event::BlockChanged { x, y, z, .. } if [x, y, z] == at));
+        let lit = evs.iter().position(|e| matches!(**e, Event::BlockLight(_)));
+        assert!(changed.is_some() && lit.is_none_or(|l| l > changed.unwrap()), "light follows the block it belongs to");
+        light_events(&evs)
+    }
+    let rx = &mut rx;
+
+    // A block that does not glow, and a vanilla block that does, need nothing.
+    assert!(change(&mut s, rx, [40, -58, 40], planks).is_empty());
+    assert!(change(&mut s, rx, [41, -58, 40], glowstone).is_empty());
+    change(&mut s, rx, [41, -58, 40], ids::AIR);
+
+    // The glowing block, three blocks from the corner where four chunks meet: light 7
+    // reaches six blocks, so all four chunks, from six below it to six above.
+    let at = [3, -58, 3];
+    let lit = change(&mut s, rx, at, stone);
+    let four: Vec<(ChunkPos, i32, i32)> = [(-1, -1), (-1, 0), (0, -1), (0, 0)].iter().map(|&(x, z)| (ChunkPos { x, z }, -64, -52)).collect();
+    assert_eq!(lit, vec![four.clone()]);
+    assert_eq!(s.world.block_light(4, -58, 3), 6, "the server lit it");
+
+    // A change is close enough to wipe light 7 when it is at most 8 blocks away.
+    assert_eq!(change(&mut s, rx, [3 + 8, -58, 3], planks), vec![four.clone()], "eight blocks away");
+    assert_eq!(change(&mut s, rx, [3 + 4, -58 + 2, 3 - 2], planks), vec![four.clone()], "eight blocks away around corners");
+    assert!(change(&mut s, rx, [3 + 9, -58, 3], planks).is_empty(), "nine blocks away");
+    assert!(change(&mut s, rx, [3 + 4, -58 + 3, 3 - 2], planks).is_empty(), "nine blocks away around corners");
+    // Taking the block away needs nothing: the client finds light without a source.
+    assert!(change(&mut s, rx, at, ids::AIR).is_empty());
+    assert!(change(&mut s, rx, [3, -58, 4], planks).is_empty(), "and nothing is left to keep lit");
+
+    // Many in one section count as the box around them, so a wall costs no more.
+    for i in 0..20 {
+        s.set_block_flags([32 + i % 5, -58 + i / 5, 40], stone, fl::ALL);
+    }
+    s.send_block_changes();
+    drain(rx);
+    let lit = change(&mut s, rx, [34, -58, 44], planks);
+    assert_eq!(lit.len(), 1);
+    assert!(lit[0].contains(&(ChunkPos { x: 2, z: 2 }, -64, -49)), "{lit:?}");
+
+    // What a Java client is then sent: block light alone, for the sections asked for.
+    // Here that is the lowest section of the world (light section 1: bit 1).
+    let body = s.world.java_block_light(ChunkPos { x: 2, z: 2 }, -64, -49).unwrap();
+    assert_eq!(&body[..7], &[0, 1, 0b010, 0, 0, 0, 1], "no sky light, one block light section, none empty");
+    assert_eq!(&body[7..9], &[0x80, 0x10], "an array of 2048 bytes");
+    assert_eq!(body.len(), 9 + 2048);
+    // The block at x 32 (0 in the chunk), y -58 (6 in the section), z 40 (8) holds 7.
+    let nibble = (6 << 8) | (8 << 4);
+    assert_eq!(body[9 + nibble / 2] & 15, 7);
+    // A wider range: the section under the world is dark, which the client is told too
+    // (bit 0 of the last mask).
+    let body = s.world.java_block_light(ChunkPos { x: 2, z: 2 }, -80, -49).unwrap();
+    assert_eq!(&body[..10], &[0, 1, 0b10, 0, 1, 0b01, 0, 1, 0x80, 0x10]);
+    assert_eq!(body.len(), 10 + 2048);
+    assert!(s.world.java_block_light(ChunkPos { x: 900, z: 900 }, -64, -49).is_none(), "a chunk that is not loaded");
+}
+
 /// Commands take a plugin's blocks and items by their own ids.
 #[test]
 fn commands_take_plugin_ids() {

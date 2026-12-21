@@ -2121,10 +2121,10 @@ impl Play {
                         b.block_pos(*x, *y, *z);
                         b.var(shown(*state) as i32);
                     });
-                    self.plugin_block_lit([*x, *y, *z], *state);
                 }
                 self.slow_dig_block_changed([*x, *y, *z]);
             }
+            Event::BlockLight(list) => self.plugin_block_light(list),
             Event::BlockAction { x, y, z, action, param, block } => {
                 if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
                     self.c.send(cb::BLOCK_EVENT, |b| {

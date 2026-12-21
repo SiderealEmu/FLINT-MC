@@ -69,6 +69,28 @@ pub fn shown(state: u16) -> u16 {
     }
 }
 
+/// The light a plugin block gives that a Java client does not know of, because the state
+/// it is shown gives less (a note block gives none): 0 for every other state.
+#[inline]
+pub fn hidden_glow(state: u16) -> u8 {
+    let reg = registry();
+    if !reg.is_custom(state) {
+        return 0;
+    }
+    let light = reg.info(state).emission;
+    if light > reg.info(shown(state)).emission { light } else { 0 }
+}
+
+/// The faintest such light among the plugin blocks, or None when none of them glows:
+/// then no Java client ever needs light from the server.
+pub fn faintest_glow() -> Option<u8> {
+    static T: OnceLock<Option<u8>> = OnceLock::new();
+    *T.get_or_init(|| {
+        let reg = registry();
+        (reg.vanilla_states..reg.state_count()).map(|s| hidden_glow(s as u16)).filter(|&l| l > 0).min()
+    })
+}
+
 /// How many plugin blocks can have a look of their own on Java: the note block's 1,350
 /// states less the 25 real note blocks are shown as. (A constant, so that it can be
 /// asked before the block registry is built.)

@@ -306,11 +306,12 @@ impl Sim {
         }
         let list = std::mem::take(&mut self.eng.pending);
         self.eng.pending_set.clear();
-        for [x, y, z] in list {
+        for &[x, y, z] in &list {
             let state = self.world.get_block(x, y, z);
             self.broadcast(Event::BlockChanged { x, y, z, state });
             self.block_sent([x, y, z], state);
         }
+        self.plugin_glow_keep(&list);
     }
 
     // ---------- neighbour updates (vanilla CollectingNeighborUpdater) ----------
