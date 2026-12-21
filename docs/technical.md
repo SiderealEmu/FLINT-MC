@@ -467,9 +467,11 @@ Who the extra players are: in offline mode their names are taken on trust like e
 In online mode a sub-client proves nothing with a key exchange of its own, so its login
 must be signed by Minecraft's services and carry the `PrimaryPlayFabId` claim naming the
 connection's first player (the game sends it since 1.26.60, and Mojang's server refuses a
-mismatch with the same `SubClientLoginNotBound` reason). A signed-in player keeps their own
-name and data. A guest without an Xbox Live account plays as the first player's guest,
-"Name(2)", with saved data of their own that is found again next time.
+mismatch with the same `SubClientLoginNotBound` reason). A player signed in to an account
+of their own keeps their name and data. A guest ("sign in as guest" on the second
+controller) plays as the first player's guest, "Name(2)", with saved data of their own that
+is found again next time: an Xbox signs a guest's login with the first player's own Xbox
+identity, so a login naming a player who is already on the console is taken as a guest's.
 
 ## How it was checked
 
@@ -512,8 +514,10 @@ name and data. A guest without an Xbox Live account plays as the first player's 
   "Name(2)"), and `split_screen = false`. Each run checks that every player gets a
   StartGame, an entity, chunks and a spawn of their own, that everyone lists and sees
   everyone, that the others see each one walk and hear each one's chat. Unit tests cover the
-  header fields and the online-mode rules (signed login, bound to the first player). Not yet
-  tried: a real console, and real Xbox Live sign-in for the extra players.
+  header fields and the online-mode rules (signed login, bound to the first player, guests).
+  On a real Xbox (1.26.71, online mode, joined from the LAN list) a second player signed in
+  to a Microsoft account joined and played; that run also showed how the console signs a
+  guest's login, which Flint first refused.
 - **NetherNet.** [`tools/nethernet_bot`](../tools/nethernet_bot), a gophertunnel and
   go-nethernet client whose decoders reject packets with bytes left over, joined Flint by
   address (HTTP signaling, also from the same machine) and from the LAN games list (UDP 7551

@@ -137,8 +137,8 @@ dragon, natural spawning, riding and jockeys.
   the LAN games list. Tested with a scripted client; the official game still to be tried.
 - [x] Bedrock split screen: a console's extra players (up to three more) join on the same
   connection, each as a full player. Tested with a scripted client against Flint and
-  Mojang's server; a real console and Xbox Live sign-in of the extra players still to be
-  tried.
+  Mojang's server, and on a real Xbox with a signed-in second player; guests on a real
+  console still to be confirmed.
 
 ## Plugins
 
