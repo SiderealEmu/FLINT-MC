@@ -285,9 +285,13 @@ impl Sim {
                 returning: false,
                 dim: self.dim(),
             };
+            // A chain of its own, as for a command someone typed (`performPrefixedCommand`).
+            self.cmd.forks = 0;
+            self.begin_chain();
             if self.run_command(src, &command) > 0 {
                 success = 1;
             }
+            self.cmd.ret = None;
         }
         if let Some(Cargo::Command(cmd)) = self.mobs.list.get_mut(&id).and_then(|m| mc::cart_mut(m)).map(|c| &mut c.cargo) {
             cmd.success_count = success;
