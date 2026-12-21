@@ -3,7 +3,9 @@ name: CI
 # Actions minutes are paid on a private repo (macOS bills at 10x, Windows at 2x), so:
 # - pushes to any branch other than main build and test on Linux x86_64 only;
 # - pushes to main and manual runs build the full matrix (Linux x86/ARM, Windows, macOS);
-# - a newer push to the same branch cancels the run still going;
+# - a newer push to the same branch cancels the run still going, except on main: there the
+#   run in progress finishes (so the full matrix is really checked) and only the newest
+#   waiting run is kept;
 # - changes that only touch docs skip CI.
 on:
   push:
@@ -15,7 +17,7 @@ on:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   build:
