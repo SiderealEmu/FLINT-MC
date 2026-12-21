@@ -71,6 +71,9 @@ fn slimes_hop_about() {
     t.players.get_mut(&p).unwrap().gamemode = 1;
     let s = t.summon_nbt("slime", [0.5, -60.0, 0.5], &nbt("{Size:1}")).unwrap();
     let (mut top, mut hops, mut was) = (-60.0f64, 0, true);
+    // The way it has come, hop by hop: it turns at random, so where it ends up may be
+    // right where it started.
+    let (mut moved, mut last) = (0.0, [0.5, 0.5]);
     for _ in 0..200 {
         run(&mut t, 1);
         let m = &t.mobs.list[&s];
@@ -79,9 +82,10 @@ fn slimes_hop_about() {
             hops += 1;
         }
         was = m.on_ground;
+        moved += ((m.pos[0] - last[0]).powi(2) + (m.pos[2] - last[1]).powi(2)).sqrt();
+        last = [m.pos[0], m.pos[2]];
     }
     let m = &t.mobs.list[&s];
-    let moved = ((m.pos[0] - 0.5).powi(2) + (m.pos[2] - 0.5).powi(2)).sqrt();
     assert!(hops >= 3, "it hops every 10 to 29 ticks: {hops} hops");
     assert!(top > -59.5, "off the ground: top {top}");
     assert!(moved > 1.0, "and gets somewhere: {moved}");
