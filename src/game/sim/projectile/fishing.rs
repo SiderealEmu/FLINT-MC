@@ -435,8 +435,14 @@ impl Sim {
     /// `FishingHook.retrieve` for the bobber `hook` of player `owner`.
     fn retrieve(&mut self, hook: i32, rod: &ItemStack, owner: i32) -> u16 {
         let Some(mut m) = self.mobs.list.remove(&hook) else { return 0 };
-        let dmg = self.retrieve_bobber(&mut m, rod, owner);
+        let mut caught = None;
+        let dmg = self.retrieve_bobber(&mut m, rod, owner, &mut caught);
+        let hooked = pj::hook(&m).and_then(|h| h.hooked);
         self.mobs.list.insert(hook, m);
+        // `FishingRodHookedTrigger`: the hooked entity (else the bobber) and the catch.
+        if let Some(items) = caught {
+            self.adv_fishing(owner, rod, Some(hooked.unwrap_or(hook)), &items);
+        }
         dmg
     }
 
@@ -444,7 +450,7 @@ impl Sim {
     /// line is caught (`gameplay/fishing`): each catch flies to the owner, with an orb of
     /// experience. The bobber is gone after. Returns how much the rod wears: 5 for an
     /// entity (3 for an item), 1 for a catch, 2 when the bobber lay on the ground.
-    fn retrieve_bobber(&mut self, m: &mut Mob, rod: &ItemStack, owner: i32) -> u16 {
+    fn retrieve_bobber(&mut self, m: &mut Mob, rod: &ItemStack, owner: i32, catch: &mut Option<Vec<ItemStack>>) -> u16 {
         if self.should_stop_fishing(m, owner) {
             m.removed = true;
             return 0;
@@ -455,6 +461,7 @@ impl Sim {
         let mut dmg = 0;
         if let Some(t) = h.hooked {
             self.pull_hooked(m.pos, op, t);
+            *catch = Some(Vec::new());
             self.broadcast(Event::MobUpdates(vec![MobUpdate::Event { id: m.id, event: PULL_EVENT }]));
             dmg = if self.entities.contains_key(&t) { 3 } else { 5 };
         } else if h.nibble > 0 {
@@ -467,6 +474,7 @@ impl Sim {
             let luck = h.luck as f32 + p.attr(crate::game::attribute::LUCK) as f32;
             let ctx = loot::Ctx { tool: Some(rod), origin: Some(m.pos), this: Some(&this), luck, biome, ..Default::default() };
             let caught = loot::roll("gameplay/fishing", &ctx);
+            *catch = Some(caught.clone());
             let mut fish = 0;
             for stack in caught {
                 if crate::data::items::tags().item("fishes").is_some_and(|t| t.contains(stack.id)) {

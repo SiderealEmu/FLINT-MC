@@ -261,6 +261,7 @@ impl Sim {
             be.insert("item", Tag::Compound(item.to_nbt()));
         }
         self.world.set_block_entity(x, y, z, "brushable_block", be);
+        self.adv_container_loot(id, &table);
     }
 
     /// `brushingCompleted`: the find drops out of the face the brushing began on, the block

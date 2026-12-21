@@ -145,9 +145,12 @@ the ender dragon, natural spawning, riding and jockeys.
 - [ ] Bedrock players see other players' raised shields
 - [ ] Other players see you sneak, sprint and swim (only sleeping is shown today)
 - [x] Statistics (the Statistics screen, the saved file, scoreboard criteria; "time since last rest" is there for phantoms)
-- [ ] Advancement progress for every criterion. Only criteria that fire every tick work
-  today; inventory changes, recipes, locations, kills and the other triggers still need
-  hooking up.
+- [x] Advancement progress: vanilla's criteria triggers fire at their game events (inventory,
+  recipes, locations, kills, damage, dimensions, breeding, trading, crafting, brewing,
+  fishing, beacons, lightning, arrows and the rest)
+- [ ] Advancement triggers whose feature is still missing: items picked up that someone threw,
+  shearing equipment off mobs, spear charges, building golems and the wither, raids (Hero
+  of the Village, Voluntary Exile), falls after wind charges, honey block slides, allays
 - [x] Skins across editions: Java skins and capes shown to Bedrock players, and Bedrock skins
   to Java players (Java only accepts skins signed by Mojang, so they are signed once through
   MineSkin; see [docs/skins.md](docs/skins.md))
@@ -176,12 +179,12 @@ the ender dragon, natural spawning, riding and jockeys.
 - [x] `/place structure` and `/place jigsaw` in superflat worlds
 - [x] `/place` in a live world: fences, bars and wall torches of code-built structures
   (swamp hut, stronghold) keep the connections vanilla leaves them with
-- [ ] Structures, lakes and features in superflat worlds: vanilla's default flat preset
+- [x] Structures, lakes and features in superflat worlds: vanilla's default flat preset
   generates villages and strongholds, custom layers without `structure_overrides` get every
   structure set (mineshafts, ruined portals...), and generator-settings can turn on lakes and
-  biome features. Flint's flat worlds have their layers and biome only
-- [ ] Light stopped by block shapes: vanilla's sky and block light do not pass a face a block
-  covers whole (a snow layer's or bottom slab's underside, stairs), Flint's light passes them
+  biome features; the flat world's Nether and End follow `generate_structures`
+- [x] Light stopped by block shapes: sky and block light do not pass a face a block covers
+  whole (a snow layer's or bottom slab's underside, stairs, dirt paths), as in vanilla
 - [ ] server.properties settings Flint still lacks: enforce-secure-profile. Done:
   generator-settings (layers, biome and structure overrides of a new superflat world, with
   vanilla's error lines and half-read settings), the management server (vanilla's JSON-RPC API over

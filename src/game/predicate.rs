@@ -137,7 +137,8 @@ pub enum Cond {
     TableBonus(Vec<f32>),
     Time { clock: String, period: Option<i64>, value: IntRange },
     Weather { raining: Option<bool>, thundering: Option<bool> },
-    DamageSource,
+    /// `damage_source_properties` (None: any damage source).
+    DamageSource(Option<Box<DmgSrcPred>>),
     EnchantmentActive(bool),
     EnvAttribute(String),
 }
@@ -308,7 +309,8 @@ pub enum EPart {
     Sheep(Option<bool>),
     CubeMob(Bounds),
     Raider { has_raid: bool, captain: bool },
-    Lightning,
+    /// `LightningBoltPredicate`: blocks the bolt set on fire, an entity it struck.
+    Lightning { fire: Bounds, struck: Option<Box<EntityPred>> },
     FishingHook(Option<bool>),
 }
 
@@ -707,7 +709,7 @@ pub fn direct_condition(t: &Tag) -> DR<Cond> {
             Cond::Time { clock, period, value: int_range(req(c, "value")?)? }
         }
         "weather_check" => Cond::Weather { raining: opt_bool(c, "raining")?, thundering: opt_bool(c, "thundering")? },
-        "damage_source_properties" => Cond::DamageSource,
+        "damage_source_properties" => Cond::DamageSource(opt(c, "predicate").map(damage_source).transpose()?.map(Box::new)),
         "enchantment_active_check" => Cond::EnchantmentActive(boolean(req(c, "active")?)?),
         _ => Cond::EnvAttribute(env_attribute(req(c, "attribute")?, None)?),
     })
@@ -1134,10 +1136,94 @@ pub fn entity_pred(t: &Tag) -> DR<EntityPred> {
     Ok(EntityPred { parts: parts.into_iter().map(|(_, p)| p).collect() })
 }
 
+/// `DistancePredicate`.
+pub fn distance(v: &Tag) -> DR<Distance> {
+    let c = map(v)?;
+    Ok(Distance { x: opt_bounds(c, "x")?, y: opt_bounds(c, "y")?, z: opt_bounds(c, "z")?, horizontal: opt_bounds(c, "horizontal")?, absolute: opt_bounds(c, "absolute")? })
+}
+
+/// `MobEffectsPredicate`: effect id -> what its instance must be like.
+pub fn effects(v: &Tag) -> DR<Vec<(String, EffectPred)>> {
+    let c = map(v)?;
+    let mut out = Vec::new();
+    for (k, x) in c.0.iter() {
+        let id = crate::command::reader::valid_id(k).unwrap_or_default();
+        if !element_exists("mob_effect", &id) {
+            return Err(format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:mob_effect]: {id}"));
+        }
+        let m = map(x)?;
+        out.push((id, EffectPred { amplifier: opt_bounds(m, "amplifier")?, duration: opt_bounds(m, "duration")?, ambient: opt_bool(m, "ambient")?, visible: opt_bool(m, "visible")? }));
+    }
+    Ok(out)
+}
+
+/// `DamageSourcePredicate`: damage type tags, the entities behind the damage.
+#[derive(Clone, Debug, Default)]
+pub struct DmgSrcPred {
+    /// (damage types, whether the type must be one of them)
+    pub tags: Vec<(Holders, bool)>,
+    pub direct: Option<EntityPred>,
+    pub source: Option<EntityPred>,
+    pub is_direct: Option<bool>,
+}
+
+pub fn damage_source(v: &Tag) -> DR<DmgSrcPred> {
+    let c = map(v)?;
+    let tags = match opt(c, "tags") {
+        Some(l) => list(l)?
+            .iter()
+            .map(|t| {
+                let m = map(t)?;
+                Ok((holders(req(m, "id")?, "damage_type")?, boolean(req(m, "expected")?)?))
+            })
+            .collect::<DR<Vec<_>>>()?,
+        None => Vec::new(),
+    };
+    Ok(DmgSrcPred {
+        tags,
+        direct: opt(c, "direct_entity").map(entity_pred).transpose()?,
+        source: opt(c, "source_entity").map(entity_pred).transpose()?,
+        is_direct: opt_bool(c, "is_direct")?,
+    })
+}
+
+/// `DamagePredicate`: how much damage, from whom, whether a shield took it.
+#[derive(Clone, Debug, Default)]
+pub struct DamagePred {
+    pub dealt: Bounds,
+    pub taken: Bounds,
+    pub source: Option<EntityPred>,
+    pub blocked: Option<bool>,
+    pub ty: Option<DmgSrcPred>,
+}
+
+pub fn damage(v: &Tag) -> DR<DamagePred> {
+    let c = map(v)?;
+    Ok(DamagePred {
+        dealt: opt_bounds(c, "dealt")?,
+        taken: opt_bounds(c, "taken")?,
+        source: opt(c, "source_entity").map(entity_pred).transpose()?,
+        blocked: opt_bool(c, "blocked")?,
+        ty: opt(c, "type").map(damage_source).transpose()?,
+    })
+}
+
+/// `RegistryCodecs.holderSet` of registry `reg` (`"#tag"`, a list of ids, or one id).
+pub fn holder_set(t: &Tag, reg: &str) -> DR<Holders> {
+    holders(t, reg)
+}
+
+/// `StatePropertiesPredicate` (the value of a `state` field).
+pub fn state_properties(t: &Tag) -> DR<Vec<(String, StateMatch)>> {
+    let mut c = Compound::new();
+    c.insert("state", t.clone());
+    state_props(&c)
+}
+
 fn order(p: &EPart) -> i32 {
     match p {
         EPart::Type(_) => -1,
-        EPart::Vehicle(_) | EPart::Passenger(_) | EPart::Targeted(_) | EPart::Lightning | EPart::Player(_) => 1,
+        EPart::Vehicle(_) | EPart::Passenger(_) | EPart::Targeted(_) | EPart::Lightning { .. } | EPart::Player(_) => 1,
         EPart::Nbt(_) => 2,
         _ => 0,
     }
@@ -1149,16 +1235,7 @@ fn sub_predicate(ty: &str, v: &Tag) -> DR<EPart> {
         "location" => EPart::Location(location(v)?),
         "stepping_on" => EPart::SteppingOn(location(v)?),
         "movement_affected_by" => EPart::MovementAffectedBy(location(v)?),
-        "distance" => {
-            let c = map(v)?;
-            EPart::Distance(Distance {
-                x: opt_bounds(c, "x")?,
-                y: opt_bounds(c, "y")?,
-                z: opt_bounds(c, "z")?,
-                horizontal: opt_bounds(c, "horizontal")?,
-                absolute: opt_bounds(c, "absolute")?,
-            })
-        }
+        "distance" => EPart::Distance(distance(v)?),
         "movement" => {
             let c = map(v)?;
             let keys = ["x", "y", "z", "speed", "horizontal_speed", "vertical_speed", "fall_distance"];
@@ -1168,22 +1245,7 @@ fn sub_predicate(ty: &str, v: &Tag) -> DR<EPart> {
             }
             EPart::Movement(Box::new(b))
         }
-        "effects" => {
-            let c = map(v)?;
-            let mut out = Vec::new();
-            for (k, x) in c.0.iter() {
-                let id = crate::command::reader::valid_id(k).unwrap_or_default();
-                if !element_exists("mob_effect", &id) {
-                    return Err(format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:mob_effect]: {id}"));
-                }
-                let m = map(x)?;
-                out.push((
-                    id,
-                    EffectPred { amplifier: opt_bounds(m, "amplifier")?, duration: opt_bounds(m, "duration")?, ambient: opt_bool(m, "ambient")?, visible: opt_bool(m, "visible")? },
-                ));
-            }
-            EPart::Effects(out)
-        }
+        "effects" => EPart::Effects(effects(v)?),
         "nbt" => EPart::Nbt(nbt_compound(v)?),
         "flags" => {
             let c = map(v)?;
@@ -1245,8 +1307,8 @@ fn sub_predicate(ty: &str, v: &Tag) -> DR<EPart> {
         }
         "type_specific/fishing_hook" => EPart::FishingHook(opt_bool(map(v)?, "in_open_water")?),
         _ => {
-            map(v)?;
-            EPart::Lightning
+            let c = map(v)?;
+            EPart::Lightning { fire: opt_bounds(c, "blocks_set_on_fire")?, struck: opt(c, "entity_struck").map(|x| entity_pred(x).map(Box::new)).transpose()? }
         }
     })
 }
