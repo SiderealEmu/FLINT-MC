@@ -183,6 +183,10 @@ mod bf {
     pub const LAYING_DOWN: u32 = 64;
     pub const SNEEZING: u32 = 65;
     pub const ROLLING: u32 = 67;
+    pub const PLAYING_DEAD: u32 = 98;
+    pub const CROAKING: u32 = 101;
+    pub const DIGEST_MOB: u32 = 102;
+    pub const JUMP_GOAL: u32 = 103;
 }
 
 /// Bedrock actor events used for mobs.
@@ -575,6 +579,9 @@ fn unscaled_box(d: &Synced) -> (f32, f32) {
         ty::TURTLE if is_baby(d) => (4.0, 1.333333),
         ty::FOX if is_baby(d) => (0.72, 0.84),
         ty::BEE => (0.55, 0.5),
+        ty::AXOLOTL => (0.75, 0.42),
+        ty::FROG => (0.5, 0.55),
+        ty::TADPOLE => (0.8, 0.6),
         ty::SQUID | ty::GLOW_SQUID if is_baby(d) => (1.0, 1.0),
         ty::HORSE | ty::SKELETON_HORSE | ty::ZOMBIE_HORSE if is_baby(d) => (1.96, 2.24),
         ty::HOGLIN | ty::ZOGLIN if is_baby(d) => (1.5, 1.7),
@@ -1062,6 +1069,33 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         out.put(key::MARK_VARIANT, META_T_I32, |b| b.zz32((v >> 8 & 0xFF).min(5)));
         color = Some((v >> 16 & 0xFF) as u8);
         out.put(key::COLOR_TWO, META_T_BYTE, |b| b.u8((v >> 24 & 0xFF) as u8));
+    }
+    if d.ty == ty::AXOLOTL {
+        // BDS numbers the colours its own way: lucy, cyan, gold, wild, blue.
+        variant = Some([0, 3, 2, 1, 4][d.get(m::AXOLOTL_VARIANT).as_int().clamp(0, 4) as usize]);
+        set(bf::PLAYING_DEAD, d.get(m::AXOLOTL_PLAYING_DEAD).as_bool());
+    }
+    if d.ty == ty::FROG {
+        use crate::game::mob::data::pose;
+        // BDS numbers them temperate, cold, warm.
+        variant = Some(match crate::game::mob::kinds::animal::variant_name("frog_variant", d.get(m::FROG_VARIANT).as_int()) {
+            Some("cold") => 1,
+            Some("warm") => 2,
+            _ => 0,
+        });
+        let now = d.get(m::ENTITY_POSE).as_int();
+        set(bf::CROAKING, now == pose::CROAKING);
+        set(bf::JUMP_GOAL, now == pose::LONG_JUMPING);
+        // The tongue goes to its target (Geyser).
+        set(bf::DIGEST_MOB, now == pose::USING_TONGUE);
+        let target = match d.get(m::FROG_TONGUE_TARGET) {
+            crate::game::mob::data::Value::OptUint(id) => id.map_or(0, |i| i as i64),
+            _ => 0,
+        };
+        out.put(key::TARGET, META_T_I64, |b| b.zz64(target));
+    }
+    if d.ty == ty::TADPOLE {
+        set(bf::BABY, true);
     }
     if t.is_a(base::GUARDIAN) {
         // Its beam goes to its target (Geyser, BDS).

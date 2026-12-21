@@ -467,7 +467,12 @@ fn drop_all_loot(m: &mut Mob, cx: &mut Cx, d: &Damage) {
                 this.raider = Some(super::kinds::raider::loot_view(m, cx));
             }
             m.b.loot_this(m, &mut this);
-            let attacker = d.attacker.and_then(|a| cx.scene.get(a)).map(|e| crate::game::loot::This { on_fire: e.has(super::scene::Ent::ON_FIRE), entity_type: Some(e.ty), ..Default::default() });
+            let attacker = d.attacker.and_then(|a| cx.scene.get(a)).map(|e| crate::game::loot::This {
+                on_fire: e.has(super::scene::Ent::ON_FIRE),
+                entity_type: Some(e.ty),
+                components: super::kinds::frog::loot_components(e),
+                ..Default::default()
+            });
             let ctx = crate::game::loot::Ctx {
                 killed_by_player: by_player,
                 looting,
