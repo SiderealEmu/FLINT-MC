@@ -30,9 +30,9 @@ parrots, zombies and husks, all five skeletons (skeletons, strays, bogged, parch
 skeletons), spiders and cave spiders, creepers (charged by lightning), endermen (stares,
 teleporting, carried blocks) and endermites, slimes and magma cubes (splitting), drowned
 (swimming, tridents), zombie villagers (curing, infecting villagers), zombified piglins
-(group anger), the ender dragon, natural spawning, riding and jockeys.
+(group anger), witches (potions), phantoms and silverfish (infested blocks), the ender
+dragon, natural spawning, riding and jockeys.
 
-- [ ] Witches, phantoms, silverfish
 - [ ] Nether mobs: blazes, ghasts, piglins and bartering, piglin brutes, hoglins, zoglins,
   striders
 - [ ] Illagers and raids: pillagers, vindicators, evokers (fangs and vexes), illusioners,
