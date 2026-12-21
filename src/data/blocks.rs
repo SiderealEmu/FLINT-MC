@@ -60,7 +60,34 @@ pub struct Custom {
     pub loot: &'static str,
     /// Whether it can be turned, and so which property its states have.
     pub turn: Turn,
+    /// Whether it is a solid cube to look at, or lets sight and light through.
+    pub look: Look,
 }
+
+/// How a plugin block is drawn, and with that whether light goes through it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Look {
+    /// A cube nothing shows through, dark inside.
+    #[default]
+    Solid,
+    /// A cube with holes in its pictures: what is behind and inside it shows.
+    SeeThrough,
+    /// Nothing is drawn where it stands (a plugin's model stands there instead).
+    Unseen,
+}
+
+impl Look {
+    /// Light and sight go through the block. To the game it is then a full cube like
+    /// glass (its form is `WINDOW`), though it takes one level from the light as leaves
+    /// do: a Java client is shown a leaf block and works the light out itself.
+    pub fn open(self) -> bool {
+        self != Look::Solid
+    }
+}
+
+/// The vanilla block whose form (what light, support, mobs and suffocation make of it) a
+/// plugin block has when light goes through it.
+const WINDOW: &str = "glass";
 
 /// How a plugin block can stand. A turned block has one state for each way, under the
 /// property vanilla's blocks of that kind have, with vanilla's values in vanilla's order.
@@ -107,12 +134,12 @@ pub fn install_custom(list: Vec<Custom>) -> bool {
     !BUILT.load(std::sync::atomic::Ordering::SeqCst) && CUSTOM.set(list).is_ok()
 }
 
-/// The blocks plugins add. Tests always run with two of them, so that every table and
+/// The blocks plugins add. Tests always run with a few of them, so that every table and
 /// every test meets states beyond vanilla's.
 fn custom_list() -> &'static [Custom] {
     #[cfg(test)]
     {
-        static TEST: [Custom; 3] = [
+        static TEST: [Custom; 5] = [
             // In the order of their ids, as plugin content is.
             Custom {
                 name: TEST_CRATE,
@@ -125,6 +152,7 @@ fn custom_list() -> &'static [Custom] {
                 requires_tool: false,
                 loot: "flint_test:blocks/crate",
                 turn: Turn::Facing,
+                look: Look::Solid,
             },
             Custom {
                 name: TEST_STONE,
@@ -137,6 +165,7 @@ fn custom_list() -> &'static [Custom] {
                 requires_tool: true,
                 loot: "flint_test:blocks/glow_stone",
                 turn: Turn::Fixed,
+                look: Look::Solid,
             },
             Custom {
                 name: TEST_PLANKS,
@@ -149,6 +178,33 @@ fn custom_list() -> &'static [Custom] {
                 requires_tool: false,
                 loot: "flint_test:blocks/planks",
                 turn: Turn::Fixed,
+                look: Look::Solid,
+            },
+            Custom {
+                name: TEST_SHAFT,
+                template: "oak_planks",
+                hardness: None,
+                blast_resistance: None,
+                emission: None,
+                tool: Some("axe"),
+                tier: 0,
+                requires_tool: false,
+                loot: "flint_test:blocks/shaft",
+                turn: Turn::Axis,
+                look: Look::Unseen,
+            },
+            Custom {
+                name: TEST_WINDOW,
+                template: "iron_block",
+                hardness: None,
+                blast_resistance: None,
+                emission: None,
+                tool: Some("pickaxe"),
+                tier: 0,
+                requires_tool: false,
+                loot: "flint_test:blocks/window",
+                turn: Turn::Fixed,
+                look: Look::SeeThrough,
             },
         ];
         &TEST
@@ -166,6 +222,12 @@ pub const TEST_PLANKS: &str = "flint_test:planks";
 /// And one that turns six ways, as a dispenser does.
 #[cfg(test)]
 pub const TEST_CRATE: &str = "flint_test:crate";
+/// One that lies along an axis and is not drawn itself.
+#[cfg(test)]
+pub const TEST_SHAFT: &str = "flint_test:shaft";
+/// And a metal one that can be seen through.
+#[cfg(test)]
+pub const TEST_WINDOW: &str = "flint_test:window";
 
 pub mod flag {
     pub const AIR: u16 = 1;
@@ -208,6 +270,9 @@ pub struct Registry {
     pub vanilla_states: usize,
     /// For each plugin state, in order: its template's state.
     state_templates: Vec<u16>,
+    /// And the vanilla state it has the form of: its template's, or `WINDOW`'s when light
+    /// goes through it.
+    state_forms: Vec<u16>,
     /// For each plugin block, in order: its template's block index.
     block_templates: Vec<u16>,
     by_name: HashMap<&'static str, u16>,
@@ -288,7 +353,8 @@ pub fn registry() -> &'static Registry {
         // their template's.
         BUILT.store(true, std::sync::atomic::Ordering::SeqCst);
         let (vanilla_blocks, vanilla_states) = (blocks.len(), ns);
-        let (mut state_templates, mut block_templates) = (Vec::new(), Vec::new());
+        let (mut state_templates, mut state_forms, mut block_templates) = (Vec::new(), Vec::new(), Vec::new());
+        let window = by_name.get(WINDOW).map(|&i| blocks[i as usize].base);
         for c in custom_list() {
             let template = by_name.get(c.template).map(|&i| &blocks[i as usize]).filter(|b| (b.base as usize) < vanilla_states && b.props.is_empty());
             let Some(template) = template else {
@@ -303,11 +369,18 @@ pub fn registry() -> &'static Registry {
             let mut facts = info[t_state as usize];
             facts.hardness = c.hardness.unwrap_or(facts.hardness);
             facts.emission = c.emission.unwrap_or(facts.emission).min(15);
+            let form = window.filter(|_| c.look.open()).unwrap_or(t_state);
+            if c.look.open() {
+                let w = info[form as usize];
+                facts.flags = w.flags & !flag::SKYLIGHT_DOWN | facts.flags & flag::FLAMMABLE_LAVA;
+                (facts.dampening, facts.shape) = (1, w.shape);
+            }
             facts.flags = if c.requires_tool { facts.flags | flag::REQUIRES_TOOL } else { facts.flags & !flag::REQUIRES_TOOL };
             for _ in 0..c.turn.states() {
                 info.push(facts);
                 state_block.push(blocks.len() as u16);
                 state_templates.push(t_state);
+                state_forms.push(form);
             }
             let (props, default) = match c.turn.property() {
                 Some((name, values, default)) => (vec![Property { name, values: values.to_vec() }], base + default as u16),
@@ -327,7 +400,20 @@ pub fn registry() -> &'static Registry {
             biomes.push((name, bid));
             biome_by_name.insert(name, i as u8);
         }
-        Registry { blocks, vanilla_blocks, vanilla_states, state_templates, block_templates, by_name, state_block, info, shapes, biomes, biome_by_name }
+        Registry {
+            blocks,
+            vanilla_blocks,
+            vanilla_states,
+            state_templates,
+            state_forms,
+            block_templates,
+            by_name,
+            state_block,
+            info,
+            shapes,
+            biomes,
+            biome_by_name,
+        }
     })
 }
 
@@ -387,12 +473,28 @@ impl Registry {
         self.state_templates.get((state as usize).checked_sub(self.vanilla_states)?).copied()
     }
 
+    /// The vanilla state a plugin block's state has the form of (None for vanilla
+    /// states): what light, support, mobs and suffocation make of it.
+    #[inline]
+    pub fn form_of(&self, state: u16) -> Option<u16> {
+        self.state_forms.get((state as usize).checked_sub(self.vanilla_states)?).copied()
+    }
+
     /// Give a table with one row per vanilla state a row for each plugin state too: a
     /// copy of its template's. Every such table needs this once, where it is built.
     pub fn extend_states<T: Clone>(&self, rows: &mut Vec<T>) {
+        self.extend_by(&self.state_templates, rows);
+    }
+
+    /// The same for a table about the form of blocks (see `form_of`).
+    pub fn extend_forms<T: Clone>(&self, rows: &mut Vec<T>) {
+        self.extend_by(&self.state_forms, rows);
+    }
+
+    fn extend_by<T: Clone>(&self, from: &[u16], rows: &mut Vec<T>) {
         debug_assert_eq!(rows.len(), self.vanilla_states, "a per-state table of another size");
         rows.truncate(self.vanilla_states);
-        for &state in &self.state_templates {
+        for &state in from {
             let row = rows[state as usize].clone();
             rows.push(row);
         }
@@ -495,7 +597,7 @@ mod tests {
     fn plugin_blocks_come_after_vanilla_as_copies_of_their_template() {
         let r = registry();
         // The crate turns six ways: six states, before the others' one each (ids in order).
-        assert_eq!((r.vanilla_states, r.state_count()), (ids::JAVA_STATE_COUNT, ids::JAVA_STATE_COUNT + 8));
+        assert_eq!((r.vanilla_states, r.state_count()), (ids::JAVA_STATE_COUNT, ids::JAVA_STATE_COUNT + 12));
         let glow = r.state(TEST_STONE, |_| None).unwrap();
         let planks = r.state(TEST_PLANKS, |_| None).unwrap();
         assert_eq!((glow as usize, planks as usize), (ids::JAVA_STATE_COUNT + 6, ids::JAVA_STATE_COUNT + 7));
@@ -510,7 +612,10 @@ mod tests {
         assert_eq!((r.info(glow).flags, r.info(glow).shape, r.info(glow).dampening), (stone.flags | flag::REQUIRES_TOOL, stone.shape, stone.dampening));
         assert!(!r.info(planks).has(flag::REQUIRES_TOOL));
         let oak = r.block("oak_planks").unwrap().default;
-        assert_eq!(r.custom().map(|(c, s, _)| (c.name, s)).collect::<Vec<_>>(), [(TEST_CRATE, oak), (TEST_STONE, ids::STONE), (TEST_PLANKS, oak)]);
+        assert_eq!(
+            r.custom().map(|(c, s, _)| (c.name, s)).collect::<Vec<_>>(),
+            [(TEST_CRATE, oak), (TEST_STONE, ids::STONE), (TEST_PLANKS, oak), (TEST_SHAFT, oak), (TEST_WINDOW, r.block("iron_block").unwrap().default)]
+        );
         assert_eq!(r.props(glow).count(), 0);
         assert_eq!(r.block_index(planks) as usize, r.vanilla_blocks + 2);
         // A block that turns has vanilla's property for it, with vanilla's values in
@@ -525,6 +630,16 @@ mod tests {
         let up = r.state(TEST_CRATE, |k| (k == "facing").then_some("up")).unwrap();
         assert_eq!((up - krate.base, r.block_of(up).name, r.template_of(up)), (4, TEST_CRATE, Some(oak)));
         assert_eq!(r.info(up).hardness, 2.5);
+        // A block light goes through has glass's form, and takes from light what leaves do.
+        let glass = r.block("glass").unwrap().default;
+        for (name, burns) in [(TEST_SHAFT, true), (TEST_WINDOW, false)] {
+            let s = r.block(name).unwrap().default;
+            let i = r.info(s);
+            assert_eq!((r.form_of(s), i.dampening, i.shape), (Some(glass), 1, stone.shape), "{name}");
+            assert_eq!(i.flags, flag::SOLID | if burns { flag::FLAMMABLE_LAVA } else { 0 }, "{name}");
+        }
+        assert_eq!((r.form_of(glow), r.form_of(glass)), (Some(ids::STONE), None));
+        assert_eq!(r.info(r.block(TEST_WINDOW).unwrap().default).hardness, 5.0, "the template's");
         // Tables grow by a copy of the template's row.
         let mut rows: Vec<u32> = (0..r.vanilla_states as u32).collect();
         r.extend_states(&mut rows);
