@@ -15,6 +15,7 @@ join/join/NetworkSettings:CompressionThreshold (value)  # Flint's own setting (b
 join/join/NetworkSettings:SCTPRecoveryProfile (value)  # Flint asks for the fast recovery profile on purpose
 join/join/ServerToClientHandshake (never-sent)  # Mojang encrypts even without sign-in; Flint relies on the WebRTC link's own DTLS encryption there
 */LevelEventGeneric (never-sent)  # Mojang's "player joined/left/died" telemetry-style events; the client shows nothing for them
+*/NetworkStackLatency* (*)  # Flint measures each Bedrock player's latency every five seconds (device tuning); Mojang's server sends no such probe
 */Text[type 10] (never-sent)  # Mojang's own JSON chat for command output to operators; the test's /tp, /give, /gamemode come from the console
 */StartGame[self]:LevelID (value)  # world folder name
 */StartGame[self]:WorldName (value)  # server name
