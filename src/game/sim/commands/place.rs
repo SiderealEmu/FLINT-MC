@@ -290,7 +290,7 @@ impl Sim {
                 frozen.insert((p.cx, p.cz), maps);
             }
         }
-        let (out, frozen) = {
+        let (out, frozen, log) = {
             let mut region = Region {
                 chunks: area.protos.iter_mut().collect(),
                 cx,
@@ -304,38 +304,43 @@ impl Sim {
                 anchors,
                 random: Random::legacy(fastrand::i64(..)),
                 frozen_wg: Some(std::cell::RefCell::new(frozen)),
+                log: if strict { None } else { Some(Vec::new()) },
             };
             let out = f(&mut region);
-            (out, region.frozen_wg.take().map(|f| f.into_inner()).unwrap_or_default())
+            (out, region.frozen_wg.take().map(|f| f.into_inner()).unwrap_or_default(), region.log.take())
         };
         for ((x, z), maps) in frozen {
             self.world.set_wg_heights(ChunkPos { x, z }, maps);
         }
-        self.apply_gen(area, strict);
+        self.apply_gen(area, log);
         Some(out)
     }
 
-    /// The generator's changes into the world: blocks with their final states (flags 2 |
-    /// 16, then neighbours' shapes unless strict), block entity data, ticks and entities.
-    fn apply_gen(&mut self, area: Area, strict: bool) {
+    /// The generator's changes into the world, then block entity data, ticks and entities.
+    /// With a log (not strict), every write goes through the world's `setBlock` in the order
+    /// the generator made it, with its own flags: vanilla's generator code writes straight
+    /// into the live level, so a fence or a pane connects to what stands next to it at that
+    /// moment and a wall torch with nothing behind it drops when a neighbour is set. Strict:
+    /// only the final states (flags 2 | 816), with no shape updates at all.
+    fn apply_gen(&mut self, area: Area, log: Option<Vec<(P, u16, u32)>>) {
         use super::update::fl;
-        let flags = fl::CLIENTS | fl::KNOWN_SHAPE | if strict { 816 } else { 0 };
-        let mut changed: Vec<([i32; 3], u16)> = Vec::new();
-        for (p, before) in area.protos.iter().zip(&area.before) {
-            let Some(before) = before else { continue };
-            let (bx, bz) = (p.cx * 16, p.cz * 16);
-            for (i, (&now, &was)) in p.blocks.iter().zip(before.iter()).enumerate() {
-                if now != was {
-                    let pos = [bx + (i & 15) as i32, p.min_y + (i >> 8) as i32, bz + ((i >> 4) & 15) as i32];
-                    if self.set_block_flags(pos, now, flags) {
-                        changed.push((pos, now));
-                    }
+        if let Some(log) = log {
+            for (p, s, flags) in log {
+                if self.world.is_loaded(ChunkPos { x: p.x >> 4, z: p.z >> 4 }) {
+                    self.set_block_flags([p.x, p.y, p.z], s, flags);
                 }
             }
-        }
-        if !strict {
-            for &(pos, state) in &changed {
-                self.update_neighbour_shapes(state, pos, fl::CLIENTS, 511);
+        } else {
+            let flags = fl::CLIENTS | fl::KNOWN_SHAPE | 816;
+            for (p, before) in area.protos.iter().zip(&area.before) {
+                let Some(before) = before else { continue };
+                let (bx, bz) = (p.cx * 16, p.cz * 16);
+                for (i, (&now, &was)) in p.blocks.iter().zip(before.iter()).enumerate() {
+                    if now != was {
+                        let pos = [bx + (i & 15) as i32, p.min_y + (i >> 8) as i32, bz + ((i >> 4) & 15) as i32];
+                        self.set_block_flags(pos, now, flags);
+                    }
+                }
             }
         }
         let r = registry();

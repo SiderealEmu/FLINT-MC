@@ -635,6 +635,10 @@ pub struct Region<'a> {
     /// never updated after, so a structure put into a live world keeps reading the ground
     /// as it was when it first asked. Chunks by position; a read adds the missing entry.
     pub frozen_wg: Option<std::cell::RefCell<FrozenWg>>,
+    /// Live worlds only: every write in order with its flags, for the caller to replay
+    /// through the world's own `setBlock` (vanilla's generator code writes straight into the
+    /// live level there, so each write updates its neighbours' shapes as it happens).
+    pub log: Option<Vec<(P, u16, u32)>>,
 }
 
 /// Per chunk: the frozen WORLD_SURFACE_WG and OCEAN_FLOOR_WG maps (first free y per column).
@@ -727,6 +731,10 @@ impl<'a> Region<'a> {
             return false;
         }
         let old = ch.set_block(lx, p.y, lz, s);
+        if let Some(log) = &mut self.log {
+            log.push((p, s, flags));
+        }
+        let ch = self.chunk_mut(p.x, p.z);
         if p.y >= ch.min_y && p.y < ch.min_y + ch.height {
             let i = ch.idx(lx, p.y, lz) as u32;
             if has_block_entity(s) {
