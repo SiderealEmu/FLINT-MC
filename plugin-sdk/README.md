@@ -105,7 +105,7 @@ sending an event that no plugin handles, so unused events cost nothing.
 | `on_chat` | a chat message | yes, or rewrite it (`ChatOutcome::Rewrite`) |
 | `on_command`, `on_complete` | one of your commands is used, or tab-completed (Java) | `Cancel` shows the usage |
 | `on_player_command` | a player runs any command, vanilla ones too | yes |
-| `on_block_break`, `on_block_place` | a player breaks or places a block | yes |
+| `on_block_break`, `on_block_place` | a player breaks or places a block (`face`: the side of the clicked block a new one goes against) | yes |
 | `on_interact` | a player uses an item or right-clicks a block | yes |
 | `on_interact_entity` | a player right-clicks a mob or another entity | yes |
 | `on_move` | a player moved (every movement packet, so keep it quick) | yes (they are put back) |
@@ -188,7 +188,9 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
 
 - **Players:** `online_players`, `get_player`, `find_player`, `player_by_uuid`, `kick`,
   `teleport` (also across dimensions), `set_game_mode`, `set_health`, `set_food`,
-  `set_experience`, `give_experience`.
+  `add_exhaustion` (tires them, which costs hunger), `set_experience`, `give_experience`.
+  `Player::looking_at(range)`, `target_block` and `target_entity` tell what they point
+  at.
 - **Text:** `broadcast`, `send_message`, `send_action_bar`, `send_title`, and `reply` to
   answer whoever ran the current command (a player or the console). Text is a plain string
   with `§` color codes (`flint_plugin::color` has them), which both editions show.
@@ -212,8 +214,9 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
 - **Entities:** `entities(dimension)`, `entities_near(center, radius)`, `get_entity`,
   `spawn_entity(kind, at, data)` (any vanilla entity, with optional NBT such as
   `{CustomName:"Rex",NoAI:1b}`), `remove_entity`, `damage`, `set_health`, `teleport`,
-  `velocity` and `set_velocity`, `set_entity_name`, `entity_data` and `merge_entity_data`
-  (the entity's NBT, as `/data` shows it). `equipment` is what a mob holds and wears, and
+  `velocity` and `set_velocity`, `set_on_fire` and `fire_ticks`, `eye_location`,
+  `set_entity_name`, `entity_data` and `merge_entity_data` (the entity's NBT, as `/data`
+  shows it). `equipment` is what a mob holds and wears, and
   `set_equipment` changes one slot of it, with the chance that it drops:
   `server::set_equipment(id, EquipmentSlot::Head, Some(&ItemStack::new("gems:ruby_helmet", 1)), Some(0.0))`.
   `spawn_reason` says why a mob is there (`natural`, `spawner`, `spawn_item_use`), so that
@@ -226,9 +229,13 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
 - **Blocks:** `get_block`, `set_block`, `break_block` (with or without drops),
   `block_data` and `merge_block_data` (signs, spawners and other block entities),
   `container` and `set_container_slot` (chests, barrels, hoppers, furnaces),
+  `insert_item` and `extract_item` (as a hopper does; see [machines](#machines)),
   `highest_block`, `biome`, `is_loaded`, `redstone_power` (the power a block there would
-  receive, 0 to 15), `set_redstone_output` (the signal a block of your own gives off) and
-  `block_hardness` (vanilla's dig hardness of any block or state).
+  receive, 0 to 15), `set_redstone_output` (the signal a block of your own gives off),
+  `block_hardness` and `get_block_info` (hardness, tool, light and more of any block or
+  state), `show_cracks`.
+- **Lines:** `raycast(start, direction, distance, stops, ignore)` finds the first block or
+  entity on a line, with the point where it meets it and the side of the block.
 - **World:** `time_of_day` and `set_time_of_day`, `game_time`, `get_weather` and
   `set_weather`, `game_rule` and `set_game_rule`, `spawn_location`, `explode`,
   `strike_lightning`, `play_sound`, `spawn_particle`.
@@ -582,7 +589,7 @@ to click unless you give them another shape.
 The gems example's drive shaft puts its rod where the block is placed:
 
 ```rust
-fn on_block_place(&mut self, player: Player, pos: BlockPos, block: String) -> Outcome {
+fn on_block_place(&mut self, player: Player, pos: BlockPos, block: String, face: Direction) -> Outcome {
     if block.starts_with("gems:drive_shaft") {
         // axis() reads the way it lies from its id: "gems:drive_shaft[axis=x]".
         if let Ok(rod) = server::spawn_model("gems:shaft", middle(pos), ModelPose::along(axis(&block))) {
@@ -773,6 +780,58 @@ server::spin_model(cog, ModelAxis::Y, 0.0)?;
   pose and spin. Neither has been seen in a real game yet; the Bedrock geometry's
   directions follow Mojang's sample models and Blockbench's export. On Bedrock a spin
   that changes speed jumps to a new angle.
+
+### Machines
+
+A machine is a block of your own that does something to the world: `on_redstone` or a timer
+starts it, a model shows it moving, and these calls do the work. A drill, for one, digs the
+block in front of it and puts what it drops into the chest behind it:
+
+```rust
+let front = pos.next(facing); // facing: Direction::facing(&block), from the block's state
+let there = server::get_block(front);
+let Some(info) = server::get_block_info(&there) else { return };
+if info.replaceable || info.hardness < 0.0 {
+    return; // air, water or grass; or bedrock
+}
+
+// Each time the timer fires, a little further: everyone near sees the cracks grow.
+self.progress += 4.0 / (info.hardness * 5.0).max(1.0);
+if self.progress < 1.0 {
+    server::show_cracks(front, Some(self.progress))?;
+} else if server::break_block(front, true) {
+    for lying in server::entities_near(front.center(), 0.8) {
+        let Some(item) = lying.item else { continue };
+        // Through the side of the chest that looks at the machine.
+        let left = server::insert_item(pos.next(facing.opposite()), &item, Some(facing))?;
+        server::set_item_entity(lying.id, &left.unwrap_or(ItemStack { count: 0, ..item }))?;
+    }
+}
+```
+
+- **What a block is like:** `get_block_info` gives the hardness (as vanilla counts it), the
+  blast resistance, the light, the kind of tool that digs it and the least level that gets
+  its drops, and whether it is solid, fills its whole space, or gives way to a block placed
+  there. It takes any block id or state, a plugin's own too.
+- **Cracks:** `show_cracks(pos, Some(progress))` with 0 to 1; there are ten steps, and calls
+  in between send nothing. `None` takes them away, and so does the block changing. Without a
+  call for 20 seconds they go too, so a machine that digs slowly should call now and then.
+  They are only a look: `break_block` breaks the block.
+- **Items in and out:** `insert_item(pos, &item, side)` puts items where a hopper would and
+  returns what did not fit; `extract_item(pos, id, count, side)` takes up to a stack of one
+  item out and returns it. `side` is the side of the block they go through, which matters
+  for furnaces (ore from above, fuel from the sides, results out below), brewing stands and
+  the like; `None` uses any slot. Double chests, and chest and hopper minecarts that stand
+  there, work as well. Both fail where nothing holds items.
+- **Looking along a line:** `raycast` for a laser, a deployer or a sensor: it stops at
+  blocks by their outline, at fluids, at entities by their hitbox, or at whichever of them
+  comes first. `ignore` names one entity it goes through. For what a player points at use
+  `Player::looking_at(range)`.
+- `Direction` has `step()`, `opposite()` and `name()`, `BlockPos` has `next(direction)`, and
+  a `BlockPos` can be the key of a map.
+- Checked so far with tests on the server and scripted clients of both editions. A Bedrock
+  game moves cracks on by itself, so the server tells it the pace the machine has kept;
+  one whose speed changes a lot is up to a step ahead or behind for a moment.
 
 ### Recipes
 
@@ -1173,8 +1232,10 @@ The [`examples/`](examples) folder shows all of this.
   and a candied ruby that work by themselves, ruby ore that drops rubies, a glowing
   block of ruby, a ruby pillar that lies like a log, a gem cutter that faces the player
   who placed it (with a ruby cog on its front that spins while it cuts, and `/gems cog`
-  for one over your head), a ruby grate one can see through, a drive shaft that is not
-  drawn itself but has a rod turning in its place, and an icon that `/gems count` puts into its answer. Who may hand out
+  for one over your head) and, powered, digs the block in front of it into the chest behind
+  it, a ruby grate one can see through, a drive shaft that is not
+  drawn itself but has a rod turning in its place, an icon that `/gems count` puts into its answer, and `/gems look`, which tells what
+  you point at. Who may hand out
   gems is a permission of its own, and its recipes turn rubies into blocks and back,
   smelt ruby ore, make the wand, the tools, the helmet and the sweets, cut rubies
   from redstone, upgrade a diamond pickaxe at the smithing table and brew a ruby tonic.

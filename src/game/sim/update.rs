@@ -627,7 +627,7 @@ impl Sim {
             Kind::Air => {}
             Kind::Other => {
                 self.flora_neighbor_changed(state, p);
-                self.block_neighbor_changed(state, p);
+                self.block_neighbor_changed(state, p, block);
                 self.test_block_neighbor_changed(state, p);
                 self.command_block_neighbor_changed(state, p);
                 self.structure_block_neighbor_changed(state, p);
@@ -662,6 +662,7 @@ impl Sim {
         if let Some(s) = self.multiface_update_shape(state, p, dir) {
             return s;
         }
+        self.hive_neighbour_changed(state, p, nstate);
         self.scaffolding_update_shape(state, p);
         // Fluids inside the block flow again (waterlogged blocks, liquids).
         let (fk, _, _) = behavior::fluid(state);

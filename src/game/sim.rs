@@ -20,6 +20,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
 mod beacon;
+mod hives;
 mod bonemeal;
 mod books;
 mod brush;
@@ -35,6 +36,13 @@ mod interact;
 mod equip;
 mod mace;
 pub(super) mod spear;
+mod ice;
+pub(in crate::game) mod special_items;
+#[cfg(test)]
+mod special_items_tests;
+pub(super) mod enchant_effects;
+#[cfg(test)]
+mod enchant_effects_tests;
 #[cfg(test)]
 mod spear_tests;
 #[cfg(test)]
@@ -142,12 +150,15 @@ mod plants;
 mod plants_tests;
 #[cfg(test)]
 mod growth_tests;
+mod plugin_machines;
 mod plugin_perms;
 mod plugins;
 mod rails;
 mod shoulders;
 mod riding;
 mod vehicles;
+mod water_mobs;
+mod animals;
 mod minecarts;
 mod decor;
 mod redstone_ore;
@@ -231,6 +242,12 @@ mod door_goal_tests;
 mod pickup_tests;
 #[cfg(test)]
 mod nether_tests;
+#[cfg(test)]
+mod bee_tests;
+#[cfg(test)]
+mod land_animal_tests;
+#[cfg(test)]
+mod water_mob_tests;
 mod redstone;
 #[cfg(test)]
 mod redstone_tests;
@@ -2012,6 +2029,8 @@ impl Sim {
             self.sleep_tick(id);
             self.tick_player(id);
             self.player_event_tick(id);
+            self.boots_tick(id);
+            self.compass_tick(id);
             self.player_stats_tick(id);
             self.player_fall_flying(id);
             self.player_environment(id);
@@ -2028,6 +2047,7 @@ impl Sim {
             self.plugins.cause = Some(crate::plugin::BlockCause::Entity);
             self.tick_entities();
             self.tick_mobs();
+            self.mob_boots_tick();
             self.tick_touch();
             self.send_dragon_parts();
             self.entities_inside_blocks();
@@ -2339,6 +2359,8 @@ impl Sim {
                     self.bundle_use_tick(id);
                 } else if info.name == "brush" {
                     self.brush_use_tick(id);
+                } else if info.name == "goat_horn" {
+                    self.horn_tick(id, used);
                 } else if spear::is_spear(info.name) {
                     self.spear_charge_tick(id);
                 }
@@ -2565,13 +2587,16 @@ impl Sim {
                     let sword_like = held.name.ends_with("_sword")
                         || matches!(held.name, "mace" | "trident" | "debug_stick")
                         || crate::plugin::item_uses::spares_blocks_in_creative(p.inv.held());
-                    if !sword_like {
+                    if held.name == "debug_stick" {
+                        let slot = p.inv.selected;
+                        self.debug_stick(id, slot, [x, y, z], false);
+                    } else if !sword_like {
                         self.destroy_block(id, x, y, z);
                     }
                     return;
                 }
-                if p.gamemode == 2 {
-                    return; // adventure: only with can_break items (not yet)
+                if !self.may_break(id, [x, y, z]) {
+                    return;
                 }
                 // `RedStoneOreBlock.attack`.
                 if redstone_ore::is_redstone_ore(state) {
@@ -2617,7 +2642,7 @@ impl Sim {
         let world = self.world.clone();
         let reg = registry();
         let state = world.get_block(x, y, z);
-        if !self.plugin_block_break(id, [x, y, z], state) {
+        if !self.may_break(id, [x, y, z]) || !self.plugin_block_break(id, [x, y, z], state) {
             return;
         }
         let Some(p) = self.players.get_mut(&id) else { return };
@@ -2707,6 +2732,9 @@ impl Sim {
                     }
                 }
             } else {
+                if hives::is_hive(state) && !survival {
+                    self.hive_creative_drop([x, y, z], state, be);
+                }
                 self.spill_block_entity([x, y, z], state, be);
             }
         }
@@ -2732,7 +2760,7 @@ impl Sim {
             if matches!(name, "beehive" | "bee_nest") {
                 // `BeehiveBlock.playerDestroy`: the bees come out (silk touch keeps them in),
                 // then bee_nest_destroyed with the bees still inside.
-                let inside = if tool.enchantment("silk_touch") > 0 { be.as_ref().and_then(|b| b.list("bees")).map_or(0, |l| l.len() as i32) } else { 0 };
+                let inside = self.hive_player_destroyed(id, [x, y, z], state, &tool, be.as_ref());
                 self.adv_bee_nest(id, state, &tool, inside);
             }
         }
@@ -2793,6 +2821,7 @@ impl Sim {
             self.close_screen(v, true);
         }
         self.store_container(pos, true);
+        self.flush_spawner(pos);
         self.openers.remove(&pos);
         let [x, y, z] = pos;
         self.world.block_entity(x, y, z)
@@ -2806,13 +2835,22 @@ impl Sim {
     }
 
     /// Data a placed block takes from its item (vanilla `BlockEntity.applyComponents`): a
-    /// custom name, a shulker box's contents, a lock, a loot table, raw block entity data.
+    /// custom name, a shulker box's contents, a lock, a loot table, a hive's bees, raw block
+    /// entity data; and block state properties the item carries.
     fn apply_item_to_block(&mut self, x: i32, y: i32, z: i32, stack: &ItemStack) {
         use crate::nbt::Tag;
         if stack.components.is_none() {
             return;
         }
-        let name = registry().block_of(self.world.get_block(x, y, z)).name;
+        let placed = self.world.get_block(x, y, z);
+        let name = registry().block_of(placed).name;
+        // `BlockItem.updateBlockStateFromTag`: the state the item remembers (a hive's honey).
+        if let Some(Tag::Compound(props)) = stack.component("block_state") {
+            let state = props.0.iter().fold(placed, |s, (k, v)| if let Tag::String(v) = v { kind::set_str(s, k, v) } else { s });
+            if state != placed {
+                self.set_block_flags([x, y, z], state, update::fl::CLIENTS);
+            }
+        }
         let Some(ty) = crate::data::block_entities::of_block(name) else { return };
         let mut be = self.world.block_entity(x, y, z).unwrap_or_default();
         let before = be.clone();
@@ -2822,6 +2860,11 @@ impl Sim {
                     be.insert(k.clone(), v.clone());
                 }
             }
+        }
+        if ty == "beehive"
+            && let Some(b) = stack.component("bees")
+        {
+            be.insert("bees", b.clone());
         }
         let container = menu::screen_of(name).is_some_and(|k| k.block_size().is_some());
         if let Some(n) = stack.component("custom_name") {
@@ -2992,14 +3035,20 @@ impl Sim {
         if stack.is_empty() {
             return;
         }
+        // `ItemStack.useOn`: adventure players only with an item made for this block.
+        if !self.may_use_on(id, &stack, [x, y, z]) {
+            return;
+        }
         if self.map_on_banner(&stack, [x, y, z], clicked) {
             self.broadcast(Event::Swing { id });
             return;
         }
-        let Some(p) = self.players.get_mut(&id) else { return };
         let info = stack.info();
-        if p.gamemode == 2 {
-            return; // adventure: only with can_place_on items (not yet)
+        if self.compass_use_on(id, slot, [x, y, z], clicked) {
+            return;
+        }
+        if info.name == "debug_stick" {
+            return self.debug_stick(id, slot, [x, y, z], true);
         }
         if self.light_tnt_with_item(id, slot, [x, y, z], clicked) || self.item_on_fire_block(id, slot, [x, y, z], clicked, face) {
             return;
@@ -3121,29 +3170,12 @@ impl Sim {
         if let Some(first) = changes.first_mut() {
             first.3 = self.redstone_placement_state([first.0, first.1, first.2], first.3);
         }
-        // Never place a solid block inside a player.
-        for &(cx, cy, cz, s) in &changes {
-            let reg = registry();
-            let boxes = &reg.shapes[reg.info(s).shape as usize];
-            // `CollisionContext.placementContext`: scaffolding and powder snow go anywhere.
-            if boxes.is_empty() || reg.info(s).has(flag::SHAPE_BY_ENTITY) {
-                continue;
-            }
-            for o in self.players.values() {
-                if o.dead || o.gamemode == 3 {
-                    continue;
-                }
-                let pb = Aabb::at([o.snap.pos.x, o.snap.pos.y, o.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT);
-                for b in boxes {
-                    let bb = Aabb { min: [cx as f64 + b[0] as f64, cy as f64 + b[1] as f64, cz as f64 + b[2] as f64], max: [cx as f64 + b[3] as f64, cy as f64 + b[4] as f64, cz as f64 + b[5] as f64] };
-                    if bb.intersects(&pb) {
-                        return;
-                    }
-                }
-            }
+        // `isUnobstructed`: never into a player, a mob, a boat.
+        if changes.iter().any(|&(x, y, z, s)| self.obstructed([x, y, z], s)) {
+            return;
         }
         let main = changes[0];
-        if !self.plugin_block_place(id, [main.0, main.1, main.2], main.3, slot) {
+        if !self.plugin_block_place(id, [main.0, main.1, main.2], main.3, face, slot) {
             return;
         }
         for (cx, cy, cz, s) in changes {
@@ -3217,7 +3249,7 @@ impl Sim {
         if info.name == "map" {
             return self.use_empty_map(id, hand);
         }
-        if self.book_use(id, hand) || self.bundle_use(id, hand) {
+        if self.horn_use(id, hand) || self.knowledge_book_use(id, hand) || self.book_use(id, hand) || self.bundle_use(id, hand) {
             return;
         }
         if buckets::bucket_content(info.name).is_some() {
@@ -3281,6 +3313,7 @@ impl Sim {
             let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
             self.broadcast_near_except(Some(id), pos, 16.0, Event::Sound { java: "item.spyglass.stop_using", bedrock: "", pos, volume: 1.0, pitch: 1.0 });
         }
+        self.horn_ends(id, &u);
         self.release_projectile_item(id, u);
         self.broadcast(Event::Using { id, hand: None });
     }
@@ -3541,6 +3574,7 @@ impl Sim {
             self.die(id, kind, attacker);
         }
         self.adv_player_hurt(id, &blow, original, amount, blocked.is_some());
+        self.struck(id, kind, attacker);
         true
     }
 
