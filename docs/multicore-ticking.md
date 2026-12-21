@@ -364,6 +364,11 @@ footprint, the same trick `Sim::enter` uses to switch dimension.
 A plugin instance is single-threaded state, so it is a shared resource. Items that can
 raise an event a plugin subscribed to claim that plugin, which orders exactly those items
 and nothing else. Most plugin events come from player packets, which are ordered anyway.
+Since plugin API 0.2, block changes (the check at the top of `set_block_limit`), mob
+spawns, damage and deaths, and explosions raise events too; `Plugins::wants(event)` says
+whether any plugin subscribed, and every call goes through `Sim::with_plugins`. The block
+change cause and the two other transient fields on `Plugins` (`cause`, `approved`,
+`exploding`) belong to the item being run and move with it when items run in parallel.
 With no subscriber, nothing is claimed and nothing slows down.
 
 ### 14. Small servers pay nothing
@@ -551,6 +556,7 @@ Features that touch things far from where they start. Add a line when you add on
 | Maps, locator bar | Large read-only areas | sim/maps.rs |
 | Mob caps | Level-wide counts | sim/mobs/spawner.rs, mob/spawn.rs |
 | Leads, riding | The other entity | sim/riding.rs |
+| Plugins | Anything, in any loaded level. Raised by player packets, and by block changes, mob spawns, damage, deaths and explosions when a plugin subscribed | sim/plugins.rs (`with_plugins`, the one door for every plugin call) |
 
 ## Vanilla facts this design relies on
 
