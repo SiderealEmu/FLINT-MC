@@ -2,6 +2,3 @@
 # lines), to learn what Mojang's server sends where the CI report cannot be downloaded.
 # Patterns as in expected_diffs.txt, matched against e.g.
 # "players@Alice/sneak/SetActorData[player:Bob] ()". Remove lines once learned.
-# Commands thread, Dec 21: other players' data as they move, sneak and sit.
-*/SetActorData[player:*]*
-move@Mover/*/SetActorData[self]*

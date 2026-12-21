@@ -22,6 +22,9 @@ pub struct Stance {
     pub swimming: bool,
     /// The pose (`pose` ids): crouching, swimming (also crawling out of water), gliding...
     pub pose: u8,
+    /// Moving (Bedrock's flag 34, which Mojang's server sets while a player's steps are
+    /// more than a hundredth of a block; Java has no such flag).
+    pub moving: bool,
 }
 
 impl Stance {
