@@ -94,6 +94,15 @@ pub enum Mem {
     IsInWater,
     IsPregnant,
     UnreachableTongueTargets,
+    // Breezes.
+    BreezeJumpCooldown,
+    BreezeShoot,
+    BreezeShootCharging,
+    BreezeShootRecovering,
+    BreezeShootCooldown,
+    BreezeJumpInhaling,
+    BreezeJumpTarget,
+    BreezeLeavingWater,
 }
 
 impl Mem {
@@ -122,6 +131,14 @@ impl Mem {
             Mem::LongJumpCooldownTicks => "minecraft:long_jump_cooling_down",
             Mem::IsInWater => "minecraft:is_in_water",
             Mem::IsPregnant => "minecraft:is_pregnant",
+            Mem::BreezeJumpCooldown => "minecraft:breeze_jump_cooldown",
+            Mem::BreezeShoot => "minecraft:breeze_shoot",
+            Mem::BreezeShootCharging => "minecraft:breeze_shoot_charging",
+            Mem::BreezeShootRecovering => "minecraft:breeze_shoot_recover",
+            Mem::BreezeShootCooldown => "minecraft:breeze_shoot_cooldown",
+            Mem::BreezeJumpInhaling => "minecraft:breeze_jump_inhaling",
+            Mem::BreezeJumpTarget => "minecraft:breeze_jump_target",
+            Mem::BreezeLeavingWater => "minecraft:breeze_leaving_water",
             _ => return None,
         })
     }
@@ -544,6 +561,7 @@ impl Mind {
                 Val::Int(n) => Tag::Int(*n),
                 Val::Long(n) => Tag::Long(*n),
                 Val::Uuid(u) => crate::game::mob::save::uuid_tag(*u),
+                Val::Pos(p) => Tag::IntArray(p.to_vec()),
                 Val::Global(dim, p) => {
                     let mut c = Compound::new();
                     c.insert("dimension", Tag::String(dim.to_string()));
@@ -575,6 +593,7 @@ impl Mind {
                 Some(Tag::Byte(b)) => Val::Bool(*b != 0),
                 Some(Tag::Int(n)) => Val::Int(*n),
                 Some(Tag::Long(n)) => Val::Long(*n),
+                Some(Tag::IntArray(p)) if p.len() == 3 => Val::Pos([p[0], p[1], p[2]]),
                 Some(t @ Tag::IntArray(_)) => match crate::game::mob::save::uuid_of(t) {
                     Some(u) => Val::Uuid(u),
                     None => continue,

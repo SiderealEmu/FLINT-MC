@@ -145,10 +145,15 @@ pub fn move_to_target_sink() -> Box<dyn Task> {
 }
 
 pub fn move_to_target_sink_for(min: i32, max: i32) -> Box<dyn Task> {
-    timed(MoveToTargetSink { min, max, cooldown: 0, path: None, walking: false, last_target: None, speed: 0.0 })
+    timed(MoveToTargetSink::new(min, max))
 }
 
 impl MoveToTargetSink {
+    /// `new MoveToTargetSink(min, max)`.
+    pub fn new(min: i32, max: i32) -> MoveToTargetSink {
+        MoveToTargetSink { min, max, cooldown: 0, path: None, walking: false, last_target: None, speed: 0.0 }
+    }
+
     fn reached(m: &Mob, cx: &Cx, w: &WalkTarget) -> bool {
         let (t, b) = (w.target.block_pos(cx), m.block_pos());
         (t[0] - b[0]).abs() + (t[1] - b[1]).abs() + (t[2] - b[2]).abs() <= w.close_enough
@@ -289,7 +294,7 @@ pub fn start_attacking(find: fn(&mut Mob, &Cx) -> Option<i32>) -> Box<dyn Task> 
 /// ATTACK_TARGET when it died, left, may no longer be attacked, could not be reached for
 /// 200 ticks (if `tires`) or `stop_when` says so.
 pub fn stop_attacking_if_target_invalid_with(
-    stop_when: fn(&mut Mob, &Cx, &Ent) -> bool,
+    mut stop_when: impl FnMut(&mut Mob, &Cx, &Ent) -> bool + Send + 'static,
     on_erased: fn(&mut Mob, &mut Cx, Option<&Ent>),
     tires: bool,
 ) -> Box<dyn Task> {
@@ -310,6 +315,17 @@ pub fn stop_attacking_if_target_invalid_with(
 /// `StopAttackingIfTargetInvalid.create()`.
 pub fn stop_attacking_if_target_invalid() -> Box<dyn Task> {
     stop_attacking_if_target_invalid_with(|_, _, _| false, |_, _, _| {}, true)
+}
+
+/// The same, stopped once the target could not be attacked for so many ticks
+/// (`Sensor.wasEntityAttackableLastNTicks(body, ticks).negate()`).
+pub fn stop_attacking_unless_attackable_lately(ticks: i32) -> Box<dyn Task> {
+    let mut left = 0;
+    let gone = move |m: &mut Mob, cx: &Cx, t: &Ent| {
+        left = if sense::attackable(m, cx, t) { ticks } else { left - 1 };
+        left < 0
+    };
+    stop_attacking_if_target_invalid_with(gone, |_, _, _| {}, true)
 }
 
 /// `MeleeAttack.create(canAttack, cooldown)`: hit the ATTACK_TARGET when it is in reach

@@ -72,6 +72,7 @@ pub mod dolphin;
 pub mod drowned;
 pub mod frostbite;
 pub mod evoker;
+pub mod breeze;
 pub mod wither;
 pub mod zoglin;
 pub mod zombie;
@@ -246,6 +247,8 @@ pub enum Kind {
     Guardian(guardian::State),
     /// The wither's heads, its next bout of block breaking and its boss bar.
     Wither(wither::State),
+    /// A breeze: whether it is in a leap (`shouldDiscardFriction`).
+    Breeze(bool),
 }
 
 /// `Entity.playSound` for a mob's own sound: at the mob, in its sound source, played by
@@ -1065,6 +1068,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::BLAZE => return &blaze::BLAZE,
         id::SHULKER => return &shulker::SHULKER,
         id::WITHER => return &wither::WITHER,
+        id::BREEZE => return &breeze::BREEZE,
         id::GHAST => return &ghast::GHAST,
         id::STRIDER => return &strider::STRIDER,
         id::ZOGLIN => return &zoglin::ZOGLIN,

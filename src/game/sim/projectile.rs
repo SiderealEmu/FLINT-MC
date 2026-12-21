@@ -927,7 +927,7 @@ impl Sim {
     }
 
     /// `Projectile.hitTargetOrDeflectSelf`: hit, unless it is air. Returns whether the
-    /// projectile was deflected (nothing deflects it yet).
+    /// projectile was deflected.
     fn hit_target_or_deflect(&mut self, m: &mut Mob, owner: Option<Owner>, hit: Hit) -> bool {
         if let Hit::Block(b) = hit {
             let state = self.world.get_block(b.block[0], b.block[1], b.block[2]);
@@ -940,6 +940,19 @@ impl Sim {
             }
             // Every kind's `onHitBlock` starts with `Projectile.onHitBlock`.
             self.projectile_hit_block(m, owner, b);
+        }
+        // `Breeze.deflection`: breezes turn back all but wind charges, each once in a row.
+        if let Hit::Entity(t, _) = hit {
+            let wind = matches!(m.ty, ty::WIND_CHARGE | ty::BREEZE_WIND_CHARGE);
+            if !wind && !t.player && self.mobs.list.get(&t.id).is_some_and(|b| b.tagged("deflects_projectiles")) {
+                if pj::proj(m).unwrap().last_deflected_by != Some(t.id) && pj::can_deflect(m) {
+                    self.breeze_deflect_sound(t);
+                    Self::deflect_reverse(m, [1.0; 3]);
+                    pj::on_deflection(m, false);
+                    pj::proj_mut(m).unwrap().last_deflected_by = Some(t.id);
+                }
+                return true;
+            }
         }
         // `Projectile.onHit`: a projectile that hits a fireball or wind charge sends it the way
         // its own owner looks (a shulker bullet: the way the bullet flew), and makes it theirs.
@@ -1179,7 +1192,7 @@ impl Sim {
             // Bounced off: the target keeps its fire, the arrow flies back slowly (endermen
             // let it fly on).
             self.set_fire_ticks_of(t, fire_before);
-            self.deflect_reverse(m, 0.2);
+            Self::deflect_reverse(m, [0.2; 3]);
             if length(m.vel).powi(2) < 1.0e-7 {
                 if pj::proj(m).unwrap().pickup == Pickup::Allowed {
                     let stack = pj::proj(m).unwrap().item.clone();
@@ -1191,10 +1204,18 @@ impl Sim {
         }
     }
 
-    /// `ProjectileDeflection.REVERSE`: back the other way, slower, turned around.
-    fn deflect_reverse(&mut self, m: &mut Mob, power: f64) {
+    /// `SoundEvents.BREEZE_DEFLECT`, at the breeze.
+    fn breeze_deflect_sound(&mut self, t: Target) {
+        let Some(b) = self.mobs.list.get(&t.id) else { return };
+        let (source, entity) = (b.b.sound_source(b), b.t.bedrock);
+        let (java, bedrock) = ("entity.breeze.deflect", "reflect");
+        self.broadcast(Event::MobSound { java, bedrock, pos: b.pos, volume: 1.0, pitch: 1.0, source, entity, baby: false, block: 0 });
+    }
+
+    /// `ProjectileDeflection.REVERSE`: back the other way at half of `power`, turned around.
+    fn deflect_reverse(m: &mut Mob, power: [f64; 3]) {
         let turn = 170.0 + m.rng.float() * 20.0;
-        m.vel = [-m.vel[0] * power, -m.vel[1] * power, -m.vel[2] * power];
+        m.vel = [m.vel[0] * -power[0] * 0.5, m.vel[1] * -power[1] * 0.5, m.vel[2] * -power[2] * 0.5];
         m.yaw += turn;
         m.old_yaw += turn;
         m.mark_moved();
@@ -1569,11 +1590,7 @@ impl Sim {
         }
         self.projectile_sound(m.pos, "item.trident.hit", 1.0, 1.0);
         // `deflect(REVERSE, ..., (0.02, 0.2, 0.02))`.
-        let turn = 170.0 + m.rng.float() * 20.0;
-        m.vel = [-m.vel[0] * 0.02, -m.vel[1] * 0.2, -m.vel[2] * 0.02];
-        m.yaw += turn;
-        m.old_yaw += turn;
-        m.mark_moved();
+        Self::deflect_reverse(m, [0.02, 0.2, 0.02]);
     }
 
     /// `Entity.projectileReceivesSideEffectsOnHit` for what an arrow or trident hit.

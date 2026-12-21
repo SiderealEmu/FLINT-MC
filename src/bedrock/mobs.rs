@@ -882,6 +882,16 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         out.put(key::WITHER_AERIAL_ATTACK, META_T_I16, |b| b.i16_le((d.charge == 0) as i16));
         out.put(key::WITHER_SPAWNING_FRAMES, META_T_I32, |b| b.zz32(crate::game::mob::kinds::wither::INVULNERABLE_TICKS));
     }
+    if d.ty == ty::BREEZE {
+        // BDS 1.26.71: the client breathes in and winds up a leap, sounds too, by these flags.
+        use crate::game::mob::data::pose;
+        let now = d.get(m::ENTITY_POSE).as_int();
+        set(bf::HIDDEN_WHEN_INVISIBLE, true);
+        set(bf::FACING_TARGET_TO_RANGE_ATTACK, now == pose::SHOOTING);
+        set(bf::JUMP_GOAL, matches!(now, pose::INHALING | pose::LONG_JUMPING));
+        out.put(key::TARGET, META_T_I64, |b| b.zz64(d.target as i64));
+        out.put(key::FALL_DAMAGE_MULTIPLIER, META_T_F32, |b| b.f32_le(0.0));
+    }
     if d.ty == ty::EVOKER_FANGS {
         out.put(key::LIFETIME_TICKS, META_T_I32, |b| b.zz32(d.lifetime));
     }
