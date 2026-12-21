@@ -142,7 +142,10 @@ riding and jockeys.
   sessions against the Bedrock Dedicated Server and Flint and compares every packet (in CI).
 - [ ] Close the Bedrock gaps that comparison lists (`grep TODO tools/bedrock_diff/expected_diffs.txt`):
   armour trim data, entity properties, camera presets, the locator bar for players,
-  other players' sprint flags and landing sounds, server-played sounds for one's own actions.
+  other players' sprint flags and landing sounds, the splash of a player in flowing water.
+- [x] Bedrock players hear their own actions (doors, trapdoors, gates, placing, eating, burps):
+  the `sounds` script of `tools/bedrock_diff` keeps them equal to Mojang's server.
+- [ ] Putting armour on by using it from the hand (right click), with its equip sound.
 - [ ] More `bedrock_diff` scripts: chests and furnaces, crafting, combat, commands typed by
   the player, the Nether and the End, vehicles.
 - [x] NetherNet (WebRTC), the only way Bedrock 1.26.60 and newer join: by address and from
