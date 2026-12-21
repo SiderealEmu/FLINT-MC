@@ -25,6 +25,7 @@ pub mod motion;
 pub mod nav;
 pub mod path;
 pub mod pickup;
+pub mod poi;
 pub mod projectile;
 pub mod cloud;
 pub mod lightning;

@@ -39,6 +39,9 @@ pub(super) struct Mobs {
     chunks: HashMap<(i32, i32), Saved>,
     /// The level's random for spawning.
     rng: mob::Rng,
+    /// Points of interest (job blocks, beds, bells...) of the chunks whose entities are in
+    /// the world: read and written with them (`poi.rs`).
+    pub poi: mob::poi::Poi,
 }
 
 /// A chunk's saved entities.
@@ -463,6 +466,12 @@ impl Sim {
             if self.mobs.chunks.get(&(l.cx, l.cz)) != Some(&Saved::Loading) {
                 continue; // let go of while it was being read
             }
+            // Points of interest first, so the mobs coming in find their claims.
+            let world = self.world.clone();
+            let pos = ChunkPos { x: l.cx, z: l.cz };
+            if world.with_loaded_chunk(pos, |c| self.mobs.poi.load_column(l.cx, l.cz, l.poi.as_ref(), Some(c))).is_none() {
+                self.mobs.poi.load_column(l.cx, l.cz, l.poi.as_ref(), None);
+            }
             let mut had = !l.entities.is_empty();
             let mut list = l.entities;
             // Entities world generation placed (end crystals, structure mobs), once; a fresh
@@ -554,6 +563,9 @@ impl Sim {
         }
         for (c, state) in far {
             self.mobs.chunks.remove(&c);
+            if let Some(poi) = self.mobs.poi.unload_column(c.0, c.1) {
+                self.mob_store().write_poi(c.0, c.1, poi);
+            }
             if let Saved::Loaded { had } = state {
                 let ids = by_chunk.remove(&c).unwrap_or_default();
                 if had || !ids.is_empty() {
@@ -626,6 +638,9 @@ impl Sim {
                     self.mob_store().write(c.0, c.1, list);
                 }
             }
+        }
+        for (c, poi) in self.mobs.poi.take_dirty() {
+            self.mob_store().write_poi(c.0, c.1, poi);
         }
         if shutdown && !by_chunk.is_empty() {
             for c in by_chunk.keys() {
