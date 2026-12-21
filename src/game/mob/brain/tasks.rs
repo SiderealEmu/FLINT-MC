@@ -10,7 +10,7 @@ use crate::game::mob::kinds::animal::BlockTag;
 use crate::game::mob::nav::look_at;
 use crate::game::mob::path::Path;
 use crate::game::mob::scene::Ent;
-use crate::game::mob::{Action, Cx, Difficulty, Mob, slot};
+use crate::game::mob::{Action, Cx, Difficulty, Mob, crossbow, slot};
 
 use Status::{Absent, Present, Registered};
 
@@ -27,9 +27,22 @@ pub fn set_walk_and_look(m: &mut Mob, target: Tracker, speed: f32, close_enough:
     m.ai.mind.set(Mem::WalkTarget, Val::Walk(WalkTarget::new(target, speed, close_enough)));
 }
 
-/// `BehaviorUtils.isWithinAttackRange` (mobs with projectile weapons have their own range;
-/// those come with the mobs that use them).
-pub fn within_attack_range(m: &Mob, t: &Ent, _projectile_margin: i32) -> bool {
+/// `BehaviorUtils.isWithinAttackRange`: a mob that shoots with what it holds is in range
+/// within the weapon's reach (a crossbow 8 blocks, a bow 15) less the margin; any other
+/// must be in melee reach.
+pub fn within_attack_range(m: &Mob, t: &Ent, projectile_margin: i32) -> bool {
+    let held = &m.equipment[slot::MAINHAND];
+    if !held.is_empty() && m.b.can_use_non_melee_weapon(m, held) {
+        let reach = match held.info().name {
+            "crossbow" => Some(8),
+            "bow" => Some(15),
+            _ => None,
+        };
+        if let Some(reach) = reach {
+            let max = (reach - projectile_margin) as f64;
+            return m.dist_sqr(t.pos) < max * max;
+        }
+    }
     within_melee_range(m, t)
 }
 
@@ -44,6 +57,15 @@ pub fn nearest_of(m: &Mob, a: &Ent, b: &Ent) -> i32 {
     if m.dist_sqr(a.pos) < m.dist_sqr(b.pos) { a.id } else { b.id }
 }
 
+/// `BehaviorUtils.getNearestTarget`: the nearer of the entity a memory holds and `other`.
+pub fn nearest_target(m: &Mob, cx: &Cx, mem: Mem, other: i32) -> i32 {
+    let cur = m.ai.mind.entity(mem).and_then(|id| cx.scene.get(id));
+    match (cur, cx.scene.get(other)) {
+        (Some(cur), Some(other)) => nearest_of(m, cur, other),
+        _ => other,
+    }
+}
+
 /// `BehaviorUtils.canSee`, `entityIsVisible`.
 pub fn can_see(m: &mut Mob, cx: &Cx, id: i32) -> bool {
     sense::visible(m, cx, id)
@@ -53,7 +75,7 @@ pub fn can_see(m: &mut Mob, cx: &Cx, id: i32) -> bool {
 /// sees; anything else always is.
 pub fn tracker_visible(m: &mut Mob, cx: &Cx, t: Tracker) -> bool {
     match t {
-        Tracker::Block { .. } => true,
+        Tracker::Block { .. } | Tracker::Item { .. } => true,
         Tracker::Entity { id, .. } => match cx.scene.get(id) {
             Some(e) if e.living() => e.alive() && sense::visible(m, cx, id),
             Some(_) => true,
@@ -348,6 +370,16 @@ pub fn random_stroll_from(speed: f32, from_water: bool) -> Box<dyn Task> {
             return false;
         }
         let w = pos::land_pos(m, cx, 10, 7).map(|p| Val::Walk(WalkTarget::point(p, speed, 0)));
+        m.ai.mind.set_opt(Mem::WalkTarget, w);
+        true
+    })
+}
+
+/// `RandomStroll.stroll(speed, maxHorizontalDistance, maxVerticalDistance)`: a stroll to a
+/// spot on land within that many blocks.
+pub fn random_stroll_within(speed: f32, h: i32, v: i32) -> Box<dyn Task> {
+    one_shot(&[(Mem::WalkTarget, Absent)], move |m, cx| {
+        let w = pos::land_pos(m, cx, h, v).map(|p| Val::Walk(WalkTarget::point(p, speed, 0)));
         m.ai.mind.set_opt(Mem::WalkTarget, w);
         true
     })
@@ -761,6 +793,256 @@ pub fn interact_with_door() -> Box<dyn Task> {
         if let Some(mut list) = doors {
             close_doors_passed(m, cx, Some(from), Some(to), &mut list);
             m.ai.mind.set(Mem::DoorsToClose, Val::Blocks(list));
+        }
+        true
+    })
+}
+
+// ----- dropped items -----
+
+/// `GoToWantedItem.create(predicate, speed, interruptOngoingWalk, maxDist)`: walk up to (and
+/// look at) the NEAREST_VISIBLE_WANTED_ITEM while it is within `max_dist` and the mob picks
+/// things up.
+pub fn go_to_wanted_item(can: fn(&Mob) -> bool, speed: f32, interrupt: bool, max_dist: i32) -> Box<dyn Task> {
+    let walk = if interrupt { Registered } else { Absent };
+    let max_sqr = (max_dist * max_dist) as f64;
+    one_shot(&[(Mem::LookTarget, Registered), (Mem::WalkTarget, walk), (Mem::NearestVisibleWantedItem, Present), (Mem::ItemPickupCooldownTicks, Registered)], move |m, cx| {
+        let Some(item) = m.ai.mind.entity(Mem::NearestVisibleWantedItem).and_then(|id| cx.scene.item(id)) else { return false };
+        if m.ai.mind.has(Mem::ItemPickupCooldownTicks) || !can(m) || m.dist_sqr(item.pos) >= max_sqr || !m.can_pick_up_loot {
+            return false;
+        }
+        m.ai.mind.set(Mem::LookTarget, Val::Look(Tracker::item(item, true)));
+        m.ai.mind.set(Mem::WalkTarget, Val::Walk(WalkTarget::new(Tracker::item(item, false), speed, 0)));
+        true
+    })
+}
+
+// ----- memories -----
+
+/// `CopyMemoryWithExpiry.create(predicate, source, target, duration)`: while the target
+/// memory is empty and the test holds, it takes the source's value for a random while
+/// (`duration` ticks, both ends included).
+pub fn copy_memory_with_expiry(mut test: impl FnMut(&mut Mob, &Cx) -> bool + Send + 'static, from: Mem, to: Mem, duration: (i32, i32)) -> Box<dyn Task> {
+    one_shot(&[(from, Present), (to, Absent)], move |m, cx| {
+        if !test(m, cx) {
+            return false;
+        }
+        let Some(v) = m.ai.mind.get(from).cloned() else { return false };
+        let ttl = m.rng.range(duration.0, duration.1) as i64;
+        m.ai.mind.set_for(to, v, ttl);
+        true
+    })
+}
+
+/// `SetEntityLookTargetSometimes.Ticker`: true once, then again every `interval` ticks
+/// (a random count, both ends included) that it is asked.
+pub struct Ticker {
+    interval: (i32, i32),
+    left: i32,
+}
+
+impl Ticker {
+    pub fn new(interval: (i32, i32)) -> Ticker {
+        Ticker { interval, left: 0 }
+    }
+    /// The first call only starts the count; then true once every `interval` calls.
+    pub fn tick_down_and_check(&mut self, m: &mut Mob) -> bool {
+        if self.left == 0 {
+            self.left = m.rng.range(self.interval.0, self.interval.1) - 1;
+            false
+        } else {
+            self.left -= 1;
+            self.left == 0
+        }
+    }
+}
+
+// ----- places -----
+
+/// `GoToTargetLocation.create(memory, closeEnough, speed)`: with nothing to attack and
+/// nowhere to go, walk to a block next to the one a memory holds unless already that close.
+pub fn go_to_target_location(mem: Mem, close_enough: i32, speed: f32) -> Box<dyn Task> {
+    one_shot(&[(mem, Present), (Mem::AttackTarget, Absent), (Mem::WalkTarget, Absent), (Mem::LookTarget, Registered)], move |m, _cx| {
+        let Some(at) = m.ai.mind.pos(mem) else { return false };
+        let me = m.block_pos();
+        let d2: i64 = (0..3).map(|i| ((at[i] - me[i]) as i64).pow(2)).sum();
+        if d2 >= (close_enough * close_enough) as i64 {
+            let near = [at[0] + m.rng.int(3) - 1, at[1], at[2] + m.rng.int(3) - 1];
+            set_walk_and_look(m, Tracker::block(near), speed, close_enough);
+        }
+        true
+    })
+}
+
+// ----- ranged fighting -----
+
+/// `BackUpIfTooClose.create(tooClose, strafeSpeed)`: standing still with the ATTACK_TARGET
+/// in sight closer than `too_close`, step back from it while looking at it.
+pub fn back_up_if_too_close(too_close: i32, strafe_speed: f32) -> Box<dyn Task> {
+    let close_sqr = (too_close * too_close) as f64;
+    one_shot(&[(Mem::WalkTarget, Absent), (Mem::LookTarget, Registered), (Mem::AttackTarget, Present), (Mem::NearestVisibleLivingEntities, Present)], move |m, cx| {
+        let Some(t) = m.ai.mind.entity(Mem::AttackTarget).and_then(|id| cx.scene.get(id)) else { return false };
+        if m.dist_sqr(t.pos) < close_sqr && sense::visible(m, cx, t.id) {
+            look_at_entity(m, t);
+            m.ai.mover.strafe(-strafe_speed, 0.0);
+            // `Mth.rotateIfNecessary(yRot, yHeadRot, 0)`: the body turns where the head looks.
+            m.yaw = m.head_yaw;
+            true
+        } else {
+            false
+        }
+    })
+}
+
+/// Where a `CrossbowAttack` is in its loop.
+#[derive(Clone, Copy, PartialEq)]
+enum Crossbow {
+    Uncharged,
+    Charging,
+    Charged,
+    ReadyToAttack,
+}
+
+/// Vanilla `CrossbowAttack`: with the ATTACK_TARGET in sight and in range, load the
+/// crossbow (a second and a quarter), wait one to two seconds, shoot, and again.
+pub struct CrossbowAttack {
+    delay: i32,
+    state: Crossbow,
+    start_sound: bool,
+    mid_sound: bool,
+}
+
+pub fn crossbow_attack() -> Box<dyn Task> {
+    timed(CrossbowAttack { delay: 0, state: Crossbow::Uncharged, start_sound: false, mid_sound: false })
+}
+
+impl Run for CrossbowAttack {
+    fn conds(&self) -> &[(Mem, Status)] {
+        &[(Mem::LookTarget, Registered), (Mem::AttackTarget, Present)]
+    }
+    fn duration(&self) -> (i32, i32) {
+        (1200, 1200)
+    }
+    fn can_start(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        let Some(t) = m.ai.mind.entity(Mem::AttackTarget).and_then(|id| cx.scene.get(id)) else { return false };
+        crossbow::hand(m).is_some() && can_see(m, cx, t.id) && within_attack_range(m, t, 0)
+    }
+    fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        m.ai.mind.has(Mem::AttackTarget) && self.can_start(m, cx)
+    }
+    fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
+        let Some(t) = m.ai.mind.entity(Mem::AttackTarget).and_then(|id| cx.scene.get(id)) else { return };
+        look_at_entity(m, t);
+        let b = m.b;
+        match self.state {
+            Crossbow::Uncharged => {
+                if let Some(s) = crossbow::hand(m) {
+                    m.start_using_item(s);
+                }
+                self.state = Crossbow::Charging;
+                b.set_charging_crossbow(m, true);
+            }
+            Crossbow::Charging => {
+                if !m.is_using_item() {
+                    self.state = Crossbow::Uncharged;
+                }
+                let pulled = m.ticks_using_item();
+                let Some(s) = m.using.map(|u| u.slot) else { return };
+                let cb = m.equipment[s].clone();
+                crossbow::loading_sounds(m, cx, &cb, pulled, &mut self.start_sound, &mut self.mid_sound);
+                if pulled >= crossbow::charge_ticks(&cb) {
+                    // `releaseUsingItem`.
+                    crossbow::load(m, cx, s);
+                    m.stop_using_item();
+                    self.state = Crossbow::Charged;
+                    self.delay = 20 + m.rng.int(20);
+                    b.set_charging_crossbow(m, false);
+                }
+            }
+            Crossbow::Charged => {
+                self.delay -= 1;
+                if self.delay == 0 {
+                    self.state = Crossbow::ReadyToAttack;
+                }
+            }
+            Crossbow::ReadyToAttack => {
+                b.perform_ranged_attack(m, cx, t.id, 1.0);
+                self.state = Crossbow::Uncharged;
+            }
+        }
+    }
+    fn stop(&mut self, m: &mut Mob, _cx: &mut Cx) {
+        if m.is_using_item() {
+            m.stop_using_item();
+        }
+        if crossbow::hand(m).is_some() {
+            // (Vanilla also means to unload the crossbow here, but empties the item in use,
+            // which is none by now: a loaded crossbow stays loaded.)
+            let b = m.b;
+            b.set_charging_crossbow(m, false);
+        }
+    }
+}
+
+// ----- riding -----
+
+/// `Mount.create(speed)`: walk up to the RIDE_TARGET and get on once within a block.
+pub fn mount(speed: f32) -> Box<dyn Task> {
+    one_shot(&[(Mem::LookTarget, Registered), (Mem::WalkTarget, Absent), (Mem::RideTarget, Present)], move |m, cx| {
+        if m.vehicle.is_some() {
+            return false;
+        }
+        let Some(t) = m.ai.mind.entity(Mem::RideTarget).and_then(|id| cx.scene.get(id)) else { return false };
+        if m.dist_sqr(t.pos) < 1.0 {
+            let vehicle = m.b.vehicle_to_ride(m, cx, t.id);
+            cx.push(Action::Mount { passenger: m.id, vehicle, force: false });
+        } else {
+            look_at_entity(m, t);
+            m.ai.mind.set(Mem::WalkTarget, Val::Walk(WalkTarget::new(Tracker::entity(t, false), speed, 1)));
+        }
+        true
+    })
+}
+
+/// `DismountOrSkipMounting.create(maxDist, dontRideIf)`: get off (and forget the
+/// RIDE_TARGET) when the vehicle is dead, further than `max_dist`, or `dont_ride_if` says so.
+pub fn dismount_or_skip_mounting(max_dist: i32, dont_ride_if: fn(&Mob, &Cx, &Ent) -> bool) -> Box<dyn Task> {
+    let max_sqr = (max_dist * max_dist) as f64;
+    one_shot(&[(Mem::RideTarget, Registered)], move |m, cx| {
+        let target = m.ai.mind.entity(Mem::RideTarget);
+        if m.vehicle.is_none() && target.is_none() {
+            return false;
+        }
+        let vehicle = m.vehicle.or(target).and_then(|id| cx.scene.get(id));
+        if vehicle.is_some_and(|v| v.alive() && m.dist_sqr(v.pos) < max_sqr && !dont_ride_if(m, cx, v)) {
+            return false;
+        }
+        if m.vehicle.is_some() {
+            cx.push(Action::Dismount { id: m.id });
+        }
+        m.ai.mind.erase(Mem::RideTarget);
+        true
+    })
+}
+
+// ----- celebrating -----
+
+/// `StartCelebratingIfTargetDead.create(duration, dancePredicate)`: when the ATTACK_TARGET
+/// lies dead, remember where for `duration` ticks (CELEBRATE_LOCATION), dance if the
+/// predicate says so, and let go of the target (a player only with forgive_dead_players).
+pub fn start_celebrating_if_target_dead(duration: i64, dance: fn(&Mob, &Cx, &Ent) -> bool) -> Box<dyn Task> {
+    one_shot(&[(Mem::AttackTarget, Present), (Mem::AngryAt, Registered), (Mem::CelebrateLocation, Absent), (Mem::Dancing, Registered)], move |m, cx| {
+        let Some(t) = m.ai.mind.entity(Mem::AttackTarget).and_then(|id| cx.scene.get(id)) else { return false };
+        if t.alive() {
+            return false;
+        }
+        if dance(m, cx, t) {
+            m.ai.mind.set_for(Mem::Dancing, Val::Bool(true), duration);
+        }
+        m.ai.mind.set_for(Mem::CelebrateLocation, Val::Pos(super::memory::block_of(t.pos)), duration);
+        if !t.player || cx.forgive_dead_players {
+            m.ai.mind.erase(Mem::AttackTarget);
+            m.ai.mind.erase(Mem::AngryAt);
         }
         true
     })

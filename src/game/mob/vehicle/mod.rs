@@ -79,6 +79,18 @@ pub fn drop_item(m: &Mob, cx: &mut Cx, item: &str) {
     cx.push(Action::DropItem { pos: m.pos, stack, vel: None });
 }
 
+/// The end of `chestVehicleDestroyed`: a player who breaks a chest vehicle by hand (not with
+/// an arrow) angers the piglins around them that see it, when the `entity_drops` rule
+/// lets the chest spill.
+pub fn anger_piglins(cx: &mut Cx, d: &Damage) {
+    if !cx.entity_drops {
+        return;
+    }
+    if let Some(player) = d.direct.and_then(|id| cx.scene.get(id)).filter(|e| e.player).map(|e| e.id) {
+        cx.push(Action::AngerPiglins { player, only_if_seen: true });
+    }
+}
+
 /// A vehicle's chest, if it has one.
 pub fn chest(m: &Mob) -> Option<&Chest> {
     match &m.kind {

@@ -35,9 +35,11 @@ ghasts (fireballs you can bat back), striders (walking on lava, shivering out of
 piglin and baby riders), saddles on pigs and striders, hoglins (charging and tossing,
 breeding, fleeing from warped fungus, turning into zoglins outside the Nether) and zoglins,
 piglin brutes (anger shared with the piglins near them, opening and shutting doors, turning
-into zombified piglins), the ender dragon, natural spawning, riding and jockeys.
+into zombified piglins), piglins (bartering, admiring gold, gold armour, anger over gold
+blocks and chests, crossbows, hunting hoglins and dancing, fleeing, babies riding baby
+hoglins, turning into zombified piglins), mobs picking up better weapons and armour, the
+ender dragon, natural spawning, riding and jockeys.
 
-- [ ] Nether mobs: piglins and bartering
 - [ ] Illagers and raids: pillagers, vindicators, evokers (fangs and vexes), illusioners,
   ravagers, patrols, Bad Omen and village raids
 - [ ] Water mobs: guardians, elder guardians, dolphins, squid, glow squid, cod, salmon,
@@ -65,8 +67,7 @@ into zombified piglins), the ender dragon, natural spawning, riding and jockeys.
   chest minecarts
 - [ ] Minecarts: spawner minecarts spawning mobs, a command block minecart's last output
   text, and the experimental minecart improvements (the `minecart_improvements` feature flag)
-- [ ] Boats and minecarts: piglins angered by opening or breaking a chest boat or chest
-  minecart, and the exact order of shoves between two boats that touch
+- [ ] Boats: the exact order of shoves between two boats that touch
 - [x] Item frames and glow item frames (including maps on walls) and paintings
 - [x] Armour stands (placing, dressing and stripping by where you click, poses, small, invisible and
   marker stands, breaking, dispensers placing and dressing them)
@@ -117,8 +118,10 @@ into zombified piglins), the ender dragon, natural spawning, riding and jockeys.
 
 ## Commands and data packs
 
-- [ ] Data packs: custom recipes, loot tables, tags and world generation. Functions,
-  advancements and structure templates already load from packs.
+- [ ] Data packs: custom recipes and world generation. Functions, advancements, structure
+  templates, loot tables, item modifiers, predicates and tags already load from packs (a
+  broken file fails the reload like vanilla; Java players get changed tags at once)
+- [x] NoGravity for falling blocks, primed TNT, items and experience orbs
 - [x] Command blocks (impulse, chain and repeating) with their editor on Java and Bedrock,
   and the game rules command_blocks_work, command_block_output, block_drops and
   respawn_radius (new players scatter around the world spawn)

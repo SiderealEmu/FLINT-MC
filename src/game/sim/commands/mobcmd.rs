@@ -45,6 +45,10 @@ impl Sim {
                 self.spawn_entity(pos, [0.0; 3], Body::Item { stack, pickup_delay: 0 });
                 self.last_entity_id()
             }
+            "experience_orb" => {
+                self.spawn_entity(pos, [0.0; 3], Body::Xp { value: 0, count: 1 });
+                self.last_entity_id()
+            }
             // Lit TNT and falling blocks are world entities too (`new PrimedTnt(type, level)`:
             // 80 ticks of fuse and no hop; a falling block is sand unless told otherwise).
             "tnt" | "falling_block" => {
@@ -56,19 +60,6 @@ impl Sim {
                     Body::Falling(Box::new(f))
                 };
                 self.spawn_entity(pos, [0.0; 3], body);
-                let id = self.last_entity_id();
-                if let Some(c) = &nbt {
-                    self.load_entity_nbt(id, c);
-                    if let Some(e) = self.entities.get_mut(&id) {
-                        e.pos = pos;
-                    }
-                }
-                id
-            }
-            "experience_orb" => {
-                let value = nbt.as_ref().and_then(|c| c.int("Value")).unwrap_or(0).clamp(0, u16::MAX as i64) as u16;
-                let count = nbt.as_ref().and_then(|c| c.int("Count")).unwrap_or(1).clamp(1, u16::MAX as i64) as u16;
-                self.spawn_entity(pos, [0.0; 3], Body::Xp { value, count });
                 self.last_entity_id()
             }
             _ => {
@@ -85,6 +76,13 @@ impl Sim {
                 }
             }
         };
+        // World entities (items, orbs, TNT, falling blocks) take the rest of the data too:
+        // Motion, NoGravity and their own fields; the summon position stays.
+        if let (Some(c), true) = (&nbt, self.entities.contains_key(&id)) {
+            let mut c = c.clone();
+            c.remove("Pos");
+            self.load_entity_nbt(id, &c);
+        }
         if let Some(c) = &nbt {
             if let Some(Tag::List(_, l)) = c.get("Tags") {
                 if self.entities.contains_key(&id) {

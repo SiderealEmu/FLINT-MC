@@ -202,6 +202,11 @@ summon/*/AddActor[mob*]:EntityMetadata.* (*)  # TODO: sizes, variants and flags 
 summon/*/AddActor[mob*]:Attributes.* (*)  # Flint sends health and the attributes a client shows
 summon/*/AddActor[mob*]:EntityProperties.* (value)  # TODO: entity properties are not sent
 summon/*/AddActor[mob*]:*Yaw (value)  # a summoned mob faces a random way
+summon/*/AddActor[mob*]:Pitch (value)  # and may already be looking up or down at the player when it is shown
+summon/*/UpdatePlayerGameType (never-sent)  # the script puts the player in creative: as in the gamemode script
+summon/*/SetPlayerGameType (only-flint)  # as above
+summon/*/UpdateAbilities[self] (only-flint)  # as above
+summon/*/Text[type 0] (only-flint)  # as above
 summon/*/AddActor[mob*] (*)  # a mob that wanders out of sight and back is shown again (the "every summoned mob appears" check covers the first time)
 summon/*/SetActorData[mob*]* (*)  # mobs' data changes as they look around; not compared tick by tick
 summon/*/UpdateAttributes[*]* (*)  # as above

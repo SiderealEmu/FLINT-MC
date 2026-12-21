@@ -136,6 +136,8 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
     set(Ent::SCARED, m.ty == mob::types_gen::id::ARMADILLO && m.data.int(mob::types_gen::meta::ARMADILLO_ARMADILLO_STATE) != 0);
     set(Ent::COLD, m.ty == mob::types_gen::id::STRIDER && mob::kinds::strider::is_suffocating(m));
     set(Ent::NOT_HUNTABLE, m.ty == mob::types_gen::id::HOGLIN && !mob::kinds::hoglin::can_be_hunted(m));
+    set(Ent::HURT_RECENTLY, m.ai.mind.has(mob::brain::Mem::HurtBy));
+    set(Ent::HUNTED_RECENTLY, m.ai.mind.has(mob::brain::Mem::HuntedRecently));
     let id = |s: usize| m.equipment[s].id;
     use mob::slot;
     Ent {
@@ -276,14 +278,7 @@ impl Sim {
         let mut ents: Vec<Ent> = Vec::with_capacity(self.players.len() + self.mobs.list.len());
         let now = self.world.game_time();
         ents.extend(self.players.values().map(|p| player_ent(p, now)));
-        ents.extend(self.mobs.list.values().filter(|m| !m.removed).map(|m| {
-            let mut e = mob_ent(m);
-            // `getLastDamageSource`: forgotten 40 ticks after the hit.
-            if m.last_damage.is_some() && now.saturating_sub(m.last_damage_tick) <= 40 {
-                e.flags |= Ent::HURT_RECENTLY;
-            }
-            e
-        }));
+        ents.extend(self.mobs.list.values().filter(|m| !m.removed).map(|m| mob_ent(m)));
         let mut s = Scene::new(ents);
         s.open = self.openers.keys().copied().collect();
         // Dropped items, for the mobs that pick things up.
@@ -878,6 +873,39 @@ impl Sim {
         }
     }
 
+    /// `PiglinAi.angerNearbyPiglins`: a player who breaks a block piglins guard, or opens a
+    /// chest, barrel, shulker box, ender chest or chest vehicle, angers the idle piglins
+    /// within 16 blocks (when opening, only those that see the player).
+    pub(super) fn anger_nearby_piglins(&mut self, player: i32, only_if_seen: bool) {
+        let Some(p) = self.players.get(&player) else { return };
+        let pe = player_ent(p, self.world.game_time());
+        let area = pe.bb.inflate(16.0, 16.0, 16.0);
+        if !self.mobs.list.values().any(|m| m.ty == mob::types_gen::id::PIGLIN && m.bb().intersects(&area)) {
+            return;
+        }
+        let env = self.mob_env();
+        let scene = self.mob_scene();
+        let world = self.world.clone();
+        let region = Region::new(&world);
+        let mut out = Vec::new();
+        self.anger_piglins_around(&env, &scene, &region, &pe, only_if_seen, &mut out);
+        self.run_mob_actions(&env, &scene, &region, out);
+    }
+
+    /// The piglins (not brutes) whose box meets the player's grown by 16 blocks, lowest id
+    /// first, each through `piglin::angered_by`; what they tell others goes to `out`.
+    fn anger_piglins_around(&mut self, env: &Env, scene: &Scene, region: &Region, pe: &Ent, only_if_seen: bool, out: &mut Vec<Action>) {
+        let area = pe.bb.inflate(16.0, 16.0, 16.0);
+        let mut piglins: Vec<i32> =
+            self.mobs.list.values().filter(|m| m.ty == mob::types_gen::id::PIGLIN && !m.removed && m.alive() && m.bb().intersects(&area)).map(|m| m.id).collect();
+        piglins.sort_unstable();
+        for id in piglins {
+            let Some(m) = self.mobs.list.get_mut(&id) else { continue };
+            let mut cx = env.cx(region, scene, out);
+            mob::kinds::piglin::angered_by(m, &mut cx, pe, only_if_seen);
+        }
+    }
+
     pub(super) fn run_mob_actions(&mut self, env: &Env, scene: &Scene, region: &Region, actions: Vec<Action>) {
         if actions.is_empty() {
             return;
@@ -1139,6 +1167,7 @@ impl Sim {
                 Action::Mount { passenger, vehicle, force } => {
                     self.start_riding(passenger, vehicle, force);
                 }
+                Action::Dismount { id } => self.stop_riding(id),
                 Action::Eject { vehicle } => self.eject_passengers(vehicle),
                 Action::Spill { pos, mut items, loot } => {
                     if let Some(table) = loot {
@@ -1155,6 +1184,12 @@ impl Sim {
                     self.drop_contents(pos, items)
                 }
                 Action::OpenVehicle { player, vehicle } => self.open_vehicle(player, vehicle),
+                Action::AngerPiglins { player, only_if_seen } => {
+                    if let Some(pe) = scene.get(player) {
+                        let pe = pe.clone();
+                        self.anger_piglins_around(env, scene, region, &pe, only_if_seen, &mut more);
+                    }
+                }
                 Action::VehiclePos { player, vehicle } => self.send_vehicle_pos(player, vehicle),
                 Action::Pickup { .. }
                 | Action::LowerCauldron { .. }

@@ -261,6 +261,7 @@ impl Sim {
         // (and would anger piglins); a hopper cart's is not.
         if !hopper && !spectator {
             self.game_event(crate::game::gameevent::GameEvent::ContainerOpen, at, super::gameevent::GameCtx::by(player));
+            self.anger_nearby_piglins(player, true);
         }
     }
 

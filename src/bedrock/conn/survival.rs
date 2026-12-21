@@ -1456,6 +1456,8 @@ impl Conn {
         }
         self.entities.insert(e.id);
         let (p, v) = (e.pos, e.vel);
+        // NoGravity clears the HasGravity flag (the client then holds the actor still).
+        let gravity: i64 = if e.no_gravity { 0 } else { 1 << FLAG_HAS_GRAVITY };
         match &e.kind {
             EntityKind::Item(s) => {
                 let s = s.clone();
@@ -1467,7 +1469,7 @@ impl Conn {
                     b.vec3(v[0] as f32, v[1] as f32, v[2] as f32);
                     b.uvar(1);
                     meta(b, META_FLAGS, META_T_I64);
-                    b.zz64(1 << FLAG_HAS_GRAVITY);
+                    b.zz64(gravity);
                     b.bool(false); // from fishing
                 });
             }
@@ -1485,7 +1487,7 @@ impl Conn {
                     b.uvar(0); // attributes
                     b.uvar(2);
                     meta(b, META_FLAGS, META_T_I64);
-                    b.zz64(1 << FLAG_HAS_GRAVITY);
+                    b.zz64(gravity);
                     meta(b, META_VALUE, META_T_I32);
                     b.zz32(value as i32);
                     b.uvar(0); // int properties
@@ -1509,7 +1511,7 @@ impl Conn {
                     b.uvar(0); // attributes
                     b.uvar(2);
                     meta(b, META_FLAGS, META_T_I64);
-                    b.zz64(1 << FLAG_HAS_GRAVITY | 1 << FLAG_IGNITED);
+                    b.zz64(gravity | 1 << FLAG_IGNITED);
                     meta(b, META_FUSE_TIME, META_T_I32);
                     b.zz32(fuse);
                     b.uvar(0); // int properties
@@ -1532,7 +1534,7 @@ impl Conn {
                     b.uvar(0); // attributes
                     b.uvar(2);
                     meta(b, META_FLAGS, META_T_I64);
-                    b.zz64(1 << FLAG_HAS_GRAVITY);
+                    b.zz64(gravity);
                     meta(b, META_VARIANT, META_T_I32);
                     b.zz32(block as i32);
                     b.uvar(0); // int properties
