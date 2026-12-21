@@ -9,6 +9,7 @@
 
 use super::packs::{self, Pack};
 use super::packcheck;
+use super::packtags;
 use super::*;
 use crate::command::args::NbtPath;
 use crate::nbt::{Compound, Tag};
@@ -148,7 +149,8 @@ impl Functions {
         // "loot_table/ns:name" -> (pack, JSON); None: unreadable.
         let mut loot_files: BTreeMap<String, (String, Option<serde_json::Value>)> = BTreeMap::new();
         let mut entry_packs: BTreeMap<String, String> = BTreeMap::new();
-        for id in selected {
+        let mut tag_lists: BTreeMap<(String, String), Vec<(usize, serde_json::Value)>> = BTreeMap::new();
+        for (at, id) in selected.iter().enumerate() {
             let Some(pack) = found.iter().find(|p| &p.id == id) else { continue };
             for (path, bytes) in pack.data_files() {
                 let Some((ns, rest)) = path.split_once('/') else { continue };
@@ -185,12 +187,18 @@ impl Functions {
                         Ok(v) => tag_files.entry(format!("{ns}:{name}")).or_default().push(v),
                         Err(e) => log::error!("Couldn't read function tag {ns}:{name} from data pack {id}: {e}"),
                     }
+                } else if let Some((reg, name)) = rest.strip_prefix("tags/").and_then(|r| r.strip_suffix(".json")).and_then(packtags::split) {
+                    match serde_json::from_slice(&bytes) {
+                        Ok(v) => tag_lists.entry((reg.to_string(), format!("{ns}:{name}"))).or_default().push((at, v)),
+                        Err(e) => log::error!("Couldn't read tag list {ns}:{name} from {ns}:tags/{reg}/{name}.json in data pack {id}: {e}"),
+                    }
                 }
             }
         }
 
         // Install the new entries (references between them must resolve), check every file,
-        // and put the old ones back if anything fails.
+        // and put the old ones back if anything fails. Tags come first: the rest names them.
+        let old_tags = packtags::install(packtags::merge(tag_lists, selected.iter().position(|s| s == "vanilla")));
         let old_entries = crate::game::predicate::pack_entries();
         let raw: loot::PackFiles = loot_files.iter().map(|(k, (_, v))| (k.clone(), v.clone().map(Arc::new))).collect();
         let old_loot = loot::replace_pack_files(raw);
@@ -219,6 +227,7 @@ impl Functions {
         if !errors.is_empty() {
             crate::game::predicate::restore_pack_entries(old_entries);
             loot::replace_pack_files(old_loot);
+            packtags::install(old_tags);
             return Err(errors);
         }
         ready.extend(predicates);
@@ -877,34 +886,37 @@ impl Sim {
         let p = a.path();
         match p.get(1).copied() {
             Some("list") => {
-                let fresh = packs::discover(&self.cmd.fns.dir);
+                // `PackRepository.reload`: the list finds new packs (enable and disable only
+                // know the packs found by the last list or reload).
+                self.cmd.fns.packs = packs::discover(&self.cmd.fns.dir);
+                let fresh = &self.cmd.fns.packs;
                 let enabled: Vec<&Pack> = self.cmd.fns.selected.iter().filter_map(|id| fresh.iter().find(|p| &p.id == id)).collect();
                 let available: Vec<&Pack> = fresh.iter().filter(|p| !self.cmd.fns.selected.contains(&p.id)).collect();
+                let on = (enabled.len(), Text::join(enabled.iter().map(|p| p.chat_link(true)).collect(), ", "));
+                let off = (available.len(), Text::join(available.iter().map(|p| p.chat_link(false)).collect(), ", "));
                 let mut n = 0;
                 if p.get(2) != Some(&"available") {
-                    if enabled.is_empty() {
+                    if on.0 == 0 {
                         self.ok(src, Text::key("commands.datapack.list.enabled.none"), false);
                     } else {
-                        let links = Text::join(enabled.iter().map(|p| p.chat_link(true)).collect(), ", ");
-                        self.ok(src, Text::tr("commands.datapack.list.enabled.success", vec![t(enabled.len()), links]), false);
+                        self.ok(src, Text::tr("commands.datapack.list.enabled.success", vec![t(on.0), on.1]), false);
                     }
-                    n += enabled.len();
+                    n += on.0;
                 }
                 if p.get(2) != Some(&"enabled") {
-                    if available.is_empty() {
+                    if off.0 == 0 {
                         self.ok(src, Text::key("commands.datapack.list.available.none"), false);
                     } else {
-                        let links = Text::join(available.iter().map(|p| p.chat_link(false)).collect(), ", ");
-                        self.ok(src, Text::tr("commands.datapack.list.available.success", vec![t(available.len()), links]), false);
+                        self.ok(src, Text::tr("commands.datapack.list.available.success", vec![t(off.0), off.1]), false);
                     }
-                    n += available.len();
+                    n += off.0;
                 }
                 Ok(n as i32)
             }
             Some(op @ ("enable" | "disable")) => {
                 let id = a.str("name").unwrap_or("").to_string();
-                let fresh = packs::discover(&self.cmd.fns.dir);
-                let Some(pack) = fresh.iter().find(|p| p.id == id) else { return Err(CmdError::tr("commands.datapack.unknown", vec![t(&id)])) };
+                let Some(pack) = self.cmd.fns.packs.iter().find(|p| p.id == id) else { return Err(CmdError::tr("commands.datapack.unknown", vec![t(&id)])) };
+                let link = pack.chat_link(true);
                 let mut sel = self.cmd.fns.selected.clone();
                 let on = sel.contains(&id);
                 if op == "enable" {
@@ -922,14 +934,14 @@ impl Sim {
                         }
                         _ => sel.push(id.clone()),
                     }
-                    self.ok(src, Text::tr("commands.datapack.modify.enable", vec![pack.chat_link(true)]), true);
+                    self.ok(src, Text::tr("commands.datapack.modify.enable", vec![link]), true);
                 } else {
                     if !on {
                         return Err(CmdError::tr("commands.datapack.disable.failed", vec![t(&id)]));
                     }
                     sel.retain(|s| *s != id);
                     // Vanilla shows the pack as enabled (green) in this message too.
-                    self.ok(src, Text::tr("commands.datapack.modify.disable", vec![pack.chat_link(true)]), true);
+                    self.ok(src, Text::tr("commands.datapack.modify.disable", vec![link]), true);
                 }
                 let n = sel.len() as i32;
                 // `ReloadCommand.reloadPacks`: no "Reloading!" line, unlike /reload.

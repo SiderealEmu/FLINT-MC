@@ -709,7 +709,7 @@ fn check_tag(r: &Reader, reg: &str, id: &str) -> CResult<()> {
     if registry_has(reg, "minecraft:").is_none() {
         return Ok(());
     }
-    let exists = builtin_tag(short_reg, id).is_some() || id.strip_prefix("minecraft:").is_some_and(|s| crate::data::items::datapack_json(&format!("tags/{short_reg}/{s}")).is_some());
+    let exists = builtin_tag(short_reg, id).is_some() || crate::data::items::datapack_json(&format!("tags/{short_reg}/{}", short_id(id))).is_some();
     if exists { Ok(()) } else { Err(CmdError::tr("argument.resource_tag.not_found", vec![t(id), t(&full_id(reg))]).at(r)) }
 }
 
@@ -1119,7 +1119,7 @@ fn item_predicate(r: &mut Reader) -> CResult<ItemPredicate> {
         r.skip();
         let id = r.read_id()?;
         if crate::data::items::tags().item(short_id(&id)).is_none() {
-            r.pos = start;
+            // `ItemPredicateArgument` reports it after the id (block tags go back to the `#`).
             return Err(CmdError::tr("arguments.item.tag.unknown", vec![t(&id)]).at(r));
         }
         p.tag = Some(id);

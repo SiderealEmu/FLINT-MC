@@ -28,6 +28,7 @@ mod lootcmd;
 mod mobcmd;
 mod packcheck;
 mod packs;
+mod packtags;
 mod place;
 mod props;
 pub(super) use props::face_step;
