@@ -1399,6 +1399,11 @@ fn fix_block_entity(c: &mut Chunk, x: i32, y: i32, z: i32, prev: u16, state: u16
                 // Vanilla's `newBlockEntity`: a new chain command block is always active.
                 be.insert("auto", Tag::Byte(1));
             }
+            if name == "structure_block" {
+                // `new StructureBlockEntity`: its mode is the block's (clients read a
+                // missing mode as DATA).
+                be.insert("mode", Tag::String(r.prop(state, "mode").unwrap_or("load").to_ascii_uppercase()));
+            }
             c.block_entities.insert(key, be);
         }
     }

@@ -12,6 +12,7 @@ mod border;
 mod bossbar;
 mod clock;
 pub(in crate::game::sim) mod cmdblock;
+pub(in crate::game::sim) mod structblock;
 mod compute;
 pub(in crate::game::sim) mod data;
 mod entity;

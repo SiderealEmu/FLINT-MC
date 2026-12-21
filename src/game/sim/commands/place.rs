@@ -144,12 +144,25 @@ impl Sim {
         };
         let integrity = a.float("integrity").unwrap_or(1.0);
         let strict = a.path().last() == Some(&"strict");
+        let seed = a.int("seed").unwrap_or(0) as i64;
+        let settings = template::Settings { mirror, rotation, known_shape: strict, ..Default::default() };
+        let bb = tpl.bounding_box_for(&settings, P::new(pos[0], pos[1], pos[2]));
+        self.check_loaded((bb.min_x >> 4, bb.min_z >> 4), (bb.max_x >> 4, bb.max_z >> 4))?;
+        if !self.place_template_at(&tpl, pos, mirror, rotation, integrity, seed, strict, false) {
+            return Err(CmdError::key("commands.place.template.failed"));
+        }
+        let (x, y, z) = (Text::plain(pos[0].to_string()), Text::plain(pos[1].to_string()), Text::plain(pos[2].to_string()));
+        self.ok(src, Text::tr("commands.place.template.success", vec![t(&name), x, y, z]), true);
+        Ok(1)
+    }
+
+    /// `StructureBlockEntity.placeStructure` (also `/place template`): a template into the
+    /// world at `pos`. False when nothing could be placed (no blocks, chunks not loaded).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn place_template_at(&mut self, tpl: &template::Template, pos: [i32; 3], mirror: Mirror, rotation: Rotation, integrity: f32, seed: i64, strict: bool, ignore_entities: bool) -> bool {
         // `StructureBlockEntity.createRandom`: seed 0 means a random one.
-        let seed = match a.int("seed").unwrap_or(0) {
-            0 => fastrand::i64(..),
-            s => s as i64,
-        };
-        let mut settings = template::Settings { mirror, rotation, known_shape: strict, ..Default::default() };
+        let seed = if seed == 0 { fastrand::i64(..) } else { seed };
+        let mut settings = template::Settings { mirror, rotation, known_shape: strict, ignore_entities, ..Default::default() };
         if integrity < 1.0 {
             settings.processors = vec![std::sync::Arc::new(template::Processor::BlockRot(None, integrity))];
             settings.shared_random = true;
@@ -157,20 +170,13 @@ impl Sim {
         let p = P::new(pos[0], pos[1], pos[2]);
         let bb = tpl.bounding_box_for(&settings, p);
         let (min, max) = ((bb.min_x >> 4, bb.min_z >> 4), (bb.max_x >> 4, bb.max_z >> 4));
-        self.check_loaded(min, max)?;
         // Vanilla places into the live world; here one region covers the template's chunks
         // and one more on every side (shape updates read and fix the neighbours).
         let flags = 2 | if strict { 816 } else { 0 };
         let (cx, cz) = ((min.0 + max.0).div_euclid(2), (min.1 + max.1).div_euclid(2));
         let r = (cx - min.0).max(max.0 - cx).max(cz - min.1).max(max.1 - cz) + 1;
         let mut rand = Random::legacy(seed);
-        let placed = self.with_gen_area(cx, cz, r, strict, |l| tpl.place_in_world(l, p, p, &settings, &mut rand, flags)) == Some(true);
-        if !placed {
-            return Err(CmdError::key("commands.place.template.failed"));
-        }
-        let (x, y, z) = (Text::plain(pos[0].to_string()), Text::plain(pos[1].to_string()), Text::plain(pos[2].to_string()));
-        self.ok(src, Text::tr("commands.place.template.success", vec![t(&name), x, y, z]), true);
-        Ok(1)
+        self.with_gen_area(cx, cz, r, strict, |l| tpl.place_in_world(l, p, p, &settings, &mut rand, flags)) == Some(true)
     }
 
     fn place_jigsaw(&mut self, a: &Args, src: &Source) -> CResult<i32> {
@@ -183,18 +189,31 @@ impl Sim {
         let pos = self.place_pos(a, "position", src)?;
         let (cx, cz) = (pos[0] >> 4, pos[2] >> 4);
         self.check_loaded((cx, cz), (cx, cz))?;
-        let failed = || CmdError::key("commands.place.jigsaw.failed");
+        if !self.jigsaw_generate_at(&full(pool), &target, max_depth, pos, false) {
+            return Err(CmdError::key("commands.place.jigsaw.failed"));
+        }
+        let (x, y, z) = (Text::plain(pos[0].to_string()), Text::plain(pos[1].to_string()), Text::plain(pos[2].to_string()));
+        self.ok(src, Text::tr("commands.place.jigsaw.success", vec![x, y, z]), true);
+        Ok(1)
+    }
+
+    /// `JigsawPlacement.generateJigsaw` (`/place jigsaw` and the jigsaw block's Generate
+    /// button): a structure grown from a pool's start piece, its jigsaw named `target` put
+    /// at `pos`. `keep_jigsaws` leaves the jigsaw blocks in place. False when nothing came
+    /// of it.
+    pub(super) fn jigsaw_generate_at(&mut self, pool: &str, target: &str, max_depth: i32, pos: [i32; 3], keep_jigsaws: bool) -> bool {
+        let (cx, cz) = (pos[0] >> 4, pos[2] >> 4);
         let world = self.world.clone();
         // Superflat worlds have no noise generator for the context (terrain-matching pieces
         // read its heights): not supported there yet.
-        let g = world.generator().ok_or_else(failed)?;
+        let Some(g) = world.generator() else { return false };
         let reg = structure::registry();
-        let def = reg.defs.first().ok_or_else(failed)?;
+        let Some(def) = reg.defs.first() else { return false };
         let mut gc = structure::Gc::new(g, def, cx, cz);
         let p = P::new(pos[0], pos[1], pos[2]);
-        let mut pieces = structure::jigsaw::generate_from_pool(&mut gc, &full(pool), &target, max_depth, p).ok_or_else(failed)?;
+        let Some(mut pieces) = structure::jigsaw::generate_from_pool(&mut gc, pool, target, max_depth, p, keep_jigsaws) else { return false };
         // Vanilla places every piece with an infinite box, loading the chunks it writes to.
-        let bb = BoundingBox::encapsulating(pieces.iter().map(|p| *p.bb())).ok_or_else(failed)?;
+        let Some(bb) = BoundingBox::encapsulating(pieces.iter().map(|p| *p.bb())) else { return false };
         let (min, max) = ((bb.min_x >> 4, bb.min_z >> 4), (bb.max_x >> 4, bb.max_z >> 4));
         for z in min.1..=max.1 {
             for x in min.0..=max.0 {
@@ -215,9 +234,7 @@ impl Sim {
                 });
             }
         }
-        let (x, y, z) = (Text::plain(pos[0].to_string()), Text::plain(pos[1].to_string()), Text::plain(pos[2].to_string()));
-        self.ok(src, Text::tr("commands.place.jigsaw.success", vec![x, y, z]), true);
-        Ok(1)
+        true
     }
 
     // ---------------------------------------------------------------- the region
@@ -331,6 +348,10 @@ impl Sim {
                 self.world.set_block_entity(pos[0], pos[1], pos[2], ty, c.clone());
                 if ty == "command_block" {
                     self.command_block_loaded(pos, None);
+                }
+                if matches!(ty, "structure_block" | "jigsaw") {
+                    self.game_master_block_loaded(pos);
+                    continue;
                 }
                 self.send_block_changes();
                 self.broadcast(Event::BlockEntityData { x: pos[0], y: pos[1], z: pos[2], state, ty, data: Arc::new(c) });

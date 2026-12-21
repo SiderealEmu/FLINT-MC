@@ -1029,6 +1029,11 @@ impl Conn {
                     self.game.send(msg);
                 }
             }
+            (Stage::Playing, STRUCTURE_BLOCK_UPDATE) => {
+                let msg = cmd::structure_block_update(self.id, r).map_err(derr)?;
+                self.game.send(msg);
+            }
+            (Stage::Playing, STRUCTURE_TEMPLATE_DATA_REQUEST) => self.structure_template_request(r).map_err(derr)?,
             (Stage::Spawning | Stage::Playing, INVENTORY_TRANSACTION) => {
                 if let Err(e) = self.inventory_transaction(r) {
                     log::trace!("inventory transaction: {e}");

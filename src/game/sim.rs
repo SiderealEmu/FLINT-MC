@@ -208,6 +208,7 @@ pub struct Settings {
 }
 
 pub use commands::CmdSettings;
+pub use commands::structblock::{JigsawRequest, SbRequest, bedrock_actor as bedrock_structure_actor};
 
 impl Default for Settings {
     fn default() -> Self {
@@ -967,6 +968,9 @@ impl Sim {
             ToGame::Suggest { id, transaction, text } => self.suggest(id, transaction, &text),
             ToGame::Act { id, act } => self.block_act(id, act),
             ToGame::SetCommandBlock { id, pos, command, mode, track_output, conditional, automatic } => self.set_command_block(id, pos, command, mode, track_output, conditional, automatic),
+            ToGame::SetStructureBlock { id, pos, request } => self.set_structure_block(id, pos, *request),
+            ToGame::SetJigsawBlock { id, pos, request } => self.set_jigsaw_block(id, pos, *request),
+            ToGame::JigsawGenerate { id, pos, levels, keep_jigsaws } => self.jigsaw_generate(id, pos, levels, keep_jigsaws),
             ToGame::Flying { id, on } => {
                 if let Some(p) = self.players.get_mut(&id) {
                     // `handlePlayerAbilities`: only when the abilities allow flying.
@@ -2434,6 +2438,9 @@ impl Sim {
             if ty == "command_block" {
                 self.command_block_loaded([x, y, z], None);
             }
+            if matches!(ty, "structure_block" | "jigsaw") {
+                self.game_master_block_loaded([x, y, z]);
+            }
             if ty == "banner" {
                 // Banners show their layers from the block entity (vanilla sends its update tag).
                 let state = self.world.get_block(x, y, z);
@@ -2505,7 +2512,7 @@ impl Sim {
                 return;
             }
             // Command blocks hand their data to operators in creative mode (cmdblock.rs).
-            if self.command_block_use(id, [x, y, z], clicked) {
+            if self.command_block_use(id, [x, y, z], clicked) || self.game_master_block_use(id, [x, y, z], clicked) {
                 return;
             }
             if let Some(kind) = menu::screen_of(registry().block_of(clicked).name) {
@@ -2702,6 +2709,7 @@ impl Sim {
         self.diode_placed([main.0, main.1, main.2]);
         self.block_placed_by(id, [main.0, main.1, main.2], &stack);
         self.command_block_placed([main.0, main.1, main.2], &stack);
+        self.structure_block_placed(id, [main.0, main.1, main.2]);
         self.game_event_at(GameEvent::BlockPlace, [main.0, main.1, main.2], GameCtx::by_block(Some(id), main.3));
         // `ItemStack.useOn`: an item that did something to a block counts as used.
         self.award_item_stat(id, super::stats::USED, stack.id, 1);

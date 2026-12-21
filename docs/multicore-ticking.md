@@ -575,6 +575,7 @@ Features that touch things far from where they start. Add a line when you add on
 | Maps in item frames | Every player in the level, every tenth tick, in id order: the map's marker for the frame and the map's updates. The map store itself is global | sim/decor.rs `tick_framed_maps`, `map_left_frame` |
 | Trial spawners | Players within the required range (14 blocks by default) and in sight, their effects; mobs made up to 4 blocks away and followed up to 47; item spawners above a player or mob | sim/trial.rs `trial_detect`, `trial_spawn_mob`, `trial_item_spawner` |
 | Vaults | Players within 4.5 blocks | sim/vault.rs `vault_connect`, `vault_update_connected` |
+| Structure blocks and the jigsaw block's Generate button | Triggered by a redstone signal or an operator's editor packet. Saving reads a box of up to 48 blocks a side that starts up to 48 blocks away, with the entities in it; Detect reads the block entities of loaded chunks within 80 blocks; loading writes such a box (blocks, block entities, entities) through the generation region; Generate grows pieces up to 128 blocks from the jigsaw. The template store is global | sim/commands/structblock.rs `template_from_world`, `sb_detect_size`; sim/commands/place.rs `place_template_at`, `jigsaw_generate_at` |
 
 ## Vanilla facts this design relies on
 
