@@ -598,6 +598,113 @@ def recipes(op):
     expect(opened and op.slot(1) == (carrier, 2) and mark(opened, 1) == 'gems:ruby', f'and the stonecutter cuts it ({opened}, {op.slot(1)}, {mark(opened, 1)})')
     op.close(); op.run('clear'); op.run(f'setblock {x} {y} {z} minecraft:air'); op.pump(0.3)
 
+def own_attributes(bot, attr):
+    """The modifiers of one of the client's own attributes, from the last update that named
+    it: [(modifier id, amount)], or None if it was never sent."""
+    last = None
+    for d in bot.got(135):
+        eid, j = rvi(d, 0); n, j = rvi(d, j)
+        for _ in range(n):
+            a, j = rvi(d, j); j += 8
+            mods, j = rvi(d, j); got = []
+            for _ in range(mods):
+                k, j = rvi(d, j); mid = d[j:j+k].decode(); j += k
+                amount = struct.unpack('>d', d[j:j+8])[0]; j += 8
+                _, j = rvi(d, j); got.append((mid, round(amount, 4)))
+            if eid == bot.id and a == attr: last = got
+    return last
+
+def item_uses(op):
+    """The gems plugin's items that do things by themselves, on a Java client with nothing
+    installed: the ruby pickaxe digs like an iron one and wears down, the ruby sword hits
+    for 9 and spares blocks in creative mode, the ruby helmet is worn with 3 armour points
+    and the look of iron, and the candied ruby is eaten even when full and makes you quick."""
+    carrier = item_id('recovery_compass')
+    op.run('gamemode creative'); op.run('clear'); op.run('effect clear PlugOp'); op.pump(0.3)
+    op.close(); op.pump(0.2)
+    op.run('tp PlugOp 60.5 ~ 60.5', 0.6)
+    x, fy, z = 60, int(round(op.pos[1])), 60
+    # (`run` forgets the packets before each command: keep the slot updates of all four.)
+    class Seen: pk = []
+    for it, n in (('ruby_pickaxe', 1), ('ruby_sword', 1), ('ruby_helmet', 1), ('candied_ruby', 4)):
+        op.run(f'give PlugOp gems:{it} {n}', 0.3)
+        Seen.pk += op.pk
+    own = {}
+    for k in range(36, 45):
+        st = item_at(Seen, 0, k)
+        mark = st[2].get('custom_data', {}).get('flint:item')
+        if st[0] == carrier and mark: own[mark] = (k, st[1], st[2])
+    expect(sorted(own) == ['gems:candied_ruby', 'gems:ruby_helmet', 'gems:ruby_pickaxe', 'gems:ruby_sword'], f'the four items arrive ({sorted(own)})')
+    pick, sword, helmet, sweet = (own.get(f'gems:{n}', (None, 0, {})) for n in ('ruby_pickaxe', 'ruby_sword', 'ruby_helmet', 'candied_ruby'))
+    # What the client is told with each stack: the components vanilla's own items carry.
+    t = pick[2].get('tool', {})
+    expect(('#minecraft:mineable/pickaxe', 6.0, True) in t.get('rules', []) and ('#minecraft:incorrect_for_iron_tool', None, False) in t.get('rules', [])
+           and pick[2].get('max_damage') == 800 and pick[2].get('max_stack_size') == 1 and pick[2].get('enchantable') == 14,
+           f'the pickaxe comes with an iron pickaxe\'s tool rules and 800 uses ({pick[2]})')
+    mods = sword[2].get('attribute_modifiers', [])
+    expect((3, 'minecraft:base_attack_damage', 8.0, 0, 1) in mods and sword[2].get('tool', {}).get('creative') is False,
+           f'the sword hits for 9 and breaks nothing in creative mode ({sword[2]})')
+    eq = helmet[2].get('equippable')
+    expect(eq and eq[0] == 4 and eq[1] == 'minecraft:item.armor.equip_iron' and eq[2] == 'minecraft:iron' and (1, 'minecraft:armor.helmet', 3.0, 0, 7) in helmet[2].get('attribute_modifiers', []),
+           f'the helmet is worn on the head, looks like iron and gives 3 armour points ({helmet[2]})')
+    expect(sweet[2].get('food') == (6, 9.6, True) and sweet[2].get('consumable', (0,))[:2] == (1.2, 1) and sweet[1] == 4,
+           f'the candied ruby is food that takes 24 ticks to eat ({sweet[1]}, {sweet[2]})')
+
+    stone = (x + 2, fy, z)
+    def hold(k):
+        op.send(54, struct.pack('>h', k - 36)); op.pump(0.2)
+    # Creative mode: the sword breaks nothing, the pickaxe breaks at once.
+    op.run('setblock %d %d %d minecraft:stone' % stone)
+    if sword[0] is not None: hold(sword[0])
+    op.events.clear(); op.dig(*stone); op.pump(0.4)
+    spared = updates(op, stone) == [] and passed(op, 'if block %d %d %d minecraft:stone' % stone)
+    if pick[0] is not None: hold(pick[0])
+    op.events.clear(); op.dig(*stone); op.pump(0.4)
+    expect(spared and updates(op, stone) == [0], f'in creative mode the sword spares a block and the pickaxe breaks it ({spared}, {updates(op, stone)})')
+
+    # Survival: the client digs stone with the pickaxe's own speed (6, so 8 ticks); the
+    # server agrees and breaks it, and the pickaxe wears down. A plain ruby in the hand
+    # digs at hand speed (over 100 ticks), so the server waits.
+    op.run('effect give PlugOp minecraft:resistance 60 4 true')
+    op.run('gamemode survival'); op.pump(0.3)
+    def dig_for(secs):
+        op.events.clear()
+        op.dig_seq += 1; op.send(41, vi(0) + javabot.pos_long(*stone) + bytes([1]) + vi(op.dig_seq))
+        op.pump(secs)
+        op.dig_seq += 1; op.send(41, vi(3) + javabot.pos_long(*stone) + bytes([1]) + vi(op.dig_seq))
+        op.pump(0.3)
+        return updates(op, stone)
+    op.run('setblock %d %d %d minecraft:stone' % stone)
+    op.run('give PlugOp gems:ruby 1', 0.3)
+    ruby = next((k for k in range(36, 45) if item_at(op, 0, k)[2].get('custom_data', {}).get('flint:item') == 'gems:ruby'), None)
+    if ruby is not None: hold(ruby)
+    slow = dig_for(0.5)
+    op.dig_seq += 1; op.send(41, vi(2) + javabot.pos_long(*stone) + bytes([1]) + vi(op.dig_seq)); op.pump(0.2)
+    if pick[0] is not None: hold(pick[0])
+    fast = dig_for(0.5)
+    worn = item_at(op, 0, pick[0])[2].get('damage') if pick[0] is not None else None
+    expect(slow == [] and fast == [0] and worn == 1, f'the pickaxe digs stone at an iron pickaxe\'s speed and loses a use; a ruby does not ({slow}, {fast}, {worn})')
+
+    # Wearing the helmet: shift-click puts it on the head; the armour comes with it.
+    if helmet[0] is not None:
+        op.pk.clear(); op.click(helmet[0], 0, 1); op.pump(0.5)
+    worn = op.slot(5, 0)[0] == carrier and item_at(op, 0, 5)[2].get('custom_data', {}).get('flint:item') == 'gems:ruby_helmet'
+    armour = own_attributes(op, 1)
+    expect(worn and armour == [('minecraft:armor.helmet', 3.0)], f'shift-click puts the helmet on and gives 3 armour points ({worn}, {armour})')
+
+    # Eating a full player: the candied ruby is always edible; it fills saturation and
+    # gives speed.
+    if sweet[0] is not None: hold(sweet[0])
+    op.run('effect clear PlugOp minecraft:speed'); op.pk.clear()
+    op.use_item(0, 0); op.pump(1.9)
+    health = [(rvi(d, 4)[0], round(struct.unpack('>f', d[rvi(d, 4)[1]:rvi(d, 4)[1] + 4])[0], 1)) for d in op.got(107)]
+    left = item_at(op, 0, sweet[0])[1] if sweet[0] is not None else None
+    r = list(op.run('effect clear PlugOp minecraft:speed'))
+    expect(health and health[-1][0] == 20 and health[-1][1] >= 9.6 and left == 3 and any('Removed' in c for c in r), f'a full player eats the candied ruby: saturation up, one fewer, speed ({health}, {left}, {r})')
+    op.run('gamemode creative'); op.run('clear'); op.run('effect clear PlugOp')
+    op.run('setblock %d %d %d minecraft:air' % stone)
+    op.send(54, struct.pack('>h', 0)); op.pump(0.2)  # the first hotbar slot in the hand again
+
 def permissions(op, user, folder):
     """/perm: a group gives a player a command that names a permission, and a refusal
     takes one from an operator; each gets a command list of their own."""
@@ -1069,6 +1176,66 @@ def stack_at(d, j):
         elif t == 10:
             n, j = rvi(d, j); out['item_model'] = d[j:j+n].decode(); j += n
         elif t == 21: out['glint'] = bool(d[j]); j += 1
+        elif t == 2: out['max_damage'], j = rvi(d, j)
+        elif t == 3: out['damage'], j = rvi(d, j)
+        elif t == 16:
+            # attribute, modifier id, amount, operation, slot group, display
+            n, j = rvi(d, j); out['attribute_modifiers'] = []
+            for _ in range(n):
+                attr, j = rvi(d, j); k, j = rvi(d, j); mid = d[j:j+k].decode(); j += k
+                amount = struct.unpack('>d', d[j:j+8])[0]; j += 8
+                op_, j = rvi(d, j); group, j = rvi(d, j); disp, j = rvi(d, j)
+                if disp == 2: raise ValueError('an attribute display this bot does not read')
+                out['attribute_modifiers'].append((attr, mid, round(amount, 4), op_, group))
+        elif t == 23:
+            nut, j = rvi(d, j); sat = struct.unpack('>f', d[j:j+4])[0]; j += 4
+            out['food'] = (nut, round(sat, 4), bool(d[j])); j += 1
+        elif t == 24:
+            secs = struct.unpack('>f', d[j:j+4])[0]; j += 4; anim, j = rvi(d, j)
+            sound = None
+            if d[j]: sound, j = holder_sound(d, j + 1)
+            else: j += 1
+            particles = bool(d[j]); j += 1
+            n, j = rvi(d, j)
+            if n: raise ValueError('consume effects this bot does not read')
+            out['consumable'] = (round(secs, 4), anim, sound, particles)
+        elif t == 28:
+            n, j = rvi(d, j); rules = []
+            for _ in range(n):
+                k, j = rvi(d, j)
+                if k == 0:
+                    m, j = rvi(d, j); blocks = '#' + d[j:j+m].decode(); j += m
+                else:
+                    blocks = []
+                    for _ in range(k - 1):
+                        b, j = rvi(d, j); blocks.append(b)
+                speed = None
+                if d[j]: speed = struct.unpack('>f', d[j+1:j+5])[0]; j += 5
+                else: j += 1
+                correct = None
+                if d[j]: correct = bool(d[j+1]); j += 2
+                else: j += 1
+                rules.append((blocks, speed, correct))
+            default = struct.unpack('>f', d[j:j+4])[0]; j += 4
+            per_block, j = rvi(d, j); creative = bool(d[j]); j += 1
+            out['tool'] = {'rules': rules, 'default': default, 'per_block': per_block, 'creative': creative}
+        elif t == 29:
+            per_hit, j = rvi(d, j); out['weapon'] = (per_hit, struct.unpack('>f', d[j:j+4])[0]); j += 4
+        elif t == 31: out['enchantable'], j = rvi(d, j)
+        elif t == 32:
+            slot_, j = rvi(d, j)
+            if d[j] != 1: raise ValueError('an equip sound this bot does not read')
+            sound, j = holder_sound(d, j + 1)
+            asset = None
+            if d[j]:
+                k, j = rvi(d, j + 1); asset = d[j:j+k].decode(); j += k
+            else: j += 1
+            if d[j] or d[j + 1]: raise ValueError('an overlay or entity list this bot does not read')
+            j += 2
+            flags = tuple(bool(x) for x in d[j:j+5]); j += 5
+            if d[j] != 1: raise ValueError('a shearing sound this bot does not read')
+            _, j = holder_sound(d, j + 1)
+            out['equippable'] = (slot_, sound, asset, flags)
         elif t == 58:
             # A written book: title, author, generation, pages (text), resolved.
             def filterable(read, j):
@@ -1091,6 +1258,15 @@ def stack_at(d, j):
     for _ in range(rem):
         _, j = rvi(d, j)
     return (item, cnt, out), j
+
+def holder_sound(d, j):
+    """A sound event holder: by registry id (id + 1), or 0 and the sound in full."""
+    h, j = rvi(d, j)
+    if h:
+        return h - 1, j
+    n, j = rvi(d, j); name = d[j:j+n].decode(); j += n
+    j += 5 if d[j] else 1
+    return name, j
 
 def screen(bot):
     """The last whole-screen update: (window, the stacks, the cursor's stack)."""
@@ -1430,6 +1606,7 @@ def main():
     permissions(op, user, folder)
     if has_gems:
         recipes(op)
+        item_uses(op)
     if has_menus:
         menus(op)
         shop(op)

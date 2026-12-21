@@ -1,0 +1,755 @@
+//! What a plugin's own item does: food, tools and weapons, armour (`item-behaviour` in the
+//! plugin API).
+//!
+//! The server side is one `ItemInfo` per item, made like the vanilla item it is closest
+//! to (the iron pickaxe for an iron-tier pickaxe) with the plugin's numbers in it.
+//! `ItemStack::info` hands it out for the item's stacks, so eating, digging, fighting,
+//! wearing armour and wearing items down work through the same code as vanilla's items.
+//! Its name, class and Bedrock ids stay the carrier's: a plugin item is never mistaken
+//! for the vanilla item its numbers came from (in a save, a recipe or a mob's eyes).
+//!
+//! Clients learn what the item does as part of the item:
+//!
+//! - **Java**: the components vanilla's own items carry for the same thing (`food` and
+//!   `consumable`, `tool` and `weapon`, `equippable`, `attribute_modifiers`,
+//!   `max_damage`, `enchantable`), added to every stack Flint sends. They are made once,
+//!   from the item, and are not saved with the stack, so a stack always does what the
+//!   plugin says now.
+//! - **Bedrock**: components in the item's entry in the item registry, laid out as
+//!   Mojang's server lays out its own data-driven items (`minecraft:apple` for food), and
+//!   for armour an attachable in the resource pack that draws it with the vanilla
+//!   armour's model and picture.
+
+use super::{ArmourLook, ArmourPiece, ArmourSpec, FoodSpec, ItemBehaviour, ToolKind, ToolSpec, ToolTier};
+use crate::data::items::{self, Food, ItemInfo};
+use crate::game::attribute;
+use crate::nbt::{Compound, Tag};
+use crate::net::buf::Put;
+
+/// The most effects one food may give.
+const MAX_EFFECTS: usize = 16;
+
+/// What a plugin item does, made once at start-up.
+pub struct Uses {
+    pub kind: Kind,
+    /// What the server knows about the item, for `ItemStack::info`.
+    pub info: &'static ItemInfo,
+    /// The components a Java client needs to know about it: (component id, encoded value).
+    pub java: Vec<(u16, Vec<u8>)>,
+}
+
+impl std::fmt::Debug for Uses {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Uses({:?})", self.kind)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Kind {
+    Food { drink: bool },
+    Tool(ToolKind, ToolTier),
+    Armour(ArmourPiece, ArmourLook),
+}
+
+/// What is wrong with an item's behaviour, if anything.
+pub fn problem(b: &ItemBehaviour) -> Option<String> {
+    let bad = |v: f32, lo: f32, hi: f32| !v.is_finite() || v < lo || v > hi;
+    match b {
+        ItemBehaviour::Plain => None,
+        ItemBehaviour::Food(f) => {
+            if f.nutrition > 20 {
+                Some("its nutrition must be 0 to 20".into())
+            } else if bad(f.saturation, 0.0, 20.0) {
+                Some("its saturation must be 0 to 20".into())
+            } else if !(1..=1200).contains(&f.eat_ticks) {
+                Some("its eating time must be 1 to 1200 ticks".into())
+            } else if f.effects.len() > MAX_EFFECTS {
+                Some(format!("it gives more than {MAX_EFFECTS} effects"))
+            } else if let Some((e, _)) = f.effects.iter().find(|(e, _)| crate::game::effect::by_name(&e.id).is_none()) {
+                Some(format!("\"{}\" is not an effect (they are minecraft:<name>)", e.id))
+            } else if f.effects.iter().any(|(e, p)| bad(*p, 0.0, 1.0) || e.duration == 0 || e.duration < -1) {
+                Some("each effect needs a chance from 0.0 to 1.0 and a duration of 1 tick or more (-1: for ever)".into())
+            } else {
+                None
+            }
+        }
+        ItemBehaviour::Tool(t) => {
+            if t.durability == Some(0) {
+                Some("its durability must be 1 to 65535".into())
+            } else if t.attack_damage.is_some_and(|d| bad(d, 0.0, 2048.0)) {
+                Some("its attack damage must be 0 to 2048".into())
+            } else if t.attack_speed.is_some_and(|s| bad(s, 0.1, 20.0)) {
+                Some("its attack speed must be 0.1 to 20 hits a second".into())
+            } else {
+                None
+            }
+        }
+        ItemBehaviour::Armour(a) => {
+            if a.durability == Some(0) {
+                Some("its durability must be 1 to 65535".into())
+            } else if a.protection.is_some_and(|p| p > 30) {
+                Some("its protection must be 0 to 30".into())
+            } else if a.toughness.is_some_and(|t| bad(t, 0.0, 20.0)) {
+                Some("its toughness must be 0 to 20".into())
+            } else if a.knockback_resistance.is_some_and(|k| bad(k, 0.0, 1.0)) {
+                Some("its knockback resistance must be 0.0 to 1.0".into())
+            } else {
+                None
+            }
+        }
+    }
+}
+
+/// Whether items with this behaviour wear down, and so stack one to a slot (vanilla
+/// refuses an item that does both).
+pub fn wears(b: &ItemBehaviour) -> bool {
+    matches!(b, ItemBehaviour::Tool(_) | ItemBehaviour::Armour(_))
+}
+
+fn tier_prefix(t: ToolTier) -> &'static str {
+    match t {
+        ToolTier::Wood => "wooden",
+        ToolTier::Stone => "stone",
+        ToolTier::Copper => "copper",
+        ToolTier::Iron => "iron",
+        ToolTier::Gold => "golden",
+        ToolTier::Diamond => "diamond",
+        ToolTier::Netherite => "netherite",
+    }
+}
+
+/// The block tag of what a tier gets no drops from (`#minecraft:incorrect_for_iron_tool`).
+fn incorrect_tag(t: ToolTier) -> &'static str {
+    match t {
+        ToolTier::Wood => "minecraft:incorrect_for_wooden_tool",
+        ToolTier::Stone => "minecraft:incorrect_for_stone_tool",
+        ToolTier::Copper => "minecraft:incorrect_for_copper_tool",
+        ToolTier::Iron => "minecraft:incorrect_for_iron_tool",
+        ToolTier::Gold => "minecraft:incorrect_for_gold_tool",
+        ToolTier::Diamond => "minecraft:incorrect_for_diamond_tool",
+        ToolTier::Netherite => "minecraft:incorrect_for_netherite_tool",
+    }
+}
+
+fn kind_name(k: ToolKind) -> &'static str {
+    match k {
+        ToolKind::Pickaxe => "pickaxe",
+        ToolKind::Axe => "axe",
+        ToolKind::Shovel => "shovel",
+        ToolKind::Hoe => "hoe",
+        ToolKind::Sword => "sword",
+    }
+}
+
+fn look_prefix(l: ArmourLook) -> &'static str {
+    match l {
+        ArmourLook::Leather => "leather",
+        ArmourLook::Chainmail => "chainmail",
+        ArmourLook::Copper => "copper",
+        ArmourLook::Iron => "iron",
+        ArmourLook::Gold => "golden",
+        ArmourLook::Diamond => "diamond",
+        ArmourLook::Netherite => "netherite",
+    }
+}
+
+fn piece_name(p: ArmourPiece) -> &'static str {
+    match p {
+        ArmourPiece::Helmet => "helmet",
+        ArmourPiece::Chestplate => "chestplate",
+        ArmourPiece::Leggings => "leggings",
+        ArmourPiece::Boots => "boots",
+    }
+}
+
+/// The vanilla item whose numbers a plugin item starts from.
+fn template(b: &ItemBehaviour) -> Option<&'static str> {
+    let name = match b {
+        ItemBehaviour::Plain | ItemBehaviour::Food(_) => return None,
+        ItemBehaviour::Tool(t) => format!("{}_{}", tier_prefix(t.tier), kind_name(t.kind)),
+        ItemBehaviour::Armour(a) => format!("{}_{}", look_prefix(a.look), piece_name(a.piece)),
+    };
+    items::item_id(&name).map(|id| items::item(id).name)
+}
+
+/// What a plugin item does, from its behaviour; None for a plain item. `carrier` is the
+/// vanilla item its stacks are made of.
+pub fn build(b: &ItemBehaviour, carrier: u16) -> Option<Uses> {
+    let base = items::item(carrier);
+    let mut info = base.clone();
+    let kind = match b {
+        ItemBehaviour::Plain => return None,
+        ItemBehaviour::Food(f) => {
+            food_info(&mut info, f);
+            Kind::Food { drink: f.drink }
+        }
+        ItemBehaviour::Tool(t) => {
+            let from = items::item(items::item_id(template(b)?)?);
+            tool_info(&mut info, from, t);
+            Kind::Tool(t.kind, t.tier)
+        }
+        ItemBehaviour::Armour(a) => {
+            let from = items::item(items::item_id(template(b)?)?);
+            armour_info(&mut info, from, a);
+            Kind::Armour(a.piece, a.look)
+        }
+    };
+    if wears(b) {
+        info.max_stack = 1;
+    }
+    let info: &'static ItemInfo = Box::leak(Box::new(info));
+    let java = java_components(kind, info);
+    Some(Uses { kind, info, java })
+}
+
+fn food_info(info: &mut ItemInfo, f: &FoodSpec) {
+    info.food = Some(Food { nutrition: f.nutrition, saturation: f.saturation, always: f.always_edible });
+    info.consume_ticks = f.eat_ticks;
+    info.use_anim = if f.drink { 2 } else { 1 };
+    info.on_consume = if f.effects.is_empty() { "" } else { Box::leak(effects_json(f).into_boxed_str()) };
+    info.remainder = "";
+}
+
+/// A food's effects as vanilla's `on_consume_effects` JSON: one `apply_effects` per
+/// effect, since each has a chance of its own.
+fn effects_json(f: &FoodSpec) -> String {
+    let list: Vec<serde_json::Value> = f
+        .effects
+        .iter()
+        .map(|(e, chance)| {
+            serde_json::json!({
+                "type": "minecraft:apply_effects",
+                "effects": [{ "id": e.id, "amplifier": e.amplifier, "duration": e.duration, "show_particles": e.particles }],
+                "probability": chance,
+            })
+        })
+        .collect();
+    serde_json::Value::Array(list).to_string()
+}
+
+fn tool_info(info: &mut ItemInfo, from: &ItemInfo, t: &ToolSpec) {
+    info.max_damage = t.durability.unwrap_or(from.max_damage);
+    info.tool = from.tool;
+    info.weapon_damage = from.weapon_damage;
+    info.enchantable = from.enchantable;
+    info.fire_resistant = from.fire_resistant;
+    // The player's own base is 1 damage and 4 hits a second; items add to it.
+    info.attack_damage = t.attack_damage.map_or(from.attack_damage, |d| d - 1.0);
+    info.attack_speed = t.attack_speed.map_or(from.attack_speed, |s| s - 4.0);
+}
+
+fn armour_info(info: &mut ItemInfo, from: &ItemInfo, a: &ArmourSpec) {
+    info.max_damage = a.durability.unwrap_or(from.max_damage);
+    info.armor = a.protection.map_or(from.armor, f32::from);
+    info.toughness = a.toughness.unwrap_or(from.toughness);
+    info.knockback_resistance = a.knockback_resistance.unwrap_or(from.knockback_resistance);
+    info.equip_slot = from.equip_slot;
+    info.enchantable = from.enchantable;
+    info.fire_resistant = from.fire_resistant;
+}
+
+// ---------- Java ----------
+
+fn component(name: &str) -> u16 {
+    crate::game::item::component_id(name).unwrap_or(0)
+}
+
+/// A sound event by name, written in full (`Optional<Holder<SoundEvent>>`, present and
+/// direct), so no registry id is needed.
+fn put_sound(b: &mut Vec<u8>, name: &str) {
+    b.bool(true);
+    b.var(0);
+    b.str(name);
+    b.bool(false); // no fixed range
+}
+
+/// A block tag as a `HolderSet<Block>`.
+fn put_tag(b: &mut Vec<u8>, tag: &str) {
+    b.var(0);
+    b.str(tag);
+}
+
+fn put_opt_f32(b: &mut Vec<u8>, v: Option<f32>) {
+    b.bool(v.is_some());
+    if let Some(v) = v {
+        b.f32_be(v);
+    }
+}
+
+fn put_opt_bool(b: &mut Vec<u8>, v: Option<bool>) {
+    b.bool(v.is_some());
+    if let Some(v) = v {
+        b.bool(v);
+    }
+}
+
+/// One `attribute_modifiers` entry: attribute, modifier id, amount, `add_value`, slot
+/// group, default display.
+fn put_modifier(b: &mut Vec<u8>, attr: u8, id: &str, amount: f64, group: i32) {
+    b.var(attr as i32);
+    b.str(id);
+    b.f64_be(amount);
+    b.var(0);
+    b.var(group);
+    b.var(0);
+}
+
+/// `EquipmentSlotGroup` ids on the wire.
+const GROUP_MAINHAND: i32 = 1;
+const GROUP_FEET: i32 = 4;
+
+fn java_components(kind: Kind, info: &ItemInfo) -> Vec<(u16, Vec<u8>)> {
+    let mut out = Vec::new();
+    match kind {
+        Kind::Food { drink } => {
+            let f = info.food.as_ref().expect("food has food");
+            let mut b = Vec::new();
+            b.var(f.nutrition as i32);
+            b.f32_be(f.saturation);
+            b.bool(f.always);
+            out.push((component("food"), b));
+            let mut b = Vec::new();
+            b.f32_be(info.consume_ticks as f32 / 20.0);
+            b.var(if drink { 2 } else { 1 }); // ItemUseAnimation: eat, drink
+            put_sound(&mut b, if drink { "minecraft:entity.generic.drink" } else { "minecraft:entity.generic.eat" });
+            b.bool(!drink); // crumbs
+            b.var(0); // the effects happen on the server
+            out.push((component("consumable"), b));
+        }
+        Kind::Tool(k, tier) => {
+            out.push((component("max_damage"), var_body(info.max_damage as i32)));
+            out.push((component("tool"), tool_body(k, tier, info)));
+            let mut b = Vec::new();
+            b.var(info.weapon_damage as i32);
+            b.f32_be(if k == ToolKind::Axe { 5.0 } else { 0.0 }); // axes disable shields
+            out.push((component("weapon"), b));
+            let mut b = Vec::new();
+            b.var(2);
+            put_modifier(&mut b, attribute::ATTACK_DAMAGE, "minecraft:base_attack_damage", info.attack_damage as f64, GROUP_MAINHAND);
+            put_modifier(&mut b, attribute::ATTACK_SPEED, "minecraft:base_attack_speed", info.attack_speed as f64, GROUP_MAINHAND);
+            out.push((component("attribute_modifiers"), b));
+            out.push((component("enchantable"), var_body(info.enchantable as i32)));
+        }
+        Kind::Armour(piece, look) => {
+            out.push((component("max_damage"), var_body(info.max_damage as i32)));
+            let (wire_slot, group) = match piece {
+                ArmourPiece::Boots => (1, GROUP_FEET),
+                ArmourPiece::Leggings => (2, GROUP_FEET + 1),
+                ArmourPiece::Chestplate => (3, GROUP_FEET + 2),
+                ArmourPiece::Helmet => (4, GROUP_FEET + 3),
+            };
+            let id = format!("minecraft:armor.{}", piece_name(piece));
+            let mut b = Vec::new();
+            let kb = info.knockback_resistance > 0.0;
+            b.var(2 + kb as i32);
+            put_modifier(&mut b, attribute::ARMOR, &id, info.armor as f64, group);
+            put_modifier(&mut b, attribute::ARMOR_TOUGHNESS, &id, info.toughness as f64, group);
+            if kb {
+                put_modifier(&mut b, attribute::KNOCKBACK_RESISTANCE, &id, info.knockback_resistance as f64, group);
+            }
+            out.push((component("attribute_modifiers"), b));
+            let (asset, sound) = armour_asset(look);
+            let mut b = Vec::new();
+            b.var(wire_slot);
+            put_sound(&mut b, sound);
+            b.bool(true);
+            b.str(asset);
+            b.bool(false); // camera overlay
+            b.bool(false); // allowed entities: any
+            b.bool(true); // dispensable
+            b.bool(true); // swappable
+            b.bool(true); // damage on hurt
+            b.bool(false); // equip on interact
+            b.bool(false); // can be sheared
+            put_sound(&mut b, "minecraft:item.shears.snip");
+            out.push((component("equippable"), b));
+            out.push((component("enchantable"), var_body(info.enchantable as i32)));
+        }
+    }
+    out
+}
+
+fn var_body(v: i32) -> Vec<u8> {
+    let mut b = Vec::new();
+    b.var(v);
+    b
+}
+
+/// The equipment asset (worn look) and equip sound of an armour look.
+fn armour_asset(l: ArmourLook) -> (&'static str, &'static str) {
+    match l {
+        ArmourLook::Leather => ("minecraft:leather", "minecraft:item.armor.equip_leather"),
+        ArmourLook::Chainmail => ("minecraft:chainmail", "minecraft:item.armor.equip_chain"),
+        ArmourLook::Copper => ("minecraft:copper", "minecraft:item.armor.equip_copper"),
+        ArmourLook::Iron => ("minecraft:iron", "minecraft:item.armor.equip_iron"),
+        ArmourLook::Gold => ("minecraft:gold", "minecraft:item.armor.equip_gold"),
+        ArmourLook::Diamond => ("minecraft:diamond", "minecraft:item.armor.equip_diamond"),
+        ArmourLook::Netherite => ("minecraft:netherite", "minecraft:item.armor.equip_netherite"),
+    }
+}
+
+/// The `tool` component of vanilla's tool of this kind and tier, with the speeds the
+/// server digs with.
+fn tool_body(k: ToolKind, tier: ToolTier, info: &ItemInfo) -> Vec<u8> {
+    let t = info.tool.expect("a tool has a tool");
+    let mut b = Vec::new();
+    if k == ToolKind::Sword {
+        let reg = crate::data::blocks::registry();
+        let cobweb = reg.block("cobweb").map_or(0, |d| reg.network_id(reg.block_index(d.default)));
+        b.var(3);
+        b.var(2); // a list of one block
+        b.var(cobweb as i32);
+        put_opt_f32(&mut b, Some(15.0));
+        put_opt_bool(&mut b, Some(true));
+        put_tag(&mut b, "minecraft:sword_instantly_mines");
+        put_opt_f32(&mut b, Some(f32::MAX));
+        put_opt_bool(&mut b, None);
+        put_tag(&mut b, "minecraft:sword_efficient");
+        put_opt_f32(&mut b, Some(1.5));
+        put_opt_bool(&mut b, None);
+        b.f32_be(t.default_speed);
+        b.var(t.damage_per_block as i32);
+        b.bool(false); // breaks no block in creative mode
+        return b;
+    }
+    let speed = t.rules.iter().find(|r| r.speed >= 0.0).map_or(1.0, |r| r.speed);
+    b.var(2);
+    put_tag(&mut b, incorrect_tag(tier));
+    put_opt_f32(&mut b, None);
+    put_opt_bool(&mut b, Some(false));
+    put_tag(&mut b, &format!("minecraft:mineable/{}", kind_name(k)));
+    put_opt_f32(&mut b, Some(speed));
+    put_opt_bool(&mut b, Some(true));
+    b.f32_be(t.default_speed);
+    b.var(t.damage_per_block as i32);
+    b.bool(true);
+    b
+}
+
+// ---------- Bedrock ----------
+
+/// The item registry components and item properties that make a Bedrock client treat
+/// the item as this food, tool or armour piece.
+pub fn bedrock(u: &Uses, comps: &mut Compound, props: &mut Compound, tags: &mut Vec<String>) {
+    let flag = |v: bool| Tag::Byte(v as i8);
+    let value = |v: Tag| {
+        let mut c = Compound::new();
+        c.insert("value", v);
+        Tag::Compound(c)
+    };
+    let info = u.info;
+    match u.kind {
+        Kind::Food { drink } => {
+            let f = info.food.as_ref().expect("food has food");
+            let mut food = Compound::new();
+            food.insert("can_always_eat", flag(f.always));
+            food.insert("nutrition", Tag::Int(f.nutrition as i32));
+            // Bedrock's saturation is a factor of the nutrition (saturation = nutrition x factor x 2).
+            let factor = if f.nutrition == 0 { 0.0 } else { f.saturation / (2.0 * f.nutrition as f32) };
+            food.insert("saturation_modifier", Tag::Float(factor));
+            food.insert("using_converts_to", Tag::Compound(Compound::new()));
+            comps.insert("minecraft:food", Tag::Compound(food));
+            comps.insert("minecraft:use_animation", value(Tag::String(if drink { "drink" } else { "eat" }.into())));
+            let mut using = Compound::new();
+            using.insert("emit_vibrations", flag(true));
+            using.insert("movement_modifier", Tag::Float(0.35));
+            using.insert("start_using", Tag::String("always".into()));
+            using.insert("use_duration", Tag::Float(info.consume_ticks as f32 / 20.0));
+            comps.insert("minecraft:use_modifiers", Tag::Compound(using));
+            props.insert("use_animation", Tag::Int(if drink { 2 } else { 1 }));
+            props.insert("use_duration", Tag::Int(info.consume_ticks as i32));
+            tags.push("minecraft:is_food".into());
+        }
+        Kind::Tool(k, tier) => {
+            durability(comps, info.max_damage);
+            let damage = (info.attack_damage + 1.0).round().max(0.0) as i32;
+            comps.insert("minecraft:damage", value(Tag::Int(damage)));
+            props.insert("damage", Tag::Int(damage));
+            let slot = if k == ToolKind::Sword { "sword" } else { kind_name(k) };
+            enchantable(comps, props, slot, info.enchantable);
+            comps.insert("minecraft:hand_equipped", value(flag(true)));
+            props.insert("hand_equipped", flag(true));
+            let speed = info.tool.and_then(|t| t.rules.iter().find(|r| r.speed >= 0.0)).map_or(1.0, |r| r.speed);
+            let mut digger = Compound::new();
+            let block = |tags: &str, speed: i32| {
+                let mut block = Compound::new();
+                block.insert("tags", Tag::String(tags.into()));
+                let mut c = Compound::new();
+                c.insert("block", Tag::Compound(block));
+                c.insert("speed", Tag::Int(speed));
+                Tag::Compound(c)
+            };
+            let speeds = if k == ToolKind::Sword {
+                vec![block("query.any_tag('minecraft:is_sword_item_destructible')", 15)]
+            } else {
+                vec![block(&format!("query.any_tag('minecraft:is_{}_item_destructible')", kind_name(k)), speed.round() as i32)]
+            };
+            digger.insert("destroy_speeds", Tag::List(10, speeds));
+            digger.insert("use_efficiency", flag(true));
+            comps.insert("minecraft:digger", Tag::Compound(digger));
+            if k == ToolKind::Sword {
+                props.insert("can_destroy_in_creative", flag(false));
+            } else {
+                tags.push("minecraft:digger".into());
+            }
+            tags.push(format!("minecraft:is_{}", kind_name(k)));
+            tags.push("minecraft:is_tool".into());
+            tags.push(format!("minecraft:{}_tier", tier_prefix(tier)));
+        }
+        Kind::Armour(piece, look) => {
+            durability(comps, info.max_damage);
+            let (slot, enchant) = match piece {
+                ArmourPiece::Helmet => ("slot.armor.head", "armor_head"),
+                ArmourPiece::Chestplate => ("slot.armor.chest", "armor_torso"),
+                ArmourPiece::Leggings => ("slot.armor.legs", "armor_legs"),
+                ArmourPiece::Boots => ("slot.armor.feet", "armor_feet"),
+            };
+            let protection = info.armor.round() as i32;
+            let mut wearable = Compound::new();
+            wearable.insert("slot", Tag::String(slot.into()));
+            wearable.insert("protection", Tag::Int(protection));
+            comps.insert("minecraft:wearable", Tag::Compound(wearable));
+            let mut armor = Compound::new();
+            armor.insert("protection", Tag::Int(protection));
+            comps.insert("minecraft:armor", Tag::Compound(armor));
+            enchantable(comps, props, enchant, info.enchantable);
+            tags.push("minecraft:is_armor".into());
+            let tier = match look {
+                ArmourLook::Leather => "leather",
+                ArmourLook::Chainmail => "chainmail",
+                l => look_prefix(l),
+            };
+            tags.push(format!("minecraft:{tier}_tier"));
+        }
+    }
+}
+
+fn durability(comps: &mut Compound, max: u16) {
+    let mut chance = Compound::new();
+    chance.insert("max", Tag::Int(100));
+    chance.insert("min", Tag::Int(0));
+    let mut d = Compound::new();
+    d.insert("damage_chance", Tag::Compound(chance));
+    d.insert("max_durability", Tag::Int(max as i32));
+    comps.insert("minecraft:durability", Tag::Compound(d));
+}
+
+fn enchantable(comps: &mut Compound, props: &mut Compound, slot: &str, value: u8) {
+    let mut e = Compound::new();
+    e.insert("slot", Tag::String(slot.into()));
+    e.insert("value", Tag::Int(value as i32));
+    comps.insert("minecraft:enchantable", Tag::Compound(e));
+    props.insert("enchantable_slot", Tag::String(slot.into()));
+    props.insert("enchantable_value", Tag::Int(value as i32));
+}
+
+/// A Bedrock attachable that draws an armour piece on whoever wears it, with vanilla's
+/// armour model and the picture of the vanilla armour it looks like.
+pub fn bedrock_attachable(id: &str, piece: ArmourPiece, look: ArmourLook) -> serde_json::Value {
+    let texture = match look {
+        ArmourLook::Leather => "leather",
+        ArmourLook::Chainmail => "chain",
+        ArmourLook::Copper => "copper",
+        ArmourLook::Iron => "iron",
+        ArmourLook::Gold => "gold",
+        ArmourLook::Diamond => "diamond",
+        ArmourLook::Netherite => "netherite",
+    };
+    let (layer, geometry, visible) = match piece {
+        ArmourPiece::Helmet => (1, "geometry.humanoid.armor.helmet", "variable.helmet_layer_visible = 0.0;"),
+        ArmourPiece::Chestplate => (1, "geometry.humanoid.armor.chestplate", "variable.chest_layer_visible = 0.0;"),
+        ArmourPiece::Leggings => (2, "geometry.humanoid.armor.leggings", "variable.leg_layer_visible = 0.0;"),
+        ArmourPiece::Boots => (1, "geometry.humanoid.armor.boots", "variable.boot_layer_visible = 0.0;"),
+    };
+    serde_json::json!({
+        "format_version": "1.10.0",
+        "minecraft:attachable": {
+            "description": {
+                "identifier": id,
+                "materials": { "default": "armor", "enchanted": "armor_enchanted" },
+                "textures": {
+                    "default": format!("textures/models/armor/{texture}_{layer}"),
+                    "enchanted": "textures/misc/enchanted_item_glint",
+                },
+                "geometry": { "default": geometry },
+                "scripts": { "parent_setup": visible },
+                "render_controllers": ["controller.render.armor"],
+            }
+        }
+    })
+}
+
+/// Whether a stack is a plugin weapon, which breaks no block in creative mode (vanilla's
+/// `can_destroy_blocks_in_creative`).
+pub fn spares_blocks_in_creative(s: &crate::game::ItemStack) -> bool {
+    super::content::get().and_then(|c| c.of(s)).and_then(|it| it.uses.as_ref()).is_some_and(|u| matches!(u.kind, Kind::Tool(ToolKind::Sword, _)))
+}
+
+/// Flint's equipment slot of an armour piece.
+#[cfg(test)]
+fn equip_slot_of(p: ArmourPiece) -> u8 {
+    use crate::data::items::slot;
+    match p {
+        ArmourPiece::Helmet => slot::HEAD,
+        ArmourPiece::Chestplate => slot::CHEST,
+        ArmourPiece::Leggings => slot::LEGS,
+        ArmourPiece::Boots => slot::FEET,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plugin::Effect;
+
+    fn hex(b: &[u8]) -> String {
+        b.iter().map(|x| format!("{x:02x}")).collect()
+    }
+
+    fn java(u: &Uses, name: &str) -> String {
+        hex(&u.java.iter().find(|(id, _)| *id == component(name)).unwrap().1)
+    }
+
+    /// The bytes vanilla's own codecs write for the same components (dumped from the 26.4.1
+    /// server with `tools/validator/CompDump.java`), where Flint writes the same thing.
+    #[test]
+    fn plugin_items_carry_vanilla_components() {
+        let carrier = items::item_id("recovery_compass").unwrap();
+        let pick = build(
+            &ItemBehaviour::Tool(ToolSpec { kind: ToolKind::Pickaxe, tier: ToolTier::Iron, durability: None, attack_damage: None, attack_speed: None }),
+            carrier,
+        )
+        .unwrap();
+        let iron = items::item(items::item_id("iron_pickaxe").unwrap());
+        assert_eq!((pick.info.max_damage, pick.info.attack_damage, pick.info.attack_speed), (iron.max_damage, iron.attack_damage, iron.attack_speed));
+        assert_eq!((pick.info.name, pick.info.max_stack), ("recovery_compass", 1));
+        assert!(std::ptr::eq(pick.info.tool.unwrap(), iron.tool.unwrap()));
+        assert_eq!(java(&pick, "max_damage"), "fa01");
+        assert_eq!(java(&pick, "enchantable"), "0e");
+        assert_eq!(java(&pick, "weapon"), "0200000000");
+        assert_eq!(
+            java(&pick, "tool"),
+            "0200216d696e6563726166743a696e636f72726563745f666f725f69726f6e5f746f6f6c000100001a6d696e6563726166743a6d696e6561626c652f7069636b6178650140c0000001013f8000000101"
+        );
+        assert_eq!(
+            java(&pick, "attribute_modifiers"),
+            "02031c6d696e6563726166743a626173655f61747461636b5f64616d6167654008000000000000000100051b6d696e6563726166743a626173655f61747461636b5f7370656564c006666660000000000100"
+        );
+        let sword = build(
+            &ItemBehaviour::Tool(ToolSpec {
+                kind: ToolKind::Sword,
+                tier: ToolTier::Iron,
+                durability: Some(9),
+                attack_damage: Some(7.0),
+                attack_speed: Some(2.0),
+            }),
+            carrier,
+        )
+        .unwrap();
+        assert_eq!((sword.info.max_damage, sword.info.attack_damage, sword.info.attack_speed), (9, 6.0, -2.0));
+        assert_eq!(
+            java(&sword, "tool"),
+            "03028b0101417000000101001f6d696e6563726166743a73776f72645f696e7374616e746c795f6d696e6573017f7fffff0000196d696e6563726166743a73776f72645f656666696369656e74013fc00000003f8000000200"
+        );
+        assert_eq!(java(&sword, "weapon"), "0100000000");
+
+        let helmet = build(
+            &ItemBehaviour::Armour(ArmourSpec {
+                piece: ArmourPiece::Helmet,
+                look: ArmourLook::Iron,
+                protection: None,
+                toughness: None,
+                knockback_resistance: None,
+                durability: None,
+            }),
+            carrier,
+        )
+        .unwrap();
+        assert_eq!((helmet.info.equip_slot, helmet.info.armor, helmet.info.max_damage), (equip_slot_of(ArmourPiece::Helmet), 2.0, 165));
+        assert_eq!(
+            java(&helmet, "attribute_modifiers"),
+            "0201166d696e6563726166743a61726d6f722e68656c6d6574400000000000000000070002166d696e6563726166743a61726d6f722e68656c6d65740000000000000000000700"
+        );
+        assert_eq!(java(&helmet, "enchantable"), "09");
+        let boots = build(
+            &ItemBehaviour::Armour(ArmourSpec {
+                piece: ArmourPiece::Boots,
+                look: ArmourLook::Netherite,
+                protection: None,
+                toughness: None,
+                knockback_resistance: None,
+                durability: None,
+            }),
+            carrier,
+        )
+        .unwrap();
+        assert_eq!(
+            java(&boots, "attribute_modifiers"),
+            "0301156d696e6563726166743a61726d6f722e626f6f7473400800000000000000040002156d696e6563726166743a61726d6f722e626f6f7473400800000000000000040014156d696e6563726166743a61726d6f722e626f6f74733fb99999a0000000000400"
+        );
+        assert!(boots.info.fire_resistant);
+
+        let food = |drink| {
+            build(
+                &ItemBehaviour::Food(FoodSpec {
+                    nutrition: 5,
+                    saturation: 6.0,
+                    eat_ticks: 32,
+                    always_edible: false,
+                    drink,
+                    effects: vec![(Effect { id: "minecraft:speed".into(), amplifier: 1, duration: 200, particles: true }, 0.5)],
+                }),
+                carrier,
+            )
+            .unwrap()
+        };
+        let bread = food(false);
+        assert_eq!(java(&bread, "food"), "0540c0000000");
+        // Vanilla writes the bread's sound by registry id; Flint names it.
+        assert_eq!(java(&bread, "consumable"), "3fcccccd0101001c6d696e6563726166743a656e746974792e67656e657269632e656174000100");
+        assert_eq!((bread.info.consume_ticks, bread.info.use_anim, bread.info.max_stack), (32, 1, 64));
+        let effects = crate::game::effect::consume_from_json(bread.info.on_consume);
+        assert!(matches!(&effects[..], [crate::game::effect::Consume::Apply { effects, probability }] if effects[0].amplifier == 1 && *probability == 0.5));
+        assert_eq!(food(true).info.use_anim, 2);
+    }
+
+    #[test]
+    fn behaviours_are_checked() {
+        let tool = |d: Option<u16>, a: Option<f32>, s: Option<f32>| {
+            problem(&ItemBehaviour::Tool(ToolSpec { kind: ToolKind::Axe, tier: ToolTier::Wood, durability: d, attack_damage: a, attack_speed: s }))
+        };
+        assert!(tool(None, None, None).is_none());
+        assert!(tool(Some(0), None, None).is_some());
+        assert!(tool(None, Some(f32::NAN), None).is_some());
+        assert!(tool(None, None, Some(0.0)).is_some());
+        let food = |n: u8, t: u16, e: &str| {
+            problem(&ItemBehaviour::Food(FoodSpec {
+                nutrition: n,
+                saturation: 1.0,
+                eat_ticks: t,
+                always_edible: false,
+                drink: false,
+                effects: vec![(Effect { id: e.into(), amplifier: 0, duration: 20, particles: true }, 1.0)],
+            }))
+        };
+        assert!(food(4, 32, "minecraft:regeneration").is_none());
+        assert!(food(21, 32, "minecraft:regeneration").is_some());
+        assert!(food(4, 0, "minecraft:regeneration").is_some());
+        assert!(food(4, 32, "minecraft:flying").is_some());
+        // Every tier and look has its vanilla item.
+        for tier in [ToolTier::Wood, ToolTier::Stone, ToolTier::Copper, ToolTier::Iron, ToolTier::Gold, ToolTier::Diamond, ToolTier::Netherite] {
+            for kind in [ToolKind::Pickaxe, ToolKind::Axe, ToolKind::Shovel, ToolKind::Hoe, ToolKind::Sword] {
+                let b = ItemBehaviour::Tool(ToolSpec { kind, tier, durability: None, attack_damage: None, attack_speed: None });
+                assert!(template(&b).is_some(), "{kind:?} {tier:?}");
+            }
+        }
+        for look in
+            [ArmourLook::Leather, ArmourLook::Chainmail, ArmourLook::Copper, ArmourLook::Iron, ArmourLook::Gold, ArmourLook::Diamond, ArmourLook::Netherite]
+        {
+            for piece in [ArmourPiece::Helmet, ArmourPiece::Chestplate, ArmourPiece::Leggings, ArmourPiece::Boots] {
+                let b = ItemBehaviour::Armour(ArmourSpec { piece, look, protection: None, toughness: None, knockback_resistance: None, durability: None });
+                assert!(template(&b).is_some(), "{piece:?} {look:?}");
+            }
+        }
+    }
+}

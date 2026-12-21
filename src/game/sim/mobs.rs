@@ -42,6 +42,9 @@ pub(super) struct Mobs {
     chunks: HashMap<(i32, i32), Saved>,
     /// The level's random for spawning.
     rng: mob::Rng,
+    /// Points of interest (job blocks, beds, bells...) of the chunks whose entities are in
+    /// the world: read and written with them (`poi.rs`).
+    pub poi: mob::poi::Poi,
 }
 
 /// A chunk's saved entities.
@@ -99,6 +102,7 @@ impl Env {
             forgive_dead_players: self.forgive_dead_players,
             spawn_monsters: self.spawn_monsters,
             fight: self.fight,
+            poi: &mob::poi::NONE,
             out,
         }
     }
@@ -128,6 +132,7 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
     set(Ent::IN_LOVE, m.in_love > 0);
     set(Ent::PANICKING, m.ai.goals.running::<mob::goals::basic::Panic>());
     set(Ent::SITTING, m.in_sitting_pose());
+    set(Ent::SLEEPING, mob::sleep::sleeping(m));
     set(Ent::CAT_RELAXED, m.ty == mob::types_gen::id::CAT && (m.data.bool(mob::types_gen::meta::CAT_IS_LYING) || m.data.bool(mob::types_gen::meta::CAT_RELAX_STATE_ONE)));
     set(Ent::SILENT, m.silent);
     set(Ent::RIDDEN, !m.passengers.is_empty());
@@ -175,6 +180,9 @@ pub(super) fn player_ent(p: &Player, now: u64) -> Ent {
     let mut flags = Ent::LIVING;
     if !p.dead {
         flags |= Ent::ALIVE | Ent::PUSHABLE;
+    }
+    if p.sleep.bed.is_some() {
+        flags |= Ent::SLEEPING;
     }
     if p.gamemode == 1 {
         flags |= Ent::CREATIVE;
@@ -296,6 +304,8 @@ impl Sim {
         lead_holders.dedup();
         s.lead_holders = lead_holders;
         s.open = self.openers.keys().copied().collect();
+        // The list is by id, so the villagers come sorted.
+        s.villagers = self.mobs.list.values().filter(|m| !m.removed && m.ty == mob::types_gen::id::VILLAGER).map(|m| mob::kinds::villager::scene_ent(m)).collect();
         // `handleClientTickEnd`: a client that sent no move in its last tick stands still.
         s.moves = self.players.values().filter(|p| self.tick.saturating_sub(p.melee.known_tick) <= 1 && p.melee.known != [0.0; 3]).map(|p| (p.snap.id, p.melee.known)).collect();
         s.moves.sort_unstable_by_key(|m| m.0);
@@ -488,6 +498,12 @@ impl Sim {
             if self.mobs.chunks.get(&(l.cx, l.cz)) != Some(&Saved::Loading) {
                 continue; // let go of while it was being read
             }
+            // Points of interest first, so the mobs coming in find their claims.
+            let world = self.world.clone();
+            let pos = ChunkPos { x: l.cx, z: l.cz };
+            if world.with_loaded_chunk(pos, |c| self.mobs.poi.load_column(l.cx, l.cz, l.poi.as_ref(), Some(c))).is_none() {
+                self.mobs.poi.load_column(l.cx, l.cz, l.poi.as_ref(), None);
+            }
             let mut had = !l.entities.is_empty();
             let mut list = l.entities;
             // Entities world generation placed (end crystals, structure mobs), once; a fresh
@@ -579,6 +595,9 @@ impl Sim {
         }
         for (c, state) in far {
             self.mobs.chunks.remove(&c);
+            if let Some(poi) = self.mobs.poi.unload_column(c.0, c.1) {
+                self.mob_store().write_poi(c.0, c.1, poi);
+            }
             if let Saved::Loaded { had } = state {
                 let ids = by_chunk.remove(&c).unwrap_or_default();
                 if had || !ids.is_empty() {
@@ -651,6 +670,9 @@ impl Sim {
                     self.mob_store().write(c.0, c.1, list);
                 }
             }
+        }
+        for (c, poi) in self.mobs.poi.take_dirty() {
+            self.mob_store().write_poi(c.0, c.1, poi);
         }
         if shutdown && !by_chunk.is_empty() {
             for c in by_chunk.keys() {
@@ -831,6 +853,7 @@ impl Sim {
             }
             riders |= !m.passengers.is_empty();
             let mut cx = env.cx(&region, &scene, &mut out);
+            cx.poi = &self.mobs.poi;
             mob::tick::tick(m, &mut cx);
             // What hangs on this mob's lead ticks later and is pulled toward where the
             // mob is now.
@@ -1091,6 +1114,23 @@ impl Sim {
                         }
                     }
                 }
+                Action::TakePoi { id, pos, test, arg, mem, event } => {
+                    if self.mobs.poi.kind_at(pos).is_some_and(|k| test(k, arg)) && self.mobs.poi.acquire(pos) {
+                        let dim: std::sync::Arc<str> = self.dim().key().into();
+                        if let Some(m) = self.mobs.list.get_mut(&id) {
+                            m.ai.mind.set(mem, mob::brain::Val::Global(dim, pos));
+                        }
+                        if let Some(event) = event {
+                            more.push(Action::EntityEvent { id, event });
+                        }
+                    }
+                }
+                Action::ReleasePoi { dim, pos, test, arg } => {
+                    let poi = crate::world::dim::Dim::from_key(&dim).and_then(|d| self.poi_of(d));
+                    if let Some(poi) = poi.filter(|p| p.kind_at(pos).is_some_and(|k| test(k, arg))) {
+                        poi.release(pos);
+                    }
+                }
                 Action::Tell { id, about, f } => {
                     if let Some(m) = self.mobs.list.get_mut(&id) {
                         let mut cx = env.cx(region, scene, &mut more);
@@ -1229,6 +1269,24 @@ impl Sim {
                     }
                 }
                 Action::VehiclePos { player, vehicle } => self.send_vehicle_pos(player, vehicle),
+                Action::StartSleeping { id, bed } => {
+                    self.mob_start_sleeping(id, bed);
+                }
+                Action::StopSleeping { id } => self.mob_stop_sleeping(id),
+                Action::Plant { by, pos, state } => {
+                    self.mob_plant(by, pos, state);
+                    region.invalidate(pos[0], pos[2]);
+                }
+                Action::GrowCrop { pos } => {
+                    if self.grow_crop(pos) {
+                        self.bonemeal_particles(pos);
+                    }
+                    region.invalidate(pos[0], pos[2]);
+                }
+                Action::Compost { id, pos } => {
+                    self.villager_compost(id, pos);
+                    region.invalidate(pos[0], pos[2]);
+                }
                 Action::Pickup { .. }
                 | Action::LowerCauldron { .. }
                 | Action::Portal { .. }

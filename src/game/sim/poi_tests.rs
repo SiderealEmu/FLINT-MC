@@ -1,0 +1,87 @@
+//! Points of interest (mob/poi.rs) in a running level: found in chunks as they come in,
+//! following block changes once the tick is over, saved to the `poi` folder and read back
+//! with their claims.
+
+use super::brain_tests::run;
+use super::environment_tests::join;
+use super::redstone_tests::st;
+use super::*;
+use crate::game::mob::poi::{Kind, Occupancy};
+
+fn open(dir: &std::path::Path) -> Sim {
+    let world = World::open(dir, 1, 256).unwrap();
+    let mut s = Sim::new(world, Arc::new(AtomicUsize::new(0)), Settings::default());
+    s.eng.tick_all = true;
+    s.rules.set("random_tick_speed", 0);
+    s.rules.set("respawn_radius", 0);
+    s.rules.set("spawn_mobs", 0);
+    for cx in -2..=2 {
+        for cz in -2..=2 {
+            s.world.get_block(cx * 16, 0, cz * 16);
+        }
+    }
+    s
+}
+
+/// Tick until the chunk's entities (and points of interest) are in.
+fn wait_for_column(s: &mut Sim, cx: i32, cz: i32) {
+    for _ in 0..400 {
+        run(s, 1);
+        if s.mobs.poi.is_loaded(cx, cz) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    panic!("chunk {cx} {cz} never came in");
+}
+
+#[test]
+fn points_of_interest_follow_blocks_and_survive_a_restart() {
+    let dir = std::env::temp_dir().join(format!("flint-poi-restart-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let head = st("red_bed", &[("part", "head"), ("facing", "south")]);
+    let foot = st("red_bed", &[("part", "foot"), ("facing", "south")]);
+    {
+        let mut s = open(&dir);
+        // Placed before anyone is near: found when the chunk's entities come in.
+        s.set_and_update([3, -60, 3], st("composter", &[]));
+        let _p = join(&mut s, [0.5, -60.0, 0.5]);
+        wait_for_column(&mut s, 0, 0);
+        assert_eq!(s.mobs.poi.kind_at([3, -60, 3]), Some(Kind::Farmer));
+        // Placed later: noted now, in once the tick is over.
+        s.set_and_update([6, -60, 2], foot);
+        s.set_and_update([6, -60, 3], head);
+        s.set_and_update([1, -60, 6], st("bell", &[]));
+        assert_eq!(s.mobs.poi.kind_at([6, -60, 3]), None);
+        s.mobs.poi.apply_changes();
+        assert_eq!(s.mobs.poi.kind_at([6, -60, 3]), Some(Kind::Home));
+        assert_eq!(s.mobs.poi.kind_at([6, -60, 2]), None, "the foot of a bed is not one");
+        assert_eq!(s.mobs.poi.kind_at([1, -60, 6]), Some(Kind::Meeting));
+        // A composter broken goes; a lectern put in its place is a librarian's.
+        s.set_and_update([3, -60, 3], st("lectern", &[]));
+        s.mobs.poi.apply_changes();
+        assert_eq!(s.mobs.poi.kind_at([3, -60, 3]), Some(Kind::Librarian));
+        assert!(s.mobs.poi.acquire([6, -60, 3]));
+        assert!(s.mobs.poi.acquire([1, -60, 6]));
+        assert!(s.mobs.poi.is_village([0, -60, 0]));
+        s.save_mobs(false);
+        assert!(s.world.entities_dir().with_file_name("poi").join("r.0.0.mca").exists());
+        // Broken while saved: the bell's record goes with it when the column is checked
+        // against the blocks again.
+        s.save_mobs(true);
+        s.world.save_all();
+    }
+    {
+        let mut s = open(&dir);
+        s.set_and_update([1, -60, 6], st("air", &[]));
+        let _p = join(&mut s, [0.5, -60.0, 0.5]);
+        wait_for_column(&mut s, 0, 0);
+        let bed = s.mobs.poi.get([6, -60, 3]).copied().expect("the bed is still a home");
+        assert_eq!((bed.kind, bed.free_tickets()), (Kind::Home, 0), "its claim came back");
+        assert_eq!(s.mobs.poi.kind_at([3, -60, 3]), Some(Kind::Librarian));
+        assert_eq!(s.mobs.poi.kind_at([1, -60, 6]), None);
+        assert_eq!(s.mobs.poi.count_in_range(|k| k.is_village(), [0, -60, 0], 16, Occupancy::Any), 2);
+        assert_eq!(s.mobs.poi.find_closest(|k| k == Kind::Home, |_| true, [0, -60, 0], 48, Occupancy::Any), Some([6, -60, 3]));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

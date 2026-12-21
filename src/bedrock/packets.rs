@@ -128,6 +128,8 @@ pub const INPUT_CLIENT_PREDICTED_VEHICLE: u32 = 45;
 pub const INPUT_PADDLE_LEFT: u32 = 46;
 pub const INPUT_PADDLE_RIGHT: u32 = 47;
 pub const INPUT_VERTICAL_COLLISION: u32 = 50;
+/// The first input after the client took a teleport (MovePlayer with mode reset).
+pub const INPUT_HANDLED_TELEPORT: u32 = 37;
 pub const INPUT_SWAP_OFFHAND: u32 = 65;
 pub const INPUT_PERFORM_ITEM_INTERACTION: u32 = 34;
 pub const INPUT_PERFORM_BLOCK_ACTIONS: u32 = 35;

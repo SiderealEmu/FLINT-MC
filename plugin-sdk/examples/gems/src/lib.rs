@@ -1,4 +1,5 @@
-//! Items and blocks of a plugin's own: a ruby, a magic wand, ruby ore and a block of ruby.
+//! Items and blocks of a plugin's own: a ruby, a magic wand, ruby tools, a ruby helmet, a
+//! sweet, ruby ore and a block of ruby.
 //!
 //! The plugin says what its items and blocks are once, in `content`: a name, a picture
 //! and a few traits each. Flint does the rest for both editions: it builds a resource
@@ -6,7 +7,9 @@
 //! client the item or block in its own way. Players install nothing.
 //!
 //! In the game they are ordinary. The items stack, drop, sit in chests and survive
-//! restarts. The blocks are placed with their items, dug with the right tool, pushed by
+//! restarts. The ruby pickaxe digs, the ruby sword fights, the ruby helmet is worn and
+//! the candied ruby is eaten like the vanilla items they are modelled on, with numbers of
+//! their own. The blocks are placed with their items, dug with the right tool, pushed by
 //! pistons, blown up by TNT and kept by the world: ruby ore needs an iron pickaxe and
 //! drops rubies, the block of ruby glows a little. What else they *do* is up to the
 //! plugin, through the usual events:
@@ -20,7 +23,8 @@
 //!
 //! Its recipes work at the game's own crafting table, furnaces and stonecutter: rubies
 //! and blocks of ruby turn into each other, ruby ore smelts into a ruby, a ruby on a
-//! stick is a wand, and a block of redstone cuts into rubies.
+//! stick is a wand, rubies and sticks make the tools and the helmet, a ruby and sugar
+//! make candied rubies, and a block of redstone cuts into rubies.
 //!
 //! The plugin also declares an icon: a small picture that goes into text. `icon` gives
 //! the text that shows it, and `/gems count` ends its answer with it.
@@ -33,6 +37,10 @@ const WAND: &str = "gems:wand";
 const RUBY_ORE: &str = "gems:ruby_ore";
 const RUBY_BLOCK: &str = "gems:ruby_block";
 const GEM_ICON: &str = "gems:gem";
+const RUBY_PICKAXE: &str = "gems:ruby_pickaxe";
+const RUBY_SWORD: &str = "gems:ruby_sword";
+const RUBY_HELMET: &str = "gems:ruby_helmet";
+const CANDIED_RUBY: &str = "gems:candied_ruby";
 
 #[derive(Default)]
 struct Gems {
@@ -50,6 +58,26 @@ impl Plugin for Gems {
         Content::new()
             .item(CustomItem::new("ruby", "Ruby", include_bytes!("../assets/ruby.png")))
             .item(CustomItem::new("wand", "Magic Wand", include_bytes!("../assets/wand.png")).max_stack(1).handheld().glint())
+            // Items that do things on their own, with no events: a pickaxe that digs like
+            // an iron one but lasts longer, a sword that hits harder than diamond, a
+            // helmet that protects like iron and looks like it, and a sweet that fills
+            // you up and makes you quick.
+            .item(
+                CustomItem::new("ruby_pickaxe", "Ruby Pickaxe", include_bytes!("../assets/ruby_pickaxe.png"))
+                    .tool(ToolSpec::new(ToolKind::Pickaxe, ToolTier::Iron).durability(800)),
+            )
+            .item(
+                CustomItem::new("ruby_sword", "Ruby Sword", include_bytes!("../assets/ruby_sword.png"))
+                    .tool(ToolSpec::new(ToolKind::Sword, ToolTier::Diamond).attack_damage(9.0)),
+            )
+            .item(
+                CustomItem::new("ruby_helmet", "Ruby Helmet", include_bytes!("../assets/ruby_helmet.png"))
+                    .armour(ArmourSpec::new(ArmourPiece::Helmet, ArmourLook::Iron).protection(3)),
+            )
+            .item(
+                CustomItem::new("candied_ruby", "Candied Ruby", include_bytes!("../assets/candied_ruby.png"))
+                    .food(FoodSpec::new(6, 9.6).eat_ticks(24).always_edible().effect(Effect::new("minecraft:speed", 10, 0), 1.0)),
+            )
             // Like vanilla's ores: hardness 3, an iron pickaxe or better, and it drops
             // its gems rather than itself.
             .block(
@@ -84,6 +112,10 @@ impl Plugin for Gems {
             )
             .recipe(CustomRecipe::shaped("wand", &[" #", "/ "]).key('#', RUBY).key('/', "minecraft:stick").makes(WAND, 1))
             .recipe(CustomRecipe::stonecutting("ruby_from_redstone", "minecraft:redstone_block").makes(RUBY, 2))
+            .recipe(CustomRecipe::shaped("ruby_pickaxe", &["###", " / ", " / "]).key('#', RUBY).key('/', "minecraft:stick").makes(RUBY_PICKAXE, 1))
+            .recipe(CustomRecipe::shaped("ruby_sword", &["#", "#", "/"]).key('#', RUBY).key('/', "minecraft:stick").makes(RUBY_SWORD, 1))
+            .recipe(CustomRecipe::shaped("ruby_helmet", &["###", "# #"]).key('#', RUBY).makes(RUBY_HELMET, 1))
+            .recipe(CustomRecipe::shapeless("candied_ruby", &[RUBY, "minecraft:sugar"]).makes(CANDIED_RUBY, 2))
     }
 
     fn enable() -> Result<Self, String> {

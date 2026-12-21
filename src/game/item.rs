@@ -30,8 +30,16 @@ impl ItemStack {
         self.count == 0 || self.id == 0
     }
 
+    /// What the item is and does. A plugin's food, tool or armour piece has facts of its
+    /// own (`plugin::item_uses`); every other stack has its item's.
     #[inline]
     pub fn info(&self) -> &'static ItemInfo {
+        if let Some(c) = crate::plugin::content::get()
+            && self.id == c.carrier
+            && let Some(u) = c.of(self).and_then(|it| it.uses.as_ref())
+        {
+            return u.info;
+        }
         items::item(self.id)
     }
 
@@ -188,6 +196,18 @@ impl ItemStack {
         };
         let mut added = Vec::new();
         let mut removed = Vec::new();
+        // A plugin's food, tool or armour piece: the components that tell the client so.
+        if let Some(c) = crate::plugin::content::get()
+            && self.id == c.carrier
+            && let Some(u) = c.of(self).and_then(|it| it.uses.as_ref())
+        {
+            for (id, body) in &u.java {
+                let name = component_name(*id as i32).unwrap_or("");
+                if comp.get(&format!("minecraft:{name}")).is_none() && comp.get(&format!("!minecraft:{name}")).is_none() {
+                    added.push((*id, body.clone()));
+                }
+            }
+        }
         for (k, v) in &comp.0 {
             if let Some(name) = k.strip_prefix("!minecraft:") {
                 if let Some(id) = component_id(name) {
