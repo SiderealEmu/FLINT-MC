@@ -40,6 +40,8 @@ pub struct Identity {
     pub authenticated: bool,
     /// The player's skin, encoded for PlayerList (None: malformed or missing).
     pub skin: Option<Box<[u8]>>,
+    /// What kind of skin that is, for the log.
+    pub skin_note: Option<String>,
     /// DeviceOS from the client data (BuildPlatform on the wire), -1 when unknown.
     pub platform: i32,
     pub device_id: String,
@@ -274,6 +276,7 @@ pub fn verify_login(req: &[u8], keys: Option<&OidcKeys>) -> Result<Identity, Str
             key,
             authenticated,
             skin: None,
+            skin_note: None,
             platform: -1,
             device_id: String::new(),
             verified,
@@ -298,7 +301,9 @@ pub fn verify_login(req: &[u8], keys: Option<&OidcKeys>) -> Result<Identity, Str
     if id.primary_playfab_id.is_none() {
         id.primary_playfab_id = cd.claims[PRIMARY_PLAYFAB_ID].as_str().map(str::to_string);
     }
-    id.skin = super::skin::Skin::from_client_data(&cd.claims).map(|s| s.encode());
+    let skin = super::skin::Skin::from_client_data(&cd.claims);
+    id.skin_note = skin.as_ref().map(|s| s.describe());
+    id.skin = skin.map(|s| s.encode());
     id.platform = cd.claims["DeviceOS"].as_i64().filter(|v| (-1..=64).contains(v)).unwrap_or(-1) as i32;
     id.device_id = cd.claims["DeviceId"].as_str().unwrap_or("").chars().take(64).collect();
     id.device = device_of(&cd.claims, id.platform);
@@ -354,6 +359,7 @@ fn legacy_chain(chain: &[String]) -> Result<Identity, String> {
         xuid,
         key,
         skin: None,
+        skin_note: None,
         platform: -1,
         device_id: String::new(),
         verified: rooted,
