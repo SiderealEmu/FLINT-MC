@@ -40,6 +40,11 @@ fn main() {
         println!("{}", upgrade::check_reply());
         return;
     }
+    // An old process with nobody left to carry after a live update: wait for the server.
+    if std::env::args().nth(1).as_deref() == Some(upgrade::WAIT_ARG) {
+        let pid = std::env::args().nth(2).and_then(|p| p.parse().ok()).unwrap_or(0);
+        std::process::exit(upgrade::sockets::wait_for(pid));
+    }
     logger::init();
     let path = std::env::args().nth(1).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("flint.toml"));
     let cfg = match config::Config::load(&path) {

@@ -862,6 +862,7 @@ dependencies = [
  "flate2",
  "hkdf",
  "hmac",
+ "libc",
  "libmimalloc-sys",
  "log",
  "mimalloc",

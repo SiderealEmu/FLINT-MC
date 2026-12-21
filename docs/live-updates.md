@@ -28,6 +28,10 @@ Flint took over in 41.3 ms
 Updated to version 0.2.0 (process 48213); 12 player(s) stayed connected, paused 96 ms
 ```
 
+In our tests with three bots on a small flat world the pause is about 70 ms. It grows with
+what there is to save and with what the new version loads at start (a large world's level
+data, plugins).
+
 The new version reads `flint.toml` again, so an update is also how settings that need a
 restart take effect without one, and plugins are loaded again from the `plugins` folder.
 
@@ -57,7 +61,7 @@ KillMode=control-group
 `systemctl reload flint` then updates to the binary on disk. `NotifyAccess=all` lets Flint
 tell systemd which process is the server after an update, so old processes can exit once
 they have nobody left to carry (see below). Without it everything still works; the old
-processes then stay until the server stops.
+processes then shrink to tiny waiters that stay until the server stops.
 
 ## What players notice
 
@@ -116,10 +120,14 @@ A connection's network end stays with the process that accepted it:
 - The new process reads the shared UDP socket. Datagrams from addresses that belong to the
   old process's Bedrock sessions are passed back to it; the old process sends its own
   datagrams on the same socket.
-- Players who join after the update talk to the new process directly. An old process ends
-  when the last player it carries has left (if systemd knows the new main process, see
-  above) or when the server stops. Until then it forwards stop signals, reload signals and
-  console lines to the process that runs the game.
+- Players who join after the update talk to the new process directly. While an old process
+  still carries players it uses about as much memory as an idle server, and it forwards
+  stop signals, reload signals and console lines to the process that runs the game.
+- When the last player it carries has left, an old process is only needed as the process
+  your terminal or service manager started. If systemd was told about the new main process
+  (see above) it exits. Otherwise, on Linux and macOS, it replaces itself with
+  `flint --upgrade-wait <pid>`: a tiny process with the same process id that passes stop
+  and reload signals on and ends with the server's exit code. On Windows it stays as it is.
 - Updates can follow each other: a third process takes over from the second while the
   first still relays, and so on.
 
@@ -152,7 +160,10 @@ the process, systemd). The connection side is in `src/java/conn.rs` (`Record`, `
   (`FLINT_TEST_BEDROCK_ENCRYPTION=1`), which checks that the cipher state moves.
 - `tools/nethernet_bot` with `CHAT_EVERY=500`: a NetherNet (WebRTC) client stays connected
   and keeps chatting through two updates; its strict decoders accept every packet of the
-  resume.
+  resume. With `SPAWN_DELAY=6000` the client is still on its loading screen when the update
+  happens, and finishes loading in the new version.
+- A failed update with a NetherNet client and an encrypted RakNet client online: both carry
+  on in the old process.
 - [`tools/upgrade_watch.py`](../tools/upgrade_watch.py): a Java bot that watches while the
   Bedrock check runs, for a run with both editions online.
 - CI does a real update on every platform it builds for: the server watches for a new

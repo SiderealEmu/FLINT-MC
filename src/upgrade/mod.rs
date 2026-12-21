@@ -13,7 +13,7 @@
 //! new binary fails before it commits, the old game thaws and carries on.
 
 pub mod relay;
-mod sockets;
+pub mod sockets;
 
 use crate::config::Config;
 use crate::game::{Edition, GameHandle, Resume};
@@ -35,6 +35,8 @@ pub const HANDOFF: u32 = 1;
 pub const HANDOFF_MIN: u32 = 1;
 pub const ENV: &str = "FLINT_UPGRADE";
 pub const CHECK_ARG: &str = "--upgrade-check";
+/// `flint --upgrade-wait <pid>`: what an old process turns into once it relays nobody.
+pub const WAIT_ARG: &str = "--upgrade-wait";
 
 /// A play connection taken out of its task: the network end and what the client knows.
 pub enum Parked {
@@ -101,6 +103,8 @@ struct Global {
     child: Mutex<Option<std::process::Child>>,
     /// systemd knows the child as the main process: this one may exit once it relays nobody.
     may_leave: AtomicBool,
+    /// The handover is complete (every relayed connection has its session).
+    settled: AtomicBool,
 }
 
 fn g() -> &'static Global {
@@ -121,6 +125,7 @@ fn g() -> &'static Global {
         handed: watch::channel(false).0,
         child: Default::default(),
         may_leave: AtomicBool::new(false),
+        settled: AtomicBool::new(false),
     })
 }
 
@@ -687,6 +692,7 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf) -> Result<String, String> {
         g.may_leave.store(true, Ordering::Release);
     }
     ctx.game.discard().await;
+    g.settled.store(true, Ordering::Release);
     let msg = format!("Updated to version {} (process {pid}); {n} player(s) stayed connected, paused {:.0} ms", check.version, paused.elapsed().as_secs_f64() * 1000.0);
     log::info!("{msg} ({:.0} ms in all). This process now only relays their connections.", started.elapsed().as_secs_f64() * 1000.0);
     Ok(msg)
@@ -829,9 +835,10 @@ pub fn console_line(line: &str) -> bool {
     true
 }
 
-/// Life after the handoff: relay until nobody is left, pass stop signals on, and leave when
-/// the new process does (or earlier, when systemd follows the new process and this one has
-/// nobody left to relay). Returns the exit code.
+/// Life after the handoff: relay until nobody is left and pass stop signals on. Then this
+/// process is only needed as the one a terminal or service manager started: it exits if
+/// systemd follows the new process, and otherwise shrinks to a waiter that ends when the
+/// new process does. Returns the exit code.
 pub async fn relay_until_done(mut stop: mpsc::UnboundedReceiver<()>) -> i32 {
     let g = g();
     let Some(down) = g.downstream.lock().clone() else { return 0 };
@@ -841,25 +848,72 @@ pub async fn relay_until_done(mut stop: mpsc::UnboundedReceiver<()>) -> i32 {
             _ = down.wait_down() => break,
             Some(()) = stop.recv() => down.send(relay::SHUTDOWN, 0, &[]),
             _ = check.tick() => {
-                if down.sessions() == 0 && g.may_leave.load(Ordering::Acquire) {
-                    log::info!("Nobody is left on the old process's connections: it exits");
-                    return 0;
+                if g.settled.load(Ordering::Acquire) && down.sessions() == 0 {
+                    if g.may_leave.load(Ordering::Acquire) {
+                        log::info!("Nobody is left on the old process's connections: it exits");
+                        return 0;
+                    }
+                    break;
                 }
             }
         }
     }
-    // The new process ended (or broke): this one follows with its exit code.
+    // The new process ended, or nobody is left to relay: all this process still does is
+    // stand in for the new one.
     let child = g.child.lock().take();
     let Some(mut child) = child else { return 0 };
-    let waited = tokio::task::spawn_blocking(move || {
-        let end = Instant::now() + Duration::from_secs(30);
-        loop {
-            match child.try_wait() {
-                Ok(Some(s)) => return s.code().unwrap_or(1),
-                Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(50)),
-                _ => return 0,
+    let code = |s: std::process::ExitStatus| s.code().unwrap_or(1);
+    if let Ok(Some(s)) = child.try_wait() {
+        return code(s);
+    }
+    #[cfg(unix)]
+    {
+        if !down.is_down() {
+            log::info!("Nobody is left on the old process's connections: it only waits for the server (process {}) from here", child.id());
+        }
+        let e = sockets::become_waiter(child.id());
+        log::debug!("could not shrink to a waiter ({e}): waiting as is");
+    }
+    loop {
+        tokio::select! {
+            Some(()) = stop.recv() => down.send(relay::SHUTDOWN, 0, &[]),
+            _ = tokio::time::sleep(Duration::from_millis(100)) => {
+                match child.try_wait() {
+                    Ok(Some(s)) => return code(s),
+                    Ok(None) => {}
+                    Err(_) => return 0,
+                }
             }
         }
-    });
-    waited.await.unwrap_or(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn upgrade_is_a_console_command_of_its_own() {
+        assert_eq!(is_command("upgrade"), Some(None));
+        assert_eq!(is_command("/upgrade  /srv/flint-next "), Some(Some(PathBuf::from("/srv/flint-next"))));
+        assert_eq!(is_command("upgrades"), None);
+        assert_eq!(is_command("say upgrade"), None);
+    }
+
+    #[test]
+    fn the_check_reply_is_what_preflight_reads() {
+        let v: serde_json::Value = serde_json::from_str(&check_reply()).unwrap();
+        assert_eq!(v["flint_upgrade"], true);
+        assert!((v["handoff_min"].as_u64().unwrap()..=v["handoff_max"].as_u64().unwrap()).contains(&(HANDOFF as u64)));
+        assert_eq!(v["java"], crate::java::PROTOCOL);
+        assert_eq!(v["bedrock"], crate::bedrock::PROTOCOL);
+    }
+
+    #[test]
+    fn handoff_records_tolerate_other_versions() {
+        // A newer process may add fields and an older one may lack some: both still read.
+        let h: Handoff = serde_json::from_str(r#"{"handoff":1,"next_entity_id":42,"new_field":true,"sessions":[{"sid":0,"edition":"java","record":{"x":1},"extra":[1,2]}]}"#).unwrap();
+        assert_eq!((h.next_entity_id, h.sessions.len(), h.routes.len()), (42, 1, 0));
+        assert!(!h.sessions[0].sprinting);
+    }
 }

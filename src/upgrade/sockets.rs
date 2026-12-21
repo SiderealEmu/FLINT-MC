@@ -82,3 +82,69 @@ pub fn notify_main_pid(pid: u32) -> bool {
 pub fn notify_main_pid(_pid: u32) -> bool {
     false
 }
+
+/// Replace this process (same process id, same child) with `flint --upgrade-wait <child>`:
+/// a few hundred kilobytes that stand in for the server process until it ends. Only
+/// returns if that could not be done.
+#[cfg(unix)]
+pub fn become_waiter(child: u32) -> io::Error {
+    use std::os::unix::process::CommandExt;
+    // The file this process runs, even if a newer one took its name since.
+    let exe = if cfg!(target_os = "linux") { Ok(std::path::PathBuf::from("/proc/self/exe")) } else { std::env::current_exe() };
+    match exe {
+        Ok(exe) => std::process::Command::new(exe).arg(super::WAIT_ARG).arg(child.to_string()).exec(),
+        Err(e) => e,
+    }
+}
+
+#[cfg(unix)]
+static WAITED: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+#[cfg(unix)]
+extern "C" fn pass_signal(sig: libc::c_int) {
+    let pid = WAITED.load(std::sync::atomic::Ordering::Relaxed);
+    if pid > 0 {
+        // SAFETY: kill is async-signal-safe.
+        unsafe { libc::kill(pid, sig) };
+    }
+}
+
+/// `flint --upgrade-wait <pid>`: wait for the server process (this process's child) to end,
+/// pass stop and reload signals on to it, and return its exit code.
+#[cfg(unix)]
+pub fn wait_for(pid: i32) -> i32 {
+    WAITED.store(pid, std::sync::atomic::Ordering::Relaxed);
+    let handler = pass_signal as extern "C" fn(libc::c_int) as libc::sighandler_t;
+    for sig in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+        // SAFETY: the handler only calls kill.
+        unsafe { libc::signal(sig, handler) };
+    }
+    loop {
+        let mut status: libc::c_int = 0;
+        // SAFETY: plain waitpid on a process id.
+        let r = unsafe { libc::waitpid(pid, &mut status, 0) };
+        if r == pid {
+            if libc::WIFEXITED(status) {
+                return libc::WEXITSTATUS(status);
+            }
+            if libc::WIFSIGNALED(status) {
+                return 128 + libc::WTERMSIG(status);
+            }
+            continue;
+        }
+        if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+            continue;
+        }
+        // Not this process's child (it should be): wait until it is gone.
+        // SAFETY: signal 0 only checks that the process exists.
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        return 0;
+    }
+}
+
+#[cfg(not(unix))]
+pub fn wait_for(_pid: i32) -> i32 {
+    0
+}

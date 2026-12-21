@@ -27,6 +27,11 @@ CrackBreak every tick, PredictDestroyBlock), so a dump shows the cracks, particl
 the server answers with. `DIG_AT=x,y,z` sets the bot's eye position first (Mojang's server
 moves a new player away from the StartGame position).
 
+With `CHAT_EVERY=<ms>` the bot says "still here N" in chat that often, so the server's log
+shows how long it stayed (through a live update, for one: send the server SIGHUP while the
+bot is on, see [docs/live-updates.md](../../docs/live-updates.md)). `SPAWN_DELAY=<ms>` keeps
+it on the loading screen that long before it finishes spawning.
+
 To compare Flint with Mojang's server, record a join to each and read the dumps:
 
 - `./nethernet_bot decode <dump> [id,id...]` prints every server packet (or only those ids)

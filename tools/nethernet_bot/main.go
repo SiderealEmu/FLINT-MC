@@ -214,6 +214,11 @@ func play(conn *minecraft.Conn, start time.Time, stay time.Duration) error {
 	fmt.Printf("connected in %v (remote %v)\n", time.Since(start).Round(time.Millisecond), conn.RemoteAddr())
 	gd := conn.GameData()
 	fmt.Printf("game data: world %q, entity %d, pos %v, gamemode %d\n", gd.WorldName, gd.EntityRuntimeID, gd.PlayerPosition, gd.PlayerGameMode)
+	if ms, err := strconv.Atoi(os.Getenv("SPAWN_DELAY")); err == nil && ms > 0 {
+		// Stay on the loading screen for a while (a slow device; or to be there when the
+		// server does something, such as a live update).
+		time.Sleep(time.Duration(ms) * time.Millisecond)
+	}
 	if err := conn.DoSpawn(); err != nil {
 		return fmt.Errorf("spawn: %w", err)
 	}

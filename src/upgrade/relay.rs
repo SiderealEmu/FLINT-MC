@@ -309,3 +309,85 @@ pub fn take_addr(b: &[u8]) -> Option<(SocketAddr, &[u8])> {
     let s = std::str::from_utf8(b.get(1..1 + n)?).ok()?;
     Some((s.parse().ok()?, &b[1 + n..]))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::net::TcpListener;
+
+    async fn pair() -> (TcpStream, TcpStream) {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let a = TcpStream::connect(l.local_addr().unwrap()).await.unwrap();
+        let (b, _) = l.accept().await.unwrap();
+        (a, b)
+    }
+
+    #[tokio::test]
+    async fn sessions_and_control_frames_cross_the_relay() {
+        let (a, b) = pair().await;
+        let (old, new) = (Mux::new(), Mux::new());
+        // Sessions exist and frames are queued before the connection runs.
+        let mut at_new = new.open(7);
+        let mut at_old = old.open(7);
+        old.data(7, b"from the client");
+        let (ctl_old, mut got_old) = mpsc::unbounded_channel();
+        let (ctl_new, mut got_new) = mpsc::unbounded_channel();
+        old.start(a, ctl_old);
+        new.start(b, ctl_new);
+        assert_eq!(at_new.recv().await.unwrap(), b"from the client");
+        new.data(7, b"from the game");
+        assert_eq!(at_old.recv().await.unwrap(), b"from the game");
+
+        // Order holds between data and other frames; unknown sessions are dropped.
+        let mut addr = Vec::new();
+        put_addr(&mut addr, &"192.0.2.7:19132".parse().unwrap());
+        addr.extend_from_slice(b"datagram");
+        new.data(99, b"nobody");
+        new.send(UDP, 0, &addr);
+        old.send(CONSOLE, 0, b"say hi");
+        let c = got_old.recv().await.unwrap();
+        assert_eq!(c.ty, UDP);
+        let (from, data) = take_addr(&c.payload).unwrap();
+        assert_eq!((from.to_string().as_str(), data), ("192.0.2.7:19132", &b"datagram"[..]));
+        let c = got_new.recv().await.unwrap();
+        assert_eq!((c.ty, c.payload.as_slice()), (CONSOLE, &b"say hi"[..]));
+
+        // Closing a session ends the other side's receiver, and only that session.
+        let mut other = old.open(8);
+        new.close(7);
+        assert!(at_old.recv().await.is_none());
+        new.data(8, b"still here");
+        assert_eq!(other.recv().await.unwrap(), b"still here");
+        assert_eq!(old.sessions(), 1);
+        assert!(!old.is_down());
+        drop(at_new);
+    }
+
+    #[tokio::test]
+    async fn a_java_stream_reads_and_writes_through_the_relay() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (a, b) = pair().await;
+        let (old, new) = (Mux::new(), Mux::new());
+        let mut game_side = Stream::new(new.clone(), 3);
+        let from_game = old.open(3);
+        let (ctl, _keep_a) = mpsc::unbounded_channel();
+        old.start(a, ctl);
+        let (ctl, _keep_b) = mpsc::unbounded_channel();
+        new.start(b, ctl);
+        // The old process's end: a socket pair stands in for the player's connection.
+        let (mut player, held) = pair().await;
+        tokio::spawn(pump_stream(held, old.clone(), 3, from_game));
+        player.write_all(b"serverbound bytes").await.unwrap();
+        let mut buf = [0u8; 17];
+        game_side.read_exact(&mut buf).await.unwrap();
+        assert_eq!(&buf, b"serverbound bytes");
+        game_side.write_all(b"clientbound").await.unwrap();
+        game_side.flush().await.unwrap();
+        let mut buf = [0u8; 11];
+        player.read_exact(&mut buf).await.unwrap();
+        assert_eq!(&buf, b"clientbound");
+        // The game drops the connection: the player's socket closes.
+        drop(game_side);
+        assert_eq!(player.read(&mut buf).await.unwrap(), 0);
+    }
+}
