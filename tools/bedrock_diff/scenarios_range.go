@@ -70,28 +70,33 @@ func init() {
 				})
 				return found, fmt.Sprintf("%v (nearest %.0f blocks off)", found, nearest)
 			}
-			look := func(when string) {
+			// look checks that each is shown or, with away, that each was taken away.
+			look := func(when string, away bool) {
 				for _, k := range rangeKinds {
 					for _, d := range rangeDistances {
 						got, detail := has(k.bedrock, X+d, Z+k.dz)
-						e.Check(fmt.Sprintf("%s: the %s put %d blocks east is shown", when, k.name, d), got, "%s", detail)
+						if away {
+							e.Check(fmt.Sprintf("%s: the %s put %d blocks east was taken away", when, k.name, d), !got, "%s", detail)
+						} else {
+							e.Check(fmt.Sprintf("%s: the %s put %d blocks east is shown", when, k.name, d), got, "%s", detail)
+						}
 					}
 				}
 			}
 			e.Phase("look")
-			look("from the start")
+			look("from the start", false)
 
 			// 64 blocks west, everything is 88 to 136 blocks away.
 			e.Phase("leave")
 			e.Place(w, float64(X-64)+0.5, float64(Z)+0.5)
 			w.Ticks(60)
-			look("64 blocks west")
+			look("64 blocks west", true)
 
 			// And back.
 			e.Phase("return")
 			e.Place(w, float64(X)+0.5, float64(Z)+0.5)
 			w.Ticks(60)
-			look("back again")
+			look("back again", false)
 		},
 	})
 }
