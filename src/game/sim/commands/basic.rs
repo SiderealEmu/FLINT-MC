@@ -3,6 +3,7 @@
 
 use super::command_out::{CmdEvent, TitleKind};
 use super::*;
+use crate::game::chat;
 use crate::command::dispatch::{parse_prefix, smart_usage};
 use crate::command::tree::ROOT;
 use crate::nbt::Tag;
@@ -57,14 +58,14 @@ impl Sim {
     pub(super) fn cmd_say(&mut self, a: &Args, src: &Source) -> CResult<i32> {
         let msg = self.arg_message(a, "message", src)?;
         let name = self.source_name(src);
-        self.broadcast_chat(Text::tr("chat.type.announcement", vec![name, msg]));
+        self.broadcast_chat(chat::Line::new(chat::Kind::Say, name, None, msg));
         Ok(1)
     }
 
     pub(super) fn cmd_me(&mut self, a: &Args, src: &Source) -> CResult<i32> {
         let msg = self.arg_message(a, "action", src)?;
         let name = self.source_name(src);
-        self.broadcast_chat(Text::tr("chat.type.emote", vec![name, msg]));
+        self.broadcast_chat(chat::Line::new(chat::Kind::Emote, name, None, msg));
         Ok(1)
     }
 
@@ -72,11 +73,16 @@ impl Sim {
         let targets = self.arg_players(a, "targets", src)?;
         let msg = self.arg_message(a, "message", src)?;
         let from = self.source_name(src);
+        // `MsgCommand.sendMessage`: what the sender sees, then the target, for each target.
         for &id in &targets {
             let to = self.display_name(id);
-            self.tell(src, Text::tr("commands.message.display.outgoing", vec![to, msg.clone()]).color("gray").italic());
+            let out = chat::Line::new(chat::Kind::MsgOutgoing, from.clone(), Some(to), msg.clone());
+            match src.entity.and_then(|e| self.players.get(&e)) {
+                Some(p) => p.send(Event::ChatLine(Arc::new(out))),
+                None => self.tell(src, out.text()),
+            }
             if let Some(p) = self.players.get(&id) {
-                p.send(Event::Message { text: Arc::new(Text::tr("commands.message.display.incoming", vec![from.clone(), msg.clone()]).color("gray").italic()), overlay: false });
+                p.send(Event::ChatLine(Arc::new(chat::Line::new(chat::Kind::MsgIncoming, from.clone(), None, msg.clone()))));
             }
         }
         Ok(targets.len() as i32)
@@ -95,9 +101,9 @@ impl Sim {
         let from = self.source_name(src);
         let receivers: Vec<i32> = self.players.all_ids().copied().filter(|&id| id == me || self.team_of(id).as_deref() == Some(team.as_str())).collect();
         for &id in &receivers {
-            let key = if id == me { "chat.type.team.sent" } else { "chat.type.team.text" };
+            let kind = if id == me { chat::Kind::TeamOutgoing } else { chat::Kind::TeamIncoming };
             if let Some(p) = self.players.get(&id) {
-                p.send(Event::Message { text: Arc::new(Text::tr(key, vec![team_name.clone(), from.clone(), msg.clone()])), overlay: false });
+                p.send(Event::ChatLine(Arc::new(chat::Line::new(kind, from.clone(), Some(team_name.clone()), msg.clone()))));
             }
         }
         Ok(receivers.len() as i32)

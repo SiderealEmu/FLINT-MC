@@ -313,8 +313,12 @@ impl Sim {
 
     /// A name with its team's prefix, suffix and colour (vanilla `PlayerTeam.formatNameForTeam`).
     pub(in crate::game::sim) fn team_decorate(&self, id: i32, name: Text) -> Text {
-        let holder = self.score_name(id);
-        let Some(team) = self.cmd.scores.team_of(&holder) else { return name };
+        self.team_decorate_holder(&self.score_name(id), name)
+    }
+
+    /// `team_decorate` for a score holder (a player's name).
+    pub(in crate::game::sim) fn team_decorate_holder(&self, holder: &str, name: Text) -> Text {
+        let Some(team) = self.cmd.scores.team_of(holder) else { return name };
         let mut out = Text::empty().append(team.prefix.clone()).append(name).append(team.suffix.clone());
         if team.color < 16 {
             out = out.color(crate::command::args::TEAM_COLORS[team.color as usize]);

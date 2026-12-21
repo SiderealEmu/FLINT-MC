@@ -210,7 +210,7 @@ pub(super) struct CmdState {
     /// `/test`: the GameTest runner, its ticking tests and the test blocks.
     pub gametest: gametest::GameTests,
     /// `/say` and `/me` messages waiting for the end of the command or tick.
-    pub pending_chat: Vec<Text>,
+    pub pending_chat: Vec<crate::game::chat::Line>,
     /// Ticks in a row with nobody online (vanilla `MinecraftServer.emptyTicks`).
     pub empty_ticks: u32,
     /// Per-connection state vanilla keeps in the packet listener (idle timer, spam
@@ -758,16 +758,28 @@ impl Sim {
     /// A chat message from a command (`/say`, `/me`). Vanilla resolves it on a future and
     /// sends it from the next server task, after the command (or tick) that ran it; the log
     /// marks it the way vanilla marks unsigned chat (Flint signs none).
-    pub(super) fn broadcast_chat(&mut self, msg: Text) {
-        self.cmd.pending_chat.push(msg);
+    pub(super) fn broadcast_chat(&mut self, line: crate::game::chat::Line) {
+        self.cmd.pending_chat.push(line);
     }
 
-    /// Send the chat messages commands queued.
+    /// Send the chat messages commands queued (`PlayerList.broadcastChatMessage`: logged as
+    /// not secure, since Flint signs no chat).
     pub(in crate::game::sim) fn flush_chat(&mut self) {
-        for msg in std::mem::take(&mut self.cmd.pending_chat) {
-            log::info!("[Not Secure] {}", msg.to_plain());
-            self.broadcast(Event::Message { text: Arc::new(msg), overlay: false });
+        for line in std::mem::take(&mut self.cmd.pending_chat) {
+            log::info!("[Not Secure] {}", line.text().to_plain());
+            self.broadcast(Event::ChatLine(Arc::new(line)));
         }
+    }
+
+    /// A player's chat message (`handleChat`): a player chat packet to every Java player,
+    /// unsigned, as from an offline-mode vanilla server.
+    pub(in crate::game::sim) fn player_chat(&mut self, id: i32, msg: String, sent: (i64, i64)) {
+        use crate::game::chat;
+        let Some(uuid) = self.players.get(&id).map(|p| p.snap.uuid) else { return };
+        let mut line = chat::Line::new(chat::Kind::Chat, self.display_name(id), None, Text::plain(msg.clone()));
+        line.player = Some(chat::Signed { sender: uuid, body: msg, timestamp: sent.0, salt: sent.1 });
+        log::info!("[Not Secure] {}", line.text().to_plain());
+        self.broadcast(Event::ChatLine(Arc::new(line)));
     }
 
     /// A player's client asks how to complete a command (Java tab completion).

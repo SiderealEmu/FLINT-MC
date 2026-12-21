@@ -151,7 +151,7 @@ the ender dragon, natural spawning, riding and jockeys.
   fishing, beacons, lightning, arrows and the rest)
 - [ ] Advancement triggers whose feature is still missing: items picked up that someone threw,
   shearing equipment off mobs, spear charges, building golems and the wither, raids (Hero
-  of the Village, Voluntary Exile), falls after wind charges, honey block slides, allays
+  of the Village, Voluntary Exile), allays
 - [x] Skins across editions: Java skins and capes shown to Bedrock players, and Bedrock skins
   to Java players (Java only accepts skins signed by Mojang, so they are signed once through
   MineSkin; see [docs/skins.md](docs/skins.md))
@@ -197,7 +197,8 @@ the ender dragon, natural spawning, riding and jockeys.
   max-world-size, log-ips, allow-flight and the floating kick, chat and command spam kicks,
   hardcore, resource packs, bug-report-link, the code of conduct, prevent-proxy-connections,
   max-tick-time, rate-limit, enable-query, initial-enabled-packs and initial-disabled-packs,
-  enable-legacy-status (pings from clients older than 1.7), simulation-distance.
+  enable-legacy-status (pings from clients older than 1.7), simulation-distance,
+  allowed-connection-ids (only clients whose address carries one of the ids get an answer).
 
 ## Networking and testing
 
