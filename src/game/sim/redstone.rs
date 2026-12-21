@@ -349,6 +349,7 @@ impl Sim {
             Kind::CopperBulb => return if kind::get_bool(state, "lit") { 15 } else { 0 },
             Kind::Crafter => return self.crafter_signal(p),
             Kind::SculkSensor => return self.sensor_analog_signal(state, p),
+            Kind::DetectorRail => return if powered(state) { self.detector_signal(p) } else { 0 },
             _ => {}
         }
         match name {
@@ -1520,6 +1521,8 @@ impl Sim {
             Kind::PressurePlate | Kind::WeightedPlate if self.plate_signal(state) == 0 => self.plate_check_pressed(state, c, 0),
             Kind::Tripwire => self.wire_entity_inside(c, state, false),
             Kind::Button if !powered(state) && !Self::stone_set(registry().block_of(state).name) => self.button_check_pressed(state, c),
+            // `DetectorRailBlock.entityInside`: a rail that is off looks for a cart.
+            Kind::DetectorRail if !powered(state) => self.detector_check_pressed(c, state),
             _ => {}
         }
     }
@@ -1527,7 +1530,7 @@ impl Sim {
     /// Blocks whose `entityInside` does something here (`entity_inside_block`).
     pub(super) fn reacts_to_entities(state: u16) -> bool {
         match kind::of(state) {
-            Kind::PressurePlate | Kind::WeightedPlate | Kind::Tripwire => true,
+            Kind::PressurePlate | Kind::WeightedPlate | Kind::Tripwire | Kind::DetectorRail => true,
             Kind::Button => !Self::stone_set(registry().block_of(state).name),
             _ => false,
         }

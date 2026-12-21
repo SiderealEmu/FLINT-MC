@@ -10,6 +10,7 @@ use crate::data::{self, items};
 use crate::game::ItemStack;
 use crate::nbt::{Compound, Tag};
 use crate::net::buf::{DResult, DecodeError, Put, Reader};
+use crate::plugin::content;
 use std::sync::OnceLock;
 
 /// Bedrock potion ids (`PotionType`) as Java potion names; 36 (decay) has no Java potion.
@@ -55,6 +56,10 @@ pub fn potion_of(s: &ItemStack) -> Option<u16> {
 
 /// Bedrock network id, meta and block runtime id of a Java stack.
 pub fn ids(s: &ItemStack) -> (i16, u16, u32) {
+    // A plugin's own item is a real item of its own on Bedrock.
+    if let Some(it) = content::get().and_then(|c| c.of(s)) {
+        return (it.bedrock_id, 0, 0);
+    }
     let info = s.info();
     let meta = match info.name {
         "potion" | "splash_potion" | "lingering_potion" => potion_of(s).unwrap_or(0),
@@ -379,6 +384,9 @@ pub fn read_instance(r: &mut Reader) -> DResult<(ItemStack, i32)> {
     if id == 0 {
         return Ok((ItemStack::EMPTY, net));
     }
+    if let Some((c, it)) = content::get().and_then(|c| Some((c, c.by_bedrock_id(id)?))) {
+        return Ok((c.stack(it, count.clamp(1, 99) as u8), net));
+    }
     let Some(item) = items::item_from_bedrock(id, meta as u16) else { return Ok((ItemStack::EMPTY, net)) };
     let mut s = ItemStack::new(item, count.clamp(1, 99) as u8);
     let mut d = Reader::new(data);
@@ -404,7 +412,85 @@ pub fn read_instance(r: &mut Reader) -> DResult<(ItemStack, i32)> {
     Ok((s, net))
 }
 
+// ---------- plugin items ----------
+
+/// The body of the ItemRegistry packet: vanilla's items as Bedrock Dedicated Server sends
+/// them, then the plugins' own.
+pub fn registry_body() -> Vec<u8> {
+    let vanilla = crate::data::BEDROCK_ITEM_REGISTRY;
+    let Some(c) = content::get() else { return vanilla.to_vec() };
+    let mut r = Reader::new(vanilla);
+    let count = r.uvar().unwrap_or(0);
+    let mut b = Vec::with_capacity(vanilla.len() + c.items.len() * 512);
+    b.uvar(count + c.items.len() as u32);
+    b.bytes(r.rest());
+    for it in &c.items {
+        registry_entry(&mut b, it);
+    }
+    b
+}
+
+/// One plugin item's registry entry: a component-based item laid out as the server's own
+/// data-driven items are (compare `minecraft:breeze_rod` in the vanilla registry).
+fn registry_entry(b: &mut Vec<u8>, it: &content::Item) {
+    let flag = |v: bool| Tag::Byte(v as i8);
+    let value = |v: Tag| {
+        let mut c = Compound::new();
+        c.insert("value", v);
+        Tag::Compound(c)
+    };
+    let mut textures = Compound::new();
+    textures.insert("default", Tag::String(it.id.clone()));
+    let mut icon = Compound::new();
+    icon.insert("textures", Tag::Compound(textures));
+    let mut props = Compound::new();
+    props.insert("minecraft:icon", Tag::Compound(icon));
+    props.insert("allow_off_hand", flag(true));
+    props.insert("can_destroy_in_creative", flag(true));
+    props.insert("creative_category", Tag::Int(CREATIVE_ITEMS_TAB as i32));
+    props.insert("creative_group", Tag::String(String::new()));
+    props.insert("damage", Tag::Int(0));
+    props.insert("enchantable_slot", Tag::String("none".into()));
+    props.insert("enchantable_value", Tag::Int(0));
+    props.insert("foil", flag(it.glint));
+    props.insert("frame_count", Tag::Int(1));
+    props.insert("hand_equipped", flag(it.handheld));
+    props.insert("hidden_in_commands", flag(false));
+    props.insert("liquid_clipped", flag(false));
+    props.insert("max_stack_size", Tag::Int(it.max_stack as i32));
+    props.insert("mining_speed", Tag::Float(1.0));
+    props.insert("should_despawn", flag(true));
+    props.insert("stacked_by_data", flag(false));
+    props.insert("use_animation", Tag::Int(0));
+    props.insert("use_duration", Tag::Int(0));
+    let mut comps = Compound::new();
+    comps.insert("item_properties", Tag::Compound(props));
+    comps.insert("item_tags", Tag::List(8, Vec::new()));
+    // The name itself rather than a translation key, so it also reads right for a
+    // player who skipped the resource pack.
+    comps.insert("minecraft:display_name", value(Tag::String(it.display.clone())));
+    if it.handheld {
+        comps.insert("minecraft:hand_equipped", value(flag(true)));
+    }
+    if it.glint {
+        comps.insert("minecraft:glint", value(flag(true)));
+    }
+    if it.max_stack != 64 {
+        comps.insert("minecraft:max_stack_size", value(Tag::Byte(it.max_stack as i8)));
+    }
+    let mut root = Compound::new();
+    root.insert("components", Tag::Compound(comps));
+    b.str(&it.id);
+    b.i16_le(it.bedrock_id);
+    b.bool(true); // made of components
+    b.zz32(1); // entry version: data-driven
+    crate::nbt::write_bedrock_network(&root, b);
+}
+
 // ---------- creative inventory ----------
+
+/// The creative inventory's Items tab (the others: 1 construction, 2 nature, 3 equipment).
+const CREATIVE_ITEMS_TAB: u8 = 4;
 
 static CREATIVE_RAW: &[u8] = include_bytes!("../../assets/bedrock_creative.bin");
 
@@ -463,6 +549,13 @@ pub fn creative() -> &'static Creative {
                 _ => {}
             }
             list.push((s, group));
+        }
+        // Plugin items, in an unnamed group of the Items tab, so creative players can
+        // take them.
+        if let Some(c) = content::get() {
+            let group = groups.len() as u16;
+            groups.push((CREATIVE_ITEMS_TAB, String::new(), ItemStack::EMPTY));
+            list.extend(c.items.iter().map(|it| (c.stack(it, 1), group)));
         }
         Creative { groups, items: list }
     })
@@ -656,5 +749,73 @@ mod tests {
         assert_eq!(potion_of(&healing.0), Some(21));
         assert_eq!(creative_item(1).unwrap().count, 64);
         assert!(creative_content().len() > 10_000);
+    }
+
+    /// Network NBT read the way a Bedrock client reads it, as `path=value` lines.
+    fn walk(r: &mut Reader, tag: u8, path: &str, out: &mut Vec<String>) {
+        match tag {
+            1 => out.push(format!("{path}={}", r.u8().unwrap())),
+            3 => out.push(format!("{path}={}", r.zz32().unwrap())),
+            5 => out.push(format!("{path}={}", r.f32_le().unwrap())),
+            8 => out.push(format!("{path}={}", r.str(32767).unwrap())),
+            9 => {
+                let (of, n) = (r.u8().unwrap(), r.zz32().unwrap());
+                out.push(format!("{path}=[{n}]"));
+                (0..n).for_each(|i| walk(r, of, &format!("{path}/{i}"), out));
+            }
+            10 => loop {
+                let t = r.u8().unwrap();
+                if t == 0 {
+                    break;
+                }
+                let name = r.str(32767).unwrap().to_string();
+                walk(r, t, &format!("{path}/{name}"), out);
+            },
+            other => panic!("unexpected tag {other} at {path}"),
+        }
+    }
+
+    #[test]
+    fn a_plugin_item_is_a_component_item_in_the_registry() {
+        let wand = content::Item { id: "gems:wand".into(), display: "Magic Wand".into(), max_stack: 1, handheld: true, glint: true, bedrock_id: 890 };
+        let mut b = Vec::new();
+        registry_entry(&mut b, &wand);
+        let mut r = Reader::new(&b);
+        assert_eq!(r.str(64).unwrap(), "gems:wand");
+        assert_eq!(r.i16_le().unwrap(), 890);
+        assert!(r.bool().unwrap(), "made of components");
+        assert_eq!(r.zz32().unwrap(), 1, "a data-driven entry");
+        assert_eq!((r.u8().unwrap(), r.str(8).unwrap()), (10, ""), "a compound without a name");
+        let mut got = Vec::new();
+        walk(&mut r, 10, "", &mut got);
+        assert_eq!(r.remaining(), 0, "nothing after the entry");
+        for want in [
+            "/components/item_properties/minecraft:icon/textures/default=gems:wand",
+            "/components/item_properties/max_stack_size=1",
+            "/components/item_properties/hand_equipped=1",
+            "/components/item_properties/foil=1",
+            "/components/item_properties/creative_category=4",
+            "/components/minecraft:display_name/value=Magic Wand",
+            "/components/minecraft:hand_equipped/value=1",
+            "/components/minecraft:glint/value=1",
+            "/components/minecraft:max_stack_size/value=1",
+        ] {
+            assert!(got.iter().any(|g| g == want), "{want} is missing from {got:#?}");
+        }
+
+        // A plain item says nothing about the hand, the glint or its stack size.
+        let ruby = content::Item { id: "gems:ruby".into(), display: "Ruby".into(), max_stack: 64, handheld: false, glint: false, bedrock_id: 889 };
+        let (mut b, mut got) = (Vec::new(), Vec::new());
+        registry_entry(&mut b, &ruby);
+        let mut r = Reader::new(&b);
+        (r.str(64).unwrap(), r.i16_le().unwrap(), r.bool().unwrap(), r.zz32().unwrap(), r.u8().unwrap(), r.str(8).unwrap());
+        walk(&mut r, 10, "", &mut got);
+        assert!(got.iter().any(|g| g == "/components/item_properties/max_stack_size=64"), "{got:#?}");
+        assert!(!got.iter().any(|g| g.contains("minecraft:glint") || g.contains("minecraft:hand_equipped") || g.contains("minecraft:max_stack_size")), "{got:#?}");
+
+        // Without plugin items the registry is the vanilla one, byte for byte.
+        if content::get().is_none() {
+            assert_eq!(registry_body(), crate::data::BEDROCK_ITEM_REGISTRY);
+        }
     }
 }

@@ -2,8 +2,9 @@
 //!
 //! A Flint plugin is a WebAssembly component that runs on the server only. Everything it
 //! does works the same for Java and Bedrock players: Flint turns it into each edition's
-//! packets, so players need no mods or resource packs. The same `.wasm` file runs on
-//! Windows, macOS and Linux.
+//! packets, so players install nothing: no mods, and the resource packs a plugin's own
+//! items need are built and sent by Flint. The same `.wasm` file runs on Windows, macOS
+//! and Linux.
 //!
 //! ```ignore
 //! use flint_plugin::prelude::*;
@@ -49,8 +50,8 @@ pub mod bindings {
 }
 
 pub use bindings::flint::plugin::types::{
-    BlockCause, BlockPos, ChatOutcome, CommandSender, CommandSpec, Dimension, Edition, Effect, Enchantment, Entity, ExplodeOutcome, GameMode, Hand, ItemStack,
-    Location, LogLevel, LoginOutcome, Outcome, Player, PluginInfo, ServerInfo, Vec3, Weather,
+    BlockCause, BlockPos, ChatOutcome, CommandSender, CommandSpec, Content, CustomItem, Dimension, Edition, Effect, Enchantment, Entity, ExplodeOutcome, GameMode,
+    Hand, ItemStack, Location, LogLevel, LoginOutcome, Outcome, Player, PluginInfo, ServerInfo, Vec3, Weather,
 };
 
 /// What a plugin can ask of the server.
@@ -62,8 +63,8 @@ pub mod server {
 pub mod prelude {
     pub use crate::server;
     pub use crate::{
-        BlockCause, BlockPos, ChatOutcome, Command, CommandSender, Dimension, Edition, Effect, Enchantment, Entity, ExplodeOutcome, GameMode, Hand, ItemStack,
-        Location, LoginOutcome, Outcome, Player, Plugin, Vec3, Weather,
+        BlockCause, BlockPos, ChatOutcome, Command, CommandSender, Content, CustomItem, Dimension, Edition, Effect, Enchantment, Entity, ExplodeOutcome, GameMode,
+        Hand, ItemStack, Location, LoginOutcome, Outcome, Player, Plugin, Vec3, Weather,
     };
 }
 
@@ -106,6 +107,21 @@ pub trait Plugin: 'static {
         Self: Sized;
     /// The server is stopping or the plugin is being reloaded.
     fn disable(&mut self) {}
+    /// The items this plugin adds to the game. Flint asks once while it starts, before
+    /// `enable` and before the world is open (calls into the server do nothing here), and
+    /// builds each edition's resource pack from the answer.
+    ///
+    /// ```ignore
+    /// fn content() -> Content {
+    ///     Content::new().item(CustomItem::new("ruby", "Ruby", include_bytes!("ruby.png")))
+    /// }
+    /// ```
+    fn content() -> Content
+    where
+        Self: Sized,
+    {
+        Content::new()
+    }
 
     /// Someone is logging in (not in the world yet). Can be denied with a reason.
     fn on_login(&mut self, name: String, uuid: String, edition: Edition, address: Option<String>) -> LoginOutcome {
@@ -318,8 +334,50 @@ impl Entity {
     }
 }
 
+impl Content {
+    /// Nothing yet: add to it with `item`.
+    pub fn new() -> Content {
+        Content { items: Vec::new() }
+    }
+    pub fn item(mut self, item: CustomItem) -> Content {
+        self.items.push(item);
+        self
+    }
+}
+
+impl Default for Content {
+    fn default() -> Content {
+        Content::new()
+    }
+}
+
+impl CustomItem {
+    /// An item of this plugin's own: its name within the plugin (`ruby` makes
+    /// `<plugin id>:ruby`), the name players see, and its picture as PNG file bytes
+    /// (`include_bytes!("ruby.png")`, square, 16x16 like the game's own). It stacks to 64.
+    pub fn new(name: &str, display_name: &str, texture: &[u8]) -> CustomItem {
+        CustomItem { name: name.to_string(), display_name: display_name.to_string(), texture: texture.to_vec(), max_stack: 64, handheld: false, glint: false }
+    }
+    /// How many fit in one slot (1 to 64).
+    pub fn max_stack(mut self, n: u8) -> CustomItem {
+        self.max_stack = n;
+        self
+    }
+    /// Held like a tool or a sword.
+    pub fn handheld(mut self) -> CustomItem {
+        self.handheld = true;
+        self
+    }
+    /// Shimmers like an enchanted item.
+    pub fn glint(mut self) -> CustomItem {
+        self.glint = true;
+        self
+    }
+}
+
 impl ItemStack {
-    /// A plain stack: `ItemStack::new("minecraft:diamond", 3)`.
+    /// A plain stack: `ItemStack::new("minecraft:diamond", 3)`, or one of a plugin's own
+    /// items: `ItemStack::new("gems:ruby", 3)`.
     pub fn new(id: &str, count: u8) -> ItemStack {
         ItemStack { id: id.to_string(), count, name: None, lore: Vec::new(), enchantments: Vec::new(), damage: 0, components: None }
     }
@@ -517,6 +575,11 @@ macro_rules! export {
             }
         }
         #[doc(hidden)]
+        #[unsafe(no_mangle)]
+        pub fn __flint_plugin_content() -> $crate::Content {
+            <$ty as $crate::Plugin>::content()
+        }
+        #[doc(hidden)]
         use $crate::rt::Shim as __FlintPluginShim;
         $crate::bindings::__export_plugin_world!(__FlintPluginShim);
     };
@@ -531,6 +594,7 @@ pub mod rt {
     unsafe extern "Rust" {
         safe fn __flint_plugin_enable() -> Result<Box<dyn Plugin>, String>;
         safe fn __flint_plugin_info() -> PluginInfo;
+        safe fn __flint_plugin_content() -> Content;
     }
 
     thread_local! {
@@ -549,6 +613,9 @@ pub mod rt {
     impl crate::bindings::Guest for Shim {
         fn info() -> PluginInfo {
             __flint_plugin_info()
+        }
+        fn content() -> Content {
+            __flint_plugin_content()
         }
         fn enable() -> Result<(), String> {
             let p = __flint_plugin_enable()?;

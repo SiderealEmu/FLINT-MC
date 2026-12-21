@@ -273,6 +273,9 @@ pub enum Action {
     },
     /// Remove an entity (it was picked up, merged...).
     Remove(i32),
+    /// A TNT minecart asked for a blast outside its own tick (a burning arrow hit it):
+    /// the simulation sets off what waits in the cart's `explosions`.
+    VehicleBlast(i32),
     /// A charged creeper killed something: drop its head at `pos` unless the creeper already
     /// dropped one (`Creeper.killedEntity`).
     ChargedKill {
@@ -483,6 +486,8 @@ pub struct Cx<'a> {
     pub mob_drops: bool,
     /// The `entity_drops` rule: broken boats, minecarts and the like drop their items.
     pub entity_drops: bool,
+    /// The `tnt_explodes` rule (TNT minecarts light their fuse only when it is on).
+    pub tnt_explodes: bool,
     pub universal_anger: bool,
     pub forgive_dead_players: bool,
     /// `ServerLevel.isSpawningMonsters`: the spawn_mobs and spawn_monsters rules.

@@ -56,11 +56,13 @@ dragon, natural spawning, riding and jockeys.
 ## Other entities
 
 - [x] Boats, chest boats and rafts, with dispensers launching them
-- [ ] Minecarts of every kind (chest, furnace, hopper, TNT, command block, spawner), detector
+- [x] Minecarts of every kind (chest, furnace, hopper, TNT, command block, spawner), detector
   rails noticing them, dispensers placing minecarts, hoppers reaching into chest boats and
   chest minecarts
-- [ ] Boats: piglins angered by opening or breaking a chest boat, and the exact order of
-  shoves between two boats that touch
+- [ ] Minecarts: spawner minecarts spawning mobs, a command block minecart's last output
+  text, and the experimental minecart improvements (the `minecart_improvements` feature flag)
+- [ ] Boats and minecarts: piglins angered by opening or breaking a chest boat or chest
+  minecart, and the exact order of shoves between two boats that touch
 - [ ] Item frames and glow item frames (including maps on walls), paintings, armour stands
 - [ ] Leads and leash knots
 - [ ] Display entities (text, block, item), interaction entities and mannequins
@@ -155,9 +157,12 @@ side ([guide](plugin-sdk/README.md)).
   editing any entity; status effects
 - [x] World: time, weather, game rules, biomes, sounds, particles, lightning, explosions
 - [x] Saved data per plugin, messages between plugins
-- [ ] Custom blocks and items a plugin defines once for both editions (in progress):
-  a Bedrock pack with real custom blocks, and a Java resource pack that borrows unused
-  block states and item models
+- [x] Custom items a plugin defines once for both editions: real items with a pack sent
+  over the game connection on Bedrock, a resource pack served from the game port on Java.
+  Tested with scripted clients; the official games still to be tried.
+- [ ] Custom blocks a plugin defines once for both editions (next): a Bedrock pack with
+  real custom blocks, and a Java resource pack that borrows unused block states
+- [ ] Plugin items with built-in behaviour (food, tools, armour) and their own recipes
 - [ ] An optional Java mod that gives modded Java players true custom blocks (players
   without it keep the resource-pack version)
 - [ ] Menus: chest-style screens with click events, forms on Bedrock
