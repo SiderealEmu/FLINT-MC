@@ -412,8 +412,12 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   with `Sim::award_stat`, or `Player::stat_later` where only the player is at hand.
   Not counted yet, because the features themselves are still to come: cauldron use (and
   the cleaning of armour, banners and shulker boxes in one), villagers and raids. A few
-  "item used" counts are open too: spyglasses, goat horns, armour put on with a
+  "item used" counts are open too: spyglasses, armour put on with a
   right-click and a raised shield.
+- Goat horns, lodestone compasses, the debug stick, the knowledge book and adventure
+  mode's `can_break` / `can_place_on` (`sim/special_items.rs`). Bedrock asks the server
+  where a lodestone compass points: its item carries a tracking handle (a hash of the
+  dimension and block, so it survives a restart).
 - Water and lava (both editions), ported from vanilla 26.4.1's flowing fluids: water
   spreads 7 blocks and lava 3 (with vanilla's random delay for lava climbing back), each
   heading for the nearest drop, through and around blocks by their real shapes (slabs,
@@ -670,6 +674,11 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   unread), the mod answers, and from then on the player's game treats each carrier state
   as the plugin block (hardness, tool, sounds, light), so it digs it itself and the server
   only checks the time, as for any block.
+  For machines a plugin can follow a line to the first block or entity on it, put items
+  into containers and take them out by the rules hoppers have, and show the cracks of a
+  block it digs: a Java game is sent each of the ten steps, a Bedrock game moves the cracks
+  on by itself and is told the pace that has them where the machine will be when its next
+  step is due.
   A plugin also says what it wants on a player's screen without knowing the edition. A
   form (a menu of buttons, a yes-or-no question, or fields to fill in: text, a switch, a
   choice, a slider) is sent as a Bedrock form or as a Java dialog built for that one
@@ -1631,6 +1640,7 @@ environment variables:
 - `JAVA_CAPTURE`: the configuration packets of a vanilla server, recorded with
   `tools/java_capture.py`.
 - `MINECRAFT_DATA`: a PrismarineJS/minecraft-data checkout, for the Java-to-Bedrock block map.
+  `tools/bedrock_states.py` adds what those tables lack (blocks new in 26.4, connections, corners).
 - `DRAGONFLY`: a df-mc/dragonfly checkout, for the Bedrock item table.
 
 `tools/gen_items.py` regenerates the item data (`src/data/items_gen.rs`, item tags and

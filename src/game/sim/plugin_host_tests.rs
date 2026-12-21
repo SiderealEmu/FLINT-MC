@@ -232,3 +232,234 @@ fn plugins_change_bites_and_catches() {
     }
     assert!(cooked > 0, "half of vanilla's catches are cod");
 }
+
+/// What a block is like, as vanilla has it, a plugin's own blocks included.
+#[test]
+fn block_info_tells_what_a_block_is_like() {
+    let _content = crate::plugin::content::tests::with_test_blocks();
+    let mut s = sim("plugin_block_info");
+    let mut of = |b: &str| s.block_info(b);
+    let stone = of("minecraft:stone").unwrap();
+    assert_eq!((stone.hardness, stone.blast_resistance, stone.light), (1.5, 6.0, 0));
+    assert!(matches!((stone.tool, stone.needs), (Some(pl::ToolKind::Pickaxe), pl::ToolLevel::Wood)));
+    assert!(stone.solid && stone.full_cube && !stone.replaceable);
+    let obsidian = of("obsidian").unwrap();
+    assert!((obsidian.hardness, obsidian.blast_resistance) == (50.0, 1200.0) && matches!(obsidian.needs, pl::ToolLevel::Diamond));
+    let gold = of("gold_ore").unwrap();
+    assert!(matches!((gold.tool, gold.needs), (Some(pl::ToolKind::Pickaxe), pl::ToolLevel::Iron)));
+    let dirt = of("dirt").unwrap();
+    assert!(matches!((dirt.tool, dirt.needs), (Some(pl::ToolKind::Shovel), pl::ToolLevel::Hand)));
+    let glass = of("glass").unwrap();
+    assert!(glass.tool.is_none() && glass.full_cube);
+    let slab = of("oak_slab[type=bottom]").unwrap();
+    assert!(matches!(slab.tool, Some(pl::ToolKind::Axe)) && slab.solid && !slab.full_cube);
+    let grass = of("short_grass").unwrap();
+    assert!(!grass.solid && !grass.full_cube && grass.replaceable);
+    assert!(of("water").unwrap().replaceable && of("air").unwrap().replaceable);
+    assert_eq!((of("glowstone").unwrap().light, of("redstone_lamp[lit=true]").unwrap().light, of("redstone_lamp").unwrap().light), (15, 15, 0));
+    let step = of("flint_test:step").unwrap();
+    assert!(step.solid && !step.full_cube && !step.replaceable);
+    assert!(of("minecraft:no_such_block").is_none());
+}
+
+/// Items go into and out of blocks the way hoppers move them: by the side for a furnace,
+/// into every slot (and both halves) of a chest, and into a chest minecart.
+#[test]
+fn machines_put_items_in_and_take_them_out_like_hoppers() {
+    use pl::Direction::{Down, East, North, Up};
+    let mut s = sim("plugin_insert");
+    let said = |i: Option<pl::ItemStack>| i.map(|i| (i.id, i.count));
+    let mc = |id: &str, n: u8| Some((format!("minecraft:{id}"), n));
+    let furnace = at(2, -60, 2);
+    s.set_block_flags([2, -60, 2], st("furnace", &[]), fl::ALL);
+    assert_eq!(said(s.insert_item(furnace, &item("iron_ore", 3), Some(Up)).unwrap()), None);
+    assert_eq!(said(s.insert_item(furnace, &item("cobblestone", 3), Some(North)).unwrap()), mc("cobblestone", 3), "not a fuel");
+    assert_eq!(said(s.insert_item(furnace, &item("coal", 60), Some(North)).unwrap()), None);
+    assert_eq!(said(s.insert_item(furnace, &item("coal", 9), Some(East)).unwrap()), mc("coal", 5));
+    let inside: Vec<_> = s.container(furnace).unwrap().into_iter().map(said).collect();
+    assert_eq!(inside, [mc("iron_ore", 3), mc("coal", 64), None]);
+    // From below only the results (and empty buckets) come out; without a side, anything.
+    assert_eq!(said(s.extract_item(furnace, None, 64, Some(Down)).unwrap()), None);
+    s.set_container_slot(furnace, 2, Some(&item("iron_ingot", 7))).unwrap();
+    assert_eq!(said(s.extract_item(furnace, None, 5, Some(Down)).unwrap()), mc("iron_ingot", 5));
+    assert_eq!(said(s.extract_item(furnace, Some("coal"), 200, None).unwrap()), mc("coal", 64));
+    assert_eq!(said(s.extract_item(furnace, Some("minecraft:coal"), 1, None).unwrap()), None);
+
+    // A chest: stacks that are there first, then empty slots; a count over a stack is
+    // spread, and one call takes a stack at most.
+    let chest = at(5, -60, 2);
+    s.set_block_flags([5, -60, 2], st("chest", &[("facing", "north"), ("type", "single")]), fl::ALL);
+    s.set_container_slot(chest, 4, Some(&item("cobblestone", 60))).unwrap();
+    assert_eq!(said(s.insert_item(chest, &item("cobblestone", 200), Some(Up)).unwrap()), None);
+    let held = |s: &mut Sim, p: pl::BlockPos| s.container(p).unwrap().into_iter().flatten().map(|i| i.count).collect::<Vec<_>>();
+    assert_eq!(held(&mut s, chest).iter().map(|&n| n as u32).sum::<u32>(), 260);
+    assert_eq!(said(s.extract_item(chest, Some("cobblestone"), 100, Some(Down)).unwrap()), mc("cobblestone", 64));
+    assert_eq!(said(s.extract_item(chest, Some("stone"), 1, None).unwrap()), None);
+    assert_eq!(said(s.extract_item(chest, None, 0, None).unwrap()), None);
+
+    // Both halves of a double chest take items.
+    let (left, right) = (at(8, -60, 2), at(9, -60, 2));
+    s.set_block_flags([8, -60, 2], st("chest", &[("facing", "north"), ("type", "left")]), fl::ALL);
+    s.set_block_flags([9, -60, 2], st("chest", &[("facing", "north"), ("type", "right")]), fl::ALL);
+    for _ in 0..54 {
+        assert_eq!(said(s.insert_item(left, &item("dirt", 64), None).unwrap()), None);
+    }
+    assert_eq!((held(&mut s, left).len(), held(&mut s, right).len()), (27, 27));
+    assert_eq!(said(s.insert_item(right, &item("dirt", 1), None).unwrap()), mc("dirt", 1), "full");
+
+    // A chest minecart takes them too; the ground does not, and nonsense is refused.
+    s.summon("chest_minecart", [12.5, -60.0, 2.5]).unwrap();
+    assert_eq!(said(s.insert_item(at(12, -60, 2), &item("apple", 2), Some(Up)).unwrap()), None);
+    assert_eq!(said(s.extract_item(at(12, -60, 2), None, 9, Some(Down)).unwrap()), mc("apple", 2));
+    assert!(s.insert_item(at(0, -61, 0), &item("apple", 2), None).is_err() && s.extract_item(at(0, -61, 0), None, 1, None).is_err());
+    assert!(s.insert_item(chest, &item("no_such_item", 1), None).is_err());
+}
+
+/// A line meets the nearest block or entity, with the side of the block and how far it is;
+/// it goes through whoever looks, and through water unless asked to stop there.
+#[test]
+fn a_ray_meets_the_first_thing_on_its_way() {
+    let mut s = sim("plugin_ray");
+    let from = |x: f64, y: f64, z: f64| pl::Location { dimension: pl::Dimension::Overworld, x, y, z, yaw: 0.0, pitch: 0.0 };
+    let way = |x: f64, y: f64, z: f64| pl::Vec3 { x, y, z };
+    let (blocks, all) = (pl::RayStops::BLOCKS, pl::RayStops::BLOCKS | pl::RayStops::ENTITIES);
+    let told = |h: Option<pl::RayHit>| {
+        h.map(|h| match h.target {
+            pl::RayTarget::Block(b) => (format!("{} {} {} {} {:?}", b.block, b.pos.x, b.pos.y, b.pos.z, b.face), h.distance),
+            pl::RayTarget::Entity(e) => (format!("{} {}", e.kind, e.id), h.distance),
+        })
+    };
+    let hit = |name: &str, far: f64| Some((name.to_string(), far));
+    s.set_block_flags([5, -59, 0], st("stone", &[]), fl::ALL);
+    // The length of the direction does not matter; the distance does.
+    for d in [0.01, 1.0, 70.0] {
+        assert_eq!(told(s.raycast(from(0.5, -58.5, 0.5), way(d, 0.0, 0.0), 10.0, all, None)), hit("minecraft:stone 5 -59 0 Direction::West", 4.5));
+    }
+    assert_eq!(told(s.raycast(from(0.5, -58.5, 0.5), way(1.0, 0.0, 0.0), 4.4, all, None)), None);
+    assert_eq!(told(s.raycast(from(9.0, -58.5, 0.5), way(-1.0, 0.0, 0.0), 10.0, all, None)), hit("minecraft:stone 5 -59 0 Direction::East", 3.0));
+    assert_eq!(
+        told(s.raycast(from(0.5, -58.0, 0.5), way(0.0, -1.0, 0.0), 10.0, all, None)),
+        hit("minecraft:grass_block[snowy=false] 0 -61 0 Direction::Up", 2.0)
+    );
+    assert_eq!(told(s.raycast(from(0.5, -58.5, 0.5), way(0.0, 0.0, 0.0), 10.0, all, None)), None);
+    let h = s.raycast(from(0.5, -58.5, 0.5), way(1.0, 0.0, 0.0), 10.0, blocks, None).unwrap();
+    assert_eq!((h.x, h.y, h.z), (5.0, -58.5, 0.5));
+
+    // Entities in front of a block are met first, those behind it not at all.
+    let pig = s.summon("pig", [3.5, -59.0, 0.5]).unwrap();
+    let ray = |s: &mut Sim, stops, ignore| told(s.raycast(from(0.5, -58.5, 0.5), way(1.0, 0.0, 0.0), 10.0, stops, ignore));
+    let (name, far) = ray(&mut s, all, None).unwrap();
+    assert_eq!(name, format!("minecraft:pig {pig}"));
+    assert!((far - 2.55).abs() < 1.0e-6, "{far}");
+    assert_eq!(ray(&mut s, all, Some(pig)), hit("minecraft:stone 5 -59 0 Direction::West", 4.5));
+    assert_eq!(ray(&mut s, blocks, None), hit("minecraft:stone 5 -59 0 Direction::West", 4.5));
+    assert_eq!(ray(&mut s, pl::RayStops::ENTITIES, Some(pig)), None);
+    s.set_block_flags([2, -59, 0], st("stone", &[]), fl::ALL);
+    assert_eq!(ray(&mut s, all, None), hit("minecraft:stone 2 -59 0 Direction::West", 1.5));
+    s.set_block_flags([2, -59, 0], st("air", &[]), fl::ALL);
+    // Items count as well.
+    let lies = s.spawn_entity([2.5, -58.6, 0.5], [0.0; 3], Body::Item { stack: stack("wheat", 3), pickup_delay: 10 });
+    let (name, far) = ray(&mut s, all, None).unwrap();
+    assert_eq!(name, format!("minecraft:item {lies}"));
+    assert!((far - 1.875).abs() < 1.0e-6, "{far}");
+    s.entities.remove(&lies);
+
+    // Water stops a line only when asked to; the outline of a slab is where it is seen.
+    s.set_block_flags([8, -60, 8], st("water", &[]), fl::ALL);
+    let down = |s: &mut Sim, x: f64, stops| told(s.raycast(from(x, -58.0, 8.5), way(0.0, -1.0, 0.0), 10.0, stops, None));
+    assert_eq!(down(&mut s, 8.5, blocks), hit("minecraft:grass_block[snowy=false] 8 -61 8 Direction::Up", 2.0));
+    let (name, far) = down(&mut s, 8.5, pl::RayStops::FLUIDS).unwrap();
+    assert!(name == "minecraft:water[level=0] 8 -60 8 Direction::Up" && (1.0..1.2).contains(&far), "{name} {far}");
+    s.set_block_flags([10, -60, 8], st("oak_slab", &[("type", "bottom")]), fl::ALL);
+    let (name, far) = down(&mut s, 10.5, blocks).unwrap();
+    assert!(name.starts_with("minecraft:oak_slab[") && name.ends_with("Direction::Up") && far == 1.5, "{name} {far}");
+}
+
+/// Eyes, fire and hunger of players and mobs.
+#[test]
+fn eyes_fire_and_exhaustion() {
+    let mut s = sim("plugin_eyes");
+    let (id, _rx) = super::environment_tests::join(&mut s, [0.5, -60.0, 0.5]);
+    let eyes = s.eye_location(id).unwrap();
+    assert!((eyes.y - -58.38).abs() < 1.0e-6 && (eyes.x, eyes.z) == (0.5, 0.5), "{}", eyes.y);
+    let pig = s.summon("pig", [3.5, -60.0, 3.5]).unwrap();
+    assert!((-60.0..-59.0).contains(&s.eye_location(pig).unwrap().y));
+    let lies = s.spawn_entity([2.5, -58.6, 0.5], [0.0; 3], Body::Item { stack: stack("wheat", 3), pickup_delay: 10 });
+    assert!(s.eye_location(lies).is_none() && s.eye_location(99_999).is_none());
+
+    for who in [id, pig, lies] {
+        assert_eq!(s.fire_ticks(who), 0);
+        assert!(s.set_on_fire(who, 100));
+        assert_eq!(s.fire_ticks(who), 100, "{who}");
+        // Fire that burns longer goes on; 0 puts it out.
+        assert!(s.set_on_fire(who, 40));
+        assert_eq!(s.fire_ticks(who), 100, "{who}");
+        assert!(s.set_on_fire(who, 0));
+        assert_eq!(s.fire_ticks(who), 0, "{who}");
+    }
+    assert!(!s.set_on_fire(99_999, 20) && s.fire_ticks(99_999) == 0);
+
+    let had = s.players[&id].exhaustion;
+    s.add_exhaustion(id, 1.5);
+    assert_eq!(s.players[&id].exhaustion, had + 1.5);
+}
+
+/// The cracks a machine shows: a step at a time to those near, told again now and then,
+/// and gone when the block changes, when the machine says so and when it stops talking.
+#[test]
+fn a_machine_shows_cracks_on_the_block_it_digs() {
+    let mut s = sim("plugin_cracks");
+    let (_, mut near) = super::environment_tests::join(&mut s, [0.5, -60.0, 0.5]);
+    let (_, mut far) = super::environment_tests::join(&mut s, [90.5, -60.0, 0.5]);
+    let heard = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>| {
+        let mut out = Vec::new();
+        while let Ok(e) = rx.try_recv() {
+            if let Event::BreakProgress { by, x, y, z, stage, .. } = *e {
+                assert!(by <= pl::MACHINE, "{by}");
+                out.push(([x, y, z], stage, by));
+            }
+        }
+        out
+    };
+    let (a, b) = (at(3, -60, 3), at(5, -60, 3));
+    assert!(s.show_cracks(a, Some(0.1)).is_err(), "nothing there");
+    for p in [[3, -60, 3], [5, -60, 3]] {
+        s.set_block_flags(p, st("stone", &[]), fl::ALL);
+    }
+    heard(&mut near);
+    let ticks = |s: &mut Sim, n: u32| {
+        for _ in 0..n {
+            s.tick += 1;
+            s.plugin_tick();
+        }
+    };
+    s.show_cracks(a, Some(0.0)).unwrap();
+    s.show_cracks(b, Some(0.55)).unwrap();
+    let first = heard(&mut near);
+    assert_eq!(first.iter().map(|h| (h.0, h.1)).collect::<Vec<_>>(), [([3, -60, 3], 0), ([5, -60, 3], 5)]);
+    assert_ne!(first[0].2, first[1].2, "each block has cracks of its own");
+    // The same step says nothing new; the next one does.
+    s.show_cracks(a, Some(0.09)).unwrap();
+    assert!(heard(&mut near).is_empty());
+    ticks(&mut s, 4);
+    heard(&mut near);
+    s.show_cracks(a, Some(0.31)).unwrap();
+    assert_eq!(heard(&mut near), [([3, -60, 3], 3, first[0].2)]);
+    s.show_cracks(a, Some(1.0)).unwrap();
+    assert_eq!(heard(&mut near), [([3, -60, 3], 9, first[0].2)]);
+    // The machine stops, or the block goes.
+    s.show_cracks(a, None).unwrap();
+    assert_eq!(heard(&mut near), [([3, -60, 3], -1, first[0].2)]);
+    s.set_block_flags([5, -60, 3], st("dirt", &[]), fl::ALL);
+    ticks(&mut s, 1);
+    assert_eq!(heard(&mut near), [([5, -60, 3], -1, first[1].2)]);
+    assert!(s.plugins.cracks.is_empty());
+    // Nobody speaks of it any more: told again while it lasts, then gone after 20 seconds.
+    s.show_cracks(b, Some(0.2)).unwrap();
+    ticks(&mut s, 399);
+    let kept = heard(&mut near);
+    assert!(kept.len() >= 4 && kept.iter().all(|h| h.1 == 2), "{kept:?}");
+    ticks(&mut s, 1);
+    assert_eq!(heard(&mut near).iter().map(|h| h.1).collect::<Vec<_>>(), [-1]);
+    assert!(s.plugins.cracks.is_empty() && heard(&mut far).is_empty());
+}

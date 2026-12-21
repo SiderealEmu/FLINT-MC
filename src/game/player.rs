@@ -58,6 +58,8 @@ pub struct Player {
     pub fall_distance: f64,
     /// `spawnExtraParticlesOnFall`: the landing after a mace smash throws up dust.
     pub smash_landing: bool,
+    /// Frost Walker and Soul Speed (sim/enchant_effects.rs).
+    pub boots: super::sim::enchant_effects::Boots,
     /// The spear's jab and charge (sim/spear.rs).
     pub spear: super::sim::spear::SpearState,
     /// The mob this player rides (sim/riding.rs).
@@ -342,6 +344,7 @@ impl Player {
             food_timer: 0,
             fall_distance: 0.0,
             smash_landing: false,
+            boots: Default::default(),
             spear: Default::default(),
             vehicle: None,
             boarding_cooldown: 0,

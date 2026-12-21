@@ -2026,15 +2026,19 @@ impl Conn {
     /// Someone's mining progress: the crack overlay, which the client animates from the speed
     /// it gets at the start. The breaker's own client needs it too: with server-authoritative
     /// breaking it shows no cracks of its own.
-    pub(super) fn break_progress(&mut self, _by: i32, x: i32, y: i32, z: i32, stage: i8, ticks: u16) {
+    pub(super) fn break_progress(&mut self, by: i32, x: i32, y: i32, z: i32, stage: i8, ticks: u16) {
         if !self.loaded.contains(&ChunkPos::of_block(x, z)) {
             return;
         }
         if stage < 0 {
-            if self.cracking.remove(&(x, y, z)) {
+            if self.cracking.remove(&(x, y, z)).is_some() {
                 self.crack_event(LEVEL_EVENT_STOP_CRACK, x, y, z, 0);
             }
-        } else if self.cracking.insert((x, y, z)) {
+        } else if by <= crate::plugin::MACHINE {
+            // A plugin's machine: the pace is worked out anew at each step.
+            let ev = if self.cracking.insert((x, y, z), by).is_none() { LEVEL_EVENT_START_CRACK } else { LEVEL_EVENT_UPDATE_CRACK };
+            self.crack_event(ev, x, y, z, 65535 / (ticks as i32).max(1));
+        } else if self.cracking.insert((x, y, z), by).is_none() {
             // The client animates the crack itself, advancing 65535/ticks per tick.
             let left = (ticks as i32 * (10 - stage as i32) / 10).max(1);
             self.crack_event(LEVEL_EVENT_START_CRACK, x, y, z, 65535 / left);
@@ -2042,7 +2046,10 @@ impl Conn {
     }
 
     pub(super) fn block_changed_crack(&mut self, x: i32, y: i32, z: i32) {
-        self.cracking.remove(&(x, y, z));
+        // A player's go with the block; a machine may have put another one in its place.
+        if self.cracking.remove(&(x, y, z)).is_some_and(|by| by <= crate::plugin::MACHINE) {
+            self.crack_event(LEVEL_EVENT_STOP_CRACK, x, y, z, 0);
+        }
     }
 
     /// The client punched the block it is breaking (every tick): the particles on that face
