@@ -1730,36 +1730,13 @@ impl Sim {
         // The swing by the server's combat rules (sim/melee.rs), shared with player targets.
         let Some(h) = self.melee_begin(id, &bb, Some(tid), living) else { return };
         let fire = if part_hit { 0 } else { h.fire };
-        let Some(total) = self.plugin_entity_damage(target, h.sw.total, h.kind, Some(id)) else { return };
         let blow = mob::Damage { breach: h.weapon.enchantment("breach"), ..mob::Damage::by(h.kind, id) };
-        let denied = self.breaking_denied_at(target, Some(id));
-        let env = self.mob_env();
-        let scene = self.mob_scene();
-        let world = self.world.clone();
-        let region = Region::new(&world);
-        let mut out = Vec::new();
-        let mut dealt = 0.0;
-        let hurt = {
-            let m = self.mobs.list.get_mut(&target).unwrap();
-            if let (Some(i), Some(d)) = (part, mob::dragon::dragon_mut(m)) {
-                d.hit_part = i;
+        let push = |m: &mut Mob, hurt: bool| {
+            if hurt && !part_hit {
+                Self::melee_knock_mob(m, &h, &rules);
             }
-            let mut cx = env.cx(&region, &scene, &mut out);
-            cx.ask_damage = false; // asked above
-            let before = m.health;
-            let ok = !denied && combat::hurt(m, &mut cx, blow, total);
-            dealt = before - m.health.max(0.0);
-            if ok {
-                if !part_hit {
-                    Self::melee_knock_mob(m, &h, &rules);
-                }
-                if fire > 0 {
-                    m.fire_ticks = m.fire_ticks.max(fire as i32 * 80);
-                }
-            }
-            ok
         };
-        self.run_mob_actions(&env, &scene, &region, out);
+        let Some((hurt, dealt, total)) = self.strike_mob(id, target, part, blow, h.sw.total, fire, push) else { return };
         self.melee_end(id, &h, hurt, target, &bb);
         if !hurt {
             return;
@@ -1770,6 +1747,35 @@ impl Sim {
         if let Some(a) = self.players.get_mut(&id) {
             a.hurt_mob = Some((target, now));
         }
+    }
+
+    /// Hurt a mob by a player's blow: `push` moves it afterwards (told whether it was hurt),
+    /// `fire` is the level of Fire Aspect. Whether it was hurt, the health it lost and the
+    /// blow's damage (which plugins may change); `None` when a plugin forbade it.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn strike_mob(&mut self, id: i32, target: i32, part: Option<usize>, blow: mob::Damage, amount: f32, fire: u8, push: impl FnOnce(&mut Mob, bool)) -> Option<(bool, f32, f32)> {
+        let amount = self.plugin_entity_damage(target, amount, blow.kind, Some(id))?;
+        let denied = self.breaking_denied_at(target, Some(id));
+        let env = self.mob_env();
+        let scene = self.mob_scene();
+        let world = self.world.clone();
+        let region = Region::new(&world);
+        let mut out = Vec::new();
+        let m = self.mobs.list.get_mut(&target)?;
+        if let (Some(i), Some(d)) = (part, mob::dragon::dragon_mut(m)) {
+            d.hit_part = i;
+        }
+        let mut cx = env.cx(&region, &scene, &mut out);
+        cx.ask_damage = false; // asked above
+        let before = m.health;
+        let hurt = !denied && combat::hurt(m, &mut cx, blow, amount);
+        let dealt = before - m.health.max(0.0);
+        push(m, hurt);
+        if hurt && fire > 0 {
+            m.fire_ticks = m.fire_ticks.max(fire as i32 * 80);
+        }
+        self.run_mob_actions(&env, &scene, &region, out);
+        Some((hurt, dealt, amount))
     }
 
     /// Show and hide mobs as they and the players move, drop removed mobs, and send what
