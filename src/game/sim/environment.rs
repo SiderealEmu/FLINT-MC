@@ -88,7 +88,7 @@ fn eye_y(p: &Player) -> f64 {
 }
 
 /// The inside of a cauldron that does something to entities in it.
-fn cauldron_content(state: u16, sp: Special) -> Option<[f64; 6]> {
+pub(super) fn cauldron_content(state: u16, sp: Special) -> Option<[f64; 6]> {
     match sp {
         Special::LavaCauldron => Some([2.0 / 16.0, 4.0 / 16.0, 2.0 / 16.0, 14.0 / 16.0, 15.0 / 16.0, 14.0 / 16.0]),
         Special::WaterCauldron => {
@@ -101,7 +101,7 @@ fn cauldron_content(state: u16, sp: Special) -> Option<[f64; 6]> {
 
 impl Sim {
     /// `FluidState.getHeight`: full when the same fluid is above.
-    fn fluid_height_at(&self, x: i32, y: i32, z: i32) -> (fluid::FluidState, f64) {
+    pub(super) fn fluid_height_at(&self, x: i32, y: i32, z: i32) -> (fluid::FluidState, f64) {
         let f = fluid::of(self.world.get_block(x, y, z));
         if f.is_empty() {
             return (f, 0.0);

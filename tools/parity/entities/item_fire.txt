@@ -1,0 +1,71 @@
+# Dropped items and orbs in fire, lava and cactus, tick by tick: still there, health and fire
+# (vanilla Entity.baseTick burning, applyEffectsFromBlocks, ItemEntity/ExperienceOrb.hurtServer).
+area 4800 0 4831 63
+# f1: fire on netherrack
+cmd setblock 4801 -61 4 netherrack
+cmd setblock 4801 -60 4 fire
+# f2: soul fire on soul sand
+cmd setblock 4801 -61 8 soul_sand
+cmd setblock 4801 -60 8 soul_fire
+# f3: lava in a pit
+cmd setblock 4801 -61 12 lava
+# f4: netherite in fire
+cmd setblock 4801 -61 16 netherrack
+cmd setblock 4801 -60 16 fire
+# f5: netherite in a lava pool three deep
+cmd fill 4801 -63 20 4801 -61 20 lava
+cmd setblock 4801 -64 20 bedrock
+# f6: cactus on sand
+cmd setblock 4801 -61 24 sand
+cmd setblock 4801 -60 24 cactus
+# f7: an orb in fire
+cmd setblock 4801 -61 28 netherrack
+cmd setblock 4801 -60 28 fire
+# f8: falling from five blocks up into fire
+cmd setblock 4801 -61 32 netherrack
+cmd setblock 4801 -60 32 fire
+# f9: a lava cauldron
+cmd setblock 4801 -60 36 lava_cauldron
+# f10: a burning item dropped in a full water cauldron
+cmd setblock 4801 -60 40 water_cauldron[level=3]
+# f11: a burning item on plain ground
+step 20
+cmd summon item 4801.5 -60 4.5 {Item:{id:"minecraft:oak_planks",count:1},Tags:["f1"]}
+cmd summon item 4801.5 -60 8.5 {Item:{id:"minecraft:stick",count:1},Tags:["f2"]}
+cmd summon item 4801.5 -60.5 12.5 {Item:{id:"minecraft:cobblestone",count:1},Tags:["f3"]}
+cmd summon item 4801.5 -60 16.5 {Item:{id:"minecraft:netherite_ingot",count:1},Tags:["f4"]}
+cmd summon item 4801.5 -62.5 20.5 {Item:{id:"minecraft:netherite_ingot",count:1},Tags:["f5"]}
+cmd summon item 4801.5 -59.0625 24.5 {Item:{id:"minecraft:bread",count:1},Tags:["f6"]}
+cmd summon experience_orb 4801.5 -60 28.5 {Value:3s,Tags:["f7"]}
+cmd summon item 4801.5 -55 32.5 {Item:{id:"minecraft:oak_planks",count:1},Tags:["f8"]}
+cmd summon item 4801.5 -59.5 36.5 {Item:{id:"minecraft:oak_planks",count:1},Tags:["f9"]}
+cmd summon item 4801.5 -59.5 40.5 {Item:{id:"minecraft:oak_planks",count:1},Fire:100s,Tags:["f10"]}
+cmd summon item 4801.5 -60 44.5 {Item:{id:"minecraft:oak_planks",count:1},Fire:100s,Tags:["f11"]}
+probe f1.there execute if entity @e[tag=f1]
+probe f1.health data get entity @e[tag=f1,limit=1] Health
+probe f1.fire data get entity @e[tag=f1,limit=1] Fire
+probe f2.there execute if entity @e[tag=f2]
+probe f2.health data get entity @e[tag=f2,limit=1] Health
+probe f3.there execute if entity @e[tag=f3]
+probe f3.health data get entity @e[tag=f3,limit=1] Health
+probe f3.fire data get entity @e[tag=f3,limit=1] Fire
+probe f4.health data get entity @e[tag=f4,limit=1] Health
+probe f4.fire data get entity @e[tag=f4,limit=1] Fire
+probe f5.health data get entity @e[tag=f5,limit=1] Health
+probe f5.fire data get entity @e[tag=f5,limit=1] Fire
+probe f6.there execute if entity @e[tag=f6]
+probe f6.health data get entity @e[tag=f6,limit=1] Health
+probe f7.there execute if entity @e[tag=f7]
+probe f7.health data get entity @e[tag=f7,limit=1] Health
+probe f8.there execute if entity @e[tag=f8]
+probe f8.health data get entity @e[tag=f8,limit=1] Health
+probe f8.fire data get entity @e[tag=f8,limit=1] Fire
+probe f9.there execute if entity @e[tag=f9]
+probe f9.health data get entity @e[tag=f9,limit=1] Health
+probe f10.fire data get entity @e[tag=f10,limit=1] Fire
+probe f10.health data get entity @e[tag=f10,limit=1] Health
+probe f10.cauldron execute if block 4801 -60 40 water_cauldron[level=2]
+probe f11.there execute if entity @e[tag=f11]
+probe f11.health data get entity @e[tag=f11,limit=1] Health
+probe f11.fire data get entity @e[tag=f11,limit=1] Fire
+step 90

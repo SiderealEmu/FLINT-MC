@@ -769,6 +769,8 @@ impl Behavior for BoatBehavior {
 impl BoatBehavior {
     /// `remove` with a reason that destroys: the chest spills, then the boat is gone.
     fn destroyed(&self, m: &mut Mob, cx: &mut Cx) {
+        // `AbstractBoat.remove`: a leashed boat leaves its lead behind.
+        crate::game::mob::leash::drop(m, cx, true);
         if let Kind::Boat(mut b) = std::mem::take(&mut m.kind) {
             if let Some(chest) = b.chest.as_mut() {
                 chest.spill(m, cx);

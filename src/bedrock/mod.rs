@@ -10,6 +10,7 @@
 pub mod auth;
 mod conn;
 mod custom_blocks;
+mod display;
 mod item;
 mod link;
 mod mobs;

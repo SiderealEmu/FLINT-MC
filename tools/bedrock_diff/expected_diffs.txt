@@ -236,6 +236,14 @@ bundle*/heavy/ItemStackResponse:Responses[*].Status (value)  # Mojang names the 
 # ---------------------------------------------------------------- brushing
 brush@*/cover/BlockActorData[*]:NBTData.brush_direction (value)  # a block that covered itself up: Mojang's server mostly still names the face it was brushed from (now and then it does not); Flint forgets the face with the last stroke, as Java does. At zero strokes nothing is drawn either way
 
+# ---------------------------------------------------------------- the cushion script
+cushion@*/*/AddActor[mob]:EntityMetadata.<keys not sent> (missing)  # Mojang sends its whole entity data table
+cushion@*/*/SetActorData[mob]:EntityMetadata.<keys not sent> (missing)  # as above
+cushion@*/place/AddActor[mob]:Yaw (value)  # Mojang turns a placed cushion to face the player, Java the way the player looks; Flint shows Java's turn (Geyser's choice) so both editions see the same cushion
+cushion@*/place/SetActorData[mob]:EntityMetadata.Scale (extra)  # Flint repeats the scale with every update of the cushion's data
+cushion@*/getup/SetActorLink:EntityLink.RiderInitiated (value)  # TODO: Mojang marks the unlink as the rider's doing even after /ride; the client shows the same either way
+cushion@Watcher/sit/SetActorData[player:Sitter]* (*)  # Mojang sends the sitter's flags again as it sits down (and stamps the client tick); Flint sends the seat only
+
 # ---------------------------------------------------------------- conduits
 conduit/*/MobEffect[self effect 26] (count)  # Conduit Power is renewed every 40 ticks of each server's own clock: a phase holds one renewal more or less
 conduit/*/BlockActorData[*]:NBTData.Target (value)  # the hunted mob's unique id: each server numbers its entities its own way

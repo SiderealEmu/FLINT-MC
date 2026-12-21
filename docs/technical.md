@@ -449,6 +449,65 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   own armor stand: small ones at half size, markers without a box, and a hidden stand
   with a shown name as floating text (how servers make holograms). Java's free poses have
   no Bedrock equivalent, so Bedrock shows the default pose.
+- Leads and leash knots (both editions), ported from vanilla 26.4.1: a lead goes onto the
+  mobs that take one (animals, golems, pets, squid, dolphins, axolotls and hoglins, but not
+  monsters, villagers, fish, bats, pandas or turtles) and onto boats, and the next click
+  takes it off again. A click on a fence ties what the player holds to a knot on it, and a
+  click on the knot takes it all back; sneaking, a click on another mob or boat ties the
+  held ones to that; shears, in the hand or in a dispenser, cut every lead on what they
+  touch. A stretched lead pulls with vanilla's spring: past 6 blocks (10 for ghasts) it
+  pulls and turns what hangs on it, with four leads for boats, horses, camels and sniffers
+  under a happy ghast, and past 12 blocks (16) it snaps. A walking mob on a slack lead
+  stays around its holder and comes to within two blocks. A lead falls off when either end
+  dies or leaves, when its fence goes, when the mob starts riding and when a firework
+  boosts a gliding holder; it is saved in vanilla's format (the fence block, or the
+  holder's UUID), finds its holder again after a restart, and a mob that turns into
+  another keeps it. Who holds whom is stored only on the leashed entity: an entity without
+  a lead pays one branch a tick, and nothing searches for leads until one is clicked or
+  comes off. Bedrock players see leads through the leashed flag and the holder in the
+  actor data, and fence knots as Bedrock's own leash knot.
+- Display, interaction and marker entities (both editions), ported from vanilla 26.4.1:
+  text, block and item displays with their transformation (given as a matrix or as
+  translation, rotations and scale), billboard, brightness, view range, shadow, glow colour,
+  size and the interpolation and teleport durations; text displays with their line width,
+  background, opacity, alignment, shadow and see-through settings; block states in the 26.x
+  form (a plain name or `{id, properties}`, falling back to the default state or air as
+  vanilla does); item displays with their item and how it is held. All of it is kept in
+  vanilla's save format and works with `/summon` and `/data`, and a text's selectors,
+  scores and `nbt` parts are filled in once, when the entity is made or loaded. Interaction
+  entities keep who last hit and who last clicked them (with the game time), answer
+  `execute on attacker` and `on target`, and play vanilla's "no damage" sound to a hit when
+  they respond. Markers hold only their data and are never sent to a client. None of these
+  ever ticks: they are not hurt, pushed, moved or counted by pressure plates, so a world
+  full of displays costs nothing per tick, and a `/data merge` sends only the values that
+  changed. Bedrock has no display entities, so Bedrock players get what Geyser gives
+  them: a text display as Bedrock's own text shape (the primitive shapes packet) on an
+  invisible holder, placed and wrapped with Java's maths and glyph widths; a block display
+  as a falling block that does not fall, at its size when it is not turned; and an
+  interaction as an invisible stand with the same box, so a tap on it reaches the server
+  and swings the arm. Item displays are not shown on Bedrock yet.
+- Cushions (both editions), the seats new in 26.x, ported from vanilla 26.4.1: the cushion
+  items set a cushion down on top of the clicked block, at the height of the click (inside
+  cauldrons, hoppers and composters, where the click meets their insides), facing the way
+  the player looks in quarter turns, and only where something below can hold it, nothing
+  covers it and no other cushion is in the way. A tap sits the player down (not while
+  sneaking, not when someone already sits there), with vanilla's sit and get-up sounds; any
+  entity can be put on one with `/ride`. A hit breaks it into its item (keeping a custom
+  name; nothing for a creative player, nothing when `entity_drops` is off, and not at all
+  for an adventure player), with wool particles of its colour; it also breaks when what
+  held it goes, in fire, in lava or by lightning. It is saved in vanilla's format (its
+  block and colour). Like vanilla it checks its support only every 101st tick and is never
+  sent moving, so a room of cushions costs almost nothing. Bedrock players see Bedrock's own
+  cushion actor with what Mojang's server sends: the colour, the box, the flags, the seat,
+  and the place, sit and break sounds tied to the cushion.
+- Dropped items and experience orbs in fire, lava and cactus, as in vanilla 26.4.1: both
+  have 5 health; fire sets them alight for 8 seconds and lava for 15, burning takes a
+  point every second, fire a point a tick (soul fire two), lava four, cactus one, so an
+  item in fire is gone on the third tick and one in lava on the second, with lava's fizz.
+  Water, a water cauldron (which loses a level for it) and rain put a burning item out;
+  netherite (the `damage_resistant` component) never burns and floats up in lava. A
+  burning bundle or shulker box leaves what it held. Items moving fast feel every block
+  they pass through in the tick; items at rest feel their last move again.
 - Commands (both editions and the console), parsed with vanilla 26.4.1's own command tree
   and Brigadier rules, with vanilla's messages and errors: operators and permission levels
   (`ops.json`), whitelist, bans and IP bans (vanilla's files), `execute` (as, at, positioned,
@@ -1026,8 +1085,7 @@ identity, so a login naming a player who is already on the console is taken as a
   server keeps gaps between a bundle's stacks and never reorders them, while Flint keeps
   Java's list and sends the slots that moved; it also keeps one id per bundle for as long
   as it runs, where Flint hands out a new one when a bundle is shown again. Not done:
-  item entities destroyed by lava, fire or cactus do not spill their contents yet (only
-  explosions destroy items so far), and the bundle sounds are not checked by ear.
+  the bundle sounds are not checked by ear.
 - **Brushing.** [`tools/brush_bot.py`](../tools/brush_bot.py) (35 checks with two Java
   players) runs unchanged against Flint and against a real vanilla 26.4.1 server and
   passes on both: the stages suspicious sand shows after the first, third and sixth
@@ -1128,6 +1186,56 @@ identity, so a login naming a player who is already on the console is taken as a
   Flint and against the vanilla server alike, and `bstand.js` (24 checks) covers the
   Bedrock side: sizes, floating-text stands, armor shown, taps by height, the shake and
   sounds of a hit, breaking, and placing from the item.
+- **Leads.** One scenario (`leads.txt`: 26 boats and mobs, 59 probes, 200 ticks, about
+  9,500 recorded values) covers boats pulled over grass, water and ice and hanging in the
+  air, a mob that cannot move being turned, leads that snap, a lead to a standing mob, four
+  leads under a happy ghast (a boat and a horse), chains of two boats in both orders of
+  age, two on one knot, a fence that goes, a holder that dies, a leashed mob that dies or
+  starts riding, `/tp` out of reach, a holder nobody finds, and the `entity_drops` rule.
+  Flint matches vanilla on every tick to the last digit. That took two things: a holder
+  that ticks before what hangs on it shows where it went (vanilla ticks entities one after
+  another), and summoned mobs face south as vanilla's do (Flint turned them a random way).
+  14 unit tests hold the rules. [`tools/lead_bot.py`](../tools/lead_bot.py) (27 checks:
+  the link packets for a lead going on and off, to a fence knot, to another mob and for a
+  client that joins later; the knot entity and its place; shears; snapping; the fence
+  going; monsters; creative mode; every sound) passes against Flint and against the
+  vanilla server alike, and `blead.js` (18 checks) covers the Bedrock side: the leashed
+  flag and holder, the remove-leash event, the knot actor, the sounds, and a mob that is
+  shown before its knot.
+- **Display entities.** One scenario (`displays.txt`: text, block and item displays,
+  interactions and markers, about 3,200 recorded values) covers every saved setting, both
+  ways of giving a transformation (vanilla's matrix decomposition included), block states
+  in each of the 26.x forms and the old one, text with selectors, scores and `nbt` parts,
+  `/data merge`, interactions hit and clicked by players (`execute on attacker`) and where
+  an interaction's eyes are before and after its size changes. Flint matches vanilla on
+  every value to the last digit. 15 unit tests hold the rules (clicks, data updates, markers
+  never sent, eye height, text filled in once, and the Bedrock text placement and line
+  wrap). [`tools/display_bot.py`](../tools/display_bot.py) (20 checks: the spawn and data
+  packets of each kind, with only the values that differ from the defaults, updates after
+  `/data merge`, markers never sent, and clicks on an interaction) passes against Flint and
+  against the vanilla server alike, and `bdisplay.js` (25 checks) covers the Bedrock side:
+  the text shape with its text, colours, scale, place and holder, its update and removal,
+  block displays as falling blocks with the right block and size, and taps on an
+  interaction.
+- **Cushions.** One scenario (`cushions.txt`: 19 cushions on the ground, slabs, a fence and
+  water, buried in stone, in lava and fire, pushed by a piston, by a blast, killed, changed
+  with `/data merge`, a mob sitting on one and getting off, and their supports taken away,
+  about 4,600 recorded values) matches vanilla on every value to the last digit.
+  [`tools/cushion_bot.py`](../tools/cushion_bot.py) (22 checks: placing with its facing,
+  colour, sound and the item used up or kept, the faces and spots refused, slabs and
+  cauldron rims, sitting and getting up with their sounds, a sneaking tap and an occupied
+  cushion, breaking in survival with the named item dropped, adventure and creative hits,
+  and a cushion popping off when its block goes) passes against Flint and against the
+  vanilla server alike. On Bedrock the `cushion` script of
+  [`tools/bedrock_diff`](../tools/bedrock_diff) plays the same steps against Mojang's
+  Bedrock server and Flint and compares every packet about the cushion (its actor and data,
+  the seat, the links, the sounds and the break burst): they match except for the reasoned
+  lines in its `expected_diffs.txt`.
+- **Items in fire.** Unit tests in `sim/entity_fire_tests.rs` (8) and one scenario
+  (`item_fire.txt`: items in fire, soul fire, a lava pit, a lava cauldron and on a cactus,
+  netherite in fire and deep lava, an orb in fire, an item falling into fire, burning items
+  in a water cauldron and on bare ground; about 2,500 values, tick by tick) match vanilla
+  on every value.
 - **Sculk.** Unit tests cover the vibration rules, each sculk block and every noise source.
   [`tools/sculk_bot.py`](../tools/sculk_bot.py) (25 checks: a sensor hearing steps with the
   right signal for the distance, its particle and sounds, sneaking and wool unheard, a

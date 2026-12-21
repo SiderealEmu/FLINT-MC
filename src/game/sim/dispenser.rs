@@ -373,6 +373,11 @@ impl Sim {
                     wear(stack, 1);
                     return Res::Success(stack.clone());
                 }
+                // `tryShearEntity`: the leads on whatever stands in front are cut first.
+                if self.dispenser_cuts_leads(f) {
+                    wear(stack, 1);
+                    return Res::Success(stack.clone());
+                }
                 match self.dispense_entity(b, src, stack) {
                     Res::Success(_) => {
                         wear(stack, 1);

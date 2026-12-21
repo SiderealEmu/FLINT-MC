@@ -260,16 +260,129 @@ impl Sim {
                     m.vel = [m.vel[0] + b[0], m.vel[1], m.vel[2] + b[1]];
                 }
             }
-            Note::Splinters { pos, spread } => {
-                // `sendParticles(BLOCK oak_planks, ..., 10, spread, 0.05)`.
+            Note::Splinters { pos, spread, block, bedrock } => {
+                // `sendParticles(BLOCK <block>, ..., 10, spread, 0.05)`.
                 let mut options = crate::nbt::Compound::new();
-                options.insert("block_state", Tag::String("minecraft:oak_planks".into()));
+                options.insert("block_state", Tag::String(block.into()));
                 if let Some(particle) = crate::game::particle::by_name("minecraft:block").and_then(|ty| crate::game::particle::parse(ty, Some(&options)).ok()) {
                     let ev = crate::game::command_out::CmdEvent::Particle { particle, force: false, pos, delta: spread, speed: 0.05, count: 10 };
                     self.broadcast_near(pos, 32.0, Event::Cmd(std::sync::Arc::new(ev)));
                 }
+                // Bedrock has no such particle: BDS bursts the block there instead (level
+                // event 2021, block break particles without the sound).
+                if let Some(at) = bedrock {
+                    let state = crate::data::blocks::registry().block(block).map_or(0, |b| b.default);
+                    let data = crate::data::java_to_bedrock()[state as usize] as i32;
+                    self.broadcast_near(at, 32.0, Event::BedrockLevelEvent { pos: [at[0] as f32, at[1] as f32, at[2] as f32], id: 2021, data });
+                }
+            }
+            Note::Sound { cushion, pos, java } => self.cushion_sound_at(cushion, pos, java, 1.0, 1.0, 6),
+            Note::Sit { cushion, player } => {
+                // `Cushion.interact`: `player.startRiding(this)`, heard when it worked.
+                if self.start_riding(player, cushion, false) {
+                    self.cushion_sound(cushion, "entity.cushion.sit");
+                }
             }
         }
+    }
+
+    /// A cushion's own sound (`Entity.playSound`: neutral, at full volume), unless it is
+    /// silent.
+    pub(super) fn cushion_sound(&mut self, cushion: i32, java: &'static str) {
+        let Some(m) = self.mobs.list.get(&cushion).filter(|m| !m.silent) else { return };
+        let pos = m.pos;
+        self.cushion_sound_at(cushion, pos, java, 1.0, 1.0, 6);
+    }
+
+    /// A cushion sound at `pos`. Bedrock players get BDS's sound instead, tied to the
+    /// cushion's actor (the break at its middle; nothing when someone gets up).
+    pub(super) fn cushion_sound_at(&mut self, cushion: i32, pos: [f64; 3], java: &'static str, volume: f32, pitch: f32, source: u8) {
+        self.broadcast(Event::MobSound { java, bedrock: "", pos, volume, pitch, source, entity: "", baby: false, block: 0 });
+        let name = decor::cushion::bedrock_sound(java);
+        if !name.is_empty() {
+            let at = if java == "entity.cushion.break" { [pos[0], pos[1] + decor::cushion::BEDROCK_HEIGHT / 2.0, pos[2]] } else { pos };
+            self.broadcast(Event::ActorSound { id: cushion, pos: at, name, entity: mob::types::get(mob::types_gen::id::CUSHION).bedrock });
+        }
+    }
+
+    /// `Cushion.removePassenger`: someone got up from a cushion that is still there.
+    pub(super) fn passenger_left(&mut self, vehicle: i32) {
+        if self.mobs.list.get(&vehicle).is_some_and(|v| v.ty == mob::types_gen::id::CUSHION && !v.removed && !v.dead) {
+            self.cushion_sound(vehicle, "entity.cushion.get_up");
+        }
+    }
+
+    /// `CushionItem.useOn`: a cushion on top of the clicked block, at the height of the
+    /// click (for cauldrons, hoppers and composters, of where the click meets their
+    /// collision inside), facing the way the player looks in steps of 90 degrees.
+    pub(super) fn use_cushion_item(&mut self, id: i32, hand: u8, clicked: P, face: u8, cursor: [f32; 3]) -> bool {
+        use super::update::UP;
+        let Some(p) = self.players.get(&id) else { return false };
+        let slot = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
+        let stack = p.inv.slots[slot].clone();
+        let Some(color) = decor::cushion::color_of_item(&stack) else { return false };
+        let (creative, look, eye) = (p.gamemode == 1, p.snap.pos.yaw, p.eye());
+        let world = self.world.clone();
+        let region = Region::new(&world);
+        let mut at = [clicked[0] as f64 + cursor[0] as f64, clicked[1] as f64 + cursor[1] as f64, clicked[2] as f64 + cursor[2] as f64];
+        let mut face = face;
+        let state = self.bs(clicked);
+        if crate::data::items::tags().block("cushion_uses_collision_shape").is_some_and(|t| t.contains(registry().block_index(state))) {
+            // recalculateContextForSpecialCollisionShapes: on along the same line, a
+            // thousandth of a block past the outline, against the collision shape.
+            let d = [at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]];
+            let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+            if len > 0.0 {
+                let to = [at[0] + d[0] / len * 0.001, at[1] + d[1] / len * 0.001, at[2] + d[2] / len * 0.001];
+                if let Some((point, f)) = decor::cushion::clip_collision(state, clicked, eye, to) {
+                    at = point;
+                    face = f;
+                }
+            }
+        }
+        if face != UP {
+            return false;
+        }
+        // BlockPlaceContext.getClickedPos
+        let pos = if registry().info(state).has(flag::REPLACEABLE) { clicked } else { rel(clicked, face) };
+        let spot = [pos[0] as f64 + 0.5, at[1], pos[2] as f64 + 0.5];
+        let bb = decor::cushion::box_at(spot);
+        if !decor::cushion::can_be_placed_at(&region, &bb) {
+            return false;
+        }
+        if self.mobs.list.values().any(|m| !m.removed && m.ty == mob::types_gen::id::CUSHION && m.bb().intersects(&bb)) {
+            return false;
+        }
+        let mut m = Mob::new(mob::types_gen::id::CUSHION, self.alloc_id(), spot, SpawnReason::SpawnItemUse);
+        if let Some(name) = stack.component("custom_name") {
+            m.set_custom_name(Some(Arc::new(name.clone())));
+        }
+        let mut m = Self::with_item_entity_data(m, &stack);
+        decor::cushion::set_color(&mut m, color);
+        // snapTo(spot, Direction.fromYRot(yaw).toYRot(), 0)
+        let yaw = ((look / 90.0 + 0.5).floor() as i32 & 3) as f32 * 90.0;
+        m.pos = spot;
+        m.old_pos = spot;
+        (m.yaw, m.pitch, m.old_yaw, m.head_yaw, m.body_yaw) = (yaw, 0.0, yaw, yaw, yaw);
+        if let Some(h) = decor::hang_mut(&mut m) {
+            h.pos = [spot[0].floor() as i32, spot[1].floor() as i32, spot[2].floor() as i32];
+        }
+        let silent = m.silent;
+        let cushion = self.add_mob(m);
+        self.with_mob(cushion, |m, cx| decor::cushion::destroy_if_in_fire(m, cx));
+        if !silent {
+            self.cushion_sound_at(cushion, spot, "entity.cushion.place", 0.75, 0.8, 4);
+        }
+        self.game_event(GameEvent::EntityPlace, spot, GameCtx::by(id));
+        if let Some(p) = self.players.get_mut(&id) {
+            if !creative {
+                let mut s = p.inv.slots[slot].clone();
+                s.shrink(1);
+                p.inv.set(slot, s);
+            }
+        }
+        self.broadcast(Event::Swing { id });
+        true
     }
 
     /// File an item frame under the block it hangs in.

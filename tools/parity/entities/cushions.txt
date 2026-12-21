@@ -1,0 +1,86 @@
+# Cushions (26.x): where they stay and what they keep, popping off with nothing under them
+# or buried in stone, burning in lava and fire, a piston, a blast, /kill, /data merge, and
+# a mob sitting on one and getting off. Checks happen on a cushion's 101st tick.
+# The item of the cushion burnt in fire is left out: how long it lasts in the fire is the
+# item entity's business.
+area 4576 -16 4703 127
+# c3: lava
+cmd setblock 4601 -61 12 lava
+# c4: fire on netherrack
+cmd setblock 4601 -61 16 netherrack
+cmd setblock 4601 -60 16 fire
+# c5: a pillar that is taken away
+cmd setblock 4601 -60 20 stone
+# c6: inside stone
+cmd setblock 4601 -60 24 stone
+# c7: a piston pushing east through the cushion's block
+cmd setblock 4600 -60 28 piston[facing=east]
+# c11: blast-proof ground by a TNT
+cmd fill 4628 -61 40 4636 -61 48 obsidian
+# c14: water
+cmd fill 4600 -61 56 4602 -61 58 water
+# c16: a bottom slab
+cmd setblock 4601 -60 60 stone_slab[type=bottom]
+# c17: a fence
+cmd setblock 4601 -60 64 oak_fence
+step 20
+cmd summon cushion 4601.5 -60 4.5 {Tags:["c1"],color:"red"}
+cmd summon cushion 4601.5 -58 8.5 {Tags:["c2"],color:"blue"}
+cmd summon cushion 4601.5 -61 12.5 {Tags:["c3"],color:"orange"}
+cmd summon cushion 4601.5 -60 16.5 {Tags:["c4"],color:"yellow"}
+cmd summon cushion 4601.5 -59 20.5 {Tags:["c5"],color:"cyan"}
+cmd summon cushion 4601.5 -60 24.5 {Tags:["c6"],color:"purple"}
+cmd summon cushion 4601.5 -60 28.5 {Tags:["c7"],color:"brown"}
+cmd summon cushion 4601.5 -60 32.5 {Tags:["c8"],color:"green"}
+cmd summon cushion 4601.5 -60 36.5 {Tags:["c9"],color:"black"}
+cmd summon cushion 4632.5 -60 44.5 {Tags:["c11"],color:"pink"}
+cmd summon cushion 4601.5 -61 57.5 {Tags:["c14"],color:"gray"}
+cmd summon cushion 4601.5 -59.5 60.5 {Tags:["c16"],color:"light_gray"}
+cmd summon cushion 4601.5 -59 64.5 {Tags:["c17"],color:"light_blue"}
+cmd summon cushion 4601.3 -60 68.7 {Tags:["c18"],Rotation:[33f,10f],color:"magenta",CustomName:"Puff"}
+cmd summon cushion 4601.5 -60 72.5 {Tags:["c19"],color:"lime"}
+cmd summon pig 4605.5 -60 72.5 {Tags:["pig"],NoAI:1b}
+cmd ride @e[tag=pig,limit=1] mount @e[tag=c19,limit=1]
+probe c1.there execute if entity @e[tag=c1]
+probe c1.pos data get entity @e[tag=c1,limit=1] Pos
+probe c1.motion data get entity @e[tag=c1,limit=1] Motion
+probe c1.rot data get entity @e[tag=c1,limit=1] Rotation
+probe c1.color data get entity @e[tag=c1,limit=1] color
+probe c1.block data get entity @e[tag=c1,limit=1] block_pos
+probe c1.ground data get entity @e[tag=c1,limit=1] OnGround
+probe c1.air data get entity @e[tag=c1,limit=1] Air
+probe c2.there execute if entity @e[tag=c2]
+probe c2.item execute if entity @e[type=item,nbt={Item:{id:"minecraft:blue_cushion"}}]
+probe c3.there execute if entity @e[tag=c3]
+probe c4.there execute if entity @e[tag=c4]
+probe c5.there execute if entity @e[tag=c5]
+probe c5.item execute if entity @e[type=item,nbt={Item:{id:"minecraft:cyan_cushion"}}]
+probe c6.there execute if entity @e[tag=c6]
+probe c6.item execute if entity @e[type=item,nbt={Item:{id:"minecraft:purple_cushion"}}]
+probe c7.there execute if entity @e[tag=c7]
+probe c7.item execute if entity @e[type=item,nbt={Item:{id:"minecraft:brown_cushion"}}]
+probe c8.color data get entity @e[tag=c8,limit=1] color
+probe c9.there execute if entity @e[tag=c9]
+probe c9.item execute if entity @e[type=item,nbt={Item:{id:"minecraft:black_cushion"}}]
+probe c11.there execute if entity @e[tag=c11]
+probe c11.item execute if entity @e[type=item,nbt={Item:{id:"minecraft:pink_cushion"}}]
+probe c14.there execute if entity @e[tag=c14]
+probe c14.pos data get entity @e[tag=c14,limit=1] Pos
+probe c16.there execute if entity @e[tag=c16]
+probe c17.there execute if entity @e[tag=c17]
+probe c18.there execute if entity @e[tag=c18]
+probe c18.pos data get entity @e[tag=c18,limit=1] Pos
+probe c18.rot data get entity @e[tag=c18,limit=1] Rotation
+probe c18.block data get entity @e[tag=c18,limit=1] block_pos
+probe c18.name data get entity @e[tag=c18,limit=1] CustomName
+probe pig.pos data get entity @e[tag=pig,limit=1] Pos
+probe pig.vehicle execute as @e[tag=pig] on vehicle if entity @s[tag=c19]
+step 5
+cmd setblock 4601 -60 20 air
+cmd setblock 4599 -60 28 redstone_block
+cmd data merge entity @e[tag=c8,limit=1] {color:"lime"}
+cmd kill @e[tag=c9]
+cmd summon tnt 4632.5 -60 46.5 {fuse:1}
+step 30
+cmd ride @e[tag=pig,limit=1] dismount
+step 100

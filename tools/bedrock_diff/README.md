@@ -92,7 +92,7 @@ gets closer to the reference.
 
 ## The scripts
 
-`bedrock_diff list` prints them; they live in `scenarios.go`, `scenarios2.go`, `scenarios_sound.go`, `scenarios_bundle.go`, `scenarios_brush.go` and `scenarios_conduit.go`.
+`bedrock_diff list` prints them; they live in `scenarios.go`, `scenarios2.go`, `scenarios_sound.go`, `scenarios_bundle.go`, `scenarios_brush.go`, `scenarios_water.go`, `scenarios_cushion.go` and `scenarios_conduit.go`.
 
 | Script | What it plays |
 | --- | --- |
@@ -114,6 +114,7 @@ gets closer to the reference.
 | `brushfast` | a brush held down on suspicious sand (a tap every tick): the block takes a stroke every ten ticks (checks only) |
 | `conduit` | a conduit placed by hand into water with a ring of prismarine wakes up, gives the player in the rain its power, and with the whole frame hunts a zombie in the rain until the frame breaks |
 | `water` | kelp, seagrass, bubble columns and waterlogged blocks keep their water, as chunks and as block changes |
+| `cushion` | a cushion is placed, sat on, got off, summoned and broken: its look (colour, box, flags), the seat, the links, its sounds and the break burst, for the player and a bystander |
 
 A script is a function that gets an `Env`: `Join` a client, `Console` a command on the
 server (give both servers' spelling when they differ), `Phase` to name the step that

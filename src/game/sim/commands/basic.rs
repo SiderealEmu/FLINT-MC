@@ -138,8 +138,9 @@ impl Sim {
             let s = crate::command::selector::parse(&mut r, true)?;
             let ids = self.select(&s, src)?;
             let sep = c.get("separator").map(|t| Text(t.clone())).unwrap_or_else(|| Text::plain(", ").color("gray"));
-            let mut out = Text::empty();
-            for (i, id) in ids.iter().enumerate() {
+            // `ComponentUtils.formatList`: one entity is its name itself.
+            let mut out = if ids.len() == 1 { self.display_name(ids[0]) } else { Text::empty() };
+            for (i, id) in ids.iter().enumerate().filter(|_| ids.len() > 1) {
                 if i > 0 {
                     out = out.append(sep.clone());
                 }
@@ -167,6 +168,8 @@ impl Sim {
             let v = holder.and_then(|h| self.score_of(&h, obj));
             body = Some(Text::plain(v.map(|v| v.to_string()).unwrap_or_default()));
             c.remove("score");
+        } else if let Some(path) = c.str("nbt").map(str::to_string) {
+            body = Some(self.nbt_contents(&c, &path, src, target, depth)?);
         }
         // Children: translation arguments and siblings.
         if let Some(Tag::List(_, with)) = c.get("with").cloned() {
@@ -187,15 +190,76 @@ impl Sim {
             _ => None,
         };
         if let Some(b) = body {
-            // The resolved parts become the text, keeping this component's style.
-            c.insert("text", Tag::String(String::new()));
-            let mut ex = vec![Tag::Compound(b.into_compound())];
-            ex.extend(extra.unwrap_or_default());
-            c.insert("extra", Tag::List(10, ex));
+            // `ComponentUtils.resolve`: what the contents resolved to is the component
+            // itself; this component's siblings follow its own, and this component's style
+            // goes on top of it.
+            let mut r = b.into_compound();
+            if let Some(e) = extra.filter(|e| !e.is_empty()) {
+                match r.get_mut("extra") {
+                    Some(Tag::List(_, own)) => own.extend(e),
+                    _ => r.insert("extra", Tag::List(10, e)),
+                }
+            }
+            for k in ["color", "font", "bold", "italic", "underlined", "strikethrough", "obfuscated", "shadow_color", "insertion", "click_event", "hover_event"] {
+                if let Some(v) = c.remove(k) {
+                    r.insert(k, v);
+                }
+            }
+            return Ok(Text(Tag::Compound(r)));
         } else if let Some(e) = extra {
             c.insert("extra", Tag::List(10, e));
         }
         Ok(Text(Tag::Compound(c)))
+    }
+
+    /// `NbtContents.resolve`: the values a path finds in the data of entities, a block
+    /// entity or a command storage. They are shown as NBT text (coloured as `/data get`
+    /// shows it, or bare with `plain`), or read as text components with `interpret`,
+    /// and joined by the separator.
+    fn nbt_contents(&self, c: &crate::nbt::Compound, path: &str, src: &Source, target: Option<i32>, depth: u32) -> CResult<Text> {
+        let on = |k: &str| c.get(k).and_then(Tag::as_i64).is_some_and(|v| v != 0);
+        let mut roots: Vec<crate::nbt::Compound> = Vec::new();
+        let source = c.str("source").or_else(|| ["entity", "block", "storage"].into_iter().find(|k| c.get(k).is_some())).unwrap_or("");
+        match (source, c.str(source)) {
+            ("entity", Some(sel)) => {
+                let s = crate::command::selector::parse(&mut crate::command::reader::Reader::new(sel), true)?;
+                roots.extend(self.select(&s, src)?.into_iter().filter_map(|id| self.ent_compare_nbt(id)));
+            }
+            ("block", Some(at)) => {
+                let p = self.resolve_pos(&crate::command::args::coords(&mut crate::command::reader::Reader::new(at), false, true)?, src);
+                let b = [p[0].floor() as i32, p[1].floor() as i32, p[2].floor() as i32];
+                if self.world.is_loaded(ChunkPos::of_block(b[0], b[2])) {
+                    roots.extend(self.block_entity_view(b));
+                }
+            }
+            ("storage", Some(id)) => roots.push(self.cmd.storage.get(id)),
+            _ => {}
+        }
+        let Ok(path) = crate::command::args::nbt_path(&mut crate::command::reader::Reader::new(path)) else { return Ok(Text::empty()) };
+        let found = roots.into_iter().flat_map(|r| super::data::path_get(&path, &Tag::Compound(r)));
+        let sep = match c.get("separator") {
+            Some(s) => self.resolve_text(&Text(s.clone()), src, target, depth + 1)?,
+            None => Text::plain(", "),
+        };
+        let mut out: Option<Text> = None;
+        for tag in found {
+            let part = if on("interpret") {
+                // A value that is no text component is left out.
+                if !matches!(tag, Tag::String(_) | Tag::Compound(_) | Tag::List(..)) {
+                    continue;
+                }
+                self.resolve_text(&Text(tag), src, target, depth + 1)?
+            } else if on("plain") {
+                super::data::pretty_plain(&tag)
+            } else {
+                super::data::pretty(&tag)
+            };
+            out = Some(match out {
+                Some(o) => o.append(sep.clone()).append(part),
+                None => part,
+            });
+        }
+        Ok(out.unwrap_or_else(Text::empty))
     }
 
     pub(super) fn cmd_title(&mut self, a: &Args, src: &Source) -> CResult<i32> {
