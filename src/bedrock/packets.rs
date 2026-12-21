@@ -271,6 +271,8 @@ const ABILITY_FLYING: u32 = 1 << 9;
 const ABILITY_MAY_FLY: u32 = 1 << 10;
 const ABILITY_INSTABUILD: u32 = 1 << 11;
 const ABILITY_NO_CLIP: u32 = 1 << 17;
+/// What an operator has on top: operator commands and teleporting.
+pub const ABILITY_OPERATOR: u32 = (1 << 6) | (1 << 7);
 /// Every ability there is (up to vertical fly speed): a base layer sets them all, as BDS's does.
 pub const ABILITY_ALL: u32 = (1 << 20) - 1;
 

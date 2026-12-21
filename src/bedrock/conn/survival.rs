@@ -1144,14 +1144,16 @@ impl Conn {
     /// The player's own abilities, from its game mode: one base layer that sets every ability.
     pub(super) fn send_abilities(&mut self) {
         let (id, values) = (self.id, ability_values(self.gamemode));
+        // Member with normal commands, or operator (the commands side knows the level).
+        let (player, command, extra) = self.view.permissions();
         self.send(UPDATE_ABILITIES, |b| {
             b.i64_le(id as i64);
-            b.u8(1); // player permissions: member
-            b.u8(0); // command permissions: normal
+            b.u8(player);
+            b.u8(command);
             b.uvar(1);
             b.u16_le(1); // base layer
             b.u32_le(ABILITY_ALL);
-            b.u32_le(values);
+            b.u32_le(values | extra);
             b.f32_le(0.05); // fly speed
             b.f32_le(1.0); // vertical fly speed
             b.f32_le(0.1); // walk speed

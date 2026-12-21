@@ -32,10 +32,11 @@ teleporting, carried blocks) and endermites, slimes and magma cubes (splitting),
 (swimming, tridents), zombie villagers (curing, infecting villagers), zombified piglins
 (group anger), witches (potions), phantoms and silverfish (infested blocks), blazes and
 ghasts (fireballs you can bat back), striders (walking on lava, shivering out of it, their
-piglin and baby riders), saddles on pigs and striders, the ender dragon, natural spawning,
-riding and jockeys.
+piglin and baby riders), saddles on pigs and striders, hoglins (charging and tossing,
+breeding, fleeing from warped fungus, turning into zoglins outside the Nether) and zoglins,
+the ender dragon, natural spawning, riding and jockeys.
 
-- [ ] Nether mobs: piglins and bartering, piglin brutes, hoglins, zoglins
+- [ ] Nether mobs: piglins and bartering, piglin brutes
 - [ ] Illagers and raids: pillagers, vindicators, evokers (fangs and vexes), illusioners,
   ravagers, patrols, Bad Omen and village raids
 - [ ] Water mobs: guardians, elder guardians, dolphins, squid, glow squid, cod, salmon,
@@ -120,6 +121,8 @@ riding and jockeys.
 - [x] Command blocks (impulse, chain and repeating) with their editor on Java and Bedrock,
   and the game rules command_blocks_work, command_block_output, block_drops and
   respawn_radius (new players scatter around the world spawn)
+- [x] Scoreboard criteria for deaths, kills and team kills, and for a player's health, food,
+  air, armor, experience and level; killed mobs lose their scores and leave their team
 - [ ] Structure blocks (saving and loading structures) and the jigsaw block editor
 - [x] `/item` with chiseled bookshelves, decorated pots, shelves and jukeboxes
 - [ ] Selectors finding mobs in other dimensions

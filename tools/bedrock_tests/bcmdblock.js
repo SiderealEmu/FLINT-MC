@@ -2,7 +2,7 @@
 // command block is sent its block actor and the editor (ContainerOpen, type command
 // block), the editor's packet (CommandBlockUpdate) sets the command, the mode and the
 // options, the block then runs, and a player who is no operator gets neither the editor
-// nor a say in the block.
+// nor a say in the block. Operators are told so in their abilities, also after /op.
 // The server runs in creative mode with ops.json naming CmdOp:
 //   [{"uuid":"00000000-0000-0000-0000-000000000000","name":"CmdOp","level":4,"bypassesPlayerLimit":false}]
 // usage: node bcmdblock.js <port>
@@ -89,6 +89,17 @@ async function main() {
   check('chain, conditional, needs redstone, no output tracking', val(a, 'LPCommandMode') === 2 && val(a, 'LPCondionalMode') === 1 && val(a, 'LPRedstoneMode') === 1 && val(a, 'TrackOutput') === 0 && val(a, 'LastOutput') === '', short(a))
   r = await run(`/data get block ${x} ${y} ${z} Command`, 500)
   check('the Java data holds the same command', r.some(t => t.includes('say chained')), short(r))
+
+  // The permission levels and the operator abilities travel in UpdateAbilities, and
+  // follow /op and /deop.
+  const perms = c => { const a = c.got.update_abilities || [], l = a[a.length - 1]; return l && [l.permission_level, l.command_permission] }
+  const opAbility = c => { const a = c.got.update_abilities || [], l = a[a.length - 1]; return short(l && l.abilities) }
+  check('the operator is told it is one', short(perms(op)) === short(['operator', 'operator']) && opAbility(op).includes('operator'), short(perms(op)) + ' ' + opAbility(op))
+  check('the other player is a member', short(perms(guest)) === short(['member', 'normal']), short(perms(guest)))
+  await run('/op CmdGuest', 600)
+  check('/op makes a player an operator at once', short(perms(guest)) === short(['operator', 'operator']), short(perms(guest)))
+  await run('/deop CmdGuest', 600)
+  check('/deop takes it away again', short(perms(guest)) === short(['member', 'normal']), short(perms(guest)))
 
   await run(`/setblock ${x} ${y} ${z} air`); await run('/scoreboard objectives remove cbb')
   let fails = 0
