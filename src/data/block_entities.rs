@@ -166,6 +166,7 @@ pub static BLOCK_ENTITY_OF: &[(&str, &str)] = &[
     ("test_instance_block", "test_instance_block"),
     ("trapped_chest", "trapped_chest"),
     ("trial_spawner", "trial_spawner"),
+    ("vault", "vault"),
     ("warped_hanging_sign", "hanging_sign"),
     ("warped_shelf", "shelf"),
     ("warped_sign", "sign"),

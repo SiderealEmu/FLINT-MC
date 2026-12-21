@@ -135,8 +135,12 @@ mod bed;
 mod gateway;
 mod gameevent;
 mod spawners;
+mod trial;
+mod vault;
 #[cfg(test)]
 mod spawners_tests;
+#[cfg(test)]
+mod trial_tests;
 mod sculk;
 #[cfg(test)]
 mod gameevent_tests;
@@ -2417,6 +2421,10 @@ impl Sim {
             }
             let may_build = self.players.get(&id).is_some_and(|p| p.gamemode != 2);
             if self.redstone_use([x, y, z], clicked, may_build) {
+                return;
+            }
+            if self.vault_use(id, slot, [x, y, z], clicked) {
+                self.broadcast(Event::Swing { id });
                 return;
             }
             if self.bell_use([x, y, z], clicked, face, cursor[1] as f64) {

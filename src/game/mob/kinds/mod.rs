@@ -136,6 +136,10 @@ pub enum Kind {
     Projectile(Box<super::projectile::Proj>),
     /// Area effect clouds (`mob::cloud`).
     Cloud(Box<super::cloud::Cloud>),
+    /// Ominous item spawners (`mob::ominous`): the tick of their life at which the item goes.
+    ItemSpawner {
+        after: i64,
+    },
     /// Lightning bolts (`mob::lightning`).
     Lightning(Box<super::lightning::Bolt>),
     /// The ender dragon's phases, body parts and flight history (`mob::dragon`).
@@ -747,6 +751,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::LIGHTNING_BOLT => return &super::lightning::LIGHTNING,
         id::ENDER_DRAGON => return &super::dragon::DRAGON,
         id::END_CRYSTAL => return &super::crystal::CRYSTAL,
+        id::OMINOUS_ITEM_SPAWNER => return &super::ominous::ITEM_SPAWNER,
         _ => {}
     }
     if super::types::get(ty).is_a(super::types_gen::base::ANIMAL) {
