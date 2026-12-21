@@ -311,6 +311,9 @@ pub trait Host {
     }
     fn get_block(&mut self, pos: BlockPos) -> String;
     fn set_block(&mut self, pos: BlockPos, block: &str) -> Result<(), String>;
+    fn set_block_property(&mut self, pos: BlockPos, name: &str, value: &str) -> Result<(), String> {
+        Err("not supported".into())
+    }
     fn break_block(&mut self, pos: BlockPos, drops: bool) -> bool {
         false
     }

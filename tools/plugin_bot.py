@@ -498,10 +498,11 @@ def gems(op, user, out, host, port):
     spare = lambda n: f'instrument=harp,note={n},powered=true'
     cutter, pillar = 'gems:block/gem_cutter', 'gems:block/ruby_pillar'
     turns = [{}, {'y': 90}, {'y': 180}, {'y': 270}, {'x': 270}, {'x': 90}]
-    want = {spare(0): {'model': 'gems:block/crusher'}}
-    want.update({spare(1 + k): {'model': cutter, **t} for k, t in enumerate(turns)})
-    want.update({spare(7): {'model': 'gems:block/ruby_block'}, spare(8): {'model': 'gems:block/ruby_ore'},
-                 spare(9): {'model': pillar, 'x': 90, 'y': 90}, spare(10): {'model': pillar}, spare(11): {'model': pillar, 'x': 90}})
+    # (The crusher has two, dark and lit, with a model each.)
+    want = {spare(0): {'model': 'gems:block/crusher'}, spare(1): {'model': 'gems:block/crusher-1'}}
+    want.update({spare(2 + k): {'model': cutter, **t} for k, t in enumerate(turns)})
+    want.update({spare(8): {'model': 'gems:block/ruby_block'}, spare(9): {'model': 'gems:block/ruby_ore'},
+                 spare(10): {'model': pillar, 'x': 90, 'y': 90}, spare(11): {'model': pillar}, spare(12): {'model': pillar, 'x': 90}})
     got = {k: v for k, v in states.items() if v.get('model') != 'minecraft:block/note_block'}
     expect(len(states) == 1350 and got == want,
            f'each block state has a note block state of its own in the pack, turned the way it faces; the others stay note blocks ({len(states)} states, {got})')
@@ -925,6 +926,9 @@ def crusher(op):
     op.run('tp PlugOp 72.5 %d 100.5 -90 0' % fy, 0.4)
     at, above, below = (x + 2, fy + 1, z), (x + 2, fy + 2, z), (x + 2, fy, z)
     op.run('clear'); op.run('kill @e[type=item]')
+    op.events.clear()
+    op.run('setblock %d %d %d minecraft:note_block' % at)
+    harp = (updates(op, at) or [0])[-1]
     op.run('setblock %d %d %d gems:crusher' % at)
     op.run('item replace entity PlugOp hotbar.0 with gems:ruby_ore 2')
     op.pk.clear()
@@ -933,9 +937,14 @@ def crusher(op):
     win, stacks, _ = screen(op)
     expect(opened == [(win, 1, 'Gem Crusher')] and len(stacks) == 54 and stacks[45][1] == 2 and not any(s[1] for s in stacks[:18]),
            f'a block that holds items opens as a chest of its two rows with its name ({opened}, {len(stacks)}, {stacks[45:46]})')
-    op.pk.clear()
+    op.pk.clear(); op.events.clear()
     op.click(45, 0, 1); op.pump(2.6)                    # shift-click the ore in; a second for each
     rows = {i: (s[1], s[2].get('custom_data', {}).get('flint:item')) for i, s in slot_updates(op, win)}
+    # It is `lit=true` while it works. (The pack shows it on the powered harp's first two
+    # notes, which come just before the same notes unpowered.)
+    dark, glow = harp - 1, harp + 1
+    seen, still = updates(op, at), passed(op, 'if block %d %d %d gems:crusher[lit=false]' % at)
+    expect(seen == [glow, dark] and still, f'the block glows while it works and keeps its items ({seen}, {[glow, dark]}, {still})')
     expect(rows.get(0, (0, None))[0] == 0 and rows.get(9) == (6, 'gems:ruby'), f'the plugin crushes what is put in, seen on the open screen ({rows})')
     op.click(9, 0, 1); op.pump(0.4)
     op.close(); op.pump(0.2)

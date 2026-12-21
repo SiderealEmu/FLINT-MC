@@ -2216,6 +2216,25 @@ impl pl::Host for Sim {
         Ok(())
     }
 
+    fn set_block_property(&mut self, pos: pl::BlockPos, name: &str, value: &str) -> Result<(), String> {
+        let at = self.plug_block(pos)?;
+        let old = self.bs(at);
+        let block = registry().block_of(old);
+        let Some(property) = block.props.iter().find(|p| p.name == name) else {
+            return Err(format!("{} has no property {name}", block.id()));
+        };
+        if !property.values.contains(&value) {
+            return Err(format!("the property {name} of {} cannot be {value}: it is one of {}", block.id(), property.values.join(", ")));
+        }
+        let state = crate::game::kind::set_str(old, name, value);
+        if state != old {
+            // (The same block as before: what it holds stays.)
+            self.set_block_flags(at, state, update::fl::ALL);
+            self.send_block_changes();
+        }
+        Ok(())
+    }
+
     fn break_block(&mut self, pos: pl::BlockPos, drops: bool) -> bool {
         let Ok(at) = self.plug_block(pos) else { return false };
         let broke = self.destroy_block_world(at, drops, 512);

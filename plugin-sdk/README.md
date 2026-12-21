@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.20.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.21.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Writing a plugin in Rust
@@ -223,7 +223,7 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
   your own into the world and turn them (see [models](#models-that-turn-and-spin)).
 - **Effects:** `add_effect`, `remove_effect`, `clear_effects`, `effects`, for players and
   mobs (`Effect::new("minecraft:speed", seconds, amplifier)`).
-- **Blocks:** `get_block`, `set_block`, `break_block` (with or without drops),
+- **Blocks:** `get_block`, `set_block`, `set_block_property`, `break_block` (with or without drops),
   `block_data` and `merge_block_data` (signs, spawners and other block entities),
   `container` and `set_container_slot` (chests, barrels, hoppers, furnaces, and blocks of
   your own that hold items),
@@ -676,6 +676,35 @@ the head while the screen is open, as for [item menus](#menus-and-the-screen). I
 always has three rows or six: slots in rows the block does not have take nothing. Do not give
 a block fewer slots in a new version of a plugin: what was in the last ones is lost.
 
+**Blocks with a property of their own.** A machine that glows while it works, a plant that
+grows, a valve that is open or shut: `property` gives a block a property with 2 to 16
+values, each with the pictures, model and light it has then.
+
+```rust
+CustomBlock::new("crusher", "Gem Crusher", include_bytes!("../assets/crusher.png"))
+    .top(include_bytes!("../assets/crusher_top.png"))
+    .holds(BlockHolds::chest(2).takes(0..9).gives(9..18))
+    .property("lit", [
+        BlockValue::new("false"),
+        BlockValue::new("true")
+            .texture(include_bytes!("../assets/crusher_lit.png"))
+            .top(include_bytes!("../assets/crusher_top_lit.png"))
+            .light(7),
+    ])
+```
+
+- The block is placed with the first value. `server::set_block_property(pos, "lit", "true")`
+  changes it. It stays the same block: the way it is turned, the items it holds, an open
+  screen and the redstone it gives stay as they are. (The call works on vanilla's blocks too:
+  `("lit", "true")` on a furnace, `("open", "true")` on a door.)
+- Its id says which value it has, in events, commands and `server::get_block`:
+  `gems:crusher[lit=true]`. `block_property(&block, "lit")` reads it.
+- What a value does not say is as the block itself says. The item looks like the first value.
+- Names are lowercase letters, digits and `_`. `facing`, `axis` and `waterlogged` are taken.
+- A block has a state for each value in each way it can be turned, and each of them counts
+  against the limits below. For something with many looks, such as a gauge's needle, let a
+  [model of your own](#models-that-turn-and-spin) stand on the block instead.
+
 How they reach players, with nothing installed on their side:
 
 - **Bedrock** players get real blocks of their own. The server names them when a player
@@ -693,9 +722,10 @@ What follows from that on Java, for a game with nothing installed:
 
 - A server holds at most 1,325 plugin block states: that is how many note block states
   are spare. A block that turns uses one for each way (three for an axis, four or six
-  for a front). More are left out with an error in the log. Blocks light goes through
+  for a front), times the values of a property of its own. More are left out with an error in the log. Blocks light goes through
   have 182 states of their own, spare states of leaves; an unseen block needs only one
-  of them, whatever ways it turns (an unseen rod one for each axis it can lie along).
+  of them for each value, whatever ways it turns (an unseen rod one for each axis it can
+  lie along).
 - A block light goes through is a leaf block to the player's game, which shows in small
   ways: water drips from under it in the rain, a leaf may fall from one now and then
   (never from the first 13 states of a server), the bits that fly when it breaks may be
@@ -741,8 +771,8 @@ Good to know:
   also with an error. Vanilla items are named in full: `minecraft:diamond`.
 - A solid block whose picture has clear places gets a warning in the log: it probably
   wants `see_through()`.
-- Not yet: shapes other than the cube, slab and rod, states other than the way a block
-  turns, slabs in the upper half, blocks that stand in water, blocks that keep data other
+- Not yet: shapes other than the cube, slab and rod, more than one property of a block's
+  own, slabs in the upper half, blocks that stand in water, blocks that keep data other
   than items (keep it in the plugin's store), and a block's own behaviour beyond the events.
 - Checked so far with scripted clients of both editions: they place the blocks (a block
   that turns facing them), read the states and ids the server sends, dig them and
@@ -1269,7 +1299,7 @@ The [`examples/`](examples) folder shows all of this.
   block of ruby, a ruby pillar that lies like a log, a gem cutter that faces the player
   who placed it (with a ruby cog on its front that spins while it cuts, and `/gems cog`
   for one over your head) and, powered, digs the block in front of it into the chest behind
-  it, a gem crusher that holds items, works with hoppers and makes rubies of ruby ore, a ruby grate one can see through, a drive shaft that is not
+  it, a gem crusher that holds items, works with hoppers, glows while it works and makes rubies of ruby ore, a ruby grate one can see through, a drive shaft that is not
   drawn itself but has a rod turning in its place, an icon that `/gems count` puts into its answer, and `/gems look`, which tells what
   you point at. Who may hand out
   gems is a permission of its own, and its recipes turn rubies into blocks and back,

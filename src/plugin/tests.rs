@@ -211,6 +211,16 @@ impl Host for Mock {
         self.blocks.insert((pos.x, pos.y, pos.z), block.into());
         Ok(())
     }
+    /// (Its crusher is the only block here with a property.)
+    fn set_block_property(&mut self, pos: BlockPos, name: &str, value: &str) -> Result<(), String> {
+        let block = self.blocks.get_mut(&(pos.x, pos.y, pos.z)).filter(|b| b.starts_with("gems:crusher")).ok_or("no such property")?;
+        let new = format!("gems:crusher[{name}={value}]");
+        if *block != new {
+            *block = new;
+            self.log.push(format!("{name}={value}"));
+        }
+        Ok(())
+    }
     fn spawn_location(&self) -> Location {
         at(0.5, -60.0, 0.5)
     }
@@ -680,15 +690,18 @@ fn plugins_bring_their_own_items() {
             "gems:ruby_rod"
         ]
     );
-    assert_eq!(content::plugin_states(&reg.blocks).len(), 1 + 3 + 6 + 4 + 1 + 1 + 1 + 3 + 3, "a state for each way a block turns");
+    assert_eq!(content::plugin_states(&reg.blocks).len(), 2 + 3 + 6 + 4 + 1 + 1 + 1 + 3 + 3, "a state for each way a block turns, and two of the crusher");
     // The rod and the pedestal are smaller than a cube, so light goes through them.
-    let of = |id: &str| reg.block(id).map(|b| (b.look, b.shape, b.geometry.as_str(), b.render)).unwrap();
+    let of = |id: &str| reg.block(id).map(|b| (b.look, b.shape, b.drawn[0].geometry.as_str(), b.drawn[0].render)).unwrap();
     use crate::data::blocks::{Look, Shape};
     assert_eq!(of("gems:ruby_rod"), (Look::SeeThrough, Shape::Rod, "geometry.flint_rod", "opaque"));
     assert_eq!(of("gems:pedestal"), (Look::SeeThrough, Shape::Slab, "geometry.flint_gems_pedestal", "opaque"));
     assert_eq!(of("gems:drive_shaft"), (Look::Unseen, Shape::Rod, "geometry.flint_gems_shaft", "opaque"));
     // The grate's picture has holes; the drive shaft's (on its item) has none.
-    assert_eq!((reg.block("gems:ruby_grate").unwrap().render, reg.block("gems:drive_shaft").unwrap().render), ("alpha_test_single_sided", "opaque"));
+    assert_eq!(
+        (reg.block("gems:ruby_grate").unwrap().drawn[0].render, reg.block("gems:drive_shaft").unwrap().drawn[0].render),
+        ("alpha_test_single_sided", "opaque")
+    );
     assert!(reg.item("gems:ruby_ore").unwrap().block.is_some(), "a block comes with its item");
     // The pictures the plugin carries end up in each edition's pack.
     let java = zip::read(&reg.java.zip);
@@ -890,15 +903,20 @@ fn plugins_bring_their_own_items() {
             std::thread::sleep(Duration::from_millis(50));
             rt.tick(g);
         }
-        g.take().into_iter().filter(|l| l.starts_with("slot")).collect::<Vec<_>>()
+        g.take().into_iter().filter(|l| l.starts_with("slot") || l.starts_with("lit")).collect::<Vec<_>>()
     };
     rt.on_contents_change(&mut g, crusher, "gems:crusher");
     rt.on_contents_change(&mut g, crusher, "gems:crusher"); // (it is at work already)
-    assert_eq!(work(&mut rt, &mut g, 45), ["slot 2 gems:ruby_ore 1", "slot 17 gems:ruby 62"], "and then it is full");
+    assert_eq!(work(&mut rt, &mut g, 45), ["lit=true", "slot 2 gems:ruby_ore 1", "slot 17 gems:ruby 62", "lit=false"], "and then it is full");
     // Someone takes the rubies out: it goes on. With no ore left it stops.
     g.held.get_mut(&(4, -60, 4)).unwrap()[17] = None;
     rt.on_contents_change(&mut g, crusher, "gems:crusher");
-    assert_eq!(work(&mut rt, &mut g, 45), ["slot 2 -", "slot 17 gems:ruby 3"]);
+    assert_eq!(work(&mut rt, &mut g, 45), ["lit=true", "slot 2 -", "slot 17 gems:ruby 3", "lit=false"]);
+    // It is dark again too when somebody takes the ore out while it works.
+    g.held.get_mut(&(4, -60, 4)).unwrap()[2] = Some(stack("gems:ruby_ore", 1));
+    rt.on_contents_change(&mut g, crusher, "gems:crusher[lit=false]");
+    g.held.get_mut(&(4, -60, 4)).unwrap()[2] = None;
+    assert_eq!(work(&mut rt, &mut g, 25), ["lit=true", "lit=false"]);
     // Another block's items are none of its business.
     rt.on_contents_change(&mut g, crusher, "other:crate");
     assert!(work(&mut rt, &mut g, 3).is_empty());
@@ -1262,7 +1280,7 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.20.0", b"flint:plugin/server@0.20.9");
+    let (from, to) = (b"flint:plugin/server@0.21.0", b"flint:plugin/server@0.21.9");
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -1278,7 +1296,7 @@ fn bad_plugin_files_are_refused() {
     let load = |name: &str| load_one(&engine, &linker, &dir, &dir.join(name), 10, &settings(&dir)).map(|p| p.info.id);
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.20.9, but this server has 0.20.0");
+    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.21.9, but this server has 0.21.0");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only the first hello loads, and the rest is skipped.

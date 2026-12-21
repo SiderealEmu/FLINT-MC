@@ -614,12 +614,16 @@ async function gemCrusher(c, run, reg, eye) {
     && content.input.length === 18 && content.input.every(i => i.network_id === 0), short(open) + ' ' + short(chest) + ' ' + content.input.length)
   // The ore goes into the upper row; the third row of the screen is not there.
   const beyond = await request({ type_id: 'place', legacy_type_id: 1, count: 1, source: slot('hotbar', 0, ore.item.stack_id || 0), destination: slot('container', 20, 0) })
-  c.got.inventory_slot = []
+  c.got.inventory_slot = []; c.got.update_block = []
   const put = await request({ type_id: 'place', legacy_type_id: 1, count: 2, source: slot('hotbar', 0, ore.item.stack_id || 0), destination: slot('container', 0, 0) })
   await sleep(2600)
   const rubies = (c.got.inventory_slot || []).filter(p => p.window_id === open.window_id && p.slot === 9).pop() || { item: {} }
   check('the ore a Bedrock player puts in is crushed, and a slot it does not have takes nothing', beyond === 'error' && put === 'ok' && rubies.item.network_id === idOf('gems:ruby') && rubies.item.count === 6,
     beyond + ' ' + put + ' ' + short(c.got.inventory_slot))
+  const glow = (c.got.update_block || []).filter(p => same(p.position, spot) && p.layer === 0).map(p => p.block_runtime_id >>> 0)
+  const states = ['true', 'false'].map(v => blockHashState('gems:crusher', 'flint:lit', v))
+  const nbt = ((((c.got.start_game || [])[0] || {}).block_properties || []).find(b => b.name === 'gems:crusher') || {}).state
+  check('the crusher is lit while it works and dark again after', short(glow) === short(states) && short(nbt).length > 0 && JSON.stringify(nbt).includes("query.block_state('flint:lit') == 'true'"), short(glow) + ' ' + short(states))
   const took = await request({ type_id: 'place', legacy_type_id: 1, count: 6, source: slot('container', 9, rubies.item.stack_id || 0), destination: slot('hotbar', 3, 0) })
   c.got.update_block = []
   c.queue('container_close', { window_id: open.window_id, window_type: 'container', server: false })

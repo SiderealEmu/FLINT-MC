@@ -671,6 +671,58 @@ fn a_plugin_block_that_holds_items_opens_and_keeps_them() {
     assert!(s.world.block_entity(0, -60, 0).is_none());
 }
 
+/// A plugin changes the property its block has of its own: the rest of the state, the items
+/// and an open screen stay, and the light follows.
+#[test]
+fn a_plugin_block_changes_its_own_property_and_stays_itself() {
+    use crate::data::blocks::TEST_BIN;
+    use crate::plugin::Host;
+    let _content = with_test_blocks();
+    let mut s = sim("plugin_block_property");
+    let (id, _rx) = join(&mut s, [2.5, -60.0, 0.5]);
+    mode(&mut s, id, 0);
+    let at = [0, -60, 0];
+    // Placed by a player it faces them, with the property's first value.
+    let c = content::get().unwrap();
+    hold(&mut s, id, c.block_item(c.block(TEST_BIN).unwrap()));
+    s.use_item_on(id, 0, 0, -61, 0, 1, [0.5, 1.0, 0.5], false);
+    let placed = s.bs(at);
+    assert_eq!(registry().block_of(placed).name, TEST_BIN);
+    assert_eq!(registry().prop(placed, "lit"), Some("false"));
+    let way = registry().prop(placed, "facing").unwrap();
+
+    let pos = crate::plugin::BlockPos { dimension: crate::plugin::Dimension::Overworld, x: 0, y: -60, z: 0 };
+    s.console_command("item replace block 0 -60 0 container.4 with minecraft:apple 5", false);
+    s.use_item_on(id, 0, 0, -60, 0, 5, [1.0, 0.5, 0.5], false);
+    assert_eq!(s.players[&id].menu.sources.len(), 1);
+    let light = |s: &Sim| s.world.block_light(1, -60, 0);
+    assert_eq!(light(&s), 0);
+    s.set_block_property(pos, "lit", "true").unwrap();
+    let lit = s.bs(at);
+    assert_eq!((registry().block_of(lit).name, registry().prop(lit, "lit"), registry().prop(lit, "facing")), (TEST_BIN, Some("true"), Some(way)));
+    assert_eq!(s.get_block(pos), format!("{TEST_BIN}[facing={way},lit=true]"));
+    assert_eq!(light(&s), 8, "one less than the block gives off");
+    s.check_screens();
+    assert_eq!(s.players[&id].menu.sources.len(), 1, "its screen stays open");
+    assert_eq!(inside(&mut s, at), [(4, "minecraft:apple".to_string(), 5)]);
+    s.close_screen(id, true);
+    s.set_block_property(pos, "lit", "false").unwrap();
+    assert_eq!((s.bs(at), light(&s)), (placed, 0));
+    assert_eq!(inside(&mut s, at), [(4, "minecraft:apple".to_string(), 5)]);
+
+    // Vanilla's blocks too, and nothing that is not there.
+    s.set_block_flags([4, -60, 0], st("furnace", &[]), fl::ALL);
+    let furnace = crate::plugin::BlockPos { x: 4, ..pos };
+    s.set_block_property(furnace, "lit", "true").unwrap();
+    assert_eq!(registry().prop(s.bs([4, -60, 0]), "lit"), Some("true"));
+    let why = s.set_block_property(pos, "age", "1").unwrap_err();
+    assert_eq!(why, "flint_test:wood_bin has no property age");
+    let why = s.set_block_property(pos, "lit", "maybe").unwrap_err();
+    assert_eq!(why, "the property lit of flint_test:wood_bin cannot be maybe: it is one of false, true");
+    let why = s.set_block_property(crate::plugin::BlockPos { x: 9, ..pos }, "lit", "true").unwrap_err();
+    assert_eq!(why, "minecraft:air has no property lit");
+}
+
 /// Hoppers fill the slots a plugin says are for that and empty the others.
 #[test]
 fn hoppers_fill_and_empty_a_plugin_block() {

@@ -337,9 +337,12 @@ side ([guide](plugin-sdk/README.md)).
   slots the plugin says, comparators, `/item` and `/data` read them, the world keeps them
   and they spill when the block breaks, on both editions; the plugin hears when what they
   hold changes. Tested with scripted clients.
+- [x] Plugin blocks with a property of their own (lit or not, growth stages): each value
+  has its own pictures, model and light, and the block keeps the items it holds when it
+  changes. Tested with scripted clients of both editions.
 - [ ] Plugin entities that hoppers can feed, plugin fluids, moving structures
-- [ ] More shapes for plugin blocks (upper slabs, posts, panels), states other than the way
-  they turn, blocks that stand in water, blocks that keep data other than items
+- [ ] More shapes for plugin blocks (upper slabs, posts, panels), more than one property
+  of a block's own, blocks that stand in water, blocks that keep data other than items
 - [x] Plugin items that are food, tools and weapons, or armour: they work like the
   vanilla item they are modelled on, with the plugin's own numbers, on both editions.
   Tested with scripted clients.

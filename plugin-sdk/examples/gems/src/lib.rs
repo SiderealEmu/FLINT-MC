@@ -99,24 +99,30 @@ struct Gems {
 
 impl Gems {
     /// Set a gem crusher to work on its next ore, unless it is at work already or has none.
+    /// It glows while it works.
     fn crush(&mut self, pos: BlockPos) {
+        if self.crushing.values().any(|p| *p == pos) {
+            return;
+        }
         let ready = server::container(pos).is_some_and(|slots| next_ore(&slots).is_some());
-        if ready && !self.crushing.values().any(|p| *p == pos) {
+        if ready {
             self.crushing.insert(server::schedule(CRUSH, 0), pos);
         }
+        let _ = server::set_block_property(pos, "lit", if ready { "true" } else { "false" });
     }
 
     /// An ore is crushed (if it is still there): its rubies take its place, one row down.
     fn crushed(&mut self, pos: BlockPos) {
         let Some(slots) = server::container(pos).filter(|_| server::get_block(pos).starts_with(CRUSHER)) else { return };
-        let Some((ore, out)) = next_ore(&slots) else { return };
-        let left = slots[ore].clone().map(|s| ItemStack { count: s.count - 1, ..s }).filter(|s| s.count > 0);
-        let rubies = slots[out].as_ref().map_or(0, |s| s.count) + CRUSHED;
-        let _ = server::set_container_slot(pos, ore as u32, left.as_ref());
-        let _ = server::set_container_slot(pos, out as u32, Some(&ItemStack::new(RUBY, rubies)));
-        let top = Location { y: pos.y as f64 + 1.1, ..middle(pos) };
-        server::play_sound("minecraft:block.grindstone.use", top, 0.5, 1.4, None);
-        let _ = server::spawn_particle("minecraft:crit", top, 8, Vec3 { x: 0.25, y: 0.1, z: 0.25 }, 0.1, None);
+        if let Some((ore, out)) = next_ore(&slots) {
+            let left = slots[ore].clone().map(|s| ItemStack { count: s.count - 1, ..s }).filter(|s| s.count > 0);
+            let rubies = slots[out].as_ref().map_or(0, |s| s.count) + CRUSHED;
+            let _ = server::set_container_slot(pos, ore as u32, left.as_ref());
+            let _ = server::set_container_slot(pos, out as u32, Some(&ItemStack::new(RUBY, rubies)));
+            let top = Location { y: pos.y as f64 + 1.1, ..middle(pos) };
+            server::play_sound("minecraft:block.grindstone.use", top, 0.5, 1.4, None);
+            let _ = server::spawn_particle("minecraft:crit", top, 8, Vec3 { x: 0.25, y: 0.1, z: 0.25 }, 0.1, None);
+        }
         self.crush(pos);
     }
 }
@@ -335,13 +341,24 @@ impl Plugin for Gems {
                     .shape(BlockShape::Slab),
             )
             // It holds items: two rows of slots that open like a chest. Hoppers put items in
-            // the upper row only and take them from the lower row only.
+            // the upper row only and take them from the lower row only. While it works it is
+            // `lit=true`, with pictures of its own and some light.
             .block(
                 CustomBlock::new("crusher", "Gem Crusher", include_bytes!("../assets/crusher.png"))
                     .top(include_bytes!("../assets/crusher_top.png"))
                     .hardness(3.5)
                     .needs(ToolLevel::Wood)
-                    .holds(BlockHolds::chest(2).takes(0..9).gives(9..18)),
+                    .holds(BlockHolds::chest(2).takes(0..9).gives(9..18))
+                    .property(
+                        "lit",
+                        [
+                            BlockValue::new("false"),
+                            BlockValue::new("true")
+                                .texture(include_bytes!("../assets/crusher_lit.png"))
+                                .top(include_bytes!("../assets/crusher_top_lit.png"))
+                                .light(7),
+                        ],
+                    ),
             )
             // A picture for text: the ruby again, as tall as a line.
             .icon(CustomIcon::new("gem", include_bytes!("../assets/ruby.png")))

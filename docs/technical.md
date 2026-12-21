@@ -692,7 +692,10 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   step is due. A plugin block can hold items too: it then has a block entity whose type is
   the block's own id, saved with the chunk and never sent to clients, and goes through the
   same code as chests for screens, hoppers, comparators, commands and spilling. The plugin
-  is told once a tick of the blocks whose items changed, in a fixed order.
+  is told once a tick of the blocks whose items changed, in a fixed order. A block can
+  have one property of its own (`lit`, `age`) beside the way it is turned, with pictures, a
+  model and light for each value: they are states like any other in the block tables, each
+  with a carrier of its own on Java and a permutation of the block's definition on Bedrock.
   A plugin also says what it wants on a player's screen without knowing the edition. A
   form (a menu of buttons, a yes-or-no question, or fields to fill in: text, a switch, a
   choice, a slider) is sent as a Bedrock form or as a Java dialog built for that one
@@ -1518,7 +1521,7 @@ identity, so a login naming a player who is already on the console is taken as a
   sooner than the block allows; a grate and a drive shaft that is not drawn are sent as leaf
   states the pack gives their models, real leaves never are, and a rod turns in the
   shaft's place until it is broken; a gem crusher opens as a chest with its name, crushes
-  the ore put into it while its screen is open, is filled and emptied by hoppers and goes on
+  the ore put into it while its screen is open and glows meanwhile, is filled and emptied by hoppers and goes on
   with its work after a reload; on Bedrock the blocks are in StartGame's block list
   with their look, hardness and tool, their textures and sounds are in the pack, their
   items are block items, placing sends the block's own id and digging takes its own

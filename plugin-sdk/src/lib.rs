@@ -51,12 +51,12 @@ pub mod bindings {
 
 pub use bindings::flint::plugin::types::{
     ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockHolds, BlockInfo, BlockLook, BlockMaterial, BlockPos,
-    BlockShape, BlockTurn, Book, BossBar, BrewingInput, ButtonForm, ChatOutcome, ChunkPos, CommandSender, CommandSpec, ConfirmForm, Content, CookingInput,
-    CookingStation, CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe, DbRows, DbValue, Dimension, Direction, DropdownField, Edition, Effect,
-    Enchantment, Entity, ExplodeOutcome, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, InputForm,
-    ItemBehaviour, ItemMenu, ItemStack, Location, LogLevel, LoginOutcome, LootChange, LootEdit, LootEntry, LootPool, MenuClick, MenuItem, ModelAxis, ModelPose,
-    Outcome, PermissionSpec, Player, PluginInfo, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ServerInfo, ShapedInput, SignOutcome,
-    SliderField, SmithingInput, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Vec3, Weather,
+    BlockProperty, BlockShape, BlockTurn, BlockValue, Book, BossBar, BrewingInput, ButtonForm, ChatOutcome, ChunkPos, CommandSender, CommandSpec, ConfirmForm,
+    Content, CookingInput, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe, DbRows, DbValue, Dimension, Direction,
+    DropdownField, Edition, Effect, Enchantment, Entity, ExplodeOutcome, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand, HttpRequest,
+    HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, Location, LogLevel, LoginOutcome, LootChange, LootEdit, LootEntry, LootPool, MenuClick,
+    MenuItem, ModelAxis, ModelPose, Outcome, PermissionSpec, Player, PluginInfo, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ServerInfo,
+    ShapedInput, SignOutcome, SliderField, SmithingInput, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Vec3, Weather,
 };
 
 /// What a plugin can ask of the server.
@@ -69,12 +69,13 @@ pub mod prelude {
     pub use crate::server;
     pub use crate::{
         ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrops, BlockHolds, BlockInfo, BlockLook, BlockMaterial, BlockPos, BlockShape,
-        BlockTurn, Book, BossBar, ChatOutcome, ChunkPos, Command, CommandSender, Content, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomModel,
-        CustomRecipe, DbRows, DbValue, Dimension, Direction, Edition, Effect, Enchantment, Entity, ExplodeOutcome, FoodSpec, Form, FormResponse, FormValue,
-        GameMode, Hand, HttpRequest, HttpResponse, ItemMenu, ItemStack, Location, LoginOutcome, LootChange, LootPool, MenuClick, ModelAxis, ModelPose, Outcome,
-        Player, Plugin, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, SignOutcome, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Vec3, Weather,
+        BlockTurn, BlockValue, Book, BossBar, ChatOutcome, ChunkPos, Command, CommandSender, Content, CookingStation, CustomBlock, CustomIcon, CustomItem,
+        CustomModel, CustomRecipe, DbRows, DbValue, Dimension, Direction, Edition, Effect, Enchantment, Entity, ExplodeOutcome, FoodSpec, Form, FormResponse,
+        FormValue, GameMode, Hand, HttpRequest, HttpResponse, ItemMenu, ItemStack, Location, LoginOutcome, LootChange, LootPool, MenuClick, ModelAxis,
+        ModelPose, Outcome, Player, Plugin, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, SignOutcome, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier,
+        Vec3, Weather,
     };
-    pub use crate::{db, http, permission};
+    pub use crate::{block_property, db, http, permission};
 }
 
 /// Formatting codes for messages (both editions show them).
@@ -763,6 +764,52 @@ impl BlockHolds {
     }
 }
 
+impl BlockValue {
+    /// A value of a block's own property ([`CustomBlock::property`]). The block looks and
+    /// shines as it does by itself, but for what you give here.
+    pub fn new(name: &str) -> BlockValue {
+        BlockValue { name: name.to_string(), texture: None, top: None, bottom: None, front: None, model: None, light: None }
+    }
+    /// Another picture for the sides then (PNG file bytes).
+    pub fn texture(mut self, texture: &[u8]) -> BlockValue {
+        self.texture = Some(texture.to_vec());
+        self
+    }
+    /// Another picture for the top then.
+    pub fn top(mut self, texture: &[u8]) -> BlockValue {
+        self.top = Some(texture.to_vec());
+        self
+    }
+    /// Another picture for the underside then.
+    pub fn bottom(mut self, texture: &[u8]) -> BlockValue {
+        self.bottom = Some(texture.to_vec());
+        self
+    }
+    /// Another picture for the front then.
+    pub fn front(mut self, texture: &[u8]) -> BlockValue {
+        self.front = Some(texture.to_vec());
+        self
+    }
+    /// The model it is drawn with then.
+    pub fn model(mut self, name: &str) -> BlockValue {
+        self.model = Some(name.to_string());
+        self
+    }
+    /// The light it gives off then, 0 to 15.
+    pub fn light(mut self, level: u8) -> BlockValue {
+        self.light = Some(level);
+        self
+    }
+}
+
+/// The value one property of a block has, from its id as events and
+/// [`server::get_block`] give it: `block_property("gems:crusher[lit=true]", "lit")` is
+/// `Some("true")`.
+pub fn block_property<'a>(block: &'a str, name: &str) -> Option<&'a str> {
+    let states = block.split_once('[')?.1.strip_suffix(']')?;
+    states.split(',').find_map(|s| s.split_once('=').filter(|(k, _)| *k == name)).map(|(_, v)| v)
+}
+
 impl CustomBlock {
     /// A block of this plugin's own: its name within the plugin (`ruby_block` makes
     /// `<plugin id>:ruby_block`, the id of the block and of the item that places it),
@@ -791,6 +838,7 @@ impl CustomBlock {
             model: None,
             shape: BlockShape::Cube,
             holds: None,
+            property: None,
         }
     }
     /// What it is made of, which also sets how hard it is to that material's usual
@@ -870,6 +918,19 @@ impl CustomBlock {
     /// breaks, and [`Plugin::on_contents_change`] tells when they change.
     pub fn holds(mut self, holds: BlockHolds) -> CustomBlock {
         self.holds = Some(holds);
+        self
+    }
+    /// It has a property of its own, with a state for each value. The block is placed with
+    /// the first, and [`server::set_block_property`] changes it:
+    ///
+    /// ```ignore
+    /// .property("lit", [BlockValue::new("false"), BlockValue::new("true").front(FIRE).light(13)])
+    /// ```
+    ///
+    /// In events and in [`server::get_block`] the block's id says which it has;
+    /// [`block_property`] reads it.
+    pub fn property(mut self, name: &str, values: impl IntoIterator<Item = BlockValue>) -> CustomBlock {
+        self.property = Some(BlockProperty { name: name.to_string(), values: values.into_iter().collect() });
         self
     }
     /// How long it takes to dig: 0.5 is dirt, 1.5 stone, 3 an ore, 50 obsidian. Below 0
@@ -1352,8 +1413,8 @@ impl Direction {
     /// The way a block faces, from the `facing` of its state
     /// (`gems:gem_cutter[facing=east]`).
     pub fn facing(block: &str) -> Option<Direction> {
-        let of = block.split_once("facing=")?.1;
-        Direction::ALL.into_iter().find(|d| of.split([',', ']']).next() == Some(d.name()))
+        let way = block_property(block, "facing")?;
+        Direction::ALL.into_iter().find(|d| d.name() == way)
     }
 }
 
