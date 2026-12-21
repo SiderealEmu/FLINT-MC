@@ -371,9 +371,13 @@ change cause and the two other transient fields on `Plugins` (`cause`, `approved
 `exploding`) belong to the item being run and move with it when items run in parallel.
 With no subscriber, nothing is claimed and nothing slows down.
 
-The items plugins add (API 0.3) are read once at start-up, before the world opens, into a
-table that never changes afterwards (`plugin::content::get`): any thread may read it, and
-`/plugins reload` leaves it alone.
+The items and blocks plugins add (API 0.3 and 0.4) are read once at start-up, before the
+world opens, into a table that never changes afterwards (`plugin::content::get`): any
+thread may read it, and `/plugins reload` leaves it alone. Plugin blocks are handed to the
+block registry before it is first built (`data::blocks::install_custom`), so they are
+ordinary rows of the block tables, which never change either. What a Java client is shown
+for them is another fixed table (`data::java_blocks`), and the digging the server does
+for a Java player lives in that player's connection and its own dig state.
 
 ### 14. Small servers pay nothing
 
@@ -547,7 +551,7 @@ Features that touch things far from where they start. Add a line when you add on
 | Feature | Reaches | Where |
 |---|---|---|
 | Commands, functions, command blocks | Anything | sim/commands |
-| Portal travel, `/tp`, respawn | Another level or any position | sim/portal.rs, sim/levels.rs |
+| Portal travel, `/tp`, respawn, the search for a spot around the world spawn | Another level or any position | sim/portal.rs, sim/levels.rs, sim/commands/respawn.rs |
 | End gateways | Up to the outer End | sim/gateway.rs |
 | Ender pearls, loyalty tridents, fishing bobbers | Their owner | sim/projectile.rs, mob/projectile.rs |
 | Chorus fruit and endermen teleporting | 8 to 64 blocks | mob/teleport.rs |

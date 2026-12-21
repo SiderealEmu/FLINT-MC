@@ -129,6 +129,10 @@ pub fn rotate_state(s: u16, r: Rotation) -> u16 {
     }
     let t = transforms();
     let n = t.len() / 5;
+    // A block a plugin added has one state, which looks the same from every side.
+    if s as usize >= n {
+        return s;
+    }
     t[(r as usize - 1) * n + s as usize]
 }
 
@@ -138,6 +142,9 @@ pub fn mirror_state(s: u16, m: Mirror) -> u16 {
     }
     let t = transforms();
     let n = t.len() / 5;
+    if s as usize >= n {
+        return s;
+    }
     t[(m as usize + 2) * n + s as usize]
 }
 

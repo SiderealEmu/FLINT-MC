@@ -202,7 +202,9 @@ fn actually_hurt(m: &mut Mob, cx: &mut Cx, d: &Damage, mut dmg: f32) {
         if let Some(r) = m.effect(effect::RESISTANCE) {
             if !d.kind.bypasses_resistance() {
                 let v = (r.amplifier as i32 + 1) * 5;
+                let before = dmg;
                 dmg = (dmg * (25 - v) as f32 / 25.0).max(0.0);
+                dealt_stat(cx, d, crate::game::stats::custom::DAMAGE_DEALT_RESISTED, before - dmg);
             }
         }
         if dmg > 0.0 && !d.kind.bypasses_enchantments() {
@@ -216,10 +218,21 @@ fn actually_hurt(m: &mut Mob, cx: &mut Cx, d: &Damage, mut dmg: f32) {
     let before = dmg;
     dmg = (dmg - m.absorption).max(0.0);
     set_absorption(m, m.absorption - (before - dmg));
+    dealt_stat(cx, d, crate::game::stats::custom::DAMAGE_DEALT_ABSORBED, before - dmg);
     if dmg != 0.0 {
         m.set_health(m.health - dmg);
         set_absorption(m, m.absorption - dmg);
         cx.push(Action::GameEvent { event: crate::game::gameevent::GameEvent::EntityDamage, pos: m.pos, by: Some(m.id), state: None });
+    }
+}
+
+/// The part of a player's damage a mob's Resistance or absorption took, for the player's
+/// statistics (in tenths of a point, as vanilla counts damage).
+fn dealt_stat(cx: &mut Cx, d: &Damage, which: u32, amount: f32) {
+    if amount > 0.0 && amount < 3.4028235e37 {
+        if let Some(player) = d.attacker.filter(|a| cx.scene.get(*a).is_some_and(|e| e.player)) {
+            cx.push(Action::Stat { player, stat: crate::game::stats::Stat::custom(which), n: (amount * 10.0).round() as i32 });
+        }
     }
 }
 

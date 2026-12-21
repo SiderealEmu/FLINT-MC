@@ -110,6 +110,10 @@ fn cache() -> &'static Mutex<HashMap<String, Option<Arc<Value>>>> {
 
 fn load(kind: &str, name: &str) -> Option<Arc<Value>> {
     let name = name.strip_prefix("minecraft:").unwrap_or(name);
+    if name.contains(':') {
+        // Not vanilla's: a plugin's (the loot table of its block), which its content keeps.
+        return crate::plugin::content::datapack_json(kind, name);
+    }
     let key = format!("{kind}/{name}");
     let mut c = cache().lock();
     c.entry(key.clone()).or_insert_with(|| items::datapack_json(&key).map(Arc::new)).clone()

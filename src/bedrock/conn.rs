@@ -1024,6 +1024,11 @@ impl Conn {
                     self.game.send(ToGame::Command { id: self.id, line });
                 }
             }
+            (Stage::Spawning | Stage::Playing, COMMAND_BLOCK_UPDATE) => {
+                if let Some(msg) = cmd::command_block_update(self.id, r).map_err(derr)? {
+                    self.game.send(msg);
+                }
+            }
             (Stage::Spawning | Stage::Playing, INVENTORY_TRANSACTION) => {
                 if let Err(e) = self.inventory_transaction(r) {
                     log::trace!("inventory transaction: {e}");
@@ -1036,20 +1041,6 @@ impl Conn {
             }
             (Stage::Playing, INTERACT) => self.interact(r).map_err(derr)?,
             (Stage::Spawning | Stage::Playing, CONTAINER_CLOSE) => self.container_close(r).map_err(derr)?,
-            (Stage::Playing, COMMAND_BLOCK_UPDATE) => {
-                // Only a command block minecart's (the block's own screen is not here yet):
-                // its runtime id, the command, then the last output, two names, whether to
-                // track output, and block-only settings.
-                if !r.bool().map_err(derr)? {
-                    let entity = r.uvar64().map_err(derr)? as i32;
-                    let command = r.str(32767).map_err(derr)?.to_string();
-                    let _last_output = r.str(32767).map_err(derr)?;
-                    let _name = r.str(32767).map_err(derr)?;
-                    let _filtered = r.str(32767).map_err(derr)?;
-                    let track_output = r.bool().map_err(derr)?;
-                    self.game.send(ToGame::CartCommand { id: self.id, entity, command, track_output });
-                }
-            }
             (Stage::Playing, MAP_INFO_REQUEST) => {
                 // The pixels the client lists are only a checksum of what it has; it gets
                 // the whole map back.
@@ -1098,8 +1089,12 @@ impl Conn {
             }
             (Stage::Playing, PLAYER_ACTION) => {
                 let _ = r.uvar64().map_err(derr)?;
-                if r.zz32().map_err(derr)? == ACTION_STOP_SLEEPING {
-                    self.game.send(ToGame::LeaveBed { id: self.id });
+                match r.zz32().map_err(derr)? {
+                    ACTION_STOP_SLEEPING => self.game.send(ToGame::LeaveBed { id: self.id }),
+                    // The client is back from the death screen: its body's size once more,
+                    // now that it is alive again (when Mojang's server sends it).
+                    ACTION_RESPAWN if !self.dead => self.own_size(0.6, 1.8),
+                    _ => {}
                 }
             }
             (Stage::Spawning | Stage::Playing, ANIMATE) => {
@@ -1270,7 +1265,7 @@ impl Conn {
             b.bool(true); // server authoritative block breaking
             b.i64_le(day_time as i64); // time
             b.zz32(0); // enchantment seed
-            b.extend_from_slice(BLOCK_DEFINITIONS);
+            super::custom_blocks::write_definitions(b, BLOCK_DEFINITIONS);
             b.str(&Uuid::new_v4().to_string());
             b.bool(true); // server authoritative inventory
             b.str(super::VERSION_NAME);

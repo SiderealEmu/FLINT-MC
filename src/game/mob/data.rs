@@ -117,12 +117,14 @@ pub struct Synced {
     pub riding: bool,
     /// Holds the ranged weapon its kind shoots with (Bedrock shows skeletons aiming).
     pub ranged: bool,
+    /// Wears a saddle (Java shows it from the equipment; Bedrock from an actor flag).
+    pub saddled: bool,
 }
 
 impl Synced {
     pub fn new(ty: u16) -> Synced {
         let layout = LAYOUT[ty as usize];
-        Synced { ty, vals: layout.iter().map(|&s| Value::zero(s)).collect(), set: 0, riding: false, ranged: false }
+        Synced { ty, vals: layout.iter().map(|&s| Value::zero(s)).collect(), set: 0, riding: false, ranged: false, saddled: false }
     }
 
     #[inline]
@@ -147,7 +149,7 @@ pub struct Data {
     /// changes back within a tick (a goal that stops and restarts) is not sent again.
     /// Vanilla sends those; clients see nothing new in them.
     before: Vec<(u8, Value)>,
-    /// `Synced.riding` or `ranged` changed since the last `take_dirty` (only Bedrock needs to hear).
+    /// `Synced.riding`, `ranged` or `saddled` changed since the last `take_dirty` (only Bedrock needs to hear).
     pub riding_dirty: bool,
 }
 
@@ -160,6 +162,13 @@ impl Data {
     pub fn set_ranged(&mut self, on: bool) {
         if self.cur.ranged != on {
             Arc::make_mut(&mut self.cur).ranged = on;
+            self.riding_dirty = true;
+        }
+    }
+    /// Mark the mob as wearing a saddle or not (`Synced.saddled`).
+    pub fn set_saddled(&mut self, on: bool) {
+        if self.cur.saddled != on {
+            Arc::make_mut(&mut self.cur).saddled = on;
             self.riding_dirty = true;
         }
     }
