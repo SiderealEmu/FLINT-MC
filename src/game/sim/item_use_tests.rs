@@ -1,0 +1,220 @@
+//! Items used on blocks (item_use.rs) on the flat test world (grass top at y = -61).
+
+use super::environment_tests::join;
+use super::interact_tests::{block, click, drain, give, held, level_events, sounds, survival};
+use super::redstone_tests::{TestSim, sim, st};
+use super::update::*;
+use super::*;
+
+const AT: P = [0, -60, 1];
+
+/// A survival player at the origin holding `item`, with `state` put at `AT`.
+fn with(name: &str, item: &str, state: &str) -> (TestSim, i32, super::interact_tests::Rx) {
+    let mut s = sim(name);
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    survival(&mut s, id);
+    give(&mut s, id, item, 1);
+    s.command_setblock(AT, state);
+    drain(&mut rx);
+    (s, id, rx)
+}
+
+fn water_bottle(s: &mut Sim, id: i32) {
+    let p = s.players.get_mut(&id).unwrap();
+    let slot = p.inv.selected;
+    p.inv.set(slot, super::dispenser::water_bottle());
+}
+
+#[test]
+fn buckets_and_bottles_fill_and_empty_cauldrons() {
+    let (mut s, id, mut rx) = with("buckets_and_bottles_fill_and_empty_cauldrons", "water_bucket", "cauldron");
+    click(&mut s, id, AT);
+    assert_eq!(block(&s, AT), "water_cauldron[level=3]");
+    assert_eq!(held(&s, id), ("bucket", 1));
+    assert!(sounds(&drain(&mut rx)).contains(&"item.bucket.empty"));
+    give(&mut s, id, "glass_bottle", 2);
+    click(&mut s, id, AT);
+    assert_eq!(block(&s, AT), "water_cauldron[level=2]");
+    assert_eq!(held(&s, id), ("glass_bottle", 1));
+    let bottle = s.players[&id].inv.slots.iter().find(|i| i.info().name == "potion").expect("a water bottle").clone();
+    assert_eq!(super::dispenser::potion_of(&bottle), Some("minecraft:water"));
+    // A bucket wants a full cauldron.
+    give(&mut s, id, "bucket", 1);
+    click(&mut s, id, AT);
+    assert_eq!(held(&s, id), ("bucket", 1));
+    water_bottle(&mut s, id);
+    click(&mut s, id, AT);
+    assert_eq!(block(&s, AT), "water_cauldron[level=3]");
+    assert_eq!(held(&s, id), ("glass_bottle", 1));
+    give(&mut s, id, "bucket", 1);
+    click(&mut s, id, AT);
+    assert_eq!((block(&s, AT).as_str(), held(&s, id)), ("cauldron", ("water_bucket", 1)));
+}
+
+#[test]
+fn lava_and_powder_snow_go_through_cauldrons() {
+    for (item, full) in [("lava_bucket", "lava_cauldron"), ("powder_snow_bucket", "powder_snow_cauldron[level=3]")] {
+        let (mut s, id, _rx) = with(item,item, "cauldron");
+        click(&mut s, id, AT);
+        assert_eq!((block(&s, AT).as_str(), held(&s, id)), (full, ("bucket", 1)));
+        click(&mut s, id, AT);
+        assert_eq!((block(&s, AT).as_str(), held(&s, id)), ("cauldron", (item, 1)));
+    }
+}
+
+#[test]
+fn cauldrons_wash_leather_banners_and_shulker_boxes() {
+    let (mut s, id, _rx) = with("cauldrons_wash_leather_banners_and_shulker_boxes", "leather_boots", "water_cauldron[level=3]");
+    let slot = s.players[&id].inv.selected;
+    // Undyed leather leaves the water alone.
+    click(&mut s, id, AT);
+    assert_eq!(block(&s, AT), "water_cauldron[level=3]");
+    s.players.get_mut(&id).unwrap().inv.slots[slot].set_component("dyed_color", crate::nbt::Tag::Int(0xff0000));
+    click(&mut s, id, AT);
+    assert_eq!(block(&s, AT), "water_cauldron[level=2]");
+    assert!(s.players[&id].inv.held().component("dyed_color").is_none());
+    give(&mut s, id, "red_shulker_box", 1);
+    click(&mut s, id, AT);
+    assert_eq!((block(&s, AT).as_str(), held(&s, id)), ("water_cauldron[level=1]", ("shulker_box", 1)));
+    give(&mut s, id, "white_banner", 1);
+    let layer = |p: &str| {
+        let mut c = crate::nbt::Compound::new();
+        c.insert("pattern", crate::nbt::Tag::String(p.into()));
+        c.insert("color", crate::nbt::Tag::String("red".into()));
+        crate::nbt::Tag::Compound(c)
+    };
+    let layers = crate::nbt::Tag::List(10, vec![layer("minecraft:cross"), layer("minecraft:creeper")]);
+    s.players.get_mut(&id).unwrap().inv.slots[slot].set_component("banner_patterns", layers);
+    click(&mut s, id, AT);
+    assert_eq!(block(&s, AT), "cauldron");
+    assert_eq!(s.players[&id].inv.held().component("banner_patterns"), Some(&crate::nbt::Tag::List(10, vec![layer("minecraft:cross")])));
+}
+
+#[test]
+fn a_bottle_fills_at_water_and_turns_dirt_to_mud() {
+    let (mut s, id, _rx) = with("a_bottle_fills_at_water_and_turns_dirt_to_mud", "glass_bottle", "water");
+    {
+        let p = s.players.get_mut(&id).unwrap();
+        (p.snap.pos.yaw, p.snap.pos.pitch) = (0.0, 50.0);
+    }
+    s.use_item(id, 0);
+    assert_eq!(held(&s, id), ("potion", 1));
+    s.command_setblock(AT, "dirt");
+    click(&mut s, id, AT);
+    assert_eq!((block(&s, AT).as_str(), held(&s, id)), ("mud", ("glass_bottle", 1)));
+}
+
+#[test]
+fn axes_strip_scrape_and_unwax() {
+    let (mut s, id, mut rx) = with("axes_strip_scrape_and_unwax", "iron_axe", "oak_log[axis=x]");
+    click(&mut s, id, AT);
+    assert_eq!(block(&s, AT), "stripped_oak_log[axis=x]");
+    s.command_setblock(AT, "waxed_weathered_copper");
+    drain(&mut rx);
+    click(&mut s, id, AT);
+    assert_eq!(block(&s, AT), "weathered_copper");
+    click(&mut s, id, AT);
+    assert_eq!(block(&s, AT), "exposed_copper");
+    // The player's own Java client makes the sound and the sparkles; Bedrock gets its events.
+    let evs = drain(&mut rx);
+    assert!(!sounds(&evs).contains(&"item.axe.scrape"));
+    assert!(level_events(&evs).iter().all(|e| e.0 == 0));
+    assert_eq!(s.players[&id].inv.held().damage(), 3);
+    // A shield in the other hand keeps the tool still unless the player sneaks.
+    s.players.get_mut(&id).unwrap().inv.set(inventory::OFFHAND, ItemStack::new(items::item_id("shield").unwrap(), 1));
+    click(&mut s, id, AT);
+    assert_eq!(block(&s, AT), "exposed_copper");
+    s.use_item_on(id, 0, AT[0], AT[1], AT[2], 1, [0.5, 1.0, 0.5], true);
+    assert_eq!(block(&s, AT), "copper_block");
+}
+
+#[test]
+fn honeycomb_waxes_and_is_used_up() {
+    let (mut s, id, _rx) = with("honeycomb_waxes_and_is_used_up", "honeycomb", "copper_block");
+    click(&mut s, id, AT);
+    assert_eq!((block(&s, AT).as_str(), held(&s, id).1), ("waxed_copper_block", 0));
+}
+
+#[test]
+fn hoes_and_shovels_work_the_ground() {
+    let (mut s, id, _rx) = with("hoes_and_shovels_work_the_ground", "iron_shovel", "grass_block");
+    click(&mut s, id, AT);
+    assert_eq!(block(&s, AT), "dirt_path");
+    give(&mut s, id, "iron_hoe", 1);
+    click(&mut s, id, AT);
+    assert_eq!(block(&s, AT), "farmland[moisture=0]");
+    s.command_setblock(AT, "rooted_dirt");
+    click(&mut s, id, AT);
+    assert_eq!(block(&s, AT), "dirt");
+    assert!(s.entities.values().any(|e| matches!(&e.body, Body::Item { stack, .. } if stack.info().name == "hanging_roots")));
+}
+
+#[test]
+fn shears_carve_pumpkins_and_stop_vines() {
+    let (mut s, id, mut rx) = with("shears_carve_pumpkins_and_stop_vines", "shears", "pumpkin");
+    s.use_item_on(id, 0, AT[0], AT[1], AT[2], 2, [0.5, 0.5, 0.0], false);
+    assert_eq!(block(&s, AT), "carved_pumpkin[facing=north]");
+    assert!(sounds(&drain(&mut rx)).contains(&"block.pumpkin.carve"));
+    assert!(s.entities.values().any(|e| matches!(&e.body, Body::Item { stack, .. } if stack.info().name == "pumpkin_seeds" && stack.count == 4)));
+    s.command_setblock(AT, "twisting_vines[age=3]");
+    click(&mut s, id, AT);
+    assert_eq!(block(&s, AT), "twisting_vines[age=25]");
+    assert_eq!(s.players[&id].inv.held().damage(), 2);
+    click(&mut s, id, AT);
+    assert_eq!(s.players[&id].inv.held().damage(), 2, "a stopped vine is left alone");
+}
+
+#[test]
+fn a_sponge_drinks_water_around_it() {
+    let mut s = sim("sponge");
+    for x in -3..=3 {
+        for z in -3..=3 {
+            s.set_block(x, -61, z, st("water", &[]), false);
+        }
+    }
+    s.set_block_flags([0, -60, 0], st("sponge", &[]), fl::ALL);
+    assert_eq!(block(&s, [0, -60, 0]), "wet_sponge");
+    let left = (-3..=3).flat_map(|x| (-3..=3).map(move |z| [x, -61, z])).filter(|&p| block(&s, p).starts_with("water")).count();
+    // 49 blocks, of which the four corners are seven steps from the sponge.
+    assert_eq!(left, 4);
+}
+
+#[test]
+fn broken_ice_leaves_water() {
+    let (mut s, id, _rx) = with("broken_ice_leaves_water", "iron_pickaxe", "ice");
+    s.destroy_block(id, AT[0], AT[1], AT[2]);
+    assert_eq!(block(&s, AT), "water[level=0]");
+    // Nothing below to hold it.
+    s.command_setblock([0, -58, 1], "ice");
+    s.command_setblock([0, -59, 1], "air");
+    s.destroy_block(id, 0, -58, 1);
+    assert_eq!(block(&s, [0, -58, 1]), "air");
+}
+
+#[test]
+fn water_boils_away_in_the_nether() {
+    let mut s = sim("nether_water");
+    s.enter(Dim::Nether);
+    for x in -2..=2 {
+        for z in -2..=2 {
+            s.set_block_flags([x, 63, z], st("netherrack", &[]), fl::CLIENTS);
+            for y in 64..68 {
+                s.set_block_flags([x, y, z], crate::data::generated::AIR, fl::CLIENTS);
+            }
+        }
+    }
+    let (id, _rx) = join(&mut s, [0.5, 64.0, 0.5]);
+    s.players.get_mut(&id).unwrap().snap.dim = Dim::Nether;
+    survival(&mut s, id);
+    give(&mut s, id, "water_bucket", 1);
+    let floor = [0, 63, 1];
+    {
+        let p = s.players.get_mut(&id).unwrap();
+        (p.snap.pos.yaw, p.snap.pos.pitch) = (0.0, 58.0);
+    }
+    s.use_item(id, 0);
+    assert_eq!((block(&s, rel(floor, UP)).as_str(), held(&s, id)), ("air", ("bucket", 1)));
+    // A wet sponge dries at once.
+    s.set_block_flags(rel(floor, UP), st("wet_sponge", &[]), fl::ALL);
+    assert_eq!(block(&s, rel(floor, UP)), "sponge");
+}

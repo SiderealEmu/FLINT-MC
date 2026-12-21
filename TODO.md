@@ -60,15 +60,17 @@ sheep red), vexes (flying through walls, copying their evoker's target, charging
 away), illusioners (turning invisible, blinding new targets on hard days, bows), raids
 (Bad Omen turning into Raid Omen in a village, waves announced by the horn under a red
 boss bar, captains and the banners they drop, raiders riding ravagers, witches healing
-raiders, Hero of the Village, the raid saved with the world), mobs picking up better
+raiders, villagers ringing the bell before a raid, hiding from it and celebrating a won one
+with fireworks, bells that make raiders glow, Hero of the Village, the raid saved with the
+world), mobs picking up better
 weapons and armour, the ender dragon, natural spawning, riding and
 jockeys.
 
 - [ ] Water mobs: guardians, elder guardians, dolphins, squid, glow squid, cod, salmon,
   pufferfish, tropical fish, axolotls, turtles, nautiluses and zombie nautiluses
-- [ ] Raids, the village's side: villagers ringing the bell, hiding from raiders and
-  celebrating a won raid; vindicators opening and breaking doors in raids. Trader llamas
-  come and go with their trader, but their llama behaviour waits with the llamas below
+- [ ] Mobs and doors: raiders opening doors, vindicators and zombies breaking them down.
+  Trader llamas come and go with their trader, but their llama behaviour waits with the
+  llamas below
 - [ ] Copper golems (built from a pumpkin on a copper block; sorting items into chests)
 - [ ] Each animal's own behaviour. These animals spawn, wander, breed and follow food today,
   but nothing more: horses, donkeys, mules, skeleton and zombie horses, llamas, camels and
@@ -141,8 +143,19 @@ jockeys.
 - [x] Redstone ore lighting up when something steps on it (players not sneaking, mobs, items,
   orbs, boats, minecarts, armour stands, primed TNT, falling blocks), when a player starts
   digging it or clicks it (flint and steel is then not used, a block in hand is still placed)
+- [x] Items used on blocks, on both editions: buckets and bottles with cauldrons (washing leather,
+  banners and shulker boxes too), bottles filled at water, mud from dirt, stripping, scraping
+  and waxing, tilling and paths, carving pumpkins, shears stopping vines, light blocks, sponges
+  (and their drying in the Nether), ice leaving water, water boiling away in the Nether
 - [ ] Beehives: collecting honey and honeycomb
-- [ ] Mace smash attacks and spear attacks
+- [ ] Mace smash attacks with Density, Breach and Wind Burst
+- [ ] Spears: the jab, the charge and Lunge
+- [ ] Enchantments without their effect yet: Thorns, Frost Walker, Soul Speed
+- [ ] Effects without their effect yet: Infested, Oozing, Weaving, Wind Charged
+- [ ] Goat horns, lodestone compasses, the debug stick, the knowledge book
+- [ ] Adventure mode: `can_break` and `can_place_on`
+- [ ] Coral dying out of water, sniffer eggs, potent sulfur
+- [ ] Blocks cannot be placed inside a mob (only players are looked at today)
 - [ ] Mobs trampling turtle eggs; mobs standing on scaffolding
 - [ ] Bedrock: show piston-moved blocks during the push (they appear at the end today)
 - [ ] Go through every vanilla block and item and list anything still missing here
@@ -153,7 +166,6 @@ jockeys.
   weapon damage, critical hits, sweeping, knockback and reach, Java's by default or
   Bedrock's (`[combat]` in `flint.toml`, [docs/combat.md](docs/combat.md)). Bedrock players
   get a cooldown meter, since their game has none.
-- [ ] The mace's smash attack (bonus damage by fall height, the shockwave)
 - [ ] Bedrock players see other players' raised shields
 - [x] Other players see you sneak, sprint, swim and crawl, on both editions (vanilla's pose
   rules: crouching or crawling where there is no room to stand, the box and eyes follow)

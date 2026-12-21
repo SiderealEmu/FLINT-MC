@@ -1259,6 +1259,7 @@ impl Sim {
                     self.take_raid_banner(id, item, env, scene, region, &mut more);
                 }
                 a @ (Action::JoinRaid { .. } | Action::RaiderDied { .. } | Action::RaiderHurt { .. }) => self.raid_action(a),
+                Action::RingBell { pos, by } => self.mob_ring_bell(pos, by),
                 Action::Door { id, pos, open, unless_used } => {
                     // `areOtherMobsComingThroughDoor`: one of its own type within two blocks
                     // of the door whose path leads through it.
