@@ -1462,12 +1462,12 @@ impl Conn {
         });
     }
 
-    pub(super) fn crit(&mut self, id: i32) {
-        if id != self.id && !self.others.contains_key(&id) {
+    pub(super) fn crit(&mut self, id: i32, magic: bool) {
+        if id != self.id && !self.others.contains_key(&id) && !self.mobs.contains_key(&id) {
             return;
         }
         self.send(ANIMATE, |b| {
-            b.u8(4); // critical hit
+            b.u8(if magic { 5 } else { 4 }); // (magic) critical hit
             b.uvar64(id as u64);
             b.f32_le(55.0);
             b.bool(false);

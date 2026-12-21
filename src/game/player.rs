@@ -83,6 +83,8 @@ pub struct Player {
     pub using: Option<Using>,
     /// Ticks since the last attack or held-item change (attack cooldown).
     pub attack_ticker: u32,
+    /// What the combat rules keep per player (game/combat.rs).
+    pub melee: super::combat::MeleeState,
     pub last_held: (usize, u16),
     pub xp_level: i32,
     pub xp_progress: f32,
@@ -305,6 +307,7 @@ impl Player {
             dig: None,
             using: None,
             attack_ticker: 0,
+            melee: Default::default(),
             last_held: (0, 0),
             xp_level: 0,
             xp_progress: 0.0,

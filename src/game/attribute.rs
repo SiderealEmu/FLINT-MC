@@ -262,6 +262,11 @@ fn modifiers(p: &Player, mut out: impl FnMut(u8, String, f64, u8)) {
     if p.sprinting {
         out(MOVEMENT_SPEED, "minecraft:sprinting".into(), 0.3f32 as f64, 2);
     }
+    // Combat rules without the attack cooldown: the weapon recharges at once, which also
+    // keeps the cooldown meter off a Java player's screen.
+    if p.melee.no_cooldown {
+        out(ATTACK_SPEED, "flint:no_attack_cooldown".into(), 1024.0, 0);
+    }
     // `updateFrozenEffectMovementSpeedPenalty`: slower the more frozen.
     if p.env.frozen > 0 {
         let percent = p.env.frozen.min(140) as f32 / 140.0;

@@ -1,0 +1,414 @@
+//! Player melee by the server's combat rules (`game/combat.rs`): one `Player.attack` for
+//! Java and Bedrock players alike. The rules decide the numbers; this file reads the
+//! players and mobs, applies the hit and tells the clients.
+//!
+//! Where the editions' clients differ, the difference is evened out here:
+//! - Bedrock's client swings before it sends the attack (Java's attacks first), so a Bedrock
+//!   swing does not restart the attack cooldown (`ToGame::Swing::reset`).
+//! - Bedrock has no cooldown meter: `melee_tick` draws one.
+//! - Without the cooldown rule, Java's meter is kept away by an attack speed modifier
+//!   (`MeleeState::no_cooldown`).
+//! - Sprinting is left to the client on both: vanilla's server stops the attacker's sprint
+//!   after a knockback hit and tells its own client, which starts again on the next tick
+//!   while the sprint key is held. Neither Flint front end sends a player its own sprint
+//!   flag, so stopping it here would leave the player walking with the sprint key down.
+
+use super::*;
+use crate::game::attribute as attr;
+use crate::game::combat::{self, Flavor, Indicator, Rules};
+use crate::game::command_out::{CmdEvent, TitleKind};
+use crate::game::mob::types::MobType;
+
+/// A swing that is about to land.
+pub(super) struct Hit {
+    pub sw: combat::Swing,
+    pub weapon: ItemStack,
+    /// The attacker's feet and where it looks (`sin(yaw), -cos(yaw)`).
+    pub apos: [f64; 3],
+    pub look: [f64; 2],
+    /// Levels of the Knockback and Fire Aspect enchantments.
+    pub knock_level: u8,
+    pub fire: u8,
+    survival: bool,
+    /// Sharpness and friends against something no enchantment is special against.
+    sharp: f32,
+}
+
+impl Hit {
+    /// Java's extra knockback in half blocks a tick: the enchantment's levels plus one for
+    /// a sprint hit.
+    pub fn knock_extra(&self) -> f32 {
+        self.knock_level as f32 + self.sw.sprint_knock as u8 as f32
+    }
+}
+
+/// Sharpness, Smite and Bane of Arthropods against a target (`None`: a player).
+fn enchant_bonus(flavor: Flavor, weapon: &ItemStack, ty: Option<u16>) -> f32 {
+    let mut bonus = combat::sharpness_bonus(flavor, weapon.enchantment("sharpness"));
+    if let Some(ty) = ty {
+        let smite = weapon.enchantment("smite");
+        if smite > 0 && mob::types::is(ty, "sensitive_to_smite") {
+            bonus += 2.5 * smite as f32;
+        }
+        let bane = weapon.enchantment("bane_of_arthropods");
+        if bane > 0 && mob::types::is(ty, "sensitive_to_bane_of_arthropods") {
+            bonus += 2.5 * bane as f32;
+        }
+    }
+    bonus
+}
+
+/// Distance from a point to a box (0 inside).
+fn distance_to_box(p: [f64; 3], b: &Aabb) -> f64 {
+    let d = [0, 1, 2].map(|i| (b.min[i] - p[i]).max(0.0).max(p[i] - b.max[i]));
+    (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+}
+
+/// `Player.isWithinEntityInteractionRange(box, buffer)`: from the eyes to the target's box,
+/// within the player's entity reach (3 blocks, creative 5) plus the rules' buffer.
+pub(super) fn in_entity_reach(p: &Player, bb: &Aabb, rules: &Rules) -> bool {
+    // Vanilla gives creative players a +2 modifier on the attribute.
+    let creative = if p.gamemode == 1 { 2.0 } else { 0.0 };
+    let reach = p.attr(mob::types_gen::attr::ENTITY_INTERACTION_RANGE) + creative + rules.reach_buffer;
+    distance_to_box(p.eye(), bb) < reach
+}
+
+/// A player moved: what vanilla's server remembers of it for knockback and sweeping.
+pub(super) fn note_move(p: &mut Player, old: Pos, pos: Pos, tick: u64) {
+    let m = &mut p.melee;
+    m.known = [pos.x - old.x, pos.y - old.y, pos.z - old.z];
+    m.known_tick = tick;
+    // `handleMovePlayer`: leaving the ground upwards is a jump (`jumpFromGround`), which is
+    // the only motion the server keeps for a player.
+    if old.on_ground && !pos.on_ground && pos.y > old.y {
+        let boost = p.effects.iter().find(|e| e.id == effect::JUMP_BOOST).map_or(0.0, |e| 0.1 * (e.amplifier as f64 + 1.0));
+        let power = p.attr_values[19] + boost; // jump_strength
+        let m = &mut p.melee;
+        m.server_vel[1] = m.server_vel[1].max(power);
+        if p.sprinting {
+            let r = (pos.yaw as f64).to_radians();
+            m.server_vel[0] -= r.sin() * 0.2;
+            m.server_vel[2] += r.cos() * 0.2;
+        }
+    } else if pos.on_ground {
+        // Landing (`updateEntityMovementAfterFallOn`).
+        m.server_vel[1] = 0.0;
+    }
+}
+
+/// Once a tick for each living player: the server-side motion fades (`LivingEntity.aiStep`
+/// for an entity the server does not move itself), and a Bedrock player's cooldown meter is
+/// redrawn.
+pub(super) fn melee_tick(p: &mut Player, rules: &Rules) {
+    let v = &mut p.melee.server_vel;
+    *v = v.map(|c| c * 0.98);
+    if v[0] * v[0] + v[2] * v[2] < 9.0e-6 {
+        (v[0], v[2]) = (0.0, 0.0);
+    }
+    if v[1].abs() < 0.003 {
+        v[1] = 0.0;
+    }
+    if p.snap.edition != Edition::Bedrock {
+        return;
+    }
+    let on = rules.cooldown && rules.indicator != Indicator::Off && p.age > 40 && p.gamemode != 3;
+    let speed = p.attr(attr::ATTACK_SPEED);
+    let scale = combat::charge(rules, p.attack_ticker, speed);
+    let kind = if rules.indicator == Indicator::Title { TitleKind::Subtitle } else { TitleKind::ActionBar };
+    if on && scale < 1.0 {
+        let step = combat::meter_step(scale);
+        if !p.melee.meter_shown || step != p.melee.meter_step {
+            if kind == TitleKind::Subtitle {
+                // A subtitle shows only under a title: an empty one, on screen just while
+                // the meter is.
+                if !p.melee.meter_shown {
+                    p.send(Event::Cmd(Arc::new(CmdEvent::TitleTimes {
+                        fade_in: 0,
+                        stay: (combat::recharge_ticks(speed).ceil() as i32 + 2).max(4),
+                        fade_out: 2,
+                    })));
+                }
+                p.send(Event::Cmd(Arc::new(CmdEvent::Title { kind, text: crate::text::Text::plain(combat::meter_text(step)) })));
+                p.send(Event::Cmd(Arc::new(CmdEvent::Title { kind: TitleKind::Title, text: crate::text::Text::plain(" ") })));
+            } else {
+                p.send(Event::Cmd(Arc::new(CmdEvent::Title { kind, text: crate::text::Text::plain(combat::meter_text(step)) })));
+            }
+            (p.melee.meter_shown, p.melee.meter_step) = (true, step);
+        }
+    } else if p.melee.meter_shown {
+        p.melee.meter_shown = false;
+        if kind == TitleKind::Subtitle {
+            p.send(Event::Cmd(Arc::new(CmdEvent::ClearTitle { reset: true })));
+        } else {
+            p.send(Event::Cmd(Arc::new(CmdEvent::Title { kind, text: crate::text::Text::plain(" ") })));
+        }
+    }
+}
+
+impl Sim {
+    fn melee_sound(&self, pos: [f64; 3], java: &'static str, bedrock: &'static str) {
+        self.broadcast_near(pos, 16.0, Event::Sound { java, bedrock, pos, volume: 1.0, pitch: 1.0 });
+    }
+
+    /// The attacker's side of `Player.attack`: is the target in reach, how hard is the
+    /// swing, is it critical, a sprint hit, a sweep. Restarts the attack cooldown. `ty` is
+    /// the target's mob type (`None`: a player), `living` whether it is a living entity.
+    pub(super) fn melee_begin(&mut self, id: i32, bb: &Aabb, ty: Option<u16>, living: bool) -> Option<Hit> {
+        let rules = self.s.combat;
+        // A riptide spin attack hits with its own damage and the trident (`Player.attack`).
+        let spin = self.eng.spin_attack.take();
+        let world = self.world.clone();
+        let tick = self.tick;
+        let a = self.players.get_mut(&id)?;
+        if a.dead || a.gamemode == 3 {
+            return None;
+        }
+        // `handleAttack`: out of reach, nothing happens (the cooldown keeps running too).
+        if !in_entity_reach(a, bb, &rules) {
+            return None;
+        }
+        let weapon = spin.as_ref().map_or_else(|| a.inv.held().clone(), |s| s.1.clone());
+        let info = weapon.info();
+        let attr_damage = spin.as_ref().map_or_else(|| a.attr(attr::ATTACK_DAMAGE) as f32, |s| s.0);
+        // Bedrock's weapons differ from Java's by a fixed amount each; an item whose damage a
+        // component sets keeps what it says.
+        let bedrock_item_delta = match (&spin, weapon.component("attribute_modifiers")) {
+            (None, None) => combat::bedrock_attack_damage(info.name).map_or(0.0, |b| b - (1.0 + info.attack_damage)),
+            _ => 0.0,
+        };
+        let scale = combat::charge(&rules, a.attack_ticker, a.attr(attr::ATTACK_SPEED));
+        a.attack_ticker = 0; // `onAttack`
+        let pos = a.snap.pos;
+        let feet = world.get_block(pos.x.floor() as i32, pos.y.floor() as i32, pos.z.floor() as i32);
+        let known = if tick.saturating_sub(a.melee.known_tick) <= 1 { a.melee.known } else { [0.0; 3] };
+        let input = combat::SwingIn {
+            attr_damage,
+            bedrock_item_delta,
+            enchant_bonus: enchant_bonus(rules.damage, &weapon, ty),
+            scale,
+            sprinting: a.sprinting,
+            falling: a.fall_distance > 0.0,
+            on_ground: pos.on_ground,
+            climbing: tags().block("climbable").is_some_and(|t| t.contains(registry().block_index(feet))),
+            in_water: a.env.in_water || is_water(feet),
+            blind: a.effect(effect::BLINDNESS).is_some(),
+            riding: a.vehicle.is_some(),
+            target_living: living,
+            sword: tags().item("swords").is_some_and(|t| t.contains(weapon.id)),
+            known_speed_sq: known[0] * known[0] + known[2] * known[2],
+            move_speed: a.attr(attr::MOVEMENT_SPEED),
+        };
+        let sw = combat::swing(&rules, &input);
+        let r = (pos.yaw as f64).to_radians();
+        let hit = Hit {
+            sw,
+            apos: [pos.x, pos.y, pos.z],
+            look: [r.sin(), -r.cos()],
+            knock_level: weapon.enchantment("knockback"),
+            fire: weapon.enchantment("fire_aspect"),
+            survival: a.survival_like(),
+            sharp: enchant_bonus(rules.damage, &weapon, None),
+            weapon,
+        };
+        if sw.total <= 0.0 {
+            return None;
+        }
+        if sw.sprint_knock {
+            self.melee_sound(hit.apos, "entity.player.attack.knockback", "attack.strong");
+        }
+        Some(hit)
+    }
+
+    /// After the hit: the sweep, the sounds and sparkles, and what it cost the attacker.
+    /// `bb` is the target's box.
+    pub(super) fn melee_end(&mut self, id: i32, h: &Hit, hurt: bool, target: i32, bb: &Aabb) {
+        if !hurt {
+            self.melee_sound(h.apos, "entity.player.attack.nodamage", "attack.nodamage");
+            return;
+        }
+        if h.sw.sweep {
+            self.melee_sweep(id, target, bb, h);
+        }
+        if h.sw.crit {
+            self.melee_sound(h.apos, "entity.player.attack.crit", "attack.critical");
+            self.broadcast(Event::Crit { id: target, magic: false });
+        } else if !h.sw.sweep {
+            // Bedrock has one hit sound; a weak hit (not recharged) gets the miss sound so
+            // that Bedrock players hear the difference too.
+            match h.sw.full {
+                true => self.melee_sound(h.apos, "entity.player.attack.strong", "attack.strong"),
+                false => self.melee_sound(h.apos, "entity.player.attack.weak", "attack.nodamage"),
+            }
+        }
+        if h.sw.magic > 0.0 {
+            self.broadcast(Event::Crit { id: target, magic: true });
+        }
+        let Some(a) = self.players.get_mut(&id) else { return };
+        a.add_exhaustion(0.1);
+        let wear = h.weapon.info().weapon_damage;
+        if h.survival && wear > 0 && a.inv.held().id == h.weapon.id {
+            let sel = a.inv.selected;
+            damage_item(a, sel, wear as u16);
+        }
+    }
+
+    /// A player as knockback sees it, by the rule.
+    fn knock_target(&self, id: i32) -> Option<combat::Target> {
+        let p = self.players.get(&id)?;
+        let on_ground = p.snap.pos.on_ground;
+        let vel = match self.s.combat.knockback {
+            Flavor::Java => p.melee.server_vel,
+            // The real motion: how the client last moved, and gravity's pull on the ground
+            // (which is what Mojang's Bedrock server holds a standing player at).
+            Flavor::Bedrock => {
+                let k = if self.tick.saturating_sub(p.melee.known_tick) <= 1 { p.melee.known } else { [0.0; 3] };
+                [k[0], if on_ground { -0.0784 } else { k[1] }, k[2]]
+            }
+        };
+        Some(combat::Target { vel, on_ground, resistance: p.attr(attr::KNOCKBACK_RESISTANCE).clamp(0.0, 1.0) })
+    }
+
+    /// Throw a player that was hit from `apos` by someone looking along `look`. `full_hit`:
+    /// the hit counted in full (not just the extra over a hit less than half a second
+    /// before); `extra`: Java's extra knockback in half blocks; `sprint` and `level`:
+    /// Bedrock's (a sprint hit, the Knockback enchantment).
+    fn melee_knock_player(&mut self, target: i32, apos: [f64; 3], look: [f64; 2], full_hit: bool, extra: f32, sprint: bool, level: u8) {
+        let Some(t) = self.knock_target(target) else { return };
+        let Some(p) = self.players.get(&target) else { return };
+        let away = combat::unit(p.snap.pos.x - apos[0], p.snap.pos.z - apos[2], [-look[0], -look[1]]);
+        let v = match self.s.combat.knockback {
+            Flavor::Java => combat::knockback_java(&t, full_hit, away, look, extra),
+            Flavor::Bedrock => combat::knockback_bedrock(&t, away, sprint, level),
+        };
+        if v != t.vel {
+            p.send(Event::Velocity(v));
+        }
+    }
+
+    /// A player hits another (vanilla `Player.attack` against a player).
+    pub(super) fn attack_player(&mut self, id: i32, target: i32) {
+        if id == target || !self.s.pvp {
+            return;
+        }
+        let Some(dim) = self.players.get(&id).map(|a| a.snap.dim) else { return };
+        let Some(t) = self.players.get(&target) else { return };
+        if t.dead || t.gamemode == 3 || t.snap.dim != dim {
+            return;
+        }
+        let bb = Aabb::at([t.snap.pos.x, t.snap.pos.y, t.snap.pos.z], PLAYER_WIDTH, PLAYER_HEIGHT);
+        let full_hit = t.invulnerable <= 10;
+        let Some(h) = self.melee_begin(id, &bb, None, true) else { return };
+        let hurt = self.hurt(target, h.sw.total, DamageKind::PlayerAttack, Some(id), 0.0);
+        if hurt {
+            self.melee_knock_player(target, h.apos, h.look, full_hit, h.knock_extra(), h.sw.sprint_knock, h.knock_level);
+            if h.fire > 0 {
+                self.ignite_player(target, h.fire as i32 * 80);
+            }
+        } else if self.s.combat.knockback == Flavor::Bedrock && self.eng.last_block == Some((target, self.tick)) {
+            // Bedrock: a shield throws the attacker back.
+            if let (Some(me), Some(t)) = (self.knock_target(id), self.players.get(&target)) {
+                let away = combat::unit(h.apos[0] - t.snap.pos.x, h.apos[2] - t.snap.pos.z, h.look);
+                if let Some(a) = self.players.get(&id) {
+                    a.send(Event::Velocity(combat::shield_recoil_bedrock(&me, away)));
+                }
+            }
+        }
+        self.melee_end(id, &h, hurt, target, &bb);
+    }
+
+    /// Set a player on fire for at least `ticks` (Fire Aspect), unless fire can't hurt it.
+    fn ignite_player(&mut self, id: i32, ticks: i32) {
+        let Some(p) = self.players.get_mut(&id) else { return };
+        if p.survival_like() && p.effect(effect::FIRE_RESISTANCE).is_none() && !p.env.in_water {
+            p.env.fire = p.env.fire.max(ticks);
+        }
+    }
+
+    /// The extra push of a hit on a mob, after the mob's own hurt knockback: Java's goes
+    /// where the attacker looks, Bedrock's away from where it stands.
+    pub(super) fn melee_knock_mob(m: &mut mob::Mob, h: &Hit, rules: &Rules) {
+        match rules.knockback {
+            Flavor::Java => {
+                let extra = h.knock_extra();
+                if extra > 0.0 {
+                    mob::combat::knockback(m, extra as f64 * 0.5, h.look[0], h.look[1]);
+                }
+            }
+            Flavor::Bedrock => {
+                let f = if h.sw.sprint_knock { 0.4 } else { 0.0 } + 0.46 * h.knock_level as f64;
+                if f > 0.0 {
+                    mob::combat::knockback(m, f, h.apos[0] - m.pos[0], h.apos[2] - m.pos[2]);
+                }
+            }
+        }
+    }
+
+    /// `Player.doSweepAttack`: everyone living within a block of the target (and three of
+    /// the attacker) takes 1 damage plus the Sweeping Edge share, and a push along the swing.
+    fn melee_sweep(&mut self, id: i32, target: i32, bb: &Aabb, h: &Hit) {
+        self.melee_sound(h.apos, "entity.player.attack.sweep", "attack.strong");
+        let rules = self.s.combat;
+        let Some(a) = self.players.get(&id) else { return };
+        let ratio = a.attr(attr::SWEEPING_DAMAGE_RATIO) as f32;
+        let (my_team, dim) = (self.cmd.scores.team_of(&a.snap.name).map(|t| t.name.clone()), a.snap.dim);
+        let area = bb.inflate(1.0, 0.25, 1.0);
+        let near = |pos: [f64; 3]| (pos[0] - h.apos[0]).powi(2) + (pos[1] - h.apos[1]).powi(2) + (pos[2] - h.apos[2]).powi(2) < 9.0;
+        // Players, in id order.
+        let mut players: Vec<i32> = self
+            .players
+            .values()
+            .filter(|p| {
+                let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
+                p.snap.id != id
+                    && p.snap.id != target
+                    && !p.dead
+                    && p.gamemode != 3
+                    && p.snap.dim == dim
+                    && near(pos)
+                    && Aabb::at(pos, PLAYER_WIDTH, PLAYER_HEIGHT).intersects(&area)
+            })
+            .filter(|p| my_team.is_none() || self.cmd.scores.team_of(&p.snap.name).map(|t| &t.name) != my_team.as_ref())
+            .map(|p| p.snap.id)
+            .collect();
+        players.sort_unstable();
+        if self.s.pvp {
+            for pid in players {
+                let full_hit = self.players.get(&pid).is_some_and(|p| p.invulnerable <= 10);
+                let dmg = combat::sweep_damage(ratio, h.sw.base, h.sharp, h.sw.scale);
+                if self.hurt(pid, dmg, DamageKind::PlayerAttack, Some(id), 0.0) {
+                    // The hurt's own push, then 0.4 along the swing (0.8 half blocks).
+                    self.melee_knock_player(pid, h.apos, h.look, full_hit, 0.8, false, 0);
+                }
+            }
+        }
+        // Mobs: the map is in id order.
+        let mobs: Vec<(i32, u16)> = self
+            .mobs
+            .list
+            .iter()
+            .filter(|(mid, m)| **mid != target && !m.removed && m.alive() && m.t.has(MobType::LIVING) && near(m.pos) && m.bb().intersects(&area))
+            .filter(|(_, m)| my_team.is_none() || m.team.as_deref() != my_team.as_deref())
+            .map(|(mid, m)| (*mid, m.ty))
+            .collect();
+        for (mid, ty) in mobs {
+            let dmg = combat::sweep_damage(ratio, h.sw.base, enchant_bonus(rules.damage, &h.weapon, Some(ty)), h.sw.scale);
+            if self.hurt_mob(mid, dmg, DamageKind::PlayerAttack, Some(id))
+                && let Some(m) = self.mobs.list.get_mut(&mid)
+            {
+                mob::combat::knockback(m, 0.4, h.look[0], h.look[1]);
+            }
+        }
+        // The arc, a block in front of the attacker at half its height.
+        if let Some(ty) = particle::by_name("minecraft:sweep_attack")
+            && let Ok(p) = particle::parse(ty, None)
+        {
+            let (dx, dz) = (-h.look[0], -h.look[1]);
+            let pos = [h.apos[0] + dx, h.apos[1] + PLAYER_HEIGHT * 0.5, h.apos[2] + dz];
+            self.broadcast_near(
+                pos,
+                32.0,
+                Event::Cmd(Arc::new(CmdEvent::Particle { particle: p, force: false, pos, delta: [dx as f32, 0.0, dz as f32], speed: 0.0, count: 0 })),
+            );
+        }
+    }
+}

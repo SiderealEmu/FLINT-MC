@@ -758,8 +758,11 @@ impl Conn {
                 }
             }
             (Stage::Spawning | Stage::Playing, ANIMATE) => {
+                // The client swings first and sends the attack after it, so the swing itself
+                // must not restart the attack cooldown: the attack does, or a swing that hit
+                // nothing (the missed-swing input flag).
                 if r.u8().map_err(derr)? == 1 {
-                    self.game.send(ToGame::Swing { id: self.id });
+                    self.game.send(ToGame::Swing { id: self.id, reset: false });
                 }
             }
             _ => {}
@@ -1288,7 +1291,7 @@ impl Conn {
                 self.game.send(ToGame::Flying { id: self.id, on: false });
             }
             if has(INPUT_MISSED_SWING) {
-                self.game.send(ToGame::Swing { id: self.id });
+                self.game.send(ToGame::Swing { id: self.id, reset: true });
             }
             if has(INPUT_SWAP_OFFHAND) {
                 self.game.send(ToGame::SwapHands { id: self.id });
@@ -1888,7 +1891,7 @@ impl Conn {
                 self.equipment(*id, equipment);
             }
             Event::Hurt { id, .. } => self.actor_event(*id, ACTOR_EVENT_HURT, 0),
-            Event::Crit { id } => self.crit(*id),
+            Event::Crit { id, magic } => self.crit(*id, *magic),
             Event::Died { id } => {
                 if *id != self.id {
                     self.actor_event(*id, ACTOR_EVENT_DEATH, 0);
