@@ -13,7 +13,9 @@
 //! plugin for the length of one call (see [`HostPtr`]); events a plugin's own actions
 //! cause while it runs are queued and delivered after it returns.
 
+pub mod content;
 mod runtime;
+mod zip;
 pub use runtime::Runtime;
 
 use crate::command::tree::{Extra, Tree};
@@ -31,11 +33,63 @@ pub struct Settings {
     pub folder: std::path::PathBuf,
     pub max_memory_mb: u32,
     pub timeout_ms: u32,
+    /// The plugins `preload` loaded before the world opened, until the game takes them.
+    pub preloaded: Preloaded,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { enabled: true, folder: "plugins".into(), max_memory_mb: 64, timeout_ms: 1000 }
+        Settings { enabled: true, folder: "plugins".into(), max_memory_mb: 64, timeout_ms: 1000, preloaded: Preloaded::default() }
+    }
+}
+
+/// Plugins loaded ahead of the game (see [`preload`]), handed over once.
+#[derive(Clone, Default)]
+pub struct Preloaded(Arc<parking_lot::Mutex<Option<Box<Runtime>>>>);
+
+impl std::fmt::Debug for Preloaded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.lock().is_some() { "Preloaded(plugins)" } else { "Preloaded(none)" })
+    }
+}
+
+/// Load the plugins and ask each what it adds to the game, before the world opens and
+/// before anyone can connect: clients are told about items and resource packs as they
+/// join, so content has to be complete by then. The loaded plugins wait in the settings
+/// for the game to start them. Call it outside the async runtime (plugins may block on
+/// their files).
+pub fn preload(s: &Settings) {
+    if !s.enabled {
+        return;
+    }
+    let Some(mut rt) = Runtime::load(s) else { return };
+    if let Some(reg) = content::Registry::build(rt.content(), crate::bedrock::first_custom_item_id()) {
+        log::info!(
+            "Plugins add {} item(s); resource packs: Java {} KiB, Bedrock {} KiB",
+            reg.items.len(),
+            reg.java.zip.len().div_ceil(1024),
+            reg.bedrock.zip.len().div_ceil(1024)
+        );
+        // Kept on disk too, for a look inside and for hosting the Java pack elsewhere
+        // (`java_pack_url`). The folder's name is not one a plugin's data folder can have.
+        let dir = s.folder.join("resource.packs");
+        let saved = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join("java.zip"), &reg.java.zip)).and_then(|_| std::fs::write(dir.join("bedrock.mcpack"), &reg.bedrock.zip));
+        if let Err(e) = saved {
+            log::warn!("cannot save the resource packs in {}: {e}", dir.display());
+        }
+        content::install(reg);
+    }
+    *s.preloaded.0.lock() = Some(Box::new(rt));
+}
+
+/// Whether freshly loaded plugins (a reload) declare other content than the server
+/// started with, which stays as it is until a restart.
+pub fn content_differs(rt: &mut Runtime) -> bool {
+    let fresh = content::Registry::build(rt.content(), crate::bedrock::first_custom_item_id());
+    match (content::get(), fresh) {
+        (None, None) => false,
+        (Some(have), Some(new)) => !have.same_as(&new),
+        _ => true,
     }
 }
 
@@ -278,7 +332,9 @@ impl Plugins {
     pub fn load(s: &Settings) -> Plugins {
         let mut p = Plugins { enabled: s.enabled, ..Default::default() };
         if s.enabled {
-            p.rt = Runtime::load(s).map(Box::new);
+            // Loaded already when the server started them ahead of the world.
+            let ahead = s.preloaded.0.lock().take();
+            p.rt = ahead.or_else(|| Runtime::load(s).map(Box::new));
             p.set_commands(Vec::new());
         }
         p.refresh();
@@ -399,10 +455,73 @@ impl HostPtr {
         self.0 = None;
     }
     pub fn get(&mut self) -> &mut dyn Host {
-        let p = self.0.expect("plugin called the server outside a call");
-        // SAFETY: see the type's documentation.
-        unsafe { &mut *p.as_ptr() }
+        match self.0 {
+            // SAFETY: see the type's documentation.
+            Some(p) => unsafe { &mut *p.as_ptr() },
+            // Not inside a call from the game: a plugin's `info` and `content` run before
+            // there is one. (`NoServer` has no size, so this allocates nothing.)
+            None => Box::leak(Box::new(NoServer)),
+        }
     }
+}
+
+/// The server a plugin talks to while there is none yet (its `info` and `content` run
+/// before the world opens): nobody is online and nothing happens.
+pub struct NoServer;
+
+impl Host for NoServer {
+    fn server_info(&self) -> ServerInfo {
+        ServerInfo {
+            version: env!("CARGO_PKG_VERSION").into(),
+            java_version: crate::java::VERSION_NAME.into(),
+            bedrock_version: crate::bedrock::VERSION_NAME.into(),
+            max_players: 0,
+            seed: 0,
+            view_distance: 0,
+            online_mode: false,
+        }
+    }
+    fn players(&self) -> Vec<Player> {
+        Vec::new()
+    }
+    fn player(&self, _id: i32) -> Option<Player> {
+        None
+    }
+    fn find_player(&self, _name: &str) -> Option<Player> {
+        None
+    }
+    fn broadcast(&mut self, _msg: &str) {}
+    fn send_message(&mut self, _id: i32, _msg: &str) {}
+    fn send_action_bar(&mut self, _id: i32, _msg: &str) {}
+    fn send_title(&mut self, _id: i32, _title: &str, _subtitle: &str, _times: [u32; 3]) {}
+    fn console_reply(&mut self, _msg: &str) {}
+    fn kick(&mut self, _id: i32, _reason: &str) {}
+    fn teleport(&mut self, _id: i32, _to: Location) {}
+    fn set_game_mode(&mut self, _id: i32, _mode: GameMode) {}
+    fn set_health(&mut self, _id: i32, _health: f32) {}
+    fn set_food(&mut self, _id: i32, _food: u8) {}
+    fn give_item(&mut self, _id: i32, _item: &ItemStack) -> Result<(), String> {
+        Err("the server has not started yet".into())
+    }
+    fn inventory(&self, _id: i32) -> Vec<Option<ItemStack>> {
+        Vec::new()
+    }
+    fn set_slot(&mut self, _id: i32, _slot: u8, _item: Option<&ItemStack>) -> Result<(), String> {
+        Err("the server has not started yet".into())
+    }
+    fn get_block(&mut self, _pos: BlockPos) -> String {
+        "minecraft:air".into()
+    }
+    fn set_block(&mut self, _pos: BlockPos, _block: &str) -> Result<(), String> {
+        Err("the server has not started yet".into())
+    }
+    fn spawn_location(&self) -> Location {
+        Location { dimension: Dimension::Overworld, x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, pitch: 0.0 }
+    }
+    fn run_command(&mut self, _line: &str) -> Vec<String> {
+        Vec::new()
+    }
+    fn run_command_as(&mut self, _id: i32, _line: &str) {}
 }
 
 /// Check a plugin or command name: lowercase letters, digits, `-` and `_`.

@@ -3,6 +3,7 @@
 pub mod auth;
 mod codec;
 mod conn;
+mod http;
 mod mobs;
 pub mod packets;
 
@@ -13,6 +14,9 @@ use std::sync::Arc;
 
 pub const PROTOCOL: i32 = 779;
 pub const VERSION_NAME: &str = "26.4.1";
+/// The resource pack format 26.4.1 reads (`pack_version.resource_major` in the game's
+/// version.json): what the packs Flint builds for plugin items declare.
+pub const RESOURCE_PACK_FORMAT: u32 = 104;
 
 pub use conn::{Parked, resume_relayed};
 

@@ -13,7 +13,7 @@ use crate::game::effect;
 use crate::game::mob::{self, SpawnReason};
 use crate::game::time as wt;
 use crate::nbt::{Compound, Tag};
-use crate::plugin::{self as pl, Blast, BlockCause, CommandSender, Ev, Queued};
+use crate::plugin::{self as pl, Blast, BlockCause, CommandSender, Ev, Queued, content};
 use crate::text::Text;
 use commands::Origin;
 use commands::data::DataTarget;
@@ -77,13 +77,15 @@ fn parse_snbt(s: &str) -> Result<Compound, String> {
 }
 
 /// An item stack as plugins see it: the name, lore, enchantments and damage as fields,
-/// every other component as SNBT.
+/// every other component as SNBT. A plugin item shows as its own id (`gems:ruby`), without
+/// the components that make it one.
 fn api_stack(s: &ItemStack) -> Option<pl::ItemStack> {
     if s.is_empty() {
         return None;
     }
+    let custom = content::get().and_then(|c| Some((c, c.of(s)?)));
     let mut out = pl::ItemStack {
-        id: format!("minecraft:{}", s.info().name),
+        id: custom.map_or_else(|| format!("minecraft:{}", s.info().name), |(_, it)| it.id.clone()),
         count: s.count,
         name: None,
         lore: Vec::new(),
@@ -110,6 +112,17 @@ fn api_stack(s: &ItemStack) -> Option<pl::ItemStack> {
                     }
                 }
                 "minecraft:damage" => out.damage = v.as_i64().unwrap_or(0).max(0) as u32,
+                // What makes the stack a plugin item is in its id already.
+                _ if custom.is_some_and(|(c, it)| c.is_own_component(it, k, v)) => {}
+                "minecraft:custom_data" if custom.is_some() => {
+                    if let Tag::Compound(data) = v {
+                        let mut data = data.clone();
+                        data.remove(content::MARK);
+                        if !data.0.is_empty() {
+                            rest.insert(k.clone(), Tag::Compound(data));
+                        }
+                    }
+                }
                 _ => {
                     rest.insert(k.clone(), v.clone());
                 }
@@ -123,13 +136,32 @@ fn api_stack(s: &ItemStack) -> Option<pl::ItemStack> {
 }
 
 fn game_stack(s: &pl::ItemStack) -> Result<ItemStack, String> {
-    let name = s.id.strip_prefix("minecraft:").unwrap_or(&s.id);
-    let id = items::item_id(name).filter(|&i| i != 0).ok_or_else(|| format!("unknown item {}", s.id))?;
-    let mut stack = ItemStack::new(id, s.count);
+    // A plugin's own item (`gems:ruby`), or a vanilla one.
+    let custom = content::get().and_then(|c| Some((c, c.item(&s.id)?)));
+    let mut stack = match custom {
+        Some((c, it)) => c.stack(it, s.count),
+        None => {
+            let name = s.id.strip_prefix("minecraft:").unwrap_or(&s.id);
+            let id = items::item_id(name).filter(|&i| i != 0).ok_or_else(|| format!("unknown item {}", s.id))?;
+            ItemStack::new(id, s.count)
+        }
+    };
     if let Some(c) = &s.components {
         for (k, v) in parse_snbt(c)?.0 {
             let k = if k.starts_with('!') { k } else { namespaced(&k) };
-            stack.components.get_or_insert_with(Default::default).insert(k, v);
+            match (&mut stack.components, v) {
+                // A plugin's data joins what marks the stack as a plugin item.
+                (Some(have), Tag::Compound(data)) if custom.is_some() && k == "minecraft:custom_data" => {
+                    if let Some(Tag::Compound(marked)) = have.get_mut(&k) {
+                        for (dk, dv) in data.0 {
+                            if dk != content::MARK {
+                                marked.insert(dk, dv);
+                            }
+                        }
+                    }
+                }
+                (comps, v) => comps.get_or_insert_with(Default::default).insert(k, v),
+            }
         }
     }
     if let Some(n) = &s.name {
@@ -912,8 +944,14 @@ impl Sim {
                 self.stop_plugins();
                 self.plugins.replace(None);
                 let s = self.plugin_settings.clone();
-                let rt = pl::Runtime::load(&s).map(Box::new);
+                let mut rt = pl::Runtime::load(&s).map(Box::new);
                 let n = rt.as_ref().map_or(0, |r| r.list().len());
+                // What plugins add to the game is fixed when the server starts.
+                if rt.as_mut().is_some_and(|r| pl::content_differs(r)) {
+                    let note = "The items plugins add have changed: restart the server to apply that (until then it keeps the ones it started with)";
+                    log::warn!("{note}");
+                    self.send_to(origin, Text::plain(format!("§e{note}")));
+                }
                 self.plugins.replace(rt);
                 self.with_plugins(|rt, h| rt.enable_all(h));
                 if std::mem::take(&mut self.plugins.commands_changed) {
@@ -1190,14 +1228,30 @@ impl pl::Host for Sim {
     }
 
     fn take_item(&mut self, id: i32, item: &str, count: u32) -> u32 {
-        let Some(want) = items::item_id(item.strip_prefix("minecraft:").unwrap_or(item)).filter(|&i| i != 0) else { return 0 };
+        // A plugin item is told by what it is; a vanilla id never takes plugin items
+        // (they are made of a vanilla one).
+        let content = content::get();
+        let custom = content.and_then(|c| c.item(item));
+        let want = match custom {
+            Some(_) => 0,
+            None => match items::item_id(item.strip_prefix("minecraft:").unwrap_or(item)).filter(|&i| i != 0) {
+                Some(i) => i,
+                None => return 0,
+            },
+        };
         let Some(p) = self.players.get_mut(&id) else { return 0 };
         let mut left = count;
         for i in 0..=inventory::OFFHAND {
             if left == 0 {
                 break;
             }
-            if p.inv.slots[i].id == want && !p.inv.slots[i].is_empty() {
+            let slot = &p.inv.slots[i];
+            let is = content.and_then(|c| c.of(slot));
+            let matches = match custom {
+                Some(it) => is.is_some_and(|x| std::ptr::eq(x, it)),
+                None => slot.id == want && is.is_none(),
+            };
+            if matches && !slot.is_empty() {
                 let n = (p.inv.slots[i].count as u32).min(left);
                 p.inv.remove(i, n as u8);
                 left -= n;
