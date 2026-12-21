@@ -88,7 +88,7 @@ enum StateValue {
 }
 
 /// The frame block for a facing (`facing_direction` counts as Java's directions do).
-fn frame_block(glow: bool, dir: u8, map: bool) -> u32 {
+pub fn frame_block(glow: bool, dir: u8, map: bool) -> u32 {
     static T: std::sync::OnceLock<[u32; 24]> = std::sync::OnceLock::new();
     let t = T.get_or_init(|| {
         std::array::from_fn(|i| {

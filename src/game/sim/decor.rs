@@ -140,10 +140,11 @@ impl Sim {
     }
 
     /// The placing sound (`ArmorStandItem.playSound`): among the block sounds, a little
-    /// low and quiet.
+    /// low and quiet. Bedrock's is a level event.
     fn stand_placed_sound(&mut self, at: [f64; 3]) {
         let entity = mob::types::get(mob::types_gen::id::ARMOR_STAND).bedrock;
-        self.broadcast(Event::MobSound { java: "entity.armor_stand.place", bedrock: "place", pos: at, volume: 0.75, pitch: 0.8, source: 4, entity, baby: false, block: 0 });
+        self.decor_note(Note::BedrockEvent { pos: at, id: decor::stand::BEDROCK_PLACE, data: 0 });
+        self.broadcast(Event::MobSound { java: "entity.armor_stand.place", bedrock: "", pos: at, volume: 0.75, pitch: 0.8, source: 4, entity, baby: false, block: 0 });
     }
 
     /// `ArmorStandItem.useOn`: the stand goes where a block would, on whatever is under
@@ -290,6 +291,13 @@ impl Sim {
                     let state = crate::data::blocks::registry().block(block).map_or(0, |b| b.default);
                     let data = crate::data::java_to_bedrock()[state as usize] as i32;
                     self.broadcast_near(at, 32.0, Event::BedrockLevelEvent { pos: [at[0] as f32, at[1] as f32, at[2] as f32], id: 2021, data });
+                }
+            }
+            Note::BedrockEvent { pos, id, data } => self.broadcast_near(pos, 64.0, Event::BedrockLevelEvent { pos: pos.map(|v| v as f32), id, data }),
+            Note::BedrockSound { pos, name, extra } => self.broadcast_near(pos, 64.0, Event::LevelSound { pos, name, extra, state: 0, entity: "" }),
+            Note::BedrockActorSound { id, pos, name } => {
+                if let Some(entity) = self.mobs.list.get(&id).map(|m| m.t.bedrock) {
+                    self.broadcast_near(pos, 64.0, Event::ActorSound { id, pos, name, entity });
                 }
             }
             Note::Sound { cushion, pos, java } => self.cushion_sound_at(cushion, pos, java, 1.0, 1.0, 6),

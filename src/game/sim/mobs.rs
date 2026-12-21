@@ -1637,7 +1637,9 @@ impl Sim {
         if !extra.is_empty() {
             self.throw_from(id, extra, false);
         }
-        self.broadcast(Event::Swing { id });
+        // Frames are blocks to a Bedrock client, which swings at blocks by itself.
+        let own = self.mobs.list.get(&target).is_none_or(|m| !matches!(m.ty, mob::types_gen::id::ITEM_FRAME | mob::types_gen::id::GLOW_ITEM_FRAME));
+        self.broadcast(Event::SwingFor { id, source: "interact", own });
     }
 
     /// `Entity.interact` with shears on a mob nobody rides (`canShearEquipment`): what came

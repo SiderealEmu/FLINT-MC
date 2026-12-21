@@ -665,7 +665,7 @@ fn prime(m: &mut Mob, c: &mut Cart, cx: &mut Cx, source: Option<i32>) {
         }
         cx.push(Action::EntityEvent { id: m.id, event: 70 });
         if !m.silent {
-            cx.push(Action::Sound { java: "entity.tnt.primed", bedrock: "fuse", pos: m.pos, volume: 1.0, pitch: 1.0, source: 4, mob: None, block: 0 });
+            cx.push(Action::Sound { java: "entity.tnt.primed", bedrock: "", pos: m.pos, volume: 1.0, pitch: 1.0, source: 4, mob: None, block: 0 });
         }
     }
 }
@@ -987,6 +987,7 @@ impl Behavior for CartBehavior {
             _ => Cargo::Seat,
         };
         m.kind = Kind::Minecart(Box::new(Cart { on_rails: false, flipped: false, cargo, explosions: Vec::new(), run_command: false, first_tick: true, experimental: false, steps: Vec::new() }));
+        super::define_data(m);
         m.data.set_int(meta::ABSTRACT_MINECART_ID_DISPLAY_OFFSET, default_display_offset(m.ty));
         m.yaw = 0.0;
         m.head_yaw = 0.0;

@@ -1303,6 +1303,7 @@ impl Sim {
                 }
                 self.broadcast(Event::Swing { id });
             }
+            ToGame::SwingFor { id, source } => self.broadcast(Event::SwingFor { id, source, own: false }),
             ToGame::Dig { id, action, x, y, z, seq } => {
                 self.dig(id, action, x, y, z);
                 self.ack(id, seq);

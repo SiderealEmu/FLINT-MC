@@ -2537,7 +2537,7 @@ impl Play {
                     });
                 }
             }
-            Event::Swing { id } => {
+            Event::Swing { id } | Event::SwingFor { id, .. } => {
                 if *id != self.id && self.entities.contains_key(id) {
                     self.c.send(cb::SWING_ANIMATION, |b| {
                         b.var(*id);

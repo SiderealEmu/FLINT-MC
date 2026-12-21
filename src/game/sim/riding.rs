@@ -149,6 +149,12 @@ impl Sim {
             m.fall_distance = 0.0;
             self.reseat_riders_of(passenger);
         }
+        // BDS 1.26.71: getting on is heard, whoever does it (on what is there already: not the
+        // riders something came into the world with).
+        let v = &self.mobs.list[&vehicle];
+        if v.tracker.ticks > 0 && !v.silent {
+            self.broadcast(Event::ActorSound { id: vehicle, pos: v.pos, name: "mount", entity: v.t.bedrock });
+        }
         // `Mob.startRiding`: a mob that climbs onto something lets go of its lead.
         if self.mobs.list.get(&passenger).is_some_and(|m| m.t.is_a(mob::types_gen::base::MOB) && m.leash.is_some_and(|l| l.holder().is_some())) {
             self.leash_drop(passenger, true);

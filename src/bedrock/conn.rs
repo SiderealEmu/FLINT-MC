@@ -29,6 +29,7 @@ mod split;
 mod survival;
 mod trade;
 mod tune;
+pub use decor::frame_block;
 pub use resume::{Parked, resume_relayed};
 use survival::{MAX_AIR, TRACKED, meta};
 
@@ -39,9 +40,6 @@ const PACK_CHUNK: usize = 128 * 1024;
 const CHUNKS_PER_BATCH: usize = 32;
 /// PlayerList data (skins) per batch before it is flushed.
 const SKIN_BYTES_PER_BATCH: usize = 512 * 1024;
-/// How far below a Bedrock boat's origin its Java seats are (Geyser's seat numbers for
-/// players in boats and on rafts come out between 0.28 and 0.32).
-const BOAT_SEAT_DROP: f32 = 0.3;
 /// Eye height: Bedrock positions players by their eyes. Mojang's server adds 1.62001, not
 /// 1.62: with 1.62 a teleported player lands a hair inside the ground.
 const EYE: f64 = 1.62001;
@@ -317,6 +315,10 @@ struct Conn {
     rides: HashMap<i32, (Vec<i32>, Vec<[f32; 3]>)>,
     /// The riders this client has seated on each mob (SetActorLink sent).
     linked: HashMap<i32, Vec<i32>>,
+    /// All of those riders: their vehicle carries them on this client.
+    seated: HashSet<i32>,
+    /// What the client was last told of each actor's seat (it keeps it after it got off).
+    seats_sent: HashMap<i32, super::mobs::Sent>,
     /// What this player rides and whether it has the first seat (the one that steers).
     vehicle: Option<(i32, bool)>,
     /// The client moves the vehicle it steers itself (its last input said so): the server
@@ -329,9 +331,8 @@ struct Conn {
     ride_sent: Option<(u8, [f32; 2], bool)>,
     /// How many ticks the jump key has been held on a mount the client moves itself.
     ride_jump: Option<i32>,
-    /// Shown boats with a moving paddle, and the every-other-tick beat of their rowing time.
+    /// Shown boats with a moving paddle.
     rowing: Vec<i32>,
-    row_beat: bool,
     /// Whether the client runs the day cycle itself (gamerule dodaylightcycle): only while the
     /// overworld clock runs at rate 1.
     day_cycle: bool,
@@ -481,6 +482,8 @@ impl Conn {
             delayed_skins: Vec::new(),
             rides: HashMap::new(),
             linked: HashMap::new(),
+            seated: HashSet::new(),
+            seats_sent: HashMap::new(),
             vehicle: None,
             predicts_vehicle: false,
             paddles_sent: (false, false),
@@ -488,7 +491,6 @@ impl Conn {
             ride_sent: None,
             ride_jump: None,
             rowing: Vec::new(),
-            row_beat: false,
             day_cycle: false,
             rain: 0.0,
             thunder: 0.0,
@@ -1192,7 +1194,10 @@ impl Conn {
                 // must not restart the attack cooldown: the attack does, or a swing that hit
                 // nothing (the missed-swing input flag).
                 if r.u8().map_err(derr)? == 1 {
-                    self.game.send(ToGame::Swing { id: self.id, reset: false });
+                    r.uvar64().map_err(derr)?;
+                    r.f32_le().map_err(derr)?;
+                    let source = if r.bool().map_err(derr)? { swing_source(r.str(32).map_err(derr)?) } else { "" };
+                    self.game.send(ToGame::SwingFor { id: self.id, source });
                 }
             }
             (Stage::Playing, BLOCK_ACTOR_DATA | BOOK_EDIT | LECTERN_UPDATE) => {
@@ -1760,44 +1765,42 @@ impl Conn {
         }
         // (Type 0 is a boat: a vehicle that is not shown has none.)
         let vehicle_ty = self.mobs.get(&vehicle).map_or(u16::MAX, |m| m.ty);
-        let boat = vehicle_ty != u16::MAX && super::mobs::is_boat(vehicle_ty);
         for &p in &have {
             if (!want.contains(&p) || !shown_vehicle) && self.shows(p) {
                 self.send(SET_ACTOR_LINK, |b| b.extend_from_slice(&super::mobs::link(vehicle, p, 0)));
+                self.got_off(p);
             }
         }
         if !shown_vehicle {
             return;
         }
+        // Whoever stays is linked again when someone gets on or off (BDS 1.26.71).
+        let relink = have.iter().ne(want.iter().filter(|&&p| self.shows(p)));
         let mut now = Vec::new();
         for (i, &p) in want.iter().enumerate() {
             if !self.shows(p) {
                 continue;
             }
-            let mut seat = seats.get(i).copied().unwrap_or_default();
-            if p == self.id || self.others.contains_key(&p) {
-                seat[1] += EYE as f32 + super::mobs::player_seat_lift(vehicle_ty);
-                seat = super::mobs::player_seat(vehicle_ty, i).unwrap_or(seat);
+            let rider = self.mobs.get(&p).map(|m| m.ty);
+            let seat = super::mobs::seat(vehicle_ty, i, want.len(), rider).unwrap_or_else(|| {
+                // Java's place, a player standing at eye height.
+                let mut seat = seats.get(i).copied().unwrap_or_default();
+                seat[1] += match rider {
+                    None => EYE as f32 + super::mobs::player_seat_lift(vehicle_ty),
+                    // A minecart riding something has its own origin that much higher.
+                    Some(ty) => super::mobs::y_offset(ty) as f32,
+                };
+                seat
+            });
+            if let Some(body) = super::mobs::seat_data(p, seat, vehicle_ty, self.seats_sent.entry(p).or_insert_with(super::mobs::no_seat)) {
+                self.send(SET_ACTOR_DATA, |b| b.extend_from_slice(&body));
             }
-            if boat {
-                // A Bedrock boat's origin is above its bottom and its bow is to the side of
-                // its yaw: the seats go down and a quarter turn round.
-                seat = [seat[2], seat[1] - BOAT_SEAT_DROP, -seat[0]];
-            } else if let Some(m) = self.mobs.get(&vehicle) {
-                // A Bedrock minecart's origin is at half its height.
-                seat[1] -= super::mobs::y_offset(m.ty) as f32;
-            }
-            // A minecart riding something has its own origin that much higher.
-            if let Some(m) = self.mobs.get(&p) {
-                seat[1] += super::mobs::y_offset(m.ty) as f32;
-            }
-            self.send(SET_ACTOR_DATA, |b| b.extend_from_slice(&super::mobs::seat_data(p, seat, vehicle_ty)));
-            let kind = if i == 0 { 1 } else { 2 };
-            let was = have.iter().position(|&h| h == p).map(|j| if j == 0 { 1 } else { 2 });
-            if was != Some(kind) {
+            if relink {
+                let kind = if i == 0 { 1 } else { 2 };
                 self.send(SET_ACTOR_LINK, |b| b.extend_from_slice(&super::mobs::link(vehicle, p, kind)));
             }
             now.push(p);
+            self.seated.insert(p);
         }
         if !now.is_empty() {
             self.linked.insert(vehicle, now);
@@ -1932,12 +1935,11 @@ impl Conn {
         }
     }
 
-    /// Bedrock's rowing animation runs on a time the server counts: every other tick, each
-    /// shown boat with a moving paddle gets its times (Geyser's pace). The boat this client
-    /// rows itself is left to it.
+    /// Bedrock's rowing animation runs on a time the server counts: every tick, each shown
+    /// boat with a moving paddle gets its times (BDS 1.26.71). The boat this client rows itself
+    /// is left to it.
     fn tick_rowing(&mut self) {
-        self.row_beat = !self.row_beat;
-        if !self.row_beat || self.rowing.is_empty() {
+        if self.rowing.is_empty() {
             return;
         }
         const ROWING_SPEED: f32 = 0.04;
@@ -1967,9 +1969,23 @@ impl Conn {
             self.set_vehicle(None);
         }
         self.rides.remove(&id);
-        self.linked.remove(&id);
+        for p in self.linked.remove(&id).unwrap_or_default() {
+            self.got_off(p);
+        }
         for l in self.linked.values_mut() {
             l.retain(|&p| p != id);
+        }
+        self.seated.remove(&id);
+        self.seats_sent.remove(&id);
+    }
+
+    /// A rider's vehicle no longer carries it: another player stands where they are now.
+    fn got_off(&mut self, id: i32) {
+        if self.seated.remove(&id)
+            && self.stage == Stage::Playing
+            && let Some(o) = self.others.get(&id).filter(|o| o.dim == self.dim)
+        {
+            self.move_player(id, o.pos);
         }
     }
 
@@ -2081,6 +2097,25 @@ impl Conn {
             self.rides.insert(id, (list.clone(), seats.clone()));
             reseat.push(id);
         }
+    }
+
+    /// Someone's arm swing (of the main hand), with what it is for (`SWING_SOURCES`, or
+    /// nothing). `own`: this client is to swing its own arm too.
+    fn swing_event(&mut self, id: i32, source: &str, own: bool) {
+        let sees = if id == self.id { own } else { self.others.contains_key(&id) };
+        if !sees || self.stage != Stage::Playing {
+            return;
+        }
+        self.send(ANIMATE, |b| {
+            b.u8(1); // swing arm
+            b.uvar64(id as u64);
+            b.f32_le(0.0);
+            b.bool(!source.is_empty());
+            if !source.is_empty() {
+                b.str(source);
+            }
+            b.u8(0); // main hand
+        });
     }
 
     fn move_player(&mut self, id: i32, p: Pos) {
@@ -2622,7 +2657,9 @@ impl Conn {
             }
             Event::ActorSound { id, pos, name, entity } => {
                 if self.stage == Stage::Playing && self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
-                    let (pid, body) = super::mobs::actor_sound(name, *pos, -1, entity, false, *id as i64);
+                    // Getting on something is heard from where Bedrock has it.
+                    let at = self.mobs.get(id).filter(|_| *name == "mount").map_or(*pos, |m| m.origin());
+                    let (pid, body) = super::mobs::actor_sound(name, at, -1, entity, false, *id as i64);
                     self.send(pid, |b| b.extend_from_slice(&body));
                 }
             }
@@ -2720,8 +2757,10 @@ impl Conn {
                         continue;
                     }
                     if let Some(o) = self.others.get_mut(&m.id) {
+                        let turned = angle_byte(o.pos.yaw) != angle_byte(m.pos.yaw) || angle_byte(o.pos.pitch) != angle_byte(m.pos.pitch);
                         o.pos = m.pos;
-                        if playing && o.dim == self.dim {
+                        // A rider goes where the vehicle goes.
+                        if playing && o.dim == self.dim && (turned || !self.seated.contains(&m.id)) {
                             self.move_player(m.id, m.pos);
                         }
                     }
@@ -2990,17 +3029,8 @@ impl Conn {
             Event::ChangeDimension(c) => self.change_dimension(c),
             Event::BlockBroken { by, x, y, z, state } => self.block_broken(*by, *x, *y, *z, *state),
             Event::BreakProgress { by, x, y, z, stage, ticks } => self.break_progress(*by, *x, *y, *z, *stage, *ticks),
-            Event::Swing { id } => {
-                if *id != self.id && self.stage == Stage::Playing && self.others.contains_key(id) {
-                    self.send(ANIMATE, |b| {
-                        b.u8(1); // swing arm
-                        b.uvar64(*id as u64);
-                        b.f32_le(0.0);
-                        b.bool(false); // no swing source
-                        b.u8(0); // main hand
-                    });
-                }
-            }
+            Event::Swing { id } => self.swing_event(*id, "", false),
+            Event::SwingFor { id, source, own } => self.swing_event(*id, source, *own),
             _ => {}
         }
     }

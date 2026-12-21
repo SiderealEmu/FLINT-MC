@@ -1095,17 +1095,13 @@ impl Conn {
                 });
                 return;
             }
-            // A vehicle's chest (a chest boat, a chest or hopper minecart): the container
-            // is the actor's.
-            let ty = match kind {
-                MenuKind::Hopper => CONTAINER_MINECART_HOPPER,
-                _ if self.mobs.get(&e).is_some_and(|m| super::super::mobs::is_minecart(m.ty)) => CONTAINER_MINECART_CHEST,
-                _ => CONTAINER_CHEST_BOAT,
-            };
+            // A vehicle's chest (a chest boat, a chest or hopper minecart): the container is
+            // the actor's, opened like a block's of its size where the actor is (BDS 1.26.71).
+            let at = self.mobs.get(&e).map_or([0; 3], |m| m.origin().map(|v| v.floor() as i32));
             self.send(CONTAINER_OPEN, |b| {
                 b.u8(window);
-                b.u8(ty);
-                b.block_pos(0, 0, 0);
+                b.u8(container_type(kind));
+                b.block_pos(at[0], at[1], at[2]);
                 b.zz64(e as i64);
             });
             return;

@@ -438,7 +438,8 @@ impl Sim {
         let op = self.cmd.admin.is_op(pl.snap.uuid, &pl.snap.name);
         let offset = if mc::shape::is_slope(rail.shape) { 0.5 } else { 0.0 };
         let at = [p[0] as f64 + 0.5, p[1] as f64 + 0.0625 + offset, p[2] as f64 + 0.5];
-        let Some(m) = self.cart_from_item(&stack, at, op) else { return false };
+        let Some(mut m) = self.cart_from_item(&stack, at, op) else { return false };
+        m.data.set_cart(true, -1); // (its place on Bedrock from the start)
         // With the experiment a cart is not put where another one is.
         if self.experimental_carts() && self.mobs.carts.iter().any(|c| self.mobs.list.get(c).is_some_and(|o| !o.removed && o.bb().intersects(&m.bb()))) {
             return false;
