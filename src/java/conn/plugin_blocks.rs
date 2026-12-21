@@ -28,7 +28,8 @@ pub(super) const COMPANION_VERSION: i32 = 1;
 
 /// The body of the configuration custom payload that tells a companion mod about the
 /// plugin blocks: None when plugins add none. Version 1: the version, the number of
-/// blocks, and for each one its id, the note block state the client is shown, the
+/// entries, and for each plugin block state (one for a block, or one for each way a
+/// block that turns can stand) its block's id, the note block state the client is shown, the
 /// vanilla state it is made from (its sounds), its hardness, its light, the tool whose
 /// `mineable/` tag it is in ("" for none), a vanilla state in the tool-material tags it is
 /// in (-1 for none: `data::items::tier_witness`), and whether only the right tool gets
@@ -40,22 +41,25 @@ pub(super) fn companion_table() -> Option<Vec<u8>> {
     if blocks.is_empty() {
         return None;
     }
-    let mut b = Vec::with_capacity(16 + blocks.len() * 40);
+    let states = r.state_count() - r.vanilla_states;
+    let mut b = Vec::with_capacity(16 + states * 40);
     b.str(COMPANION_TABLE);
     b.var(COMPANION_VERSION);
-    b.var(blocks.len() as i32);
-    for (k, (custom, template, _)) in blocks.into_iter().enumerate() {
-        let state = (r.vanilla_states + k) as u16;
-        let info = r.info(state);
-        b.str(custom.name);
-        b.var(shown(state) as i32);
-        b.var(template as i32);
-        b.f32_be(info.hardness);
-        b.u8(info.emission);
-        b.str(custom.tool.unwrap_or(""));
-        let witness = crate::data::items::tier_witness(custom.tier).and_then(|name| r.block(name)).map_or(-1, |w| w.default as i32);
-        b.var(witness);
-        b.bool(info.has(crate::data::blocks::flag::REQUIRES_TOOL));
+    b.var(states as i32);
+    for (custom, template, _) in blocks {
+        let def = r.block(custom.name).expect("a plugin block");
+        for state in def.base..def.base + def.state_count() {
+            let info = r.info(state);
+            b.str(custom.name);
+            b.var(shown(state) as i32);
+            b.var(template as i32);
+            b.f32_be(info.hardness);
+            b.u8(info.emission);
+            b.str(custom.tool.unwrap_or(""));
+            let witness = crate::data::items::tier_witness(custom.tier).and_then(|name| r.block(name)).map_or(-1, |w| w.default as i32);
+            b.var(witness);
+            b.bool(info.has(crate::data::blocks::flag::REQUIRES_TOOL));
+        }
     }
     Some(b)
 }
@@ -232,7 +236,8 @@ mod tests {
     use super::*;
 
     /// The table a companion mod gets, read back as the mod reads it: every test build has
-    /// the two test blocks (`data::blocks::TEST_STONE`, `TEST_PLANKS`).
+    /// the test blocks (`data::blocks::TEST_STONE`, `TEST_PLANKS`, and `TEST_CRATE`, which
+    /// turns six ways and so has an entry for each).
     #[test]
     fn the_companion_mod_is_told_what_the_server_digs_by() {
         let r = registry();
@@ -241,7 +246,7 @@ mod tests {
         assert_eq!(rd.str(64).unwrap(), "flint:blocks");
         assert_eq!(rd.var().unwrap(), COMPANION_VERSION);
         let count = rd.var().unwrap() as usize;
-        assert_eq!(count, r.custom().count());
+        assert_eq!(count, r.state_count() - r.vanilla_states);
         let mut seen = Vec::new();
         for k in 0..count {
             let state = (r.vanilla_states + k) as u16;
@@ -264,6 +269,7 @@ mod tests {
         assert!(rd.remaining() == 0, "nothing after the table");
         assert!(seen.contains(&(crate::data::blocks::TEST_STONE.to_string(), "stone", "pickaxe".to_string(), Some("diamond_ore"))), "{seen:?}");
         assert!(seen.contains(&(crate::data::blocks::TEST_PLANKS.to_string(), "oak_planks", "axe".to_string(), None)), "{seen:?}");
+        assert_eq!(seen.iter().filter(|s| s.0 == crate::data::blocks::TEST_CRATE).count(), 6, "{seen:?}");
         // The mod's answer, and anything else on that channel.
         let mut hello = Vec::new();
         hello.str("flint:hello");

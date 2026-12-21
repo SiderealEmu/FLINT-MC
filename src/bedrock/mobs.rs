@@ -110,6 +110,8 @@ mod bf {
     pub const TRANSFORMING: u32 = 55;
     /// `facing_target_to_range_attack` (skeletons draw their bows).
     pub const FACING_TARGET_TO_RANGE_ATTACK: u32 = 88;
+    /// A ravager's bite (`delayed_attack`).
+    pub const DELAYED_ATTACK: u32 = 85;
     pub const SHOW_BOTTOM: u32 = 38;
     pub const HAS_COLLISION: u32 = 48;
     pub const COLLIDABLE: u32 = 121;
@@ -584,6 +586,22 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         set(bf::ADMIRING, d.admiring);
         out.put(key::CHARGE_AMOUNT, META_T_BYTE, |b| b.u8(if d.charged { 127 } else if charging { 64 } else { 0 }));
     }
+    if matches!(d.ty, ty::PILLAGER | ty::VINDICATOR | ty::RAVAGER) {
+        // BDS 1.26.71 (probe `illager` in tools/bedrock_diff): the target as Target; a
+        // vindicator with one is angry; a ravager's bite is a delayed attack; a pillager
+        // drawing its crossbow uses it (the living flag, above) with ChargeAmount rising to
+        // 127, and holds it loaded as charged and aiming.
+        out.put(key::TARGET, META_T_I64, |b| b.zz64(d.target as i64));
+        // (Java's aggressive flag drops whenever its path ends next to the target: BDS keeps
+        // Angry on while it has one.)
+        set(bf::ANGRY, d.ty == ty::VINDICATOR && d.target != 0);
+        set(bf::DELAYED_ATTACK, d.delayed_attack);
+        if d.ty == ty::PILLAGER {
+            set(bf::CHARGED, d.charged);
+            set(bf::FACING_TARGET_TO_RANGE_ATTACK, d.charged);
+            out.put(key::CHARGE_AMOUNT, META_T_BYTE, |b| b.u8(if d.charged { 127 } else { d.charge }));
+        }
+    }
     if d.ty == ty::SKELETON {
         set(bf::SHAKING, d.get(m::SKELETON_STRAY_CONVERSION).as_bool());
     }
@@ -837,7 +855,7 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     let two = (flags >> 64) as u64 as i64;
     // A key left out keeps the client's old value: a type whose flags above 63 can all go
     // off again (a skeleton lowering its bow, a piglin done admiring) sends the word anyway.
-    if two != 0 || d.ty == ty::PIGLIN || t.is_a(base::ABSTRACTSKELETON) {
+    if two != 0 || matches!(d.ty, ty::PIGLIN | ty::PILLAGER | ty::RAVAGER) || t.is_a(base::ABSTRACTSKELETON) {
         out.put(key::FLAGS_TWO, META_T_I64, |b| b.zz64(two));
     }
     if let Some(c) = color {
@@ -1409,6 +1427,10 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
         // BDS 1.26.71 at the end of a wandering trader's drink.
         MobUpdate::Drank { id, milk } => out.push(actor_event_packet(*id, if *milk { ev::DRINK_MILK } else { ev::DRINK_POTION })),
         MobUpdate::Damage { id, .. } => out.push(actor_event_packet(*id, ev::HURT)),
+        // BDS 1.26.71: a vindicator's blow is an attack event, not a swing; a ravager's
+        // comes from its Java entity event 4 alone.
+        MobUpdate::Swing { id, .. } if shown.ty == ty::VINDICATOR => out.push(actor_event_packet(*id, ev::START_ATTACKING)),
+        MobUpdate::Swing { .. } if shown.ty == ty::RAVAGER => {}
         MobUpdate::Swing { id, .. } => {
             let mut b = Vec::new();
             b.u8(1); // swing arm

@@ -265,7 +265,14 @@ impl Sim {
         // `Hoglin.blockedByItem`, `Zoglin.blockedByItem`: a grown one tosses the defender
         // instead, shield or not; a baby does nothing.
         let hog = self.mobs.list.get(&attacker).filter(|m| m.t.is_a(crate::game::mob::types_gen::base::HOGLINBASE)).map(|m| (m.is_baby(), m.attr(crate::game::mob::types_gen::attr::ATTACK_KNOCKBACK)));
+        let ravager = self.mobs.list.get(&attacker).is_some_and(|m| m.ty == crate::game::mob::types_gen::id::RAVAGER);
         match hog {
+            // `Ravager.blockedByItem`: it may be stunned; the defender is nudged or flung.
+            _ if ravager => {
+                if let Some(v) = self.with_mob(attacker, |m, cx| crate::game::mob::kinds::ravager::blocked_by_shield(m, me, cx)).flatten() {
+                    self.push_entity(id, v);
+                }
+            }
             Some((true, _)) => {}
             Some((false, power)) => {
                 let t = crate::game::mob::Throw { power, from: [apos[0], apos[2]], angle: (fastrand::i32(0..21) - 10) as f32, h: fastrand::f32(), v: fastrand::f32() };

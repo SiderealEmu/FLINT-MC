@@ -142,12 +142,38 @@ pub struct Synced {
     /// Java sends these in the trading screen's packets, Bedrock as actor data.
     pub trade_xp: i32,
     pub trade_target: i32,
+    /// How far a crossbow's string is drawn, 0 to 127 (Bedrock's ChargeAmount; Java
+    /// clients work it out from the item use).
+    pub charge: u8,
+    /// Bedrock's delayed attack pose (a ravager's bite: Java shows it from entity event 4).
+    pub delayed_attack: bool,
+    /// The entity it attacks, 0 for none (Java has no data for it; Bedrock shows it as the
+    /// Target actor data).
+    pub target: i32,
 }
 
 impl Synced {
     pub fn new(ty: u16) -> Synced {
         let layout = LAYOUT[ty as usize];
-        Synced { ty, vals: layout.iter().map(|&s| Value::zero(s)).collect(), set: 0, riding: false, ranged: false, dressed: false, saddled: false, shaking: false, charged: false, admiring: false, leash: 0, bed_facing: None, trade_xp: 0, trade_target: 0 }
+        Synced {
+            ty,
+            vals: layout.iter().map(|&s| Value::zero(s)).collect(),
+            set: 0,
+            riding: false,
+            ranged: false,
+            dressed: false,
+            saddled: false,
+            shaking: false,
+            charged: false,
+            admiring: false,
+            leash: 0,
+            bed_facing: None,
+            trade_xp: 0,
+            trade_target: 0,
+            charge: 0,
+            delayed_attack: false,
+            target: 0,
+        }
     }
 
     #[inline]
@@ -247,6 +273,18 @@ impl Data {
             let c = Arc::make_mut(&mut self.cur);
             c.trade_xp = xp;
             c.trade_target = target;
+            self.riding_dirty = true;
+        }
+    }
+    /// Bedrock-only attack state: crossbow draw, delayed attack pose and target
+    /// (`Synced.charge`, `delayed_attack`, `target`).
+    pub fn set_attack_pose(&mut self, charge: u8, delayed_attack: bool, target: i32) {
+        let c = &self.cur;
+        if c.charge != charge || c.delayed_attack != delayed_attack || c.target != target {
+            let c = Arc::make_mut(&mut self.cur);
+            c.charge = charge;
+            c.delayed_attack = delayed_attack;
+            c.target = target;
             self.riding_dirty = true;
         }
     }

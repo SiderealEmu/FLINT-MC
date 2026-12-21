@@ -59,7 +59,11 @@ pub fn ids(s: &ItemStack) -> (i16, u16, u32) {
     // A plugin's own item is a real item of its own on Bedrock, and a plugin block's
     // item says which block it is like any block item: by the block's network id.
     if let Some((c, it)) = content::get().and_then(|c| Some((c, c.of(s)?))) {
-        return (it.bedrock_id, 0, it.block.map_or(0, |k| data::bedrock_block_hash(&c.blocks[k].id)));
+        let block = |k: usize| {
+            let b = &c.blocks[k];
+            c.state_of(b).and_then(|st| data::java_to_bedrock().get(st as usize).copied()).unwrap_or_else(|| data::bedrock_block_hash(&b.id))
+        };
+        return (it.bedrock_id, 0, it.block.map_or(0, block));
     }
     let info = s.info();
     let meta = match info.name {

@@ -84,7 +84,10 @@ pub fn load(m: &mut Mob, cx: &mut Cx, s: usize) -> bool {
     cb.set_component("charged_projectiles", Tag::List(10, list));
     m.set_item(s, cb);
     let pitch = 1.0 / (m.rng.float() * 0.5 + 1.0) + 0.2;
-    combat::mob_sound(m, cx, "item.crossbow.loading_end", "crossbow.loading.end", 1.0, pitch);
+    // A sound at its feet, not its own: BDS 1.26.71 sends it (and the loading sounds) with no
+    // entity type.
+    let (java, bedrock, source) = ("item.crossbow.loading_end", "crossbow.loading.end", m.b.sound_source(m));
+    cx.push(Action::Sound { java, bedrock, pos: m.pos, volume: 1.0, pitch, source, mob: None, block: 0 });
     true
 }
 
@@ -126,7 +129,9 @@ pub fn perform_attack(m: &mut Mob, cx: &mut Cx, target: &Ent, power: f32) {
             cx.push(Action::Spawn(Spawned(Box::new(shot))));
             // `CrossbowItem.getShotPitch`.
             let pitch = if i == 0 { 1.0 } else { 1.0 / (m.rng.float() * 0.5 + 1.8) + if i & 1 == 1 { 0.63 } else { 0.43 } };
-            combat::mob_sound(m, cx, "item.crossbow.shoot", "crossbow.shoot", 1.0, pitch);
+            // BDS 1.26.71: a pillager's shot is its own "shoot".
+            let bedrock = if m.ty == ty::PILLAGER { "shoot" } else { "crossbow.shoot" };
+            combat::mob_sound(m, cx, "item.crossbow.shoot", bedrock, 1.0, pitch);
             combat::damage_item(m, cx, s, if rocket { 3 } else { 1 });
             if m.equipment[s].is_empty() {
                 break;
