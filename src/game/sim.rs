@@ -51,6 +51,8 @@ mod jukebox_tests;
 #[cfg(test)]
 mod plugin_block_tests;
 #[cfg(test)]
+mod plugin_host_tests;
+#[cfg(test)]
 mod plugin_screen_tests;
 mod signs;
 #[cfg(test)]
@@ -189,6 +191,8 @@ mod gossip_tests;
 mod trader_tests;
 #[cfg(test)]
 mod golem_tests;
+#[cfg(test)]
+mod illager_tests;
 #[cfg(test)]
 mod pickup_tests;
 #[cfg(test)]

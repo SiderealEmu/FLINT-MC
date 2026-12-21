@@ -514,7 +514,8 @@ pub fn check_rules(t: &MobType, cx: &Cx, lv: &Level, r: SpawnReason, p: [i32; 3]
         "ocelot" => rnd.int(3) != 0,
         "parrot" => tagged_bright(cx, p, "parrots_spawnable_on"),
         "hoglin" | "piglin" => name(below(cx, p)) != "nether_wart_block",
-        "pillager" => block_light(cx, p) <= 8 && mob_rule(t, cx, r, p),
+        // `checkPatrollingMonsterSpawnRules` (`checkAnyLightMonsterSpawnRules`: not in peaceful).
+        "pillager" => block_light(cx, p) <= 8 && !peaceful && mob_rule(t, cx, r, p),
         "polar_bear" => {
             if biome_in(cx.view.biome(p[0], p[1], p[2]), "polar_bears_spawn_on_alternate_blocks") {
                 bright_enough(cx, p) && is(tag("polar_bears_spawnable_on_alternate"), below(cx, p))

@@ -460,7 +460,11 @@ impl Sim {
             (self.dim(), 0.0, 0.0, None)
         };
         let location = pl::Location { dimension: api_dim(dim), x: snap(e.pos[0]), y: snap(e.pos[1]), z: snap(e.pos[2]), yaw: e.rot[0], pitch: e.rot[1] };
-        Some(pl::Entity { id, uuid: e.uuid.to_string(), kind: e.ty.to_string(), location, health, max_health, name })
+        let item = match self.entities.get(&id).map(|e| &e.body) {
+            Some(Body::Item { stack, .. }) => api_stack(stack),
+            _ => None,
+        };
+        Some(pl::Entity { id, uuid: e.uuid.to_string(), kind: e.ty.to_string(), location, health, max_health, name, item })
     }
 
     /// Make the level holding entity `id` the active one. False when nothing has that id.
@@ -1243,6 +1247,48 @@ impl Sim {
         ok
     }
 
+    // ---------- redstone at plugin blocks ----------
+
+    /// Something next to a plugin block changed (vanilla `neighborChanged`): when the
+    /// redstone it receives is not what it last heard, the plugins hear of it.
+    pub(super) fn plugin_block_neighbor_changed(&mut self, state: u16, p: [i32; 3]) {
+        if !self.plugins.wants(Ev::Redstone) {
+            return;
+        }
+        let power = self.best_neighbor_signal(p).clamp(0, 15) as u8;
+        let key = (self.dim(), p);
+        let was = self.plugins.redstone.heard.get(&key).copied().unwrap_or(0);
+        if power == was {
+            return;
+        }
+        if power == 0 {
+            self.plugins.redstone.heard.remove(&key);
+        } else {
+            self.plugins.redstone.heard.insert(key, power);
+        }
+        let (pos, block) = (api_pos(p, self.dim()), state_string(state));
+        self.with_plugins(|rt, h| rt.on_redstone(h, pos, &block, power, was));
+    }
+
+    /// The block at `p` became another block: what a plugin block there heard and gave
+    /// goes with it.
+    pub(super) fn plugin_redstone_replaced(&mut self, p: [i32; 3]) {
+        let key = (self.dim(), p);
+        self.plugins.redstone.heard.remove(&key);
+        self.plugins.redstone.given.remove(&key);
+    }
+
+    /// `isSignalSource` for a plugin block: one its plugin said gives off redstone.
+    pub(super) fn plugin_emits(state: u16) -> bool {
+        crate::plugin::content::get().and_then(|c| c.block_at(state)).is_some_and(|b| b.emits_redstone)
+    }
+
+    /// `getSignal` of a plugin block that gives off redstone: what its plugin set, to
+    /// every side (as a block of redstone gives).
+    pub(super) fn plugin_signal(&self, p: [i32; 3]) -> i32 {
+        self.plugins.redstone.given.get(&(self.dim(), p)).copied().unwrap_or(0) as i32
+    }
+
     /// Run plugin timers that are due (every tick, also while nobody is online).
     pub(super) fn plugin_tick(&mut self) {
         if self.plugins.timers {
@@ -1821,6 +1867,28 @@ impl pl::Host for Sim {
         }
     }
 
+    fn set_item_entity(&mut self, id: i32, item: &pl::ItemStack) -> Result<(), String> {
+        if !self.plug_find(id) || !matches!(self.entities.get(&id).map(|e| &e.body), Some(Body::Item { .. })) {
+            return Err(format!("entity {id} is not an item"));
+        }
+        if item.count == 0 {
+            self.entities.remove(&id);
+            Sim::broadcast(self, Event::EntitiesRemoved(vec![id]));
+            return Ok(());
+        }
+        let new = game_stack(item)?;
+        if new.is_empty() {
+            return Err(format!("unknown item {}", item.id));
+        }
+        let Some(e) = self.entities.get_mut(&id) else { return Err(format!("entity {id} is not an item")) };
+        if let Body::Item { stack, .. } = &mut e.body {
+            *stack = new;
+        }
+        let snap = e.snapshot(id);
+        Sim::broadcast(self, Event::EntityChanged(snap));
+        Ok(())
+    }
+
     // ---------- blocks ----------
 
     fn get_block(&mut self, pos: pl::BlockPos) -> String {
@@ -1862,6 +1930,32 @@ impl pl::Host for Sim {
         self.data_put_root(&target, root).map_err(|e| e.msg.to_plain())
     }
 
+    fn redstone_power(&mut self, pos: pl::BlockPos) -> u8 {
+        let Ok(at) = self.plug_block(pos) else { return 0 };
+        self.best_neighbor_signal(at).clamp(0, 15) as u8
+    }
+
+    fn set_redstone_output(&mut self, pos: pl::BlockPos, power: u8) -> Result<(), String> {
+        let at = self.plug_block(pos)?;
+        let state = self.bs(at);
+        if !registry().is_custom(state) || !Sim::plugin_emits(state) {
+            return Err(format!("{} does not give off redstone", state_string(state)));
+        }
+        let key = (self.dim(), at);
+        if self.plugins.redstone.given.get(&key).copied().unwrap_or(0) == power {
+            return Ok(());
+        }
+        if power == 0 {
+            self.plugins.redstone.given.remove(&key);
+        } else {
+            self.plugins.redstone.given.insert(key, power.min(15));
+        }
+        // As when a lever is pulled: the blocks around hear of it, and what they do is seen.
+        self.update_neighbors_at(at, crate::game::kind::block(state));
+        self.send_block_changes();
+        Ok(())
+    }
+
     fn highest_block(&mut self, dimension: pl::Dimension, x: i32, z: i32) -> Option<i32> {
         if !self.plug_peek(dimension) {
             return None;
@@ -1883,6 +1977,13 @@ impl pl::Host for Sim {
 
     fn is_loaded(&mut self, pos: pl::BlockPos) -> bool {
         self.plug_peek(pos.dimension) && self.world.is_loaded(ChunkPos::of_block(pos.x, pos.z))
+    }
+
+    fn block_hardness(&mut self, block: &str) -> Option<f32> {
+        let Ok(Arg::Block(b)) = crate::command::args::parse(&Parser::BlockState, &mut Reader::new(block), &ParseCtx { level: 4 }) else {
+            return None;
+        };
+        Some(registry().info(b.state).hardness)
     }
 
     // ---------- the world ----------
@@ -2274,7 +2375,7 @@ impl Sim {
         let kind = mob::types_gen::TYPES.get(m.ty as usize).map_or_else(|| "minecraft:pig".to_string(), |t| format!("minecraft:{}", t.name));
         let location = pl::Location { dimension: api_dim(self.dim()), x: snap(m.pos[0]), y: snap(m.pos[1]), z: snap(m.pos[2]), yaw: m.yaw, pitch: m.pitch };
         let name = m.custom_name.as_ref().map(|t| Text((**t).clone()).to_legacy());
-        pl::Entity { id: m.id, uuid: m.uuid.to_string(), kind, location, health: m.health, max_health: m.max_health(), name }
+        pl::Entity { id: m.id, uuid: m.uuid.to_string(), kind, location, health: m.health, max_health: m.max_health(), name, item: None }
     }
 
     /// A player finished writing on a sign: the lines to put on it (None: a plugin

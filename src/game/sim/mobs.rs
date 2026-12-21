@@ -2,6 +2,7 @@
 //! world and to other entities, and telling each player about the mobs in tracking range
 //! (vanilla `ChunkMap.TrackedEntity` and `ServerEntity`).
 
+mod patrols;
 mod spawner;
 mod traders;
 #[cfg(test)]
@@ -50,6 +51,8 @@ pub(super) struct Mobs {
     pub poi: mob::poi::Poi,
     /// The wandering trader spawner (the overworld's; `mobs/traders.rs`).
     traders: traders::TraderSpawner,
+    /// The pillager patrol spawner (the overworld's; `mobs/patrols.rs`).
+    patrols: patrols::PatrolSpawner,
 }
 
 /// A chunk's saved entities.
@@ -149,6 +152,7 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
     set(Ent::SCARED, m.ty == mob::types_gen::id::ARMADILLO && m.data.int(mob::types_gen::meta::ARMADILLO_ARMADILLO_STATE) != 0);
     set(Ent::COLD, m.ty == mob::types_gen::id::STRIDER && mob::kinds::strider::is_suffocating(m));
     set(Ent::NO_AI, m.no_ai);
+    set(Ent::IN_RAID, mob::kinds::raider::in_raid(m));
     set(Ent::NOT_HUNTABLE, m.ty == mob::types_gen::id::HOGLIN && !mob::kinds::hoglin::can_be_hunted(m));
     set(Ent::HURT_RECENTLY, m.ai.mind.has(mob::brain::Mem::HurtBy));
     set(Ent::HUNTED_RECENTLY, m.ai.mind.has(mob::brain::Mem::HuntedRecently));
@@ -846,6 +850,7 @@ impl Sim {
         self.update_entity_chunks(&env);
         self.tick_spawning(&env);
         self.tick_trader_spawner();
+        self.tick_patrol_spawner(&env);
         if self.mobs.list.is_empty() && self.mobs.seen.values().all(|s| s.is_empty()) {
             return;
         }
@@ -1141,6 +1146,16 @@ impl Sim {
                 Action::SetTarget { id, target } => {
                     if let Some(m) = self.mobs.list.get_mut(&id) {
                         m.target = target;
+                    }
+                }
+                Action::Aggressive { id } => {
+                    if let Some(m) = self.mobs.list.get_mut(&id) {
+                        m.set_aggressive(true);
+                    }
+                }
+                Action::PatrolTarget { id, pos } => {
+                    if let Some(m) = self.mobs.list.get_mut(&id) {
+                        mob::kinds::raider::set_patrol_target(m, pos);
                     }
                 }
                 Action::RefreshUniversalAnger { id } => {
