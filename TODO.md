@@ -150,7 +150,8 @@ riding and jockeys.
   get a cooldown meter, since their game has none.
 - [ ] The mace's smash attack (bonus damage by fall height, the shockwave)
 - [ ] Bedrock players see other players' raised shields
-- [ ] Other players see you sneak, sprint and swim (only sleeping is shown today)
+- [x] Other players see you sneak, sprint, swim and crawl, on both editions (vanilla's pose
+  rules: crouching or crawling where there is no room to stand, the box and eyes follow)
 - [x] Statistics (the Statistics screen, the saved file, scoreboard criteria; "time since last rest" is there for phantoms)
 - [x] Advancement progress: vanilla's criteria triggers fire at their game events (inventory,
   recipes, locations, kills, damage, dimensions, breeding, trading, crafting, brewing,
@@ -274,6 +275,10 @@ side ([guide](plugin-sdk/README.md)).
   of their own (dust leads to them, lamps light), on both editions; plugins also read the
   power anywhere, the hardness of any block, and a dropped item's stack (which they can
   change). Tested with scripted clients.
+- [x] Models that turn and spin: shapes a plugin makes in Blockbench, put into the world on
+  their own, posed any way and spinning smoothly (shafts, cogs, wheels), on both editions
+  (Java item displays with a pack model; a Bedrock entity type of the plugin's own spun by
+  the client). Tested with scripted clients; the official games still to be tried.
 - [ ] Plugin blocks that are not plain cubes: other shapes, see-through blocks, states
   other than the way they turn, blocks that hold data
 - [x] Plugin items that are food, tools and weapons, or armour: they work like the

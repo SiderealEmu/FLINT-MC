@@ -355,6 +355,11 @@ pub struct Look {
     pub frozen: i32,
     /// Gliding with an elytra (shared flag 7), also from the player rather than effects.
     pub gliding: bool,
+    /// Sneaking, sprinting, swimming and the pose (sim/stance.rs).
+    pub stance: super::stance::Stance,
+    /// Health, which everyone sees (Java entity data 9): a player whose health reaches 0
+    /// falls over on others' screens.
+    pub health: f32,
 }
 
 const PARTICLE_ENTITY_EFFECT: u16 = 28;

@@ -22,9 +22,16 @@
 //! - standing a block of ruby on top of another one sets off a small firework of
 //!   particles (`on_block_place` names the block like any other);
 //! - a gem cutter that gets a redstone signal cuts a ruby out of its front and gives off
-//!   a signal for a second (`on_redstone`, `set_redstone_output`);
+//!   a signal for a second (`on_redstone`, `set_redstone_output`), while the ruby cog on
+//!   its front spins;
 //! - `/gems` hands out a wand, rubies and the two blocks (operators), `/gems count`
-//!   counts rubies.
+//!   counts rubies, `/gems cog` puts a spinning cog over the player's head.
+//!
+//! The cog is a model of the plugin's own (`content`): a shape made in Blockbench, put
+//! into the world on its own, standing any way and spinning round its axle
+//! (`server::spawn_model`, `pose_model`, `spin_model`). Each gem cutter a player places
+//! gets one on its front, and a spinning one keeps spinning by itself; Bedrock clients
+//! spin it themselves, Java clients are told where it will be a few ticks on.
 //!
 //! Its recipes work at the game's own crafting table, furnaces, stonecutter, smithing
 //! table and brewing stand: rubies and blocks of ruby turn into each other, ruby ore
@@ -54,6 +61,9 @@ const RUBY_HELMET: &str = "gems:ruby_helmet";
 const CANDIED_RUBY: &str = "gems:candied_ruby";
 const RUBY_UPGRADE: &str = "gems:ruby_upgrade";
 const RUBY_TONIC: &str = "gems:ruby_tonic";
+const COG: &str = "gems:cog";
+/// A full turn a second.
+const COG_SPIN: f32 = 18.0;
 
 #[derive(Default)]
 struct Gems {
@@ -62,6 +72,8 @@ struct Gems {
     last_use: HashMap<i32, u64>,
     /// Gem cutters giving off redstone, by the timer that stops them.
     cutting: HashMap<u32, BlockPos>,
+    /// Cogs that spin while their cutter cuts, by the timer that stops them.
+    spinning: HashMap<u32, i32>,
 }
 
 const GEM_CUTTER: &str = "gems:gem_cutter";
@@ -79,6 +91,45 @@ fn in_front(pos: BlockPos, block: &str) -> BlockPos {
         _ => (0, 0, -1),
     };
     BlockPos { x: pos.x + x, y: pos.y + y, z: pos.z + z, ..pos }
+}
+
+/// The way a gem cutter's front faces, from its state.
+fn facing(block: &str) -> Direction {
+    match block.split("facing=").nth(1).and_then(|s| s.split([',', ']']).next()).unwrap_or("north") {
+        "south" => Direction::South,
+        "east" => Direction::East,
+        "west" => Direction::West,
+        "up" => Direction::Up,
+        "down" => Direction::Down,
+        _ => Direction::North,
+    }
+}
+
+/// Where the cog on a gem cutter's front goes: against the middle of its front face, its
+/// axle pointing out (the cog is made lying flat, turning round the vertical).
+fn cog_place(pos: BlockPos, block: &str) -> (Location, ModelPose) {
+    let out = in_front(pos, block);
+    let step = |a: i32, b: i32| (b - a) as f64 * 0.5625;
+    let at = Location {
+        dimension: pos.dimension,
+        x: pos.x as f64 + 0.5 + step(pos.x, out.x),
+        y: pos.y as f64 + 0.5 + step(pos.y, out.y),
+        z: pos.z as f64 + 0.5 + step(pos.z, out.z),
+        yaw: 0.0,
+        pitch: 0.0,
+    };
+    let axis = match facing(block) {
+        Direction::East | Direction::West => ModelAxis::X,
+        Direction::North | Direction::South => ModelAxis::Z,
+        _ => ModelAxis::Y,
+    };
+    (at, ModelPose::along(axis))
+}
+
+/// The cog on a gem cutter's front, if it has one.
+fn cog_of(pos: BlockPos, block: &str) -> Option<i32> {
+    let (at, _) = cog_place(pos, block);
+    server::entities_near(at, 0.1).into_iter().find(|e| e.kind == "minecraft:item_display").map(|e| e.id)
 }
 
 fn rubies(player: i32) -> u32 {
@@ -154,6 +205,13 @@ impl Plugin for Gems {
             )
             // A picture for text: the ruby again, as tall as a line.
             .icon(CustomIcon::new("gem", include_bytes!("../assets/ruby.png")))
+            // A model: a ruby cog on an iron axle, as a Java block model (Blockbench's
+            // export), with the pictures its faces name.
+            .model(
+                CustomModel::new("cog", include_str!("../assets/cog.json"))
+                    .texture("ruby", include_bytes!("../assets/ruby_block.png"))
+                    .texture("axle", include_bytes!("../assets/gem_cutter.png")),
+            )
             // Recipes, at the game's own crafting table, furnaces and stonecutter: nine
             // rubies make a block and a block makes nine rubies again; ruby ore smelts
             // into a ruby; a ruby on a stick makes the wand; a block of redstone cuts
@@ -194,7 +252,7 @@ impl Plugin for Gems {
     }
 
     fn enable() -> Result<Self, String> {
-        Command::new("gems").description("Get a magic wand and rubies, or count your rubies").usage("/gems [count]").register()?;
+        Command::new("gems").description("Get a magic wand and rubies, count your rubies, or see a cog spin").usage("/gems [count|cog]").register()?;
         // Who may hand out gems: operators of level 2, unless the server's owner says
         // otherwise (`/perm player Steve add gems.give`).
         permission::declare("gems.give", "Get a magic wand and gems with /gems", 2)?;
@@ -209,6 +267,17 @@ impl Plugin for Gems {
         match args.first().map(String::as_str) {
             // An icon takes the colour of the text around it: white shows it as drawn.
             Some("count") => server::reply(&format!("§dYou hold {} rubies §f{}", rubies(p.id), flint_plugin::icon(GEM_ICON))),
+            // A cog two blocks over the player's head, standing on its edge (its axle
+            // east-west) and spinning.
+            Some("cog") if p.has_permission("gems.give") => {
+                let at = Location { y: p.location.y.floor() + 2.5, x: p.location.x.floor() + 0.5, z: p.location.z.floor() + 0.5, ..p.location };
+                let spun =
+                    server::spawn_model(COG, at, ModelPose::along(ModelAxis::X)).and_then(|id| server::spin_model(id, ModelAxis::Y, COG_SPIN).map(|_| id));
+                match spun {
+                    Ok(id) => server::reply(&format!("§dA spinning cog (entity {id})")),
+                    Err(e) => server::reply(&format!("§c{e}")),
+                }
+            }
             None if p.has_permission("gems.give") => {
                 let given = p.give(WAND, 1).and_then(|_| p.give(RUBY, 8)).and_then(|_| p.give(RUBY_ORE, 4)).and_then(|_| p.give(RUBY_BLOCK, 4));
                 match given {
@@ -223,11 +292,16 @@ impl Plugin for Gems {
     }
 
     fn on_complete(&mut self, _sender: CommandSender, _command: String, args: Vec<String>) -> Option<Vec<String>> {
-        Some(if args.len() == 1 { vec!["count".to_string()] } else { Vec::new() })
+        Some(if args.len() == 1 { vec!["count".to_string(), "cog".to_string()] } else { Vec::new() })
     }
 
-    /// Redstone ore holds rubies.
+    /// Redstone ore holds rubies; a gem cutter takes its cog with it.
     fn on_block_break(&mut self, player: Player, pos: BlockPos, block: String) -> Outcome {
+        if block.starts_with(GEM_CUTTER) {
+            if let Some(cog) = cog_of(pos, &block) {
+                server::remove_entity(cog);
+            }
+        }
         if player.game_mode != GameMode::Creative && (block.starts_with("minecraft:redstone_ore") || block.starts_with("minecraft:deepslate_redstone_ore")) {
             let at = Location { dimension: pos.dimension, x: pos.x as f64 + 0.5, y: pos.y as f64 + 0.5, z: pos.z as f64 + 0.5, yaw: 0.0, pitch: 0.0 };
             let _ = server::drop_item(&ItemStack::new(RUBY, 1), at);
@@ -235,8 +309,15 @@ impl Plugin for Gems {
         Outcome::Allow
     }
 
-    /// Two blocks of ruby on top of each other sparkle.
+    /// Two blocks of ruby on top of each other sparkle; a gem cutter gets a cog on its
+    /// front.
     fn on_block_place(&mut self, player: Player, pos: BlockPos, block: String) -> Outcome {
+        if block.starts_with(GEM_CUTTER) {
+            let (at, pose) = cog_place(pos, &block);
+            if let Err(e) = server::spawn_model(COG, at, pose) {
+                flint_plugin::warn!("no cog for the gem cutter at {} {} {}: {e}", pos.x, pos.y, pos.z);
+            }
+        }
         let below = BlockPos { y: pos.y - 1, ..pos };
         if block == RUBY_BLOCK && server::get_block(below) == RUBY_BLOCK {
             let at = Location { dimension: pos.dimension, x: pos.x as f64 + 0.5, y: pos.y as f64 + 1.2, z: pos.z as f64 + 0.5, yaw: 0.0, pitch: 0.0 };
@@ -257,6 +338,13 @@ impl Plugin for Gems {
             if server::set_redstone_output(pos, 15).is_ok() {
                 self.cutting.insert(server::schedule(20, 0), pos);
             }
+            // Its cog spins while it cuts (round its own axle, which the pose turned to
+            // point out of the front).
+            if let Some(cog) = cog_of(pos, &block) {
+                if server::spin_model(cog, ModelAxis::Y, COG_SPIN).is_ok() {
+                    self.spinning.insert(server::schedule(20, 0), cog);
+                }
+            }
         }
         Outcome::Allow
     }
@@ -264,6 +352,9 @@ impl Plugin for Gems {
     fn on_timer(&mut self, task: u32) -> Outcome {
         if let Some(pos) = self.cutting.remove(&task) {
             let _ = server::set_redstone_output(pos, 0);
+        }
+        if let Some(cog) = self.spinning.remove(&task) {
+            let _ = server::spin_model(cog, ModelAxis::Y, 0.0);
         }
         Outcome::Allow
     }

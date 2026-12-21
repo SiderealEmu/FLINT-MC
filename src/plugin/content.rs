@@ -30,8 +30,9 @@
 //! tables are built from it, and clients are told about items, blocks and packs as they
 //! join and cannot be told again.
 
+use super::models::{self, Model};
 use super::zip::Zip;
-use super::{BlockDrops, BlockMaterial, BlockTurn, CustomBlock, CustomIcon, CustomItem, CustomRecipe, ToolLevel};
+use super::{BlockDrops, BlockMaterial, BlockTurn, CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe, ToolLevel};
 use crate::data::blocks::{self, Custom};
 use crate::data::{items, java_blocks};
 use crate::game::ItemStack;
@@ -150,6 +151,8 @@ pub struct Registry {
     pub blocks: Vec<Block>,
     /// By id: the `k`th has the `k`th icon character.
     pub icons: Vec<Icon>,
+    /// By id.
+    pub models: Vec<Model>,
     by_id: HashMap<String, usize>,
     block_by_id: HashMap<String, usize>,
     icon_by_id: HashMap<String, usize>,
@@ -205,7 +208,7 @@ fn png_size(png: &[u8]) -> Option<(u32, u32)> {
     Some((be(16), be(20)))
 }
 
-fn name_problem(name: &str) -> Option<String> {
+pub(super) fn name_problem(name: &str) -> Option<String> {
     let ok = !name.is_empty() && name.len() <= 48 && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
     (!ok).then(|| "its name must be 1 to 48 lowercase letters, digits and _".into())
 }
@@ -283,6 +286,7 @@ pub struct Declared {
     pub recipes: Vec<(String, CustomRecipe)>,
     /// Checked on their own (`plugin::loot`), once the items are known.
     pub loot: Vec<(String, super::LootChange)>,
+    pub models: Vec<(String, CustomModel)>,
 }
 
 /// What the plugins declared with everything wrong left out, in the order the server
@@ -291,6 +295,7 @@ pub struct Checked {
     items: Vec<(String, CustomItem)>,
     blocks: Vec<(String, CustomBlock)>,
     icons: Vec<(String, CustomIcon)>,
+    models: Vec<Model>,
 }
 
 /// Check what the plugins declared. Items, blocks and icons with something wrong are
@@ -344,6 +349,22 @@ pub fn check(declared: Declared) -> Checked {
             icons.push((id, ic));
         }
     }
+    let mut checked_models: Vec<(String, &CustomModel, Vec<models::Element>)> = Vec::new();
+    for (plugin, m) in &declared.models {
+        let id = format!("{plugin}:{}", m.name);
+        match name_problem(&m.name).map_or_else(|| models::check(m), Err) {
+            Err(why) => log::error!("plugin {plugin}: model \"{}\" is left out: {why}", m.name),
+            Ok(_) if checked_models.iter().any(|(other, ..)| *other == id) => {
+                log::error!("plugin {plugin}: model \"{}\" is declared twice; the first one counts", m.name)
+            }
+            Ok(_) if checked_models.len() >= models::MAX_MODELS => {
+                log::error!("plugin {plugin}: model \"{}\" is left out: the server holds at most {} plugin models", m.name, models::MAX_MODELS)
+            }
+            Ok(elements) => checked_models.push((id, m, elements)),
+        }
+    }
+    checked_models.sort_by(|a, b| a.0.cmp(&b.0));
+    let models: Vec<Model> = checked_models.into_iter().enumerate().map(|(k, (id, m, elements))| Model::new(id, m, elements, k)).collect();
     // By id, so that ids on the wire, in the block tables and in text do not depend on
     // the order plugins load in.
     items.sort_by(|a, b| a.0.cmp(&b.0));
@@ -363,7 +384,7 @@ pub fn check(declared: Declared) -> Checked {
             }
         }
     }
-    Checked { items, blocks, icons }
+    Checked { items, blocks, icons, models }
 }
 
 /// How many of an item fit in a slot: what the plugin said, but one for anything that
@@ -391,7 +412,7 @@ fn loot_name(id: &str) -> String {
 
 impl Checked {
     pub fn is_empty(&self) -> bool {
-        self.items.is_empty() && self.blocks.is_empty() && self.icons.is_empty()
+        self.items.is_empty() && self.blocks.is_empty() && self.icons.is_empty() && self.models.is_empty()
     }
 
     /// Every plugin item (the blocks' items too) and how many fit in a slot.
@@ -454,7 +475,7 @@ impl Registry {
         if checked.is_empty() {
             return None;
         }
-        let Checked { items: plain, blocks: declared, icons: pictures } = checked;
+        let Checked { items: plain, blocks: declared, icons: pictures, models } = checked;
         // Items and the blocks' items in one list, by id.
         enum Src<'a> {
             Item(&'a CustomItem),
@@ -548,12 +569,13 @@ impl Registry {
         let block_by_id = blocks.iter().enumerate().map(|(i, b)| (b.id.clone(), i)).collect();
         let icon_by_id = icons.iter().enumerate().map(|(i, ic)| (ic.id.clone(), i)).collect();
         let mut reg = Registry {
-            java: java_pack(&items, &item_textures, &blocks, &block_textures, &icons, &icon_textures),
-            bedrock: bedrock_pack(&items, &item_textures, &blocks, &block_textures, &icons, &icon_textures),
+            java: java_pack(&items, &item_textures, &blocks, &block_textures, &icons, &icon_textures, &models),
+            bedrock: bedrock_pack(&items, &item_textures, &blocks, &block_textures, &icons, &icon_textures, &models),
             carrier,
             items,
             blocks,
             icons,
+            models,
             by_id,
             block_by_id,
             icon_by_id,
@@ -562,6 +584,11 @@ impl Registry {
         };
         reg.loot = reg.blocks.iter().filter_map(|b| Some((loot_name(&b.id), Arc::new(reg.loot_of(b)?)))).collect();
         Some(reg)
+    }
+
+    /// A plugin model by its id (`gems:cog`).
+    pub fn model(&self, id: &str) -> Option<&Model> {
+        self.models.binary_search_by(|m| m.id.as_str().cmp(id)).ok().map(|i| &self.models[i])
     }
 
     /// A plugin item by its id (`gems:ruby`).
@@ -788,6 +815,7 @@ fn java_pack(
     block_textures: &[[Option<&[u8]>; 4]],
     icons: &[Icon],
     icon_textures: &[&[u8]],
+    models: &[Model],
 ) -> JavaPack {
     let format = crate::java::RESOURCE_PACK_FORMAT;
     let mut zip = Zip::new();
@@ -868,6 +896,9 @@ fn java_pack(
         }
         zip.file(&format!("assets/minecraft/blockstates/{}.json", java_blocks::CARRIER), &json(serde_json::json!({ "variants": variants })));
     }
+    for m in models {
+        models::java_files(m, &mut zip);
+    }
     if !icons.is_empty() {
         // One picture to a provider, as tall as a capital letter and on the same line.
         // Fonts add up across packs, so these lines join the game's own.
@@ -924,6 +955,7 @@ fn bedrock_pack(
     block_textures: &[[Option<&[u8]>; 4]],
     icons: &[Icon],
     icon_textures: &[&[u8]],
+    models: &[Model],
 ) -> BedrockPack {
     let mut lang = String::new();
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
@@ -970,6 +1002,7 @@ fn bedrock_pack(
         let first = icons.get(page * 256).map_or(FIRST_ICON, |ic| ic.ch as u32);
         files.push((format!("font/glyph_{:02X}.png", first >> 8), glyph_sheet(pictures)));
     }
+    models::bedrock_files(models, &mut files);
     files.push(("texts/en_US.lang".into(), lang.into_bytes()));
     // The pack's ids come from its content: the client keeps packs by id and version, so
     // the same content is downloaded once and changed content is fetched again.
@@ -1067,6 +1100,15 @@ pub mod tests {
         BlockDrops::Items(crate::plugin::BlockDrop { item: item.into(), min, max })
     }
 
+    /// The model every test build has, `flint_test:wheel`: a disc lying flat.
+    pub fn test_model() -> CustomModel {
+        CustomModel {
+            name: "wheel".into(),
+            model: r##"{"elements": [{"from": [1, 7, 1], "to": [15, 9, 15], "faces": {"up": {"texture": "#side"}, "north": {"texture": "#rim"}}}]}"##.into(),
+            textures: vec![("side".into(), png(16, [120, 120, 120, 255])), ("rim".into(), png(16, [60, 60, 60, 255]))],
+        }
+    }
+
     /// The content behind the plugin blocks every test build has in its block tables
     /// (`data::blocks::TEST_STONE`, `TEST_PLANKS` and `TEST_CRATE`): what a plugin
     /// `flint_test` would have declared for them, and an item of its own that the planks
@@ -1105,6 +1147,7 @@ pub mod tests {
                 icons: Vec::new(),
                 recipes: Vec::new(),
                 loot: Vec::new(),
+                models: vec![("flint_test".into(), test_model())],
             };
             Registry::build(check(declared), 900).expect("test content")
         })
@@ -1143,6 +1186,30 @@ pub mod tests {
             glint: false,
             behaviour: crate::plugin::ItemBehaviour::Plain,
         }
+    }
+
+    #[test]
+    fn models_go_into_both_packs() {
+        let reg = test_content();
+        let wheel = reg.model("flint_test:wheel").expect("the test model");
+        assert_eq!((wheel.rid, wheel.keys.clone()), (4096, vec!["side".to_string(), "rim".to_string()]));
+        assert!(reg.model("flint_test:cog").is_none());
+        let java = super::super::zip::read(&reg.java.zip);
+        assert_eq!(
+            parsed(&java, "assets/flint_test/items/model/wheel.json"),
+            serde_json::json!({ "model": { "type": "minecraft:model", "model": "flint_test:model/wheel" } })
+        );
+        let model = parsed(&java, "assets/flint_test/models/model/wheel.json");
+        assert_eq!(model["textures"]["side"], "flint_test:block/model/wheel/side");
+        assert_eq!(model["elements"][0]["faces"]["north"]["texture"], "#rim");
+        assert_eq!(file(&java, "assets/flint_test/textures/block/model/wheel/rim.png"), png(16, [60, 60, 60, 255]));
+        let bedrock = super::super::zip::read(&reg.bedrock.zip);
+        let entity = parsed(&bedrock, "entity/flint_flint_test_wheel.entity.json");
+        assert_eq!(entity["minecraft:client_entity"]["description"]["identifier"], "flint_test:wheel");
+        let geo = parsed(&bedrock, "models/entity/flint_flint_test_wheel.geo.json");
+        assert_eq!(geo["minecraft:geometry"][0]["description"]["texture_height"], 32);
+        assert!(bedrock.iter().any(|(n, _)| n == "textures/entity/flint/flint_test_wheel.png"));
+        assert!(bedrock.iter().any(|(n, _)| n == "animations/flint_model.animation.json"));
     }
 
     fn file<'a>(files: &'a [(String, Vec<u8>)], name: &str) -> &'a [u8] {
@@ -1260,6 +1327,7 @@ pub mod tests {
             icons: Vec::new(),
             recipes: Vec::new(),
             loot: Vec::new(),
+            models: Vec::new(),
         };
         let reg = Registry::build(check(declared), 900).expect("content");
         // blocks by id; every block has an item of the same id among the items
@@ -1409,6 +1477,7 @@ pub mod tests {
             icons: Vec::new(),
             recipes: Vec::new(),
             loot: Vec::new(),
+            models: Vec::new(),
         };
         let checked = check(declared);
         let customs = checked.customs();
@@ -1448,6 +1517,7 @@ pub mod tests {
                     icons: Vec::new(),
                     recipes: Vec::new(),
                     loot: Vec::new(),
+                    models: Vec::new(),
                 }),
                 900,
             )

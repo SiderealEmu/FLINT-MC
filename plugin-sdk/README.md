@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.15.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.16.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 ## Writing a plugin in Rust
@@ -215,7 +215,8 @@ All in `flint_plugin::server`, with helpers on `Player`, `Entity`, `ItemStack`,
   `velocity` and `set_velocity`, `set_entity_name`, `entity_data` and `merge_entity_data`
   (the entity's NBT, as `/data` shows it). A dropped item's `Entity` carries its stack in
   `item` (a plugin item keeps its own id), and `set_item_entity` changes that stack in
-  place (count 0 removes it).
+  place (count 0 removes it). `spawn_model`, `pose_model` and `spin_model` put models of
+  your own into the world and turn them (see [models](#models-that-turn-and-spin)).
 - **Effects:** `add_effect`, `remove_effect`, `clear_effects`, `effects`, for players and
   mobs (`Effect::new("minecraft:speed", seconds, amplifier)`).
 - **Blocks:** `get_block`, `set_block`, `break_block` (with or without drops),
@@ -589,6 +590,69 @@ Good to know:
   companion mod's part (reads the table, answers, digs at the real speed). They have not
   been seen in a real game yet, the mod has not run in a real game yet, and the Bedrock block definitions follow the form the
   official server uses for its own blocks, not a custom block seen working in a game.
+
+### Models that turn and spin
+
+A model is a shape of your own put into the world on its own, not as a block: a shaft, a
+cog, a wheel, a fan blade. It can stand any way and spin round an axle, smoothly, on both
+editions, with nothing installed. Machines are made of a block that does the work and
+models that show it moving.
+
+Make the shape in [Blockbench](https://www.blockbench.net) as a Java block model and
+export it (File, Export, Export Block/Item Model): boxes from `[0, 0, 0]` to
+`[16, 16, 16]` for one block (-16 to 32 allowed), each face naming a picture as
+`#key`. Declare it in `content` with the pictures by those keys:
+
+```rust
+.model(
+    CustomModel::new("cog", include_str!("../assets/cog.json"))
+        .texture("ruby", include_bytes!("../assets/ruby_block.png"))
+        .texture("axle", include_bytes!("../assets/gem_cutter.png")),
+)
+```
+
+Then put it where it goes and set it spinning:
+
+```rust
+// The middle of the model goes at `at`. Made lying flat (its axle up), it is turned to
+// lie east-west, as a log placed against the side of a block does.
+let at = Location { x: x as f64 + 0.5, y: y as f64 + 0.5, z: z as f64 + 0.5, ..location };
+let cog = server::spawn_model("gems:cog", at, ModelPose::along(ModelAxis::X))?;
+// 18 degrees a tick (a turn a second) round its own axle: the y of the shape as made.
+server::spin_model(cog, ModelAxis::Y, 18.0)?;
+// Later: a new pose, at once, keeping the spin; 0 stops it.
+server::pose_model(cog, ModelPose::facing(Direction::Up))?;
+server::spin_model(cog, ModelAxis::Y, 0.0)?;
+```
+
+- **The pose** turns the model as a block state turns its block model: `x` degrees round
+  the east-west line (90 turns its north side down), then `y` round the vertical (90
+  turns north to east). `ModelPose::along(axis)` lays a model made standing up along an
+  axis, as a log; `ModelPose::facing(direction)` turns one made facing north to face a
+  way, as a dispenser.
+- **The spin** is degrees a tick (-360 to 360) round the model's own `x`, `y` or `z` as
+  you made it, before the pose turns it. The model keeps spinning by itself until you
+  stop it, also after a restart; a model that stops stands as it was posed.
+- The model is an entity: `spawn_model` returns its id, `remove_entity` takes it away,
+  `entities_near` finds it again (its kind is `minecraft:item_display`), and the world
+  keeps it. Only the plugin that declared a model may put it into the world, pose it or
+  spin it. Nothing collides with it and it cannot be hit.
+- Java players see an item display holding the model (the server's resource pack has
+  it), which the server turns; a spinning one is sent a few ticks ahead and the client
+  glides there, so spinning costs one small packet every few ticks. Bedrock players see
+  an entity type of the plugin's own (`gems:cog`) that the Bedrock pack draws, and their
+  game spins it by itself from the speed the server gives it.
+- A model is lit by the block its middle is in: keep that block see-through (air, glass,
+  a slab) or it is drawn dark on Java.
+- Up to 256 models in all, with 256 boxes and 16 pictures each (square PNG, 8x8 to
+  64x64). A box may be turned up to 45 degrees round one axis, as in Java models.
+  Bedrock does not draw pictures turned by a quarter turn on a face.
+- Checked so far with scripted clients of both editions: Java gets the display, the
+  pack's files and rotations a quarter turn apart every five ticks; Bedrock gets the
+  entity type in its list, the properties, the pack's files and the entity with its
+  pose and spin. Neither has been seen in a real game yet; the Bedrock geometry's
+  directions follow Mojang's sample models and Blockbench's export. On Bedrock a spin
+  that changes speed jumps to a new angle.
 
 ### Recipes
 
@@ -988,7 +1052,8 @@ The [`examples/`](examples) folder shows all of this.
   wand that spends a ruby for speed and high jumps, a ruby pickaxe, sword and helmet
   and a candied ruby that work by themselves, ruby ore that drops rubies, a glowing
   block of ruby, a ruby pillar that lies like a log, a gem cutter that faces the player
-  who placed it, and an icon that `/gems count` puts into its answer. Who may hand out
+  who placed it (with a ruby cog on its front that spins while it cuts, and `/gems cog`
+  for one over your head), and an icon that `/gems count` puts into its answer. Who may hand out
   gems is a permission of its own, and its recipes turn rubies into blocks and back,
   smelt ruby ore, make the wand, the tools, the helmet and the sweets, cut rubies
   from redstone, upgrade a diamond pickaxe at the smithing table and brew a ruby tonic.

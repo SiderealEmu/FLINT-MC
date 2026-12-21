@@ -1010,7 +1010,8 @@ pub fn add_actor(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
     let mut b = Vec::with_capacity(256);
     b.zz64(s.id as i64);
     b.uvar64(s.id as u64);
-    b.str(super::display::bedrock_type(s.ty).flatten().unwrap_or(t.bedrock));
+    let model = super::display::model(&s.data);
+    b.str(model.as_ref().map(|(m, _)| m.id.as_str()).or(super::display::bedrock_type(s.ty).flatten()).unwrap_or(t.bedrock));
     let turn = yaw_offset(s.ty);
     let sleep = sleep_of(&s.data);
     let (dx, dz) = sleep.map_or((0.0, 0.0), |o| (o.0, o.1));
@@ -1045,8 +1046,13 @@ pub fn add_actor(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
         meta.put(key::OWNER, META_T_I64, |b| b.zz64(s.spawn_data as i64));
     }
     meta.write(&mut b);
-    b.uvar(0); // int properties
-    b.uvar(0); // float properties
+    match &model {
+        Some((_, look)) => crate::plugin::models::write_properties(&mut b, look),
+        None => {
+            b.uvar(0); // int properties
+            b.uvar(0); // float properties
+        }
+    }
     b.uvar(0); // links: sent on their own (the connection seats passengers it shows)
     b.bool(false); // not riding a block
     let mut out = vec![(ADD_ACTOR, b)];
@@ -1349,8 +1355,14 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
             let mut b = Vec::new();
             b.uvar64(*id as u64);
             metadata(data, *id, [shown.yaw, shown.pitch]).write(&mut b);
-            b.uvar(0);
-            b.uvar(0);
+            match super::display::model(data) {
+                // A plugin model's pose and spin.
+                Some((_, look)) => crate::plugin::models::write_properties(&mut b, &look),
+                None => {
+                    b.uvar(0);
+                    b.uvar(0);
+                }
+            }
             b.uvar64(0);
             out.push((SET_ACTOR_DATA, b));
             let rowing = paddles(data);
@@ -1494,9 +1506,10 @@ pub fn display_gone(id: i32, ty: u16) -> Option<(u32, Vec<u8>)> {
     (ty == ty::TEXT_DISPLAY).then(|| (super::display::PRIMITIVE_SHAPES, super::display::clear_shape(id)))
 }
 
-/// Whether Bedrock gets no actor for a type (item displays, markers).
-pub fn not_shown(t: u16) -> bool {
-    super::display::hidden(t)
+/// Whether Bedrock gets no actor for an entity (markers, and item displays that show no
+/// plugin model).
+pub fn not_shown(s: &MobSpawn) -> bool {
+    super::display::not_shown(&s.data)
 }
 
 fn actor_event_packet(id: i32, event: u8) -> (u32, Vec<u8>) {
