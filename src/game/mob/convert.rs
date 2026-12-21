@@ -20,7 +20,7 @@ pub fn set_baby(m: &mut Mob, baby: bool) {
     } else if m.ty == super::types_gen::id::PIGLIN {
         super::kinds::piglin::set_baby(m, baby);
     } else if m.t.is_a(base::AGEABLEMOB) {
-        m.set_baby_age(if baby { -24000 } else { 0 });
+        m.set_baby_age(if baby { m.b.baby_start_age() } else { 0 });
     }
 }
 

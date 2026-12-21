@@ -404,6 +404,9 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   example of and throws it to the player who gave it, or to a note block it heard in the
   last half minute; it dances near a playing jukebox, where an amethyst shard makes a second
   one, and its friend cannot hurt it.
+- Sniffers (both editions), ported from vanilla 26.4.1: they scent and sniff about, walk to a
+  block they can dig that they have not dug lately, and dig up a torchflower seed or a
+  pitcher pod, then rest for eight minutes. A pair lays an egg.
 - Entity properties on Bedrock: a cow's, pig's or chicken's climate and voice, a wolf's
   voice, a bee's nectar and the like, defined and sent as Mojang's server does
   (src/bedrock/properties.rs).

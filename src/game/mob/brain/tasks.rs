@@ -538,10 +538,14 @@ pub struct MakeLove {
 }
 
 pub fn animal_make_love(partner_type: u16, speed: f32, close_enough: i32) -> Box<dyn Task> {
-    timed(MakeLove { partner_type, speed, close_enough, spawn_child_at: 0 })
+    timed(MakeLove::new(partner_type, speed, close_enough))
 }
 
 impl MakeLove {
+    pub fn new(partner_type: u16, speed: f32, close_enough: i32) -> MakeLove {
+        MakeLove { partner_type, speed, close_enough, spawn_child_at: 0 }
+    }
+
     /// `findValidBreedPartner`.
     fn find_partner(&self, m: &mut Mob, cx: &Cx) -> Option<i32> {
         let ty = self.partner_type;

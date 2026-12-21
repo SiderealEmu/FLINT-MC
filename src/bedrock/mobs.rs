@@ -168,6 +168,11 @@ mod bf {
     pub const CROAKING: u32 = 101;
     pub const DIGEST_MOB: u32 = 102;
     pub const JUMP_GOAL: u32 = 103;
+    pub const DIGGING: u32 = 106;
+    pub const SEARCHING: u32 = 113;
+    pub const TIMER_1: u32 = 115;
+    pub const TIMER_2: u32 = 116;
+    pub const TIMER_3: u32 = 117;
 }
 
 /// Bedrock actor events used for mobs.
@@ -1004,6 +1009,17 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
             _ => 0,
         };
         out.put(key::TARGET, META_T_I64, |b| b.zz64(target));
+    }
+    if d.ty == ty::SNIFFER {
+        use crate::game::mob::kinds::sniffer::state;
+        // BDS: scenting, getting up and being happy are three timers. Java's sniffing, which
+        // Bedrock's sniffers do not do, looks most like scenting.
+        let now = d.get(m::SNIFFER_STATE).as_int();
+        set(bf::TIMER_1, matches!(now, state::SCENTING | state::SNIFFING));
+        set(bf::SEARCHING, now == state::SEARCHING);
+        set(bf::DIGGING, now == state::DIGGING);
+        set(bf::TIMER_2, now == state::RISING);
+        set(bf::TIMER_3, now == state::FEELING_HAPPY);
     }
     if d.ty == ty::TADPOLE {
         set(bf::BABY, true);

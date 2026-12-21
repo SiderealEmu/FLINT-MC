@@ -252,6 +252,8 @@ mod amphibian_tests;
 #[cfg(test)]
 mod allay_tests;
 #[cfg(test)]
+mod sniffer_tests;
+#[cfg(test)]
 mod water_mob_tests;
 mod redstone;
 #[cfg(test)]

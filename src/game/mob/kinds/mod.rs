@@ -47,6 +47,7 @@ pub mod horse;
 pub mod llama;
 pub mod hoglin_base;
 pub mod illusioner;
+pub mod sniffer;
 pub mod silverfish;
 pub mod skeleton;
 pub mod spider;
@@ -886,6 +887,12 @@ pub trait Behavior: Sync + Send {
     }
     /// `AgeableMob.ageBoundaryReached`: the mob just grew up or became a baby.
     fn age_boundary_reached(&self, m: &mut Mob) {}
+    /// `getBabyStartAge`: how long a baby takes to grow up.
+    fn baby_start_age(&self) -> i32 {
+        animal::BABY_START_AGE
+    }
+    /// `onPathfindingStart`: what the mob minds less (or more) while a path is worked out.
+    fn path_malus(&self, m: &Mob, malus: &mut [f32]) {}
     /// `Animal.isFood`: what feeding, breeding and tempting use.
     fn is_food(&self, m: &Mob, item: &ItemStack) -> bool {
         false
@@ -1057,6 +1064,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::ALLAY => return &allay::ALLAY,
         id::AXOLOTL => return &axolotl::AXOLOTL,
         id::FROG => return &frog::FROG,
+        id::SNIFFER => return &sniffer::SNIFFER,
         id::TADPOLE => return &tadpole::TADPOLE,
         id::BEE => return &bee::BEE,
         id::COD => return &fish::COD,

@@ -24,8 +24,8 @@ type touchCase struct {
 }
 
 // Mojang's server spawns some animals as babies on /summon: the grown-up spawn event keeps
-// them adults. Its camels, goats and allays have buttons Flint does not have yet (those
-// mobs are not in Flint), and its villagers are not summoned from the console.
+// them adults. Its camels have buttons Flint does not have yet (they are not in Flint), and
+// its villagers are not summoned from the console.
 var touchCases = []touchCase{
 	{what: "a boat", summon: "boat", flint: "oak_boat", want: "action.interact.ride.boat"},
 	{what: "a chest boat", summon: "chest_boat", flint: "oak_chest_boat", want: "action.interact.ride.boat"},
@@ -68,6 +68,7 @@ var touchCases = []touchCase{
 	{what: "an allay with dirt", item: "dirt", summon: "allay", want: "action.interact.allay"},
 	{what: "a frog with a slime ball", item: "slime_ball", summon: "frog", want: "action.interact.feed"},
 	{what: "a tadpole with a slime ball", item: "slime_ball", summon: "tadpole", want: "action.interact.feed"},
+	{what: "a sniffer with torchflower seeds", item: "torchflower_seeds", summon: "sniffer", event: "minecraft:spawn_adult", want: "action.interact.feed"},
 	{what: "a bee with a wither rose", item: "wither_rose", summon: "bee", event: "minecraft:spawn_adult", want: "action.interact.feed"},
 }
 
