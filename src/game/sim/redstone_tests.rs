@@ -1078,3 +1078,31 @@ fn dispensers_fill_and_empty_buckets() {
     assert_eq!(s.count_of([10, -60, 0], "bucket"), 2);
     assert_eq!(s.count_of([10, -60, 0], "lava_bucket"), 1);
 }
+
+/// Bedrock draws a push from the arm, the blocks that go along and where they go.
+#[test]
+fn bedrock_is_told_what_a_piston_moves() {
+    let mut s = sim("bedrock_piston");
+    let (_, mut rx) = super::environment_tests::join(&mut s, [8.5, -60.0, 0.5]);
+    s.command_setblock([0, -60, 0], "sticky_piston[facing=east]");
+    s.command_setblock([1, -60, 0], "stone");
+    super::interact_tests::drain(&mut rx);
+    let told = |rx: &mut _| {
+        let mut out = Vec::new();
+        for e in super::interact_tests::drain(rx) {
+            match &*e {
+                Event::PistonArm { state, attached, .. } => out.push(format!("arm {state} {attached:?}")),
+                Event::BedrockMovingBlock { pos, moved, expanding, .. } => out.push(format!("{} to {pos:?} {expanding}", registry().block_of(*moved).name)),
+                Event::BedrockPistonHead { pos, .. } => out.push(format!("head {pos:?}")),
+                _ => {}
+            }
+        }
+        out
+    };
+    s.command_setblock([-1, -60, 0], "redstone_block");
+    s.run(5);
+    assert_eq!(told(&mut rx), ["arm 1 [[1, -60, 0]]", "stone to [2, -60, 0] true", "head [1, -60, 0]", "arm 2 []"]);
+    s.command_setblock([-1, -60, 0], "air");
+    s.run(5);
+    assert_eq!(told(&mut rx), ["arm 3 [[2, -60, 0]]", "stone to [1, -60, 0] false", "arm 0 []"]);
+}

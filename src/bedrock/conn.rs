@@ -2659,13 +2659,28 @@ impl Conn {
                     });
                 }
             }
-            Event::PistonArm { x, y, z, sticky, state, progress, last } => {
+            Event::PistonArm { x, y, z, sticky, state, progress, attached } => {
                 if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
-                    let a = crate::world::encode::bedrock_piston_arm(*x, *y, *z, *sticky, *state, *progress, *last);
+                    let a = crate::world::encode::bedrock_piston_arm(*x, *y, *z, *sticky, *state, *progress, attached);
                     self.send(BLOCK_ACTOR_DATA, |b| {
                         b.block_pos(*x, *y, *z);
                         crate::nbt::write_bedrock_network(&a, b);
                     });
+                }
+            }
+            Event::BedrockMovingBlock { pos: at @ [x, y, z], moved, piston, expanding } => {
+                if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
+                    self.update_block(*x, *y, *z, crate::game::kind::default_state("moving_piston"), false);
+                    let a = crate::world::encode::bedrock_moving_block(*at, *moved, *piston, *expanding);
+                    self.send(BLOCK_ACTOR_DATA, |b| {
+                        b.block_pos(*x, *y, *z);
+                        crate::nbt::write_bedrock_network(&a, b);
+                    });
+                }
+            }
+            Event::BedrockPistonHead { pos: [x, y, z], state } => {
+                if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
+                    self.update_block(*x, *y, *z, *state, false);
                 }
             }
             Event::BedrockLevelEvent { pos, id, data } => {

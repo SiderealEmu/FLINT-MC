@@ -361,7 +361,13 @@ pub enum Event {
     /// `state` 0 retracted, 1 extending, 2 extended, 3 retracting; `progress` and `last`
     /// say how far out the arm is now and was a tick ago. Java clients move pistons
     /// themselves from the block event.
-    PistonArm { x: i32, y: i32, z: i32, sticky: bool, state: u8, progress: f32, last: f32 },
+    PistonArm { x: i32, y: i32, z: i32, sticky: bool, state: u8, progress: f32, attached: Vec<[i32; 3]> },
+    /// A block on the move for Bedrock players: `moved` on its way to `pos`, pushed (or
+    /// pulled) by the piston at `piston`. The client draws it along with the piston's arm.
+    BedrockMovingBlock { pos: [i32; 3], moved: u16, piston: [i32; 3], expanding: bool },
+    /// The arm of a piston that begins to push, for Bedrock players: its spot is the arm's
+    /// at once, and nothing of the block that was there.
+    BedrockPistonHead { pos: [i32; 3], state: u16 },
     /// A player lay down in the bed at `bed`, or got up (`None`): the sleeping pose, and the
     /// wake-up animation.
     Sleeping { id: i32, bed: Option<[i32; 3]> },
