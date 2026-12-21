@@ -21,7 +21,12 @@ use std::time::Duration;
 
 mod beacon;
 mod bonemeal;
+mod cake;
+mod composter;
+mod flower_pot;
 mod interact;
+#[cfg(test)]
+mod interact_tests;
 mod signs;
 #[cfg(test)]
 mod signs_tests;
@@ -126,6 +131,9 @@ mod portal;
 mod bed;
 mod gateway;
 mod gameevent;
+mod spawners;
+#[cfg(test)]
+mod spawners_tests;
 mod sculk;
 #[cfg(test)]
 mod gameevent_tests;
@@ -1446,14 +1454,24 @@ impl Sim {
         let floating = p.effect(super::effect::SLOW_FALLING).is_some() || p.effect(super::effect::LEVITATION).is_some();
         if in_water || climbable || floating || dy.abs() > 64.0 {
             p.fall_distance = 0.0;
-        } else if pos.on_ground {
+            return;
+        }
+        // `Entity.updateFallDistanceAndCheckFallDamage`: the drop of this move counts first,
+        // also on the move that lands (it can be over a block at the end of a long fall).
+        if dy < 0.0 {
+            p.fall_distance -= dy;
+        }
+        if pos.on_ground {
             let fell = std::mem::take(&mut p.fall_distance);
             if fell > 0.0 {
                 let below = world.get_block(pos.x.floor() as i32, (pos.y - 0.2).floor() as i32, pos.z.floor() as i32);
-                let mult = match block_extra(registry().block_index(below)).class {
+                /// The attribute id of `fall_damage_multiplier`.
+                const FALL_DAMAGE_MULTIPLIER: u8 = 14;
+                let class = block_extra(registry().block_index(below)).class;
+                let bed = matches!(class, "BedBlock" | "StrawBedBlock");
+                let mult = match class {
                     "SlimeBlock" => 0.0,
                     "HayBlock" | "HoneyBlock" => 0.2,
-                    "BedBlock" | "StrawBedBlock" => 0.5,
                     "PowderSnowBlock" => 0.0,
                     _ => 1.0,
                 };
@@ -1470,8 +1488,11 @@ impl Sim {
                     }
                     None => fell,
                 };
+                // `LivingEntity.calculateFallDamage`: rounded down, with the fall damage
+                // multiplier attribute. A bed halves the distance, not the damage.
                 let safe = p.attr(super::attribute::SAFE_FALL_DISTANCE);
-                let dmg = ((fell - safe) * mult).ceil();
+                let (power, mult) = if bed { (fell * 0.5, 1.0) } else { (fell, mult) };
+                let dmg = ((power + 1.0e-6 - safe) * mult * p.attr(FALL_DAMAGE_MULTIPLIER)).floor();
                 if dmg > 0.0 {
                     p.impulse_y = None;
                     p.impulse_grace = 0;
@@ -1485,8 +1506,6 @@ impl Sim {
                     self.turtle_egg_trample(under, 3);
                 }
             }
-        } else if dy < 0.0 {
-            p.fall_distance -= dy;
         }
     }
 
@@ -1611,6 +1630,7 @@ impl Sim {
             self.save_mobs(false);
             self.store_gateways();
             self.store_listeners();
+            self.store_spawners();
             self.save_fight();
             // Working furnaces' timers too, so the world's copy is never far behind.
             let busy: Vec<[i32; 3]> = self.containers.iter().filter(|(_, c)| c.unsaved()).map(|(p, _)| *p).collect();
@@ -1659,6 +1679,7 @@ impl Sim {
         }
         for pos in gone {
             self.store_gateway(pos, true);
+            self.spawner_left(pos);
             // Out of everyone's range: write it back and let it go unless a screen is open.
             let viewed = self.players.values().any(|p| p.menu.sources.contains(&Store::Block(pos)));
             self.store_container(pos, !viewed);
@@ -1667,6 +1688,7 @@ impl Sim {
 
     /// One tick of every working block entity.
     fn tick_machines(&mut self) {
+        self.spawners_tick_start();
         for i in 0..self.tickers.len() {
             let pos = self.tickers[i];
             let [x, y, z] = pos;
@@ -1683,6 +1705,9 @@ impl Sim {
                 }
                 if registry().block_of(state).name == "end_gateway" {
                     self.tick_gateway(pos);
+                    continue;
+                }
+                if self.tick_spawner_block(pos, state) {
                     continue;
                 }
                 if !crate::data::block_entities::of_block(registry().block_of(state).name).is_some_and(super::container::ticks) {
@@ -3365,6 +3390,7 @@ impl Sim {
             s.save_mobs(false);
             s.store_gateways();
             s.store_listeners();
+            s.store_spawners();
             s.save_fight();
             let live: Vec<[i32; 3]> = s.containers.keys().copied().collect();
             for pos in live {
@@ -3613,7 +3639,8 @@ fn ore_xp(name: &str) -> i32 {
         "nether_gold_ore" => (0, 1),
         "sculk" => (1, 1),
         "sculk_catalyst" | "sculk_shrieker" | "sculk_sensor" | "calibrated_sculk_sensor" => (5, 5),
-        "spawner" => (15, 43),
+        // `SpawnerBlock.spawnAfterBreak`.
+        "spawner" => return 15 + fastrand::i32(0..15) + fastrand::i32(0..15),
         _ => return 0,
     };
     fastrand::i32(lo..=hi)

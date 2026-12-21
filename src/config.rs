@@ -386,7 +386,7 @@ lan_visibility = true
 # Split screen: the extra players of a console (up to three more) join on the first
 # player's connection, each as a player of their own. In online mode each one's login must
 # be signed by Minecraft's services and name the first player, as the game does since
-# 1.26.60; a guest without an Xbox Live account plays as the first player's "Name(2)".
+# 1.26.60; a guest ("sign in as guest") plays as the first player's "Name(2)".
 split_screen = true
 # Behind NAT, clients are told to use the address they connected to. Set the public IP
 # here (comma-separated for several) if they reach the server some other way, like a proxy.

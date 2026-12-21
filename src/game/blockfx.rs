@@ -40,6 +40,7 @@ pub enum Act {
 // ---------- Bedrock block actors ----------
 
 pub mod components;
+pub mod tables;
 
 use crate::nbt::{Compound, Tag};
 
@@ -132,6 +133,96 @@ pub fn bedrock_actor(ty: &str, x: i32, y: i32, z: i32, be: Option<&Compound>) ->
 /// client cannot work it out from the block (a sign's text).
 pub fn in_bedrock_chunk(actor: &Compound) -> bool {
     matches!(actor.str("id"), Some("Sign" | "HangingSign"))
+}
+
+/// What a block needs from these features on Bedrock.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BedrockKind {
+    None,
+    Sign,
+    HangingSign,
+    /// An empty flower pot.
+    Pot,
+    /// A potted plant: every one is the same Bedrock block, the plant is in its block actor.
+    Potted,
+}
+
+/// By block: one array read tells that a block is none of these.
+fn bedrock_kind(state: u16) -> BedrockKind {
+    static T: std::sync::OnceLock<Vec<BedrockKind>> = std::sync::OnceLock::new();
+    let r = crate::data::blocks::registry();
+    let t = T.get_or_init(|| {
+        r.blocks
+            .iter()
+            .map(|b| match crate::data::block_entities::of_block(b.name) {
+                Some("sign") => BedrockKind::Sign,
+                Some("hanging_sign") => BedrockKind::HangingSign,
+                _ if b.name == "flower_pot" => BedrockKind::Pot,
+                _ if tables::potted(b.default).is_some() => BedrockKind::Potted,
+                _ => BedrockKind::None,
+            })
+            .collect()
+    });
+    t[r.block_index(state) as usize]
+}
+
+/// The Bedrock block actor of a block of these features (`be`: its Java block entity, if it
+/// has one and the caller knows it).
+pub fn bedrock_block_actor(state: u16, x: i32, y: i32, z: i32, be: Option<&Compound>) -> Option<Compound> {
+    match bedrock_kind(state) {
+        BedrockKind::None => None,
+        BedrockKind::Sign => bedrock_actor("sign", x, y, z, be),
+        BedrockKind::HangingSign => bedrock_actor("hanging_sign", x, y, z, be),
+        BedrockKind::Pot | BedrockKind::Potted => Some(flower_pot_actor(state, x, y, z)),
+    }
+}
+
+/// Bedrock's `FlowerPot` block actor: the plant is a block state inside it (an empty pot
+/// has none).
+fn flower_pot_actor(state: u16, x: i32, y: i32, z: i32) -> Compound {
+    let mut c = Compound::new();
+    c.insert("id", Tag::String("FlowerPot".into()));
+    c.insert("x", Tag::Int(x));
+    c.insert("y", Tag::Int(y));
+    c.insert("z", Tag::Int(z));
+    c.insert("isMovable", Tag::Byte(1));
+    if let Some(plant) = tables::potted(state).and_then(|p| p.bedrock_plant()) {
+        c.insert("PlantBlock", Tag::Compound(plant));
+    }
+    c
+}
+
+/// Whether Bedrock is sent the block once more after its block actor: a flower pot's
+/// block stays the same when its plant changes, and the client only draws the new plant
+/// when the block is updated after the actor arrived.
+#[inline]
+pub fn bedrock_update_twice(state: u16) -> bool {
+    matches!(bedrock_kind(state), BedrockKind::Pot | BedrockKind::Potted)
+}
+
+/// Block actors of blocks that have no Java block entity, written into a Bedrock chunk:
+/// potted plants in the sections `sections` of chunk `c`.
+pub fn bedrock_chunk_actors(c: &crate::world::chunk::Chunk, pos: crate::world::ChunkPos, sections: std::ops::Range<usize>, out: &mut Vec<u8>) {
+    use crate::world::chunk::Blocks;
+    let has = |st: u16| bedrock_kind(st) == BedrockKind::Potted;
+    for si in sections {
+        let Some(sec) = c.sections.get(si) else { break };
+        let any = match &sec.blocks {
+            Blocks::Single(st) => has(*st),
+            Blocks::Paletted { palette, .. } => palette.iter().any(|&st| has(st)),
+        };
+        if !any {
+            continue;
+        }
+        for i in 0..4096usize {
+            let st = sec.blocks.get(i);
+            if has(st) {
+                let (lx, ly, lz) = ((i & 15) as i32, (i >> 8) as i32, ((i >> 4) & 15) as i32);
+                let (x, y, z) = (pos.x * 16 + lx, crate::world::MIN_Y + si as i32 * 16 + ly, pos.z * 16 + lz);
+                crate::nbt::write_bedrock_network(&flower_pot_actor(st, x, y, z), out);
+            }
+        }
+    }
 }
 
 /// Text typed into Bedrock's sign editor (one string with line breaks) as Java's four

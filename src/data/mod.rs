@@ -11,6 +11,8 @@ pub mod sounds;
 mod items_gen;
 #[rustfmt::skip]
 pub mod dispense_gen;
+#[rustfmt::skip]
+pub mod interact_gen;
 
 use std::sync::OnceLock;
 
