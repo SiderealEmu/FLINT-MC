@@ -156,9 +156,10 @@ async function gems(c, run, pack, eye, start) {
   const def = n => { const i = defs.findIndex(b => b.name === n); return i < 0 ? null : { at: i, nbt: full(defs[i].state) } }
   const oreDef = def('gems:ruby_ore'), blockDef = def('gems:ruby_block')
   const has = (d, ...parts) => d && parts.every(p => d.nbt.includes(p))
-  // (four of them, in the order of their ids: the gem cutter, the block, the ore, the pillar)
-  check('the plugin blocks are in the block list of StartGame', oreDef && blockDef && defs.length >= 129 && blockDef.at === defs.length - 3 && oreDef.at === defs.length - 2 &&
-    defs.filter(b => b.name.startsWith('minecraft:')).length === defs.length - 4, defs.length + ' blocks, ore at ' + (oreDef && oreDef.at) + ', block at ' + (blockDef && blockDef.at))
+  // (six of them, in the order of their ids: the drive shaft, the gem cutter, the block, the
+  // grate, the ore, the pillar)
+  check('the plugin blocks are in the block list of StartGame', oreDef && blockDef && defs.length >= 131 && blockDef.at === defs.length - 4 && oreDef.at === defs.length - 2 &&
+    defs.filter(b => b.name.startsWith('minecraft:')).length === defs.length - 6, defs.length + ' blocks, ore at ' + (oreDef && oreDef.at) + ', block at ' + (blockDef && blockDef.at))
   check('they carry their look, hardness, tool and light', has(oreDef, '"minecraft:material_instances"', '"flint_gems_ruby_ore"', '"minecraft:destructible_by_mining"', '"minecraft:geometry.full_block"',
     '"minecraft:is_pickaxe_item_destructible"', '"minecraft:iron_tier_destructible"', '"requires_correct_tool_for_drops"') && !has(oreDef, '"minecraft:light_emission"') &&
     has(blockDef, '"flint_gems_ruby_block"', '"flint_gems_ruby_block_top"', '"minecraft:light_emission"', '"minecraft:stone_tier_destructible"') && /"value":\{"type":"float","value":3\}/.test(oreDef.nbt) &&
@@ -212,6 +213,7 @@ async function gems(c, run, pack, eye, start) {
   await gemUses(c, run, reg, files, use, BigInt(start.runtime_entity_id))
   await gemSmithBrewLoot(c, run)
   await gemTurns(c, run, eye, defs, reg, BigInt(start.runtime_entity_id))
+  await gemOpen(c, run, eye, defs, reg, files, BigInt(start.runtime_entity_id))
   await gemCog(c, run, files, eye)
   await run('/clear')
 
@@ -576,6 +578,64 @@ async function gemCog(c, run, files, eye) {
   await run('/kill @e[type=item_display]')
 }
 
+// Blocks light goes through (API 0.17). The grate is drawn with the holes of its picture;
+// the drive shaft is not drawn (a picture of nothing on all sides), but its item and the
+// bits that fly when it breaks have its picture, and a rod turns in its place.
+async function gemOpen(c, run, eye, defs, reg, files, rid) {
+  const at = (v, path) => path.split('/').reduce((v, k) => { v = v && v.value !== undefined ? v.value : v; return v && v[k] }, v)
+  const val = (n, path) => { const d = defs.find(b => b.name === n), v = d && at(d.state.value.components, path); return v && v.value !== undefined ? v.value : v }
+  const grate = 'gems:ruby_grate', shaft = 'gems:drive_shaft', ore = 'gems:ruby_ore'
+  const face = n => ['texture', 'render_method'].map(k => val(n, `minecraft:material_instances/materials/*/${k}`))
+  const damp = [grate, shaft, ore].map(n => val(n, 'minecraft:light_dampening/lightLevel'))
+  const wire = [grate, shaft, ore].map(n => val(n, 'minecraft:redstone_conductivity/redstoneConductor'))
+  check('see-through blocks let light through and no redstone, a solid one the other way round', JSON.stringify([damp, wire]) === '[[1,1,15],[0,0,1]]', short([damp, wire]))
+  let terrain = {}
+  try { terrain = JSON.parse(files['textures/terrain_texture.json']).texture_data } catch (e) { console.log('ERR terrain', e.message) }
+  const none = terrain.flint_unseen && files[`${terrain.flint_unseen.textures}.png`]
+  check('the grate is drawn with its picture\'s holes, the drive shaft with a picture of nothing', JSON.stringify([face(grate), face(shaft), face(ore)]) ===
+    '[["flint_gems_ruby_grate","alpha_test_single_sided"],["flint_unseen","alpha_test_single_sided"],["flint_gems_ruby_ore","opaque"]]' && none, short([face(grate), face(shaft), face(ore)]) + ' ' + !!none)
+  const look = [val(shaft, 'minecraft:item_visual/materialInstancesDescription/materials/*/texture'), val(shaft, 'minecraft:destruction_particles/texture')]
+  check('the drive shaft\'s item and bits have its own picture', look.every(t => t === 'flint_gems_drive_shaft') && val(grate, 'minecraft:item_visual') === undefined, short(look))
+
+  const item = reg.find(i => i.name === shaft)
+  await run('/clear')
+  c.got.inventory_slot = []
+  await run('/give BedPlug gems:drive_shaft 4', 600)
+  const slot = item && (c.got.inventory_slot || []).filter(p => p.item && p.item.network_id === item.runtime_id).pop()
+  if (!slot) { check('the drive shaft is given', false, short(c.got.inventory_slot)); return }
+  c.queue('mob_equipment', { runtime_entity_id: rid, item: slot.item, slot: slot.slot, selected_slot: slot.slot, window_id: 'inventory' })
+  const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z)
+  const base = { x: fx + 2, y: fy, z: fz }, spot = { x: fx + 1, y: fy, z: fz }
+  await run(`/setblock ${base.x} ${base.y} ${base.z} minecraft:stone`)
+  await run(`/setblock ${base.x} ${fy} ${fz + 2} ${grate}`)
+  c.got.update_block = []; c.got.add_entity = []; c.got.set_entity_data = []; c.got.remove_entity = []
+  // Against the west face of the stone: it lies east to west, and its rod with it.
+  c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use', actions: [],
+    transaction_data: { action_type: 'click_block', trigger_type: 'player_input', block_position: base, face: 4, hotbar_slot: slot.slot, hand: 'main_hand',
+      held_item: slot.item, player_pos: eye, click_pos: { x: 0, y: 0.5, z: 0.5 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
+  await sleep(700)
+  const sent = (c.got.update_block || []).filter(p => p.position.x === spot.x && p.position.y === spot.y && p.position.z === spot.z && p.layer === 0).map(p => p.block_runtime_id >>> 0)
+  const want = blockHashState(shaft, 'flint:axis', 'x')
+  const r = await run(`/execute if block ${spot.x} ${spot.y} ${spot.z} gems:drive_shaft[axis=x]`)
+  check('a placed drive shaft lies along the face it is put against, under its own id', sent.length >= 1 && sent.every(h => h === want) && r.some(t => t.includes('Test passed')), short(sent) + ' want ' + want + ' ' + short(r))
+  const rod = (c.got.add_entity || []).find(p => p.entity_type === 'gems:shaft')
+  const spins = (c.got.set_entity_data || []).filter(p => rod && p.runtime_entity_id === rod.runtime_id).map(p => (p.properties.floats.find(f => f.index === 3) || {}).value)
+  const spin = rod && [...rod.properties.floats.filter(f => f.index === 3).map(f => f.value), ...spins].pop()
+  check('and a rod turns in its place', rod && Math.abs(rod.position.x - (spot.x + 0.5)) < 1e-4 && Math.abs(rod.position.y - spot.y) < 1e-4 && Math.abs(rod.position.z - (spot.z + 0.5)) < 1e-4 && spin === 6,
+    short(rod && { position: rod.position, properties: rod.properties }) + ' ' + short(spins))
+  await run('/gamemode creative')
+  c.got.remove_entity = []
+  input(c, eye, { block_action: [{ action: 'start_break', position: spot, face: 1 }] })
+  await sleep(700)
+  const broken = await run(`/execute if block ${spot.x} ${spot.y} ${spot.z} minecraft:air`)
+  check('breaking the drive shaft takes its rod away', broken.some(t => t.includes('Test passed')) && rod && (c.got.remove_entity || []).some(p => p.entity_id_self === rod.unique_id), short(broken) + ' ' + short(c.got.remove_entity))
+  await run(`/setblock ${base.x} ${base.y} ${base.z} minecraft:air`)
+  await run(`/setblock ${base.x} ${fy} ${fz + 2} minecraft:air`)
+  await run(`/setblock ${spot.x} ${spot.y} ${spot.z} minecraft:air`)
+  await run('/kill @e[type=item_display]')
+  await run('/clear')
+}
+
 async function gemTurns(c, run, eye, defs, reg, rid) {
   const full = v => JSON.stringify(v, (k, x) => typeof x === 'bigint' ? x.toString() : x)
   const def = n => { const d = defs.find(b => b.name === n); return d ? full(d.state) : '' }
@@ -673,7 +733,7 @@ async function shop(c, run) {
   check('/shop shows this player a chest above the head with the menu\'s title', blocks.length === 1 && blocks[0].block_runtime_id !== air && dry && tags.id && tags.id.value === 'Chest'
     && tags.CustomName && tags.CustomName.value === '§8Shop' && !tags.pairx && asked.length >= 1 && !(c.got.container_open || []).length,
     short(c.got.update_block) + ' ' + short(actor) + ' probes ' + asked.length + ' opened ' + (c.got.container_open || []).length)
-  c.mute = false
+  c.mute = false; c.owed = []
   for (const p of asked) c.queue('network_stack_latency', { timestamp: p.timestamp, needs_response: 0 })
   await sleep(400)
   const open = (c.got.container_open || [])[0] || {}
@@ -736,7 +796,9 @@ async function shop(c, run) {
     early + ' ' + short(late))
   c.queue('container_close', { window_id: late.window_id, window_type: 'container', server: false })
   await sleep(300)
+  // It was only slow: the answers come after all.
   c.mute = false
+  for (const p of c.owed.splice(0)) c.queue('network_stack_latency', { timestamp: p.timestamp, needs_response: 0 })
 }
 
 // The staff plugin: what a plugin does to one player, as Bedrock clients get it.
@@ -934,7 +996,7 @@ async function warden(c, run, texts, bx, feet, bz) {
   check('the plugin fills a container', r.some(t => t.includes('holds 6 item(s)')), short(r))
   await run(`/setblock ${hx} ${by} ${hz} minecraft:grass_block`)
   r = await run('/report')
-  check('/report reads the server and the world', r.some(t => t.includes('for Java 26.4.1 and Bedrock') && /plugins: (\w+,)*showcase,warden/.test(t) && t.includes('biome minecraft:')), short(r))
+  check('/report reads the server and the world', r.some(t => t.includes('for Java 26.4.1 and Bedrock') && /plugins: (\w+,)*showcase,(\w+,)*warden/.test(t) && t.includes('biome minecraft:')), short(r))
   r = await run('/ping-plugins', 800)
   check('plugins send each other messages', r.some(t => t.includes('Pong from showcase to warden (BedPlug)')), short(r))
 
@@ -1035,7 +1097,11 @@ async function main() {
   // The game answers the server's latency probes; so does this client, unless muted
   // (bedrock-protocol's own answer is taken out so that it can be).
   c.removeAllListeners('network_stack_latency')
-  c.on('network_stack_latency', p => { if (p.needs_response && !c.mute) c.queue('network_stack_latency', { timestamp: p.timestamp, needs_response: 0 }) })
+  c.owed = []
+  c.on('network_stack_latency', p => {
+    if (p.needs_response && c.mute) c.owed.push(p)
+    else if (p.needs_response) c.queue('network_stack_latency', { timestamp: p.timestamp, needs_response: 0 })
+  })
   await sleep(1200)
   const texts = () => (c.got.text || []).map(t => t.message)
   const run = async (cmd, ms) => {

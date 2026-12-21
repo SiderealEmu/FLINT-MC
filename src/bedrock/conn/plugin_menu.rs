@@ -1,11 +1,12 @@
 //! A plugin's item menu on a Bedrock client, and the workstations plugins open.
 //!
 //! A Bedrock game opens a chest screen only on a chest it can see, and a plugin's menu
-//! has no block behind it. (The same goes for an anvil or a loom.) So this client alone is told that the block above the
-//! player's head is a chest carrying the menu's title (two chests side by side for a
-//! menu of more than three rows), the screen opens on it, and the block the world
-//! really has there is shown again when the screen closes. Other players never see the
-//! chest. This is the way Geyser shows Java's chest menus to Bedrock players.
+//! has no block behind it (nor has an anvil or a loom a plugin opens). So this client
+//! alone is told that the block above the player's head is a chest carrying the menu's
+//! title (two chests side by side for a menu of more than three rows), the screen opens
+//! on it, and the block the world really has there is shown again when the screen
+//! closes. Other players never see the chest. This is the way Geyser shows Java's chest
+//! menus to Bedrock players.
 //!
 //! The game needs a moment between hearing of the chest and opening it (two chests
 //! have to find each other first), so the screen opens once the client has answered a

@@ -624,9 +624,10 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   every block table, so digging, pistons, explosions, light, mobs and saving need no
   special cases. Bedrock players get them as real blocks. A Java game cannot learn new
   blocks, so each is sent as a note block state the game does not need (real note blocks
-  are sent as 25 of the 1,350 states, which is all their look depends on), the pack gives
-  that state the plugin's model, and the server does the digging for the player with the
-  block's real hardness. A Java game also lights its world itself and knows no light for
+  are sent as 25 of the 1,350 states, which is all their look depends on), or, for a block
+  light goes through, as a leaf state (28 per kind that all look alike, so real leaves of
+  that kind are sent as one of them), the pack gives that state the plugin's model, and
+  the server does the digging for the player with the block's real hardness. A Java game also lights its world itself and knows no light for
   a note block, so the server sends the light of a glowing plugin block, and sends it
   again whenever a block changes close enough for the game to take it away (it looks at
   the palettes of the chunk sections around a change, so this costs next to nothing, and
@@ -1405,7 +1406,7 @@ identity, so a login naming a player who is already on the console is taken as a
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
   Plugins built for another API version, or files that are not plugins, are refused.
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (214 checks) and `bplugin.js` (119 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (242 checks) and `bplugin.js` (135 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),
@@ -1440,7 +1441,9 @@ identity, so a login naming a player who is already on the console is taken as a
   of plugin blocks with the states, hardness, tools and light the server uses, and a bot
   that answers it as the companion mod does digs a plugin block by itself, gets no help
   and no stop from the server, sees no second break effect, and cannot finish a dig
-  sooner than the block allows; on Bedrock the blocks are in StartGame's block list
+  sooner than the block allows; a grate and a drive shaft that is not drawn are sent as leaf
+  states the pack gives their models, real leaves never are, and a rod turns in the
+  shaft's place until it is broken; on Bedrock the blocks are in StartGame's block list
   with their look, hardness and tool, their textures and sounds are in the pack, their
   items are block items, placing sends the block's own id and digging takes its own
   time; on both, `/setblock`, `/fill`, `/give` and `/clear` take the plugin's ids. For
@@ -1470,7 +1473,14 @@ identity, so a login naming a player who is already on the console is taken as a
   is empty again after the changes are undone. `minecraft.command.time` gives a player of
   level 0 `/time` (in their list and in their hands, on both editions) and no other
   command, and a refusal of `minecraft.command.difficulty` takes it from an operator,
-  also through `/execute`. The gems plugin's recipes craft a wand
+  also through `/execute`. The staff plugin lets a survival player fly at its speed
+  through game mode changes, takes a player out of the world and the list of everyone
+  without its permission (someone who joins later included) and gives them back, announces
+  joins, quits and deaths in its own words, opens another player's inventory, where a move
+  reaches its owner and a view-only screen moves nothing, opens all seven workstations
+  without a block (on Bedrock on a block only that player is shown) and a chest that
+  forgets, and gives one player a midnight and a storm while the other keeps their day.
+  The gems plugin's recipes craft a wand
   and nine rubies in the inventory grid (on Bedrock from the recipe in CraftingData, with
   an empty grid refused), a real recovery compass does not stand in for a ruby, a blast
   furnace smelts ruby ore, and Java's stonecutter lists the plugin's cut and the server

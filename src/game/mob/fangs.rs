@@ -69,7 +69,7 @@ fn bite(m: &Mob, cx: &mut Cx, t: &Ent, owner: Option<&Ent>) {
             if super::kinds::raider::ents_allied(o, t) {
                 return;
             }
-            Damage { kind: DamageKind::IndirectMagic, attacker: Some(o.id), direct: Some(m.id), pos: Some(m.pos) }
+            Damage { kind: DamageKind::IndirectMagic, attacker: Some(o.id), direct: Some(m.id), pos: Some(m.pos), breach: 0 }
         }
     };
     cx.push(Action::Hurt { target: t.id, amount: 6.0, damage, knockback: None, event_only: false, on_hit: OnHit::default() });

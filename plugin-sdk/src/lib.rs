@@ -50,7 +50,7 @@ pub mod bindings {
 }
 
 pub use bindings::flint::plugin::types::{
-    Announcement, ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockMaterial, BlockPos, BlockTurn, Book, BossBar,
+    Announcement, ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockLook, BlockMaterial, BlockPos, BlockTurn, Book, BossBar,
     BrewingInput, ButtonForm, ChatOutcome, ChunkPos, CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon,
     CustomItem, CustomModel, CustomRecipe, DbRows, DbValue, Dimension, Direction, DropdownField, Edition, Effect, Enchantment, Entity, ExplodeOutcome,
     Flight, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, Location,
@@ -68,7 +68,7 @@ pub mod server {
 pub mod prelude {
     pub use crate::server;
     pub use crate::{
-        Announcement, ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrops, BlockMaterial, BlockPos, BlockTurn, Book, BossBar, ChatOutcome,
+        Announcement, ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrops, BlockLook, BlockMaterial, BlockPos, BlockTurn, Book, BossBar, ChatOutcome,
         ChunkPos, Command, CommandSender, Content, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomModel, CustomRecipe, DbRows, DbValue, Dimension,
         Direction, Edition, Effect, Enchantment, Entity, ExplodeOutcome, Flight, FoodSpec, Form, FormResponse, FormValue, GameMode, Hand, HttpRequest, HttpResponse,
         ItemMenu, ItemStack, Location, LoginOutcome, LootChange, LootPool, MenuClick, ModelAxis, ModelPose, Outcome, Player, PlayerItems, PlayerTime, Plugin, ProjectileHit,
@@ -767,6 +767,7 @@ impl CustomBlock {
             drops: BlockDrops::Itself,
             turns: BlockTurn::Fixed,
             emits_redstone: false,
+            look: BlockLook::Solid,
         }
     }
     /// What it is made of, which also sets how hard it is to that material's usual
@@ -811,6 +812,20 @@ impl CustomBlock {
     /// [`server::set_redstone_output`], and redstone dust leads to it.
     pub fn emits_redstone(mut self) -> CustomBlock {
         self.emits_redstone = true;
+        self
+    }
+    /// One can see through it where its pictures have holes or are tinted (a grate, a
+    /// cage, a window). Light goes through it, so what is beside it and models in it show
+    /// and are lit, and the game treats it like glass.
+    pub fn see_through(mut self) -> CustomBlock {
+        self.look = BlockLook::SeeThrough;
+        self
+    }
+    /// Nothing is drawn where it stands, and light goes through it: for a block whose look
+    /// is a model of the plugin's that stands in it ([`server::spawn_model`]), such as a
+    /// turning shaft. Its pictures show on its item and in the bits that fly when it breaks.
+    pub fn unseen(mut self) -> CustomBlock {
+        self.look = BlockLook::Unseen;
         self
     }
     /// How long it takes to dig: 0.5 is dirt, 1.5 stone, 3 an ore, 50 obsidian. Below 0

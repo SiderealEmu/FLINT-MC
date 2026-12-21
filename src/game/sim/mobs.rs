@@ -1338,6 +1338,20 @@ impl Sim {
                 }
                 // Particle packets come with the commands branch's particle support.
                 Action::Particle { .. } => {}
+                Action::Particles { name, item, pos, spread, speed, count } => {
+                    let mut options = crate::nbt::Compound::new();
+                    if !item.is_empty() {
+                        options.insert("item", crate::nbt::Tag::String(format!("minecraft:{item}")));
+                    }
+                    if let Some(particle) = crate::game::particle::by_name(name).and_then(|ty| crate::game::particle::parse(ty, Some(&options)).ok()) {
+                        let ev = crate::game::command_out::CmdEvent::Particle { particle, force: false, pos, delta: spread, speed, count };
+                        self.broadcast_near(pos, 32.0, Event::Cmd(Arc::new(ev)));
+                    }
+                }
+                Action::CrackBlock { by, pos: [x, y, z], stage, ticks } => {
+                    let at = [x as f64, y as f64, z as f64];
+                    self.broadcast_near(at, 32.0, Event::BreakProgress { by, x, y, z, stage, ticks });
+                }
                 Action::SitOnShoulder { parrot, player } => self.land_on_shoulder(player, parrot),
                 Action::Ignite { target, ticks } => {
                     if let Some(m) = self.mobs.list.get_mut(&target) {
@@ -1663,9 +1677,10 @@ impl Sim {
         // The swing by the server's combat rules (sim/melee.rs), shared with player targets.
         let Some(h) = self.melee_begin(id, &bb, Some(tid), living) else { return };
         let fire = if part_hit { 0 } else { h.fire };
-        if !self.plugin_entity_damage(target, h.sw.total, DamageKind::PlayerAttack, Some(id)) {
+        if !self.plugin_entity_damage(target, h.sw.total, h.kind, Some(id)) {
             return;
         }
+        let blow = mob::Damage { breach: h.weapon.enchantment("breach"), ..mob::Damage::by(h.kind, id) };
         let denied = self.breaking_denied_at(target, Some(id));
         let env = self.mob_env();
         let scene = self.mob_scene();
@@ -1681,7 +1696,7 @@ impl Sim {
             let mut cx = env.cx(&region, &scene, &mut out);
             cx.ask_damage = false; // asked above
             let before = m.health;
-            let ok = !denied && combat::hurt(m, &mut cx, mob::Damage::by(DamageKind::PlayerAttack, id), h.sw.total);
+            let ok = !denied && combat::hurt(m, &mut cx, blow, h.sw.total);
             dealt = before - m.health.max(0.0);
             if ok {
                 if !part_hit {
@@ -1699,7 +1714,7 @@ impl Sim {
             return;
         }
         self.dealt_stats(id, dealt);
-        self.adv_mob_hurt(target, &mob::Damage::by(DamageKind::PlayerAttack, id), h.sw.total);
+        self.adv_mob_hurt(target, &blow, h.sw.total);
         let now = self.world.game_time();
         if let Some(a) = self.players.get_mut(&id) {
             a.hurt_mob = Some((target, now));

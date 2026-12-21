@@ -1571,7 +1571,7 @@ impl Conn {
         let (small_p, large_p, _, block_particles) = blast.look();
         let sound = match blast {
             Blast::Normal => "explode",
-            Blast::WindCharge => "wind_charge.burst",
+            Blast::WindCharge | Blast::WindBurst(_) => "wind_charge.burst",
             Blast::BreezeWindCharge => "breeze_wind_charge.burst",
         };
         let mut tag = crate::nbt::Compound::new();
@@ -1590,7 +1590,14 @@ impl Conn {
         }
         let ty = crate::game::particle::by_name(if small { small_p } else { large_p }).unwrap_or(0);
         let particle = crate::game::particle::bedrock_name(ty);
-        if !particle.is_empty() {
+        if matches!(blast, Blast::WindBurst(_)) {
+            // What Mojang's server sends for the Wind Burst enchantment.
+            self.send(LEVEL_EVENT, |b| {
+                b.zz32(3614);
+                b.vec3(center[0] as f32, center[1] as f32, center[2] as f32);
+                b.zz32(3);
+            });
+        } else if !particle.is_empty() {
             self.send(SPAWN_PARTICLE_EFFECT, |b| {
                 b.u8(0);
                 b.zz64(-1);

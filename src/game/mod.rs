@@ -215,6 +215,8 @@ pub enum Blast {
     WindCharge,
     /// `BreezeWindCharge`: no damage, knockback x1, triggers blocks only with mob griefing.
     BreezeWindCharge,
+    /// Wind Burst (its level): like a wind charge's with more push.
+    WindBurst(u8),
 }
 
 impl Blast {
@@ -224,6 +226,12 @@ impl Blast {
     pub(crate) fn knockback(self) -> f32 {
         match self {
             Blast::WindCharge => 1.22,
+            Blast::WindBurst(level) => match level {
+                0 | 1 => 1.2,
+                2 => 1.75,
+                3 => 2.2,
+                n => 1.5 + 0.35 * (n - 1) as f32,
+            },
             _ => 1.0,
         }
     }
@@ -235,7 +243,7 @@ impl Blast {
     pub fn look(self) -> (&'static str, &'static str, &'static str, bool) {
         match self {
             Blast::Normal => ("minecraft:explosion", "minecraft:explosion_emitter", "minecraft:entity.generic.explode", true),
-            Blast::WindCharge => ("minecraft:gust_emitter_small", "minecraft:gust_emitter_large", "minecraft:entity.wind_charge.wind_burst", false),
+            Blast::WindCharge | Blast::WindBurst(_) => ("minecraft:gust_emitter_small", "minecraft:gust_emitter_large", "minecraft:entity.wind_charge.wind_burst", false),
             Blast::BreezeWindCharge => ("minecraft:gust_emitter_small", "minecraft:gust_emitter_large", "minecraft:entity.breeze.wind_burst", false),
         }
     }
