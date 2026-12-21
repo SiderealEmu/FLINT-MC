@@ -1161,6 +1161,13 @@ impl Conn {
                 // A Bedrock boat's origin is above its bottom and its bow is to the side of
                 // its yaw: the seats go down and a quarter turn round.
                 seat = [seat[2], seat[1] - BOAT_SEAT_DROP, -seat[0]];
+            } else if let Some(m) = self.mobs.get(&vehicle) {
+                // A Bedrock minecart's origin is at half its height.
+                seat[1] -= super::mobs::y_offset(m.ty) as f32;
+            }
+            // A minecart riding something has its own origin that much higher.
+            if let Some(m) = self.mobs.get(&p) {
+                seat[1] += super::mobs::y_offset(m.ty) as f32;
             }
             self.send(SET_ACTOR_DATA, |b| b.extend_from_slice(&super::mobs::seat_data(p, seat, boat)));
             let kind = if i == 0 { 1 } else { 2 };
@@ -1200,6 +1207,19 @@ impl Conn {
         };
         let Some(ty) = self.mobs.get(&v).map(|m| m.ty) else { return };
         if !super::mobs::is_boat(ty) {
+            // Anything else gets the walking keys, as Java's PLAYER_INPUT gives them (a
+            // minecart is nudged along its rails by them).
+            use crate::game::mob::vehicle::boat::key;
+            let mut keys = 0;
+            for (on, k) in [(stick[1] > 0.0, key::UP), (stick[1] < 0.0, key::DOWN), (stick[0] > 0.0, key::LEFT), (stick[0] < 0.0, key::RIGHT)] {
+                if on {
+                    keys |= k;
+                }
+            }
+            if self.steer_sent != Some(keys) {
+                self.steer_sent = Some(keys);
+                self.game.send(ToGame::Input { id: self.id, keys });
+            }
             return;
         }
         let predicted = has(INPUT_CLIENT_PREDICTED_VEHICLE);

@@ -1224,6 +1224,13 @@ impl Play {
                 let (left, right) = (r.bool()?, r.bool()?);
                 self.game.send(ToGame::Paddle { id: me, left, right });
             }
+            sb::SET_COMMAND_MINECART => {
+                // The command block cart's screen: the cart, its command, "track output".
+                let entity = r.var()?;
+                let command = r.str(32767)?.to_string();
+                let track_output = r.bool()?;
+                self.game.send(ToGame::CartCommand { id: me, entity, command, track_output });
+            }
             sb::PLAYER_INPUT => {
                 // Input: forward 1, backward 2, left 4, right 8, jump 16, shift 32, sprint 64.
                 let input = r.u8()?;

@@ -754,6 +754,17 @@ impl Sim {
                 self.lid(pos, -1, Some(id));
             }
         }
+        // `MinecartChest.stopOpen`, `AbstractChestBoat.stopOpen`: a vehicle's chest closing
+        // is heard where the vehicle is.
+        for s in &sources {
+            if let Store::Entity(v) = s
+                && let Some(m) = self.mobs.list.get(v)
+                && mob::vehicle::chest(m).is_some_and(|c| c.items.len() != mob::vehicle::minecart::HOPPER_SLOTS)
+            {
+                let at = m.pos;
+                self.game_event(GameEvent::ContainerClose, at, GameCtx::by(id));
+            }
+        }
         // Nobody left looking: write the inventory back and let it go (unless it keeps
         // working on its own).
         for s in sources {
@@ -1123,6 +1134,7 @@ impl Sim {
             }
             ToGame::MoveVehicle { id, pos, yaw, pitch, on_ground } => self.move_vehicle(id, pos, yaw, pitch, on_ground),
             ToGame::Paddle { id, left, right } => self.paddle_boat(id, left, right),
+            ToGame::CartCommand { id, entity, command, track_output } => self.set_cart_command(id, entity, command, track_output),
             ToGame::SteerBoat { id, keys } => self.steer_boat(id, keys),
             ToGame::Input { id, keys } => {
                 if let Some(p) = self.players.get_mut(&id) {

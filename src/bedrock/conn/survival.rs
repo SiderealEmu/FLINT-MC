@@ -810,10 +810,16 @@ impl Conn {
         let [x, y, z] = block.unwrap_or([self.pos.x as i32, self.pos.y as i32, self.pos.z as i32]);
         self.screen_block = [x, y, z];
         if let Some(e) = entity {
-            // A vehicle's chest (a chest boat): the container is the actor's.
+            // A vehicle's chest (a chest boat, a chest or hopper minecart): the container
+            // is the actor's.
+            let ty = match kind {
+                MenuKind::Hopper => CONTAINER_MINECART_HOPPER,
+                _ if self.mobs.get(&e).is_some_and(|m| super::super::mobs::is_minecart(m.ty)) => CONTAINER_MINECART_CHEST,
+                _ => CONTAINER_CHEST_BOAT,
+            };
             self.send(CONTAINER_OPEN, |b| {
                 b.u8(window);
-                b.u8(CONTAINER_CHEST_BOAT);
+                b.u8(ty);
                 b.block_pos(0, 0, 0);
                 b.zz64(e as i64);
             });

@@ -290,6 +290,31 @@ impl Sim {
         }
     }
 
+    /// `handleSetCommandMinecart`: an operator in creative mode gives a command block cart
+    /// its command; everyone watching the cart learns of it through its synced data.
+    pub(super) fn set_cart_command(&mut self, player: i32, entity: i32, command: String, track_output: bool) {
+        let Some(p) = self.players.get(&player) else { return };
+        // canUseGameMasterBlocks
+        if p.gamemode != 1 || self.cmd.admin.level(p.snap.uuid, &p.snap.name) < 2 {
+            p.send(Event::Message { text: Arc::new(crate::text::Text::tr("advMode.notAllowed", Vec::new())), overlay: false });
+            return;
+        }
+        let Some(m) = self.mobs.list.get_mut(&entity).filter(|m| !m.removed) else { return };
+        let Some(Cargo::Command(cmd)) = mc::cart_mut(m).map(|c| &mut c.cargo) else { return };
+        cmd.command = command.clone();
+        cmd.success_count = 0;
+        cmd.track_output = track_output;
+        if !track_output {
+            cmd.last_output = None;
+        }
+        let output = cmd.last_output.clone();
+        mc::sync_command(m, &command, output);
+        if let Some(p) = self.players.get(&player) {
+            let text = crate::text::Text::tr("advMode.setCommand.success", vec![crate::text::Text::plain(command)]);
+            p.send(Event::Message { text: Arc::new(text), overlay: false });
+        }
+    }
+
     // ----- placing carts -----
 
     /// The cart an item stack makes (`AbstractMinecart.createMinecart`): the type its
