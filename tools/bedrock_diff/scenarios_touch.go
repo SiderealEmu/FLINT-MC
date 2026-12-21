@@ -68,6 +68,8 @@ var touchCases = []touchCase{
 	{what: "an allay with dirt", item: "dirt", summon: "allay", want: "action.interact.allay"},
 	{what: "a frog with a slime ball", item: "slime_ball", summon: "frog", want: "action.interact.feed"},
 	{what: "a tadpole with a slime ball", item: "slime_ball", summon: "tadpole", want: "action.interact.feed"},
+	{what: "a goat with a bucket", item: "bucket", summon: "goat", event: "minecraft:ageable_grow_up", want: "action.interact.milk"},
+	{what: "a goat with wheat", item: "wheat", summon: "goat", event: "minecraft:ageable_grow_up", want: "action.interact.feed"},
 	{what: "a sniffer with torchflower seeds", item: "torchflower_seeds", summon: "sniffer", event: "minecraft:spawn_adult", want: "action.interact.feed"},
 	{what: "a bee with a wither rose", item: "wither_rose", summon: "bee", event: "minecraft:spawn_adult", want: "action.interact.feed"},
 }

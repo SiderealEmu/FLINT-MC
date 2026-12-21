@@ -407,6 +407,10 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
 - Sniffers (both editions), ported from vanilla 26.4.1: they scent and sniff about, walk to a
   block they can dig that they have not dug lately, and dig up a torchflower seed or a
   pitcher pod, then rest for eight minutes. A pair lays an egg.
+- Goats (both editions), ported from vanilla 26.4.1: they line up with whatever stands still
+  four to seven blocks away, lower their head and ram it, losing a horn when they hit stone,
+  a log or ore instead; they leap up to five blocks, give milk and take ten points less from
+  a fall. One in fifty screams, and rams far more often.
 - Entity properties on Bedrock: a cow's, pig's or chicken's climate and voice, a wolf's
   voice, a bee's nectar and the like, defined and sent as Mojang's server does
   (src/bedrock/properties.rs).

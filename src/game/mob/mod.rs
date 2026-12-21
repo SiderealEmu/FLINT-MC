@@ -256,6 +256,9 @@ pub enum Action {
         event_only: bool,
         on_hit: OnHit,
     },
+    /// The push of a ram (`RamTarget`), after its `Hurt`: a target that holds a shield against
+    /// the goat is flung half as far, and the shield wears a second time.
+    RamKnockback { id: i32, target: i32, amount: f32, power: f64, direction: [f64; 2] },
     /// `propagateFallToPassengers`: what carried these riders landed after a fall, and they
     /// take it like a fall of their own.
     PassengersFall {

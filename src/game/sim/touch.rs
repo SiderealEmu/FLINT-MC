@@ -222,7 +222,7 @@ fn mob_text(m: &Mob, item: &ItemStack, sneaking: bool, player: uuid::Uuid) -> &'
     // Animal.mobInteract: food makes an adult fall in love or a baby grow.
     let feeds = food && ((m.baby_age == 0 && b.can_fall_in_love(m)) || animal::can_age_up(m));
     match m.ty {
-        ty::COW | ty::MOOSHROOM if BUCKET.is(item.id) && !m.is_baby() => return MILK,
+        ty::COW | ty::MOOSHROOM | ty::GOAT if BUCKET.is(item.id) && !m.is_baby() => return MILK,
         ty::PANDA if food && !feeds && !m.is_baby() => return GIVE,
         ty::MOOSHROOM if BOWL.is(item.id) && !m.is_baby() => return MOOSTEW,
         ty::MOOSHROOM if animal::is_shears(item.id) => return if m.is_baby() { "" } else { MOOSHEAR },

@@ -1168,6 +1168,7 @@ impl Sim {
                         }
                     }
                 }
+                Action::RamKnockback { id, target, amount, power, direction } => self.ram_knockback(id, target, amount, power, direction),
                 Action::AddEffect { target, effect, source } => {
                     if let Some(m) = self.mobs.list.get_mut(&target) {
                         let mut cx = env.cx(region, scene, &mut more);
@@ -1746,6 +1747,16 @@ impl Sim {
         };
         if let Some(vel) = at.and_then(|(pos, resistance)| t.push(pos, resistance)) {
             self.push_entity(target, vel);
+        }
+    }
+
+    /// The knockback of `RamTarget.tick`.
+    fn ram_knockback(&mut self, id: i32, target: i32, amount: f32, power: f64, [x, z]: [f64; 2]) {
+        if let Some(m) = self.mobs.list.get_mut(&target) {
+            mob::combat::knockback(m, power, x, z);
+        } else if self.players.contains_key(&target) {
+            let blocked = self.apply_item_blocking(target, amount, DamageKind::MobAttack, Some(id), None).is_some();
+            self.knock_player(target, if blocked { power * 0.5 } else { power }, x, z);
         }
     }
 

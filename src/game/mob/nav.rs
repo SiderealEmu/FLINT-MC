@@ -895,7 +895,7 @@ pub fn look_tick(m: &mut Mob, cx: &mut Cx) {
             } else {
                 m.head_yaw = rotate_towards(m.head_yaw, m.body_yaw, 10.0);
             }
-            if !m.ai.nav.done() {
+            if !m.ai.nav.done() || m.b.stiff_neck(m) {
                 m.head_yaw = rotate_if_necessary(m.head_yaw, m.body_yaw, max_y);
             }
         }

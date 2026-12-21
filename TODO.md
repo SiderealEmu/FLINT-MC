@@ -77,13 +77,12 @@ their home beach), bees (pollinating flowers
 and crops, going home at night and in the rain, stings), axolotls (hunting in packs, playing
 dead, drying out, buckets, helping players who fight beside them), frogs and tadpoles
 (croaking, long leaps, tongues, frogspawn, froglights, growing up, buckets), allays
-(collecting items, note blocks, dancing, duplicating), sniffers (sniffing, digging up seeds, laying eggs), the ender dragon, natural spawning, riding and jockeys.
+(collecting items, note blocks, dancing, duplicating), sniffers (sniffing, digging up seeds, laying eggs), goats (ramming, horns, milk, long jumps), the ender dragon, natural spawning, riding and jockeys.
 
 - [ ] Water mobs: nautiluses and zombie nautiluses
 - [ ] Copper golems (built from a pumpkin on a copper block; sorting items into chests)
 - [ ] Each animal's own behaviour. These animals spawn, wander, breed and follow food today,
-  but nothing more: camels and camel husks, goats, armadillos,
-  happy ghasts
+  but nothing more: camels and camel husks, armadillos, happy ghasts
 - [ ] Allays: the "You've Got a Friend in Me" advancement (dropped items do not remember who threw them)
 - [ ] The wither, the warden, shulkers, breezes, creakings
 - [ ] Frostbites and sulfur cubes

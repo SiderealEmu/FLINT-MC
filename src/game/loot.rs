@@ -1033,7 +1033,7 @@ fn enchantment_set(v: &Value) -> Vec<u16> {
 
 /// Entries of a data-pack registry tag (`#minecraft:regular_goat_horns`) or one entry, as
 /// names without the namespace.
-fn registry_set(registry: &str, v: &str) -> Vec<String> {
+pub fn registry_set(registry: &str, v: &str) -> Vec<String> {
     fn into(registry: &str, tag: &str, out: &mut Vec<String>, depth: u8) {
         let Some(j) = items::datapack_json(&format!("tags/{registry}/{tag}")) else { return };
         for e in arr(&j["values"]) {

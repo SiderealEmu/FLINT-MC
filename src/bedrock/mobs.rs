@@ -78,6 +78,8 @@ mod key {
     pub const ALWAYS_SHOW_NAME: u32 = 81;
     pub const FLAGS_TWO: u32 = 92;
     pub const TARGET: u32 = 6;
+    /// How many horns a goat has (varint).
+    pub const GOAT_HORN_COUNT: u32 = 122;
     /// A ghast about to shoot (byte): the client opens its mouth.
     pub const CHARGE_AMOUNT: u32 = 22;
     /// A rabbit's hop (byte, ticks).
@@ -168,6 +170,7 @@ mod bf {
     pub const CROAKING: u32 = 101;
     pub const DIGEST_MOB: u32 = 102;
     pub const JUMP_GOAL: u32 = 103;
+    pub const RAM_ATTACK: u32 = 97;
     pub const DIGGING: u32 = 106;
     pub const SEARCHING: u32 = 113;
     pub const TIMER_1: u32 = 115;
@@ -1009,6 +1012,18 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
             _ => 0,
         };
         out.put(key::TARGET, META_T_I64, |b| b.zz64(target));
+    }
+    if d.ty == ty::GOAT {
+        if d.get(m::GOAT_IS_SCREAMING_GOAT).as_bool() {
+            variant = Some(1);
+        }
+        if !is_baby(d) {
+            let horns = d.get(m::GOAT_HAS_LEFT_HORN).as_bool() as i32 + d.get(m::GOAT_HAS_RIGHT_HORN).as_bool() as i32;
+            out.put(key::GOAT_HORN_COUNT, META_T_I32, |b| b.zz32(horns));
+        }
+        // Head down for a ram (Geyser), and in the air of a leap.
+        set(bf::RAM_ATTACK, d.charge != 0);
+        set(bf::JUMP_GOAL, d.get(m::ENTITY_POSE).as_int() == crate::game::mob::data::pose::LONG_JUMPING);
     }
     if d.ty == ty::SNIFFER {
         use crate::game::mob::kinds::sniffer::state;

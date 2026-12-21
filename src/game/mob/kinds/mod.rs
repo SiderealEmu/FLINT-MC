@@ -27,6 +27,7 @@ pub mod mooshroom;
 pub mod allay;
 pub mod axolotl;
 pub mod frog;
+pub mod goat;
 pub mod tadpole;
 pub mod bee;
 pub mod turtle;
@@ -887,6 +888,11 @@ pub trait Behavior: Sync + Send {
     }
     /// `AgeableMob.ageBoundaryReached`: the mob just grew up or became a baby.
     fn age_boundary_reached(&self, m: &mut Mob) {}
+    /// `setYHeadRot` overrides: the head never turns further from the body than
+    /// `max_head_y_rot`, not only on a walk.
+    fn stiff_neck(&self, m: &Mob) -> bool {
+        false
+    }
     /// `getBabyStartAge`: how long a baby takes to grow up.
     fn baby_start_age(&self) -> i32 {
         animal::BABY_START_AGE
@@ -1065,6 +1071,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::AXOLOTL => return &axolotl::AXOLOTL,
         id::FROG => return &frog::FROG,
         id::SNIFFER => return &sniffer::SNIFFER,
+        id::GOAT => return &goat::GOAT,
         id::TADPOLE => return &tadpole::TADPOLE,
         id::BEE => return &bee::BEE,
         id::COD => return &fish::COD,
