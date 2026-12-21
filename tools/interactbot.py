@@ -86,6 +86,7 @@ class Bot(javabot.Client):
     the action bar and sounds named through the sound registry."""
     def __init__(self, name, out):
         self.chat = []; self.signs = []; self.bars = []; self.swings = []
+        self.registries = {}    # synced registries: name -> entry names in network order
         self.also = []      # bots that only watch: read along, so they do not fall behind
         super().__init__(name, out)
 
@@ -95,12 +96,26 @@ class Bot(javabot.Client):
             javabot.Client.pump(o, 0.02)
 
     def on_packet(self, pid, data):
+        if self.state == 'config' and pid == 7:
+            try:
+                self.registry(data)
+            except Exception as e:
+                print(self.name, 'could not read a registry', repr(e))
         if self.state == 'play':
             try:
                 self.extra(pid, data)
             except Exception as e:      # a packet this bot reads wrongly must not stop the run
                 print(self.name, 'could not read packet', pid, repr(e))
         super().on_packet(pid, data)
+
+    def registry(self, data):
+        n, j = rvi(data, 0); name = data[j:j+n].decode(); j += n
+        count, j = rvi(data, j); names = []
+        for _ in range(count):
+            n, j = rvi(data, j); names.append(data[j:j+n].decode()); j += n
+            j += 1
+            if data[j-1]: _, j = nbt(data, j)
+        self.registries[name] = names
 
     def extra(self, pid, data):
         if pid == 125:
@@ -112,6 +127,22 @@ class Bot(javabot.Client):
             self.signs.append((p, slot)); self.events.append(('sign_editor', p, slot))
         elif pid == 124:
             eid, j = rvi(data, 0); self.swings.append(eid); self.events.append(('swing', eid))
+        elif pid == 87:
+            # Several blocks of one chunk section changed in the same tick: vanilla sends them
+            # together. Recorded as single block updates.
+            sec = struct.unpack('>Q', data[:8])[0]
+            sx, sz, sy = sec >> 42, sec >> 20 & 0x3fffff, sec & 0xfffff
+            if sx >= 1 << 21: sx -= 1 << 22
+            if sz >= 1 << 21: sz -= 1 << 22
+            if sy >= 1 << 19: sy -= 1 << 20
+            n, j = rvi(data, 8)
+            for _ in range(n):
+                v = 0; shift = 0
+                while True:
+                    c = data[j]; j += 1; v |= (c & 0x7f) << shift; shift += 7
+                    if not c & 0x80: break
+                at = v & 0xfff
+                self.events.append(('block_update', [sx * 16 + (at >> 8), sy * 16 + (at & 15), sz * 16 + (at >> 4 & 15)], v >> 12))
         elif pid == 120:
             h, j = rvi(data, 0)
             if h != 0:
@@ -126,6 +157,7 @@ class Bot(javabot.Client):
             self.pump(0.05)
             if self.pos and self.id: break
         self.pump(0.5)
+        self.origin = [int(v // 1) for v in self.pos]
         return self
 
     def fresh(self):
@@ -138,6 +170,13 @@ class Bot(javabot.Client):
                     k = e[0] + (':self' if e[0] == 'swing' and e[1] == self.id else '')
                     kinds[k] = kinds.get(k, 0) + 1
             print('TRACE', self.name, sorted(kinds.items()))
+            if os.environ['BOT_TRACE'] == '2':      # and in full, relative to where the bot joined
+                o = self.origin
+                for e in self.events:
+                    if e[0] in ('block_update', 'block_entity', 'level_event'):
+                        at = e[2] if e[0] == 'level_event' else e[1]
+                        what = STATE.get(e[2]) if e[0] == 'block_update' else BLOCK_ENTITY.get(e[2], e[2]) if e[0] == 'block_entity' else (e[1], e[3])
+                        print('  ', self.name, e[0], tuple(at[i] - o[i] for i in range(3)), what)
         self.events.clear(); self.signs.clear(); self.chat.clear(); self.bars.clear(); self.swings.clear()
 
     def run(self, cmd, secs=0.3):
