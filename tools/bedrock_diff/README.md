@@ -92,7 +92,7 @@ gets closer to the reference.
 
 ## The scripts
 
-`bedrock_diff list` prints them; they live in `scenarios.go`, `scenarios2.go`, `scenarios_sound.go` and `scenarios_bundle.go`.
+`bedrock_diff list` prints them; they live in `scenarios.go`, `scenarios2.go`, `scenarios_sound.go`, `scenarios_bundle.go`, `scenarios_water.go` and `scenarios_cushion.go`.
 
 | Script | What it plays |
 | --- | --- |
@@ -111,6 +111,7 @@ gets closer to the reference.
 | `bundle` | a bundle is filled in the inventory screen (two stacks, too much, exactly what fits), stacks and part of a stack come back out, the rest is thrown out by using it |
 | `bundlechest` | a bundle goes into a chest, is filled there, is found with its contents when the chest is opened again, and comes back out |
 | `water` | kelp, seagrass, bubble columns and waterlogged blocks keep their water, as chunks and as block changes |
+| `cushion` | a cushion is placed, sat on, got off, summoned and broken: its look (colour, box, flags), the seat, the links, its sounds and the break burst, for the player and a bystander |
 
 A script is a function that gets an `Env`: `Join` a client, `Console` a command on the
 server (give both servers' spelling when they differ), `Phase` to name the step that

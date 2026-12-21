@@ -2722,6 +2722,11 @@ impl Sim {
             self.use_armor_stand_item(id, hand, [x, y, z], face);
             return;
         }
+        if info.name.ends_with("_cushion") {
+            // `CushionItem.useOn`.
+            self.use_cushion_item(id, hand, [x, y, z], face, cursor);
+            return;
+        }
         if mob::vehicle::minecart::of_item(info.name).is_some() {
             // `MinecartItem.useOn`: on a rail it sets its cart down, elsewhere nothing.
             self.use_minecart_item(id, hand, [x, y, z]);

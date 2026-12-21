@@ -103,6 +103,7 @@ mod bf {
     pub const SHOW_BOTTOM: u32 = 38;
     pub const HAS_COLLISION: u32 = 48;
     pub const COLLIDABLE: u32 = 121;
+    pub const DOES_SERVER_AUTH_ONLY_DISMOUNT: u32 = 123;
     pub const HAS_GRAVITY: u32 = 49;
     pub const FIRE_IMMUNE: u32 = 50;
     pub const LINGERING: u32 = 47;
@@ -271,6 +272,12 @@ pub fn is_minecart(t: u16) -> bool {
 
 /// How far above its Java position Bedrock has an actor's origin: a Bedrock boat's position
 /// is 0.375 above its bottom, a minecart's half its height (Geyser's entity offsets).
+/// How much higher than Java's attachment points put it a player sits on a vehicle on
+/// Bedrock: BDS 1.26.71 seats a player 1.2825 above a cushion (Java: 1.27).
+pub fn player_seat_lift(t: u16) -> f32 {
+    if t == ty::CUSHION { 0.0125 } else { 0.0 }
+}
+
 pub fn y_offset(t: u16) -> f64 {
     if is_boat(t) {
         0.375
@@ -421,9 +428,10 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     set(bf::SADDLED, d.saddled);
     set(bf::LEASHED, d.leash != 0);
     // The server sends every mob sound, so the client must not play its own (boats aside:
-    // their paddle splashes are the client's).
+    // their paddle splashes are the client's; and cushions, which BDS leaves unsilenced
+    // while it sends their sounds itself).
     let boat = t.is_a(base::ABSTRACTBOAT);
-    set(bf::SILENT, !boat || d.get(m::ENTITY_SILENT).as_bool());
+    set(bf::SILENT, !boat && d.ty != ty::CUSHION || d.get(m::ENTITY_SILENT).as_bool());
     set(bf::FIRE_IMMUNE, t.has(types::MobType::FIRE_IMMUNE));
     let air = d.get(m::ENTITY_AIR_SUPPLY).as_int();
     if living {
@@ -768,6 +776,11 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         let charging = d.get(m::GHAST_IS_CHARGING).as_bool();
         out.put(key::CHARGE_AMOUNT, META_T_BYTE, |b| b.u8(charging as u8));
     }
+    if d.ty == ty::CUSHION {
+        // BDS 1.26.71: no gravity or collision flags, only the one that leaves getting off
+        // the seat to the server.
+        flags = flags & !(1 << bf::HAS_COLLISION | 1 << bf::HAS_GRAVITY) | 1 << bf::DOES_SERVER_AUTH_ONLY_DISMOUNT;
+    }
     out.put(key::FLAGS, META_T_I64, |b| b.zz64(flags as u64 as i64));
     let two = (flags >> 64) as u64 as i64;
     if two != 0 {
@@ -791,6 +804,12 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         if let Some(v) = l.variant {
             variant = Some(v);
         }
+    }
+    if d.ty == ty::CUSHION {
+        // Bedrock numbers the colours the other way round (white 15: Geyser, BDS), and BDS
+        // makes the box a hair smaller than Java's.
+        variant = Some(15 - (d.get(m::CUSHION_COLOR).as_int() & 15));
+        (width, height) = (0.999, 0.249);
     }
     if let Some(v) = variant {
         out.put(key::VARIANT, META_T_I32, |b| b.zz32(v));
@@ -968,14 +987,21 @@ pub fn link(vehicle: i32, rider: i32, kind: u8) -> Vec<u8> {
 /// vehicle's frame); other metadata keys keep their values.
 ///
 /// In a boat the rider's head turns at most a quarter turn from the bow (Geyser's
-/// `updateRiderRotationLock`); the seat's own quarter turn undoes the boat's.
-pub fn seat_data(id: i32, seat: [f32; 3], boat: bool) -> Vec<u8> {
+/// `updateRiderRotationLock`); the seat's own quarter turn undoes the boat's. On a cushion
+/// the keys are the ones BDS 1.26.71 sends (the angles without the switches that use them).
+pub fn seat_data(id: i32, seat: [f32; 3], vehicle: u16) -> Vec<u8> {
+    let boat = vehicle != u16::MAX && is_boat(vehicle);
     let mut meta = Meta(Vec::new());
     meta.put(key::SEAT_OFFSET, META_T_VEC3, |b| b.vec3(seat[0], seat[1], seat[2]));
-    meta.put(key::SEAT_LOCK_RIDER_ROTATION, META_T_BYTE, |b| b.u8(boat as u8));
-    meta.put(key::SEAT_LOCK_RIDER_ROTATION_DEGREES, META_T_F32, |b| b.f32_le(if boat { 90.0 } else { 0.0 }));
-    meta.put(key::SEAT_ROTATION, META_T_BYTE, |b| b.u8(boat as u8));
-    meta.put(key::SEAT_ROTATION_OFFSET, META_T_F32, |b| b.f32_le(if boat { -90.0 } else { 0.0 }));
+    if vehicle == ty::CUSHION {
+        meta.put(key::SEAT_LOCK_RIDER_ROTATION_DEGREES, META_T_F32, |b| b.f32_le(181.0));
+        meta.put(key::SEAT_ROTATION_OFFSET, META_T_F32, |b| b.f32_le(-90.0));
+    } else {
+        meta.put(key::SEAT_LOCK_RIDER_ROTATION, META_T_BYTE, |b| b.u8(boat as u8));
+        meta.put(key::SEAT_LOCK_RIDER_ROTATION_DEGREES, META_T_F32, |b| b.f32_le(if boat { 90.0 } else { 0.0 }));
+        meta.put(key::SEAT_ROTATION, META_T_BYTE, |b| b.u8(boat as u8));
+        meta.put(key::SEAT_ROTATION_OFFSET, META_T_F32, |b| b.f32_le(if boat { -90.0 } else { 0.0 }));
+    }
     let mut b = Vec::with_capacity(32);
     b.uvar64(id as u64);
     meta.write(&mut b);
@@ -1318,6 +1344,11 @@ fn health_attr(id: i32, health: f32, max: f32) -> (u32, Vec<u8>) {
 /// LevelSoundEvent for a mob's own sound (played by actor identifier, like vanilla Bedrock).
 /// `extra` is the block a step sound is for (network block id), -1 otherwise.
 pub fn sound(name: &str, pos: [f64; 3], extra: i32, entity: &str, baby: bool) -> (u32, Vec<u8>) {
+    actor_sound(name, pos, extra, entity, baby, -1)
+}
+
+/// The same, tied to the actor with unique id `id` (-1: none).
+pub fn actor_sound(name: &str, pos: [f64; 3], extra: i32, entity: &str, baby: bool, id: i64) -> (u32, Vec<u8>) {
     let mut b = Vec::new();
     b.str(name);
     b.vec3(pos[0] as f32, pos[1] as f32, pos[2] as f32);
@@ -1325,7 +1356,7 @@ pub fn sound(name: &str, pos: [f64; 3], extra: i32, entity: &str, baby: bool) ->
     b.str(entity);
     b.bool(baby);
     b.bool(false); // relative volume
-    b.i64_le(-1);
+    b.i64_le(id);
     b.bool(false); // no separate firing position
     (LEVEL_SOUND_EVENT, b)
 }

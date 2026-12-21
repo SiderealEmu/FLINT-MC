@@ -2969,7 +2969,7 @@ impl Play {
             }
             Event::UseFinished { .. } => self.entity_event(self.id, 9),
             // Bedrock's crumbs and crunch; Java clients get the eating sound as `Sound`.
-            Event::Bite { .. } | Event::PlayerSound { .. } => {}
+            Event::Bite { .. } | Event::PlayerSound { .. } | Event::ActorSound { .. } => {}
             Event::StackResponse { .. } => {} // Bedrock only
         }
     }

@@ -826,6 +826,7 @@ pub fn behavior(ty: u16) -> &'static dyn Behavior {
         id::END_CRYSTAL => return &super::crystal::CRYSTAL,
         id::ARMOR_STAND => return &super::decor::stand::ARMOR_STAND,
         id::LEASH_KNOT => return &super::decor::knot::KNOT,
+        id::CUSHION => return &super::decor::cushion::CUSHION,
         id::BLOCK_DISPLAY | id::ITEM_DISPLAY | id::TEXT_DISPLAY => return &super::decor::display::DISPLAY,
         id::INTERACTION => return &super::decor::display::INTERACTION,
         id::MARKER => return &super::decor::display::MARKER,

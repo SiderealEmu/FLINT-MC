@@ -1653,7 +1653,9 @@ impl Conn {
             _ if self.vehicle.is_some_and(|(v, _)| v == vehicle) => self.set_vehicle(None),
             _ => {}
         }
-        let boat = self.mobs.get(&vehicle).is_some_and(|m| super::mobs::is_boat(m.ty));
+        // (Type 0 is a boat: a vehicle that is not shown has none.)
+        let vehicle_ty = self.mobs.get(&vehicle).map_or(u16::MAX, |m| m.ty);
+        let boat = vehicle_ty != u16::MAX && super::mobs::is_boat(vehicle_ty);
         for &p in &have {
             if (!want.contains(&p) || !shown_vehicle) && self.shows(p) {
                 self.send(SET_ACTOR_LINK, |b| b.extend_from_slice(&super::mobs::link(vehicle, p, 0)));
@@ -1669,7 +1671,7 @@ impl Conn {
             }
             let mut seat = seats.get(i).copied().unwrap_or_default();
             if p == self.id || self.others.contains_key(&p) {
-                seat[1] += EYE as f32;
+                seat[1] += EYE as f32 + super::mobs::player_seat_lift(vehicle_ty);
             }
             if boat {
                 // A Bedrock boat's origin is above its bottom and its bow is to the side of
@@ -1683,7 +1685,7 @@ impl Conn {
             if let Some(m) = self.mobs.get(&p) {
                 seat[1] += super::mobs::y_offset(m.ty) as f32;
             }
-            self.send(SET_ACTOR_DATA, |b| b.extend_from_slice(&super::mobs::seat_data(p, seat, boat)));
+            self.send(SET_ACTOR_DATA, |b| b.extend_from_slice(&super::mobs::seat_data(p, seat, vehicle_ty)));
             let kind = if i == 0 { 1 } else { 2 };
             let was = have.iter().position(|&h| h == p).map(|j| if j == 0 { 1 } else { 2 });
             if was != Some(kind) {
@@ -2432,6 +2434,12 @@ impl Conn {
                         b.i64_le(-1);
                         b.bool(false); // no separate firing position
                     });
+                }
+            }
+            Event::ActorSound { id, pos, name, entity } => {
+                if self.stage == Stage::Playing && self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
+                    let (pid, body) = super::mobs::actor_sound(name, *pos, -1, entity, false, *id as i64);
+                    self.send(pid, |b| b.extend_from_slice(&body));
                 }
             }
             Event::PlayerSound { id, pos, name } => {

@@ -227,3 +227,11 @@ bundle*/*/ItemStackResponse*:Responses[*].ContainerInfo[*].SlotInfo[*].StackNetw
 bundle*/*/InventorySlot[window 125 slot *]:NewItem.StackNetworkID (value)  # stack ids are each server's own counter
 bundle*/*/ItemStackResponse*:Responses[*].ContainerInfo[*].Container.DynamicContainerID (value)  # bundle ids: Mojang counts them over the whole server, Flint per player, so they differ once another script used a bundle
 bundle*/heavy/ItemStackResponse:Responses[*].Status (value)  # Mojang names the reason (55, cannot place the item); Flint answers every refused request with the general error (1)
+
+# ---------------------------------------------------------------- the cushion script
+cushion@*/*/AddActor[mob]:EntityMetadata.<keys not sent> (missing)  # Mojang sends its whole entity data table
+cushion@*/*/SetActorData[mob]:EntityMetadata.<keys not sent> (missing)  # as above
+cushion@*/place/AddActor[mob]:Yaw (value)  # Mojang turns a placed cushion to face the player, Java the way the player looks; Flint shows Java's turn (Geyser's choice) so both editions see the same cushion
+cushion@*/place/SetActorData[mob]:EntityMetadata.Scale (extra)  # Flint repeats the scale with every update of the cushion's data
+cushion@*/getup/SetActorLink:EntityLink.RiderInitiated (value)  # TODO: Mojang marks the unlink as the rider's doing even after /ride; the client shows the same either way
+cushion@Watcher/sit/SetActorData[player:Sitter]* (*)  # Mojang sends the sitter's flags again as it sits down (and stamps the client tick); Flint sends the seat only

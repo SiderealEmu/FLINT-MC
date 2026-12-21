@@ -185,6 +185,7 @@ impl Sim {
             v.passengers.retain(|&p| p != id);
         }
         self.update_controller(vehicle);
+        self.passenger_left(vehicle);
         if removed {
             return;
         }
@@ -221,6 +222,7 @@ impl Sim {
             v.passengers.retain(|&p| p != id);
         }
         self.update_controller(vehicle);
+        self.passenger_left(vehicle);
     }
 
     /// `ejectPassengers`: everyone gets off (last first).

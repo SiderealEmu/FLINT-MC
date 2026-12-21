@@ -459,6 +459,20 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   as a falling block that does not fall, at its size when it is not turned; and an
   interaction as an invisible stand with the same box, so a tap on it reaches the server
   and swings the arm. Item displays are not shown on Bedrock yet.
+- Cushions (both editions), the seats new in 26.x, ported from vanilla 26.4.1: the cushion
+  items set a cushion down on top of the clicked block, at the height of the click (inside
+  cauldrons, hoppers and composters, where the click meets their insides), facing the way
+  the player looks in quarter turns, and only where something below can hold it, nothing
+  covers it and no other cushion is in the way. A tap sits the player down (not while
+  sneaking, not when someone already sits there), with vanilla's sit and get-up sounds; any
+  entity can be put on one with `/ride`. A hit breaks it into its item (keeping a custom
+  name; nothing for a creative player, nothing when `entity_drops` is off, and not at all
+  for an adventure player), with wool particles of its colour; it also breaks when what
+  held it goes, in fire, in lava or by lightning. It is saved in vanilla's format (its
+  block and colour). Like vanilla it checks its support only every 101st tick and is never
+  sent moving, so a room of cushions costs almost nothing. Bedrock players see Bedrock's own
+  cushion actor with what Mojang's server sends: the colour, the box, the flags, the seat,
+  and the place, sit and break sounds tied to the cushion.
 - Commands (both editions and the console), parsed with vanilla 26.4.1's own command tree
   and Brigadier rules, with vanilla's messages and errors: operators and permission levels
   (`ops.json`), whitelist, bans and IP bans (vanilla's files), `execute` (as, at, positioned,
@@ -1094,6 +1108,20 @@ identity, so a login naming a player who is already on the console is taken as a
   the text shape with its text, colours, scale, place and holder, its update and removal,
   block displays as falling blocks with the right block and size, and taps on an
   interaction.
+- **Cushions.** One scenario (`cushions.txt`: 19 cushions on the ground, slabs, a fence and
+  water, buried in stone, in lava and fire, pushed by a piston, by a blast, killed, changed
+  with `/data merge`, a mob sitting on one and getting off, and their supports taken away,
+  about 4,600 recorded values) matches vanilla on every value to the last digit.
+  [`tools/cushion_bot.py`](../tools/cushion_bot.py) (22 checks: placing with its facing,
+  colour, sound and the item used up or kept, the faces and spots refused, slabs and
+  cauldron rims, sitting and getting up with their sounds, a sneaking tap and an occupied
+  cushion, breaking in survival with the named item dropped, adventure and creative hits,
+  and a cushion popping off when its block goes) passes against Flint and against the
+  vanilla server alike. On Bedrock the `cushion` script of
+  [`tools/bedrock_diff`](../tools/bedrock_diff) plays the same steps against Mojang's
+  Bedrock server and Flint and compares every packet about the cushion (its actor and data,
+  the seat, the links, the sounds and the break burst): they match except for the reasoned
+  lines in its `expected_diffs.txt`.
 - **Sculk.** Unit tests cover the vibration rules, each sculk block and every noise source.
   [`tools/sculk_bot.py`](../tools/sculk_bot.py) (25 checks: a sensor hearing steps with the
   right signal for the distance, its particle and sounds, sneaking and wool unheard, a
