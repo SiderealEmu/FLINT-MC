@@ -465,7 +465,7 @@ pub fn effective_gravity(m: &Mob) -> f64 {
 }
 
 /// `getAirDrag` (living entities).
-fn air_drag(m: &Mob) -> f32 {
+pub fn air_drag(m: &Mob) -> f32 {
     let base = if m.b.omnidirectional_air_mover(m) { 0.91 } else { 0.98 };
     modified_friction(base, m.attr(attr::AIR_DRAG_MODIFIER) as f32)
 }
@@ -549,6 +549,9 @@ fn movement_emission(m: &mut Mob, cx: &mut Cx, mv: [f64; 3], effect_pos: [i32; 3
     } else if air && m.b.is_flapping(m) {
         let b = m.b;
         b.on_flap(m, cx);
+        if steps::emits_events(m.ty) {
+            cx.push(super::Action::GameEvent { event: GameEvent::Flap, pos: m.pos, by: Some(m.id), state: None });
+        }
     }
 }
 
@@ -865,12 +868,17 @@ pub fn can_walk_on_powder_snow(m: &Mob) -> bool {
 // ----- jumping -----
 
 /// `LivingEntity.jumpFromGround`.
-pub fn jump_from_ground(m: &mut Mob, cx: &Cx) {
+pub fn jump_from_ground(m: &mut Mob, cx: &mut Cx) {
     let b = m.b;
     if b.jump_from_ground(m, cx) {
         return;
     }
     let power = jump_power(m, cx);
+    jump_with(m, power);
+}
+
+/// The rest of `LivingEntity.jumpFromGround` once `getJumpPower` is known.
+pub fn jump_with(m: &mut Mob, power: f32) {
     if power <= 1.0e-5 {
         return;
     }
@@ -1473,6 +1481,12 @@ fn entity_inside(m: &mut Mob, cx: &mut Cx, inside: &mut Inside, p: [i32; 3], s: 
                 combat::add_effect(m, cx, crate::game::effect::Effect::new(effect::WITHER, 40, 0), None);
             }
         }
+        Special::Eyeblossom => {
+            let bee = m.ty == super::types_gen::id::BEE && super::kinds::bee::attracts_bees(s);
+            if bee && cx.difficulty != super::Difficulty::Peaceful && !m.has_effect(effect::POISON) {
+                combat::add_effect(m, cx, crate::game::effect::Effect::new(effect::POISON, 25, 0), None);
+            }
+        }
         Special::Honey => {
             if honey_sliding(m, p) {
                 honey_slide(m);
@@ -1814,10 +1828,10 @@ pub fn base_tick(m: &mut Mob, cx: &mut Cx) {
                     combat::hurt(m, cx, Damage::of(DamageKind::Drown), 2.0);
                 }
             } else if m.air < max_air && (m.has_effect(effect::WATER_BREATHING) || m.has_effect(effect::CONDUIT_POWER)) {
-                set_air(m, (m.air + 4).min(max_air));
+                set_air(m, m.b.increase_air(m, m.air));
             }
         } else if m.air < max_air {
-            set_air(m, (m.air + 4).min(max_air));
+            set_air(m, m.b.increase_air(m, m.air));
         }
     }
     if m.hurt_time > 0 {

@@ -390,6 +390,17 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   the mob, `/data` and `/setblock` changes are picked up, mined spawners drop 15 to 43
   experience and the `spawner_blocks_work` game rule switches them off. Spawners with no
   player near cost one distance check per player each tick.
+- Bees and their hives (both editions), ported from vanilla 26.4.1's `Bee` and
+  `BeehiveBlockEntity`: bees gather nectar for twenty seconds at a flower, make crops grow on
+  the way home, stay two minutes in a hive with room and leave it with a level of honey,
+  except at night and in the rain. Shears and glass bottles, by hand or from a dispenser,
+  empty a full hive; without a campfire's smoke below it the bees come out angry, as they do
+  when the hive is broken or something burns beside it. A sting poisons, stays in the player
+  as a stinger and costs the bee its life. Silk Touch and creative mode keep the bees in the
+  item. A working hive lives among the spawners and is written back like them.
+- Entity properties on Bedrock: a cow's, pig's or chicken's climate and voice, a wolf's
+  voice, a bee's nectar and the like, defined and sent as Mojang's server does
+  (src/bedrock/properties.rs).
 - Trial spawners and vaults (both editions), ported from vanilla 26.4.1's `TrialSpawner`
   and `VaultBlockEntity`. A trial spawner looks for survival players in range and in
   sight once a second, makes the mobs of its normal or ominous configuration (inline or
@@ -679,6 +690,11 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   unread), the mod answers, and from then on the player's game treats each carrier state
   as the plugin block (hardness, tool, sounds, light), so it digs it itself and the server
   only checks the time, as for any block.
+  For machines a plugin can follow a line to the first block or entity on it, put items
+  into containers and take them out by the rules hoppers have, and show the cracks of a
+  block it digs: a Java game is sent each of the ten steps, a Bedrock game moves the cracks
+  on by itself and is told the pace that has them where the machine will be when its next
+  step is due.
   A plugin also says what it wants on a player's screen without knowing the edition. A
   form (a menu of buttons, a yes-or-no question, or fields to fill in: text, a switch, a
   choice, a slider) is sent as a Bedrock form or as a Java dialog built for that one
