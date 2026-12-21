@@ -5,6 +5,7 @@
   "compatibilityLevel": "JAVA_21",
   "client": [
     "BlockStateMixin",
+    "ClientLevelMixin",
     "ConfigurationMixin",
     "ItemStackMixin",
     "PayloadCodecMixin"

@@ -1351,6 +1351,20 @@ impl Sim {
                 }
                 // Particle packets come with the commands branch's particle support.
                 Action::Particle { .. } => {}
+                Action::Particles { name, item, pos, spread, speed, count } => {
+                    let mut options = crate::nbt::Compound::new();
+                    if !item.is_empty() {
+                        options.insert("item", crate::nbt::Tag::String(format!("minecraft:{item}")));
+                    }
+                    if let Some(particle) = crate::game::particle::by_name(name).and_then(|ty| crate::game::particle::parse(ty, Some(&options)).ok()) {
+                        let ev = crate::game::command_out::CmdEvent::Particle { particle, force: false, pos, delta: spread, speed, count };
+                        self.broadcast_near(pos, 32.0, Event::Cmd(Arc::new(ev)));
+                    }
+                }
+                Action::CrackBlock { by, pos: [x, y, z], stage, ticks } => {
+                    let at = [x as f64, y as f64, z as f64];
+                    self.broadcast_near(at, 32.0, Event::BreakProgress { by, x, y, z, stage, ticks });
+                }
                 Action::SitOnShoulder { parrot, player } => self.land_on_shoulder(player, parrot),
                 Action::Ignite { target, ticks } => {
                     if let Some(m) = self.mobs.list.get_mut(&target) {

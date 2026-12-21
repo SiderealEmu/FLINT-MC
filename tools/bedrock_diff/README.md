@@ -195,6 +195,21 @@ Target is its target and its hit is actor event 4. Mojang's evoker opens with fa
 places them one at a time (its Bedrock AI); Flint follows Java (vexes first, all fangs at
 once with their warm-ups), so the lists differ in order.
 
+`zombiedoor` (also `-only`): zombies that have seen the player find an oak door shut in a
+corridor on hard. Mojang's zombies crack it like a player does (level event 3600 with data
+65535/240, then 3601 when they stop) with event 1010 for each bang, all at the lower half;
+Flint cracks the upper half, as Java does. Only some of Mojang's zombies break doors, so its
+two dozen may fail to get through in a minute; Flint's three always do.
+
+`raid` (also `-only`): Bad Omen near three villagers with beds and a bell, then each wave
+killed until the raid is won (about four minutes). Mojang's server titles the red bar
+"raid.name", "%raid.name - %raid.progress N" with two raiders or fewer left and
+"%raid.name - %raid.victory", which clients translate, and it has no notches; the horn is the
+level sound "raid.horn" where the wave comes from; Bad Omen and Raid Omen announce
+themselves with "apply_effect.*" by the player; villagers celebrate with rockets only, whose
+blasts the client plays (actor event 25, no sound). Flint does all of that; its villagers
+ring the bell more often (Java's odds).
+
 ## What the client does like the real game
 
 Learned from Mojang's server, which is strict about them:

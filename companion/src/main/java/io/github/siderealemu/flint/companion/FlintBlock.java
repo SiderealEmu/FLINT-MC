@@ -11,7 +11,7 @@ import net.minecraft.world.level.block.state.BlockState;
 
 /**
  * A block a plugin on the Flint server adds, as the server described it. The game is shown
- * it as a note block state (its carrier) that the server's resource pack gives the plugin's
+ * it as a spare state of a note block or of leaves (its carrier) that the server's resource pack gives the plugin's
  * look; this record tells the game the rest, the same facts the server digs by.
  *
  * @param id           the block's id, such as {@code gems:ruby_ore}
