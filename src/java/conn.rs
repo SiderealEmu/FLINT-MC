@@ -2832,7 +2832,9 @@ impl Play {
                     b.var(t);
                 });
             }
-            Event::UseFinished => self.entity_event(self.id, 9),
+            Event::UseFinished { .. } => self.entity_event(self.id, 9),
+            // Bedrock's crumbs and crunch; Java clients get the eating sound as `Sound`.
+            Event::Bite { .. } | Event::PlayerSound { .. } => {}
             Event::StackResponse { .. } => {} // Bedrock only
         }
     }

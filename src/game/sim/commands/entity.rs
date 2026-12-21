@@ -267,12 +267,13 @@ impl Sim {
                 stack.count = size as u8;
                 let Some(p) = self.players.get_mut(&id) else { break };
                 let left = p.inv.add(stack);
-                let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
+                // The pickup sound comes from the player's head.
+                let pos = [p.snap.pos.x, p.snap.pos.y + 1.62, p.snap.pos.z];
                 if left.is_empty() {
                     let pitch = ((fastrand::f32() - fastrand::f32()) * 0.7 + 1.0) * 2.0;
-                    self.broadcast_near(pos, 16.0, Event::Sound { java: "entity.item.pickup", bedrock: "random.pop", pos, volume: 0.2, pitch });
+                    self.broadcast_near(pos, 16.0, Event::Sound { java: "entity.item.pickup", bedrock: "pop", pos, volume: 0.2, pitch });
                 } else {
-                    let eye = [pos[0], pos[1] + 1.32, pos[2]];
+                    let eye = [pos[0], pos[1] - 0.3, pos[2]];
                     self.spawn_entity(eye, [0.0; 3], Body::Item { stack: left, pickup_delay: 0 });
                 }
             }

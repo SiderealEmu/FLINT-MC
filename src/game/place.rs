@@ -430,6 +430,17 @@ fn place_multiface(world: &World, c: &Ctx, block: u16) -> Option<Vec<Change>> {
 }
 
 /// Axe, shovel and hoe actions. Returns the changes and whether a hanging-roots item drops.
+/// What an item does to blocks as a tool. Axes, shovels and hoes are data driven items now:
+/// the item table calls them all `Item`, so their names decide.
+pub fn tool_class(name: &str, class: &'static str) -> &'static str {
+    match name.rsplit('_').next() {
+        Some("axe") if !name.ends_with("pickaxe") => "AxeItem",
+        Some("shovel") => "ShovelItem",
+        Some("hoe") => "HoeItem",
+        _ => class,
+    }
+}
+
 pub fn tool_action(world: &World, x: i32, y: i32, z: i32, state: u16, face: u8, item_class: &str) -> Option<(Vec<Change>, bool)> {
     let r = registry();
     let n = name(state);
@@ -1011,5 +1022,14 @@ mod tests {
         assert_eq!(r.prop(loot_half(door), "half"), Some("lower"));
         assert!(full_cube(ids::STONE));
         assert!(!full_cube(torch));
+    }
+
+    #[test]
+    fn tool_classes() {
+        assert_eq!(tool_class("iron_hoe", "Item"), "HoeItem");
+        assert_eq!(tool_class("wooden_shovel", "Item"), "ShovelItem");
+        assert_eq!(tool_class("netherite_axe", "Item"), "AxeItem");
+        assert_eq!(tool_class("diamond_pickaxe", "Item"), "Item");
+        assert_eq!(tool_class("shears", "ShearsItem"), "ShearsItem");
     }
 }

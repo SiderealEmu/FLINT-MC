@@ -1297,7 +1297,7 @@ impl Conn {
             b.str(sound);
             b.vec3(center[0] as f32, center[1] as f32, center[2] as f32);
             b.zz32(-1);
-            b.str(":");
+            b.str(""); // no entity
             b.bool(false); // baby
             b.bool(false); // relative volume
             b.i64_le(-1);
@@ -1635,7 +1635,7 @@ impl Conn {
                 b.str("hit");
                 b.vec3(x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5);
                 b.zz32(hash);
-                b.str(":");
+                b.str(""); // no entity
                 b.bool(false); // baby
                 b.bool(false); // relative volume
                 b.i64_le(-1);
