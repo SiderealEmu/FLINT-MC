@@ -40,6 +40,21 @@ pub(super) struct TestDef {
     padding: i32,
 }
 
+impl TestDef {
+    /// `GameTestInstance.describe`: the test's type (and function), structure, batch and
+    /// dimension, one row each, as the test instance block screen shows them.
+    fn describe(&self) -> Text {
+        let row = |key: &str, value: Text| Text::tr(key, vec![value.color("blue")]).append(Text::plain("\n"));
+        let info = row("test_instance.description.structure", Text::plain(self.structure.clone()))
+            .append(row("test_instance.description.batch", Text::plain(self.env.name())))
+            .append(row("test_instance.description.dimension", Text::plain(self.dim.key())));
+        match &self.function {
+            Some(f) => row("test_instance.description.type", Text::key("test_instance.type.function")).append(row("test_instance.description.function", Text::plain(f.clone()))).append(info),
+            None => row("test_instance.description.type", Text::key("test_instance.type.block_based")).append(info),
+        }
+    }
+}
+
 /// A `Holder<TestEnvironmentDefinition>`: a registered environment or one written inline.
 #[derive(Clone, Debug, PartialEq)]
 enum EnvRef {
@@ -297,6 +312,21 @@ struct Tib {
     markers: Vec<(P, Tag)>,
 }
 
+/// What the test instance block screen sends with an action (`TestInstanceBlockEntity.Data`
+/// in `ServerboundTestInstanceBlockActionPacket`).
+#[derive(Clone, Debug)]
+pub struct TibRequest {
+    pub test: Option<String>,
+    pub size: [i32; 3],
+    /// 0 none, 1 clockwise 90, 2 180, 3 counterclockwise 90.
+    pub rotation: u8,
+    pub ignore_entities: bool,
+    /// 0 cleared, 1 running, 2 finished.
+    pub status: u8,
+    /// A text component, as NBT.
+    pub error: Option<Tag>,
+}
+
 impl Default for Tib {
     fn default() -> Tib {
         Tib { test: None, size: [0; 3], rotation: Rotation::None, ignore_entities: false, status: Status::Cleared, error: None, markers: Vec::new() }
@@ -372,7 +402,13 @@ impl Tib {
                 .collect();
             c.insert("errors", Tag::List(10, list));
         }
-        c
+        // Vanilla's codec builds a `CompoundTag`: keys in Java `HashMap` order.
+        let mut t = Tag::Compound(c);
+        crate::nbt::java_map_order(&mut t);
+        match t {
+            Tag::Compound(c) => c,
+            _ => unreachable!(),
+        }
     }
 
     fn def(&self) -> Option<TestDef> {
@@ -760,6 +796,9 @@ pub(in crate::game::sim) struct GameTests {
     blocks: HashMap<(Dim, P), TestBlockLive>,
     /// Replies sent while ticking go to the log for the console (RCON's are lost).
     in_tick: bool,
+    /// Test instance blocks whose data changed this tick, in order: like vanilla's chunk
+    /// holders, each is sent once at the end of the tick, as it is then.
+    changed: Vec<(Dim, P)>,
 }
 
 impl GameTests {
@@ -802,9 +841,36 @@ impl Sim {
         let c = t.write();
         let dim = self.world.dim();
         self.cmd.gametest.known.set(dim, p, true);
-        self.world.set_block_entity(p[0], p[1], p[2], "test_instance_block", c.clone());
-        self.send_block_changes();
-        self.broadcast(Event::BlockEntityData { x: p[0], y: p[1], z: p[2], state, ty: "test_instance_block", data: Arc::new(c) });
+        self.world.set_block_entity(p[0], p[1], p[2], "test_instance_block", c);
+        self.tib_changed(p);
+    }
+
+    /// `sendBlockUpdated`: the block and its data go out at the end of the tick.
+    fn tib_changed(&mut self, p: P) {
+        let at = (self.world.dim(), p);
+        if !self.cmd.gametest.changed.contains(&at) {
+            self.cmd.gametest.changed.push(at);
+        }
+    }
+
+    /// Send the test instance blocks changed this tick (`ChunkHolder.broadcastChanges`):
+    /// the block, then its data.
+    pub(in crate::game::sim) fn send_tib_changes(&mut self) {
+        if self.cmd.gametest.changed.is_empty() {
+            return;
+        }
+        for (dim, p) in std::mem::take(&mut self.cmd.gametest.changed) {
+            self.in_dim(dim, |s| {
+                let state = s.bs(p);
+                if kind::block(state) != test_instance_index() {
+                    return;
+                }
+                let Some(c) = s.world.block_entity(p[0], p[1], p[2]) else { return };
+                s.mark_changed(p);
+                s.send_block_changes();
+                s.broadcast(Event::BlockEntityData { x: p[0], y: p[1], z: p[2], state, ty: "test_instance_block", data: Arc::new(c) });
+            });
+        }
     }
 
     fn update_tib(&mut self, p: P, f: impl FnOnce(&mut Tib)) {
@@ -944,6 +1010,122 @@ impl Sim {
             t.status = Status::Cleared;
             t.error = None;
         });
+    }
+
+    // ---------- the test block and test instance block screens ----------
+
+    /// `handleSetTestBlock`: a game master's test block screen sets its mode and message.
+    pub(in crate::game::sim) fn set_test_block(&mut self, id: i32, p: P, mode: u8, message: String) {
+        let state = self.bs(p);
+        if !self.game_master(id) || kind::block(state) != test_block_index() {
+            return;
+        }
+        let Some(mut c) = self.world.block_entity(p[0], p[1], p[2]) else { return };
+        for k in ["id", "x", "y", "z"] {
+            c.remove(k);
+        }
+        let mode = ["start", "log", "fail", "accept"][mode as usize % 4];
+        c.insert("mode", Tag::String(mode.into()));
+        c.insert("message", Tag::String(message));
+        c.insert("powered", Tag::Byte(self.test_block_live(p).powered as i8));
+        let mut t = Tag::Compound(c);
+        crate::nbt::java_map_order(&mut t);
+        let Tag::Compound(c) = t else { return };
+        // `setMode` sets the block's state (flags 2), then the data is saved and sent.
+        self.set_block_flags(p, registry().with_prop(state, "mode", mode), super::super::update::fl::CLIENTS);
+        let state = self.bs(p);
+        if kind::block(state) != test_block_index() {
+            return;
+        }
+        self.world.set_block_entity(p[0], p[1], p[2], "test_block", c.clone());
+        self.send_block_changes();
+        self.broadcast(Event::BlockEntityData { x: p[0], y: p[1], z: p[2], state, ty: "test_block", data: Arc::new(c) });
+    }
+
+    /// `handleTestInstanceBlockAction`: the test instance block screen. Query and init ask
+    /// what the test is (query also its structure's size); the other actions store the
+    /// screen's data first, then reset, save, export or run the test.
+    pub(in crate::game::sim) fn test_instance_action(&mut self, id: i32, p: P, action: u8, req: TibRequest) {
+        if !self.game_master(id) {
+            return;
+        }
+        let Some(old) = self.tib_at(p) else { return };
+        if action <= 1 {
+            let def = req.test.as_deref().and_then(test_def);
+            let status = match &def {
+                Some(d) => d.describe(),
+                None => Text::key("test_instance.description.no_test").color("red"),
+            };
+            let size = if action == 1 { def.as_ref().and_then(|d| template::find(&d.structure)).map(|tpl| [tpl.size.x, tpl.size.y, tpl.size.z]) } else { None };
+            if let Some(pl) = self.players.get(&id) {
+                pl.send(Event::Cmd(Arc::new(crate::game::command_out::CmdEvent::TestInstanceStatus { status, size })));
+            }
+            return;
+        }
+        let status = match req.status {
+            1 => Status::Running,
+            2 => Status::Finished,
+            _ => Status::Cleared,
+        };
+        let tib = Tib { test: req.test.as_deref().map(full), size: req.size, rotation: Rotation::from_index(req.rotation as i32), ignore_entities: req.ignore_entities, status, error: req.error, markers: old.markers };
+        self.set_tib(p, &tib);
+        let Some(src) = self.player_source(id) else { return };
+        match action {
+            3 => self.reset_tib(p, &src),
+            4 => {
+                self.save_tib(p, &src);
+            }
+            // `exportTest`: a dedicated server has no test structure folder to export to.
+            5 => {
+                if self.save_tib(p, &src).is_some() {
+                    self.tell(&src, Text::plain("Test structure exporting is disabled").color("red"));
+                }
+            }
+            6 => self.run_tib(p, &src),
+            _ => {}
+        }
+        // `sendBlockUpdated`.
+        if self.tib_at(p).is_some() {
+            self.tib_changed(p);
+        }
+    }
+
+    /// `saveTest`: the structure box (air left out) becomes the test's structure, in memory
+    /// and in the world's `generated` folder. None when the block names no test.
+    fn save_tib(&mut self, p: P, src: &Source) -> Option<String> {
+        let tib = self.tib_at(p)?;
+        let Some(id) = tib.def().map(|d| d.structure).or_else(|| tib.test.clone()) else {
+            self.tell(src, Text::tr("test_instance_block.error.unable_to_save", vec![t(p[0]), t(p[1]), t(p[2])]).color("red"));
+            return None;
+        };
+        let tpl = self.template_from_world(structure_pos(p, &tib), tib.size, !tib.ignore_entities, "", block_index("air"));
+        template::store(&id, tpl);
+        let _ = template::save(&id);
+        Some(id)
+    }
+
+    /// `runTest`: the block's own test, where it stands, with no retries; the reports go
+    /// to the server's console like a command's.
+    fn run_tib(&mut self, p: P, src: &Source) {
+        let Some(tib) = self.tib_at(p) else { return };
+        let Some(def) = tib.def() else {
+            self.tell(src, Text::tr("test_instance_block.error.no_test", vec![t(p[0]), t(p[1]), t(p[2])]).color("red"));
+            return;
+        };
+        if !self.place_tib_structure(p) {
+            self.tell(src, Text::tr("test_instance_block.error.no_test_structure", vec![t(p[0]), t(p[1]), t(p[2])]).color("red"));
+            return;
+        }
+        self.update_tib(p, |t| t.markers.clear());
+        self.stop_tests();
+        self.cmd.gametest.failed.clear();
+        self.tell(src, Text::tr("test_instance_block.starting", vec![t(&def.id)]));
+        let dim = self.world.dim();
+        let mut info = Info::new(Arc::new(def), tib.rotation, Retry::NONE, 0);
+        info.pos = Some(p);
+        info.dim = dim;
+        let console = Source { dim, ..self.server_source(Origin::Console) };
+        self.start_runner(vec![info], vec![(0, 0)], None, false, false, false, 50, &console, None);
     }
 
     // ---------- finding tests ----------
@@ -2469,6 +2651,8 @@ fn clip_aabb((lo, hi): ([f64; 3], [f64; 3]), from: [f64; 3], to: [f64; 3]) -> bo
 
 #[cfg(test)]
 mod tests {
+    use super::super::super::environment_tests::join;
+    use super::super::super::redstone_tests::sim;
     use super::*;
 
     #[test]
@@ -2500,5 +2684,83 @@ mod tests {
         assert_eq!(back.status, t.status);
         assert!(back.ignore_entities);
         assert_eq!(back.markers.len(), 1);
+    }
+
+    fn master(s: &mut Sim, id: i32) {
+        s.players.get_mut(&id).unwrap().gamemode = 1;
+        let name = s.players[&id].snap.name.to_string();
+        s.console_command(&format!("op {name}"), false);
+    }
+
+    fn request(test: Option<&str>, size: [i32; 3]) -> TibRequest {
+        TibRequest { test: test.map(Into::into), size, rotation: 0, ignore_entities: true, status: 0, error: None }
+    }
+
+    /// `handleSetTestBlock`: only a game master changes a test block's mode and message,
+    /// and the block's state follows the mode.
+    #[test]
+    fn the_test_block_screen_sets_mode_and_message() {
+        let mut s = sim("testblock-screen");
+        let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+        s.console_command("setblock 4 -60 4 test_block", false);
+        let mode = |s: &Sim| registry().prop(s.bs([4, -60, 4]), "mode").map(str::to_string);
+        let field = |s: &Sim, k: &str| s.world.block_entity(4, -60, 4).and_then(|c| c.str(k).map(str::to_string));
+        s.set_test_block(id, [4, -60, 4], 2, "nope".into());
+        assert_eq!(mode(&s).as_deref(), Some("start"), "a player who is no game master changes nothing");
+        assert_ne!(field(&s, "message").as_deref(), Some("nope"));
+        master(&mut s, id);
+        s.set_test_block(id, [4, -60, 4], 2, "it broke".into());
+        assert_eq!((mode(&s).as_deref(), field(&s, "mode").as_deref(), field(&s, "message").as_deref()), (Some("fail"), Some("fail"), Some("it broke")));
+        s.set_test_block(id, [4, -60, 4], 3, String::new());
+        assert_eq!((mode(&s).as_deref(), field(&s, "mode").as_deref()), (Some("accept"), Some("accept")));
+        // Not a test block: nothing happens.
+        s.set_test_block(id, [5, -60, 4], 1, "x".into());
+        assert_eq!(registry().block_of(s.bs([5, -60, 4])).name, "air");
+    }
+
+    /// `handleTestInstanceBlockAction`: query answers with the test's description and its
+    /// structure's size, set stores the screen's fields, save keeps the structure box.
+    #[test]
+    fn the_test_instance_screen_queries_sets_and_saves() {
+        let mut s = sim("testinstance-screen");
+        let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+        master(&mut s, id);
+        s.console_command("setblock 2 -60 2 test_instance_block", false);
+        while rx.try_recv().is_ok() {}
+        let status = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>| {
+            let mut out = Vec::new();
+            while let Ok(e) = rx.try_recv() {
+                if let Event::Cmd(c) = &*e {
+                    if let crate::game::command_out::CmdEvent::TestInstanceStatus { status, size } = &**c {
+                        out.push((status.to_plain(), *size));
+                    }
+                }
+            }
+            out
+        };
+        s.test_instance_action(id, [2, -60, 2], 1, request(Some("minecraft:always_pass"), [0, 0, 0]));
+        let got = status(&mut rx);
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(got[0].0.contains("minecraft:always_pass"), "the description names the function: {got:?}");
+        assert_eq!(got[0].1, Some([1, 1, 1]), "query gives the structure's size");
+        s.test_instance_action(id, [2, -60, 2], 0, request(Some("minecraft:always_pass"), [0, 0, 0]));
+        assert_eq!(status(&mut rx)[0].1, None, "init gives no size");
+        s.test_instance_action(id, [2, -60, 2], 0, request(None, [0, 0, 0]));
+        assert_eq!(status(&mut rx)[0].0, "No such test");
+        // Set: the block keeps the screen's fields.
+        s.test_instance_action(id, [2, -60, 2], 2, request(Some("flint:saved"), [2, 1, 2]));
+        let t = s.tib_at([2, -60, 2]).expect("the block");
+        assert_eq!((t.test.as_deref(), t.size), (Some("flint:saved"), [2, 1, 2]));
+        // Save: the box beside the block (air left out) becomes the template.
+        s.console_command("setblock 2 -59 3 gold_block", false);
+        s.test_instance_action(id, [2, -60, 2], 4, request(Some("flint:saved"), [2, 1, 2]));
+        let tpl = template::find("flint:saved").expect("the template is kept");
+        assert_eq!(([tpl.size.x, tpl.size.y, tpl.size.z], tpl.palettes[0].len()), ([2, 1, 2], 1));
+        template::forget("flint:saved");
+        let _ = template::generated_path("flint:saved").map(std::fs::remove_file);
+        // A player who is no game master gets no answer.
+        s.console_command("gamemode survival @a", false);
+        s.test_instance_action(id, [2, -60, 2], 1, request(Some("minecraft:always_pass"), [0, 0, 0]));
+        assert!(status(&mut rx).is_empty());
     }
 }

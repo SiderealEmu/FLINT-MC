@@ -48,7 +48,7 @@ pub mod trial;
 pub mod vibration;
 
 pub use item::ItemStack;
-pub use sim::{CmdSettings, JigsawRequest, SbRequest, Settings, bedrock_structure_actor};
+pub use sim::{CmdSettings, JigsawRequest, SbRequest, Settings, TibRequest, bedrock_structure_actor};
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -544,6 +544,12 @@ pub enum ToGame {
     SetJigsawBlock { id: i32, pos: [i32; 3], request: Box<sim::JigsawRequest> },
     /// The jigsaw block editor's Generate button (Java `jigsaw_generate`).
     JigsawGenerate { id: i32, pos: [i32; 3], levels: i32, keep_jigsaws: bool },
+    /// The test block screen's Done button (Java `set_test_block`; mode 0 start, 1 log,
+    /// 2 fail, 3 accept).
+    SetTestBlock { id: i32, pos: [i32; 3], mode: u8, message: String },
+    /// The test instance block screen (Java `test_instance_block_action`; action 0 init,
+    /// 1 query, 2 set, 3 reset, 4 save, 5 export, 6 run).
+    TestInstanceAction { id: i32, pos: [i32; 3], action: u8, request: Box<sim::TibRequest> },
     /// Java `set_beacon`: the effects chosen in an open beacon screen (registry ids).
     SetBeacon { id: i32, primary: Option<u8>, secondary: Option<u8> },
     /// Recipe book click: fill the open screen's grid for this recipe-book entry.
@@ -621,7 +627,7 @@ impl ToGame {
         match self {
             ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::Swing { id, .. } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } | ToGame::FormAnswer { id, .. } => Some(*id),
             ToGame::LeaveBed { id } | ToGame::Dismount { id } | ToGame::VehicleInventory { id } | ToGame::Act { id, .. } | ToGame::RequestStats { id } | ToGame::SetCommandBlock { id, .. } => Some(*id),
-            ToGame::SetStructureBlock { id, .. } | ToGame::SetJigsawBlock { id, .. } | ToGame::JigsawGenerate { id, .. } => Some(*id),
+            ToGame::SetStructureBlock { id, .. } | ToGame::SetJigsawBlock { id, .. } | ToGame::JigsawGenerate { id, .. } | ToGame::SetTestBlock { id, .. } | ToGame::TestInstanceAction { id, .. } => Some(*id),
             ToGame::MoveVehicle { id, .. } | ToGame::Paddle { id, .. } | ToGame::SteerBoat { id, .. } | ToGame::Input { id, .. } | ToGame::CartCommand { id, .. } => Some(*id),
             ToGame::Join { .. } | ToGame::SetSkin { .. } | ToGame::Save { .. } | ToGame::Stop { .. } | ToGame::ServerCommand { .. } | ToGame::Freeze { .. } | ToGame::Thaw | ToGame::Discard { .. } => None,
         }

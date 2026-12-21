@@ -455,7 +455,7 @@ impl Sim {
             return false;
         }
         let origin = [p[0] + sb.pos[0], p[1] + sb.pos[1], p[2] + sb.pos[2]];
-        let t = self.template_from_world(origin, sb.size, !sb.ignore_entities, &sb.author);
+        let t = self.template_from_world(origin, sb.size, !sb.ignore_entities, &sb.author, indices()[2]);
         template::store(&sb.name, t);
         !to_disk || template::save(&sb.name)
     }
@@ -526,14 +526,14 @@ impl Sim {
         true
     }
 
-    /// `StructureTemplate.createFromWorld`: the blocks of a box (structure voids left out,
-    /// air kept) with their block entities and, if asked, the entities in it that are not
-    /// players. A size below one block gives an empty template.
-    pub(in crate::game::sim) fn template_from_world(&mut self, pos: P, size: P, include_entities: bool, author: &str) -> Template {
+    /// `StructureTemplate.createFromWorld`: the blocks of a box (one kind left out: structure
+    /// blocks leave out structure voids, test instances air) with their block entities and,
+    /// if asked, the entities in it that are not players. A size below one block gives an
+    /// empty template.
+    pub(in crate::game::sim) fn template_from_world(&mut self, pos: P, size: P, include_entities: bool, author: &str, void: u16) -> Template {
         if size.iter().any(|&s| s < 1) {
             return Template { author: author.to_string(), ..Default::default() };
         }
-        let void = indices()[2];
         let mut blocks = Vec::with_capacity((size[0] * size[1] * size[2]) as usize);
         for y in 0..size[1] {
             for x in 0..size[0] {
