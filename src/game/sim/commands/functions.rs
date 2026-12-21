@@ -847,10 +847,11 @@ impl Sim {
                         return Err(CmdError::tr("commands.datapack.disable.failed", vec![t(&id)]));
                     }
                     sel.retain(|s| *s != id);
-                    self.ok(src, Text::tr("commands.datapack.modify.disable", vec![pack.chat_link(false)]), true);
+                    // Vanilla shows the pack as enabled (green) in this message too.
+                    self.ok(src, Text::tr("commands.datapack.modify.disable", vec![pack.chat_link(true)]), true);
                 }
                 let n = sel.len() as i32;
-                self.ok(src, Text::key("commands.reload.success"), true);
+                // `ReloadCommand.reloadPacks`: no "Reloading!" line, unlike /reload.
                 self.cmd.fns.reload(Some(sel));
                 Ok(n)
             }

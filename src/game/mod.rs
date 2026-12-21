@@ -426,7 +426,7 @@ pub enum Dig {
 }
 
 pub enum ToGame {
-    Join { uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, String>> },
+    Join { uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, resume: Option<Resume>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, String>> },
     Leave { id: i32 },
     Move { id: i32, pos: Pos },
     Chat { id: i32, msg: String },
@@ -505,6 +505,14 @@ pub enum ToGame {
     /// Shut down: the game loop ends, plugins stop, everything is saved, then the reply
     /// comes (so the runtime outlives the game thread's timers and plugin calls).
     Stop { reply: oneshot::Sender<()> },
+    /// A live update starts: every player is saved and taken out without a word (their
+    /// connections carry on in the next server process), everything else is saved, and the
+    /// game stands still until `Thaw` or `Discard`.
+    Freeze { reply: oneshot::Sender<Frozen> },
+    /// The update was called off: run again (players come back with `Join { resume }`).
+    Thaw,
+    /// The next process owns the world now: end the game loop without saving anything.
+    Discard { reply: oneshot::Sender<()> },
     /// A player ran a command (the line without its leading `/`).
     Command { id: i32, line: String },
     /// The console or RCON ran a command; the output lines come back.
@@ -522,9 +530,27 @@ impl ToGame {
             ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::Swing { id, .. } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } => Some(*id),
             ToGame::LeaveBed { id } | ToGame::Dismount { id } | ToGame::VehicleInventory { id } | ToGame::Act { id, .. } => Some(*id),
             ToGame::MoveVehicle { id, .. } | ToGame::Paddle { id, .. } | ToGame::SteerBoat { id, .. } => Some(*id),
-            ToGame::Join { .. } | ToGame::Save { .. } | ToGame::Stop { .. } | ToGame::ServerCommand { .. } => None,
+            ToGame::Join { .. } | ToGame::Save { .. } | ToGame::Stop { .. } | ToGame::ServerCommand { .. } | ToGame::Freeze { .. } | ToGame::Thaw | ToGame::Discard { .. } => None,
         }
     }
+}
+
+/// A player whose connection outlived a live update (or a called-off one) and comes back
+/// without logging in again: the client keeps its entity id and what it was doing.
+#[derive(Clone, Copy, Debug)]
+pub struct Resume {
+    pub id: i32,
+    pub sprinting: bool,
+    pub sneaking: bool,
+}
+
+/// What a frozen game hands to the process that continues it.
+#[derive(Debug, Default)]
+pub struct Frozen {
+    /// Entity ids below this may still be known to clients.
+    pub next_entity_id: i32,
+    /// Who was online: (entity id, sprinting, sneaking).
+    pub players: Vec<(i32, bool, bool)>,
 }
 
 /// Server-wide switches the game controls but other tasks act on.
@@ -534,6 +560,27 @@ pub struct Control {
     pub stop: tokio::sync::Notify,
     /// Cleared by /save-off: the background autosave skips chunks.
     pub no_autosave: std::sync::atomic::AtomicBool,
+    /// When the game task began the step it is running (`now_millis`), 0 while it waits for
+    /// the next tick or packet: what the watchdog (max_tick_time) looks at.
+    pub busy_since: std::sync::atomic::AtomicU64,
+    /// The length of a game tick in milliseconds (`/tick rate`), for the watchdog's report.
+    pub tick_millis: std::sync::atomic::AtomicU32,
+}
+
+impl Control {
+    /// Milliseconds since the server started, never 0.
+    pub fn now_millis() -> u64 {
+        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64 + 1
+    }
+    /// The game task starts a step (a tick, a packet).
+    pub fn begin(&self) {
+        self.busy_since.store(Self::now_millis(), std::sync::atomic::Ordering::Relaxed);
+    }
+    /// The step is done.
+    pub fn end(&self) {
+        self.busy_since.store(0, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 #[derive(Clone)]
@@ -587,16 +634,26 @@ impl GameHandle {
         fastrand::shuffle(&mut sample);
         sample
     }
+    /// Everyone online, in join order (the query protocol's player list).
+    pub fn player_names(&self) -> Vec<String> {
+        self.listing.lock().iter().map(|l| l.name.to_string()).collect()
+    }
     pub fn online(&self) -> usize {
         self.online.load(Ordering::Relaxed)
     }
     #[allow(clippy::too_many_arguments)]
     pub async fn join(&self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, ip: Option<std::net::IpAddr>, tx: EventTx) -> Result<JoinInfo, String> {
+        self.join_as(uuid, name, edition, properties, bedrock, ip, None, tx).await
+    }
+
+    /// `join`, or with `resume` the return of a player whose connection a live update kept.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn join_as(&self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, ip: Option<std::net::IpAddr>, resume: Option<Resume>, tx: EventTx) -> Result<JoinInfo, String> {
         // Read the save file off the game thread.
         let path = player::data_path(&self.world.dir, &uuid);
         let saved = tokio::task::spawn_blocking(move || player::read_file(&path)).await.ok().flatten();
         let (reply, rx) = oneshot::channel();
-        self.send(ToGame::Join { uuid, name: name.clone(), edition, properties, bedrock, ip, saved, tx, reply });
+        self.send(ToGame::Join { uuid, name: name.clone(), edition, properties, bedrock, ip, saved, resume, tx, reply });
         let joined = rx.await.map_err(|_| "server shutting down".to_string())?;
         if let Ok(info) = &joined {
             // Java clients tell their listing option during configuration (the front end sets it
@@ -604,6 +661,22 @@ impl GameHandle {
             self.listing.lock().push(Listed { id: info.id, uuid, name, allows: edition == Edition::Bedrock });
         }
         joined
+    }
+    /// Start a live update: save everything and stand still (see `ToGame::Freeze`).
+    pub async fn freeze(&self) -> Option<Frozen> {
+        let (reply, rx) = oneshot::channel();
+        self.send(ToGame::Freeze { reply });
+        let frozen = rx.await.ok()?;
+        self.listing.lock().clear();
+        Some(frozen)
+    }
+    pub fn thaw(&self) {
+        self.send(ToGame::Thaw);
+    }
+    pub async fn discard(&self) {
+        let (reply, rx) = oneshot::channel();
+        self.send(ToGame::Discard { reply });
+        let _ = rx.await;
     }
     /// Run a console or RCON command; returns its output.
     pub async fn server_command(&self, line: String, rcon: bool) -> Vec<String> {
