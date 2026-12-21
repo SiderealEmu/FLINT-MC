@@ -149,7 +149,7 @@ func run(args []string) int {
 	}
 	var chosen []*Scenario
 	for _, s := range scenarios {
-		if *only == "" || strings.Contains(","+*only+",", ","+s.Name+",") {
+		if (*only == "" && !s.Measure) || strings.Contains(","+*only+",", ","+s.Name+",") {
 			chosen = append(chosen, s)
 		}
 	}
@@ -246,8 +246,14 @@ func run(args []string) int {
 		} else {
 			dump(*out, s.Name, br)
 			d, wn := Compare(s, br, fr)
-			all = append(all, d...)
-			warnings = append(warnings, wn...)
+			for _, x := range d {
+				if !s.Measure || x.Kind == "strict" || x.Kind == "check" {
+					all = append(all, x)
+				}
+			}
+			if !s.Measure {
+				warnings = append(warnings, wn...)
+			}
 		}
 		for i, c := range fr.Checks {
 			mark := "ok  "
@@ -257,6 +263,9 @@ func run(args []string) int {
 			ref := ""
 			if bds != nil && i < len(br.Checks) {
 				ref = "   [mojang: " + br.Checks[i].Detail + "]"
+				if s.Measure && c.OK && br.Checks[i].Detail != c.Detail {
+					mark = "!=  "
+				}
 				if !br.Checks[i].OK {
 					ref = "   [mojang FAILS too: " + br.Checks[i].Detail + "]"
 				}

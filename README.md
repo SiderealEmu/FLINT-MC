@@ -29,6 +29,9 @@ Supports **Java Edition 26.4.1** and **Bedrock Edition 1.26.71**.
 - **Fast.** It starts in a fraction of a second, and players join in a few milliseconds.
 - **One world for everyone.** Java and Bedrock players see each other, chat and build
   together.
+- **Fair fights across editions.** Java and Bedrock fight by different rules in Mojang's
+  games. On Flint everyone fights by the same ones, Java's or Bedrock's, your choice
+  ([how](docs/combat.md)).
 - **Split screen on consoles.** Up to four players sharing one console can join together,
   each as a full player.
 - **Your worlds just work.** Flint reads and saves worlds in vanilla's own format, so you

@@ -1008,7 +1008,7 @@ impl Conn {
     pub(super) fn health_event(&mut self, health: f32, max: f32, food: u8, saturation: f32, absorption: f32) {
         self.max_health = max;
         self.attributes(&[
-            ("minecraft:health", health.max(0.0).ceil(), max, 20.0),
+            ("minecraft:health", health.max(0.0), max, 20.0),
             ("minecraft:player.hunger", food as f32, 20.0, 20.0),
             ("minecraft:player.saturation", saturation, 20.0, 5.0),
         ]);
@@ -1487,12 +1487,12 @@ impl Conn {
         });
     }
 
-    pub(super) fn crit(&mut self, id: i32) {
-        if id != self.id && !self.others.contains_key(&id) {
+    pub(super) fn crit(&mut self, id: i32, magic: bool) {
+        if id != self.id && !self.others.contains_key(&id) && !self.mobs.contains_key(&id) {
             return;
         }
         self.send(ANIMATE, |b| {
-            b.u8(4); // critical hit
+            b.u8(if magic { 5 } else { 4 }); // (magic) critical hit
             b.uvar64(id as u64);
             b.f32_le(55.0);
             b.bool(false);
