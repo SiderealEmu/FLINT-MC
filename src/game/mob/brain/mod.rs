@@ -13,6 +13,7 @@
 pub mod memory;
 pub mod sense;
 pub mod tasks;
+pub mod village;
 
 use super::{Cx, Mob};
 use memory::ActivityRules;

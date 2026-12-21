@@ -417,6 +417,28 @@ pub enum Action {
         id: i32,
         event: u8,
     },
+    /// `AcquirePoi`'s `poiManager.take`: claim the point of interest at `pos` when it is
+    /// still of a kind `test` accepts and has room, then remember it in `mem` (as a
+    /// `GlobalPos`) and play `event`. Applied in order, so of two mobs going for the same
+    /// spot in one tick only the first gets it, as when vanilla ticks them one by one.
+    TakePoi {
+        id: i32,
+        pos: [i32; 3],
+        /// The kinds it takes (`test(kind, arg)`).
+        test: fn(poi::Kind, i32) -> bool,
+        arg: i32,
+        mem: brain::Mem,
+        event: Option<u8>,
+    },
+    /// `PoiManager.release` of the claim a `GlobalPos` memory names, when the place there
+    /// is of a kind `test(kind, arg)` accepts (`Villager.releasePoi`). The claim may be in
+    /// another dimension.
+    ReleasePoi {
+        dim: std::sync::Arc<str>,
+        pos: [i32; 3],
+        test: fn(poi::Kind, i32) -> bool,
+        arg: i32,
+    },
     /// A wither killed something: plant a wither rose (or drop one) where it died.
     WitherRose {
         pos: [f64; 3],
@@ -591,6 +613,9 @@ pub struct Cx<'a> {
     pub spawn_monsters: bool,
     /// The End's dragon fight, when the mob is in the End.
     pub fight: Option<dragon::FightInfo>,
+    /// The level's points of interest (job blocks, beds, bells...): read here, changed
+    /// through `Action::TakePoi` and `Action::ReleasePoi`. Empty outside the mob tick.
+    pub poi: &'a poi::Poi,
     pub out: &'a mut Vec<Action>,
 }
 

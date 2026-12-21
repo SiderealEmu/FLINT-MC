@@ -160,6 +160,8 @@ mod piglin_ai_tests;
 #[cfg(test)]
 mod poi_tests;
 #[cfg(test)]
+mod villager_tests;
+#[cfg(test)]
 mod pickup_tests;
 #[cfg(test)]
 mod nether_tests;

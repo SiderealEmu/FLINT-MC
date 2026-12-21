@@ -99,6 +99,7 @@ impl Env {
             forgive_dead_players: self.forgive_dead_players,
             spawn_monsters: self.spawn_monsters,
             fight: self.fight,
+            poi: &mob::poi::NONE,
             out,
         }
     }
@@ -281,6 +282,8 @@ impl Sim {
         ents.extend(self.mobs.list.values().filter(|m| !m.removed).map(|m| mob_ent(m)));
         let mut s = Scene::new(ents);
         s.open = self.openers.keys().copied().collect();
+        // The list is by id, so the villagers come sorted.
+        s.villagers = self.mobs.list.values().filter(|m| !m.removed && m.ty == mob::types_gen::id::VILLAGER).map(|m| mob::kinds::villager::scene_ent(m)).collect();
         // Dropped items, for the mobs that pick things up.
         let items: Vec<mob::scene::ItemEnt> = self
             .entities
@@ -811,6 +814,7 @@ impl Sim {
             }
             riders |= !m.passengers.is_empty();
             let mut cx = env.cx(&region, &scene, &mut out);
+            cx.poi = &self.mobs.poi;
             mob::tick::tick(m, &mut cx);
         }
         if riders || !riding_ticking.is_empty() || self.players.values().any(|p| p.vehicle.is_some() || p.boarding_cooldown > 0) {
@@ -1063,6 +1067,23 @@ impl Sim {
                             (Some(v), None) => m.ai.mind.set(mem, v),
                             (None, _) => m.ai.mind.erase(mem),
                         }
+                    }
+                }
+                Action::TakePoi { id, pos, test, arg, mem, event } => {
+                    if self.mobs.poi.kind_at(pos).is_some_and(|k| test(k, arg)) && self.mobs.poi.acquire(pos) {
+                        let dim: std::sync::Arc<str> = self.dim().key().into();
+                        if let Some(m) = self.mobs.list.get_mut(&id) {
+                            m.ai.mind.set(mem, mob::brain::Val::Global(dim, pos));
+                        }
+                        if let Some(event) = event {
+                            more.push(Action::EntityEvent { id, event });
+                        }
+                    }
+                }
+                Action::ReleasePoi { dim, pos, test, arg } => {
+                    let poi = crate::world::dim::Dim::from_key(&dim).and_then(|d| self.poi_of(d));
+                    if let Some(poi) = poi.filter(|p| p.kind_at(pos).is_some_and(|k| test(k, arg))) {
+                        poi.release(pos);
                     }
                 }
                 Action::Tell { id, about, f } => {

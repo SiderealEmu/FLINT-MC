@@ -21,7 +21,7 @@
 use crate::nbt::{Compound, Tag};
 use crate::world::MIN_Y;
 use crate::world::chunk::{Blocks, Chunk};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
 /// Data version written with point of interest chunks (26.4.1).
@@ -284,11 +284,14 @@ struct Change {
 /// One level's points of interest.
 #[derive(Debug, Default)]
 pub struct Poi {
-    cols: HashMap<(i32, i32), Column>,
+    cols: BTreeMap<(i32, i32), Column>,
     pending: Vec<Change>,
     /// Sections holding a claimed job site, bed or bell (`DistanceTracker` sources).
     centers: BTreeSet<(i32, i32, i32)>,
 }
+
+/// No points of interest at all (what a mob sees outside the level's mob tick).
+pub static NONE: Poi = Poi::empty();
 
 fn sec_of(pos: [i32; 3]) -> (i32, i32, i32) {
     (pos[0] >> 4, pos[1] >> 4, pos[2] >> 4)
@@ -300,6 +303,10 @@ fn dist_sqr(a: [i32; 3], b: [i32; 3]) -> i64 {
 }
 
 impl Poi {
+    pub const fn empty() -> Poi {
+        Poi { cols: BTreeMap::new(), pending: Vec::new(), centers: BTreeSet::new() }
+    }
+
     // ------------------------------------------------------------ columns
 
     /// Whether a chunk's records are in memory.
@@ -351,17 +358,14 @@ impl Poi {
 
     /// Every changed column, packed for saving (marked clean).
     pub fn take_dirty(&mut self) -> Vec<((i32, i32), Compound)> {
-        let mut out: Vec<((i32, i32), Compound)> = self
-            .cols
+        self.cols
             .iter_mut()
             .filter(|(_, c)| c.dirty)
             .map(|(p, c)| {
                 c.dirty = false;
                 (*p, pack(c))
             })
-            .collect();
-        out.sort_by_key(|(p, _)| *p);
-        out
+            .collect()
     }
 
     // ------------------------------------------------------------ changes

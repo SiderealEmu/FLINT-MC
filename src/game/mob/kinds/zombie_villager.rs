@@ -178,14 +178,14 @@ fn finish_conversion(m: &mut Mob, cx: &mut Cx) {
     let s = st(m).clone();
     let b = v.b;
     {
-        let kept = villager::kept(&mut v);
+        let vs = villager::st(&mut v);
         if let Some(g) = &s.gossips {
-            kept.insert("Gossips", g.clone());
+            vs.kept.insert("Gossips", g.clone());
         }
         if let Some(o) = &s.offers {
-            kept.insert("Offers", o.clone());
+            vs.kept.insert("Offers", o.clone());
         }
-        kept.insert("Xp", Tag::Int(s.xp));
+        vs.xp = s.xp;
     }
     b.finalize_spawn(&mut v, cx, &mut Group::default());
     if let Some(u) = s.starter.filter(|u| cx.scene.player_by_uuid(*u).is_some()) {
@@ -253,7 +253,7 @@ pub fn infect(victim: &mut Mob, cx: &mut Cx, d: &Damage) -> bool {
     b.finalize_spawn(&mut z, cx, &mut Group { started: true, baby: false, flag: true, ..Group::default() });
     villager::set(&mut z, villager::get(victim));
     let (gossips, offers, xp) = match &victim.kind {
-        Kind::Villager { kept } => (kept.get("Gossips").cloned(), kept.get("Offers").cloned(), kept.int("Xp").unwrap_or(0) as i32),
+        Kind::Villager(v) => (v.kept.get("Gossips").cloned(), v.kept.get("Offers").cloned(), v.xp),
         _ => (None, None, 0),
     };
     let s = st(&mut z);
