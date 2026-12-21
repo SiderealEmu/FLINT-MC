@@ -39,6 +39,7 @@ mod sim;
 pub mod command_out;
 pub mod time;
 pub mod transform;
+pub mod spawner;
 pub mod vibration;
 
 pub use item::ItemStack;
