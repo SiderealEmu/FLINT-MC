@@ -482,7 +482,7 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   takes it off again. A click on a fence ties what the player holds to a knot on it, and a
   click on the knot takes it all back; sneaking, a click on another mob or boat ties the
   held ones to that; shears, in the hand or in a dispenser, cut every lead on what they
-  touch. A stretched lead pulls with vanilla's spring: past 6 blocks (10 for ghasts) it
+  touch, players included (shears used on a player cut the leads that player holds). A stretched lead pulls with vanilla's spring: past 6 blocks (10 for ghasts) it
   pulls and turns what hangs on it, with four leads for boats, horses, camels and sniffers
   under a happy ghast, and past 12 blocks (16) it snaps. A walking mob on a slack lead
   stays around its holder and comes to within two blocks. A lead falls off when either end

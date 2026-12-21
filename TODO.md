@@ -90,8 +90,7 @@ the ender dragon, natural spawning, riding and jockeys.
 - [x] Leads and leash knots (on mobs and boats, tied to fences and to other mobs, shears,
   the pull and the snap of a stretched lead, four leads under a happy ghast)
 - [ ] Leads: what single mobs add (a happy ghast slowing down for what hangs on it, a camel
-  standing up when pulled, bees and bucketed fish letting go, trader llamas), and shears
-  cutting the leads a player holds
+  standing up when pulled, bees and bucketed fish letting go, trader llamas)
 - [x] Display entities (text, block, item), interaction entities and markers
 - [ ] Display entities on Bedrock: item displays (not shown yet), names on displays and
   interactions, the exact line gap of text, displays that are turned or stretched (a
