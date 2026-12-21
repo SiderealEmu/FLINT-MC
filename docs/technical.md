@@ -487,6 +487,14 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   sent moving, so a room of cushions costs almost nothing. Bedrock players see Bedrock's own
   cushion actor with what Mojang's server sends: the colour, the box, the flags, the seat,
   and the place, sit and break sounds tied to the cushion.
+- Dropped items and experience orbs in fire, lava and cactus, as in vanilla 26.4.1: both
+  have 5 health; fire sets them alight for 8 seconds and lava for 15, burning takes a
+  point every second, fire a point a tick (soul fire two), lava four, cactus one, so an
+  item in fire is gone on the third tick and one in lava on the second, with lava's fizz.
+  Water, a water cauldron (which loses a level for it) and rain put a burning item out;
+  netherite (the `damage_resistant` component) never burns and floats up in lava. A
+  burning bundle or shulker box leaves what it held. Items moving fast feel every block
+  they pass through in the tick; items at rest feel their last move again.
 - Commands (both editions and the console), parsed with vanilla 26.4.1's own command tree
   and Brigadier rules, with vanilla's messages and errors: operators and permission levels
   (`ops.json`), whitelist, bans and IP bans (vanilla's files), `execute` (as, at, positioned,
@@ -1044,8 +1052,7 @@ identity, so a login naming a player who is already on the console is taken as a
   server keeps gaps between a bundle's stacks and never reorders them, while Flint keeps
   Java's list and sends the slots that moved; it also keeps one id per bundle for as long
   as it runs, where Flint hands out a new one when a bundle is shown again. Not done:
-  item entities destroyed by lava, fire or cactus do not spill their contents yet (only
-  explosions destroy items so far), and the bundle sounds are not checked by ear.
+  the bundle sounds are not checked by ear.
 - **Brushing.** [`tools/brush_bot.py`](../tools/brush_bot.py) (35 checks with two Java
   players) runs unchanged against Flint and against a real vanilla 26.4.1 server and
   passes on both: the stages suspicious sand shows after the first, third and sixth
@@ -1177,6 +1184,11 @@ identity, so a login naming a player who is already on the console is taken as a
   Bedrock server and Flint and compares every packet about the cushion (its actor and data,
   the seat, the links, the sounds and the break burst): they match except for the reasoned
   lines in its `expected_diffs.txt`.
+- **Items in fire.** Unit tests in `sim/entity_fire_tests.rs` (8) and one scenario
+  (`item_fire.txt`: items in fire, soul fire, a lava pit, a lava cauldron and on a cactus,
+  netherite in fire and deep lava, an orb in fire, an item falling into fire, burning items
+  in a water cauldron and on bare ground; about 2,500 values, tick by tick) match vanilla
+  on every value.
 - **Sculk.** Unit tests cover the vibration rules, each sculk block and every noise source.
   [`tools/sculk_bot.py`](../tools/sculk_bot.py) (25 checks: a sensor hearing steps with the
   right signal for the distance, its particle and sounds, sneaking and wool unheard, a

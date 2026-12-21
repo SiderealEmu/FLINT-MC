@@ -87,6 +87,10 @@ into zombified piglins), the ender dragon, natural spawning, riding and jockeys.
     dropped by lightning is not kept from burning for its first 20 ticks; above fences and
     walls the support test uses their collision box, not their outline; Bedrock's "Sit"
     button on touch screens (no interactive tags in Flint yet)
+- [x] Dropped items and experience orbs burning in fire, lava and cactus (vanilla timing)
+  - [ ] Item fire gaps: a burning item is not shown in flames (the on-fire flag is not sent
+    for items and orbs); a burning item does not melt powder snow; items are not pushed by
+    flowing water or lava
 - [x] Fishing: rods, the bobber, bites and fishing loot
 - [x] Llama spit and shulker bullets (ready for llamas and shulkers to fire)
 - [x] Eyes of ender: throwing them towards strongholds, filling end portal frames, opening the portal

@@ -1103,6 +1103,15 @@ impl Sim {
         if let Some(g) = c.int("NoGravity") {
             e.no_gravity = g != 0;
         }
+        // `Entity.load` "Fire" (a short), and an item's or orb's "Health" (sim/entity_fire.rs).
+        if let Some(f) = c.int("Fire") {
+            e.fire = f as i16 as i32;
+        }
+        if let Some(h) = c.int("Health")
+            && matches!(e.body, Body::Item { .. } | Body::Xp { .. })
+        {
+            e.health = h as i16;
+        }
         match &mut e.body {
             Body::Item { stack, pickup_delay } => {
                 if let Some(item) = c.compound("Item") {

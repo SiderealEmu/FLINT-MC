@@ -1180,7 +1180,7 @@ fn stuck_in(m: &mut Mob, mult: [f64; 3]) {
 }
 
 /// Whether a swept box (from `bb` along `d`) meets `o` (vanilla `AABB.collidedAlongVector`).
-fn swept_hits(bb: &Aabb, d: [f64; 3], o: &Aabb) -> bool {
+pub fn swept_hits(bb: &Aabb, d: [f64; 3], o: &Aabb) -> bool {
     let grown = Aabb {
         min: [o.min[0] - (bb.max[0] - bb.min[0]) / 2.0, o.min[1] - (bb.max[1] - bb.min[1]) / 2.0, o.min[2] - (bb.max[2] - bb.min[2]) / 2.0],
         max: [o.max[0] + (bb.max[0] - bb.min[0]) / 2.0, o.max[1] + (bb.max[1] - bb.min[1]) / 2.0, o.max[2] + (bb.max[2] - bb.min[2]) / 2.0],

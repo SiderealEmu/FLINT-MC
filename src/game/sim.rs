@@ -128,6 +128,9 @@ mod vehicles;
 mod minecarts;
 mod decor;
 mod display;
+mod entity_fire;
+#[cfg(test)]
+mod entity_fire_tests;
 mod leash;
 #[cfg(test)]
 mod boat_tests;
@@ -275,6 +278,13 @@ struct Entity {
     portal_cooldown: u16,
     /// Vanilla `Entity.isNoGravity` (NoGravity): `applyGravity` adds nothing.
     no_gravity: bool,
+    /// Health of an item or orb (vanilla 5): fire, lava and cactus take it (sim/entity_fire.rs).
+    health: i16,
+    /// Vanilla `remainingFireTicks`.
+    fire: i32,
+    /// The last move (from, to): a resting item feels the blocks of its last move again
+    /// (`applyEffectsFromBlocksForLastMovements`).
+    last_move: Option<([f64; 3], [f64; 3])>,
 }
 
 impl Entity {
@@ -3364,7 +3374,7 @@ impl Sim {
 
     fn spawn_entity(&mut self, pos: [f64; 3], vel: [f64; 3], body: Body) -> i32 {
         let id = self.alloc_id();
-        let e = Entity { uuid: Uuid::from_u128(fastrand::u128(..)), pos, vel, on_ground: false, age: 0, body, sent_pos: pos, sent_vel: vel, portal_cooldown: 0, no_gravity: false };
+        let e = Entity { uuid: Uuid::from_u128(fastrand::u128(..)), pos, vel, on_ground: false, age: 0, body, sent_pos: pos, sent_vel: vel, portal_cooldown: 0, no_gravity: false, health: 5, fire: 0, last_move: None };
         self.entities.insert(id, e);
         // Plugins see it in the world before anyone is shown it, and may take it out again.
         if self.plugins.wants(crate::plugin::Ev::EntitySpawn) && !self.plugin_entity_spawn(id) {
@@ -3429,6 +3439,8 @@ impl Sim {
         let tick = self.tick;
         let mut removed = Vec::new();
         let mut moved = Vec::new();
+        // Items and orbs that ticked, with where they started (sim/entity_fire.rs).
+        let mut ticked = Vec::new();
         // Nearest living player for each orb to fly to.
         let targets: Vec<(i32, [f64; 3])> = self.players.values().filter(|p| !p.dead && p.gamemode != 3).map(|p| (p.snap.id, [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z])).collect();
         let void_y = self.dim().min_y();
@@ -3441,12 +3453,17 @@ impl Sim {
                 removed.push(id);
                 continue;
             }
-            let in_water = is_water(world.get_block(e.pos[0].floor() as i32, (e.pos[1] + 0.1).floor() as i32, e.pos[2].floor() as i32));
+            ticked.push((id, e.pos));
+            let wet = world.get_block(e.pos[0].floor() as i32, (e.pos[1] + 0.1).floor() as i32, e.pos[2].floor() as i32);
+            let in_water = is_water(wet);
             match &mut e.body {
                 Body::Item { pickup_delay, .. } => {
                     *pickup_delay = pickup_delay.saturating_sub(1);
                     if in_water {
                         e.vel = [e.vel[0] * 0.99, e.vel[1] + if e.vel[1] < 0.06 { 5e-4 } else { 0.0 }, e.vel[2] * 0.99];
+                    } else if crate::game::fluid::of(wet).kind == crate::data::behavior::LAVA {
+                        // `setUnderLavaMovement`: what lava does not burn (netherite) floats up.
+                        e.vel = [e.vel[0] * 0.95, e.vel[1] + if e.vel[1] < 0.06 { 5e-4 } else { 0.0 }, e.vel[2] * 0.95];
                     } else if !e.no_gravity {
                         e.vel[1] -= 0.04;
                     }
@@ -3480,9 +3497,11 @@ impl Sim {
                 let size = e.size();
                 let b = Aabb::at(e.pos, size, size);
                 let m = physics::move_box(&world, &b, e.vel);
+                let from = e.pos;
                 for a in 0..3 {
                     e.pos[a] += m.delta[a];
                 }
+                e.last_move = Some((from, e.pos));
                 e.on_ground = m.on_ground;
                 let mut f = 0.98;
                 if e.on_ground {
@@ -3527,6 +3546,10 @@ impl Sim {
         if !moved.is_empty() {
             self.broadcast(Event::EntitiesMoved(moved));
         }
+        // In id order, so what burns first (and what a spilled bundle gives) never hangs on
+        // map order.
+        ticked.sort_unstable_by_key(|t| t.0);
+        self.entity_fire(ticked);
         self.merge_items();
         self.pickups();
     }

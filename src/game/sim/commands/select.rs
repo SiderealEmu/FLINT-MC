@@ -268,7 +268,7 @@ impl Sim {
         c.insert("OnGround", Tag::Byte(e.on_ground as i8));
         c.insert("UUID", Tag::IntArray(uuid_ints(e.uuid)));
         c.insert("Air", Tag::Short(300));
-        c.insert("Fire", Tag::Short(0));
+        c.insert("Fire", Tag::Short(e.fire as i16));
         c.insert("fall_distance", Tag::Double(0.0));
         c.insert("Invulnerable", Tag::Byte(0));
         c.insert("PortalCooldown", Tag::Int(0));
@@ -278,13 +278,13 @@ impl Sim {
         match &e.body {
             Body::Item { stack, pickup_delay } => {
                 c.insert("Age", Tag::Short(e.age.min(i16::MAX as u32) as i16));
-                c.insert("Health", Tag::Short(5));
+                c.insert("Health", Tag::Short(e.health));
                 c.insert("PickupDelay", Tag::Short(*pickup_delay as i16));
                 c.insert("Item", Tag::Compound(stack.to_nbt()));
             }
             Body::Xp { value, count } => {
                 c.insert("Age", Tag::Short(e.age.min(i16::MAX as u32) as i16));
-                c.insert("Health", Tag::Short(5));
+                c.insert("Health", Tag::Short(e.health));
                 c.insert("Value", Tag::Short(*value as i16));
                 c.insert("Count", Tag::Int(*count as i32));
             }
